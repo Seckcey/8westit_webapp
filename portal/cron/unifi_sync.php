@@ -18,9 +18,16 @@ if ((int)$lock->fetchColumn() !== 1) { echo "UniFi reader already running.\n"; e
 // still reaches three sites per run. A site whose uplink reads run out keeps its last complete uplink
 // set (unifi_snapshot_keep_uplinks) and tries again on its next refresh.
 const MP_UNIFI_UPLINK_RUN_BUDGET = 64;
-$checked = 0; $failed = 0; $requests = 0; $detailReads = 0; $deadline = microtime(true) + 45;
+// Network reads (a site's network list and one details read per network, at most hourly per site)
+// have a budget of their own too, so they never take what the inventory or the uplinks need. A site
+// whose network reads run out keeps its last complete network list and tries again next refresh.
+const MP_UNIFI_NETWORK_RUN_BUDGET = 40;
+// Network reads also stop while fewer than this many seconds of the run remain: each read may take up
+// to 20 s, and the later sites' inventory must still fit. A stopped read retries at the next refresh.
+const MP_UNIFI_NETWORK_RESERVE_SEC = 20;
+$checked = 0; $failed = 0; $requests = 0; $detailReads = 0; $networkReads = 0; $deadline = microtime(true) + 45;
 try {
-    $run = mp_run_active_tenants($pdo, static function () use ($pdo, $config, &$checked, &$failed, &$requests, &$detailReads, $deadline): void {
+    $run = mp_run_active_tenants($pdo, static function () use ($pdo, $config, &$checked, &$failed, &$requests, &$detailReads, &$networkReads, $deadline): void {
         // The account-wide Site Manager snapshot is separate from each client's detailed
         // Network inventory. A failed read retains the previous complete snapshot.
         try {
@@ -49,10 +56,12 @@ try {
         foreach ($rows as $row) {
             // Reserve the maximum 13 inventory pages one complete supported site needs.
             if ($requests > 60 || microtime(true) >= $deadline) break;
-            $reader = static function (string $path, int $offset) use ($row, $config, &$requests, &$detailReads, $deadline): array {
+            $reader = static function (string $path, int $offset) use ($row, $config, &$requests, &$detailReads, &$networkReads, $deadline): array {
                 if (microtime(true) >= $deadline) throw new UnifiReadError('reader_budget');
                 $detail = preg_match('~/devices/[0-9a-fA-F-]{36}$~D', $path) === 1;
-                if ($detail ? ++$detailReads > MP_UNIFI_UPLINK_RUN_BUDGET : ++$requests > 80) throw new UnifiReadError('reader_budget');
+                if (preg_match('~/networks(?:/[0-9a-fA-F-]{36})?$~D', $path) === 1) {
+                    if (++$networkReads > MP_UNIFI_NETWORK_RUN_BUDGET || microtime(true) >= $deadline - MP_UNIFI_NETWORK_RESERVE_SEC) throw new UnifiReadError('reader_budget');
+                } elseif ($detail ? ++$detailReads > MP_UNIFI_UPLINK_RUN_BUDGET : ++$requests > 80) throw new UnifiReadError('reader_budget');
                 $key = unifi_open($row, $config);
                 try { return unifi_http_get($row['console_id'], $key, $path, $offset); }
                 finally { if (function_exists('sodium_memzero')) sodium_memzero($key); }

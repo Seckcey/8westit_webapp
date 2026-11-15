@@ -95,6 +95,21 @@ function render_unifi_page(array $client, array $rows, array $sites, array $matc
             <?php foreach ($clients as $connected): ?><tr><td><?= e($connected['name']) ?></td><td data-label="Connection"><?= e($connected['type']) ?></td><td data-label="IP address"><?= e($connected['ip'] ?: 'Not reported') ?></td><td data-label="MAC address"><?= e($connected['mac'] ?: 'Not reported') ?></td></tr><?php endforeach; ?>
             <?php if (!$clients): ?><tr><td colspan="4">No connected clients were returned.</td></tr><?php endif; ?>
           </tbody></table></div></details>
+          <?php $networks = unifi_networks_block($snapshot['networks'] ?? null, (string)$row['unifi_site_id']);
+            $networkProblem = $networks === null ? '' : ($networks['status'] !== 'ok' ? $networks['status'] : $networks['refresh_failure']); ?>
+          <details class="unifi-secondary"><summary>Networks (<?= $networks === null ? 0 : count($networks['list']) ?>) · read every hour</summary>
+            <?php if ($networks === null): ?><p class="unifi-meta">This site's networks have not been read yet. They are read with the next refresh.</p>
+            <?php else: ?>
+              <p class="unifi-meta">Last complete read: <?= e($networks['observed_at'] !== null ? $networks['observed_at'] . ' UTC' : 'not yet') ?>. Only private networks are kept.</p>
+              <?php if ($networkProblem !== ''): ?><p class="unifi-note"><?= e(unifi_networks_message($networkProblem)) ?></p><?php endif; ?>
+              <?php if ($networks['observed_at'] !== null): ?>
+              <div class="unifi-table unifi-device-table"><table><caption class="sr-only">Networks in saved inventory</caption><thead><tr><th scope="col">Network</th><th scope="col">VLAN</th><th scope="col">Range</th><th scope="col">State</th></tr></thead><tbody>
+                <?php foreach ($networks['list'] as $network): ?><tr><td><?= e($network['name'] !== '' ? $network['name'] : 'Unnamed network') ?></td><td data-label="VLAN"><?= $network['vlan_id'] === null ? 'Not reported' : (int)$network['vlan_id'] ?></td><td data-label="Range"><?= e($network['cidr'] !== '' ? $network['cidr'] : 'No address range in UniFi') ?></td><td data-label="State"><?= $network['enabled'] ? 'On' : 'Turned off in UniFi' ?></td></tr><?php endforeach; ?>
+                <?php if ($networks['list'] === []): ?><tr><td colspan="4">UniFi returned no private networks for this site.</td></tr><?php endif; ?>
+              </tbody></table></div>
+              <?php endif; ?>
+            <?php endif; ?>
+          </details>
         <?php endif; ?>
           <details class="unifi-secondary"<?= !(int)$row['is_enabled'] ? ' open' : '' ?>><summary>Connection settings for <?= e($row['label']) ?></summary>
         <?php if ($ready): ?>

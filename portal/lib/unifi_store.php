@@ -173,8 +173,9 @@ function unifi_sync_one(PDO $pdo, array $row, #[\SensitiveParameter] array $conf
         if (!unifi_ready($config)) throw new UnifiReadError('storage_not_ready');
         $key = unifi_open($row, $config);
         $reader = $read ?? static fn(string $path, int $offset): array => unifi_http_get($row['console_id'], $key, $path, $offset);
-        $snapshot = json_encode(unifi_snapshot_keep_uplinks(unifi_snapshot($reader, $row['unifi_site_id']),
-            $row['snapshot_json'] ?? null), JSON_THROW_ON_ERROR);
+        // Networks are read last, at most hourly, and their failure never fails the inventory.
+        $snapshot = json_encode(unifi_snapshot_networks(unifi_snapshot_keep_uplinks(unifi_snapshot($reader, $row['unifi_site_id']),
+            $row['snapshot_json'] ?? null), $reader, (string)$row['unifi_site_id'], $row['snapshot_json'] ?? null), JSON_THROW_ON_ERROR);
     } catch (UnifiReadError $e) { $failure = $e->reason; }
     catch (Throwable $e) { $failure = 'invalid_response'; }
     finally { if (is_string($key) && function_exists('sodium_memzero')) sodium_memzero($key); }
@@ -186,5 +187,10 @@ function unifi_sync_one(PDO $pdo, array $row, #[\SensitiveParameter] array $conf
         next_sync_at=UTC_TIMESTAMP()+INTERVAL 5 MINUTE
         WHERE tenant_id=? AND client_id=? AND id=? AND revision=? AND is_enabled=1',
         [$failure, $snapshot, $snapshot, $snapshot, $tenant, $client, $id, $row['revision']]);
+    // rowCount() counts CHANGED rows. A successful refresh always changes last_success_at: a
+    // connection is due again only after the claim's 5 minutes, or a manual refresh, which needs the
+    // last attempt to be over a minute old, and the worker runs at most once a minute under its lock.
+    // So 0 here means the row was paused, rotated or reassigned meanwhile. A failed refresh returns
+    // false whatever the count. (Only a test that refreshes twice within one second sees 0 otherwise.)
     return $saved->rowCount() === 1 && $failure === '';
 }

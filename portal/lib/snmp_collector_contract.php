@@ -500,6 +500,20 @@ function snmp_discovery_collector_addresses(PDO $pdo,int $tenantId,int $clientId
     return array_values(array_unique($ips));
 }
 
+/**
+ * The collector computer's CURRENT address only: its reported local_ip, never a LAN-scan sighting.
+ * The own-network rule and its exemption from the cross-client check use this, so a computer that
+ * moved stops counting its old network as its own at once (sightings only count for nearness).
+ * @return list<string>
+ */
+function snmp_discovery_collector_own_addresses(PDO $pdo,int $tenantId,int $clientId,int $agentId):array
+{
+    /* agents carries tenant_id but is not on the seam's list, so this is a direct prepared read with the predicate. */
+    $own=$pdo->prepare('SELECT a.local_ip FROM agents a WHERE a.id=? AND a.tenant_id=? AND a.client_id=?');
+    $own->execute([$agentId,$tenantId,$clientId]);$local=(string)($own->fetchColumn()?:'');
+    return filter_var($local,FILTER_VALIDATE_IP,FILTER_FLAG_IPV4)!==false?[$local]:[];
+}
+
 /** Every range is at most a /22 and contains one of the collector's own addresses. */
 function snmp_discovery_ranges_allowed(array $cidrs,array $collectorIps):bool
 {
@@ -512,6 +526,327 @@ function snmp_discovery_ranges_allowed(array $cidrs,array $collectorIps):bool
         if(!$inside)return false;
     }
     return true;
+}
+
+/**
+ * More than one network per client (Device scan for more VLANs). A client has at most this many
+ * consented Device scan networks, with at most this many addresses across them. Older consents count first.
+ */
+const MP_SNMP_DISCOVERY_CLIENT_MAX_RANGES = 6;
+const MP_SNMP_DISCOVERY_CLIENT_MAX_HOSTS = 4096;
+/** A collector starts at most one scan every this many minutes, so a client's ranges spread out. */
+const MP_SNMP_DISCOVERY_COLLECTOR_GAP_MIN = 10;
+/** A client's UniFi network list counts only while its last complete read is at most this old. */
+const MP_SNMP_DISCOVERY_UNIFI_FRESH_SEC = 86400;
+/** Another computer of the client counts only if it checked in within this many days. */
+const MP_SNMP_DISCOVERY_COMPUTER_SEEN_DAYS = 7;
+/**
+ * The computer's own network is exempt from the tenant-wide check against other clients' ranges
+ * (coordinator, 2026-11-15): clients at different places often use the same private LAN (UniFi's
+ * default is 192.168.1.0/24). Only a network added beyond it (unifi, computer, typed) is checked.
+ */
+const MP_SNMP_DISCOVERY_OWN_NETWORK_EXEMPT = true;
+/**
+ * Every Device scan profile is named exactly MP_SNMP_DEVICE_SCAN_PROFILE_NAME, or that, a space and its
+ * only range; it is scanned every MP_SNMP_DEVICE_SCAN_INTERVAL_MIN minutes and records who made it.
+ */
+const MP_SNMP_DEVICE_SCAN_PROFILE_NAME = 'Device scan';
+const MP_SNMP_DEVICE_SCAN_INTERVAL_MIN = 360;
+
+/**
+ * True only for a profile the Device scan page made: named 'Device scan' or 'Device scan <its only
+ * range>', with the Device scan interval and a creator. A hand-made profile that only borrows the name
+ * is never treated as one (so turning Device scan off never touches it).
+ * @param array{name?:mixed,cidrs_json?:mixed,discovery_interval_min?:mixed,created_by?:mixed} $profile
+ */
+function snmp_discovery_is_device_scan(array $profile): bool
+{
+    if ((int)($profile['discovery_interval_min'] ?? 0) !== MP_SNMP_DEVICE_SCAN_INTERVAL_MIN || (int)($profile['created_by'] ?? 0) <= 0) return false;
+    $name = (string)($profile['name'] ?? ''); $cidrs = snmp_discovery_json_cidrs($profile['cidrs_json'] ?? null);
+    return $name === MP_SNMP_DEVICE_SCAN_PROFILE_NAME || (count($cidrs) === 1 && $name === MP_SNMP_DEVICE_SCAN_PROFILE_NAME . ' ' . $cidrs[0]);
+}
+
+/** [first, last] address of a canonical IPv4 range (/8 to /32), or null. */
+function snmp_discovery_cidr_bounds(string $cidr): ?array
+{
+    if (preg_match('/^(\d{1,3}(?:\.\d{1,3}){3})\/(\d{1,2})$/D', $cidr, $m) !== 1) return null;
+    $start = ip2long($m[1]); $prefix = (int)$m[2];
+    if ($start === false || long2ip($start) !== $m[1] || $prefix < 8 || $prefix > 32) return null;
+    $size = 2 ** (32 - $prefix);
+    return $start % $size === 0 ? [$start, $start + $size - 1] : null;
+}
+
+function snmp_discovery_cidrs_overlap(string $a, string $b): bool
+{
+    $x = snmp_discovery_cidr_bounds($a); $y = snmp_discovery_cidr_bounds($b);
+    return $x !== null && $y !== null && $x[0] <= $y[1] && $y[0] <= $x[1];
+}
+
+/** True when the first range lies wholly inside the second. */
+function snmp_discovery_cidr_within(string $inner, string $outer): bool
+{
+    $i = snmp_discovery_cidr_bounds($inner); $o = snmp_discovery_cidr_bounds($outer);
+    return $i !== null && $o !== null && $i[0] >= $o[0] && $i[1] <= $o[1];
+}
+
+/** True when one of the IPv4 addresses is inside the range. */
+function snmp_discovery_cidr_holds_any(string $cidr, array $ips): bool
+{
+    $bounds = snmp_discovery_cidr_bounds($cidr); if ($bounds === null) return false;
+    foreach ($ips as $ip) {
+        $n = is_string($ip) && filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false ? ip2long($ip) : false;
+        if ($n !== false && $n >= $bounds[0] && $n <= $bounds[1]) return true;
+    }
+    return false;
+}
+
+/** True when the whole range lies in the same /16 as one of the addresses, e.g. 192.168.3.0/24 beside 192.168.0.5. */
+function snmp_discovery_cidr_near(string $cidr, array $ips): bool
+{
+    $bounds = snmp_discovery_cidr_bounds($cidr); if ($bounds === null) return false;
+    foreach ($ips as $ip) {
+        $n = is_string($ip) && filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false ? ip2long($ip) : false;
+        if ($n !== false && intdiv($n, 65536) === intdiv($bounds[0], 65536) && intdiv($n, 65536) === intdiv($bounds[1], 65536)) return true;
+    }
+    return false;
+}
+
+/**
+ * True when a consent's typed text marks this range as routed, as "<range> ROUTED": the admin knowingly
+ * stated that a range beyond the computer's own network belongs to the client, e.g.
+ * "SCAN 192.168.0.0/24 192.168.3.0/24 ROUTED".
+ */
+function snmp_discovery_confirm_marks_routed(string $confirm, string $cidr): bool
+{
+    $words = explode(' ', $confirm);
+    foreach ($words as $i => $word) if ($word === $cidr && ($words[$i + 1] ?? '') === 'ROUTED') return true;
+    return false;
+}
+
+/**
+ * The client's own UniFi networks that count as evidence right now. They come only from enabled
+ * UniFi connections of this tenant and this client, never another's, whose saved network list was
+ * read completely from the connection's current site within MP_SNMP_DISCOVERY_UNIFI_FRESH_SEC
+ * (with $anyAge, at any age, for explaining a hold on the page). A disabled connection, one moved to
+ * another client or site, a missing table, or a stale, future or malformed list gives nothing.
+ * @return list<array{connection_id:int,observed_at:string,fresh:bool,networks:list<string>,enabled:list<string>}>
+ */
+function snmp_discovery_unifi_networks(PDO $pdo, int $tenantId, int $clientId, DateTimeImmutable $clock, bool $anyAge = false): array
+{
+    $has = $pdo->prepare("SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='unifi_connections' LIMIT 1");
+    $has->execute(); if ($has->fetchColumn() === false) return [];
+    require_once __DIR__ . '/unifi_network.php';
+    $st = tenant_prepare($pdo, 'SELECT u.id, u.unifi_site_id, JSON_EXTRACT(u.snapshot_json, \'$.networks\') AS networks
+        FROM unifi_connections u WHERE u.tenant_id=? AND u.client_id=? AND u.is_enabled=1 AND u.unifi_site_id IS NOT NULL ORDER BY u.id', $tenantId);
+    $st->execute([$tenantId, $clientId]); $out = [];
+    foreach ($st->fetchAll() as $row) {
+        $block = is_string($row['networks'] ?? null) ? unifi_networks_block($row['networks'], (string)$row['unifi_site_id']) : null;
+        if ($block === null || $block['status'] !== 'ok' || $block['observed_at'] === null) continue;
+        $at = DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $block['observed_at'], new DateTimeZone('UTC'));
+        $age = $at === false ? -1 : $clock->getTimestamp() - $at->getTimestamp();
+        $fresh = $age >= 0 && $age <= MP_SNMP_DISCOVERY_UNIFI_FRESH_SEC;
+        if (!$fresh && !$anyAge) continue;
+        $all = []; $on = [];
+        foreach ($block['list'] as $network) {
+            if ($network['cidr'] === '') continue;
+            $all[] = $network['cidr']; if ($network['enabled']) $on[] = $network['cidr'];
+        }
+        $out[] = ['connection_id' => (int)$row['id'], 'observed_at' => $block['observed_at'], 'fresh' => $fresh, 'networks' => $all, 'enabled' => $on];
+    }
+    return $out;
+}
+
+/**
+ * The addresses of the client's other computers that checked in recently: same tenant and client, not
+ * archived, never reclaimed, seen within MP_SNMP_DISCOVERY_COMPUTER_SEEN_DAYS. They are agent-reported,
+ * so a range shown by them must also be near the collector. Without the reclaim column, none.
+ * @return list<string>
+ */
+function snmp_discovery_client_computer_addresses(PDO $pdo, int $tenantId, int $clientId, int $exceptAgentId, DateTimeImmutable $clock): array
+{
+    $has = $pdo->prepare("SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='agents' AND column_name='reclaimed_at' LIMIT 1");
+    $has->execute(); if ($has->fetchColumn() === false) return [];
+    $since = snmp_collector_db_time($clock->modify('-' . MP_SNMP_DISCOVERY_COMPUTER_SEEN_DAYS . ' days'));
+    /* agents carries tenant_id but is not on the seam's list: a direct prepared read with the predicate. */
+    $st = $pdo->prepare('SELECT a.local_ip FROM agents a WHERE a.tenant_id=? AND a.client_id=? AND a.id<>? AND a.is_archived=0
+        AND a.reclaimed_at IS NULL AND a.last_seen_at>=? ORDER BY a.id LIMIT 500');
+    $st->execute([$tenantId, $clientId, $exceptAgentId, $since]); $ips = [];
+    foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $ip) if (filter_var((string)$ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) $ips[] = (string)$ip;
+    return array_values(array_unique($ips));
+}
+
+/**
+ * What shows that one range is this client's, seen from this collector, or null when nothing does:
+ * - 'own': it holds the collector's CURRENT address ($ownIps: its local_ip only);
+ * - 'unifi': it lies inside an enabled network of one of the client's own fresh UniFi lists, and the
+ *   collector's current address is inside a network of that same list (the computer is on that site);
+ * - 'computer': it holds another of the client's recent computers and lies in the collector's /16;
+ * - 'typed': it lies in the collector's /16 and the admin typed it as ROUTED in the consent ($routed).
+ * Nearness (the /16) may also use a recent LAN-scan sighting of the collector ($nearIps). The evidence
+ * beyond the collector's addresses is read through the callables, only when needed.
+ * @param callable():list<array{networks:list<string>,enabled:list<string>}> $unifi
+ * @param callable():list<string> $computers
+ */
+function snmp_discovery_range_rule(string $cidr, array $ownIps, array $nearIps, callable $unifi, callable $computers, bool $routed): ?string
+{
+    if (snmp_discovery_cidr_bounds($cidr) === null) return null;
+    if (snmp_discovery_cidr_holds_any($cidr, $ownIps)) return 'own';
+    if ($ownIps !== []) foreach ($unifi() as $site) {
+        $onSite = false;
+        foreach ($site['networks'] as $network) if (snmp_discovery_cidr_holds_any($network, $ownIps)) { $onSite = true; break; }
+        if (!$onSite) continue;
+        foreach ($site['enabled'] as $network) if (snmp_discovery_cidr_within($cidr, $network)) return 'unifi';
+    }
+    if (!snmp_discovery_cidr_near($cidr, array_merge($ownIps, $nearIps))) return null;
+    if (snmp_discovery_cidr_holds_any($cidr, $computers())) return 'computer';
+    return $routed ? 'typed' : null;
+}
+
+/** A callable that runs $load once and then returns the same value. */
+function snmp_discovery_once(callable $load): callable
+{
+    $done = false; $value = null;
+    return static function () use (&$done, &$value, $load) {
+        if (!$done) { $value = $load(); $done = true; }
+        return $value;
+    };
+}
+
+/** The canonical ranges in a saved cidrs_json, or [] for anything malformed. @return list<string> */
+function snmp_discovery_json_cidrs(mixed $json): array
+{
+    $decoded = is_string($json) ? json_decode($json, true) : null;
+    if (!is_array($decoded) || !array_is_list($decoded)) return [];
+    return array_values(array_filter($decoded, static fn($c): bool => is_string($c) && snmp_discovery_cidr_bounds($c) !== null));
+}
+
+/**
+ * The client's consented Device scan networks, oldest consent first: enabled Device scan profiles
+ * (snmp_discovery_is_device_scan), never used by health, with an unrevoked consent (a lapsed one still
+ * counts here, so it still blocks). Only Device scan networks are compared within a client: its health
+ * profiles and any other scan profile never block, and are never blocked by, its Device scan networks.
+ * Plain reads: they never take locks on profiles another claim may hold.
+ * @return list<array{profile_id:int,consent_id:int,cidrs:list<string>}>
+ */
+function snmp_discovery_client_device_scan_ranges(PDO $pdo, int $tenantId, int $clientId): array
+{
+    $health = snmp_collector_health_runs_available($pdo)
+        ? ' AND NOT EXISTS(SELECT 1 FROM network_poll_runs h WHERE h.tenant_id=? AND h.profile_id=p.id)
+            AND NOT EXISTS(SELECT 1 FROM network_device_poll_state s WHERE s.tenant_id=? AND s.profile_id=p.id)' : '';
+    $st = tenant_prepare($pdo, 'SELECT p.id, p.name, p.cidrs_json, p.discovery_interval_min, p.created_by,
+            (SELECT MAX(c.id) FROM network_scan_consents c WHERE c.tenant_id=? AND c.client_id=p.client_id AND c.profile_id=p.id AND c.revoked_at IS NULL) AS consent_id
+        FROM network_scan_profiles p WHERE p.tenant_id=? AND p.client_id=? AND p.is_enabled=1' . $health, $tenantId);
+    $st->execute($health === '' ? [$tenantId, $tenantId, $clientId] : [$tenantId, $tenantId, $clientId, $tenantId, $tenantId]);
+    $out = [];
+    foreach ($st->fetchAll() as $row) {
+        if ($row['consent_id'] === null || !snmp_discovery_is_device_scan($row)) continue;
+        $out[] = ['profile_id' => (int)$row['id'], 'consent_id' => (int)$row['consent_id'], 'cidrs' => snmp_discovery_json_cidrs($row['cidrs_json'])];
+    }
+    usort($out, static fn(array $a, array $b): int => $a['consent_id'] <=> $b['consent_id']);
+    return $out;
+}
+
+/**
+ * Every range of the tenant's OTHER clients that a network added beyond a computer's own may never
+ * overlap, whatever admits it (their own networks included), with or without a consent: every enabled
+ * profile of another client, every profile health has ever used (even disabled), and every profile the
+ * health admission names as a target ($healthProfileIds). Plain reads, so a claim never locks another
+ * client's rows.
+ * @param list<int> $healthProfileIds
+ * @return list<string>
+ */
+function snmp_discovery_other_client_ranges(PDO $pdo, int $tenantId, int $clientId, array $healthProfileIds = []): array
+{
+    $health = snmp_collector_health_runs_available($pdo)
+        ? ' OR EXISTS(SELECT 1 FROM network_poll_runs h WHERE h.tenant_id=? AND h.profile_id=p.id)
+            OR EXISTS(SELECT 1 FROM network_device_poll_state s WHERE s.tenant_id=? AND s.profile_id=p.id)' : '';
+    $targets = array_values(array_unique(array_filter(array_map('intval', $healthProfileIds), static fn(int $id): bool => $id > 0)));
+    $named = $targets === [] ? '' : ' OR p.id IN (' . implode(',', array_fill(0, count($targets), '?')) . ')';
+    $st = tenant_prepare($pdo, 'SELECT p.cidrs_json FROM network_scan_profiles p WHERE p.tenant_id=? AND p.client_id<>? AND (p.is_enabled=1'
+        . $health . $named . ')', $tenantId);
+    $st->execute(array_merge([$tenantId, $clientId], $health === '' ? [] : [$tenantId, $tenantId], $targets));
+    $out = [];
+    foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $json) foreach (snmp_discovery_json_cidrs($json) as $cidr) $out[] = $cidr;
+    return array_values(array_unique($out));
+}
+
+/**
+ * Whether one consent-admitted scan profile's ranges may be scanned from this collector now. Checked
+ * at every claim and renewal. It returns the first reason it may not, or null:
+ * - no_consent: the profile has no unrevoked consent;
+ * - too_big: a range is larger than a /22;
+ * - not_shown: nothing shows a range is the client's (snmp_discovery_range_rule, with ROUTED read
+ *   from this profile's own consent);
+ * - overlap_client: this Device scan network overlaps another of this client's Device scan networks
+ *   whose consent is older (the older one keeps scanning). Health profiles and other scan profiles of
+ *   the client are never compared;
+ * - too_many: with the client's older Device scan consents counted first, this one is past the client's
+ *   MP_SNMP_DISCOVERY_CLIENT_MAX_RANGES networks or MP_SNMP_DISCOVERY_CLIENT_MAX_HOSTS addresses;
+ * - overlap_other_client: a range added beyond the collector's own network overlaps a range of
+ *   another client anywhere in the tenant (snmp_discovery_other_client_ranges: their enabled scans,
+ *   their health-used profiles and the admission's health targets, $healthProfileIds).
+ * $collectorIps are the collector's addresses for nearness (local_ip and recent sightings); the own
+ * rule and its exemption read only its current local_ip.
+ * @param list<int> $healthProfileIds
+ * @return array{reason:?string,rules:array<string,?string>}
+ */
+function snmp_discovery_profile_ranges_check(PDO $pdo, int $tenantId, int $clientId, int $agentId, int $profileId,
+    array $cidrs, array $collectorIps, DateTimeImmutable $clock, array $healthProfileIds = []): array
+{
+    $rules = [];
+    $consent = tenant_prepare($pdo, 'SELECT c.id, c.confirm_text FROM network_scan_consents c WHERE c.tenant_id=? AND c.client_id=? AND c.profile_id=?
+        AND c.revoked_at IS NULL ORDER BY c.id DESC LIMIT 1', $tenantId);
+    $consent->execute([$tenantId, $clientId, $profileId]); $row = $consent->fetch();
+    if (!is_array($row) || $cidrs === []) return ['reason' => 'no_consent', 'rules' => $rules];
+    $consentId = (int)$row['id']; $confirm = (string)$row['confirm_text'];
+    $named = tenant_prepare($pdo, 'SELECT p.name, p.cidrs_json, p.discovery_interval_min, p.created_by FROM network_scan_profiles p
+        WHERE p.tenant_id=? AND p.client_id=? AND p.id=?', $tenantId);
+    $named->execute([$tenantId, $clientId, $profileId]); $profile = $named->fetch();
+    $deviceScan = is_array($profile) && snmp_discovery_is_device_scan($profile);
+    $ownIps = snmp_discovery_collector_own_addresses($pdo, $tenantId, $clientId, $agentId);
+    $unifi = snmp_discovery_once(static fn(): array => snmp_discovery_unifi_networks($pdo, $tenantId, $clientId, $clock));
+    $computers = snmp_discovery_once(static fn(): array => snmp_discovery_client_computer_addresses($pdo, $tenantId, $clientId, $agentId, $clock));
+    foreach ($cidrs as $cidr) {
+        $bounds = is_string($cidr) ? snmp_discovery_cidr_bounds($cidr) : null;
+        if ($bounds === null) return ['reason' => 'not_shown', 'rules' => $rules];
+        if ($bounds[1] - $bounds[0] + 1 > MP_SNMP_DISCOVERY_MAX_RANGE_HOSTS) return ['reason' => 'too_big', 'rules' => $rules];
+        $rules[$cidr] = snmp_discovery_range_rule($cidr, $ownIps, $collectorIps, $unifi, $computers, snmp_discovery_confirm_marks_routed($confirm, $cidr));
+        if ($rules[$cidr] === null) return ['reason' => 'not_shown', 'rules' => $rules];
+    }
+    if ($deviceScan) {
+        $count = 0; $hosts = 0;
+        foreach (snmp_discovery_client_device_scan_ranges($pdo, $tenantId, $clientId) as $other) {
+            if ($other['profile_id'] === $profileId || $other['consent_id'] > $consentId) continue;
+            foreach ($other['cidrs'] as $taken) foreach ($cidrs as $cidr) if (snmp_discovery_cidrs_overlap($cidr, $taken)) return ['reason' => 'overlap_client', 'rules' => $rules];
+            $count += count($other['cidrs']);
+            foreach ($other['cidrs'] as $taken) { $b = snmp_discovery_cidr_bounds($taken); $hosts += $b === null ? 0 : $b[1] - $b[0] + 1; }
+        }
+        $count += count($cidrs);
+        foreach ($cidrs as $cidr) { $b = snmp_discovery_cidr_bounds($cidr); $hosts += $b[1] - $b[0] + 1; }
+        if ($count > MP_SNMP_DISCOVERY_CLIENT_MAX_RANGES || $hosts > MP_SNMP_DISCOVERY_CLIENT_MAX_HOSTS) return ['reason' => 'too_many', 'rules' => $rules];
+    }
+    $beyond = array_values(array_filter($cidrs, static fn(string $cidr): bool => !MP_SNMP_DISCOVERY_OWN_NETWORK_EXEMPT || $rules[$cidr] !== 'own'));
+    if ($beyond !== []) {
+        foreach (snmp_discovery_other_client_ranges($pdo, $tenantId, $clientId, $healthProfileIds) as $taken)
+            foreach ($beyond as $cidr) if (snmp_discovery_cidrs_overlap($cidr, $taken)) return ['reason' => 'overlap_other_client', 'rules' => $rules];
+    }
+    return ['reason' => null, 'rules' => $rules];
+}
+
+/** @param list<int> $healthProfileIds the admission's health target profiles (the scope's health_profile_ids) */
+function snmp_discovery_profile_ranges_admitted(PDO $pdo, int $tenantId, int $clientId, int $agentId, int $profileId,
+    array $cidrs, array $collectorIps, DateTimeImmutable $clock, array $healthProfileIds = []): bool
+{
+    return snmp_discovery_profile_ranges_check($pdo, $tenantId, $clientId, $agentId, $profileId, $cidrs, $collectorIps, $clock, $healthProfileIds)['reason'] === null;
+}
+
+/** True when the collector started a scan within MP_SNMP_DISCOVERY_COLLECTOR_GAP_MIN minutes. */
+function snmp_discovery_collector_started_recently(PDO $pdo, int $tenantId, int $agentId, DateTimeImmutable $clock): bool
+{
+    $since = snmp_collector_db_time($clock->modify('-' . MP_SNMP_DISCOVERY_COLLECTOR_GAP_MIN . ' minutes'));
+    $st = tenant_prepare($pdo, 'SELECT r.id FROM network_scan_runs r WHERE r.tenant_id=? AND r.collector_agent_id=? AND r.queued_at>? LIMIT 1 FOR SHARE', $tenantId);
+    $st->execute([$tenantId, $agentId, $since]);
+    return $st->fetchColumn() !== false;
 }
 
 /** Only this collector build honours the lease `limits`, so a scan beside health needs it. */
@@ -600,6 +935,12 @@ function snmp_collector_claim(
                 $pdo->rollBack();
                 return ['status' => 'no_assignment'];
             }
+            /* A computer starts at most one scan every MP_SNMP_DISCOVERY_COLLECTOR_GAP_MIN minutes,
+               so a client's ranges are scanned one after another with room between them. */
+            if (snmp_discovery_collector_started_recently($pdo,$tenantId,$authenticatedAgentId,$clock)) {
+                $pdo->rollBack();
+                return ['status' => 'no_assignment'];
+            }
             $collectorIps = snmp_discovery_collector_addresses($pdo,$tenantId,$clientId,$authenticatedAgentId);
         }
 
@@ -637,7 +978,10 @@ function snmp_collector_claim(
             $decoded = json_decode((string)$profile['cidrs_json'], true);
             $cidrs = snmp_profile_cidrs_sanitize($decoded, min((int)$profile['max_hosts'], $settings['max_profile_hosts']));
             if ($cidrs === null) continue;
-            if ($scope['restricted'] && !snmp_discovery_ranges_allowed($cidrs, $collectorIps)) continue;
+            /* Every range must be shown to be this client's (its own network, its own fresh UniFi
+               site, another of its computers, or typed ROUTED), and never another client's. */
+            if ($scope['restricted'] && !snmp_discovery_profile_ranges_admitted($pdo,$tenantId,$clientId,$authenticatedAgentId,
+                (int)$profile['id'],$cidrs,$collectorIps,$clock,$scope['health_profile_ids'])) continue;
 
             $expires = (string)($profile['lease_expires_at'] ?? '');
             $owner = (int)($profile['lease_owner_agent_id'] ?? 0);
@@ -802,6 +1146,16 @@ function snmp_collector_renew(
                     || !snmp_collector_discovery_profile_admitted($pdo, $tenantId, (int)$profile['client_id'], (int)$profile['id'])) {
                     $pdo->rollBack();
                     snmp_collector_discovery_lapses_flush($pdo);
+                    return ['status' => 'superseded'];
+                }
+                /* The ranges are checked again on every renewal, so a UniFi list that goes stale, a
+                   connection that is paused or moved, or another client's overlapping range stops the
+                   scan at its next renewal (fail closed). */
+                $renewCidrs = snmp_profile_cidrs_sanitize($decoded, min((int)$profile['max_hosts'], $settings['max_profile_hosts'])) ?? [];
+                if (!snmp_discovery_profile_ranges_admitted($pdo, $tenantId, (int)$profile['client_id'], $authenticatedAgentId, (int)$profile['id'],
+                    $renewCidrs, snmp_discovery_collector_addresses($pdo, $tenantId, (int)$profile['client_id'], $authenticatedAgentId), $clock,
+                    $scope['health_profile_ids'])) {
+                    $pdo->rollBack();
                     return ['status' => 'superseded'];
                 }
                 $acquiredAt = (string)($profile['lease_acquired_at'] ?? '');

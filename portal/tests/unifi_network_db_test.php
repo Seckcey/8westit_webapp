@@ -72,7 +72,7 @@ try {
         unifi_enable($pdo, 21, $c, $site, 211, 1);
     });
     $inventory = fn(string $path) => $page(str_ends_with($path, '/devices') ? [['id' => $device, 'name' => 'AP', 'state' => 'ONLINE', 'firmwareUpdatable' => true, 'macAddress' => 'aa:bb:cc:dd:ee:ff']] : []);
-    tenant_scope(1, function () use ($pdo, $a, $site, $site2, $config, $inventory, $discover): void {
+    tenant_scope(1, function () use ($pdo, $a, $c, $site, $site2, $config, $inventory, $discover): void {
         verify(unifi_sync_one($pdo, unifi_connection($pdo, 11, $a), $config, $inventory), 'complete inventory persisted');
         $saved = unifi_connection($pdo, 11, $a);
         verify($saved['last_success_at'] !== null && $saved['failure_code'] === '', 'successful verification timestamp recorded');
@@ -103,6 +103,58 @@ try {
         verify($kept['uplinks']['status'] === 'ok' && $kept['uplinks']['refresh_failure'] === 'rate_limited'
             && is_string($withUplinks['uplinks']['observed_at']) && $kept['uplinks']['observed_at'] === $withUplinks['uplinks']['observed_at']
             && array_column($kept['devices'], 'uplink_id', 'id')[$ap] === $gateway, 'saved uplinks survive a failed uplink read with their older time');
+        // Networks: read after the inventory, at most hourly; a failed network read keeps the saved list.
+        $net = '66666666-6666-4666-8666-666666666666';
+        $withNetworks = static fn(bool $fail): callable => static function (string $path, int $offset = 0) use ($fail, $inventory, $net): array {
+            $page = static fn(array $data): array => ['offset' => 0, 'count' => count($data), 'totalCount' => count($data), 'data' => $data];
+            if (str_contains($path, '/networks')) {
+                if ($fail) throw new UnifiReadError('not_supported');
+                if (str_ends_with($path, '/networks')) return $page([['id' => $net, 'name' => 'Wi-Fi', 'management' => 'GATEWAY', 'enabled' => true, 'vlanId' => 4]]);
+                return ['id' => $net, 'name' => 'Wi-Fi', 'management' => 'GATEWAY', 'enabled' => true, 'vlanId' => 4,
+                    'ipv4Configuration' => ['autoScaleEnabled' => false, 'hostIpAddress' => '192.168.4.1', 'prefixLength' => 24]];
+            }
+            return $inventory($path);
+        };
+        $age = static fn() => $pdo->exec("UPDATE unifi_connections SET next_sync_at=NULL,
+            snapshot_json=JSON_SET(snapshot_json,'$.networks.observed_at','2000-01-01 00:00:00') WHERE id=$a");
+        $age();
+        verify(unifi_sync_one($pdo, unifi_connection($pdo, 11, $a), $config, $withNetworks(false)), 'inventory with networks persisted');
+        $block = unifi_networks_block(json_decode(unifi_connection($pdo, 11, $a)['snapshot_json'], true)['networks'] ?? null, $site);
+        verify($block !== null && $block['refresh_failure'] === '' && $block['observed_at'] !== '2000-01-01 00:00:00'
+            && array_column($block['list'], 'cidr', 'id') === [$net => '192.168.4.0/24'], 'saved snapshot holds the site networks and passes the strict check');
+        // An identical refresh within the same second changes no column, and MySQL reports 0 changed rows,
+        // which unifi_sync_one() reads as a lost race. Age the success time so this refresh changes it.
+        $pdo->exec("UPDATE unifi_connections SET next_sync_at=NULL, last_success_at=last_success_at-INTERVAL 1 MINUTE WHERE id=$a");
+        verify(unifi_sync_one($pdo, unifi_connection($pdo, 11, $a), $config, $withNetworks(true)), 'networks read within the hour are not read again');
+        verify(unifi_networks_block(json_decode(unifi_connection($pdo, 11, $a)['snapshot_json'], true)['networks'] ?? null, $site) === $block, 'and are carried forward unchanged');
+        $age();
+        verify(unifi_sync_one($pdo, unifi_connection($pdo, 11, $a), $config, $withNetworks(true)), 'a failed networks read does not fail the inventory refresh');
+        $keptNetworks = unifi_networks_block(json_decode(unifi_connection($pdo, 11, $a)['snapshot_json'], true)['networks'] ?? null, $site);
+        verify($keptNetworks !== null && $keptNetworks['refresh_failure'] === 'not_supported' && $keptNetworks['observed_at'] === '2000-01-01 00:00:00'
+            && array_column($keptNetworks['list'], 'cidr', 'id') === [$net => '192.168.4.0/24'], 'saved networks survive a failed networks read with their older time');
+        // Tenant 2 has its own connection to the very same UniFi site. Its networks read lands under its
+        // own connection only: this client's saved networks, and what its page is given, never change.
+        $mine = unifi_connection($pdo, 11, $a)['snapshot_json'];
+        $theirs = '77777777-7777-4777-8777-777777777777';
+        $otherTenant = static function (string $path, int $offset = 0) use ($inventory, $theirs): array {
+            $page = static fn(array $data): array => ['offset' => 0, 'count' => count($data), 'totalCount' => count($data), 'data' => $data];
+            if (str_ends_with($path, '/networks')) return $page([['id' => $theirs, 'name' => 'Theirs', 'management' => 'GATEWAY', 'enabled' => true, 'vlanId' => 9]]);
+            if (str_contains($path, '/networks/')) return ['id' => $theirs, 'name' => 'Theirs', 'management' => 'GATEWAY', 'enabled' => true, 'vlanId' => 9,
+                'ipv4Configuration' => ['autoScaleEnabled' => false, 'hostIpAddress' => '10.99.0.1', 'prefixLength' => 24]];
+            return $inventory($path);
+        };
+        tenant_unbind();
+        try {
+            tenant_scope(2, function () use ($pdo, $c, $config, $otherTenant): void {
+                $pdo->exec("UPDATE unifi_connections SET next_sync_at=NULL WHERE id=$c");
+                verify(unifi_sync_one($pdo, unifi_connection($pdo, 21, $c), $config, $otherTenant)
+                    && str_contains((string)unifi_connection($pdo, 21, $c)['snapshot_json'], '10.99.0.0/24'), 'another tenant reads the same UniFi site\'s networks into its own connection');
+            });
+        } finally { tenant_bind(1); }
+        verify(unifi_connection($pdo, 11, $a)['snapshot_json'] === $mine
+            && !str_contains(json_encode(unifi_connections($pdo, 11), JSON_UNESCAPED_SLASHES), '10.99.0.0/24')
+            && str_contains(json_encode(unifi_connections($pdo, 11), JSON_UNESCAPED_SLASHES), '192.168.4.0/24'),
+            'this client\'s saved networks and its page\'s data never change or show another tenant\'s network');
         $saved = unifi_connection($pdo, 11, $a);
         $pdo->exec("UPDATE unifi_connections SET next_sync_at=NULL WHERE id=$a");
         $race = function (string $path) use ($pdo, $a, $inventory): array { static $once = false; if (!$once) { unifi_disable($pdo, 11, $a); $once = true; } return $inventory($path); };

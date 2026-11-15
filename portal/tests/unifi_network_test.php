@@ -170,6 +170,172 @@ foreach ([null, '', '{bad', json_encode(['version' => 1, 'devices' => [], 'clien
     json_encode(array_replace_recursive($uplinked, ['uplinks' => ['status' => 'rate_limited']]))] as $previous) {
     check(unifi_snapshot_keep_uplinks($failed, $previous) === $failed, 'no usable previous uplink set means none is kept');
 }
+
+// Networks: the list (getNetworksOverviewPage) gives the ids; each GATEWAY or SWITCH network's private
+// range comes from its own details read (getNetworkDetails, ipv4Configuration). Read at most hourly.
+$n1 = '0d000000-0000-4000-8000-000000000001'; $n2 = '0d000000-0000-4000-8000-000000000002'; $n3 = '0d000000-0000-4000-8000-000000000003';
+$n4 = '0d000000-0000-4000-8000-000000000004'; $n5 = '0d000000-0000-4000-8000-000000000005'; $n6 = '0d000000-0000-4000-8000-000000000006';
+check(unifi_read_url($uuid, '/v1/sites/' . $uuid . '/networks') === $base . '/v1/sites/' . $uuid . '/networks?offset=0&limit=200', 'network list is a paged read');
+check(unifi_read_url($uuid, '/v1/sites/' . $uuid . '/networks/' . $n1) === $base . '/v1/sites/' . $uuid . '/networks/' . $n1, 'network details read has a fixed path and no paging query');
+check(rejects(fn() => unifi_read_url($uuid, '/v1/sites/' . $uuid . '/networks/' . $n1, 200)), 'network details read refuses paging');
+foreach (['/v1/sites/' . $uuid . '/networks/' . $n1 . '/references', '/v1/sites/' . $uuid . '/networks/not-a-uuid',
+    '/v1/sites/' . $uuid . '/networks/' . $n1 . '?x=1', '/v1/sites/' . $uuid . '/networks/', '/v1/networks'] as $bad) {
+    check(rejects(fn() => unifi_read_url($uuid, $bad)), 'network read outside the allowlist refused');
+}
+$netList = [
+    ['id' => strtoupper($n1), 'name' => 'Default', 'management' => 'GATEWAY', 'enabled' => true, 'vlanId' => 1, 'default' => true],
+    ['id' => $n2, 'name' => 'Wi-Fi', 'management' => 'GATEWAY', 'enabled' => true, 'vlanId' => 4, 'default' => false],
+    ['id' => $n3, 'name' => 'Cameras', 'management' => 'UNMANAGED', 'enabled' => true, 'vlanId' => 20, 'default' => false],
+    ['id' => $n4, 'name' => 'Public DMZ', 'management' => 'GATEWAY', 'enabled' => true, 'vlanId' => 30, 'default' => false],
+    ['id' => $n5, 'name' => $hostile, 'management' => 'SWITCH', 'enabled' => false, 'vlanId' => 3, 'default' => false],
+    ['id' => $n6, 'name' => 'Odd', 'management' => 'GATEWAY', 'enabled' => true, 'vlanId' => 40, 'default' => false],
+];
+$netDetails = [
+    $n1 => ['id' => $n1, 'name' => 'Default', 'management' => 'GATEWAY', 'enabled' => true, 'vlanId' => 1, 'zoneId' => $fakeProviderSecret,
+        'ipv4Configuration' => ['autoScaleEnabled' => false, 'hostIpAddress' => '192.168.0.1', 'prefixLength' => 24,
+            'dhcpConfiguration' => ['mode' => 'SERVER', 'leaseTimeSeconds' => 86400, 'note' => $fakeProviderSecret],
+            'natOutboundIpAddressConfiguration' => [['wanInterfaceId' => $fakeProviderSecret]]]],
+    $n2 => ['id' => $n2, 'name' => 'Wi-Fi', 'management' => 'GATEWAY', 'enabled' => true, 'vlanId' => 4,
+        'ipv4Configuration' => ['autoScaleEnabled' => false, 'hostIpAddress' => '192.168.4.1', 'prefixLength' => 24]],
+    $n4 => ['id' => $n4, 'name' => 'Public DMZ', 'management' => 'GATEWAY', 'enabled' => true, 'vlanId' => 30,
+        'ipv4Configuration' => ['autoScaleEnabled' => false, 'hostIpAddress' => '203.0.113.1', 'prefixLength' => 29]],
+    $n5 => ['id' => $n5, 'name' => $hostile, 'management' => 'SWITCH', 'enabled' => false, 'vlanId' => 3, 'deviceId' => $sw,
+        'ipv4Configuration' => ['autoScaleEnabled' => false, 'hostIpAddress' => '10.20.3.1', 'prefixLength' => 22]],
+    $n6 => ['id' => $n6, 'name' => 'Odd', 'management' => 'GATEWAY', 'enabled' => true, 'vlanId' => 40,
+        'ipv4Configuration' => ['autoScaleEnabled' => false, 'hostIpAddress' => '192.168.40.1', 'prefixLength' => '24']],
+];
+$netReads = [];
+$netReader = static function (string $path, int $offset) use (&$netReads, $page, &$netList, &$netDetails): mixed {
+    $netReads[] = $path;
+    if (preg_match('~/networks/([0-9a-f-]{36})$~', $path, $m) === 1) {
+        if ($offset !== 0) throw new RuntimeException('network details read paged');
+        $d = $netDetails[$m[1]] ?? null;
+        if ($d instanceof Throwable) throw $d;
+        return $d;
+    }
+    if (str_ends_with($path, '/networks')) return $page($netList);
+    throw new RuntimeException('unexpected read');
+};
+$nets = unifi_networks($netReader, $uuid);
+check($nets['status'] === 'ok' && array_column($nets['list'], 'cidr', 'id') === [$n1 => '192.168.0.0/24', $n5 => '10.20.0.0/22', $n2 => '192.168.4.0/24', $n3 => ''],
+    'private ranges are canonical and sorted by VLAN, an unmanaged network has none, public and unreadable ones are dropped');
+check($netReads === ['/v1/sites/' . $uuid . '/networks', '/v1/sites/' . $uuid . '/networks/' . $n1, '/v1/sites/' . $uuid . '/networks/' . $n2,
+    '/v1/sites/' . $uuid . '/networks/' . $n4, '/v1/sites/' . $uuid . '/networks/' . $n5, '/v1/sites/' . $uuid . '/networks/' . $n6],
+    'one details read per managed network, none for an unmanaged one');
+$netJson = json_encode($nets);
+check(!str_contains($netJson, $fakeProviderSecret) && !str_contains($netJson, 'dhcp') && !str_contains($netJson, 'zoneId')
+    && !str_contains($netJson, '203.0.113') && !str_contains($netJson, 'deviceId'), 'only the allowlisted network fields are kept; DHCP, NAT, zones and public ranges never are');
+check($nets['list'][1]['name'] === trim(unifi_text($hostile, 120)) && !str_contains($nets['list'][1]['name'], "\x07")
+    && $nets['list'][1]['enabled'] === false && $nets['list'][1]['vlan_id'] === 3, 'a hostile network name stays sanitised text and a turned-off network is kept as off');
+$goodDetail = ['id' => $n2, 'management' => 'GATEWAY', 'enabled' => true, 'name' => 'Wi-Fi',
+    'ipv4Configuration' => ['autoScaleEnabled' => false, 'hostIpAddress' => '192.168.4.1', 'prefixLength' => 24]];
+check(unifi_network_detail(array_replace($goodDetail, ['id' => strtoupper($n2)]), $n2)['cidr'] === '192.168.4.0/24', 'network ids compare case-blind and are kept lower-case');
+check(unifi_network_detail(array_replace($goodDetail, ['vlanId' => 5000]), $n2)['vlan_id'] === null, 'an impossible VLAN is not kept');
+check(unifi_network_detail(array_replace($goodDetail, ['ipv4Configuration' => ['hostIpAddress' => '172.16.0.1', 'prefixLength' => 12]]), $n2)['cidr'] === '172.16.0.0/12', 'a large private network keeps its exact range');
+foreach ([
+    ['enabled' => 'yes'], ['management' => 'ROUTER'], ['ipv4Configuration' => null], ['ipv4Configuration' => '192.168.4.0/24'],
+    ['ipv4Configuration' => ['hostIpAddress' => '192.168.4.1', 'prefixLength' => 31]],
+    ['ipv4Configuration' => ['hostIpAddress' => '192.168.4.1', 'prefixLength' => 7]],
+    ['ipv4Configuration' => ['hostIpAddress' => '192.168.4.1', 'prefixLength' => '24']],
+    ['ipv4Configuration' => ['hostIpAddress' => '192.168.004.001', 'prefixLength' => 24]],
+    ['ipv4Configuration' => ['hostIpAddress' => '192.168.4.1/24', 'prefixLength' => 24]],
+    ['ipv4Configuration' => ['hostIpAddress' => '169.254.1.1', 'prefixLength' => 16]],
+    ['ipv4Configuration' => ['hostIpAddress' => '100.64.0.1', 'prefixLength' => 24]],
+    ['ipv4Configuration' => ['hostIpAddress' => '127.0.0.1', 'prefixLength' => 8]],
+    ['ipv4Configuration' => ['hostIpAddress' => '224.0.0.1', 'prefixLength' => 24]],
+    ['ipv4Configuration' => ['hostIpAddress' => '192.168.0.1', 'prefixLength' => 15]],
+    ['ipv4Configuration' => ['hostIpAddress' => 'fd00::1', 'prefixLength' => 24]],
+] as $override) check(unifi_network_detail(array_replace($goodDetail, $override), $n2) === null, 'an unusable network is dropped');
+check(rejects(fn() => unifi_network_detail(array_replace($goodDetail, ['id' => $n1]), $n2)) && rejects(fn() => unifi_network_detail('not an object', $n2)),
+    'details for a different network, or no object at all, are refused outright');
+$savedDetails = $netDetails; $netDetails[$n2] = $netDetails[$n1];
+check(unifi_networks($netReader, $uuid) === ['status' => 'invalid_response', 'list' => []], 'a details body for another network fails the whole read, never part of it');
+$netDetails = $savedDetails; $netDetails[$n4] = new UnifiReadError('rate_limited');
+check(unifi_networks($netReader, $uuid) === ['status' => 'rate_limited', 'list' => []], 'a failed details read returns no networks and says why');
+$netDetails = $savedDetails;
+$manyNets = array_map(static fn(int $i): array => ['id' => sprintf('0e000000-0000-4000-8000-%012d', $i), 'name' => 'Net', 'management' => 'GATEWAY',
+    'enabled' => true, 'vlanId' => $i + 1], range(1, MP_UNIFI_NETWORK_MAX + 1));
+$savedList = $netList; $netList = $manyNets; $netReads = [];
+check(unifi_networks($netReader, $uuid) === ['status' => 'too_many_networks', 'list' => []] && count($netReads) === 1, 'a site with too many networks is not read at all');
+$netList = $savedList;
+check(unifi_networks($netReader, '../x') === ['status' => 'invalid_request', 'list' => []], 'a malformed site id reads nothing');
+
+$t0 = 1800000000;
+$bare = ['version' => 2, 'devices' => [], 'clients' => [], 'uplinks' => ['status' => 'ok', 'observed_at' => null, 'refresh_failure' => '']];
+$first = unifi_snapshot_networks($bare, $netReader, $uuid, null, $t0);
+check($first['networks']['status'] === 'ok' && $first['networks']['observed_at'] === gmdate('Y-m-d H:i:s', $t0) && $first['networks']['refresh_failure'] === ''
+    && $first['networks']['attempted_at'] === gmdate('Y-m-d H:i:s', $t0)
+    && $first['networks']['site_id'] === $uuid && $first['networks']['list'] === $nets['list'], 'a complete read is saved with its time and site');
+check(unifi_networks_block($first['networks'], $uuid) === $first['networks'] && unifi_networks_block(json_encode($first['networks']), $uuid) === $first['networks'],
+    'a saved networks block passes the strict check, as an array or as JSON');
+check($first['devices'] === [] && $first['version'] === 2, 'the networks step only adds its own block');
+$netReads = [];
+$carried = unifi_snapshot_networks($bare, $netReader, $uuid, json_encode($first), $t0 + MP_UNIFI_NETWORK_REFRESH_SEC - 1);
+check($netReads === [] && $carried['networks'] === $first['networks'], 'networks read less than an hour ago are carried forward without reading');
+$netReads = [];
+$again = unifi_snapshot_networks($bare, $netReader, $uuid, json_encode($first), $t0 + MP_UNIFI_NETWORK_REFRESH_SEC);
+check(count($netReads) === 6 && $again['networks']['observed_at'] === gmdate('Y-m-d H:i:s', $t0 + MP_UNIFI_NETWORK_REFRESH_SEC), 'after an hour the networks are read again');
+$netReads = [];
+unifi_snapshot_networks($bare, $netReader, $uuid, json_encode($first), $t0 - 60);
+check(count($netReads) === 6, 'a saved read time in the future is not trusted as fresh');
+$otherSite = '0f000000-0000-4000-8000-000000000001'; $netReads = [];
+$moved = unifi_snapshot_networks($bare, $netReader, $otherSite, json_encode($first), $t0 + 60);
+check(count($netReads) === 6 && $moved['networks']['site_id'] === $otherSite, 'networks of another site are never carried over');
+$notSupported = static fn(string $path, int $offset): array => throw new UnifiReadError('not_supported');
+$kept = unifi_snapshot_networks($bare, $notSupported, $uuid, json_encode($first), $t0 + 7200);
+check($kept['networks']['status'] === 'ok' && $kept['networks']['observed_at'] === gmdate('Y-m-d H:i:s', $t0)
+    && $kept['networks']['attempted_at'] === gmdate('Y-m-d H:i:s', $t0 + 7200)
+    && $kept['networks']['refresh_failure'] === 'not_supported' && $kept['networks']['list'] === $first['networks']['list']
+    && unifi_networks_block($kept['networks'], $uuid) === $kept['networks'], 'a failed refresh keeps the last complete networks with their older time and says why');
+$netReads = [];
+$waiting = unifi_snapshot_networks($bare, $netReader, $uuid, json_encode($kept), $t0 + 7200 + MP_UNIFI_NETWORK_RETRY_SEC - 1);
+check(MP_UNIFI_NETWORK_RETRY_SEC === 1800 && $netReads === [] && $waiting['networks'] === $kept['networks'],
+    'after a failed read the networks are not asked for again for 30 minutes');
+$recovered = unifi_snapshot_networks($bare, $netReader, $uuid, json_encode($kept), $t0 + 7200 + MP_UNIFI_NETWORK_RETRY_SEC);
+check(count($netReads) === 6 && $recovered['networks']['refresh_failure'] === ''
+    && $recovered['networks']['observed_at'] === gmdate('Y-m-d H:i:s', $t0 + 7200 + MP_UNIFI_NETWORK_RETRY_SEC), 'after 30 minutes they are read again and recover');
+$budget = unifi_snapshot_networks($bare, static fn(string $path, int $offset): array => throw new UnifiReadError('reader_budget'), $uuid, json_encode($first), $t0 + 7200);
+$netReads = [];
+$afterBudget = unifi_snapshot_networks($bare, $netReader, $uuid, json_encode($budget), $t0 + 7500);
+check($budget['networks']['refresh_failure'] === 'reader_budget' && count($netReads) === 6 && $afterBudget['networks']['refresh_failure'] === '',
+    'a read cut short by the worker\'s own budget tries again at the next refresh');
+$netReads = [];
+unifi_snapshot_networks($bare, $netReader, $uuid, json_encode($kept), $t0 + 7100);
+check(count($netReads) === 6, 'a failed-read time in the future never holds reading off');
+$none = unifi_snapshot_networks($bare, $notSupported, $uuid, null, $t0);
+check($none['networks'] === ['status' => 'not_supported', 'observed_at' => null, 'attempted_at' => gmdate('Y-m-d H:i:s', $t0), 'refresh_failure' => '',
+    'site_id' => $uuid, 'list' => []] && unifi_networks_block($none['networks'], $uuid) === $none['networks'], 'with no complete read yet, a failure is recorded with no networks');
+$netReads = [];
+$noneWait = unifi_snapshot_networks($bare, $netReader, $uuid, json_encode($none), $t0 + 300);
+$noneRetry = unifi_snapshot_networks($bare, $netReader, $uuid, json_encode($none), $t0 + MP_UNIFI_NETWORK_RETRY_SEC);
+check($noneWait['networks'] === $none['networks'] && count($netReads) === 6 && $noneRetry['networks']['status'] === 'ok',
+    'with no complete read yet, a failure also waits 30 minutes before the next try');
+$older = $first['networks']; unset($older['attempted_at']);
+check(unifi_networks_block($older, $uuid)['attempted_at'] === null, 'a block saved before the try time existed is still read, with no try time');
+$broken = unifi_snapshot_networks($bare, static fn(string $path, int $offset): array => throw new TypeError('bug'), $uuid, json_encode($first), $t0 + 7200);
+check($broken['networks']['refresh_failure'] === 'invalid_response' && $broken['networks']['list'] === $first['networks']['list'],
+    'an unexpected error in the networks step never fails the refresh and keeps the last list');
+$entry = $first['networks']['list'][0];
+foreach ([
+    array_replace($first['networks'], ['site_id' => $otherSite]),
+    array_replace($first['networks'], ['observed_at' => '2026-13-45 99:00:00']),
+    array_replace($first['networks'], ['observed_at' => null]),
+    array_replace($first['networks'], ['attempted_at' => '2026-13-45 99:00:00']),
+    array_replace($first['networks'], ['attempted_at' => 1800000000]),
+    array_replace($first['networks'], ['status' => 'not_supported']),
+    array_replace($first['networks'], ['refresh_failure' => 'Bad Code']),
+    array_replace($none['networks'], ['list' => [$entry]]),
+    array_replace($first['networks'], ['list' => [$entry, $entry]]),
+    array_replace($first['networks'], ['list' => [array_replace($entry, ['cidr' => '8.8.8.0/24'])]]),
+    array_replace($first['networks'], ['list' => [array_replace($entry, ['cidr' => '192.168.0.1/24'])]]),
+    array_replace($first['networks'], ['list' => [array_replace($entry, ['management' => 'UNMANAGED'])]]),
+    array_replace($first['networks'], ['list' => [array_replace($entry, ['name' => "Office\x07"])]]),
+    array_replace($first['networks'], ['list' => [array_replace($entry, ['vlan_id' => '1'])]]),
+    array_replace($first['networks'], ['list' => [array_replace($entry, ['id' => strtoupper($entry['id'])])]]),
+    array_replace($first['networks'], ['list' => array_fill(0, MP_UNIFI_NETWORK_MAX + 1, $entry)]),
+    '{"site_id":', 42,
+] as $tampered) check(unifi_networks_block($tampered, $uuid) === null, 'a saved networks block that is not exactly valid is ignored');
+
 $viewRow = ['id' => 1, 'label' => '<script>bad()</script>', 'console_id' => $uuid, 'unifi_site_id' => $uuid,
     'available_sites_json' => '[]', 'snapshot_json' => json_encode($snapshot), 'is_enabled' => 1,
     'failure_code' => '', 'last_success_at' => '2020-01-01 00:00:00', 'local_site_id' => null, 'revision' => 1];
@@ -222,6 +388,23 @@ check(str_contains($html, 'Café &lt;script&gt;console&lt;/script&gt;') && !str_
 check(str_contains($html, 'Site · bbbbbbbb') && str_contains($html, 'Console name unavailable'), 'unmatched console shows explicit title fallback');
 check(substr_count($html, 'class="unifi-count-unknown">Not reported') === 6 && !str_contains($html, '>Online<'), 'absent saved counts never imply zero or live health');
 check(str_contains($html, 'name="site_id" value="' . $accountSite['siteId'] . '"') && str_contains($html, 'for="unifi-client-' . $accountSite['siteId'] . '"'), 'tile mapping retains exact site identity and labelled keyboard control');
+$netView = ['id' => 2, 'label' => 'Office', 'console_id' => $uuid, 'unifi_site_id' => $uuid, 'available_sites_json' => '[]',
+    'snapshot_json' => json_encode($first), 'is_enabled' => 1, 'failure_code' => '', 'last_success_at' => gmdate('Y-m-d H:i:s'),
+    'local_site_id' => null, 'revision' => 1];
+ob_start(); render_unifi_page(['id' => 11, 'name' => 'Customer'], [$netView], [], [], 'csrf', true, null); $html = ob_get_clean();
+check(str_contains($html, 'Networks (4) · read every hour') && str_contains($html, '192.168.4.0/24') && str_contains($html, '10.20.0.0/22')
+    && str_contains($html, 'No address range in UniFi') && str_contains($html, 'Turned off in UniFi')
+    && !str_contains($html, '<script>alert(1)') && str_contains($html, '&lt;script&gt;alert(1)&lt;/script&gt;'), 'saved networks render escaped, with their range, VLAN and state');
+$netView['snapshot_json'] = json_encode($kept);
+ob_start(); render_unifi_page(['id' => 11, 'name' => 'Customer'], [$netView], [], [], 'csrf', true, null); $html = ob_get_clean();
+check(str_contains($html, e(unifi_networks_message('not_supported'))) && str_contains($html, '192.168.4.0/24'), 'a kept list still shows, with why the last read failed');
+$netView['snapshot_json'] = json_encode($none);
+ob_start(); render_unifi_page(['id' => 11, 'name' => 'Customer'], [$netView], [], [], 'csrf', true, null); $html = ob_get_clean();
+check(str_contains($html, 'Networks (0)') && str_contains($html, e(unifi_networks_message('not_supported'))) && !str_contains($html, 'Networks in saved inventory'),
+    'with no complete read, only the reason shows');
+$netView['snapshot_json'] = json_encode(array_replace($first, ['networks' => array_replace($first['networks'], ['site_id' => $otherSite])]));
+ob_start(); render_unifi_page(['id' => 11, 'name' => 'Customer'], [$netView], [], [], 'csrf', true, null); $html = ob_get_clean();
+check(str_contains($html, 'have not been read yet') && !str_contains($html, '192.168.4.0/24'), 'networks saved for another site are never shown');
 echo "UniFi unit and rendering checks passed.\n";
 
 // Source navigation preserves role-specific destinations and isolates the display filter.

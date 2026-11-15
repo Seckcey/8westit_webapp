@@ -56,8 +56,13 @@ try{
  $pdo->exec("UPDATE agents SET local_ip='' WHERE id=10");
  lim_t('with no known collector address nothing is scanned',($claim(0,$only(1))['status']??'')==='no_assignment');
  $pdo->prepare("INSERT INTO lan_nodes(client_id,agent_id,ip,matched_agent_id,last_seen_at)VALUES(1,11,'192.168.0.20',10,?)")->execute([$at(-3600)]);
+ /* Device scan for more VLANs: only the computer's current local_ip is its own address. A LAN-scan
+    sighting (up to 7 days old) counts only for nearness, so a computer that moved stops scanning its
+    old network as its own at once. */
+ lim_t('a LAN-scan sighting alone is never the collector\'s own address',($claim(0,$only(1))['status']??'')==='no_assignment');
+ $pdo->exec("UPDATE agents SET local_ip='192.168.0.20' WHERE id=10");
  $granted=$claim(0,$only(1));$lease=$granted['lease']??[];
- lim_t('the address another agent saw for the collector counts as its own',($granted['status']??'')==='assigned'&&($lease['profile_id']??0)===1);
+ lim_t('the collector\'s current address makes its own network scannable',($granted['status']??'')==='assigned'&&($lease['profile_id']??0)===1);
  lim_t('the lease carries gentle scan limits for the agent',($lease['limits']??null)===['max_concurrency'=>8,'timeout_ms'=>1500,'retries'=>1,'deadline_sec'=>150,'max_hosts'=>1024]);
  /* What the collector API sends: the claim's limits win over the discovery-only defaults. */
  lim_t('the collector API sends the claim\'s gentle limits, not the discovery-only defaults',
@@ -88,7 +93,8 @@ try{
  /* Daily cap: 24 scans already started on the claim's UTC day (just before it, so never across midnight). */
  $claimDay=$clock->modify('+'.(61*60).' seconds');$midnight=$claimDay->setTime(0,0,0)->format('Y-m-d H:i:s');
  $count=$pdo->prepare('SELECT COUNT(*) FROM network_scan_runs WHERE tenant_id=1 AND queued_at>=?');$count->execute([$midnight]);
- $run=$pdo->prepare("INSERT INTO network_scan_runs(tenant_id,profile_id,collector_agent_id,run_status,queued_at,started_at,finished_at,failure_code)VALUES(1,7,10,'cancelled',?,?,?,'lease_released')");
+ /* The filler runs belong to no collector, so the 10-minute gap between one computer's scans plays no part here. */
+ $run=$pdo->prepare("INSERT INTO network_scan_runs(tenant_id,profile_id,collector_agent_id,run_status,queued_at,started_at,finished_at,failure_code)VALUES(1,7,NULL,'cancelled',?,?,?,'lease_released')");
  for($i=(int)$count->fetchColumn();$i<MP_SNMP_DISCOVERY_DAILY_RUNS;$i++)$run->execute([$at(61*60-60),$at(61*60-60),$at(61*60-59)]);
  lim_t('a tenant gets no more scans once 24 started today',($claim(61*60,$only(1))['status']??'')==='no_assignment');
  $pdo->exec('DELETE FROM network_scan_runs WHERE tenant_id=1 AND profile_id=7');
@@ -120,7 +126,7 @@ try{
  snmp_discovery_consent_record($pdo,1,1,10,1,'ALLOW_NETWORK_SCAN');
  $capAt=5*3600;$fresh($capAt);$capDay=$clock->modify("+$capAt seconds");$capMidnight=$capDay->setTime(0,0,0)->format('Y-m-d H:i:s');
  $count=$pdo->prepare('SELECT COUNT(*) FROM network_scan_runs WHERE tenant_id=1 AND queued_at>=?');$count->execute([$capMidnight]);
- $filler=$pdo->prepare("INSERT INTO network_scan_runs(tenant_id,profile_id,collector_agent_id,run_status,queued_at,started_at,finished_at,failure_code)VALUES(1,7,10,'cancelled',?,?,?,'lease_released')");
+ $filler=$pdo->prepare("INSERT INTO network_scan_runs(tenant_id,profile_id,collector_agent_id,run_status,queued_at,started_at,finished_at,failure_code)VALUES(1,7,NULL,'cancelled',?,?,?,'lease_released')");
  for($i=(int)$count->fetchColumn();$i<MP_SNMP_DISCOVERY_DAILY_RUNS-1;$i++)$filler->execute([$at($capAt-60),$at($capAt-60),$at($capAt-59)]);
  $firstCollector=$claim($capAt,$only(1));
  $secondCollector=snmp_collector_claim($pdo,11,$clock->modify("+$capAt seconds"),$settings,$only(10));

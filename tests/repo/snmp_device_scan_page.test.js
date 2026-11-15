@@ -53,11 +53,13 @@ test('computer names and status text reach the page only through e()', () => {
   }
 });
 
-test('audit rows from the Device scan library carry ids only', () => {
+test('audit rows from the Device scan library carry ids, counts and the rule only', () => {
   const audits = [...lib.matchAll(/mp_audit_write\([^;]*;/g)].map((m) => m[0]);
-  assert.strictEqual(audits.length, 2);
+  assert.strictEqual(audits.length, 4);
+  for (const action of ['snmp_device_scan_turned_on', 'snmp_device_scan_turned_off', 'snmp_device_scan_range_added', 'snmp_device_scan_range_removed'])
+    assert.ok(audits.some((a) => a.includes(`'${action}'`)), action);
   for (const a of audits) {
-    assert.doesNotMatch(a, /\$range|\$input|\$confirm|password|username|local_ip|label/);
+    assert.doesNotMatch(a, /\$range|\$cidr|\$input|\$confirm|\$phrase|\$name|password|username|local_ip|label/);
   }
   assert.match(lib, /snmp_client_credential_create\(\$tx,/, 'new logins go through the encrypted store inside the transaction');
   assert.match(lib, /'security_level'=>'auth_priv'/);

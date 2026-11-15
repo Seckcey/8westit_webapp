@@ -73,22 +73,23 @@ function unifi_open(array $row, #[\SensitiveParameter] array $config): string
 }
 
 /**
- * Most allowed reads are paged lists. The one exception is one adopted device's details
- * (getAdoptedDeviceDetails, GET /v1/sites/{siteId}/devices/{deviceId}), the only read endpoint in the
- * official Network API that reports a device's uplink parent. It is a single object, so it takes no
- * paging query and only offset 0.
+ * Most allowed reads are paged lists. The two exceptions are single objects, so they take no paging
+ * query and only offset 0: one adopted device's details (getAdoptedDeviceDetails, GET
+ * /v1/sites/{siteId}/devices/{deviceId}), the only read endpoint in the official Network API that
+ * reports a device's uplink parent, and one network's details (getNetworkDetails, GET
+ * /v1/sites/{siteId}/networks/{networkId}), the only one that reports a network's IPv4 range.
  */
 function unifi_read_url(string $console, string $path, int $offset = 0): string
 {
     unifi_console($console);
     $uuid = '[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}';
     $base = 'https://api.ui.com/v1/connector/consoles/' . rawurlencode($console) . '/proxy/network/integration';
-    if (preg_match('~^/v1/sites/' . $uuid . '/devices/' . $uuid . '$~D', $path) === 1) {
+    if (preg_match('~^/v1/sites/' . $uuid . '/(?:devices|networks)/' . $uuid . '$~D', $path) === 1) {
         if ($offset !== 0) throw new UnifiReadError('invalid_request');
         return $base . $path;
     }
     if ($offset < 0 || $offset > 10000
-        || preg_match('~^/v1/(?:sites|sites/' . $uuid . '/(?:devices|clients|wans))$~D', $path) !== 1) {
+        || preg_match('~^/v1/(?:sites|sites/' . $uuid . '/(?:devices|clients|wans|networks))$~D', $path) !== 1) {
         throw new UnifiReadError('invalid_request');
     }
     return $base . $path . '?offset=' . $offset . '&limit=200';
@@ -389,6 +390,212 @@ function unifi_snapshot_keep_uplinks(array $snapshot, mixed $previousJson): arra
     $snapshot['uplinks'] = ['status' => 'ok', 'observed_at' => $observed,
         'refresh_failure' => (string)$snapshot['uplinks']['status']];
     return $snapshot;
+}
+
+/** A site's networks are read at most once an hour, and only while it has at most this many. */
+const MP_UNIFI_NETWORK_REFRESH_SEC = 3600;
+const MP_UNIFI_NETWORK_MAX = 32;
+
+/** True only when the whole inclusive range is RFC 1918 private IPv4. */
+function unifi_private_range(int $start, int $end): bool
+{
+    foreach ([['10.0.0.0', 8], ['172.16.0.0', 12], ['192.168.0.0', 16]] as [$net, $bits]) {
+        $low = (int)ip2long($net); $high = $low + (1 << (32 - $bits)) - 1;
+        if ($start >= $low && $end <= $high) return true;
+    }
+    return false;
+}
+
+/**
+ * The canonical private IPv4 network for one address and prefix (8..30), for example 192.168.3.0/24
+ * for 192.168.3.1 and 24, or null. A range that is not wholly private (public, loopback, link-local,
+ * multicast or shared address space) is refused.
+ */
+function unifi_private_cidr(mixed $address, mixed $prefix): ?string
+{
+    if (!is_string($address) || !is_int($prefix) || $prefix < 8 || $prefix > 30
+        || filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) return null;
+    $value = ip2long($address);
+    if ($value === false || long2ip($value) !== $address) return null;
+    $size = 1 << (32 - $prefix); $start = $value - ($value % $size);
+    return unifi_private_range($start, $start + $size - 1) ? long2ip($start) . '/' . $prefix : null;
+}
+
+/**
+ * One network from getNetworkDetails (or, for an UNMANAGED network, its list row), or null when it
+ * cannot be used. Only display-safe fields are kept: id, name, VLAN, how UniFi manages it, whether it
+ * is on, and its private IPv4 range. DHCP, NAT, WAN and every other provider field are dropped.
+ * GATEWAY and SWITCH networks need ipv4Configuration.hostIpAddress and prefixLength (8..30) whose
+ * whole range is private. An UNMANAGED network is VLAN-only and has no range ('' here). A body for a
+ * different network is refused outright, so a confused reply never lands under the wrong id.
+ * @return array{id:string,name:string,vlan_id:?int,management:string,enabled:bool,cidr:string}|null
+ */
+function unifi_network_detail(mixed $detail, string $networkId): ?array
+{
+    if (!is_array($detail) || !unifi_uuid($detail['id'] ?? null) || strtolower($detail['id']) !== $networkId) {
+        throw new UnifiReadError('invalid_response');
+    }
+    $management = $detail['management'] ?? null;
+    if (!in_array($management, ['GATEWAY', 'SWITCH', 'UNMANAGED'], true) || !is_bool($detail['enabled'] ?? null)) return null;
+    $cidr = '';
+    if ($management !== 'UNMANAGED') {
+        $ipv4 = $detail['ipv4Configuration'] ?? null;
+        $cidr = is_array($ipv4) ? unifi_private_cidr($ipv4['hostIpAddress'] ?? null, $ipv4['prefixLength'] ?? null) : null;
+        if ($cidr === null) return null;
+    }
+    $vlan = $detail['vlanId'] ?? null;
+    return ['id' => $networkId, 'name' => trim(unifi_text($detail['name'] ?? '', 120)),
+        'vlan_id' => is_int($vlan) && $vlan >= 1 && $vlan <= 4094 ? $vlan : null,
+        'management' => $management, 'enabled' => $detail['enabled'], 'cidr' => $cidr];
+}
+
+/**
+ * Every usable network of one site, or none: a failed read never returns part of the list. The list
+ * (getNetworksOverviewPage) gives the ids; each GATEWAY or SWITCH network's range comes from its own
+ * details read. A site with more than MP_UNIFI_NETWORK_MAX networks is not read at all.
+ * @return array{status:string,list:list<array{id:string,name:string,vlan_id:?int,management:string,enabled:bool,cidr:string}>}
+ */
+function unifi_networks(callable $read, string $site): array
+{
+    if (!unifi_uuid($site)) return ['status' => 'invalid_request', 'list' => []];
+    $base = '/v1/sites/' . strtolower($site); $list = [];
+    try {
+        foreach (unifi_pages($read, $base . '/networks', MP_UNIFI_NETWORK_MAX) as $row) {
+            $id = strtolower($row['id']);
+            $network = ($row['management'] ?? null) === 'UNMANAGED'
+                ? unifi_network_detail($row, $id)
+                : unifi_network_detail($read($base . '/networks/' . $id, 0), $id);
+            if ($network !== null) $list[] = $network;
+        }
+    } catch (UnifiReadError $e) {
+        return ['status' => $e->reason === 'capacity_exceeded' ? 'too_many_networks' : $e->reason, 'list' => []];
+    }
+    usort($list, static fn(array $a, array $b): int
+        => [$a['vlan_id'] ?? 4095, $a['name'], $a['id']] <=> [$b['vlan_id'] ?? 4095, $b['name'], $b['id']]);
+    return ['status' => 'ok', 'list' => $list];
+}
+
+/** One saved network entry, checked strictly, or null. */
+function unifi_network_stored(mixed $network): ?array
+{
+    if (!is_array($network) || !unifi_uuid($network['id'] ?? null) || strtolower($network['id']) !== $network['id']
+        || !is_string($network['name'] ?? null) || trim(unifi_text($network['name'], 120)) !== $network['name']
+        || !in_array($network['management'] ?? null, ['GATEWAY', 'SWITCH', 'UNMANAGED'], true)
+        || !is_bool($network['enabled'] ?? null) || !array_key_exists('vlan_id', $network)
+        || !($network['vlan_id'] === null || (is_int($network['vlan_id']) && $network['vlan_id'] >= 1 && $network['vlan_id'] <= 4094))
+        || !is_string($network['cidr'] ?? null)) return null;
+    if ($network['management'] === 'UNMANAGED') {
+        if ($network['cidr'] !== '') return null;
+    } elseif (preg_match('~^(\d{1,3}(?:\.\d{1,3}){3})/(\d{1,2})$~D', $network['cidr'], $m) !== 1
+        || unifi_private_cidr($m[1], (int)$m[2]) !== $network['cidr']) {
+        return null;
+    }
+    return ['id' => $network['id'], 'name' => $network['name'], 'vlan_id' => $network['vlan_id'],
+        'management' => $network['management'], 'enabled' => $network['enabled'], 'cidr' => $network['cidr']];
+}
+
+/** After a failed networks read, the next try waits this long (a read cut short by the worker's own budget does not). */
+const MP_UNIFI_NETWORK_RETRY_SEC = 1800;
+
+/** True for a saved 'Y-m-d H:i:s' UTC time, exactly as written. */
+function unifi_networks_time(mixed $value): bool
+{
+    $at = is_string($value) ? DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $value, new DateTimeZone('UTC')) : false;
+    return $at !== false && $at->format('Y-m-d H:i:s') === $value;
+}
+
+/** Seconds since a saved time, or null when there is none or it lies in the future (never trusted). */
+function unifi_networks_age(?string $at, int $now): ?int
+{
+    if ($at === null || !unifi_networks_time($at)) return null;
+    $age = $now - (new DateTimeImmutable($at, new DateTimeZone('UTC')))->getTimestamp();
+    return $age >= 0 ? $age : null;
+}
+
+/**
+ * A saved networks block (an array or its JSON), checked strictly, or null. Only a block read from
+ * this exact site counts. attempted_at is the time of the last read, complete or not (null on blocks
+ * saved before it existed). It has one of three shapes:
+ * - a complete read: status ok, observed_at set, refresh_failure '';
+ * - a failed refresh after a complete one: status ok, the last complete list and its older
+ *   observed_at, and refresh_failure saying why;
+ * - no complete read yet: status is the failure, observed_at null, refresh_failure '', no networks.
+ * @return array{status:string,observed_at:?string,attempted_at:?string,refresh_failure:string,site_id:string,list:list<array{id:string,name:string,vlan_id:?int,management:string,enabled:bool,cidr:string}>}|null
+ */
+function unifi_networks_block(mixed $block, string $site): ?array
+{
+    if (is_string($block)) {
+        try { $block = json_decode($block, true, 8, JSON_THROW_ON_ERROR); } catch (Throwable $e) { return null; }
+    }
+    if (!is_array($block) || !unifi_uuid($site) || ($block['site_id'] ?? null) !== strtolower($site)) return null;
+    $status = $block['status'] ?? null; $failure = $block['refresh_failure'] ?? null;
+    $observed = $block['observed_at'] ?? null; $attempted = $block['attempted_at'] ?? null;
+    if (!is_string($status) || preg_match('/^[a-z_]{1,40}$/D', $status) !== 1
+        || !is_string($failure) || preg_match('/^[a-z_]{0,40}$/D', $failure) !== 1) return null;
+    if (($observed !== null && !unifi_networks_time($observed)) || ($attempted !== null && !unifi_networks_time($attempted))) return null;
+    $list = $block['list'] ?? null;
+    if (!is_array($list) || !array_is_list($list) || count($list) > MP_UNIFI_NETWORK_MAX) return null;
+    if ($status === 'ok' ? $observed === null : ($observed !== null || $failure !== '' || $list !== [])) return null;
+    $clean = []; $ids = [];
+    foreach ($list as $entry) {
+        $network = unifi_network_stored($entry);
+        if ($network === null || isset($ids[$network['id']])) return null;
+        $ids[$network['id']] = true; $clean[] = $network;
+    }
+    return ['status' => $status, 'observed_at' => $observed, 'attempted_at' => $attempted, 'refresh_failure' => $failure,
+        'site_id' => strtolower($site), 'list' => $clean];
+}
+
+/**
+ * Add the site's networks to a fresh snapshot. The saved block is carried forward without reading
+ * while its complete read is under MP_UNIFI_NETWORK_REFRESH_SEC old, or for MP_UNIFI_NETWORK_RETRY_SEC
+ * after a failed read, so a console that refuses, limits or times out is not asked up to 33 times
+ * every 5 minutes. A read cut short by the worker's own budget (reader_budget) tries again at the next
+ * refresh. Otherwise the networks are read again; if that fails, the last complete list is kept with
+ * its older time and the failure is recorded. This step never fails the inventory refresh.
+ */
+function unifi_snapshot_networks(array $snapshot, callable $read, string $site, mixed $previousJson, ?int $now = null): array
+{
+    $now ??= time(); $previous = null;
+    if (is_string($previousJson) && $previousJson !== '') {
+        try { $decoded = json_decode($previousJson, true, 16, JSON_THROW_ON_ERROR); } catch (Throwable $e) { $decoded = null; }
+        $previous = is_array($decoded) ? unifi_networks_block($decoded['networks'] ?? null, $site) : null;
+    }
+    if ($previous !== null) {
+        $failure = $previous['status'] !== 'ok' ? $previous['status'] : $previous['refresh_failure'];
+        $sinceRead = unifi_networks_age($previous['observed_at'], $now);
+        $sinceTry = unifi_networks_age($previous['attempted_at'], $now);
+        if (($failure === '' && $sinceRead !== null && $sinceRead < MP_UNIFI_NETWORK_REFRESH_SEC)
+            || ($failure !== '' && $failure !== 'reader_budget' && $sinceTry !== null && $sinceTry < MP_UNIFI_NETWORK_RETRY_SEC)) {
+            $snapshot['networks'] = $previous;
+            return $snapshot;
+        }
+    }
+    try { $result = unifi_uuid($site) ? unifi_networks($read, $site) : ['status' => 'invalid_request', 'list' => []]; }
+    catch (Throwable $e) { $result = ['status' => 'invalid_response', 'list' => []]; }
+    $siteId = strtolower($site); $stamp = gmdate('Y-m-d H:i:s', $now);
+    if ($result['status'] === 'ok') {
+        $snapshot['networks'] = ['status' => 'ok', 'observed_at' => $stamp, 'attempted_at' => $stamp, 'refresh_failure' => '',
+            'site_id' => $siteId, 'list' => $result['list']];
+    } elseif ($previous !== null && $previous['status'] === 'ok') {
+        $snapshot['networks'] = array_replace($previous, ['attempted_at' => $stamp, 'refresh_failure' => $result['status']]);
+    } else {
+        $snapshot['networks'] = ['status' => $result['status'], 'observed_at' => null, 'attempted_at' => $stamp, 'refresh_failure' => '',
+            'site_id' => $siteId, 'list' => []];
+    }
+    return $snapshot;
+}
+
+/** Plain words for why a site's networks could not be read. */
+function unifi_networks_message(string $code): string
+{
+    return match ($code) {
+        'not_supported' => 'UniFi did not share this site\'s networks. Its UniFi Network version may be too old for this.',
+        'access_denied' => 'The UniFi key cannot read this site\'s networks. Check its Network permissions.',
+        'too_many_networks' => 'This site has more than ' . MP_UNIFI_NETWORK_MAX . ' networks, so its networks are not read.',
+        'rate_limited', 'reader_budget' => 'UniFi was busy. The networks will be read again shortly.',
+        default => 'The networks could not be read this time. A later refresh will try again.',
+    };
 }
 
 function unifi_error_message(string $code): string

@@ -439,7 +439,16 @@ try{
         (id,tenant_id,client_id,site_id,credential_id,name,cidrs_json,protocol_policy,discovery_interval_min,polling_interval_sec,max_hosts,is_enabled)
         VALUES(6,1,12,112,8,'client12-lan',JSON_ARRAY('10.0.0.0/24'),'v3_only',360,300,256,1)");
     $pdo->exec("INSERT INTO network_collectors(id,tenant_id,profile_id,agent_id,collector_role,priority_rank,is_enabled)VALUES(10,1,6,20,'primary',1,1)");
-    snmp_discovery_consent_record($pdo,1,12,6,1,'SCAN 10.0.0.0/24');
+    /* Client 12 scans three networks (Device scan for more VLANs): its own and two routed ones near
+       it, each its own profile and lease, all under one typed permission. */
+    foreach([[13,11,'10.0.1.0/24'],[14,12,'10.0.2.0/24']]as[$pid,$cid,$cidr]){
+        $pdo->prepare("INSERT INTO network_scan_profiles
+            (id,tenant_id,client_id,site_id,credential_id,name,cidrs_json,protocol_policy,discovery_interval_min,polling_interval_sec,max_hosts,is_enabled,created_by)
+            VALUES(?,1,12,NULL,8,?,JSON_ARRAY(?),'v3_only',360,300,256,1,1)")->execute([$pid,'Device scan '.$cidr,$cidr]);
+        $pdo->prepare("INSERT INTO network_collectors(id,tenant_id,profile_id,agent_id,collector_role,priority_rank,is_enabled)VALUES(?,1,?,20,'primary',1,1)")->execute([$cid,$pid]);
+    }
+    $multi='SCAN 10.0.0.0/24 10.0.1.0/24 ROUTED 10.0.2.0/24 ROUTED';
+    foreach([6,13,14]as$pid)snmp_discovery_consent_record($pdo,1,12,$pid,1,$multi);
     $writeState(snmp_health_admission_with_opt_in(snmp_health_admission_with_opt_in($admission,'interfaces_enabled',[1]),
         'lldp_topology_enabled',[2]));
     $setSnmp(array_replace($health,['discovery_enabled'=>true,'interfaces_enabled'=>true,'lldp_topology_enabled'=>true]));
@@ -476,9 +485,88 @@ try{
     ox_t('the other client\'s scan renews while its consent holds and stops once revoked, with health untouched',
         ($renew7['status']??'')==='renewed'&&($renewRevoked['status']??'')==='invalid_lease'
         &&snmp_health_runtime_ready(null,$pdo)===true);
+    /* Its routed networks (ROUTED in the typed permission) are scanned too, one per lease, and renew
+       through the production path. */
+    $routedScan=snmp_collector_claim($pdo,20);
+    $routedRenew=($routedScan['status']??'')==='assigned'
+        ?snmp_collector_renew($pdo,20,(string)$routedScan['lease']['lease_token'],null,null,(int)$routedScan['lease']['generation']):[];
+    ox_t('the other client\'s routed network is scanned on its own lease and renews through the production path, with health untouched',
+        ($routedScan['status']??'')==='assigned'&&(int)$routedScan['lease']['profile_id']===13&&$routedScan['lease']['cidrs']===['10.0.1.0/24']
+        &&($routedRenew['status']??'')==='renewed'&&snmp_health_runtime_ready(null,$pdo)===true
+        &&(int)$pdo->query('SELECT COUNT(*) FROM network_scan_profiles WHERE id IN (2,3) AND lease_owner_agent_id=20')->fetchColumn()===0);
+    if(($routedScan['status']??'')==='assigned')snmp_collector_release($pdo,20,(string)$routedScan['lease']['lease_token'],(int)$routedScan['lease']['generation']);
+    foreach([13,14]as$pid)snmp_discovery_consent_revoke($pdo,1,12,$pid,1);
     $writeState($admission);$setSnmp($health);
-    $pdo->exec('UPDATE network_collectors SET is_enabled=0 WHERE tenant_id=1 AND id=10');
-    $pdo->exec('UPDATE network_scan_profiles SET is_enabled=0 WHERE tenant_id=1 AND id=6');
+    $pdo->exec('UPDATE network_collectors SET is_enabled=0 WHERE tenant_id=1 AND id IN (10,11,12)');
+    $pdo->exec('UPDATE network_scan_profiles SET is_enabled=0 WHERE tenant_id=1 AND id IN (6,13,14)');
+
+    /* 6d. RPM's health is unchanged by scan networks on its own collector. Through the real config
+       file and admission, with scanning on: no consent, then one, then six consented networks on
+       agent 10 (its own network and five routed ones). Each time a full health cycle runs (claim,
+       materialize, a mid-run renewal, report) while any scan lease is held, a scan never starts
+       while health is due, one network at a time is scanned and renews, and no health lease is a scan's. */
+    $setSnmp(array_replace($health,['discovery_enabled'=>true]));
+    $nets=['192.168.0.0/24','192.168.1.0/24','192.168.2.0/24','192.168.3.0/24','192.168.4.0/24','192.168.5.0/24'];
+    foreach($nets as$i=>$cidr){
+        $pdo->prepare("INSERT INTO network_scan_profiles
+            (id,tenant_id,client_id,site_id,credential_id,name,cidrs_json,protocol_policy,discovery_interval_min,polling_interval_sec,max_hosts,is_enabled,created_by)
+            VALUES(?,1,11,NULL,7,?,JSON_ARRAY(?),'v3_only',360,300,256,1,1)")->execute([15+$i,$i===0?'Device scan':'Device scan '.$cidr,$cidr]);
+        $pdo->prepare("INSERT INTO network_collectors(id,tenant_id,profile_id,agent_id,collector_role,priority_rank,is_enabled)VALUES(?,1,?,10,'primary',1,1)")
+            ->execute([15+$i,15+$i]);
+    }
+    $dueHealth=static fn():int=>(int)$pdo->query('SELECT COUNT(*) FROM network_device_poll_state WHERE tenant_id=1 AND device_id IN (1,2) AND next_poll_at<=UTC_TIMESTAMP()')->fetchColumn();
+    $healthCycle=static function()use($pdo,$bearer,$healthReport,$dueHealth):bool{
+        $pdo->exec("UPDATE network_device_poll_state SET last_attempt_at=UTC_TIMESTAMP()-INTERVAL 10 MINUTE,
+            last_success_at=IF(last_success_at IS NULL,NULL,UTC_TIMESTAMP()-INTERVAL 10 MINUTE),
+            last_failure_at=IF(last_failure_at IS NULL,NULL,UTC_TIMESTAMP()-INTERVAL 11 MINUTE),
+            next_poll_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE tenant_id=1 AND device_id IN (1,2)");
+        $ok=true;$rounds=0;
+        while($dueHealth()>0&&$rounds<2){
+            $rounds++;$claim=snmp_health_claim($pdo,10);if(($claim['status']??'')!=='assigned')return false;
+            $material=snmp_health_materialize_assignment($pdo,10,$bearer,$claim['lease']);
+            $renewed=snmp_health_pilot_renew($pdo,10,(string)$claim['lease']['lease_token'],(int)$claim['lease']['generation']);
+            $running=(string)$pdo->query('SELECT run_status FROM network_poll_runs WHERE id='.(int)$material['run_id'])->fetchColumn();
+            $stored=snmp_health_ingest_report($pdo,10,$healthReport($claim['lease'],$material));
+            snmp_collector_release($pdo,10,(string)$claim['lease']['lease_token'],(int)$claim['lease']['generation']);
+            $ok=$ok&&($renewed['status']??'')==='renewed'&&$running==='running'&&$stored!==[];
+        }
+        return$ok&&$rounds>0&&$dueHealth()===0;
+    };
+    $scanWhen=static function(int$nextPollSec)use($pdo):array{
+        $pdo->prepare('UPDATE network_device_poll_state SET next_poll_at=UTC_TIMESTAMP()+INTERVAL ? SECOND WHERE tenant_id=1 AND device_id IN (1,2)')->execute([$nextPollSec]);
+        return snmp_collector_claim($pdo,10);
+    };
+    $pdo->prepare('UPDATE agents SET last_seen_at=UTC_TIMESTAMP()+INTERVAL 60 SECOND WHERE id=10')->execute();
+    $cases=[];
+    foreach(['none'=>[],'one'=>[15],'six'=>[15,16,17,18,19,20]]as$case=>$consented){
+        foreach($consented as$pid)snmp_discovery_consent_record($pdo,1,11,$pid,1,$pid===15?'SCAN 192.168.0.0/24':'SCAN '.$nets[$pid-15].' ROUTED');
+        $pdo->exec('DELETE FROM network_scan_runs WHERE tenant_id=1 AND collector_agent_id=10');
+        $whileDue=$scanWhen(60);$scan=$scanWhen(600);$cycle=$healthCycle();
+        $scanRenew=($scan['status']??'')==='assigned'
+            ?snmp_collector_renew($pdo,10,(string)$scan['lease']['lease_token'],null,null,(int)$scan['lease']['generation']):[];
+        if(($scan['status']??'')==='assigned')snmp_collector_release($pdo,10,(string)$scan['lease']['lease_token'],(int)$scan['lease']['generation']);
+        $cases[$case]=['due'=>$whileDue['status']??'','scan'=>$scan['status']??'','profile'=>(int)($scan['lease']['profile_id']??0),
+            'cidrs'=>$scan['lease']['cidrs']??[],'renew'=>$scanRenew['status']??'','cycle'=>$cycle,
+            'health_leases'=>(int)$pdo->query('SELECT COUNT(*) FROM network_scan_profiles WHERE id IN (2,3) AND lease_owner_agent_id IS NOT NULL')->fetchColumn(),
+            'gate_open'=>snmp_health_monitoring_gate_status_current()['blocked']===false&&snmp_health_runtime_ready(null,$pdo)===true];
+    }
+    ox_t('with scanning on and no consent, a full health cycle with its mid-run renewal runs as before and nothing is scanned',
+        $cases['none']['due']==='no_assignment'&&$cases['none']['scan']==='no_assignment'&&$cases['none']['cycle']
+        &&$cases['none']['health_leases']===0&&$cases['none']['gate_open']);
+    /* The production shape: RPM's health /32s (profiles 2 and 3) sit inside its Device scan /24 (profile 15). */
+    ox_t('with one consented network on agent 10 holding its health /32s, health runs exactly the same while the scan lease is held, and the scan waits while health is due',
+        $cases['one']['due']==='no_assignment'&&$cases['one']['scan']==='assigned'&&$cases['one']['profile']===15&&$cases['one']['cidrs']===['192.168.0.0/24']
+        &&$cases['one']['renew']==='renewed'&&$cases['one']['cycle']&&$cases['one']['health_leases']===0&&$cases['one']['gate_open']);
+    ox_t('with six consented networks on agent 10 (its own and five routed), health runs exactly the same and one network is scanned at a time',
+        $cases['six']['due']==='no_assignment'&&$cases['six']['scan']==='assigned'&&$cases['six']['profile']===15&&$cases['six']['cidrs']===['192.168.0.0/24']
+        &&$cases['six']['renew']==='renewed'&&$cases['six']['cycle']&&$cases['six']['health_leases']===0&&$cases['six']['gate_open']
+        &&($scanWhen(600)['status']??'')==='assigned');
+    $pdo->exec('UPDATE network_scan_profiles SET lease_owner_agent_id=NULL,lease_token_hash=NULL,lease_acquired_at=NULL,lease_renewed_at=NULL,lease_expires_at=NULL
+        WHERE tenant_id=1 AND id BETWEEN 15 AND 20');
+    foreach(range(15,20)as$pid)snmp_discovery_consent_revoke($pdo,1,11,$pid,1);
+    $pdo->exec('UPDATE network_collectors SET is_enabled=0 WHERE tenant_id=1 AND id BETWEEN 15 AND 20');
+    $pdo->exec('UPDATE network_scan_profiles SET is_enabled=0 WHERE tenant_id=1 AND id BETWEEN 15 AND 20');
+    $setSnmp($health);
 
     /* 7. Stop cancels interface and LLDP runs on the ongoing kind. */
     /* Past 6c's interface (15 min) and link-mapping (1 h) runs, so both are due again here. */
