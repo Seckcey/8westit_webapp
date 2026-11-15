@@ -229,27 +229,35 @@ Every scan, for every client, needs all of these, checked at each claim and rene
 - the client's own collector computer, on 1.26.24 or newer and recently seen;
 - each range private and at most a /22, and shown to be the client's by one of these rules (Device
   scan for more VLANs, Frank, 2026-11-15):
-  - **own:** it contains the collector's own address. That address is the agent's reported
-    `local_ip` or a recent LAN-scan sighting. The agent reports it itself, so this rule trusts the
-    agent; the consent for the exact ranges covers that;
+  - **own:** it contains the collector's current address, its reported `local_ip`. The agent
+    reports it itself, so this rule trusts the agent; the consent for the exact ranges covers that.
+    A LAN-scan sighting of the computer never makes a range its own (it counts only for nearness
+    below), so a computer that moved stops scanning its old network as its own at once;
   - **unifi:** it lies inside an enabled network of the client's own enabled UniFi connection
     (same tenant and client), whose network list was read from the connection's current site
-    within the last 24 hours, and the collector's address is inside a network of that same list;
+    within the last 24 hours, and the collector's current address is inside a network of that list;
   - **computer:** another computer of the same tenant and client (not archived, never reclaimed,
-    seen in the last 7 days) is on it, and it is in the same /16 as the collector's address;
-  - **typed:** it is in the same /16 as the collector's address and its consent says `ROUTED`
-    right after it, so the admin knowingly stated it is the client's;
-- no overlap with a range of another of the client's consented scans whose consent is older (the
-  older one keeps scanning), and at most 6 ranges and 4,096 addresses per client, older consents
-  counted first;
-- a range beyond the collector's own network (any rule but **own**) never overlaps another
-  client's active scan range anywhere in the tenant. Clients at different places often reuse the
-  same private LAN, so a range that holds the collector's address is not checked against other
-  clients (`MP_SNMP_DISCOVERY_OVERLAP_INCLUDES_OWN`).
+    seen in the last 7 days) is on it, and it is in the same /16 as the collector's address (or a
+    recent sighting of it);
+  - **typed:** it is in that same /16 and its consent says `ROUTED` right after it, so the admin
+    knowingly stated it is the client's;
+- within a client, only its Device scan networks are compared: a Device scan network may not
+  overlap another one whose consent is older (the older one keeps scanning), and a client has at
+  most 6 of them and 4,096 addresses, older consents counted first. A Device scan network is a
+  profile the page made: named `Device scan` or `Device scan <its range>`, scanned every 360
+  minutes, with a creator. The client's health profiles (its /32s inside a scanned /24) and any
+  other scan never block one and are never blocked by one, as in phase 1;
+- a range added beyond the collector's own network (unifi, computer or typed) never overlaps any
+  range of another client anywhere in the tenant: its enabled scan or health profiles (with or
+  without a consent), every profile health has used (even turned off) and every health target the
+  admission names. The computer's own network is exempt (`MP_SNMP_DISCOVERY_OWN_NETWORK_EXEMPT`):
+  clients at different places often reuse the same private LAN, so two clients' identical own
+  networks are both allowed.
 
-The range rules are checked again at every renewal, so a UniFi list that goes stale, a connection
-that is paused or moved, or another client's overlapping range stops a scan at its next renewal.
-Health renewals never run them.
+The range rules are checked again at every renewal, so a scan stops at its next renewal when the
+computer moves off its own network, the other computer is archived or reclaimed, the UniFi list
+goes stale or its connection is paused or moved, or another client's overlapping range appears.
+The page says which. Health renewals never run these checks.
 
 **Health first.** A collector holding any live lease (health, port listing, link mapping or a
 scan) gets no scan. On the collector the health admission names, a scan also waits while an
@@ -308,7 +316,8 @@ admin then picks an SNMPv3 authPriv login and types it. In one transaction that 
 its own Device scan profile (`Device scan`, then `Device scan <range>`) with the chosen computer as
 its only collector, records the consent on each, and revokes and disables any network that left
 the list. A permission that would not fit its 128 characters is refused, never shortened. **Stop
-device scan** revokes every network's consent, stops any scan in progress and disables the rows.
+device scan** revokes every network's consent, stops any scan in progress and disables the rows. It
+never touches a hand-made profile that only borrows the name, or one health uses.
 The tab lists each network with what admits it and its last scan, and says in plain words why one
 is not scanning right now. Audit rows: `snmp_device_scan_range_added` and `_removed` per network,
 with its rule (`own`, `unifi`, `computer`, `typed`), and `snmp_device_scan_turned_on` with counts.
