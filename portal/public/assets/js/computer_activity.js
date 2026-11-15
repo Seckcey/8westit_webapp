@@ -51,7 +51,7 @@
     Object.keys(parsed).forEach(function (key) {
       var job = parsed[key];
       if (/^[0-9]+$/.test(key) && Array.isArray(job) && typeof job[0] === 'string' && typeof job[2] === 'string'
-          && typeof job[1] === 'string' && /^native_device\.php\?id=[0-9]+&tab=activity&job=[0-9]+#result-[0-9]+$/.test(job[1])) jobs[key] = job;
+          && typeof job[1] === 'string' && /^agent\.php\?id=[0-9]+&tab=activity&job=[0-9]+#result-[0-9]+$/.test(job[1])) jobs[key] = job;
     });
     return { platform: platform, jobs: jobs };
   }
