@@ -14,6 +14,7 @@ require_once __DIR__ . '/../../lib/realtime.php';
 require_once __DIR__ . '/../../lib/update.php';
 require_once __DIR__ . '/../../lib/enrollment_evidence.php';
 require_once __DIR__ . '/../../lib/customer_portal.php';
+require_once __DIR__ . '/../../lib/rt_hello.php';   // the token-rotation marker (hello v2)
 enforce_https();
 
 // Brute-force backstop: enrollment keys are 256-bit (unguessable), but failure floods still
@@ -168,11 +169,14 @@ try {
     }
 
     // Every mutation and its audit row commit together under the key-derived tenant scope.
-    $agentId = tenant_scope($tenantId, function () use ($pdo, $existing, $tenantId, $tokenHash, $hostname, $osName, $osVer, $ver, $ek, $kSite, $kTags, $displayName, $uid) {
+    // A hello-v2 agent's fresh token never reaches the RT backend: record that (server-side only)
+    // so it, and only it, can later be handed the terminal key. Older versions store NULL as before.
+    $enrollCaps = mp_enroll_capabilities_json($ver);
+    $agentId = tenant_scope($tenantId, function () use ($pdo, $existing, $tenantId, $tokenHash, $hostname, $osName, $osVer, $ver, $ek, $kSite, $kTags, $displayName, $uid, $enrollCaps) {
         if ($existing) {
             $stmt = $pdo->prepare(
                 'UPDATE agents SET auth_token_hash=?, hostname=?, os_name=?, os_version=?,
-                    agent_version=?, capabilities_json=NULL, rustdesk_status_json=NULL,
+                    agent_version=?, capabilities_json=?, rustdesk_status_json=NULL,
                     client_id=COALESCE(client_id, ?),
                     site = CASE WHEN site = \'\' THEN ? ELSE site END,
                     tags = CASE WHEN tags = \'\' THEN ? ELSE tags END,
@@ -181,17 +185,17 @@ try {
             );
             // Re-attachment can replace the installed binary. Clear the previous build's claimed
             // execution surface and remote generation until this installation sends fresh facts.
-            $stmt->execute([$tokenHash, $hostname, $osName, $osVer, $ver, $ek['client_id'],
+            $stmt->execute([$tokenHash, $hostname, $osName, $osVer, $ver, $enrollCaps, $ek['client_id'],
                             $kSite, $kTags, $existing['id'], $tenantId]);
             $agentId = (int)$existing['id'];
         } else {
             $stmt = $pdo->prepare(
                 'INSERT INTO agents (tenant_id, client_id, site, tags, agent_uid, auth_token_hash, hostname, display_name,
-                    os_name, os_version, agent_version, last_seen_at)
-                 VALUES (?,?,?,?,?,?,?,?,?,?,?,NOW())'
+                    os_name, os_version, agent_version, capabilities_json, last_seen_at)
+                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,NOW())'
             );
             $stmt->execute([$tenantId, $ek['client_id'], $kSite, $kTags, $uid, $tokenHash, $hostname, $displayName,
-                            $osName, $osVer, $ver]);
+                            $osName, $osVer, $ver, $enrollCaps]);
             $agentId = (int)$pdo->lastInsertId();
         }
         if ($agentId <= 0) throw new RuntimeException('enrollment agent mutation failed');

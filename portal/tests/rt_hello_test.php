@@ -1,0 +1,55 @@
+<?php
+/**
+ * lib/rt_hello.php: the agent's realtime hello v2 credential and the server-only token-rotation marker.
+ * Pure, no database, no network.
+ *
+ *   php portal/tests/rt_hello_test.php
+ *
+ * What matters:
+ *   - the credential matches the reference value the RT backend's JS suite and the agent's C# harness pin;
+ *   - it is compared in constant time and refuses any other uid, token, case or shape;
+ *   - the rotation marker can be written only by enroll.php (a hello-v2 version) and is never taken
+ *     from an agent's own claim, while a stored marker survives every heartbeat.
+ */
+declare(strict_types=1);
+if (PHP_SAPI !== 'cli') exit(2);
+require_once __DIR__ . '/../lib/rt_hello.php';
+
+$count = 0;
+function hello_check(bool $ok, string $why): void { global $count; if (!$ok) throw new RuntimeException($why); ++$count; }
+
+$digest = hash('sha256', str_repeat('0123456789abcdef', 4));   // = agents.auth_token_hash of the sample agent
+$uid    = '6f1c2a40-7d1e-4c55-9b0a-2f3e4d5c6b7a';
+$cred   = '4bdf2285aa90b656d42d1d29f1a4ad3b6c69a42d3f01cbebe32e187f259afa00';
+
+hello_check(MP_RT_HELLO_CONTEXT === 'milepost-rt-hello-v1|', 'the context is pinned');
+hello_check(mp_rt_hello_cred($digest, $uid) === $cred, 'the credential matches the cross-language reference value');
+hello_check(mp_rt_hello_cred_ok($digest, $uid, $cred), 'the right credential is accepted');
+hello_check(!mp_rt_hello_cred_ok($digest, '6f1c2a40-7d1e-4c55-9b0a-2f3e4d5c6b7b', $cred), 'another uid is refused');
+hello_check(!mp_rt_hello_cred_ok(hash('sha256', 'rotated'), $uid, $cred), 'after rotation the old credential is refused');
+hello_check(!mp_rt_hello_cred_ok($digest, $uid, strtoupper($cred)), 'upper-case hex is refused');
+hello_check(!mp_rt_hello_cred_ok($digest, $uid, ''), 'an empty credential is refused');
+hello_check(!mp_rt_hello_cred_ok($digest, $uid, $digest), 'the token hash itself is not a credential');
+hello_check(!mp_rt_hello_cred_ok($digest, $uid, str_repeat('0', 64)), 'a guessed credential is refused');
+hello_check(mp_rt_hello_cred('', $uid) === '' && mp_rt_hello_cred($digest, 'bad uid!') === '', 'unusable inputs build nothing');
+hello_check(mp_rt_hello_uid_ok($uid) && !mp_rt_hello_uid_ok('') && !mp_rt_hello_uid_ok(str_repeat('a', 65)) && !mp_rt_hello_uid_ok("a'b"),
+    'agent_uid shape');
+hello_check(strpos($cred, $digest) === false && strpos($cred, substr($digest, 0, 16)) === false, 'the credential does not reveal the token hash');
+
+// The rotation marker.
+hello_check(mp_enroll_capabilities_json('1.27.0') === '["token_rotated_v2"]', 'enrolling 1.27.0 records the marker');
+hello_check(mp_enroll_capabilities_json('1.30.2') === '["token_rotated_v2"]', 'enrolling a later version records the marker');
+hello_check(mp_enroll_capabilities_json('1.26.24') === null, 'an older version stores NULL, as before');
+hello_check(mp_enroll_capabilities_json('') === null && mp_enroll_capabilities_json('1.27.0-beta') === null
+    && mp_enroll_capabilities_json('9') === null, 'an unparseable version never gets the marker');
+hello_check(mp_token_rotated('["token_rotated_v2"]') && mp_token_rotated('["exec","token_rotated_v2"]'), 'a stored marker is seen');
+hello_check(!mp_token_rotated(null) && !mp_token_rotated('') && !mp_token_rotated('[]') && !mp_token_rotated('{"token_rotated_v2":1}')
+    && !mp_token_rotated('not json'), 'nothing else counts as the marker');
+hello_check(mp_heartbeat_keep_rotation(['exec', 'token_rotated_v2'], null) === ['exec'], 'an agent cannot claim the marker');
+hello_check(mp_heartbeat_keep_rotation(['exec', 'terminal'], '["token_rotated_v2"]') === ['exec', 'terminal', 'token_rotated_v2'],
+    'a stored marker survives the heartbeat');
+hello_check(mp_heartbeat_keep_rotation(['token_rotated_v2', 'token_rotated_v2'], '["token_rotated_v2"]') === ['token_rotated_v2'],
+    'the marker is stored once');
+hello_check(mp_heartbeat_keep_rotation([], '["exec"]') === [], 'no stored marker, none added');
+
+echo "RT hello v2: $count checks passed\n";

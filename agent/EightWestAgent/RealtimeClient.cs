@@ -593,12 +593,31 @@ namespace EightWest.Agent
         // ────────────────────────────────────────────────────────────────────
         //  Outbound message builders.
         // ────────────────────────────────────────────────────────────────────
+        /// <summary>
+        /// Hello v2 (docs/TERMINAL_USER_SHELL_DESIGN.md §6.1): the realtime backend never receives the
+        /// bearer token. The hello carries a credential derived from it instead:
+        /// lowercase-hex HMAC-SHA256(key: raw SHA-256(token), msg: "milepost-rt-hello-v1|" + agent_uid).
+        /// The portal recomputes it from the stored token hash. Nothing that authenticates to the
+        /// portal's agent endpoints can be built from it.
+        /// </summary>
+        public static string RtHelloCredential(string token, string agentUid)
+        {
+            byte[] digest;
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+                digest = sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(token ?? ""));
+            using (var hmac = new System.Security.Cryptography.HMACSHA256(digest))
+            {
+                var mac = hmac.ComputeHash(System.Text.Encoding.UTF8.GetBytes("milepost-rt-hello-v1|" + (agentUid ?? "")));
+                return BitConverter.ToString(mac).Replace("-", "").ToLowerInvariant();
+            }
+        }
+
         private Task SendHello(string token, CancellationToken ct)
         {
             var d = new Dictionary<string, object>
             {
                 ["agent_uid"] = _state.AgentUid ?? "",
-                ["token"] = token,
+                ["rt_cred"] = RtHelloCredential(token, _state.AgentUid ?? ""),
                 ["agent_version"] = Worker.Version,
                 ["caps"] = new[] { "metrics", "exec" },
                 ["min_metrics_interval"] = 2,

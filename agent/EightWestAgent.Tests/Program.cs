@@ -5932,6 +5932,21 @@ namespace EightWest.Agent.Tests
                    && timeoutResult.SafeSummary().Contains("timeout_exit=true"),
                 "structured timeout diagnostics distinguish kill request from confirmed exit");
 
+            Console.WriteLine("== RT hello v2: the credential the agent sends instead of its token ==");
+            {
+                // Pinned identically by portal/tests/rt_hello_test.php and realtime/backend/test/hello_v2.test.js.
+                string helloSample = string.Concat(Enumerable.Repeat("0123456789abcdef", 4));
+                const string sampleUid = "6f1c2a40-7d1e-4c55-9b0a-2f3e4d5c6b7a";
+                var helloCred = RealtimeClient.RtHelloCredential(helloSample, sampleUid);
+                Assert(helloCred == "4bdf2285aa90b656d42d1d29f1a4ad3b6c69a42d3f01cbebe32e187f259afa00",
+                    "hello v2 credential is HMAC-SHA256(raw sha256(token), \"milepost-rt-hello-v1|\" + uid) (pinned vector)");
+                Assert(!helloCred.Contains(helloSample.Substring(0, 16)), "the hello credential does not carry the token");
+                Assert(RealtimeClient.RtHelloCredential(helloSample, "6f1c2a40-7d1e-4c55-9b0a-2f3e4d5c6b7b") != helloCred,
+                    "the hello credential is bound to the agent uid");
+                Assert(RealtimeClient.RtHelloCredential(helloSample + "x", sampleUid) != helloCred,
+                    "a rotated token gives a different hello credential");
+            }
+
             Console.WriteLine("== Phase 6.4: terminal grant construction (byte-exact pins) ==");
             // The grant wire format is pinned in TerminalManager's header; the portal and the
             // backend must reproduce these exact vectors. The sample credential is a realistic

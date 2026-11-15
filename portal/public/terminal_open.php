@@ -36,6 +36,7 @@ require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping se
 require_once __DIR__ . '/../lib/realtime.php';
 require_once __DIR__ . '/../lib/capabilities.php';
 require_once __DIR__ . '/../lib/terminal_grant.php';
+require_once __DIR__ . '/../lib/rt_hello.php';
 
 enforce_https();
 $user = current_user();
@@ -128,7 +129,8 @@ if (!mp_agent_supports_capability($agent, 'terminal')) {
 // 'terminal_user' stored only while the agent reports the current key id, so the capability means
 // "holds the right key". With terminal.key_secret unset there is no key and no v2 at all.
 $termKey    = mp_term_agent_key($agent);
-$signedOpen = $termKey !== '' && mp_agent_supports_capability($agent, 'terminal_user');
+$signedOpen = $termKey !== '' && mp_agent_supports_capability($agent, 'terminal_user')
+    && mp_token_rotated($agent['capabilities_json'] ?? null);   // its token never reached the RT backend
 if ($mode !== 'system' && !$signedOpen) {
     json_err('This agent is too old for this shell — update the Milepost agent first.', 409);
 }

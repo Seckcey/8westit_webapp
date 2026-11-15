@@ -30,6 +30,7 @@ require_once __DIR__ . '/../../lib/lan.php';
 require_once __DIR__ . '/../../lib/policy.php';   // effective policy → monitor_services directive
 require_once __DIR__ . '/../../lib/capabilities.php';   // R3: capability advertise sanitize/store
 require_once __DIR__ . '/../../lib/terminal_grant.php'; // user shell: terminal key delivery + capability check
+require_once __DIR__ . '/../../lib/rt_hello.php';       // the server-only token-rotation marker
 require_once __DIR__ . '/../../lib/rustdesk.php';       // Windows v3 status-omission fail-closed floor
 require_once __DIR__ . '/../../lib/isolation.php';      // 6.1c: measured isolation state + events (pure)
 require_once __DIR__ . '/../../lib/alerts.php';         // 6.1c: latched alerts for agent-reported isolation events
@@ -87,7 +88,12 @@ if (isset($in['capabilities']) && is_array($in['capabilities'])) {
     // stored only while the agent reports the id of its current term_key; otherwise it is stripped
     // and the key goes back in THIS response (HTTPS, bearer-authenticated, never the realtime
     // socket). Neither the key nor the request/response body is logged or audited.
-    [$capSet, $termKeyToSend] = mp_term_heartbeat_key($capSet, $in['terminal_key_id'] ?? null, mp_term_agent_key($agent));
+    // The rotation marker is enroll.php's alone: never taken from the agent, kept when stored. The
+    // terminal key goes only to an agent that carries it (its token never reached the RT backend).
+    $rotated = mp_token_rotated($agent['capabilities_json'] ?? null);
+    [$capSet, $termKeyToSend] = mp_term_heartbeat_key($capSet, $in['terminal_key_id'] ?? null,
+        $rotated ? mp_term_agent_key($agent) : '');
+    $capSet = mp_heartbeat_keep_rotation($capSet, $agent['capabilities_json'] ?? null);
     // An explicit [] is meaningful: this build reports no execution surface, so clear any
     // capability set retained from an older installation. Only an ABSENT key preserves storage.
     $enc = json_encode(array_values($capSet), JSON_UNESCAPED_SLASHES);

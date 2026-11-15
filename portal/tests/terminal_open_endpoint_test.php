@@ -25,7 +25,8 @@ $root = sys_get_temp_dir() . '/mp-term-open-' . bin2hex(random_bytes(8));
 mkdir($root . '/public', 0700, true); mkdir($root . '/lib', 0700);
 copy(__DIR__ . '/../public/terminal_open.php', $root . '/public/terminal_open.php');
 copy(__DIR__ . '/../lib/terminal_grant.php', $root . '/lib/terminal_grant.php');
-$written = ['public/terminal_open.php', 'lib/terminal_grant.php', 'lib/auth.php', 'lib/tenancy.php', 'lib/realtime.php', 'lib/capabilities.php', 'run.php'];
+copy(__DIR__ . '/../lib/rt_hello.php', $root . '/lib/rt_hello.php');
+$written = ['public/terminal_open.php', 'lib/terminal_grant.php', 'lib/rt_hello.php', 'lib/auth.php', 'lib/tenancy.php', 'lib/realtime.php', 'lib/capabilities.php', 'run.php'];
 register_shutdown_function(static function () use ($root, $written): void {
     foreach ($written as $file) @unlink($root . '/' . $file);
     @rmdir($root . '/public'); @rmdir($root . '/lib'); @rmdir($root);
@@ -213,7 +214,11 @@ term_check($r['status'] === 200 && $r['audits'][0]['detail'] === 'mode=system re
 
 // Grant v2: only with terminal.key_secret set AND the agent's stored terminal_user capability.
 $seed = implode('-', ['synthetic', 'terminal', 'seed', 'for', 'this', 'test', 'only', '0001']);   // assembled: not a real value
-$v2 = ['caps' => ['terminal', 'terminal_user'], 'cfg' => ['terminal' => ['key_secret' => $seed]] + $base['cfg']];
+$rotatedAgent = ['capabilities_json' => '["terminal","terminal_user","token_rotated_v2"]'] + $agent;
+$v2 = ['caps' => ['terminal', 'terminal_user'], 'agent' => $rotatedAgent, 'cfg' => ['terminal' => ['key_secret' => $seed]] + $base['cfg']];
+$r = $run(['agent' => $agent] + $v2 + ['post' => $open, 'ack' => 'good']);
+term_check($r['status'] === 200 && $r['rt_calls'][0]['grant_version'] === 'v1',
+    'with the secret set but no rotation marker (its token may have reached the RT backend), only v1');
 $r = $run(['caps' => ['terminal', 'terminal_user'], 'post' => $open]);
 term_check($r['status'] === 200 && $r['rt_calls'][0]['grant_version'] === 'v1', 'with no key secret, even a terminal_user agent gets only v1');
 $r = $run($v2 + ['post' => $open, 'ack' => 'good']);

@@ -123,8 +123,13 @@ test('requeue locks tenant first and either returns to poll or expires and close
 });
 
 test('enrollment and heartbeat cannot retain a prior installation execution surface accidentally', () => {
-  assert.match(ENROLL, /agent_version=\?, capabilities_json=NULL, rustdesk_status_json=NULL,\s*client_id=COALESCE/,
+  // Hello v2 (docs/TERMINAL_USER_SHELL_DESIGN.md §6.1): the cell is still cleared of every claimed capability;
+  // it holds either NULL or only the server-only token-rotation marker, never an execution surface.
+  assert.match(ENROLL, /agent_version=\?, capabilities_json=\?, rustdesk_status_json=NULL,\s*client_id=COALESCE/,
     're-attachment must clear the prior binary capability set and remote-readiness generation');
+  assert.match(ENROLL, /\$enrollCaps = mp_enroll_capabilities_json\(\$ver\);/, 'the stored value comes only from the enrolling version');
+  const lib = fs.readFileSync(path.join(REPO_ROOT, 'portal/lib/rt_hello.php'), 'utf8');
+  assert.match(lib, /return json_encode\(\[MP_TOKEN_ROTATED_MARKER\]\);/, 'which is NULL or the rotation marker alone');
   assert.match(HEARTBEAT, /isset\(\$in\['capabilities'\]\) && is_array\(\$in\['capabilities'\]\)/);
   assert.match(HEARTBEAT, /json_encode\(array_values\(\$capSet\)/,
     'an explicit empty list must encode to [] rather than mean absent');

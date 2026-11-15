@@ -143,14 +143,24 @@ delivered and no v2 grant is minted; only the SYSTEM shell on the v1 grant is re
 
 The fix ships with the agent work (PR 3):
 
-- **RT hello v2:** the agent sends `agent_id` and `rt_cred = HMAC-SHA256(key: raw sha256(token),
-  'milepost-rt-hello-v1')`, never the raw token. The RT backend verifies it through the portal, which
-  recomputes it from the stored `auth_token_hash` and compares with `hash_equals`. No migration.
+- **RT hello v2:** the agent sends `agent_uid` and `rt_cred = HMAC-SHA256(key: raw sha256(token),
+  'milepost-rt-hello-v1|' + agent_uid)`, never the raw token. (The uid, not the integer id: the agent knows
+  its GUID, and `agents.agent_uid` is unique.) The RT backend forwards the pair to `verify_agent.php`, which
+  recomputes it from the stored `auth_token_hash` and compares with `hash_equals`; an unknown uid and a
+  wrong credential get the same answer. A rotated agent is refused on the raw-token path. No migration.
 - **Token rotation:** on first start with the new version the agent rotates its bearer token over HTTPS,
   so any token the backend may have captured stops working. `term_key` follows the new `auth_token_hash`.
 - **Key delivery only after rotation:** the portal hands out `term_key` only to an agent that has rotated
   on the new version, recorded by the rotation endpoint itself, not by the agent's own claim.
 - **Old agents** keep the raw-token hello and never get v2 or a key.
+- **Rotation is one re-enrollment** through `enroll.php`, with the enrollment key from the registry (the one
+  credential the RT backend never sees). The marker is `token_rotated_v2` in `capabilities_json`, written
+  only by `enroll.php` for agent 1.27.0+, dropped from an agent's own heartbeat claim and kept when stored.
+  If the key is expired or inactive (for example the per-approval keys mp-autoinstall issues), rotation and
+  the agent's 401 recovery fail closed: the agent keeps its current token and is never handed the terminal
+  key. It logs a plain line and tries again on the next start.
+- **Order:** the portal (`verify_agent.php`) and the RT box must accept hello v2 before agent 1.27.0 ships,
+  or 1.27.0 agents fall back to HTTPS polling until they do.
 
 A close is matched to its own open by a session reference (a one-way label of the session nonce carried
 in the `terminal_open` row), not by "this person's latest open", so two sessions on one computer cannot be

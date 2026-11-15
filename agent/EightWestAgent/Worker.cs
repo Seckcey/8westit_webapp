@@ -50,7 +50,7 @@ namespace EightWest.Agent
                     return v.Major + "." + v.Minor + "." + (v.Build < 0 ? 0 : v.Build);
             }
             catch { /* fall through to the literal */ }
-            return "1.26.24";
+            return "1.27.0";
         }
 
         private readonly ManualResetEvent _stop = new ManualResetEvent(false);
@@ -264,6 +264,14 @@ namespace EightWest.Agent
                     if (!_state.IsEnrolled)
                     {
                         if (!Enroll()) { ScheduleRetry(); return; }
+                        // A first enrollment on this version: its token was never sent to the
+                        // realtime backend, so there is nothing to rotate.
+                        _state.TokenRotatedForVersion = Version;
+                        _state.Save();
+                    }
+                    else
+                    {
+                        RotateTokenForHelloV2();
                     }
 
                     // Optional identity-only broker. It never runs UI or returns the
@@ -536,6 +544,37 @@ namespace EightWest.Agent
             var parts = (host ?? "").ToLowerInvariant().TrimEnd('.').Split('.');
             if (parts.Length <= 2) return string.Join(".", parts);
             return parts[parts.Length - 2] + "." + parts[parts.Length - 1];
+        }
+
+        /// <summary>
+        /// Once, on the first start of a version that sends hello v2 (docs/TERMINAL_USER_SHELL_DESIGN.md
+        /// §6.1): re-enroll with the enrollment key so the portal issues a new bearer token. Older
+        /// versions sent their raw token to the realtime backend; this retires any copy of it. The
+        /// enrollment key is the one credential the backend never saw. If the portal refuses (an
+        /// expired or inactive key), the current token is kept, the agent works as before, and the
+        /// rotation is tried again on the next start. It is recorded only after it succeeds.
+        /// </summary>
+        private void RotateTokenForHelloV2()
+        {
+            if (string.Equals(_state.TokenRotatedForVersion, Version, StringComparison.Ordinal)) return;
+            if (!string.IsNullOrEmpty(_state.TokenRotatedForVersion)) return; // already rotated on an earlier hello-v2 version
+            if (string.IsNullOrEmpty(_cfg.EnrollKey))
+            {
+                Log.Warn("Token rotation skipped: no enrollment key is configured. Keeping the current token.");
+                return;
+            }
+            Log.Info("Rotating the agent token once for the new realtime sign-in.");
+            if (Enroll())
+            {
+                _state.TokenRotatedForVersion = Version;
+                _state.Save();
+                Log.Info("Token rotated.");
+            }
+            else
+            {
+                Log.Warn("Token rotation skipped: the portal refused the enrollment key (it may be expired or inactive). "
+                    + "Keeping the current token; will try again on the next start.");
+            }
         }
 
         private bool Enroll()

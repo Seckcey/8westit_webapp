@@ -43,6 +43,9 @@ namespace EightWest.Agent
 
         public string AgentUid { get; set; } = "";
         public string AuthToken { get; set; } = "";
+        /// <summary>The agent version that re-enrolled to retire any token the realtime backend may
+        /// have seen before hello v2 ("" = not yet). Set only after a successful re-enrollment.</summary>
+        public string TokenRotatedForVersion { get; set; } = "";
         public string RustDeskPassword { get; set; } = "";
 
         /// <summary>
