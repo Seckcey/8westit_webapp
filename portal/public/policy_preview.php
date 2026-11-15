@@ -175,8 +175,10 @@ if ($agentId <= 0) {
     } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no devices"
     catch (Throwable $e) { $rows = []; }
     ?>
-    <div class="page-head"><h2>Rules for a computer</h2></div>
-    <p class="page-sub">See which rules a computer gets, and whether each one comes from its client, its site, its group or the computer itself. Nothing can be changed on this page.</p>
+    <?php mp_page_head('Rules for a computer', [
+        'crumbs' => [['Policies', 'policies.php']],
+        'summary' => 'See which rules a computer gets, and whether each one comes from its client, its site, its group or the computer itself. Nothing can be changed on this page.',
+    ]); ?>
     <?= $policyTabs ?>
     <section class="card">
       <h3>Pick a computer</h3>
@@ -239,8 +241,10 @@ $leaves = policy_flatten_leaves($effective);
 $deviceLabel = $agent['display_name'] ?: $agent['hostname'] ?: ('#' . (int)$agent['id']);
 ?>
 <a class="back-link" href="agent.php?id=<?= (int)$agentId ?>">&larr; <?= e($deviceLabel) ?></a>
-<div class="page-head"><h2>Rules for this computer</h2></div>
-<p class="page-sub">What <?= e($deviceLabel) ?> gets. The rule set closest to the computer applies: its own, then its group's, its site's, its client's, then the one for all computers. Block lists add up on the way down. Where nothing is set, the Milepost default applies. Nothing can be changed on this page.</p>
+<?php mp_page_head('Rules for this computer', [
+    'crumbs' => [['Policies', 'policies.php'], ['Rules for a computer', 'policy_preview.php']],
+    'summary' => 'What ' . $deviceLabel . " gets. The rule set closest to the computer applies: its own, then its group's, its site's, its client's, then the one for all computers. Block lists add up on the way down. Where nothing is set, the Milepost default applies. Nothing can be changed on this page.",
+]); ?>
 <?= $policyTabs ?>
 
 <?php if (!$migrated): ?>

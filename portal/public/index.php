@@ -80,6 +80,23 @@ $setup = $home['setup'];
 // Add a computer for that client, where they can make a link of their own.
 if (!$canAddClient && $setup !== null) $setup['href'] = 'deploy.php?client_id=' . (int)$setup['id'];
 $showFirstComputer = $home['computer_count'] === 0 && $home['sources']['agents'];
+// The one-time "Find your way around" card: for an administrator or a technician who has not put it
+// away, except an administrator still on the guided first-run setup, whose guide is Get set up. Its
+// computer row opens the computer this person last connected to (Home's recent computers), else the
+// one that checked in most recently.
+$findYourWay = $canAddComputer && !$guidedSetup && !mp_find_your_way_seen(db(), $tenantId, (int)($user['id'] ?? 0));
+$findYourWayComputer = null;
+if ($findYourWay) {
+    $wayPick = $recentEndpoints[0] ?? null;
+    if ($wayPick === null) {
+        foreach ($agents as $wayAgent) {
+            if ($wayPick === null || (string)($wayAgent['last_seen_at'] ?? '') > (string)($wayPick['last_seen_at'] ?? '')) $wayPick = $wayAgent;
+        }
+    }
+    if ($wayPick !== null) {
+        $findYourWayComputer = ['id' => (int)$wayPick['id'], 'name' => (string)(($wayPick['display_name'] ?? '') ?: ($wayPick['hostname'] ?? ''))];
+    }
+}
 layout_header('Home', $user);
 ?>
 <link rel="stylesheet" href="assets/css/home.css?v=<?= e(MP_ASSET_VER) ?>">
@@ -95,6 +112,8 @@ layout_header('Home', $user);
       <img class="home-coast-westy" src="assets/img/westy/westy-wave.png?v=<?= e(MP_ASSET_VER) ?>" alt="" width="88" height="88">
     </div>
   </section>
+
+  <?php if ($findYourWay) require __DIR__ . '/../resources/views/home_find_your_way.php'; ?>
 
   <section class="home-number-tiles" aria-label="Your work at a glance">
     <a class="home-number-tile" href="computers.php#k=offline" data-home-tile="computers">

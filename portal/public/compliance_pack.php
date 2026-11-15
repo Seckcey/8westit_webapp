@@ -80,8 +80,9 @@ layout_header('Compliance pack · ' . (string)$client['name'], $user, false);
   .card { break-inside: avoid; }
 </style>
 <?= client_dashboard_lead($user, $client, 'compliance_pack.php?id=' . (int)$clientId) ?>
-<div class="page-head">
-  <h2><?= e((string)$client['name']) ?> — Compliance evidence pack</h2>
+<?php mp_page_head((string)$client['name'] . ' — Compliance evidence pack', [
+    // the framework, the period and the pack's own actions: for the screen, never the printed pack
+    'actions' => static function () use ($frameworks, $framework, $clientId, $days): void { ?>
   <div class="stat-pills no-print">
     <?php foreach ($frameworks as $fwKey => $fwMeta): ?>
       <?php if ($fwKey === $framework): ?>
@@ -102,7 +103,8 @@ layout_header('Compliance pack · ' . (string)$client['name'], $user, false);
       <button type="button" class="pill" id="mp-print-btn">Print / PDF</button>
     <?php endif; ?>
   </div>
-</div>
+<?php },
+]); ?>
 
 <?php if ($framework === null): ?>
   <p class="page-sub">Pick a framework to generate an evidence pack.</p>

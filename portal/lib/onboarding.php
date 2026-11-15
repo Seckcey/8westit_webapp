@@ -281,6 +281,100 @@ function mp_onboarding_tutorial_payload(array $facts, array $presentation): arra
     ];
 }
 
+/**
+ * The MSP's first computer, for the end of Get set up: the first of this MSP's own computers that has
+ * checked in and is still in use, with its client. Read with the tenant in the predicate (`agents` is
+ * outside the tenancy seam's scoped tables). Null when there is none, as when the first computer was
+ * moved to the house during a suspension: the page then opens the computer list instead.
+ *
+ * 'agent' is the computer's whole row, for its remote-access decision (mp_remote_access_decision()),
+ * the same row the computer's own page decides from. It is read on the server only and never printed.
+ *
+ * @return array{id:int,client_id:int,agent:array}|null
+ */
+function mp_onboarding_first_computer(PDO $pdo, int $tenantId): ?array
+{
+    if ($tenantId <= 0) return null;
+    $stmt = $pdo->prepare(
+        'SELECT a.* FROM agents a
+          WHERE a.tenant_id = ? AND a.is_archived = 0 AND a.last_seen_at IS NOT NULL
+          ORDER BY a.id LIMIT 1'
+    );
+    if (!$stmt instanceof PDOStatement || $stmt->execute([$tenantId]) !== true) return null;
+    $row = $stmt->fetch();
+    return is_array($row) ? ['id' => (int)$row['id'], 'client_id' => (int)($row['client_id'] ?? 0), 'agent' => $row] : null;
+}
+
+/**
+ * The words of the end of setup's Connect pointer, exactly as the computer's own page words its button
+ * (lib/computer_head.php): Connect when a session may start; Connect (attended) for a Mac whose person
+ * accepts; Remote setup for a Mac still being verified; Set up remote access for a Windows computer that
+ * has checked in but is not ready yet. '' when the computer's page offers no such button (an unknown or
+ * Linux computer, one never seen, or a Mac with nothing to set up): then setup offers none either.
+ *
+ * @param array $decision mp_remote_access_decision() for this computer
+ */
+function mp_onboarding_remote_label(array $agent, array $decision): string
+{
+    $platform = mp_agent_platform($agent);
+    if (!empty($decision['launch_allowed'])) return 'Connect';
+    if ($platform === 'macos' && !empty($decision['attended_launch_allowed'])) return 'Connect (attended)';
+    if ($platform === 'macos'
+        && (($decision['state'] ?? 'blocked') === 'verification_required' || !empty($decision['credential_entry_allowed']))) {
+        return 'Remote setup';
+    }
+    if ($platform === 'windows' && !empty($agent['last_seen_at'])) return 'Set up remote access';
+    return '';
+}
+
+/*
+ * Home's one-time "Find your way around" card (audit D, D11). Whether a person has put it away is kept
+ * beside the first-run tour's position, in onboarding_tutorial_state under its own key, so neither can
+ * read or change the other: the tour's reader asks for MP_ONBOARDING_TUTORIAL_KEY only. Presentation
+ * only, like the tour's row: it changes what Home shows this one person, nothing else.
+ */
+const MP_FIND_YOUR_WAY_KEY = 'find_your_way';
+
+/** Whether this person has put the card away. Unreadable storage counts as not yet: the card shows. */
+function mp_find_your_way_seen(PDO $pdo, int $tenantId, int $userId): bool
+{
+    if ($tenantId <= 0 || $userId <= 0) return false;
+    try {
+        $stmt = tenant_prepare($pdo,
+            'SELECT 1 FROM onboarding_tutorial_state WHERE tenant_id = ? AND user_id = ? AND tutorial_key = ? LIMIT 1', $tenantId);
+        return $stmt instanceof PDOStatement && $stmt->execute([$tenantId, $userId, MP_FIND_YOUR_WAY_KEY]) === true
+            && (bool)$stmt->fetchColumn();
+    } catch (TenantScopeMissing|TenantNotScoped $error) {
+        throw $error;
+    } catch (Throwable $error) {
+        return false;
+    }
+}
+
+/**
+ * Put the card away for this person, for good. The same lock and owner check as the tour's own save:
+ * the person must belong to this tenant. Saying it twice is the same as saying it once.
+ */
+function mp_find_your_way_dismiss(PDO $pdo, int $tenantId, int $userId): void
+{
+    if ($tenantId <= 0 || $userId <= 0) throw new InvalidArgumentException('invalid person');
+    mp_active_tenant_write($pdo, $tenantId, static function (PDO $transactionPdo) use ($tenantId, $userId): void {
+        $owner = tenant_prepare($transactionPdo, 'SELECT 1 FROM users WHERE id = ? AND tenant_id = ? LIMIT 1', $tenantId);
+        if (!$owner instanceof PDOStatement || $owner->execute([$userId, $tenantId]) !== true || !$owner->fetchColumn()) {
+            throw new RuntimeException('find-your-way user scope mismatch');
+        }
+        $sqlite = (string)$transactionPdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite';
+        $write = tenant_prepare($transactionPdo,
+            'INSERT INTO onboarding_tutorial_state (tenant_id, user_id, tutorial_key, tutorial_version, status, last_scene)
+             VALUES (?,?,?,1,\'completed\',\'complete\')'
+            . ($sqlite ? ' ON CONFLICT(tenant_id, user_id, tutorial_key) DO NOTHING' : ' ON DUPLICATE KEY UPDATE status = VALUES(status)'),
+            $tenantId);
+        if (!$write instanceof PDOStatement || $write->execute([$tenantId, $userId, MP_FIND_YOUR_WAY_KEY]) !== true) {
+            throw new RuntimeException('find-your-way write failed');
+        }
+    });
+}
+
 /** The already-trusted ID issuer is also the owner/team-management destination. */
 function mp_onboarding_team_url(): string
 {

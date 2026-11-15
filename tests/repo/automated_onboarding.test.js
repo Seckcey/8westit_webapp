@@ -28,7 +28,12 @@ test('automatic onboarding is receipt-bound and tenant scoped', () => {
   assert.match(LIB, /JOIN clients c ON c\.id = k\.client_id AND c\.tenant_id = \?/);
   assert.match(LIB, /a\.tenant_id = \? OR \(a\.tenant_id = \? AND a\.origin_tenant_id = \?\)/);
   assert.match(LIB, /execute\(\[\$tenantId, MP_SINGLE_TENANT_ID, \$tenantId\]\)/);
-  assert.doesNotMatch(LIB, /a\.is_archived = 0 AND a\.last_seen_at/);
+  // Progress counts every computer of this MSP that ever checked in, archived or not, so archiving one can
+  // never undo a finished setup. (mp_onboarding_first_computer() picks a computer to show at the end, a
+  // display choice read on its own, outside the progress facts.)
+  const snapshot = LIB.slice(LIB.indexOf('function mp_onboarding_snapshot('), LIB.indexOf('function mp_onboarding_tutorial_default_state('));
+  assert.ok(snapshot.length > 200, 'the progress reader was found');
+  assert.doesNotMatch(snapshot, /is_archived/);
 });
 
 test('new admins resume setup while technicians and completed tenants reach the dashboard', () => {
@@ -49,7 +54,10 @@ test('wizard reuses the existing client deployment dashboard and ID team surface
   for (const href of ['clients.php?onboarding=1', 'deploy.php?onboarding=1', 'onboarding.php']) assert.match(PAGE, new RegExp(href.replace('?', '\\?')));
   assert.match(LIB, /suite_logout_url\(\)/);
   assert.match(LIB, /\/users\.php/);
-  assert.doesNotMatch(PAGE, /INSERT|UPDATE|DELETE/i);
+  // Get set up writes nothing: no SQL write in any spelling (INSERT IGNORE, a quoted or aliased UPDATE, a
+  // multi-table DELETE), and no write helper (an exec, a tutorial save, the card's dismissal).
+  assert.doesNotMatch(PAGE, /\b(INSERT\s+(IGNORE\s+)?INTO|REPLACE\s+INTO|UPDATE\s+[`\w]+(\s+\w+)?\s+SET|DELETE\s+(\w+\s+)?FROM)\b/i, 'Get set up writes nothing');
+  assert.doesNotMatch(PAGE, /->exec\(|_save\(|_dismiss\(/, 'Get set up calls no write helper');
   assert.match(DEPLOY, /\$fromOnboarding/);
   assert.match(DEPLOY, /\$redirectQuery = \$fromOnboarding \? \['onboarding' => '1'\]/);
   assert.match(DEPLOY, /Location: deploy\.php' \. \(\$redirectQuery \? '\?' \. http_build_query\(\$redirectQuery\)/);
@@ -57,13 +65,15 @@ test('wizard reuses the existing client deployment dashboard and ID team surface
   assert.match(CLIENTS, /\$redirectQuery = \$fromOnboarding \? \['onboarding' => '1'\]/);
   assert.match(CLIENTS, /Location: clients\.php' \. \(\$redirectQuery \? '\?' \. http_build_query\(\$redirectQuery\)/);
   assert.match(CLIENTS, /href="onboarding\.php<\?= \$tourLive \? '\?tour=1' : '' \?>">Back to Get set up/);
-  assert.match(PAGE, /data-mp-tour="onboarding-dashboard" href="computers\.php">Show me my computer/,
-    'the final computer CTA must open the fleet, because index.php is now Home');
+  // D11: setup ends on the new computer's own page (the computer list only when this MSP has none of its own to show)
+  assert.ok(PAGE.includes(`data-mp-tour="onboarding-computer" href="<?= $firstComputer !== null ? 'agent.php?id=' . (int)$firstComputer['id'] : 'computers.php' ?>">Show me my computer`),
+    'the final computer CTA opens the new computer, because index.php is now Home');
+  assert.ok(PAGE.includes('$firstComputer = mp_onboarding_first_computer(db(), $tenantId);'), 'the computer is read through the onboarding lib');
 });
 
 test('Westy spotlights stable production targets and never operates a business control', () => {
   for (const target of ['onboarding-overview', 'onboarding-wait',
-    'onboarding-poll', 'onboarding-success', 'onboarding-dashboard']) {
+    'onboarding-poll', 'onboarding-success', 'onboarding-computer']) {
     assert.match(PAGE, new RegExp(`data-mp-tour="${target}"`));
   }
   // the current step's button is drawn by the shared route, which Get set up asks to mark for the tour
