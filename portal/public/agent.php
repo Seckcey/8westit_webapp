@@ -612,7 +612,7 @@ $metricsPort = parse_url(rt_metrics_ws_url(), PHP_URL_PORT);
 layout_header($agent['display_name'] ?: $agent['hostname'], $user, true, false,
     is_string($metricsOrigin) ? 'wss://' . $metricsOrigin . ($metricsPort ? ':' . $metricsPort : '') : '');
 // Page fixes on top of endpoint.css; its own version suffix, so a change here needs no shared version bump.
-echo '<link rel="stylesheet" href="assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c10">';
+echo '<link rel="stylesheet" href="assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c11">';
 
 /* ── Confirmation before an action that changes this computer (lib/computer_confirm.php): the one dialog,
    shared with the Mac and Linux page, in place of the browser's own confirm box. It is printed, and its
@@ -1534,6 +1534,8 @@ if (workspace_enabled()) {
     render_agent_workspace([
         'id' => $id, 'isAdmin' => $isAdmin, 'toolsOn' => $toolsOn, 'csrf' => $csrf,
         'activeTab' => $activeTab, 'heartbeat' => (int)$agent['heartbeat_secs'],
+        // whose status-tile choice the page keeps (the result panel's fold, per person)
+        'userId' => (int)($user['id'] ?? 0),
         // Phase 5.1: pure work-summary chips from data this page already loads (plus the bounded
         // per-device alerts read above). Presentation only — no permission or behavior change.
         // Mac: patchOn=false so the summary never shows a misleading "No update scan yet" chip for a

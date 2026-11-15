@@ -258,21 +258,30 @@ function render_agent_workspace(array $ctx): void
   <?php endif; ?>
 </div>
 
-<?php // ── The result panel (OUTSIDE the tab panels; survives tab switches). What ran, its state in words,
-      // when it started and how long it took, then what came back. Beside the list on a wide screen while
-      // the Run tab is open; under the page otherwise, where it stays in view. ── ?>
-<section class="card qa-panel" id="qa-output-card" aria-labelledby="qa-out-title" hidden>
-  <div class="card-head">
-    <h3 id="qa-out-title">Result</h3>
+<?php // ── The result panel (OUTSIDE the tab panels; survives tab switches). Its bar says what ran and its
+      // state in words beside a status dot; under it, when it started and how long it took, then what came
+      // back. Beside the list on a wide screen while the Run tab is open; at the foot of the window
+      // otherwise, raised above the page. The bar folds it to that one line, and the person's choice is
+      // kept for them (assets/js/computer_status_tile.js), under the signed-in person's id from agent.php.
+      // Without one, nothing is kept: the tile starts open and folds for this page only. ──
+      $tileUid = (int)($ctx['userId'] ?? 0);
+      $tileKey = $tileUid > 0 ? 'mp.computerTile.folded.' . $tileUid : ''; ?>
+<section class="card qa-panel cp-tile" id="qa-output-card" aria-labelledby="qa-out-title" data-tile-key="<?= e($tileKey) ?>" data-tile-live="qa-out-live" hidden>
+  <div class="cp-tile-bar">
+    <h3 class="cp-tile-title"><button type="button" class="cp-tile-fold" id="qa-panel-fold" aria-expanded="true" aria-controls="qa-out-body" data-tile-fold><span class="cp-tile-dot" aria-hidden="true"></span><span class="cp-tile-sum"><span class="cp-tile-name" id="qa-out-title">Result</span><span class="tag tag-sev-info" id="qa-out-tag"></span><span class="cp-tile-more" data-tile-more hidden></span></span><span class="cp-tile-chev" aria-hidden="true"></span></button></h3>
     <span class="qa-panel-buttons">
       <button type="button" class="btn-sm btn-ghost" id="qa-panel-copy">Copy</button>
       <button type="button" class="btn-sm btn-ghost" id="qa-panel-hide">Close</button>
     </span>
   </div>
-  <p class="qa-state" role="status"><span class="tag tag-sev-info" id="qa-out-tag"></span><span id="qa-out-when"></span></p>
-  <pre id="qa-output" class="mp-code"></pre>
-  <p class="qa-late muted small" id="qa-out-late" hidden>This is taking longer than usual. The result will appear under <a href="agent.php?id=<?= $id ?>&amp;tab=timeline" data-ep-tab="timeline">Activity</a>.</p>
+  <div class="cp-tile-body" id="qa-out-body" data-tile-body>
+    <p class="qa-state"><span id="qa-out-when"></span></p>
+    <pre id="qa-output" class="mp-code"></pre>
+    <p class="qa-late muted small" id="qa-out-late" hidden>This is taking longer than usual. The result will appear under <a href="agent.php?id=<?= $id ?>&amp;tab=timeline" data-ep-tab="timeline">Activity</a>.</p>
+  </div>
 </section>
+<?php // Says a new state once ("Disk space: Finished"); outside the panel, so it is in the page before it speaks. ?>
+<p class="sr-only" id="qa-out-live" aria-live="polite"></p>
 </div>
 <footer class="ep-footer"><span><?= trim((string)($ctx['agentVersion'] ?? '')) !== '' ? 'Milepost agent ' . e((string)$ctx['agentVersion']) : 'Milepost agent version not reported yet' ?></span></footer>
 </div>
@@ -280,6 +289,8 @@ function render_agent_workspace(array $ctx): void
 <script src="assets/js/computer_alerts.js?v=<?= MP_ASSET_VER ?>-oa3" defer></script>
 <?php // Not deferred: the script below tells its times with this file's clock as the page loads. ?>
 <script src="assets/js/computer_activity.js?v=<?= MP_ASSET_VER ?>-ca1"></script>
+<?php // Not deferred either: the script below wires its result panel with this file as the page loads. ?>
+<script src="assets/js/computer_status_tile.js?v=<?= MP_ASSET_VER ?>-st1"></script>
 
 <script>
 /* Phase 5 Tier B — Technician Workspace controller (vanilla JS; textContent/createElement only). */
@@ -442,10 +453,33 @@ function render_agent_workspace(array $ctx): void
   var shownTab = tabOf(START);  // the visible tab; activate() keeps it
   var activeJob = null, timer = null, attempts = 0;
   var POLL_MAX = 80;            // hard cap: stop polling a stuck/queued job (~ a few minutes)
+  // Folding, the look for each state, the words said once per state, "· 1 more running":
+  // assets/js/computer_status_tile.js, loaded just above.
+  var tile = window.mpStatusTile ? window.mpStatusTile.create(outCard) : null;
+  var shownJob = null;          // the job the panel shows, kept after it ends; "1 more running" leaves it out
   // The panel sits beside the list while the Run tab is open and the panel has something to show.
   function dock() { if (runLayout) runLayout.classList.toggle('is-docked', shownTab === 'actions' && !!outCard && !outCard.hidden); }
   if (hideBtn) hideBtn.addEventListener('click', function () { if (outCard) outCard.hidden = true;
-    if (timer) { clearTimeout(timer); timer = null; } activeJob = null; dock(); });
+    if (timer) { clearTimeout(timer); timer = null; } activeJob = null; if (tile) tile.reset(); dock(); });
+  /* The other jobs on this computer still waiting or running, as Recent commands shows them (app.js keeps its
+     rows current; no read of its own). */
+  var jobRows = document.querySelector('.jobs-table tbody');
+  function countOthers() {
+    if (!tile) return;
+    var running = 0, waiting = 0, rows = jobRows ? jobRows.querySelectorAll('tr[data-job]') : [];
+    for (var r = 0; r < rows.length; r++) {
+      if (Number(rows[r].getAttribute('data-job')) === shownJob) continue;
+      var state = rows[r].querySelector('.tag');
+      if (!state) continue;
+      if (state.classList.contains('tag-running')) running++;
+      else if (state.classList.contains('tag-queued')) waiting++;
+    }
+    tile.more(running, waiting);
+  }
+  if (tile && jobRows && window.MutationObserver) {
+    new MutationObserver(function () { if (outCard && !outCard.hidden) countOthers(); })
+      .observe(jobRows, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+  }
   if (copyBtn) copyBtn.addEventListener('click', function () {
     if (!navigator.clipboard || !navigator.clipboard.writeText) return;
     navigator.clipboard.writeText(outPre.textContent).then(function () { if (typeof window.mpToast === 'function') window.mpToast('Copied'); }, function () {});
@@ -480,6 +514,7 @@ function render_agent_workspace(array $ctx): void
     outPre.textContent = text;
     outPre.className = 'mp-code' + (state === 'error' || state === 'expired' ? ' qa-err' : '');
     if (outLate) outLate.hidden = state !== 'late';
+    if (tile) { tile.show(RESULT[state] ? state : 'running', outTag.textContent, outTitle.textContent); countOthers(); }
     dock();
   }
   // Scrolling the page belongs ONLY to a click the operator just made. showResult() runs on every poll
@@ -491,7 +526,7 @@ function render_agent_workspace(array $ctx): void
   function revealOutput() { try { if (outCard) outCard.scrollIntoView({ block: 'nearest' }); } catch (e) {} }
   // `first` is what the panel says until the first read comes back: a job just sent is waiting for the
   // computer; a result someone asked to see is being loaded.
-  function watch(jobId, title, reveal, first) { activeJob = jobId; attempts = 0; if (timer) clearTimeout(timer);
+  function watch(jobId, title, reveal, first) { activeJob = jobId; shownJob = Number(jobId); attempts = 0; if (timer) clearTimeout(timer);
     showResult(title, first || 'queued', first === 'loading' ? 'Loading the result…' : 'Waiting for this computer to check in…', null);
     if (reveal) revealOutput(); pollJob(title); }
   /* What to call a job when nobody gave a name: the tool's own name, else what Recent commands calls it. */
@@ -609,7 +644,7 @@ function render_agent_workspace(array $ctx): void
       .then(function (answer) { if (answer) sendAction(a, answer === true ? {} : answer, btn); });
   }
   function sendAction(a, params, btn) {
-    btn.disabled = true; showResult(a.display_name, 'sending', 'Sending…', null); revealOutput();
+    shownJob = null; btn.disabled = true; showResult(a.display_name, 'sending', 'Sending…', null); revealOutput();
     fetch('tools_action.php', {
       method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, credentials: 'same-origin',
       body: new URLSearchParams({ csrf: CSRF, action: 'run', action_id: a.id, agent_id: AGENT,
