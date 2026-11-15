@@ -8,6 +8,7 @@
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 function e(string $v): string { return htmlspecialchars($v, ENT_QUOTES, 'UTF-8'); }
+require_once __DIR__ . '/page_head_standin.php'; eval(page_head_source());   // the network head is mp_page_head()
 require __DIR__ . '/../lib/network_inventory_view.php';
 
 $pass = 0; $fail = 0;

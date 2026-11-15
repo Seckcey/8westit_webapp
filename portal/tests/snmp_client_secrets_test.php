@@ -15,6 +15,7 @@ if(!function_exists('mb_internal_encoding')){function mb_internal_encoding($enco
 define('MP_SNMP_CLIENT_SECRETS_TEST_MODE',true);
 require_once $root.'/portal/lib/snmp_client_secrets.php';
 if(!function_exists('time_ago')){function time_ago(?string $utc):string{return $utc===null||$utc===''?'never':'recently';}}
+require_once __DIR__.'/page_head_standin.php';eval(page_head_source());   // the network head is mp_page_head()
 require_once $portal.'/lib/snmp_client_presentation.php';
 $pass=0;$fail=0;function snmp_secret_t(string$name,bool$ok):void{global$pass,$fail;if($ok){$pass++;echo"ok $name\n";}else{$fail++;echo"FAIL $name\n";}}
 

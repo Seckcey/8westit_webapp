@@ -6,6 +6,7 @@ require_once __DIR__ . '/../lib/unifi_account_view.php';
 function check(bool $ok, string $name): void { if (!$ok) throw new RuntimeException($name); echo "ok $name\n"; }
 function rejects(callable $call): bool { try { $call(); return false; } catch (Throwable $e) { return true; } }
 function e(string $v): string { return htmlspecialchars($v, ENT_QUOTES, 'UTF-8'); }
+require_once __DIR__ . '/page_head_standin.php'; eval(page_head_source());   // the network head is mp_page_head()
 $uuid = '11111111-1111-4111-8111-111111111111';
 $config = ['credential_master_key_b64' => base64_encode(random_bytes(32))];
 $row = ['tenant_id' => 1, 'client_id' => 11, 'console_id' => $uuid, 'public_ref' => str_repeat('a', 32)];
@@ -419,6 +420,11 @@ check(substr_count($ledNav, '<div class="client-lead no-print">the client row</d
     && strpos($ledNav, 'the client row') < strpos($ledNav, 'network-source-head') && strpos($ledNav, 'network-source-head') < strpos($ledNav, 'aria-label="Network sources"')
     && !str_contains($ledNav, 'Back to client') && str_contains($ledNav, 'href="network_device_scan.php?id=11" aria-current="page"'),
     'the client\'s lead comes first, then the network head without a Back button (the lead\'s crumb leads back), then the sources');
+check(str_contains($ledNav, '<div class="page-head network-source-head"><div class="page-head-copy"><h1>Network: Example</h1></div></div>')
+    && substr_count($ledNav, '<h1') === 1 && !str_contains($ledNav, '<h2') && !str_contains($ledNav, 'page-head-actions')
+    && str_contains($adminNav, '<h1>Network: Example</h1></div><div class="page-head-actions"><a class="btn-ghost" href="client.php?id=11">Back to client</a></div>')
+    && str_contains($techNav, '<h1>Network: Example &amp; Co</h1>'),
+    'the network head is the one page head (mp_page_head): one h1, no crumbs of its own, Back to client as its action only without a lead');
 $scanTree = ['Same display name'=>['192.0.2'=>[['client_id'=>11,'id'=>1],['client_id'=>22,'id'=>2]]]];
 check(network_scan_tree_for_client($scanTree, 11) === ['Same display name'=>['192.0.2'=>[['client_id'=>11,'id'=>1]]]], 'scan filter uses client ids even with matching display names');
 check(network_scan_tree_for_client($scanTree, 33) === [], 'client with no scans has no scan rows');

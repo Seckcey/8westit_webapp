@@ -109,6 +109,8 @@ function device_scan_computer_option(...$args):string{return '';}
       assert.equal((admin.html.match(/aria-current="page"/g) || []).length, 2, page + ': one tab marked in the client\'s row, one source marked below it');
       assert.ok(lead < admin.html.indexOf('network-source-head') && admin.html.indexOf('network-source-head') < admin.html.indexOf('aria-label="Network sources"'),
         page + ': the lead, then the network head, then the network sources');
+      assert.ok(admin.html.includes('<div class="page-head network-source-head"><div class="page-head-copy"><h1>Network: Example Studio</h1></div></div>')
+        && (admin.html.match(/<h1/g) || []).length === 1, page + ': the network head is the one page head (mp_page_head), the page\'s one h1');
       assert.ok(!admin.html.includes('Back to client'), page + ': the crumb is the way back, so the head has no Back button');
       assert.match(admin.html, new RegExp('aria-current="page">' + source + '</a>'), page + ': the network sources mark this page');
 
