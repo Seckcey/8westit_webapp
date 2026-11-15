@@ -249,6 +249,8 @@ function snmp_discovery_disable(PDO$pdo,array$spec,?array$admission,string$confi
         foreach(['runs_cancelled','leases_cleared']as$k)$result[$k]+=$revoked[$k]+$rows[$k];
         $result['revoked']+=$revoked['revoked'];$result['profile_rows']+=$rows['profile_rows'];$result['collector_rows']+=$rows['collector_rows'];
     }
+    /* The literal just closed scanning for every client, so every client's runs are quieted too. */
+    $result['all_clients']=snmp_discovery_quiet_all_scans($pdo,snmp_health_pilot_tenant_ids($pdo));
     $removed=false;
     if($admission!==null&&$optedIn!==[]){
         $newAdmission=snmp_discovery_admission_with_opt_in($admission,[]);
@@ -273,6 +275,35 @@ function snmp_discovery_stop_cleanup(PDO$pdo,int$tenantId,int$clientId,array$pro
     return$out;
 }
 
+/**
+ * The database part of Stop, exactly as cron/snmp_health_pilot.php runs it: health work for the
+ * admitted scope, the opted-in scan rows, then every tenant's credential tests (the emergency
+ * cancel), and LAST every client's scans, so a failure quieting scans can never skip the
+ * credential-test cancel. $stopped is filled step by step, so the receipt keeps what was done even
+ * when a later step throws.
+ */
+function snmp_health_pilot_stop_database(PDO$pdo,array$spec,?array$existing,bool$stateScopeMatched,
+    string$stopRequestToken,string$operationToken,?array&$stopped):void
+{
+    require_once __DIR__.'/snmp_client_secrets.php';
+    $stopped=snmp_health_pilot_db_stop($pdo,$spec,$stateScopeMatched);
+    /* Quiet the opted-in scan profiles; their consent stays as it is. */
+    $scanProfiles=$stateScopeMatched&&is_array($existing)?array_map('intval',$existing[MP_SNMP_DISCOVERY_OPT_IN]??[]):[];
+    $stopped['discovery']=snmp_discovery_stop_cleanup($pdo,$spec['tenant_id'],$spec['client_id'],$scanProfiles,$existing);
+    $cancelledTotal=0;$visited=0;
+    foreach(snmp_health_pilot_tenant_ids($pdo)as$tenantId){
+        $cancelled=snmp_credential_tests_emergency_cancel($pdo,$tenantId,$stopRequestToken,$operationToken);
+        if(($cancelled['tenant_id']??null)!==$tenantId||!is_int($cancelled['tests_cancelled']??null)||$cancelled['tests_cancelled']<0)
+            throw new RuntimeException('credential test emergency result refused');
+        $cancelledTotal+=$cancelled['tests_cancelled'];$visited++;
+        $stopped['credential_tests_cancelled']=$cancelledTotal;$stopped['credential_test_tenants_visited']=$visited;
+    }
+    $stopped['credential_tests_cancelled']=$cancelledTotal;$stopped['credential_test_tenants_visited']=$visited;
+    /* Stop is server-wide: every client's consent-governed scan is quieted (runs cancelled, scan
+       leases cleared). Consents and rows stay. */
+    $stopped['scans']=snmp_discovery_quiet_all_scans($pdo,snmp_health_pilot_tenant_ids($pdo));
+}
+
 /** Read-only discovery summary for audit-monitoring: ids, states and counts only. */
 function snmp_discovery_audit(PDO$pdo,?array$admission,array$raw):array
 {
@@ -283,6 +314,8 @@ function snmp_discovery_audit(PDO$pdo,?array$admission,array$raw):array
     $ips=snmp_discovery_collector_addresses($pdo,$tenantId,$clientId,$agentId);
     $out['collector_address_known']=$ips!==[];
     $out['scans_today']=snmp_discovery_runs_today($pdo,$tenantId,new DateTimeImmutable('now',new DateTimeZone('UTC')));
+    /* Per-client scan admissions in this tenant (consent rows), whatever the legacy opt-in says. */
+    $out['consented_profiles']=count(snmp_discovery_admitted_profile_ids($pdo,$tenantId));
     foreach($ids as$id){
         $state=snmp_discovery_consent_state($pdo,$tenantId,$clientId,$id);
         $p=tenant_prepare($pdo,'SELECT p.cidrs_json,p.is_enabled FROM network_scan_profiles p WHERE p.tenant_id=? AND p.client_id=? AND p.id=?',$tenantId);
@@ -293,4 +326,98 @@ function snmp_discovery_audit(PDO$pdo,?array$admission,array$raw):array
             'ranges_on_collector_network'=>$ranges!==null&&snmp_discovery_ranges_allowed($ranges['ranges'],$ips)];
     }
     return$out;
+}
+
+const MP_SNMP_SCANNING_ENABLE_CONFIRM='ENABLE_SNMP_SCANNING_ALL_CLIENTS';
+const MP_SNMP_SCANNING_DISABLE_CONFIRM='DISABLE_SNMP_SCANNING_ALL_CLIENTS';
+
+/**
+ * enable-scanning preflight: turn the server's `discovery_enabled` literal on for every client's
+ * consent-admitted scans, beside the named ongoing health admission. Read-only.
+ * @return array{ok:bool,checks:array<string,bool>,new_source:?string,consented_profiles:int}
+ */
+function snmp_scanning_enable_preflight(PDO$pdo,array$spec,?array$admission,array$raw,string$configSource):array
+{
+    $safe=snmp_health_pilot_spec_sanitize($spec,false);
+    if($safe===null||$safe['duration_hours']!==null)throw new InvalidArgumentException('invalid scanning scope');
+    $checks=[];
+    $checks['admission_scope']=$admission!==null&&snmp_health_extra_scope_device_ids($admission,$spec,true)!==null;
+    $checks['health_admitted_now']=$admission!==null&&snmp_health_pilot_runtime_preflight($raw,true,true,$admission)['ok'];
+    $literals=snmp_health_pilot_config_literals($configSource);$editable=$literals!==null;
+    if($editable)foreach(['discovery_enabled','polling_enabled','allow_v2c']as$gate)
+        if(($raw[$gate]??null)!==$literals[$gate]['value'])$editable=false;
+    $checks['not_already_on']=$literals!==null&&$literals['discovery_enabled']['value']===false&&($raw['discovery_enabled']??null)===false;
+    $checks['v2c_off']=($raw['allow_v2c']??null)===false;
+    $newSource=$editable&&$checks['not_already_on']&&$checks['v2c_off']
+        ?snmp_health_pilot_config_discovery_transition($configSource,false,true):null;
+    $checks['config_editable']=$newSource!==null;
+    $checks['consent_schema']=snmp_discovery_consent_schema_available($pdo);
+    $newLiterals=$newSource===null?null:snmp_health_pilot_config_literals($newSource);
+    $newRaw=$raw;if($newLiterals!==null)foreach(['discovery_enabled','polling_enabled','allow_v2c']as$gate)$newRaw[$gate]=$newLiterals[$gate]['value'];
+    $checks['runtime_after']=$admission!==null&&$newLiterals!==null&&snmp_health_pilot_runtime_preflight($newRaw,true,true,$admission)['ok'];
+    $consented=0;
+    if($checks['consent_schema'])foreach(snmp_health_pilot_tenant_ids($pdo)as$tenantId)$consented+=count(snmp_discovery_admitted_profile_ids($pdo,$tenantId));
+    return['ok'=>!in_array(false,$checks,true),'checks'=>$checks,'new_source'=>$newSource,'consented_profiles'=>$consented];
+}
+
+/**
+ * enable-scanning: change only the `discovery_enabled` literal false -> true, verify it and that the
+ * health gate stays open, else put it back. Admission, consents and rows are never written: what
+ * is scanned is decided by each client's consent admission. $io as for snmp_discovery_enable().
+ */
+function snmp_scanning_enable(PDO$pdo,array$spec,?array$admission,array$raw,string$configSource,array$io,bool$checkOnly=false):array
+{
+    $pre=snmp_scanning_enable_preflight($pdo,$spec,$admission,$raw,$configSource);
+    $safe=snmp_health_pilot_spec_sanitize($spec,false);
+    $receipt=['ok'=>false,'checks'=>$pre['checks'],'consented_profiles'=>$pre['consented_profiles'],
+        'would_change'=>['config'=>'discovery_enabled false -> true']];
+    if($checkOnly){$receipt['ok']=$pre['ok'];$receipt['check_only']=true;$receipt['changed']=false;return$receipt;}
+    if(!$pre['ok']){$receipt['changed']=false;$receipt['error']='scanning_preflight_refused';return$receipt;}
+    if(!($io['permitted'])())throw new RuntimeException('stop requested');
+    $configChanged=false;
+    try{
+        $configChanged=true;($io['write_config'])(false,true,true);
+        $source=($io['read_config'])();$literals=snmp_health_pilot_config_literals($source);
+        $after=$raw;if($literals!==null)foreach(['discovery_enabled','polling_enabled','allow_v2c']as$gate)$after[$gate]=$literals[$gate]['value'];
+        if($source!==$pre['new_source']||$literals===null||($io['read_admission'])()!==$admission
+            ||!snmp_health_pilot_runtime_preflight($after,true,true,$admission)['ok'])
+            throw new RuntimeException('scanning activation verification refused');
+        mp_audit_write($pdo,$safe['tenant_id'],null,null,'snmp_scanning_enabled','consented_profiles='.$pre['consented_profiles']
+            .' admission='.(string)($admission['admission_id']??''),'',true);
+    }catch(Throwable$e){
+        $out=[];
+        if($configChanged){
+            $off=false;
+            try{($io['write_config'])(true,false,false);}catch(Throwable$ignored){}
+            try{$l=snmp_health_pilot_config_literals(($io['read_config'])());$off=$l!==null&&$l['discovery_enabled']['value']===false;}
+            catch(Throwable$ignored){$off=false;}
+            $out['config']=$off?'reverted':'NOT_REVERTED_RUN_DISABLE_SCANNING';
+        }
+        $out['complete']=($out['config']??'reverted')==='reverted'?'yes':'no';
+        throw new SnmpDiscoveryStepFailed('scanning enable failed',$out,$e);
+    }
+    $receipt['ok']=true;$receipt['changed']=true;
+    return$receipt;
+}
+
+/**
+ * disable-scanning. Safe in any state and idempotent: the literal is closed first and verified,
+ * then every consent-governed scan on the server is quieted (unfinished runs cancelled, scan
+ * leases cleared). Consents, profile rows, the admission and health work are never touched, so
+ * health keeps polling and each client's scans resume after enable-scanning.
+ */
+function snmp_scanning_disable(PDO$pdo,array$spec,string$configSource,array$io):array
+{
+    $safe=snmp_health_pilot_spec_sanitize($spec,false);
+    if($safe===null||$safe['duration_hours']!==null)throw new InvalidArgumentException('invalid scanning scope');
+    $literals=snmp_health_pilot_config_literals($configSource);
+    if($literals===null)throw new RuntimeException('scanning config not readable');
+    $wasOn=$literals['discovery_enabled']['value']===true;
+    if($wasOn)($io['write_config'])(true,false,true);
+    $fresh=snmp_health_pilot_config_literals(($io['read_config'])());
+    if($fresh===null||$fresh['discovery_enabled']['value']!==false)throw new RuntimeException('scanning config off verification refused');
+    $quiet=snmp_discovery_quiet_all_scans($pdo,snmp_health_pilot_tenant_ids($pdo));
+    mp_audit_write($pdo,$safe['tenant_id'],null,null,'snmp_scanning_disabled','was_on='.($wasOn?1:0).' profiles='.$quiet['profiles']
+        .' runs_cancelled='.$quiet['runs_cancelled'].' leases_cleared='.$quiet['leases_cleared'],'',true);
+    return['ok'=>true,'checks'=>['config_was_on'=>$wasOn,'config_off'=>true],'stopped'=>$quiet];
 }

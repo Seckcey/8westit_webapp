@@ -9,6 +9,7 @@ function render_network_navigation(array $client, string $active, bool $isAdmin)
     if ($isAdmin && $id > 0) $links['monitored'] = ['Monitored devices', 'network_integrations.php?id=' . $id];
     $links['scan'] = ['Found by scan', 'network.php?client=' . $id];
     if ($isAdmin && $id > 0) {
+        $links['device_scan'] = ['Device scan', 'network_device_scan.php?id=' . $id];
         $links['unifi'] = ['UniFi', 'unifi_network.php?id=' . $id];
         $links['setup'] = ['Setup', 'network_integrations.php?id=' . $id . '#network-how-title'];
     }

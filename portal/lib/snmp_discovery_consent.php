@@ -105,6 +105,25 @@ function snmp_discovery_consent_record(PDO $pdo,int $tenantId,int $clientId,int 
         throw new InvalidArgumentException('invalid consent request');
     if($pdo->inTransaction()||!$pdo->beginTransaction())throw new RuntimeException('consent transaction unavailable');
     try{
+        $out=snmp_discovery_consent_record_in($pdo,$tenantId,$clientId,$profileId,$approverUserId,$confirm);
+        if(!$pdo->commit())throw new RuntimeException('consent commit failed');
+        return$out;
+    }catch(Throwable$e){if($pdo->inTransaction())$pdo->rollBack();throw$e;}
+}
+
+/**
+ * The body of snmp_discovery_consent_record() inside the caller's open transaction (the Device scan
+ * page records the consent and enables its rows in one transaction). Same checks, same audit row.
+ * @return array{id:int,revoked:int}
+ */
+function snmp_discovery_consent_record_in(PDO $pdo,int $tenantId,int $clientId,int $profileId,int $approverUserId,string $confirmText):array
+{
+    $confirm=trim($confirmText);
+    if($tenantId<=0||$clientId<=0||$profileId<=0||$approverUserId<=0||$confirm===''
+        ||strlen($confirm)>MP_SNMP_DISCOVERY_CONSENT_CONFIRM_MAX||preg_match('/^[\x20-\x7e]+$/D',$confirm)!==1)
+        throw new InvalidArgumentException('invalid consent request');
+    if(!$pdo->inTransaction())throw new RuntimeException('consent needs an open transaction');
+    {
         $user=tenant_prepare($pdo,"SELECT u.username FROM users u WHERE u.tenant_id=? AND u.id=? AND u.role='admin' AND u.is_active=1 FOR SHARE",$tenantId);
         $user->execute([$tenantId,$approverUserId]);$username=$user->fetchColumn();
         if(!is_string($username)||$username==='')throw new RuntimeException('consent needs an active admin of this tenant');
@@ -123,9 +142,8 @@ function snmp_discovery_consent_record(PDO $pdo,int $tenantId,int $clientId,int 
         $id=(int)$pdo->lastInsertId();if($id<=0)throw new RuntimeException('consent was not saved');
         mp_audit_write($pdo,$tenantId,$approverUserId,null,'snmp_discovery_consent_recorded',
             'consent='.$id.' client='.$clientId.' profile='.$profileId.' ranges='.count($ranges['ranges']).' replaced='.$replaced,'',true);
-        if(!$pdo->commit())throw new RuntimeException('consent commit failed');
         return['id'=>$id,'revoked'=>$replaced];
-    }catch(Throwable$e){if($pdo->inTransaction())$pdo->rollBack();throw$e;}
+    }
 }
 
 /**
@@ -138,6 +156,21 @@ function snmp_discovery_consent_revoke(PDO $pdo,int $tenantId,int $clientId,int 
     if($tenantId<=0||$clientId<=0||$profileId<=0||($revokerUserId!==null&&$revokerUserId<=0))throw new InvalidArgumentException('invalid revoke request');
     if($pdo->inTransaction()||!$pdo->beginTransaction())throw new RuntimeException('revoke transaction unavailable');
     try{
+        $out=snmp_discovery_consent_revoke_in($pdo,$tenantId,$clientId,$profileId,$revokerUserId);
+        if(!$pdo->commit())throw new RuntimeException('revoke commit failed');
+        return$out;
+    }catch(Throwable$e){if($pdo->inTransaction())$pdo->rollBack();throw$e;}
+}
+
+/**
+ * The body of snmp_discovery_consent_revoke() inside the caller's open transaction.
+ * @return array{revoked:int,runs_cancelled:int,leases_cleared:int}
+ */
+function snmp_discovery_consent_revoke_in(PDO $pdo,int $tenantId,int $clientId,int $profileId,?int $revokerUserId):array
+{
+    if($tenantId<=0||$clientId<=0||$profileId<=0||($revokerUserId!==null&&$revokerUserId<=0))throw new InvalidArgumentException('invalid revoke request');
+    if(!$pdo->inTransaction())throw new RuntimeException('revoke needs an open transaction');
+    {
         $username='system';
         if($revokerUserId!==null){
             $user=tenant_prepare($pdo,'SELECT u.username FROM users u WHERE u.tenant_id=? AND u.id=?',$tenantId);
@@ -153,9 +186,8 @@ function snmp_discovery_consent_revoke(PDO $pdo,int $tenantId,int $clientId,int 
         $stopped=snmp_discovery_consent_stop_scans($pdo,$tenantId,$clientId,$profileId);
         mp_audit_write($pdo,$tenantId,$revokerUserId,null,'snmp_discovery_consent_revoked',
             'client='.$clientId.' profile='.$profileId.' revoked='.$revoked.' runs_cancelled='.$stopped['runs_cancelled'].' leases_cleared='.$stopped['leases_cleared'],'',true);
-        if(!$pdo->commit())throw new RuntimeException('revoke commit failed');
         return['revoked'=>$revoked]+$stopped;
-    }catch(Throwable$e){if($pdo->inTransaction())$pdo->rollBack();throw$e;}
+    }
 }
 
 /**
@@ -179,4 +211,72 @@ function snmp_discovery_consent_lapse(PDO $pdo,int $tenantId,int $clientId,int $
         if(!$pdo->commit())throw new RuntimeException('lapse commit failed');
         return true;
     }catch(Throwable$e){if($pdo->inTransaction())$pdo->rollBack();throw$e;}
+}
+
+/**
+ * The tenant's per-client scan admissions: profiles whose consent is VALID right now (unrevoked,
+ * ranges unchanged, approving admin still an active admin) and that health has never used. A
+ * lapsed-but-unrevoked consent does not count. Empty when the consent table does not exist yet.
+ * Read-only: a lapse seen here is not recorded (claims, renewals and the operator steps do that).
+ * @return list<int>
+ */
+function snmp_discovery_admitted_profile_ids(PDO $pdo,int $tenantId):array
+{
+    if($tenantId<=0||!snmp_discovery_consent_schema_available($pdo))return[];
+    $st=tenant_prepare($pdo,'SELECT DISTINCT c.client_id,c.profile_id FROM network_scan_consents c
+        WHERE c.tenant_id=? AND c.revoked_at IS NULL ORDER BY c.profile_id',$tenantId);
+    $st->execute([$tenantId]);$ids=[];
+    foreach($st->fetchAll()as$row){
+        $id=(int)$row['profile_id'];$clientId=(int)$row['client_id'];
+        if($id>0&&$clientId>0&&!snmp_discovery_profile_is_health($pdo,$tenantId,$id)
+            &&snmp_discovery_consent_valid($pdo,$tenantId,$clientId,$id))$ids[]=$id;
+    }
+    return array_values(array_unique($ids));
+}
+
+/**
+ * Quiet every consent-governed scan of one tenant: cancel its unfinished discovery runs and clear
+ * its scan leases. Consents and profile rows stay as they are, so scans resume once the switch is
+ * back on. Profiles health has used are never touched. Same lock order as the producers (tenant
+ * row, then profiles). Used by Stop and disable-scanning.
+ * @return array{profiles:int,runs_cancelled:int,leases_cleared:int}
+ */
+function snmp_discovery_quiet_tenant_scans(PDO $pdo,int $tenantId):array
+{
+    $out=['profiles'=>0,'runs_cancelled'=>0,'leases_cleared'=>0];
+    if($tenantId<=0||!snmp_discovery_consent_schema_available($pdo))return$out;
+    if($pdo->inTransaction()||!$pdo->beginTransaction())throw new RuntimeException('scan quiet transaction unavailable');
+    try{
+        $tenant=$pdo->prepare('SELECT status FROM tenants WHERE id=? FOR UPDATE');$tenant->execute([$tenantId]);
+        if((string)($tenant->fetchColumn()?:'')===''){$pdo->rollBack();return$out;}
+        $st=tenant_prepare($pdo,'SELECT DISTINCT c.client_id,c.profile_id FROM network_scan_consents c
+            WHERE c.tenant_id=? ORDER BY c.profile_id',$tenantId);
+        $st->execute([$tenantId]);
+        foreach($st->fetchAll()as$row){
+            $clientId=(int)$row['client_id'];$profileId=(int)$row['profile_id'];
+            if($clientId<=0||$profileId<=0||snmp_discovery_profile_is_health($pdo,$tenantId,$profileId))continue;
+            $lock=tenant_prepare($pdo,'SELECT p.id FROM network_scan_profiles p WHERE p.tenant_id=? AND p.client_id=? AND p.id=? FOR UPDATE',$tenantId);
+            $lock->execute([$tenantId,$clientId,$profileId]);if($lock->fetchColumn()===false)continue;
+            $stopped=snmp_discovery_consent_stop_scans($pdo,$tenantId,$clientId,$profileId);
+            $out['profiles']++;$out['runs_cancelled']+=$stopped['runs_cancelled'];$out['leases_cleared']+=$stopped['leases_cleared'];
+        }
+        if(!$pdo->commit())throw new RuntimeException('scan quiet commit failed');
+        return$out;
+    }catch(Throwable$e){if($pdo->inTransaction())$pdo->rollBack();throw$e;}
+}
+
+/**
+ * Quiet consent-governed scans across every tenant (server-wide, like Stop's credential-test sweep).
+ * @param list<int> $tenantIds
+ * @return array{tenants:int,profiles:int,runs_cancelled:int,leases_cleared:int}
+ */
+function snmp_discovery_quiet_all_scans(PDO $pdo,array $tenantIds):array
+{
+    $out=['tenants'=>0,'profiles'=>0,'runs_cancelled'=>0,'leases_cleared'=>0];
+    foreach($tenantIds as$tenantId){
+        if(!is_int($tenantId)||$tenantId<=0)throw new InvalidArgumentException('invalid tenant');
+        $one=snmp_discovery_quiet_tenant_scans($pdo,$tenantId);$out['tenants']++;
+        foreach(['profiles','runs_cancelled','leases_cleared']as$k)$out[$k]+=$one[$k];
+    }
+    return$out;
 }

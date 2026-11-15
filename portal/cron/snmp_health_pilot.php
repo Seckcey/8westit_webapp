@@ -20,10 +20,13 @@ const MP_SNMP_HEALTH_PILOT_USAGE='usage: sudo php /srv/8west/apps/milepost/curre
     .' | enable-interfaces|disable-interfaces|enable-lldp|disable-lldp (same scope arguments)'
     .' --confirm=ENABLE_SNMP_INTERFACES_FOR_ADMITTED_DEVICES|DISABLE_SNMP_INTERFACES_FOR_ADMITTED_DEVICES'
     .'|ENABLE_SNMP_LLDP_FOR_ADMITTED_DEVICES|DISABLE_SNMP_LLDP_FOR_ADMITTED_DEVICES'
-    .' | enable-discovery (same scope arguments) --discovery-profile=ID --approver-user-id=ID --range=CIDR [--range=...]'
-    .' --confirm=ENABLE_SNMP_DISCOVERY_BESIDE_ADMITTED_HEALTH | --check'
-    .' | disable-discovery (same scope arguments) [--discovery-profile=ID ...] --confirm=DISABLE_SNMP_DISCOVERY_BESIDE_ADMITTED_HEALTH';
+    .' | enable-discovery (retired: refused; use enable-scanning, then Network > Device scan in Milepost)'
+    .' | disable-discovery (same scope arguments) [--discovery-profile=ID ...] --confirm=DISABLE_SNMP_DISCOVERY_BESIDE_ADMITTED_HEALTH'
+    .' | enable-scanning (same scope arguments) --confirm=ENABLE_SNMP_SCANNING_ALL_CLIENTS | --check'
+    .' | disable-scanning (same scope arguments) --confirm=DISABLE_SNMP_SCANNING_ALL_CLIENTS';
 const MP_SNMP_DISCOVERY_MODES=['enable-discovery','disable-discovery'];
+/* The server-wide scanning switch beside admitted health; what is scanned is each client's consent. */
+const MP_SNMP_SCANNING_MODES=['enable-scanning','disable-scanning'];
 /* Reviewed steps that switch one extra read-only operation on or off beside ongoing health
    monitoring. start-monitoring stays strict: every extra is off at that transition. */
 const MP_SNMP_HEALTH_EXTRA_MODES=[
@@ -53,14 +56,15 @@ function snmp_health_pilot_cli_parse(array$argv):?array
 {
     $mode=(string)($argv[1]??'');
     $extra=MP_SNMP_HEALTH_EXTRA_MODES[$mode]??null;$scan=in_array($mode,MP_SNMP_DISCOVERY_MODES,true);
-    if(!in_array($mode,['audit','start','audit-monitoring','start-monitoring','stop'],true)&&$extra===null&&!$scan)return null;
+    $scanning=in_array($mode,MP_SNMP_SCANNING_MODES,true);
+    if(!in_array($mode,['audit','start','audit-monitoring','start-monitoring','stop'],true)&&$extra===null&&!$scan&&!$scanning)return null;
     $single=[];$targets=[];$automatic=false;$check=false;$profiles=[];$ranges=[];
     foreach(array_slice($argv,2)as$arg){
         if($arg==='--automatic'){
             if($automatic||$mode!=='stop')return null;$automatic=true;continue;
         }
         if($arg==='--check'){
-            if($check||$mode!=='enable-discovery')return null;$check=true;continue;
+            if($check||!in_array($mode,['enable-discovery','enable-scanning'],true))return null;$check=true;continue;
         }
         if(!is_string($arg)||preg_match('/^--([a-z-]+)=(.*)$/D',$arg,$m)!==1)return null;
         $key=$m[1];$value=$m[2];
@@ -93,12 +97,18 @@ function snmp_health_pilot_cli_parse(array$argv):?array
         if($check?isset($single['confirm']):($single['confirm']??'')!=='ENABLE_SNMP_DISCOVERY_BESIDE_ADMITTED_HEALTH')return null;
     }elseif($mode==='disable-discovery'){
         if(($single['confirm']??'')!=='DISABLE_SNMP_DISCOVERY_BESIDE_ADMITTED_HEALTH'||isset($single['duration-hours'])||$targets===[])return null;
+    }elseif($mode==='enable-scanning'){
+        if(isset($single['duration-hours'])||$targets===[])return null;
+        if($check?isset($single['confirm']):($single['confirm']??'')!=='ENABLE_SNMP_SCANNING_ALL_CLIENTS')return null;
+    }elseif($mode==='disable-scanning'){
+        if(($single['confirm']??'')!=='DISABLE_SNMP_SCANNING_ALL_CLIENTS'||isset($single['duration-hours'])||$targets===[])return null;
     }elseif(isset($single['duration-hours'])||isset($single['confirm']))return null;
     $spec=['tenant_id'=>$single['tenant-id'],'client_id'=>$single['client-id'],'agent_id'=>$single['agent-id'],
         'duration_hours'=>$single['duration-hours']??null,'targets'=>$targets];
     $out=['mode'=>$mode,'spec'=>$spec,'automatic'=>$automatic];
     if($scan)$out['discovery']=['profile_ids'=>array_values($profiles),'ranges'=>$ranges,'check'=>$check,
         'approver_user_id'=>isset($single['approver-user-id'])?(int)$single['approver-user-id']:null];
+    if($scanning)$out['scanning']=['check'=>$check];
     return$out;
 }
 
@@ -638,23 +648,10 @@ try{
                     else{
                         $lock=true;
                         try{
-                            $stopped=snmp_health_pilot_db_stop($pdo,$spec,$stateScopeMatched);
-                            /* Quiet the opted-in scan profiles; their consent stays as it is. */
-                            $scanProfiles=$stateScopeMatched?array_map('intval',$existing[MP_SNMP_DISCOVERY_OPT_IN]??[]):[];
-                            $stopped['discovery']=snmp_discovery_stop_cleanup($pdo,$spec['tenant_id'],$spec['client_id'],$scanProfiles,$existing);
-                            foreach(snmp_health_pilot_tenant_ids($pdo)as$tenantId){
-                                $cancelled=snmp_credential_tests_emergency_cancel(
-                                    $pdo,$tenantId,$stopRequestToken,$operationToken
-                                );
-                                if(($cancelled['tenant_id']??null)!==$tenantId
-                                    ||!is_int($cancelled['tests_cancelled']??null)||$cancelled['tests_cancelled']<0)
-                                    throw new RuntimeException('credential test emergency result refused');
-                                $credentialTestsCancelled+=$cancelled['tests_cancelled'];$credentialTestTenantsVisited++;
-                                $stopped['credential_tests_cancelled']=$credentialTestsCancelled;
-                                $stopped['credential_test_tenants_visited']=$credentialTestTenantsVisited;
-                            }
-                            $stopped['credential_tests_cancelled']=$credentialTestsCancelled;
-                            $stopped['credential_test_tenants_visited']=$credentialTestTenantsVisited;
+                            /* The whole database part of Stop, in the library so tests run this exact path:
+                               health work, opted-in scan rows, every tenant's credential tests, then
+                               every client's scans. $stopped keeps what was done even on a failure. */
+                            snmp_health_pilot_stop_database($pdo,$spec,$existing,$stateScopeMatched,$stopRequestToken,$operationToken,$stopped);
                             $databaseStopped=true;
                         }
                         catch(Throwable$ignored){$failures[]='database_cleanup';}
@@ -823,6 +820,15 @@ try{
             'read_config'=>static fn():string=>snmp_health_pilot_config_snapshot()['source'],
             'read_admission'=>static fn():?array=>snmp_health_pilot_window_load(null,false,$operationToken)];
         $scan=$parsed['discovery'];
+        if($parsed['mode']==='enable-discovery'){
+            /* Retired: with scans consent-scoped per client, turning the literal on here would start
+               every consented client's scans under a confirm word that names only one. */
+            $receipt['ok']=false;$receipt['changed']=false;$receipt['error']='enable_discovery_retired';
+            $receipt['use_instead']='enable-scanning (the server switch), then each client in Milepost: Network > Device scan';
+            snmp_health_pilot_unlock($pdo);$lock=false;
+            snmp_health_pilot_operation_lock_release($operationToken);$operationToken='';
+            snmp_health_pilot_emit($receipt,1);
+        }
         try{
             $result=$parsed['mode']==='enable-discovery'
                 ?snmp_discovery_enable($pdo,$spec,$admission,$raw,$lockedConfigSnapshot['source'],$scan['profile_ids'][0],
@@ -833,6 +839,29 @@ try{
         if(!$receipt['ok']&&!$scan['check'])throw new RuntimeException('discovery enable refused');
         snmp_health_pilot_unlock($pdo);$lock=false;
         if($scan['check']){snmp_health_pilot_operation_lock_release($operationToken);$operationToken='';snmp_health_pilot_emit($receipt,$receipt['ok']?0:1);}
+        snmp_health_pilot_start_finalize($operationToken,$receipt);
+        snmp_health_pilot_emit($receipt,0);
+    }
+    if(in_array($parsed['mode'],MP_SNMP_SCANNING_MODES,true)){
+        /* The server-wide scanning switch. Only the `discovery_enabled` literal changes (and, when
+           turning off, every consent-governed scan is quieted). The admission is never written. */
+        $admission=snmp_health_pilot_window_load(null,false,$operationToken);
+        $io=['permitted'=>static fn():bool=>snmp_health_pilot_start_permitted($operationToken),
+            'write_config'=>static function(bool$from,bool$to,bool$cas)use($operationToken,$lockedConfigSnapshot):void{
+                snmp_health_pilot_config_write_discovery($from,$to,$operationToken,$cas?$lockedConfigSnapshot:null);
+            },
+            'read_config'=>static fn():string=>snmp_health_pilot_config_snapshot()['source'],
+            'read_admission'=>static fn():?array=>snmp_health_pilot_window_load(null,false,$operationToken)];
+        $scanning=$parsed['scanning'];
+        try{
+            $result=$parsed['mode']==='enable-scanning'
+                ?snmp_scanning_enable($pdo,$spec,$admission,$raw,$lockedConfigSnapshot['source'],$io,$scanning['check'])
+                :snmp_scanning_disable($pdo,$spec,$lockedConfigSnapshot['source'],$io);
+        }catch(SnmpDiscoveryStepFailed$e){$receipt['compensation']=$e->compensation;throw$e;}
+        $receipt=array_merge($receipt,$result);
+        if(!$receipt['ok']&&!$scanning['check'])throw new RuntimeException('scanning enable refused');
+        snmp_health_pilot_unlock($pdo);$lock=false;
+        if($scanning['check']){snmp_health_pilot_operation_lock_release($operationToken);$operationToken='';snmp_health_pilot_emit($receipt,$receipt['ok']?0:1);}
         snmp_health_pilot_start_finalize($operationToken,$receipt);
         snmp_health_pilot_emit($receipt,0);
     }

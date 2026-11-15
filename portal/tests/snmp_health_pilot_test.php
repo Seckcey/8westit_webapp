@@ -344,8 +344,10 @@ $gateSwitches=static fn(array$status):array=>array_column($status['blocking'],'s
 $gateMirrors=static function(array$raw,array$window,array$status):bool{
  $ongoingKind=$window['kind']===MP_SNMP_HEALTH_MONITORING_KIND;
  $ready=!$ongoingKind||snmp_health_pilot_runtime_preflight($raw,true,true,$window)['ok'];
+ /* Mirrors snmp_foundation_settings(): consent-scoped scanning rides beside an open ongoing admission. */
+ $scoped=$ongoingKind&&($raw['discovery_enabled']??false)===true&&$ready;
  $gate=snmp_foundation_effective_gates(($raw['discovery_enabled']??false)===true,($raw['polling_enabled']??false)===true,
-  ($raw['allow_v2c']??false)===true,true,false,$ready,true);
+  ($raw['allow_v2c']??false)===true,true,false,$ready,true,$scoped);
  return$status['blocked']===!$gate['polling'];
 };
 $healthy=snmp_health_monitoring_gate_status($ongoingConfig,$ongoing,false);
@@ -357,14 +359,19 @@ $none=snmp_health_monitoring_gate_status($ongoingConfig,null,false);
 snmp_pilot_t('gate status without an admission blocks nothing and names no tenant',
  !$none['admitted']&&!$none['blocked']&&$none['tenant_id']===null&&$none['line']==='snmp-monitoring-gate: no active admission');
 $eachNamed=true;
-foreach(['discovery_enabled','allow_v2c','interfaces_enabled','lldp_topology_enabled','rules_enabled','alerts_enabled']as$switch){
+foreach(['allow_v2c','interfaces_enabled','lldp_topology_enabled','rules_enabled','alerts_enabled']as$switch){
  $raw=array_replace($ongoingConfig,[$switch=>true]);$status=snmp_health_monitoring_gate_status($raw,$ongoing,false);
  $eachNamed=$eachNamed&&$status['admitted']&&$status['blocked']&&$gateSwitches($status)===[$switch]
-  &&$status['blocking'][0]['state']===(isset(MP_SNMP_HEALTH_OPT_INS[$switch])||$switch==='discovery_enabled'?'on_without_opt_in':'on')&&$status['blocking'][0]['label']===MP_SNMP_MONITORING_GATE_LABELS[$switch]
+  &&$status['blocking'][0]['state']===(isset(MP_SNMP_HEALTH_OPT_INS[$switch])?'on_without_opt_in':'on')&&$status['blocking'][0]['label']===MP_SNMP_MONITORING_GATE_LABELS[$switch]
   &&str_contains($status['line'],'blocked by '.$switch.' (')&&$gateMirrors($raw,$ongoing,$status);
  if(!$eachNamed){echo"  switch=$switch\n";break;}
 }
 snmp_pilot_t('gate status names each blocking network_snmp switch on an ongoing admission',$eachNamed);
+/* Every runtime scan is consent-scoped per client, so the scanning switch alone never blocks health. */
+$scanRaw=array_replace($ongoingConfig,['discovery_enabled'=>true]);$scanStatus=snmp_health_monitoring_gate_status($scanRaw,$ongoing,false);
+snmp_pilot_t('scanning on beside an ongoing admission without a file opt-in leaves health polling allowed',
+ $scanStatus['admitted']&&!$scanStatus['blocked']&&$scanStatus['blocking']===[]&&$gateMirrors($scanRaw,$ongoing,$scanStatus)
+ &&snmp_health_pilot_runtime_preflight($scanRaw,true,true,$ongoing)['ok']&&!snmp_health_pilot_runtime_preflight($scanRaw,false,false)['ok']);
 $keyless=$ongoingConfig;unset($keyless['credential_master_key_b64']);$keyStatus=snmp_health_monitoring_gate_status($keyless,$ongoing,false);
 $pollingOff=snmp_health_monitoring_gate_status(array_replace($ongoingConfig,['polling_enabled'=>false]),$ongoing,false);
 $unsetDiscovery=$ongoingConfig;unset($unsetDiscovery['discovery_enabled']);$unsetStatus=snmp_health_monitoring_gate_status($unsetDiscovery,$ongoing,false);
@@ -374,10 +381,10 @@ snmp_pilot_t('gate status names a missing key, polling off and a switch that is 
  &&$unsetStatus['blocked']&&$gateSwitches($unsetStatus)===['discovery_enabled']&&$unsetStatus['blocking'][0]['state']==='not_off'
  &&$gateMirrors($keyless,$ongoing,$keyStatus)&&$gateMirrors($unsetDiscovery,$ongoing,$unsetStatus));
 $several=snmp_health_monitoring_gate_status(array_replace($ongoingConfig,
- ['discovery_enabled'=>true,'interfaces_enabled'=>true,'lldp_topology_enabled'=>true,'rules_enabled'=>true]),$ongoing,false);
+ ['discovery_enabled'=>true,'allow_v2c'=>true,'interfaces_enabled'=>true,'lldp_topology_enabled'=>true,'rules_enabled'=>true]),$ongoing,false);
 snmp_pilot_t('gate status lists every blocking switch together in a fixed order',
- $gateSwitches($several)===['discovery_enabled','interfaces_enabled','lldp_topology_enabled','rules_enabled']
- &&str_contains($several['line'],'blocked by discovery_enabled,interfaces_enabled,lldp_topology_enabled,rules_enabled'));
+ $gateSwitches($several)===['allow_v2c','interfaces_enabled','lldp_topology_enabled','rules_enabled']
+ &&str_contains($several['line'],'blocked by allow_v2c,interfaces_enabled,lldp_topology_enabled,rules_enabled'));
 $pilotRaw=array_replace($ongoingConfig,['interfaces_enabled'=>true]);$pilotStatus=snmp_health_monitoring_gate_status($pilotRaw,$state,false);
 $pilotDiscovery=array_replace($ongoingConfig,['discovery_enabled'=>true]);$pilotBlocked=snmp_health_monitoring_gate_status($pilotDiscovery,$state,false);
 snmp_pilot_t('bounded pilot status keeps the unchanged pilot gate semantics',
@@ -671,9 +678,11 @@ if(!$scanStateHad){
  file_put_contents($scanStatePath,json_encode($withScan));$scopeUntrusted=snmp_discovery_scope_runtime(1,1,10);
  file_put_contents($scanStatePath,'{not json');$scopeGarbage=snmp_discovery_scope_runtime(1,1,10);@unlink($scanStatePath);
  /* Without the reviewed Stop parent the marker reads as present (fail closed), so even "no state" allows nothing. */
- snmp_pilot_t('runtime scan scope: no state file keeps the discovery-only scope; any unreadable state file allows nothing',
+ /* No state file is never the old unrestricted scope: every runtime scan needs a consent admission. */
+ snmp_pilot_t('runtime scan scope: no state file is consent-restricted, never unrestricted; any unreadable state file allows nothing',
   $scopeAbsent===(snmp_health_pilot_stop_marker_present()
-   ?snmp_discovery_scope_none():snmp_discovery_scope_unrestricted())
+   ?snmp_discovery_scope_none():snmp_discovery_scope_consented([],[]))
+  &&$scopeAbsent['restricted']===true
   &&$scopeUntrusted===snmp_discovery_scope_none()
   &&$scopeGarbage===snmp_discovery_scope_none());
 }else snmp_pilot_t('runtime scan scope fixture path is unexpectedly present',false);

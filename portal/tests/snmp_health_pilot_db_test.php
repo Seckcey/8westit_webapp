@@ -25,7 +25,7 @@ try{
  require_once __DIR__.'/sql_file.php';
  foreach(['2026-08-13_phase7_3_snmp_foundation.sql','2026-08-13_phase7_3_snmp_client_secrets.sql','2026-08-14_phase7_3_snmp_health_monitoring.sql','2026-08-14_phase7_3_snmp_interfaces.sql','2026-08-15_phase7_3_snmp_lldp_topology.sql']as$file)mp_test_execute_sql_file($pdo,mp_test_migration($file));
  if(!mkdir($root.'/portal/lib',0700,true)||!mkdir($root.'/portal/config',0700,true))throw new RuntimeException('fixture unavailable');$portal=dirname(__DIR__);
- foreach(['bootstrap.php','snmp_foundation.php','tenancy.php','capabilities.php','snmp_collector_contract.php','snmp_polling.php','snmp_network_alerts.php','snmp_health_monitoring.php','snmp_health_pilot_stop.php','snmp_health_pilot.php','snmp_health_assignment.php']as$file)copy($portal.'/lib/'.$file,$root.'/portal/lib/'.$file);
+ foreach(['bootstrap.php','snmp_foundation.php','tenancy.php','capabilities.php','snmp_collector_contract.php','snmp_polling.php','snmp_network_alerts.php','snmp_health_monitoring.php','snmp_health_pilot_stop.php','snmp_health_pilot.php','snmp_health_assignment.php','snmp_discovery_consent.php']as$file)copy($portal.'/lib/'.$file,$root.'/portal/lib/'.$file);
  $master=str_repeat('Q',32);$settings=['discovery_enabled'=>false,'polling_enabled'=>false,'allow_v2c'=>false,'max_profile_hosts'=>4096,'collector_lease_sec'=>180,'collector_stale_after_sec'=>180,'credential_master_key_b64'=>base64_encode($master)];
  $config=['db'=>['host'=>$host,'port'=>$port,'name'=>$schema,'user'=>$user,'pass'=>$pass,'charset'=>'utf8mb4'],'network_snmp'=>$settings];
  file_put_contents($root.'/portal/config/config.php',"<?php\nreturn ".var_export($config,true).";\n");require_once $root.'/portal/lib/snmp_health_assignment.php';
