@@ -2579,7 +2579,7 @@ namespace EightWest.Agent.Tests
             if (discoveryV2Arguments[3] is SnmpCollector.Credential parsedDiscoveryV2Credential)
                 parsedDiscoveryV2Credential.Clear();
 
-            Assert(Worker.Version == "1.26.24", "the agent reports candidate version 1.26.24 (bounded SYSTEM claim delivery and preserved modular delivery)");
+            Assert(Worker.Version == "1.27.0", "the agent reports candidate version 1.27.0 (realtime hello v2 and one-time token rotation)");
 
             Console.WriteLine("== Phase 6 R3: advertised capability set (compile-time constant, version-pinned) ==");
             var caps = Worker.AdvertisedCapabilities;
