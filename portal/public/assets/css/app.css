@@ -799,8 +799,37 @@ div.mp-sticky-actions{padding:12px 0;border-top:1px solid var(--line)}
 .mp-palette-keys{display:flex;align-items:center;gap:6px;flex:none;white-space:nowrap}
 .mp-palette-keys span+kbd{margin-left:8px}
 .mp-palette-note:empty{display:none}
+/* the second level (D10): the computer's or client's name in front of the field, the › that opens it
+   from a row, and the "→ more" hint while the selected row has one */
+.mp-palette-chip{flex:none;max-width:45%;padding:4px 10px;border-radius:999px;background:var(--mp-accent-soft);
+  color:var(--ink);font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mp-palette-chip[hidden],.mp-palette-more[hidden]{display:none}
+.mp-palette-more{display:inline-flex;align-items:center;gap:6px;margin-left:8px}
+.mp-palette-more+kbd{margin-left:8px}
+.mp-pal-more{flex:none;display:grid;place-items:center;width:32px;height:32px;margin-right:-6px;border-radius:var(--r-sm);
+  color:var(--ink-3);font-size:20px;line-height:1}
+.mp-pal-more:hover{background:var(--surface-3);color:var(--ink)}
 /* phone: no key hints; the foot is only as tall as the note it carries */
-@media(max-width:780px){.mp-palette{padding-top:16px}.mp-palette-keys{display:none}.mp-palette-foot{min-height:0;padding:0}.mp-palette-note{padding:8px 16px}}
+@media(max-width:780px){.mp-palette{padding-top:16px}.mp-palette-keys{display:none}.mp-palette-foot{min-height:0;padding:0}.mp-palette-note{padding:8px 16px}
+  .mp-pal-more{width:40px;height:40px}}
+
+/* the list of keys (D10): "?" or the rail's Keyboard shortcuts */
+.mp-keys{display:none;position:fixed;inset:0;background:rgba(7,22,42,.5);z-index:200;
+  padding:12vh 16px 16px;justify-content:center;align-items:flex-start}
+.mp-keys.open{display:flex}
+.mp-keys-box{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-hero);
+  width:100%;max-width:440px;box-shadow:var(--shadow-pop);padding:18px 22px 20px}
+.mp-keys-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
+.mp-keys-head h2{margin:0;font-size:18px}
+.mp-keys-list{display:grid;grid-template-columns:max-content 1fr;gap:10px 18px;align-items:center;margin:0}
+.mp-keys-list dt{display:flex;align-items:center;gap:6px;margin:0}
+.mp-keys-list dd{margin:0;color:var(--ink)}
+.mp-keys-then{color:var(--ink-3);font-size:12.5px}
+.mp-keys-opt{display:flex;align-items:flex-start;gap:10px;margin:18px 0 0;padding-top:14px;border-top:1px solid var(--line);
+  color:var(--slate);font-size:13.5px;cursor:pointer}
+.mp-keys-opt input{flex:none;width:18px;height:18px;margin:1px 0 0}
+/* the rail's Keyboard shortcuts item: a desktop has a keyboard, a phone's menu leaves it out */
+.nav-keys{display:none}
 
 /* ── Network discovery (LAN) ─────────────────────────────────────────────── */
 .lan-net{margin-top:18px}

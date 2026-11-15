@@ -81,7 +81,7 @@ $RAIL_TEMPLATE = lift_template($render, '<nav class="topnav"', '</header>');
 $BAR_TEMPLATE  = lift_template($render, '<div class="workspace-bar">', '<?php /* The shared suite cluster');
 
 /** Render the real rail for one person on one screen. */
-function render_rail(?array $u, string $screen, bool $showGlobalAlertCount = true): string
+function render_rail(?array $u, string $screen, bool $showGlobalAlertCount = true, bool $sensitiveResponse = false, bool|string $allowSensitiveLocalPolling = false): string
 {
     $_SERVER['SCRIPT_NAME'] = '/' . $screen;
     ob_start();
@@ -224,7 +224,7 @@ t('C: the lit item comes from the one list of screens (lib/screens.php): up a ch
 t('C: a page the list does not know lights itself (nothing), as the rail always did',
     mp_screen_rail_item('nonsense.php') === 'nonsense.php' && mp_screen_rail_item('') === '');
 $searchOnly = static fn(?array $u): array => array_map(static fn(array $s): string => $s['file'], mp_screens_search_only($u));
-t('C: search\'s own pages are Add computer for everyone, and Enrollment keys and Script Library for administrators',
+t('C: search\'s own pages are Add computer for everyone, and Enrollment keys and Fix library for administrators',
     $searchOnly($admin) === ['deploy.php', 'enroll-keys.php', 'script_library.php'] && $searchOnly($house) === $searchOnly($admin)
     && $searchOnly($tech) === ['deploy.php'] && $searchOnly($viewer) === ['deploy.php']
     && mp_screen_search_page(array_values(mp_screens_search_only($admin))[2]) === ['label' => 'Fix library', 'href' => 'script_library.php', 'keys' => 'script library shared scripts']);
@@ -306,6 +306,14 @@ t('F: the repeated "Milepost · area" label is gone', !str_contains($bar, 'works
 t('F: a secret-bearing response, which may not connect anywhere, offers no search', !str_contains(render_bar($tech, true), 'data-mp-palette-open'));
 t('F: a sensitive response that may poll its own origin keeps search', str_contains(render_bar($tech, true, true), 'data-mp-palette-open'));
 t('F: a signed-out shell offers neither search nor Add computer', !str_contains(render_bar(null), 'data-mp-palette-open') && !str_contains(render_bar(null), 'deploy.php'));
+// The rail's last item lists the keys search answers to (D10), wherever search is offered and nowhere else.
+$keysItem = '<button type="button" class="nav-keys" data-mp-shortcuts-open aria-haspopup="dialog"><svg class="nav-ico"';
+t('F: the rail ends with Keyboard shortcuts, after My preferences',
+    preg_match('~class="nav-settings".*?</a>\s*' . preg_quote($keysItem, '~') . '.*?<span class="nav-txt">Keyboard shortcuts</span></button>\s*</nav>~s', render_rail($tech, 'index.php')) === 1);
+t('F: a secret-bearing response lists no keys, as it offers no search', !str_contains(render_rail($tech, 'index.php', true, true), 'data-mp-shortcuts-open'));
+t('F: a sensitive response that may poll its own origin keeps the keys with its search', str_contains(render_rail($tech, 'index.php', true, true, true), 'data-mp-shortcuts-open'));
+t('F: a page that may poll only its one status file lists no keys either', !str_contains(render_rail($tech, 'index.php', true, true, 'status.php'), 'data-mp-shortcuts-open'));
+t('F: the Keyboard shortcuts item is not a link, so the rail\'s links are unchanged', !str_contains(implode(' ', array_column(rail_links(render_rail($tech, 'index.php')), 'label')), 'Keyboard'));
 
 /* ── 7. A page below the web root gets the same shell, its links pointed back up. ───────────────── */
 // The two Android results under public/api/admin/ draw the shell. Its links are written for a page in
