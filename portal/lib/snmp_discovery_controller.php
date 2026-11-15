@@ -249,6 +249,8 @@ function snmp_discovery_disable(PDO$pdo,array$spec,?array$admission,string$confi
         foreach(['runs_cancelled','leases_cleared']as$k)$result[$k]+=$revoked[$k]+$rows[$k];
         $result['revoked']+=$revoked['revoked'];$result['profile_rows']+=$rows['profile_rows'];$result['collector_rows']+=$rows['collector_rows'];
     }
+    /* The literal just closed scanning for every client, so every client's runs are quieted too. */
+    $result['all_clients']=snmp_discovery_quiet_all_scans($pdo,snmp_health_pilot_tenant_ids($pdo));
     $removed=false;
     if($admission!==null&&$optedIn!==[]){
         $newAdmission=snmp_discovery_admission_with_opt_in($admission,[]);
@@ -271,6 +273,35 @@ function snmp_discovery_stop_cleanup(PDO$pdo,int$tenantId,int$clientId,array$pro
         $out['profiles']+=$rows['profile_rows'];$out['runs_cancelled']+=$rows['runs_cancelled'];$out['leases_cleared']+=$rows['leases_cleared'];
     }
     return$out;
+}
+
+/**
+ * The database part of Stop, exactly as cron/snmp_health_pilot.php runs it: health work for the
+ * admitted scope, the opted-in scan rows, then every tenant's credential tests (the emergency
+ * cancel), and LAST every client's scans, so a failure quieting scans can never skip the
+ * credential-test cancel. $stopped is filled step by step, so the receipt keeps what was done even
+ * when a later step throws.
+ */
+function snmp_health_pilot_stop_database(PDO$pdo,array$spec,?array$existing,bool$stateScopeMatched,
+    string$stopRequestToken,string$operationToken,?array&$stopped):void
+{
+    require_once __DIR__.'/snmp_client_secrets.php';
+    $stopped=snmp_health_pilot_db_stop($pdo,$spec,$stateScopeMatched);
+    /* Quiet the opted-in scan profiles; their consent stays as it is. */
+    $scanProfiles=$stateScopeMatched&&is_array($existing)?array_map('intval',$existing[MP_SNMP_DISCOVERY_OPT_IN]??[]):[];
+    $stopped['discovery']=snmp_discovery_stop_cleanup($pdo,$spec['tenant_id'],$spec['client_id'],$scanProfiles,$existing);
+    $cancelledTotal=0;$visited=0;
+    foreach(snmp_health_pilot_tenant_ids($pdo)as$tenantId){
+        $cancelled=snmp_credential_tests_emergency_cancel($pdo,$tenantId,$stopRequestToken,$operationToken);
+        if(($cancelled['tenant_id']??null)!==$tenantId||!is_int($cancelled['tests_cancelled']??null)||$cancelled['tests_cancelled']<0)
+            throw new RuntimeException('credential test emergency result refused');
+        $cancelledTotal+=$cancelled['tests_cancelled'];$visited++;
+        $stopped['credential_tests_cancelled']=$cancelledTotal;$stopped['credential_test_tenants_visited']=$visited;
+    }
+    $stopped['credential_tests_cancelled']=$cancelledTotal;$stopped['credential_test_tenants_visited']=$visited;
+    /* Stop is server-wide: every client's consent-governed scan is quieted (runs cancelled, scan
+       leases cleared). Consents and rows stay. */
+    $stopped['scans']=snmp_discovery_quiet_all_scans($pdo,snmp_health_pilot_tenant_ids($pdo));
 }
 
 /** Read-only discovery summary for audit-monitoring: ids, states and counts only. */

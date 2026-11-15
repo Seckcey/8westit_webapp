@@ -20,8 +20,7 @@ const MP_SNMP_HEALTH_PILOT_USAGE='usage: sudo php /srv/8west/apps/milepost/curre
     .' | enable-interfaces|disable-interfaces|enable-lldp|disable-lldp (same scope arguments)'
     .' --confirm=ENABLE_SNMP_INTERFACES_FOR_ADMITTED_DEVICES|DISABLE_SNMP_INTERFACES_FOR_ADMITTED_DEVICES'
     .'|ENABLE_SNMP_LLDP_FOR_ADMITTED_DEVICES|DISABLE_SNMP_LLDP_FOR_ADMITTED_DEVICES'
-    .' | enable-discovery (same scope arguments) --discovery-profile=ID --approver-user-id=ID --range=CIDR [--range=...]'
-    .' --confirm=ENABLE_SNMP_DISCOVERY_BESIDE_ADMITTED_HEALTH | --check'
+    .' | enable-discovery (retired: refused; use enable-scanning, then Network > Device scan in Milepost)'
     .' | disable-discovery (same scope arguments) [--discovery-profile=ID ...] --confirm=DISABLE_SNMP_DISCOVERY_BESIDE_ADMITTED_HEALTH'
     .' | enable-scanning (same scope arguments) --confirm=ENABLE_SNMP_SCANNING_ALL_CLIENTS | --check'
     .' | disable-scanning (same scope arguments) --confirm=DISABLE_SNMP_SCANNING_ALL_CLIENTS';
@@ -649,26 +648,10 @@ try{
                     else{
                         $lock=true;
                         try{
-                            $stopped=snmp_health_pilot_db_stop($pdo,$spec,$stateScopeMatched);
-                            /* Quiet the opted-in scan profiles; their consent stays as it is. */
-                            $scanProfiles=$stateScopeMatched?array_map('intval',$existing[MP_SNMP_DISCOVERY_OPT_IN]??[]):[];
-                            $stopped['discovery']=snmp_discovery_stop_cleanup($pdo,$spec['tenant_id'],$spec['client_id'],$scanProfiles,$existing);
-                            /* Stop is server-wide: every client's consent-governed scan is quieted
-                               (runs cancelled, scan leases cleared). Consents and rows stay. */
-                            $stopped['scans']=snmp_discovery_quiet_all_scans($pdo,snmp_health_pilot_tenant_ids($pdo));
-                            foreach(snmp_health_pilot_tenant_ids($pdo)as$tenantId){
-                                $cancelled=snmp_credential_tests_emergency_cancel(
-                                    $pdo,$tenantId,$stopRequestToken,$operationToken
-                                );
-                                if(($cancelled['tenant_id']??null)!==$tenantId
-                                    ||!is_int($cancelled['tests_cancelled']??null)||$cancelled['tests_cancelled']<0)
-                                    throw new RuntimeException('credential test emergency result refused');
-                                $credentialTestsCancelled+=$cancelled['tests_cancelled'];$credentialTestTenantsVisited++;
-                                $stopped['credential_tests_cancelled']=$credentialTestsCancelled;
-                                $stopped['credential_test_tenants_visited']=$credentialTestTenantsVisited;
-                            }
-                            $stopped['credential_tests_cancelled']=$credentialTestsCancelled;
-                            $stopped['credential_test_tenants_visited']=$credentialTestTenantsVisited;
+                            /* The whole database part of Stop, in the library so tests run this exact path:
+                               health work, opted-in scan rows, every tenant's credential tests, then
+                               every client's scans. $stopped keeps what was done even on a failure. */
+                            snmp_health_pilot_stop_database($pdo,$spec,$existing,$stateScopeMatched,$stopRequestToken,$operationToken,$stopped);
                             $databaseStopped=true;
                         }
                         catch(Throwable$ignored){$failures[]='database_cleanup';}
@@ -837,6 +820,15 @@ try{
             'read_config'=>static fn():string=>snmp_health_pilot_config_snapshot()['source'],
             'read_admission'=>static fn():?array=>snmp_health_pilot_window_load(null,false,$operationToken)];
         $scan=$parsed['discovery'];
+        if($parsed['mode']==='enable-discovery'){
+            /* Retired: with scans consent-scoped per client, turning the literal on here would start
+               every consented client's scans under a confirm word that names only one. */
+            $receipt['ok']=false;$receipt['changed']=false;$receipt['error']='enable_discovery_retired';
+            $receipt['use_instead']='enable-scanning (the server switch), then each client in Milepost: Network > Device scan';
+            snmp_health_pilot_unlock($pdo);$lock=false;
+            snmp_health_pilot_operation_lock_release($operationToken);$operationToken='';
+            snmp_health_pilot_emit($receipt,1);
+        }
         try{
             $result=$parsed['mode']==='enable-discovery'
                 ?snmp_discovery_enable($pdo,$spec,$admission,$raw,$lockedConfigSnapshot['source'],$scan['profile_ids'][0],

@@ -52,14 +52,14 @@ try{
  $pdo->exec("INSERT INTO users(id,tenant_id,username,role)VALUES(1,1,'rpm-admin','admin'),(3,1,'rpm-tech','tech'),(2,2,'other-admin','admin')");
  $pdo->exec('INSERT INTO clients(id,tenant_id)VALUES(1,1),(2,1),(3,2)');$pdo->exec('INSERT INTO sites(id,client_id)VALUES(1,1),(2,2),(3,3)');
  $agent=$pdo->prepare("INSERT INTO agents(id,tenant_id,client_id,site_id,os_name,agent_version,last_seen_at,capabilities_json,local_ip)VALUES(?,?,?,?,'Microsoft Windows 11','1.26.24',?,'[\"snmp_collector\"]',?)");
- foreach([[10,1,1,1,'192.168.0.20'],[20,1,2,2,'10.0.0.20'],[30,2,3,3,'10.1.0.30']]as[$id,$t,$c,$s,$ip])$agent->execute([$id,$t,$c,$s,$at(0),$ip]);
+ foreach([[10,1,1,1,'192.168.0.20'],[11,1,1,1,'192.168.0.21'],[20,1,2,2,'10.0.0.20'],[30,2,3,3,'10.1.0.30']]as[$id,$t,$c,$s,$ip])$agent->execute([$id,$t,$c,$s,$at(0),$ip]);
  $cred=$pdo->prepare("INSERT INTO network_credentials(id,tenant_id,client_id,label,protocol_version,security_level,username,auth_protocol,privacy_protocol,secret_enc,key_version,is_active)VALUES(?,?,?,?,'v3',?,'readonly','sha1',?,?,1,1)");
  foreach([[7,1,1,'auth_priv','aes128'],[8,1,2,'auth_priv','aes128'],[9,1,2,'auth_no_priv','none'],[10,2,3,'auth_priv','aes128']]as[$id,$t,$c,$level,$priv])
   $cred->execute([$id,$t,$c,"cred-$id",$level,$priv,snmp_secret_encrypt('{"auth_secret":"fixture-a","privacy_secret":"fixture-p"}',$master,$t,$c,'v3',1)]);
  $profile=$pdo->prepare("INSERT INTO network_scan_profiles(id,tenant_id,client_id,site_id,credential_id,name,cidrs_json,protocol_policy,discovery_interval_min,max_hosts,is_enabled)VALUES(?,?,?,NULL,?,?,JSON_ARRAY(?),'v3_only',60,256,1)");
  $collector=$pdo->prepare("INSERT INTO network_collectors(id,tenant_id,profile_id,agent_id,collector_role,priority_rank,is_enabled)VALUES(?,?,?,?,'primary',1,1)");
  foreach([[1,1,1,7,'rpm scan','192.168.0.0/24',9,10],[2,1,1,7,'exact-1','192.168.0.145/32',3,10],[3,1,1,7,'exact-2','192.168.0.51/32',4,10],
-  [4,1,2,8,'client 2 scan','10.0.0.0/24',11,20],[5,1,2,9,'client 2 weak','10.0.0.0/24',12,20],[6,2,3,10,'tenant 2 scan','10.1.0.0/24',13,30]]as[$pid,$t,$c,$cr,$name,$cidr,$cid,$aid]){
+  [4,1,2,8,'client 2 scan','10.0.0.0/24',11,20],[5,1,2,9,'client 2 weak','10.0.0.0/24',12,20],[6,2,3,10,'tenant 2 scan','10.1.0.0/24',13,30],[7,1,1,7,'rpm second collector','192.168.0.0/24',14,11]]as[$pid,$t,$c,$cr,$name,$cidr,$cid,$aid]){
   $profile->execute([$pid,$t,$c,$cr,$name,$cidr]);$collector->execute([$cid,$t,$pid,$aid]);
  }
  foreach([[1,2,'192.168.0.145'],[2,3,'192.168.0.51']]as[$did,$pid,$ip]){
@@ -71,7 +71,7 @@ try{
  }
  $settings=['discovery_enabled'=>true,'polling_enabled'=>true,'allow_v2c'=>false,'collector_lease_sec'=>180,'collector_stale_after_sec'=>900,'max_profile_hosts'=>4096];
  /* Exactly the runtime scopes the RPM admission produces: agent 10 is its collector, agent 20 is not, tenant 2 has none. */
- $scopeFor=['10'=>snmp_discovery_scope_consented([2,3],[1,2]),'20'=>snmp_discovery_scope_consented([2,3],[]),'30'=>snmp_discovery_scope_consented([],[])];
+ $scopeFor=['10'=>snmp_discovery_scope_consented([2,3],[1,2]),'11'=>snmp_discovery_scope_consented([2,3],[1,2],[10]),'20'=>snmp_discovery_scope_consented([2,3],[]),'30'=>snmp_discovery_scope_consented([],[])];
  $claim=static fn(int$agentId,?DateTimeImmutable$when=null):array=>snmp_collector_claim($pdo,$agentId,$when??$clock,$settings,$scopeFor[(string)$agentId]);
  $releaseBy=static function(int$agentId,array$claimed)use($pdo):void{
   if(($claimed['status']??'')==='assigned')snmp_collector_release($pdo,$agentId,(string)$claimed['lease']['lease_token'],(int)$claimed['lease']['generation']);};
@@ -126,6 +126,23 @@ try{
  ac_t('a live health lease holds the shared collector; once clear, RPM\'s consented scan runs and never takes a health profile',
   ($busyRpm['status']??'')==='no_assignment'&&($clearRpm['status']??'')==='assigned'&&(int)$clearRpm['lease']['profile_id']===1);
  $releaseBy(10,$clearRpm);
+
+ /* 5c. A second collector of the admitted client (agent 11, on RPM's network) gets the same health
+       clearance and waits while the admission's collector (agent 10) holds a lease. */
+ snmp_discovery_consent_record($pdo,1,1,7,1,'SCAN 192.168.0.0/24');$pdo->exec('DELETE FROM network_scan_runs');
+ $pdo->prepare('UPDATE network_device_poll_state SET next_poll_at=? WHERE tenant_id=1')->execute([$at(60)]);
+ $dueSecond=$claim(11);
+ $pdo->prepare('UPDATE network_device_poll_state SET next_poll_at=? WHERE tenant_id=1')->execute([$at(600)]);
+ $pdo->prepare("UPDATE network_scan_profiles SET lease_owner_agent_id=10,lease_generation=GREATEST(lease_generation,1),lease_token_hash=REPEAT('h',64),lease_acquired_at=?,lease_renewed_at=?,lease_expires_at=? WHERE id=2")
+  ->execute([$at(-10),$at(-10),$at(120)]);
+ $busySecond=$claim(11);
+ $pdo->exec('UPDATE network_scan_profiles SET lease_owner_agent_id=NULL,lease_token_hash=NULL,lease_acquired_at=NULL,lease_renewed_at=NULL,lease_expires_at=NULL WHERE id=2');
+ $clearSecond=$claim(11);
+ ac_t('a second collector of the admitted client waits for due health polls and for the admission collector\'s lease, then scans',
+  ($dueSecond['status']??'')==='no_assignment'&&($busySecond['status']??'')==='no_assignment'
+  &&($clearSecond['status']??'')==='assigned'&&(int)$clearSecond['lease']['profile_id']===7&&$healthLeases()===$healthBefore);
+ $releaseBy(11,$clearSecond);snmp_discovery_consent_revoke($pdo,1,1,7,1);
+ $pdo->exec('UPDATE network_scan_profiles SET is_enabled=0 WHERE id=7');$pdo->exec('UPDATE network_collectors SET is_enabled=0 WHERE id=14');
 
  /* 6. A profile health has used is never scanned, even with a consent row written behind the library's back. */
  $hash=snmp_discovery_consent_ranges(['192.168.0.145/32'])['sha256'];
@@ -187,16 +204,20 @@ try{
  $pdo->exec('UPDATE network_scan_profiles SET lease_owner_agent_id=NULL,lease_token_hash=NULL,lease_acquired_at=NULL,lease_renewed_at=NULL,lease_expires_at=NULL WHERE id=2');
 
  /* 10. Ongoing monitoring starts beside other clients' scan admissions (rows only), a finite pilot does not. */
- $pdo->exec('UPDATE network_scan_profiles SET is_enabled=0 WHERE id IN (1,2,3,5)');$pdo->exec('UPDATE network_collectors SET is_enabled=0 WHERE profile_id IN (1,2,3,5)');
+ $pdo->exec('UPDATE network_scan_profiles SET is_enabled=0 WHERE id IN (1,2,3,5,7)');$pdo->exec('UPDATE network_collectors SET is_enabled=0 WHERE profile_id IN (1,2,3,5,7)');
  $ongoingQuiet=snmp_health_pilot_global_quiet($pdo,'profiles',true,[2,3])&&snmp_health_pilot_global_quiet($pdo,'collectors',true,[2,3]);
  $finiteQuiet=snmp_health_pilot_global_quiet($pdo,'profiles')||snmp_health_pilot_global_quiet($pdo,'collectors');
  $pdo->exec('UPDATE network_scan_profiles SET is_enabled=1 WHERE id=5');$unconsented=snmp_health_pilot_global_quiet($pdo,'profiles',true,[2,3]);
  $pdo->exec('UPDATE network_scan_profiles SET is_enabled=0 WHERE id=5');
+ /* Only VALID consents count: a lapsed-but-unrevoked one (its admin demoted) does not exclude its rows. */
+ $pdo->exec("UPDATE users SET role='tech' WHERE id=1");$lapsedQuiet=snmp_health_pilot_global_quiet($pdo,'profiles',true,[2,3]);
+ $lapsedIds=snmp_discovery_admitted_profile_ids($pdo,1);$pdo->exec("UPDATE users SET role='admin' WHERE id=1");
  $leaseHeld=$pdo->prepare("UPDATE network_scan_profiles SET lease_owner_agent_id=20,lease_generation=GREATEST(lease_generation,1),lease_token_hash=REPEAT('s',64),lease_acquired_at=?,lease_renewed_at=?,lease_expires_at=? WHERE id=4");
  $leaseHeld->execute([$at(-10),$at(-10),$at(120)]);$leasesQuiet=snmp_health_pilot_global_quiet($pdo,'leases');
  $pdo->exec('UPDATE network_scan_profiles SET lease_owner_agent_id=NULL,lease_token_hash=NULL,lease_acquired_at=NULL,lease_renewed_at=NULL,lease_expires_at=NULL WHERE id=4');
- ac_t('ongoing monitoring may start beside admitted scan rows; a finite pilot, an unconsented enabled profile or a live scan lease still block',
-  $ongoingQuiet&&!$finiteQuiet&&!$unconsented&&!$leasesQuiet&&snmp_health_pilot_global_quiet($pdo,'leases'));
+ ac_t('ongoing monitoring may start beside rows with a valid consent; a finite pilot, an unconsented or lapsed profile, or a live scan lease still block',
+  $ongoingQuiet&&!$finiteQuiet&&!$unconsented&&!$leasesQuiet&&snmp_health_pilot_global_quiet($pdo,'leases')
+  &&!$lapsedQuiet&&$lapsedIds===[]&&snmp_discovery_admitted_profile_ids($pdo,1)===[4]);
  $pdo->exec('UPDATE network_scan_profiles SET is_enabled=1 WHERE id IN (1,2,3)');$pdo->exec('UPDATE network_collectors SET is_enabled=1 WHERE profile_id IN (1,2,3)');
 
  /* 11. enable-scanning / disable-scanning: only the literal changes, beside the admitted health. */

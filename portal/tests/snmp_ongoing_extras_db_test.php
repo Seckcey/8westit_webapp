@@ -86,7 +86,8 @@ try{
     foreach(['bootstrap.php','snmp_foundation.php','tenancy.php','capabilities.php','snmp_collector_contract.php',
         'snmp_polling.php','snmp_network_alerts.php','snmp_health_monitoring.php','snmp_health_pilot_stop.php',
         'snmp_health_pilot.php','snmp_health_assignment.php','snmp_interface_history.php','snmp_network_rules.php',
-        'snmp_interfaces.php','snmp_lldp_topology.php','snmp_monitoring_gate_notice.php','snmp_discovery_consent.php']as$file)
+        'snmp_interfaces.php','snmp_lldp_topology.php','snmp_monitoring_gate_notice.php','snmp_discovery_consent.php',
+        'snmp_client_secrets.php','snmp_discovery_controller.php']as$file)
         if(!copy($portal.'/lib/'.$file,$root.'/portal/lib/'.$file))throw new RuntimeException('fixture copy failed');
     $master=str_repeat('M',32);
     $health=['discovery_enabled'=>false,'polling_enabled'=>true,'interfaces_enabled'=>false,'lldp_topology_enabled'=>false,
@@ -105,6 +106,7 @@ try{
     $setSnmp($health);
     require_once $root.'/portal/lib/snmp_lldp_topology.php';
     require_once $root.'/portal/lib/snmp_monitoring_gate_notice.php';
+    require_once $root.'/portal/lib/snmp_discovery_controller.php';
 
     $pdo->exec("INSERT INTO tenants(id,status)VALUES(1,'active')");
     $pdo->exec("INSERT INTO users(id,tenant_id,username,role)VALUES(1,1,'rpm-admin','admin')");
@@ -361,10 +363,10 @@ try{
     ox_t('the runtime scope reads the trusted admission: consent-restricted beside health devices 1 and 2, legacy opt-in or not',
         $noOptIn===snmp_discovery_scope_consented([2,3],[1,2])&&$legacyScope===$noOptIn&&$noOptIn['restricted']===true
         &&($noOptInClaim['status']??'')==='no_assignment');
-    ox_t('another tenant, client or collector gets a consent scope without this admission\'s health clearance',
+    ox_t('another tenant or client gets no health clearance; another collector of the admitted client gets the same clearance plus the admission collector\'s busy check',
         snmp_discovery_scope_runtime(2,11,10)===snmp_discovery_scope_consented([],[])
         &&snmp_discovery_scope_runtime(1,12,10)===snmp_discovery_scope_consented([2,3],[])
-        &&snmp_discovery_scope_runtime(1,11,11)===snmp_discovery_scope_consented([2,3],[]));
+        &&snmp_discovery_scope_runtime(1,11,11)===snmp_discovery_scope_consented([2,3],[1,2],[10]));
     /* The production path end to end: config file through the request path's global, root-owned
        admission WITHOUT any opt-in, no explicit settings or scope anywhere. */
     $setSnmp(array_replace($health,['discovery_enabled'=>true]));
@@ -464,14 +466,35 @@ try{
     $i4Material=snmp_interface_materialize_assignment($pdo,10,$bearer,$i4Lease,null,null,$stopClock);
     $l4=snmp_lldp_claim($pdo,10,$stopClock);$l4Lease=$l4['lease']??[];
     $l4Material=snmp_lldp_materialize_assignment($pdo,10,$bearer,$l4Lease,null,null,$stopClock);
-    $stopped=snmp_health_pilot_db_stop($pdo,$spec,true);
-    ox_t('Stop cancels running interface and LLDP work on an ongoing admission and clears every lease',
+    /* Another client is mid-scan when Stop runs: client 12's profile 6 holds a live scan lease and a running run. */
+    $pdo->exec('UPDATE network_scan_profiles SET is_enabled=1 WHERE tenant_id=1 AND id=6');
+    $pdo->exec('UPDATE network_collectors SET is_enabled=1 WHERE tenant_id=1 AND id=10');
+    snmp_discovery_consent_record($pdo,1,12,6,1,'SCAN 10.0.0.0/24');
+    $pdo->exec("UPDATE network_scan_profiles SET lease_owner_agent_id=20,lease_token_hash=REPEAT('s',64),lease_generation=lease_generation+1,
+        lease_acquired_at=UTC_TIMESTAMP(),lease_renewed_at=UTC_TIMESTAMP(),lease_expires_at=UTC_TIMESTAMP()+INTERVAL 2 MINUTE WHERE tenant_id=1 AND id=6");
+    $pdo->exec("INSERT INTO network_scan_runs(tenant_id,profile_id,collector_agent_id,run_status,queued_at,started_at)VALUES(1,6,20,'running',UTC_TIMESTAMP(),UTC_TIMESTAMP())");
+    $otherRun=(int)$pdo->lastInsertId();
+    /* Stop's database part through the same library call the cron Stop path makes, with a real
+       Stop marker and the operation lock held, as the cron script holds them. */
+    $stopToken=snmp_health_pilot_stop_marker_create();$opToken=snmp_health_pilot_operation_lock_acquire(0);
+    $stopped=null;
+    try{snmp_health_pilot_stop_database($pdo,$spec,snmp_health_admission_with_opt_in(snmp_health_admission_with_opt_in($admission,
+        'interfaces_enabled',[1]),'lldp_topology_enabled',[2]),true,$stopToken,$opToken,$stopped);}
+    finally{snmp_health_pilot_operation_lock_release($opToken);snmp_health_pilot_stop_marker_remove($stopToken);}
+    ox_t('Stop cancels running interface and LLDP work on an ongoing admission and clears every health lease',
         ($i4['status']??'')==='assigned'&&(int)$i4Lease['target']['device_id']===1
         &&($l4['status']??'')==='assigned'&&(int)$l4Lease['target']['device_id']===2
         &&$stopped['interface_runs_cancelled']===1&&$stopped['lldp_runs_cancelled']===1
         &&$pdo->query('SELECT run_status FROM network_interface_runs WHERE id='.(int)$i4Material['run_id'])->fetchColumn()==='cancelled'
         &&$pdo->query('SELECT run_status FROM network_lldp_runs WHERE id='.(int)$l4Material['run_id'])->fetchColumn()==='cancelled'
-        &&(int)$pdo->query('SELECT COUNT(*) FROM network_scan_profiles WHERE is_enabled<>0 OR lease_owner_agent_id IS NOT NULL')->fetchColumn()===0);
+        &&(int)$pdo->query('SELECT COUNT(*) FROM network_scan_profiles WHERE id<>6 AND (is_enabled<>0 OR lease_owner_agent_id IS NOT NULL)')->fetchColumn()===0);
+    ox_t('Stop through the real path also stops every other client\'s scan, after the credential-test cancel, and keeps its consent and rows',
+        ($stopped['credential_test_tenants_visited']??0)===1&&($stopped['scans']['runs_cancelled']??0)===1&&($stopped['scans']['leases_cleared']??0)===1
+        &&$pdo->query('SELECT run_status FROM network_scan_runs WHERE id='.$otherRun)->fetchColumn()==='cancelled'
+        &&$pdo->query('SELECT lease_owner_agent_id FROM network_scan_profiles WHERE id=6')->fetchColumn()===null
+        &&(int)$pdo->query('SELECT is_enabled FROM network_scan_profiles WHERE id=6')->fetchColumn()===1
+        &&snmp_discovery_consent_valid($pdo,1,12,6)&&array_keys($stopped)===array_values(array_unique(array_keys($stopped)))
+        &&array_search('scans',array_keys($stopped),true)>array_search('credential_tests_cancelled',array_keys($stopped),true));
 }catch(Throwable$e){
     fwrite(STDERR,get_class($e).': '.$e->getMessage().' @'.basename($e->getFile()).':'.$e->getLine()."\n");$fails++;
 }finally{

@@ -182,20 +182,24 @@ function snmp_discovery_consent_lapse(PDO $pdo,int $tenantId,int $clientId,int $
 }
 
 /**
- * The tenant's per-client scan admissions: profiles with an unrevoked consent that health has never
- * used. Empty when the consent table does not exist yet. Ids only.
+ * The tenant's per-client scan admissions: profiles whose consent is VALID right now (unrevoked,
+ * ranges unchanged, approving admin still an active admin) and that health has never used. A
+ * lapsed-but-unrevoked consent does not count. Empty when the consent table does not exist yet.
+ * Read-only: a lapse seen here is not recorded (claims, renewals and the operator steps do that).
  * @return list<int>
  */
 function snmp_discovery_admitted_profile_ids(PDO $pdo,int $tenantId):array
 {
     if($tenantId<=0||!snmp_discovery_consent_schema_available($pdo))return[];
-    $st=tenant_prepare($pdo,'SELECT DISTINCT c.profile_id FROM network_scan_consents c
+    $st=tenant_prepare($pdo,'SELECT DISTINCT c.client_id,c.profile_id FROM network_scan_consents c
         WHERE c.tenant_id=? AND c.revoked_at IS NULL ORDER BY c.profile_id',$tenantId);
     $st->execute([$tenantId]);$ids=[];
-    foreach($st->fetchAll(PDO::FETCH_COLUMN)as$id){
-        $id=(int)$id;if($id>0&&!snmp_discovery_profile_is_health($pdo,$tenantId,$id))$ids[]=$id;
+    foreach($st->fetchAll()as$row){
+        $id=(int)$row['profile_id'];$clientId=(int)$row['client_id'];
+        if($id>0&&$clientId>0&&!snmp_discovery_profile_is_health($pdo,$tenantId,$id)
+            &&snmp_discovery_consent_valid($pdo,$tenantId,$clientId,$id))$ids[]=$id;
     }
-    return$ids;
+    return array_values(array_unique($ids));
 }
 
 /**
