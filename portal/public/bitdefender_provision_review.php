@@ -28,9 +28,10 @@ if ($review!==null) {
 // (self-only policy, no Westy, no search, nothing cached). The form posts to bitdefender_provision.php.
 layout_header('Review existing Bitdefender package',$user,false,true);
 ?>
+<?php mp_page_head('Review existing package for ' . (string)$client['name'], [
+    'crumbs' => [['Protection', 'bitdefender.php'], ['Packages', mp_bd_workspace_url('products', $clientId)]],
+]); ?>
 <section class="card">
-  <h1>Review existing package for <?= e($client['name']) ?></h1>
-  <p><a href="<?= e(mp_bd_workspace_url('products',$clientId)) ?>">Back to client products</a></p>
   <?php if ($review===null): ?>
     <p role="status">A single matching package could not be verified for this request. It may have changed, required settings may be unreported, or this result may already have been linked. Check the creation result and existing packages.</p>
   <?php else: $evidence=$review['evidence']; ?>

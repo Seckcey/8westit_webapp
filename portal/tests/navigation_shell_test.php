@@ -207,7 +207,8 @@ $expect = [
     'computers.php' => 'computers.php', 'agent.php' => 'clients.php', 'client.php' => 'clients.php', 'deploy.php' => 'clients.php',
     'customer_monitoring.php' => 'clients.php', 'network_integrations.php' => 'clients.php', 'suite_customer_metadata.php' => 'clients.php',
     'onboarding.php' => 'index.php', 'westy_diag.php' => 'westy.php', 'security.php' => 'bitdefender.php',
-    'bitdefender_provision_review.php' => 'bitdefender.php', 'client_report.php' => 'reports.php', 'compliance_pack.php' => 'reports.php',
+    // a client's report and its compliance pack are tabs of the client (D7): they light Clients & computers, as their crumb says
+    'bitdefender_provision_review.php' => 'bitdefender.php', 'client_report.php' => 'clients.php', 'compliance_pack.php' => 'clients.php',
     'script_catalog.php' => 'automation.php', 'script_library_import.php' => 'automation.php', 'automation_approvals.php' => 'automation.php',
     'policy_preview.php' => 'policies.php', 'email_test.php' => 'tenants.php', 'android_devices.php' => 'mobile_devices.php',
     'android_enrollment.php' => 'mobile_devices.php', 'android_reconcile.php' => 'mobile_devices.php',
@@ -226,7 +227,7 @@ $searchOnly = static fn(?array $u): array => array_map(static fn(array $s): stri
 t('C: search\'s own pages are Add computer for everyone, and Enrollment keys and Script Library for administrators',
     $searchOnly($admin) === ['deploy.php', 'enroll-keys.php', 'script_library.php'] && $searchOnly($house) === $searchOnly($admin)
     && $searchOnly($tech) === ['deploy.php'] && $searchOnly($viewer) === ['deploy.php']
-    && mp_screen_search_page(array_values(mp_screens_search_only($admin))[2]) === ['label' => 'Script Library', 'href' => 'script_library.php']);
+    && mp_screen_search_page(array_values(mp_screens_search_only($admin))[2]) === ['label' => 'Fix library', 'href' => 'script_library.php', 'keys' => 'script library shared scripts']);
 
 /* ── 4. Groups: closed by default, open while the current page is inside, and marked so. ───────── */
 t('D: on Home both groups are closed',

@@ -27,7 +27,9 @@ test('palette_data.php is a labels-only, read-only session-JSON endpoint with se
   assert.match(DATA, /\$pages = mp_nav_pages\(\$u\);\nforeach \(mp_screens_search_only\(\$u\) as \$screen\) \$pages\[\] = mp_screen_search_page\(\$screen\);/,
     'admin pages must be gated SERVER-side, not hidden client-side');
   const library = screens().byFile['script_library.php'];
-  assert.deepEqual([library.label, library.place], ['Script Library', 'search'], 'the tenant-sharing library must be discoverable in the command palette');
+  // named as its tab is (D4b), and still found by its old name
+  assert.deepEqual([library.label, library.place], ['Fix library', 'search'], 'the tenant-sharing library must be discoverable in the command palette');
+  assert.match(library.keys, /\bscript library\b/, 'searching its old name still finds it');
   assert.deepEqual(library.offered, ['house', 'admin'], 'the Script Library palette entry must remain inside the server-side admin gate');
   assert.match(DATA, /is_archived = 0/, 'archived devices must not appear');
   assert.match(DATA, /LIMIT 500/, 'the device list must stay bounded');
