@@ -72,6 +72,12 @@ namespace EightWest.Agent.Tests
                 runtime = TerminalExecution.Runtime, tty = false, timeout_seconds = 60, expires_at = now / 1000 + 60 });
             string hash; using (var sha = SHA256.Create()) hash = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(TerminalExecution.Contract + "\n" + payload))).Replace("-", "").ToLowerInvariant();
             var escaped = 0; var accepted = 0; string bound = null;
+            // Diagnostics for the timing assertion below: when each poll's connection was accepted,
+            // and how busy the process was when this fixture started.
+            var connected = new List<long>();
+            int poolFree, ioFree, poolMax, ioMax;
+            ThreadPool.GetMaxThreads(out poolMax, out ioMax); ThreadPool.GetAvailableThreads(out poolFree, out ioFree);
+            var busyAtStart = poolMax - poolFree; var threadsAtStart = Process.GetCurrentProcess().Threads.Count;
             using (var stop = new CancellationTokenSource())
             {
                 var server = Task.Run(async () =>
@@ -81,6 +87,7 @@ namespace EightWest.Agent.Tests
                         using (var client = await listener.AcceptTcpClientAsync())
                         using (var stream = client.GetStream())
                         {
+                            var connectedAt = clock.ElapsedMilliseconds;
                             var request = json.Deserialize<Dictionary<string, object>>(await ReadRequest(stream, stop.Token));
                             var operation = (string)request["operation"]; var fields = (Dictionary<string, object>)request["data"];
                             Dictionary<string, object> reply;
@@ -92,7 +99,7 @@ namespace EightWest.Agent.Tests
                             else
                             {
                                 if (operation != "terminal_poll") throw new Exception("Unexpected claim operation");
-                                requests.Add(fields); received.Add(clock.ElapsedMilliseconds);
+                                requests.Add(fields); received.Add(clock.ElapsedMilliseconds); connected.Add(connectedAt);
                                 if (bound == null) { bound = (string)fields["delivery_id"]; accepted++; }
                                 if ((string)fields["delivery_id"] != bound) throw new Exception("Retry changed the delivery identity");
                                 reply = new Dictionary<string, object> { ["ok"] = true, ["state"] = "claimed", ["server_unix_ms"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
@@ -133,6 +140,14 @@ namespace EightWest.Agent.Tests
                             && requests.Select(r => (int)r["delivery_attempt"]).SequenceEqual(new[] { 1, 2 })
                             && (string)requests[0]["delivery_id"] == (string)requests[1]["delivery_id"] && escaped == 0,
                             "real Worker/ApiClient/peer recover one delayed synthetic grant with exactly two same-ID polls and no execution calls");
+                        ThreadPool.GetAvailableThreads(out poolFree, out ioFree);
+                        Console.WriteLine("  info delivery poll gap=" + (received[1] - received[0]) + " ms (must be 4900..7999); polls=" + requests.Count
+                            + "; active=" + peer.ActiveCount
+                            + "; poll 1 connected at " + connected[0] + " ms and read at " + received[0]
+                            + " ms; poll 2 connected at " + connected[1] + " ms and read at " + received[1]
+                            + " ms; busy pool threads at start=" + busyAtStart + ", now=" + (poolMax - poolFree)
+                            + "; process threads at start=" + threadsAtStart + ", now=" + Process.GetCurrentProcess().Threads.Count
+                            + "; processors=" + Environment.ProcessorCount);
                         check(received[1] - received[0] >= 4900 && received[1] - received[0] < 8000 && peer.ActiveCount == 1,
                             "production three-second request budget plus two-second delay stays inside the eight-second acceptance window");
                     }
