@@ -13,7 +13,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
-const { REPO_ROOT } = require('./_helpers');
+const { REPO_ROOT, screens } = require('./_helpers');
 const IN_CI = process.env.GITHUB_ACTIONS === 'true';
 
 function read(rel) { return fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8'); }
@@ -132,12 +132,10 @@ test('the page stays within its lane (no unsafe sinks; no server-only keys autho
   }
   assert.ok(!/INSERT INTO policies \(name, description, doc_json[^)]*\)[^;]*thresholds/i.test(PAGE),
     'no write path may inject server-only keys');
-  assert.match(RENDER, /mp_nav_link\('policies\.php'/, 'the nav must link the authoring page');
-  // The Policies link must live INSIDE the admin-gated block (the page 403s a tech) — pin that it
-  // appears AFTER the admin role check, alongside Users, so a tech never sees a dead link.
-  const adminGateAt = RENDER.search(/\(\$u\['role'\] \?\? ''\) === 'admin'/);
-  const polAt = RENDER.indexOf("mp_nav_link('policies.php'");
-  const usersAt = RENDER.indexOf("mp_nav_link('users.php'");
-  assert.ok(adminGateAt >= 0 && polAt > adminGateAt, 'Policies link must be inside the admin role check');
-  assert.ok(usersAt > adminGateAt, 'Users link stays inside the admin role check alongside Policies');
+  // The rail links the authoring page in MSP Admin, for administrators only (the page 403s a tech),
+  // alongside Team, so a tech never sees a dead link. The one list of screens says both.
+  const { byFile } = screens();
+  assert.equal(byFile['policies.php'].place, 'admin', 'the nav must link the authoring page');
+  assert.deepEqual(byFile['policies.php'].offered, ['house', 'admin'], 'Policies link must be inside the admin role check');
+  assert.deepEqual(byFile['users.php'].offered, ['house', 'admin'], 'Users link stays inside the admin role check alongside Policies');
 });

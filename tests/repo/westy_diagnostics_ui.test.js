@@ -30,6 +30,7 @@ const path = require('node:path');
 
 const ROOT = path.join(__dirname, '..', '..');
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+const { screens } = require('./_helpers');
 
 const PAGE = read('portal/public/westy_diag.php');
 const JS = read('portal/public/assets/js/westy_diag.js');
@@ -39,13 +40,17 @@ const CSS = read('portal/public/assets/css/app.css');
 test('Westy hub reuses operator authority, scoped reads and existing action destinations', () => {
   const hub = read('portal/public/westy.php');
   const service = read('portal/lib/westy_hub.php');
-  const nav = read('portal/lib/render.php');
-  // Westy stays an everyday rail item for administrators and technicians only: its link is the first
-  // thing inside the staff role test (Protection moved above Reports, so the two are no longer adjacent).
-  assert.match(nav, /if \(\$u && in_array\(\(string\)\(\$u\['role'\] \?\? ''\), \['admin', 'tech'\], true\)\): \?>\s*<\?php mp_nav_link\('westy\.php', 'assistant', 'Westy', \$mpActive\); \?>\s*<\?php endif; \?>/);
-  assert.match(nav, /mp_nav_link\('mobile_devices\.php'[^\n]+\n\s*<\?php mp_nav_link\('bitdefender\.php'/,
-    'Protection sits in the same staff-only block as Phones & tablets');
-  assert.match(nav, /'westy_diag\.php' => 'westy\.php', 'westy_queue\.php' => 'westy\.php'/);
+  // Westy stays an everyday rail item for administrators and technicians only (the one list of
+  // screens, portal/lib/screens.php, is what the rail draws).
+  const table = screens();
+  const westyRow = table.byFile['westy.php'];
+  assert.deepEqual([westyRow.place, westyRow.icon, westyRow.label, westyRow.offered], ['rail', 'assistant', 'Westy', ['house', 'admin', 'tech']]);
+  const rail = table.rail.map((s) => s.file);
+  assert.equal(rail.indexOf('bitdefender.php'), rail.indexOf('mobile_devices.php') + 1, 'Protection sits right after Phones & tablets');
+  assert.deepEqual(table.byFile['bitdefender.php'].offered, table.byFile['mobile_devices.php'].offered,
+    'Protection is offered to exactly the people Phones & tablets is');
+  assert.equal(table.byFile['westy_diag.php'].lit, 'westy.php');
+  assert.equal(table.byFile['westy_queue.php'].lit, 'westy.php');
   assert.match(hub, /require_login\(\)/);
   assert.match(hub, /\['admin','tech'\]/);
   assert.ok(hub.indexOf('http_response_code(403)') < hub.indexOf('$pdo = db()'));

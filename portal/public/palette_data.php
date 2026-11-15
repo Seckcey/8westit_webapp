@@ -21,15 +21,11 @@ enforce_https();
 $u = current_user();
 if (!$u) json_err('Unauthorized', 401);
 
-// The rail, by the rail's names. Then the few pages that are reached from a button instead.
+// The rail, by the rail's names. Then the few pages that are reached from a button instead. Both come
+// from the one list of screens (lib/screens.php), each offered only to the people its link is for: a
+// technician is not shown a link to an administrator's page that will refuse them.
 $pages = mp_nav_pages($u);
-$pages[] = ['label' => 'Add computer', 'href' => 'deploy.php', 'keys' => 'add a computer install setup link deploy'];
-if (($u['role'] ?? '') === 'admin') {
-    // Administrator-only pages are offered to administrators only: a technician is not shown a link
-    // to a page that will refuse them.
-    $pages[] = ['label' => 'Enrollment keys', 'href' => 'enroll-keys.php', 'keys' => 'install keys agents'];
-    $pages[] = ['label' => 'Script Library', 'href' => 'script_library.php'];
-}
+foreach (mp_screens_search_only($u) as $screen) $pages[] = mp_screen_search_page($screen);
 
 $clients = [];
 try {
