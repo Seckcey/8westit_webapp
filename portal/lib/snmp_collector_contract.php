@@ -555,13 +555,18 @@ const MP_SNMP_DEVICE_SCAN_INTERVAL_MIN = 360;
 
 /**
  * True only for a profile the Device scan page made: named 'Device scan' or 'Device scan <its only
- * range>', with the Device scan interval and a creator. A hand-made profile that only borrows the name
- * is never treated as one (so turning Device scan off never touches it).
- * @param array{name?:mixed,cidrs_json?:mixed,discovery_interval_min?:mixed,created_by?:mixed} $profile
+ * range>', with the Device scan interval, and a creator. When that creator was later deleted
+ * (created_by is NULL: ON DELETE SET NULL), the name and the interval are enough, so a client's scan
+ * never becomes invisible and blocks turning it on again. A hand-made profile that only borrows the
+ * name, with another interval or a range its name does not give, is never treated as one, and nor is
+ * a row read without its created_by column.
+ * @param array{name?:mixed,cidrs_json?:mixed,discovery_interval_min?:mixed,created_by:mixed} $profile
  */
 function snmp_discovery_is_device_scan(array $profile): bool
 {
-    if ((int)($profile['discovery_interval_min'] ?? 0) !== MP_SNMP_DEVICE_SCAN_INTERVAL_MIN || (int)($profile['created_by'] ?? 0) <= 0) return false;
+    if (!array_key_exists('created_by', $profile)) return false;
+    $creator = $profile['created_by'];
+    if ((int)($profile['discovery_interval_min'] ?? 0) !== MP_SNMP_DEVICE_SCAN_INTERVAL_MIN || ($creator !== null && (int)$creator <= 0)) return false;
     $name = (string)($profile['name'] ?? ''); $cidrs = snmp_discovery_json_cidrs($profile['cidrs_json'] ?? null);
     return $name === MP_SNMP_DEVICE_SCAN_PROFILE_NAME || (count($cidrs) === 1 && $name === MP_SNMP_DEVICE_SCAN_PROFILE_NAME . ' ' . $cidrs[0]);
 }
