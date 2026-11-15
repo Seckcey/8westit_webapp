@@ -217,11 +217,7 @@ $isStaff = in_array($user['role']??'', ['admin','tech'],true);
   body { background: #fff; }
   .card { break-inside: avoid; }
 </style>
-<?php /* The client's pages, where every page of this client has them; on screen only, never in the printed report. */ ?>
-<div class="no-print">
-<?= mp_crumbs([['Clients & computers', 'clients.php'], [(string)$client['name'], 'client.php?id=' . (int)$clientId]]) ?>
-<?= mp_tabs((string)$client['name'], client_dashboard_tab_family($user, (int)$clientId), 'client_report.php?id=' . (int)$clientId) ?>
-</div>
+<?= client_dashboard_lead($user, $client, 'client_report.php?id=' . (int)$clientId) ?>
 <div class="cr-page">
 <div class="cr-controls no-print">
   <span class="cr-controls-label">For staff</span>

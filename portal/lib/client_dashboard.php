@@ -257,6 +257,26 @@ function client_dashboard_tab_family(array $user, int $clientId): array
 }
 
 /**
+ * What leads every other page of one client: the crumb back to the client (and to every client), then
+ * the client's row of tabs with this page's tab marked. The page's own head, and its own row of tabs if
+ * it has one, follow, so the client's row stays in one place from page to page and is never confused
+ * with a page's own parts. On screen only: a printed report or pack is the page alone.
+ *
+ * $current is the address of this page's tab in the client's row (the tab a reader is on).
+ * A client with no id is no lead. For routes: it reads cfg(), through client_dashboard_tab_family().
+ */
+function client_dashboard_lead(array $user, array $client, string $current): string
+{
+    $id = (int)($client['id'] ?? 0);
+    if ($id <= 0) return '';
+    $name = (string)($client['name'] ?? '');
+    return '<div class="client-lead no-print">'
+        . mp_crumbs([['Clients & computers', 'clients.php'], [$name !== '' ? $name : 'Client', 'client.php?id=' . $id]])
+        . mp_tabs($name !== '' ? $name : 'Client', client_dashboard_tab_family($user, $id), $current)
+        . '</div>';
+}
+
+/**
  * Render the selected client's read-only content. Authentication, lookup, and status
  * acquisition stay in the route; keeping the template here makes its escaping and
  * responsive markup independently testable without credentials or production data.

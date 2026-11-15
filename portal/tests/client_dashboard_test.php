@@ -512,6 +512,24 @@ check(str_contains($adminHtml, '<p class="page-sub">No computers yet.</p>') && !
 check(str_contains($adminHtml, 'href="network_integrations.php?id=7"') && str_contains($adminHtml, 'aria-label="Managed"'),
     'admin client view links to the exact client-owned network monitoring page, in a row named for the client');
 
+// What leads the client's other pages: the crumb to the client, then its row with this page's tab marked.
+$GLOBALS['cfgStandIn'] = [];
+function cfg(string $key, $default = null) { return $GLOBALS['cfgStandIn'][$key] ?? $default; }
+$lead = client_dashboard_lead(['role' => 'admin'], ['id' => 7, 'name' => '<b>Harbor & Co</b>'], 'customer_monitoring.php?id=7');
+check(str_starts_with($lead, '<div class="client-lead no-print"><nav class="mp-crumbs" aria-label="Breadcrumb"><ol><li><a href="clients.php">Clients &amp; computers</a></li>'
+    . '<li><span class="mp-crumb-sep" aria-hidden="true">/</span><a href="client.php?id=7">&lt;b&gt;Harbor &amp; Co&lt;/b&gt;</a></li></ol></nav>'
+    . '<nav class="seg mp-tabs" aria-label="&lt;b&gt;Harbor &amp; Co&lt;/b&gt;">') && str_ends_with($lead, '</nav></div>'),
+    'the lead is the crumb to the client (escaped), then the client\'s row named for it, for the screen only');
+check(str_contains($lead, '<a class="seg-btn is-on" href="customer_monitoring.php?id=7" aria-current="page">Monitoring settings</a>') && substr_count($lead, 'aria-current') === 1
+    && !str_contains($lead, 'compliance_pack.php'), 'this page\'s tab is the one marked, and no compliance pack while that feature is off');
+$GLOBALS['cfgStandIn'] = ['compliance' => ['enabled' => true]];
+check(str_contains(client_dashboard_lead(['role' => 'admin'], ['id' => 7, 'name' => 'Harbor'], 'compliance_pack.php?id=7'),
+    '<a class="seg-btn is-on" href="compliance_pack.php?id=7" aria-current="page">Compliance pack</a>'), 'while compliance is on, an administrator\'s row has the compliance pack');
+check(!str_contains(client_dashboard_lead(['role' => 'tech'], ['id' => 7, 'name' => 'Harbor'], 'client_report.php?id=7'), 'compliance_pack.php'),
+    'a technician\'s row never has the compliance pack');
+check(client_dashboard_lead(['role' => 'admin'], ['name' => 'No id'], 'client_report.php?id=0') === ''
+    && client_dashboard_lead(['role' => 'admin'], ['id' => 0, 'name' => 'Zero'], 'client_report.php?id=0') === '', 'a client with no id is no lead');
+
 ob_start();
 render_client_dashboard_content(['name' => 'Empty'], [], 0, 0, false);
 $emptyHtml = (string)ob_get_clean();

@@ -194,11 +194,12 @@ $draws = [
     // the Fix library's own pages, under Scripts and fixes' Fix library
     'script_catalog.php' => "mp_tabs('Scripts and fixes', mp_tab_family('scripts', \$user), 'library')",
     'script_library.php' => "mp_tabs('Scripts and fixes', mp_tab_family('scripts', \$user), 'library')",
-    // one client's pages, named for the client (the route hands client.php's view the tabs it may offer)
+    // one client's pages, named for the client: its own page draws the row under its head (the route hands
+    // the view the tabs it may offer), and each other page is led by the crumb and the row (client_dashboard_lead())
     'client.php' => "mp_tabs(\$clientName !== '' ? \$clientName : 'Client', \$tabs, 'client.php?id=' . (int)(\$client['id'] ?? 0))",
-    'customer_monitoring.php' => "mp_tabs((string)\$client['name'], client_dashboard_tab_family(\$user, \$clientId), 'customer_monitoring.php?id=' . \$clientId)",
-    'client_report.php' => "mp_tabs((string)\$client['name'], client_dashboard_tab_family(\$user, (int)\$clientId), 'client_report.php?id=' . (int)\$clientId)",
-    'compliance_pack.php' => "mp_tabs((string)\$client['name'], client_dashboard_tab_family(\$user, (int)\$clientId), 'compliance_pack.php?id=' . (int)\$clientId)",
+    'customer_monitoring.php' => "client_dashboard_lead(\$user, \$client, 'customer_monitoring.php?id=' . \$clientId)",
+    'client_report.php' => "client_dashboard_lead(\$user, \$client, 'client_report.php?id=' . (int)\$clientId)",
+    'compliance_pack.php' => "client_dashboard_lead(\$user, \$client, 'compliance_pack.php?id=' . (int)\$clientId)",
 ];
 // A client's Alerts and Updates are the cross-client lists opened on that client by the client filter
 // (lib/client_filter.php): they keep their own rows, and the client stays chosen as the reader moves on.
@@ -235,11 +236,13 @@ t('C4: the client page\'s old Monitoring button and More menu are gone, page and
 t('C4: the report and the compliance pack link to the client and its report by the row and the crumb, not by their own buttons',
     !str_contains($read('client_report.php'), '>Open client</a>') && !str_contains($read('compliance_pack.php'), '>Open client</a>')
     && !str_contains($read('compliance_pack.php'), '>Client report</a>'));
-$onScreen = static fn(string $file): string => "<div class=\"no-print\">\n<?= mp_crumbs([['Clients & computers', 'clients.php'], [(string)\$client['name'], 'client.php?id=' . (int)\$clientId]]) ?>\n"
-    . "<?= mp_tabs((string)\$client['name'], client_dashboard_tab_family(\$user, (int)\$clientId), '$file?id=' . (int)\$clientId) ?>\n</div>\n";
-t('C6: on the report and the compliance pack the crumb and the row lead the page, for the screen and never the printed page',
-    str_contains($read('client_report.php'), $onScreen('client_report.php') . '<div class="cr-page">')
-    && str_contains($read('compliance_pack.php'), $onScreen('compliance_pack.php') . '<div class="page-head">')
+$lead = static fn(string $file, string $id): string => "<?= client_dashboard_lead(\$user, \$client, '$file?id=' . $id) ?>\n";
+t('C6: the crumb and the client\'s row lead each other page of the client, before the page\'s own head',
+    str_contains($read('customer_monitoring.php'), $lead('customer_monitoring.php', '$clientId') . "<?php mp_page_head(\$client['name'] . ' — monitoring', [\n    'summary' =>")
+    && str_contains($read('client_report.php'), $lead('client_report.php', '(int)$clientId') . '<div class="cr-page">')
+    && str_contains($read('compliance_pack.php'), $lead('compliance_pack.php', '(int)$clientId') . '<div class="page-head">'));
+t('C6: the lead is for the screen, never a printed report or pack',
+    str_contains($read('lib/client_dashboard.php'), "return '<div class=\"client-lead no-print\">'")
     && str_contains($read('client_report.php'), '.topbar, .foot, .no-print { display: none !important; }')
     && str_contains($read('compliance_pack.php'), '.topbar, .foot, .no-print { display: none !important; }'));
 t('C4: Scripts and fixes\' old hand-built row is gone', !str_contains($read('automation.php'), 'role="navigation" aria-label="Scripts and fixes"')
