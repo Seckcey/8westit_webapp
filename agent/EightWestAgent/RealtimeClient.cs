@@ -615,7 +615,7 @@ namespace EightWest.Agent
             await SendCmdAck(commandId, jobId, true, "", ct).ConfigureAwait(false);
 
             // Run on the thread-pool with single-flight gating so we keep serving the socket.
-            var pending = await Task.Run(() => RunJobGated(jobId, jobType, payload)).ConfigureAwait(false);
+            var pending = await Task.Run(() => RunJobGated(jobId, jobType, payload, claimed.NotAfter)).ConfigureAwait(false);
 
             // Persist the result to disk BEFORE we try to send, so a crash can't lose it.
             _state.EnqueueResult(pending);
@@ -623,12 +623,32 @@ namespace EightWest.Agent
             await SendCmdResult(pending, ct).ConfigureAwait(false);
         }
 
-        private PendingResult RunJobGated(int jobId, string jobType, string payload)
+        /// <summary>The honest result for a job whose deadline passed before it could start.</summary>
+        public const string DeadlinePassedOutput =
+            "Not run: the job's deadline passed while this computer was busy with another job.";
+
+        private PendingResult RunJobGated(int jobId, string jobType, string payload, long notAfter)
         {
             // Shared single-flight gate (JobRunner.ExecGate): never overlap a poll-path job.
             JobRunner.ExecGate.Wait();
             try
             {
+                // The wait above can be long (another job was running). The deadline was checked
+                // before it; check it again now, and do not start a job that is past it. The job id
+                // is already claimed, so report an honest "not run" result instead of going silent.
+                if (notAfter > 0 && NowUnix() > notAfter)
+                {
+                    Log.Warn($"Realtime: job {jobId} not run: its deadline passed while waiting for another job.");
+                    return new PendingResult
+                    {
+                        JobId = jobId,
+                        Status = "error",
+                        ExitCode = -1,
+                        Output = DeadlinePassedOutput,
+                        Truncated = false,
+                        ProducedTs = NowUnix(),
+                    };
+                }
                 Log.Info($"Realtime: running job {jobId} ({jobType}).");
                 JobResult r;
                 try { r = _executor(jobType, payload); }

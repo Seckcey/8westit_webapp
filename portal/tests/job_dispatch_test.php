@@ -309,6 +309,30 @@ t('J: real-time authorization locks and selects the current agent version',
         stripos($rec['sql'], 'FROM agents') !== false
         && stripos($rec['sql'], 'agent_version') !== false)) === 2);
 
+/* P. Presence is not permission to push: an agent that is online but would run a frame's own
+   payload (older than the wake-up version) is never pushed to; its job goes straight to polling. */
+$pdo = new CapturePdo();
+$pushed = 0;
+$r = mp_job_dispatch_rt($pdo, 7, 3, 'powershell', 'Get-Date', [], $online,
+    static function () use (&$pushed) { $pushed++; return ['delivered' => true]; },
+    static fn (int $aid): bool => false);
+$insert = first_record($pdo, 'INSERT INTO jobs');
+t('P: an online agent that does not accept pushes gets a polling job', $r === ['job_id' => 55, 'via' => 'poll', 'path' => 'poll']);
+t('P: nothing is pushed to it', $pushed === 0);
+t('P: its job is minted queued, never pre-claimed for realtime', $insert !== null
+    && strpos($insert['sql'], "'running'") === false && strpos($insert['sql'], "'realtime'") === false);
+$pdo = new CapturePdo();
+$asked = [];
+$r = mp_job_dispatch_rt($pdo, 7, 3, 'powershell', 'Get-Date', [], $online,
+    static function () use (&$pushed) { $pushed++; return ['delivered' => true]; },
+    static function (int $aid) use (&$asked): bool { $asked[] = $aid; return true; });
+t('P: an online agent that accepts pushes is pushed to', $r === ['job_id' => 55, 'via' => 'realtime', 'path' => 'realtime'] && $pushed === 1 && $asked === [7]);
+$pdo = new CapturePdo();
+$askedOffline = 0;
+mp_job_dispatch_rt($pdo, 7, 3, 'powershell', 'Get-Date', [], $offline, static fn () => [],
+    static function (int $aid) use (&$askedOffline): bool { $askedOffline++; return true; });
+t('P: an offline agent is not even asked', $askedOffline === 0);
+
 echo "\n";
 if ($FAIL > 0) { echo "PHASE 1.6.3 DISPATCH TESTS FAILED: $FAIL of " . ($PASS + $FAIL) . " failed.\n"; exit(1); }
 echo "PHASE 1.6.3 DISPATCH TESTS PASSED: all $PASS checks passed.\n";

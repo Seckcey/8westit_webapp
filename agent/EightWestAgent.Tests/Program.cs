@@ -6057,6 +6057,38 @@ namespace EightWest.Agent.Tests
                     Assert(asked6.SequenceEqual(new[] { 906 }) && ran6.Count == 0,
                         "when the polling path takes the job during the claim, the realtime path does not run it a second time");
                     Assert(state6.HasSeenJob(906), "and the job stays claimed by the path that took it");
+
+                    // The deadline is checked again after waiting for the single-flight gate: a job that
+                    // was in time when it was claimed, but whose deadline passed while another job ran,
+                    // is not started, and an honest "not run" result is kept.
+                    var ran7 = new List<string>(); var asked7 = new List<int>(); var state7 = new AgentState();
+                    long soon = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 1;
+                    var rt7 = build(id => portalJob(id, "powershell", "Get-Date", soon), ran7, asked7, state7);
+                    JobRunner.ExecGate.Wait();
+                    Task waiting;
+                    try
+                    {
+                        waiting = (Task)onCommand.Invoke(rt7, new object[] { "c-9", hostileFrame(907), CancellationToken.None });
+                        Thread.Sleep(3200);   // the deadline passes while another job holds the gate
+                    }
+                    finally { JobRunner.ExecGate.Release(); }
+                    waiting.GetAwaiter().GetResult();
+                    var late = state7.FindResult(907);
+                    Assert(ran7.Count == 0, "a job whose deadline passed while it waited for another job is not started");
+                    Assert(late != null && late.Status == "error" && late.ExitCode == -1 && late.Output == RealtimeClient.DeadlinePassedOutput,
+                        "and it reports an honest not-run result instead of going silent");
+                    var ran8 = new List<string>(); var asked8 = new List<int>(); var state8 = new AgentState();
+                    var rt8 = build(id => portalJob(id, "powershell", "Get-Date", future), ran8, asked8, state8);
+                    JobRunner.ExecGate.Wait();
+                    Task waiting8;
+                    try
+                    {
+                        waiting8 = (Task)onCommand.Invoke(rt8, new object[] { "c-10", hostileFrame(908), CancellationToken.None });
+                        Thread.Sleep(300);
+                    }
+                    finally { JobRunner.ExecGate.Release(); }
+                    waiting8.GetAwaiter().GetResult();
+                    Assert(ran8.SequenceEqual(new[] { "powershell|Get-Date" }), "a job still inside its deadline after the wait runs normally");
                 }
                 finally
                 {

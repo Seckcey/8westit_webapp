@@ -45,7 +45,7 @@ test('what runs comes from the portal claim, after the idempotency check and bef
   const claimAt = body.indexOf('ClaimFromPortal(jobId, answer, frameNotAfter, out refusal)');
   const ackAt = body.indexOf('SendCmdAck(commandId, jobId, true, "", ct)');
   const markAt = body.indexOf('if (!_state.TryMarkJobSeen(jobId))');
-  const runAt = body.indexOf('RunJobGated(jobId, jobType, payload)');
+  const runAt = body.indexOf('RunJobGated(jobId, jobType, payload, claimed.NotAfter)');
   assert.ok(seenAt > 0 && fetchAt > seenAt && claimAt > fetchAt && markAt > claimAt && ackAt > markAt && runAt > ackAt,
     'idempotency check, portal claim, decision, atomic id claim, ack, run: in that order');
   assert.match(body, /string jobType = claimed\.JobType;\s*string payload = claimed\.Payload;/, 'the type and payload run are the claimed ones');
@@ -82,10 +82,15 @@ test('the job id is claimed atomically on both paths, so a requeue racing the re
   const claimAt = body.indexOf('ClaimFromPortal(jobId, answer, frameNotAfter, out refusal)');
   const tryAt = body.indexOf('if (!_state.TryMarkJobSeen(jobId))');
   const ackAt = body.indexOf('SendCmdAck(commandId, jobId, true, "", ct)');
-  const runAt = body.indexOf('RunJobGated(jobId, jobType, payload)');
+  const runAt = body.indexOf('RunJobGated(jobId, jobType, payload, claimed.NotAfter)');
   assert.ok(claimAt > 0 && tryAt > claimAt && ackAt > tryAt && runAt > ackAt,
     'realtime path: portal claim, then the atomic id claim, then the ack, then the run');
   assert.doesNotMatch(body, /_state\.MarkJobSeen\(jobId\)/, 'the realtime path no longer marks the id without checking');
+  const gated = stripCs(method(RT, 'private PendingResult RunJobGated(', 'private Task SendHello('));
+  const waitAt = gated.indexOf('JobRunner.ExecGate.Wait();');
+  const recheckAt = gated.indexOf('if (notAfter > 0 && NowUnix() > notAfter)');
+  const execAt = gated.indexOf('_executor(jobType, payload)');
+  assert.ok(waitAt > 0 && recheckAt > waitAt && execAt > recheckAt, 'the deadline is checked again after the gate wait and before the job starts');
   const drain = stripCs(method(WORKER, 'private void DrainJobs()', 'private void CompletePolledJob('));
   assert.match(drain, /if \(id != 0 && !_state\.TryMarkJobSeen\(id\)\)/, 'polling path: the same atomic claim, before any branch runs the job');
   assert.doesNotMatch(drain, /_state\.HasSeenJob\(id\)/, 'the polling path no longer checks and marks in two steps');
@@ -96,8 +101,21 @@ test('the portal uses the realtime channel only for agents that treat a frame as
   const WAKE = read('portal/lib/rt_wakeup.php');
   assert.match(WAKE, /const MP_RT_WAKEUP_MIN_VERSION = '1\.27\.0';/);
   assert.match(WAKE, /stripos\(\$osName, 'windows'\) !== false[\s\S]{0,160}version_compare\(\$v, MP_RT_WAKEUP_MIN_VERSION, '>='\)/, 'Windows, parseable version, 1.27.0 or later');
-  assert.match(RTLIB, /if \(\$p === null \|\| empty\(\$p\['online'\]\)\) return false;\s*return rt_agent_takes_wakeups\(\$agentId, \$tenantId\);/,
-    'rt_agent_online is false for an older agent even while its socket is up, so nothing is pushed to it');
+  // Presence stays plain: an older agent that is connected is still "online" everywhere presence is
+  // used (quick actions, the isolation probe, the terminal, diagnostics). Only the PUSH is gated.
+  const onlineFn = RTLIB.slice(RTLIB.indexOf('function rt_agent_online('), RTLIB.indexOf('/** Backend health probe'));
+  assert.match(onlineFn, /\$p = rt_presence_one\(\$agentId, \$tenantId\);\s*return \$p !== null && !empty\(\$p\['online'\]\);/,
+    'rt_agent_online is presence only');
+  assert.doesNotMatch(onlineFn, /takes_wakeups|accepts_push|agent_version/, 'the version rule is not part of presence');
+  assert.match(RTLIB, /function rt_agent_accepts_push\(int \$agentId, \?int \$tenantId = null\): bool/, 'the push rule is its own check');
+  const dispatchFn = RTLIB.slice(RTLIB.indexOf('function rt_dispatch_command('), RTLIB.indexOf('/**\n * Fetch live presence'));
+  assert.match(dispatchFn, /if \(!rt_agent_accepts_push\(\$agentId, \$tenantId\)\) return \['ok' => false, 'delivered' => false\];/,
+    'the one place a command is pushed refuses an agent that does not take wake-ups');
+  assert.ok(dispatchFn.indexOf('rt_agent_accepts_push') < dispatchFn.indexOf("rt_call('POST', '/internal/dispatch'"), 'before anything is sent');
+  const DISPATCH = read('portal/lib/job_dispatch.php');
+  assert.match(DISPATCH, /if \(\$online\) \{\s*\$online = \$rtAcceptsPush !== null\s*\? \(bool\)\$rtAcceptsPush\(\$agentId\)\s*: \(function_exists\('rt_agent_accepts_push'\) \? rt_agent_accepts_push\(\$agentId, \$rtTenant\) : true\);/,
+    'the dispatcher mints a realtime job only for an agent that accepts pushes; any other online agent polls');
+  assert.equal((RTLIB.match(/rt_call\('POST', '\/internal\/dispatch'/g) || []).length, 1, 'there is exactly one push site');
   assert.match(read('portal/public/api/enroll.php'), /if \(\$ws !== '' && rt_version_takes_wakeups\(\$osName, \$ver\)\) \$resp\['realtime_url'\] = \$ws;/,
     'enroll.php advertises the realtime endpoint only to a wake-up agent');
   assert.match(read('portal/public/api/heartbeat.php'), /if \(\$ws !== '' && rt_version_takes_wakeups\(\(string\)\(\$agent\['os_name'\] \?\? ''\),/,

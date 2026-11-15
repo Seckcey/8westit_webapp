@@ -158,6 +158,9 @@ function rt_dispatch_command(int $agentId, int $jobId, string $jobType, string $
     // whose verified identity carries a different tenant. Optional end-to-end: an old backend
     // ignores the field, an absent value means today's behaviour, and an undelivered push always
     // falls back to the polling floor, which re-authenticates the device by its own token.
+    // The one place a command is pushed. An agent that would run the frame's own payload is never
+    // pushed to, whoever the caller is; the caller's fallback puts the job on the polling queue.
+    if (!rt_agent_accepts_push($agentId, $tenantId)) return ['ok' => false, 'delivered' => false];
     $notAfter = time() + max(1, $timeoutSecs);
     $body = [
         'agent_id'       => $agentId,
@@ -211,8 +214,16 @@ function rt_presence_one(int $agentId, ?int $tenantId = null, ?string $viewer = 
     return $map[$agentId] ?? null;
 }
 
-/** Does the stored agent row take realtime wake-ups? False when unknown or on any error. */
-function rt_agent_takes_wakeups(int $agentId, ?int $tenantId = null): bool
+/**
+ * May the portal PUSH a command to this agent over realtime? Only to a Windows agent on
+ * MP_RT_WAKEUP_MIN_VERSION or later (lib/rt_wakeup.php): it treats the frame as a wake-up and
+ * claims the job over HTTPS. An older agent would run what the frame carries, so it is never
+ * pushed to and its work goes through the polling queue. False when unknown or on any error.
+ *
+ * This is deliberately NOT part of rt_agent_online(): presence ("is this computer connected right
+ * now?") is used all over the product and must stay true for an older agent that is connected.
+ */
+function rt_agent_accepts_push(int $agentId, ?int $tenantId = null): bool
 {
     try {
         $scoped = $tenantId !== null && $tenantId > 0;
@@ -226,16 +237,11 @@ function rt_agent_takes_wakeups(int $agentId, ?int $tenantId = null): bool
     return is_array($row) && rt_version_takes_wakeups((string)($row['os_name'] ?? ''), (string)($row['agent_version'] ?? ''));
 }
 
-/**
- * Is the agent currently connected to the backend AND safe to push to? Conservative: false when
- * unknown. An agent older than MP_RT_WAKEUP_MIN_VERSION counts as not online here even while its
- * socket is up, so nothing is ever pushed to it; its work goes through the polling queue.
- */
+/** Is the agent currently connected to the backend? Conservative: false when unknown. */
 function rt_agent_online(int $agentId, ?int $tenantId = null): bool
 {
     $p = rt_presence_one($agentId, $tenantId);
-    if ($p === null || empty($p['online'])) return false;
-    return rt_agent_takes_wakeups($agentId, $tenantId);
+    return $p !== null && !empty($p['online']);
 }
 
 /** Backend health probe (spec §3.7 /healthz). Returns the decoded body or null. */
