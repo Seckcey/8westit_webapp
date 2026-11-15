@@ -166,12 +166,19 @@ function lan_node_match_id(array $node, int $reportingAgentId, ?int $ipMatchedId
  * and absent from this report go offline. matched_agent_id is set when a node's IP belongs to an
  * enrolled, non-archived agent of the same client, else when its MAC matches one the agents have
  * reported in their inventory (the scanner's own is_self node matches itself).
+ *
+ * TENANT BOUNDARY (agents.tenant_id, the reporting agent's tenant): every read below is bounded by
+ * it, so with a NULL client id a scanner can neither find nor rewrite another MSP's client-less
+ * node, and matched_agent_id can only ever name an agent of the same tenant. The tenant is the one
+ * lan_report.php bound for the reporting agent unless a caller passes it.
  */
-function lan_upsert_report(PDO $pdo, int $agentId, ?int $clientId, array $clean): void
+function lan_upsert_report(PDO $pdo, int $agentId, ?int $clientId, array $clean, ?int $tenantId = null): void
 {
+    $tenantId = $tenantId ?? tenant_require();
     $seenIds = [];
     $matchStmt = $pdo->prepare(
-        'SELECT id FROM agents WHERE client_id <=> ? AND local_ip = ? AND is_archived = 0 LIMIT 1'
+        'SELECT id FROM agents WHERE tenant_id = ? AND client_id <=> ? AND local_ip = ? AND is_archived = 0
+          ORDER BY id LIMIT 1'
     );
 
     // One read for the whole report: the client's agents and their reported NICs. Built once rather
@@ -179,31 +186,37 @@ function lan_upsert_report(PDO $pdo, int $agentId, ?int $clientId, array $clean)
     $macRows = $pdo->prepare(
         'SELECT a.id, i.data_json
            FROM agents a LEFT JOIN inventory i ON i.agent_id = a.id
-          WHERE a.client_id <=> ? AND a.is_archived = 0'
+          WHERE a.tenant_id = ? AND a.client_id <=> ? AND a.is_archived = 0
+          ORDER BY a.id'
     );
-    $macRows->execute([$clientId]);
+    $macRows->execute([$tenantId, $clientId]);
     $agentRows = [];
     foreach ($macRows->fetchAll() as $r) {
         $agentRows[] = ['id' => (int)$r['id'], 'inventory' => json_decode((string)($r['data_json'] ?? ''), true)];
     }
     $macMap = lan_agent_mac_map($agentRows);
-    $findByMac = $pdo->prepare('SELECT id, mac FROM lan_nodes WHERE client_id <=> ? AND mac = ? AND mac <> \'\' LIMIT 1');
-    $findByIp  = $pdo->prepare('SELECT id, mac FROM lan_nodes WHERE client_id <=> ? AND ip = ? LIMIT 1');
+    // A node belongs to the tenant of the agent that reported it (lan_nodes.agent_id).
+    $findByMac = $pdo->prepare(
+        'SELECT n.id, n.mac FROM lan_nodes n JOIN agents a ON a.id = n.agent_id AND a.tenant_id = ?
+          WHERE n.client_id <=> ? AND n.mac = ? AND n.mac <> \'\' ORDER BY n.id LIMIT 1');
+    $findByIp = $pdo->prepare(
+        'SELECT n.id, n.mac FROM lan_nodes n JOIN agents a ON a.id = n.agent_id AND a.tenant_id = ?
+          WHERE n.client_id <=> ? AND n.ip = ? ORDER BY n.id LIMIT 1');
 
     foreach ($clean['nodes'] as $n) {
         // A discovered node that is actually one of ours gets linked, so the UI badges it
         // "managed" instead of offering discovery actions for it — and so a wake can find it.
         $ipMatched = null;
         if (empty($n['is_self'])) {
-            $matchStmt->execute([$clientId, $n['ip']]);
+            $matchStmt->execute([$tenantId, $clientId, $n['ip']]);
             $m = $matchStmt->fetchColumn();
             if ($m !== false) $ipMatched = (int)$m;
         }
         $matched = lan_node_match_id($n, $agentId, $ipMatched, $macMap);
 
-        if ($n['mac'] !== '') { $findByMac->execute([$clientId, $n['mac']]); }
+        if ($n['mac'] !== '') { $findByMac->execute([$tenantId, $clientId, $n['mac']]); }
         $found = $n['mac'] !== '' ? $findByMac->fetch() : false;
-        if (!$found) { $findByIp->execute([$clientId, $n['ip']]); $found = $findByIp->fetch() ?: null; }
+        if (!$found) { $findByIp->execute([$tenantId, $clientId, $n['ip']]); $found = $findByIp->fetch() ?: null; }
 
         if ($found) {
             // Keep a previously-learned MAC when this report doesn't have one.
@@ -236,10 +249,16 @@ function lan_upsert_report(PDO $pdo, int $agentId, ?int $clientId, array $clean)
 }
 
 /** All nodes for one client, newest-seen first (network.php). */
-function lan_nodes_for_client(PDO $pdo, ?int $clientId): array
+function lan_nodes_for_client(PDO $pdo, ?int $clientId, ?int $tenantId = null): array
 {
-    $s = $pdo->prepare('SELECT * FROM lan_nodes WHERE client_id <=> ? ORDER BY is_online DESC, ip ASC');
-    $s->execute([$clientId]);
+    // Tenant boundary through the REPORTING agent (agents.tenant_id): a NULL client id must never
+    // mean "every client-less node in every tenant".
+    $s = $pdo->prepare(
+        'SELECT n.* FROM lan_nodes n
+           JOIN agents a ON a.id = n.agent_id AND a.tenant_id = ?
+          WHERE n.client_id <=> ? ORDER BY n.is_online DESC, n.ip ASC'
+    );
+    $s->execute([$tenantId ?? tenant_require(), $clientId]);
     return $s->fetchAll();
 }
 
@@ -338,7 +357,7 @@ function lan_pick_wol_sender(array $candidates, string $s24, callable $isOnline,
  * NOTE: uses agent_is_online() from lib/render.php — every current caller is a render-loaded
  * page (network.php, agent.php), which is also why this is not a web API helper.
  */
-function lan_wol_sender_for(PDO $pdo, ?int $clientId, string $ip, string $jobType = 'wol_send'): ?array
+function lan_wol_sender_for(PDO $pdo, ?int $clientId, string $ip, ?int $tenantId = null, string $jobType = 'wol_send'): ?array
 {
     $s24 = lan_subnet24($ip);
     if ($s24 === '') return null;
@@ -352,10 +371,45 @@ function lan_wol_sender_for(PDO $pdo, ?int $clientId, string $ip, string $jobTyp
                   WHERE n.matched_agent_id = a.id AND n.client_id <=> a.client_id
                   ORDER BY n.last_seen_at DESC LIMIT 1) AS discovered_ip
            FROM agents a
-          WHERE a.client_id <=> ? AND a.is_archived = 0'
+          WHERE a.tenant_id = ? AND a.client_id <=> ? AND a.is_archived = 0
+          ORDER BY a.id'
     );
-    $cand->execute([$clientId]);
+    // Tenant boundary on agents.tenant_id: with a NULL client id, `client_id <=> NULL` alone matched
+    // every client-less agent in EVERY tenant, so another MSP's computer could be picked to send.
+    $cand->execute([$tenantId ?? tenant_require(), $clientId]);
     return lan_pick_wol_sender($cand->fetchAll(), $s24, 'agent_is_online', $jobType);
+}
+
+/**
+ * The enrollment key (deployment) a network install may use: it must belong to $clientId, and that
+ * client to $tenantId. A client-less key has no tenant and is never usable here. Null when not found.
+ */
+function lan_deploy_deployment_row(PDO $pdo, int $deploymentId, int $clientId, int $tenantId): ?array
+{
+    if ($deploymentId <= 0 || $clientId <= 0) return null;
+    $s = tenant_prepare($pdo,
+        'SELECT k.* FROM enrollment_keys k
+           JOIN clients c ON c.id = k.client_id AND c.tenant_id = ?
+          WHERE k.id = ? AND k.client_id = ?', $tenantId);
+    $s->execute([$tenantId, $deploymentId, $clientId]);
+    $row = $s->fetch();
+    return $row ?: null;
+}
+
+/**
+ * One discovered node a network install may target: it must belong to $clientId, and that client to
+ * $tenantId. Null when not found, so a node of another client or another MSP is never a target.
+ */
+function lan_deploy_target_node(PDO $pdo, int $nodeId, int $clientId, int $tenantId): ?array
+{
+    if ($nodeId <= 0 || $clientId <= 0) return null;
+    $s = tenant_prepare($pdo,
+        'SELECT n.id, n.client_id, n.ip, n.os_guess, n.is_online, n.matched_agent_id FROM lan_nodes n
+           JOIN clients c ON c.id = n.client_id AND c.tenant_id = ?
+          WHERE n.id = ? AND n.client_id = ?', $tenantId);
+    $s->execute([$tenantId, $nodeId, $clientId]);
+    $row = $s->fetch();
+    return $row ?: null;
 }
 
 /**
