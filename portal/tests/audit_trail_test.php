@@ -222,6 +222,10 @@ $families = [
     'unifi_'         => ['unifi_create', 'unifi_rotate', 'unifi_enable', 'unifi_disable', 'unifi_remove', 'unifi_refresh'],
     'unifi_account_' => ['unifi_account_save', 'unifi_account_refresh', 'unifi_account_map', 'unifi_account_unmap'],
     'agent_update_'  => ['agent_update_hold', 'agent_update_resume'],   // lib/update_policy.php ('target' is update_agent_version)
+    'script_run_'    => ['script_run_created', 'script_run_dispatched', 'script_run_released', 'script_run_paused',
+        'script_run_resumed', 'script_run_withdrawn', 'script_run_superseded', 'script_run_cancelled',
+        'script_run_target_closed', 'script_run_result', 'script_run_retried', 'script_run_exported',
+        'script_run_settled', 'script_run_late_result'],
 ];
 $computed = [
     // file => [expression => [why, the file it is read back from, a pattern whose captures are every action it can record, those actions]]
