@@ -27,9 +27,7 @@ $aiDefaultProvider = isset($aiCatalog[$aiDefaultSel['provider']]) ? $aiDefaultSe
 
 layout_header('Script assistant', $user);
 ?>
-<div class="page-head">
-  <h2>Script assistant</h2>
-</div>
+<?php mp_page_head('Script assistant', ['crumbs' => [['Scripts and fixes', 'automation.php']]]); ?>
 <?= mp_tabs('Scripts and fixes', mp_tab_family('scripts', $user), 'automation_assistant.php') ?>
 
 <?php if (!$enabled): ?>

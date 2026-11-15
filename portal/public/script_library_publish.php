@@ -62,11 +62,10 @@ $respond = static function (string $kind) use ($user): void {
     http_response_code($status);
     layout_header('Script Library publish', $user, false, true);
     ?>
-    <div class="page-head">
-      <h2><?= e($title) ?></h2>
-      <a class="btn-sm btn-ghost" href="script_library.php?view=mine">Open My Publications</a>
-    </div>
-    <p class="page-sub"><?= e($message) ?></p>
+    <?php mp_page_head($title, [
+        'crumbs' => [['Scripts and fixes', 'automation.php'], ['Fix library', 'automation.php?tab=library'], ['Shared by you', 'script_library.php?view=mine']],
+        'summary' => $message,
+    ]); ?>
     <?php if ($kind === 'published' || $kind === 'already_published'): ?>
       <section class="card"><p>Publishing did not run the script or change any schedule, automation, device job, or approval.</p></section>
     <?php endif; ?>

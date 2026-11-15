@@ -1,6 +1,7 @@
 <?php
 /** Hermetic process contract for the real publish, owner-withdrawal, and confirmed-upgrade POST controllers. */
 declare(strict_types=1);
+require_once __DIR__ . '/page_head_standin.php';   // the real page head and tabs, for the render stand-in
 
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 
@@ -67,7 +68,7 @@ function layout_header(string $title, ?array $user, bool $showGlobalAlertCount =
     slm_fixture_event('layout_header', ['title' => $title, 'sensitive' => $sensitiveResponse]); echo '<main>';
 }
 function layout_footer(bool $sensitiveResponse = false): void { slm_fixture_event('layout_footer'); echo '</main>'; }
-PHP;
+PHP . "\n" . page_head_source();   // the page head and its row of tabs, exactly as lib/render.php prints them
 $surfaceStub = <<<'PHP'
 <?php
 declare(strict_types=1);
