@@ -36,16 +36,20 @@ namespace EightWest.Agent
         }
         private Task Run() => EndpointTerminalScheduler.Run(
             token => peer.RunOnce(null, null, token), 2000, shutdown.Token);
+        // Both senders block for the whole request (up to three seconds), so each runs on its own
+        // thread, never a thread-pool thread. On a two-processor computer the pool starts with two
+        // threads and takes about a second to add another; a request that held pool threads made
+        // the next step of a delivery wait that second, against an eight-second acceptance window.
         private Task<TerminalReply> Send(string operation, object data, CancellationToken cancellation)
         {
-            return Task.Run(() =>
+            return Task.Factory.StartNew(() =>
             {
                 var timer = Stopwatch.StartNew();
                 if (!api().TryPostBounded("/api/endpoint_terminal.php", new { contract = TerminalExecution.Contract, operation, data },
                     () => cancellation.IsCancellationRequested, () => Math.Max(0, 3000 - (int)timer.ElapsedMilliseconds), out var value))
                     throw new IOException("terminal_connection_lost");
                 return TerminalReply.Parse(value, operation, "system", null, (int)timer.ElapsedMilliseconds, DeliveryId(data));
-            }, cancellation);
+            }, cancellation, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         }
         private static string DeliveryId(object data)
             => data is IDictionary<string, object> fields && fields.TryGetValue("delivery_id", out var id) ? id as string : null;
@@ -54,7 +58,7 @@ namespace EightWest.Agent
         // only possible extra poll and its Stop generation/acceptance deadline.
         private Task<TerminalReply> SendDelivery(string operation, object data, CancellationToken cancellation)
         {
-            return Task.Run(() =>
+            return Task.Factory.StartNew(() =>
             {
                 if (operation != "terminal_delivery_capabilities" && operation != "terminal_poll")
                     throw new InvalidOperationException("terminal_delivery_operation_invalid");
@@ -75,7 +79,7 @@ namespace EightWest.Agent
                 try { return TerminalReply.Parse(value, operation, "system", null, (int)timer.ElapsedMilliseconds, DeliveryId(data)); }
                 catch (Exception error) when (error is InvalidOperationException || error is ArgumentException)
                 { throw new TerminalDeliveryException(TerminalDeliveryFailure.InvalidResponse); }
-            }, cancellation);
+            }, cancellation, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         }
         public void Dispose()
         {

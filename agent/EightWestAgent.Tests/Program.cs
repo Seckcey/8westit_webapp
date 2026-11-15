@@ -6465,6 +6465,34 @@ namespace EightWest.Agent.Tests
                 var rotationState = new AgentState();
                 Assert(rotationState.TokenRotationRefusals == 0 && rotationState.TokenRotationNextAttemptUtc == "",
                     "a new installation has no back-off recorded");
+
+                // The first rotation attempt after the upgrade is spread out, so a site's computers
+                // do not all re-enroll in the same minute.
+                Assert(Worker.FirstRotationSpread == TimeSpan.FromMinutes(15), "the first attempt is spread over fifteen minutes");
+                Assert(Worker.FirstRotationDelay(0) == TimeSpan.Zero && Worker.FirstRotationDelay(0.5) == TimeSpan.FromMinutes(7.5)
+                       && Worker.FirstRotationDelay(1) == TimeSpan.FromMinutes(15),
+                    "its wait is a random part of that spread");
+                Assert(Worker.FirstRotationDelay(-3) == TimeSpan.Zero && Worker.FirstRotationDelay(7) == TimeSpan.FromMinutes(15)
+                       && Worker.FirstRotationDelay(double.NaN) == TimeSpan.Zero, "and the random part is clamped");
+                Assert(Worker.FirstRotationNeedsDelay(rotated: false, refusalsInARow: 0, storedNextAttemptUtc: "")
+                       && Worker.FirstRotationNeedsDelay(false, 0, null),
+                    "an installation that never rotated, was never refused and has no attempt time waits first");
+                Assert(!Worker.FirstRotationNeedsDelay(true, 0, "") && !Worker.FirstRotationNeedsDelay(false, 1, "")
+                       && !Worker.FirstRotationNeedsDelay(false, 0, rotationNow.ToString("o")),
+                    "once it has rotated, been refused, or been given a time, the first-attempt wait is over");
+                Assert(!Worker.RotationDue(false, true, rotationNow, rotationNow + Worker.FirstRotationDelay(0.5)),
+                    "the portal asking does not cut the first-attempt wait short");
+
+                // state.json is protected whenever it holds a secret, not only a terminal key.
+                Assert(AgentState.StateFileNeedsProtection("", "a-bearer-value", testOverride: false),
+                    "a state file holding only the bearer token is protected");
+                Assert(AgentState.StateFileNeedsProtection(new string('a', 64), "", false)
+                       && AgentState.StateFileNeedsProtection(new string('a', 64), "a-bearer-value", false),
+                    "one holding a terminal key is protected, with or without a token");
+                Assert(!AgentState.StateFileNeedsProtection("", "", false) && !AgentState.StateFileNeedsProtection(null, null, false),
+                    "one holding no secret yet (before enrollment) is not");
+                Assert(!AgentState.StateFileNeedsProtection(new string('a', 64), "a-bearer-value", testOverride: true),
+                    "a test override keeps the test user's access");
                 string dataAclSummary;
                 var rotationPriorRoot = ProtectedRuntimeStaging.RootDirectoryOverrideForTests;
                 try
