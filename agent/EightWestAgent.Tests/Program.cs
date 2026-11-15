@@ -1261,7 +1261,7 @@ namespace EightWest.Agent.Tests
             Assert(!LanDeployer.SignerMatchesPin("8 West Ventures, LLC", "", ownThumb), "an unsigned installer is refused");
             Assert(!LanDeployer.SignerMatchesPin(null, ownThumb, ownThumb), "no signer name is refused");
 
-            Console.WriteLine("== lan_deploy: install properties and the command-line fallback ==");
+            Console.WriteLine("== lan_deploy: install properties (Win32_Product is the only path) ==");
             var props = LanDeployer.BuildInstallProperties(mKey, "https://support.8westit.com");
             Assert(props == "ENROLLKEY=" + mKey + " PORTAL=https://support.8westit.com REBOOT=ReallySuppress",
                 "the property string carries exactly ENROLLKEY, PORTAL and REBOOT");
@@ -1271,23 +1271,17 @@ namespace EightWest.Agent.Tests
             Assert(throws(() => LanDeployer.BuildInstallProperties(mKey, "https://support.8westit.com\" & calc")),
                 "a portal address with command characters is refused");
             Assert(throws(() => LanDeployer.BuildInstallProperties(null, "https://support.8westit.com")), "a missing key is refused");
-            var fallback = LanDeployer.BuildFallbackCommandLine(props);
-            Assert(fallback.StartsWith("cmd.exe /v:on /s /c \"start /wait \"\" msiexec.exe /i \"C:\\Windows\\Temp\\milepost-agent-push.msi\" ")
-                   && fallback.Contains(" " + props + " /qn /norestart & echo !ERRORLEVEL!> \"C:\\Windows\\Temp\\milepost-agent-push.exit\"\"")
-                   && !fallback.Contains(".cmd"),
-                "the fallback waits for msiexec, records only its exit code, and writes no .cmd file");
             Assert(LanDeployer.IsProductProviderUnavailable(System.Management.ManagementStatus.InvalidClass)
                    && LanDeployer.IsProductProviderUnavailable(System.Management.ManagementStatus.ProviderLoadFailure)
                    && LanDeployer.IsProductProviderUnavailable(System.Management.ManagementStatus.InvalidMethod),
-                "a missing Win32_Product class or provider may use the fallback");
+                "a missing Win32_Product class or provider is recognized as unreachable");
             Assert(!LanDeployer.IsProductProviderUnavailable(System.Management.ManagementStatus.AccessDenied)
                    && !LanDeployer.IsProductProviderUnavailable(System.Management.ManagementStatus.Failed)
                    && !LanDeployer.IsProductProviderUnavailable(System.Management.ManagementStatus.ProviderFailure)
                    && !LanDeployer.IsProductProviderUnavailable(System.Management.ManagementStatus.Timedout),
-                "access denied, failures and timeouts never fall back to the command line");
-            Assert(LanDeployer.DetailForExitCode(0, true) == "installed (exit 0) via command line"
-                   && LanDeployer.DetailForExitCode(1603, true) == "msiexec exit 1603 via command line",
-                "a fallback result says it used the command line");
+                "access denied, failures and timeouts are not mistaken for an unreachable installer");
+            Assert(LanDeployer.InstallerUnreachableDetail == "windows installer service can't be reached remotely; install the agent by hand",
+                "an unreachable Windows Installer fails the target with a plain reason (there is no other install path)");
             Console.WriteLine("== Phase 5 lan_deploy: AuthResolver decision table ==");
             Assert(LanDeployer.ResolveNextAuth(false, false, false, false, false) == LanDeployer.AuthMode.Identity,
                 "identity is always tried first");

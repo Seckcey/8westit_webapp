@@ -227,11 +227,13 @@ t('detail preserved', ($parsed['10.0.0.9']['detail'] ?? '') === 'msiexec exit 16
 
 /* The output comes from the sending computer: it is untrusted, so it is parsed strictly. */
 $newLines = ld_parse_target_outcomes(
-    "10.0.1.1: installed (exit 0) via command line\n"
+    "10.0.1.1: windows installer service can't be reached remotely; install the agent by hand\n"
     . "10.0.1.2: wmi install failed (provider load failure)\n"
     . "10.0.1.3: timeout after 20 min (no result; check enrollment)\n"
     . "10.0.1.4: smb connect failed (win32 53)\n");
-t('command-line fallback install counts as installed', ($newLines['10.0.1.1']['kind'] ?? '') === 'installed');
+t('an unreachable Windows Installer is a failure', ($newLines['10.0.1.1']['kind'] ?? '') === 'failed');
+t('a "via command line" success line is not accepted (there is no such path)',
+    (ld_parse_target_outcomes("10.0.1.9: installed (exit 0) via command line")['10.0.1.9']['kind'] ?? '') === 'unknown');
 t('wmi install failure is a failure', ($newLines['10.0.1.2']['kind'] ?? '') === 'failed');
 t('timeout is a failure', ($newLines['10.0.1.3']['kind'] ?? '') === 'failed');
 t('smb connect failure is a failure', ($newLines['10.0.1.4']['kind'] ?? '') === 'failed');

@@ -87,7 +87,9 @@ test('no file on the target or in the agent carries the enrollment key', () => {
   assert.ok(!/RemoteCmd/.test(AGENT), 'the .cmd wrapper must not return');
   assert.ok(!/File\.WriteAllText\(/.test(AGENT), 'the deployer writes no text files at all');
   assert.ok(!/\.cmd"/.test(AGENT), 'no .cmd file name may appear');
-  assert.match(AGENT, /new ManagementPath\("Win32_Product"\)/, 'the primary path is Win32_Product.Install');
+  assert.match(AGENT, /new ManagementPath\("Win32_Product"\)/, 'the only install path is Win32_Product.Install');
+  assert.ok(!/Win32_Process|msiexec\.exe|cmd\.exe|ERRORLEVEL/.test(AGENT),
+    'no command-line install path may exist: the key must never be on a command line');
   assert.match(AGENT, /inParams\["Options"\] = properties;/, 'the key travels as a method argument');
   // The key never reaches a log line, an output line or an error string.
   for (const line of AGENT.split('\n').filter((l) => /Log\.(Info|Warn|Error)\(|new TargetOutcome\(|error = /.test(l))) {

@@ -36,10 +36,9 @@ namespace EightWest.Agent
     /// ENROLLMENT KEY (CLAUDE.md rule 6). The key comes from the manifest into memory only. It
     /// is never written to a file, a log, job output or state. It reaches the target as the
     /// ENROLLKEY property of the WMI Win32_Product.Install call, which runs Windows Installer
-    /// inside the target's WMI provider: it is on no process command line there. Only when that
-    /// WMI class cannot be used at all on a target does the agent fall back to msiexec through
-    /// Win32_Process.Create, where the key is on that one msiexec command line (approved
-    /// fallback; the result line says "via command line"). No .cmd file exists any more.
+    /// inside the target's WMI provider: it is on no process command line there. There is no
+    /// other install path: a target whose Windows Installer cannot be reached through WMI fails
+    /// with a plain reason, and no key is ever placed on a command line or in a file.
     /// Admin credentials travel only agent→target over the LAN (SMB/WMI), never to
     /// the portal, never to state.json, never into logs or job output.
     ///
@@ -77,14 +76,12 @@ namespace EightWest.Agent
         public const int PromptTimeoutMs = 3 * 60 * 1000;
 
         private const int TcpGateMs = 1000;          // connectivity gate per target (spec: 1 s)
-        private const int ExitPollMs = 5000;         // completion-marker poll interval
         private const int DownloadTimeoutMs = 120000; // Updater parity
 
         // Remote staging names (pushed to \\ip\admin$\Temp\). admin$ IS %SystemRoot%
         // (C:\Windows on every supported Windows), so the UNC path and the in-guest
         // C:\Windows\Temp\ path below denote the same directory.
         private const string RemoteMsiName = "milepost-agent-push.msi";
-        private const string RemoteExitName = "milepost-agent-push.exit";   // command-line fallback only
         private const string RemoteWindowsDir = @"C:\Windows\Temp\";
 
         /// <summary>The signer common name every Milepost agent MSI must carry (CLAUDE.md rule 6: CN=8 West Ventures, LLC).</summary>
@@ -377,7 +374,7 @@ namespace EightWest.Agent
             public string PortalUrl = "";       // the PORTAL property handed to Windows Installer
         }
 
-        // A value placed in an MSI property string or on the fallback command line must carry no
+        // A value placed in the MSI property string must carry no
         // spaces, quotes or command characters, so it is checked against a narrow shape rather
         // than escaped. Mirrors id_portal_url_is_cmd_safe() on the portal.
         private static readonly Regex PlainHttpsUrl =
@@ -451,20 +448,8 @@ namespace EightWest.Agent
         }
 
         /// <summary>
-        /// The approved fallback, used only when Win32_Product cannot be used on a target: msiexec
-        /// through cmd, waiting for it (start /wait — msiexec is a GUI-subsystem binary) and writing
-        /// only its exit code to the marker. Delayed expansion (!ERRORLEVEL!) reads the code after
-        /// msiexec returns. No file carries the key.
-        /// </summary>
-        public static string BuildFallbackCommandLine(string properties)
-        {
-            return "cmd.exe /v:on /s /c \"start /wait \"\" msiexec.exe /i \"" + RemoteWindowsDir + RemoteMsiName + "\" "
-                 + properties + " /qn /norestart & echo !ERRORLEVEL!> \"" + RemoteWindowsDir + RemoteExitName + "\"\"";
-        }
-
-        /// <summary>
-        /// WMI errors that mean "this target cannot run Win32_Product at all" — the only cases that
-        /// may use the command-line fallback. Access denied and install failures never do.
+        /// WMI errors that mean "this target cannot run Win32_Product at all". Such a target fails
+        /// with <see cref="InstallerUnreachableDetail"/>; there is no other install path.
         /// </summary>
         public static bool IsProductProviderUnavailable(ManagementStatus status)
         {
@@ -511,14 +496,16 @@ namespace EightWest.Agent
         /// The honest per-target line for a Windows Installer exit code (-1 = unreadable marker).
         /// The portal counts a target as installed only on these exact success lines.
         /// </summary>
-        public static string DetailForExitCode(int code, bool viaCommandLine = false)
+        public static string DetailForExitCode(int code)
         {
-            var via = viaCommandLine ? " via command line" : "";
-            if (code == 0) return "installed (exit 0)" + via;
-            if (code == 3010) return "installed (exit 3010, reboot required)" + via;
-            if (code < 0) return "completion marker unreadable";
-            return "msiexec exit " + code + via;
+            if (code == 0) return "installed (exit 0)";
+            if (code == 3010) return "installed (exit 3010, reboot required)";
+            return "msiexec exit " + code;
         }
+
+        /// <summary>The per-target line when the target's Windows Installer cannot be reached through WMI.</summary>
+        public const string InstallerUnreachableDetail =
+            "windows installer service can't be reached remotely; install the agent by hand";
 
         /// <summary>
         /// Compose the auth-failure line from exactly which rungs were tried, e.g.
@@ -864,8 +851,8 @@ namespace EightWest.Agent
         /// supplied user, stage the signed MSI in \\ip\admin$\Temp, run Windows Installer on the
         /// target through WMI Win32_Product.Install with the property string (the key) in the call,
         /// and clean up. Access-denied ANYWHERE in the chain yields AuthFailed (the ladder advances);
-        /// anything else is an honest Failed line. Only a target where Win32_Product cannot be used
-        /// at all takes the approved command-line fallback.
+        /// anything else is an honest Failed line. A target where Win32_Product cannot be used at
+        /// all fails with a plain reason; nothing else is tried.
         /// </summary>
         private static TargetOutcome AttemptInstall(string ip, bool useCreds, char[] user, char[] pass,
             string localMsi, string properties)
@@ -873,7 +860,6 @@ namespace EightWest.Agent
             var share = "\\\\" + ip + "\\admin$";
             var unc = share + "\\Temp\\";
             var remoteMsi = unc + RemoteMsiName;
-            var remoteExit = unc + RemoteExitName;
             bool connected = false;
             try
             {
@@ -895,9 +881,7 @@ namespace EightWest.Agent
                     connected = true;
                 }
 
-                // Stage the signed, unmodified installer. Remove any STALE exit marker first — a
-                // leftover from an earlier fallback attempt would fake instant completion.
-                TryDelete(remoteExit);
+                // Stage the signed, unmodified installer.
                 File.Copy(localMsi, remoteMsi, overwrite: true);
 
                 string wmiError;
@@ -910,24 +894,8 @@ namespace EightWest.Agent
                 if (wr == WmiResult.Failed)
                     return new TargetOutcome(ip, OutcomeKind.Failed, "wmi install failed (" + Short(wmiError) + ")");
 
-                // WmiResult.Unavailable: this target cannot run Win32_Product at all. Approved
-                // fallback: msiexec through Win32_Process.Create (the key is on that one command
-                // line), then wait for the exit-code marker within the per-target budget.
-                Log.Info("lan_deploy " + ip + ": Win32_Product unavailable; using the msiexec command-line fallback.");
-                var cr = WmiCreateProcess(ip, BuildFallbackCommandLine(properties), useCreds, user, pass, out wmiError);
-                if (cr == WmiResult.AuthFailed) return new TargetOutcome(ip, OutcomeKind.AuthFailed, "");
-                if (cr != WmiResult.Success)
-                    return new TargetOutcome(ip, OutcomeKind.Failed, "wmi exec failed (" + Short(wmiError) + ")");
-
-                var deadline = DateTime.UtcNow.Add(TargetBudget);
-                while (DateTime.UtcNow < deadline && !File.Exists(remoteExit))
-                    Thread.Sleep(ExitPollMs);
-                if (!File.Exists(remoteExit))
-                    return new TargetOutcome(ip, OutcomeKind.Failed,
-                        "timeout after " + (int)TargetBudget.TotalMinutes + " min (no completion marker; check enrollment)");
-
-                int code = ReadExitCode(remoteExit);
-                return new TargetOutcome(ip, KindForExitCode(code), DetailForExitCode(code, viaCommandLine: true));
+                // WmiResult.Unavailable: this target cannot run Win32_Product at all.
+                return new TargetOutcome(ip, OutcomeKind.Failed, InstallerUnreachableDetail);
             }
             catch (Exception ex)
             {
@@ -939,7 +907,6 @@ namespace EightWest.Agent
                 // Leave nothing behind on the target. The staged MSI is the signed public package
                 // (it carries no key), but a temp directory is no place to keep an installer.
                 TryDelete(remoteMsi);
-                TryDelete(remoteExit);
                 if (connected) try { WNetCancelConnection2(share, 0, true); } catch { }
             }
         }
@@ -962,16 +929,6 @@ namespace EightWest.Agent
                 }
             }
             catch { return false; }
-        }
-
-        private static int ReadExitCode(string path)
-        {
-            try
-            {
-                int code;
-                return int.TryParse(File.ReadAllText(path).Trim(), out code) ? code : -1;
-            }
-            catch { return -1; }
         }
 
         private static bool IsAccessDenied(Exception ex)
@@ -1112,41 +1069,6 @@ namespace EightWest.Agent
                 error = ex.GetType().Name;
                 // E_ACCESSDENIED => the ladder advances; 0x800706BA (RPC unavailable) and
                 // friends are honest transport failures, not auth.
-                return IsAccessDenied(ex) ? WmiResult.AuthFailed : WmiResult.Failed;
-            }
-        }
-
-        /// <summary>
-        /// Launch a process on the target via Win32_Process.Create and return once CREATED
-        /// (completion is tracked separately via the exit marker file). Used only by the approved
-        /// command-line fallback.
-        /// </summary>
-        private static WmiResult WmiCreateProcess(string ip, string commandLine, bool useCreds,
-            char[] user, char[] pass, out string error)
-        {
-            error = "";
-            try
-            {
-                var scope = ConnectScope(ip, useCreds, user, pass);
-                using (var cls = new ManagementClass(scope, new ManagementPath("Win32_Process"), null))
-                {
-                    var inParams = cls.GetMethodParameters("Create");
-                    inParams["CommandLine"] = commandLine;
-                    var outParams = cls.InvokeMethod("Create", inParams, null);
-                    uint ret = Convert.ToUInt32(outParams["ReturnValue"]);
-                    if (ret != 0) { error = "Win32_Process.Create returned " + ret; return WmiResult.Failed; }
-                    return WmiResult.Success;
-                }
-            }
-            catch (ManagementException mex)
-            {
-                // The command line carries the key: report the status code only, never the message.
-                error = mex.ErrorCode.ToString();
-                return mex.ErrorCode == ManagementStatus.AccessDenied ? WmiResult.AuthFailed : WmiResult.Failed;
-            }
-            catch (Exception ex)
-            {
-                error = ex.GetType().Name;
                 return IsAccessDenied(ex) ? WmiResult.AuthFailed : WmiResult.Failed;
             }
         }

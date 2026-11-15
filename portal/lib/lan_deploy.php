@@ -228,12 +228,12 @@ function ld_parse_target_outcomes(string $output): array
         if (isset($out[$m[1]])) continue;
         if (count($out) >= LD_MAX_TARGETS) break;
         $d = substr(trim((string)preg_replace('/[^\x20-\x7E]+/', ' ', $m[2])), 0, LD_DETAIL_MAX);
-        if (preg_match('/^installed \(exit (?:0|3010, reboot required)\)(?: via command line)?$/', $d)) $kind = 'installed';
+        if (preg_match('/^installed \(exit (?:0|3010, reboot required)\)$/', $d)) $kind = 'installed';
         elseif (stripos($d, 'auth failed') === 0)         $kind = 'auth-failed';
         elseif (stripos($d, 'smb unreachable') === 0)     $kind = 'smb-unreachable';
         elseif (stripos($d, 'skipped') === 0)             $kind = 'skipped';
         elseif (stripos($d, 'invalid target') === 0)      $kind = 'invalid';
-        elseif (preg_match('/^(msiexec exit|wmi install failed|wmi exec failed|copy\/exec failed|smb connect failed|completion marker unreadable|timeout after)/i', $d)) $kind = 'failed';
+        elseif (preg_match('/^(msiexec exit|wmi install failed|wmi exec failed|windows installer service|copy\/exec failed|smb connect failed|completion marker unreadable|timeout after)/i', $d)) $kind = 'failed';
         else                                              $kind = 'unknown';
         $out[$m[1]] = ['kind' => $kind, 'detail' => $d];
     }
