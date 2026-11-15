@@ -144,9 +144,11 @@ function mp_native_workspace(array $ctx): void
       <?php endif; ?>
       <?php // The status tile, as on the Windows page: the newest check or action still waiting or running, at the
             // foot of the window and raised above the page; its bar folds it to one line, kept per person
-            // (assets/js/computer_status_tile.js). Drawn hidden: the script shows it once it is wired. Each job it
-            // follows is marked with data-ep-job, so assets/js/endpoint.js reads it as it reads the page's rows
-            // (GET only), and the tile follows those reads. On every tab, since the page's tabs are page loads.
+            // (assets/js/computer_status_tile.js). Drawn hidden: the script shows it once it is wired. On every tab,
+            // since the page's tabs are page loads. It follows ONE job, its own, marked with data-ep-job so
+            // assets/js/endpoint.js reads it as it reads the page's rows (GET only); the tile follows those reads.
+            // The others still waiting or running are counted here, as the page loads ("· 1 more running"), and are
+            // never read for the tile: a tab reads only what it read before, plus this one job.
             // The choice is kept under the signed-in person's id from native_device.php; with none, nothing is kept.
             $tileJobs = array_values(array_filter($history, static fn(array $job): bool => mp_endpoint_status($job)[1] === 'pending'));
             $tileUid = (int)($user['id'] ?? 0);
@@ -160,7 +162,8 @@ function mp_native_workspace(array $ctx): void
           <p class="ep-muted">Requested <?= mp_endpoint_time($tileJob['created_at']) ?> · Reference #<?= $tileId ?></p>
           <p><a href="<?= e($url . '&tab=activity&job=' . $tileId) ?>#result-<?= $tileId ?>">View result<span class="sr-only"> for <?= e(mp_endpoint_result($tileJob)['title']) ?> #<?= $tileId ?></span></a></p>
         </div>
-        <?php foreach ($tileJobs as $followed): ?><span hidden data-ep-job="<?= (int)$followed['id'] ?>" data-tile-follow="<?= ($followed['status'] ?? '') === 'queued' ? 'queued' : 'running' ?>"><span data-ep-job-status></span></span><?php endforeach; ?>
+        <span hidden data-ep-job="<?= $tileId ?>"><span data-ep-job-status></span></span>
+        <?php foreach (array_slice($tileJobs, 1) as $other): ?><span hidden data-tile-other="<?= (int)$other['id'] ?>" data-tile-state-at-load="<?= ($other['status'] ?? '') === 'queued' ? 'queued' : 'running' ?>"></span><?php endforeach; ?>
       </section>
       <?php // Says a new state once ("Recent logs: Finished"); outside the tile, so it is in the page before it speaks. ?>
       <p class="sr-only" id="ep-tile-live" aria-live="polite"></p>

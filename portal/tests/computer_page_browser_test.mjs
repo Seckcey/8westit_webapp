@@ -923,6 +923,17 @@ try {
         // Close hides it for this page
         await page.locator('#ep-tile [data-tile-close]').click();
         assert.equal(await tile(page).isVisible(), false);
+        // what each tab reads: the tile adds its one job and nothing more (this Mac has one check waiting, which
+        // Overview's recent table also shows); the others still waiting are only counted
+        const followedOn = (p) => p.evaluate(() => [...new Set([...document.querySelectorAll('[data-ep-job]')].map((n) => n.getAttribute('data-ep-job')))]);
+        for (const [key, expected] of [['overview', 1], ['performance', 1], ['software', 1], ['services', 1], ['activity', 1], ['details', 1]]) {
+          await page.goto(base + '/native_device.php?id=' + mac + '&tab=' + key);
+          await tile(page).waitFor();
+          const ids = await followedOn(page);
+          assert.equal(ids.length, expected, key + ': the jobs it reads: ' + ids.join(','));
+          assert.equal(ids[0], String(followed), key + ': the tile\'s own');
+          assert.equal(await page.locator('#ep-tile [data-ep-job]').count(), 1, key + ': the tile marks one job');
+        }
         // the Linux computer has nothing waiting: no tile
         await page.goto(base + '/native_device.php?id=' + await computerId(page, 'Backup appliance'));
         await page.locator('.cp-head h1').waitFor();

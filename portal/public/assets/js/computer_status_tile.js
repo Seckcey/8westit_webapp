@@ -108,7 +108,9 @@
                 error: ['Failed', 'tag-sev-critical'], expired: ['Did not finish in time', 'tag-sev-critical'],
                 late: ['Still running', 'tag-sev-warning'], canceled: ['Canceled', ''] };
   /* A state and its words from what endpoint.js read: { job, status, running, failed }, or { job, stopped } when it
-     stopped following the job (its access changed, or it ran out of reads). */
+     stopped following the job (its access changed, or it ran out of reads). A job that stopped in a state this
+     does not know is "Result not confirmed", as endpoint.js says it, never "Finished"; like late, it opens the
+     tile again. */
   function stateOf(read) {
     if (read.stopped === 'access') return ['late', 'Refresh to check'];
     if (read.stopped) return ['late', WORDS.late[0]];
@@ -116,23 +118,26 @@
       : read.status === 'expired' ? 'expired'
       : (read.status === 'canceled' || read.status === 'cancelled') ? 'canceled'
       : read.running ? (read.status === 'queued' ? 'queued' : 'running')
-      : 'done';
-    return [state, WORDS[state][0]];
+      : (read.status === 'done' || read.status === 'succeeded') ? 'done'
+      : null;
+    return state === null ? ['late', 'Result not confirmed'] : [state, WORDS[state][0]];
   }
 
   /* The Mac and Linux page. The server draws the tile, hidden, for the newest check or action still waiting or
-     running, and marks each job it follows ([data-tile-follow]: that one, then the others still waiting or
-     running). assets/js/endpoint.js reads those jobs, as it reads the page's own rows, and tells each read
-     ("mp:job-status"); this shows the tile and follows along, with no read of its own. */
+     running. It marks that one job with data-ep-job, so assets/js/endpoint.js reads it as it reads the page's own
+     rows and tells each read ("mp:job-status"); this shows the tile and follows along, with no read of its own.
+     The others still waiting or running are counted by the server as the page loads ([data-tile-other], with
+     their state then) and are never read for the tile. When a row the tab already shows reports one of them
+     finished, the count follows that. */
   function follow(card) {
     var tile = create(card);
     if (!tile) return;
     var name = card.querySelector('[data-tile-name]'), tag = card.querySelector('[data-tile-state]');
     var title = name ? name.textContent : '', job = card.getAttribute('data-tile-job') || '';
     var others = {};   // job id: 'queued' or 'running', for "· 1 more running"
-    Array.prototype.forEach.call(card.querySelectorAll('[data-tile-follow]'), function (marker) {
-      var id = marker.getAttribute('data-ep-job') || '';
-      if (id !== '' && id !== job) others[id] = marker.getAttribute('data-tile-follow') === 'queued' ? 'queued' : 'running';
+    Array.prototype.forEach.call(card.querySelectorAll('[data-tile-other]'), function (marker) {
+      var id = marker.getAttribute('data-tile-other') || '';
+      if (id !== '' && id !== job) others[id] = marker.getAttribute('data-tile-state-at-load') === 'queued' ? 'queued' : 'running';
     });
     function paint(state, words) {
       if (tag) { tag.textContent = words; tag.className = 'tag' + (WORDS[state][1] ? ' ' + WORDS[state][1] : ''); }

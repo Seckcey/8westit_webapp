@@ -35,7 +35,8 @@ function tileWith({ stored = null, refuse = false, key = KEY, native = null } = 
   const name = { textContent: 'Recent logs' };
   const state = { textContent: '', className: 'tag' };
   const close = { on: {}, addEventListener(type, fn) { this.on[type] = fn; }, click() { this.on.click(); } };
-  const markers = native ? native.follow.map(([id, how]) => ({ getAttribute: (k) => ({ 'data-ep-job': String(id), 'data-tile-follow': how })[k] ?? null })) : [];
+  // the others the server counted as the page loaded ([data-tile-other]): every job in `follow` but the tile's own
+  const markers = native ? native.follow.filter(([id]) => id !== native.job).map(([id, how]) => ({ getAttribute: (k) => ({ 'data-tile-other': String(id), 'data-tile-state-at-load': how })[k] ?? null })) : [];
   if (native) Object.assign(attrs, { 'data-tile-native': '', 'data-tile-job': String(native.job), 'data-tile-status': native.status });
   const card = {
     offsetHeight: 57, hidden: true,
@@ -43,7 +44,7 @@ function tileWith({ stored = null, refuse = false, key = KEY, native = null } = 
     getAttribute: (n) => (Object.prototype.hasOwnProperty.call(attrs, n) ? attrs[n] : null),
     setAttribute: (n, value) => { attrs[n] = String(value); },
     querySelector: (sel) => ({ '[data-tile-fold]': fold, '[data-tile-body]': body, '[data-tile-more]': more, '[data-tile-name]': name, '[data-tile-state]': state, '[data-tile-close]': close })[sel] || null,
-    querySelectorAll: (sel) => (sel === '[data-tile-follow]' ? markers : []),
+    querySelectorAll: (sel) => (sel === '[data-tile-other]' ? markers : []),
   };
   const kept = new Map(stored === null ? [] : [[KEY, stored]]);
   const localStorage = {
@@ -267,6 +268,10 @@ test('Mac and Linux: the tile shows itself once wired and follows endpoint.js\'s
     [{ status: 'expired', running: false, failed: false }, 'Did not finish in time', 'tag tag-sev-critical', false],
     [{ stopped: 'late' }, 'Still running', 'tag tag-sev-warning', false],
     [{ stopped: 'access' }, 'Refresh to check', 'tag tag-sev-warning', false],
+    // a state nobody knows, once the job has stopped: what endpoint.js says, never "Finished"
+    [{ status: 'held_by_policy', running: false, failed: false }, 'Result not confirmed', 'tag tag-sev-warning', false],
+    [{ status: '', running: false, failed: false }, 'Result not confirmed', 'tag tag-sev-warning', false],
+    [{ status: 'succeeded', running: false, failed: false }, 'Finished', 'tag tag-done', true],
     [{ status: 'canceled', running: false, failed: false }, 'Canceled', 'tag', true],
   ];
   for (const [read, words, className, staysFolded] of ends) {
@@ -292,7 +297,14 @@ test('Mac and Linux: the tile shows itself once wired and follows endpoint.js\'s
   assert.ok(!nativePage.includes('current_user()'), 'the person comes from native_device.php');
   assert.ok(markup.includes('hidden>') && markup.includes('aria-expanded="true" aria-controls="ep-tile-body" data-tile-fold>'));
   assert.ok(markup.includes('<span class="cp-tile-dot" aria-hidden="true"></span><span class="cp-tile-sum"><span class="cp-tile-name" id="ep-tile-title" data-tile-name>'), 'the same bar as on Windows: only the words wrap');
-  assert.ok(markup.includes('<span hidden data-ep-job="<?= (int)$followed[\'id\'] ?>" data-tile-follow='), 'endpoint.js reads the jobs it follows');
+  // it follows ONE job, its own: endpoint.js reads nothing more than the tab read before, plus that job. The others
+  // still waiting or running are counted by the server as the page loads, and never read for the tile.
+  const tileMarkup = markup.slice(markup.indexOf('<section class="card cp-tile ep-tile"'), markup.indexOf('</section>'));
+  assert.equal((tileMarkup.match(/data-ep-job=/g) || []).length, 1, 'one job read for the tile, on every tab');
+  assert.ok(tileMarkup.includes('<span hidden data-ep-job="<?= $tileId ?>"><span data-ep-job-status></span></span>'));
+  assert.ok(tileMarkup.includes('<?php foreach (array_slice($tileJobs, 1) as $other): ?><span hidden data-tile-other="<?= (int)$other[\'id\'] ?>" data-tile-state-at-load='), 'the others: counted, not read');
+  const counted = tileWith({ native: { job: 5, status: 'running', follow: [[5, 'running'], [6, 'running'], [7, 'queued'], [8, 'queued']] } });
+  assert.equal(counted.more.textContent, '· 1 more running, 2 waiting', 'the count as the page loaded');
   assert.ok(markup.includes('<p class="sr-only" id="ep-tile-live" aria-live="polite"></p>'), 'a polite region outside the tile');
   assert.ok(!/<form|method="post"|data-ep-open/.test(markup), 'the tile sends nothing: it only shows');
   assert.ok(nativePage.includes('<script src="assets/js/computer_status_tile.js?v=<?= MP_ASSET_VER ?>-st2" defer></script>'));
