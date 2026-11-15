@@ -50,12 +50,13 @@ if ((int)($agent['isolated'] ?? 0) === 1) {
 // boundary is authoritative; hiding the controls is only the matching presentation.
 $agentPlatform = mp_agent_platform($agent);
 // The Mac and Linux page, here at the one address for every computer (P16 slice 5). Staff, a GET, and the
-// computer's stored platform decide it, before anything is printed; no request value does. The page's own gate
+// computer's stored platform decide it, before anything is printed; no request value does. Every request but a
+// POST is answered here (a HEAD or an OPTIONS too), so nothing but a POST ever reaches the page below for them. The page's own gate
 // (lib/native_page.php, shared with native_device.php, which takes its POSTs) checks the person and the
 // computer again, then it is printed with the strict headers of a page that holds secrets: nothing from another
 // address, no Westy, connections to this site only. Windows, viewers and every POST go on to the page below,
 // whose headers and authorization are unchanged.
-if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET'
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST'
     && in_array($user['role'] ?? '', ['admin', 'tech'], true)
     && in_array($agentPlatform, ['linux', 'macos'], true)) {
     // The same five sections on both pages (P16 slice 3): a Windows section's key opens the matching one, and a

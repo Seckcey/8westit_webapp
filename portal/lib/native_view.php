@@ -36,7 +36,6 @@ function mp_native_render_summary(array $agent, ?array $snapshot): void
         <div class="mp-tile"><div class="mp-tile-label"><?= e($label) ?></div><div class="mp-tile-val"><?= e(mp_native_display($value, $unit)) ?></div></div>
         <?php endforeach; ?>
       </div>
-      <p><a class="btn-primary" href="native_device.php?id=<?= (int)$agent['id'] ?>">Open <?= e($platform) ?> management</a></p>
       <p class="muted small">Observations use server receipt time. Unavailable readings remain unknown. Scripts run in an isolated account; local policy restricts privileged actions.</p>
     </section>
     <?php

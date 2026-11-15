@@ -13,13 +13,15 @@
  *   - a Windows computer keeps its own headers, unchanged;
  *   - a GET of native_device.php goes on to agent.php with only the id, a known section, a positive job number
  *     and a known part of a section: never to another address;
+ *   - a HEAD or an OPTIONS from staff gets the strict page too; another MSP's Mac is not found at either address;
+ *     a viewer gets the read-only page, with no link to manage the Mac, and native_device.php refuses them;
  *   - a POST to native_device.php that fails, and a question to Westy, still answer with the page and the same
  *     strict headers.
  *
  * Run: NODE_PATH=<dir>/node_modules MP_REQUIRE_PLAYWRIGHT=1 node portal/tests/computer_entry_browser_test.mjs
  */
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
@@ -49,14 +51,25 @@ gallery.stderr.on('data', (v) => { log += v; });
 // The Mac and Linux page: the head's read-only checks are forms that post to native_device.php.
 const NATIVE = '.cp-actions form[action^="native_device.php"]';
 const SECTIONS = ['overview', 'software', 'run', 'activity', 'details'];
-// The strict page's policy: what render.php sends for a secret page that may poll this site.
+// The strict page's policy, exactly: what render.php sends for a secret page that may poll this site. Nothing from
+// another address, and scripts connect to this site only.
+const STRICT_CSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+  + "connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 function strict(headers, what) {
-  const csp = headers['content-security-policy'] || '';
-  assert.match(csp, /default-src 'self'/, what + ': ' + csp);
-  assert.match(csp, /connect-src 'self'(;|$)/, what + ': scripts connect to this site only: ' + csp);
-  assert.doesNotMatch(csp, /https?:\/\/|wss?:\/\//, what + ': the policy names no other address: ' + csp);
-  assert.match(headers['cache-control'] || '', /no-store/, what + ': not stored');
+  assert.equal(headers['content-security-policy'], STRICT_CSP, what + ': the strict policy, exactly');
+  assert.equal(headers['cache-control'], 'no-store, private, max-age=0', what + ': not stored');
+  assert.equal(headers.pragma, 'no-cache', what + ': Pragma no-cache');
   assert.equal(headers['referrer-policy'], 'no-referrer', what + ': no referrer');
+}
+// The gallery copy's own database (a throwaway SQLite file), for the two cases its people and computers do not
+// cover: a viewer, and a computer of another MSP.
+function galleryDb(code) {
+  const root = /serving (.+?) at http:\/\//.exec(log);
+  assert.ok(root, 'the gallery says where its copy is');
+  const run = spawnSync('php', ['-r', '$p = new PDO("sqlite:" . $argv[1]); $p->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION); ' + code,
+    '--', path.join(root[1], 'data', 'full.sqlite')], { encoding: 'utf8' });
+  assert.equal(run.status, 0, 'gallery database: ' + run.stdout + run.stderr);
+  return run.stdout.trim();
 }
 
 try {
@@ -178,6 +191,53 @@ try {
     assert.equal(refused.status(), 403, 'a POST without the token is still refused');
   }
   console.log('  ok  a failed POST and a Westy question still answer with the strict headers; a POST without the token is refused');
+
+  // 6. Every request but a POST gets the strict page: a HEAD and an OPTIONS never reach the Windows page.
+  for (const method of ['HEAD', 'OPTIONS']) {
+    for (const [kind, id] of [['Mac', mac], ['Linux', linux]]) {
+      const r = await context.request.fetch(base + '/agent.php?id=' + id + '&tab=run', { method, maxRedirects: 0 });
+      assert.equal(r.status(), 200, method + ' ' + kind);
+      strict(r.headers(), method + ' ' + kind);
+    }
+  }
+  console.log('  ok  a HEAD and an OPTIONS on a Mac or Linux computer get the strict headers too');
+
+  // 7. Another MSP's Mac: not found at either address, for a look or a POST.
+  {
+    // the gallery's other MSP (tenant 5) has one computer, 1205; make it a Mac (its platform comes from its system
+    // name), so only the MSP check stands
+    assert.equal(galleryDb("$p->exec(\"UPDATE agents SET os_name='macOS Sequoia' WHERE id=1205 AND tenant_id=5\"); "
+      + "echo $p->query('SELECT tenant_id || \\':\\' || os_name || \\':\\' || is_archived FROM agents WHERE id=1205')->fetchColumn();"), '5:macOS Sequoia:0',
+      'computer 1205 is a Mac of another MSP');
+    await visit(page, '/agent.php?id=' + mac + '&tab=run');
+    const csrf = await page.locator('form[action^="native_device.php"] input[name="csrf"]').first().inputValue();
+    for (const [what, call] of [
+      ['GET agent.php', () => context.request.get(base + '/agent.php?id=1205', { maxRedirects: 0 })],
+      ['HEAD agent.php', () => context.request.fetch(base + '/agent.php?id=1205', { method: 'HEAD', maxRedirects: 0 })],
+      ['GET native_device.php', () => context.request.get(base + '/native_device.php?id=1205&tab=run', { maxRedirects: 0 })],
+      ['POST native_device.php', () => context.request.post(base + '/native_device.php?id=1205', { form: { csrf, operation: 'diagnostics', request_key: 'k-x' }, maxRedirects: 0 })],
+    ]) {
+      const r = await call();
+      assert.equal(r.status(), 404, what + ' for another MSP\'s Mac');
+      assert.equal(r.headers().location, undefined, what + ': no redirect');
+    }
+  }
+  console.log('  ok  another MSP\'s Mac is not found at agent.php or native_device.php, for a GET, a HEAD or a POST');
+
+  // 8. A viewer: the read-only page with its usual headers, no way to manage the Mac, and native_device.php refused.
+  {
+    assert.equal(galleryDb("$p->exec(\"UPDATE users SET role='viewer' WHERE id=2\"); echo $p->query('SELECT role FROM users WHERE id=2')->fetchColumn();"), 'viewer');
+    const { response } = await visit(tech.page, '/agent.php?id=' + mac);
+    assert.equal(response.status(), 200, 'a viewer sees the computer');
+    assert.notEqual(response.headers()['content-security-policy'], STRICT_CSP, 'on the page with its usual headers');
+    assert.equal(await tech.page.locator(NATIVE).count(), 0, 'not the Mac and Linux page');
+    assert.equal(await tech.page.locator('a[href*="native_device.php"]').count(), 0, 'no link to a page that would refuse them');
+    assert.doesNotMatch(await tech.page.locator('main').innerText(), /Manage this Mac|Open Mac management/, 'and no "Manage this Mac"');
+    const r = await tech.context.request.get(base + '/native_device.php?id=' + mac, { maxRedirects: 0 });
+    assert.equal(r.status(), 403, 'native_device.php refuses a viewer');
+    galleryDb("$p->exec(\"UPDATE users SET role='tech' WHERE id=2\");");
+  }
+  console.log('  ok  a viewer gets the read-only page with its usual headers, no "Manage this Mac", and a 403 at native_device.php');
 
   await tech.context.close();
   await context.close();

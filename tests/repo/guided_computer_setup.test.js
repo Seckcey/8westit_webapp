@@ -100,11 +100,11 @@ test('step 3 keeps checking only when asked, for a bounded time, without reloadi
     .filter((f) => /layout_header\([^;]*,\s*(true|\$statusChecking[^)]*)\);/.test(fs.readFileSync(path.join(pagesDir, f), 'utf8')
       .split('\n').filter((l) => /layout_header\(.*,.*,.*,.*,.*,/.test(l)).join('\n')));
   assert.deepStrictEqual(asking.sort(), ['agent.php', 'deploy.php', 'native_device.php']);
-  // P16 slice 5: agent.php asks only for its Mac and Linux page. That call is reached only by a GET from staff
+  // P16 slice 5: agent.php asks only for its Mac and Linux page. That call is reached only by a request that is not a POST, from staff
   // on a computer whose stored platform is macos or linux, after the page's own gate, and it is the page's only
   // way out; the Windows page keeps its plain call with the metrics socket.
   const agentSrc = read('portal/public/agent.php').replace(/\r\n/g, '\n');
-  const nativeGate = "if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET'\n    && in_array($user['role'] ?? '', ['admin', 'tech'], true)\n    && in_array($agentPlatform, ['linux', 'macos'], true)) {";
+  const nativeGate = "if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST'\n    && in_array($user['role'] ?? '', ['admin', 'tech'], true)\n    && in_array($agentPlatform, ['linux', 'macos'], true)) {";
   const strictCall = "layout_header($agent['display_name'] ?: $agent['hostname'], $user, true, true, '', true);";
   assert.strictEqual(agentSrc.split(strictCall).length - 1, 1, 'one strict call on agent.php');
   const branch = agentSrc.slice(agentSrc.indexOf(nativeGate), agentSrc.indexOf('\n}\n', agentSrc.indexOf(nativeGate)));

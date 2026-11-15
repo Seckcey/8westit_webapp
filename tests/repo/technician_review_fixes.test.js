@@ -1157,8 +1157,12 @@ test("Audit D8 words on the technician pages: no Remote In, Native management, d
   }
   assert.ok(activity.includes("'Remote In remains withheld.': 'Remote access stays off.'"));
   const headLib = read('portal/lib/computer_head.php');
-  assert.ok(headLib.includes("<?= $agentPlatform === 'macos' ? 'Manage this Mac' : 'Manage this Linux computer' ?></a>") && !page.includes('>Native management<') && !headLib.includes('>Native management<'));
-  assert.ok(headLib.includes('class="btn-ghost" href="native_device.php?id='), 'one filled button in the head');
+  assert.ok(!page.includes('>Native management<') && !headLib.includes('>Native management<'));
+  // P16 slice 5: staff open a Mac or Linux computer at agent.php itself, so the Windows-layout page shows a Mac or a
+  // Linux computer only to a viewer; it offers no way to manage one there, where the next page would refuse them.
+  for (const [name, text] of [['the head', headLib], ['the summary', read('portal/lib/native_view.php')]]) {
+    assert.ok(!text.includes('native_device.php?id=') && !/>[^<]*Manage this (Mac|Linux)/.test(text) && !/>Open [^<]* management</.test(text), name + ' has no link to manage it');
+  }
   // a computer is removed from Milepost, not from a dashboard; the Mac and Linux page says computer, not device
   for (const [name, text] of [['agent.php', page], ['native page', nativePage]]) {
     assert.ok(!/dashboard/i.test(text.replace(/client_dashboard|dashboard\.php/g, '')), name + ' has no dashboard');
