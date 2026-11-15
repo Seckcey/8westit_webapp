@@ -13,6 +13,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/bootstrap.php';
+require_once __DIR__ . '/rt_wakeup.php';   // which agents take realtime wake-ups (pure)
 
 /** Is the real-time integration switched on in config? */
 function rt_enabled(): bool
@@ -210,11 +211,31 @@ function rt_presence_one(int $agentId, ?int $tenantId = null, ?string $viewer = 
     return $map[$agentId] ?? null;
 }
 
-/** Is the agent currently connected to the backend? Conservative: false when unknown. */
+/** Does the stored agent row take realtime wake-ups? False when unknown or on any error. */
+function rt_agent_takes_wakeups(int $agentId, ?int $tenantId = null): bool
+{
+    try {
+        $scoped = $tenantId !== null && $tenantId > 0;
+        $st = db()->prepare('SELECT os_name, agent_version FROM agents WHERE id = ? AND is_archived = 0'
+            . ($scoped ? ' AND tenant_id = ?' : ''));
+        $st->execute($scoped ? [$agentId, $tenantId] : [$agentId]);
+        $row = $st->fetch();
+    } catch (Throwable $e) {
+        return false;
+    }
+    return is_array($row) && rt_version_takes_wakeups((string)($row['os_name'] ?? ''), (string)($row['agent_version'] ?? ''));
+}
+
+/**
+ * Is the agent currently connected to the backend AND safe to push to? Conservative: false when
+ * unknown. An agent older than MP_RT_WAKEUP_MIN_VERSION counts as not online here even while its
+ * socket is up, so nothing is ever pushed to it; its work goes through the polling queue.
+ */
 function rt_agent_online(int $agentId, ?int $tenantId = null): bool
 {
     $p = rt_presence_one($agentId, $tenantId);
-    return $p !== null && !empty($p['online']);
+    if ($p === null || empty($p['online'])) return false;
+    return rt_agent_takes_wakeups($agentId, $tenantId);
 }
 
 /** Backend health probe (spec §3.7 /healthz). Returns the decoded body or null. */

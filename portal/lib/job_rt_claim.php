@@ -16,7 +16,7 @@
  *     queued/polled job or a finished one gives nothing;
  *   - its type is allowed for this agent's platform and capabilities (the polling claim's contract);
  *   - a powershell/cmd payload is not known cleanup the owner stopped for this computer;
- *   - it is still inside the server's own running window (the polling sweep's 15 minutes).
+ *   - it is claimed within 300 s of the push (picked_at), the portal's own default push deadline.
  *
  * Anything else answers job:null with a reason from a closed list. Nothing is changed in that
  * case: the agent declines the frame, the backend returns the job to the polling queue, and the
@@ -24,8 +24,15 @@
  */
 declare(strict_types=1);
 
-/** The server's running window for a short job (matches the polling sweep in api/jobs.php). */
-const MP_JOB_RT_CLAIM_WINDOW_SECS = 900;
+/**
+ * How long after the push a wake-up may still be claimed. The portal sets jobs.picked_at when it
+ * mints and pushes a realtime job, and its own push deadline is "now + timeout" with a default of
+ * 300 s (rt_dispatch_command). The claim deadline is therefore the push time + 300 s, decided here
+ * from the portal's own row: a backend that withholds a frame, or drops its not_after, cannot make
+ * a job start later than that. The jobs table has no per-job deadline column, so a caller's shorter
+ * timeout is not known here; storing it would need a migration.
+ */
+const MP_JOB_RT_CLAIM_WINDOW_SECS = 300;
 
 /** PURE: a job id from a query string: 1–10 decimal digits, else 0. */
 function mp_job_rt_claim_id($raw): int

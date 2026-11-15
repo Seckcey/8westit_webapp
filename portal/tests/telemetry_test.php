@@ -89,7 +89,12 @@ function cfg(string $key, $default = null)
     global $RT_TEST_CONFIG;
     return $RT_TEST_CONFIG[$key] ?? $default;
 }
-eval(substr(str_replace($rtBootstrap, '', $rtSource), 5)); // Strip the PHP opening tag only.
+// realtime.php also loads its pure wake-up rule; inside eval() __DIR__ is this folder, so load the
+// real file here and drop that one require line too.
+$rtWakeup = "require_once __DIR__ . '/rt_wakeup.php';   // which agents take realtime wake-ups (pure)";
+if (substr_count($rtSource, $rtWakeup) !== 1) throw new RuntimeException('Cannot isolate RT URL helpers from the wake-up rule');
+require_once dirname(__DIR__) . '/lib/rt_wakeup.php';
+eval(substr(str_replace([$rtBootstrap, $rtWakeup], '', $rtSource), 5)); // Strip the PHP opening tag only.
 set_error_handler(static function (int $severity, string $message): void {
     throw new RuntimeException($message); // A malformed regex must fail the fixture, not look like fallback.
 });

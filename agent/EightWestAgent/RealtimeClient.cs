@@ -597,14 +597,22 @@ namespace EightWest.Agent
                 return;
             }
 
-            await SendCmdAck(commandId, jobId, true, "", ct).ConfigureAwait(false);
+            // Claim the job id BEFORE executing, atomically. The portal claim above can take many
+            // seconds; in that time the backend may have requeued the job and the polling path
+            // (Worker.DrainJobs) may have taken it. Whoever records the id first runs it; the other
+            // must not. If the poller won, answer as for a job already run and run nothing here.
+            // Marking it seen also makes the poller recognize we own it if the socket dies mid-run:
+            // it only re-reports once a concrete result lands in the outbox below.
+            if (!_state.TryMarkJobSeen(jobId))
+            {
+                Log.Info("Realtime: job " + jobId + " was taken by the polling path while it was being claimed; not running it again.");
+                await SendCmdAck(commandId, jobId, true, "already_ran", ct).ConfigureAwait(false);
+                var raced = _state.FindResult(jobId);
+                if (raced != null) await SendCmdResult(raced, ct).ConfigureAwait(false);
+                return;
+            }
 
-            // Claim the job BEFORE executing. If the socket dies mid-run, the backend
-            // requeues this job to 'queued'; marking it seen now makes the polling path
-            // (Worker.DrainJobs) recognize we own it and NOT run it a second time. The
-            // poller only re-reports once a concrete result lands in the outbox below;
-            // while the result is still pending it simply yields to us.
-            _state.MarkJobSeen(jobId);
+            await SendCmdAck(commandId, jobId, true, "", ct).ConfigureAwait(false);
 
             // Run on the thread-pool with single-flight gating so we keep serving the socket.
             var pending = await Task.Run(() => RunJobGated(jobId, jobType, payload)).ConfigureAwait(false);

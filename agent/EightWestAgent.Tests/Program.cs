@@ -6027,11 +6027,44 @@ namespace EightWest.Agent.Tests
                         (type, body) => { ran5.Add("no-client"); return null; }, new MetricsCollector(), new AgentState(), null);
                     ((Task)onCommand.Invoke(noClient, new object[] { "c-7", hostileFrame(905), CancellationToken.None })).GetAwaiter().GetResult();
                     Assert(ran5.Count == 0, "with no portal client there is nobody to ask, so nothing runs");
+
+                    // The job id is claimed atomically, so the realtime path and the polling path can
+                    // never both run one job.
+                    var seenState = new AgentState();
+                    Assert(seenState.TryMarkJobSeen(950) && seenState.HasSeenJob(950), "the first claim of a job id succeeds and records it");
+                    Assert(!seenState.TryMarkJobSeen(950), "a second claim of the same job id is refused");
+                    int winners = 0;
+                    var gate = new ManualResetEventSlim(false);
+                    var racers = Enumerable.Range(0, 16).Select(_ => new Thread(() =>
+                    {
+                        gate.Wait();
+                        if (seenState.TryMarkJobSeen(951)) Interlocked.Increment(ref winners);
+                    })).ToList();
+                    racers.ForEach(t => t.Start());
+                    gate.Set();
+                    racers.ForEach(t => t.Join());
+                    Assert(winners == 1, "of sixteen simultaneous claims of one job id, exactly one wins");
+
+                    // A requeue + poll that races the realtime claim: while the portal is being asked,
+                    // the polling path takes the same job. The realtime handler must then run nothing.
+                    var ran6 = new List<string>(); var asked6 = new List<int>(); var state6 = new AgentState();
+                    var rt6 = build(id =>
+                    {
+                        Assert(state6.TryMarkJobSeen(id), "(race fixture) the polling path claims the job while the realtime claim is in flight");
+                        return portalJob(id, "powershell", "Get-Date", future);
+                    }, ran6, asked6, state6);
+                    ((Task)onCommand.Invoke(rt6, new object[] { "c-8", hostileFrame(906), CancellationToken.None })).GetAwaiter().GetResult();
+                    Assert(asked6.SequenceEqual(new[] { 906 }) && ran6.Count == 0,
+                        "when the polling path takes the job during the claim, the realtime path does not run it a second time");
+                    Assert(state6.HasSeenJob(906), "and the job stays claimed by the path that took it");
                 }
                 finally
                 {
                     AgentState.StorageDirectoryOverrideForTests = priorStorage;
                     try { Directory.Delete(wakeRoot, true); } catch { }
+                }
+            }
+
             Console.WriteLine("== Agent registry key: SYSTEM + Administrators only ==");
             {
                 Func<string, RegistryRights, bool, RegistryAclRule> rr = (sid, rights, inherited) => new RegistryAclRule
