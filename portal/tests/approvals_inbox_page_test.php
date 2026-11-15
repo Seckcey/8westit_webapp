@@ -39,7 +39,7 @@ function audit(...$args): void {}
 function layout_header(...$args): void { $GLOBALS['title'] = (string)$args[0]; }
 function mp_nav_icon(string $name): string { return '<svg class="nav-ico" data-icon="' . htmlspecialchars($name, ENT_QUOTES, 'UTF-8') . '"></svg>'; }
 function layout_footer(...$args): void {}
-PHP . "\n" . tabs_source());   // the real row of tabs (lib/render.php), as the page prints it
+PHP . "\n" . page_head_source());   // the real page head and row of tabs (lib/render.php), as the page prints them
 file_put_contents($root . '/lib/scripts.php', <<<'PHP'
 <?php
 function scripts_list(): array { return array_map(static fn (int $id): array => ['id' => $id], array_keys($GLOBALS['fx']['script'])); }
@@ -178,9 +178,10 @@ $tabOn = static fn (string $html): string => preg_match('/<a class="seg-btn is-o
 /* ── Waiting for you: the default view. ── */
 $r = $run();
 $h = $r['html'];
-inbox_check($r['title'] === 'Automation Approvals' && str_contains($h, '<h2>Automation Approvals</h2>'), 'The page keeps its name');
-inbox_check(str_contains($h, '<div class="page-head"><h2>Automation Approvals</h2></div>') && substr_count($h, 'Back to Scripts and fixes') <= 1,
-    'The head has no Back button: the Scripts and fixes row of tabs is the way back (an empty list still offers its one button)');
+inbox_check($r['title'] === 'Automation Approvals' && str_contains($h, '<h1>Automation Approvals</h1>'), 'The page keeps its name');
+inbox_check(str_contains($h, '<div class="page-head"><div class="page-head-copy"><nav class="mp-crumbs" aria-label="Breadcrumb"><ol><li><a href="automation.php">Scripts and fixes</a></li></ol></nav><h1>Automation Approvals</h1><p class="page-sub">Nothing runs by itself until someone approves the exact version shown here.')
+    && substr_count($h, 'Back to Scripts and fixes') <= 1,
+    'The shared page head: the crumb and the Scripts and fixes row of tabs are the way back, and there is no Back button (an empty list still offers its one button)');
 inbox_check(preg_match('~<div class="ap-filter">\s*<span class="ap-filter-label" aria-hidden="true">Show</span>\s*<nav class="seg ap-tabs" aria-label="Approvals by decision">~', $h) === 1
     && strpos($h, 'aria-label="Scripts and fixes"') < strpos($h, 'class="ap-filter"'), 'Waiting, Approved and Rejected read as a filter of the list, with their own label, under the page\'s row of tabs');
 inbox_check(str_contains($h, '<p class="page-sub">Nothing runs by itself until someone approves the exact version shown here. Approving does not turn anything on.</p>'),

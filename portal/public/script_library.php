@@ -172,12 +172,12 @@ $detailHref = static function (string $activeView, array $item): string {
         . '&publication=' . rawurlencode((string)($item['id'] ?? ''));
 };
 
-layout_header('Script library', $user, false, true);
+layout_header('Fix library', $user, false, true);
 ?>
-<div class="page-head">
-  <h2>Script library</h2>
-</div>
-<p class="page-sub">Scripts built in to Milepost, and scripts other Milepost companies have shared.</p>
+<?php mp_page_head('Fix library', [
+    'crumbs' => [['Scripts and fixes', 'automation.php']],
+    'summary' => 'Scripts built in to Milepost, and scripts other Milepost companies have shared.',
+]); ?>
 <?= mp_tabs('Scripts and fixes', mp_tab_family('scripts', $user), 'library') ?>
 
 <section class="card">

@@ -236,13 +236,15 @@ test('the Script Library review route stays admin-only, GET-only, escaped, and m
   assert.match(page, /http_response_code\(405\)/);
   assert.match(page, /mp_script_library_request\(\$_GET, isset\(\$_SERVER\['QUERY_STRING'\]\)/,
     'parsed and raw query values must pass together through the strict pure parser');
-  assert.match(page, /layout_header\('Script library', \$user, false, true\)/,
+  assert.match(page, /layout_header\('Fix library', \$user, false, true\)/,
     'the page must suppress unrelated global-count reads and use the sensitive no-store response policy');
   assert.match(page, /layout_footer\(true\)/,
     'the sensitive review page must not widen its cross-origin surface in the footer');
+  // The shared page head (mp_page_head(), D4b) prints the subtitle under the heading, inside the head,
+  // so Milepost CSS cannot overlap the heading; the page is called what its tab is called.
   assert.match(page,
-    /<div class="page-head">\s*<h2>Script library<\/h2>\s*<\/div>\s*<p class="page-sub">/s,
-    'the shared page subtitle must follow the header row so Milepost CSS cannot overlap the heading');
+    /<\?php mp_page_head\('Fix library', \[\s*'crumbs' => \[\['Scripts and fixes', 'automation\.php'\]\],\s*'summary' => '[^']+',\s*\]\); \?>/s,
+    'the shared page head carries the subtitle');
   assert.match(page, /e\(\(string\)\(\$item\['body'\] \?\? ''\)\)/,
     'frozen bodies must cross the HTML boundary only through the shared escaper');
   for (const field of ['name', 'description', 'withdrawal_reason']) {

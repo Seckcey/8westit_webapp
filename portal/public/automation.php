@@ -415,14 +415,13 @@ $pausedWhat = (!$schedGateOn && !$eventGateOn) ? 'Scheduled tasks and alert-trig
 layout_header('Scripts and fixes', $user);
 ?>
 <link rel="stylesheet" href="assets/css/fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet5">
-<div class="page-head">
-  <div class="page-head-copy"><h2>Scripts and fixes</h2>
-  <p class="page-sub">Fixes Milepost runs for you, on a timer or when an alert opens.</p></div>
-  <?php if ($isAdmin): ?><div class="page-head-actions">
+<?php mp_page_head('Scripts and fixes', [
+    'summary' => 'Fixes Milepost runs for you, on a timer or when an alert opens.',
+    'actions' => $isAdmin ? static function (): void { ?>
     <a class="btn-ghost" href="automation.php?new=schedule#sec-sched" data-open="sec-sched" data-new="sc">New scheduled task</a>
     <a class="btn-ghost" href="automation.php?new=fix#sec-auto" data-open="sec-auto" data-new="au">New alert-triggered fix</a>
-  </div><?php endif; ?>
-</div>
+<?php } : null,
+]); ?>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 <?php if ($pausedWhat !== ''): ?>
 <div class="mp-callout mp-callout-caution fx-callout"><div><strong><?= e($pausedWhat) ?> paused on this Milepost server.</strong>

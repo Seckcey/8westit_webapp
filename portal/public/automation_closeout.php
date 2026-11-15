@@ -60,7 +60,8 @@ $at = $activitySnap['totals'];
 layout_header('Automation review closeout', $user);
 ?>
 <link rel="stylesheet" href="assets/css/review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review7">
-<div class="page-head"><h2>Automation review closeout</h2><a class="btn-sm btn-ghost" href="automation.php">Back to Scripts and fixes</a></div>
+<?php mp_page_head('Automation review closeout', ['crumbs' => [['Scripts and fixes', 'automation.php'], ['Safety checks', 'automation.php?tab=safety']]]); ?>
+<?= mp_tabs('Scripts and fixes', mp_tab_family('scripts', $user), 'safety') ?>
 
 <section class="mp-panel is-warn" aria-label="Read-only closeout notice">
   <div class="mp-panel-title"><?= e('Review only — this page approves nothing and turns nothing on') ?></div>

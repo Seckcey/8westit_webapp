@@ -103,11 +103,10 @@ $riskCatalogue = mp_script_risk_catalogue();
 $signals = is_array($script) ? mp_script_risk_signals((string)($script['body'] ?? '')) : [];
 layout_header('Share script', $user, false, true);
 ?>
-<div class="page-head">
-  <h2>Review before sharing</h2>
-  <a class="btn-sm btn-ghost" href="automation.php">Back to Scripts and fixes</a>
-</div>
-<p class="page-sub">A publication is a frozen copy that other Milepost tenants may review and save privately.</p>
+<?php mp_page_head('Review before sharing', [
+    'crumbs' => [['Scripts and fixes', 'automation.php'], ['Fix library', 'automation.php?tab=library']],
+    'summary' => 'A publication is a frozen copy that other Milepost tenants may review and save privately.',
+]); ?>
 
 <?php if (!is_array($script)): ?>
   <section class="card">

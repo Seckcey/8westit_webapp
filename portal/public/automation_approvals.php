@@ -361,8 +361,10 @@ $issueReviewToken = static function (array $ctx) use ($user, $nowTs, $MP_REVIEW_
 layout_header('Automation Approvals', $user, false, true);
 ?>
 <link rel="stylesheet" href="assets/css/approvals.css?v=<?= e(MP_ASSET_VER) ?>-approvals4">
-<div class="page-head"><h2>Automation Approvals</h2></div>
-<p class="page-sub">Nothing runs by itself until someone approves the exact version shown here. Approving does not turn anything on.</p>
+<?php mp_page_head('Automation Approvals', [
+    'crumbs' => [['Scripts and fixes', 'automation.php']],
+    'summary' => 'Nothing runs by itself until someone approves the exact version shown here. Approving does not turn anything on.',
+]); ?>
 <?= mp_tabs('Scripts and fixes', mp_tab_family('scripts', $user), 'automation_approvals.php') ?>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
