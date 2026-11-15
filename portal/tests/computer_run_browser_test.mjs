@@ -22,7 +22,12 @@
  *     panel; a row the page adds later has the same words, and a tool's own name;
  *   - the words: "Run command", when it will run, tools that cannot be loaded (with "Try again"), and an
  *     offline computer;
- *   - a phone: 44px buttons and no sideways scrolling.
+ *   - a phone: 44px buttons and no sideways scrolling;
+ *   - the status tile (the panel while it floats at the foot of the window), at 1440 and 390, light and dark:
+ *     it stands out from the cards, folds to a slim bar by mouse and keyboard and keeps that per person,
+ *     stays folded when a job finishes and opens again when one fails, says how many other jobs are
+ *     running, speaks once per state, stays clear of Westy's button and the footer, and holds still when
+ *     motion is reduced.
  *
  * Run: NODE_PATH=<dir>/node_modules node portal/tests/computer_run_browser_test.mjs
  * Port: MP_COMPUTER_RUN_PORT (default 18981).
@@ -357,8 +362,149 @@ try {
     await context.close();
   }
 
+  // ---- the status tile (Frank, 2026-11-15: "it blends in with the other tiles when scrolling … Can we make it
+  // more visible and collapsable?"). Installing updates sends the page back with the job running, and the
+  // page shows it in the panel. Test: the job list says an updates job and an app upgrade are running, and
+  // the updates job's progress is answered for the server.
+  /** How the tile looks against the page's cards: contrast ratios, worked out from the computed colours. */
+  const tileLook = (page) => page.evaluate(() => {
+    const parts = (c) => (/rgba?\(([^)]+)\)/.exec(c) || [null, '0,0,0'])[1].split(/[\s,/]+/).filter(Boolean).map(Number);
+    const lum = (c) => { const [r, g, b] = parts(c).slice(0, 3).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+    const ratio = (a, b) => { const x = lum(a), y = lum(b); return Math.round(((Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)) * 100) / 100; };
+    const cs = (sel, pseudo) => getComputedStyle(document.querySelector(sel), pseudo || null);
+    const cardBg = getComputedStyle(document.querySelector('.ws-panel.active .card:not(.cp-tile)')).backgroundColor;
+    const tile = cs('#qa-output-card'), bar = cs('#qa-output-card .cp-tile-bar').backgroundColor, state = cs('#qa-out-tag');
+    return { edge: ratio(tile.borderTopColor, cardBg), edgeWidth: tile.borderTopWidth, barDiffers: bar !== cardBg, lifted: /-14px/.test(tile.boxShadow),
+      title: ratio(cs('#qa-out-title').color, bar), state: ratio(state.color, state.backgroundColor), more: ratio(cs('[data-tile-more]').color, bar),
+      dot: ratio(cs('.cp-tile-dot').backgroundColor, bar), chevron: ratio(cs('.cp-tile-chev').borderRightColor, bar), pulse: cs('.cp-tile-dot', '::after').animationName };
+  });
+  /** Westy's button where it sits by default (app.css styles #westy-root). The gallery has no assistant configured. */
+  const westy = (page) => page.evaluate(() => { const r = document.createElement('div'); r.id = 'westy-root'; const b = document.createElement('button'); b.type = 'button'; b.id = 'westy-bubble'; b.setAttribute('aria-label', 'Westy'); r.appendChild(b); document.body.appendChild(r); });
+  const apart = (a, b) => a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
+  const KEY1 = 'mp.computerTile.folded.1';
+  for (const [width, scheme] of [[1440, 'light'], [1440, 'dark'], [390, 'light'], [390, 'dark']]) {
+    const still = width === 390 && scheme === 'dark';   // this one also asks for reduced motion
+    const { context, page } = await open(width, 1, { colorScheme: scheme, reducedMotion: still ? 'reduce' : 'no-preference' });
+    const label = width + ' ' + scheme + ': ';
+    const files = await computerId(page, 'File server');
+    const now = utc(new Date());
+    let progress = { status: 'running', exit_code: null, output: 'Downloading 2 updates…', created_at: now, finished_at: null }, reads = 0;
+    await page.route('**/agent_jobs.php?id=' + files, async (route) => {
+      const real = await route.fetch(), data = await real.json();
+      data.jobs.unshift({ id: 990021, job_type: 'winget_upgrade', status: 'running', exit_code: null, output: '', action_name: null, created_at: now, finished_at: null, running: true });
+      data.jobs.unshift({ id: 990020, job_type: 'patch_install', status: 'running', exit_code: null, output: '', action_name: null, created_at: now, finished_at: null, running: true });
+      await route.fulfill({ response: real, json: data });
+    });
+    await page.route('**/agent_jobs.php?*job=990020', (route) => { reads++;
+      route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, job: { id: 990020, job_type: 'patch_install', action_name: null, ...progress, running: ['queued', 'running'].includes(progress.status) } }) }); });
+    const url = base + '/agent.php?id=' + files + '&tab=software';
+    await page.goto(url);
+    await page.locator('#qa-out-tag', { hasText: 'Running' }).waitFor();
+    const name = await page.locator('#qa-out-title').innerText();
+    assert.ok(name.length > 0, label + 'the bar names the job');
+    await page.locator('[data-tile-more]', { hasText: '1 more running' }).waitFor();
+    assert.match(await page.locator('[data-tile-more]').innerText(), /^· 1 more running(, \d+ waiting)?$/, label + 'the other job still running, from Recent commands');
+    assert.equal(await page.locator('#qa-panel-fold').getAttribute('aria-expanded'), 'true', label + 'open the first time');
+    if (width === 1440 && scheme === 'light') {
+      // said once per state, not on every read
+      await page.evaluate(() => { window.__said = 0; new MutationObserver(() => { window.__said++; }).observe(document.getElementById('qa-out-live'), { childList: true, characterData: true, subtree: true }); });
+      assert.equal(await page.locator('#qa-out-live').textContent(), name + ': Running');
+      const before = reads;
+      for (let i = 0; i < 150 && reads < before + 2; i++) await page.waitForTimeout(100);
+      assert.ok(reads >= before + 2, 'two more reads came back');
+      assert.equal(await page.evaluate(() => window.__said), 0, 'reads that changed nothing said nothing');
+    }
+
+    // it does not blend in: an edge in its state's colour, a bar of its own, a shadow above it; text that reads
+    const look = await tileLook(page);
+    assert.equal(look.edgeWidth, '4px', label + 'a 4px edge');
+    assert.ok(look.edge >= 3, label + 'the edge stands out from the cards: ' + look.edge);
+    assert.ok(look.barDiffers, label + 'the bar is not the colour of a card');
+    assert.ok(look.lifted, label + 'a shadow above it');
+    assert.ok(look.title >= 4.5 && look.state >= 4.5 && look.more >= 4.5, label + 'the bar\'s words read: ' + JSON.stringify(look));
+    assert.ok(look.dot >= 3 && look.chevron >= 3, label + 'the dot and the chevron show: ' + JSON.stringify(look));
+    assert.equal(look.pulse, still ? 'none' : 'cpTilePulse', label + (still ? 'no pulse when motion is reduced' : 'the dot pulses while it runs'));
+
+    // while the page scrolls it stays at the foot of the window, and leaves Westy's corner clear
+    await page.evaluate(() => window.scrollTo(0, 600));
+    await page.waitForTimeout(150);
+    let box = await panel(page).boundingBox();
+    assert.ok(box.y + box.height <= 900 && box.y + box.height >= 900 - 40, label + 'at the foot of the window: ' + JSON.stringify(box));
+    await westy(page);
+    await page.waitForTimeout(100);
+    box = await panel(page).boundingBox();
+    const bubble = await page.locator('#westy-bubble').boundingBox();
+    assert.ok(bubble.width >= 50 && apart(box, bubble), label + 'never under Westy\'s button: ' + JSON.stringify({ box, bubble }));
+
+    // the bar folds it to one line, with the keyboard too; the bar keeps the name, the state and the others
+    const fold = page.locator('#qa-panel-fold');
+    await fold.focus();
+    await page.keyboard.press('Enter');
+    assert.equal(await fold.getAttribute('aria-expanded'), 'false', label + 'Enter folds it');
+    assert.equal(await page.locator('#qa-out-body').isVisible(), false);
+    box = await panel(page).boundingBox();
+    assert.ok(box.height <= 90, label + 'a slim bar: ' + box.height);
+    assert.ok(box.y + box.height <= 900, label + 'still in view');
+    assert.ok(apart(box, await page.locator('#westy-bubble').boundingBox()), label + 'folded, still clear of Westy');
+    for (const sel of ['#qa-out-title', '#qa-out-tag', '[data-tile-more]', '#qa-panel-hide']) assert.ok(await page.locator(sel).isVisible(), label + sel + ' stays in the bar');
+    assert.equal(await page.locator('#qa-panel-copy').isVisible(), false, label + 'Copy goes with what it copies');
+    assert.equal(await page.evaluate((k) => localStorage.getItem(k), KEY1), '1', label + 'kept for this person');
+    if (width === 390) {
+      assert.ok((await fold.boundingBox()).height >= 44 && (await page.locator('#qa-panel-hide').boundingBox()).height >= 44, label + '44px targets');
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), label + 'no sideways scrolling');
+    }
+    await page.keyboard.press('Space');
+    assert.equal(await fold.getAttribute('aria-expanded'), 'true', label + 'Space opens it');
+    assert.equal(await page.evaluate((k) => localStorage.getItem(k), KEY1), '0');
+
+    // it never covers the page's footer: at the end of the page it sits above it
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await page.waitForTimeout(150);
+    box = await panel(page).boundingBox();
+    const foot = await page.locator('.ep-footer').boundingBox();
+    assert.ok(box.y + box.height <= foot.y + 1, label + 'above the footer: ' + JSON.stringify({ box, foot }));
+
+    if (width === 1440 && scheme === 'light') {
+      // folded, the choice comes back after the page reloads (installing more updates reloads it)
+      await fold.click();
+      await page.goto(url);
+      await page.locator('#qa-out-tag', { hasText: 'Running' }).waitFor();
+      assert.equal(await fold.getAttribute('aria-expanded'), 'false', 'folded again on arrival');
+      assert.equal(await page.locator('#qa-out-body').isVisible(), false);
+      // a finished job leaves it as the person left it
+      progress = { ...progress, status: 'done', exit_code: 0, output: '2 updates installed.', finished_at: utc(new Date()) };
+      await page.locator('#qa-out-tag', { hasText: 'Finished' }).waitFor();
+      assert.equal(await fold.getAttribute('aria-expanded'), 'false', 'finished: still folded');
+      assert.equal(await panel(page).getAttribute('data-tile-tone'), 'done');
+      assert.equal(await page.evaluate(() => document.getElementById('qa-output-card').classList.contains('is-busy')), false, 'the dot stops');
+      assert.equal(await page.locator('#qa-out-live').textContent(), name + ': Finished');
+
+      // another person on this browser keeps their own choice
+      await page.goto(base + '/__gallery_signin.php?uid=2');
+      await page.goto(url);
+      await page.locator('#qa-out-tag', { hasText: 'Finished' }).waitFor();
+      assert.equal(await fold.getAttribute('aria-expanded'), 'true', 'a technician who never folded it sees it open');
+      await page.goto(base + '/__gallery_signin.php?uid=1');
+
+      // a failure opens it again, even folded, and that is not kept as the person's choice
+      progress = { ...progress, status: 'running', exit_code: null, output: 'Installing…', finished_at: null };
+      await page.goto(url);
+      await page.locator('#qa-out-tag', { hasText: 'Running' }).waitFor();
+      assert.equal(await fold.getAttribute('aria-expanded'), 'false');
+      progress = { ...progress, status: 'error', exit_code: 1, output: 'Windows Update could not install KB5068861.', finished_at: utc(new Date()) };
+      await page.locator('#qa-out-tag', { hasText: 'Failed (exit code 1)' }).waitFor();
+      assert.equal(await fold.getAttribute('aria-expanded'), 'true', 'a failure never hides in the slim bar');
+      assert.equal(await page.locator('#qa-output').innerText(), 'Windows Update could not install KB5068861.');
+      assert.equal(await panel(page).getAttribute('data-tile-tone'), 'failed');
+      assert.equal(await page.evaluate((k) => localStorage.getItem(k), KEY1), '1', 'still folded by choice');
+      const failed = await tileLook(page);
+      assert.ok(failed.edge >= 3 && failed.dot >= 3 && failed.state >= 4.5, 'the failed look reads too: ' + JSON.stringify(failed));
+    }
+    await context.close();
+  }
+
   assert.deepEqual(errors, []);
-  console.log('PASS: the Run tab: one row per tool with a Run button in view; a plain check runs at once with the request it always sent; a tool that asks first opens the dialog, which takes its parameters; the result panel says Waiting, Running, Finished or Failed with the exit code, when and how long, beside the tools on a wide screen and in view elsewhere; Copy and Close; Recent commands in plain columns with View result; rows added later match; tools that cannot load say so; an offline computer says so; a phone gets 44px buttons and no sideways scroll.');
+  console.log('PASS: the Run tab: one row per tool with a Run button in view; a plain check runs at once with the request it always sent; a tool that asks first opens the dialog, which takes its parameters; the result panel says Waiting, Running, Finished or Failed with the exit code, when and how long, beside the tools on a wide screen and in view elsewhere; Copy and Close; Recent commands in plain columns with View result; rows added later match; tools that cannot load say so; an offline computer says so; a phone gets 44px buttons and no sideways scroll. The status tile: at 1440 and 390, light and dark, it stands out from the cards (4px edge in its state\'s colour, its own bar, a shadow above it, readable words, dot and chevron), stays at the foot of the window while scrolling, clear of Westy and above the footer; it folds to a slim bar by mouse and keyboard, says "1 more running", keeps the choice per person across a reload, stays folded when a job finishes, opens again on a failure without keeping that, speaks once per state, and does not pulse when motion is reduced.');
 } finally {
   await browser?.close();
   gallery.kill('SIGINT');
