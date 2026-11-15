@@ -6324,13 +6324,30 @@ namespace EightWest.Agent.Tests
                        && RegistryProblemKind(new InvalidOperationException("bug"), ci: false) == "fail"
                        && RegistryProblemKind(new NullReferenceException(), ci: true) == "fail",
                     "any other error in a real-key check is a failure, never a skip");
+                // The reporting itself, with its line captured so this self-test never prints a
+                // SKIP or FAIL line of its own, and with the counters put back afterwards.
                 int skippedBefore = _skipped, failedBefore = _failed;
-                ReportRegistryProblem("(self-test) a denied registry check", new UnauthorizedAccessException("self-test"));
-                bool reportedOnce = RunningInCi()
-                    ? _failed == failedBefore + 1 && _skipped == skippedBefore
-                    : _skipped == skippedBefore + 1 && _failed == failedBefore;
-                _skipped = skippedBefore; _failed = failedBefore;   // the line above was the self-test, not a real result
+                var realOut = Console.Out;
+                var captured = new StringWriter();
+                bool reportedOnce;
+                try
+                {
+                    Console.SetOut(captured);
+                    ReportRegistryProblem("a denied registry check", new UnauthorizedAccessException("self-test reason"));
+                    reportedOnce = RunningInCi()
+                        ? _failed == failedBefore + 1 && _skipped == skippedBefore
+                        : _skipped == skippedBefore + 1 && _failed == failedBefore;
+                }
+                finally
+                {
+                    Console.SetOut(realOut);
+                    _skipped = skippedBefore; _failed = failedBefore;
+                }
+                string reportedLine = captured.ToString();
                 Assert(reportedOnce, "a denied check is counted once, as skipped (or failed in CI), and the run carries on");
+                Assert(reportedLine.StartsWith(RunningInCi() ? "FAIL  a denied registry check" : "SKIP  a denied registry check", StringComparison.Ordinal)
+                       && reportedLine.Contains("UnauthorizedAccessException: self-test reason"),
+                    "and its line names the check and the reason");
                 try
                 {
                     string mainOut, threadOut;
