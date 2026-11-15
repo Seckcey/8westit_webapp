@@ -116,8 +116,8 @@ function policy_approved_consumer_source(
 }
 
 $approvedConsumerSources = [
-    [__DIR__ . '/../lib/auth.php', 57058,
-        'b96147bf9301bdf4eb40a0d3a203beb30a56174ab31243d083beeda9c26bf759'],
+    [__DIR__ . '/../lib/auth.php', 57248,
+        'b25d96dfa3842639ae3a50680efa1c088a13051b3030a422fc779fcbeb75eddc'],
     [__DIR__ . '/../lib/suite_revocation.php', 23776,
         'f7db2e8c68bf5132505a0e0122a4b1f04b3e78cbef9de8fe182f2be3299f0d87'],
 ];

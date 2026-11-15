@@ -171,9 +171,9 @@
       side: 'bottom'
     },
     'onboarding.dashboard': {
-      target: '[data-mp-tour="onboarding-dashboard"]',
-      title: 'Open your computer list',
-      description: 'Choose this button to see the computer in Milepost. I\'ll be nearby whenever another guide is available.',
+      target: '[data-mp-tour="onboarding-computer"]',
+      title: 'Open your computer',
+      description: 'Choose this button to open the computer\'s own page in Milepost. I\'ll be nearby whenever another guide is available.',
       pose: 'westy-point.png',
       side: 'top'
     }

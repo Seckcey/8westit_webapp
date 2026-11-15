@@ -1228,7 +1228,9 @@ function csrf_check(): void
 {
     session_start_secure();
     $sent = $_POST['csrf'] ?? '';
-    if (!hash_equals($_SESSION['csrf'] ?? '', $sent)) {
+    $expected = $_SESSION['csrf'] ?? '';
+    // A token that is not one string (csrf[]=x) is refused like a wrong one: a 403, never a 500 from hash_equals().
+    if (!is_string($sent) || !is_string($expected) || !hash_equals($expected, $sent)) {
         http_response_code(403);
         exit('Invalid CSRF token. Go back and try again.');
     }
