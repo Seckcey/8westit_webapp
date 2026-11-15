@@ -49,8 +49,19 @@ test('the rotation marker is server-side only and gates the terminal key and v2 
   assert.match(ENROLL, /os_name, os_version, agent_version, capabilities_json, last_seen_at\)/, 'a first enrollment writes it');
   assert.match(HB, /\$rotated     = mp_heartbeat_rotated\(\$storedCaps, \$ver\);/, 'the marker holds only while the agent is not on an older version');
   assert.match(HB, /\$capSet = mp_heartbeat_keep_rotation\(\$capSet, \$rotated\);/, 'the heartbeat drops a claimed marker and keeps a stored one');
-  assert.match(HB, /if \(\$revokeMarker\) \{[\s\S]{0,300}mp_capabilities_without_rotation\(\$storedCaps\);[\s\S]{0,120}'token_rotation_revoked', 'reason=older_version'\);/,
-    'an older version revokes the stored marker even with no capability list, and it is audited');
+  assert.match(HB, /if \(\$revokeMarker\) \{[\s\S]{0,300}mp_capabilities_without_rotation\(\$storedCaps\);[\s\S]{0,120}'token_rotation_revoked', 'reason=' \. mp_heartbeat_revoke_reason\(\$ver\)\);/,
+    'a heartbeat that is not from a hello-v2 version revokes the stored marker even with no capability list, and it is audited');
+  assert.match(LIB, /return mp_token_rotated\(\$storedJson\) && mp_version_sends_hello_v2\(\$reportedVersion\);/,
+    'the marker is honoured only for a parseable version of 1.27.0 or later');
+  assert.match(HB, /'SELECT id, rustdesk_pass, capabilities_json FROM agents\s+WHERE id = \? AND tenant_id = \? AND is_archived = 0 AND auth_token_hash = \? FOR UPDATE'/,
+    'the capability cell is re-read under the heartbeat row lock');
+  const lockAt = HB.indexOf("'SELECT id, rustdesk_pass, capabilities_json FROM agents");
+  const againAt = HB.indexOf('$capJson = mp_heartbeat_caps_under_lock($capJson,');
+  const writeAt = HB.indexOf("'UPDATE agents SET last_seen_at = NOW()");
+  assert.ok(lockAt > 0 && againAt > lockAt && writeAt > againAt, 'and the write is decided again from the locked row before the UPDATE');
+  assert.match(HB, /if \(\$rotated && !mp_heartbeat_rotated\(is_string\(\$lockedCaps\) \? \$lockedCaps : null, \$ver\)\) \{\s*\$rotated = false;\s*\$termKeyToSend = '';/,
+    'a marker revoked before the lock also cancels the key and brings back the rotate directive');
+  assert.match(HB, /if \(mp_heartbeat_data_acl_failed\(\$in\['data_acl'\] \?\? null\)\)/, 'a reported data-folder lock failure is recorded');
   assert.match(HB, /\$resp\['agent_id'\] = \(int\)\$agent\['id'\];/, 'the heartbeat response carries the integer agent id');
   assert.match(HB, /if \(mp_rotation_needed\([^;]*\$rotated\)\) \$resp\['rotate_token'\] = true;/, 'a hello-v2 agent without the marker is told to rotate');
   assert.match(VERIFY, /'UPDATE agents SET capabilities_json = \? WHERE id = \? AND tenant_id = \? AND auth_token_hash = \?'/,

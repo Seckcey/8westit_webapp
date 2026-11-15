@@ -85,13 +85,43 @@ function mp_version_sends_hello_v2(string $agentVersion): bool
 }
 
 /**
- * PURE: does this heartbeat still count as a rotated agent? A stored marker is honoured only while
- * the agent does not report a version below hello v2: an older build sends its raw token to the RT
- * backend again, so the token is no longer one the backend never saw.
+ * PURE: does this heartbeat still count as a rotated agent? A stored marker is honoured only for a
+ * heartbeat that reports a parseable version of 1.27.0 or later. An older build sends its raw
+ * token to the RT backend again, and a heartbeat with no version, an unparseable one or a
+ * pre-release tag cannot show that it is a hello-v2 build, so each of those drops the marker.
  */
 function mp_heartbeat_rotated(?string $storedJson, string $reportedVersion): bool
 {
-    return mp_token_rotated($storedJson) && !mp_version_below_hello_v2($reportedVersion);
+    return mp_token_rotated($storedJson) && mp_version_sends_hello_v2($reportedVersion);
+}
+
+/** PURE: the audit reason for a marker dropped by a heartbeat: a closed pair of tokens. */
+function mp_heartbeat_revoke_reason(string $reportedVersion): string
+{
+    return mp_version_below_hello_v2($reportedVersion) ? 'older_version' : 'version_unknown';
+}
+
+/**
+ * PURE: the capability JSON to write, decided AGAIN from the row as it is under the heartbeat's
+ * row lock. The first decision was made from a row read before the lock; a raw-token hello may
+ * have revoked the marker in between (verify_agent.php). If the locked row no longer counts as
+ * rotated, nothing this heartbeat computed may put the marker back or keep a v2 capability:
+ * they are removed from what is written. '' (nothing to write) stays ''.
+ */
+function mp_heartbeat_caps_under_lock(string $capJson, ?string $lockedStoredJson, string $reportedVersion): string
+{
+    if ($capJson === '' || mp_heartbeat_rotated($lockedStoredJson, $reportedVersion)) return $capJson;
+    $caps = json_decode($capJson, true);
+    if (!is_array($caps)) return '[]';
+    $drop = [MP_TOKEN_ROTATED_MARKER, 'terminal_v2', 'terminal_v2_capable'];
+    $caps = array_values(array_filter($caps, static fn($c) => is_string($c) && !in_array($c, $drop, true)));
+    return (string)json_encode($caps, JSON_UNESCAPED_SLASHES);
+}
+
+/** PURE: did the agent report that it could not lock its data folder? Only the fixed token counts. */
+function mp_heartbeat_data_acl_failed($reported): bool
+{
+    return $reported === 'failed';
 }
 
 /**

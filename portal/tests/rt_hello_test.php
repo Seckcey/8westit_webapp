@@ -55,7 +55,26 @@ hello_check(mp_heartbeat_keep_rotation([], false) === [], 'no stored marker, non
 // Revocation: an older build sends its raw token to the RT backend again, so the marker no longer holds.
 hello_check(mp_heartbeat_rotated('["token_rotated_v2"]', '1.27.0') && mp_heartbeat_rotated('["token_rotated_v2"]', '1.30.0'),
     'a stored marker holds for a hello-v2 version');
-hello_check(mp_heartbeat_rotated('["token_rotated_v2"]', ''), 'a heartbeat that reports no version does not revoke');
+hello_check(!mp_heartbeat_rotated('["token_rotated_v2"]', '') && !mp_heartbeat_rotated('["token_rotated_v2"]', 'junk')
+    && !mp_heartbeat_rotated('["token_rotated_v2"]', '1.27.0-beta') && !mp_heartbeat_rotated('["token_rotated_v2"]', '1.27'),
+    'a heartbeat with no version, an unparseable one or a pre-release tag drops the marker');
+hello_check(mp_heartbeat_revoke_reason('1.26.24') === 'older_version' && mp_heartbeat_revoke_reason('') === 'version_unknown'
+    && mp_heartbeat_revoke_reason('1.27.0-beta') === 'version_unknown', 'the revocation reason is one of two fixed tokens');
+
+// Decided again under the row lock: a marker revoked since the first read is never put back.
+$computed = '["terminal","terminal_v2_capable","terminal_v2","token_rotated_v2"]';
+hello_check(mp_heartbeat_caps_under_lock($computed, '["terminal","token_rotated_v2"]', '1.27.0') === $computed,
+    'when the locked row still carries the marker, what was computed is written unchanged');
+hello_check(mp_heartbeat_caps_under_lock($computed, '["terminal"]', '1.27.0') === '["terminal"]',
+    'when the marker was revoked before the lock, the marker and both v2 capabilities are removed from the write');
+hello_check(mp_heartbeat_caps_under_lock($computed, null, '1.27.0') === '["terminal"]' && mp_heartbeat_caps_under_lock($computed, '[]', '1.27.0') === '["terminal"]',
+    'an empty or missing locked cell is treated the same way');
+hello_check(mp_heartbeat_caps_under_lock('', '["terminal"]', '1.27.0') === '', 'nothing to write stays nothing to write');
+hello_check(mp_heartbeat_caps_under_lock('["exec"]', '["terminal"]', '1.27.0') === '["exec"]', 'a write with no marker in it is unchanged');
+hello_check(mp_heartbeat_caps_under_lock('not json', '["terminal"]', '1.27.0') === '[]', 'a write that is not a JSON list becomes an empty list');
+hello_check(mp_heartbeat_data_acl_failed('failed') && !mp_heartbeat_data_acl_failed('ok') && !mp_heartbeat_data_acl_failed(null)
+    && !mp_heartbeat_data_acl_failed(true) && !mp_heartbeat_data_acl_failed(['failed']) && !mp_heartbeat_data_acl_failed('FAILED'),
+    'only the fixed token reports a data-folder lock failure');
 hello_check(!mp_heartbeat_rotated('["token_rotated_v2"]', '1.26.24') && !mp_heartbeat_rotated('["token_rotated_v2"]', '1.0.0'),
     'a heartbeat from a version below 1.27.0 revokes the marker');
 hello_check(!mp_heartbeat_rotated('["exec"]', '1.27.0') && !mp_heartbeat_rotated(null, '1.27.0'), 'no stored marker is never rotated');

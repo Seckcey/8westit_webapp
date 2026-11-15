@@ -234,6 +234,7 @@ namespace EightWest.Agent
                     string dataAclReason;
                     bool dataAclOk = ProtectedRuntimeStaging.TrySecureAgentDataDirectories(out dataAclReason);
                     RuntimeDiagnostics.Phase("agent_data_acl_checked", dataAclReason);
+                    _dataAclFailed = !dataAclOk;   // also told to the portal in every heartbeat
                     if (!dataAclOk)
                         Log.Warn("The agent's data folder could not be restricted to SYSTEM and Administrators ("
                             + dataAclReason + "). Its files may be readable by signed-in users.");
@@ -588,11 +589,14 @@ namespace EightWest.Agent
         private void RotateTokenForHelloV2(bool portalAsks)
         {
             bool rotated = !string.IsNullOrEmpty(_state.TokenRotatedForVersion);
-            if (!RotationDue(rotated, portalAsks, DateTime.UtcNow, _nextRotationAttemptUtc)) return;
-            _nextRotationAttemptUtc = DateTime.UtcNow + RotationRetryInterval;
+            var now = DateTime.UtcNow;
+            if (!RotationDue(rotated, portalAsks, now, NextRotationAttempt(_state.TokenRotationNextAttemptUtc, now))) return;
             if (string.IsNullOrEmpty(_cfg.EnrollKey))
             {
-                Log.Warn(RotationFailureText("no_key"));
+                var wait = RotationDelay(0, _rotationJitter.NextDouble());
+                _state.TokenRotationNextAttemptUtc = (now + wait).ToString("o");
+                SaveStateQuiet();
+                Log.Warn(RotationFailureText("no_key", wait));
                 return;
             }
             Log.Info(portalAsks
@@ -601,18 +605,63 @@ namespace EightWest.Agent
             if (Enroll())
             {
                 _state.TokenRotatedForVersion = Version;
+                _state.TokenRotationRefusals = 0;
+                _state.TokenRotationNextAttemptUtc = "";
                 _state.Save();
                 _portalAsksRotation = false;
                 Log.Info("Token rotated.");
             }
             else
             {
-                Log.Warn(RotationFailureText(_lastEnrollFailure));
+                // Only a REFUSAL lengthens the wait (1 h, 2 h, 4 h ... capped at 24 h). An expired key
+                // would otherwise have every computer at a site asking again each hour from one
+                // address, which the portal's per-address enrollment limit would then hold against
+                // real enrollments. A portal that cannot be reached keeps the one-hour retry.
+                bool refused = _lastEnrollFailure != null && _lastEnrollFailure.StartsWith("refused", StringComparison.Ordinal);
+                if (refused) _state.TokenRotationRefusals = Math.Min(_state.TokenRotationRefusals + 1, 30);
+                var wait = RotationDelay(refused ? _state.TokenRotationRefusals : 0, _rotationJitter.NextDouble());
+                _state.TokenRotationNextAttemptUtc = (now + wait).ToString("o");
+                SaveStateQuiet();
+                Log.Warn(RotationFailureText(_lastEnrollFailure, wait));
             }
         }
 
-        /// <summary>How long to wait between rotation attempts (start, then the main loop).</summary>
+        private readonly Random _rotationJitter = new Random();
+
+        /// <summary>The shortest wait between rotation attempts, and the longest after repeated refusals.</summary>
         public static readonly TimeSpan RotationRetryInterval = TimeSpan.FromHours(1);
+        public static readonly TimeSpan RotationRetryCap = TimeSpan.FromHours(24);
+
+        /// <summary>
+        /// PURE: how long to wait before the next rotation attempt. One hour to start with; doubled
+        /// for each refusal in a row (1, 2, 4, 8, 16 h) and capped at 24 h. A tenth either way of
+        /// jitter (jitter01 in [0,1)) keeps the computers of one site from all asking together.
+        /// </summary>
+        public static TimeSpan RotationDelay(int refusalsInARow, double jitter01)
+        {
+            double hours = RotationRetryInterval.TotalHours;
+            for (int i = 1; i < refusalsInARow && hours < RotationRetryCap.TotalHours; i++) hours *= 2;
+            if (hours > RotationRetryCap.TotalHours) hours = RotationRetryCap.TotalHours;
+            if (double.IsNaN(jitter01) || jitter01 < 0) jitter01 = 0;
+            if (jitter01 > 1) jitter01 = 1;
+            return TimeSpan.FromHours(hours * (0.9 + 0.2 * jitter01));
+        }
+
+        /// <summary>
+        /// PURE: the next allowed attempt from the persisted value. "" or an unreadable value means
+        /// now. A time further ahead than any wait this agent could have set (the clock was wrong
+        /// when it was stored) also means now, so a bad clock cannot park the rotation for good.
+        /// </summary>
+        public static DateTime NextRotationAttempt(string storedUtc, DateTime nowUtc)
+        {
+            DateTime parsed;
+            if (string.IsNullOrEmpty(storedUtc)
+                || !DateTime.TryParse(storedUtc, System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.RoundtripKind, out parsed))
+                return DateTime.MinValue;
+            parsed = parsed.ToUniversalTime();
+            return parsed > nowUtc + TimeSpan.FromHours(RotationRetryCap.TotalHours * 1.1 + 1) ? DateTime.MinValue : parsed;
+        }
 
         /// <summary>
         /// PURE: is a token rotation due now? It is owed while this installation has never rotated,
@@ -626,9 +675,10 @@ namespace EightWest.Agent
         /// PURE: the plain log line for a rotation that did not happen, by its real cause:
         /// "refused" (the portal answered and said no), "unreachable" (no answer), "no_key".
         /// </summary>
-        public static string RotationFailureText(string cause)
+        public static string RotationFailureText(string cause, TimeSpan wait)
         {
-            const string tail = " Keeping the current token; will try again in about an hour.";
+            int hours = Math.Max(1, (int)Math.Round(wait.TotalHours));
+            string tail = " Keeping the current token; will try again in about " + (hours == 1 ? "an hour" : hours + " hours") + ".";
             if (cause == "no_key")
                 return "Token rotation skipped: no enrollment key is configured on this computer." + tail;
             if (cause != null && cause.StartsWith("refused", StringComparison.Ordinal))
@@ -649,7 +699,7 @@ namespace EightWest.Agent
 
         private string _lastEnrollFailure = "";              // "refused" | "unreachable" (set by Enroll)
         private volatile bool _portalAsksRotation;          // heartbeat "rotate_token"
-        private DateTime _nextRotationAttemptUtc = DateTime.MinValue;
+        private bool _dataAclFailed;                        // reported in the heartbeat as data_acl=failed
 
         private bool Enroll()
         {
@@ -1146,6 +1196,9 @@ namespace EightWest.Agent
             // the portal acts on present events; absent means "nothing to tell" (spec §3.3).
             if (!string.IsNullOrEmpty(_state.IsolationEvent))
                 body["isolation_event"] = _state.IsolationEvent;
+            // Sent only when the data folder (it holds the bearer token) could not be restricted at
+            // start. A fixed token, never the reason text; the portal records it in the activity trail.
+            if (_dataAclFailed) body["data_acl"] = "failed";
             return body;
         }
 

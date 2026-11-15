@@ -464,7 +464,14 @@ rr_check(str_contains($heartbeat, "'remote_credential_rotated'")
 rr_check(str_contains($heartbeat, "'provider=rustdesk change=device_id'")
     && !str_contains($heartbeat, 'old=') && !str_contains($heartbeat, 'new='),
     'G4 RustDesk identity-change audit uses fixed hash-free detail and never concatenates IDs');
-rr_check(str_contains($enroll, 'capabilities_json=NULL, rustdesk_status_json=NULL'),
+// The capability cell is still cleared of every claimed capability on reattachment. It is written from
+// mp_enroll_capabilities_json(): NULL, or only the server-side token-rotation marker (lib/rt_hello.php),
+// which is not an execution capability. The remote generation is still set to NULL.
+require_once __DIR__ . '/../lib/rt_hello.php';
+rr_check(str_contains($enroll, 'capabilities_json=?, rustdesk_status_json=NULL')
+    && str_contains($enroll, '$enrollCaps = mp_enroll_capabilities_json($ver);')
+    && mp_enroll_capabilities_json('1.26.24') === null
+    && mp_enroll_capabilities_json('1.27.0') === json_encode([MP_TOKEN_ROTATED_MARKER]),
     'G5 reattachment clears both old capabilities and old remote generation');
 rr_check(substr_count($helper, 'tenant_id=?') >= 2 && str_contains($helper, 'MAX(id) AS latest_id')
     && str_contains($helper, 'LIMIT') === false,

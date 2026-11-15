@@ -5956,7 +5956,8 @@ namespace EightWest.Agent.Tests
                 Assert(Worker.RotationDue(true, true, rotationNow, DateTime.MinValue), "unless the portal asks (it revoked the marker)");
                 Assert(!Worker.RotationDue(false, true, rotationNow, rotationNow.AddMinutes(30)), "an attempt is not repeated before the retry time");
                 Assert(Worker.RotationDue(false, true, rotationNow, rotationNow), "and is repeated once the retry time is reached");
-                Assert(Worker.RotationRetryInterval == TimeSpan.FromHours(1), "attempts are an hour apart");
+                Assert(Worker.RotationRetryInterval == TimeSpan.FromHours(1) && Worker.RotationRetryCap == TimeSpan.FromHours(24),
+                    "attempts start an hour apart and are never more than a day apart");
                 Assert(Worker.EnrollFailureCause(new ApiException(403, "no")) == "refused"
                        && Worker.EnrollFailureCause(new ApiException(429, "slow down")) == "refused",
                     "an HTTP 4xx answer is the portal refusing");
@@ -5964,13 +5965,34 @@ namespace EightWest.Agent.Tests
                        && Worker.EnrollFailureCause(new System.Net.WebException("timeout")) == "unreachable"
                        && Worker.EnrollFailureCause(new Exception("dns")) == "unreachable",
                     "a 5xx or a network failure is the portal not being reachable");
-                Assert(Worker.RotationFailureText("refused").Contains("refused the enrollment key")
-                       && Worker.RotationFailureText("unreachable").Contains("could not be reached")
-                       && Worker.RotationFailureText("no_key").Contains("no enrollment key is configured")
-                       && Worker.RotationFailureText("").Contains("did not complete"),
+                Func<int, double> midHours = n => Worker.RotationDelay(n, 0.5).TotalHours;
+                Assert(Math.Abs(midHours(0) - 1) < 1e-9 && Math.Abs(midHours(1) - 1) < 1e-9, "no refusal, or the first one, waits an hour");
+                Assert(Math.Abs(midHours(2) - 2) < 1e-9 && Math.Abs(midHours(3) - 4) < 1e-9 && Math.Abs(midHours(4) - 8) < 1e-9
+                       && Math.Abs(midHours(5) - 16) < 1e-9, "each further refusal in a row doubles the wait");
+                Assert(Math.Abs(midHours(6) - 24) < 1e-9 && Math.Abs(midHours(30) - 24) < 1e-9 && Math.Abs(midHours(int.MaxValue) - 24) < 1e-9,
+                    "the wait is capped at a day, however many refusals");
+                Assert(Math.Abs(Worker.RotationDelay(3, 0).TotalHours - 3.6) < 1e-9 && Math.Abs(Worker.RotationDelay(3, 1).TotalHours - 4.4) < 1e-9
+                       && Worker.RotationDelay(3, -5) == Worker.RotationDelay(3, 0) && Worker.RotationDelay(3, 9) == Worker.RotationDelay(3, 1)
+                       && Worker.RotationDelay(3, double.NaN) == Worker.RotationDelay(3, 0),
+                    "jitter spreads the wait a tenth either way and is clamped");
+                Assert(Worker.NextRotationAttempt("", rotationNow) == DateTime.MinValue && Worker.NextRotationAttempt("not a date", rotationNow) == DateTime.MinValue,
+                    "no stored time, or an unreadable one, means an attempt is allowed now");
+                Assert(Worker.NextRotationAttempt(rotationNow.AddHours(5).ToString("o"), rotationNow) == rotationNow.AddHours(5),
+                    "a stored time inside the possible range is honoured (a restart does not reset the back-off)");
+                Assert(Worker.NextRotationAttempt(rotationNow.AddDays(30).ToString("o"), rotationNow) == DateTime.MinValue,
+                    "a stored time further ahead than any wait this agent sets (a wrong clock) does not park the rotation");
+                Assert(Worker.RotationFailureText("refused", TimeSpan.FromHours(1)).Contains("refused the enrollment key")
+                       && Worker.RotationFailureText("unreachable", TimeSpan.FromHours(1)).Contains("could not be reached")
+                       && Worker.RotationFailureText("no_key", TimeSpan.FromHours(1)).Contains("no enrollment key is configured")
+                       && Worker.RotationFailureText("", TimeSpan.FromHours(1)).Contains("did not complete"),
                     "each cause has its own plain log line");
-                Assert(new[] { "refused", "unreachable", "no_key", "" }.All(c => Worker.RotationFailureText(c).EndsWith("will try again in about an hour.")),
-                    "and every line says it will be tried again");
+                Assert(Worker.RotationFailureText("refused", TimeSpan.FromHours(1)).EndsWith("will try again in about an hour.")
+                       && Worker.RotationFailureText("refused", TimeSpan.FromHours(8.3)).EndsWith("will try again in about 8 hours.")
+                       && Worker.RotationFailureText("refused", TimeSpan.FromHours(24)).EndsWith("will try again in about 24 hours."),
+                    "and every line says when it will be tried again");
+                var rotationState = new AgentState();
+                Assert(rotationState.TokenRotationRefusals == 0 && rotationState.TokenRotationNextAttemptUtc == "",
+                    "a new installation has no back-off recorded");
                 string dataAclSummary;
                 var rotationPriorRoot = ProtectedRuntimeStaging.RootDirectoryOverrideForTests;
                 try

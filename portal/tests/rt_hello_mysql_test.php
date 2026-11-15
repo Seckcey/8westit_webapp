@@ -159,6 +159,43 @@ au_check(rth_audits(16, 'token_rotation_revoked') === ['reason=older_version'], 
 $r = rth_beat($re['token'], ['agent_version'=>'1.27.0', 'capabilities'=>['terminal','terminal_v2_capable']]);
 au_check(($r['rotate_token'] ?? null) === true && !isset($r['terminal_key']), 'back on 1.27.0 it must rotate again before it can be sent a key');
 
+/* ── a heartbeat with no version, or a pre-release one, drops the marker ── */
+$uidPre = '00000000-0000-4000-8000-000000000303';
+$pre = rth_enroll($uidPre, '1.27.0'); $idPre = rth_id($uidPre);
+au_check(rth_caps($idPre) === ['token_rotated_v2'], 'fixture: a rotated agent');
+rth_beat($pre['token'], ['agent_version'=>'1.27.0-beta', 'capabilities'=>['terminal','terminal_v2_capable']]);
+au_check(!in_array('token_rotated_v2', rth_caps($idPre), true) && rth_audits($idPre, 'token_rotation_revoked') === ['reason=version_unknown'],
+    'a pre-release version tag drops the marker and is audited');
+
+/* ── the data-folder report is recorded once a day ── */
+rth_beat($new['token'], ['agent_version'=>'1.27.0', 'data_acl'=>'failed']);
+rth_beat($new['token'], ['agent_version'=>'1.27.0', 'data_acl'=>'failed']);
+au_check(rth_audits($idNew, 'data_folder_lock_failed') === ['reported=heartbeat'], 'a data-folder lock failure is recorded once, not on every heartbeat');
+rth_beat($old['token'], ['agent_version'=>'1.27.0', 'data_acl'=>'ok']);
+au_check(rth_audits($idOld, 'data_folder_lock_failed') === [], 'a healthy report records nothing');
+
+/* ── the marker is decided again under the row lock ── */
+$uidRace = '00000000-0000-4000-8000-000000000304';
+$race = rth_enroll($uidRace, '1.27.0'); $idRace = rth_id($uidRace);
+$raceKey = mp_term_key_hex($termSeed, $idRace, hash('sha256', $race['token']));
+$holder = new PDO("mysql:host=$host;port=$port;dbname=$schema;charset=utf8mb4", $user, $pass, $opts);
+$holder->beginTransaction();
+$holder->prepare('SELECT id FROM agents WHERE id=? FOR UPDATE')->execute([$idRace]);
+$child = proc_open([PHP_BINARY, __DIR__.'/run_page.php', $root.'/public/api/heartbeat.php', base64_encode(json_encode(['method'=>'POST', 'auth'=>$race['token']]))],
+    [0=>['pipe','r'], 1=>['pipe','w'], 2=>['pipe','w']], $pipes);
+fwrite($pipes[0], json_encode(['agent_version'=>'1.27.0', 'capabilities'=>['terminal','terminal_v2_capable','terminal_v2'], 'terminal_key_id'=>mp_term_key_id($raceKey)]));
+fclose($pipes[0]);
+usleep(2500000);   // the heartbeat has read the row (marker present) and now waits for the row lock
+$holder->prepare("UPDATE agents SET capabilities_json='[\"terminal\"]' WHERE id=?")->execute([$idRace]);   // what a raw-token hello's revocation writes
+$holder->commit();
+$out = stream_get_contents($pipes[1]); fclose($pipes[1]); $err = stream_get_contents($pipes[2]); fclose($pipes[2]); proc_close($child);
+$r = json_decode($out, true);
+au_check($err === '' && is_array($r) && !empty($r['ok']), 'a heartbeat that waited behind a revocation still completes');
+au_check(!in_array('token_rotated_v2', rth_caps($idRace), true) && !in_array('terminal_v2', rth_caps($idRace), true)
+    && !in_array('terminal_v2_capable', rth_caps($idRace), true) && in_array('terminal', rth_caps($idRace), true),
+    'a heartbeat racing a revocation cannot put the marker (or a v2 capability) back');
+au_check(!isset($r['terminal_key']) && ($r['rotate_token'] ?? null) === true, 'and it is sent no key and is told to rotate');
+
 /* ── no terminal.key_secret: no key, ever ── */
 unset($config['terminal']); au_config_save();
 $r = rth_beat($new['token'], ['agent_version'=>'1.27.0', 'capabilities'=>['terminal','terminal_v2_capable','terminal_v2'], 'terminal_key_id'=>$kid]);

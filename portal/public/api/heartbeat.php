@@ -107,7 +107,7 @@ if (isset($in['capabilities']) && is_array($in['capabilities'])) {
 if ($revokeMarker) {
     // No capability list in this heartbeat (or it could not be stored): still take the marker off.
     if ($capJson === '') $capJson = mp_capabilities_without_rotation($storedCaps);
-    audit(null, (int)$agent['id'], 'token_rotation_revoked', 'reason=older_version');
+    audit(null, (int)$agent['id'], 'token_rotation_revoked', 'reason=' . mp_heartbeat_revoke_reason($ver));
 }
 
 // Phase 6.1c: MEASURED isolation state (founder-ruled D5 "Option B" — the badge follows the
@@ -178,11 +178,12 @@ try {
         static function (PDO $transactionPdo) use (
             $agent, $heartbeatTenantId, $lastUser, $publicIp, $localIp, $ver,
             $rdId, $rdPass, $rdVer, $rdStatus, $capJson, $iso, $isoEvent, $macManagedCredential,
-            &$macStoredCredential
+            &$macStoredCredential, &$termKeyToSend, &$rotated
         ): void {
-            // The same locked ownership read supplies the prior stored credential (Mac 0.6.0 rotation audit).
+            // The same locked ownership read supplies the prior stored credential (Mac 0.6.0 rotation audit)
+            // and the capability cell as it is NOW, under the lock.
             $owner = $transactionPdo->prepare(
-                'SELECT id, rustdesk_pass FROM agents
+                'SELECT id, rustdesk_pass, capabilities_json FROM agents
                   WHERE id = ? AND tenant_id = ? AND is_archived = 0 AND auth_token_hash = ? FOR UPDATE'
             );
             $ownerRow = false;
@@ -192,6 +193,16 @@ try {
                 throw new TenantLifecycleInvalid('heartbeat agent ownership changed');
             }
             $priorMacCredential = (string)($ownerRow['rustdesk_pass'] ?? '');
+            // The marker decision above used the row read before this lock. A raw-token hello may
+            // have revoked the marker since (verify_agent.php). Decide again from the locked row: if
+            // it no longer counts as rotated, this heartbeat must not put the marker back, keep a v2
+            // capability, send the terminal key, or skip the rotate directive.
+            $lockedCaps = $ownerRow['capabilities_json'] ?? null;
+            if ($rotated && !mp_heartbeat_rotated(is_string($lockedCaps) ? $lockedCaps : null, $ver)) {
+                $rotated = false;
+                $termKeyToSend = '';
+            }
+            $capJson = mp_heartbeat_caps_under_lock($capJson, is_string($lockedCaps) ? $lockedCaps : null, $ver);
 
             try {
                 $stmt = $transactionPdo->prepare(
@@ -307,6 +318,17 @@ if ($termKeyToSend !== '') $resp['terminal_key'] = $termKeyToSend;   // only whe
 // The agent knows its GUID, not its integer id; a terminal grant names the integer id, so the agent
 // needs it to check that a grant is for itself. Sent only in this bearer-authenticated response.
 $resp['agent_id'] = (int)$agent['id'];
+// The agent says when it could not lock its own data folder (it holds the bearer token). Record it
+// in the activity trail, at most once a day for a computer, so it is seen without a log dig.
+if (mp_heartbeat_data_acl_failed($in['data_acl'] ?? null)) {
+    try {
+        $seen = db()->prepare(
+            "SELECT 1 FROM audit_log WHERE tenant_id = ? AND agent_id = ? AND action = 'data_folder_lock_failed'
+                AND created_at >= ? LIMIT 1");
+        $seen->execute([$heartbeatTenantId, (int)$agent['id'], gmdate('Y-m-d H:i:s', time() - 86400)]);
+        if ($seen->fetchColumn() === false) audit(null, (int)$agent['id'], 'data_folder_lock_failed', 'reported=heartbeat');
+    } catch (Throwable $e) { /* reporting must never break a heartbeat */ }
+}
 // A hello-v2 agent without the marker (never rotated, or revoked) is told to rotate its token: one
 // re-enrollment with its enrollment key. The agent paces its own retries.
 if (mp_rotation_needed($ver !== '' ? $ver : (string)($agent['agent_version'] ?? ''), $rotated)) $resp['rotate_token'] = true;
