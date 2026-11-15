@@ -682,15 +682,14 @@ return [
         'enabled' => true,
     ],
 
-    // --- Live Terminal (Phase 5.2) ---
-    // RELEASE SWITCH — DEFAULT OFF. While false (or missing), the device Console tab shows no terminal
-    // and terminal_action.php refuses every request (503). Flip true only as an approved release: it
-    // exposes an admin-only sequential command console over the EXISTING job queue (real-time-first,
-    // poll fallback) — human-directed remote administration, not automation. Closing the terminal view
-    // never cancels a queued/running command (the transport has no remote cancel), and command text /
-    // output are never written to logs or audit detail.
+    // --- Terminal: the per-agent key behind the signed open (docs/TERMINAL_USER_SHELL_DESIGN.md §5) ---
+    // Portal-only. Each agent's terminal key is HMAC(key_secret, agent id + token hash): it signs the
+    // v2 terminal grant and the agent's signed answer, and the real-time backend never sees it. It
+    // reaches each agent only in the HTTPS heartbeat response. Empty = no v2 grant and no key is ever
+    // issued: the SYSTEM shell (admins) stays on the older v1 grant. Setting it is a
+    // switch-on step for the owner. Use 64 random hex characters; never commit the real value.
     'terminal' => [
-        'enabled' => false,
+        'key_secret' => '',
     ],
 
     // --- Vulnerability / USB visibility evidence (Phase 6.2a) ---

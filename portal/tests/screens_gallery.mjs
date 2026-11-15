@@ -142,7 +142,6 @@ const SKIP = {
   'status.php': 'JSON health endpoint',
   'suite_client_company.php': 'HMAC-signed suite service endpoint',
   'tenant-brand-logo.php': 'image endpoint (tenant logo)',
-  'terminal_action.php': 'JSON action endpoint',
   'terminal_open.php': 'JSON action endpoint',
   'tools_action.php': 'JSON action endpoint',
   'tools_data.php': 'JSON endpoint (quick actions)',
@@ -174,6 +173,7 @@ const PUBLIC_SCREENS = ['login.php', 'setup.php', 'password_reset.php'];
  *   open: 'menu'    presses the phone menu button (the rail, with the current page marked and its
  *                   links grouped); use with views: ['mobile-light'], the button exists only there
  *   open: 'search'  presses the search field in the top bar and types `type` into the panel
+ *   keys: [...]     then presses these keys in the panel, in order (ArrowRight opens a row's second level)
  *   escape: true    then presses Escape and records that it closed and where the focus went
  *   click: '<css>'  presses the first element that matches once the page has loaded (a row's "…" menu, say)
  *   prepare: 'three' | 'done'  first records the decisions of that Automation Approvals dataset (once per
@@ -199,7 +199,13 @@ const SCREEN_STATES = {
     { state: 'search-open', open: 'search' },
     { state: 'search-typed', open: 'search', type: 'ca' },
     { state: 'menu-closed-by-escape', open: 'menu', escape: true, views: ['mobile-light'] },
-    { state: 'search-closed-by-escape', open: 'search', type: 'ca', escape: true, views: ['desktop-light', 'mobile-light'] }],
+    { state: 'search-closed-by-escape', open: 'search', type: 'ca', escape: true, views: ['desktop-light', 'mobile-light'] },
+    // Search's second version (D10): a name and a part found from the top, one computer's second
+    // level, and the list of keys from the rail's last item.
+    { state: 'search-name-and-part', open: 'search', type: 'front run' },
+    { state: 'search-client-part', open: 'search', type: 'cedar alerts', views: ['desktop-light', 'mobile-light'] },
+    { state: 'search-second-level', open: 'search', type: 'front desk 1', keys: ['ArrowRight'] },
+    { state: 'keyboard-shortcuts', click: '[data-mp-shortcuts-open]', views: ['desktop-light', 'desktop-dark'] }],
   // The computer page has many states. Each layout is drawn once in all three views; a variation of a
   // layout is drawn where it differs (one role, or light and phone only), so the page does not take a
   // fifth of the whole gallery's time.
@@ -712,7 +718,7 @@ function gitHead() {
   return r.status === 0 ? r.stdout.trim() : null;
 }
 
-async function capture(ctx, { screen, role, state, dataset, view, query, openDetails, connected, sso, open, type, escape, click, waitFor, holdTimers, steps, prepare, paused }) {
+async function capture(ctx, { screen, role, state, dataset, view, query, openDetails, connected, sso, open, type, keys, escape, click, waitFor, holdTimers, steps, prepare, paused }) {
   const name = `${screen.replace(/\.php$/, '')}__${role || 'signed-out'}__${state}__${view.key}`;
   const file = `${name}.png`;
   const url = `/${screen}${query ? `?${query}` : ''}`;
@@ -825,6 +831,7 @@ async function capture(ctx, { screen, role, state, dataset, view, query, openDet
       await page.waitForSelector('#mp-palette-input', { state: 'visible', timeout: 5000 });
       if (type) await page.keyboard.type(type);
       await page.waitForTimeout(600); // the list is filled from palette_data.php after the panel opens
+      for (const key of keys || []) { await page.keyboard.press(key); await page.waitForTimeout(150); }
       entry.shell = await page.evaluate(() => {
         const input = document.getElementById('mp-palette-input');
         return {

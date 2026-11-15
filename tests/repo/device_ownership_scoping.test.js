@@ -43,7 +43,6 @@ const stripPhpComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\
 const SURFACES = [
   ['portal/lib/tools.php', 'governed quick actions — isolate / lift isolation'],
   ['portal/public/remote.php', 'remote desktop session'],
-  ['portal/public/terminal_action.php', 'live terminal job'],
   ['portal/public/agent_jobs.php', 'stored job output, incl. isolation receipts'],
   // Added by T-7 (2026-08-10). The 2026-08-09 pass hardened ten surfaces and MISSED this one — it
   // serves the same stored job output as agent_jobs.php to the same console, and went on deciding

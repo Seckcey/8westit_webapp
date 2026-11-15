@@ -20,9 +20,8 @@
  * lib/realtime.php) and are INJECTABLE, so the hermetic suite proves the whole decision tree with
  * fakes and no bootstrap.
  *
- * NOT routed through here (unchanged, with its own unconditional guard):
- *   - lib/terminal_panel.php mp_terminal_enqueue() — live_terminal.test.js pins its inline copy.
- * (api/svc/job_create.php formerly sat outside too; it was retired 2026-08-09 — caller-less.)
+ * Nothing mints jobs outside this file any more: api/svc/job_create.php was retired 2026-08-09 and
+ * the Phase 5.2 queued terminal endpoint on 2026-11-15 (both caller-less).
  */
 declare(strict_types=1);
 require_once __DIR__ . '/jobs.php';
@@ -39,6 +38,9 @@ require_once __DIR__ . '/jobs.php';
  *
  * @param callable|null $rtOnline   fn(int $agentId): bool            (tests inject; defaults live)
  * @param callable|null $rtDispatch fn(int, int, string, string, ?int, ?string): array{delivered?:bool}
+ * @param callable|null $rtAcceptsPush fn(int $agentId): bool  may this agent be PUSHED to at all? An
+ *        agent older than the wake-up version is online for presence but is never pushed to: its
+ *        job is minted straight onto the polling queue. Defaults to rt_agent_accepts_push().
  * @return array{job_id:int, via:'realtime'|'poll', path:'realtime'|'rt_fallback'|'poll'}
  */
 function mp_job_dispatch_rt(
@@ -49,7 +51,8 @@ function mp_job_dispatch_rt(
     string $payload,
     array $opts = [],
     ?callable $rtOnline = null,
-    ?callable $rtDispatch = null
+    ?callable $rtDispatch = null,
+    ?callable $rtAcceptsPush = null
 ): array {
     // Guarded executions use the durable polling claim. No ambiguous RT retry can redeliver them.
     if (in_array($type, ['powershell','cmd'], true) && repair_execution_required($pdo,$agentId)) {
@@ -70,6 +73,14 @@ function mp_job_dispatch_rt(
     $online = $rtOnline !== null
         ? (bool)$rtOnline($agentId)
         : (rt_enabled() && rt_agent_online($agentId, $rtTenant));
+
+    // Presence is not permission to push. Only an agent that treats a realtime frame as a wake-up
+    // (and claims the job from the portal) is pushed to; any other connected agent polls.
+    if ($online) {
+        $online = $rtAcceptsPush !== null
+            ? (bool)$rtAcceptsPush($agentId)
+            : (function_exists('rt_agent_accepts_push') ? rt_agent_accepts_push($agentId, $rtTenant) : true);
+    }
 
     if ($online) {
         $mintOpts = ['status' => 'running', 'delivered_via' => 'realtime'];

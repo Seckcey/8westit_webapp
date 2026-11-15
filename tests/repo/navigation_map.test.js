@@ -268,7 +268,7 @@ test('the palette names pages as the rail does and finds computers, people and c
   assert.match(section, /var PAL_TITLE = 'Find a computer, person or client';/, 'the palette field repeats the top bar wording');
   assert.match(section, /r\.main = \(r\.label \+ ' ' \+ \(r\.host \|\| ''\)\)\.toLowerCase\(\);/, 'a computer is matched on its display name and its host name');
   assert.match(section, /r\.extra = \(\(r\.user \|\| ''\) \+ ' ' \+ \(r\.client \|\| ''\)\)\.toLowerCase\(\);/, 'and on who is signed in and its client');
-  assert.match(section, /href: 'client\.php\?id=' \+ c\.id/, 'a client result opens the client');
+  assert.match(section, /href: 'client\.php\?id=' \+ palId\(c\.id\)/, 'a client result opens the client');
   assert.match(section, /groups\.push\(\['Computers',[\s\S]*groups\.push\(\['Clients',[\s\S]*groups\.push\(\['Go to',/, 'results are grouped: computers, clients, pages');
   assert.doesNotMatch(section, /'Device'|Jump to a page/, 'a result is a computer, never a "Device"');
   assert.doesNotMatch(section, /method:\s*'POST'|XMLHttpRequest|\.submit\(/, 'the palette only navigates');

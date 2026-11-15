@@ -71,7 +71,7 @@ try{
     $trendSql=<<<'SQL'
 SELECT s.metric_key,FROM_UNIXTIME(FLOOR(UNIX_TIMESTAMP(s.sampled_at)/600)*600) AS sampled_at,AVG(s.value) AS v FROM agent_metric_samples s JOIN agents a ON a.id=s.agent_id AND a.tenant_id=? JOIN native_telemetry_latest n ON n.agent_id=a.id AND n.tenant_id=a.tenant_id AND n.client_id=a.client_id WHERE s.agent_id=? AND s.metric_key IN ('cpu','mem') AND s.instance='' AND s.sampled_at>=n.binding_since AND s.sampled_at > DATE_SUB(NOW(),INTERVAL 24 HOUR) GROUP BY s.metric_key,FROM_UNIXTIME(FLOOR(UNIX_TIMESTAMP(s.sampled_at)/600)*600) ORDER BY sampled_at LIMIT 288
 SQL;
-    $nativePage=file_get_contents(dirname(__DIR__).'/public/native_device.php');nmt_check(is_string($nativePage)&&str_contains($nativePage,$trendSql),'native device page uses the MySQL-proven trend query');
+    $nativePage=file_get_contents(dirname(__DIR__).'/lib/native_page.php');nmt_check(is_string($nativePage)&&str_contains($nativePage,$trendSql),'native device page uses the MySQL-proven trend query');
     $p->exec("SET SESSION sql_mode='ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES'");
     $p->exec("UPDATE native_telemetry_latest SET binding_since=UTC_TIMESTAMP()-INTERVAL 1 HOUR WHERE tenant_id=1 AND agent_id=11");
     $p->exec("DELETE FROM agent_metric_samples WHERE agent_id=11;INSERT INTO agent_metric_samples VALUES(11,'cpu','',10,UTC_TIMESTAMP()-INTERVAL 4 MINUTE),(11,'cpu','',30,UTC_TIMESTAMP()-INTERVAL 3 MINUTE),(11,'mem','',40,UTC_TIMESTAMP()-INTERVAL 2 MINUTE)");

@@ -79,9 +79,8 @@ function mp_computer_head(array $c): void
     <?php endif; ?>
   </h1><span class="ep-presence<?= $online ? ' is-online' : '' ?>"><i></i><?= $online ? 'Online' : 'Offline' ?></span></div></div>
   <div class="ep-heading-actions cp-actions">
-    <?php if (!$native && in_array($agentPlatform, ['linux', 'macos'], true)): ?>
-      <a class="btn-ghost" href="native_device.php?id=<?= $id ?>"><?= $agentPlatform === 'macos' ? 'Manage this Mac' : 'Manage this Linux computer' ?></a>
-    <?php endif; ?>
+    <?php /* No "Manage this Mac" link (P16 slice 5): staff open a Mac or Linux computer's own page at this
+       address, so this page shows one only to a viewer, who may not manage it. */ ?>
     <?php if (!empty($remoteDecision['launch_allowed'])): ?>
       <a class="btn-primary ep-button ep-button-primary" href="remote.php?id=<?= $id ?>" title="Connect to this computer's screen.">Connect</a>
     <?php elseif ($agentPlatform === 'macos' && !empty($remoteDecision['attended_launch_allowed'])): ?>

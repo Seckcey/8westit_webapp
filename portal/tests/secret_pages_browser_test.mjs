@@ -155,6 +155,15 @@ try {
   assert.equal(await page.locator('script[src*="assets/js/app.js"]').count(), 1, 'app.js, which holds Reveal and Copy, still loads');
   console.log('  ok  the page arrives on the secret-page shell: self-only policy, not stored, no referrer, no search, no Westy');
 
+  // No search means no search keys either (D10): Ctrl/Cmd-K, "/", "?" and "g h" leave the page alone.
+  await page.locator('body').click({ position: { x: 2, y: 2 } });
+  for (const key of ['Control+k', 'Meta+k', 'Slash', 'Shift+Slash']) await page.keyboard.press(key);
+  await page.keyboard.press('g'); await page.keyboard.press('h');
+  await page.waitForTimeout(200);
+  assert.equal(await page.locator('.mp-palette, .mp-keys, [data-mp-shortcuts-open]').count(), 0, 'no search panel, no list of keys, no rail item for them');
+  assert.equal(new URL(page.url()).pathname, '/enroll-keys.php', 'g then h did not leave the page');
+  console.log('  ok  the search keys open nothing on a page that holds secrets');
+
   // Reveal, then Hide.
   const row = page.locator('tr', { hasText: 'Front desk' });
   const code = row.locator('#k1');

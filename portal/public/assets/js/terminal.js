@@ -120,7 +120,7 @@
     S.closeAudited = true;
     var duration = S.startedAt ? Math.max(0, Math.round((Date.now() - S.startedAt) / 1000)) : 0;
     var body = new URLSearchParams({
-      csrf: CSRF, action: 'close', agent_id: String(S.agentId),
+      csrf: CSRF, action: 'close', ref: S.ref, agent_id: String(S.agentId),
       reason: reason, duration_secs: String(duration)
     });
     try {
@@ -282,7 +282,23 @@
   }
 
   /* ── open ────────────────────────────────────────────────────────────────────────────────── */
-  function openSession(agentId, name) {
+  // The typed confirmation, in the shared in-page dialog (assets/js/confirm.js). terminal_open.php checks
+  // the typed name again and refuses a mismatch, so this only asks.
+  function askThenOpen(agentId, name) {
+    if (S || typeof window.mpConfirm !== 'function') return;
+    window.mpConfirm({
+      title: 'Open the admin shell on ' + name + '?',
+      body: 'This opens PowerShell as SYSTEM. Commands have full control of the computer.',
+      ok: 'Open admin shell',
+      danger: true,
+      field: { label: 'Type the computer name to continue', value: '' }
+    }).then(function (typed) {
+      if (typeof typed !== 'string') return;
+      openSession(agentId, name, typed);
+    });
+  }
+
+  function openSession(agentId, name, typed) {
     if (S) return;
     sessionCard.hidden = false;
     deviceEl.textContent = name;
@@ -294,12 +310,12 @@
     var cols = term.cols || 80, rows = term.rows || 24;
     setStatus('Requesting authorization…');
 
-    S = { agentId: agentId, ws: null, sid: '', startedAt: 0, lastInput: 0, closed: false, closeAudited: false };
+    S = { agentId: agentId, mode: 'system', ref: '', ws: null, sid: '', startedAt: 0, lastInput: 0, closed: false, closeAudited: false };
     fetch('terminal_open.php', {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       credentials: 'same-origin',
-      body: new URLSearchParams({ csrf: CSRF, action: 'open', agent_id: String(agentId), cols: String(cols), rows: String(rows) })
+      body: new URLSearchParams({ csrf: CSRF, action: 'open', mode: S.mode, confirm: typed, agent_id: String(agentId), cols: String(cols), rows: String(rows) })
     })
       .then(function (r) { return r.json(); })
       .then(function (d) {
@@ -309,6 +325,7 @@
           endSession('error', msg, 'error');
           return;
         }
+        S.ref = typeof d.session_ref === 'string' ? d.session_ref : '';   // names this session when its close is recorded
         connect(d);
       })
       .catch(function () {
@@ -326,7 +343,7 @@
   for (var i = 0; i < openBtns.length; i++) {
     (function (btn) {
       btn.addEventListener('click', function () {
-        openSession(parseInt(btn.getAttribute('data-term-open'), 10), btn.getAttribute('data-name') || 'device');
+        askThenOpen(parseInt(btn.getAttribute('data-term-open'), 10), btn.getAttribute('data-name') || 'device');
       });
     })(openBtns[i]);
   }

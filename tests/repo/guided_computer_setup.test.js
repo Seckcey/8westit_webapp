@@ -99,7 +99,25 @@ test('step 3 keeps checking only when asked, for a bounded time, without reloadi
   const asking = fs.readdirSync(pagesDir).filter((f) => f.endsWith('.php'))
     .filter((f) => /layout_header\([^;]*,\s*(true|\$statusChecking[^)]*)\);/.test(fs.readFileSync(path.join(pagesDir, f), 'utf8')
       .split('\n').filter((l) => /layout_header\(.*,.*,.*,.*,.*,/.test(l)).join('\n')));
-  assert.deepStrictEqual(asking.sort(), ['deploy.php', 'native_device.php']);
+  assert.deepStrictEqual(asking.sort(), ['agent.php', 'deploy.php', 'native_device.php']);
+  // P16 slice 5: agent.php asks only for its Mac and Linux page. That call is reached only by a request that is not a POST, from staff
+  // on a computer whose stored platform is macos or linux, after the page's own gate, and it is the page's only
+  // way out; the Windows page keeps its plain call with the metrics socket.
+  const agentSrc = read('portal/public/agent.php').replace(/\r\n/g, '\n');
+  const nativeGate = "if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST'\n    && in_array($user['role'] ?? '', ['admin', 'tech'], true)\n    && in_array($agentPlatform, ['linux', 'macos'], true)) {";
+  const strictCall = "layout_header($agent['display_name'] ?: $agent['hostname'], $user, true, true, '', true);";
+  assert.strictEqual(agentSrc.split(strictCall).length - 1, 1, 'one strict call on agent.php');
+  const branch = agentSrc.slice(agentSrc.indexOf(nativeGate), agentSrc.indexOf('\n}\n', agentSrc.indexOf(nativeGate)));
+  assert.ok(agentSrc.indexOf(nativeGate) > agentSrc.indexOf('$agentPlatform = mp_agent_platform($agent);'), 'from the stored platform');
+  assert.ok(branch.includes(strictCall) && branch.indexOf('$agent = mp_native_page_agent($user, $id);') < branch.indexOf(strictCall), 'inside that branch, after the shared gate');
+  assert.ok(branch.trimEnd().endsWith('layout_footer(true);\n    exit;'), 'and the branch ends there');
+  assert.ok(!/\$_(GET|POST|REQUEST|COOKIE)\[['"](platform|os|role)/.test(agentSrc), 'no request value names the platform or the role');
+  assert.strictEqual(agentSrc.split('layout_header(').length - 1, 2, 'the strict call and the Windows one, no third');
+  assert.match(agentSrc, /layout_header\(\$agent\['display_name'\] \?: \$agent\['hostname'\], \$user, true, false,\n    is_string\(\$metricsOrigin\)/, 'the Windows page: plain headers and the metrics socket, unchanged');
+  // native_device.php prints its page only for a POST: any other request is sent on to agent.php first.
+  const nativeSrc = read('portal/public/native_device.php').replace(/\r\n/g, '\n');
+  const moved = nativeSrc.indexOf("if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {\n    header('Location: ' . mp_native_page_moved($id, $_GET));\n    exit;\n}");
+  assert.ok(moved > nativeSrc.indexOf('$agent = mp_native_page_agent($user, (int)($_GET[\'id\'] ?? 0));') && moved < nativeSrc.indexOf('layout_header('), 'after the gate, before any page');
   assert.match(render, /\$sensitivePolicy = "Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; "\s*\. "style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; "/);
   // the success state is in the page from the start, hidden, and replaces what was there before a computer arrived
   assert.match(deploy, /<div class="setup-arrived" data-setup-arrived hidden>[\s\S]*?<strong>The first computer has checked in\.<\/strong>/);

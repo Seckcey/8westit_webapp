@@ -139,7 +139,7 @@ cron `/etc/cron.d/milepost`. The real-time backend runs on its own VPS; agents c
   but it must not need a switch flip or a separate approval to start working once its release is
   approved. The older default-off switches in `config.php` (`alerts.enabled`, `patch.enabled`,
   `winget.enabled`, `automation.enabled`, `automation.scheduled_enabled`, `ai.enabled`,
-  `tools.enabled`, `terminal.enabled`, `agent_update.enabled`, `realtime.enabled`) are unchanged:
+  `tools.enabled`, `agent_update.enabled`, `realtime.enabled`) are unchanged:
   turning one of those on is its own release.
 - **Safe releases need no extra approval** (Frankie, 2026-09-09). For requested, bounded work: review
   the diff, get green CI, merge, deploy with `deploy.sh`, and check production. Stop for a decision

@@ -119,7 +119,12 @@ head_check($has($html, '<a class="ep-button" href="terminal.php#computer-7">Open
 $GLOBALS['t_workspace'] = true;
 // what the page decides it from: the terminal page's own gate and filter, the live channel, and online
 $decides = substr($page, (int)strpos($page, '$canTerminal = '), 260);
-head_check(str_contains($decides, "\$canTerminal = \$isWindows && \$online && rt_enabled()\n    && in_array(\$user['role'] ?? '', ['admin', 'tech'], true)\n    && mp_agent_supports_capability(\$agent, 'terminal');"), 'Admin or technician, a computer that can open a terminal, the live channel set up, and online');
+head_check(str_contains($decides, "\$canTerminal = \$isWindows && \$online && rt_enabled()\n    && mp_term_allowed_modes((string)(\$user['role'] ?? '')) !== []\n    && mp_agent_supports_capability(\$agent, 'terminal');"), 'A role that may open some shell (an administrator: the SYSTEM shell), a computer that can open a terminal, the live channel set up, and online');
+// a technician may open no shell yet, so the page never offers them the link (Frank, 2026-11-15)
+require_once __DIR__ . '/../lib/terminal_grant.php';
+head_check(mp_term_allowed_modes('admin') === ['system'] && mp_term_allowed_modes('tech') === [], 'Only an administrator gets the terminal link; a technician gets none');
+$html = head(['canTerminal' => false]);
+head_check($none($html, 'terminal.php#computer-7', 'Open terminal'), 'Without canTerminal (a technician) there is no terminal link in the head');
 
 // ── the classic layout: nothing in the head that needs the tabbed page's script ──
 $GLOBALS['t_workspace'] = false;
@@ -214,7 +219,7 @@ $html = native_head(['online' => false, 'liveUptime' => null, 'agent' => ['id' =
 head_check($has($html, 'NEW-MAC', 'This computer has not reported yet.', '<dt>Address</dt><dd>Not reported</dd>'), 'A Mac that has not reported: its host name, and says so');
 // the page wires it: the head first in the workspace, the decision read with the tenant boundary
 $nativeLib = str_replace("\r\n", "\n", (string)file_get_contents(__DIR__ . '/../lib/native_workspace.php'));
-$nativePage = str_replace("\r\n", "\n", (string)file_get_contents(__DIR__ . '/../public/native_device.php'));
+$nativePage = str_replace("\r\n", "\n", (string)file_get_contents(__DIR__ . '/../lib/native_page.php'));   // the page's reads (P16 slice 5)
 head_check(str_contains($nativeLib, "mp_computer_head(['page' => 'native', 'agent' => \$agent,") && !str_contains($nativeLib, 'ep-breadcrumb') && !str_contains($nativeLib, '<header class="ep-heading">'), 'The Mac and Linux page prints the shared head and no head of its own');
 head_check(str_contains($nativePage, 'mp_remote_access_decision($agent, mp_remote_latest_receipt(db(), tenant_require(), $id), agent_is_online($agent))') && str_contains($nativePage, "if (\$platform === 'macos') {"), 'Connect on a Mac comes from the central decision, read within the tenant');
 

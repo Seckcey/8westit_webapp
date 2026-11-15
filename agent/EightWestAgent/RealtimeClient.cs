@@ -53,6 +53,7 @@ namespace EightWest.Agent
         private readonly AgentState _state;
         private readonly Func<string> _rustDeskIdProvider;
         private readonly ApiClient _restFallback;        // existing POST /api/jobs.php path
+        private readonly Func<int, Dictionary<string, object>> _jobFetcher;   // GET /api/jobs.php?job_id=N
         private readonly IRealtimeWebSocketConnector _connector;
         private readonly TerminalManager _terminal;      // Phase 6.4: ConPTY terminal sessions
         private readonly RealtimeTerminalSink _terminalSink;
@@ -84,7 +85,8 @@ namespace EightWest.Agent
             AgentState state,
             ApiClient restFallback,
             Func<string> rustDeskIdProvider = null,
-            IRealtimeWebSocketConnector connector = null)
+            IRealtimeWebSocketConnector connector = null,
+            Func<int, Dictionary<string, object>> jobFetcher = null)   // test seam: the portal's by-id claim
         {
             _url = (url ?? "").Trim();
             _tokenProvider = tokenProvider ?? throw new ArgumentNullException(nameof(tokenProvider));
@@ -92,6 +94,11 @@ namespace EightWest.Agent
             _metrics = metrics ?? throw new ArgumentNullException(nameof(metrics));
             _state = state ?? throw new ArgumentNullException(nameof(state));
             _restFallback = restFallback;
+            // The by-id claim goes to the PORTAL over HTTPS with the bearer token (the same client
+            // the poller uses). With no client there is nothing to ask, so nothing is ever run.
+            _jobFetcher = jobFetcher ?? (jobId => _restFallback == null
+                ? null
+                : _restFallback.Get("/api/jobs.php?job_id=" + jobId.ToString(System.Globalization.CultureInfo.InvariantCulture)));
             _rustDeskIdProvider = rustDeskIdProvider;
             _connector = connector ?? new NoRedirectRealtimeWebSocketConnector();
             _terminalSink = new RealtimeTerminalSink(this);
@@ -498,31 +505,57 @@ namespace EightWest.Agent
         }
 
         // Execute a pushed command exactly once, then report and outbox the result.
+        /// <summary>A job the PORTAL handed out for a wake-up: the only thing a command frame can run.</summary>
+        public sealed class ClaimedJob
+        {
+            public int JobId;
+            public string JobType;
+            public string Payload;
+            public long NotAfter;
+        }
+
+        /// <summary>
+        /// PURE: turn the portal's answer to the by-id claim (GET /api/jobs.php?job_id=N) into the job
+        /// to run, or null with a refusal. The realtime backend is an untrusted relay, so NOTHING a
+        /// frame carries is an input here except the job id it names and its deadline, and the
+        /// deadline can only make the portal's own deadline earlier. The type and payload come from
+        /// the portal alone; this method cannot even receive the frame's.
+        /// </summary>
+        public static ClaimedJob ClaimFromPortal(int frameJobId, Dictionary<string, object> portalAnswer,
+            long frameNotAfter, out string refusal)
+        {
+            refusal = "not_claimable";
+            if (frameJobId <= 0 || portalAnswer == null || !ToBool(portalAnswer, "ok")) return null;
+            object raw;
+            if (!portalAnswer.TryGetValue("job", out raw)) return null;
+            var job = raw as Dictionary<string, object>;
+            if (job == null) return null;                       // job:null — the portal has nothing for this id
+
+            if ((int)Num(job, "id", 0) != frameJobId) { refusal = "job_mismatch"; return null; }
+            var type = Str(job, "job_type");
+            if (!IsAllowedJobType(type)) { refusal = "unsupported job_type"; return null; }
+            object payload;
+            if (!job.TryGetValue("payload", out payload) || !(payload is string)) { refusal = "not_claimable"; return null; }
+            long notAfter = (long)Num(job, "not_after", 0);
+            if (notAfter <= 0) { refusal = "not_claimable"; return null; }   // the portal always sets a deadline
+            if (frameNotAfter > 0 && frameNotAfter < notAfter) notAfter = frameNotAfter;
+
+            refusal = "";
+            return new ClaimedJob { JobId = frameJobId, JobType = type, Payload = (string)payload, NotAfter = notAfter };
+        }
+
+        // A realtime `command` frame is a WAKE-UP, not an order. The backend that relays it is not
+        // trusted with what runs as SYSTEM: the agent takes only the job id from the frame, claims
+        // that job from the portal over HTTPS with its bearer token, and runs the type and payload
+        // the portal returned. Whatever type and payload the frame itself carries are ignored.
         private async Task OnCommand(string commandId, Dictionary<string, object> d, CancellationToken ct)
         {
             int jobId = (int)Num(d, "job_id", 0);
-            string jobType = Str(d, "job_type");
-            string payload = Str(d, "payload");
-            long notAfter = (long)Num(d, "not_after", 0);
+            long frameNotAfter = (long)Num(d, "not_after", 0);
 
-            if (jobId == 0)
+            if (jobId <= 0)
             {
                 await SendCmdAck(commandId, jobId, false, "missing job_id", ct).ConfigureAwait(false);
-                return;
-            }
-
-            // Defense in depth: only ever execute the known job types as SYSTEM, even if
-            // a pushed frame carries something else (the backend enforces the same set).
-            if (!IsAllowedJobType(jobType))
-            {
-                await SendCmdAck(commandId, jobId, false, "unsupported job_type", ct).ConfigureAwait(false);
-                return;
-            }
-
-            // Refuse if past not_after — leave the job queued for the poller.
-            if (notAfter > 0 && NowUnix() > notAfter)
-            {
-                await SendCmdAck(commandId, jobId, false, "expired", ct).ConfigureAwait(false);
                 return;
             }
 
@@ -536,17 +569,53 @@ namespace EightWest.Agent
                 return;
             }
 
+            // Ask the portal. Any failure (unreachable portal, an id it does not hand out) declines
+            // the frame; the backend then returns the job to the polling queue.
+            Dictionary<string, object> answer;
+            try { answer = await Task.Run(() => _jobFetcher(jobId), ct).ConfigureAwait(false); }
+            catch (Exception ex)
+            {
+                Log.Warn("Realtime: could not claim job " + jobId + " from the portal: "
+                    + RuntimeDiagnostics.DescribeException(ex));
+                answer = null;
+            }
+            string refusal;
+            var claimed = ClaimFromPortal(jobId, answer, frameNotAfter, out refusal);
+            if (claimed == null)
+            {
+                Log.Warn("Realtime: wake-up for job " + jobId + " declined (" + RuntimeDiagnostics.SafeToken(refusal, 40) + ").");
+                await SendCmdAck(commandId, jobId, false, refusal, ct).ConfigureAwait(false);
+                return;
+            }
+            string jobType = claimed.JobType;
+            string payload = claimed.Payload;
+
+            // Refuse if past the deadline — leave the job for the poller.
+            if (NowUnix() > claimed.NotAfter)
+            {
+                await SendCmdAck(commandId, jobId, false, "expired", ct).ConfigureAwait(false);
+                return;
+            }
+
+            // Claim the job id BEFORE executing, atomically. The portal claim above can take many
+            // seconds; in that time the backend may have requeued the job and the polling path
+            // (Worker.DrainJobs) may have taken it. Whoever records the id first runs it; the other
+            // must not. If the poller won, answer as for a job already run and run nothing here.
+            // Marking it seen also makes the poller recognize we own it if the socket dies mid-run:
+            // it only re-reports once a concrete result lands in the outbox below.
+            if (!_state.TryMarkJobSeen(jobId))
+            {
+                Log.Info("Realtime: job " + jobId + " was taken by the polling path while it was being claimed; not running it again.");
+                await SendCmdAck(commandId, jobId, true, "already_ran", ct).ConfigureAwait(false);
+                var raced = _state.FindResult(jobId);
+                if (raced != null) await SendCmdResult(raced, ct).ConfigureAwait(false);
+                return;
+            }
+
             await SendCmdAck(commandId, jobId, true, "", ct).ConfigureAwait(false);
 
-            // Claim the job BEFORE executing. If the socket dies mid-run, the backend
-            // requeues this job to 'queued'; marking it seen now makes the polling path
-            // (Worker.DrainJobs) recognize we own it and NOT run it a second time. The
-            // poller only re-reports once a concrete result lands in the outbox below;
-            // while the result is still pending it simply yields to us.
-            _state.MarkJobSeen(jobId);
-
             // Run on the thread-pool with single-flight gating so we keep serving the socket.
-            var pending = await Task.Run(() => RunJobGated(jobId, jobType, payload)).ConfigureAwait(false);
+            var pending = await Task.Run(() => RunJobGated(jobId, jobType, payload, claimed.NotAfter)).ConfigureAwait(false);
 
             // Persist the result to disk BEFORE we try to send, so a crash can't lose it.
             _state.EnqueueResult(pending);
@@ -554,12 +623,32 @@ namespace EightWest.Agent
             await SendCmdResult(pending, ct).ConfigureAwait(false);
         }
 
-        private PendingResult RunJobGated(int jobId, string jobType, string payload)
+        /// <summary>The honest result for a job whose deadline passed before it could start.</summary>
+        public const string DeadlinePassedOutput =
+            "Not run: the job's deadline passed while this computer was busy with another job.";
+
+        private PendingResult RunJobGated(int jobId, string jobType, string payload, long notAfter)
         {
             // Shared single-flight gate (JobRunner.ExecGate): never overlap a poll-path job.
             JobRunner.ExecGate.Wait();
             try
             {
+                // The wait above can be long (another job was running). The deadline was checked
+                // before it; check it again now, and do not start a job that is past it. The job id
+                // is already claimed, so report an honest "not run" result instead of going silent.
+                if (notAfter > 0 && NowUnix() > notAfter)
+                {
+                    Log.Warn($"Realtime: job {jobId} not run: its deadline passed while waiting for another job.");
+                    return new PendingResult
+                    {
+                        JobId = jobId,
+                        Status = "error",
+                        ExitCode = -1,
+                        Output = DeadlinePassedOutput,
+                        Truncated = false,
+                        ProducedTs = NowUnix(),
+                    };
+                }
                 Log.Info($"Realtime: running job {jobId} ({jobType}).");
                 JobResult r;
                 try { r = _executor(jobType, payload); }

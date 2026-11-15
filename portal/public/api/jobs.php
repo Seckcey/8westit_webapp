@@ -4,6 +4,10 @@
  *
  *   GET  /api/jobs.php           -> claim the next queued job (marks it running)
  *                                   returns { ok, job: {id, job_type, payload} } or { ok, job:null }
+ *   GET  /api/jobs.php?job_id=N  -> the by-id claim after a realtime wake-up (lib/job_rt_claim.php):
+ *                                   returns { ok, job: {id, job_type, payload, not_after}, reason:"ok" }
+ *                                   or { ok, job:null, reason } and changes nothing. The realtime
+ *                                   frame is only a wake-up; the agent runs what THIS returns.
  *   POST /api/jobs.php           -> report a result for a job
  *                                   body: { job_id, status:"done"|"error", exit_code, output }
  */
@@ -26,6 +30,14 @@ $agent  = require_agent();
 tenant_bind(tenant_of_agent($agent));
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 $pdo    = db();
+
+if ($method === 'GET' && array_key_exists('job_id', $_GET)) {
+    require_once __DIR__ . '/../../lib/job_rt_claim.php';
+    if (is_file(__DIR__ . '/../../lib/westy_cleanup_stop.php')) require_once __DIR__ . '/../../lib/westy_cleanup_stop.php';
+    $claim = mp_job_rt_claim($pdo, $agent, tenant_require(), mp_job_rt_claim_id($_GET['job_id']), time());
+    if ($claim['reason'] === 'unauthorized') json_err('Unauthorized', 401);
+    json_out(['ok' => true, 'job' => $claim['job'], 'reason' => $claim['reason']]);
+}
 
 if ($method === 'GET') {
     // Expire jobs that have been running too long without a result. Long-running installs

@@ -49,15 +49,31 @@ if ((int)($agent['isolated'] ?? 0) === 1) {
 // surface, but macOS, Linux, and unknown devices still have no job execution/update surface. The POST
 // boundary is authoritative; hiding the controls is only the matching presentation.
 $agentPlatform = mp_agent_platform($agent);
-// One staff-facing native workspace. Legacy POST handlers retain their existing authorization.
-if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET'
+// The Mac and Linux page, here at the one address for every computer (P16 slice 5). Staff, a GET, and the
+// computer's stored platform decide it, before anything is printed; no request value does. Every request but a
+// POST is answered here (a HEAD or an OPTIONS too), so nothing but a POST ever reaches the page below for them. The page's own gate
+// (lib/native_page.php, shared with native_device.php, which takes its POSTs) checks the person and the
+// computer again, then it is printed with the strict headers of a page that holds secrets: nothing from another
+// address, no Westy, connections to this site only. Windows, viewers and every POST go on to the page below,
+// whose headers and authorization are unchanged.
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST'
     && in_array($user['role'] ?? '', ['admin', 'tech'], true)
     && in_array($agentPlatform, ['linux', 'macos'], true)) {
     // The same five sections on both pages (P16 slice 3): a Windows section's key opens the matching one, and a
     // part of a section lands on that part.
     $nativeTab = ['timeline' => 'activity', 'activity' => 'activity', 'actions' => 'run', 'console' => 'run', 'scripts' => 'run', 'run' => 'run',
-        'services' => 'run#services', 'software' => 'software', 'performance' => 'details#performance', 'details' => 'details'][$_GET['tab'] ?? ''] ?? 'overview';
-    header('Location: native_device.php?id=' . $id . '&tab=' . $nativeTab);
+        'services' => 'run#services', 'software' => 'software', 'performance' => 'details#performance', 'details' => 'details'][is_string($_GET['tab'] ?? null) ? $_GET['tab'] : ''] ?? 'overview';
+    if (str_contains($nativeTab, '#')) { header('Location: agent.php?id=' . $id . '&tab=' . $nativeTab); exit; }   // one of the two values above
+    require_once __DIR__ . '/../lib/native_page.php';
+    $agent = mp_native_page_agent($user, $id);
+    $flash = $_SESSION['mp_flash'] ?? null;
+    unset($_SESSION['mp_flash']);
+    $view = mp_native_page_data($agent, $user) + ['agent' => $agent, 'user' => $user, 'flash' => $flash, 'advice' => null,
+        'tab' => $nativeTab, 'selectedJob' => mp_native_page_job($_GET)];
+    layout_header($agent['display_name'] ?: $agent['hostname'], $user, true, true, '', true);
+    echo '<link rel="stylesheet" href="assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c13">';
+    mp_native_workspace($view);
+    layout_footer(true);
     exit;
 }
 $isWindows = $agentPlatform === 'windows';
@@ -632,11 +648,13 @@ mp_computer_confirm_dialog($agent);
 
 // "Open terminal" for this computer. It is a link to the terminal page with this computer chosen: opening
 // a session is still that page's own button, checked and audited by terminal_open.php. It is offered where
-// that page would offer the computer to this person: an admin or technician (its own gate), a computer
-// that says it can open a terminal (its own filter), and the live channel the terminal runs over set up.
+// that page would offer the computer to this person: someone who may open its shell (the shell runs as SYSTEM, so
+// an administrator only, Frank 2026-11-15; terminal_open.php refuses anyone else on its own), a computer that says
+// it can open a terminal (its own filter), and the live channel the terminal runs over set up.
 // Offline, the computer's button there is disabled, so the link is not offered.
+require_once __DIR__ . '/../lib/terminal_grant.php';
 $canTerminal = $isWindows && $online && rt_enabled()
-    && in_array($user['role'] ?? '', ['admin', 'tech'], true)
+    && mp_term_allowed_modes((string)($user['role'] ?? '')) !== []
     && mp_agent_supports_capability($agent, 'terminal');
 $render_pagehead = function () use ($online, $agent, $wolMac, $wolSender, $wolVerdict, $csrf, $isoBadge, $canWake, $agentPlatform, $remoteDecision, $isAdmin, $toolsOn, $liveUptime, $liveUser, $rdRepairAgentOk, $curVer, $canTerminal): void {
     // The one computer head (lib/computer_head.php), shared with the Mac and Linux page. It decides what to

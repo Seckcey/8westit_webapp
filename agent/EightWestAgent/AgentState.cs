@@ -43,6 +43,9 @@ namespace EightWest.Agent
 
         public string AgentUid { get; set; } = "";
         public string AuthToken { get; set; } = "";
+        /// <summary>The last real enrollment key seen in the registry (EnrollKeyGuard). Kept here, in the
+        /// machine-only state file, so an installer placeholder can be undone. Never logged.</summary>
+        public string LastGoodEnrollKey { get; set; } = "";
         public string RustDeskPassword { get; set; } = "";
 
         /// <summary>
@@ -437,6 +440,23 @@ namespace EightWest.Agent
         public bool HasSeenJob(int jobId)
         {
             lock (SeenJobIds) { return SeenJobIds.Contains(jobId); }
+        }
+
+        /// <summary>
+        /// Atomically claim a job id for execution. True when THIS call recorded it; false when it
+        /// was already recorded. The check and the record happen under one lock, so the realtime
+        /// path and the polling path can never both decide to run the same job. Persists on success.
+        /// </summary>
+        public bool TryMarkJobSeen(int jobId)
+        {
+            lock (SeenJobIds)
+            {
+                if (SeenJobIds.Contains(jobId)) return false;
+                SeenJobIds.Add(jobId);
+                while (SeenJobIds.Count > SeenJobIdCap) SeenJobIds.RemoveAt(0);
+            }
+            SafeSave();
+            return true;
         }
 
         /// <summary>Record a job_id as executed; trims the LRU to its cap. Persists.</summary>
