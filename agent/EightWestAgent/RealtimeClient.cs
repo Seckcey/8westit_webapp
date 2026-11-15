@@ -102,7 +102,8 @@ namespace EightWest.Agent
             _rustDeskIdProvider = rustDeskIdProvider;
             _connector = connector ?? new NoRedirectRealtimeWebSocketConnector();
             _terminalSink = new RealtimeTerminalSink(this);
-            _terminal = new TerminalManager(tokenProvider, _terminalSink);
+            _terminal = new TerminalManager(tokenProvider, _terminalSink,
+                terminalCredentialsProvider: () => _state.GetTerminalCredentials());
         }
 
         /// <summary>True while the socket is open AND past the welcome handshake.</summary>
@@ -495,13 +496,7 @@ namespace EightWest.Agent
                 return;
             }
             var r = _terminal.Open(sid, Num(d, "cols", 0), Num(d, "rows", 0), Str(d, "grant"));
-            var ack = new Dictionary<string, object>
-            {
-                ["sid"] = sid,
-                ["accepted"] = r.Accepted,
-            };
-            if (!r.Accepted) ack["reason"] = r.Reason;
-            _terminalSink.Send("term_open_ack", ack, id);
+            _terminalSink.Send("term_open_ack", r.ToAck(sid), id);
         }
 
         // Execute a pushed command exactly once, then report and outbox the result.

@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Web.Script.Serialization;
 
@@ -43,6 +45,13 @@ namespace EightWest.Agent
 
         public string AgentUid { get; set; } = "";
         public string AuthToken { get; set; } = "";
+        /// <summary>Per-agent terminal key delivered only by an authenticated HTTPS heartbeat.
+        /// Never include it in a request, realtime frame, or diagnostic.</summary>
+        public string TerminalKey { get; set; } = "";
+        /// <summary>Numeric portal identity from HTTPS heartbeat agent_id, never a grant or RT
+        /// welcome. Zero means unavailable; keyed v2 opens then refuse identity verification.</summary>
+        public long TerminalAgentId { get; set; }
+        private bool _terminalSavePending;
         /// <summary>The agent version that re-enrolled to retire any token the realtime backend may
         /// have seen before hello v2 ("" = not yet). Set only after a successful re-enrollment.</summary>
         public string TokenRotatedForVersion { get; set; } = "";
@@ -243,6 +252,8 @@ namespace EightWest.Agent
         /// </summary>
         public static AgentState NormalizeLoaded(AgentState s)
         {
+            if (s.TerminalKey == null) s.TerminalKey = "";
+            if (s.TerminalAgentId < 0) s.TerminalAgentId = 0;
             if (s.SeenJobIds == null) s.SeenJobIds = new List<int>();
             if (s.ResultOutbox == null) s.ResultOutbox = new List<PendingResult>();
             // Self-heal marker strings are read via .Length; guard against an explicit
@@ -403,6 +414,90 @@ namespace EightWest.Agent
             return true;
         }
 
+        public TerminalGrantCredentials GetTerminalCredentials()
+        {
+            lock (FileGate) return new TerminalGrantCredentials(TerminalKey, TerminalAgentId);
+        }
+
+        /// <summary>Persist a successful enrollment's token and clear only the terminal identity
+        /// pin. The held key keeps v1 blocked until the next authenticated heartbeat re-pins us.</summary>
+        public void ApplyEnrollmentToken(string authToken)
+        {
+            lock (FileGate)
+            {
+                var oldToken = AuthToken;
+                var oldId = TerminalAgentId;
+                AuthToken = authToken;
+                TerminalAgentId = 0;
+                try { Save(); }
+                catch
+                {
+                    AuthToken = oldToken;
+                    TerminalAgentId = oldId;
+                    throw;
+                }
+                _terminalSavePending = false;
+            }
+        }
+
+        /// <summary>Consume only the HTTPS heartbeat's terminal fields. Absent/malformed keys
+        /// never erase a held key or allow v1 again. A save failure retains these authenticated
+        /// credentials in memory and retries on later heartbeats, without aborting other work.
+        /// The first positive integer agent_id is pinned until successful enrollment; a conflicting
+        /// identity rejects the entire terminal credential update, including its key.</summary>
+        public bool ApplyTerminalHeartbeat(string portalUrl, Dictionary<string, object> response)
+        {
+            Uri origin;
+            if (!Uri.TryCreate(portalUrl, UriKind.Absolute, out origin)
+                || origin.Scheme != Uri.UriSchemeHttps || response == null) return false;
+            lock (FileGate)
+            {
+                var nextId = TerminalAgentId;
+                object value;
+                if (response.TryGetValue("agent_id", out value)
+                    && (value is int || value is long) && Convert.ToInt64(value) > 0)
+                {
+                    var receivedId = Convert.ToInt64(value);
+                    // Only successful enrollment can reset an established identity.
+                    // Keep the held credentials intact, including the prohibition on v1 fallback.
+                    if (nextId > 0 && receivedId != nextId) return false;
+                    nextId = receivedId;
+                }
+                var nextKey = TerminalKey ?? "";
+                if (response.TryGetValue("terminal_key", out value)
+                    && value is string && TerminalManager.IsTerminalKey((string)value))
+                    nextKey = (string)value;
+                if (nextKey == (TerminalKey ?? "") && nextId == TerminalAgentId && !_terminalSavePending)
+                    return false;
+                TerminalKey = nextKey;
+                TerminalAgentId = nextId;
+                _terminalSavePending = true;
+                try { Save(); }
+                catch (Exception ex)
+                {
+                    // The key came from the authenticated portal, so it can safely verify v2.
+                    // Do not roll back to an empty key and accidentally permit legacy grants.
+                    Log.Warn("Terminal credentials could not be persisted (will retry next heartbeat): "
+                        + RuntimeDiagnostics.DescribeException(ex));
+                    return false;
+                }
+                _terminalSavePending = false;
+                return true;
+            }
+        }
+
+        /// <summary>Machine-only DACL for every key-bearing state file, including atomic staging
+        /// and the previous-state backup. Pure seam so the harness need not run as SYSTEM.</summary>
+        public static FileSecurity TerminalStateFileSecurity()
+        {
+            var security = new FileSecurity();
+            security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+            foreach (var sid in new[] { "S-1-5-18", "S-1-5-32-544" })
+                security.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid),
+                    FileSystemRights.FullControl, AccessControlType.Allow));
+            return security;
+        }
+
         public void Save()
         {
             lock (FileGate)
@@ -413,14 +508,26 @@ namespace EightWest.Agent
                     json = new JavaScriptSerializer().Serialize(this);
 
                 Directory.CreateDirectory(Dir);
+                // Test overrides contain synthetic state and retain the test user's access.
+                // Production creates a protected staging file BEFORE any key bytes are written.
+                var protectTerminalState = !string.IsNullOrEmpty(TerminalKey)
+                    && StorageDirectoryOverrideForTests == null;
+                if (protectTerminalState)
+                {
+                    if (File.Exists(FilePath)) File.SetAccessControl(FilePath, TerminalStateFileSecurity());
+                    if (File.Exists(BackupFilePath)) File.SetAccessControl(BackupFilePath, TerminalStateFileSecurity());
+                }
                 var tempPath = Path.Combine(Dir, "state.json.tmp."
                     + Guid.NewGuid().ToString("N"));
                 try
                 {
                     // Same-volume, write-through staging: the live state file is never opened
                     // with truncate semantics. Flush(true) pushes data before the atomic rename.
-                    using (var stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write,
-                               FileShare.None, 4096, FileOptions.WriteThrough))
+                    using (var stream = protectTerminalState
+                        ? new FileStream(tempPath, FileMode.CreateNew, FileSystemRights.Write,
+                            FileShare.None, 4096, FileOptions.WriteThrough, TerminalStateFileSecurity())
+                        : new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write,
+                            FileShare.None, 4096, FileOptions.WriteThrough))
                     using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
                     {
                         writer.Write(json);
