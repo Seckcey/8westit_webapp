@@ -173,8 +173,9 @@ function unifi_sync_one(PDO $pdo, array $row, #[\SensitiveParameter] array $conf
         if (!unifi_ready($config)) throw new UnifiReadError('storage_not_ready');
         $key = unifi_open($row, $config);
         $reader = $read ?? static fn(string $path, int $offset): array => unifi_http_get($row['console_id'], $key, $path, $offset);
-        $snapshot = json_encode(unifi_snapshot_keep_uplinks(unifi_snapshot($reader, $row['unifi_site_id']),
-            $row['snapshot_json'] ?? null), JSON_THROW_ON_ERROR);
+        // Networks are read last, at most hourly, and their failure never fails the inventory.
+        $snapshot = json_encode(unifi_snapshot_networks(unifi_snapshot_keep_uplinks(unifi_snapshot($reader, $row['unifi_site_id']),
+            $row['snapshot_json'] ?? null), $reader, (string)$row['unifi_site_id'], $row['snapshot_json'] ?? null), JSON_THROW_ON_ERROR);
     } catch (UnifiReadError $e) { $failure = $e->reason; }
     catch (Throwable $e) { $failure = 'invalid_response'; }
     finally { if (is_string($key) && function_exists('sodium_memzero')) sodium_memzero($key); }

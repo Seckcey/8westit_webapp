@@ -40,6 +40,16 @@ test('device-detail uplink reads have their own bounded budget, so inventory sti
   assert.match(cron, /\$detail \? \+\+\$detailReads > MP_UNIFI_UPLINK_RUN_BUDGET : \+\+\$requests > 80/);
   assert.match(cron, /preg_match\('~\/devices\/\[0-9a-fA-F-\]\{36\}\$~D', \$path\)/);
 });
+test('network reads have their own bounded budget and run after the inventory, never failing it', () => {
+  const cron = read('portal/cron/unifi_sync.php');
+  assert.match(cron, /const MP_UNIFI_NETWORK_RUN_BUDGET = \d+;/);
+  assert.match(cron, /if \(preg_match\('~\/networks\(\?:\/\[0-9a-fA-F-\]\{36\}\)\?\$~D', \$path\) === 1\) \{\n\s+if \(\+\+\$networkReads > MP_UNIFI_NETWORK_RUN_BUDGET\) throw new UnifiReadError\('reader_budget'\);\n\s+\} elseif \(\$detail \?/);
+  const store = read('portal/lib/unifi_store.php');
+  assert.match(store, /unifi_snapshot_networks\(unifi_snapshot_keep_uplinks\(unifi_snapshot\(\$reader, \$row\['unifi_site_id'\]\),/);
+  const code = read('portal/lib/unifi_network.php');
+  assert.match(code, /function unifi_snapshot_networks\([^)]*\): array\n\{[\s\S]*?catch \(Throwable \$e\) \{ \$result = \['status' => 'invalid_response', 'list' => \[\]\]; \}/);
+  assert.match(code, /'~\^\/v1\/sites\/' \. \$uuid \. '\/\(\?:devices\|networks\)\/' \. \$uuid \. '\$~D'/);
+});
 test('which due UniFi site goes first rotates each run, so the detail budget is shared fairly over time', () => {
   const cron = read('portal/cron/unifi_sync.php');
   assert.match(cron, /ORDER BY next_sync_at,id LIMIT 3/);
