@@ -43,6 +43,10 @@ namespace EightWest.Agent.Tests
             SocketCancellationIsolation(assert);
             ManagerSocketIsolation(assert);
             CloseReasonVocabulary(assert);
+            SystemOutputDeadline(assert);
+            SystemOutputErrorLabel(assert);
+            ClosedSocketWaiters(assert);
+            RealtimeWatchdogs(assert);
         }
 
         private static void Sessions(Action<bool, string> check)
@@ -1074,29 +1078,317 @@ namespace EightWest.Agent.Tests
             finally { manager.Shutdown(); Log.SinkForTests = prior; }
         }
 
+        private const BindingFlags RealtimePrivate = BindingFlags.NonPublic | BindingFlags.Instance;
+        private static object RealtimeField(RealtimeClient client, string name)
+            => typeof(RealtimeClient).GetField(name, RealtimePrivate).GetValue(client);
+        private static void SetRealtimeField(RealtimeClient client, string name, object value)
+            => typeof(RealtimeClient).GetField(name, RealtimePrivate).SetValue(client, value);
+        private static Task<bool> SendRaw(RealtimeClient client, string type)
+            => (Task<bool>)typeof(RealtimeClient).GetMethod("TrySendAsync", RealtimePrivate).Invoke(client,
+                new object[] { new JavaScriptSerializer().Serialize(new Dictionary<string, object> {
+                    ["t"] = type, ["d"] = OutputData("fixture", new byte[32768]) }), CancellationToken.None });
+        private static string SystemGrant() => TerminalManager.SignGrant(TerminalManager.DeriveTokenHash("synthetic"),
+            1, 1, 1, "abcdefghijklmnopqrstuv", DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 120);
+
+        private static void SystemOutputDeadline(Action<bool, string> check)
+        {
+            var prior = Log.SinkForTests;
+            var logs = new ConcurrentQueue<string>();
+            Log.SinkForTests = (level, text) => logs.Enqueue(text);
+            try
+            {
+                using (var realtime = new RealtimeSendFixture())
+                {
+                    var spawner = new Spawner();
+                    var manager = new TerminalManager(() => "synthetic", realtime.Sink, spawner);
+                    Task producer = null;
+                    try
+                    {
+                        check(manager.Open("system-deadline", 80, 24, SystemGrant()).Accepted, "SYSTEM deadline fixture opens");
+                        var shell = spawner.Shells[0];
+                        var watch = Stopwatch.StartNew();
+                        producer = Task.Run(() => shell.Output(new byte[65536]));
+                        check(realtime.Socket.Entered.Wait(3000), "SYSTEM deadline starts a real in-flight send");
+                        check(SpinWait.SpinUntil(() => logs.Contains("Terminal: session closed, reason=output_timeout"), 18000)
+                            && watch.ElapsedMilliseconds >= 14000 && watch.ElapsedMilliseconds < 19000
+                            && shell.Killed == 1 && shell.Disposed == 1 && manager.ActiveSessionIds.Length == 0,
+                            "SYSTEM shell is torn down once at the 15-second deadline while its frame is in flight");
+                        check(!producer.IsCompleted && realtime.Socket.State == WebSocketState.Open && realtime.Socket.Aborts == 0
+                            && !realtime.Socket.FirstSendToken.CanBeCanceled,
+                            "SYSTEM deadline neither completes nor cancels the in-flight socket send");
+                        realtime.Socket.FinishFirstSend();
+                        check(producer.Wait(3000) && SpinWait.SpinUntil(() => realtime.Socket.CountType("term_close") == 1, 3000)
+                            && realtime.Socket.CountOutput("system-deadline") == 1
+                            && realtime.Socket.Frames.Single(f => f["t"].Equals("term_close"))["d"] is Dictionary<string, object> closed
+                            && closed["reason"].Equals("error") && shell.Disposed == 1,
+                            "SYSTEM timeout discards the next chunk, emits one wire error, and never tears down twice");
+                    }
+                    finally { realtime.Socket.FinishFirstSend(); producer?.Wait(3000); manager.Shutdown(); }
+                }
+            }
+            finally { Log.SinkForTests = prior; }
+        }
+
+        private static void SystemOutputErrorLabel(Action<bool, string> check)
+        {
+            var prior = Log.SinkForTests;
+            var logs = new ConcurrentQueue<string>();
+            Log.SinkForTests = (level, text) => logs.Enqueue(text);
+            var sink = new ThrowingOutputSink();
+            var spawner = new Spawner();
+            var manager = new TerminalManager(() => "synthetic", sink, spawner);
+            try
+            {
+                check(manager.Open("system-error", 80, 24, SystemGrant()).Accepted, "SYSTEM send-error fixture opens");
+                spawner.Shells[0].Output(new byte[] { 42 });
+                check(logs.SequenceEqual(new[] { "Terminal: session closed, reason=error" })
+                    && sink.Frames.Count == 1 && sink.Frames.Single().Item2["reason"].Equals("error")
+                    && spawner.Shells[0].Disposed == 1,
+                    "ordinary SYSTEM send exceptions log error, never output_timeout or private exception text");
+            }
+            finally { manager.Shutdown(); Log.SinkForTests = prior; }
+        }
+
+        private sealed class ThrowingOutputSink : ITerminalAsyncFrameSink
+        {
+            internal readonly ConcurrentQueue<Tuple<string, Dictionary<string, object>>> Frames = new ConcurrentQueue<Tuple<string, Dictionary<string, object>>>();
+            public void Send(string type, Dictionary<string, object> data, string reference) => Frames.Enqueue(Tuple.Create(type, data));
+            public Task SendAsync(string type, Dictionary<string, object> data, string reference, CancellationToken cancellation)
+                => Task.FromException(new IOException("private-exception-fixture"));
+        }
+
+        private static void ClosedSocketWaiters(Action<bool, string> check)
+        {
+            var prior = Log.SinkForTests;
+            Log.SinkForTests = (level, text) => { };
+            try
+            {
+                using (var realtime = new RealtimeSendFixture())
+                {
+                    var first = SendRaw(realtime.Client, "term_out");
+                    check(realtime.Socket.Entered.Wait(3000), "closed-socket fixture has a stuck frame");
+                    var waiters = Enumerable.Range(0, 8).Select(_ => SendRaw(realtime.Client, "pong")).ToArray();
+                    check(waiters.All(t => !t.IsCompleted), "uncancellable control-frame waiters queue behind the frame");
+                    // External abort without cancelling the connection token exercises the post-gate state check.
+                    realtime.Socket.Abort();
+                    check(Task.WaitAll(waiters.Cast<Task>().Concat(new[] { first }).ToArray(), 3000)
+                        && !first.Result && waiters.All(t => !t.Result) && realtime.Socket.Calls == 1,
+                        "waiters recheck the aborted socket and all return false without calling SendAsync");
+                }
+            }
+            finally { Log.SinkForTests = prior; }
+        }
+
+        private static void RealtimeWatchdogs(Action<bool, string> check)
+        {
+            var prior = Log.SinkForTests;
+            var logs = new ConcurrentQueue<string>();
+            Log.SinkForTests = (level, text) => logs.Enqueue(text);
+            try
+            {
+                check((int)typeof(RealtimeClient).GetField("SendTimeoutMilliseconds", BindingFlags.NonPublic | BindingFlags.Static)
+                    .GetRawConstantValue() == 30000, "realtime send watchdog uses a named 30-second bound");
+                // Run the actual owner/reconnect loop through a connector that never touches the network.
+                using (var metrics = new MetricsCollector())
+                using (var firstSocket = new WatchdogWebSocket(true))
+                using (var nextSocket = new WatchdogWebSocket(false))
+                {
+                    var connector = new WatchdogConnector(firstSocket, nextSocket);
+                    var client = new RealtimeClient("wss://unused.invalid", () => "synthetic", (kind, payload) => new JobResult(),
+                        metrics, new AgentState(), null, null, connector);
+                    try
+                    {
+                        client.Start();
+                        check(SpinWait.SpinUntil(() => client.IsConnected, 3000), "fake transport completes real hello/welcome");
+                        var oldSender = RealtimeField(client, "_sendConnection");
+                        var oldSink = (ITerminalAsyncFrameSink)RealtimeField(client, "_terminalSink");
+                        var oldManager = (TerminalManager)RealtimeField(client, "_terminal");
+                        var spawner = new Spawner();
+                        TerminalUserIdentity identity;
+                        check(oldManager.OpenVerifiedUser("old-session", 80, 24, "tech", out identity, spawner).Accepted,
+                            "reconnect fixture owns a live terminal on the first socket");
+                        var send = SendRaw(client, "term_out");
+                        check(firstSocket.SendEntered.Wait(3000), "watchdog fixture blocks SendAsync until Abort");
+                        var watch = Stopwatch.StartNew();
+                        var waiters = Enumerable.Range(0, 8).Select(_ => SendRaw(client, "cmd_ack")).ToArray();
+                        check(waiters.All(t => !t.IsCompleted), "watchdog fixture has uncancellable control waiters");
+                        check(firstSocket.Aborted.Wait(35000) && watch.ElapsedMilliseconds >= 29000 && watch.ElapsedMilliseconds < 35000
+                            && !firstSocket.SendToken.CanBeCanceled && !client.IsConnected,
+                            "30-second watchdog aborts the wedged socket without cancelling its send token");
+                        check(Task.WaitAll(waiters.Cast<Task>().Concat(new[] { send }).ToArray(), 3000)
+                            && !send.Result && waiters.All(t => !t.Result),
+                            "watchdog abort settles the in-flight send and all queued waiters as false");
+                        check(SpinWait.SpinUntil(() => connector.Calls == 2 && client.IsConnected, 12000)
+                            && !ReferenceEquals(oldSender, RealtimeField(client, "_sendConnection"))
+                            && !ReferenceEquals(oldManager, RealtimeField(client, "_terminal")),
+                            "normal reconnect loop creates a fresh gate, terminal manager and welcomed connection");
+                        check(firstSocket.AbortCalls == 1 && firstSocket.DisposeCalls == 1
+                            && spawner.Shells[0].Killed == 1 && spawner.Shells[0].Disposed == 1
+                            && oldManager.ActiveSessionIds.Length == 0,
+                            "watchdog and connection cleanup abort/dispose once and tear down the old session once");
+                        bool gateDisposed = false;
+                        var oldGate = (SemaphoreSlim)oldSender.GetType().GetField("Gate", RealtimePrivate).GetValue(oldSender);
+                        try { oldGate.Wait(0); } catch (ObjectDisposedException) { gateDisposed = true; }
+                        check(gateDisposed, "retired connection disposes its gate after every queued sender has completed");
+                        int oldFrames = firstSocket.Sends, newTerminalFrames = nextSocket.CountType("term_out") + nextSocket.CountType("term_close");
+                        spawner.Shells[0].Output(new byte[] { 42 });
+                        oldSink.Send("term_close", new Dictionary<string, object> { ["sid"] = "old-session" }, null);
+                        var stale = oldSink.SendAsync("term_out", OutputData("old-session", new byte[1]), null, CancellationToken.None);
+                        check(SpinWait.SpinUntil(() => stale.IsCompleted, 3000) && stale.IsFaulted
+                            && stale.Exception.GetBaseException() is WebSocketException
+                            && firstSocket.Sends == oldFrames && nextSocket.CountType("term_out") + nextSocket.CountType("term_close") == newTerminalFrames,
+                            "stale shell output and retained control/output sinks cannot write to either socket after reconnect");
+                        var fresh = SendRaw(client, "cmd_result");
+                        check(fresh.Wait(3000) && fresh.Result && nextSocket.CountType("cmd_result") == 1,
+                            "replacement connection sends successfully through its fresh gate");
+                    }
+                    finally { client.Stop(); }
+                }
+
+                logs = new ConcurrentQueue<string>();
+                using (var metrics = new MetricsCollector())
+                using (var socket = new WatchdogWebSocket(true))
+                using (var stop = new CancellationTokenSource())
+                {
+                    var client = new RealtimeClient("wss://unused.invalid", () => "synthetic", (kind, payload) => new JobResult(),
+                        metrics, new AgentState(), null, null, new WatchdogConnector(socket));
+                    var serve = (Task<bool>)typeof(RealtimeClient).GetMethod("ConnectAndServe", RealtimePrivate)
+                        .Invoke(client, new object[] { stop.Token });
+                    try
+                    {
+                        check(SpinWait.SpinUntil(() => client.IsConnected, 3000), "silence fixture completes welcome");
+                        var send = SendRaw(client, "term_out");
+                        check(socket.SendEntered.Wait(3000), "silence fixture wedges an in-flight frame");
+                        int oldMetricsTick = Environment.TickCount - 61000;
+                        SetRealtimeField(client, "_lastMetricsTicks", (long)oldMetricsTick);
+                        socket.Enqueue("{\"t\":\"ping\",\"id\":\"fixture-ping\",\"d\":{}}");
+                        check(SpinWait.SpinUntil(() => socket.PingReads == 1
+                            && (long)RealtimeField(client, "_lastMetricsTicks") != oldMetricsTick
+                            && (int)RealtimeField(client, "_sendConnection").GetType().GetField("_users", RealtimePrivate)
+                                .GetValue(RealtimeField(client, "_sendConnection")) >= 4, 3000),
+                            "receive dispatches pong and cadence starts metrics while the send gate is occupied");
+                        var waiters = Enumerable.Range(0, 4).Select(_ => SendRaw(client, "cmd_ack")).ToArray();
+                        // Advance only the last-inbound timestamp: the production silence loop and
+                        // 45-second threshold remain unchanged, and the send watchdog is not due yet.
+                        SetRealtimeField(client, "_lastInboundTicks", (long)Environment.TickCount - 45000);
+                        check(socket.Aborted.Wait(3000) && logs.Any(line => line.Contains("45s silence"))
+                            && !logs.Any(line => line.Contains("send timed out")),
+                            "independent silence watchdog fires while metrics and pong are blocked behind a stuck send");
+                        check(serve.Wait(3000) && Task.WaitAll(waiters.Cast<Task>().Concat(new[] { send }).ToArray(), 3000)
+                            && !send.Result && waiters.All(t => !t.Result) && socket.AbortCalls == 1 && socket.DisposeCalls == 1
+                            && !client.IsConnected,
+                            "silence abort drains receive/cadence and all waiters and returns control to the reconnect owner");
+                    }
+                    finally { stop.Cancel(); socket.Abort(); try { serve.Wait(3000); } catch { } }
+                }
+            }
+            finally { Log.SinkForTests = prior; }
+        }
+
+        private sealed class WatchdogConnector : IRealtimeWebSocketConnector
+        {
+            private readonly WatchdogWebSocket[] _sockets;
+            internal int Calls;
+            internal WatchdogConnector(params WatchdogWebSocket[] sockets) { _sockets = sockets; }
+            public Task<RealtimeWebSocketConnection> ConnectAsync(Uri target, string protocol, CancellationToken cancellation)
+                => Task.FromResult(new RealtimeWebSocketConnection(_sockets[Interlocked.Increment(ref Calls) - 1], null));
+        }
+
+        // This transport never completes its blocked send except when Abort is called. Receive
+        // supports the actual hello/welcome, ping dispatch, serve loops, and owner reconnect path.
+        private sealed class WatchdogWebSocket : WebSocket
+        {
+            private readonly bool _blockOutput;
+            private readonly TaskCompletionSource<bool> _send = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            private readonly ConcurrentQueue<byte[]> _inbound = new ConcurrentQueue<byte[]>();
+            private readonly SemaphoreSlim _available = new SemaphoreSlim(0);
+            private readonly CancellationTokenSource _stop = new CancellationTokenSource();
+            private readonly ConcurrentQueue<string> _frames = new ConcurrentQueue<string>();
+            private int _state = (int)WebSocketState.Open;
+            internal readonly ManualResetEventSlim SendEntered = new ManualResetEventSlim(), Aborted = new ManualResetEventSlim();
+            internal CancellationToken SendToken;
+            internal int Sends, PingReads, AbortCalls, DisposeCalls;
+            internal WatchdogWebSocket(bool blockOutput)
+            {
+                _blockOutput = blockOutput;
+                Enqueue("{\"t\":\"welcome\",\"d\":{\"metrics_interval\":60}}");
+            }
+            internal void Enqueue(string text) { _inbound.Enqueue(Encoding.UTF8.GetBytes(text)); _available.Release(); }
+            internal int CountType(string type) => _frames.Count(t => t == type);
+            public override WebSocketState State => (WebSocketState)Volatile.Read(ref _state);
+            public override WebSocketCloseStatus? CloseStatus => null;
+            public override string CloseStatusDescription => null;
+            public override string SubProtocol => "milepost.v1";
+            public override async Task SendAsync(ArraySegment<byte> buffer, WebSocketMessageType type, bool endOfMessage, CancellationToken cancellation)
+            {
+                Interlocked.Increment(ref Sends);
+                if (State != WebSocketState.Open) throw new WebSocketException();
+                var frame = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(
+                    Encoding.UTF8.GetString(buffer.Array, buffer.Offset, buffer.Count));
+                string frameType = frame["t"].ToString();
+                if (_blockOutput && frameType == "term_out")
+                {
+                    SendToken = cancellation;
+                    SendEntered.Set();
+                    using (cancellation.Register(Abort)) await _send.Task.ConfigureAwait(false);
+                }
+                _frames.Enqueue(frameType);
+            }
+            public override async Task<WebSocketReceiveResult> ReceiveAsync(ArraySegment<byte> buffer, CancellationToken cancellation)
+            {
+                using (var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation, _stop.Token))
+                {
+                    await _available.WaitAsync(linked.Token).ConfigureAwait(false);
+                    byte[] bytes;
+                    if (!_inbound.TryDequeue(out bytes)) throw new WebSocketException();
+                    Buffer.BlockCopy(bytes, 0, buffer.Array, buffer.Offset, bytes.Length);
+                    if (Encoding.UTF8.GetString(bytes).Contains("fixture-ping")) Interlocked.Increment(ref PingReads);
+                    return new WebSocketReceiveResult(bytes.Length, WebSocketMessageType.Text, true);
+                }
+            }
+            public override void Abort()
+            {
+                Interlocked.Increment(ref AbortCalls);
+                Volatile.Write(ref _state, (int)WebSocketState.Aborted);
+                _send.TrySetException(new WebSocketException());
+                _stop.Cancel();
+                Aborted.Set();
+            }
+            public override Task CloseAsync(WebSocketCloseStatus status, string description, CancellationToken cancellation)
+            { Volatile.Write(ref _state, (int)WebSocketState.Closed); _stop.Cancel(); return Task.CompletedTask; }
+            public override Task CloseOutputAsync(WebSocketCloseStatus status, string description, CancellationToken cancellation)
+                => CloseAsync(status, description, cancellation);
+            public override void Dispose()
+            {
+                Interlocked.Increment(ref DisposeCalls);
+                Volatile.Write(ref _state, (int)WebSocketState.Closed);
+                _stop.Cancel();
+            }
+        }
+
         // Exercise the real private realtime sink/send method without connecting, starting the
         // service, or changing the production API solely for testing.
         private sealed class RealtimeSendFixture : IDisposable
         {
             private const BindingFlags PrivateInstance = BindingFlags.NonPublic | BindingFlags.Instance;
             private readonly MetricsCollector _metrics = new MetricsCollector();
-            private readonly SemaphoreSlim _gate = new SemaphoreSlim(1, 1);
-            private readonly RealtimeClient _client;
+            internal readonly RealtimeClient Client;
             internal readonly BlockingWebSocket Socket = new BlockingWebSocket();
             internal readonly ITerminalAsyncFrameSink Sink;
             internal RealtimeSendFixture()
             {
-                _client = new RealtimeClient("wss://unused.invalid", () => "synthetic", (kind, payload) => new JobResult(),
+                Client = new RealtimeClient("wss://unused.invalid", () => "synthetic", (kind, payload) => new JobResult(),
                     _metrics, new AgentState(), null);
-                typeof(RealtimeClient).GetField("_ws", PrivateInstance).SetValue(_client, Socket);
-                typeof(RealtimeClient).GetField("_sendGate", PrivateInstance).SetValue(_client, _gate);
-                Sink = (ITerminalAsyncFrameSink)typeof(RealtimeClient).GetField("_terminalSink", PrivateInstance).GetValue(_client);
+                typeof(RealtimeClient).GetMethod("InitializeConnection", PrivateInstance).Invoke(Client, new object[] { Socket });
+                Sink = (ITerminalAsyncFrameSink)typeof(RealtimeClient).GetField("_terminalSink", PrivateInstance).GetValue(Client);
             }
             public void Dispose()
             {
                 Socket.FinishFirstSend();
-                ((TerminalManager)typeof(RealtimeClient).GetField("_terminal", PrivateInstance).GetValue(_client)).Shutdown();
-                Socket.Dispose(); _gate.Dispose(); _metrics.Dispose();
+                ((TerminalManager)typeof(RealtimeClient).GetField("_terminal", PrivateInstance).GetValue(Client)).Shutdown();
+                var sender = typeof(RealtimeClient).GetField("_sendConnection", PrivateInstance).GetValue(Client);
+                sender.GetType().GetMethod("Abort", PrivateInstance).Invoke(sender, null);
+                Socket.Dispose(); _metrics.Dispose();
             }
         }
 

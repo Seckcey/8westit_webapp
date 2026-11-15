@@ -37,6 +37,7 @@ namespace EightWest.Agent
         private const string SubProtocol = "milepost.v1";
         private const int HelloTimeoutSecs = 10;
         private const int SilenceDeadSecs = 45;          // no frame for this long => dead socket
+        private const int SendTimeoutMilliseconds = 30000; // abort a wedged transport, never cancel SendAsync
         private const int BackoffBaseSecs = 5;
         private const int BackoffCapSecs = 60;
         private const int BackoffWideCapSecs = 5 * 60;   // widen after many failures
@@ -54,8 +55,8 @@ namespace EightWest.Agent
         private readonly Func<string> _rustDeskIdProvider;
         private readonly ApiClient _restFallback;        // existing POST /api/jobs.php path
         private readonly IRealtimeWebSocketConnector _connector;
-        private readonly TerminalManager _terminal;      // Phase 6.4: ConPTY terminal sessions
-        private readonly RealtimeTerminalSink _terminalSink;
+        private TerminalManager _terminal;               // sessions and sink belong to one connection
+        private RealtimeTerminalSink _terminalSink;
 
         private readonly JavaScriptSerializer _json = new JavaScriptSerializer { MaxJsonLength = 16_000_000 };
         private readonly Random _rng = new Random();
@@ -70,7 +71,7 @@ namespace EightWest.Agent
         // Per-connection state (reset on each connect).
         private WebSocket _ws;
         private RealtimeWebSocketConnection _wsConnection;
-        private SemaphoreSlim _sendGate;
+        private SendConnection _sendConnection;
         private volatile int _metricsIntervalSecs = 60;
         private long _lastInboundTicks;                  // Environment.TickCount of last frame
         private long _lastMetricsTicks;
@@ -94,13 +95,17 @@ namespace EightWest.Agent
             _restFallback = restFallback;
             _rustDeskIdProvider = rustDeskIdProvider;
             _connector = connector ?? new NoRedirectRealtimeWebSocketConnector();
-            _terminalSink = new RealtimeTerminalSink(this);
-            _terminal = new TerminalManager(tokenProvider, _terminalSink);
         }
 
         /// <summary>True while the socket is open AND past the welcome handshake.</summary>
-        public bool IsConnected =>
-            _ws != null && _ws.State == WebSocketState.Open && Volatile.Read(ref _welcomed) == 1;
+        public bool IsConnected
+        {
+            get
+            {
+                var socket = _ws;
+                return socket != null && socket.State == WebSocketState.Open && Volatile.Read(ref _welcomed) == 1;
+            }
+        }
 
         public void Start()
         {
@@ -118,7 +123,7 @@ namespace EightWest.Agent
             _started = false;
             try { _cts?.Cancel(); } catch { }
             // Service stop kills every terminal session too (no orphan SYSTEM shells, spec §2).
-            try { _terminal.Shutdown(); } catch { }
+            try { _terminal?.Shutdown(); } catch { }
             // Best-effort graceful bye + close.
             try
             {
@@ -217,7 +222,7 @@ namespace EightWest.Agent
         {
             using (var connCts = CancellationTokenSource.CreateLinkedTokenSource(outerCt))
             {
-                _sendGate = new SemaphoreSlim(1, 1);
+                Task silence = null;
                 Volatile.Write(ref _welcomed, 0);
                 _metricsIntervalSecs = 60;
 
@@ -240,7 +245,7 @@ namespace EightWest.Agent
                     // never receive the hello token (including differential WebSocket redirects).
                     _wsConnection = await _connector.ConnectAsync(
                         new Uri(_url), SubProtocol, connCts.Token).ConfigureAwait(false);
-                    _ws = _wsConnection.Socket;
+                    InitializeConnection(_wsConnection.Socket);
 
                     if (!string.Equals(_ws.SubProtocol, SubProtocol, StringComparison.Ordinal))
                     {
@@ -258,6 +263,9 @@ namespace EightWest.Agent
                     }
 
                     MarkInbound();
+                    // Start before hello/outbox sends as well as normal serving: no sender can
+                    // postpone silence detection by waiting for the gate during connection setup.
+                    silence = SilenceLoop(_sendConnection, connCts.Token);
                     await SendHello(token, connCts.Token).ConfigureAwait(false);
 
                     bool welcomed = await AwaitWelcome(connCts.Token).ConfigureAwait(false);
@@ -274,7 +282,7 @@ namespace EightWest.Agent
                     // On (re)connect, immediately try to flush any pending results.
                     await FlushOutboxViaWs(connCts.Token).ConfigureAwait(false);
 
-                    await ServeLoop(connCts.Token).ConfigureAwait(false);
+                    await ServeLoop(connCts.Token, silence).ConfigureAwait(false);
                     return true;
                 }
                 catch (OperationCanceledException) { throw; }
@@ -294,32 +302,53 @@ namespace EightWest.Agent
                     // Socket teardown kills every terminal session (spec §2). The socket is
                     // already gone, so nothing is sent — the backend synthesizes socket_lost
                     // for the browser (spec §4/§6).
-                    try { _terminal.CloseAll(TerminalManager.CloseSocketLost); } catch { }
+                    var sender = _sendConnection;
+                    _sendConnection = null;
+                    // Abort releases any in-flight send; retirement cancels every gate waiter.
+                    // The gate is disposed only after the last sender/waiter has returned.
+                    sender?.Abort();
+                    connCts.Cancel();
+                    if (silence != null)
+                        try { await silence.ConfigureAwait(false); } catch (OperationCanceledException) { }
+                    try { _terminal?.Shutdown(TerminalManager.CloseSocketLost); } catch { }
+                    _terminal = null;
+                    _terminalSink = null;
                     try { _wsConnection?.Dispose(); } catch { }
                     _ws = null;
                     _wsConnection = null;
-                    _sendGate?.Dispose();
-                    _sendGate = null;
+                    Volatile.Write(ref _welcomed, 0);
                 }
             }
         }
 
-        // Receive and "cadence" (metrics + silence watchdog + outbox sweep) run as two
+        private void InitializeConnection(WebSocket socket)
+        {
+            _ws = socket;
+            _sendConnection = new SendConnection(socket);
+            // Old spawn/output/close callbacks retain their original sink and retired sender.
+            // They cannot send terminal frames on a replacement connection, even after reconnect.
+            _terminalSink = new RealtimeTerminalSink(this, _sendConnection);
+            _terminal = new TerminalManager(_tokenProvider, _terminalSink);
+        }
+
+        // Receive, cadence (metrics + outbox sweep), and silence detection run as three
         // INDEPENDENT loops. CRITICAL: never cancel the WebSocket ReceiveAsync to wake up for
         // cadence — cancelling a WebSocket receive ABORTS the socket (it transitions to
         // Aborted). The old single-loop design bounded each receive with a 5 s CancelAfter,
         // which aborted the connection ~5 s after every connect (close code 1006) and produced
         // an endless connect/abort/reconnect loop. So the receive now blocks on the connection
-        // token only, and a separate ~1 s tick drives all sending.
-        private async Task ServeLoop(CancellationToken ct)
+        // token only. Silence detection never awaits a send or its gate.
+        private async Task ServeLoop(CancellationToken ct, Task silence)
         {
             using (var loopCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
             {
+                var connection = _sendConnection;
                 var receive = ReceiveLoop(loopCts.Token);
                 var cadence = CadenceLoop(loopCts.Token);
-                await Task.WhenAny(receive, cadence).ConfigureAwait(false);
+                await Task.WhenAny(receive, cadence, silence).ConfigureAwait(false);
+                connection.Abort(); // unblock transport IO and gate waiters before joining loops
                 loopCts.Cancel(); // whichever ended first, stop the other
-                try { await Task.WhenAll(receive, cadence).ConfigureAwait(false); }
+                try { await Task.WhenAll(receive, cadence, silence).ConfigureAwait(false); }
                 catch { /* cancellation / already-handled close errors */ }
             }
         }
@@ -373,20 +402,27 @@ namespace EightWest.Agent
             }
         }
 
-        // Metrics cadence, 45 s silence watchdog, and REST-fallback sweep on a ~1 s tick —
-        // entirely separate from the receive, so it never touches the socket's read.
+        // Independent even when metrics, pong, or cmd_ack is parked behind a stuck frame.
+        private async Task SilenceLoop(SendConnection connection, CancellationToken ct)
+        {
+            while (!ct.IsCancellationRequested && connection.Socket.State == WebSocketState.Open)
+            {
+                if (TickElapsedSecs(Interlocked.Read(ref _lastInboundTicks)) >= SilenceDeadSecs)
+                {
+                    Log.Warn("Realtime: 45s silence, treating socket as dead.");
+                    connection.Abort(); // a close frame could itself wait behind the stuck send
+                    return;
+                }
+                try { await Task.Delay(1000, ct).ConfigureAwait(false); }
+                catch (OperationCanceledException) { return; }
+            }
+        }
+
+        // Metrics cadence and REST-fallback sweep, separate from receive and silence detection.
         private async Task CadenceLoop(CancellationToken ct)
         {
             while (!ct.IsCancellationRequested && _ws.State == WebSocketState.Open)
             {
-                // Watchdog: 45 s of silence => dead socket.
-                if (TickElapsedSecs(_lastInboundTicks) >= SilenceDeadSecs)
-                {
-                    Log.Warn("Realtime: 45s silence, treating socket as dead.");
-                    await SafeClose(WebSocketCloseStatus.NormalClosure, "silence").ConfigureAwait(false);
-                    return;
-                }
-
                 // Metrics cadence (coalesced: we only ever send the newest sample).
                 if (TickElapsedSecs(_lastMetricsTicks) >= _metricsIntervalSecs)
                 {
@@ -488,12 +524,13 @@ namespace EightWest.Agent
                 return;
             }
             var socket = _ws;
+            var sink = _terminalSink;
             _terminal.OpenAsync(sid, Num(d, "cols", 0), Num(d, "rows", 0), Str(d, "grant"), r =>
             {
                 if (!ReferenceEquals(socket, _ws)) return; // no stale ack on a replacement socket
                 var ack = new Dictionary<string, object> { ["sid"] = sid, ["accepted"] = r.Accepted };
                 if (!r.Accepted) ack["reason"] = r.Reason;
-                _terminalSink.Send("term_open_ack", ack, id);
+                sink.Send("term_open_ack", ack, id);
             });
         }
 
@@ -781,30 +818,104 @@ namespace EightWest.Agent
         // ────────────────────────────────────────────────────────────────────
         //  Socket send / close helpers.
         // ────────────────────────────────────────────────────────────────────
-        private async Task TrySendAsync(string text, CancellationToken ct)
+        // The connection owner retains one reference until retirement; every queued or active
+        // sender retains another. SemaphoreSlim.Dispose does not complete WaitAsync waiters,
+        // so cancel them first and defer disposal until all senders have left their finally.
+        private sealed class SendConnection
         {
-            var ws = _ws;
-            var gate = _sendGate;
-            if (ws == null || gate == null || ws.State != WebSocketState.Open) return;
+            internal readonly WebSocket Socket;
+            internal readonly SemaphoreSlim Gate = new SemaphoreSlim(1, 1);
+            private readonly CancellationTokenSource _stop = new CancellationTokenSource();
+            internal readonly CancellationToken Token;
+            private readonly object _lifetime = new object();
+            private int _users = 1, _aborted;
+            private bool _retired;
 
-            var bytes = Encoding.UTF8.GetBytes(text);
-            if (bytes.Length > MaxFrameBytes)
+            internal SendConnection(WebSocket socket) { Socket = socket; Token = _stop.Token; }
+
+            internal bool TryUse()
             {
-                Log.Warn("Realtime: outbound frame exceeds cap; dropping.");
-                return;
+                lock (_lifetime)
+                {
+                    if (_retired) return false;
+                    _users++;
+                    return true;
+                }
             }
 
+            internal void Release()
+            {
+                lock (_lifetime)
+                {
+                    if (--_users != 0) return;
+                    Gate.Dispose();
+                    _stop.Dispose();
+                }
+            }
+
+            internal void Abort()
+            {
+                if (Interlocked.Exchange(ref _aborted, 1) != 0) return;
+                lock (_lifetime) _retired = true;
+                try
+                {
+                    if (Socket.State != WebSocketState.Closed && Socket.State != WebSocketState.Aborted)
+                        Socket.Abort();
+                }
+                catch { }
+                finally
+                {
+                    try { _stop.Cancel(); }
+                    finally { Release(); }
+                }
+            }
+        }
+
+        private Task<bool> TrySendAsync(string text, CancellationToken ct)
+            => SendOnConnection(_sendConnection, text, ct);
+
+        private async Task<bool> SendOnConnection(SendConnection connection, string text, CancellationToken ct)
+        {
+            if (connection == null || !connection.TryUse()) return false;
+
+            var ws = connection.Socket;
+            var gate = connection.Gate;
             bool taken = false;
             try
             {
-                await gate.WaitAsync(ct).ConfigureAwait(false);
-                taken = true;
-                ct.ThrowIfCancellationRequested();
-                // On .NET Framework, cancelling an in-flight WebSocket send aborts the
-                // entire socket. Session teardown/deadlines may cancel the gate wait only;
-                // once started, finish this frame under the transport's own lifetime.
-                await ws.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, CancellationToken.None)
-                        .ConfigureAwait(false);
+                if (ws.State != WebSocketState.Open) return false;
+                var bytes = Encoding.UTF8.GetBytes(text);
+                if (bytes.Length > MaxFrameBytes)
+                {
+                    Log.Warn("Realtime: outbound frame exceeds cap; dropping.");
+                    return false;
+                }
+                using (var waiting = CancellationTokenSource.CreateLinkedTokenSource(ct, connection.Token))
+                {
+                    await gate.WaitAsync(waiting.Token).ConfigureAwait(false);
+                    taken = true;
+                    waiting.Token.ThrowIfCancellationRequested();
+                    if (ws.State != WebSocketState.Open || !ReferenceEquals(connection, _sendConnection)) return false;
+                    // Session teardown/deadlines cancel only the gate wait. A frame that has
+                    // entered SendAsync keeps the gate until it settles; only the connection's
+                    // watchdog may abort a wedged transport. Never cancel the actual send token.
+                    var send = ws.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, CancellationToken.None);
+                    using (var watchdog = new CancellationTokenSource())
+                    {
+                        try
+                        {
+                            var timeout = Task.Delay(SendTimeoutMilliseconds, watchdog.Token);
+                            if (await Task.WhenAny(send, timeout).ConfigureAwait(false) != send && !send.IsCompleted)
+                            {
+                                Log.Warn("Realtime: send timed out; aborting socket.");
+                                connection.Abort();
+                            }
+                            await send.ConfigureAwait(false);
+                            return !connection.Token.IsCancellationRequested && ws.State == WebSocketState.Open;
+                        }
+                        finally { watchdog.Cancel(); }
+                    }
+                }
             }
             catch (OperationCanceledException) { }
             catch (ObjectDisposedException) { }
@@ -812,7 +923,12 @@ namespace EightWest.Agent
             {
                 Log.Warn("Realtime send failed: " + RuntimeDiagnostics.DescribeException(wex));
             }
-            finally { if (taken) try { gate.Release(); } catch { } }
+            finally
+            {
+                if (taken) gate.Release();
+                connection.Release();
+            }
+            return false;
         }
 
         private async Task HandleServerClose(WebSocketReceiveResult res)
@@ -881,7 +997,7 @@ namespace EightWest.Agent
             }
         }
 
-        private void MarkInbound() => _lastInboundTicks = Environment.TickCount;
+        private void MarkInbound() => Interlocked.Exchange(ref _lastInboundTicks, Environment.TickCount);
 
         private static long TickElapsedSecs(long sinceTick)
         {
@@ -935,11 +1051,13 @@ namespace EightWest.Agent
         private sealed class RealtimeTerminalSink : ITerminalAsyncFrameSink
         {
             private readonly RealtimeClient _owner;
-            public RealtimeTerminalSink(RealtimeClient owner) { _owner = owner; }
+            private readonly SendConnection _connection;
+            public RealtimeTerminalSink(RealtimeClient owner, SendConnection connection)
+            { _owner = owner; _connection = connection; }
 
             public void Send(string type, Dictionary<string, object> d, string refId)
             {
-                try { _ = _owner.TrySendAsync(_owner.BuildEnvelope(type, null, refId, d), CancellationToken.None); }
+                try { _ = _owner.SendOnConnection(_connection, _owner.BuildEnvelope(type, null, refId, d), CancellationToken.None); }
                 catch { }
             }
 
@@ -949,8 +1067,9 @@ namespace EightWest.Agent
                 // Await the actual send (and shared send gate), not just its scheduling. The
                 // session's bounded writer may cancel the gate wait, but an in-flight frame
                 // finishes before cancellation is reported and the remaining queue is dropped.
-                await _owner.TrySendAsync(_owner.BuildEnvelope(type, null, refId, d), cancellation).ConfigureAwait(false);
+                bool sent = await _owner.SendOnConnection(_connection, _owner.BuildEnvelope(type, null, refId, d), cancellation).ConfigureAwait(false);
                 cancellation.ThrowIfCancellationRequested();
+                if (!sent) throw new WebSocketException();
             }
         }
     }

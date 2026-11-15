@@ -377,11 +377,11 @@ namespace EightWest.Agent
                 Teardown(s, string.IsNullOrEmpty(reason) ? CloseSocketLost : reason, null, notify: false);
         }
 
-        /// <summary>Stop the watchdog and kill every session (service stop).</summary>
-        public void Shutdown()
+        /// <summary>Stop the watchdog and kill every session on service stop or socket loss.</summary>
+        public void Shutdown(string reason = "service_stop")
         {
             try { _shutdown.Set(); } catch { }
-            CloseAll("service_stop");
+            CloseAll(reason);
             try { _watchdog?.Join(TimeSpan.FromSeconds(3)); } catch { }
         }
 
@@ -405,17 +405,31 @@ namespace EightWest.Agent
                     if (!s.Output.Enqueue(chunk, OutputTimeoutMilliseconds)) return;
                 }
                 else
-                    try
+                {
+                    // Match the user queue's deadline even while SendAsync is still in flight.
+                    // Killing this shell never cancels an in-flight send on the shared socket.
+                    using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(s.Cancellation.Token))
+                    using (deadline.Token.Register(() =>
+                    {
+                        if (!s.Cancellation.IsCancellationRequested) Teardown(s, "output_timeout", null, true);
+                    }))
                     {
                         // The SYSTEM pump already has its own reader thread. Wait for the actual
                         // send there too, so it cannot create an unbounded fire-and-forget backlog.
-                        using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(s.Cancellation.Token))
+                        try
                         {
                             deadline.CancelAfter(OutputTimeoutMilliseconds);
                             SendOutput(s, bytes, off, n, deadline.Token);
                         }
+                        catch
+                        {
+                            // Cancellation can wake the writer before the deadline callback runs.
+                            // Ordinary transport errors must not be mislabeled as timeouts.
+                            Teardown(s, deadline.IsCancellationRequested ? "output_timeout" : CloseError, null, true);
+                            return;
+                        }
                     }
-                    catch { Teardown(s, "output_timeout", null, true); return; }
+                }
             }
         }
 
