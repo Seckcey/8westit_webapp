@@ -122,9 +122,9 @@ layout_header('All computers', $user);
 ?>
 <link rel="stylesheet" href="assets/css/computers.css?v=<?= e(MP_ASSET_VER) ?>-cl4">
 <div class="cl-page" data-computer-list>
-<div class="page-head">
-  <div class="cl-head">
-    <h2>All computers</h2>
+<?php /* The shared page head; its line counts the list (with live numbers and links), so it is a note. */
+      mp_page_head('All computers', [
+    'note' => static function () use ($total, $online, $offline, $alertCountsReady, $withAlerts): void { ?>
     <?php if ($total > 0): ?>
     <p class="cl-summary"><?= (int)$total ?> <?= $total === 1 ? 'computer' : 'computers' ?>.
       <span data-cl-total="online"><?= (int)$online ?></span> online,
@@ -135,8 +135,8 @@ layout_header('All computers', $user);
     <?php else: ?>
     <p class="cl-summary">Every computer you manage, in one list. <a href="alerts.php">View alerts</a>.</p>
     <?php endif; ?>
-  </div>
-</div>
+<?php },
+]); ?>
 <?php if (($user['role'] ?? '') === 'admin' && $onboarding['eligible'] && !$onboarding['complete']
     && in_array($onboardingPresentation['status'], ['paused', 'skipped'], true)): ?>
 <div class="mp-next" data-mp-onboarding-reminder>

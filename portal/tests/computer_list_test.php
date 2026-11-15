@@ -9,6 +9,7 @@
  * The page has no POST handler and this test adds none.
  */
 declare(strict_types=1);
+require_once __DIR__ . '/page_head_standin.php';   // the real page head, for the render stand-in
 if (PHP_SAPI !== 'cli') exit(2);
 $count = 0;
 function list_check(bool $ok, string $why): void { global $count; if (!$ok) throw new RuntimeException($why); ++$count; }
@@ -194,7 +195,7 @@ function render_agent_operator_action(array $a, bool $online): void {
 }
 function layout_header(string $title, ?array $user): void { echo '<title>' . e($title) . '</title>'; }
 function layout_footer(): void {}
-PHP);
+PHP . "\n" . page_head_source());   // the real page head (lib/render.php), as the page prints it
 file_put_contents($root . '/lib/tenancy.php', <<<'PHP'
 <?php
 class TenantScopeMissing extends RuntimeException {}
@@ -249,7 +250,9 @@ $patch = [10 => ['pending_count' => 4, 'critical_count' => 2, 'reboot_pending' =
 $r = $run(['tenant_id' => 1, 'role' => 'tech'], $sql, $patch);
 $h = $r['html'];
 list_check($r['status'] === 200 && $r['receipt_tenant'] === 1, 'Workspace 1 technician opens the page; receipts are read for workspace 1');
-list_check(str_contains($h, '<title>All computers</title>') && str_contains($h, '<h2>All computers</h2>'), 'Title says what the rail says');
+list_check(str_contains($h, '<title>All computers</title>') && str_contains($h, '<h1>All computers</h1>'), 'Title says what the rail says');
+list_check(str_contains($h, '<div class="page-head"><div class="page-head-copy"><h1>All computers</h1>') && str_contains($h, '<p class="cl-summary">4 computers.'),
+    'The shared page head, with the list\'s count as its line');
 list_check(str_contains($h, '<table class="grid agents-grid" id="cl-table" data-status-poll="page">'), 'One table, with the class the client page shares, marked as reading its own status');
 list_check(substr_count($h, '<table') === 1 && substr_count($h, 'data-cl-row') === 4, 'Four computers, one table: no card per client');
 foreach (['FRONTDESK-02', 'TANNER-SRV-01', 'TANNER-WS-04', 'Loose &lt;b&gt;LT&lt;/b&gt;'] as $name) list_check(str_contains($h, $name), "Shows $name");

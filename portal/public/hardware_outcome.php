@@ -42,8 +42,7 @@ $stop=mp_cleanup_stop_row(db(),$id);
 $stopRevision=(int)(tenant_query(db(),'SELECT revision FROM westy_device_cleanup_stops WHERE tenant_id=? AND agent_id=?',[tenant_require(),$id])->fetchColumn()?:0);
 layout_header('Hardware upgrade outcome',$user);
 ?>
-<p><a href="agent.php?id=<?= $id ?>">Back to computer</a></p>
-<h1>Hardware upgrade outcome</h1>
+<?php mp_page_head('Hardware upgrade outcome', ['crumbs' => [['Clients & computers', 'clients.php'], ['Computer', 'agent.php?id=' . $id]]]); ?>
 <?php if($error): ?><div class="flash err"><?= e($error) ?></div><?php endif; ?>
 <?php if($message): ?><div class="flash ok"><?= e($message) ?></div><?php endif; ?>
 <section class="card">
