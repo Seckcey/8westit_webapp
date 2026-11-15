@@ -7,6 +7,7 @@
  *
  * Must run as root (the admission/STOP contract is root:eightwest-milepost) against a throwaway DB:
  *   sudo groupadd -f eightwest-milepost
+ *   getent passwd mpdeploy >/dev/null || sudo useradd --system --user-group --no-create-home mpdeploy
  *   sudo --preserve-env=MILEPOST_TEST_DB_HOST,MILEPOST_TEST_DB_PORT,MILEPOST_TEST_DB_USER,\
  *     MILEPOST_TEST_DB_PASS,MILEPOST_TEST_DB_NAME,MILEPOST_TEST_DB_ALLOW_DROP \
  *     php portal/tests/snmp_ongoing_extras_db_test.php
@@ -21,8 +22,9 @@ if($host===''||$user===''||$base===''||$allowDrop!=='YES'
     ||preg_match('/^[a-zA-Z0-9_]*test[a-zA-Z0-9_]*$/i',$base)!==1){
     fwrite(STDERR,"ongoing extras DB test requires the explicit throwaway test DB environment\n");exit(2);
 }
-if(!function_exists('posix_geteuid')||posix_geteuid()!==0||!is_array(posix_getgrnam('eightwest-milepost'))){
-    fwrite(STDERR,"ongoing extras DB test must run as root with the eightwest-milepost group present\n");exit(2);
+if(!function_exists('posix_geteuid')||posix_geteuid()!==0||!is_array(posix_getgrnam('eightwest-milepost'))
+    ||!is_array(posix_getpwnam('mpdeploy'))||!is_array(posix_getgrnam('mpdeploy'))){
+    fwrite(STDERR,"ongoing extras DB test must run as root with the eightwest-milepost group and the mpdeploy user and group present\n");exit(2);
 }
 $gid=(int)posix_getgrnam('eightwest-milepost')['gid'];
 $schema=$base.'_snmp_ongoing_extras';if(preg_match('/^[a-zA-Z0-9_]+$/',$schema)!==1||strlen($schema)>64)exit(2);
@@ -44,13 +46,17 @@ register_shutdown_function(static function()use($cleanup,$root):void{$cleanup($r
 $stateDir=$root.'/state';
 define('MP_SNMP_HEALTH_PILOT_STATE_PATH',$stateDir.'/snmp-health-pilot-window.json');
 define('MP_SNMP_HEALTH_PILOT_STOP_MARKER_PATH',$stateDir.'/snmp-health-pilot-stop-requested');
-define('MP_SNMP_HEALTH_PILOT_OPERATION_LOCK_PATH',$stateDir.'/.snmp-health-pilot-operation.lock');
+/* The operation lock's own contract, relocated: mpdeploy:mpdeploy 0750 deploy-state. Stop holds it. */
+$deployStateDir=$root.'/deploy-state';
+define('MP_SNMP_HEALTH_PILOT_OPERATION_LOCK_PATH',$deployStateDir.'/.snmp-health-pilot-operation.lock');
 
 try{
-    if(!mkdir($root.'/portal/lib',0700,true)||!mkdir($root.'/portal/config',0700,true)||!mkdir($stateDir,0755))
+    if(!mkdir($root.'/portal/lib',0700,true)||!mkdir($root.'/portal/config',0700,true)||!mkdir($stateDir,0755)||!mkdir($deployStateDir,0750))
         throw new RuntimeException('fixture mkdir failed');
     if(!chmod($root,0755)||!chown($stateDir,0)||!chgrp($stateDir,$gid)||!chmod($stateDir,0755))
         throw new RuntimeException('fixture state parent failed');
+    if(!chown($deployStateDir,(int)posix_getpwnam('mpdeploy')['uid'])||!chgrp($deployStateDir,(int)posix_getgrnam('mpdeploy')['gid'])
+        ||!chmod($deployStateDir,0750))throw new RuntimeException('fixture deploy-state parent failed');
     $writeState=static function(array$state)use($stateDir,$gid):void{
         $tmp=$stateDir.'/.state.'.bin2hex(random_bytes(4));
         if(file_put_contents($tmp,json_encode($state,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR))===false
