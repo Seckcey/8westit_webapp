@@ -9,12 +9,15 @@ declare(strict_types=1);
  * name and one place. tests/repo/navigation_map.test.js fails when a screen has no row, when a row names
  * a file that does not exist, or when a parent chain does not end at a rail item.
  *
- * This file requires nothing and reads nothing (no database, no config, no session): every function in
- * it is pure, so the guards and the tests read the same table the shell does.
+ * It reads nothing (no database, no config, no session): every function in it is pure, so the guards
+ * and the tests read the same table the shell does. Its one dependency is settings_access.php, for
+ * mp_settings_platform(), the house-administrator test behind Platform operations; that in turn needs
+ * MP_SINGLE_TENANT_ID (tenancy.php) when it is called.
  *
  * Who is offered a link is decided here only to draw links, exactly as the rail always did. It is never
  * an access check: every page keeps its own sign-in and role check.
  */
+require_once __DIR__ . '/settings_access.php';
 
 /** The rail's two groups, in the order they are drawn, by their data-nav-group name. */
 const MP_SCREEN_GROUPS = ['tools' => 'Technician tools', 'admin' => 'MSP Admin'];
