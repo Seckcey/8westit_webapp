@@ -109,7 +109,7 @@ namespace EightWest.Agent
         public const short MaxDimension = 512;              // clamp for cols/rows on open + resize
         public const int MaxSidLength = 64;
         public const int MaxGrantLength = 512;
-        public const int MaxGrantFutureSecs = 300;          // portal mints exp ≤ now+120; slack only
+        public const int MaxGrantFutureSecs = 150;          // portal mints exp ≤ now+120; slack only
         public const int MaxUsedGrantNonces = 256;
         // Retention margin matches the portal clock-skew allowance. Grant expiry itself
         // remains strict: this extends replay memory, never a grant's authorization window.
@@ -146,7 +146,9 @@ namespace EightWest.Agent
 
         private readonly object _gate = new object();
         private readonly Dictionary<string, Session> _sessions = new Dictionary<string, Session>();
-        private readonly Dictionary<string, long> _usedGrantNonces = new Dictionary<string, long>(StringComparer.Ordinal);
+        // Used-grant memory. Not owned by this object: the service passes one for the whole
+        // process, so rebuilding the realtime client (and this manager) never empties it.
+        private readonly TerminalGrantReplayGuard _replayGuard;
         private readonly ManualResetEventSlim _shutdown = new ManualResetEventSlim(false);
         private readonly Thread _watchdog;
 
@@ -165,8 +167,10 @@ namespace EightWest.Agent
             ITerminalShellSpawner spawner = null,     // test seam (spec §2)
             Func<DateTime> utcNow = null,             // test seam
             string shellCommandLine = null,           // test seam (spec §2 smoke test)
-            Func<TerminalGrantCredentials> terminalCredentialsProvider = null)
+            Func<TerminalGrantCredentials> terminalCredentialsProvider = null,
+            TerminalGrantReplayGuard replayGuard = null)   // default: the process-wide memory
         {
+            _replayGuard = replayGuard ?? TerminalGrantReplayGuard.ProcessWide;
             _tokenProvider = tokenProvider ?? throw new ArgumentNullException(nameof(tokenProvider));
             _sink = sink ?? throw new ArgumentNullException(nameof(sink));
             _spawner = spawner ?? new ConPtyShellSpawner();
@@ -217,9 +221,9 @@ namespace EightWest.Agent
             {
                 var nowUtc = _utcNow();
                 var now = new DateTimeOffset(nowUtc.ToUniversalTime()).ToUnixTimeSeconds();
-                foreach (var nonce in new List<string>(_usedGrantNonces.Keys))
-                    if (_usedGrantNonces[nonce] + GrantReplayClockSkewSecs <= now)
-                        _usedGrantNonces.Remove(nonce);
+                // Every open drops expired entries. This uses the guard's own clock, which cannot
+                // go back; the wall clock read above never decides what is forgotten.
+                _replayGuard.Prune();
 
                 // One credential snapshot authenticates both the grant and its answer.
                 var credentials = _terminalCredentialsProvider();
@@ -229,8 +233,7 @@ namespace EightWest.Agent
                 if (!TryValidateGrant(grant,
                         credentials.KeyHex.Length == 0 ? _tokenProvider() : "",
                         credentials, nowUtc, out snonce, out expiry)
-                    || _usedGrantNonces.ContainsKey(snonce)
-                    || _usedGrantNonces.Count >= MaxUsedGrantNonces)
+                    || _replayGuard.WouldRefuse(snonce, expiry))
                     return TerminalOpenResult.Denied(ReasonGrantInvalid);
 
                 if (_sessions.Count >= MaxSessions || _sessions.ContainsKey(sid))
@@ -238,7 +241,10 @@ namespace EightWest.Agent
 
                 // Consume only a fully validated grant, before any spawn attempt. Neither a
                 // failed spawn nor socket/session teardown makes that authorization reusable.
-                _usedGrantNonces.Add(snonce, expiry);
+                // Check and record are one step in the guard, so two managers alive at once
+                // (the old and the rebuilt realtime client) cannot both use the grant.
+                if (!_replayGuard.TryUse(snonce, expiry, now))
+                    return TerminalOpenResult.Denied(ReasonGrantInvalid);
                 var accepted = credentials.KeyHex.Length == 0 ? TerminalOpenResult.AcceptedResult
                     : TerminalOpenResult.SignedSystem(SystemAckProof(credentials.KeyHex, snonce));
                 var s = new Session { Sid = sid, OpenedAtUtc = nowUtc, LastInputAtUtc = nowUtc };

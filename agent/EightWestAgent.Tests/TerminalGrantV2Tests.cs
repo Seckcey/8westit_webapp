@@ -73,13 +73,13 @@ namespace EightWest.Agent.Tests
             var nowSecs = new DateTimeOffset(Now).ToUnixTimeSeconds();
             var prefix = "v2.42.7.3.system.admin." + VNonce + ".";
             check(valid(Mint(prefix + (nowSecs + 1).ToString(CultureInfo.InvariantCulture)))
-                && valid(Mint(prefix + (nowSecs + 300).ToString(CultureInfo.InvariantCulture))),
+                && valid(Mint(prefix + (nowSecs + TerminalManager.MaxGrantFutureSecs).ToString(CultureInfo.InvariantCulture))),
                 "v2 accepts the same 1-to-300-second remaining window as PHP");
             var invalid = new Dictionary<string, string>
             {
                 ["bad signature"] = VGrant.Substring(0, VGrant.Length - 1) + "0",
                 ["expired"] = Mint(prefix + (nowSecs - 1).ToString(CultureInfo.InvariantCulture)),
-                ["too far in future"] = Mint(prefix + (nowSecs + 301).ToString(CultureInfo.InvariantCulture)),
+                ["too far in future"] = Mint(prefix + (nowSecs + TerminalManager.MaxGrantFutureSecs + 1).ToString(CultureInfo.InvariantCulture)),
                 ["wrong signed agent"] = Mint(payload.Replace("v2.42.", "v2.43.")),
                 ["signed SYSTEM/tech"] = Mint(payload.Replace(".admin.", ".tech.")),
                 ["portal user/tech vector"] = VUser,
@@ -156,6 +156,7 @@ namespace EightWest.Agent.Tests
                     OpenTests(check, invalid);
                     ReplayTests(check, legacy: false);
                     ReplayTests(check, legacy: true);
+                    ReplayGuardTests(check);
                 }
                 else Console.WriteLine("  skip  terminal manager spawn tests: ConPTY unavailable");
                 check(logs.All(line => !line.Contains(VKey) && !line.Contains(VGrant) && !line.Contains(VBearer)),
@@ -417,6 +418,7 @@ namespace EightWest.Agent.Tests
                     { ["relay_host"] = "relay.invalid", ["relay_key"] = "synthetic-public-relay-key" },
                 ["realtime_url"] = "wss://realtime.invalid", ["update"] = update, ["pending_jobs"] = 3,
                 ["patch"] = new Dictionary<string, object> { ["enabled"] = true, ["interval_hours"] = 4 },
+                ["rotate_token"] = true,
             };
             var posts = 0;
             var worker = TestWorker(state, (path, body, auth) =>
@@ -441,6 +443,8 @@ namespace EightWest.Agent.Tests
                         && ReferenceEquals(WorkerField(worker, "_pendingUpdate"), update)
                         && (bool)WorkerField(worker, "_patchEnabled"),
                         "terminal save failure does not skip isolation clearing, realtime, update, policy or pending jobs");
+                    check((bool)WorkerField(worker, "_portalAsksRotation"),
+                        "terminal save failure does not skip the portal's rotate_token directive");
                     check(state.TerminalKey == VKey && state.TerminalAgentId == 42
                         && !TerminalManager.ValidateGrant(V1, VBearer, state.GetTerminalCredentials(), Now),
                         "repeated failed saves retain the authenticated key and prohibit v1");
@@ -448,6 +452,17 @@ namespace EightWest.Agent.Tests
                 check(warnings.Count(s => s.StartsWith("Terminal credentials could not be persisted")) == 2
                     && warnings.Count(s => s.StartsWith("RustDesk relay settings could not be persisted")) == 2,
                     "each failed terminal save logs safely and still reaches RustDesk directive handling");
+                // The directive is read fresh on every heartbeat, also while the save keeps failing:
+                // absent means "not asked", and it comes back when the portal sends it again.
+                response.Remove("rotate_token");
+                check((int)WorkerCall(worker, "Heartbeat") == 3 && !(bool)WorkerField(worker, "_portalAsksRotation"),
+                    "a heartbeat without rotate_token clears the directive, save failure or not");
+                response["rotate_token"] = "true";
+                check((int)WorkerCall(worker, "Heartbeat") == 3 && !(bool)WorkerField(worker, "_portalAsksRotation"),
+                    "only a real boolean true counts as the directive");
+                response["rotate_token"] = true;
+                check((int)WorkerCall(worker, "Heartbeat") == 3 && (bool)WorkerField(worker, "_portalAsksRotation"),
+                    "and it is honoured again on the next failing-save heartbeat that carries it");
                 AgentState.StorageDirectoryOverrideForTests = root;
                 check((int)WorkerCall(worker, "Heartbeat") == 3
                     && AgentState.Load().TerminalKey == VKey && AgentState.Load().TerminalAgentId == 42
@@ -459,7 +474,7 @@ namespace EightWest.Agent.Tests
                 response["terminal_key"] = new string('b', 64);
                 state.IsolationEvent = "synthetic-immediate-event";
                 WorkerCall(worker, "PushHeartbeatQuiet");
-                check(posts == 4 && state.IsolationEvent == "" && state.TerminalKey == new string('b', 64)
+                check(posts == 7 && state.IsolationEvent == "" && state.TerminalKey == new string('b', 64)
                     && !TerminalManager.ValidateGrant(V1, VBearer, state.GetTerminalCredentials(), Now)
                     && !warnings.Any(s => s.StartsWith("Post-repair check-in failed")),
                     "immediate heartbeat continues after a replacement-key save failure without enabling v1");
@@ -484,7 +499,7 @@ namespace EightWest.Agent.Tests
             var held = new TerminalGrantCredentials(VKey, 42);
             var spawner = new FakeSpawner();
             var manager = new TerminalManager(() => VBearer, new NullSink(), spawner, () => Now,
-                terminalCredentialsProvider: () => held);
+                terminalCredentialsProvider: () => held, replayGuard: new TerminalGrantReplayGuard());
             try
             {
                 foreach (var pair in invalid)
@@ -528,6 +543,90 @@ namespace EightWest.Agent.Tests
             finally { manager.Shutdown(); }
         }
 
+        /// <summary>The used-grant memory itself: its own clock, the wall clock stepping back,
+        /// a full memory, and one memory shared by a rebuilt terminal manager.</summary>
+        private static void ReplayGuardTests(Action<bool, string> check)
+        {
+            long n = new DateTimeOffset(Now).ToUnixTimeSeconds();
+            string a = new string('a', 22), b = new string('b', 22), c = new string('c', 22), d = new string('d', 22);
+            check(TerminalManager.MaxGrantFutureSecs == 150,
+                "a grant may expire at most 150 s ahead (the portal mints 120 s or less)");
+
+            long mono = 1000;
+            var guard = new TerminalGrantReplayGuard(() => mono);
+            check(!guard.WouldRefuse(a, n + 60) && guard.Count == 0, "asking about a grant records nothing");
+            check(guard.TryUse(a, n + 60, n) && guard.Count == 1 && guard.WouldRefuse(a, n + 60) && !guard.TryUse(a, n + 60, n),
+                "a grant is used once");
+            check(!guard.TryUse("", n + 60, n) && !guard.TryUse(null, n + 60, n) && guard.Count == 1,
+                "a grant with no nonce is never recorded");
+            mono += 89; guard.Prune();
+            check(guard.Count == 1, "an entry is kept until its own clock reaches expiry plus the margin");
+            mono += 1; guard.Prune();
+            check(guard.Count == 0, "and is forgotten once that clock has passed it");
+
+            // The computer's clock is set back to before the grant's expiry. The grant passes the
+            // ordinary expiry check again, and its entry is gone. It must still be refused.
+            check(guard.WouldRefuse(a, n + 60) && !guard.TryUse(a, n + 60, n + 10) && guard.Count == 0,
+                "a forgotten grant stays refused after the wall clock is set back");
+            check(guard.TryUse(b, n + 10 + 120, n + 10) && guard.Count == 1,
+                "a freshly minted grant still opens after the wall clock was set back");
+            mono -= 500; guard.Prune();
+            check(guard.Count == 1 && guard.WouldRefuse(b, n + 130), "a timer that steps back is held at its highest value");
+            mono += 500;
+
+            // A wall time far in the future, handed in with a grant, is capped at that grant's own
+            // expiry, so it cannot push the floor far ahead and lock the terminal out.
+            check(guard.TryUse(c, n + 300, n + 999999) && guard.TryUse(d, n + 400, n + 300),
+                "a wrong wall time cannot move the floor past the grant's own expiry: the next grant still opens");
+
+            long mono2 = 0;
+            var fullWarnings = new List<string>();
+            var small = new TerminalGrantReplayGuard(() => mono2, 2, fullWarnings.Add);
+            check(small.TryUse(a, n + 120, n) && small.TryUse(b, n + 120, n) && !small.TryUse(c, n + 120, n)
+                  && small.Count == 2 && fullWarnings.Count == 1 && fullWarnings[0].Contains("is full (2)"),
+                "a full memory refuses a new grant instead of forgetting a live one, and logs a warning");
+            check(!small.TryUse(d, n + 120, n) && small.WouldRefuse(d, n + 120) && fullWarnings.Count == 1,
+                "the warning is not repeated for every refusal");
+            mono2 += 60;
+            check(!small.TryUse(c, n + 120, n + 60) && fullWarnings.Count == 2, "it is repeated a minute later while still full");
+            check(!fullWarnings.Any(w => w.Contains(a) || w.Contains(b) || w.Contains(c)), "the warning never carries a nonce");
+            mono2 += 90;
+            check(small.TryUse(c, n + 250, n + 150) && small.Count == 1, "space comes back when the old grants expire");
+            var throwing = new TerminalGrantReplayGuard(() => 0, 1, m => { throw new IOException("synthetic log failure"); });
+            check(throwing.TryUse(a, n + 120, n) && !throwing.TryUse(b, n + 120, n),
+                "a warning that cannot be written does not turn a refusal into an error");
+
+            // One memory, two managers: what the supervisor does when it rebuilds the realtime client.
+            var shared = new TerminalGrantReplayGuard();
+            var credentials = new TerminalGrantCredentials(VKey, 42);
+            var firstSpawner = new FakeSpawner();
+            var secondSpawner = new FakeSpawner();
+            var first = new TerminalManager(() => VBearer, new NullSink(), firstSpawner, () => Now,
+                terminalCredentialsProvider: () => credentials, replayGuard: shared);
+            var second = new TerminalManager(() => VBearer, new NullSink(), secondSpawner, () => Now,
+                terminalCredentialsProvider: () => credentials, replayGuard: shared);
+            var byDefault = new TerminalManager(() => VBearer, new NullSink(), new FakeSpawner(), () => Now);
+            try
+            {
+                check(first.Open("before-rebuild", 80, 24, VGrant).Accepted && firstSpawner.Calls == 1,
+                    "fixture: the grant opens a terminal on the first manager");
+                first.CloseAll(TerminalManager.CloseSocketLost);
+                var again = second.Open("after-rebuild", 80, 24, VGrant);
+                check(!again.Accepted && again.Reason == TerminalManager.ReasonGrantInvalid && secondSpawner.Calls == 0,
+                    "a grant used before the realtime client was rebuilt is refused by the rebuilt one");
+                check(ReferenceEquals(typeof(TerminalManager)
+                        .GetField("_replayGuard", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(byDefault),
+                        TerminalGrantReplayGuard.ProcessWide),
+                    "a manager built without a memory of its own uses the process-wide one");
+            }
+            finally
+            {
+                first.Shutdown();
+                second.Shutdown();
+                byDefault.Shutdown();
+            }
+        }
+
         private static void ReplayTests(Action<bool, string> check, bool legacy)
         {
             var version = legacy ? "v1" : "v2";
@@ -538,10 +637,12 @@ namespace EightWest.Agent.Tests
                 ? TerminalManager.SignGrant(TerminalManager.DeriveTokenHash(VBearer), 42, 7, 3, nonce, exp)
                 : Mint("v2.42.7.3.system.admin." + nonce + "." + exp.ToString(CultureInfo.InvariantCulture));
             var spawner = new FakeSpawner();
+            // This memory's own clock follows the test clock, which only moves forward here. What
+            // happens when the two clocks disagree is covered by ReplayGuardTests.
+            var guard = new TerminalGrantReplayGuard(() => unix(now));
             var manager = new TerminalManager(() => VBearer, new NullSink(), spawner, () => now,
-                terminalCredentialsProvider: () => credentials);
-            Func<int> cached = () => ((Dictionary<string, long>)typeof(TerminalManager)
-                .GetField("_usedGrantNonces", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(manager)).Count;
+                terminalCredentialsProvider: () => credentials, replayGuard: guard);
+            Func<int> cached = () => guard.Count;
             try
             {
                 var expiry = unix(now) + 60;
@@ -600,7 +701,7 @@ namespace EightWest.Agent.Tests
 
             var raceSpawner = new FakeSpawner();
             var raceManager = new TerminalManager(() => VBearer, new NullSink(), raceSpawner, () => Now,
-                terminalCredentialsProvider: () => credentials);
+                terminalCredentialsProvider: () => credentials, replayGuard: new TerminalGrantReplayGuard());
             using (var start = new ManualResetEventSlim(false))
             {
                 try

@@ -6949,11 +6949,11 @@ namespace EightWest.Agent.Tests
             Func<long, string> grantExp = e => TerminalManager.SignGrant(termCredDigest, 42, 7, 3, termSnonce, e);
             Assert(TerminalManager.ValidateGrant(grantExp(grantNowSecs + 1), termCred, grantNow)
                    && TerminalManager.ValidateGrant(grantExp(grantNowSecs + 120), termCred, grantNow)
-                   && TerminalManager.ValidateGrant(grantExp(grantNowSecs + 300), termCred, grantNow),
+                   && TerminalManager.ValidateGrant(grantExp(grantNowSecs + TerminalManager.MaxGrantFutureSecs), termCred, grantNow),
                 "grants inside the pinned validity window validate (portal mints exp ≤ now+120)");
             Assert(!TerminalManager.ValidateGrant(grantExp(grantNowSecs), termCred, grantNow)
                    && !TerminalManager.ValidateGrant(grantExp(grantNowSecs - 1), termCred, grantNow)
-                   && !TerminalManager.ValidateGrant(grantExp(grantNowSecs + 301), termCred, grantNow),
+                   && !TerminalManager.ValidateGrant(grantExp(grantNowSecs + TerminalManager.MaxGrantFutureSecs + 1), termCred, grantNow),
                 "expired and absurd-future grants fail closed");
             Assert(!TerminalManager.ValidateGrant(null, termCred, grantNow)
                    && !TerminalManager.ValidateGrant("", termCred, grantNow)
@@ -7019,7 +7019,8 @@ namespace EightWest.Agent.Tests
             var tmNow = termT0;
             var sink = new FakeTerminalSink();
             var spawner = new FakeTerminalSpawner();
-            var tm = new TerminalManager(() => termCred, sink, spawner, () => tmNow);
+            var tm = new TerminalManager(() => termCred, sink, spawner, () => tmNow,
+                replayGuard: new TerminalGrantReplayGuard());
             Func<long> tmUnix = () => new DateTimeOffset(tmNow).ToUnixTimeSeconds();
             var mintNonce = 0;
             Func<string> mintGrant = () => TerminalManager.SignGrant(termCredDigest, 42, 7, 3,
@@ -7148,7 +7149,7 @@ namespace EightWest.Agent.Tests
                 var smokeSink = new FakeTerminalSink();
                 const string smokeMarker = "milepost-term-smoke-74656d";
                 var smoke = new TerminalManager(() => termCred, smokeSink, null, null,
-                    "cmd.exe /c echo " + smokeMarker);
+                    "cmd.exe /c echo " + smokeMarker, replayGuard: new TerminalGrantReplayGuard());
                 try
                 {
                     var smokeGrant = TerminalManager.SignGrant(termCredDigest, 1, 1, 1, termSnonce,
