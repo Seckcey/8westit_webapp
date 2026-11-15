@@ -35,12 +35,13 @@ $formValue = static function (string $key, string $fallback) use ($error): strin
 $servicesMode = $formValue('services_mode', array_key_exists('monitor_services', $doc) ? 'replace' : 'inherit');
 $devices = mp_customer_monitoring_devices(db(), $tid, $clientId);
 $assignments = policy_load_assignments();
-layout_header('Client monitoring', $user);
+layout_header('Monitoring settings', $user);
 ?>
 <link rel="stylesheet" href="assets/css/customer-monitoring.css?v=<?= e(MP_ASSET_VER) ?>-inherit1">
 <div class="customer-monitoring">
 <?= client_dashboard_lead($user, $client, 'customer_monitoring.php?id=' . $clientId) ?>
-<?php mp_page_head($client['name'] . ' — monitoring', [
+<?php /* Named as its tab in the client's row is; the client's name leads the page in the crumb above. */
+      mp_page_head('Monitoring settings', [
     'summary' => 'Choose what matters for this client. Site, group and computer policies can override these settings.',
 ]); ?>
 <?php if ($error): ?><div class="alert" role="alert"><?= e($error) ?></div><?php endif; ?>

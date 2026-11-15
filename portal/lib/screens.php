@@ -80,11 +80,15 @@ function mp_screens(): array
         // Offered by search only.
         ['deploy.php', 'search', 'clients.php', 'Add computer', 'all', '', 'add a computer install setup link deploy'],
         ['enroll-keys.php', 'search', 'clients.php', 'Enrollment keys', 'admin', '', 'install keys agents'],
-        ['script_library.php', 'search', 'automation.php', 'Script Library', 'admin'],
+        ['script_library.php', 'search', 'automation.php', 'Fix library', 'admin', '', 'script library shared scripts'],
 
         // One client, and one computer of a client.
         ['client.php', '', 'clients.php'],
         ['customer_monitoring.php', '', 'client.php'],
+        // a client's report and its compliance pack are tabs of the client (D7), so they light Clients &
+        // computers, as their crumb says; Reports' list still links to them
+        ['client_report.php', '', 'client.php'],
+        ['compliance_pack.php', '', 'client.php'],
         ['network_integrations.php', '', 'client.php'],
         ['network_device_scan.php', '', 'network_integrations.php'],
         ['network_inventory.php', '', 'network_integrations.php'],
@@ -106,9 +110,6 @@ function mp_screens(): array
         // Protection.
         ['security.php', '', 'bitdefender.php'],
         ['bitdefender_provision_review.php', '', 'bitdefender.php'],
-        // Reports: a client's report and its compliance pack are reached from Reports.
-        ['client_report.php', '', 'reports.php'],
-        ['compliance_pack.php', '', 'reports.php'],
         // Westy.
         ['westy_diag.php', '', 'westy.php'],
         ['westy_queue.php', '', 'westy.php'],

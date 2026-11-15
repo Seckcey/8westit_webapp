@@ -167,12 +167,12 @@ $src = static function (string $rel): string {
 /** [file, strings that must be there, strings that must be gone] */
 $pages = [
     ['public/policies.php',
-        ['See rules for a computer</a>', "<?= mp_tabs('Policies', mp_tab_family('policies', \$user), 'policies.php?tab=' . \$tab) ?>", '<h3>Rule sets</h3>', '<option value="global">All computers</option>', '<option value="device">Computer</option>',
+        ["mp_page_head('Policies', [", "<?= mp_tabs('Policies', mp_tab_family('policies', \$user), 'policies.php?tab=' . \$tab) ?>", '<h3>Rule sets</h3>', '<option value="global">All computers</option>', '<option value="device">Computer</option>',
          "its client's, then the one for all computers. Block lists are the exception: they add up, and a closer rule set can never remove a block set above it.",
          '<h3>Computer groups</h3>', '<div class="row-actions pol-actions">', 'assets/css/fleet-screens.css'],
         ['strongest wins', 'Policy documents', 'Scope type', 'Everyone (global)', 'effective-policy preview', ' beats ', '<h3>Device groups</h3>', '(<code>deny</code>)']],
     ['public/policy_preview.php',
-        ["layout_header('Rules for this computer'", '<h2>Rules for this computer</h2>', '<h2>Rules for a computer</h2>', '>See rules</a>', '<th>Setting</th><th>Value</th><th>Set by</th></tr>',
+        ["layout_header('Rules for this computer'", "mp_page_head('Rules for this computer', [", "mp_page_head('Rules for a computer', [", '>See rules</a>', '<th>Setting</th><th>Value</th><th>Set by</th></tr>',
          '<td><?= e(pv_setting_label((string)$path)) ?>', '<td><?= e(pv_value_plain((string)$path, $val)) ?></td>', 'Combined from: ',
          "its client's, then the one for all computers.", 'the level above keeps the credit.', '<summary>Technical details: stored setting names</summary>',
          'Replaces a rule from higher up', '<summary>Technical details</summary>', '<h3>Rules this computer gets</h3>',
@@ -350,7 +350,7 @@ foreach (['automation_approvals.php', 'automation_closeout.php', 'automation_rev
         "$file shows the Scripts and fixes row with its tab marked");
     words_check(!str_contains($text, 'Back to Automatic Fixes'), "$file no longer says Back to Automatic Fixes");
 }
-words_check(str_contains($src('public/security.php'), '<a href="bitdefender.php">Protection</a>'), 'Computer security links to Protection by its new name');
+words_check(str_contains($src('public/security.php'), "'crumbs' => [['Protection', 'bitdefender.php']]"), 'Detailed reports leads back to Protection, by its crumb');
 // Computer security: the head figures are tiles and the filter is one-click choices. The nine filter values
 // the page accepts are the nine it offers, each once; a figure whose report is not complete is never a number.
 $sec = $src('public/security.php');
@@ -379,7 +379,7 @@ $pinned = [
     'public/automation_approvals.php' => ['Approve this version', 'Confirm reject', "? 'All set!' : ('Setting up \"'"],
     'public/script_catalog.php'       => ["? 'All set!' : ('Setting up \"'"],
     'public/baselines.php'            => ['no <code>alerts.baseline</code> configured', 'alerting</b> is <b>on</b>', "layout_header('Baselines'"],
-    'public/security.php'             => ['<h2>Computer security</h2>', 'pattern="QUICK SCAN"', "hash_equals('QUICK SCAN', \$confirmation)"],
+    'public/security.php'             => ["mp_page_head('Detailed reports', [", "layout_header('Detailed reports'", 'pattern="QUICK SCAN"', "hash_equals('QUICK SCAN', \$confirmation)"],
     // the Fix library's pages are called what their tab is called (D4b)
     'public/script_library.php'       => ["mp_page_head('Fix library', [", "layout_header('Fix library'", '<dt>Publication</dt>', '<dt>Publisher</dt>'],
     'public/script_catalog.php'       => ["mp_page_head('Fix library', [", "layout_header('Fix library'"],

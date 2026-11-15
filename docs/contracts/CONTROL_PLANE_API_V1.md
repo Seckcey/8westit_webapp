@@ -60,6 +60,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | `noc.php` | session-page | Health board: fleet KPIs, per-client health, fleet performance graph (read-only). |
 | `network.php` | session-page | LAN discovery fleet page: discovered nodes by client/network, on-demand scan + Wake-on-LAN queueing (gated by `lan_discovery.enabled`). |
 | `onboarding.php` | session-page | Fact-derived setup checklist for automatically provisioned external admins. |
+| `find_your_way.php` | session-page | "Got it" on Home's one-time "Find your way around" card. POST only, with the form's CSRF token: for a signed-in administrator or technician it writes only that person's own `onboarding_tutorial_state` row in their own tenant (key `find_your_way`), after checking the person belongs to that tenant; saying it twice is the same as once. A GET (or any other method) writes nothing and redirects to Home. Presentation only: it changes what Home shows that one person. |
 | `patches.php` | session-page | Patch & app-update management. |
 | `remote.php` | session-page | Remote access (RustDesk) page. |
 | `reports.php` | session-page | Read-only tenant client directory linking to existing staff-only client_report.php reports. Viewing or filtering the directory does not generate, deliver or share a report. |

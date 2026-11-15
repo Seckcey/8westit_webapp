@@ -58,10 +58,34 @@ layout_header('Get set up', $user);
 </section>
 
 <?php if ($state['agent_seen']): ?>
+<?php /* Setup ends on the new computer's own page, with what Milepost now does for it one click away:
+         connect to it, and its alerts and its updates (the lists, opened on its client). Without a computer
+         of this MSP's own to show (one moved to the house during a suspension), the computer list. */
+      $firstComputer = mp_onboarding_first_computer(db(), $tenantId);
+      $firstClient = $firstComputer !== null && $firstComputer['client_id'] > 0 ? '?client=' . $firstComputer['client_id'] : '';
+      $firstAlerts = 'alerts.php' . $firstClient;
+      $firstUpdates = 'patches.php' . $firstClient;
+      // Connect, worded and offered exactly as the computer's own page offers it, from the same decision
+      // (mp_remote_access_decision()), and never for a computer with no client: remote.php opens a
+      // computer through its client. No button there, no pointer here.
+      $firstConnect = $firstComputer !== null && $firstComputer['client_id'] > 0
+          ? mp_onboarding_remote_label($firstComputer['agent'], mp_remote_access_decision($firstComputer['agent'],
+              mp_remote_latest_receipt(db(), $tenantId, $firstComputer['id']), agent_is_online($firstComputer['agent'])))
+          : ''; ?>
 <section class="card mp-onboarding-success" data-mp-tour="onboarding-success">
   <div class="mp-panel-title">Your first computer is connected</div>
-  <p class="muted">Milepost received its first check-in. You can now see it in your computer list.</p>
-  <p><a class="btn-primary" data-mp-tour="onboarding-dashboard" href="computers.php">Show me my computer</a></p>
+  <p class="muted">Milepost received its first check-in. It now watches the computer for problems and keeps track of its updates.</p>
+  <?php if ($firstComputer !== null): ?>
+  <ul class="mp-onboarding-next">
+    <?php if ($firstConnect !== ''): ?>
+    <li><a href="remote.php?id=<?= (int)$firstComputer['id'] ?>"><?= e($firstConnect) ?></a>: <?= str_starts_with($firstConnect, 'Connect')
+        ? 'work on the computer from Milepost.' : 'what it needs before you can connect to it from Milepost.' ?></li>
+    <?php endif; ?>
+    <li><a href="<?= e($firstAlerts) ?>">Its alerts</a>: when something goes wrong on it, the alert shows up there and in Needs attention.</li>
+    <li><a href="<?= e($firstUpdates) ?>">Its updates</a>: which updates it is waiting for, and when they install.</li>
+  </ul>
+  <?php endif; ?>
+  <p><a class="btn-primary" data-mp-tour="onboarding-computer" href="<?= $firstComputer !== null ? 'agent.php?id=' . (int)$firstComputer['id'] : 'computers.php' ?>">Show me my computer</a></p>
 </section>
 <?php elseif ($state['deployment_created']): ?>
 <section class="card mp-onboarding-wait" data-mp-tour="onboarding-wait">
