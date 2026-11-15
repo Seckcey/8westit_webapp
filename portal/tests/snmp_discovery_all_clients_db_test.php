@@ -128,7 +128,10 @@ try{
  $releaseBy(10,$clearRpm);
 
  /* 5c. A second collector of the admitted client (agent 11, on RPM's network) gets the same health
-       clearance and waits while the admission's collector (agent 10) holds a lease. */
+       clearance and waits while the admission's collector (agent 10) holds a lease. Its profile has
+       the same range as profile 1, and a client's scans never overlap (the older consent would keep
+       scanning), so profile 1's consent is revoked first. */
+ snmp_discovery_consent_revoke($pdo,1,1,1,1);
  snmp_discovery_consent_record($pdo,1,1,7,1,'SCAN 192.168.0.0/24');$pdo->exec('DELETE FROM network_scan_runs');
  $pdo->prepare('UPDATE network_device_poll_state SET next_poll_at=? WHERE tenant_id=1')->execute([$at(60)]);
  $dueSecond=$claim(11);

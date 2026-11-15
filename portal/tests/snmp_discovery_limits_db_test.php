@@ -88,7 +88,8 @@ try{
  /* Daily cap: 24 scans already started on the claim's UTC day (just before it, so never across midnight). */
  $claimDay=$clock->modify('+'.(61*60).' seconds');$midnight=$claimDay->setTime(0,0,0)->format('Y-m-d H:i:s');
  $count=$pdo->prepare('SELECT COUNT(*) FROM network_scan_runs WHERE tenant_id=1 AND queued_at>=?');$count->execute([$midnight]);
- $run=$pdo->prepare("INSERT INTO network_scan_runs(tenant_id,profile_id,collector_agent_id,run_status,queued_at,started_at,finished_at,failure_code)VALUES(1,7,10,'cancelled',?,?,?,'lease_released')");
+ /* The filler runs belong to no collector, so the 10-minute gap between one computer's scans plays no part here. */
+ $run=$pdo->prepare("INSERT INTO network_scan_runs(tenant_id,profile_id,collector_agent_id,run_status,queued_at,started_at,finished_at,failure_code)VALUES(1,7,NULL,'cancelled',?,?,?,'lease_released')");
  for($i=(int)$count->fetchColumn();$i<MP_SNMP_DISCOVERY_DAILY_RUNS;$i++)$run->execute([$at(61*60-60),$at(61*60-60),$at(61*60-59)]);
  lim_t('a tenant gets no more scans once 24 started today',($claim(61*60,$only(1))['status']??'')==='no_assignment');
  $pdo->exec('DELETE FROM network_scan_runs WHERE tenant_id=1 AND profile_id=7');
@@ -98,8 +99,9 @@ try{
  $clearLeases();
  $fresh=static function(int$sec)use($pdo,$at):void{$pdo->prepare('UPDATE agents SET last_seen_at=? WHERE id IN (10,11)')->execute([$at($sec)]);};
 
- /* A failed scan also waits the full hour (the failure backoff of 1/5/15 minutes does not apply beside health). */
- $profile->execute([9,'fails','192.168.0.0/24',360,4096]);$collector->execute([9]);snmp_discovery_consent_record($pdo,1,1,9,1,'ALLOW_NETWORK_SCAN');
+ /* A failed scan also waits the full hour (the failure backoff of 1/5/15 minutes does not apply beside health).
+    Its network is a routed one near the collector, typed ROUTED, so it never overlaps profiles 1 and 6. */
+ $profile->execute([9,'fails','192.168.8.0/24',360,4096]);$collector->execute([9]);snmp_discovery_consent_record($pdo,1,1,9,1,'SCAN 192.168.8.0/24 ROUTED');
  $pdo->prepare("INSERT INTO network_scan_runs(tenant_id,profile_id,collector_agent_id,run_status,failure_code,hosts_attempted,queued_at,started_at,finished_at)VALUES(1,9,10,'failed','timeout',1,?,?,?)")
   ->execute([$at(7200),$at(7200),$at(7260)]);
  $fresh(7260+70*60);
@@ -115,12 +117,13 @@ try{
 
  /* Daily cap across two collectors: a claimed scan counts before its run row exists. */
  $pdo->prepare("INSERT INTO agents(id,tenant_id,client_id,site_id,os_name,agent_version,last_seen_at,capabilities_json,local_ip)VALUES(11,1,1,1,'Microsoft Windows 11','1.26.24',?,'[\"snmp_collector\"]','192.168.0.21')")->execute([$at(5*3600)]);
- $profile->execute([10,'second collector','192.168.0.0/24',360,4096]);
+ /* The second collector's network is a routed one near it, so it never overlaps profiles 1 and 6: only the cap can refuse it. */
+ $profile->execute([10,'second collector','192.168.9.0/24',360,4096]);
  $pdo->exec("INSERT INTO network_collectors(tenant_id,profile_id,agent_id,collector_role,priority_rank,is_enabled)VALUES(1,10,11,'primary',1,1)");
- snmp_discovery_consent_record($pdo,1,1,10,1,'ALLOW_NETWORK_SCAN');
+ snmp_discovery_consent_record($pdo,1,1,10,1,'SCAN 192.168.9.0/24 ROUTED');
  $capAt=5*3600;$fresh($capAt);$capDay=$clock->modify("+$capAt seconds");$capMidnight=$capDay->setTime(0,0,0)->format('Y-m-d H:i:s');
  $count=$pdo->prepare('SELECT COUNT(*) FROM network_scan_runs WHERE tenant_id=1 AND queued_at>=?');$count->execute([$capMidnight]);
- $filler=$pdo->prepare("INSERT INTO network_scan_runs(tenant_id,profile_id,collector_agent_id,run_status,queued_at,started_at,finished_at,failure_code)VALUES(1,7,10,'cancelled',?,?,?,'lease_released')");
+ $filler=$pdo->prepare("INSERT INTO network_scan_runs(tenant_id,profile_id,collector_agent_id,run_status,queued_at,started_at,finished_at,failure_code)VALUES(1,7,NULL,'cancelled',?,?,?,'lease_released')");
  for($i=(int)$count->fetchColumn();$i<MP_SNMP_DISCOVERY_DAILY_RUNS-1;$i++)$filler->execute([$at($capAt-60),$at($capAt-60),$at($capAt-59)]);
  $firstCollector=$claim($capAt,$only(1));
  $secondCollector=snmp_collector_claim($pdo,11,$clock->modify("+$capAt seconds"),$settings,$only(10));
