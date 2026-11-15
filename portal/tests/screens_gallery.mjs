@@ -295,6 +295,8 @@ const SCREEN_STATES = {
   'network_inventory.php': [{ state: 'default', query: 'id=10' },
     { state: 'connected-with-unifi', query: 'id=30', connected: true },
     { state: 'no-devices-yet', query: 'id=60', sso: 'msp-waiting', roles: ['admin'] }],
+  // Device scan (administrators only): one client's page, which the gallery otherwise opened with no client (404).
+  'network_device_scan.php': [{ state: 'default', query: 'id=10' }],
   // The automatic network map: LLDP links, agents and scans (default); LLDP and UniFi together; UniFi
   // uplinks where the saved switches report LLDP unsupported; neither UniFi nor LLDP links (only
   // inferred ones from the network scan's gateway); and the legend's "Show all" opened.
