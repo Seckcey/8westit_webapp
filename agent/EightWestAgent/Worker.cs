@@ -1026,11 +1026,12 @@ namespace EightWest.Agent
             "sensor_rw_canary",
             "sensor_usb_storage",
             "terminal",
+            "terminal_v2_capable",
             "bitdefender_install",
         };
 
-        /// <summary>v2 is ready only with a held key, a trusted numeric identity, and the v2
-        /// verifier shipped here. This runtime capability is never a key-provisioning request.</summary>
+        /// <summary>terminal_v2_capable always requests bootstrap key delivery. terminal_v2 is
+        /// ready only with a held key, a trusted numeric identity, and the v2 verifier shipped here.</summary>
         public static string[] BuildAdvertisedCapabilities(TerminalGrantCredentials credentials)
         {
             return credentials != null && TerminalManager.IsTerminalKey(credentials.KeyHex)

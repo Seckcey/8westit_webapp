@@ -120,6 +120,18 @@ namespace EightWest.Agent.Tests
             check(valid(Mint(payload.Replace("v2.42.", "v2.042."))),
                 "leading-zero decimal identity matches PHP while preserving signed payload bytes");
 
+            foreach (var candidate in new[] { null, new TerminalGrantCredentials("", 0),
+                new TerminalGrantCredentials("", 42), new TerminalGrantCredentials(VKey, 0),
+                new TerminalGrantCredentials(VKey, -1), new TerminalGrantCredentials("malformed", 42),
+                credentials })
+            {
+                var caps = Worker.BuildAdvertisedCapabilities(candidate);
+                check(caps.Count(c => c == "terminal_v2_capable") == 1,
+                    "every credential state advertises terminal_v2_capable exactly once");
+                check(caps.Contains("terminal_v2") == ReferenceEquals(candidate, credentials),
+                    "only a valid key with a trusted positive identity advertises terminal_v2");
+            }
+
             var logs = new List<string>();
             var oldLog = Log.SinkForTests;
             var oldDiagnostics = RuntimeDiagnostics.DiagnosticSinkForTests;
@@ -147,13 +159,31 @@ namespace EightWest.Agent.Tests
             AgentState.StorageDirectoryOverrideForTests = root;
             try
             {
+                var json = new JavaScriptSerializer();
+                // Check unbound state too: pinning an existing id must not mask type coercion.
+                foreach (var badJson in new[] { "null", "\"42\"", "42.0", "4.2e1", "42.5", "true", "false",
+                    "0", "-1", "-2147483649", "9223372036854775808", "[42]", "{\"id\":42}" })
+                {
+                    var unbound = new AgentState();
+                    var malformed = json.Deserialize<Dictionary<string, object>>("{\"agent_id\":" + badJson + "}");
+                    check(!unbound.ApplyTerminalHeartbeat("https://portal.invalid", malformed)
+                        && unbound.TerminalAgentId == 0 && unbound.TerminalKey == "",
+                        "an unbound agent ignores non-positive or non-integer JSON identity: " + badJson);
+                }
+
                 var state = AgentState.NormalizeLoaded(new AgentState { TerminalKey = null, TerminalAgentId = -1 });
                 check(state.TerminalKey == "" && state.TerminalAgentId == 0, "older state loads with no terminal key or identity");
-                var response = new Dictionary<string, object> { ["terminal_key"] = VKey, ["agent_id"] = 42 };
+                var response = json.Deserialize<Dictionary<string, object>>(json.Serialize(
+                    new Dictionary<string, object> { ["terminal_key"] = VKey, ["agent_id"] = 42, ["rotate_token"] = false }));
                 check(!state.ApplyTerminalHeartbeat("http://portal.invalid", response) && state.TerminalKey == "",
                     "plain HTTP cannot provision a terminal key");
                 check(!Worker.BuildAdvertisedCapabilities(state.GetTerminalCredentials()).Contains("terminal_v2"),
                     "keyless heartbeat never advertises terminal_v2");
+                var bootstrap = HeartbeatBody(state);
+                check(((string[])bootstrap["capabilities"]).Count(c => c == "terminal_v2_capable") == 1
+                    && !((string[])bootstrap["capabilities"]).Contains("terminal_v2")
+                    && (string)bootstrap["terminal_key_id"] == "",
+                    "actual first heartbeat requests bootstrap with an empty key id and no readiness claim");
                 check(state.ApplyTerminalHeartbeat("https://portal.invalid", response), "HTTPS heartbeat stores its key and numeric identity");
                 var loaded = AgentState.Load();
                 check(loaded.TerminalKey == VKey && loaded.TerminalAgentId == 42, "terminal key and identity survive a state.json reload");
@@ -168,16 +198,39 @@ namespace EightWest.Agent.Tests
                         && state.TerminalKey == VKey, "malformed heartbeat key preserves the held key and downgrade refusal");
                 check(!state.ApplyTerminalHeartbeat("https://portal.invalid", new Dictionary<string, object>())
                     && state.TerminalKey == VKey, "omitted heartbeat key preserves the stored key");
-                foreach (var bad in new object[] { null, "43", 43.0, true, -1, new[] { 43 } })
+                foreach (var bad in new object[] { null, "43", 43.0, 43.5m, true, 0, 0L, -1, -1L, new[] { 43 } })
                     check(!state.ApplyTerminalHeartbeat("https://portal.invalid", new Dictionary<string, object> { ["agent_id"] = bad })
                         && state.TerminalAgentId == 42, "identity must be a positive JSON integer");
 
-                var worker = new Worker();
-                typeof(Worker).GetField("_state", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(worker, state);
-                var body = (Dictionary<string, object>)typeof(Worker)
-                    .GetMethod("BuildHeartbeatBody", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(worker, null);
-                check((string)body["terminal_key_id"] == VLabel && ((string[])body["capabilities"]).Contains("terminal_v2"),
-                    "actual heartbeat body carries the portal key label and runtime capability");
+                var storedBytes = File.ReadAllBytes(Path.Combine(root, "state.json"));
+                foreach (var conflict in new[] {
+                    new Dictionary<string, object> { ["agent_id"] = 43 },
+                    new Dictionary<string, object> { ["agent_id"] = 43L, ["terminal_key"] = VKey },
+                    new Dictionary<string, object> { ["agent_id"] = 43, ["terminal_key"] = new string('b', 64) } })
+                {
+                    check(!state.ApplyTerminalHeartbeat("https://portal.invalid", conflict)
+                        && state.TerminalAgentId == 42 && state.TerminalKey == VKey,
+                        "a different response identity cannot replace the pinned identity or its key");
+                    var persisted = AgentState.Load();
+                    check(persisted.TerminalAgentId == 42 && persisted.TerminalKey == VKey
+                        && storedBytes.SequenceEqual(File.ReadAllBytes(Path.Combine(root, "state.json"))),
+                        "identity conflict leaves durable terminal credentials unchanged");
+                    var held = state.GetTerminalCredentials();
+                    check(TerminalManager.ValidateGrant(VGrant, VBearer, held, Now)
+                        && !TerminalManager.ValidateGrant(Mint(VGrant.Substring(0, VGrant.LastIndexOf('.'))
+                            .Replace("v2.42.", "v2.43.")), VBearer, held, Now)
+                        && !TerminalManager.ValidateGrant(V1, VBearer, held, Now),
+                        "identity conflict preserves own-agent validation, other-agent refusal and keyed v1 refusal");
+                }
+                check(!state.ApplyTerminalHeartbeat("https://portal.invalid", new Dictionary<string, object>
+                    { ["agent_id"] = 42L, ["rotate_token"] = false }) && state.TerminalKey == VKey,
+                    "matching identity with an omitted key preserves credentials without rewriting state");
+
+                var body = HeartbeatBody(state);
+                check((string)body["terminal_key_id"] == VLabel
+                    && ((string[])body["capabilities"]).Count(c => c == "terminal_v2") == 1
+                    && ((string[])body["capabilities"]).Count(c => c == "terminal_v2_capable") == 1,
+                    "actual post-bootstrap heartbeat carries the portal key label and both capabilities exactly once");
                 check(!new JavaScriptSerializer().Serialize(body).Contains(VKey) && !body.ContainsKey("terminal_key"),
                     "actual heartbeat request never contains the key");
 
@@ -187,6 +240,32 @@ namespace EightWest.Agent.Tests
                 File.WriteAllText(Path.Combine(root, "state.json"), "{truncated");
                 check(AgentState.Load().TerminalKey == VKey, "atomic backup recovery retains a held key and downgrade refusal");
                 check(Directory.GetFiles(root, "state.json.tmp.*").Length == 0, "no secret-bearing temporary file remains after save");
+
+                AgentState.StorageDirectoryOverrideForTests = Path.Combine(root, "identity-first");
+                var identityFirst = new AgentState();
+                var idResponse = json.Deserialize<Dictionary<string, object>>("{\"agent_id\":2147483648,\"rotate_token\":true}");
+                check(identityFirst.ApplyTerminalHeartbeat("https://portal.invalid", idResponse)
+                    && AgentState.Load().TerminalAgentId == 2147483648L && identityFirst.TerminalKey == "",
+                    "a positive 64-bit JSON integer can establish identity before key delivery");
+                check(!identityFirst.ApplyTerminalHeartbeat("https://portal.invalid", response)
+                    && identityFirst.TerminalAgentId == 2147483648L && identityFirst.TerminalKey == "",
+                    "identity is pinned even before a key arrives; another identity's key is not adopted");
+                check(identityFirst.ApplyTerminalHeartbeat("https://portal.invalid", new Dictionary<string, object>
+                    { ["agent_id"] = 2147483648L, ["terminal_key"] = VKey })
+                    && Worker.BuildAdvertisedCapabilities(identityFirst.GetTerminalCredentials()).Contains("terminal_v2"),
+                    "a matching pinned identity can receive its first key on a later heartbeat");
+
+                AgentState.StorageDirectoryOverrideForTests = Path.Combine(root, "key-first");
+                var keyFirst = new AgentState();
+                check(keyFirst.ApplyTerminalHeartbeat("https://portal.invalid", new Dictionary<string, object>
+                    { ["terminal_key"] = VKey }) && keyFirst.TerminalAgentId == 0
+                    && !TerminalManager.ValidateGrant(VGrant, VBearer, keyFirst.GetTerminalCredentials(), Now)
+                    && keyFirst.TerminalAgentId == 0,
+                    "a valid signed grant cannot supply the missing trusted identity");
+                check(keyFirst.ApplyTerminalHeartbeat("https://portal.invalid", new Dictionary<string, object>
+                    { ["agent_id"] = 42 }) && keyFirst.TerminalKey == VKey
+                    && TerminalManager.ValidateGrant(VGrant, VBearer, keyFirst.GetTerminalCredentials(), Now),
+                    "only the later HTTPS heartbeat binds a key-first agent's trusted identity");
 
                 // Force persistence failure without touching any machine directory.
                 AgentState.StorageDirectoryOverrideForTests = Path.Combine(root, "blocked");
@@ -212,6 +291,14 @@ namespace EightWest.Agent.Tests
                 AgentState.StorageDirectoryOverrideForTests = oldRoot;
                 if (Directory.Exists(root)) Directory.Delete(root, true);
             }
+        }
+
+        private static Dictionary<string, object> HeartbeatBody(AgentState state)
+        {
+            var worker = new Worker();
+            typeof(Worker).GetField("_state", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(worker, state);
+            return (Dictionary<string, object>)typeof(Worker)
+                .GetMethod("BuildHeartbeatBody", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(worker, null);
         }
 
         private static void OpenTests(Action<bool, string> check, Dictionary<string, string> invalid)

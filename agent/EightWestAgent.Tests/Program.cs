@@ -2589,7 +2589,7 @@ namespace EightWest.Agent.Tests
 
             Console.WriteLine("== Phase 6 R3: advertised capability set (compile-time constant, version-pinned) ==");
             var caps = Worker.AdvertisedCapabilities;
-            Assert(caps.Length == 23, "exactly 23 capabilities advertised after the 2D Bitdefender installer ships");
+            Assert(caps.Length == 24, "exactly 24 baseline capabilities advertised with terminal v2 bootstrap support");
             Assert(caps.Distinct().Count() == caps.Length, "no duplicate capability keys");
             Assert(caps.All(c => c == c.ToLowerInvariant() && c.Length > 0
                     && c.All(ch => char.IsLower(ch) || ch == '_' || char.IsDigit(ch))),
@@ -2618,6 +2618,8 @@ namespace EightWest.Agent.Tests
                 "the exact-device LLDP topology capability is advertised (1.20.0+)");
             Assert(caps.Contains("terminal"),
                 "the 6.4 real-time ConPTY terminal capability is advertised (1.24.0+)");
+            Assert(caps.Contains("terminal_v2_capable") && !caps.Contains("terminal_v2"),
+                "the baseline advertises terminal v2 bootstrap support while readiness requires runtime credentials");
             Assert(!caps.Contains("sensor_script_signals"),
                 "the planned 6.1 sensor is NOT advertised before it exists (honesty pin)");
 

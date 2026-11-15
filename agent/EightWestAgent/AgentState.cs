@@ -412,8 +412,8 @@ namespace EightWest.Agent
 
         /// <summary>Consume only the HTTPS heartbeat's terminal fields. Persist before publishing
         /// them to the RT thread; absent/malformed keys never erase a held key or allow v1 again.
-        /// agent_id is an integration dependency: the portal must supply its numeric identity
-        /// over this authenticated channel for the v2 agent-id comparison to be possible.</summary>
+        /// The first positive integer agent_id from this authenticated channel is pinned. A
+        /// conflicting identity rejects the entire terminal credential update, including its key.</summary>
         public bool ApplyTerminalHeartbeat(string portalUrl, Dictionary<string, object> response)
         {
             Uri origin;
@@ -421,15 +421,21 @@ namespace EightWest.Agent
                 || origin.Scheme != Uri.UriSchemeHttps || response == null) return false;
             lock (FileGate)
             {
-                var nextKey = TerminalKey ?? "";
+                var nextId = TerminalAgentId;
                 object value;
+                if (response.TryGetValue("agent_id", out value)
+                    && (value is int || value is long) && Convert.ToInt64(value) > 0)
+                {
+                    var receivedId = Convert.ToInt64(value);
+                    // Never rebind an established identity or pair its key with another agent.
+                    // Keep the held credentials intact, including the prohibition on v1 fallback.
+                    if (nextId > 0 && receivedId != nextId) return false;
+                    nextId = receivedId;
+                }
+                var nextKey = TerminalKey ?? "";
                 if (response.TryGetValue("terminal_key", out value)
                     && value is string && TerminalManager.IsTerminalKey((string)value))
                     nextKey = (string)value;
-                var nextId = TerminalAgentId;
-                if (response.TryGetValue("agent_id", out value)
-                    && (value is int || value is long) && Convert.ToInt64(value) > 0)
-                    nextId = Convert.ToInt64(value);
                 if (nextKey == (TerminalKey ?? "") && nextId == TerminalAgentId) return false;
                 var oldKey = TerminalKey;
                 var oldId = TerminalAgentId;
