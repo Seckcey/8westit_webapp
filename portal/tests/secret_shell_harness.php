@@ -48,6 +48,7 @@ const MP_SENSITIVE_POLL_ENDPOINTS = ['setup_status.php'];
 $portal = dirname(__DIR__);
 $webRoot = $portal . '/public';
 require_once $portal . '/lib/settings_access.php';
+require_once $portal . '/lib/screens.php';   // the one list of screens the rail reads
 require_once $portal . '/lib/suite_preferences.php';
 
 /* ── Stand-ins for what the shell reads from the rest of the app. ───────────────────────────────── */

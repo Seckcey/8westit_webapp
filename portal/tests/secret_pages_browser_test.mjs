@@ -46,6 +46,7 @@ define('MP_ASSET_VER', 'fixture');
 define('MP_SINGLE_TENANT_ID', 1);
 const MP_SENSITIVE_POLL_ENDPOINTS = ['setup_status.php'];
 require_once ${php(path.join(portal, 'lib', 'settings_access.php'))};
+require_once ${php(path.join(portal, 'lib', 'screens.php'))};
 require_once ${php(path.join(portal, 'lib', 'suite_preferences.php'))};
 function e($v): string { return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8'); }
 function cfg(string $key, $default = null) { return ['base_url' => 'https://portal.example.test'][$key] ?? $default; }

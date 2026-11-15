@@ -13,7 +13,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { REPO_ROOT } = require('./_helpers');
+const { REPO_ROOT, screens } = require('./_helpers');
 
 const IN_CI = process.env.GITHUB_ACTIONS === 'true';
 const readN = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
@@ -69,7 +69,7 @@ test('baselines.php is a read-only session page folding through the pure lib', (
   // page itself, and the rail marks Health board while it is open.
   assert.match(RENDER, /'health' => \[\['Now', 'noc\.php'\], \['Unusual behaviour', 'baselines\.php'\]\]/, 'the Health board row must link the page');
   assert.match(readN('portal/public/noc.php'), /mp_tabs\('Health board', mp_tab_family\('health', \$user\), 'noc\.php'\)/, 'Health board must draw that row');
-  assert.match(RENDER, /'baselines\.php' => 'noc\.php',/, 'the rail must mark Health board on the page');
+  assert.equal(screens().byFile['baselines.php'].lit, 'noc.php', 'the rail must mark Health board on the page');
 });
 
 test('the rollup reader passes the CANONICAL bucket enum value (regression: 2026-07-19)', () => {

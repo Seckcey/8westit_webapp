@@ -3,11 +3,12 @@
  * Navigation map guard: every screen has a place, and search is visible.
  *
  * A screen is a file under portal/public/ that draws a page. It must be one of:
- *   - a rail item (a link printed by layout_header() in portal/lib/render.php);
- *   - a known child of a rail item (a row of the mp_nav_active() map, so the rail highlights the
- *     item the screen is reached from);
+ *   - a row of the one list of screens, mp_screens() in portal/lib/screens.php (audit D, D5): a rail
+ *     item, or a screen whose chain of parents ends at the rail item it lights, so the rail highlights
+ *     the item the screen is reached from;
  *   - on the explicit list below of pages that deliberately draw no rail (sign-in and first run).
- * A new screen that is none of these fails here, so nobody lands on a page that lights nothing up.
+ * A new screen that is none of these fails here, so nobody lands on a page that lights nothing up. A
+ * row whose file does not exist fails too, and so does a parent chain that never reaches the rail.
  *
  * It also pins the shell's search: a visible field in the top bar that opens the Ctrl/Cmd-K palette,
  * a palette whose page names come from the rail's own list, and results named in the product's words.
@@ -19,7 +20,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
-const { REPO_ROOT } = require('./_helpers');
+const { REPO_ROOT, screens } = require('./_helpers');
 
 const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
 const PUBLIC_DIR = path.join(REPO_ROOT, 'portal', 'public');
@@ -55,19 +56,12 @@ const NAV = (() => {
   const start = RENDER.indexOf('<nav class="topnav"');
   return RENDER.slice(start, RENDER.indexOf('</nav>', start));
 })();
-const railLinks = [...NAV.matchAll(/mp_nav_link\('([^']+)', '([^']+)', '([^']+)'/g)]
-  .map(([, href, icon, label]) => ({ href, icon, label: label.replace(/&amp;/g, '&').replace(/&nbsp;/g, ' ') }));
+// The one list of screens, as the shell reads it (the real functions run on the pure file).
+const TABLE = screens();
+const railLinks = TABLE.rail.map((s) => ({ href: s.file, icon: s.icon, label: s.label }));
 const railHrefs = railLinks.map((l) => l.href);
-
-const MAP = (() => {
-  const fn = RENDER.slice(RENDER.indexOf('function mp_nav_active('), RENDER.indexOf('function mp_account_menu('));
-  const map = {};
-  for (const [, child, parent] of fn.matchAll(/'([A-Za-z0-9_.-]+\.php)' => '([A-Za-z0-9_.-]+\.php)'/g)) {
-    assert.ok(!(child in map), `mp_nav_active() lists ${child} twice`);
-    map[child] = parent;
-  }
-  return map;
-})();
+// Every other screen, by the rail item it lights.
+const MAP = Object.fromEntries(TABLE.screens.filter((s) => !railHrefs.includes(s.file)).map((s) => [s.file, s.lit]));
 
 const all = phpFiles(PUBLIC_DIR);
 const source = Object.fromEntries(all.map((f) => [f, read(`portal/public/${f}`)]));
@@ -81,6 +75,10 @@ test('the rail and the highlight map were found (coverage self-test)', () => {
   assert.ok(Object.keys(MAP).length >= 30, `expected the whole highlight map, found ${Object.keys(MAP).length} rows`);
   assert.ok(shellScreens.length >= 55, `expected every shell screen, found ${shellScreens.length}`);
   assert.equal(new Set(railHrefs).size, railHrefs.length, 'a page appears once in the rail');
+  assert.equal(new Set(TABLE.screens.map((s) => s.file)).size, TABLE.screens.length, 'mp_screens() lists each screen once');
+  assert.match(RENDER, /require_once __DIR__ \. '\/screens\.php';/, 'the shell loads the one list of screens');
+  assert.match(RENDER, /function mp_nav_active\(\): string\n\{\n    return mp_screen_rail_item\(basename\(\(string\)\(\$_SERVER\['SCRIPT_NAME'\] \?\? ''\)\)\);\n\}/,
+    'the lit item is read from the table, not from a second, hand-kept map');
   assert.equal(new Set(shellScreens).size, shellScreens.length,
     'two screens share a file name; the highlight map could not tell them apart');
   assert.ok(shellPaths.includes('api/admin/android_enrollment.php'), 'screens in sub-folders are covered too');
@@ -89,8 +87,8 @@ test('the rail and the highlight map were found (coverage self-test)', () => {
 test('every screen that draws the shell is a rail item or a known child of one', () => {
   const homeless = shellScreens.filter((f) => !railHrefs.includes(f) && !(f in MAP));
   assert.deepEqual(homeless, [],
-    'these screens light nothing in the rail. Add each to the mp_nav_active() map in portal/lib/render.php '
-    + 'under the rail item it is reached from (or give it a rail link if it is a new everyday destination)');
+    'these screens light nothing in the rail. Add each to mp_screens() in portal/lib/screens.php with the '
+    + 'screen it is reached from as its parent (or give it a place in the rail if it is a new everyday destination)');
 });
 
 test('the highlight map points only at real rail items and real screens', () => {
@@ -101,6 +99,13 @@ test('the highlight map points only at real rail items and real screens', () => 
   }
   for (const href of railHrefs) {
     assert.ok(shellScreens.includes(href), `the rail links ${href}, which is not a screen that draws the shell`);
+  }
+  for (const s of TABLE.screens) {
+    assert.ok(s.parent === '' || s.parent in TABLE.byFile, `${s.file}'s parent ${s.parent} is not a screen of mp_screens()`);
+    assert.equal(s.parent === '', railHrefs.includes(s.file), `${s.file}: a rail item has no parent, and every other screen has one`);
+    assert.ok(['rail', 'tools', 'admin', 'search', ''].includes(s.place) && ['all', 'staff', 'admin', 'house'].includes(s.show),
+      `${s.file}: a known place and audience`);
+    assert.equal(s.label === '', s.place === '', `${s.file}: a screen has a label exactly when it is linked (the rail, a group, or search)`);
   }
 });
 
@@ -113,23 +118,31 @@ test('pages that draw their own document without the rail are a short, explicit 
 });
 
 test('All computers highlights itself and each group opens for the pages inside it', () => {
-  assert.ok(railHrefs.includes('computers.php') && !('computers.php' in MAP),
+  assert.ok(railHrefs.includes('computers.php') && !('computers.php' in MAP) && TABLE.byFile['computers.php'].lit === 'computers.php',
     'computers.php must select its own rail item, never Clients & computers');
-  const groups = [...NAV.matchAll(/\$(mp\w+Pages) = \[([^\]]+)\];[\s\S]*?<details class="nav-advanced" data-nav-group="(\w+)"<\?= in_array\(\$mpActive, \$(mp\w+Pages), true\) \? ' open data-nav-current' : '' \?>>([\s\S]*?)<\/details>/g)];
-  assert.deepEqual(groups.map((g) => g[3]), ['tools', 'admin'], 'the rail has the tools group, then the admin group');
-  for (const [, listName, list, name, usedName, body] of groups) {
-    assert.equal(listName, usedName, `the ${name} group opens from its own page list`);
-    const listed = [...list.matchAll(/'([^']+\.php)'/g)].map((m) => m[1]);
-    const inside = [...body.matchAll(/mp_nav_link\('([^']+)'/g)].map((m) => m[1]);
-    assert.deepEqual(listed, inside, `the ${name} group must open for exactly the pages it contains, in order`);
-    assert.doesNotMatch(body, /<span class="nav-sec">/, `the ${name} group has no sub-labels`);
+  assert.deepEqual(Object.entries(TABLE.groups), [['tools', 'Technician tools'], ['admin', 'MSP Admin']], 'the rail has the tools group, then the admin group');
+  // The rail draws a group around one run of its items, so a group's items must sit together in the table.
+  const places = TABLE.rail.map((s) => s.place);
+  for (const group of Object.keys(TABLE.groups)) {
+    const first = places.indexOf(group);
+    const last = places.lastIndexOf(group);
+    assert.ok(first >= 0 && places.slice(first, last + 1).every((p) => p === group), `the ${group} group's items are one run in mp_screens()`);
   }
-  assert.match(NAV, /<summary><span class="nav-group-label">Technician tools<\/span><\?= mp_nav_chevron\(\) \?><\/summary>/);
-  assert.match(NAV, /<summary><span class="nav-group-label">MSP Admin<\/span><\?= mp_nav_chevron\(\) \?><\/summary>/);
-  assert.ok(NAV.indexOf('data-nav-group="tools"') < NAV.search(/\(\$u\['role'\] \?\? ''\) === 'admin'/),
-    'the tools group is drawn for everyone; only the admin group sits inside the admin role test');
-  assert.ok(NAV.indexOf("mp_nav_link('tenants.php'") > NAV.indexOf('mp_settings_platform($u)'),
-    'Platform operations stays inside the house-administrator test');
+  assert.ok(places.indexOf('tools') < places.indexOf('admin'), 'Technician tools comes before MSP Admin');
+  assert.match(NAV, /<\?php if \(\$mpGroup !== '' && \(\$mpRail\[\$mpAt - 1\]\['place'\] \?\? ''\) !== \$mpScreen\['place'\]\): \?>/, 'a group opens at its first item');
+  assert.match(NAV, /<\?php if \(\$mpGroup !== '' && \(\$mpRail\[\$mpAt \+ 1\]\['place'\] \?\? ''\) !== \$mpScreen\['place'\]\): \?>\n    <\/div>\n    <\/details>/,
+    'and closes after its last');
+  assert.match(NAV, /\$mpGroupPages = array_column\(array_filter\(\$mpRail, static fn\(array \$s\): bool => \$s\['place'\] === \$mpScreen\['place'\]\), 'file'\);/);
+  assert.match(NAV, /<details class="nav-advanced" data-nav-group="<\?= e\(\$mpScreen\['place'\]\) \?>"<\?= in_array\(\$mpActive, \$mpGroupPages, true\) \? ' open data-nav-current' : '' \?>>/,
+    'a group opens for exactly the pages it contains');
+  assert.match(NAV, /<summary><span class="nav-group-label"><\?= e\(\$mpGroup\) \?><\/span><\?= mp_nav_chevron\(\) \?><\/summary>/);
+  assert.doesNotMatch(NAV, /<span class="nav-sec">/, 'a group has no sub-labels');
+  for (const s of TABLE.rail) {
+    if (s.place === 'tools') assert.equal(s.show, 'all', `${s.file}: the tools group is drawn for everyone`);
+    if (s.place === 'admin') assert.equal(s.show, 'admin', `${s.file}: the MSP Admin group is drawn for administrators only`);
+  }
+  assert.deepEqual(TABLE.byFile['tenants.php'].offered, ['house'], 'Platform operations stays inside the house-administrator test');
+  assert.ok(TABLE.rail.findIndex((s) => s.file === 'tenants.php') > places.lastIndexOf('admin'), 'Platform operations comes after MSP Admin');
 });
 
 test('a group remembers being opened, in the browser only', () => {
@@ -162,15 +175,17 @@ test('the rail never shows a second number for Needs attention', () => {
     'Alerts keeps the open-alert count it always had');
   assert.equal((RENDER.match(/alerts_attention_count\(\)/g) || []).length, 1, 'the shell reads the attention count once');
   assert.equal((RENDER.match(/alerts_open_count\(\)/g) || []).length, 1, 'the shell reads the open-alert count once');
-  assert.match(NAV, /mp_nav_link\('work_queue\.php', 'alerts', 'Needs attention', \$mpActive, '', \$attentionAlerts, 'Alerts need attention', true\)/,
+  assert.match(NAV, /\$mpCounts = \['attention' => \[\$attentionAlerts, 'Alerts need attention', true\], 'alerts' => \[\$openAlerts, \$openAlertsLabel, false\]\];/,
     'Needs attention gets a dot: Home and the page show the full item count, and the rail must not show a different one');
+  assert.match(NAV, /mp_nav_link\(\$mpScreen\['file'\], \$mpScreen\['icon'\], e\(\$mpScreen\['label'\]\), \$mpActive, \$mpScreen\['class'\], \$mpCount, \$mpCountLabel, \$mpCountDot\);/);
+  assert.deepEqual(TABLE.screens.filter((s) => s.badge !== '').map((s) => [s.file, s.badge, s.class]),
+    [['work_queue.php', 'attention', ''], ['alerts.php', 'alerts', 'nav-alerts']], 'only Needs attention carries the dot and only Alerts the count');
   assert.doesNotMatch(NAV, /work_queue_snapshot|patch_fleet|rt_presence|alerts_list\(/, 'the shell never builds the work snapshot');
   const linkFn = RENDER.slice(RENDER.indexOf('function mp_nav_link('), RENDER.indexOf('function mp_nav_pages('));
   assert.match(linkFn, /if \(\$badge > 0 && \$dotOnly\) \{\s*echo '<span class="nav-dot" title="' \. e\(\$badgeLabel\) \. '"><span class="mp-visually-hidden">, ' \. e\(\$badgeLabel\) \. '<\/span><\/span>';/,
     'the dot carries no digits, only its meaning in words');
   assert.match(SHELL_CSS, /\.nav-dot \{[^}]*background:var\(--rail-count\)\}/);
-  assert.match(NAV, /mp_nav_link\('alerts\.php', 'alert', 'Alerts', \$mpActive, 'nav-alerts', \$openAlerts, \$openAlertsLabel\)/);
-  assert.ok(NAV.indexOf('$attentionAlerts =') < NAV.indexOf("mp_nav_link('work_queue.php'"), 'the count is read before the link that shows it');
+  assert.ok(NAV.indexOf('$attentionAlerts =') < NAV.indexOf('mp_nav_link($mpScreen'), 'the count is read before the link that shows it');
   assert.match(SHELL_CSS, /\.nav-alerts \.nav-badge \{background:var\(--rail-count-quiet\);color:var\(--rail-count-quiet-ink\)\}/,
     'the count on Alerts is the quiet pill, drawn from tokens');
   assert.match(APP_CSS, /--rail-count-quiet:rgba\(255,255,255,\.14\); --rail-count-quiet-ink:#FFFFFF;/);
@@ -229,15 +244,15 @@ test('search is visible in the top bar and opens the palette', () => {
 
 test('the palette names pages as the rail does and finds computers, people and clients', () => {
   assert.match(PALETTE, /\$pages = mp_nav_pages\(\$u\);/, 'the page list is the rail list, so a page has one name');
-  const pagesFn = RENDER.slice(RENDER.indexOf('function mp_nav_pages('), RENDER.indexOf('function layout_header('));
-  for (const { href, label } of railLinks) {
-    assert.ok(pagesFn.includes(`'${href}'`) && pagesFn.includes(`'${label}'`),
-      `mp_nav_pages() must list ${href} as "${label}", exactly as the rail does`);
-  }
+  assert.match(RENDER, /function mp_nav_pages\(array \$u\): array\n\{\n    return array_map\('mp_screen_search_page', mp_screens_rail\(\$u\)\);\n\}/,
+    "search's rail pages are the rail's own rows, by the same names, for the same people");
+  assert.match(PALETTE, /foreach \(mp_screens_search_only\(\$u\) as \$screen\) \$pages\[\] = mp_screen_search_page\(\$screen\);/,
+    'and the pages reached from a button come from the same table');
   for (const stale of ['Dashboard', 'Work Queue', 'Add Computers', 'My account', "'Assistant'", "'NOC'", "'Bitdefender'", "'Automatic Fixes'", "'Users'"]) {
     assert.ok(!PALETTE.includes(stale), `the palette still uses the retired page name ${stale}`);
+    assert.ok(!TABLE.screens.some((s) => s.label === stale.replace(/'/g, '')), `mp_screens() still uses the retired page name ${stale}`);
   }
-  assert.match(PALETTE, /\['label' => 'Add computer', 'href' => 'deploy\.php'/);
+  assert.deepEqual([TABLE.byFile['deploy.php'].label, TABLE.byFile['deploy.php'].place], ['Add computer', 'search']);
   assert.match(PALETTE, /FROM clients c WHERE c\.tenant_id = \? ORDER BY c\.name LIMIT 500/, 'clients are results, read for this MSP only');
   assert.match(PALETTE, /a\.hostname, a\.display_name, a\.last_user, a\.last_seen_at, a\.heartbeat_secs/,
     'host name, signed-in person and check-in time come from the row the palette already reads');

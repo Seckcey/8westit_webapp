@@ -47,11 +47,12 @@ function lift_function(string $src, string $name): string
 $root = sys_get_temp_dir() . '/mp-palette-data-' . bin2hex(random_bytes(8));
 mkdir($root . '/public', 0700, true); mkdir($root . '/lib', 0700);
 register_shutdown_function(static function () use ($root): void {
-    foreach (['public/palette_data.php', 'lib/render.php', 'lib/tenancy.php', 'lib/realtime.php', 'lib/settings_access.php', 'run.php'] as $file) { @unlink($root . '/' . $file); }
+    foreach (['public/palette_data.php', 'lib/render.php', 'lib/tenancy.php', 'lib/realtime.php', 'lib/settings_access.php', 'lib/screens.php', 'run.php'] as $file) { @unlink($root . '/' . $file); }
     @rmdir($root . '/public'); @rmdir($root . '/lib'); @rmdir($root);
 });
 copy(__DIR__ . '/../public/palette_data.php', $root . '/public/palette_data.php');
 copy(__DIR__ . '/../lib/settings_access.php', $root . '/lib/settings_access.php');
+copy(__DIR__ . '/../lib/screens.php', $root . '/lib/screens.php');   // the one list of screens, as render.php loads it
 
 $render = (string)file_get_contents(__DIR__ . '/../lib/render.php');
 $stub = <<<'PHP'
@@ -59,6 +60,7 @@ $stub = <<<'PHP'
 declare(strict_types=1);
 const MP_SINGLE_TENANT_ID = 1;
 require_once __DIR__ . '/settings_access.php';
+require_once __DIR__ . '/screens.php';
 class TenantScopeMissing extends RuntimeException {}
 class TenantNotScoped extends RuntimeException {}
 function enforce_https(): void {}

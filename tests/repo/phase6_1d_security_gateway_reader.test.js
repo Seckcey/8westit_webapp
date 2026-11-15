@@ -5,7 +5,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { REPO_ROOT } = require('./_helpers');
+const { REPO_ROOT, screens } = require('./_helpers');
 
 const IN_CI = process.env.GITHUB_ACTIONS === 'true';
 const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
@@ -43,7 +43,8 @@ test('the release gate is literal-true, default-off, allowlisted, and separately
   assert.match(RENDER, /in_array\(\(string\)\(\$u\['role'\]\s*\?\?\s*''\),\s*\['admin', 'tech'\],\s*true\)/);
   // The branded destination stays discoverable while disabled. Provider reads retain their
   // server-side configuration gate; navigation is not a provider permission boundary.
-  assert.match(RENDER, /mp_nav_link\('bitdefender\.php', 'security', 'Protection'/);
+  const protection = screens().byFile['bitdefender.php'];
+  assert.deepEqual([protection.place, protection.icon, protection.label, protection.offered], ['rail', 'security', 'Protection', ['house', 'admin', 'tech']]);
   assert.match(PAGE, /mp_security_gateway_config\(\$rawConfig\) === null/);
 });
 
