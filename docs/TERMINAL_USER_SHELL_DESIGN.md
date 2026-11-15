@@ -169,6 +169,28 @@ The fix ships with the agent work (PR 3):
   key. It logs a plain line and tries again on the next start.
 - **Order:** the portal (`verify_agent.php`) and the RT box must accept hello v2 before agent 1.27.0 ships,
   or 1.27.0 agents fall back to HTTPS polling until they do.
+- **The marker can be taken back.** It is revoked when a heartbeat reports a version below 1.27.0 (an older
+  build sends its raw token to the RT backend again), and when a raw-token hello arrives that carries the
+  agent's current token (that token has now reached the backend). A hello-v2 agent without the marker is
+  told `rotate_token` in its heartbeat response and re-enrolls again; it retries at most once an hour and
+  logs whether the portal refused the key or could not be reached. A wrong hello-v2 credential changes
+  nothing, so it cannot be used to strip an agent's marker.
+- **Key bootstrap.** A new agent advertises `terminal_v2_capable` from the start. The portal sends the
+  terminal key to an agent that is capable and carries the marker whenever the reported `terminal_key_id`
+  is missing or wrong. `terminal_v2` is stored only with the current key id, and that stored capability
+  (with the marker) is what a v2 grant is minted on. `terminal_v2_capable` proves nothing.
+- **The heartbeat response carries the integer `agent_id`,** so the agent can check that a grant names it
+  (the agent otherwise knows only its GUID).
+- **What a database read gives away.** `rt_cred` is computed from `agents.auth_token_hash`, so anyone who can
+  read that column can forge a realtime hello for that agent (connect as it on the realtime channel). They
+  still cannot call the portal's agent endpoints, which need the token itself, and with #974 a realtime
+  connection cannot choose what a computer runs. No pepper is added for now; a database read is already
+  outside what this design defends against.
+- **Follow-up, not built:** job results still return through the realtime backend (`cmd_result` →
+  `job_result.php`). A hostile backend could misreport a result. Moving results to HTTPS is recorded here
+  as a later change; it matters far less than choosing what runs.
+- **The agent's data folder** (`%ProgramData%\8WestIT\Agent`, which holds the token) is set to SYSTEM and
+  Administrators only, and verified, at every service start.
 
 A close is matched to its own open by a session reference (a one-way label of the session nonce carried
 in the `terminal_open` row), not by "this person's latest open", so two sessions on one computer cannot be

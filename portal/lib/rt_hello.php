@@ -70,13 +70,58 @@ function mp_enroll_capabilities_json(string $agentVersion): ?string
     return json_encode([MP_TOKEN_ROTATED_MARKER]);
 }
 
+/** PURE: true for a parseable agent version below the first hello-v2 version. '' or junk is false. */
+function mp_version_below_hello_v2(string $agentVersion): bool
+{
+    $v = trim($agentVersion);
+    return preg_match('/^[0-9]+\.[0-9]+\.[0-9]+$/D', $v) === 1 && version_compare($v, MP_RT_HELLO_V2_MIN_VERSION, '<');
+}
+
+/** PURE: true for a parseable agent version that sends hello v2. '' or junk is false. */
+function mp_version_sends_hello_v2(string $agentVersion): bool
+{
+    $v = trim($agentVersion);
+    return preg_match('/^[0-9]+\.[0-9]+\.[0-9]+$/D', $v) === 1 && version_compare($v, MP_RT_HELLO_V2_MIN_VERSION, '>=');
+}
+
+/**
+ * PURE: does this heartbeat still count as a rotated agent? A stored marker is honoured only while
+ * the agent does not report a version below hello v2: an older build sends its raw token to the RT
+ * backend again, so the token is no longer one the backend never saw.
+ */
+function mp_heartbeat_rotated(?string $storedJson, string $reportedVersion): bool
+{
+    return mp_token_rotated($storedJson) && !mp_version_below_hello_v2($reportedVersion);
+}
+
 /**
  * PURE: the heartbeat's marker step. An agent's own claim of the marker is dropped; a marker the
- * portal stored (set by enroll.php) is kept. Returns the capability list to store.
+ * portal stored (set by enroll.php) is kept only while it still holds ($rotated, above).
  */
-function mp_heartbeat_keep_rotation(array $claimed, ?string $storedJson): array
+function mp_heartbeat_keep_rotation(array $claimed, bool $rotated): array
 {
     $caps = array_values(array_filter($claimed, static fn($c) => $c !== MP_TOKEN_ROTATED_MARKER));
-    if (mp_token_rotated($storedJson)) $caps[] = MP_TOKEN_ROTATED_MARKER;
+    if ($rotated) $caps[] = MP_TOKEN_ROTATED_MARKER;
     return $caps;
+}
+
+/**
+ * PURE: a stored capabilities_json with the rotation marker removed (canonical JSON list), for a
+ * revocation write. A cell that is not a JSON list becomes '[]'.
+ */
+function mp_capabilities_without_rotation(?string $storedJson): string
+{
+    $caps = json_decode((string)$storedJson, true);
+    if (!is_array($caps)) $caps = [];
+    $caps = array_values(array_filter($caps, static fn($c) => is_string($c) && $c !== MP_TOKEN_ROTATED_MARKER));
+    return (string)json_encode($caps, JSON_UNESCAPED_SLASHES);
+}
+
+/**
+ * PURE: should the heartbeat tell the agent to rotate its token (re-enroll once)? Yes for a
+ * hello-v2 version that does not carry the marker: it never rotated, or the marker was revoked.
+ */
+function mp_rotation_needed(string $agentVersion, bool $rotated): bool
+{
+    return !$rotated && mp_version_sends_hello_v2($agentVersion);
 }

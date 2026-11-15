@@ -57,9 +57,19 @@ if ($helloV2) {
     $stmt->execute([$hash]);
     $a = $stmt->fetch();
     if (!$a) json_out(['ok' => false, 'error' => 'unknown token']);
-    // A rotated agent never sends its raw token to the RT backend; a raw-token hello for it means
-    // someone else holds that token. Refuse it the same way as an unknown token.
-    if (mp_token_rotated($a['capabilities_json'] ?? null)) json_out(['ok' => false, 'error' => 'unknown token']);
+    // A rotated agent never sends its raw token to the RT backend. A raw-token hello that carries
+    // its CURRENT token means that token has now reached the backend (a leak, or a downgraded
+    // build). So the marker no longer holds: revoke it (the agent is then told to rotate again on
+    // its next heartbeat, which retires this token), record it, and refuse this hello like an
+    // unknown token. Only a hello that proves the token does this; a wrong credential changes nothing.
+    if (mp_token_rotated($a['capabilities_json'] ?? null)) {
+        $revokedTenant = tenant_of_agent($a);
+        tenant_bind($revokedTenant);
+        $revoke = db()->prepare('UPDATE agents SET capabilities_json = ? WHERE id = ? AND tenant_id = ? AND auth_token_hash = ?');
+        $revoke->execute([mp_capabilities_without_rotation((string)$a['capabilities_json']), (int)$a['id'], $revokedTenant, $hash]);
+        audit(null, (int)$a['id'], 'token_rotation_revoked', 'reason=raw_token_hello');
+        json_out(['ok' => false, 'error' => 'unknown token']);
+    }
 }
 
 // The tenant derives from the AUTHENTICATED device row (T-1 §4 Kind B — the token is the proof),

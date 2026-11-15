@@ -202,7 +202,11 @@ try {
         $used = $pdo->prepare('UPDATE enrollment_keys SET use_count = use_count + 1 WHERE id = ? AND is_active = 1');
         $used->execute([$ek['id']]);
         if ($used->rowCount() !== 1) throw new TenantLifecycleInvalid('enrollment key changed during use');
-        audit(null, $agentId, $existing ? 'enroll_reattach' : 'enroll', 'host=' . $hostname);
+        // An existing agent_uid re-enrolling replaces its token. The row says which version asked and
+        // whether the token-rotation marker was recorded (the version is the agent's own claim).
+        audit(null, $agentId, $existing ? 'enroll_reattach' : 'enroll', 'host=' . $hostname
+            . ($existing ? ' version=' . (preg_match('/^[0-9]+\.[0-9]+\.[0-9]+$/D', $ver) === 1 ? $ver : 'unknown')
+                . ' rotated=' . ($enrollCaps !== null ? 'yes' : 'no') : ''));
         mp_audit_write($pdo, $tenantId, null, $agentId, 'enrollment_receipt',
             mp_enrollment_receipt_detail((int)$ek['id'], (int)$ek['client_id']), null, true);
         mp_cp_enrollment_consume($pdo, $tenantId, (int)$ek['id'], time());

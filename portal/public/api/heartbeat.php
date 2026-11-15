@@ -82,22 +82,32 @@ if ($macHeartbeat) $rdPass = '';
 $capJson = '';
 $termKeyToSend = '';
 $capabilityStorageKey = 'capabilities_json';
+// The token-rotation marker (lib/rt_hello.php) is enroll.php's alone. It is honoured only while
+// the agent does not report a version below hello v2: an older build sends its raw token to the RT
+// backend again. In that case the stored marker is revoked here, whatever else this heartbeat says.
+$storedCaps  = $agent['capabilities_json'] ?? null;
+$rotated     = mp_heartbeat_rotated($storedCaps, $ver);
+$revokeMarker = mp_token_rotated($storedCaps) && !$rotated;
 if (isset($in['capabilities']) && is_array($in['capabilities'])) {
     $capSet = mp_capabilities_sanitize($in['capabilities']);
     // The terminal key for grant v2 (docs/TERMINAL_USER_SHELL_DESIGN.md §5): 'terminal_v2' is
     // stored only while the agent reports the id of its current term_key; otherwise it is stripped
     // and the key goes back in THIS response (HTTPS, bearer-authenticated, never the realtime
     // socket). Neither the key nor the request/response body is logged or audited.
-    // The rotation marker is enroll.php's alone: never taken from the agent, kept when stored. The
-    // terminal key goes only to an agent that carries it (its token never reached the RT backend).
-    $rotated = mp_token_rotated($agent['capabilities_json'] ?? null);
+    // The terminal key goes only to an agent that carries the marker (its token never reached the
+    // RT backend) and says it can hold one ('terminal_v2_capable').
     [$capSet, $termKeyToSend] = mp_term_heartbeat_key($capSet, $in['terminal_key_id'] ?? null,
         $rotated ? mp_term_agent_key($agent) : '');
-    $capSet = mp_heartbeat_keep_rotation($capSet, $agent['capabilities_json'] ?? null);
+    $capSet = mp_heartbeat_keep_rotation($capSet, $rotated);
     // An explicit [] is meaningful: this build reports no execution surface, so clear any
     // capability set retained from an older installation. Only an ABSENT key preserves storage.
     $enc = json_encode(array_values($capSet), JSON_UNESCAPED_SLASHES);
     if ($enc !== false && strlen($enc) <= 4000) $capJson = $enc;
+}
+if ($revokeMarker) {
+    // No capability list in this heartbeat (or it could not be stored): still take the marker off.
+    if ($capJson === '') $capJson = mp_capabilities_without_rotation($storedCaps);
+    audit(null, (int)$agent['id'], 'token_rotation_revoked', 'reason=older_version');
 }
 
 // Phase 6.1c: MEASURED isolation state (founder-ruled D5 "Option B" — the badge follows the
@@ -294,6 +304,12 @@ $macStoredCredential = null;
 $ws = rt_agent_ws_url();
 if ($ws !== '') $resp['realtime_url'] = $ws;
 if ($termKeyToSend !== '') $resp['terminal_key'] = $termKeyToSend;   // only when the reported id is missing or wrong
+// The agent knows its GUID, not its integer id; a terminal grant names the integer id, so the agent
+// needs it to check that a grant is for itself. Sent only in this bearer-authenticated response.
+$resp['agent_id'] = (int)$agent['id'];
+// A hello-v2 agent without the marker (never rotated, or revoked) is told to rotate its token: one
+// re-enrollment with its enrollment key. The agent paces its own retries.
+if (mp_rotation_needed($ver !== '' ? $ver : (string)($agent['agent_version'] ?? ''), $rotated)) $resp['rotate_token'] = true;
 
 // Resolve from the committed current row under the same lock used by hold/resume.
 // Old clients ignore the unchanged directive format; current version prevents repeat offers.

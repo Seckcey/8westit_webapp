@@ -45,11 +45,29 @@ hello_check(mp_enroll_capabilities_json('') === null && mp_enroll_capabilities_j
 hello_check(mp_token_rotated('["token_rotated_v2"]') && mp_token_rotated('["exec","token_rotated_v2"]'), 'a stored marker is seen');
 hello_check(!mp_token_rotated(null) && !mp_token_rotated('') && !mp_token_rotated('[]') && !mp_token_rotated('{"token_rotated_v2":1}')
     && !mp_token_rotated('not json'), 'nothing else counts as the marker');
-hello_check(mp_heartbeat_keep_rotation(['exec', 'token_rotated_v2'], null) === ['exec'], 'an agent cannot claim the marker');
-hello_check(mp_heartbeat_keep_rotation(['exec', 'terminal'], '["token_rotated_v2"]') === ['exec', 'terminal', 'token_rotated_v2'],
+hello_check(mp_heartbeat_keep_rotation(['exec', 'token_rotated_v2'], false) === ['exec'], 'an agent cannot claim the marker');
+hello_check(mp_heartbeat_keep_rotation(['exec', 'terminal'], true) === ['exec', 'terminal', 'token_rotated_v2'],
     'a stored marker survives the heartbeat');
-hello_check(mp_heartbeat_keep_rotation(['token_rotated_v2', 'token_rotated_v2'], '["token_rotated_v2"]') === ['token_rotated_v2'],
+hello_check(mp_heartbeat_keep_rotation(['token_rotated_v2', 'token_rotated_v2'], true) === ['token_rotated_v2'],
     'the marker is stored once');
-hello_check(mp_heartbeat_keep_rotation([], '["exec"]') === [], 'no stored marker, none added');
+hello_check(mp_heartbeat_keep_rotation([], false) === [], 'no stored marker, none added');
+
+// Revocation: an older build sends its raw token to the RT backend again, so the marker no longer holds.
+hello_check(mp_heartbeat_rotated('["token_rotated_v2"]', '1.27.0') && mp_heartbeat_rotated('["token_rotated_v2"]', '1.30.0'),
+    'a stored marker holds for a hello-v2 version');
+hello_check(mp_heartbeat_rotated('["token_rotated_v2"]', ''), 'a heartbeat that reports no version does not revoke');
+hello_check(!mp_heartbeat_rotated('["token_rotated_v2"]', '1.26.24') && !mp_heartbeat_rotated('["token_rotated_v2"]', '1.0.0'),
+    'a heartbeat from a version below 1.27.0 revokes the marker');
+hello_check(!mp_heartbeat_rotated('["exec"]', '1.27.0') && !mp_heartbeat_rotated(null, '1.27.0'), 'no stored marker is never rotated');
+hello_check(mp_version_below_hello_v2('1.26.24') && !mp_version_below_hello_v2('1.27.0') && !mp_version_below_hello_v2('')
+    && !mp_version_below_hello_v2('junk') && !mp_version_below_hello_v2('1.26'), 'only a parseable older version counts as older');
+hello_check(mp_capabilities_without_rotation('["exec","token_rotated_v2","terminal"]') === '["exec","terminal"]'
+    && mp_capabilities_without_rotation('["token_rotated_v2"]') === '[]' && mp_capabilities_without_rotation(null) === '[]'
+    && mp_capabilities_without_rotation('not json') === '[]' && mp_capabilities_without_rotation('["exec", "token_rotated_v2"]') === '["exec"]',
+    'the revocation write removes only the marker');
+hello_check(mp_rotation_needed('1.27.0', false) && mp_rotation_needed('1.28.3', false), 'a hello-v2 agent without the marker is told to rotate');
+hello_check(!mp_rotation_needed('1.27.0', true), 'a rotated agent is not told to rotate');
+hello_check(!mp_rotation_needed('1.26.24', false) && !mp_rotation_needed('', false) && !mp_rotation_needed('junk', false),
+    'an older or unknown version is never told to rotate');
 
 echo "RT hello v2: $count checks passed\n";

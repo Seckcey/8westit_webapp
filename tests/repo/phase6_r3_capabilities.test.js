@@ -49,7 +49,7 @@ test('the hermetic capability suite passes', (t) => {
   assert.match(stdout, /PHASE 6 R3 CAPABILITY TESTS PASSED/, stdout);
 });
 
-test('the registry is the closed universe: 41 rows, one planned zero-support row, exactly 31 recorded minimums', () => {
+test('the registry is the closed universe: 42 rows, one planned zero-support row, exactly 32 recorded minimums', () => {
   const rows = LIB.match(/=> \['label' =>/g) || [];
   // 6.1b b1: count moved 14 -> 15 (sensor_rw_canary); b2 moved its min null -> 1.12.0.
   // 6.2b: count moved 15 -> 16 (sensor_usb_storage); min moved 5 -> 6 (1.15.0 recorded).
@@ -66,7 +66,9 @@ test('the registry is the closed universe: 41 rows, one planned zero-support row
   // min 27 -> 30, each Mac-only at 0.6.0 so no Windows or Linux job can inherit them.
   // Signed terminal open adds terminal_v2 (40 -> 41), min 30 -> 31 (1.27.0 = the first build that speaks
   // grant v2 and signs its open answer, docs/TERMINAL_USER_SHELL_DESIGN.md); Windows-only.
-  assert.equal(rows.length, 41, `registry must hold exactly 41 capability rows (found ${rows.length})`);
+  // terminal_v2_capable (41 -> 42), min 31 -> 32: the agent can hold a terminal key. It only asks the portal
+  // to send one; the stored terminal_v2 (kept with the current key id) is what a v2 grant is minted on.
+  assert.equal(rows.length, 42, `registry must hold exactly 42 capability rows (found ${rows.length})`);
   assert.match(LIB, /'sensor_script_signals' => \['label' => '[^']*\(6\.1, planned\)'/,
     'the planned Phase 6.1 sensor row must ship in the registry (the zero-support honesty proof)');
   assert.match(LIB, /'snmp_collector'\s+=> \['label' => '[^']*\(7\.3\)'[^\n]*'min_version' => '1\.17\.0'/,
@@ -85,7 +87,7 @@ test('the registry is the closed universe: 41 rows, one planned zero-support row
   assert.match(LIB, /'action_host_isolate' => \['label' => '[^']*\(6\.1c\)'/,
     'the 6.1c governed-isolation row must ship in the registry');
   const mins = LIB.match(/'min_version' => '[^']+'/g) || [];
-  assert.equal(mins.length, 31, `exactly the thirty-one code-documented minimums may be recorded (found ${mins.length})`);
+  assert.equal(mins.length, 32, `exactly the thirty-two code-documented minimums may be recorded (found ${mins.length})`);
   for (const key of ['macos_rustdesk_managed_credential', 'macos_rustdesk_attended', 'macos_westy_companion']) {
     assert.match(LIB, new RegExp(`'${key}' => \\[[^\\n]*'platforms' => \\['macos'\\][^\\n]*'min_version' => '0\\.6\\.0'`),
       `${key} is a Mac-only 0.6.0 capability`);

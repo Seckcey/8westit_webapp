@@ -317,6 +317,38 @@ namespace EightWest.Agent
             return ProductionRoot;
         }
 
+        /// <summary>
+        /// Make %ProgramData%\8WestIT and %ProgramData%\8WestIT\Agent machine-only (the exact policy
+        /// the staging path installs: owner SYSTEM, protected DACL, SYSTEM + Administrators full
+        /// control) and verify it. Never throws. Returns false with a short reason when the folders
+        /// cannot be adopted or verified. Under a test override nothing on the real machine is touched.
+        /// </summary>
+        public static bool TrySecureAgentDataDirectories(out string reason)
+        {
+            if (RootDirectoryOverrideForTests != null || AgentState.StorageDirectoryOverrideForTests != null)
+            {
+                reason = "test_override";
+                return true;
+            }
+            try
+            {
+                if (!TryValidateGenericDirectoryChain(ProgramDataRoot, out reason))
+                { reason = "programdata_unsafe:" + reason; return false; }
+                if (!TryValidateUnmanagedBaseForManagedChild(ProgramDataRoot, out reason))
+                { reason = "programdata_policy_unsafe:" + reason; return false; }
+                var order = ManagedDirectoryOrder(ProgramDataRoot);
+                SecureManagedDirectory(order[0]);   // 8WestIT
+                SecureManagedDirectory(order[1]);   // 8WestIT\Agent
+                reason = "ok";
+                return true;
+            }
+            catch (Exception ex)
+            {
+                reason = "failed:" + RuntimeDiagnostics.SafeToken(ex.Message, 80);
+                return false;
+            }
+        }
+
         private static void SecureManagedDirectory(string directory)
         {
             if (File.Exists(directory))

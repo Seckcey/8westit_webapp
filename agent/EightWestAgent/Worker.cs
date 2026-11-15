@@ -228,6 +228,15 @@ namespace EightWest.Agent
                     // the source in place until the new x64 MSI has committed so rollback is lossless.
                     var fileMigration = LegacyConfigFileMigration.TryMigrate();
                     RuntimeDiagnostics.Phase("legacy_config_migration_checked", fileMigration.SafeSummary());
+                    // The data folder holds state.json (the bearer token). Make %ProgramData%\8WestIT and
+                    // \Agent SYSTEM + Administrators only at every start, and verify it, instead of
+                    // only when an installer is first staged.
+                    string dataAclReason;
+                    bool dataAclOk = ProtectedRuntimeStaging.TrySecureAgentDataDirectories(out dataAclReason);
+                    RuntimeDiagnostics.Phase("agent_data_acl_checked", dataAclReason);
+                    if (!dataAclOk)
+                        Log.Warn("The agent's data folder could not be restricted to SYSTEM and Administrators ("
+                            + dataAclReason + "). Its files may be readable by signed-in users.");
                     _cfg = Config.Load();
                     RuntimeDiagnostics.Phase("config_loaded",
                         "portal_configured=" + (!string.IsNullOrEmpty(_cfg.PortalUrl) ? "true" : "false"));
@@ -271,7 +280,7 @@ namespace EightWest.Agent
                     }
                     else
                     {
-                        RotateTokenForHelloV2();
+                        RotateTokenForHelloV2(portalAsks: false);
                     }
 
                     // Optional identity-only broker. It never runs UI or returns the
@@ -554,28 +563,71 @@ namespace EightWest.Agent
         /// expired or inactive key), the current token is kept, the agent works as before, and the
         /// rotation is tried again on the next start. It is recorded only after it succeeds.
         /// </summary>
-        private void RotateTokenForHelloV2()
+        private void RotateTokenForHelloV2(bool portalAsks)
         {
-            if (string.Equals(_state.TokenRotatedForVersion, Version, StringComparison.Ordinal)) return;
-            if (!string.IsNullOrEmpty(_state.TokenRotatedForVersion)) return; // already rotated on an earlier hello-v2 version
+            bool rotated = !string.IsNullOrEmpty(_state.TokenRotatedForVersion);
+            if (!RotationDue(rotated, portalAsks, DateTime.UtcNow, _nextRotationAttemptUtc)) return;
+            _nextRotationAttemptUtc = DateTime.UtcNow + RotationRetryInterval;
             if (string.IsNullOrEmpty(_cfg.EnrollKey))
             {
-                Log.Warn("Token rotation skipped: no enrollment key is configured. Keeping the current token.");
+                Log.Warn(RotationFailureText("no_key"));
                 return;
             }
-            Log.Info("Rotating the agent token once for the new realtime sign-in.");
+            Log.Info(portalAsks
+                ? "The portal asked this computer to renew its agent token. Renewing it now."
+                : "Rotating the agent token once for the new realtime sign-in.");
             if (Enroll())
             {
                 _state.TokenRotatedForVersion = Version;
                 _state.Save();
+                _portalAsksRotation = false;
                 Log.Info("Token rotated.");
             }
             else
             {
-                Log.Warn("Token rotation skipped: the portal refused the enrollment key (it may be expired or inactive). "
-                    + "Keeping the current token; will try again on the next start.");
+                Log.Warn(RotationFailureText(_lastEnrollFailure));
             }
         }
+
+        /// <summary>How long to wait between rotation attempts (start, then the main loop).</summary>
+        public static readonly TimeSpan RotationRetryInterval = TimeSpan.FromHours(1);
+
+        /// <summary>
+        /// PURE: is a token rotation due now? It is owed while this installation has never rotated,
+        /// or whenever the portal asks (it revoked the marker). Attempts are spaced out, so an
+        /// expired enrollment key cannot turn into a request every heartbeat.
+        /// </summary>
+        public static bool RotationDue(bool rotated, bool portalAsks, DateTime nowUtc, DateTime nextAttemptUtc)
+            => (portalAsks || !rotated) && nowUtc >= nextAttemptUtc;
+
+        /// <summary>
+        /// PURE: the plain log line for a rotation that did not happen, by its real cause:
+        /// "refused" (the portal answered and said no), "unreachable" (no answer), "no_key".
+        /// </summary>
+        public static string RotationFailureText(string cause)
+        {
+            const string tail = " Keeping the current token; will try again in about an hour.";
+            if (cause == "no_key")
+                return "Token rotation skipped: no enrollment key is configured on this computer." + tail;
+            if (cause != null && cause.StartsWith("refused", StringComparison.Ordinal))
+                return "Token rotation skipped: the portal refused the enrollment key (it may be expired or inactive)." + tail;
+            if (cause == "unreachable")
+                return "Token rotation skipped: the portal could not be reached." + tail;
+            return "Token rotation skipped: enrollment did not complete." + tail;
+        }
+
+        /// <summary>PURE: classify an enrollment failure for the log: an HTTP 4xx is the portal
+        /// refusing; anything else (timeouts, DNS, 5xx) is the portal not being reachable.</summary>
+        public static string EnrollFailureCause(Exception ex)
+        {
+            var api = ex as ApiException;
+            if (api != null && api.StatusCode >= 400 && api.StatusCode < 500) return "refused";
+            return "unreachable";
+        }
+
+        private string _lastEnrollFailure = "";              // "refused" | "unreachable" (set by Enroll)
+        private volatile bool _portalAsksRotation;          // heartbeat "rotate_token"
+        private DateTime _nextRotationAttemptUtc = DateTime.MinValue;
 
         private bool Enroll()
         {
@@ -599,6 +651,7 @@ namespace EightWest.Agent
                 {
                     RuntimeDiagnostics.Phase("enrollment_failed", "reason=portal_rejected");
                     Log.Error("Enroll rejected by the portal.");
+                    _lastEnrollFailure = "refused";
                     return false;
                 }
 
@@ -632,6 +685,7 @@ namespace EightWest.Agent
             {
                 RuntimeDiagnostics.Phase("enrollment_failed", RuntimeDiagnostics.DescribeException(ex));
                 Log.Error("Enroll error: " + RuntimeDiagnostics.DescribeException(ex));
+                _lastEnrollFailure = EnrollFailureCause(ex);
                 return false;
             }
         }
@@ -743,6 +797,8 @@ namespace EightWest.Agent
 
             var heartbeat = _runtimeTestHooks?.Heartbeat;
             var pending = heartbeat != null ? heartbeat() : Heartbeat();
+            // After a good heartbeat: rotate the token if it is still owed, at most once an hour.
+            if (heartbeat == null) RotateTokenForHelloV2(_portalAsksRotation);
             if (!_coreHealthy)
             {
                 _coreHealthy = true;
@@ -796,6 +852,10 @@ namespace EightWest.Agent
             // re-enrolling (old agents ignore the key).
             var advertised = Str(resp, "realtime_url");
             if (!string.IsNullOrEmpty(advertised)) _advertisedRtUrl = advertised;
+
+            // The portal says when this agent's token has not been rotated for hello v2 (it never
+            // rotated, or the portal revoked the marker). Overwritten each cycle.
+            _portalAsksRotation = resp.ContainsKey("rotate_token") && resp["rotate_token"] is bool && (bool)resp["rotate_token"];
 
             // The portal advertises the "update" directive on heartbeat too. Overwrite each
             // cycle (null when absent), so a no-update heartbeat clears any prior directive.

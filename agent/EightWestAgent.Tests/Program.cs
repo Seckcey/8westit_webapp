@@ -5947,6 +5947,41 @@ namespace EightWest.Agent.Tests
                     "a rotated token gives a different hello credential");
             }
 
+            Console.WriteLine("== Token rotation: owed once, retried hourly, with the real cause logged ==");
+            {
+                var rotationNow = new DateTime(2026, 11, 15, 12, 0, 0, DateTimeKind.Utc);
+                Assert(Worker.RotationDue(rotated: false, portalAsks: false, nowUtc: rotationNow, nextAttemptUtc: DateTime.MinValue),
+                    "an installation that never rotated owes a rotation");
+                Assert(!Worker.RotationDue(true, false, rotationNow, DateTime.MinValue), "one that rotated owes nothing");
+                Assert(Worker.RotationDue(true, true, rotationNow, DateTime.MinValue), "unless the portal asks (it revoked the marker)");
+                Assert(!Worker.RotationDue(false, true, rotationNow, rotationNow.AddMinutes(30)), "an attempt is not repeated before the retry time");
+                Assert(Worker.RotationDue(false, true, rotationNow, rotationNow), "and is repeated once the retry time is reached");
+                Assert(Worker.RotationRetryInterval == TimeSpan.FromHours(1), "attempts are an hour apart");
+                Assert(Worker.EnrollFailureCause(new ApiException(403, "no")) == "refused"
+                       && Worker.EnrollFailureCause(new ApiException(429, "slow down")) == "refused",
+                    "an HTTP 4xx answer is the portal refusing");
+                Assert(Worker.EnrollFailureCause(new ApiException(503, "down")) == "unreachable"
+                       && Worker.EnrollFailureCause(new System.Net.WebException("timeout")) == "unreachable"
+                       && Worker.EnrollFailureCause(new Exception("dns")) == "unreachable",
+                    "a 5xx or a network failure is the portal not being reachable");
+                Assert(Worker.RotationFailureText("refused").Contains("refused the enrollment key")
+                       && Worker.RotationFailureText("unreachable").Contains("could not be reached")
+                       && Worker.RotationFailureText("no_key").Contains("no enrollment key is configured")
+                       && Worker.RotationFailureText("").Contains("did not complete"),
+                    "each cause has its own plain log line");
+                Assert(new[] { "refused", "unreachable", "no_key", "" }.All(c => Worker.RotationFailureText(c).EndsWith("will try again in about an hour.")),
+                    "and every line says it will be tried again");
+                string dataAclSummary;
+                var rotationPriorRoot = ProtectedRuntimeStaging.RootDirectoryOverrideForTests;
+                try
+                {
+                    ProtectedRuntimeStaging.RootDirectoryOverrideForTests = Path.Combine(Path.GetTempPath(), "mp-agent-acl-override");
+                    Assert(ProtectedRuntimeStaging.TrySecureAgentDataDirectories(out dataAclSummary) && dataAclSummary == "test_override",
+                        "under a test override the data-folder lock touches nothing on the real machine");
+                }
+                finally { ProtectedRuntimeStaging.RootDirectoryOverrideForTests = rotationPriorRoot; }
+            }
+
             Console.WriteLine("== Phase 6.4: terminal grant construction (byte-exact pins) ==");
             // The grant wire format is pinned in TerminalManager's header; the portal and the
             // backend must reproduce these exact vectors. The sample credential is a realistic

@@ -36,8 +36,8 @@ test('verify_agent.php: hello v2 is checked in constant time, with one answer fo
   assert.match(code, /FROM agents WHERE agent_uid = \? AND is_archived = 0/, 'v2 looks the agent up by its uid');
   assert.match(code, /if \(!\$a \|\| !mp_rt_hello_cred_ok\(\(string\)\$a\['auth_token_hash'\], \$uid, \$cred\)\) \{\s*json_out\(\['ok' => false, 'error' => 'unknown token'\]\);/,
     'unknown uid and wrong credential get the same answer');
-  assert.match(code, /if \(mp_token_rotated\(\$a\['capabilities_json'\] \?\? null\)\) json_out\(\['ok' => false, 'error' => 'unknown token'\]\);/,
-    'a rotated agent is refused on the raw-token path');
+  assert.match(code, /if \(mp_token_rotated\(\$a\['capabilities_json'\] \?\? null\)\) \{[\s\S]{0,700}json_out\(\['ok' => false, 'error' => 'unknown token'\]\);\s*\}/,
+    'a rotated agent is refused on the raw-token path (after the marker is revoked)');
   assert.match(LIB, /hash_equals\(\$expected, \$presented\)/, 'constant-time compare');
   assert.match(LIB, /hash_hmac\('sha256', MP_RT_HELLO_CONTEXT \. \$agentUid, \(string\)hex2bin\(\$tokenDigestHex\)\)/,
     'rt_cred = HMAC(raw sha256(token), context | uid)');
@@ -47,8 +47,17 @@ test('the rotation marker is server-side only and gates the terminal key and v2 
   assert.match(ENROLL, /\$enrollCaps = mp_enroll_capabilities_json\(\$ver\);/, 'enroll.php derives the marker from the enrolling version');
   assert.match(ENROLL, /agent_version=\?, capabilities_json=\?, rustdesk_status_json=NULL,/, 're-enrollment writes it');
   assert.match(ENROLL, /os_name, os_version, agent_version, capabilities_json, last_seen_at\)/, 'a first enrollment writes it');
-  assert.match(HB, /\$capSet = mp_heartbeat_keep_rotation\(\$capSet, \$agent\['capabilities_json'\] \?\? null\);/,
-    'the heartbeat drops a claimed marker and keeps a stored one');
+  assert.match(HB, /\$rotated     = mp_heartbeat_rotated\(\$storedCaps, \$ver\);/, 'the marker holds only while the agent is not on an older version');
+  assert.match(HB, /\$capSet = mp_heartbeat_keep_rotation\(\$capSet, \$rotated\);/, 'the heartbeat drops a claimed marker and keeps a stored one');
+  assert.match(HB, /if \(\$revokeMarker\) \{[\s\S]{0,300}mp_capabilities_without_rotation\(\$storedCaps\);[\s\S]{0,120}'token_rotation_revoked', 'reason=older_version'\);/,
+    'an older version revokes the stored marker even with no capability list, and it is audited');
+  assert.match(HB, /\$resp\['agent_id'\] = \(int\)\$agent\['id'\];/, 'the heartbeat response carries the integer agent id');
+  assert.match(HB, /if \(mp_rotation_needed\([^;]*\$rotated\)\) \$resp\['rotate_token'\] = true;/, 'a hello-v2 agent without the marker is told to rotate');
+  assert.match(VERIFY, /'UPDATE agents SET capabilities_json = \? WHERE id = \? AND tenant_id = \? AND auth_token_hash = \?'/,
+    'a raw-token hello that proves the current token revokes the marker');
+  assert.match(VERIFY, /audit\(null, \(int\)\$a\['id'\], 'token_rotation_revoked', 'reason=raw_token_hello'\);/, 'and it is audited');
+  assert.match(ENROLL, /\$existing \? 'enroll_reattach' : 'enroll', 'host=' \. \$hostname\s*\. \(\$existing \? ' version=' /,
+    're-enrollment of an existing agent_uid is audited with the version and whether the marker was set');
   assert.match(HB, /\$rotated \? mp_term_agent_key\(\$agent\) : ''/, 'the terminal key is offered only to a rotated agent');
   assert.match(OPEN, /&& mp_token_rotated\(\$agent\['capabilities_json'\] \?\? null\);/, 'v2 terminal grants need the marker');
   for (const [name, src] of [['verify_agent.php', VERIFY], ['enroll.php', ENROLL], ['heartbeat.php', HB]]) {
@@ -62,6 +71,12 @@ test('the agent sends rt_cred, never its token, and re-enrolls once on the new v
   assert.match(hello, /\["rt_cred"\] = RtHelloCredential\(token, _state\.AgentUid \?\? ""\),/);
   assert.doesNotMatch(hello, /\["token"\]/, 'the hello never carries the bearer token');
   assert.match(RT, /"milepost-rt-hello-v1\|"/, 'the agent uses the pinned context');
-  assert.match(WORKER, /RotateTokenForHelloV2\(\);/, 'startup runs the one-time rotation');
+  assert.match(WORKER, /RotateTokenForHelloV2\(portalAsks: false\);/, 'startup runs the rotation when it is still owed');
+  assert.match(WORKER, /if \(heartbeat == null\) RotateTokenForHelloV2\(_portalAsksRotation\);/, 'and the main loop retries it after each good heartbeat');
+  assert.match(WORKER, /_portalAsksRotation = resp\.ContainsKey\("rotate_token"\) && resp\["rotate_token"\] is bool && \(bool\)resp\["rotate_token"\];/,
+    'the portal can ask for another rotation (it revoked the marker)');
+  assert.match(WORKER, /_nextRotationAttemptUtc = DateTime\.UtcNow \+ RotationRetryInterval;/, 'attempts are spaced out');
+  assert.match(WORKER, /_lastEnrollFailure = EnrollFailureCause\(ex\);/, 'the real cause of a failed enrollment is kept for the log');
+  assert.match(WORKER, /ProtectedRuntimeStaging\.TrySecureAgentDataDirectories\(out dataAclReason\);/, 'the data folder is locked and verified at every start');
   assert.match(WORKER, /_state\.TokenRotatedForVersion = Version;/, 'and records it only after a successful re-enrollment');
 });
