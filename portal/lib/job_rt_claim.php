@@ -23,6 +23,7 @@
  * polling claim (with all of its gates) decides. jobs.id stays the end-to-end idempotency key.
  */
 declare(strict_types=1);
+require_once __DIR__ . '/script_runs.php';
 
 /**
  * How long after the push a wake-up may still be claimed. The portal sets jobs.picked_at when it
@@ -46,12 +47,13 @@ function mp_job_rt_claim_id($raw): int
  * @param array $agent the row require_agent() returned (id, auth_token_hash)
  * @return array{job: ?array{id:int,job_type:string,payload:string,not_after:int}, reason: string}
  *         reason: ok | bad_id | tenant_inactive | unauthorized | not_claimable | job_type_refused
- *                 | cleanup_stopped | expired
+ *                 | cleanup_stopped | expired | polling_required
  */
 function mp_job_rt_claim(PDO $pdo, array $agent, int $tenantId, int $jobId, int $now): array
 {
     $none = static fn(string $reason): array => ['job' => null, 'reason' => $reason];
     if ($jobId <= 0) return $none('bad_id');
+    if (script_runs_job_is_linked($pdo, $jobId, (int)($agent['id'] ?? 0))) return $none('polling_required');
 
     if ($pdo->inTransaction() || !$pdo->beginTransaction()) {
         throw new RuntimeException('job claim transaction unavailable');
@@ -71,8 +73,8 @@ function mp_job_rt_claim(PDO $pdo, array $agent, int $tenantId, int $jobId, int 
         if (!is_array($claimAgent)) { $pdo->rollBack(); return $none('unauthorized'); }
 
         $stmt = $pdo->prepare(
-            'SELECT id, job_type, payload, UNIX_TIMESTAMP(picked_at) AS picked_ts FROM jobs
-              WHERE id=? AND agent_id=? AND status="running" AND delivered_via="realtime" FOR UPDATE'
+            script_runs_legacy_sql($pdo, 'SELECT id, job_type, payload, UNIX_TIMESTAMP(picked_at) AS picked_ts FROM jobs
+              WHERE id=? AND agent_id=? AND status="running" AND delivered_via="realtime"/*script_run_legacy*/ FOR UPDATE')
         );
         $stmt->execute([$jobId, (int)$claimAgent['id']]);
         $job = $stmt->fetch();

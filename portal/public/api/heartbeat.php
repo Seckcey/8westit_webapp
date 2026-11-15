@@ -28,6 +28,7 @@ require_once __DIR__ . '/../../lib/patch.php';
 require_once __DIR__ . '/../../lib/winget.php';
 require_once __DIR__ . '/../../lib/lan.php';
 require_once __DIR__ . '/../../lib/policy.php';   // effective policy → monitor_services directive
+require_once __DIR__ . '/../../lib/script_runs.php';
 require_once __DIR__ . '/../../lib/capabilities.php';   // R3: capability advertise sanitize/store
 require_once __DIR__ . '/../../lib/terminal_grant.php'; // user shell: terminal key delivery + capability check
 require_once __DIR__ . '/../../lib/rt_hello.php';       // the server-only token-rotation marker
@@ -287,7 +288,7 @@ $pending = 0;
 if ($pendingTypes !== []) {
     $pendingMarks = implode(',', array_fill(0, count($pendingTypes), '?'));
     $stmt = db()->prepare(
-        'SELECT COUNT(*) FROM jobs WHERE agent_id = ? AND status = "queued" AND job_type IN (' . $pendingMarks . ')'
+        script_runs_legacy_sql(db(), 'SELECT COUNT(*) FROM jobs WHERE agent_id = ? AND status = "queued" AND job_type IN (' . $pendingMarks . ')/*script_run_legacy*/')
     );
     $stmt->execute(array_merge([(int)$agent['id']], $pendingTypes));
     $pending = (int)$stmt->fetchColumn();

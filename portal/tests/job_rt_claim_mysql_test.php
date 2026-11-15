@@ -20,7 +20,7 @@ require_once __DIR__ . '/sql_file.php';
 $host=(string)getenv('MILEPOST_TEST_DB_HOST');$user=(string)getenv('MILEPOST_TEST_DB_USER');
 $pass=(string)getenv('MILEPOST_TEST_DB_PASS');$base=(string)getenv('MILEPOST_TEST_DB_NAME');
 $port=(int)(getenv('MILEPOST_TEST_DB_PORT')?:3306);
-if(!$host||!$user||getenv('MILEPOST_TEST_DB_ALLOW_DROP')!=='YES'||!preg_match('/^milepost_[a-z0-9_]*test[a-z0-9_]*$/D',$base))exit(2);
+if(getenv('CI')!=='true'||!in_array($host,['127.0.0.1','localhost'],true)||!$user||getenv('MILEPOST_TEST_DB_ALLOW_DROP')!=='YES'||!preg_match('/^milepost_[a-z0-9_]*test[a-z0-9_]*$/D',$base))exit(2);
 $schema=$base.'_jrc_'.bin2hex(random_bytes(3));
 $root=sys_get_temp_dir().'/mp-jrc-'.bin2hex(random_bytes(6));
 $opts=[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,PDO::ATTR_EMULATE_PREPARES=>false,PDO::ATTR_CASE=>PDO::CASE_LOWER];
@@ -164,4 +164,5 @@ $out = stream_get_contents($pipes[1]); fclose($pipes[1]); $err = stream_get_cont
 $r = json_decode($out, true);
 au_check($err === '' && is_array($r) && $r['job'] === null && $r['reason'] === 'not_claimable',
     'a job that was requeued to polling while the claim waited is not handed out');
-echo "Job realtime claim MySQL: $checks checks passed\n";
+require __DIR__ . '/script_runs_legacy_mysql_cases.php';
+echo "Job realtime claim and script-run compatibility MySQL: $checks checks passed\n";

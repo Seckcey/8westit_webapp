@@ -15,6 +15,7 @@
  * on-disk outbox falls back to the bearer-token REST path, which binds correctly.
  */
 declare(strict_types=1);
+require_once __DIR__ . '/../../../lib/script_runs.php';
 require_once __DIR__ . '/../../../lib/svc_auth.php';
 require_once __DIR__ . '/../../../lib/tenancy.php';
 require_once __DIR__ . '/../../../lib/jobs.php';
@@ -48,6 +49,10 @@ if (!$gate['ok']) {
 }
 tenant_bind($gate['tenant_id']);
 
+try { script_runs_assert_legacy_job(db(), $jobId, $agentId); }
+catch (ScriptRunLinkedJob) { json_err('Polling result required', 409); }
+catch (Throwable) { json_err('Job authority unavailable', 503); }
+
 // A customer installation is minted for authenticated polling only. Refuse the
 // realtime channel so its outbox uses the closed native result handler.
 require_once __DIR__.'/../../../lib/customer_security_installations.php';
@@ -56,9 +61,9 @@ try {
 } catch (Throwable) { json_err('Installation receipt unavailable',503); }
 
 $stmt = db()->prepare(
-    'UPDATE jobs
+    script_runs_legacy_sql(db(), 'UPDATE jobs
         SET status=?, exit_code=?, output=?, finished_at=NOW(), delivered_via=\'realtime\'
-      WHERE id=? AND agent_id=? AND status IN (\'queued\',\'running\')'
+      WHERE id=? AND agent_id=? AND status IN (\'queued\',\'running\')/*script_run_legacy*/')
 );
 require_once __DIR__.'/../../../lib/endpoint_shell_alert.php';
 try {

@@ -1,6 +1,7 @@
 <?php
 /** Fresh execution consent for one immutable commercial order. */
 declare(strict_types=1);
+require_once __DIR__ . '/script_runs.php';
 
 function mp_cso_recovery_observe(PDO $pdo,array $scope,array $row): array
 {
@@ -47,16 +48,23 @@ function mp_cso_recovery_receipt(PDO $pdo,array $scope,array $row,?callable $tra
 /** Lock and inspect the exact prior installer; no timeout or delivered link is recoverable here. */
 function mp_cso_recovery_safe(PDO $pdo,array $row,bool $supersede=false): void
 {
+    // The installation lock helper INSERTs a lock row. Refuse linked work before that write.
+    if (script_runs_job_column($pdo)) {
+        $prior = tenant_query($pdo, 'SELECT job_id FROM customer_security_installations WHERE tenant_id=? AND order_id=?',
+            [$row['tenant_id'], $row['id']])->fetchColumn();
+        if ($prior !== false && $prior !== null) script_runs_assert_legacy_job($pdo, (int)$prior, (int)$row['agent_id']);
+    }
     mp_csi_agent_lock($pdo,(int)$row['agent_id']);
     $i=tenant_query($pdo,'SELECT * FROM customer_security_installations WHERE tenant_id=? AND order_id=? FOR UPDATE',
         [$row['tenant_id'],$row['id']])->fetch(PDO::FETCH_ASSOC);
     if (!$i) return;
+    if ($i['job_id'] !== null) script_runs_assert_legacy_job($pdo, (int)$i['job_id'], (int)$row['agent_id']);
     if ($i['link_delivered_at']!==null || $i['result_at']!==null || !in_array($i['state'],['queued','claimed','refused'],true)) mp_cso_fail('installation_busy');
     if (!$supersede || $i['state']==='refused') return;
     tenant_query($pdo,"UPDATE customer_security_installations SET state='refused',updated_at=UTC_TIMESTAMP() WHERE tenant_id=? AND id=? AND link_delivered_at IS NULL AND state IN ('queued','claimed')",
         [$row['tenant_id'],$i['id']]);
     if ($i['job_id']!==null) {
-        $pdo->prepare("UPDATE jobs SET status='error',finished_at=UTC_TIMESTAMP(),exit_code=1,output='Customer installation superseded before delivery.' WHERE id=? AND agent_id=? AND status IN ('queued','running')")
+        $pdo->prepare(script_runs_legacy_sql($pdo, "UPDATE jobs SET status='error',finished_at=UTC_TIMESTAMP(),exit_code=1,output='Customer installation superseded before delivery.' WHERE id=? AND agent_id=? AND status IN ('queued','running')/*script_run_legacy*/"))
             ->execute([$i['job_id'],$row['agent_id']]);
     }
 }

@@ -64,7 +64,7 @@ test('the portal hands a job out by id only to its own agent, in the realtime-di
   assert.ok(JOBS.indexOf('$agent  = require_agent();') < at && JOBS.indexOf('tenant_bind(tenant_of_agent($agent));') < at,
     'it runs after bearer authentication and tenant binding');
   assert.match(JOBS, /mp_job_rt_claim\(\$pdo, \$agent, tenant_require\(\), mp_job_rt_claim_id\(\$_GET\['job_id'\]\), time\(\)\)/);
-  assert.match(CLAIM, /WHERE id=\? AND agent_id=\? AND status="running" AND delivered_via="realtime" FOR UPDATE/,
+  assert.match(CLAIM, /WHERE id=\? AND agent_id=\? AND status="running" AND delivered_via="realtime"\/\*script_run_legacy\*\/ FOR UPDATE/,
     'only this agent\'s job, only while realtime-dispatched');
   assert.match(CLAIM, /WHERE id=\? AND tenant_id=\? AND is_archived=0 AND auth_token_hash=\? FOR UPDATE/, 'the agent row is re-read and locked with its token');
   assert.match(CLAIM, /in_array\(\$type, mp_agent_allowed_job_types\(\$claimAgent\), true\)/, 'the platform and capability contract applies');

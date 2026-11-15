@@ -1,6 +1,7 @@
 <?php
 /** A native participant executes one existing staff-owned job, never a second workflow. */
 declare(strict_types=1);
+require_once __DIR__ . '/script_runs.php';
 require_once __DIR__.'/endpoint_shell.php';
 
 function endpoint_shell_alert_for_job(PDO $pdo,int $agent,int $job,bool $lock=false):?array
@@ -13,6 +14,7 @@ function endpoint_shell_alert_for_job(PDO $pdo,int $agent,int $job,bool $lock=fa
 /** Called inside job reservation, before either route has received a payload. */
 function endpoint_shell_alert_reserve(PDO $pdo,int $agent,int $job,string $script,array $context):void
 {
+    script_runs_assert_legacy_job($pdo, $job, $agent);
     if(($context['kind']??null)!=='westy'||empty($context['probe_id'])||empty($context['session_id'])||!endpoint_shell_installed($pdo))return;
     require_once __DIR__.'/endpoint_terminal_alert.php';
     if(endpoint_terminal_alert_reserve($pdo,$agent,$job,$script,$context))return;
@@ -67,6 +69,7 @@ function endpoint_shell_alert_reserve(PDO $pdo,int $agent,int $job,string $scrip
 /** Immutable job/generation/issuer binding, also used for late evidence after authority is lost. */
 function endpoint_shell_alert_binding(PDO $pdo,array $row):array
 {
+    script_runs_assert_legacy_job($pdo, (int)$row['job_id'], (int)$row['agent_id']);
     $r=tenant_query($pdo,'SELECT * FROM repair_executions WHERE tenant_id=? AND agent_id=? AND job_id=? FOR UPDATE',[$row['tenant_id'],$row['agent_id'],$row['job_id']])->fetch(PDO::FETCH_ASSOC);
     $q=$pdo->prepare('SELECT * FROM jobs WHERE id=? AND agent_id=? FOR UPDATE');$q->execute([$row['job_id'],$row['agent_id']]);$job=$q->fetch(PDO::FETCH_ASSOC);
     $staff=tenant_query($pdo,'SELECT * FROM westy_diag_sessions WHERE tenant_id=? AND id=? FOR UPDATE',[$row['tenant_id'],$row['staff_session_id']])->fetch(PDO::FETCH_ASSOC);
@@ -96,6 +99,7 @@ function endpoint_shell_job_is_native(PDO $pdo,int $agent,int $job):bool
 /** Route check and generic result write share reservation/native settlement locks. */
 function endpoint_shell_background_result(PDO $pdo,int $agent,int $job,callable $write):mixed
 {
+    script_runs_assert_legacy_job($pdo, $job, $agent);
     return desktop_transaction($pdo,static function()use($pdo,$agent,$job,$write):mixed{
         $q=$pdo->prepare('SELECT status FROM tenants WHERE id=? FOR UPDATE');$q->execute([tenant_require()]);
         if($q->fetchColumn()!=='active')throw new DesktopRefused('tenant_unavailable');
@@ -117,7 +121,7 @@ function endpoint_shell_alert_start(PDO $pdo,array $row):void
 {
     endpoint_shell_alert_authority($pdo,$row);
     if(!repair_execution_claim($pdo,(int)$row['job_id'],(int)$row['agent_id'],null,$row['action_id']))throw new DesktopRefused('staff_authority_changed');
-    $q=$pdo->prepare("UPDATE jobs SET status='running',picked_at=UTC_TIMESTAMP() WHERE id=? AND agent_id=? AND status='queued'");
+    $q=$pdo->prepare(script_runs_legacy_sql($pdo, "UPDATE jobs SET status='running',picked_at=UTC_TIMESTAMP() WHERE id=? AND agent_id=? AND status='queued'/*script_run_legacy*/"));
     $q->execute([$row['job_id'],$row['agent_id']]);
     if($q->rowCount()!==1)throw new DesktopRefused('staff_authority_changed');
 }
@@ -127,7 +131,7 @@ function endpoint_shell_alert_settle(PDO $pdo,array $row,?array $result=null):vo
     if(empty($row['job_id']))return;
     [$r,$job]=endpoint_shell_alert_binding($pdo,$row);
     if($result!==null&&$result['state']==='completed'&&$row['started_at']!==null){
-        $q=$pdo->prepare("UPDATE jobs SET status=?,exit_code=?,output=?,finished_at=UTC_TIMESTAMP() WHERE id=? AND agent_id=? AND status IN ('running','expired') AND exit_code IS NULL");
+        $q=$pdo->prepare(script_runs_legacy_sql($pdo, "UPDATE jobs SET status=?,exit_code=?,output=?,finished_at=UTC_TIMESTAMP() WHERE id=? AND agent_id=? AND status IN ('running','expired') AND exit_code IS NULL/*script_run_legacy*/"));
         $q->execute([$result['exit_code']===0?'done':'error',$result['exit_code'],$result['stdout']."\n".$result['stderr'],$row['job_id'],$row['agent_id']]);
         if($q->rowCount()!==1)throw new DesktopRefused('job_result_already_recorded');
         return;
@@ -135,5 +139,5 @@ function endpoint_shell_alert_settle(PDO $pdo,array $row,?array $result=null):vo
     if($r['delivered_at']===null){
         tenant_query($pdo,'UPDATE repair_executions SET refused_at=COALESCE(refused_at,UTC_TIMESTAMP()) WHERE tenant_id=? AND generation=?',[$row['tenant_id'],$row['execution_generation']]);
     }
-    $pdo->prepare("UPDATE jobs SET status='expired',finished_at=UTC_TIMESTAMP() WHERE id=? AND agent_id=? AND status IN ('queued','running') AND exit_code IS NULL")->execute([$row['job_id'],$row['agent_id']]);
+    $pdo->prepare(script_runs_legacy_sql($pdo, "UPDATE jobs SET status='expired',finished_at=UTC_TIMESTAMP() WHERE id=? AND agent_id=? AND status IN ('queued','running') AND exit_code IS NULL/*script_run_legacy*/"))->execute([$row['job_id'],$row['agent_id']]);
 }

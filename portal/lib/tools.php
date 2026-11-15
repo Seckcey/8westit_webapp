@@ -16,6 +16,7 @@
  *   - Everything is config-gated by tools.enabled (default OFF).
  */
 declare(strict_types=1);
+require_once __DIR__ . '/script_runs.php';
 
 /**
  * Mark a dispatch failure only while the invocation is still approved.
@@ -121,6 +122,7 @@ function tool_invocation_link_dispatched(PDO $pdo, int $invocationId, int $jobId
 function tool_invocation_expire_for_job(PDO $pdo, int $jobId): int
 {
     if ($jobId <= 0) return 0;
+    script_runs_assert_legacy_job($pdo, $jobId);
     $st = $pdo->prepare(
         "UPDATE tool_invocations
             SET status='expired', reason='job expired', decided_at=COALESCE(decided_at, CURRENT_TIMESTAMP)
@@ -514,10 +516,10 @@ function tool_close_expired_invocations(int $agentId): void
     try {
         $pdo = db();
         $find = $pdo->prepare(
-            "SELECT DISTINCT ti.job_id
+            script_runs_legacy_sql($pdo, "SELECT DISTINCT ti.job_id
                FROM tool_invocations ti JOIN jobs j ON j.id = ti.job_id
               WHERE j.agent_id=? AND j.status='expired'
-                AND ti.status IN ('dispatched','approved')"
+                AND ti.status IN ('dispatched','approved')/*script_run_legacy*/", 'j')
         );
         if (!$find instanceof PDOStatement || $find->execute([$agentId]) !== true) return;
         $jobIds = $find->fetchAll(PDO::FETCH_COLUMN);

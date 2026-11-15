@@ -328,7 +328,7 @@ test('RT dispatch holds the lifecycle lock through the external push and fallbac
   );
   const tenantLock = effect.indexOf('SELECT status FROM tenants WHERE id = ? FOR UPDATE');
   const agentLock = effect.indexOf('AND tenant_id = ? AND is_archived = 0 FOR UPDATE');
-  const jobLock = effect.indexOf("status = 'running' FOR UPDATE");
+  const jobLock = effect.indexOf("status = 'running'/*script_run_legacy*/ FOR UPDATE");
   const invoke = effect.indexOf('$result = $effect($pdo)');
   const commit = effect.indexOf('$pdo->commit()', invoke);
   assert.ok(tenantLock >= 0 && agentLock > tenantLock && jobLock > agentLock

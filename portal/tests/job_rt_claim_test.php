@@ -68,6 +68,12 @@ final class ClaimPdo extends PDO
     public int $rollbacks = 0;
     private bool $tx = false;
     public function __construct() {}
+    public function query(string $query, ?int $fetchMode = null, mixed ...$fetchModeArgs): PDOStatement|false
+    {
+        if ($query !== 'SELECT script_run_id FROM jobs LIMIT 0') throw new LogicException('Unexpected probe');
+        $e = new PDOException('Legacy fixture has no script-run column');
+        $e->errorInfo = ['42S22', 1054, 'column absent']; throw $e;
+    }
     public function prepare(string $query, array $options = []): PDOStatement|false { return new ClaimStmt($this, $query); }
     public function beginTransaction(): bool { if ($this->tx) return false; $this->tx = true; return true; }
     public function inTransaction(): bool { return $this->tx; }

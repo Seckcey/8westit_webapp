@@ -1,6 +1,7 @@
 <?php
 /** Persistent scheduling over the existing Westy driver. This is not a command executor. */
 declare(strict_types=1);
+require_once __DIR__ . '/script_runs.php';
 require_once __DIR__ . '/westy_queue_policy.php';
 
 final class WestyQueueRefused extends RuntimeException
@@ -546,13 +547,23 @@ function westy_queue_unsettled(PDO $pdo, array $item, bool $cancelUnsent = false
     return mp_active_tenant_write($pdo,tenant_require(),static function () use($pdo,$item,$cancelUnsent): bool {
         $q=$pdo->prepare('SELECT id FROM agents WHERE id=? FOR UPDATE'); $q->execute([$item['agent_id']]);
         $rows=tenant_query($pdo,'SELECT r.*,j.agent_id AS job_agent,j.status,j.exit_code,j.picked_at,j.finished_at,SHA2(j.payload,256) AS job_script_sha256 FROM repair_executions r JOIN jobs j ON j.id=r.job_id WHERE r.tenant_id=? AND r.session_id=?'.westy_queue_lock_suffix($pdo),[tenant_require(),$item['session_id']])->fetchAll(PDO::FETCH_ASSOC);
-        $unsettled=false;
+        $unsettled=false; $linkedLogged=false;
         foreach ($rows as $r) {
+            // Skip malformed linked rows before any reservation or job write, and
+            // keep their evidence unsettled while processing the remaining rows.
+            if (script_runs_job_is_linked($pdo, (int)$r['job_id'])) {
+                $unsettled=true;
+                if (!$linkedLogged) {
+                    error_log('[milepost] Westy queue sweep skipped linked script-run jobs for tenant ' . tenant_require());
+                    $linkedLogged=true;
+                }
+                continue;
+            }
             $expired=westy_queue_expired_repair_unsettled($pdo,$item,$r);
             if($expired!==null){$unsettled=$unsettled||$expired;continue;}
             if ($cancelUnsent && $r['delivered_at']===null && $r['refused_at']===null) {
                 tenant_query($pdo,'UPDATE repair_executions SET refused_at=UTC_TIMESTAMP() WHERE tenant_id=? AND generation=? AND delivered_at IS NULL',[tenant_require(),$r['generation']]);
-                $pdo->prepare("UPDATE jobs SET status='expired',finished_at=UTC_TIMESTAMP() WHERE id=? AND status='queued'")->execute([$r['job_id']]);
+                $pdo->prepare(script_runs_legacy_sql($pdo, "UPDATE jobs SET status='expired',finished_at=UTC_TIMESTAMP() WHERE id=? AND status='queued'/*script_run_legacy*/"))->execute([$r['job_id']]);
             } elseif (repair_execution_unsettled($r)) $unsettled=true;
         }
         return $unsettled;

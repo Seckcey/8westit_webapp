@@ -12,6 +12,7 @@
  *                                   body: { job_id, status:"done"|"error", exit_code, output }
  */
 declare(strict_types=1);
+require_once __DIR__ . '/../../lib/script_runs.php';
 require_once __DIR__ . '/../../lib/auth.php';
 require_once __DIR__ . '/../../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../../lib/tools.php';
@@ -48,16 +49,16 @@ if ($method === 'GET') {
     // cutoff. A late but real result is still accepted by the POST branch below even after a
     // job is marked "expired".
     $pdo->prepare(
-        'UPDATE jobs SET status="expired", finished_at=NOW()
+        script_runs_legacy_sql($pdo, 'UPDATE jobs SET status="expired", finished_at=NOW()
          WHERE agent_id=? AND status="running"
            AND job_type IN ("patch_install","patch_rollback","winget_install","rustdesk_update","lan_deploy")
-           AND picked_at < (NOW() - INTERVAL 90 MINUTE)'
+           AND picked_at < (NOW() - INTERVAL 90 MINUTE)/*script_run_legacy*/')
     )->execute([$agent['id']]);
     $pdo->prepare(
-        'UPDATE jobs SET status="expired", finished_at=NOW()
+        script_runs_legacy_sql($pdo, 'UPDATE jobs SET status="expired", finished_at=NOW()
          WHERE agent_id=? AND status="running"
            AND job_type NOT IN ("patch_install","patch_rollback","winget_install","rustdesk_update","lan_deploy")
-           AND picked_at < (NOW() - INTERVAL ' . MP_SHORT_JOB_RUNNING_TIMEOUT_MINUTES . ' MINUTE)'
+           AND picked_at < (NOW() - INTERVAL ' . MP_SHORT_JOB_RUNNING_TIMEOUT_MINUTES . ' MINUTE)/*script_run_legacy*/')
     )->execute([$agent['id']]);
 
     // Closed-world claim contract. Re-read and lock the active tenant + authenticated agent before
@@ -94,27 +95,27 @@ if ($method === 'GET') {
         $allowedJobTypes = mp_agent_allowed_job_types($claimAgent);
         if ($allowedJobTypes === []) {
             $refusedIds = $pdo->prepare(
-                'SELECT id FROM jobs WHERE agent_id=? AND status="queued" ORDER BY id FOR UPDATE'
+                script_runs_legacy_sql($pdo, 'SELECT id FROM jobs WHERE agent_id=? AND status="queued"/*script_run_legacy*/ ORDER BY id FOR UPDATE')
             );
             $refusedIds->execute([$claimAgent['id']]);
             $refusedJobIds = array_map('intval', $refusedIds->fetchAll(PDO::FETCH_COLUMN));
             $refuse = $pdo->prepare(
-                'UPDATE jobs SET status="expired", finished_at=NOW(), output=?
-                  WHERE agent_id=? AND status="queued"'
+                script_runs_legacy_sql($pdo, 'UPDATE jobs SET status="expired", finished_at=NOW(), output=?
+                  WHERE agent_id=? AND status="queued"/*script_run_legacy*/')
             );
             $refuse->execute(['Refused by the agent platform and capability contract.', $claimAgent['id']]);
         } else {
             $marks = implode(',', array_fill(0, count($allowedJobTypes), '?'));
             $refusedIds = $pdo->prepare(
-                'SELECT id FROM jobs
+                script_runs_legacy_sql($pdo, 'SELECT id FROM jobs
                   WHERE agent_id=? AND status="queued" AND job_type NOT IN (' . $marks . ')
-                  ORDER BY id FOR UPDATE'
+                 /*script_run_legacy*/ ORDER BY id FOR UPDATE')
             );
             $refusedIds->execute(array_merge([$claimAgent['id']], $allowedJobTypes));
             $refusedJobIds = array_map('intval', $refusedIds->fetchAll(PDO::FETCH_COLUMN));
             $refuse = $pdo->prepare(
-                'UPDATE jobs SET status="expired", finished_at=NOW(), output=?
-                  WHERE agent_id=? AND status="queued" AND job_type NOT IN (' . $marks . ')'
+                script_runs_legacy_sql($pdo, 'UPDATE jobs SET status="expired", finished_at=NOW(), output=?
+                  WHERE agent_id=? AND status="queued" AND job_type NOT IN (' . $marks . ')/*script_run_legacy*/')
             );
             $refuse->execute(array_merge(
                 ['Refused by the agent platform and capability contract.', $claimAgent['id']],
@@ -138,9 +139,9 @@ if ($method === 'GET') {
         if ($allowedJobTypes !== []) {
             $marks = implode(',', array_fill(0, count($allowedJobTypes), '?'));
             $stmt = $pdo->prepare(
-                'SELECT id, job_type, payload FROM jobs
+                script_runs_legacy_sql($pdo, 'SELECT id, job_type, payload FROM jobs
                  WHERE agent_id=? AND status="queued" AND job_type IN (' . $marks . ')
-                 ORDER BY id ASC FOR UPDATE'
+                /*script_run_legacy*/ ORDER BY id ASC FOR UPDATE')
             );
             $stmt->execute(array_merge([$claimAgent['id']], $allowedJobTypes));
             $candidate = false;
@@ -159,7 +160,7 @@ if ($method === 'GET') {
                 if(in_array($candidate['job_type'],['powershell','cmd'],true)&&is_file(__DIR__.'/../../lib/westy_cleanup_stop.php')){
                     require_once __DIR__.'/../../lib/westy_cleanup_stop.php';
                     if(mp_cleanup_payload_stopped($pdo,(int)$claimAgent['id'],$candidate['payload'])){
-                        $refuse=$pdo->prepare('UPDATE jobs SET status="expired",finished_at=NOW(),output=? WHERE id=? AND agent_id=? AND status="queued"');
+                        $refuse=$pdo->prepare(script_runs_legacy_sql($pdo, 'UPDATE jobs SET status="expired",finished_at=NOW(),output=? WHERE id=? AND agent_id=? AND status="queued"/*script_run_legacy*/'));
                         $refuse->execute(['Refused: the owner stopped known cleanup for this computer.',(int)$candidate['id'],(int)$claimAgent['id']]);
                         $claimAllowed=false;
                     }
@@ -225,7 +226,7 @@ if ($method === 'GET') {
                         if (!$decision['ok']) {
                             $claimAllowed = false;
                             if (($decision['retryable'] ?? false) !== true) {
-                                $refuse = $pdo->prepare('UPDATE jobs SET status="error", output="Client installation authorization changed.", finished_at=NOW() WHERE id=? AND agent_id=? AND status="queued"');
+                                $refuse = $pdo->prepare(script_runs_legacy_sql($pdo, 'UPDATE jobs SET status="error", output="Client installation authorization changed.", finished_at=NOW() WHERE id=? AND agent_id=? AND status="queued"/*script_run_legacy*/'));
                                 $refuse->execute([(int)$candidate['id'], (int)$claimAgent['id']]);
                                 bd_deploy_transition($pdo, (int)$receipt['id'], 'failed', $decision['error'], null, 'portal');
                             }
@@ -235,7 +236,7 @@ if ($method === 'GET') {
                 if ($claimAllowed && mp_native_is_job((string)$candidate['job_type'])) {
                     $claimAllowed = mp_native_claim_allowed($pdo, $claimAgent, $candidate);
                     if (!$claimAllowed) {
-                        $refuse = $pdo->prepare('UPDATE jobs SET status="expired", finished_at=NOW(), output=? WHERE id=? AND agent_id=? AND status="queued"');
+                        $refuse = $pdo->prepare(script_runs_legacy_sql($pdo, 'UPDATE jobs SET status="expired", finished_at=NOW(), output=? WHERE id=? AND agent_id=? AND status="queued"/*script_run_legacy*/'));
                         $refuse->execute(['Native operation authorization expired or changed.', (int)$candidate['id'], (int)$claimAgent['id']]);
                     }
                 }
@@ -244,7 +245,7 @@ if ($method === 'GET') {
                 }
                 if ($claimAllowed) {
                     $upd = $pdo->prepare(
-                        'UPDATE jobs SET status="running", picked_at=NOW() WHERE id=? AND status="queued"'
+                        script_runs_legacy_sql($pdo, 'UPDATE jobs SET status="running", picked_at=NOW() WHERE id=? AND status="queued"/*script_run_legacy*/')
                     );
                     $upd->execute([$candidate['id']]);
                     if ($upd->rowCount() > 0) $job = $candidate;
@@ -283,7 +284,7 @@ if ($method === 'GET') {
             $cred = ld_cred_decrypt_for($pdo, (int)$p['cred_ref'],
                 $agent['client_id'] !== null ? (int)$agent['client_id'] : null);
             if ($cred === null) {
-                $pdo->prepare('UPDATE jobs SET status="error", finished_at=NOW(), output=? WHERE id=? AND status="running"')
+                $pdo->prepare(script_runs_legacy_sql($pdo, 'UPDATE jobs SET status="error", finished_at=NOW(), output=? WHERE id=? AND status="running"/*script_run_legacy*/'))
                     ->execute(['lan_deploy aborted: stored credential unavailable (deleted, rotated key, or client mismatch). Re-queue with valid credentials.', $job['id']]);
                 audit(null, (int)$agent['id'], 'lan_deploy_cred_fail', 'job#' . (int)$job['id']);
                 json_out(['ok' => true, 'job' => null]);
@@ -310,6 +311,11 @@ if ($method === 'POST') {
     $output = (string)($in['output'] ?? '');
     if (strlen($output) > 1_000_000) $output = substr($output, 0, 1_000_000) . "\n...[truncated]";
 
+    // PR 2a-ii will own linked receipts. Never write a generic result meanwhile.
+    try { script_runs_assert_legacy_job($pdo, $jobId, (int)$agent['id']); }
+    catch (ScriptRunLinkedJob) { json_err('Script-run result handler unavailable', 503); }
+    catch (Throwable) { json_err('Job receipt authority unavailable', 503); }
+
     // Intercept typed customer jobs before any generic output, audit or script hook.
     require_once __DIR__ . '/../../lib/customer_security_installations.php';
     try {
@@ -331,9 +337,9 @@ if ($method === 'POST') {
     // overran the running-job cutoff can still post its real outcome — record it rather than lose it).
     // A refreshed platform label cannot move native jobs into this legacy result path.
     $stmt = $pdo->prepare(
-        'UPDATE jobs SET status=?, exit_code=?, output=?, finished_at=NOW()
+        script_runs_legacy_sql($pdo, 'UPDATE jobs SET status=?, exit_code=?, output=?, finished_at=NOW()
          WHERE id=? AND agent_id=? AND status IN ("running","expired")
-           AND job_type NOT IN ("linux_operation","macos_operation")'
+           AND job_type NOT IN ("linux_operation","macos_operation")/*script_run_legacy*/')
     );
     require_once __DIR__.'/../../lib/endpoint_shell_alert.php';
     try {

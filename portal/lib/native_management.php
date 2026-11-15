@@ -1,6 +1,7 @@
 <?php
 /** Native operation authorization and durable request receipts. */
 declare(strict_types=1);
+require_once __DIR__ . '/script_runs.php';
 require_once __DIR__ . '/native_contract.php';
 require_once __DIR__ . '/tenancy.php';
 require_once __DIR__ . '/native_auto_update.php';
@@ -149,6 +150,7 @@ function mp_native_request(PDO $pdo, int $agentId, int $userId, string $requestK
 /** Called while the existing tenant/agent/job claim locks are held. */
 function mp_native_claim_allowed(PDO $pdo, array $agent, array $job): bool
 {
+    if (script_runs_job_is_linked($pdo, (int)$job['id'], (int)$agent['id'])) return false;
     $tenantId = tenant_require();
     $q = tenant_prepare($pdo, 'SELECT *, expires_at > NOW() AS is_current FROM native_job_requests WHERE tenant_id=? AND agent_id=? AND job_id=? FOR UPDATE');
     $q->execute([$tenantId, (int)$agent['id'], (int)$job['id']]);
@@ -175,6 +177,7 @@ function mp_native_claim_allowed(PDO $pdo, array $agent, array $job): bool
 /** Native outbox retries receive the same receipt; contradictory results are never accepted. */
 function mp_native_result(PDO $pdo, array $agent, int $jobId, string $status, ?int $exit, string $output): ?bool
 {
+    script_runs_assert_legacy_job($pdo, $jobId, (int)$agent['id']);
     $tenantId = tenant_require();
     if ($pdo->inTransaction() || !$pdo->beginTransaction()) throw new RuntimeException('Result transaction unavailable.');
     try {
@@ -208,7 +211,7 @@ function mp_native_result(PDO $pdo, array $agent, int $jobId, string $status, ?i
             return $same;
         }
         if (!in_array($job['status'], ['running', 'expired'], true)) { $pdo->rollBack(); return false; }
-        $u = $pdo->prepare('UPDATE jobs SET status=?,exit_code=?,output=?,finished_at=NOW() WHERE id=? AND agent_id=?');
+        $u = $pdo->prepare(script_runs_legacy_sql($pdo, 'UPDATE jobs SET status=?,exit_code=?,output=?,finished_at=NOW() WHERE id=? AND agent_id=?/*script_run_legacy*/'));
         $u->execute([$status, $exit, $output, $jobId, (int)$agent['id']]);
         $pdo->commit();
         audit(null, (int)$agent['id'], 'native_operation_result', 'job=' . $jobId . ' status=' . $status . ' exit=' . $exit);

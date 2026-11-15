@@ -1,0 +1,56 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { REPO_ROOT } = require('./_helpers');
+const read = file => fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
+const manifest = JSON.parse(read('portal/tests/script_run_writers.json'));
+
+test('reviewed inventory covers all 29 direct writers and the joined repair writer', () => {
+  assert.equal(manifest.length, 30);
+  assert.equal(new Set(manifest.map(r => r.file)).size, 13);
+  assert.equal(manifest.filter(r => /^update jobs\b/.test(r.sql)).length, 29);
+  assert.equal(manifest.filter(r => r.next_slice === 'delegate').length, 5);
+  for (const row of manifest) {
+    assert.equal(row.handling, 'exclude');
+    assert.equal(row.signature, crypto.createHash('sha256').update(row.sql).digest('hex'));
+    assert.ok(row.sql.endsWith('/*script_run_legacy*/'));
+    assert.ok(read(row.file).includes('script_runs_legacy_sql('), row.file);
+    assert.ok(row.context === 'route' || row.context.startsWith('route:') || read(row.file).includes(`function ${row.context}(`));
+  }
+});
+
+test('activation is strict and independent of column ownership; sample stays off', () => {
+  const lib = read('portal/lib/script_runs.php');
+  assert.match(lib, /is_array\(\$config\) && \(\$config\['enabled'\] \?\? null\) === true/);
+  const builder = lib.slice(lib.indexOf('function script_runs_legacy_sql'), lib.indexOf('function script_runs_job_is_linked'));
+  assert.match(builder, /script_runs_job_column\(\$pdo\)/);
+  assert.doesNotMatch(builder, /script_runs_enabled|script_runs_storage_available/);
+  assert.match(read('portal/config/config.sample.php'), /'script_runs' => \['enabled' => false\]/);
+});
+
+test('token scanner, adversarial self-tests and MySQL compatibility cases are explicitly wired', () => {
+  assert.match(read('portal/tests/script_run_writer_scan.php'), /token_get_all\(\$source\)/);
+  const ci = read('.github/workflows/ci.yml');
+  for (const file of ['script_run_writer_scan_test.php', 'script_runs_compatibility_test.php']) assert.ok(ci.includes(`php portal/tests/${file}`));
+  assert.match(read('portal/tests/job_rt_claim_mysql_test.php'), /require __DIR__ \. '\/script_runs_legacy_mysql_cases\.php'/);
+  const cases = read('portal/tests/script_runs_legacy_mysql_cases.php');
+  assert.match(cases, /getenv\('CI'\) !== 'true'/);
+  assert.match(cases, /\['127\.0\.0\.1', 'localhost'\]/);
+  assert.match(cases, /script_run_writer_scan\.php/);
+});
+
+test('linked result refusals precede customer, native, repair and service callbacks', () => {
+  for (const file of ['portal/public/api/jobs.php', 'portal/public/api/svc/job_result.php']) {
+    const all = read(file);
+    const source = file === 'portal/public/api/jobs.php' ? all.slice(all.indexOf("if ($method === 'POST')")) : all;
+    assert.ok(source.indexOf('script_runs_assert_legacy_job(') < source.indexOf('mp_csi_for_job('), file);
+    assert.ok(source.indexOf('script_runs_assert_legacy_job(') < source.indexOf('endpoint_shell_background_result('), file);
+  }
+  const claim = read('portal/lib/job_rt_claim.php');
+  assert.ok(claim.indexOf('script_runs_job_is_linked(') < claim.indexOf('$pdo->beginTransaction()'));
+  const tenant = read('portal/lib/tenancy.php').slice(read('portal/lib/tenancy.php').indexOf('function mp_tenant_lifecycle_atomic'));
+  assert.ok(tenant.indexOf('script_runs_assert_legacy_tenant(') < tenant.indexOf('$houseClientId = mp_house_reclaim_client('));
+});
