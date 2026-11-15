@@ -1230,7 +1230,10 @@ function csrf_check(): void
     $sent = $_POST['csrf'] ?? '';
     $expected = $_SESSION['csrf'] ?? '';
     // A token that is not one string (csrf[]=x) is refused like a wrong one: a 403, never a 500 from hash_equals().
-    if (!is_string($sent) || !is_string($expected) || !hash_equals($expected, $sent)) {
+    // So is every request into a session that was never issued a token: '' equals '', so an empty or missing
+    // field would otherwise pass there (a forged sign-in in a fresh session, for one). Every form carries the
+    // token csrf_token() issued into this session, so no real request arrives without one.
+    if (!is_string($sent) || !is_string($expected) || $expected === '' || !hash_equals($expected, $sent)) {
         http_response_code(403);
         exit('Invalid CSRF token. Go back and try again.');
     }
