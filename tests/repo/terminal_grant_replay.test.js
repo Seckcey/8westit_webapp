@@ -11,7 +11,8 @@
  *      the same test that lets it be dropped refuses the grant from then on. Setting the computer's
  *      clock back cannot bring a forgotten grant back.
  *   3. A full memory refuses new grants (it never forgets a live one) and logs a warning.
- *   4. A grant may expire at most 150 s ahead; the portal mints 120 s or less.
+ *   4. A grant may expire at most 150 s ahead; the portal mints 120 s or less. The portal, the
+ *      agent and the realtime backend all use that one ceiling.
  *   5. The heartbeat reads the portal's rotate_token directive after the terminal key step, which
  *      never throws, so a failed state save cannot skip it.
  */
@@ -97,6 +98,14 @@ test('a grant may expire at most 150 s ahead', () => {
   assert.equal(portalCeiling, agentCeiling, 'the portal and the agent use the same ceiling');
   assert.ok(ttl < portalCeiling, 'and it is above what the portal mints');
   assert.equal((PORTAL.match(/\$expN - \$now > MP_TERM_GRANT_MAX_FUTURE/g) || []).length, 2, 'applied to v1 and v2 grants');
+  // The realtime backend's shape check uses the same ceiling too, so the three can never drift.
+  const BACKEND = read('realtime/backend/src/terminal.js');
+  const backendCeiling = Number((BACKEND.match(/const GRANT_MAX_FUTURE_SECS = (\d+);/) || [])[1]);
+  assert.equal(backendCeiling, 150, 'the realtime backend accepts at most 150 s of future expiry');
+  assert.deepEqual([portalCeiling, agentCeiling, backendCeiling], [150, 150, 150], 'portal, agent and realtime backend use one ceiling');
+  assert.match(BACKEND, /if \(grant\.exp - now > GRANT_MAX_FUTURE_SECS\) return \{ ok: false \};/, 'applied when the backend parses a grant');
+  assert.match(read('realtime/backend/test/terminal.test.js'), /assert\.strictEqual\(terminal\.GRANT_MAX_FUTURE_SECS, 150\);/,
+    'and pinned by the realtime backend test');
 });
 
 test('a failed terminal-state save cannot skip the rotate_token directive', () => {
