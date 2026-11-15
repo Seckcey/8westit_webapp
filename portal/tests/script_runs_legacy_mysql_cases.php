@@ -315,7 +315,6 @@ au_check(!$callback && [$db->query('SELECT * FROM tenants ORDER BY id')->fetchAl
 // A different tenant's unsettled job must not block either real lifecycle operation.
 // Supply the ordinary lifecycle surfaces absent from this job-focused fixture.
 foreach ([
-    'ALTER TABLE clients MODIFY id INT UNSIGNED NOT NULL AUTO_INCREMENT',
     "ALTER TABLE agents ADD COLUMN origin_tenant_id INT UNSIGNED NULL, ADD COLUMN origin_client_id INT UNSIGNED NULL,
         ADD COLUMN origin_client_name VARCHAR(128) NOT NULL DEFAULT '', ADD COLUMN reclaimed_at DATETIME NULL",
     'ALTER TABLE tool_invocations ADD COLUMN agent_id INT UNSIGNED NULL',
@@ -325,6 +324,11 @@ foreach ([
     'CREATE TABLE patch_rollouts(tenant_id INT UNSIGNED,status VARCHAR(20),halted_at DATETIME) ENGINE=InnoDB',
     'CREATE TABLE patch_rollout_schedules(tenant_id INT UNSIGNED,is_enabled INT) ENGINE=InnoDB',
 ] as $sql) $db->exec($sql);
+// clients.id is not auto-incrementing here and is already referenced by foreign keys.
+// Seed the reserved reclaim client explicitly so lifecycle can reuse it without DDL.
+$db->prepare('INSERT INTO clients (id,tenant_id,name,notes) VALUES (30,?,?,?)')->execute([
+    MP_SINGLE_TENANT_ID, MP_HOUSE_RECLAIM_CLIENT_NAME, MP_HOUSE_RECLAIM_CLIENT_NOTE,
+]);
 $p->exec('DELETE FROM jobs WHERE id=' . $foreignLink);
 $p->exec("UPDATE jobs SET status='queued',picked_at=NULL,exit_code=NULL WHERE id=$linked");
 $unsettledBefore = jrc_job($linked);
