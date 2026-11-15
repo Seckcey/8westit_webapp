@@ -38,7 +38,8 @@ namespace EightWest.Agent
         /// <summary>
         /// PURE: true only for the exact machine-only policy: access rules protected (no inheritance from
         /// the parent), exactly one allow-FullControl rule each for SYSTEM and Administrators, explicit
-        /// (not inherited), and nothing else.
+        /// (not inherited), each inherited by subkeys (ContainerInherit, no propagation flags), and
+        /// nothing else.
         /// </summary>
         public static bool IsMachineOnly(bool accessRulesProtected, IEnumerable<RegistryAclRule> rules)
         {
@@ -50,6 +51,10 @@ namespace EightWest.Agent
                 if (r == null) return false;
                 count++;
                 if (r.IsInherited || r.AccessType != AccessControlType.Allow || r.Rights != RegistryRights.FullControl)
+                    return false;
+                // Both rules must flow to subkeys and apply to the key itself: ContainerInherit, no
+                // inherit-only or no-propagate flag. Otherwise a subkey could fall back to defaults.
+                if (r.Inheritance != InheritanceFlags.ContainerInherit || r.Propagation != PropagationFlags.None)
                     return false;
                 if (string.Equals(r.Sid, LocalSystemSid, StringComparison.OrdinalIgnoreCase))
                 { if (system) return false; system = true; }
@@ -80,19 +85,40 @@ namespace EightWest.Agent
             return "v64=" + ApplyView(RegistryView.Registry64) + " v32=" + ApplyView(RegistryView.Registry32);
         }
 
+        /// <summary>True when a summary from <see cref="Apply"/> reports a key that could not be
+        /// restricted or verified (those results also go to the agent log as a warning).</summary>
+        public static bool NeedsAttention(string summary)
+            => summary != null && (summary.Contains("=failed:") || summary.Contains("=unverified"));
+
         private static string ApplyView(RegistryView view)
         {
             try
             {
                 using (var baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, view))
-                using (var key = baseKey.OpenSubKey(KeyPath, RegistryKeyPermissionCheck.ReadWriteSubTree,
+                    return ApplyTo(baseKey, KeyPath);
+            }
+            catch (Exception ex)
+            {
+                return "failed:" + RuntimeDiagnostics.SafeToken(ex.GetType().Name, 40);
+            }
+        }
+
+        /// <summary>
+        /// Restrict one key under <paramref name="baseKey"/> and verify it. Never throws. Production
+        /// passes HKLM and <see cref="KeyPath"/>; the harness runs it against a real throwaway key.
+        /// </summary>
+        public static string ApplyTo(RegistryKey baseKey, string path)
+        {
+            try
+            {
+                using (var key = baseKey.OpenSubKey(path, RegistryKeyPermissionCheck.ReadWriteSubTree,
                            RegistryRights.ReadPermissions | RegistryRights.ChangePermissions))
                 {
                     if (key == null) return "missing";
                     bool isProtected;
-                    if (IsMachineOnly(Read(key, out isProtected), isProtected)) return "already";
+                    if (IsMachineOnly(ReadRules(key, out isProtected), isProtected)) return "already";
                     key.SetAccessControl(BuildMachineOnly());
-                    if (!IsMachineOnly(Read(key, out isProtected), isProtected)) return "unverified";
+                    if (!IsMachineOnly(ReadRules(key, out isProtected), isProtected)) return "unverified";
                     return "restricted";
                 }
             }
@@ -104,7 +130,9 @@ namespace EightWest.Agent
 
         private static bool IsMachineOnly(List<RegistryAclRule> rules, bool isProtected) => IsMachineOnly(isProtected, rules);
 
-        private static List<RegistryAclRule> Read(RegistryKey key, out bool isProtected)
+        /// <summary>The key's access rules as pure facts (explicit and inherited), plus whether its
+        /// DACL is protected. The key must be open with ReadPermissions.</summary>
+        public static List<RegistryAclRule> ReadRules(RegistryKey key, out bool isProtected)
         {
             var security = key.GetAccessControl(AccessControlSections.Access);
             isProtected = security.AreAccessRulesProtected;

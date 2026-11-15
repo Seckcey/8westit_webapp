@@ -231,7 +231,11 @@ namespace EightWest.Agent
                     // HKLM\SOFTWARE\8WestIT\Agent holds the EnrollKey; under the default ACL any signed-in
                     // user can read it. Only this service and the installer read the key, so it is made
                     // SYSTEM + Administrators only at every start. Values are never read here.
-                    RuntimeDiagnostics.Phase("agent_registry_acl_checked", AgentRegistryAcl.Apply());
+                    var registryAcl = AgentRegistryAcl.Apply();
+                    RuntimeDiagnostics.Phase("agent_registry_acl_checked", registryAcl);
+                    if (AgentRegistryAcl.NeedsAttention(registryAcl))
+                        Log.Warn("The agent's registry key could not be restricted to SYSTEM and Administrators ("
+                            + registryAcl + "). The enrollment key may still be readable by signed-in users.");
                     _cfg = Config.Load();
                     RuntimeDiagnostics.Phase("config_loaded",
                         "portal_configured=" + (!string.IsNullOrEmpty(_cfg.PortalUrl) ? "true" : "false"));

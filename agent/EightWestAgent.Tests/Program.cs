@@ -5959,6 +5959,78 @@ namespace EightWest.Agent.Tests
                         AccessType = r.AccessControlType, Inheritance = r.InheritanceFlags, Propagation = r.PropagationFlags, IsInherited = r.IsInherited });
                 Assert(AgentRegistryAcl.IsMachineOnly(built.AreAccessRulesProtected, builtRules), "the descriptor the agent writes is exactly the machine-only policy");
                 Assert(AgentRegistryAcl.KeyPath == @"SOFTWARE\8WestIT\Agent", "it is the key the installer writes PortalUrl and EnrollKey to");
+                Func<string, RegistryRights, System.Security.AccessControl.InheritanceFlags, System.Security.AccessControl.PropagationFlags, RegistryAclRule> flagged =
+                    (sid, rights, inh, prop) => new RegistryAclRule { Sid = sid, Rights = rights,
+                        AccessType = System.Security.AccessControl.AccessControlType.Allow, Inheritance = inh, Propagation = prop };
+                Assert(!AgentRegistryAcl.IsMachineOnly(true, new[] { exact[0],
+                        flagged("S-1-5-32-544", RegistryRights.FullControl, System.Security.AccessControl.InheritanceFlags.None, System.Security.AccessControl.PropagationFlags.None) }),
+                    "a rule that does not flow to subkeys (no ContainerInherit) is not the policy");
+                Assert(!AgentRegistryAcl.IsMachineOnly(true, new[] {
+                        flagged("S-1-5-18", RegistryRights.FullControl, System.Security.AccessControl.InheritanceFlags.ContainerInherit, System.Security.AccessControl.PropagationFlags.InheritOnly), exact[1] }),
+                    "an inherit-only rule (it would not apply to the key itself) is not the policy");
+                Assert(AgentRegistryAcl.NeedsAttention("v64=failed:UnauthorizedAccessException v32=missing")
+                       && AgentRegistryAcl.NeedsAttention("v64=already v32=unverified")
+                       && !AgentRegistryAcl.NeedsAttention("v64=restricted v32=missing")
+                       && !AgentRegistryAcl.NeedsAttention("v64=already v32=already") && !AgentRegistryAcl.NeedsAttention(null),
+                    "only a failed or unverified result is reported as a warning");
+
+                // A REAL key: a throwaway key under HKCU, seeded with the kind of rule that exposed the
+                // enrollment key (BUILTIN\Users read), then restricted by the production code path.
+                var tempKey = @"Software\MilepostAgentTests-" + Guid.NewGuid().ToString("N");
+                try
+                {
+                    using (var created = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(tempKey))
+                    {
+                        var seeded = created.GetAccessControl();
+                        seeded.AddAccessRule(new System.Security.AccessControl.RegistryAccessRule(
+                            new System.Security.Principal.SecurityIdentifier("S-1-5-32-545"), RegistryRights.ReadKey,
+                            System.Security.AccessControl.InheritanceFlags.ContainerInherit,
+                            System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
+                        created.SetAccessControl(seeded);
+                    }
+                    Assert(AgentRegistryAcl.ApplyTo(Microsoft.Win32.Registry.CurrentUser, tempKey) == "restricted",
+                        "a real key carrying Users read is restricted and verified");
+                    using (var reopened = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(tempKey,
+                               Microsoft.Win32.RegistryKeyPermissionCheck.ReadSubTree, RegistryRights.ReadPermissions))
+                    {
+                        bool realProtected;
+                        var realRules = AgentRegistryAcl.ReadRules(reopened, out realProtected);
+                        Assert(realProtected && realRules.Count == 2, "the real key has a protected DACL holding exactly two rules");
+                        Assert(realRules.All(r => !r.IsInherited && r.Rights == RegistryRights.FullControl
+                                && r.Inheritance == System.Security.AccessControl.InheritanceFlags.ContainerInherit
+                                && r.Propagation == System.Security.AccessControl.PropagationFlags.None),
+                            "both real rules are explicit, full control, ContainerInherit, with no propagation flags");
+                        Assert(realRules.Select(r => r.Sid).OrderBy(s => s).SequenceEqual(new[] { "S-1-5-18", "S-1-5-32-544" }),
+                            "the real rules are SYSTEM and Administrators, and nobody else");
+                    }
+                    Assert(AgentRegistryAcl.ApplyTo(Microsoft.Win32.Registry.CurrentUser, tempKey) == "already",
+                        "a second pass finds the real key already restricted and rewrites nothing");
+                    Assert(AgentRegistryAcl.ApplyTo(Microsoft.Win32.Registry.CurrentUser, tempKey + "-absent") == "missing",
+                        "a key that does not exist is reported missing, not created");
+                }
+                finally
+                {
+                    // The creator owns the key, so it may rewrite the DACL to get delete access back.
+                    try
+                    {
+                        using (var owned = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(tempKey,
+                                   Microsoft.Win32.RegistryKeyPermissionCheck.ReadWriteSubTree,
+                                   RegistryRights.ReadPermissions | RegistryRights.ChangePermissions))
+                        {
+                            if (owned != null)
+                            {
+                                var open = new System.Security.AccessControl.RegistrySecurity();
+                                open.AddAccessRule(new System.Security.AccessControl.RegistryAccessRule(
+                                    System.Security.Principal.WindowsIdentity.GetCurrent().User, RegistryRights.FullControl,
+                                    System.Security.AccessControl.InheritanceFlags.ContainerInherit,
+                                    System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
+                                owned.SetAccessControl(open);
+                            }
+                        }
+                        Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(tempKey, false);
+                    }
+                    catch { }
+                }
             }
 
             Console.WriteLine("== Phase 6.4: terminal grant construction (byte-exact pins) ==");
