@@ -111,6 +111,9 @@
   .experience-shell .topnav>a.active .nav-ico {color:#fff}
   .experience-shell .nav-ico {width:18px;height:18px}
   .experience-shell .topnav .nav-settings {margin-top:auto}
+  .experience-shell .topnav>.nav-keys {display:flex;align-items:center;gap:10px;width:100%;min-height:34px;margin:2px 0 0;padding:6px 10px;
+    border:0;border-radius:var(--r-md);background:transparent;color:var(--rail-muted);font:500 13px/1.25 var(--font-ui);text-align:left;cursor:pointer}
+  .experience-shell .topnav>.nav-keys:hover {background:var(--rail-hover);color:#fff}
   .experience-shell .nav-advanced {margin-top:10px}
   .experience-shell .workspace-bar {grid-column:2;grid-row:1}
   .experience-shell main.container {grid-row:2}
