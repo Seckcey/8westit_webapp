@@ -217,6 +217,7 @@ $isStaff = in_array($user['role']??'', ['admin','tech'],true);
   body { background: #fff; }
   .card { break-inside: avoid; }
 </style>
+<?= client_dashboard_lead($user, $client, 'client_report.php?id=' . (int)$clientId) ?>
 <div class="cr-page">
 <div class="cr-controls no-print">
   <span class="cr-controls-label">For staff</span>
@@ -226,7 +227,6 @@ $isStaff = in_array($user['role']??'', ['admin','tech'],true);
   <?php endforeach; ?>
   </div>
   <button type="button" class="btn-sm btn-ghost" id="mp-print-btn">Print or save as PDF</button>
-  <a class="btn-sm btn-ghost" href="client.php?id=<?= (int)$clientId ?>">Open client</a>
 </div>
 
 <header class="cr-hero">

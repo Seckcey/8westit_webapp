@@ -231,6 +231,17 @@ bd_workspace_check(substr_count($clientRow, 'client_id=21') === 4 && str_contain
     'for one client every part keeps that client, and the part showing is the one marked');
 bd_workspace_check($rowFor(['user' => ['role' => 'viewer']] + $listModel) === '' && $rowFor(array_diff_key($listModel, ['user' => true])) === '',
     'a reader the rail would not show Protection to is offered no row');
+// For one client the route hands the view the client's crumb and row (client_dashboard_lead()): they lead the
+// page, above Protection's own head and its own row. For all clients there is none.
+$lead = '<div class="client-lead no-print"><nav class="mp-crumbs" aria-label="Breadcrumb"></nav><nav class="seg mp-tabs" aria-label="Harbor Dental">the client row</nav></div>';
+$oneClient = ['clientId' => 21, 'client' => ['id' => 21, 'name' => 'Harbor Dental'], 'query' => ['tab' => 'deployments']] + $listModel;
+$ledHtml = $show(['clientLead' => $lead] + $oneClient);
+bd_workspace_check(substr_count($ledHtml, $lead) === 1 && strpos($ledHtml, $lead) < strpos($ledHtml, '<div class="bd-heading">')
+    && strpos($ledHtml, '<div class="bd-heading">') < strpos($ledHtml, 'aria-label="Protection sections"'),
+    'one client\'s crumb and row lead the page, above Protection\'s head and its own row');
+bd_workspace_check(!str_contains($show($oneClient), 'client-lead') && !str_contains($show(['clientLead' => ['not', 'markup']] + $oneClient), 'client-lead')
+    && !str_contains($ledHtml, '>Open client</a>') && str_contains($ledHtml, '<p class="bd-scope">Viewing Harbor Dental</p>'),
+    'without a lead nothing is printed in its place, and the view has no Open client link of its own: the crumb leads to the client');
 bd_workspace_check(str_contains($html, 'assets/css/bitdefender.css?v=11') && str_contains($html, 'assets/js/bitdefender.js?v=3'), 'the changed stylesheet and script have new versions');
 
 // A provider computer with no link, or with links that disagree, that carries a managed computer's name.

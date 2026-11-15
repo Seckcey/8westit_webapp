@@ -247,9 +247,47 @@ function render_client_dashboard_unavailable_content(): void
 }
 
 /**
+ * The tabs of one client's pages (audit D, D7) for this reader: mp_tab_family('client') with the one page
+ * fact that family cannot read for itself, whether compliance packs are turned on. Every page of the
+ * client asks through here, so each offers the same tabs to the same reader. For routes: it reads cfg().
+ */
+function client_dashboard_tab_family(array $user, int $clientId): array
+{
+    return mp_tab_family('client', $user, [], ['client' => $clientId, 'compliance' => !empty(cfg('compliance', [])['enabled'])]);
+}
+
+/**
+ * What leads every other page of one client: the crumb back to the client (and to every client), then
+ * the client's row of tabs with this page's tab marked. The page's own head, and its own row of tabs if
+ * it has one, follow, so the client's row stays in one place from page to page and is never confused
+ * with a page's own parts. On screen only: a printed report or pack is the page alone.
+ *
+ * $current is the address of this page's tab in the client's row (the tab a reader is on). A row in
+ * which this page has no tab for this reader is no row, so there is no lead: a page is a tab of the
+ * client only for the readers who are offered that tab (network.php's one-client view is Network for
+ * administrators, and stays the plain Network list for everyone else). A client with no id is no lead.
+ * For routes: it reads cfg(), through client_dashboard_tab_family().
+ */
+function client_dashboard_lead(array $user, array $client, string $current): string
+{
+    $id = (int)($client['id'] ?? 0);
+    if ($id <= 0) return '';
+    $tabs = client_dashboard_tab_family($user, $id);
+    if (!in_array($current, array_map(static fn(array $tab): string => (string)$tab[1], $tabs), true)) return '';
+    $name = (string)($client['name'] ?? '');
+    return '<div class="client-lead no-print">'
+        . mp_crumbs([['Clients & computers', 'clients.php'], [$name !== '' ? $name : 'Client', 'client.php?id=' . $id]])
+        . mp_tabs($name !== '' ? $name : 'Client', $tabs, $current)
+        . '</div>';
+}
+
+/**
  * Render the selected client's read-only content. Authentication, lookup, and status
  * acquisition stay in the route; keeping the template here makes its escaping and
  * responsive markup independently testable without credentials or production data.
+ *
+ * $tabs is the client's row of tabs as the route offers them to its reader
+ * (client_dashboard_tab_family()); this draws them under the head with Computers marked.
  */
 function render_client_dashboard_content(
     array $client,
@@ -257,7 +295,7 @@ function render_client_dashboard_content(
     int $online,
     int $total,
     bool $patchActive,
-    bool $canManageNetworks = false,
+    array $tabs = [],
     array $adminLinks = []
 ): void {
     $offline = max(0, $total - $online);
@@ -270,8 +308,7 @@ function render_client_dashboard_content(
             if ((int)($agent['_patch']['pending_count'] ?? 0) > 0 || (int)($agent['_patch']['critical_count'] ?? 0) > 0) $updatesWaiting++;
         }
     }
-    // The route decides who gets these two links (administrators); this only draws what it is handed.
-    $monitoringUrl = is_string($adminLinks['monitoring'] ?? null) ? $adminLinks['monitoring'] : '';
+    // The route decides who gets the people link (administrators); this only draws what it is handed.
     $peopleUrl = is_string($adminLinks['people'] ?? null) ? $adminLinks['people'] : '';
     ?>
     <link rel="stylesheet" href="assets/css/computers.css?v=<?= e(defined('MP_ASSET_VER') ? MP_ASSET_VER : '') ?>-cl4">
@@ -281,22 +318,14 @@ function render_client_dashboard_content(
         'crumbs' => [['Clients & computers', 'clients.php']],
         'summary' => $total === 0 ? 'No computers yet.'
             : $total . ' computer' . ($total === 1 ? '' : 's') . '. ' . $online . ' online, ' . $offline . ' offline.',
-        'actions' => function () use ($client, $clientName, $canAddComputers, $monitoringUrl, $peopleUrl, $canManageNetworks): void { ?>
+        'actions' => $canAddComputers || $peopleUrl !== '' ? function () use ($client, $canAddComputers, $peopleUrl): void { ?>
       <div class="client-dashboard-actions">
         <?php if ($canAddComputers): ?><a class="btn-primary" href="deploy.php?client_id=<?= (int)($client['id'] ?? 0) ?>">Add computer</a><?php endif; ?>
-        <?php if ($monitoringUrl !== ''): ?><a class="btn-ghost" href="<?= e($monitoringUrl) ?>">Monitoring</a><?php endif; ?>
         <?php if ($peopleUrl !== ''): ?><a class="btn-ghost" title="8 West ID checks your current access to this client. Saving owner intent does not confirm delivery or acceptance." href="<?= e($peopleUrl) ?>">Manage Users for This Client</a><?php endif; ?>
-        <?php /* The less-used places for this client, in one menu. */ ?>
-        <details class="client-more">
-          <summary class="btn-ghost" aria-label="More for <?= e($clientName) ?>">More</summary>
-          <div class="client-more-menu">
-            <?php if ($canManageNetworks): ?><a href="network_integrations.php?id=<?= (int)($client['id'] ?? 0) ?>">Network monitoring</a><?php endif; ?>
-            <a href="bitdefender.php?tab=computers&amp;client_id=<?= (int)($client['id'] ?? 0) ?>">Protection</a>
-            <a class="client-dashboard-back" href="clients.php">View all clients</a>
-          </div>
-        </details>
       </div>
-    <?php }]); ?>
+    <?php } : null]); ?>
+    <?php /* The client's other pages, one tab each; the way back to every client is the crumb above. */ ?>
+    <?= mp_tabs($clientName !== '' ? $clientName : 'Client', $tabs, 'client.php?id=' . (int)($client['id'] ?? 0)) ?>
 
     <?php if ($total > 0): ?>
     <div class="client-tiles" role="group" aria-label="Client computer summary">

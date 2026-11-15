@@ -483,7 +483,7 @@ function render_snmp_client_page(array$client,int$clientId,array$data,string$csr
     $readyLogins=count(array_filter($credentials,static fn(array$c):bool=>(int)($c['is_active']??0)===1));
     $hasActiveTest=false;foreach($tests as$t)if(in_array((string)($t['request_status']??''),['queued','running'],true))$hasActiveTest=true;
     ?>
-    <?php render_network_navigation(['id' => $clientId, 'name' => (string)($client['name'] ?? '')], 'monitored', true); ?>
+    <?php render_network_navigation(['id' => $clientId, 'name' => (string)($client['name'] ?? '')], 'monitored', true, is_string($data['client_lead'] ?? null) ? $data['client_lead'] : ''); ?>
     <?php if(function_exists('render_snmp_monitoring_gate_notice'))render_snmp_monitoring_gate_notice(is_array($data['monitoring_gate_notice']??null)?$data['monitoring_gate_notice']:null); ?>
 
     <?php if($flash):?><div class="alert<?= $flash[0]==='ok'?' alert-ok':'' ?>" role="status"><?= e((string)$flash[1]) ?></div><?php endif;?>

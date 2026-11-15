@@ -153,6 +153,8 @@ $data['network_map_edits']=network_map_edits_for_page(db(),tenant_require(),$cli
 $data['monitoring_ready']=snmp_health_runtime_ready(null,db());
 $data['monitoring_gate_notice']=snmp_monitoring_gate_notice($user,tenant_require(),$clientId);
 $csrf=csrf_token();
+// The client's crumb and row of tabs lead the page, with Network marked (lib/client_dashboard.php).
+$data['client_lead']=client_dashboard_lead($user,$client,'network_integrations.php?id='.$clientId);
 layout_header('Network monitoring - '.(string)$client['name'],$user,false);
 render_snmp_client_page($client,$clientId,$data,$csrf,$schemaReady,$flash,$healthSchemaReady);
 layout_footer();

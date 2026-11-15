@@ -5,6 +5,7 @@ require_once __DIR__ . '/../lib/bitdefender_workspace_store.php';
 require_once __DIR__ . '/../lib/bitdefender_workspace_view.php';
 require_once __DIR__ . '/../lib/bitdefender_customers.php';
 require_once __DIR__ . '/../lib/bitdefender_provisioning.php';
+require_once __DIR__ . '/../lib/client_dashboard.php';   // client_dashboard_lead(), for one client's Protection
 
 enforce_https();
 $user = require_login();
@@ -203,7 +204,10 @@ if ($installationAgent !== null) {
     if (($notice['tenant'] ?? null) === $tenantId && ($notice['client'] ?? null) === $clientId
         && ($notice['agent'] ?? null) === (int)$installationAgent['id']) { $installationFlash = $notice['flash']; unset($_SESSION['bd_install_notice']); }
 }
-$model = compact('user', 'query', 'clientId', 'client', 'clients', 'clientNames', 'visibleAgents',
+// One client's Protection is a tab of that client: its crumb and row of tabs lead the page, with
+// Protection marked, above Protection's own head and row. All clients' Protection has no client row.
+$clientLead = $clientId > 0 && $client !== null ? client_dashboard_lead($user, $client, mp_bd_workspace_url('computers', $clientId)) : '';
+$model = compact('user', 'clientLead', 'query', 'clientId', 'client', 'clients', 'clientNames', 'visibleAgents',
     'visibleEndpoints', 'summary', 'connected', 'packages', 'deployEnabled', 'deployments',
     'ledgerAvailable', 'agentLimitReached', 'customerVisible', 'customerCanMap', 'customerCatalogue',
     'customerError', 'customerNotice', 'customerInventory', 'installationAgent', 'installationContext', 'installationReview', 'installationFlash',

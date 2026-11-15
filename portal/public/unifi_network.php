@@ -65,5 +65,6 @@ try {
 try { $mappedSites = unifi_account_client_sites(db(), $clientId); }
 catch (PDOException $e) { if (($e->errorInfo[0] ?? '') !== '42S02') throw $e; }
 layout_header('UniFi Network - ' . (string)$client['name'], $user, false);
-render_unifi_page($client, $rows, $sites, $matches, csrf_token(), $ready && $schemaReady, $flash, $mappedSites);
+render_unifi_page($client, $rows, $sites, $matches, csrf_token(), $ready && $schemaReady, $flash, $mappedSites,
+    client_dashboard_lead($user, $client, 'network_integrations.php?id=' . $clientId));   // the client's row, with Network marked
 layout_footer();
