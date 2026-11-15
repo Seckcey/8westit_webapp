@@ -1,7 +1,14 @@
 # PowerShell from Milepost without RustDesk: admin shell and user shell
 
-Status: design, for the coordinator's security ruling before any agent code. Builder: mp-shell.
-Base: `main` at `ab76df3f`.
+Status: design, ruled on by the coordinator (§10). Builder: mp-shell. Base: `main` at `ab76df3f`.
+
+> **Scope decision (Frank, 2026-11-15): "Admin shell only for now."** The user shell is deferred:
+> `'user'` stays out of `mp_term_mode_roles()`, and no technician can open any shell. Everything in this
+> document about the user shell (§2's second column, §7, the user-mode refusals) is the recorded design
+> for when it is taken up again, not something being built now. The security work is NOT deferred,
+> because it protects the admin (SYSTEM) shell: grant v2 on a per-agent terminal key, the agent's signed
+> answer, the realtime hello v2 and the token rotation (§5, §6, §6.1). The capability that gates grant v2
+> is the mode-neutral `terminal_v2`.
 
 Frank's request (2026-11-15): "We need to be able to open a powershell in windows, as admin or not,
 in milepost without having to use rustdesk." His permission ruling: "only admins can access the
@@ -33,7 +40,7 @@ Defects this work fixes:
 |---|---|---|
 | Runs as | `NT AUTHORITY\SYSTEM`, session 0 (today's behaviour) | The signed-in Windows user, **non-elevated**, in that user's session |
 | Who may open | `admin` only | `admin` and `tech` |
-| Agent capability | `terminal` (1.24.0+) | new `terminal_user` (next agent release) |
+| Agent capability | `terminal` (1.24.0+); `terminal_v2` (1.27.0+) for the signed open | deferred; needs `terminal_v2` too |
 | Limits | unchanged: 2 sessions per device (both modes share the cap), 15 min idle, 2 h max, killed on socket loss | same |
 
 ## 3. Role gate, enforced on the server
@@ -50,8 +57,8 @@ The button is a convenience. The decision is made in three places, each of which
    cannot parse. Belt and braces against a portal bug.
 
 `terminal.php` lists computers per mode the person may open; `agent.php`'s `$canTerminal` becomes
-two flags (`$canSystemShell` admin-only, `$canUserShell` admin+tech with the `terminal_user`
-capability). Both pages compute them from one helper in `terminal_grant.php`
+two flags (`$canSystemShell` admin-only, `$canUserShell` admin+tech) if the user shell is taken up.
+Today there is one flag. Both pages compute them from one helper in `terminal_grant.php`
 (`mp_term_allowed_modes(string $role): array`) so the page and the endpoint can't drift.
 
 ## 4. Typed confirmation, audit, recording
@@ -99,10 +106,11 @@ the RT backend never sees, and it rotates with the agent token, with no migratio
 - **Delivery:** only over HTTPS, in the bearer-authenticated heartbeat response, never over the realtime
   socket. The portal sends `terminal_key` when the agent's heartbeat does not report the current `key_id`.
   The agent keeps it in its machine-only `state.json`.
-- **Confirmation without a migration (proposed, needs the coordinator's yes):** the agent reports
-  `terminal_key_id` in each heartbeat. `heartbeat.php` stores the `terminal_user` capability in the
+- **Confirmation without a migration (approved by the coordinator):** the agent reports
+  `terminal_key_id` in each heartbeat. `heartbeat.php` stores the `terminal_v2` capability in the
   existing `capabilities_json` only when that id matches the agent's current `term_key`; otherwise it
-  strips it. The portal mints v2 only for an agent whose stored capabilities include `terminal_user`.
+  strips it. The portal mints v2 only for an agent whose stored capabilities include `terminal_v2`.
+  The capability is mode-neutral on purpose: it gates how any shell is opened, the SYSTEM shell included.
 - **Downgrade:** an agent that holds a `term_key` refuses v1 grants. Older agents (no key) keep v1:
   SYSTEM + admin only.
 - With `terminal.key_secret` unset, the portal sends no key and mints only v1 (SYSTEM, admins); the
@@ -238,8 +246,9 @@ exact steps go in the last PR, for the coordinator.
 |---|---|
 | 1 | SYSTEM shell admin-only on the server (`terminal_open.php`, `terminal.php`, `agent.php` `$canTerminal`), shared `mp_term_allowed_modes()`, server-checked typed confirmation, `mode` in audit; delete `terminal_action.php`; tests |
 | 2 | Grant v2 + signed ack in the portal and the RT backend (`parseGrant`, `/svc-term-close`); tests |
-| 3 | Agent: v2 grant, `--term-host`, session pick, token checks, framing, `terminal_user` capability; unit tests + a dogfood-machine check (FRANKIE_DESKTOP) in console and RDP sessions |
-| 4 | Mode picker on the computer head and terminal page; gallery and browser coverage |
+| 3 | Realtime hello v2 and one-time token rotation (portal, RT backend, agent); the agent's registry key ACL (separate PR) |
+| 3b | Agent: fetch the terminal key over the heartbeat, verify v2 grants for `system`, sign the answer, refuse v1 once a key is held; `terminal_v2` capability |
+| deferred | User shell (agent `--term-host`, session pick, token checks, framing) and the mode picker: Frank, 2026-11-15 |
 | 5 | Switch-on steps for the coordinator (not run by me) |
 
 ## 10. Security ruling (coordinator, 2026-11-15): approved as written, with these conditions

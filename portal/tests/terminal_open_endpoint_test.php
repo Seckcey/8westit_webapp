@@ -212,17 +212,17 @@ term_check(str_contains($q['sql'], 'FROM audit_log') && str_contains($q['sql'], 
 $r = $run(['post' => ['reason' => ['x']] + $close, 'open_rows' => $rows]);
 term_check($r['status'] === 200 && $r['audits'][0]['detail'] === 'mode=system reason=error duration=61' && $r['warnings'] === [], 'an array reason is recorded as error, with no warning');
 
-// Grant v2: only with terminal.key_secret set AND the agent's stored terminal_user capability.
+// Grant v2: only with terminal.key_secret set AND the agent's stored terminal_v2 capability.
 $seed = implode('-', ['synthetic', 'terminal', 'seed', 'for', 'this', 'test', 'only', '0001']);   // assembled: not a real value
-$rotatedAgent = ['capabilities_json' => '["terminal","terminal_user","token_rotated_v2"]'] + $agent;
-$v2 = ['caps' => ['terminal', 'terminal_user'], 'agent' => $rotatedAgent, 'cfg' => ['terminal' => ['key_secret' => $seed]] + $base['cfg']];
+$rotatedAgent = ['capabilities_json' => '["terminal","terminal_v2","token_rotated_v2"]'] + $agent;
+$v2 = ['caps' => ['terminal', 'terminal_v2'], 'agent' => $rotatedAgent, 'cfg' => ['terminal' => ['key_secret' => $seed]] + $base['cfg']];
 $r = $run(['agent' => $agent] + $v2 + ['post' => $open, 'ack' => 'good']);
 term_check($r['status'] === 200 && $r['rt_calls'][0]['grant_version'] === 'v1',
     'with the secret set but no rotation marker (its token may have reached the RT backend), only v1');
-$r = $run(['caps' => ['terminal', 'terminal_user'], 'post' => $open]);
-term_check($r['status'] === 200 && $r['rt_calls'][0]['grant_version'] === 'v1', 'with no key secret, even a terminal_user agent gets only v1');
+$r = $run(['caps' => ['terminal', 'terminal_v2'], 'post' => $open]);
+term_check($r['status'] === 200 && $r['rt_calls'][0]['grant_version'] === 'v1', 'with no key secret, even a terminal_v2 agent gets only v1');
 $r = $run($v2 + ['post' => $open, 'ack' => 'good']);
-term_check($r['status'] === 200 && $r['rt_calls'][0]['grant_version'] === 'v2', 'with the secret set, a terminal_user agent gets v2');
+term_check($r['status'] === 200 && $r['rt_calls'][0]['grant_version'] === 'v2', 'with the secret set, a terminal_v2 agent gets v2');
 term_check(end($r['audits'])['action'] === 'terminal_opened' && end($r['audits'])['detail'] === 'mode=system proof=signed', 'a signed answer is audited as proof=signed');
 $r = $run($v2 + ['post' => $open, 'ack' => '']);
 term_check($r['status'] === 502 && !isset($r['body']['ticket']), 'an unsigned answer to a v2 open: 502, no ticket');

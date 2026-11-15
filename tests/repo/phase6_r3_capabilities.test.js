@@ -64,7 +64,7 @@ test('the registry is the closed universe: 41 rows, one planned zero-support row
   // dedicated capability precisely so no generic execution capability can satisfy the job.
   // Mac 0.6.0 adds managed credential, attended Remote In, and Westy Companion pairing (37 -> 40),
   // min 27 -> 30, each Mac-only at 0.6.0 so no Windows or Linux job can inherit them.
-  // The user shell adds terminal_user (40 -> 41), min 30 -> 31 (1.27.0 = the first build that speaks
+  // Signed terminal open adds terminal_v2 (40 -> 41), min 30 -> 31 (1.27.0 = the first build that speaks
   // grant v2 and signs its open answer, docs/TERMINAL_USER_SHELL_DESIGN.md); Windows-only.
   assert.equal(rows.length, 41, `registry must hold exactly 41 capability rows (found ${rows.length})`);
   assert.match(LIB, /'sensor_script_signals' => \['label' => '[^']*\(6\.1, planned\)'/,
