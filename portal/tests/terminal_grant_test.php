@@ -336,16 +336,16 @@ t('I: opened detail never echoes a bad user name',
     mp_term_audit_opened_detail('user', 2, "x\ny", true) === 'mode=user session=2 user=unknown proof=signed');
 
 /* ── J. The heartbeat's terminal-key step: the capability means "holds the current key". ──────── */
-$caps = ['exec', 'terminal', 'terminal_user'];
-t('J: matching key id keeps terminal_user and sends nothing', mp_term_heartbeat_key($caps, $TK_ID, $TK_HEX) === [$caps, '']);
-t('J: a missing key id strips terminal_user and sends the key',
+$caps = ['exec', 'terminal', 'terminal_v2'];
+t('J: matching key id keeps terminal_v2 and sends nothing', mp_term_heartbeat_key($caps, $TK_ID, $TK_HEX) === [$caps, '']);
+t('J: a missing key id strips terminal_v2 and sends the key',
     mp_term_heartbeat_key($caps, null, $TK_HEX) === [['exec', 'terminal'], $TK_HEX]);
-t('J: a stale (rotated) key id strips terminal_user and sends the new key',
+t('J: a stale (rotated) key id strips terminal_v2 and sends the new key',
     mp_term_heartbeat_key($caps, mp_term_key_id(mp_term_key_hex($TK_SEED, 42, hash('sha256', 'old token'))), $TK_HEX) === [['exec', 'terminal'], $TK_HEX]);
-t('J: a non-string key id strips terminal_user', mp_term_heartbeat_key($caps, ['x'], $TK_HEX)[0] === ['exec', 'terminal']);
+t('J: a non-string key id strips terminal_v2', mp_term_heartbeat_key($caps, ['x'], $TK_HEX)[0] === ['exec', 'terminal']);
 t('J: reporting the key itself instead of its id does not count', mp_term_heartbeat_key($caps, $TK_HEX, $TK_HEX)[0] === ['exec', 'terminal']);
-t('J: no secret: terminal_user stripped, no key sent', mp_term_heartbeat_key($caps, $TK_ID, '') === [['exec', 'terminal'], '']);
-t('J: an agent without terminal_user is never sent a key', mp_term_heartbeat_key(['exec', 'terminal'], null, $TK_HEX) === [['exec', 'terminal'], '']);
+t('J: no secret: terminal_v2 stripped, no key sent', mp_term_heartbeat_key($caps, $TK_ID, '') === [['exec', 'terminal'], '']);
+t('J: an agent without terminal_v2 is never sent a key', mp_term_heartbeat_key(['exec', 'terminal'], null, $TK_HEX) === [['exec', 'terminal'], '']);
 foreach (['no_user_session', 'ambiguous_session', 'user_is_admin', 'user_token_failed', 'mode_unsupported', 'ack_invalid'] as $r) {
     t("I: close vocabulary covers $r", in_array($r, mp_term_close_reasons(), true));
 }

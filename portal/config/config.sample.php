@@ -680,11 +680,11 @@ return [
         'enabled' => true,
     ],
 
-    // --- Terminal: the user shell's per-agent key (docs/TERMINAL_USER_SHELL_DESIGN.md §5) ---
+    // --- Terminal: the per-agent key behind the signed open (docs/TERMINAL_USER_SHELL_DESIGN.md §5) ---
     // Portal-only. Each agent's terminal key is HMAC(key_secret, agent id + token hash): it signs the
     // v2 terminal grant and the agent's signed answer, and the real-time backend never sees it. It
     // reaches each agent only in the HTTPS heartbeat response. Empty = no v2 grant and no key is ever
-    // issued: only the SYSTEM shell (admins) on the v1 grant, and no user shell. Setting it is a
+    // issued: the SYSTEM shell (admins) stays on the older v1 grant. Setting it is a
     // switch-on step for the owner. Use 64 random hex characters; never commit the real value.
     'terminal' => [
         'key_secret' => '',

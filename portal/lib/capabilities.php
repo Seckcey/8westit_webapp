@@ -99,9 +99,11 @@ function mp_capabilities_registry(): array
         // recorded where the codebase documents it, per the R3 doctrine. The portal gates the
         // terminal button on this advertisement instead of trying and failing.
         'terminal' => ['label' => 'Interactive terminal (6.4)', 'platforms' => ['windows'], 'min_version' => '1.24.0'],
-        // The user shell and grant v2 with a signed open answer (docs/TERMINAL_USER_SHELL_DESIGN.md).
-        // 1.27.0 = the first agent build shipping it; the portal mints v2 only for agents advertising it.
-        'terminal_user' => ['label' => 'User shell and signed terminal open', 'platforms' => ['windows'], 'min_version' => '1.27.0'],
+        // Terminal grant v2 with a signed open answer (docs/TERMINAL_USER_SHELL_DESIGN.md §5–§6): the
+        // agent holds its per-agent terminal key, verifies v2 grants and signs what it started. It is
+        // about HOW a terminal is opened, not which shell: it protects the SYSTEM shell too. 1.27.0 =
+        // the first agent build shipping it; the portal mints v2 only for agents advertising it.
+        'terminal_v2' => ['label' => 'Signed terminal open (grant v2)', 'platforms' => ['windows'], 'min_version' => '1.27.0'],
         // Phase 2D Bitdefender Endpoint Security Tools deployment. 1.25.0 = the first agent
         // build shipping BitdefenderInstaller (docs/PHASE_6_1F_BITDEFENDER_PHASE_2D_DEPLOYMENT.md)
         // — the minimum is recorded where the codebase documents it, per the R3 doctrine.

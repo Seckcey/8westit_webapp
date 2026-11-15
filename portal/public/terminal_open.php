@@ -22,7 +22,7 @@
  *   → action (400) → [open: mode known (400) → role may open that mode (403; the SYSTEM shell is
  *   admin-only) → realtime on (503) → device owned + not archived (404) → typed confirmation
  *   matches the computer's name (400) → 'terminal' capability (409) → RT-online (409) → audit
- *   → mint (v2 when the agent advertises 'terminal_user', else v1 = SYSTEM only) → backend open
+ *   → mint (v2 when the agent advertises 'terminal_v2', else v1 = SYSTEM only) → backend open
  *   → v2: the agent's signed answer must match (else /svc-term-close, 502) → audit terminal_opened]
  *   / [close: device (404) → audit]
  *   Modes and roles: docs/TERMINAL_USER_SHELL_DESIGN.md.
@@ -122,15 +122,15 @@ if ($confirm === null || !mp_term_confirm_matches($agent, $confirm)) {
 if (!mp_agent_supports_capability($agent, 'terminal')) {
     json_err('This agent is too old for the terminal (needs agent 1.24.0 or newer).', 409);
 }
-// An agent that advertises 'terminal_user' speaks grant v2 and signs its answer (design §5–§6);
+// An agent that advertises 'terminal_v2' speaks grant v2 and signs its answer (design §5–§6);
 // an older one gets the v1 grant, which means the SYSTEM shell and nothing else.
 // The v2 key is this agent's term_key (portal-only secret; design §5). heartbeat.php keeps
-// 'terminal_user' stored only while the agent reports the current key id, so the capability means
+// 'terminal_v2' stored only while the agent reports the current key id, so the capability means
 // "holds the right key". With terminal.key_secret unset there is no key and no v2 at all.
 $termKey    = mp_term_agent_key($agent);
-$signedOpen = $termKey !== '' && mp_agent_supports_capability($agent, 'terminal_user');
+$signedOpen = $termKey !== '' && mp_agent_supports_capability($agent, 'terminal_v2');
 if ($mode !== 'system' && !$signedOpen) {
-    json_err('This agent is too old for this shell — update the Milepost agent first.', 409);
+    json_err('This agent cannot open that shell — update the Milepost agent first.', 409);
 }
 
 // §6: "agent offline" is answered BEFORE any ticket is minted.

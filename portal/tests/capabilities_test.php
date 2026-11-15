@@ -43,9 +43,9 @@ check(($reg['macos_rustdesk_managed_credential']['min_version'] ?? null) === '0.
 check(isset($reg['terminal']) && $reg['terminal']['min_version'] === '1.24.0'
       && $reg['terminal']['platforms'] === ['windows'],
       'A5f the Phase 6.4 terminal row records its 1.24.0 minimum, Windows-only');
-check(isset($reg['terminal_user']) && $reg['terminal_user']['min_version'] === '1.27.0'
-      && $reg['terminal_user']['platforms'] === ['windows'],
-      'A5h the user shell (grant v2, signed open answer) records its 1.27.0 minimum, Windows-only');
+check(isset($reg['terminal_v2']) && $reg['terminal_v2']['min_version'] === '1.27.0'
+      && $reg['terminal_v2']['platforms'] === ['windows'],
+      'A5h signed terminal open (grant v2) records its 1.27.0 minimum, Windows-only');
 check(($reg['linux_host_health']['min_version'] ?? null) === '0.1.0'
       && ($reg['linux_host_health']['platforms'] ?? null) === ['linux'],
       'A5a Linux host health is an explicit Linux-only 0.1.0 capability');

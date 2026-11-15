@@ -83,7 +83,7 @@ $termKeyToSend = '';
 $capabilityStorageKey = 'capabilities_json';
 if (isset($in['capabilities']) && is_array($in['capabilities'])) {
     $capSet = mp_capabilities_sanitize($in['capabilities']);
-    // The user shell's terminal key (docs/TERMINAL_USER_SHELL_DESIGN.md §5): 'terminal_user' is
+    // The terminal key for grant v2 (docs/TERMINAL_USER_SHELL_DESIGN.md §5): 'terminal_v2' is
     // stored only while the agent reports the id of its current term_key; otherwise it is stripped
     // and the key goes back in THIS response (HTTPS, bearer-authenticated, never the realtime
     // socket). Neither the key nor the request/response body is logged or audited.

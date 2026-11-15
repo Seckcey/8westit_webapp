@@ -24,7 +24,7 @@ const IDENTITY = { ok: true, agent_id: 42, client_id: 7, site_id: 3, hostname: '
 async function bootAgentOnline(ctx) {
   const agent = new MockAgent(ctx.wsUrl);
   await agent.open();
-  agent.send('hello', { token: 'tok', agent_version: '1.27.0', caps: ['exec', 'metrics', 'terminal', 'terminal_user'] });
+  agent.send('hello', { token: 'tok', agent_version: '1.27.0', caps: ['exec', 'metrics', 'terminal', 'terminal_v2'] });
   await agent.waitFor('welcome');
   return agent;
 }

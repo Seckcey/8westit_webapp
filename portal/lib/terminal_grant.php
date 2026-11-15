@@ -283,17 +283,17 @@ function mp_term_key_id(string $termKeyHex): string
 /**
  * PURE: the heartbeat's terminal-key step. Given the agent's sanitized capability list, the key id
  * it reported (or anything else it sent) and its current term_key ('' when no secret is set):
- *  - no secret → 'terminal_user' is stripped and no key is sent (no v2 grant can be minted);
- *  - an agent that does not advertise 'terminal_user' gets nothing (it cannot use a key);
- *  - a matching id (hash_equals) keeps 'terminal_user' and sends nothing;
- *  - a missing or wrong id strips 'terminal_user' (a stale or rotated key can never get a v2 grant)
+ *  - no secret → 'terminal_v2' is stripped and no key is sent (no v2 grant can be minted);
+ *  - an agent that does not advertise 'terminal_v2' gets nothing (it cannot use a key);
+ *  - a matching id (hash_equals) keeps 'terminal_v2' and sends nothing;
+ *  - a missing or wrong id strips 'terminal_v2' (a stale or rotated key can never get a v2 grant)
  *    and sends the current key, so the next heartbeat can report the right id.
  * Returns [capabilities, key to send or ''].
  */
 function mp_term_heartbeat_key(array $caps, $reportedId, string $termKeyHex): array
 {
-    $has = in_array('terminal_user', $caps, true);
-    $strip = static fn(array $c): array => array_values(array_filter($c, static fn($x) => $x !== 'terminal_user'));
+    $has = in_array('terminal_v2', $caps, true);
+    $strip = static fn(array $c): array => array_values(array_filter($c, static fn($x) => $x !== 'terminal_v2'));
     if ($termKeyHex === '') return [$strip($caps), ''];
     if (!$has) return [$caps, ''];
     $expected = mp_term_key_id($termKeyHex);
@@ -493,8 +493,8 @@ function mp_term_audit_opened_detail(string $mode, int $session, string $user, b
 /**
  * Each shell mode and the portal roles that may open it. Frank's ruling (2026-11-15): "only admins
  * can access the admin shell and techs can access the non-admin". 'system' is the SYSTEM shell the
- * agent runs today. The non-admin user shell ('user', admins and technicians) joins this list when
- * the agent can run it; until then no technician can open any shell.
+ * agent runs today. The non-admin user shell ('user') is deferred (Frank, 2026-11-15: "Admin shell
+ * only for now"), so it is not in this list and no technician can open any shell.
  */
 function mp_term_mode_roles(): array
 {
