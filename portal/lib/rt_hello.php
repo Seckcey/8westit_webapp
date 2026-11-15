@@ -172,22 +172,23 @@ function mp_rotation_needed(string $agentVersion, bool $rotated): bool
  *
  * Some computers cannot rotate: the enrollment key they were installed with is a one-time
  * customer-portal key, has expired, was turned off, or the computer was moved to another
- * customer. Their re-enrollment is refused every time. Three things follow from that:
+ * customer. Their re-enrollment is refused every time. Two things follow from that:
  *
  *   1. The refusal must not count toward enroll.php's per-address failure limit, or ten such
  *      computers behind one address would block every new enrollment from that site.
- *   2. The heartbeat stops asking that computer to rotate for a day after a refusal.
- *   3. The computer page says so, with the reason.
+ *   2. The computer page says so, with the reason.
+ *
+ * The heartbeat keeps asking such a computer to rotate; the agent paces its own attempts. A refusal
+ * on record never silences the request (see heartbeat.php).
  *
  * A re-enrollment counts as a rotation only when it proves it comes from the computer itself:
  * it presents the bearer token the portal currently holds for that agent_uid. The record lives in
  * the activity trail (action MP_ROTATION_REFUSED_ACTION, detail "reason=<code>"); no new table.
  */
 const MP_ROTATION_REFUSED_ACTION     = 'token_rotation_refused';
-const MP_ROTATION_REFUSED_QUIET_SECS = 86400;    // the heartbeat does not ask again for this long
 const MP_ROTATION_REFUSED_SHOW_SECS  = 172800;   // the computer page shows a refusal this recent
-const MP_ROTATION_REFUSED_BURST_SECS = 600;      // a computer that keeps trying anyway ...
-const MP_ROTATION_REFUSED_BURST_MAX  = 6;        // ... is answered 429 after this many in that window
+const MP_ROTATION_REFUSED_BURST_SECS = 600;      // past this many REFUSALS in this window ...
+const MP_ROTATION_REFUSED_BURST_MAX  = 6;        // ... a further refusal is answered 429 and not recorded
 
 /** The refusal reasons the portal records. Anything else is stored as 'not_accepted'. */
 function mp_rotation_refusal_reasons(): array
@@ -264,20 +265,6 @@ function mp_rotation_last_refusal(PDO $pdo, int $tenantId, int $agentId, int $si
     $row = $st->fetch(PDO::FETCH_ASSOC);
     if (!is_array($row)) return null;
     return ['reason' => mp_rotation_refusal_reason_from_detail($row['detail'] ?? null), 'at' => (string)($row['created_at'] ?? '')];
-}
-
-/**
- * Should the heartbeat tell this computer to rotate? Only when a rotation is owed AND the portal has
- * not refused one from it in the last day. A read problem never withholds the directive.
- */
-function mp_rotation_directive(PDO $pdo, int $tenantId, int $agentId, string $agentVersion, bool $rotated, int $now): bool
-{
-    if (!mp_rotation_needed($agentVersion, $rotated)) return false;
-    try {
-        return mp_rotation_refusals_since($pdo, $tenantId, $agentId, $now - MP_ROTATION_REFUSED_QUIET_SECS) === 0;
-    } catch (Throwable $e) {
-        return true;
-    }
 }
 
 /**

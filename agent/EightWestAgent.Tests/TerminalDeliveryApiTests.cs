@@ -79,7 +79,8 @@ namespace EightWest.Agent.Tests
             ThreadPool.GetMaxThreads(out poolMax, out ioMax); ThreadPool.GetAvailableThreads(out poolFree, out ioFree);
             var busyAtStart = poolMax - poolFree; var threadsAtStart = Process.GetCurrentProcess().Threads.Count;
             // How many thread-pool workers are busy while the first poll is in flight (the portal is
-            // holding its answer). The client must not be holding any of them.
+            // holding its answer). The request itself must be on its own thread: at most the one
+            // pool thread that watches its deadline may be busy.
             var busyInFlight = new List<int>();
             using (var stop = new CancellationTokenSource())
             {
@@ -180,8 +181,8 @@ namespace EightWest.Agent.Tests
                             + "; process threads at start=" + threadsAtStart + ", now=" + Process.GetCurrentProcess().Threads.Count
                             + "; busy pool threads while poll 1 was in flight=" + string.Join(",", busyInFlight)
                             + "; processors=" + Environment.ProcessorCount);
-                        check(busyInFlight.Count == 2 && busyInFlight.Min() <= busyAtStart,
-                            "a delivery request in flight holds no thread-pool thread (it runs on its own threads)");
+                        check(busyInFlight.Count == 2 && busyInFlight.Min() <= busyAtStart + 1,
+                            "a delivery request in flight holds at most one thread-pool thread (the request itself runs on its own thread)");
                         check(received[1] - received[0] >= 4900 && received[1] - received[0] < 8000 && peer.ActiveCount == 1,
                             "production three-second request budget plus two-second delay stays inside the eight-second acceptance window");
                     }

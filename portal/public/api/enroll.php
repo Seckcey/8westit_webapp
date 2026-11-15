@@ -55,14 +55,24 @@ try {
 } catch (Throwable $e) { $rotation = null; /* cannot tell: treat it as an ordinary enrollment */ }
 
 /**
- * Refuse this enrollment. A refused ROTATION is recorded on the computer (the heartbeat then stops
- * asking it for a day, and its page shows why) and does not count toward the per-address limit
- * below, so computers that can never rotate cannot block new enrollments from their site. Every
- * other refusal is recorded and counted exactly as before.
+ * Refuse this enrollment. A refused ROTATION is recorded on the computer (its page then shows why)
+ * and does not count toward the per-address limit below, so computers that can never rotate cannot
+ * block new enrollments from their site. Every other refusal is recorded and counted exactly as
+ * before.
+ *
+ * A computer whose rotation keeps being refused is slowed down here, and only here: past
+ * MP_ROTATION_REFUSED_BURST_MAX refusals in the window the answer is 429 and no further row is
+ * written. Nothing is ever refused before the enrollment key has been evaluated, and a request whose
+ * key is accepted never reaches this function. So someone holding a leaked old token can fill the
+ * window with bad-key requests, but cannot stop the real computer's good-key rotation.
  */
 $refuse = static function (string $reason, string $enrollDetail, string $message) use ($rotation): void {
     if ($rotation !== null) {
         try {
+            if (mp_rotation_refusals_since(db(), (int)$rotation['tenant_id'], (int)$rotation['id'],
+                    time() - MP_ROTATION_REFUSED_BURST_SECS) >= MP_ROTATION_REFUSED_BURST_MAX) {
+                json_err('Too many attempts', 429);
+            }
             mp_audit_write(db(), (int)$rotation['tenant_id'], null, (int)$rotation['id'], 'token_rotation_refused',
                 'reason=' . mp_rotation_refusal_reason($reason), client_ip(), false);
         } catch (Throwable $e) { /* the answer below is the same either way */ }
@@ -72,15 +82,7 @@ $refuse = static function (string $reason, string $enrollDetail, string $message
     json_err($message, 403);
 };
 
-if ($rotation !== null) {
-    // A computer that keeps asking after being refused is slowed down on its own account.
-    try {
-        if (mp_rotation_refusals_since(db(), (int)$rotation['tenant_id'], (int)$rotation['id'],
-                time() - MP_ROTATION_REFUSED_BURST_SECS) >= MP_ROTATION_REFUSED_BURST_MAX) {
-            json_err('Too many attempts', 429);
-        }
-    } catch (PDOException $e) { /* fail-open, as below */ }
-} else {
+if ($rotation === null) {
     // Throttle repeated failures from this source BEFORE doing the lookup (see constants above).
     // A proven rotation is not held to this limit and does not add to it.
     try {

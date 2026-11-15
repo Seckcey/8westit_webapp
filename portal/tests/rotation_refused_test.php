@@ -11,7 +11,6 @@ declare(strict_types=1);
  *   - a re-enrollment counts as a rotation only when it presents the bearer token the portal holds
  *     for that agent_uid; anything else is an ordinary enrollment;
  *   - refusals are counted and read per computer and per tenant, by time;
- *   - the heartbeat stops asking for a day after a refusal, and asks again afterwards;
  *   - the computer page gets a plain reason, only while a rotation is still owed.
  * enroll.php and heartbeat.php themselves run against MySQL in rt_hello_mysql_test.php (CI).
  */
@@ -143,26 +142,11 @@ $last = end($pdo->executed);
 refused_check(str_starts_with($last['sql'], 'SELECT detail, created_at FROM audit_log WHERE tenant_id = ? AND agent_id = ? AND action = ? AND created_at >= ?')
     && $last['params'][0] === 7 && $last['params'][2] === 'token_rotation_refused', 'every read carries the tenant and the action');
 
-/* ── the heartbeat's rotate directive ── */
-refused_check(MP_ROTATION_REFUSED_QUIET_SECS === 86400 && MP_ROTATION_REFUSED_SHOW_SECS === 172800
-    && MP_ROTATION_REFUSED_BURST_SECS === 600 && MP_ROTATION_REFUSED_BURST_MAX === 6, 'the windows are a day, two days, and six in ten minutes');
-$quiet = new RefusedPdo();
-refused_check(mp_rotation_directive($quiet, 7, 51, '1.27.0', false, $NOW) === true, 'a computer that owes a rotation and was never refused is asked');
-$quiet->audit = [['id' => 1, 'tenant_id' => 7, 'agent_id' => 51, 'action' => 'token_rotation_refused', 'detail' => 'reason=expired_key', 'created_at' => $at(3600)]];
-refused_check(mp_rotation_directive($quiet, 7, 51, '1.27.0', false, $NOW) === false, 'one that was refused an hour ago is not asked again');
-refused_check(mp_rotation_directive($quiet, 7, 52, '1.27.0', false, $NOW) === true, 'another computer is still asked');
-$quiet->audit[0]['created_at'] = $at(86400);
-refused_check(mp_rotation_directive($quiet, 7, 51, '1.27.0', false, $NOW) === false, 'exactly a day later it is still quiet');
-$quiet->audit[0]['created_at'] = $at(86401);
-refused_check(mp_rotation_directive($quiet, 7, 51, '1.27.0', false, $NOW) === true, 'after a day it is asked again');
-$quiet->audit[0]['created_at'] = $at(60);
-$reads = count($quiet->executed);
-refused_check(mp_rotation_directive($quiet, 7, 51, '1.27.0', true, $NOW) === false && mp_rotation_directive($quiet, 7, 51, '1.26.24', false, $NOW) === false
-    && mp_rotation_directive($quiet, 7, 51, '', false, $NOW) === false && count($quiet->executed) === $reads,
-    'a rotated computer and an older version are never asked, and nothing is read for them');
-$quiet->fail = true;
-refused_check(mp_rotation_directive($quiet, 7, 51, '1.27.0', false, $NOW) === true, 'a read problem never withholds the directive');
-$quiet->fail = false;
+/* ── the windows ── */
+refused_check(MP_ROTATION_REFUSED_SHOW_SECS === 172800 && MP_ROTATION_REFUSED_BURST_SECS === 600 && MP_ROTATION_REFUSED_BURST_MAX === 6,
+    'the page shows a refusal for two days; six refusals in ten minutes is the burst limit');
+refused_check(!function_exists('mp_rotation_directive') && !defined('MP_ROTATION_REFUSED_QUIET_SECS'),
+    'a refusal on record never silences the heartbeat\'s rotate request (there is no such rule)');
 
 /* ── the notice on the computer page ── */
 $owes = ['id' => 51, 'tenant_id' => 7, 'agent_version' => '1.27.0', 'capabilities_json' => '["terminal"]'];

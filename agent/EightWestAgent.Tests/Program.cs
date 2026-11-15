@@ -6483,6 +6483,9 @@ namespace EightWest.Agent.Tests
                 Assert(!Worker.RotationDue(false, true, rotationNow, rotationNow + Worker.FirstRotationDelay(0.5)),
                     "the portal asking does not cut the first-attempt wait short");
 
+                Assert(Worker.RestartsHeld(tokenSavePending: true) && !Worker.RestartsHeld(false),
+                    "self-update and self-restart wait while a new token is only in memory");
+
                 // state.json is protected whenever it holds a secret, not only a terminal key.
                 Assert(AgentState.StateFileNeedsProtection("", "a-bearer-value", testOverride: false),
                     "a state file holding only the bearer token is protected");

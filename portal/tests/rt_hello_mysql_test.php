@@ -236,9 +236,8 @@ $r = $rthEnrollAs($stuck['token'], $uidStuck, $deadKey);
 au_check(empty($r['ok']) && !isset($r['token']), 'a rotation with a key the portal does not accept is refused');
 au_check(rth_audits($idStuck, 'token_rotation_refused') === ['reason=bad_key'], 'the refusal is recorded on that computer, with its reason');
 au_check($rthRejected() === $rejectedBefore, 'and it is not counted as a failed enrollment from this address');
-au_check(!isset(rth_beat($stuck['token'], ['agent_version'=>'1.27.0'])['rotate_token']), 'the heartbeat stops asking a computer it has just refused');
-$p->prepare("UPDATE audit_log SET created_at = (NOW() - INTERVAL 25 HOUR) WHERE agent_id=? AND action='token_rotation_refused'")->execute([$idStuck]);
-au_check((rth_beat($stuck['token'], ['agent_version'=>'1.27.0'])['rotate_token'] ?? null) === true, 'a day later it is asked again');
+au_check((rth_beat($stuck['token'], ['agent_version'=>'1.27.0'])['rotate_token'] ?? null) === true,
+    'the heartbeat keeps asking a computer it has just refused: a refusal on record never silences the request');
 
 // Without the computer's own token the same request is an ordinary enrollment: counted as before.
 $r = $rthEnrollAs($new['token'], $uidStuck, $deadKey);
@@ -261,10 +260,19 @@ for ($i = 0; $i < 6; $i++) $rthEnrollAs($loud['token'], $uidLoud, $deadKey);
 au_check(count(rth_audits($idLoud, 'token_rotation_refused')) === 6, 'six refused rotations in ten minutes are each recorded');
 $r = $rthEnrollAs($loud['token'], $uidLoud, $deadKey);
 au_check(empty($r['ok']) && ($r['error'] ?? '') === 'Too many attempts' && count(rth_audits($idLoud, 'token_rotation_refused')) === 6,
-    'the seventh is answered "too many attempts" and adds no row');
-$r = $rthEnrollAs($loud['token'], $uidLoud, $goodKey);
-au_check(empty($r['ok']) && ($r['error'] ?? '') === 'Too many attempts', 'that pause covers its good attempts too, until the window passes');
+    'the seventh refusal is answered "too many attempts" and adds no row');
+$r = $rthEnrollAs($loud['token'], $uidLoud, $deadKey);
+au_check(($r['error'] ?? '') === 'Too many attempts' && count(rth_audits($idLoud, 'token_rotation_refused')) === 6, 'and so is the eighth');
 au_check($rthRejected() === $rejectedBefore + 2, 'none of this counted against the address');
+// Someone holding a leaked token can fill that window with bad-key requests. It must not stop the
+// real computer: a request whose key is accepted is never held back, burst or no burst.
+$r = $rthEnrollAs($loud['token'], $uidLoud, $goodKey);
+au_check(!empty($r['ok']) && is_string($r['token'] ?? null) && $r['token'] !== $loud['token'] && in_array('token_rotated_v2', rth_caps($idLoud), true),
+    'a rotation with a good key gets through in the middle of a burst of refused ones');
+au_check(count(rth_audits($idLoud, 'token_rotation_refused')) === 6, 'and it records no refusal');
+$r = $rthEnrollAs($loud['token'], $uidLoud, $deadKey);
+au_check(empty($r['ok']) && count(rth_audits($idLoud, 'token_rotation_refused')) === 6 && $rthRejected() === $rejectedBefore + 3,
+    'the token it replaced is no longer proof: a later request with it is an ordinary, counted refusal');
 $uidFresh = '00000000-0000-4000-8000-000000000307';
 au_check(!empty(rth_enroll($uidFresh, '1.27.0')['ok']), 'so a new computer at the same address still enrolls');
 
