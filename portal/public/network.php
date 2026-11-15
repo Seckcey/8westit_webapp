@@ -25,6 +25,7 @@ require_once __DIR__ . '/../lib/installer_delivery.php';
 require_once __DIR__ . '/../lib/update.php';
 require_once __DIR__ . '/../lib/jobs.php';
 require_once __DIR__ . '/../lib/network_navigation.php';
+require_once __DIR__ . '/../lib/client_dashboard.php';   // client_dashboard_lead(), for one client's network
 require_once __DIR__ . '/../lib/snmp_monitoring_gate_notice.php';
 enforce_https();
 $user = require_login();
@@ -325,13 +326,19 @@ if (isset($scanCounts[0])) {
     if ($selectedClient === 0) $networkClient = ['id' => 0, 'name' => 'Unassigned'];
 }
 $displayTree = $networkClient === null ? [] : network_scan_tree_for_client($tree, $selectedClient);
+// One client's network is that client's Network tab for a reader whose row of the client's tabs has one
+// (administrators): the client's crumb and row lead, Network marked. Anyone else's row has no tab for
+// this page, so client_dashboard_lead() gives nothing and the head keeps its Back button. Unassigned is
+// no client and has none.
+$networkLead = $networkClient === null ? ''
+    : client_dashboard_lead($user, $networkClient, 'network_integrations.php?id=' . (int)$networkClient['id']);
 
 $csrf = csrf_token();
 layout_header('Network', $user);
 ?>
 <link rel="stylesheet" href="assets/css/fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet5">
 <?php if ($networkClient === null): ?><link rel="stylesheet" href="assets/css/network-navigation.css?v=<?= e(MP_ASSET_VER) ?>-network1"><?php endif; ?>
-<?php if ($networkClient !== null): render_network_navigation($networkClient, 'scan', $isAdmin); echo mp_client_filter_chip($clientChoice, 'network.php', [], false); else: ?>
+<?php if ($networkClient !== null): render_network_navigation($networkClient, 'scan', $isAdmin, $networkLead); echo mp_client_filter_chip($clientChoice, 'network.php', [], false); else: ?>
 <?php mp_page_head('Network', ['summary' => 'Choose a client to see its network sources.']); ?>
 <?php endif; ?>
 <?php render_snmp_monitoring_gate_notice(snmp_monitoring_gate_notice($user, tenant_require(), $networkClient === null ? null : (int)$networkClient['id'])); ?>

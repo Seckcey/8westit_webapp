@@ -203,17 +203,16 @@ try {
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'client list overflow at '+width);
     await page.getByRole('link',{name:'House Client '+width,exact:true}).click();
     assert.equal(page.url(),detailUrl,'normal saved client link supports revisit');
-    // The client's page: the administrator's two links sit with its actions, the rest in one menu.
+    // The client's page: the people link sits with its actions; the client's other pages are its row of tabs.
     const actions=page.locator('.client-dashboard-actions');
-    assert.equal(await actions.getByRole('link',{name:'Monitoring',exact:true}).getAttribute('href'),'customer_monitoring.php?id='+client.id);
     assert.equal(await actions.getByRole('link',{name:'Manage Users for This Client'}).count(),1,'the people link is one of the client\'s actions');
     assert.ok((await statusLink(page).getAttribute('title')).startsWith('8 West ID checks your current access to this client.'));
-    assert.equal(await page.getByRole('link',{name:'View all clients'}).isVisible(),false,'the less-used links are in the More menu');
-    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'client page overflow with the menu closed at '+width);
-    await page.locator('details.client-more > summary').click();
-    assert.deepEqual((await page.locator('.client-more-menu a').allTextContents()).map(s=>s.trim()),['Network monitoring','Protection','View all clients']);
-    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'client page overflow with the menu open at '+width);
-    await page.locator('details.client-more > summary').click();
+    const tabs=page.locator('nav.mp-tabs');
+    assert.deepEqual((await tabs.locator('a').allTextContents()).map(s=>s.trim()),['Computers','Alerts','Updates','Network','Protection','Monitoring settings','Report'],'an administrator\'s row');
+    assert.equal(await tabs.locator('a[aria-current="page"]').textContent(),'Computers');
+    assert.equal(await tabs.getByRole('link',{name:'Monitoring settings'}).getAttribute('href'),'customer_monitoring.php?id='+client.id);
+    assert.equal(await page.locator('.client-more').count(),0,'the old More menu is gone');
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'client page overflow at '+width);
     assert.equal(await statusLink(page).getAttribute('href'),'https://id.8westit.com/settings.php?section=people&provider=8west&customer_id='+client.suite_customer_id);
     await checkEntry(context,page,detailUrl,client.suite_customer_id);
     for(const role of ['tech','readonly']) {

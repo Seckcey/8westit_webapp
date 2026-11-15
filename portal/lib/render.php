@@ -423,10 +423,17 @@ function mp_tabs(string $label, array $tabs, string $current, string $class = ''
  *               detailed reports (security.php)
  * - updates:    Updates' own three parts (in patches.php, by key): every client's status, the update
  *               plans and the update rules
+ * - client:     one client's own pages (audit D, D7): its computers (client.php), its alerts and its
+ *               updates (the cross-client lists, opened on this client by the client filter), its network
+ *               monitoring and its monitoring settings to administrators, its Protection to administrators
+ *               and technicians, its report, and its compliance pack to administrators while that feature
+ *               is on. Each is offered exactly where the page's link was before, and every page keeps its
+ *               own check. No client, no tabs.
  *
  * $context holds what only the page knows, never who may see a tab: 'queue', the id of the alert queue
  * this reader may open now (westy_queue_open_for()); 'compliance', true while compliance packs are
- * turned on; 'client', the client Protection is showing (0 or absent for all clients).
+ * turned on; 'client', the client Protection is showing (0 or absent for all clients), or the client
+ * whose pages the client group is.
  *
  * @param array<string,int> $counts a quiet number for a tab, by its key or address
  * @param array{queue?:?string,compliance?:bool,client?:int} $context
@@ -470,6 +477,15 @@ function mp_tab_family(string $group, array $u, array $counts = [], array $conte
             ['Update plans', 'patches.php?tab=plans', null, 'plans'],
             ['Update rules', 'patches.php?tab=rules', null, 'rules'],
         ],
+        'client' => $client > 0 ? array_merge([
+            ['Computers', 'client.php?id=' . $client],
+            ['Alerts', 'alerts.php?client=' . $client],
+            ['Updates', 'patches.php?client=' . $client],
+        ], $admin ? [['Network', 'network_integrations.php?id=' . $client]] : [],   // network_integrations.php: administrators
+            $staff ? [['Protection', $protection('computers')]] : [],              // bitdefender.php: administrators and technicians
+            $admin ? [['Monitoring settings', 'customer_monitoring.php?id=' . $client]] : [],   // customer_monitoring.php: administrators
+            [['Report', 'client_report.php?id=' . $client]],
+            $admin && ($context['compliance'] ?? false) === true ? [['Compliance pack', 'compliance_pack.php?id=' . $client]] : []) : [],
         default => [],
     };
     foreach ($tabs as $i => $tab) {

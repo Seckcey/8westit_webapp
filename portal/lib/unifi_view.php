@@ -24,7 +24,8 @@ function render_unifi_hidden(string $csrf, int $id, string $action): void
     ?><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="connection_id" value="<?= $id ?>"><input type="hidden" name="action" value="<?= e($action) ?>"><?php
 }
 
-function render_unifi_page(array $client, array $rows, array $sites, array $matches, string $csrf, bool $ready, ?array $flash, array $mappedSites = []): void
+/** $lead is the client's crumb and row of tabs (client_dashboard_lead()), drawn above the network head. */
+function render_unifi_page(array $client, array $rows, array $sites, array $matches, string $csrf, bool $ready, ?array $flash, array $mappedSites = [], string $lead = ''): void
 {
     $clientId = (int)$client['id'];
     ?>
@@ -42,7 +43,7 @@ function render_unifi_page(array $client, array $rows, array $sites, array $matc
       .unifi-counts span{padding:14px;border:1px solid var(--line);border-radius:9px;background:var(--surface-2)}.unifi-section-title{font-size:1.15rem;margin:6px 0 0}.unifi-attention{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:13px 15px;border-left:3px solid var(--mp-caution-ink);background:var(--mp-caution-bg);color:var(--mp-caution-ink);margin:16px 0}.unifi-attention strong{font-size:1rem}.unifi-subhead{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:20px 0 4px}.unifi-subhead h4{margin:0}.unifi-site-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px;margin:16px 0}.unifi-site{padding:16px;border:1px solid var(--line);border-radius:9px}.unifi-site h4{margin:0 0 6px}.unifi-site p{margin:7px 0}.unifi-secondary{margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}.unifi-table td{vertical-align:top}.unifi-table td:first-child{font-weight:600}.unifi-table td:first-child .unifi-meta{font-weight:400}
       @media(max-width:600px){.unifi-card{padding:16px}.unifi-table th,.unifi-table td{padding:10px}.unifi-actions>*{max-width:100%}}
     </style>
-    <?php render_network_navigation($client, 'unifi', true); ?>
+    <?php render_network_navigation($client, 'unifi', true, $lead); ?>
     <p><a class="btn-ghost" href="unifi_account.php">Map account sites</a></p>
     <div class="unifi-stack" data-provider-forms>
     <?php if ($flash): ?><p class="unifi-note" role="status"><?= e((string)$flash[1]) ?></p><?php endif; ?>

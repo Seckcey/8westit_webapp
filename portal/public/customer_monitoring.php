@@ -39,8 +39,8 @@ layout_header('Client monitoring', $user);
 ?>
 <link rel="stylesheet" href="assets/css/customer-monitoring.css?v=<?= e(MP_ASSET_VER) ?>-inherit1">
 <div class="customer-monitoring">
+<?= client_dashboard_lead($user, $client, 'customer_monitoring.php?id=' . $clientId) ?>
 <?php mp_page_head($client['name'] . ' — monitoring', [
-    'crumbs' => [['Clients & computers', 'clients.php'], [(string)$client['name'], 'client.php?id=' . $clientId]],
     'summary' => 'Choose what matters for this client. Site, group and computer policies can override these settings.',
 ]); ?>
 <?php if ($error): ?><div class="alert" role="alert"><?= e($error) ?></div><?php endif; ?>

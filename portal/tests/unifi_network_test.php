@@ -413,6 +413,12 @@ check(str_contains($techNav, 'network.php?client=11') && !str_contains($techNav,
 check(str_contains($techNav, 'Example &amp; Co'), 'navigation escapes the client label');
 ob_start(); render_network_navigation(['id'=>11, 'name'=>'Example'], 'unifi', true); $adminNav = ob_get_clean();
 check(str_contains($adminNav, 'network_integrations.php?id=11') && str_contains($adminNav, '#network-how-title') && str_contains($adminNav, 'aria-current="page"'), 'admin source strip preserves the client across all sources');
+check(str_contains($adminNav, '>Back to client</a>') && str_contains($techNav, '>Back to client</a>'), 'without the client\'s lead the network head keeps its Back button');
+ob_start(); render_network_navigation(['id'=>11, 'name'=>'Example'], 'device_scan', true, '<div class="client-lead no-print">the client row</div>'); $ledNav = ob_get_clean();
+check(substr_count($ledNav, '<div class="client-lead no-print">the client row</div>') === 1
+    && strpos($ledNav, 'the client row') < strpos($ledNav, 'network-source-head') && strpos($ledNav, 'network-source-head') < strpos($ledNav, 'aria-label="Network sources"')
+    && !str_contains($ledNav, 'Back to client') && str_contains($ledNav, 'href="network_device_scan.php?id=11" aria-current="page"'),
+    'the client\'s lead comes first, then the network head without a Back button (the lead\'s crumb leads back), then the sources');
 $scanTree = ['Same display name'=>['192.0.2'=>[['client_id'=>11,'id'=>1],['client_id'=>22,'id'=>2]]]];
 check(network_scan_tree_for_client($scanTree, 11) === ['Same display name'=>['192.0.2'=>[['client_id'=>11,'id'=>1]]]], 'scan filter uses client ids even with matching display names');
 check(network_scan_tree_for_client($scanTree, 33) === [], 'client with no scans has no scan rows');

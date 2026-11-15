@@ -1,16 +1,7 @@
 /* A client's page and the client list.
    The client page: the name, one line that counts its computers, the things to do on the right, then
-   number tiles. The less-used links sit in one "More" menu. */
+   the client's row of tabs (mp_tabs(), app.css), then number tiles. */
 .client-dashboard-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:flex-end}
-.client-more{position:relative}
-.client-more>summary{list-style:none;cursor:pointer;display:inline-flex;align-items:center}
-.client-more>summary::-webkit-details-marker{display:none}
-.client-more>summary::after{content:"";width:6px;height:6px;margin-left:8px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg) translateY(-2px)}
-.client-more[open]>summary::after{transform:rotate(-135deg) translateY(-2px)}
-.client-more-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:20;display:grid;gap:2px;min-width:220px;padding:6px;
-  background:var(--surface);border:1px solid var(--line-strong);border-radius:var(--r-md);box-shadow:var(--shadow-md,0 8px 24px rgba(13,34,64,.14))}
-.client-more-menu a{display:block;padding:9px 12px;border-radius:var(--r-sm);color:var(--ink);font-weight:600;font-size:14px;text-decoration:none}
-.client-more-menu a:hover{background:var(--surface-2);text-decoration:none}
 .client-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,220px));gap:12px;margin:0 0 20px}
 .client-tiles .mp-tile-val{margin-bottom:0}
 /* The client list: a box that narrows the list as you type, and a tag only where something needs saying. */
@@ -21,8 +12,5 @@
 .client-row-menu-items form{margin:0}
 @media (max-width:780px){
   .client-dashboard-actions{justify-content:flex-start}
-  /* on a phone the menu opens in the flow of the page, full width, so it can never widen the page */
-  .client-more{position:static;flex:1 1 100%}
-  .client-more-menu{position:static;min-width:0;margin-top:6px;box-shadow:none}
   .client-tiles{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}
 }

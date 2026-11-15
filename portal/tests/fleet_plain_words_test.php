@@ -195,7 +195,7 @@ $pages = [
          "mp_script_library_source_nav(\$view)"],
         ['immutable script publications', 'Frozen script body', 'between tenants', 'private tenant copy', "\$tabKey ? ' active'"]],
     ['public/client_report.php',
-        [' report</h2>', 'Print or save as PDF', '>Open client</a>', '<th>Computer</th><th>Site</th><th>Status</th><th>Updates waiting</th>', '<h3>Your computers</h3>', "'This report covers '", 'id="cr-short-title">In short</h3>',
+        [' report</h2>', 'Print or save as PDF', '<th>Computer</th><th>Site</th><th>Status</th><th>Updates waiting</th>', '<h3>Your computers</h3>', "'This report covers '", 'id="cr-short-title">In short</h3>',
          '<h3>What we watched for</h3>', '<h3>Updates</h3>', 'Prepared <span data-cr-date="<?= e(gmdate(\'Y-m-d\TH:i:s\Z\', $report[\'generated_ts\'])) ?>"><?= e(gmdate(\'j F Y\', $report[\'generated_ts\'])) ?></span>', '<details class="cr-staff no-print">',
          '<th>Most frequent alerts</th>', "e(cr_rule_name((string)\$tr['rule_key']))", 'out of the',
          'Created <span data-utc="<?= e(gmdate(\'Y-m-d H:i\', $report[\'generated_ts\'])) ?>">'],
@@ -293,7 +293,7 @@ $pages = [
     ['lib/automation_approval.php', ["'schedule' : 'alert-triggered fix'"], ['utomatic fix']],
     ['lib/automation_closeout.php', [], ['utomatic fix']],
     ['lib/script_audit.php', [], ['utomatic fix']],
-    ['public/compliance_pack.php', ['">Open client</a>'], ['Live board']],
+    ['public/compliance_pack.php', [], ['Live board']],
     // From the screenshot reviews of 2026-11-10: values read as words, and a chip on a phone is a 44px target.
     ['public/script_catalog.php', ['<?= e(ucfirst((string)$e0[\'risk_level\'])) ?> risk</span>', '<summary>Show the script ('], ['">risk: <?=', 'Show script body (']],
     ['public/compliance_pack.php', ['.stat-pills a.pill,.stat-pills button.pill{display:inline-flex;align-items:center;min-height:44px;', '</b> computers</span>'], ['</b> devices</span>']],
@@ -587,7 +587,7 @@ words_check(str_contains($cr, '<?php if ($upToDatePct !== null): ?>') && str_con
 $staffAt = strpos($cr, '<details class="cr-staff no-print">');
 words_check($staffAt !== false && strpos($cr, 'Monitoring data received') > $staffAt && strpos($cr, '<h3>Agent versions</h3>') > $staffAt && strpos($cr, 'mp_westy_opportunities_render(') > $staffAt
     && strpos($cr, '<h3>Your computers</h3>') < $staffAt && !str_contains(substr($cr, 0, $staffAt), 'Agent version'), 'Monitoring data, agent versions and suggestions are for staff: closed on screen and not printed');
-words_check(str_contains($cr, '<div class="cr-controls no-print">') && str_contains($cr, 'id="mp-print-btn"') && str_contains($cr, 'client-report.css?v=<?= e(MP_ASSET_VER) ?>-report2'), 'The period, Print and Open client are staff controls that do not print');
+words_check(str_contains($cr, '<div class="cr-controls no-print">') && str_contains($cr, 'id="mp-print-btn"') && str_contains($cr, 'client-report.css?v=<?= e(MP_ASSET_VER) ?>-report2'), 'The period and Print are staff controls that do not print');
 $crCss = $src('public/assets/css/client-report.css');
 words_check(str_contains($crCss, '@media(max-width:600px){' . "\n" . '  table.grid.cr-computers thead{position:absolute;') && str_contains($crCss, 'table.grid.cr-computers td:nth-child(2)::before{content:"Site: "}')
     && str_contains($crCss, 'table.grid.cr-computers td:nth-child(4)::before{content:"Updates waiting: "}') && str_contains($src('public/client_report.php'), '<table class="grid mini cr-computers">'),
