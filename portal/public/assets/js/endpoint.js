@@ -110,30 +110,40 @@
   });
   if (root.querySelector('[data-ep-advice]')) openDialog('westy');
   // Only poll already-requested jobs. GET retries cannot dispatch, approve or replay an operation.
+  // One job can be shown in more than one place (a row, its result, the status tile): each is updated.
   const pending = new Map();
-  root.querySelectorAll('[data-ep-job]').forEach(row => pending.set(row.dataset.epJob, row));
+  root.querySelectorAll('[data-ep-job]').forEach(row => pending.set(row.dataset.epJob, (pending.get(row.dataset.epJob) || []).concat(row)));
+  // Each read is also told to the page ("mp:job-status"), so the status tile (assets/js/computer_status_tile.js)
+  // can follow the same job without a read of its own.
+  const tell = detail => { try { root.dispatchEvent(new CustomEvent('mp:job-status', {bubbles:true, detail})); } catch (_) { /* nothing listens */ } };
+  const setStatus = (rows, text, className) => rows.forEach(row => {
+    const status = row.querySelector('[data-ep-job-status]');
+    if (!status) return;
+    status.textContent = text;
+    if (className !== undefined) status.className = className;
+  });
   let attempts = 0;
   const states = {queued:'Waiting for device',running:'In progress',done:'Completed',error:'Failed',failed:'Failed',expired:'Timed out — result unconfirmed',canceled:'Canceled'};
   async function poll() {
     if (!pending.size || attempts >= 60) return;
     if (document.hidden) { setTimeout(poll, 10000); return; }
     attempts++;
-    for (const [jobId, row] of pending) {
+    for (const [jobId, rows] of pending) {
       try {
         const response = await fetch('agent_jobs.php?id=' + encodeURIComponent(agentId) + '&job=' + encodeURIComponent(jobId), {headers:{Accept:'application/json'},credentials:'same-origin',cache:'no-store'});
-        if (response.status === 401 || response.status === 403 || response.status === 404) { pending.delete(jobId); row.querySelector('[data-ep-job-status]').textContent = 'Refresh to check access and status'; continue; }
+        if (response.status === 401 || response.status === 403 || response.status === 404) { pending.delete(jobId); setStatus(rows, 'Refresh to check access and status'); tell({job:Number(jobId), stopped:'access'}); continue; }
         if (!response.ok) continue;
         const data = await response.json();
         if (!data.ok || !data.job || Number(data.job.id) !== Number(jobId)) continue;
         const job = data.job;
         const failed = ['error','failed'].includes(job.status) || (job.status === 'done' && job.exit_code !== null && Number(job.exit_code) !== 0);
         const label = failed ? 'Failed' : (states[job.status] || 'Result not confirmed');
-        const status = row.querySelector('[data-ep-job-status]');
-        status.textContent = label;
-        status.className = 'ep-status' + (failed ? ' ep-status-error' : job.running ? ' ep-status-pending' : '');
+        const statusClass = 'ep-status' + (failed ? ' ep-status-error' : job.running ? ' ep-status-pending' : '');
+        setStatus(rows, label, statusClass);
+        tell({job:Number(jobId), status:String(job.status || ''), running:Boolean(job.running), failed});
         const resultSection = document.getElementById('result-' + jobId);
         const resultStatus = resultSection && resultSection.querySelector('.ep-status');
-        if (resultStatus) { resultStatus.textContent = label; resultStatus.className = status.className; }
+        if (resultStatus) { resultStatus.textContent = label; resultStatus.className = statusClass; }
         if (!job.running) {
           pending.delete(jobId);
           const detail = root.querySelector('[data-ep-pending-result="' + jobId + '"]');
@@ -147,7 +157,7 @@
         }
       } catch (_) { /* Leave the last known status; never turn a network error into completion. */ }
     }
-    if (attempts >= 60) pending.forEach(row => { row.querySelector('[data-ep-job-status]').textContent = 'Still waiting — refresh to check'; });
+    if (attempts >= 60) pending.forEach((rows, jobId) => { setStatus(rows, 'Still waiting — refresh to check'); tell({job:Number(jobId), stopped:'late'}); });
     else if (pending.size) setTimeout(poll, Math.min(3000 + attempts * 500, 10000));
   }
   if (pending.size) setTimeout(poll, 1500);

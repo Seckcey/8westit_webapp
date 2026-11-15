@@ -269,6 +269,14 @@ html[data-theme="dark"] .cp-tile{--cp-tile-lift:0 -14px 36px -8px rgba(0,0,0,.8)
 .cp-tile.is-folded .cp-tile-chev{margin-bottom:0;margin-top:4px;transform:rotate(-135deg)}
 .cp-tile .cp-tile-body{padding:14px 22px 18px}
 .cp-tile.is-folded .qa-panel-buttons #qa-panel-copy{display:none}
+.cp-tile-buttons{display:flex;gap:8px;flex-shrink:0}
+/* The Mac and Linux page's tile (lib/native_workspace.php) floats the same way, above its footer, clear of
+   Westy's button and of a control the keyboard moves to. */
+.ep-tile:not([hidden]){position:sticky;bottom:12px;z-index:2;box-shadow:var(--cp-tile-lift),var(--shadow-pop)}
+.ep-tile .cp-tile-body p{margin:0}
+.ep-tile .cp-tile-body p+p{margin-top:8px}
+body:has(#westy-root) .ep-tile:not([hidden]){margin-right:64px}
+html:has(.ep-tile:not([hidden])){scroll-padding-bottom:calc(var(--cp-tile-h,0px) + 24px)}
 /* The result panel on Windows: what ran, its state, when and how long, then what came back. It stays in
    view at the foot of the window; beside the tools on a wide screen while the Run tab is open. */
 .qa-panel .qa-panel-buttons{display:flex;gap:8px;flex-shrink:0}
@@ -295,9 +303,10 @@ html:has(.run-layout:not(.is-docked)>.qa-panel:not([hidden])){scroll-padding-bot
   .tool-row .tool-run{min-height:44px;min-width:88px}
   .qa-panel .qa-panel-buttons .btn-sm{min-height:44px}
   /* folded on a phone the bar is all one button that opens it; Close and Copy come back with the rest */
-  .cp-tile.is-folded .qa-panel-buttons{display:none}
+  .cp-tile.is-folded :is(.qa-panel-buttons,.cp-tile-buttons){display:none}
   .cp-tile .cp-tile-bar{gap:4px 6px;padding:4px 8px 4px 2px}
   .cp-tile .cp-tile-body{padding:12px 14px 14px}
+  .cp-tile .cp-tile-buttons .ep-button{min-height:44px}
   .qa-panel pre.mp-code{max-height:22vh}
 }
 @media (prefers-reduced-motion:reduce){.ep-windows #qa-actions .tool-row{transition:none}.cp-tile.is-busy .cp-tile-dot::after{animation:none}}

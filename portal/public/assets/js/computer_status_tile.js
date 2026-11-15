@@ -1,7 +1,8 @@
 /**
  * The status tile on the computer page: what was run on this computer and how it is going. It floats at the
  * foot of the window, raised above the page, and its bar folds it to one line when the person wants it out
- * of the way. Used by the Windows page's result panel (lib/agent_workspace.php).
+ * of the way. Used by the Windows page's result panel (lib/agent_workspace.php), and by the Mac and Linux
+ * page's tile (lib/native_workspace.php), which this file wires by itself (follow(), below).
  *
  * window.mpStatusTile.create(card) wires a tile already in the page:
  *   [data-tile-fold]   the button in the bar that folds and opens the tile (aria-expanded, aria-controls)
@@ -101,5 +102,64 @@
     };
   }
 
-  window.mpStatusTile = { create: create, moreWords: moreWords };
+  // What the Mac and Linux tile says for a state, and the colour of its tag: the Windows page's words (its RESULT,
+  // in agent_workspace.php), so the tile says the same on every computer. A guard compares the two.
+  var WORDS = { queued: ['Waiting', 'tag-sev-info'], running: ['Running', 'tag-sev-info'], done: ['Finished', 'tag-done'],
+                error: ['Failed', 'tag-sev-critical'], expired: ['Did not finish in time', 'tag-sev-critical'],
+                late: ['Still running', 'tag-sev-warning'], canceled: ['Canceled', ''] };
+  /* A state and its words from what endpoint.js read: { job, status, running, failed }, or { job, stopped } when it
+     stopped following the job (its access changed, or it ran out of reads). */
+  function stateOf(read) {
+    if (read.stopped === 'access') return ['late', 'Refresh to check'];
+    if (read.stopped) return ['late', WORDS.late[0]];
+    var state = read.failed ? 'error'
+      : read.status === 'expired' ? 'expired'
+      : (read.status === 'canceled' || read.status === 'cancelled') ? 'canceled'
+      : read.running ? (read.status === 'queued' ? 'queued' : 'running')
+      : 'done';
+    return [state, WORDS[state][0]];
+  }
+
+  /* The Mac and Linux page. The server draws the tile, hidden, for the newest check or action still waiting or
+     running, and marks each job it follows ([data-tile-follow]: that one, then the others still waiting or
+     running). assets/js/endpoint.js reads those jobs, as it reads the page's own rows, and tells each read
+     ("mp:job-status"); this shows the tile and follows along, with no read of its own. */
+  function follow(card) {
+    var tile = create(card);
+    if (!tile) return;
+    var name = card.querySelector('[data-tile-name]'), tag = card.querySelector('[data-tile-state]');
+    var title = name ? name.textContent : '', job = card.getAttribute('data-tile-job') || '';
+    var others = {};   // job id: 'queued' or 'running', for "· 1 more running"
+    Array.prototype.forEach.call(card.querySelectorAll('[data-tile-follow]'), function (marker) {
+      var id = marker.getAttribute('data-ep-job') || '';
+      if (id !== '' && id !== job) others[id] = marker.getAttribute('data-tile-follow') === 'queued' ? 'queued' : 'running';
+    });
+    function paint(state, words) {
+      if (tag) { tag.textContent = words; tag.className = 'tag' + (WORDS[state][1] ? ' ' + WORDS[state][1] : ''); }
+      tile.show(state, words, title);
+    }
+    function count() {
+      var running = 0, waiting = 0;
+      Object.keys(others).forEach(function (id) { if (others[id] === 'running') running++; else waiting++; });
+      tile.more(running, waiting);
+    }
+    var first = card.getAttribute('data-tile-status') === 'queued' ? 'queued' : 'running';
+    card.hidden = false;
+    paint(first, WORDS[first][0]);
+    count();
+    document.addEventListener('mp:job-status', function (ev) {
+      if (card.hidden) return;   // closed: it says nothing more
+      var read = ev.detail || {}, id = String(read.job);
+      if (id === job) { var now = stateOf(read); paint(now[0], now[1]); return; }
+      if (!Object.prototype.hasOwnProperty.call(others, id)) return;
+      if (read.running && !read.stopped) others[id] = read.status === 'queued' ? 'queued' : 'running';
+      else delete others[id];
+      count();
+    });
+    var close = card.querySelector('[data-tile-close]');
+    if (close) close.addEventListener('click', function () { card.hidden = true; tile.reset(); });
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('[data-tile-native]'), follow);
+
+  window.mpStatusTile = { create: create, moreWords: moreWords, words: WORDS, stateOf: stateOf };
 })();

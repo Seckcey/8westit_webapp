@@ -832,6 +832,107 @@ try {
     await phone.context.close();
   }
 
+  // ---- the status tile on a Mac and on a Linux computer: the same tile as on Windows (Frank, 2026-11-15: more visible
+  //      and collapsable). The Mac has a check still waiting (Recent logs); the Linux computer has none, so no tile.
+  //      Test: that check's reads are answered for the server, as above.
+  {
+    const parts = (c) => (/rgba?\(([^)]+)\)/.exec(c) || [null, '0,0,0'])[1].split(/[\s,/]+/).filter(Boolean).map(Number);
+    const look = (page) => page.evaluate((source) => {
+      const parts = new Function('return ' + source)();
+      const lum = (c) => { const [r, g, b] = parts(c).slice(0, 3).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+      const ratio = (a, b) => { const x = lum(a), y = lum(b); return Math.round(((Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)) * 100) / 100; };
+      const cs = (sel) => getComputedStyle(document.querySelector(sel));
+      const cardBg = cs('.ep-section').backgroundColor, tile = cs('#ep-tile'), bar = cs('#ep-tile .cp-tile-bar').backgroundColor, state = cs('#ep-tile [data-tile-state]');
+      return { edge: ratio(tile.borderTopColor, cardBg), edgeWidth: tile.borderTopWidth, barDiffers: bar !== cardBg, lifted: /-14px/.test(tile.boxShadow),
+        title: ratio(cs('#ep-tile-title').color, bar), state: ratio(state.color, state.backgroundColor), dot: ratio(cs('#ep-tile .cp-tile-dot').backgroundColor, bar) };
+    }, parts.toString());
+    const tile = (page) => page.locator('#ep-tile');
+    const fold = (page) => page.locator('#ep-tile [data-tile-fold]');
+    const stateWords = (page) => page.locator('#ep-tile [data-tile-state]');
+    for (const [width, scheme] of [[1440, 'light'], [1440, 'dark'], [390, 'light'], [390, 'dark']]) {
+      const label = 'Mac ' + width + ' ' + scheme + ': ';
+      const { context, page, posts } = await open(width, 1, { colorScheme: scheme });
+      const mac = await computerId(page, "Dr. Patel's laptop");
+      let followed = null, progress = null;
+      await page.route('**/agent_jobs.php*', (route) => {
+        const asked = Number(new URL(route.request().url()).searchParams.get('job'));
+        if (progress === null || asked !== followed) return route.continue();
+        route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, job: { id: followed, job_type: 'macos_operation', output: '', ...progress } }) });
+      });
+      await page.goto(base + '/native_device.php?id=' + mac);
+      await tile(page).waitFor();
+      followed = Number(await tile(page).getAttribute('data-tile-job'));
+      assert.equal(await page.locator('#ep-tile-title').innerText(), 'Recent logs', label + 'the check still waiting');
+      assert.equal(await stateWords(page).innerText(), 'Waiting', label + 'in the Windows tile\'s words');
+      assert.equal(await fold(page).getAttribute('aria-expanded'), 'true', label + 'open the first time');
+      assert.equal(await page.locator('#ep-tile a').getAttribute('href'), 'native_device.php?id=' + mac + '&tab=activity&job=' + followed + '#result-' + followed, label + 'its result on this page');
+      const seen = await look(page);
+      assert.ok(seen.edgeWidth === '4px' && seen.edge >= 3 && seen.barDiffers && seen.lifted, label + 'it stands out from the sections: ' + JSON.stringify(seen));
+      assert.ok(seen.title >= 4.5 && seen.state >= 4.5 && seen.dot >= 3, label + 'its words and dot read: ' + JSON.stringify(seen));
+      // at the foot of the window while there is page below it (a short window, so there is); above the footer
+      // at the end of the page
+      await page.setViewportSize({ width, height: 520 });
+      await page.evaluate(() => window.scrollTo(0, 120));
+      await page.waitForTimeout(150);
+      let box = await tile(page).boundingBox();
+      assert.ok(box.y + box.height <= 520 && box.y + box.height >= 520 - 40, label + 'at the foot of the window: ' + JSON.stringify(box));
+      await page.setViewportSize({ width, height: 900 });
+      // folded with the keyboard: a slim bar, kept for this person on every computer page
+      await fold(page).focus();
+      await page.keyboard.press('Enter');
+      assert.equal(await fold(page).getAttribute('aria-expanded'), 'false', label + 'Enter folds it');
+      box = await tile(page).boundingBox();
+      assert.ok(box.height <= 90 && box.y + box.height <= 900, label + 'a slim bar, in view: ' + JSON.stringify(box));
+      const ends = await page.evaluate(() => ['.cp-tile-dot', '.cp-tile-chev'].map((s) => { const r = document.querySelector('#ep-tile ' + s).getBoundingClientRect(); return r.top + r.height / 2; }));
+      assert.ok(Math.abs(ends[0] - ends[1]) <= 3, label + 'the chevron is on the dot\'s line: ' + JSON.stringify(ends));
+      assert.equal(await page.evaluate(() => localStorage.getItem('mp.computerTile.folded.1')), '1', label + 'the same choice as on Windows');
+      // on a desktop Close stays in the folded bar; on a phone the folded bar is all one button that opens it
+      assert.equal(await page.locator('#ep-tile [data-tile-close]').isVisible(), width !== 390, label + 'Close in the folded bar on a desktop only');
+      if (width === 390) {
+        const foldBox = await fold(page).boundingBox();
+        assert.ok(foldBox.height >= 44 && foldBox.width >= 240, label + 'a 44px button the width of the bar: ' + JSON.stringify(foldBox));
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), label + 'no sideways scrolling');
+        await page.keyboard.press('Enter');
+        assert.ok((await page.locator('#ep-tile [data-tile-close]').boundingBox()).height >= 44, label + 'open, Close is back, 44px');
+        await page.keyboard.press('Enter');
+        assert.equal(await fold(page).getAttribute('aria-expanded'), 'false');
+      }
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      await page.waitForTimeout(150);
+      box = await tile(page).boundingBox();
+      const foot = await page.locator('.ep-footer').boundingBox();
+      assert.ok(box.y + box.height <= foot.y + 1, label + 'above the footer: ' + JSON.stringify({ box, foot }));
+      // it follows the check through endpoint.js's reads: running, then finished, still folded
+      progress = { status: 'running', exit_code: null, running: true };
+      await stateWords(page).filter({ hasText: 'Running' }).waitFor({ timeout: 15000 });
+      progress = { status: 'done', exit_code: 0, running: false };
+      await stateWords(page).filter({ hasText: 'Finished' }).waitFor({ timeout: 15000 });
+      assert.equal(await fold(page).getAttribute('aria-expanded'), 'false', label + 'finished: as the person left it');
+      assert.equal(await page.locator('#ep-tile-live').textContent(), 'Recent logs: Finished', label + 'said once it finished');
+      if (width === 1440 && scheme === 'light') {
+        // the folded choice comes back on the next page; a failure opens it again without keeping that
+        progress = { status: 'running', exit_code: null, running: true };
+        await page.goto(base + '/native_device.php?id=' + mac + '&tab=software');
+        await tile(page).waitFor();
+        assert.equal(await fold(page).getAttribute('aria-expanded'), 'false', 'folded on the next page, another tab');
+        progress = { status: 'error', exit_code: 1, running: false };
+        await stateWords(page).filter({ hasText: 'Failed' }).waitFor({ timeout: 15000 });
+        assert.equal(await fold(page).getAttribute('aria-expanded'), 'true', 'a failure never hides in the slim bar');
+        assert.equal(await tile(page).getAttribute('data-tile-tone'), 'failed');
+        assert.equal(await page.evaluate(() => localStorage.getItem('mp.computerTile.folded.1')), '1', 'still folded by choice');
+        // Close hides it for this page
+        await page.locator('#ep-tile [data-tile-close]').click();
+        assert.equal(await tile(page).isVisible(), false);
+        // the Linux computer has nothing waiting: no tile
+        await page.goto(base + '/native_device.php?id=' + await computerId(page, 'Backup appliance'));
+        await page.locator('.cp-head h1').waitFor();
+        assert.equal(await page.locator('#ep-tile').count(), 0, 'nothing waiting, no tile');
+      }
+      assert.deepEqual(posts, [], label + 'the tile sends nothing');
+      await context.close();
+    }
+  }
+
   // ---- a phone
   {
     const { context, page } = await open(390, 1);
@@ -858,7 +959,7 @@ try {
   }
 
   assert.deepEqual(errors, []);
-  console.log('PASS: the computer page: five tabs over the same panels, Run and Details in reading order; old links land on their section; the bar by state (Connect the one filled button, nothing filled and a callout when remote access is not ready, Wake when offline, neither when it has not reported); Restart and the menus open a section and send nothing; a technician is offered nothing an administrator alone may do; the facts under the name follow a live reading; forms return to their own panel; a phone gets two columns of 44px buttons, short tab names on one line and no sideways scroll.');
+  console.log('PASS: the computer page: five tabs over the same panels, Run and Details in reading order; old links land on their section; the bar by state (Connect the one filled button, nothing filled and a callout when remote access is not ready, Wake when offline, neither when it has not reported); Restart and the menus open a section and send nothing; a technician is offered nothing an administrator alone may do; the facts under the name follow a live reading; forms return to their own panel; a phone gets two columns of 44px buttons, short tab names on one line and no sideways scroll. On a Mac with a check still waiting, the status tile stands out at 1440 and 390, light and dark, floats at the foot of the window and above the footer, folds by keyboard with the same kept choice as on Windows, follows the check to Running and Finished in the Windows words, opens again on a failure, closes, and sends nothing; a Linux computer with nothing waiting has no tile.');
 } finally {
   await browser?.close();
   gallery.kill('SIGINT');
