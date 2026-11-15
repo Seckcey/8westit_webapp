@@ -47,6 +47,10 @@ test('computers and LAN scan nodes are read only through this tenant\'s client r
   assert.match(body, /FROM lan_nodes n\n\s+JOIN clients c ON c\.id = n\.client_id\n\s+JOIN agents r ON r\.id = n\.agent_id AND r\.tenant_id = c\.tenant_id\n\s+WHERE c\.tenant_id = \? AND c\.id = \?/);
   assert.strictEqual((body.match(/FROM lan_nodes/g) || []).length, 1);
   assert.match(body, /'agent_id' => isset\(\$computers\[\$matched\]\) \? \$matched : null,/, 'a scan match counts only for this client\'s computers');
+  assert.match(body, /SELECT a\.id, a\.hostname, a\.display_name, a\.local_ip, a\.last_seen_at, a\.heartbeat_secs, a\.site_id,/);
+  assert.match(body, /n\.matched_agent_id, r\.site_id AS scanner_site_id\n/, 'a scan node\'s site is the site of the computer that ran the scan');
+  assert.match(body, /d\.last_seen_at, d\.site_id,/);
+  assert.match(body, /SELECT u\.id, u\.last_success_at, u\.snapshot_json, u\.local_site_id FROM unifi_connections u/);
 });
 
 test('SNMP and UniFi reads are this tenant\'s and client\'s saved rows; UniFi only from saved snapshots', () => {
@@ -60,7 +64,15 @@ test('SNMP and UniFi reads are this tenant\'s and client\'s saved rows; UniFi on
 test('the merge: MAC first, never two computers, the IP rule only when nothing says the rows differ', () => {
   const m = fn(merge, 'network_inventory_merge');
   assert.match(m, /if \(\$ra !== \$rb && !\(\$meta\[\$ra\]\['agent'\] && \$meta\[\$rb\]\['agent'\]\)\) \$union\(\$ra, \$rb\);/);
-  assert.match(m, /\$different = static fn\(array \$x, array \$y\): bool => \(\$x\['mac'\] && \$y\['mac'\]\) \|\| \(\$x\['agent'\] && \$y\['agent'\]\)\n\s+\|\| array_intersect_key\(\$x\['sources'\], \$y\['sources'\]\) !== \[\];/);
+  assert.match(m, /\$different = static fn\(array \$x, array \$y\): bool => \(\$x\['mac'\] && \$y\['mac'\]\) \|\| \(\$x\['agent'\] && \$y\['agent'\]\)\n\s+\|\| array_intersect_key\(\$x\['sources'\], \$y\['sources'\]\) !== \[\]\n\s+\|\| \(\$x\['sites'\] !== \[\] && \$y\['sites'\] !== \[\] && array_intersect_key\(\$x\['sites'\], \$y\['sites'\]\) === \[\]\);/,
+    'known and different sites are different devices');
+  assert.match(m, /if \(\$item\['source'\] === 'scan' && \$item\['agent_id'\] !== null && !network_inventory_scan_match\(\$item, \$computers\[\$item\['agent_id'\]\] \?\? null\)\) \$items\[\$i\]\['agent_id'\] = null;/,
+    'a scan node keeps its matched computer only when the match is trusted');
+  assert.ok(m.indexOf('network_inventory_scan_match(') < m.indexOf('/* 1 and 2:'), 'the match is checked before any union');
+  const match = fn(merge, 'network_inventory_scan_match');
+  assert.match(match, /if \(is_int\(\$site\) && is_int\(\$computerSite\) && \$site !== \$computerSite\) return false;/);
+  assert.match(match, /if \(\$mac !== '' && !in_array\(\$mac, \$macs, true\)\) return false;\n\s+if \(\$macs !== \[\]\) return true;/);
+  assert.match(match, /return \$ip !== '' && \$ip === \(string\)\(\$computer\['ip'\] \?\? ''\) && \(\$computer\['online'\] \?\? false\) === true;/);
   assert.match(m, /\$age >= -300 && \$age <= \$limit/);
   assert.match(merge, /const MP_NETWORK_INVENTORY_IP_DAYS = 7;/);
   assert.match(merge, /const MP_NETWORK_INVENTORY_MAX_ROWS = 1000;/);

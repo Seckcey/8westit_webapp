@@ -38,10 +38,11 @@ function network_inventory_sightings(PDO $pdo, int $tenantId, int $clientId, ?Da
     if ($tenantId <= 0 || $clientId <= 0) return [];
     $clock = ($now ?? new DateTimeImmutable('now', new DateTimeZone('UTC')))->getTimestamp();
     $limit = MP_NETWORK_INVENTORY_SOURCE_LIMIT; $out = [];
+    $site = static fn(mixed $value): ?int => is_numeric($value) && (int)$value > 0 ? (int)$value : null;
 
     /* Milepost computers, with only the network section of their saved inventory. */
     $agents = network_inventory_optional(static function () use ($pdo, $tenantId, $clientId, $limit): array {
-        $st = tenant_prepare($pdo, "SELECT a.id, a.hostname, a.display_name, a.local_ip, a.last_seen_at, a.heartbeat_secs,
+        $st = tenant_prepare($pdo, "SELECT a.id, a.hostname, a.display_name, a.local_ip, a.last_seen_at, a.heartbeat_secs, a.site_id,
                 CASE WHEN JSON_VALID(i.data_json) THEN JSON_EXTRACT(i.data_json, '$.network') ELSE NULL END AS network_json
               FROM agents a
               JOIN clients c ON c.id = a.client_id AND c.tenant_id = a.tenant_id
@@ -65,7 +66,7 @@ function network_inventory_sightings(PDO $pdo, int $tenantId, int $clientId, ?Da
         $age = network_inventory_age($a['last_seen_at'] ?? null, $clock);
         $online = $age !== null && $age <= max(30, (int)($a['heartbeat_secs'] ?: 60)) * 2.5;
         $computer = ['source' => 'computer', 'ref' => (string)$id, 'name' => $name, 'seen_at' => $a['last_seen_at'] ?? null, 'online' => $online,
-            'kind' => 'computer', 'agent_id' => $id];
+            'kind' => 'computer', 'agent_id' => $id, 'site' => $site($a['site_id'] ?? null)];
         $out[] = $computer + ['ip' => (string)($a['local_ip'] ?? '')];
         foreach ($nics[$id] ?? [] as $mac) $out[] = $computer + ['mac' => $mac];
     }
@@ -73,7 +74,7 @@ function network_inventory_sightings(PDO $pdo, int $tenantId, int $clientId, ?Da
     /* LAN scan, newest first. lan_nodes has no tenant column: it is read only through the client row,
        and only what a computer of the same tenant reported. */
     foreach (network_inventory_optional(static function () use ($pdo, $tenantId, $clientId, $limit): array {
-        $st = tenant_prepare($pdo, "SELECT n.id, n.ip, n.mac, n.hostname, n.os_guess, n.open_ports, n.is_online, n.is_gateway, n.last_seen_at, n.matched_agent_id
+        $st = tenant_prepare($pdo, "SELECT n.id, n.ip, n.mac, n.hostname, n.os_guess, n.open_ports, n.is_online, n.is_gateway, n.last_seen_at, n.matched_agent_id, r.site_id AS scanner_site_id
               FROM lan_nodes n
               JOIN clients c ON c.id = n.client_id
               JOIN agents r ON r.id = n.agent_id AND r.tenant_id = c.tenant_id
@@ -86,14 +87,15 @@ function network_inventory_sightings(PDO $pdo, int $tenantId, int $clientId, ?Da
         $out[] = ['source' => 'scan', 'ref' => (string)$n['id'], 'name' => (string)($n['hostname'] ?? ''), 'mac' => (string)($n['mac'] ?? ''),
             'ip' => (string)($n['ip'] ?? ''), 'seen_at' => $n['last_seen_at'] ?? null, 'online' => (int)($n['is_online'] ?? 0) === 1,
             'kind' => (int)($n['is_gateway'] ?? 0) === 1 ? 'router' : ($guess !== '' && $guess !== 'other' ? 'computer_guess' : 'unknown'),
-            /* A scan node is a computer's only when that computer is one of this client's. */
-            'agent_id' => isset($computers[$matched]) ? $matched : null,
+            /* A scan node is a computer's only when that computer is one of this client's, and the merge trusts the
+               match (network_inventory_scan_match()). Its site is the site of the computer that ran the scan. */
+            'agent_id' => isset($computers[$matched]) ? $matched : null, 'site' => $site($n['scanner_site_id'] ?? null),
             'details' => ['os_guess' => $guess, 'open_ports' => (string)($n['open_ports'] ?? '')]];
     }
 
     /* SNMP devices, newest first, each with its primary address. */
     foreach (network_inventory_optional(static function () use ($pdo, $tenantId, $clientId, $limit): array {
-        $st = tenant_prepare($pdo, "SELECT d.id, d.sys_name, d.vendor, d.model, d.base_mac, d.device_status, d.last_seen_at,
+        $st = tenant_prepare($pdo, "SELECT d.id, d.sys_name, d.vendor, d.model, d.base_mac, d.device_status, d.last_seen_at, d.site_id,
                 (SELECT a.ip_address FROM network_device_addresses a
                   WHERE a.tenant_id = d.tenant_id AND a.device_id = d.id AND a.is_primary = 1 ORDER BY a.id DESC LIMIT 1) AS ip_address
               FROM network_devices d
@@ -105,18 +107,19 @@ function network_inventory_sightings(PDO $pdo, int $tenantId, int $clientId, ?Da
         $name = trim((string)($d['sys_name'] ?? '')); if ($name === '') $name = trim((string)($d['model'] ?? ''));
         $out[] = ['source' => 'snmp', 'ref' => (string)$d['id'], 'name' => $name, 'mac' => (string)($d['base_mac'] ?? ''), 'ip' => (string)($d['ip_address'] ?? ''),
             'seen_at' => $d['last_seen_at'] ?? null, 'online' => (string)($d['device_status'] ?? '') === 'reachable', 'kind' => 'network_device',
-            'details' => ['vendor' => (string)($d['vendor'] ?? ''), 'model' => (string)($d['model'] ?? '')]];
+            'site' => $site($d['site_id'] ?? null), 'details' => ['vendor' => (string)($d['vendor'] ?? ''), 'model' => (string)($d['model'] ?? '')]];
     }
 
     /* UniFi: only what this client's own connections already saved. */
     foreach (network_inventory_optional(static function () use ($pdo, $tenantId, $clientId): array {
-        $st = tenant_prepare($pdo, 'SELECT u.id, u.last_success_at, u.snapshot_json FROM unifi_connections u
+        $st = tenant_prepare($pdo, 'SELECT u.id, u.last_success_at, u.snapshot_json, u.local_site_id FROM unifi_connections u
              WHERE u.tenant_id = ? AND u.client_id = ? AND u.snapshot_json IS NOT NULL
              ORDER BY u.id LIMIT ' . MP_NETWORK_INVENTORY_MAX_UNIFI_CONNECTIONS, $tenantId);
         $st->execute([$tenantId, $clientId]);
         return $st->fetchAll();
     }) as $u) {
-        foreach (network_inventory_unifi_sightings($u['snapshot_json'] ?? null, (int)$u['id'], $u['last_success_at'] ?? null, $clock) as $s) $out[] = $s;
+        foreach (network_inventory_unifi_sightings($u['snapshot_json'] ?? null, (int)$u['id'], $u['last_success_at'] ?? null, $clock,
+            $site($u['local_site_id'] ?? null)) as $s) $out[] = $s;
     }
     return $out;
 }
