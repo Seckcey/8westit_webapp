@@ -70,8 +70,16 @@ file_put_contents($root . '/lib/realtime.php', <<<'PHP'
 function rt_enabled(): bool { return true; }
 function rt_agent_online(int $agentId, int $tenantId): bool { return $GLOBALS['FX']['online']; }
 function rt_call(string $m, string $path, array $body = [], string $q = '', int $timeout = 0): ?array {
-    $GLOBALS['T']['rt_calls'][] = ['path' => $path, 'body' => array_keys($body)];
-    return ['ok' => true, 'opened' => true, 'sid' => 'sid-1'];
+    $GLOBALS['T']['rt_calls'][] = ['path' => $path, 'body' => array_keys($body), 'grant_version' => substr((string)($body['grant'] ?? ''), 0, 2)];
+    if ($path === '/svc-term-close') return $GLOBALS['FX']['close_ok'] ? ['ok' => true, 'closed' => true] : null;
+    $res = ['ok' => true, 'opened' => true, 'sid' => 'sid-1'];
+    if (($GLOBALS['FX']['ack'] ?? '') === 'good') {
+        // what an agent holding the right term_key would sign for a SYSTEM shell
+        $snonce = explode('.', (string)$body['grant'])[6] ?? '';
+        $res += ['mode' => 'system', 'session' => 0, 'user' => '',
+                 'proof' => mp_term_ack_proof(mp_term_agent_key($GLOBALS['FX']['agent']), $snonce, 'system', 0, '')];
+    }
+    return $res;
 }
 PHP);
 file_put_contents($root . '/lib/capabilities.php', <<<'PHP'
@@ -97,6 +105,8 @@ $base = [
     'caps' => ['terminal'],
     'online' => true,
     'opened' => false,
+    'close_ok' => true,
+    'ack' => '',
     'cfg' => ['service_secret' => str_repeat('ab', 32), 'realtime' => ['enabled' => true, 'agent_ws_url' => 'wss://rt.example.test/agent']],
     'post' => [],
 ];
@@ -173,5 +183,21 @@ term_check(str_contains($q['sql'], 'FROM audit_log') && str_contains($q['sql'], 
     && $q['params'][0] === 5 && $q['params'][1] === 9 && $q['params'][2] === 42, 'the session check is tenant-, user- and computer-scoped');
 $r = $run(['post' => ['reason' => ['x']] + $close, 'opened' => true]);
 term_check($r['status'] === 200 && $r['audits'][0]['detail'] === 'mode=system reason=error duration=61' && $r['warnings'] === [], 'an array reason is recorded as error, with no warning');
+
+// Grant v2: only with terminal.key_secret set AND the agent's stored terminal_user capability.
+$seed = implode('-', ['synthetic', 'terminal', 'seed', 'for', 'this', 'test', 'only', '0001']);   // assembled: not a real value
+$v2 = ['caps' => ['terminal', 'terminal_user'], 'cfg' => ['terminal' => ['key_secret' => $seed]] + $base['cfg']];
+$r = $run(['caps' => ['terminal', 'terminal_user'], 'post' => $open]);
+term_check($r['status'] === 200 && $r['rt_calls'][0]['grant_version'] === 'v1', 'with no key secret, even a terminal_user agent gets only v1');
+$r = $run($v2 + ['post' => $open, 'ack' => 'good']);
+term_check($r['status'] === 200 && $r['rt_calls'][0]['grant_version'] === 'v2', 'with the secret set, a terminal_user agent gets v2');
+term_check(end($r['audits'])['action'] === 'terminal_opened' && end($r['audits'])['detail'] === 'mode=system proof=signed', 'a signed answer is audited as proof=signed');
+$r = $run($v2 + ['post' => $open, 'ack' => '']);
+term_check($r['status'] === 502 && !isset($r['body']['ticket']), 'an unsigned answer to a v2 open: 502, no ticket');
+term_check(count($r['rt_calls']) === 2 && $r['rt_calls'][1]['path'] === '/svc-term-close', 'and the session is closed on the backend');
+term_check(array_column($r['audits'], 'action') === ['terminal_open', 'terminal_close'] && $r['audits'][1]['detail'] === 'mode=system reason=ack_invalid duration=0',
+    'and the close is audited as ack_invalid');
+$r = $run($v2 + ['post' => $open, 'ack' => '', 'close_ok' => false]);
+term_check(array_column($r['audits'], 'action') === ['terminal_open', 'terminal_close', 'terminal_close_unconfirmed'], 'a close the backend did not confirm is recorded');
 
 echo "Terminal open endpoint: $count checks passed\n";

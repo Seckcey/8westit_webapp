@@ -10,10 +10,15 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
 
-const { bootBackend, MockAgent, signedRequest, termKey, termCredDigest } = require('./helpers');
+const http = require('node:http');
+const crypto = require('node:crypto');
+const { bootBackend, MockAgent, signedRequest, termKey, termCredDigest, serviceSign, TEST_SECRET } = require('./helpers');
 const terminal = require('../src/terminal');
 
 const nowSec = () => Math.floor(Date.now() / 1000);
+// The portal-only secret exists only in this test: the backend under test never receives it.
+const SYNTH_SEED = 'synthetic-terminal-key-secret-0001';
+const TK = terminal.termKeyHex(SYNTH_SEED, 42, termCredDigest().toString('hex'));
 const IDENTITY = { ok: true, agent_id: 42, client_id: 7, site_id: 3, hostname: 'DESK-7', tenant_id: 1 };
 
 async function bootAgentOnline(ctx) {
@@ -29,7 +34,7 @@ function v2Tokens({ mode = 'user', role = 'tech', now = nowSec() } = {}) {
   return {
     snonce,
     mode,
-    grant: terminal.mintGrantV2(termCredDigest(), { agentId: 42, userId: 1, tenantId: 1, mode, role, snonce, exp: now + 120 }),
+    grant: terminal.mintGrantV2(TK, { agentId: 42, userId: 1, tenantId: 1, mode, role, snonce, exp: now + 120 }),
     ticket: terminal.mintTicket(termKey(), { agentId: 42, tenantId: 1, snonce, iat: now, exp: now + 60 }),
   };
 }
@@ -37,30 +42,40 @@ function v2Tokens({ mode = 'user', role = 'tech', now = nowSec() } = {}) {
 function signedAnswer(t, session, user) {
   return {
     mode: t.mode, session, user,
-    proof: terminal.ackProof(termCredDigest(), { snonce: t.snonce, mode: t.mode, session, user }),
+    proof: terminal.ackProof(TK, { snonce: t.snonce, mode: t.mode, session, user }),
   };
 }
 
-test('cross-language reference values: v2 grant key, grants and proofs', () => {
+test('cross-language reference values: term_key, grants and proofs', () => {
   // Pinned identically by portal/tests/terminal_grant_test.php (section I) and the agent's C# tests.
-  const digest = termCredDigest();
   const snonce = 'AAECAwQFBgcICQoLDA0ODw';
-  assert.strictEqual(terminal.TERM_GRANT_V2_KEY_CONTEXT, 'milepost-terminal-grant-v2');
-  assert.strictEqual(terminal.grantKeyV2(digest).toString('hex'),
-    'b3e07bfb0be64a35dfde9cf911dd85b79af9f215125b38313b47f1ed3596525f');
-  const user = terminal.mintGrantV2(digest, { agentId: 42, userId: 7, tenantId: 3, mode: 'user', role: 'tech', snonce, exp: 1767225600 });
+  assert.strictEqual(terminal.TERM_GRANT_V2_KEY_CONTEXT, 'milepost-term-v2|');
+  assert.strictEqual(TK, '4626965fce1740b91e2990556e375e666a98f57ba824eed63dcbdc3216d68f42');
+  const user = terminal.mintGrantV2(TK, { agentId: 42, userId: 7, tenantId: 3, mode: 'user', role: 'tech', snonce, exp: 1767225600 });
   assert.strictEqual(user,
-    'v2.42.7.3.user.tech.AAECAwQFBgcICQoLDA0ODw.1767225600.859d808df040a50856a9aff480947a9fa49abdb4d41432090d4efcb88a4b6374');
-  assert.strictEqual(terminal.mintGrantV2(digest, { agentId: 42, userId: 7, tenantId: 3, mode: 'system', role: 'admin', snonce, exp: 1767225600 }),
-    'v2.42.7.3.system.admin.AAECAwQFBgcICQoLDA0ODw.1767225600.8fcc67850646696379108fa859cb57d300655732aa3f1978b72ccc15be3066a9');
-  assert.strictEqual(terminal.ackProof(digest, { snonce, mode: 'user', session: 2, user: 'CONTOSO\\bob' }),
-    '8b8249598393a7d3e6c57b25de9f2a99f3785260add44d8c3157d79ec7b1d7da');
-  assert.strictEqual(terminal.ackProof(digest, { snonce, mode: 'system', session: 0, user: '' }),
-    '6cbe168d444e835876d0a81dd9e39ba6624f5e0470a859dd591fe181ab9e08bf');
+    'v2.42.7.3.user.tech.AAECAwQFBgcICQoLDA0ODw.1767225600.58c8d1cea434da0fead2063cf05b1e10a924d7b6826f14f7d2f644465dd0683c');
+  assert.strictEqual(terminal.mintGrantV2(TK, { agentId: 42, userId: 7, tenantId: 3, mode: 'system', role: 'admin', snonce, exp: 1767225600 }),
+    'v2.42.7.3.system.admin.AAECAwQFBgcICQoLDA0ODw.1767225600.2e45264d709d572a31b8ee73cbf4f590d955b862521a35e3921074421bbfe6e9');
+  assert.strictEqual(terminal.ackProof(TK, { snonce, mode: 'user', session: 2, user: 'CONTOSO\\bob' }),
+    '3f1d6ada085e0075dc438668b0a9d96277ded27633359e8367da63daadefb4b4');
+  assert.strictEqual(terminal.ackProof(TK, { snonce, mode: 'system', session: 0, user: '' }),
+    '0bec032c839517a274a1503fefeb1b01d6b290e113a3dab13a21ca5e5a206fc3');
   const parsed = terminal.parseGrant(user, 1767225600 - 60);
   assert.deepStrictEqual(parsed, { ok: true, grant: {
     agent_id: 42, user_id: 7, tenant_id: 3, snonce, exp: 1767225600, version: 2, mode: 'user', role: 'tech',
   } });
+});
+
+test('the backend holds nothing that yields term_key: the token digest alone signs a different grant', () => {
+  // What a backend that knows the agent token could compute: sha256(token)-rooted keys.
+  const digest = termCredDigest();
+  const tokenOnly = crypto.createHmac('sha256', digest).update('milepost-terminal-grant-v2', 'utf8').digest('hex');
+  const snonce = 'AAECAwQFBgcICQoLDA0ODw';
+  for (const k of [tokenOnly, digest.toString('hex')]) {
+    const forged = terminal.mintGrantV2(k, { agentId: 42, userId: 7, tenantId: 3, mode: 'system', role: 'admin', snonce, exp: 1767225600 });
+    const real = terminal.mintGrantV2(TK, { agentId: 42, userId: 7, tenantId: 3, mode: 'system', role: 'admin', snonce, exp: 1767225600 });
+    assert.notStrictEqual(forged.split('.')[8], real.split('.')[8]);
+  }
 });
 
 test('parseGrant v2: unknown mode or role, wrong part count and v1/v2 confusion are refused', () => {
@@ -162,6 +177,64 @@ test('svc-term-close closes only that agent\'s session, and only for an allowed 
     assert.strictEqual(close.d.reason, 'ack_invalid');
     const again = await signedRequest(ctx.httpBase, 'POST', '/svc-term-close', { agent_id: 42, sid: open.d.sid, reason: 'ack_invalid' });
     assert.deepStrictEqual(again.json, { ok: true, closed: false });
+    agent.close();
+  } finally {
+    await ctx.close();
+  }
+});
+
+/** A signed request with a chosen timestamp and nonce (stale-timestamp and replay cases). */
+function signedWith(httpBase, pathOnly, bodyObj, { ts, nonce }) {
+  const body = JSON.stringify(bodyObj);
+  const url = new URL(pathOnly, httpBase);
+  const sign = serviceSign.computeSign(TEST_SECRET, 'POST', url.pathname, ts, nonce, body);
+  return new Promise((resolve, reject) => {
+    const req = http.request({
+      method: 'POST', hostname: url.hostname, port: url.port, path: url.pathname,
+      headers: {
+        'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body),
+        'X-Milepost-Service': TEST_SECRET, 'X-Milepost-Timestamp': ts, 'X-Milepost-Nonce': nonce, 'X-Milepost-Sign': sign,
+      },
+    }, (res) => { let data = ''; res.on('data', (c) => { data += c; }); res.on('end', () => resolve({ status: res.statusCode, body: data })); });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+test('svc-term-close refuses a stale timestamp and a reused nonce', async () => {
+  const ctx = await bootBackend();
+  try {
+    const body = { agent_id: 42, sid: 'x', reason: 'ack_invalid' };
+    const stale = await signedWith(ctx.httpBase, '/svc-term-close', body,
+      { ts: String(nowSec() - 3600), nonce: crypto.randomUUID() });
+    assert.strictEqual(stale.status, 401, 'an hour-old signature is refused');
+    const nonce = crypto.randomUUID();
+    const first = await signedWith(ctx.httpBase, '/svc-term-close', body, { ts: String(nowSec()), nonce });
+    assert.strictEqual(first.status, 200);
+    const replay = await signedWith(ctx.httpBase, '/svc-term-close', body, { ts: String(nowSec()), nonce });
+    assert.strictEqual(replay.status, 401, 'the same nonce twice is refused');
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('an opened session no browser joins is closed on both sides after the attach window', async () => {
+  const ctx = await bootBackend({
+    cfg: { TERM_ATTACH_TIMEOUT_SECS: 1 },
+    portalHandlers: { verify_agent: () => ({ ...IDENTITY }) },
+  });
+  try {
+    const agent = await bootAgentOnline(ctx);
+    const t = v2Tokens({ mode: 'system', role: 'admin' });
+    const openP = agent.waitFor('term_open');
+    const resP = signedRequest(ctx.httpBase, 'POST', '/svc-term-open', { agent_id: 42, grant: t.grant, cols: 80, rows: 24 });
+    const open = await openP;
+    const closeP = agent.waitFor('term_close');
+    agent.send('term_open_ack', { sid: open.d.sid, accepted: true, ...signedAnswer(t, 0, '') }, { ref: open.id });
+    assert.strictEqual((await resP).json.ok, true);
+    const close = await closeP; // no browser ever presented the ticket
+    assert.strictEqual(close.d.sid, open.d.sid);
+    assert.strictEqual(close.d.reason, 'error');
     agent.close();
   } finally {
     await ctx.close();

@@ -255,66 +255,92 @@ t('G: ws origin rejects junk', mp_term_ws_origin('wss://evil host/term') === '')
 t('G: session limits match the spec (15 min idle, 2 h cap, 2 sessions)',
     MP_TERM_IDLE_SECS === 900 && MP_TERM_MAX_AGE_SECS === 7200 && MP_TERM_MAX_SESSIONS === 2);
 
-/* ── I. Grant v2 + the agent's signed answer (design §5–§6). Reference values were produced by an
-   independent Node crypto script from the same inputs as the v1 golden grant; the RT backend's JS
-   suite and the agent's C# harness pin the same strings. ─────────────────────────────────────── */
-$V2_DERIVED  = 'b3e07bfb0be64a35dfde9cf911dd85b79af9f215125b38313b47f1ed3596525f';
-$V2_USER = 'v2.42.7.3.user.tech.AAECAwQFBgcICQoLDA0ODw.1767225600.859d808df040a50856a9aff480947a9fa49abdb4d41432090d4efcb88a4b6374';
-$V2_SYS  = 'v2.42.7.3.system.admin.AAECAwQFBgcICQoLDA0ODw.1767225600.8fcc67850646696379108fa859cb57d300655732aa3f1978b72ccc15be3066a9';
-$V2_PROOF_USER = '8b8249598393a7d3e6c57b25de9f2a99f3785260add44d8c3157d79ec7b1d7da'; // user, session 2, CONTOSO\bob
-$V2_PROOF_SYS  = '6cbe168d444e835876d0a81dd9e39ba6624f5e0470a859dd591fe181ab9e08bf'; // system, session 0, ''
+/* ── I. Grant v2 on the per-agent term_key + the agent's signed answer (design §5–§6). Reference
+   values were produced by an independent Node crypto script; the RT backend's JS suite and the
+   agent's C# harness pin the same strings. ──────────────────────────────────────────────────── */
+$TK_SEED   = 'synthetic-terminal-key-secret-0001';
+$TK_HEX    = '4626965fce1740b91e2990556e375e666a98f57ba824eed63dcbdc3216d68f42';
+$TK_ID     = '20f0a309b2086d4c';
+$V2_USER = 'v2.42.7.3.user.tech.AAECAwQFBgcICQoLDA0ODw.1767225600.58c8d1cea434da0fead2063cf05b1e10a924d7b6826f14f7d2f644465dd0683c';
+$V2_SYS  = 'v2.42.7.3.system.admin.AAECAwQFBgcICQoLDA0ODw.1767225600.2e45264d709d572a31b8ee73cbf4f590d955b862521a35e3921074421bbfe6e9';
+$V2_PROOF_USER = '3f1d6ada085e0075dc438668b0a9d96277ded27633359e8367da63daadefb4b4'; // user, session 2, CONTOSO\bob
+$V2_PROOF_SYS  = '0bec032c839517a274a1503fefeb1b01d6b290e113a3dab13a21ca5e5a206fc3'; // system, session 0, ''
 $G2_NOW = $V_GRANT_EXP - 120;
-t('I: v2 key context is milepost-terminal-grant-v2', MP_TERM_GRANT_V2_KEY_CONTEXT === 'milepost-terminal-grant-v2');
-t('I: v2 grant key matches the Node reference', bin2hex(mp_term_grant_key_v2($V_DIGEST)) === $V2_DERIVED);
+t('I: term_key derivation matches the Node reference', mp_term_key_hex($TK_SEED, 42, $V_DIGEST) === $TK_HEX);
+t('I: term_key id matches the Node reference and is not the key', mp_term_key_id($TK_HEX) === $TK_ID
+    && strpos($TK_HEX, $TK_ID) === false);
+t('I: term_key differs per agent and per token', mp_term_key_hex($TK_SEED, 43, $V_DIGEST) !== $TK_HEX
+    && mp_term_key_hex($TK_SEED, 42, hash('sha256', 'rotated')) !== $TK_HEX);
+t('I: no secret, no key', mp_term_key_hex('', 42, $V_DIGEST) === '' && mp_term_key_secret() === '');
 t('I: v2 user/tech grant matches the golden vector',
-    mp_term_mint_grant_v2($V_DIGEST, 42, 7, 3, 'user', 'tech', $V_SNONCE, $G2_NOW) === $V2_USER);
+    mp_term_mint_grant_v2($TK_HEX, 42, 7, 3, 'user', 'tech', $V_SNONCE, $G2_NOW) === $V2_USER);
 t('I: v2 system/admin grant matches the golden vector',
-    mp_term_mint_grant_v2($V_DIGEST, 42, 7, 3, 'system', 'admin', $V_SNONCE, $G2_NOW) === $V2_SYS);
-$vg = mp_term_verify_grant_v2($V_DIGEST, $V2_USER, $G2_NOW + 1);
+    mp_term_mint_grant_v2($TK_HEX, 42, 7, 3, 'system', 'admin', $V_SNONCE, $G2_NOW) === $V2_SYS);
+$vg = mp_term_verify_grant_v2($TK_HEX, $V2_USER, $G2_NOW + 1);
 t('I: v2 grant verifies with mode and role', $vg !== null && $vg['mode'] === 'user' && $vg['role'] === 'tech'
     && $vg['agent_id'] === 42 && $vg['user_id'] === 7 && $vg['tenant_id'] === 3);
+// The RT backend sees the agent token, so it knows sha256(token). Anything built from that alone fails.
+$tokenOnly = bin2hex(hash_hmac('sha256', 'milepost-terminal-grant-v2', hex2bin($V_DIGEST), true));
+$forged = mp_term_mint_grant_v2($tokenOnly, 42, 7, 3, 'system', 'admin', $V_SNONCE, $G2_NOW);
+t('I: a grant built from sha256(token) alone fails verification', $forged !== ''
+    && mp_term_verify_grant_v2($TK_HEX, $forged, $G2_NOW + 1) === null);
+t('I: a grant signed with the raw token digest fails verification',
+    mp_term_verify_grant_v2($TK_HEX, mp_term_mint_grant_v2($V_DIGEST, 42, 7, 3, 'system', 'admin', $V_SNONCE, $G2_NOW), $G2_NOW + 1) === null);
 t('I: rewriting the mode breaks the signature',
-    mp_term_verify_grant_v2($V_DIGEST, str_replace('.user.tech.', '.system.tech.', $V2_USER), $G2_NOW + 1) === null);
+    mp_term_verify_grant_v2($TK_HEX, str_replace('.user.tech.', '.system.tech.', $V2_USER), $G2_NOW + 1) === null);
 t('I: rewriting the role breaks the signature',
-    mp_term_verify_grant_v2($V_DIGEST, str_replace('.user.tech.', '.user.admin.', $V2_USER), $G2_NOW + 1) === null);
+    mp_term_verify_grant_v2($TK_HEX, str_replace('.user.tech.', '.user.admin.', $V2_USER), $G2_NOW + 1) === null);
 t('I: a v2 grant is not a v1 grant', mp_term_verify_grant($V_DIGEST, $V2_USER, $G2_NOW + 1) === null);
-t('I: a v1 grant is not a v2 grant', mp_term_verify_grant_v2($V_DIGEST, $V_GRANT, $G2_NOW + 1) === null);
-t('I: v2 grant expires at exp (exclusive)', mp_term_verify_grant_v2($V_DIGEST, $V2_USER, $V_GRANT_EXP) === null);
-t('I: v2 grant under another agent key fails', mp_term_verify_grant_v2(hash('sha256', 'other'), $V2_USER, $G2_NOW + 1) === null);
-t('I: unknown mode cannot mint', mp_term_mint_grant_v2($V_DIGEST, 42, 7, 3, 'root', 'admin', $V_SNONCE, $G2_NOW) === '');
-t('I: unknown role cannot mint', mp_term_mint_grant_v2($V_DIGEST, 42, 7, 3, 'user', 'customer', $V_SNONCE, $G2_NOW) === '');
-t('I: bad digest cannot mint', mp_term_mint_grant_v2('', 42, 7, 3, 'user', 'tech', $V_SNONCE, $G2_NOW) === '');
+t('I: a v1 grant is not a v2 grant', mp_term_verify_grant_v2($TK_HEX, $V_GRANT, $G2_NOW + 1) === null);
+t('I: v2 grant expires at exp (exclusive)', mp_term_verify_grant_v2($TK_HEX, $V2_USER, $V_GRANT_EXP) === null);
+t('I: unknown mode cannot mint', mp_term_mint_grant_v2($TK_HEX, 42, 7, 3, 'root', 'admin', $V_SNONCE, $G2_NOW) === '');
+t('I: unknown role cannot mint', mp_term_mint_grant_v2($TK_HEX, 42, 7, 3, 'user', 'customer', $V_SNONCE, $G2_NOW) === '');
+t('I: no key cannot mint', mp_term_mint_grant_v2('', 42, 7, 3, 'user', 'tech', $V_SNONCE, $G2_NOW) === '');
 t('I: user proof matches the Node reference',
-    mp_term_ack_proof($V_DIGEST, $V_SNONCE, 'user', 2, 'CONTOSO\\bob') === $V2_PROOF_USER);
+    mp_term_ack_proof($TK_HEX, $V_SNONCE, 'user', 2, 'CONTOSO\\bob') === $V2_PROOF_USER);
 t('I: system proof matches the Node reference',
-    mp_term_ack_proof($V_DIGEST, $V_SNONCE, 'system', 0, '') === $V2_PROOF_SYS);
+    mp_term_ack_proof($TK_HEX, $V_SNONCE, 'system', 0, '') === $V2_PROOF_SYS);
 $ackU = ['ok' => true, 'sid' => 'x', 'mode' => 'user', 'session' => 2, 'user' => 'CONTOSO\\bob', 'proof' => $V2_PROOF_USER];
 $ackS = ['ok' => true, 'sid' => 'x', 'mode' => 'system', 'session' => 0, 'user' => '', 'proof' => $V2_PROOF_SYS];
 t('I: a good user answer verifies',
-    mp_term_verify_ack($V_DIGEST, $V_SNONCE, 'user', $ackU) === ['mode' => 'user', 'session' => 2, 'user' => 'CONTOSO\\bob']);
+    mp_term_verify_ack($TK_HEX, $V_SNONCE, 'user', $ackU) === ['mode' => 'user', 'session' => 2, 'user' => 'CONTOSO\\bob']);
 t('I: a good system answer verifies',
-    mp_term_verify_ack($V_DIGEST, $V_SNONCE, 'system', $ackS) === ['mode' => 'system', 'session' => 0, 'user' => '']);
-t('I: an answer for the other mode is refused', mp_term_verify_ack($V_DIGEST, $V_SNONCE, 'system', $ackU) === null
-    && mp_term_verify_ack($V_DIGEST, $V_SNONCE, 'user', $ackS) === null);
+    mp_term_verify_ack($TK_HEX, $V_SNONCE, 'system', $ackS) === ['mode' => 'system', 'session' => 0, 'user' => '']);
+t('I: a proof built from sha256(token) alone fails verification', mp_term_verify_ack($TK_HEX, $V_SNONCE, 'system',
+    ['proof' => mp_term_ack_proof($tokenOnly, $V_SNONCE, 'system', 0, '')] + $ackS) === null);
+t('I: an answer for the other mode is refused', mp_term_verify_ack($TK_HEX, $V_SNONCE, 'system', $ackU) === null
+    && mp_term_verify_ack($TK_HEX, $V_SNONCE, 'user', $ackS) === null);
 t('I: a missing proof is refused',
-    mp_term_verify_ack($V_DIGEST, $V_SNONCE, 'user', array_diff_key($ackU, ['proof' => 1])) === null);
-t('I: a changed session is refused', mp_term_verify_ack($V_DIGEST, $V_SNONCE, 'user', ['session' => 3] + $ackU) === null);
-t('I: a changed user is refused', mp_term_verify_ack($V_DIGEST, $V_SNONCE, 'user', ['user' => 'CONTOSO\\eve'] + $ackU) === null);
-t('I: another session nonce is refused', mp_term_verify_ack($V_DIGEST, 'AAAAAAAAAAAAAAAAAAAAAA', 'user', $ackU) === null);
-t('I: a string session is refused', mp_term_verify_ack($V_DIGEST, $V_SNONCE, 'user', ['session' => '2'] + $ackU) === null);
-t('I: a user shell in session 0 is refused', mp_term_verify_ack($V_DIGEST, $V_SNONCE, 'user',
-    ['session' => 0, 'proof' => mp_term_ack_proof($V_DIGEST, $V_SNONCE, 'user', 0, 'CONTOSO\\bob')] + $ackU) === null);
-t('I: a user name outside the audit charset is refused even when signed', mp_term_verify_ack($V_DIGEST, $V_SNONCE, 'user',
-    ['user' => "bob\nx", 'proof' => mp_term_ack_proof($V_DIGEST, $V_SNONCE, 'user', 2, "bob\nx")] + $ackU) === null);
+    mp_term_verify_ack($TK_HEX, $V_SNONCE, 'user', array_diff_key($ackU, ['proof' => 1])) === null);
+t('I: a changed session is refused', mp_term_verify_ack($TK_HEX, $V_SNONCE, 'user', ['session' => 3] + $ackU) === null);
+t('I: a changed user is refused', mp_term_verify_ack($TK_HEX, $V_SNONCE, 'user', ['user' => 'CONTOSO\\eve'] + $ackU) === null);
+t('I: another session nonce is refused', mp_term_verify_ack($TK_HEX, 'AAAAAAAAAAAAAAAAAAAAAA', 'user', $ackU) === null);
+t('I: a string session is refused', mp_term_verify_ack($TK_HEX, $V_SNONCE, 'user', ['session' => '2'] + $ackU) === null);
+t('I: a user shell in session 0 is refused', mp_term_verify_ack($TK_HEX, $V_SNONCE, 'user',
+    ['session' => 0, 'proof' => mp_term_ack_proof($TK_HEX, $V_SNONCE, 'user', 0, 'CONTOSO\\bob')] + $ackU) === null);
+t('I: a user name outside the audit charset is refused even when signed', mp_term_verify_ack($TK_HEX, $V_SNONCE, 'user',
+    ['user' => "bob\nx", 'proof' => mp_term_ack_proof($TK_HEX, $V_SNONCE, 'user', 2, "bob\nx")] + $ackU) === null);
 t('I: user names are limited to 64 characters', mp_term_user_name_ok(str_repeat('a', 65)) === false
     && mp_term_user_name_ok(str_repeat('a', 64)) === true && mp_term_user_name_ok('') === false);
-t('I: a system answer naming a user is refused', mp_term_verify_ack($V_DIGEST, $V_SNONCE, 'system',
-    ['user' => 'bob', 'proof' => mp_term_ack_proof($V_DIGEST, $V_SNONCE, 'system', 0, 'bob')] + $ackS) === null);
-t('I: opened detail (user, signed)',
-    mp_term_audit_opened_detail('user', 2, 'CONTOSO\\bob', true) === 'mode=user session=2 user=CONTOSO\\bob proof=signed');
+t('I: a system answer naming a user is refused', mp_term_verify_ack($TK_HEX, $V_SNONCE, 'system',
+    ['user' => 'bob', 'proof' => mp_term_ack_proof($TK_HEX, $V_SNONCE, 'system', 0, 'bob')] + $ackS) === null);
+t('I: opened detail (user, signed) base64url-encodes the user name',
+    mp_term_audit_opened_detail('user', 2, 'CONTOSO\\bob smith', true) === 'mode=user session=2 user=Q09OVE9TT1xib2Igc21pdGg proof=signed');
 t('I: opened detail (system, v1)', mp_term_audit_opened_detail('system', 0, '', false) === 'mode=system proof=none');
 t('I: opened detail never echoes a bad user name',
     mp_term_audit_opened_detail('user', 2, "x\ny", true) === 'mode=user session=2 user=unknown proof=signed');
+
+/* ── J. The heartbeat's terminal-key step: the capability means "holds the current key". ──────── */
+$caps = ['exec', 'terminal', 'terminal_user'];
+t('J: matching key id keeps terminal_user and sends nothing', mp_term_heartbeat_key($caps, $TK_ID, $TK_HEX) === [$caps, '']);
+t('J: a missing key id strips terminal_user and sends the key',
+    mp_term_heartbeat_key($caps, null, $TK_HEX) === [['exec', 'terminal'], $TK_HEX]);
+t('J: a stale (rotated) key id strips terminal_user and sends the new key',
+    mp_term_heartbeat_key($caps, mp_term_key_id(mp_term_key_hex($TK_SEED, 42, hash('sha256', 'old token'))), $TK_HEX) === [['exec', 'terminal'], $TK_HEX]);
+t('J: a non-string key id strips terminal_user', mp_term_heartbeat_key($caps, ['x'], $TK_HEX)[0] === ['exec', 'terminal']);
+t('J: reporting the key itself instead of its id does not count', mp_term_heartbeat_key($caps, $TK_HEX, $TK_HEX)[0] === ['exec', 'terminal']);
+t('J: no secret: terminal_user stripped, no key sent', mp_term_heartbeat_key($caps, $TK_ID, '') === [['exec', 'terminal'], '']);
+t('J: an agent without terminal_user is never sent a key', mp_term_heartbeat_key(['exec', 'terminal'], null, $TK_HEX) === [['exec', 'terminal'], '']);
 foreach (['no_user_session', 'ambiguous_session', 'user_is_admin', 'user_token_failed', 'mode_unsupported', 'ack_invalid'] as $r) {
     t("I: close vocabulary covers $r", in_array($r, mp_term_close_reasons(), true));
 }

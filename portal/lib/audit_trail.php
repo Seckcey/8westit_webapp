@@ -183,6 +183,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'rustdesk_id_change'    => 'Reported a new remote access ID',
     'terminal_open'         => 'Opened a terminal',
     'terminal_opened'       => 'Terminal started on the computer',
+    'terminal_close_unconfirmed' => 'Terminal close not confirmed by the live channel',
     'terminal_close'        => 'Closed a terminal',
     'terminal_run'          => 'Ran a terminal command',
     // commands, scripts and tools

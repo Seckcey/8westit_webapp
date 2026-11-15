@@ -242,20 +242,32 @@ test('the endpoint hands the grant to the backend on the service-signed channel 
     'a failed open closes the audit pair with the honest reason');
   assert.match(ENDPOINT, /'ticket'\s+=>\s+\$ticket/, 'the browser receives only the ticket half');
   // Grant v2 + the agent's signed answer (docs/TERMINAL_USER_SHELL_DESIGN.md §5–§6).
-  assert.match(ENDPOINT, /\$signedOpen = mp_agent_supports_capability\(\$agent, 'terminal_user'\);/,
-    'v2 only for agents that advertise terminal_user');
+  assert.match(ENDPOINT, /\$termKey    = mp_term_agent_key\(\$agent\);\s*\$signedOpen = \$termKey !== '' && mp_agent_supports_capability\(\$agent, 'terminal_user'\);/,
+    'v2 only with a term_key (terminal.key_secret set) and the stored terminal_user capability');
+  // The v2 key is the portal-only per-agent term_key, never the token digest the RT backend can derive.
+  assert.match(ENDPOINT, /mp_term_verify_ack\(\$termKey, \$snonce, \$mode, \$res\)/, 'the answer is checked under term_key');
+  const keyHex = phpFunction(LIB, 'mp_term_key_hex');
+  assert.match(keyHex, /hash_hmac\('sha256', MP_TERM_GRANT_V2_KEY_CONTEXT \. \$agentId \. '\|' \. \$tokenDigestHex, \$keySecret\)/,
+    'term_key = HMAC(terminal.key_secret, context | agent id | token hash)');
+  assert.doesNotMatch(phpFunction(LIB, 'mp_term_grant_key_v2'), /auth_token_hash|tokenDigest/, 'the v2 signing key is not derived from the token');
+  const hb = readN('portal/public/api/heartbeat.php');
+  assert.match(hb, /\[\$capSet, \$termKeyToSend\] = mp_term_heartbeat_key\(\$capSet, \$in\['terminal_key_id'\] \?\? null, mp_term_agent_key\(\$agent\)\);/,
+    'the heartbeat keeps terminal_user only for the current key id');
+  assert.match(hb, /if \(\$termKeyToSend !== ''\) \$resp\['terminal_key'\] = \$termKeyToSend;/, 'the key rides only the HTTPS heartbeat response, only when needed');
+  assert.doesNotMatch(stripPhpComments(hb), /(error_log|audit)\([^;]*(termKey|terminal_key|\$in\b|\$resp\b)/, 'neither the key nor the bodies are logged or audited');
+  assert.match(phpFunction(LIB, 'mp_term_heartbeat_key'), /hash_equals\(\$expected, \$reportedId\)/, 'the key id is compared in constant time');
   assert.match(ENDPOINT, /if \(\$mode !== 'system' && !\$signedOpen\) \{\s*json_err\([^)]*409\);/,
     'an older agent can only be asked for the SYSTEM shell');
-  assert.match(ENDPOINT, /mp_term_mint_grant_v2\(\$digest, \$agentId, \$uid, \$tenantId, \$mode, \$role, \$snonce, \$now\)/,
+  assert.match(ENDPOINT, /mp_term_mint_grant_v2\(\$termKey, \$agentId, \$uid, \$tenantId, \$mode, \$role, \$snonce, \$now\)/,
     'the v2 grant binds the mode and the opener role');
   const CODE = stripPhpComments(ENDPOINT);
-  const verifyAt = CODE.indexOf('mp_term_verify_ack($digest, $snonce, $mode, $res)');
+  const verifyAt = CODE.indexOf('mp_term_verify_ack($termKey, $snonce, $mode, $res)');
   const closeAt = CODE.indexOf("rt_call('POST', '/svc-term-close'");
   const openedAt = CODE.indexOf("'terminal_opened'");
   const outAt = CODE.lastIndexOf('json_out([');
   assert.ok(verifyAt > 0 && closeAt > verifyAt && openedAt > closeAt && outAt > openedAt,
     'the signed answer is checked (and a bad one closed) before terminal_opened and before the ticket goes out');
-  assert.match(CODE, /'reason'\s+=>\s+'ack_invalid',[\s\S]{0,200}mp_term_audit_close_detail\(\$mode, 'ack_invalid', 0\)\);\s*json_err\([^)]*502\);/,
+  assert.match(CODE, /'reason'\s+=>\s+'ack_invalid',[\s\S]{0,200}mp_term_audit_close_detail\(\$mode, 'ack_invalid', 0\)\);[\s\S]{0,400}terminal_close_unconfirmed[\s\S]{0,120}json_err\([^)]*502\);/,
     'a bad answer is closed on the backend, audited, and answered 502 without a ticket');
   assert.match(ENDPOINT, /'idle_secs'\s+=>\s+MP_TERM_IDLE_SECS/, 'the UI mirrors the real idle limit');
   assert.match(ENDPOINT, /'max_age_secs'\s+=>\s+MP_TERM_MAX_AGE_SECS/, 'the UI mirrors the real lifetime cap');
@@ -278,8 +290,8 @@ test('no terminal content can reach logs, files, or audit detail', () => {
   const openedDetail = phpFunction(LIB, 'mp_term_audit_opened_detail');
   assert.match(openedDetail, /function mp_term_audit_opened_detail\(string \$mode, int \$session, string \$user, bool \$signed\)/,
     'the opened detail takes only the mode, the Windows session, the user name and whether it was signed');
-  assert.match(openedDetail, /mp_term_user_name_ok\(\$user\) \? \$user : 'unknown'/,
-    'a user name outside the audit charset is never written');
+  assert.match(openedDetail, /mp_term_user_name_ok\(\$user\) \? mp_term_b64url_encode\(\$user\) : 'unknown'/,
+    'a user name outside the audit charset is never written, and a valid one is base64url (spaces stay unambiguous)');
   assert.match(closeDetail, /in_array\(\$reason, mp_term_close_reasons\(\), true\)/,
     'close reasons normalize against the closed vocabulary');
   const reasons = phpFunction(LIB, 'mp_term_close_reasons');

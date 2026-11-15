@@ -54,9 +54,10 @@ const { decode, makeEnvelope, encode, uuid, nowSec } = require('./protocol');
 
 const TERM_SUBKEY_CONTEXT = 'milepost-terminal-v1';
 const TERM_GRANT_KEY_CONTEXT = 'milepost-terminal-grant-v1';
-// Grant v2 (docs/TERMINAL_USER_SHELL_DESIGN.md §5): mode + role inside the signature, its own key
-// context. The backend still never verifies a grant's HMAC (it holds no agent key); it routes.
-const TERM_GRANT_V2_KEY_CONTEXT = 'milepost-terminal-grant-v2';
+// Grant v2 (docs/TERMINAL_USER_SHELL_DESIGN.md §5): mode + role inside the signature, signed with a
+// per-agent term_key rooted in a portal-only secret this backend never sees. The backend routes and
+// shape-checks only; it cannot derive the key (it knows the agent token, which is not enough).
+const TERM_GRANT_V2_KEY_CONTEXT = 'milepost-term-v2|';
 const GRANT_MODES = ['system', 'user'];
 const GRANT_ROLES = ['admin', 'tech'];
 // The agent's signed open answer (§6), relayed to the portal untouched after a shape check.
@@ -248,22 +249,26 @@ function mintGrant(tokenDigest, { agentId, userId, tenantId, snonce, exp }) {
   return `${payload}.${sig}`;
 }
 
-/** Test/contract helper: the v2 grant key (raw 32 bytes) from an agent token digest. */
-function grantKeyV2(tokenDigest) {
-  return crypto.createHmac('sha256', tokenDigest).update(TERM_GRANT_V2_KEY_CONTEXT, 'utf8').digest();
+/**
+ * Test/contract helper ONLY: an agent's term_key (64 lowercase hex) as the portal derives it. In
+ * production the backend never has keySecret, so it can never call this meaningfully.
+ */
+function termKeyHex(keySecret, agentId, tokenDigestHex) {
+  return crypto.createHmac('sha256', Buffer.from(keySecret, 'utf8'))
+    .update(TERM_GRANT_V2_KEY_CONTEXT + agentId + '|' + tokenDigestHex, 'utf8').digest('hex');
 }
 
-/** Test/contract helper: mint a v2 grant exactly as the portal does. */
-function mintGrantV2(tokenDigest, { agentId, userId, tenantId, mode, role, snonce, exp }) {
+/** Test/contract helper: mint a v2 grant exactly as the portal does, under a term_key (hex). */
+function mintGrantV2(termKey, { agentId, userId, tenantId, mode, role, snonce, exp }) {
   const payload = `v2.${agentId}.${userId}.${tenantId}.${mode}.${role}.${snonce}.${exp}`;
-  const sig = crypto.createHmac('sha256', grantKeyV2(tokenDigest)).update(payload, 'ascii').digest('hex');
+  const sig = crypto.createHmac('sha256', Buffer.from(termKey, 'hex')).update(payload, 'ascii').digest('hex');
   return `${payload}.${sig}`;
 }
 
-/** Test/contract helper: the proof an agent signs over what it started. */
-function ackProof(tokenDigest, { snonce, mode, session, user }) {
+/** Test/contract helper: the proof an agent signs over what it started, under its term_key (hex). */
+function ackProof(termKey, { snonce, mode, session, user }) {
   const msg = `ack.v2.${snonce}.${mode}.${session}.${b64urlEncode(Buffer.from(user, 'utf8'))}`;
-  return crypto.createHmac('sha256', grantKeyV2(tokenDigest)).update(msg, 'ascii').digest('hex');
+  return crypto.createHmac('sha256', Buffer.from(termKey, 'hex')).update(msg, 'ascii').digest('hex');
 }
 
 function mintTicket(key, { agentId, tenantId, snonce, iat, exp }) {
@@ -300,6 +305,9 @@ class TerminalManager {
     this.idleSecs = this.cfg.TERM_IDLE_TIMEOUT_SECS || 900;
     this.maxAgeSecs = this.cfg.TERM_MAX_SESSION_SECS || 7200;
     this.openTimeoutSecs = this.cfg.TERM_OPEN_TIMEOUT_SECS || 10;
+    // An opened session that no browser joins is closed once the browser ticket can no longer be
+    // presented (its 60 s lifetime + slack), so an orphan never holds one of the agent's slots.
+    this.attachTimeoutSecs = this.cfg.TERM_ATTACH_TIMEOUT_SECS || TICKET_MAX_TTL_SECS + 5;
 
     this.sessions = new Map(); // sid → session
     this.bySnonce = new Map(); // session snonce → sid (ticket correlation)
@@ -391,6 +399,15 @@ class TerminalManager {
     if (result.status === 'opened') {
       session.state = 'open';
       this._armTimers(session);
+      if (!session.browser) {
+        session.attachTimer = setTimeout(() => {
+          if (session.state === 'open' && !session.browser) {
+            this.log.info('term session never attached', { agent_id: session.agentId, sid: session.sid });
+            this.closeSession(session.sid, 'error');
+          }
+        }, this.attachTimeoutSecs * 1000);
+        if (session.attachTimer.unref) session.attachTimer.unref();
+      }
       if (session.browser) session.browser.sendReady();
       this.log.info('term session open', { agent_id: session.agentId, sid: session.sid, user_id: session.userId });
     } else {
@@ -496,6 +513,7 @@ class TerminalManager {
   attachBrowser(session, browserConn) {
     if (session.browser && session.browser !== browserConn) return false;
     session.browser = browserConn;
+    if (session.attachTimer) { clearTimeout(session.attachTimer); session.attachTimer = null; }
     return true;
   }
 
@@ -511,6 +529,7 @@ class TerminalManager {
 
     if (session.idleTimer) clearTimeout(session.idleTimer);
     if (session.maxAgeTimer) clearTimeout(session.maxAgeTimer);
+    if (session.attachTimer) clearTimeout(session.attachTimer);
     if (session.ackWaiter) {
       // Open still pending (e.g. browser gave up early, or socket lost mid-open).
       clearTimeout(session.ackWaiter.timer);
@@ -785,7 +804,7 @@ module.exports = {
   verifyTicket,
   mintGrant,
   mintGrantV2,
-  grantKeyV2,
+  termKeyHex,
   ackProof,
   mintTicket,
   newSnonce,

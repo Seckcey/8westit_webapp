@@ -341,11 +341,11 @@ Same shared secret + header scheme, reverse direction.
 
 Terminal grant v2 and the signed open answer (`docs/TERMINAL_USER_SHELL_DESIGN.md` §5–§6): the grant is
 `v2.<agent>.<user>.<tenant>.<mode>.<role>.<snonce>.<exp>.<sig>` (`mode` ∈ `system|user`, `role` ∈
-`admin|tech`, key context `milepost-terminal-grant-v2`). An agent that accepts a v2 grant sends
+`admin|tech`), signed with the agent's per-agent `term_key`: HMAC of a portal-only secret (`terminal.key_secret`), the agent id and its token hash. The backend never sees that secret, so although it knows the agent token it cannot derive the key, forge a grant or forge a proof. The portal delivers the key only in the agent's HTTPS heartbeat response, never on this socket. An agent that accepts a v2 grant sends
 `term_open_ack {sid, accepted:true, mode, session, user, proof}` with
-`proof = hex HMAC-SHA256(grant_key_v2, "ack.v2.<snonce>.<mode>.<session>.<b64url(user)>")`. A SYSTEM shell
+`proof = hex HMAC-SHA256(term_key, "ack.v2.<snonce>.<mode>.<session>.<b64url(user)>")`. A SYSTEM shell
 answers `session:0, user:""`. An accepted v2 ack without a well-shaped answer for the grant's mode is
-refused `ack_invalid`, and the agent gets `term_close`. v1 grants (7 parts) are unchanged and mean
+refused `ack_invalid`, and the agent gets `term_close`. An opened session that no browser joins within the ticket lifetime (60 s + 5 s) is closed with reason `error`. v1 grants (7 parts) are unchanged and mean
 SYSTEM + admin.
 
 ### 6.3 The only writes that reach MySQL

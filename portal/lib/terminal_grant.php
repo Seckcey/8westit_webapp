@@ -226,18 +226,23 @@ function mp_term_verify_grant(string $tokenDigestHex, string $grant, int $now): 
 
 /* ── Grant v2 + the agent's signed open answer (docs/TERMINAL_USER_SHELL_DESIGN.md §5–§6) ─────── */
 //
-//   grant_key_v2 = HMAC-SHA256(key: raw agents.auth_token_hash, msg: 'milepost-terminal-grant-v2')
-//   payload      = 'v2.<agent_id>.<user_id>.<tenant_id>.<mode>.<role>.<snonce>.<exp>'
-//   grant        = payload + '.' + lowercase-hex HMAC-SHA256(grant_key_v2, ASCII payload)
-//   proof        = lowercase-hex HMAC-SHA256(grant_key_v2,
-//                    'ack.v2.<snonce>.<mode>.<session>.<b64url(UTF-8 user)>')
+//   term_key  = lowercase-hex HMAC-SHA256(key: config terminal.key_secret (string bytes),
+//                 msg: 'milepost-term-v2|' + agent_id + '|' + agents.auth_token_hash)
+//   key_id    = first 16 lowercase hex of SHA-256('milepost-term-key-id|' + term_key)
+//   payload   = 'v2.<agent_id>.<user_id>.<tenant_id>.<mode>.<role>.<snonce>.<exp>'
+//   grant     = payload + '.' + lowercase-hex HMAC-SHA256(raw term_key, ASCII payload)
+//   proof     = lowercase-hex HMAC-SHA256(raw term_key,
+//                 'ack.v2.<snonce>.<mode>.<session>.<b64url(UTF-8 user)>')
 //
-// A separate key context means a v1 verifier never accepts a v2 grant (and the reverse). The
-// mode and role ride inside the signature, so a grant minted for a technician's user shell can
-// never be rewritten into a SYSTEM shell. The proof is computed by the AGENT over what it actually
-// started; the RT backend never holds this key, so it cannot forge one.
+// The RT backend receives the agent's raw token in its hello, so anything derived from the token
+// alone (the v1 grant key) is something the backend could derive too. term_key is rooted in a
+// portal-only secret the backend never sees; it reaches the agent only in its bearer-authenticated
+// HTTPS heartbeat response, and it rotates with the agent token. The mode and role ride inside
+// the signature, so a technician's user-shell grant can never be rewritten into a SYSTEM shell,
+// and the proof is computed by the AGENT over what it actually started.
 
-const MP_TERM_GRANT_V2_KEY_CONTEXT = 'milepost-terminal-grant-v2';
+const MP_TERM_GRANT_V2_KEY_CONTEXT = 'milepost-term-v2|';
+const MP_TERM_KEY_ID_CONTEXT = 'milepost-term-key-id|';
 const MP_TERM_USER_MAX_CHARS = 64;
 
 /** The shell modes a grant may name (whether a role may open one is mp_term_mode_roles()). */
@@ -246,18 +251,68 @@ function mp_term_grant_modes(): array { return ['system', 'user']; }
 /** The opener roles a grant may name. */
 function mp_term_grant_roles(): array { return ['admin', 'tech']; }
 
-/** The raw 32-byte v2 grant key, or '' for a digest that is not 64 lowercase hex chars. */
-function mp_term_grant_key_v2(string $tokenDigestHex): string
+/** The portal-only terminal key secret, or '' when unset: then no v2 grant and no key is ever issued. */
+function mp_term_key_secret(): string
 {
-    if (preg_match('/^[a-f0-9]{64}$/D', $tokenDigestHex) !== 1) return '';
-    return hash_hmac('sha256', MP_TERM_GRANT_V2_KEY_CONTEXT, hex2bin($tokenDigestHex), true);
+    $t = cfg('terminal', []);
+    $secret = is_array($t) ? (string)($t['key_secret'] ?? '') : '';
+    if (strlen($secret) < 32 || $secret === 'CHANGE_ME_64_HEX') return '';
+    return $secret;
+}
+
+/** PURE: one agent's term_key (64 lowercase hex), or '' for unusable inputs. */
+function mp_term_key_hex(string $keySecret, int $agentId, string $tokenDigestHex): string
+{
+    if ($keySecret === '' || $agentId <= 0 || preg_match('/^[a-f0-9]{64}$/D', $tokenDigestHex) !== 1) return '';
+    return hash_hmac('sha256', MP_TERM_GRANT_V2_KEY_CONTEXT . $agentId . '|' . $tokenDigestHex, $keySecret);
+}
+
+/** The term_key for an agents row under the configured secret, or '' when there is none. */
+function mp_term_agent_key(array $agent): string
+{
+    return mp_term_key_hex(mp_term_key_secret(), (int)($agent['id'] ?? 0), (string)($agent['auth_token_hash'] ?? ''));
+}
+
+/** PURE: the one-way label an agent reports to show which term_key it holds. Never the key. */
+function mp_term_key_id(string $termKeyHex): string
+{
+    if (preg_match('/^[a-f0-9]{64}$/D', $termKeyHex) !== 1) return '';
+    return substr(hash('sha256', MP_TERM_KEY_ID_CONTEXT . $termKeyHex), 0, 16);
+}
+
+/**
+ * PURE: the heartbeat's terminal-key step. Given the agent's sanitized capability list, the key id
+ * it reported (or anything else it sent) and its current term_key ('' when no secret is set):
+ *  - no secret → 'terminal_user' is stripped and no key is sent (no v2 grant can be minted);
+ *  - an agent that does not advertise 'terminal_user' gets nothing (it cannot use a key);
+ *  - a matching id (hash_equals) keeps 'terminal_user' and sends nothing;
+ *  - a missing or wrong id strips 'terminal_user' (a stale or rotated key can never get a v2 grant)
+ *    and sends the current key, so the next heartbeat can report the right id.
+ * Returns [capabilities, key to send or ''].
+ */
+function mp_term_heartbeat_key(array $caps, $reportedId, string $termKeyHex): array
+{
+    $has = in_array('terminal_user', $caps, true);
+    $strip = static fn(array $c): array => array_values(array_filter($c, static fn($x) => $x !== 'terminal_user'));
+    if ($termKeyHex === '') return [$strip($caps), ''];
+    if (!$has) return [$caps, ''];
+    $expected = mp_term_key_id($termKeyHex);
+    if (is_string($reportedId) && $expected !== '' && hash_equals($expected, $reportedId)) return [$caps, ''];
+    return [$strip($caps), $termKeyHex];
+}
+
+/** The raw 32-byte v2 signing key from a term_key, or '' when it is not 64 lowercase hex chars. */
+function mp_term_grant_key_v2(string $termKeyHex): string
+{
+    if (preg_match('/^[a-f0-9]{64}$/D', $termKeyHex) !== 1) return '';
+    return (string)hex2bin($termKeyHex);
 }
 
 /** Mint a v2 grant (exp = now + 120 s). '' when any input is unusable. */
-function mp_term_mint_grant_v2(string $tokenDigestHex, int $agentId, int $userId, int $tenantId,
+function mp_term_mint_grant_v2(string $termKeyHex, int $agentId, int $userId, int $tenantId,
                                string $mode, string $role, string $snonce, int $now): string
 {
-    $key = mp_term_grant_key_v2($tokenDigestHex);
+    $key = mp_term_grant_key_v2($termKeyHex);
     if ($key === '' || $agentId <= 0 || $userId <= 0 || $tenantId <= 0) return '';
     if (!in_array($mode, mp_term_grant_modes(), true) || !in_array($role, mp_term_grant_roles(), true)) return '';
     if (preg_match('/^[A-Za-z0-9_-]{22}$/D', $snonce) !== 1) return '';
@@ -270,9 +325,9 @@ function mp_term_mint_grant_v2(string $tokenDigestHex, int $agentId, int $userId
  * Verify a v2 grant exactly as the agent does (harness only; production verification is the
  * agent's). Returns {agent_id,user_id,tenant_id,mode,role,snonce,exp} or null.
  */
-function mp_term_verify_grant_v2(string $tokenDigestHex, string $grant, int $now): ?array
+function mp_term_verify_grant_v2(string $termKeyHex, string $grant, int $now): ?array
 {
-    $key = mp_term_grant_key_v2($tokenDigestHex);
+    $key = mp_term_grant_key_v2($termKeyHex);
     if ($key === '' || $grant === '' || strlen($grant) > MP_TERM_GRANT_MAX_LEN) return null;
     $parts = explode('.', $grant);
     if (count($parts) !== 9 || $parts[0] !== 'v2') return null;
@@ -300,9 +355,9 @@ function mp_term_user_name_ok(string $user): bool
 }
 
 /** The proof the agent signs over what it started (see the construction above). '' on bad input. */
-function mp_term_ack_proof(string $tokenDigestHex, string $snonce, string $mode, int $session, string $user): string
+function mp_term_ack_proof(string $termKeyHex, string $snonce, string $mode, int $session, string $user): string
 {
-    $key = mp_term_grant_key_v2($tokenDigestHex);
+    $key = mp_term_grant_key_v2($termKeyHex);
     if ($key === '' || !in_array($mode, mp_term_grant_modes(), true) || $session < 0) return '';
     return hash_hmac('sha256', 'ack.v2.' . $snonce . '.' . $mode . '.' . $session . '.'
         . mp_term_b64url_encode($user), $key);
@@ -314,7 +369,7 @@ function mp_term_ack_proof(string $tokenDigestHex, string $snonce, string $mode,
  * right shape for it (a SYSTEM shell has session 0 and no user; a user shell has a real session and
  * an audit-safe user name), and its proof matches under this agent's key. Otherwise null.
  */
-function mp_term_verify_ack(string $tokenDigestHex, string $snonce, string $mode, array $res): ?array
+function mp_term_verify_ack(string $termKeyHex, string $snonce, string $mode, array $res): ?array
 {
     $ackMode = $res['mode'] ?? null;
     $session = $res['session'] ?? null;
@@ -325,7 +380,7 @@ function mp_term_verify_ack(string $tokenDigestHex, string $snonce, string $mode
     if (!is_string($user) || !is_string($proof) || preg_match('/^[a-f0-9]{64}$/D', $proof) !== 1) return null;
     if ($mode === 'system' && ($session !== 0 || $user !== '')) return null;
     if ($mode === 'user' && ($session === 0 || !mp_term_user_name_ok($user))) return null;
-    $expect = mp_term_ack_proof($tokenDigestHex, $snonce, $mode, $session, $user);
+    $expect = mp_term_ack_proof($termKeyHex, $snonce, $mode, $session, $user);
     if ($expect === '' || !hash_equals($expect, $proof)) return null;
     return ['mode' => $mode, 'session' => $session, 'user' => $user];
 }
@@ -427,7 +482,8 @@ function mp_term_audit_opened_detail(string $mode, int $session, string $user, b
     if (!in_array($mode, mp_term_grant_modes(), true)) $mode = 'unknown';
     $line = 'mode=' . $mode;
     if ($mode === 'user') {
-        $line .= ' session=' . max(0, $session) . ' user=' . (mp_term_user_name_ok($user) ? $user : 'unknown');
+        // base64url so a name with spaces stays one unambiguous field (review of #968, item 4)
+        $line .= ' session=' . max(0, $session) . ' user=' . (mp_term_user_name_ok($user) ? mp_term_b64url_encode($user) : 'unknown');
     }
     return $line . ' proof=' . ($signed ? 'signed' : 'none');
 }

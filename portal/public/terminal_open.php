@@ -119,7 +119,11 @@ if (!mp_agent_supports_capability($agent, 'terminal')) {
 }
 // An agent that advertises 'terminal_user' speaks grant v2 and signs its answer (design §5–§6);
 // an older one gets the v1 grant, which means the SYSTEM shell and nothing else.
-$signedOpen = mp_agent_supports_capability($agent, 'terminal_user');
+// The v2 key is this agent's term_key (portal-only secret; design §5). heartbeat.php keeps
+// 'terminal_user' stored only while the agent reports the current key id, so the capability means
+// "holds the right key". With terminal.key_secret unset there is no key and no v2 at all.
+$termKey    = mp_term_agent_key($agent);
+$signedOpen = $termKey !== '' && mp_agent_supports_capability($agent, 'terminal_user');
 if ($mode !== 'system' && !$signedOpen) {
     json_err('This agent is too old for this shell — update the Milepost agent first.', 409);
 }
@@ -144,10 +148,9 @@ $snonce = mp_term_new_snonce();
 $now    = time();
 // The grant is rooted in the agent's own token digest (agents.auth_token_hash) so the AGENT can
 // verify it — it never sees service_secret. A missing/malformed digest mints '' and fails closed.
-$digest = (string) ($agent['auth_token_hash'] ?? '');
 $grant  = $signedOpen
-    ? mp_term_mint_grant_v2($digest, $agentId, $uid, $tenantId, $mode, $role, $snonce, $now)
-    : mp_term_mint_grant($digest, $agentId, $uid, $tenantId, $snonce, $now);
+    ? mp_term_mint_grant_v2($termKey, $agentId, $uid, $tenantId, $mode, $role, $snonce, $now)
+    : mp_term_mint_grant((string) ($agent['auth_token_hash'] ?? ''), $agentId, $uid, $tenantId, $snonce, $now);
 $ticket = mp_term_mint_ticket($secret, $agentId, $tenantId, $snonce, $now);
 if ($grant === '' || $ticket === '') json_err('Could not mint the terminal session grant.', 500);
 
@@ -188,14 +191,19 @@ if ($res === null || empty($res['ok'])) {
 // no ticket is handed out. An older agent (v1) cannot sign, and can only have been asked for SYSTEM.
 $proved = null;
 if ($signedOpen) {
-    $proved = mp_term_verify_ack($digest, $snonce, $mode, $res);
+    $proved = mp_term_verify_ack($termKey, $snonce, $mode, $res);
     if ($proved === null) {
-        rt_call('POST', '/svc-term-close', [
+        $closed = rt_call('POST', '/svc-term-close', [
             'agent_id' => $agentId,
             'sid'      => (string)($res['sid'] ?? ''),
             'reason'   => 'ack_invalid',
         ]);
         audit($uid, $agentId, 'terminal_close', mp_term_audit_close_detail($mode, 'ack_invalid', 0));
+        // If the backend did not confirm the close, say so in the audit trail. The backend also
+        // closes any session no browser joined within the ticket's 60 s, so it cannot hold a slot.
+        if (!is_array($closed) || empty($closed['ok'])) {
+            audit($uid, $agentId, 'terminal_close_unconfirmed', 'reason=ack_invalid');
+        }
         json_err('The computer\'s answer could not be checked, so the session was closed.', 502);
     }
 }

@@ -29,6 +29,7 @@ require_once __DIR__ . '/../../lib/winget.php';
 require_once __DIR__ . '/../../lib/lan.php';
 require_once __DIR__ . '/../../lib/policy.php';   // effective policy → monitor_services directive
 require_once __DIR__ . '/../../lib/capabilities.php';   // R3: capability advertise sanitize/store
+require_once __DIR__ . '/../../lib/terminal_grant.php'; // user shell: terminal key delivery + capability check
 require_once __DIR__ . '/../../lib/rustdesk.php';       // Windows v3 status-omission fail-closed floor
 require_once __DIR__ . '/../../lib/isolation.php';      // 6.1c: measured isolation state + events (pure)
 require_once __DIR__ . '/../../lib/alerts.php';         // 6.1c: latched alerts for agent-reported isolation events
@@ -78,9 +79,15 @@ if ($macHeartbeat) $rdPass = '';
 // CASE guard below, exactly like rustdesk_status_json. The advertised set is a compile-time
 // constant of the agent build — version-pinned by construction.
 $capJson = '';
+$termKeyToSend = '';
 $capabilityStorageKey = 'capabilities_json';
 if (isset($in['capabilities']) && is_array($in['capabilities'])) {
     $capSet = mp_capabilities_sanitize($in['capabilities']);
+    // The user shell's terminal key (docs/TERMINAL_USER_SHELL_DESIGN.md §5): 'terminal_user' is
+    // stored only while the agent reports the id of its current term_key; otherwise it is stripped
+    // and the key goes back in THIS response (HTTPS, bearer-authenticated, never the realtime
+    // socket). Neither the key nor the request/response body is logged or audited.
+    [$capSet, $termKeyToSend] = mp_term_heartbeat_key($capSet, $in['terminal_key_id'] ?? null, mp_term_agent_key($agent));
     // An explicit [] is meaningful: this build reports no execution surface, so clear any
     // capability set retained from an older installation. Only an ABSENT key preserves storage.
     $enc = json_encode(array_values($capSet), JSON_UNESCAPED_SLASHES);
@@ -280,6 +287,7 @@ $macStoredCredential = null;
 // change. Old agents ignore this unknown key (spec §7.1).
 $ws = rt_agent_ws_url();
 if ($ws !== '') $resp['realtime_url'] = $ws;
+if ($termKeyToSend !== '') $resp['terminal_key'] = $termKeyToSend;   // only when the reported id is missing or wrong
 
 // Resolve from the committed current row under the same lock used by hold/resume.
 // Old clients ignore the unchanged directive format; current version prevents repeat offers.
