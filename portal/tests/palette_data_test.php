@@ -208,7 +208,7 @@ t('E: an MSP with no clients or computers gets empty lists, not an error',
 t('F: recent is the computers this technician connected to, newest first, by id only, never an archived one, another person\'s or another MSP\'s',
     ($d['recent'] ?? null) === [100, 101]);
 t('F: recent is apart for each person', $run(['id' => 8, 'tenant_id' => 2, 'role' => 'admin'])['data']['recent'] === [102]);
-t('F: who this is comes back as the signed-in id, so this browser keeps each person\'s picks apart', ($d['me'] ?? null) === 7);
+t('F: who this is comes back as MSP and person, so this browser keeps each person\'s picks apart', ($d['me'] ?? null) === ['tenant' => 2, 'user' => 7]);
 t('F: a technician is staff, offered Connect, a computer\'s parts and Add computer for a client', ($d['staff'] ?? null) === true);
 t('F: a computer\'s parts are its five tabs by their names, with agent.php\'s own keys',
     array_map(static fn(array $t): string => $t['label'] . '=' . $t['tab'], $d['computer_tabs'] ?? [])
@@ -224,7 +224,8 @@ t('F: an administrator also gets the client\'s Network and Monitoring settings t
                              'Monitoring settings customer_monitoring.php?id={id}', 'Report client_report.php?id={id}']);
 $viewerData = $viewerRun['data'];
 t('F: a viewer is not staff: no computer parts, and only the client tabs drawn for everyone',
-    ($viewerData['staff'] ?? null) === false && ($viewerData['computer_tabs'] ?? null) === []
+    ($viewerData['staff'] ?? null) === false && ($viewerData['computer_tabs'] ?? null) === [] && ($viewerData['recent'] ?? null) === []
+    && ($viewerData['me'] ?? null) === ['tenant' => 2, 'user' => 9]
     && $tabsOf($viewerData) === ['Computers client.php?id={id}', 'Alerts alerts.php?client={id}', 'Updates patches.php?client={id}', 'Report client_report.php?id={id}']);
 t('F: no tab address carries the stand-in id', !str_contains($tech['raw'], (string)PHP_INT_MAX) && !str_contains(json_encode($adminData), (string)PHP_INT_MAX));
 

@@ -101,8 +101,11 @@ test('D10: a computer\'s parts carry its own tab names and agent.php\'s own keys
   assert.match(DATA, /mp_home_recent_endpoints_read\(db\(\), tenant_require\(\), \(int\)\(\$u\['id'\] \?\? 0\)\)/, 'recent computers are Home\'s own list for this person');
 });
 
-test('D10: what a person opened is kept by kind and id only, apart for each person', () => {
-  assert.match(SECTION, /function palRecentKey\(\) \{ return 'mp-pal-recent-' \+ palId\(palData\.me\); \}/);
+test('D10: what a person opened is kept by kind and id only, apart for each MSP and person, and forgotten at sign-out', () => {
+  assert.ok(SECTION.includes("return 'mp-pal-recent-' + palId(me.tenant) + '-' + palId(me.user);"), 'the key names the MSP and the person');
+  assert.ok(DATA.includes("'me' => ['tenant' => tenant_require(), 'user' => (int)($u['id'] ?? 0)],"), 'the MSP comes from the tenant seam');
+  assert.ok(fnBody(SECTION, 'palForget').includes("if (k && k.indexOf('mp-pal-') === 0) localStorage.removeItem(k);"), 'every mp-pal- key is removed');
+  assert.ok(SECTION.includes("if (out && /(^|\\/)logout\\.php$/.test(out.getAttribute('href') || '')) palForget();"), 'signing out forgets');
   assert.equal((SECTION.match(/localStorage\.setItem\(/g) || []).length, 2, 'two writes: the recent list and the single-keys choice');
   assert.match(SECTION, /localStorage\.setItem\(palRecentKey\(\), JSON\.stringify\(list\.slice\(0, 10\)\)\)/);
   const recs = [...SECTION.matchAll(/rec: ([^,}]+)/g)].map((m) => m[1].trim());
@@ -117,6 +120,7 @@ test('D10: a page with no search field (it holds a secret) opens no palette and 
   assert.match(fnBody(SECTION, 'palOpen'), /^function palOpen\(\) \{\s*if \(!palOffered\(\)\) return;/, 'the palette itself refuses to open there');
   assert.match(SECTION, /\(ev\.ctrlKey \|\| ev\.metaKey\) && \(ev\.key === 'k' \|\| ev\.key === 'K'\)\) \{\s*\/\/[^\n]*\n\s*if \(!palOffered\(\)\) return;\s*ev\.preventDefault\(\);/,
     'Ctrl/Cmd-K is left to the browser where there is no search');
+  assert.ok(fnBody(SECTION, 'palBusy').includes("document.querySelectorAll('[aria-modal=\"true\"]')"), 'any modal overlay on screen stops the single keys, not only <dialog>');
   assert.match(SECTION, /if \(!palOffered\(\) \|\| !palSingleKeysOn\(\) \|\| palTyping\(ev\.target\) \|\| palBusy\(\)\) \{ palGAt = 0; return; \}/,
     'the single keys answer only where search is offered, when they are on, outside a field and with nothing else asking');
   assert.match(fnBody(SECTION, 'keysShow'), /if \(!palOffered\(\)\) return;/);

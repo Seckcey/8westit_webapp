@@ -1236,7 +1236,19 @@
   // What this person opened lately. Kept in this browser by kind and id only ("d:12", "c:3"), for each
   // person apart, and shown only for rows the server sent this time, so a removed computer drops out and
   // a name is always today's.
-  function palRecentKey() { return 'mp-pal-recent-' + palId(palData.me); }
+  // Named by MSP and person; every mp-pal- key is removed when the person signs out (palForget()).
+  function palRecentKey() {
+    var me = palData.me || {};
+    return 'mp-pal-recent-' + palId(me.tenant) + '-' + palId(me.user);
+  }
+  function palForget() {
+    try {
+      for (var i = localStorage.length - 1; i >= 0; i--) {
+        var k = localStorage.key(i);
+        if (k && k.indexOf('mp-pal-') === 0) localStorage.removeItem(k);
+      }
+    } catch (e) {}
+  }
   function palRecentRead() {
     try {
       var v = JSON.parse(localStorage.getItem(palRecentKey()) || '[]');
@@ -1382,10 +1394,16 @@
   function palSingleKeysOn() {
     try { return localStorage.getItem(PAL_KEYS_OFF) !== '1'; } catch (e) { return true; }
   }
-  // Something else is asking the person a question (a confirm dialog) or this list is open.
+  // Something else is asking the person a question, or search or this list is open: an open <dialog>,
+  // or any modal overlay (role="dialog" aria-modal="true") that is on screen, whatever it is built from.
   function palBusy() {
-    return (palEl && palEl.classList.contains('open')) || (keysEl && keysEl.classList.contains('open'))
-      || !!document.querySelector('dialog[open]');
+    if ((palEl && palEl.classList.contains('open')) || (keysEl && keysEl.classList.contains('open'))) return true;
+    if (document.querySelector('dialog[open]')) return true;
+    var modals = document.querySelectorAll('[aria-modal="true"]');
+    for (var i = 0; i < modals.length; i++) {
+      if (!modals[i].hidden && modals[i].getClientRects().length) return true;
+    }
+    return false;
   }
   function palTyping(t) {
     if (!t || !t.tagName) return false;
@@ -1437,13 +1455,18 @@
     keysOff.addEventListener('change', function () {
       try { if (keysOff.checked) localStorage.removeItem(PAL_KEYS_OFF); else localStorage.setItem(PAL_KEYS_OFF, '1'); } catch (e) {}
     });
-    keysEl.addEventListener('keydown', function (ev) {
-      if (ev.key === 'Escape') { ev.preventDefault(); keysHide(); }
-      else if (ev.key === 'Tab') {   // two controls: the box and Close, in turn
-        ev.preventDefault();
-        (document.activeElement === keysClose ? keysOff : keysClose).focus();
-      }
-    });
+  }
+  // Escape and Tab for this list are answered on the document while it is open, so they still work after
+  // a click on its text has moved the focus off its two controls. Tab moves between them, in turn.
+  function keysKey(ev) {
+    if (ev.key === 'Escape') { ev.preventDefault(); keysHide(); }
+    else if (ev.key === 'Tab') {
+      ev.preventDefault();
+      var at = document.activeElement;
+      if (at === keysClose) keysOff.focus();
+      else if (at === keysOff) keysClose.focus();
+      else (ev.shiftKey ? keysOff : keysClose).focus();
+    }
   }
   function keysShow() {
     if (!palOffered()) return;
@@ -1462,6 +1485,11 @@
   }
 
   document.addEventListener('keydown', function (ev) {
+    if (keysEl && keysEl.classList.contains('open')) { keysKey(ev); return; }
+    // A click on the search panel's own text can take the focus out of its field; Escape still closes it.
+    if (palEl && palEl.classList.contains('open') && ev.target !== palInput && ev.key === 'Escape') {
+      ev.preventDefault(); palClose(); return;
+    }
     if ((ev.ctrlKey || ev.metaKey) && (ev.key === 'k' || ev.key === 'K')) {
       // No search field on this page (it holds a secret): the keys stay the browser's.
       if (!palOffered()) return;
@@ -1492,6 +1520,9 @@
     if (!t || typeof t.closest !== 'function') return;
     if (t.closest('[data-mp-palette-open]')) palOpen();
     else if (t.closest('[data-mp-shortcuts-open]')) keysShow();
+    // Signing out forgets what this person opened through search on this browser.
+    var out = t.closest('a[href]');
+    if (out && /(^|\/)logout\.php$/.test(out.getAttribute('href') || '')) palForget();
   });
   // Show the shortcut this keyboard really has.
   if (PAL_MAC) {

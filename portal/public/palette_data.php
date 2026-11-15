@@ -120,9 +120,9 @@ json_out([
     'staff' => $staff,
     'computer_tabs' => $computerTabs,
     'client_tabs' => $clientTabs,
-    // Who this is, so the palette keeps what each person opens through it apart from anyone else who
-    // signs in on the same browser.
-    'me' => (int)($u['id'] ?? 0),
+    // Who this is, by MSP and person, so the palette keeps what each person opens through it apart from
+    // anyone else who signs in on the same browser.
+    'me' => ['tenant' => tenant_require(), 'user' => (int)($u['id'] ?? 0)],
     // Both lists are bounded; when a bound is reached the palette says so instead of silently missing rows.
     'clients_capped' => count($clients) >= 500,
     'devices_capped' => count($devices) >= 500,
