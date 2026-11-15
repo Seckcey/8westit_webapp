@@ -18,6 +18,8 @@ $manifest = json_decode(file_get_contents(__DIR__ . '/script_run_writers.json'),
 sr_scan_verify($inventory, $manifest);
 $connect = static fn() => new PDO("mysql:host=$host;port=$port;dbname=$schema;charset=utf8mb4", $user, $pass, $opts);
 // Each phase uses a new connection/request: request-local negative probes are never reused across DDL.
+// Ordinary receipts consult the existing attribution table even without multi-computer run storage.
+mp_test_execute_sql_file($p, mp_test_migration('2026-07-29_phase6a_script_signal.sql'));
 $p->exec('DELETE FROM jobs');
 $p->exec('ALTER TABLE agents ADD COLUMN site_id INT NULL, ADD COLUMN group_id INT NULL');
 $p->exec("ALTER TABLE tenants ADD COLUMN name VARCHAR(80) NOT NULL DEFAULT 'Synthetic tenant'");
