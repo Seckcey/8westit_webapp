@@ -494,14 +494,33 @@ function unifi_network_stored(mixed $network): ?array
         'management' => $network['management'], 'enabled' => $network['enabled'], 'cidr' => $network['cidr']];
 }
 
+/** After a failed networks read, the next try waits this long (a read cut short by the worker's own budget does not). */
+const MP_UNIFI_NETWORK_RETRY_SEC = 1800;
+
+/** True for a saved 'Y-m-d H:i:s' UTC time, exactly as written. */
+function unifi_networks_time(mixed $value): bool
+{
+    $at = is_string($value) ? DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $value, new DateTimeZone('UTC')) : false;
+    return $at !== false && $at->format('Y-m-d H:i:s') === $value;
+}
+
+/** Seconds since a saved time, or null when there is none or it lies in the future (never trusted). */
+function unifi_networks_age(?string $at, int $now): ?int
+{
+    if ($at === null || !unifi_networks_time($at)) return null;
+    $age = $now - (new DateTimeImmutable($at, new DateTimeZone('UTC')))->getTimestamp();
+    return $age >= 0 ? $age : null;
+}
+
 /**
  * A saved networks block (an array or its JSON), checked strictly, or null. Only a block read from
- * this exact site counts. It has one of three shapes:
+ * this exact site counts. attempted_at is the time of the last read, complete or not (null on blocks
+ * saved before it existed). It has one of three shapes:
  * - a complete read: status ok, observed_at set, refresh_failure '';
  * - a failed refresh after a complete one: status ok, the last complete list and its older
  *   observed_at, and refresh_failure saying why;
  * - no complete read yet: status is the failure, observed_at null, refresh_failure '', no networks.
- * @return array{status:string,observed_at:?string,refresh_failure:string,site_id:string,list:list<array{id:string,name:string,vlan_id:?int,management:string,enabled:bool,cidr:string}>}|null
+ * @return array{status:string,observed_at:?string,attempted_at:?string,refresh_failure:string,site_id:string,list:list<array{id:string,name:string,vlan_id:?int,management:string,enabled:bool,cidr:string}>}|null
  */
 function unifi_networks_block(mixed $block, string $site): ?array
 {
@@ -509,13 +528,11 @@ function unifi_networks_block(mixed $block, string $site): ?array
         try { $block = json_decode($block, true, 8, JSON_THROW_ON_ERROR); } catch (Throwable $e) { return null; }
     }
     if (!is_array($block) || !unifi_uuid($site) || ($block['site_id'] ?? null) !== strtolower($site)) return null;
-    $status = $block['status'] ?? null; $failure = $block['refresh_failure'] ?? null; $observed = $block['observed_at'] ?? null;
+    $status = $block['status'] ?? null; $failure = $block['refresh_failure'] ?? null;
+    $observed = $block['observed_at'] ?? null; $attempted = $block['attempted_at'] ?? null;
     if (!is_string($status) || preg_match('/^[a-z_]{1,40}$/D', $status) !== 1
         || !is_string($failure) || preg_match('/^[a-z_]{0,40}$/D', $failure) !== 1) return null;
-    if ($observed !== null) {
-        $at = is_string($observed) ? DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $observed, new DateTimeZone('UTC')) : false;
-        if ($at === false || $at->format('Y-m-d H:i:s') !== $observed) return null;
-    }
+    if (($observed !== null && !unifi_networks_time($observed)) || ($attempted !== null && !unifi_networks_time($attempted))) return null;
     $list = $block['list'] ?? null;
     if (!is_array($list) || !array_is_list($list) || count($list) > MP_UNIFI_NETWORK_MAX) return null;
     if ($status === 'ok' ? $observed === null : ($observed !== null || $failure !== '' || $list !== [])) return null;
@@ -525,37 +542,46 @@ function unifi_networks_block(mixed $block, string $site): ?array
         if ($network === null || isset($ids[$network['id']])) return null;
         $ids[$network['id']] = true; $clean[] = $network;
     }
-    return ['status' => $status, 'observed_at' => $observed, 'refresh_failure' => $failure, 'site_id' => strtolower($site), 'list' => $clean];
+    return ['status' => $status, 'observed_at' => $observed, 'attempted_at' => $attempted, 'refresh_failure' => $failure,
+        'site_id' => strtolower($site), 'list' => $clean];
 }
 
 /**
- * Add the site's networks to a fresh snapshot. A complete read less than an hour old is carried
- * forward without reading. Otherwise the networks are read again. If that read fails, the last
- * complete list is kept with its older time and the failure is recorded. This step never fails the
- * inventory refresh, whatever goes wrong in it.
+ * Add the site's networks to a fresh snapshot. The saved block is carried forward without reading
+ * while its complete read is under MP_UNIFI_NETWORK_REFRESH_SEC old, or for MP_UNIFI_NETWORK_RETRY_SEC
+ * after a failed read, so a console that refuses, limits or times out is not asked up to 33 times
+ * every 5 minutes. A read cut short by the worker's own budget (reader_budget) tries again at the next
+ * refresh. Otherwise the networks are read again; if that fails, the last complete list is kept with
+ * its older time and the failure is recorded. This step never fails the inventory refresh.
  */
 function unifi_snapshot_networks(array $snapshot, callable $read, string $site, mixed $previousJson, ?int $now = null): array
 {
-    $now ??= time(); $lastGood = null;
+    $now ??= time(); $previous = null;
     if (is_string($previousJson) && $previousJson !== '') {
-        try { $previous = json_decode($previousJson, true, 16, JSON_THROW_ON_ERROR); } catch (Throwable $e) { $previous = null; }
-        $block = is_array($previous) ? unifi_networks_block($previous['networks'] ?? null, $site) : null;
-        if ($block !== null && $block['status'] === 'ok') $lastGood = $block;
+        try { $decoded = json_decode($previousJson, true, 16, JSON_THROW_ON_ERROR); } catch (Throwable $e) { $decoded = null; }
+        $previous = is_array($decoded) ? unifi_networks_block($decoded['networks'] ?? null, $site) : null;
     }
-    if ($lastGood !== null && $lastGood['refresh_failure'] === '') {
-        $age = $now - (int)strtotime($lastGood['observed_at'] . ' UTC');
-        if ($age >= 0 && $age < MP_UNIFI_NETWORK_REFRESH_SEC) { $snapshot['networks'] = $lastGood; return $snapshot; }
+    if ($previous !== null) {
+        $failure = $previous['status'] !== 'ok' ? $previous['status'] : $previous['refresh_failure'];
+        $sinceRead = unifi_networks_age($previous['observed_at'], $now);
+        $sinceTry = unifi_networks_age($previous['attempted_at'], $now);
+        if (($failure === '' && $sinceRead !== null && $sinceRead < MP_UNIFI_NETWORK_REFRESH_SEC)
+            || ($failure !== '' && $failure !== 'reader_budget' && $sinceTry !== null && $sinceTry < MP_UNIFI_NETWORK_RETRY_SEC)) {
+            $snapshot['networks'] = $previous;
+            return $snapshot;
+        }
     }
     try { $result = unifi_uuid($site) ? unifi_networks($read, $site) : ['status' => 'invalid_request', 'list' => []]; }
     catch (Throwable $e) { $result = ['status' => 'invalid_response', 'list' => []]; }
-    $siteId = strtolower($site);
+    $siteId = strtolower($site); $stamp = gmdate('Y-m-d H:i:s', $now);
     if ($result['status'] === 'ok') {
-        $snapshot['networks'] = ['status' => 'ok', 'observed_at' => gmdate('Y-m-d H:i:s', $now), 'refresh_failure' => '',
+        $snapshot['networks'] = ['status' => 'ok', 'observed_at' => $stamp, 'attempted_at' => $stamp, 'refresh_failure' => '',
             'site_id' => $siteId, 'list' => $result['list']];
-    } elseif ($lastGood !== null) {
-        $snapshot['networks'] = array_replace($lastGood, ['refresh_failure' => $result['status']]);
+    } elseif ($previous !== null && $previous['status'] === 'ok') {
+        $snapshot['networks'] = array_replace($previous, ['attempted_at' => $stamp, 'refresh_failure' => $result['status']]);
     } else {
-        $snapshot['networks'] = ['status' => $result['status'], 'observed_at' => null, 'refresh_failure' => '', 'site_id' => $siteId, 'list' => []];
+        $snapshot['networks'] = ['status' => $result['status'], 'observed_at' => null, 'attempted_at' => $stamp, 'refresh_failure' => '',
+            'site_id' => $siteId, 'list' => []];
     }
     return $snapshot;
 }

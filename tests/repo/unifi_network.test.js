@@ -43,10 +43,14 @@ test('device-detail uplink reads have their own bounded budget, so inventory sti
 test('network reads have their own bounded budget and run after the inventory, never failing it', () => {
   const cron = read('portal/cron/unifi_sync.php');
   assert.match(cron, /const MP_UNIFI_NETWORK_RUN_BUDGET = \d+;/);
-  assert.match(cron, /if \(preg_match\('~\/networks\(\?:\/\[0-9a-fA-F-\]\{36\}\)\?\$~D', \$path\) === 1\) \{\n\s+if \(\+\+\$networkReads > MP_UNIFI_NETWORK_RUN_BUDGET\) throw new UnifiReadError\('reader_budget'\);\n\s+\} elseif \(\$detail \?/);
+  assert.match(cron, /const MP_UNIFI_NETWORK_RESERVE_SEC = 20;/);
+  assert.match(cron, /if \(preg_match\('~\/networks\(\?:\/\[0-9a-fA-F-\]\{36\}\)\?\$~D', \$path\) === 1\) \{\n\s+if \(\+\+\$networkReads > MP_UNIFI_NETWORK_RUN_BUDGET \|\| microtime\(true\) >= \$deadline - MP_UNIFI_NETWORK_RESERVE_SEC\) throw new UnifiReadError\('reader_budget'\);\n\s+\} elseif \(\$detail \?/);
+  /* A failed networks read waits 30 minutes; only a read cut short by the worker's own budget retries at once. */
+  const code = read('portal/lib/unifi_network.php');
+  assert.match(code, /const MP_UNIFI_NETWORK_RETRY_SEC = 1800;/);
+  assert.match(code, /\$failure !== '' && \$failure !== 'reader_budget' && \$sinceTry !== null && \$sinceTry < MP_UNIFI_NETWORK_RETRY_SEC/);
   const store = read('portal/lib/unifi_store.php');
   assert.match(store, /unifi_snapshot_networks\(unifi_snapshot_keep_uplinks\(unifi_snapshot\(\$reader, \$row\['unifi_site_id'\]\),/);
-  const code = read('portal/lib/unifi_network.php');
   assert.match(code, /function unifi_snapshot_networks\([^)]*\): array\n\{[\s\S]*?catch \(Throwable \$e\) \{ \$result = \['status' => 'invalid_response', 'list' => \[\]\]; \}/);
   assert.match(code, /'~\^\/v1\/sites\/' \. \$uuid \. '\/\(\?:devices\|networks\)\/' \. \$uuid \. '\$~D'/);
 });

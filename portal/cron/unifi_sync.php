@@ -22,6 +22,9 @@ const MP_UNIFI_UPLINK_RUN_BUDGET = 64;
 // have a budget of their own too, so they never take what the inventory or the uplinks need. A site
 // whose network reads run out keeps its last complete network list and tries again next refresh.
 const MP_UNIFI_NETWORK_RUN_BUDGET = 40;
+// Network reads also stop while fewer than this many seconds of the run remain: each read may take up
+// to 20 s, and the later sites' inventory must still fit. A stopped read retries at the next refresh.
+const MP_UNIFI_NETWORK_RESERVE_SEC = 20;
 $checked = 0; $failed = 0; $requests = 0; $detailReads = 0; $networkReads = 0; $deadline = microtime(true) + 45;
 try {
     $run = mp_run_active_tenants($pdo, static function () use ($pdo, $config, &$checked, &$failed, &$requests, &$detailReads, &$networkReads, $deadline): void {
@@ -57,7 +60,7 @@ try {
                 if (microtime(true) >= $deadline) throw new UnifiReadError('reader_budget');
                 $detail = preg_match('~/devices/[0-9a-fA-F-]{36}$~D', $path) === 1;
                 if (preg_match('~/networks(?:/[0-9a-fA-F-]{36})?$~D', $path) === 1) {
-                    if (++$networkReads > MP_UNIFI_NETWORK_RUN_BUDGET) throw new UnifiReadError('reader_budget');
+                    if (++$networkReads > MP_UNIFI_NETWORK_RUN_BUDGET || microtime(true) >= $deadline - MP_UNIFI_NETWORK_RESERVE_SEC) throw new UnifiReadError('reader_budget');
                 } elseif ($detail ? ++$detailReads > MP_UNIFI_UPLINK_RUN_BUDGET : ++$requests > 80) throw new UnifiReadError('reader_budget');
                 $key = unifi_open($row, $config);
                 try { return unifi_http_get($row['console_id'], $key, $path, $offset); }
