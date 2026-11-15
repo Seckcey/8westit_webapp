@@ -50,7 +50,7 @@ $range=$status['range']??($chosen['suggested_range']??'');
 $csrf=csrf_token();
 $when=static fn(?string$at):string=>$at===null||$at===''?'not finished':$at.' UTC';
 layout_header('Device scan - '.(string)$client['name'],$user,false);
-render_network_navigation($client,'device_scan',true);
+render_network_navigation($client,'device_scan',true,client_dashboard_lead($user,$client,'network_integrations.php?id='.$clientId));   // the client's row, with Network marked
 if(is_array($flash)):?>
 <div class="alert<?= ($flash[0]??'')==='ok'?' alert-ok':'' ?>" role="status"><?= e((string)($flash[1]??'')) ?></div>
 <?php endif;?>

@@ -2,7 +2,13 @@
 /** Page navigation only. Each source retains its own reads, lists and action handlers. */
 declare(strict_types=1);
 
-function render_network_navigation(array $client, string $active, bool $isAdmin): void
+/**
+ * The network pages' shared head and their row of network sources. $lead is the client's own crumb and
+ * row of tabs (client_dashboard_lead(), with Network marked), for the client's network pages: it leads
+ * the page, above this head and this row, and its crumb is the way back to the client, so the head has no
+ * Back button of its own. Without a lead the head keeps its Back button.
+ */
+function render_network_navigation(array $client, string $active, bool $isAdmin, string $lead = ''): void
 {
     $id = (int)$client['id'];
     $links = [];
@@ -15,8 +21,11 @@ function render_network_navigation(array $client, string $active, bool $isAdmin)
     }
     ?>
     <link rel="stylesheet" href="assets/css/network-navigation.css?v=<?= e(defined('MP_ASSET_VER') ? MP_ASSET_VER : '') ?>-network1">
+    <?= $lead ?>
     <div class="page-head network-source-head"><h2>Network: <?= e($client['name']) ?></h2>
-      <?php if ($id > 0): ?><a class="btn-ghost" href="client.php?id=<?= $id ?>">Back to client</a><?php else: ?><a class="btn-ghost" href="network.php">All clients</a><?php endif; ?>
+      <?php if ($lead === ''): ?>
+        <?php if ($id > 0): ?><a class="btn-ghost" href="client.php?id=<?= $id ?>">Back to client</a><?php else: ?><a class="btn-ghost" href="network.php">All clients</a><?php endif; ?>
+      <?php endif; ?>
     </div>
     <nav class="network-source-tabs" aria-label="Network sources">
       <?php foreach ($links as $key => [$label, $href]): ?><a href="<?= e($href) ?>" <?= $key === $active ? 'aria-current="page"' : '' ?>><?= e($label) ?></a><?php endforeach; ?>

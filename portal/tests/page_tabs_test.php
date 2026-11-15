@@ -200,6 +200,7 @@ $draws = [
     'customer_monitoring.php' => "client_dashboard_lead(\$user, \$client, 'customer_monitoring.php?id=' . \$clientId)",
     'client_report.php' => "client_dashboard_lead(\$user, \$client, 'client_report.php?id=' . (int)\$clientId)",
     'compliance_pack.php' => "client_dashboard_lead(\$user, \$client, 'compliance_pack.php?id=' . (int)\$clientId)",
+    'network_integrations.php' => "\$data['client_lead']=client_dashboard_lead(\$user,\$client,'network_integrations.php?id='.\$clientId);",
 ];
 // A client's Alerts and Updates are the cross-client lists opened on that client by the client filter
 // (lib/client_filter.php): they keep their own rows, and the client stays chosen as the reader moves on.
@@ -212,9 +213,7 @@ t('C1: Westy\'s pages ask for the queue the reader may open, and bitdefender.php
     str_contains($read('westy.php'), '$queueOpen = mp_westy_hub_queue_open($pdo,$user);') && str_contains($read('westy_diag.php'), '$queueOpen = westy_queue_open_for($pdo, $user);')
     && str_contains($read('bitdefender.php'), "\$model = compact('user', "));
 t('C1: client.php hands its view the tabs this reader may be offered', str_contains($read('client.php'), 'client_dashboard_tab_family($user, $clientId), $adminLinks);'));
-$pending = [   // [file => why]: a page a group lists that does not draw the row yet
-    'network_integrations.php' => 'the client\'s network pages get the row in D7\'s second part',
-];
+$pending = [];   // [file => why]: a page a group lists that does not draw the row yet
 $unlisted = [];
 foreach ($groups as $group) {
     foreach (mp_tab_family($group, $house, [], $every[$group] ?? []) as $tab) {
@@ -241,6 +240,24 @@ t('C6: the crumb and the client\'s row lead each other page of the client, befor
     str_contains($read('customer_monitoring.php'), $lead('customer_monitoring.php', '$clientId') . "<?php mp_page_head(\$client['name'] . ' — monitoring', [\n    'summary' =>")
     && str_contains($read('client_report.php'), $lead('client_report.php', '(int)$clientId') . '<div class="cr-page">')
     && str_contains($read('compliance_pack.php'), $lead('compliance_pack.php', '(int)$clientId') . '<div class="page-head">'));
+// The client's network pages and its Protection: the client's row leads, above the page's own head and its
+// own row (Network sources, Protection sections), with Network or Protection marked.
+$networkTab = 'network_integrations.php?id=';
+t('C7: every network page of the client is led by the client\'s row with Network marked, above the network head and its sources',
+    str_contains($read('lib/snmp_client_presentation.php'), "'monitored', true, is_string(\$data['client_lead'] ?? null) ? \$data['client_lead'] : '');")
+    && str_contains($read('unifi_network.php'), "client_dashboard_lead(\$user, \$client, '$networkTab' . \$clientId));")
+    && str_contains($read('lib/unifi_view.php'), "render_network_navigation(\$client, 'unifi', true, \$lead);")
+    && str_contains($read('network_device_scan.php'), "render_network_navigation(\$client,'device_scan',true,client_dashboard_lead(\$user,\$client,'$networkTab'.\$clientId));")
+    && str_contains($read('lib/network_navigation.php'), "<?= \$lead ?>\n    <div class=\"page-head network-source-head\">")
+    && $clientTabs($admin, ['client' => 7])[3] === ['Network', $networkTab . '7']);
+t('C7: the cross-client Network list draws the network head without the client\'s row',
+    str_contains($read('network.php'), "render_network_navigation(\$networkClient, 'scan', \$isAdmin);") && !str_contains($read('network.php'), 'client_dashboard_lead('));
+$protectionTab = array_values(array_filter(mp_tab_family('client', $tech, [], ['client' => 21]), static fn(array $t): bool => $t[0] === 'Protection'))[0][1] ?? '';
+t('C8: one client\'s Protection is led by the client\'s row with Protection marked, above Protection\'s own head and row; all clients\' has none',
+    str_contains($read('bitdefender.php'), "\$clientLead = \$clientId > 0 && \$client !== null ? client_dashboard_lead(\$user, \$client, mp_bd_workspace_url('computers', \$clientId)) : '';")
+    && str_contains($read('bitdefender.php'), "\$model = compact('user', 'clientLead', ")
+    && str_contains($read('lib/bitdefender_workspace_view.php'), "<?= is_string(\$m['clientLead'] ?? null) ? \$m['clientLead'] : '' ?>\n  <div class=\"bd-heading\">")
+    && $protectionTab === mp_bd_workspace_url('computers', 21));
 t('C6: the lead is for the screen, never a printed report or pack',
     str_contains($read('lib/client_dashboard.php'), "return '<div class=\"client-lead no-print\">'")
     && str_contains($read('client_report.php'), '.topbar, .foot, .no-print { display: none !important; }')

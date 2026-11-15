@@ -105,6 +105,9 @@ function mp_bd_workspace_render(array $m): void
     ?>
 <link rel="stylesheet" href="assets/css/bitdefender.css?v=11">
 <div class="bd-workspace">
+  <?php /* For one client, the client's crumb and row of tabs (client_dashboard_lead(), the route's), above
+           Protection's own head and row; for all clients, nothing. */ ?>
+  <?= is_string($m['clientLead'] ?? null) ? $m['clientLead'] : '' ?>
   <div class="bd-heading">
     <div><h1>Protection</h1>
       <p class="bd-subtitle">Antivirus installs, coverage and licenses for your clients.</p>
@@ -136,7 +139,7 @@ function mp_bd_workspace_render(array $m): void
     <div class="bd-notice"><strong>Test evidence</strong><p>This connection is returning mock data. It is not production protection or billing evidence.</p></div>
   <?php endif; ?>
   <?php if ($clientId > 0): ?>
-    <p class="bd-scope">Viewing <?= e((string)$m['client']['name']) ?> · <a href="client.php?id=<?= $clientId ?>">Open client</a></p>
+    <p class="bd-scope">Viewing <?= e((string)$m['client']['name']) ?></p>
     <?php $overview = mp_bd_workspace_client_overview($m); ?>
     <?php if ($tab !== 'computers'): ?>
     <section class="bd-client-overview" aria-label="Client protection overview">
