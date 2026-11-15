@@ -227,9 +227,29 @@ Every scan, for every client, needs all of these, checked at each claim and rene
 - enabled profile and collector rows, an active SNMPv3 authPriv credential and `v3_only`;
 - a profile health monitoring has never used;
 - the client's own collector computer, on 1.26.24 or newer and recently seen;
-- each range at most a /22, containing the collector's own address. That address is the agent's
-  reported `local_ip` or a recent LAN-scan sighting. The agent reports it itself, so this check
-  trusts the agent; the consent for the exact ranges covers that.
+- each range private and at most a /22, and shown to be the client's by one of these rules (Device
+  scan for more VLANs, Frank, 2026-11-15):
+  - **own:** it contains the collector's own address. That address is the agent's reported
+    `local_ip` or a recent LAN-scan sighting. The agent reports it itself, so this rule trusts the
+    agent; the consent for the exact ranges covers that;
+  - **unifi:** it lies inside an enabled network of the client's own enabled UniFi connection
+    (same tenant and client), whose network list was read from the connection's current site
+    within the last 24 hours, and the collector's address is inside a network of that same list;
+  - **computer:** another computer of the same tenant and client (not archived, never reclaimed,
+    seen in the last 7 days) is on it, and it is in the same /16 as the collector's address;
+  - **typed:** it is in the same /16 as the collector's address and its consent says `ROUTED`
+    right after it, so the admin knowingly stated it is the client's;
+- no overlap with a range of another of the client's consented scans whose consent is older (the
+  older one keeps scanning), and at most 6 ranges and 4,096 addresses per client, older consents
+  counted first;
+- a range beyond the collector's own network (any rule but **own**) never overlaps another
+  client's active scan range anywhere in the tenant. Clients at different places often reuse the
+  same private LAN, so a range that holds the collector's address is not checked against other
+  clients (`MP_SNMP_DISCOVERY_OVERLAP_INCLUDES_OWN`).
+
+The range rules are checked again at every renewal, so a UniFi list that goes stale, a connection
+that is paused or moved, or another client's overlapping range stops a scan at its next renewal.
+Health renewals never run them.
 
 **Health first.** A collector holding any live lease (health, port listing, link mapping or a
 scan) gets no scan. On the collector the health admission names, a scan also waits while an
@@ -237,7 +257,10 @@ admitted device is due within the scan's time budget. Other clients' collectors 
 RPM's health.
 
 **Limits.** At most one scan per profile per hour, 24 scans per client per UTC day, and 96 per
-tenant per UTC day. The agent gets gentle limits in the lease (concurrency 8, 1500 ms, 1 retry).
+tenant per UTC day. A collector starts at most one scan every 10 minutes, so a client's networks
+are scanned one after another with room between them. The agent gets gentle limits in the lease
+(concurrency 8, 1500 ms, 1 retry, 150 s deadline, at most 1,024 addresses), which is why each
+network is its own profile and lease: one lease never has to cover several networks.
 
 **Where it stops.** A Stop marker, or a health state file that request paths refuse, stops every
 client's scans. Without any health state file, scans are still consent-restricted. The old
@@ -276,11 +299,19 @@ leases, and writes `snmp_scanning_disabled`. Consents, rows, the admission and h
 alone, so each client's scans resume after `enable-scanning`.
 
 **Turning one client on or off** happens in Milepost, on the client's **Network > Device scan** tab
-(`network_device_scan.php`, admins only). The admin picks the client's computer that scans, the
-range (its private /24 is filled in), and an SNMPv3 authPriv login, then types `SCAN <range>`.
-That records the consent and enables the client's Device scan profile and collector in one
-transaction. **Stop device scan** revokes the consent, stops any scan in progress and disables the
-rows. The tab also says, in plain words, why a client that is on is not scanning right now.
+(`network_device_scan.php`, admins only). The admin picks the client's computer that scans and its
+networks: the client's UniFi networks are offered as checkboxes (suggestions only), and others are
+typed, one per line. **Check these networks** saves nothing; it shows what admits each network or
+why it is refused, and the exact permission to type, for example
+`SCAN 192.168.0.0/24 192.168.3.0/24 ROUTED 192.168.4.0/24` (`ROUTED` after each typed one). The
+admin then picks an SNMPv3 authPriv login and types it. In one transaction that gives each network
+its own Device scan profile (`Device scan`, then `Device scan <range>`) with the chosen computer as
+its only collector, records the consent on each, and revokes and disables any network that left
+the list. A permission that would not fit its 128 characters is refused, never shortened. **Stop
+device scan** revokes every network's consent, stops any scan in progress and disables the rows.
+The tab lists each network with what admits it and its last scan, and says in plain words why one
+is not scanning right now. Audit rows: `snmp_device_scan_range_added` and `_removed` per network,
+with its rule (`own`, `unifi`, `computer`, `typed`), and `snmp_device_scan_turned_on` with counts.
 
 **Phase 1 steps.** `enable-discovery` is retired. It refuses and points at `enable-scanning`,
 because turning the switch on now starts every consented client's scans. `disable-discovery` still
@@ -314,6 +345,11 @@ health would stop. Neither step disables any client's Device scan rows: they sta
 code also needs every profile off before `start-monitoring`. So also turn off each client's Device
 scan (Network > Device scan > Stop device scan) before the rollback's `start-monitoring`. Below phase
 1 (d), also run `disable-discovery` if an opt-in exists.
+
+**Before a rollback to code older than Device scan for more VLANs**, turn off Device scan for every
+client with more than one network. Older code only scans ranges that hold the collector's address,
+so it never scans the extra networks, but its Stop device scan revokes only the `Device scan`
+profile and leaves the others consented. Nothing else changes: this release has no migration.
 
 Applying the consent migration, turning the switch on and turning scanning on per client are
 covered by Frank's yes of 2026-11-14. Each client still needs an admin's typed consent.
