@@ -111,8 +111,8 @@ try{
   VALUES(1,12,NULL,?,'Device scan',JSON_ARRAY('10.0.0.5/32'),'v3_only',1)")->execute([$otherClient]);$healthNamed=(int)$pdo->lastInsertId();
  $otherGood=['agent_id'=>'20','range'=>'10.0.0.0/24','confirm'=>'SCAN 10.0.0.0/24','credential_id'=>(string)$otherClient];
  $targetRefused=ds_domain(fn()=>device_scan_turn_on($pdo,1,12,1,$otherGood,null,[$healthNamed]),'health checks');
- $pdo->prepare("INSERT INTO network_poll_runs(tenant_id,profile_id,collector_agent_id,lease_generation,run_status,targets_attempted,targets_reachable,started_at,finished_at)
-  VALUES(1,?,20,1,'completed',1,1,UTC_TIMESTAMP()-INTERVAL 10 MINUTE,UTC_TIMESTAMP()-INTERVAL 9 MINUTE)")->execute([$healthNamed]);
+ $pdo->prepare("INSERT INTO network_poll_runs(tenant_id,profile_id,collector_agent_id,lease_generation,run_status,targets_attempted,targets_reachable,scheduled_at,started_at,finished_at)
+  VALUES(1,?,20,1,'completed',1,1,UTC_TIMESTAMP()-INTERVAL 10 MINUTE,UTC_TIMESTAMP()-INTERVAL 10 MINUTE,UTC_TIMESTAMP()-INTERVAL 9 MINUTE)")->execute([$healthNamed]);
  $historyRefused=ds_domain(fn()=>device_scan_turn_on($pdo,1,12,1,$otherGood,null,[]),'health checks');
  $untouched=$pdo->query('SELECT cidrs_json,is_enabled FROM network_scan_profiles WHERE id='.$healthNamed)->fetch();
  ds_t('a Device scan profile that is an admitted health target, or has health history, is refused and left exactly as it was',

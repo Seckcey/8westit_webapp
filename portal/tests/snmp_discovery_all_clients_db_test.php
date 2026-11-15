@@ -64,8 +64,8 @@ try{
  }
  foreach([[1,2,'192.168.0.145'],[2,3,'192.168.0.51']]as[$did,$pid,$ip]){
   $pdo->exec("INSERT INTO network_devices(id,tenant_id,client_id,site_id,discovery_profile_id,durable_key,identity_source,device_status)VALUES($did,1,1,1,$pid,'".str_repeat((string)$did,64)."','provisional_ip','reachable')");
-  $pdo->prepare("INSERT INTO network_poll_runs(tenant_id,profile_id,collector_agent_id,lease_generation,run_status,targets_attempted,targets_reachable,started_at,finished_at)
-   VALUES(1,?,10,1,'completed',1,1,?,?)")->execute([$pid,$at(-900),$at(-890)]);$pollRun=(int)$pdo->lastInsertId();
+  $pdo->prepare("INSERT INTO network_poll_runs(tenant_id,profile_id,collector_agent_id,lease_generation,run_status,targets_attempted,targets_reachable,scheduled_at,started_at,finished_at)
+   VALUES(1,?,10,1,'completed',1,1,?,?,?)")->execute([$pid,$at(-900),$at(-900),$at(-890)]);$pollRun=(int)$pdo->lastInsertId();
   $pdo->prepare("INSERT INTO network_device_poll_state(tenant_id,device_id,profile_id,last_poll_run_id,current_status,last_attempt_at,last_success_at,next_poll_at,sys_uptime_ticks,response_ms)
    VALUES(1,?,?,?,'reachable',?,?,?,1000,5)")->execute([$did,$pid,$pollRun,$at(-890),$at(-890),$at(600)]);
  }
