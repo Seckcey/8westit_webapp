@@ -1194,10 +1194,12 @@ namespace EightWest.Agent
                 var type = Str(job, "job_type");
                 var payload = Str(job, "payload");
 
-                // Idempotency guard: if the real-time path already claimed this job_id,
-                // never run it again here. This is what prevents the double-execution a
-                // mid-run WS disconnect + requeue would otherwise cause.
-                if (id != 0 && _state.HasSeenJob(id))
+                // Idempotency guard: claim the job id atomically. If the real-time path already
+                // claimed it (or claims it at this very moment), never run it again here. This is
+                // what prevents the double-execution a mid-run WS disconnect + requeue, or a
+                // requeue racing the realtime claim, would otherwise cause. Every branch below runs
+                // only after this claim succeeded (their own MarkJobSeen calls are then no-ops).
+                if (id != 0 && !_state.TryMarkJobSeen(id))
                 {
                     var prior = _state.FindResult(id);
                     if (prior != null)

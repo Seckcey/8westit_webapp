@@ -13,6 +13,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/bootstrap.php';
+require_once __DIR__ . '/rt_wakeup.php';   // which agents take realtime wake-ups (pure)
 
 /** Is the real-time integration switched on in config? */
 function rt_enabled(): bool
@@ -157,6 +158,9 @@ function rt_dispatch_command(int $agentId, int $jobId, string $jobType, string $
     // whose verified identity carries a different tenant. Optional end-to-end: an old backend
     // ignores the field, an absent value means today's behaviour, and an undelivered push always
     // falls back to the polling floor, which re-authenticates the device by its own token.
+    // The one place a command is pushed. An agent that would run the frame's own payload is never
+    // pushed to, whoever the caller is; the caller's fallback puts the job on the polling queue.
+    if (!rt_agent_accepts_push($agentId, $tenantId)) return ['ok' => false, 'delivered' => false];
     $notAfter = time() + max(1, $timeoutSecs);
     $body = [
         'agent_id'       => $agentId,
@@ -208,6 +212,29 @@ function rt_presence_one(int $agentId, ?int $tenantId = null, ?string $viewer = 
 {
     $map = rt_presence([$agentId], $tenantId, $viewer, $watch);
     return $map[$agentId] ?? null;
+}
+
+/**
+ * May the portal PUSH a command to this agent over realtime? Only to a Windows agent on
+ * MP_RT_WAKEUP_MIN_VERSION or later (lib/rt_wakeup.php): it treats the frame as a wake-up and
+ * claims the job over HTTPS. An older agent would run what the frame carries, so it is never
+ * pushed to and its work goes through the polling queue. False when unknown or on any error.
+ *
+ * This is deliberately NOT part of rt_agent_online(): presence ("is this computer connected right
+ * now?") is used all over the product and must stay true for an older agent that is connected.
+ */
+function rt_agent_accepts_push(int $agentId, ?int $tenantId = null): bool
+{
+    try {
+        $scoped = $tenantId !== null && $tenantId > 0;
+        $st = db()->prepare('SELECT os_name, agent_version FROM agents WHERE id = ? AND is_archived = 0'
+            . ($scoped ? ' AND tenant_id = ?' : ''));
+        $st->execute($scoped ? [$agentId, $tenantId] : [$agentId]);
+        $row = $st->fetch();
+    } catch (Throwable $e) {
+        return false;
+    }
+    return is_array($row) && rt_version_takes_wakeups((string)($row['os_name'] ?? ''), (string)($row['agent_version'] ?? ''));
 }
 
 /** Is the agent currently connected to the backend? Conservative: false when unknown. */

@@ -3,7 +3,8 @@
  * POST /api/svc/job_requeue.php   (service-signed; spec §3.4)
  *
  * Drops an RT-claimed job back to the polling path when WS delivery failed (agent offline),
- * so the next 60s poll claims it. Only affects rows still status='running'.
+ * so the next 60s poll claims it. Only affects rows still status='running' AND delivered_via='realtime':
+ * a job the polling path has claimed is running on the agent and must never be handed out again.
  *
  * Request:  { agent_id, job_id, tenant_id? }
  * Response: { ok:true, requeued:bool, refused:bool }
@@ -57,7 +58,7 @@ try {
         "SELECT a.os_name, a.capabilities_json, a.agent_version, j.job_type
            FROM agents a JOIN jobs j ON j.agent_id = a.id
           WHERE a.id=? AND a.tenant_id=? AND a.is_archived=0
-            AND j.id=? AND j.status='running' FOR UPDATE"
+            AND j.id=? AND j.status='running' AND j.delivered_via='realtime' FOR UPDATE"
     );
     $lock->execute([$agentId, $gate['tenant_id'], $jobId]);
     $row = $lock->fetch();
@@ -66,14 +67,14 @@ try {
         if ($decision['ok']) {
             $stmt = $pdo->prepare(
                 "UPDATE jobs SET status='queued', picked_at=NULL, delivered_via='poll'
-                  WHERE id=? AND agent_id=? AND status='running'"
+                  WHERE id=? AND agent_id=? AND status='running' AND delivered_via='realtime'"
             );
             $stmt->execute([$jobId, $agentId]);
             $requeued = $stmt->rowCount() > 0;
         } else {
             $stmt = $pdo->prepare(
                 "UPDATE jobs SET status='expired', finished_at=NOW(), output=?
-                  WHERE id=? AND agent_id=? AND status='running'"
+                  WHERE id=? AND agent_id=? AND status='running' AND delivered_via='realtime'"
             );
             $stmt->execute(['Refused by the agent platform and capability contract.', $jobId, $agentId]);
             $refused = $stmt->rowCount() > 0;

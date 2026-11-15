@@ -158,6 +158,7 @@ jobs:
           php portal/tests/computer_page_head_test.php
           php portal/tests/native_page_test.php
           php portal/tests/terminal_open_endpoint_test.php
+          php portal/tests/job_rt_claim_test.php
           php portal/tests/freshness_test.php
           php portal/tests/phones_tablets_view_test.php
           php portal/tests/alert_workflow_test.php
@@ -273,6 +274,7 @@ jobs:
           php portal/tests/android_management_mysql_test.php
           php portal/tests/native_operations_mysql_test.php
           php portal/tests/agent_update_policy_mysql_test.php
+          php portal/tests/job_rt_claim_mysql_test.php
           php portal/tests/tenant_branding_mysql_test.php
           MP_EIA_MYSQL=YES php portal/tests/employee_invitation_authority_test.php
           php portal/tests/android_operations_mysql_test.php
