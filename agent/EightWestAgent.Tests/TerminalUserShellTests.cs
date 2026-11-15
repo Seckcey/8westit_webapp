@@ -44,6 +44,7 @@ namespace EightWest.Agent.Tests
             ManagerSocketIsolation(assert);
             CloseReasonVocabulary(assert);
             SystemOutputDeadline(assert);
+            SystemOutputDeadlineCallbackFailure(assert);
             SystemOutputErrorLabel(assert);
             ClosedSocketWaiters(assert);
             RealtimeWatchdogs(assert);
@@ -1129,6 +1130,54 @@ namespace EightWest.Agent.Tests
             finally { Log.SinkForTests = prior; }
         }
 
+        private static void SystemOutputDeadlineCallbackFailure(Action<bool, string> check)
+        {
+            var prior = Log.SinkForTests;
+            var logs = new ConcurrentQueue<string>();
+            Log.SinkForTests = (level, text) => logs.Enqueue(text);
+            try
+            {
+                using (var realtime = new RealtimeSendFixture())
+                {
+                    var spawner = new Spawner();
+                    var manager = new TerminalManager(() => "synthetic", realtime.Sink, spawner);
+                    Task producer = null;
+                    CancellationTokenRegistration throwing = default;
+                    try
+                    {
+                        check(manager.Open("deadline-callback", 80, 24, SystemGrant()).Accepted,
+                            "SYSTEM throwing-teardown fixture opens");
+                        var sessions = (System.Collections.IDictionary)typeof(TerminalManager)
+                            .GetField("_sessions", RealtimePrivate).GetValue(manager);
+                        var session = sessions["deadline-callback"];
+                        var cancellation = (CancellationTokenSource)session.GetType().GetField("Cancellation").GetValue(session);
+                        // Make Teardown throw from session cancellation on the real timer thread.
+                        throwing = cancellation.Token.Register(() => { throw new IOException("private-teardown-fixture"); });
+                        producer = Task.Run(() => spawner.Shells[0].Output(new byte[] { 42 }));
+                        check(realtime.Socket.Entered.Wait(3000), "throwing teardown starts with an in-flight SYSTEM frame");
+                        check(SpinWait.SpinUntil(() => logs.Contains("Terminal: output deadline teardown failed."), 25000)
+                            && manager.ActiveSessionIds.Length == 0 && !producer.IsCompleted
+                            && realtime.Socket.Aborts == 0,
+                            "deadline callback contains a teardown exception on the timer thread without aborting the socket");
+                        check(logs.SequenceEqual(new[] { "Terminal: output deadline teardown failed." }),
+                            "deadline callback logs only its fixed message without private exception text");
+                        realtime.Socket.FinishFirstSend();
+                        check(producer.Wait(3000), "SYSTEM output caller settles after the contained callback failure");
+                    }
+                    finally
+                    {
+                        throwing.Dispose();
+                        realtime.Socket.FinishFirstSend();
+                        producer?.Wait(3000);
+                        manager.Shutdown();
+                        // The injected failure intentionally interrupts Teardown before shell cleanup.
+                        foreach (var shell in spawner.Shells) { shell.Kill(); shell.Dispose(); }
+                    }
+                }
+            }
+            finally { Log.SinkForTests = prior; }
+        }
+
         private static void SystemOutputErrorLabel(Action<bool, string> check)
         {
             var prior = Log.SinkForTests;
@@ -1190,8 +1239,8 @@ namespace EightWest.Agent.Tests
                     .GetRawConstantValue() == 30000, "realtime send watchdog uses a named 30-second bound");
                 // Run the actual owner/reconnect loop through a connector that never touches the network.
                 using (var metrics = new MetricsCollector())
-                using (var firstSocket = new WatchdogWebSocket(true))
-                using (var nextSocket = new WatchdogWebSocket(false))
+                using (var firstSocket = new WatchdogWebSocket(true, faultOnStreamDispose: false))
+                using (var nextSocket = new WatchdogWebSocket(false, faultOnStreamDispose: false))
                 {
                     var connector = new WatchdogConnector(firstSocket, nextSocket);
                     var client = new RealtimeClient("wss://unused.invalid", () => "synthetic", (kind, payload) => new JobResult(),
@@ -1208,7 +1257,7 @@ namespace EightWest.Agent.Tests
                         check(oldManager.OpenVerifiedUser("old-session", 80, 24, "tech", out identity, spawner).Accepted,
                             "reconnect fixture owns a live terminal on the first socket");
                         var send = SendRaw(client, "term_out");
-                        check(firstSocket.SendEntered.Wait(3000), "watchdog fixture blocks SendAsync until Abort");
+                        check(firstSocket.SendEntered.Wait(3000), "watchdog fixture blocks SendAsync until backing-stream disposal");
                         var watch = Stopwatch.StartNew();
                         var waiters = Enumerable.Range(0, 8).Select(_ => SendRaw(client, "cmd_ack")).ToArray();
                         check(waiters.All(t => !t.IsCompleted), "watchdog fixture has uncancellable control waiters");
@@ -1217,7 +1266,9 @@ namespace EightWest.Agent.Tests
                             "30-second watchdog aborts the wedged socket without cancelling its send token");
                         check(Task.WaitAll(waiters.Cast<Task>().Concat(new[] { send }).ToArray(), 3000)
                             && !send.Result && waiters.All(t => !t.Result),
-                            "watchdog abort settles the in-flight send and all queued waiters as false");
+                            "watchdog disposal settles the late successful send and all queued waiters as false");
+                        check(firstSocket.PendingOnAbort && firstSocket.PendingOnSocketDispose && firstSocket.Transport.DisposeCalls == 1,
+                            "Abort and socket disposal leave the write pending until the captured backing stream is disposed");
                         check(SpinWait.SpinUntil(() => connector.Calls == 2 && client.IsConnected, 12000)
                             && !ReferenceEquals(oldSender, RealtimeField(client, "_sendConnection"))
                             && !ReferenceEquals(oldManager, RealtimeField(client, "_terminal")),
@@ -1247,7 +1298,7 @@ namespace EightWest.Agent.Tests
 
                 logs = new ConcurrentQueue<string>();
                 using (var metrics = new MetricsCollector())
-                using (var socket = new WatchdogWebSocket(true))
+                using (var socket = new WatchdogWebSocket(true, blockedFrameType: "pong"))
                 using (var stop = new CancellationTokenSource())
                 {
                     var client = new RealtimeClient("wss://unused.invalid", () => "synthetic", (kind, payload) => new JobResult(),
@@ -1257,27 +1308,27 @@ namespace EightWest.Agent.Tests
                     try
                     {
                         check(SpinWait.SpinUntil(() => client.IsConnected, 3000), "silence fixture completes welcome");
-                        var send = SendRaw(client, "term_out");
-                        check(socket.SendEntered.Wait(3000), "silence fixture wedges an in-flight frame");
+                        socket.Enqueue("{\"t\":\"ping\",\"id\":\"fixture-ping\",\"d\":{}}");
+                        check(socket.SendEntered.Wait(3000), "silence fixture wedges ReceiveLoop's in-flight pong");
                         int oldMetricsTick = Environment.TickCount - 61000;
                         SetRealtimeField(client, "_lastMetricsTicks", (long)oldMetricsTick);
-                        socket.Enqueue("{\"t\":\"ping\",\"id\":\"fixture-ping\",\"d\":{}}");
                         check(SpinWait.SpinUntil(() => socket.PingReads == 1
                             && (long)RealtimeField(client, "_lastMetricsTicks") != oldMetricsTick
                             && (int)RealtimeField(client, "_sendConnection").GetType().GetField("_users", RealtimePrivate)
-                                .GetValue(RealtimeField(client, "_sendConnection")) >= 4, 3000),
-                            "receive dispatches pong and cadence starts metrics while the send gate is occupied");
+                                .GetValue(RealtimeField(client, "_sendConnection")) >= 3, 3000),
+                            "receive is stuck sending pong and cadence starts metrics behind the occupied gate");
                         var waiters = Enumerable.Range(0, 4).Select(_ => SendRaw(client, "cmd_ack")).ToArray();
                         // Advance only the last-inbound timestamp: the production silence loop and
                         // 45-second threshold remain unchanged, and the send watchdog is not due yet.
                         SetRealtimeField(client, "_lastInboundTicks", (long)Environment.TickCount - 45000);
                         check(socket.Aborted.Wait(3000) && logs.Any(line => line.Contains("45s silence"))
                             && !logs.Any(line => line.Contains("send timed out")),
-                            "independent silence watchdog fires while metrics and pong are blocked behind a stuck send");
-                        check(serve.Wait(3000) && Task.WaitAll(waiters.Cast<Task>().Concat(new[] { send }).ToArray(), 3000)
-                            && !send.Result && waiters.All(t => !t.Result) && socket.AbortCalls == 1 && socket.DisposeCalls == 1
+                            "independent silence watchdog fires while receive sends pong and metrics waits behind it");
+                        check(serve.Wait(3000) && Task.WaitAll(waiters, 3000)
+                            && waiters.All(t => !t.Result) && socket.AbortCalls == 1 && socket.DisposeCalls == 1
+                            && socket.PendingOnAbort && socket.PendingOnSocketDispose && socket.Transport.DisposeCalls == 1
                             && !client.IsConnected,
-                            "silence abort drains receive/cadence and all waiters and returns control to the reconnect owner");
+                            "stream disposal faults the write, drains receive/cadence and waiters, and returns to the reconnect owner");
                     }
                     finally { stop.Cancel(); socket.Abort(); try { serve.Wait(3000); } catch { } }
                 }
@@ -1291,15 +1342,18 @@ namespace EightWest.Agent.Tests
             internal int Calls;
             internal WatchdogConnector(params WatchdogWebSocket[] sockets) { _sockets = sockets; }
             public Task<RealtimeWebSocketConnection> ConnectAsync(Uri target, string protocol, CancellationToken cancellation)
-                => Task.FromResult(new RealtimeWebSocketConnection(_sockets[Interlocked.Increment(ref Calls) - 1], null));
+            {
+                var socket = _sockets[Interlocked.Increment(ref Calls) - 1];
+                return Task.FromResult(new RealtimeWebSocketConnection(socket, socket.Transport));
+            }
         }
 
-        // This transport never completes its blocked send except when Abort is called. Receive
-        // supports the actual hello/welcome, ping dispatch, serve loops, and owner reconnect path.
+        // Neither Abort nor WebSocket.Dispose completes the write. Only the separately owned
+        // backing stream does, proving it is closed before the owner joins the serving loops.
         private sealed class WatchdogWebSocket : WebSocket
         {
-            private readonly bool _blockOutput;
-            private readonly TaskCompletionSource<bool> _send = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            private readonly string _blockedFrameType;
+            internal readonly DisposeOnlySendStream Transport;
             private readonly ConcurrentQueue<byte[]> _inbound = new ConcurrentQueue<byte[]>();
             private readonly SemaphoreSlim _available = new SemaphoreSlim(0);
             private readonly CancellationTokenSource _stop = new CancellationTokenSource();
@@ -1308,9 +1362,11 @@ namespace EightWest.Agent.Tests
             internal readonly ManualResetEventSlim SendEntered = new ManualResetEventSlim(), Aborted = new ManualResetEventSlim();
             internal CancellationToken SendToken;
             internal int Sends, PingReads, AbortCalls, DisposeCalls;
-            internal WatchdogWebSocket(bool blockOutput)
+            internal bool PendingOnAbort, PendingOnSocketDispose;
+            internal WatchdogWebSocket(bool blockOutput, bool faultOnStreamDispose = true, string blockedFrameType = "term_out")
             {
-                _blockOutput = blockOutput;
+                _blockedFrameType = blockOutput ? blockedFrameType : null;
+                Transport = new DisposeOnlySendStream(faultOnStreamDispose);
                 Enqueue("{\"t\":\"welcome\",\"d\":{\"metrics_interval\":60}}");
             }
             internal void Enqueue(string text) { _inbound.Enqueue(Encoding.UTF8.GetBytes(text)); _available.Release(); }
@@ -1326,11 +1382,12 @@ namespace EightWest.Agent.Tests
                 var frame = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(
                     Encoding.UTF8.GetString(buffer.Array, buffer.Offset, buffer.Count));
                 string frameType = frame["t"].ToString();
-                if (_blockOutput && frameType == "term_out")
+                if (frameType == _blockedFrameType)
                 {
                     SendToken = cancellation;
                     SendEntered.Set();
-                    using (cancellation.Register(Abort)) await _send.Task.ConfigureAwait(false);
+                    using (cancellation.Register(Abort))
+                        await Transport.WriteAsync(buffer.Array, buffer.Offset, buffer.Count, cancellation).ConfigureAwait(false);
                 }
                 _frames.Enqueue(frameType);
             }
@@ -1350,7 +1407,7 @@ namespace EightWest.Agent.Tests
             {
                 Interlocked.Increment(ref AbortCalls);
                 Volatile.Write(ref _state, (int)WebSocketState.Aborted);
-                _send.TrySetException(new WebSocketException());
+                PendingOnAbort = SendEntered.IsSet && !Transport.WriteCompleted;
                 _stop.Cancel();
                 Aborted.Set();
             }
@@ -1361,8 +1418,29 @@ namespace EightWest.Agent.Tests
             public override void Dispose()
             {
                 Interlocked.Increment(ref DisposeCalls);
+                PendingOnSocketDispose = SendEntered.IsSet && !Transport.WriteCompleted;
                 Volatile.Write(ref _state, (int)WebSocketState.Closed);
                 _stop.Cancel();
+            }
+        }
+
+        private sealed class DisposeOnlySendStream : MemoryStream
+        {
+            private readonly TaskCompletionSource<bool> _write = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            private readonly bool _faultOnDispose;
+            internal int DisposeCalls;
+            internal bool WriteCompleted => _write.Task.IsCompleted;
+            internal DisposeOnlySendStream(bool faultOnDispose) { _faultOnDispose = faultOnDispose; }
+            public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellation)
+                => _write.Task;
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing && Interlocked.Increment(ref DisposeCalls) == 1)
+                {
+                    if (_faultOnDispose) _write.TrySetException(new ObjectDisposedException(nameof(DisposeOnlySendStream)));
+                    else _write.TrySetResult(true);
+                }
+                base.Dispose(disposing);
             }
         }
 
@@ -1379,7 +1457,8 @@ namespace EightWest.Agent.Tests
             {
                 Client = new RealtimeClient("wss://unused.invalid", () => "synthetic", (kind, payload) => new JobResult(),
                     _metrics, new AgentState(), null);
-                typeof(RealtimeClient).GetMethod("InitializeConnection", PrivateInstance).Invoke(Client, new object[] { Socket });
+                typeof(RealtimeClient).GetMethod("InitializeConnection", PrivateInstance)
+                    .Invoke(Client, new object[] { new RealtimeWebSocketConnection(Socket, null) });
                 Sink = (ITerminalAsyncFrameSink)typeof(RealtimeClient).GetField("_terminalSink", PrivateInstance).GetValue(Client);
             }
             public void Dispose()
@@ -1388,7 +1467,7 @@ namespace EightWest.Agent.Tests
                 ((TerminalManager)typeof(RealtimeClient).GetField("_terminal", PrivateInstance).GetValue(Client)).Shutdown();
                 var sender = typeof(RealtimeClient).GetField("_sendConnection", PrivateInstance).GetValue(Client);
                 sender.GetType().GetMethod("Abort", PrivateInstance).Invoke(sender, null);
-                Socket.Dispose(); _metrics.Dispose();
+                _metrics.Dispose();
             }
         }
 

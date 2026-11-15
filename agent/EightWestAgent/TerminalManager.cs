@@ -411,7 +411,11 @@ namespace EightWest.Agent
                     using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(s.Cancellation.Token))
                     using (deadline.Token.Register(() =>
                     {
-                        if (!s.Cancellation.IsCancellationRequested) Teardown(s, "output_timeout", null, true);
+                        try
+                        {
+                            if (!s.Cancellation.IsCancellationRequested) Teardown(s, "output_timeout", null, true);
+                        }
+                        catch { Log.Warn("Terminal: output deadline teardown failed."); }
                     }))
                     {
                         // The SYSTEM pump already has its own reader thread. Wait for the actual

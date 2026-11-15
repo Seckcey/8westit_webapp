@@ -245,7 +245,7 @@ namespace EightWest.Agent
                     // never receive the hello token (including differential WebSocket redirects).
                     _wsConnection = await _connector.ConnectAsync(
                         new Uri(_url), SubProtocol, connCts.Token).ConfigureAwait(false);
-                    InitializeConnection(_wsConnection.Socket);
+                    InitializeConnection(_wsConnection);
 
                     if (!string.Equals(_ws.SubProtocol, SubProtocol, StringComparison.Ordinal))
                     {
@@ -304,7 +304,7 @@ namespace EightWest.Agent
                     // for the browser (spec §4/§6).
                     var sender = _sendConnection;
                     _sendConnection = null;
-                    // Abort releases any in-flight send; retirement cancels every gate waiter.
+                    // Abort and stream disposal release in-flight IO; retirement cancels every gate waiter.
                     // The gate is disposed only after the last sender/waiter has returned.
                     sender?.Abort();
                     connCts.Cancel();
@@ -321,10 +321,10 @@ namespace EightWest.Agent
             }
         }
 
-        private void InitializeConnection(WebSocket socket)
+        private void InitializeConnection(RealtimeWebSocketConnection connection)
         {
-            _ws = socket;
-            _sendConnection = new SendConnection(socket);
+            _ws = connection.Socket;
+            _sendConnection = new SendConnection(connection);
             // Old spawn/output/close callbacks retain their original sink and retired sender.
             // They cannot send terminal frames on a replacement connection, even after reconnect.
             _terminalSink = new RealtimeTerminalSink(this, _sendConnection);
@@ -824,6 +824,7 @@ namespace EightWest.Agent
         private sealed class SendConnection
         {
             internal readonly WebSocket Socket;
+            private readonly RealtimeWebSocketConnection _connection;
             internal readonly SemaphoreSlim Gate = new SemaphoreSlim(1, 1);
             private readonly CancellationTokenSource _stop = new CancellationTokenSource();
             internal readonly CancellationToken Token;
@@ -831,7 +832,12 @@ namespace EightWest.Agent
             private int _users = 1, _aborted;
             private bool _retired;
 
-            internal SendConnection(WebSocket socket) { Socket = socket; Token = _stop.Token; }
+            internal SendConnection(RealtimeWebSocketConnection connection)
+            {
+                _connection = connection;
+                Socket = connection.Socket;
+                Token = _stop.Token;
+            }
 
             internal bool TryUse()
             {
@@ -865,6 +871,10 @@ namespace EightWest.Agent
                 catch { }
                 finally
                 {
+                    // Framework Abort alone need not settle a pending write. Close the backing
+                    // stream now, before any caller joins send/receive loops. Capture this owner
+                    // per sender so a late completion can never dispose a replacement connection.
+                    try { _connection.Dispose(); } catch { }
                     try { _stop.Cancel(); }
                     finally { Release(); }
                 }
