@@ -26,7 +26,9 @@
   // Plain words for what the activity feed sends as keys. Display only: the feed itself is unchanged.
   var TL_STATUS = { done: 'Finished', error: 'Failed', expired: 'Expired', queued: 'Waiting', running: 'Running',
                     open: 'Open', acked: 'Being reviewed', resolved: 'Resolved', ran: 'Ran' };
-  var TL_JOB = { script: 'Saved script', agent_update: 'Milepost agent update', winget_upgrade: 'App upgrades' };
+  // A job type the feed sends with no label, in the words Recent commands uses (mp_job_type_label(), render.php).
+  var TL_JOB = { script: 'Saved script', agent_update: 'Milepost agent update', winget_upgrade: 'App upgrades',
+                 patch_install: 'Install updates', patch_scan: 'Windows Update scan' };
   // The feed's own fixed sentences, one by one. Nothing else is reworded: a quick action, a script or
   // an automation keeps the name a person gave it, whatever words it contains.
   var TL_TITLE = { 'Device enrolled': 'Computer enrolled', 'Device archived': 'Computer archived' };

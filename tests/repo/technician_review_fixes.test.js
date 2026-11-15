@@ -254,6 +254,11 @@ test('Activity: only the feed\'s own fixed labels are reworded; a name a person 
     'This computer passed verification as it is set up now.');
   assert.equal(tlPlain({ source: 'jobs', type: 'command', title: 'script', detail: 'Error · exit 1' }).title, 'Saved script');
   assert.equal(tlPlain({ source: 'jobs', type: 'command', title: 'script', detail: 'Error · exit 1' }).detail, 'Ended with error code 1.');
+  // an updates job with no label: the words Recent commands uses, never its job type spelled out
+  assert.equal(tlPlain({ source: 'jobs', type: 'command', title: 'patch_install', detail: '' }).title, 'Install updates');
+  assert.equal(tlPlain({ source: 'jobs', type: 'command', title: 'patch_scan', detail: '' }).title, 'Windows Update scan');
+  const jobLabelPhp = read('portal/lib/render.php');
+  assert.ok(jobLabelPhp.includes("'patch_scan' => 'Windows Update scan', 'patch_install' => 'Install updates',"), 'the same words as mp_job_type_label()');
   assert.equal(tlPlain({ source: 'alerts', type: 'alert', title: 'Alert: cpu_pct', detail: 'CPU above 90% for 15 minutes (93%)' }).title, 'Alert');
 
   // On the Mac and Linux page the feed knows a check only by its job type: the page names the ones it knows,
@@ -715,7 +720,7 @@ test('Activity on a Mac or Linux computer: the same history as on Windows, its c
   assert.ok(activityTab.includes('<h2 data-oa-after tabindex="-1">Activity</h2><button type="button" class="ep-button" data-tl-refresh>Refresh</button>'));
   assert.ok(!activityTab.includes('mp_native_workspace_history('), 'the old table is gone from Activity');
   assert.ok(nativePage.includes("mp_native_workspace_history(array_slice($history, 0, 3), $url);"), 'Overview keeps its three most recent');
-  assert.ok(nativePage.includes("require_once __DIR__ . '/computer_activity.php';") && nativePage.includes('assets/js/computer_activity.js?v=<?= MP_ASSET_VER ?>-ca1" defer>'));
+  assert.ok(nativePage.includes("require_once __DIR__ . '/computer_activity.php';") && nativePage.includes('assets/js/computer_activity.js?v=<?= MP_ASSET_VER ?>-ca2" defer>'));
   // a result still to come follows itself through endpoint.js, as the table's rows did
   assert.ok(activityTab.includes(`id="result-<?= (int)$job['id'] ?>"<?= $state[1] === 'pending' ? ' data-ep-job="' . (int)$job['id'] . '"' : '' ?>>`));
   assert.ok(activityTab.includes('<span class="ep-status ep-status-<?= e($state[1]) ?>" data-ep-job-status>'));
@@ -747,7 +752,7 @@ test('Activity on a Mac or Linux computer: the same history as on Windows, its c
   assert.ok(workspace.includes("document.addEventListener('mp:activity-result', function (ev) {") && workspace.includes("watch(ev.detail.job, ev.detail.title || '', true, 'loading');"));
   assert.ok(workspace.includes("if (feed) feed.setAttribute('data-tl-wanted', '1');") && activity.includes("if (tlBox.hasAttribute('data-tl-auto') || tlBox.hasAttribute('data-tl-wanted')) timelineStart();"));
   // the clock and the job words are the history file's: loaded before the Windows page's own script, which uses them as it loads
-  const sharedAt = workspace.indexOf('<script src="assets/js/computer_activity.js?v=<?= MP_ASSET_VER ?>-ca1"></script>'), inlineAt = workspace.indexOf('<script>\n/* Phase 5 Tier B');
+  const sharedAt = workspace.indexOf('<script src="assets/js/computer_activity.js?v=<?= MP_ASSET_VER ?>-ca2"></script>'), inlineAt = workspace.indexOf('<script>\n/* Phase 5 Tier B');
   assert.ok(sharedAt > 0 && inlineAt > sharedAt, 'not deferred, and before the page script');
   assert.ok(workspace.includes('var tlClockPrefs = ACT.clockPrefs, tlParts = ACT.parts, tlClock = ACT.clock, tlFull = ACT.full, tlPlain = ACT.plain;'));
   assert.ok(activity.includes('window.mpComputerActivity = { clockPrefs: tlClockPrefs, parts: tlParts, clock: tlClock, full: tlFull, plain: tlPlain };'));
