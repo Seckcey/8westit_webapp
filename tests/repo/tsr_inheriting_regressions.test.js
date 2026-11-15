@@ -185,8 +185,8 @@ test('R2-F5: push-deploy rejects the posted client before any dependent read', (
   assert.match(block, /if \(!\$co->fetch\(\)\) return \['err', 'Pick a valid client\.'\]/);
   assert.match(block, /if \(\$clientId <= 0\) return \['err', 'Pick a client\.'\];/,
     'a deploy always names a client: a client-less key or node has no tenant');
-  assert.match(block, /\$sender = lan_wol_sender_for\(db\(\), \$clientId, \$targets\[0\], \$tenantId\)/,
-    'the sender is picked inside the acting tenant');
+  assert.match(block, /\$sender = lan_wol_sender_for\(db\(\), \$clientId, \$targets\[0\], \$tenantId, 'lan_deploy'\)/,
+    'the sender is picked inside the acting tenant for the signed network install contract');
   assert.match(DB, /a foreign posted client refuses while the own client advances/);
   assert.match(DB, /pre-fix id-only client lookup accepts the foreign client/);
 });

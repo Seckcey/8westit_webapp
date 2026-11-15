@@ -49,7 +49,7 @@ test('the hermetic capability suite passes', (t) => {
   assert.match(stdout, /PHASE 6 R3 CAPABILITY TESTS PASSED/, stdout);
 });
 
-test('the registry is the closed universe: 41 rows, one planned zero-support row, exactly 31 recorded minimums', () => {
+test('the registry is the closed universe: 42 rows, one planned zero-support row, exactly 31 recorded minimums', () => {
   const rows = LIB.match(/=> \['label' =>/g) || [];
   // 6.1b b1: count moved 14 -> 15 (sensor_rw_canary); b2 moved its min null -> 1.12.0.
   // 6.2b: count moved 15 -> 16 (sensor_usb_storage); min moved 5 -> 6 (1.15.0 recorded).
@@ -66,7 +66,9 @@ test('the registry is the closed universe: 41 rows, one planned zero-support row
   // min 27 -> 30, each Mac-only at 0.6.0 so no Windows or Linux job can inherit them.
   // Signed terminal open adds terminal_v2 (40 -> 41), min 30 -> 31 (1.27.0 = the first build that speaks
   // grant v2 and signs its open answer, docs/TERMINAL_USER_SHELL_DESIGN.md); Windows-only.
-  assert.equal(rows.length, 41, `registry must hold exactly 41 capability rows (found ${rows.length})`);
+  // The signed network install adds lan_agent_install (41 -> 42), no minimum recorded until a
+  // release is allocated for it; lan_deploy jobs require it, so older builds never receive one.
+  assert.equal(rows.length, 42, `registry must hold exactly 42 capability rows (found ${rows.length})`);
   assert.match(LIB, /'sensor_script_signals' => \['label' => '[^']*\(6\.1, planned\)'/,
     'the planned Phase 6.1 sensor row must ship in the registry (the zero-support honesty proof)');
   assert.match(LIB, /'snmp_collector'\s+=> \['label' => '[^']*\(7\.3\)'[^\n]*'min_version' => '1\.17\.0'/,
@@ -178,7 +180,7 @@ test('the Windows agent advertises a compile-time constant set and the harness p
     'the heartbeat body must carry the advertised set');
   for (const key of ['heartbeat_presence', 'inventory', 'powershell_jobs', 'metrics_stream',
     'rustdesk_remote_in', 'service_monitoring', 'patch_scan', 'action_patch_install', 'action_patch_reboot',
-    'winget_scan', 'action_winget_install', 'lan_scan', 'snmp_collector', 'snmp_interface_polling', 'snmp_lldp_topology',
+    'winget_scan', 'action_winget_install', 'lan_scan', 'lan_agent_install', 'snmp_collector', 'snmp_interface_polling', 'snmp_lldp_topology',
     'self_update_signed', 'realtime_ws', 'sensor_av_posture', 'action_host_isolate', 'terminal']) {
     assert.match(WORKER, new RegExp(`"${key}"`), `Windows advertised set missing "${key}"`);
   }
@@ -186,7 +188,7 @@ test('the Windows agent advertises a compile-time constant set and the harness p
     'the Windows agent must NOT advertise the planned 6.1 sensor before it exists');
   assert.match(CSPROJ, /<Version>1\.26\.24<\/Version>/, 'the capability-advertising build is release candidate agent 1.26.24');
   assert.match(HARNESS, /Worker\.AdvertisedCapabilities/, 'the harness must exercise the advertised set');
-  assert.match(HARNESS, /caps\.Length == 23/, 'the harness must pin the 23-key set (the prior 22 plus the 2D Bitdefender installer)');
+  assert.match(HARNESS, /caps\.Length == 24/, 'the harness must pin the 24-key set (the prior 23 plus the signed network install)');
   assert.match(HARNESS, /caps\.Contains\("sensor_av_posture"\)/, 'the harness must pin the shipped 6.1a sensor');
   assert.match(HARNESS, /caps\.Contains\("action_host_isolate"\)/, 'the harness must pin the shipped 6.1c i2 capability');
   assert.match(HARNESS, /!caps\.Contains\("sensor_script_signals"\)/, 'the harness must pin the honesty exclusion');

@@ -239,7 +239,7 @@ that later though. Just don't forget about it."*
 |---|---|
 | `lan_discovery` | **ON**, `scan_interval_hours: 6` — this is the "scanner" that works |
 | `lan_deploy` | **`enabled: false`** — the push half, dark since it shipped |
-| Portal code | `lib/lan_deploy.php`, `public/network.php`, `public/installer_patched.php`, `api/jobs.php` claim path |
+| Portal code | `lib/lan_deploy.php`, `public/network.php`, `api/jobs.php` claim path |
 | Agent code | `LanDeployer.cs` (shipped in agent 1.8.0) |
 | Tests | `portal/tests/lan_deploy_test.php` |
 

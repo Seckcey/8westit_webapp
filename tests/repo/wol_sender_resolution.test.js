@@ -83,9 +83,13 @@ test('only a platform/capability-authorized agent can be chosen as the wake send
   const i = LAN_CODE.indexOf('function lan_pick_wol_sender');
   assert.ok(i > 0, 'lan_pick_wol_sender() must exist');
   const body = LAN_CODE.slice(i, LAN_CODE.indexOf('\n}\n', i));
-  assert.match(body, /mp_agent_job_decision\(\$c,\s*'wol_send'\)/,
+  assert.match(body, /mp_agent_job_decision\(\$c,\s*\$jobType\)/,
     'sender selection must share the closed job contract so Mac, Linux, unknown, and stale-capability '
     + 'rows cannot be selected before the mint boundary');
+  assert.match(LAN_CODE, /function lan_pick_wol_sender\(array \$candidates, string \$s24, callable \$isOnline, string \$jobType = 'wol_send'\)/,
+    'the wake path keeps wol_send as its contract; only an explicit caller may ask for another job type');
+  assert.match(LAN_CODE, /function lan_wol_sender_for\(PDO \$pdo, \?int \$clientId, string \$ip, \?int \$tenantId = null, string \$jobType = 'wol_send'\)/,
+    'lan_wol_sender_for accepts the acting tenant before the job type and defaults to the wake contract');
   assert.match(LAN_CODE, /SELECT a\.id, a\.hostname, a\.os_name, a\.capabilities_json/,
     'the sender query must fetch the capability snapshot used by the closed contract');
   assert.match(LAN_CODE, /WHERE a\.tenant_id = \? AND a\.client_id <=> \? AND a\.is_archived = 0/,

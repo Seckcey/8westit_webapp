@@ -715,10 +715,6 @@ test('auth mechanisms stay contained to their trees, and nothing new is silently
         // Linux L1 (reviewed): default-off, signed-share-token entry; package/key downloads use a
         // short-lived install ticket and the package is architecture/hash/metadata pinned.
         'linux-install.php',
-        // PR 2 (reviewed): LAN push-deploy MSI delivery — short-lived install ticket only
-        // (id_* HMAC), template re-verified against the release pin before patching, behind the
-        // DEFAULT-OFF lan_deploy.enabled switch; raw key never logged/echoed.
-        'installer_patched.php',
         // Backlog #6 (reviewed 2026-07-22): self-service password reset — necessarily
         // unauthenticated; stateless single-use HMAC tokens, no enumeration, rate-capped.
         'password_reset.php'];
