@@ -213,8 +213,32 @@ function changedFiles() {
   return computeChangedFiles();
 }
 
+/**
+ * Milepost's one list of screens (portal/lib/screens.php, audit D, D5), as the shell reads it: every
+ * row of mp_screens() with `lit`, the rail item it lights (mp_screen_rail_item()), and `offered`, the
+ * people its link is offered to ('house', 'admin', 'tech', 'viewer', 'nobody' for no session). The file
+ * is pure (it reads no database, config or session), so this runs the real functions, not a copy:
+ * nothing is signed in and nothing is changed. Read once per guard file.
+ */
+let screensCache = null;
+function screens() {
+  if (screensCache) return screensCache;
+  const lib = (f) => JSON.stringify(path.join(REPO_ROOT, 'portal', 'lib', f));
+  const code = `define('MP_SINGLE_TENANT_ID', 1); require ${lib('settings_access.php')}; require ${lib('screens.php')};
+    $people = ['house' => ['role' => 'admin', 'tenant_id' => 1], 'admin' => ['role' => 'admin', 'tenant_id' => 2],
+      'tech' => ['role' => 'tech', 'tenant_id' => 2], 'viewer' => ['role' => 'viewer', 'tenant_id' => 2], 'nobody' => null];
+    $rows = array_map(static fn(array $s): array => $s + ['lit' => mp_screen_rail_item($s['file']),
+      'offered' => array_keys(array_filter($people, static fn(?array $u): bool => mp_screen_offered($s, $u)))], mp_screens());
+    echo json_encode(['screens' => $rows, 'groups' => MP_SCREEN_GROUPS]);`;
+  const out = execFileSync(process.env.MP_PHP_BINARY || 'php', ['-r', code], { encoding: 'utf8' });
+  const data = JSON.parse(out);
+  const rail = data.screens.filter((s) => ['rail', 'tools', 'admin'].includes(s.place));
+  screensCache = { ...data, rail, byFile: Object.fromEntries(data.screens.map((s) => [s.file, s])) };
+  return screensCache;
+}
+
 module.exports = {
   REPO_ROOT, lines,
   changedFiles, computeChangedFiles, ChangeSetError, defaultReadEvent,
-  withCheckoutConfigLock,
+  withCheckoutConfigLock, screens,
 };

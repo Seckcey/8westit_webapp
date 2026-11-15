@@ -24,7 +24,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 
-const { REPO_ROOT, changedFiles } = require('./_helpers');
+const { REPO_ROOT, changedFiles, screens } = require('./_helpers');
 
 const IN_CI = process.env.GITHUB_ACTIONS === 'true';
 
@@ -181,15 +181,11 @@ test('the page reuses existing routes/helpers and the nav links to it', () => {
   assert.match(PAGE, /href="<\?= e\(\$it\['href'\]\) \?>">[\s\S]*?\$it\['review_label'\]/,
     'the primary row action must use the exact issue-specific link and label from the snapshot');
   assert.match(PAGE, /agent\.php\?id=/, 'links to the existing device route');
-  // The nav gained a Work Queue link (added before the admin-gated Users block).
-  // Phase 5.3: the nav emits links through mp_nav_link('<href>', …) — accept either form.
-  assert.ok(
-    /mp_nav_link\('work_queue\.php'/.test(RENDER) || /href="work_queue\.php"/.test(RENDER),
-    'render.php nav must link to the work queue'
-  );
-  const usersAt = RENDER.indexOf('users.php');
-  const wqAt = RENDER.indexOf('work_queue.php');
-  assert.ok(wqAt >= 0 && wqAt < usersAt, 'the Work Queue link must sit before the admin Users block (mobile-nav guard proximity)');
+  // The rail links the work queue (Needs attention) for everyone, before the admin-gated Team link.
+  const rail = screens().rail.map((s) => s.file);
+  assert.ok(rail.includes('work_queue.php'), 'the rail must link to the work queue');
+  assert.ok(rail.indexOf('work_queue.php') < rail.indexOf('users.php'), 'the Work Queue link must sit before the admin Users block (mobile-nav guard proximity)');
+  assert.deepEqual(screens().byFile['work_queue.php'].offered, ['house', 'admin', 'tech', 'viewer', 'nobody'], 'and is offered to everyone');
 });
 
 /* ── 8. Scope, engine/schema freeze, MC freeze. ──────────────────────────────────────────────────── */

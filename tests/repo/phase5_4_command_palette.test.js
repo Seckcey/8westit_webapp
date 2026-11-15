@@ -11,7 +11,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
-const { REPO_ROOT } = require('./_helpers');
+const { REPO_ROOT, screens } = require('./_helpers');
 
 const readN = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
 
@@ -23,11 +23,12 @@ const CSS = readN('portal/public/assets/css/app.css');
 
 test('palette_data.php is a labels-only, read-only session-JSON endpoint with server-side admin gating', () => {
   assert.match(DATA, /if \(!\$u\) json_err\('Unauthorized', 401\)/, 'session-JSON 401 contract');
-  assert.match(DATA, /\(\$u\['role'\] \?\? ''\) === 'admin'/, 'admin pages must be gated SERVER-side, not hidden client-side');
-  assert.match(DATA, /\['label' => 'Script Library', 'href' => 'script_library\.php'\]/,
-    'the tenant-sharing library must be discoverable in the command palette');
-  assert.ok(DATA.indexOf("['label' => 'Script Library'") > DATA.indexOf("($u['role'] ?? '') === 'admin'"),
-    'the Script Library palette entry must remain inside the server-side admin gate');
+  // The pages are chosen SERVER-side for this person, from the one list of screens (portal/lib/screens.php).
+  assert.match(DATA, /\$pages = mp_nav_pages\(\$u\);\nforeach \(mp_screens_search_only\(\$u\) as \$screen\) \$pages\[\] = mp_screen_search_page\(\$screen\);/,
+    'admin pages must be gated SERVER-side, not hidden client-side');
+  const library = screens().byFile['script_library.php'];
+  assert.deepEqual([library.label, library.place], ['Script Library', 'search'], 'the tenant-sharing library must be discoverable in the command palette');
+  assert.deepEqual(library.offered, ['house', 'admin'], 'the Script Library palette entry must remain inside the server-side admin gate');
   assert.match(DATA, /is_archived = 0/, 'archived devices must not appear');
   assert.match(DATA, /LIMIT 500/, 'the device list must stay bounded');
   for (const forbidden of [/INSERT\s+INTO/i, /UPDATE\s+[a-z_]+\s+SET/i, /DELETE\s+FROM/i, /csrf_check\(/,

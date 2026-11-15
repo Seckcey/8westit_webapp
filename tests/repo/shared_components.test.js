@@ -18,7 +18,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
-const { REPO_ROOT } = require('./_helpers');
+const { REPO_ROOT, screens } = require('./_helpers');
 
 const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
 
@@ -412,8 +412,9 @@ test('the gallery measures button lines, and the listed screens are checked at t
 // ── Release fixes from the desktop sweep ─────────────────────────────────────────────────────────
 
 test('the personal page is "My preferences" on the rail, in search, in the menu and as its heading', () => {
-  assert.ok(RENDER.includes("mp_nav_link('account.php', 'person', 'My preferences', $mpActive, 'nav-settings')"), 'rail');
-  assert.ok(RENDER.includes("['label' => 'My preferences', 'href' => 'account.php', 'keys' => 'settings account password profile milepost']"), 'search, still found by "milepost"');
+  const account = screens().byFile['account.php'];
+  assert.deepEqual([account.place, account.icon, account.label, account.class], ['rail', 'person', 'My preferences', 'nav-settings'], 'rail');
+  assert.match(account.keys, /\bmilepost\b/, 'search, still found by "milepost"');
   const page = read('portal/public/account.php');
   assert.ok(page.includes("layout_header('My preferences', $user);"), 'tab title');
   assert.ok(page.includes("<?php mp_page_head('My preferences', "), 'heading');

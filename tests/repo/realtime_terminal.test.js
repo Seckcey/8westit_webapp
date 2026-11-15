@@ -33,7 +33,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
-const { REPO_ROOT } = require('./_helpers');
+const { REPO_ROOT, screens } = require('./_helpers');
 
 const IN_CI = process.env.GITHUB_ACTIONS === 'true';
 
@@ -278,7 +278,7 @@ test('terminal.php: escaping, honesty, vendored xterm, and the CSP wss exception
   assert.match(RENDER, /\^wss:\/\/\[A-Za-z0-9\.\-\]\+\(\?::\[0-9\]\{1,5\}\)\?\$/,
     'the layout validates the extra source to a bare wss origin');
   assert.match(RENDER, /connect-src 'self' " \. \$extraConnectSrc/, 'only connect-src is widened');
-  assert.match(RENDER, /'terminal\.php' => 'clients\.php'/, 'nav highlighting maps the computer tools to Clients & computers');
+  assert.equal(screens().byFile['terminal.php'].lit, 'clients.php', 'nav highlighting maps the computer tools to Clients & computers');
 });
 
 /* ── 5. The browser wire contract. ───────────────────────────────────────────────────────────── */
