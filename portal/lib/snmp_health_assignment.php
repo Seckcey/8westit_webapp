@@ -249,7 +249,10 @@ function snmp_health_pilot_renew(PDO$pdo,int$agentId,string$token,int$generation
     if($agentId<=0||$generation<=0||!snmp_collector_token_valid($token))throw new InvalidArgumentException('invalid health renewal');
     $configured=$rawSettings;
     if($configured===null){$value=cfg('network_snmp',[]);$configured=is_array($value)?$value:[];}
-    $settings=snmp_foundation_settings($configured);
+    /* The gate must take the same path as the claim: null on the request path, so the runtime
+       interlock (Stop marker, admission, consent-scoped scanning) applies. Passing the config array
+       here made it hermetic, so with scanning on every renewal cancelled its own run (2026-11-15). */
+    $settings=snmp_foundation_settings($rawSettings);
     if(!snmp_collector_health_runs_available($pdo))return['matched'=>false,'status'=>'no_assignment'];
     $safeGates=snmp_health_gates_exact($settings);
     $hash=hash('sha256',$token);
