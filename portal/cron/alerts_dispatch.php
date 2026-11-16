@@ -184,14 +184,15 @@ function mp_network_alert_dispatch_candidate(
     int $maxTry,
     string $base,
     callable $webhookSender,
-    callable $mailSender
+    callable $mailSender,
+    ?array $admission = null
 ): ?string {
     $maxTry = max(1, min(1000, $maxTry));
     return mp_active_tenant_write(
         $pdo,
         $tenantId,
         static function (PDO $transactionPdo) use (
-            $tenantId,$candidate,$now,$maxTry,$base,$webhookSender,$mailSender
+            $tenantId,$candidate,$now,$maxTry,$base,$webhookSender,$mailSender,$admission
         ): ?string {
             $lock = tenant_prepare(
                 $transactionPdo,
@@ -203,6 +204,20 @@ function mp_network_alert_dispatch_candidate(
             $lock->execute([(int)$candidate['id'],$tenantId,$now]);
             $current=$lock->fetch();
             if(!is_array($current))return null;
+
+            $admitted=snmp_network_delivery_admitted($transactionPdo,$tenantId,(int)$candidate['network_alert_id'],
+                (string)$candidate['event'],false,$admission,new DateTimeImmutable($now,new DateTimeZone('UTC')));
+            if($admitted===null){
+                $hold=tenant_prepare($transactionPdo,"UPDATE network_alert_deliveries SET next_try_at=?,
+                    last_error='SNMP admission temporarily unreadable' WHERE tenant_id=? AND id=? AND status='pending'",$tenantId);
+                $hold->execute([(new DateTimeImmutable($now,new DateTimeZone('UTC')))->modify('+60 seconds')->format('Y-m-d H:i:s'),
+                    $tenantId,(int)$candidate['id']]);return 'held';
+            }
+            if($admitted===false){
+                $skip=tenant_prepare($transactionPdo,"UPDATE network_alert_deliveries SET status='skipped',
+                    last_error='Outside the current SNMP alerts admission' WHERE tenant_id=? AND id=? AND status='pending'",$tenantId);
+                $skip->execute([$tenantId,(int)$candidate['id']]);return 'skipped';
+            }
 
             $muteReason=alert_workflow_mute_reason($transactionPdo,$tenantId,'network',(int)$candidate['network_alert_id'],$now);
             if($muteReason!==null){$skip=tenant_prepare($transactionPdo,
@@ -279,16 +294,29 @@ function mp_network_alert_dispatch_disabled_sweep(PDO $pdo, int $tenantId): int
 /** Lock, deliver, and update one typed SNMP network-rule outbox row. */
 function mp_network_rule_dispatch_candidate(
     PDO$pdo,int$tenantId,array$candidate,string$now,int$maxTry,string$base,
-    callable$webhookSender,callable$mailSender
+    callable$webhookSender,callable$mailSender,?array$admission=null
 ): ?string {
     $maxTry=max(1,min(1000,$maxTry));
     return mp_active_tenant_write($pdo,$tenantId,
-        static function(PDO$tx)use($tenantId,$candidate,$now,$maxTry,$base,$webhookSender,$mailSender):?string{
+        static function(PDO$tx)use($tenantId,$candidate,$now,$maxTry,$base,$webhookSender,$mailSender,$admission):?string{
             $lock=tenant_prepare($tx,"SELECT id,attempts FROM network_rule_deliveries
                 WHERE id=? AND tenant_id=? AND status='pending'
                   AND (next_try_at IS NULL OR next_try_at<=?) FOR UPDATE",$tenantId);
             $lock->execute([(int)$candidate['id'],$tenantId,$now]);$current=$lock->fetch();
             if(!is_array($current))return null;
+            $admitted=snmp_network_delivery_admitted($tx,$tenantId,(int)$candidate['network_rule_alert_id'],
+                (string)$candidate['event'],true,$admission,new DateTimeImmutable($now,new DateTimeZone('UTC')));
+            if($admitted===null){
+                $hold=tenant_prepare($tx,"UPDATE network_rule_deliveries SET next_try_at=?,
+                    last_error='SNMP admission temporarily unreadable' WHERE tenant_id=? AND id=? AND status='pending'",$tenantId);
+                $hold->execute([(new DateTimeImmutable($now,new DateTimeZone('UTC')))->modify('+60 seconds')->format('Y-m-d H:i:s'),
+                    $tenantId,(int)$candidate['id']]);return 'held';
+            }
+            if($admitted===false){
+                $skip=tenant_prepare($tx,"UPDATE network_rule_deliveries SET status='skipped',
+                    last_error='Outside the current SNMP rules admission' WHERE tenant_id=? AND id=? AND status='pending'",$tenantId);
+                $skip->execute([$tenantId,(int)$candidate['id']]);return 'skipped';
+            }
             $muteReason=alert_workflow_mute_reason($tx,$tenantId,'network_rule',(int)$candidate['network_rule_alert_id'],$now);
             if($muteReason!==null){$skip=tenant_prepare($tx,"UPDATE network_rule_deliveries SET status='skipped',last_error=?
                 WHERE id=? AND tenant_id=? AND status='pending'",$tenantId);
@@ -630,7 +658,7 @@ if ($networkAlertsOn) {
           ORDER BY d.id LIMIT 100",tenant_require());
     $networkSel->execute([tenant_require(),tenant_require(),tenant_require(),tenant_require(),$now]);
     $networkRows=$networkSel->fetchAll();
-    $networkSent=0;$networkFailed=0;$networkRetry=0;$networkSkipped=0;
+    $networkSent=0;$networkFailed=0;$networkRetry=0;$networkSkipped=0;$networkHeld=0;
     foreach($networkRows as$networkCandidate){
         $outcome=mp_network_alert_dispatch_candidate(
             $pdo,tenant_require(),$networkCandidate,$now,$maxTry,$base,
@@ -645,8 +673,9 @@ if ($networkAlertsOn) {
         elseif($outcome==='failed')$networkFailed++;
         elseif($outcome==='retry')$networkRetry++;
         elseif($outcome==='skipped')$networkSkipped++;
+        elseif($outcome==='held')$networkHeld++;
     }
-    $line("network outbox: sent={$networkSent} retry={$networkRetry} failed={$networkFailed} skipped={$networkSkipped} (scanned=".count($networkRows).')');
+    $line("network outbox: sent={$networkSent} retry={$networkRetry} failed={$networkFailed} held={$networkHeld} skipped={$networkSkipped} (scanned=".count($networkRows).')');
 }
 
 /* ── 2c) Drain typed exact-interface rule deliveries. This family is directly tenant-owned and
@@ -668,14 +697,14 @@ if($networkRulesOn){
           AND rd.status='pending' AND (rd.next_try_at IS NULL OR rd.next_try_at<=?)
         ORDER BY rd.id LIMIT 100",tenant_require());
     $ruleSel->execute([tenant_require(),tenant_require(),tenant_require(),tenant_require(),$now]);
-    $ruleRows=$ruleSel->fetchAll();$ruleSent=0;$ruleFailed=0;$ruleRetry=0;$ruleSkipped=0;
+    $ruleRows=$ruleSel->fetchAll();$ruleSent=0;$ruleFailed=0;$ruleRetry=0;$ruleSkipped=0;$ruleHeld=0;
     foreach($ruleRows as$ruleCandidate){$outcome=mp_network_rule_dispatch_candidate(
         $pdo,tenant_require(),$ruleCandidate,$now,$maxTry,$base,
         static function(string$target,string$subject,string$body,?string&$err):bool{return webhook_send($target,$subject,$body,$err);},
         static function(array$to,string$subject,string$body,?string&$err):bool{return mailer_send($to,$subject,$body,$err);}
     );if($outcome==='sent')$ruleSent++;elseif($outcome==='failed')$ruleFailed++;
-      elseif($outcome==='retry')$ruleRetry++;elseif($outcome==='skipped')$ruleSkipped++;}
-    $line("network rule outbox: sent={$ruleSent} retry={$ruleRetry} failed={$ruleFailed} skipped={$ruleSkipped} (scanned=".count($ruleRows).')');
+      elseif($outcome==='retry')$ruleRetry++;elseif($outcome==='skipped')$ruleSkipped++;elseif($outcome==='held')$ruleHeld++;}
+    $line("network rule outbox: sent={$ruleSent} retry={$ruleRetry} failed={$ruleFailed} held={$ruleHeld} skipped={$ruleSkipped} (scanned=".count($ruleRows).')');
 }
 
 if ($tenantFailures > 0) {

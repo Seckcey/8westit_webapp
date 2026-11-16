@@ -174,10 +174,13 @@ and source-bound readback, not an unimplemented dedicated monitoring page.
 
 These notes change how the activation above is operated; they record no new production change.
 
-- **Extras stop health by design, and now say so.** Turning on any other `network_snmp`
-  switch while ongoing monitoring is admitted turns health polling off for every device. That
-  stopped RPM's monitoring for about 40 hours on 2026-11-11. Administrators now see a warning
-  naming the switch, and the controller audits print a `snmp-monitoring-gate:` line.
+- **Health blockers and notification warnings are separate.** Historically, turning on another `network_snmp`
+  switch blocked ongoing health; that stopped RPM's monitoring for about 40 hours on 2026-11-11.
+  Port listing and link mapping still require their opt-ins to keep health polling allowed.
+  Literal-true alert/rule switches without opt-ins now report non-blocking `on_without_opt_in`
+  warnings; rules lacking interface collection report `interfaces_required`. Health continues in
+  both cases, while notification consumers enforce their own opt-ins. Administrators see health
+  blockers, and controller audits print blockers and warnings in a `snmp-monitoring-gate:` line.
 - **Port listing has its own step.** `interfaces_enabled` may run beside ongoing health only after
   `enable-interfaces` records a per-device opt-in in the admission; `disable-interfaces` is the
   inverse. Both write audit rows. See
@@ -185,7 +188,14 @@ These notes change how the activation above is operated; they record no new prod
 - **Link mapping has its own step too.** `enable-lldp` and `disable-lldp` do the same for
   `lldp_topology_enabled`, with their own opt-in and audit rows and no dependency on port listing.
   See [link mapping beside ongoing monitoring](../SNMP_HEALTH_PILOT_CONTROLLER.md#link-mapping-beside-ongoing-monitoring).
-  Discovery stays off and keeps its hard interlock.
+  Scanning now follows the separately documented per-client consent path.
+- **Alerts and rules have their own steps.** The sample ships both switches on. With an existing
+  admission, `enable-alerts` and `enable-rules` add exact device opt-ins before opening the switches;
+  rules require interfaces for the same devices and history schema. Evaluation and delivery stay
+  inside the admission's tenant/client. Fresh evidence windows prevent a burst from the disabled
+  gap. Disable rules before interfaces; after Stop, restore interfaces/LLDP and then alerts/rules.
+  See the [release and switch-on recipe](SNMP_ALERTS_RULES_RELEASE.md). This note records source
+  behavior, not new production activation or acceptance.
 - **The rollup job is not scheduled by any release.** The natural rollups above ran on the host of
   that time. `cron/snmp_health_rollup.php --apply` must have its own cron line on the current
   production host; nothing in the repository installs or proves it. See

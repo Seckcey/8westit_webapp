@@ -41,6 +41,31 @@ function snmp_network_db_tx(PDO $pdo, int $tenantId, callable $work)
     }
 }
 
+
+function snmp_network_db_admission(int$tenantId,DateTimeImmutable$at):array
+{
+ $one=$tenantId===1;
+ return ['kind'=>'milepost-snmp-health-pilot-v1','status'=>'active','tenant_id'=>$tenantId,
+  'client_id'=>$one?101:201,'agent_id'=>$one?1101:2101,'duration_hours'=>24,
+  'started_at'=>$at->modify('-1 hour')->format('Y-m-d\TH:i:s\Z'),
+  'expires_at'=>$at->modify('+23 hours')->format('Y-m-d\TH:i:s\Z'),
+  'targets'=>[['profile_id'=>$one?100:200,'collector_id'=>$one?100:200,'device_id'=>$one?10001:20001,
+   'ip'=>$one?'192.168.1.10':'192.168.2.10','credential_id'=>1,'protocol_version'=>'v3','security_level'=>'auth_priv',
+   'auth_protocol'=>'sha1','privacy_protocol'=>'aes128','polling_interval_sec'=>300]]];
+}
+function snmp_network_db_transition(...$args):string
+{
+ $at=new DateTimeImmutable($args[9],new DateTimeZone('UTC'));
+ return snmp_network_alert_transition(...array_merge($args,[snmp_network_db_admission($args[1],$at),$at]));
+}
+
+
+function snmp_network_db_dispatch(...$args):?string
+{
+ $at=new DateTimeImmutable($args[3],new DateTimeZone('UTC'));
+ return mp_network_alert_dispatch_candidate(...array_merge($args,[snmp_network_db_admission($args[1],$at)]));
+}
+
 /** Real connection with a narrow lifecycle metadata fault for retirement rollback proof. */
 final class SnmpNetworkLifecycleProbeFailurePdo extends PDO
 {
@@ -161,12 +186,12 @@ try {
         && (int)$pdo->query('SELECT COUNT(*) FROM network_alert_policies')->fetchColumn() === 0
         && (int)$pdo->query('SELECT COUNT(*) FROM network_alerts')->fetchColumn() === 0);
 
-    $absent = snmp_network_db_tx($pdo, 1, static fn() => snmp_network_alert_transition(
+    $absent = snmp_network_db_tx($pdo, 1, static fn() => snmp_network_db_transition(
         $GLOBALS['pdo'], 1, 100, 10001, 1, 'degraded', 'unreachable', 3, 'timeout',
         '2026-08-14 20:00:00', true
     ));
     $pdo->exec("INSERT INTO network_alert_policies(tenant_id,device_id) VALUES(1,10001)");
-    $disabled = snmp_network_db_tx($pdo, 1, static fn() => snmp_network_alert_transition(
+    $disabled = snmp_network_db_tx($pdo, 1, static fn() => snmp_network_db_transition(
         $GLOBALS['pdo'], 1, 100, 10001, 2, 'degraded', 'unreachable', 3, 'timeout',
         '2026-08-14 20:01:00', true
     ));
@@ -175,7 +200,7 @@ try {
         && (int)$pdo->query('SELECT COUNT(*) FROM network_alerts')->fetchColumn() === 0);
 
     $pdo->exec('UPDATE network_alert_policies SET is_enabled=1,notifications_enabled=1 WHERE tenant_id=1');
-    $opened = snmp_network_db_tx($pdo, 1, static fn() => snmp_network_alert_transition(
+    $opened = snmp_network_db_tx($pdo, 1, static fn() => snmp_network_db_transition(
         $GLOBALS['pdo'], 1, 100, 10001, 3, 'degraded', 'unreachable', 3, 'timeout',
         '2026-08-14 20:02:00', true
     ));
@@ -198,7 +223,7 @@ try {
     } catch (PDOException $e) { $duplicateActiveRejected = true; }
     snmp_network_db_t('generated active key refuses a second active device incident', $duplicateActiveRejected);
 
-    $replayed = snmp_network_db_tx($pdo, 1, static fn() => snmp_network_alert_transition(
+    $replayed = snmp_network_db_tx($pdo, 1, static fn() => snmp_network_db_transition(
         $GLOBALS['pdo'], 1, 100, 10001, 3, 'unreachable', 'unreachable', 3, 'timeout',
         '2026-08-14 20:02:00', true
     ));
@@ -222,16 +247,16 @@ try {
         (int)$pdo->query("SELECT COUNT(*) FROM network_alerts
             WHERE id=$alertId AND status='acked' AND acked_at IS NOT NULL AND acked_by IS NULL")->fetchColumn() === 1);
 
-    $updated = snmp_network_db_tx($pdo, 1, static fn() => snmp_network_alert_transition(
+    $updated = snmp_network_db_tx($pdo, 1, static fn() => snmp_network_db_transition(
         $GLOBALS['pdo'], 1, 100, 10001, 4, 'unreachable', 'unreachable', 4, 'transport_error',
         '2026-08-14 20:03:00', true
     ));
     $pdo->exec('UPDATE network_alert_policies SET is_enabled=0,notifications_enabled=0 WHERE tenant_id=1');
-    $resolved = snmp_network_db_tx($pdo, 1, static fn() => snmp_network_alert_transition(
+    $resolved = snmp_network_db_tx($pdo, 1, static fn() => snmp_network_db_transition(
         $GLOBALS['pdo'], 1, 100, 10001, 5, 'unreachable', 'reachable', 0, 'none',
         '2026-08-14 20:04:00', true
     ));
-    $recoveryReplay = snmp_network_db_tx($pdo, 1, static fn() => snmp_network_alert_transition(
+    $recoveryReplay = snmp_network_db_tx($pdo, 1, static fn() => snmp_network_db_transition(
         $GLOBALS['pdo'], 1, 100, 10001, 5, 'reachable', 'reachable', 0, 'none',
         '2026-08-14 20:04:00', true
     ));
@@ -249,7 +274,7 @@ try {
         FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='forced outbox failure'");
     $rolledBack = false;
     try {
-        snmp_network_db_tx($pdo, 1, static fn() => snmp_network_alert_transition(
+        snmp_network_db_tx($pdo, 1, static fn() => snmp_network_db_transition(
             $GLOBALS['pdo'], 1, 100, 10001, 6, 'degraded', 'unreachable', 3, 'protocol_error',
             '2026-08-14 20:05:00', true
         ));
@@ -257,7 +282,7 @@ try {
     $pdo->exec('DROP TRIGGER fail_network_alert_delivery');
     snmp_network_db_t('outbox failure rolls back the new incident atomically',
         $rolledBack && (int)$pdo->query('SELECT COUNT(*) FROM network_alerts')->fetchColumn() === $beforeRollback);
-    $retryOpened = snmp_network_db_tx($pdo, 1, static fn() => snmp_network_alert_transition(
+    $retryOpened = snmp_network_db_tx($pdo, 1, static fn() => snmp_network_db_transition(
         $GLOBALS['pdo'], 1, 100, 10001, 6, 'degraded', 'unreachable', 3, 'protocol_error',
         '2026-08-14 20:05:00', true
     ));
@@ -265,7 +290,7 @@ try {
         $retryOpened === 'opened'
         && (int)$pdo->query("SELECT COUNT(*) FROM network_alerts WHERE tenant_id=1 AND status='open'")->fetchColumn() === 1);
 
-    $dispatchCandidate=$pdo->query("SELECT d.id,d.event,d.channel,d.target,d.attempts,
+    $dispatchCandidate=$pdo->query("SELECT d.id,d.network_alert_id,d.event,d.channel,d.target,d.attempts,
             na.device_id,na.severity,na.message,na.opened_at,na.resolved_at,
             nd.sys_name,nd.vendor,nd.model,c.name AS client_name,s.name AS site_name,
             '192.168.1.10' AS ip_address
@@ -278,7 +303,7 @@ try {
         ORDER BY d.id DESC LIMIT 1")->fetch();
     $dispatchNow=gmdate('Y-m-d H:i:s');
     tenant_bind(1);
-    $dispatchRetry=mp_network_alert_dispatch_candidate(
+    $dispatchRetry=snmp_network_db_dispatch(
         $pdo,1,$dispatchCandidate,$dispatchNow,3,'https://milepost.example',
         static function(string$_target,string$_subject,string$_body,?string&$err):bool{$err='not used';return false;},
         static function(array$_to,string$_subject,string$_body,?string&$err):bool{$err='temporary';return false;}
@@ -288,7 +313,7 @@ try {
     $pdo->exec("UPDATE network_alert_deliveries SET next_try_at='$dispatchNow' WHERE id=$dispatchId");
     $dispatchCandidate['attempts']=1;
     tenant_bind(1);
-    $dispatchSent=mp_network_alert_dispatch_candidate(
+    $dispatchSent=snmp_network_db_dispatch(
         $pdo,1,$dispatchCandidate,$dispatchNow,3,'https://milepost.example',
         static function(string$_target,string$_subject,string$_body,?string&$err):bool{return true;},
         static function(array$to,string$subject,string$body,?string&$err):bool{
@@ -302,7 +327,7 @@ try {
         &&(int)$pdo->query("SELECT COUNT(*) FROM network_alert_deliveries
             WHERE id=$dispatchId AND status='sent' AND attempts=2 AND sent_at IS NOT NULL")->fetchColumn()===1);
 
-    $disabledUpdate = snmp_network_db_tx($pdo, 1, static fn() => snmp_network_alert_transition(
+    $disabledUpdate = snmp_network_db_tx($pdo, 1, static fn() => snmp_network_db_transition(
         $GLOBALS['pdo'], 1, 100, 10001, 7, 'unreachable', 'unreachable', 4, 'timeout',
         '2026-08-14 20:06:00', false
     ));
@@ -400,7 +425,7 @@ try {
                    '2026-08-14 20:05:30','2026-08-14 20:05:30')");
     } catch (PDOException $e) { $crossPolicyRejected = true; }
     snmp_network_db_t('incident policy ownership cannot cross tenant or device lineage', $crossPolicyRejected);
-    $tenantTwo = snmp_network_db_tx($pdo, 2, static fn() => snmp_network_alert_transition(
+    $tenantTwo = snmp_network_db_tx($pdo, 2, static fn() => snmp_network_db_transition(
         $GLOBALS['pdo'], 2, 200, 20001, 20, 'degraded', 'unreachable', 3, 'timeout',
         '2026-08-14 20:08:00', true
     ));

@@ -98,7 +98,8 @@ snmp_controller_t('config CAS binds directory, inode, metadata, link count, size
  &&!snmp_health_pilot_config_snapshot_matches($snapshot,array_replace($snapshot,['ino'=>4]))
  &&!snmp_health_pilot_config_snapshot_matches($snapshot,array_replace($snapshot,['dir_ino'=>4]))
  &&!snmp_health_pilot_config_snapshot_matches($snapshot,array_replace($snapshot,['nlink'=>2]))
- &&!snmp_health_pilot_config_snapshot_matches($snapshot,array_replace($snapshot,['sha256'=>str_repeat('c',64)])));
+ &&!snmp_health_pilot_config_snapshot_matches($snapshot,array_replace($snapshot,['sha256'=>str_repeat('c',64)]))
+ &&!snmp_health_pilot_config_snapshot_matches($snapshot,array_replace($snapshot,['acl'=>'user:65534:r--'])));
 
 $syncLog=[];
 snmp_health_pilot_directory_sync($tmp,static function(string$directory)use(&$syncLog):bool{$syncLog[]=$directory;return true;});

@@ -417,7 +417,7 @@ try{
 
     $ruleEvidenceRun=static function(
         int$generation,string$operStatus,bool$allowOpen,DateTimeImmutable$at
-    )use($pdo):array{
+    )use($pdo,$window):array{
         $stamp=$at->format('Y-m-d H:i:s');
         if(!$pdo->beginTransaction())throw new RuntimeException('rule clear fixture transaction failed');
         try{
@@ -429,7 +429,7 @@ try{
                     is_present=1,missing_since=NULL,counter_observed_at=?,last_seen_at=?,updated_at=?
                 WHERE tenant_id=1 AND device_id=1000 AND if_index=1");
             $up->execute([$runId,$operStatus,$stamp,$stamp,$stamp]);
-            $result=snmp_network_rules_evaluate_device($pdo,1,1000,$runId,$stamp,$allowOpen);
+            $result=snmp_network_rules_evaluate_device($pdo,1,1000,$runId,$stamp,$allowOpen,$window,$at);
             $finish=$pdo->prepare("UPDATE network_interface_runs SET run_status='completed',interface_count=1,
                     sys_uptime_ticks=400000,report_hash=?,observed_at=?,finished_at=? WHERE id=?");
             $finish->execute([hash('sha256','clear-'.$generation),$stamp,$stamp,$runId]);

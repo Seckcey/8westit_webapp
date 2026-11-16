@@ -540,10 +540,15 @@ return [
         // enable-lldp step has recorded its own per-device opt-in; it never needs interfaces.
         'lldp_topology_enabled'=> false,
         'allow_v2c'         => false,
-        // Server-side incident gate. Exact-device policies and alerts.enabled remain independent.
-        'alerts_enabled'    => false,
-        // Exact-interface threshold rules consume stored evidence only; no new SNMP operation.
-        'rules_enabled'     => false,
+        // Ships ON. For an existing ongoing admission use enable-alerts, which records its own
+        // device opt-in before switching on. Exact-device policies and alerts.enabled still apply.
+        // Start/audit require both notification switches temporarily false; restore using the
+        // controller after start-monitoring. Never flip either switch on over an unopted admission.
+        'alerts_enabled'    => true,
+        // Ships ON. enable-rules requires enable-interfaces for the same devices and history schema.
+        // Rules consume fresh stored evidence only; no new SNMP operation. Disable rules first
+        // before disabling interfaces. See docs/SNMP_HEALTH_PILOT_CONTROLLER.md for Stop/resume.
+        'rules_enabled'     => true,
         'max_profile_hosts' => 4096, // hard implementation ceiling; each saved profile may be lower
         'collector_lease_sec'       => 180, // bounded 60..600; server-issued, renewable lease
         'collector_stale_after_sec' => 180, // bounded 60..900; stale agents cannot win assignment

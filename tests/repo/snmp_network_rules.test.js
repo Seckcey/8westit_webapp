@@ -57,7 +57,7 @@ test('typed-rule migration is additive, directly tenant-owned, and inert', () =>
 test('new incidents require both exact global gates and one exact enabled policy', () => {
   const start = config.indexOf("'network_snmp' => [");
   const block = config.slice(start, config.indexOf('],', start) + 2);
-  assert.match(block, /'rules_enabled'\s*=>\s*false/);
+  assert.match(block, /'rules_enabled'\s*=>\s*true/);
   assert.match(rules, /\(\$networkSettings\['rules_enabled'\]\?\?false\)===true/);
   assert.match(rules, /\(\$alertSettings\['enabled'\]\?\?false\)===true/);
   assert.match(rules, /if\(!\$allowOpen\|\|\(int\)\$next\['breach_streak'\]<\(int\)\$policy\['sustain_count'\]\)continue/);
@@ -103,13 +103,14 @@ test('evaluation shares the fenced interface-report transaction and terminal rep
 
 test('only consecutive valid evidence opens or clears a typed incident', () => {
   assert.match(rules, /\$previousCompletedId=is_array\(\$previous\)[\s\S]*run_status'\]===\'completed\'/);
-  assert.match(rules, /last_interface_run_id'\]===\$previousCompletedId\?\$priorState:null/);
+  assert.match(rules, /last_interface_run_id'\]===\$previousCompletedId\s*&&\(\$since===null\|\|\(string\)\$priorState\['last_evaluated_at'\]>\$since\)\?\$priorState:null/);
   assert.match(rules, /rate_state'\]\?\?''\)!=='current'/);
   assert.match(rules, /reliability_state'\]\?\?''\)!=='current'/);
   assert.match(rules, /if\(\$state==='unknown'[\s\S]*breach_streak'=>0,'clear_streak'=>0/);
   assert.match(rules, /if\(\$state==='hold'\)return\['state'=>'hold','breach_streak'=>0,'clear_streak'=>0/);
   assert.match(rules, /clear_streak'\]>=\(int\)\$policy\['clear_count'\][\s\S]*'recovered'/);
-  assert.match(rules, /'recovered',\$allowOpen\?null:'Stopped because SNMP network rules are disabled'/);
+  assert.match(rules, /\$notify=\$allowOpen&&\(!is_array\(\$active\)\|\|\$since===null\|\|\(string\)\$active\['opened_at'\]>\$since\s*\|\|snmp_network_incident_open_sent\(\$pdo,\$tenantId,\(int\)\$active\['id'\],true\)\)/);
+  assert.match(rules, /'recovered',\$notify\?null:'Outside the current SNMP rules evidence window'/);
   assert.match(rules, /function snmp_network_rules_mark_device_unknown[\s\S]*condition_state=\\'unknown\\'[\s\S]*breach_streak=0/);
 });
 
