@@ -23,6 +23,11 @@ try {
         echo json_encode(['contract'=>MP_CP_CONTEXT,'ok'=>true,'result'=>$result],JSON_THROW_ON_ERROR);
         exit;
     }
+    if($request['action']==='staff_pairing_scope') {
+        $result=mp_ca_staff_pairing_scope(db(),$config,$request['scope'],$request['input']['session_id']);
+        echo json_encode(['contract'=>MP_CP_CONTEXT,'ok'=>true,'result'=>$result],JSON_THROW_ON_ERROR);
+        exit;
+    }
     $scope = mp_cp_binding(db(), $config, $request['scope']);
     $result = tenant_scope($scope['tenant_id'], static function () use ($config, $request, $scope): array {
         return match ($request['action']) {

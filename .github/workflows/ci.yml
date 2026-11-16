@@ -337,7 +337,7 @@ jobs:
           sudo install -d -m 0700 /run/8west-westy-test
           # Each independent synthetic process gets an empty, genuine no-swap tmpfs.
           trap 'if mountpoint -q /run/8west-westy-test; then sudo umount /run/8west-westy-test; fi' EXIT
-          for desktop_suite in customer_access_desktop_mysql_test desktop_simple_signin_mysql_test endpoint_shell_mysql_test endpoint_shell_alert_mysql_test endpoint_terminal_mysql_test desktop_control_v2_mysql_test endpoint_terminal_alert_mysql_test desktop_connection_mysql_test; do
+          for desktop_suite in customer_access_desktop_mysql_test customer_staff_access_mysql_test desktop_simple_signin_mysql_test endpoint_shell_mysql_test endpoint_shell_alert_mysql_test endpoint_terminal_mysql_test desktop_control_v2_mysql_test endpoint_terminal_alert_mysql_test desktop_connection_mysql_test; do
             sudo mount -t tmpfs -o rw,nosuid,nodev,noexec,noswap,mode=0700,size=16m tmpfs /run/8west-westy-test
             sudo chown "$(id -u):$(id -g)" /run/8west-westy-test
             php "portal/tests/${desktop_suite}.php"
