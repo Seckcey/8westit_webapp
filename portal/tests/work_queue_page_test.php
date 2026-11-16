@@ -16,8 +16,8 @@ function queue_check(bool $ok, string $why): void { global $count; if (!$ok) thr
 $root = sys_get_temp_dir() . '/mp-work-queue-page-' . bin2hex(random_bytes(8));
 mkdir($root . '/public', 0700, true); mkdir($root . '/lib', 0700);
 copy(__DIR__ . '/../public/work_queue.php', $root . '/public/work_queue.php');
-foreach (['work_queue', 'operator_language', 'activity_events', 'alert_ignore', 'freshness'] as $lib) copy(__DIR__ . "/../lib/$lib.php", $root . "/lib/$lib.php");
-$written = ['public/work_queue.php', 'lib/work_queue.php', 'lib/operator_language.php', 'lib/activity_events.php', 'lib/alert_ignore.php', 'lib/freshness.php',
+foreach (['work_queue', 'operator_language', 'activity_events', 'alert_ignore', 'freshness', 'suite_preferences'] as $lib) copy(__DIR__ . "/../lib/$lib.php", $root . "/lib/$lib.php");
+$written = ['public/work_queue.php', 'lib/work_queue.php', 'lib/operator_language.php', 'lib/activity_events.php', 'lib/alert_ignore.php', 'lib/freshness.php', 'lib/suite_preferences.php',
     'lib/render.php', 'lib/tenancy.php', 'lib/realtime.php', 'lib/patch.php', 'lib/westy_workflow.php', 'lib/westy_alert_queue.php', 'lib/ai.php', 'run.php'];
 register_shutdown_function(static function () use ($root, $written): void {
     foreach ($written as $file) @unlink($root . '/' . $file);

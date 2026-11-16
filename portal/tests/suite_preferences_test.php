@@ -35,11 +35,11 @@ foreach ([null, 'malformed', [], ['time_format' => '24h']] as $missing) {
     $_SESSION['suite_preferences'] = $missing;
     preference_check(mp_display_time_zone() === 'America/Los_Angeles', 'missing time zone did not use the suite default');
 }
-foreach (['Europe/London', 'Asia/Tokyo', 'UTC'] as $zone) {
+foreach (['Europe/London', 'Asia/Tokyo', 'Etc/GMT+5', 'UTC'] as $zone) {
     $_SESSION['suite_preferences'] = ['time_zone' => $zone];
     preference_check(mp_display_time_zone() === $zone, 'valid preferred time zone was not kept: ' . $zone);
 }
-foreach (['Not/A_Zone', '', 'America/Los Angeles', str_repeat('x', 80), null, 42, ['UTC'], new stdClass()] as $zone) {
+foreach (['Not/A_Zone', '', '+05:00', '+0500', 'America/Los Angeles', str_repeat('x', 80), null, 42, ['UTC'], new stdClass()] as $zone) {
     $_SESSION['suite_preferences'] = ['time_zone' => $zone];
     preference_check(mp_display_time_zone() === 'America/Los_Angeles', 'unusable preferred time zone did not use the suite default');
 }

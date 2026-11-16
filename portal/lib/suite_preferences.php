@@ -17,12 +17,12 @@ function suite_preferences_defaults(array $claims = []): array
     ];
 }
 
-/** The person's valid display zone, or the suite default when preferences are missing or unusable. */
+/** The person's named display zone, or the suite default when preferences are missing or unusable. */
 function mp_display_time_zone(?array $preferences = null): string
 {
     $preferences ??= is_array($_SESSION['suite_preferences'] ?? null) ? $_SESSION['suite_preferences'] : [];
     $zone = $preferences['time_zone'] ?? null;
-    if (is_string($zone) && $zone !== '') {
+    if (is_string($zone) && in_array($zone, DateTimeZone::listIdentifiers(DateTimeZone::ALL_WITH_BC), true)) {
         try {
             new DateTimeZone($zone);
             return $zone;
