@@ -8,7 +8,7 @@ Start from **Scripts and fixes → Fix library → Run on several computers**, s
 
 Choose the saved script and client, then select up to 500 computers. Search and the Online/Offline filter narrow the list. **Select matching computers** applies to the visible matches; filtering keeps earlier selections. **Clear selection** clears all of them. Review the selected count before continuing. A mixed-client selection must be split into separate runs.
 
-Choose whether to wait for offline computers or skip those offline when the run is created. The sending deadline can be one hour, four hours, 24 hours or seven days. It limits when work can be sent; already-sent work may start or finish later. You may select one included, compatible computer to try first. The rest wait for your review and release. You can send to up to 25 computers at a time, subject to the service's capacity and each computer's other work.
+Choose whether to wait for offline computers or skip those offline when the run is created. The sending deadline can be one hour, four hours, 24 hours or seven days. It limits when work can be sent; already-sent work may start or finish later. You may select one included, compatible computer to try first. The rest wait for you to review the first computer’s result and choose **Run on the remaining computers**. You can send to up to 25 computers at a time, subject to the service's capacity and each computer's other work.
 
 **Review run** shows the version, description, exact script text, hash, approval, selected computers and exclusions. Incompatible computers and offline computers you chose to skip stay in the result list. Review expires after ten minutes. A script, approval or computer-registration change requires a fresh review.
 
@@ -22,9 +22,9 @@ Each computer shows its result or a reason for waiting, such as another job, a c
 
 **Pause sending** holds remaining work. **Cancel remaining work** prevents only work that has not been sent; already-sent scripts may still finish. Both actions preserve results and history.
 
-Sending initially pauses after three failed or unknown outcomes, or 20% of evaluated outcomes, whichever happens first. An early failure can pause it. After reviewing and resuming, the page shows the new sample floor before failure-based pausing applies again. Three new unknown outcomes independently pause sending even before that floor. Resume and pilot release preserve the original deadline and use the current person's own access and Allow/Deny settings alongside the initiator's settings.
+Sending initially pauses after three failed or unknown outcomes, or 20% of evaluated outcomes, whichever happens first. An early failure can pause it. After you review the results and resume, the page shows how many new failed or unknown results would pause sending again. Three new unknown results can pause it sooner. Resuming or running on the remaining computers keeps the original deadline. Each computer uses the access and Allow/Deny settings of both the person who started the run and the person who resumed it or chose to run on the rest.
 
-If you tried one computer first, review its displayed result and output, then choose **Run on the remaining computers**. A failed or unknown first result requires the displayed acknowledgment. Releasing also resumes paused sending.
+If you tried one computer first, review its displayed result and output, then choose **Run on the remaining computers**. A failed or unknown first result requires the displayed acknowledgment. This also resumes paused sending. Both **Resume remaining computers** and **Run on the remaining computers** ask you to confirm how many computers will receive the script. Choosing **Cancel** in that question sends nothing.
 
 ## A changed script
 

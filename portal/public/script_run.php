@@ -9,6 +9,7 @@ script_run_web_head($data?$data['run']['script_name']:'Script run',$user, allowA
 if(!$data) { echo '<p role="alert">'.e($error).'</p>'; layout_footer(true); exit; }
 $r=$data['run']; $totals=$data['totals']; $csrf=csrf_token(); $creator=json_decode($r['creator_snapshot_json'],true) ?: [];
 $admission=json_decode($r['admission_actor_json'],true) ?: [];
+$confirmations=script_run_control_confirmations($r,$data['targets']);
 ?>
 <div class="sr-page" data-script-run="<?= $id ?>" data-active="<?= $data['active']?'1':'0' ?>">
 <section class="card sr-card">
@@ -19,17 +20,19 @@ $admission=json_decode($r['admission_actor_json'],true) ?: [];
   <p class="sr-notice" data-sr-pause-note <?= $r['paused_at']===null?'hidden':'' ?>>Paused. Review failed and unknown results before sending to the remaining computers. Already-sent work may still finish.</p>
   <p data-sr-floor><?= (int)$r['resume_sample_floor']>0?'After resuming or releasing, sending pauses again after 3 new unknown results, or after '.(int)$r['resume_sample_floor'].' failed or unknown results meet the pause threshold.':'Sending pauses at 3 failed or unknown results, or 20% of evaluated outcomes. An early first failure can pause the run.' ?></p>
   <p data-sr-epoch>Since the last review: <?= (int)$data['epoch']['failed'] ?> failed, <?= (int)$data['epoch']['unknown'] ?> unknown, <?= (int)$data['epoch']['received'] ?> results received.</p>
-  <p class="muted">Initiator: <?= e($creator['display_name'] ?: 'Administrator') ?>. Current person sending: <span data-sr-admission-name><?= e($admission['display_name'] ?: 'Administrator') ?></span>. Each person’s own Allow or Deny setting applies to each computer.</p>
+  <p class="muted">Started by <?= e($creator['display_name'] ?: 'Administrator') ?>. Current person sending: <span data-sr-admission-name><?= e($admission['display_name'] ?: 'Administrator') ?></span>. Each person’s own Allow or Deny setting applies to each computer.</p>
   <section class="sr-notice" data-sr-pilot <?= $data['pilot']?'':'hidden' ?>><h3>First computer</h3>
     <p><strong data-sr-pilot-name><?= e($data['pilot']['name'] ?? '') ?></strong> — <span data-sr-pilot-result><?= e($data['pilot']['label'] ?? '') ?></span></p>
     <p data-sr-pilot-reason><?= e($data['pilot']['reason'] ?? '') ?></p>
     <a data-sr-pilot-output <?= !empty($data['pilot']['output_available'])?'':'hidden' ?> href="script_run_output.php?id=<?= $id ?>&amp;computer=<?= (int)($data['pilot']['agent_id'] ?? 0) ?>">View the first computer’s output</a>
-    <p data-sr-pilot-wait <?= in_array($r['phase'],['pilot','awaiting_release'],true) && $totals['pending']>0?'':'hidden' ?>>The remaining computers wait for you to review this result and release them. Releasing also resumes paused sending.</p>
+    <p data-sr-pilot-wait <?= in_array($r['phase'],['pilot','awaiting_release'],true) && $totals['pending']>0?'':'hidden' ?>>The remaining computers wait for you to review the first computer’s result and choose Run on the remaining computers. This also resumes paused sending.</p>
   </section>
   <?php if (!script_runs_enabled()): ?><div class="sr-notice">Sending is currently disabled. You can still read results and cancel remaining work.</div><?php endif; ?>
   <div class="sr-actions">
   <?php foreach(['resume'=>'Resume remaining computers','release'=>'Run on the remaining computers','pause'=>'Pause sending','cancel'=>'Cancel remaining work'] as $action=>$label): ?>
-    <form method="post" action="api/script_runs.php" data-sr-control="<?= $action ?>" <?= !$data['can_'.$action]?'hidden':'' ?> <?= $action==='cancel'?'data-confirm="Cancel remaining work?" data-confirm-body="Only work that has not been sent is cancelled. Already-sent scripts may still start or finish later." data-confirm-ok="Cancel remaining work" data-confirm-danger':'' ?>>
+    <form method="post" action="api/script_runs.php" data-sr-control="<?= $action ?>" <?= !$data['can_'.$action]?'hidden':'' ?>
+      <?php if (isset($confirmations[$action])): ?>data-confirm="<?= e($confirmations[$action]) ?>" data-confirm-body="Already-sent scripts will not be sent again. The original sending deadline still applies." data-confirm-ok="<?= e($label) ?>"
+      <?php elseif ($action==='cancel'): ?>data-confirm="Cancel remaining work?" data-confirm-body="Only work that has not been sent is cancelled. Already-sent scripts may still start or finish later." data-confirm-ok="Cancel remaining work" data-confirm-danger<?php endif; ?>>
       <input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="<?= $action ?>"><input type="hidden" name="id" value="<?= $id ?>"><input type="hidden" name="revision" value="<?= (int)$r['revision'] ?>">
       <?php if ($action==='release'): ?><label class="sr-ack"><input type="checkbox" name="acknowledge" value="1"> I reviewed the first computer’s result, including any failure or unknown outcome.</label><?php endif; ?>
       <button class="btn <?= in_array($action,['resume','release'],true)?'btn-primary':($action==='cancel'?'btn-danger':'btn-ghost') ?>" <?= in_array($action,['resume','release'],true)&&!script_runs_enabled()?'disabled':'' ?>><?= e($label) ?></button>

@@ -86,7 +86,8 @@
       const td = document.createElement('td'); td.dataset.label = label; row.append(td); return td;
     };
     const render = data => {
-      if (!Array.isArray(data.rows) || !data.totals || !data.epoch || !Number.isInteger(data.revision)) throw new Error('Invalid refresh');
+      if (!Array.isArray(data.rows) || !data.totals || !data.epoch || !Number.isInteger(data.revision)
+          || !data.confirmations || ['resume', 'release'].some(action => typeof data.confirmations[action] !== 'string')) throw new Error('Invalid refresh');
       // Reuse rows and output links so keyboard focus survives every refresh.
       data.rows.forEach(item => {
         let row = one(`[data-agent="${Number(item.agent_id)}"]`, body);
@@ -123,7 +124,11 @@
       one('[data-sr-pause-note]', run).hidden = !data.paused;
       one('[data-sr-epoch]', run).textContent = `Since the last review: ${data.epoch.failed} failed, ${data.epoch.unknown} unknown, ${data.epoch.received} results received.`;
       if (data.floor > 0) one('[data-sr-floor]', run).textContent = `Sending pauses again after 3 new unknown results, or after ${data.floor} failed or unknown results meet the pause threshold.`;
-      all('[data-sr-control]', run).forEach(form => { form.hidden = !data[`can_${form.dataset.srControl}`]; });
+      all('[data-sr-control]', run).forEach(form => {
+        const action = form.dataset.srControl;
+        form.hidden = !data[`can_${action}`];
+        if (action === 'resume' || action === 'release') form.dataset.confirm = data.confirmations[action];
+      });
       one('[data-sr-latest]', run).hidden = !data.can_latest;
       all('input[name="revision"]', run).forEach(input => { input.value = String(data.revision); });
       active = data.active; filterRows();

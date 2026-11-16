@@ -26,12 +26,40 @@ sru_check(script_run_target_view($run,array_replace($target,['state'=>'unavailab
 sru_check(script_run_target_view($run,array_replace($target,['state'=>'succeeded','exit_code'=>'0']))['exit']===0,'zero exit remains a number');
 sru_check(str_contains(script_run_target_view($run,array_replace($target,['state'=>'unknown','result_received_at'=>'2026-11-16 00:00:00']))['label'],'without an exit code'),'NULL-exit receipt is not success');
 sru_check(str_contains(script_run_target_view(array_replace($run,['paused_at'=>'2026-11-16']),$target)['label'],'paused'),'pause is visible');
-sru_check(str_contains(script_run_target_view(array_replace($run,['phase'=>'pilot','pilot_agent_id'=>2]),$target)['label'],'pilot'),'pilot remainder visible');
+foreach (['pilot','awaiting_release'] as $phase)
+    sru_check(script_run_target_view(array_replace($run,['phase'=>$phase,'pilot_agent_id'=>2]),$target)['label']==='Waiting for you to run it on the rest','first computer remainder uses plain words');
 foreach(['execution_guard_deny','script_version_changed','script_review_required','computer_busy','stopped','credential_changed']as$reason)
     sru_check(script_run_reason($reason)!=='' && script_run_reason($reason)!==$reason,'plain reason '.$reason);
-foreach(['=cmd()', '+cmd()', '-cmd()', '@cmd()', "\tformula", "\rformula", "\nformula"]as$text)
-    sru_check(script_run_csv_text($text)==="'".$text,'formula neutralized');
-sru_check(script_run_csv_text('Cedar, "Studio"')==='Cedar, "Studio"','ordinary CSV data preserved for fputcsv');
+foreach(['=cmd()', '+cmd()', '-cmd()', '@cmd()', "\tformula", "\rformula", "\nformula",
+    '＝SUM(A1:A2)', '＋cmd()', '－cmd()', '＠cmd()']as$text) {
+    sru_check(script_run_csv_text($text)==="'".$text,'formula neutralized: '.json_encode($text));
+    sru_check(script_run_csv_text(script_run_csv_text($text))==="'".$text,'formula guard does not add a second apostrophe');
+}
+foreach (['Cedar, "Studio"', '', 'Office ＋ laptop', 'Room ＝ 2', 'Ｃｅｄａｒ'] as $text)
+    sru_check(script_run_csv_text($text)===$text,'ordinary CSV data preserved for fputcsv');
+
+$controlTargets=[];
+foreach (['pending','pending','sent','succeeded','failed','unknown','skipped','not_started','unavailable'] as $index=>$state)
+    $controlTargets[]=array_replace($target,['agent_id'=>$index+1,'state'=>$state]);
+foreach (['all','rest','awaiting_release'] as $phase) {
+    $questions=script_run_control_confirmations(array_replace($run,['phase'=>$phase]),$controlTargets);
+    sru_check($questions===['resume'=>'Resume sending to 2 computers?','release'=>'Run on the remaining 2 computers?'],
+        $phase.': confirmations count only never-sent pending computers');
+}
+$questions=script_run_control_confirmations(array_replace($run,['phase'=>'pilot','pilot_agent_id'=>2]),$controlTargets);
+sru_check($questions['resume']==='Resume sending to 1 computer?','resuming the first computer does not promise to send to the rest');
+$questions=script_run_control_confirmations($run,[$target]);
+sru_check($questions===['resume'=>'Resume sending to 1 computer?','release'=>'Run on the remaining 1 computer?'],'one pending computer has singular wording');
+$questions=script_run_control_confirmations($run,[]);
+sru_check($questions===['resume'=>'Resume sending to 0 computers?','release'=>'Run on the remaining 0 computers?'],'no pending work has no sending count');
+$largeTargets=[];
+for($i=1;$i<=500;$i++)$largeTargets[]=array_replace($target,['agent_id'=>$i,'state'=>$i===1?'succeeded':'pending']);
+$questions=script_run_control_confirmations(array_replace($run,['phase'=>'awaiting_release','pilot_agent_id'=>1]),$largeTargets);
+sru_check($questions['release']==='Run on the remaining 499 computers?','maximum first computer release excludes the completed computer');
+$public=script_run_public_snapshot(['run'=>array_replace($run,['admission_actor_json'=>'{}','revision'=>3,'resume_sample_floor'=>0]),
+    'targets'=>$controlTargets,'totals'=>['pending'=>2]]);
+sru_check($public['confirmations']===['resume'=>'Resume sending to 2 computers?','release'=>'Run on the remaining 2 computers?']
+    && !isset($public['run']) && !isset($public['targets']),'refresh carries current confirmation counts without private target details');
 $options=script_run_options([]);
 $targets=[['agent_id'=>1,'compatible'=>true,'online'=>false,'compatibility_reason'=>''],
     ['agent_id'=>2,'compatible'=>false,'online'=>true,'compatibility_reason'=>'platform_not_allowed']];

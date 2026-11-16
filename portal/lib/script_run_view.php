@@ -22,7 +22,7 @@ function script_run_reason(string $reason): string
         'capability_missing', 'capability_changed' => 'The computer cannot currently run this script',
         'agent_version_unsupported' => 'Update the computer’s agent before running this script',
         'computer_busy' => 'Another job is queued or running on this computer',
-        'execution_guard_deny' => 'Execution guard is set to Deny because earlier work has an unknown result. The initiator’s and the person who resumed or released the run’s own settings apply.',
+        'execution_guard_deny' => 'Execution guard is set to Deny because earlier work has an unknown result. The person who started the run and the person who resumed or released it each have their own settings.',
         'script_review_required' => 'The current script needs approval. Review it in Approvals.',
         'script_version_changed' => 'The script changed. Review and use the latest approved version.',
         'script_approval_unavailable' => 'Script approval is currently unavailable',
@@ -64,7 +64,7 @@ function script_run_target_view(array $run, array $target): array
         if ($reason !== '') $label = 'Waiting';
         elseif ($run['paused_at'] !== null) { $label = 'Waiting: run paused'; $reason = 'Review the results before resuming remaining work.'; }
         elseif ($run['phase'] === 'awaiting_release' || ($run['phase'] === 'pilot' && (int)$run['pilot_agent_id'] !== (int)$target['agent_id'])) {
-            $label = 'Waiting for pilot release';
+            $label = 'Waiting for you to run it on the rest';
         }
     }
     if ($state === 'not_started' && in_array($target['reason_code'], ['cancelled','deadline'], true)) $label = $reason;
@@ -140,18 +140,31 @@ function script_run_pause(PDO $pdo, int $id, int $actorId, int $revision): array
     });
 }
 
+function script_run_control_confirmations(array $run, array $targets): array
+{
+    $pending = array_filter($targets, static fn(array $target): bool => $target['state'] === 'pending');
+    $remaining = count($pending);
+    // Resuming before the first result still sends only to the first computer.
+    $resuming = $run['phase'] === 'pilot'
+        ? count(array_filter($pending, static fn(array $target): bool => (int)$target['agent_id'] === (int)$run['pilot_agent_id']))
+        : $remaining;
+    return ['resume'=>'Resume sending to '.$resuming.' '.($resuming === 1 ? 'computer' : 'computers').'?',
+        'release'=>'Run on the remaining '.$remaining.' '.($remaining === 1 ? 'computer' : 'computers').'?'];
+}
+
 function script_run_public_snapshot(array $data): array
 {
     $admission = json_decode($data['run']['admission_actor_json'],true) ?: [];
     return array_intersect_key($data,array_flip(['rows','pilot','totals','epoch','status','active','can_cancel','can_pause','can_resume','can_release','can_latest']))
         + ['revision'=>(int)$data['run']['revision'],'floor'=>(int)$data['run']['resume_sample_floor'],
             'paused'=>$data['run']['paused_at'] !== null,'admission_name'=>($admission['display_name'] ?? '') ?: 'Administrator',
-            'pilot_waiting'=>in_array($data['run']['phase'],['pilot','awaiting_release'],true) && $data['totals']['pending']>0];
+            'pilot_waiting'=>in_array($data['run']['phase'],['pilot','awaiting_release'],true) && $data['totals']['pending']>0,
+            'confirmations'=>script_run_control_confirmations($data['run'], $data['targets'])];
 }
 
 function script_run_csv_text(string $text): string
 {
-    return preg_match('/^[=+\-@\t\r\n]/u',$text) ? "'" . $text : $text;
+    return preg_match('/^[=+\-@\t\r\n＝＋－＠]/u',$text) ? "'" . $text : $text;
 }
 
 function script_run_control_error(string $message): string

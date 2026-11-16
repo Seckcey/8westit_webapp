@@ -1,5 +1,45 @@
 /** Executed against the real pages in the gallery's isolated, synthetic copy. */
 import assert from 'node:assert/strict';
+
+async function cancelRunControl(page, action, question) {
+  const form = page.locator(`[data-sr-control="${action}"]`);
+  const button = form.locator('button');
+  const url = page.url();
+  const apiUrl = new URL('api/script_runs.php', url).href;
+  const posts = [];
+  // Intercept any accidental submission so a broken dialog cannot change the gallery's data.
+  const holdPost = route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    posts.push(route.request().postData());
+    return route.fulfill({status:200, contentType:'text/html', body:'<!doctype html><title>Unexpected submission</title>'});
+  };
+  await page.route(apiUrl, holdPost);
+  const acknowledge = form.locator('input[name="acknowledge"]');
+  const wasAcknowledged = await acknowledge.count() ? await acknowledge.isChecked() : false;
+  try {
+    if (await acknowledge.count()) await acknowledge.check();
+    const fields = await form.evaluate(el => Object.fromEntries(new FormData(el)));
+    assert.equal(await form.getAttribute('data-confirm'), question, `${action} asks with the number of computers still waiting`);
+    assert.equal(await form.getAttribute('data-confirm-ok'), await button.textContent(), `${action} names the confirmed action`);
+    await button.click();
+    const dialog = page.locator('#mp-confirm[open]');
+    await dialog.waitFor({state:'visible'});
+    assert.equal(await dialog.locator('#mp-confirm-title').textContent(), question, `${action} opens the shared dialog`);
+    assert.deepEqual(posts, [], `${action} sends nothing before an answer`);
+    await dialog.getByRole('button', {name:'Cancel', exact:true}).click();
+    await dialog.waitFor({state:'hidden'});
+    // Let the dialog's promise and any submission microtasks finish before checking the request log.
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.deepEqual(posts, [], `cancelling ${action} sends no POST`);
+    assert.equal(page.url(), url, `cancelling ${action} stays on the results`);
+    assert.equal(await button.evaluate(el => el === document.activeElement), true, `${action} returns focus to its button`);
+    assert.deepEqual(await form.evaluate(el => Object.fromEntries(new FormData(el))), fields, `cancelling ${action} leaves the instruction unchanged`);
+  } finally {
+    await page.unroute(apiUrl, holdPost);
+    if (!wasAcknowledged && await acknowledge.count()) await acknowledge.uncheck();
+  }
+}
+
 export async function scriptRunBrowserContracts(page, { screen, state, role, status, response }) {
   if (['automation.php','computers.php','client.php'].includes(screen)) {
     if (role === 'tech') assert.equal(await page.locator('a[href^="script_run_new.php"], [data-sr-computers], [data-sr-computers-choice]').count(),0,'technician has no execution entry point');
@@ -54,6 +94,9 @@ export async function scriptRunBrowserContracts(page, { screen, state, role, sta
     assert.match(await page.locator('.sr-page').textContent(),/Already-sent work keeps its original version/);
   }
   if (screen === 'script_run.php' && state !== 'latest-review') {
+    const control = state === 'paused' ? 'resume' : (state === 'pilot-review' ? 'release' : null);
+    const question = control === 'resume' ? 'Resume sending to 1 computer?' : 'Run on the remaining 2 computers?';
+    if (control) await cancelRunControl(page, control, question);
     const rows=page.locator('[data-sr-result]');const before=await rows.count();
     assert.equal(before,4,'every selected computer remains visible');
     await page.locator('[data-sr-result-filter]').selectOption('failed');
@@ -71,6 +114,10 @@ export async function scriptRunBrowserContracts(page, { screen, state, role, sta
     assert.equal(snapshot.rows.length,before,'results API accounts for every selected computer');
     assert.equal(Number.isInteger(snapshot.revision),true,'numeric revision reaches the browser');
     await page.waitForFunction(()=>document.querySelector('[data-sr-refresh-status]').textContent.includes('Results updated'));
+    if (control) {
+      assert.equal(snapshot.confirmations[control], question, 'the real API supplies the same current sending count');
+      assert.equal(await page.locator(`[data-sr-control="${control}"]`).getAttribute('data-confirm'), question, 'refresh preserves the shared confirmation');
+    }
     // An invalid response exercises the same failure path without polluting the gallery's
     // genuine HTTP-error inventory with an intentional synthetic 503.
     await page.route('**/api/script_runs.php?id=*',route=>route.fulfill({status:200,contentType:'application/json',body:'{"synthetic_refresh_outage":true}'}));
@@ -87,6 +134,29 @@ export async function scriptRunBrowserContracts(page, { screen, state, role, sta
     if(state==='paused')assert.equal(await page.locator('[data-sr-control="resume"]').isVisible(),true);
     if(state==='changed-version')assert.equal(await page.locator('[data-sr-latest]').isVisible(),true);
     if(state==='pilot-review')assert.equal(await page.locator('[data-sr-control="release"]').isVisible(),true);
+    if (state === 'pilot-review') {
+      // Model a pending computer becoming unavailable between refreshes. The real server helper's
+      // singular/count rules are covered by the PHP UI suite; here the browser must use the new question.
+      const changed = structuredClone(snapshot);
+      const pending = changed.rows.find(row => row.category === 'waiting' && row.sent_at === null);
+      assert.ok(pending, 'release fixture has never-sent work');
+      Object.assign(pending, {category:'not_started', label:'Not started', reason:'Computer re-registered. Select it again in a new run.'});
+      changed.totals.pending--;
+      changed.totals.not_started++;
+      changed.revision++;
+      changed.confirmations = {resume:'Resume sending to 1 computer?', release:'Run on the remaining 1 computer?'};
+      const changedQuestion = route => route.fulfill({status:200, contentType:'application/json', body:JSON.stringify(changed)});
+      await page.route('**/api/script_runs.php?id=*', changedQuestion);
+      try {
+        await page.locator('[data-sr-refresh]').click();
+        await page.waitForFunction(() => document.querySelector('[data-sr-control="release"]').getAttribute('data-confirm') === 'Run on the remaining 1 computer?');
+        await cancelRunControl(page, 'release', changed.confirmations.release);
+      } finally {
+        await page.unroute('**/api/script_runs.php?id=*', changedQuestion);
+      }
+      await page.locator('[data-sr-refresh]').click();
+      await page.waitForFunction(() => document.querySelector('[data-sr-control="release"]').getAttribute('data-confirm') === 'Run on the remaining 2 computers?');
+    }
   }
   if(screen==='script_run_output.php') {
     assert.equal(await page.evaluate(()=>window.scriptRunUnsafe),undefined,'output is plain escaped text');
