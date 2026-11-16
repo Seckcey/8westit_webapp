@@ -24,7 +24,8 @@ try {
         exit;
     }
     if($request['action']==='access_resolve') {
-        $result=mp_ca_access_resolve(db(),$config,$request['scope'],$request['input']['provider_slug'],$request['input']['customer_id']);
+        $result=mp_ca_access_resolve(db(),$config,$request['scope'],$request['input']['provider_slug'],$request['input']['customer_id'],
+            ($request['input']['use']??false)===true);
         echo json_encode(['contract'=>MP_CP_CONTEXT,'ok'=>true,'result'=>$result],JSON_THROW_ON_ERROR);
         exit;
     }

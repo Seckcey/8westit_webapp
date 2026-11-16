@@ -91,7 +91,8 @@ const MP_CA_AUTO_ROLES = [
 /** The customer role an actor's own provider staff role gives, or null when it gives none. */
 function mp_ca_auto_role(PDO $pdo,array $config,string $providerSlug,string $identityTenantSlug,string $identityRole): ?string
 {
-    // customer_portal.staff_auto_access turns it off without a rollback; absent means on.
+    // customer_portal.staff_auto_access turns it off without a rollback; absent means on. Anything
+    // but true (false or a malformed value) switches off automatic access only, never the portal.
     if(($config['staff_auto_access']??true)!==true)return null;
     if($identityTenantSlug!==$providerSlug || !isset(MP_CA_AUTO_ROLES[$identityRole]))return null;
     return mp_ca_provider_allowed($pdo,$config,['provider_slug'=>$providerSlug]) ? MP_CA_AUTO_ROLES[$identityRole] : null;
@@ -285,10 +286,11 @@ function mp_ca_staff_pairing_scope(PDO $pdo,array $config,array $actor,string $s
 
 /**
  * The actor's current access to one customer, without a list: Safeharbor rechecks a selected
- * customer with this on each page, so access never depends on the fifty-choice list. A recheck,
- * not a use: it is not audited. Refused when the actor has no current access to that customer.
+ * customer with this on each page, so access never depends on the fifty-choice list. A recheck is
+ * not a use and is not audited; with $use (the person just chose this customer) automatic access is
+ * audited once. Refused when the actor has no current access to that customer.
  */
-function mp_ca_access_resolve(PDO $pdo,array $config,array $actor,string $providerSlug,string $customerId): array
+function mp_ca_access_resolve(PDO $pdo,array $config,array $actor,string $providerSlug,string $customerId,bool $use=false): array
 {
     mp_ca_actor($actor); mp_cp_authorized($actor);
     $q=$pdo->prepare("SELECT id,slug FROM tenants WHERE slug=? AND status='active'");
@@ -309,7 +311,8 @@ function mp_ca_access_resolve(PDO $pdo,array $config,array $actor,string $provid
             return ['slug'=>$slug,'choice'=>$choice];
         });
         $scope=mp_ca_choice_scope($actor,$providerSlug,$customerId,(string)$target['slug'],$target['choice']);
-        mp_cp_binding($pdo,$config,$scope,false,false);
+        // `use`: the person chose this customer (picker or Connect), so automatic access is audited once.
+        mp_cp_binding($pdo,$config,$scope,false,$use);
         mp_cp_authorized($actor);
         unset($scope['subject'],$scope['session_version']);
         return ['item'=>$scope,'automatic'=>$target['choice']['automatic']];
