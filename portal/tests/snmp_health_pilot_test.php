@@ -320,6 +320,27 @@ snmp_pilot_t('automatic mode exists only for exact-scope stop',
  snmp_health_pilot_cli_parse(['pilot.php','stop','--tenant-id=1','--client-id=1','--agent-id=10','--target=2:3:1:192.168.0.145','--automatic'])!==null
  &&snmp_health_pilot_cli_parse(['pilot.php','audit','--tenant-id=1','--client-id=1','--agent-id=10','--target=2:3:1:192.168.0.145','--automatic'])===null);
 $args=['--tenant-id=1','--client-id=1','--agent-id=10','--target=2:3:1:192.168.0.145'];
+$moveArgs=['pilot.php','move-collector','--tenant-id=1','--client-id=1','--from-agent-id=10','--to-agent-id=28',
+ '--target=2:3:1:192.168.0.145','--target=3:4:2:192.168.0.51'];
+$moveDry=snmp_health_pilot_cli_parse($moveArgs);
+$moveApply=snmp_health_pilot_cli_parse([...$moveArgs,'--confirm=MOVE_SNMP_COLLECTORS_TO_REPLACEMENT_AGENT','--source-retired']);
+snmp_pilot_t('collector move defaults to dry run and requires its exact confirmation to apply',
+ $moveDry!==null&&$moveDry['move']===['to_agent_id'=>28,'source_retired'=>false,'apply'=>false]
+ &&$moveDry['spec']['agent_id']==='10'&&count($moveDry['spec']['targets'])===2
+ &&$moveApply!==null&&$moveApply['move']===['to_agent_id'=>28,'source_retired'=>true,'apply'=>true]);
+snmp_pilot_t('collector move refuses extra, missing, ambiguous and start-only arguments',
+ snmp_health_pilot_cli_parse([...$moveArgs,'--confirm=START_ONGOING_SNMPV3_HEALTH_MONITORING'])===null
+ &&snmp_health_pilot_cli_parse([...$moveArgs,'--confirm='])===null
+ &&snmp_health_pilot_cli_parse([...$moveArgs,'--agent-id=10'])===null
+ &&snmp_health_pilot_cli_parse([...$moveArgs,'--to-agent-id=29'])===null
+ &&snmp_health_pilot_cli_parse([...$moveArgs,'--source-retired','--source-retired'])===null
+ &&snmp_health_pilot_cli_parse([...$moveArgs,'--duration-hours=24'])===null
+ &&snmp_health_pilot_cli_parse([...$moveArgs,'--automatic'])===null
+ &&snmp_health_pilot_cli_parse(array_values(array_filter($moveArgs,static fn($a)=>$a!=='--to-agent-id=28')))===null
+ &&snmp_health_pilot_cli_parse(array_map(static fn($a)=>$a==='--to-agent-id=28'?'--to-agent-id=10':$a,$moveArgs))===null
+ &&snmp_health_pilot_cli_parse(array_map(static fn($a)=>$a==='--to-agent-id=28'?'--to-agent-id=0':$a,$moveArgs))===null
+ &&snmp_health_pilot_cli_parse(array_values(array_filter($moveArgs,static fn($a)=>!str_starts_with($a,'--target='))))===null
+ &&snmp_health_pilot_cli_parse(['pilot.php','audit',...$args,'--source-retired'])===null);
 $monitoringStart=['pilot.php','start-monitoring',...$args];
 $confirmation='--confirm=START_ONGOING_SNMPV3_HEALTH_MONITORING';
 snmp_pilot_t('ongoing monitoring requires a separate explicit start and rejects finite arguments',

@@ -5,7 +5,7 @@ polling off. Use `start-monitoring` for ongoing health monitoring and `start` fo
 
 ## What it protects
 
-- Only the tenant, client, RPM-DC1 agent, profiles, collectors, saved devices, and private IPs named
+- Only the tenant, client, RPM-DC02 agent, profiles, collectors, saved devices, and private IPs named
   in the command can be enabled. The database must show those exact relationships.
 - Each target must have its own saved `/32` profile, collector, device and address. Every SNMP
   profile and collector starts off. An unfinished SNMP operation or a held lease blocks activation.
@@ -89,6 +89,91 @@ rollback below the opt-in schema. Health is then off. This is reported as `admis
 never as "no active admission". The warning goes to admins of the tenant and client that the file
 claims. If the file names no usable owner, only the audit line reports it.
 
+## Replacing the collector computer
+
+The replacement RPM collector is **RPM-DC02 / agent 28**. RPM-DC1 / agent 10 is retired.
+Move only collectors 3 and 4 (profiles 2 and 3); old disabled collector 1 is not part of this move.
+The saved credential is encrypted for its tenant/client, not an agent or site. This mode never
+reads or rewrites its secret. After a separate monitoring start, the existing assignment path
+delivers a fresh, short-lived credential envelope encrypted for the replacement agent.
+
+Finish Stop first using the old `--agent-id=10` if any agent-10 admission or Stop marker remains:
+
+```bash
+sudo /usr/bin/php /srv/8west/apps/milepost/current/cron/snmp_health_pilot.php stop \
+  --tenant-id=1 --client-id=1 --agent-id=10 \
+  --target=2:3:1:192.168.0.145 \
+  --target=3:4:2:192.168.0.51
+```
+
+Verify Stop cleanup before the move. Both named profiles and collectors must be disabled, every
+lease field clear, and their credential tests, discovery, health, interface and LLDP work finished.
+Both computers must belong to this tenant/client. The source must match each non-null profile
+site. If the replacement has no site, the move assigns the one non-null site shared by all named
+profiles, after verifying that it belongs to the same client. For RPM this is site 1,
+"9647 Prospect Dr.". The dry-run receipt shows this as `site_assignment` with `status: "would_assign"`.
+A different existing replacement site or mixed profile sites is refused. A profile with no site
+requires identical source and replacement sites (both null counts as identical); it cannot supply
+an inferred site. The replacement must be unarchived,
+not isolated, recently seen, and advertise `snmp_collector` on stable Windows 1.x at `1.26.24` or
+newer. “Recently seen” uses `collector_stale_after_sec` (default 180 seconds) for both computers.
+A recently seen source requires the explicit `--source-retired` flag, which is recorded in the
+receipt and audit. Use it only when that computer's retirement is intentional.
+
+Dry run (the default; no confirmation or password):
+
+```bash
+sudo flock -n /run/lock/8west-deploy.lock \
+  /usr/bin/php /srv/8west/apps/milepost/current/cron/snmp_health_pilot.php move-collector \
+  --tenant-id=1 --client-id=1 --from-agent-id=10 --to-agent-id=28 \
+  --target=2:3:1:192.168.0.145 \
+  --target=3:4:2:192.168.0.51
+```
+
+After it returns `"ok":true`, apply that same exact scope under the deploy lock:
+
+```bash
+sudo flock -n /run/lock/8west-deploy.lock \
+  /usr/bin/php /srv/8west/apps/milepost/current/cron/snmp_health_pilot.php move-collector \
+  --tenant-id=1 --client-id=1 --from-agent-id=10 --to-agent-id=28 \
+  --target=2:3:1:192.168.0.145 \
+  --target=3:4:2:192.168.0.51 \
+  --confirm=MOVE_SNMP_COLLECTORS_TO_REPLACEMENT_AGENT
+```
+
+Apply rechecks inside one transaction and writes a `snmp_collectors_moved` audit with both agent
+IDs and the exact targets (large scopes split into bounded audit rows). It changes the named
+collectors' `agent_id`, `assigned_at` and `last_success_at` (cleared), and, when needed, assigns the
+replacement's missing `site_id` in that same transaction with a `snmp_collector_site_assigned`
+audit naming the agent and site. The collectors remain disabled, so
+their generated `active_primary_profile_id` remains null. Profile lease generations, credentials,
+saved devices, health history, discovery runs, interfaces and LLDP results retain their identities
+and provenance. An unchanged retry reports `"status":"already_moved"` without another audit or
+assignment-time reset. JSON refusals name the failed preconditions in `failures`.
+
+RPM-DC02's currently empty `local_ip` does not block exact-device health polling. Discovery's
+own-network checks do use that address; this move does not enable scans or alter their rules.
+With the move complete, audit and start with the **new** agent ID:
+
+```bash
+sudo flock -n /run/lock/8west-deploy.lock \
+  /usr/bin/php /srv/8west/apps/milepost/current/cron/snmp_health_pilot.php audit-monitoring \
+  --tenant-id=1 --client-id=1 --agent-id=28 \
+  --target=2:3:1:192.168.0.145 \
+  --target=3:4:2:192.168.0.51
+
+# Only after the audit returns "ok":true:
+sudo flock -n /run/lock/8west-deploy.lock \
+  /usr/bin/php /srv/8west/apps/milepost/current/cron/snmp_health_pilot.php start-monitoring \
+  --tenant-id=1 --client-id=1 --agent-id=28 \
+  --target=2:3:1:192.168.0.145 \
+  --target=3:4:2:192.168.0.51 \
+  --confirm=START_ONGOING_SNMPV3_HEALTH_MONITORING
+```
+
+Observe two fresh, naturally completed polls per target from agent 28 as described below.
+A successful move receipt proves reassignment; it does not prove reachability or resumed polling.
+
 ## Owner commands for the approved RPM scope
 
 The release owner first verifies the deployed source, normal release lock and current collector
@@ -104,7 +189,7 @@ Run the read-only ongoing readiness audit under the host deploy lock.
 ```bash
 sudo flock -n /run/lock/8west-deploy.lock \
   /usr/bin/php /srv/8west/apps/milepost/current/cron/snmp_health_pilot.php audit-monitoring \
-  --tenant-id=1 --client-id=1 --agent-id=10 \
+  --tenant-id=1 --client-id=1 --agent-id=28 \
   --target=2:3:1:192.168.0.145 \
   --target=3:4:2:192.168.0.51
 ```
@@ -114,14 +199,14 @@ Start after the audit returns `"ok":true` for the same scope.
 ```bash
 sudo flock -n /run/lock/8west-deploy.lock \
   /usr/bin/php /srv/8west/apps/milepost/current/cron/snmp_health_pilot.php start-monitoring \
-  --tenant-id=1 --client-id=1 --agent-id=10 \
+  --tenant-id=1 --client-id=1 --agent-id=28 \
   --target=2:3:1:192.168.0.145 \
   --target=3:4:2:192.168.0.51 \
   --confirm=START_ONGOING_SNMPV3_HEALTH_MONITORING
 ```
 
 Verify effective polling with the deployed runtime identity. Observe two naturally completed
-cycles for each selected profile from agent 10. Check that the assigned target, lease generation,
+cycles for each selected profile from agent 28. Check that the assigned target, lease generation,
 accepted result and fresh device sample match each saved device. Confirm `next_poll_at` advances
 according to the profile cadence or the bounded failure backoff, and that no unrelated SNMP work
 or notification was created. A successful start receipt proves admission. The fresh samples and
@@ -146,7 +231,7 @@ named admitted devices (one or both RPM targets), under the deploy flock:
 ```bash
 sudo flock -n /run/lock/8west-deploy.lock \
   /usr/bin/php /srv/8west/apps/milepost/current/cron/snmp_health_pilot.php enable-interfaces \
-  --tenant-id=1 --client-id=1 --agent-id=10 \
+  --tenant-id=1 --client-id=1 --agent-id=28 \
   --target=2:3:1:192.168.0.145 \
   --target=3:4:2:192.168.0.51 \
   --confirm=ENABLE_SNMP_INTERFACES_FOR_ADMITTED_DEVICES
@@ -167,7 +252,7 @@ Disable with the full admitted scope:
 ```bash
 sudo flock -n /run/lock/8west-deploy.lock \
   /usr/bin/php /srv/8west/apps/milepost/current/cron/snmp_health_pilot.php disable-interfaces \
-  --tenant-id=1 --client-id=1 --agent-id=10 \
+  --tenant-id=1 --client-id=1 --agent-id=28 \
   --target=2:3:1:192.168.0.145 \
   --target=3:4:2:192.168.0.51 \
   --confirm=DISABLE_SNMP_INTERFACES_FOR_ADMITTED_DEVICES
@@ -192,7 +277,7 @@ opt-ins must be present. The config must already contain a literal
 ```bash
 sudo flock -n /run/lock/8west-deploy.lock \
   /usr/bin/php /srv/8west/apps/milepost/current/cron/snmp_health_pilot.php enable-lldp \
-  --tenant-id=1 --client-id=1 --agent-id=10 \
+  --tenant-id=1 --client-id=1 --agent-id=28 \
   --target=2:3:1:192.168.0.145 \
   --target=3:4:2:192.168.0.51 \
   --confirm=ENABLE_SNMP_LLDP_FOR_ADMITTED_DEVICES
@@ -201,7 +286,7 @@ sudo flock -n /run/lock/8west-deploy.lock \
 ```bash
 sudo flock -n /run/lock/8west-deploy.lock \
   /usr/bin/php /srv/8west/apps/milepost/current/cron/snmp_health_pilot.php disable-lldp \
-  --tenant-id=1 --client-id=1 --agent-id=10 \
+  --tenant-id=1 --client-id=1 --agent-id=28 \
   --target=2:3:1:192.168.0.145 \
   --target=3:4:2:192.168.0.51 \
   --confirm=DISABLE_SNMP_LLDP_FOR_ADMITTED_DEVICES
@@ -280,7 +365,7 @@ of consent admissions on the server, and changes nothing:
 ```bash
 sudo flock -n /run/lock/8west-deploy.lock \
   /usr/bin/php /srv/8west/apps/milepost/current/cron/snmp_health_pilot.php enable-scanning \
-  --tenant-id=1 --client-id=1 --agent-id=10 \
+  --tenant-id=1 --client-id=1 --agent-id=28 \
   --target=2:3:1:192.168.0.145 \
   --target=3:4:2:192.168.0.51 \
   --check
@@ -296,7 +381,7 @@ Turn it off. This is safe in any state and can be run twice:
 ```bash
 sudo flock -n /run/lock/8west-deploy.lock \
   /usr/bin/php /srv/8west/apps/milepost/current/cron/snmp_health_pilot.php disable-scanning \
-  --tenant-id=1 --client-id=1 --agent-id=10 \
+  --tenant-id=1 --client-id=1 --agent-id=28 \
   --target=2:3:1:192.168.0.145 \
   --target=3:4:2:192.168.0.51 \
   --confirm=DISABLE_SNMP_SCANNING_ALL_CLIENTS
@@ -395,7 +480,7 @@ Stop with the identical scope.
 
 ```bash
 sudo /usr/bin/php /srv/8west/apps/milepost/current/cron/snmp_health_pilot.php stop \
-  --tenant-id=1 --client-id=1 --agent-id=10 \
+  --tenant-id=1 --client-id=1 --agent-id=28 \
   --target=2:3:1:192.168.0.145 \
   --target=3:4:2:192.168.0.51
 ```
