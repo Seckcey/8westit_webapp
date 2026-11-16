@@ -42,10 +42,19 @@ function srr_connection(): SrrObservedPDO
 function srr_snapshot(int $run): array
 {
     global $p;
-    return ['run'=>srm_row('script_runs',$run),'targets'=>srm_targets($run),
+    $parent=srm_row('script_runs',$run);
+    $script=automation_approval_fetch_subject('script',(int)$parent['script_id']);
+    $decisions=automation_approval_decisions_for('script',(int)$parent['script_id']);
+    $fingerprint=$script===null?'':automation_approval_script_fingerprint($script);
+    return ['run'=>$parent,'targets'=>srm_targets($run),
+        'catalog'=>['script_id'=>$parent['script_id'],'catalog_key'=>$script['catalog_key']??null,
+            'catalog_revision'=>$script['catalog_revision']??null,'catalog_imported_at'=>$script['catalog_imported_at']??null,
+            'fingerprint'=>$fingerprint,'frozen_fingerprint_matches'=>hash_equals($parent['approval_fingerprint'],$fingerprint),
+            'approval_state'=>automation_approval_script_state($script,$decisions)],
         'jobs'=>$p->query('SELECT id,script_run_id,status,picked_at FROM jobs ORDER BY id')->fetchAll(),
         'repairs'=>(int)$p->query('SELECT COUNT(*) FROM repair_executions')->fetchColumn(),
-        'audits'=>(int)$p->query('SELECT COUNT(*) FROM audit_log')->fetchColumn()];
+        'audits'=>(int)$p->query('SELECT COUNT(*) FROM audit_log')->fetchColumn(),
+        'in_transaction'=>$p->inTransaction()];
 }
 function srr_held(int $run, string $label): void
 {
@@ -155,18 +164,30 @@ foreach(['isolated','capability'] as $case) {
 foreach(mp_test_sql_statements(file_get_contents(mp_test_migration('2026-11-04_westy_hardware_outcomes.sql'))) as $sql) {
     if(preg_match('/CREATE TABLE westy_device_cleanup_stops\s*\(/',$sql))$p->exec($sql);
 }
-$p->exec('ALTER TABLE scripts ADD catalog_key VARCHAR(64) NULL');
-sra_reset();$p->exec("UPDATE scripts SET catalog_key='maint_clear_temp' WHERE id=3");sra_approve();$run=sra_seed();
+// Use the real all-or-none provenance schema. A key alone makes approval malformed,
+// so that fixture would stop at script_review_required before reaching the Stop reason.
+mp_test_execute_sql_file($p,mp_test_migration('2026-08-21_script_catalog_provenance.sql'));
+sra_reset();
+$p->exec("UPDATE scripts SET catalog_key='maint_clear_temp',catalog_revision=SHA2('synthetic cleanup revision',256),
+    catalog_imported_at='2026-11-16 00:00:00' WHERE id=3");
+sra_approve();$run=sra_seed();
 $p->exec("UPDATE clients SET suite_customer_id='00000000-0000-4000-8000-000000000010' WHERE id=10");
 $p->exec("INSERT INTO westy_device_cleanup_stops SELECT 1,id,10,'00000000-0000-4000-8000-000000000010',SHA2(agent_uid,256),
     1,1,'synthetic Stop','synthetic owner',7,UTC_TIMESTAMP() FROM agents WHERE id=1");
+$fixture=srr_snapshot($run);
+srm_check($fixture['catalog']['approval_state']===MP_APPROVAL_APPROVED && $fixture['catalog']['frozen_fingerprint_matches']
+    && mp_cleanup_payload_stopped($p,1,$fixture['run']['script_body'])
+    && !mp_cleanup_payload_stopped($p,2,$fixture['run']['script_body']),
+    'cleanup Stop fixture has valid approval and matches only its selected computer',
+    $fixture+['stop'=>mp_cleanup_stop_row($p,1)]);
 srm_check(sra_claim()===null && srm_targets($run)[0]['reason_code']==='stopped','cleanup Stop establishes exact wait',srr_snapshot($run));
 script_run_reconcile($p,$run);srr_held($run,'Stop');
 srm_check(script_run_heartbeat_hint($p,srm_row('agents',2))===1,'one computer Stop does not hold its sibling');
 $p->exec('UPDATE westy_device_cleanup_stops SET stopped=0,revision=2 WHERE agent_id=1');
 script_run_reconcile($p,$run);
 srm_check(script_run_heartbeat_hint($p,srm_row('agents',1))===1 && sra_claim()!==null,'lifting Stop resumes eligibility');
-$p->exec('DELETE FROM westy_device_cleanup_stops');$p->exec('UPDATE scripts SET catalog_key=NULL');
+$p->exec('DELETE FROM westy_device_cleanup_stops');
+$p->exec('UPDATE scripts SET catalog_key=NULL,catalog_revision=NULL,catalog_imported_at=NULL');
 $p->exec('UPDATE clients SET suite_customer_id=NULL');
 
 // Both a changed preference and resolved uncertainty may release Deny; no automatic preference write.

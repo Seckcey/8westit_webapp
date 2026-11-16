@@ -53,9 +53,14 @@ function sra_script(int $id=3): array
 function sra_approve(int $tenant=1, int $script=3, string $decision='approved'): void
 {
     global $p;
+    $row=sra_script($script);$fingerprint=automation_approval_script_fingerprint($row);
+    srm_check(preg_match('/^[a-f0-9]{64}$/D',$fingerprint)===1,'approval fixture has a valid current fingerprint',
+        ['script_id'=>$script,'tenant_id'=>$row['tenant_id'],'fingerprint'=>$fingerprint,
+         'catalog_key'=>$row['catalog_key']??null,'catalog_revision'=>$row['catalog_revision']??null,
+         'catalog_imported_at'=>$row['catalog_imported_at']??null]);
     $q=$p->prepare("INSERT INTO automation_approval_decisions(tenant_id,subject_type,subject_id,fingerprint,decision,decided_by)
         VALUES(?,'script',?,?,?,?)");
-    $q->execute([$tenant,$script,automation_approval_script_fingerprint(sra_script($script)),$decision,$tenant===1?7:9]);
+    $q->execute([$tenant,$script,$fingerprint,$decision,$tenant===1?7:9]);
 }
 function sra_seed(int $count=2, array $overrides=[]): int
 {

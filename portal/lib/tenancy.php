@@ -1405,7 +1405,7 @@ function mp_script_run_lifecycle_scope(int $tenantId, callable $body): mixed
  */
 function mp_script_run_lifecycle_validate_links(PDO $pdo, int $tenantId): void
 {
-    if (!$pdo->inTransaction()) throw new LogicException('Lifecycle links require the tenant transaction');
+    if (!$pdo->inTransaction()) throw new LogicException('Lifecycle links require the team transaction');
     mp_script_run_lifecycle_scope($tenantId, static function () use ($pdo, $tenantId): void {
         if (!script_runs_storage_available($pdo)) return; // compatibility was checked before this call
         $q = $pdo->prepare('SELECT j.id FROM jobs j JOIN agents a ON a.id=j.agent_id

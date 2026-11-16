@@ -72,8 +72,18 @@ test('assignment continuity is one audited move and follows actual lifecycle act
   assert.match(move.agent_uid_sha256,/^[a-f0-9]{64}$/);
   const helper=read('portal/lib/repair_reconciliation.php');
   const page=read('portal/public/agent.php');
+  const controls=read('portal/lib/script_run_controls.php');
+  const resetAction=page.slice(page.indexOf("$action === 'reset_token'"),page.indexOf("$action === 'archive'"));
+  const resetHelper=controls.slice(controls.indexOf('function script_run_reset_token('));
+  // The POST stays reset_token; the required token_reset audit moved into the ordered helper.
+  assert.match(resetAction,/\$user\['role'\].*'admin'/);
+  assert.match(resetAction,/require_once __DIR__ \. '\/\.\.\/lib\/script_run_controls\.php'/);
+  assert.match(resetAction,/script_run_reset_token\(db\(\), \$id, \(int\)\$user\['id'\]\)/);
+  assert.match(resetHelper,/script_run_retry_transaction\(/);
+  assert.match(resetHelper,/mp_audit_write\(\$pdo, tenant_require\(\), \$actorId, \$agentId, 'token_reset', '', null, true\)/,
+    'actual administrator lifecycle token_reset remains a required audit in the called helper');
+  assert.match(page,/audit\(\(int\)\$user\['id'\], \$id, 'archive', ''\)/);
   for(const action of ['token_reset','archive']) {
-    assert.ok(page.includes(`'${action}'`),`actual administrator lifecycle ${action} exists`);
     assert.ok(helper.includes(`'${action}'`),`lifecycle ${action} invalidates continuity`);
   }
   assert.match(helper,/repair_reconciliation_context\(\$pdo,\$jobId,false,true,\$snapshot\)/);

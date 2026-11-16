@@ -6,7 +6,7 @@ require_once __DIR__ . '/script_run_lifecycle.php';
 /** Caller owns this tenant's mutex, before any catalog, agent, job or repair lock. */
 function script_run_lock_affected(PDO $pdo, ?int $scriptId = null): array
 {
-    if (!$pdo->inTransaction()) throw new LogicException('Affected runs require the tenant transaction');
+    if (!$pdo->inTransaction()) throw new LogicException('Affected runs require the team transaction');
     if (!script_runs_storage_available($pdo)) {
         // Old schemas with ordinary work remain usable; unrelated tenants never veto them.
         script_runs_assert_legacy_tenant($pdo, tenant_require());
@@ -80,10 +80,10 @@ function script_run_close_sets(PDO $pdo, array $sets, array $jobs, array $repair
 /** Catalog entry points call this before locking the library/decision, never from a callback holding them. */
 function script_run_lock_catalog_roots(PDO $pdo, int $scriptId): array
 {
-    if (!$pdo->inTransaction()) throw new LogicException('Catalog roots require the tenant transaction');
+    if (!$pdo->inTransaction()) throw new LogicException('Catalog roots require the team transaction');
     $q = $pdo->prepare('SELECT id FROM tenants WHERE id=? FOR UPDATE');
     $q->execute([tenant_require()]);
-    if (!$q->fetchColumn()) throw new ScriptRunRefused('Tenant unavailable');
+    if (!$q->fetchColumn()) throw new ScriptRunRefused('Your team is unavailable');
     return script_run_lock_affected($pdo, $scriptId);
 }
 
@@ -304,7 +304,7 @@ function script_run_reset_token(PDO $pdo, int $agentId, int $actorId): bool
 {
     return script_run_retry_transaction($pdo, static function () use ($pdo, $agentId, $actorId): bool {
         $q = $pdo->prepare('SELECT status FROM tenants WHERE id=? FOR UPDATE'); $q->execute([tenant_require()]);
-        if ($q->fetchColumn() !== 'active') throw new ScriptRunRefused('Tenant unavailable');
+        if ($q->fetchColumn() !== 'active') throw new ScriptRunRefused('Your team is unavailable');
         $q = $pdo->prepare('SELECT id FROM agents WHERE id=? AND tenant_id=? FOR UPDATE'); $q->execute([$agentId, tenant_require()]);
         if (!$q->fetchColumn()) return false;
         $actor = tenant_query($pdo, 'SELECT id,tenant_id,role,is_active FROM users WHERE tenant_id=? AND id=? FOR UPDATE',
