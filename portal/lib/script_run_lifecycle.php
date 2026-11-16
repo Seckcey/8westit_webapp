@@ -51,6 +51,33 @@ function script_run_outcomes(array $run, array $targets): array
     return ['totals' => $counts, 'epoch' => $epoch];
 }
 
+/** Retry only known rolled-back database work, never an uncertain commit or an external effect. */
+function script_run_retry_transaction(PDO $pdo, callable $body): mixed
+{
+    if ($pdo->inTransaction()) throw new LogicException('Script-run settlement requires a fresh transaction');
+    for ($attempt = 1; $attempt <= 3; $attempt++) {
+        $committing = false;
+        try {
+            if (!$pdo->beginTransaction()) throw new ScriptRunUnavailable('Script-run transaction unavailable');
+            $result = $body();
+            $committing = true;
+            if (!$pdo->commit()) throw new ScriptRunUnavailable('Script-run commit unavailable');
+            return $result;
+        } catch (Throwable $error) {
+            // 1213 normally rolls back the whole transaction; 1205 normally rolls
+            // back only the statement. Explicitly discard any surviving transaction.
+            if ($pdo->inTransaction() && !$pdo->rollBack()) {
+                throw new ScriptRunUnavailable('Script-run rollback unavailable', 0, $error);
+            }
+            if ($committing || $attempt === 3 || !($error instanceof PDOException)
+                || !in_array((int)($error->errorInfo[1] ?? 0), [1213, 1205], true)) throw $error;
+            // Bounded backoff, outside all locks. Each attempt re-reads current rows/time.
+            usleep($attempt * 20000);
+        }
+    }
+    throw new LogicException('Script-run retry exhausted');
+}
+
 /** No implicit nesting: entering with a prior agent/job lock would invert L4. */
 function script_run_transaction(PDO $pdo, int $runId, callable $body): mixed
 {
@@ -58,8 +85,7 @@ function script_run_transaction(PDO $pdo, int $runId, callable $body): mixed
     $tenantId = tenant_require();
     script_run_id($runId);
     if (!script_runs_storage_available($pdo)) throw new ScriptRunUnavailable('Script-run storage unavailable');
-    if (!$pdo->beginTransaction()) throw new ScriptRunUnavailable('Script-run transaction unavailable');
-    try {
+    return script_run_retry_transaction($pdo, static function () use ($pdo, $tenantId, $runId, $body): mixed {
         $st = $pdo->prepare('SELECT id, status FROM tenants WHERE id=? FOR UPDATE');
         $st->execute([$tenantId]);
         $tenant = $st->fetch(PDO::FETCH_ASSOC);
@@ -73,16 +99,24 @@ function script_run_transaction(PDO $pdo, int $runId, callable $body): mixed
             throw new ScriptRunRefused('Run target storage inconsistent');
         }
         $now = (string)$pdo->query('SELECT UTC_TIMESTAMP()')->fetchColumn();
-        $result = $body($run, $targets, $tenant, $now);
-        if (!$pdo->commit()) throw new ScriptRunUnavailable('Script-run commit unavailable');
-        return $result;
-    } catch (Throwable $error) {
-        if ($pdo->inTransaction()) $pdo->rollBack();
-        throw $error;
-    }
+        return $body($run, $targets, $tenant, $now);
+    });
 }
 
-/** Lock every associated job before any repair row. Missing jobs retain target evidence. */
+/** Receipt locks its child and due siblings only; target summaries already supply all totals. */
+function script_run_receipt_children(array $run, array $targets, array $tenant, string $now, int $jobId): array
+{
+    $closing = $run['closed_at'] !== null || $tenant['status'] !== 'active' || $run['expires_at'] <= $now;
+    return array_values(array_filter($targets, static function (array $target) use ($closing, $now, $jobId): bool {
+        if ($target['job_id'] === null) return false;
+        if ((int)$target['job_id'] === $jobId) return true;
+        if ($target['state'] === 'pending') return $closing;
+        return $target['state'] === 'sent' && $target['result_received_at'] === null
+            && ($target['slot_expires_at'] === null || $target['slot_expires_at'] <= $now);
+    }));
+}
+
+/** Lock selected associated jobs before any repair row. Missing jobs retain target evidence. */
 function script_run_lock_children(PDO $pdo, array $targets): array
 {
     if (!$pdo->inTransaction()) throw new LogicException('Child locks require the ordered run transaction');
@@ -194,6 +228,18 @@ function script_run_close_target(PDO $pdo, array $run, array &$target, ?array $j
         'agent_id' => (int)$target['agent_id'], 'reason' => $reason]);
 }
 
+/** Untrustworthy child storage cannot veto other receipts or authorize writes to that child. */
+function script_run_unavailable_target(PDO $pdo, array $run, array &$target, string $reason, string $now): void
+{
+    $target['state'] = 'unavailable';
+    $target['reason_code'] = $reason;
+    $target['slot_expires_at'] = null;
+    $target['finished_at'] = $now;
+    script_run_store_target($pdo, $target);
+    script_run_audit($pdo, null, null, 'target_closed', ['run_id' => (int)$run['id'],
+        'agent_id' => (int)$target['agent_id'], 'reason' => $reason]);
+}
+
 /** Finish due waits from already locked evidence. No new job and no receipt is invented. */
 function script_run_fold_due(PDO $pdo, array &$run, array &$targets, array $jobs, array $repairs,
     array $tenant, string $now): bool
@@ -206,6 +252,9 @@ function script_run_fold_due(PDO $pdo, array &$run, array &$targets, array $jobs
         $run['closed_at'] = $now; $run['close_reason'] = $close; $run['phase'] = 'closed'; $changed = true;
     }
     foreach ($targets as &$target) {
+        // An omitted sibling is NOT a missing child. Receipts deliberately avoid
+        // locking unrelated healthy/finished children while holding the tenant row.
+        if ($target['job_id'] !== null && !array_key_exists((int)$target['job_id'], $jobs)) continue;
         $job = $jobs[(int)$target['job_id']] ?? null;
         $repair = $repairs[(int)$target['job_id']] ?? null;
         if ($target['state'] === 'pending' && $close !== '') {
@@ -215,9 +264,13 @@ function script_run_fold_due(PDO $pdo, array &$run, array &$targets, array $jobs
             if ($job && script_run_delivery_matches($run, $target, $job, $repair)
                 && in_array($job['status'], ['done', 'error'], true)) {
                 script_run_fold_result($pdo, $run, $target, $job, $now); $changed = true;
-            } elseif ($target['state'] === 'sent' && (!$job || $target['slot_expires_at'] <= $now)) {
-                if ($job && (!script_run_delivery_matches($run, $target, $job, $repair) || !in_array($job['status'], ['running', 'expired'], true))) {
-                    throw new ScriptRunRefused('Delivered child storage inconsistent');
+            } elseif ($target['state'] === 'sent' && (!$job || $target['slot_expires_at'] === null || $target['slot_expires_at'] <= $now)) {
+                if (!$job || !script_run_delivery_matches($run, $target, $job, $repair)
+                    || !in_array($job['status'], ['running', 'expired'], true)) {
+                    script_run_unavailable_target($pdo, $run, $target,
+                        $job ? 'delivery_inconsistent' : 'output_unavailable', $now);
+                    $changed = true;
+                    continue;
                 }
                 if ($job) {
                     $expire = $pdo->prepare("UPDATE jobs SET status='expired', finished_at=COALESCE(finished_at,UTC_TIMESTAMP())
@@ -225,9 +278,9 @@ function script_run_fold_due(PDO $pdo, array &$run, array &$targets, array $jobs
                     $expire->execute([(int)$job['id'], (int)$target['agent_id'], (int)$run['id'], $target['sent_at']]);
                     if ($job['status'] === 'running' && $expire->rowCount() !== 1) throw new ScriptRunRefused('Delivered child changed');
                 }
-                $target['state'] = $job ? 'unknown' : 'unavailable';
-                $target['reason_code'] = $job ? 'result_timeout' : 'output_unavailable';
-                $target['job_status'] = $job ? 'expired' : $target['job_status'];
+                $target['state'] = 'unknown';
+                $target['reason_code'] = 'result_timeout';
+                $target['job_status'] = 'expired';
                 $target['slot_expires_at'] = null;
                 $target['finished_at'] = $now;
                 script_run_store_target($pdo, $target);
@@ -302,19 +355,23 @@ function script_run_receive(PDO $pdo, array $authenticatedAgent, int $jobId, str
             || (int)($authenticatedAgent['tenant_id'] ?? 0) !== tenant_require()) {
             throw new ScriptRunRefused('Receipt authentication changed');
         }
-        [$jobs, $repairs] = script_run_lock_children($pdo, $targets);
         $index = null;
         foreach ($targets as $i => $target) if ((int)$target['agent_id'] === $agentId && (int)$target['job_id'] === $jobId) $index = $i;
-        if ($index === null || !script_run_delivery_matches($run, $targets[$index], $jobs[$jobId] ?? null, $repairs[$jobId] ?? null)) {
-            throw new ScriptRunRefused('Receipt has no committed delivery');
-        }
+        if ($index === null) throw new ScriptRunRefused('Receipt has no committed delivery');
         $target = &$targets[$index];
+        // A committed digest is durable receipt evidence. A lost-response retry
+        // remains a no-write success even after repair/delivery storage changes.
         if ($target['result_sha256'] !== null) {
             if (!hash_equals($target['result_sha256'], $digest)) {
                 script_run_audit($pdo, null, $agentId, 'result_conflict', ['run_id' => (int)$run['id'], 'job_id' => $jobId]);
                 return ['ok' => true, 'conflict' => true];
             }
             return ['ok' => true];
+        }
+        [$jobs, $repairs] = script_run_lock_children($pdo,
+            script_run_receipt_children($run, $targets, $tenant, $now, $jobId));
+        if (!script_run_delivery_matches($run, $target, $jobs[$jobId] ?? null, $repairs[$jobId] ?? null)) {
+            throw new ScriptRunRefused('Receipt has no committed delivery');
         }
         $job = $jobs[$jobId];
         if (!in_array($job['status'], ['running', 'expired', 'done', 'error'], true)) throw new ScriptRunRefused('Job was not delivered');
