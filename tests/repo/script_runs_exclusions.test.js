@@ -6,7 +6,8 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { REPO_ROOT } = require('./_helpers');
 const read = file => fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
-const manifest = JSON.parse(read('portal/tests/script_run_writers.json'));
+const allWriters = JSON.parse(read('portal/tests/script_run_writers.json'));
+const manifest = allWriters.filter(r => r.handling === 'exclude');
 
 test('reviewed inventory covers all 29 direct writers and the joined repair writer', () => {
   assert.equal(manifest.length, 30);
@@ -19,6 +20,17 @@ test('reviewed inventory covers all 29 direct writers and the joined repair writ
     assert.ok(row.sql.endsWith('/*script_run_legacy*/'));
     assert.ok(read(row.file).includes('script_runs_legacy_sql('), row.file);
     assert.ok(row.context === 'route' || row.context.startsWith('route:') || read(row.file).includes(`function ${row.context}(`));
+  }
+});
+
+test('canonical settlement writers have individual reviewed signatures', () => {
+  const canonical = allWriters.filter(r => r.handling === 'canonical_linked');
+  assert.equal(canonical.length, 3);
+  for (const row of canonical) {
+    assert.equal(row.file, 'portal/lib/script_run_lifecycle.php');
+    assert.equal(row.signature, crypto.createHash('sha256').update(row.sql).digest('hex'));
+    assert.match(row.sql, /id=\? and agent_id=\? and script_run_id=\?/);
+    assert.ok(read(row.file).includes(`function ${row.context}(`));
   }
 });
 

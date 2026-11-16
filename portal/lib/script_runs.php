@@ -3,7 +3,8 @@
  * Multi-computer scripts: storage contracts and schema-aware legacy exclusions.
  *
  * No include-time I/O, bootstrap, connection or schema probe.
- * No create/admission/claim/receipt transition or job writer lives in this slice.
+ * No create/admission/claim transition or job writer lives in this foundation.
+ * Installed settlement is explicitly loaded from script_run_lifecycle.php.
  * Snapshots are evidence, not authority: later callers must lock and verify current
  * catalog approval, roles, scope and guards before using them to admit work.
  * Explicit-PDO readers/audit expect the caller's existing bootstrap/tenancy seam.
@@ -344,18 +345,24 @@ function script_run_audit(PDO $pdo, ?int $userId, ?int $agentId, string $event, 
     if (!$pdo->inTransaction()) throw new LogicException('Script-run audit requires the caller transaction');
     $tenantId = tenant_require();
     if (!in_array($event, ['created', 'dispatched', 'released', 'paused', 'resumed', 'withdrawn', 'superseded',
-        'cancelled', 'target_closed', 'result', 'retried', 'exported', 'settled', 'late_result'], true)) {
+        'cancelled', 'target_closed', 'result', 'result_conflict', 'retried', 'exported', 'settled', 'late_result'], true)) {
         throw new InvalidArgumentException('Invalid script-run audit event');
     }
     // Structural allowlist: no script, output, credential, name or free-form data.
-    $numeric = ['run_id', 'job_id', 'script_id', 'source_run_id', 'actor_id', 'creator_id', 'admission_revision',
+    $numeric = ['run_id', 'job_id', 'agent_id', 'script_id', 'source_run_id', 'actor_id', 'creator_id', 'admission_revision',
         'selected', 'runnable', 'skipped', 'remaining', 'failed', 'unknown', 'succeeded', 'received',
-        'evaluated', 'review_epoch', 'floor', 'revision', 'rows'];
+        'evaluated', 'review_epoch', 'floor', 'revision', 'rows', 'sent'];
     foreach ($facts as $key => $value) {
         if ($key === 'decision_id') {
             $facts[$key] = script_run_approval_id($value);
         } elseif (in_array($key, $numeric, true)) {
             if (!is_int($value) || $value < 0 || $value > 4294967295) throw new InvalidArgumentException('Invalid audit count');
+        } elseif ($key === 'exit_code' && ($value === null || (is_int($value) && $value >= -2147483648 && $value <= 2147483647))) {
+            // NULL is evidence of a missing exit, not success; Windows timeout exits can be negative.
+        } elseif ($key === 'job_status' && in_array($value, ['done', 'error'], true)) {
+        } elseif ($key === 'reason' && in_array($value, ['cancelled', 'deadline', 'tenant_access_changed',
+            'script_withdrawn', 'superseded', 'complete', 'result_timeout', 'output_unavailable'], true)) {
+            // Controlled lifecycle vocabulary only, never free-form output or a credential.
         } elseif (in_array($key, ['script_sha256', 'approval_fingerprint'], true) && is_string($value)) {
             script_run_hash($value);
         } else {
@@ -417,4 +424,17 @@ function script_runs_storage_available(PDO $pdo): bool
             || $actual[$key][1] !== $nonUnique) return $cache[$pdo] = false;
     }
     return $cache[$pdo] = true;
+}
+
+/** Current computer history cannot expose a previous tenant's linked output after reassignment. */
+function script_runs_history_filter(PDO $pdo, string $alias = 'jobs'): array
+{
+    if (!in_array($alias, ['jobs', 'j'], true)) throw new InvalidArgumentException('Invalid job history alias');
+    if (!script_runs_job_column($pdo)) return ['sql' => '1=1', 'params' => []];
+    if (!script_runs_storage_available($pdo)) return ['sql' => $alias . '.script_run_id IS NULL', 'params' => []];
+    $sql = '(jobs.script_run_id IS NULL OR EXISTS (SELECT 1 FROM script_run_targets st
+        JOIN script_runs r ON r.id=st.run_id AND r.tenant_id=st.tenant_id
+        WHERE st.tenant_id=? AND r.tenant_id=? AND st.run_id=jobs.script_run_id
+          AND st.agent_id=jobs.agent_id AND st.job_id=jobs.id))';
+    return ['sql' => str_replace('jobs.', $alias . '.', $sql), 'params' => [tenant_require(), tenant_require()]];
 }

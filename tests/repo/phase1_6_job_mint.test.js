@@ -162,6 +162,8 @@ const RAW_INSERT_ALLOWLIST = new Set([
   'portal/tests/bitdefender_deployments_migration_mysql_test.php',
   // Slice 1 schema proof seeds legacy/linked rows only in its CI-only, randomly named scratch DBs.
   'portal/tests/script_runs_mysql_test.php',
+  // Settlement fixtures seed prior delivery only in a random, guarded CI schema.
+  'portal/tests/script_run_lifecycle_mysql_test.php',
   // Included only by the CI-only disposable realtime claim fixture; no computer executes it.
   'portal/tests/script_runs_legacy_mysql_cases.php',
   // The case-recall fixture has only an in-memory SQLite connection and no portal bootstrap.
@@ -203,6 +205,19 @@ test('script-run storage fixtures cannot connect outside disposable CI MySQL', (
   assert.match(source, /CREATE DATABASE/);
   assert.match(source, /foreach \(\$ownedSchemas as \$name\).*DROP DATABASE/);
   assert.equal((stripPhpComments(source).match(/INSERT INTO jobs/gi) || []).length, 2);
+  assert.doesNotMatch(stripPhpComments(source), /\bmp_job_insert\s*\(|\bmp_job_dispatch_rt\s*\(/);
+});
+
+test('script-run settlement fixtures never create work outside disposable CI MySQL', () => {
+  const source = readN('portal/tests/script_run_lifecycle_mysql_test.php');
+  assert.match(source, /PHP_SAPI !== 'cli'/);
+  assert.match(source, /getenv\('CI'\) !== 'true'/);
+  assert.match(source, /\['127\.0\.0\.1', 'localhost'\]/);
+  assert.match(source, /getenv\('MILEPOST_TEST_DB_ALLOW_DROP'\) !== 'YES'/);
+  assert.match(source, /milepost_run_settlement_test_/);
+  assert.match(source, /bin2hex\(random_bytes\(6\)\)/);
+  assert.match(source, /CREATE DATABASE/);
+  assert.match(source, /DROP DATABASE IF EXISTS/);
   assert.doesNotMatch(stripPhpComments(source), /\bmp_job_insert\s*\(|\bmp_job_dispatch_rt\s*\(/);
 });
 

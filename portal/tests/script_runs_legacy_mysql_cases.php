@@ -16,6 +16,8 @@ require_once $root . '/lib/tools.php';
 $inventory = sr_scan_repository(dirname(__DIR__, 2));
 $manifest = json_decode(file_get_contents(__DIR__ . '/script_run_writers.json'), true, 512, JSON_THROW_ON_ERROR);
 sr_scan_verify($inventory, $manifest);
+$legacySignatures = array_column(array_filter($manifest, static fn(array $w): bool => $w['handling'] === 'exclude'), 'signature');
+$inventory = array_values(array_filter($inventory, static fn(array $w): bool => in_array($w['signature'], $legacySignatures, true)));
 $connect = static fn() => new PDO("mysql:host=$host;port=$port;dbname=$schema;charset=utf8mb4", $user, $pass, $opts);
 // Each phase uses a new connection/request: request-local negative probes are never reused across DDL.
 // Ordinary receipts consult the existing attribution table even without multi-computer run storage.
@@ -141,7 +143,7 @@ function sr_linked_routes(string $stage): void
     au_check(jrc_job($id) === $before, "$stage: timeout sweep preserves linked evidence");
     au_check(jrc_claim('synthetic-token-1', (string)$id)['reason'] === 'polling_required', "$stage: forged realtime provenance refused");
     $r = au_page('api/jobs.php', ['method' => 'POST', 'auth' => 'synthetic-token-1'], ['job_id' => $id, 'status' => 'done', 'exit_code' => 0]);
-    au_check(($r['ok'] ?? null) === false && jrc_job($id) === $before, "$stage: linked receipt waits for canonical handler");
+    au_check(($r['ok'] ?? null) === false && jrc_job($id) === $before, "$stage: orphan linked receipt cannot bypass canonical delivery evidence");
     $p->exec('DELETE FROM jobs WHERE id=' . $id);
     sr_service_routes($stage, true);
 }

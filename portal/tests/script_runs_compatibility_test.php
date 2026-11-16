@@ -34,10 +34,14 @@ foreach ([1045, 1205, 1213, 2006] as $error) {
     catch (PDOException $e) { src_check((int)$e->errorInfo[1] === $error, 'unrelated database errors propagate'); }
 }
 $old = new SrProbePdo(1054); $installed = new SrProbePdo();
+src_check(script_runs_history_filter($old) === ['sql'=>'1=1','params'=>[]], 'pre-migration history has no new SQL or binding');
+try { script_runs_history_filter($old, 'jobs; DROP TABLE jobs'); throw new LogicException('Invalid history alias accepted'); }
+catch (InvalidArgumentException) { src_check(true, 'history alias is a closed vocabulary'); }
 $missingId = new SrProbePdo();
 src_check(!script_runs_job_is_linked($missingId, 0, 1) && $missingId->queries === 0, 'missing job id performs no schema or linkage lookup');
 $manifest = json_decode(file_get_contents(__DIR__ . '/script_run_writers.json'), true, 512, JSON_THROW_ON_ERROR);
 foreach ($manifest as $writer) {
+    if ($writer['handling'] !== 'exclude') continue; // Canonical transactions have their own seeded tests.
     $sql = $writer['sql'];
     src_check(script_runs_legacy_sql($old, $sql, $writer['alias']) === str_replace('/*script_run_legacy*/', '', $sql), 'absent-column SQL unchanged at ' . $writer['context']);
     src_check(str_ends_with(script_runs_legacy_sql($installed, $sql, $writer['alias']), ' AND ' . $writer['alias'] . '.script_run_id IS NULL'), 'installed-schema alias exclusion at ' . $writer['context']);

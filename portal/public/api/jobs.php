@@ -311,9 +311,14 @@ if ($method === 'POST') {
     $output = (string)($in['output'] ?? '');
     if (strlen($output) > 1_000_000) $output = substr($output, 0, 1_000_000) . "\n...[truncated]";
 
-    // PR 2a-ii will own linked receipts. Never write a generic result meanwhile.
+    // Branch before any legacy job/agent lock or generic result/side-effect writer.
     try { script_runs_assert_legacy_job($pdo, $jobId, (int)$agent['id']); }
-    catch (ScriptRunLinkedJob) { json_err('Script-run result handler unavailable', 503); }
+    catch (ScriptRunLinkedJob) {
+        require_once __DIR__ . '/../../lib/script_run_lifecycle.php';
+        try { json_out(script_run_receive($pdo, $agent, $jobId, $status, $exit, $output)); }
+        catch (ScriptRunRefused) { json_err('Script-run receipt did not match committed delivery', 409); }
+        catch (Throwable) { json_err('Script-run result handler unavailable', 503); }
+    }
     catch (Throwable) { json_err('Job receipt authority unavailable', 503); }
 
     // Intercept typed customer jobs before any generic output, audit or script hook.

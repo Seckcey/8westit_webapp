@@ -433,8 +433,10 @@ $render_vuln = function () use ($id, $inventory): void {
 };
 
 require_once __DIR__ . '/../lib/native_management.php';
-$jobs = db()->prepare('SELECT * FROM jobs WHERE agent_id=? AND ' . mp_native_job_visibility_sql('jobs') . ' ORDER BY id DESC LIMIT 20');
-$jobs->execute([$id]);
+$runHistory = script_runs_history_filter(db());
+$jobs = db()->prepare('SELECT * FROM jobs WHERE agent_id=? AND ' . mp_native_job_visibility_sql('jobs')
+    . ' AND ' . $runHistory['sql'] . ' ORDER BY id DESC LIMIT 20');
+$jobs->execute(array_merge([$id], $runHistory['params']));
 $jobRows = $jobs->fetchAll();
 
 // Phase 5.1: open/acked alerts for THIS device (bounded; severity+status only — drives the Workspace

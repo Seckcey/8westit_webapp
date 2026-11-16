@@ -237,11 +237,21 @@ function sr_scan_verify(array $writers, array $manifest): void
     foreach ($writers as $writer) {
         $key = $writer['file'] . '|' . $writer['context'] . '|' . $writer['signature'];
         $row = $expected[$key] ?? null;
-        if (!$row || isset($seen[$key]) || !$writer['guarded'] || ($row['handling'] ?? '') !== 'exclude'
-            || $writer['sql'] !== $row['sql'] || $writer['alias'] !== $row['alias']
+        if (!$row || isset($seen[$key]) || $writer['sql'] !== $row['sql'] || $writer['alias'] !== $row['alias']) {
+            throw new RuntimeException('Unreviewed jobs writer: ' . $key . ':' . $writer['line']);
+        }
+        if (($row['handling'] ?? '') === 'canonical_linked') {
+            // No file exemption: exact function + statement signature + association predicates.
+            if ($writer['file'] !== 'portal/lib/script_run_lifecycle.php'
+                || !in_array($writer['context'], ['script_run_close_target', 'script_run_fold_due', 'script_run_receive'], true)
+                || !str_contains($writer['sql'], 'id=? and agent_id=? and script_run_id=?')
+                || str_contains($writer['sql'], '/*script_run_legacy*/')) {
+                throw new RuntimeException('Invalid canonical linked writer: ' . $key);
+            }
+        } elseif (($row['handling'] ?? '') !== 'exclude' || !$writer['guarded']
             || substr_count($writer['sql'], '/*script_run_legacy*/') !== 1
             || !str_ends_with($writer['sql'], '/*script_run_legacy*/')) {
-            throw new RuntimeException('Unreviewed jobs writer: ' . $key . ':' . $writer['line']);
+            throw new RuntimeException('Unreviewed legacy jobs writer: ' . $key);
         }
         // A suffix on OR without grouping could leave a linked branch writable.
         $where = preg_split('/\bwhere\b/i', $writer['sql'], 2)[1] ?? '';
