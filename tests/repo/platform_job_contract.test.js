@@ -68,8 +68,8 @@ test('mint and real-time delivery both revalidate the platform/capability snapsh
   const insert = mint.indexOf("$sql = 'INSERT INTO jobs (");
   assert.ok(mintAgent >= 0 && mintDecision > mintAgent && insert > mintDecision,
     'mint must decide from the locked current agent before INSERT');
-  assert.match(mint, /SELECT \*\s+FROM agents\s+WHERE id = \? AND tenant_id = \? AND is_archived = 0 FOR UPDATE/,
-    'mint authorization must retain the full locked contract, including an installed platform column');
+  assert.match(mint, /SELECT id, os_name, capabilities_json, agent_version, client_id\s+FROM agents\s+WHERE id = \? AND tenant_id = \? AND is_archived = 0 FOR UPDATE/,
+    'mint authorization must use the explicit installed-schema contract fields');
   assert.match(mint, /throw new MpJobContractRefused\('mp_job_insert: agent job contract refused '/,
     'mint contract loss must be distinguishable from infrastructure failures');
 

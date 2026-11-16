@@ -140,10 +140,8 @@ function mp_job_insert(PDO $pdo, int $agentId, ?int $createdBy, string $jobType,
             || $tenant->fetchColumn() !== 'active') {
             throw new RuntimeException('mp_job_insert: tenant is not active');
         }
-        // Keep the complete locked contract snapshot, including platform when installed.
-        // On legacy schemas its absent key preserves the classifier's OS-name fallback.
         $agent = $pdo->prepare(
-            'SELECT *
+            'SELECT id, os_name, capabilities_json, agent_version, client_id
                FROM agents
               WHERE id = ? AND tenant_id = ? AND is_archived = 0 FOR UPDATE'
         );

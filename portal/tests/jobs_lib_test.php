@@ -75,15 +75,13 @@ final class CaptureStmt extends PDOStatement
     public function fetch(int $mode = PDO::FETCH_DEFAULT, int $cursorOrientation = PDO::FETCH_ORI_NEXT, int $cursorOffset = 0): mixed
     {
         if (stripos($this->rec['sql'], 'FROM agents') !== false && $this->pdo->agentFound) {
-            $row = [
+            return [
                 'id' => $this->rec['params'][0] ?? 1,
                 'os_name' => $this->pdo->agentOsName,
                 'capabilities_json' => $this->pdo->agentCapabilities,
                 'agent_version' => $this->pdo->agentVersion,
+                'client_id' => 10,
             ];
-            // Model real projection semantics: only a complete snapshot includes the optional column.
-            return preg_match('/SELECT\s+\*/i', $this->rec['sql']) === 1
-                ? $row + $this->pdo->agentPlatformFields : $row;
         }
         return false;
     }
@@ -98,7 +96,6 @@ final class CapturePdo extends PDO
     public string $agentOsName = 'Microsoft Windows 11 Pro';
     public string $agentCapabilities = '["powershell_jobs","action_patch_install"]';
     public string $agentVersion = '1.21.3';
-    public array $agentPlatformFields = [];
     public int|false $activeRepairJobId = false;
     public bool $failInsert = false;
     public bool $failCommit = false;
@@ -303,21 +300,17 @@ t('J2: Windows without the required capability is refused',
     runtime_throws(fn() => mp_job_insert($pdo, 12, 5, 'powershell', 'whoami')));
 t('J2: missing-capability refusal happens before INSERT', first_record($pdo, 'INSERT INTO jobs') === null);
 
-/* J2a. The canonical mint keeps optional stored-platform semantics and typed refusals. */
+/* J2a. The installed agent schema classifies OS names; canonical mint refusals stay typed. */
 foreach (['powershell', 'cmd'] as $type) {
     foreach ([
-        ['legacy Windows', [], 'Windows 11', true],
-        ['legacy unknown', [], 'Managed endpoint', false],
-        ['stored Windows', ['platform'=>'windows'], 'Managed endpoint', true],
-        ['stored NULL', ['platform'=>null], 'Windows 11', false],
-        ['stored unknown', ['platform'=>'unknown'], 'Windows 11', false],
-        ['stored invalid', ['platform'=>'not-a-platform'], 'Windows 11', false],
-        ['stored Linux', ['platform'=>'linux'], 'Linux', false],
-        ['stored Windows conflicts with OS', ['platform'=>'windows'], 'Linux', false],
-        ['stored Linux conflicts with OS', ['platform'=>'linux'], 'Windows 11', false],
-    ] as [$label, $fields, $os, $allowed]) {
+        ['Windows', 'Windows 11', true],
+        ['unknown OS', 'Managed endpoint', false],
+        ['absent OS name', '', false],
+        ['ambiguous OS', 'Windows Subsystem for Linux', false],
+        ['Linux', 'Linux', false],
+        ['Mac', 'macOS', false],
+    ] as [$label, $os, $allowed]) {
         $pdo = new CapturePdo();
-        $pdo->agentPlatformFields = $fields;
         $pdo->agentOsName = $os;
         $refused = false;
         try { mp_job_insert($pdo, 12, 5, $type, 'synthetic script'); }
@@ -326,15 +319,15 @@ foreach (['powershell', 'cmd'] as $type) {
             && (first_record($pdo, 'INSERT INTO jobs') !== null) === $allowed);
         t('J2a: '.$type.' '.$label.' closes only its owned transaction', !$pdo->inTransaction()
             && $pdo->commits === ($allowed ? 1 : 0) && $pdo->rollbacks === ($allowed ? 0 : 1));
+        t('J2a: '.$type.' '.$label.' reads exactly the installed contract fields',
+            sqlnorm(first_record($pdo, 'FROM agents')['sql']) === 'SELECT id, os_name, capabilities_json, agent_version, client_id FROM agents WHERE id = ? AND tenant_id = ? AND is_archived = 0 FOR UPDATE');
     }
 }
 $pdo = new CapturePdo();
-$pdo->agentOsName = 'Managed endpoint';
-$pdo->agentPlatformFields = ['platform'=>'windows'];
 $pdo->agentCapabilities = '[]';
 $pdo->beginTransaction();$refused = false;
 try { mp_job_insert($pdo, 12, 5, 'powershell', 'synthetic script'); }
-catch (MpJobContractRefused $error) { $refused = true; }
+catch (MpJobContractRefused $error) { $refused = str_ends_with($error->getMessage(), ' capability_missing'); }
 t('J2a: missing capability is typed and leaves the caller transaction for savepoint rollback',
     $refused && $pdo->inTransaction() && $pdo->commits === 0 && $pdo->rollbacks === 0
     && first_record($pdo, 'INSERT INTO jobs') === null);

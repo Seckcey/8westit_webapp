@@ -30,7 +30,7 @@ test('hint stays indexed, bounded, and read only; claim uses fresh ordered trans
   assert.match(reads, /\['tenant'\] >= 25 \|\| \$budget\['minute'\] >= 60/);
   assert.match(source, /return script_run_transaction\(\$pdo, \$runId/);
   assert.ok(source.indexOf('script_run_fold_due(') < source.indexOf('mp_job_insert('));
-  assert.ok(source.indexOf("SELECT * FROM agents") < source.indexOf("SELECT * FROM users"));
+  assert.ok(source.indexOf('FROM agents WHERE id=? AND tenant_id=? FOR UPDATE') < source.indexOf('SELECT * FROM users'));
   assert.match(source, /finally \{ unset\(self::\$active\[\$pdo\]\); \}/);
   assert.match(source, /catch \(ScriptRunAdmissionWait \$wait\)/);
   assert.doesNotMatch(source.slice(source.indexOf('final class ScriptRunAdmission\n'), source.indexOf('function script_run_mint_guard')), /catch \(PDOException/);
@@ -126,10 +126,40 @@ test('per-run refusals roll back before isolation and never swallow database fai
   assert.match(source, /catch \(ScriptRunRefused \$refused\) \{\s*\$pdo->exec\('ROLLBACK TO SAVEPOINT script_run_mint'\)/);
 });
 
+test('admission and preview classify exactly the canonical mint fields', () => {
+  const mint = read('portal/lib/jobs.php');
+  const fields = mint.match(/SELECT ([\w, ]+)\s+FROM agents\s+WHERE id = \?/)[1].split(',').map(f => f.trim());
+  assert.deepEqual(fields, ['id', 'os_name', 'capabilities_json', 'agent_version', 'client_id']);
+  const decision = source.slice(source.indexOf('function script_run_job_decision('), source.indexOf('function script_run_busy_types('));
+  const projected = [...decision.matchAll(/'([a-z_]+)'/g)].map(m => m[1]);
+  assert.deepEqual(projected, fields);
+  assert.match(decision, /mp_agent_job_decision\(array_intersect_key\(\$agent, array_flip\(/);
+  const controls = read('portal/lib/script_run_controls.php');
+  for (const src of [source.slice(source.indexOf('final class ScriptRunAdmission')), controls]) {
+    assert.match(src, /script_run_job_decision\(\$agent, \$run\['script_language'\]\)/);
+    assert.doesNotMatch(src, /mp_agent_job_decision\(/);
+    const lockedFields = src.match(/SELECT ([\w,\s]+) FROM agents WHERE id=\? AND tenant_id=\? FOR UPDATE/)[1]
+      .split(',').map(f => f.trim());
+    assert.deepEqual(lockedFields, [...fields, 'agent_uid', 'auth_token_hash', 'is_archived', 'isolated']);
+  }
+});
+
+test('poll candidates reach locked compatibility checks while hints filter compatibility', () => {
+  const candidates = source.slice(source.indexOf('function script_run_candidates('), source.indexOf('function script_run_heartbeat_hint('));
+  assert.match(candidates, /bool \$compatibleOnly = false/);
+  assert.match(candidates, /\$languages = \['powershell', 'cmd'\]/);
+  assert.match(candidates, /if \(\$compatibleOnly\) \$languages = array_values\(array_filter\(\$languages,\s*static fn\(string \$type\): bool => script_run_job_decision\(\$agent, \$type\)\['ok'\]\)\)/);
+  assert.doesNotMatch(candidates, /mp_agent_allowed_job_types|mp_agent_platform/);
+  const hint = source.slice(source.indexOf('function script_run_heartbeat_hint_read('), source.indexOf('function script_run_catalog('));
+  assert.match(hint, /script_run_candidates\(\$pdo, \$agent, \$cursor, true\)/);
+  const claim = source.slice(source.indexOf('function script_run_claim(PDO'), source.indexOf('function script_run_record_claim_refusal('));
+  assert.match(claim, /script_run_candidates\(\$pdo, \$authenticated, \$cursor\)/);
+});
+
 test('mint contract loss holds the target without swallowing infrastructure failures', () => {
   const mint = read('portal/lib/jobs.php');
   const mintBody = mint.slice(mint.indexOf('function mp_job_insert'), mint.indexOf('function mp_job_active_tenant_effect'));
-  assert.match(mintBody, /SELECT \*\s+FROM agents\s+WHERE id = \? AND tenant_id = \? AND is_archived = 0 FOR UPDATE/);
+  assert.match(mintBody, /SELECT id, os_name, capabilities_json, agent_version, client_id\s+FROM agents\s+WHERE id = \? AND tenant_id = \? AND is_archived = 0 FOR UPDATE/);
   assert.match(mintBody, /throw new MpJobContractRefused\('mp_job_insert: agent job contract refused '/);
   const refusal = source.slice(source.indexOf('catch (MpJobContractRefused $refused)'),
     source.indexOf('catch (ScriptRunRefused $refused)'));
@@ -142,6 +172,9 @@ test('mint contract loss holds the target without swallowing infrastructure fail
   for (const evidence of ['refuseMintContractOnce=$fault', "['unknown_platform','capability_missing']",
     'claim records a wait without reaching canonical mint', 'same poll claims the next run',
     'held intent remains recoverable', 'mint SQL error stays visible']) assert.ok(cases.includes(evidence), evidence);
+  const observer = read('portal/tests/script_run_admission_review_mysql_cases.php');
+  assert.ok(observer.includes('SELECT id, os_name, capabilities_json, agent_version, client_id\\s+FROM agents'),
+    'real contract fault must still match the restored mint read');
 });
 
 test('admission SQL and races execute only inside the lifecycle scratch CI schema', () => {

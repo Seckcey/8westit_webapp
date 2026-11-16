@@ -24,6 +24,15 @@ function script_run_admission_storage_available(PDO $pdo): bool
     return true;
 }
 
+/** Match mp_job_insert's explicit agent projection, including for full-row heartbeat input.
+ * The installed schema derives platform from os_name; an extra array key cannot change admission.
+ */
+function script_run_job_decision(array $agent, string $type): array
+{
+    return mp_agent_job_decision(array_intersect_key($agent, array_flip(
+        ['id', 'os_name', 'capabilities_json', 'agent_version', 'client_id'])), $type);
+}
+
 /** Keep aligned with every Windows JobRunner.ExecGate branch, including realtime execution. */
 function script_run_busy_types(): array
 {
@@ -45,10 +54,14 @@ function script_run_budget(PDO $pdo, string $now, ?int $runId = null): array
     return ['tenant' => (int)$slots, 'minute' => (int)$sent, 'run' => (int)$runSlots];
 }
 
-/** Narrow keyset pages; no body, JSON, lock or mutation. NULL considered times sort first. */
-function script_run_candidates(PDO $pdo, array $agent, ?array $cursor = null): array
+/** Narrow keyset pages; no body, JSON, lock or mutation. NULL considered times sort first.
+ * Hints filter compatibility; polls must reach the locked check to record fresh capability waits.
+ */
+function script_run_candidates(PDO $pdo, array $agent, ?array $cursor = null, bool $compatibleOnly = false): array
 {
-    $languages = array_values(array_intersect(['powershell', 'cmd'], mp_agent_allowed_job_types($agent)));
+    $languages = ['powershell', 'cmd'];
+    if ($compatibleOnly) $languages = array_values(array_filter($languages,
+        static fn(string $type): bool => script_run_job_decision($agent, $type)['ok']));
     if (!$languages) return [];
     $marks = implode(',', array_fill(0, count($languages), '?'));
     $params = [tenant_require(), tenant_require(), (int)$agent['id'], ...$languages];
@@ -98,7 +111,7 @@ function script_run_heartbeat_hint(PDO $pdo, array $agent): int
 function script_run_heartbeat_hint_read(PDO $pdo, array $agent): int
 {
     if (!script_runs_enabled() || !script_run_admission_storage_available($pdo)
-        || mp_agent_platform($agent) !== 'windows' || !empty($agent['isolated'])) return 0;
+        || !empty($agent['isolated'])) return 0;
     $now = (string)$pdo->query('SELECT UTC_TIMESTAMP()')->fetchColumn();
     $budget = script_run_budget($pdo, $now);
     if ($budget['tenant'] >= 25 || $budget['minute'] >= 60) return 0;
@@ -109,7 +122,7 @@ function script_run_heartbeat_hint_read(PDO $pdo, array $agent): int
     if ($q->fetchColumn() !== false) return 0;
     $cursor = null;
     for ($page = 0; $page < 4; $page++) {
-        $candidates = script_run_candidates($pdo, $agent, $cursor);
+        $candidates = script_run_candidates($pdo, $agent, $cursor, true);
         foreach ($candidates as $candidate) {
             $runSlots = tenant_query($pdo, "SELECT COUNT(*) FROM script_run_targets FORCE INDEX (idx_script_run_targets_run_state)
                 WHERE tenant_id=? AND run_id=? AND state='sent' AND slot_expires_at>?",
@@ -223,7 +236,8 @@ final class ScriptRunAdmission
 
             // All ancillary locks precede any job/repair lock: agent, users by ID,
             // client, personal preferences, native actions, Stop, catalog, decisions.
-            $q = $pdo->prepare('SELECT * FROM agents WHERE id=? AND tenant_id=? FOR UPDATE');
+            $q = $pdo->prepare('SELECT id, os_name, capabilities_json, agent_version, client_id,
+                agent_uid, auth_token_hash, is_archived, isolated FROM agents WHERE id=? AND tenant_id=? FOR UPDATE');
             $q->execute([(int)$authenticated['id'], tenant_require()]); $agent = $q->fetch(PDO::FETCH_ASSOC);
             if (!$agent || !empty($agent['is_archived'])) {
                 script_run_close_target($pdo, $run, $targets[$index], null, null, 'access_changed', $now);
@@ -297,7 +311,7 @@ final class ScriptRunAdmission
             $reason = $catalog['reason'];
             if ($reason === '' && ($stopped || !empty($agent['isolated']))) $reason = 'stopped';
             if ($reason === '' && (!in_array($run['script_language'], ['powershell', 'cmd'], true)
-                || !mp_agent_job_decision($agent, $run['script_language'])['ok'])) $reason = 'capability_changed';
+                || !script_run_job_decision($agent, $run['script_language'])['ok'])) $reason = 'capability_changed';
             if ($reason !== '') {
                 script_run_admission_wait($pdo, $run, $target, $reason, $now);
                 return ['job' => null];

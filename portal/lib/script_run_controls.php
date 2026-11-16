@@ -190,7 +190,7 @@ function script_run_release(PDO $pdo, int $runId, int $actorId, int $revision, b
 }
 
 /** Advisory only: one indexed snapshot for an idle run, with no transaction or row locks.
- * A zero-row platform-column probe is cached once per connection/request for older schemas.
+ * Agent contract fields match the canonical mint; platform is derived from os_name.
  * Only existing device-specific waits need additional nonlocking cause checks. Paused runs
  * defer wait recovery until continuation; deadlines, receipts and invalid intent still converge.
  * A positive result grants nothing: reconciliation re-reads everything under the usual locks.
@@ -199,21 +199,7 @@ function script_run_reconcile_needed(PDO $pdo, int $runId): bool
 {
     if ($pdo->inTransaction()) throw new LogicException('Reconcile preview requires a fresh transaction');
     require_once __DIR__ . '/script_run_admission.php';
-    static $platformFields;
-    $platformFields ??= new WeakMap();
     try {
-        if (!isset($platformFields[$pdo])) {
-            try {
-                $pdo->query('SELECT platform FROM agents LIMIT 0')->closeCursor();
-                $platformFields[$pdo] = "'platform',a.platform,";
-            } catch (PDOException $error) {
-                if ((int)($error->errorInfo[1] ?? 0) !== 1054) throw $error;
-                // Match SELECT * on older schemas: an absent key derives from os_name.
-                // A present NULL/unknown platform must keep its explicit meaning instead.
-                $platformFields[$pdo] = '';
-            }
-        }
-        $platformField = $platformFields[$pdo];
         $row = tenant_query($pdo, "SELECT s.*,
             JSON_OBJECT('id',r.id,'created_by',r.created_by,'admission_actor_id',r.admission_actor_id,
                 'creator_snapshot_json',CAST(r.creator_snapshot_json AS CHAR),
@@ -231,7 +217,7 @@ function script_run_reconcile_needed(PDO $pdo, int $runId): bool
                     'slot_expires_at',CAST(t.slot_expires_at AS CHAR),'result_received_at',t.result_received_at),
                 'agent',JSON_OBJECT('id',a.id,'client_id',a.client_id,'is_archived',a.is_archived,
                     'agent_uid',a.agent_uid,'auth_token_hash',a.auth_token_hash,'isolated',a.isolated,
-                    'os_name',a.os_name,'agent_version',a.agent_version,$platformField
+                    'os_name',a.os_name,'agent_version',a.agent_version,
                     'capabilities_json',CAST(a.capabilities_json AS CHAR)),
                 'client_present',c.id,'job_status',j.status))
                 FROM script_run_targets t FORCE INDEX (idx_script_run_targets_run_state)
@@ -307,7 +293,8 @@ function script_run_pending_review(PDO $pdo, array $run, array $targets): array
     if (!$pending) return [];
     $agents = []; $clients = [];
     foreach ($pending as $target) {
-        $q = $pdo->prepare('SELECT * FROM agents WHERE id=? AND tenant_id=? FOR UPDATE');
+        $q = $pdo->prepare('SELECT id, os_name, capabilities_json, agent_version, client_id,
+            agent_uid, auth_token_hash, is_archived, isolated FROM agents WHERE id=? AND tenant_id=? FOR UPDATE');
         $q->execute([(int)$target['agent_id'], tenant_require()]);
         $agents[(int)$target['agent_id']] = $q->fetch(PDO::FETCH_ASSOC) ?: [];
     }
@@ -367,7 +354,7 @@ function script_run_recheck_wait(PDO $pdo, array $run, array $target, array $age
     if ($reason === 'stopped') {
         return !empty($agent['isolated']) || mp_cleanup_payload_stopped($pdo, (int)$agent['id'], $run['script_body']) ? $reason : '';
     }
-    if ($reason === 'capability_changed') return mp_agent_job_decision($agent, $run['script_language'])['ok'] ? '' : $reason;
+    if ($reason === 'capability_changed') return script_run_job_decision($agent, $run['script_language'])['ok'] ? '' : $reason;
     if ($reason !== 'execution_guard_deny') return '';
     $allow = true;
     foreach ($users as $user) {

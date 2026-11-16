@@ -21,7 +21,7 @@ final class SrrObservedPDO extends PDO
         $this->statements[] = $sql;
         if (str_contains($sql, 'information_schema.STATISTICS')) $this->indexProbes++;
         if ($this->refuseMintContractOnce !== '' && preg_match(
-            '/SELECT\s+\*\s+FROM agents\s+WHERE id = \? AND tenant_id = \? AND is_archived = 0 FOR UPDATE/', $sql)) {
+            '/SELECT id, os_name, capabilities_json, agent_version, client_id\s+FROM agents\s+WHERE id = \? AND tenant_id = \? AND is_archived = 0 FOR UPDATE/', $sql)) {
             // Force real mint-time contract loss after the earlier admission check.
             // The same-transaction fixture write must roll back with the mint savepoint.
             if (!$this->inTransaction()) throw new LogicException('Mint fault requires a transaction');
