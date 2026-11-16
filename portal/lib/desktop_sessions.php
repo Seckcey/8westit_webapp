@@ -12,6 +12,10 @@ require_once __DIR__.'/capabilities.php';
 // Safeharbor. Every screen, control, shell and terminal path keeps calling desktop_agent() strictly.
 const MP_DESKTOP_MAC_COMPANION_VERSIONS = ['0.1.0'];
 const MP_DESKTOP_MAC_COMPANION_CAPABILITY = 'macos_westy_companion';
+// A Companion sign-in lasts at most 30 days from Safeharbor's approval, which itself happens inside
+// the person's 8 h web sign-in. The deadline is fixed when the pairing is first renewed and never
+// moves; each renewal grants at most 30 more minutes, and revocation still ends it at once.
+const MP_DESKTOP_AUTHORITY_MAX_SECONDS = 28800 + 2592000;
 
 // Keep the matcher in its existing service file during per-file deployments.
 // The mutual require_once loads declarations once, including for cold callers.
@@ -89,8 +93,13 @@ function desktop_authority(PDO $pdo,array $session,bool $control=false,?bool $sc
     try { $binding=mp_cp_binding($pdo,mp_cp_config(cfg('customer_portal',[])),$scope,true); }
     finally { tenant_bind((int)$session['tenant_id']); }
     if ($binding['tenant_id']!==(int)$session['tenant_id'] || $binding['client_id']!==(int)$session['client_id']
-        || !in_array($scope['role'],MP_CP_OPERATE_ROLES,true)) throw new DesktopRefused('actor_unavailable',403);
-    mp_da_require($pdo,$binding,(int)$session['agent_id'],true);
+        || !in_array($scope['role'],MP_CP_ROLES,true)) throw new DesktopRefused('actor_unavailable',403);
+    // Every employee of the company may use Westy Companion on any of its own computers: no
+    // per-device invite (customer_device_access) gates it. A viewer may only sign in and chat:
+    // presence, binding, state and renewal. Anything that reads the screen, acts or runs a tool
+    // needs an owner, admin or staff role.
+    if (($control || $screen!==null) && !in_array($scope['role'],MP_CP_OPERATE_ROLES,true))
+        throw new DesktopRefused('read_only',403);
     if($screen===true)desktop_policy($pdo,$control);
     elseif($screen===false) {
         require_once __DIR__.'/westy_capability_policy.php';
@@ -128,7 +137,7 @@ function desktop_connection_renew(PDO $pdo,array $session,array $input):array
     $now=time();
     if(!is_int($input['issued_at'])||!is_int($input['authority_expires_at'])
         ||$input['issued_at']<=0||$input['issued_at']>$now||$input['authority_expires_at']<=$now
-        ||$input['authority_expires_at']-$input['issued_at']>28800
+        ||$input['authority_expires_at']-$input['issued_at']>MP_DESKTOP_AUTHORITY_MAX_SECONDS
         ||!is_string($input['authority_key'])||!preg_match('/\A[a-f0-9]{64}\z/D',$input['authority_key'])
         ||in_array($session['state'],['pairing','revoked','expired'],true)||strtotime($session['expires_at'].' UTC')<=$now)
         throw new DesktopRefused('session_expired',403);

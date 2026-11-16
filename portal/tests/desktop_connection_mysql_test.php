@@ -40,7 +40,8 @@ dx_feed(['t10u13'=>'1.1']);
 dx_check(dx_denied(fn()=>$shellSvc('state',['session_id'=>$sid])),
     'revoked current actor cannot receive a local computer selection hint');
 dx_feed();
-$renew=['session_id'=>$sid,'issued_at'=>$now-60,'authority_expires_at'=>$now+7200,'authority_key'=>str_repeat('a',64)];
+// A Companion sign-in approved now runs for 30 days, far past the 8 h web sign-in it came from.
+$renew=['session_id'=>$sid,'issued_at'=>$now-60,'authority_expires_at'=>$now+29*86400,'authority_key'=>str_repeat('a',64)];
 dx_check(dx_denied(fn()=>$shellSvc('renew',$renew)),'legacy native poll cannot opt in to renewal');
 $connection=$shellNative('connection',['version'=>1]);
 dx_check($connection['connection']['pairing_id']===$sid&&$connection['connection']['version']===1,'native renewal negotiation binds exact authenticated pair');
@@ -57,6 +58,10 @@ dx_check(!array_key_exists('device_reference',desktop_projection($row()+['device
 $shells=$p->query('SELECT * FROM endpoint_shell_actions ORDER BY action_id')->fetchAll();
 $result=$shellSvc('renew',$renew);$after=$row();
 dx_check($result['expires_at']<=time()+1800&&$result['authority_expires_at']===$renew['authority_expires_at'],'renewal is a bounded connection lease within original issuer deadline');
+dx_check($result['expires_at']>time()+1700,'a sign-in well past 8 h still gets a full 30-minute lease');
+dx_check(dx_denied(fn()=>$shellSvc('renew',array_replace($renew,['authority_expires_at'=>$renew['issued_at']+MP_DESKTOP_AUTHORITY_MAX_SECONDS+1]))),
+    'a sign-in longer than the web sign-in plus 30 days cannot renew');
+dx_check(MP_DESKTOP_AUTHORITY_MAX_SECONDS===28800+30*86400,'the Companion cap is the 8 h web sign-in plus exactly 30 days');
 unset($before['expires_at'],$after['expires_at']);
 dx_check($before===$after,'renewal changes no task epoch state deadline approval prompt or observation');
 dx_check($actions===$p->query('SELECT * FROM desktop_interactive_actions ORDER BY action_id')->fetchAll()
