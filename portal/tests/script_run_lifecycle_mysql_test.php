@@ -72,12 +72,17 @@ function srm_targets(int $run): array
 }
 function srm_events(int $run, string $event): int
 {
-    global $p; $q=$p->prepare('SELECT COUNT(*) FROM audit_log WHERE action=? AND JSON_EXTRACT(detail,\'$.run_id\')=?');
-    $q->execute(['script_run_'.$event,$run]); return (int)$q->fetchColumn();
+    // execute([...]) binds values as strings. Compare SQL text, not a JSON number to a JSON string.
+    global $p; $q=$p->prepare('SELECT COUNT(*) FROM audit_log WHERE action=? AND JSON_UNQUOTE(JSON_EXTRACT(detail,\'$.run_id\'))=?');
+    $q->execute(['script_run_'.$event,(string)$run]); return (int)$q->fetchColumn();
 }
 function srm_refuses(callable $call, string $label): void
 {
-    try { $call(); } catch (ScriptRunRefused|ScriptRunUnavailable $e) { srm_check(true,$label); return; }
+    global $p;
+    try { $call(); } catch (ScriptRunRefused $e) {
+        srm_check(!$p->inTransaction(),$label.' leaves no open transaction');
+        srm_check(true,$label); return;
+    }
     throw new RuntimeException('Expected refusal: '.$label);
 }
 /** The real tenant seam deliberately refuses nesting a different binding. */
@@ -143,10 +148,19 @@ srm_check(($r['ok']??false) && array_key_exists('job',$r) && $r['job']===null &&
     '#974 by-ID path refuses a valid linked delivery without mutation');
 $r=srm_page(['method'=>'POST','auth'=>'synthetic-token-1'],['job_id'=>$jobs[0],'status'=>'done','exit_code'=>0,'output'=>'Synthetic result']);
 srm_check(($r['ok']??false) && srm_targets($run)[0]['state']==='succeeded', 'actual polling POST accepts installed receipt with switch off');
-srm_check(srm_events($run,'result')===1 && srm_row('jobs',$jobs[0])['delivered_via']==='poll', 'single audit and polling provenance');
-$before=srm_row('script_runs',$run);
+// Independently inspect the physical row before relying on the run-scoped counting helper.
+$audits=$p->query("SELECT tenant_id,agent_id,detail FROM audit_log WHERE action='script_run_result' ORDER BY id")->fetchAll();
+srm_check(count($audits)===1,'one physical result audit row');
+$detail=json_decode($audits[0]['detail'],true,512,JSON_THROW_ON_ERROR);
+srm_check((int)$audits[0]['tenant_id']===1 && (int)$audits[0]['agent_id']===1
+    && $detail['run_id']===$run && $detail['job_id']===$jobs[0] && $detail['agent_id']===1
+    && $detail['job_status']==='done' && $detail['exit_code']===0,'result audit preserves numeric IDs and receipt provenance');
+srm_check(srm_events($run,'result')===1,'single run-scoped result audit');
+srm_check(srm_row('jobs',$jobs[0])['delivered_via']==='poll','receipt preserves polling provenance');
+$before=srm_row('script_runs',$run);$jobBefore=srm_row('jobs',$jobs[0]);$targetsBefore=srm_targets($run);
 script_run_receive($p,srm_row('agents',1),$jobs[0],'done',0,'Synthetic result');
-srm_check(srm_row('script_runs',$run)===$before && srm_events($run,'result')===1, 'duplicate is a no-write success');
+srm_check(srm_row('script_runs',$run)===$before && srm_row('jobs',$jobs[0])===$jobBefore
+    && srm_targets($run)===$targetsBefore && srm_events($run,'result')===1, 'duplicate is a no-write success');
 $r=script_run_receive($p,srm_row('agents',1),$jobs[0],'error',1,'Conflicting result');
 srm_check(($r['conflict']??false) && srm_row('jobs',$jobs[0])['output']==='Synthetic result' && srm_events($run,'result_conflict')===1, 'first terminal receipt survives conflict');
 srm_refuses(fn()=>script_run_cancel($p,$run,8),'technician controls wait for PR T');
@@ -217,11 +231,21 @@ srm_check((int)$q->fetchColumn()===$jobs[0],'original tenant history retains lin
 
 // Required audit failure rolls back job, target and parent, including cancelled/pause flags.
 [$run,$jobs]=srm_seed(2,1);$jobBefore=srm_row('jobs',$jobs[0]);$targetsBefore=srm_targets($run);$runBefore=srm_row('script_runs',$run);
-$p->exec("CREATE TRIGGER synthetic_audit_failure BEFORE INSERT ON audit_log FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic audit failure'");
+// Fail after the result audit, so that earlier evidence must also roll back.
+$p->exec("CREATE TRIGGER synthetic_audit_failure BEFORE INSERT ON audit_log FOR EACH ROW BEGIN
+    IF NEW.action='script_run_paused' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic audit failure'; END IF; END");
 try { script_run_receive($p,srm_row('agents',1),$jobs[0],'error',1,'must rollback'); throw new LogicException('audit failure ignored'); }
-catch(PDOException) { srm_check(srm_row('jobs',$jobs[0])===$jobBefore && srm_targets($run)===$targetsBefore && srm_row('script_runs',$run)===$runBefore,'atomic receipt and pause rollback on audit failure'); }
+catch(PDOException $error) { srm_check((int)($error->errorInfo[1]??0)===1644 && !$p->inTransaction()
+    && srm_row('jobs',$jobs[0])===$jobBefore && srm_targets($run)===$targetsBefore && srm_row('script_runs',$run)===$runBefore
+    && srm_events($run,'result')===0 && srm_events($run,'paused')===0,'atomic receipt and pause rollback on audit failure'); }
+$p->exec('DROP TRIGGER synthetic_audit_failure');
+// Cancellation has written its parent request, target and target audit before this failure.
+$p->exec("CREATE TRIGGER synthetic_audit_failure BEFORE INSERT ON audit_log FOR EACH ROW BEGIN
+    IF NEW.action='script_run_cancelled' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic audit failure'; END IF; END");
 try { script_run_cancel($p,$run,7); throw new LogicException('cancel audit failure ignored'); }
-catch(PDOException) { srm_check(srm_targets($run)===$targetsBefore && srm_row('script_runs',$run)===$runBefore,'atomic cancel rollback on audit failure'); }
+catch(PDOException $error) { srm_check((int)($error->errorInfo[1]??0)===1644 && !$p->inTransaction()
+    && srm_row('jobs',$jobs[0])===$jobBefore && srm_targets($run)===$targetsBefore && srm_row('script_runs',$run)===$runBefore
+    && srm_events($run,'target_closed')===0 && srm_events($run,'cancelled')===0,'atomic cancel rollback on audit failure'); }
 $p->exec('DROP TRIGGER synthetic_audit_failure');
 
 [$run,$jobs]=srm_seed(2,1);
@@ -304,8 +328,14 @@ srm_check($plan['key']==='idx_script_run_targets_tenant_slot','slot page uses re
 
 // Compatibility after rollback: fresh PDO probes, no generic fallback on partial storage.
 $fresh=static fn()=>new PDO("mysql:host=$host;port=$port;dbname=$schema;charset=utf8mb4",$user,$pass,$options);
+$jobBefore=srm_row('jobs',$planJobs[0]);$runBefore=srm_row('script_runs',$planRun);$targetsBefore=srm_targets($planRun);
 $p->exec('ALTER TABLE script_run_targets DROP INDEX idx_script_run_targets_tenant_slot');
 srm_check(script_run_reconcile_tenant($fresh())['storage_unavailable']===1,'partial index installation safely skips cron');
-srm_refuses(fn()=>script_run_receive($fresh(),srm_row('agents',1),$jobs[0],'done',0,'partial'),'partial schema receipt remains unavailable');
+// $jobs belongs to tenant 2 here. Use the valid tenant-1 child so discovery reaches the schema probe.
+$partial=$fresh();
+try { script_run_receive($partial,srm_row('agents',1),$planJobs[0],'done',0,'partial'); throw new LogicException('partial schema accepted receipt'); }
+catch(ScriptRunUnavailable) { srm_check(!$partial->inTransaction()
+    && srm_row('jobs',$planJobs[0])===$jobBefore && srm_row('script_runs',$planRun)===$runBefore && srm_targets($planRun)===$targetsBefore,
+    'partial schema receipt remains unavailable without mutation'); }
 srm_check(script_runs_history_filter($fresh())['sql']==='jobs.script_run_id IS NULL','partial history hides all linked output');
 echo "script-run lifecycle MySQL: $checks passed\n";
