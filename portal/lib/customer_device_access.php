@@ -8,10 +8,12 @@ const MP_DA_LINK_TTL = 172800;
 function mp_da_manager(array $scope): bool
 { return in_array($scope['role'] ?? '', ['client_owner', 'client_admin'], true); }
 
-/** Owners, admins and staff use every computer of their own company (Frank, 2026-11-15). A viewer
- * still sees only the computers an owner or admin invited them to. Only managers handle invites. */
+/** Every account of a company sees every computer of that company (Frank, 2026-11-15): owners,
+ * admins, staff and viewers alike, so no role meets "this computer is unavailable" on its own
+ * company's PC. Invites gate nothing; only owners and admins create or revoke them, and what a role
+ * may DO stays with each operation's own role check (viewers can never act). */
 function mp_da_all_devices(array $scope): bool
-{ return in_array($scope['role'] ?? '', MP_CP_OPERATE_ROLES, true); }
+{ return in_array($scope['role'] ?? '', [...MP_CP_OPERATE_ROLES, 'client_viewer'], true); }
 
 function mp_da_principal_tenant(array $scope): string
 { return (string)($scope['access']['identity_tenant_slug'] ?? $scope['identity_tenant_slug']); }
@@ -20,26 +22,13 @@ function mp_da_principal_tenant(array $scope): string
 function mp_da_filter(array $scope, string $alias = 'a'): array
 {
     if (!preg_match('/\A[a-z]+\z/D', $alias)) throw new InvalidArgumentException('Invalid device alias');
-    if (mp_da_all_devices($scope)) return ['sql' => '1=1', 'params' => []];
-    return ['sql' => "EXISTS (SELECT 1 FROM customer_device_access da
-        WHERE da.tenant_id={$alias}.tenant_id AND da.client_id={$alias}.client_id AND da.agent_id={$alias}.id
-          AND da.customer_id=? AND da.identity_tenant_slug=? AND da.recipient_subject=?
-          AND da.recipient_identity_tenant_slug=? AND da.accepted_at IS NOT NULL AND da.revoked_at IS NULL)",
-        'params' => [$scope['customer_id'], $scope['identity_tenant_slug'], $scope['subject'], mp_da_principal_tenant($scope)]];
+    return ['sql' => mp_da_all_devices($scope) ? '1=1' : '1=0', 'params' => []];
 }
 
 /** Rechecked on direct access and execution delivery, not just the device picker. */
 function mp_da_require(PDO $pdo, array $scope, int $agentId, bool $lock = false): void
 {
-    if (mp_da_all_devices($scope)) return;
-    if (($scope['role'] ?? '') !== 'client_viewer') throw new CustomerPortalRefused('device_unavailable', 404);
-    $q = tenant_prepare($pdo, 'SELECT reference FROM customer_device_access
-        WHERE tenant_id=? AND client_id=? AND customer_id=? AND agent_id=? AND identity_tenant_slug=?
-          AND recipient_subject=? AND recipient_identity_tenant_slug=? AND accepted_at IS NOT NULL AND revoked_at IS NULL
-        ORDER BY id LIMIT 1' . ($lock ? ' FOR UPDATE' : ''), $scope['tenant_id']);
-    $q->execute([$scope['tenant_id'], $scope['client_id'], $scope['customer_id'], $agentId,
-        $scope['identity_tenant_slug'], $scope['subject'], mp_da_principal_tenant($scope)]);
-    if ($q->fetchColumn() === false) throw new CustomerPortalRefused('device_unavailable', 404);
+    if (!mp_da_all_devices($scope)) throw new CustomerPortalRefused('device_unavailable', 404);
 }
 
 function mp_da_state(array $row, int $now): string
