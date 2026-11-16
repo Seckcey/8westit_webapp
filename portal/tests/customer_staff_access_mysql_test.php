@@ -40,8 +40,31 @@ dx_check($byCustomer($list($staff('readonly')))[$uuid(10)]['role']==='client_vie
     'read-only staff act as client_viewer');
 dx_check((int)$p->query('SELECT COUNT(*) FROM customer_subject_access')->fetchColumn()===0,'automatic access stores no grant row');
 dx_check($list($staff('client_owner','t10u12','alpha'))===[],'a customer user gets no automatic access');
-dx_check($list($staff('owner','t10u13','other'))===[] || !isset($byCustomer($list($staff('owner','t10u13','other')))[$uuid(10)]),
-    'another provider\'s staff get none of this provider\'s clients');
+$otherItems=$list($staff('owner','t10u13','other'));
+dx_check(array_values(array_unique(array_column($otherItems,'provider_slug')))===['other']
+    && array_column($otherItems,'customer_id')===[$uuid(20)],
+    'another provider\'s staff get exactly their own provider\'s clients and none of this one\'s');
+$auditsBeforeList=(int)$p->query('SELECT COUNT(*) FROM audit_log')->fetchColumn();
+$list($tech);$list($tech);
+dx_check((int)$p->query('SELECT COUNT(*) FROM audit_log')->fetchColumn()===$auditsBeforeList,'listing choices is not audited as a use');
+$forgedOther=$withActor(['provider_slug'=>'8west','customer_id'=>$uuid(10),'identity_tenant_slug'=>'alpha','role'=>'client_admin',
+    'access'=>['reference'=>mp_ca_auto_reference(1,$uuid(10),'t10u13','other','owner'),'generation'=>1,
+        'identity_tenant_slug'=>'other','identity_role'=>'owner']],$staff('owner','t10u13','other'));
+dx_check($why(fn()=>mp_cp_binding($p,$cfg,$forgedOther))==='customer_access_changed','a forged scope for another provider\'s staff is refused');
+$resolved=mp_ca_access_resolve($p,$cfg,$tech,'8west',$uuid(10));tenant_bind(1);
+dx_check($resolved['automatic']===true && $resolved['item']===$byCustomer($list($tech))[$uuid(10)]
+    && (int)$p->query('SELECT COUNT(*) FROM audit_log')->fetchColumn()===$auditsBeforeList,
+    'one customer resolves to the same automatic access as the list, without the list and without an audit row');
+dx_check($why(fn()=>mp_ca_access_resolve($p,$cfg,$tech,'other',$uuid(20)))==='customer_access_unavailable',
+    'this provider\'s staff resolve nothing at another provider');
+dx_check($why(fn()=>mp_ca_access_resolve($p,$cfg,$staff('client_owner','t10u12','alpha'),'8west',$uuid(10)))==='customer_access_unavailable',
+    'a customer user without a grant resolves nothing');
+$offConfig=$cfg+['staff_auto_access'=>false];
+dx_check($why(fn()=>mp_ca_access_resolve($p,$offConfig,$tech,'8west',$uuid(10)))==='customer_access_unavailable'
+    && $why(fn()=>mp_cp_binding($p,$offConfig,$withActor($resolved['item'],$tech)))==='customer_access_changed',
+    'customer_portal.staff_auto_access=false turns automatic access off at once');
+tenant_bind(1);
+dx_check($why(fn()=>mp_cp_config(array_replace(cfg('customer_portal',[]),['staff_auto_access'=>'yes'])))==='connection_unavailable','a malformed switch is refused');
 
 // An explicit grant for the same person and customer wins, whatever its status.
 $p->prepare("INSERT INTO customer_subject_access(reference,tenant_id,client_id,customer_id,issuer_subject,identity_tenant_slug,identity_role,customer_role,status,changed_by_user_id,reason)
@@ -104,4 +127,30 @@ dx_feed(['t10u12'=>'1.1','t10u13'=>'2.1']);
 dx_check($why(fn()=>$pairingScope($tech,$other['pairing_id']))!==null,'a revoked staff session gets nothing');
 dx_feed();
 dx_check(!str_contains(implode(' ',$p->query('SELECT detail FROM audit_log')->fetchAll(PDO::FETCH_COLUMN)),$other['pairing_id']),'the audit never stores a pairing id');
+// A revoked explicit grant for the pairing's own client wins over automatic access there too.
+dx_feed(['t10u12'=>'1.1','t10u13'=>'1.1','t10u14'=>'1.1']);tenant_bind(1);
+$p->prepare("INSERT INTO customer_subject_access(reference,tenant_id,client_id,customer_id,issuer_subject,identity_tenant_slug,identity_role,customer_role,status,changed_by_user_id,reason)
+    VALUES(?,1,10,?,'t10u14','8west','tech','client_staff','revoked',1,'Revoked synthetic grant')")->execute([str_repeat('e',32),$uuid(10)]);
+$revokedPair=$fresh();
+dx_check($why(fn()=>$pairingScope($staff('tech','t10u14'),$revokedPair['pairing_id']))==='customer_access_unavailable',
+    'a revoked explicit grant for the computer\'s client refuses the pairing lookup');
+
+// Companion sessions through automatic staff access keep the 8 h web deadline; explicit grants keep 30 days.
+$p->prepare("INSERT INTO customer_subject_access(reference,tenant_id,client_id,customer_id,issuer_subject,identity_tenant_slug,identity_role,customer_role,status,changed_by_user_id,reason)
+    VALUES(?,1,10,?,'t10u12','8west','tech','client_staff','active',1,'Explicit synthetic grant')")->execute([str_repeat('f',32),$uuid(10)]);
+$explicitPair=$fresh();$explicitActor=$staff('tech','t10u12');
+$explicitScope=mp_ca_staff_pairing_scope($p,$cfg,$explicitActor,$explicitPair['pairing_id']);tenant_bind(1);
+dx_check($explicitScope['automatic']===false && $explicitScope['item']['access']['reference']===str_repeat('f',32),'the pairing lookup reports an explicit grant as explicit');
+$svcAs($withActor($explicitScope['item'],$explicitActor))('bind',['session_id'=>$explicitPair['pairing_id']]);
+$sessionRow=static function(string $id)use($p):array{$q=$p->prepare('SELECT * FROM desktop_interactive_sessions WHERE session_id=?');$q->execute([$id]);return $q->fetch();};
+$renewWhy=static function(array $session,int $span)use($p,$why):?string{
+    $now=time();$input=['session_id'=>$session['session_id'],'issued_at'=>$now-60,'authority_expires_at'=>$now-60+$span,'authority_key'=>str_repeat('a',64)];
+    return $why(fn()=>desktop_transaction($p,fn()=>desktop_connection_renew($p,$session,$input)));
+};
+$automaticSession=$sessionRow($pair['pairing_id']);
+dx_check(desktop_session_automatic_staff($p,$automaticSession) && !desktop_session_automatic_staff($p,$sessionRow($explicitPair['pairing_id'])),
+    'a session through automatic staff access is told apart from one through an explicit grant');
+dx_check($renewWhy($automaticSession,29*86400)==='session_expired','an automatic staff Companion cannot renew past the 8 h web deadline');
+dx_check($renewWhy($automaticSession,28800)!=='session_expired','an automatic staff Companion renews within 8 h');
+dx_check($renewWhy($sessionRow($explicitPair['pairing_id']),29*86400)!=='session_expired','an explicit grant keeps the 30-day Companion sign-in');
 echo "PASS $checks provider staff automatic access assertions\n";

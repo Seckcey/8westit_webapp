@@ -91,6 +91,8 @@ const MP_CA_AUTO_ROLES = [
 /** The customer role an actor's own provider staff role gives, or null when it gives none. */
 function mp_ca_auto_role(PDO $pdo,array $config,string $providerSlug,string $identityTenantSlug,string $identityRole): ?string
 {
+    // customer_portal.staff_auto_access turns it off without a rollback; absent means on.
+    if(($config['staff_auto_access']??true)!==true)return null;
     if($identityTenantSlug!==$providerSlug || !isset(MP_CA_AUTO_ROLES[$identityRole]))return null;
     return mp_ca_provider_allowed($pdo,$config,['provider_slug'=>$providerSlug]) ? MP_CA_AUTO_ROLES[$identityRole] : null;
 }
@@ -113,7 +115,7 @@ function mp_ca_auto_audit(PDO $pdo,int $tenant,int $client,array $scope): void
 }
 
 /** Recompute an automatic access from current facts; never trusts the reference alone. */
-function mp_ca_auto_recheck(PDO $pdo,array $config,array $scope,array $access,int $tenant,int $client,bool $lock): bool
+function mp_ca_auto_recheck(PDO $pdo,array $config,array $scope,array $access,int $tenant,int $client,bool $lock,bool $audit=true): bool
 {
     $q=$pdo->prepare("SELECT slug FROM tenants WHERE id=? AND status='active'");
     $q->execute([$tenant]);$providerSlug=$q->fetchColumn();
@@ -124,7 +126,8 @@ function mp_ca_auto_recheck(PDO $pdo,array $config,array $scope,array $access,in
     $explicit=tenant_prepare($pdo,'SELECT COUNT(*) FROM customer_subject_access WHERE tenant_id=? AND customer_id=? AND issuer_subject=?'.($lock?' FOR UPDATE':''),$tenant);
     $explicit->execute([$tenant,$scope['customer_id'],$scope['subject']]);
     if((int)$explicit->fetchColumn()>0)return false;
-    mp_ca_auto_audit($pdo,$tenant,$client,$scope);
+    // A use is audited; a list or a session recheck is not, so browsing cannot hide real uses.
+    if($audit)mp_ca_auto_audit($pdo,$tenant,$client,$scope);
     return true;
 }
 
@@ -154,9 +157,9 @@ function mp_ca_list(PDO $pdo,array $config,array $actor): array
                 // Every other linked client of this provider, unless an explicit grant (any status) exists.
                 $automatic=tenant_query($pdo,"SELECT c.id AS client_id,c.suite_customer_id AS customer_id,b.identity_tenant_slug AS customer_identity_tenant_slug
                     FROM clients c JOIN managed_customer_identity_bindings b ON b.tenant_id=? AND b.suite_customer_id=c.suite_customer_id
-                    WHERE c.tenant_id=? AND NOT EXISTS (SELECT 1 FROM customer_subject_access g
+                    WHERE c.tenant_id=? AND NOT (c.name=? AND c.notes<=>?) AND NOT EXISTS (SELECT 1 FROM customer_subject_access g
                         WHERE g.tenant_id=? AND g.customer_id=c.suite_customer_id AND g.issuer_subject=?)
-                    ORDER BY c.id LIMIT 50",[$tenant,$tenant,$tenant,$actor['subject']],$tenant)->fetchAll(PDO::FETCH_ASSOC);
+                    ORDER BY c.id LIMIT 50",[$tenant,$tenant,MP_HOUSE_RECLAIM_CLIENT_NAME,MP_HOUSE_RECLAIM_CLIENT_NOTE,$tenant,$actor['subject']],$tenant)->fetchAll(PDO::FETCH_ASSOC);
                 foreach($automatic as $index=>$row)$automatic[$index]+=['reference'=>mp_ca_auto_reference($tenant,(string)$row['customer_id'],
                     $actor['subject'],$actor['identity_tenant_slug'],$actor['role']),'generation'=>1,'customer_role'=>$role,'automatic'=>true];
                 return array_merge($explicit,$automatic);
@@ -175,7 +178,7 @@ function mp_ca_list(PDO $pdo,array $config,array $actor): array
                 'access'=>['reference'=>$row['reference'],'generation'=>(int)$row['generation'],
                     'identity_tenant_slug'=>$actor['identity_tenant_slug'],'identity_role'=>$actor['role']]];
             // Includes managed-provider/customer lifecycle and exact business binding checks.
-            try { mp_cp_binding($pdo,$config,$scope); }
+            try { mp_cp_binding($pdo,$config,$scope,false,false); }
             catch(CustomerPortalRefused) { continue; }
             unset($scope['subject'],$scope['session_version']);
             $items[]=$scope;
@@ -186,7 +189,7 @@ function mp_ca_list(PDO $pdo,array $config,array $actor): array
     } finally {if($bound!==null)tenant_bind($bound);else tenant_unbind();}
 }
 
-function mp_ca_recheck(PDO $pdo,array $scope,int $tenant,int $client,bool $lock=false,?array $config=null): void
+function mp_ca_recheck(PDO $pdo,array $scope,int $tenant,int $client,bool $lock=false,?array $config=null,bool $audit=true): void
 {
     if(!array_key_exists('access',$scope))return;
     $access=mp_ca_access($scope['access']);
@@ -194,7 +197,7 @@ function mp_ca_recheck(PDO $pdo,array $scope,int $tenant,int $client,bool $lock=
     $q->execute([$tenant,$client,$scope['customer_id'],$access['reference']]);
     $row=$q->fetch(PDO::FETCH_ASSOC);
     // No row: only a still-valid automatic provider-staff access may stand in for one.
-    if(!$row && $config!==null && mp_ca_auto_recheck($pdo,$config,$scope,$access,$tenant,$client,$lock))return;
+    if(!$row && $config!==null && mp_ca_auto_recheck($pdo,$config,$scope,$access,$tenant,$client,$lock,$audit))return;
     if(!$row || $row['status']!=='active' || (int)$row['generation']!==$access['generation']
         || $row['issuer_subject']!==$scope['subject'] || $row['customer_role']!==$scope['role']
         || $row['identity_tenant_slug']!==$access['identity_tenant_slug'] || $row['identity_role']!==$access['identity_role'])
@@ -202,12 +205,44 @@ function mp_ca_recheck(PDO $pdo,array $scope,int $tenant,int $client,bool $lock=
 }
 
 /**
+ * The actor's current access to one client of one provider, or null: an explicit grant for this
+ * person and customer if one exists (it wins, and must still match their signed staff slug and role),
+ * otherwise their automatic provider-staff access. Callers own the tenant scope.
+ *
+ * @return array{reference:string,generation:int,customer_role:string,automatic:bool}|null
+ */
+function mp_ca_client_choice(PDO $pdo,array $config,array $actor,int $tenant,string $providerSlug,string $customerId): ?array
+{
+    $explicit=tenant_prepare($pdo,'SELECT * FROM customer_subject_access WHERE tenant_id=? AND customer_id=? AND issuer_subject=?',$tenant);
+    $explicit->execute([$tenant,$customerId,$actor['subject']]);$grant=$explicit->fetch(PDO::FETCH_ASSOC);
+    if(is_array($grant)){
+        if($grant['status']!=='active' || $grant['identity_tenant_slug']!==$actor['identity_tenant_slug']
+            || $grant['identity_role']!==$actor['role'])return null;
+        return ['reference'=>(string)$grant['reference'],'generation'=>(int)$grant['generation'],
+            'customer_role'=>(string)$grant['customer_role'],'automatic'=>false];
+    }
+    $role=mp_ca_auto_role($pdo,$config,$providerSlug,$actor['identity_tenant_slug'],$actor['role']);
+    return $role===null ? null : ['reference'=>mp_ca_auto_reference($tenant,$customerId,$actor['subject'],
+        $actor['identity_tenant_slug'],$actor['role']),'generation'=>1,'customer_role'=>$role,'automatic'=>true];
+}
+
+/** The portal scope for one resolved choice. */
+function mp_ca_choice_scope(array $actor,string $providerSlug,string $customerId,string $customerSlug,array $choice): array
+{
+    return ['provider_slug'=>$providerSlug,'customer_id'=>$customerId,'identity_tenant_slug'=>$customerSlug,
+        'role'=>$choice['customer_role'],'subject'=>$actor['subject'],'session_version'=>$actor['session_version'],
+        'access'=>['reference'=>$choice['reference'],'generation'=>$choice['generation'],
+            'identity_tenant_slug'=>$actor['identity_tenant_slug'],'identity_role'=>$actor['role']]];
+}
+
+/**
  * Which company's access a provider staff member needs to connect one Westy Companion pairing.
  * Safeharbor asks this for a staff signer at the sign-in page, so the Companion acts for the
- * computer's own company with no picker. The pairing must be unused and its computer an active,
- * non-isolated computer of a linked client of the actor's own provider. An explicit grant for that
- * client wins; otherwise the automatic staff access is returned. Called only after dedicated service
- * authentication and fresh ID session authorization; reads only, and audits the answer.
+ * computer's own company with no picker and no fifty-choice list. The pairing must be unused and its
+ * computer an active, non-isolated, non-archived computer of a linked client of the actor's own
+ * provider. An explicit grant for that client wins. `automatic` tells Safeharbor which it was: a
+ * Companion connected through automatic staff access keeps the 8 h web deadline. Called only after
+ * dedicated service authentication and fresh ID session authorization; reads only, and is audited.
  */
 function mp_ca_staff_pairing_scope(PDO $pdo,array $config,array $actor,string $sessionId): array
 {
@@ -221,8 +256,8 @@ function mp_ca_staff_pairing_scope(PDO $pdo,array $config,array $actor,string $s
     try {
         tenant_unbind();
         $target=tenant_scope($tenant,static function()use($pdo,$config,$actor,$tenant,$providerSlug,$sessionId):array{
-            $role=mp_ca_auto_role($pdo,$config,$providerSlug,$actor['identity_tenant_slug'],$actor['role']);
-            if($role===null)throw new CustomerPortalRefused('customer_access_unavailable',403);
+            if(mp_ca_auto_role($pdo,$config,$providerSlug,$actor['identity_tenant_slug'],$actor['role'])===null)
+                throw new CustomerPortalRefused('customer_access_unavailable',403);
             $q=tenant_prepare($pdo,"SELECT c.id AS client_id,c.suite_customer_id AS customer_id,b.identity_tenant_slug AS customer_identity_tenant_slug
                 FROM desktop_interactive_sessions s
                 JOIN agents a ON a.tenant_id=s.tenant_id AND a.id=s.agent_id
@@ -232,29 +267,52 @@ function mp_ca_staff_pairing_scope(PDO $pdo,array $config,array $actor,string $s
                   AND a.tenant_id=? AND a.client_id=s.client_id AND a.is_archived=0 AND a.isolated=0",$tenant);
             $q->execute([$tenant,$sessionId,$tenant]);$row=$q->fetch(PDO::FETCH_ASSOC);
             if(!is_array($row))throw new CustomerPortalRefused('session_unavailable',404);
-            $explicit=tenant_prepare($pdo,'SELECT * FROM customer_subject_access WHERE tenant_id=? AND customer_id=? AND issuer_subject=?',$tenant);
-            $explicit->execute([$tenant,$row['customer_id'],$actor['subject']]);$grant=$explicit->fetch(PDO::FETCH_ASSOC);
-            if(is_array($grant)){
-                // An explicit grant always wins: it is used as it stands, or the answer is no.
-                if($grant['status']!=='active' || $grant['identity_tenant_slug']!==$actor['identity_tenant_slug']
-                    || $grant['identity_role']!==$actor['role'])throw new CustomerPortalRefused('customer_access_unavailable',403);
-                return $row+['reference'=>(string)$grant['reference'],'generation'=>(int)$grant['generation'],'customer_role'=>(string)$grant['customer_role']];
-            }
-            return $row+['reference'=>mp_ca_auto_reference($tenant,(string)$row['customer_id'],$actor['subject'],
-                $actor['identity_tenant_slug'],$actor['role']),'generation'=>1,'customer_role'=>$role];
+            $choice=mp_ca_client_choice($pdo,$config,$actor,$tenant,$providerSlug,(string)$row['customer_id']);
+            if($choice===null)throw new CustomerPortalRefused('customer_access_unavailable',403);
+            return $row+['choice'=>$choice];
         });
-        $scope=['provider_slug'=>$providerSlug,'customer_id'=>(string)$target['customer_id'],
-            'identity_tenant_slug'=>(string)$target['customer_identity_tenant_slug'],'role'=>$target['customer_role'],
-            'subject'=>$actor['subject'],'session_version'=>$actor['session_version'],
-            'access'=>['reference'=>$target['reference'],'generation'=>$target['generation'],
-                'identity_tenant_slug'=>$actor['identity_tenant_slug'],'identity_role'=>$actor['role']]];
-        // The full customer binding: lifecycle, business binding and the access recheck (which audits).
+        $scope=mp_ca_choice_scope($actor,$providerSlug,(string)$target['customer_id'],(string)$target['customer_identity_tenant_slug'],$target['choice']);
+        // The full customer binding: lifecycle, business binding and the access recheck (audited as a use).
         $binding=mp_cp_binding($pdo,$config,$scope);
         mp_audit_write($pdo,$tenant,null,null,'customer_staff_pairing_scope','subject='.$actor['subject']
-            .' client='.$binding['client_id'].' role='.$scope['role'].' pairing='.substr(hash('sha256',$sessionId),0,16),null,true);
+            .' client='.$binding['client_id'].' role='.$scope['role'].($target['choice']['automatic']?' automatic':' explicit')
+            .' pairing='.substr(hash('sha256',$sessionId),0,16),null,true);
         mp_cp_authorized($actor);
         unset($scope['subject'],$scope['session_version']);
-        return ['item'=>$scope];
+        return ['item'=>$scope,'automatic'=>$target['choice']['automatic']];
+    } finally {if($bound!==null)tenant_bind($bound);else tenant_unbind();}
+}
+
+/**
+ * The actor's current access to one customer, without a list: Safeharbor rechecks a selected
+ * customer with this on each page, so access never depends on the fifty-choice list. A recheck,
+ * not a use: it is not audited. Refused when the actor has no current access to that customer.
+ */
+function mp_ca_access_resolve(PDO $pdo,array $config,array $actor,string $providerSlug,string $customerId): array
+{
+    mp_ca_actor($actor); mp_cp_authorized($actor);
+    $q=$pdo->prepare("SELECT id,slug FROM tenants WHERE slug=? AND status='active'");
+    $q->execute([$providerSlug]);$provider=$q->fetch(PDO::FETCH_ASSOC);
+    if(!is_array($provider) || !mp_ca_provider_allowed($pdo,$config,['provider_slug'=>$providerSlug]))
+        throw new CustomerPortalRefused('customer_access_unavailable',403);
+    $tenant=(int)$provider['id'];
+    $bound=tenant_bound();
+    try {
+        tenant_unbind();
+        $target=tenant_scope($tenant,static function()use($pdo,$config,$actor,$tenant,$providerSlug,$customerId):array{
+            $q=tenant_prepare($pdo,'SELECT b.identity_tenant_slug FROM clients c
+                JOIN managed_customer_identity_bindings b ON b.tenant_id=c.tenant_id AND b.suite_customer_id=c.suite_customer_id
+                WHERE c.tenant_id=? AND c.suite_customer_id=?',$tenant);
+            $q->execute([$tenant,$customerId]);$slug=$q->fetchColumn();
+            $choice=is_string($slug) ? mp_ca_client_choice($pdo,$config,$actor,$tenant,$providerSlug,$customerId) : null;
+            if($choice===null)throw new CustomerPortalRefused('customer_access_unavailable',403);
+            return ['slug'=>$slug,'choice'=>$choice];
+        });
+        $scope=mp_ca_choice_scope($actor,$providerSlug,$customerId,(string)$target['slug'],$target['choice']);
+        mp_cp_binding($pdo,$config,$scope,false,false);
+        mp_cp_authorized($actor);
+        unset($scope['subject'],$scope['session_version']);
+        return ['item'=>$scope,'automatic'=>$target['choice']['automatic']];
     } finally {if($bound!==null)tenant_bind($bound);else tenant_unbind();}
 }
 

@@ -23,6 +23,11 @@ try {
         echo json_encode(['contract'=>MP_CP_CONTEXT,'ok'=>true,'result'=>$result],JSON_THROW_ON_ERROR);
         exit;
     }
+    if($request['action']==='access_resolve') {
+        $result=mp_ca_access_resolve(db(),$config,$request['scope'],$request['input']['provider_slug'],$request['input']['customer_id']);
+        echo json_encode(['contract'=>MP_CP_CONTEXT,'ok'=>true,'result'=>$result],JSON_THROW_ON_ERROR);
+        exit;
+    }
     if($request['action']==='staff_pairing_scope') {
         $result=mp_ca_staff_pairing_scope(db(),$config,$request['scope'],$request['input']['session_id']);
         echo json_encode(['contract'=>MP_CP_CONTEXT,'ok'=>true,'result'=>$result],JSON_THROW_ON_ERROR);
