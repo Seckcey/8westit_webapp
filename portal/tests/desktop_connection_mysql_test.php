@@ -40,7 +40,8 @@ dx_feed(['t10u13'=>'1.1']);
 dx_check(dx_denied(fn()=>$shellSvc('state',['session_id'=>$sid])),
     'revoked current actor cannot receive a local computer selection hint');
 dx_feed();
-$renew=['session_id'=>$sid,'issued_at'=>$now-60,'authority_expires_at'=>$now+7200,'authority_key'=>str_repeat('a',64)];
+// A Companion sign-in approved now runs for 30 days, far past the 8 h web sign-in it came from.
+$renew=['session_id'=>$sid,'issued_at'=>$now-60,'authority_expires_at'=>$now+29*86400,'authority_key'=>str_repeat('a',64)];
 dx_check(dx_denied(fn()=>$shellSvc('renew',$renew)),'legacy native poll cannot opt in to renewal');
 $connection=$shellNative('connection',['version'=>1]);
 dx_check($connection['connection']['pairing_id']===$sid&&$connection['connection']['version']===1,'native renewal negotiation binds exact authenticated pair');
@@ -57,6 +58,10 @@ dx_check(!array_key_exists('device_reference',desktop_projection($row()+['device
 $shells=$p->query('SELECT * FROM endpoint_shell_actions ORDER BY action_id')->fetchAll();
 $result=$shellSvc('renew',$renew);$after=$row();
 dx_check($result['expires_at']<=time()+1800&&$result['authority_expires_at']===$renew['authority_expires_at'],'renewal is a bounded connection lease within original issuer deadline');
+dx_check($result['expires_at']>time()+1700,'a sign-in well past 8 h still gets a full 30-minute lease');
+dx_check(dx_denied(fn()=>$shellSvc('renew',array_replace($renew,['authority_expires_at'=>$renew['issued_at']+MP_DESKTOP_AUTHORITY_MAX_SECONDS+1]))),
+    'a sign-in longer than the web sign-in plus 30 days cannot renew');
+dx_check(MP_DESKTOP_AUTHORITY_MAX_SECONDS===28800+30*86400,'the Companion cap is the 8 h web sign-in plus exactly 30 days');
 unset($before['expires_at'],$after['expires_at']);
 dx_check($before===$after,'renewal changes no task epoch state deadline approval prompt or observation');
 dx_check($actions===$p->query('SELECT * FROM desktop_interactive_actions ORDER BY action_id')->fetchAll()
@@ -138,5 +143,29 @@ dx_check($shellSvc('sign_out',['session_id'=>$leavingSid])['state']==='revoked'&
 dx_check($shellSvc('stop',['session_id'=>$leavingSid,'task_id'=>str_repeat('7',32)])['state']==='revoked'&&$leavingState()==='revoked'
     &&$leavingEvents()===$events,'a Stop after sign-out cannot bring the pairing back');
 dx_check($leavingRefusal(fn()=>$leavingNative('connection',['version'=>1]))==='unauthorized','the native capability stays dead after that Stop');
+// A viewer's Companion signs in and chats only: its native shell and terminal polls answer idle after
+// the sign-in checks, it is never advertised as able to run anything, and every run is refused.
+$p->exec('UPDATE desktop_interactive_sessions SET created_at=UTC_TIMESTAMP()-INTERVAL 2 MINUTE');
+$viewerPair=desktop_pair($p,['id'=>1,'tenant_id'=>1],['contract'=>MP_DESKTOP_CONTRACT,'windows_sid'=>'S-1-5-21-1-2-3-1001',
+    'logon_sid'=>'S-1-5-5-9-77','windows_session'=>77,'companion_version'=>'0.1.0']);
+$viewerSid=$viewerPair['pairing_id'];$viewerScope=array_replace($shellScope,['subject'=>'t10u13','role'=>'client_viewer']);
+$viewerNative=static fn(string $op,array $data=[]):array=>desktop_native_dispatch($p,$viewerPair['native_capability'],['contract'=>MP_DESKTOP_CONTRACT,'pairing_id'=>$viewerSid,'operation'=>$op,'data'=>$data]);
+dx_check(str_ends_with($viewerPair['portal_url'],'/portal/desktop.php?pair='.$viewerSid.'#companion='.desktop_companion_proof($viewerSid,desktop_config())),
+    'the Windows Companion alone receives its handoff proof, in a fragment');
+dx_check($shellSvc('bind',['session_id'=>$viewerSid],$viewerScope)['state']==='paired','a viewer signs in on the computer');
+$viewerPresence=static fn():int=>(int)$p->query("SELECT COUNT(*) FROM endpoint_shell_presence WHERE session_id='".$viewerSid."'")->fetchColumn();
+dx_check($viewerNative('shell_poll',['policy_version'=>ENDPOINT_SHELL_POLICY])===['ok'=>true,'state'=>'idle']
+    &&$viewerNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])===['ok'=>true,'state'=>'idle'],
+    'a viewer\'s shell and terminal polls answer idle instead of a refusal on every poll');
+dx_check($viewerPresence()===0,'a viewer\'s Companion is never advertised as able to run commands');
+$viewerWhy=static function(callable $run):?string{try{$run();return null;}catch(DesktopRefused|CustomerPortalRefused $error){return $error->reason;}};
+foreach(['shell_queue','shell_cancel','shell_preferences','terminal_queue','terminal_review','terminal_input','terminal_cancel','terminal_preferences'] as $viewerAction){
+    $viewerInput=$viewerAction==='shell_preferences'?['automatic_diagnostics'=>true]:($viewerAction==='terminal_preferences'?['revision'=>1,'restrictions'=>[],'execution_guard'=>'allow','yolo'=>true]:['session_id'=>$viewerSid]);
+    dx_check($viewerWhy(fn()=>$shellSvc($viewerAction,$viewerInput,$viewerScope))!==null,'a viewer cannot change or run anything: '.$viewerAction);
+}
+dx_check($shellSvc('stop',['session_id'=>$viewerSid,'task_id'=>null],$viewerScope)['state']==='stopped','a viewer can stop their own idle pairing');
+dx_feed(['t10u12'=>'1.1','t10u13'=>'2.1']);
+dx_check($viewerWhy(fn()=>$viewerNative('shell_poll',['policy_version'=>ENDPOINT_SHELL_POLICY]))!==null,'a revoked viewer\'s idle poll is still refused');
+dx_feed();
 require __DIR__.'/desktop_mac_companion_mysql_cases.php';
 echo "PASS $checks connection renewal and runtime-admission database assertions\n";

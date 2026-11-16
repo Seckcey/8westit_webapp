@@ -355,6 +355,8 @@ function endpoint_terminal_peer(PDO $pdo,array $agent,?array $session,string $op
         if((array_key_exists('recovery_version',$input)&&!$recovery)||(!desktop_keys($poll,['runtime'])&&!desktop_keys($poll,['runtime','tty_supported']))||$input['runtime']!==ENDPOINT_TERMINAL_RUNTIME
             ||(array_key_exists('tty_supported',$input)&&!is_bool($input['tty_supported'])))throw new DesktopRefused('invalid_request',400);
         $ttySupported=$input['tty_supported']??false;
+        // A viewer's chat-only Companion is answered idle after the sign-in checks, never advertised.
+        if($session!==null&&desktop_session_chat_only($session)){desktop_authority($pdo,$session,false,null);return ['ok'=>true,'state'=>'idle'];}
         $presence=endpoint_terminal_presence((int)$agent['tenant_id'],(int)$agent['id'],$session['session_id']??null);
         if($session!==null)desktop_authority($pdo,$session,false,false);
         if($operation==='terminal_poll')endpoint_terminal_advertise($pdo,(int)$agent['id'],$presence,$ttySupported);

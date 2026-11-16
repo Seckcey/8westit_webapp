@@ -63,9 +63,12 @@ function da_feed(array $subjects): void {
 }
 da_feed(['t10u1', 't10u2', 't10u3', 't11u1', 't20u1']);
 $owner = ['provider_slug' => '8west', 'customer_id' => $uuid(10), 'identity_tenant_slug' => 'alpha', 'subject' => 't10u1', 'session_version' => '1.1', 'role' => 'client_owner'];
-$employee = array_replace($owner, ['subject' => 't10u2', 'role' => 'client_staff']);
-$peer = array_replace($owner, ['subject' => 't10u3', 'role' => 'client_staff']);
-$viewer = array_replace($peer, ['role' => 'client_viewer']);
+// Every account of a company sees every computer of that company (Frank, 2026-11-15). Invites still
+// work as an API, but they gate nothing; only owners and admins issue them, and viewers never act.
+$employee = array_replace($owner, ['subject' => 't10u2', 'role' => 'client_viewer']);
+$peer = array_replace($owner, ['subject' => 't10u3', 'role' => 'client_viewer']);
+$viewer = $peer;
+$staff = array_replace($owner, ['subject' => 't10u3', 'role' => 'client_staff']);
 $otherClient = array_replace($employee, ['subject' => 't11u1', 'customer_id' => $uuid(11), 'identity_tenant_slug' => 'beta']);
 $otherProvider = array_replace($employee, ['subject' => 't20u1', 'provider_slug' => 'other', 'customer_id' => $uuid(20), 'identity_tenant_slug' => 'gamma']);
 $cfg = $config['customer_portal']; $now = time(); tenant_bind(1);
@@ -77,8 +80,14 @@ $dispatch = static function (array $scope, string $action, array $input, ?int $w
 };
 $list = static fn(array $scope): array => tenant_scope($bound($scope)['tenant_id'], static fn(): array => mp_cp_devices($p, $bound($scope), $cfg['secret'], 0, $now));
 da_check(count($list($owner)['items']) === 2, 'Owner lost own-business computers');
-da_check($list($employee)['items'] === [], 'Unassigned employee saw computers');
-da_refused(fn() => mp_co_agent($p, $bound($employee), $ref(1), $cfg['secret'], false), 'Direct device reference bypass');
+da_check(count($list($staff)['items']) === 2, 'Staff without an invite did not see every own-business computer');
+da_check((int)mp_co_agent($p, $bound($staff), $ref(2), $cfg['secret'], false)['id'] === 2, 'Staff without an invite could not use an own-business computer');
+da_refused(fn() => mp_co_agent($p, $bound($staff), $ref(3), $cfg['secret'], false), 'Staff reached another business computer');
+da_refused(fn() => $dispatch($staff, 'device_access_create', ['device_reference' => $ref(1), 'request_key' => bin2hex(random_bytes(16))]), 'Staff could issue device invites');
+da_check(count($list($employee)['items']) === 2, 'A viewer without an invite did not see every own-business computer');
+da_check((int)mp_co_agent($p, $bound($employee), $ref(1), $cfg['secret'], false)['id'] === 1, 'A viewer without an invite could not open an own-business computer');
+da_refused(fn() => mp_co_agent($p, $bound($employee), $ref(3), $cfg['secret'], false), 'Viewer reached another business computer');
+da_refused(fn() => mp_co_agent($p, $bound($otherClient), $ref(1), $cfg['secret'], false), 'Another company reached this business computer');
 $input = ['device_reference' => $ref(1), 'request_key' => bin2hex(random_bytes(16))];
 da_refused(fn() => $dispatch($employee, 'device_access_create', $input), 'Employee granted own access');
 da_refused(fn() => $dispatch($owner, 'device_access_create', array_replace($input, ['device_reference' => $ref(3)])), 'Cross-client device grant');
@@ -92,29 +101,33 @@ foreach ([$otherClient, $otherProvider] as $foreign) da_refused(fn() => $dispatc
 da_refused(fn() => $dispatch($employee, 'device_access_redeem', $redeem + ['subject' => $owner['subject']]), 'Body-selected actor accepted');
 $grant = $dispatch($employee, 'device_access_redeem', $redeem);
 da_check($grant['state'] === 'active' && $grant['employee'] === 'Employee', 'Employee did not receive grant');
-da_check(count($list($employee)['items']) === 1 && $list($employee)['items'][0]['reference'] === $ref(1), 'List leaked unassigned computer');
-da_check($list($peer)['items'] === [], 'Peer inherited assignment');
+da_check(count($list($employee)['items']) === 2, 'An accepted invite narrowed the computer list');
+da_check(count($list($peer)['items']) === 2, 'A coworker without the invite lost own-business computers');
 da_check($dispatch($employee, 'device_access_redeem', $redeem)['reference'] === $grant['reference'], 'Same-principal retry failed');
 da_refused(fn() => $dispatch($peer, 'device_access_redeem', $redeem), 'One-use link transferred to peer');
 da_check((int)mp_co_agent($p, $bound($employee), $ref(1), $cfg['secret'], false)['id'] === 1, 'Assigned direct device refused');
-da_refused(fn() => mp_co_agent($p, $bound($employee), $ref(2), $cfg['secret'], false), 'Sibling device direct access');
+da_check((int)mp_co_agent($p, $bound($employee), $ref(2), $cfg['secret'], false)['id'] === 2, 'A sibling own-business computer was hidden');
 $session = ['tenant_id' => 1, 'client_id' => 10, 'agent_id' => 1, 'actor_scope_json' => json_encode($employee), 'expires_at' => gmdate('Y-m-d H:i:s', $now + 600)];
 $authority = static fn(array $s): array => tenant_scope(1, static fn(): array => desktop_transaction($p, static fn(): array => desktop_authority($p, $s, false, null)));
 da_check((int)$authority($session)['id'] === 1, 'Assigned employee cannot use native authority');
-da_refused(fn() => $authority(array_replace($session, ['actor_scope_json' => json_encode($peer)])), 'Peer used employee native session');
-da_refused(fn() => $authority(array_replace($session, ['actor_scope_json' => json_encode($viewer)])), 'Viewer gained native write authority');
+// Westy Companion no longer needs a per-device invite (Frank, 2026-11-15): any staff member may use
+// it on any computer of their own company, and a viewer may sign in and chat but never act.
+da_check((int)$authority(array_replace($session, ['actor_scope_json' => json_encode($staff)]))['id'] === 1, 'Staff without an invite cannot use Companion on an own-company computer');
+da_check((int)$authority(array_replace($session, ['actor_scope_json' => json_encode($viewer)]))['id'] === 1, 'Viewer cannot keep a chat-only Companion connection');
+$acting = static fn(array $s): array => tenant_scope(1, static fn(): array => desktop_transaction($p, static fn(): array => desktop_authority($p, $s, true, true)));
+da_refused(fn() => $acting(array_replace($session, ['actor_scope_json' => json_encode($viewer)])), 'Viewer gained native write authority');
 $rows = $dispatch($owner, 'device_access_list', ['device_reference' => $ref(1), 'after' => 0]);
 da_check(count($rows['items']) === 1 && !isset($rows['items'][0]['token']), 'Owner list leaked token');
 $secondLink = $dispatch($owner, 'device_access_create', ['device_reference' => $ref(1), 'request_key' => bin2hex(random_bytes(16))]);
 $secondGrant = $dispatch($employee, 'device_access_redeem', ['token' => $secondLink['token'], 'display_name' => 'Employee']);
 da_check($secondGrant['state'] === 'active', 'Separately issued link could not be accepted');
 $dispatch($owner, 'device_access_revoke', ['reference' => $grant['reference']]);
-da_check($list($employee)['items'] === [], 'Revocation did not remove computer');
+da_check(count($list($employee)['items']) === 2, 'A revoked invite hid an own-business computer');
 $revokedRows = $dispatch($owner, 'device_access_list', ['device_reference' => $ref(1), 'after' => 0]);
 da_check(array_column($revokedRows['items'], 'state') === ['revoked', 'revoked'], 'Another accepted link silently retained employee access');
 da_refused(fn() => $dispatch($employee, 'device_access_redeem', ['token' => $secondLink['token'], 'display_name' => 'Employee']), 'Second accepted link restored revoked access');
-da_refused(fn() => $authority($session), 'Revoked assignment retained native authority');
-da_refused(fn() => mp_co_agent($p, $bound($employee), $ref(1), $cfg['secret'], false), 'Revoked direct access allowed');
+da_check((int)$authority($session)['id'] === 1, 'Revoking a device invite cut off Companion, which no longer depends on invites');
+da_check((int)mp_co_agent($p, $bound($employee), $ref(1), $cfg['secret'], false)['id'] === 1, 'A revoked invite blocked an own-business computer');
 da_refused(fn() => $dispatch($employee, 'device_access_redeem', $redeem), 'Redeem replay restored revoked grant');
 foreach (['expired', 'creator_revoked', 'moved'] as $case) {
     $link = $dispatch($owner, 'device_access_create', ['device_reference' => $ref(1), 'request_key' => bin2hex(random_bytes(16))]);

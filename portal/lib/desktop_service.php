@@ -10,6 +10,14 @@ function desktop_actor_matches(array $stored,array $current): bool
         if(($stored[$field]??null)!==($current[$field]??null))return false;
     return mp_ca_json($stored)===mp_ca_json($current);
 }
+/** An unused, unexpired pairing of the same provider tenant that belongs to another company. */
+function desktop_pairing_other_company(PDO $pdo,string $id,int $tenant,int $client): bool
+{
+    if(!desktop_id($id))return false;
+    $q=tenant_prepare($pdo,"SELECT 1 FROM desktop_interactive_sessions WHERE session_id=? AND tenant_id=? AND client_id<>?
+        AND state='pairing' AND expires_at>UTC_TIMESTAMP() LIMIT 1");
+    $q->execute([$id,$tenant,$client]);return $q->fetchColumn()!==false;
+}
 function desktop_projection(array $row,?PDO $pdo=null,?array $verifiedBinding=null): array
 {
     $result=['session_id'=>$row['session_id'],'device_name'=>$row['device_name'],'task_id'=>$row['task_id'],'conversation_id'=>$row['conversation_id'],
@@ -38,6 +46,11 @@ function desktop_service_dispatch(PDO $pdo,array $request,?callable $reviewProvi
     $scope=desktop_scope($request['scope']);$config=mp_cp_config(cfg('customer_portal',[]));
     $binding=mp_cp_binding($pdo,$config,$scope);tenant_bind($binding['tenant_id']);
     $action=$request['action'];$input=$request['input'];
+    // A viewer may sign in to Westy Companion and chat, never act on the computer. Every computer
+    // action is refused here, before any review, queue or lock work. terminal_* and shell_* go on to
+    // their own services, whose role checks refuse a viewer every run and every preference change.
+    if(!in_array($scope['role'],MP_CP_OPERATE_ROLES,true)&&!str_starts_with($action,'terminal_')&&!str_starts_with($action,'shell_')
+        &&!in_array($action,['preview','bind','state','renew','stop','sign_out'],true))throw new DesktopRefused('read_only',403);
     if(in_array($action,['control_start','control_activate','control_result','control_cancel'],true))return desktop_control_task($pdo,$scope,$binding,$action,$input);
     if(str_starts_with($action,'terminal_')){
         require_once __DIR__.'/endpoint_terminal_service.php';
@@ -48,7 +61,7 @@ function desktop_service_dispatch(PDO $pdo,array $request,?callable $reviewProvi
         return endpoint_shell_service($pdo,$scope,$binding,$action,$input);
     }
     $keys=match($action){
-        'bind','state','sign_out'=>['session_id'],
+        'preview','bind','state','sign_out'=>['session_id'],
         'renew'=>['session_id','issued_at','authority_expires_at','authority_key'],
         'start','start_auto'=>['session_id','request_key','conversation_id','origin_channel','intent','display_name','allowed_origins'],
         'observe','windows'=>['session_id','task_id','request_key'],
@@ -70,17 +83,36 @@ function desktop_service_dispatch(PDO $pdo,array $request,?callable $reviewProvi
     };
     return desktop_transaction($pdo,static function()use($pdo,$scope,$binding,$action,$input,$config,$review):array{
         // Always lock the agent before its session, including the native side.
-        $unlocked=desktop_session($pdo,(string)$input['session_id'],$binding['tenant_id'],$binding['client_id'],false);
+        try{$unlocked=desktop_session($pdo,(string)$input['session_id'],$binding['tenant_id'],$binding['client_id'],false);}
+        catch(DesktopRefused $missing){
+            // Same provider, another company's computer: say so plainly. The other company is never
+            // named, and a pairing under another provider stays indistinguishable from a missing one.
+            if(in_array($action,['bind','preview'],true)&&$missing->reason==='session_unavailable'
+                &&desktop_pairing_other_company($pdo,(string)$input['session_id'],$binding['tenant_id'],$binding['client_id']))
+                throw new DesktopRefused('wrong_company',403);
+            throw $missing;
+        }
         $deviceAgent=desktop_agent($pdo,$binding['tenant_id'],(int)$unlocked['agent_id'],true,true);
         // A Mac pairing is chat-only: Safeharbor may bind, read, renew, stop or sign it out, never start work.
-        if(mp_agent_platform($deviceAgent)==='macos'&&!in_array($action,['bind','state','renew','stop','sign_out'],true))
+        if(mp_agent_platform($deviceAgent)==='macos'&&!in_array($action,['preview','bind','state','renew','stop','sign_out'],true))
             throw new DesktopRefused('unsupported_platform',409);
         $session=desktop_session($pdo,$unlocked['session_id'],$binding['tenant_id'],$binding['client_id']);
+        if($action==='preview'){
+            // What the sign-in page shows before the person approves: which computer this pairing is on.
+            // Only someone who could bind it learns that, and nothing about it changes.
+            desktop_authority($pdo,array_replace($session,['actor_scope_json'=>json_encode($scope,JSON_THROW_ON_ERROR)]),false,null);
+            if($session['state']!=='pairing'){
+                $old=json_decode((string)$session['actor_scope_json'],true);
+                if(!is_array($old)||!desktop_actor_matches($old,$scope))throw new DesktopRefused('pairing_already_used',403);
+            }
+            return ['session_id'=>$session['session_id'],'device_name'=>(string)$session['device_name'],'state'=>$session['state'],
+                'expires_at'=>strtotime($session['expires_at'].' UTC')];
+        }
         if($action==='bind'){
             // Pairing also checks the current actor, customer assignment and policy
             // inside the transaction before attaching identity to native authority.
             desktop_authority($pdo,array_replace($session,['actor_scope_json'=>json_encode($scope,JSON_THROW_ON_ERROR)]),false,null);
-            if(!in_array($scope['role'],MP_CP_OPERATE_ROLES,true))throw new DesktopRefused('read_only',403);
+            if(!in_array($scope['role'],MP_CP_ROLES,true))throw new DesktopRefused('read_only',403);
             if(strtotime($session['expires_at'].' UTC')<=time())throw new DesktopRefused('session_expired',403);
             if($session['state']!=='pairing'){
                 $old=json_decode((string)$session['actor_scope_json'],true);

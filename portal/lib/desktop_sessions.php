@@ -12,11 +12,19 @@ require_once __DIR__.'/capabilities.php';
 // Safeharbor. Every screen, control, shell and terminal path keeps calling desktop_agent() strictly.
 const MP_DESKTOP_MAC_COMPANION_VERSIONS = ['0.1.0'];
 const MP_DESKTOP_MAC_COMPANION_CAPABILITY = 'macos_westy_companion';
+// A Companion sign-in lasts at most 30 days from Safeharbor's approval, which itself happens inside
+// the person's 8 h web sign-in. The deadline is fixed when the pairing is first renewed and never
+// moves; each renewal grants at most 30 more minutes, and revocation still ends it at once.
+const MP_DESKTOP_AUTHORITY_MAX_SECONDS = 28800 + 2592000;
 
 // Keep the matcher in its existing service file during per-file deployments.
 // The mutual require_once loads declarations once, including for cold callers.
 require_once __DIR__.'/desktop_service.php';
 
+/** Proof, shared with Safeharbor through the signed-service secret, that a handoff came from the
+ * Companion window this pairing was minted for rather than from a browser that only knows its id. */
+function desktop_companion_proof(string $pairingId,array $config): string
+{ return hash_hmac('sha256','westy-companion-portal-proof-v1:'.$pairingId,$config['service_secret']); }
 function desktop_config(): array
 {
     $config = cfg('desktop_companion',[]);
@@ -89,14 +97,25 @@ function desktop_authority(PDO $pdo,array $session,bool $control=false,?bool $sc
     try { $binding=mp_cp_binding($pdo,mp_cp_config(cfg('customer_portal',[])),$scope,true); }
     finally { tenant_bind((int)$session['tenant_id']); }
     if ($binding['tenant_id']!==(int)$session['tenant_id'] || $binding['client_id']!==(int)$session['client_id']
-        || !in_array($scope['role'],MP_CP_OPERATE_ROLES,true)) throw new DesktopRefused('actor_unavailable',403);
-    mp_da_require($pdo,$binding,(int)$session['agent_id'],true);
+        || !in_array($scope['role'],MP_CP_ROLES,true)) throw new DesktopRefused('actor_unavailable',403);
+    // Every employee of the company may use Westy Companion on any of its own computers: no
+    // per-device invite (customer_device_access) gates it. A viewer may only sign in and chat:
+    // presence, binding, state and renewal. Anything that reads the screen, acts or runs a tool
+    // needs an owner, admin or staff role.
+    if (($control || $screen!==null) && !in_array($scope['role'],MP_CP_OPERATE_ROLES,true))
+        throw new DesktopRefused('read_only',403);
     if($screen===true)desktop_policy($pdo,$control);
     elseif($screen===false) {
         require_once __DIR__.'/westy_capability_policy.php';
         if(!westy_policy_allows($pdo,'diagnostics'))throw new DesktopRefused('capability_disabled',403);
     }
     return $agent;
+}
+/** A pairing signed in by a viewer: it may chat, never run anything on the computer. */
+function desktop_session_chat_only(array $session): bool
+{
+    $actor=json_decode((string)($session['actor_scope_json']??'null'),true);
+    return is_array($actor)&&!in_array($actor['role']??'',MP_CP_OPERATE_ROLES,true);
 }
 function desktop_session(PDO $pdo,string $id,int $tenant,int $client,bool $lock=true): array
 {
@@ -128,7 +147,7 @@ function desktop_connection_renew(PDO $pdo,array $session,array $input):array
     $now=time();
     if(!is_int($input['issued_at'])||!is_int($input['authority_expires_at'])
         ||$input['issued_at']<=0||$input['issued_at']>$now||$input['authority_expires_at']<=$now
-        ||$input['authority_expires_at']-$input['issued_at']>28800
+        ||$input['authority_expires_at']-$input['issued_at']>MP_DESKTOP_AUTHORITY_MAX_SECONDS
         ||!is_string($input['authority_key'])||!preg_match('/\A[a-f0-9]{64}\z/D',$input['authority_key'])
         ||in_array($session['state'],['pairing','revoked','expired'],true)||strtotime($session['expires_at'].' UTC')<=$now)
         throw new DesktopRefused('session_expired',403);
@@ -206,7 +225,11 @@ function desktop_pair(PDO $pdo,array $authenticatedAgent,array $input): array
         $row=desktop_session($pdo,$id,$tenant,(int)$agent['client_id']);desktop_event($pdo,$row,'pairing_created');
         return ['ok'=>true,'contract'=>MP_DESKTOP_CONTRACT,'pairing_id'=>$id,'native_capability'=>$capability,
             'native_url'=>$config['native_origin'].'/api/desktop_native.php',
-            'portal_url'=>$config['portal_origin'].'/portal/desktop.php?pair='.$id,'expires_at'=>$expires];
+            'portal_url'=>$config['portal_origin'].'/portal/desktop.php?pair='.$id
+                // Only the Windows Companion receives this proof, in a fragment that no server or log sees.
+                // Safeharbor grants the 30-day Companion sign-in only to a handoff that presents it. The Mac
+                // Companion 0.1 accepts exactly ?pair=<id>, so it keeps the ordinary 8 h web deadline.
+                .(mp_agent_platform($agent)==='macos'?'':'#companion='.desktop_companion_proof($id,$config)),'expires_at'=>$expires];
     });
 }
 function desktop_stop(PDO $pdo,array $session,string $reason): void
