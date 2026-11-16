@@ -297,7 +297,7 @@ if ($pendingTypes !== []) {
 // The shared resolver below consumes only satisfied one-release selections, under the
 // current tenant/agent lock. Durable holds and their revisions remain unchanged.
 
-if (script_runs_enabled() && script_runs_storage_available(db())) {
+if (script_runs_enabled()) {
     require_once __DIR__ . '/../../lib/script_run_admission.php';
     $pending += script_run_heartbeat_hint(db(), $pendingAgent);
 }

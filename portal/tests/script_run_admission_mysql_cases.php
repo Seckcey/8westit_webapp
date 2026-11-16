@@ -185,6 +185,7 @@ foreach ([7,8] as $denier) {
     srm_check(sra_claim()===null && srm_targets($run)[0]['reason_code']==='execution_guard_deny','personal Deny '.$denier);
     sra_empty($run,'Deny rolls back tentative mint '.$denier);
     $p->prepare('UPDATE endpoint_shell_preferences SET tool_restrictions_json=? WHERE subject=?')->execute(['{"execution_guard":"allow"}','synthetic-subject-'.$denier]);
+    script_run_reconcile($p,$run);
     $job=sra_claim();$target=srm_targets($run)[0];
     $detail=json_decode($p->query("SELECT detail FROM audit_log WHERE action='script_run_dispatched' ORDER BY id DESC LIMIT 1")->fetchColumn(),true);
     srm_check($job!==null && $detail['creator_id']===7 && $detail['actor_id']===8 && $detail['admission_revision']===4

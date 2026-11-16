@@ -80,6 +80,48 @@ test('ordinary polling owns priority and service/by-id never gain admission', ()
   }
 });
 
+test('heartbeat contains optional probe failures and emits only bounded diagnostics', () => {
+  const api = read('portal/public/api/heartbeat.php');
+  const hook = api.slice(api.indexOf('if (script_runs_enabled())'), api.indexOf("$resp = ['ok' => true"));
+  assert.match(hook, /script_run_heartbeat_hint\(db\(\), \$pendingAgent\)/);
+  assert.doesNotMatch(hook, /script_runs_storage_available/);
+  const wrapper = source.slice(source.indexOf('function script_run_heartbeat_hint('), source.indexOf('function script_run_heartbeat_hint_read'));
+  assert.match(wrapper, /try \{ return script_run_heartbeat_hint_read/);
+  assert.match(wrapper, /catch \(Throwable \$error\)/);
+  assert.match(wrapper, /return 0/);
+  assert.match(wrapper, /new WeakMap/);
+  assert.doesNotMatch(wrapper, /getMessage|getTrace|script_body|auth_token_hash/);
+});
+
+test('persistent holds are filtered and re-armed outside heartbeat with current authority', () => {
+  const candidates = source.slice(source.indexOf('function script_run_candidates'), source.indexOf('function script_run_heartbeat_hint('));
+  for (const reason of ['script_review_required', 'script_version_changed', 'script_approval_unavailable',
+    'admission_access_changed', 'stopped', 'execution_guard_deny', 'capability_changed']) {
+    assert.ok(candidates.includes(`'${reason}'`), reason);
+  }
+  assert.match(candidates, /st\.reason_code NOT IN/);
+  const controls = read('portal/lib/script_run_controls.php');
+  const recovery = controls.slice(controls.indexOf('function script_run_recheck_wait'), controls.indexOf('function script_run_apply_pending_review'));
+  assert.match(recovery, /mp_cleanup_payload_stopped/);
+  assert.match(recovery, /endpoint_execution_guard_subject_allows/);
+  assert.match(recovery, /script_run_guard_waiting\([^]*false\)/);
+  assert.doesNotMatch(recovery, /UPDATE\s+\w+\s+SET|INSERT\s+INTO|DELETE\s+FROM/);
+});
+
+test('per-run refusals roll back before isolation and never swallow database failures', () => {
+  const claim = source.slice(source.indexOf('function script_run_claim(PDO'), source.indexOf('function script_run_record_claim_refusal'));
+  assert.match(claim, /catch \(ScriptRunRefused \$refused\)/);
+  assert.match(claim, /script_run_record_claim_refusal\(\$pdo, \$id/);
+  assert.doesNotMatch(claim, /catch \((?:Throwable|PDOException|RuntimeException)/);
+  const refusal = source.slice(source.indexOf('function script_run_record_claim_refusal'));
+  assert.match(refusal, /script_run_retry_transaction/);
+  assert.ok(refusal.indexOf('FROM tenants') < refusal.indexOf('FROM script_runs'));
+  assert.ok(refusal.indexOf('FROM script_runs') < refusal.indexOf('FROM script_run_targets'));
+  assert.match(refusal, /script_run_audit/);
+  assert.doesNotMatch(refusal, /UPDATE jobs|INSERT INTO jobs|UPDATE repair_executions/);
+  assert.match(source, /catch \(ScriptRunRefused \$refused\) \{\s*\$pdo->exec\('ROLLBACK TO SAVEPOINT script_run_mint'\)/);
+});
+
 test('admission SQL and races execute only inside the lifecycle scratch CI schema', () => {
   const cases = read('portal/tests/script_run_admission_mysql_cases.php');
   assert.match(cases, /getenv\('CI'\) !== 'true'/);
@@ -91,4 +133,8 @@ test('admission SQL and races execute only inside the lifecycle scratch CI schem
   assert.match(cases, /srm_worker_check\(/);
   assert.match(cases, /mp_lock_builtin_script_shared/);
   assert.match(read('portal/tests/script_run_lifecycle_mysql_test.php'), /require __DIR__ \. '\/script_run_admission_mysql_cases.php'/);
+  const review = read('portal/tests/script_run_admission_review_mysql_cases.php');
+  for (const contract of ["getenv('CI') !== 'true'", "['127.0.0.1', 'localhost']", 'MILEPOST_TEST_DB_ALLOW_DROP',
+    'srm_wait_on_tenant(', 'srm_worker_check(', 'srr_refuse_claim', 'srr_fail_refusal']) assert.ok(review.includes(contract));
+  assert.match(read('portal/tests/script_run_lifecycle_mysql_test.php'), /require __DIR__ \. '\/script_run_admission_review_mysql_cases.php'/);
 });

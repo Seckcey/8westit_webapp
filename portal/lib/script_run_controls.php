@@ -158,7 +158,9 @@ function script_run_continue(PDO $pdo, int $runId, int $actorId, int $revision, 
         $epoch = (int)$run['review_epoch'] + 1;
         $floor = script_run_resume_floor($remaining);
         $runId = (int)$run['id'];
-        tenant_query($pdo, 'UPDATE script_run_targets SET review_epoch=? WHERE tenant_id=? AND run_id=?
+        tenant_query($pdo, 'UPDATE script_run_targets SET review_epoch=?,
+            reason_code=CASE WHEN state=\'pending\' AND reason_code IN (\'admission_access_changed\',\'execution_guard_deny\')
+                THEN \'\' ELSE reason_code END WHERE tenant_id=? AND run_id=?
             AND (state=\'pending\' OR (state=\'sent\' AND slot_expires_at>?))', [$epoch, tenant_require(), $runId, $now]);
         $snapshot = script_run_canonical_json(script_run_actor_snapshot(tenant_require(), $users[$actorId]));
         tenant_query($pdo, 'UPDATE script_runs SET phase=?, paused_at=NULL, pause_reason=\'\', review_epoch=?, resume_sample_floor=?,
@@ -205,27 +207,68 @@ function script_run_pending_review(PDO $pdo, array $run, array $targets): array
     }
     $ids = array_unique([(int)$run['created_by'], (int)$run['admission_actor_id']]); sort($ids, SORT_NUMERIC);
     $users = [];
-    foreach ($ids as $id) $users[$id] = tenant_query($pdo, 'SELECT id,tenant_id,role,is_active FROM users WHERE tenant_id=? AND id=? FOR UPDATE',
+    foreach ($ids as $id) $users[$id] = tenant_query($pdo, 'SELECT id,tenant_id,role,is_active,suite_subject FROM users WHERE tenant_id=? AND id=? FOR UPDATE',
         [tenant_require(), $id])->fetch(PDO::FETCH_ASSOC) ?: [];
+    $creatorSnapshot = json_decode((string)$run['creator_snapshot_json'], true);
+    $actorSnapshot = json_decode((string)$run['admission_actor_json'], true);
     $clientIds = array_unique(array_map(static fn(array $a): int => (int)($a['client_id'] ?? 0), $agents)); sort($clientIds, SORT_NUMERIC);
     foreach ($clientIds as $id) if ($id > 0) $clients[$id] = tenant_query($pdo,
         'SELECT id FROM clients WHERE tenant_id=? AND id=? FOR UPDATE', [tenant_require(), $id])->fetchColumn();
+    // Re-arm only previously held devices. Preferences/native actions/Stop precede
+    // catalog locks; history is an advisory nonlocking snapshot, rechecked at claim.
+    $waits = [];
+    foreach ($pending as $target) {
+        $agent = $agents[(int)$target['agent_id']];
+        if ($agent && empty($agent['is_archived'])) {
+            $waits[(int)$target['agent_id']] = script_run_recheck_wait($pdo, $run, $target, $agent, $users);
+        }
+    }
     $catalog = script_run_catalog($pdo, $run);
     $reviews = [];
     foreach ($pending as $target) {
         $agent = $agents[(int)$target['agent_id']]; $reason = ''; $close = false;
         if ($catalog['reason'] === 'script_withdrawn') { $reason = 'script_withdrawn'; $close = true; }
-        elseif (!script_run_can_execute($users[(int)$run['created_by']], tenant_require())) { $reason = 'access_changed'; $close = true; }
+        elseif (!script_run_can_execute($users[(int)$run['created_by']], tenant_require())
+            || (int)($creatorSnapshot['id'] ?? 0) !== (int)$run['created_by']) { $reason = 'access_changed'; $close = true; }
         elseif (!$agent || !empty($agent['is_archived'])) { $reason = 'access_changed'; $close = true; }
         elseif ((int)$agent['client_id'] !== (int)$target['client_id_snapshot']
             || ((int)$agent['client_id'] > 0 && empty($clients[(int)$agent['client_id']]))) { $reason = 'assignment_changed'; $close = true; }
         elseif (!hash_equals($target['credential_sha256'], script_run_credential_sha256($agent['agent_uid'], $agent['auth_token_hash']))) {
             $reason = 'credential_changed'; $close = true;
-        } elseif (!script_run_can_execute($users[(int)$run['admission_actor_id']], tenant_require())) $reason = 'admission_access_changed';
+        } elseif (!script_run_can_execute($users[(int)$run['admission_actor_id']], tenant_require())
+            || (int)($actorSnapshot['id'] ?? 0) !== (int)$run['admission_actor_id']) $reason = 'admission_access_changed';
         elseif ($catalog['reason'] !== '') $reason = $catalog['reason'];
+        else $reason = $waits[(int)$target['agent_id']] ?? '';
         $reviews[(int)$target['agent_id']] = ['reason' => $reason, 'close' => $close];
     }
     return $reviews;
+}
+
+/** A saved wait is not a permanent deny. Reconciliation clears it only when its cause is gone. */
+function script_run_recheck_wait(PDO $pdo, array $run, array $target, array $agent, array $users): string
+{
+    $reason = (string)$target['reason_code'];
+    if ($reason === 'stopped') {
+        return !empty($agent['isolated']) || mp_cleanup_payload_stopped($pdo, (int)$agent['id'], $run['script_body']) ? $reason : '';
+    }
+    if ($reason === 'capability_changed') return mp_agent_job_decision($agent, $run['script_language'])['ok'] ? '' : $reason;
+    if ($reason !== 'execution_guard_deny') return '';
+    $allow = true;
+    foreach ($users as $user) {
+        $subject = (string)($user['suite_subject'] ?? '');
+        if ($subject !== '' && (int)$agent['client_id'] > 0) {
+            $personal = endpoint_execution_guard_subject_allows($pdo, (int)$agent['client_id'], $subject);
+            $allow = $allow && $personal;
+        }
+    }
+    if ($allow) return '';
+    $shells = endpoint_shell_installed($pdo) ? tenant_query($pdo, "SELECT state,mode FROM endpoint_shell_actions
+        WHERE tenant_id=? AND agent_id=? AND state='unknown' ORDER BY action_id FOR UPDATE",
+        [tenant_require(), (int)$agent['id']])->fetchAll(PDO::FETCH_ASSOC) : [];
+    $q = $pdo->prepare("SELECT id,job_type,status,picked_at,exit_code FROM jobs WHERE agent_id=? AND
+        (status IN ('queued','running') OR (picked_at IS NOT NULL AND exit_code IS NULL)) ORDER BY id");
+    $q->execute([(int)$agent['id']]);
+    return script_run_guard_waiting($pdo, (int)$agent['id'], false, $shells, $q->fetchAll(PDO::FETCH_ASSOC), false) ? $reason : '';
 }
 
 /** Apply pre-job authority observations only after selected child locks are held. */
@@ -243,7 +286,8 @@ function script_run_apply_pending_review(PDO $pdo, array &$run, array &$targets,
         } elseif ($review['reason'] !== '' && $review['reason'] !== $target['reason_code']) {
             $target['reason_code'] = $review['reason']; script_run_store_target($pdo, $target); $changed = true;
         } elseif ($review['reason'] === '' && in_array($target['reason_code'],
-            ['admission_access_changed','script_review_required','script_version_changed','script_approval_unavailable'], true)) {
+            ['admission_access_changed','script_review_required','script_version_changed','script_approval_unavailable',
+             'stopped','execution_guard_deny','capability_changed'], true)) {
             $target['reason_code'] = ''; script_run_store_target($pdo, $target); $changed = true;
         }
     }
