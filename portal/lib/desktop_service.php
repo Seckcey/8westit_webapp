@@ -22,7 +22,13 @@ function desktop_projection(array $row,?PDO $pdo=null,?array $verifiedBinding=nu
     if($verifiedBinding!==null)$result['device_reference']=mp_cp_device_reference(
         (int)$row['agent_id'],$verifiedBinding,mp_cp_config(cfg('customer_portal',[]))['secret']);
     if(desktop_control_v2($row))$result['control_version']=2;
-    if($pdo!==null&&desktop_cua_available($pdo,$row))$result['desktop_engine']=MP_CUA_CONTRACT;
+    $engine=$pdo===null?null:desktop_cua_version($pdo,$row);
+    if($engine!==null){
+        $result['desktop_engine']=MP_CUA_CONTRACT;
+        // What this server, and this pairing's Companion, can do beyond the first Cua contract:
+        // wait for a receipt inside the request, and read the screen right after an action.
+        $result['desktop_features']=$engine===MP_CUA_CONTRACT_V2?['cua_wait','cua_observe']:['cua_wait'];
+    }
     if($pdo!==null&&$row['state']==='stopped'){
         $event=tenant_query($pdo,"SELECT details_json FROM desktop_interactive_events WHERE tenant_id=? AND session_id=? AND task_id=? AND event='stopped' ORDER BY id DESC LIMIT 1",
             [$row['tenant_id'],$row['session_id'],$row['task_id']])->fetchColumn();
@@ -31,7 +37,7 @@ function desktop_projection(array $row,?PDO $pdo=null,?array $verifiedBinding=nu
     }
     return $result;
 }
-function desktop_service_dispatch(PDO $pdo,array $request,?callable $reviewProvider=null): array
+function desktop_service_once(PDO $pdo,array $request,?callable $reviewProvider=null): array
 {
     if(!desktop_keys($request,['action','scope','input'])||!is_string($request['action'])||!is_array($request['scope'])
         ||!is_array($request['input']))throw new DesktopRefused('invalid_request',400);
@@ -55,7 +61,8 @@ function desktop_service_dispatch(PDO $pdo,array $request,?callable $reviewProvi
         'select'=>['session_id','task_id','request_key','inventory_id','window','process_id'],
         'launch'=>['session_id','task_id','request_key','inventory_id','application','arguments'],
         'action'=>['session_id','task_id','request_key','action'],
-        'cua'=>['session_id','task_id','request_key','method','params_json'],
+        // observe is optional: the read to run right after the action, or null for none.
+        'cua'=>['session_id','task_id','request_key','method','params_json',...(array_key_exists('observe',$input)?['observe']:[])],
         'cua_result'=>['session_id','task_id','action_id'],
         'result'=>['session_id','task_id','action_id'],
         'observation'=>['session_id','task_id','request_key'],
@@ -166,6 +173,49 @@ function desktop_service_dispatch(PDO $pdo,array $request,?callable $reviewProvi
         if($action==='action')return desktop_queue_action($pdo,$session,$input,$review);
         throw new DesktopRefused('unsupported_action',400);
     });
+}
+/** The longest one signed request may wait for a receipt, in milliseconds. */
+const MP_DESKTOP_SERVICE_WAIT_MS = 25000;
+
+function desktop_service_action_state(PDO $pdo,string $action): ?string
+{
+    $state=tenant_query($pdo,'SELECT state FROM desktop_interactive_actions WHERE tenant_id=? AND action_id=?',[tenant_require(),$action])->fetchColumn();
+    return is_string($state)?$state:null;
+}
+/** One signed request may queue a Cua call and wait for its receipt, or wait on a receipt read,
+ * so the caller does not ask again every 200 ms. The wait holds no transaction and no lock: it
+ * only watches the action's state. Every answer still comes from the ordinary dispatch, which
+ * proves the actor and the device again before it hands anything over. A request without wait_ms
+ * is dispatched exactly as before. */
+function desktop_service_dispatch(PDO $pdo,array $request,?callable $reviewProvider=null,?callable $pause=null): array
+{
+    $action=$request['action']??null;$input=$request['input']??null;
+    if(!in_array($action,['cua','cua_result'],true)||!is_array($input)||!array_key_exists('wait_ms',$input))
+        return desktop_service_once($pdo,$request,$reviewProvider);
+    if(!is_int($input['wait_ms'])||$input['wait_ms']<0||$input['wait_ms']>60000)throw new DesktopRefused('invalid_request',400);
+    $deadline=microtime(true)+min($input['wait_ms'],MP_DESKTOP_SERVICE_WAIT_MS)/1000;
+    unset($request['input']['wait_ms']);
+    $pause??=static function(int $microseconds): void { usleep($microseconds); };
+    $pending=static fn(mixed $state): bool=>in_array($state,['queued','claimed'],true);
+    $result=desktop_service_once($pdo,$request);
+    $id=$action==='cua'?($result['action_id']??null):$input['action_id'];
+    $state=$result['state']??null;
+    while($pending($state)&&desktop_id($id)&&microtime(true)<$deadline){
+        $pause(50000);
+        $state=desktop_service_action_state($pdo,$id);
+    }
+    if($action==='cua_result')return $pending($result['state']??null)&&!$pending($state)?desktop_service_once($pdo,$request):$result;
+    // The call is queued whatever happens next, so nothing below may turn into a refusal of this
+    // request: a refusal would tell the caller the action never ran. If the receipt cannot be
+    // read here, the caller gets the action id and reads the receipt itself.
+    if(!desktop_id($id))return $result;
+    $queued=['action_id'=>$id,'state'=>$state];
+    if($pending($state))return $queued;
+    try{
+        $receipt=desktop_service_once($pdo,['action'=>'cua_result','scope'=>$request['scope'],
+            'input'=>['session_id'=>$input['session_id'],'task_id'=>$input['task_id'],'action_id'=>$id]]);
+    }catch(DesktopRefused|CustomerPortalRefused){return $queued;}
+    return ['action_id'=>$id,'state'=>$receipt['state'],'receipt'=>$receipt];
 }
 function desktop_result_receipt(PDO $pdo,array $session,array $input): array
 {

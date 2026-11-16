@@ -14,7 +14,64 @@ function desktop_native_session(PDO $pdo,string $capability,string $pairing): ar
     catch(RuntimeException){throw new DesktopRefused('unauthorized',401);}
     if(!$row||!hash_equals($row['session_id'],$pairing))throw new DesktopRefused('unauthorized',401);return $row;
 }
-function desktop_native_dispatch(PDO $pdo,string $capability,array $request): array
+/** The longest an idle poll of a running task may be held, in milliseconds. `poll_hold_ms` of 0 in
+ * the desktop_companion config turns holding off: a waiting poll then answers at once. */
+function desktop_native_hold_limit(): int
+{
+    $limit=cfg('desktop_companion',[])['poll_hold_ms']??8000;
+    return is_int($limit)&&$limit>=0&&$limit<=20000?$limit:8000;
+}
+/** A poll answer that carries nothing for the Companion to do right now. */
+function desktop_native_quiet_reply(array $reply): bool
+{
+    return ($reply['state']??null)==='active'&&!isset($reply['cua'])&&!isset($reply['action'])&&!isset($reply['grant'])
+        &&($reply['observe']??false)===false&&($reply['windows']??false)===false;
+}
+/** Two cheap reads for a held poll: is this task still running with nothing queued for the computer?
+ * They decide only when to ask again. They hand nothing to the Companion and take no lock. */
+function desktop_native_watch(PDO $pdo,string $session): ?array
+{
+    $tenant=tenant_require();
+    $row=tenant_query($pdo,'SELECT state,task_id,epoch,expires_at>UTC_TIMESTAMP() AS session_live,task_expires_at>UTC_TIMESTAMP() AS task_live
+        FROM desktop_interactive_sessions WHERE tenant_id=? AND session_id=?',[$tenant,$session])->fetch(PDO::FETCH_ASSOC);
+    if(!$row)return null;
+    $queued=tenant_query($pdo,"SELECT 1 FROM desktop_interactive_actions WHERE tenant_id=? AND session_id=? AND state='queued' LIMIT 1",
+        [$tenant,$session])->fetchColumn();
+    return ['task_id'=>$row['task_id'],'epoch'=>$row['epoch'],
+        'quiet'=>$row['state']==='active'&&(int)$row['session_live']===1&&(int)$row['task_live']===1&&$queued===false];
+}
+/** A v2 Companion may ask the server to hold the idle poll of a running task until an action is
+ * queued or the task changes (Stop, expiry), so the action starts at once and not on the next
+ * one-second poll. An older Companion never sends wait_ms and is answered exactly as before. */
+function desktop_native_dispatch(PDO $pdo,string $capability,array $request,?callable $pause=null): array
+{
+    $started=microtime(true);$data=$request['data']??null;$hold=null;
+    if(($request['operation']??null)==='poll'&&is_array($data)&&desktop_keys($data,['clock_version','wait_ms'])){
+        if($data['clock_version']!==1||!is_int($data['wait_ms'])||$data['wait_ms']<0||$data['wait_ms']>60000)
+            throw new DesktopRefused('invalid_request',400);
+        $hold=min($data['wait_ms'],desktop_native_hold_limit());$request['data']=['clock_version'=>1];
+    }
+    $reply=desktop_native_once($pdo,$capability,$request);
+    if($hold===null)return $reply;
+    if($hold>0&&desktop_native_quiet_reply($reply)){
+        $pause??=static function(int $microseconds): void { usleep($microseconds); };
+        $deadline=$started+$hold/1000;$first=null;
+        while(microtime(true)<$deadline){
+            $now=desktop_native_watch($pdo,$request['pairing_id']);$first??=$now;
+            if($now===null||!$now['quiet']||$now['task_id']!==$first['task_id']||$now['epoch']!==$first['epoch'])break;
+            $pause(100000);
+        }
+        // The answer always comes from the ordinary poll: the same authority checks, a fresh
+        // heartbeat and the one-time claim, inside its own transaction. The wait held no lock.
+        $reply=desktop_native_once($pdo,$capability,$request);
+    }
+    // The clock sample is taken as the answer leaves. held_ms tells the Companion how much of the
+    // round trip was this wait, so it measures only the network and keeps its time bound exact.
+    $now=microtime(true);
+    $reply['desktop_clock']=['version'=>1,'server_unix_ms'=>(int)ceil($now*1000),'held_ms'=>max(0,(int)floor(($now-$started)*1000))];
+    return $reply;
+}
+function desktop_native_once(PDO $pdo,string $capability,array $request): array
 {
     if(!desktop_keys($request,['contract','pairing_id','operation','data'])||$request['contract']!==MP_DESKTOP_CONTRACT
         ||!is_string($request['pairing_id'])||!is_string($request['operation'])||!is_array($request['data']))throw new DesktopRefused('invalid_request',400);
@@ -31,8 +88,9 @@ function desktop_native_dispatch(PDO $pdo,string $capability,array $request): ar
         // Westy Companion for Mac 0.1 is chat-only: presence is its only native operation.
         if(mp_agent_platform($agent)==='macos'&&$op!=='connection')throw new DesktopRefused('unsupported_platform',409);
         if($op==='cua_ready'){
-            if(!desktop_keys($data,['version'])||$data['version']!==MP_CUA_CONTRACT)throw new DesktopRefused('invalid_request',400);
-            if(!desktop_cua_available($pdo,$row))desktop_event($pdo,$row,'cua_ready',['version'=>MP_CUA_CONTRACT]);
+            if(!desktop_keys($data,['version'])||!in_array($data['version'],[MP_CUA_CONTRACT,MP_CUA_CONTRACT_V2],true))throw new DesktopRefused('invalid_request',400);
+            // Recorded once per version. A server that accepts v2 here also holds polls for it.
+            if(desktop_cua_version($pdo,$row)!==$data['version'])desktop_event($pdo,$row,'cua_ready',['version'=>$data['version']]);
             return ['ok'=>true,'state'=>$row['state']];
         }
         if($op==='connection'){
