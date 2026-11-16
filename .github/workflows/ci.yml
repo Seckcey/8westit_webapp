@@ -377,19 +377,19 @@ jobs:
           php portal/tests/snmp_health_monitoring_db_test.php
           php portal/tests/snmp_health_rollup_db_test.php
           php portal/tests/snmp_health_pilot_db_test.php
-          php portal/tests/snmp_collector_move_db_test.php
           php portal/tests/snmp_network_alerts_db_test.php
           php portal/tests/snmp_interfaces_db_test.php
           php portal/tests/snmp_lldp_topology_db_test.php
           php portal/tests/network_map_db_test.php
           php portal/tests/network_inventory_db_test.php
           php portal/tests/linux_inventory_db_test.php
-      # The real gate path: config.php through cfg() plus a root-owned admission and STOP parent,
-      # exactly as production reads them, so no producer is handed an explicit settings array.
-      - name: SNMP extras beside ongoing health monitoring
+      # The real Stop parent is root:eightwest-milepost. Extras also read config.php through cfg()
+      # and a root-owned admission, with no explicit settings array passed to a producer.
+      - name: SNMP collector moves and ongoing health extras
         run: |
           sudo groupadd -f eightwest-milepost
           getent passwd mpdeploy >/dev/null || sudo useradd --system --user-group --no-create-home --shell /usr/sbin/nologin mpdeploy
+          sudo --preserve-env=MILEPOST_TEST_DB_HOST,MILEPOST_TEST_DB_PORT,MILEPOST_TEST_DB_USER,MILEPOST_TEST_DB_PASS,MILEPOST_TEST_DB_NAME,MILEPOST_TEST_DB_ALLOW_DROP php portal/tests/snmp_collector_move_db_test.php
           sudo --preserve-env=MILEPOST_TEST_DB_HOST,MILEPOST_TEST_DB_PORT,MILEPOST_TEST_DB_USER,MILEPOST_TEST_DB_PASS,MILEPOST_TEST_DB_NAME,MILEPOST_TEST_DB_ALLOW_DROP php portal/tests/snmp_ongoing_extras_db_test.php
 
   shellcheck:

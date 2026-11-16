@@ -1,5 +1,8 @@
 <?php
-/** Throwaway MySQL proof of stopped collector moves, refusals, atomicity and credential reuse. */
+/**
+ * Throwaway MySQL proof of stopped collector moves, refusals, atomicity and credential reuse.
+ * Run as root with the eightwest-milepost group: the real Stop gate checks directory ownership.
+ */
 declare(strict_types=1);
 if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
 $host=(string)(getenv('MILEPOST_TEST_DB_HOST')?:'');$port=(int)(getenv('MILEPOST_TEST_DB_PORT')?:3306);
@@ -8,12 +11,18 @@ $base=(string)(getenv('MILEPOST_TEST_DB_NAME')?:'');$allow=(string)(getenv('MILE
 if($host===''||$user===''||$base===''||$allow!=='YES'||preg_match('/^[a-zA-Z0-9_]*test[a-zA-Z0-9_]*$/i',$base)!==1){
     fwrite(STDERR,"SNMP move DB test requires the explicit throwaway test DB environment\n");exit(2);
 }
+if(!function_exists('posix_geteuid')||!function_exists('posix_getgrnam')||posix_geteuid()!==0
+    ||!is_array($runtimeGroup=posix_getgrnam('eightwest-milepost'))){
+    fwrite(STDERR,"SNMP move DB test must run as root with the eightwest-milepost group present\n");exit(2);
+}
+$gid=(int)$runtimeGroup['gid'];
 $schema=$base.'_snmp_move';if(preg_match('/^[a-zA-Z0-9_]+$/',$schema)!==1||strlen($schema)>64)exit(2);$quoted='`'.$schema.'`';
 $server="mysql:host=$host;port=$port;charset=utf8mb4";$passed=0;$failed=0;
 function snmp_move_t(string$name,bool$ok):void{global$passed,$failed;if($ok){$passed++;echo"ok $name\n";}else{$failed++;echo"FAIL $name\n";}}
 function snmp_move_throws(callable$fn):bool{try{$fn();}catch(Throwable$e){return true;}return false;}
 $tmpParent=realpath(sys_get_temp_dir());$prefix='mp-snmp-move-db-';if($tmpParent===false)exit(2);
 $root=$tmpParent.DIRECTORY_SEPARATOR.$prefix.bin2hex(random_bytes(8));
+$stateDir=$root.'/state';
 $cleanup=static function(string$dir)use($tmpParent,$prefix):void{
     if($dir===''||is_link($dir))return;$real=realpath($dir);if($real===false)return;
     $rn=str_replace('\\','/',$real);$pn=str_replace('\\','/',$tmpParent);
@@ -43,7 +52,10 @@ try{
     foreach(['2026-08-13_phase7_3_snmp_foundation.sql','2026-08-13_phase7_3_snmp_client_secrets.sql',
         '2026-08-14_phase7_3_snmp_health_monitoring.sql','2026-08-14_phase7_3_snmp_interfaces.sql',
         '2026-08-15_phase7_3_snmp_lldp_topology.sql']as$file)mp_test_execute_sql_file($pdo,mp_test_migration($file));
-    if(!mkdir($root.'/portal/lib',0700,true)||!mkdir($root.'/portal/config',0700,true))throw new RuntimeException('fixture unavailable');
+    if(!mkdir($root.'/portal/lib',0700,true)||!mkdir($root.'/portal/config',0700,true)||!mkdir($stateDir,0755))
+        throw new RuntimeException('fixture unavailable');
+    if(!chown($stateDir,0)||!chgrp($stateDir,$gid)||!chmod($stateDir,0755))
+        throw new RuntimeException('fixture Stop parent unavailable');
     foreach(['bootstrap.php','snmp_foundation.php','tenancy.php','capabilities.php','snmp_collector_contract.php',
         'snmp_polling.php','snmp_network_alerts.php','snmp_health_monitoring.php','snmp_health_pilot_stop.php',
         'snmp_health_pilot.php','snmp_health_assignment.php','snmp_discovery_consent.php','snmp_collector_move.php']as$file)
@@ -52,9 +64,11 @@ try{
         'collector_stale_after_sec'=>180,'credential_master_key_b64'=>base64_encode($master)];
     file_put_contents($root.'/portal/config/config.php',"<?php\nreturn ".var_export(['db'=>['host'=>$host,'port'=>$port,
         'name'=>$schema,'user'=>$user,'pass'=>$pass,'charset'=>'utf8mb4'],'network_snmp'=>$settings],true).";\n");
-    define('MP_SNMP_HEALTH_PILOT_STATE_PATH',$root.'/window.json');
-    define('MP_SNMP_HEALTH_PILOT_STOP_MARKER_PATH',$root.'/stop');
+    define('MP_SNMP_HEALTH_PILOT_STATE_PATH',$stateDir.'/window.json');
+    define('MP_SNMP_HEALTH_PILOT_STOP_MARKER_PATH',$stateDir.'/stop');
     require_once $root.'/portal/lib/snmp_collector_move.php';require_once $root.'/portal/lib/snmp_health_assignment.php';
+    snmp_move_t('fixture has the real Stop parent ownership and no Stop request',
+        snmp_health_pilot_stop_parent_identity()===['uid'=>0,'gid'=>$gid]&&!snmp_health_pilot_stop_marker_present());
     $clock=(new DateTimeImmutable('now',new DateTimeZone('UTC')))->modify('+5 seconds');$seen=snmp_collector_db_time($clock);
     $pdo->exec("INSERT INTO tenants(id)VALUES(1),(2)");$pdo->exec('INSERT INTO clients VALUES(1,1),(2,1),(3,2)');
     $pdo->exec('INSERT INTO sites VALUES(1,1),(2,2),(3,3),(4,1)');
@@ -99,12 +113,19 @@ try{
             'network_credential_tests','audit_log']as$table)$out[$table]=$pdo->query("SELECT * FROM $table ORDER BY id")->fetchAll();return$out;
     };
     $before=$snapshot();$dry=$move();
+    if(!$dry['ok'])fwrite(STDERR,'SNMP move dry-run refusals: '.json_encode($dry['failures'],JSON_THROW_ON_ERROR)."\n");
     snmp_move_t('dry run validates exact scope and does not change any row, including unrelated active work',
         $dry['ok']&&$dry['dry_run']&&!$dry['changed']&&$dry['would_move']===[3,4]&&$snapshot()===$before);
     $refusal=static function(string$name,string$reason)use($move,$snapshot):void{
         $before=$snapshot();$result=$move(true);
         snmp_move_t($name,!$result['ok']&&in_array($reason,$result['failures'],true)&&$snapshot()===$before);
     };
+    if(!chmod($stateDir,0700))throw new RuntimeException('fixture Stop parent change failed');
+    $refusal('unsafe Stop parent refuses even when the marker is absent','stop_requested');
+    if(!chmod($stateDir,0755))throw new RuntimeException('fixture Stop parent restore failed');
+    $before=$snapshot();$restored=$move();
+    snmp_move_t('restoring the Stop parent reopens dry run without changing rows',
+        $restored['ok']&&$restored['would_move']===[3,4]&&$snapshot()===$before);
     foreach(['{"status":"active"}','malformed']as$state){
         file_put_contents(MP_SNMP_HEALTH_PILOT_STATE_PATH,$state);
         $refusal('any admission state refuses the move','monitoring_state_present_finish_stop_first');
@@ -313,7 +334,8 @@ try{
     $admin->exec("DROP DATABASE IF EXISTS $quoted");$cleanup($root);
     echo"ALL $passed CHECKS PASSED; FAIL=$failed\n";exit($failed===0?0:1);
 }catch(Throwable$e){
-    fwrite(STDERR,"SNMP move DB test failed (".get_class($e).")\n");
+    // Identify the throw site without logging exception messages, SQL, config or credential bytes.
+    fwrite(STDERR,"SNMP move DB test failed (".get_class($e)." at ".basename($e->getFile()).':'.$e->getLine().")\n");
     try{if(isset($pdo)&&$pdo->inTransaction())$pdo->rollBack();if(isset($admin))$admin->exec("DROP DATABASE IF EXISTS $quoted");}catch(Throwable$ignored){}
     exit(1);
 }
