@@ -393,6 +393,10 @@ jobs:
           sudo groupadd -f eightwest-milepost
           getent passwd mpdeploy >/dev/null || sudo useradd --system --user-group --no-create-home --shell /usr/sbin/nologin mpdeploy
           sudo --preserve-env=MILEPOST_TEST_DB_HOST,MILEPOST_TEST_DB_PORT,MILEPOST_TEST_DB_USER,MILEPOST_TEST_DB_PASS,MILEPOST_TEST_DB_NAME,MILEPOST_TEST_DB_ALLOW_DROP php portal/tests/snmp_collector_move_db_test.php
+          if ! command -v getfacl >/dev/null || ! command -v setfacl >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install --yes acl
+          fi
           sudo --preserve-env=MILEPOST_TEST_DB_HOST,MILEPOST_TEST_DB_PORT,MILEPOST_TEST_DB_USER,MILEPOST_TEST_DB_PASS,MILEPOST_TEST_DB_NAME,MILEPOST_TEST_DB_ALLOW_DROP php portal/tests/snmp_ongoing_extras_db_test.php
 
   shellcheck:

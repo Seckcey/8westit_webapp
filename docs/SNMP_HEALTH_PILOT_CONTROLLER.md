@@ -42,7 +42,9 @@ publish the marker immediately.
 **Before rollback to code older than these opt-ins, disable rules, alerts, interfaces and LLDP
 (in that order), then Stop before deploying the older source.** Older code refuses unknown
 `alerts_device_ids` / `rules_device_ids` and their evidence-start members as malformed admission,
-and blocks health with either switch left on. Current code reports this as `admission_unreadable`.
+and also rejects alerts/rules literals in the composed overlay, even when false. The new disable
+steps remove literals inserted by their matching enables before removing the opt-ins. Verify that
+inverse before deploying older source. A refused admission reports `admission_unreadable`.
 Stop removes the admission but does not reset the four extra literals: run their disable steps
 before the next audit/start, including after an emergency Stop. Restore only extras supported by
 the rollback target. The [release recipe](deployment/SNMP_ALERTS_RULES_RELEASE.md) covers the order.
@@ -281,7 +283,7 @@ The enable confirmations are `ENABLE_SNMP_ALERTS_FOR_ADMITTED_DEVICES` and
 `ENABLE_SNMP_RULES_FOR_ADMITTED_DEVICES`; the disable forms begin with `DISABLE_`.
 See the [complete production commands](deployment/SNMP_ALERTS_RULES_RELEASE.md).
 
-Each enable requires an active ongoing admission, its literal switch false, no existing opt-in,
+Each enable requires an active ongoing admission, its evaluated switch false, no existing opt-in,
 all consumed schema present, and a healthy gate before and after the change. Rules also require
 interface opt-ins for every rule device, `interfaces_enabled=true`, and both interface history
 tables. No rule or notification policy is created or changed by the controller. Existing exact
@@ -289,25 +291,41 @@ policies and `alerts.enabled` remain in force. The sample defaults are true; act
 must still be established through these steps. Starts, audits and post-start verification without
 an admission remain strict, including finite-pilot starts.
 
+For the recognized composed config, the notification enables can insert their missing literal
+into the gate overlay on this source. Their disable/compensation removes that insertion exactly.
+Never add those overlay keys while older source is live. The protected writer retains private
+original-byte backups, preserves owner/mode/ACL, checks full evaluated-config equality except for
+the requested switch, and uses the existing atomic compare-and-swap publication. Interfaces and
+LLDP still require an existing literal. See the release recipe for dependencies and rollback.
+
 The opt-in is written before the literal turns on. Publication failure compensates the switch,
-then the admission. Disable reverses this order, requires the full admitted target scope, removes
+proves it off, then restores the admission. If the inverse fails, the opt-in stays in place so
+health remains admitted, and the receipt reports `extra_enable_recovery_required` with the failed
+checks. Refused enable/disable steps retain their specific precondition checks. Disable requires
+the full admitted target scope, closes the switch before it removes
 the opt-in and skips this scope's pending deliveries. Disable rules before disabling interfaces.
 Neither operation claims a polling lease, adds a poll or changes the health admission identity.
 Notification publication/removal and pending-delivery cleanup serialize with producers and
 delivery through the tenant row. Availability evaluation, interface-rule evaluation (including
 failed reports) and delivery all check the actual device's tenant, client, profile and admission.
 The existing scoped finite-pilot evidence path is retained; the new enable steps accept ongoing
-monitoring only. No admission means no notification evaluation or delivery.
+monitoring only. No admission authorizes new notification evaluation or delivery. Without an
+opt-in, valid recovery evidence can still close an existing incident quietly within the exact
+health admission. Incidents opened before the current opt-in never send a recovery notification.
 
 A timestamp paired with each opt-in separates fresh evidence from the disabled gap. A run begun
 before or in the same second as opt-in cannot open an incident. Availability needs three new
-consecutive failed runs after that boundary, even if health already recorded many failures.
+consecutive failed runs after that boundary, even if health already recorded many failures. An
+already-down device at the one-hour poll backoff may therefore take roughly 2–3 hours to alert.
 Rules rebuild their sustain/clear streaks; rates require both interface observations after the
 boundary. Unknown evidence is never recovery. Old incidents and health evidence are retained;
-pre-opt-in pending deliveries are skipped, and delivery rechecks scope and edge time before send.
+pre-opt-in pending deliveries are skipped, and delivery rechecks scope and incident/edge times
+before send. Unreadable/transient admission state holds the delivery pending for 60 seconds,
+without consuming a send attempt; only a readable exclusion is permanently skipped.
 Re-enabling starts a new evidence window. Gate status preserves `alerts_off` / `rules_off` and
 adds `alerts_ok` / `rules_ok` plus opted-in counts. A true switch with no opt-in reports
-`on_without_opt_in`; rules with port listing off report `interfaces_required`.
+`on_without_opt_in`; opted-in rules with port listing off report a non-blocking
+`interfaces_required` warning. This mismatch never closes ongoing health polling.
 
 ### Link mapping beside ongoing monitoring
 

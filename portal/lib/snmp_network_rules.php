@@ -241,15 +241,24 @@ function snmp_network_rule_run_admitted(PDO$pdo,int$tenantId,int$deviceId,int$ru
  */
 function snmp_network_rules_evaluate_device(
     PDO$pdo,int$tenantId,int$deviceId,int$interfaceRunId,string$observedAt,bool$allowOpen,
-    ?array$admission=null,?DateTimeImmutable$now=null
+    ?array$admission=null,?DateTimeImmutable$now=null,?array$networkSettings=null
 ): array {
     if(!$pdo->inTransaction())throw new RuntimeException('network rule evaluation requires a transaction');
     if($tenantId<=0||$deviceId<=0||$interfaceRunId<=0||$tenantId!==tenant_require())
         throw new TenantLifecycleInvalid('network rule evaluation scope is invalid');
     $result=['evaluated'=>0,'opened'=>0,'updated'=>0,'resolved'=>0,'unknown'=>0];
-    $window=snmp_network_evaluation_admission($pdo,$tenantId,$deviceId,'rules_enabled',$admission,$now);
-    if($window===null||!snmp_network_rule_run_admitted($pdo,$tenantId,$deviceId,$interfaceRunId,$window))return$result;
-    $since=$window['kind']===MP_SNMP_HEALTH_MONITORING_KIND
+    $window=snmp_network_evaluation_admission($pdo,$tenantId,$deviceId,'rules_enabled',$admission,$now,false);
+    if($window===null)return$result;
+    if($window['kind']===MP_SNMP_HEALTH_MONITORING_KIND){
+        $networkSettings??=cfg('network_snmp',[]);
+        if(($networkSettings['interfaces_enabled']??false)!==true
+            ||!snmp_health_extra_window_admits($window,'interfaces_enabled',$deviceId,$now))return$result;
+    }
+    $optedIn=$window['kind']!==MP_SNMP_HEALTH_MONITORING_KIND
+        ||in_array($deviceId,snmp_health_admission_opt_in($window,'rules_enabled',$now),true);
+    if($optedIn&&!snmp_network_rule_run_admitted($pdo,$tenantId,$deviceId,$interfaceRunId,$window))return$result;
+    $allowOpen=$allowOpen&&$optedIn&&snmp_health_extra_window_admits($window,'interfaces_enabled',$deviceId,$now);
+    $since=$optedIn&&$window['kind']===MP_SNMP_HEALTH_MONITORING_KIND
         ?snmp_health_pilot_utc($window['rules_started_at'])->format('Y-m-d H:i:s'):null;
     $previousSt=tenant_prepare($pdo,'SELECT id,run_status,started_at FROM network_interface_runs
         WHERE tenant_id=? AND device_id=? AND id<? ORDER BY id DESC LIMIT 1 FOR UPDATE',$tenantId);
@@ -257,8 +266,11 @@ function snmp_network_rules_evaluate_device(
     $previousCompletedId=is_array($previous)&&(string)$previous['run_status']==='completed'
         &&($since===null||(string)$previous['started_at']>$since)
         ?(int)$previous['id']:0;
+    // Without notification admission, only maintain existing incidents in the exact health scope.
+    $existingOnly=$optedIn?'':" AND EXISTS(SELECT 1 FROM network_rule_alerts a
+        WHERE a.tenant_id=p.tenant_id AND a.policy_id=p.id AND a.status IN('open','acked'))";
     $policies=tenant_prepare($pdo,'SELECT p.* FROM network_rule_policies p
-        WHERE p.tenant_id=? AND p.device_id=? ORDER BY p.id FOR UPDATE',$tenantId);
+        WHERE p.tenant_id=? AND p.device_id=?'.$existingOnly.' ORDER BY p.id FOR UPDATE',$tenantId);
     $policies->execute([$tenantId,$deviceId]);
     foreach($policies->fetchAll()as$policy){
         $policyId=(int)$policy['id'];$ifIndex=(int)$policy['if_index'];$result['evaluated']++;
@@ -268,6 +280,9 @@ function snmp_network_rules_evaluate_device(
         $activeSt=tenant_prepare($pdo,"SELECT * FROM network_rule_alerts
             WHERE tenant_id=? AND policy_id=? AND status IN('open','acked') FOR UPDATE",$tenantId);
         $activeSt->execute([$tenantId,$policyId]);$active=$activeSt->fetch();
+        $notify=$allowOpen&&(!is_array($active)||$since===null||(string)$active['opened_at']>$since);
+        if(is_array($active)&&!$notify)snmp_network_rule_skip_pending($pdo,$tenantId,(int)$active['id'],
+            'Outside the current SNMP rules evidence window');
 
         $interfaceSt=tenant_prepare($pdo,'SELECT * FROM network_interfaces
             WHERE tenant_id=? AND device_id=? AND if_index=? FOR UPDATE',$tenantId);
@@ -321,7 +336,7 @@ function snmp_network_rules_evaluate_device(
         if($next['state']==='clear'){
             if(is_array($active)&&(int)$next['clear_streak']>=(int)$policy['clear_count']){
                 snmp_network_rule_resolve_locked($pdo,$tenantId,$active,$interfaceRunId,(string)$next['value'],
-                    $observedAt,'recovered',$allowOpen?null:'Stopped because SNMP network rules are disabled');
+                    $observedAt,'recovered',$notify?null:'Outside the current SNMP rules evidence window');
                 $result['resolved']++;
             }elseif(is_array($active)){
                 $clearUpdate=tenant_prepare($pdo,'UPDATE network_rule_alerts SET last_interface_run_id=?,

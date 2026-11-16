@@ -55,7 +55,7 @@ function snmp_network_db_admission(int$tenantId,DateTimeImmutable$at):array
 }
 function snmp_network_db_transition(...$args):string
 {
- $at=new DateTimeImmutable($args[10],new DateTimeZone('UTC'));
+ $at=new DateTimeImmutable($args[9],new DateTimeZone('UTC'));
  return snmp_network_alert_transition(...array_merge($args,[snmp_network_db_admission($args[1],$at),$at]));
 }
 

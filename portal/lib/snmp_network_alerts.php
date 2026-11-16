@@ -15,7 +15,7 @@ const MP_SNMP_NETWORK_ALERT_RULE = 'availability';
 
 /** Exact admission scope for notification consumers; never infer a client from ambient context. */
 function snmp_network_evaluation_scope(?array$window,string$switch,int$tenantId,int$clientId,
-    int$profileId,int$deviceId,?DateTimeImmutable$now=null):?array
+    int$profileId,int$deviceId,?DateTimeImmutable$now=null,bool$requireOptIn=true):?array
 {
     if(!function_exists('snmp_health_pilot_window_sanitize'))require_once __DIR__.'/snmp_health_pilot.php';
     $safe=$window===null?null:snmp_health_pilot_window_sanitize($window,$now);
@@ -24,14 +24,14 @@ function snmp_network_evaluation_scope(?array$window,string$switch,int$tenantId,
     $target=null;
     foreach($safe['targets']as$row)if($row['profile_id']===$profileId&&$row['device_id']===$deviceId)$target=$row;
     if($target===null)return null;
-    if($safe['kind']===MP_SNMP_HEALTH_MONITORING_KIND
+    if($requireOptIn&&$safe['kind']===MP_SNMP_HEALTH_MONITORING_KIND
         &&!in_array($deviceId,snmp_health_admission_opt_in($safe,$switch,$now),true))return null;
     return$safe;
 }
 
 /** Re-read device ownership and the live admission inside the producer's tenant-first transaction. */
 function snmp_network_evaluation_admission(PDO$pdo,int$tenantId,int$deviceId,string$switch,
-    ?array$admission=null,?DateTimeImmutable$now=null):?array
+    ?array$admission=null,?DateTimeImmutable$now=null,bool$requireOptIn=true):?array
 {
     if(!function_exists('snmp_health_pilot_window_load'))require_once __DIR__.'/snmp_health_pilot.php';
     $window=$admission??snmp_health_pilot_window_load($now);
@@ -41,7 +41,7 @@ function snmp_network_evaluation_admission(PDO$pdo,int$tenantId,int$deviceId,str
         WHERE d.tenant_id=? AND d.id=?',$tenantId);
     $st->execute([$tenantId,$deviceId]);$device=$st->fetch();
     return!is_array($device)?null:snmp_network_evaluation_scope($window,$switch,$tenantId,(int)$device['client_id'],
-        (int)$device['discovery_profile_id'],$deviceId,$now);
+        (int)$device['discovery_profile_id'],$deviceId,$now,$requireOptIn);
 }
 
 /**
@@ -82,20 +82,26 @@ function snmp_network_notification_quiesce(PDO$pdo,array$spec,string$switch,?cal
     }catch(Throwable$e){if($pdo->inTransaction())$pdo->rollBack();throw$e;}
 }
 
-/** The outbox also rechecks current ownership/opt-in; old pending edges cannot burst on enable. */
+/** True admits, false proves exclusion; null holds unreadable/transient admission state for retry. */
 function snmp_network_delivery_admitted(PDO$pdo,int$tenantId,int$alertId,string$event,bool$rules,
-    ?array$admission=null,?DateTimeImmutable$now=null):bool
+    ?array$admission=null,?DateTimeImmutable$now=null):?bool
 {
+    if(!function_exists('snmp_health_pilot_window_load'))require_once __DIR__.'/snmp_health_pilot.php';
+    try{$loaded=$admission??snmp_health_pilot_window_load($now);}
+    catch(Throwable$e){return null;}
+    $loaded=$loaded===null?null:snmp_health_pilot_window_sanitize($loaded,$now);
+    if($loaded===null)return null;
     if(!in_array($event,['open','resolve'],true))return false;
     $st=$rules?tenant_prepare($pdo,'SELECT device_id,opened_at,resolved_at FROM network_rule_alerts WHERE tenant_id=? AND id=?',$tenantId)
         :tenant_prepare($pdo,'SELECT device_id,opened_at,resolved_at FROM network_alerts WHERE tenant_id=? AND id=?',$tenantId);
     $st->execute([$tenantId,$alertId]);$alert=$st->fetch();if(!is_array($alert))return false;
     $switch=$rules?'rules_enabled':'alerts_enabled';
-    $window=snmp_network_evaluation_admission($pdo,$tenantId,(int)$alert['device_id'],$switch,$admission,$now);
+    $window=snmp_network_evaluation_admission($pdo,$tenantId,(int)$alert['device_id'],$switch,$loaded,$now);
     if($window===null)return false;
     if($window['kind']!==MP_SNMP_HEALTH_MONITORING_KIND)return true;
     $at=$alert[$event==='open'?'opened_at':'resolved_at'];
-    return is_string($at)&&$at>snmp_health_pilot_utc($window[MP_SNMP_HEALTH_OPT_IN_STARTS[$switch]])->format('Y-m-d H:i:s');
+    $since=snmp_health_pilot_utc($window[MP_SNMP_HEALTH_OPT_IN_STARTS[$switch]])->format('Y-m-d H:i:s');
+    return is_string($at)&&$at>$since&&(string)$alert['opened_at']>$since;
 }
 
 /** Exact, fail-closed master gate. Integers and truthy strings never activate alerting. */
@@ -333,9 +339,12 @@ function snmp_network_alert_transition(
     if ($tenantId !== tenant_require()) {
         throw new TenantLifecycleInvalid('network alert transition is outside the bound tenant');
     }
-    $window=snmp_network_evaluation_admission($pdo,$tenantId,$deviceId,'alerts_enabled',$admission,$now);
+    $window=snmp_network_evaluation_admission($pdo,$tenantId,$deviceId,'alerts_enabled',$admission,$now,false);
     if($window===null||!in_array($profileId,array_column($window['targets'],'profile_id'),true))return 'disabled';
-    if($window['kind']===MP_SNMP_HEALTH_MONITORING_KIND){
+    $optedIn=$window['kind']!==MP_SNMP_HEALTH_MONITORING_KIND
+        ||in_array($deviceId,snmp_health_admission_opt_in($window,'alerts_enabled',$now),true);
+    $allowOpenAndNotify=$allowOpenAndNotify&&$optedIn;$since=null;
+    if($window['kind']===MP_SNMP_HEALTH_MONITORING_KIND&&$optedIn){
         $since=snmp_health_pilot_utc($window['alerts_started_at'])->format('Y-m-d H:i:s');
         $run=tenant_prepare($pdo,'SELECT started_at FROM network_poll_runs
             WHERE tenant_id=? AND profile_id=? AND id=? AND collector_agent_id=?',$tenantId);
@@ -370,7 +379,7 @@ function snmp_network_alert_transition(
 
     $activeSt = tenant_prepare(
         $pdo,
-        "SELECT na.id,na.notification_snapshot_enabled
+        "SELECT na.id,na.notification_snapshot_enabled,na.opened_at
            FROM network_alerts na
           WHERE na.tenant_id=? AND na.device_id=? AND na.rule_key='availability'
             AND na.status IN('open','acked')
@@ -379,6 +388,8 @@ function snmp_network_alert_transition(
     );
     $activeSt->execute([$tenantId, $deviceId]);
     $active = $activeSt->fetch();
+    if(!$optedIn&&!is_array($active))return 'disabled';
+    if(is_array($active)&&$since!==null&&(string)$active['opened_at']<=$since)$allowOpenAndNotify=false;
     if ((string)$policy['device_status'] === 'retired') {
         if (!is_array($active)) return 'retired';
         $retirementReason = 'Stopped because the network device was retired';

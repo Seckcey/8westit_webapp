@@ -109,7 +109,8 @@ test('only consecutive valid evidence opens or clears a typed incident', () => {
   assert.match(rules, /if\(\$state==='unknown'[\s\S]*breach_streak'=>0,'clear_streak'=>0/);
   assert.match(rules, /if\(\$state==='hold'\)return\['state'=>'hold','breach_streak'=>0,'clear_streak'=>0/);
   assert.match(rules, /clear_streak'\]>=\(int\)\$policy\['clear_count'\][\s\S]*'recovered'/);
-  assert.match(rules, /'recovered',\$allowOpen\?null:'Stopped because SNMP network rules are disabled'/);
+  assert.match(rules, /\$notify=\$allowOpen&&\(!is_array\(\$active\)\|\|\$since===null\|\|\(string\)\$active\['opened_at'\]>\$since\)/);
+  assert.match(rules, /'recovered',\$notify\?null:'Outside the current SNMP rules evidence window'/);
   assert.match(rules, /function snmp_network_rules_mark_device_unknown[\s\S]*condition_state=\\'unknown\\'[\s\S]*breach_streak=0/);
 });
 

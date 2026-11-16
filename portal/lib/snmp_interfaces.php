@@ -685,7 +685,7 @@ function snmp_interface_ingest_report(
             $missing->execute(array_merge([$effectiveAt,$effectiveAt,$tenantId,$deviceId],$seen));
         }
         if($networkRulesReady)snmp_network_rules_evaluate_device(
-            $pdo,$tenantId,$deviceId,$report['run_id'],$effectiveAt,$networkRulesOn,$pilotState,$clock
+            $pdo,$tenantId,$deviceId,$report['run_id'],$effectiveAt,$networkRulesOn,$pilotState,$clock,$rawSettings
         );
         $finish=tenant_prepare($pdo,"UPDATE network_interface_runs SET run_status='completed',failure_code='',
                 interface_count=?,sys_uptime_ticks=?,report_hash=?,observed_at=?,finished_at=?

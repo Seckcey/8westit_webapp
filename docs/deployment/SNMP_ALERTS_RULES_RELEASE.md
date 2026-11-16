@@ -17,7 +17,10 @@ unscoped evaluation/delivery, a missing interface/history prerequisite for rules
 counts, rule streaks, counters or pending notifications being reused after activation. Exact
 admission checks and paired evidence-start timestamps now handle those hazards. Availability
 waits for three fresh failed polls; rule streaks restart and rate calculations need both samples
-after opt-in. Existing policies and notification preferences remain unchanged.
+after opt-in. Existing policies and notification preferences remain unchanged. For a device already
+down at opt-in, the retained health backoff can be one hour: collecting three fresh failures may
+take roughly **2–3 hours**. This delay is intentional; enabling alerts does not reset polling times
+or reuse pre-opt-in failures. Bounded pilot audit/start also continues to require alerts off.
 
 ## Scoped publication and switch-on
 
@@ -31,11 +34,14 @@ Under the established release ownership/locks, retain a verified rollback, drain
 disable interfaces/LLDP if on, then run scoped Stop and verify zero unfinished work, leases and
 markers. On subsequent releases with this code already installed, disable rules, alerts,
 interfaces and LLDP in that order before Stop. On the first upgrade, the old controller has no
-alerts/rules modes; their existing literals must remain false. After an emergency Stop, run the
+alerts/rules modes; their evaluated values must remain false in the dynamic source. **Do not add
+alerts/rules literals to the composed overlay while older source is live:** its parser rejects
+them, including in Stop. After an emergency Stop, run the
 supported disable steps before audit/start because Stop leaves these four literals unchanged.
 
 Publish the reviewed, CI-qualified source using the normal deploy procedure. The effective
-`network_snmp` values immediately before audit/start must be literal booleans:
+`network_snmp` values immediately before audit/start must be these exact booleans (notification
+values may still come from the dynamic source, without overlay literals):
 
 ```php
 'discovery_enabled' => false,
@@ -47,9 +53,16 @@ Publish the reviewed, CI-qualified source using the normal deploy procedure. The
 'rules_enabled' => false,
 ```
 
-Keep the existing credential key. The config editor needs each extra switch present as a literal
-in the effective SNMP block or reviewed composed overlay; it does not insert missing keys. Preserve
-the whole evaluated configuration when preparing an overlay. `alerts.enabled=true` is the existing
+Keep the existing credential key. On the **new source**, `enable-alerts` and `enable-rules` insert
+their missing literal themselves into the recognized composed overlay, then open the switch only
+after recording the opt-in. No manual overlay-preparation step is needed. The controller tokenizes
+the source to locate the overlay; it does not evaluate the dynamic source to discover edit points.
+It keeps original bytes in root-only `deploy-state/snmp-health-pilot-receipts/config-extra-*.bak`
+files, stages privately, checks the whole evaluated config differs only in that switch, preserves
+owner/mode/ACL, and publishes by locked inode/content compare-and-swap and atomic rename.
+Verify `/usr/bin/getfacl` and `/usr/bin/setfacl` are available (also used by normal deployment).
+Existing literal switches use the same protected writer; interfaces/LLDP still require existing
+literals. `alerts.enabled=true` is the existing
 independent general-alert prerequisite; verify it and the exact device/interface policy settings
 before expecting notifications. Do not turn on unrelated policies or change recipients.
 
@@ -71,11 +84,13 @@ controller start-monitoring --confirm=START_ONGOING_SNMPV3_HEALTH_MONITORING
 controller enable-interfaces --confirm=ENABLE_SNMP_INTERFACES_FOR_ADMITTED_DEVICES
 # Restore link mapping here when it was previously on:
 controller enable-lldp --confirm=ENABLE_SNMP_LLDP_FOR_ADMITTED_DEVICES
-controller enable-alerts --confirm=ENABLE_SNMP_ALERTS_FOR_ADMITTED_DEVICES
-controller enable-rules --confirm=ENABLE_SNMP_RULES_FOR_ADMITTED_DEVICES
-# Restore the previously enabled scanning switch after the extras:
+# Restore previously enabled scanning BEFORE the new notification steps, so a refusal there
+# cannot leave the customer's scanning off:
 controller enable-scanning --check
 controller enable-scanning --confirm=ENABLE_SNMP_SCANNING_ALL_CLIENTS
+controller enable-alerts --confirm=ENABLE_SNMP_ALERTS_FOR_ADMITTED_DEVICES
+controller enable-rules --confirm=ENABLE_SNMP_RULES_FOR_ADMITTED_DEVICES
+# Now observe two natural polls per device as specified below.
 ```
 
 The two optional restoration pairs above are for the documented RPM posture; omit a previously
@@ -83,6 +98,11 @@ off extra. Preserve narrower recorded opt-in sets when restoring an existing sco
 running admission on the new source, skip audit/start and all previously enabled extras: with the
 gate healthy and interface opt-ins covering the desired devices, run only `enable-alerts` followed
 by `enable-rules`. Enable refuses an already-on switch; it is not an idempotent "ensure" command.
+The live sequence is **deploy → restore health/interfaces and prior extras → enable-alerts →
+enable-rules → watch two polls**. On any refusal, retain the JSON receipt's `reason` and `checks`.
+If compensation reports `extra_enable_recovery_required`, keep the opt-in in place until the
+switch is proven off; retry the corresponding disable step on this source. Do not hand-remove
+admission members or deploy older source over an incomplete inverse.
 
 Expected final values: `polling_enabled`, `interfaces_enabled`, `alerts_enabled` and
 `rules_enabled` are true, `allow_v2c` is false; LLDP/scanning are restored to their prior values.
@@ -106,6 +126,11 @@ already running; its `monitoring_gate` must say polling allowed.
   Rules must meet their fresh sustain count. Same-second or in-flight pre-opt-in reports are excluded.
   No old pending edge or unrelated client/tenant may be delivered. A queued delivery is not proof
   of provider acceptance or inbox delivery.
+- A transient/unreadable admission holds pending deliveries for 60 seconds without consuming a
+  send attempt. A readable admission exclusion skips them. Old incidents still close quietly on
+  valid recovery evidence; an incident opened before the current opt-in never sends a recovery.
+- `interfaces_required` is a non-blocking rule warning if port listing is off. Health continues;
+  rule activation and collection still require the exact interface opt-in.
 - Preserve the controller receipts and `snmp_alerts_enabled` / `snmp_rules_enabled` audit rows,
   exact release identity and two-poll evidence in the coordinator's release report.
 
@@ -124,9 +149,16 @@ controller stop
 For emergency Stop, invoke the supported Stop directly as described in the
 [controller runbook](../SNMP_HEALTH_PILOT_CONTROLLER.md), then perform the disable cleanup.
 Disable does not fabricate recovery, remove policies or erase evidence. Do not remove interface
-opt-ins while rule opt-ins still depend on them. Before rollback below this schema, remove both
-new opt-ins and their timestamps with the supported disable steps; otherwise older code refuses
-the entire admission. Resume using the switch-on order above only on source that supports it.
+opt-ins while rule opt-ins still depend on them. **Before deploying older source, run
+`disable-rules`, then `disable-alerts` on the new source.** These remove controller-inserted
+overlay literals (restoring the exact pre-insertion bytes when other settings are unchanged),
+prove the inherited effective values are false, and only then remove the opt-ins/timestamps.
+Existing literals are turned off. Verify neither new literal remains in the composed overlay;
+older code rejects even a false alerts/rules overlay literal. Keep the private byte backups for
+the release owner; do not blindly restore a whole stale config over subsequent unrelated edits.
+Then disable interfaces/LLDP, Stop, verify cleanup, and deploy the verified older source.
+On that older source, audit/start and restore only its supported prior extras. On this source,
+resume using the full switch-on order above.
 
 The sample config ships `alerts_enabled=true` and `rules_enabled=true`. Its defaults do not edit
 an installed config or establish admission. A fresh installation follows the same temporary-off,

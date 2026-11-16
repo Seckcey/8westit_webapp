@@ -44,7 +44,10 @@ the latest run. A deploy refuses to start while the SNMP health pilot is running
 
 For an SNMP release, record the active opt-ins, disable rules before interfaces (also disable
 alerts and LLDP), then Stop and verify cleanup before deploying. After audit/start, restore
-interfaces, LLDP, alerts and rules with the same device sets, then scanning if previously on.
+interfaces and LLDP with the same device sets, then scanning if previously on, then alerts and
+rules. The new enables insert missing notification literals into the recognized composed overlay.
+Before older-source rollback, disable rules and alerts on the new code and verify their inserted
+overlay literals are removed; the old parser rejects those keys even when false.
 Stop alone leaves the four extra literals on, so run their disable steps before audit/start even
 after an emergency Stop. Follow the [notification release recipe](../docs/deployment/SNMP_ALERTS_RULES_RELEASE.md)
 and verify two natural health polls per target before handback. This code needs no new migration;

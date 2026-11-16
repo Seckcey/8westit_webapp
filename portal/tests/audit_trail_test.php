@@ -247,7 +247,8 @@ $computed = [
     'cron/snmp_health_pilot.php' => [
         "\$extraMode['audit']" => ['the SNMP pilot\'s extra read-only modes (MP_SNMP_HEALTH_EXTRA_MODES)',
             'cron/snmp_health_pilot.php', "~'audit'\\s*=>\\s*'([a-z_]+)'~",
-            ['snmp_interfaces_enabled', 'snmp_interfaces_disabled', 'snmp_lldp_enabled', 'snmp_lldp_disabled']],
+            ['snmp_interfaces_enabled', 'snmp_interfaces_disabled', 'snmp_lldp_enabled', 'snmp_lldp_disabled',
+                'snmp_alerts_enabled', 'snmp_alerts_disabled', 'snmp_rules_enabled', 'snmp_rules_disabled']],
     ],
 ];
 $portalDir = dirname(__DIR__);
