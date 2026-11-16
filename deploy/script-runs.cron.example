@@ -1,0 +1,4 @@
+# Add this single entry through the existing managed scheduler at release.
+# This repository example is not installed by deploy.sh. Do not duplicate the entry.
+# /etc/cron.d format (includes the service user). Remove that field for a user crontab.
+* * * * * eightwest-milepost /usr/bin/php /srv/8west/apps/milepost/current/cron/script_run_reconcile.php

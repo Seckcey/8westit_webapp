@@ -204,6 +204,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'script_run_cancelled'  => 'Cancelled the remaining work in a script run',
     'script_run_target_closed' => 'Closed a computer\'s waiting work in a script run',
     'script_run_result'     => 'Recorded a computer\'s script result',
+    'script_run_result_conflict' => 'Preserved the first script result after a conflicting receipt',
     'script_run_retried'    => 'Created a new script run for failed computers',
     'script_run_exported'   => 'Exported script run results',
     'script_run_settled'    => 'Finished a script run',

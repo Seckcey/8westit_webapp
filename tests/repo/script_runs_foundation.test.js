@@ -1,5 +1,5 @@
 'use strict';
-// Storage parity and the PR 2a-i boundary: exclusions only, no run lifecycle or admission.
+// Storage parity and the settlement boundary: no new admission or operator route.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -38,7 +38,7 @@ test('jobs additions use explicit separate online algorithms and retain rollback
   assert.match(schema, /KEY idx_jobs_script_run_status \(script_run_id, status, picked_at, id\)/);
 });
 
-test('PR 2a-i has no run lifecycle writer, admission, create route or cron', () => {
+test('settlement is isolated from foundation; no admission or operator route exists', () => {
   const sources = [];
   const walk = dir => {
     for (const entry of fs.readdirSync(path.join(REPO_ROOT, dir), { withFileTypes: true })) {
@@ -49,7 +49,7 @@ test('PR 2a-i has no run lifecycle writer, admission, create route or cron', () 
   };
   for (const dir of ['portal/lib', 'portal/public', 'portal/cron']) walk(dir);
   for (const file of sources) {
-    if (file === 'portal/lib/script_runs.php') continue;
+    if (['portal/lib/script_runs.php', 'portal/lib/script_run_lifecycle.php', 'portal/cron/script_run_reconcile.php'].includes(file)) continue;
     const source = read(file);
     assert.doesNotMatch(source, /\b(?:FROM|JOIN|INTO|UPDATE)\s+`?script_run(?:s|_targets)\b/i, file);
     assert.doesNotMatch(source, /\bscript_runs_(?:enabled|storage_available)\s*\(/, file);
@@ -57,6 +57,8 @@ test('PR 2a-i has no run lifecycle writer, admission, create route or cron', () 
   assert.doesNotMatch(lib.replace(/\/\*[\s\S]*?\*\//g, ''), /\b(?:require|include)(?:_once)?(?:\s+|\()[^;]*;/);
   assert.doesNotMatch(lib, /\b(?:INSERT|UPDATE|DELETE|ALTER|CREATE)\s+(?:INTO|FROM|TABLE)?\s*(?:jobs|script_run_targets|script_runs)\b/i);
   assert.doesNotMatch(lib, /new PDO|\bmp_job_insert\s*\(/);
+  const lifecycle = read('portal/lib/script_run_lifecycle.php');
+  assert.doesNotMatch(lifecycle, /\bmp_job_insert\s*\(|INSERT INTO (?:jobs|script_runs|script_run_targets)\b/i);
   for (const file of ['portal/public/script_run_new.php', 'portal/public/api/script_runs.php', 'portal/cron/script_runs.php']) {
     assert.equal(fs.existsSync(path.join(REPO_ROOT, file)), false, file);
   }

@@ -268,5 +268,32 @@
     "alias": "jobs",
     "handling": "exclude",
     "next_slice": "exclude"
+  },
+  {
+    "file": "portal/lib/script_run_lifecycle.php",
+    "context": "script_run_close_target",
+    "signature": "7c4024cdb7f08aeb7ae18e73a1a41c4dbfe562ad5b33c60bc4b0dc313622091b",
+    "sql": "update jobs set status='expired', finished_at=coalesce(finished_at,utc_timestamp()) where id=? and agent_id=? and script_run_id=? and status='queued' and picked_at is null",
+    "alias": "jobs",
+    "handling": "canonical_linked",
+    "next_slice": "settlement"
+  },
+  {
+    "file": "portal/lib/script_run_lifecycle.php",
+    "context": "script_run_fold_due",
+    "signature": "67abb0a5620aaff653486df740b8c08bffaa2844a608bff34c6cd3e560d146fe",
+    "sql": "update jobs set status='expired', finished_at=coalesce(finished_at,utc_timestamp()) where id=? and agent_id=? and script_run_id=? and status='running' and picked_at=?",
+    "alias": "jobs",
+    "handling": "canonical_linked",
+    "next_slice": "settlement"
+  },
+  {
+    "file": "portal/lib/script_run_lifecycle.php",
+    "context": "script_run_receive",
+    "signature": "f806b3f41f26b831fc36c46d41417001f3eb6288dac1a776e091a3f7e19bcc3a",
+    "sql": "update jobs set status=?, exit_code=?, output=?, finished_at=utc_timestamp() where id=? and agent_id=? and script_run_id=? and delivered_via='poll' and picked_at=? and status in ('running','expired')",
+    "alias": "jobs",
+    "handling": "canonical_linked",
+    "next_slice": "settlement"
   }
 ]

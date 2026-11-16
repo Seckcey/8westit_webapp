@@ -136,6 +136,7 @@ jobs:
           php portal/tests/script_runs_test.php
           php portal/tests/script_runs_compatibility_test.php
           php portal/tests/script_run_writer_scan_test.php
+          php portal/tests/script_run_lifecycle_test.php
           php portal/tests/self_healing_test.php
           php portal/tests/self_healing_integration_test.php
           php portal/tests/script_signal_test.php
@@ -278,6 +279,7 @@ jobs:
           php portal/tests/lan_tenant_scope_mysql_test.php
           php portal/tests/script_dispatch_mysql_test.php
           php portal/tests/script_runs_mysql_test.php
+          php portal/tests/script_run_lifecycle_mysql_test.php
           php portal/tests/android_management_mysql_test.php
           php portal/tests/native_operations_mysql_test.php
           php portal/tests/agent_update_policy_mysql_test.php
