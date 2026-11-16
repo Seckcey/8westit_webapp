@@ -535,7 +535,8 @@ test('automation_approval_record records append-only INSIDE a locked transaction
   const rec = phpFunction(LIB, 'automation_approval_record');
   // Transactional: opens a transaction, locks the material subject row + decision range, computes the
   // fingerprint from the LOCKED rows (never a browser value), and inserts append-only.
-  assert.match(rec, /beginTransaction\s*\(/, 'must record inside a transaction');
+  assert.match(rec, /script_run_retry_transaction\(/, 'must record inside the whole-transaction retry wrapper');
+  assert.ok(rec.indexOf('script_run_lock_catalog_roots(') < rec.indexOf('mp_lock_row($pdo, $subjTable'), 'script roots precede subject locks');
   assert.match(rec, /mp_lock_row\(\$pdo, \$subjTable, \$id\)/, 'must lock the subject row FOR UPDATE');
   assert.match(rec, /mp_lock_decisions\(\$pdo, \$kind, \$id\)/, 'must gap-lock the decision range it inserts into');
   assert.match(rec, /mp_locked_fingerprint\(\$kind, \$subject, \$script\)/, 'must compute the fingerprint from the LOCKED rows');
@@ -550,8 +551,10 @@ test('automation_approval_record records append-only INSIDE a locked transaction
   assert.match(rec, /\$bestId !== \$newId/, 'must confirm the inserted row is the newest decision for the fingerprint');
   // COMMIT only after all confirmation; any anomaly rolls back (no success, no audit — the caller audits only
   // a returned ok). Append-only: no UPDATE/DELETE of a decision; never surfaces a driver message.
-  assert.match(rec, /->commit\s*\(\)/, 'must commit only after confirmation');
-  assert.match(rec, /rollBack\s*\(/, 'any mismatch/failure must roll back');
+  assert.match(rec, /throw new AutomationApprovalRecordRefused/, 'refusals escape the callback for rollback');
+  const retry = fs.readFileSync(path.join(REPO_ROOT, 'portal/lib/script_run_lifecycle.php'), 'utf8');
+  assert.match(retry, /\$result = \$body\(\)[\s\S]*->commit\(\)/, 'wrapper commits only after confirmed callback success');
+  assert.match(retry, /rollBack\(\)/, 'wrapper rolls back all failures');
   assert.ok(!/\bUPDATE\b/.test(rec) && !/\bDELETE\b/.test(rec), 'recording is append-only — no UPDATE/DELETE');
   assert.ok(!/getMessage\s*\(/.test(rec), 'must not surface a driver message');
 });

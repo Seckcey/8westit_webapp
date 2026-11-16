@@ -9,7 +9,11 @@ declare(strict_types=1);
 require_once __DIR__ . '/script_runs.php';
 
 final class ScriptRunUnavailable extends RuntimeException {}
-final class ScriptRunRefused extends RuntimeException {}
+final class ScriptRunRefused extends RuntimeException
+{
+    // Evidence from the failed locked attempt, never from the advisory candidate page.
+    public ?int $runRevision = null;
+}
 
 /** PR T will change the admitted roles in its own review. */
 function script_run_can_execute(array $user, int $tenantId): bool
@@ -93,13 +97,18 @@ function script_run_transaction(PDO $pdo, int $runId, callable $body): mixed
         $run = tenant_query($pdo, 'SELECT * FROM script_runs WHERE tenant_id=? AND id=? FOR UPDATE',
             [$tenantId, $runId])->fetch(PDO::FETCH_ASSOC);
         if (!$run) throw new ScriptRunRefused('Run unavailable');
-        $targets = tenant_query($pdo, 'SELECT * FROM script_run_targets
-            WHERE tenant_id=? AND run_id=? ORDER BY agent_id FOR UPDATE', [$tenantId, $runId])->fetchAll(PDO::FETCH_ASSOC);
-        if (count($targets) !== (int)$run['target_count'] || count($targets) > 500 || !$targets) {
-            throw new ScriptRunRefused('Run target storage inconsistent');
+        try {
+            $targets = tenant_query($pdo, 'SELECT * FROM script_run_targets
+                WHERE tenant_id=? AND run_id=? ORDER BY agent_id FOR UPDATE', [$tenantId, $runId])->fetchAll(PDO::FETCH_ASSOC);
+            if (count($targets) !== (int)$run['target_count'] || count($targets) > 500 || !$targets) {
+                throw new ScriptRunRefused('Run target storage inconsistent');
+            }
+            $now = (string)$pdo->query('SELECT UTC_TIMESTAMP()')->fetchColumn();
+            return $body($run, $targets, $tenant, $now);
+        } catch (ScriptRunRefused $refused) {
+            $refused->runRevision = (int)$run['revision'];
+            throw $refused;
         }
-        $now = (string)$pdo->query('SELECT UTC_TIMESTAMP()')->fetchColumn();
-        return $body($run, $targets, $tenant, $now);
     });
 }
 
@@ -425,9 +434,14 @@ function script_run_cancel(PDO $pdo, int $runId, int $actorId): array
 
 function script_run_reconcile(PDO $pdo, int $runId): array
 {
+    require_once __DIR__ . '/script_run_controls.php';
     return script_run_transaction($pdo, $runId, static function (array $run, array $targets, array $tenant, string $now) use ($pdo): array {
+        $reviews = $tenant['status'] === 'active' && $run['expires_at'] > $now
+            ? script_run_pending_review($pdo, $run, $targets) : [];
         [$jobs, $repairs] = script_run_lock_children($pdo, $targets);
+        $now = (string)$pdo->query('SELECT UTC_TIMESTAMP()')->fetchColumn();
         $changed = script_run_fold_due($pdo, $run, $targets, $jobs, $repairs, $tenant, $now);
+        $changed = script_run_apply_pending_review($pdo, $run, $targets, $reviews, $jobs, $repairs, $now) || $changed;
         return script_run_finish($pdo, $run, $targets, $now, $changed);
     });
 }
@@ -435,6 +449,7 @@ function script_run_reconcile(PDO $pdo, int $runId): array
 /** Keyset pages avoid revisiting a run in one tick. Includes retained inactive-tenant work. */
 function script_run_reconcile_tenant(PDO $pdo): array
 {
+    require_once __DIR__ . '/script_run_controls.php';
     $counts = ['examined' => 0, 'changed' => 0, 'storage_unavailable' => 0, 'internal_error' => 0];
     if (!script_runs_storage_available($pdo)) { $counts['storage_unavailable']++; return $counts; }
     $tenant = $pdo->prepare('SELECT status FROM tenants WHERE id=?');
@@ -454,12 +469,20 @@ function script_run_reconcile_tenant(PDO $pdo): array
             $slots = tenant_query($pdo, "SELECT DISTINCT run_id FROM script_run_targets FORCE INDEX (idx_script_run_targets_tenant_slot)
                 WHERE tenant_id=? AND state='sent' AND slot_expires_at<=UTC_TIMESTAMP() AND run_id>?
                 ORDER BY run_id LIMIT 32", [tenant_require(), $after])->fetchAll(PDO::FETCH_COLUMN);
-            $ids = array_values(array_unique(array_merge($deadlines, $slots), SORT_NUMERIC));
+            // Discover offline intents too; the read-only preview below skips unchanged parents.
+            $pending = tenant_query($pdo, 'SELECT id FROM script_runs FORCE INDEX (idx_script_runs_due)
+                WHERE tenant_id=? AND closed_at IS NULL AND id>? ORDER BY id LIMIT 32',
+                [tenant_require(), $after])->fetchAll(PDO::FETCH_COLUMN);
+            $ids = array_values(array_unique(array_merge($deadlines, $slots, $pending), SORT_NUMERIC));
             sort($ids, SORT_NUMERIC); $ids = array_slice($ids, 0, 32);
         }
         foreach ($ids as $id) {
-            $after = (int)$id; $counts['examined']++;
-            try { if (script_run_reconcile($pdo, (int)$id)['changed']) $counts['changed']++; }
+            $after = (int)$id;
+            try {
+                if (!script_run_reconcile_needed($pdo, (int)$id)) continue;
+                $counts['examined']++;
+                if (script_run_reconcile($pdo, (int)$id)['changed']) $counts['changed']++;
+            }
             catch (Throwable) { $counts['internal_error']++; }
         }
     } while (count($ids) === 32);

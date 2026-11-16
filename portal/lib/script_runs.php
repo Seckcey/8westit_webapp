@@ -351,7 +351,7 @@ function script_run_audit(PDO $pdo, ?int $userId, ?int $agentId, string $event, 
     // Structural allowlist: no script, output, credential, name or free-form data.
     $numeric = ['run_id', 'job_id', 'agent_id', 'script_id', 'source_run_id', 'actor_id', 'creator_id', 'admission_revision',
         'selected', 'runnable', 'skipped', 'remaining', 'failed', 'unknown', 'succeeded', 'received',
-        'evaluated', 'review_epoch', 'floor', 'revision', 'rows', 'sent'];
+        'evaluated', 'previous_epoch', 'review_epoch', 'floor', 'revision', 'rows', 'sent'];
     foreach ($facts as $key => $value) {
         if ($key === 'decision_id') {
             $facts[$key] = script_run_approval_id($value);

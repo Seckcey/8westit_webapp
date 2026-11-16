@@ -1389,6 +1389,89 @@ function mp_house_reclaim_client(PDO $pdo): int
     return $id;
 }
 
+function mp_script_run_lifecycle_scope(int $tenantId, callable $body): mixed
+{
+    // Only the maintenance seam switches an existing explicit binding. Restore it even
+    // on retry/refusal; tenant_scope owns cleanup of the temporary target binding.
+    $previous = tenant_bound();
+    tenant_unbind();
+    try { return tenant_scope($tenantId, $body); }
+    finally { if ($previous !== null) tenant_bind($previous); }
+}
+
+/** Orphaned links cannot be mistaken for a successfully delegated run. Nonlocking under tenant mutex.
+ * Retained history follows its ORIGINAL run tenant, even when its computer has already moved.
+ * This maintenance-only existence check exposes no foreign data and never mutates that history.
+ */
+function mp_script_run_lifecycle_validate_links(PDO $pdo, int $tenantId): void
+{
+    if (!$pdo->inTransaction()) throw new LogicException('Lifecycle links require the team transaction');
+    mp_script_run_lifecycle_scope($tenantId, static function () use ($pdo, $tenantId): void {
+        if (!script_runs_storage_available($pdo)) return; // compatibility was checked before this call
+        $q = $pdo->prepare('SELECT j.id FROM jobs j JOIN agents a ON a.id=j.agent_id
+            LEFT JOIN script_runs r ON r.id=j.script_run_id
+            LEFT JOIN script_run_targets t ON t.run_id=r.id AND t.tenant_id=r.tenant_id AND t.agent_id=j.agent_id AND t.job_id=j.id
+            WHERE a.tenant_id=? AND j.script_run_id IS NOT NULL AND (r.id IS NULL OR t.agent_id IS NULL) LIMIT 1');
+        $q->execute([$tenantId]);
+        if ($q->fetchColumn() !== false) throw new ScriptRunLinkedJob('Script-run lifecycle link unavailable');
+    });
+}
+
+/** Root/target and current agent locks were taken by lifecycle before this final job stage. */
+function mp_script_run_lifecycle_close(PDO $pdo, int $tenantId, array $sets): int
+{
+    $pending = script_run_pending_children($sets);
+    [$jobs, $repairs] = script_run_lock_children($pdo, $pending);
+    return script_run_close_sets($pdo, $sets, $jobs, $repairs, 'tenant_access_changed',
+        (string)$pdo->query('SELECT UTC_TIMESTAMP()')->fetchColumn());
+}
+
+/** CLI maintenance only. Ordinary tenant delete routes never accept NULL-owned catalog rows.
+ * Rare global deletion locks the registry in ascending order, including currently unaffected
+ * tenants, so a newly accepted run cannot enter an undiscovered tenant while withdrawal waits.
+ */
+function mp_script_run_builtin_delete(PDO $pdo, int $scriptId): bool
+{
+    if (PHP_SAPI !== 'cli') throw new LogicException('Built-in maintenance is CLI-only');
+    require_once __DIR__ . '/script_run_controls.php';
+    return script_run_retry_transaction($pdo, static function () use ($pdo, $scriptId): bool {
+        $tenants = $pdo->query('SELECT id FROM tenants ORDER BY id FOR UPDATE')->fetchAll(PDO::FETCH_COLUMN);
+        $runs = [];
+        foreach ($tenants as $tenantId) mp_script_run_lifecycle_scope((int)$tenantId, static function () use ($pdo, $scriptId, &$runs): void {
+            if (!script_runs_storage_available($pdo)) throw new ScriptRunUnavailable('Built-in withdrawal needs complete run storage');
+            foreach (tenant_query($pdo, 'SELECT id,tenant_id FROM script_runs WHERE tenant_id=? AND script_id=?',
+                [tenant_require(), $scriptId])->fetchAll(PDO::FETCH_ASSOC) as $run) $runs[] = $run;
+        });
+        usort($runs, static fn(array $a, array $b): int => (int)$a['id'] <=> (int)$b['id']);
+        foreach ($runs as &$run) $run = mp_script_run_lifecycle_scope((int)$run['tenant_id'], static fn(): array =>
+            tenant_query($pdo, 'SELECT * FROM script_runs WHERE tenant_id=? AND id=? AND script_id=? FOR UPDATE',
+                [tenant_require(), (int)$run['id'], $scriptId])->fetch(PDO::FETCH_ASSOC));
+        unset($run);
+        $sets = [];
+        foreach ($runs as $run) $sets[] = mp_script_run_lifecycle_scope((int)$run['tenant_id'],
+            static fn(): array => script_run_lock_target_sets($pdo, [$run])[0]);
+        $q = $pdo->prepare('SELECT id FROM scripts WHERE id=? AND tenant_id IS NULL FOR UPDATE'); $q->execute([$scriptId]);
+        if (!$q->fetchColumn()) return false;
+        $pending = array_values(array_filter(script_run_pending_children($sets), static fn(array $t): bool => $t['job_id'] !== null));
+        usort($pending, static fn(array $a, array $b): int => (int)$a['job_id'] <=> (int)$b['job_id']);
+        // All child jobs, globally sorted, precede the first repair read.
+        foreach ($pending as $target) {
+            $q = $pdo->prepare('SELECT id FROM jobs WHERE id=? FOR UPDATE'); $q->execute([(int)$target['job_id']]); $q->fetchColumn();
+        }
+        $jobs = []; $repairs = [];
+        foreach ($pending as $target) {
+            [$j, $r] = mp_script_run_lifecycle_scope((int)$target['tenant_id'],
+                static fn(): array => script_run_lock_children($pdo, [$target]));
+            $jobs += $j; $repairs += $r;
+        }
+        $now = (string)$pdo->query('SELECT UTC_TIMESTAMP()')->fetchColumn();
+        foreach ($sets as $set) mp_script_run_lifecycle_scope((int)$set['run']['tenant_id'], static fn(): int =>
+            script_run_close_sets($pdo, [$set], $jobs, $repairs, 'script_withdrawn', $now));
+        $q = $pdo->prepare('DELETE FROM scripts WHERE id=? AND tenant_id IS NULL'); $q->execute([$scriptId]);
+        return $q->rowCount() === 1;
+    });
+}
+
 /**
  * Atomically suspend, close, or reactivate a non-house tenant.
  *
@@ -1417,12 +1500,8 @@ function mp_tenant_lifecycle_atomic(
     if ($pdo->inTransaction()) {
         throw new TenantLifecycleInvalid('tenant lifecycle requires a standalone transaction');
     }
-    if (!$pdo->beginTransaction() || !$pdo->inTransaction()) {
-        if ($pdo->inTransaction()) $pdo->rollBack();
-        throw new TenantLifecycleInvalid('tenant lifecycle could not start its transaction');
-    }
-
-    try {
+    require_once __DIR__ . '/script_run_controls.php';
+    return script_run_retry_transaction($pdo, static function () use ($pdo, $tenantId, $action, $writeAudit): array {
         // Every transition locks the house row and the target in fixed id order before touching
         // the shared reclaim client. Concurrent MSP transitions therefore cannot race its create.
         $tenantSt = $pdo->prepare(
@@ -1482,9 +1561,10 @@ function mp_tenant_lifecycle_atomic(
         $houseClientId = 0;
 
         if ($action !== 'reactivate') {
-            require_once __DIR__ . '/script_runs.php';
-            // Until the ordered delegate ships, refuse unsettled linked work before any domain write.
-            script_runs_assert_legacy_tenant($pdo, $tenantId);
+            // Stage 1: roots before house-client or endpoint locks. The scope is the
+            // already-locked lifecycle target, not the maintenance operator's session.
+            $runSets = mp_script_run_lifecycle_scope($tenantId, static fn(): array => script_run_lock_affected($pdo));
+            mp_script_run_lifecycle_validate_links($pdo, $tenantId);
             $houseClientId = mp_house_reclaim_client($pdo);
 
             // Lock and validate the complete live endpoint set before changing any ownership.
@@ -1790,6 +1870,8 @@ function mp_tenant_lifecycle_atomic(
             }
             $counts['patch_schedules_disabled'] = $patchSchedules->rowCount();
 
+            // Stage 2: agents are held. Expire active legacy work in one statement
+            // before linked jobs/repairs; never lock each computer's historical jobs.
             $jobs = $pdo->prepare(
                 script_runs_legacy_sql($pdo, "UPDATE jobs j
                    JOIN agents a ON a.id = j.agent_id
@@ -1802,6 +1884,9 @@ function mp_tenant_lifecycle_atomic(
                 throw new TenantLifecycleInvalid('tenant job shutdown failed');
             }
             $counts['jobs_expired'] = $jobs->rowCount();
+
+            $counts['script_run_targets_closed'] = mp_script_run_lifecycle_scope($tenantId,
+                static fn(): int => mp_script_run_lifecycle_close($pdo, $tenantId, $runSets));
 
             $agents = $pdo->prepare(
                 'UPDATE agents a
@@ -1837,17 +1922,12 @@ function mp_tenant_lifecycle_atomic(
         }
 
         $writeAudit($tenant, $action, $counts, $pdo);
-        if (!$pdo->commit()) throw new TenantLifecycleInvalid('tenant lifecycle could not commit');
-
         return array_merge($counts, [
             'tenant_id' => $tenantId,
             'status' => $newStatus,
             'house_client_id' => $houseClientId,
         ]);
-    } catch (Throwable $e) {
-        if ($pdo->inTransaction()) $pdo->rollBack();
-        throw $e;
-    }
+    });
 }
 
 /**

@@ -166,6 +166,8 @@ const RAW_INSERT_ALLOWLIST = new Set([
   'portal/tests/script_run_lifecycle_mysql_test.php',
   // Admission fixtures are included only by the same guarded scratch suite.
   'portal/tests/script_run_admission_mysql_cases.php',
+  'portal/tests/script_run_admission_review_mysql_cases.php',
+  'portal/tests/script_run_controls_mysql_cases.php',
   // Included only by the CI-only disposable realtime claim fixture; no computer executes it.
   'portal/tests/script_runs_legacy_mysql_cases.php',
   // The case-recall fixture has only an in-memory SQLite connection and no portal bootstrap.

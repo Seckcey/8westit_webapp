@@ -830,6 +830,11 @@ function automation_approval_claim_gates_locked(
     return ['contract_current' => $contractCurrent, 'approval_current' => $approvalCurrent];
 }
 
+final class AutomationApprovalRecordRefused extends RuntimeException
+{
+    public function __construct(public readonly array $response) { parent::__construct('Decision refused'); }
+}
+
 /**
  * APPEND a decision (approve/reject) TRANSACTIONALLY. Within one transaction it locks the material subject
  * row (and, for a schedule/automation, its referenced script row) and the subject decision range FOR UPDATE,
@@ -868,88 +873,96 @@ function automation_approval_record(string $kind, int $id, string $decision, str
     $fail = ['ok' => false, 'error' => 'The decision could not be recorded (approval storage unavailable or the item changed).'];
     try { $pdo = db(); } catch (Throwable $e) { return $fail; }
     if ($pdo->inTransaction()) return $fail;
-    try { $pdo->beginTransaction(); } catch (Throwable $e) { return $fail; }
     try {
-        $subjTable = ['script' => 'scripts', 'schedule' => 'script_schedules', 'automation' => 'automations'][$kind];
-        // Lock order: subject -> referenced script -> subject decision range (-> script decision range).
-        $subject = mp_lock_row($pdo, $subjTable, $id);
-        if ($subject === null) { $pdo->rollBack(); return ['ok' => false, 'error' => 'This item no longer exists.']; }
-        $script = $kind === 'script' ? $subject : mp_lock_row($pdo, 'scripts', (int)($subject['script_id'] ?? 0));
-        if ($kind !== 'script' && $script === null) { $pdo->rollBack(); return ['ok' => false, 'error' => 'The referenced script is missing.']; }
-        mp_lock_decisions($pdo, $kind, $id);                       // gap-lock the range we insert into
-        $scrDec = $kind === 'script' ? null : mp_lock_decisions($pdo, 'script', (int)$script['id']);
+        require_once __DIR__ . '/script_run_controls.php';
+        return script_run_retry_transaction($pdo, static function () use ($pdo, $kind, $id, $decision, $note, $uid, $expectedFp): array {
+            // Script decisions must lock tenant -> affected runs -> targets before the catalog.
+            $runSets = $kind === 'script' ? script_run_lock_catalog_roots($pdo, $id) : [];
+            $subjTable = ['script' => 'scripts', 'schedule' => 'script_schedules', 'automation' => 'automations'][$kind];
+            // Schedule/automation retain their subject-first order; script roots are already held.
+            $subject = mp_lock_row($pdo, $subjTable, $id);
+            if ($subject === null) { throw new AutomationApprovalRecordRefused(['ok' => false, 'error' => 'This item no longer exists.']); }
+            $script = $kind === 'script' ? $subject : mp_lock_row($pdo, 'scripts', (int)($subject['script_id'] ?? 0));
+            if ($kind !== 'script' && $script === null) { throw new AutomationApprovalRecordRefused(['ok' => false, 'error' => 'The referenced script is missing.']); }
+            mp_lock_decisions($pdo, $kind, $id);                       // gap-lock the range we insert into
+            $scrDec = $kind === 'script' ? null : mp_lock_decisions($pdo, 'script', (int)$script['id']);
 
-        $fp = mp_locked_fingerprint($kind, $subject, $script);
-        if (!preg_match('/^[0-9a-f]{64}$/', $fp)) { $pdo->rollBack(); return ['ok' => false, 'error' => 'This item could not be validated, so no decision was recorded.']; }
-        // Bind the decision to the EXACT revision the administrator reviewed. $expectedFp is the server-stored
-        // fingerprint from the review token (validated 64-hex above, so this comparison ALWAYS runs); if the
-        // locked revision no longer matches it, the item changed since review — roll back and require a fresh
-        // review. The inserted fingerprint is ALWAYS $fp (recomputed from the locked rows), never a browser value.
-        if (!hash_equals($fp, $expectedFp)) {
-            $pdo->rollBack();
-            return ['ok' => false, 'error' => 'This item changed since you opened it for review. Reload the Automation Approvals page and review the current revision before deciding.'];
-        }
-        // Approval must never itself complete the prerequisites for an already-live item. Evaluate from the
-        // LOCKED subject (its is_enabled) and, for a script, a COUNT of enabled schedules/automations that
-        // reference it (a plain read — the referencing rows sit outside this path's lock order, but a concurrent
-        // ON toggle needs this same locked script row through automation_approval_guarded, so it cannot enable a
-        // referencing item while this transaction holds the lock). Rejection is always allowed.
-        if ($decision === 'approved') {
-            $refEnabled = 0;
-            if ($kind === 'script') {
-                $rc = tenant_prepare($pdo, 'SELECT (SELECT COUNT(*) FROM script_schedules WHERE script_id=? AND is_enabled=1 AND script_schedules.tenant_id=?) + (SELECT COUNT(*) FROM automations WHERE script_id=? AND is_enabled=1 AND automations.tenant_id=?)');
-                $rc->execute([$id, tenant_require(), $id, tenant_require()]);
-                $refEnabled = (int)$rc->fetchColumn();
+            $fp = mp_locked_fingerprint($kind, $subject, $script);
+            if (!preg_match('/^[0-9a-f]{64}$/', $fp)) { throw new AutomationApprovalRecordRefused(['ok' => false, 'error' => 'This item could not be validated, so no decision was recorded.']); }
+            // Bind the decision to the EXACT revision the administrator reviewed. $expectedFp is the server-stored
+            // fingerprint from the review token (validated 64-hex above, so this comparison ALWAYS runs); if the
+            // locked revision no longer matches it, the item changed since review — roll back and require a fresh
+            // review. The inserted fingerprint is ALWAYS $fp (recomputed from the locked rows), never a browser value.
+            if (!hash_equals($fp, $expectedFp)) {
+                throw new AutomationApprovalRecordRefused(['ok' => false, 'error' => 'This item changed since you opened it for review. Reload the Automation Approvals page and review the current revision before deciding.']);
             }
-            $block = mp_approval_activation_guard($kind, $decision, (int)($subject['is_enabled'] ?? 0), $refEnabled);
-            if ($block !== null) { $pdo->rollBack(); return ['ok' => false, 'error' => $block]; }
-        }
-        $noteVal = mb_substr(trim($note), 0, 500);   // bounded operator note (never a body); reached only when the DB is available
+            // Approval must never itself complete the prerequisites for an already-live item. Evaluate from the
+            // LOCKED subject (its is_enabled) and, for a script, a COUNT of enabled schedules/automations that
+            // reference it (a plain read — the referencing rows sit outside this path's lock order, but a concurrent
+            // ON toggle needs this same locked script row through automation_approval_guarded, so it cannot enable a
+            // referencing item while this transaction holds the lock). Rejection is always allowed.
+            if ($decision === 'approved') {
+                $refEnabled = 0;
+                if ($kind === 'script') {
+                    $rc = tenant_prepare($pdo, 'SELECT (SELECT COUNT(*) FROM script_schedules WHERE script_id=? AND is_enabled=1 AND script_schedules.tenant_id=?) + (SELECT COUNT(*) FROM automations WHERE script_id=? AND is_enabled=1 AND automations.tenant_id=?)');
+                    $rc->execute([$id, tenant_require(), $id, tenant_require()]);
+                    $refEnabled = (int)$rc->fetchColumn();
+                }
+                $block = mp_approval_activation_guard($kind, $decision, (int)($subject['is_enabled'] ?? 0), $refEnabled);
+                if ($block !== null) { throw new AutomationApprovalRecordRefused(['ok' => false, 'error' => $block]); }
+            }
+            $noteVal = mb_substr(trim($note), 0, 500);   // bounded operator note (never a body); reached only when the DB is available
 
-        // Stamped (R2): decisions are recorded only from session-authed admin pages, so the acting
-        // operator's tenant owns the row. Computed here, inside the transaction, so the hermetic
-        // fixture (which fails closed at db()) never reaches it.
-        tenant_query($pdo, 'INSERT INTO automation_approval_decisions (tenant_id, subject_type, subject_id, fingerprint, decision, note, decided_by) VALUES (?,?,?,?,?,?,?)',
-            [tenant_require(), $kind, $id, $fp, $decision, $noteVal, $uid]);
-        $newId = (int)$pdo->lastInsertId();
+            // Stamped (R2): decisions are recorded only from session-authed admin pages, so the acting
+            // operator's tenant owns the row. Computed here, inside the transaction, so the hermetic
+            // fixture (which fails closed at db()) never reaches it.
+            tenant_query($pdo, 'INSERT INTO automation_approval_decisions (tenant_id, subject_type, subject_id, fingerprint, decision, note, decided_by) VALUES (?,?,?,?,?,?,?)',
+                [tenant_require(), $kind, $id, $fp, $decision, $noteVal, $uid]);
+            $newId = (int)$pdo->lastInsertId();
 
-        // Read the inserted row back and confirm every field.
-        $rb = tenant_prepare($pdo, 'SELECT id, subject_type, subject_id, fingerprint, decision, decided_by FROM automation_approval_decisions WHERE id=? AND tenant_id=?');
-        $rb->execute([$newId, tenant_require()]);
-        $row = $rb->fetch();
-        if (!$row || (int)$row['id'] !== $newId || (string)$row['subject_type'] !== $kind || (int)$row['subject_id'] !== $id
-            || !hash_equals($fp, (string)$row['fingerprint']) || (string)$row['decision'] !== $decision
-            || (int)($row['decided_by'] ?? 0) !== (int)($uid ?? 0)) {
-            $pdo->rollBack(); return ['ok' => false, 'error' => 'The decision could not be confirmed and was not recorded as applied.'];
-        }
-        // Recompute the fingerprint while the material rows remain locked and confirm it is unchanged.
-        if (!hash_equals($fp, mp_locked_fingerprint($kind, $subject, $script))) { $pdo->rollBack(); return ['ok' => false, 'error' => 'The item changed while recording; no decision was applied.']; }
+            // Read the inserted row back and confirm every field.
+            $rb = tenant_prepare($pdo, 'SELECT id, subject_type, subject_id, fingerprint, decision, decided_by FROM automation_approval_decisions WHERE id=? AND tenant_id=?');
+            $rb->execute([$newId, tenant_require()]);
+            $row = $rb->fetch();
+            if (!$row || (int)$row['id'] !== $newId || (string)$row['subject_type'] !== $kind || (int)$row['subject_id'] !== $id
+                || !hash_equals($fp, (string)$row['fingerprint']) || (string)$row['decision'] !== $decision
+                || (int)($row['decided_by'] ?? 0) !== (int)($uid ?? 0)) {
+                throw new AutomationApprovalRecordRefused(['ok' => false, 'error' => 'The decision could not be confirmed and was not recorded as applied.']);
+            }
+            // Recompute the fingerprint while the material rows remain locked and confirm it is unchanged.
+            if (!hash_equals($fp, mp_locked_fingerprint($kind, $subject, $script))) { throw new AutomationApprovalRecordRefused(['ok' => false, 'error' => 'The item changed while recording; no decision was applied.']); }
 
-        // Confirm the inserted row is the NEWEST decision for this fingerprint (no concurrent later decision).
-        $bestId = -1;
-        foreach (mp_lock_decisions($pdo, $kind, $id) as $d) {
-            if (hash_equals($fp, (string)($d['fingerprint'] ?? '')) && (int)$d['id'] > $bestId) $bestId = (int)$d['id'];
-        }
-        if ($bestId !== $newId) { $pdo->rollBack(); return ['ok' => false, 'error' => 'A newer decision was recorded concurrently; please retry.']; }
+            // Confirm the inserted row is the NEWEST decision for this fingerprint (no concurrent later decision).
+            $bestId = -1;
+            foreach (mp_lock_decisions($pdo, $kind, $id) as $d) {
+                if (hash_equals($fp, (string)($d['fingerprint'] ?? '')) && (int)$d['id'] > $bestId) $bestId = (int)$d['id'];
+            }
+            if ($bestId !== $newId) { throw new AutomationApprovalRecordRefused(['ok' => false, 'error' => 'A newer decision was recorded concurrently; please retry.']); }
 
-        // Compute the SAFE EFFECTIVE state from the locked data (subject + referenced-script, incl. AI review),
-        // and surface the subject + script states so the caller can compose truthful copy (which side blocks).
-        $decNow = mp_lock_decisions($pdo, $kind, $id);
-        if ($kind === 'script') {
-            $effective   = automation_approval_script_state($script, $decNow);
-            $subjStateOut = $effective;
-            $scrStateOut  = $effective;
-        } else {
-            $subjStateOut = automation_approval_subject_state($kind, $subject, $script, $decNow);
-            $scrStateOut  = automation_approval_script_state($script, $scrDec);
-            $effective    = automation_approval_effective_state($subjStateOut, $scrStateOut);
-        }
-        $pdo->commit();
-        return ['ok' => true, 'error' => null, 'decision_id' => $newId, 'fingerprint' => $fp,
-                'decision' => $decision, 'state' => $effective, 'effective_state' => $effective,
-                'subject_state' => $subjStateOut, 'script_state' => $scrStateOut];
+            // Compute the SAFE EFFECTIVE state from the locked data (subject + referenced-script, incl. AI review),
+            // and surface the subject + script states so the caller can compose truthful copy (which side blocks).
+            $decNow = mp_lock_decisions($pdo, $kind, $id);
+            if ($kind === 'script') {
+                $effective   = automation_approval_script_state($script, $decNow);
+                $subjStateOut = $effective;
+                $scrStateOut  = $effective;
+            } else {
+                $subjStateOut = automation_approval_subject_state($kind, $subject, $script, $decNow);
+                $scrStateOut  = automation_approval_script_state($script, $scrDec);
+                $effective    = automation_approval_effective_state($subjStateOut, $scrStateOut);
+            }
+            if ($kind === 'script' && $decision === 'rejected') {
+                [$jobs, $repairs] = script_run_lock_children($pdo, script_run_pending_children($runSets));
+                script_run_close_sets($pdo, $runSets, $jobs, $repairs, 'script_withdrawn',
+                    (string)$pdo->query('SELECT UTC_TIMESTAMP()')->fetchColumn(), $uid);
+            }
+            return ['ok' => true, 'error' => null, 'decision_id' => $newId, 'fingerprint' => $fp,
+                    'decision' => $decision, 'state' => $effective, 'effective_state' => $effective,
+                    'subject_state' => $subjStateOut, 'script_state' => $scrStateOut];
+        });
+    } catch (AutomationApprovalRecordRefused $refusal) {
+        return $refusal->response;
     } catch (Throwable $e) {
-        try { if ($pdo->inTransaction()) $pdo->rollBack(); } catch (Throwable $e2) { /* connection lost */ }
         return $fail;
     }
 }

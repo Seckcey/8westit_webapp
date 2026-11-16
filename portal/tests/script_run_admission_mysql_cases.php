@@ -53,9 +53,14 @@ function sra_script(int $id=3): array
 function sra_approve(int $tenant=1, int $script=3, string $decision='approved'): void
 {
     global $p;
+    $row=sra_script($script);$fingerprint=automation_approval_script_fingerprint($row);
+    srm_check(preg_match('/^[a-f0-9]{64}$/D',$fingerprint)===1,'approval fixture has a valid current fingerprint',
+        ['script_id'=>$script,'tenant_id'=>$row['tenant_id'],'fingerprint'=>$fingerprint,
+         'catalog_key'=>$row['catalog_key']??null,'catalog_revision'=>$row['catalog_revision']??null,
+         'catalog_imported_at'=>$row['catalog_imported_at']??null]);
     $q=$p->prepare("INSERT INTO automation_approval_decisions(tenant_id,subject_type,subject_id,fingerprint,decision,decided_by)
         VALUES(?,'script',?,?,?,?)");
-    $q->execute([$tenant,$script,automation_approval_script_fingerprint(sra_script($script)),$decision,$tenant===1?7:9]);
+    $q->execute([$tenant,$script,$fingerprint,$decision,$tenant===1?7:9]);
 }
 function sra_seed(int $count=2, array $overrides=[]): int
 {
@@ -185,6 +190,7 @@ foreach ([7,8] as $denier) {
     srm_check(sra_claim()===null && srm_targets($run)[0]['reason_code']==='execution_guard_deny','personal Deny '.$denier);
     sra_empty($run,'Deny rolls back tentative mint '.$denier);
     $p->prepare('UPDATE endpoint_shell_preferences SET tool_restrictions_json=? WHERE subject=?')->execute(['{"execution_guard":"allow"}','synthetic-subject-'.$denier]);
+    script_run_reconcile($p,$run);
     $job=sra_claim();$target=srm_targets($run)[0];
     $detail=json_decode($p->query("SELECT detail FROM audit_log WHERE action='script_run_dispatched' ORDER BY id DESC LIMIT 1")->fetchColumn(),true);
     srm_check($job!==null && $detail['creator_id']===7 && $detail['actor_id']===8 && $detail['admission_revision']===4

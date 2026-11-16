@@ -43,7 +43,7 @@ test('settlement cannot mint or enable runs and preserves the unrelated timeout'
   const source = read('portal/lib/script_run_lifecycle.php');
   assert.doesNotMatch(source, /mp_job_insert\s*\(|INSERT INTO jobs|script_runs_enabled\s*\(/);
   assert.match(read('portal/lib/repair_execution.php'), /const MP_SHORT_JOB_RUNNING_TIMEOUT_MINUTES = 15/);
-  assert.match(read('portal/config/config.sample.php'), /'script_runs' => \['enabled' => false\]/);
+  assert.match(read('portal/config/config.sample.php'), /'script_runs' => \['enabled' => true\]/);
   const api = read('portal/public/api/jobs.php');
   const post = api.slice(api.indexOf("if ($method === 'POST')"));
   assert.ok(post.indexOf('script_run_receive(') < post.indexOf('UPDATE jobs'));

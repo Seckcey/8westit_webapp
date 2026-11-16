@@ -10,6 +10,7 @@ require_once __DIR__ . '/westy_cleanup_stop.php';
 /** A partially installed delivery ledger must not break an otherwise ordinary no-job poll. */
 function script_run_admission_storage_available(PDO $pdo): bool
 {
+    // The full column/index probe already has a connection/request-local WeakMap cache.
     if (!script_runs_storage_available($pdo)) return false;
     try {
         tenant_query($pdo, 'SELECT tenant_id,agent_id,client_id,customer_id,job_id,owner_token,owner_kind,subject_id,
@@ -21,6 +22,15 @@ function script_run_admission_storage_available(PDO $pdo): bool
         return false;
     }
     return true;
+}
+
+/** Match mp_job_insert's explicit agent projection, including for full-row heartbeat input.
+ * The installed schema derives platform from os_name; an extra array key cannot change admission.
+ */
+function script_run_job_decision(array $agent, string $type): array
+{
+    return mp_agent_job_decision(array_intersect_key($agent, array_flip(
+        ['id', 'os_name', 'capabilities_json', 'agent_version', 'client_id'])), $type);
 }
 
 /** Keep aligned with every Windows JobRunner.ExecGate branch, including realtime execution. */
@@ -44,10 +54,14 @@ function script_run_budget(PDO $pdo, string $now, ?int $runId = null): array
     return ['tenant' => (int)$slots, 'minute' => (int)$sent, 'run' => (int)$runSlots];
 }
 
-/** Narrow keyset pages; no body, JSON, lock or mutation. NULL considered times sort first. */
-function script_run_candidates(PDO $pdo, array $agent, ?array $cursor = null): array
+/** Narrow keyset pages; no body, JSON, lock or mutation. NULL considered times sort first.
+ * Hints filter compatibility; polls must reach the locked check to record fresh capability waits.
+ */
+function script_run_candidates(PDO $pdo, array $agent, ?array $cursor = null, bool $compatibleOnly = false): array
 {
-    $languages = array_values(array_intersect(['powershell', 'cmd'], mp_agent_allowed_job_types($agent)));
+    $languages = ['powershell', 'cmd'];
+    if ($compatibleOnly) $languages = array_values(array_filter($languages,
+        static fn(string $type): bool => script_run_job_decision($agent, $type)['ok']));
     if (!$languages) return [];
     $marks = implode(',', array_fill(0, count($languages), '?'));
     $params = [tenant_require(), tenant_require(), (int)$agent['id'], ...$languages];
@@ -61,9 +75,12 @@ function script_run_candidates(PDO $pdo, array $agent, ?array $cursor = null): a
             array_push($params, $cursor['last_considered_at'], $cursor['last_considered_at'], (int)$cursor['run_id']);
         }
     }
-    return tenant_query($pdo, "SELECT st.run_id, st.last_considered_at, r.concurrency_limit
+    return tenant_query($pdo, "SELECT st.run_id, st.last_considered_at, r.concurrency_limit, r.revision
         FROM script_run_targets st FORCE INDEX (idx_script_run_targets_agent_state) JOIN script_runs r ON r.id=st.run_id AND r.tenant_id=st.tenant_id
         WHERE st.tenant_id=? AND r.tenant_id=? AND st.agent_id=? AND st.state='pending' AND st.job_id IS NULL
+          AND st.sent_at IS NULL
+          AND st.reason_code NOT IN ('script_review_required','script_version_changed','script_approval_unavailable',
+              'admission_access_changed','stopped','execution_guard_deny','capability_changed')
           AND r.closed_at IS NULL AND r.paused_at IS NULL AND r.cancel_requested_at IS NULL
           AND r.expires_at>UTC_TIMESTAMP()
           AND (r.phase IN ('all','rest') OR (r.phase='pilot' AND r.pilot_agent_id=st.agent_id))
@@ -71,11 +88,30 @@ function script_run_candidates(PDO $pdo, array $agent, ?array $cursor = null): a
         ORDER BY st.last_considered_at, st.run_id LIMIT 32', $params)->fetchAll(PDO::FETCH_ASSOC);
 }
 
-/** Advisory only, deliberately independent of the current actor/catalog and no fleet-wide read. */
+/** An optional hint must never fail the heartbeat. Log at most once per connection/request. */
 function script_run_heartbeat_hint(PDO $pdo, array $agent): int
 {
+    try { return script_run_heartbeat_hint_read($pdo, $agent); }
+    catch (Throwable $error) {
+        static $logged;
+        $logged ??= new WeakMap();
+        if (!isset($logged[$pdo])) {
+            $logged[$pdo] = true;
+            // Fixed vocabulary and integer IDs only; no SQL, payload, credential or exception text.
+            try {
+                error_log('script_run_hint_failed agent=' . (int)($agent['id'] ?? 0)
+                    . ' db_code=' . (int)($error instanceof PDOException ? ($error->errorInfo[1] ?? 0) : 0));
+            } catch (Throwable $loggingError) { /* Optional diagnostics cannot fail a heartbeat either. */ }
+        }
+        return 0;
+    }
+}
+
+/** Advisory only, deliberately independent of the current actor/catalog and no fleet-wide read. */
+function script_run_heartbeat_hint_read(PDO $pdo, array $agent): int
+{
     if (!script_runs_enabled() || !script_run_admission_storage_available($pdo)
-        || mp_agent_platform($agent) !== 'windows' || !empty($agent['isolated'])) return 0;
+        || !empty($agent['isolated'])) return 0;
     $now = (string)$pdo->query('SELECT UTC_TIMESTAMP()')->fetchColumn();
     $budget = script_run_budget($pdo, $now);
     if ($budget['tenant'] >= 25 || $budget['minute'] >= 60) return 0;
@@ -86,7 +122,7 @@ function script_run_heartbeat_hint(PDO $pdo, array $agent): int
     if ($q->fetchColumn() !== false) return 0;
     $cursor = null;
     for ($page = 0; $page < 4; $page++) {
-        $candidates = script_run_candidates($pdo, $agent, $cursor);
+        $candidates = script_run_candidates($pdo, $agent, $cursor, true);
         foreach ($candidates as $candidate) {
             $runSlots = tenant_query($pdo, "SELECT COUNT(*) FROM script_run_targets FORCE INDEX (idx_script_run_targets_run_state)
                 WHERE tenant_id=? AND run_id=? AND state='sent' AND slot_expires_at>?",
@@ -115,31 +151,42 @@ function script_run_catalog(PDO $pdo, array $run, ?bool $shared = null): array
             'SELECT * FROM scripts WHERE id=? AND tenant_id=? FOR UPDATE', [$id, tenant_require()])->fetch(PDO::FETCH_ASSOC) ?: null);
         if (!$script || ($shared !== ($script['tenant_id'] === null))) return ['reason' => 'script_withdrawn'];
         $decisions = $shared ? mp_lock_script_decisions_shared($pdo, $id) : mp_lock_decisions($pdo, 'script', $id);
-        $state = automation_approval_script_state($script, $decisions);
-        $reason = $state === MP_APPROVAL_REJECTED ? 'script_withdrawn' : '';
-        if ($reason === '' && (automation_approval_ai_blocked($script) || $state !== MP_APPROVAL_APPROVED)) {
-            $reason = 'script_review_required';
-        }
-        if ($reason === '' && (!hash_equals((string)$run['script_sha256'], hash('sha256', (string)$script['body']))
-            || !hash_equals((string)$run['approval_fingerprint'], automation_approval_script_fingerprint($script))
-            || $script['language'] !== $run['script_language']
-            || !hash_equals((string)$run['script_sha256'], hash('sha256', (string)$run['script_body'])))) {
-            $reason = 'script_version_changed';
-        }
-        return ['reason' => $reason, 'shared' => $shared, 'script' => $script];
+        return ['reason' => script_run_catalog_reason($run, $script, $decisions), 'shared' => $shared, 'script' => $script];
     } catch (PDOException $error) {
         if (!script_runs_missing_schema($error)) throw $error;
         return ['reason' => 'script_approval_unavailable'];
     }
 }
 
-/** Rotate only a genuinely considered target. Capacity-only refusals never call this helper. */
+/** Same comparison for the advisory cron snapshot and the authoritative locked catalog. */
+function script_run_catalog_reason(array $run, ?array $script, array $decisions): string
+{
+    if (!$script) return 'script_withdrawn';
+    $state = automation_approval_script_state($script, $decisions);
+    if ($state === MP_APPROVAL_REJECTED) return 'script_withdrawn';
+    if (automation_approval_ai_blocked($script) || $state !== MP_APPROVAL_APPROVED) return 'script_review_required';
+    if (!hash_equals((string)$run['script_sha256'], hash('sha256', (string)$script['body']))
+        || !hash_equals((string)$run['approval_fingerprint'], automation_approval_script_fingerprint($script))
+        || $script['language'] !== $run['script_language']
+        || !hash_equals((string)$run['script_sha256'], hash('sha256', (string)$run['script_body']))) return 'script_version_changed';
+    return '';
+}
+
+/** Record run-wide holds once; rotate only the considered target. Capacity never calls here. */
 function script_run_admission_wait(PDO $pdo, array $run, array $target, string $reason, string $now): void
 {
-    tenant_query($pdo, 'UPDATE script_run_targets SET reason_code=?, last_considered_at=?
+    $runWide = in_array($reason, ['script_review_required', 'script_version_changed',
+        'script_approval_unavailable', 'admission_access_changed'], true);
+    $where = $runWide ? '' : ' AND agent_id=?';
+    $params = [$reason, tenant_require(), (int)$run['id'], $reason];
+    if (!$runWide) $params[] = (int)$target['agent_id'];
+    $changed = tenant_query($pdo, 'UPDATE script_run_targets SET reason_code=?
+        WHERE tenant_id=? AND run_id=? AND state=\'pending\' AND job_id IS NULL AND sent_at IS NULL
+          AND reason_code<>?' . $where, $params)->rowCount() > 0;
+    tenant_query($pdo, 'UPDATE script_run_targets SET last_considered_at=?
         WHERE tenant_id=? AND run_id=? AND agent_id=? AND state=\'pending\' AND job_id IS NULL',
-        [$reason, $now, tenant_require(), (int)$run['id'], (int)$target['agent_id']]);
-    if ($target['reason_code'] !== $reason) tenant_query($pdo,
+        [$now, tenant_require(), (int)$run['id'], (int)$target['agent_id']]);
+    if ($changed) tenant_query($pdo,
         'UPDATE script_runs SET revision=revision+1 WHERE tenant_id=? AND id=?', [tenant_require(), (int)$run['id']]);
 }
 
@@ -189,15 +236,28 @@ final class ScriptRunAdmission
 
             // All ancillary locks precede any job/repair lock: agent, users by ID,
             // client, personal preferences, native actions, Stop, catalog, decisions.
-            $q = $pdo->prepare('SELECT * FROM agents WHERE id=? AND tenant_id=? AND is_archived=0 FOR UPDATE');
+            $q = $pdo->prepare('SELECT id, os_name, capabilities_json, agent_version, client_id,
+                agent_uid, auth_token_hash, is_archived, isolated FROM agents WHERE id=? AND tenant_id=? FOR UPDATE');
             $q->execute([(int)$authenticated['id'], tenant_require()]); $agent = $q->fetch(PDO::FETCH_ASSOC);
-            if (!$agent || !hash_equals((string)$agent['auth_token_hash'], (string)$authenticated['auth_token_hash'])) {
-                throw new ScriptRunRefused('Agent authentication changed');
+            if (!$agent || !empty($agent['is_archived'])) {
+                script_run_close_target($pdo, $run, $targets[$index], null, null, 'access_changed', $now);
+                script_run_finish($pdo, $run, $targets, $now, true);
+                return ['job' => null, 'authentication_changed' => true];
             }
+            $authenticationChanged = !hash_equals((string)$agent['auth_token_hash'], (string)$authenticated['auth_token_hash']);
             $reason = '';
             if (!hash_equals($target['credential_sha256'], script_run_credential_sha256($agent['agent_uid'], $agent['auth_token_hash']))) {
                 $reason = 'credential_changed';
             } elseif ((int)$agent['client_id'] !== (int)$target['client_id_snapshot']) $reason = 'assignment_changed';
+            if ($authenticationChanged) {
+                // A stale request may settle its obsolete intent, never invalidate an intent
+                // already frozen for the replacement credential or deliver another run.
+                if ($reason !== '') {
+                    script_run_close_target($pdo, $run, $targets[$index], null, null, $reason, $now);
+                    script_run_finish($pdo, $run, $targets, $now, true);
+                }
+                return ['job' => null, 'authentication_changed' => true];
+            }
             $users = [];
             $ids = array_unique([(int)$run['created_by'], (int)$run['admission_actor_id']]); sort($ids, SORT_NUMERIC);
             foreach ($ids as $id) $users[$id] = tenant_query($pdo,
@@ -221,7 +281,11 @@ final class ScriptRunAdmission
             }
             $client = tenant_query($pdo, 'SELECT suite_customer_id FROM clients WHERE tenant_id=? AND id=? FOR UPDATE',
                 [tenant_require(), (int)$agent['client_id']])->fetch(PDO::FETCH_ASSOC);
-            if ((int)$agent['client_id'] > 0 && !$client) throw new ScriptRunRefused('Client binding changed');
+            if ((int)$agent['client_id'] > 0 && !$client) {
+                script_run_close_target($pdo, $run, $targets[$index], null, null, 'assignment_changed', $now);
+                script_run_finish($pdo, $run, $targets, $now, true);
+                return ['job' => null];
+            }
             $allow = true;
             foreach ($ids as $id) {
                 $subject = (string)($users[$id]['suite_subject'] ?? '');
@@ -247,7 +311,7 @@ final class ScriptRunAdmission
             $reason = $catalog['reason'];
             if ($reason === '' && ($stopped || !empty($agent['isolated']))) $reason = 'stopped';
             if ($reason === '' && (!in_array($run['script_language'], ['powershell', 'cmd'], true)
-                || !mp_agent_job_decision($agent, $run['script_language'])['ok'])) $reason = 'capability_changed';
+                || !script_run_job_decision($agent, $run['script_language'])['ok'])) $reason = 'capability_changed';
             if ($reason !== '') {
                 script_run_admission_wait($pdo, $run, $target, $reason, $now);
                 return ['job' => null];
@@ -309,6 +373,19 @@ final class ScriptRunAdmission
                 $pdo->exec('RELEASE SAVEPOINT script_run_mint');
                 script_run_admission_wait($pdo, $run, $target, $wait->getMessage(), $now);
                 return ['job' => null];
+            } catch (MpJobContractRefused $refused) {
+                // Contract loss is a recoverable capability wait, never a poll failure
+                // or a fabricated script outcome. Keep database/audit errors visible.
+                $pdo->exec('ROLLBACK TO SAVEPOINT script_run_mint');
+                $pdo->exec('RELEASE SAVEPOINT script_run_mint');
+                script_run_admission_wait($pdo, $run, $target, 'capability_changed', $now);
+                return ['job' => null];
+            } catch (ScriptRunRefused $refused) {
+                $pdo->exec('ROLLBACK TO SAVEPOINT script_run_mint');
+                $pdo->exec('RELEASE SAVEPOINT script_run_mint');
+                script_run_unavailable_target($pdo, $run, $targets[$index], 'delivery_inconsistent', $now);
+                script_run_finish($pdo, $run, $targets, $now, true);
+                return ['job' => null];
             } finally { unset(self::$active[$pdo]); }
         });
     }
@@ -352,26 +429,28 @@ function saved_script_command_authorized(PDO $pdo, array $repair, array $hint, a
     // No caller can borrow an Allow setting or a run's original approval snapshot.
     foreach ($p->priorJobs as $prior) if (in_array($prior['job_type'], script_run_busy_types(), true)
         && in_array($prior['status'], ['queued', 'running'], true)) return false;
-    if (!$p->allow) {
-        foreach ($p->shells as $shell) if ($shell['state'] === 'unknown' && $shell['mode'] === 'script') {
-            throw new ScriptRunAdmissionWait('execution_guard_deny');
-        }
-        require_once __DIR__ . '/repair_reconciliation.php';
-        foreach ($p->priorJobs as $prior) if (in_array($prior['job_type'], ['powershell', 'cmd'], true)
-            && $prior['status'] === 'expired' && !repair_reconciliation_released($pdo, (int)$prior['id'], true)) {
-            throw new ScriptRunAdmissionWait('execution_guard_deny');
-        }
-        // Jobs are already held before repair reads. Read each receipt independently;
-        // a joined locking query could silently acquire a job after a repair lock.
-        foreach ($p->priorJobs as $prior) {
-            $r = tenant_query($pdo, 'SELECT * FROM repair_executions WHERE tenant_id=? AND agent_id=? AND job_id=? FOR UPDATE',
-                [tenant_require(), (int)$p->agent['id'], (int)$prior['id']])->fetch(PDO::FETCH_ASSOC);
-            if ($r && repair_execution_unsettled($r + ['status' => $prior['status'], 'exit_code' => $prior['exit_code']])) {
-                throw new ScriptRunAdmissionWait('execution_guard_deny');
-            }
-        }
+    if (script_run_guard_waiting($pdo, (int)$p->agent['id'], $p->allow, $p->shells, $p->priorJobs, true)) {
+        throw new ScriptRunAdmissionWait('execution_guard_deny');
     }
     return true;
+}
+
+/** Shared guard semantics. Cron's advisory recheck uses snapshots, never job/repair locks. */
+function script_run_guard_waiting(PDO $pdo, int $agentId, bool $allow, array $shells, array $priorJobs, bool $lock): bool
+{
+    if ($allow) return false;
+    foreach ($shells as $shell) if ($shell['state'] === 'unknown' && $shell['mode'] === 'script') return true;
+    require_once __DIR__ . '/repair_reconciliation.php';
+    require_once __DIR__ . '/repair_execution.php';
+    foreach ($priorJobs as $prior) if (in_array($prior['job_type'], ['powershell', 'cmd'], true)
+        && $prior['status'] === 'expired' && !repair_reconciliation_released($pdo, (int)$prior['id'], true)) return true;
+    // Claim already holds all these jobs before any repair read. Cron takes neither lock.
+    foreach ($priorJobs as $prior) {
+        $r = tenant_query($pdo, 'SELECT * FROM repair_executions WHERE tenant_id=? AND agent_id=? AND job_id=?'
+            . ($lock ? ' FOR UPDATE' : ''), [tenant_require(), $agentId, (int)$prior['id']])->fetch(PDO::FETCH_ASSOC);
+        if ($r && repair_execution_unsettled($r + ['status' => $prior['status'], 'exit_code' => $prior['exit_code']])) return true;
+    }
+    return false;
 }
 
 /** Linked reservation uses only already-locked agent/client material and the persisted canonical job. */
@@ -443,9 +522,15 @@ function script_run_claim(PDO $pdo, array $authenticated): ?array
             if (isset($seen[$id])) continue;
             $seen[$id] = true;
             for ($attempt = 0; $attempt < 3; $attempt++) {
-                $result = ScriptRunAdmission::claim($pdo, $authenticated, $id);
+                try { $result = ScriptRunAdmission::claim($pdo, $authenticated, $id); }
+                catch (ScriptRunRefused $refused) {
+                    if ($refused->runRevision !== null) {
+                        script_run_record_claim_refusal($pdo, $id, (int)$authenticated['id'], $refused->runRevision);
+                    }
+                    break;
+                }
                 if ($result['job'] !== null) return $result['job'];
-                if (!empty($result['saturated'])) return null;
+                if (!empty($result['saturated']) || !empty($result['authentication_changed'])) return null;
                 if (empty($result['reconsider'])) break;
             }
         }
@@ -453,4 +538,33 @@ function script_run_claim(PDO $pdo, array $authenticated): ?array
         $cursor = end($rows);
     }
     return null;
+}
+
+/** Quarantine a refused run after rollback, even if its target count cannot pass the normal root.
+ * No child is touched and no outcome is invented for delivered work. Database/audit errors escape.
+ */
+function script_run_record_claim_refusal(PDO $pdo, int $runId, int $agentId, int $revision): void
+{
+    script_run_retry_transaction($pdo, static function () use ($pdo, $runId, $agentId, $revision): void {
+        $tenantId = tenant_require();
+        $q = $pdo->prepare('SELECT id FROM tenants WHERE id=? FOR UPDATE');
+        $q->execute([$tenantId]);
+        if (!$q->fetchColumn()) return;
+        $run = tenant_query($pdo, 'SELECT * FROM script_runs WHERE tenant_id=? AND id=? FOR UPDATE',
+            [$tenantId, $runId])->fetch(PDO::FETCH_ASSOC);
+        // Another transition may have won the tenant mutex after the failed claim rolled back.
+        // Compare with the failed attempt's locked revision, including earlier reconsider commits.
+        // A newer delivery/review after that rollback must still be preserved.
+        if (!$run || $run['closed_at'] !== null || $run['paused_at'] !== null || (int)$run['revision'] !== $revision) return;
+        $target = tenant_query($pdo, 'SELECT * FROM script_run_targets WHERE tenant_id=? AND run_id=? AND agent_id=? FOR UPDATE',
+            [$tenantId, $runId, $agentId])->fetch(PDO::FETCH_ASSOC);
+        $now = (string)$pdo->query('SELECT UTC_TIMESTAMP()')->fetchColumn();
+        if ($target && $target['state'] === 'pending' && $target['job_id'] === null
+            && $target['sent_at'] === null && $target['result_received_at'] === null) {
+            script_run_unavailable_target($pdo, $run, $target, 'delivery_inconsistent', $now);
+        }
+        tenant_query($pdo, 'UPDATE script_runs SET paused_at=?, pause_reason=\'delivery_inconsistent\', revision=revision+1
+            WHERE tenant_id=? AND id=?', [$now, $tenantId, $runId]);
+        script_run_audit($pdo, null, null, 'paused', ['run_id' => $runId, 'reason' => 'delivery_inconsistent']);
+    });
 }

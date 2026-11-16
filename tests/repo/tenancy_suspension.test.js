@@ -95,20 +95,22 @@ test('the reclaim destination has two exact, code-owned identity markers', () =>
 });
 
 test('lifecycle is one tenant-first transaction with audit before commit', () => {
-  const begin = LIFECYCLE.indexOf('beginTransaction()');
+  const begin = LIFECYCLE.indexOf('script_run_retry_transaction(');
+  const retry = fs.readFileSync(path.join(REPO_ROOT, 'portal/lib/script_run_lifecycle.php'), 'utf8');
   const tenantLock = LIFECYCLE.indexOf('WHERE id IN (?, ?) ORDER BY id FOR UPDATE');
   const reclaimClient = LIFECYCLE.indexOf('mp_house_reclaim_client($pdo)');
   const agentLock = LIFECYCLE.indexOf('ORDER BY a.id FOR UPDATE');
   const statusWrite = LIFECYCLE.indexOf('UPDATE tenants SET status = ? WHERE id = ? AND status = ?');
   const audit = LIFECYCLE.indexOf('$writeAudit($tenant, $action, $counts, $pdo)');
-  const commit = LIFECYCLE.indexOf('$pdo->commit()');
+  const commit = LIFECYCLE.lastIndexOf('});');
+  assert.match(retry, /beginTransaction\(\)[\s\S]*\$result = \$body\(\)[\s\S]*commit\(\)/);
   assert.ok(begin >= 0 && tenantLock > begin && reclaimClient > tenantLock && agentLock > reclaimClient,
     'lifecycle must lock house+target tenants first, then reserved client, then endpoint set');
   assert.ok(statusWrite > agentLock && audit > statusWrite && commit > audit,
     'status and audit must be in the same transaction, with audit written before commit');
   assert.match(LIFECYCLE, /ORDER BY id FOR UPDATE/,
     'concurrent lifecycle calls must take registry locks in deterministic id order');
-  assert.match(LIFECYCLE, /catch \(Throwable \$e\)[\s\S]*inTransaction\(\)[\s\S]*rollBack\(\)/,
+  assert.match(retry, /catch \(Throwable \$error\)[\s\S]*inTransaction\(\)[\s\S]*rollBack\(\)/,
     'any failure, including audit failure, must roll the transaction back');
   assert.match(LIFECYCLE, /tenant lifecycle requires a standalone transaction/,
     'lifecycle must never accidentally commit a caller-owned transaction');

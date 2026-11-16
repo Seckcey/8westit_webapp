@@ -592,8 +592,9 @@ return [
     //   * * * * * …/cron/script_dispatch.php     (needs 'scheduled_enabled')
     //   * * * * * …/cron/automation_verify.php   (passive outcome convergence; NEVER dispatches and keeps
     //                                              verifying in-flight work while 'enabled' is false)
-    // Multi-computer saved scripts: install/qualify every slice before enabling.
-    'script_runs' => ['enabled' => false],
+    // Multi-computer saved scripts ship ON with the complete creation/UI release.
+    // Set false to stop new admission; delivered receipts, Cancel and cron still settle.
+    'script_runs' => ['enabled' => true],
 
     'automation' => [
         'enabled'           => false,  // master gate for event-driven automations / self-healing

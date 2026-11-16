@@ -80,6 +80,7 @@ final class CaptureStmt extends PDOStatement
                 'os_name' => $this->pdo->agentOsName,
                 'capabilities_json' => $this->pdo->agentCapabilities,
                 'agent_version' => $this->pdo->agentVersion,
+                'client_id' => 10,
             ];
         }
         return false;
@@ -298,6 +299,39 @@ $pdo->agentCapabilities = '[]';
 t('J2: Windows without the required capability is refused',
     runtime_throws(fn() => mp_job_insert($pdo, 12, 5, 'powershell', 'whoami')));
 t('J2: missing-capability refusal happens before INSERT', first_record($pdo, 'INSERT INTO jobs') === null);
+
+/* J2a. The installed agent schema classifies OS names; canonical mint refusals stay typed. */
+foreach (['powershell', 'cmd'] as $type) {
+    foreach ([
+        ['Windows', 'Windows 11', true],
+        ['unknown OS', 'Managed endpoint', false],
+        ['absent OS name', '', false],
+        ['ambiguous OS', 'Windows Subsystem for Linux', false],
+        ['Linux', 'Linux', false],
+        ['Mac', 'macOS', false],
+    ] as [$label, $os, $allowed]) {
+        $pdo = new CapturePdo();
+        $pdo->agentOsName = $os;
+        $refused = false;
+        try { mp_job_insert($pdo, 12, 5, $type, 'synthetic script'); }
+        catch (MpJobContractRefused $error) { $refused = true; }
+        t('J2a: '.$type.' '.$label.' agrees with the contract', $refused === !$allowed
+            && (first_record($pdo, 'INSERT INTO jobs') !== null) === $allowed);
+        t('J2a: '.$type.' '.$label.' closes only its owned transaction', !$pdo->inTransaction()
+            && $pdo->commits === ($allowed ? 1 : 0) && $pdo->rollbacks === ($allowed ? 0 : 1));
+        t('J2a: '.$type.' '.$label.' reads exactly the installed contract fields',
+            sqlnorm(first_record($pdo, 'FROM agents')['sql']) === 'SELECT id, os_name, capabilities_json, agent_version, client_id FROM agents WHERE id = ? AND tenant_id = ? AND is_archived = 0 FOR UPDATE');
+    }
+}
+$pdo = new CapturePdo();
+$pdo->agentCapabilities = '[]';
+$pdo->beginTransaction();$refused = false;
+try { mp_job_insert($pdo, 12, 5, 'powershell', 'synthetic script'); }
+catch (MpJobContractRefused $error) { $refused = str_ends_with($error->getMessage(), ' capability_missing'); }
+t('J2a: missing capability is typed and leaves the caller transaction for savepoint rollback',
+    $refused && $pdo->inTransaction() && $pdo->commits === 0 && $pdo->rollbacks === 0
+    && first_record($pdo, 'INSERT INTO jobs') === null);
+$pdo->rollBack();
 
 /* J3. RustDesk repair rechecks the locked version and serializes active-job deduplication. */
 $pdo = new CapturePdo();

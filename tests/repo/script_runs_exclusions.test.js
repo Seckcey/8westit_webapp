@@ -34,13 +34,13 @@ test('canonical settlement and admission writers have individual reviewed signat
   }
 });
 
-test('activation is strict and independent of column ownership; sample stays off', () => {
+test('activation is strict and independent of column ownership; sample ships on with the complete feature', () => {
   const lib = read('portal/lib/script_runs.php');
   assert.match(lib, /is_array\(\$config\) && \(\$config\['enabled'\] \?\? null\) === true/);
   const builder = lib.slice(lib.indexOf('function script_runs_legacy_sql'), lib.indexOf('function script_runs_job_is_linked'));
   assert.match(builder, /script_runs_job_column\(\$pdo\)/);
   assert.doesNotMatch(builder, /script_runs_enabled|script_runs_storage_available/);
-  assert.match(read('portal/config/config.sample.php'), /'script_runs' => \['enabled' => false\]/);
+  assert.match(read('portal/config/config.sample.php'), /'script_runs' => \['enabled' => true\]/);
 });
 
 test('token scanner, adversarial self-tests and MySQL compatibility cases are explicitly wired', () => {
@@ -64,5 +64,5 @@ test('linked result refusals precede customer, native, repair and service callba
   const claim = read('portal/lib/job_rt_claim.php');
   assert.ok(claim.indexOf('script_runs_job_is_linked(') < claim.indexOf('$pdo->beginTransaction()'));
   const tenant = read('portal/lib/tenancy.php').slice(read('portal/lib/tenancy.php').indexOf('function mp_tenant_lifecycle_atomic'));
-  assert.ok(tenant.indexOf('script_runs_assert_legacy_tenant(') < tenant.indexOf('$houseClientId = mp_house_reclaim_client('));
+  assert.ok(tenant.indexOf('script_run_lock_affected(') < tenant.indexOf('$houseClientId = mp_house_reclaim_client('));
 });

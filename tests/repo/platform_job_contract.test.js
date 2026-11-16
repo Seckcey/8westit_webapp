@@ -68,8 +68,10 @@ test('mint and real-time delivery both revalidate the platform/capability snapsh
   const insert = mint.indexOf("$sql = 'INSERT INTO jobs (");
   assert.ok(mintAgent >= 0 && mintDecision > mintAgent && insert > mintDecision,
     'mint must decide from the locked current agent before INSERT');
-  assert.match(mint, /SELECT id, os_name, capabilities_json, agent_version[\s\S]*FOR UPDATE/,
-    'mint authorization must include the current locked version');
+  assert.match(mint, /SELECT id, os_name, capabilities_json, agent_version, client_id\s+FROM agents\s+WHERE id = \? AND tenant_id = \? AND is_archived = 0 FOR UPDATE/,
+    'mint authorization must use the explicit installed-schema contract fields');
+  assert.match(mint, /throw new MpJobContractRefused\('mp_job_insert: agent job contract refused '/,
+    'mint contract loss must be distinguishable from infrastructure failures');
 
   const effect = JOBS.slice(JOBS.indexOf('function mp_job_active_tenant_effect'), JOBS.indexOf('function mp_job_demote_to_poll'));
   const jobLock = effect.indexOf("status = 'running'/*script_run_legacy*/ FOR UPDATE");
