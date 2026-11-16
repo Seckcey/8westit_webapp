@@ -97,21 +97,31 @@ and are answered exactly as before. Polling stays as the fallback.
 
 - **Held poll.** A Companion that advertised `westy-cua-v2` through `cua_ready`
   may send `poll` with `{clock_version: 1, wait_ms: N}`. While a task is running
-  and nothing is queued, the server holds the request (8 seconds at most, or
-  `desktop_companion.poll_hold_ms`; 0 turns holding off) and answers the moment
-  a call is queued or the task changes. The wait takes no lock and holds no
-  transaction: two cheap reads every 100 ms decide only when to run the ordinary
-  poll again, and that poll does every check and the one-time claim. The reply's
-  `desktop_clock` gains `held_ms`, so the Companion measures only the network
-  when it samples server time. A server that refuses `westy-cua-v2` is an older
-  server: the Companion advertises `westy-cua-v1` and keeps the one-second poll.
+  and nothing is queued, the server may hold the request and answer the moment
+  a call is queued or the task changes. A held poll never hands out work: it
+  answers `again: true`, and the Companion's next poll claims the call in the
+  ordinary way, on a fresh request. A connection that dropped during the wait
+  therefore loses nothing. The wait takes no MySQL lock and holds no
+  transaction: two cheap reads every 100 ms decide only when to answer. The
+  reply's `desktop_clock` gains `held_ms`, so the Companion measures only the
+  network when it samples server time. A server that refuses `westy-cua-v2` is
+  an older server: the Companion advertises `westy-cua-v1` and keeps the
+  one-second poll.
 - **Wait for the receipt.** The signed service actions `cua` and `cua_result`
   accept `wait_ms`. The server queues the call and answers when its result
-  arrives (25 seconds at most per request): `{action_id, state, receipt}`. A wait
+  arrives (3 seconds at most per request): `{action_id, state, receipt}`. A wait
   that runs out returns `{action_id, state}` with the call still queued or
   claimed, never a refusal, and the caller waits again on `cua_result`. If the
   receipt cannot be read (the sign-in ended during the wait), the reply still
   says the call ran and carries no private result.
+- **Held requests are rationed.** Each one keeps a PHP worker busy, and the
+  pool is small. So a pairing holds one poll and one receipt wait at a time, and
+  the whole server holds `desktop_companion.hold_slots` requests at once
+  (default 2; 0 turns every hold off). A request that gets no place is answered
+  at once, and the caller polls as it always has. The places are advisory file
+  locks in the volatile directory, so a worker that dies frees its place.
+  `desktop_companion.poll_hold_ms` is how long a poll may be held. **It is 0
+  (off) unless the operator sets it**; size the PHP pool first.
 - **Read after an action.** `cua` accepts `observe`: `null`, or
   `{params_json, settle_ms}` naming one read-only `tools/call`
   (`get_window_state`, `get_browser_state` or `list_windows`). It is part of the
@@ -120,8 +130,8 @@ and are answered exactly as before. Polling stays as the fallback.
   action, waits `settle_ms`, runs the read and returns both. The receipt then
   carries `response` and `observation`, each delivered once.
 - **What Safeharbor sees.** `state` reports `desktop_features`: `cua_wait`
-  always, and `cua_observe` when the pairing's Companion is v2. `desktop_engine`
-  and the receipt's `contract` stay `westy-cua-v1` for both.
+  unless holds are off, and `cua_observe` when the pairing's Companion is v2.
+  `desktop_engine` and the receipt's `contract` stay `westy-cua-v1` for both.
 
 There is no schema migration, separate model runtime, shared Cua daemon or
 network listener. Payload limits and finite queue/lease bounds remain explicit.

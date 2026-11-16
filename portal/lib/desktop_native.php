@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/desktop_sessions.php';
 require_once __DIR__.'/desktop_control_v2.php';
 require_once __DIR__.'/desktop_cua.php';
+require_once __DIR__.'/desktop_hold.php';
 
 function desktop_native_session(PDO $pdo,string $capability,string $pairing): array
 {
@@ -14,12 +15,13 @@ function desktop_native_session(PDO $pdo,string $capability,string $pairing): ar
     catch(RuntimeException){throw new DesktopRefused('unauthorized',401);}
     if(!$row||!hash_equals($row['session_id'],$pairing))throw new DesktopRefused('unauthorized',401);return $row;
 }
-/** The longest an idle poll of a running task may be held, in milliseconds. `poll_hold_ms` of 0 in
- * the desktop_companion config turns holding off: a waiting poll then answers at once. */
-function desktop_native_hold_limit(): int
+/** The longest an idle poll of a running task may be held, in milliseconds: `poll_hold_ms` in the
+ * desktop_companion config. It is 0 unless the operator sets it, because every held poll keeps a
+ * PHP worker busy and the pool must be sized for that first. At 0 a waiting poll answers at once. */
+function desktop_native_hold_limit(?array $config=null): int
 {
-    $limit=cfg('desktop_companion',[])['poll_hold_ms']??8000;
-    return is_int($limit)&&$limit>=0&&$limit<=20000?$limit:8000;
+    $limit=($config??cfg('desktop_companion',[]))['poll_hold_ms']??0;
+    return is_int($limit)&&$limit>=0&&$limit<=20000?$limit:0;
 }
 /** A poll answer that carries nothing for the Companion to do right now. */
 function desktop_native_quiet_reply(array $reply): bool
@@ -42,7 +44,13 @@ function desktop_native_watch(PDO $pdo,string $session): ?array
 }
 /** A v2 Companion may ask the server to hold the idle poll of a running task until an action is
  * queued or the task changes (Stop, expiry), so the action starts at once and not on the next
- * one-second poll. An older Companion never sends wait_ms and is answered exactly as before. */
+ * one-second poll. An older Companion never sends wait_ms and is answered exactly as before.
+ *
+ * A held poll never hands out work. When something changes it answers `again`, and the Companion's
+ * next poll claims the action in the ordinary way, on a fresh request. A connection that dropped
+ * during the wait therefore loses nothing: no action is ever claimed onto a socket that sat idle.
+ * A hold needs a place (one per pairing, a fixed number across the server). Without one, with
+ * holds off, or with nothing to wait for, the poll answers at once. */
 function desktop_native_dispatch(PDO $pdo,string $capability,array $request,?callable $pause=null): array
 {
     $started=microtime(true);$data=$request['data']??null;$hold=null;
@@ -53,17 +61,17 @@ function desktop_native_dispatch(PDO $pdo,string $capability,array $request,?cal
     }
     $reply=desktop_native_once($pdo,$capability,$request);
     if($hold===null)return $reply;
-    if($hold>0&&desktop_native_quiet_reply($reply)){
-        $pause??=static function(int $microseconds): void { usleep($microseconds); };
-        $deadline=$started+$hold/1000;$first=null;
-        while(microtime(true)<$deadline){
-            $now=desktop_native_watch($pdo,$request['pairing_id']);$first??=$now;
-            if($now===null||!$now['quiet']||$now['task_id']!==$first['task_id']||$now['epoch']!==$first['epoch'])break;
-            $pause(100000);
-        }
-        // The answer always comes from the ordinary poll: the same authority checks, a fresh
-        // heartbeat and the one-time claim, inside its own transaction. The wait held no lock.
-        $reply=desktop_native_once($pdo,$capability,$request);
+    $place=$hold>0&&desktop_native_quiet_reply($reply)?desktop_hold_acquire('poll',$request['pairing_id']):null;
+    if($place!==null){
+        try{
+            $pause??=static function(int $microseconds): void { usleep($microseconds); };
+            $deadline=$started+$hold/1000;$first=null;
+            while(microtime(true)<$deadline){
+                $now=desktop_native_watch($pdo,$request['pairing_id']);$first??=$now;
+                if($now===null||!$now['quiet']||$now['task_id']!==$first['task_id']||$now['epoch']!==$first['epoch']){$reply['again']=true;break;}
+                $pause(100000);
+            }
+        }finally{desktop_hold_release($place);}
     }
     // The clock sample is taken as the answer leaves. held_ms tells the Companion how much of the
     // round trip was this wait, so it measures only the network and keeps its time bound exact.

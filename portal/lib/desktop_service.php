@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/desktop_sessions.php';
 require_once __DIR__.'/desktop_control_v2.php';
 require_once __DIR__.'/desktop_cua.php';
+require_once __DIR__.'/desktop_hold.php';
 
 function desktop_actor_matches(array $stored,array $current): bool
 {
@@ -26,8 +27,10 @@ function desktop_projection(array $row,?PDO $pdo=null,?array $verifiedBinding=nu
     if($engine!==null){
         $result['desktop_engine']=MP_CUA_CONTRACT;
         // What this server, and this pairing's Companion, can do beyond the first Cua contract:
-        // wait for a receipt inside the request, and read the screen right after an action.
-        $result['desktop_features']=$engine===MP_CUA_CONTRACT_V2?['cua_wait','cua_observe']:['cua_wait'];
+        // wait for a receipt inside the request (unless the operator turned holds off), and
+        // read the screen right after an action.
+        $result['desktop_features']=array_values(array_filter([desktop_hold_slots()>0?'cua_wait':null,
+            $engine===MP_CUA_CONTRACT_V2?'cua_observe':null]));
     }
     if($pdo!==null&&$row['state']==='stopped'){
         $event=tenant_query($pdo,"SELECT details_json FROM desktop_interactive_events WHERE tenant_id=? AND session_id=? AND task_id=? AND event='stopped' ORDER BY id DESC LIMIT 1",
@@ -174,8 +177,9 @@ function desktop_service_once(PDO $pdo,array $request,?callable $reviewProvider=
         throw new DesktopRefused('unsupported_action',400);
     });
 }
-/** The longest one signed request may wait for a receipt, in milliseconds. */
-const MP_DESKTOP_SERVICE_WAIT_MS = 25000;
+/** The longest one signed request may wait for a receipt, in milliseconds. Short on purpose: a
+ * waiting request keeps a PHP worker busy, and the caller asks again if the action is still running. */
+const MP_DESKTOP_SERVICE_WAIT_MS = 3000;
 
 function desktop_service_action_state(PDO $pdo,string $action): ?string
 {
@@ -186,7 +190,8 @@ function desktop_service_action_state(PDO $pdo,string $action): ?string
  * so the caller does not ask again every 200 ms. The wait holds no transaction and no lock: it
  * only watches the action's state. Every answer still comes from the ordinary dispatch, which
  * proves the actor and the device again before it hands anything over. A request without wait_ms
- * is dispatched exactly as before. */
+ * is dispatched exactly as before. A wait needs a place (one per pairing, a fixed number across
+ * the server); without one the request answers at once and the caller polls as it always has. */
 function desktop_service_dispatch(PDO $pdo,array $request,?callable $reviewProvider=null,?callable $pause=null): array
 {
     $action=$request['action']??null;$input=$request['input']??null;
@@ -200,9 +205,14 @@ function desktop_service_dispatch(PDO $pdo,array $request,?callable $reviewProvi
     $result=desktop_service_once($pdo,$request);
     $id=$action==='cua'?($result['action_id']??null):$input['action_id'];
     $state=$result['state']??null;
-    while($pending($state)&&desktop_id($id)&&microtime(true)<$deadline){
-        $pause(50000);
-        $state=desktop_service_action_state($pdo,$id);
+    $place=$pending($state)&&desktop_id($id)&&microtime(true)<$deadline?desktop_hold_acquire('wait',(string)$input['session_id']):null;
+    if($place!==null){
+        try{
+            while($pending($state)&&microtime(true)<$deadline){
+                $pause(50000);
+                $state=desktop_service_action_state($pdo,$id);
+            }
+        }finally{desktop_hold_release($place);}
     }
     if($action==='cua_result')return $pending($result['state']??null)&&!$pending($state)?desktop_service_once($pdo,$request):$result;
     // The call is queued whatever happens next, so nothing below may turn into a refusal of this
