@@ -17,7 +17,7 @@ if(!is_file($root.'/lib/westy_capability_policy.php'))throw new RuntimeException
 $config=['db'=>['host'=>$host,'port'=>3306,'name'=>$schema,'user'=>'root','pass'=>getenv('MILEPOST_TEST_DB_PASS')?:'','charset'=>'utf8mb4'],
  'tenancy'=>['mode'=>'pool'],'app_secret'=>str_repeat('d',64),
  'desktop_companion'=>['service_secret'=>str_repeat('a',64),'portal_origin'=>'https://safeharbor.8westit.com',
-  'native_origin'=>'https://support.8westit.com','volatile_directory'=>'/run/8west-westy-test'],
+  'native_origin'=>'https://support.8westit.com','volatile_directory'=>'/run/8west-westy-test','poll_hold_ms'=>8000],
  'customer_portal'=>['enabled'=>true,'secret'=>str_repeat('e',64),'provider_slugs'=>['8west','other']],
  'suite_sso'=>['issuer'=>'https://identity.invalid','authorization_feed_secret'=>str_repeat('f',64),
   'revocation_url'=>'https://identity.invalid/suite-revocations.php','revocation_cache_path'=>$root.'/feed.json','session_version_mode'=>'strict']];

@@ -58,3 +58,4 @@ $shellNative('poll');$shellSvc('stop',$identity);
 dx_check(!isset($shellNative('poll')['cua'])&&$shellSvc('cua_result',$identity+['action_id'=>$queued['action_id']])['state']==='unknown',
     'Stop after claim retains uncertainty and never redelivers the action');
 echo "PASS $checks desktop and Cua database assertions\n";
+require __DIR__.'/desktop_cua_wait_mysql_cases.php';
