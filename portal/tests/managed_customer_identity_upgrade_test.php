@@ -593,6 +593,25 @@ mciu_check(($housePlan['payload']['admits_on_apply'] ?? null) === true
     && $markerPair($bareCustomer, 1) === [null, false]
     && $otherCaller['admitted'] === false && $markerPair((string)$otherCaller['customer_id'], 1) === [null, null],
     'operator create-identity admits both channels at v1; a bare create and any other caller (such as self-signup) stay unadmitted');
+// Linking the bare client needs no typed slug, and running it again reports already_upgraded.
+$bareClient = (int)$pdo->query('SELECT id FROM clients WHERE suite_customer_id=' . $pdo->quote($bareCustomer))->fetchColumn();
+$pdo->exec("UPDATE managed_customer_outbox SET delivered_at='2026-08-29 01:00:00',last_http_status=200
+    WHERE suite_customer_id=" . $pdo->quote($bareCustomer) . ' AND source_version=1');
+$bareUpgrade = ['operator.php','upgrade-identity','--tenant=8west','--client-id=' . $bareClient,'--customer-id=' . $bareCustomer,
+    '--expected-name=Bare Operator Create','--expected-version=1','--portal-only=true'];
+$barePlan = $run($bareUpgrade, 'plan');
+$bareLinked = $run($bareUpgrade, 'apply', (string)($barePlan['payload']['confirmation_required'] ?? ''));
+$bareSlug = $pdo->query('SELECT identity_tenant_slug FROM managed_customer_identity_bindings WHERE suite_customer_id=' . $pdo->quote($bareCustomer))->fetchColumn();
+$bareReplay = $run($bareUpgrade, 'plan');
+mciu_check($barePlan['exit_code'] === 0 && $bareLinked['exit_code'] === 0
+    && is_string($bareSlug) && preg_match('/\Acustomer-[a-f0-9]{32}\z/D', $bareSlug) === 1
+    && $bareReplay['exit_code'] === 0 && ($bareReplay['payload']['state'] ?? null) === 'already_upgraded',
+    'a slug-less upgrade links the bare client with a generated slug, and running it again reports already_upgraded');
+$badName = $run(['operator.php','create-identity','--tenant=8west','--name=' . "Bad\x01Name",'--portal-only=true'], 'plan');
+$badUpgradeName = $run(array_replace($bareUpgrade, [5 => '--expected-name=' . "Bad\x01Name"]), 'plan');
+mciu_check($badName === ['exit_code' => 2, 'payload' => ['ok' => false, 'error' => 'invalid_arguments']]
+    && $badUpgradeName === ['exit_code' => 2, 'payload' => ['ok' => false, 'error' => 'invalid_arguments']],
+    'an invalid name is a name error, not a slug that could not be generated');
 tenant_bind(1);
 $webAdmittedPlan = mp_managed_customer_web_onboarding_plan($pdo, 1, 44, [
     'name' => 'Web Admitted Client', 'identity_tenant_slug' => 'web-admitted-client',

@@ -412,7 +412,7 @@ function mp_managed_customer_identity_provider_tenant_slug(PDO $pdo, int $tenant
  * plan whose slug is taken before its apply fails its confirmation and is simply planned again.
  * An independently admitted MSP's customers carry its m<issuer>- prefix, as typed slugs did.
  */
-function mp_managed_customer_identity_generated_slug(PDO $pdo, int $tenantId, string $tenantSlug, string $displayName): string
+function mp_managed_customer_identity_generated_slug(PDO $pdo, int $tenantId, string $tenantSlug, string $displayName, ?string $forCustomerId = null): string
 {
     if ($tenantId <= 0 || !mp_managed_customer_identity_v2_display_name_valid($displayName)) {
         throw new TenantLifecycleInvalid('managed customer identity slug cannot be generated');
@@ -424,13 +424,15 @@ function mp_managed_customer_identity_generated_slug(PDO $pdo, int $tenantId, st
         if ($provider === null) throw new TenantLifecycleInvalid('Client setup is waiting for this MSP to be activated.');
         $prefix = 'm' . $provider['issuer_tenant_id'] . '-';
     }
-    $taken = tenant_prepare($pdo, 'SELECT COUNT(*) FROM managed_customer_identity_bindings WHERE tenant_id = ? AND identity_tenant_slug = ?', $tenantId);
+    // A slug this same customer already holds is its own (a replayed upgrade), not taken.
+    $holder = tenant_prepare($pdo, 'SELECT suite_customer_id FROM managed_customer_identity_bindings WHERE tenant_id = ? AND identity_tenant_slug = ?', $tenantId);
     for ($attempt = 0; $attempt < 8; $attempt++) {
         $slug = $prefix . 'customer-' . substr(hash('sha256',
             "milepost-customer-slug-v1\n" . $tenantSlug . "\n" . $displayName . "\n" . $attempt), 0, 32);
         if (!mp_managed_customer_identity_v2_slug_valid($slug)) break;
-        $taken->execute([$tenantId, $slug]);
-        if ((int)$taken->fetchColumn() === 0) return $slug;
+        $holder->execute([$tenantId, $slug]);
+        $customer = $holder->fetchColumn();
+        if ($customer === false || ($forCustomerId !== null && hash_equals((string)$customer, $forCustomerId))) return $slug;
     }
     throw new TenantLifecycleInvalid('managed customer identity slug cannot be generated');
 }
