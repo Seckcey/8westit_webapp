@@ -475,6 +475,9 @@ namespace EightWest.Desktop
         private async Task<CuaMcpClient> ReadyCua(DesktopGrant expected, CancellationToken cancellation)
         {
             var active = cua;
+            // A driver started at activation that failed to start is replaced now, so this first
+            // action gets a working driver and is not refused for a start it never asked for.
+            if (active != null && CuaStep.StartFailed(cuaReady)) { cua = null; active.Dispose(); active = null; }
             if (active == null)
             {
                 // Publish ownership before the first await so Stop/exit can end even a starting driver.

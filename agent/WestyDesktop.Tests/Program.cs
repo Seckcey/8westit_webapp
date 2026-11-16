@@ -72,11 +72,11 @@ internal static class Program
             Check(!CompanionLaunch.TemporaryConnectionFailure(new InvalidOperationException(reason)), "actual authority or integrity failure still ends pairing: "+reason);
         // Only the loss of the pairing itself sends the person back through Reconnect and sign-in.
         foreach (var reason in new[] { "unauthorized", "revoked", "expired", "session_expired", "pairing_expired", "actor_unavailable", "device_reassigned",
-            "device_unavailable", "tenant_mismatch", "unsupported_platform", "native_pairing_changed", "connection_lease_invalid", "invalid_response",
+            "device_unavailable", "customer_unavailable", "customer_access_changed", "tenant_mismatch", "unsupported_platform", "native_pairing_changed", "connection_lease_invalid", "invalid_response",
             "redirect_refused", "response_too_large" })
             Check(CompanionLaunch.EndsPairing(reason) && CompanionLaunch.Scope(new InvalidOperationException(reason)) == FailureScope.Pairing,
                 "lost authority, lifetime or integrity ends the pairing: " + reason);
-        foreach (var reason in new[] { "identity_unavailable", "customer_unavailable", "capability_disabled", "tool_restriction", "execution_busy",
+        foreach (var reason in new[] { "identity_unavailable", "capability_disabled", "tool_restriction", "execution_busy",
             "support_busy", "inactive", "desktop_upgrade_required", "connection_unavailable", "cleanup_unavailable", "a_refusal_added_later" })
             Check(!CompanionLaunch.EndsPairing(reason) && CompanionLaunch.Scope(new InvalidOperationException(reason)) == FailureScope.Task,
                 "a refusal that leaves the pairing intact ends at most the task: " + reason);
