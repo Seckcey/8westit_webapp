@@ -42,6 +42,15 @@ commit is recorded in `deploy-state/current.sha` (agent publishing reads it);
 `deploy-state/history.log` has one line per deploy and `deploy-state/last-run.log` the full output of
 the latest run. A deploy refuses to start while the SNMP health pilot is running or stopping.
 
+For an SNMP release, record the active opt-ins, disable rules before interfaces (also disable
+alerts and LLDP), then Stop and verify cleanup before deploying. After audit/start, restore
+interfaces, LLDP, alerts and rules with the same device sets, then scanning if previously on.
+Stop alone leaves the four extra literals on, so run their disable steps before audit/start even
+after an emergency Stop. Follow the [notification release recipe](../docs/deployment/SNMP_ALERTS_RULES_RELEASE.md)
+and verify two natural health polls per target before handback. This code needs no new migration;
+the controller refuses activation if its existing notification/interface/history schema is missing.
+
+
 ## Database changes
 
 Ship a database change together with its code:

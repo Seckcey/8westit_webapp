@@ -82,7 +82,8 @@ try{
     require_once __DIR__.'/sql_file.php';
     $migrations=dirname(__DIR__).'/db/migrations/';
     foreach(['2026-08-13_phase7_3_snmp_foundation.sql','2026-08-13_phase7_3_snmp_client_secrets.sql',
-        '2026-08-14_phase7_3_snmp_health_monitoring.sql','2026-08-14_phase7_3_snmp_interfaces.sql',
+        '2026-08-14_phase7_3_snmp_health_monitoring.sql','2026-08-14_phase7_3_snmp_network_alerts.sql',
+        '2026-08-14_phase7_3_snmp_interfaces.sql',
         '2026-08-15_phase7_3_snmp_lldp_topology.sql',
         '2026-08-16_phase7_3_snmp_interface_history.sql','2026-08-16_phase7_3_snmp_network_rules.sql',
         '2026-11-15_snmp_discovery_consents.sql']as$file)
@@ -567,6 +568,154 @@ try{
     $pdo->exec('UPDATE network_collectors SET is_enabled=0 WHERE tenant_id=1 AND id BETWEEN 15 AND 20');
     $pdo->exec('UPDATE network_scan_profiles SET is_enabled=0 WHERE tenant_id=1 AND id BETWEEN 15 AND 20');
     $setSnmp($health);
+
+
+    /* 6e. The actual extra controller and production gates: notifications beside health. */
+    define('MP_SNMP_HEALTH_PILOT_CLI_PURE_TESTS',true);
+    if(!mkdir($root.'/portal/cron',0700)||!copy($portal.'/cron/snmp_health_pilot.php',$root.'/portal/cron/snmp_health_pilot.php'))
+        throw new RuntimeException('fixture controller copy failed');
+    require_once $root.'/portal/cron/snmp_health_pilot.php';
+    $writeState($admission);$config['alerts']['enabled']=true;$setSnmp($health);
+    $events=[];$failPublish=false;
+    $io=['load'=>static fn():?array=>snmp_health_pilot_window_load(),
+        'snapshot'=>static fn():array=>['source'=>file_get_contents($configPath)],
+        'permitted'=>static fn():bool=>true,
+        'state'=>static function(array$state)use($writeState,&$events):void{$events[]='state';$writeState($state);},
+        'config'=>static function(string$switch,bool$expected,bool$desired,?array$snapshot)use($configPath,&$config,&$events,&$failPublish):void{
+            $source=file_get_contents($configPath);
+            if($snapshot!==null&&$source!==$snapshot['source'])throw new RuntimeException('fixture config changed');
+            $next=snmp_health_pilot_config_extra_transition($source,$switch,$expected,$desired);
+            if($next===null)throw new RuntimeException('fixture transition refused');
+            file_put_contents($configPath,$next);$config=require $configPath;$GLOBALS['CONFIG']=$config;
+            $events[]=$desired?'on':'off';
+            if($desired&&$failPublish){$failPublish=false;throw new RuntimeException('injected publish failure');}
+        }];
+    $step=static function(string$mode,?array$scope=null)use($pdo,$spec,&$config,$io):array{
+        return snmp_health_extra_apply($pdo,$scope??$spec,MP_SNMP_HEALTH_EXTRA_MODES[$mode],$config['network_snmp'],$io);
+    };
+    $one=$spec;$one['targets']=[$spec['targets'][0]];
+    $two=$spec;$two['targets']=[$spec['targets'][1]];
+    ox_t('rules cannot enable before the same devices have interface opt-ins',ox_throws(static fn()=>$step('enable-rules'))
+        &&snmp_health_pilot_window_load()===$admission&&!$config['network_snmp']['rules_enabled']);
+    $step('enable-interfaces');
+    $before=snmp_health_pilot_window_load();$beforeConfig=file_get_contents($configPath);
+    $pdo->exec('RENAME TABLE network_alert_deliveries TO held_alert_deliveries');
+    try{$missing=ox_throws(static fn()=>$step('enable-alerts'));}
+    finally{$pdo->exec('RENAME TABLE held_alert_deliveries TO network_alert_deliveries');}
+    ox_t('missing alert schema refuses enable without touching config or admission',
+        $missing&&snmp_health_pilot_window_load()===$before&&file_get_contents($configPath)===$beforeConfig);
+    $pdo->exec('RENAME TABLE network_interface_metric_rollups TO held_interface_rollups');
+    try{$missing=ox_throws(static fn()=>$step('enable-rules'));}
+    finally{$pdo->exec('RENAME TABLE held_interface_rollups TO network_interface_metric_rollups');}
+    ox_t('missing interface history refuses rules before mutation',
+        $missing&&snmp_health_pilot_window_load()===$before&&file_get_contents($configPath)===$beforeConfig);
+    $events=[];$failPublish=true;
+    $failed=ox_throws(static fn()=>$step('enable-alerts',$one));
+    ox_t('notification enable compensates config then admission after publication failure',
+        $failed&&$events===['state','on','off','state']&&snmp_health_pilot_window_load()===$before
+        &&file_get_contents($configPath)===$beforeConfig);
+    $events=[];$aOn=$step('enable-alerts',$one);$rOn=$step('enable-rules',$two);
+    $notificationAdmission=snmp_health_pilot_window_load();
+    ox_t('enable alerts and rules records separate device opt-ins before each switch opens',
+        $aOn['ok']&&$rOn['ok']&&$events===['state','on','state','on']
+        &&$notificationAdmission['alerts_device_ids']===[1]&&$notificationAdmission['rules_device_ids']===[2]
+        &&isset($notificationAdmission['alerts_started_at'],$notificationAdmission['rules_started_at'])
+        &&snmp_health_admission_core($notificationAdmission)===snmp_health_admission_core($admission)
+        &&snmp_foundation_settings()['polling_enabled']&&!snmp_health_monitoring_gate_status_current()['blocked']);
+    ox_t('disabling interfaces under rules is refused before any mutation',
+        ox_throws(static fn()=>$step('disable-interfaces'))&&$config['network_snmp']['interfaces_enabled']);
+    ox_t('another client cannot change the opt-ins',
+        ox_throws(static fn()=>$step('disable-alerts',array_replace($spec,['client_id'=>12]))));
+    $pdo->exec('INSERT INTO network_alert_policies(tenant_id,device_id,is_enabled) VALUES(1,1,1),(1,2,1)');
+    $pdo->exec("UPDATE network_device_poll_state SET current_status='unreachable',consecutive_failures=100,
+        last_failure_code='timeout',last_attempt_at=UTC_TIMESTAMP(),last_failure_at=UTC_TIMESTAMP() WHERE tenant_id=1 AND device_id IN(1,2)");
+    $alertCounts=[];$notificationClock=$now->modify('+10000 seconds');
+    for($round=0;$round<3;$round++){
+        $at=$notificationClock->modify('+'.($round*60).' seconds');
+        $pdo->prepare('UPDATE agents SET last_seen_at=? WHERE id=10')->execute([$at->format('Y-m-d H:i:s')]);
+        $pdo->prepare('UPDATE network_device_poll_state SET next_poll_at=? WHERE tenant_id=1 AND device_id IN(1,2)')
+            ->execute([$at->modify('-1 second')->format('Y-m-d H:i:s')]);
+        $seen=[];
+        for($device=0;$device<2;$device++){
+            $claim=snmp_health_claim($pdo,10,$at);$lease=$claim['lease'];
+            $material=snmp_health_materialize_assignment($pdo,10,$bearer,$lease);
+            // Materialization uses DB NOW(); advance only this synthetic run to the test clock.
+            $pdo->prepare('UPDATE network_poll_runs SET scheduled_at=?,started_at=? WHERE tenant_id=1 AND id=?')
+                ->execute([$at->format('Y-m-d H:i:s'),$at->format('Y-m-d H:i:s'),$material['run_id']]);
+            $renew=snmp_health_pilot_renew($pdo,10,$lease['lease_token'],$lease['generation'],$at);
+            $report=$healthReport($lease,$material);$report['status']='failed';$report['targets_reachable']=0;
+            foreach($report['results']as&$result){$result['status']='failed';$result['failure_code']='timeout';
+                $result['sys_uptime_ticks']=null;$result['response_ms']=null;$seen[]=$result['device_id'];}unset($result);
+            $stored=snmp_health_ingest_report($pdo,10,$report,null,$at);
+            ox_t('health claim/materialize/renew/report continues with both notifications on, round '.$round.' target '.$device,
+                $renew['status']==='renewed'&&$stored['status']==='stored');
+            snmp_collector_release($pdo,10,$lease['lease_token'],$lease['generation']);
+        }
+        sort($seen);ox_t('both admitted health devices still poll, round '.$round,$seen===[1,2]);
+        $alertCounts[]=(int)$pdo->query('SELECT COUNT(*) FROM network_alerts')->fetchColumn();
+    }
+    ox_t('old failures cause no opt-in burst: only three new failures open, only for the alerts-opted device',
+        $alertCounts===[0,0,1]&&(int)$pdo->query('SELECT device_id FROM network_alerts')->fetchColumn()===1);
+    /* Policies already have exact interfaces from earlier real reports. Only device 2 opts in. */
+    $pdo->exec("INSERT INTO network_rule_policies(tenant_id,device_id,if_index,rule_kind,direction,severity,sustain_count,clear_count,is_enabled)
+        VALUES(1,1,1,'link_down','any','warning',2,2,1),(1,2,1,'link_down','any','warning',2,2,1)");
+    $pdo->exec("INSERT INTO network_devices(id,tenant_id,client_id,site_id,discovery_profile_id,durable_key,identity_source,sys_name)
+        VALUES(9001,1,12,112,6,REPEAT('9',64),'provisional_ip','other-client-switch')");
+    $pdo->beginTransaction();
+    $otherClientAlert=snmp_network_alert_transition($pdo,1,6,9001,999,'degraded','unreachable',100,'timeout',
+        $notificationClock->format('Y-m-d H:i:s'),true);
+    $otherClientRule=snmp_network_rules_evaluate_device($pdo,1,9001,999,$notificationClock->format('Y-m-d H:i:s'),true);
+    $oldRun=(int)$pdo->query('SELECT MIN(id) FROM network_poll_runs WHERE tenant_id=1 AND profile_id=2')->fetchColumn();
+    $oldAlert=snmp_network_alert_transition($pdo,1,2,1,$oldRun,'degraded','unreachable',100,'timeout',
+        $notificationClock->format('Y-m-d H:i:s'),true);
+    $excludedUnknown=snmp_network_rules_mark_device_unknown($pdo,1,1,999,$notificationClock->format('Y-m-d H:i:s'));
+    $excludedAlert=snmp_network_alert_transition($pdo,1,3,2,999,'degraded','unreachable',100,'timeout',
+        $notificationClock->format('Y-m-d H:i:s'),true);
+    $excludedRule=snmp_network_rules_evaluate_device($pdo,1,1,999,$notificationClock->format('Y-m-d H:i:s'),true);
+    $pdo->commit();
+    tenant_unbind();tenant_bind(2);$pdo->beginTransaction();
+    $foreignAlert=snmp_network_alert_transition($pdo,2,2,1,999,'degraded','unreachable',100,'timeout',
+        $notificationClock->format('Y-m-d H:i:s'),true);
+    $foreignRule=snmp_network_rules_evaluate_device($pdo,2,2,999,$notificationClock->format('Y-m-d H:i:s'),true);
+    $pdo->rollBack();tenant_unbind();tenant_bind(1);
+    ox_t('non-opted devices and another tenant are never evaluated or given rule state',
+        $excludedAlert==='disabled'&&$foreignAlert==='disabled'&&$excludedRule['evaluated']===0&&$foreignRule['evaluated']===0
+        &&$otherClientAlert==='disabled'&&$otherClientRule['evaluated']===0&&$oldAlert==='disabled'&&$excludedUnknown===0
+        &&(int)$pdo->query('SELECT COUNT(*) FROM network_rule_states')->fetchColumn()===0);
+    /* Current link evidence after the cutoff warms its own streak, ignoring an earlier rule state. */
+    $rulePolicy=(int)$pdo->query('SELECT id FROM network_rule_policies WHERE device_id=2')->fetchColumn();
+    $previousRun=(int)$pdo->query('SELECT MAX(id) FROM network_interface_runs WHERE device_id=2')->fetchColumn();
+    $pdo->prepare("INSERT INTO network_rule_states(tenant_id,policy_id,device_id,if_index,last_interface_run_id,
+        condition_state,breach_streak,clear_streak,observed_value,last_evaluated_at)
+        VALUES(1,?,2,1,?,'breach',12,0,1,?)")->execute([$rulePolicy,$previousRun,$now->modify('-1 hour')->format('Y-m-d H:i:s')]);
+    $ruleOpens=[];
+    for($round=0;$round<2;$round++){
+        $at=$notificationClock->modify('+'.(200+$round).' seconds');$stamp=$at->format('Y-m-d H:i:s');
+        $pdo->beginTransaction();
+        $pdo->prepare("INSERT INTO network_interface_runs(tenant_id,profile_id,device_id,collector_agent_id,lease_generation,scheduled_at,started_at)
+            VALUES(1,3,2,10,?,?,?)")->execute([9000+$round,$stamp,$stamp]);$run=(int)$pdo->lastInsertId();
+        $pdo->prepare("UPDATE network_interfaces SET last_interface_run_id=?,admin_status='up',oper_status='down',is_present=1
+            WHERE tenant_id=1 AND device_id=2 AND if_index=1")->execute([$run]);
+        $evaluated=snmp_network_rules_evaluate_device($pdo,1,2,$run,$stamp,true,null,$at);$ruleOpens[]=$evaluated['opened'];
+        $pdo->prepare("UPDATE network_interface_runs SET run_status='completed',interface_count=1,sys_uptime_ticks=5000,
+            report_hash=?,observed_at=?,finished_at=? WHERE id=?")->execute([hash('sha256','rule-'.$round),$stamp,$stamp,$run]);
+        $pdo->commit();
+    }
+    ox_t('rule streak starts fresh after opt-in despite an old breach streak',
+        $ruleOpens===[0,1]&&(int)$pdo->query('SELECT COUNT(*) FROM network_rule_alerts WHERE device_id=2')->fetchColumn()===1);
+    $alertId=(int)$pdo->query('SELECT id FROM network_alerts WHERE device_id=1')->fetchColumn();
+    $pdo->exec("INSERT INTO network_alert_deliveries(tenant_id,network_alert_id,event,channel,target,status)
+        VALUES(1,$alertId,'open','email','nobody@example.test','pending')");
+    ox_t('current admitted delivery is eligible before disable',
+        snmp_network_delivery_admitted($pdo,1,$alertId,'open',false,null,$notificationClock->modify('+300 seconds')));
+    $events=[];$offRules=$step('disable-rules');$offAlerts=$step('disable-alerts');
+    ox_t('disable closes each switch before removing its opt-in, skips pending mail, and leaves health on',
+        $offRules['ok']&&$offAlerts['ok']&&$events===['off','state','off','state']
+        &&!isset(snmp_health_pilot_window_load()['alerts_device_ids'])&&!isset(snmp_health_pilot_window_load()['rules_device_ids'])
+        &&$pdo->query('SELECT status FROM network_alert_deliveries')->fetchColumn()==='skipped'
+        &&snmp_foundation_settings()['polling_enabled']
+        &&!snmp_network_delivery_admitted($pdo,1,$alertId,'open',false));
+    $step('disable-interfaces');$config['alerts']['enabled']=false;$setSnmp($health);$writeState($admission);
 
     /* 7. Stop cancels interface and LLDP runs on the ongoing kind. */
     /* Past 6c's interface (15 min) and link-mapping (1 h) runs, so both are due again here. */

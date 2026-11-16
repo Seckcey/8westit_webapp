@@ -617,7 +617,7 @@ function snmp_interface_ingest_report(
                     in_bps=NULL,out_bps=NULL,updated_at=? WHERE tenant_id=? AND device_id=? AND is_present=1",$tenantId);
             $unavailable->execute([$effectiveAt,$tenantId,$deviceId]);
             if($networkRulesReady)snmp_network_rules_mark_device_unknown(
-                $pdo,$tenantId,$deviceId,$report['run_id'],$effectiveAt
+                $pdo,$tenantId,$deviceId,$report['run_id'],$effectiveAt,$pilotState,$clock
             );
             $finish=tenant_prepare($pdo,"UPDATE network_interface_runs SET run_status='failed',failure_code=?,
                     interface_count=0,sys_uptime_ticks=NULL,report_hash=?,observed_at=NULL,finished_at=?
@@ -685,7 +685,7 @@ function snmp_interface_ingest_report(
             $missing->execute(array_merge([$effectiveAt,$effectiveAt,$tenantId,$deviceId],$seen));
         }
         if($networkRulesReady)snmp_network_rules_evaluate_device(
-            $pdo,$tenantId,$deviceId,$report['run_id'],$effectiveAt,$networkRulesOn
+            $pdo,$tenantId,$deviceId,$report['run_id'],$effectiveAt,$networkRulesOn,$pilotState,$clock
         );
         $finish=tenant_prepare($pdo,"UPDATE network_interface_runs SET run_status='completed',failure_code='',
                 interface_count=?,sys_uptime_ticks=?,report_hash=?,observed_at=?,finished_at=?

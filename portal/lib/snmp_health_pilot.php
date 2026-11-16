@@ -22,7 +22,10 @@ const MP_SNMP_HEALTH_PILOT_MAX_TARGETS = 16;
  * effective gate accepts the switch only while that opt-in names admitted devices. Key order is the
  * canonical order of the opt-in members in a sanitized admission.
  */
-const MP_SNMP_HEALTH_OPT_INS=['interfaces_enabled'=>'interfaces_device_ids','lldp_topology_enabled'=>'lldp_device_ids'];
+const MP_SNMP_HEALTH_OPT_INS=['interfaces_enabled'=>'interfaces_device_ids','lldp_topology_enabled'=>'lldp_device_ids',
+    'alerts_enabled'=>'alerts_device_ids','rules_enabled'=>'rules_device_ids'];
+/** Notification evidence must start after this opt-in, including on re-enable after a gap. */
+const MP_SNMP_HEALTH_OPT_IN_STARTS=['alerts_enabled'=>'alerts_started_at','rules_enabled'=>'rules_started_at'];
 /**
  * Legacy (phase 1) scan opt-in: whole discovery PROFILES, never devices, as a strictly increasing,
  * non-empty list of profile ids that must not include any admitted health target's profile. It is
@@ -496,6 +499,7 @@ function snmp_health_extra_lease_expiry(array$window,DateTimeImmutable$now,DateT
 function snmp_health_admission_core(array$state):array
 {
     foreach(MP_SNMP_HEALTH_OPT_INS as$member)unset($state[$member]);
+    foreach(MP_SNMP_HEALTH_OPT_IN_STARTS as$member)unset($state[$member]);
     unset($state[MP_SNMP_DISCOVERY_OPT_IN]);
     return$state;
 }
@@ -509,6 +513,11 @@ function snmp_health_admission_with_opt_in(array$window,string$switch,array$devi
     $member=MP_SNMP_HEALTH_OPT_INS[$switch]??null;
     if($member===null||($window['kind']??null)!==MP_SNMP_HEALTH_MONITORING_KIND)return null;
     unset($window[$member]);
+    $startMember=MP_SNMP_HEALTH_OPT_IN_STARTS[$switch]??null;
+    if($startMember!==null){
+        unset($window[$startMember]);
+        if($deviceIds!==[])$window[$startMember]=snmp_collector_now($now)->format('Y-m-d\TH:i:s\Z');
+    }
     if($deviceIds!==[]){sort($deviceIds,SORT_NUMERIC);$window[$member]=array_values($deviceIds);}
     return snmp_health_pilot_window_sanitize($window,$now,false,($window['status']??null)==='stopping');
 }
@@ -537,7 +546,7 @@ function snmp_health_extra_scope_device_ids(?array$admission,array$spec,bool$req
     return$ids;
 }
 
-/** Both additive tables of an extra operation must exist before it may be switched on. */
+/** All additive tables consumed by an extra operation must exist before it may be switched on. */
 function snmp_health_extra_schema_ready(PDO$pdo,string$switch):bool
 {
     if($switch==='interfaces_enabled'){
@@ -548,10 +557,16 @@ function snmp_health_extra_schema_ready(PDO$pdo,string$switch):bool
         require_once __DIR__.'/snmp_lldp_topology.php';
         return snmp_lldp_schema_available($pdo);
     }
+    if($switch==='alerts_enabled')return snmp_network_alerts_schema_available($pdo);
+    if($switch==='rules_enabled'){
+        require_once __DIR__.'/snmp_interfaces.php';
+        return snmp_network_rules_schema_available($pdo)&&snmp_interface_schema_available($pdo)
+            &&snmp_interface_history_schema_available($pdo);
+    }
     return false;
 }
 
-/** @return array{ok:bool,discovery_off:bool,polling_expected:bool,v2c_off:bool,interfaces_off:bool,interfaces_ok:bool,interfaces_opted_in:int,lldp_off:bool,lldp_ok:bool,lldp_opted_in:int,rules_off:bool,alerts_off:bool,key_ready:bool} */
+/** Existing *_off keys are retained; *_ok describes compatibility with the supplied admission. */
 function snmp_health_pilot_runtime_preflight(array$raw,bool$expectedPolling,bool$ongoing=false,?array$window=null):array
 {
     $discovery=($raw['discovery_enabled']??null)===false;
@@ -576,14 +591,21 @@ function snmp_health_pilot_runtime_preflight(array$raw,bool$expectedPolling,bool
     $lldpDevices=$ongoing?count(snmp_health_admission_opt_in($window,'lldp_topology_enabled')):0;
     $lldpOk=$lldp||(($raw['lldp_topology_enabled']??null)===true&&$lldpDevices>0);
     $rules=($raw['rules_enabled']??false)===false;
+    $ruleDevices=$ongoing?snmp_health_admission_opt_in($window,'rules_enabled'):[];
+    $rulesOk=$rules||(($raw['rules_enabled']??null)===true&&$ruleDevices!==[]
+        &&($raw['interfaces_enabled']??null)===true&&$interfacesOk
+        &&array_diff($ruleDevices,snmp_health_admission_opt_in($window,'interfaces_enabled'))===[]);
     $key=snmp_polling_master_secret($raw)!==null;
     $alerts=($raw['alerts_enabled']??false)===false;
-    return['ok'=>$discoveryOk&&$polling&&$v2c&&$interfacesOk&&$lldpOk&&$rules&&$key&&(!$ongoing||$alerts),'discovery_off'=>$discovery,
+    $alertDevices=$ongoing?count(snmp_health_admission_opt_in($window,'alerts_enabled')):0;
+    $alertsOk=$alerts||(($raw['alerts_enabled']??null)===true&&$alertDevices>0);
+    return['ok'=>$discoveryOk&&$polling&&$v2c&&$interfacesOk&&$lldpOk&&$rulesOk&&$key&&$alertsOk,'discovery_off'=>$discovery,
         'discovery_ok'=>$discoveryOk,'discovery_opted_in'=>$discoveryProfiles,
         'polling_expected'=>$polling,'v2c_off'=>$v2c,'interfaces_off'=>$interfaces,'interfaces_ok'=>$interfacesOk,
         'interfaces_opted_in'=>$interfaceDevices,
         'lldp_off'=>$lldp,'lldp_ok'=>$lldpOk,'lldp_opted_in'=>$lldpDevices,
-        'rules_off'=>$rules,'alerts_off'=>$alerts,'key_ready'=>$key];
+        'rules_off'=>$rules,'rules_ok'=>$rulesOk,'rules_opted_in'=>count($ruleDevices),
+        'alerts_off'=>$alerts,'alerts_ok'=>$alertsOk,'alerts_opted_in'=>$alertDevices,'key_ready'=>$key];
 }
 
 /** Plain-language names for every switch that can make the effective health gate refuse polling. */
@@ -650,9 +672,13 @@ function snmp_health_monitoring_gate_status(array$raw,?array$window,bool$stopReq
     if(!$polling)$reason('polling_enabled','off');
     if($ongoing){
         foreach(['discovery_ok'=>'discovery_enabled','v2c_off'=>'allow_v2c','interfaces_ok'=>'interfaces_enabled',
-            'lldp_ok'=>'lldp_topology_enabled','rules_off'=>'rules_enabled','alerts_off'=>'alerts_enabled']as$flag=>$switch)
-            if($preflight[$flag]!==true)$reason($switch,($raw[$switch]??null)!==true?'not_off'
-                :(isset(MP_SNMP_HEALTH_OPT_INS[$switch])?'on_without_opt_in':'on'));
+            'lldp_ok'=>'lldp_topology_enabled','rules_ok'=>'rules_enabled','alerts_ok'=>'alerts_enabled']as$flag=>$switch){
+            if($preflight[$flag]===true)continue;
+            $state=($raw[$switch]??null)!==true?'not_off':(isset(MP_SNMP_HEALTH_OPT_INS[$switch])?'on_without_opt_in':'on');
+            if($switch==='rules_enabled'&&$preflight['rules_opted_in']>0&&($raw['interfaces_enabled']??null)!==true)
+                $state='interfaces_required';
+            $reason($switch,$state);
+        }
         if($preflight['key_ready']!==true)$reason('credential_master_key_b64','missing');
     }else{
         if($discovery)$reason('discovery_enabled','on');
@@ -725,6 +751,7 @@ function snmp_health_pilot_window_sanitize($raw,?DateTimeImmutable$now=null,bool
     /* Opt-in members are optional and exist only on an ongoing admission; an empty member is not
        canonical (absence means no device), so it is refused rather than normalised. */
     $optInMembers=array_values(array_filter($keys,static fn(string$key):bool=>in_array($key,MP_SNMP_HEALTH_OPT_INS,true)
+        ||in_array($key,MP_SNMP_HEALTH_OPT_IN_STARTS,true)
         ||$key===MP_SNMP_DISCOVERY_OPT_IN));
     if($optInMembers!==[]&&!$ongoing)return null;
     $keys=array_values(array_diff($keys,$optInMembers));
@@ -756,6 +783,15 @@ function snmp_health_pilot_window_sanitize($raw,?DateTimeImmutable$now=null,bool
             if($ids===null)return null;
             $state[$member]=$ids;
         }
+        foreach(MP_SNMP_HEALTH_OPT_IN_STARTS as$switch=>$member){
+            $idsMember=MP_SNMP_HEALTH_OPT_INS[$switch];
+            if(array_key_exists($idsMember,$raw)!==array_key_exists($member,$raw))return null;
+            if(!array_key_exists($member,$raw))continue;
+            $since=is_string($raw[$member])?snmp_health_pilot_utc($raw[$member]):null;
+            if($since===null||$since<$started||$since>$clock)return null;
+            $state[$member]=$raw[$member];
+        }
+        if(array_diff($state['rules_device_ids']??[],$state['interfaces_device_ids']??[])!==[])return null;
         if(array_key_exists(MP_SNMP_DISCOVERY_OPT_IN,$raw)){
             $healthProfiles=array_map(static fn(array$target):int=>$target['profile_id'],$contracts);
             $ids=snmp_discovery_admission_opt_in_sanitize($raw[MP_SNMP_DISCOVERY_OPT_IN],$healthProfiles);
@@ -1171,12 +1207,18 @@ function snmp_health_pilot_db_start(PDO$pdo,array$spec,?DateTimeImmutable$now,?a
  * Turn one extra operation off for exact admitted profiles: cancel its running generations and
  * clear only the profile leases those exact generations still hold. Health runs, health leases,
  * profiles and collectors are never touched, so ongoing health monitoring keeps polling.
- * @return array{runs_cancelled:int,leases_cleared:int}
+ * Notification consumers instead quiesce scoped pending deliveries and hold no leases.
+ * @return array<string,int>
  */
 function snmp_health_extra_db_disable(PDO$pdo,array$spec,string$switch):array
 {
     $safe=snmp_health_pilot_spec_sanitize($spec,false);
     if($safe===null||!isset(MP_SNMP_HEALTH_OPT_INS[$switch]))throw new InvalidArgumentException('invalid extra scope');
+    /* These consumers hold no polling leases. Quiesce their pending deliveries only, retaining
+       incidents, policies and health evidence. The enable step also uses this to discard old mail. */
+    if(isset(MP_SNMP_HEALTH_OPT_IN_STARTS[$switch])){
+        return snmp_network_notification_quiesce($pdo,$safe,$switch);
+    }
     if($switch==='interfaces_enabled'){
         if(!snmp_collector_interface_runs_available($pdo))return['runs_cancelled'=>0,'leases_cleared'=>0];
     }elseif($switch==='lldp_topology_enabled'){

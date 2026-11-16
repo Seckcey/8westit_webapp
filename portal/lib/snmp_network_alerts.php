@@ -13,6 +13,91 @@ require_once __DIR__ . '/tenancy.php';
 
 const MP_SNMP_NETWORK_ALERT_RULE = 'availability';
 
+/** Exact admission scope for notification consumers; never infer a client from ambient context. */
+function snmp_network_evaluation_scope(?array$window,string$switch,int$tenantId,int$clientId,
+    int$profileId,int$deviceId,?DateTimeImmutable$now=null):?array
+{
+    if(!function_exists('snmp_health_pilot_window_sanitize'))require_once __DIR__.'/snmp_health_pilot.php';
+    $safe=$window===null?null:snmp_health_pilot_window_sanitize($window,$now);
+    if($safe===null||!isset(MP_SNMP_HEALTH_OPT_IN_STARTS[$switch])
+        ||$safe['tenant_id']!==$tenantId||$safe['client_id']!==$clientId)return null;
+    $target=null;
+    foreach($safe['targets']as$row)if($row['profile_id']===$profileId&&$row['device_id']===$deviceId)$target=$row;
+    if($target===null)return null;
+    if($safe['kind']===MP_SNMP_HEALTH_MONITORING_KIND
+        &&!in_array($deviceId,snmp_health_admission_opt_in($safe,$switch,$now),true))return null;
+    return$safe;
+}
+
+/** Re-read device ownership and the live admission inside the producer's tenant-first transaction. */
+function snmp_network_evaluation_admission(PDO$pdo,int$tenantId,int$deviceId,string$switch,
+    ?array$admission=null,?DateTimeImmutable$now=null):?array
+{
+    if(!function_exists('snmp_health_pilot_window_load'))require_once __DIR__.'/snmp_health_pilot.php';
+    $window=$admission??snmp_health_pilot_window_load($now);
+    if($window===null||($window['tenant_id']??null)!==$tenantId)return null;
+    $st=tenant_prepare($pdo,'SELECT d.client_id,d.discovery_profile_id FROM network_devices d
+        JOIN network_scan_profiles p ON p.tenant_id=d.tenant_id AND p.client_id=d.client_id AND p.id=d.discovery_profile_id
+        WHERE d.tenant_id=? AND d.id=?',$tenantId);
+    $st->execute([$tenantId,$deviceId]);$device=$st->fetch();
+    return!is_array($device)?null:snmp_network_evaluation_scope($window,$switch,$tenantId,(int)$device['client_id'],
+        (int)$device['discovery_profile_id'],$deviceId,$now);
+}
+
+/**
+ * Notification consumers own no leases. Serialize with producers/delivery via the tenant row,
+ * discard only this exact scope's pending notifications, and optionally publish the opt-in while
+ * that fence is held. No health state, policy or historical incident is reset.
+ */
+function snmp_network_notification_quiesce(PDO$pdo,array$spec,string$switch,?callable$publish=null):array
+{
+    $rules=$switch==='rules_enabled';
+    if(!$rules&&$switch!=='alerts_enabled')throw new InvalidArgumentException('invalid notification switch');
+    if($rules&&!function_exists('snmp_network_rules_lifecycle_schema_present'))require_once __DIR__.'/snmp_network_rules.php';
+    if($pdo->inTransaction())throw new RuntimeException('notification transition already active');
+    $pdo->beginTransaction();
+    try{
+        $lock=$pdo->prepare('SELECT status FROM tenants WHERE id=? FOR UPDATE');$lock->execute([$spec['tenant_id']]);
+        if($lock->fetchColumn()===false)throw new RuntimeException('notification tenant missing');
+        $ready=$rules?snmp_network_rules_lifecycle_schema_present($pdo):snmp_network_alerts_lifecycle_schema_present($pdo);
+        $skipped=0;
+        if($ready){
+            $st=$rules?tenant_prepare($pdo,"UPDATE network_rule_deliveries q
+                JOIN network_rule_alerts a ON a.tenant_id=q.tenant_id AND a.id=q.network_rule_alert_id
+                JOIN network_devices d ON d.tenant_id=a.tenant_id AND d.id=a.device_id
+                SET q.status='skipped',q.last_error='Stopped at SNMP rules opt-in boundary'
+                WHERE q.tenant_id=? AND d.client_id=? AND d.discovery_profile_id=? AND d.id=? AND q.status='pending'",$spec['tenant_id'])
+                :tenant_prepare($pdo,"UPDATE network_alert_deliveries q
+                JOIN network_alerts a ON a.tenant_id=q.tenant_id AND a.id=q.network_alert_id
+                JOIN network_devices d ON d.tenant_id=a.tenant_id AND d.id=a.device_id
+                SET q.status='skipped',q.last_error='Stopped at SNMP alerts opt-in boundary'
+                WHERE q.tenant_id=? AND d.client_id=? AND d.discovery_profile_id=? AND d.id=? AND q.status='pending'",$spec['tenant_id']);
+            foreach($spec['targets']as$target){
+                $st->execute([$spec['tenant_id'],$spec['client_id'],$target['profile_id'],$target['device_id']]);
+                $skipped+=$st->rowCount();
+            }
+        }
+        if($publish!==null)$publish();
+        $pdo->commit();return['deliveries_skipped'=>$skipped];
+    }catch(Throwable$e){if($pdo->inTransaction())$pdo->rollBack();throw$e;}
+}
+
+/** The outbox also rechecks current ownership/opt-in; old pending edges cannot burst on enable. */
+function snmp_network_delivery_admitted(PDO$pdo,int$tenantId,int$alertId,string$event,bool$rules,
+    ?array$admission=null,?DateTimeImmutable$now=null):bool
+{
+    if(!in_array($event,['open','resolve'],true))return false;
+    $st=$rules?tenant_prepare($pdo,'SELECT device_id,opened_at,resolved_at FROM network_rule_alerts WHERE tenant_id=? AND id=?',$tenantId)
+        :tenant_prepare($pdo,'SELECT device_id,opened_at,resolved_at FROM network_alerts WHERE tenant_id=? AND id=?',$tenantId);
+    $st->execute([$tenantId,$alertId]);$alert=$st->fetch();if(!is_array($alert))return false;
+    $switch=$rules?'rules_enabled':'alerts_enabled';
+    $window=snmp_network_evaluation_admission($pdo,$tenantId,(int)$alert['device_id'],$switch,$admission,$now);
+    if($window===null)return false;
+    if($window['kind']!==MP_SNMP_HEALTH_MONITORING_KIND)return true;
+    $at=$alert[$event==='open'?'opened_at':'resolved_at'];
+    return is_string($at)&&$at>snmp_health_pilot_utc($window[MP_SNMP_HEALTH_OPT_IN_STARTS[$switch]])->format('Y-m-d H:i:s');
+}
+
 /** Exact, fail-closed master gate. Integers and truthy strings never activate alerting. */
 function snmp_network_alerts_enabled(?array $networkSettings = null, ?array $alertSettings = null): bool
 {
@@ -237,7 +322,9 @@ function snmp_network_alert_transition(
     int $consecutiveFailures,
     string $failureCode,
     string $observedAt,
-    bool $allowOpenAndNotify = true
+    bool $allowOpenAndNotify = true,
+    ?array $admission = null,
+    ?DateTimeImmutable $now = null
 ): string {
     if (!$pdo->inTransaction()) {
         throw new RuntimeException('network alert transition requires the health transaction');
@@ -245,6 +332,26 @@ function snmp_network_alert_transition(
     if ($pollRunId <= 0) throw new InvalidArgumentException('invalid network alert poll run');
     if ($tenantId !== tenant_require()) {
         throw new TenantLifecycleInvalid('network alert transition is outside the bound tenant');
+    }
+    $window=snmp_network_evaluation_admission($pdo,$tenantId,$deviceId,'alerts_enabled',$admission,$now);
+    if($window===null||!in_array($profileId,array_column($window['targets'],'profile_id'),true))return 'disabled';
+    if($window['kind']===MP_SNMP_HEALTH_MONITORING_KIND){
+        $since=snmp_health_pilot_utc($window['alerts_started_at'])->format('Y-m-d H:i:s');
+        $run=tenant_prepare($pdo,'SELECT started_at FROM network_poll_runs
+            WHERE tenant_id=? AND profile_id=? AND id=? AND collector_agent_id=?',$tenantId);
+        $run->execute([$tenantId,$profileId,$pollRunId,$window['agent_id']]);$started=$run->fetchColumn();
+        // Same-second and in-flight pre-opt-in runs belong to the old evidence window.
+        if(!is_string($started)||$started<=$since)return 'disabled';
+        if($newStatus==='unreachable'){
+            $recent=tenant_prepare($pdo,"SELECT t.target_status FROM network_poll_run_targets t
+                JOIN network_poll_runs r ON r.tenant_id=t.tenant_id AND r.id=t.poll_run_id
+                WHERE t.tenant_id=? AND t.device_id=? AND r.profile_id=? AND r.collector_agent_id=?
+                  AND r.started_at>? AND r.id<=? AND (r.id=? OR r.run_status IN('completed','partial','failed'))
+                ORDER BY r.id DESC LIMIT 3",$tenantId);
+            $recent->execute([$tenantId,$deviceId,$profileId,$window['agent_id'],$since,$pollRunId,$pollRunId]);
+            $results=$recent->fetchAll(PDO::FETCH_COLUMN);
+            if(count($results)!==3||array_filter($results,static fn($status):bool=>$status!=='failed')!==[])return 'warming_up';
+        }
     }
 
     $policySt = tenant_prepare(

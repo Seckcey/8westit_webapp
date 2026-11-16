@@ -3,7 +3,7 @@
  * Administrator notice for a silently refused SNMP health gate.
  *
  * snmp_foundation_settings() fails closed: while ongoing health monitoring is admitted, any extra
- * network_snmp switch turns real polling off for every device. That is correct, but it must not be
+ * network_snmp switch without its required admission turns polling off. This must not be
  * silent. This file only reads and explains; it never changes a gate, a config file or a row.
  */
 declare(strict_types=1);
@@ -36,6 +36,7 @@ function snmp_monitoring_gate_state_words(string$state):string
 {
     return match($state){'on'=>'is on','off'=>'is off','missing'=>'is missing','present'=>'is still in place',
         'on_without_opt_in'=>'is on, but no admitted device is opted in to it',
+        'interfaces_required'=>'requires port listing to be on for the same admitted devices',
         'unreadable'=>'exists but cannot be read or does not pass validation, so every check is off',
         default=>'is not set to off'};
 }

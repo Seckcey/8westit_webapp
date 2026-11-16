@@ -349,7 +349,7 @@ function snmp_health_ingest_report(
             if($networkAlertsReady){
                 snmp_network_alert_transition(
                     $pdo,$tenantId,$profileId,$deviceId,$runId,(string)($old['current_status']??'never'),
-                    $state['status'],$state['consecutive_failures'],$failure,$at,$networkAlertsOn
+                    $state['status'],$state['consecutive_failures'],$failure,$at,$networkAlertsOn,$pilotState,$clock
                 );
             }
         }

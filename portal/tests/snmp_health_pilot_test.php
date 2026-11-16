@@ -159,7 +159,7 @@ $unsafeComposed=[
  str_replace("['network_snmp'=>['discovery_enabled'","['unrelated'=>false,'network_snmp'=>['discovery_enabled'",$composed),
  str_replace("'polling_enabled' => false","'polling_enabled' => false || true",$composed),
  str_replace(",'allow_v2c'=>false]]",']]',$composed),
- str_replace(",'allow_v2c'=>false]]",",'allow_v2c'=>false,'rules_enabled'=>false]]",$composed),
+ str_replace(",'allow_v2c'=>false]]",",'allow_v2c'=>false,'unknown_enabled'=>false]]",$composed),
  str_replace("\n);","\n) + ['later'=>[]];",$composed),
  str_replace('<?php','<?php namespace Fixture;', $composed),
  str_replace('<?php','<?php use function Fixture\array_replace;', $composed),
@@ -513,7 +513,7 @@ $composedOn=snmp_health_pilot_config_extra_transition($composedExtra,'interfaces
 snmp_pilot_t('a composed config may carry the extra switch in its gate overlay',
  is_string($composedOn)&&str_contains($composedOn,"'interfaces_enabled'=>true]")
  &&snmp_health_pilot_config_kill_polling($composedOn)!==null
- &&snmp_health_pilot_config_literals(str_replace("'interfaces_enabled'=>false","'rules_enabled'=>false",$composedExtra))===null);
+ &&snmp_health_pilot_config_literals(str_replace("'interfaces_enabled'=>false","'unknown_enabled'=>false",$composedExtra))===null);
 
 $scopeArgs=['--tenant-id=1','--client-id=1','--agent-id=10','--target=2:3:1:192.168.0.145'];
 snmp_pilot_t('the interface steps need their own typed confirmation and at least one target',
@@ -603,7 +603,62 @@ snmp_pilot_t('the LLDP steps need their own typed confirmation',
  &&snmp_health_pilot_cli_parse(['pilot.php','enable-lldp',...$scopeArgs])===null
  &&MP_SNMP_HEALTH_EXTRA_MODES['enable-lldp']['audit']==='snmp_lldp_enabled'
  &&MP_SNMP_HEALTH_EXTRA_MODES['disable-lldp']['audit']==='snmp_lldp_disabled');
+/* Notification opt-ins: strict start, separate evidence windows, no lost in-flight health. */
+$withAlerts=snmp_health_admission_with_opt_in($ongoing,'alerts_enabled',[1],$later);
+$withRules=snmp_health_admission_with_opt_in($builtIf,'rules_enabled',[2],$later);
+$withNotifications=snmp_health_admission_with_opt_in($withRules,'alerts_enabled',[1],$later);
+foreach(['alerts_enabled'=>'alerts','rules_enabled'=>'rules']as$switch=>$name){
+ $window=$name==='alerts'?$withAlerts:$withRules;
+ $raw=array_replace($ongoingConfig,[$switch=>true]);if($name==='rules')$raw['interfaces_enabled']=true;
+ $pre=snmp_health_pilot_runtime_preflight($raw,true,true,$window);
+ snmp_pilot_t($name.' on requires its own ongoing opt-in; start/audit and malformed booleans stay strict',
+  $window!==null&&$pre['ok']&&$pre[$name.'_ok']&&!$pre[$name.'_off']&&$pre[$name.'_opted_in']===1
+  &&!snmp_health_pilot_runtime_preflight($raw,true,true,$ongoing)['ok']
+  &&!snmp_health_pilot_runtime_preflight($raw,true,true)['ok']
+  &&!snmp_health_pilot_runtime_preflight($raw,true,false,$window)['ok']
+  &&!snmp_health_pilot_runtime_preflight($raw,true,true,$state)['ok']
+  &&!snmp_health_pilot_runtime_preflight(array_replace($raw,[$switch=>'true']),true,true,$window)['ok']
+  &&snmp_health_pilot_runtime_preflight($ongoingConfig,true,true,$window)['ok']);
+ $blocked=snmp_health_monitoring_gate_status(array_replace($ongoingConfig,[$switch=>true]),$ongoing,false);
+ snmp_pilot_t($name.' gate reports on_without_opt_in and admitted health stays current',
+  $blocked['blocked']&&$blocked['blocking'][0]['state']==='on_without_opt_in'
+  &&!snmp_health_monitoring_gate_status($raw,$window,false)['blocked']
+  &&snmp_health_poll_admission_current($ongoing,$window,$later));
+ $off=snmp_health_admission_with_opt_in($window,$switch,[],$later);
+ snmp_pilot_t($name.' opt-in is removable and requires a valid paired evidence start',
+  !isset($off[$name.'_device_ids'])&&!isset($off[$name.'_started_at'])
+  &&snmp_health_pilot_window_sanitize(array_replace($window,[$name.'_started_at'=>'bad']),$later)===null
+  &&snmp_health_pilot_window_sanitize(array_replace($ongoing,[$name.'_device_ids'=>[1]]),$later)===null
+  &&snmp_health_pilot_window_sanitize(array_replace($window,[$name.'_device_ids'=>[9]]),$later)===null
+  &&snmp_health_pilot_window_sanitize(array_replace($window,[$name.'_started_at'=>$later->modify('+1 second')->format('Y-m-d\TH:i:s\Z')]),$later)===null);
+ foreach(['enable','disable']as$action){
+  $mode=$action.'-'.$name;$confirm=strtoupper($action).'_SNMP_'.strtoupper($name).'_FOR_ADMITTED_DEVICES';
+  snmp_pilot_t($mode.' requires exactly its typed confirmation and target scope',
+   snmp_health_pilot_cli_parse(['pilot.php',$mode,...$scopeArgs,'--confirm='.$confirm])!==null
+   &&snmp_health_pilot_cli_parse(['pilot.php',$mode,...$scopeArgs])===null
+   &&snmp_health_pilot_cli_parse(['pilot.php',$mode,...$scopeArgs,'--confirm=ENABLE_SNMP_LLDP_FOR_ADMITTED_DEVICES'])===null
+   &&snmp_health_pilot_cli_parse(['pilot.php',$mode,...$scopeArgs,'--duration-hours=24','--confirm='.$confirm])===null
+   &&snmp_health_pilot_cli_parse(['pilot.php',$mode,'--tenant-id=1','--client-id=1','--agent-id=10','--confirm='.$confirm])===null);
+ }
+ $source=str_replace("'interfaces_enabled' => false","'".$switch."' => false",$extraConfig);
+ $switched=snmp_health_pilot_config_extra_transition($source,$switch,false,true);
+ snmp_pilot_t($name.' controller changes one literal and preserves the rest of the config',
+  is_string($switched)&&snmp_health_pilot_config_extra_transition($switched,$switch,true,false)===$source);
+}
+snmp_pilot_t('rules need interface admission for every rule device, then both switches may run with alerts',
+ snmp_health_admission_with_opt_in($ongoing,'rules_enabled',[1],$later)===null
+ &&snmp_health_admission_with_opt_in($withIf,'rules_enabled',[2],$later)===null
+ &&snmp_health_admission_with_opt_in($withRules,'interfaces_enabled',[],$later)===null
+ &&!snmp_health_pilot_runtime_preflight(array_replace($ongoingConfig,['rules_enabled'=>true]),true,true,$withRules)['ok']
+ &&snmp_health_pilot_runtime_preflight(array_replace($ongoingConfig,
+  ['interfaces_enabled'=>true,'rules_enabled'=>true,'alerts_enabled'=>true]),true,true,$withNotifications)['ok']);
+
+$missingInterfaces=snmp_health_monitoring_gate_status(array_replace($ongoingConfig,['rules_enabled'=>true]),$withRules,false);
+snmp_pilot_t('rules report their interface prerequisite when the opt-in exists but collection is off',
+ $missingInterfaces['blocked']&&$missingInterfaces['blocking'][0]['state']==='interfaces_required'
+ &&str_contains(snmp_monitoring_gate_state_words('interfaces_required'),'port listing'));
 /* A present but refused admission file must never read as "no admission": health is off. */
+
 $forged=array_replace($ongoing,['interfaces_device_ids'=>[9]]);
 $forgedOwner=snmp_health_pilot_refused_state_owner($forged);
 $unreadable=snmp_health_monitoring_gate_status($ongoingConfig,snmp_health_pilot_window_sanitize($forged,$later),false,$forgedOwner);

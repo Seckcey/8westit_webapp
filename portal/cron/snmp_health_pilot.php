@@ -17,9 +17,11 @@ const MP_SNMP_HEALTH_PILOT_USAGE='usage: sudo php /srv/8west/apps/milepost/curre
     .' --target=PROFILE_ID:COLLECTOR_ID:DEVICE_ID:PRIVATE_IP [--target=...]'
     .' [start only: --duration-hours=24|48|72 --confirm=START_BOUNDED_SNMPV3_HEALTH_PILOT]'
     .' [start-monitoring only: --confirm=START_ONGOING_SNMPV3_HEALTH_MONITORING]'
-    .' | enable-interfaces|disable-interfaces|enable-lldp|disable-lldp (same scope arguments)'
+    .' | enable-interfaces|disable-interfaces|enable-lldp|disable-lldp|enable-alerts|disable-alerts|enable-rules|disable-rules (same scope arguments)'
     .' --confirm=ENABLE_SNMP_INTERFACES_FOR_ADMITTED_DEVICES|DISABLE_SNMP_INTERFACES_FOR_ADMITTED_DEVICES'
     .'|ENABLE_SNMP_LLDP_FOR_ADMITTED_DEVICES|DISABLE_SNMP_LLDP_FOR_ADMITTED_DEVICES'
+    .'|ENABLE_SNMP_ALERTS_FOR_ADMITTED_DEVICES|DISABLE_SNMP_ALERTS_FOR_ADMITTED_DEVICES'
+    .'|ENABLE_SNMP_RULES_FOR_ADMITTED_DEVICES|DISABLE_SNMP_RULES_FOR_ADMITTED_DEVICES'
     .' | enable-discovery (retired: refused; use enable-scanning, then Network > Device scan in Milepost)'
     .' | disable-discovery (same scope arguments) [--discovery-profile=ID ...] --confirm=DISABLE_SNMP_DISCOVERY_BESIDE_ADMITTED_HEALTH'
     .' | enable-scanning (same scope arguments) --confirm=ENABLE_SNMP_SCANNING_ALL_CLIENTS | --check'
@@ -41,6 +43,14 @@ const MP_SNMP_HEALTH_EXTRA_MODES=[
         'confirm'=>'ENABLE_SNMP_LLDP_FOR_ADMITTED_DEVICES','audit'=>'snmp_lldp_enabled'],
     'disable-lldp'=>['switch'=>'lldp_topology_enabled','enable'=>false,
         'confirm'=>'DISABLE_SNMP_LLDP_FOR_ADMITTED_DEVICES','audit'=>'snmp_lldp_disabled'],
+    'enable-alerts'=>['switch'=>'alerts_enabled','enable'=>true,
+        'confirm'=>'ENABLE_SNMP_ALERTS_FOR_ADMITTED_DEVICES','audit'=>'snmp_alerts_enabled'],
+    'disable-alerts'=>['switch'=>'alerts_enabled','enable'=>false,
+        'confirm'=>'DISABLE_SNMP_ALERTS_FOR_ADMITTED_DEVICES','audit'=>'snmp_alerts_disabled'],
+    'enable-rules'=>['switch'=>'rules_enabled','enable'=>true,
+        'confirm'=>'ENABLE_SNMP_RULES_FOR_ADMITTED_DEVICES','audit'=>'snmp_rules_enabled'],
+    'disable-rules'=>['switch'=>'rules_enabled','enable'=>false,
+        'confirm'=>'DISABLE_SNMP_RULES_FOR_ADMITTED_DEVICES','audit'=>'snmp_rules_disabled'],
 ];
 const MP_SNMP_HEALTH_PILOT_APP_ROOT='/srv/8west/apps/milepost/current';
 const MP_SNMP_HEALTH_PILOT_CONFIG='/srv/8west/apps/milepost/current/config/config.php';
@@ -578,6 +588,101 @@ function snmp_health_pilot_start_permitted(string$operationToken):bool
         snmp_health_pilot_stop_marker_present());
 }
 
+/** Shared extra-operation controller, exercised with real DB/config/admission I/O by CI.
+ * The deployed wrapper supplies only fixed-path, operation-lock-checked callbacks.
+ */
+function snmp_health_extra_apply(PDO$pdo,array$spec,array$extraMode,array$raw,array$io):array
+{
+    $switch=$extraMode['switch'];$receipt=['switch'=>$switch,'ok'=>false];
+    $lockedConfigSnapshot=$io['snapshot']();$configSource=$lockedConfigSnapshot['source'];$literals=snmp_health_pilot_config_literals($configSource);
+    $admission=$io['load']();
+    $auditDetail=static fn(array$ids):string=>'tenant#'.$spec['tenant_id'].' client#'.$spec['client_id']
+        .' agent#'.$spec['agent_id'].' devices='.implode(',',$ids)
+        .($admission!==null&&isset($admission['admission_id'])?' admission='.$admission['admission_id']:'');
+    if($extraMode['enable']){
+        $scopeIds=snmp_health_extra_scope_device_ids($admission,$spec);
+        $alreadyOn=$admission!==null&&snmp_health_admission_opt_in($admission,$switch)!==[];
+        $editable=$literals!==null&&isset($literals[$switch])&&$literals[$switch]['value']===false
+            &&($raw[$switch]??null)===false;
+        foreach(['discovery_enabled','polling_enabled','allow_v2c']as$gate)
+            if($literals===null||($raw[$gate]??null)!==$literals[$gate]['value'])$editable=false;
+        $healthyNow=$admission!==null&&snmp_health_pilot_runtime_preflight($raw,true,true,$admission)['ok'];
+        $schemaReady=snmp_health_extra_schema_ready($pdo,$switch);
+        $newAdmission=$scopeIds===null?null:snmp_health_admission_with_opt_in($admission,$switch,$scopeIds);
+        $newSource=$editable?snmp_health_pilot_config_extra_transition($configSource,$switch,false,true):null;
+        $newLiterals=$newSource===null?null:snmp_health_pilot_config_literals($newSource);
+        $newRaw=$raw;if($newLiterals!==null)foreach(['discovery_enabled','polling_enabled','allow_v2c',$switch]as$gate)
+            $newRaw[$gate]=$newLiterals[$gate]['value'];
+        $after=$newAdmission===null||$newLiterals===null?null
+            :snmp_health_pilot_runtime_preflight($newRaw,true,true,$newAdmission);
+        $receipt['checks']=['admission_scope'=>$scopeIds!==null,'not_already_on'=>!$alreadyOn,
+            'config_editable'=>$editable&&$newSource!==null,'health_admitted_now'=>$healthyNow,
+            'schema_ready'=>$schemaReady,'runtime_after'=>$after];
+        if($scopeIds===null||$alreadyOn||!$editable||$newSource===null||!$healthyNow||!$schemaReady
+            ||$newAdmission===null||$after===null||!$after['ok'])throw new RuntimeException('extra enable preflight refused');
+        if(!$io['permitted']())throw new RuntimeException('stop requested');
+        $admissionChanged=false;$extraConfigChanged=false;
+        try{
+            $publish=function()use($io,$switch,$admission,$scopeIds,$spec,$extraMode,$auditDetail,
+                $lockedConfigSnapshot,$newSource,$pdo,&$newAdmission,&$admissionChanged,&$extraConfigChanged):void{
+                if(isset(MP_SNMP_HEALTH_OPT_IN_STARTS[$switch])){
+                    $newAdmission=snmp_health_admission_with_opt_in($admission,$switch,$scopeIds);
+                    if($newAdmission===null)throw new RuntimeException('notification admission refused');
+                }
+                /* Opt-in first: with the switch still off it changes nothing that runs. */
+                $admissionChanged=true;$io['state']($newAdmission);
+                if($io['load']()!==$newAdmission)
+                    throw new RuntimeException('extra admission verification refused');
+                if(!$io['permitted']())throw new RuntimeException('stop requested');
+                $extraConfigChanged=true;
+                $io['config']($switch,false,true,$lockedConfigSnapshot);
+                $fresh=$io['snapshot']();
+                if($fresh['source']!==$newSource||$io['load']()!==$newAdmission)
+                    throw new RuntimeException('extra activation verification refused');
+                mp_audit_write($pdo,$spec['tenant_id'],null,null,$extraMode['audit'],$auditDetail($scopeIds),'');
+            };
+            if(isset(MP_SNMP_HEALTH_OPT_IN_STARTS[$switch]))snmp_network_notification_quiesce($pdo,$spec,$switch,$publish);
+            else $publish();
+        }catch(Throwable$e){
+            /* Compensate in reverse order; health stays admitted throughout. */
+            if($extraConfigChanged){try{$io['config']($switch,true,false,null);}catch(Throwable$ignored){}}
+            if($admissionChanged){try{$io['state']($admission);}catch(Throwable$ignored){}}
+            throw$e;
+        }
+        $receipt['ok']=true;$receipt['device_ids']=$scopeIds;$receipt['admission_id']=$newAdmission['admission_id'];
+    }else{
+        /* Off is always allowed and is gate-first: the switch closes for every device before
+           any run is cancelled or the opt-in is removed. */
+        if($admission!==null&&snmp_health_extra_scope_device_ids($admission,$spec,true)===null)
+            throw new RuntimeException('extra disable scope refused');
+        if($switch==='interfaces_enabled'&&($admission['rules_device_ids']??[])!==[])
+            throw new RuntimeException('disable rules before interfaces');
+        $present=$literals!==null&&isset($literals[$switch]);
+        if(!$present&&($raw[$switch]??false)!==false)throw new RuntimeException('extra config not editable');
+        $wasOn=$present&&$literals[$switch]['value']===true;
+        if($wasOn)$io['config']($switch,true,false,$lockedConfigSnapshot);
+        $fresh=snmp_health_pilot_config_literals($io['snapshot']()['source']);
+        $configOff=$fresh!==null&&(!isset($fresh[$switch])?!$present:$fresh[$switch]['value']===false);
+        if(!$configOff)throw new RuntimeException('extra config off verification refused');
+        $removed=[];
+        $remove=function()use($admission,$switch,$io,&$removed):void{
+            if($admission!==null&&($removed=snmp_health_admission_opt_in($admission,$switch))!==[]){
+                $newAdmission=snmp_health_admission_with_opt_in($admission,$switch,[]);
+                if($newAdmission===null)throw new RuntimeException('extra admission refused');
+                $io['state']($newAdmission);
+                if($io['load']()!==$newAdmission)
+                    throw new RuntimeException('extra admission verification refused');
+            }
+        };
+        if(isset(MP_SNMP_HEALTH_OPT_IN_STARTS[$switch]))$database=snmp_network_notification_quiesce($pdo,$spec,$switch,$remove);
+        else{$database=snmp_health_extra_db_disable($pdo,$spec,$switch);$remove();}
+        mp_audit_write($pdo,$spec['tenant_id'],null,null,$extraMode['audit'],$auditDetail($removed),'');
+        $receipt['checks']=['config_was_on'=>$wasOn,'config_off'=>true,'opt_in_removed'=>$removed!==[]];
+        $receipt['ok']=true;$receipt['stopped']=$database;$receipt['device_ids']=$removed;
+    }
+    return$receipt;
+}
+
 if(defined('MP_SNMP_HEALTH_PILOT_CLI_PURE_TESTS'))return;
 $parsed=snmp_health_pilot_cli_parse(is_array($_SERVER['argv']??null)?$_SERVER['argv']:[]);
 if($parsed===null){fwrite(STDERR,MP_SNMP_HEALTH_PILOT_USAGE.PHP_EOL);exit(2);}
@@ -761,79 +866,13 @@ try{
         /* One extra read-only operation is switched on or off beside ongoing health monitoring.
            Health is never paused: the admission keeps its health core and only gains or loses a
            per-device opt-in, and the config change touches only the one extra switch literal. */
-        $switch=$extraMode['switch'];$receipt['switch']=$switch;
-        $configSource=$lockedConfigSnapshot['source'];$literals=snmp_health_pilot_config_literals($configSource);
-        $admission=snmp_health_pilot_window_load(null,false,$operationToken);
-        $auditDetail=static fn(array$ids):string=>'tenant#'.$spec['tenant_id'].' client#'.$spec['client_id']
-            .' agent#'.$spec['agent_id'].' devices='.implode(',',$ids)
-            .($admission!==null&&isset($admission['admission_id'])?' admission='.$admission['admission_id']:'');
-        if($extraMode['enable']){
-            $scopeIds=snmp_health_extra_scope_device_ids($admission,$spec);
-            $alreadyOn=$admission!==null&&snmp_health_admission_opt_in($admission,$switch)!==[];
-            $editable=$literals!==null&&isset($literals[$switch])&&$literals[$switch]['value']===false
-                &&($raw[$switch]??null)===false;
-            foreach(['discovery_enabled','polling_enabled','allow_v2c']as$gate)
-                if($literals===null||($raw[$gate]??null)!==$literals[$gate]['value'])$editable=false;
-            $healthyNow=$admission!==null&&snmp_health_pilot_runtime_preflight($raw,true,true,$admission)['ok'];
-            $schemaReady=snmp_health_extra_schema_ready($pdo,$switch);
-            $newAdmission=$scopeIds===null?null:snmp_health_admission_with_opt_in($admission,$switch,$scopeIds);
-            $newSource=$editable?snmp_health_pilot_config_extra_transition($configSource,$switch,false,true):null;
-            $newLiterals=$newSource===null?null:snmp_health_pilot_config_literals($newSource);
-            $newRaw=$raw;if($newLiterals!==null)foreach(['discovery_enabled','polling_enabled','allow_v2c',$switch]as$gate)
-                $newRaw[$gate]=$newLiterals[$gate]['value'];
-            $after=$newAdmission===null||$newLiterals===null?null
-                :snmp_health_pilot_runtime_preflight($newRaw,true,true,$newAdmission);
-            $receipt['checks']=['admission_scope'=>$scopeIds!==null,'not_already_on'=>!$alreadyOn,
-                'config_editable'=>$editable&&$newSource!==null,'health_admitted_now'=>$healthyNow,
-                'schema_ready'=>$schemaReady,'runtime_after'=>$after];
-            if($scopeIds===null||$alreadyOn||!$editable||$newSource===null||!$healthyNow||!$schemaReady
-                ||$newAdmission===null||$after===null||!$after['ok'])throw new RuntimeException('extra enable preflight refused');
-            if(!snmp_health_pilot_start_permitted($operationToken))throw new RuntimeException('stop requested');
-            $admissionChanged=false;$extraConfigChanged=false;
-            try{
-                /* Opt-in first: with the switch still off it changes nothing that runs. */
-                $admissionChanged=true;snmp_health_pilot_fixed_json_write(MP_SNMP_HEALTH_PILOT_STATE_PATH,$newAdmission,0640,0,$gid);
-                if(snmp_health_pilot_window_load(null,false,$operationToken)!==$newAdmission)
-                    throw new RuntimeException('extra admission verification refused');
-                if(!snmp_health_pilot_start_permitted($operationToken))throw new RuntimeException('stop requested');
-                $extraConfigChanged=true;
-                snmp_health_pilot_config_write_extra($switch,false,true,$operationToken,$lockedConfigSnapshot);
-                $fresh=snmp_health_pilot_config_snapshot();
-                if($fresh['source']!==$newSource||snmp_health_pilot_window_load(null,false,$operationToken)!==$newAdmission)
-                    throw new RuntimeException('extra activation verification refused');
-                mp_audit_write($pdo,$spec['tenant_id'],null,null,$extraMode['audit'],$auditDetail($scopeIds),'');
-            }catch(Throwable$e){
-                /* Compensate in reverse order; health stays admitted throughout. */
-                if($extraConfigChanged){try{snmp_health_pilot_config_write_extra($switch,true,false,$operationToken);}catch(Throwable$ignored){}}
-                if($admissionChanged){try{snmp_health_pilot_fixed_json_write(MP_SNMP_HEALTH_PILOT_STATE_PATH,$admission,0640,0,$gid);}catch(Throwable$ignored){}}
-                throw$e;
-            }
-            $receipt['ok']=true;$receipt['device_ids']=$scopeIds;$receipt['admission_id']=$newAdmission['admission_id'];
-        }else{
-            /* Off is always allowed and is gate-first: the switch closes for every device before
-               any run is cancelled or the opt-in is removed. */
-            if($admission!==null&&snmp_health_extra_scope_device_ids($admission,$spec,true)===null)
-                throw new RuntimeException('extra disable scope refused');
-            $present=$literals!==null&&isset($literals[$switch]);
-            if(!$present&&($raw[$switch]??false)!==false)throw new RuntimeException('extra config not editable');
-            $wasOn=$present&&$literals[$switch]['value']===true;
-            if($wasOn)snmp_health_pilot_config_write_extra($switch,true,false,$operationToken,$lockedConfigSnapshot);
-            $fresh=snmp_health_pilot_config_literals(snmp_health_pilot_config_snapshot()['source']);
-            $configOff=$fresh!==null&&(!isset($fresh[$switch])?!$present:$fresh[$switch]['value']===false);
-            if(!$configOff)throw new RuntimeException('extra config off verification refused');
-            $database=snmp_health_extra_db_disable($pdo,$spec,$switch);
-            $removed=[];
-            if($admission!==null&&($removed=snmp_health_admission_opt_in($admission,$switch))!==[]){
-                $newAdmission=snmp_health_admission_with_opt_in($admission,$switch,[]);
-                if($newAdmission===null)throw new RuntimeException('extra admission refused');
-                snmp_health_pilot_fixed_json_write(MP_SNMP_HEALTH_PILOT_STATE_PATH,$newAdmission,0640,0,$gid);
-                if(snmp_health_pilot_window_load(null,false,$operationToken)!==$newAdmission)
-                    throw new RuntimeException('extra admission verification refused');
-            }
-            mp_audit_write($pdo,$spec['tenant_id'],null,null,$extraMode['audit'],$auditDetail($removed),'');
-            $receipt['checks']=['config_was_on'=>$wasOn,'config_off'=>true,'opt_in_removed'=>$removed!==[]];
-            $receipt['ok']=true;$receipt['stopped']=$database;$receipt['device_ids']=$removed;
-        }
+        $io=['snapshot'=>static fn():array=>snmp_health_pilot_config_snapshot(),
+            'load'=>static fn():?array=>snmp_health_pilot_window_load(null,false,$operationToken),
+            'state'=>static fn(array$state)=>snmp_health_pilot_fixed_json_write(MP_SNMP_HEALTH_PILOT_STATE_PATH,$state,0640,0,$gid),
+            'config'=>static fn(string$switch,bool$expected,bool$desired,?array$snapshot)=>
+                snmp_health_pilot_config_write_extra($switch,$expected,$desired,$operationToken,$snapshot),
+            'permitted'=>static fn():bool=>snmp_health_pilot_start_permitted($operationToken)];
+        $receipt=array_merge($receipt,snmp_health_extra_apply($pdo,$spec,$extraMode,$raw,$io));
         snmp_health_pilot_unlock($pdo);$lock=false;
         snmp_health_pilot_start_finalize($operationToken,$receipt);
         snmp_health_pilot_emit($receipt,0);

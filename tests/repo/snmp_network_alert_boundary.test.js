@@ -60,7 +60,7 @@ test('opening requires every exact gate and follows the serialized health transa
   const configStart = CONFIG.indexOf("'network_snmp' => [");
   const configBlock = CONFIG.slice(configStart, CONFIG.indexOf('],', configStart) + 2);
   assert.notStrictEqual(configStart, -1);
-  assert.match(configBlock, /'alerts_enabled'\s*=>\s*false/);
+  assert.match(configBlock, /'alerts_enabled'\s*=>\s*true/);
   assert.match(RUNTIME, /\(\$networkSettings\['alerts_enabled'\] \?\? false\) === true/);
   assert.match(RUNTIME, /\(\$alertSettings\['enabled'\] \?\? false\) === true/);
   assert.match(RUNTIME, /if \(!\$pdo->inTransaction\(\)\)[\s\S]*network alert transition requires the health transaction/);

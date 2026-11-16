@@ -57,7 +57,7 @@ test('typed-rule migration is additive, directly tenant-owned, and inert', () =>
 test('new incidents require both exact global gates and one exact enabled policy', () => {
   const start = config.indexOf("'network_snmp' => [");
   const block = config.slice(start, config.indexOf('],', start) + 2);
-  assert.match(block, /'rules_enabled'\s*=>\s*false/);
+  assert.match(block, /'rules_enabled'\s*=>\s*true/);
   assert.match(rules, /\(\$networkSettings\['rules_enabled'\]\?\?false\)===true/);
   assert.match(rules, /\(\$alertSettings\['enabled'\]\?\?false\)===true/);
   assert.match(rules, /if\(!\$allowOpen\|\|\(int\)\$next\['breach_streak'\]<\(int\)\$policy\['sustain_count'\]\)continue/);
@@ -103,7 +103,7 @@ test('evaluation shares the fenced interface-report transaction and terminal rep
 
 test('only consecutive valid evidence opens or clears a typed incident', () => {
   assert.match(rules, /\$previousCompletedId=is_array\(\$previous\)[\s\S]*run_status'\]===\'completed\'/);
-  assert.match(rules, /last_interface_run_id'\]===\$previousCompletedId\?\$priorState:null/);
+  assert.match(rules, /last_interface_run_id'\]===\$previousCompletedId\s*&&\(\$since===null\|\|\(string\)\$priorState\['last_evaluated_at'\]>\$since\)\?\$priorState:null/);
   assert.match(rules, /rate_state'\]\?\?''\)!=='current'/);
   assert.match(rules, /reliability_state'\]\?\?''\)!=='current'/);
   assert.match(rules, /if\(\$state==='unknown'[\s\S]*breach_streak'=>0,'clear_streak'=>0/);
