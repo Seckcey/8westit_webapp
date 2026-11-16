@@ -25,7 +25,7 @@ function scope_check(string $label, bool $ok): void {
 
 $root = sys_get_temp_dir() . '/mp-audit-scope-' . bin2hex(random_bytes(8));
 mkdir($root . '/public', 0700, true); mkdir($root . '/lib', 0700);
-$real = ['public/audit_trail.php', 'public/audit_export.php', 'lib/audit_trail.php', 'lib/csv_export.php'];
+$real = ['public/audit_trail.php', 'public/audit_export.php', 'lib/audit_trail.php', 'lib/csv_export.php', 'lib/suite_preferences.php'];
 foreach ($real as $file) copy(dirname(__DIR__) . '/' . $file, $root . '/' . $file);
 $standIns = ['lib/render.php', 'lib/tenancy.php', 'run.php'];
 register_shutdown_function(static function () use ($root, $real, $standIns): void {
@@ -172,8 +172,8 @@ scope_check('nothing is hidden: the stored code, detail, UTC time and IP address
     && $count($body, '<details class="audit-more">') === 500 && $count($body, '<summary>Details</summary>') === 500);
 scope_check('an entry with no IP address or detail says None, never a blank', str_contains($body, '<dt>IP address</dt><dd>None</dd>'));
 $iso = str_replace(' ', 'T', $when) . 'Z';
-scope_check('the time is marked up as a time, with the UTC value on it',
-    str_contains($body, '<time datetime="' . $iso . '" title="' . $when . ' UTC">') && str_contains($body, 'Times are in UTC.'));
+scope_check('the time keeps its UTC metadata and names the default display zone',
+    str_contains($body, '<time datetime="' . $iso . '" title="' . $when . ' UTC">') && str_contains($body, 'Times are in America/Los Angeles time;'));
 scope_check('our own computer is a link to its page', $count($body, '<a href="agent.php?id=100">Our front desk</a>') === 4);
 scope_check('an archived computer of ours is named but is not a link (its page no longer opens)',
     str_contains($body, 'OUR-OLD-LAPTOP') && !str_contains($body, 'agent.php?id=101'));

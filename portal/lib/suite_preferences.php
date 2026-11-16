@@ -16,6 +16,23 @@ function suite_preferences_defaults(array $claims = []): array
         'quiet_hours_start' => null, 'quiet_hours_end' => null,
     ];
 }
+
+/** The person's named display zone, or the suite default when preferences are missing or unusable. */
+function mp_display_time_zone(?array $preferences = null): string
+{
+    $preferences ??= is_array($_SESSION['suite_preferences'] ?? null) ? $_SESSION['suite_preferences'] : [];
+    $zone = $preferences['time_zone'] ?? null;
+    if (is_string($zone) && in_array($zone, DateTimeZone::listIdentifiers(DateTimeZone::ALL_WITH_BC), true)) {
+        try {
+            new DateTimeZone($zone);
+            return $zone;
+        } catch (Throwable $e) {
+            // An older or malformed preference must not prevent the page from rendering.
+        }
+    }
+    return suite_preferences_defaults()['time_zone'];
+}
+
 /** @return array<string,mixed> */
 function suite_preferences_from_claim(array $claims): array
 {

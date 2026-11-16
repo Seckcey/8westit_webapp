@@ -22,6 +22,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../lib/audit_trail.php';
+require_once __DIR__ . '/../lib/suite_preferences.php';
 
 enforce_https();
 $user = require_admin();
@@ -110,7 +111,7 @@ natcasesort($computerOptions);
 // Times are shown in the reader's own time zone (their 8 West ID preference, as Home uses); the
 // stored UTC value stays in each row's details and in the CSV.
 $preferences = is_array($_SESSION['suite_preferences'] ?? null) ? $_SESSION['suite_preferences'] : [];
-$zone = mp_audit_zone($preferences['time_zone'] ?? 'UTC');
+$zone = mp_display_time_zone($preferences);
 $clock24 = ($preferences['time_format'] ?? 'locale') === '24h'
     || (($preferences['time_format'] ?? 'locale') === 'locale' && ($preferences['locale'] ?? '') === 'en-GB');
 $now = time();

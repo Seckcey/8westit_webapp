@@ -3,6 +3,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/intune_management.php';
 require_once __DIR__.'/audit_trail.php';   // mp_audit_when(): a time on the signed-in person's own clock
+require_once __DIR__.'/suite_preferences.php';
 
 /** The tenant's clients, each marked connected only when exactly one protected Intune binding owns its suite identity. */
 function mp_mobile_tech_clients(array $clients, string $providerSlug, mixed $root): array
@@ -66,8 +67,8 @@ function mp_mobile_tech_render(array $clients, ?array $selected, ?array $invento
     // hours, by the rules Audit trail uses ("Today, 2:15 pm", "Oct 18, 9:30 am"). The exact UTC time stays
     // in the title. The preferences come from where the layout reads them, with the same fallback.
     $prefs = is_array($_SESSION['suite_preferences'] ?? null) ? $_SESSION['suite_preferences']
-        : (function_exists('suite_preferences_defaults') ? suite_preferences_defaults() : []);
-    $zone = is_string($prefs['time_zone'] ?? null) ? $prefs['time_zone'] : 'UTC';
+        : suite_preferences_defaults();
+    $zone = mp_display_time_zone($prefs);
     $format = $prefs['time_format'] ?? 'locale';
     $clock24 = $format === '24h' || ($format === 'locale' && ($prefs['locale'] ?? '') === 'en-GB');
     $now = time();
