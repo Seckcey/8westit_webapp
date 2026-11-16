@@ -318,6 +318,19 @@ role is preserved. This route creates no device action, ticket, invoice or provi
 claims current protection from historical receipts. This is private read-only acceptance, not paid
 Central readiness.
 
+### Windows Agent 1.27.0 / Companion 0.1.21 — release preparation
+
+The next normal Windows package is Agent **1.27.0** / MSI **1.27.0.0** /
+Companion **0.1.21**, retaining Codex runtime **0.160.1**. Frankie approved the
+whole-fleet automatic rollout with existing device holds preserved; 8WV-FRANKIE
+(tenant 1 / agent 4) is the optional first device. Source preparation does not
+mean signed, published or installed. The portal and realtime backend must both
+accept hello v2 before agents ship; the coordinator's realtime deployment is
+still a separate prerequisite. `lan_deploy.enabled` stays off. See the
+[current release boundary](WESTY_NATIVE_DELIVERY_RELEASE.md#current-release-boundary)
+for scope and evidence requirements. The 1.26.24 / 0.1.20 receipts below remain
+historical and do not attest to this candidate.
+
 ### Westy automatic alerts — controlled repair verified; supported intake active
 
 The ordinary minute scheduler is operational. After the single owner-laptop case
