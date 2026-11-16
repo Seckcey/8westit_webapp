@@ -72,6 +72,8 @@ namespace EightWest.Desktop
             {
                 case "unauthorized": case "revoked": case "expired": case "session_expired": case "pairing_expired":
                 case "actor_unavailable": case "device_reassigned": case "device_unavailable": case "tenant_mismatch":
+                // The customer link the sign-in rests on is gone or changed: only a new sign-in can help.
+                case "customer_unavailable": case "customer_access_changed":
                 case "unsupported_platform": case "native_pairing_changed": case "connection_lease_invalid":
                 case "invalid_response": case "redirect_refused": case "response_too_large":
                     return true;

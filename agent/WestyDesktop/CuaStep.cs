@@ -20,6 +20,9 @@ namespace EightWest.Desktop
     // replaced, and the task goes on.
     internal static class CuaStep
     {
+        // A driver whose start has already failed will never be ready: replace it, do not wait on it.
+        internal static bool StartFailed(Task ready) => ready != null && (ready.IsFaulted || ready.IsCanceled);
+
         // The tool a tools/call names, or null for any other method or unreadable parameters.
         internal static string Tool(CuaCommand command)
         {

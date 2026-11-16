@@ -104,6 +104,10 @@ internal static class CuaMcpCases
     private static async Task StepCases()
     {
         var quick = TimeSpan.FromMilliseconds(150);
+        var starting = new TaskCompletionSource<bool>(); var cancelled = new TaskCompletionSource<bool>(); cancelled.SetCanceled();
+        Check(CuaStep.StartFailed(Task.FromException(new IOException("cua_protocol_invalid"))) && CuaStep.StartFailed(cancelled.Task)
+            && !CuaStep.StartFailed(Task.CompletedTask) && !CuaStep.StartFailed(starting.Task) && !CuaStep.StartFailed(null),
+            "a driver whose start failed is replaced before the first action; one still starting or ready is kept");
         Check(CuaStep.Tool(Command("get_window_state")) == "get_window_state" && CuaStep.Tool(new CuaCommand { method = "tools/list", params_json = "{}" }) == null
             && CuaStep.Tool(new CuaCommand { method = "tools/call", params_json = "[" }) == null && CuaStep.Tool(new CuaCommand { method = "tools/call", params_json = "{\"arguments\":{\"name\":\"click\"}}" }) == null,
             "the tool is read only from the call's own name");
