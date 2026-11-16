@@ -233,7 +233,7 @@ srm_check(sra_claim()!==null,'new transition for stale refusal test');$before=sr
 script_run_record_claim_refusal($p,$run,1,$revision);
 srm_check($before===srr_snapshot($run),'stale refusal cannot quarantine a newer dispatch',srr_snapshot($run));
 
-// A due-result reconsider commits a new revision before the next locked attempt refuses.
+// A due late-result reconsider commits a new revision before the next locked attempt refuses.
 // Corrupt only that committed parent through a test-only trigger, without altering delivery evidence.
 sra_reset();sra_approve();
 [$bad,$jobs]=srm_seed(3,1,400,['approval_fingerprint'=>automation_approval_script_fingerprint(sra_script())]);
@@ -245,11 +245,17 @@ $p->exec("CREATE TRIGGER srr_refuse_reconsider BEFORE UPDATE ON script_runs FOR 
     END IF; END");
 try {$job=sra_claim(2);} finally {$p->exec('DROP TRIGGER srr_refuse_reconsider');}
 $targets=srm_targets($bad);$parent=srm_row('script_runs',$bad);
+$diagnostic=srr_snapshot($bad)+['returned_job'=>$job,'expected_next_run'=>$good,'expected_revision'=>$revision+2,
+    'events'=>['result'=>srm_events($bad,'result'),'late_result'=>srm_events($bad,'late_result'),
+        'paused'=>srm_events($bad,'paused'),'target_closed'=>srm_events($bad,'target_closed')]];
+srm_check($targets[0]['state']==='succeeded' && srm_events($bad,'late_result')===1 && srm_events($bad,'result')===0,
+    'reconsider records the receipt after its six-minute slot as one late result',$diagnostic);
 srm_check($job!==null && (int)srm_row('jobs',(int)$job['id'])['script_run_id']===$good
     && $targets[0]['state']==='succeeded' && $targets[1]['state']==='unavailable'
     && $parent['pause_reason']==='delivery_inconsistent' && (int)$parent['revision']===$revision+2
-    && srm_events($bad,'result')===1 && srm_events($bad,'paused')===1
-    && !$p->inTransaction(),'refusal after reconsider uses the failed locked revision and continues',srr_snapshot($bad));
+    && srm_events($bad,'paused')===1 && srm_events($bad,'target_closed')===1
+    && !$p->inTransaction() && ScriptRunAdmission::current($p)===null,
+    'refusal after reconsider uses the failed locked revision and continues',$diagnostic);
 $before=srr_snapshot($bad);
 srm_check(sra_claim(2)===null && $before===srr_snapshot($bad),
     'quarantined reconsider is not retried on every poll',srr_snapshot($bad));

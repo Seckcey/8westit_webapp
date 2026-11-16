@@ -404,16 +404,18 @@ foreach (['suspend','close'] as $action) {
     foreach($active as$job)srm_check(srm_row('jobs',$job)['status']==='expired','active legacy job expires');
 }
 
-// Brief 4: healthy 500-target runs and paused runs need one nonlocking indexed preview.
+// Healthy/paused runs need one indexed preview, plus one cached zero-row schema probe per connection.
 src_reset();sra_approve();$idle=sra_seed(500);$paused=sra_seed(500,['paused_at'=>'2020-01-01','pause_reason'=>'outcome_threshold']);
 $probe=srr_connection();$snapshots=[srr_snapshot($idle),srr_snapshot($paused)];$previewSql='';
 foreach([$idle,$paused]as$run){
     $probe->statements=[];$probe->transactions=0;
-    srm_check(!script_run_reconcile_needed($probe,$run) && count($probe->statements)===1 && $probe->transactions===0,
-        'idle or paused 500-target run costs one read and no transaction',
+    $expectedReads=$run===$idle?2:1;
+    srm_check(!script_run_reconcile_needed($probe,$run) && count($probe->statements)===$expectedReads && $probe->transactions===0,
+        'idle or paused 500-target run costs one snapshot plus only the first schema probe',
         ['run'=>$run,'statements'=>$probe->statements,'transactions'=>$probe->transactions]);
-    $previewSql=$probe->statements[0];
-    srm_check(preg_match('/FOR UPDATE|FOR SHARE/i',$previewSql)!==1,'idle preview takes no locking reads');
+    if($run===$idle)srm_check($probe->statements[0]==='SELECT platform FROM agents LIMIT 0','cold schema probe reads no agent rows');
+    $previewSql=$probe->statements[count($probe->statements)-1];
+    srm_check(preg_match('/FOR UPDATE|FOR SHARE/i',implode("\n",$probe->statements))!==1,'idle preview takes no locking reads');
 }
 $explain=$p->prepare('EXPLAIN '.$previewSql);$explain->execute([1,$idle]);$plan=$explain->fetchAll();
 $targetPlans=array_values(array_filter($plan,static fn(array $row):bool=>$row['table']==='t'));
@@ -485,4 +487,121 @@ script_run_reset_token($p,1,7);srm_check(script_run_reconcile_needed($probe,$run
 $p->prepare('UPDATE agents SET auth_token_hash=? WHERE id=1')->execute([$original]);$before=srr_snapshot($run);
 srm_check(!script_run_reconcile($probe,$run)['changed'] && $before===srr_snapshot($run),
     'locked review ignores a stale positive preview',srr_snapshot($run));
+
+/** Compare the advisory decision with a real committed locked reconciliation on unchanged input. */
+function src_preview_review(SrrObservedPDO $probe, int $run, string $label, bool $expectedChanged,
+    string $expectedReason, string $expectedState='pending'): void
+{
+    global $p;
+    // Do not query approval storage here: one scenario deliberately removes that table.
+    $snapshot=static fn()=>['run'=>srm_row('script_runs',$run),'targets'=>srm_targets($run),
+        'jobs'=>$p->query('SELECT * FROM jobs ORDER BY id')->fetchAll(),
+        'repairs'=>$p->query('SELECT * FROM repair_executions ORDER BY job_id')->fetchAll(),
+        'audits'=>(int)$p->query('SELECT COUNT(*) FROM audit_log')->fetchColumn(),
+        'preferences'=>$p->query('SELECT * FROM endpoint_shell_preferences ORDER BY subject')->fetchAll()];
+    $before=$snapshot();$probe->statements=[];$probe->transactions=0;
+    $needed=script_run_reconcile_needed($probe,$run);$queries=$probe->statements;
+    srm_check($probe->transactions===0 && !$probe->inTransaction()
+        && preg_match('/FOR UPDATE|FOR SHARE/i',implode("\n",$queries))!==1 && $snapshot()===$before,
+        $label.': preview is nonlocking and write-free',['preview'=>$needed,'queries'=>$queries,'before'=>$before]);
+    $review=script_run_reconcile($probe,$run);$after=$snapshot();
+    $diagnostic=['preview'=>$needed,'review'=>$review,'expected_changed'=>$expectedChanged,
+        'expected_reason'=>$expectedReason,'before'=>$before,'after'=>$after];
+    srm_check(!$review['changed'] || $needed,$label.': preview never skips a change made by locked review',$diagnostic);
+    srm_check($review['changed']===$expectedChanged && $after['targets'][0]['reason_code']===$expectedReason
+        && $after['targets'][0]['state']===$expectedState && !$probe->inTransaction(),
+        $label.': locked review makes exactly the expected transition',$diagnostic);
+    srm_check($after['jobs']===$before['jobs'] && $after['repairs']===$before['repairs']
+        && $after['preferences']===$before['preferences'], $label.': review preserves children and personal preferences',$diagnostic);
+    if(!$expectedChanged)srm_check($after===$before,$label.': unchanged hold leaves all evidence intact',$diagnostic);
+}
+
+// Brief 5: every persisted hold must agree with the authoritative review, also while paused.
+// Exercise both real schema shapes; an absent platform key differs from a present unknown/NULL.
+foreach(['legacy','stored_platform']as$layout){
+    if($layout==='stored_platform')$p->exec("ALTER TABLE agents ADD platform VARCHAR(16) NULL DEFAULT 'windows'");
+    $probe=srr_connection();
+    try {
+        foreach(['script_review_required','script_version_changed','script_approval_unavailable',
+            'admission_access_changed','stopped','execution_guard_deny','capability_changed']as$reason){
+            foreach([false,true]as$paused)foreach(['held','resolved','withdrawn']as$mode){
+                src_reset();sra_approve();
+                if($layout==='stored_platform')$p->exec("UPDATE agents SET platform='windows'");
+                $run=sra_seed(2,['paused_at'=>$paused?'2020-01-01':null,'pause_reason'=>$paused?'outcome_threshold':'']);
+                $p->prepare('UPDATE script_run_targets SET reason_code=? WHERE run_id=? AND agent_id=1')->execute([$reason,$run]);
+                $hidden=false;
+                try {
+                    if($reason==='script_review_required')$p->exec('DELETE FROM automation_approval_decisions');
+                    elseif($reason==='script_version_changed'){$p->exec('UPDATE scripts SET version=2 WHERE id=3');sra_approve();}
+                    elseif($reason==='script_approval_unavailable'){
+                        $p->exec('RENAME TABLE automation_approval_decisions TO src_preview_decisions');$hidden=true;
+                    } elseif($reason==='admission_access_changed'){
+                        $p->exec("UPDATE script_runs SET admission_actor_id=8,admission_actor_json='{\"id\":8}' WHERE id=$run");
+                    } elseif($reason==='stopped')$p->exec('UPDATE agents SET isolated=1 WHERE id=1');
+                    elseif($reason==='capability_changed'){
+                        $p->exec($layout==='stored_platform'
+                            ?"UPDATE agents SET os_name='Managed endpoint',platform='unknown',agent_version='1.26.12' WHERE id=1"
+                            :"UPDATE agents SET os_name='Linux',agent_version='1.26.12' WHERE id=1");
+                    } else {
+                        $p->exec("INSERT INTO endpoint_shell_preferences VALUES(1,10,'synthetic-subject-7','{\"execution_guard\":\"deny\"}')");
+                        $p->exec("INSERT INTO jobs(agent_id,created_by,job_type,payload,status,picked_at)
+                            VALUES(1,7,'powershell','synthetic unresolved','expired','2020-01-01')");
+                    }
+                    if($mode!=='held' && $hidden){$p->exec('RENAME TABLE src_preview_decisions TO automation_approval_decisions');$hidden=false;}
+                    if($mode==='resolved'){
+                        if($reason==='script_review_required')sra_approve();
+                        elseif($reason==='script_version_changed'){$p->exec('UPDATE scripts SET version=1 WHERE id=3');sra_approve();}
+                        elseif($reason==='admission_access_changed')$p->exec("UPDATE users SET role='admin' WHERE id=8");
+                        elseif($reason==='stopped')$p->exec('UPDATE agents SET isolated=0 WHERE id=1');
+                        elseif($reason==='capability_changed')$p->exec($layout==='stored_platform'
+                            ?"UPDATE agents SET platform='windows' WHERE id=1":"UPDATE agents SET os_name='Windows 11' WHERE id=1");
+                        elseif($reason==='execution_guard_deny')$p->exec("UPDATE endpoint_shell_preferences SET tool_restrictions_json='{\"execution_guard\":\"allow\"}'");
+                    } elseif($mode==='withdrawn')sra_approve(1,3,'rejected');
+                    // Run-wide holds apply to siblings too, so seed the same recorded reason there.
+                    if(in_array($reason,['script_review_required','script_version_changed','script_approval_unavailable','admission_access_changed'],true))
+                        $p->prepare('UPDATE script_run_targets SET reason_code=? WHERE run_id=?')->execute([$reason,$run]);
+                    $changed=$mode==='withdrawn'||($mode==='resolved'&&!$paused);
+                    $expected=$mode==='withdrawn'?'script_withdrawn':($changed?'':$reason);
+                    $label=$layout.' '.$reason.' '.$mode.($paused?' paused':' active');
+                    src_preview_review($probe,$run,$label,$changed,$expected,$mode==='withdrawn'?'not_started':'pending');
+                    if($paused && $mode==='resolved'){
+                        $continued=script_run_resume($probe,$run,7,src_revision($run));
+                        $counts=script_run_reconcile_tenant($probe);
+                        srm_check($continued['ok'] && srm_row('script_runs',$run)['paused_at']===null
+                            && $counts['internal_error']===0 && srm_targets($run)[0]['reason_code']===''
+                            && script_run_heartbeat_hint($p,srm_row('agents',1))===1,
+                            $label.': continuation permits resolved wait recovery',['continuation'=>$continued,'counts'=>$counts]);
+                    }
+                    if($reason==='capability_changed' && $mode==='resolved' && !$paused){
+                        // Read the actual preview SQL's agent object, including fields with no current script version floor.
+                        $sql=array_values(array_filter($probe->statements,static fn(string $sql):bool=>str_contains($sql,'AS reconcile_targets')))[0];
+                        $q=$p->prepare($sql);$q->execute([1,$run]);$row=$q->fetch();
+                        $evidence=json_decode($row['reconcile_targets'],true,512,JSON_THROW_ON_ERROR);
+                        $agent=array_values(array_filter($evidence,static fn(array $item):bool=>(int)$item['target']['agent_id']===1))[0]['agent'];
+                        $lockedAgent=srm_row('agents',1);
+                        foreach(['id','client_id','is_archived','agent_uid','auth_token_hash','isolated','os_name','agent_version','capabilities_json','platform']as$field)
+                            srm_check(array_key_exists($field,$agent)===array_key_exists($field,$lockedAgent)
+                                && ($agent[$field]??null)===($lockedAgent[$field]??null),$label.': complete agent field '.$field,
+                                ['field'=>$field,'preview_value'=>$agent[$field]??null,'locked_value'=>$lockedAgent[$field]??null]);
+                        $p->exec("UPDATE script_run_targets SET reason_code='capability_changed' WHERE run_id=$run AND agent_id=1");
+                        $counts=script_run_reconcile_tenant($probe);
+                        srm_check($counts['examined']===1 && $counts['changed']===1 && $counts['internal_error']===0
+                            && srm_targets($run)[0]['reason_code']==='', $label.': actual cron clears the capability hold',['counts'=>$counts]);
+                        srm_check(script_run_heartbeat_hint($p,srm_row('agents',1))===1 && sra_claim()!==null,
+                            $label.': cron recovery makes the held computer claimable',srr_snapshot($run));
+                    }
+                } finally {if($hidden)$p->exec('RENAME TABLE src_preview_decisions TO automation_approval_decisions');}
+            }
+        }
+        if($layout==='stored_platform')foreach([null,'linux']as$platform){
+            src_reset();sra_approve();$run=sra_seed();
+            $p->prepare('UPDATE agents SET platform=? WHERE id=1')->execute([$platform]);
+            $p->exec("UPDATE script_run_targets SET reason_code='capability_changed' WHERE run_id=$run AND agent_id=1");
+            src_preview_review($probe,$run,'explicit '.($platform??'NULL').' platform cannot borrow Windows OS name',false,'capability_changed');
+        }
+    } finally {
+        unset($probe);
+        if($layout==='stored_platform')$p->exec('ALTER TABLE agents DROP COLUMN platform');
+    }
+}
 unset($probe);src_reset();sra_switch(false);

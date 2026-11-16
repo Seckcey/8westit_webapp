@@ -111,3 +111,32 @@ test('control races use the existing isolated CI harness and keep statement-leve
   assert.doesNotMatch(controls, /UPDATE jobs|INSERT INTO jobs/);
   assert.match(read('portal/tests/script_run_writer_scan_test.php'), /controls reuse reviewed writers and have no file exemption/);
 });
+
+test('cron preview retains every agent field used by locked pending and capability checks', () => {
+  const preview = controls.slice(controls.indexOf('function script_run_reconcile_needed('), controls.indexOf('function script_run_pending_review('));
+  for (const field of ['id', 'client_id', 'is_archived', 'agent_uid', 'auth_token_hash', 'isolated',
+    'os_name', 'platform', 'agent_version']) {
+    assert.match(preview, new RegExp(`'${field}',\\s*a\\.${field}\\b`), field);
+  }
+  assert.match(preview, /'capabilities_json',CAST\(a\.capabilities_json AS CHAR\)/);
+  assert.match(preview, /new WeakMap/);
+  assert.match(preview, /SELECT platform FROM agents LIMIT 0/);
+  assert.match(preview, /\$platformFields\[\$pdo\] = ''/);
+  const recheck = controls.slice(controls.indexOf('function script_run_recheck_wait('), controls.indexOf('function script_run_apply_pending_review('));
+  assert.ok(recheck.indexOf("$run['paused_at'] !== null") < recheck.indexOf("$reason === 'stopped'"));
+  assert.match(recheck, /if \(\$run\['paused_at'\] !== null\) return \$reason/);
+});
+
+test('every persisted claim hold has a preview versus locked MySQL regression', () => {
+  const admission = read('portal/lib/script_run_admission.php');
+  const reasons = admission.match(/st\.reason_code NOT IN \(([^)]+)\)/)[1].match(/'[^']+'/g);
+  const cases = read('portal/tests/script_run_controls_mysql_cases.php');
+  const matrix = cases.slice(cases.indexOf('// Brief 5:'));
+  for (const reason of reasons) assert.ok(matrix.includes(reason), `missing preview case for ${reason}`);
+  assert.ok(matrix.includes("['legacy','stored_platform']"));
+  assert.ok(matrix.includes("['held','resolved','withdrawn']"));
+  assert.ok(matrix.includes('[false,true]as$paused'));
+  assert.match(cases, /\$needed=script_run_reconcile_needed\(\$probe,\$run\)/);
+  assert.match(cases, /\$review=script_run_reconcile\(\$probe,\$run\)/);
+  assert.match(cases, /!\$review\['changed'\] \|\| \$needed/);
+});
