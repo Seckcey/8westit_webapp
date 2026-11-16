@@ -73,7 +73,7 @@ test('the agent installs only the manifest-named, size/hash-checked, pin-signed 
     AGENT.indexOf('private static bool SignatureMatchesPin('));
   assert.match(verified, /installer\.Length != m\.Bytes/, 'size checked on the held handle against the manifest');
   assert.match(verified, /actual != m\.Sha256/, 'SHA-256 checked against the manifest');
-  assert.match(verified, /SignatureMatchesPin\(installer\)/, 'signer pin checked while the source handle stays open');
+  assert.match(verified, /SignatureMatchesPin\(installer, out error\)/, 'signer pin checked while the source handle stays open and its refusal reason is preserved');
   const pin = AGENT.slice(AGENT.indexOf('private static bool SignatureMatchesPin('), AGENT.indexOf('private static bool WinTrustValid('));
   assert.match(pin, /typeof\(LanDeployer\)\.Assembly\.Location/, 'the pin is the certificate that signed this agent');
   assert.match(pin, /SignerMatchesPin\(/);
@@ -113,7 +113,7 @@ test('verified installer bytes stay protected through every target copy', () => 
   assert.match(AGENT, /ProtectedRuntimeStaging\.TryValidateLaunchPathForExecution\(msiPath/);
   assert.match(AGENT, /new FileStream\(path, FileMode\.Open, FileAccess\.Read, FileShare\.Read\)/);
   assert.match(AGENT, /Sha256Of\(installer\)/);
-  assert.match(AGENT, /WinTrustValid\(installer\.Name, installer\.SafeFileHandle\.DangerousGetHandle\(\)\)/);
+  assert.match(AGENT, /WinTrustValid\(installer\.Name, installer\.SafeFileHandle\.DangerousGetHandle\(\), out var trustError\)/);
   assert.match(AGENT, /CopyInstaller\(installer, destination\)/);
   assert.ok(!/File\.Copy\(|File\.Move\(/.test(AGENT), 'the verified source is never reopened or moved for a copy');
 });
@@ -125,8 +125,19 @@ test('target staging is created atomically with its protected ACL and never adop
   assert.match(AGENT, /RequireNewTargetDirectory\(CreateTargetDirectory\(staging\.Directory\)\)/);
   assert.match(AGENT, /if \(createError != 0\) throw new Win32Exception\(createError\)/);
   assert.match(AGENT, /new FileStream\(staging\.Msi, FileMode\.CreateNew/);
-  assert.match(AGENT, /if \(directoryCreated && !TryCleanupTargetStaging\(staging\.Directory, staging\.Msi, msiCreated\)\)/);
-  assert.match(AGENT, /if \(msiCreated\) File\.Delete\(msi\);\s+Directory\.Delete\(directory, recursive: false\)/);
+  assert.match(AGENT, /if \(directoryCreated && !TryCleanupTargetStaging\(staging\.Directory, staging\.Msi, msiCreated, markerCreated\)\)/);
+  assert.match(AGENT, /if \(msiCreated\) File\.Delete\(msi\);\s+if \(markerCreated\) File\.Delete\(Path\.Combine\(directory, LanDeployStaging\.MarkerName\)\);\s+Directory\.Delete\(directory, recursive: false\)/);
+});
+
+test('revocation refusal and the prompt handle list are wired into the production boundaries', () => {
+  assert.match(AGENT, /Revocation = 1,[\s\S]*?Flags = 0x80/, 'the whole-chain revocation policy is unchanged');
+  assert.match(AGENT, /return SignatureTrustAccepted\(WinVerifyTrust\(/, 'the tested status decision controls the real trust check');
+  assert.match(AGENT, /new LanDeployPromptHandles\(hInput, hWrite\)/);
+  assert.match(AGENT, /si\.StartupInfo\.cb = Marshal\.SizeOf\(typeof\(STARTUPINFOEX\)\)/);
+  assert.match(AGENT, /si\.lpAttributeList = inherited\.AttributeList/);
+  assert.match(AGENT, /true, CREATE_NO_WINDOW \| EXTENDED_STARTUPINFO_PRESENT/);
+  assert.match(AGENT, /finally\s*\{\s*inherited\?\.Dispose\(\)/);
+  assert.ok(!AGENT.includes('GetStdHandle('), 'service standard handles are not borrowed for the child');
 });
 
 test('WMI resolves the package under the target Windows directory through the install scope', () => {
