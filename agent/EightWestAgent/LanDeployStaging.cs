@@ -26,7 +26,7 @@ namespace EightWest.Agent
         public static readonly TimeSpan MinimumAge = TimeSpan.FromDays(1);
         public const int MaxInspected = 128, MaxReclaimed = 16;
         private const string MarkerVersion = "Milepost LAN deploy v1\n";
-        private const uint DeleteAccess = 0x10000, ReadAttributes = 0x80, GenericRead = 0x80000000;
+        private const uint DeleteAccess = 0x10000, ReadAttributes = 0x80, GenericRead = 0x80000000, GenericWrite = 0x40000000;
         private const uint OpenReparsePoint = 0x00200000, BackupSemantics = 0x02000000;
 
         private static bool IsOwnedName(string path, bool remoteFolder) => Regex.IsMatch(Path.GetFileName(path),
@@ -44,15 +44,42 @@ namespace EightWest.Agent
         /// <summary>Called only after this attempt created its protected folder or fresh local MSI.</summary>
         public static void MarkCreated(string root, string path, bool remoteFolder, DateTime nowUtc)
         {
+            CreateMarker(root, path, remoteFolder, nowUtc, (file, bytes) =>
+            {
+                file.Write(bytes, 0, bytes.Length);
+                file.Flush(true);
+            });
+        }
+
+        // The writer seam lets the harness fail after a real partial write or flush. Keep ownership
+        // of the native handle outside FileStream so even a failed Dispose can be cleaned up.
+        private static void CreateMarker(string root, string path, bool remoteFolder, DateTime nowUtc,
+            Action<FileStream, byte[]> write)
+        {
             if (!IsDirectChild(root, path) || !IsOwnedName(path, remoteFolder))
                 throw new InvalidOperationException("Invalid LAN staging path.");
             using (PinDirectories(remoteFolder ? path : root))
-            using (var file = new FileStream(MarkerPath(path, remoteFolder), FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (var marker = CreateFileW(MarkerPath(path, remoteFolder), GenericWrite | DeleteAccess,
+                0, IntPtr.Zero, 1, OpenReparsePoint, IntPtr.Zero)) // CREATE_NEW; never adopt an existing marker.
             {
-                var bytes = Encoding.UTF8.GetBytes(MarkerVersion + Path.GetFileName(path) + "\n"
-                    + nowUtc.ToUniversalTime().Ticks.ToString(CultureInfo.InvariantCulture));
-                file.Write(bytes, 0, bytes.Length);
-                file.Flush(true);
+                if (marker.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
+                try
+                {
+                    using (var streamHandle = new SafeFileHandle(marker.DangerousGetHandle(), ownsHandle: false))
+                    using (var file = new FileStream(streamHandle, FileAccess.Write))
+                    {
+                        var bytes = Encoding.UTF8.GetBytes(MarkerVersion + Path.GetFileName(path) + "\n"
+                            + nowUtc.ToUniversalTime().Ticks.ToString(CultureInfo.InvariantCulture));
+                        write(file, bytes);
+                    }
+                }
+                catch
+                {
+                    // Remove precisely the file just created, including a partial marker. A path
+                    // reopen after closing it could delete a replacement belonging to someone else.
+                    DeleteByHandle(marker);
+                    throw;
+                }
             }
         }
 

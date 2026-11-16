@@ -140,6 +140,26 @@ test('revocation refusal and the prompt handle list are wired into the productio
   assert.ok(!AGENT.includes('GetStdHandle('), 'service standard handles are not borrowed for the child');
 });
 
+test('best-effort reclaim cannot pin system folders across the target copy or install', () => {
+  const attempt = AGENT.slice(AGENT.indexOf('private static TargetOutcome AttemptInstall('),
+    AGENT.indexOf('public static bool TryCleanupTargetStaging('));
+  assert.match(attempt, /LanDeployStaging\.ReclaimOld\(staging\.Root, true, DateTime\.UtcNow, Log\.Info\);/);
+  assert.ok(!/PinDirectories|stagingRootPins/.test(attempt), 'only the short-lived reclaim and marker operations own pins');
+  assert.ok(attempt.indexOf('ReclaimOld(') < attempt.indexOf('CreateTargetDirectory('));
+  assert.ok(attempt.indexOf('MarkCreated(') < attempt.indexOf('CopyInstaller('));
+});
+
+test('the credential reader is never inheritable and only child ends are enabled immediately before launch', () => {
+  const prompt = AGENT.slice(AGENT.indexOf('private static bool TryPromptForCreds('),
+    AGENT.indexOf('private static string DrainPipe('));
+  assert.match(prompt, /LanDeployPromptHandles\.CreatePipe\(out hRead, out hWrite\);/);
+  assert.match(prompt, /LanDeployPromptHandles\.CreatePipe\(out hInput, out hInputWrite\);/);
+  assert.ok(!/bInheritHandle\s*=\s*true|SetHandleInformation/.test(prompt), 'the parent never enables its own pipe ends');
+  assert.match(prompt, /inherited\.EnableInheritance\(\);[^\n]*\n\s*if \(!CreateProcessAsUser/);
+  assert.match(prompt, /CloseHandle\(hWrite\); hWrite = IntPtr\.Zero;\s+CloseHandle\(hInput\); hInput = IntPtr\.Zero;/,
+    'the parent closes both inheritable child ends immediately after launch');
+});
+
 test('WMI resolves the package under the target Windows directory through the install scope', () => {
   const wmi = AGENT.slice(AGENT.indexOf('private static WmiResult WmiProductInstall('),
     AGENT.indexOf('/* ================= one-time interactive credential prompt'));

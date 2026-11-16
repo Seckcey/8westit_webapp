@@ -1040,7 +1040,6 @@ namespace EightWest.Agent
             bool directoryCreated = false;
             bool msiCreated = false;
             bool markerCreated = false;
-            IDisposable stagingRootPins = null;
             TargetOutcome outcome = null;
             try
             {
@@ -1062,7 +1061,8 @@ namespace EightWest.Agent
                     connected = true;
                 }
 
-                stagingRootPins = LanDeployStaging.PinDirectories(staging.Root);
+                // Reclaim owns its short-lived pins and contains access/sharing failures. Never
+                // pin admin$ or Temp across the copy or the potentially long WMI install.
                 LanDeployStaging.ReclaimOld(staging.Root, true, DateTime.UtcNow, Log.Info);
                 // Apply the protected DACL IN the atomic create operation, never afterwards.
                 // An existing name is a failure; do not adopt it, overwrite it, or clean it up.
@@ -1107,7 +1107,6 @@ namespace EightWest.Agent
                     if (outcome != null) outcome.StagedFolderLeft = true;
                     Log.Warn("lan_deploy " + ip + ": staged folder left");
                 }
-                stagingRootPins?.Dispose();
                 if (connected) try { WNetCancelConnection2(share, 0, true); } catch { }
             }
         }
@@ -1358,13 +1357,11 @@ namespace EightWest.Agent
                 if (!DuplicateTokenEx(hToken, TOKEN_ALL_ACCESS, IntPtr.Zero, SecurityImpersonation, TokenPrimary, out hDup))
                 { Log.Warn("lan_deploy: DuplicateTokenEx failed (win32 " + Marshal.GetLastWin32Error() + ")."); return false; }
 
-                // Anonymous pipe: the child inherits the WRITE end as its stdout; our READ end
-                // is marked non-inherited so nothing else can hold it open.
-                var sa = new SECURITY_ATTRIBUTES { nLength = Marshal.SizeOf(typeof(SECURITY_ATTRIBUTES)), bInheritHandle = true };
-                if (!CreatePipe(out hRead, out hWrite, ref sa, 0)) return false;
-                if (!SetHandleInformation(hRead, HANDLE_FLAG_INHERIT, 0)) return false;
+                // All ends start non-inheritable, so another thread's process launch can never
+                // inherit the parent's credential reader, even during pipe creation.
+                LanDeployPromptHandles.CreatePipe(out hRead, out hWrite);
                 // CredUI never consumes stdin. Supply an EOF pipe, never the service's own stdin.
-                if (!CreatePipe(out hInput, out hInputWrite, ref sa, 0)) return false;
+                LanDeployPromptHandles.CreatePipe(out hInput, out hInputWrite);
                 CloseHandle(hInputWrite); hInputWrite = IntPtr.Zero;
                 inherited = new LanDeployPromptHandles(hInput, hWrite);
 
@@ -1378,12 +1375,14 @@ namespace EightWest.Agent
                 si.lpAttributeList = inherited.AttributeList;
 
                 var exe = Process.GetCurrentProcess().MainModule.FileName;
+                inherited.EnableInheritance(); // Only the child's two ends, immediately before launch.
                 if (!CreateProcessAsUser(hDup, exe, new StringBuilder("\"" + exe + "\" credprompt"), IntPtr.Zero, IntPtr.Zero,
                         true, CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT, IntPtr.Zero, null, ref si, out pi))
                 { Log.Warn("lan_deploy: CreateProcessAsUser failed (win32 " + Marshal.GetLastWin32Error() + ")."); return false; }
 
                 // Our copy of the write end must close so the reader sees EOF once the child exits.
                 CloseHandle(hWrite); hWrite = IntPtr.Zero;
+                CloseHandle(hInput); hInput = IntPtr.Zero;
 
                 // 3-minute cap: an ignored prompt must not stall the job. On timeout the child
                 // is killed — its pipe handle then closes, so the drain below always ends.
@@ -1532,7 +1531,6 @@ namespace EightWest.Agent
         private const uint CREATE_NO_WINDOW = 0x08000000;
         private const uint EXTENDED_STARTUPINFO_PRESENT = 0x00080000;
         private const int STARTF_USESTDHANDLES = 0x00000100;
-        private const uint HANDLE_FLAG_INHERIT = 0x00000001;
 
         private const uint CREDUI_FLAGS_GENERIC_CREDENTIALS = 0x1;
         private const uint CREDUI_FLAGS_DO_NOT_PERSIST = 0x2;
@@ -1602,13 +1600,6 @@ namespace EightWest.Agent
             StringBuilder lpCommandLine, IntPtr lpProcessAttributes, IntPtr lpThreadAttributes,
             bool bInheritHandles, uint dwCreationFlags, IntPtr lpEnvironment,
             string lpCurrentDirectory, ref STARTUPINFOEX lpStartupInfo, out PROCESS_INFORMATION lpProcessInformation);
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool CreatePipe(out IntPtr hReadPipe, out IntPtr hWritePipe,
-            ref SECURITY_ATTRIBUTES lpPipeAttributes, uint nSize);
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool SetHandleInformation(IntPtr hObject, uint dwMask, uint dwFlags);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern uint WaitForSingleObject(IntPtr hHandle, uint dwMilliseconds);

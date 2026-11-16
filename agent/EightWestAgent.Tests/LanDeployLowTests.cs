@@ -45,6 +45,8 @@ namespace EightWest.Agent.Tests
             Directory.CreateDirectory(outside);
             try
             {
+                ReclaimFailure(scratch, now, check);
+                MarkerFailure(root, now, check);
                 var unmarked = Stage(root, true, old);
                 File.Delete(Path.Combine(unmarked, LanDeployStaging.MarkerName));
                 Age(unmarked, true, old);
@@ -185,6 +187,81 @@ namespace EightWest.Agent.Tests
 
         private static string Package(string folder) => Path.Combine(folder, LanDeployStaging.PackageName);
 
+        private static void ReclaimFailure(string scratch, DateTime now, Action<bool, string> check)
+        {
+            var root = Path.Combine(scratch, "sharing-failure");
+            Directory.CreateDirectory(root);
+            var log = new System.Collections.Generic.List<string>();
+            using (var busyRoot = CreateFileW(root, 0x81, 0, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero))
+            {
+                if (busyRoot.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
+                foreach (var remote in new[] { false, true })
+                    check(LanDeployStaging.ReclaimOld(root, remote, now, log.Add) == 0
+                        && log.Last().Contains("staging reclaim deferred"),
+                        "a real root-pin sharing failure is contained before " + (remote ? "target" : "local") + " staging");
+            }
+
+            // Continue the staging/copy boundary after the failed best-effort pass. No SMB or WMI
+            // is invoked; the repo guard also keeps an outer pin out of the real AttemptInstall.
+            var source = Stage(root, false, now);
+            var target = Path.Combine(root, "milepost-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(target);
+            LanDeployStaging.MarkCreated(root, target, true, now);
+            using (var writableRoot = CreateFileW(root, 0x40000000, 7, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero))
+                check(!writableRoot.IsInvalid, "reclaim and marker creation leave no system-folder pins across copy/install");
+            using (var installer = LanDeployer.OpenInstallerForVerification(source))
+            using (var destination = new FileStream(Package(target), FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                LanDeployer.CopyInstaller(installer, destination);
+            check(File.ReadAllText(Package(target)) == "synthetic installer"
+                && LanDeployer.TryCleanupTargetStaging(target, Package(target), true, true),
+                "a failed reclaim still permits new staging, verified-stream copy and attempt cleanup");
+        }
+
+        private static void MarkerFailure(string root, DateTime now, Action<bool, string> check)
+        {
+            var createMarker = typeof(LanDeployStaging).GetMethod("CreateMarker", BindingFlags.Static | BindingFlags.NonPublic);
+            var cleanupLocal = typeof(LanDeployer).GetMethod("CleanupLocalInstaller", BindingFlags.Static | BindingFlags.NonPublic);
+            foreach (var folder in new[] { false, true })
+            {
+                foreach (var failAfterFlush in new[] { false, true })
+                {
+                    var path = Stage(root, folder, now);
+                    var marker = folder ? Path.Combine(path, LanDeployStaging.MarkerName) : path + LanDeployStaging.LocalMarkerSuffix;
+                    File.Delete(marker);
+                    var failed = false;
+                    Action<FileStream, byte[]> write = (file, bytes) =>
+                    {
+                        file.Write(bytes, 0, failAfterFlush ? bytes.Length : 1);
+                        file.Flush(true);
+                        throw new IOException(failAfterFlush ? "injected flush failure" : "injected partial write failure");
+                    };
+                    try { createMarker.Invoke(null, new object[] { root, path, folder, now, write }); }
+                    catch (TargetInvocationException ex) when (ex.InnerException is IOException) { failed = true; }
+                    check(failed && !File.Exists(marker) && File.Exists(folder ? Package(path) : path),
+                        "a failed " + (failAfterFlush ? "flush" : "partial write") + " removes only the new "
+                        + (folder ? "target marker" : "local sidecar") + " through its original handle");
+                    if (folder)
+                        check(LanDeployer.TryCleanupTargetStaging(path, Package(path), true, false) && !Directory.Exists(path),
+                            "target failure cleanup removes the folder even though markerCreated stayed false");
+                    else
+                    {
+                        cleanupLocal.Invoke(null, new object[] { path, false });
+                        check(!File.Exists(path) && !File.Exists(marker),
+                            "local failure cleanup leaves no MSI or partial sidecar when markerCreated stayed false");
+                    }
+                }
+
+                var collision = Stage(root, folder, now);
+                var existing = folder ? Path.Combine(collision, LanDeployStaging.MarkerName) : collision + LanDeployStaging.LocalMarkerSuffix;
+                File.WriteAllText(existing, "pre-existing marker: keep");
+                var refused = false;
+                try { LanDeployStaging.MarkCreated(root, collision, folder, now); }
+                catch (Win32Exception) { refused = true; }
+                check(refused && File.ReadAllText(existing) == "pre-existing marker: keep",
+                    "failed CREATE_NEW never deletes or overwrites a pre-existing " + (folder ? "target marker" : "local sidecar"));
+            }
+        }
+
         private static string Stage(string root, bool folder, DateTime created)
         {
             var path = Path.Combine(root, (folder ? "milepost-" : "lan-deploy-") + Guid.NewGuid().ToString("N") + (folder ? "" : ".msi"));
@@ -226,10 +303,10 @@ namespace EightWest.Agent.Tests
             var security = new SecurityAttributes { Size = Marshal.SizeOf(typeof(SecurityAttributes)), Inherit = true };
             try
             {
-                if (!CreatePipe(out input, out inputWrite, ref security, 0)
-                    || !CreatePipe(out outputRead, out output, ref security, 0)
-                    || !SetHandleInformation(outputRead, 1, 0)) throw new Win32Exception(Marshal.GetLastWin32Error());
-                CloseHandle(inputWrite); inputWrite = IntPtr.Zero;
+                LanDeployPromptHandles.CreatePipe(out input, out inputWrite);
+                LanDeployPromptHandles.CreatePipe(out outputRead, out output);
+                check(new[] { input, inputWrite, outputRead, output }.All(h => !IsInheritable(h)),
+                    "the real prompt pipe factory creates every end non-inheritable, including both parent ends");
                 sentinel = CreateEventW(ref security, true, false, null);
                 if (sentinel == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
                 var rejected = false;
@@ -247,18 +324,25 @@ namespace EightWest.Agent.Tests
                         Attributes = inherited.AttributeList };
                     var exe = Assembly.GetExecutingAssembly().Location;
                     var command = new StringBuilder("\"" + exe + "\" --lan-prompt-handles-child " + sentinel.ToInt64().ToString(CultureInfo.InvariantCulture));
+                    check(!IsInheritable(input) && !IsInheritable(output),
+                        "building the handle list does not expose even the child ends before launch");
+                    inherited.EnableInheritance();
+                    check(IsInheritable(input) && IsInheritable(output) && !IsInheritable(inputWrite) && !IsInheritable(outputRead),
+                        "launch enables only the two child ends; the parent's credential reader and stdin writer never inherit");
+                    CloseHandle(inputWrite); inputWrite = IntPtr.Zero;
                     check(!CreateProcessW(exe + ".missing", new StringBuilder("missing"), IntPtr.Zero, IntPtr.Zero,
                         true, 0x08080000, IntPtr.Zero, null, ref startup, out process)
                         && process.Process == IntPtr.Zero && process.Thread == IntPtr.Zero,
                         "a failed child launch leaves no child handles and the attribute list can still be disposed");
                     if (!CreateProcessW(exe, command, IntPtr.Zero, IntPtr.Zero, true, 0x08080000,
                         IntPtr.Zero, null, ref startup, out process)) throw new Win32Exception(Marshal.GetLastWin32Error());
+                    CloseHandle(output); output = IntPtr.Zero;
+                    CloseHandle(input); input = IntPtr.Zero;
                     check(inherited.AttributeList != IntPtr.Zero, "the initialized handle list remains alive through child creation");
                     inherited.Dispose();
                     inherited.Dispose();
                     check(inherited.AttributeList == IntPtr.Zero, "handle-list disposal releases its buffers and is idempotent");
                 }
-                CloseHandle(output); output = IntPtr.Zero;
                 var exited = WaitForSingleObject(process.Process, 10000) == 0;
                 if (!exited) { TerminateProcess(process.Process, 99); WaitForSingleObject(process.Process, 5000); }
                 check(exited, "a local child using the prompt handle list exits within its deadline");
@@ -288,6 +372,12 @@ namespace EightWest.Agent.Tests
             return 0;
         }
 
+        private static bool IsInheritable(IntPtr handle)
+        {
+            if (!GetHandleInformation(handle, out var flags)) throw new Win32Exception(Marshal.GetLastWin32Error());
+            return (flags & 1) != 0;
+        }
+
         [StructLayout(LayoutKind.Sequential)] private struct SecurityAttributes { public int Size; public IntPtr Descriptor; public bool Inherit; }
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         private struct StartupInfo
@@ -298,8 +388,7 @@ namespace EightWest.Agent.Tests
         }
         [StructLayout(LayoutKind.Sequential)] private struct StartupInfoEx { public StartupInfo Info; public IntPtr Attributes; }
         [StructLayout(LayoutKind.Sequential)] private struct ProcessInfo { public IntPtr Process, Thread; public uint ProcessId, ThreadId; }
-        [DllImport("kernel32.dll", SetLastError = true)] private static extern bool CreatePipe(out IntPtr read, out IntPtr write, ref SecurityAttributes security, uint size);
-        [DllImport("kernel32.dll", SetLastError = true)] private static extern bool SetHandleInformation(IntPtr handle, uint mask, uint flags);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetHandleInformation(IntPtr handle, out uint flags);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern IntPtr CreateEventW(ref SecurityAttributes security, bool manual, bool initial, string name);
         [DllImport("kernel32.dll")] private static extern bool SetEvent(IntPtr handle);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
