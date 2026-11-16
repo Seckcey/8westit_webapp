@@ -23,7 +23,10 @@ const MP_SNMP_HEALTH_PILOT_USAGE='usage: sudo php /srv/8west/apps/milepost/curre
     .' | enable-discovery (retired: refused; use enable-scanning, then Network > Device scan in Milepost)'
     .' | disable-discovery (same scope arguments) [--discovery-profile=ID ...] --confirm=DISABLE_SNMP_DISCOVERY_BESIDE_ADMITTED_HEALTH'
     .' | enable-scanning (same scope arguments) --confirm=ENABLE_SNMP_SCANNING_ALL_CLIENTS | --check'
-    .' | disable-scanning (same scope arguments) --confirm=DISABLE_SNMP_SCANNING_ALL_CLIENTS';
+    .' | disable-scanning (same scope arguments) --confirm=DISABLE_SNMP_SCANNING_ALL_CLIENTS'
+    .' | move-collector --tenant-id=N --client-id=N --from-agent-id=N --to-agent-id=N'
+    .' --target=PROFILE_ID:COLLECTOR_ID:DEVICE_ID:PRIVATE_IP [--target=...] [--source-retired]'
+    .' [--confirm=MOVE_SNMP_COLLECTORS_TO_REPLACEMENT_AGENT (otherwise dry run)]';
 const MP_SNMP_DISCOVERY_MODES=['enable-discovery','disable-discovery'];
 /* The server-wide scanning switch beside admitted health; what is scanned is each client's consent. */
 const MP_SNMP_SCANNING_MODES=['enable-scanning','disable-scanning'];
@@ -57,9 +60,13 @@ function snmp_health_pilot_cli_parse(array$argv):?array
     $mode=(string)($argv[1]??'');
     $extra=MP_SNMP_HEALTH_EXTRA_MODES[$mode]??null;$scan=in_array($mode,MP_SNMP_DISCOVERY_MODES,true);
     $scanning=in_array($mode,MP_SNMP_SCANNING_MODES,true);
-    if(!in_array($mode,['audit','start','audit-monitoring','start-monitoring','stop'],true)&&$extra===null&&!$scan&&!$scanning)return null;
-    $single=[];$targets=[];$automatic=false;$check=false;$profiles=[];$ranges=[];
+    $move=$mode==='move-collector';
+    if(!in_array($mode,['audit','start','audit-monitoring','start-monitoring','stop'],true)&&$extra===null&&!$scan&&!$scanning&&!$move)return null;
+    $single=[];$targets=[];$automatic=false;$check=false;$profiles=[];$ranges=[];$sourceRetired=false;
     foreach(array_slice($argv,2)as$arg){
+        if($arg==='--source-retired'){
+            if(!$move||$sourceRetired)return null;$sourceRetired=true;continue;
+        }
         if($arg==='--automatic'){
             if($automatic||$mode!=='stop')return null;$automatic=true;continue;
         }
@@ -79,9 +86,19 @@ function snmp_health_pilot_cli_parse(array$argv):?array
             if($mode!=='enable-discovery'||preg_match('/^\d{1,3}(\.\d{1,3}){3}\/\d{1,2}$/D',$value)!==1||count($ranges)>=16)return null;
             $ranges[]=$value;continue;
         }
-        $allowed=['tenant-id','client-id','agent-id','duration-hours','confirm'];if($mode==='enable-discovery')$allowed[]='approver-user-id';
+        $allowed=$move?['tenant-id','client-id','from-agent-id','to-agent-id','confirm']
+            :['tenant-id','client-id','agent-id','duration-hours','confirm'];if($mode==='enable-discovery')$allowed[]='approver-user-id';
         if(!in_array($key,$allowed,true)||isset($single[$key]))return null;
         $single[$key]=$value;
+    }
+    if($move){
+        foreach(['tenant-id','client-id','from-agent-id','to-agent-id']as$key)
+            if(filter_var($single[$key]??null,FILTER_VALIDATE_INT)===false||(int)$single[$key]<=0)return null;
+        if((int)$single['from-agent-id']===(int)$single['to-agent-id']||$targets===[]
+            ||(isset($single['confirm'])&&$single['confirm']!=='MOVE_SNMP_COLLECTORS_TO_REPLACEMENT_AGENT'))return null;
+        return['mode'=>$mode,'spec'=>['tenant_id'=>$single['tenant-id'],'client_id'=>$single['client-id'],
+            'agent_id'=>$single['from-agent-id'],'targets'=>$targets],'automatic'=>false,
+            'move'=>['to_agent_id'=>(int)$single['to-agent-id'],'source_retired'=>$sourceRetired,'apply'=>isset($single['confirm'])]];
     }
     foreach(['tenant-id','client-id','agent-id']as$key)if(!isset($single[$key]))return null;
     if($mode==='start'){
@@ -566,7 +583,8 @@ $parsed=snmp_health_pilot_cli_parse(is_array($_SERVER['argv']??null)?$_SERVER['a
 if($parsed===null){fwrite(STDERR,MP_SNMP_HEALTH_PILOT_USAGE.PHP_EOL);exit(2);}
 $receipt=['kind'=>'milepost-snmp-health-pilot-v1','mode'=>$parsed['mode'],'ok'=>false];
 $ongoing=in_array($parsed['mode'],['audit-monitoring','start-monitoring'],true);
-$audit=in_array($parsed['mode'],['audit','audit-monitoring'],true);
+$audit=in_array($parsed['mode'],['audit','audit-monitoring'],true)
+    ||($parsed['mode']==='move-collector'&&!$parsed['move']['apply']);
 $start=in_array($parsed['mode'],['start','start-monitoring'],true);
 $lock=false;$operationToken='';$stateCreationStarted=false;$timerAttempted=false;$dbAttempted=false;$configAttempted=false;
 $earlyStopRequestToken='';
@@ -586,6 +604,11 @@ try{
         throw new RuntimeException('bootstrap config changed');
     $spec=snmp_health_pilot_spec_sanitize($parsed['spec'],$parsed['mode']==='start');if($spec===null)throw new InvalidArgumentException('invalid invocation');
     $receipt['scope']=['tenant_id'=>$spec['tenant_id'],'client_id'=>$spec['client_id'],'agent_id'=>$spec['agent_id'],'targets'=>$spec['targets']];
+    if($parsed['mode']==='move-collector'){
+        unset($receipt['scope']['agent_id']);
+        $receipt['scope']['from_agent_id']=$spec['agent_id'];$receipt['scope']['to_agent_id']=$parsed['move']['to_agent_id'];
+        $receipt['dry_run']=!$parsed['move']['apply'];$receipt['changed']=false;
+    }
     if($spec['duration_hours']!==null)$receipt['scope']['duration_hours']=$spec['duration_hours'];
     /* Emergency stop is gate-first and independently fail-closed across config, state, DB and timer. */
     if($parsed['mode']==='stop'){
@@ -719,6 +742,18 @@ try{
     if(!snmp_health_pilot_schema_check())throw new RuntimeException('schema refused');
     $pdo=db();if(!snmp_health_pilot_lock($pdo))throw new RuntimeException('pilot lock held');$lock=true;
     $config=is_array($CONFIG??null)?$CONFIG:[];$raw=is_array($config['network_snmp']??null)?$config['network_snmp']:[];
+    if($parsed['mode']==='move-collector'){
+        require_once __DIR__.'/../lib/snmp_collector_move.php';
+        $move=$parsed['move'];
+        $receipt=array_merge($receipt,snmp_health_pilot_move_collectors($pdo,$spec,$move['to_agent_id'],
+            $move['source_retired'],$move['apply'],null,$raw,
+            static fn():bool=>snmp_health_pilot_start_permitted($operationToken)));
+        snmp_health_pilot_unlock($pdo);$lock=false;
+        if($audit||!$receipt['ok']){
+            snmp_health_pilot_operation_lock_release($operationToken);$operationToken='';
+        }else snmp_health_pilot_start_finalize($operationToken,$receipt);
+        snmp_health_pilot_emit($receipt,$receipt['ok']?0:1);
+    }
     $configSource=$lockedConfigSnapshot['source'];$configOn=snmp_health_pilot_config_transition($configSource,false,true);
     $configTransitionReady=is_string($configOn)&&snmp_health_pilot_config_transition($configOn,true,false)===$configSource;
     $extraMode=MP_SNMP_HEALTH_EXTRA_MODES[$parsed['mode']]??null;

@@ -377,6 +377,7 @@ jobs:
           php portal/tests/snmp_health_monitoring_db_test.php
           php portal/tests/snmp_health_rollup_db_test.php
           php portal/tests/snmp_health_pilot_db_test.php
+          php portal/tests/snmp_collector_move_db_test.php
           php portal/tests/snmp_network_alerts_db_test.php
           php portal/tests/snmp_interfaces_db_test.php
           php portal/tests/snmp_lldp_topology_db_test.php
