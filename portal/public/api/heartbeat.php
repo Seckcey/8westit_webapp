@@ -297,6 +297,10 @@ if ($pendingTypes !== []) {
 // The shared resolver below consumes only satisfied one-release selections, under the
 // current tenant/agent lock. Durable holds and their revisions remain unchanged.
 
+if (script_runs_enabled() && script_runs_storage_available(db())) {
+    require_once __DIR__ . '/../../lib/script_run_admission.php';
+    $pending += script_run_heartbeat_hint(db(), $pendingAgent);
+}
 $resp = ['ok' => true, 'pending_jobs' => $pending];
 // Repeat the portal-managed RustDesk identity on every heartbeat. Enrollment is normally a
 // one-time event, so this lets already-fielded agents persist the private relay across service

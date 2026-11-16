@@ -295,5 +295,14 @@
     "alias": "jobs",
     "handling": "canonical_linked",
     "next_slice": "settlement"
+  },
+  {
+    "file": "portal/lib/script_run_admission.php",
+    "context": "script_run_mark_dispatched",
+    "signature": "b168b57050f4c67b1726aeeedc4319fad4132426ed544804f554a4dd2e7531ed",
+    "sql": "update jobs set status='running', picked_at=?, delivered_via='poll' where id=? and agent_id=? and script_run_id=? and status='queued' and picked_at is null",
+    "alias": "jobs",
+    "handling": "canonical_linked",
+    "next_slice": "admission"
   }
 ]

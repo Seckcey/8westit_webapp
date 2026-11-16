@@ -270,7 +270,19 @@ if ($method === 'GET') {
 
     // Close any governed-tool invocation whose linked job just expired (else it stays 'dispatched').
     tool_close_expired_invocations((int)$claimAgent['id']);
-    if (!is_array($job)) json_out(['ok' => true, 'job' => null]);
+    if (!is_array($job)) {
+        // Ordinary transaction and side effects have finished. A linked claim must
+        // start from the tenant/run locks, never inherit the legacy agent/job locks.
+        $runJob = null;
+        try {
+            if (script_runs_enabled() && script_runs_storage_available($pdo)) {
+                require_once __DIR__ . '/../../lib/script_run_admission.php';
+                $runJob = script_run_claim($pdo, $agent);
+            }
+        }
+        catch (Throwable $error) { json_err('Could not claim script run', 503); }
+        json_out(['ok' => true, 'job' => $runJob]);
+    }
     $agent = $claimAgent;
 
     // lan_deploy (PR 2): decrypt the referenced deploy credential INTO the claim response —

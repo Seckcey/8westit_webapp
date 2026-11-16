@@ -38,7 +38,7 @@ test('jobs additions use explicit separate online algorithms and retain rollback
   assert.match(schema, /KEY idx_jobs_script_run_status \(script_run_id, status, picked_at, id\)/);
 });
 
-test('settlement is isolated from foundation; no admission or operator route exists', () => {
+test('settlement is isolated from foundation; admission is isolated and no create route exists', () => {
   const sources = [];
   const walk = dir => {
     for (const entry of fs.readdirSync(path.join(REPO_ROOT, dir), { withFileTypes: true })) {
@@ -49,10 +49,11 @@ test('settlement is isolated from foundation; no admission or operator route exi
   };
   for (const dir of ['portal/lib', 'portal/public', 'portal/cron']) walk(dir);
   for (const file of sources) {
-    if (['portal/lib/script_runs.php', 'portal/lib/script_run_lifecycle.php', 'portal/cron/script_run_reconcile.php'].includes(file)) continue;
+    if (['portal/lib/script_runs.php', 'portal/lib/script_run_lifecycle.php', 'portal/lib/script_run_admission.php', 'portal/cron/script_run_reconcile.php'].includes(file)) continue;
     const source = read(file);
     assert.doesNotMatch(source, /\b(?:FROM|JOIN|INTO|UPDATE)\s+`?script_run(?:s|_targets)\b/i, file);
-    assert.doesNotMatch(source, /\bscript_runs_(?:enabled|storage_available)\s*\(/, file);
+    if (!['portal/public/api/jobs.php', 'portal/public/api/heartbeat.php'].includes(file))
+      assert.doesNotMatch(source, /\bscript_runs_(?:enabled|storage_available)\s*\(/, file);
   }
   assert.doesNotMatch(lib.replace(/\/\*[\s\S]*?\*\//g, ''), /\b(?:require|include)(?:_once)?(?:\s+|\()[^;]*;/);
   assert.doesNotMatch(lib, /\b(?:INSERT|UPDATE|DELETE|ALTER|CREATE)\s+(?:INTO|FROM|TABLE)?\s*(?:jobs|script_run_targets|script_runs)\b/i);

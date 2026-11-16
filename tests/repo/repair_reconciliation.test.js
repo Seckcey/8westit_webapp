@@ -76,7 +76,7 @@ test('assignment continuity is one audited move and follows actual lifecycle act
     assert.ok(page.includes(`'${action}'`),`actual administrator lifecycle ${action} exists`);
     assert.ok(helper.includes(`'${action}'`),`lifecycle ${action} invalidates continuity`);
   }
-  assert.match(helper,/repair_reconciliation_context\(\$pdo,\$jobId,false,true\)/);
+  assert.match(helper,/repair_reconciliation_context\(\$pdo,\$jobId,false,true,\$snapshot\)/);
   assert.match(helper,/repair_reconciliation_context\(\$pdo,\$jobId,true\)/);
   assert.match(helper,/!\$historicalRead \|\| \$fresh/);
 });

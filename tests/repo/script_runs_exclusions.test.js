@@ -23,11 +23,11 @@ test('reviewed inventory covers all 29 direct writers and the joined repair writ
   }
 });
 
-test('canonical settlement writers have individual reviewed signatures', () => {
+test('canonical settlement and admission writers have individual reviewed signatures', () => {
   const canonical = allWriters.filter(r => r.handling === 'canonical_linked');
-  assert.equal(canonical.length, 3);
+  assert.equal(canonical.length, 4);
   for (const row of canonical) {
-    assert.equal(row.file, 'portal/lib/script_run_lifecycle.php');
+    assert.ok(['portal/lib/script_run_lifecycle.php', 'portal/lib/script_run_admission.php'].includes(row.file));
     assert.equal(row.signature, crypto.createHash('sha256').update(row.sql).digest('hex'));
     assert.match(row.sql, /id=\? and agent_id=\? and script_run_id=\?/);
     assert.ok(read(row.file).includes(`function ${row.context}(`));

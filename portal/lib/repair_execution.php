@@ -202,6 +202,14 @@ function repair_execution_staff_session_idle(PDO $pdo,int $agentId,int $sessionI
 
 function repair_execution_reserve(PDO $pdo, int $agentId, int $jobId, string $payload, array $context): void
 {
+    if (script_runs_job_is_linked($pdo, $jobId, $agentId)) {
+        if (!class_exists('ScriptRunAdmission', false) || ScriptRunAdmission::current($pdo) === null) {
+            throw new ScriptRunLinkedJob('Linked job requires the ordered saved-run reservation');
+        }
+        require_once __DIR__ . '/script_run_admission.php';
+        script_run_reserve($pdo, $agentId, $jobId, $payload, $context);
+        return;
+    }
     $q=$pdo->prepare('SELECT client_id FROM agents WHERE id=? AND tenant_id=? FOR UPDATE');
     $q->execute([$agentId,tenant_require()]);
     $client=$q->fetchColumn();
@@ -283,7 +291,11 @@ function repair_execution_origin_authorized(PDO $pdo,array $r,array $job,array $
 /** Current exact approval and scope; the saved body is never replaced by a newer script. */
 function repair_execution_authorized(PDO $pdo, array $r, array $job, array $agent,?int $reservationRun=null): bool
 {
-    if (script_runs_job_is_linked($pdo, (int)($job['id'] ?? 0), (int)$agent['id'])) return false;
+    if (script_runs_job_is_linked($pdo, (int)($job['id'] ?? 0), (int)$agent['id'])) {
+        if (!class_exists('ScriptRunAdmission', false) || ScriptRunAdmission::current($pdo) === null) return false;
+        require_once __DIR__ . '/script_run_admission.php';
+        return saved_script_command_authorized($pdo, $r, $job, $agent);
+    }
     // A cold authenticated agent poll has not loaded the cron driver. Queue
     // approval already needs its staff/assistant/workflow authority helpers.
     if(!empty($r['session_id']))require_once __DIR__.'/westy_diag_driver.php';
@@ -351,7 +363,12 @@ function repair_execution_authorized(PDO $pdo, array $r, array $job, array $agen
 /** Fence the immutable generation/token AND expiry before delivery. Never renew an old owner. */
 function repair_execution_claim(PDO $pdo, int $jobId, int $agentId, ?array $owner = null, ?string $nativeAction = null): bool
 {
-    if (script_runs_job_is_linked($pdo, $jobId, $agentId)) return false;
+    if (script_runs_job_is_linked($pdo, $jobId, $agentId)) {
+        if ($owner !== null || $nativeAction !== null) return false;
+        if (!class_exists('ScriptRunAdmission', false) || ScriptRunAdmission::current($pdo) === null) return false;
+        require_once __DIR__ . '/script_run_admission.php';
+        return script_run_claim_repair($pdo, $jobId, $agentId);
+    }
     if (!$pdo->inTransaction()) throw new LogicException('Repair claim requires a transaction');
     $q=$pdo->prepare('SELECT j.*,a.client_id,a.site_id,a.group_id,a.isolated FROM jobs j JOIN agents a ON a.id=j.agent_id
         WHERE j.id=? AND a.id=? AND a.tenant_id=? AND a.is_archived=0 FOR UPDATE');

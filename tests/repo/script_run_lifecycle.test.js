@@ -49,7 +49,8 @@ test('settlement cannot mint or enable runs and preserves the unrelated timeout'
   assert.ok(post.indexOf('script_run_receive(') < post.indexOf('UPDATE jobs'));
   assert.match(post, /json_out\(script_run_receive\(/);
   const get = api.slice(0, api.indexOf("if ($method === 'POST')"));
-  assert.doesNotMatch(get, /script_run_(receive|cancel|reconcile|claim|create)\s*\(/);
+  assert.doesNotMatch(get, /script_run_(receive|cancel|reconcile|create)\s*\(/);
+  assert.ok(get.indexOf('script_run_claim(') > get.indexOf('job claim commit failed'));
 });
 
 test('cron is CLI-only, includes inactive tenants, and reports bounded counts', () => {
