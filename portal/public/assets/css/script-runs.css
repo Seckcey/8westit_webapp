@@ -21,9 +21,9 @@
 .sr-table{table-layout:fixed;width:100%}.sr-table td,.sr-table th{white-space:normal;overflow-wrap:anywhere;vertical-align:top}
 .sr-table td a{white-space:normal}.sr-state{font-weight:600}.sr-failed{color:var(--red)}.sr-unknown{color:var(--ink)}
 .sr-empty{padding:32px 20px;border:1px dashed var(--line);border-radius:10px;text-align:center;margin-block:20px}
-.sr-fleet-select{display:flex;align-items:center;justify-content:center;width:44px;min-height:28px}
-.cl-c-status:has(.sr-fleet-select){white-space:normal}
-.sr-fleet-select input{accent-color:var(--mp-accent)}
+.sr-computers-select{display:flex;align-items:center;justify-content:center;width:44px;min-height:28px}
+.cl-c-status:has(.sr-computers-select){white-space:normal}
+.sr-computers-select input{accent-color:var(--mp-accent)}
 @media(max-width:640px){
  .sr-card{padding:14px}.sr-compare{grid-template-columns:1fr}.sr-actions{display:block}.sr-actions form,.sr-actions>a{display:block;margin-block:10px}
  .sr-actions button,.sr-actions>.btn{width:100%;min-height:44px}.sr-page select,.sr-page input:not([type=checkbox]),.sr-page button{min-height:44px}
@@ -31,5 +31,5 @@
  .sr-table,.sr-table tbody{display:block}.sr-table tr{display:block;padding:12px;margin-block:12px;border:1px solid var(--line);border-radius:10px}
  .sr-table td{display:grid;grid-template-columns:minmax(75px,28%) minmax(0,1fr);gap:6px;padding:8px 0;border:0}
  .sr-table td::before{content:attr(data-label);font-weight:600;color:var(--ink-3)}.sr-table td>.sr-reason{grid-column:2}
- .sr-table td a{min-height:44px;display:inline-flex;align-items:center}.sr-page input[type=checkbox]{min-width:44px;min-height:44px}.sr-fleet-select{min-height:44px}
+ .sr-table td a{min-height:44px;display:inline-flex;align-items:center}.sr-page input[type=checkbox]{min-width:44px;min-height:44px}.sr-computers-select{min-height:44px}
 }

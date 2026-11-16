@@ -25,7 +25,8 @@ function script_run_presence(array $ids): array
 
 function script_run_web_head(string $title, array $user, string $description = ''): void
 {
-    layout_header($title, $user, false, true);
+    // Keep script bodies and output on the sensitive shell while allowing create/results requests.
+    layout_header($title, $user, false, true, '', 'api/script_runs.php');
     echo '<link rel="stylesheet" href="assets/css/script-runs.css?v=' . e(MP_ASSET_VER) . '-sr1">';
     mp_page_head($title, ['summary'=>$description]);
     echo mp_tabs('Scripts and fixes', mp_tab_family('scripts', $user), 'script_runs.php');

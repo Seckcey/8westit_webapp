@@ -33,13 +33,15 @@
  * Environment: MP_PHP_BINARY (php), MP_GALLERY_PORT (default: a free port), MP_GALLERY_KEEP=1 keeps the temp copy.
  * --out must be empty, new, or an earlier gallery; anything else stops the run before a file is touched.
  *
- * Exit code: 0 when the gallery was produced, even if some screens failed (those are findings and
- * are listed in summary.md); non-zero only when the gallery itself could not run.
+ * Exit code: non-zero for an unexpected screen or contract failure, after writing the gallery and
+ * diagnostics. Explicitly asserted refusal pages and documented external-service limitations remain
+ * visible in the report; an arbitrary HTTP error is never treated as a successful render.
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { ONE_LINE_BUTTON_SCREENS, scanWrappedButtons } from './screens_gallery_button_check.mjs';
 import { scanWideTables } from './screens_gallery_table_check.mjs';
 import { scriptRunBrowserContracts } from './script_run_browser_contracts.mjs';
+import { galleryRouteContracts } from './screens_gallery_route_contracts.mjs';
 import { createHmac, randomBytes } from 'node:crypto';
 import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile, copyFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -320,6 +322,7 @@ const SCREEN_STATES = {
     { state: 'no-devices-yet', query: 'id=60', sso: 'msp-waiting', roles: ['admin'] }],
   // Device scan (administrators only): one client's page, which the gallery otherwise opened with no client (404).
   'network_device_scan.php': [{ state: 'default', query: 'id=10' }],
+  'network_topology.php': [{ state: 'default', query: 'id=30' }],
   // The automatic network map: LLDP links, agents and scans (default); LLDP and UniFi together; UniFi
   // uplinks where the saved switches report LLDP unsupported; neither UniFi nor LLDP links (only
   // inferred ones from the network scan's gateway); and the legend's "Show all" opened.
@@ -340,7 +343,8 @@ const SCREEN_STATES = {
     { state: 'add-client-empty', query: 'onboarding=1', sso: 'msp-new', roles: ['admin'] },
     { state: 'add-client-filled', query: 'onboarding=1', sso: 'msp-new', roles: ['admin'],
       steps: [{ fill: ['#customer-name', 'Harbor Dental'] }, { fill: ['#customer-report-email', 'office@harbor-dental.example.test'] }] },
-    { state: 'add-client-more-options', query: 'onboarding=1', sso: 'msp-new', roles: ['admin'],
+    // Only the house administrator has the separate first-owner address under More options.
+    { state: 'add-client-more-options', query: 'add=1&onboarding=1', sso: 'house-admin', roles: ['admin'],
       steps: [{ fill: ['#customer-name', 'Harbor Dental'] }, { fill: ['#customer-report-email', 'office@harbor-dental.example.test'] }, { click: '#customer-more-options > summary' }] },
     { state: 'add-client-review', query: 'onboarding=1', sso: 'msp-new', roles: ['admin'], own: true,
       steps: [{ fill: ['#customer-name', 'Harbor Dental'] }, { fill: ['#customer-report-email', 'office@harbor-dental.example.test'] }, { submit: '#customer-onboarding-form button.btn-primary' }] }],
@@ -411,6 +415,10 @@ const SCREEN_STATES = {
     { state: 'request-sent', own: true, steps: [
       { fill: ['input[name="email"]', 'not-signed-in@example.test'] }, { submit: 'button[type="submit"]' }] }],
   'setup.php': [{ state: 'already-finished' }],
+  // Retain the no-link refusal screenshots and also exercise both valid setup-status answers.
+  'setup_status.php': [{ state: 'default' },
+    { state: 'waiting', query: 'link=60', sso: 'msp-waiting', roles: ['admin'] },
+    { state: 'first-computer', query: 'link=70', sso: 'msp-reporting', roles: ['admin'] }],
   // Item 25: unavailable house workspace, refused technician, and the enrolled MSP's logo previews.
   'branding.php': [{ state: 'default', roles: ['admin'] },
     { state: 'technician-refused', roles: ['tech'] },
@@ -757,6 +765,13 @@ async function capture(ctx, { screen, role, state, dataset, view, query, openDet
     const r = await ctx.context.request.get(`${BASE}/__gallery_script_runs.php`);
     if (r.status() !== 200) throw new Error(`script-run gallery seed failed: ${r.status()} ${(await r.text()).slice(0,300)}`);
   }
+  if (screen === 'setup_status.php' && sso) {
+    // The status API reads an existing session. Enter through the real setup page first, as its
+    // browser poll does; this also works when --only starts with no earlier signed-in screen.
+    const link = new URLSearchParams(query).get('link');
+    const r = await ctx.context.request.get(`${BASE}/deploy.php?resume=${encodeURIComponent(link)}`);
+    if (r.status() !== 200 || new URL(r.url()).pathname !== '/deploy.php') throw new Error('setup-status fixture could not open its own setup page');
+  }
   const page = await ctx.context.newPage();
   const consoleErrors = [];
   const pageErrors = [];
@@ -785,6 +800,7 @@ async function capture(ctx, { screen, role, state, dataset, view, query, openDet
       });
     }
     const response = await page.goto(BASE + url, { waitUntil: 'load', timeout: 45000 });
+    entry.status = response ? response.status() : null;
     if (waitFor) entry.waited_for = await page.waitForSelector(waitFor, { timeout: 8000 }).then(() => true).catch(() => false);
     await page.waitForLoadState('networkidle', { timeout: 2500 }).catch(() => {});
     await page.evaluate(() => document.fonts && document.fonts.ready).catch(() => {});
@@ -805,7 +821,10 @@ async function capture(ctx, { screen, role, state, dataset, view, query, openDet
     }
     if (openDetails) { await page.evaluate(() => document.querySelectorAll('main details').forEach((d) => { d.open = true; })); await page.waitForTimeout(300); }
     try {
-      await scriptRunBrowserContracts(page,{screen,state,role,status:response?.status()});
+      entry.expected_refusal = await galleryRouteContracts(page, {screen, state, role, response});
+    } catch (error) { entry.route_contract_error = String(error); throw error; }
+    try {
+      await scriptRunBrowserContracts(page,{screen,state,role,status:response?.status(),response});
     } catch(error) { entry.script_run_contract_error=String(error); throw error; }
     // A page that refuses this role (401, 403) has nothing to press: the refusal is the finding, and it is
     // recorded below like any other refused screen.
@@ -971,7 +990,8 @@ async function capture(ctx, { screen, role, state, dataset, view, query, openDet
   entry.php_errors = (await readFrom(phpLog, phpStart)).split('\n').map((l) => l.replace(/^\[[^\]]+\]\s*/, '').trim()).filter(Boolean);
   entry.sql_refused = (await readFrom(sqlLog, sqlStart)).split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return { error: l }; } });
   if (NEEDS[screen] && entry.status >= 400) entry.limitation = NEEDS[screen];
-  entry.ok = !entry.capture_error && entry.status !== null && entry.status < 400 && entry.php_errors.every((l) => !/PHP (Fatal|Parse) error/.test(l));
+  entry.ok = !entry.capture_error && entry.status !== null && (entry.status < 400 || entry.expected_refusal?.status === entry.status)
+    && entry.php_errors.every((l) => !/PHP (Fatal|Parse) error/.test(l));
   manifest.shots.push(entry);
   return entry;
 }
@@ -1055,8 +1075,8 @@ async function main() {
   await writeFile(path.join(OUT, 'summary.md'), summary());
   await writeFile(path.join(OUT, 'index.html'), contactSheet());
   log(`done: ${manifest.shots.length} screenshots in ${OUT}`);
-  const runFailures=manifest.shots.filter(s=>s.script_run_contract_error);
-  if(runFailures.length)throw new Error(`${runFailures.length} script-run browser contracts failed; see manifest.json`);
+  const failures = manifest.shots.filter(s => s.script_run_contract_error || s.route_contract_error || (!s.ok && !s.limitation));
+  if (failures.length) throw new Error(`${failures.length} gallery screens or browser contracts failed; see manifest.json`);
 }
 
 function summary() {
@@ -1085,6 +1105,12 @@ function summary() {
   }
   if (limited.size) {
     lines.push('## Screens the gallery cannot fully show', '', ...[...limited].map(([screen, why]) => `- \`${screen}\`: ${why}`), '');
+  }
+  const expectedRefusals = shots.filter(s => s.expected_refusal && s.ok);
+  if (expectedRefusals.length) {
+    lines.push('## Refusal screens checked against their route contracts', '', '| Screen | Role | State | Status | Expected behavior |', '|---|---|---|---|---|');
+    for (const s of expectedRefusals) lines.push(`| ${s.screen} | ${s.role} | ${s.state} | ${s.status} | ${s.expected_refusal.reason} |`);
+    lines.push('');
   }
   if (errs.length) {
     lines.push('## Console errors, page errors and failed requests', '');

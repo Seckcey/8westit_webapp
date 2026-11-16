@@ -32,6 +32,20 @@ test('refresh preserves prior rows on failure and all untrusted display text is 
   assert.match(js,/indeterminate/);
   assert.match(read('portal/lib/script_run_web.php'),/e\(\$s\['script_body'\]\)/);
 });
+
+test('script-run pages allow their API through the sensitive shell and browser checks obey that policy', () => {
+  const web=read('portal/lib/script_run_web.php');
+  assert.match(web,/layout_header\(\$title, \$user, false, true, '', 'api\/script_runs\.php'\);/);
+  const render=read('portal/lib/render.php');
+  assert.ok(render.includes("const MP_SENSITIVE_POLL_ENDPOINTS = ['setup_status.php', 'api/script_runs.php'];"));
+  const browser=read('portal/tests/script_run_browser_contracts.mjs');
+  assert.match(browser,/content-security-policy/);
+  assert.match(browser,/page\.evaluate\(async \(\{url, form\}\)/);
+  assert.match(browser,/page\.waitForResponse/);
+  assert.match(browser,/Could not refresh/);
+  assert.match(browser,/Results updated/);
+  assert.doesNotMatch(browser,/page\.request\.post\(url/);
+});
 test('export has scoped output joins, private responses and audited filters', () => {
   const readCode=read('portal/lib/script_run_view.php');
   assert.match(readCode,/j\.id=st\.job_id AND j\.agent_id=st\.agent_id AND j\.script_run_id=st\.run_id/);

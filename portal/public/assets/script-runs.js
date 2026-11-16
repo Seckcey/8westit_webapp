@@ -32,16 +32,16 @@
     one('[data-sr-clear]', selection).addEventListener('click', () => { boxes().forEach(box => { box.checked = false; }); update(); });
     update();
   }
-  const fleet = one('[data-sr-fleet]');
-  if (fleet) {
-    const boxes = all('[data-sr-fleet-choice]');
+  const computers = one('[data-sr-computers]');
+  if (computers) {
+    const boxes = all('[data-sr-computers-choice]');
     const update = () => {
       const selected = boxes.filter(box => box.checked);
       const clients = new Set(selected.map(box => box.dataset.client));
-      one('[data-sr-fleet-count]', fleet).textContent = `${selected.length} selected across ${clients.size} clients. Choose one client per run.`;
+      one('[data-sr-computers-count]', computers).textContent = `${selected.length} selected across ${clients.size} clients. Choose one client per run.`;
     };
     boxes.forEach(box => box.addEventListener('change', update));
-    one('[data-sr-fleet-clear]', fleet).addEventListener('click', () => { boxes.forEach(box => { box.checked = false; }); update(); });
+    one('[data-sr-computers-clear]', computers).addEventListener('click', () => { boxes.forEach(box => { box.checked = false; }); update(); });
     update();
   }
   const create = one('[data-sr-create]');

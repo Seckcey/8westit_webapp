@@ -1,14 +1,19 @@
 /** Executed against the real pages in the gallery's isolated, synthetic copy. */
 import assert from 'node:assert/strict';
-export async function scriptRunBrowserContracts(page, { screen, state, role, status }) {
+export async function scriptRunBrowserContracts(page, { screen, state, role, status, response }) {
   if (['automation.php','computers.php','client.php'].includes(screen)) {
-    if (role === 'tech') assert.equal(await page.locator('a[href^="script_run_new.php"], [data-sr-fleet], [data-sr-fleet-choice]').count(),0,'technician has no execution entry point');
-    if (role === 'admin' && screen === 'computers.php' && state === 'default') assert.equal(await page.locator('[data-sr-fleet]').count(),1,'computer-selection entry point');
+    if (role === 'tech') assert.equal(await page.locator('a[href^="script_run_new.php"], [data-sr-computers], [data-sr-computers-choice]').count(),0,'technician has no execution entry point');
+    if (role === 'admin' && screen === 'computers.php' && state === 'default') assert.equal(await page.locator('[data-sr-computers]').count(),1,'computer-selection entry point');
     return;
   }
   if (!['script_run_new.php','script_run.php','script_runs.php','script_run_output.php'].includes(screen)) return;
   if (role === 'tech') { assert.equal(status,403,'technician direct route refused'); return; }
   assert.equal(status,200,`${screen}/${state} renders`);
+  const policy = response.headers()['content-security-policy'] || '';
+  const apiUrl = new URL('api/script_runs.php', page.url()).href;
+  assert.equal(policy.match(/(?:^|;)\s*connect-src\s+([^;]+)/)?.[1], apiUrl, 'the sensitive page can call its run API');
+  assert.equal(policy.match(/(?:^|;)\s*script-src\s+([^;]+)/)?.[1], "'self' 'unsafe-inline'", 'script bodies keep the local-only shell');
+  assert.match(response.headers()['cache-control'], /no-store/);
   assert.equal(await page.locator('h1').count(),1,'one shared page heading');
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1),false,'no page-wide overflow');
   if (screen === 'script_run_new.php' && state === 'choose-computers') {
@@ -31,11 +36,15 @@ export async function scriptRunBrowserContracts(page, { screen, state, role, sta
     assert.match(await page.locator('.sr-page').textContent(),/Runs with administrator rights/);
     const form = await page.locator('[data-sr-create]').evaluate(el=>Object.fromEntries(new FormData(el)));
     assert.equal('script_body' in form,false,'body is never client authority');
-    const url = new URL('api/script_runs.php',page.url()).href;
-    const first=await page.request.post(url,{form,headers:{Accept:'application/json'}});
-    const repeat=await page.request.post(url,{form,headers:{Accept:'application/json'}});
-    assert.equal(first.status(),200);assert.equal(repeat.status(),200);
-    assert.deepEqual(await first.json(),await repeat.json(),'double submit opens the same run');
+    // Browser fetch obeys the page's CSP; context.request would miss a blocked create request.
+    const submit = () => page.evaluate(async ({url, form}) => {
+      const r = await fetch(url, {method:'POST', body:new URLSearchParams(form), credentials:'same-origin', headers:{Accept:'application/json'}});
+      return {status:r.status, data:await r.json()};
+    }, {url:apiUrl, form});
+    const first=await submit(); const repeat=await submit();
+    assert.equal(first.status,200);assert.equal(repeat.status,200);
+    assert.equal(first.data.ok,true,'browser create succeeds under the real page policy');
+    assert.deepEqual(first.data,repeat.data,'double submit opens the same run');
   }
   if (screen === 'script_run.php' && state === 'latest-review') {
     assert.equal(await page.locator('.sr-compare .sr-details').count(),2,'latest review shows both frozen versions');
@@ -49,6 +58,17 @@ export async function scriptRunBrowserContracts(page, { screen, state, role, sta
     assert.equal(await rows.filter({has:page.locator('.sr-succeeded')}).evaluateAll(els=>els.every(el=>el.hidden)),true,'failed filter excludes successes');
     assert.match(await page.locator('[data-sr-export]').textContent(),/matching/);
     await page.locator('[data-sr-result-filter]').selectOption('all');
+    // Prove a real refresh reaches the API before injecting a malformed response. A CSP refusal
+    // must not masquerade as the intentional outage or consume another thirty-second wait.
+    const [fresh] = await Promise.all([
+      page.waitForResponse(r => r.url().startsWith(apiUrl + '?id='), {timeout:10000}),
+      page.locator('[data-sr-refresh]').click(),
+    ]);
+    assert.equal(fresh.status(),200,'results API responds');
+    const snapshot = await fresh.json();
+    assert.equal(snapshot.rows.length,before,'results API accounts for every selected computer');
+    assert.equal(Number.isInteger(snapshot.revision),true,'numeric revision reaches the browser');
+    await page.waitForFunction(()=>document.querySelector('[data-sr-refresh-status]').textContent.includes('Results updated'));
     // An invalid response exercises the same failure path without polluting the gallery's
     // genuine HTTP-error inventory with an intentional synthetic 503.
     await page.route('**/api/script_runs.php?id=*',route=>route.fulfill({status:200,contentType:'application/json',body:'{"synthetic_refresh_outage":true}'}));

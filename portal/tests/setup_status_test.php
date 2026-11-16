@@ -314,7 +314,14 @@ foreach (['', 'support.8westit.com', '//support.8westit.com', 'ftp://support.8we
 foreach (['palette_data.php', 'deploy.php', '', '*', 'setup_status.php?x', '/setup_status.php', '../setup_status.php', "setup_status.php; script-src *", 'SETUP_STATUS.PHP'] as $i => $file) {
     status_check("a file that is not on the short list ($i) is never named", $src($file, 'https://support.8westit.com', 'support.8westit.com') === '');
 }
-status_check('the short list is one file', MP_SENSITIVE_POLL_ENDPOINTS === ['setup_status.php']);
+status_check('only the setup-status and script-run APIs may be named', MP_SENSITIVE_POLL_ENDPOINTS === ['setup_status.php', 'api/script_runs.php']);
+status_check('script runs name only their own API', $src('api/script_runs.php', 'https://support.8westit.com', 'support.8westit.com') === 'https://support.8westit.com/api/script_runs.php');
+status_check('script-run API keeps the configured subdirectory', $src('api/script_runs.php', 'https://portal.example.test:8443/milepost', 'portal.example.test:8443') === 'https://portal.example.test:8443/milepost/api/script_runs.php');
+status_check('script-run API works on the gallery origin', $src('api/script_runs.php', 'http://127.0.0.1:18984', '127.0.0.1:18984', false) === 'http://127.0.0.1:18984/api/script_runs.php');
+status_check('script-run API never trusts a different Host', $src('api/script_runs.php', 'https://support.8westit.com', 'other.example.test') === '');
+foreach (['api/', 'api/jobs.php', '../api/script_runs.php', '/api/script_runs.php', 'api/script_runs.php?x', 'api/script_runs.php; connect-src *'] as $file) {
+    status_check('the run API allowance is exact: ' . $file, $src($file, 'https://support.8westit.com', 'support.8westit.com') === '');
+}
 $every = [];
 foreach (['https://support.8westit.com', 'http://127.0.0.1:18984/', 'https://a.example.test:8443/x/y'] as $base) {
     $every[] = $src('setup_status.php', $base, strtolower((string)parse_url($base, PHP_URL_HOST)) . (parse_url($base, PHP_URL_PORT) ? ':' . parse_url($base, PHP_URL_PORT) : ''), str_starts_with($base, 'https'));
