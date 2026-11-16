@@ -36,7 +36,8 @@ $staffSvc('stop',['session_id'=>$staffPair['pairing_id'],'task_id'=>$staffTask['
 dx_check($why(fn()=>$svc('bind',['session_id'=>$staffPair['pairing_id']]))==='pairing_already_used','a coworker cannot take over a pairing someone already signed in on');
 dx_check($why(fn()=>$svc('state',['session_id'=>$staffPair['pairing_id']]))==='actor_unavailable','a coworker cannot read another person\'s pairing');
 dx_check($why(fn()=>$svc('preview',['session_id'=>$staffPair['pairing_id']]))==='pairing_already_used','a coworker previewing a used pairing is told it is taken');
-dx_check($staffSvc('preview',['session_id'=>$staffPair['pairing_id']])['state']==='paired','the person signed in on it can still preview it');
+$ownPreview=$staffSvc('preview',['session_id'=>$staffPair['pairing_id']]);
+dx_check($ownPreview['state']==='stopped'&&$ownPreview['device_name']==='Synthetic PC','the person signed in on it can still preview it after their task stopped');
 
 // Viewer: sign in and chat only.
 $viewer=array_replace($scope,['subject'=>'t10u13','role'=>'client_viewer']);$viewerSvc=$as($viewer);
