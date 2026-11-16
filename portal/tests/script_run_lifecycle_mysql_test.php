@@ -58,7 +58,13 @@ for ($id=1; $id<=14; $id++) $agentInsert->execute([$id,$id<=12?1:2,$id<=12?10:20
     sprintf('00000000-0000-4000-8000-%012d',$id),hash('sha256','synthetic-token-'.$id)]);
 $p->exec("INSERT INTO scripts(id,tenant_id,name,body) VALUES(3,1,'Synthetic script','Write-Output fixture'),(4,2,'Synthetic script two','Write-Output fixture')");
 $checks = 0;
-function srm_check(bool $ok, string $label): void { global $checks; if (!$ok) throw new RuntimeException($label); $checks++; }
+function srm_check(bool $ok, string $label, array $diagnostic=[]): void
+{
+    global $checks;
+    if (!$ok) throw new RuntimeException($label . ($diagnostic === [] ? '' : ' | ' . json_encode($diagnostic,
+        JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR)));
+    $checks++;
+}
 function srm_row(string $table, int $id): array
 {
     global $p;
@@ -129,34 +135,160 @@ function srm_seed(int $count=2, int $sent=1, int $age=0, array $overrides=[]): a
     }
     return [$rid,$jobs];
 }
+/** Drain both pipes without blocking; retain the first exit status even on PHP versions that reap it. */
+function srm_poll_worker(array &$worker): void
+{
+    if ($worker['running'] && is_resource($worker['process'])) {
+        $status=proc_get_status($worker['process']);
+        $worker['running']=$status['running'];
+        if (!$status['running']) { $worker['exit']=$status['exitcode']; $worker['signal']=$status['termsig']; }
+    }
+    foreach ([1=>'out',2=>'err'] as $fd=>$key) {
+        if (is_resource($worker['pipes'][$fd])) $worker[$key] .= stream_get_contents($worker['pipes'][$fd]);
+    }
+}
+/** Diagnostic queries never decide whether a barrier passed. They must not hide the original failure. */
+function srm_worker_diagnostic(array &$worker): array
+{
+    global $admin;
+    srm_poll_worker($worker);
+    $detail=['worker'=>$worker['name'],'connection'=>$worker['connection'],'owner'=>$worker['owner']??null,
+        'running'=>$worker['running'],'exit'=>$worker['exit'],'signal'=>$worker['signal']??null,
+        'session'=>$worker['session']??null,'last_observed_waits'=>$worker['waits']??[],
+        'stdout'=>substr($worker['out'],0,600),'stderr'=>substr($worker['err'],0,1200)];
+    if (!empty($worker['probe_error'])) $detail['probe_error']=$worker['probe_error'];
+    if ($worker['connection'] !== null) {
+        foreach ([
+            'threads'=>'SELECT PROCESSLIST_ID, PROCESSLIST_COMMAND, PROCESSLIST_STATE, LEFT(PROCESSLIST_INFO,240) AS sql_text
+                FROM performance_schema.threads WHERE PROCESSLIST_ID IN (?,?)',
+            'transactions'=>'SELECT trx_mysql_thread_id, trx_id, trx_state, LEFT(trx_query,240) AS sql_text
+                FROM information_schema.innodb_trx WHERE trx_mysql_thread_id IN (?,?)',
+        ] as $name=>$sql) {
+            try { $q=$admin->prepare($sql); $q->execute([$worker['connection'],$worker['owner']??0]); $detail[$name]=$q->fetchAll(); }
+            catch (Throwable $error) { $detail[$name]=substr($error->getMessage(),0,300); }
+        }
+    }
+    return $detail;
+}
+function srm_worker_check(bool $ok, string $label, array &$worker): void
+{
+    srm_check($ok,$label,$ok?[]:srm_worker_diagnostic($worker));
+}
+function srm_start_worker(array $command, string $input=''): array
+{
+    global $children;
+    $process=proc_open($command,[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
+    srm_check(is_resource($process),'worker starts',['worker'=>basename($command[1]),'running'=>false,
+        'connection'=>null,'exit'=>null,'stderr'=>null,'start_error'=>error_get_last()['message']??null]);
+    $children[]=$process;
+    stream_set_blocking($pipes[1],false); stream_set_blocking($pipes[2],false);
+    if ($input!=='') fwrite($pipes[0],$input);
+    fclose($pipes[0]);
+    return ['name'=>basename($command[1]),'process'=>$process,'pipes'=>$pipes,'out'=>'','err'=>'',
+        'running'=>true,'exit'=>null,'connection'=>null];
+}
+function srm_finish_worker(array &$worker): void
+{
+    $until=microtime(true)+30;
+    do { srm_poll_worker($worker); if (!$worker['running']) break; usleep(20000); } while (microtime(true)<$until);
+    srm_worker_check(!$worker['running'],'worker exits within 30 seconds',$worker);
+    // One last drain after exit, then close. Do not replace a captured exit code with proc_close()'s -1.
+    srm_poll_worker($worker);
+    fclose($worker['pipes'][1]); fclose($worker['pipes'][2]);
+    $exit=proc_close($worker['process']);
+    if ($worker['exit']===null || $worker['exit']<0) $worker['exit']=$exit;
+    srm_worker_check($worker['exit']===0 && $worker['err']==='','worker exits successfully without stderr',$worker);
+}
+/** Identify B by its connection; the independently cached INNODB_TRX view is diagnostic only. */
+function srm_wait_on_tenant(array &$worker, int $owner, string $label): void
+{
+    global $admin,$schema;
+    $worker['owner']=$owner;
+    $until=microtime(true)+10;
+    do {
+        srm_poll_worker($worker);
+        if (str_contains($worker['out'],"\n") || !$worker['running']) break;
+        usleep(20000);
+    } while (microtime(true)<$until);
+    $line=explode("\n",$worker['out'],2)[0];
+    $session=json_decode($line,true);
+    if (is_array($session)) {
+        $worker['session']=$session;
+        $worker['connection']=isset($session['connection'])?(int)$session['connection']:null;
+    }
+    srm_worker_check(str_contains($worker['out'],"\n") && ($worker['connection']??0)>0
+        && $worker['connection']!==$owner && ($session['autocommit']??null)===1
+        && ($session['isolation']??null)==='REPEATABLE-READ' && ($session['lock_wait_timeout']??null)===60,
+        $label.'; worker reports its connection and session',$worker);
+    $blocked=false;$until=microtime(true)+10;
+    try {
+        $wait=$admin->prepare('SELECT waiter.PROCESSLIST_ID AS waiter, holder.PROCESSLIST_ID AS holder,
+            requested.OBJECT_SCHEMA AS requested_schema, requested.OBJECT_NAME AS requested_table,
+            requested.INDEX_NAME AS requested_index, requested.LOCK_TYPE AS requested_type,
+            requested.LOCK_MODE AS requested_mode, requested.LOCK_STATUS AS requested_status, requested.LOCK_DATA AS requested_row,
+            granted.OBJECT_SCHEMA AS granted_schema, granted.OBJECT_NAME AS granted_table,
+            granted.INDEX_NAME AS granted_index, granted.LOCK_TYPE AS granted_type,
+            granted.LOCK_MODE AS granted_mode, granted.LOCK_STATUS AS granted_status, granted.LOCK_DATA AS granted_row
+            FROM performance_schema.data_lock_waits w
+            JOIN performance_schema.data_locks requested
+                ON requested.ENGINE=w.ENGINE AND requested.ENGINE_LOCK_ID=w.REQUESTING_ENGINE_LOCK_ID
+            JOIN performance_schema.data_locks granted
+                ON granted.ENGINE=w.ENGINE AND granted.ENGINE_LOCK_ID=w.BLOCKING_ENGINE_LOCK_ID
+            JOIN performance_schema.threads waiter ON waiter.THREAD_ID=w.REQUESTING_THREAD_ID
+            JOIN performance_schema.threads holder ON holder.THREAD_ID=w.BLOCKING_THREAD_ID
+            WHERE waiter.PROCESSLIST_ID=?');
+        do {
+            srm_poll_worker($worker);
+            $wait->execute([$worker['connection']]);$worker['waits']=$wait->fetchAll();
+            $onlyTenant=$worker['waits']!==[];$heldByOwner=false;
+            foreach ($worker['waits'] as $row) {
+                $onlyTenant=$onlyTenant && (int)$row['waiter']===$worker['connection']
+                    && $row['requested_schema']===$schema && $row['requested_table']==='tenants'
+                    && $row['requested_index']==='PRIMARY' && $row['requested_type']==='RECORD'
+                    && $row['requested_status']==='WAITING' && str_starts_with($row['requested_mode'],'X')
+                    && (string)$row['requested_row']==='1';
+                // A second duplicate can also wait behind the first waiting child. Require A's granted lock too.
+                if ((int)$row['holder']===$owner && $row['granted_schema']===$schema
+                    && $row['granted_table']==='tenants' && $row['granted_index']==='PRIMARY'
+                    && $row['granted_type']==='RECORD' && $row['granted_status']==='GRANTED'
+                    && str_starts_with($row['granted_mode'],'X') && (string)$row['granted_row']==='1') $heldByOwner=true;
+            }
+            $blocked=$onlyTenant && $heldByOwner;
+            if ($blocked || !$worker['running']) break;
+            usleep(20000);
+        } while (microtime(true)<$until);
+    } catch (Throwable $error) { $worker['probe_error']=substr($error->getMessage(),0,500); }
+    srm_worker_check($blocked,$label,$worker);
+}
+/** Return the decoded endpoint response and its completed worker for assertion diagnostics. */
 function srm_page(array $env, array $body=[]): array
 {
     global $root;
-    $process=proc_open([PHP_BINARY,__DIR__.'/run_page.php',$root.'/public/api/jobs.php',base64_encode(json_encode($env))],
-        [0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
-    fwrite($pipes[0],json_encode($body));fclose($pipes[0]);$out=stream_get_contents($pipes[1]);fclose($pipes[1]);$err=stream_get_contents($pipes[2]);fclose($pipes[2]);
-    if(proc_close($process)!==0||$err!=='')throw new RuntimeException('Synthetic endpoint execution failed: '.$err);
-    return json_decode($out,true,512,JSON_THROW_ON_ERROR);
+    $worker=srm_start_worker([PHP_BINARY,__DIR__.'/run_page.php',$root.'/public/api/jobs.php',base64_encode(json_encode($env))],json_encode($body));
+    srm_finish_worker($worker);
+    $response=json_decode($worker['out'],true);
+    srm_worker_check(is_array($response),'endpoint worker returns a JSON object',$worker);
+    return [$response,$worker];
 }
 srm_check(script_runs_storage_available($p) && !script_runs_enabled(), 'installed storage with default-off admission');
 [$run,$jobs]=srm_seed();
 $jobBefore=srm_row('jobs',$jobs[0]);$runBefore=srm_row('script_runs',$run);$targetsBefore=srm_targets($run);
 // run_page assigns $_GET verbatim; an HTTP query parameter is a string, not a JSON integer.
-$r=srm_page(['method'=>'GET','auth'=>'synthetic-token-1','get'=>['job_id'=>(string)$jobs[0]]]);
-srm_check(($r['ok']??false) && array_key_exists('job',$r) && $r['job']===null && ($r['reason']??'')==='polling_required'
+[$r,$pageWorker]=srm_page(['method'=>'GET','auth'=>'synthetic-token-1','get'=>['job_id'=>(string)$jobs[0]]]);
+srm_worker_check(($r['ok']??false) && array_key_exists('job',$r) && $r['job']===null && ($r['reason']??'')==='polling_required'
     && srm_row('jobs',$jobs[0])===$jobBefore && srm_row('script_runs',$run)===$runBefore && srm_targets($run)===$targetsBefore,
-    '#974 by-ID path refuses a valid linked delivery without mutation');
-$r=srm_page(['method'=>'POST','auth'=>'synthetic-token-1'],['job_id'=>$jobs[0],'status'=>'done','exit_code'=>0,'output'=>'Synthetic result']);
-srm_check(($r['ok']??false) && srm_targets($run)[0]['state']==='succeeded', 'actual polling POST accepts installed receipt with switch off');
+    '#974 by-ID path refuses a valid linked delivery without mutation',$pageWorker);
+[$r,$pageWorker]=srm_page(['method'=>'POST','auth'=>'synthetic-token-1'],['job_id'=>$jobs[0],'status'=>'done','exit_code'=>0,'output'=>'Synthetic result']);
+srm_worker_check(($r['ok']??false) && srm_targets($run)[0]['state']==='succeeded', 'actual polling POST accepts installed receipt with switch off',$pageWorker);
 // Independently inspect the physical row before relying on the run-scoped counting helper.
 $audits=$p->query("SELECT tenant_id,agent_id,detail FROM audit_log WHERE action='script_run_result' ORDER BY id")->fetchAll();
-srm_check(count($audits)===1,'one physical result audit row');
+srm_worker_check(count($audits)===1,'one physical result audit row',$pageWorker);
 $detail=json_decode($audits[0]['detail'],true,512,JSON_THROW_ON_ERROR);
-srm_check((int)$audits[0]['tenant_id']===1 && (int)$audits[0]['agent_id']===1
+srm_worker_check((int)$audits[0]['tenant_id']===1 && (int)$audits[0]['agent_id']===1
     && $detail['run_id']===$run && $detail['job_id']===$jobs[0] && $detail['agent_id']===1
-    && $detail['job_status']==='done' && $detail['exit_code']===0,'result audit preserves numeric IDs and receipt provenance');
-srm_check(srm_events($run,'result')===1,'single run-scoped result audit');
-srm_check(srm_row('jobs',$jobs[0])['delivered_via']==='poll','receipt preserves polling provenance');
+    && $detail['job_status']==='done' && $detail['exit_code']===0,'result audit preserves numeric IDs and receipt provenance',$pageWorker);
+srm_worker_check(srm_events($run,'result')===1,'single run-scoped result audit',$pageWorker);
+srm_worker_check(srm_row('jobs',$jobs[0])['delivered_via']==='poll','receipt preserves polling provenance',$pageWorker);
 $before=srm_row('script_runs',$run);$jobBefore=srm_row('jobs',$jobs[0]);$targetsBefore=srm_targets($run);
 script_run_receive($p,srm_row('agents',1),$jobs[0],'done',0,'Synthetic result');
 srm_check(srm_row('script_runs',$run)===$before && srm_row('jobs',$jobs[0])===$jobBefore
@@ -208,10 +340,10 @@ srm_check(srm_row('script_runs',$run)['phase']==='awaiting_release' && srm_targe
 
 [$run,$jobs]=srm_seed(2,1);
 $p->exec("UPDATE agents SET client_id=11,auth_token_hash=SHA2('synthetic-replacement',256) WHERE id=1");
-$r=srm_page(['method'=>'POST','auth'=>'synthetic-token-1'],['job_id'=>$jobs[0],'status'=>'done','exit_code'=>0]);
-srm_check(($r['ok']??true)===false && srm_row('jobs',$jobs[0])['status']==='running','revoked token fails normal authentication');
-$r=srm_page(['method'=>'POST','auth'=>'synthetic-replacement'],['job_id'=>$jobs[0],'status'=>'done','exit_code'=>0,'output'=>'Moved and reset']);
-srm_check(($r['ok']??false) && srm_targets($run)[0]['state']==='succeeded','valid replacement token and same-tenant client move accepted');
+[$r,$pageWorker]=srm_page(['method'=>'POST','auth'=>'synthetic-token-1'],['job_id'=>$jobs[0],'status'=>'done','exit_code'=>0]);
+srm_worker_check(($r['ok']??true)===false && srm_row('jobs',$jobs[0])['status']==='running','revoked token fails normal authentication',$pageWorker);
+[$r,$pageWorker]=srm_page(['method'=>'POST','auth'=>'synthetic-replacement'],['job_id'=>$jobs[0],'status'=>'done','exit_code'=>0,'output'=>'Moved and reset']);
+srm_worker_check(($r['ok']??false) && srm_targets($run)[0]['state']==='succeeded','valid replacement token and same-tenant client move accepted',$pageWorker);
 $p->exec("UPDATE agents SET client_id=10,auth_token_hash=SHA2('synthetic-token-1',256) WHERE id=1");
 [$run,$jobs]=srm_seed(2,1);$stale=srm_row('agents',1);
 $p->exec("UPDATE agents SET auth_token_hash=SHA2('synthetic-replacement',256) WHERE id=1");
@@ -269,51 +401,63 @@ srm_refuses(fn()=>script_run_receive($p,srm_row('agents',1),$jobs[0],'done',0,'u
 // A deterministic process barrier proves the tenant lock comes BEFORE the job writer.
 file_put_contents($root.'/settlement-worker.php', <<<'PHP'
 <?php
+declare(strict_types=1);
 require __DIR__.'/lib/tenancy.php'; require __DIR__.'/lib/script_run_lifecycle.php'; tenant_bind(1); $p=db();
-echo $p->query('SELECT CONNECTION_ID()')->fetchColumn()."\n"; fflush(STDOUT);
-$id=(int)$argv[1]; $job=(int)$argv[2]; $q=$p->query('SELECT * FROM agents WHERE id=1');
-script_run_receive($p,$q->fetch(),$job,'done',0,'race receipt'); echo "received\n";
+// Longer than both workers' bounded startup/wait probes together; never change global server settings.
+$p->exec('SET SESSION innodb_lock_wait_timeout=60');
+$session=$p->query('SELECT CONNECTION_ID() AS connection, @@SESSION.autocommit AS autocommit,
+    @@SESSION.transaction_isolation AS isolation, @@SESSION.innodb_lock_wait_timeout AS lock_wait_timeout')->fetch();
+foreach (['connection','autocommit','lock_wait_timeout'] as $key) $session[$key]=(int)$session[$key];
+echo json_encode($session,JSON_THROW_ON_ERROR)."\n"; fflush(STDOUT);
+try {
+    $job=(int)$argv[1]; $q=$p->query('SELECT * FROM agents WHERE id=1');
+    script_run_receive($p,$q->fetch(),$job,'done',0,'race receipt'); echo "received\n";
+} catch (Throwable $error) { fwrite(STDERR,get_class($error).': '.$error->getMessage()."\n"); exit(1); }
 PHP);
-[$run,$jobs]=srm_seed(2,1,400);$process=null;$pipes=[];
-script_run_transaction($p,$run,static function(array $lockedRun,array $targets,array $tenant,string $now)use($p,$admin,$root,$run,$jobs,&$process,&$pipes,&$children):void {
-    $process=proc_open([PHP_BINARY,$root.'/settlement-worker.php',(string)$run,(string)$jobs[0]],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
-    $children[]=$process;fclose($pipes[0]);$connection=(int)trim(fgets($pipes[1]));
-    $wait=$admin->prepare('SELECT COUNT(*) FROM performance_schema.data_lock_waits w JOIN information_schema.innodb_trx t ON t.trx_id=w.requesting_engine_transaction_id WHERE t.trx_mysql_thread_id=?');
-    $blocked=false;$until=microtime(true)+5;
-    do { $wait->execute([$connection]);$blocked=(int)$wait->fetchColumn()>0;if(!$blocked)usleep(20000); } while(!$blocked && microtime(true)<$until);
-    srm_check($blocked,'receipt waits on tenant while reconciler owns ordered transaction');
-    srm_check(srm_row('jobs',$jobs[0])['status']==='running','blocked receipt performs no early job UPDATE');
+$ownerSession=$p->query('SELECT CONNECTION_ID() AS connection, @@SESSION.autocommit AS autocommit,
+    @@SESSION.transaction_isolation AS isolation')->fetch();
+$owner=(int)$ownerSession['connection'];
+srm_check(!$p->inTransaction() && (int)$ownerSession['autocommit']===1 && $ownerSession['isolation']==='REPEATABLE-READ',
+    'race owner starts outside a transaction with normal session settings',$ownerSession);
+[$run,$jobs]=srm_seed(2,1,400);$worker=[];
+script_run_transaction($p,$run,static function(array $lockedRun,array $targets,array $tenant,string $now)use($p,$root,$jobs,$owner,&$worker):void {
+    // The real root has already locked tenant -> run -> targets; no job lock has been taken yet.
+    $worker=srm_start_worker([PHP_BINARY,$root.'/settlement-worker.php',(string)$jobs[0]]);
+    srm_wait_on_tenant($worker,$owner,'receipt waits on tenant while reconciler owns ordered transaction');
+    srm_worker_check(srm_row('jobs',$jobs[0])['status']==='running','blocked receipt performs no early job UPDATE',$worker);
     [$lockedJobs,$repairs]=script_run_lock_children($p,$targets);
     $changed=script_run_fold_due($p,$lockedRun,$targets,$lockedJobs,$repairs,$tenant,$now);
     script_run_finish($p,$lockedRun,$targets,$now,$changed);
 });
-$out=stream_get_contents($pipes[1]);fclose($pipes[1]);$err=stream_get_contents($pipes[2]);fclose($pipes[2]);$exit=proc_close($process);
-srm_check($exit===0 && $err==='' && str_contains($out,'received'),'blocked receipt completes after reconciliation commits');
-srm_check(srm_targets($run)[0]['state']==='succeeded' && srm_events($run,'late_result')===1 && srm_events($run,'paused')===1,'race converges once without reopening pause');
+srm_finish_worker($worker);
+srm_worker_check(str_ends_with($worker['out'],"\nreceived\n"),'blocked receipt completes after reconciliation commits',$worker);
+srm_worker_check(srm_targets($run)[0]['state']==='succeeded' && srm_events($run,'late_result')===1
+    && srm_events($run,'paused')===1 && srm_row('script_runs',$run)['paused_at']!==null,
+    'race converges once without reopening pause',$worker);
 
 // Concurrent retries contend on the same tenant and still persist exactly one receipt.
-[$run,$jobs]=srm_seed(2,1);$p->beginTransaction();$p->query('SELECT id FROM tenants WHERE id=1 FOR UPDATE');
+[$run,$jobs]=srm_seed(2,1);$p->beginTransaction();$p->query('SELECT id FROM tenants WHERE id=1 FOR UPDATE')->fetchAll();
 $workers=[];
 for($i=0;$i<2;$i++) {
-    $process=proc_open([PHP_BINARY,$root.'/settlement-worker.php',(string)$run,(string)$jobs[0]],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
-    $children[]=$process;fclose($pipes[0]);$connection=(int)trim(fgets($pipes[1]));
-    $wait=$admin->prepare('SELECT COUNT(*) FROM performance_schema.data_lock_waits w JOIN information_schema.innodb_trx t ON t.trx_id=w.requesting_engine_transaction_id WHERE t.trx_mysql_thread_id=?');
-    $blocked=false;$until=microtime(true)+5;
-    do { $wait->execute([$connection]);$blocked=(int)$wait->fetchColumn()>0;if(!$blocked)usleep(20000); } while(!$blocked && microtime(true)<$until);
-    srm_check($blocked,'concurrent duplicate waits at tenant barrier');$workers[]=[$process,$pipes];
+    $workers[]=srm_start_worker([PHP_BINARY,$root.'/settlement-worker.php',(string)$jobs[0]]);
+    srm_wait_on_tenant($workers[$i],$owner,'concurrent duplicate '.$i.' waits at tenant barrier');
+    srm_worker_check(srm_row('jobs',$jobs[0])['status']==='running','blocked duplicate '.$i.' performs no early job UPDATE',$workers[$i]);
 }
 $p->commit();
-foreach($workers as [$process,$pipes]) {
-    $out=stream_get_contents($pipes[1]);fclose($pipes[1]);$err=stream_get_contents($pipes[2]);fclose($pipes[2]);
-    srm_check(proc_close($process)===0 && $err==='' && str_contains($out,'received'),'concurrent duplicate returns success');
+foreach($workers as $i=>&$worker) {
+    srm_finish_worker($worker);
+    srm_worker_check(str_ends_with($worker['out'],"\nreceived\n"),'concurrent duplicate '.$i.' returns success',$worker);
 }
-srm_check(srm_events($run,'result')===1 && srm_events($run,'result_conflict')===0,'two polling retries write one first receipt');
+unset($worker);
+$once=srm_events($run,'result')===1 && srm_events($run,'result_conflict')===0 && srm_targets($run)[0]['state']==='succeeded';
+srm_check($once,'two polling retries write one first receipt',
+    $once?[]:['workers'=>[srm_worker_diagnostic($workers[0]),srm_worker_diagnostic($workers[1])]]);
 
 [$run,$jobs]=srm_seed(2,1,400,['expires_at'=>'2000-01-01 00:00:00']);
-$process=proc_open([PHP_BINARY,$root.'/cron/script_run_reconcile.php'],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
-fclose($pipes[0]);$out=stream_get_contents($pipes[1]);fclose($pipes[1]);$err=stream_get_contents($pipes[2]);fclose($pipes[2]);$exit=proc_close($process);
-srm_check($exit===0 && $err==='' && str_contains($out,'"internal_error":0'),'actual CLI cron works while admission is off');
-srm_check(srm_targets($run)[0]['state']==='unknown' && srm_targets($run)[1]['reason_code']==='deadline','cron settles due slots and deadline');
+$worker=srm_start_worker([PHP_BINARY,$root.'/cron/script_run_reconcile.php']);
+srm_finish_worker($worker);
+srm_worker_check(str_contains($worker['out'],'"internal_error":0'),'actual CLI cron works while admission is off',$worker);
+srm_worker_check(srm_targets($run)[0]['state']==='unknown' && srm_targets($run)[1]['reason_code']==='deadline','cron settles due slots and deadline',$worker);
 [$run,$jobs]=srm_seed(2,1,400,['tenant_id'=>2,'created_by'=>9,'creator_snapshot_json'=>'{"id":9,"tenant_id":2,"role":"admin"}',
     'script_id'=>4,'admission_actor_id'=>9,'admission_actor_json'=>'{"id":9}']);
 $p->exec("UPDATE tenants SET status='suspended' WHERE id=2");
