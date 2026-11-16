@@ -404,6 +404,38 @@ function mp_managed_customer_identity_provider_tenant_slug(PDO $pdo, int $tenant
 }
 
 /**
+ * The permanent 8 West ID slug of a new customer. Nobody types it (Frank, 2026-11-15): it is
+ * customer-<32 hex>, derived from the provider and the business name, so a reviewed plan and its
+ * apply (separate requests or CLI runs) name the same slug. A slug is a public identifier that only
+ * provisioning can claim, so it needs no secret. When an earlier customer of this provider already
+ * holds the derived slug (a renamed or removed business), the next derivation is used instead; a
+ * plan whose slug is taken before its apply fails its confirmation and is simply planned again.
+ * An independently admitted MSP's customers carry its m<issuer>- prefix, as typed slugs did.
+ */
+function mp_managed_customer_identity_generated_slug(PDO $pdo, int $tenantId, string $tenantSlug, string $displayName): string
+{
+    if ($tenantId <= 0 || !mp_managed_customer_identity_v2_display_name_valid($displayName)) {
+        throw new TenantLifecycleInvalid('managed customer identity slug cannot be generated');
+    }
+    $prefix = '';
+    if ($tenantSlug !== '8west') {
+        require_once __DIR__ . '/suite_managed_provider.php';
+        $provider = suite_managed_provider($pdo, $tenantSlug);
+        if ($provider === null) throw new TenantLifecycleInvalid('Client setup is waiting for this MSP to be activated.');
+        $prefix = 'm' . $provider['issuer_tenant_id'] . '-';
+    }
+    $taken = tenant_prepare($pdo, 'SELECT COUNT(*) FROM managed_customer_identity_bindings WHERE tenant_id = ? AND identity_tenant_slug = ?', $tenantId);
+    for ($attempt = 0; $attempt < 8; $attempt++) {
+        $slug = $prefix . 'customer-' . substr(hash('sha256',
+            "milepost-customer-slug-v1\n" . $tenantSlug . "\n" . $displayName . "\n" . $attempt), 0, 32);
+        if (!mp_managed_customer_identity_v2_slug_valid($slug)) break;
+        $taken->execute([$tenantId, $slug]);
+        if ((int)$taken->fetchColumn() === 0) return $slug;
+    }
+    throw new TenantLifecycleInvalid('managed customer identity slug cannot be generated');
+}
+
+/**
  * Load and prove one exact immutable Safeharbor v1 event inside the active tenant transaction.
  *
  * @return array<string,int|string>

@@ -52,7 +52,6 @@ function mp_managed_customer_web_onboarding_plan(
     }
 
     $displayName = mb_substr(trim((string)($input['name'] ?? '')), 0, 128);
-    $identityTenantSlug = strtolower(trim((string)($input['identity_tenant_slug'] ?? '')));
     // An explicit no-contact choice records null report and invite facts; it never invents an address.
     $portalOnly = (string)($input['portal_only'] ?? '') === '1';
     $weeklyReportEmail = $portalOnly ? null : mp_managed_customer_identity_v2_email(
@@ -60,12 +59,14 @@ function mp_managed_customer_web_onboarding_plan(
     );
     $inviteOwner = !$portalOnly && (string)($input['invite_owner'] ?? '') === '1';
     if (!mp_managed_customer_identity_v2_display_name_valid($displayName)
-        || !mp_managed_customer_identity_v2_slug_valid($identityTenantSlug)
         || (!$portalOnly && $weeklyReportEmail === null)) {
-        throw new InvalidArgumentException('Check the business name, permanent ID slug, and admin email.');
+        throw new InvalidArgumentException('Check the business name and the report email.');
     }
-
+    // The permanent client ID is generated, never typed (Frank, 2026-11-15). A submitted value is
+    // ignored. The review shows the generated slug, and apply binds exactly that one.
     $tenantSlug = mp_managed_customer_active_tenant_slug($pdo, $tenantId);
+    $identityTenantSlug = mp_managed_customer_identity_generated_slug($pdo, $tenantId, $tenantSlug, $displayName);
+
     $ownerInviteEmail = null;
     if ($inviteOwner) {
         $ownerInviteEmail = $tenantSlug === '8west'
@@ -75,14 +76,7 @@ function mp_managed_customer_web_onboarding_plan(
             throw new InvalidArgumentException('Enter a valid first-owner email, or turn off the owner invitation choice.');
         }
     }
-    if ($tenantSlug !== '8west') {
-        require_once __DIR__ . '/suite_managed_provider.php';
-        $provider = suite_managed_provider($pdo, $tenantSlug);
-        if ($provider === null) throw new TenantLifecycleInvalid('Client setup is waiting for workspace activation.');
-        $prefix = 'm' . $provider['issuer_tenant_id'] . '-';
-        if (!str_starts_with($identityTenantSlug, $prefix)) $identityTenantSlug = $prefix . $identityTenantSlug;
-        if (!mp_managed_customer_identity_v2_slug_valid($identityTenantSlug)) throw new InvalidArgumentException('Use a shorter client ID name.');
-    }
+    // An independently admitted MSP's prefix is part of the generated slug already.
     if ($portalOnly && !mp_managed_customer_identity_portal_only_admitted($pdo, $tenantId, $tenantSlug)) {
         throw new TenantLifecycleInvalid('A client without a report contact is not available for this workspace yet. Add a report email instead.');
     }
@@ -109,7 +103,7 @@ function mp_managed_customer_web_onboarding_plan(
         $confirmationSigner
     );
     if (($planned['eligible'] ?? null) !== true || ($planned['state'] ?? null) !== 'new') {
-        throw new TenantLifecycleInvalid('That business name or permanent ID slug is already in use.');
+        throw new TenantLifecycleInvalid('That business name is already in use, or belonged to a removed client: restore that client instead.');
     }
 
     $issuedAt = $now ?? time();

@@ -505,10 +505,12 @@ mciu_check(mp_managed_customer_web_onboarding_plan_current($webPortalPlan, 1, 44
     'legacy house portal-only review preserves null contacts under current tenant authority');
 $webPortalCreated = mp_managed_customer_web_onboarding_apply($pdo, 1, 44, $webPortalPlan, $signer, 1_800_000_100);
 mciu_check(($webPortalCreated['created'] ?? null) === true && ($webPortalCreated['portal_only'] ?? null) === true
+    // The typed 'web-portal-client' is ignored: the client ID is generated (Frank, 2026-11-15).
+    && preg_match('/\Acustomer-[a-f0-9]{32}\z/D', $webPortalPlan['identity_tenant_slug']) === 1
     && $pdo->query('SELECT weekly_report_email FROM managed_customer_identity_bindings WHERE identity_tenant_slug='
-        . $pdo->quote('web-portal-client'))->fetchColumn() === null
+        . $pdo->quote($webPortalPlan['identity_tenant_slug']))->fetchColumn() === null
     && (int)$pdo->query("SELECT COUNT(*) FROM managed_customer_identity_bindings WHERE identity_tenant_slug='web-portal-client'")
-        ->fetchColumn() === 1,
+        ->fetchColumn() === 0,
     'browser portal-only apply reuses the operator engine and records null report and invite facts');
 tenant_unbind();
 
@@ -639,7 +641,7 @@ $pdo->exec("UPDATE suite_managed_providers SET lease_until='2999-01-01 00:00:00'
 $providerInvite = mp_managed_customer_web_onboarding_apply($pdo, 2, 72, $providerInvitePlan, $signer, 1_800_000_100);
 mciu_check($providerInvitePlan['owner_invite_email'] === 'msp.report@example.test'
     && $providerInvitePlan['weekly_report_email'] === 'msp.report@example.test'
-    && $providerInvitePlan['identity_tenant_slug'] === 'm72-provider-invited-client'
+    && preg_match('/\Am72-customer-[a-f0-9]{32}\z/D', $providerInvitePlan['identity_tenant_slug']) === 1
     && ($providerInvite['created'] ?? null) === true,
     'independent MSP retains its report-contact invitation and namespace despite a forged separate owner input');
 tenant_unbind();
@@ -650,10 +652,10 @@ mciu_check($providerPortal['admitted'] === true && $providerPortalEvent['schema_
     && $providerPortalEvent['weekly_report_email'] === null && $providerPortalEvent['owner_invite_email'] === null
     && $providerPortalBinding['weekly_report_email'] === null && (int)$providerPortalBinding['tenant_id'] === 2
     && $markerPair((string)$providerPortal['customer_id'], 1) === ['created', 'created']
-    && $providerWebPlan['identity_tenant_slug'] === 'm72-provider-web-client'
+    && preg_match('/\Am72-customer-[a-f0-9]{32}\z/D', $providerWebPlan['identity_tenant_slug']) === 1
     && ($providerWeb['created'] ?? null) === true && ($providerWeb['portal_only'] ?? null) === true
-    && $pdo->query("SELECT weekly_report_email FROM managed_customer_identity_bindings WHERE identity_tenant_slug='m72-provider-web-client'")
-        ->fetchColumn() === null,
+    && $pdo->query('SELECT weekly_report_email FROM managed_customer_identity_bindings WHERE identity_tenant_slug='
+        . $pdo->quote($providerWebPlan['identity_tenant_slug']))->fetchColumn() === null,
     'an admitted managed provider creates portal-only identities under its own namespace through the operator and the browser');
 // Foreign, expired-lease, inactive-owner and suspended providers stay refused before any write.
 $pdo->exec("INSERT INTO tenants(id,slug,name,status) VALUES (3,'foreign','Foreign Provider','active')");

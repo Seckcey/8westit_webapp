@@ -39,7 +39,6 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $_SESSION['mp_customer_onboarding_input'] = [
             'tenant_id' => tenant_require(), 'actor_user_id' => $actorUserId,
             'name' => mb_substr(trim((string)($_POST['name'] ?? '')), 0, 128),
-            'identity_tenant_slug' => mb_substr(trim((string)($_POST['identity_tenant_slug'] ?? '')), 0, 63),
             'weekly_report_email' => mb_substr(trim((string)($_POST['weekly_report_email'] ?? '')), 0, 190),
             'owner_invite_email' => mb_substr(trim((string)($_POST['owner_invite_email'] ?? '')), 0, 190),
             'invite_owner' => (string)($_POST['invite_owner'] ?? '') === '1',
@@ -193,7 +192,6 @@ $editReview = $customerOnboardingPlan !== null && (string)($_GET['edit'] ?? '') 
 $draft = $_SESSION['mp_customer_onboarding_input'] ?? [];
 if (!is_array($draft) || ($draft['tenant_id'] ?? null) !== tenant_require() || ($draft['actor_user_id'] ?? null) !== $actorUserId) $draft = [];
 if ($editReview) $draft = ['name' => $customerOnboardingPlan['display_name'],
-    'identity_tenant_slug' => $customerOnboardingPlan['identity_tenant_slug'],
     'weekly_report_email' => $customerOnboardingPlan['weekly_report_email'],
     'owner_invite_email' => $customerOnboardingPlan['owner_invite_email'],
     'invite_owner' => $customerOnboardingPlan['owner_invite_email'] !== null,
@@ -277,13 +275,13 @@ layout_header('Clients & computers', $user);
     <label class="checkbox"><input id="customer-invite-owner" name="invite_owner" type="checkbox" value="1" <?= ($draft['invite_owner'] ?? !$houseOwnerChoice) ? 'checked' : '' ?>><span><?= $houseOwnerChoice ? 'Choose who owns the customer portal' : ($providerInvitations ? 'Invite this contact to the customer portal as its owner' : 'Make this contact the customer portal owner later') ?><span class="muted small"><?= $providerInvitations ? 'After you confirm, eligible workspace setup prepares the invitation. Your MSP owner can check client access in 8 West ID for its delivery status.' : 'This records your choice. No invitation email is sent now.' ?></span></span></label>
     <?php if ($houseOwnerChoice): ?><label>First-owner email<input id="customer-owner-email" name="owner_invite_email" type="email" maxlength="190" autocomplete="off" placeholder="owner@example.com" value="<?= e($draft['owner_invite_email'] ?? '') ?>"><span class="muted small">Choose this address explicitly. It can differ from the report contact. A report contact is still required to request an owner invitation.</span></label><?php endif; ?>
     <?php $ownerChoice = (string)ob_get_clean(); if (!$houseOwnerChoice) echo $ownerChoice; ?>
-    <details class="setup-details" id="customer-more-options" <?= $moreOpen ? 'open' : '' ?>>
+    <?php /* The permanent client ID is generated and shown on the review; nobody types it. */ ?>
+    <?php if ($houseOwnerChoice): ?><details class="setup-details" id="customer-more-options" <?= $moreOpen ? 'open' : '' ?>>
       <summary>More options</summary>
       <div class="setup-details-content">
-        <label>Client ID<input id="customer-id-slug" name="identity_tenant_slug" required maxlength="63" pattern="[a-z0-9][a-z0-9\-]{1,62}" autocomplete="off" placeholder="harbor-dental" value="<?= e($draft['identity_tenant_slug'] ?? '') ?>"><span class="muted small">Suggested from the business name. It links this client across 8 West apps and can’t be changed later.</span></label>
-        <?php if ($houseOwnerChoice) echo $ownerChoice; ?>
+        <?= $ownerChoice ?>
       </div>
-    </details>
+    </details><?php endif; ?>
     <div class="setup-actions"><button class="btn-primary" data-mp-tour="clients-submit">Review client</button><?php if ($editReview): /* editing a review: the way out is back to it. Discarding the client is the review's own Cancel. */ ?><a class="btn-ghost" href="clients.php?<?= e($addQuery) ?>#add-client">Back to review</a><?php else: ?><button type="submit" class="btn-ghost" form="customer-cancel-form" formnovalidate>Cancel</button><?php endif; ?></div>
     <p class="muted small">You will review the details before anything is created.</p>
   </form>
@@ -353,28 +351,11 @@ layout_header('Clients & computers', $user);
      data-agent-seen="<?= $onboardingState['agent_seen'] ? '1' : '0' ?>"></div>
 <?php endif; ?>
 <script>
-// Suggest a readable permanent slug until the admin edits it. The server still validates
-// and binds the exact reviewed value; this helper performs no request and creates nothing.
+// A required box inside the closed "More options" section fails without a word in the browser, so
+// the section opens by itself whenever a box in it needs the person. This performs no request.
 (function () {
-  var name = document.getElementById('customer-name');
-  var slug = document.getElementById('customer-id-slug');
-  if (!name || !slug) return;
-  var manuallyEdited = slug.value !== '';
-  slug.addEventListener('input', function () { manuallyEdited = slug.value !== ''; });
-  // The client ID sits inside "More options". A required box inside a closed section fails without a
-  // word in the browser, so the section opens by itself whenever a box in it needs the person: the
-  // suggestion came out empty, or the browser refused what is in the box.
   var more = document.getElementById('customer-more-options');
-  var reveal = function () { if (more) more.open = true; };
-  name.addEventListener('input', function () {
-    if (manuallyEdited) return;
-    slug.value = name.value.toLowerCase().normalize('NFKD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, 63);
-    if (slug.value === '' && name.value.trim() !== '') reveal();
-  });
+  if (!more) return;
   // The browser tells every refused box at once, but shows its message on, and puts the person in, the
   // first one only. So only the first refused box is acted on here: with an empty form that is the
   // business name, which is in plain view, and nothing may pull the person away from it.

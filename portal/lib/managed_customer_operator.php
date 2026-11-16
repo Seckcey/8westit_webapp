@@ -526,9 +526,15 @@ function mp_managed_customer_operator_create_identity(
 ): array {
     mp_managed_customer_operator_option_shape(
         $options,
-        ['tenant', 'name', 'identity-tenant-slug', 'mode'],
-        ['weekly-report-email', 'portal-only', 'owner-invite-email', 'confirm']
+        ['tenant', 'name', 'mode'],
+        ['identity-tenant-slug', 'weekly-report-email', 'portal-only', 'owner-invite-email', 'confirm']
     );
+    // Nobody types the permanent slug any more: without one it is generated, the same for the plan
+    // and its apply. An explicit slug is still accepted from the reviewed web plan that generated it.
+    if (!array_key_exists('identity-tenant-slug', $options)) {
+        $options['identity-tenant-slug'] = mp_managed_customer_identity_generated_slug(
+            $pdo, $tenantId, $tenantSlug, (string)$options['name']);
+    }
     // Omitting the address never selects portal mode; the null-contact choice is explicit.
     $portalOnly = array_key_exists('portal-only', $options);
     if (($portalOnly && ($options['portal-only'] !== 'true'
@@ -655,11 +661,16 @@ function mp_managed_customer_operator_upgrade_identity(
     mp_managed_customer_operator_option_shape(
         $options,
         [
-            'tenant', 'client-id', 'customer-id', 'expected-name', 'expected-version',
-            'identity-tenant-slug', 'mode',
+            'tenant', 'client-id', 'customer-id', 'expected-name', 'expected-version', 'mode',
         ],
-        ['weekly-report-email', 'portal-only', 'owner-invite-email', 'confirm']
+        ['identity-tenant-slug', 'weekly-report-email', 'portal-only', 'owner-invite-email', 'confirm']
     );
+    // Linking a bare client needs no typed slug either. An already-linked client keeps its own
+    // immutable slug: a generated one that differs is refused as a conflict, never re-bound.
+    if (!array_key_exists('identity-tenant-slug', $options)) {
+        $options['identity-tenant-slug'] = mp_managed_customer_identity_generated_slug(
+            $pdo, $tenantId, $tenantSlug, (string)$options['expected-name']);
+    }
     $portalOnly = array_key_exists('portal-only', $options);
     if (($portalOnly && ($options['portal-only'] !== 'true'
             || array_key_exists('weekly-report-email', $options)
