@@ -242,8 +242,9 @@ function sr_scan_verify(array $writers, array $manifest): void
         }
         if (($row['handling'] ?? '') === 'canonical_linked') {
             // No file exemption: exact function + statement signature + association predicates.
-            if ($writer['file'] !== 'portal/lib/script_run_lifecycle.php'
-                || !in_array($writer['context'], ['script_run_close_target', 'script_run_fold_due', 'script_run_receive'], true)
+            $allowed = ['portal/lib/script_run_lifecycle.php' => ['script_run_close_target', 'script_run_fold_due', 'script_run_receive'],
+                'portal/lib/script_run_admission.php' => ['script_run_mark_dispatched']];
+            if (!in_array($writer['context'], $allowed[$writer['file']] ?? [], true)
                 || !str_contains($writer['sql'], 'id=? and agent_id=? and script_run_id=?')
                 || str_contains($writer['sql'], '/*script_run_legacy*/')) {
                 throw new RuntimeException('Invalid canonical linked writer: ' . $key);

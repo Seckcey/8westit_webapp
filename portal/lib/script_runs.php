@@ -361,7 +361,8 @@ function script_run_audit(PDO $pdo, ?int $userId, ?int $agentId, string $event, 
             // NULL is evidence of a missing exit, not success; Windows timeout exits can be negative.
         } elseif ($key === 'job_status' && in_array($value, ['done', 'error'], true)) {
         } elseif ($key === 'reason' && in_array($value, ['cancelled', 'deadline', 'tenant_access_changed',
-            'script_withdrawn', 'superseded', 'complete', 'result_timeout', 'output_unavailable', 'delivery_inconsistent'], true)) {
+            'script_withdrawn', 'superseded', 'complete', 'result_timeout', 'output_unavailable', 'delivery_inconsistent',
+            'credential_changed', 'assignment_changed', 'access_changed'], true)) {
             // Controlled lifecycle vocabulary only, never free-form output or a credential.
         } elseif (in_array($key, ['script_sha256', 'approval_fingerprint'], true) && is_string($value)) {
             script_run_hash($value);

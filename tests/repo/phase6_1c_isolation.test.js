@@ -162,6 +162,9 @@ test('THE NO-AUTONOMY PIN: the host_isolate namespace is confined to whitelisted
     'portal/lib/isolation.php',
     'portal/lib/tools.php',
     'portal/lib/capabilities.php',
+    // Read-only busy-type inventory; saved-run mint accepts only powershell/cmd.
+    'portal/lib/script_run_admission.php',
+    'tests/repo/script_run_admission.test.js',
     'portal/public/agent.php',
     'portal/tests/isolation_test.php',
     // The hermetic capability suite names action_host_isolate to PIN its registry minimum (A9) —

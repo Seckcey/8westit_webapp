@@ -1,0 +1,94 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { REPO_ROOT } = require('./_helpers');
+const read = file => fs.readFileSync(path.join(REPO_ROOT, file), 'utf8').replace(/\r\n/g, '\n');
+const source = read('portal/lib/script_run_admission.php');
+
+test('saved-run busy inventory matches all gated Windows job branches', () => {
+  const inventory = source.slice(source.indexOf('function script_run_busy_types'), source.indexOf('function script_run_budget'));
+  const types = [...inventory.matchAll(/'([a-z_]+)'/g)].map(m => m[1]);
+  assert.equal(new Set(types).size, 17);
+  const worker = read('agent/EightWestAgent/Worker.cs');
+  const dispatch = worker.slice(worker.indexOf('if (type == "patch_scan"'), worker.indexOf('var result = JobRunner.Run', worker.indexOf('if (type == "patch_scan"')));
+  const gated = [...new Set([...dispatch.matchAll(/type == "([a-z_]+)"/g)].map(m => m[1]))];
+  assert.equal(gated.length, 12, 'new specialized gated type requires reviewing this inventory');
+  const runner = read('agent/EightWestAgent/JobRunner.cs');
+  const generic = [...runner.matchAll(/case "([a-z_]+)":/g)].map(m => m[1]);
+  assert.deepEqual(new Set(types), new Set([...gated, ...generic]));
+  assert.match(read('agent/EightWestAgent/RealtimeClient.cs'), /JobRunner\.ExecGate/);
+});
+
+test('hint stays indexed, bounded, and read only; claim uses fresh ordered transactions', () => {
+  const reads = source.slice(source.indexOf('function script_run_budget'), source.indexOf('function script_run_catalog'));
+  assert.doesNotMatch(reads, /FOR UPDATE|FOR SHARE|INSERT|UPDATE |DELETE|json_decode|script_body/);
+  assert.match(reads, /ORDER BY st\.last_considered_at, st\.run_id LIMIT 32/);
+  assert.match(reads, /slot_expires_at>\?/);
+  assert.match(reads, /INTERVAL 60 SECOND/);
+  assert.match(reads, /\['tenant'\] >= 25 \|\| \$budget\['minute'\] >= 60/);
+  assert.match(source, /return script_run_transaction\(\$pdo, \$runId/);
+  assert.ok(source.indexOf('script_run_fold_due(') < source.indexOf('mp_job_insert('));
+  assert.ok(source.indexOf("SELECT * FROM agents") < source.indexOf("SELECT * FROM users"));
+  assert.match(source, /finally \{ unset\(self::\$active\[\$pdo\]\); \}/);
+  assert.match(source, /catch \(ScriptRunAdmissionWait \$wait\)/);
+  assert.doesNotMatch(source.slice(source.indexOf('final class ScriptRunAdmission\n'), source.indexOf('function script_run_mint_guard')), /catch \(PDOException/);
+});
+
+test('canonical mint and repair cannot adopt arbitrary caller hints', () => {
+  assert.match(source, /private function __construct/);
+  const mint = read('portal/lib/jobs.php');
+  assert.ok(mint.indexOf('script_run_mint_guard(') < mint.indexOf("$sql = 'INSERT INTO jobs"));
+  assert.match(mint, /\$coordinateExecution = \$linkedRun \|\|/);
+  const repair = read('portal/lib/repair_execution.php');
+  assert.match(repair, /return saved_script_command_authorized\(/);
+  assert.match(repair, /ScriptRunAdmission::current\(\$pdo\) === null/);
+  const auth = source.slice(source.indexOf('function saved_script_command_authorized'), source.indexOf('function script_run_reserve'));
+  assert.match(auth, /SELECT \* FROM jobs WHERE id=\? AND agent_id=\? AND script_run_id=\? FOR UPDATE/);
+  assert.match(auth, /\$mint \? \$target\['job_id'\] !== null : \(int\)\$target\['job_id'\]/);
+  assert.match(auth, /\$job\['created_by'\].*\$p->run\['created_by'\]/);
+  assert.match(auth, /execution_guard_deny/);
+  assert.match(read('portal/lib/script_run_lifecycle.php'), /\(\$user\['role'\] \?\? ''\) === 'admin'/);
+});
+
+test('shared built-in locks and one delivery clock stay explicit', () => {
+  const approval = read('portal/lib/automation_approval.php');
+  const shared = approval.slice(approval.indexOf('function mp_lock_builtin_script_shared'), approval.indexOf('function mp_locked_fingerprint'));
+  assert.equal((shared.match(/FOR SHARE/g) || []).length, 2);
+  assert.doesNotMatch(shared, /FOR UPDATE/);
+  assert.match(source, /if \(!\$p->catalog\['shared'\]\) tenant_query\(\$pdo, 'UPDATE scripts SET run_count/);
+  assert.match(source, /\$catalog\['shared'\] && script_run_catalog\(\$pdo, \$run, true\)/);
+  const dispatch = source.slice(source.indexOf('function script_run_mark_dispatched'), source.indexOf('function script_run_claim(PDO'));
+  assert.match(dispatch, /sent_at=\?, slot_expires_at=DATE_ADD\(\?, INTERVAL 360 SECOND\)/);
+  assert.match(dispatch, /\[\$p->now, \$p->now,/);
+  assert.match(dispatch, /picked_at=\?/);
+  assert.doesNotMatch(dispatch, /NOW\(\)|UTC_TIMESTAMP|gmdate|time\(/);
+  assert.match(source, /SET delivered_at=\?/);
+  assert.match(dispatch, /'creator_id'.*\$p->run\['created_by'\]/);
+  assert.match(dispatch, /'actor_id'.*\$p->actor\['id'\]/);
+});
+
+test('ordinary polling owns priority and service/by-id never gain admission', () => {
+  const api = read('portal/public/api/jobs.php');
+  assert.ok(api.indexOf('script_run_claim(') > api.indexOf('job claim commit failed'));
+  assert.match(api, /if \(!is_array\(\$job\)\) \{[^]*?script_runs_enabled\(\) && script_runs_storage_available\(\$pdo\)/);
+  const byId = api.slice(api.indexOf("if ($method === 'GET' &&"), api.indexOf("if ($method === 'GET')"));
+  assert.doesNotMatch(byId, /script_run_claim\(/);
+  for (const file of ['portal/lib/job_rt_claim.php','portal/public/api/svc/job_requeue.php','portal/public/api/svc/job_result.php']) {
+    assert.doesNotMatch(read(file), /script_run_claim\(|script_run_admission.php/);
+  }
+});
+
+test('admission SQL and races execute only inside the lifecycle scratch CI schema', () => {
+  const cases = read('portal/tests/script_run_admission_mysql_cases.php');
+  assert.match(cases, /getenv\('CI'\) !== 'true'/);
+  assert.match(cases, /\['127\.0\.0\.1', 'localhost'\]/);
+  assert.match(cases, /MILEPOST_TEST_DB_ALLOW_DROP/);
+  assert.match(cases, /milepost_run_settlement_test_/);
+  assert.match(cases, /srm_wait_on_tenant\(/);
+  assert.match(cases, /srm_wait_on_row\(/);
+  assert.match(cases, /srm_worker_check\(/);
+  assert.match(cases, /mp_lock_builtin_script_shared/);
+  assert.match(read('portal/tests/script_run_lifecycle_mysql_test.php'), /require __DIR__ \. '\/script_run_admission_mysql_cases.php'/);
+});

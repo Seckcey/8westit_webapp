@@ -76,7 +76,7 @@ function mp_job_insert(PDO $pdo, int $agentId, ?int $createdBy, string $jobType,
     if (!array_key_exists($jobType, mp_job_requirements())) {
         throw new InvalidArgumentException('mp_job_insert: unknown job type');
     }
-    $unknown = array_diff(array_keys($opts), ['status', 'delivered_via', 'tool_action_id', 'execution']);
+    $unknown = array_diff(array_keys($opts), ['status', 'delivered_via', 'tool_action_id', 'execution', 'script_run_id']);
     if ($unknown) {
         throw new InvalidArgumentException('mp_job_insert: unknown option ' . implode(',', $unknown));
     }
@@ -84,6 +84,13 @@ function mp_job_insert(PDO $pdo, int $agentId, ?int $createdBy, string $jobType,
     $cols   = ['agent_id', 'created_by', 'job_type', 'payload'];
     $vals   = ['?', '?', '?', '?'];
     $params = [$agentId, $createdBy, $jobType, $payload];
+    $linkedRun = array_key_exists('script_run_id', $opts);
+    if ($linkedRun) {
+        if (!class_exists('ScriptRunAdmission', false)) throw new ScriptRunLinkedJob('Saved run mint requires ordered admission');
+        require_once __DIR__ . '/script_run_admission.php';
+        script_run_mint_guard($pdo, $agentId, $createdBy, $jobType, $payload, $opts);
+        $cols[] = 'script_run_id'; $vals[] = '?'; $params[] = script_run_id($opts['script_run_id']);
+    }
 
     $status = $opts['status'] ?? null;
     if ($status === 'running') {
@@ -218,7 +225,7 @@ function mp_job_insert(PDO $pdo, int $agentId, ?int $createdBy, string $jobType,
             }
         }
 
-        $coordinateExecution = in_array($jobType, ['powershell','cmd'], true)
+        $coordinateExecution = $linkedRun || in_array($jobType, ['powershell','cmd'], true)
             && ($customerExecution || repair_execution_required($pdo,$agentId));
         if(in_array($jobType,['patch_install','patch_rollback'],true)){
             require_once __DIR__.'/westy_adaptive.php';
@@ -236,7 +243,11 @@ function mp_job_insert(PDO $pdo, int $agentId, ?int $createdBy, string $jobType,
                     return (int)$prior['id'];
                 }
             }
-            if (($execution['kind'] ?? null) === 'schedule') {
+            if ($linkedRun) {
+                // The ordered run wrapper owns actor/catalog/busy locks. Reservation
+                // below re-reads the inserted job through saved_script_command_authorized().
+                script_run_mint_guard($pdo, $agentId, $createdBy, $jobType, $payload, $opts);
+            } elseif (($execution['kind'] ?? null) === 'schedule') {
                 if (repair_execution_schedule_busy($pdo, $agentId)) throw new RuntimeException('Device execution is active.');
             }elseif(($execution['kind']??null)==='operator'&&array_key_exists('subject_id',$execution)){
                 require_once __DIR__.'/manual_admin_commands.php';

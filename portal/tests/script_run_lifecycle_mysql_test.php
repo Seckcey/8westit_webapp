@@ -706,6 +706,7 @@ $p->exec("UPDATE tenants SET status='suspended' WHERE id=2");
 $counts=srm_tenant(2,static fn()=>script_run_reconcile_tenant($p));
 srm_check($counts['internal_error']===0 && srm_targets($run)[0]['state']==='unknown' && srm_targets($run)[1]['reason_code']==='tenant_access_changed','inactive tenant retains settlement with no admission');
 $p->exec("UPDATE tenants SET status='active' WHERE id=2");
+require __DIR__ . '/script_run_admission_mysql_cases.php';
 [$planRun,$planJobs]=srm_seed(2,1,400,['expires_at'=>'2000-01-01 00:00:00']);
 $plan=$p->query("EXPLAIN SELECT id FROM script_runs FORCE INDEX (idx_script_runs_due) WHERE tenant_id=1 AND closed_at IS NULL AND expires_at<=UTC_TIMESTAMP() AND id>0 ORDER BY id LIMIT 32")->fetch();
 srm_check($plan['key']==='idx_script_runs_due','deadline page uses reviewed parent index');
@@ -716,6 +717,10 @@ srm_check($plan['key']==='idx_script_run_targets_tenant_slot','slot page uses re
 $fresh=static fn()=>new PDO("mysql:host=$host;port=$port;dbname=$schema;charset=utf8mb4",$user,$pass,$options);
 $jobBefore=srm_row('jobs',$planJobs[0]);$runBefore=srm_row('script_runs',$planRun);$targetsBefore=srm_targets($planRun);
 $p->exec('ALTER TABLE script_run_targets DROP INDEX idx_script_run_targets_tenant_slot');
+sra_switch(true);
+srm_check(script_run_claim($fresh(),srm_row('agents',1))===null
+    && script_run_heartbeat_hint($fresh(),srm_row('agents',1))===0,'partial run storage suppresses admission and hint while enabled');
+sra_switch(false);
 srm_check(script_run_reconcile_tenant($fresh())['storage_unavailable']===1,'partial index installation safely skips cron');
 // $jobs belongs to tenant 2 here. Use the valid tenant-1 child so discovery reaches the schema probe.
 $partial=$fresh();

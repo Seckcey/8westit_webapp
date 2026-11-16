@@ -766,6 +766,24 @@ function mp_lock_decisions(PDO $pdo, string $type, int $id): array
     return $st->fetchAll();
 }
 
+/** Built-in run claims share catalog/decision reads across tenants; never upgrade these locks. */
+function mp_lock_builtin_script_shared(PDO $pdo, int $id): ?array
+{
+    if (!$pdo->inTransaction()) throw new LogicException('Shared catalog read requires a transaction');
+    $st = tenant_prepare($pdo, 'SELECT * FROM scripts WHERE id=? AND tenant_id IS NULL FOR SHARE');
+    $st->execute([$id]);
+    return $st->fetch(PDO::FETCH_ASSOC) ?: null;
+}
+
+function mp_lock_script_decisions_shared(PDO $pdo, int $id): array
+{
+    if (!$pdo->inTransaction()) throw new LogicException('Shared decision read requires a transaction');
+    $st = tenant_prepare($pdo, "SELECT id, fingerprint, decision FROM automation_approval_decisions
+        WHERE subject_type='script' AND subject_id=? AND tenant_id=? ORDER BY id FOR SHARE");
+    $st->execute([$id, tenant_require()]);
+    return $st->fetchAll(PDO::FETCH_ASSOC);
+}
+
 /** Canonical fingerprint of a locked subject (+ its locked referenced script for schedule/automation), or ''. */
 function mp_locked_fingerprint(string $kind, array $subject, ?array $script): string
 {

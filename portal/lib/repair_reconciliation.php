@@ -69,8 +69,9 @@ function repair_reconciliation_proof(array $evidence, array $manifest): array
 }
 
 /** One reviewed same-tenant assignment can preserve a historical fact, never execution authority. */
-function repair_reconciliation_assignment_at(PDO $pdo, array $manifest, array $agent): ?string
+function repair_reconciliation_assignment_at(PDO $pdo, array $manifest, array $agent, bool $snapshot = false): ?string
 {
+    $lock = $snapshot ? '' : ' FOR UPDATE';
     $path=__DIR__.'/../resources/repair_assignment_continuity_20261003.json';
     if (!is_file($path)) return null;
     try { $move=json_decode((string)file_get_contents($path),true,8,JSON_THROW_ON_ERROR); }
@@ -90,55 +91,56 @@ function repair_reconciliation_assignment_at(PDO $pdo, array $manifest, array $a
         || !is_string($move['audit_at']??null) || !is_string($move['audit_detail']??null)
         || ($move['audit_action']??null)!=='customer_device_assignment_corrected') return null;
     repair_reconciliation_time($move['audit_at']);
-    $q=tenant_query($pdo,'SELECT suite_customer_id FROM clients WHERE tenant_id=? AND id=? FOR UPDATE',
+    $q=tenant_query($pdo,'SELECT suite_customer_id FROM clients WHERE tenant_id=? AND id=?' . $lock,
         [tenant_require(),$move['to_client_id']]);
     if ($q->fetchColumn()!==$move['to_customer_id']) return null;
     $q=$pdo->prepare('SELECT created_at FROM audit_log WHERE id=? AND tenant_id=? AND agent_id=?
-        AND user_id IS NULL AND action=? AND detail=? FOR UPDATE');
+        AND user_id IS NULL AND action=? AND detail=?' . $lock);
     $q->execute([$move['audit_id'],tenant_require(),$move['agent_id'],$move['audit_action'],$move['audit_detail']]);
     if ($q->fetchColumn()!==$move['audit_at']) return null;
     // A later enrollment generation requires its own review; the pinned move preserved identity.
     $q=$pdo->prepare("SELECT id FROM audit_log WHERE tenant_id=? AND agent_id=? AND id>?
-        AND action IN ('enroll','enroll_reattach','enrollment_receipt','token_reset','archive','customer_device_assignment_corrected') LIMIT 1 FOR UPDATE");
+        AND action IN ('enroll','enroll_reattach','enrollment_receipt','token_reset','archive','customer_device_assignment_corrected') LIMIT 1" . $lock);
     $q->execute([tenant_require(),$move['agent_id'],$move['audit_id']]);
     return $q->fetchColumn()===false ? $move['audit_at'] : null;
 }
 
 /** Caller owns tenant then device locks. Does not mint, deliver, cancel, or complete any job. */
-function repair_reconciliation_context(PDO $pdo, int $jobId, bool $fresh, bool $historicalRead = false): array
+function repair_reconciliation_context(PDO $pdo, int $jobId, bool $fresh, bool $historicalRead = false, bool $snapshot = false): array
 {
+    $lock = $snapshot ? '' : ' FOR UPDATE';
     if (!$pdo->inTransaction()) throw new LogicException('Reconciliation requires an ownership transaction');
     $m=repair_reconciliation_manifest();
     if (tenant_require()!==(int)$m['tenant_id'] || !isset($m['jobs'][$jobId])) throw new RuntimeException('Job is outside the reviewed closeout');
-    $t=$pdo->prepare('SELECT status FROM tenants WHERE id=? FOR UPDATE'); $t->execute([tenant_require()]);
+    $t=$pdo->prepare('SELECT status FROM tenants WHERE id=?' . $lock); $t->execute([tenant_require()]);
     if ($t->fetchColumn()!=='active') throw new RuntimeException('Tenant is inactive');
-    $q=$pdo->prepare('SELECT * FROM agents WHERE id=? AND tenant_id=? FOR UPDATE'); $q->execute([$m['agent_id'],tenant_require()]); $a=$q->fetch(PDO::FETCH_ASSOC);
+    $q=$pdo->prepare('SELECT * FROM agents WHERE id=? AND tenant_id=?' . $lock); $q->execute([$m['agent_id'],tenant_require()]); $a=$q->fetch(PDO::FETCH_ASSOC);
     if (!$a || $a['hostname']!==$m['hostname'] || !empty($a['is_archived']) || !empty($a['isolated'])) throw new RuntimeException('Device ownership or availability changed');
     $assignmentAt=null;
     if ((int)$a['client_id']!==(int)$m['client_id']) {
-        if (!$historicalRead || $fresh || ($assignmentAt=repair_reconciliation_assignment_at($pdo,$m,$a))===null) {
+        if (!$historicalRead || $fresh || ($assignmentAt=repair_reconciliation_assignment_at($pdo,$m,$a,$snapshot))===null) {
             throw new RuntimeException('Device ownership or availability changed');
         }
     }
-    $q=tenant_query($pdo,'SELECT suite_customer_id FROM clients WHERE id=? AND tenant_id=? FOR UPDATE',[$m['client_id'],tenant_require()]);
+    $q=tenant_query($pdo,'SELECT suite_customer_id FROM clients WHERE id=? AND tenant_id=?' . $lock,[$m['client_id'],tenant_require()]);
     if ($q->fetchColumn()!==$m['customer_id']) throw new RuntimeException('Customer binding changed');
-    $q=$pdo->prepare('SELECT * FROM jobs WHERE id=? AND agent_id=? FOR UPDATE'); $q->execute([$jobId,$m['agent_id']]); $job=$q->fetch(PDO::FETCH_ASSOC);
+    $q=$pdo->prepare('SELECT * FROM jobs WHERE id=? AND agent_id=?' . $lock); $q->execute([$jobId,$m['agent_id']]); $job=$q->fetch(PDO::FETCH_ASSOC);
     if (!$job || $job['job_type']!=='powershell' || $job['status']!=='expired' || $job['exit_code']!==null
         || $job['output']!==null || $job['picked_at']!==$m['jobs'][$jobId]['picked_at']
         || !hash_equals($m['jobs'][$jobId]['sha256'],hash('sha256',$job['payload']))) throw new RuntimeException('Original job changed or has a result');
     // This historical exception must never retire a fenced repair or a self-healing attempt.
     if (repair_execution_required($pdo)) {
-        $q=tenant_query($pdo,'SELECT generation FROM repair_executions WHERE tenant_id=? AND job_id=? FOR UPDATE',[tenant_require(),$jobId]);
+        $q=tenant_query($pdo,'SELECT generation FROM repair_executions WHERE tenant_id=? AND job_id=?' . $lock,[tenant_require(),$jobId]);
         if ($q->fetchColumn()) throw new RuntimeException('Fenced executions are outside this legacy closeout');
     }
-    $q=$pdo->prepare('SELECT id FROM automation_runs WHERE job_id=? FOR UPDATE'); $q->execute([$jobId]);
+    $q=$pdo->prepare('SELECT id FROM automation_runs WHERE job_id=?' . $lock); $q->execute([$jobId]);
     if ($q->fetchColumn()) throw new RuntimeException('Repair attempts are outside this legacy closeout');
-    $q=$pdo->prepare('SELECT * FROM jobs WHERE id=? AND agent_id=? FOR UPDATE'); $q->execute([$m['evidence_job_id'],$m['agent_id']]); $e=$q->fetch(PDO::FETCH_ASSOC);
+    $q=$pdo->prepare('SELECT * FROM jobs WHERE id=? AND agent_id=?' . $lock); $q->execute([$m['evidence_job_id'],$m['agent_id']]); $e=$q->fetch(PDO::FETCH_ASSOC);
     if (!$e) throw new RuntimeException('Diagnostic evidence is missing');
     $proof=repair_reconciliation_proof($e,$m);
     if (repair_reconciliation_time($proof['boot_at'])<=repair_reconciliation_time($job['picked_at'])) throw new RuntimeException('Boot does not prove the old execution ended');
     if ($fresh) {
-        $q=$pdo->prepare('SELECT uptime_secs,sampled_at FROM agent_metrics_latest WHERE agent_id=? FOR UPDATE'); $q->execute([$m['agent_id']]); $metric=$q->fetch(PDO::FETCH_ASSOC);
+        $q=$pdo->prepare('SELECT uptime_secs,sampled_at FROM agent_metrics_latest WHERE agent_id=?' . $lock); $q->execute([$m['agent_id']]); $metric=$q->fetch(PDO::FETCH_ASSOC);
         $now=time(); $seen=repair_reconciliation_time((string)$a['last_seen_at']);
         $sample=$metric?repair_reconciliation_time($metric['sampled_at']):0;
         if (!$metric || $metric['uptime_secs']===null || $now-$seen>300 || $seen>$now+120 || $now-$sample>120 || $sample>$now+120
@@ -149,13 +151,18 @@ function repair_reconciliation_context(PDO $pdo, int $jobId, bool $fresh, bool $
         'assignment_at'=>$assignmentAt];
 }
 
-/** Historical receipts remain facts when the write switch is off; they grant no execution authority. */
-function repair_reconciliation_released(PDO $pdo, int $jobId): bool
+/** Historical receipts remain facts when the write switch is off; they grant no execution authority.
+ * The saved-run caller already owns the tenant mutex and affected job rows. Its snapshot
+ * read avoids acquiring historical client/evidence-job locks after new job/repair locks.
+ * The default locking behavior for existing callers is unchanged.
+ */
+function repair_reconciliation_released(PDO $pdo, int $jobId, bool $snapshot = false): bool
 {
+    $lock = $snapshot ? '' : ' FOR UPDATE';
     if (!repair_reconciliation_installed($pdo)) return false;
-    $q=tenant_query($pdo,'SELECT * FROM repair_reconciliations WHERE tenant_id=? AND job_id=? FOR UPDATE',[tenant_require(),$jobId]);
+    $q=tenant_query($pdo,'SELECT * FROM repair_reconciliations WHERE tenant_id=? AND job_id=?' . $lock,[tenant_require(),$jobId]);
     $r=$q->fetch(PDO::FETCH_ASSOC); if (!$r) return false;
-    try { $c=repair_reconciliation_context($pdo,$jobId,false,true); }
+    try { $c=repair_reconciliation_context($pdo,$jobId,false,true,$snapshot); }
     catch (RuntimeException $e) { if ($e instanceof PDOException) throw $e; return false; }
     $m=$c['manifest'];
     if ($c['assignment_at']!==null && repair_reconciliation_time((string)$r['created_at'])>repair_reconciliation_time($c['assignment_at'])) return false;
