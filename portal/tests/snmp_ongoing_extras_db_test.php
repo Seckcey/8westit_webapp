@@ -723,7 +723,19 @@ try{
     ox_t('backup pruning touches only matching regular files directly inside the receipt directory',
         count(array_filter($untouched,static fn(string$path):bool=>file_get_contents($path)==='retention fixture'))===count($untouched)
         &&is_dir($receiptDir.'/config-extra-directory.bak'));
-    $step('disable-alerts');
+    $futureBackups=[];$futureBackupClock=time()+100;
+    for($i=0;$i<7;$i++){
+        $path=snmp_health_pilot_config_backup(snmp_health_pilot_config_snapshot());
+        touch($path,$futureBackupClock-$i);$futureBackups[]=$path;
+    }
+    $beforeFuturePublish=$backupFiles();$futurePublishSource=file_get_contents($configPath);
+    $step('disable-alerts');$retained=$backupFiles();
+    $publishBackups=array_values(array_diff($retained,$beforeFuturePublish));
+    $expectedFuture=array_slice($futureBackups,-4);sort($expectedFuture);
+    $retainedFuture=array_values(array_intersect($retained,$futureBackups));sort($retainedFuture);
+    ox_t('future mtimes preserve the publish backup and select four others by filename timestamp',
+        count($retained)===5&&count($publishBackups)===1&&$retainedFuture===$expectedFuture
+        &&file_get_contents($publishBackups[0])===$futurePublishSource);
     // A failed attempt must remove only its own backup, without pruning previously retained files.
     $failedSentinel=snmp_health_pilot_config_backup(snmp_health_pilot_config_snapshot());touch($failedSentinel,$backupClock-400);
     $beforeFailedPublish=$backupFiles();

@@ -399,22 +399,29 @@ function snmp_health_pilot_config_backup(array$snapshot):string
     return$path;
 }
 
-/** After a verified publish, retain only the newest five regular config backups in the receipt dir. */
+/** After a verified publish, retain its backup and the four newest other regular config backups. */
 function snmp_health_pilot_config_backup_prune(string$latest):void
 {
     snmp_health_pilot_receipt_dir();$backups=[];
     $paths=glob(MP_SNMP_HEALTH_PILOT_RECEIPT_DIR.'/config-extra-*.bak',GLOB_NOSORT);
     if($paths===false)throw new RuntimeException('config backup inventory unavailable');
     foreach($paths as$path){
+        if($path===$latest)continue;
         clearstatcache(true,$path);$stat=@lstat($path);
         if(!is_array($stat)||($stat['mode']&0170000)!==0100000)continue;
-        $backups[]=['path'=>$path,'mtime'=>(int)$stat['mtime']];
+        $stamp=false;
+        if(preg_match('/^config-extra-(\d{8}T\d{6}\.\d{6}Z)-/',basename($path),$match)===1){
+            $stamp=DateTimeImmutable::createFromFormat('!Ymd\THis.u\Z',$match[1],new DateTimeZone('UTC'));
+            if($stamp!==false&&$stamp->format('Ymd\THis.u\Z')!==$match[1])$stamp=false;
+        }
+        $backups[]=['path'=>$path,'seconds'=>$stamp===false?(int)$stat['mtime']:$stamp->getTimestamp(),
+            'micros'=>$stamp===false?0:(int)$stamp->format('u')];
     }
-    usort($backups,static fn(array$a,array$b):int=>($b['mtime']<=>$a['mtime'])
-        ?:(($b['path']===$latest)<=>($a['path']===$latest))?:strcmp($b['path'],$a['path']));
-    foreach(array_slice($backups,5)as$backup)
+    usort($backups,static fn(array$a,array$b):int=>($b['seconds']<=>$a['seconds'])
+        ?:($b['micros']<=>$a['micros'])?:strcmp($b['path'],$a['path']));
+    foreach(array_slice($backups,4)as$backup)
         if(!@unlink($backup['path']))throw new RuntimeException('config backup pruning failed');
-    if(count($backups)>5)snmp_health_pilot_directory_sync(MP_SNMP_HEALTH_PILOT_RECEIPT_DIR);
+    if(count($backups)>4)snmp_health_pilot_directory_sync(MP_SNMP_HEALTH_PILOT_RECEIPT_DIR);
 }
 
 /** Atomically changes only the literal polling boolean after a content+inode CAS. */

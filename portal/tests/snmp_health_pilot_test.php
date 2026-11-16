@@ -576,6 +576,9 @@ snmp_pilot_t('an ongoing admission may carry its own canonical LLDP opt-in besid
  &&snmp_health_admission_core($withBoth)===$ongoing
  &&snmp_health_poll_admission_current($ongoing,$withBoth,$later));
 $lldpOn=array_replace($ongoingConfig,['lldp_topology_enabled'=>true]);
+$lldpRulesOn=array_replace($lldpOn,['rules_enabled'=>true]);
+$lldpRulesPre=snmp_health_pilot_runtime_preflight($lldpRulesOn,true,true,$withBoth);
+$lldpRulesGate=snmp_health_monitoring_gate_status($lldpRulesOn,$withBoth,false);
 snmp_pilot_t('preflight accepts LLDP beside ongoing health only with its own opt-in and never needs interfaces',
  snmp_health_pilot_runtime_preflight($lldpOn,true,true,$withLldp)['ok']
  &&snmp_health_pilot_runtime_preflight($lldpOn,true,true,$withLldp)['lldp_opted_in']===1
@@ -584,7 +587,9 @@ snmp_pilot_t('preflight accepts LLDP beside ongoing health only with its own opt
  &&!snmp_health_pilot_runtime_preflight($lldpOn,true,false,$withLldp)['ok']
  &&!snmp_health_pilot_runtime_preflight(array_replace($lldpOn,['interfaces_enabled'=>true]),true,true,$withLldp)['ok']
  &&snmp_health_pilot_runtime_preflight(array_replace($lldpOn,['interfaces_enabled'=>true]),true,true,$withBoth)['ok']
- &&!snmp_health_pilot_runtime_preflight(array_replace($lldpOn,['rules_enabled'=>true]),true,true,$withBoth)['ok']);
+ &&$lldpRulesPre['ok']&&!$lldpRulesPre['rules_ok']&&$lldpRulesPre['rules_opted_in']===0
+ &&!$lldpRulesGate['blocked']&&$lldpRulesGate['blocking']===[]&&$lldpRulesGate['warnings']===[
+  ['switch'=>'rules_enabled','label'=>MP_SNMP_MONITORING_GATE_LABELS['rules_enabled'],'state'=>'on_without_opt_in']]);
 snmp_pilot_t('one operation\'s opt-in never admits another operation',
  snmp_health_extra_window_admits($withLldp,'lldp_topology_enabled',2,$later)
  &&!snmp_health_extra_window_admits($withLldp,'lldp_topology_enabled',1,$later)
