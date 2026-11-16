@@ -22,6 +22,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../lib/audit_trail.php';
+require_once __DIR__ . '/../lib/suite_preferences.php';
 
 enforce_https();
 $user = require_admin();
