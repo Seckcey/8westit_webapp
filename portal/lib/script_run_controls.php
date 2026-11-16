@@ -1,0 +1,274 @@
+<?php
+/** Run controls. No routes, include-time work, remote execution or implicit replay. */
+declare(strict_types=1);
+require_once __DIR__ . '/script_run_lifecycle.php';
+
+/** Caller owns this tenant's mutex, before any catalog, agent, job or repair lock. */
+function script_run_lock_affected(PDO $pdo, ?int $scriptId = null): array
+{
+    if (!$pdo->inTransaction()) throw new LogicException('Affected runs require the tenant transaction');
+    if (!script_runs_storage_available($pdo)) {
+        // Old schemas with ordinary work remain usable; unrelated tenants never veto them.
+        script_runs_assert_legacy_tenant($pdo, tenant_require());
+        try {
+            if (tenant_query($pdo, 'SELECT id FROM script_runs WHERE tenant_id=? AND closed_at IS NULL LIMIT 1',
+                [tenant_require()])->fetchColumn()) throw new ScriptRunUnavailable('Script-run storage unavailable');
+        } catch (PDOException $error) {
+            if (!script_runs_missing_schema($error)) throw $error;
+        }
+        return [];
+    }
+    // This is a current locking read AFTER the tenant lock, not a discovery snapshot.
+    // Include closed history: deleting the catalog row also changes its nullable FK.
+    $runs = $scriptId === null
+        ? tenant_query($pdo, 'SELECT * FROM script_runs WHERE tenant_id=? ORDER BY id FOR UPDATE', [tenant_require()])->fetchAll(PDO::FETCH_ASSOC)
+        : tenant_query($pdo, 'SELECT * FROM script_runs WHERE tenant_id=? AND script_id=? ORDER BY id FOR UPDATE',
+            [tenant_require(), $scriptId])->fetchAll(PDO::FETCH_ASSOC);
+    return script_run_lock_target_sets($pdo, $runs);
+}
+
+/** All parent locks must already be held, in ID order, before entering this loop. */
+function script_run_lock_target_sets(PDO $pdo, array $runs): array
+{
+    $sets = [];
+    foreach ($runs as $run) {
+        $targets = tenant_query($pdo, 'SELECT * FROM script_run_targets WHERE tenant_id=? AND run_id=? ORDER BY agent_id FOR UPDATE',
+            [tenant_require(), (int)$run['id']])->fetchAll(PDO::FETCH_ASSOC);
+        if (!$targets || count($targets) !== (int)$run['target_count'] || count($targets) > 500) {
+            throw new ScriptRunRefused('Run target storage inconsistent');
+        }
+        $sets[] = ['run' => $run, 'targets' => $targets];
+    }
+    return $sets;
+}
+
+function script_run_pending_children(array $sets): array
+{
+    $pending = [];
+    foreach ($sets as $set) foreach ($set['targets'] as $target) {
+        if ($target['state'] === 'pending') $pending[] = $target;
+    }
+    return $pending;
+}
+
+/** Reuses all held locks; delivered children are neither expired nor folded by withdrawal. */
+function script_run_close_sets(PDO $pdo, array $sets, array $jobs, array $repairs, string $reason,
+    string $now, ?int $actorId = null): int
+{
+    $closed = 0;
+    foreach ($sets as $set) {
+        $run = $set['run']; $targets = $set['targets'];
+        $before = script_run_outcomes($run, $targets)['totals'];
+        if ($run['closed_at'] !== null && $before['pending'] === 0) continue;
+        if ($run['closed_at'] === null) {
+            $run['closed_at'] = $now; $run['close_reason'] = $reason; $run['phase'] = 'closed';
+        }
+        foreach ($targets as &$target) if ($target['state'] === 'pending') {
+            script_run_close_target($pdo, $run, $target, $jobs[(int)$target['job_id']] ?? null,
+                $repairs[(int)$target['job_id']] ?? null, $reason, $now);
+            $closed++;
+        }
+        unset($target);
+        script_run_finish($pdo, $run, $targets, $now, true);
+        if ($reason === 'script_withdrawn') script_run_audit($pdo, $actorId, null, 'withdrawn',
+            ['run_id' => (int)$run['id'], 'reason' => $reason, 'remaining' => $before['pending'],
+             'sent' => array_sum(array_map(static fn(array $t): int => $t['sent_at'] === null ? 0 : 1, $targets))]);
+    }
+    return $closed;
+}
+
+/** Catalog entry points call this before locking the library/decision, never from a callback holding them. */
+function script_run_lock_catalog_roots(PDO $pdo, int $scriptId): array
+{
+    if (!$pdo->inTransaction()) throw new LogicException('Catalog roots require the tenant transaction');
+    $q = $pdo->prepare('SELECT id FROM tenants WHERE id=? FOR UPDATE');
+    $q->execute([tenant_require()]);
+    if (!$q->fetchColumn()) throw new ScriptRunRefused('Tenant unavailable');
+    return script_run_lock_affected($pdo, $scriptId);
+}
+
+/** Admin controller owns permission/CSRF. No ordinary operator may remove a shared built-in. */
+function script_run_delete_catalog(PDO $pdo, int $scriptId): bool
+{
+    return script_run_retry_transaction($pdo, static function () use ($pdo, $scriptId): bool {
+        $sets = script_run_lock_catalog_roots($pdo, $scriptId);
+        $script = tenant_query($pdo, 'SELECT id FROM scripts WHERE id=? AND tenant_id=? FOR UPDATE',
+            [$scriptId, tenant_require()])->fetchColumn();
+        if (!$script) return false;
+        // Child and repair locks come last; DELETE's FK updates reuse held parent locks.
+        [$jobs, $repairs] = script_run_lock_children($pdo, script_run_pending_children($sets));
+        script_run_close_sets($pdo, $sets, $jobs, $repairs, 'script_withdrawn',
+            (string)$pdo->query('SELECT UTC_TIMESTAMP()')->fetchColumn());
+        return tenant_query($pdo, 'DELETE FROM scripts WHERE id=? AND tenant_id=?',
+            [$scriptId, tenant_require()])->rowCount() === 1;
+    });
+}
+
+/** The later CSRF controller supplies the revision actually displayed to the authenticated person. */
+function script_run_continue(PDO $pdo, int $runId, int $actorId, int $revision, string $action,
+    bool $acknowledgePause = false): array
+{
+    if (!in_array($action, ['resume', 'release'], true) || $revision < 1) throw new ScriptRunRefused('Invalid continuation');
+    require_once __DIR__ . '/script_run_admission.php';
+    if (!script_runs_enabled() || !script_run_admission_storage_available($pdo)) throw new ScriptRunUnavailable('Script-run admission unavailable');
+    return script_run_transaction($pdo, $runId, static function (array $run, array $targets, array $tenant, string $now)
+        use ($pdo, $actorId, $revision, $action, $acknowledgePause): array {
+        if (!script_runs_enabled() || $tenant['status'] !== 'active') throw new ScriptRunRefused('Run access changed');
+        $ids = array_unique([(int)$run['created_by'], $actorId]); sort($ids, SORT_NUMERIC);
+        $users = [];
+        foreach ($ids as $id) $users[$id] = tenant_query($pdo, 'SELECT * FROM users WHERE tenant_id=? AND id=? FOR UPDATE',
+            [tenant_require(), $id])->fetch(PDO::FETCH_ASSOC) ?: [];
+        foreach ($users as $user) if (!script_run_can_execute($user, tenant_require())) throw new ScriptRunRefused('Run access changed');
+        $creator = json_decode($run['creator_snapshot_json'], true);
+        if ((int)($creator['id'] ?? 0) !== (int)$run['created_by']) throw new ScriptRunRefused('Run creator changed');
+        // A committed action/revision is permanently idempotent, even after subsequent receipts.
+        // The bounded audit contains the reviewed revision; no new schema or mutable request key.
+        $acceptedQuery = $pdo->prepare('SELECT 1 FROM audit_log WHERE tenant_id=? AND user_id=? AND action=?
+            AND JSON_UNQUOTE(JSON_EXTRACT(detail,\'$.run_id\'))=?
+            AND JSON_UNQUOTE(JSON_EXTRACT(detail,\'$.revision\'))=? LIMIT 1');
+        $acceptedQuery->execute([tenant_require(), $actorId, $action === 'resume' ? 'script_run_resumed' : 'script_run_released',
+             (string)$run['id'], (string)$revision]);
+        $accepted = $acceptedQuery->fetchColumn();
+        if ($accepted) return ['ok' => true, 'changed' => false, 'revision' => (int)$run['revision']];
+        $catalog = script_run_catalog($pdo, $run);
+        // This infrequent operator action locks its children after current users/catalog.
+        // Refresh time AFTER waits, then fold even outcomes that became due while waiting.
+        // Changed evidence commits, but invalidates the displayed review and needs refresh.
+        [$jobs, $repairs] = script_run_lock_children($pdo, $targets);
+        $now = (string)$pdo->query('SELECT UTC_TIMESTAMP()')->fetchColumn();
+        $changed = script_run_fold_due($pdo, $run, $targets, $jobs, $repairs, $tenant, $now);
+        $summary = script_run_finish($pdo, $run, $targets, $now, $changed);
+        if ($summary['changed']) return ['ok' => false, 'changed' => true, 'error' => 'Run changed; refresh the reviewed results.'];
+        if ((int)$run['revision'] !== $revision) throw new ScriptRunRefused('Run changed; refresh the reviewed results');
+        if ($run['closed_at'] !== null || $run['expires_at'] <= $now || $summary['totals']['pending'] === 0) {
+            throw new ScriptRunRefused('Run cannot continue');
+        }
+        if ($catalog['reason'] !== '') throw new ScriptRunRefused($catalog['reason']);
+        if ($action === 'release') {
+            if ($run['phase'] !== 'awaiting_release' || $run['released_at'] !== null) throw new ScriptRunRefused('Pilot is not awaiting release');
+            $pilot = null;
+            foreach ($targets as $target) if ((int)$target['agent_id'] === (int)$run['pilot_agent_id']) $pilot = $target;
+            if (!$pilot || $pilot['sent_at'] === null || in_array($pilot['state'], ['pending','sent'], true)) throw new ScriptRunRefused('Pilot result unavailable');
+            if (($run['paused_at'] !== null || $pilot['state'] !== 'succeeded') && !$acknowledgePause) throw new ScriptRunRefused('Acknowledge the pilot outcome before release');
+        } elseif ($run['paused_at'] === null && !in_array('admission_access_changed', array_column($targets, 'reason_code'), true)) {
+            throw new ScriptRunRefused('Run is not paused or awaiting an authorized admission actor');
+        }
+        $remaining = count(array_filter($targets, static fn(array $t): bool => $t['state'] === 'pending'
+            || ($t['state'] === 'sent' && $t['slot_expires_at'] !== null && $t['slot_expires_at'] > $now)));
+        $epoch = (int)$run['review_epoch'] + 1;
+        $floor = script_run_resume_floor($remaining);
+        $runId = (int)$run['id'];
+        tenant_query($pdo, 'UPDATE script_run_targets SET review_epoch=? WHERE tenant_id=? AND run_id=?
+            AND (state=\'pending\' OR (state=\'sent\' AND slot_expires_at>?))', [$epoch, tenant_require(), $runId, $now]);
+        $snapshot = script_run_canonical_json(script_run_actor_snapshot(tenant_require(), $users[$actorId]));
+        tenant_query($pdo, 'UPDATE script_runs SET phase=?, paused_at=NULL, pause_reason=\'\', review_epoch=?, resume_sample_floor=?,
+            admission_actor_id=?, admission_actor_json=?, admission_revision=admission_revision+1,
+            resumed_by=?, resumed_at=?, released_by=?, released_at=?, revision=revision+1 WHERE tenant_id=? AND id=?',
+            [$action === 'release' ? 'rest' : $run['phase'], $epoch, $floor, $actorId, $snapshot,
+             $action === 'resume' ? $actorId : $run['resumed_by'], $action === 'resume' ? $now : $run['resumed_at'],
+             $action === 'release' ? $actorId : $run['released_by'], $action === 'release' ? $now : $run['released_at'], tenant_require(), $runId]);
+        $outcomes = $summary['epoch'];
+        script_run_audit($pdo, $actorId, null, $action === 'resume' ? 'resumed' : 'released',
+            ['run_id' => $runId, 'creator_id' => (int)$run['created_by'], 'actor_id' => $actorId, 'revision' => $revision,
+             'previous_epoch' => (int)$run['review_epoch'], 'review_epoch' => $epoch, 'floor' => $floor, 'remaining' => $remaining,
+             'admission_revision' => (int)$run['admission_revision'] + 1, 'failed' => $outcomes['failed'],
+             'unknown' => $outcomes['unknown'], 'succeeded' => $outcomes['succeeded'], 'received' => $outcomes['received']]);
+        return ['ok' => true, 'changed' => true, 'revision' => $revision + 1, 'review_epoch' => $epoch, 'floor' => $floor];
+    });
+}
+
+function script_run_resume(PDO $pdo, int $runId, int $actorId, int $revision): array
+{
+    return script_run_continue($pdo, $runId, $actorId, $revision, 'resume');
+}
+
+function script_run_release(PDO $pdo, int $runId, int $actorId, int $revision, bool $acknowledgePause = false): array
+{
+    return script_run_continue($pdo, $runId, $actorId, $revision, 'release', $acknowledgePause);
+}
+
+/** Current pending-intent checks for cron, including computers that never poll again.
+ * Locks agents by ID, users by ID, clients by ID, catalog/decisions, then the caller locks jobs.
+ * Execution preferences remain target-specific claim checks, not a fleet-wide control gate.
+ */
+function script_run_pending_review(PDO $pdo, array $run, array $targets): array
+{
+    require_once __DIR__ . '/script_run_admission.php';
+    if ($run['closed_at'] !== null || !script_run_admission_storage_available($pdo)) return [];
+    $pending = array_filter($targets, static fn(array $t): bool => $t['state'] === 'pending');
+    if (!$pending) return [];
+    $agents = []; $clients = [];
+    foreach ($pending as $target) {
+        $q = $pdo->prepare('SELECT * FROM agents WHERE id=? AND tenant_id=? FOR UPDATE');
+        $q->execute([(int)$target['agent_id'], tenant_require()]);
+        $agents[(int)$target['agent_id']] = $q->fetch(PDO::FETCH_ASSOC) ?: [];
+    }
+    $ids = array_unique([(int)$run['created_by'], (int)$run['admission_actor_id']]); sort($ids, SORT_NUMERIC);
+    $users = [];
+    foreach ($ids as $id) $users[$id] = tenant_query($pdo, 'SELECT id,tenant_id,role,is_active FROM users WHERE tenant_id=? AND id=? FOR UPDATE',
+        [tenant_require(), $id])->fetch(PDO::FETCH_ASSOC) ?: [];
+    $clientIds = array_unique(array_map(static fn(array $a): int => (int)($a['client_id'] ?? 0), $agents)); sort($clientIds, SORT_NUMERIC);
+    foreach ($clientIds as $id) if ($id > 0) $clients[$id] = tenant_query($pdo,
+        'SELECT id FROM clients WHERE tenant_id=? AND id=? FOR UPDATE', [tenant_require(), $id])->fetchColumn();
+    $catalog = script_run_catalog($pdo, $run);
+    $reviews = [];
+    foreach ($pending as $target) {
+        $agent = $agents[(int)$target['agent_id']]; $reason = ''; $close = false;
+        if ($catalog['reason'] === 'script_withdrawn') { $reason = 'script_withdrawn'; $close = true; }
+        elseif (!script_run_can_execute($users[(int)$run['created_by']], tenant_require())) { $reason = 'access_changed'; $close = true; }
+        elseif (!$agent || !empty($agent['is_archived'])) { $reason = 'access_changed'; $close = true; }
+        elseif ((int)$agent['client_id'] !== (int)$target['client_id_snapshot']
+            || ((int)$agent['client_id'] > 0 && empty($clients[(int)$agent['client_id']]))) { $reason = 'assignment_changed'; $close = true; }
+        elseif (!hash_equals($target['credential_sha256'], script_run_credential_sha256($agent['agent_uid'], $agent['auth_token_hash']))) {
+            $reason = 'credential_changed'; $close = true;
+        } elseif (!script_run_can_execute($users[(int)$run['admission_actor_id']], tenant_require())) $reason = 'admission_access_changed';
+        elseif ($catalog['reason'] !== '') $reason = $catalog['reason'];
+        $reviews[(int)$target['agent_id']] = ['reason' => $reason, 'close' => $close];
+    }
+    return $reviews;
+}
+
+/** Apply pre-job authority observations only after selected child locks are held. */
+function script_run_apply_pending_review(PDO $pdo, array &$run, array &$targets, array $reviews,
+    array $jobs, array $repairs, string $now): bool
+{
+    $changed = false; $withdrawn = false;
+    foreach ($targets as &$target) {
+        $review = $reviews[(int)$target['agent_id']] ?? null;
+        if (!$review || $target['state'] !== 'pending') continue;
+        if ($review['close']) {
+            script_run_close_target($pdo, $run, $target, $jobs[(int)$target['job_id']] ?? null,
+                $repairs[(int)$target['job_id']] ?? null, $review['reason'], $now);
+            $changed = true; $withdrawn = $withdrawn || $review['reason'] === 'script_withdrawn';
+        } elseif ($review['reason'] !== '' && $review['reason'] !== $target['reason_code']) {
+            $target['reason_code'] = $review['reason']; script_run_store_target($pdo, $target); $changed = true;
+        } elseif ($review['reason'] === '' && in_array($target['reason_code'],
+            ['admission_access_changed','script_review_required','script_version_changed','script_approval_unavailable'], true)) {
+            $target['reason_code'] = ''; script_run_store_target($pdo, $target); $changed = true;
+        }
+    }
+    unset($target);
+    if ($withdrawn && $run['closed_at'] === null) {
+        $run['closed_at'] = $now; $run['close_reason'] = 'script_withdrawn'; $run['phase'] = 'closed';
+        script_run_audit($pdo, null, null, 'withdrawn', ['run_id' => (int)$run['id'], 'reason' => 'script_withdrawn']);
+    }
+    return $changed;
+}
+
+/** Admin-only token reset uses tenant -> agent -> actor, with no run callback under an agent lock. */
+function script_run_reset_token(PDO $pdo, int $agentId, int $actorId): bool
+{
+    return script_run_retry_transaction($pdo, static function () use ($pdo, $agentId, $actorId): bool {
+        $q = $pdo->prepare('SELECT status FROM tenants WHERE id=? FOR UPDATE'); $q->execute([tenant_require()]);
+        if ($q->fetchColumn() !== 'active') throw new ScriptRunRefused('Tenant unavailable');
+        $q = $pdo->prepare('SELECT id FROM agents WHERE id=? AND tenant_id=? FOR UPDATE'); $q->execute([$agentId, tenant_require()]);
+        if (!$q->fetchColumn()) return false;
+        $actor = tenant_query($pdo, 'SELECT id,tenant_id,role,is_active FROM users WHERE tenant_id=? AND id=? FOR UPDATE',
+            [tenant_require(), $actorId])->fetch(PDO::FETCH_ASSOC);
+        if (!$actor || !script_run_can_execute($actor, tenant_require())) throw new ScriptRunRefused('Only admins can reset agent tokens');
+        $q = $pdo->prepare('UPDATE agents SET auth_token_hash=? WHERE id=? AND tenant_id=?');
+        $q->execute([hash('sha256', random_bytes(32)), $agentId, tenant_require()]);
+        mp_audit_write($pdo, tenant_require(), $actorId, $agentId, 'token_reset', '', null, true);
+        return $q->rowCount() === 1;
+    });
+}

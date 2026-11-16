@@ -282,7 +282,10 @@ function script_save(int $id, string $name, string $desc, string $language, stri
 
 function script_delete(int $id): void
 {
-    try { tenant_query(db(), 'DELETE FROM scripts WHERE id=? AND tenant_id=?', [$id, tenant_require()]); }
+    try {
+        require_once __DIR__ . '/script_run_controls.php';
+        script_run_delete_catalog(db(), $id);
+    }
     catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as a silent no-op
     catch (Throwable $e) {}
 }
@@ -292,8 +295,8 @@ function script_delete_routed(int $id): array
 {
     if ($id <= 0) return ['ok' => false, 'changed' => false, 'error' => 'Script not found.'];
     try {
-        $st = tenant_query(db(), 'DELETE FROM scripts WHERE id=? AND tenant_id=?', [$id, tenant_require()]);
-        $changed = $st->rowCount() === 1;
+        require_once __DIR__ . '/script_run_controls.php';
+        $changed = script_run_delete_catalog(db(), $id);
         return ['ok' => true, 'changed' => $changed,
                 'error' => $changed ? null : 'Script not found.'];
     } catch (TenantScopeMissing|TenantNotScoped $e) {

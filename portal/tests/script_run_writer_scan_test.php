@@ -21,6 +21,7 @@ $check(count($canonical) === 4, 'canonical statements are individually enumerate
 $canonicalExtra = '<?php function script_run_extra($pdo) { $pdo->exec("UPDATE jobs SET status=1 WHERE id=? AND agent_id=? AND script_run_id=?"); }';
 $reject(static fn() => sr_scan_verify(array_merge($writers, sr_scan_source($canonicalExtra, 'portal/lib/script_run_lifecycle.php')), $manifest), 'unreviewed writer inside canonical library');
 $reject(static fn() => sr_scan_verify(array_merge($writers, sr_scan_source($canonicalExtra, 'portal/lib/script_run_admission.php')), $manifest), 'admission has no whole-file writer exemption');
+$reject(static fn() => sr_scan_verify(array_merge($writers, sr_scan_source($canonicalExtra, 'portal/lib/script_run_controls.php')), $manifest), 'controls reuse reviewed writers and have no file exemption');
 $forged = $manifest; $forged[0]['handling'] = 'canonical_linked';
 $reject(static fn() => sr_scan_verify($writers, $forged), 'reclassifying a legacy writer does not grant linked authority');
 foreach ([
@@ -89,4 +90,4 @@ $wrong = str_replace('"j"));', '"jobs"));', '<?php $p->exec(script_runs_legacy_s
 $check(!sr_scan_source($wrong, 'wrong.php')[0]['guarded'], 'wrong jobs alias is not a guard');
 $heredocGuard = sr_scan_source("<?php \$pdo->exec(script_runs_legacy_sql(\$pdo, <<<SQL\nUPDATE jobs SET status=1 WHERE id=1/*script_run_legacy*/\nSQL));", 'guard.php');
 $check(count($heredocGuard) === 1 && $heredocGuard[0]['guarded'], 'heredoc builder argument stays bounded');
-echo "script-run writer scanner: $checks passed; " . count($writers) . " writers in 14 files\n";
+echo "script-run writer scanner: $checks passed; " . count($writers) . " writers in 15 files\n";

@@ -381,10 +381,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         if (($user['role'] ?? '') !== 'admin') {
             $_SESSION['mp_flash'] = ['err', 'Only admins can reset agent tokens.'];
         } else {
-            $reset = db()->prepare('UPDATE agents SET auth_token_hash=? WHERE id=? AND tenant_id=?');
-            $reset->execute([hash('sha256', random_bytes(32)), $id, tenant_require()]);
-            if ($reset->rowCount() === 1) {
-                audit((int)$user['id'], $id, 'token_reset', '');
+            require_once __DIR__ . '/../lib/script_run_controls.php';
+            if (script_run_reset_token(db(), $id, (int)$user['id'])) {
                 $_SESSION['mp_flash'] = $agentPlatform === 'linux'
                     ? ['ok', 'Token revoked. This Linux agent will stop on its next request and requires explicit local re-enrollment.']
                     : ['ok', 'Token reset. The computer re-enrolls itself on its next check-in.'];

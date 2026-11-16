@@ -425,9 +425,14 @@ function script_run_cancel(PDO $pdo, int $runId, int $actorId): array
 
 function script_run_reconcile(PDO $pdo, int $runId): array
 {
+    require_once __DIR__ . '/script_run_controls.php';
     return script_run_transaction($pdo, $runId, static function (array $run, array $targets, array $tenant, string $now) use ($pdo): array {
+        $reviews = $tenant['status'] === 'active' && $run['expires_at'] > $now
+            ? script_run_pending_review($pdo, $run, $targets) : [];
         [$jobs, $repairs] = script_run_lock_children($pdo, $targets);
+        $now = (string)$pdo->query('SELECT UTC_TIMESTAMP()')->fetchColumn();
         $changed = script_run_fold_due($pdo, $run, $targets, $jobs, $repairs, $tenant, $now);
+        $changed = script_run_apply_pending_review($pdo, $run, $targets, $reviews, $jobs, $repairs, $now) || $changed;
         return script_run_finish($pdo, $run, $targets, $now, $changed);
     });
 }
@@ -454,7 +459,11 @@ function script_run_reconcile_tenant(PDO $pdo): array
             $slots = tenant_query($pdo, "SELECT DISTINCT run_id FROM script_run_targets FORCE INDEX (idx_script_run_targets_tenant_slot)
                 WHERE tenant_id=? AND state='sent' AND slot_expires_at<=UTC_TIMESTAMP() AND run_id>?
                 ORDER BY run_id LIMIT 32", [tenant_require(), $after])->fetchAll(PDO::FETCH_COLUMN);
-            $ids = array_values(array_unique(array_merge($deadlines, $slots), SORT_NUMERIC));
+            // Open parents include paused/offline intents whose computers may never poll again.
+            $pending = tenant_query($pdo, 'SELECT id FROM script_runs FORCE INDEX (idx_script_runs_due)
+                WHERE tenant_id=? AND closed_at IS NULL AND id>? ORDER BY id LIMIT 32',
+                [tenant_require(), $after])->fetchAll(PDO::FETCH_COLUMN);
+            $ids = array_values(array_unique(array_merge($deadlines, $slots, $pending), SORT_NUMERIC));
             sort($ids, SORT_NUMERIC); $ids = array_slice($ids, 0, 32);
         }
         foreach ($ids as $id) {
