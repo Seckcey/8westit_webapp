@@ -16,6 +16,20 @@ const MP_DESKTOP_MAC_COMPANION_CAPABILITY = 'macos_westy_companion';
 // the person's 8 h web sign-in. The deadline is fixed when the pairing is first renewed and never
 // moves; each renewal grants at most 30 more minutes, and revocation still ends it at once.
 const MP_DESKTOP_AUTHORITY_MAX_SECONDS = 28800 + 2592000;
+// A Companion signed in through automatic MSP-staff access keeps the 8 h web deadline, never 30
+// days: staff often sign in on a client's shared PC (coordinator ruling, 2026-11-16).
+const MP_DESKTOP_STAFF_AUTHORITY_MAX_SECONDS = 28800;
+
+/** Signed in through automatic MSP-staff access: its access has no stored grant row behind it. */
+function desktop_session_automatic_staff(PDO $pdo,array $session): bool
+{
+    $actor=json_decode((string)($session['actor_scope_json']??'null'),true);
+    $reference=is_array($actor) && is_array($actor['access']??null) ? ($actor['access']['reference']??null) : null;
+    if(!is_string($reference))return false;
+    $q=tenant_prepare($pdo,'SELECT COUNT(*) FROM customer_subject_access WHERE tenant_id=? AND reference=?',(int)$session['tenant_id']);
+    $q->execute([(int)$session['tenant_id'],$reference]);
+    return (int)$q->fetchColumn()===0;
+}
 
 // Keep the matcher in its existing service file during per-file deployments.
 // The mutual require_once loads declarations once, including for cold callers.
@@ -200,6 +214,8 @@ function desktop_connection_renew(PDO $pdo,array $session,array $input):array
         ||!is_string($input['authority_key'])||!preg_match('/\A[a-f0-9]{64}\z/D',$input['authority_key'])
         ||in_array($session['state'],['pairing','revoked','expired'],true)||strtotime($session['expires_at'].' UTC')<=$now)
         throw new DesktopRefused('session_expired',403);
+    if($input['authority_expires_at']-$input['issued_at']>MP_DESKTOP_STAFF_AUTHORITY_MAX_SECONDS
+        &&desktop_session_automatic_staff($pdo,$session))throw new DesktopRefused('session_expired',403);
     if(!endpoint_terminal_installed($pdo))throw new DesktopRefused('desktop_upgrade_required');
     $present=tenant_query($pdo,'SELECT last_seen_at FROM endpoint_shell_presence WHERE tenant_id=? AND agent_id=? AND session_id=? AND policy_version=1 AND last_seen_at>UTC_TIMESTAMP()-INTERVAL 15 SECOND AND last_seen_at<=UTC_TIMESTAMP() FOR UPDATE',
         [$session['tenant_id'],$session['agent_id'],desktop_connection_marker($session)])->fetchColumn();

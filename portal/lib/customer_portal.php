@@ -28,7 +28,8 @@ function mp_cp_config(mixed $raw): array
         || !is_array($raw['provider_slugs'] ?? null) || !array_is_list($raw['provider_slugs'])
         || !is_bool($raw['managed_providers_enabled'] ?? false)
         || (count($raw['provider_slugs']) < 1 && ($raw['managed_providers_enabled'] ?? false) !== true)
-        || count($raw['provider_slugs']) > 256) {
+        || count($raw['provider_slugs']) > 256
+        || !is_bool($raw['staff_auto_access'] ?? true)) {
         throw new CustomerPortalRefused('connection_unavailable', 503);
     }
     foreach ($raw['provider_slugs'] as $slug) {
@@ -69,6 +70,26 @@ function mp_cp_request(string $body): array
     catch (JsonException) { throw new CustomerPortalRefused('invalid_request', 400); }
     if (is_array($r) && ($r['action']??null)==='access_list') {
         if(!suite_revocation_exact_keys($r,['action','scope','input']) || !is_array($r['scope']) || $r['input']!==[])
+            throw new CustomerPortalRefused('invalid_request',400);
+        $r['scope']=mp_ca_actor($r['scope']);
+        return $r;
+    }
+    // An actor and one customer: the current access to it, rechecked without the fifty-choice list.
+    if (is_array($r) && ($r['action']??null)==='access_resolve') {
+        if(!suite_revocation_exact_keys($r,['action','scope','input']) || !is_array($r['scope']) || !is_array($r['input'])
+            || !suite_revocation_exact_keys($r['input'],['provider_slug','customer_id'])
+            || !is_string($r['input']['provider_slug']) || preg_match('/^[a-z0-9][a-z0-9-]{0,62}$/D',$r['input']['provider_slug'])!==1
+            || !is_string($r['input']['customer_id'])
+            || preg_match('/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/D',$r['input']['customer_id'])!==1)
+            throw new CustomerPortalRefused('invalid_request',400);
+        $r['scope']=mp_ca_actor($r['scope']);
+        return $r;
+    }
+    // A provider staff member's own actor (no customer yet) and one Westy Companion pairing id.
+    if (is_array($r) && ($r['action']??null)==='staff_pairing_scope') {
+        if(!suite_revocation_exact_keys($r,['action','scope','input']) || !is_array($r['scope']) || !is_array($r['input'])
+            || !suite_revocation_exact_keys($r['input'],['session_id']) || !is_string($r['input']['session_id'])
+            || preg_match('/\A[a-f0-9]{32}\z/D',$r['input']['session_id'])!==1)
             throw new CustomerPortalRefused('invalid_request',400);
         $r['scope']=mp_ca_actor($r['scope']);
         return $r;
@@ -282,7 +303,7 @@ function mp_cp_authorized(array $scope, ?array $feed = null, ?int $now = null): 
 }
 
 /** Resolve only verified stable identities; numeric IDs never cross the service boundary. */
-function mp_cp_binding(PDO $pdo, array $config, array $scope, bool $lock = false): array
+function mp_cp_binding(PDO $pdo, array $config, array $scope, bool $lock = false, bool $auditUse = true): array
 {
     $managed = ($config['managed_providers_enabled'] ?? false) === true
         && !in_array($scope['provider_slug'], ['8west', 'internal'], true);
@@ -291,7 +312,7 @@ function mp_cp_binding(PDO $pdo, array $config, array $scope, bool $lock = false
     $q->execute([$scope['provider_slug']]);
     $tenant = (int)$q->fetchColumn();
     if ($tenant < 1) throw new CustomerPortalRefused('customer_unavailable');
-    return tenant_scope($tenant, static function () use ($pdo, $scope, $tenant, $lock, $managed): array {
+    return tenant_scope($tenant, static function () use ($pdo, $config, $scope, $tenant, $lock, $managed, $auditUse): array {
         if ($managed) {
             $admission = suite_managed_customer($pdo, $scope['provider_slug'], $scope['customer_id'], $lock);
             if ($admission === null || $admission['identity_tenant_slug'] !== $scope['identity_tenant_slug']) {
@@ -307,7 +328,7 @@ function mp_cp_binding(PDO $pdo, array $config, array $scope, bool $lock = false
         $q->execute([$tenant, $tenant, $scope['customer_id'], $scope['identity_tenant_slug']]);
         $row = $q->fetch(PDO::FETCH_ASSOC);
         if (!is_array($row) || mp_house_reclaim_client_row_reserved($row)) throw new CustomerPortalRefused('customer_unavailable');
-        mp_ca_recheck($pdo,$scope,$tenant,(int)$row['id'],$lock);
+        mp_ca_recheck($pdo,$scope,$tenant,(int)$row['id'],$lock,$config,$auditUse);
         return ['tenant_id' => $tenant, 'client_id' => (int)$row['id']] + $scope;
     });
 }

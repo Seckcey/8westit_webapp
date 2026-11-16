@@ -15,7 +15,13 @@ $request=['action'=>'grant','provider_slug'=>'8west','customer_id'=>$customer,'s
     'identity_tenant_slug'=>'8west','identity_role'=>'owner','customer_role'=>'client_owner','actor_user_id'=>1,'reason'=>'Synthetic independent customer permission.'];
 $actor=['subject'=>'t10u12','session_version'=>'1.1','identity_tenant_slug'=>'8west','role'=>'owner'];
 $config=mp_cp_config(cfg('customer_portal'));
-check(mp_ca_list($p,$config,$actor)['items']===[],'provider owner receives no implicit customer access');
+// MSP staff act for every linked client of their own provider (Frank, 2026-11-15): computed, never stored.
+$implicit=mp_ca_list($p,$config,$actor)['items'];
+check(count($implicit)===1 && $implicit[0]['customer_id']===$customer && $implicit[0]['role']==='client_admin'
+    && $implicit[0]['access']['reference']===mp_ca_auto_reference(1,$customer,'t10u12','8west','owner')
+    && $implicit[0]['access']['generation']===1
+    && (int)$p->query('SELECT COUNT(*) FROM customer_subject_access')->fetchColumn()===0,
+    'a provider owner automatically acts as client_admin for a linked client, with no stored grant');
 tenant_unbind();tenant_bind(2);
 $plan=mp_ca_plan($p,$request);
 check(tenant_bound()===2 && $plan['tenant_id']===1,'operator plan uses the verified provider and preserves unrelated ambient scope');
