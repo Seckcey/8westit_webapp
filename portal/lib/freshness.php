@@ -11,11 +11,12 @@
  * its own words, beside this line.
  */
 declare(strict_types=1);
+require_once __DIR__ . '/suite_preferences.php';
 
 /**
  * The time of day on the signed-in person's own clock: their 8 West ID time zone and 12- or 24-hour
- * choice, the rules Audit trail uses ("2:15 pm", or "14:15"). A zone PHP does not know falls back to
- * UTC, as it does there.
+ * choice, the rules Audit trail uses ("2:15 pm", or "14:15"). A missing or unusable zone falls back
+ * to the suite's default.
  */
 function mp_fresh_clock(?int $at = null, ?array $preferences = null): string
 {
@@ -23,10 +24,8 @@ function mp_fresh_clock(?int $at = null, ?array $preferences = null): string
     // the session's preferences, else the suite's defaults. So a time printed here and a time a page script
     // works out from those attributes are the same time.
     $preferences ??= is_array($_SESSION['suite_preferences'] ?? null) ? $_SESSION['suite_preferences']
-        : (function_exists('suite_preferences_defaults') ? suite_preferences_defaults() : []);
-    $zone = $preferences['time_zone'] ?? 'UTC';
-    if (!is_string($zone) || preg_match('/^[A-Za-z0-9_+\/-]{1,64}$/D', $zone) !== 1) $zone = 'UTC';
-    try { $tz = new DateTimeZone($zone); } catch (Throwable $e) { $tz = new DateTimeZone('UTC'); }
+        : suite_preferences_defaults();
+    $tz = new DateTimeZone(mp_display_time_zone($preferences));
     $format = $preferences['time_format'] ?? 'locale';
     $clock24 = $format === '24h' || ($format === 'locale' && ($preferences['locale'] ?? '') === 'en-GB');
     $local = (new DateTimeImmutable('@' . ($at ?? time())))->setTimezone($tz);

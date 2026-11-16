@@ -66,9 +66,11 @@ phones_check(preg_match('~>Oct 18(, 2026)?, 10:30</time>~', $render([$alpha], $a
 $_SESSION = ['suite_preferences' => ['time_zone' => 'Europe/London', 'time_format' => 'locale', 'locale' => 'en-GB']];
 phones_check(preg_match('~>Oct 19(, 2026)?, 00:05</time>~', $render([$alpha], $alpha, $inventory)) === 1, 'Left to locale, en-GB reads 24 hours; the day is the person\'s day');
 $_SESSION = ['suite_preferences' => ['time_zone' => 'Not/A_Zone', 'time_format' => '12h']];
-phones_check(preg_match('~>Oct 18(, 2026)?, 9:30 am</time>~', $render([$alpha], $alpha, $inventory)) === 1, 'A zone that cannot be used reads as UTC');
+phones_check(preg_match('~>Oct 18(, 2026)?, 2:30 am</time>~', $render([$alpha], $alpha, $inventory)) === 1, 'A zone that cannot be used reads in the suite default zone');
 $_SESSION = [];
-phones_check(preg_match('~<time datetime="2026-10-18T09:30:00Z"~', $render([$alpha], $alpha, $inventory)) === 1, 'With no preferences there is still a time');
+phones_check(preg_match('~<time datetime="2026-10-18T09:30:00Z" title="2026-10-18 09:30:00 UTC">Oct 18(, 2026)?, 2:30 am</time>~', $render([$alpha], $alpha, $inventory)) === 1, 'With no preferences the time is in the suite default zone');
+$_SESSION = ['suite_preferences' => ['time_format' => '24h']];
+phones_check(preg_match('~>Oct 18(, 2026)?, 02:30</time>~', $render([$alpha], $alpha, $inventory)) === 1, 'A missing zone keeps the chosen 24-hour format');
 $_SESSION = ['suite_preferences' => ['time_zone' => 'America/New_York', 'time_format' => '12h', 'locale' => 'en-US']];
 $odd = $render([$alpha], $alpha, ['state' => 'connected', 'items' => [$device('Odd', 'compliant', 'not a time <b>')]]);
 phones_check(str_contains($odd, '<td>not a time &lt;b&gt; UTC</td>') && !str_contains($odd, 'a time <b>'), 'A time that is not one is shown as stored, escaped, and not guessed at');

@@ -26,7 +26,7 @@ test('Home selects no enrollment credential and preserves first-run receipt hand
   assert.doesNotMatch(home, /header\('Location:/);
   assert.match(home, /href="onboarding\.php\?tour=1">Continue the tour<\/a>/);
   assert.match(home, /mp_home_snapshot\(\$tenantId/);
-  assert.match(home, /mp_home_greeting\(\$user, \(string\)\(\$preferences\['time_zone'\]/);
+  assert.match(home, /mp_home_greeting\(\$user, mp_display_time_zone\(\), time\(\)\)/);
   assert.doesNotMatch(home, /\$preferences\['timezone'\]/);
   assert.match(model, /'setup_allowed' => !mp_house_reclaim_client_row_reserved\(\$client\)/);
   assert.match(home, /\$canAddClient = \(\$user\['role'\] \?\? ''\) === 'admin'/);

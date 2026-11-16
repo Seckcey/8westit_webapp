@@ -29,4 +29,23 @@ $claims['8west:preferences']['sub'] = 't9u9';
 $fallback = suite_preferences_from_claim($claims);
 preference_check($fallback['version'] === 0 && $fallback['theme'] === 'dark', 'malformed preferences did not fail soft');
 
+$_SESSION = [];
+preference_check(mp_display_time_zone() === 'America/Los_Angeles', 'missing session preferences did not use the suite default');
+foreach ([null, 'malformed', [], ['time_format' => '24h']] as $missing) {
+    $_SESSION['suite_preferences'] = $missing;
+    preference_check(mp_display_time_zone() === 'America/Los_Angeles', 'missing time zone did not use the suite default');
+}
+foreach (['Europe/London', 'Asia/Tokyo', 'UTC'] as $zone) {
+    $_SESSION['suite_preferences'] = ['time_zone' => $zone];
+    preference_check(mp_display_time_zone() === $zone, 'valid preferred time zone was not kept: ' . $zone);
+}
+foreach (['Not/A_Zone', '', 'America/Los Angeles', str_repeat('x', 80), null, 42, ['UTC'], new stdClass()] as $zone) {
+    $_SESSION['suite_preferences'] = ['time_zone' => $zone];
+    preference_check(mp_display_time_zone() === 'America/Los_Angeles', 'unusable preferred time zone did not use the suite default');
+}
+$_SESSION['suite_preferences'] = ['time_zone' => 'Asia/Tokyo'];
+preference_check(mp_display_time_zone(['time_zone' => 'Europe/London']) === 'Europe/London', 'explicit preferences did not override the session');
+preference_check(mp_display_time_zone([]) === suite_preferences_defaults()['time_zone'], 'explicit empty preferences did not use the suite default');
+$_SESSION = [];
+
 echo "suite_preferences_test: ok\n";

@@ -7,7 +7,7 @@
  * What it proves:
  *   - the time is told on the signed-in person's own clock: their time zone and 12 or 24 hours, by the
  *     rules Audit trail uses (24 hours when chosen, or when left to locale and the locale is en-GB);
- *   - a time zone that is not one, or that PHP does not know, falls back to UTC and still gives a time;
+ *   - a missing time zone, or one PHP does not know, falls back to the suite default and still gives a time;
  *   - the line is one sentence with one machine-readable time, an optional further sentence and an
  *     optional Refresh link, and everything it prints is escaped;
  *   - the "some reports didn't load" callout says so, says what it means, and offers one way to try again.
@@ -37,17 +37,17 @@ fresh_check($clock(['time_zone' => 'UTC', 'time_format' => '24h']) === '22:41', 
 fresh_check($clock(['time_zone' => 'America/Los_Angeles', 'time_format' => '12h'], strtotime('2026-11-11 08:00:00 UTC')) === '12:00 am', 'midnight reads 12:00 am');
 fresh_check($clock(['time_zone' => 'America/Los_Angeles', 'time_format' => '12h'], strtotime('2026-11-11 20:05:00 UTC')) === '12:05 pm', 'noon reads 12:05 pm');
 fresh_check($clock(['time_zone' => 'America/Los_Angeles', 'time_format' => '24h'], strtotime('2026-11-11 08:00:00 UTC')) === '00:00', 'midnight reads 00:00');
-// ── a zone that is not usable: UTC, and still a time ──
+// ── a zone that is not usable: the suite default, and still a time ──
 foreach (['Not/A_Zone', '<script>alert(1)</script>', '', str_repeat('x', 80), 'America/Los Angeles', null, 42, ['x']] as $bad) {
-    fresh_check($clock(['time_zone' => $bad, 'time_format' => '24h']) === '22:41', 'an unusable zone falls back to UTC: ' . json_encode($bad));
+    fresh_check($clock(['time_zone' => $bad, 'time_format' => '24h']) === '14:41', 'an unusable zone falls back to the suite default: ' . json_encode($bad));
 }
-fresh_check($clock([]) === '10:41 pm', 'no preferences at all: UTC, 12 hours');
+fresh_check($clock([]) === '2:41 pm', 'no preferences at all: the suite default, 12 hours');
+fresh_check($clock(['time_format' => 'locale', 'locale' => 'en-GB']) === '14:41', 'a missing zone keeps the chosen locale clock format');
 // with no preferences passed it reads the session's, as the layout does
 $_SESSION = ['suite_preferences' => ['time_zone' => 'Europe/Berlin', 'time_format' => '24h', 'locale' => 'en-US']];
 fresh_check(mp_fresh_clock($moment) === '23:41', 'the signed-in person\'s preferences are read from the session');
 // With nothing usable in the session it uses the suite's defaults, as the layout does for data-time-zone,
-// so the two agree. (The real function lives in lib/suite_preferences.php; this stand-in has its shape.)
-function suite_preferences_defaults(): array { return ['time_zone' => 'America/Los_Angeles', 'time_format' => 'locale', 'locale' => 'en-US']; }
+// so the two agree. The helper loads the real suite_preferences_defaults(), without a test stand-in.
 $_SESSION = ['suite_preferences' => 'nonsense'];
 fresh_check(mp_fresh_clock($moment) === '2:41 pm', 'a session value that is not a list is ignored: the suite\'s defaults');
 $_SESSION = [];

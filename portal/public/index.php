@@ -70,8 +70,7 @@ $queue = work_queue_snapshot($alerts, $patchFleet, $agents, work_queue_recent_fa
 $networkAlerts = (function_exists('snmp_network_alerts_open_count') ? snmp_network_alerts_open_count() : 0)
     + (function_exists('snmp_network_rule_alerts_open_count') ? snmp_network_rule_alerts_open_count() : 0);
 $home = mp_home_snapshot($tenantId, $clients, $agents, $setups, $queue, $sources, $networkAlerts);
-$preferences = is_array($_SESSION['suite_preferences'] ?? null) ? $_SESSION['suite_preferences'] : [];
-$greeting = mp_home_greeting($user, (string)($preferences['time_zone'] ?? 'UTC'), time());
+$greeting = mp_home_greeting($user, mp_display_time_zone(), time());
 $hasWesty = in_array($user['role'] ?? '', ['admin', 'tech'], true) && ai_enabled();
 $canAddClient = ($user['role'] ?? '') === 'admin';
 $canAddComputer = in_array($user['role'] ?? '', ['admin', 'tech'], true);

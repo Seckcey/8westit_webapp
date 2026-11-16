@@ -3,6 +3,7 @@
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require_once dirname(__DIR__) . '/lib/home.php';
+require_once dirname(__DIR__) . '/lib/suite_preferences.php';
 require_once dirname(__DIR__) . '/lib/work_queue.php';
 $tmpParent = realpath(sys_get_temp_dir());
 if ($tmpParent === false || !in_array('sqlite', PDO::getAvailableDrivers(), true)) {
@@ -81,6 +82,14 @@ home_check('missing tenant fails closed', $thrown);
 $utc = strtotime('2026-09-05 02:00:00 UTC');
 home_check('greeting follows the preferred timezone', mp_home_greeting(['full_name' => 'Frankie Gonzalez'], 'America/Los_Angeles', $utc) === 'Good evening, Frankie.');
 home_check('greeting does not guess a name from a login email', mp_home_greeting(['email' => 'private@example.com'], 'UTC', $utc) === 'Good morning.');
+$morningUtc = strtotime('2026-11-15 16:00:00 UTC');
+$_SESSION = [];
+home_check('a local login gets a morning greeting on the suite default clock', mp_home_greeting(['full_name' => 'Frankie Gonzalez'], mp_display_time_zone(), $morningUtc) === 'Good morning, Frankie.');
+$_SESSION['suite_preferences'] = ['time_zone' => 'Europe/London'];
+home_check('a valid session preference still controls the greeting', mp_home_greeting([], mp_display_time_zone(), $morningUtc) === 'Good afternoon.');
+$_SESSION['suite_preferences'] = ['time_zone' => 'Not/A_Zone'];
+home_check('an invalid session zone gets the suite default morning greeting', mp_home_greeting([], mp_display_time_zone(), $morningUtc) === 'Good morning.');
+$_SESSION = [];
 home_check('Unicode client initials remain readable', mp_home_initials('École Montréal') === 'ÉM');
 
 $pdo = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);

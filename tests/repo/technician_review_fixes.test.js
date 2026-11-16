@@ -1081,10 +1081,10 @@ test('Freshness follow-ups: a callout style that exists, a failed read of comput
   assert.ok(board.includes('catch (Throwable $e) { $agents = []; $agentsFailed = true; }'));
   assert.match(board, /<\?php if \(\$agentsFailed\): \?>[\s\S]{0,400}mp_fresh_problem\('noc\.php', "Couldn't read computers", "The list of computers didn't load, so this board can't show them or count them\."\); \?>\n<\?php elseif \(\$snap\['empty'\]\): \?>/);
   assert.equal((board.match(/Computers appear here once they are added/g) || []).length, 1);
-  // Alerts: a zone that cannot be used reads as UTC, as the server's helper does
+  // Alerts: the browser's last-resort zone stays UTC; server display times use the suite default.
   assert.ok(alerts.includes("let zone = 'UTC';") && alerts.includes("zone = named; } catch (e) { zone = 'UTC'; }"));
   assert.ok(!alerts.includes("named !== 'system'") && !alerts.includes('zone = undefined'));
-  assert.ok(fresh.includes("$zone = 'UTC';") && fresh.includes("$tz = new DateTimeZone('UTC');"));
+  assert.ok(fresh.includes('new DateTimeZone(mp_display_time_zone($preferences))'));
 });
 
 test('Small fixes: "Not reported" on usage tiles, a head level with the title, tabs and bars', () => {
