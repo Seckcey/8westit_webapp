@@ -64,6 +64,7 @@ layout_header((string)$client['name'], $user, false);
 // link was for (mp_tab_family('client')).
 $adminLinks = [];
 if (($user['role'] ?? '') === 'admin') {
+    $adminLinks['script_run'] = 'script_run_new.php?client=' . $clientId;
     $ownerStatusUrl = mp_managed_customer_web_owner_status_url(db(), tenant_require(), $clientId);
     if ($ownerStatusUrl !== null) $adminLinks['people'] = $ownerStatusUrl;
 }

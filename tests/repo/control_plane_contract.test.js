@@ -34,9 +34,33 @@ const CLASSES = new Set([
   'suite-customer-metadata', 'suite-client-company',
   'tenant-brand-media', 'tenant-branding-service',
   'session-page', 'session-page-admin', 'session-json-read', 'session-json-action',
+  'script-run-admin',
   'agent', 'service', 'provisioning-service', 'export-service', 'billing-export-service', 'central-read-service', 'customer-portal-service', 'customer-mobile-service', 'desktop-native-capability', 'desktop-session-service', 'suite-feedback-scope', 'public-special',
   'customer-protection-bridge-service', 'hardware-contact-service', 'employee-invitation-authority-service',
 ]);
+
+const SCRIPT_RUN_ROUTES = new Set(['script_run_new.php', 'script_run.php', 'script_runs.php',
+  'script_run_output.php', 'script_run_export.php', 'api/script_runs.php']);
+function scriptRunAuthClass(endpoint, src) {
+  if (!SCRIPT_RUN_ROUTES.has(endpoint)) return null;
+  if (!/^<\?php\s+declare\(strict_types=1\);\s+require_once __DIR__ \. '\/(?:\.\.\/){1,2}lib\/script_run_web\.php';\s+\$user\s*=\s*script_run_web_user\(\);/.test(src)) return null;
+  if (['script_run_new.php', 'api/script_runs.php'].includes(endpoint) && !/csrf_check\(\)/.test(src)) return null;
+  return 'script-run-admin';
+}
+
+test('script run routes share the reviewed current administrator boundary', () => {
+  const src = readN('portal/lib/script_run_web.php');
+  const boundary = src.slice(src.indexOf('function script_run_web_user'), src.indexOf('function script_run_presence'));
+  assert.match(boundary, /enforce_https\(\);\s+\$user = require_login\(\);\s+if \(!script_run_can_execute\(\$user, tenant_require\(\)\)\)/);
+  assert.match(boundary, /http_response_code\(403\); exit\(/);
+  assert.match(boundary, /Cache-Control: private, no-store/);
+  for (const endpoint of SCRIPT_RUN_ROUTES) {
+    const route = readN(`portal/public/${endpoint}`);
+    assert.equal(scriptRunAuthClass(endpoint, route), 'script-run-admin');
+    assert.equal(scriptRunAuthClass(endpoint, route.replace('script_run_web_user();', '[];')), null);
+  }
+  assert.equal(scriptRunAuthClass('other.php', readN('portal/public/script_run.php')), null);
+});
 
 const HW_CONTACT_PATH = 'api/svc/westy_hardware_contact.php';
 const HW_CONTACT_BOUNDARY = ['enforce_https();', "header('Cache-Control: no-store, private');",
@@ -492,6 +516,9 @@ test('each documented class matches the auth markers actually present in the cod
     const src = readN(`portal/public/${endpoint}`);
     const has = (re) => re.test(src);
     switch (cls) {
+      case 'script-run-admin':
+        if (scriptRunAuthClass(endpoint, src) !== cls) bad.push(`${endpoint}: exact current administrator boundary required`);
+        break;
       case 'session-page':
         if (!has(/require_login\(/)) bad.push(`${endpoint}: session-page without require_login()`);
         if (has(/REQUEST_METHOD[^\n]*POST/) && !has(/csrf_check\(/)) {
@@ -637,8 +664,15 @@ test('the guided experience directories remain authenticated tenant-scoped read-
       `${endpoint} must authenticate before reading tenant-owned data`);
     assert.match(src, /tenant_id = \?/, `${endpoint} must constrain its SQL to the current tenant`);
     assert.match(src, /tenant_require\(\)/, `${endpoint} must obtain the existing resolved tenant`);
-    assert.doesNotMatch(src, /\$_POST|<form\b|\b(?:INSERT INTO|DELETE FROM|UPDATE \w+ SET)\b/i,
+    assert.doesNotMatch(src, /\$_POST|\b(?:INSERT INTO|DELETE FROM|UPDATE \w+ SET)\b/i,
       `${endpoint} is a read-only directory, not a new action endpoint`);
+    if (endpoint === 'computers.php') {
+      const forms = [...src.matchAll(/<form\b[^>]*>/g)].map(m => m[0]);
+      assert.equal(forms.length, 1);
+      assert.match(forms[0], /method="post" action="script_run_new.php"/);
+      assert.match(src, /name="csrf" value="<\?= e\(csrf_token\(\)\) \?>"/);
+      assert.match(src, /\$user\['role'\] \?\? ''\) === 'admin'/);
+    } else assert.doesNotMatch(src, /<form\b/i);
   }
 });
 
@@ -663,7 +697,8 @@ test('auth mechanisms stay contained to their trees, and nothing new is silently
       bad.push(`${endpoint}: Coastmark billing authenticator outside its one closed endpoint`);
     }
     const employeeAuthority = employeeAuthorityAuthClass(endpoint, src);
-    if (!/enforce_https\(/.test(src) && endpoint !== 'logout.php' && employeeAuthority === null) {
+    const scriptRunAuth = scriptRunAuthClass(endpoint, src);
+    if (!/enforce_https\(/.test(src) && endpoint !== 'logout.php' && employeeAuthority === null && scriptRunAuth === null) {
       bad.push(`${endpoint}: missing enforce_https()`);
     }
     if (/central_devices_auth\(/.test(src) && endpoint !== 'api/svc/central_devices.php') {
@@ -700,7 +735,7 @@ test('auth mechanisms stay contained to their trees, and nothing new is silently
     }
     const authed = /require_login\(|require_admin\(|current_user\(|require_agent\(|require_service\(|mp_tenant_provision_authenticate\(|mp_logbook_export_authenticate\(|mp_coastmark_billing_authenticate\(|central_devices_auth\(|mp_cp_auth\(|mp_mobile_auth\(/.test(src);
     if (/mp_hw_contact_auth\(/.test(src) && endpoint !== HW_CONTACT_PATH) bad.push(`${endpoint}: contact authenticator outside its one route`);
-    if (!authed && employeeAuthority === null && hardwareContactAuthClass(endpoint, src) === null && clientCompanyAuthClass(endpoint, src) === null && desktopAuthClass(endpoint, src) === null && feedbackScopeAuthClass(endpoint, src) === null && tenantBrandAuthClass(endpoint, src) === null && customerMetadataAuthClass(endpoint, src) === null && customerProtectionBridgeAuthClass(endpoint, src) === null && map.get(endpoint) !== 'public-special') {
+    if (!authed && scriptRunAuth === null && employeeAuthority === null && hardwareContactAuthClass(endpoint, src) === null && clientCompanyAuthClass(endpoint, src) === null && desktopAuthClass(endpoint, src) === null && feedbackScopeAuthClass(endpoint, src) === null && tenantBrandAuthClass(endpoint, src) === null && customerMetadataAuthClass(endpoint, src) === null && customerProtectionBridgeAuthClass(endpoint, src) === null && map.get(endpoint) !== 'public-special') {
       bad.push(`${endpoint}: no auth marker and not on the closed public-special list`);
     }
     // And the closed list is CLOSED: a public-special row must be one of the known mechanisms below.

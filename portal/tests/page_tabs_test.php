@@ -7,8 +7,8 @@
  *
  * A. mp_tabs() prints every tab as a link, marks this page's tab once, escapes what it is given, leaves
  *    out an address that is not a relative path, and prints nothing for a row of fewer than two tabs.
- * B. mp_tab_family() offers each reader the tabs the rail would: Approvals, Compliance packs and
- *    Policies to administrators, Protection and Westy to administrators and technicians, Platform
+ * B. mp_tab_family() offers each reader the tabs the rail would: Script runs, Approvals, Compliance
+ *    packs and Policies to administrators, Protection and Westy to administrators and technicians, Platform
  *    operations to the house's administrators; Westy's Alert queue only while a queue is open to the
  *    reader, and Compliance packs only while that feature is on. Every address is a real page. A client's
  *    own pages (D7) are offered per role exactly as their links were, and each keeps its own check.
@@ -76,7 +76,9 @@ $hrefs = static fn(array $tabs): array => array_map(static fn(array $tab): strin
 $scriptsBase = ['automation.php', 'automation.php?tab=library', 'automation.php?tab=activity', 'automation.php?tab=safety', 'automation_assistant.php'];
 t('B1: Scripts and fixes: its four parts for everyone who can open it, and Script assistant for the staff it lets in',
     $hrefs(mp_tab_family('scripts', $tech)) === $scriptsBase && $hrefs(mp_tab_family('scripts', $viewer)) === array_slice($scriptsBase, 0, 4));
-t('B2: Approvals is offered to administrators only, last', $hrefs(mp_tab_family('scripts', $admin)) === [...$scriptsBase, 'automation_approvals.php']);
+t('B2: Approvals is offered to administrators only, last',
+    $hrefs(mp_tab_family('scripts', $admin)) === [...$scriptsBase, 'script_runs.php', 'automation_approvals.php']
+    && $hrefs(mp_tab_family('scripts', $house)) === [...$scriptsBase, 'script_runs.php', 'automation_approvals.php']);
 $counted = mp_tab_family('scripts', $tech, ['runs' => 4, 'library' => 9, 'automation_assistant.php' => 2, 'activity' => 'many']);
 t('B3: a count is added by key or address, and only a whole number', $counted[0][2] === 4 && $counted[1][2] === 9 && $counted[4][2] === 2
     && ($counted[2][2] ?? null) === null && ($counted[0][3] ?? '') === 'runs' && !isset($counted[4][3]));
@@ -173,11 +175,16 @@ t('B8: every tab is a page that exists (' . implode(', ', $missing) . ')', $miss
 
 /* ── C. Every page of a group draws the group's row, marked as itself. ───────────────────────── */
 $read = static fn(string $file): string => str_replace("\r\n", "\n", (string)file_get_contents($portal . '/' . (str_contains($file, '/') ? $file : 'public/' . $file)));
-$drawnIn = ['bitdefender.php' => 'lib/bitdefender_workspace_view.php', 'client.php' => 'lib/client_dashboard.php'];   // a page whose row its view draws
+$drawnIn = [   // a page whose row its view draws
+    'bitdefender.php' => 'lib/bitdefender_workspace_view.php',
+    'client.php' => 'lib/client_dashboard.php',
+    'script_runs.php' => 'lib/script_run_web.php',
+];
 $draws = [
     'automation.php' => "mp_tabs('Scripts and fixes', mp_tab_family('scripts', \$user), \$tab, 'fx-tabs')",
     'automation_assistant.php' => "mp_tabs('Scripts and fixes', mp_tab_family('scripts', \$user), 'automation_assistant.php')",
     'automation_approvals.php' => "mp_tabs('Scripts and fixes', mp_tab_family('scripts', \$user), 'automation_approvals.php')",
+    'script_runs.php' => "mp_tabs('Scripts and fixes', mp_tab_family('scripts', \$user), 'script_runs.php')",
     'noc.php' => "mp_tabs('Health board', mp_tab_family('health', \$user), 'noc.php')",
     'baselines.php' => "mp_tabs('Health board', mp_tab_family('health', \$user), 'baselines.php')",
     'policies.php' => "mp_tabs('Policies', mp_tab_family('policies', \$user), 'policies.php?tab=' . \$tab)",
@@ -211,6 +218,17 @@ $draws = [
 $elsewhere = ['alerts.php' => 'mp_client_filter()', 'patches.php' => 'mp_client_filter()'];
 foreach ($draws as $file => $call) {
     t("C1: $file draws its group's row, marked as itself", substr_count($read($drawnIn[$file] ?? $file), $call) === 1);
+}
+// These pages select the same Script runs tab through their shared head. Checking
+// the actual loader and call keeps the view mapping above from hiding a disconnected page.
+foreach (['script_runs.php', 'script_run_new.php', 'script_run.php', 'script_run_output.php'] as $file) {
+    $page = $read($file);
+    $loader = "require_once __DIR__ . '/../lib/script_run_web.php';";
+    $readerAt = strpos($page, 'script_run_web_user()');
+    $headAt = strpos($page, 'script_run_web_head(');
+    t("C1: $file loads and calls the shared Script runs head after its reader check",
+        substr_count($page, $loader) === 1 && substr_count($page, 'script_run_web_head(') === 1
+        && $readerAt !== false && $headAt !== false && strpos($page, $loader) < $readerAt && $readerAt < $headAt);
 }
 t('C1: policy_preview.php shows Policies\' row on the picker and on one computer\'s rules alike', substr_count($read('policy_preview.php'), '<?= $policyTabs ?>') === 2);
 t('C1: Westy\'s pages ask for the queue the reader may open, and bitdefender.php hands its reader to the view',

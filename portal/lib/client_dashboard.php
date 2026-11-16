@@ -310,6 +310,7 @@ function render_client_dashboard_content(
     }
     // The route decides who gets the people link (administrators); this only draws what it is handed.
     $peopleUrl = is_string($adminLinks['people'] ?? null) ? $adminLinks['people'] : '';
+    $scriptRunUrl = is_string($adminLinks['script_run'] ?? null) ? $adminLinks['script_run'] : '';
     ?>
     <link rel="stylesheet" href="assets/css/computers.css?v=<?= e(defined('MP_ASSET_VER') ? MP_ASSET_VER : '') ?>-cl4">
     <link rel="stylesheet" href="assets/css/client.css?v=<?= e(defined('MP_ASSET_VER') ? MP_ASSET_VER : '') ?>">
@@ -318,10 +319,11 @@ function render_client_dashboard_content(
         'crumbs' => [['Clients & computers', 'clients.php']],
         'summary' => $total === 0 ? 'No computers yet.'
             : $total . ' computer' . ($total === 1 ? '' : 's') . '. ' . $online . ' online, ' . $offline . ' offline.',
-        'actions' => $canAddComputers || $peopleUrl !== '' ? function () use ($client, $canAddComputers, $peopleUrl): void { ?>
+        'actions' => $canAddComputers || $peopleUrl !== '' || $scriptRunUrl !== '' ? function () use ($client, $canAddComputers, $peopleUrl, $scriptRunUrl): void { ?>
       <div class="client-dashboard-actions">
         <?php if ($canAddComputers): ?><a class="btn-primary" href="deploy.php?client_id=<?= (int)($client['id'] ?? 0) ?>">Add computer</a><?php endif; ?>
         <?php if ($peopleUrl !== ''): ?><a class="btn-ghost" title="8 West ID checks your current access to this client. Saving owner intent does not confirm delivery or acceptance." href="<?= e($peopleUrl) ?>">Manage Users for This Client</a><?php endif; ?>
+        <?php if ($scriptRunUrl !== ''): ?><a class="btn-ghost" href="<?= e($scriptRunUrl) ?>">Run script on computers</a><?php endif; ?>
       </div>
     <?php } : null]); ?>
     <?php /* The client's other pages, one tab each; the way back to every client is the crumb above. */ ?>

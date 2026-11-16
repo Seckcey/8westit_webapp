@@ -1347,13 +1347,14 @@ $render_outputcard = function (): void {
 <?php
 };
 
-$render_recent = function () use ($id, $jobRows): void {
+$render_recent = function () use ($id, $jobRows, $isAdmin): void {
     // A job's state and what came back, in words (display only: the tag's class keeps the raw status).
     // app.js builds and updates rows with the same words: change both together.
     $statusWords = ['queued' => 'Waiting', 'running' => 'Running', 'done' => 'Finished', 'error' => 'Failed', 'expired' => 'Did not finish in time'];
     $resultWords = static function (array $j): string {
         $status = (string)$j['status'];
         if ($j['exit_code'] === null) {
+            if (!empty($j['script_run_id']) && in_array($status, ['done','error'], true)) return 'Outcome unknown: no exit code';
             if ($status === 'queued' || $status === 'running') return 'Not finished yet';
             if ($status === 'expired') return 'No result came back';
             return $status === 'error' ? 'Failed' : 'No error';
@@ -1368,10 +1369,17 @@ $render_recent = function () use ($id, $jobRows): void {
   <table class="grid jobs-table" data-agent="<?= $id ?>">
     <thead><tr><th>What ran</th><th>Status</th><th>Result</th><th>When</th><th aria-label="Open the result"></th></tr></thead>
     <tbody>
-    <?php foreach ($jobRows as $j): $startedAt = strtotime((string)$j['created_at'] . ' UTC'); ?>
+    <?php foreach ($jobRows as $j): $startedAt = strtotime((string)$j['created_at'] . ' UTC');
+        $statusText = $statusWords[(string)$j['status']] ?? (string)$j['status'];
+        if (!empty($j['script_run_id'])) {
+            if ($j['status'] === 'running') $statusText = 'Sent, waiting for result';
+            elseif ($j['status'] === 'expired') $statusText = empty($j['picked_at']) ? 'Not started' : 'Result unknown';
+            elseif (in_array($j['status'], ['done','error'], true) && $j['exit_code'] === null) $statusText = 'Finished; outcome unknown';
+        }
+    ?>
       <tr data-job="<?= (int)$j['id'] ?>">
-        <td><?= e(mp_job_type_label((string)$j['job_type'])) ?></td>
-        <td><span class="tag tag-<?= e($j['status']) ?>"><?= e($statusWords[(string)$j['status']] ?? (string)$j['status']) ?></span></td>
+        <td><?= e(mp_job_type_label((string)$j['job_type'])) ?><?php if ($isAdmin && !empty($j['script_run_id'])): ?> <a data-script-run-history href="script_run.php?id=<?= (int)$j['script_run_id'] ?>">View script run</a><?php endif; ?></td>
+        <td><span class="tag tag-<?= e($j['status']) ?>"><?= e($statusText) ?></span></td>
         <td><?= e($resultWords($j)) ?></td>
         <td class="muted"><time<?= $startedAt ? ' datetime="' . e(gmdate('Y-m-d\TH:i:s\Z', $startedAt)) . '" data-cp-when' : '' ?>><?= e(time_ago($j['created_at'])) ?></time></td>
         <td><button type="button" class="btn-sm btn-ghost" data-job-result="<?= (int)$j['id'] ?>">View result</button></td>

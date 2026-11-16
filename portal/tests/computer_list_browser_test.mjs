@@ -69,6 +69,7 @@ function fixture_agent(int $id): array {
 function e(mixed $v): string { return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8'); }
 function enforce_https(): void {}
 function require_login(): array { return ['id' => 1, 'role' => 'tech', 'tenant_id' => 1]; }
+function csrf_token(): string { return 'synthetic-csrf'; }
 function current_user(): ?array { return require_login(); }
 function tenant_require(): int { return 1; }
 function tenant_effective(): ?int { return 1; }
@@ -129,7 +130,7 @@ async function prepare() {
   await mkdir(path.join(root, 'public', 'assets', 'css'), { recursive: true });
   await mkdir(path.join(root, 'public', 'assets', 'js'), { recursive: true });
   await writeFile(path.join(root, 'lib', 'render.php'), fixture);
-  for (const stub of ['tenancy', 'realtime', 'patch', 'onboarding']) {
+  for (const stub of ['auth', 'tenancy', 'realtime', 'patch', 'onboarding']) {
     await writeFile(path.join(root, 'lib', stub + '.php'), "<?php require_once __DIR__ . '/render.php';\n");
   }
   await copyFile(path.join(portal, 'lib', 'computer_list.php'), path.join(root, 'lib', 'computer_list.php'));

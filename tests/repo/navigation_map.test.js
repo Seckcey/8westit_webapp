@@ -66,9 +66,16 @@ const MAP = Object.fromEntries(TABLE.screens.filter((s) => !railHrefs.includes(s
 const all = phpFiles(PUBLIC_DIR);
 const source = Object.fromEntries(all.map((f) => [f, read(`portal/public/${f}`)]));
 // mp_nav_active() knows a screen by its file name (the basename of the script), so the guard does too.
-const shellPaths = all.filter((f) => /\blayout_header\(/.test(source[f]));
+const shellPaths = all.filter((f) => /\blayout_header\(|\bscript_run_web_head\(/.test(source[f]));
 const shellScreens = shellPaths.map((f) => path.posix.basename(f));
 const ownDocument = all.filter((f) => !/\blayout_header\(/.test(source[f]) && /<!doctype html/i.test(source[f]));
+
+test('script run page heads use the shared shell and page-head component', () => {
+  const web = read('portal/lib/script_run_web.php');
+  assert.match(web, /layout_header\(\$title, \$user, false, true\)/);
+  assert.match(web, /mp_page_head\(\$title,/);
+  assert.match(web, /mp_tabs\('Scripts and fixes', mp_tab_family\('scripts', \$user\), 'script_runs.php'\)/);
+});
 
 test('the rail and the highlight map were found (coverage self-test)', () => {
   assert.ok(railLinks.length >= 20, `expected the whole rail, found ${railLinks.length} links`);

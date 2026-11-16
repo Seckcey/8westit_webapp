@@ -448,11 +448,19 @@
       if (JOB_LABELS[t]) return JOB_LABELS[t];
       return String(t || '').replace(/_/g, ' ');
     };
-    var statusLabel = function (s) { return STATUS_LABELS[s] || String(s || ''); };
+    var statusLabel = function (s, j) {
+      if (j && j.saved_run) {
+        if (s === 'running') return 'Sent, waiting for result';
+        if (s === 'expired') return j.picked_at ? 'Result unknown' : 'Not started';
+        if ((s === 'done' || s === 'error') && j.exit_code === null) return 'Finished; outcome unknown';
+      }
+      return STATUS_LABELS[s] || String(s || '');
+    };
     // What came back, in words. Mirrors agent.php's server render.
     var resultWords = function (j) {
       var code = j.exit_code;
       if (code === null || code === undefined) {
+        if (j.saved_run && (j.status === 'done' || j.status === 'error')) return 'Outcome unknown: no exit code';
         if (j.status === 'queued' || j.status === 'running') return 'Not finished yet';
         if (j.status === 'expired') return 'No result came back';
         return j.status === 'error' ? 'Failed' : 'No error';
@@ -478,8 +486,13 @@
     var makeJobRow = function (j) {
       var tr = document.createElement('tr'); tr.setAttribute('data-job', j.id);
       var name = document.createElement('td'); name.textContent = jobName(j); tr.appendChild(name);
+      if (j.script_run_id) {
+        var runLink = document.createElement('a'); runLink.setAttribute('data-script-run-history', '');
+        runLink.href = 'script_run.php?id=' + encodeURIComponent(j.script_run_id); runLink.textContent = 'View script run';
+        name.appendChild(document.createTextNode(' ')); name.appendChild(runLink);
+      }
       var state = document.createElement('td');
-      var tag = document.createElement('span'); tag.className = 'tag tag-' + j.status; tag.textContent = statusLabel(j.status);
+      var tag = document.createElement('span'); tag.className = 'tag tag-' + j.status; tag.textContent = statusLabel(j.status, j);
       state.appendChild(tag); tr.appendChild(state);
       var result = document.createElement('td'); result.textContent = resultWords(j); tr.appendChild(result);
       var when = document.createElement('td'); when.className = 'muted';
@@ -502,7 +515,7 @@
             var tr = jobsTable.querySelector('tr[data-job="' + j.id + '"]');
             if (!tr) { if (jobsBody) jobsBody.insertBefore(makeJobRow(j), jobsBody.firstChild); continue; }
             var tag = tr.querySelector('.tag');
-            if (tag) { tag.className = 'tag tag-' + j.status; setText(tag, statusLabel(j.status)); }
+            if (tag) { tag.className = 'tag tag-' + j.status; setText(tag, statusLabel(j.status, j)); }
             // the server names a row by its kind of job; a tool's own name comes with this read
             if (j.action_name) setText(tr.children[0], jobName(j));
             setText(tr.children[2], resultWords(j));

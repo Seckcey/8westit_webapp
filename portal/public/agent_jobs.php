@@ -56,8 +56,9 @@ if ($jobId > 0) {
 // Recent-jobs list (short preview only, to keep the poll light). LIMIT matches the row count
 // agent.php server-renders (ORDER BY id DESC LIMIT 20) so the in-place reconciler in app.js covers
 // every rendered row — no orphaned/stale rows past the poll window.
+$runIdColumn = script_runs_job_column(db()) ? 'j.script_run_id' : 'NULL';
 $rows = tenant_prepare(db(), 'SELECT j.id, j.job_type, j.status, j.exit_code, j.output, j.created_at, j.finished_at,
-            j.delivered_via, j.tool_action_id, t.display_name AS action_name
+            j.delivered_via, j.tool_action_id, j.picked_at, t.display_name AS action_name, ' . $runIdColumn . ' AS script_run_id
        FROM jobs j LEFT JOIN tool_actions t ON t.id = j.tool_action_id AND (t.tenant_id IS NULL OR t.tenant_id = ?)
       WHERE j.agent_id=? AND ' . $nativeVisibility . ' AND ' . $runHistory['sql'] . ' ORDER BY j.id DESC LIMIT 20'
 );
@@ -67,6 +68,9 @@ foreach ($rows->fetchAll() as $row) {
     $preview = (string)($row['output'] ?? '');
     if (mb_strlen($preview) > 2000) $preview = mb_substr($preview, 0, 2000) . "\n…";
     $out[] = [
+        'script_run_id'=> $row['script_run_id'] === null || (current_user()['role'] ?? '') !== 'admin' ? null : (int)$row['script_run_id'],
+        'saved_run'    => $row['script_run_id'] !== null,
+        'picked_at'    => $row['picked_at'],
         'id'           => (int)$row['id'],
         'job_type'     => (string)$row['job_type'],
         'status'       => (string)$row['status'],

@@ -172,7 +172,7 @@ function mpg_cols(string $list): array
 
 final class MpgSchema
 {
-    /** @var array<string, array{cols: array<string, string>, pk: string[], unique: array<string, string[]>, auto: ?string}> */
+    /** @var array<string, array{cols: array<string, string>, pk: string[], unique: array<string, string[]>, indexes: array<string, string[]>, auto: ?string}> */
     public array $tables = [];
     /** @var string[] */
     public array $notes = [];
@@ -201,7 +201,7 @@ final class MpgSchema
                 if ($c === ')') { $depth--; if ($depth === 0) { $end = $i; break; } }
             }
             $body = substr($rest, 1, $end - 1);
-            $table = ['cols' => [], 'pk' => [], 'unique' => [], 'auto' => null];
+            $table = ['cols' => [], 'pk' => [], 'unique' => [], 'indexes' => [], 'auto' => null];
             foreach (mpg_split_commas($body) as $def) $this->tableItem($table, $def, $name);
             $this->tables[$name] = $table;
             return;
@@ -227,7 +227,7 @@ final class MpgSchema
         }
         if (preg_match('/^CREATE\s+(UNIQUE\s+)?INDEX\s+(`[^`]+`|\w+)\s+ON\s+(`[^`]+`|[\w.]+)\s*(\(.*\))/is', $s, $m)) {
             $t = mpg_ident($m[3]);
-            if ($m[1] !== '' && isset($this->tables[$t])) $this->tables[$t]['unique'][mpg_ident($m[2])] = mpg_cols($m[4]);
+            if (isset($this->tables[$t])) $this->tables[$t][$m[1] !== '' ? 'unique' : 'indexes'][mpg_ident($m[2])] = mpg_cols($m[4]);
             return;
         }
         // SET/SELECT/INSERT/UPDATE/PREPARE/… : not schema. Dynamic DDL is extracted by the caller.
@@ -244,6 +244,10 @@ final class MpgSchema
         if (preg_match('/^(?:CONSTRAINT\s+(?:`[^`]+`|\w+)\s+)?UNIQUE\s+(?:KEY|INDEX)?\s*(`[^`]+`|\w+)?\s*(\(.*\))/is', $d, $m)) {
             $cols = mpg_cols($m[2]);
             $table['unique'][($m[1] ?? '') !== '' ? mpg_ident($m[1]) : 'uq_' . $tableName . '_' . implode('_', $cols)] = $cols;
+            return;
+        }
+        if (preg_match('/^(?:KEY|INDEX)\s+(`[^`]+`|\w+)\s*(\(.*\))/is', $d, $m)) {
+            $table['indexes'][mpg_ident($m[1])] = mpg_cols($m[2]);
             return;
         }
         if (preg_match('/^(KEY|INDEX|FULLTEXT|SPATIAL|CONSTRAINT|FOREIGN\s+KEY|CHECK)\b/i', $d)) return;
@@ -270,6 +274,10 @@ final class MpgSchema
             $t['unique'][($m[1] ?? '') !== '' ? mpg_ident($m[1]) : 'uq_' . $name . '_' . implode('_', $cols)] = $cols;
             return;
         }
+        if (preg_match('/^ADD\s+(?:INDEX|KEY)\s+(?:IF\s+NOT\s+EXISTS\s+)?(`[^`]+`|\w+)\s*(\(.*\))/is', $c, $m)) {
+            $t['indexes'][mpg_ident($m[1])] = mpg_cols($m[2]);
+            return;
+        }
         if (preg_match('/^ADD\s+(INDEX|KEY|FULLTEXT|SPATIAL|CONSTRAINT|FOREIGN|CHECK)\b/i', $c)) return;
         if (preg_match('/^ADD\s+(?:COLUMN\s+)?(?:IF\s+NOT\s+EXISTS\s+)?(.*)$/is', $c, $m)) {
             $def = preg_replace('/\s+(FIRST|AFTER\s+(`[^`]+`|\w+))\s*$/i', '', trim($m[1]));
@@ -279,12 +287,13 @@ final class MpgSchema
             return;
         }
         if (preg_match('/^DROP\s+PRIMARY\s+KEY/i', $c)) { $t['pk'] = []; return; }
-        if (preg_match('/^DROP\s+(?:INDEX|KEY)\s+(?:IF\s+EXISTS\s+)?(`[^`]+`|\w+)/i', $c, $m)) { unset($t['unique'][mpg_ident($m[1])]); return; }
+        if (preg_match('/^DROP\s+(?:INDEX|KEY)\s+(?:IF\s+EXISTS\s+)?(`[^`]+`|\w+)/i', $c, $m)) { unset($t['unique'][mpg_ident($m[1])], $t['indexes'][mpg_ident($m[1])]); return; }
         if (preg_match('/^DROP\s+(FOREIGN\s+KEY|CHECK|CONSTRAINT)\b/i', $c)) return;
         if (preg_match('/^DROP\s+(?:COLUMN\s+)?(?:IF\s+EXISTS\s+)?(`[^`]+`|\w+)/i', $c, $m)) {
             $col = mpg_ident($m[1]);
             unset($t['cols'][$col]);
             foreach ($t['unique'] as $k => $cols) if (in_array($col, $cols, true)) unset($t['unique'][$k]);
+            foreach ($t['indexes'] as $k => $cols) if (in_array($col, $cols, true)) unset($t['indexes'][$k]);
             return;
         }
         if (preg_match('/^MODIFY\s+(?:COLUMN\s+)?(.*)$/is', $c, $m)) {
@@ -306,6 +315,7 @@ final class MpgSchema
         if (preg_match('/^RENAME\s+(?:INDEX|KEY)\s+(`[^`]+`|\w+)\s+TO\s+(`[^`]+`|\w+)/i', $c, $m)) {
             $o = mpg_ident($m[1]);
             if (isset($t['unique'][$o])) { $t['unique'][mpg_ident($m[2])] = $t['unique'][$o]; unset($t['unique'][$o]); }
+            if (isset($t['indexes'][$o])) { $t['indexes'][mpg_ident($m[2])] = $t['indexes'][$o]; unset($t['indexes'][$o]); }
             return;
         }
         if (preg_match('/^RENAME\s+(?:TO|AS)?\s*(`[^`]+`|[\w.]+)/i', $c, $m)) {
@@ -329,6 +339,7 @@ final class MpgSchema
         $t['cols'] = $cols;
         $t['pk'] = array_map(fn ($c) => $c === $old ? $new : $c, $t['pk']);
         foreach ($t['unique'] as $k => $cs) $t['unique'][$k] = array_map(fn ($c) => $c === $old ? $new : $c, $cs);
+        foreach ($t['indexes'] as $k => $cs) $t['indexes'][$k] = array_map(fn ($c) => $c === $old ? $new : $c, $cs);
         if ($t['auto'] === $old) $t['auto'] = $new;
     }
 }
@@ -478,6 +489,15 @@ function mpg_build(string $portal, string $outDb, string $outInfo): array
             try {
                 $pdo->exec('CREATE UNIQUE INDEX "' . $name . '__' . $idx . '" ON "' . $name . '" (' . implode(', ', array_map(fn ($c) => '"' . $c . '"', $cols)) . ')');
                 foreach ($cols as $i => $c) $insS->execute([$name, 0, $idx, $i + 1, $c]);
+            } catch (Throwable $e) { $errors[] = "$name.$idx: " . $e->getMessage(); }
+        }
+        // Preserve the run ledger's named indexes for its real storage-readiness probes.
+        // This is still a render fixture; SQLite does not qualify MySQL locks or constraints.
+        foreach (in_array($name, ['jobs','script_runs','script_run_targets'], true) ? $t['indexes'] : [] as $idx => $cols) {
+            if (!$cols || array_diff($cols, array_keys($t['cols']))) continue;
+            try {
+                $pdo->exec('CREATE INDEX "' . $name . '__' . $idx . '" ON "' . $name . '" (' . implode(', ', array_map(fn ($c) => '"' . $c . '"', $cols)) . ')');
+                foreach ($cols as $i => $c) $insS->execute([$name, 1, $idx, $i + 1, $c]);
             } catch (Throwable $e) { $errors[] = "$name.$idx: " . $e->getMessage(); }
         }
     }

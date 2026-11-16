@@ -16,6 +16,7 @@ new endpoint file that is not added here — or that matches no known auth class
 |---|---|---|
 | `session-page` | Browser session (`require_login()`) | HTML pages for tenant staff (admin + tech). Any state-changing POST must `csrf_check()`. In live `pool` mode, every read/write remains bound to the signed-in user's resolved tenant; a tenant's staff may view only that tenant's non-archived agents. |
 | `session-page-admin` | `require_admin()` | Admin-only surfaces (user/key/policy management, approvals). CSRF on POST. |
+| `script-run-admin` | Closed `script_run_web_user()` boundary | HTTPS, staff login, current active same-tenant administrator, private/no-store. Preparation and control POSTs require CSRF. No technician access in PR 2b. |
 | `session-json-read` | Session (`current_user()` else `json_err('Unauthorized', 401)`) | GET JSON endpoints for the UI. 404 (never 403) for missing/archived ids. No CSRF (no state change). |
 | `session-json-action` | Session + `csrf_check()` | POST JSON endpoints that change state. Same 401/404 discipline. |
 | `agent` | Per-device credential via `require_agent()` | The Windows agent's own endpoints (`api/*.php`). Never session-authed, never service-signed. |
@@ -66,6 +67,12 @@ new endpoint file that is not added here — or that matches no known auth class
 | `reports.php` | session-page | Read-only tenant client directory linking to existing staff-only client_report.php reports. Viewing or filtering the directory does not generate, deliver or share a report. |
 | `security.php` | session-page | Default-off Security Gateway posture page for internal admin and technician roles. Reads are tenant-scoped through the dedicated signed gateway contract; its only POST is the separately keyed, separately default-off, CSRF-protected and audited Quick Scan request. Provider identifiers are not presented. |
 | `script_audit.php` | session-page | Read-only Phase 4A.5 script-library safety audit. |
+| `script_runs.php` | script-run-admin | Tenant-owned history, 50 runs per page, stable older-run cursor. |
+| `script_run_new.php` | script-run-admin | Choose/review one client's 1–500 computers and current approved Windows script. CSRF on POST; stores a ten-minute server-session review. Does not create or dispatch work. |
+| `api/script_runs.php` | script-run-admin | GET bounded result summaries. POST/CSRF create from the server review or cancel/pause/resume/release; unrecognized fields refused. Accepted request keys resolve the same run after uncertain responses. |
+| `script_run.php` | script-run-admin | Tenant-owned evidence, controls, output/history links and explicit latest-version continuation review. |
+| `script_run_output.php` | script-run-admin | Original parent/target-tenant-bound output, escaped HTML or private plain-text download. No output in result polling. |
+| `script_run_export.php` | script-run-admin | Original parent/target-tenant-bound CSV, declared filters and required export audit in one consistent transaction; spreadsheet formula neutralization. |
 | `software.php` | session-page | Software inventory + script library. |
 | `terminal.php` | session-page | Phase 6.4 real-time interactive terminal page (admin/tech reach it; only roles that may open a shell see the tenant-scoped device picker, today admins; RT-presence-honest; vendored xterm.js; states sessions are not recorded). |
 | `westy.php` | session-page | GET-only admin/tech staff hub: tenant-bound non-archived computer/client search, existing alerts, own-or-admin saved diagnostics, existing job history/links, and latest retained reply-feedback metadata from Safeharbor. Feedback filters, sort and paging use the original suite bearer and current staff/client intersection, checked again before output; private conversation text stays unavailable. Direct computer selections and current device/client visibility are rechecked. |

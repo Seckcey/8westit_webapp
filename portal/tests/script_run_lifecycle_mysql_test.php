@@ -709,6 +709,7 @@ $p->exec("UPDATE tenants SET status='active' WHERE id=2");
 require __DIR__ . '/script_run_admission_mysql_cases.php';
 require __DIR__ . '/script_run_admission_review_mysql_cases.php';
 require __DIR__ . '/script_run_controls_mysql_cases.php';
+require __DIR__ . '/script_run_create_mysql_cases.php';
 [$planRun,$planJobs]=srm_seed(2,1,400,['expires_at'=>'2000-01-01 00:00:00']);
 $plan=$p->query("EXPLAIN SELECT id FROM script_runs FORCE INDEX (idx_script_runs_due) WHERE tenant_id=1 AND closed_at IS NULL AND expires_at<=UTC_TIMESTAMP() AND id>0 ORDER BY id LIMIT 32")->fetch();
 srm_check($plan['key']==='idx_script_runs_due','deadline page uses reviewed parent index');

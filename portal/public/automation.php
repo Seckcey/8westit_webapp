@@ -644,6 +644,7 @@ if ($mpGuide): ?>
           <td class="muted small mp-vd" data-label="Updated" data-sortval="<?= e((string)$s['updated_at']) ?>"><?= e(time_ago($s['updated_at'])) ?></td>
           <?php if ($isAdmin): ?>
           <td class="fx-actions">
+            <?php if (in_array($s['language'], ['powershell','cmd'], true)): ?><a class="btn-sm btn-ghost" href="script_run_new.php?script=<?= (int)$s['id'] ?>">Run on several computers</a><?php else: ?><span class="muted small">This script cannot run on Windows computers.</span><?php endif; ?>
             <a class="btn-sm btn-ghost" href="automation.php?guide_schedule=<?= (int)$s['id'] ?>#sec-sched">Schedule</a>
             <a class="btn-sm btn-ghost" href="automation.php?edit=<?= (int)$s['id'] ?>#script-form">Edit</a>
             <?php if (($s['tenant_id'] ?? null) !== null): ?><a class="btn-sm btn-ghost" href="script_library_publish_review.php?script=<?= (int)$s['id'] ?>">Share</a><?php endif; ?>

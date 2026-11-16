@@ -425,7 +425,7 @@ function mp_tab_family(string $group, array $u, array $counts = [], array $conte
             ['Activity', 'automation.php?tab=activity', null, 'activity'],
             ['Safety checks', 'automation.php?tab=safety', null, 'safety'],
         ], $staff ? [['Script assistant', 'automation_assistant.php']] : [],   // automation_assistant.php lets in staff only
-            $admin ? [['Approvals', 'automation_approvals.php']] : []),
+            $admin ? [['Script runs', 'script_runs.php'], ['Approvals', 'automation_approvals.php']] : []),
         'health' => [['Now', 'noc.php'], ['Unusual behaviour', 'baselines.php']],
         'policies' => $admin ? [
             ['Groups', 'policies.php?tab=groups'],
@@ -603,8 +603,8 @@ function mp_shell_rebase(string $html, string $root): string
     return (string)preg_replace('#(?<=\s)(href|src)="(?![a-z][a-z0-9+.-]*:|/|\#|\?)([^"]+)"#i', '$1="' . $root . '$2"', $html);
 }
 
-/** The read-only status addresses a secret-bearing page may ask, by file name. Nothing else can be named. */
-const MP_SENSITIVE_POLL_ENDPOINTS = ['setup_status.php'];
+/** The read-only status addresses and run API a sensitive page may ask, by path. Nothing else can be named. */
+const MP_SENSITIVE_POLL_ENDPOINTS = ['setup_status.php', 'api/script_runs.php'];
 
 /**
  * PURE. The one address a secret-bearing page may connect to, as a Content-Security-Policy source:
@@ -670,8 +670,8 @@ function layout_header(
         $sensitivePolicy = "Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; "
             . "style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; "
             . "frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
-        // Only explicitly opted-in views can poll same-origin status: native job views, and step 3 of
-        // Add a computer while it waits for its first computer (setup_status.php answers one boolean).
+        // Only explicitly opted-in views can call their local API: native job views, script runs, and
+        // step 3 of Add a computer (setup_status.php answers one boolean).
         // Every other credential handoff retains connect-src none, and no sensitive page permits an
         // external connection.
         // A page that names its status file (step 3) may connect to that one file and nothing else on
