@@ -189,6 +189,97 @@ function script_run_release(PDO $pdo, int $runId, int $actorId, int $revision, b
     return script_run_continue($pdo, $runId, $actorId, $revision, 'release', $acknowledgePause);
 }
 
+/** Advisory only: one indexed snapshot for an idle run, with no transaction or row locks.
+ * Only existing device-specific waits need additional nonlocking cause checks. Paused runs
+ * defer wait recovery until continuation; deadlines, receipts and invalid intent still converge.
+ * A positive result grants nothing: reconciliation re-reads everything under the usual locks.
+ */
+function script_run_reconcile_needed(PDO $pdo, int $runId): bool
+{
+    if ($pdo->inTransaction()) throw new LogicException('Reconcile preview requires a fresh transaction');
+    require_once __DIR__ . '/script_run_admission.php';
+    try {
+        $row = tenant_query($pdo, "SELECT s.*,
+            JSON_OBJECT('id',r.id,'created_by',r.created_by,'admission_actor_id',r.admission_actor_id,
+                'creator_snapshot_json',CAST(r.creator_snapshot_json AS CHAR),
+                'admission_actor_json',CAST(r.admission_actor_json AS CHAR),
+                'script_body',r.script_body,'script_language',r.script_language,'script_sha256',r.script_sha256,
+                'approval_fingerprint',r.approval_fingerprint,'closed_at',r.closed_at,'paused_at',r.paused_at,
+                'settled_at',r.settled_at,'expires_at',CAST(r.expires_at AS CHAR)) AS reconcile_run,
+            JSON_OBJECT('creator',JSON_OBJECT('id',u.id,'tenant_id',u.tenant_id,'role',u.role,
+                    'is_active',u.is_active,'suite_subject',u.suite_subject),
+                'actor',JSON_OBJECT('id',v.id,'tenant_id',v.tenant_id,'role',v.role,
+                    'is_active',v.is_active,'suite_subject',v.suite_subject)) AS reconcile_users,
+            (SELECT JSON_ARRAYAGG(JSON_OBJECT(
+                'target',JSON_OBJECT('agent_id',t.agent_id,'client_id_snapshot',t.client_id_snapshot,
+                    'credential_sha256',t.credential_sha256,'state',t.state,'reason_code',t.reason_code,
+                    'slot_expires_at',CAST(t.slot_expires_at AS CHAR),'result_received_at',t.result_received_at),
+                'agent',JSON_OBJECT('id',a.id,'client_id',a.client_id,'is_archived',a.is_archived,
+                    'agent_uid',a.agent_uid,'auth_token_hash',a.auth_token_hash,'isolated',a.isolated,
+                    'os_name',a.os_name,'capabilities_json',CAST(a.capabilities_json AS CHAR)),
+                'client_present',c.id,'job_status',j.status))
+                FROM script_run_targets t FORCE INDEX (idx_script_run_targets_run_state)
+                LEFT JOIN agents a ON a.id=t.agent_id AND a.tenant_id=t.tenant_id
+                LEFT JOIN clients c ON c.id=a.client_id AND c.tenant_id=t.tenant_id
+                LEFT JOIN jobs j ON j.id=t.job_id AND j.agent_id=t.agent_id AND j.script_run_id=t.run_id
+                WHERE t.tenant_id=r.tenant_id AND t.run_id=r.id AND t.state IN ('pending','sent')) AS reconcile_targets,
+            (SELECT JSON_ARRAYAGG(JSON_OBJECT('id',d.id,'fingerprint',d.fingerprint,'decision',d.decision))
+                FROM automation_approval_decisions d
+                WHERE d.tenant_id=r.tenant_id AND d.subject_type='script' AND d.subject_id=r.script_id) AS reconcile_decisions,
+            tn.status AS reconcile_tenant, UTC_TIMESTAMP() AS reconcile_now
+            FROM script_runs r
+            JOIN tenants tn ON tn.id=r.tenant_id
+            LEFT JOIN scripts s ON s.id=r.script_id AND (s.tenant_id=r.tenant_id OR s.tenant_id IS NULL)
+            LEFT JOIN users u ON u.id=r.created_by AND u.tenant_id=r.tenant_id
+            LEFT JOIN users v ON v.id=r.admission_actor_id AND v.tenant_id=r.tenant_id
+            WHERE r.tenant_id=? AND r.id=?", [tenant_require(), $runId])->fetch(PDO::FETCH_ASSOC);
+    } catch (PDOException $error) {
+        if (!script_runs_missing_schema($error)) throw $error;
+        // Preserve settlement on older/partial ancillary schemas; the locked path owns compatibility.
+        return true;
+    }
+    if (!$row) return false;
+    $run = json_decode($row['reconcile_run'], true, 512, JSON_THROW_ON_ERROR);
+    $evidence = json_decode($row['reconcile_targets'] ?? '[]', true, 512, JSON_THROW_ON_ERROR);
+    $now = (string)$row['reconcile_now'];
+    if ($run['closed_at'] === null && ($row['reconcile_tenant'] !== 'active' || $run['expires_at'] <= $now)) return true;
+    if (!$evidence) return $run['settled_at'] === null;
+    $pending = []; $agents = []; $clients = []; $waits = [];
+    foreach ($evidence as $item) {
+        $target = $item['target'];
+        if ($target['state'] === 'sent') {
+            if ($target['result_received_at'] === null && ($target['slot_expires_at'] === null
+                || $target['slot_expires_at'] <= $now || in_array($item['job_status'], ['done', 'error'], true))) return true;
+            continue;
+        }
+        if ($run['closed_at'] !== null) return true;
+        $pending[] = $target;
+        $agent = $item['agent'];
+        $agents[(int)$target['agent_id']] = $agent['id'] === null ? [] : $agent;
+        $clients[(int)$agent['client_id']] = $item['client_present'];
+    }
+    if (!$pending) return $run['closed_at'] === null;
+    $people = json_decode($row['reconcile_users'], true, 512, JSON_THROW_ON_ERROR);
+    $users = [(int)$run['created_by'] => $people['creator'], (int)$run['admission_actor_id'] => $people['actor']];
+    $decisions = json_decode($row['reconcile_decisions'] ?? '[]', true, 512, JSON_THROW_ON_ERROR);
+    $catalogReason = script_run_catalog_reason($run, $row['id'] === null ? null : $row, $decisions);
+    foreach ($pending as $target) {
+        $agent = $agents[(int)$target['agent_id']];
+        if (!$agent || !empty($agent['is_archived'])) continue;
+        $waits[(int)$target['agent_id']] = $run['paused_at'] !== null
+            ? $target['reason_code'] : script_run_recheck_wait($pdo, $run, $target, $agent, $users);
+    }
+    $reviews = script_run_pending_reviews($run, $pending, $agents, $users, $clients, $catalogReason, $waits);
+    foreach ($pending as $target) {
+        $review = $reviews[(int)$target['agent_id']];
+        if ($review['close'] || ($review['reason'] !== '' && $review['reason'] !== $target['reason_code'])
+            || ($review['reason'] === '' && in_array($target['reason_code'],
+                ['admission_access_changed','script_review_required','script_version_changed','script_approval_unavailable',
+                 'stopped','execution_guard_deny','capability_changed'], true))) return true;
+    }
+    return false;
+}
+
 /** Current pending-intent checks for cron, including computers that never poll again.
  * Locks agents by ID, users by ID, clients by ID, catalog/decisions, then the caller locks jobs.
  * Execution preferences remain target-specific claim checks, not a fleet-wide control gate.
@@ -209,8 +300,6 @@ function script_run_pending_review(PDO $pdo, array $run, array $targets): array
     $users = [];
     foreach ($ids as $id) $users[$id] = tenant_query($pdo, 'SELECT id,tenant_id,role,is_active,suite_subject FROM users WHERE tenant_id=? AND id=? FOR UPDATE',
         [tenant_require(), $id])->fetch(PDO::FETCH_ASSOC) ?: [];
-    $creatorSnapshot = json_decode((string)$run['creator_snapshot_json'], true);
-    $actorSnapshot = json_decode((string)$run['admission_actor_json'], true);
     $clientIds = array_unique(array_map(static fn(array $a): int => (int)($a['client_id'] ?? 0), $agents)); sort($clientIds, SORT_NUMERIC);
     foreach ($clientIds as $id) if ($id > 0) $clients[$id] = tenant_query($pdo,
         'SELECT id FROM clients WHERE tenant_id=? AND id=? FOR UPDATE', [tenant_require(), $id])->fetchColumn();
@@ -224,10 +313,19 @@ function script_run_pending_review(PDO $pdo, array $run, array $targets): array
         }
     }
     $catalog = script_run_catalog($pdo, $run);
+    return script_run_pending_reviews($run, $pending, $agents, $users, $clients, $catalog['reason'], $waits);
+}
+
+/** Pure comparison shared by the advisory read and the locked reconciliation. */
+function script_run_pending_reviews(array $run, array $pending, array $agents, array $users,
+    array $clients, string $catalogReason, array $waits): array
+{
+    $creatorSnapshot = json_decode((string)$run['creator_snapshot_json'], true);
+    $actorSnapshot = json_decode((string)$run['admission_actor_json'], true);
     $reviews = [];
     foreach ($pending as $target) {
         $agent = $agents[(int)$target['agent_id']]; $reason = ''; $close = false;
-        if ($catalog['reason'] === 'script_withdrawn') { $reason = 'script_withdrawn'; $close = true; }
+        if ($catalogReason === 'script_withdrawn') { $reason = 'script_withdrawn'; $close = true; }
         elseif (!script_run_can_execute($users[(int)$run['created_by']], tenant_require())
             || (int)($creatorSnapshot['id'] ?? 0) !== (int)$run['created_by']) { $reason = 'access_changed'; $close = true; }
         elseif (!$agent || !empty($agent['is_archived'])) { $reason = 'access_changed'; $close = true; }
@@ -237,7 +335,7 @@ function script_run_pending_review(PDO $pdo, array $run, array $targets): array
             $reason = 'credential_changed'; $close = true;
         } elseif (!script_run_can_execute($users[(int)$run['admission_actor_id']], tenant_require())
             || (int)($actorSnapshot['id'] ?? 0) !== (int)$run['admission_actor_id']) $reason = 'admission_access_changed';
-        elseif ($catalog['reason'] !== '') $reason = $catalog['reason'];
+        elseif ($catalogReason !== '') $reason = $catalogReason;
         else $reason = $waits[(int)$target['agent_id']] ?? '';
         $reviews[(int)$target['agent_id']] = ['reason' => $reason, 'close' => $close];
     }
@@ -263,7 +361,7 @@ function script_run_recheck_wait(PDO $pdo, array $run, array $target, array $age
     }
     if ($allow) return '';
     $shells = endpoint_shell_installed($pdo) ? tenant_query($pdo, "SELECT state,mode FROM endpoint_shell_actions
-        WHERE tenant_id=? AND agent_id=? AND state='unknown' ORDER BY action_id FOR UPDATE",
+        WHERE tenant_id=? AND agent_id=? AND state='unknown' ORDER BY action_id" . ($pdo->inTransaction() ? ' FOR UPDATE' : ''),
         [tenant_require(), (int)$agent['id']])->fetchAll(PDO::FETCH_ASSOC) : [];
     $q = $pdo->prepare("SELECT id,job_type,status,picked_at,exit_code FROM jobs WHERE agent_id=? AND
         (status IN ('queued','running') OR (picked_at IS NOT NULL AND exit_code IS NULL)) ORDER BY id");
@@ -312,7 +410,8 @@ function script_run_reset_token(PDO $pdo, int $agentId, int $actorId): bool
         if (!$actor || !script_run_can_execute($actor, tenant_require())) throw new ScriptRunRefused('Only admins can reset agent tokens');
         $q = $pdo->prepare('UPDATE agents SET auth_token_hash=? WHERE id=? AND tenant_id=?');
         $q->execute([hash('sha256', random_bytes(32)), $agentId, tenant_require()]);
+        if ($q->rowCount() !== 1) return false;
         mp_audit_write($pdo, tenant_require(), $actorId, $agentId, 'token_reset', '', null, true);
-        return $q->rowCount() === 1;
+        return true;
     });
 }

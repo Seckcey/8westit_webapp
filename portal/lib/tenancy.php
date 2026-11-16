@@ -1420,14 +1420,7 @@ function mp_script_run_lifecycle_validate_links(PDO $pdo, int $tenantId): void
 /** Root/target and current agent locks were taken by lifecycle before this final job stage. */
 function mp_script_run_lifecycle_close(PDO $pdo, int $tenantId, array $sets): int
 {
-    $q = $pdo->prepare('SELECT j.id FROM jobs j JOIN agents a ON a.id=j.agent_id WHERE a.tenant_id=? AND a.is_archived=0');
-    $q->execute([$tenantId]); $ids = $q->fetchAll(PDO::FETCH_COLUMN);
     $pending = script_run_pending_children($sets);
-    foreach ($pending as $target) if ($target['job_id'] !== null) $ids[] = (int)$target['job_id'];
-    $ids = array_unique($ids); sort($ids, SORT_NUMERIC);
-    foreach ($ids as $id) {
-        $q = $pdo->prepare('SELECT id FROM jobs WHERE id=? FOR UPDATE'); $q->execute([(int)$id]); $q->fetchColumn();
-    }
     [$jobs, $repairs] = script_run_lock_children($pdo, $pending);
     return script_run_close_sets($pdo, $sets, $jobs, $repairs, 'tenant_access_changed',
         (string)$pdo->query('SELECT UTC_TIMESTAMP()')->fetchColumn());
@@ -1877,11 +1870,8 @@ function mp_tenant_lifecycle_atomic(
             }
             $counts['patch_schedules_disabled'] = $patchSchedules->rowCount();
 
-            // Stage 2: agents are held. Lock ALL affected legacy/linked jobs by ID
-            // before any repair row; the ordinary bulk expiry below reuses these locks.
-            $counts['script_run_targets_closed'] = mp_script_run_lifecycle_scope($tenantId,
-                static fn(): int => mp_script_run_lifecycle_close($pdo, $tenantId, $runSets));
-
+            // Stage 2: agents are held. Expire active legacy work in one statement
+            // before linked jobs/repairs; never lock each computer's historical jobs.
             $jobs = $pdo->prepare(
                 script_runs_legacy_sql($pdo, "UPDATE jobs j
                    JOIN agents a ON a.id = j.agent_id
@@ -1894,6 +1884,9 @@ function mp_tenant_lifecycle_atomic(
                 throw new TenantLifecycleInvalid('tenant job shutdown failed');
             }
             $counts['jobs_expired'] = $jobs->rowCount();
+
+            $counts['script_run_targets_closed'] = mp_script_run_lifecycle_scope($tenantId,
+                static fn(): int => mp_script_run_lifecycle_close($pdo, $tenantId, $runSets));
 
             $agents = $pdo->prepare(
                 'UPDATE agents a

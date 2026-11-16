@@ -35,12 +35,15 @@ test('tenant lifecycle locks roots before endpoints and all jobs before repairs'
   const life = tenancy.slice(tenancy.indexOf('function mp_tenant_lifecycle_atomic'), tenancy.indexOf('function mp_tenant_preflight_owner_tables'));
   assert.ok(life.indexOf('script_run_lock_affected(') < life.indexOf('mp_house_reclaim_client('));
   assert.ok(life.indexOf('ORDER BY a.id FOR UPDATE') < life.indexOf('mp_script_run_lifecycle_close('));
+  assert.ok(life.indexOf('UPDATE jobs j') < life.indexOf('mp_script_run_lifecycle_close('));
+  assert.ok(life.indexOf("$counts['jobs_expired'] = $jobs->rowCount()") < life.indexOf('mp_script_run_lifecycle_close('));
   assert.ok(life.indexOf('mp_script_run_lifecycle_close(') < life.indexOf('UPDATE agents a'));
   assert.match(life, /script_run_retry_transaction\(/);
   assert.doesNotMatch(life, /script_runs_assert_legacy_tenant/);
   const close = tenancy.slice(tenancy.indexOf('function mp_script_run_lifecycle_close'), tenancy.indexOf('function mp_script_run_builtin_delete'));
-  assert.ok(close.indexOf('sort($ids, SORT_NUMERIC)') < close.indexOf('FROM jobs WHERE id=? FOR UPDATE'));
-  assert.ok(close.indexOf('FROM jobs WHERE id=? FOR UPDATE') < close.indexOf('script_run_lock_children('));
+  assert.doesNotMatch(close, /SELECT .*FROM jobs|foreach \(\$ids/);
+  assert.ok(close.indexOf('script_run_pending_children(') < close.indexOf('script_run_lock_children('));
+  assert.ok(close.indexOf('script_run_lock_children(') < close.indexOf('script_run_close_sets('));
   const sets = controls.slice(controls.indexOf('function script_run_close_sets'), controls.indexOf('function script_run_lock_catalog_roots'));
   assert.doesNotMatch(sets, /script_run_fold_due|UPDATE jobs|UPDATE agents/);
 });
@@ -75,10 +78,12 @@ test('token reset uses tenant before agent and never calls a run transaction und
   assert.ok(source.indexOf('FROM agents') < source.indexOf('UPDATE agents'));
   assert.match(source, /script_run_retry_transaction\(/);
   assert.match(source, /mp_audit_write\([\s\S]*'token_reset'/);
+  assert.ok(source.indexOf('$q->rowCount() !== 1') < source.indexOf('mp_audit_write('));
   assert.doesNotMatch(source, /script_run_transaction|script_run_reconcile|script_run_lock_affected/);
   const page = read('portal/public/agent.php');
   const action = page.slice(page.indexOf("$action === 'reset_token'"), page.indexOf("$action === 'refresh_", page.indexOf("$action === 'reset_token'")));
   assert.match(action, /script_run_reset_token\(/);
+  assert.match(action, /catch \(ScriptRunRefused \| ScriptRunUnavailable \$error\)/);
   assert.doesNotMatch(action, /UPDATE agents SET auth_token_hash/);
 });
 
@@ -89,6 +94,13 @@ test('cron visits pending offline parents and checks bindings before children wi
   assert.match(reconcile, /closed_at IS NULL AND id>\? ORDER BY id LIMIT 32/);
   assert.match(reconcile, /script_run_apply_pending_review\(/);
   assert.doesNotMatch(reconcile, /script_runs_enabled/);
+  const tick = source.slice(source.indexOf('function script_run_reconcile_tenant('));
+  assert.ok(tick.indexOf('script_run_reconcile_needed(') < tick.indexOf('script_run_reconcile($pdo'));
+  const preview = controls.slice(controls.indexOf('function script_run_reconcile_needed('), controls.indexOf('function script_run_pending_review('));
+  assert.match(preview, /FORCE INDEX \(idx_script_run_targets_run_state\)/);
+  assert.match(preview, /script_run_pending_reviews\(/);
+  assert.match(preview, /script_run_catalog_reason\(/);
+  assert.doesNotMatch(preview, /FOR UPDATE|FOR SHARE|beginTransaction|UPDATE \w+ SET/);
 });
 
 test('control races use the existing isolated CI harness and keep statement-level writer coverage', () => {

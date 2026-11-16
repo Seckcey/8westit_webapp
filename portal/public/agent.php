@@ -382,12 +382,16 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $_SESSION['mp_flash'] = ['err', 'Only admins can reset agent tokens.'];
         } else {
             require_once __DIR__ . '/../lib/script_run_controls.php';
-            if (script_run_reset_token(db(), $id, (int)$user['id'])) {
-                $_SESSION['mp_flash'] = $agentPlatform === 'linux'
-                    ? ['ok', 'Token revoked. This Linux agent will stop on its next request and requires explicit local re-enrollment.']
-                    : ['ok', 'Token reset. The computer re-enrolls itself on its next check-in.'];
-            } else {
-                $_SESSION['mp_flash'] = ['err', 'The computer changed ownership; its token was not changed.'];
+            try {
+                if (script_run_reset_token(db(), $id, (int)$user['id'])) {
+                    $_SESSION['mp_flash'] = $agentPlatform === 'linux'
+                        ? ['ok', 'Token revoked. This Linux agent will stop on its next request and requires explicit local re-enrollment.']
+                        : ['ok', 'Token reset. The computer re-enrolls itself on its next check-in.'];
+                } else {
+                    $_SESSION['mp_flash'] = ['err', 'The computer changed ownership; its token was not changed.'];
+                }
+            } catch (ScriptRunRefused | ScriptRunUnavailable $error) {
+                $_SESSION['mp_flash'] = ['err', 'The token could not be reset because access changed or the service is unavailable. Reload and try again.'];
             }
         }
     } elseif ($action === 'archive') {

@@ -12,12 +12,20 @@ final class SrrObservedPDO extends PDO
 {
     public string $failNeedle = '';
     public int $indexProbes = 0;
+    public array $statements = [];
+    public int $transactions = 0;
     private function observe(string $sql): void
     {
+        $this->statements[] = $sql;
         if (str_contains($sql, 'information_schema.STATISTICS')) $this->indexProbes++;
         if ($this->failNeedle !== '' && str_contains($sql, $this->failNeedle)) {
             parent::exec("SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic private SQL and credential detail'");
         }
+    }
+    public function beginTransaction(): bool
+    {
+        $this->transactions++;
+        return parent::beginTransaction();
     }
     public function query(string $query, ?int $fetchMode = null, mixed ...$fetchModeArgs): PDOStatement|false
     {
@@ -224,6 +232,27 @@ sra_reset();sra_approve();$run=sra_seed();$revision=(int)srm_row('script_runs',$
 srm_check(sra_claim()!==null,'new transition for stale refusal test');$before=srr_snapshot($run);
 script_run_record_claim_refusal($p,$run,1,$revision);
 srm_check($before===srr_snapshot($run),'stale refusal cannot quarantine a newer dispatch',srr_snapshot($run));
+
+// A due-result reconsider commits a new revision before the next locked attempt refuses.
+// Corrupt only that committed parent through a test-only trigger, without altering delivery evidence.
+sra_reset();sra_approve();
+[$bad,$jobs]=srm_seed(3,1,400,['approval_fingerprint'=>automation_approval_script_fingerprint(sra_script())]);
+$p->prepare("UPDATE jobs SET status='done',exit_code=0,output='synthetic reconsider result' WHERE id=?")->execute([$jobs[0]]);
+$good=sra_seed();$revision=(int)srm_row('script_runs',$bad)['revision'];
+$p->exec("CREATE TRIGGER srr_refuse_reconsider BEFORE UPDATE ON script_runs FOR EACH ROW
+    BEGIN IF OLD.id=$bad AND OLD.revision=$revision AND NEW.revision=OLD.revision+1 THEN
+        SET NEW.target_count=OLD.target_count+1;
+    END IF; END");
+try {$job=sra_claim(2);} finally {$p->exec('DROP TRIGGER srr_refuse_reconsider');}
+$targets=srm_targets($bad);$parent=srm_row('script_runs',$bad);
+srm_check($job!==null && (int)srm_row('jobs',(int)$job['id'])['script_run_id']===$good
+    && $targets[0]['state']==='succeeded' && $targets[1]['state']==='unavailable'
+    && $parent['pause_reason']==='delivery_inconsistent' && (int)$parent['revision']===$revision+2
+    && srm_events($bad,'result')===1 && srm_events($bad,'paused')===1
+    && !$p->inTransaction(),'refusal after reconsider uses the failed locked revision and continues',srr_snapshot($bad));
+$before=srr_snapshot($bad);
+srm_check(sra_claim(2)===null && $before===srr_snapshot($bad),
+    'quarantined reconsider is not retried on every poll',srr_snapshot($bad));
 
 // Refusal after tentative mint rolls back job, reservation, link and count before recording the target.
 sra_reset();sra_approve();$bad=sra_seed();$good=sra_seed();

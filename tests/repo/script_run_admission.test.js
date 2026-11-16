@@ -112,6 +112,10 @@ test('per-run refusals roll back before isolation and never swallow database fai
   const claim = source.slice(source.indexOf('function script_run_claim(PDO'), source.indexOf('function script_run_record_claim_refusal'));
   assert.match(claim, /catch \(ScriptRunRefused \$refused\)/);
   assert.match(claim, /script_run_record_claim_refusal\(\$pdo, \$id/);
+  assert.match(claim, /script_run_record_claim_refusal\([^\n]*\$refused->runRevision\)/);
+  assert.doesNotMatch(claim, /\$row\['revision'\]/);
+  const lifecycle = read('portal/lib/script_run_lifecycle.php');
+  assert.match(lifecycle, /\$refused->runRevision = \(int\)\$run\['revision'\]/);
   assert.doesNotMatch(claim, /catch \((?:Throwable|PDOException|RuntimeException)/);
   const refusal = source.slice(source.indexOf('function script_run_record_claim_refusal'));
   assert.match(refusal, /script_run_retry_transaction/);

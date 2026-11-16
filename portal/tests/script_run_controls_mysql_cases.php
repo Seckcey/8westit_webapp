@@ -263,6 +263,7 @@ try{
         'reject'=>automation_approval_record('script',$id,'rejected','Synthetic rejection',7,$fp),
         'builtin'=>['ok'=>mp_script_run_builtin_delete($p,$id)],
         'lifecycle'=>mp_tenant_lifecycle_atomic($p,$id,'suspend',static function():void{}),
+        'reconcile'=>script_run_reconcile_tenant($p),
         'reset'=>['ok'=>script_run_reset_token($p,$id,7)],
         'resume'=>script_run_resume($p,$id,7,(int)$argv[4]),
         'release'=>script_run_release($p,$id,7,(int)$argv[4],true),
@@ -359,4 +360,129 @@ foreach(['resume','release']as$action){
         && ($a['result']['changed']!==$b['result']['changed']) && (int)srm_row('script_runs',$run)['review_epoch']===2,
         $action.' concurrent repeated revision accepts once',$workers[1]);
 }
-src_reset();sra_switch(false);
+// Brief 4: a large job history must not become a per-row lifecycle lock walk.
+// Inspect the actual transaction before commit, including a team with no script runs.
+foreach (['suspend','close'] as $action) {
+    src_reset();$run=null;$queued=null;$delivered=null;
+    if ($action==='suspend') {
+        sra_approve(2,4);[$run,$jobs]=srm_tenant(2,fn()=>srm_seed(2,1,0,src_other()));
+        $delivered=srm_row('jobs',$jobs[0]);$queued=src_pending_job($run,1);
+    }
+    $insert=$p->prepare("INSERT INTO jobs(agent_id,created_by,job_type,payload,status,picked_at,finished_at,exit_code,output)
+        VALUES(?,9,'powershell','synthetic history',?,'2020-01-01','2020-01-01',0,?)");
+    $history=[];$p->beginTransaction();
+    for($i=0;$i<900;$i++) {
+        $insert->execute([13+($i%2),['done','error','expired'][$i%3],'history-'.$i]);
+        $history[]=(int)$p->lastInsertId();
+    }
+    $p->commit();
+    $first=$history[0];$last=end($history);
+    $readHistory=static fn()=>$p->query("SELECT * FROM jobs WHERE id BETWEEN $first AND $last ORDER BY id")->fetchAll();
+    $before=$readHistory();$active=[];
+    foreach(['queued','running']as$status){
+        $p->prepare("INSERT INTO jobs(agent_id,created_by,job_type,payload,status) VALUES(13,9,'powershell','synthetic active',?)")->execute([$status]);
+        $active[]=(int)$p->lastInsertId();
+    }
+    $expected=$queued===null?$active:array_merge($active,[$queued]);sort($expected,SORT_NUMERIC);
+    $connection=(int)$p->query('SELECT CONNECTION_ID()')->fetchColumn();$locks=[];
+    $counts=mp_tenant_lifecycle_atomic($p,2,$action,static function()use($admin,$schema,$connection,$expected,&$locks):void{
+        $q=$admin->prepare("SELECT l.INDEX_NAME,l.LOCK_TYPE,l.LOCK_MODE,l.LOCK_STATUS,l.LOCK_DATA
+            FROM performance_schema.data_locks l JOIN performance_schema.threads t ON t.THREAD_ID=l.THREAD_ID
+            WHERE t.PROCESSLIST_ID=? AND l.OBJECT_SCHEMA=? AND l.OBJECT_NAME='jobs'
+              AND l.INDEX_NAME='PRIMARY' AND l.LOCK_TYPE='RECORD' AND l.LOCK_STATUS='GRANTED'");
+        $q->execute([$connection,$schema]);$locks=$q->fetchAll();$locked=[];
+        foreach($locks as$lock)if(ctype_digit((string)$lock['LOCK_DATA']))$locked[]=(int)$lock['LOCK_DATA'];
+        $locked=array_values(array_unique($locked));sort($locked,SORT_NUMERIC);
+        srm_check($locked===$expected,'lifecycle holds only active legacy and pending linked job rows',
+            ['connection'=>$connection,'expected'=>$expected,'locked'=>$locked,'locks'=>$locks]);
+    });
+    srm_check($counts['jobs_expired']===2 && $readHistory()===$before
+        && $counts['script_run_targets_closed']===($run===null?0:1)
+        && ($delivered===null || srm_row('jobs',(int)$delivered['id'])===$delivered)
+        && ($queued===null || srm_row('jobs',$queued)['status']==='expired'),
+        $action.' preserves 900 historical jobs and delivered evidence',['counts'=>$counts,'locks'=>$locks]);
+    foreach($active as$job)srm_check(srm_row('jobs',$job)['status']==='expired','active legacy job expires');
+}
+
+// Brief 4: healthy 500-target runs and paused runs need one nonlocking indexed preview.
+src_reset();sra_approve();$idle=sra_seed(500);$paused=sra_seed(500,['paused_at'=>'2020-01-01','pause_reason'=>'outcome_threshold']);
+$probe=srr_connection();$snapshots=[srr_snapshot($idle),srr_snapshot($paused)];$previewSql='';
+foreach([$idle,$paused]as$run){
+    $probe->statements=[];$probe->transactions=0;
+    srm_check(!script_run_reconcile_needed($probe,$run) && count($probe->statements)===1 && $probe->transactions===0,
+        'idle or paused 500-target run costs one read and no transaction',
+        ['run'=>$run,'statements'=>$probe->statements,'transactions'=>$probe->transactions]);
+    $previewSql=$probe->statements[0];
+    srm_check(preg_match('/FOR UPDATE|FOR SHARE/i',$previewSql)!==1,'idle preview takes no locking reads');
+}
+$explain=$p->prepare('EXPLAIN '.$previewSql);$explain->execute([1,$idle]);$plan=$explain->fetchAll();
+$targetPlans=array_values(array_filter($plan,static fn(array $row):bool=>$row['table']==='t'));
+srm_check(count($targetPlans)===1 && $targetPlans[0]['key']==='idx_script_run_targets_run_state'
+    && in_array($targetPlans[0]['type'],['ref','range'],true),'idle preview uses bounded run target index',['plan'=>$plan]);
+$p->beginTransaction();$p->query('SELECT id FROM tenants WHERE id=1 FOR UPDATE')->fetchAll();
+$worker=srm_start_worker([PHP_BINARY,$root.'/controls-worker.php','1','reconcile','0']);
+try {$result=src_worker_result($worker);} finally {$p->rollBack();}
+srm_worker_check(($result['result']['examined']??-1)===0 && ($result['result']['changed']??-1)===0
+    && ($result['result']['internal_error']??-1)===0 && $snapshots===[srr_snapshot($idle),srr_snapshot($paused)],
+    'idle cron completes while another session holds the team mutex without changing evidence',$worker);
+
+// A persistent catalog hold is equally quiet; only a newly resolvable wait enters reconciliation.
+src_reset();$run=sra_seed(500);script_run_reconcile($p,$run);$before=srr_snapshot($run);
+$probe->statements=[];$probe->transactions=0;
+srm_check(!script_run_reconcile_needed($probe,$run) && count($probe->statements)===1 && $probe->transactions===0,
+    'unresolved catalog hold is one read without locks',['statements'=>$probe->statements]);
+$counts=script_run_reconcile_tenant($probe);
+srm_check($counts['examined']===0 && $counts['internal_error']===0 && $before===srr_snapshot($run),
+    'unresolved hold never repeats its full locked review',['counts'=>$counts]);
+sra_approve();srm_check(script_run_reconcile_needed($probe,$run),'new approval makes the wait resolvable');
+$counts=script_run_reconcile_tenant($probe);
+srm_check($counts['changed']===1 && srm_targets($run)[0]['reason_code']==='' && srm_targets($run)[499]['reason_code']==='',
+    'resolved catalog hold re-arms every pending sibling',['counts'=>$counts]);
+
+// Device-specific waits also skip locks until their actual cause resolves.
+foreach(['stopped','capability_changed','execution_guard_deny']as$reason){
+    src_reset();sra_approve();$run=sra_seed();
+    $p->prepare('UPDATE script_run_targets SET reason_code=? WHERE run_id=? AND agent_id=1')->execute([$reason,$run]);
+    if($reason==='stopped')$p->exec('UPDATE agents SET isolated=1 WHERE id=1');
+    elseif($reason==='capability_changed')$p->exec("UPDATE agents SET os_name='Linux' WHERE id=1");
+    else {
+        $p->exec("INSERT INTO endpoint_shell_preferences VALUES(1,10,'synthetic-subject-7','{\"execution_guard\":\"deny\"}')");
+        $p->exec("INSERT INTO jobs(agent_id,created_by,job_type,payload,status,picked_at) VALUES(1,7,'powershell','synthetic unresolved','expired','2020-01-01')");
+    }
+    $before=srr_snapshot($run);$probe->statements=[];$probe->transactions=0;
+    srm_check(!script_run_reconcile_needed($probe,$run) && $probe->transactions===0
+        && preg_match('/FOR UPDATE|FOR SHARE/i',implode("\n",$probe->statements))!==1 && $before===srr_snapshot($run),
+        'unresolved '.$reason.' stays read only',['statements'=>$probe->statements]);
+    if($reason==='stopped')$p->exec('UPDATE agents SET isolated=0 WHERE id=1');
+    elseif($reason==='capability_changed')$p->exec("UPDATE agents SET os_name='Windows 11' WHERE id=1");
+    else $p->exec("UPDATE endpoint_shell_preferences SET tool_restrictions_json='{\"execution_guard\":\"allow\"}'");
+    srm_check(script_run_reconcile_needed($probe,$run),'resolved '.$reason.' is due');
+    $counts=script_run_reconcile_tenant($probe);
+    srm_check($counts['changed']===1 && $counts['internal_error']===0 && srm_targets($run)[0]['reason_code']==='',
+        'resolved '.$reason.' re-arms under the original locks',['counts'=>$counts]);
+}
+
+// Time, delivery and parent completion remain due even while paused.
+foreach(['deadline','slot','result','credential','complete']as$cause){
+    src_reset();sra_approve();
+    [$run,$jobs]=srm_seed(2,$cause==='complete'?2:(in_array($cause,['slot','result'],true)?1:0),$cause==='slot'?400:0,
+        ['approval_fingerprint'=>automation_approval_script_fingerprint(sra_script()),
+         'paused_at'=>'2020-01-01','pause_reason'=>'outcome_threshold']);
+    if($cause==='deadline')$p->exec("UPDATE script_runs SET expires_at='2000-01-01' WHERE id=$run");
+    if($cause==='result')$p->prepare("UPDATE jobs SET status='done',exit_code=0,output='synthetic result' WHERE id=?")->execute([$jobs[0]]);
+    if($cause==='credential')script_run_reset_token($p,1,7);
+    srm_check(script_run_reconcile_needed($probe,$run),'paused '.$cause.' is still due');
+    $counts=script_run_reconcile_tenant($probe);$targets=srm_targets($run);
+    $ok=match($cause){'deadline'=>$targets[0]['reason_code']==='deadline','slot'=>$targets[0]['state']==='unknown',
+        'result'=>$targets[0]['state']==='succeeded','credential'=>$targets[0]['reason_code']==='credential_changed',
+        'complete'=>srm_row('script_runs',$run)['close_reason']==='complete' && $targets[0]['state']==='sent'};
+    srm_check($ok && $counts['changed']===1 && $counts['internal_error']===0,'paused '.$cause.' converges',
+        ['counts'=>$counts,'targets'=>$targets]);
+}
+// A positive advisory snapshot is discarded; only the later locked observation can change intent.
+src_reset();sra_approve();$run=sra_seed();$original=srm_row('agents',1)['auth_token_hash'];
+script_run_reset_token($p,1,7);srm_check(script_run_reconcile_needed($probe,$run),'changed credential triggers preview');
+$p->prepare('UPDATE agents SET auth_token_hash=? WHERE id=1')->execute([$original]);$before=srr_snapshot($run);
+srm_check(!script_run_reconcile($probe,$run)['changed'] && $before===srr_snapshot($run),
+    'locked review ignores a stale positive preview',srr_snapshot($run));
+unset($probe);src_reset();sra_switch(false);

@@ -830,6 +830,11 @@ function automation_approval_claim_gates_locked(
     return ['contract_current' => $contractCurrent, 'approval_current' => $approvalCurrent];
 }
 
+final class AutomationApprovalRecordRefused extends RuntimeException
+{
+    public function __construct(public readonly array $response) { parent::__construct('Decision refused'); }
+}
+
 /**
  * APPEND a decision (approve/reject) TRANSACTIONALLY. Within one transaction it locks the material subject
  * row (and, for a schedule/automation, its referenced script row) and the subject decision range FOR UPDATE,
@@ -853,11 +858,6 @@ function automation_approval_claim_gates_locked(
  * activation. The result additionally carries 'subject_state'/'script_state' so the caller can compose truthful
  * success copy. ($expectedFp keeps a '' default only so obviously-invalid callers fail closed identically.)
  */
-final class AutomationApprovalRecordRefused extends RuntimeException
-{
-    public function __construct(public readonly array $response) { parent::__construct('Decision refused'); }
-}
-
 function automation_approval_record(string $kind, int $id, string $decision, string $note, ?int $uid, string $expectedFp = ''): array
 {
     if (!in_array($kind, ['script', 'schedule', 'automation'], true) || $id <= 0) return ['ok' => false, 'error' => 'Unknown item.'];

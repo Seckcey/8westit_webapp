@@ -138,22 +138,25 @@ function script_run_catalog(PDO $pdo, array $run, ?bool $shared = null): array
             'SELECT * FROM scripts WHERE id=? AND tenant_id=? FOR UPDATE', [$id, tenant_require()])->fetch(PDO::FETCH_ASSOC) ?: null);
         if (!$script || ($shared !== ($script['tenant_id'] === null))) return ['reason' => 'script_withdrawn'];
         $decisions = $shared ? mp_lock_script_decisions_shared($pdo, $id) : mp_lock_decisions($pdo, 'script', $id);
-        $state = automation_approval_script_state($script, $decisions);
-        $reason = $state === MP_APPROVAL_REJECTED ? 'script_withdrawn' : '';
-        if ($reason === '' && (automation_approval_ai_blocked($script) || $state !== MP_APPROVAL_APPROVED)) {
-            $reason = 'script_review_required';
-        }
-        if ($reason === '' && (!hash_equals((string)$run['script_sha256'], hash('sha256', (string)$script['body']))
-            || !hash_equals((string)$run['approval_fingerprint'], automation_approval_script_fingerprint($script))
-            || $script['language'] !== $run['script_language']
-            || !hash_equals((string)$run['script_sha256'], hash('sha256', (string)$run['script_body'])))) {
-            $reason = 'script_version_changed';
-        }
-        return ['reason' => $reason, 'shared' => $shared, 'script' => $script];
+        return ['reason' => script_run_catalog_reason($run, $script, $decisions), 'shared' => $shared, 'script' => $script];
     } catch (PDOException $error) {
         if (!script_runs_missing_schema($error)) throw $error;
         return ['reason' => 'script_approval_unavailable'];
     }
+}
+
+/** Same comparison for the advisory cron snapshot and the authoritative locked catalog. */
+function script_run_catalog_reason(array $run, ?array $script, array $decisions): string
+{
+    if (!$script) return 'script_withdrawn';
+    $state = automation_approval_script_state($script, $decisions);
+    if ($state === MP_APPROVAL_REJECTED) return 'script_withdrawn';
+    if (automation_approval_ai_blocked($script) || $state !== MP_APPROVAL_APPROVED) return 'script_review_required';
+    if (!hash_equals((string)$run['script_sha256'], hash('sha256', (string)$script['body']))
+        || !hash_equals((string)$run['approval_fingerprint'], automation_approval_script_fingerprint($script))
+        || $script['language'] !== $run['script_language']
+        || !hash_equals((string)$run['script_sha256'], hash('sha256', (string)$run['script_body']))) return 'script_version_changed';
+    return '';
 }
 
 /** Record run-wide holds once; rotate only the considered target. Capacity never calls here. */
@@ -500,7 +503,9 @@ function script_run_claim(PDO $pdo, array $authenticated): ?array
             for ($attempt = 0; $attempt < 3; $attempt++) {
                 try { $result = ScriptRunAdmission::claim($pdo, $authenticated, $id); }
                 catch (ScriptRunRefused $refused) {
-                    script_run_record_claim_refusal($pdo, $id, (int)$authenticated['id'], (int)$row['revision']);
+                    if ($refused->runRevision !== null) {
+                        script_run_record_claim_refusal($pdo, $id, (int)$authenticated['id'], $refused->runRevision);
+                    }
                     break;
                 }
                 if ($result['job'] !== null) return $result['job'];
@@ -527,7 +532,8 @@ function script_run_record_claim_refusal(PDO $pdo, int $runId, int $agentId, int
         $run = tenant_query($pdo, 'SELECT * FROM script_runs WHERE tenant_id=? AND id=? FOR UPDATE',
             [$tenantId, $runId])->fetch(PDO::FETCH_ASSOC);
         // Another transition may have won the tenant mutex after the failed claim rolled back.
-        // Do not quarantine newer delivery/review evidence using an older candidate observation.
+        // Compare with the failed attempt's locked revision, including earlier reconsider commits.
+        // A newer delivery/review after that rollback must still be preserved.
         if (!$run || $run['closed_at'] !== null || $run['paused_at'] !== null || (int)$run['revision'] !== $revision) return;
         $target = tenant_query($pdo, 'SELECT * FROM script_run_targets WHERE tenant_id=? AND run_id=? AND agent_id=? FOR UPDATE',
             [$tenantId, $runId, $agentId])->fetch(PDO::FETCH_ASSOC);
