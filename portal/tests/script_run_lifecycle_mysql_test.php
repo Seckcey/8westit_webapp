@@ -163,6 +163,13 @@ function srm_worker_diagnostic(array &$worker): array
                 FROM performance_schema.threads WHERE PROCESSLIST_ID IN (?,?)',
             'transactions'=>'SELECT trx_mysql_thread_id, trx_id, trx_state, LEFT(trx_query,240) AS sql_text
                 FROM information_schema.innodb_trx WHERE trx_mysql_thread_id IN (?,?)',
+            'current_waits'=>'SELECT waiter.PROCESSLIST_ID AS waiter, holder.PROCESSLIST_ID AS holder,
+                requested.OBJECT_SCHEMA, requested.OBJECT_NAME, requested.INDEX_NAME, requested.LOCK_DATA, requested.LOCK_MODE
+                FROM performance_schema.data_lock_waits w
+                JOIN performance_schema.data_locks requested ON requested.ENGINE=w.ENGINE AND requested.ENGINE_LOCK_ID=w.REQUESTING_ENGINE_LOCK_ID
+                JOIN performance_schema.threads waiter ON waiter.THREAD_ID=w.REQUESTING_THREAD_ID
+                JOIN performance_schema.threads holder ON holder.THREAD_ID=w.BLOCKING_THREAD_ID
+                WHERE waiter.PROCESSLIST_ID IN (?,?)',
         ] as $name=>$sql) {
             try { $q=$admin->prepare($sql); $q->execute([$worker['connection'],$worker['owner']??0]); $detail[$name]=$q->fetchAll(); }
             catch (Throwable $error) { $detail[$name]=substr($error->getMessage(),0,300); }
@@ -199,10 +206,8 @@ function srm_finish_worker(array &$worker): void
     if ($worker['exit']===null || $worker['exit']<0) $worker['exit']=$exit;
     srm_worker_check($worker['exit']===0 && $worker['err']==='','worker exits successfully without stderr',$worker);
 }
-/** Identify B by its connection; the independently cached INNODB_TRX view is diagnostic only. */
-function srm_wait_on_tenant(array &$worker, int $owner, string $label): void
+function srm_worker_session(array &$worker, int $owner, string $label, int $timeout=60): void
 {
-    global $admin,$schema;
     $worker['owner']=$owner;
     $until=microtime(true)+10;
     do {
@@ -218,8 +223,14 @@ function srm_wait_on_tenant(array &$worker, int $owner, string $label): void
     }
     srm_worker_check(str_contains($worker['out'],"\n") && ($worker['connection']??0)>0
         && $worker['connection']!==$owner && ($session['autocommit']??null)===1
-        && ($session['isolation']??null)==='REPEATABLE-READ' && ($session['lock_wait_timeout']??null)===60,
+        && ($session['isolation']??null)==='REPEATABLE-READ' && ($session['lock_wait_timeout']??null)===$timeout,
         $label.'; worker reports its connection and session',$worker);
+}
+/** Identify B by its connection; the independently cached INNODB_TRX view is diagnostic only. */
+function srm_wait_on_row(array &$worker, int $owner, string $label, string $table, string $rowId, int $timeout=60): void
+{
+    global $admin,$schema;
+    srm_worker_session($worker,$owner,$label,$timeout);
     $blocked=false;$until=microtime(true)+10;
     try {
         $wait=$admin->prepare('SELECT waiter.PROCESSLIST_ID AS waiter, holder.PROCESSLIST_ID AS holder,
@@ -240,25 +251,39 @@ function srm_wait_on_tenant(array &$worker, int $owner, string $label): void
         do {
             srm_poll_worker($worker);
             $wait->execute([$worker['connection']]);$worker['waits']=$wait->fetchAll();
-            $onlyTenant=$worker['waits']!==[];$heldByOwner=false;
+            $onlyExpectedRow=$worker['waits']!==[];$heldByOwner=false;
             foreach ($worker['waits'] as $row) {
-                $onlyTenant=$onlyTenant && (int)$row['waiter']===$worker['connection']
-                    && $row['requested_schema']===$schema && $row['requested_table']==='tenants'
+                $onlyExpectedRow=$onlyExpectedRow && (int)$row['waiter']===$worker['connection']
+                    && $row['requested_schema']===$schema && $row['requested_table']===$table
                     && $row['requested_index']==='PRIMARY' && $row['requested_type']==='RECORD'
                     && $row['requested_status']==='WAITING' && str_starts_with($row['requested_mode'],'X')
-                    && (string)$row['requested_row']==='1';
+                    && (string)$row['requested_row']===$rowId;
                 // A second duplicate can also wait behind the first waiting child. Require A's granted lock too.
                 if ((int)$row['holder']===$owner && $row['granted_schema']===$schema
-                    && $row['granted_table']==='tenants' && $row['granted_index']==='PRIMARY'
+                    && $row['granted_table']===$table && $row['granted_index']==='PRIMARY'
                     && $row['granted_type']==='RECORD' && $row['granted_status']==='GRANTED'
-                    && str_starts_with($row['granted_mode'],'X') && (string)$row['granted_row']==='1') $heldByOwner=true;
+                    && str_starts_with($row['granted_mode'],'X') && (string)$row['granted_row']===$rowId) $heldByOwner=true;
             }
-            $blocked=$onlyTenant && $heldByOwner;
+            $blocked=$onlyExpectedRow && $heldByOwner;
             if ($blocked || !$worker['running']) break;
             usleep(20000);
         } while (microtime(true)<$until);
     } catch (Throwable $error) { $worker['probe_error']=substr($error->getMessage(),0,500); }
     srm_worker_check($blocked,$label,$worker);
+}
+function srm_wait_on_tenant(array &$worker, int $owner, string $label): void
+{
+    srm_wait_on_row($worker,$owner,$label,'tenants','1');
+}
+function srm_wait_worker_output(array &$worker, string $marker, string $label): void
+{
+    $until=microtime(true)+10;
+    do {
+        srm_poll_worker($worker);
+        if (str_contains($worker['out'],$marker) || !$worker['running']) break;
+        usleep(20000);
+    } while (microtime(true)<$until);
+    srm_worker_check(str_contains($worker['out'],$marker),$label,$worker);
 }
 /** Return the decoded endpoint response and its completed worker for assertion diagnostics. */
 function srm_page(array $env, array $body=[]): array
@@ -293,6 +318,15 @@ $before=srm_row('script_runs',$run);$jobBefore=srm_row('jobs',$jobs[0]);$targets
 script_run_receive($p,srm_row('agents',1),$jobs[0],'done',0,'Synthetic result');
 srm_check(srm_row('script_runs',$run)===$before && srm_row('jobs',$jobs[0])===$jobBefore
     && srm_targets($run)===$targetsBefore && srm_events($run,'result')===1, 'duplicate is a no-write success');
+// The committed target digest, not mutable delivery storage, resolves a lost-response retry.
+$p->prepare('DELETE FROM repair_executions WHERE job_id=?')->execute([$jobs[0]]);
+$p->prepare("UPDATE jobs SET picked_at='2000-01-01 00:00:00' WHERE id=?")->execute([$jobs[0]]);
+$jobBefore=srm_row('jobs',$jobs[0]);
+[$r,$pageWorker]=srm_page(['method'=>'POST','auth'=>'synthetic-token-1'],['job_id'=>$jobs[0],'status'=>'done','exit_code'=>0,'output'=>'Synthetic result']);
+srm_worker_check(($r['ok']??false) && srm_row('script_runs',$run)===$before
+    && srm_row('jobs',$jobs[0])===$jobBefore && srm_targets($run)===$targetsBefore
+    && srm_events($run,'result')===1 && srm_events($run,'result_conflict')===0,
+    'identical committed retry succeeds without reading damaged delivery records',$pageWorker);
 $r=script_run_receive($p,srm_row('agents',1),$jobs[0],'error',1,'Conflicting result');
 srm_check(($r['conflict']??false) && srm_row('jobs',$jobs[0])['output']==='Synthetic result' && srm_events($run,'result_conflict')===1, 'first terminal receipt survives conflict');
 srm_refuses(fn()=>script_run_cancel($p,$run,8),'technician controls wait for PR T');
@@ -380,6 +414,58 @@ catch(PDOException $error) { srm_check((int)($error->errorInfo[1]??0)===1644 && 
     && srm_events($run,'target_closed')===0 && srm_events($run,'cancelled')===0,'atomic cancel rollback on audit failure'); }
 $p->exec('DROP TRIGGER synthetic_audit_failure');
 
+// One damaged delivered sibling cannot abort a valid receipt, cancellation or cron tick.
+foreach ([
+    'missing repair'=>'DELETE FROM repair_executions WHERE job_id=?',
+    'wrong repair hash'=>"UPDATE repair_executions SET script_sha256=REPEAT('c',64) WHERE job_id=?",
+    'refused delivery'=>'UPDATE repair_executions SET refused_at=UTC_TIMESTAMP() WHERE job_id=?',
+    'wrong channel'=>"UPDATE jobs SET delivered_via='realtime' WHERE id=?",
+    'wrong picked time'=>"UPDATE jobs SET picked_at='2000-01-01 00:00:00' WHERE id=?",
+    'unexpected status'=>"UPDATE jobs SET status='queued' WHERE id=?",
+    'untrusted terminal'=>"UPDATE jobs SET status='done',exit_code=0,payload='changed body',output='untrusted' WHERE id=?",
+    'wrong slot'=>'UPDATE script_run_targets SET slot_expires_at=DATE_SUB(sent_at,INTERVAL 1 SECOND) WHERE job_id=?',
+] as $label=>$sql) {
+    [$run,$jobs]=srm_seed(3,2,400);
+    $p->prepare($sql)->execute([$jobs[0]]);
+    $badJob=srm_row('jobs',$jobs[0]);
+    $q=$p->prepare('SELECT * FROM repair_executions WHERE job_id=?');$q->execute([$jobs[0]]);$badRepair=$q->fetch();
+    $result=script_run_receive($p,srm_row('agents',2),$jobs[1],'done',0,'valid sibling');
+    $targets=srm_targets($run);
+    $q->execute([$jobs[0]]);
+    srm_check(($result['ok']??false) && $targets[0]['state']==='unavailable'
+        && $targets[0]['reason_code']==='delivery_inconsistent' && $targets[0]['slot_expires_at']===null
+        && $targets[0]['sent_at']!==null && $targets[0]['result_sha256']===null && $targets[0]['result_received_at']===null
+        && $targets[1]['state']==='succeeded' && $targets[2]['state']==='pending'
+        && srm_row('jobs',$jobs[0])===$badJob && $q->fetch()===$badRepair
+        && srm_events($run,'target_closed')===1 && srm_events($run,'late_result')===1
+        && srm_events($run,'paused')===1, 'isolates '.$label.' without rewriting untrusted child evidence');
+    $before=srm_row('script_runs',$run);$targetsBefore=$targets;
+    script_run_reconcile($p,$run);
+    srm_check(srm_row('script_runs',$run)===$before && srm_targets($run)===$targetsBefore
+        && srm_events($run,'target_closed')===1, 'repeat reconciliation does not duplicate quarantine: '.$label);
+    script_run_cancel($p,$run,7);
+    srm_check(srm_targets($run)[2]['reason_code']==='cancelled'
+        && srm_row('jobs',$jobs[0])===$badJob, 'damaged sibling does not block pending cancellation: '.$label);
+}
+// An actual late receipt may resolve quarantined slot evidence, but may not clear the outcome pause.
+script_run_receive($p,srm_row('agents',1),$jobs[0],'done',0,'late verified result');
+srm_check(srm_targets($run)[0]['state']==='succeeded' && srm_row('script_runs',$run)['paused_at']!==null
+    && srm_row('script_runs',$run)['close_reason']==='cancelled', 'valid late evidence replaces quarantine without reopening');
+
+[$run,$jobs]=srm_seed(3,2,400);
+$p->prepare("UPDATE jobs SET payload='changed body' WHERE id=?")->execute([$jobs[0]]);
+$jobBefore=srm_row('jobs',$jobs[1]);$runBefore=srm_row('script_runs',$run);$targetsBefore=srm_targets($run);
+$p->exec("CREATE TRIGGER synthetic_audit_failure BEFORE INSERT ON audit_log FOR EACH ROW BEGIN
+    IF NEW.action='script_run_target_closed' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic quarantine audit failure'; END IF; END");
+try { script_run_receive($p,srm_row('agents',2),$jobs[1],'done',0,'must rollback'); throw new LogicException('quarantine audit failure ignored'); }
+catch(PDOException $error) { srm_check((int)($error->errorInfo[1]??0)===1644 && !$p->inTransaction()
+    && srm_row('jobs',$jobs[1])===$jobBefore && srm_row('script_runs',$run)===$runBefore
+    && srm_targets($run)===$targetsBefore && srm_events($run,'late_result')===0 && srm_events($run,'target_closed')===0,
+    'quarantine audit and valid sibling receipt roll back together'); }
+$p->exec('DROP TRIGGER synthetic_audit_failure');
+// The real cron below must settle this inconsistent run as well as its healthy neighbours.
+$quarantineCronRun=$run;$quarantineCronJob=$jobs[0];$quarantineCronBefore=srm_row('jobs',$jobs[0]);
+
 [$run,$jobs]=srm_seed(2,1);
 $p->prepare('DELETE FROM repair_executions WHERE job_id=?')->execute([$jobs[0]]);$p->prepare('DELETE FROM jobs WHERE id=?')->execute([$jobs[0]]);
 script_run_reconcile($p,$run);
@@ -397,6 +483,14 @@ srm_refuses(fn()=>script_run_receive($p,srm_row('agents',1),$jobs[0],'done',0,'u
 script_run_cancel($p,$run,7);
 srm_check(srm_row('jobs',$jobs[0])['status']==='expired' && srm_targets($run)[0]['reason_code']==='cancelled','canonical unclaimed expiry writer');
 srm_refuses(fn()=>script_run_receive($p,srm_row('agents',1),$jobs[0],'done',0,'unsolicited'),'expired-before-delivery receipt refused');
+
+[$run,$jobs]=srm_seed(2,2,0,['expires_at'=>'2000-01-01 00:00:00']);
+$p->prepare("UPDATE jobs SET status='queued',picked_at=NULL WHERE id=?")->execute([$jobs[1]]);
+$p->prepare('UPDATE repair_executions SET delivered_at=NULL WHERE job_id=?')->execute([$jobs[1]]);
+$p->prepare("UPDATE script_run_targets SET state='pending',sent_at=NULL,slot_expires_at=NULL WHERE job_id=?")->execute([$jobs[1]]);
+script_run_receive($p,srm_row('agents',1),$jobs[0],'done',0,'deadline receipt');
+srm_check(srm_targets($run)[0]['state']==='succeeded' && srm_targets($run)[1]['reason_code']==='deadline'
+    && srm_row('jobs',$jobs[1])['status']==='expired', 'receipt includes unsent child locks when the run deadline is due');
 
 // A deterministic process barrier proves the tenant lock comes BEFORE the job writer.
 file_put_contents($root.'/settlement-worker.php', <<<'PHP'
@@ -419,6 +513,34 @@ $ownerSession=$p->query('SELECT CONNECTION_ID() AS connection, @@SESSION.autocom
 $owner=(int)$ownerSession['connection'];
 srm_check(!$p->inTransaction() && (int)$ownerSession['autocommit']===1 && $ownerSession['isolation']==='REPEATABLE-READ',
     'race owner starts outside a transaction with normal session settings',$ownerSession);
+
+// Lock healthy and finished sibling jobs/repairs in A. B must finish without A releasing them.
+[$run,$jobs]=srm_seed(5,4);
+script_run_receive($p,srm_row('agents',3),$jobs[2],'done',0,'finished sibling');
+$due=gmdate('Y-m-d H:i:s',time()-400);
+$p->prepare('UPDATE jobs SET picked_at=? WHERE id=?')->execute([$due,$jobs[3]]);
+$p->prepare('UPDATE repair_executions SET delivered_at=? WHERE job_id=?')->execute([$due,$jobs[3]]);
+$p->prepare('UPDATE script_run_targets SET sent_at=?,slot_expires_at=DATE_ADD(?,INTERVAL 360 SECOND) WHERE job_id=?')->execute([$due,$due,$jobs[3]]);
+$before=srm_targets($run);
+$p->beginTransaction();
+foreach ([$jobs[1],$jobs[2]] as $lockedJob) {
+    $q=$p->prepare('SELECT id FROM jobs WHERE id=? FOR UPDATE');$q->execute([$lockedJob]);$q->fetchAll();
+}
+foreach ([$jobs[1],$jobs[2]] as $lockedJob) {
+    $q=$p->prepare('SELECT generation FROM repair_executions WHERE job_id=? FOR UPDATE');$q->execute([$lockedJob]);$q->fetchAll();
+}
+$worker=srm_start_worker([PHP_BINARY,$root.'/settlement-worker.php',(string)$jobs[0]]);
+srm_worker_session($worker,$owner,'receipt omits unrelated sibling locks');
+srm_finish_worker($worker);
+srm_worker_check($p->inTransaction() && str_ends_with($worker['out'],"\nreceived\n"),
+    'receipt commits while healthy and finished sibling jobs and repairs stay locked elsewhere',$worker);
+$p->rollBack();
+$after=srm_targets($run);
+srm_worker_check($after[0]['state']==='succeeded' && $after[1]===$before[1] && $after[2]===$before[2]
+    && $after[3]['state']==='unknown' && $after[4]['state']==='pending'
+    && srm_row('script_runs',$run)['paused_at']!==null,
+    'receipt folds due sibling and pauses without touching omitted summaries',$worker);
+
 [$run,$jobs]=srm_seed(2,1,400);$worker=[];
 script_run_transaction($p,$run,static function(array $lockedRun,array $targets,array $tenant,string $now)use($p,$root,$jobs,$owner,&$worker):void {
     // The real root has already locked tenant -> run -> targets; no job lock has been taken yet.
@@ -453,11 +575,131 @@ $once=srm_events($run,'result')===1 && srm_events($run,'result_conflict')===0 &&
 srm_check($once,'two polling retries write one first receipt',
     $once?[]:['workers'=>[srm_worker_diagnostic($workers[0]),srm_worker_diagnostic($workers[1])]]);
 
+// Observe real MySQL error numbers and transaction attempts without a production test hook.
+file_put_contents($root.'/retry-worker.php', <<<'PHP'
+<?php
+declare(strict_types=1);
+require __DIR__.'/lib/tenancy.php'; require __DIR__.'/lib/script_run_lifecycle.php'; tenant_bind(1);
+final class SrmObservedStatement extends PDOStatement
+{
+    protected function __construct() {}
+    public function execute(?array $params=null): bool
+    {
+        try { return parent::execute($params); }
+        catch (PDOException $error) { echo 'db_error:'.(int)($error->errorInfo[1]??0)."\n"; fflush(STDOUT); throw $error; }
+    }
+}
+final class SrmObservedPDO extends PDO
+{
+    public int $attempts=0;
+    public function beginTransaction(): bool
+    {
+        $started=parent::beginTransaction();
+        if ($started) { echo 'attempt:'.(++$this->attempts)."\n"; fflush(STDOUT); }
+        return $started;
+    }
+}
+$db=cfg('db');
+$p=new SrmObservedPDO('mysql:host='.$db['host'].';port='.$db['port'].';dbname='.$db['name'].';charset=utf8mb4',
+    $db['user'],$db['pass'],[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,PDO::ATTR_EMULATE_PREPARES=>false]);
+$p->setAttribute(PDO::ATTR_STATEMENT_CLASS,[SrmObservedStatement::class]);
+$p->exec("SET time_zone='+00:00'");
+$timeout=(int)$argv[4]; if (!in_array($timeout,[3,60],true)) exit(2);
+$p->exec('SET SESSION innodb_lock_wait_timeout='.$timeout);
+$session=$p->query('SELECT CONNECTION_ID() AS connection, @@SESSION.autocommit AS autocommit,
+    @@SESSION.transaction_isolation AS isolation, @@SESSION.innodb_lock_wait_timeout AS lock_wait_timeout')->fetch();
+foreach (['connection','autocommit','lock_wait_timeout'] as $key) $session[$key]=(int)$session[$key];
+echo json_encode($session,JSON_THROW_ON_ERROR)."\n"; fflush(STDOUT);
+try {
+    if ($argv[1]==='receive') script_run_receive($p,$p->query('SELECT * FROM agents WHERE id=1')->fetch(),(int)$argv[3],'done',0,'retry result');
+    elseif ($argv[1]==='cancel') script_run_cancel($p,(int)$argv[2],7);
+    elseif ($argv[1]==='reconcile') script_run_reconcile($p,(int)$argv[2]);
+    else throw new LogicException('Unknown test operation');
+    echo "settled\n";
+} catch (Throwable $error) {
+    if (($argv[5]??'')!=='exhaust' || !($error instanceof PDOException) || (int)($error->errorInfo[1]??0)!==1205) {
+        fwrite(STDERR,get_class($error).': '.$error->getMessage()."\n"); exit(1);
+    }
+    echo "exhausted:1205\n";
+}
+echo 'open:'.($p->inTransaction()?'1':'0')."\n";
+PHP);
+$p->exec('CREATE TABLE script_run_retry_barrier(id INT PRIMARY KEY,touched INT NOT NULL DEFAULT 0) ENGINE=InnoDB');
+for ($id=0;$id<256;$id++) $p->prepare('INSERT INTO script_run_retry_barrier(id) VALUES(?)')->execute([$id]);
+foreach (['receive'=>'result','cancel'=>'cancelled','reconcile'=>'paused'] as $operation=>$event) {
+    [$run,$jobs]=srm_seed(2,1,$operation==='reconcile'?400:0);
+    $jobBefore=srm_row('jobs',$jobs[0]);$runBefore=srm_row('script_runs',$run);$targetsBefore=srm_targets($run);
+    $p->exec("CREATE TRIGGER synthetic_retry_wait BEFORE INSERT ON audit_log FOR EACH ROW BEGIN
+        IF NEW.action='script_run_$event' THEN UPDATE script_run_retry_barrier SET touched=touched+1 WHERE id=0; END IF; END");
+    $p->beginTransaction();$p->query('SELECT id FROM script_run_retry_barrier WHERE id=0 FOR UPDATE')->fetchAll();
+    $worker=srm_start_worker([PHP_BINARY,$root.'/retry-worker.php',$operation,(string)$run,(string)$jobs[0],'3']);
+    srm_wait_on_row($worker,$owner,$operation.' waits after partial settlement writes','script_run_retry_barrier','0',3);
+    srm_wait_worker_output($worker,"attempt:2\n",$operation.' starts a fresh attempt after real 1205');
+    srm_worker_check(srm_row('jobs',$jobs[0])===$jobBefore && srm_row('script_runs',$run)===$runBefore
+        && srm_targets($run)===$targetsBefore && srm_events($run,$event)===0,
+        $operation.' exposes no partial first-attempt writes or audit',$worker);
+    $p->commit();
+    srm_finish_worker($worker);
+    srm_worker_check(substr_count($worker['out'],"attempt:")===2 && substr_count($worker['out'],"db_error:1205\n")===1
+        && str_ends_with($worker['out'],"settled\nopen:0\n") && srm_events($run,$event)===1,
+        $operation.' commits once after bounded real lock-wait retry',$worker);
+    $targets=srm_targets($run);
+    srm_worker_check(match ($operation) {
+        'receive'=>$targets[0]['state']==='succeeded' && srm_row('jobs',$jobs[0])['output']==='retry result',
+        'cancel'=>$targets[1]['reason_code']==='cancelled' && srm_row('jobs',$jobs[0])['status']==='running',
+        'reconcile'=>$targets[0]['state']==='unknown' && srm_row('script_runs',$run)['paused_at']!==null,
+    }, $operation.' preserves complete final evidence after retry',$worker);
+    $p->exec('DROP TRIGGER synthetic_retry_wait');
+}
+
+// Exhaustion is finite and leaves no transaction or partial result; it does not report success.
+[$run,$jobs]=srm_seed(2,1);
+$jobBefore=srm_row('jobs',$jobs[0]);$runBefore=srm_row('script_runs',$run);$targetsBefore=srm_targets($run);
+$p->beginTransaction();$p->query('SELECT id FROM tenants WHERE id=1 FOR UPDATE')->fetchAll();
+$worker=srm_start_worker([PHP_BINARY,$root.'/retry-worker.php','receive',(string)$run,(string)$jobs[0],'3','exhaust']);
+srm_wait_on_row($worker,$owner,'exhaustion still waits first on tenant','tenants','1',3);
+srm_finish_worker($worker);
+srm_worker_check(substr_count($worker['out'],"attempt:")===3 && substr_count($worker['out'],"db_error:1205\n")===3
+    && str_ends_with($worker['out'],"exhausted:1205\nopen:0\n"), 'three real timeouts return the final error with no open transaction',$worker);
+$p->rollBack();
+srm_worker_check(srm_row('jobs',$jobs[0])===$jobBefore && srm_row('script_runs',$run)===$runBefore
+    && srm_targets($run)===$targetsBefore && srm_events($run,'result')===0, 'exhausted receipt preserves all original evidence',$worker);
+
+// A is intentionally heavier so InnoDB chooses B as the deadlock victim. No application lock is inverted in B.
+[$run,$jobs]=srm_seed(2,1);
+$p->exec("CREATE TRIGGER synthetic_retry_wait BEFORE INSERT ON audit_log FOR EACH ROW BEGIN
+    IF NEW.action='script_run_result' THEN UPDATE script_run_retry_barrier SET touched=touched+1 WHERE id=0; END IF; END");
+$p->beginTransaction();$p->exec('UPDATE script_run_retry_barrier SET touched=touched+1');
+$worker=srm_start_worker([PHP_BINARY,$root.'/retry-worker.php','receive',(string)$run,(string)$jobs[0],'60']);
+srm_wait_on_row($worker,$owner,'deadlock victim waits after its job and target writes','script_run_retry_barrier','0');
+try {
+    // B owns tenant 1 and waits on A's synthetic row. Close the deterministic cycle.
+    $p->query('SELECT id FROM tenants WHERE id=1 FOR UPDATE')->fetchAll();
+    $p->commit();
+} catch (PDOException $error) {
+    if ($p->inTransaction()) $p->rollBack();
+    $worker['probe_error']='Owner became unexpected deadlock victim: '.(int)($error->errorInfo[1]??0);
+    srm_finish_worker($worker);
+    srm_worker_check(false,'InnoDB must choose the lighter settlement worker as victim',$worker);
+}
+srm_finish_worker($worker);
+srm_worker_check(substr_count($worker['out'],"attempt:")===2 && substr_count($worker['out'],"db_error:1213\n")===1
+    && str_ends_with($worker['out'],"settled\nopen:0\n") && srm_events($run,'result')===1
+    && srm_targets($run)[0]['state']==='succeeded' && srm_row('jobs',$jobs[0])['output']==='retry result',
+    'real deadlock retries fresh and persists one result and audit',$worker);
+$p->exec('DROP TRIGGER synthetic_retry_wait');
+$p->exec('DROP TABLE script_run_retry_barrier');
+
 [$run,$jobs]=srm_seed(2,1,400,['expires_at'=>'2000-01-01 00:00:00']);
 $worker=srm_start_worker([PHP_BINARY,$root.'/cron/script_run_reconcile.php']);
 srm_finish_worker($worker);
 srm_worker_check(str_contains($worker['out'],'"internal_error":0'),'actual CLI cron works while admission is off',$worker);
 srm_worker_check(srm_targets($run)[0]['state']==='unknown' && srm_targets($run)[1]['reason_code']==='deadline','cron settles due slots and deadline',$worker);
+srm_worker_check(srm_targets($quarantineCronRun)[0]['reason_code']==='delivery_inconsistent'
+    && srm_targets($quarantineCronRun)[1]['state']==='unknown'
+    && srm_row('jobs',$quarantineCronJob)===$quarantineCronBefore
+    && srm_events($quarantineCronRun,'target_closed')===2,
+    'actual CLI cron isolates inconsistent child and continues with valid sibling',$worker);
 [$run,$jobs]=srm_seed(2,1,400,['tenant_id'=>2,'created_by'=>9,'creator_snapshot_json'=>'{"id":9,"tenant_id":2,"role":"admin"}',
     'script_id'=>4,'admission_actor_id'=>9,'admission_actor_json'=>'{"id":9}']);
 $p->exec("UPDATE tenants SET status='suspended' WHERE id=2");

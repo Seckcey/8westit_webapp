@@ -65,6 +65,112 @@ $outcomes = script_run_outcomes($run,$rows);
 srl_check($outcomes['epoch'] === ['succeeded'=>1,'failed'=>1,'unknown'=>2,'received'=>3], 'late success replaces category, never adds a target');
 srl_check(!script_run_should_pause(1,1,2,5), 'success does not advance failures-plus-unknown floor');
 
+// A 500-target run still needs only the receiving child and genuinely due siblings.
+$now = '2026-11-16 12:00:00';
+$receiptRun = ['closed_at'=>null,'expires_at'=>'2026-11-17 12:00:00'];
+$receiptTargets = [];
+for ($id=1; $id<=500; $id++) $receiptTargets[] = ['job_id'=>$id,'state'=>'sent',
+    'result_received_at'=>null,'slot_expires_at'=>'2026-11-16 12:00:01'];
+$receiptTargets[1]['slot_expires_at'] = $now;
+$receiptTargets[2]['slot_expires_at'] = '2026-11-16 11:59:59';
+$receiptTargets[3]['slot_expires_at'] = null;
+$receiptTargets[4] = array_replace($receiptTargets[4], ['state'=>'succeeded','result_received_at'=>$now]);
+$receiptTargets[5] = array_replace($receiptTargets[5], ['state'=>'unknown','slot_expires_at'=>null]);
+$receiptTargets[6] = array_replace($receiptTargets[6], ['state'=>'pending','slot_expires_at'=>null]);
+$receiptTargets[7] = array_replace($receiptTargets[7], ['state'=>'pending','job_id'=>null,'slot_expires_at'=>null]);
+$selected = static fn(array $run, array $tenant): array => array_column(
+    script_run_receipt_children($run,$receiptTargets,$tenant,$now,500),'job_id');
+srl_check($selected($receiptRun,['status'=>'active']) === [2,3,4,500], 'receipt omits healthy and settled siblings in a 500-target run');
+srl_check($selected(array_replace($receiptRun,['expires_at'=>$now]),['status'=>'active']) === [2,3,4,7,500], 'deadline additionally locks pending children');
+srl_check($selected(array_replace($receiptRun,['closed_at'=>$now]),['status'=>'active']) === [2,3,4,7,500], 'closed run additionally locks pending children');
+srl_check($selected($receiptRun,['status'=>'suspended']) === [2,3,4,7,500], 'inactive tenant additionally locks pending children');
+
+/** A transaction-aware double verifies rollback and retry policy without a database. */
+final class SrlRetryPDO extends PDO
+{
+    public bool $active = false;
+    public int $begins = 0;
+    public int $commits = 0;
+    public int $rollbacks = 0;
+    public array $writes = [];
+    private array $before = [];
+    public ?PDOException $commitError = null;
+    public bool $rollbackWorks = true;
+    public function __construct() {}
+    public function inTransaction(): bool { return $this->active; }
+    public function beginTransaction(): bool
+    {
+        if ($this->active) throw new LogicException('Retry nested a transaction');
+        $this->before = $this->writes; $this->active = true; $this->begins++; return true;
+    }
+    public function commit(): bool
+    {
+        $this->commits++;
+        if ($this->commitError !== null) throw $this->commitError;
+        $this->active = false; return true;
+    }
+    public function rollBack(): bool
+    {
+        $this->rollbacks++;
+        if (!$this->rollbackWorks) return false;
+        $this->serverRollback(); return true;
+    }
+    public function serverRollback(): void { $this->writes = $this->before; $this->active = false; }
+}
+function srl_database_error(int $native): PDOException
+{
+    $error = new PDOException('synthetic database error');
+    $error->errorInfo = ['HY000',$native,'synthetic database error']; return $error;
+}
+foreach ([1205,1213] as $native) {
+    $pdo = new SrlRetryPDO();
+    $result = script_run_retry_transaction($pdo, static function () use ($pdo,$native): string {
+        $pdo->writes[] = 'result'; $pdo->writes[] = 'audit';
+        if ($pdo->begins < 3) {
+            if ($native === 1213) $pdo->serverRollback();
+            throw srl_database_error($native);
+        }
+        return 'committed';
+    });
+    srl_check($result === 'committed' && $pdo->begins === 3 && $pdo->commits === 1
+        && $pdo->rollbacks === ($native === 1205 ? 2 : 0) && !$pdo->active
+        && $pdo->writes === ['result','audit'], 'fresh bounded retry discards partial writes: '.$native);
+    $pdo = new SrlRetryPDO();
+    try {
+        script_run_retry_transaction($pdo, static function () use ($pdo,$native): void {
+            $pdo->writes[] = 'partial'; throw srl_database_error($native);
+        });
+        throw new LogicException('Unbounded retry succeeded');
+    } catch (PDOException $error) {
+        srl_check((int)$error->errorInfo[1] === $native && $pdo->begins === 3 && $pdo->rollbacks === 3
+            && $pdo->commits === 0 && !$pdo->active && $pdo->writes === [], 'exhaustion returns original error after three clean attempts: '.$native);
+    }
+}
+foreach ([srl_database_error(1644),srl_database_error(1146),srl_database_error(2006),new ScriptRunRefused('refused')] as $failure) {
+    $pdo = new SrlRetryPDO();
+    try {
+        script_run_retry_transaction($pdo, static function () use ($pdo,$failure): void { $pdo->writes[] = 'partial'; throw $failure; });
+        throw new LogicException('Non-retryable failure ignored');
+    } catch (Throwable $error) {
+        srl_check($error === $failure && $pdo->begins === 1 && $pdo->rollbacks === 1 && $pdo->writes === [], 'non-contention failure is not replayed');
+    }
+}
+$pdo = new SrlRetryPDO(); $pdo->commitError = srl_database_error(1205);
+try {
+    script_run_retry_transaction($pdo, static function () use ($pdo): void { $pdo->writes[] = 'partial'; });
+    throw new LogicException('Commit failure ignored');
+} catch (PDOException $error) {
+    srl_check($error === $pdo->commitError && $pdo->begins === 1 && $pdo->commits === 1
+        && $pdo->rollbacks === 1 && !$pdo->active, 'commit-stage error is never automatically replayed');
+}
+$pdo = new SrlRetryPDO(); $pdo->rollbackWorks = false;
+try {
+    script_run_retry_transaction($pdo, static fn() => throw srl_database_error(1205));
+    throw new LogicException('Failed rollback ignored');
+} catch (ScriptRunUnavailable $error) {
+    srl_check($pdo->begins === 1 && $pdo->rollbacks === 1 && $error->getPrevious() instanceof PDOException, 'failed rollback cannot start a second attempt');
+}
+
 final class SrlNestedPDO extends PDO
 {
     public function __construct() {}
@@ -75,5 +181,11 @@ try {
     throw new RuntimeException('nested transaction accepted');
 } catch (LogicException $e) {
     srl_check($e->getMessage() === 'Script-run settlement requires a fresh transaction', 'job-first/agent-first nesting refused before I/O');
+}
+try {
+    script_run_retry_transaction(new SrlNestedPDO(), static fn() => throw new RuntimeException('callback must not execute'));
+    throw new RuntimeException('nested retry transaction accepted');
+} catch (LogicException $e) {
+    srl_check($e->getMessage() === 'Script-run settlement requires a fresh transaction', 'retry wrapper also refuses nested work');
 }
 echo "script-run lifecycle pure tests: $checks passed\n";
