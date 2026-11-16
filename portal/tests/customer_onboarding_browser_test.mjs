@@ -260,7 +260,7 @@ try {
   }
   // Missing report is not bypassed by a valid selected owner.
   await context.request.post(base+'/clients.php',{form:{...input,weekly_report_email:'',owner_invite_email:'owner@example.test'},maxRedirects:0});
-  await page.goto(base+'/clients.php');assert.match(await page.getByRole('status').innerText(),/admin email/);
+  await page.goto(base+'/clients.php');assert.match(await page.getByRole('status').innerText(),/report email/);
   assert.equal((await context.request.post(base+'/clients.php',{form:{...input,csrf:'wrong'}})).status(),403);
   await context.request.post(base+'/clients.php',{form:{...input,owner_invite_email:'owner@example.test'},maxRedirects:0});
   await context.request.get(base+'/probe.php?change=old-plan');
