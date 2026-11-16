@@ -41,7 +41,7 @@ if (!mkdir($libDir, 0700, true) || !mkdir($configDir, 0700, true)) {
 foreach ([
     'bootstrap.php', 'tenancy.php', 'managed_customer.php', 'suite_managed_provider.php', 'managed_customer_identity_v2.php',
     'managed_customer_identity.php', 'installer_delivery.php', 'managed_customer_operator.php',
-    'managed_customer_web_onboarding.php', 'managed_customer_identity_delivery.php',
+    'managed_customer_web_onboarding.php', 'managed_customer_identity_delivery.php', 'suite_link_health.php',
 ] as $file) {
     if (!copy($repoRoot . '/portal/lib/' . $file, $libDir . DIRECTORY_SEPARATOR . $file)) {
         fwrite(STDERR, "Could not copy operator fixture library.\n"); exit(2);
@@ -370,7 +370,8 @@ $webPlan = mp_managed_customer_web_onboarding_plan(
     1_800_000_000
 );
 operator_check($webPlan['display_name'] === 'Web Customer'
-    && $webPlan['identity_tenant_slug'] === 'web-customer'
+    // A submitted client ID is ignored: the slug is generated, never typed (Frank, 2026-11-15).
+    && preg_match('/\Acustomer-[a-f0-9]{32}\z/D', $webPlan['identity_tenant_slug']) === 1
     && $webPlan['weekly_report_email'] === 'web.admin@example.com'
     && $webPlan['owner_invite_email'] === 'first.owner@example.com'
     && $webPlan['issued_at'] === 1_800_000_000
@@ -384,6 +385,26 @@ operator_check($webPlan['display_name'] === 'Web Customer'
         $pdo->query('SELECT * FROM managed_customer_identity_outbox ORDER BY id')->fetchAll(),
     ]) === $beforeWebPlan,
     'browser onboarding normalizes and binds a ten-minute actor session plan without writing');
+// The same business always gets its own generated slug, whatever was typed into the old field.
+$webAgain = mp_managed_customer_web_onboarding_plan($pdo, 1, 44, ['name' => 'Web Customer', 'identity_tenant_slug' => 'typed-by-hand',
+    'portal_only' => '1'], $identitySigner, 1_800_000_000);
+// Operator runs clear the tenant scope on exit; restore the fixture's binding for the checks after.
+$boundBeforeGenerated = tenant_bound();
+$generatedArgs = ['operator.php', 'create-identity', '--tenant=8west', '--name=Generated Slug Customer', '--portal-only=true'];
+$generatedPlan = mp_managed_customer_operator_run(array_merge($generatedArgs, ['--mode=plan']), $pdo, null, $identitySigner);
+$generatedAgain = mp_managed_customer_operator_run(array_merge($generatedArgs, ['--mode=plan']), $pdo, null, $identitySigner);
+operator_check($generatedPlan['exit_code'] === 0 && $generatedPlan['payload']['eligible'] === true
+    && preg_match('/\Acustomer-[a-f0-9]{32}\z/D', (string)$generatedPlan['payload']['identity_tenant_slug']) === 1
+    && $generatedAgain['payload']['identity_tenant_slug'] === $generatedPlan['payload']['identity_tenant_slug']
+    && $generatedAgain['payload']['confirmation_required'] === $generatedPlan['payload']['confirmation_required'],
+    'create-identity without a slug generates the same customer-<32 hex> for the plan and its apply');
+$otherGenerated = mp_managed_customer_operator_run(['operator.php', 'create-identity', '--tenant=8west', '--name=Another Customer',
+    '--portal-only=true', '--mode=plan'], $pdo, null, $identitySigner);
+if ($boundBeforeGenerated !== null && tenant_bound() === null) tenant_bind($boundBeforeGenerated);
+operator_check(preg_match('/\Acustomer-[a-f0-9]{32}\z/D', (string)($otherGenerated['payload']['identity_tenant_slug'] ?? '')) === 1
+    && $otherGenerated['payload']['identity_tenant_slug'] !== $generatedPlan['payload']['identity_tenant_slug']
+    && $webAgain['identity_tenant_slug'] === $webPlan['identity_tenant_slug'],
+    'different businesses get different generated slugs; the same business always gets its own, whatever was typed');
 
 $invalidOwnerRefusals = [];
 foreach ([null, '', 'not-an-address'] as $owner) {
@@ -1338,6 +1359,26 @@ operator_check($invalidShape['exit_code'] === 2 && $invalidShape['payload'] === 
 ], 'duplicate or ambiguous operator options fail closed with one fixed error code');
 
 operator_check(tenant_bound() === null, 'every operator success and refusal structurally clears tenant scope');
+
+// Read-only link health: one row per client, with no email, note or payload, and no writes.
+require_once $libDir . DIRECTORY_SEPARATOR . 'suite_link_health.php';
+$healthBefore = serialize([$pdo->query('SELECT * FROM clients ORDER BY id')->fetchAll(),
+    $pdo->query('SELECT * FROM managed_customer_identity_outbox ORDER BY id')->fetchAll()]);
+$health = tenant_scope(1, static fn(): array => mp_suite_link_health($pdo, 1));
+$healthByName = array_column($health, null, 'name');
+$healthJson = json_encode($health, JSON_THROW_ON_ERROR);
+operator_check(count($health) === (int)$pdo->query('SELECT COUNT(*) FROM clients WHERE tenant_id=1')->fetchColumn()
+    && ($healthByName[MP_HOUSE_RECLAIM_CLIENT_NAME]['state'] ?? null) === 'excluded_reclaim'
+    && ($healthByName['Unrelated Customer']['state'] ?? null) === 'not_registered'
+    && ($healthByName['8 West Lifestyle Test']['identity_tenant_slug'] ?? null) === '8-west-lifestyle'
+    && ($healthByName['8 West Lifestyle Test']['state'] ?? null) === 'incomplete'
+    && array_key_exists('identity_tenant_slug', $healthByName['8 West IT'] ?? []) && $healthByName['8 West IT']['identity_tenant_slug'] === null
+    && preg_match('/\Acustomer-[a-f0-9]{32}\z/D', (string)($healthByName['Web Customer']['identity_tenant_slug'] ?? '')) === 1
+    && !str_contains($healthJson, '@') && !str_contains($healthJson, 'do not output') && !str_contains($healthJson, 'payload')
+    && serialize([$pdo->query('SELECT * FROM clients ORDER BY id')->fetchAll(),
+        $pdo->query('SELECT * FROM managed_customer_identity_outbox ORDER BY id')->fetchAll()]) === $healthBefore
+    && !array_filter($health, static fn(array $row): bool => ($row['name'] ?? '') === 'Other Tenant Legacy'),
+    'link health lists every client of one provider, excludes the reclaim client, prints no address and writes nothing');
 
 echo "\n$passes passed, $failures failed\n";
 exit($failures === 0 ? 0 : 1);

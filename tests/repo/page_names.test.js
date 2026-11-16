@@ -153,19 +153,20 @@ test('Add a client asks one question up front, and the rest is in More options',
   // box starts ticked (nobody may be invited by a control they did not see), inside More options in
   // the house workspace, where it starts unticked and sends nothing.
   assert.ok(front.includes("ob_start(); ?>") && front.includes("<?php $ownerChoice = (string)ob_get_clean(); if (!$houseOwnerChoice) echo $ownerChoice; ?>"));
-  assert.ok(more.includes("<?php if ($houseOwnerChoice) echo $ownerChoice; ?>"));
+  assert.ok(more.includes("<?= $ownerChoice ?>") && form.includes('<?php if ($houseOwnerChoice): ?><details class="setup-details" id="customer-more-options"'),
+    'More options holds only the house owner choice, so it is shown only in the house workspace');
   assert.strictEqual(form.split('id="customer-invite-owner"').length - 1, 1, 'one box, not two');
   assert.ok(front.includes("<?= ($draft['invite_owner'] ?? !$houseOwnerChoice) ? 'checked' : '' ?>"), 'its starting state did not change');
-  // in More options: the client ID
-  assert.ok(more.includes('id="customer-id-slug"') && !front.includes('id="customer-id-slug"'), 'the client ID is not asked up front');
-  assert.ok(more.includes('<summary>More options</summary>') && more.includes('<label>Client ID<input id="customer-id-slug" name="identity_tenant_slug" required'));
+  // the permanent client ID is generated and only shown on the review: nobody types it (Frank, 2026-11-15)
+  assert.ok(!page.includes('id="customer-id-slug"') && !page.includes('name="identity_tenant_slug"'), 'the client ID is never asked');
+  assert.ok(more.includes('<summary>More options</summary>'));
+  assert.ok(page.includes("<dt>Client ID (permanent)</dt><dd><?= e($customerOnboardingPlan['identity_tenant_slug']) ?></dd>"), 'the review shows the generated client ID');
   assert.ok(front.includes("'Choose who owns the customer portal'") && front.includes("'Invite this contact to the customer portal as its owner'")
     && front.includes("'Make this contact the customer portal owner later'"));
   // the field names the server reads did not change
-  for (const name of ['name', 'weekly_report_email', 'portal_only', 'identity_tenant_slug', 'invite_owner', 'owner_invite_email']) assert.ok(form.includes(`name="${name}"`), name);
+  for (const name of ['name', 'weekly_report_email', 'portal_only', 'invite_owner', 'owner_invite_email']) assert.ok(form.includes(`name="${name}"`), name);
   for (const action of ['plan_identity', 'apply_identity', 'cancel_identity']) assert.ok(page.includes(`name="action" value="${action}"`), action);
   // a required box inside a closed section must open it, or the browser refuses the form without a word
-  assert.ok(page.includes("if (slug.value === '' && name.value.trim() !== '') reveal();"));
   // only the first refused box is acted on, so an empty form leaves the person in the business name
   assert.ok(page.includes('if (firstRefused(box.form) !== box) return;') && page.includes('if (control.willValidate && !control.validity.valid) return control;'));
   assert.ok(page.indexOf('if (firstRefused(box.form) !== box) return;') < page.indexOf('more.open = true;', page.indexOf("box.addEventListener('invalid'")), 'decided before the section is opened');

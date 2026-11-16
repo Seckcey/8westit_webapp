@@ -106,35 +106,33 @@ try {
     const context=await browser.newContext({viewport:{width,height:1000}});const page=await context.newPage();
     page.on('pageerror',e=>errors.push(e.message));
     await page.goto(base+'/clients.php?add=1');
-    // An empty form: the browser refuses the business name first, and the client ID inside the closed
-    // section as well. Only the first refused box is acted on: the person stays in the business name,
-    // and the section they have not opened stays closed.
+    // An empty form: the browser refuses the business name first. Only the first refused box is acted
+    // on: the person stays in the business name, and the section they have not opened stays closed.
+    // There is no client ID box at all: the ID is generated (Frank, 2026-11-15).
+    assert.equal(await page.locator('#customer-id-slug').count(),0,'nobody types the client ID');
     await page.locator('#customer-report-email').focus();
     await page.getByRole('button',{name:'Review client'}).click();
     await page.waitForFunction(()=>document.activeElement&&document.activeElement.id==='customer-name',null,{timeout:5000});
     await page.waitForTimeout(250);
     assert.equal(await page.evaluate(()=>document.activeElement.id),'customer-name','an empty form leaves the person in the business name');
-    assert.equal(await page.locator('#customer-id-slug').evaluate(el=>el.willValidate&&!el.validity.valid),true,'the client ID is refused too, and is not acted on');
     assert.equal(await moreOpen(page),false,'an empty form does not open More options');
     await page.locator('#customer-name').fill('House Client '+width);
     await page.locator('#customer-report-email').fill('Reports@Example.test');
     assert.equal(await moreOpen(page),false,'a fresh form asks for the name and the report contact only');
-    assert.equal(await page.locator('#customer-id-slug').inputValue(),'house-client-'+width,'the client ID is still suggested while its section is closed');
     assert.equal(await page.locator('#customer-owner-email').inputValue(),'','report never prefills owner');
     assert.equal(await page.locator('#customer-invite-owner').isChecked(),false,'house owner is opt-in');
     assert.equal(await page.locator('#customer-invite-owner').isVisible(),false,'house workspace: the unticked owner choice stays in More options');
     // A box inside the closed section that the browser refuses: the section opens, the person is put in
     // the box and nothing is sent, on the first press of the button.
-    await page.locator('#customer-id-slug').evaluate(el=>{el.value='Not A Valid ID';});
-    await page.getByRole('button',{name:'Review client'}).click();
-    await page.waitForFunction(()=>document.activeElement&&document.activeElement.id==='customer-id-slug',null,{timeout:5000});
-    assert.equal(await moreOpen(page),true,'a refused box opens More options on the first submit');
-    assert.equal(await page.locator('#customer-id-slug').evaluate(el=>el.validity.patternMismatch),true);
-    assert.equal(await page.getByRole('heading',{name:'Review House Client '+width}).count(),0,'nothing was sent');
-    await page.locator('#customer-id-slug').fill('house-client-'+width);
     await openMore(page);
     await page.locator('#customer-invite-owner').check();
     assert.equal(await page.locator('#customer-owner-email').evaluate(el=>el.required),true);
+    await page.locator('#customer-more-options > summary').click();
+    assert.equal(await moreOpen(page),false);
+    await page.getByRole('button',{name:'Review client'}).click();
+    await page.waitForFunction(()=>document.activeElement&&document.activeElement.id==='customer-owner-email',null,{timeout:5000});
+    assert.equal(await moreOpen(page),true,'a refused box opens More options on the first submit');
+    assert.equal(await page.getByRole('heading',{name:'Review House Client '+width}).count(),0,'nothing was sent');
     await page.locator('#customer-owner-email').fill('First.Owner@Example.test');
     await page.getByRole('button',{name:'Review client'}).click();
     await page.getByRole('heading',{name:'Review House Client '+width}).waitFor();
@@ -253,7 +251,7 @@ try {
   }
   const context=await browser.newContext();const page=await context.newPage();
   await page.goto(base+'/clients.php?add=1');const csrf=await page.locator('input[name="csrf"]').first().inputValue();
-  const input={csrf,action:'plan_identity',name:'Draft test',identity_tenant_slug:'draft-test',weekly_report_email:'reports@example.test',invite_owner:'1'};
+  const input={csrf,action:'plan_identity',name:'Draft test',weekly_report_email:'reports@example.test',invite_owner:'1'};
   const before=(await getState(context)).bindings.length;
   for(const owner of ['', 'invalid']) {
     await context.request.post(base+'/clients.php',{form:{...input,owner_invite_email:owner},maxRedirects:0});
@@ -278,8 +276,9 @@ try {
   await page.goto(base+'/clients.php?add=1');assert.equal(await page.locator('#customer-owner-email').count(),0);
   assert.equal(await page.locator('#customer-invite-owner').isChecked(),true,'MSP default remains selected');
   // Invitations are on for this MSP: the box that invites the report contact is in plain sight on a
-  // fresh form, with More options still closed, and the review says which way it went.
-  assert.equal(await moreOpen(page),false);
+  // fresh form, and the review says which way it went. An MSP has no More options at all: the client
+  // ID is generated and the owner choice is already in plain sight.
+  assert.equal(await page.locator('#customer-more-options').count(),0);
   assert.equal(await page.locator('#customer-invite-owner').isVisible(),true,'the invitation choice is visible without opening anything');
   assert.match(await page.locator('label:has(#customer-invite-owner)').innerText(),/Invite this contact to the customer portal as its owner/);
   assert.equal(await page.getByRole('button',{name:'Cancel'}).count(),1,'a fresh form can be cancelled');
@@ -294,7 +293,7 @@ try {
   await page.locator('#customer-name').fill('Independent MSP');await page.locator('#customer-report-email').fill('MSP.Owner@Example.test');
   await page.getByRole('button',{name:'Review client'}).click();await page.getByRole('heading',{name:'Review Independent MSP'}).waitFor();
   assert.match(await page.locator('.client-review-summary').innerText(),/Customer portal owner \(will be invited\)\s*msp\.owner@example\.test/);
-  const providerPlan=(await getState(context)).plan;assert.equal(providerPlan.owner_invite_email,'msp.owner@example.test');assert.equal(providerPlan.identity_tenant_slug,'m72-independent-msp');
+  const providerPlan=(await getState(context)).plan;assert.equal(providerPlan.owner_invite_email,'msp.owner@example.test');assert.match(providerPlan.identity_tenant_slug,/^m72-customer-[a-f0-9]{32}$/,'an MSP client ID is generated under its namespace');
   await context.request.get(base+'/probe.php?change=old-plan');await page.goto(base+'/clients.php');
   await page.getByRole('heading',{name:'Review Independent MSP'}).waitFor();
   await page.getByRole('button',{name:'Add client',exact:true}).click();await page.getByRole('heading',{name:'Independent MSP is saved'}).waitFor();

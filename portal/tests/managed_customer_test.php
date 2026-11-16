@@ -1137,7 +1137,7 @@ check(substr_count($clientsSource, 'mp_managed_customer_create_client(') === 0
 check(str_contains($clientsSource, "['plan_identity', 'apply_identity', 'cancel_identity', 'add']")
     && str_contains($clientsSource, 'Only an admin can add a customer.')
     && str_contains($clientsSource, 'The old name-only customer path is closed.')
-    && str_contains($clientsSource, 'name="identity_tenant_slug"')
+    && !str_contains($clientsSource, 'name="identity_tenant_slug"')
     && str_contains($clientsSource, 'name="weekly_report_email"')
     && str_contains($clientsSource, 'name="invite_owner"')
     && !str_contains($clientsSource, 'name="notes"'),
