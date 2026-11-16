@@ -83,6 +83,22 @@ helpers avoids their additional payloads.
    exact native PIDs or browser tools; broad display actions cannot bypass it.
    Full Allow adds no new target restriction. The optional unresolved-history
    guard retains its existing default of Allow.
+
+   A task is authorized once, in full, when it starts. Its steps (the
+   Companion's poll and lease, queueing a call, the call's result) then rest on
+   one full proof for 5 seconds (`MP_DESKTOP_AUTHORITY_RECENT_SECONDS`): a
+   marker row in `endpoint_shell_presence`, written inside the proving request's
+   own transaction. Nothing else rests on it: pairing, renewal, `state`,
+   delivering or accepting a task, diagnostics, shell and terminal always prove
+   in full.
+
+   | Change | Ends computer control |
+   |---|---|
+   | Stop, sign-out, a revoked or expired pairing, task expiry | on the next step |
+   | The computer is isolated, archived or moved to another client; the provider is suspended | on the next step |
+   | The person turns Browser or Desktop off | on the next step |
+   | The sign-in is revoked, or the customer link or role changes | within 5 seconds on the Companion's steps; at once on Safeharbor's requests, which read the sign-in themselves |
+   | The provider turns screen reading or computer use off | within 5 seconds |
 5. Raw MCP text, DOM/UIA, images and tokens use the existing private, no-swap
    volatile payload store and are delivered once to the current model loop.
    SQL and replay history keep content-free outcomes. `returned` means the

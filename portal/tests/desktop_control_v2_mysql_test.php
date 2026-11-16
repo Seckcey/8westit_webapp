@@ -352,3 +352,4 @@ dx_check($shellNative('terminal_progress',$command+['progress'=>$progress])['sta
 dx_check($readTerminal($prepared['action_id'])['terminal_dispatched_at']!==null,'expiry preserves original dispatch history and cannot authorize replay');
 echo "PASS $checks desktop control v2 database assertions\n";
 require __DIR__.'/desktop_cua_mysql_cases.php';
+require __DIR__.'/desktop_authority_recent_mysql_cases.php';

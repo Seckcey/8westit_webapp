@@ -154,7 +154,11 @@ function desktop_service_once(PDO $pdo,array $request,?callable $reviewProvider=
             }
             return desktop_projection($session,$pdo);
         }
-        desktop_authority($pdo,$session,in_array($action,['action','start','start_auto','select','launch'],true),in_array($action,['state','renew'],true)?null:true);
+        // Queueing a Cua call and reading its result are steps of a running task: they rest on
+        // one full proof for a few seconds. The sign-in and customer link of this request were
+        // already read above, as on every request. Everything else proves in full every time.
+        $recent=$session['state']==='active'&&in_array($action,['cua','cua_result'],true);
+        desktop_authority($pdo,$session,in_array($action,['action','start','start_auto','select','launch'],true),in_array($action,['state','renew'],true)?null:true,$recent);
         if($action==='renew')return desktop_connection_renew($pdo,$session,$input);
         if($action==='state')return desktop_projection($session,$pdo,$binding);
         if(in_array($action,['start','start_auto'],true))return desktop_start($pdo,$session,$input,$action==='start_auto');
@@ -164,7 +168,7 @@ function desktop_service_once(PDO $pdo,array $request,?callable $reviewProvider=
         if($session['state']!=='active'
             ||strtotime((string)$session['task_expires_at'].' UTC')<=time()
             ||strtotime($session['last_native_at'].' UTC')<time()-15)throw new DesktopRefused('desktop_unavailable');
-        desktop_control_authority($pdo,$session,in_array($action,['windows','select','launch'],true)?null:(json_decode((string)($session['target_json']??'null'),true)['application']??null));
+        desktop_control_authority($pdo,$session,in_array($action,['windows','select','launch'],true)?null:(json_decode((string)($session['target_json']??'null'),true)['application']??null),$action==='cua');
         if($action==='cua')return desktop_cua_queue($pdo,$session,$input);
         if($action==='select')return desktop_control_select($pdo,$session,$input);
         if($action==='launch')return desktop_control_launch($pdo,$session,$input,$review);
