@@ -24,6 +24,9 @@ tenant_bind(1);
 dx_check($p->query("SHOW TABLES LIKE 'customer_device_access'")->fetchColumn()===false,'no per-device invite table exists in this fixture');
 $staff=array_replace($scope,['subject'=>'t10u13','role'=>'client_staff']);$staffSvc=$as($staff);
 $staffPair=$fresh();
+$preview=$staffSvc('preview',['session_id'=>$staffPair['pairing_id']]);
+dx_check($preview['device_name']==='Synthetic PC'&&$preview['state']==='pairing'&&$row($staffPair['pairing_id'])['actor_scope_json']===null,
+    'the sign-in page can name the computer before anyone approves, without claiming the pairing');
 dx_check($staffSvc('bind',['session_id'=>$staffPair['pairing_id']])['state']==='paired','staff sign in on an own-company computer without an invite');
 $staffTask=$staffSvc('start',array_replace($start,['session_id'=>$staffPair['pairing_id'],'request_key'=>bin2hex(random_bytes(16))]));
 dx_check($staffTask['state']==='consent_pending','staff get full use: a computer task can start, still behind local consent');
@@ -32,10 +35,13 @@ $staffSvc('stop',['session_id'=>$staffPair['pairing_id'],'task_id'=>$staffTask['
 // Anti-hijack: the first person to sign in owns the pairing; a coworker cannot take it over.
 dx_check($why(fn()=>$svc('bind',['session_id'=>$staffPair['pairing_id']]))==='pairing_already_used','a coworker cannot take over a pairing someone already signed in on');
 dx_check($why(fn()=>$svc('state',['session_id'=>$staffPair['pairing_id']]))==='actor_unavailable','a coworker cannot read another person\'s pairing');
+dx_check($why(fn()=>$svc('preview',['session_id'=>$staffPair['pairing_id']]))==='pairing_already_used','a coworker previewing a used pairing is told it is taken');
+dx_check($staffSvc('preview',['session_id'=>$staffPair['pairing_id']])['state']==='paired','the person signed in on it can still preview it');
 
 // Viewer: sign in and chat only.
 $viewer=array_replace($scope,['subject'=>'t10u13','role'=>'client_viewer']);$viewerSvc=$as($viewer);
 $viewerPair=$fresh();$vid=$viewerPair['pairing_id'];
+dx_check($viewerSvc('preview',['session_id'=>$vid])['device_name']==='Synthetic PC','a viewer can see which computer they are signing in on');
 dx_check($viewerSvc('bind',['session_id'=>$vid])['state']==='paired','a viewer can sign in to Westy Companion');
 dx_check($viewerSvc('state',['session_id'=>$vid])['session_id']===$vid,'a viewer keeps the connection state the chat needs');
 $task=['session_id'=>$vid,'task_id'=>str_repeat('a',32),'request_key'=>str_repeat('b',32)];
@@ -62,6 +68,7 @@ dx_check($viewerSvc('sign_out',['session_id'=>$vid])['state']==='revoked','a vie
 $otherCompany=array_replace($scope,['customer_id'=>$uuid(11),'identity_tenant_slug'=>'beta']);$otherSvc=$as($otherCompany);
 $foreign=$fresh();
 dx_check($why(fn()=>$otherSvc('bind',['session_id'=>$foreign['pairing_id']]))==='wrong_company','another company\'s employee is told the computer belongs to a different company');
+dx_check($why(fn()=>$otherSvc('preview',['session_id'=>$foreign['pairing_id']]))==='wrong_company','the preview tells another company the same, naming nothing');
 dx_check($row($foreign['pairing_id'])['state']==='pairing'&&$row($foreign['pairing_id'])['actor_scope_json']===null,'the refused bind leaves the pairing unused');
 dx_check($why(fn()=>$otherSvc('state',['session_id'=>$foreign['pairing_id']]))==='session_unavailable','other actions still treat another company\'s pairing as missing');
 dx_check($why(fn()=>$otherSvc('bind',['session_id'=>str_repeat('7',32)]))==='session_unavailable','a pairing that does not exist is not reported as another company\'s');

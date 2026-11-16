@@ -204,6 +204,9 @@ function endpoint_shell_native(PDO $pdo,array $session,string $op,array $data): 
         if(!desktop_keys($data,$clock?['policy_version','clock_version']:['policy_version'])||$data['policy_version']!==ENDPOINT_SHELL_POLICY
             ||($clock&&$data['clock_version']!==1))throw new DesktopRefused('invalid_request',400);
         if($session['state']==='pairing')return ['ok'=>true,'state'=>'pairing'];
+        // A viewer's chat-only Companion still polls; answer idle after the sign-in checks instead of
+        // a read_only refusal on every poll, and never advertise it as able to run anything.
+        if(desktop_session_chat_only($session)){desktop_authority($pdo,$session,false,null);return ['ok'=>true,'state'=>'idle'];}
         desktop_authority($pdo,$session,false,false);
         tenant_query($pdo,'INSERT INTO endpoint_shell_presence(session_id,tenant_id,agent_id,policy_version,last_seen_at) VALUES(?,?,?,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE policy_version=GREATEST(policy_version,VALUES(policy_version)),last_seen_at=UTC_TIMESTAMP()',[$session['session_id'],$session['tenant_id'],$session['agent_id'],ENDPOINT_SHELL_POLICY]);
         $q=tenant_query($pdo,"SELECT * FROM endpoint_shell_actions WHERE tenant_id=? AND session_id=? AND state IN ('queued','claimed','running')"

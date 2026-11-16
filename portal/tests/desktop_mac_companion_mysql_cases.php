@@ -42,6 +42,8 @@ dx_check($macRefusal(fn()=>desktop_pair($p,['id'=>3,'tenant_id'=>1],$windowsInpu
     'a Windows-looking snapshot of a Mac row cannot pair');
 
 $macPair=desktop_pair($p,$macRow(3),$macInput);
+dx_check(str_ends_with($macPair['portal_url'],'/portal/desktop.php?pair='.$macPair['pairing_id']),
+    'the Mac Companion 0.1 still receives exactly ?pair=<id>, which is all it accepts');
 dx_check(strlen($macPair['pairing_id'])===32&&preg_match('/\A[a-f0-9]{64}\z/D',$macPair['native_capability'])===1
     &&$macPair['contract']===MP_DESKTOP_CONTRACT,'eligible Mac 0.6.0 companion receives an exact pairing');
 $q=$p->prepare('SELECT windows_sid,logon_sid,windows_session,state,agent_id FROM desktop_interactive_sessions WHERE session_id=?');
