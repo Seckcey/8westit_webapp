@@ -157,12 +157,19 @@ mkdir($root . '/public', 0700, true); mkdir($root . '/lib', 0700);
 copy(__DIR__ . '/../public/computers.php', $root . '/public/computers.php');
 copy(__DIR__ . '/../lib/computer_list.php', $root . '/lib/computer_list.php');
 copy(__DIR__ . '/../lib/alert_ignore.php', $root . '/lib/alert_ignore.php');
-$written = ['public/computers.php', 'lib/computer_list.php', 'lib/alert_ignore.php', 'lib/render.php', 'lib/tenancy.php',
+$written = ['public/computers.php', 'lib/computer_list.php', 'lib/alert_ignore.php', 'lib/auth.php', 'lib/render.php', 'lib/tenancy.php',
     'lib/realtime.php', 'lib/patch.php', 'lib/onboarding.php', 'run.php'];
 register_shutdown_function(static function () use ($root, $written): void {
     foreach ($written as $file) @unlink($root . '/' . $file);
     @rmdir($root . '/public'); @rmdir($root . '/lib'); @rmdir($root);
 });
+file_put_contents($root . '/lib/auth.php', <<<'PHP'
+<?php
+function csrf_token(): string {
+    $GLOBALS['csrf_calls'] = ($GLOBALS['csrf_calls'] ?? 0) + 1;
+    return 'synthetic-csrf';
+}
+PHP);
 file_put_contents($root . '/lib/render.php', <<<'PHP'
 <?php
 const MP_ASSET_VER = 'synthetic';
@@ -222,7 +229,8 @@ $GLOBALS['test_patch'] = [];
 foreach ($input['patch'] as $id => $row) $GLOBALS['test_patch'][(int)$id] = $row;
 $_SERVER['REQUEST_METHOD'] = 'GET';
 register_shutdown_function(static function (): void {
-    echo "\n__TEST_STATE__" . json_encode(['status' => http_response_code() ?: 200, 'receipt_tenant' => $GLOBALS['receipt_tenant'] ?? null]);
+    echo "\n__TEST_STATE__" . json_encode(['status' => http_response_code() ?: 200,
+        'receipt_tenant' => $GLOBALS['receipt_tenant'] ?? null, 'csrf_calls' => $GLOBALS['csrf_calls'] ?? 0]);
 });
 require __DIR__ . '/public/computers.php';
 PHP);
@@ -302,6 +310,7 @@ list_check(preg_match('/<div class="cl-callout"[\s\S]*?1 computer needs critical
 list_check(!str_contains($h, 'href="deploy.php">Add computer</a>'), 'No Add computer button of its own beside the one in the top bar');
 list_check(str_contains($h, 'assets/css/computers.css?v=synthetic') && str_contains($h, 'assets/js/computers.js?v=synthetic'), 'Page stylesheet and script, versioned');
 list_check(stripos($h, '<form') === false, 'A read-only list: no form');
+list_check($r['csrf_calls'] === 0 && !str_contains($h, 'data-sr-computers-choice'), 'A technician gets no script selection or CSRF token');
 list_check(!str_contains($h, 'data-mp-onboarding-reminder'), 'A technician gets no setup reminder');
 list_check(str_contains($h, '<span id="cl-fresh" hidden>Status updates every 20 seconds.</span>'), 'The freshness line waits for the script that keeps it true');
 list_check(str_contains($h, '<span id="cl-stale" class="cl-stale" role="status" hidden>Status may be out of date.'), 'A line for when status cannot be read, hidden until it is needed');
@@ -319,6 +328,14 @@ list_check(str_contains($rowOf($h, 20), 'title="3 open alerts, 1 urgent">3 alert
 list_check(str_contains($rowOf($h, 21), 'Not linked to a client yet') && !str_contains($h, 'client.php?id=1"'), "A computer pointing at another workspace's client shows no client");
 list_check(preg_match('/<option value="2">Bayside Realty<\/option>\s*<option value="0">/', $h) === 1 && !str_contains($h, '<option value="1">'), "Client choices are workspace 2's only");
 list_check(str_contains($h, 'data-mp-onboarding-reminder') && str_contains($h, 'href="onboarding.php">Continue setup</a>'), 'An administrator who paused setup keeps the reminder');
+list_check($r['csrf_calls'] === 1
+    && preg_match('/<form\b[^>]*id="sr-computers-form"[^>]*method="post"[^>]*action="script_run_new\.php"/', $h) === 1
+    && str_contains($h, '<input type="hidden" name="csrf" value="synthetic-csrf">'),
+    'The administrator selection hands off to review with the token from the explicitly loaded auth library');
+list_check(substr_count($h, 'data-sr-computers-choice') === 2
+    && str_contains($rowOf($h, 20), 'form="sr-computers-form" name="computers[]" value="20"')
+    && str_contains($rowOf($h, 21), 'form="sr-computers-form" name="computers[]" value="21"'),
+    'Only this workspace\'s two computers can be selected for review');
 
 // The alert read fails: the page still renders and says so. It never shows "none".
 $r = $run(['tenant_id' => 1, 'role' => 'tech'], $sql . 'DROP TABLE alerts;', $patch);

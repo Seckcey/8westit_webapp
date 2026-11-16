@@ -46,6 +46,23 @@ test('script-run pages allow their API through the sensitive shell and browser c
   assert.match(browser,/Results updated/);
   assert.doesNotMatch(browser,/page\.request\.post\(url/);
 });
+test('every script-run HTML page uses the shared head and only creation and results request the API', () => {
+  const web=read('portal/lib/script_run_web.php');
+  assert.match(web,/bool \$allowApiRequests = false/);
+  assert.match(web,/if \(\$allowApiRequests\) \{\s*layout_header\(\$title, \$user, false, true, '', 'api\/script_runs\.php'\);\s*\} else \{\s*layout_header\(\$title, \$user, false, true\);\s*\}/);
+  assert.match(web,/mp_page_head\(\$title, \['summary'=>\$description\]\)/);
+  for (const file of ['script_run_new.php','script_run.php','script_runs.php','script_run_output.php']) {
+    const page=read(`portal/public/${file}`);
+    assert.match(page,/require_once __DIR__ \. '\/\.\.\/lib\/script_run_web\.php';/,file);
+    assert.match(page,/script_run_web_head\(/,file);
+    assert.doesNotMatch(page,/\blayout_header\(|\bmp_page_head\(|<!doctype html/i,file);
+    if (['script_run_new.php','script_run.php'].includes(file))
+      assert.match(page,/script_run_web_head\([^;\n]+allowApiRequests: true\);/,file);
+    else assert.doesNotMatch(page,/allowApiRequests: true/,file);
+  }
+  const browser=read('portal/tests/script_run_browser_contracts.mjs');
+  assert.match(browser,/usesApi \? apiUrl : "'none'"/);
+});
 test('export has scoped output joins, private responses and audited filters', () => {
   const readCode=read('portal/lib/script_run_view.php');
   assert.match(readCode,/j\.id=st\.job_id AND j\.agent_id=st\.agent_id AND j\.script_run_id=st\.run_id/);

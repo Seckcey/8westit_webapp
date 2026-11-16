@@ -68,7 +68,7 @@ try {
 catch (InvalidArgumentException|ScriptRunRefused $e) { http_response_code(409); $error=$e->getMessage(); }
 catch (ScriptRunUnavailable $e) { http_response_code(503); $error=$e->getMessage(); }
 catch (Throwable $e) { http_response_code(503); $error='Could not load this review. Try again; no new run was created.'; }
-script_run_web_head($review ? 'Review your run' : 'Choose computers',$user,'Run an approved saved script on computers belonging to one client.');
+script_run_web_head($review ? 'Review your run' : 'Choose computers',$user,'Run an approved saved script on computers belonging to one client.', allowApiRequests: true);
 $csrf = csrf_token();
 ?>
 <div class="sr-page" data-script-run-new>

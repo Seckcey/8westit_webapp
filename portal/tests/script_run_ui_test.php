@@ -4,8 +4,9 @@ declare(strict_types=1);
 if(PHP_SAPI!=='cli')exit(2);
 require_once __DIR__.'/../lib/script_run_lifecycle.php';
 // Evaluate the actual definitions without their runtime dependency includes. These
-// checks call only pure functions; the MySQL suite loads the complete real libraries.
-foreach(['script_run_create.php','script_run_view.php'] as $file) {
+// checks call only pure functions or render through the shell stand-in below;
+// the MySQL suite loads the complete real libraries.
+foreach(['script_run_create.php','script_run_view.php','script_run_web.php'] as $file) {
     $source=file_get_contents(__DIR__.'/../lib/'.$file);
     $source=preg_replace('/^require_once[^\n]*$/m','',$source);
     eval(substr($source,5));
@@ -44,6 +45,29 @@ sru_check(count($session['script_run_reviews'])===4,'session bounded');
 script_run_save_review($session,['key'=>'expired','valid_until'=>time()-1]);
 script_run_save_review($session,['key'=>'current','valid_until'=>time()+600]);
 sru_check(!isset($session['script_run_reviews']['expired']),'expired review evicted');
+
+// Exercise the actual shared head with the real page-head/tab components. Only
+// layout_header() is a recorder; these calls need no config, session or database.
+require_once __DIR__.'/page_head_standin.php';
+eval(page_head_source());
+const MP_ASSET_VER = 'synthetic';
+function e(mixed $value): string { return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8'); }
+function layout_header(...$args): void { $GLOBALS['sru_shell_calls'][] = $args; }
+$reader = ['id'=>7,'tenant_id'=>1,'role'=>'admin'];
+foreach (['Script runs'=>false,'Script output'=>false,'Choose computers'=>true,'Review your run'=>true,'Script run'=>true] as $title=>$usesApi) {
+    ob_start();
+    if ($usesApi) script_run_web_head($title.' <test>', $reader, 'A & B', allowApiRequests: true);
+    else script_run_web_head($title.' <test>', $reader, 'A & B');
+    $head = ob_get_clean();
+    $expected = [$title.' <test>', $reader, false, true];
+    if ($usesApi) $expected = array_merge($expected, ['', 'api/script_runs.php']);
+    sru_check(end($GLOBALS['sru_shell_calls']) === $expected, $title.': shared sensitive shell and explicit API option');
+    sru_check(substr_count($head, '<h1>') === 1 && str_contains($head, '<h1>'.$title.' &lt;test&gt;</h1>')
+        && str_contains($head, '<p class="page-sub">A &amp; B</p>'), $title.': one escaped shared heading and summary');
+    sru_check(str_contains($head, '<nav class="seg mp-tabs" aria-label="Scripts and fixes">')
+        && str_contains($head, '<a class="seg-btn is-on" href="script_runs.php" aria-current="page">Script runs</a>'),
+        $title.': shared script tabs select Script runs');
+}
 
 // The render-only adapter must retain index metadata instead of bypassing readiness.
 require_once __DIR__.'/screens_gallery_db.php';

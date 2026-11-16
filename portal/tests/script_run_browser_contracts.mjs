@@ -11,7 +11,9 @@ export async function scriptRunBrowserContracts(page, { screen, state, role, sta
   assert.equal(status,200,`${screen}/${state} renders`);
   const policy = response.headers()['content-security-policy'] || '';
   const apiUrl = new URL('api/script_runs.php', page.url()).href;
-  assert.equal(policy.match(/(?:^|;)\s*connect-src\s+([^;]+)/)?.[1], apiUrl, 'the sensitive page can call its run API');
+  const usesApi = ['script_run_new.php', 'script_run.php'].includes(screen);
+  assert.equal(policy.match(/(?:^|;)\s*connect-src\s+([^;]+)/)?.[1], usesApi ? apiUrl : "'none'",
+    usesApi ? 'creation and results can call their run API' : 'history and output use the plain sensitive shell');
   assert.equal(policy.match(/(?:^|;)\s*script-src\s+([^;]+)/)?.[1], "'self' 'unsafe-inline'", 'script bodies keep the local-only shell');
   assert.match(response.headers()['cache-control'], /no-store/);
   assert.equal(await page.locator('h1').count(),1,'one shared page heading');

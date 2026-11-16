@@ -5,7 +5,7 @@ $user=script_run_web_user(); $error=''; $data=null;
 try { $id=script_run_id($_GET['id'] ?? null); $data=script_run_snapshot(db(),$id); }
 catch(ScriptRunNotFound|InvalidArgumentException $e) { http_response_code(404); $error='Run not found.'; }
 catch(Throwable $e) { http_response_code(503); $error='Could not load these results. Try refreshing this page.'; }
-script_run_web_head($data?$data['run']['script_name']:'Script run',$user);
+script_run_web_head($data?$data['run']['script_name']:'Script run',$user, allowApiRequests: true);
 if(!$data) { echo '<p role="alert">'.e($error).'</p>'; layout_footer(true); exit; }
 $r=$data['run']; $totals=$data['totals']; $csrf=csrf_token(); $creator=json_decode($r['creator_snapshot_json'],true) ?: [];
 $admission=json_decode($r['admission_actor_json'],true) ?: [];
