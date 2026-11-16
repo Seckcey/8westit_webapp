@@ -71,10 +71,10 @@ try {
            FROM jobs j
            LEFT JOIN tool_actions t ON t.id = j.tool_action_id AND (t.tenant_id IS NULL OR t.tenant_id = ?)
            LEFT JOIN users u ON u.id = j.created_by AND u.tenant_id = ?
-          WHERE j.agent_id = ? AND $nativeVisibility AND $runVisibility$bw
+          WHERE j.agent_id = ? AND $nativeVisibility$bw AND $runVisibility
           ORDER BY j.created_at DESC, j.id DESC LIMIT $fetch"
     );
-    $q->execute(array_merge([tenant_require(), tenant_require(), $id], $runHistory['params'], $bp));
+    $q->execute(array_merge([tenant_require(), tenant_require(), $id], $bp, $runHistory['params']));
     foreach ($q->fetchAll() as $r) $events[] = mp_event_from_job($r);
 } catch (Throwable $e) { /* pre-migration tolerance — skip source */ }
 

@@ -135,8 +135,12 @@ function srm_page(array $env, array $body=[]): array
 }
 srm_check(script_runs_storage_available($p) && !script_runs_enabled(), 'installed storage with default-off admission');
 [$run,$jobs]=srm_seed();
-$r=srm_page(['method'=>'GET','auth'=>'synthetic-token-1','get'=>['job_id'=>$jobs[0]]]);
-srm_check(($r['reason']??'')==='polling_required' && srm_row('jobs',$jobs[0])['status']==='running','#974 by-ID path refuses a valid linked delivery without mutation');
+$jobBefore=srm_row('jobs',$jobs[0]);$runBefore=srm_row('script_runs',$run);$targetsBefore=srm_targets($run);
+// run_page assigns $_GET verbatim; an HTTP query parameter is a string, not a JSON integer.
+$r=srm_page(['method'=>'GET','auth'=>'synthetic-token-1','get'=>['job_id'=>(string)$jobs[0]]]);
+srm_check(($r['ok']??false) && array_key_exists('job',$r) && $r['job']===null && ($r['reason']??'')==='polling_required'
+    && srm_row('jobs',$jobs[0])===$jobBefore && srm_row('script_runs',$run)===$runBefore && srm_targets($run)===$targetsBefore,
+    '#974 by-ID path refuses a valid linked delivery without mutation');
 $r=srm_page(['method'=>'POST','auth'=>'synthetic-token-1'],['job_id'=>$jobs[0],'status'=>'done','exit_code'=>0,'output'=>'Synthetic result']);
 srm_check(($r['ok']??false) && srm_targets($run)[0]['state']==='succeeded', 'actual polling POST accepts installed receipt with switch off');
 srm_check(srm_events($run,'result')===1 && srm_row('jobs',$jobs[0])['delivered_via']==='poll', 'single audit and polling provenance');
