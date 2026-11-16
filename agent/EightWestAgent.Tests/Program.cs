@@ -281,6 +281,8 @@ namespace EightWest.Agent.Tests
             }
             try
             {
+                if (args.Length == 2 && args[0] == "--lan-prompt-handles-child")
+                    return LanDeployLowTests.PromptChild(args[1]);
                 if (args.Length == 1 && args[0] == "--crash-selftest-run")
                     throw new InvalidOperationException("crash guard self-test (inside the run)");
                 return RunAll(args);
@@ -295,6 +297,12 @@ namespace EightWest.Agent.Tests
 
         private static int RunAll(string[] args)
         {
+            if (args.Length == 1 && args[0] == "--lan-deploy-lows-only")
+            {
+                LanDeployLowTests.Run(Assert);
+                Console.WriteLine(SummaryLine(_passed, _failed, _skipped));
+                return _failed == 0 ? 0 : 1;
+            }
             TerminalGrantV2Tests.Run(Assert);
             if (args.Length == 1 && args[0] == "--terminal-grant-v2-only")
             {
@@ -1290,6 +1298,7 @@ namespace EightWest.Agent.Tests
             var deployFields = "\"targets\":[\"192.168.0.51\"]," + deployRest;
             Func<string, string> dj = fields => "{" + fields + "}";
             Func<string, string> withTargets = targets => dj("\"targets\":" + targets + "," + deployRest);
+            LanDeployLowTests.Run(Assert);
             LanDeployer.DeployPayload pl; List<string> inv; string perr;
             Assert(!LanDeployer.TryParsePayload("not json", deployPortal, out pl, out inv, out perr) && perr.Length > 0,
                 "bad JSON is rejected with a clear error");

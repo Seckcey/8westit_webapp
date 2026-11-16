@@ -244,7 +244,7 @@ namespace EightWest.Agent
                 payload?.ClearCreds();
                 prompt.Clear();
                 installer?.Dispose();
-                TryDelete(installerPath);
+                CleanupLocalInstaller(installerPath);
             }
         }
 
@@ -295,7 +295,7 @@ namespace EightWest.Agent
         /// <summary>UNC copy and WMI install paths for the same unpredictable directory.</summary>
         public sealed class TargetStagingPaths
         {
-            public readonly string Ip, Share, Directory, Msi;
+            public readonly string Ip, Share, Root, Directory, Msi;
             private readonly string _relativePackage;
             public TargetStagingPaths(string ip)
             {
@@ -303,7 +303,8 @@ namespace EightWest.Agent
                 Ip = normalized;
                 var folder = "milepost-" + Guid.NewGuid().ToString("N");
                 Share = @"\\" + Ip + @"\admin$";
-                Directory = Share + @"\Temp\" + folder;
+                Root = Share + @"\Temp";
+                Directory = Root + @"\" + folder;
                 Msi = Directory + @"\" + RemoteMsiName;
                 _relativePackage = @"Temp\" + folder + @"\" + RemoteMsiName;
             }
@@ -705,13 +706,16 @@ namespace EightWest.Agent
             manifest = null; installer = null; msiPath = null; error = "";
             FileStream held = null;
             bool fileCreated = false;
+            bool markerCreated = false;
             try
             {
                 string manifestJson;
                 if (!FetchManifest(p, out manifestJson, out error)) return false;
                 if (!TryParseManifest(manifestJson, p.ManifestUrl, _portalUrl, out manifest, out error)) return false;
                 msiPath = ProtectedRuntimeStaging.CreateFilePath("lan-deploy", ".msi");
-                if (!Download(manifest.ArtifactUrl, p.InstallTicket, msiPath, manifest.Bytes, out fileCreated, out error)) return false;
+                var stagingRoot = Path.GetDirectoryName(msiPath);
+                LanDeployStaging.ReclaimOld(stagingRoot, false, DateTime.UtcNow, Log.Info);
+                if (!Download(manifest.ArtifactUrl, p.InstallTicket, msiPath, manifest.Bytes, out fileCreated, out markerCreated, out error)) return false;
                 held = OpenInstallerForVerification(msiPath);
                 if (!ProtectedRuntimeStaging.TryValidateLaunchPathForExecution(msiPath, out var reason))
                 { error = "installer staging validation failed: " + reason; return false; }
@@ -733,7 +737,7 @@ namespace EightWest.Agent
                 held?.Dispose();
                 if (installer == null)
                 {
-                    if (fileCreated) TryDelete(msiPath);
+                    if (fileCreated) CleanupLocalInstaller(msiPath, markerCreated);
                     msiPath = null;
                 }
             }
@@ -790,9 +794,10 @@ namespace EightWest.Agent
         }
 
         /// <summary>GET the artifact to <paramref name="path"/>, refusing more bytes than the manifest declared.</summary>
-        private static bool Download(string url, string ticket, string path, long expectedBytes, out bool fileCreated, out string error)
+        private static bool Download(string url, string ticket, string path, long expectedBytes,
+            out bool fileCreated, out bool markerCreated, out string error)
         {
-            error = ""; fileCreated = false;
+            error = ""; fileCreated = false; markerCreated = false;
             var req = TicketRequest(url, ticket);
             try
             {
@@ -804,6 +809,8 @@ namespace EightWest.Agent
                     using (var fs = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                     {
                         fileCreated = true;
+                        LanDeployStaging.MarkCreated(Path.GetDirectoryName(path), path, false, DateTime.UtcNow);
+                        markerCreated = true;
                         if (rs == null) { error = "installer download was empty"; return false; }
                         var buf = new byte[81920];
                         long total = 0;
@@ -847,9 +854,7 @@ namespace EightWest.Agent
             var actual = Sha256Of(installer);
             if (actual != m.Sha256)
             { error = "SHA-256 mismatch (expected " + m.Sha256 + ", got " + actual + "); refusing to install"; return false; }
-            if (!SignatureMatchesPin(installer))
-            { error = "installer is not signed by the pinned 8 West Ventures, LLC certificate; refusing to install"; return false; }
-            return true;
+            return SignatureMatchesPin(installer, out error);
         }
 
         /// <summary>
@@ -857,24 +862,32 @@ namespace EightWest.Agent
         /// <see cref="SignerMatchesPin"/> against the certificate that signed THIS agent's own
         /// executable. Any failure, including an unsigned agent, is false.
         /// </summary>
-        private static bool SignatureMatchesPin(FileStream installer)
+        private static bool SignatureMatchesPin(FileStream installer, out string error)
         {
+            error = "installer is not signed by the pinned 8 West Ventures, LLC certificate; refusing to install";
             try
             {
                 installer.Position = 0;
-                if (!WinTrustValid(installer.Name, installer.SafeFileHandle.DangerousGetHandle())) return false;
+                if (!WinTrustValid(installer.Name, installer.SafeFileHandle.DangerousGetHandle(), out var trustError))
+                { error = "installer " + trustError; return false; }
                 var own = typeof(LanDeployer).Assembly.Location;
-                if (string.IsNullOrEmpty(own) || !WinTrustValid(own)) return false;
+                if (string.IsNullOrEmpty(own)) return false;
+                if (!WinTrustValid(own, IntPtr.Zero, out trustError))
+                { error = "running agent " + trustError; return false; }
                 // This API reads by path, but the held FileShare.Read handle and protected
                 // directory prevent changing or replacing that file until all copies finish.
                 using (var signer = new X509Certificate2(X509Certificate.CreateFromSignedFile(installer.Name)))
                 using (var self = new X509Certificate2(X509Certificate.CreateFromSignedFile(own)))
-                    return SignerMatchesPin(signer.GetNameInfo(X509NameType.SimpleName, false), signer.Thumbprint, self.Thumbprint);
+                {
+                    if (!SignerMatchesPin(signer.GetNameInfo(X509NameType.SimpleName, false), signer.Thumbprint, self.Thumbprint)) return false;
+                    error = "";
+                    return true;
+                }
             }
             catch { return false; }
         }
 
-        private static bool WinTrustValid(string path, IntPtr heldFile = default)
+        private static bool WinTrustValid(string path, IntPtr heldFile, out string error)
         {
             var file = new WinTrustFileInfo { Size = (uint)Marshal.SizeOf(typeof(WinTrustFileInfo)), Path = path, File = heldFile };
             var pointer = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(WinTrustFileInfo)));
@@ -883,12 +896,27 @@ namespace EightWest.Agent
             var data = new WinTrustData { Size = (uint)Marshal.SizeOf(typeof(WinTrustData)), UI = 2, Revocation = 1,
                 Choice = 1, File = pointer, StateAction = 1, Flags = 0x80 };
             var action = new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");   // WINTRUST_ACTION_GENERIC_VERIFY_V2
-            try { return WinVerifyTrust(new IntPtr(-1), ref action, ref data) == 0; }
+            try { return SignatureTrustAccepted(WinVerifyTrust(new IntPtr(-1), ref action, ref data), out error); }
             finally
             {
                 data.StateAction = 2; WinVerifyTrust(new IntPtr(-1), ref action, ref data);
                 Marshal.DestroyStructure(pointer, typeof(WinTrustFileInfo)); Marshal.FreeHGlobal(pointer);
             }
+        }
+
+        /// <summary>Only success is accepted. Revocation-unavailable errors change the reason, never the decision.</summary>
+        public static bool SignatureTrustAccepted(int status, out string error)
+        {
+            error = "";
+            if (status == 0) return true;
+            if (status == unchecked((int)0x80092013) || status == unchecked((int)0x800B010E)
+                || status == unchecked((int)0x80092012)) // offline, revocation failure, no revocation check
+                error = "signature revocation could not be checked (offline or unavailable); refusing to install";
+            else if (status == unchecked((int)0x800B0100))
+                error = "is not signed; refusing to install";
+            else
+                error = "signature is invalid or untrusted; refusing to install";
+            return false;
         }
 
         [DllImport("wintrust.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
@@ -898,9 +926,18 @@ namespace EightWest.Agent
         [StructLayout(LayoutKind.Sequential)]
         private struct WinTrustData { public uint Size; public IntPtr Policy, Sip; public uint UI, Revocation, Choice; public IntPtr File; public uint StateAction; public IntPtr State, Url; public uint Flags, Context; public IntPtr Signature; }
 
-        private static void TryDelete(string path)
+        private static void CleanupLocalInstaller(string path, bool markerCreated = true)
         {
-            try { if (File.Exists(path)) File.Delete(path); } catch { }
+            if (path == null) return;
+            try
+            {
+                using (LanDeployStaging.PinDirectories(Path.GetDirectoryName(path)))
+                {
+                    File.Delete(path);
+                    if (markerCreated) File.Delete(path + LanDeployStaging.LocalMarkerSuffix);
+                }
+            }
+            catch { Log.Warn("lan_deploy: local staging left for later reclaim"); }
         }
 
         public static string Sha256Of(FileStream installer)
@@ -1002,6 +1039,7 @@ namespace EightWest.Agent
             bool connected = false;
             bool directoryCreated = false;
             bool msiCreated = false;
+            bool markerCreated = false;
             TargetOutcome outcome = null;
             try
             {
@@ -1023,6 +1061,9 @@ namespace EightWest.Agent
                     connected = true;
                 }
 
+                // Reclaim owns its short-lived pins and contains access/sharing failures. Never
+                // pin admin$ or Temp across the copy or the potentially long WMI install.
+                LanDeployStaging.ReclaimOld(staging.Root, true, DateTime.UtcNow, Log.Info);
                 // Apply the protected DACL IN the atomic create operation, never afterwards.
                 // An existing name is a failure; do not adopt it, overwrite it, or clean it up.
                 RequireNewTargetDirectory(CreateTargetDirectory(staging.Directory));
@@ -1030,6 +1071,8 @@ namespace EightWest.Agent
                 if (!IsTargetStagingPolicy(File.GetAttributes(staging.Directory),
                     Directory.GetAccessControl(staging.Directory, AccessControlSections.Owner | AccessControlSections.Access)))
                     return outcome = new TargetOutcome(ip, OutcomeKind.Failed, "copy/exec failed (unsafe staging directory)");
+                LanDeployStaging.MarkCreated(staging.Root, staging.Directory, true, DateTime.UtcNow);
+                markerCreated = true;
                 using (var destination = new FileStream(staging.Msi, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 {
                     msiCreated = true;
@@ -1059,7 +1102,7 @@ namespace EightWest.Agent
                 // Remove only objects created by this attempt, before disconnecting SMB.
                 // A timed-out WMI call may still have the MSI open. Keep the locked ACL and
                 // mark the returned object (also when returning through this finally block).
-                if (directoryCreated && !TryCleanupTargetStaging(staging.Directory, staging.Msi, msiCreated))
+                if (directoryCreated && !TryCleanupTargetStaging(staging.Directory, staging.Msi, msiCreated, markerCreated))
                 {
                     if (outcome != null) outcome.StagedFolderLeft = true;
                     Log.Warn("lan_deploy " + ip + ": staged folder left");
@@ -1069,11 +1112,12 @@ namespace EightWest.Agent
         }
 
         /// <summary>Only call for a directory this attempt created. Failure never relaxes its ACL.</summary>
-        public static bool TryCleanupTargetStaging(string directory, string msi, bool msiCreated)
+        public static bool TryCleanupTargetStaging(string directory, string msi, bool msiCreated, bool markerCreated = false)
         {
             try
             {
                 if (msiCreated) File.Delete(msi);
+                if (markerCreated) File.Delete(Path.Combine(directory, LanDeployStaging.MarkerName));
                 Directory.Delete(directory, recursive: false);
                 return true;
             }
@@ -1301,6 +1345,8 @@ namespace EightWest.Agent
         {
             user = null; pass = null;
             IntPtr hToken = IntPtr.Zero, hDup = IntPtr.Zero, hRead = IntPtr.Zero, hWrite = IntPtr.Zero;
+            IntPtr hInput = IntPtr.Zero, hInputWrite = IntPtr.Zero;
+            LanDeployPromptHandles inherited = null;
             PROCESS_INFORMATION pi = default;
             try
             {
@@ -1311,27 +1357,32 @@ namespace EightWest.Agent
                 if (!DuplicateTokenEx(hToken, TOKEN_ALL_ACCESS, IntPtr.Zero, SecurityImpersonation, TokenPrimary, out hDup))
                 { Log.Warn("lan_deploy: DuplicateTokenEx failed (win32 " + Marshal.GetLastWin32Error() + ")."); return false; }
 
-                // Anonymous pipe: the child inherits the WRITE end as its stdout; our READ end
-                // is marked non-inherited so nothing else can hold it open.
-                var sa = new SECURITY_ATTRIBUTES { nLength = Marshal.SizeOf(typeof(SECURITY_ATTRIBUTES)), bInheritHandle = true };
-                if (!CreatePipe(out hRead, out hWrite, ref sa, 0)) return false;
-                SetHandleInformation(hRead, HANDLE_FLAG_INHERIT, 0);
+                // All ends start non-inheritable, so another thread's process launch can never
+                // inherit the parent's credential reader, even during pipe creation.
+                LanDeployPromptHandles.CreatePipe(out hRead, out hWrite);
+                // CredUI never consumes stdin. Supply an EOF pipe, never the service's own stdin.
+                LanDeployPromptHandles.CreatePipe(out hInput, out hInputWrite);
+                CloseHandle(hInputWrite); hInputWrite = IntPtr.Zero;
+                inherited = new LanDeployPromptHandles(hInput, hWrite);
 
-                var si = new STARTUPINFO();
-                si.cb = Marshal.SizeOf(typeof(STARTUPINFO));
-                si.lpDesktop = "winsta0\\default";   // the prompt must render on the user's desktop
-                si.dwFlags = STARTF_USESTDHANDLES;
-                si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
-                si.hStdOutput = hWrite;
-                si.hStdError = hWrite;
+                var si = new STARTUPINFOEX();
+                si.StartupInfo.cb = Marshal.SizeOf(typeof(STARTUPINFOEX));
+                si.StartupInfo.lpDesktop = "winsta0\\default";   // the prompt must render on the user's desktop
+                si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+                si.StartupInfo.hStdInput = hInput;
+                si.StartupInfo.hStdOutput = hWrite;
+                si.StartupInfo.hStdError = hWrite;
+                si.lpAttributeList = inherited.AttributeList;
 
                 var exe = Process.GetCurrentProcess().MainModule.FileName;
-                if (!CreateProcessAsUser(hDup, null, "\"" + exe + "\" credprompt", IntPtr.Zero, IntPtr.Zero,
-                        true, CREATE_NO_WINDOW, IntPtr.Zero, null, ref si, out pi))
+                inherited.EnableInheritance(); // Only the child's two ends, immediately before launch.
+                if (!CreateProcessAsUser(hDup, exe, new StringBuilder("\"" + exe + "\" credprompt"), IntPtr.Zero, IntPtr.Zero,
+                        true, CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT, IntPtr.Zero, null, ref si, out pi))
                 { Log.Warn("lan_deploy: CreateProcessAsUser failed (win32 " + Marshal.GetLastWin32Error() + ")."); return false; }
 
                 // Our copy of the write end must close so the reader sees EOF once the child exits.
                 CloseHandle(hWrite); hWrite = IntPtr.Zero;
+                CloseHandle(hInput); hInput = IntPtr.Zero;
 
                 // 3-minute cap: an ignored prompt must not stall the job. On timeout the child
                 // is killed — its pipe handle then closes, so the drain below always ends.
@@ -1361,10 +1412,13 @@ namespace EightWest.Agent
             { Log.Warn("lan_deploy: credential prompt failed: " + ex.GetType().Name); return false; }
             finally
             {
+                inherited?.Dispose();
                 if (pi.hProcess != IntPtr.Zero) CloseHandle(pi.hProcess);
                 if (pi.hThread != IntPtr.Zero) CloseHandle(pi.hThread);
                 if (hWrite != IntPtr.Zero) CloseHandle(hWrite);
                 if (hRead != IntPtr.Zero) CloseHandle(hRead);
+                if (hInput != IntPtr.Zero) CloseHandle(hInput);
+                if (hInputWrite != IntPtr.Zero) CloseHandle(hInputWrite);
                 if (hDup != IntPtr.Zero) CloseHandle(hDup);
                 if (hToken != IntPtr.Zero) CloseHandle(hToken);
             }
@@ -1475,9 +1529,8 @@ namespace EightWest.Agent
         private const int SecurityImpersonation = 2;
         private const int TokenPrimary = 1;
         private const uint CREATE_NO_WINDOW = 0x08000000;
+        private const uint EXTENDED_STARTUPINFO_PRESENT = 0x00080000;
         private const int STARTF_USESTDHANDLES = 0x00000100;
-        private const uint HANDLE_FLAG_INHERIT = 0x00000001;
-        private const int STD_INPUT_HANDLE = -10;
 
         private const uint CREDUI_FLAGS_GENERIC_CREDENTIALS = 0x1;
         private const uint CREDUI_FLAGS_DO_NOT_PERSIST = 0x2;
@@ -1535,18 +1588,18 @@ namespace EightWest.Agent
             public int dwThreadId;
         }
 
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct STARTUPINFOEX
+        {
+            public STARTUPINFO StartupInfo;
+            public IntPtr lpAttributeList;
+        }
+
         [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         private static extern bool CreateProcessAsUser(IntPtr hToken, string lpApplicationName,
-            string lpCommandLine, IntPtr lpProcessAttributes, IntPtr lpThreadAttributes,
+            StringBuilder lpCommandLine, IntPtr lpProcessAttributes, IntPtr lpThreadAttributes,
             bool bInheritHandles, uint dwCreationFlags, IntPtr lpEnvironment,
-            string lpCurrentDirectory, ref STARTUPINFO lpStartupInfo, out PROCESS_INFORMATION lpProcessInformation);
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool CreatePipe(out IntPtr hReadPipe, out IntPtr hWritePipe,
-            ref SECURITY_ATTRIBUTES lpPipeAttributes, uint nSize);
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool SetHandleInformation(IntPtr hObject, uint dwMask, uint dwFlags);
+            string lpCurrentDirectory, ref STARTUPINFOEX lpStartupInfo, out PROCESS_INFORMATION lpProcessInformation);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern uint WaitForSingleObject(IntPtr hHandle, uint dwMilliseconds);
@@ -1559,9 +1612,6 @@ namespace EightWest.Agent
 
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool CloseHandle(IntPtr hObject);
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern IntPtr GetStdHandle(int nStdHandle);
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         private struct CREDUI_INFO
