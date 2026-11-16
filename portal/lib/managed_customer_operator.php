@@ -532,6 +532,8 @@ function mp_managed_customer_operator_create_identity(
     // Nobody types the permanent slug any more: without one it is generated, the same for the plan
     // and its apply. An explicit slug is still accepted from the reviewed web plan that generated it.
     if (!array_key_exists('identity-tenant-slug', $options)) {
+        // A bad name is a name error, not a slug that could not be generated.
+        if (!mp_managed_customer_identity_v2_display_name_valid((string)$options['name'])) throw new InvalidArgumentException('invalid display name');
         $options['identity-tenant-slug'] = mp_managed_customer_identity_generated_slug(
             $pdo, $tenantId, $tenantSlug, (string)$options['name']);
     }
@@ -668,8 +670,11 @@ function mp_managed_customer_operator_upgrade_identity(
     // Linking a bare client needs no typed slug either. An already-linked client keeps its own
     // immutable slug: a generated one that differs is refused as a conflict, never re-bound.
     if (!array_key_exists('identity-tenant-slug', $options)) {
+        // A bad name is a name error, not a slug that could not be generated. A replay after a
+        // successful apply finds the slug this customer already holds, so it reports already_upgraded.
+        if (!mp_managed_customer_identity_v2_display_name_valid((string)$options['expected-name'])) throw new InvalidArgumentException('invalid display name');
         $options['identity-tenant-slug'] = mp_managed_customer_identity_generated_slug(
-            $pdo, $tenantId, $tenantSlug, (string)$options['expected-name']);
+            $pdo, $tenantId, $tenantSlug, (string)$options['expected-name'], (string)$options['customer-id']);
     }
     $portalOnly = array_key_exists('portal-only', $options);
     if (($portalOnly && ($options['portal-only'] !== 'true'
