@@ -70,6 +70,40 @@ internal static class Program
             "temporary transport and delayed clock failures can recover under the same pairing");
         foreach(var reason in new[]{"revoked","unauthorized","session_expired","pairing_expired","native_pairing_changed","connection_lease_invalid"})
             Check(!CompanionLaunch.TemporaryConnectionFailure(new InvalidOperationException(reason)), "actual authority or integrity failure still ends pairing: "+reason);
+        // Only the loss of the pairing itself sends the person back through Reconnect and sign-in.
+        foreach (var reason in new[] { "unauthorized", "revoked", "expired", "session_expired", "pairing_expired", "actor_unavailable", "device_reassigned",
+            "device_unavailable", "tenant_mismatch", "unsupported_platform", "native_pairing_changed", "connection_lease_invalid", "invalid_response",
+            "redirect_refused", "response_too_large" })
+            Check(CompanionLaunch.EndsPairing(reason) && CompanionLaunch.Scope(new InvalidOperationException(reason)) == FailureScope.Pairing,
+                "lost authority, lifetime or integrity ends the pairing: " + reason);
+        foreach (var reason in new[] { "identity_unavailable", "customer_unavailable", "capability_disabled", "tool_restriction", "execution_busy",
+            "support_busy", "inactive", "desktop_upgrade_required", "connection_unavailable", "cleanup_unavailable", "a_refusal_added_later" })
+            Check(!CompanionLaunch.EndsPairing(reason) && CompanionLaunch.Scope(new InvalidOperationException(reason)) == FailureScope.Task,
+                "a refusal that leaves the pairing intact ends at most the task: " + reason);
+        foreach (var error in new Exception[] { new System.Net.Http.HttpRequestException(), new TaskCanceledException(), new System.IO.IOException(),
+            new InvalidOperationException("desktop_clock_invalid") })
+            Check(CompanionLaunch.Scope(error) == FailureScope.Temporary, "an outage is neither a refusal nor a lost pairing: " + error.GetType().Name);
+        foreach (var error in new Exception[] { new InvalidOperationException("Object reference not set"), new InvalidOperationException("PRIVATE bearer"),
+            new InvalidOperationException(""), new InvalidOperationException(new string('a', 81)), new ArgumentException("identity_unavailable"),
+            new NullReferenceException() })
+            Check(CompanionLaunch.Scope(error) == FailureScope.Pairing, "an error that is not a server refusal keeps ending the pairing");
+        Check(CompanionLaunch.RefusedChecksBeforeDisconnect * 5 == 120, "a refusal that lasts two minutes of connection checks ends the connection");
+        var health = new ConnectionHealth();
+        Check(!health.Missed() && !health.Missed() && health.Misses == 2, "one or two unanswered checks do not interrupt work");
+        Check(health.Missed() && health.Missed() && health.Misses == ConnectionHealth.MissLimit, "the third unanswered check in a row interrupts work, and stays interrupted");
+        health.Confirmed();
+        Check(health.Misses == 0 && !health.Missed(), "a confirmed check starts the count again");
+        foreach (var tool in new[] { "list_apps", "list_windows", "get_window_state", "get_browser_state" })
+            Check(CuaCommand.ReadOnly("tools/call", tool), "a read changes nothing on the computer: " + tool);
+        foreach (var method in new[] { "tools/list", "resources/list", "resources/read" })
+            Check(CuaCommand.ReadOnly(method, null), "catalog and guide requests are reads: " + method);
+        foreach (var tool in new[] { "click", "type_text", "set_value", "hotkey", "scroll", "launch_app", "browser_click", "browser_navigate",
+            "browser_prepare", "start_session", "get_window_state2", "", null })
+            Check(!CuaCommand.ReadOnly("tools/call", tool), "any other call may have acted: " + (tool ?? "(none)"));
+        Check(CuaCommand.DeadlineSeconds(true, 60) == 15 && CuaCommand.DeadlineSeconds(true, 9) == 9 && CuaCommand.DeadlineSeconds(true, -3) == 1,
+            "a read is cut short and never outlives its command");
+        Check(CuaCommand.DeadlineSeconds(false, 60) == 55 && CuaCommand.DeadlineSeconds(false, 20) == 20 && CuaCommand.DeadlineSeconds(false, 0) == 1,
+            "an action keeps the time left on its command");
         Check(!CompanionLaunch.IdleStatus(false,false,false,"checking").Contains("Connected"),"native pairing waits for authenticated bind before connected status");
         Check(CompanionLaunch.IdleStatus(true,false,false,"unavailable").Contains("temporarily unavailable"),"idle native polling cannot hide failed computer tools");
         Check(CompanionLaunch.IdleStatus(true,false,true,"ready").Contains("paused"),"Stop is not hidden by successful connection or tool polling");

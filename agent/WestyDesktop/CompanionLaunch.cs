@@ -2,6 +2,20 @@ using System;
 
 namespace EightWest.Desktop
 {
+    public enum FailureScope { Temporary, Task, Pairing }
+
+    // One slow or failed check is not a lost connection. Computer work pauses only after
+    // several checks in a row went unanswered, with no confirmed answer between them.
+    public sealed class ConnectionHealth
+    {
+        public const int MissLimit = 3;
+        private int misses;
+        public int Misses => misses;
+        public void Confirmed() { misses = 0; }
+        // True once the misses in a row reach the limit: treat the connection as interrupted.
+        public bool Missed() { if (misses < MissLimit) misses++; return misses >= MissLimit; }
+    }
+
     // Each launch (manual, --show or the --background logon start) makes one ordinary
     // Connect through the agent broker, bound only by the person's own signed-in portal
     // session. Revealing a window never pairs, and launching never consents to a task.
@@ -49,6 +63,39 @@ namespace EightWest.Desktop
             => error is System.IO.IOException || error is System.Net.Http.HttpRequestException
                 || error is System.Threading.Tasks.TaskCanceledException
                 || error is InvalidOperationException && error.Message == "desktop_clock_invalid";
+
+        // Only the loss of the pairing itself ends the connection: its authority, its lifetime,
+        // or the integrity of what the server sent. The person then reconnects and signs in again.
+        public static bool EndsPairing(string reason)
+        {
+            switch (reason)
+            {
+                case "unauthorized": case "revoked": case "expired": case "session_expired": case "pairing_expired":
+                case "actor_unavailable": case "device_reassigned": case "device_unavailable": case "tenant_mismatch":
+                case "unsupported_platform": case "native_pairing_changed": case "connection_lease_invalid":
+                case "invalid_response": case "redirect_refused": case "response_too_large":
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        // How far a failed request reaches. Authority stays on the server either way; this decides
+        // only what the Companion does next. A refusal is one short server reason word, and any
+        // refusal that does not end the pairing ends at most the task it was sent for: a policy
+        // or preference refusal, a busy computer, or a sign-in service that could not be read.
+        // An error that is neither temporary nor a refusal still ends the pairing, as before.
+        public static FailureScope Scope(Exception error)
+        {
+            if (TemporaryConnectionFailure(error)) return FailureScope.Temporary;
+            return error is InvalidOperationException && error.Message != null
+                && System.Text.RegularExpressions.Regex.IsMatch(error.Message, @"\A[a-z][a-z0-9_]{0,79}\z")
+                && !EndsPairing(error.Message) ? FailureScope.Task : FailureScope.Pairing;
+        }
+
+        // The five-second connection check may be refused this many times in a row (two minutes)
+        // before the connection ends. A refusal that clears sooner never asks for a new sign-in.
+        public const int RefusedChecksBeforeDisconnect = 24;
 
         public static string IdleStatus(bool paired, bool interrupted, bool paused, string commands)
         {

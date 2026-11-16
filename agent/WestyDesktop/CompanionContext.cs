@@ -24,8 +24,13 @@ namespace EightWest.Desktop
         private Button connect => chat.Connect;
         private readonly ControlBar bar;
         private CuaMcpClient cua;
+        // Completes when the current driver has initialized. Always set together with cua.
+        private Task cuaReady = Task.CompletedTask;
         private CancellationTokenSource desktopCancellation;
         private Task cuaCleanup = Task.CompletedTask;
+        private readonly ConnectionHealth health = new ConnectionHealth();
+        private long lastLeaseCheck;
+        private int refusedChecks;
         private const string ControlNotice = "Westy is working on your request. Stop at any time with Ctrl+Alt+F12.";
         private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 1000 };
         private readonly System.Windows.Forms.Timer leaseTimer = new System.Windows.Forms.Timer { Interval = 500 };
@@ -72,7 +77,9 @@ namespace EightWest.Desktop
                 desktopCancellation?.Cancel();
                 desktopCancellation?.Dispose(); desktopCancellation = null;
                 var owned = cua; cua = null;
-                if (owned != null) cuaCleanup = EndCua(owned, previous?.task_id);
+                // A driver that has not finished starting holds no session to end: just end it.
+                if (owned != null && cuaReady.Status != TaskStatus.RanToCompletion) owned.Dispose();
+                else if (owned != null) cuaCleanup = EndCua(owned, previous?.task_id);
                 bar.Controlling = false;
                 if (terminalRequests == 0) { bar.Hide(); chat.StopControl.Visible = false; }
                 if (previous != null) status.Text = "Computer control stopped. You can continue chatting.";
@@ -115,6 +122,10 @@ namespace EightWest.Desktop
             { if (!DesktopEnvironment.IsDefaultDesktop()) Stop("session_unavailable"); }
             if (shellCommand != null) { await CheckShellLease(); return; }
             if (!connected || !gate.Active || checkingLease || shutdown.IsCancellationRequested) return;
+            // One check a second still sees a server Stop within a second, at half the server work.
+            var tick = Stopwatch.GetTimestamp();
+            if (lastLeaseCheck != 0 && (tick - lastLeaseCheck) * 1000 / Stopwatch.Frequency < 1000) return;
+            lastLeaseCheck = tick;
             var expected = gate.Grant;
             var recoveryRevision = gate.ConnectionRevision;
             checkingLease = true;
@@ -133,6 +144,7 @@ namespace EightWest.Desktop
                     if (reply.state != "active" || expected == null
                         || reply.task_id != expected.task_id || reply.epoch != expected.epoch)
                     { Stop("session_unavailable"); return; }
+                    health.Confirmed();
                     if (gate.ConnectionInterrupted && gate.RestoreConnection(expected, DesktopContract.Now, recoveryRevision))
                     {
                         connectionInterrupted = false; status.Text = ControlNotice;
@@ -140,7 +152,12 @@ namespace EightWest.Desktop
                     }
                 }
                 catch (Exception error) when (!shutdown.IsCancellationRequested && CompanionLaunch.TemporaryConnectionFailure(error))
-                { RecoverDesktopConnection(expected, error, "lease"); }
+                {
+                    // One slow check does not stop an action in flight or end the driver. Only
+                    // several unanswered checks in a row are treated as a lost connection.
+                    if (health.Missed()) RecoverDesktopConnection(expected, error, "lease");
+                    else CompanionDiagnostics.Record("lease", "missed", expected?.task_id, error);
+                }
                 catch (Exception error)
                 {
                     CompanionDiagnostics.Record("lease", "task_stopped", expected?.task_id, error);
@@ -198,7 +215,7 @@ namespace EightWest.Desktop
                     var reply = await transport.Send("connection", new { version = 1 }, timeout.Token);
                     if (exiting || !connected || transport.PairingId != expected) return;
                     if (reply.state == "revoked") { Disconnect("revoked"); return; }
-                    paired = reply.state != "pairing"; connectionInterrupted = false;
+                    paired = reply.state != "pairing"; connectionInterrupted = false; refusedChecks = 0;
                     if (chatNavigationFailed && web?.CoreWebView2 != null)
                     {
                         // Reopen only the fixed GET workspace, never replay a form,
@@ -216,7 +233,18 @@ namespace EightWest.Desktop
                 }
                 catch (Exception error)
                 {
-                    if (!exiting && connected && transport.PairingId == expected) Disconnect(error.Message);
+                    if (exiting || !connected || transport.PairingId != expected) return;
+                    // A refusal that leaves the pairing itself intact (the sign-in service could
+                    // not be read, for example) is checked again like an outage. Computer work
+                    // stays refused by the server meanwhile. Only a refusal that lasts two
+                    // minutes ends the connection and asks for a new sign-in.
+                    if (CompanionLaunch.Scope(error) == FailureScope.Task
+                        && ++refusedChecks < CompanionLaunch.RefusedChecksBeforeDisconnect)
+                    {
+                        connectionInterrupted = true; UpdateIdleStatus();
+                        CompanionDiagnostics.Record("connection", "refused", null, error);
+                    }
+                    else Disconnect(error.Message);
                 }
                 finally { connectionPolling = false; }
             }
@@ -238,7 +266,7 @@ namespace EightWest.Desktop
                 try { await OpenChat(); if (chatFailed) throw new InvalidOperationException("chat_unavailable"); }
                 catch { throw new InvalidOperationException("webview_unavailable"); }
                 if (exiting) return;
-                connected = true; paired = false; connectionInterrupted = false; commands = "checking";
+                connected = true; paired = false; connectionInterrupted = false; commands = "checking"; refusedChecks = 0;
                 checksPaused=false;connect.Visible = false; UpdateIdleStatus();
             }
             catch (Exception error) { if (!exiting) Disconnect(error.Message); }
@@ -334,6 +362,7 @@ namespace EightWest.Desktop
                 expected = gate.Grant;
                 var reply = await transport.Send("poll", new { clock_version = 1 }, shutdown.Token);
                 if (exiting || !connected) return;
+                health.Confirmed();
                 if (reply.state == "revoked" || reply.state == "expired")
                 { Disconnect(reply.state); return; }
                 if (reply.state == "stopped") { if (gate.Active) Stop(reply.state); return; }
@@ -353,28 +382,29 @@ namespace EightWest.Desktop
                     {
                         desktopActionInFlight = true;
                         var dispatched = false;
-                        using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(shutdown.Token, desktopCancellation.Token))
+                        // Stop and exit only. The time limits below are separate, so a call that
+                        // ran out of time is never mistaken for one the person stopped.
+                        using (var stopped = CancellationTokenSource.CreateLinkedTokenSource(shutdown.Token, desktopCancellation.Token))
+                        using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(stopped.Token))
                         {
                             deadline.CancelAfter(TimeSpan.FromSeconds(Math.Max(1, Math.Min(55, command.expires_at - DesktopContract.Now))));
                             try
                             {
                                 await cuaCleanup;
                                 if (!gate.Matches(expected)) return;
-                                var active = cua;
-                                if (active == null)
-                                {
-                                    // Publish ownership before the first await so
-                                    // Stop/exit can end even a starting driver.
-                                    cua = active = CuaMcpClient.Start(expected);
-                                    await active.Initialize(deadline.Token);
-                                }
+                                var active = await ReadyCua(expected, deadline.Token);
                                 if (!gate.Matches(expected)) return;
                                 dispatched = true;
-                                var response = await active.Call(command, deadline.Token);
-                                result = CuaResult.For(command, "returned", response);
+                                var outcome = await CuaStep.Run(active, command, command.expires_at - DesktopContract.Now, stopped.Token);
+                                // A driver that did not answer was ended with its call. The next
+                                // call starts a fresh one; nothing is sent again.
+                                if (outcome.DriverLost)
+                                {
+                                    CompanionDiagnostics.Record("cua", outcome.Result.state == "unknown" ? "action_interrupted" : "read_failed", expected.task_id);
+                                    if (ReferenceEquals(cua, active)) { cua = null; active.Dispose(); }
+                                }
+                                result = outcome.Result;
                             }
-                            catch (CuaPreferenceRefusal)
-                            { result = CuaResult.For(command, "refused", reason: "tool_restriction"); }
                             catch (Exception error)
                             {
                                 CompanionDiagnostics.Record("cua", dispatched ? "action_interrupted" : "runtime_unavailable", expected.task_id, error);
@@ -416,7 +446,22 @@ namespace EightWest.Desktop
             }
             catch (Exception error) when (!shutdown.IsCancellationRequested && CompanionLaunch.TemporaryConnectionFailure(error))
             {
-                RecoverDesktopConnection(expected, error, deliveringResult ? "result" : "poll");
+                // A result that could not be delivered is final for its action, as before. An
+                // idle poll that went unanswered is one missed check, like a missed lease.
+                if (deliveringResult || desktopActionInFlight || health.Missed())
+                    RecoverDesktopConnection(expected, error, deliveringResult ? "result" : "poll");
+                else CompanionDiagnostics.Record("poll", "missed", expected?.task_id, error);
+            }
+            catch (Exception error) when (!shutdown.IsCancellationRequested && CompanionLaunch.Scope(error) == FailureScope.Task)
+            {
+                // The server refused this request and the pairing itself is still good: a policy
+                // or preference changed, the computer is busy, or the sign-in service could not
+                // be read. End only this task. The signed-in chat stays connected, so the person
+                // is not sent back through Reconnect and sign-in.
+                CompanionDiagnostics.Record(deliveringResult ? "result" : "poll", "refused", expected?.task_id, error);
+                if (!exiting && expected != null && gate.Matches(expected)) Stop("session_unavailable");
+                if (!exiting && deliveringResult)
+                    status.Text = "Computer control stopped. An action receipt could not be delivered; it has not been retried.";
             }
             catch (Exception error)
             {
@@ -424,6 +469,42 @@ namespace EightWest.Desktop
                 if (!exiting) Disconnect(error.Message);
             }
             finally { desktopActionInFlight = false; polling = false; if (!exiting) UpdateConnect(); }
+        }
+
+        // The driver for this task: the one started when the task was activated, or a new one.
+        private async Task<CuaMcpClient> ReadyCua(DesktopGrant expected, CancellationToken cancellation)
+        {
+            var active = cua;
+            if (active == null)
+            {
+                // Publish ownership before the first await so Stop/exit can end even a starting driver.
+                cua = active = CuaMcpClient.Start(expected);
+                cuaReady = active.Initialize(cancellation);
+            }
+            // A driver started at activation is still bound by this call's own time limit.
+            var ready = cuaReady;
+            using (var waiting = CancellationTokenSource.CreateLinkedTokenSource(cancellation))
+            {
+                if (await Task.WhenAny(ready, Task.Delay(Timeout.Infinite, waiting.Token)) != ready)
+                    throw new OperationCanceledException(cancellation);
+                waiting.Cancel();
+            }
+            await ready;
+            return active;
+        }
+
+        // Start the driver as soon as the task is authorized, so the first action does not wait
+        // for it. A failure here is not reported: the first action starts the driver again and
+        // reports that outcome as before.
+        private void WarmCua(DesktopGrant grant)
+        {
+            try
+            {
+                var client = CuaMcpClient.Start(grant);
+                cua = client; cuaReady = client.Initialize(desktopCancellation.Token);
+                _ = cuaReady.ContinueWith(t => { var observed = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
+            }
+            catch (Exception error) { CompanionDiagnostics.Record("cua", "runtime_unavailable", grant.task_id, error); }
         }
 
         private void RecoverDesktopConnection(DesktopGrant expected, Exception error, string operation)
@@ -457,6 +538,8 @@ namespace EightWest.Desktop
             if (activated.state != "active" || exiting || !connected || checksPaused) return;
             desktopCancellation = new CancellationTokenSource();
             gate.StartAuthorizedTask(grant, DesktopContract.Now);
+            health.Confirmed(); lastLeaseCheck = 0;
+            WarmCua(grant);
             bar.Controlling = true;
             bar.Text = "Westy is working on your requested task"; bar.Show(); chat.StopControl.Visible = true;
             status.Text = ControlNotice;

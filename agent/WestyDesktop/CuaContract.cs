@@ -33,6 +33,15 @@ namespace EightWest.Desktop
                 && DesktopContract.IsId(action_id) && expires_at > now && expires_at <= now + 60
                 && new[] { "tools/list", "tools/call", "resources/list", "resources/read" }.Contains(method)
                 && params_json != null && params_json.Length <= 60000 && permissions != null;
+
+        // Calls that only read the computer. A read that does not answer changed nothing, so it
+        // can fail and be asked again without ending the task. Any other call may have acted.
+        public static bool ReadOnly(string method, string tool)
+            => method != "tools/call" || tool == "list_apps" || tool == "list_windows"
+                || tool == "get_window_state" || tool == "get_browser_state";
+        // Seconds a call may run. A read is cut short; an action keeps the time left on its command.
+        public static int DeadlineSeconds(bool readOnly, long remaining)
+            => (int)Math.Max(1, Math.Min(readOnly ? 15 : 55, remaining));
     }
 
     public sealed class CuaPermissions

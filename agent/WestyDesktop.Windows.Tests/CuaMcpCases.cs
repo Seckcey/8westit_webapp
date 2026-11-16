@@ -96,8 +96,58 @@ internal static class CuaMcpCases
                 Check(!await client.End(), "blocked-write cancellation cannot claim cleanup confirmation");
             }
         }
+        await StepCases();
         Console.WriteLine("PASS " + assertions + " Cua stdio/lifecycle assertions; no desktop acceptance claim.");
         return 0;
+    }
+    // One claimed call: what is known afterwards, and whether the driver survived it.
+    private static async Task StepCases()
+    {
+        var quick = TimeSpan.FromMilliseconds(150);
+        Check(CuaStep.Tool(Command("get_window_state")) == "get_window_state" && CuaStep.Tool(new CuaCommand { method = "tools/list", params_json = "{}" }) == null
+            && CuaStep.Tool(new CuaCommand { method = "tools/call", params_json = "[" }) == null && CuaStep.Tool(new CuaCommand { method = "tools/call", params_json = "{\"arguments\":{\"name\":\"click\"}}" }) == null,
+            "the tool is read only from the call's own name");
+        using (var client = Start(out var child))
+        {
+            await client.Initialize(CancellationToken.None);
+            var done = await CuaStep.Run(client, Command("echo", "ok"), 60, CancellationToken.None);
+            Check(done.Result.state == "returned" && !done.DriverLost && done.Result.reason == null && done.Result.response != null, "an answered call returns its response and keeps the driver");
+            var denied = Command("get_browser_state"); denied.permissions = new CuaPermissions { browser = false, desktop = true, launch = true };
+            var refusal = await CuaStep.Run(client, denied, 60, CancellationToken.None);
+            Check(refusal.Result.state == "refused" && refusal.Result.reason == "tool_restriction" && !refusal.DriverLost, "a preference refusal is never sent and keeps the driver");
+            var malformed = await CuaStep.Run(client, new CuaCommand { method = "tools/call", params_json = "[]", permissions = denied.permissions }, 60, CancellationToken.None);
+            Check(malformed.Result.state == "refused" && malformed.Result.reason == "cua_parameters_invalid" && !malformed.DriverLost, "unusable parameters are never sent and keep the driver");
+            done = await CuaStep.Run(client, Command("echo", "still alive"), 60, CancellationToken.None);
+            Check(done.Result.state == "returned" && client.Alive, "the same driver takes the next call after a refusal");
+            var started = Stopwatch.StartNew();
+            var read = await CuaStep.Run(client, Command("get_window_state", "hang"), 60, CancellationToken.None, quick);
+            Check(read.Result.state == "refused" && read.Result.reason == "cua_read_timeout" && read.Result.response == null && read.DriverLost
+                && started.ElapsedMilliseconds < 5000 && child.WaitForExit(2000) && !client.Alive,
+                "a read that does not answer is a failed read, not an unknown outcome, and ends only its own driver");
+        }
+        using (var client = Start(out var child))
+        {
+            await client.Initialize(CancellationToken.None);
+            var done = await CuaStep.Run(client, Command("get_window_state", "after"), 60, CancellationToken.None);
+            Check(done.Result.state == "returned" && !done.DriverLost, "a fresh driver answers the next read after a failed one");
+            var action = await CuaStep.Run(client, Command("hang"), 60, CancellationToken.None, quick);
+            Check(action.Result.state == "unknown" && action.Result.reason == "cua_interrupted" && action.DriverLost && child.WaitForExit(2000),
+                "an action that does not answer may have happened: its outcome stays unknown");
+        }
+        using (var client = Start(out var child))
+        {
+            await client.Initialize(CancellationToken.None);
+            var lost = await CuaStep.Run(client, Command("get_window_state", "wrong_id"), 60, CancellationToken.None);
+            Check(lost.Result.state == "refused" && lost.Result.reason == "cua_response_mismatch" && lost.DriverLost && child.WaitForExit(2000),
+                "a read the driver answered wrongly is a failed read with the driver's own reason");
+        }
+        using (var client = Start(out var child))
+        using (var stop = new CancellationTokenSource(150))
+        {
+            await client.Initialize(CancellationToken.None);
+            var stopped = await CuaStep.Run(client, Command("get_window_state", "hang"), 60, stop.Token);
+            Check(stopped.Result.state == "unknown" && stopped.DriverLost && child.WaitForExit(2000), "Stop during a read is never reported as a read that merely failed");
+        }
     }
     public static int Fake()
     {
@@ -116,8 +166,9 @@ internal static class CuaMcpCases
             else
             {
                 var name = (string)parameters["name"]; var arguments = (Dictionary<string, object>)parameters["arguments"];
-                if (name == "hang") { Thread.Sleep(Timeout.Infinite); return 1; }
-                if (name == "wrong_id") id++;
+                var behavior = arguments.TryGetValue("value", out var value) ? value as string : null;
+                if (name == "hang" || behavior == "hang") { Thread.Sleep(Timeout.Infinite); return 1; }
+                if (name == "wrong_id" || behavior == "wrong_id") id++;
                 result = name == "background_failure" ? (object)new { isError = true, content = new[] { new { type = "text", text = "background_unavailable" } } }
                     : name == "large" ? new { structuredContent = new string('x', 2000000) }
                     : new { structuredContent = arguments, isError = false };
