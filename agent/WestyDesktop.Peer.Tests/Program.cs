@@ -196,6 +196,96 @@ internal static class Program
         }
         var mixed = payload(); mixed["action"] = new Dictionary<string, object>();
         Refuses(() => parse(mixed), "invalid_response");
+
+        // A v2 command names its read, and a held poll says how long the server waited.
+        var later = new string('9', 32); DesktopContract.Clock.Bind(later);
+        long second = System.Diagnostics.Stopwatch.Frequency, at = second;
+        Func<Dictionary<string, object>> v2 = () =>
+        {
+            var value = payload(); var command = (Dictionary<string, object>)value["cua"];
+            command["contract"] = CuaCommand.VersionV2; command["session_id"] = later; command["method"] = "tools/call";
+            command["params_json"] = "{\"name\":\"click\",\"arguments\":{}}";
+            command["observe"] = new Dictionary<string, object> { ["params_json"] = "{\"name\":\"get_window_state\",\"arguments\":{}}", ["settle_ms"] = 350 };
+            return value;
+        };
+        // Each reply arrives a little later than the last, after a 100 ms round trip.
+        Func<Dictionary<string, object>, NativeReply> next = value =>
+        { at += second; return NativeTransport.ParseReply(json.Serialize(value), true, "poll", later, at, at + second / 10); };
+        var carried = next(v2());
+        Check(carried.cua.contract == CuaCommand.VersionV2 && carried.cua.observe.settle_ms == 350
+            && carried.cua.observe.params_json.Contains("get_window_state"), "a v2 command carries the read to run after its action");
+        var none = v2(); ((Dictionary<string, object>)none["cua"])["observe"] = null;
+        Check(next(none).cua.observe == null, "a v2 command without a read says so");
+        var unnamed = v2(); ((Dictionary<string, object>)unnamed["cua"]).Remove("observe");
+        Refuses(() => next(unnamed), "invalid_response");
+        var first = v2(); ((Dictionary<string, object>)first["cua"])["contract"] = CuaCommand.Version;
+        Refuses(() => next(first), "invalid_response");
+        foreach (var bad in new object[] { "read", 5, new Dictionary<string, object> { ["params_json"] = "{}" },
+            new Dictionary<string, object> { ["params_json"] = "{}", ["settle_ms"] = "350" },
+            new Dictionary<string, object> { ["params_json"] = 5, ["settle_ms"] = 350 },
+            new Dictionary<string, object> { ["params_json"] = "{}", ["settle_ms"] = 350, ["method"] = "tools/call" } })
+        {
+            var changed = v2(); ((Dictionary<string, object>)changed["cua"])["observe"] = bad;
+            Refuses(() => next(changed), "invalid_response");
+        }
+        Func<Dictionary<string, object>, object, long, NativeReply> waited = (value, held, roundTrip) =>
+        {
+            if (held != null) ((Dictionary<string, object>)value["desktop_clock"])["held_ms"] = held;
+            at += 10 * second;
+            return NativeTransport.ParseReply(json.Serialize(value), true, "poll", later, at, at + roundTrip * second / 1000);
+        };
+        Check(waited(v2(), 8000, 8100).cua != null, "a held poll charges only the network, so a long wait does not refuse the time sample");
+        Refuses(() => waited(v2(), null, 8100), "desktop_clock_invalid");
+        Refuses(() => waited(v2(), 9000, 8100), "desktop_clock_invalid");
+        Refuses(() => waited(v2(), -1, 8100), "desktop_clock_invalid");
+        Refuses(() => waited(v2(), 60001, 70000), "desktop_clock_invalid");
+        Refuses(() => waited(v2(), 1000, 4200), "desktop_clock_invalid");
+        Refuses(() => waited(v2(), "8000", 8100), "invalid_response");
+        // A held poll carries no work. It says "again", and the next poll claims on a fresh request.
+        Func<object, Dictionary<string, object>> changed2 = flag =>
+        { var value = payload(); value.Remove("cua"); value["again"] = flag; return value; };
+        Check(next(changed2(true)).again && !next(changed2(false)).again && !next(none).again, "a held poll may say that something changed");
+        Refuses(() => next(changed2("yes")), "invalid_response");
+        DesktopContract.Clock.Bind(pairing);
+
+        // A server rolled back to a release without the held poll refuses the waiting form.
+        var sent = new List<string>();
+        Func<string, Func<object, Task<NativeReply>>> server = refusal => data =>
+        {
+            var wire = json.Serialize(data); sent.Add(wire);
+            if (refusal != null && wire.Contains("wait_ms")) throw new InvalidOperationException(refusal);
+            return Task.FromResult(new NativeReply { ok = true, state = "active" });
+        };
+        var current = HeldPoll.Send(server(null), true, 8000).GetAwaiter().GetResult();
+        Check(current.Waits && current.Reply.state == "active" && sent.Count == 1 && sent[0].Contains("\"wait_ms\":8000") && sent[0].Contains("\"clock_version\":1"),
+            "a server that holds polls is asked once, in the waiting form");
+        sent.Clear();
+        var rolledBack = HeldPoll.Send(server("invalid_request"), true, 8000).GetAwaiter().GetResult();
+        Check(!rolledBack.Waits && rolledBack.Reply.state == "active" && sent.Count == 2 && !sent[1].Contains("wait_ms") && sent[1].Contains("\"clock_version\":1"),
+            "after a server rollback the plain poll is sent at once in place of the refused one, and the task carries on");
+        sent.Clear();
+        var plain = HeldPoll.Send(server("invalid_request"), false, 8000).GetAwaiter().GetResult();
+        Check(!plain.Waits && sent.Count == 1 && !sent[0].Contains("wait_ms"), "an older server is only ever sent the plain poll");
+        foreach (var reason in new[] { "identity_unavailable", "unauthorized", "task_changed" })
+        {
+            sent.Clear();
+            Refuses(() => HeldPoll.Send(server(reason), true, 8000).GetAwaiter().GetResult(), reason);
+            Check(sent.Count == 1, "any other refusal of a held poll is not retried: " + reason);
+        }
+        sent.Clear();
+        Func<object, Task<NativeReply>> down = data => { sent.Add(json.Serialize(data)); throw new InvalidOperationException("invalid_request"); };
+        Refuses(() => HeldPoll.Send(down, true, 8000).GetAwaiter().GetResult(), "invalid_request");
+        Check(sent.Count == 2, "a plain poll that is refused too is not sent a third time");
+
+        var streak = 0;
+        Check(HeldPoll.AskAgain(true, false, 8000, ref streak) && streak == 0, "a poll the server held is followed by the next at once");
+        Check(!HeldPoll.AskAgain(true, false, 40, ref streak) && streak == 0, "a poll that came straight back with nothing waits for the timer");
+        Check(HeldPoll.AskAgain(true, true, 40, ref streak) && HeldPoll.AskAgain(true, true, 40, ref streak) && streak == 2,
+            "a poll cut short because something changed is followed at once");
+        Check(!HeldPoll.AskAgain(true, true, 40, ref streak) && !HeldPoll.AskAgain(true, true, 40, ref streak),
+            "a server that keeps saying again with nothing to do is not asked in a tight loop");
+        Check(HeldPoll.AskAgain(true, false, 900, ref streak) && streak == 0 && HeldPoll.AskAgain(true, true, 40, ref streak), "a real wait starts the count again");
+        Check(!HeldPoll.AskAgain(false, true, 8000, ref streak) && streak == 0, "a server that does not hold polls is never asked early");
     }
     private static void ShellWire()
     {

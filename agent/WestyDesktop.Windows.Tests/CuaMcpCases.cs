@@ -96,8 +96,105 @@ internal static class CuaMcpCases
                 Check(!await client.End(), "blocked-write cancellation cannot claim cleanup confirmation");
             }
         }
+        await StepCases();
         Console.WriteLine("PASS " + assertions + " Cua stdio/lifecycle assertions; no desktop acceptance claim.");
         return 0;
+    }
+    // One claimed call: what is known afterwards, and whether the driver survived it.
+    private static async Task StepCases()
+    {
+        var quick = TimeSpan.FromMilliseconds(150);
+        var starting = new TaskCompletionSource<bool>(); var cancelled = new TaskCompletionSource<bool>(); cancelled.SetCanceled();
+        Check(CuaStep.StartFailed(Task.FromException(new IOException("cua_protocol_invalid"))) && CuaStep.StartFailed(cancelled.Task)
+            && !CuaStep.StartFailed(Task.CompletedTask) && !CuaStep.StartFailed(starting.Task) && !CuaStep.StartFailed(null),
+            "a driver whose start failed is replaced before the first action; one still starting or ready is kept");
+        Check(CuaStep.Tool(Command("get_window_state")) == "get_window_state" && CuaStep.Tool(new CuaCommand { method = "tools/list", params_json = "{}" }) == null
+            && CuaStep.Tool(new CuaCommand { method = "tools/call", params_json = "[" }) == null && CuaStep.Tool(new CuaCommand { method = "tools/call", params_json = "{\"arguments\":{\"name\":\"click\"}}" }) == null,
+            "the tool is read only from the call's own name");
+        using (var client = Start(out var child))
+        {
+            await client.Initialize(CancellationToken.None);
+            var done = await CuaStep.Run(client, Command("echo", "ok"), 60, CancellationToken.None);
+            Check(done.Result.state == "returned" && !done.DriverLost && done.Result.reason == null && done.Result.response != null, "an answered call returns its response and keeps the driver");
+            var denied = Command("get_browser_state"); denied.permissions = new CuaPermissions { browser = false, desktop = true, launch = true };
+            var refusal = await CuaStep.Run(client, denied, 60, CancellationToken.None);
+            Check(refusal.Result.state == "refused" && refusal.Result.reason == "tool_restriction" && !refusal.DriverLost, "a preference refusal is never sent and keeps the driver");
+            var malformed = await CuaStep.Run(client, new CuaCommand { method = "tools/call", params_json = "[]", permissions = denied.permissions }, 60, CancellationToken.None);
+            Check(malformed.Result.state == "refused" && malformed.Result.reason == "cua_parameters_invalid" && !malformed.DriverLost, "unusable parameters are never sent and keep the driver");
+            done = await CuaStep.Run(client, Command("echo", "still alive"), 60, CancellationToken.None);
+            Check(done.Result.state == "returned" && client.Alive, "the same driver takes the next call after a refusal");
+            var started = Stopwatch.StartNew();
+            var read = await CuaStep.Run(client, Command("get_window_state", "hang"), 60, CancellationToken.None, quick);
+            Check(read.Result.state == "refused" && read.Result.reason == "cua_read_timeout" && read.Result.response == null && read.DriverLost
+                && started.ElapsedMilliseconds < 5000 && child.WaitForExit(2000) && !client.Alive,
+                "a read that does not answer is a failed read, not an unknown outcome, and ends only its own driver");
+        }
+        using (var client = Start(out var child))
+        {
+            await client.Initialize(CancellationToken.None);
+            var done = await CuaStep.Run(client, Command("get_window_state", "after"), 60, CancellationToken.None);
+            Check(done.Result.state == "returned" && !done.DriverLost, "a fresh driver answers the next read after a failed one");
+            var action = await CuaStep.Run(client, Command("hang"), 60, CancellationToken.None, quick);
+            Check(action.Result.state == "unknown" && action.Result.reason == "cua_interrupted" && action.DriverLost && child.WaitForExit(2000),
+                "an action that does not answer may have happened: its outcome stays unknown");
+        }
+        using (var client = Start(out var child))
+        {
+            await client.Initialize(CancellationToken.None);
+            var lost = await CuaStep.Run(client, Command("get_window_state", "wrong_id"), 60, CancellationToken.None);
+            Check(lost.Result.state == "refused" && lost.Result.reason == "cua_response_mismatch" && lost.DriverLost && child.WaitForExit(2000),
+                "a read the driver answered wrongly is a failed read with the driver's own reason");
+        }
+        using (var client = Start(out var child))
+        using (var stop = new CancellationTokenSource(150))
+        {
+            await client.Initialize(CancellationToken.None);
+            var stopped = await CuaStep.Run(client, Command("get_window_state", "hang"), 60, stop.Token);
+            Check(stopped.Result.state == "unknown" && stopped.DriverLost && child.WaitForExit(2000), "Stop during a read is never reported as a read that merely failed");
+        }
+        // The read a v2 command carries: after the action, once, and never at the action's expense.
+        Func<string, object, CuaCommand> acting = (name, arguments) => new CuaCommand { contract = CuaCommand.VersionV2,
+            permissions = new CuaPermissions { browser = true, desktop = true, launch = true },
+            method = "tools/call", params_json = Json.Serialize(new { name, arguments }) };
+        Func<CuaCommand, string, string, int, CuaCommand> reading = (command, tool, value, settle) =>
+        { command.observe = new CuaObserve { params_json = Json.Serialize(new { name = tool, arguments = new { value } }), settle_ms = settle }; return command; };
+        Func<object, string> seen = observation => observation is Dictionary<string, object> fields && fields["structuredContent"] is Dictionary<string, object> content
+            ? content["value"] as string : null;
+        using (var client = Start(out var child))
+        {
+            await client.Initialize(CancellationToken.None);
+            var started = Stopwatch.StartNew();
+            var both = await CuaStep.Run(client, reading(acting("echo", new { value = "acted" }), "get_window_state", "screen", 200), 60, CancellationToken.None);
+            Check(both.Result.state == "returned" && !both.DriverLost && seen(both.Result.response) == "acted" && seen(both.Result.Observation) == "screen"
+                && started.ElapsedMilliseconds >= 190, "the read runs after the action and its settle time, and both come back together");
+            Check(both.Result.Wire().Count == 10 && seen(both.Result.Wire()["observation"]) == "screen", "the v2 result carries the read on the wire");
+            var failed = await CuaStep.Run(client, reading(acting("background_failure", new { value = "" }), "get_window_state", "screen", 0), 60, CancellationToken.None);
+            Check(failed.Result.state == "returned" && CuaMcpClient.IsError(failed.Result.response) && failed.Result.Observation == null && !failed.DriverLost,
+                "an action the driver reported as failed is not followed by a read");
+            var acted = await CuaStep.Run(client, reading(acting("echo", new { value = "acted" }), "click", "second action", 0), 60, CancellationToken.None);
+            Check(acted.Result.state == "returned" && acted.Result.Observation == null && !acted.DriverLost, "a read slot can never run a second action");
+            var browser = reading(acting("echo", new { pid = Process.GetCurrentProcess().Id, value = "acted" }), "get_browser_state", "page", 0);
+            browser.permissions = new CuaPermissions { browser = false, desktop = true, launch = true };
+            var denied = await CuaStep.Run(client, browser, 60, CancellationToken.None);
+            Check(denied.Result.state == "returned" && denied.Result.Observation == null && !denied.DriverLost && client.Alive,
+                "the person's browser Deny refuses the read and leaves the action's result alone");
+            using (var stop = new CancellationTokenSource(150))
+            {
+                var halted = await CuaStep.Run(client, reading(acting("echo", new { value = "acted" }), "get_window_state", "screen", 3000), 60, stop.Token);
+                Check(halted.Result.state == "returned" && halted.Result.Observation == null && !halted.DriverLost && client.Alive,
+                    "Stop during the settle time sends no read and leaves the driver to the normal cleanup");
+            }
+            var hung = await CuaStep.Run(client, reading(acting("echo", new { value = "acted" }), "get_window_state", "hang", 0), 60, CancellationToken.None, TimeSpan.FromMilliseconds(150));
+            Check(hung.Result.state == "returned" && seen(hung.Result.response) == "acted" && hung.Result.Observation == null && hung.DriverLost && child.WaitForExit(2000),
+                "a read that does not answer costs only the read: the action's result still returns");
+        }
+        var late = reading(acting("echo", new { value = "acted" }), "get_window_state", "screen", 0);
+        using (var client = Start(out var child))
+        {
+            await client.Initialize(CancellationToken.None);
+            var short1 = await CuaStep.Run(client, late, 1, CancellationToken.None);
+            Check(short1.Result.state == "returned" && short1.Result.Observation == null && !short1.DriverLost, "a command with no time left for a read returns the action alone");
+        }
     }
     public static int Fake()
     {
@@ -116,8 +213,9 @@ internal static class CuaMcpCases
             else
             {
                 var name = (string)parameters["name"]; var arguments = (Dictionary<string, object>)parameters["arguments"];
-                if (name == "hang") { Thread.Sleep(Timeout.Infinite); return 1; }
-                if (name == "wrong_id") id++;
+                var behavior = arguments.TryGetValue("value", out var value) ? value as string : null;
+                if (name == "hang" || behavior == "hang") { Thread.Sleep(Timeout.Infinite); return 1; }
+                if (name == "wrong_id" || behavior == "wrong_id") id++;
                 result = name == "background_failure" ? (object)new { isError = true, content = new[] { new { type = "text", text = "background_unavailable" } } }
                     : name == "large" ? new { structuredContent = new string('x', 2000000) }
                     : new { structuredContent = arguments, isError = false };

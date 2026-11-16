@@ -21,7 +21,7 @@ namespace EightWest.Desktop
         }
         public static bool Reply(IDictionary<string, object> value)
         {
-            var keys = new[] { "ok", "reason", "state", "grant", "action", "cua", "observe", "windows", "observation_request_id", "task_id", "epoch", "shell", "shell_clock", "desktop_clock" };
+            var keys = new[] { "ok", "reason", "state", "grant", "action", "cua", "observe", "windows", "observation_request_id", "task_id", "epoch", "shell", "shell_clock", "desktop_clock", "again" };
             if (value == null || value.Keys.Except(keys).Any() || !value.TryGetValue("ok", out var ok) || !(ok is bool)) return false;
             if (value.TryGetValue("action", out var action) && action != null && !(action is IDictionary<string, object>)) return false;
             if (value.TryGetValue("cua", out var cua) && cua != null && !CuaCommand.Wire(cua as IDictionary<string, object>)) return false;
@@ -32,9 +32,13 @@ namespace EightWest.Desktop
             foreach (var clockKey in new[] { "shell_clock", "desktop_clock" }) if (value.TryGetValue(clockKey, out var clock))
             {
                 var sample=clock as IDictionary<string,object>;
-                if(sample==null || sample.Count!=2 || !sample.TryGetValue("version",out var version) || !(version is int) || (int)version!=1
-                    || !sample.TryGetValue("server_unix_ms",out var time) || !(time is long || time is int))return false;
+                // The desktop clock of a held poll has one more field: how long the server waited.
+                var held=clockKey=="desktop_clock" && sample!=null && sample.ContainsKey("held_ms");
+                if(sample==null || sample.Count!=(held?3:2) || !sample.TryGetValue("version",out var version) || !(version is int) || (int)version!=1
+                    || !sample.TryGetValue("server_unix_ms",out var time) || !(time is long || time is int)
+                    || held && !(sample["held_ms"] is int))return false;
             }
+            if (value.TryGetValue("again", out var again) && !(again is bool)) return false;
             if (value.TryGetValue("observe", out var observe) && !(observe is bool)) return false;
             if (value.TryGetValue("windows", out var windows) && !(windows is bool)) return false;
             foreach (var key in new[] { "state", "reason", "observation_request_id", "task_id", "epoch" })

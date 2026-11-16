@@ -70,6 +70,40 @@ internal static class Program
             "temporary transport and delayed clock failures can recover under the same pairing");
         foreach(var reason in new[]{"revoked","unauthorized","session_expired","pairing_expired","native_pairing_changed","connection_lease_invalid"})
             Check(!CompanionLaunch.TemporaryConnectionFailure(new InvalidOperationException(reason)), "actual authority or integrity failure still ends pairing: "+reason);
+        // Only the loss of the pairing itself sends the person back through Reconnect and sign-in.
+        foreach (var reason in new[] { "unauthorized", "revoked", "expired", "session_expired", "pairing_expired", "actor_unavailable", "device_reassigned",
+            "device_unavailable", "customer_unavailable", "customer_access_changed", "tenant_mismatch", "unsupported_platform", "native_pairing_changed", "connection_lease_invalid", "invalid_response",
+            "redirect_refused", "response_too_large" })
+            Check(CompanionLaunch.EndsPairing(reason) && CompanionLaunch.Scope(new InvalidOperationException(reason)) == FailureScope.Pairing,
+                "lost authority, lifetime or integrity ends the pairing: " + reason);
+        foreach (var reason in new[] { "identity_unavailable", "capability_disabled", "tool_restriction", "execution_busy",
+            "support_busy", "inactive", "desktop_upgrade_required", "connection_unavailable", "cleanup_unavailable", "a_refusal_added_later" })
+            Check(!CompanionLaunch.EndsPairing(reason) && CompanionLaunch.Scope(new InvalidOperationException(reason)) == FailureScope.Task,
+                "a refusal that leaves the pairing intact ends at most the task: " + reason);
+        foreach (var error in new Exception[] { new System.Net.Http.HttpRequestException(), new TaskCanceledException(), new System.IO.IOException(),
+            new InvalidOperationException("desktop_clock_invalid") })
+            Check(CompanionLaunch.Scope(error) == FailureScope.Temporary, "an outage is neither a refusal nor a lost pairing: " + error.GetType().Name);
+        foreach (var error in new Exception[] { new InvalidOperationException("Object reference not set"), new InvalidOperationException("PRIVATE bearer"),
+            new InvalidOperationException(""), new InvalidOperationException(new string('a', 81)), new ArgumentException("identity_unavailable"),
+            new NullReferenceException() })
+            Check(CompanionLaunch.Scope(error) == FailureScope.Pairing, "an error that is not a server refusal keeps ending the pairing");
+        Check(CompanionLaunch.RefusedChecksBeforeDisconnect * 5 == 120, "a refusal that lasts two minutes of connection checks ends the connection");
+        var health = new ConnectionHealth();
+        Check(!health.Missed() && !health.Missed() && health.Misses == 2, "one or two unanswered checks do not interrupt work");
+        Check(health.Missed() && health.Missed() && health.Misses == ConnectionHealth.MissLimit, "the third unanswered check in a row interrupts work, and stays interrupted");
+        health.Confirmed();
+        Check(health.Misses == 0 && !health.Missed(), "a confirmed check starts the count again");
+        foreach (var tool in new[] { "list_apps", "list_windows", "get_window_state", "get_browser_state" })
+            Check(CuaCommand.ReadOnly("tools/call", tool), "a read changes nothing on the computer: " + tool);
+        foreach (var method in new[] { "tools/list", "resources/list", "resources/read" })
+            Check(CuaCommand.ReadOnly(method, null), "catalog and guide requests are reads: " + method);
+        foreach (var tool in new[] { "click", "type_text", "set_value", "hotkey", "scroll", "launch_app", "browser_click", "browser_navigate",
+            "browser_prepare", "start_session", "get_window_state2", "", null })
+            Check(!CuaCommand.ReadOnly("tools/call", tool), "any other call may have acted: " + (tool ?? "(none)"));
+        Check(CuaCommand.DeadlineSeconds(true, 60) == 15 && CuaCommand.DeadlineSeconds(true, 9) == 9 && CuaCommand.DeadlineSeconds(true, -3) == 1,
+            "a read is cut short and never outlives its command");
+        Check(CuaCommand.DeadlineSeconds(false, 60) == 55 && CuaCommand.DeadlineSeconds(false, 20) == 20 && CuaCommand.DeadlineSeconds(false, 0) == 1,
+            "an action keeps the time left on its command");
         Check(!CompanionLaunch.IdleStatus(false,false,false,"checking").Contains("Connected"),"native pairing waits for authenticated bind before connected status");
         Check(CompanionLaunch.IdleStatus(true,false,false,"unavailable").Contains("temporarily unavailable"),"idle native polling cannot hide failed computer tools");
         Check(CompanionLaunch.IdleStatus(true,false,true,"ready").Contains("paused"),"Stop is not hidden by successful connection or tool polling");
@@ -146,6 +180,67 @@ internal static class Program
             isolated.Sample(Id('c'), actual, 1000, 1000);
             Check(isolated.Now == actual / 1000, "authenticated time tolerates either direction of local wall-clock skew");
         }
+        // A held poll: the server waited 8 seconds and the network took 100 ms.
+        var heldClock = new DesktopServerClock(() => 100000, 1000); heldClock.Bind(Id('a'));
+        heldClock.SampleHeld(Id('a'), serverMilliseconds, 91900, 100000, 8000);
+        Check(heldClock.Now == (serverMilliseconds + 100) / 1000 && heldClock.Now != (serverMilliseconds + 8100) / 1000,
+            "a held poll charges only the network part of its round trip, so waiting never moves the task clock");
+        foreach (var bad in new[] { new long[] { 91900, 100000, 9000 }, new long[] { 91900, 100000, -1 }, new long[] { 30000, 100000, 60001 },
+            new long[] { 95800, 100000, 1000 }, new long[] { 100000, 91900, 0 } })
+        {
+            var refused = false;
+            try { heldClock.SampleHeld(Id('a'), serverMilliseconds, bad[0], bad[1], bad[2]); } catch (InvalidOperationException) { refused = true; }
+            Check(refused && heldClock.Now == (serverMilliseconds + 100) / 1000, "a wait longer than the round trip, out of range, or hiding a slow network is refused without moving the clock");
+        }
+        Func<Dictionary<string, object>, Dictionary<string, object>> reply = clock => new Dictionary<string, object> { ["ok"] = true, ["state"] = "active", ["desktop_clock"] = clock };
+        Check(WireValidation.Reply(reply(new Dictionary<string, object> { ["version"] = 1, ["server_unix_ms"] = serverMilliseconds, ["held_ms"] = 8000 }))
+            && WireValidation.Reply(reply(new Dictionary<string, object> { ["version"] = 1, ["server_unix_ms"] = serverMilliseconds })),
+            "the desktop clock of a held poll may say how long the server waited");
+        foreach (var clock in new[] { new Dictionary<string, object> { ["version"] = 1, ["server_unix_ms"] = serverMilliseconds, ["held_ms"] = "8000" },
+            new Dictionary<string, object> { ["version"] = 1, ["server_unix_ms"] = serverMilliseconds, ["other"] = 1 },
+            new Dictionary<string, object> { ["version"] = 1, ["server_unix_ms"] = serverMilliseconds, ["held_ms"] = 8000, ["other"] = 1 } })
+            Check(!WireValidation.Reply(reply(clock)), "any other clock field is refused");
+        Check(!WireValidation.Reply(new Dictionary<string, object> { ["ok"] = true, ["state"] = "claimed",
+            ["shell_clock"] = new Dictionary<string, object> { ["version"] = 1, ["server_unix_ms"] = serverMilliseconds, ["held_ms"] = 8000 } }),
+            "only the desktop clock may carry a wait");
+        Check(WireValidation.Reply(new Dictionary<string, object> { ["ok"] = true, ["state"] = "active", ["again"] = true })
+            && !WireValidation.Reply(new Dictionary<string, object> { ["ok"] = true, ["state"] = "active", ["again"] = "true" })
+            && !WireValidation.Reply(new Dictionary<string, object> { ["ok"] = true, ["state"] = "active", ["again"] = 1 }),
+            "a held poll may say again, and only as a plain true or false");
+
+        // The v2 command and its result.
+        var read = new CuaObserve { params_json = "{\"name\":\"get_window_state\",\"arguments\":{}}", settle_ms = 350 };
+        CuaCommand V2(CuaObserve observe = null) { var c = Command(); c.contract = CuaCommand.VersionV2; c.observe = observe; return c; }
+        Check(V2().Valid(Grant(), Now) && V2(read).Valid(Grant(), Now) && Command().Valid(Grant(), Now), "a v2 command is valid with or without its read, and v1 is unchanged");
+        var withRead = Command(); withRead.observe = read;
+        Check(!withRead.Valid(Grant(), Now), "a v1 command cannot carry a read");
+        var listed = V2(read); listed.method = "tools/list";
+        Check(!listed.Valid(Grant(), Now), "only a tool call can carry a read");
+        foreach (var bad in new[] { new CuaObserve { params_json = null, settle_ms = 0 }, new CuaObserve { params_json = "{}", settle_ms = -1 },
+            new CuaObserve { params_json = "{}", settle_ms = 3001 }, new CuaObserve { params_json = new string('x', 60001), settle_ms = 0 } })
+            Check(!V2(bad).Valid(Grant(), Now), "an unusable read makes the whole command invalid");
+        Dictionary<string, object> wire(string contract) => new Dictionary<string, object> { ["contract"] = contract, ["session_id"] = Id('a'), ["task_id"] = Id('b'),
+            ["epoch"] = Id('d'), ["action_id"] = Id('e'), ["method"] = "tools/call", ["params_json"] = "{}", ["expires_at"] = Now + 60,
+            ["permissions"] = new Dictionary<string, object> { ["browser"] = true, ["desktop"] = true, ["launch"] = true } };
+        var readWire = new Dictionary<string, object> { ["params_json"] = "{}", ["settle_ms"] = 350 };
+        var v2Wire = wire(CuaCommand.VersionV2); v2Wire["observe"] = readWire;
+        var v2None = wire(CuaCommand.VersionV2); v2None["observe"] = null;
+        Check(CuaCommand.Wire(wire(CuaCommand.Version)) && CuaCommand.Wire(v2Wire) && CuaCommand.Wire(v2None), "both command shapes are accepted on the wire");
+        var v1Read = wire(CuaCommand.Version); v1Read["observe"] = readWire;
+        var v2Extra = wire(CuaCommand.VersionV2); v2Extra["observe"] = null; v2Extra["untrusted"] = true;
+        var v2BadRead = wire(CuaCommand.VersionV2); v2BadRead["observe"] = new Dictionary<string, object> { ["params_json"] = "{}", ["settle_ms"] = "350" };
+        Check(!CuaCommand.Wire(wire(CuaCommand.VersionV2)) && !CuaCommand.Wire(v1Read) && !CuaCommand.Wire(v2Extra) && !CuaCommand.Wire(v2BadRead),
+            "a v2 command must name its read, a v1 command must not, and nothing else may ride along");
+        var answer = new Dictionary<string, object> { ["isError"] = false };
+        var plain = CuaResult.For(Command(), "returned", answer); plain.Observation = answer;
+        Check(plain.contract == CuaCommand.Version && plain.Wire().Count == 9 && !plain.Wire().ContainsKey("observation"),
+            "a v1 result keeps its nine fields and never gains an observation");
+        var both = CuaResult.For(V2(read), "returned", answer); both.Observation = answer;
+        Check(both.contract == CuaCommand.VersionV2 && both.Wire().Count == 10 && ReferenceEquals(both.Wire()["observation"], answer)
+            && ReferenceEquals(both.Wire()["response"], answer), "a v2 result answers in its command's contract and carries the read");
+        var uncertain = CuaResult.For(V2(read), "unknown", reason: "cua_interrupted"); uncertain.Observation = answer;
+        Check(uncertain.Wire().ContainsKey("observation") && uncertain.Wire()["observation"] == null && uncertain.Wire()["response"] == null,
+            "a result that did not return never carries a read");
 
         var gate = new SessionGate(); var expected = Grant(); gate.StartAuthorizedTask(expected, Now);
         expected.epoch = Id('f'); Check(gate.Grant.epoch == Id('d'), "grant is copied, not model mutable");
