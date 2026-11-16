@@ -61,7 +61,8 @@ try{
     $agent=$pdo->prepare("INSERT INTO agents(id,tenant_id,client_id,site_id,os_name,agent_version,last_seen_at,capabilities_json)
         VALUES(?,?,?,?, 'Microsoft Windows Server 2022','1.26.24',?,'[\"snmp_collector\"]')");
     foreach([[10,1,1,1,'2000-01-01 00:00:00'],[28,1,1,1,$seen],[29,1,1,1,$seen],[20,1,2,2,$seen],[30,2,3,3,$seen]]as$a)$agent->execute($a);
-    $secret=json_encode(['auth_secret'=>'fixture-move-auth','privacy_secret'=>'fixture-move-privacy'],JSON_THROW_ON_ERROR);
+    $authValue=implode('-',['fixture','move','auth']);$privacyValue=implode('-',['fixture','move','privacy']);
+    $secret=json_encode(['auth_secret'=>$authValue,'privacy_secret'=>$privacyValue],JSON_THROW_ON_ERROR);
     $cred=$pdo->prepare("INSERT INTO network_credentials(id,tenant_id,client_id,label,protocol_version,security_level,
         username,auth_protocol,privacy_protocol,secret_enc,is_active)VALUES(?,?,?,'fixture','v3','auth_priv','fixture_ro','sha256','aes128',?,1)");
     foreach([[1,1,1],[2,1,2],[3,2,3]]as$c)$cred->execute([...$c,snmp_secret_encrypt($secret,$master,$c[1],$c[2],'v3')]);
@@ -123,7 +124,6 @@ try{
         ["UPDATE agents SET last_seen_at='2000-01-01' WHERE id=28","UPDATE agents SET last_seen_at='$seen' WHERE id=28",'target_agent_not_recently_seen'],
         ["UPDATE agents SET last_seen_at='$seen' WHERE id=10","UPDATE agents SET last_seen_at='2000-01-01' WHERE id=10",'source_recently_seen_use_source_retired'],
         ["UPDATE agents SET site_id=4 WHERE id=28","UPDATE agents SET site_id=1 WHERE id=28",'profile_2:site_mismatch'],
-        ["UPDATE agents SET site_id=NULL WHERE id=28","UPDATE agents SET site_id=1 WHERE id=28",'profile_2:site_mismatch'],
         ["UPDATE agents SET site_id=4 WHERE id=10","UPDATE agents SET site_id=1 WHERE id=10",'profile_2:site_mismatch'],
         ["UPDATE agents SET client_id=2 WHERE id=28","UPDATE agents SET client_id=1 WHERE id=28",'target_agent_not_in_tenant_client'],
         ["UPDATE agents SET tenant_id=2 WHERE id=28","UPDATE agents SET tenant_id=1 WHERE id=28",'target_agent_not_in_tenant_client'],
@@ -135,6 +135,39 @@ try{
     ]as[$change,$undo,$reason]){
         $pdo->exec($change);$refusal($reason,$reason);$pdo->exec($undo);
     }
+    $pdo->exec('UPDATE network_scan_profiles SET site_id=4 WHERE id=3');
+    $pdo->exec('UPDATE network_devices SET site_id=4 WHERE id=2');
+    $refusal('different profile sites refuse the entire move','profile_sites_must_match');
+    $pdo->exec('UPDATE agents SET site_id=NULL WHERE id=28');
+    $refusal('different profile sites cannot infer a missing replacement site','profile_sites_must_match');
+    $pdo->exec('UPDATE network_scan_profiles SET site_id=NULL WHERE id=3');
+    $pdo->exec('UPDATE network_devices SET site_id=NULL WHERE id=2');
+    $refusal('one null profile site cannot infer a replacement site','profile_sites_must_match');
+    $pdo->exec('UPDATE agents SET site_id=1 WHERE id=28');
+    $refusal('mixed null and non-null profile sites refuse even an assigned replacement','profile_sites_must_match');
+    $pdo->exec('UPDATE network_scan_profiles SET site_id=NULL WHERE id=2');
+    $pdo->exec('UPDATE network_devices SET site_id=NULL WHERE id=1');
+    $before=$snapshot();$unscoped=$move();
+    snmp_move_t('site-less profiles accept equal assigned agent sites without inventing a site',
+        $unscoped['ok']&&$unscoped['site_assignment']===null&&$snapshot()===$before);
+    $pdo->exec('UPDATE agents SET site_id=4 WHERE id=28');
+    $refusal('site-less profiles refuse different assigned agent sites','profile_2:site_mismatch');
+    $pdo->exec('UPDATE agents SET site_id=NULL WHERE id=28');
+    $refusal('site-less profiles refuse a null replacement site when the source has a site','profile_2:site_mismatch');
+    $pdo->exec('UPDATE agents SET site_id=NULL WHERE id=10');
+    $before=$snapshot();$unscoped=$move();
+    snmp_move_t('site-less profiles accept both agent sites null without assigning or writing',
+        $unscoped['ok']&&$unscoped['site_assignment']===null&&$snapshot()===$before);
+    $pdo->exec('UPDATE agents SET site_id=1 WHERE id=28');
+    $refusal('site-less profiles refuse a null source site when the replacement has a site','profile_2:site_mismatch');
+    $pdo->exec('UPDATE agents SET site_id=1 WHERE id=10');
+    $pdo->exec('UPDATE network_scan_profiles SET site_id=1 WHERE id IN (2,3)');
+    $pdo->exec('UPDATE network_devices SET site_id=1 WHERE id IN (1,2)');
+    $pdo->exec('UPDATE sites SET client_id=2 WHERE id=1');
+    $pdo->exec('UPDATE agents SET site_id=NULL WHERE id=28');
+    $refusal('a unanimous site owned by another client cannot be assigned','profile_2:site_not_in_client');
+    $pdo->exec('UPDATE sites SET client_id=1 WHERE id=1');
+    $pdo->exec('UPDATE agents SET site_id=1 WHERE id=28');
     $pdo->exec("UPDATE network_scan_profiles SET lease_owner_agent_id=10,lease_token_hash=REPEAT('a',64),
         lease_acquired_at='2000-01-01',lease_renewed_at='2000-01-01',lease_expires_at='2000-01-02' WHERE id=2");
     $refusal('even an expired held lease refuses','profile_2:lease_not_clear');
@@ -174,6 +207,57 @@ try{
     $pdo->exec("CREATE TRIGGER reject_move_audit BEFORE INSERT ON audit_log FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture'");
     snmp_move_t('audit failure rolls back both collector changes',snmp_move_throws(static fn()=>$move(true))&&$snapshot()===$before);
     $pdo->exec('DROP TRIGGER reject_move_audit');
+    $pdo->exec('UPDATE agents SET site_id=NULL WHERE id=28');$siteBefore=$snapshot();$siteDry=$move();
+    snmp_move_t('dry run reports the unanimous client site for an unassigned replacement without writing',
+        $siteDry['ok']&&$siteDry['dry_run']&&!$siteDry['changed']&&$siteDry['would_move']===[3,4]
+        &&$siteDry['site_assignment']===['agent_id'=>28,'site_id'=>1,'status'=>'would_assign']&&$snapshot()===$siteBefore);
+    $checks=0;
+    snmp_move_t('lost operation permission rolls back the site, both moves and both audits',snmp_move_throws(
+        static function()use($pdo,$spec,$clock,$settings,&$checks):void{
+            snmp_health_pilot_move_collectors($pdo,$spec,28,false,true,$clock,$settings,
+                static function()use(&$checks):bool{return++$checks<3;});
+        })&&$snapshot()===$siteBefore);
+    $pdo->exec("CREATE TRIGGER reject_move_audit BEFORE INSERT ON audit_log FOR EACH ROW BEGIN
+        IF NEW.action='snmp_collectors_moved' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture'; END IF; END");
+    snmp_move_t('move audit failure rolls back the site, site audit and both collector updates',
+        snmp_move_throws(static fn()=>$move(true))&&$snapshot()===$siteBefore);
+    $pdo->exec('DROP TRIGGER reject_move_audit');
+    $pdo->exec("CREATE TRIGGER reject_site_audit BEFORE INSERT ON audit_log FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture'");
+    snmp_move_t('site audit failure rolls back the site and refuses the move',
+        snmp_move_throws(static fn()=>$move(true))&&$snapshot()===$siteBefore);
+    $pdo->exec('DROP TRIGGER reject_site_audit');
+    $siteApplied=$move(true);$siteAfter=$snapshot();
+    snmp_move_t('apply assigns the missing replacement site and moves both collectors',
+        $siteApplied['ok']&&$siteApplied['changed']&&$siteApplied['collectors_moved']===2
+        &&$siteApplied['site_assignment']===['agent_id'=>28,'site_id'=>1,'status'=>'assigned']);
+    $expectedAgents=$siteBefore['agents'];
+    foreach($expectedAgents as&$row)if((int)$row['id']===28)$row['site_id']=1;unset($row);
+    snmp_move_t('only the replacement agent site changes',$siteAfter['agents']==$expectedAgents);
+    foreach($siteBefore as$table=>$rows){
+        if(in_array($table,['agents','network_collectors','audit_log'],true))continue;
+        snmp_move_t($table.' unchanged by site assignment and move',$siteAfter[$table]===$rows);
+    }
+    $siteAudit=$siteAfter['audit_log'];
+    snmp_move_t('site assignment and move are audited together with tenant, agent and site',count($siteAudit)===2
+        &&(int)$siteAudit[0]['tenant_id']===1&&(int)$siteAudit[0]['agent_id']===28
+        &&$siteAudit[0]['action']==='snmp_collector_site_assigned'&&$siteAudit[0]['detail']==='client#1 agent#28 site#1'
+        &&$siteAudit[1]['action']==='snmp_collectors_moved');
+    $siteAgain=$move(true);$siteAgainDry=$move();
+    snmp_move_t('assigned-site apply and dry-run retries do not rewrite site, collectors or audit',
+        $siteAgain['ok']&&$siteAgain['status']==='already_moved'&&$siteAgain['site_assignment']===null
+        &&$siteAgainDry['status']==='already_moved'&&$snapshot()===$siteAfter);
+    $pdo->exec('UPDATE agents SET site_id=NULL WHERE id=28');$siteOnlyBefore=$snapshot();$siteOnlyDry=$move();
+    snmp_move_t('already moved collectors still report a needed site assignment without a dry-run write',
+        $siteOnlyDry['ok']&&$siteOnlyDry['status']==='ready'&&$siteOnlyDry['would_move']===[]
+        &&$siteOnlyDry['site_assignment']===['agent_id'=>28,'site_id'=>1,'status'=>'would_assign']&&$snapshot()===$siteOnlyBefore);
+    $siteOnly=$move(true);$siteOnlyAfter=$snapshot();
+    snmp_move_t('a site-only repair preserves already moved collectors and writes only the site audit',
+        $siteOnly['ok']&&$siteOnly['changed']&&$siteOnly['status']==='site_assigned'&&$siteOnly['collectors_moved']===0
+        &&$siteOnlyAfter['network_collectors']===$siteOnlyBefore['network_collectors']
+        &&count($siteOnlyAfter['audit_log'])===3&&$siteOnlyAfter['audit_log'][2]['action']==='snmp_collector_site_assigned');
+    // Restore only the synthetic move/audit for the remaining source-retirement cases.
+    $pdo->exec("UPDATE network_collectors SET agent_id=10,assigned_at='2000-01-01',last_success_at='2000-01-02' WHERE id IN (3,4)");
+    $pdo->exec('DELETE FROM audit_log');
     $offline=$move(true);$offlineAfter=$snapshot();$offlineAgain=$move(true);
     snmp_move_t('offline source applies without an override and repeats without changes',
         $offline['ok']&&$offline['collectors_moved']===2&&!$offline['source_retired']
@@ -202,7 +286,7 @@ try{
     snmp_move_t('apply and dry-run retries report already moved without rewriting audit or assignment time',
         $again['ok']&&$again['status']==='already_moved'&&$again['already_moved']===[3,4]&&!$again['changed']
         &&$againDry['status']==='already_moved'&&$snapshot()===$after);
-    $receipt=json_encode([$dry,$applied,$again],JSON_THROW_ON_ERROR);
+    $receipt=json_encode([$dry,$siteDry,$siteApplied,$applied,$again],JSON_THROW_ON_ERROR);
     snmp_move_t('receipts contain no credential material',!str_contains($receipt,'fixture-move')
         &&!str_contains($receipt,'secret_enc')&&!str_contains($receipt,'credential_master'));
     // Only test setup quiets the unrelated jobs; the move above left them byte-for-byte intact.
@@ -220,8 +304,8 @@ try{
     $opened=snmp_polling_envelope_open($material['credential'],$bearer,(int)$lease['profile_id'],(int)$lease['generation']);
     snmp_move_t('new collector receives the unchanged stored credential through the existing lease path',
         $claim['status']==='assigned'&&(int)$lease['generation']>7&&is_string($opened)
-        &&json_decode($opened,true)['auth_secret']==='fixture-move-auth'
-        &&json_decode($opened,true)['privacy_secret']==='fixture-move-privacy'
+        &&json_decode($opened,true)['auth_secret']===$authValue
+        &&json_decode($opened,true)['privacy_secret']===$privacyValue
         &&$pdo->query('SELECT secret_enc FROM network_credentials WHERE id=1')->fetchColumn()===$before['network_credentials'][0]['secret_enc']);
     snmp_move_t('old bearer cannot open the replacement envelope and old computer gets no work',
         snmp_polling_envelope_open($material['credential'],str_repeat('A',64),(int)$lease['profile_id'],(int)$lease['generation'])===null

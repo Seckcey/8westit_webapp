@@ -97,11 +97,24 @@ The saved credential is encrypted for its tenant/client, not an agent or site. T
 reads or rewrites its secret. After a separate monitoring start, the existing assignment path
 delivers a fresh, short-lived credential envelope encrypted for the replacement agent.
 
-Finish Stop first using the old `--agent-id=10` if any admission or Stop marker remains. Both
-named profiles and collectors must be disabled, every lease field clear, and their credential
-tests, discovery, health, interface and LLDP work finished. Both computers must belong to this
-tenant/client and match each non-null profile site. A missing or different replacement site is
-refused; resolve the site's ownership before retrying. The replacement must be unarchived,
+Finish Stop first using the old `--agent-id=10` if any agent-10 admission or Stop marker remains:
+
+```bash
+sudo /usr/bin/php /srv/8west/apps/milepost/current/cron/snmp_health_pilot.php stop \
+  --tenant-id=1 --client-id=1 --agent-id=10 \
+  --target=2:3:1:192.168.0.145 \
+  --target=3:4:2:192.168.0.51
+```
+
+Verify Stop cleanup before the move. Both named profiles and collectors must be disabled, every
+lease field clear, and their credential tests, discovery, health, interface and LLDP work finished.
+Both computers must belong to this tenant/client. The source must match each non-null profile
+site. If the replacement has no site, the move assigns the one non-null site shared by all named
+profiles, after verifying that it belongs to the same client. For RPM this is site 1,
+"9647 Prospect Dr.". The dry-run receipt shows this as `site_assignment` with `status: "would_assign"`.
+A different existing replacement site or mixed profile sites is refused. A profile with no site
+requires identical source and replacement sites (both null counts as identical); it cannot supply
+an inferred site. The replacement must be unarchived,
 not isolated, recently seen, and advertise `snmp_collector` on stable Windows 1.x at `1.26.24` or
 newer. “Recently seen” uses `collector_stale_after_sec` (default 180 seconds) for both computers.
 A recently seen source requires the explicit `--source-retired` flag, which is recorded in the
@@ -129,8 +142,10 @@ sudo flock -n /run/lock/8west-deploy.lock \
 ```
 
 Apply rechecks inside one transaction and writes a `snmp_collectors_moved` audit with both agent
-IDs and the exact targets (large scopes split into bounded audit rows). It changes only the named
-collectors' `agent_id`, `assigned_at` and `last_success_at` (cleared). They remain disabled, so
+IDs and the exact targets (large scopes split into bounded audit rows). It changes the named
+collectors' `agent_id`, `assigned_at` and `last_success_at` (cleared), and, when needed, assigns the
+replacement's missing `site_id` in that same transaction with a `snmp_collector_site_assigned`
+audit naming the agent and site. The collectors remain disabled, so
 their generated `active_primary_profile_id` remains null. Profile lease generations, credentials,
 saved devices, health history, discovery runs, interfaces and LLDP results retain their identities
 and provenance. An unchanged retry reports `"status":"already_moved"` without another audit or

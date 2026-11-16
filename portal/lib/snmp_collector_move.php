@@ -16,7 +16,7 @@ function snmp_health_pilot_move_collectors(PDO$pdo,array$spec,int$toAgentId,bool
     if($safe===null||$safe['duration_hours']!==null||$toAgentId<=0||$toAgentId===$safe['agent_id'])
         throw new InvalidArgumentException('invalid collector move scope');
     $result=['ok'=>false,'status'=>'refused','dry_run'=>!$apply,'changed'=>false,'source_retired'=>$sourceRetired,
-        'collectors_moved'=>0,'already_moved'=>[],'targets'=>[],'failures'=>[]];
+        'collectors_moved'=>0,'already_moved'=>[],'site_assignment'=>null,'targets'=>[],'failures'=>[]];
     $refuse=static function(string$reason)use(&$result):void{$result['failures'][]=$reason;};
     $guard=static function()use($permitted):?string{
         if(snmp_health_pilot_state_exists())return'monitoring_state_present_finish_stop_first';
@@ -32,11 +32,14 @@ function snmp_health_pilot_move_collectors(PDO$pdo,array$spec,int$toAgentId,bool
         $tenantId=$safe['tenant_id'];$clientId=$safe['client_id'];$fromAgentId=$safe['agent_id'];
         $tenant=$pdo->prepare('SELECT status FROM tenants WHERE id=? FOR UPDATE');$tenant->execute([$tenantId]);
         if($tenant->fetchColumn()!=='active')$refuse('tenant_not_active');
-        $client=$pdo->prepare('SELECT id FROM clients WHERE tenant_id=? AND id=? FOR UPDATE');$client->execute([$tenantId,$clientId]);
+        $client=tenant_prepare($pdo,'SELECT id FROM clients WHERE tenant_id=? AND id=? FOR UPDATE',$tenantId);
+        $client->execute([$tenantId,$clientId]);
         if($client->fetchColumn()===false)$refuse('client_not_in_tenant');
-        $agents=$pdo->prepare('SELECT id,site_id,is_archived,isolated,os_name,agent_version,last_seen_at,capabilities_json
-            FROM agents WHERE tenant_id=? AND client_id=? AND id IN (?,?) ORDER BY id FOR UPDATE');
-        $agents->execute([$tenantId,$clientId,$fromAgentId,$toAgentId]);$byId=[];
+        // agents inherits tenancy; the client join makes that boundary explicit to the seam.
+        $agents=tenant_prepare($pdo,'SELECT a.id,a.site_id,a.is_archived,a.isolated,a.os_name,a.agent_version,a.last_seen_at,a.capabilities_json
+            FROM agents a JOIN clients c ON c.id=a.client_id AND c.tenant_id=?
+            WHERE a.tenant_id=? AND a.client_id=? AND a.id IN (?,?) ORDER BY a.id FOR UPDATE',$tenantId);
+        $agents->execute([$tenantId,$tenantId,$clientId,$fromAgentId,$toAgentId]);$byId=[];
         foreach($agents->fetchAll()as$row)$byId[(int)$row['id']]=$row;
         $source=$byId[$fromAgentId]??null;$target=$byId[$toAgentId]??null;
         $settings=snmp_foundation_settings($rawSettings);$clock=snmp_collector_now($now);
@@ -51,14 +54,17 @@ function snmp_health_pilot_move_collectors(PDO$pdo,array$spec,int$toAgentId,bool
                 $refuse('target_requires_windows_1_26_24_and_snmp_collector');
             if((string)($target['last_seen_at']??'')<$freshAfter)$refuse('target_agent_not_recently_seen');
         }
-        $pending=[];
+        $sourceSite=$source===null||$source['site_id']===null?null:(int)$source['site_id'];
+        $targetSite=$target===null||$target['site_id']===null?null:(int)$target['site_id'];
+        $pending=[];$profileSites=[];$assignSiteId=null;
         foreach($safe['targets']as$t){
             $tag='profile_'.$t['profile_id'];
-            $st=tenant_prepare($pdo,"SELECT p.site_id,p.cidrs_json,p.protocol_policy,p.is_enabled AS profile_enabled,
+            $st=tenant_prepare($pdo,"SELECT p.site_id,s.id AS profile_site_id,p.cidrs_json,p.protocol_policy,p.is_enabled AS profile_enabled,
                     p.lease_owner_agent_id,p.lease_token_hash,p.lease_acquired_at,p.lease_renewed_at,p.lease_expires_at,
                     nc.agent_id,nc.is_enabled AS collector_enabled,d.site_id AS device_site_id,d.device_status,
                     cr.protocol_version,cr.security_level,cr.auth_protocol,cr.privacy_protocol,cr.is_active
                 FROM network_scan_profiles p
+                LEFT JOIN sites s ON s.id=p.site_id AND s.client_id=p.client_id
                 JOIN network_collectors nc ON nc.tenant_id=p.tenant_id AND nc.profile_id=p.id AND nc.id=?
                 JOIN network_credentials cr ON cr.tenant_id=p.tenant_id AND cr.client_id=p.client_id AND cr.id=p.credential_id
                 JOIN network_devices d ON d.tenant_id=p.tenant_id AND d.client_id=p.client_id AND d.discovery_profile_id=p.id AND d.id=?
@@ -73,7 +79,10 @@ function snmp_health_pilot_move_collectors(PDO$pdo,array$spec,int$toAgentId,bool
             foreach(['lease_owner_agent_id','lease_token_hash','lease_acquired_at','lease_renewed_at','lease_expires_at']as$key)
                 if($row[$key]!==null){$refuse($tag.':lease_not_clear');break;}
             $site=$row['site_id']===null?null:(int)$row['site_id'];
-            if(($site!==null&&($site!==(int)($source['site_id']??0)||$site!==(int)($target['site_id']??0)))
+            $profileSites[]=$site;
+            if($site!==null&&$row['profile_site_id']===null)$refuse($tag.':site_not_in_client');
+            if(($site!==null&&($site!==$sourceSite||($targetSite!==null&&$site!==$targetSite)))
+                ||($site===null&&$sourceSite!==$targetSite)
                 ||($row['device_site_id']!==null&&(int)$row['device_site_id']!==$site))$refuse($tag.':site_mismatch');
             if((string)$row['protocol_policy']!=='v3_only'||(string)$row['protocol_version']!=='v3'
                 ||(string)$row['security_level']!=='auth_priv'||(int)$row['is_active']!==1
@@ -98,24 +107,47 @@ function snmp_health_pilot_move_collectors(PDO$pdo,array$spec,int$toAgentId,bool
             if($owner===$toAgentId)$result['already_moved'][]=$t['collector_id'];
             elseif($owner===$fromAgentId)$pending[]=$t;
         }
+        if(count(array_unique($profileSites,SORT_REGULAR))>1)$refuse('profile_sites_must_match');
+        // Infer a missing replacement site only from a unanimous, non-null, client-owned site.
+        // Site-less profiles instead require identical source/target sites, including both null.
+        if($targetSite===null&&$profileSites!==[]&&!in_array(null,$profileSites,true)
+            &&count(array_unique($profileSites,SORT_REGULAR))===1)$assignSiteId=$profileSites[0];
         /* All reads are limited to the named profiles. Finished work remains historical evidence
            of the old computer, including interface/LLDP runs, scans, samples and receipts. */
         $profileIds=array_column($safe['targets'],'profile_id');$marks=implode(',',array_fill(0,count($profileIds),'?'));
-        $work=['network_credential_tests'=>'request_status','network_scan_runs'=>'run_status','network_poll_runs'=>'run_status'];
-        if(snmp_collector_interface_runs_available($pdo))$work['network_interface_runs']='run_status';
-        if(snmp_collector_lldp_runs_available($pdo))$work['network_lldp_runs']='run_status';
-        foreach($work as$table=>$status){
-            // Table/column names come only from the fixed map above, never operator input.
-            $st=tenant_prepare($pdo,"SELECT id FROM $table WHERE tenant_id=? AND profile_id IN ($marks)
-                AND $status IN ('queued','running') ORDER BY id FOR UPDATE",$tenantId);
+        $work=[
+            'network_credential_tests'=>tenant_prepare($pdo,"SELECT id FROM network_credential_tests
+                WHERE tenant_id=? AND profile_id IN ($marks) AND request_status IN ('queued','running') ORDER BY id FOR UPDATE",$tenantId),
+            'network_scan_runs'=>tenant_prepare($pdo,"SELECT id FROM network_scan_runs
+                WHERE tenant_id=? AND profile_id IN ($marks) AND run_status IN ('queued','running') ORDER BY id FOR UPDATE",$tenantId),
+            'network_poll_runs'=>tenant_prepare($pdo,"SELECT id FROM network_poll_runs
+                WHERE tenant_id=? AND profile_id IN ($marks) AND run_status IN ('queued','running') ORDER BY id FOR UPDATE",$tenantId),
+        ];
+        if(snmp_collector_interface_runs_available($pdo))$work['network_interface_runs']=tenant_prepare($pdo,
+            "SELECT id FROM network_interface_runs WHERE tenant_id=? AND profile_id IN ($marks)
+                AND run_status IN ('queued','running') ORDER BY id FOR UPDATE",$tenantId);
+        if(snmp_collector_lldp_runs_available($pdo))$work['network_lldp_runs']=tenant_prepare($pdo,
+            "SELECT id FROM network_lldp_runs WHERE tenant_id=? AND profile_id IN ($marks)
+                AND run_status IN ('queued','running') ORDER BY id FOR UPDATE",$tenantId);
+        foreach($work as$table=>$st){
             $st->execute(array_merge([$tenantId],$profileIds));
             if($st->fetchColumn()!==false)$refuse($table.':unfinished_work');
         }
         if(($blocked=$guard())!==null)$refuse($blocked);
         if($result['failures']!==[]){$pdo->rollBack();return$result;}
         $result['ok']=true;$result['would_move']=array_column($pending,'collector_id');
-        if(!$apply||$pending===[]){
-            $pdo->rollBack();$result['status']=$pending===[]?'already_moved':'ready';return$result;
+        if($assignSiteId!==null)$result['site_assignment']=['agent_id'=>$toAgentId,'site_id'=>$assignSiteId,'status'=>'would_assign'];
+        if(!$apply||($pending===[]&&$assignSiteId===null)){
+            $pdo->rollBack();$result['status']=$pending===[]&&$assignSiteId===null?'already_moved':'ready';return$result;
+        }
+        if($assignSiteId!==null){
+            $up=tenant_prepare($pdo,'UPDATE agents a JOIN clients c ON c.id=a.client_id AND c.tenant_id=?
+                SET a.site_id=? WHERE a.tenant_id=? AND a.client_id=? AND a.id=? AND a.is_archived=0
+                AND (a.site_id IS NULL OR a.site_id=?)',$tenantId);
+            $up->execute([$tenantId,$assignSiteId,$tenantId,$clientId,$toAgentId,$assignSiteId]);
+            if($up->rowCount()!==1)throw new RuntimeException('collector site changed before update');
+            mp_audit_write($pdo,$tenantId,null,$toAgentId,'snmp_collector_site_assigned',
+                'client#'.$clientId.' agent#'.$toAgentId.' site#'.$assignSiteId,'',true);
         }
         foreach($pending as$t){
             $up=tenant_prepare($pdo,'UPDATE network_collectors SET agent_id=?,assigned_at=?,last_success_at=NULL
@@ -132,10 +164,11 @@ function snmp_health_pilot_move_collectors(PDO$pdo,array$spec,int$toAgentId,bool
             if(strlen($detail.$part)>512){mp_audit_write($pdo,$tenantId,null,$toAgentId,'snmp_collectors_moved',$detail,'',true);$detail=$prefix;}
             $detail.=$part;
         }
-        mp_audit_write($pdo,$tenantId,null,$toAgentId,'snmp_collectors_moved',$detail,'',true);
+        if($pending!==[])mp_audit_write($pdo,$tenantId,null,$toAgentId,'snmp_collectors_moved',$detail,'',true);
         if($guard()!==null)throw new RuntimeException('collector move admission or operation changed');
         if(!$pdo->commit())throw new RuntimeException('collector move commit failed');
-        $result['changed']=true;$result['collectors_moved']=count($pending);$result['status']='moved';
+        $result['changed']=true;$result['collectors_moved']=count($pending);$result['status']=$pending===[]?'site_assigned':'moved';
+        if($assignSiteId!==null)$result['site_assignment']['status']='assigned';
         foreach($result['targets']as&$t)if($t['status']==='pending')$t['status']='moved';unset($t);
         return$result;
     }catch(Throwable$e){if($pdo->inTransaction())$pdo->rollBack();throw$e;}
