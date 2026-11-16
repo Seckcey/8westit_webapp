@@ -67,7 +67,7 @@ test('jobs.php locks active tenant then current agent before minting', () => {
     'the locked tenant row must be rechecked as exactly active');
 
   const tenantLock = LIB_FLAT.indexOf('SELECT status FROM tenants WHERE id = ? FOR UPDATE');
-  const agentLock = LIB_FLAT.indexOf('SELECT id, os_name, capabilities_json, agent_version, client_id FROM agents WHERE id = ? AND tenant_id = ? AND is_archived = 0 FOR UPDATE');
+  const agentLock = LIB_FLAT.indexOf('SELECT * FROM agents WHERE id = ? AND tenant_id = ? AND is_archived = 0 FOR UPDATE');
   const repairContract = LIB_FLAT.indexOf('mp_agent_job_decision($agentRow, $jobType)', agentLock);
   const repairBranch = LIB_FLAT.indexOf("if ($jobType === 'rustdesk_refresh')", repairContract);
   const repairDedupe = LIB_FLAT.indexOf("SELECT id FROM jobs WHERE agent_id = ? AND job_type = 'rustdesk_refresh' AND status IN ('queued','running') ORDER BY id ASC LIMIT 1 FOR UPDATE", repairBranch);

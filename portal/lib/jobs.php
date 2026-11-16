@@ -29,7 +29,7 @@ require_once __DIR__ . '/capabilities.php';
 require_once __DIR__ . '/rustdesk.php';
 require_once __DIR__ . '/repair_execution.php';
 
-/** Typed refusal used when the platform/capability snapshot changes before a real-time push. */
+/** Typed platform/capability refusal at mint or immediately before a real-time push. */
 final class MpJobContractRefused extends RuntimeException {}
 
 /** Typed refusal when the locked endpoint cannot run the verified RustDesk repair contract. */
@@ -140,8 +140,10 @@ function mp_job_insert(PDO $pdo, int $agentId, ?int $createdBy, string $jobType,
             || $tenant->fetchColumn() !== 'active') {
             throw new RuntimeException('mp_job_insert: tenant is not active');
         }
+        // Keep the complete locked contract snapshot, including platform when installed.
+        // On legacy schemas its absent key preserves the classifier's OS-name fallback.
         $agent = $pdo->prepare(
-            'SELECT id, os_name, capabilities_json, agent_version, client_id
+            'SELECT *
                FROM agents
               WHERE id = ? AND tenant_id = ? AND is_archived = 0 FOR UPDATE'
         );
@@ -188,7 +190,7 @@ function mp_job_insert(PDO $pdo, int $agentId, ?int $createdBy, string $jobType,
                     'mp_job_insert: RustDesk repair contract refused ' . $decision['reason']
                 );
             }
-            throw new RuntimeException('mp_job_insert: agent job contract refused ' . $decision['reason']);
+            throw new MpJobContractRefused('mp_job_insert: agent job contract refused ' . $decision['reason']);
         }
 
         if (in_array($jobType, ['linux_operation', 'macos_operation'], true)) {

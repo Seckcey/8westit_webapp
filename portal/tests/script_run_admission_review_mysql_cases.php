@@ -14,10 +14,25 @@ final class SrrObservedPDO extends PDO
     public int $indexProbes = 0;
     public array $statements = [];
     public int $transactions = 0;
+    public string $refuseMintContractOnce = '';
+    public int $mintContractFaults = 0;
     private function observe(string $sql): void
     {
         $this->statements[] = $sql;
         if (str_contains($sql, 'information_schema.STATISTICS')) $this->indexProbes++;
+        if ($this->refuseMintContractOnce !== '' && preg_match(
+            '/SELECT\s+\*\s+FROM agents\s+WHERE id = \? AND tenant_id = \? AND is_archived = 0 FOR UPDATE/', $sql)) {
+            // Force real mint-time contract loss after the earlier admission check.
+            // The same-transaction fixture write must roll back with the mint savepoint.
+            if (!$this->inTransaction()) throw new LogicException('Mint fault requires a transaction');
+            $change = match ($this->refuseMintContractOnce) {
+                'unknown_platform' => "os_name='Managed endpoint'",
+                'capability_missing' => "capabilities_json='[]'",
+                default => throw new LogicException('Unknown synthetic mint fault'),
+            };
+            $this->refuseMintContractOnce = '';$this->mintContractFaults++;
+            parent::exec('UPDATE agents SET '.$change.' WHERE id=1');
+        }
         if ($this->failNeedle !== '' && str_contains($sql, $this->failNeedle)) {
             parent::exec("SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic private SQL and credential detail'");
         }

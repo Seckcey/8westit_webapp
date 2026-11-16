@@ -579,6 +579,11 @@ foreach(['legacy','stored_platform']as$layout){
                         $evidence=json_decode($row['reconcile_targets'],true,512,JSON_THROW_ON_ERROR);
                         $agent=array_values(array_filter($evidence,static fn(array $item):bool=>(int)$item['target']['agent_id']===1))[0]['agent'];
                         $lockedAgent=srm_row('agents',1);
+                        srm_check(mp_agent_job_decision($lockedAgent,'powershell')['ok']
+                            && ($layout!=='stored_platform' || ($lockedAgent['platform']==='windows'
+                                && $lockedAgent['os_name']==='Managed endpoint')),
+                            $label.': recovery fixture is explicitly compatible before mint',
+                            ['layout'=>$layout,'decision'=>mp_agent_job_decision($lockedAgent,'powershell')]);
                         foreach(['id','client_id','is_archived','agent_uid','auth_token_hash','isolated','os_name','agent_version','capabilities_json','platform']as$field)
                             srm_check(array_key_exists($field,$agent)===array_key_exists($field,$lockedAgent)
                                 && ($agent[$field]??null)===($lockedAgent[$field]??null),$label.': complete agent field '.$field,
@@ -599,9 +604,71 @@ foreach(['legacy','stored_platform']as$layout){
             $p->exec("UPDATE script_run_targets SET reason_code='capability_changed' WHERE run_id=$run AND agent_id=1");
             src_preview_review($probe,$run,'explicit '.($platform??'NULL').' platform cannot borrow Windows OS name',false,'capability_changed');
         }
+        // Brief 6: new intent with unknown/incompatible effective platform holds before mint.
+        $platformCases=$layout==='legacy'
+            ? [['Managed endpoint',null],['Windows Subsystem for Linux',null],['Linux',null]]
+            : [['Managed endpoint','unknown'],['Windows 11',null],['Windows 11','not-a-platform'],
+               ['Windows 11','linux'],['Linux','windows'],['Linux','linux']];
+        foreach($platformCases as[$os,$platform]){
+            src_reset();sra_approve();
+            $p->prepare('UPDATE agents SET os_name=? WHERE id=1')->execute([$os]);
+            if($layout==='stored_platform')$p->prepare('UPDATE agents SET platform=? WHERE id=1')->execute([$platform]);
+            $run=sra_seed();$agent=srm_row('agents',1);$decision=mp_agent_job_decision($agent,'powershell');
+            $label=$layout.' fresh platform '.($platform??'NULL/absent').' OS '.$os;
+            srm_check(!$decision['ok'],$label.': fixture is incompatible',['decision'=>$decision]);
+            $probe->statements=[];$probe->transactions=0;
+            $job=script_run_claim($probe,$agent);
+            srm_check($job===null && !$probe->inTransaction() && srm_targets($run)[0]['state']==='pending'
+                && srm_targets($run)[0]['reason_code']==='capability_changed'
+                && !str_contains(implode("\n",$probe->statements),'WHERE id = ? AND tenant_id = ? AND is_archived = 0'),
+                $label.': claim records a wait without reaching canonical mint',
+                ['decision'=>$decision,'statements'=>$probe->statements,'snapshot'=>srr_snapshot($run)]);
+            sra_empty($run,$label.': no child, repair or dispatch evidence');
+            src_preview_review($probe,$run,$label.' held',false,'capability_changed');
+            srr_held($run,$label);
+            $p->exec("UPDATE agents SET os_name='Windows 11' WHERE id=1");
+            if($layout==='stored_platform')$p->exec("UPDATE agents SET platform='windows' WHERE id=1");
+            src_preview_review($probe,$run,$label.' recovered',true,'');
+            srm_check(sra_claim()!==null,$label.': compatible recovery can dispatch',srr_snapshot($run));
+        }
     } finally {
         unset($probe);
         if($layout==='stored_platform')$p->exec('ALTER TABLE agents DROP COLUMN platform');
     }
+}
+
+// A defensive mint refusal uses the real contract, rolls back, and leaves the next run claimable.
+foreach(['unknown_platform','capability_missing']as$fault){
+    src_reset();sra_approve();$held=sra_seed();$healthy=sra_seed();$agent=srm_row('agents',1);
+    $probe=srr_connection();$probe->refuseMintContractOnce=$fault;
+    $job=script_run_claim($probe,$agent);
+    srm_check($probe->mintContractFaults===1 && !$probe->inTransaction() && $job!==null
+        && (int)srm_row('jobs',(int)$job['id'])['script_run_id']===$healthy
+        && srm_targets($held)[0]['state']==='pending' && srm_targets($held)[0]['reason_code']==='capability_changed'
+        && srm_targets($held)[0]['job_id']===null && srm_targets($held)[0]['sent_at']===null
+        && srm_row('agents',1)===$agent && srm_events($held,'dispatched')===0
+        && srm_events($held,'target_closed')===0 && srm_events($held,'paused')===0
+        && (int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===1
+        && (int)$p->query('SELECT COUNT(*) FROM repair_executions')->fetchColumn()===1
+        && (int)sra_script()['run_count']===1,
+        $fault.': real mint refusal rolls back and the same poll claims the next run',
+        ['faults'=>$probe->mintContractFaults,'held'=>srr_snapshot($held),'healthy'=>srr_snapshot($healthy)]);
+    srr_held($held,$fault.' after mint refusal');
+    script_run_receive($p,$agent,(int)$job['id'],'done',0,'synthetic result');
+    src_preview_review($probe,$held,$fault.' after mint recovery',true,'');
+    $recovered=sra_claim();
+    srm_check($recovered!==null && (int)srm_row('jobs',(int)$recovered['id'])['script_run_id']===$held,
+        $fault.': held intent remains recoverable',srr_snapshot($held));
+    unset($probe);
+}
+// Only contract refusals are waits: a SQL failure at the same mint read aborts and rolls back.
+src_reset();sra_approve();$held=sra_seed();$healthy=sra_seed();$before=[srr_snapshot($held),srr_snapshot($healthy)];
+$probe=srr_connection();$probe->failNeedle='WHERE id = ? AND tenant_id = ? AND is_archived = 0';
+try {script_run_claim($probe,srm_row('agents',1));throw new LogicException('Mint SQL failure hidden');}
+catch(PDOException $error){
+    srm_check((int)$error->errorInfo[1]===1644 && !$probe->inTransaction()
+        && $before===[srr_snapshot($held),srr_snapshot($healthy)],
+        'mint SQL error stays visible and does not become a capability wait',
+        ['held'=>srr_snapshot($held),'healthy'=>srr_snapshot($healthy)]);
 }
 unset($probe);src_reset();sra_switch(false);

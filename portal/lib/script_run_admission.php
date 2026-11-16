@@ -359,6 +359,13 @@ final class ScriptRunAdmission
                 $pdo->exec('RELEASE SAVEPOINT script_run_mint');
                 script_run_admission_wait($pdo, $run, $target, $wait->getMessage(), $now);
                 return ['job' => null];
+            } catch (MpJobContractRefused $refused) {
+                // Contract loss is a recoverable capability wait, never a poll failure
+                // or a fabricated script outcome. Keep database/audit errors visible.
+                $pdo->exec('ROLLBACK TO SAVEPOINT script_run_mint');
+                $pdo->exec('RELEASE SAVEPOINT script_run_mint');
+                script_run_admission_wait($pdo, $run, $target, 'capability_changed', $now);
+                return ['job' => null];
             } catch (ScriptRunRefused $refused) {
                 $pdo->exec('ROLLBACK TO SAVEPOINT script_run_mint');
                 $pdo->exec('RELEASE SAVEPOINT script_run_mint');

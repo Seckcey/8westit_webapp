@@ -126,6 +126,24 @@ test('per-run refusals roll back before isolation and never swallow database fai
   assert.match(source, /catch \(ScriptRunRefused \$refused\) \{\s*\$pdo->exec\('ROLLBACK TO SAVEPOINT script_run_mint'\)/);
 });
 
+test('mint contract loss holds the target without swallowing infrastructure failures', () => {
+  const mint = read('portal/lib/jobs.php');
+  const mintBody = mint.slice(mint.indexOf('function mp_job_insert'), mint.indexOf('function mp_job_active_tenant_effect'));
+  assert.match(mintBody, /SELECT \*\s+FROM agents\s+WHERE id = \? AND tenant_id = \? AND is_archived = 0 FOR UPDATE/);
+  assert.match(mintBody, /throw new MpJobContractRefused\('mp_job_insert: agent job contract refused '/);
+  const refusal = source.slice(source.indexOf('catch (MpJobContractRefused $refused)'),
+    source.indexOf('catch (ScriptRunRefused $refused)'));
+  assert.match(refusal, /ROLLBACK TO SAVEPOINT script_run_mint/);
+  assert.ok(refusal.indexOf('RELEASE SAVEPOINT script_run_mint') < refusal.indexOf('script_run_admission_wait('));
+  assert.match(refusal, /script_run_admission_wait\(\$pdo, \$run, \$target, 'capability_changed', \$now\)/);
+  assert.match(refusal, /return \['job' => null\]/);
+  assert.doesNotMatch(refusal, /getMessage|script_run_unavailable_target|script_run_finish|catch \((?:Throwable|PDOException|RuntimeException)/);
+  const cases = read('portal/tests/script_run_controls_mysql_cases.php');
+  for (const evidence of ['refuseMintContractOnce=$fault', "['unknown_platform','capability_missing']",
+    'claim records a wait without reaching canonical mint', 'same poll claims the next run',
+    'held intent remains recoverable', 'mint SQL error stays visible']) assert.ok(cases.includes(evidence), evidence);
+});
+
 test('admission SQL and races execute only inside the lifecycle scratch CI schema', () => {
   const cases = read('portal/tests/script_run_admission_mysql_cases.php');
   assert.match(cases, /getenv\('CI'\) !== 'true'/);

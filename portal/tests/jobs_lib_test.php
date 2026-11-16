@@ -75,12 +75,15 @@ final class CaptureStmt extends PDOStatement
     public function fetch(int $mode = PDO::FETCH_DEFAULT, int $cursorOrientation = PDO::FETCH_ORI_NEXT, int $cursorOffset = 0): mixed
     {
         if (stripos($this->rec['sql'], 'FROM agents') !== false && $this->pdo->agentFound) {
-            return [
+            $row = [
                 'id' => $this->rec['params'][0] ?? 1,
                 'os_name' => $this->pdo->agentOsName,
                 'capabilities_json' => $this->pdo->agentCapabilities,
                 'agent_version' => $this->pdo->agentVersion,
             ];
+            // Model real projection semantics: only a complete snapshot includes the optional column.
+            return preg_match('/SELECT\s+\*/i', $this->rec['sql']) === 1
+                ? $row + $this->pdo->agentPlatformFields : $row;
         }
         return false;
     }
@@ -95,6 +98,7 @@ final class CapturePdo extends PDO
     public string $agentOsName = 'Microsoft Windows 11 Pro';
     public string $agentCapabilities = '["powershell_jobs","action_patch_install"]';
     public string $agentVersion = '1.21.3';
+    public array $agentPlatformFields = [];
     public int|false $activeRepairJobId = false;
     public bool $failInsert = false;
     public bool $failCommit = false;
@@ -194,7 +198,7 @@ t('A: tenant lock, agent lock, then INSERT are the only statements', count($pdo-
 t('A: tenant is locked first', sqlnorm($pdo->executed[0]['sql']) === 'SELECT status FROM tenants WHERE id = ? FOR UPDATE'
     && $pdo->executed[0]['params'] === [7]);
 t('A: current non-archived ownership is locked second',
-    sqlnorm($pdo->executed[1]['sql']) === 'SELECT id, os_name, capabilities_json, agent_version, client_id FROM agents WHERE id = ? AND tenant_id = ? AND is_archived = 0 FOR UPDATE'
+    sqlnorm($pdo->executed[1]['sql']) === 'SELECT * FROM agents WHERE id = ? AND tenant_id = ? AND is_archived = 0 FOR UPDATE'
     && $pdo->executed[1]['params'] === [12, 7]);
 t('A: plain SQL is the historical four-column INSERT', $insert !== null
     && sqlnorm($insert['sql']) === 'INSERT INTO jobs (agent_id, created_by, job_type, payload) VALUES (?,?,?,?)');
@@ -298,6 +302,43 @@ $pdo->agentCapabilities = '[]';
 t('J2: Windows without the required capability is refused',
     runtime_throws(fn() => mp_job_insert($pdo, 12, 5, 'powershell', 'whoami')));
 t('J2: missing-capability refusal happens before INSERT', first_record($pdo, 'INSERT INTO jobs') === null);
+
+/* J2a. The canonical mint keeps optional stored-platform semantics and typed refusals. */
+foreach (['powershell', 'cmd'] as $type) {
+    foreach ([
+        ['legacy Windows', [], 'Windows 11', true],
+        ['legacy unknown', [], 'Managed endpoint', false],
+        ['stored Windows', ['platform'=>'windows'], 'Managed endpoint', true],
+        ['stored NULL', ['platform'=>null], 'Windows 11', false],
+        ['stored unknown', ['platform'=>'unknown'], 'Windows 11', false],
+        ['stored invalid', ['platform'=>'not-a-platform'], 'Windows 11', false],
+        ['stored Linux', ['platform'=>'linux'], 'Linux', false],
+        ['stored Windows conflicts with OS', ['platform'=>'windows'], 'Linux', false],
+        ['stored Linux conflicts with OS', ['platform'=>'linux'], 'Windows 11', false],
+    ] as [$label, $fields, $os, $allowed]) {
+        $pdo = new CapturePdo();
+        $pdo->agentPlatformFields = $fields;
+        $pdo->agentOsName = $os;
+        $refused = false;
+        try { mp_job_insert($pdo, 12, 5, $type, 'synthetic script'); }
+        catch (MpJobContractRefused $error) { $refused = true; }
+        t('J2a: '.$type.' '.$label.' agrees with the contract', $refused === !$allowed
+            && (first_record($pdo, 'INSERT INTO jobs') !== null) === $allowed);
+        t('J2a: '.$type.' '.$label.' closes only its owned transaction', !$pdo->inTransaction()
+            && $pdo->commits === ($allowed ? 1 : 0) && $pdo->rollbacks === ($allowed ? 0 : 1));
+    }
+}
+$pdo = new CapturePdo();
+$pdo->agentOsName = 'Managed endpoint';
+$pdo->agentPlatformFields = ['platform'=>'windows'];
+$pdo->agentCapabilities = '[]';
+$pdo->beginTransaction();$refused = false;
+try { mp_job_insert($pdo, 12, 5, 'powershell', 'synthetic script'); }
+catch (MpJobContractRefused $error) { $refused = true; }
+t('J2a: missing capability is typed and leaves the caller transaction for savepoint rollback',
+    $refused && $pdo->inTransaction() && $pdo->commits === 0 && $pdo->rollbacks === 0
+    && first_record($pdo, 'INSERT INTO jobs') === null);
+$pdo->rollBack();
 
 /* J3. RustDesk repair rechecks the locked version and serializes active-job deduplication. */
 $pdo = new CapturePdo();
