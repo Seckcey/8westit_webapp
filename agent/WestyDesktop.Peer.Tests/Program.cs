@@ -196,6 +196,52 @@ internal static class Program
         }
         var mixed = payload(); mixed["action"] = new Dictionary<string, object>();
         Refuses(() => parse(mixed), "invalid_response");
+
+        // A v2 command names its read, and a held poll says how long the server waited.
+        var later = new string('9', 32); DesktopContract.Clock.Bind(later);
+        long second = System.Diagnostics.Stopwatch.Frequency, at = second;
+        Func<Dictionary<string, object>> v2 = () =>
+        {
+            var value = payload(); var command = (Dictionary<string, object>)value["cua"];
+            command["contract"] = CuaCommand.VersionV2; command["session_id"] = later; command["method"] = "tools/call";
+            command["params_json"] = "{\"name\":\"click\",\"arguments\":{}}";
+            command["observe"] = new Dictionary<string, object> { ["params_json"] = "{\"name\":\"get_window_state\",\"arguments\":{}}", ["settle_ms"] = 350 };
+            return value;
+        };
+        // Each reply arrives a little later than the last, after a 100 ms round trip.
+        Func<Dictionary<string, object>, NativeReply> next = value =>
+        { at += second; return NativeTransport.ParseReply(json.Serialize(value), true, "poll", later, at, at + second / 10); };
+        var carried = next(v2());
+        Check(carried.cua.contract == CuaCommand.VersionV2 && carried.cua.observe.settle_ms == 350
+            && carried.cua.observe.params_json.Contains("get_window_state"), "a v2 command carries the read to run after its action");
+        var none = v2(); ((Dictionary<string, object>)none["cua"])["observe"] = null;
+        Check(next(none).cua.observe == null, "a v2 command without a read says so");
+        var unnamed = v2(); ((Dictionary<string, object>)unnamed["cua"]).Remove("observe");
+        Refuses(() => next(unnamed), "invalid_response");
+        var first = v2(); ((Dictionary<string, object>)first["cua"])["contract"] = CuaCommand.Version;
+        Refuses(() => next(first), "invalid_response");
+        foreach (var bad in new object[] { "read", 5, new Dictionary<string, object> { ["params_json"] = "{}" },
+            new Dictionary<string, object> { ["params_json"] = "{}", ["settle_ms"] = "350" },
+            new Dictionary<string, object> { ["params_json"] = 5, ["settle_ms"] = 350 },
+            new Dictionary<string, object> { ["params_json"] = "{}", ["settle_ms"] = 350, ["method"] = "tools/call" } })
+        {
+            var changed = v2(); ((Dictionary<string, object>)changed["cua"])["observe"] = bad;
+            Refuses(() => next(changed), "invalid_response");
+        }
+        Func<Dictionary<string, object>, object, long, NativeReply> waited = (value, held, roundTrip) =>
+        {
+            if (held != null) ((Dictionary<string, object>)value["desktop_clock"])["held_ms"] = held;
+            at += 10 * second;
+            return NativeTransport.ParseReply(json.Serialize(value), true, "poll", later, at, at + roundTrip * second / 1000);
+        };
+        Check(waited(v2(), 8000, 8100).cua != null, "a held poll charges only the network, so a long wait does not refuse the time sample");
+        Refuses(() => waited(v2(), null, 8100), "desktop_clock_invalid");
+        Refuses(() => waited(v2(), 9000, 8100), "desktop_clock_invalid");
+        Refuses(() => waited(v2(), -1, 8100), "desktop_clock_invalid");
+        Refuses(() => waited(v2(), 60001, 70000), "desktop_clock_invalid");
+        Refuses(() => waited(v2(), 1000, 4200), "desktop_clock_invalid");
+        Refuses(() => waited(v2(), "8000", 8100), "invalid_response");
+        DesktopContract.Clock.Bind(pairing);
     }
     private static void ShellWire()
     {

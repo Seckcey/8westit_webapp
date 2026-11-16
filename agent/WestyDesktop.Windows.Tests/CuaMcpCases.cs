@@ -148,6 +148,49 @@ internal static class CuaMcpCases
             var stopped = await CuaStep.Run(client, Command("get_window_state", "hang"), 60, stop.Token);
             Check(stopped.Result.state == "unknown" && stopped.DriverLost && child.WaitForExit(2000), "Stop during a read is never reported as a read that merely failed");
         }
+        // The read a v2 command carries: after the action, once, and never at the action's expense.
+        Func<string, object, CuaCommand> acting = (name, arguments) => new CuaCommand { contract = CuaCommand.VersionV2,
+            permissions = new CuaPermissions { browser = true, desktop = true, launch = true },
+            method = "tools/call", params_json = Json.Serialize(new { name, arguments }) };
+        Func<CuaCommand, string, string, int, CuaCommand> reading = (command, tool, value, settle) =>
+        { command.observe = new CuaObserve { params_json = Json.Serialize(new { name = tool, arguments = new { value } }), settle_ms = settle }; return command; };
+        Func<object, string> seen = observation => observation is Dictionary<string, object> fields && fields["structuredContent"] is Dictionary<string, object> content
+            ? content["value"] as string : null;
+        using (var client = Start(out var child))
+        {
+            await client.Initialize(CancellationToken.None);
+            var started = Stopwatch.StartNew();
+            var both = await CuaStep.Run(client, reading(acting("echo", new { value = "acted" }), "get_window_state", "screen", 200), 60, CancellationToken.None);
+            Check(both.Result.state == "returned" && !both.DriverLost && seen(both.Result.response) == "acted" && seen(both.Result.Observation) == "screen"
+                && started.ElapsedMilliseconds >= 190, "the read runs after the action and its settle time, and both come back together");
+            Check(both.Result.Wire().Count == 10 && seen(both.Result.Wire()["observation"]) == "screen", "the v2 result carries the read on the wire");
+            var failed = await CuaStep.Run(client, reading(acting("background_failure", new { value = "" }), "get_window_state", "screen", 0), 60, CancellationToken.None);
+            Check(failed.Result.state == "returned" && CuaMcpClient.IsError(failed.Result.response) && failed.Result.Observation == null && !failed.DriverLost,
+                "an action the driver reported as failed is not followed by a read");
+            var acted = await CuaStep.Run(client, reading(acting("echo", new { value = "acted" }), "click", "second action", 0), 60, CancellationToken.None);
+            Check(acted.Result.state == "returned" && acted.Result.Observation == null && !acted.DriverLost, "a read slot can never run a second action");
+            var browser = reading(acting("echo", new { pid = Process.GetCurrentProcess().Id, value = "acted" }), "get_browser_state", "page", 0);
+            browser.permissions = new CuaPermissions { browser = false, desktop = true, launch = true };
+            var denied = await CuaStep.Run(client, browser, 60, CancellationToken.None);
+            Check(denied.Result.state == "returned" && denied.Result.Observation == null && !denied.DriverLost && client.Alive,
+                "the person's browser Deny refuses the read and leaves the action's result alone");
+            using (var stop = new CancellationTokenSource(150))
+            {
+                var halted = await CuaStep.Run(client, reading(acting("echo", new { value = "acted" }), "get_window_state", "screen", 3000), 60, stop.Token);
+                Check(halted.Result.state == "returned" && halted.Result.Observation == null && !halted.DriverLost && client.Alive,
+                    "Stop during the settle time sends no read and leaves the driver to the normal cleanup");
+            }
+            var hung = await CuaStep.Run(client, reading(acting("echo", new { value = "acted" }), "get_window_state", "hang", 0), 60, CancellationToken.None, TimeSpan.FromMilliseconds(150));
+            Check(hung.Result.state == "returned" && seen(hung.Result.response) == "acted" && hung.Result.Observation == null && hung.DriverLost && child.WaitForExit(2000),
+                "a read that does not answer costs only the read: the action's result still returns");
+        }
+        var late = reading(acting("echo", new { value = "acted" }), "get_window_state", "screen", 0);
+        using (var client = Start(out var child))
+        {
+            await client.Initialize(CancellationToken.None);
+            var short1 = await CuaStep.Run(client, late, 1, CancellationToken.None);
+            Check(short1.Result.state == "returned" && short1.Result.Observation == null && !short1.DriverLost, "a command with no time left for a read returns the action alone");
+        }
     }
     public static int Fake()
     {

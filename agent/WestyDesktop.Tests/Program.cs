@@ -180,6 +180,63 @@ internal static class Program
             isolated.Sample(Id('c'), actual, 1000, 1000);
             Check(isolated.Now == actual / 1000, "authenticated time tolerates either direction of local wall-clock skew");
         }
+        // A held poll: the server waited 8 seconds and the network took 100 ms.
+        var heldClock = new DesktopServerClock(() => 100000, 1000); heldClock.Bind(Id('a'));
+        heldClock.SampleHeld(Id('a'), serverMilliseconds, 91900, 100000, 8000);
+        Check(heldClock.Now == (serverMilliseconds + 100) / 1000 && heldClock.Now != (serverMilliseconds + 8100) / 1000,
+            "a held poll charges only the network part of its round trip, so waiting never moves the task clock");
+        foreach (var bad in new[] { new long[] { 91900, 100000, 9000 }, new long[] { 91900, 100000, -1 }, new long[] { 30000, 100000, 60001 },
+            new long[] { 95800, 100000, 1000 }, new long[] { 100000, 91900, 0 } })
+        {
+            var refused = false;
+            try { heldClock.SampleHeld(Id('a'), serverMilliseconds, bad[0], bad[1], bad[2]); } catch (InvalidOperationException) { refused = true; }
+            Check(refused && heldClock.Now == (serverMilliseconds + 100) / 1000, "a wait longer than the round trip, out of range, or hiding a slow network is refused without moving the clock");
+        }
+        Func<Dictionary<string, object>, Dictionary<string, object>> reply = clock => new Dictionary<string, object> { ["ok"] = true, ["state"] = "active", ["desktop_clock"] = clock };
+        Check(WireValidation.Reply(reply(new Dictionary<string, object> { ["version"] = 1, ["server_unix_ms"] = serverMilliseconds, ["held_ms"] = 8000 }))
+            && WireValidation.Reply(reply(new Dictionary<string, object> { ["version"] = 1, ["server_unix_ms"] = serverMilliseconds })),
+            "the desktop clock of a held poll may say how long the server waited");
+        foreach (var clock in new[] { new Dictionary<string, object> { ["version"] = 1, ["server_unix_ms"] = serverMilliseconds, ["held_ms"] = "8000" },
+            new Dictionary<string, object> { ["version"] = 1, ["server_unix_ms"] = serverMilliseconds, ["other"] = 1 },
+            new Dictionary<string, object> { ["version"] = 1, ["server_unix_ms"] = serverMilliseconds, ["held_ms"] = 8000, ["other"] = 1 } })
+            Check(!WireValidation.Reply(reply(clock)), "any other clock field is refused");
+        Check(!WireValidation.Reply(new Dictionary<string, object> { ["ok"] = true, ["state"] = "claimed",
+            ["shell_clock"] = new Dictionary<string, object> { ["version"] = 1, ["server_unix_ms"] = serverMilliseconds, ["held_ms"] = 8000 } }),
+            "only the desktop clock may carry a wait");
+
+        // The v2 command and its result.
+        var read = new CuaObserve { params_json = "{\"name\":\"get_window_state\",\"arguments\":{}}", settle_ms = 350 };
+        CuaCommand V2(CuaObserve observe = null) { var c = Command(); c.contract = CuaCommand.VersionV2; c.observe = observe; return c; }
+        Check(V2().Valid(Grant(), Now) && V2(read).Valid(Grant(), Now) && Command().Valid(Grant(), Now), "a v2 command is valid with or without its read, and v1 is unchanged");
+        var withRead = Command(); withRead.observe = read;
+        Check(!withRead.Valid(Grant(), Now), "a v1 command cannot carry a read");
+        var listed = V2(read); listed.method = "tools/list";
+        Check(!listed.Valid(Grant(), Now), "only a tool call can carry a read");
+        foreach (var bad in new[] { new CuaObserve { params_json = null, settle_ms = 0 }, new CuaObserve { params_json = "{}", settle_ms = -1 },
+            new CuaObserve { params_json = "{}", settle_ms = 3001 }, new CuaObserve { params_json = new string('x', 60001), settle_ms = 0 } })
+            Check(!V2(bad).Valid(Grant(), Now), "an unusable read makes the whole command invalid");
+        Dictionary<string, object> wire(string contract) => new Dictionary<string, object> { ["contract"] = contract, ["session_id"] = Id('a'), ["task_id"] = Id('b'),
+            ["epoch"] = Id('d'), ["action_id"] = Id('e'), ["method"] = "tools/call", ["params_json"] = "{}", ["expires_at"] = Now + 60,
+            ["permissions"] = new Dictionary<string, object> { ["browser"] = true, ["desktop"] = true, ["launch"] = true } };
+        var readWire = new Dictionary<string, object> { ["params_json"] = "{}", ["settle_ms"] = 350 };
+        var v2Wire = wire(CuaCommand.VersionV2); v2Wire["observe"] = readWire;
+        var v2None = wire(CuaCommand.VersionV2); v2None["observe"] = null;
+        Check(CuaCommand.Wire(wire(CuaCommand.Version)) && CuaCommand.Wire(v2Wire) && CuaCommand.Wire(v2None), "both command shapes are accepted on the wire");
+        var v1Read = wire(CuaCommand.Version); v1Read["observe"] = readWire;
+        var v2Extra = wire(CuaCommand.VersionV2); v2Extra["observe"] = null; v2Extra["untrusted"] = true;
+        var v2BadRead = wire(CuaCommand.VersionV2); v2BadRead["observe"] = new Dictionary<string, object> { ["params_json"] = "{}", ["settle_ms"] = "350" };
+        Check(!CuaCommand.Wire(wire(CuaCommand.VersionV2)) && !CuaCommand.Wire(v1Read) && !CuaCommand.Wire(v2Extra) && !CuaCommand.Wire(v2BadRead),
+            "a v2 command must name its read, a v1 command must not, and nothing else may ride along");
+        var answer = new Dictionary<string, object> { ["isError"] = false };
+        var plain = CuaResult.For(Command(), "returned", answer); plain.Observation = answer;
+        Check(plain.contract == CuaCommand.Version && plain.Wire().Count == 9 && !plain.Wire().ContainsKey("observation"),
+            "a v1 result keeps its nine fields and never gains an observation");
+        var both = CuaResult.For(V2(read), "returned", answer); both.Observation = answer;
+        Check(both.contract == CuaCommand.VersionV2 && both.Wire().Count == 10 && ReferenceEquals(both.Wire()["observation"], answer)
+            && ReferenceEquals(both.Wire()["response"], answer), "a v2 result answers in its command's contract and carries the read");
+        var uncertain = CuaResult.For(V2(read), "unknown", reason: "cua_interrupted"); uncertain.Observation = answer;
+        Check(uncertain.Wire().ContainsKey("observation") && uncertain.Wire()["observation"] == null && uncertain.Wire()["response"] == null,
+            "a result that did not return never carries a read");
 
         var gate = new SessionGate(); var expected = Grant(); gate.StartAuthorizedTask(expected, Now);
         expected.epoch = Id('f'); Check(gate.Grant.epoch == Id('d'), "grant is copied, not model mutable");

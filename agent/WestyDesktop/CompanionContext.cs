@@ -32,6 +32,8 @@ namespace EightWest.Desktop
         private long lastLeaseCheck;
         private int refusedChecks;
         private const string ControlNotice = "Westy is working on your request. Stop at any time with Ctrl+Alt+F12.";
+        // The server holds an idle poll no longer than this. Well inside the 15-second request limit.
+        private const int HeldPollMilliseconds = 8000;
         private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 1000 };
         private readonly System.Windows.Forms.Timer leaseTimer = new System.Windows.Forms.Timer { Interval = 500 };
         private readonly System.Windows.Forms.Timer launchTimer = new System.Windows.Forms.Timer { Interval = 200 };
@@ -41,6 +43,13 @@ namespace EightWest.Desktop
         private bool inventoryReporting;
         private WebView2 web;
         private bool connected, polling, exiting, checkingLease, connecting, chatFailed;
+        // This server accepted westy-cua-v2: it holds the idle poll of a running task until work
+        // arrives, and may send one read with an action. An older server gets one-second polls.
+        private bool serverWaits;
+        // True only while a held poll is waiting on the server with nothing to do. Terminal and
+        // shell polls go ahead during that wait; they still stay out of a poll that is working.
+        private bool holding;
+        private bool PollBusy => polling && !holding;
         private bool desktopActionInFlight;
         private string declinedTask;
         private readonly ShellPolicy shellPolicy = ShellPolicy.Load();
@@ -261,7 +270,11 @@ namespace EightWest.Desktop
                 Stop("connection_lost");
                 await cuaCleanup;
                 await transport.Connect(shutdown.Token);
-                await transport.Send("cua_ready", new { version = CuaCommand.Version }, shutdown.Token);
+                // Offer the newer engine first. A server that does not know it refuses the request
+                // as invalid and is then told the first version, exactly as before.
+                try { await transport.Send("cua_ready", new { version = CuaCommand.VersionV2 }, shutdown.Token); serverWaits = true; }
+                catch (InvalidOperationException refused) when (refused.Message == "invalid_request")
+                { serverWaits = false; await transport.Send("cua_ready", new { version = CuaCommand.Version }, shutdown.Token); }
                 chatFailed = false;
                 try { await OpenChat(); if (chatFailed) throw new InvalidOperationException("chat_unavailable"); }
                 catch { throw new InvalidOperationException("webview_unavailable"); }
@@ -352,6 +365,7 @@ namespace EightWest.Desktop
             polling = true;
             DesktopGrant expected = null;
             var deliveringResult = false;
+            var again = false;
             try
             {
                 if (gate.Grant != null && gate.Grant.expires_at <= DesktopContract.Now) Stop("task_expired");
@@ -360,9 +374,24 @@ namespace EightWest.Desktop
                 // or an old poll cannot restore input after an interruption.
                 if (gate.ConnectionInterrupted) return;
                 expected = gate.Grant;
-                var reply = await transport.Send("poll", new { clock_version = 1 }, shutdown.Token);
+                // While a task runs, ask the server to hold this poll until an action is queued
+                // or the task changes. The action then starts at once, not on the next tick.
+                var wait = serverWaits && gate.Active;
+                var asked = Stopwatch.GetTimestamp();
+                NativeReply reply;
+                holding = wait;
+                try
+                {
+                    reply = await transport.Send("poll", wait ? (object)new { clock_version = 1, wait_ms = HeldPollMilliseconds }
+                        : new { clock_version = 1 }, shutdown.Token);
+                }
+                finally { holding = false; }
                 if (exiting || !connected) return;
                 health.Confirmed();
+                // Ask again at once after a poll the server really held. One that came straight
+                // back with nothing leaves the next poll to the one-second timer, so a server
+                // that is not holding is never asked in a tight loop.
+                var held = wait && (Stopwatch.GetTimestamp() - asked) * 1000 / Stopwatch.Frequency >= 900;
                 if (reply.state == "revoked" || reply.state == "expired")
                 { Disconnect(reply.state); return; }
                 if (reply.state == "stopped") { if (gate.Active) Stop(reply.state); return; }
@@ -417,8 +446,10 @@ namespace EightWest.Desktop
                     // No replay after Stop, loss of authority or an uncertain RPC.
                     if (!gate.Matches(expected)) return;
                     deliveringResult = true;
-                    await transport.Send("cua_result", result, shutdown.Token);
+                    await transport.Send("cua_result", result.Wire(), shutdown.Token);
                     if (result.state == "unknown") Stop("result_unknown");
+                    // The next action can be queued any moment now: wait for it on the server.
+                    held = wait;
                 }
                 else if (reply.LegacyDesktopRequested)
                 {
@@ -427,6 +458,8 @@ namespace EightWest.Desktop
                     Stop("session_unavailable");
                     status.Text = "This task needs the current computer tools. Westy can start a fresh task.";
                 }
+                // Reached only when this poll ended without an error or an early return.
+                again = held;
             }
             catch (Exception) when (expected != null && !gate.Matches(expected))
             {
@@ -468,7 +501,14 @@ namespace EightWest.Desktop
                 CompanionDiagnostics.Record("poll", "disconnected", expected?.task_id, error);
                 if (!exiting) Disconnect(error.Message);
             }
-            finally { desktopActionInFlight = false; polling = false; if (!exiting) UpdateConnect(); }
+            finally
+            {
+                desktopActionInFlight = false; polling = false; if (!exiting) UpdateConnect();
+                // Only a poll that ended without an error asks again here; every failure path
+                // above leaves the next poll to the timer.
+                if (again && !exiting && connected && gate.Active && !shutdown.IsCancellationRequested)
+                    SynchronizationContext.Current?.Post(async _ => await Poll(), null);
+            }
         }
 
         // The driver for this task: the one started when the task was activated, or a new one.
@@ -638,7 +678,7 @@ namespace EightWest.Desktop
         }
         private async Task PollTerminal()
         {
-            if (!connected || !paired || terminalPolling || terminalRequests >= 20 || shellPolling || polling || checkingLease || shutdown.IsCancellationRequested
+            if (!connected || !paired || terminalPolling || terminalRequests >= 20 || shellPolling || PollBusy || checkingLease || shutdown.IsCancellationRequested
                 || !DesktopEnvironment.IsDefaultDesktop()) return;
             terminalPolling = true;
             terminalRequests++;
@@ -674,7 +714,7 @@ namespace EightWest.Desktop
         }
         private async Task PollShell()
         {
-            if(!connected || checksPaused || shellPolling || polling || checkingLease || shutdown.IsCancellationRequested||!DesktopEnvironment.IsDefaultDesktop())return;
+            if(!connected || checksPaused || shellPolling || PollBusy || checkingLease || shutdown.IsCancellationRequested||!DesktopEnvironment.IsDefaultDesktop())return;
             shellPolling=true;
             ShellCommand candidate=null;var journalAttempted=false;
             try

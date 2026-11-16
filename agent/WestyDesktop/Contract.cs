@@ -46,6 +46,16 @@ namespace EightWest.Desktop
                 epochMilliseconds = candidate; anchor = received; sampled = true;
             }
         }
+        // A held poll: the server waited heldMilliseconds before it answered and took its time
+        // sample as the answer left. Only the rest of the round trip was the network, so only
+        // the rest is charged. The server's own wait can never exceed the whole round trip.
+        public void SampleHeld(string expectedPairing, long serverMilliseconds, long started, long received, long heldMilliseconds)
+        {
+            if (heldMilliseconds < 0 || heldMilliseconds > 60000 || received < started
+                || heldMilliseconds > (received - started) * 1000d / frequency)
+                throw new InvalidOperationException("desktop_clock_invalid");
+            Sample(expectedPairing, serverMilliseconds, started + (long)(heldMilliseconds * (frequency / 1000d)), received);
+        }
         public long Now
         {
             get

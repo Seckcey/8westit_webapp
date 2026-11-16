@@ -228,7 +228,9 @@ namespace EightWest.Desktop
                 throw new InvalidOperationException("native_pairing_changed");
             if(operation=="poll")
             {
-                if(result.desktop_clock!=null)DesktopContract.Clock.Sample(pairing,result.desktop_clock.server_unix_ms,started,received);
+                // A held poll says how long the server waited; only the rest was the network.
+                if(result.desktop_clock?.held_ms!=null)DesktopContract.Clock.SampleHeld(pairing,result.desktop_clock.server_unix_ms,started,received,result.desktop_clock.held_ms.Value);
+                else if(result.desktop_clock!=null)DesktopContract.Clock.Sample(pairing,result.desktop_clock.server_unix_ms,started,received);
                 else if(result.grant?.contract==DesktopContract.ControlVersion||result.cua!=null)
                     throw new InvalidOperationException("desktop_clock_invalid");
             }

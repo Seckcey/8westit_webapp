@@ -7,6 +7,8 @@ namespace EightWest.Desktop
     {
         public int version { get; set; }
         public long server_unix_ms { get; set; }
+        // Only in the desktop clock of a held poll: how long the server waited before answering.
+        public long? held_ms { get; set; }
     }
 
     // The authenticated response supplies time. The local wall clock never
