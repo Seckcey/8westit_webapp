@@ -241,7 +241,51 @@ internal static class Program
         Refuses(() => waited(v2(), 60001, 70000), "desktop_clock_invalid");
         Refuses(() => waited(v2(), 1000, 4200), "desktop_clock_invalid");
         Refuses(() => waited(v2(), "8000", 8100), "invalid_response");
+        // A held poll carries no work. It says "again", and the next poll claims on a fresh request.
+        Func<object, Dictionary<string, object>> changed2 = flag =>
+        { var value = payload(); value.Remove("cua"); value["again"] = flag; return value; };
+        Check(next(changed2(true)).again && !next(changed2(false)).again && !next(none).again, "a held poll may say that something changed");
+        Refuses(() => next(changed2("yes")), "invalid_response");
         DesktopContract.Clock.Bind(pairing);
+
+        // A server rolled back to a release without the held poll refuses the waiting form.
+        var sent = new List<string>();
+        Func<string, Func<object, Task<NativeReply>>> server = refusal => data =>
+        {
+            var wire = json.Serialize(data); sent.Add(wire);
+            if (refusal != null && wire.Contains("wait_ms")) throw new InvalidOperationException(refusal);
+            return Task.FromResult(new NativeReply { ok = true, state = "active" });
+        };
+        var current = HeldPoll.Send(server(null), true, 8000).GetAwaiter().GetResult();
+        Check(current.Waits && current.Reply.state == "active" && sent.Count == 1 && sent[0].Contains("\"wait_ms\":8000") && sent[0].Contains("\"clock_version\":1"),
+            "a server that holds polls is asked once, in the waiting form");
+        sent.Clear();
+        var rolledBack = HeldPoll.Send(server("invalid_request"), true, 8000).GetAwaiter().GetResult();
+        Check(!rolledBack.Waits && rolledBack.Reply.state == "active" && sent.Count == 2 && !sent[1].Contains("wait_ms") && sent[1].Contains("\"clock_version\":1"),
+            "after a server rollback the plain poll is sent at once in place of the refused one, and the task carries on");
+        sent.Clear();
+        var plain = HeldPoll.Send(server("invalid_request"), false, 8000).GetAwaiter().GetResult();
+        Check(!plain.Waits && sent.Count == 1 && !sent[0].Contains("wait_ms"), "an older server is only ever sent the plain poll");
+        foreach (var reason in new[] { "identity_unavailable", "unauthorized", "task_changed" })
+        {
+            sent.Clear();
+            Refuses(() => HeldPoll.Send(server(reason), true, 8000).GetAwaiter().GetResult(), reason);
+            Check(sent.Count == 1, "any other refusal of a held poll is not retried: " + reason);
+        }
+        sent.Clear();
+        Func<object, Task<NativeReply>> down = data => { sent.Add(json.Serialize(data)); throw new InvalidOperationException("invalid_request"); };
+        Refuses(() => HeldPoll.Send(down, true, 8000).GetAwaiter().GetResult(), "invalid_request");
+        Check(sent.Count == 2, "a plain poll that is refused too is not sent a third time");
+
+        var streak = 0;
+        Check(HeldPoll.AskAgain(true, false, 8000, ref streak) && streak == 0, "a poll the server held is followed by the next at once");
+        Check(!HeldPoll.AskAgain(true, false, 40, ref streak) && streak == 0, "a poll that came straight back with nothing waits for the timer");
+        Check(HeldPoll.AskAgain(true, true, 40, ref streak) && HeldPoll.AskAgain(true, true, 40, ref streak) && streak == 2,
+            "a poll cut short because something changed is followed at once");
+        Check(!HeldPoll.AskAgain(true, true, 40, ref streak) && !HeldPoll.AskAgain(true, true, 40, ref streak),
+            "a server that keeps saying again with nothing to do is not asked in a tight loop");
+        Check(HeldPoll.AskAgain(true, false, 900, ref streak) && streak == 0 && HeldPoll.AskAgain(true, true, 40, ref streak), "a real wait starts the count again");
+        Check(!HeldPoll.AskAgain(false, true, 8000, ref streak) && streak == 0, "a server that does not hold polls is never asked early");
     }
     private static void ShellWire()
     {

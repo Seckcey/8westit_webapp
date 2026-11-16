@@ -31,6 +31,7 @@ namespace EightWest.Desktop
         private readonly ConnectionHealth health = new ConnectionHealth();
         private long lastLeaseCheck;
         private int refusedChecks;
+        private int shortAgains;
         private const string ControlNotice = "Westy is working on your request. Stop at any time with Ctrl+Alt+F12.";
         // The server holds an idle poll no longer than this. Well inside the 15-second request limit.
         private const int HeldPollMilliseconds = 8000;
@@ -378,20 +379,25 @@ namespace EightWest.Desktop
                 // or the task changes. The action then starts at once, not on the next tick.
                 var wait = serverWaits && gate.Active;
                 var asked = Stopwatch.GetTimestamp();
-                NativeReply reply;
+                HeldPoll.Outcome polled;
                 holding = wait;
-                try
-                {
-                    reply = await transport.Send("poll", wait ? (object)new { clock_version = 1, wait_ms = HeldPollMilliseconds }
-                        : new { clock_version = 1 }, shutdown.Token);
-                }
+                try { polled = await HeldPoll.Send(data => transport.Send("poll", data, shutdown.Token), wait, HeldPollMilliseconds); }
                 finally { holding = false; }
+                var reply = polled.Reply;
+                if (wait && !polled.Waits)
+                {
+                    // This server no longer knows the held poll: it was rolled back to an older
+                    // release. The plain poll was sent in its place, and is used from now on.
+                    serverWaits = false; wait = false;
+                    CompanionDiagnostics.Record("poll", "hold_unsupported", expected?.task_id);
+                }
                 if (exiting || !connected) return;
                 health.Confirmed();
-                // Ask again at once after a poll the server really held. One that came straight
-                // back with nothing leaves the next poll to the one-second timer, so a server
-                // that is not holding is never asked in a tight loop.
-                var held = wait && (Stopwatch.GetTimestamp() - asked) * 1000 / Stopwatch.Frequency >= 900;
+                // Ask again at once after a poll the server really held, or one it cut short to
+                // say that something changed. A poll that came straight back with nothing leaves
+                // the next one to the one-second timer, so a server that is not holding is never
+                // asked in a tight loop.
+                var held = HeldPoll.AskAgain(wait, reply.again, (Stopwatch.GetTimestamp() - asked) * 1000 / Stopwatch.Frequency, ref shortAgains);
                 if (reply.state == "revoked" || reply.state == "expired")
                 { Disconnect(reply.state); return; }
                 if (reply.state == "stopped") { if (gate.Active) Stop(reply.state); return; }
@@ -449,7 +455,7 @@ namespace EightWest.Desktop
                     await transport.Send("cua_result", result.Wire(), shutdown.Token);
                     if (result.state == "unknown") Stop("result_unknown");
                     // The next action can be queued any moment now: wait for it on the server.
-                    held = wait;
+                    held = wait; shortAgains = 0;
                 }
                 else if (reply.LegacyDesktopRequested)
                 {

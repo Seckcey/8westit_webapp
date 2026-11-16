@@ -15,7 +15,7 @@ namespace EightWest.Desktop
             {
                 var operations = new[] { "poll", "lease", "connection", "activate", "result", "stop", "cua", "cua_ready", "cua_result" };
                 var reasons = new[] { "http_failure", "connection_interrupted", "action_interrupted", "task_stopped", "disconnected", "recovered", "cleanup_unconfirmed", "runtime_unavailable",
-                    "missed", "refused", "read_failed" };
+                    "missed", "refused", "read_failed", "hold_unsupported" };
                 var line = DateTime.UtcNow.ToString("O") + " operation=" + (operations.Contains(operation) ? operation : "other")
                     + " reason=" + (reasons.Contains(reason) ? reason : "unclassified")
                     + (DesktopContract.IsId(task) ? " task=" + task : "")

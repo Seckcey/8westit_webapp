@@ -21,7 +21,7 @@ namespace EightWest.Desktop
         }
         public static bool Reply(IDictionary<string, object> value)
         {
-            var keys = new[] { "ok", "reason", "state", "grant", "action", "cua", "observe", "windows", "observation_request_id", "task_id", "epoch", "shell", "shell_clock", "desktop_clock" };
+            var keys = new[] { "ok", "reason", "state", "grant", "action", "cua", "observe", "windows", "observation_request_id", "task_id", "epoch", "shell", "shell_clock", "desktop_clock", "again" };
             if (value == null || value.Keys.Except(keys).Any() || !value.TryGetValue("ok", out var ok) || !(ok is bool)) return false;
             if (value.TryGetValue("action", out var action) && action != null && !(action is IDictionary<string, object>)) return false;
             if (value.TryGetValue("cua", out var cua) && cua != null && !CuaCommand.Wire(cua as IDictionary<string, object>)) return false;
@@ -38,6 +38,7 @@ namespace EightWest.Desktop
                     || !sample.TryGetValue("server_unix_ms",out var time) || !(time is long || time is int)
                     || held && !(sample["held_ms"] is int))return false;
             }
+            if (value.TryGetValue("again", out var again) && !(again is bool)) return false;
             if (value.TryGetValue("observe", out var observe) && !(observe is bool)) return false;
             if (value.TryGetValue("windows", out var windows) && !(windows is bool)) return false;
             foreach (var key in new[] { "state", "reason", "observation_request_id", "task_id", "epoch" })

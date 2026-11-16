@@ -68,6 +68,8 @@ namespace EightWest.Desktop
         public ShellCommand shell { get; set; }
         public ShellClock shell_clock { get; set; }
         public ShellClock desktop_clock { get; set; }
+        // Only on a held poll: something changed while the server waited, so poll again now.
+        public bool again { get; set; }
         public ConnectionLease connection { get; set; }
         internal TerminalReply Terminal { get; set; }
     }
@@ -254,6 +256,38 @@ namespace EightWest.Desktop
         }
         public void Disconnect() { lifetime?.Disconnect(); lifetime = null; pairing = null; }
         public void Dispose() { Disconnect(); client.Dispose(); }
+    }
+
+    // The poll of a running task. A server that accepted westy-cua-v2 holds it until something
+    // changes. A held poll never carries work: it says "again", and the next poll claims the
+    // work on a fresh request.
+    internal static class HeldPoll
+    {
+        internal sealed class Outcome { internal NativeReply Reply; internal bool Waits; }
+
+        // If the server is rolled back to a release that does not know the waiting form, it
+        // refuses it as an invalid request. The plain poll is then sent at once, in its place,
+        // so the task carries on with one-second polls. Any other refusal is the caller's.
+        internal static async Task<Outcome> Send(Func<object, Task<NativeReply>> send, bool wait, int milliseconds)
+        {
+            if (wait)
+            {
+                try { return new Outcome { Reply = await send(new { clock_version = 1, wait_ms = milliseconds }), Waits = true }; }
+                catch (InvalidOperationException refused) when (refused.Message == "invalid_request") { }
+            }
+            return new Outcome { Reply = await send(new { clock_version = 1 }), Waits = false };
+        }
+
+        // Whether to poll again at once and not on the next one-second tick: after a poll the
+        // server held for a real wait, or one it cut short to say something changed. A server
+        // that keeps saying "again" with nothing to do is believed twice in a row, no more.
+        internal static bool AskAgain(bool waits, bool again, long elapsedMilliseconds, ref int shortAgains)
+        {
+            if (!waits) { shortAgains = 0; return false; }
+            if (elapsedMilliseconds >= 900) { shortAgains = 0; return true; }
+            if (!again) { shortAgains = 0; return false; }
+            return ++shortAgains <= 2;
+        }
     }
 
     internal static class BrokerPipe

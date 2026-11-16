@@ -203,6 +203,10 @@ internal static class Program
         Check(!WireValidation.Reply(new Dictionary<string, object> { ["ok"] = true, ["state"] = "claimed",
             ["shell_clock"] = new Dictionary<string, object> { ["version"] = 1, ["server_unix_ms"] = serverMilliseconds, ["held_ms"] = 8000 } }),
             "only the desktop clock may carry a wait");
+        Check(WireValidation.Reply(new Dictionary<string, object> { ["ok"] = true, ["state"] = "active", ["again"] = true })
+            && !WireValidation.Reply(new Dictionary<string, object> { ["ok"] = true, ["state"] = "active", ["again"] = "true" })
+            && !WireValidation.Reply(new Dictionary<string, object> { ["ok"] = true, ["state"] = "active", ["again"] = 1 }),
+            "a held poll may say again, and only as a plain true or false");
 
         // The v2 command and its result.
         var read = new CuaObserve { params_json = "{\"name\":\"get_window_state\",\"arguments\":{}}", settle_ms = 350 };
