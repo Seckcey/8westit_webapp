@@ -2,9 +2,9 @@
 /**
  * Administrator notice for a silently refused SNMP health gate.
  *
- * snmp_foundation_settings() fails closed: while ongoing health monitoring is admitted, any extra
- * network_snmp switch without its required admission turns polling off. This must not be
- * silent. This file only reads and explains; it never changes a gate, a config file or a row.
+ * While ongoing health monitoring is admitted, port listing/link mapping without their opt-ins
+ * turn polling off. Notification opt-in mismatches are non-blocking gate warnings. This file only
+ * explains health blockers; it never changes a gate, a config file or a row.
  */
 declare(strict_types=1);
 require_once __DIR__.'/snmp_health_pilot.php';

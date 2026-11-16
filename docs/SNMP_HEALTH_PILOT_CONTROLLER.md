@@ -82,9 +82,11 @@ the devices that their respective steps opt in.
 ### What silently stops health checks
 
 While ongoing monitoring is admitted, the effective gate turns polling off for every device if
-v2c is on, if port listing, link mapping, availability alerts or interface rules is on
-without its own admission opt-in, if rules lack interface collection for the same devices, if
-`polling_enabled` is off, or if the credential key is missing. Discovery can run beside a valid
+v2c is on, if port listing or link mapping is on without its own admission opt-in,
+if `polling_enabled` is off, or if the credential key is missing. A literal-true availability-alert
+or interface-rule switch without its opt-in reports the non-blocking warning `on_without_opt_in`.
+Opted-in rules without interface collection report `interfaces_required`; health also continues.
+Notification consumers still require their own device opt-ins. Discovery can run beside a valid
 ongoing admission through the existing client-consent path. Administrators
 of the owning tenant see a warning on Network, Network monitoring and the Health board naming the
 switch. The `audit` and `audit-monitoring` receipts carry the same `monitoring_gate` status and
@@ -290,6 +292,8 @@ tables. No rule or notification policy is created or changed by the controller. 
 policies and `alerts.enabled` remain in force. The sample defaults are true; actual admission
 must still be established through these steps. Starts, audits and post-start verification without
 an admission remain strict, including finite-pilot starts.
+The enable receipt's `runtime_after.ok` also requires strict notification opt-in checks, even when
+an unrelated hand-flipped notification switch only warns during ongoing health polling.
 
 For the recognized composed config, the notification enables can insert their missing literal
 into the gate overlay on this source. Their disable/compensation removes that insertion exactly.
@@ -299,19 +303,23 @@ the requested switch, and uses the existing atomic compare-and-swap publication.
 LLDP still require an existing literal. See the release recipe for dependencies and rollback.
 
 The opt-in is written before the literal turns on. Publication failure compensates the switch,
-proves it off, then restores the admission. If the inverse fails, the opt-in stays in place so
-health remains admitted, and the receipt reports `extra_enable_recovery_required` with the failed
+proves it off, then restores the admission. If the inverse fails, the opt-in stays in place and
+the receipt reports `extra_enable_recovery_required` with the failed
 checks. Refused enable/disable steps retain their specific precondition checks. Disable requires
 the full admitted target scope, closes the switch before it removes
 the opt-in and skips this scope's pending deliveries. Disable rules before disabling interfaces.
 Neither operation claims a polling lease, adds a poll or changes the health admission identity.
+A health request that reads the old true switch before disable/compensation and the admission
+after opt-in removal also continues polling, with the same non-blocking warning.
 Notification publication/removal and pending-delivery cleanup serialize with producers and
 delivery through the tenant row. Availability evaluation, interface-rule evaluation (including
 failed reports) and delivery all check the actual device's tenant, client, profile and admission.
 The existing scoped finite-pilot evidence path is retained; the new enable steps accept ongoing
 monitoring only. No admission authorizes new notification evaluation or delivery. Without an
 opt-in, valid recovery evidence can still close an existing incident quietly within the exact
-health admission. Incidents opened before the current opt-in never send a recovery notification.
+health admission. After re-enable, an incident opened before the current opt-in can send recovery
+only if its exact tenant/incident has an `open` delivery recorded as `sent`. An opening that was
+never sent stays quiet; recovery during the disabled gap also stays quiet.
 
 A timestamp paired with each opt-in separates fresh evidence from the disabled gap. A run begun
 before or in the same second as opt-in cannot open an incident. Availability needs three new
@@ -320,12 +328,16 @@ already-down device at the one-hour poll backoff may therefore take roughly 2–
 Rules rebuild their sustain/clear streaks; rates require both interface observations after the
 boundary. Unknown evidence is never recovery. Old incidents and health evidence are retained;
 pre-opt-in pending deliveries are skipped, and delivery rechecks scope and incident/edge times
-before send. Unreadable/transient admission state holds the delivery pending for 60 seconds,
+before send, allowing a fresh recovery for a previously sent opening across re-enable.
+Unreadable/transient admission state holds the delivery pending for 60 seconds,
 without consuming a send attempt; only a readable exclusion is permanently skipped.
 Re-enabling starts a new evidence window. Gate status preserves `alerts_off` / `rules_off` and
-adds `alerts_ok` / `rules_ok` plus opted-in counts. A true switch with no opt-in reports
-`on_without_opt_in`; opted-in rules with port listing off report a non-blocking
-`interfaces_required` warning. This mismatch never closes ongoing health polling.
+adds `alerts_ok` / `rules_ok` plus opted-in counts. Those keys keep their strict opt-in meanings;
+overall preflight `ok` excludes a literal-true notification switch without opt-in as a health
+blocker only when an ongoing admission is supplied. Gate status reports `on_without_opt_in` in
+`warnings`, not `blocking`; opted-in rules with port listing off report a non-blocking
+`interfaces_required` warning. Neither warning closes ongoing health polling. Callers without an
+admission still require both notification switches false.
 
 ### Link mapping beside ongoing monitoring
 
@@ -580,9 +592,14 @@ lease fields, preserves the test row and fixed receipt history, and is idempoten
 test that was waiting before the emergency stop from silently resuming after the marker disappears.
 The stop receipt records the number cancelled and the number of tenant scopes visited.
 
-Root-only, secret-free receipts are written beneath
-`/srv/8west/apps/milepost/deploy-state/snmp-health-pilot-receipts`. A receipt records scope, checks,
-timestamps, row counts, and the canonical auto-stop command hash. It contains no username,
+The root-only `0700` directory
+`/srv/8west/apps/milepost/deploy-state/snmp-health-pilot-receipts` holds JSON receipts and
+`config-extra-*.bak` byte copies of `config.php`. The backups contain secrets and are root-owned
+`0600` files. After a successful extra-switch publication, only the newest five backups are kept;
+pruning touches only that pattern directly in this directory. A failed attempt before the atomic
+rename deletes its own backup and does not prune older backups; a failure after rename retains
+its backup for recovery. The JSON receipts themselves are secret-free: they record scope, checks,
+timestamps, row counts, and the canonical auto-stop command hash, with no username,
 credential value, ciphertext, packet, SQL, exception text, or caller-selected path.
 A successful start receipt becomes visible only after the controller verifies lock release. For
 the inverse, verify polling off, both selected profiles and collectors off, no active leases or

@@ -57,8 +57,10 @@ Keep the existing credential key. On the **new source**, `enable-alerts` and `en
 their missing literal themselves into the recognized composed overlay, then open the switch only
 after recording the opt-in. No manual overlay-preparation step is needed. The controller tokenizes
 the source to locate the overlay; it does not evaluate the dynamic source to discover edit points.
-It keeps original bytes in root-only `deploy-state/snmp-health-pilot-receipts/config-extra-*.bak`
-files, stages privately, checks the whole evaluated config differs only in that switch, preserves
+It keeps secret-bearing original bytes in root-owned `0600`
+`deploy-state/snmp-health-pilot-receipts/config-extra-*.bak` files (newest five after a successful
+publication; a pre-rename failure deletes only its attempt's backup). It stages privately,
+checks the whole evaluated config differs only in that switch, preserves
 owner/mode/ACL, and publishes by locked inode/content compare-and-swap and atomic rename.
 Verify `/usr/bin/getfacl` and `/usr/bin/setfacl` are available (also used by normal deployment).
 Existing literal switches use the same protected writer; interfaces/LLDP still require existing
@@ -98,6 +100,9 @@ off extra. Preserve narrower recorded opt-in sets when restoring an existing sco
 running admission on the new source, skip audit/start and all previously enabled extras: with the
 gate healthy and interface opt-ins covering the desired devices, run only `enable-alerts` followed
 by `enable-rules`. Enable refuses an already-on switch; it is not an idempotent "ensure" command.
+If either notification switch was hand-flipped on without its opt-in, health keeps polling and
+the gate reports `on_without_opt_in`. Run its matching `disable-*` first to normalize it, then
+follow the ordered enables. Start/audit and enable `runtime_after` validation remain strict.
 The live sequence is **deploy → restore health/interfaces and prior extras → enable-alerts →
 enable-rules → watch two polls**. On any refusal, retain the JSON receipt's `reason` and `checks`.
 If compensation reports `extra_enable_recovery_required`, keep the opt-in in place until the
@@ -127,10 +132,14 @@ already running; its `monitoring_gate` must say polling allowed.
   No old pending edge or unrelated client/tenant may be delivered. A queued delivery is not proof
   of provider acceptance or inbox delivery.
 - A transient/unreadable admission holds pending deliveries for 60 seconds without consuming a
-  send attempt. A readable admission exclusion skips them. Old incidents still close quietly on
-  valid recovery evidence; an incident opened before the current opt-in never sends a recovery.
-- `interfaces_required` is a non-blocking rule warning if port listing is off. Health continues;
-  rule activation and collection still require the exact interface opt-in.
+  send attempt. A readable admission exclusion skips them. Old incidents still close on valid
+  recovery evidence. After re-enable, a fresh recovery can send for an older incident only when
+  an `open` delivery for that exact tenant/incident was `sent`; otherwise it stays quiet.
+  Recovery while the device lacks notification opt-in stays quiet even if its opening was sent.
+- `on_without_opt_in` for a literal-true alert/rule switch and `interfaces_required` for opted-in
+  rules with port listing off are non-blocking warnings. Health continues, including a request
+  reading config before disable/compensation and admission after removal. Notification evaluation
+  and delivery still require the exact opt-ins; rules also require interface collection and history.
 - Preserve the controller receipts and `snmp_alerts_enabled` / `snmp_rules_enabled` audit rows,
   exact release identity and two-poll evidence in the coordinator's release report.
 

@@ -516,7 +516,7 @@ try{
             ->execute([15+$i,15+$i]);
     }
     $dueHealth=static fn():int=>(int)$pdo->query('SELECT COUNT(*) FROM network_device_poll_state WHERE tenant_id=1 AND device_id IN (1,2) AND next_poll_at<=UTC_TIMESTAMP()')->fetchColumn();
-    $healthCycle=static function()use($pdo,$bearer,$healthReport,$dueHealth):bool{
+    $healthCycle=static function(?callable$afterMaterialize=null)use($pdo,$bearer,$healthReport,$dueHealth):bool{
         $pdo->exec("UPDATE network_device_poll_state SET last_attempt_at=UTC_TIMESTAMP()-INTERVAL 10 MINUTE,
             last_success_at=IF(last_success_at IS NULL,NULL,UTC_TIMESTAMP()-INTERVAL 10 MINUTE),
             last_failure_at=IF(last_failure_at IS NULL,NULL,UTC_TIMESTAMP()-INTERVAL 11 MINUTE),
@@ -525,11 +525,12 @@ try{
         while($dueHealth()>0&&$rounds<2){
             $rounds++;$claim=snmp_health_claim($pdo,10);if(($claim['status']??'')!=='assigned')return false;
             $material=snmp_health_materialize_assignment($pdo,10,$bearer,$claim['lease']);
+            if($afterMaterialize!==null)$afterMaterialize();
             $renewed=snmp_health_pilot_renew($pdo,10,(string)$claim['lease']['lease_token'],(int)$claim['lease']['generation']);
             $running=(string)$pdo->query('SELECT run_status FROM network_poll_runs WHERE id='.(int)$material['run_id'])->fetchColumn();
             $stored=snmp_health_ingest_report($pdo,10,$healthReport($claim['lease'],$material));
             snmp_collector_release($pdo,10,(string)$claim['lease']['lease_token'],(int)$claim['lease']['generation']);
-            $ok=$ok&&($renewed['status']??'')==='renewed'&&$running==='running'&&$stored!==[];
+            $ok=$ok&&($renewed['status']??'')==='renewed'&&$running==='running'&&($stored['status']??'')==='stored';
         }
         return$ok&&$rounds>0&&$dueHealth()===0;
     };
@@ -607,11 +608,35 @@ try{
     };
     $one=$spec;$one['targets']=[$spec['targets'][0]];
     $two=$spec;$two['targets']=[$spec['targets'][1]];
+    $setSnmp(array_replace($health,['alerts_enabled'=>true,'rules_enabled'=>true]));
+    $handFlipConfig=file_get_contents($configPath);$handFlipGate=snmp_health_monitoring_gate_status_current();
+    ox_t('literal alert and rule hand flips without opt-ins warn while full health cycles keep running',
+        !$handFlipGate['blocked']&&array_column($handFlipGate['warnings'],'state')===['on_without_opt_in','on_without_opt_in']
+        &&$healthCycle());
+    ox_t('enable runtime_after stays strict even though the unopted notification switches allow health',
+        ox_throws(static fn()=>$step('enable-interfaces'))&&$lastReceipt['checks']['health_admitted_now']
+        &&!$lastReceipt['checks']['runtime_after']['ok']&&!$lastReceipt['checks']['runtime_after']['alerts_ok']
+        &&!$lastReceipt['checks']['runtime_after']['rules_ok']&&snmp_health_pilot_window_load()===$admission
+        &&file_get_contents($configPath)===$handFlipConfig);
+    $setSnmp($health);
     ox_t('rules cannot enable before the same devices have interface opt-ins',ox_throws(static fn()=>$step('enable-rules'))
         &&snmp_health_pilot_window_load()===$admission&&!$config['network_snmp']['rules_enabled']
         &&$lastReceipt['checks']['interfaces_ready']===false&&$lastReceipt['reason']==='extra_enable_preflight');
     $step('enable-interfaces');
     $before=snmp_health_pilot_window_load();$beforeConfig=file_get_contents($configPath);
+    /* A health request can read config before disable/compensation, then admission after removal. */
+    $beforeRuntime=$config;
+    $raceAdmission=snmp_health_admission_with_opt_in(
+        snmp_health_admission_with_opt_in($before,'alerts_enabled',[1,2]),'rules_enabled',[1,2]);
+    $writeState($raceAdmission);$setSnmp(array_replace($config['network_snmp'],['alerts_enabled'=>true,'rules_enabled'=>true]));
+    $staleRuntime=$config;
+    $raceCycle=$healthCycle(static function()use($setSnmp,$writeState,$beforeRuntime,$before,$staleRuntime):void{
+        $setSnmp($beforeRuntime['network_snmp']);$writeState($before);$GLOBALS['CONFIG']=$staleRuntime;
+    });
+    ox_t('config-before-opt-in-removal race through disable or compensation cannot cancel in-flight health',
+        $raceCycle&&snmp_foundation_settings()['polling_enabled']&&!snmp_health_monitoring_gate_status_current()['blocked']
+        &&count(snmp_health_monitoring_gate_status_current()['warnings'])===2&&snmp_health_pilot_window_load()===$before);
+    file_put_contents($configPath,$beforeConfig);$config=require $configPath;$GLOBALS['CONFIG']=$config;
     $pdo->exec('RENAME TABLE network_alert_deliveries TO held_alert_deliveries');
     try{$missing=ox_throws(static fn()=>$step('enable-alerts'));}
     finally{$pdo->exec('RENAME TABLE held_alert_deliveries TO network_alert_deliveries');}
@@ -673,12 +698,43 @@ try{
     ox_t('rollback removes both inserted literals before older code and restores exact bytes and ACL',
         file_get_contents($configPath)===$overlaySource&&snmp_health_pilot_config_snapshot()['acl']===$overlayBefore['acl']
         &&snmp_health_pilot_window_load()===$before);
+    $backupFiles=static function():array{
+        $files=array_values(array_filter(glob(MP_SNMP_HEALTH_PILOT_RECEIPT_DIR.'/config-extra-*.bak'),
+            static fn(string$path):bool=>is_file($path)&&!is_link($path)));sort($files);return$files;
+    };
+    $olderBackups=$backupFiles();$backupClock=time();
+    foreach($olderBackups as$path)touch($path,$backupClock-200);
+    $seededBackups=[];
+    for($i=0;$i<7;$i++){
+        $path=snmp_health_pilot_config_backup(snmp_health_pilot_config_snapshot());
+        touch($path,$backupClock-100+$i);$seededBackups[]=$path;
+    }
+    $receiptDir=MP_SNMP_HEALTH_PILOT_RECEIPT_DIR;
+    mkdir($receiptDir.'/nested',0700);mkdir($receiptDir.'/config-extra-directory.bak',0700);
+    $untouched=[$receiptDir.'/receipt-keep.json',$receiptDir.'/config-extra-keep.bak.note',
+        $receiptDir.'/nested/config-extra-keep.bak',$deployStateDir.'/config-extra-outside.bak'];
+    foreach($untouched as$path){file_put_contents($path,'retention fixture');touch($path,$backupClock-300);}
+    $step('enable-alerts');$retained=$backupFiles();
+    $expectedOld=array_slice($seededBackups,-4);sort($expectedOld);
+    $retainedOld=array_values(array_intersect($retained,$seededBackups));sort($retainedOld);
+    ox_t('successful publication retains its backup and exactly the four newest preceding backups',
+        count($retained)===5&&$retainedOld===$expectedOld&&array_intersect($retained,$olderBackups)===[]
+        &&count(array_diff($retained,$seededBackups))===1);
+    ox_t('backup pruning touches only matching regular files directly inside the receipt directory',
+        count(array_filter($untouched,static fn(string$path):bool=>file_get_contents($path)==='retention fixture'))===count($untouched)
+        &&is_dir($receiptDir.'/config-extra-directory.bak'));
+    $step('disable-alerts');
+    // A failed attempt must remove only its own backup, without pruning previously retained files.
+    $failedSentinel=snmp_health_pilot_config_backup(snmp_health_pilot_config_snapshot());touch($failedSentinel,$backupClock-400);
+    $beforeFailedPublish=$backupFiles();
     $pathDependent=str_replace('$CONFIG=[];','$CONFIG=["path_probe"=>__FILE__];',$overlaySource);
     file_put_contents($configPath,$pathDependent);$config=require $configPath;$GLOBALS['CONFIG']=$config;
     $refused=ox_throws(static fn()=>$step('enable-alerts'));
     ox_t('evaluated config drift refuses publication and removes the provisional opt-in only after proving off',
         $refused&&file_get_contents($configPath)===$pathDependent&&snmp_health_pilot_window_load()===$before
         &&$lastReceipt['checks']['compensation_config_off']&&$lastReceipt['checks']['compensation_admission_restored']);
+    ox_t('pre-rename failure deletes that attempt backup and does not prune existing backups',
+        count($beforeFailedPublish)===6&&$backupFiles()===$beforeFailedPublish&&is_file($failedSentinel));
     file_put_contents($configPath,$beforeConfig);$config=require $configPath;$GLOBALS['CONFIG']=$config;
     $events=[];$aOn=$step('enable-alerts',$one);$rOn=$step('enable-rules',$two);
     $notificationAdmission=snmp_health_pilot_window_load();
@@ -723,7 +779,18 @@ try{
     }
     ox_t('old failures cause no opt-in burst: only three new failures open, only for the alerts-opted device',
         $alertCounts===[0,0,1]&&(int)$pdo->query('SELECT device_id FROM network_alerts')->fetchColumn()===1);
-    /* Policies already have exact interfaces from earlier real reports. Only device 2 opts in. */
+    /* Only device 2 has an earlier real interface report; device 1's run expired without one.
+       Seed device 1's exact parent here before its policy. Only device 2 opts into rules. */
+    $ruleFixtureAt=$notificationClock->format('Y-m-d H:i:s');
+    $pdo->prepare("INSERT INTO network_interface_runs(tenant_id,profile_id,device_id,collector_agent_id,lease_generation,
+        run_status,interface_count,sys_uptime_ticks,report_hash,scheduled_at,started_at,observed_at,finished_at)
+        VALUES(1,2,1,10,8998,'completed',1,5000,?,?,?,?,?)")
+        ->execute([hash('sha256','non-opted-rule-interface'),$ruleFixtureAt,$ruleFixtureAt,$ruleFixtureAt,$ruleFixtureAt]);
+    $ruleFixtureRun=(int)$pdo->lastInsertId();
+    $pdo->prepare("INSERT INTO network_interfaces(tenant_id,device_id,if_index,last_interface_run_id,if_type,
+        admin_status,oper_status,rate_state,sys_uptime_ticks,counter_observed_at,last_seen_at)
+        VALUES(1,1,1,?,6,'up','down','unavailable',5000,?,?)")
+        ->execute([$ruleFixtureRun,$ruleFixtureAt,$ruleFixtureAt]);
     $pdo->exec("INSERT INTO network_rule_policies(tenant_id,device_id,if_index,rule_kind,direction,severity,sustain_count,clear_count,is_enabled)
         VALUES(1,1,1,'link_down','any','warning',2,2,1),(1,2,1,'link_down','any','warning',2,2,1)");
     $pdo->exec("INSERT INTO network_devices(id,tenant_id,client_id,site_id,discovery_profile_id,durable_key,identity_source,sys_name)
@@ -863,30 +930,64 @@ try{
             $skipped==='skipped'&&$pdo->query("SELECT status FROM $table WHERE id=$deliveryId")->fetchColumn()==='skipped'
             &&$sentCalls===0);
     }
-    /* Quiet lifecycle is still restricted to the health admission's exact devices. Test both a
-       disabled gap and an old incident surviving re-enable, with real enabled delivery snapshots. */
+    /* Opt-in A -> disabled gap -> opt-in B. Old incidents recover audibly only if their opening
+       was actually sent under A, and recovery is after B with that device opted in again. */
     $quietWindow=snmp_health_admission_with_opt_in(
         snmp_health_admission_with_opt_in($notificationAdmission,'rules_enabled',[]),'alerts_enabled',[]);
-    foreach([false,true]as$reenabled){
-        $window=$reenabled?$notificationAdmission:$quietWindow;$at=$notificationClock->modify('+400 seconds');$stamp=$at->format('Y-m-d H:i:s');
+    $reenabledAt=$notificationClock->modify('+350 seconds');
+    $reenabledWindow=snmp_health_admission_with_opt_in(
+        snmp_health_admission_with_opt_in($quietWindow,'alerts_enabled',[1],$reenabledAt),'rules_enabled',[2],$reenabledAt);
+    foreach([null,'pending','failed','sent']as$openStatus)foreach([false,true]as$reenabled){
+        $window=$reenabled?$reenabledWindow:$quietWindow;$at=$notificationClock->modify('+400 seconds');$stamp=$at->format('Y-m-d H:i:s');
+        $boundaryWindow=array_replace($reenabledWindow,['alerts_started_at'=>$at->format('Y-m-d\TH:i:s\Z'),
+            'rules_started_at'=>$at->format('Y-m-d\TH:i:s\Z')]);
         $GLOBALS['CONFIG']['alerts']['email_to']=['quiet@example.test'];$pdo->beginTransaction();
+        $sendCountBefore=$sentCalls;
         try{
-            $pdo->prepare('UPDATE network_alerts SET opened_at=?,notification_snapshot_enabled=1 WHERE id=?')->execute([$preOptIn,$alertId]);
-            $pdo->prepare('UPDATE network_rule_alerts SET opened_at=?,notification_snapshot_enabled=1 WHERE id=?')->execute([$preOptIn,$ruleAlertId]);
+            $pdo->exec("UPDATE network_alerts SET notification_snapshot_enabled=1 WHERE id=$alertId");
+            $pdo->exec("UPDATE network_rule_alerts SET notification_snapshot_enabled=1 WHERE id=$ruleAlertId");
+            foreach([false,true]as$isRule){
+                $table=$isRule?'network_rule_deliveries':'network_alert_deliveries';
+                $member=$isRule?'network_rule_alert_id':'network_alert_id';$id=$isRule?$ruleAlertId:$alertId;
+                $dispatch=$isRule?'mp_network_rule_dispatch_candidate':'mp_network_alert_dispatch_candidate';
+                if($openStatus!==null){
+                    $pdo->prepare("INSERT INTO $table(tenant_id,$member,event,channel,target,status)
+                        VALUES(1,?,'open','email','quiet@example.test',?)")->execute([$id,$openStatus==='sent'?'pending':$openStatus]);
+                    $opening=$pdo->query("SELECT * FROM $table WHERE id=".(int)$pdo->lastInsertId())->fetch();
+                    if($openStatus==='sent')ox_t(($isRule?'rule':'availability').' opening actually sends under opt-in A',
+                        $dispatch($pdo,1,$opening,$notificationClock->modify('+300 seconds')->format('Y-m-d H:i:s'),
+                            3,'https://example.test',$noSend,$noSend,$notificationAdmission)==='sent');
+                }
+            }
             $pdo->exec("UPDATE network_rule_policies SET clear_count=1 WHERE id=$rulePolicy");
-            $poll=(int)$pdo->query('SELECT MAX(id) FROM network_poll_runs WHERE tenant_id=1 AND profile_id=2')->fetchColumn();
+            $pdo->prepare("INSERT INTO network_poll_runs(tenant_id,profile_id,collector_agent_id,lease_generation,run_status,scheduled_at,started_at)
+                VALUES(1,2,10,9200,'running',?,?)")->execute([$stamp,$stamp]);$poll=(int)$pdo->lastInsertId();
             $resolved=snmp_network_alert_transition($pdo,1,2,1,$poll,'unreachable','reachable',0,'',$stamp,true,$window,$at);
             $pdo->prepare("INSERT INTO network_interface_runs(tenant_id,profile_id,device_id,collector_agent_id,lease_generation,scheduled_at,started_at)
                 VALUES(1,3,2,10,9100,?,?)")->execute([$stamp,$stamp]);$clearRun=(int)$pdo->lastInsertId();
             $pdo->prepare("UPDATE network_interfaces SET last_interface_run_id=?,oper_status='up' WHERE tenant_id=1 AND device_id=2")
                 ->execute([$clearRun]);
             $cleared=snmp_network_rules_evaluate_device($pdo,1,2,$clearRun,$stamp,true,$window,$at);
-            ox_t('old incidents resolve quietly '.($reenabled?'after re-enable':'without a notification opt-in'),
-                $resolved==='resolved'&&$cleared['resolved']===1
-                &&(int)$pdo->query("SELECT COUNT(*) FROM network_alert_deliveries WHERE network_alert_id=$alertId AND event='resolve' AND status='skipped'")->fetchColumn()===1
-                &&(int)$pdo->query("SELECT COUNT(*) FROM network_rule_deliveries WHERE network_rule_alert_id=$ruleAlertId AND event='resolve' AND status='skipped'")->fetchColumn()===1
-                &&!snmp_network_delivery_admitted($pdo,1,$alertId,'resolve',false,$notificationAdmission,$at)
-                &&!snmp_network_delivery_admitted($pdo,1,$ruleAlertId,'resolve',true,$notificationAdmission,$at));
+            $shouldSend=$reenabled&&$openStatus==='sent';$deliveriesOk=true;
+            foreach([false,true]as$isRule){
+                $table=$isRule?'network_rule_deliveries':'network_alert_deliveries';
+                $member=$isRule?'network_rule_alert_id':'network_alert_id';$id=$isRule?$ruleAlertId:$alertId;
+                $dispatch=$isRule?'mp_network_rule_dispatch_candidate':'mp_network_alert_dispatch_candidate';
+                $recovery=$pdo->query("SELECT * FROM $table WHERE $member=$id AND event='resolve'")->fetch();
+                $deliveriesOk=$deliveriesOk&&is_array($recovery)&&$recovery['status']===($shouldSend?'pending':'skipped')
+                    &&snmp_network_delivery_admitted($pdo,1,$id,'resolve',$isRule,$window,$at)===$shouldSend
+                    &&!snmp_network_delivery_admitted($pdo,1,$id,'open',$isRule,$reenabledWindow,$at)
+                    &&!snmp_network_delivery_admitted($pdo,1,$id,'resolve',$isRule,$boundaryWindow,$at);
+                if($shouldSend){
+                    $outcome=$dispatch($pdo,1,$recovery,$stamp,3,'https://example.test',$noSend,$noSend,$window);
+                    $delivered=$pdo->query("SELECT status,sent_at FROM $table WHERE id=".(int)$recovery['id'])->fetch();
+                    $deliveriesOk=$deliveriesOk&&$outcome==='sent'&&$delivered['status']==='sent'&&$delivered['sent_at']!==null;
+                }
+            }
+            ox_t('recovery '.($shouldSend?'sends':'stays quiet').' with opening '.($openStatus??'skipped')
+                .' '.($reenabled?'after new opt-in B':'during disabled gap'),
+                $resolved==='resolved'&&$cleared['resolved']===1&&$deliveriesOk
+                &&$sentCalls-$sendCountBefore===($openStatus==='sent'?2:0)+($shouldSend?2:0));
         }finally{$pdo->rollBack();$GLOBALS['CONFIG']=$config;}
     }
     $pdo->exec("INSERT INTO network_alert_deliveries(tenant_id,network_alert_id,event,channel,target,status)

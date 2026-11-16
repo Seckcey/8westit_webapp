@@ -174,11 +174,13 @@ and source-bound readback, not an unimplemented dedicated monitoring page.
 
 These notes change how the activation above is operated; they record no new production change.
 
-- **Unadmitted extras stop health and say so.** Historically, turning on another `network_snmp`
+- **Health blockers and notification warnings are separate.** Historically, turning on another `network_snmp`
   switch blocked ongoing health; that stopped RPM's monitoring for about 40 hours on 2026-11-11.
-  Each supported extra now has its own admitted path below; a true switch without that opt-in
-  still blocks health. Administrators now see a warning
-  naming the switch, and the controller audits print a `snmp-monitoring-gate:` line.
+  Port listing and link mapping still require their opt-ins to keep health polling allowed.
+  Literal-true alert/rule switches without opt-ins now report non-blocking `on_without_opt_in`
+  warnings; rules lacking interface collection report `interfaces_required`. Health continues in
+  both cases, while notification consumers enforce their own opt-ins. Administrators see health
+  blockers, and controller audits print blockers and warnings in a `snmp-monitoring-gate:` line.
 - **Port listing has its own step.** `interfaces_enabled` may run beside ongoing health only after
   `enable-interfaces` records a per-device opt-in in the admission; `disable-interfaces` is the
   inverse. Both write audit rows. See

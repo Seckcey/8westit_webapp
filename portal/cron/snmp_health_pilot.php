@@ -380,11 +380,13 @@ function snmp_health_pilot_config_extra_off(string$switch):bool
 }
 
 /** Private, durable original bytes retained before publishing an extra-switch change. */
-function snmp_health_pilot_config_backup(array$snapshot):void
+function snmp_health_pilot_config_backup(array$snapshot):string
 {
     snmp_health_pilot_receipt_dir();
-    $path=MP_SNMP_HEALTH_PILOT_RECEIPT_DIR.'/config-extra-'.gmdate('Ymd\THis\Z').'-'.bin2hex(random_bytes(8)).'.bak';
+    $stamp=(new DateTimeImmutable('now',new DateTimeZone('UTC')))->format('Ymd\THis.u\Z');
+    $path=MP_SNMP_HEALTH_PILOT_RECEIPT_DIR.'/config-extra-'.$stamp.'-'.bin2hex(random_bytes(8)).'.bak';
     $handle=@fopen($path,'x+b');if($handle===false)throw new RuntimeException('config backup unavailable');
+    $complete=false;
     try{
         if(!@chown($path,0)||!@chgrp($path,0)||!@chmod($path,0600)
             ||fwrite($handle,$snapshot['source'])!==strlen($snapshot['source'])||!fflush($handle)
@@ -392,8 +394,27 @@ function snmp_health_pilot_config_backup(array$snapshot):void
         if(!snmp_health_pilot_owned_regular_exact(fstat($handle),0,0,0600,strlen($snapshot['source']))
             ||!hash_equals($snapshot['sha256'],(string)hash_file('sha256',$path)))
             throw new RuntimeException('config backup verification refused');
-    }finally{fclose($handle);}
-    snmp_health_pilot_directory_sync(dirname($path));
+        snmp_health_pilot_directory_sync(dirname($path));$complete=true;
+    }finally{fclose($handle);if(!$complete)@unlink($path);}
+    return$path;
+}
+
+/** After a verified publish, retain only the newest five regular config backups in the receipt dir. */
+function snmp_health_pilot_config_backup_prune(string$latest):void
+{
+    snmp_health_pilot_receipt_dir();$backups=[];
+    $paths=glob(MP_SNMP_HEALTH_PILOT_RECEIPT_DIR.'/config-extra-*.bak',GLOB_NOSORT);
+    if($paths===false)throw new RuntimeException('config backup inventory unavailable');
+    foreach($paths as$path){
+        clearstatcache(true,$path);$stat=@lstat($path);
+        if(!is_array($stat)||($stat['mode']&0170000)!==0100000)continue;
+        $backups[]=['path'=>$path,'mtime'=>(int)$stat['mtime']];
+    }
+    usort($backups,static fn(array$a,array$b):int=>($b['mtime']<=>$a['mtime'])
+        ?:(($b['path']===$latest)<=>($a['path']===$latest))?:strcmp($b['path'],$a['path']));
+    foreach(array_slice($backups,5)as$backup)
+        if(!@unlink($backup['path']))throw new RuntimeException('config backup pruning failed');
+    if(count($backups)>5)snmp_health_pilot_directory_sync(MP_SNMP_HEALTH_PILOT_RECEIPT_DIR);
 }
 
 /** Atomically changes only the literal polling boolean after a content+inode CAS. */
@@ -440,17 +461,27 @@ function snmp_health_pilot_config_write_extra(string$switch,bool$expected,bool$d
     if($updated===$source)return;
     $before=snmp_health_pilot_config_extra_digest(MP_SNMP_HEALTH_PILOT_CONFIG,$switch);
     if($before['value']!==$expected)throw new RuntimeException('evaluated config switch changed');
-    snmp_health_pilot_config_backup($snapshot);
-    snmp_health_pilot_config_publish($snapshot,$updated,$operationToken,
-        ['switch'=>$switch,'value'=>$desired,'rest'=>$before['rest']]);
+    $backup=snmp_health_pilot_config_backup($snapshot);$published=false;
+    try{
+        snmp_health_pilot_config_publish($snapshot,$updated,$operationToken,
+            ['switch'=>$switch,'value'=>$desired,'rest'=>$before['rest']],$published);
+    }finally{
+        if(!$published){
+            if(!@unlink($backup))throw new RuntimeException('config backup cleanup failed');
+            snmp_health_pilot_directory_sync(MP_SNMP_HEALTH_PILOT_RECEIPT_DIR);
+        }
+    }
+    snmp_health_pilot_config_backup_prune($backup);
 }
 
 /** Lint, stage with the snapshot's exact identity, re-check the CAS under the lock, rename and verify. */
-function snmp_health_pilot_config_publish(array$snapshot,string$updated,string$operationToken,?array$evaluation=null):void
+function snmp_health_pilot_config_publish(array$snapshot,string$updated,string$operationToken,?array$evaluation=null,
+    ?bool&$published=null):void
 {
+    $published=false;
     $path=MP_SNMP_HEALTH_PILOT_CONFIG;
     $tmp=dirname($path).'/.config.php.snmp-health-pilot.'.getmypid().'.'.bin2hex(random_bytes(6));
-    $handle=@fopen($tmp,'x+b');if($handle===false)throw new RuntimeException('config staging unavailable');$published=false;
+    $handle=@fopen($tmp,'x+b');if($handle===false)throw new RuntimeException('config staging unavailable');
     try{
         if(!@chown($tmp,$snapshot['uid'])||!@chgrp($tmp,$snapshot['gid'])||!@chmod($tmp,0600))
             throw new RuntimeException('config metadata refused');
@@ -688,6 +719,8 @@ function snmp_health_extra_apply(PDO$pdo,array$spec,array$extraMode,array$raw,ar
             $newRaw[$gate]=$newLiterals[$gate]['value'];
         $after=$newAdmission===null||$newLiterals===null?null
             :snmp_health_pilot_runtime_preflight($newRaw,true,true,$newAdmission);
+        // Activation still requires valid notification opt-ins; runtime warnings only protect health.
+        if($after!==null)$after['ok']=$after['ok']&&$after['alerts_ok']&&$after['rules_ok'];
         $receipt['checks']=['admission_scope'=>$scopeIds!==null,'not_already_on'=>!$alreadyOn,
             'config_editable'=>$editable&&$newSource!==null,'health_admitted_now'=>$healthyNow,
             'schema_ready'=>$schemaReady,'interfaces_ready'=>$interfacesReady,'runtime_after'=>$after];

@@ -608,7 +608,7 @@ function snmp_health_extra_schema_ready(PDO$pdo,string$switch):bool
     return false;
 }
 
-/** Existing *_off keys are retained; *_ok describes compatibility with the supplied admission. */
+/** *_ok retains strict opt-in checks; overall ok allows notification warnings beside ongoing health. */
 function snmp_health_pilot_runtime_preflight(array$raw,bool$expectedPolling,bool$ongoing=false,?array$window=null):array
 {
     $discovery=($raw['discovery_enabled']??null)===false;
@@ -642,7 +642,12 @@ function snmp_health_pilot_runtime_preflight(array$raw,bool$expectedPolling,bool
     $alerts=($raw['alerts_enabled']??false)===false;
     $alertDevices=$ongoing?count(snmp_health_admission_opt_in($window,'alerts_enabled')):0;
     $alertsOk=$alerts||(($raw['alerts_enabled']??null)===true&&$alertDevices>0);
-    return['ok'=>$discoveryOk&&$polling&&$v2c&&$interfacesOk&&$lldpOk&&$rulesOk&&$key&&$alertsOk,'discovery_off'=>$discovery,
+    /* Notification consumers enforce their own opt-ins. A hand flip or a config/admission read
+       across disable/compensation must not cancel a health run. No-admission callers stay strict. */
+    $ongoingAdmission=$ongoing&&($window['kind']??null)===MP_SNMP_HEALTH_MONITORING_KIND;
+    $rulesHealthOk=$rulesOk||($ongoingAdmission&&($raw['rules_enabled']??null)===true);
+    $alertsHealthOk=$alertsOk||($ongoingAdmission&&($raw['alerts_enabled']??null)===true);
+    return['ok'=>$discoveryOk&&$polling&&$v2c&&$interfacesOk&&$lldpOk&&$rulesHealthOk&&$key&&$alertsHealthOk,'discovery_off'=>$discovery,
         'discovery_ok'=>$discoveryOk,'discovery_opted_in'=>$discoveryProfiles,
         'polling_expected'=>$polling,'v2c_off'=>$v2c,'interfaces_off'=>$interfaces,'interfaces_ok'=>$interfacesOk,
         'interfaces_opted_in'=>$interfaceDevices,
@@ -652,7 +657,7 @@ function snmp_health_pilot_runtime_preflight(array$raw,bool$expectedPolling,bool
         'alerts_off'=>$alerts,'alerts_ok'=>$alertsOk,'alerts_opted_in'=>$alertDevices,'key_ready'=>$key];
 }
 
-/** Plain-language names for every switch that can make the effective health gate refuse polling. */
+/** Plain-language names for health blockers and notification warnings. */
 const MP_SNMP_MONITORING_GATE_LABELS=[
     'stop_requested'=>'A monitoring Stop that has not finished',
     'polling_enabled'=>'Ongoing checks (polling_enabled)',
@@ -672,7 +677,7 @@ const MP_SNMP_MONITORING_GATE_LABELS=[
  * snmp_foundation_settings() hands to snmp_foundation_effective_gates(), so `blocked` cannot drift
  * from the real gate. Pure: the caller supplies raw network_snmp config, the sanitized admission
  * from snmp_health_pilot_window_load() (or null) and whether the STOP marker is present.
- * @return array{admitted:bool,kind:?string,tenant_id:?int,client_id:?int,targets:int,blocked:bool,stop_requested:bool,blocking:list<array{switch:string,label:string,state:string}>,line:string}
+ * @return array{admitted:bool,kind:?string,tenant_id:?int,client_id:?int,targets:int,blocked:bool,stop_requested:bool,blocking:list<array{switch:string,label:string,state:string}>,warnings:list<array{switch:string,label:string,state:string}>,line:string}
  */
 function snmp_health_monitoring_gate_status(array$raw,?array$window,bool$stopRequested,?array$refusedState=null):array
 {
@@ -719,6 +724,10 @@ function snmp_health_monitoring_gate_status(array$raw,?array$window,bool$stopReq
             'lldp_ok'=>'lldp_topology_enabled','rules_ok'=>'rules_enabled','alerts_ok'=>'alerts_enabled']as$flag=>$switch){
             if($preflight[$flag]===true)continue;
             $state=($raw[$switch]??null)!==true?'not_off':(isset(MP_SNMP_HEALTH_OPT_INS[$switch])?'on_without_opt_in':'on');
+            if(in_array($switch,['alerts_enabled','rules_enabled'],true)&&$state==='on_without_opt_in'){
+                $out['warnings'][]=['switch'=>$switch,'label'=>MP_SNMP_MONITORING_GATE_LABELS[$switch],'state'=>$state];
+                continue;
+            }
             $reason($switch,$state);
         }
         if(($raw['rules_enabled']??null)===true&&$preflight['rules_opted_in']>0&&!$preflight['rules_interfaces_ok'])
@@ -734,7 +743,8 @@ function snmp_health_monitoring_gate_status(array$raw,?array$window,bool$stopReq
     $out['line']=$out['blocked']
         ?'snmp-monitoring-gate: blocked by '.implode(',',array_column($out['blocking'],'switch')).' ('.$scope.')'
         :'snmp-monitoring-gate: polling allowed ('.$scope.')';
-    if($out['warnings']!==[])$out['line'].='; rules_enabled warning: interfaces_required (health polling unaffected)';
+    foreach($out['warnings']as$warning)
+        $out['line'].='; '.$warning['switch'].' warning: '.$warning['state'].' (health polling unaffected)';
     return$out;
 }
 

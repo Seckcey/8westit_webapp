@@ -380,7 +380,7 @@ $none=snmp_health_monitoring_gate_status($ongoingConfig,null,false);
 snmp_pilot_t('gate status without an admission blocks nothing and names no tenant',
  !$none['admitted']&&!$none['blocked']&&$none['tenant_id']===null&&$none['line']==='snmp-monitoring-gate: no active admission');
 $eachNamed=true;
-foreach(['allow_v2c','interfaces_enabled','lldp_topology_enabled','rules_enabled','alerts_enabled']as$switch){
+foreach(['allow_v2c','interfaces_enabled','lldp_topology_enabled']as$switch){
  $raw=array_replace($ongoingConfig,[$switch=>true]);$status=snmp_health_monitoring_gate_status($raw,$ongoing,false);
  $eachNamed=$eachNamed&&$status['admitted']&&$status['blocked']&&$gateSwitches($status)===[$switch]
   &&$status['blocking'][0]['state']===(isset(MP_SNMP_HEALTH_OPT_INS[$switch])?'on_without_opt_in':'on')&&$status['blocking'][0]['label']===MP_SNMP_MONITORING_GATE_LABELS[$switch]
@@ -404,8 +404,9 @@ snmp_pilot_t('gate status names a missing key, polling off and a switch that is 
 $several=snmp_health_monitoring_gate_status(array_replace($ongoingConfig,
  ['discovery_enabled'=>true,'allow_v2c'=>true,'interfaces_enabled'=>true,'lldp_topology_enabled'=>true,'rules_enabled'=>true]),$ongoing,false);
 snmp_pilot_t('gate status lists every blocking switch together in a fixed order',
- $gateSwitches($several)===['allow_v2c','interfaces_enabled','lldp_topology_enabled','rules_enabled']
- &&str_contains($several['line'],'blocked by allow_v2c,interfaces_enabled,lldp_topology_enabled,rules_enabled'));
+ $gateSwitches($several)===['allow_v2c','interfaces_enabled','lldp_topology_enabled']
+ &&str_contains($several['line'],'blocked by allow_v2c,interfaces_enabled,lldp_topology_enabled (')
+ &&$several['warnings'][0]['switch']==='rules_enabled'&&$several['warnings'][0]['state']==='on_without_opt_in');
 $pilotRaw=array_replace($ongoingConfig,['interfaces_enabled'=>true]);$pilotStatus=snmp_health_monitoring_gate_status($pilotRaw,$state,false);
 $pilotDiscovery=array_replace($ongoingConfig,['discovery_enabled'=>true]);$pilotBlocked=snmp_health_monitoring_gate_status($pilotDiscovery,$state,false);
 snmp_pilot_t('bounded pilot status keeps the unchanged pilot gate semantics',
@@ -629,17 +630,23 @@ foreach(['alerts_enabled'=>'alerts','rules_enabled'=>'rules']as$switch=>$name){
  $window=$name==='alerts'?$withAlerts:$withRules;
  $raw=array_replace($ongoingConfig,[$switch=>true]);if($name==='rules')$raw['interfaces_enabled']=true;
  $pre=snmp_health_pilot_runtime_preflight($raw,true,true,$window);
- snmp_pilot_t($name.' on requires its own ongoing opt-in; start/audit and malformed booleans stay strict',
+ snmp_pilot_t($name.' opt-in is reported; start/audit and malformed booleans stay strict',
   $window!==null&&$pre['ok']&&$pre[$name.'_ok']&&!$pre[$name.'_off']&&$pre[$name.'_opted_in']===1
-  &&!snmp_health_pilot_runtime_preflight($raw,true,true,$ongoing)['ok']
   &&!snmp_health_pilot_runtime_preflight($raw,true,true)['ok']
   &&!snmp_health_pilot_runtime_preflight($raw,true,false,$window)['ok']
   &&!snmp_health_pilot_runtime_preflight($raw,true,true,$state)['ok']
   &&!snmp_health_pilot_runtime_preflight(array_replace($raw,[$switch=>'true']),true,true,$window)['ok']
   &&snmp_health_pilot_runtime_preflight($ongoingConfig,true,true,$window)['ok']);
- $blocked=snmp_health_monitoring_gate_status(array_replace($ongoingConfig,[$switch=>true]),$ongoing,false);
- snmp_pilot_t($name.' gate reports on_without_opt_in and admitted health stays current',
-  $blocked['blocked']&&$blocked['blocking'][0]['state']==='on_without_opt_in'
+ $unoptedRaw=array_replace($ongoingConfig,[$switch=>true]);
+ $unopted=snmp_health_monitoring_gate_status($unoptedRaw,$ongoing,false);
+ $unoptedPre=snmp_health_pilot_runtime_preflight($unoptedRaw,true,true,$ongoing);
+ snmp_pilot_t($name.' without an opt-in warns without blocking or cancelling admitted health',
+  !$unopted['blocked']&&$unopted['blocking']===[]&&$unopted['warnings']===[
+   ['switch'=>$switch,'label'=>MP_SNMP_MONITORING_GATE_LABELS[$switch],'state'=>'on_without_opt_in']]
+  &&$unoptedPre['ok']&&!$unoptedPre[$name.'_ok']&&$unoptedPre[$name.'_opted_in']===0
+  &&str_contains($unopted['line'],$switch.' warning: on_without_opt_in (health polling unaffected)')
+  &&$gateMirrors($unoptedRaw,$ongoing,$unopted)
+  &&!snmp_health_pilot_runtime_preflight(array_replace($unoptedRaw,[$switch=>'true']),true,true,$ongoing)['ok']
   &&!snmp_health_monitoring_gate_status($raw,$window,false)['blocked']
   &&snmp_health_poll_admission_current($ongoing,$window,$later));
  $off=snmp_health_admission_with_opt_in($window,$switch,[],$later);
@@ -687,6 +694,17 @@ foreach([false,true,null]as$interfaceSwitch)foreach([false,true]as$alertSwitch)f
  snmp_pilot_t('health truth table with notification opt-ins: '.json_encode([$interfaceSwitch,$alertSwitch,$ruleSwitch]),
   $pre['ok']&&$pre['alerts_ok']&&$pre['rules_ok']&&!$gate['blocked']
   &&count($gate['warnings'])===($ruleSwitch&&$interfaceSwitch!==true?1:0));
+}
+foreach([false,true]as$alertSwitch)foreach([false,true]as$ruleSwitch){
+ $raw=array_replace($ongoingConfig,['alerts_enabled'=>$alertSwitch,'rules_enabled'=>$ruleSwitch]);
+ $pre=snmp_health_pilot_runtime_preflight($raw,true,true,$ongoing);
+ $gate=snmp_health_monitoring_gate_status($raw,$ongoing,false);
+ snmp_pilot_t('health truth table without notification opt-ins: '.json_encode([$alertSwitch,$ruleSwitch]),
+  $pre['ok']&&$pre['alerts_ok']===!$alertSwitch&&$pre['rules_ok']===!$ruleSwitch
+  &&!$gate['blocked']&&$gate['blocking']===[]&&$gateMirrors($raw,$ongoing,$gate)
+  &&count($gate['warnings'])===(int)$alertSwitch+(int)$ruleSwitch
+  &&snmp_health_pilot_runtime_preflight($raw,true,true)['ok']===(!$alertSwitch&&!$ruleSwitch)
+  &&snmp_health_pilot_runtime_preflight(array_replace($raw,['polling_enabled'=>false]),false,true)['ok']===(!$alertSwitch&&!$ruleSwitch));
 }
 /* A present but refused admission file must never read as "no admission": health is off. */
 

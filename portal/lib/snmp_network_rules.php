@@ -280,7 +280,8 @@ function snmp_network_rules_evaluate_device(
         $activeSt=tenant_prepare($pdo,"SELECT * FROM network_rule_alerts
             WHERE tenant_id=? AND policy_id=? AND status IN('open','acked') FOR UPDATE",$tenantId);
         $activeSt->execute([$tenantId,$policyId]);$active=$activeSt->fetch();
-        $notify=$allowOpen&&(!is_array($active)||$since===null||(string)$active['opened_at']>$since);
+        $notify=$allowOpen&&(!is_array($active)||$since===null||(string)$active['opened_at']>$since
+            ||snmp_network_incident_open_sent($pdo,$tenantId,(int)$active['id'],true));
         if(is_array($active)&&!$notify)snmp_network_rule_skip_pending($pdo,$tenantId,(int)$active['id'],
             'Outside the current SNMP rules evidence window');
 

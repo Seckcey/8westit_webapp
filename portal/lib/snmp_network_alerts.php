@@ -82,6 +82,16 @@ function snmp_network_notification_quiesce(PDO$pdo,array$spec,string$switch,?cal
     }catch(Throwable$e){if($pdo->inTransaction())$pdo->rollBack();throw$e;}
 }
 
+/** A recovery across re-enable is useful only if this exact tenant/incident's opening was sent. */
+function snmp_network_incident_open_sent(PDO$pdo,int$tenantId,int$alertId,bool$rules):bool
+{
+    $st=$rules?tenant_prepare($pdo,"SELECT 1 FROM network_rule_deliveries
+        WHERE tenant_id=? AND network_rule_alert_id=? AND event='open' AND status='sent' LIMIT 1",$tenantId)
+        :tenant_prepare($pdo,"SELECT 1 FROM network_alert_deliveries
+        WHERE tenant_id=? AND network_alert_id=? AND event='open' AND status='sent' LIMIT 1",$tenantId);
+    $st->execute([$tenantId,$alertId]);return$st->fetchColumn()!==false;
+}
+
 /** True admits, false proves exclusion; null holds unreadable/transient admission state for retry. */
 function snmp_network_delivery_admitted(PDO$pdo,int$tenantId,int$alertId,string$event,bool$rules,
     ?array$admission=null,?DateTimeImmutable$now=null):?bool
@@ -101,7 +111,8 @@ function snmp_network_delivery_admitted(PDO$pdo,int$tenantId,int$alertId,string$
     if($window['kind']!==MP_SNMP_HEALTH_MONITORING_KIND)return true;
     $at=$alert[$event==='open'?'opened_at':'resolved_at'];
     $since=snmp_health_pilot_utc($window[MP_SNMP_HEALTH_OPT_IN_STARTS[$switch]])->format('Y-m-d H:i:s');
-    return is_string($at)&&$at>$since&&(string)$alert['opened_at']>$since;
+    return is_string($at)&&$at>$since&&((string)$alert['opened_at']>$since
+        ||($event==='resolve'&&snmp_network_incident_open_sent($pdo,$tenantId,$alertId,$rules)));
 }
 
 /** Exact, fail-closed master gate. Integers and truthy strings never activate alerting. */
@@ -389,7 +400,8 @@ function snmp_network_alert_transition(
     $activeSt->execute([$tenantId, $deviceId]);
     $active = $activeSt->fetch();
     if(!$optedIn&&!is_array($active))return 'disabled';
-    if(is_array($active)&&$since!==null&&(string)$active['opened_at']<=$since)$allowOpenAndNotify=false;
+    if(is_array($active)&&$since!==null&&(string)$active['opened_at']<=$since
+        &&!snmp_network_incident_open_sent($pdo,$tenantId,(int)$active['id'],false))$allowOpenAndNotify=false;
     if ((string)$policy['device_status'] === 'retired') {
         if (!is_array($active)) return 'retired';
         $retirementReason = 'Stopped because the network device was retired';
