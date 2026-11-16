@@ -3,23 +3,28 @@
 This directory is the signing pipeline. **Historical scope:** Phase 1C originally delivered readiness only.
 **Current posture:** production signing has been live since 2026-07-19 through the manual
 Artifact Signing workflow, while ordinary CI still uses only a disposable self-signed certificate. CI test
-signing creates **no public trust** and is not production signing. The wider-rollout gate is **OPEN
-client-by-client only** under Frankie's 2026-08-10 ruling: Frankie must explicitly approve each named
-client, and a successful signing run never authorizes rollout.
+signing creates **no public trust** and is not production signing. The historical wider-rollout gate
+was **OPEN client-by-client only** under Frankie's 2026-08-10 ruling. For the release below, Frankie
+has explicitly approved the whole-fleet rollout; a successful signing run alone never authorizes
+rollout or establishes installed acceptance.
 
-## Next normal release: 1.26.24 / Companion 0.1.20
+## Next normal release: 1.27.0 / Companion 0.1.21
 
 The [SYSTEM delivery release record](../../docs/WESTY_NATIVE_DELIVERY_RELEASE.md)
-binds Agent 1.26.24 / MSI 1.26.24.0 / Companion 0.1.20 to the bounded claim-delivery
-change. Both Windows assemblies link the changed peer code, so neither reuses the
-previous signed version. The Codex execution runtime stays at 0.160.1.
+allocates Agent 1.27.0 / MSI 1.27.0.0 / Companion 0.1.21 for the integrated native
+changes since signed 1.26.24 / Companion 0.1.20. These include hello v2 and one-time
+token rotation, the LAN deployer, SYSTEM shell work and Companion connection,
+held-poll and action/screenshot changes. The Codex execution runtime stays at 0.160.1.
 
 Use the unchanged normal `sign-release.yml` workflow after final PR and main CI.
-Verify the signed media, source archives, versions and payload inventory before
-publication. The published server compatibility floor is qualified separately.
-Only 8WV-FRANKIE is in the internal test scope; signing is not installation,
-protocol activation or client rollout. Historical private allowlists and receipts
-below are not the admission path.
+Verify the signed media, source-inventory binding, versions and payload inventory
+before publication; this workflow does not emit source archives. The portal and
+realtime backend must both accept hello v2 before any 1.27.0 installation is offered.
+The realtime deployment belongs to the coordinator and remains a separate prerequisite.
+Keep `lan_deploy.enabled` off. The approved rollout uses the existing automatic-update
+policy and preserves device holds; 8WV-FRANKIE (tenant 1 / agent 4) is the optional
+first device. Signing, publication and installed acceptance remain separate evidence.
+Historical private allowlists and receipts below are not the admission path.
 
 ## Historical 1.26.20 source preparation
 
@@ -138,7 +143,7 @@ execution window. Frankie then reported failed browser and Notepad acceptance.
 - **Truthful receipts (M4).** `Production` requires `-ReceiptPath`; the receipt's timestamp is the **actual parsed TSA time** from verification (never `Get-Date`), and a required-but-unparseable timestamp **fails closed**.
 
 Full design: [`docs/PHASE_1C_AUTHENTICODE_READINESS.md`](../../docs/PHASE_1C_AUTHENTICODE_READINESS.md).
-Requirements and the current client-by-client ruling:
+Requirements and the historical client-by-client ruling (see the release-specific approval above):
 [`docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md`](../../docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md).
 
 ## Modes (`Invoke-MilepostAuthenticode.ps1`)
@@ -171,7 +176,7 @@ signing/release process) that carries per-variant filename + byte size + SHA-256
 delivery endpoints verify the actual installer against that record and stream it **byte-for-byte unchanged**.
 `Test-AuthenticodeReadiness.ps1` emits + validates that evidence record's exact schema in CI. Production
 delivers through the **immutable** mode with signed artifacts; `legacy` remains the code-default rollback.
-The wider-rollout gate is open client-by-client, but signing/evidence never grants a client approval.
+Signing/evidence alone never grants rollout approval; see the release-specific authorization above.
 See [`docs/PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md`](../../docs/PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md).
 
 ## Immutable-MSI rule (non-negotiable)

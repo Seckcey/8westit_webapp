@@ -2,6 +2,37 @@
 
 ## Current release boundary
 
+The next normal release allocates Agent **1.27.0**, MSI **1.27.0.0** and Companion
+**0.1.21**. The Codex execution runtime remains **0.160.1**. This is source
+preparation, not a signing, publication or installed-device receipt. The final
+merged main SHA, signing run, signed catalog digest and production publication
+must be recorded by the release executor after the normal gates pass.
+
+This release includes the integrated native changes after `8cd4c435`, including
+hello v2 and one-time token rotation (#969/#977), LAN deployment (#970), SYSTEM
+shell work, and Companion refusal/held-poll/action-plus-screenshot changes
+(#982/#983). Companion receives a new version because its executable changed;
+the already allocated Agent/MSI versions remain 1.27.0 / 1.27.0.0.
+
+Frankie has approved rolling this release out to the whole fleet through the
+[existing automatic-update policy](AGENT_AUTOMATIC_UPDATES.md), preserving
+explicit device holds. 8WV-FRANKIE, tenant 1 / agent 4, may be the first device.
+This approval does not establish successful installation or Companion pairing.
+Keep `lan_deploy.enabled` off; shipping the deployer does not activate that feature.
+
+Before offering **any** 1.27.0 installation, both the portal and realtime backend
+must accept hello v2. The release brief reports the portal side live; the
+coordinator's separate realtime deployment remains blocked on SSH host-key
+verification. Without that backend, new agents fall back to HTTPS polling.
+Recheck both deployed identities and hello v2 acceptance in the release window.
+Keep the existing SYSTEM delivery server floor below and all later compatibility
+requirements when selecting a rollback. Use the normal
+[signing workflow](../.github/workflows/sign-release.yml) and
+[immutable package publication contract](WINDOWS_MODULAR_PACKAGING.md#build-and-publication-contract);
+do not reopen historical private signing allowlists or replace signed bytes.
+
+## Previous published release: 1.26.24 / Companion 0.1.20
+
 [PR #782](https://github.com/Seckcey/8westit_webapp/pull/782) adds one bounded way
 for the SYSTEM peer to recover the same short-lived claim after a lost HTTP
 response. It creates no second job or execution. The
