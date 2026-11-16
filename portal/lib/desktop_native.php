@@ -70,8 +70,13 @@ function desktop_native_dispatch(PDO $pdo,string $capability,array $request): ar
                 ->execute([$row['tenant_id'],$row['session_id']]);
             return ['ok'=>true,'state'=>'stopped'];
         }
-        desktop_authority($pdo,$row,$op!=='observation');
-        desktop_control_authority($pdo,$row,in_array($op,['poll','lease'],true)?null:(json_decode((string)($row['target_json']??'null'),true)['application']??null));
+        // The steps of a running task rest on one full proof for a few seconds. Delivering,
+        // accepting or declining a task, and everything else, proves in full every time.
+        $recent=$row['state']==='active'&&in_array($op,['poll','lease','cua_result'],true);
+        // A general-control pairing is proved at control level just below, which covers this
+        // check: proving it here as well only ran the same proof twice in one request.
+        if(!desktop_control_v2($row))desktop_authority($pdo,$row,$op!=='observation',true,$recent);
+        desktop_control_authority($pdo,$row,in_array($op,['poll','lease'],true)?null:(json_decode((string)($row['target_json']??'null'),true)['application']??null),$recent);
         if($row['task_expires_at']===null||strtotime($row['task_expires_at'].' UTC')<=time()){
             desktop_stop($pdo,$row,'task_expired');return ['ok'=>true,'state'=>'stopped'];
         }
@@ -190,7 +195,7 @@ function desktop_native_poll(PDO $pdo,array $row,array $agent): array
             try{
                 $metadata=json_decode($action['action_json'],true,8,JSON_THROW_ON_ERROR);
                 desktop_cua_authority($pdo,$row,$metadata);
-                desktop_control_authority($pdo,$row,$metadata['application']??(json_decode((string)($row['target_json']??'null'),true)['application']??null));
+                desktop_control_authority($pdo,$row,$metadata['application']??(json_decode((string)($row['target_json']??'null'),true)['application']??null),true);
                 desktop_execution_clear($pdo,$row,$metadata);
             }
             catch(DesktopRefused|CustomerPortalRefused $error){

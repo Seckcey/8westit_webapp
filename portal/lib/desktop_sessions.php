@@ -86,13 +86,61 @@ function desktop_scope(array $scope): array
     $checked=mp_cp_request(json_encode(['action'=>'devices','scope'=>$scope,'input'=>['after'=>0]],JSON_THROW_ON_ERROR));
     mp_cp_authorized($checked['scope']);return $checked['scope'];
 }
-function desktop_authority(PDO $pdo,array $session,bool $control=false,?bool $screen=true): array
+/** How long one full proof stands for the steps of a running computer task, in seconds. */
+const MP_DESKTOP_AUTHORITY_RECENT_SECONDS = 5;
+/** endpoint_shell_presence.policy_version of a proof marker. Never 1 or 2, which mean presence. */
+const MP_DESKTOP_AUTHORITY_MARKER = 10;
+
+/** What a proof covered: 1 presence (sign-in and customer link), 2 screen (plus the screen
+ * policy and an operating role), 3 control (plus the computer-use policy). A stronger proof
+ * covers the weaker ones. Any other check, diagnostics included, is never taken from a marker. */
+function desktop_authority_level(bool $control,?bool $screen): ?int
 {
+    if($screen===null)return $control?null:1;
+    return $screen===true?($control?3:2):null;
+}
+function desktop_authority_marker(array $session,int $level): string
+{ return substr(hash('sha256','desktop-authority-v1:'.$level.':'.$session['tenant_id'].':'.$session['agent_id'].':'.$session['session_id']),0,32); }
+/** True when a full proof at this level or stronger passed for this pairing within the last
+ * few seconds. A deployment without the presence table simply never has one. */
+function desktop_authority_recent(PDO $pdo,array $session,int $level): bool
+{
+    $markers=[];for($covers=$level;$covers<=3;$covers++)$markers[]=desktop_authority_marker($session,$covers);
+    try{
+        return tenant_query($pdo,'SELECT 1 FROM endpoint_shell_presence WHERE tenant_id=? AND agent_id=? AND policy_version=?
+            AND session_id IN ('.implode(',',array_fill(0,count($markers),'?')).')
+            AND last_seen_at>UTC_TIMESTAMP()-INTERVAL '.MP_DESKTOP_AUTHORITY_RECENT_SECONDS.' SECOND AND last_seen_at<=UTC_TIMESTAMP() LIMIT 1',
+            [$session['tenant_id'],$session['agent_id'],MP_DESKTOP_AUTHORITY_MARKER,...$markers])->fetchColumn()!==false;
+    }catch(PDOException $error){if(($error->errorInfo[1]??0)===1146)return false;throw $error;}
+}
+/** Written inside the request's own transaction, so a request that fails leaves no marker. */
+function desktop_authority_remember(PDO $pdo,array $session,int $level): void
+{
+    try{
+        tenant_query($pdo,'INSERT INTO endpoint_shell_presence(session_id,tenant_id,agent_id,policy_version,last_seen_at) VALUES(?,?,?,?,UTC_TIMESTAMP())
+            ON DUPLICATE KEY UPDATE policy_version='.MP_DESKTOP_AUTHORITY_MARKER.',last_seen_at=UTC_TIMESTAMP()',
+            [desktop_authority_marker($session,$level),$session['tenant_id'],$session['agent_id'],MP_DESKTOP_AUTHORITY_MARKER]);
+    }catch(PDOException $error){if(($error->errorInfo[1]??0)!==1146)throw $error;}
+}
+/**
+ * $recent is for the steps of a running computer task only (poll, lease, queueing a call, its
+ * result). They are authorized once, in full, and then rest on that proof for a few seconds:
+ * the sign-in, the customer link, the role and the tenant policy are proved again at most every
+ * MP_DESKTOP_AUTHORITY_RECENT_SECONDS. Every step still checks, at once and every time, that the
+ * pairing has not expired and that the computer is this client's, active and not isolated; its
+ * caller checks that the task was not stopped. Pairing, renewal and starting a task never pass
+ * $recent, so they always prove in full. $rested reports whether this call rested on a proof.
+ */
+function desktop_authority(PDO $pdo,array $session,bool $control=false,?bool $screen=true,bool $recent=false,?bool &$rested=null): array
+{
+    $rested=false;
     if (!$pdo->inTransaction() || strtotime($session['expires_at'].' UTC')<=time()) throw new DesktopRefused('session_expired',403);
     // Presence, binding, state and renewal (no control, screen=null) carry no execution authority,
     // so only they admit the chat-only Mac companion. Screen, control, shell and terminal stay Windows-only.
     $agent=desktop_agent($pdo,(int)$session['tenant_id'],(int)$session['agent_id'],true,!$control&&$screen===null);
     if ((int)$agent['client_id']!==(int)$session['client_id']) throw new DesktopRefused('device_reassigned',403);
+    $level=$recent?desktop_authority_level($control,$screen):null;
+    if ($level!==null && desktop_authority_recent($pdo,$session,$level)) { $rested=true; return $agent; }
     $scope=desktop_scope(json_decode((string)$session['actor_scope_json'],true,12,JSON_THROW_ON_ERROR));
     try { $binding=mp_cp_binding($pdo,mp_cp_config(cfg('customer_portal',[])),$scope,true); }
     finally { tenant_bind((int)$session['tenant_id']); }
@@ -109,6 +157,7 @@ function desktop_authority(PDO $pdo,array $session,bool $control=false,?bool $sc
         require_once __DIR__.'/westy_capability_policy.php';
         if(!westy_policy_allows($pdo,'diagnostics'))throw new DesktopRefused('capability_disabled',403);
     }
+    if ($level!==null) desktop_authority_remember($pdo,$session,$level);
     return $agent;
 }
 /** A pairing signed in by a viewer: it may chat, never run anything on the computer. */

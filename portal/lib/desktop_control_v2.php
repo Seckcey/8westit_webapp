@@ -44,11 +44,14 @@ function desktop_control_task(PDO $pdo,array $scope,array $binding,string $opera
         return desktop_start($pdo,$session,$start,true,true);
     });
 }
-function desktop_control_authority(PDO $pdo,array $session,?string $application=null):void
+/** $recent: see desktop_authority(). The Browser and Desktop choices of the person are read
+ * every time, so a tool they turn off stops at once. */
+function desktop_control_authority(PDO $pdo,array $session,?string $application=null,bool $recent=false):void
 {
     if(!desktop_control_v2($session))return;
-    if(!endpoint_terminal_installed($pdo))throw new DesktopRefused('desktop_upgrade_required');
-    desktop_authority($pdo,$session,true,true);
+    desktop_authority($pdo,$session,true,true,$recent,$rested);
+    // A full control proof a moment ago already found the terminal schema in place.
+    if(!$rested&&!endpoint_terminal_installed($pdo))throw new DesktopRefused('desktop_upgrade_required');
     $actor=json_decode($session['actor_scope_json'],true,12,JSON_THROW_ON_ERROR);
     $personal=endpoint_terminal_personal($pdo,$session+['subject'=>$actor['subject']]);
     if($application===null){if(!$personal['browser']&&!$personal['desktop'])throw new DesktopRefused('tool_restriction',403);}
