@@ -28,8 +28,7 @@ function mp_cp_config(mixed $raw): array
         || !is_array($raw['provider_slugs'] ?? null) || !array_is_list($raw['provider_slugs'])
         || !is_bool($raw['managed_providers_enabled'] ?? false)
         || (count($raw['provider_slugs']) < 1 && ($raw['managed_providers_enabled'] ?? false) !== true)
-        || count($raw['provider_slugs']) > 256
-        || !is_bool($raw['staff_auto_access'] ?? true)) {
+        || count($raw['provider_slugs']) > 256) {
         throw new CustomerPortalRefused('connection_unavailable', 503);
     }
     foreach ($raw['provider_slugs'] as $slug) {
@@ -77,7 +76,9 @@ function mp_cp_request(string $body): array
     // An actor and one customer: the current access to it, rechecked without the fifty-choice list.
     if (is_array($r) && ($r['action']??null)==='access_resolve') {
         if(!suite_revocation_exact_keys($r,['action','scope','input']) || !is_array($r['scope']) || !is_array($r['input'])
-            || !suite_revocation_exact_keys($r['input'],['provider_slug','customer_id'])
+            || (!suite_revocation_exact_keys($r['input'],['provider_slug','customer_id'])
+                && !suite_revocation_exact_keys($r['input'],['provider_slug','customer_id','use']))
+            || (array_key_exists('use',$r['input']) && $r['input']['use']!==true)
             || !is_string($r['input']['provider_slug']) || preg_match('/^[a-z0-9][a-z0-9-]{0,62}$/D',$r['input']['provider_slug'])!==1
             || !is_string($r['input']['customer_id'])
             || preg_match('/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/D',$r['input']['customer_id'])!==1)

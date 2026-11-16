@@ -64,7 +64,19 @@ dx_check($why(fn()=>mp_ca_access_resolve($p,$offConfig,$tech,'8west',$uuid(10)))
     && $why(fn()=>mp_cp_binding($p,$offConfig,$withActor($resolved['item'],$tech)))==='customer_access_changed',
     'customer_portal.staff_auto_access=false turns automatic access off at once');
 tenant_bind(1);
-dx_check($why(fn()=>mp_cp_config(array_replace(cfg('customer_portal',[]),['staff_auto_access'=>'yes'])))==='connection_unavailable','a malformed switch is refused');
+// A malformed switch turns off automatic access only, never the customer portal.
+$malformed=mp_cp_config(array_replace(cfg('customer_portal',[]),['staff_auto_access'=>'yes']));
+dx_check($malformed['enabled']===true && $why(fn()=>mp_ca_access_resolve($p,$malformed,$tech,'8west',$uuid(10)))==='customer_access_unavailable'
+    && mp_cp_binding($p,$malformed,['provider_slug'=>'8west','customer_id'=>$uuid(10),'identity_tenant_slug'=>'alpha','subject'=>'t10u12',
+        'session_version'=>'1.1','role'=>'client_owner'])['client_id']===10,
+    'a malformed staff_auto_access disables automatic access only; the customer portal keeps working');
+tenant_bind(1);
+// Choosing a customer through automatic access is audited once, as a use.
+$usedBefore=$audits('customer_auto_access_used');
+$chosen=mp_ca_access_resolve($p,$cfg,$tech,'8west',$uuid(10),true);tenant_bind(1);
+mp_ca_access_resolve($p,$cfg,$tech,'8west',$uuid(10),true);tenant_bind(1);
+dx_check($chosen['item']===$resolved['item'] && $audits('customer_auto_access_used')===$usedBefore+1,
+    'choosing a customer through automatic access writes one audited use');
 
 // An explicit grant for the same person and customer wins, whatever its status.
 $p->prepare("INSERT INTO customer_subject_access(reference,tenant_id,client_id,customer_id,issuer_subject,identity_tenant_slug,identity_role,customer_role,status,changed_by_user_id,reason)
