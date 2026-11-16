@@ -168,6 +168,8 @@ const RAW_INSERT_ALLOWLIST = new Set([
   'portal/tests/script_run_admission_mysql_cases.php',
   'portal/tests/script_run_admission_review_mysql_cases.php',
   'portal/tests/script_run_controls_mysql_cases.php',
+  // Historical synthetic evidence only in the private copied gallery, pinned below.
+  'portal/tests/script_run_gallery_seed.php',
   // Included only by the CI-only disposable realtime claim fixture; no computer executes it.
   'portal/tests/script_runs_legacy_mysql_cases.php',
   // The case-recall fixture has only an in-memory SQLite connection and no portal bootstrap.
@@ -325,6 +327,16 @@ test('Needs attention page job fixtures stay CLI-only, in-memory and without a p
   assert.equal((stripPhpComments(source).match(/INSERT INTO jobs/gi) || []).length, 1);
   assert.doesNotMatch(stripPhpComments(source), /INSERT INTO jobs[^;]*'(?:queued|running)'/i,
     'the fixture seeds finished failures only');
+});
+
+test('script run gallery evidence requires the private copied portal', () => {
+  const source = readN('portal/tests/script_run_gallery_seed.php');
+  assert.match(source, /!defined\('MP_SCRIPT_RUN_GALLERY_COPY'\)\|\|MP_SCRIPT_RUN_GALLERY_COPY!==true/);
+  assert.match(source, /http_response_code\(404\);exit/);
+  assert.match(source, /script_run_web_user\(\)/);
+  assert.match(source, /mp_gallery_dataset.*approvals_done/);
+  assert.match(readN('portal/tests/screens_gallery.mjs'), /define\('MP_SCRIPT_RUN_GALLERY_COPY',true\)/);
+  assert.equal((stripPhpComments(source).match(/INSERT INTO jobs/gi) || []).length, 1);
 });
 
 test('no production PHP outside jobs.php contains a raw jobs INSERT', () => {

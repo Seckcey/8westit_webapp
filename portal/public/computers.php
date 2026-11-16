@@ -84,6 +84,7 @@ foreach ($list as $item) if ($item['view']['client_id'] === 0) $hasUnlinked = tr
 
 /** Render one computer row (the live refresh finds it by its agent.php link, .dot and .cell-lastseen). */
 function agent_row(array $r, array $v): void {
+    global $user;
     $on = $r['_online'] ?? agent_is_online($r);
     $shown = array_slice($v['needs'], 0, 2);
     $more = array_slice($v['needs'], 2); ?>
@@ -92,7 +93,7 @@ function agent_row(array $r, array $v): void {
         data-client="<?= $v['client_id'] ?>" data-client-name="<?= e($v['client'] !== '' ? $v['client'] : 'Not linked to a client yet') ?>"
         data-name="<?= e($v['name']) ?>" data-user="<?= e($v['user']) ?>" data-system="<?= e($v['system']) ?>"
         data-needs="<?= $v['needs_weight'] ?>" data-seen="<?= $v['seen_ts'] ?>" data-search="<?= e($v['search']) ?>">
-      <td class="cl-c-status"><span class="cl-status"><span class="dot <?= $on ? 'dot-on' : 'dot-off' ?>" aria-hidden="true"></span><span data-cl-status-text><?= $on ? 'Online' : 'Offline' ?></span></span></td>
+      <td class="cl-c-status"><?php if (($user['role'] ?? '') === 'admin'): ?><label class="sr-fleet-select"><input type="checkbox" form="sr-fleet-form" name="computers[]" value="<?= $v['id'] ?>" data-sr-fleet-choice data-client="<?= $v['client_id'] ?>" aria-label="Select <?= e($v['name']) ?>"></label><?php endif; ?><span class="cl-status"><span class="dot <?= $on ? 'dot-on' : 'dot-off' ?>" aria-hidden="true"></span><span data-cl-status-text><?= $on ? 'Online' : 'Offline' ?></span></span></td>
       <td class="cl-c-name"><a class="cl-name" href="agent.php?id=<?= $v['id'] ?>"><?= e($v['name']) ?></a><?php if ($v['host'] !== ''): ?><span class="cl-sub"><?= e($v['host']) ?></span><?php endif; ?><?php if ($v['client'] !== ''): ?><span class="cl-sub cl-narrow"><?= e($v['client']) ?></span><?php endif; ?><span class="cl-sub cl-narrow" data-cl-user<?= $v['user'] === '' ? ' hidden' : '' ?>><?= e($v['person']) ?></span></td>
       <td class="cl-c-client" data-label="Client"><?php if ($v['client_id'] > 0): ?><a href="client.php?id=<?= $v['client_id'] ?>"><?= e($v['client']) ?></a><?php else: ?><span class="cl-quiet">Not linked to a client yet</span><?php endif; ?><?php if ($v['site'] !== ''): ?><span class="cl-sub"><?= e($v['site']) ?></span><?php endif; ?></td>
       <td class="cl-c-user" data-label="Signed in" data-cl-user<?= $v['person'] !== $v['user'] ? ' title="' . e($v['user']) . '"' : '' ?>><?= $v['person'] !== '' ? mp_computer_list_breakable($v['person']) : '—' ?></td>
@@ -121,6 +122,7 @@ function agent_row(array $r, array $v): void {
 layout_header('All computers', $user);
 ?>
 <link rel="stylesheet" href="assets/css/computers.css?v=<?= e(MP_ASSET_VER) ?>-cl4">
+<?php if (($user['role'] ?? '') === 'admin'): ?><link rel="stylesheet" href="assets/css/script-runs.css?v=<?= e(MP_ASSET_VER) ?>-sr1"><?php endif; ?>
 <div class="cl-page" data-computer-list>
 <?php /* The shared page head; its line counts the list (with live numbers and links), so it is a note. */
       mp_page_head('All computers', [
@@ -206,6 +208,13 @@ layout_header('All computers', $user);
     </div>
   </div>
 
+  <?php if (($user['role'] ?? '') === 'admin'): ?>
+  <form id="sr-fleet-form" method="post" action="script_run_new.php" data-sr-fleet class="sr-toolbar">
+    <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="choose">
+    <span data-sr-fleet-count role="status" aria-live="polite">Select computers belonging to one client.</span>
+    <button class="btn btn-ghost">Run a saved script</button><button type="button" class="btn btn-ghost" data-sr-fleet-clear>Clear selection</button>
+  </form>
+  <?php endif; ?>
   <div class="cl-list">
     <table class="grid agents-grid" id="cl-table" data-status-poll="page">
       <thead><tr>
@@ -232,4 +241,5 @@ layout_header('All computers', $user);
 <?php endif; ?>
 </div>
 <script src="assets/js/computers.js?v=<?= e(MP_ASSET_VER) ?>-cl4" defer></script>
+<?php if (($user['role'] ?? '') === 'admin'): ?><script src="assets/script-runs.js?v=<?= e(MP_ASSET_VER) ?>-sr1" defer></script><?php endif; ?>
 <?php layout_footer();

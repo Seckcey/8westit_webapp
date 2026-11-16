@@ -38,7 +38,7 @@ test('jobs additions use explicit separate online algorithms and retain rollback
   assert.match(schema, /KEY idx_jobs_script_run_status \(script_run_id, status, picked_at, id\)/);
 });
 
-test('settlement is isolated from foundation; admission is isolated and no create route exists', () => {
+test('foundation stays inert; creation and reads are confined to the reviewed run surfaces', () => {
   const sources = [];
   const walk = dir => {
     for (const entry of fs.readdirSync(path.join(REPO_ROOT, dir), { withFileTypes: true })) {
@@ -49,10 +49,12 @@ test('settlement is isolated from foundation; admission is isolated and no creat
   };
   for (const dir of ['portal/lib', 'portal/public', 'portal/cron']) walk(dir);
   for (const file of sources) {
-    if (['portal/lib/script_runs.php', 'portal/lib/script_run_lifecycle.php', 'portal/lib/script_run_admission.php', 'portal/lib/script_run_controls.php', 'portal/lib/tenancy.php', 'portal/cron/script_run_reconcile.php'].includes(file)) continue;
+    if (['portal/lib/script_runs.php', 'portal/lib/script_run_lifecycle.php', 'portal/lib/script_run_admission.php', 'portal/lib/script_run_controls.php',
+      'portal/lib/script_run_create.php', 'portal/lib/script_run_view.php', 'portal/public/script_runs.php',
+      'portal/lib/tenancy.php', 'portal/cron/script_run_reconcile.php'].includes(file)) continue;
     const source = read(file);
     assert.doesNotMatch(source, /\b(?:FROM|JOIN|INTO|UPDATE)\s+`?script_run(?:s|_targets)\b/i, file);
-    if (!['portal/public/api/jobs.php', 'portal/public/api/heartbeat.php'].includes(file))
+    if (!['portal/public/api/jobs.php', 'portal/public/api/heartbeat.php', 'portal/public/script_run.php'].includes(file))
       assert.doesNotMatch(source, /\bscript_runs_(?:enabled|storage_available)\s*\(/, file);
   }
   assert.doesNotMatch(lib.replace(/\/\*[\s\S]*?\*\//g, ''), /\b(?:require|include)(?:_once)?(?:\s+|\()[^;]*;/);
@@ -60,9 +62,10 @@ test('settlement is isolated from foundation; admission is isolated and no creat
   assert.doesNotMatch(lib, /new PDO|\bmp_job_insert\s*\(/);
   const lifecycle = read('portal/lib/script_run_lifecycle.php');
   assert.doesNotMatch(lifecycle, /\bmp_job_insert\s*\(|INSERT INTO (?:jobs|script_runs|script_run_targets)\b/i);
-  for (const file of ['portal/public/script_run_new.php', 'portal/public/api/script_runs.php', 'portal/cron/script_runs.php']) {
-    assert.equal(fs.existsSync(path.join(REPO_ROOT, file)), false, file);
-  }
+  assert.equal(fs.existsSync(path.join(REPO_ROOT, 'portal/cron/script_runs.php')), false);
+  for (const file of ['portal/public/script_run_new.php', 'portal/public/api/script_runs.php'])
+    assert.match(read(file), /script_run_web_user\(\)/, file);
+  assert.doesNotMatch(read('portal/lib/script_run_create.php'), /\bmp_job_insert\s*\(|INSERT INTO jobs\b/i);
 });
 
 test('tenant vocabulary and explicit PHP/MySQL CI commands include the foundation', () => {

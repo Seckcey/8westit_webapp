@@ -425,7 +425,7 @@ function mp_tab_family(string $group, array $u, array $counts = [], array $conte
             ['Activity', 'automation.php?tab=activity', null, 'activity'],
             ['Safety checks', 'automation.php?tab=safety', null, 'safety'],
         ], $staff ? [['Script assistant', 'automation_assistant.php']] : [],   // automation_assistant.php lets in staff only
-            $admin ? [['Approvals', 'automation_approvals.php']] : []),
+            $admin ? [['Script runs', 'script_runs.php'], ['Approvals', 'automation_approvals.php']] : []),
         'health' => [['Now', 'noc.php'], ['Unusual behaviour', 'baselines.php']],
         'policies' => $admin ? [
             ['Groups', 'policies.php?tab=groups'],

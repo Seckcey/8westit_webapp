@@ -39,6 +39,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { ONE_LINE_BUTTON_SCREENS, scanWrappedButtons } from './screens_gallery_button_check.mjs';
 import { scanWideTables } from './screens_gallery_table_check.mjs';
+import { scriptRunBrowserContracts } from './script_run_browser_contracts.mjs';
 import { createHmac, randomBytes } from 'node:crypto';
 import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile, copyFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -112,6 +113,7 @@ function suiteToken(who) {
  * portal/public/*.php is treated as a screen, so a new page shows up in the gallery by itself.
  */
 const SKIP = {
+  'script_run_export.php': 'private CSV download; exercised from script run results',
   'agent_jobs.php': 'JSON endpoint (job list for the device page)',
   'agent_live.php': 'JSON endpoint (live device status)',
   'agent_timeline.php': 'JSON endpoint (device timeline)',
@@ -193,6 +195,22 @@ const PUBLIC_SCREENS = ['login.php', 'setup.php', 'password_reset.php'];
  * (`shell`), so a missing mark or a panel without focus shows up as a fact, not only as a picture.
  */
 const SCREEN_STATES = {
+  'script_run_new.php': [
+    { state:'choose-computers', query:'script=3&client=10', dataset:'approvals_done', prepare:'done', prepareRuns:true },
+    { state:'review', query:'script=3&client=10', dataset:'approvals_done', prepare:'done', prepareRuns:true, roles:['admin'], own:true,
+      steps:[{check:'[data-sr-choice]:first-child input[name="computers[]"]'},{submit:'[data-sr-selection] button.btn-primary'}] },
+  ],
+  'script_run.php': [
+    {state:'running',query:'id=1',dataset:'approvals_done',prepare:'done',prepareRuns:true},
+    {state:'paused',query:'id=2',dataset:'approvals_done',prepare:'done',prepareRuns:true,roles:['admin']},
+    {state:'finished-mixed',query:'id=3',dataset:'approvals_done',prepare:'done',prepareRuns:true,roles:['admin']},
+    {state:'changed-version',query:'id=4',dataset:'approvals_done',prepare:'done',prepareRuns:true,roles:['admin']},
+    {state:'latest-review',query:'id=4',dataset:'approvals_done',prepare:'done',prepareRuns:true,roles:['admin'],own:true,
+      steps:[{submit:'[data-sr-latest] button'}]},
+    {state:'pilot-review',query:'id=5',dataset:'approvals_done',prepare:'done',prepareRuns:true,roles:['admin']},
+  ],
+  'script_runs.php': [{state:'history',dataset:'approvals_done',prepare:'done',prepareRuns:true}],
+  'script_run_output.php': [{state:'output',query:'id=1&computer={agent.online_windows}',dataset:'approvals_done',prepare:'done',prepareRuns:true}],
   // The shell's own states, over a screen that sits inside a rail group (Technician tools).
   'computers.php': [{ state: 'default' },
     { state: 'menu-open', open: 'menu', views: ['mobile-light'] },
@@ -458,6 +476,8 @@ async function prepareCopy() {
   await copyFile(path.join(PORTAL, 'config', 'config.sample.php'), path.join(root, 'config', 'config.sample.php'));
   await copyFile(path.join(PORTAL, 'tests', 'screens_gallery_db.php'), path.join(root, 'gallery', 'db.php'));
   await copyFile(path.join(PORTAL, 'tests', 'screens_gallery_stubs.php'), path.join(root, 'gallery', 'stubs.php'));
+  await copyFile(path.join(PORTAL, 'tests', 'script_run_gallery_seed.php'), path.join(root, 'gallery', 'script_run_seed.php'));
+  await writeFile(path.join(root, 'public', '__gallery_script_runs.php'), `<?php define('MP_SCRIPT_RUN_GALLERY_COPY',true); require __DIR__.'/../gallery/script_run_seed.php';`);
   // Each stubbed function is renamed in the COPY's lib file so the stand-in can take its name.
   const stubs = JSON.parse(runPhp(['-r', "require $argv[1]; echo json_encode(MP_GALLERY_STUBS);", path.join(PORTAL, 'tests', 'screens_gallery_stubs.php')]));
   for (const [rel, names] of Object.entries(stubs)) {
@@ -513,6 +533,7 @@ function db(): PDO
     alerts: on, patch: on, winget: on, lan_discovery: on,
     unifi_network: { enabled: true, credential_master_key_b64: randomKey('base64') },
     automation: { enabled: true, scheduled_enabled: true },
+    script_runs: { enabled: true },
     tools: on, terminal: on, vuln: on, compliance: on,
     mac_agent: on, linux_agent: on,
     network_snmp: { discovery_enabled: true, polling_enabled: true, interfaces_enabled: true, lldp_topology_enabled: true,
@@ -718,7 +739,7 @@ function gitHead() {
   return r.status === 0 ? r.stdout.trim() : null;
 }
 
-async function capture(ctx, { screen, role, state, dataset, view, query, openDetails, connected, sso, open, type, keys, escape, click, waitFor, holdTimers, steps, prepare, paused }) {
+async function capture(ctx, { screen, role, state, dataset, view, query, openDetails, connected, sso, open, type, keys, escape, click, waitFor, holdTimers, steps, prepare, prepareRuns, paused }) {
   const name = `${screen.replace(/\.php$/, '')}__${role || 'signed-out'}__${state}__${view.key}`;
   const file = `${name}.png`;
   const url = `/${screen}${query ? `?${query}` : ''}`;
@@ -732,6 +753,10 @@ async function capture(ctx, { screen, role, state, dataset, view, query, openDet
     if (r.status() !== 200) throw new Error(`the gallery could not record the "${prepare}" approvals (${r.status()}): ${(await r.text()).slice(0, 300)}`);
   }
   if (paused) await ctx.context.addCookies([{ name: 'mp_gallery_paused', value: '1', url: BASE }]);
+  if (prepareRuns && role === 'admin') {
+    const r = await ctx.context.request.get(`${BASE}/__gallery_script_runs.php`);
+    if (r.status() !== 200) throw new Error(`script-run gallery seed failed: ${r.status()} ${(await r.text()).slice(0,300)}`);
+  }
   const page = await ctx.context.newPage();
   const consoleErrors = [];
   const pageErrors = [];
@@ -779,6 +804,9 @@ async function capture(ctx, { screen, role, state, dataset, view, query, openDet
       entry.after_steps_path = new URL(page.url()).pathname + new URL(page.url()).search;
     }
     if (openDetails) { await page.evaluate(() => document.querySelectorAll('main details').forEach((d) => { d.open = true; })); await page.waitForTimeout(300); }
+    try {
+      await scriptRunBrowserContracts(page,{screen,state,role,status:response?.status()});
+    } catch(error) { entry.script_run_contract_error=String(error); throw error; }
     // A page that refuses this role (401, 403) has nothing to press: the refusal is the finding, and it is
     // recorded below like any other refused screen.
     const refusedHere = response && [401, 403].includes(response.status());
@@ -1027,6 +1055,8 @@ async function main() {
   await writeFile(path.join(OUT, 'summary.md'), summary());
   await writeFile(path.join(OUT, 'index.html'), contactSheet());
   log(`done: ${manifest.shots.length} screenshots in ${OUT}`);
+  const runFailures=manifest.shots.filter(s=>s.script_run_contract_error);
+  if(runFailures.length)throw new Error(`${runFailures.length} script-run browser contracts failed; see manifest.json`);
 }
 
 function summary() {

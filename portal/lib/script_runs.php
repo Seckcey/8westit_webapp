@@ -349,7 +349,7 @@ function script_run_audit(PDO $pdo, ?int $userId, ?int $agentId, string $event, 
         throw new InvalidArgumentException('Invalid script-run audit event');
     }
     // Structural allowlist: no script, output, credential, name or free-form data.
-    $numeric = ['run_id', 'job_id', 'agent_id', 'script_id', 'source_run_id', 'actor_id', 'creator_id', 'admission_revision',
+    $numeric = ['run_id', 'job_id', 'agent_id', 'script_id', 'source_run_id', 'successor_run_id', 'actor_id', 'creator_id', 'admission_revision',
         'selected', 'runnable', 'skipped', 'remaining', 'failed', 'unknown', 'succeeded', 'received',
         'evaluated', 'previous_epoch', 'review_epoch', 'floor', 'revision', 'rows', 'sent'];
     foreach ($facts as $key => $value) {
@@ -360,11 +360,13 @@ function script_run_audit(PDO $pdo, ?int $userId, ?int $agentId, string $event, 
         } elseif ($key === 'exit_code' && ($value === null || (is_int($value) && $value >= -2147483648 && $value <= 2147483647))) {
             // NULL is evidence of a missing exit, not success; Windows timeout exits can be negative.
         } elseif ($key === 'job_status' && in_array($value, ['done', 'error'], true)) {
+        } elseif ($key === 'scope' && in_array($value, ['all','failed','unknown','waiting','succeeded','skipped','not_started'], true)) {
+        } elseif ($key === 'generated_at' && is_string($value) && preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$/D', $value)) {
         } elseif ($key === 'reason' && in_array($value, ['cancelled', 'deadline', 'tenant_access_changed',
             'script_withdrawn', 'superseded', 'complete', 'result_timeout', 'output_unavailable', 'delivery_inconsistent',
             'credential_changed', 'assignment_changed', 'access_changed'], true)) {
             // Controlled lifecycle vocabulary only, never free-form output or a credential.
-        } elseif (in_array($key, ['script_sha256', 'approval_fingerprint'], true) && is_string($value)) {
+        } elseif (in_array($key, ['script_sha256', 'approval_fingerprint', 'search_sha256'], true) && is_string($value)) {
             script_run_hash($value);
         } else {
             throw new InvalidArgumentException('Unsupported script-run audit detail');
