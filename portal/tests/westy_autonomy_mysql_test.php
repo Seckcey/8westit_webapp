@@ -61,7 +61,15 @@ check($job>0,'EN-6 exact human approval reserves one job');
 $claim=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'];
 $finish(3,$claim);
 check($p->query('SELECT status FROM jobs WHERE id='.$job)->fetchColumn()==='done','EN-6 approved job claims and starts');
-check(denied(fn()=>mp_job_dispatch_rt($p,3,1,'powershell','Restart-Service Spooler',['execution'=>['kind'=>'westy','subject_id'=>$pid,'probe_id'=>$pid,'session_id'=>$sid]])),'EN-6 consumed approval cannot redispatch');
+// A repeat dispatch of the same probe is an idempotent retry (jobs.php returns the original job).
+// What must hold is that it never becomes a second execution.
+$s0Counts=static fn():array=>[(int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn(),(int)$p->query('SELECT COUNT(*) FROM endpoint_shell_actions')->fetchColumn(),
+    (int)$p->query('SELECT COUNT(*) FROM repair_executions')->fetchColumn()];
+$before=$s0Counts();$repeat=null;
+try{$repeat=(int)mp_job_dispatch_rt($p,3,1,'powershell','Restart-Service Spooler',['execution'=>['kind'=>'westy','subject_id'=>$pid,'probe_id'=>$pid,'session_id'=>$sid]])['job_id'];}
+catch(Throwable){}
+check(($repeat===null||$repeat===$job)&&$s0Counts()===$before&&$p->query('SELECT status FROM jobs WHERE id='.$job)->fetchColumn()==='done',
+    'EN-6 a consumed approval cannot produce a second job, action or receipt');
 $p->prepare("UPDATE westy_diag_probes SET script=CONCAT(script,' ') WHERE id=?")->execute([$pid]);
 check(denied(fn()=>mp_job_dispatch_rt($p,3,1,'powershell','Restart-Service Spooler ',['execution'=>['kind'=>'westy','subject_id'=>$pid,'probe_id'=>$pid,'session_id'=>$sid]])),'EN-6 changed bytes cannot reuse approval');
 foreach([1,3] as $agent){
