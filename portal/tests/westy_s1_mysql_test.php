@@ -188,17 +188,28 @@ $p->exec('DROP TRIGGER s1_cancel_failure');westy_queue_tick($p);
 check($p->query('SELECT status FROM jobs WHERE id='.$job)->fetchColumn()==='expired','T9 cron retries cancellation');
 
 // T11/T12/T15/T17 propose mode is a real driver card and exact human delivery.
-$resetS1(false);$q=$startS1();$item=queue_item($q);$s=westy_diag_session_get($p,1,(int)$item['session_id']);
-$p->exec("UPDATE agents SET agent_version='1.26.6' WHERE id=3"); // Exercise a catalog proposal instead of the v3 assessment planner.
+// The agent stays on a current version. An automatic item on an older agent parks as terminal_offline
+// before the driver runs (westy_adaptive_cases_test.php proves that), so it would raise no card at all.
+$resetS1(false);$q=$startS1();$item=queue_item($q);$sid=(int)$item['session_id'];$s=westy_diag_session_get($p,1,$sid);
 check(westy_permission_level($p,1)==='ask','T11 seeded ask stays ask in MySQL');
 $startAudit=$p->query("SELECT detail FROM audit_log WHERE action='westy_queue' AND detail LIKE '%event=automatic_started%' ORDER BY id DESC LIMIT 1")->fetchColumn();
 check(str_contains($startAudit,'reason=propose'),'T12 start audit says propose');
 foreach(['yolo','auto'] as $level){$p->prepare('UPDATE users SET westy_permission=? WHERE id=1')->execute([$level]);check(westy_autonomy_level($p,$s)==='ask','T15 personal '.$level.' never sponsors automatic-origin work');}
-$propose(westy_workflow_checks()['storage']);westy_queue_tick($p);
-$a=$p->query("SELECT * FROM westy_queue_approvals WHERE status='pending' ORDER BY id DESC LIMIT 1")->fetch();
-check($a!==false&&(int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===0,'T12 catalog check prompts and nothing dispatches');
-westy_queue_decide($p,$q['id'],1,'admin',(int)$a['id'],$a['script_sha256'],true);westy_queue_approval_step($p,$item);
-$claim=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'];$finish(3,$claim);
+// Same driver step the sponsored adaptive cases use: the server plans its own read-only stage and the
+// reviewer calls it ordinary. With a sponsor that runs. Without one it must wait for a person.
+unset($GLOBALS['queue_provider_hook']);
+$GLOBALS['queue_provider_reply']=['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'Requested update-first stage within the synthetic task.']];
+westy_queue_tick($p);
+$pending=westy_diag_probe_pending($p,$sid);$jobs=(int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn();
+$native=(int)$p->query('SELECT COUNT(*) FROM endpoint_shell_actions')->fetchColumn();$state=queue_item($q);
+check($pending!==null&&$jobs===0&&$native===0,'T12 a server-built check prompts and nothing dispatches (probe='.($pending===null?'none':'pending')
+    .' jobs='.$jobs.' native='.$native.' item='.$state['status'].'/'.$state['reason'].')');
+// The proven S0 fixture path for an exact human approval: propose the card, decide as admin 1, dispatch.
+s0_fixture_approve_pending($p,$sid);
+$a=$p->query('SELECT status,decided_by FROM westy_queue_approvals WHERE item_id='.(int)$item['id'].' ORDER BY id DESC LIMIT 1')->fetch();
+check($a!==false&&(int)$a['decided_by']===1&&in_array($a['status'],['approved','consumed'],true),'T17 the approval names the person who approved it');
+$claim=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal']??null;
+check(is_array($claim),'T17 the approved exact action reaches the native runtime');$finish(3,$claim);
 check((int)$p->query("SELECT COUNT(*) FROM jobs WHERE status='done' AND exit_code=0")->fetchColumn()===1,'T17 exact human-approved probe delivers in propose mode');
 
 foreach(['withdrawn','inactive','demoted','different'] as $change){
