@@ -74,7 +74,9 @@ $p->prepare("UPDATE westy_diag_probes SET script=CONCAT(script,' ') WHERE id=?")
 check(denied(fn()=>mp_job_dispatch_rt($p,3,1,'powershell','Restart-Service Spooler ',['execution'=>['kind'=>'westy','subject_id'=>$pid,'probe_id'=>$pid,'session_id'=>$sid]])),'EN-6 changed bytes cannot reuse approval');
 foreach([1,3] as $agent){
     $otherSid=westy_diag_session_create($p,1,1,$agent,'Separate session','auto');
-    $added=westy_diag_probe_add($p,$otherSid,1,'Synthetic','Synthetic','Restart-Service Spooler','mutating','approved',$originalReview);
+    // The helper only creates auto or pending probes. Forge the approved state directly, as a copied row would be.
+    $added=westy_diag_probe_add($p,$otherSid,1,'Synthetic','Synthetic','Restart-Service Spooler','mutating','pending',$originalReview);
+    $p->prepare("UPDATE westy_diag_probes SET decision='approved' WHERE id=?")->execute([(int)$added['id']]);
     // The helper returns only id and hash; the binding check needs the stored row with its saved review.
     $otherProbe=$p->query('SELECT * FROM westy_diag_probes WHERE id='.(int)$added['id'])->fetch(PDO::FETCH_ASSOC);
     check(is_array($otherProbe)&&$otherProbe['terminal_review_json']!==null,'EN-7 fixture copied the approved review onto the other session');
