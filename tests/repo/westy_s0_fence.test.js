@@ -13,7 +13,11 @@ test('S0 all staff execution checkpoints use the same decision', () => {
   const alert = read('portal/lib/endpoint_terminal_alert.php');
   assert.match(alert, /return westy_autonomy_gate\([\s\S]*?==='run'/);
   const reserve = alert.slice(alert.indexOf('function endpoint_terminal_alert_reserve('));
-  assert.ok(reserve.indexOf('!endpoint_terminal_alert_automatic(') < reserve.indexOf("if(($probe['terminal_review_json']??null)===null)return false"));
+  const automaticCheck = reserve.indexOf('!endpoint_terminal_alert_automatic(');
+  const legacyReturn = reserve.indexOf("if(($probe['terminal_review_json']??null)===null)return false");
+  assert.ok(automaticCheck >= 0, 'reservation automatic-execution check exists');
+  assert.ok(legacyReturn >= 0, 'reservation legacy-return check exists');
+  assert.ok(automaticCheck < legacyReturn);
   for (const p of ['endpoint_terminal.php', 'repair_execution.php', 'westy_queue_policy.php'])
     assert.match(read('portal/lib/' + p), /endpoint_terminal_alert_automatic\(/, p);
   assert.doesNotMatch(read('portal/lib/repair_execution.php'), /elseif[^\n]*westy_workflow_probe_gate/);
@@ -21,12 +25,14 @@ test('S0 all staff execution checkpoints use the same decision', () => {
 });
 
 test('S0 reviewer cannot independently grant staff automation; other products stay scoped', () => {
+  const ordinaryVerdict = /\['decision'\](?:\s*\?\?\s*null\))?\s*[!=]==\s*'ordinary'/;
+  assert.match(read('portal/lib/westy_autonomy.php'), ordinaryVerdict, 'guard matches the real central comparison');
   for (const name of fs.readdirSync(path.join(root, 'portal/lib')).filter(n => n.endsWith('.php'))) {
     let source = read('portal/lib/' + name);
     // Explicit S0 exclusion: desktop control retains its own policy. The customer/Companion
     // terminal is no longer exempt: S0b put it behind endpoint_terminal_fence.php.
     if (name === 'desktop_control_v2.php' || name === 'westy_autonomy.php') continue;
-    assert.doesNotMatch(source, /\['decision'\]\s*===\s*'ordinary'/, name);
+    assert.doesNotMatch(source, ordinaryVerdict, name);
   }
 });
 

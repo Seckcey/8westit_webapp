@@ -13,6 +13,7 @@ desktop_transient_prune|60|systemd: *-*-* *:*:00|tools/deploy/desktop-cleanup/8w
 installer_drift_check|3600|17 * * * *|portal/cron/installer_drift_check.php; verified live 2026-11-17
 isolation_watch|300|*/5 * * * *|portal/cron/isolation_watch.php; verified live 2026-11-17
 managed_customer_dispatch|60|* * * * *|portal/cron/managed_customer_dispatch.php; verified live 2026-11-17
+managed_customer_identity_dispatch|60|* * * * *|/etc/cron.d/8west-ventures-workers; verified live 2026-11-17
 metrics_rollup|900|every 15 minutes|portal/cron/metrics_rollup.php; verified live 2026-11-17
 network_map_build|600|3,13,23,33,43,53 * * * *|portal/cron/network_map_build.php; verified live 2026-11-17
 patch_rollout|900|*/15 * * * *|portal/cron/patch_rollout.php; verified live 2026-11-17
@@ -23,7 +24,7 @@ svc_dispatch|60|* * * * *|portal/cron/svc_dispatch.php; verified live 2026-11-17
 unifi_sync|60|* * * * *|docs/UNIFI_NETWORK_INTEGRATION.md; verified live 2026-11-17
 westy_workflow|60|* * * * *|docs/WESTY_WORKFLOW_SCHEDULER.md; verified live 2026-11-17
 # Wired (cron_heartbeat_start at 60s) but not scheduled on production as of 2026-11-17; add back when
-# scheduled: managed_customer_identity_dispatch, westy_failure_dispatch.
+# scheduled: westy_failure_dispatch.
 # Not independent recurring jobs: customer_signup, managed_client_onboarding, managed_provider_register,
 # suite_workspace_provision (invoked by suite onboarding), suite_integration_inspect, suite_link_health,
 # customer_subject_access, managed_customer_operator, tenancy_pool_preflight, snmp_health_pilot,

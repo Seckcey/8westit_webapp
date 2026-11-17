@@ -68,6 +68,14 @@ database rows prove it has neither a workflow nor a queue item; staff-started
 alerts, missing storage and failed lookups all count as unattended. The permission
 level is not evidence that anyone is watching. Per-client policy arrives in S4.
 
+The staff reviewer receives a server-written `server_identity` beside
+`server_planned_stage`, rebuilt from the exact command by the same helper as the
+execution gate. Its class and key identify catalog checks, compiled plans and
+adaptive stages. Only an exact C2-updates install with `automatic_updates` enabled
+gets the explicit setting-authority sentence. Model claims in scripts, effects
+or observations cannot supply either that identity or that authority. Review
+still only tightens the gate.
+
 **Device text is data.** Actor and reviewer requests carry device output, alert
 and problem text, earlier hypotheses, case recall and update facts in one
 `untrusted_data` field, apart from the instructions. Text is stripped of control
@@ -75,6 +83,13 @@ characters, escape sequences and invisible formatting, and capped at 4,000 bytes
 per field and 24,000 bytes in total. The problem, the device and the short trail
 of every probe are kept first, then results newest first. Over-long evidence is
 cut and marked. Script bytes and their approval hashes are never altered.
+
+Adaptive recommendations precede the raw assessment in that data field. Server
+planner directives and the configured restart policy travel in `instructions`,
+so long device evidence cannot truncate them. Device text, including strings in
+derived recommendations, stays out of those instructions. Terminal-input review
+keeps the final 3,900 bytes of stdout within the per-field cap so the prompt being
+answered remains visible.
 
 **Release.** The new capability and the changed prompts change the policy and
 assistant fingerprints, so saved reviews, pending approvals and the assistant

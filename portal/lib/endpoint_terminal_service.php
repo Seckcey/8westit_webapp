@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/endpoint_terminal.php';
+require_once __DIR__.'/westy_untrusted.php';
 
 /** Only the signed customer service supplies authorized_task and human approval after its CSRF-bound UI. */
 function endpoint_terminal_service(PDO $pdo,array $scope,array $binding,string $operation,array $input):array
@@ -105,7 +106,7 @@ function endpoint_terminal_service(PDO $pdo,array $scope,array $binding,string $
         if(endpoint_terminal_metadata($prior)['execution_context']!=='user')throw new DesktopRefused('terminal_system_input_refused',403);
         $priorProgress=$prior['terminal_progress_json']===null?[]:json_decode($prior['terminal_progress_json'],true);
         $review=endpoint_terminal_review($input['authorized_task'],['tool'=>'write_stdin','action_fingerprint'=>endpoint_terminal_metadata($prior)['fingerprint'],'chars'=>$input['chars']],
-            ['stdout'=>mb_strcut($priorProgress['stdout']??'',-8000,null,'UTF-8'),'stderr'=>mb_strcut($priorProgress['stderr']??'',-2000,null,'UTF-8')],null,false,true);
+            ['stdout'=>mb_strcut($priorProgress['stdout']??'',-(WESTY_UNTRUSTED_FIELD_BYTES-100),null,'UTF-8'),'stderr'=>mb_strcut($priorProgress['stderr']??'',-2000,null,'UTF-8')],null,false,true);
         $request=$input;unset($request['approved_fingerprint']);$inputHash=hash('sha256',json_encode($request,JSON_THROW_ON_ERROR));
     }
     return desktop_transaction($pdo,static function()use($pdo,$scope,$binding,$input,$operation,$review,$inputHash):array{
