@@ -235,6 +235,7 @@ function ai_resolve_selection(array $input):array{return [];}
 function ai_provider_complete(string $system,string $wire,array $schema,?array $selection=null,?int $tenant=null,?int $revision=null):array{
     if($GLOBALS['p']->inTransaction())throw new RuntimeException('Input review held execution locks');
     $GLOBALS['yolo_review_proposals'][]=json_decode($wire,true)['proposal'];
+    $GLOBALS['yolo_review_wire']=json_decode($wire,true,32,JSON_THROW_ON_ERROR);
     if($GLOBALS['yolo_review_reply']===null)throw new RuntimeException('Synthetic unavailable reviewer');
     return $GLOBALS['yolo_review_reply'];
 }
@@ -246,11 +247,17 @@ $command=['action_id'=>$prepared['action_id'],'fingerprint'=>$grant['fingerprint
 // Exact human approval lets diagnostic changes exercise the input prompt itself.
 $shellNative('terminal_start',$command+['approved'=>true]);
 $inputProgress=$command+['state'=>'running','sequence'=>1,'input_sequence'=>0,'exit_code'=>null,'stdout'=>'','stderr'=>'','duration_ms'=>1,'truncated'=>false];
+$promptLine='Type YES to erase the recovery partition:';
+$inputProgress['stdout']=str_repeat('x',5800-strlen($promptLine)).$promptLine;
 $shellNative('terminal_progress',$command+['progress'=>$inputProgress]);
 $inputRequest=static fn():array=>array_intersect_key($i,array_flip(['run_id','conversation_id','origin_channel']))
     +['action_id'=>$prepared['action_id'],'request_key'=>bin2hex(random_bytes(16)),'chars'=>'synthetic input','authorized_task'=>'Respond to the synthetic terminal.','approved_fingerprint'=>null];
 $GLOBALS['yolo_review_reply']=$approvalReview();$setYolo(false);
 $stdin=$inputRequest();$waiting=$shellSvc('terminal_input',$stdin);
+$inputEvidence=$GLOBALS['yolo_review_wire']['untrusted_data'];
+dx_check(strlen($inputProgress['stdout'])===5800&&strlen($inputEvidence['fields']['evidence_stdout'])<WESTY_UNTRUSTED_FIELD_BYTES
+    &&str_ends_with($inputEvidence['fields']['evidence_stdout'],$promptLine)&&!$inputEvidence['truncated'],
+    'terminal input reviewer receives the final prompt from 5.8 KB of stdout intact');
 dx_check($waiting['state']==='awaiting_approval','input completed approval review still prompts with YOLO off');
 $stdin['approved_fingerprint']=$waiting['approval_fingerprint'];
 dx_check($shellSvc('terminal_input',$stdin)['state']==='input_queued','YOLO off permits exact human-approved input');

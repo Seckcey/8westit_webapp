@@ -86,10 +86,11 @@ $failedLog = new CronHeartbeat('broken_stderr', 60, static function (): PDO { th
 hb_check($failedLog->finish(9) === 9, 'failed logger cannot break or change the cron exit');
 
 $manifest = cron_heartbeat_manifest();
-hb_check(count($manifest) === 18 && $manifest['snmp_health_rollup'] === 900, 'inventory contains the production-scheduled cadences');
+hb_check(count($manifest) === 19 && $manifest['snmp_health_rollup'] === 900, 'inventory contains the production-scheduled cadences');
 hb_check($manifest['bitdefender_reconcile'] === 300 && $manifest['patch_rollout'] === 900 && $manifest['script_dispatch'] === 1020,
     'inventory follows the production schedule, not the suggested every-minute cadence');
-hb_check(!isset($manifest['managed_customer_identity_dispatch']) && !isset($manifest['westy_failure_dispatch']),
+hb_check($manifest['managed_customer_identity_dispatch'] === 60, 'identity dispatch is monitored at its scheduled one-minute cadence');
+hb_check(!isset($manifest['westy_failure_dispatch']),
     'jobs not scheduled on production are not checked, so they cannot raise false missing alarms');
 hb_check(!isset($manifest['westy_retire_handoff']) && !isset($manifest['westy_reset_handoffs']), 'manual handoff tools are not monitored schedules');
 foreach ($manifest as $job => $interval) {
