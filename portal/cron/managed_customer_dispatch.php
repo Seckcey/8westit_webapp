@@ -14,6 +14,12 @@ if (PHP_SAPI !== 'cli') {
     exit("Forbidden: this maintenance script is CLI-only.\n");
 }
 
+$mpHeartbeat = null;
+if (is_file(__DIR__ . '/../lib/cron_heartbeat.php')) {
+    require_once __DIR__ . '/../lib/cron_heartbeat.php';
+    $mpHeartbeat = cron_heartbeat_start('managed_customer_dispatch', 60);
+}
+
 require_once __DIR__ . '/../lib/managed_customer.php';
 
 $line = static function (string $message): void {
@@ -22,7 +28,7 @@ $line = static function (string $message): void {
 
 if (!mp_managed_customer_dispatch_enabled()) {
     $line('managed customer dispatch disabled — nothing to do.');
-    exit(0);
+    $mpHeartbeat?->finish(0); exit(0);
 }
 
 try {
@@ -45,12 +51,12 @@ try {
     });
     if ($tenantRun['exit_code'] !== 0) {
         $line("managed customer dispatch FAILED: attempted={$tenantRun['attempted']} failed={$tenantRun['failed']}");
-        exit($tenantRun['exit_code']);
+        $mpHeartbeat?->finish($tenantRun['exit_code']); exit($tenantRun['exit_code']);
     }
     $line("managed customer dispatch: sent={$total['sent']} deferred={$total['failed']} dead={$total['dead']} of {$total['due']}");
 } catch (Throwable $e) {
     $line('managed customer dispatch FAILED: internal_error=1');
-    exit(1);
+    $mpHeartbeat?->finish(1); exit(1);
 }
 
-exit(0);
+$mpHeartbeat?->finish(0); exit(0);

@@ -21,6 +21,13 @@
  *    * * * * * /usr/local/bin/php /home/<acct>/public_html/8westit/webapp/portal/cron/alerts_dispatch.php >/dev/null 2>&1
  */
 declare(strict_types=1);
+$mpHeartbeat = null;
+if (PHP_SAPI === 'cli' && !(defined('MP_ALERTS_DISPATCH_SEAM_ONLY') && MP_ALERTS_DISPATCH_SEAM_ONLY === true)
+    && is_file(__DIR__ . '/../lib/cron_heartbeat.php')) {
+    require_once __DIR__ . '/../lib/cron_heartbeat.php';
+    $mpHeartbeat = cron_heartbeat_start('alerts_dispatch', 60);
+}
+
 if (!defined('MP_ALERTS_DISPATCH_SEAM_ONLY')) {
     require_once __DIR__ . '/../lib/feature_customer_scope.php';
 }
@@ -408,7 +415,7 @@ try {
     $pdo = db();
 } catch (Throwable $e) {
     $line('tenant fan-out FAILED: internal_error=1');
-    exit(1);
+    $mpHeartbeat?->finish(1); exit(1);
 }
 $now = gmdate('Y-m-d H:i:s');
 
@@ -713,12 +720,12 @@ if ($tenantFailures > 0) {
 });
 } catch (Throwable $e) {
     $line('tenant fan-out FAILED: internal_error=1');
-    exit(1);
+    $mpHeartbeat?->finish(1); exit(1);
 }
 
 if ($tenantRun['exit_code'] !== 0) {
     $line("tenant fan-out FAILED: attempted={$tenantRun['attempted']} failed={$tenantRun['failed']}");
-    exit($tenantRun['exit_code']);
+    $mpHeartbeat?->finish($tenantRun['exit_code']); exit($tenantRun['exit_code']);
 }
 
 $line('done.');

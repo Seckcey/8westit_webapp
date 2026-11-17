@@ -604,6 +604,7 @@ return [
     'automation' => [
         'enabled'           => false,  // master gate for event-driven automations / self-healing
         'scheduled_enabled' => false,  // master gate for scheduled-script dispatch (Phase 4A.2)
+        'max_alert_age_min' => 360,    // autonomous fixes/intake only; older alerts remain open for staff
     ],
 
     // --- Community Script Library — tenant-to-tenant sharing and private-copy import ---

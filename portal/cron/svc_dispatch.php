@@ -25,11 +25,17 @@ if (PHP_SAPI !== 'cli') {
     exit("Forbidden: this maintenance script is CLI-only.\n");
 }
 
+$mpHeartbeat = null;
+if (is_file(__DIR__ . '/../lib/cron_heartbeat.php')) {
+    require_once __DIR__ . '/../lib/cron_heartbeat.php';
+    $mpHeartbeat = cron_heartbeat_start('svc_dispatch', 60);
+}
+
 require_once __DIR__ . '/../lib/svc_notify.php';
 
 $line = static function (string $s): void { fwrite(STDOUT, '[' . gmdate('Y-m-d H:i:s') . "Z] $s\n"); };
 
-if (!svc_enabled()) { $line('svc emission disabled — nothing to do.'); exit(0); }
+if (!svc_enabled()) { $line('svc emission disabled — nothing to do.'); $mpHeartbeat?->finish(0); exit(0); }
 
 /* Phase 7 / Slice B: the drain runs once per ACTIVE tenant, bound via tenant_scope() — the due
    read inside svc_dispatch_due() is bounded to the bound tenant, so a suspended tenant's pending
@@ -57,12 +63,12 @@ try {
     });
     if ($tenantRun['exit_code'] !== 0) {
         $line("svc dispatch FAILED: attempted={$tenantRun['attempted']} failed={$tenantRun['failed']}");
-        exit($tenantRun['exit_code']);
+        $mpHeartbeat?->finish($tenantRun['exit_code']); exit($tenantRun['exit_code']);
     }
     $line("svc dispatch: sent={$total['sent']} deferred={$total['failed']} dead={$total['dead']} of {$total['due']}");
 } catch (Throwable $e) {
     $line('svc dispatch FAILED: internal_error=1');
-    exit(1);
+    $mpHeartbeat?->finish(1); exit(1);
 }
 
-exit(0);
+$mpHeartbeat?->finish(0); exit(0);

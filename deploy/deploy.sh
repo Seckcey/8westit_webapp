@@ -39,10 +39,20 @@ PAUSE_TIMERS=(8west-suite-onboarding.timer 8west-desktop-cleanup-milepost.timer)
 REPORT_LOCK=''
 OLD_RELEASE_RECORD=''
 
-git_paths() { echo portal/lib portal/public portal/resources portal/cron; }   # what goes into the release archive
+git_paths() {
+  echo portal/lib portal/public portal/resources portal/cron
+  # Older source releases predate the manifest; keep explicit older-commit deployments working.
+  if git -C "$1" cat-file -e "$2:deploy/milepost.crontab.manifest" 2> /dev/null; then
+    echo deploy/milepost.crontab.manifest
+  fi
+}
 
 prepare_release() { # <stage>: shape the unpacked archive into what the server runs, and set NEW
   NEW="$1/portal"
+  # The single reviewed inventory ships alongside the checker, not as a second copied source file.
+  if [[ -f "$1/deploy/milepost.crontab.manifest" ]]; then
+    cp -- "$1/deploy/milepost.crontab.manifest" "$NEW/resources/milepost.crontab.manifest"
+  fi
 }
 
 extra_checks() { # a running SNMP health pilot must be stopped and cleaned up before code changes under it
@@ -50,6 +60,19 @@ extra_checks() { # a running SNMP health pilot must be stopped and cleaned up be
   for f in /srv/8west/apps/milepost/snmp-health-pilot-window.json /srv/8west/apps/milepost/snmp-health-pilot-stop-requested; do
     [[ ! -e "$f" ]] || fail "the SNMP health pilot is running or stopping ($f); finish it first"
   done
+  cron_heartbeat_preflight
+}
+
+cron_heartbeat_preflight() { # Warning-only during the first heartbeat release, including missing schema/code.
+  local output
+  if [[ ! -r "$APP_ROOT/cron/cron_heartbeat_check.php" ]]; then
+    say 'WARNING: cron heartbeat preflight unavailable; install/reconcile the heartbeat registry at release.'
+  elif output="$(runuser -u "$RUNTIME_USER" -- timeout 15s /usr/bin/php "$APP_ROOT/cron/cron_heartbeat_check.php" 2>&1)"; then
+    say 'Cron heartbeat preflight: passing.'
+  else
+    say 'WARNING: cron heartbeat preflight failed; review stale/missing jobs. This first-release check does not block deployment.'
+    say "$output"
+  fi
 }
 
 # ---- Everything below this line is the same in every 8 West app's deploy script -------------------
@@ -101,7 +124,7 @@ run_local() {
       || die "${sha:0:12} is not on $branch; only merged code is deployed"
     echo "==> Packing $APP ${sha:0:12} from git"
     # shellcheck disable=SC2046  # git_paths is a fixed list of words
-    git -C "$repo" -c core.autocrlf=false -c core.eol=lf archive --format=tar.gz "$sha" $(git_paths) \
+    git -C "$repo" -c core.autocrlf=false -c core.eol=lf archive --format=tar.gz "$sha" $(git_paths "$repo" "$sha") \
       > "$WORK/release.tar.gz"
     if declare -F build_locally > /dev/null; then build_locally "$WORK/release.tar.gz"; fi
     for m in "${migrations[@]}"; do

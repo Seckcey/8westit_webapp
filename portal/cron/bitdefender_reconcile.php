@@ -7,13 +7,19 @@
  */
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
+$mpHeartbeat = null;
+if (is_file(__DIR__ . '/../lib/cron_heartbeat.php')) {
+    require_once __DIR__ . '/../lib/cron_heartbeat.php';
+    $mpHeartbeat = cron_heartbeat_start('bitdefender_reconcile', 60);
+}
+
 require_once __DIR__ . '/../lib/bitdefender_reconcile_worker.php';
 $raw = cfg('security_gateway', []);
 if (!is_array($raw) || ($raw['reconcile_enabled'] ?? false) !== true) {
-    fwrite(STDOUT, "Bitdefender receipt checks disabled.\n"); exit(0);
+    fwrite(STDOUT, "Bitdefender receipt checks disabled.\n"); $mpHeartbeat?->finish(0); exit(0);
 }
 $config = mp_security_gateway_config($raw);
-if ($config === null) { fwrite(STDERR, "Bitdefender reader configuration unavailable.\n"); exit(1); }
+if ($config === null) { fwrite(STDERR, "Bitdefender reader configuration unavailable.\n"); $mpHeartbeat?->finish(1); exit(1); }
 try {
     $pdo = db();
     $totals = ['checked' => 0, 'advanced' => 0, 'unavailable' => 0, 'backlog' => 0];
@@ -39,7 +45,7 @@ try {
     // Counts only: no customer names, endpoint identifiers, URLs, or provider error strings.
     fwrite(STDOUT, 'Bitdefender receipts: checked=' . $totals['checked'] . ' advanced=' . $totals['advanced']
         . ' unavailable=' . $totals['unavailable'] . ' backlog=' . $totals['backlog'] . ' failed_tenants=' . $run['failed'] . PHP_EOL);
-    exit($run['exit_code'] !== 0 || $totals['unavailable'] > 0 || $totals['backlog'] > 0 ? 1 : 0);
+    $mpHeartbeat?->finish($run['exit_code'] !== 0 || $totals['unavailable'] > 0 || $totals['backlog'] > 0 ? 1 : 0); exit($run['exit_code'] !== 0 || $totals['unavailable'] > 0 || $totals['backlog'] > 0 ? 1 : 0);
 } catch (Throwable $e) {
-    fwrite(STDERR, "Bitdefender receipt checks failed; operator review required.\n"); exit(1);
+    fwrite(STDERR, "Bitdefender receipt checks failed; operator review required.\n"); $mpHeartbeat?->finish(1); exit(1);
 }
