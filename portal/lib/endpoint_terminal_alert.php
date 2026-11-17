@@ -102,7 +102,7 @@ function endpoint_terminal_alert_automatic(PDO $pdo,int $sid,int $probeId,string
         $saved=endpoint_terminal_alert_probe($pdo,$session,$probe);
         $terminal=$saved!==null||endpoint_terminal_alert_target($pdo,$agent);
         return westy_autonomy_gate($pdo,$session,$script,$saved,$terminal)==='run';
-    }catch(Throwable){return false;}
+    }catch(PDOException $e){if(westy_stop_retryable_database_error($e))throw $e;return false;}catch(Throwable){return false;}
 }
 /** Inside the original reservation transaction, after the original probe/job link exists. */
 function endpoint_terminal_alert_reserve(PDO $pdo,int $agent,int $job,string $script,array $context):bool

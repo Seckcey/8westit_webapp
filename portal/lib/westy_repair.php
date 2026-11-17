@@ -18,7 +18,7 @@ function westy_repair_window_open(?int $now=null): bool
 }
 
 /** Resolve an exact reviewed recipe and its immutable script only on the server. */
-function westy_repair_authority(PDO $pdo, int $sid, array $automation, array $script, bool $proposal=false): bool
+function westy_repair_authority(PDO $pdo, int $sid, array $automation, array $script, bool $proposal=false, ?int $jobId=null): bool
 {
     if (!westy_repair_enabled()) return false;
     $s=westy_diag_session_get($pdo,tenant_require(),$sid);
@@ -27,7 +27,7 @@ function westy_repair_authority(PDO $pdo, int $sid, array $automation, array $sc
         require_once __DIR__.'/westy_cleanup_stop.php';
         if(mp_cleanup_catalog_stopped($pdo,(int)$s['agent_id'],$script))return false;
     }
-    $human=westy_repair_exact_approval($pdo,$sid,$automation,$script);
+    $human=westy_repair_exact_approval($pdo,$sid,$automation,$script,$jobId);
     // Preview can produce a card, but cannot reserve or deliver a job. Execution always rechecks it.
     $card=$proposal&&westy_queue_item_for_session($pdo,$sid)!==null;
     if (!$s || !$w || $s['status']!=='active' || !repair_execution_required($pdo,(int)$s['agent_id'])
@@ -64,7 +64,7 @@ function westy_repair_authority(PDO $pdo, int $sid, array $automation, array $sc
 }
 
 /** Only the current exact action card can replace automatic sponsor authority. */
-function westy_repair_exact_approval(PDO $pdo,int $sid,array $automation,array $script):bool
+function westy_repair_exact_approval(PDO $pdo,int $sid,array $automation,array $script,?int $jobId=null):bool
 {
     $item=westy_queue_item_for_session($pdo,$sid);
     if(!$item)return false;
@@ -73,7 +73,7 @@ function westy_repair_exact_approval(PDO $pdo,int $sid,array $automation,array $
     if(!$a||empty($a['decided_by']))return false;
     $fingerprint=mp_locked_fingerprint('automation',$automation,$script);
     return hash_equals((string)$a['approval_fingerprint'],$fingerprint)
-        &&westy_queue_approval_matches($a,hash('sha256',$script['body']),westy_queue_policy_hash($pdo,$item,$fingerprint),$a['job_id']===null?null:(int)$a['job_id']);
+        &&westy_queue_approval_matches($a,hash('sha256',$script['body']),westy_queue_policy_hash($pdo,$item,$fingerprint),$jobId);
 }
 
 function westy_repair_event(PDO $pdo, array $w, string $event, string $reason): void

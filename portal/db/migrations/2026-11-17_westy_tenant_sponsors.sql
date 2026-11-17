@@ -11,9 +11,9 @@ CREATE TABLE westy_tenant_sponsors (
     revoked_by INT UNSIGNED NULL,
     updated_at DATETIME NOT NULL,
     PRIMARY KEY (tenant_id),
+    KEY ix_westy_tenant_sponsors_audit_id (audit_id),
     CONSTRAINT fk_westy_tenant_sponsors_tenant_id FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE RESTRICT,
     CONSTRAINT fk_westy_tenant_sponsors_user_id FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE RESTRICT,
     CONSTRAINT fk_westy_tenant_sponsors_recorded_by FOREIGN KEY (recorded_by) REFERENCES users(id) ON DELETE RESTRICT,
-    CONSTRAINT fk_westy_tenant_sponsors_audit_id FOREIGN KEY (audit_id) REFERENCES audit_log(id) ON DELETE RESTRICT,
     CONSTRAINT fk_westy_tenant_sponsors_revoked_by FOREIGN KEY (revoked_by) REFERENCES users(id) ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

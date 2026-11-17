@@ -19,7 +19,7 @@ test('S1 T20/T21 both delivery seams invoke the transactional stop fence', () =>
   assert.ok(native.indexOf('$probe=$q->fetch') < native.indexOf('westy_stop_fence('));
   assert.ok(native.indexOf('westy_stop_fence(') < native.indexOf("if(($probe['terminal_review_json']??null)===null)return false"));
   const fence = body(read('portal/lib/westy_stop.php'), 'function westy_stop_fence(', 'function westy_stop_native_marked(');
-  for (const evidence of ['inTransaction()', 'westy_queue_item_for_session(', 'westy_alert_queues', "'running'", "'active'", 'westy_automatic_intake', 'catch(Throwable)']) assert.ok(fence.includes(evidence), evidence);
+  for (const evidence of ['inTransaction()', 'westy_queue_item_for_session(', 'westy_alert_queues', "'running'", "'active'", 'westy_automatic_intake', 'catch(Throwable $e)', 'westy_stop_retryable_database_error($e)']) assert.ok(fence.includes(evidence), evidence);
   assert.doesNotMatch(fence, /westy_queue_session_can_dispatch/);
   assert.equal((read('portal/lib/westy_autonomy.php').match(/\$base='run'/g) || []).length, 1);
   const terminal = read('portal/lib/endpoint_terminal.php');
@@ -64,7 +64,9 @@ test('S1 T11/T16 seeded ask never promotes and only the authenticated settings P
   }
   const migration = read('portal/db/migrations/2026-11-17_westy_tenant_sponsors.sql');
   assert.doesNotMatch(migration, /\b(?:INSERT|UPDATE|REPLACE|ADD COLUMN IF NOT EXISTS)\b/i);
-  assert.equal((migration.match(/CONSTRAINT fk_westy_tenant_sponsors_/g) || []).length, 5);
+  assert.equal((migration.match(/CONSTRAINT fk_westy_tenant_sponsors_/g) || []).length, 4);
+  assert.doesNotMatch(migration, /REFERENCES\s+audit_log|FOREIGN KEY\s*\(audit_id\)/i);
+  assert.match(migration, /KEY ix_westy_tenant_sponsors_audit_id \(audit_id\)/);
   for (const file of ['portal/lib/tenancy.php', 'portal/tests/tenancy_db_test.php']) assert.ok(read(file).includes('westy_tenant_sponsors'));
 });
 

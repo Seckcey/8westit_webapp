@@ -3,6 +3,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/script_runs.php';
 require_once __DIR__ . '/westy_queue_policy.php';
+require_once __DIR__.'/westy_stop.php';
 
 final class WestyQueueRefused extends RuntimeException
 {
@@ -24,6 +25,7 @@ function westy_queue_installed(PDO $pdo): bool
     foreach (['westy_alert_queues','westy_alert_queue_items','westy_queue_approvals'] as $table) {
         try { $pdo->query('SELECT id FROM ' . $table . ' LIMIT 0'); $present++; }
         catch (PDOException $e) {
+            if(westy_stop_retryable_database_error($e))throw $e;
             $missing = ($e->errorInfo[1] ?? null) === 1146
                 || ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite' && str_contains($e->getMessage(), 'no such table'));
             if (!$missing) throw new WestyQueueRefused('storage_unavailable');

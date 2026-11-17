@@ -27,7 +27,7 @@ function westy_autonomy_level(PDO $pdo,array $session,?array $queue=null):string
         }
         $level=westy_diag_fresh_level($pdo,(int)$session['user_id']);
         return in_array($level,['auto','yolo'],true)?'auto':'ask';
-    }catch(Throwable){return 'ask';}
+    }catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;return 'ask';}
 }
 
 /** Only proved standalone sessions are attended. Missing storage is uncertainty.
@@ -134,5 +134,5 @@ function westy_autonomy_gate(PDO $pdo,array $session,string $script,?array $save
             $policy,westy_policy_allows($pdo,'automatic_diagnostics'),
             $saved['review']??($terminal?['decision'=>'approval','review_available'=>false]:null),$saved['stage']??null,
             !$terminal&&$policy===null&&westy_workflow_for_session($pdo,(int)$session['id'])===null);
-    }catch(Throwable){return 'prompt';}
+    }catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;return 'prompt';}
 }

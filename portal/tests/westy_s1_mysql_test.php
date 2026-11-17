@@ -3,6 +3,8 @@
 declare(strict_types=1);
 define('WESTY_S0_TEST_BOOTSTRAP',true);
 require __DIR__.'/endpoint_terminal_alert_mysql_test.php';
+// The bootstrap loads the driver, not automatic intake; only the cron loads that in production.
+require_once __DIR__.'/../lib/westy_automatic_queue.php';
 $ordinary=static fn()=>['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'Synthetic independent review']];
 $resetS1=static function(bool $sponsored=true)use($p,$resetV2):void{
     $p->exec('DELETE FROM westy_automatic_queue_origins');$p->exec('DELETE FROM westy_automatic_intake');
@@ -28,26 +30,60 @@ $issueS1=static function(array $queue,bool $native=true,?array $stage=null)use($
 };
 $claimClassic=static function(int $job)use($p):bool{$p->beginTransaction();try{$ok=repair_execution_claim($p,$job,3);$p->commit();return $ok;}catch(Throwable $e){$p->rollBack();throw $e;}};
 $identity=static fn(array $claim):array=>['action_id'=>json_decode($claim['payload_json'],true)['action_id'],'fingerprint'=>$claim['fingerprint']];
+$failCancel=static function()use($p):void{
+    $p->exec("CREATE TRIGGER s1_cancel_failure BEFORE UPDATE ON repair_executions FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Synthetic cancel failure'");
+};
+$unrefused=static function(int $job,string $label)use($p):void{
+    $r=$p->query('SELECT * FROM repair_executions WHERE job_id='.$job)->fetch();
+    check($p->query('SELECT status FROM jobs WHERE id='.$job)->fetchColumn()==='queued'&&$r['refused_at']===null&&$r['delivered_at']===null,$label);
+};
 
 // T1 required race: receipt exists; Stop commits before the device's next ordinary poll.
 $resetS1();$q=$startS1();[$job]=$issueS1($q,false);
 $p->beginTransaction();check(repair_execution_claim($p,$job,3),'T8 absent future hook tables allow happy-path claim');$p->rollBack();
+$failCancel();
 westy_queue_control($p,$q['id'],1,'admin','stop');
+$unrefused($job,'T1 failed cancellation leaves an unrefused queued receipt for the delivery check');
+$p->exec('DROP TRIGGER s1_cancel_failure');
 check(!$claimClassic($job),'T1 Stop between dispatch and poll refuses delivery');
 $r=$p->query('SELECT * FROM repair_executions WHERE job_id='.$job)->fetch();
 check($p->query('SELECT status FROM jobs WHERE id='.$job)->fetchColumn()==='expired'&&$r['refused_at']!==null&&$r['delivered_at']===null,'T1 no running job or delivered receipt');
 
-// T2: bytes leave at claim, so cover Stop before claim AND Stop between claim/start.
-foreach([false,true] as $claimed){
+// Also cover the shorter cancel-first ordering.
+$resetS1();$q=$startS1();[$job]=$issueS1($q,false);westy_queue_control($p,$q['id'],1,'admin','stop');
+check($p->query('SELECT refused_at FROM repair_executions WHERE job_id='.$job)->fetchColumn()!==null&&!$claimClassic($job),'T1 successful cancellation also prevents delivery');
+
+// T2: each checkpoint sees an unrefused receipt because cancellation failed first.
+// Start uses a legitimately claimed action; claim/poll use queued actions and must withhold bytes.
+foreach(['claim','start','poll'] as $checkpoint){
     $resetS1();$q=$startS1();[$job]=$issueS1($q);
     $row=endpoint_shell_alert_for_job($p,3,$job);$meta=endpoint_terminal_metadata($row);
     $request=['action_id'=>$row['action_id'],'fingerprint'=>$meta['fingerprint'],'approved'=>false];
-    if($claimed)check(isset($system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal']),'T2 pre-Stop native claim');
+    $p->beginTransaction();endpoint_terminal_authority($p,$row);$p->rollBack();
+    if($checkpoint==='start')check(isset($system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal']),'T2 pre-Stop native claim');
+    $failCancel();
     westy_queue_control($p,$q['id'],1,'admin','stop');
-    check(!isset($system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal']),'T2 stopped poll returns no payload');
-    $refused=false;try{$system(3,'terminal_start',$request);}catch(DesktopRefused){$refused=true;}
-    check($refused&&endpoint_shell_alert_for_job($p,3,$job)['state']==='cancelled','T2 start throws DesktopRefused and action is cancelled');
+    $unrefused($job,'T2 '.$checkpoint.' cancellation did not pre-refuse the receipt');
+    check(endpoint_shell_alert_for_job($p,3,$job)['state']===($checkpoint==='start'?'claimed':'queued'),'T2 native action still awaits '.$checkpoint);
+    $p->exec('DROP TRIGGER s1_cancel_failure');
+    if($checkpoint==='start'){
+        $refused=false;try{$system(3,'terminal_start',$request);}catch(DesktopRefused){$refused=true;}
+        check($refused,'T2 start throws DesktopRefused after Stop');
+    }else{
+        if($checkpoint==='claim'){
+            $p->beginTransaction();$reply=endpoint_terminal_claim($p,endpoint_shell_alert_for_job($p,3,$job,true));$p->commit();
+        }else $reply=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false]);
+        check($reply['state']==='idle'&&!isset($reply['terminal'])&&!isset($reply['payload_json']),'T2 '.$checkpoint.' refuses without command bytes');
+    }
+    check($p->query('SELECT delivered_at FROM repair_executions WHERE job_id='.$job)->fetchColumn()===null
+        &&$p->query('SELECT status FROM jobs WHERE id='.$job)->fetchColumn()!=='running','T2 '.$checkpoint.' never starts the job');
 }
+$resetS1();$q=$startS1();[$job]=$issueS1($q);
+$request=$identity($system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal']);
+westy_queue_control($p,$q['id'],1,'admin','stop');
+$refused=false;try{$system(3,'terminal_start',$request+['approved'=>false]);}catch(DesktopRefused){$refused=true;}
+check($refused&&endpoint_shell_alert_for_job($p,3,$job)['state']==='cancelled'
+    &&!isset($system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal']),'T2 successful cancellation also prevents start and poll');
 
 // T3: every item is cancelled before control returns, including an unselected item.
 $resetS1();$q=$startS1();[$first]=$issueS1($q);
@@ -66,7 +102,7 @@ $audit=$p->query("SELECT detail FROM audit_log WHERE action='westy_stop_cancelle
 check(str_contains($audit,'"native_cancelled":2')&&str_contains($audit,'"items":2'),'T3 one Stop audit carries aggregate counts');
 
 // T4: running installs stay unknown, never become a synthetic or late success.
-foreach([false,true] as $deferredCancel){
+foreach([[false,false],[true,false],[true,true]] as [$deferredCancel,$progressFirst]){
 $resetS1();$caps=westy_policy_read($p);$caps['capabilities']['automatic_updates']=true;westy_policy_save($p,1,$caps['revision'],$caps['capabilities']);
 $q=$startS1();$stage=westy_adaptive_stage('install_updates',3600,'Synthetic scan',[['id'=>'12345678-1234-1234-1234-123456789abc','revision'=>1,'type'=>'Driver']]);
 [$job]=$issueS1($q,true,$stage);$claim=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'];$request=$identity($claim);
@@ -76,15 +112,28 @@ westy_queue_control($p,$q['id'],1,'admin','stop');
 check(endpoint_shell_alert_for_job($p,3,$job)['state']===($deferredCancel?'running':'unknown')&&queue_item($q)['status']==='draining','T4 running install held for human review despite delayed cancellation');
 if($deferredCancel)$p->exec('DROP TRIGGER s1_late_cancel_failure');
 $p->exec("DELETE FROM desktop_interactive_events WHERE event='shell_westy_stopped'"); // Retention cannot remove the Stop authority.
-$late=$system(3,'terminal_progress',$request+['progress'=>$request+['state'=>'completed','sequence'=>1,'input_sequence'=>0,'exit_code'=>0,'stdout'=>'late synthetic success','stderr'=>'','duration_ms'=>10,'truncated'=>false]]);
+$progress=$request+['state'=>'running','sequence'=>1,'input_sequence'=>0,'exit_code'=>null,'stdout'=>'intermediate synthetic output','stderr'=>'','duration_ms'=>5,'truncated'=>false];
+if($progressFirst)check($system(3,'terminal_progress',$request+['progress'=>$progress])['state']==='unknown'
+    &&endpoint_shell_alert_for_job($p,3,$job)['result_hash']===null,'T4 progress after Stop ends the action without storing a final result');
+$progress=array_replace($progress,['state'=>'completed','sequence'=>2,'exit_code'=>0,'stdout'=>"late synthetic success\npassword=synthetic-fixture-value",'duration_ms'=>10]);
+$late=$system(3,'terminal_progress',$request+['progress'=>$progress]);
 $jobRow=$p->query('SELECT * FROM jobs WHERE id='.$job)->fetch();
-check($late['state']==='unknown'&&endpoint_shell_alert_for_job($p,3,$job)['state']==='unknown'&&$jobRow['status']==='expired'&&$jobRow['exit_code']===null,'T4 late result never rewrites Stop to success');
+$action=endpoint_shell_alert_for_job($p,3,$job);$result=json_decode($action['result_json'],true,16,JSON_THROW_ON_ERROR);
+check($late['state']==='unknown'&&$action['state']==='unknown'&&$jobRow['status']==='expired'&&$jobRow['exit_code']===null,'T4 late result never rewrites Stop to success');
+$progress['stdout']=endpoint_shell_scrub($progress['stdout']);
+check($result['state']==='completed'&&$result['exit_code']===0&&$result['stdout']===$progress['stdout']
+    &&str_contains($result['stdout'],'[redacted]')&&$action['result_hash']===hash('sha256',json_encode($progress,JSON_THROW_ON_ERROR)),'T4 scrubbed final evidence and result hash survive Stop');
+$events=tenant_query($p,"SELECT details_json FROM desktop_interactive_events WHERE tenant_id=1 AND action_id=? AND event='terminal_result'",[$request['action_id']])->fetchAll(PDO::FETCH_COLUMN);
+check(count($events)===1,'T4 late final result event is written once');$event=json_decode($events[0],true,16,JSON_THROW_ON_ERROR);
+check($event['state']==='unknown'&&$event['exit_code']===0&&$event['output_sha256']===hash('sha256',$progress['stdout']."\n".$progress['stderr']),'T4 result event preserves held state, real exit code and scrubbed output hash');
+check($system(3,'terminal_progress',$request+['progress'=>$progress])['state']==='unknown','T4 identical late result is idempotent');
 }
 
 $resetS1();$q=$startS1();$s=westy_diag_session_get($p,1,(int)queue_item($q)['session_id']);
 foreach(['paused','stopping','intake'] as $stop){
     $p->beginTransaction();
     try{
+        check(repair_execution_session_authorized($p,(int)$s['id'],3,false),'T5 direct session is authorized before '.$stop);
         if($stop==='intake')westy_intake_update($p,westy_intake_state($p)['revision'],0,true);
         else tenant_query($p,'UPDATE westy_alert_queues SET status=? WHERE tenant_id=1 AND id=?',[$stop,$q['id']]);
         check(!repair_execution_session_authorized($p,(int)$s['id'],3,false),'T5 direct session fence '.$stop);
@@ -92,7 +141,9 @@ foreach(['paused','stopping','intake'] as $stop){
 }
 $legacy=westy_diag_session_create($p,1,1,1,'Unattended without queue','auto');$p->prepare('UPDATE westy_diag_sessions SET workflow_key=? WHERE id=?')->execute([westy_workflow_uuid(),$legacy]);
 $attended=westy_diag_session_create($p,1,1,1,'Attended standalone','ask');
-$p->beginTransaction();westy_intake_update($p,westy_intake_state($p)['revision'],0,true);
+$p->beginTransaction();
+check(repair_execution_session_authorized($p,$legacy,1,false),'T6 legacy unattended session is authorized before intake Stop');
+westy_intake_update($p,westy_intake_state($p)['revision'],0,true);
 check(!repair_execution_session_authorized($p,$legacy,1,false),'T6 legacy unattended Stop');
 check(repair_execution_session_authorized($p,$attended,1,false),'T10 attended standalone ignores intake Stop');$p->rollBack();
 
@@ -112,6 +163,7 @@ check($reason==='westy_stopped','T7 direct approved reserve refuses paused queue
 
 // T8 future hooks fail closed except a genuinely absent table.
 foreach(['client','role','error','config'] as $hook){
+    $p->beginTransaction();check(repair_execution_session_authorized($p,(int)$s['id'],3,false),'T8 authorized before '.$hook.' hook');$p->rollBack();
     if($hook==='client')$p->exec("CREATE TABLE client_autonomy_policies(tenant_id INT,client_id INT,stopped_at DATETIME);INSERT INTO client_autonomy_policies VALUES(1,1,UTC_TIMESTAMP())");
     if($hook==='role')$p->exec("CREATE TABLE ai_staff_members(tenant_id INT,status VARCHAR(20));INSERT INTO ai_staff_members VALUES(1,'stopped')");
     if($hook==='error')$p->exec('CREATE TABLE ai_staff_members(tenant_id INT)');

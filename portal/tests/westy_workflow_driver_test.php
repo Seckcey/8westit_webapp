@@ -19,6 +19,7 @@ mkdir($root, 0700, true);
 copy(__DIR__ . '/../lib/westy_diag_driver.php', $root . '/westy_diag_driver.php');
 copy(__DIR__.'/../lib/westy_autonomy.php',$root.'/westy_autonomy.php');
 copy(__DIR__.'/../lib/westy_sponsor.php',$root.'/westy_sponsor.php');
+copy(__DIR__.'/../lib/westy_stop.php',$root.'/westy_stop.php');
 require_once __DIR__.'/westy_s1_fixture.php';
 $s1SponsorPdo=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
 $s1SponsorPdo->exec("CREATE TABLE users(id INTEGER PRIMARY KEY,tenant_id INTEGER,role TEXT,is_active INTEGER);INSERT INTO users VALUES(9,7,'admin',1);

@@ -128,16 +128,15 @@ this discards the failed form and fetches the latest values. Existing Platform
 Operations lifecycle confirmations and all server checks remain unchanged.
 
 Personal Westy choices retain the raw `ask`, `auto` and `yolo` values. **Ask first**
-asks before every diagnostic probe. **Auto** and **Legacy automatic mode** currently
+asks before every diagnostic probe. **Auto** and **Auto (reviewed actions only)**
 share approval rules: reviewed checks and independently reviewed ordinary task
 actions may run when the workspace permits them; dangerous, disruptive or unknown
-actions need exact approval. Legacy automatic is retained for existing preferences
-and does not bypass approval. This reflects `westy_diag_probe_gate()` and the
+actions need exact approval. A personal Auto choice does not sponsor automatic alert queues.
+The stored `yolo` choice does not bypass approval. This reflects `westy_diag_probe_gate()` and the
 reviewed-action gate in `westy_diag_driver.php`, not a policy change.
 
 The shown selection is the current effective preference. Existing
-`westy_policy_user_level()` honors explicit Ask choices, treats a seeded Ask with
-no recorded personal choice as Auto when automatic diagnostics is enabled, and
+`westy_policy_user_level()` honors explicit Ask choices, keeps seeded Ask as Ask, and
 returns Ask when that capability is restricted. There is no new default or flag
 activation. Deny rejects a proposed action; Stop ends the session or stops alert
 intake through its existing control. Saving preferences does not resume stopped

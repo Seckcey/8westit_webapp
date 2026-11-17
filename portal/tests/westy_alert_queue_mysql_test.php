@@ -467,7 +467,12 @@ westy_queue_decide($p,$q['id'],1,'admin',(int)$a['id'],$a['script_sha256'],true)
 westy_queue_approval_step($p,$i);
 check((int)$p->query('SELECT COUNT(*) FROM jobs WHERE id<>11506')->fetchColumn()===1 && (int)$p->query('SELECT COUNT(*) FROM westy_repair_attempts')->fetchColumn()===1,'approved recipe uses the original guarded dispatcher and repair observation ledger');
 $recipeJob=(int)$p->query('SELECT job_id FROM westy_queue_approvals')->fetchColumn();
-$p->beginTransaction();check(repair_execution_claim($p,$recipeJob,1),'approved repair passes its actual durable claim alongside expired UNKNOWN history');$p->commit();
+$p->beginTransaction();
+$recipeAutomation=mp_lock_row($p,'automations',(int)$a['subject_id']);$recipeScript=mp_lock_row($p,'scripts',(int)$recipeAutomation['script_id']);
+check(westy_repair_exact_approval($p,(int)$s['id'],$recipeAutomation,$recipeScript,$recipeJob),'consumed recipe approval authorizes its own job A');
+check(!westy_repair_exact_approval($p,(int)$s['id'],$recipeAutomation,$recipeScript,11506)
+    &&!westy_repair_exact_approval($p,(int)$s['id'],$recipeAutomation,$recipeScript,null),'consumed recipe approval cannot authorize job B or a proposal without a job');
+check(repair_execution_claim($p,$recipeJob,1),'approved repair passes its actual durable claim alongside expired UNKNOWN history');$p->commit();
 check($recipeHistory()===$recipeBefore,'approved repair admission, mint and claim preserve original UNKNOWN job and receipt bytes');
 
 foreach (['pause','stop'] as $control) {

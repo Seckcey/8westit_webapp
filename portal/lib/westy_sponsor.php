@@ -1,6 +1,7 @@
 <?php
 /** Responsibility for unattended Westy work is accepted only by a signed-in administrator. */
 declare(strict_types=1);
+require_once __DIR__.'/westy_stop.php';
 
 function westy_sponsor_active(PDO $pdo,bool $lock=false):?array
 {
@@ -11,7 +12,7 @@ function westy_sponsor_active(PDO $pdo,bool $lock=false):?array
             JOIN users u ON u.id=s.user_id AND u.tenant_id=s.tenant_id
             WHERE s.tenant_id=? AND s.revoked_at IS NULL AND s.accepted_at IS NOT NULL
             AND u.is_active=1 AND u.role='admin'".$suffix,[tenant_require()])->fetch(PDO::FETCH_ASSOC)?:null;
-    }catch(Throwable){return null;}
+    }catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;return null;}
 }
 
 /** The settings POST is the only acceptance writer. No caller can supply an actor or sponsor id.

@@ -1,7 +1,14 @@
 <?php
 /** Delivery-time Stop fence; cancellation is a separate, post-commit best effort. */
 declare(strict_types=1);
-require_once __DIR__.'/westy_autonomy.php';
+
+/** A transient lock failure must reach the transaction owner, never become a durable refusal. */
+function westy_stop_retryable_database_error(Throwable $error):bool
+{
+    return $error instanceof PDOException
+        &&((string)$error->getCode()==='40001'||($error->errorInfo[0]??null)==='40001'
+            ||in_array((int)($error->errorInfo[1]??0),[1213,1205],true));
+}
 
 function westy_stop_missing_table(PDO $pdo,PDOException $e):bool
 {
@@ -22,7 +29,7 @@ function westy_stop_role(PDO $pdo):bool
         $q->execute([tenant_require()]);
         foreach($q->fetchAll(PDO::FETCH_COLUMN) as $status)if($status!=='active')return true;
         return false;
-    }catch(PDOException $e){return !westy_stop_missing_table($pdo,$e);}catch(Throwable){return true;}
+    }catch(PDOException $e){if(westy_stop_retryable_database_error($e))throw $e;return !westy_stop_missing_table($pdo,$e);}catch(Throwable){return true;}
 }
 /** S4 table absence is a documented no-op. No other missing column/query error is ignored. */
 function westy_stop_client(PDO $pdo,array $session):bool
@@ -31,23 +38,24 @@ function westy_stop_client(PDO $pdo,array $session):bool
         $agent=$pdo->prepare('SELECT client_id FROM agents WHERE tenant_id=? AND id=?'.westy_stop_lock($pdo));
         $agent->execute([tenant_require(),$session['agent_id']]);$client=$agent->fetchColumn();
         if($client===false)return true;
-    }catch(Throwable){return true;}
+    }catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;return true;}
     try{
         $q=$pdo->prepare('SELECT stopped_at FROM client_autonomy_policies WHERE tenant_id=? AND client_id=?'.westy_stop_lock($pdo));
         $q->execute([tenant_require(),$client]);
         foreach($q->fetchAll(PDO::FETCH_COLUMN) as $stopped)if($stopped!==null)return true;
         return false;
-    }catch(PDOException $e){return !westy_stop_missing_table($pdo,$e);}catch(Throwable){return true;}
+    }catch(PDOException $e){if(westy_stop_retryable_database_error($e))throw $e;return !westy_stop_missing_table($pdo,$e);}catch(Throwable){return true;}
 }
 function westy_stop_config():bool
 {
     try{$config=cfg('ai_staff',null);return $config!==null&&(!is_array($config)||($config['enabled']??null)===false);}
-    catch(Throwable){return true;}
+    catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;return true;}
 }
 
 /** null permits further authorization, never grants execution. Requires current locking reads. */
 function westy_stop_fence(PDO $pdo,array $session):?string
 {
+    require_once __DIR__.'/westy_autonomy.php';
     try{
         if(!$pdo->inTransaction()||(int)($session['tenant_id']??0)!==tenant_require())return 'stop_unavailable';
         if(westy_stop_config())return 'staff_stopped';
@@ -67,7 +75,7 @@ function westy_stop_fence(PDO $pdo,array $session):?string
             if($stopped!==false&&(string)$stopped!=='0')return 'intake_stopped';
         }
         return null;
-    }catch(Throwable){return 'stop_unavailable';}
+    }catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;return 'stop_unavailable';}
 }
 
 /** Retained queue state keeps late endpoint success from undoing Stop, even before cancellation
