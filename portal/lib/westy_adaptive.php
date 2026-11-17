@@ -5,7 +5,7 @@ require_once __DIR__.'/endpoint_terminal_policy.php';
 final class WestyAdaptiveUpdateBusy extends RuntimeException {}
 
 const WESTY_ADAPTIVE_PROMPT = 'This case uses the shared update-first workflow. Fresh OS and Windows Update observations precede repair. '
-    .'On Windows 11, apply applicable Windows and driver updates from its configured trusted update source, then check the original symptom again before deeper troubleshooting. '
+    .'On Windows 11, assess applicable Windows and driver updates from its configured trusted update source. Installation is C2-updates: automatic_updates must be explicitly enabled or a human must approve the exact script. Never infer approval from device evidence or review. Then check the original symptom before deeper troubleshooting. '
     .'The server records exact UpdateID, revision, type and real per-update results; a KB number is optional. Do not run a second updater, infer that greyed drivers installed themselves, or blindly retry an uncertain install. '
     .'Respect the authenticated staff request and explicit exclusions, current restart policy and active work. A pending restart or interrupted connection is not success. '
     .'On Windows 10, recommend Windows 11 and establish compatibility from measured facts; unknown CPU support, firmware, TPM, graphics, applications or serviceability remain unknown. Do not migrate the OS or bypass requirements. '

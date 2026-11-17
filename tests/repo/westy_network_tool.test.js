@@ -48,7 +48,7 @@ test('the tool is registered read-only and gated by its own capability', () => {
 });
 
 test('Network map is off by default: it sends customer network data to the AI provider', () => {
-  assert.match(POLICY, /function westy_policy_default_off\(\): array\s*\{ return \['network_topology'\]; \}/);
+  assert.match(POLICY, /function westy_policy_default_off\(\): array\s*\{ return \['network_topology','automatic_updates'\]; \}/);
   assert.match(POLICY, /foreach\(westy_policy_default_off\(\) as \$key\)\$defaults\[\$key\]=false;/);
   assert.match(POLICY, /\$values\[\$key\]=westy_policy_defaults\(\)\[\$key\];/, 'stored older policies get the default, which is off');
   assert.match(POLICY, /array_merge\(\['screen_read','computer_use','shell_commands','file_access','system_tools'\],westy_policy_default_off\(\)\)/,

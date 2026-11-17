@@ -11,6 +11,8 @@ require_once __DIR__ . '/westy_repair.php';
 require_once __DIR__ . '/westy_alert_queue.php';
 require_once __DIR__ . '/endpoint_terminal_alert.php';
 require_once __DIR__ . '/westy_adaptive.php';
+require_once __DIR__ . '/westy_autonomy.php';
+require_once __DIR__ . '/westy_untrusted.php';
 
 /** One driver at a time across browser tabs and workers, without holding a transaction over AI. */
 function diag_lock(PDO $pdo, string $scope): ?string
@@ -187,22 +189,19 @@ function diag_advance(PDO $pdo, int $tid, int $uid, array $session, array $agent
     if ($workflow && !westy_workflow_can_work($pdo, $sid)) return 'Ticket handoff is pending or a technician has taken over. No new command was sent.';
     $adaptive=$terminal?westy_adaptive_plan($pdo,$session,$agentRow):null;
     if(isset($adaptive['waiting']))return $adaptive['waiting'];
-    $turn    = westy_diag_user_turn(
-        $session, westy_diag_probes_for($pdo, $sid),
-        westy_diag_device_context($agentRow, diag_agent_alerts($pdo, $agentId)), $note
-    );
+    $instructions=[];
     if(is_file(__DIR__.'/westy_cleanup_stop.php')){
         require_once __DIR__.'/westy_cleanup_stop.php';
-        if(mp_cleanup_stopped($pdo,$agentId))$turn.="\nEXPLICIT CURRENT DEVICE INSTRUCTION: the owner stopped disk cleanup, deletion, component-store and cache reclaim on this computer. Do not propose or run those actions. Other authorized diagnostics and repairs remain available. This instruction survives a new ticket.";
+        if(mp_cleanup_stopped($pdo,$agentId))$instructions[]='The owner stopped disk cleanup, deletion, component-store and cache reclaim on this computer. Do not propose or run those actions. Other authorized diagnostics and repairs remain available. This instruction survives a new ticket.';
     }
 
-    if (!$terminal&&($workflow||westy_policy_read($pdo)!==null)) {
-        $turn .= "\nReviewed diagnostic scripts (use exact bytes for automatic checks):\n" . json_encode(westy_workflow_checks(), JSON_UNESCAPED_SLASHES);
-        $turn .= "\nYou can also compose novel automatic diagnostics using this command catalog. Put a JSON-encoded pipeline array in probe_script: each stage has command and parameters; each parameter has name and values (an array of literal strings; switches use []). Exactly one source command first, then up to five filters/sorts/projections. No arbitrary expressions. The server compiles and validates the plan. Example: [{\"command\":\"Get-WinEvent\",\"parameters\":[{\"name\":\"LogName\",\"values\":[\"System\"]},{\"name\":\"MaxEvents\",\"values\":[\"30\"]}]},{\"command\":\"Where-Object\",\"parameters\":[{\"name\":\"Property\",\"values\":[\"Level\"]},{\"name\":\"LE\",\"values\":[]},{\"name\":\"Value\",\"values\":[\"3\"]}]}]. Catalog: ".json_encode(endpoint_shell_catalog(),JSON_UNESCAPED_SLASHES);
+    if ($terminal||$workflow||westy_policy_read($pdo)!==null) {
+        $instructions[]='Reviewed diagnostic scripts (use exact bytes for automatic checks): '.json_encode(westy_workflow_checks(),JSON_UNESCAPED_SLASHES);
+        $instructions[]='You may put a JSON-encoded pipeline array in probe_script: each stage has command and parameters; each parameter has name and values (literal string array; switches use []). One source followed by up to five filters/sorts/projections. No arbitrary expressions. The server compiles and validates it. Catalog: '.json_encode(endpoint_shell_catalog(),JSON_UNESCAPED_SLASHES);
     }
     $recall=westy_case_recall($pdo,$session);
-    $turn.=$recall['context'];
-    if($adaptive)$turn.=$adaptive['context'];
+    $turn=westy_autonomy_actor_turn($session,westy_diag_probes_for($pdo,$sid),
+        westy_diag_device_context($agentRow,diag_agent_alerts($pdo,$agentId)),$note,$instructions,$recall['context'],$adaptive['context']??'');
 
     $aiSelection = ai_resolve_selection([]);
     for ($attempt = 0; $attempt < 2; $attempt++) {
@@ -263,9 +262,10 @@ function diag_advance(PDO $pdo, int $tid, int $uid, array $session, array $agent
                 audit($uid, $agentId, 'assistant_diag', 'session=' . $sid . ' error: probe budget exhausted without a final report');
                 return 'Westy did not settle on a root cause within the 8-probe limit. The transcript stays above; a human can take it from here.';
             }
-            $turn = westy_diag_user_turn($session, westy_diag_probes_for($pdo, $sid),
+            $turn = westy_autonomy_actor_turn($session, westy_diag_probes_for($pdo, $sid),
                 westy_diag_device_context($agentRow, []),
-                'ADAPTIVE DIAGNOSIS BUDGET EXHAUSTED (8 of 8). Do NOT propose another probe — respond done=true with your best final report from the evidence already gathered.').$recall['context'].($adaptive['context']??'');
+                'ADAPTIVE DIAGNOSIS BUDGET EXHAUSTED (8 of 8). Do NOT propose another probe — respond done=true with your best final report from the evidence already gathered.',
+                $instructions,$recall['context'],$adaptive['context']??'');
             continue;
         }
 
@@ -306,8 +306,12 @@ function diag_advance(PDO $pdo, int $tid, int $uid, array $session, array $agent
                 westy_diag_session_close($pdo,$tid,$sid,'error',null);
                 return 'The proposed command was refused by the independent review. A technician must review the task.';
             }
-            $gate=$terminalReview['review']['decision']==='ordinary'&&in_array($level,['auto','yolo'],true)&&westy_policy_allows($pdo,'automatic_diagnostics')?'run':'prompt';
-        }else $gate=$workflow||westy_policy_read($pdo)!==null ? westy_workflow_probe_gate($level,(string)$t['probe_script']) : westy_diag_probe_gate($level,$class);
+        }
+        $gate=westy_autonomy_gate($pdo,$session,(string)$t['probe_script'],$terminalReview,$terminal);
+        if($gate==='refuse'){
+            westy_diag_session_close($pdo,$tid,$sid,'error',null);
+            return 'The proposed command was refused. A technician must review the task.';
+        }
         if ($gate === 'prompt') {
             $p = westy_diag_probe_add($pdo, $sid, $seq, (string)$t['hypothesis'], (string)$t['explanation'], (string)$t['probe_script'], $class, 'pending',$terminalReview);
             westy_diag_session_set_open($pdo, $tid, $sid, 'awaiting_approval');

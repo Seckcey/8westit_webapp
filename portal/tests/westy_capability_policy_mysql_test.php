@@ -17,9 +17,9 @@ check(preg_replace('/[\s`]+/','',strtolower($stopClause))==='(stoppedin(0,1))','
 $policy=westy_policy_read($p);
 // Network map sends customer network data to the AI provider, so it alone starts off until an administrator turns it on.
 $offByDefault=array_keys(array_filter($policy['capabilities'],static fn(bool $on):bool=>!$on));
-check($policy['revision']===0&&$offByDefault===['network_topology']&&$policy['capabilities']===westy_policy_defaults()
+check($policy['revision']===0&&$offByDefault===['automatic_updates','network_topology']&&$policy['capabilities']===westy_policy_defaults()
     &&$policy['dangerous_actions_require_approval'],
-    'installed policy enables every supported capability except the opt-in network map, without granting dangerous action approval');
+    'installed policy enables every supported capability except opt-in updates and the network map, without granting dangerous action approval');
 check(!westy_policy_allows($p,'network_topology'),'installed default policy does not send network data to the AI provider');
 $p->exec('RENAME TABLE westy_automatic_intake TO hidden_intake');
 check(denied(static fn()=>westy_policy_read(db())),'partial policy migration refuses instead of downgrading to legacy authority');

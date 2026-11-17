@@ -10,6 +10,7 @@ $adaptiveFacts=static fn(string $stage,bool $pending=false,bool $reboot=false):a
     'update_scan'=>['state'=>'complete','installer_busy'=>false,'total'=>$pending?1:0,'remaining'=>0,'updates'=>$pending?[$adaptiveDriver+['title'=>'Synthetic network driver','kb'=>'']]:[]]];
 $adaptiveBegin=static function()use($p,$resetV2,$setStaffGuard):array{
     $resetV2();$setStaffGuard(null);$GLOBALS['CONFIG']['ai']['rate_limit']=0;
+    $policy=westy_policy_defaults();$policy['automatic_updates']=true;westy_policy_save($p,1,1,$policy);
     $p->exec("UPDATE agents SET agent_version='1.26.24',capabilities_json='[\"powershell_jobs\",\"action_patch_install\"]' WHERE id=3");
     $p->exec("UPDATE alerts SET rule_key='svc_running:SyntheticService',metric_key='svc_running',instance='SyntheticService',message='SyntheticService is stopped' WHERE id=100");
     return queue_start_one();
@@ -24,6 +25,16 @@ $adaptiveNext=static function(array $queue,string $stage)use($p,$system):array{
     return $claim;
 };
 $adaptiveComplete=static function(array $claim,array $facts)use($finishLearning):void{$finishLearning($claim,json_encode($facts,JSON_THROW_ON_ERROR));};
+// S0 off is the real planner default: assessment runs, installation waits for exact approval.
+$q=$adaptiveBegin();$current=westy_policy_read($p);$off=$current['capabilities'];$off['automatic_updates']=false;
+westy_policy_save($p,1,$current['revision'],$off);
+$adaptiveComplete($adaptiveNext($q,'assess'),$adaptiveFacts('assess',true));
+$GLOBALS['queue_provider_reply']=['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'Synthetic ordinary review cannot grant update authority']];
+westy_queue_tick($p);$sid=(int)queue_item($q)['session_id'];$pending=westy_diag_probe_pending($p,$sid);
+check($pending!==null&&westy_adaptive_saved_stage($pending)['name']==='install_updates'
+    &&(int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===1,'UP-5 real update planner prompts with capability off and sends only assessment');
+s0_fixture_approve_pending($p,$sid);
+check((int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===2,'UP-5 exact human approval can dispatch the disabled automatic update stage once');
 // Case37's routing shape, with synthetic identities/results: an interactive
 // Windows11 user, accepted EULAs and possible (not required) driver side effects.
 // The provider is a stub: these assertions qualify its input and decision path,
@@ -38,18 +49,18 @@ $updateReviewBegin=static function()use($p,$adaptiveBegin,$adaptiveNext,$adaptiv
 };
 $q=$updateReviewBegin();$claim=$adaptiveNext($q,'install_updates');
 $input=json_decode($GLOBALS['queue_provider_requests'][0]['user'],true,32,JSON_THROW_ON_ERROR);
-check(str_contains($input['authorized_task'],'Windows and driver updates'),
-    'actual update review receives standing Windows and driver update authority, not only generic maintenance');
+check(str_contains($input['authorized_task'],'C2-updates'),
+    'actual update review receives the separate C2-updates policy requirement');
 $sid=(int)queue_item($q)['session_id'];$session=westy_diag_session_get($p,1,$sid);
 $probe=$p->query('SELECT * FROM westy_diag_probes WHERE session_id='.$sid.' ORDER BY seq DESC LIMIT 1')->fetch();
 $saved=json_decode($probe['terminal_review_json'],true,32,JSON_THROW_ON_ERROR);
-check(endpoint_terminal_staff_stage_hash($input['evidence']['server_planned_stage'])===endpoint_terminal_staff_stage_hash($saved['stage'])
+check(endpoint_terminal_staff_stage_hash($input['server_planned_stage'])===endpoint_terminal_staff_stage_hash($saved['stage'])
     &&$saved['stage']['updates']==[$adaptiveDriver]&&$input['proposal']['command']===$probe['script'],
     'independent review receives the exact server stage, update identity and generated command that are saved and dispatched');
-check(str_contains(json_encode($input['evidence']),'interactive_user_present')
-    &&str_contains(json_encode($input['evidence']),'can_request_input')&&str_contains(json_encode($input['evidence']),'eula_accepted')
+check(str_contains(json_encode($input['untrusted_data']),'interactive_user_present')
+    &&str_contains(json_encode($input['untrusted_data']),'can_request_input')&&str_contains(json_encode($input['untrusted_data']),'eula_accepted')
     &&str_contains($input['proposal']['command'],'$installer.ForceQuiet=$true')
-    &&str_contains($input['authorized_task'],'display, audio or connectivity'),
+    &&str_contains($input['authorized_task'],'automatic_updates'),
     'review retains real possible effects, active-user/input/EULA evidence and the quiet command instead of hiding them');
 check($saved['review']['decision']==='ordinary'&&$probe['decision']==='auto'&&!$claim['approval_required']
     &&(int)$p->query("SELECT COUNT(*) FROM westy_queue_approvals WHERE status='pending'")->fetchColumn()===0,
@@ -95,11 +106,12 @@ $adaptiveComplete($claim,['schema'=>1,'stage'=>'install_updates','observed_at'=>
     'results'=>[$adaptiveDriver+['state'=>'installed','download_code'=>2,'install_code'=>2,'hresult'=>0,'reboot_required'=>false]]]);
 $claim=$adaptiveNext($q,'recheck_updates');$adaptiveComplete($claim,$adaptiveFacts('recheck_updates'));
 foreach([
-    ['Get-Service -Name SyntheticService | Select-Object Status','SyntheticService=Stopped; original symptom still present.'],
+    [$s0ServiceCheck,'SyntheticService=Stopped; original symptom still present.'],
     ['Restart-Service -Name SyntheticService','SyntheticService restart completed.'],
-    ['Get-Service -Name SyntheticService | Select-Object Name,Status','SyntheticService=Running; fresh verification after repair.'],
+    [$s0ServiceCheck,'SyntheticService=Running; fresh verification after repair.'],
 ] as [$script,$output]){
     $propose($script);westy_queue_tick($p);
+        if(str_starts_with($script,'Restart-Service'))s0_fixture_approve_pending($p,(int)queue_item($q)['session_id']);
     $claim=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'];$finishLearning($claim,$output);
 }
 $sid=(int)queue_item($q)['session_id'];$session=westy_diag_session_get($p,1,$sid);
@@ -141,11 +153,12 @@ foreach(['failed','unknown'] as $prerequisiteOutcome){
     }
     $adaptiveComplete($adaptiveNext($q,'recheck_updates'),$adaptiveFacts('recheck_updates',true));
     foreach([
-        ['Get-Service -Name SyntheticService | Select-Object Status','SyntheticService=Stopped; original symptom remains.'],
+        [$s0ServiceCheck,'SyntheticService=Stopped; original symptom remains.'],
         ['Restart-Service -Name SyntheticService','SyntheticService repair completed.'],
-        ['Get-Service -Name SyntheticService | Select-Object Name,Status','SyntheticService=Running; fresh post-repair verification.'],
+        [$s0ServiceCheck,'SyntheticService=Running; fresh post-repair verification.'],
     ] as [$script,$output]){
         $propose($script);westy_queue_tick($p);
+        if(str_starts_with($script,'Restart-Service'))s0_fixture_approve_pending($p,(int)queue_item($q)['session_id']);
         $finishLearning($system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'],$output);
     }
     $sid=(int)queue_item($q)['session_id'];
@@ -206,6 +219,7 @@ foreach(['failed','unknown'] as $prerequisiteOutcome){
 // Direct staff alert workflows use the same driver/receipt/ticket with automatic queues off.
 foreach(['explicit_unknown','native_expiry'] as $receiptKind){
     $resetV2();$setStaffGuard(null);$messages=[];
+    $policy=westy_policy_defaults();$policy['automatic_updates']=true;westy_policy_save($p,1,1,$policy);
     $GLOBALS['CONFIG']['ai']['rate_limit']=0;$GLOBALS['CONFIG']['westy_queue']['enabled']=false;
     $p->exec("UPDATE agents SET agent_version='1.26.24' WHERE id=3");
     $p->exec("UPDATE alerts SET rule_key='svc_running:SyntheticService',metric_key='svc_running',instance='SyntheticService' WHERE id=100");
@@ -233,8 +247,8 @@ foreach(['explicit_unknown','native_expiry'] as $receiptKind){
     });
     $adaptiveComplete($next('recheck_updates'),$adaptiveFacts('recheck_updates',true));
     foreach([['Restart-Service -Name SyntheticService','SyntheticService repair completed.'],
-        ['Get-Service -Name SyntheticService | Select-Object Name,Status','SyntheticService=Running; fresh original symptom check.']] as [$script,$output]){
-        $propose($script);$poll();$finishLearning($system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'],$output);
+        [$s0ServiceCheck,'SyntheticService=Running; fresh original symptom check.']] as [$script,$output]){
+        $propose($script);$poll();if(str_starts_with($script,'Restart-Service'))s0_fixture_approve_pending($p,$sid);$finishLearning($system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'],$output);
     }
     $p->exec("UPDATE westy_diag_sessions SET created_at=UTC_TIMESTAMP()-INTERVAL 2 MINUTE WHERE id=$sid");
     $p->exec("UPDATE jobs SET finished_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE id IN (SELECT job_id FROM westy_diag_probes WHERE session_id=$sid)");
@@ -261,7 +275,7 @@ foreach(['failed','unknown'] as $repairOutcome){
     $q=$adaptiveBegin();$messages=[];
     $GLOBALS['queue_handoff_receiver']=static function(string $body)use(&$messages):?array{$messages[]=json_decode($body,true,32,JSON_THROW_ON_ERROR);return null;};
     $adaptiveComplete($adaptiveNext($q,'assess'),$adaptiveFacts('assess'));
-    $propose('Restart-Service -Name SyntheticService');westy_queue_tick($p);
+    $propose('Restart-Service -Name SyntheticService');westy_queue_tick($p);s0_fixture_approve_pending($p,(int)queue_item($q)['session_id']);
     $claim=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'];
     $grant=json_decode($claim['payload_json'],true);$identity=['action_id'=>$grant['action_id'],'fingerprint'=>$claim['fingerprint']];
     $system(3,'terminal_start',$identity+['approved'=>false]);
@@ -272,7 +286,7 @@ foreach(['failed','unknown'] as $repairOutcome){
     check(westy_adaptive_saved_stage($p->query('SELECT * FROM westy_diag_probes WHERE job_id='.$repairJob)->fetch())['name']==='repair',
         $repairOutcome.' negative control uses an actual independently reviewed repair stage');
     if($repairOutcome==='failed'){
-        $propose('Get-Service -Name SyntheticService | Select-Object Name,Status');westy_queue_tick($p);
+        $propose($s0ServiceCheck);westy_queue_tick($p);
         $finishLearning($system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'],'SyntheticService=Running; observation does not prove failed repair succeeded.');
         $GLOBALS['queue_provider_reply']=['ok'=>true,'data'=>['hypothesis'=>'','explanation'=>'','probe_script'=>null,'done'=>true,'report'=>'Repair failed; later symptom appears healthy.']];
         westy_queue_tick($p);
@@ -317,7 +331,7 @@ check(!westy_adaptive_unknown_continuation($p,queue_item($q)),'explicit staff De
 $setStaffGuard(null);$claim=$adaptiveNext($q,'recheck_updates');
 check($retained()===$before,'fresh post-interruption assessment preserves every original uncertain execution byte');
 $adaptiveComplete($claim,$adaptiveFacts('recheck_updates',true));
-$propose('Get-Service -Name SyntheticService | Select-Object Status');westy_queue_tick($p);
+$propose($s0ServiceCheck);westy_queue_tick($p);
 check((int)$p->query("SELECT COUNT(*) FROM westy_diag_probes WHERE JSON_UNQUOTE(JSON_EXTRACT(terminal_review_json,'$.stage.name'))='install_updates'")->fetchColumn()===1,
     'still-pending attempted identity is never automatically reinstalled after unknown');
 
@@ -374,7 +388,7 @@ $p->exec('DELETE FROM westy_automatic_queue_origins');$p->exec('DELETE FROM west
 
 // Existing accepted storage advice is projected without another endpoint job or contact/status request.
 $resetV2();$setStaffGuard(null);$q=queue_start_one();
-$propose('Get-Volume -DriveLetter E | Select-Object Size,SizeRemaining');westy_queue_tick($p);
+$propose($s0VolumeCheck);westy_queue_tick($p);
 $finishLearning($system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'],'E: has 1 GB free of 120 GB.');
 $hardwareJob=(int)$p->query('SELECT id FROM jobs ORDER BY id DESC LIMIT 1')->fetchColumn();
 $sid=(int)queue_item($q)['session_id'];$session=westy_diag_session_get($p,1,$sid);
@@ -434,7 +448,7 @@ check($retained['verification']['ticket_handoff_accepted']&&$retained['verificat
     'accepted hardware advice with no device contact never becomes an emailed or completed upgrade');
 check($hardwareReceipt['replayed']!==$hardwareStatus['original_receipt']['replayed']&&$retained['verification']['notice_state']==='no_device_contact',
     'a legitimate replayed acceptance matches the stored original receipt without losing its device-notice outcome');
-$GLOBALS['queue_provider_requests']=[];$propose('Get-Volume -DriveLetter E | Select-Object Size,SizeRemaining');
+$GLOBALS['queue_provider_requests']=[];$propose($s0VolumeCheck);
 $laterError=diag_advance($p,1,1,$laterSession,diag_load_agent($p,1,3),null);
 check($laterError===null,'later independent hardware diagnosis reaches its ordinary reasoning path: '.($laterError??'ready'));
 check(str_contains($GLOBALS['queue_provider_requests'][0]['user']??'',$finding)

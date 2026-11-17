@@ -9,6 +9,7 @@ function westy_capability_catalog(): array
     return [
         'diagnostics'=>['label'=>'Computer checks','help'=>'Read recorded hardware and run supported fixed diagnostics.'],
         'automatic_diagnostics'=>['label'=>'Automatic diagnostics','help'=>'Run reviewed checks without an extra prompt.'],
+        'automatic_updates'=>['label'=>'Automatic Windows and driver updates','help'=>'Off by default. Allow the server-planned update stage to install exact updates from the current scan. Other commands still need their own authority.'],
         'alert_automation'=>['label'=>'Alert investigation','help'=>'Investigate supported alerts automatically, with bounded work and an audit trail.'],
         'low_risk_actions'=>['label'=>'Reviewed low-risk actions','help'=>'Allow only explicitly reviewed automatic actions. This never approves a destructive or disruptive action.'],
         'temporary_cleanup'=>['label'=>'Temporary-file cleanup','help'=>'Preview supported system temporary files. Deletion always requires exact approval.'],
@@ -24,14 +25,14 @@ function westy_capability_catalog(): array
 
 /** Capabilities added after policies were first stored. A stored policy without one keeps its default. */
 function westy_policy_later_capabilities(): array
-{ return ['network_topology']; }
+{ return ['network_topology','automatic_updates']; }
 
 /**
  * Capabilities that start OFF for every workspace, stored or new, until an administrator turns them on.
  * network_topology sends customer network data to the AI provider, so it is opt-in.
  */
 function westy_policy_default_off(): array
-{ return ['network_topology']; }
+{ return ['network_topology','automatic_updates']; }
 
 /**
  * Read-only tools Westy may use while answering. Each names the capability that gates it, the scope it
