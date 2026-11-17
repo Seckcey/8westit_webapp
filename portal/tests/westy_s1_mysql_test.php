@@ -140,17 +140,21 @@ foreach(['paused','stopping','intake'] as $stop){
         check(!repair_execution_session_authorized($p,(int)$s['id'],3,false),'T5 direct session fence '.$stop);
     }finally{$p->rollBack();}
 }
-$legacy=westy_diag_session_create($p,1,1,1,'Unattended without queue','auto');$p->prepare('UPDATE westy_diag_sessions SET workflow_key=? WHERE id=?')->execute([westy_workflow_uuid(),$legacy]);
+// A session with a workflow key and no ledger row is refused by westy_workflow_for_session whatever
+// the intake state, so it cannot prove the fence. The unattended direct calls use the real orphan below.
 $attended=westy_diag_session_create($p,1,1,1,'Attended standalone','ask');
 $p->beginTransaction();
-check(repair_execution_session_authorized($p,$legacy,1,false),'T6 legacy unattended session is authorized before intake Stop');
+check(repair_execution_session_authorized($p,$attended,1,false),'T10 attended standalone is authorized before intake Stop');
 westy_intake_update($p,westy_intake_state($p)['revision'],0,true);
-check(!repair_execution_session_authorized($p,$legacy,1,false),'T6 legacy unattended Stop');
 check(repair_execution_session_authorized($p,$attended,1,false),'T10 attended standalone ignores intake Stop');$p->rollBack();
 
 $resetS1();$q=$startS1();[$job,$orphan]=$issueS1($q,false);
 $p->prepare('DELETE FROM westy_alert_queue_items WHERE tenant_id=1 AND session_id=?')->execute([$orphan['id']]);
 tenant_query($p,"UPDATE westy_alert_queues SET active_tenant=NULL,active_item_id=NULL,status='completed' WHERE tenant_id=1 AND id=?",[$q['id']]);
+$p->beginTransaction();
+check(repair_execution_session_authorized($p,(int)$orphan['id'],3,false),'T6 no-queue unattended session is authorized before intake Stop');
+westy_intake_update($p,westy_intake_state($p)['revision'],0,true);
+check(!repair_execution_session_authorized($p,(int)$orphan['id'],3,false),'T6 no-queue unattended session refuses after intake Stop');$p->rollBack();
 $p->beginTransaction();check(repair_execution_claim($p,$job,3),'T6 no-queue unattended fixture delivers before intake Stop');$p->rollBack();
 westy_intake_update($p,westy_intake_state($p)['revision'],0,true);
 check(!$claimClassic($job),'T6 no-queue unattended poll refuses after intake Stop');
