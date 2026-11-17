@@ -9,7 +9,7 @@ require_once $root.'/lib/westy_automatic_queue.php';
 $ordinary=static fn()=>['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'Synthetic independent review']];
 $resetS1=static function(bool $sponsored=true)use($p,$resetV2):void{
     $p->exec('DELETE FROM westy_automatic_queue_origins');$p->exec('DELETE FROM westy_automatic_intake');
-    $resetV2();$GLOBALS['CONFIG']['ai']['rate_limit']=0;
+    $resetV2();$GLOBALS['CONFIG']['ai']['rate_limit']=1000000;
     $p->exec("UPDATE users SET role='admin',is_active=1,westy_permission='ask' WHERE id IN (1,2)");
     $p->exec("UPDATE agents SET agent_version='1.26.9' WHERE id IN (1,3)");
     $p->exec("UPDATE alerts SET status='resolved' WHERE id IN (1,103)");
@@ -40,6 +40,7 @@ $unrefused=static function(int $job,string $label)use($p):void{
 };
 
 // T1 required race: receipt exists; Stop commits before the device's next ordinary poll.
+if(defined('WESTY_S3_TEST_BOOTSTRAP'))return;
 $resetS1();$q=$startS1();[$job]=$issueS1($q,false);
 $p->beginTransaction();check(repair_execution_claim($p,$job,3),'T8 absent future hook tables allow happy-path claim');$p->rollBack();
 $failCancel();
@@ -218,12 +219,13 @@ check($reason==='westy_stopped','T7 direct approved reserve refuses paused queue
 foreach(['client','role','error','config'] as $hook){
     $p->beginTransaction();check(repair_execution_session_authorized($p,(int)$s['id'],3,false),'T8 authorized before '.$hook.' hook');$p->rollBack();
     if($hook==='client')$p->exec("CREATE TABLE client_autonomy_policies(tenant_id INT,client_id INT,stopped_at DATETIME);INSERT INTO client_autonomy_policies VALUES(1,1,UTC_TIMESTAMP())");
-    if($hook==='role')$p->exec("CREATE TABLE ai_staff_members(tenant_id INT,status VARCHAR(20));INSERT INTO ai_staff_members VALUES(1,'stopped')");
-    if($hook==='error')$p->exec('CREATE TABLE ai_staff_members(tenant_id INT)');
+    if($hook==='role')$p->exec("UPDATE ai_staff_members SET status='stopped' WHERE tenant_id=1 AND role_key='l1_tech'");
+    if($hook==='error')$p->exec('ALTER TABLE ai_staff_members RENAME COLUMN status TO hidden_status');
     if($hook==='config')$GLOBALS['CONFIG']['ai_staff']=['enabled'=>false];
     $p->beginTransaction();check(!repair_execution_session_authorized($p,(int)$s['id'],3,false),'T8 hook '.$hook);$p->rollBack();
     if($hook==='client')$p->exec('DROP TABLE client_autonomy_policies');
-    if(in_array($hook,['role','error'],true))$p->exec('DROP TABLE ai_staff_members');
+    if($hook==='role')$p->exec("UPDATE ai_staff_members SET status='active' WHERE tenant_id=1 AND role_key='l1_tech'");
+    if($hook==='error')$p->exec('ALTER TABLE ai_staff_members RENAME COLUMN hidden_status TO status');
     unset($GLOBALS['CONFIG']['ai_staff']);
 }
 

@@ -298,8 +298,9 @@ function westy_workflow_attach(PDO $pdo, int $sid, array $alert): array
         throw new RuntimeException('This alert is not enabled for the Westy ticket workflow.');
     }
     $id = westy_workflow_uuid();
-    $s = tenant_prepare($pdo, 'INSERT INTO westy_alert_workflows (id,tenant_id,alert_id,agent_id,session_id,tenant_slug,customer_id) VALUES (?,?,?,?,?,?,?)');
-    $s->execute([$id, tenant_require(), (int)$alert['id'], (int)$alert['agent_id'], $sid, $alert['tenant_slug'], $alert['suite_customer_id']]);
+    require_once __DIR__.'/ai_staff.php';
+    ai_staff_insert($pdo, 'INSERT INTO westy_alert_workflows (id,tenant_id,alert_id,agent_id,session_id,tenant_slug,customer_id) VALUES (?,?,?,?,?,?,?)',
+        [$id, tenant_require(), (int)$alert['id'], (int)$alert['agent_id'], $sid, $alert['tenant_slug'], $alert['suite_customer_id']]);
     $marker = tenant_prepare($pdo, 'UPDATE westy_diag_sessions SET workflow_key=? WHERE id=? AND tenant_id=? AND workflow_key IS NULL');
     $marker->execute([$id, $sid, tenant_require()]);
     if ($marker->rowCount() !== 1) throw new RuntimeException('Workflow session could not be bound.');

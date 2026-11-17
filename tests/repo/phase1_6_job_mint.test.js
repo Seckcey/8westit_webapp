@@ -199,7 +199,22 @@ const RAW_INSERT_ALLOWLIST = new Set([
   // The self-healing v2 runtime proof seeds historical queued jobs only in its guarded disposable
   // MySQL schema, to show automation runs bind to them; it never mints a live job.
   'portal/tests/self_healing_v2_runtime_mysql_test.php',
+  // S3 migration preservation proof seeds one legacy row in a random CI-only scratch schema.
+  'portal/tests/ai_staff_migration_mysql_test.php',
 ]);
+
+test('S3 migration seed cannot create work outside disposable CI MySQL', () => {
+  const source = stripPhpComments(readN('portal/tests/ai_staff_migration_mysql_test.php'));
+  assert.match(source, /PHP_SAPI!=='cli'/);
+  assert.match(source, /getenv\('CI'\)!=='true'/);
+  assert.match(source, /\['127\.0\.0\.1','localhost'\]/);
+  assert.match(source, /getenv\('MILEPOST_TEST_DB_ALLOW_DROP'\)!=='YES'/);
+  assert.match(source, /bin2hex\(random_bytes\(3\)\)/);
+  assert.match(source, /CREATE DATABASE/);
+  assert.match(source, /finally\{\$admin->exec\('DROP DATABASE/);
+  assert.equal((source.match(/INSERT INTO jobs/gi) || []).length, 1);
+  assert.doesNotMatch(source, /require.*(?:bootstrap|config)\.php/);
+});
 
 test('script-run storage fixtures cannot connect outside disposable CI MySQL', () => {
   const source = readN('portal/tests/script_runs_mysql_test.php');

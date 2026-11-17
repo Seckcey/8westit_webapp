@@ -88,6 +88,7 @@ function tenant_effective(): ?int
 $GLOBALS['MP_AUDIT_TEST_DB'] = null;
 $GLOBALS['MP_AUDIT_TEST_DB_CALLS'] = 0;
 $GLOBALS['MP_AUDIT_TEST_TENANT'] = null;
+foreach(['ai_staff.php','westy_stop.php'] as $file)copy(__DIR__.'/../lib/'.$file,$root.'/portal/lib/'.$file);
 require_once $root . '/portal/lib/bootstrap.php';
 
 $pass = 0; $fail = 0;

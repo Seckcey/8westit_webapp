@@ -636,7 +636,8 @@ function ai_anthropic_complete(string $system, string $user, array $schema, arra
         'anthropic-version: ' . (string)($c['anthropic_version'] ?? '2023-06-01'),
     ], $body, (int)($c['timeout'] ?? 180));
     if (!empty($res['error'])) return ['ok' => false, 'error' => $res['error']];
-    return ai_parse_anthropic($res['http'], json_decode((string)$res['body'], true));
+    $json=json_decode((string)$res['body'],true);
+    return ai_parse_anthropic($res['http'],$json)+ai_legacy_usage_receipt($sel,$json);
 }
 
 /** OpenAI (ChatGPT) or xAI (Grok) via raw cURL — both OpenAI-compatible chat completions. */
@@ -652,7 +653,31 @@ function ai_openai_style_complete(string $system, string $user, array $schema, a
         'Authorization: Bearer ' . $key,
     ], $body, (int)($c['timeout'] ?? 180));
     if (!empty($res['error'])) return ['ok' => false, 'error' => $res['error']];
-    return ai_parse_openai($res['http'], json_decode((string)$res['body'], true));
+    $json=json_decode((string)$res['body'],true);
+    return ai_parse_openai($res['http'],$json)+ai_legacy_usage_receipt($sel,$json);
+}
+
+/** Accounting metadata only; assistant material, prompts and approved output are unchanged. */
+function ai_legacy_usage_receipt(array $selection,mixed $json):array
+{
+    $provider=$selection['provider']??'';$model=$selection['model']??'';
+    $receipt=['provider'=>$provider,'model'=>$model,'usage'=>null,'cost_micro_usd'=>null];
+    if(!is_array($json)||($json['model']??null)!==$model
+        ||!isset(westy_tenant_ai_catalog()[$provider]['models'][$model]))return $receipt;
+    $raw=$json['usage']??null;
+    if($provider==='openai'&&is_array($raw)){
+        // Chat Completions does not write a prompt cache; cached reads are disjoint.
+        $raw=['input_tokens'=>$raw['prompt_tokens']??null,'output_tokens'=>$raw['completion_tokens']??null,
+            'input_tokens_details'=>['cached_tokens'=>$raw['prompt_tokens_details']['cached_tokens']??0,'cache_write_tokens'=>0]];
+    }
+    // Accounting must never fail a completion: a selection this catalog cannot price returns no usage.
+    try{
+        $usage=westy_tenant_ai_usage($provider,$raw);
+        $entry=westy_tenant_ai_catalog()[$provider]['models'][$model];
+        $cost=$usage===null?null:westy_tenant_ai_cost(['provider'=>$provider,'model'=>$model,'effort'=>$entry['default_effort']],$usage);
+        if($usage!==null&&$cost!==null){$receipt['usage']=$usage;$receipt['cost_micro_usd']=$cost;}
+    }catch(Throwable){}
+    return $receipt;
 }
 
 /** One place that touches cURL. Returns ['http'=>int,'body'=>string] or ['error'=>string]. */

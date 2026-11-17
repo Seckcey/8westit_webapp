@@ -107,6 +107,16 @@ function endpoint_terminal_alert_automatic(PDO $pdo,int $sid,int $probeId,string
 /** Inside the original reservation transaction, after the original probe/job link exists. */
 function endpoint_terminal_alert_reserve(PDO $pdo,int $agent,int $job,string $script,array $context):bool
 {
+    require_once __DIR__.'/ai_staff.php';
+    return ai_staff_defer_role_lock($pdo,static fn()=>ai_staff_job_scope($pdo,(int)$context['session_id'],static function()use($pdo,$agent,$job,$script,$context):bool{
+        $reserved=endpoint_terminal_alert_reserve_scoped($pdo,$agent,$job,$script,$context);
+        ai_staff_reservation_fence($pdo,(int)$context['session_id']);
+        return $reserved;
+    }));
+}
+
+function endpoint_terminal_alert_reserve_scoped(PDO $pdo,int $agent,int $job,string $script,array $context):bool
+{
     $q=tenant_prepare($pdo,'SELECT p.* FROM westy_diag_probes p JOIN westy_diag_sessions s ON s.id=p.session_id
         WHERE s.tenant_id=? AND p.id=? AND p.session_id=? FOR UPDATE');
     $q->execute([tenant_require(),$context['probe_id'],$context['session_id']]);$probe=$q->fetch(PDO::FETCH_ASSOC);

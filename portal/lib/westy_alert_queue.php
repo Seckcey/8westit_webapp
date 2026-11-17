@@ -588,6 +588,8 @@ function westy_queue_unsettled(PDO $pdo, array $item, bool $cancelUnsent = false
             $expired=westy_queue_expired_repair_unsettled($pdo,$item,$r);
             if($expired!==null){$unsettled=$unsettled||$expired;continue;}
             if ($cancelUnsent && $r['delivered_at']===null && $r['refused_at']===null) {
+                require_once __DIR__.'/ai_staff.php';
+                if($r['refused_at']===null)ai_staff_execution_event($pdo,$r,'refused','queue_stopped');
                 tenant_query($pdo,'UPDATE repair_executions SET refused_at=UTC_TIMESTAMP() WHERE tenant_id=? AND generation=? AND delivered_at IS NULL',[tenant_require(),$r['generation']]);
                 $pdo->prepare(script_runs_legacy_sql($pdo, "UPDATE jobs SET status='expired',finished_at=UTC_TIMESTAMP() WHERE id=? AND status='queued'/*script_run_legacy*/"))->execute([$r['job_id']]);
             } elseif (repair_execution_unsettled($r)) $unsettled=true;
@@ -819,6 +821,23 @@ function westy_queue_rotate_draining(PDO $pdo,array $item):void
 /** One bounded transition per tick. Browser polls are read-only; the existing cron owns progress. */
 function westy_queue_tick(PDO $pdo): void
 {
+    require_once __DIR__.'/ai_staff.php';
+    ai_staff_retry_queue_stop($pdo);
+    $q=westy_queue_active($pdo);
+    if(!$q||!ai_staff_installed($pdo)){westy_queue_tick_scoped($pdo);return;}
+    $actor=ai_staff_member($pdo,'l1_tech');
+    // No roster yet: tick unscoped. Each driver step refuses, so the item drains to needs_human
+    // where a person can see it, instead of the queue sitting at running forever.
+    if(!$actor){westy_queue_tick_scoped($pdo);return;}
+    // L1 is stopped but the queue is not stopping (the Stop could not be pressed for that person):
+    // hold the queue as it is. Nothing is planned, sent or marked attempted until Resume or a queue Stop.
+    if($actor['status']!=='active'&&$q['status']!=='stopping')return;
+    $actor['on_behalf_of_user_id']=(int)$q['user_id'];
+    ai_staff_scope($pdo,$actor,static fn()=>westy_queue_tick_scoped($pdo));
+}
+
+function westy_queue_tick_scoped(PDO $pdo): void
+{
     $q=westy_queue_active($pdo);
     if (!$q) return;
     $item=$q['active_item_id']?tenant_query($pdo,'SELECT * FROM westy_alert_queue_items WHERE tenant_id=? AND id=?',[tenant_require(),$q['active_item_id']])->fetch(PDO::FETCH_ASSOC):null;
@@ -890,6 +909,7 @@ function westy_queue_tick(PDO $pdo): void
             }
             diag_poll_step($pdo,tenant_require(),(int)$q['user_id'],$s,true);
         } catch (Throwable $e) {
+            if(westy_stop_retryable_database_error($e))throw $e;
             tenant_query($pdo,"UPDATE westy_alert_queue_items SET status='draining',reason=? WHERE tenant_id=? AND id=? AND status='active'",[$e instanceof WestyQueueRefused?$e->reason:'needs_human',tenant_require(),$item['id']]);
         } finally { diag_unlock($pdo,$lock); }
         return;

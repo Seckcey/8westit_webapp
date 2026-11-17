@@ -70,6 +70,14 @@ function mp_job_result_normalize(array $input): ?array
  */
 function mp_job_insert(PDO $pdo, int $agentId, ?int $createdBy, string $jobType, string $payload, array $opts = []): int
 {
+    require_once __DIR__.'/ai_staff.php';
+    $sid=$opts['execution']['session_id']??null;
+    return ai_staff_defer_role_lock($pdo,static fn()=>ai_staff_job_scope($pdo,$sid===null?null:(int)$sid,
+        static fn()=>mp_job_insert_scoped($pdo,$agentId,$createdBy,$jobType,$payload,$opts)));
+}
+
+function mp_job_insert_scoped(PDO $pdo, int $agentId, ?int $createdBy, string $jobType, string $payload, array $opts = []): int
+{
     if ($agentId <= 0) {
         throw new InvalidArgumentException('mp_job_insert: agent id must be positive');
     }
@@ -84,6 +92,13 @@ function mp_job_insert(PDO $pdo, int $agentId, ?int $createdBy, string $jobType,
     $cols   = ['agent_id', 'created_by', 'job_type', 'payload'];
     $vals   = ['?', '?', '?', '?'];
     $params = [$agentId, $createdBy, $jobType, $payload];
+    // Outside an AI scope nothing changes: no stamp and no tenant requirement of its own.
+    $staffId=ai_staff_current()===null?null:ai_staff_stamp($pdo,tenant_require());
+    if($staffId!==null){
+        // S3 pin: only the existing Windows diagnostic/recipe transports are AI staff jobs.
+        if(!in_array($jobType,['powershell','cmd'],true)||isset($opts['script_run_id']))throw new AiStaffRefused('ai_job_type');
+        $cols[]='created_by_ai_staff_id';$vals[]='?';$params[]=$staffId;
+    }
     $linkedRun = array_key_exists('script_run_id', $opts);
     if ($linkedRun) {
         if (!class_exists('ScriptRunAdmission', false)) throw new ScriptRunLinkedJob('Saved run mint requires ordered admission');
@@ -293,6 +308,7 @@ function mp_job_insert(PDO $pdo, int $agentId, ?int $createdBy, string $jobType,
                 endpoint_shell_alert_reserve($pdo,$agentId,$jobId,$payload,$execution);
             }
         }
+        ai_staff_reservation_fence($pdo,isset($opts['execution']['session_id'])?(int)$opts['execution']['session_id']:null);
         if ($ownTransaction && !$pdo->commit()) {
             throw new RuntimeException('mp_job_insert: commit failed');
         }

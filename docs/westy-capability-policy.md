@@ -1,8 +1,52 @@
 # Westy capability settings and customer device operations
 
+## AI staff (S3)
+
+AI Staff in Westy settings lists Dispatcher, L1 Technician, Scribe, Billing Clerk,
+Supervisor and Update Planner (role key `patch_planner`). L1 Technician identifies unattended sessions,
+including queues a person starts; Dispatcher identifies automatic intake. The
+other four roles have no execution path yet. Audit entries show the AI member and
+the sponsor or case starter separately. Existing exact approval and Stop rules
+still apply. A person's own attended work is not stamped as AI staff.
+
+An active administrator or technician can Stop any role. L1 Technician Stop
+immediately prevents unattended delivery, commits, then stops the current queue;
+cron retries cancellation if needed. That queue Stop is recorded for the person
+who stopped the role, never for the queue's owner. A technician who does not own
+the queue cannot stop it, so the queue is held as it is instead: nothing is
+planned, sent or marked attempted until an administrator resumes the role or
+stops the queue. Dispatcher Stop prevents new automatic
+queues. Other role Stops do not stop L1 work. Only administrators can Resume.
+Resume does not restart queues or intake: resume L1 Technician and Dispatcher,
+wait for the queue to finish stopping, then click **Resume alert investigation**.
+Stopped or previously attempted alerts are not replayed.
+
+Default caps are $1 per case, $20 per client per UTC month and $10 per workspace
+per UTC day, plus 3 fixes per device, 10 per client and 30 per workspace per UTC
+day. Read-only checks do not consume fix counts. Administrators edit the caps on
+the page, with spend caps in dollars up to $1,000; configuration overrides can
+only lower them. A model outside the catalog cannot be priced, so each of its
+calls reserves a fixed $0.25 that is never settled down: about four calls fit
+under the default $1 case cap before the case is handed to a technician. Every unattended model call
+reserves its maximum priced cost before contacting its provider. Unknown usage
+continues to count at the full reserve. A cap refusal closes the session for a
+technician; it does not retry on every tick. A nonpositive `ai.rate_limit` prevents
+AI staff model calls and automatic intake. Personal chat keeps its existing rate
+limit behavior.
+
+The migration seeds only tenant 1 with slug `8west`, with no human creator or
+sponsor acceptance. An administrator of another MSP must sign in, open **Westy
+settings → AI Staff → Set up AI staff**, or accept sponsor responsibility there
+for themself. Existing sponsorship alone does not create a roster. Until then
+that MSP's unattended work is refused: no new automatic queue opens, and a queue
+already running drains each item to "needs a person". The action
+and member event histories reject SQL UPDATE and DELETE; retention and tenant
+purge tooling must preserve those records. No database migration is run by a
+page view or cron. Deploy code and `2026-11-18_ai_staff_registry.sql` together.
+
 Workspace administrators manage supported capabilities at `westy_settings.php`, linked from My Account and the work queue. Installing the additive capability schema makes all eight supported capabilities available by default: computer checks, automatic diagnostics, alert investigation, reviewed low-risk actions, temporary-file cleanup, print-service repair, desktop reading and desktop interaction. A missing settings row is revision zero with enabled defaults. A missing schema retains the previous server behavior and cannot authorize either new desktop capability. A partial or unreadable schema refuses access.
 
-These settings govern availability; they do not provide credentials, customer binding, device consent or approval of a command. A real personal **Ask first** decision recorded in `westy_permission_set` remains effective. The old unaudited seeded `ask` value becomes automatic read-only diagnostics after the capability migration. Unknown or mutating diagnostic scripts always require exact approval, including under the historical `yolo` value.
+These settings govern availability; they do not provide credentials, customer binding, device consent or approval of a command. A real personal **Ask first** decision recorded in `westy_permission_set` remains effective, and an unaudited seeded `ask` stays Ask first. Automatic-origin work needs the named S1 sponsor. Unknown or mutating diagnostic scripts always require exact approval, including under the historical `yolo` value.
 
 ## Automatic investigation
 

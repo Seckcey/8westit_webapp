@@ -54,7 +54,7 @@ function endpoint_shell_terminate(PDO $pdo,array $row,string $state,string $even
 {
     if(!in_array($state,['cancelled','refused','unknown'],true))throw new LogicException('Invalid shell termination');
     if(!empty($row['job_id'])){
-        require_once __DIR__.'/endpoint_shell_alert.php';endpoint_shell_alert_settle($pdo,$row);
+        require_once __DIR__.'/endpoint_shell_alert.php';endpoint_shell_alert_settle($pdo,array_replace($row,['state'=>$state]));
     }
     tenant_query($pdo,'UPDATE endpoint_shell_actions SET state=?,finished_at=UTC_TIMESTAMP(),payload_id=NULL WHERE tenant_id=? AND action_id=?',[$state,$row['tenant_id'],$row['action_id']]);
     try{desktop_transient_forget($row['payload_id']);}catch(Throwable){}
@@ -175,7 +175,8 @@ function endpoint_shell_service(PDO $pdo,array $scope,array $binding,string $act
             'timeout_seconds'=>30,'output_limit'=>ENDPOINT_SHELL_LIMIT,'expires_at'=>strtotime($row['expires_at'].' UTC'),
             'approval_required'=>$row['mode']==='script'||!westy_policy_allows($pdo,'automatic_diagnostics')||!endpoint_shell_preference($pdo,$binding,$scope)];
         $row['payload_id']=desktop_transient_put($payload);
-        tenant_query($pdo,'INSERT INTO endpoint_shell_actions(action_id,tenant_id,client_id,agent_id,session_id,subject,actor_scope_json,
+        require_once __DIR__.'/ai_staff.php';
+        ai_staff_insert($pdo,'INSERT INTO endpoint_shell_actions(action_id,tenant_id,client_id,agent_id,session_id,subject,actor_scope_json,
             conversation_id,run_id,origin_channel,request_key,request_hash,script_sha256,mode,effect,state,
             created_at,expires_at,result_json,finished_at,approval_fingerprint,payload_id)
             VALUES(:action_id,:tenant_id,:client_id,:agent_id,:session_id,:subject,:actor_scope_json,
@@ -188,6 +189,24 @@ function endpoint_shell_service(PDO $pdo,array $scope,array $binding,string $act
 
 /** Called under native transaction, after pairing/agent checks, before any screen gate. */
 function endpoint_shell_native(PDO $pdo,array $session,string $op,array $data): array
+{
+    require_once __DIR__.'/ai_staff.php';
+    return ai_staff_defer_role_lock($pdo,static function()use($pdo,$session,$op,$data):array{
+        $reply=endpoint_shell_native_scoped($pdo,$session,$op,$data);
+        if(isset($reply['shell']['action_id'])&&ai_staff_installed($pdo)){
+            $row=tenant_query($pdo,'SELECT * FROM endpoint_shell_actions WHERE tenant_id=? AND action_id=? AND agent_id=?',
+                [tenant_require(),$reply['shell']['action_id'],$session['agent_id']])->fetch(PDO::FETCH_ASSOC);
+            if($row&&!empty($row['job_id'])){
+                $r=tenant_query($pdo,'SELECT * FROM repair_executions WHERE tenant_id=? AND job_id=? AND agent_id=?',
+                    [tenant_require(),$row['job_id'],$row['agent_id']])->fetch(PDO::FETCH_ASSOC);
+                if(!$r||ai_staff_claim_check($pdo,$r)!==null)throw new DesktopRefused('staff_authority_changed');
+            }
+        }
+        return $reply;
+    });
+}
+
+function endpoint_shell_native_scoped(PDO $pdo,array $session,string $op,array $data): array
 {
     if(!endpoint_shell_installed($pdo))return ['ok'=>true,'state'=>'unsupported'];
     if($op==='shell_pause'){
@@ -316,7 +335,7 @@ function endpoint_shell_finish(PDO $pdo,array $row,mixed $result): array
         ||($result['state']==='completed'&&$row['started_at']===null))throw new DesktopRefused('invalid_result');
     $state=$stopped?$row['state']:($row['state']==='cancelled'?'cancelled':($row['started_at']!==null&&$result['state']!=='completed'?'unknown':$result['state']));
     if(!$stopped&&!empty($row['job_id'])){
-        require_once __DIR__.'/endpoint_shell_alert.php';endpoint_shell_alert_settle($pdo,$row,$result);
+        require_once __DIR__.'/endpoint_shell_alert.php';endpoint_shell_alert_settle($pdo,array_replace($row,['state'=>$state]),$result);
     }
     tenant_query($pdo,'UPDATE endpoint_shell_actions SET state=?,result_json=?,result_hash=?,finished_at=UTC_TIMESTAMP() WHERE tenant_id=? AND action_id=?',[$state,$wire,$hash,$row['tenant_id'],$row['action_id']]);
     endpoint_shell_event($pdo,$row,'shell_result',['state'=>$state,'exit_code'=>$result['exit_code'],'duration_ms'=>$result['duration_ms'],'truncated'=>$result['truncated'],'output_sha256'=>hash('sha256',$result['stdout']."\n".$result['stderr'])]);

@@ -64,7 +64,10 @@ try {
                     if (!$alert || !westy_workflow_allowed($alert, $pdo) || !$agent
                         || empty(mp_agent_job_decision($agent, 'powershell')['ok']) || !rt_agent_online($aid, $tid)
                         || !diag_rate_ok($uid)) continue;
-                    $created = mp_active_tenant_write($pdo, $tid, static function (PDO $pdo) use ($tid,$uid,$aid,$alert): bool {
+                    require_once __DIR__.'/../lib/ai_staff.php';
+                    // A stopped role, a missing roster or a zero rate limit is a decision, not a start failure.
+                    if(!ai_staff_intake_allowed($pdo)) continue;
+                    $created = ai_staff_driver_start_scope($pdo,$uid,$aid,static fn()=>mp_active_tenant_write($pdo, $tid, static function (PDO $pdo) use ($tid,$uid,$aid,$alert): bool {
                         $dup = tenant_prepare($pdo, 'SELECT id FROM westy_alert_workflows WHERE tenant_id=? AND alert_id=?');
                         $dup->execute([$tid, (int)$alert['id']]);
                         if ($dup->fetchColumn()) return false;
@@ -72,8 +75,9 @@ try {
                             mb_substr('Troubleshoot alert: ' . $alert['message'], 0, 2000), westy_autonomy_level($pdo,['user_id'=>$uid,'workflow_key'=>'automatic']));
                         westy_workflow_attach($pdo, $sid, $alert);
                         mp_audit_write($pdo, $tid, $uid, $aid, 'westy_workflow_start', 'session=' . $sid . ' source=approved_policy', '', true);
+                        if(!ai_staff_intake_allowed($pdo,true))throw new AiStaffRefused('role_stopped');
                         return true;
-                    });
+                    }));
                     if ($created) $started++;
                 } catch (Throwable $error) {
                     $startFailures++;

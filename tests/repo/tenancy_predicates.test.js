@@ -153,9 +153,10 @@ function stripPhpComments(src) {
 
 function seamCallSites(code) {
   const sites = [];
-  const re = /\b(tenant_query|tenant_prepare)\s*\(/g;
+  const re = /\b(tenant_query|tenant_prepare|ai_staff_insert)\s*\(/g;
   let m;
   while ((m = re.exec(code)) !== null) {
+    if (/\bfunction\s+$/.test(code.slice(0, m.index))) continue;
     let i = re.lastIndex;
     let depth = 1;
     let q = null;
@@ -213,7 +214,10 @@ function phpFilesUnder(rel) {
  * SQL, but runtime-only protection is what let alerts_list() go unnoticed — build-time visibility
  * is the point.
  */
-const VARIABLE_SEAM_LEDGER = {};
+// S3 adds a closed INSERT seam. Its original call-site SQL is scanned above, and the
+// same runtime tenancy verifier checks the statement after appending the identity.
+// The S3 writer pin fixes every accepted table/site and the sole delegation below.
+const VARIABLE_SEAM_LEDGER = { 'portal/lib/ai_staff.php': 1 };
 
 /* ── LEDGER 2: RAW driver calls whose SQL is a VARIABLE, per file (exact, both directions) ─────── */
 /**
@@ -228,6 +232,8 @@ const VARIABLE_SEAM_LEDGER = {};
  *                         inherits via agent_id and the statement is bounded to one scanner's rows.
  */
 const VARIABLE_RAW_LEDGER = {
+  // Only the inheriting automation_runs INSERT; scoped tables use tenant_query above.
+  'portal/lib/ai_staff.php': 1,
   'portal/lib/jobs.php': 1,
   'portal/lib/lan.php': 1,
   // Capped (250) positive-ID receipt batch; both SQL layers repeat tenant/action predicates.
@@ -336,7 +342,7 @@ test('a seam call whose SQL touches NO scoped table is a routing bug, statically
       for (const site of seamCallSites(code)) {
         const sql = quotedSql(site.args[1] ?? '');
         if (sql === null) continue;
-        if (scopedOccurrences(sql).length === 0) {
+        if (scopedOccurrences(sql).length === 0 && !(site.fn === 'ai_staff_insert' && /INSERT INTO automation_runs\b/i.test(sql))) {
           offenders.push(`${rel}:${site.line} ${site.fn}(): SQL touches no scoped table (TenantNotScoped at runtime)`);
         }
       }

@@ -128,6 +128,11 @@ function tenant_scoped_tables(): array
 {
     return [
         'agent_auto_updates',
+        'ai_actions',
+        'ai_spend_ledger',
+        'ai_staff_caps',
+        'ai_staff_member_events',
+        'ai_staff_members',
         'alert_deliveries',
         'alert_ignores',
         'alert_workflows',

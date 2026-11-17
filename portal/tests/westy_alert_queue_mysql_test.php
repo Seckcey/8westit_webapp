@@ -571,7 +571,7 @@ foreach(['managed_customer_outbox','managed_customer_identity_outbox'] as $table
     $p->prepare('INSERT INTO '.$table." VALUES(1,?,1,'active',UTC_TIMESTAMP())")->execute([$customer]);
 }
 $p->prepare("INSERT INTO managed_customer_identity_bindings VALUES(1,?,'alpha')")->execute([$customer]);
-foreach(['desktop_interactive_sessions_v1.sql','endpoint_shell_v1.sql','endpoint_terminal_v2.sql'] as $migration)
+foreach(['desktop_interactive_sessions_v1.sql','endpoint_terminal_v2.sql'] as $migration)
     mp_test_execute_sql_file($p,mp_test_migration($migration));
 $GLOBALS['CONFIG']['westy_workflow']['escalation_assignees']['8west']=7;
 $p->exec("INSERT INTO policies VALUES(3,1,'{\"thresholds\":{\"disk_pct:C:\":{\"critical\":85,\"op\":\"gt\",\"clear_min\":3}}}')");

@@ -35,6 +35,12 @@ function diag_unlock(PDO $pdo, ?string $name): void
 /** Shared browser/worker continuation. A completed report is not a verified repair. */
 function diag_poll_step(PDO $pdo, int $tid, int $uid, array $session, bool $queueDriver = false): ?string
 {
+    require_once __DIR__.'/ai_staff.php';
+    return ai_staff_session_scope($pdo,$session,static fn()=>diag_poll_step_scoped($pdo,$tid,$uid,$session,$queueDriver));
+}
+
+function diag_poll_step_scoped(PDO $pdo, int $tid, int $uid, array $session, bool $queueDriver = false): ?string
+{
     $sid = (int)$session['id'];
     $aid = (int)$session['agent_id'];
     if (!$queueDriver && westy_queue_item_for_session($pdo,$sid)) return 'Open the alert queue to continue this session.';
@@ -176,6 +182,12 @@ function diag_session_still_active(PDO $pdo, int $tid, int $sid, int $agentId): 
 
 function diag_advance(PDO $pdo, int $tid, int $uid, array $session, array $agentRow, ?string $note): ?string
 {
+    require_once __DIR__.'/ai_staff.php';
+    return ai_staff_session_scope($pdo,$session,static fn()=>diag_advance_scoped($pdo,$tid,$uid,$session,$agentRow,$note));
+}
+
+function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array $agentRow, ?string $note): ?string
+{
     if(!westy_policy_allows($pdo,'diagnostics'))return 'Computer checks are disabled in your Westy settings. No new command was sent.';
     $sid     = (int)$session['id'];
     $agentId = (int)$session['agent_id'];
@@ -223,13 +235,18 @@ function diag_advance(PDO $pdo, int $tid, int $uid, array $session, array $agent
                 array_map(static fn(array $case):array=>['id'=>$case['case_id'],'sha256'=>$case['case_sha256']],$recall['cases']),JSON_THROW_ON_ERROR));
             $prompt=$terminal?WESTY_TERMINAL_ALERT_PROMPT:($workflow?WESTY_WORKFLOW_PROMPT:westy_diag_system_prompt());
             if($adaptive)$prompt.="\n".WESTY_ADAPTIVE_PROMPT;
-            $r = ai_provider_complete($prompt,$turn,westy_diag_schema(),$aiSelection,$tid,$aiSelection['_tenant_ai_revision']??null);
+            $r = ai_staff_complete($pdo,'planner',$prompt,$turn,westy_diag_schema(),$aiSelection);
         }
         if (!westy_queue_session_can_dispatch($pdo,$sid)) return 'The queue stopped or changed while Westy was responding. No command was sent.';
         if (!diag_session_still_active($pdo, $tid, $sid, $agentId)) {
             return 'This diagnostic session stopped or changed while Westy was responding. The response was discarded.';
         }
         if (empty($r['ok'])) {
+            if(isset($r['ai_staff_refusal'])){
+                westy_diag_session_close($pdo,$tid,$sid,'error',null);
+                audit($uid,$agentId,'ai_staff_hold','session='.$sid.' reason='.$r['ai_staff_refusal']);
+                return 'AI staff work is on hold ('.$r['ai_staff_refusal'].'). A technician must review this case.';
+            }
             // The provider-authored reason is operator evidence only (scrubbed, length-bounded);
             // the browser gets the same generic sentence chat uses.
             $why = mp_westy_failure_scrub_detail(trim((string)($r['error'] ?? '')) !== '' ? (string)$r['error'] : 'Provider call failed.');
@@ -306,6 +323,11 @@ function diag_advance(PDO $pdo, int $tid, int $uid, array $session, array $agent
                 ||!hash_equals($terminalReview['policy_sha256'],endpoint_terminal_alert_policy($pdo,$reviewSession)))return 'Task authority changed during review. No command was sent.';
             if($terminalReview['review']['decision']==='refuse'){
                 westy_diag_session_close($pdo,$tid,$sid,'error',null);
+                $reason=$terminalReview['review']['reason'];
+                if(in_array($reason,['ai_cap_case','ai_cap_client','ai_cap_tenant','ai_spend_unavailable','ai_rate_limit_required','role_stopped','staff_stopped'],true)){
+                    audit($uid,$agentId,'ai_staff_hold','session='.$sid.' reviewer reason='.$reason);
+                    return 'AI staff work is on hold ('.$reason.'). A technician must review this case.';
+                }
                 return 'The proposed command was refused by the independent review. A technician must review the task.';
             }
         }

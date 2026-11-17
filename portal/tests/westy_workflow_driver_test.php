@@ -20,6 +20,14 @@ copy(__DIR__ . '/../lib/westy_diag_driver.php', $root . '/westy_diag_driver.php'
 copy(__DIR__.'/../lib/westy_autonomy.php',$root.'/westy_autonomy.php');
 copy(__DIR__.'/../lib/westy_sponsor.php',$root.'/westy_sponsor.php');
 copy(__DIR__.'/../lib/westy_stop.php',$root.'/westy_stop.php');
+// This historical fixture has no AI staff registry (its PDO is a stand-in), so the registry seams are
+// the not-installed no-ops. The real registry runs in ai_staff_test.php and ai_staff_mysql_test.php.
+file_put_contents($root.'/ai_staff.php','<?php');
+function ai_staff_session_scope(PDO $pdo,array $session,callable $fn):mixed{return $fn();}
+function ai_staff_roster_ensure(PDO $pdo,int $adminUserId):void{}
+function ai_staff_complete(PDO $pdo,string $purpose,string $system,string $user,array $schema,array $selection):array{
+    return ai_provider_complete($system,$user,$schema,$selection,tenant_require(),$selection['_tenant_ai_revision']??null);
+}
 require_once __DIR__.'/westy_s1_fixture.php';
 $s1SponsorPdo=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
 $s1SponsorPdo->exec("CREATE TABLE users(id INTEGER PRIMARY KEY,tenant_id INTEGER,role TEXT,is_active INTEGER);INSERT INTO users VALUES(9,7,'admin',1);

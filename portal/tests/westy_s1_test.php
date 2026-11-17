@@ -101,7 +101,9 @@ $GLOBALS['s1_tenant']=2;s1_fixture_sponsor($p,4);$GLOBALS['s1_tenant']=1;
 s1_check(westy_sponsor_active($p)===null&&westy_autonomy_level($p,$s)==='ask','T19 tenant B sponsor never satisfies A');
 s1_fixture_sponsor($p);$p->beginTransaction();
 s1_check(repair_execution_session_authorized($p,1,10,true),'retry fixture is authorized before each injected failure');
-foreach(['FROM westy_tenant_sponsors s','SELECT stopped FROM westy_automatic_intake','FROM ai_staff_members','SELECT client_id FROM agents','FROM client_autonomy_policies'] as $site){
+// Installed status is cached per connection in S3. The installed role's read faults are exercised
+// on a fresh connection below; this connection deliberately proves the complete pre-S3 flow.
+foreach(['FROM westy_tenant_sponsors s','SELECT stopped FROM westy_automatic_intake','SELECT client_id FROM agents','FROM client_autonomy_policies'] as $site){
     foreach([['40001',1213],['HY000',1213],['HY000',1205],['40001',0]] as [$sqlstate,$driver]){
         s1_check(repair_execution_session_authorized($p,1,10,true),'positive control before '.$site.' '.$driver);
         $error=new PDOException('Synthetic retryable database failure');$error->errorInfo=[$sqlstate,$driver,'Synthetic'];
@@ -129,10 +131,28 @@ $p->exec("UPDATE westy_alert_queues SET status='running';UPDATE westy_alert_queu
 $p->exec("UPDATE westy_alert_queue_items SET status='active';CREATE TABLE client_autonomy_policies(tenant_id INTEGER,client_id INTEGER,stopped_at TEXT);INSERT INTO client_autonomy_policies VALUES(2,11,'now'),(1,12,'now')");
 s1_check(westy_stop_fence($p,$s)===null,'T8 hook client and tenant isolation');
 $p->exec("INSERT INTO client_autonomy_policies VALUES(1,11,'now')");s1_check(westy_stop_fence($p,$s)==='client_stopped','T8 client stop');
-$p->exec('DROP TABLE client_autonomy_policies;CREATE TABLE ai_staff_members(tenant_id INTEGER,status TEXT)');
-$p->exec("INSERT INTO ai_staff_members VALUES(1,'paused')");s1_check(westy_stop_fence($p,$s)==='role_stopped','T8 role stop');
-$p->exec('DROP TABLE ai_staff_members;CREATE TABLE ai_staff_members(tenant_id INTEGER)');s1_check(westy_stop_fence($p,$s)==='role_stopped','T8 hook column error stops');
-$p->exec('DROP TABLE ai_staff_members');$GLOBALS['s1_config']['ai_staff']=['enabled'=>false];
+$p->exec('DROP TABLE client_autonomy_policies');
+$roleDb=new S1PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
+foreach($p->query("SELECT name,sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")->fetchAll() as $table){
+    $roleDb->exec($table['sql']);
+    foreach($p->query('SELECT * FROM '.$table['name'])->fetchAll() as $row){
+        $roleDb->prepare('INSERT INTO '.$table['name'].' VALUES('.implode(',',array_fill(0,count($row),'?')).')')->execute(array_values($row));
+    }
+}
+$roleDb->exec("CREATE TABLE ai_staff_members(id INTEGER,tenant_id INTEGER,role_key TEXT,status TEXT);INSERT INTO ai_staff_members VALUES(1,1,'l1_tech','active')");
+$roleDb->beginTransaction();
+s1_check(westy_stop_fence($roleDb,$s)===null,'T8 real S3 role positive control');
+foreach([['40001',1213],['HY000',1213],['HY000',1205],['40001',0]] as [$state,$driver]){
+    s1_check(westy_stop_fence($roleDb,$s)===null,'T8 role retry positive control');
+    $error=new PDOException('Synthetic role read failure');$error->errorInfo=[$state,$driver,'Synthetic'];
+    $roleDb->failQuery='FROM ai_staff_members';$roleDb->failure=$error;$caught=null;
+    try{westy_stop_fence($roleDb,$s);}catch(Throwable $e){$caught=$e;}finally{$roleDb->failQuery=null;}
+    s1_check($caught===$error,'T8 installed role read preserves retryable '.$state.'/'.$driver);
+}
+$roleDb->exec("UPDATE ai_staff_members SET status='paused'");s1_check(westy_stop_fence($roleDb,$s)==='role_stopped','T8 role stop');
+$roleDb->exec("UPDATE ai_staff_members SET status='active'");s1_check(westy_stop_fence($roleDb,$s)===null,'T8 column error positive control');
+$roleDb->exec('ALTER TABLE ai_staff_members RENAME COLUMN status TO hidden_status');s1_check(westy_stop_fence($roleDb,$s)==='role_stopped','T8 hook column error stops');
+$roleDb->rollBack();$GLOBALS['s1_config']['ai_staff']=['enabled'=>false];
 s1_check(westy_stop_fence($p,$s)==='staff_stopped','T8 config false');unset($GLOBALS['s1_config']);
 $p->exec('ALTER TABLE agents RENAME TO s1_missing_agents');
 s1_check(westy_stop_fence($p,$s)==='client_stopped','T8 a missing device table is not a missing future hook table');

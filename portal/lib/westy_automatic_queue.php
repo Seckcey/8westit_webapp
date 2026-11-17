@@ -46,6 +46,14 @@ function westy_automatic_queue_predecessor(PDO $pdo,array $context,int $userId):
  */
 function westy_automatic_queue_start(PDO $pdo): ?array
 {
+    require_once __DIR__.'/ai_staff.php';
+    if(!ai_staff_intake_allowed($pdo))return null;
+    try{return westy_automatic_queue_start_scoped($pdo);}
+    catch(AiStaffRefused $e){return null;}
+}
+
+function westy_automatic_queue_start_scoped(PDO $pdo): ?array
+{
     require_once __DIR__.'/westy_adaptive.php';
     // The cron normally has this loaded through the driver; intake must not depend on that.
     if(!function_exists('westy_sponsor_active'))require_once __DIR__.'/westy_sponsor.php';
@@ -102,7 +110,8 @@ function westy_automatic_queue_start(PDO $pdo): ?array
             if($previous>0)$predecessors[$id]=$previous;
         }
         westy_intake_update($pdo,$state['revision'],$cursor,false);
-        if(!$ready)return null;
+        if(!$ready){if(!ai_staff_intake_allowed($pdo,true))throw new AiStaffRefused('role_stopped');return null;}
+        $start=static function()use($pdo,$uid,$ready,$policy,$mode,$predecessors):array{
         $queue=westy_queue_start($pdo,$uid,$ready,westy_workflow_uuid(),true);
         tenant_query($pdo,'INSERT INTO westy_automatic_queue_origins(tenant_id,queue_id,policy_revision,created_at) VALUES(?,?,?,?)',[tenant_require(),$queue['id'],$policy['revision'],gmdate('Y-m-d H:i:s')]);
         westy_queue_event($pdo,$queue,'automatic_started',$mode,$uid);
@@ -112,6 +121,15 @@ function westy_automatic_queue_start(PDO $pdo): ?array
             mp_audit_write($pdo,tenant_require(),$uid,null,'westy_queue_continued',
                 'queue='.$queue['id'].' alert='.$alertId.' previous_item='.$previous.' item='.(int)$next,'',true);
         }
+        if(ai_staff_current())ai_staff_action($pdo,ai_staff_current(),'recorded','automatic_queue_start',['detail'=>['queue_id'=>$queue['id'],'mode'=>$mode]]);
+        // Last locks: all queue/item/user writes precede the member/caps recheck.
+        if(!ai_staff_intake_allowed($pdo,true))throw new AiStaffRefused('role_stopped');
         return $queue;
+        };
+        if(!ai_staff_installed($pdo))return $start();
+        $actor=ai_staff_member($pdo,'dispatcher');
+        if(!$actor)throw new AiStaffRefused('role_stopped');
+        $actor['on_behalf_of_user_id']=$sponsor?(int)$sponsor['user_id']:null;
+        return ai_staff_scope($pdo,$actor,$start);
     });
 }

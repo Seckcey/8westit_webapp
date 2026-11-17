@@ -21,6 +21,22 @@ browser confirmation. An already-sent command may finish after Stop; its history
 remains. Existing pending proposals keep their original route and decision.
 Completed commands alone do not establish recovery of the reported problem.
 
+### AI staff identity and caps (S3)
+
+The **AI Staff** section in Westy settings gives unattended work an L1 Technician
+identity; automatic intake uses Dispatcher. The audit trail displays that member
+and the responsible sponsor or case starter separately. Staff can Stop a role;
+administrators can Resume and edit caps. L1 Stop prevents delivery and stops the
+queue, while Dispatcher Stop prevents new automatic queues. The other four
+roster roles have no work path. Resume leaves queues and intake stopped.
+
+Defaults are $1 per case, $20 per client/month, $10 per workspace/day, and 3/10/30
+fixes per device/client/workspace/day, all on UTC boundaries. Unknown provider
+usage counts at the full reservation. Another MSP's administrator must click
+**Set up AI staff** or accept sponsorship personally. After a role Stop, resume
+L1 Technician and Dispatcher, wait for the queue to stop, and click **Resume
+alert investigation**. See [AI staff settings and accounting](westy-capability-policy.md#ai-staff-s3).
+
 ### Stop and a named sponsor (S1)
 
 Queue **Stop** commits the Stop decision first, then immediately refuses unsent receipts,

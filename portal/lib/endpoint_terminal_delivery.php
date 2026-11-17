@@ -78,6 +78,24 @@ function endpoint_terminal_delivery_reply(array $reply,array $row,?string $id):a
  * allocates; existing bindings remain independent of the allocation setting. */
 function endpoint_terminal_delivery_poll(PDO $pdo,array $agent,array $request,bool $recovery=false):array
 {
+    require_once __DIR__.'/ai_staff.php';
+    return ai_staff_defer_role_lock($pdo,static function()use($pdo,$agent,$request,$recovery):array{
+        $reply=endpoint_terminal_delivery_poll_scoped($pdo,$agent,$request,$recovery);
+        if(isset($reply['terminal'],$reply['delivery']['action_id'])&&ai_staff_installed($pdo)){
+            $row=tenant_query($pdo,'SELECT * FROM endpoint_shell_actions WHERE tenant_id=? AND action_id=? AND agent_id=?',
+                [tenant_require(),$reply['delivery']['action_id'],$agent['id']])->fetch(PDO::FETCH_ASSOC);
+            if($row&&!empty($row['job_id'])){
+                $receipt=tenant_query($pdo,'SELECT * FROM repair_executions WHERE tenant_id=? AND job_id=? AND agent_id=?',
+                    [tenant_require(),$row['job_id'],$agent['id']])->fetch(PDO::FETCH_ASSOC);
+                if(!$receipt||ai_staff_claim_check($pdo,$receipt)!==null)throw new DesktopRefused('staff_authority_changed');
+            }
+        }
+        return $reply;
+    });
+}
+
+function endpoint_terminal_delivery_poll_scoped(PDO $pdo,array $agent,array $request,bool $recovery=false):array
+{
     if(!$pdo->inTransaction())throw new LogicException('Terminal delivery requires a device transaction');
     $hash=endpoint_terminal_delivery_hash($agent,$request['delivery_id']);
     // Search the exact binding across retained history, not the first 20 active

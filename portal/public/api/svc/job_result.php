@@ -68,13 +68,16 @@ $stmt = db()->prepare(
 require_once __DIR__.'/../../../lib/endpoint_shell_alert.php';
 try {
     endpoint_shell_background_result(db(),$agentId,$jobId,
-        static fn()=>$stmt->execute([$status,$exit,$output,$jobId,$agentId]));
+        static function()use($stmt,$status,$exit,$output,$jobId,$agentId):bool{
+            $ok=$stmt->execute([$status,$exit,$output,$jobId,$agentId]);
+            if($stmt->rowCount()>0)audit(null,$agentId,'job_result_rt',"job=$jobId status=$status exit=$exit");
+            return $ok;
+        });
 } catch (DesktopRefused $error) { json_err('Job receipt route refused',$error->status); }
 catch (Throwable) { json_err('Job receipt authority unavailable',503); }
 $already = $stmt->rowCount() === 0; // 0 rows => already terminal (idempotent no-op)
 
 if (!$already) {
-    audit(null, $agentId, 'job_result_rt', "job=$jobId status=$status exit=$exit");
 
     // Advance any tool invocation linked to this job (governed-tool provenance, spec §4.3).
     try {

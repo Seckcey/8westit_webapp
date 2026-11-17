@@ -18,6 +18,11 @@ enforce_https();
 $user = require_admin();
 
 $f = mp_audit_filters($_GET);
+$actorFilters=mp_audit_actor_filters($_GET);$actorColumns=mp_audit_actor_columns(db());$staffById=[];
+if($actorColumns){
+    try{foreach(tenant_query(db(),'SELECT id,display_name FROM ai_staff_members WHERE tenant_id=?',[tenant_require()])->fetchAll(PDO::FETCH_ASSOC) as $member)$staffById[(int)$member['id']]=$member['display_name'];}
+    catch(Throwable $e){$staffById=[];}   // a name map failing soft never hides the entries themselves
+}
 $fromUtc = gmdate('Y-m-d H:i:s', time() - $f['days'] * 86400);
 
 $usersById = [];
@@ -39,11 +44,13 @@ $bind  = [$fromUtc, tenant_require()];
 if ($f['action'] !== null)   { $where .= ' AND action = ?';   $bind[] = $f['action']; }
 if ($f['user_id'] !== null)  { $where .= ' AND user_id = ?';  $bind[] = $f['user_id']; }
 if ($f['agent_id'] !== null) { $where .= ' AND agent_id = ?'; $bind[] = $f['agent_id']; }
+[$actorWhere,$actorBind]=mp_audit_actor_where($actorFilters,$actorColumns);
+$where = $where . $actorWhere;$bind=array_merge($bind,$actorBind);
 
 $rows = [];
 try {
     $st = db()->prepare(
-        "SELECT id, user_id, agent_id, action, detail, ip, created_at
+        "SELECT id, user_id, agent_id, action, detail, ip, created_at" . ($actorColumns ? ', actor_type, ai_staff_id, on_behalf_of_user_id' : '') . "
            FROM audit_log WHERE $where
        ORDER BY created_at DESC, id DESC
           LIMIT " . MP_AUDIT_EXPORT_LIMIT
@@ -52,7 +59,7 @@ try {
     $rows = $st->fetchAll();
 } catch (Throwable $e) { $rows = []; }
 
-$events = mp_audit_normalize($rows, $usersById, $agentsById);
+$events = mp_audit_normalize($rows, $usersById, $agentsById,$staffById);
 
 header('Content-Type: text/csv; charset=utf-8');
 header('Content-Disposition: attachment; filename="milepost-audit-trail-' . gmdate('Ymd-His') . '.csv"');

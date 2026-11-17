@@ -85,6 +85,7 @@ function westy_repair_event(PDO $pdo, array $w, string $event, string $reason): 
 /** Called inside the existing guarded dispatch transaction: job/run/case commit together. */
 function westy_repair_bind(PDO $pdo, int $sid, int $runId, array $script): void
 {
+    require_once __DIR__.'/ai_staff.php';
     $w=westy_workflow_for_session($pdo,$sid);
     if (!$w || !$pdo->inTransaction()) throw new LogicException('Repair case binding unavailable');
     $context=westy_repair_successor_context($pdo,$sid);
@@ -97,9 +98,9 @@ function westy_repair_bind(PDO $pdo, int $sid, int $runId, array $script): void
         $run=$pdo->prepare('SELECT automation_id,attempt_key,predecessor_run_id FROM automation_runs WHERE id=? FOR UPDATE');$run->execute([$runId]);$r=$run->fetch(PDO::FETCH_ASSOC);
         if(!$r||$r['attempt_key']!==$context['attempt_key']||(int)$r['predecessor_run_id']!==$context['predecessor_run_id']
             ||(int)$r['automation_id']!==$context['automation_id'])throw new RuntimeException('Repair successor binding changed');
-        tenant_query($pdo,'INSERT INTO westy_repair_attempts (workflow_id,tenant_id,automation_run_id,script_sha256,attempt_key) VALUES (?,?,?,?,?)',
+        ai_staff_insert($pdo,'INSERT INTO westy_repair_attempts (workflow_id,tenant_id,automation_run_id,script_sha256,attempt_key) VALUES (?,?,?,?,?)',
             [$w['id'],tenant_require(),$runId,hash('sha256',$script['body']),$context['attempt_key']]);
-    }else tenant_query($pdo,'INSERT INTO westy_repair_attempts (workflow_id,tenant_id,automation_run_id,script_sha256) VALUES (?,?,?,?)',
+    }else ai_staff_insert($pdo,'INSERT INTO westy_repair_attempts (workflow_id,tenant_id,automation_run_id,script_sha256) VALUES (?,?,?,?)',
         [$w['id'],tenant_require(),$runId,hash('sha256',$script['body'])]);
     westy_repair_event($pdo,$w,'selected','exact_approved_'.$script['catalog_key']);
 }

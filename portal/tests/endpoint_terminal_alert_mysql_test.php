@@ -424,7 +424,7 @@ check($legacyEvidence()===$before&&(int)$p->query('SELECT COUNT(*) FROM jobs')->
 // A complete first case becomes useful evidence for a second similar alert.
 // Only provider responses, device observations and remote ticket transport are synthetic.
 $resetV2();$setStaffGuard(null);
-$GLOBALS['CONFIG']['ai']['rate_limit']=0; // This case tests recall, independently of earlier fixture provider usage.
+$GLOBALS['CONFIG']['ai']['rate_limit']=1000000; // Isolate recall from earlier usage; S3 requires a positive unattended limit.
 $p->exec("UPDATE alerts SET rule_key='svc_running:SyntheticService',metric_key='svc_running',instance='SyntheticService',message='SyntheticService stopped and request queue stuck' WHERE id=100");
 $firstCase=queue_start_one();
 $finishLearning=static function(array $claim,string $output)use($system):void{

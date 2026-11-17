@@ -473,10 +473,10 @@ function westy_diag_session_create(PDO $pdo, int $tenantId, int $uid, int $agent
     require_once __DIR__.'/westy_capability_policy.php';
     if(tenant_require()!==$tenantId||!westy_policy_allows($pdo,'diagnostics'))throw new RuntimeException('Computer checks are restricted by the current tenant policy');
     if (!in_array($permSnapshot, ['ask', 'auto', 'yolo'], true)) $permSnapshot = 'ask';
-    $st = tenant_prepare($pdo,
+    require_once __DIR__.'/ai_staff.php';
+    ai_staff_insert($pdo,
         "INSERT INTO westy_diag_sessions (tenant_id, user_id, agent_id, problem, status, permission_snapshot)
-         VALUES (?,?,?,?,'active',?)", $tenantId);
-    $st->execute([$tenantId, $uid, $agentId, mb_substr($problem, 0, 2000), $permSnapshot]);
+         VALUES (?,?,?,?,'active',?)", [$tenantId, $uid, $agentId, mb_substr($problem, 0, 2000), $permSnapshot],$tenantId);
     $id = (int)$pdo->lastInsertId();
     if ($id <= 0) throw new RuntimeException('westy_diag_session_create: no session id');
     return $id;
@@ -486,7 +486,7 @@ function westy_diag_session_create(PDO $pdo, int $tenantId, int $uid, int $agent
 function westy_diag_session_get(PDO $pdo, int $tenantId, int $sessionId): ?array
 {
     $st = tenant_prepare($pdo,
-        'SELECT id, tenant_id, user_id, agent_id, problem, status, permission_snapshot, report, created_at, closed_at
+        'SELECT *
            FROM westy_diag_sessions WHERE id = ? AND tenant_id = ?', $tenantId);
     $st->execute([$sessionId, $tenantId]);
     $row = $st->fetch();

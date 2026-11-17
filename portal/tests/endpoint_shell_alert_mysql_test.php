@@ -7,7 +7,7 @@ require_once $root.'/lib/desktop_service.php';require $root.'/lib/desktop_native
 copy(__DIR__.'/../resources/endpoint-shell-policy.json',$root.'/resources/endpoint-shell-policy.json');
 $p->exec(file_get_contents(__DIR__.'/../db/migrations/2026-10-04_westy_tenant_policies.sql'));
 $p->exec(file_get_contents(__DIR__.'/../db/migrations/desktop_interactive_sessions_v1.sql'));
-$p->exec(file_get_contents(__DIR__.'/../db/migrations/endpoint_shell_v1.sql'));
+check((int)$p->query('SELECT COUNT(*) FROM ai_staff_members WHERE tenant_id=1')->fetchColumn()===6,'S3 real roster is installed in the native fixture');
 $p->exec('ALTER TABLE clients ADD notes TEXT NULL');
 $p->exec("UPDATE tenants SET slug='8west' WHERE id=1");
 $p->exec('CREATE TABLE managed_customer_identity_bindings(tenant_id INT UNSIGNED,suite_customer_id CHAR(36),identity_tenant_slug VARCHAR(63))');

@@ -20,7 +20,9 @@ test('initial session lock is acquired inside creation transaction and released 
 test('real driver rechecks persisted active session after provider and ticket ownership work', () => {
   assert.match(driver, /function diag_session_matches_state[\s\S]*westy_diag_session_get[\s\S]*=== \$state[\s\S]*=== \$agentId/);
   assert.match(driver, /function diag_session_still_active[\s\S]*diag_session_matches_state\(\$pdo, \$tid, \$sid, \$agentId, 'active'\)/);
-  const afterProvider = driver.slice(driver.indexOf('$r = ai_provider_complete'));
+  const providerIndex = driver.indexOf("$r = ai_staff_complete($pdo,'planner'");
+  assert.ok(providerIndex >= 0, 'planner uses the reserve/provider/settle seam');
+  const afterProvider = driver.slice(providerIndex);
   assert.ok(afterProvider.indexOf('diag_session_still_active') < afterProvider.indexOf("if (!empty($t['done']))"));
   const finalOwnership = driver.slice(driver.indexOf('// A provider request can take seconds.'));
   assert.ok(finalOwnership.indexOf('diag_session_still_active') < finalOwnership.indexOf('westy_diag_probe_add'));

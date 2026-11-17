@@ -12,6 +12,7 @@ mkdir($root.'/resources',0700);copy(__DIR__.'/../resources/endpoint-shell-policy
 foreach (glob(__DIR__.'/../lib/*.php') as $file) copy($file,$root.'/lib/'.basename($file));
 // Synthetic sign-in/CSRF boundary; the real sponsor POST, user locks, audit and writes run unchanged.
 require_once __DIR__.'/westy_s1_fixture.php';
+require_once __DIR__.'/westy_s3_fixture.php';
 $auth=file_get_contents($root.'/lib/auth.php');
 $auth=str_replace(['function current_user(', 'function csrf_check('],['function s1_unused_current_user(', 'function s1_unused_csrf_check('],$auth);
 file_put_contents($root.'/lib/auth.php',$auth);
@@ -202,6 +203,7 @@ function approve(string $kind,int $id): void {
     else { $subject=mp_lock_row($p,$kind==='script'?'scripts':($kind==='automation'?'automations':'script_schedules'),$id); $script=$kind==='script'?null:mp_lock_row($p,'scripts',(int)$subject['script_id']); $fp=mp_locked_fingerprint($kind,$subject,$script); }
     $p->prepare("INSERT INTO automation_approval_decisions (tenant_id,subject_type,subject_id,fingerprint,decision) VALUES (1,?,?,?,'approved')")->execute([$kind,$id,$fp]); $p->commit();
 }
+s3_fixture_install($p);
 foreach(['script','automation','schedule','assistant'] as $kind){
     if($kind==='assistant'&&defined('WESTY_REAL_TENANT_AI_TEST'))continue;
     approve($kind,1);

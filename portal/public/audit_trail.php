@@ -28,6 +28,12 @@ enforce_https();
 $user = require_admin();
 
 $f = mp_audit_filters($_GET);
+$actorFilters=mp_audit_actor_filters($_GET);
+$actorColumns=mp_audit_actor_columns(db());$staffById=[];
+if($actorColumns){
+    try{foreach(tenant_query(db(),'SELECT id,display_name FROM ai_staff_members WHERE tenant_id=?',[tenant_require()])->fetchAll(PDO::FETCH_ASSOC) as $member)$staffById[(int)$member['id']]=$member['display_name'];}
+    catch(Throwable $e){$staffById=[];}   // a name map failing soft never hides the entries themselves
+}
 $fromUtc = gmdate('Y-m-d H:i:s', time() - $f['days'] * 86400);
 
 // --- Label maps (every query fails soft to [] — the page states ambiguity, never fake health). ---
@@ -67,6 +73,8 @@ $bind  = [$fromUtc, tenant_require()];
 if ($f['action'] !== null)   { $where .= ' AND action = ?';   $bind[] = $f['action']; }
 if ($f['user_id'] !== null)  { $where .= ' AND user_id = ?';  $bind[] = $f['user_id']; }
 if ($f['agent_id'] !== null) { $where .= ' AND agent_id = ?'; $bind[] = $f['agent_id']; }
+[$actorWhere,$actorBind]=mp_audit_actor_where($actorFilters,$actorColumns);
+$where = $where . $actorWhere;$bind=array_merge($bind,$actorBind);
 
 $total  = 0;
 $rows   = [];
@@ -79,7 +87,7 @@ try {
     // number and the page limit; it is never read from the address.
     $window = mp_audit_page_window(mp_audit_page($_GET), $total);
     $st = db()->prepare(
-        "SELECT id, user_id, agent_id, action, detail, ip, created_at
+        "SELECT id, user_id, agent_id, action, detail, ip, created_at" . ($actorColumns ? ', actor_type, ai_staff_id, on_behalf_of_user_id' : '') . "
            FROM audit_log WHERE $where
        ORDER BY created_at DESC, id DESC
           LIMIT " . MP_AUDIT_PAGE_LIMIT . " OFFSET " . (int)$window['offset']
@@ -88,7 +96,7 @@ try {
     $rows = $st->fetchAll();
 } catch (Throwable $e) { $total = 0; $rows = []; $window = mp_audit_page_window(1, 0); }
 
-$events = mp_audit_normalize($rows, $usersById, $agentsById);
+$events = mp_audit_normalize($rows, $usersById, $agentsById,$staffById);
 
 // What was recorded in this window, for the "What" list: this workspace's entries only.
 $actionsSeen = [];
@@ -120,6 +128,8 @@ $qs = 'days=' . (int)$f['days']
     . ($f['action'] !== null ? '&action=' . rawurlencode($f['action']) : '')
     . ($f['user_id'] !== null ? '&user_id=' . (int)$f['user_id'] : '')
     . ($f['agent_id'] !== null ? '&agent_id=' . (int)$f['agent_id'] : '');
+$qs.=($actorFilters['actor_type']!==null?'&actor_type='.rawurlencode($actorFilters['actor_type']):'')
+    .($actorFilters['on_behalf_of_user_id']!==null?'&on_behalf_of_user_id='.$actorFilters['on_behalf_of_user_id']:'');
 $shown = count($events);
 $first = $shown > 0 ? $window['offset'] + 1 : 0;
 $last  = $window['offset'] + $shown;
@@ -140,6 +150,8 @@ layout_header('Audit trail', $user);
     <a class="seg-btn<?= $d === $f['days'] ? ' is-on' : '' ?>" href="audit_trail.php?<?= e($dqs) ?>"<?= $d === $f['days'] ? ' aria-current="true"' : '' ?>><?= e($label) ?></a>
   <?php endforeach; ?>
   </div>
+  <label>Actor kind <select name="actor_type"><option value="">All actors</option><?php foreach(['user'=>'People','ai_staff'=>'AI staff','system'=>'System'] as $kind=>$label):?><option value="<?= e($kind) ?>"<?= e($actorFilters['actor_type']===$kind?' selected':'') ?>><?= e($label) ?></option><?php endforeach;?></select></label>
+  <label>On behalf of <select name="on_behalf_of_user_id"><option value="">Any sponsor or case owner</option><?php foreach($usersById as $id=>$name):?><option value="<?= (int)$id ?>"<?= e($actorFilters['on_behalf_of_user_id']===(int)$id?' selected':'') ?>><?= e($name) ?></option><?php endforeach;?></select></label>
   <label>Person <select name="user_id">
     <option value="">Anyone</option>
     <?php foreach ($personOptions as $id => $name): ?>
@@ -178,7 +190,7 @@ layout_header('Audit trail', $user);
         <?php $when = mp_audit_when($ev['ts'], $zone, $now, $clock24); ?>
         <tr>
           <td class="muted small" data-label="When"><?php if ($when['iso'] !== ''): ?><time datetime="<?= e($when['iso']) ?>" title="<?= e($when['utc']) ?> UTC"><?= e($when['label']) ?></time><?php else: ?><?= e($when['label']) ?><?php endif; ?></td>
-          <td><?= e(mp_audit_actor_label($ev['user_id'], $ev['user'], $ev['action'])) ?></td>
+          <td><?php if(isset($ev['ai_staff_name'])):?><strong><?= e($ev['ai_staff_name']) ?></strong><div>On behalf of <?= e($ev['on_behalf_name']) ?></div><?php else:?><?= e(mp_audit_actor_label($ev['user_id'], $ev['user'], $ev['action'])) ?><?php endif;?></td>
           <td>
             <div><?= e(mp_audit_action_label($ev['action'], $ev['detail'])) ?></div>
             <?php $about = mp_audit_subject($ev['action'], $ev['detail'], $clientsById, $usersById); if ($about !== ''): ?><div class="audit-about muted small"><?= e($about) ?></div><?php endif; ?>

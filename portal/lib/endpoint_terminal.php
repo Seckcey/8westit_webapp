@@ -202,7 +202,8 @@ function endpoint_terminal_insert(PDO $pdo,array $row,array $command,array $revi
         'request_key','request_hash','script_sha256','mode','effect','state','payload_id','approval_fingerprint','job_id','execution_generation',
         'staff_session_id','staff_user_id','created_at','expires_at','terminal_json'];
     $values=[];foreach($columns as $column)$values[]=$row[$column]??null;
-    tenant_query($pdo,'INSERT INTO endpoint_shell_actions(action_id,tenant_id,client_id,agent_id,session_id,subject,actor_scope_json,conversation_id,run_id,origin_channel,
+    require_once __DIR__.'/ai_staff.php';
+    ai_staff_insert($pdo,'INSERT INTO endpoint_shell_actions(action_id,tenant_id,client_id,agent_id,session_id,subject,actor_scope_json,conversation_id,run_id,origin_channel,
         request_key,request_hash,script_sha256,mode,effect,state,payload_id,approval_fingerprint,job_id,execution_generation,staff_session_id,staff_user_id,created_at,expires_at,terminal_json)
         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',$values);
     $row+=['result_json'=>null,'result_hash'=>null,'terminal_progress_json'=>null,'terminal_control_json'=>null,'terminal_dispatched_at'=>null,'finished_at'=>null,'started_at'=>null];
@@ -242,6 +243,23 @@ function endpoint_terminal_connection_refusal(PDO $pdo,array $row):array
 }
 
 function endpoint_terminal_claim(PDO $pdo,array $row):array
+{
+    require_once __DIR__.'/ai_staff.php';
+    return ai_staff_defer_role_lock($pdo,static function()use($pdo,$row):array{
+        $claim=static function()use($pdo,$row):array{
+            $reply=endpoint_terminal_claim_scoped($pdo,$row);
+            if(isset($reply['terminal'])&&!empty($row['job_id'])&&ai_staff_installed($pdo)){
+                $receipt=tenant_query($pdo,'SELECT * FROM repair_executions WHERE tenant_id=? AND job_id=? AND agent_id=?',
+                    [tenant_require(),$row['job_id'],$row['agent_id']])->fetch(PDO::FETCH_ASSOC);
+                if(!$receipt||ai_staff_claim_check($pdo,$receipt)!==null)throw new DesktopRefused('staff_authority_changed');
+            }
+            return $reply;
+        };
+        return empty($row['job_id'])?$claim():ai_staff_receipt_scope($pdo,(int)$row['job_id'],(int)$row['agent_id'],$claim);
+    });
+}
+
+function endpoint_terminal_claim_scoped(PDO $pdo,array $row):array
 {
     $row=endpoint_shell_expire($pdo,$row);
     if($row['state']!=='queued')return ['ok'=>true,'state'=>'idle'];
@@ -283,6 +301,17 @@ function endpoint_terminal_claim(PDO $pdo,array $row):array
         'server_unix_ms'=>(int)ceil(microtime(true)*1000)];
 }
 function endpoint_terminal_start(PDO $pdo,array $row,bool $approved,bool $ttySupported=false,?array &$retireAfterCommit=null):array
+{
+    require_once __DIR__.'/ai_staff.php';
+    return ai_staff_defer_role_lock($pdo,static function()use($pdo,$row,$approved,$ttySupported,&$retireAfterCommit):array{
+        $start=static function()use($pdo,$row,$approved,$ttySupported,&$retireAfterCommit):array{
+            return endpoint_terminal_start_scoped($pdo,$row,$approved,$ttySupported,$retireAfterCommit);
+        };
+        return empty($row['job_id'])?$start():ai_staff_receipt_scope($pdo,(int)$row['job_id'],(int)$row['agent_id'],$start);
+    });
+}
+
+function endpoint_terminal_start_scoped(PDO $pdo,array $row,bool $approved,bool $ttySupported=false,?array &$retireAfterCommit=null):array
 {
     $row=endpoint_shell_expire($pdo,$row);$meta=endpoint_terminal_metadata($row);
     if($row['state']!=='claimed'||$row['terminal_dispatched_at']!==null||($meta['review']['phase']??'ready')!=='ready')throw new DesktopRefused('terminal_already_dispatched');
@@ -343,8 +372,8 @@ function endpoint_terminal_exchange(PDO $pdo,array $row,mixed $input):array
         [json_encode($stored,JSON_THROW_ON_ERROR),json_encode($meta,JSON_THROW_ON_ERROR),$control===null?null:json_encode($control,JSON_THROW_ON_ERROR),$row['tenant_id'],$row['action_id']]);
     if($progress['state']!=='running'){
         $result=array_intersect_key($progress,array_flip(['state','stdout','stderr','exit_code','duration_ms','truncated']));
-        if(!$stopped&&$row['job_id']!==null){require_once __DIR__.'/endpoint_shell_alert.php';endpoint_shell_alert_settle($pdo,$row,$result);}
         $state=$stopped?$row['state']:($row['state']==='cancelled'?'cancelled':$progress['state']);
+        if(!$stopped&&$row['job_id']!==null){require_once __DIR__.'/endpoint_shell_alert.php';endpoint_shell_alert_settle($pdo,array_replace($row,['state'=>$state]),$result);}
         tenant_query($pdo,'UPDATE endpoint_shell_actions SET state=?,result_json=?,result_hash=?,finished_at=COALESCE(finished_at,UTC_TIMESTAMP()) WHERE tenant_id=? AND action_id=?',[$state,$expired?null:json_encode($result,JSON_THROW_ON_ERROR),hash('sha256',$wire),$row['tenant_id'],$row['action_id']]);
         endpoint_shell_event($pdo,$row,'terminal_result',['state'=>$state,'exit_code'=>$progress['exit_code'],'output_sha256'=>hash('sha256',$progress['stdout']."\n".$progress['stderr'])]);
         return ['ok'=>true,'state'=>$state];

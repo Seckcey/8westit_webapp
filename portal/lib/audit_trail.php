@@ -50,6 +50,36 @@ function mp_audit_filters(array $q): array
     return ['days' => $days, 'action' => $action, 'user_id' => $userId, 'agent_id' => $agentId];
 }
 
+/** Additive actor filters shared by the page and its export. Values are always bound. */
+function mp_audit_actor_filters(array $q):array
+{
+    $actor=$q['actor_type']??null;
+    if(!is_string($actor)||!in_array($actor,['user','ai_staff','system'],true))$actor=null;
+    $sponsor=filter_var($q['on_behalf_of_user_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>4294967295]]);
+    return ['actor_type'=>$actor,'on_behalf_of_user_id'=>$sponsor===false?null:$sponsor];
+}
+
+/** True once audit_log carries the AI staff columns; false while the code is ahead of its migration. */
+function mp_audit_actor_columns(PDO $pdo): bool
+{
+    try { $pdo->query('SELECT actor_type, ai_staff_id, on_behalf_of_user_id FROM audit_log LIMIT 0'); return true; }
+    catch (Throwable $e) { return false; }
+}
+
+function mp_audit_actor_where(array $filters,bool $installed):array
+{
+    $where='';$params=[];
+    if($filters['actor_type']!==null){
+        if($installed){$where.=' AND actor_type = ?';$params[]=$filters['actor_type'];}
+        else $where.=match($filters['actor_type']){'user'=>' AND user_id IS NOT NULL','system'=>' AND user_id IS NULL',default=>' AND 1=0'};
+    }
+    if($filters['on_behalf_of_user_id']!==null){
+        if($installed){$where.=' AND on_behalf_of_user_id = ?';$params[]=$filters['on_behalf_of_user_id'];}
+        else $where.=' AND 1=0';
+    }
+    return [$where,$params];
+}
+
 /**
  * Normalize audit rows for rendering/CSV: join labels, keep order, tolerate malformed rows.
  *
@@ -58,7 +88,7 @@ function mp_audit_filters(array $q): array
  * @param array $agentsById agent_id => label (display_name or hostname)
  * @return array rows of ['ts','user','agent','action','detail','ip']
  */
-function mp_audit_normalize(array $rows, array $usersById, array $agentsById): array
+function mp_audit_normalize(array $rows, array $usersById, array $agentsById, array $staffById = []): array
 {
     $out = [];
     foreach ($rows as $r) {
@@ -73,6 +103,11 @@ function mp_audit_normalize(array $rows, array $usersById, array $agentsById): a
             $user = 'user #' . $uid;   // actor row gone — the event still happened; never blank it
         }
 
+        if(($r['actor_type']??null)==='ai_staff'){
+            $staff=$staffById[(int)($r['ai_staff_id']??0)]??('AI staff #'.(int)($r['ai_staff_id']??0));
+            $sponsor=isset($r['on_behalf_of_user_id'])?($usersById[(int)$r['on_behalf_of_user_id']]??('user #'.(int)$r['on_behalf_of_user_id'])):'no sponsor';
+            $user=$staff.' — on behalf of '.$sponsor;
+        }
         $aid = isset($r['agent_id']) && $r['agent_id'] !== null ? (int)$r['agent_id'] : null;
         if ($aid === null || $aid === 0) {
             $agent = '';
@@ -92,7 +127,7 @@ function mp_audit_normalize(array $rows, array $usersById, array $agentsById): a
             // the row's own numbers, so the page can link a computer; null when the row has none
             'user_id'  => $uid !== null && $uid > 0 ? $uid : null,
             'agent_id' => $aid !== null && $aid > 0 ? $aid : null,
-        ];
+        ]+(($r['actor_type']??null)==='ai_staff'?['ai_staff_name'=>$staff,'on_behalf_name'=>$sponsor]:[]);
     }
     return $out;
 }
@@ -141,6 +176,11 @@ function mp_audit_page_window(int $page, int $total, int $perPage = MP_AUDIT_PAG
  * details. A code that is not listed is shown as the code, so nothing is ever hidden or guessed.
  */
 const MP_AUDIT_ACTION_LABELS = [
+    'ai_staff_setup' => 'Set up AI staff',
+    'ai_staff_stop' => 'Stopped an AI staff role',
+    'ai_staff_resume' => 'Resumed an AI staff role',
+    'ai_staff_caps' => 'Changed AI staff caps',
+    'ai_staff_hold' => 'Held an AI case for a technician',
     // signing in and people
     'login'                 => 'Signed in',
     'sso_deny'              => 'Refused a sign-in',
@@ -218,6 +258,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'self_healing_claim_refuse' => 'Refused to hand an automatic fix to a computer',
     'repair_reconcile_refused' => 'Refused a historical task closeout',
     'repair_refused'        => 'Refused a repair because its approval expired or changed',
+    'repair_reconciled'     => 'Closed out a historical task whose result was never reported',
     'wol_send'              => 'Sent a wake-up signal',
     'tool_action'           => 'Ran a tool',
     'tool_action_denied'    => 'Refused a tool',
