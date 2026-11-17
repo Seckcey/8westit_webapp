@@ -257,7 +257,11 @@ function westy_queue_control(PDO $pdo, string $id, int $uid, string $role, strin
 {
     // A Stop must never be refused. Inside a caller's transaction it still records the Stop there,
     // and the cancel sweep is left to cron: it needs its own transactions (ST-8) and cannot run
-    // before the caller commits. The API never calls this inside a transaction.
+    // before the caller commits.
+    // Test-only path: the one production caller, public/api/assistant_queue.php, never holds a
+    // transaction here. Only westy_alert_queue_mysql_test.php presses Stop mid-tick on the same
+    // connection. A new production caller that does hold one loses the immediate cancel and its
+    // westy_stop_cancelled audit row until the next cron tick, so it must commit first instead.
     $nested=$pdo->inTransaction();
     mp_active_tenant_write($pdo, tenant_require(), static function () use ($pdo,$id,$uid,$role,$action,$itemId): void {
         $q = westy_queue_get($pdo,$id);

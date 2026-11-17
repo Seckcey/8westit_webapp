@@ -54,6 +54,23 @@ check($p->query('SELECT status FROM jobs WHERE id='.$job)->fetchColumn()==='expi
 $resetS1();$q=$startS1();[$job]=$issueS1($q,false);westy_queue_control($p,$q['id'],1,'admin','stop');
 check($p->query('SELECT refused_at FROM repair_executions WHERE job_id='.$job)->fetchColumn()!==null&&!$claimClassic($job),'T1 successful cancellation also prevents delivery');
 
+// T1 fence-only. A queue Stop is also refused by westy_queue_session_can_dispatch, which runs first, so
+// the cases above still pass with westy_stop_fence removed from repair_execution_session_authorized.
+// Here the queue stays running and only the ai_staff switch is off. Nothing but the fence reads it.
+$resetS1();$q=$startS1();[$job,$s]=$issueS1($q,false);
+$p->beginTransaction();check(repair_execution_claim($p,$job,3),'T1 fence-only fixture delivers before the stop');$p->rollBack();
+$GLOBALS['CONFIG']['ai_staff']=['enabled'=>false];
+try{
+    $p->beginTransaction();
+    check(westy_queue_get($p,$q['id'])['status']==='running'&&westy_queue_session_can_dispatch($p,(int)$s['id']),'T1 fence-only: the queue check alone would still deliver');
+    check(westy_stop_fence($p,$s)==='staff_stopped','T1 fence-only: the fence names its own reason');
+    $p->rollBack();
+    $unrefused($job,'T1 fence-only receipt is unrefused before the poll');
+    check(!$claimClassic($job),'T1 a stop only the fence can see refuses delivery at the next poll');
+}finally{unset($GLOBALS['CONFIG']['ai_staff']);}
+$r=$p->query('SELECT * FROM repair_executions WHERE job_id='.$job)->fetch();
+check($p->query('SELECT status FROM jobs WHERE id='.$job)->fetchColumn()==='expired'&&$r['refused_at']!==null&&$r['delivered_at']===null,'T1 fence-only: no running job or delivered receipt');
+
 // T2: each checkpoint sees an unrefused receipt because cancellation failed first.
 // Start uses a legitimately claimed action; claim/poll use queued actions and must withhold bytes.
 foreach(['claim','start','poll'] as $checkpoint){
@@ -85,6 +102,37 @@ westy_queue_control($p,$q['id'],1,'admin','stop');
 $refused=false;try{$system(3,'terminal_start',$request+['approved'=>false]);}catch(DesktopRefused){$refused=true;}
 check($refused&&endpoint_shell_alert_for_job($p,3,$job)['state']==='cancelled'
     &&!isset($system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal']),'T2 successful cancellation also prevents start and poll');
+
+// T2 fence-only, same reason as T1: the queue stays running and only the ai_staff switch is off.
+// The direct reserve call covers the fence in endpoint_terminal_alert_reserve; only it throws westy_stopped.
+foreach(['claim','start','poll'] as $checkpoint){
+    $resetS1();$q=$startS1();[$job,$s,$probe]=$issueS1($q);
+    $row=endpoint_shell_alert_for_job($p,3,$job);$meta=endpoint_terminal_metadata($row);
+    $request=['action_id'=>$row['action_id'],'fingerprint'=>$meta['fingerprint'],'approved'=>false];
+    $p->beginTransaction();endpoint_terminal_authority($p,$row);$p->rollBack();
+    if($checkpoint==='start')check(isset($system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal']),'T2 fence-only pre-stop native claim');
+    $GLOBALS['CONFIG']['ai_staff']=['enabled'=>false];
+    try{
+        $p->beginTransaction();
+        check(westy_queue_get($p,$q['id'])['status']==='running'&&westy_queue_session_can_dispatch($p,(int)$s['id'])
+            &&westy_stop_fence($p,$s)==='staff_stopped','T2 fence-only '.$checkpoint.': the queue check passes and only the fence stops');
+        $reason=null;try{endpoint_terminal_alert_reserve($p,3,$job,westy_workflow_checks()['storage'],['probe_id'=>$probe['id'],'session_id'=>$s['id']]);}catch(DesktopRefused $e){$reason=$e->reason;}
+        check($reason==='westy_stopped','T2 fence-only '.$checkpoint.': direct reserve is refused by the fence while the queue runs');
+        $p->rollBack();
+        $unrefused($job,'T2 fence-only '.$checkpoint.' receipt is unrefused before the device asks');
+        if($checkpoint==='start'){
+            $refused=false;try{$system(3,'terminal_start',$request);}catch(DesktopRefused){$refused=true;}
+            check($refused,'T2 fence-only start throws DesktopRefused');
+        }else{
+            if($checkpoint==='claim'){
+                $p->beginTransaction();$reply=endpoint_terminal_claim($p,endpoint_shell_alert_for_job($p,3,$job,true));$p->commit();
+            }else $reply=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false]);
+            check($reply['state']==='idle'&&!isset($reply['terminal'])&&!isset($reply['payload_json']),'T2 fence-only '.$checkpoint.' refuses without command bytes');
+        }
+    }finally{if($p->inTransaction())$p->rollBack();unset($GLOBALS['CONFIG']['ai_staff']);}
+    check($p->query('SELECT delivered_at FROM repair_executions WHERE job_id='.$job)->fetchColumn()===null
+        &&$p->query('SELECT status FROM jobs WHERE id='.$job)->fetchColumn()!=='running','T2 fence-only '.$checkpoint.' never starts the job');
+}
 
 // T3: every item is cancelled before control returns, including an unselected item.
 $resetS1();$q=$startS1();[$first]=$issueS1($q);
