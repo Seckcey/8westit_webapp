@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/../lib/render.php';
 require_once __DIR__.'/../lib/westy_capability_policy.php';
 require_once __DIR__.'/../lib/westy_diag_driver.php';
+require_once __DIR__.'/../lib/westy_sponsor.php';
 enforce_https();$user=require_login();
 if(($user['role']??'')!=='admin'){http_response_code(403);exit('A workspace administrator manages these settings.');}
 $error=null;$saved=false;$resumed=false;$sponsorSaved=false;$policy=westy_policy_read(db());
