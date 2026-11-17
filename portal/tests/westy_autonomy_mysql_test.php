@@ -45,6 +45,18 @@ foreach([false,true] as $enabled){
             'model claims, mismatched stages and unbound install bytes never acquire update authority');
     }
 }
+// Attended (standalone staff) sessions keep the install approval card even with automatic_updates on:
+// the request's own limits stand, so the update authority sentence must never reach that reviewer.
+check(westy_policy_allows($p,'automatic_updates'),'setting is still on for the attended case');
+$attendedSid=westy_diag_session_create($p,1,1,3,'Check only, change nothing on this PC.','auto');
+$attended=westy_diag_session_get($p,1,$attendedSid);
+check(!westy_autonomy_unattended($p,$attendedSid),'standalone staff session is attended');
+$saved=endpoint_terminal_alert_review($p,$attended,$installScript,'Synthetic exact install',[],$authorityReviewer,$stage);
+check($reviewWire['server_identity']===['class'=>'C2-updates','key'=>'adaptive:install_updates']
+    &&str_starts_with($reviewWire['authorized_task'],ENDPOINT_TERMINAL_ATTENDED_SCOPE)
+    &&!str_contains($reviewWire['authorized_task'],$settingSentence)
+    &&$saved['review']['decision']==='approval'&&westy_autonomy_gate($p,$attended,$installScript,$saved,true)==='prompt',
+    'attended install stays on an exact-approval card with automatic_updates on');
 foreach([westy_workflow_checks()['storage'],endpoint_shell_compile([['command'=>'Get-Service','parameters'=>[]]])] as $known){
     $seen=null;
     $saved=endpoint_terminal_alert_review($p,$session,$known,'Synthetic diagnostic',[],
