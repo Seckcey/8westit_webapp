@@ -7,6 +7,12 @@
  */
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
+$mpHeartbeat = null;
+if (is_file(__DIR__ . '/../lib/cron_heartbeat.php')) {
+    require_once __DIR__ . '/../lib/cron_heartbeat.php';
+    $mpHeartbeat = cron_heartbeat_start('westy_workflow', 60);
+}
+
 require_once __DIR__ . '/../lib/westy_diag_driver.php';
 require_once __DIR__ . '/../lib/westy_automatic_queue.php';
 require_once __DIR__ . '/../lib/westy_hardware.php';
@@ -115,8 +121,8 @@ try {
     });
     fwrite(STDOUT, 'Westy workflow: tenants=' . $result['attempted'] . ' failed=' . $result['failed']
         . ' start_failed=' . $startFailures . ' held=' . $heldSessions . "\n");
-    exit($startFailures > 0 || $heldSessions > 0 ? 1 : $result['exit_code']);
+    $mpHeartbeat?->finish($startFailures > 0 || $heldSessions > 0 ? 1 : $result['exit_code']); exit($startFailures > 0 || $heldSessions > 0 ? 1 : $result['exit_code']);
 } catch (Throwable $e) {
     fwrite(STDERR, "Westy workflow stopped: prerequisites or delivery need operator review.\n");
-    exit(1);
+    $mpHeartbeat?->finish(1); exit(1);
 }

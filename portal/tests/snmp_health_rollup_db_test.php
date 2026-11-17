@@ -1,6 +1,7 @@
 <?php
 /** MySQL execution proof for incremental SNMP health rollup, retention, and stale-run maintenance. */
 declare(strict_types=1);
+require_once __DIR__.'/sql_file.php';
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 
 $host=(string)(getenv('MILEPOST_TEST_DB_HOST')?:'');
@@ -221,6 +222,7 @@ try{
     $configPath=$tempRoot.DIRECTORY_SEPARATOR.'config'.DIRECTORY_SEPARATOR.'config.php';
     file_put_contents($configPath,"<?php\nreturn ".var_export($config,true).";\n");@chmod($configPath,0600);
 
+    mp_test_execute_sql_file($pdo,mp_test_migration('2026-11-16_cron_heartbeats.sql'));
     $invoke1=snmp_rollup_db_run_cron($cron);snmp_rollup_db_t('first real cron invocation succeeds',$invoke1['exit']===0);
     $aBucket=gmdate('Y-m-d H:00:00',$hourA);$bBucket=gmdate('Y-m-d H:00:00',$hourB);
     $currentHourAt=gmdate('Y-m-d H:00:00',$currentHour);$currentDayAt=gmdate('Y-m-d 00:00:00',$currentDay);

@@ -21,6 +21,12 @@ if (PHP_SAPI !== 'cli') {
     exit("Forbidden: this maintenance script is CLI-only.\n");
 }
 
+$mpHeartbeat = null;
+if (is_file(__DIR__ . '/../lib/cron_heartbeat.php')) {
+    require_once __DIR__ . '/../lib/cron_heartbeat.php';
+    $mpHeartbeat = cron_heartbeat_start('metrics_rollup', 900);
+}
+
 require_once __DIR__ . '/../lib/bootstrap.php';
 require_once __DIR__ . '/../lib/telemetry.php';
 
@@ -40,7 +46,7 @@ $dayDays  = $retention['day_days'];
 if (!telemetry_retention_is_sane($retention)) {
     fwrite(STDERR, "metrics_rollup: invalid retention — need raw_days < hour_days < day_days "
         . "(got raw=$rawDays hour=$hourDays day=$dayDays)\n");
-    exit(1);
+    $mpHeartbeat?->finish(1); exit(1);
 }
 
 $pdo = db();
@@ -110,7 +116,7 @@ if ($dryRun) {
     $line("DRY-RUN prune (no rows deleted): raw would delete {$c1->fetchColumn()} (<{$rawCut}Z), "
         . "hour {$c2->fetchColumn()} (<{$hourCut}Z), day {$c3->fetchColumn()} (<{$dayCut}Z)");
     $line('done (dry-run).');
-    exit(0);
+    $mpHeartbeat?->finish(0); exit(0);
 }
 
 $d1 = $pdo->prepare('DELETE FROM agent_metric_samples WHERE sampled_at < ?');

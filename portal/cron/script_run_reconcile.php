@@ -3,6 +3,12 @@
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(403); exit("Forbidden: CLI only.\n"); }
 
+$mpHeartbeat = null;
+if (is_file(__DIR__ . '/../lib/cron_heartbeat.php')) {
+    require_once __DIR__ . '/../lib/cron_heartbeat.php';
+    $mpHeartbeat = cron_heartbeat_start('script_run_reconcile', 60);
+}
+
 $counts = ['examined' => 0, 'changed' => 0, 'storage_unavailable' => 0, 'internal_error' => 0];
 try {
     // Missing/invalid config must be a failed tick, never a successful bootstrap exit.
@@ -26,4 +32,4 @@ try {
 } catch (Throwable) { $counts['internal_error']++; }
 // No IDs, credentials, bodies, output, SQL errors or stack traces in scheduler output.
 echo 'script_run_reconcile ' . json_encode($counts, JSON_THROW_ON_ERROR) . "\n";
-exit($counts['internal_error'] > 0 ? 1 : 0);
+$mpHeartbeat?->finish($counts['internal_error'] > 0 ? 1 : 0); exit($counts['internal_error'] > 0 ? 1 : 0);

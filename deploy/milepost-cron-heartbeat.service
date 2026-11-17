@@ -1,0 +1,16 @@
+[Unit]
+Description=Independent Milepost cron heartbeat check
+After=network.target
+
+[Service]
+Type=oneshot
+User=eightwest-milepost
+Group=eightwest-milepost
+WorkingDirectory=/srv/8west/apps/milepost/current
+ExecStart=/usr/bin/php /srv/8west/apps/milepost/current/cron/cron_heartbeat_check.php
+TimeoutStartSec=30s
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=milepost-cron-heartbeat
+# No local mail transport/recipient is documented in this repo. The checker emits
+# MILEPOST_CRON_HEARTBEAT_FAILURE directly to journald on an unhealthy/unavailable check.

@@ -1,6 +1,7 @@
 <?php
 /** Bounded automatic intake uses the same durable queue, approvals and Stop controls as staff. */
 declare(strict_types=1);
+require_once __DIR__.'/automation_alert_age.php';
 
 function westy_automatic_rule_supported(string $rule): bool
 {
@@ -66,16 +67,17 @@ function westy_automatic_queue_start(PDO $pdo): ?array
         WHERE a.tenant_id=? AND c.tenant_id=? AND al.id>? AND a.is_archived=0 AND a.isolated=0
         AND a.os_name LIKE '%Windows%' AND a.last_seen_at>=UTC_TIMESTAMP()-INTERVAL 5 MINUTE
         AND al.status IN ('open','acked') AND c.suite_customer_id IS NOT NULL
+        AND al.opened_at>=?
         AND NOT EXISTS(SELECT 1 FROM westy_alert_workflows w WHERE w.tenant_id=? AND w.alert_id=al.id)
         AND NOT EXISTS(SELECT 1 FROM westy_alert_queue_items q WHERE q.tenant_id=? AND q.alert_id=al.id
             AND (q.status<>'deferred' OR q.reason NOT IN ('device_busy','device_offline') OR q.session_id IS NOT NULL))
-        ORDER BY al.id LIMIT 50",[tenant_require(),tenant_require(),$state['after_alert_id'],tenant_require(),tenant_require()])->fetchAll(PDO::FETCH_COLUMN);
+        ORDER BY al.id LIMIT 50",[tenant_require(),tenant_require(),$state['after_alert_id'],automation_alert_age_cutoff(),tenant_require(),tenant_require()])->fetchAll(PDO::FETCH_COLUMN);
     $ids=[];
     $cursor=0;
     foreach($candidates as $id){
         $cursor=(int)$id;
         $context=westy_queue_alert($pdo,(int)$id);
-        if(!$context||!westy_adaptive_intake_ready($pdo,$context['agent'])||!westy_automatic_rule_supported((string)$context['alert']['rule_key'])
+        if(!$context||!automation_alert_age_eligible($context['alert'])||!westy_adaptive_intake_ready($pdo,$context['agent'])||!westy_automatic_rule_supported((string)$context['alert']['rule_key'])
             ||westy_queue_readiness($pdo,$context,true)!==[])continue;
         $ids[]=(int)$id;if(count($ids)>=20)break;
     }
@@ -91,7 +93,7 @@ function westy_automatic_queue_start(PDO $pdo): ?array
         $ready=[];$predecessors=[];
         foreach($ids as $id){
             $context=westy_queue_alert($pdo,$id);
-            if(!$context||!westy_adaptive_intake_ready($pdo,$context['agent'])||westy_queue_readiness($pdo,$context)!==[])continue;
+            if(!$context||!automation_alert_age_eligible($context['alert'])||!westy_adaptive_intake_ready($pdo,$context['agent'])||westy_queue_readiness($pdo,$context)!==[])continue;
             $previous=westy_automatic_queue_predecessor($pdo,$context,$uid);
             if($previous===false)continue;
             $ready[]=$id;

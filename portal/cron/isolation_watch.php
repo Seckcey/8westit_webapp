@@ -32,19 +32,25 @@ if (PHP_SAPI !== 'cli') {
     exit("Forbidden: this maintenance script is CLI-only.\n");
 }
 
+$mpHeartbeat = null;
+if (is_file(__DIR__ . '/../lib/cron_heartbeat.php')) {
+    require_once __DIR__ . '/../lib/cron_heartbeat.php';
+    $mpHeartbeat = cron_heartbeat_start('isolation_watch', 300);
+}
+
 require_once __DIR__ . '/../lib/alerts.php';     // alert lifecycle + maintenance_active_for_agent()
 require_once __DIR__ . '/../lib/realtime.php';   // rt_enabled() / rt_agent_online() — the probe
 require_once __DIR__ . '/../lib/isolation.php';  // the pure silent predicate (6.1c)
 
 $line = static function (string $s): void { fwrite(STDOUT, '[' . gmdate('Y-m-d H:i:s') . "Z] $s\n"); };
 
-if (!alerts_enabled()) { $line('alerts disabled — nothing to do.'); exit(0); }
+if (!alerts_enabled()) { $line('alerts disabled — nothing to do.'); $mpHeartbeat?->finish(0); exit(0); }
 
 try {
     $pdo = db();
 } catch (Throwable $e) {
     $line('tenant fan-out FAILED: internal_error=1');
-    exit(1);
+    $mpHeartbeat?->finish(1); exit(1);
 }
 $now   = gmdate('Y-m-d H:i:s');
 $nowTs = strtotime($now . ' UTC');
@@ -144,9 +150,9 @@ if ($tenantFailures > 0) {
 });
 } catch (Throwable $e) {
     $line('tenant fan-out FAILED: internal_error=1');
-    exit(1);
+    $mpHeartbeat?->finish(1); exit(1);
 }
 if ($tenantRun['exit_code'] !== 0) {
     $line("tenant fan-out FAILED: attempted={$tenantRun['attempted']} failed={$tenantRun['failed']}");
-    exit($tenantRun['exit_code']);
+    $mpHeartbeat?->finish($tenantRun['exit_code']); exit($tenantRun['exit_code']);
 }
