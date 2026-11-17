@@ -1,0 +1,30 @@
+# Source-derived recurring inventory, NOT an installable crontab or a verified live inventory.
+# job_name|expected_interval_s|documented schedule|source and qualification
+# All listed jobs are checked, including missing/never-started jobs. Reconcile the suggested/future
+# entries with the actual scheduler at release; absence must not silently produce a green check.
+# Users, wrappers, log paths and installation state must be verified on the host by the release owner.
+alerts_dispatch|60|* * * * *|portal/cron/alerts_dispatch.php header; legacy example
+automation_run|60|* * * * *|portal/cron/automation_run.php header; legacy example
+automation_verify|60|* * * * *|portal/cron/automation_verify.php header; future installation
+bitdefender_reconcile|60|* * * * *|portal/cron/bitdefender_reconcile.php header; suggested
+customer_device_operations|60|* * * * *|docs/CUSTOMER_DEVICE_DIAGNOSTICS.md; documented recurring worker
+desktop_transient_prune|60|systemd: *-*-* *:*:00|tools/deploy/desktop-cleanup/8west-desktop-cleanup-milepost.timer; wrapper service only
+installer_drift_check|3600|17 * * * *|portal/cron/installer_drift_check.php header; suggested
+isolation_watch|300|*/5 * * * *|portal/cron/isolation_watch.php header; legacy example
+managed_customer_dispatch|60|* * * * *|portal/cron/managed_customer_dispatch.php header; suggested
+managed_customer_identity_dispatch|60|* * * * *|portal/cron/managed_customer_identity_dispatch.php header; future installation
+metrics_rollup|900|every 15 minutes; minute phase undocumented|portal/cron/metrics_rollup.php header; suggested cadence only
+network_map_build|600|3,13,23,33,43,53 * * * *|portal/cron/network_map_build.php header; release does not install
+patch_rollout|60|* * * * *|portal/cron/patch_rollout.php header; legacy example
+script_dispatch|60|* * * * *|portal/cron/script_dispatch.php header; legacy example
+script_run_reconcile|60|* * * * *|deploy/script-runs.cron.example; release installation required
+snmp_health_rollup|900|7,22,37,52 * * * *; --apply|docs/SNMP_HEALTH_PILOT_CONTROLLER.md; installation unproven
+svc_dispatch|60|* * * * *|portal/cron/svc_dispatch.php header; legacy example
+unifi_sync|60|* * * * *|docs/UNIFI_NETWORK_INTEGRATION.md; documented installed reader
+westy_failure_dispatch|60|* * * * *|docs/WESTY_FAILURE_REPORTING.md; suggested after activation
+westy_workflow|60|* * * * *|docs/WESTY_WORKFLOW_SCHEDULER.md; documented existing scheduler
+# Not independent recurring jobs: customer_signup, managed_client_onboarding, managed_provider_register,
+# suite_workspace_provision (invoked by suite onboarding), suite_integration_inspect, suite_link_health,
+# customer_subject_access, managed_customer_operator, tenancy_pool_preflight, snmp_health_pilot,
+# snmp_pilot_provision, westy_retire_handoff, westy_reset_handoffs (operator/on-demand tools).
+# cron_heartbeat_check is the independent 15-minute watchdog; it does not watch itself.

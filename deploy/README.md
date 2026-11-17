@@ -54,6 +54,62 @@ and verify two natural health polls per target before handback. This code needs 
 the controller refuses activation if its existing notification/interface/history schema is missing.
 
 
+## Cron heartbeats and autonomous alert age
+
+`portal/db/migrations/2026-11-16_cron_heartbeats.sql` adds the application-wide
+`cron_heartbeats` registry. Recurring entry points record their start and finish,
+including nonzero exits and fatal shutdowns. A heartbeat DB failure emits a fixed
+`CRON_HEARTBEAT_DB_ERROR` category to stderr and does not stop the underlying job.
+Receipts contain a job name, timing, interval, host and bounded error category;
+they contain no alert, device, tenant, payload, credential or raw exception data.
+
+`portal/resources/milepost.crontab.manifest` is the source-derived inventory, with the
+evidence and known gaps beside each schedule. It is not an installable crontab. It ships
+in the normal `resources` release area, so `deploy.sh` packaging is unchanged. The repo
+does not prove the current production inventory; several entries describe future
+or suggested schedules, and the metrics rollup has no documented minute phase.
+Before enabling the watchdog, the release owner must compare `/etc/cron.d/milepost`
+with this inventory: every listed job is either scheduled live, logging under
+`/srv/8west/logs/milepost/`, or removed from the manifest in a follow-up change.
+Do not install manual CLIs or duplicate the wrapper-owned desktop cleanup timer.
+
+Run the independent read-only check as the application identity. The coordinator's
+out-of-repo `release/mp_status.sh` should run the same command:
+
+```bash
+sudo -u eightwest-milepost /usr/bin/php /srv/8west/apps/milepost/current/cron/cron_heartbeat_check.php
+```
+
+The table lists interval, grace, age and state. Grace is `max(600, 2 * interval)`
+seconds. A missing/never-started job, an expired heartbeat or a recorded error
+exits 1; unavailable storage/config/inventory exits 2. A recent unfinished run is
+shown as running, then becomes stale if it does not finish in time. A disabled
+worker that runs and reports its normal no-op still records a healthy tick.
+The checker watches manifest entries even when no row exists, plus extra registered
+jobs, so an empty or partly populated table cannot silently pass. First-release
+preflight in `deploy.sh` reports these failures as warnings, without blocking.
+
+The uninstalled `deploy/milepost-cron-heartbeat.{service,timer}` pair runs the check
+every 15 minutes independently of cron, `alert_insert`, and all alert dispatchers.
+The release owner installs/enables the units after the additive migration, source
+release, schedule reconciliation and first real receipts. No local mail transport
+or recipient is documented in existing deploy units, so this version uses the
+allowed journald fallback: `MILEPOST_CRON_HEARTBEAT_FAILURE` under
+`milepost-cron-heartbeat.service`. This is a local journal alarm, not email delivery;
+operators must include that marker/unit failure in their external journal monitoring.
+Inspect it with `journalctl -u milepost-cron-heartbeat.service`. PHP startup/unit
+failures are also visible as failed service results. Unit installation is separate
+from `deploy.sh`; the application release never installs schedules.
+
+`automation.max_alert_age_min` defaults to 360, including when existing config
+omits it. A positive integer overrides it; malformed/nonpositive values use 360.
+Only the autonomous automation runner and automatic Westy queue intake apply it.
+The UTC `opened_at` must be within the window (the exact cutoff is included).
+Both candidate selection and the final automatic intake pass recheck age. Skipped
+alerts remain open or acknowledged for human review; staff-selected queues and
+existing work keep their current behavior. Code rollback can retain the additive
+table; stop the new watchdog timer before rolling back to source without its CLI.
+
 ## Database changes
 
 Ship a database change together with its code:

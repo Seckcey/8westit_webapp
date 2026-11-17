@@ -4,6 +4,12 @@
  */
 declare(strict_types=1);
 if (PHP_SAPI!=='cli') { http_response_code(403); exit('Forbidden'); }
+$mpHeartbeat = null;
+if (is_file(__DIR__ . '/../lib/cron_heartbeat.php')) {
+    require_once __DIR__ . '/../lib/cron_heartbeat.php';
+    $mpHeartbeat = cron_heartbeat_start('customer_device_operations', 60);
+}
+
 require_once __DIR__.'/../lib/bootstrap.php';
 require_once __DIR__.'/../lib/tenancy.php';
 require_once __DIR__.'/../lib/customer_device_operations.php';
@@ -19,4 +25,4 @@ try {
     $failed+=(int)$run['failed'];
 } catch (Throwable) { $failed++; }
 fwrite(STDOUT,'Customer operation reconciliation failures='.$failed.PHP_EOL);
-exit($failed>0?1:0);
+$mpHeartbeat?->finish($failed>0?1:0); exit($failed>0?1:0);

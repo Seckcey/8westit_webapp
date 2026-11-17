@@ -6,6 +6,12 @@
  */
 declare(strict_types=1);
 if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
+$mpHeartbeat = null;
+if (is_file(__DIR__ . '/../lib/cron_heartbeat.php')) {
+    require_once __DIR__ . '/../lib/cron_heartbeat.php';
+    $mpHeartbeat = cron_heartbeat_start('desktop_transient_prune', 60);
+}
+
 require_once __DIR__.'/../lib/bootstrap.php';
 require_once __DIR__.'/../lib/desktop_cleanup.php';
 $failed=false;
@@ -25,4 +31,4 @@ try{
         catch(Throwable){$failed=true;}
     }
 }catch(Throwable){$failed=true;}
-if($failed){fwrite(STDERR,"desktop expiry cleanup incomplete\n");exit(1);}
+if($failed){fwrite(STDERR,"desktop expiry cleanup incomplete\n");$mpHeartbeat?->finish(1); exit(1);}

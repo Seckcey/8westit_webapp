@@ -1,0 +1,82 @@
+<?php
+/** DB-free UTC/config boundaries and real automatic-intake recheck. */
+declare(strict_types=1);
+$ageConfig = [];
+function cfg(string $key, mixed $default = null): mixed { global $ageConfig; return $key === 'automation' ? $ageConfig : $default; }
+require_once __DIR__ . '/../lib/automation_alert_age.php';
+$checks = 0;
+function age_check(bool $ok, string $name): void { global $checks; if (!$ok) throw new RuntimeException($name); $checks++; }
+$now = strtotime('2026-11-16 12:00:00 UTC');
+date_default_timezone_set('America/Los_Angeles');
+age_check(automation_max_alert_age_min() === 360, 'existing config inherits six hours');
+age_check(automation_alert_age_cutoff($now) === '2026-11-16 06:00:00', 'cutoff remains UTC independently of host timezone');
+age_check(automation_alert_age_eligible(['opened_at' => '2026-11-16 06:00:00'], $now), 'exact cutoff is eligible');
+age_check(!automation_alert_age_eligible(['opened_at' => '2026-11-16 05:59:59'], $now), 'one second older is skipped');
+age_check(automation_alert_age_eligible(['opened_at' => '2026-11-16 11:59:59'], $now), 'recent alert is eligible');
+foreach (['', 'not a date', '2026-02-30 12:00:00', '2026-11-16 12:00:00 private', null] as $invalid) {
+    age_check(!automation_alert_age_eligible(['opened_at' => $invalid], $now), 'unmeasurable age is not autonomously selected');
+}
+foreach ([0, -1, true, false, [], 'bad', null] as $invalid) {
+    $ageConfig = ['max_alert_age_min' => $invalid];
+    age_check(automation_max_alert_age_min() === 360, 'malformed or nonpositive configuration uses the default');
+}
+$ageConfig = ['max_alert_age_min' => '30'];
+age_check(automation_alert_age_cutoff($now) === '2026-11-16 11:30:00', 'positive configured minutes are honored');
+$ageConfig = [];
+
+// Load the actual automatic intake with inert dependencies; return an old row even if SQL would
+// exclude it, then age a second candidate between selection and the protected final intake pass.
+$root = sys_get_temp_dir() . '/mp-age-intake-' . bin2hex(random_bytes(8));
+if (!mkdir($root, 0700)) throw new RuntimeException('Unable to create intake fixture');
+try {
+    copy(__DIR__ . '/../lib/westy_automatic_queue.php', $root . '/westy_automatic_queue.php');
+    // The actual age helper is already loaded above; do not redeclare it through a second path.
+    file_put_contents($root . '/automation_alert_age.php', '<?php');
+    file_put_contents($root . '/westy_adaptive.php', '<?php');
+    require $root . '/westy_automatic_queue.php';
+    $phase = 0; $selected = []; $candidateSql = ''; $candidateParams = [];
+    final class AgeTestPDO extends PDO {
+        public function __construct() {}
+        public function inTransaction(): bool { return true; }
+    }
+    final class AgeTestRows {
+        public function __construct(private array $rows = [], private mixed $column = false) {}
+        public function fetchAll(int $mode = PDO::FETCH_ASSOC): array { return $this->rows; }
+        public function fetchColumn(): mixed { return $this->column; }
+    }
+    function tenant_require(): int { return 1; }
+    function westy_policy_read(PDO $pdo, bool $lock = false): array { return ['revision' => 1, 'capabilities' => ['alert_automation' => true, 'diagnostics' => true, 'automatic_diagnostics' => true]]; }
+    function westy_queue_enabled(): bool { return true; }
+    function westy_queue_active(PDO $pdo): ?array { return null; }
+    function westy_intake_state(PDO $pdo, bool $lock = false): array { return ['stopped' => false, 'revision' => 1, 'after_alert_id' => 0]; }
+    function ai_tenant_readiness(int $tenant): array { return ['ready' => true]; }
+    function westy_policy_user_level(PDO $pdo, int $id, string $level): string { return 'auto'; }
+    function tenant_query(PDO $pdo, string $sql, array $params = []): AgeTestRows {
+        global $candidateSql, $candidateParams;
+        if (str_contains($sql, 'SELECT id,westy_permission')) return new AgeTestRows([['id' => 1, 'westy_permission' => 'auto']]);
+        if (str_contains($sql, 'SELECT al.id FROM alerts')) { $candidateSql = $sql; $candidateParams = $params; return new AgeTestRows([1, 2, 3]); }
+        if (preg_match('/\b(?:UPDATE|DELETE)\s+alerts\b/i', $sql)) throw new RuntimeException('Intake must leave alerts untouched');
+        return new AgeTestRows();
+    }
+    function westy_queue_alert(PDO $pdo, int $id): array {
+        global $phase;
+        return ['alert' => ['id' => $id, 'rule_key' => 'cpu', 'suite_customer_id' => 'synthetic',
+            'opened_at' => gmdate('Y-m-d H:i:s', time() - ($id === 2 || ($id === 3 && $phase === 1) ? 21601 : 60))],
+            'agent' => ['id' => 1, 'client_id' => 1]];
+    }
+    function westy_adaptive_intake_ready(PDO $pdo, array $agent): bool { return true; }
+    function westy_queue_readiness(PDO $pdo, array $context, bool $live = false): array { return []; }
+    function mp_active_tenant_write(PDO $pdo, int $tenant, callable $fn): mixed { global $phase; $phase = 1; return $fn(); }
+    function westy_policy_allows(PDO $pdo, string $capability): bool { return true; }
+    function westy_intake_update(PDO $pdo, int $revision, int $cursor, bool $stopped): void {}
+    function westy_queue_start(PDO $pdo, int $user, array $ids, string $request): array { global $selected; $selected = $ids; return ['id' => 1]; }
+    function westy_workflow_uuid(): string { return 'synthetic-request'; }
+    function westy_queue_event(PDO $pdo, array $queue, string $event, string $reason, int $user): void {}
+    $result = westy_automatic_queue_start(new AgeTestPDO());
+    age_check($result === ['id' => 1] && $selected === [1], 'old selection and a candidate aged before final intake cannot start a queue');
+    age_check(str_contains($candidateSql, 'al.opened_at>=?') && count($candidateParams) === 6, 'SQL filters age before the bounded candidate limit with a bound cutoff');
+} finally {
+    foreach (['westy_automatic_queue.php', 'automation_alert_age.php', 'westy_adaptive.php'] as $file) { if (is_file($root . '/' . $file)) unlink($root . '/' . $file); }
+    rmdir($root);
+}
+echo "AUTOMATION ALERT AGE TESTS PASSED: $checks checks\n";

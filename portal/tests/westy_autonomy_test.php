@@ -119,6 +119,15 @@ s0_check($f['problem']==='the problem'&&$f['device']==='the device'&&str_starts_
 for($i=1;$i<=8;$i++)s0_check($f['probe_'.$i.'_hypothesis']==='why-'.$i&&$f['probe_'.$i.'_decision']===($i===3?'denied':'auto'),'IJ-6 trail kept for probe '.$i);
 s0_check(str_starts_with($f['probe_8_result'],'out-8')&&array_sum(array_map('strlen',$f))<=WESTY_UNTRUSTED_TOTAL_BYTES,'IJ-6 newest result first, inside the total');
 s0_check(in_array('steer',$kept['instructions'],true)&&in_array('extra',$kept['instructions'],true)&&!in_array('',$kept['instructions'],true),'IJ-2 server note and guidance are instructions, never empty');
+// UP-8: MySQL JSON returns a saved stage with reordered keys. The same updates must rebuild the same bytes.
+$fresh=westy_adaptive_stage('install_updates',3600,'synthetic evidence',$updates);
+$reordered=['updates'=>array_map(static fn(array $u):array=>['type'=>$u['type'],'revision'=>$u['revision'],'id'=>$u['id']],$updates),
+    'name'=>'install_updates','version'=>1,'evidence_sha256'=>$fresh['evidence_sha256'],'timeout_seconds'=>3600];
+$installScript=westy_adaptive_install_script($updates);
+s0_check(westy_autonomy_identity($installScript,$reordered)['key']==='adaptive:install_updates'
+    &&westy_autonomy_identity($installScript,$reordered)['script']===$installScript,'UP-8 a stage read back with reordered keys keeps its identity');
+$other=$reordered;$other['updates'][0]['revision']=2;
+s0_check(westy_autonomy_identity($installScript,$other)===null,'UP-8 a different update set is still a different script');
 // UP-5: with updates off, an unattended plan loses its install stage and gains a server instruction.
 $stage=westy_adaptive_stage('install_updates',3600,'synthetic evidence',$updates);
 $planned=['stage'=>$stage,'turn'=>['probe_script'=>westy_adaptive_install_script($updates)],'context'=>'facts','opportunities'=>[['kind'=>'x']]];

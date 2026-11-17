@@ -43,7 +43,7 @@ foreach([['Get-ChildItem C:\Users',true,null],['Restart-Service Spooler',true,nu
 // A changed body cannot use an otherwise fresh, unconsumed human approval.
 [$q,$item,$session,$probe]=$seed('Restart-Service Spooler');$sid=(int)$session['id'];$pid=(int)$probe['id'];
 $p->prepare("UPDATE westy_diag_probes SET decision='pending' WHERE id=?")->execute([$pid]);
-$a=westy_queue_propose($p,$item,'probe',$pid,$probe['script'],'Synthetic exact human approval');
+$a=westy_queue_propose($p,$item,'probe',$pid,'Restart-Service Spooler','Synthetic exact human approval');
 westy_queue_decide($p,$q['id'],1,'admin',(int)$a['id'],$a['script_sha256'],true);
 $p->prepare("UPDATE westy_diag_probes SET script=CONCAT(script,' ') WHERE id=?")->execute([$pid]);
 check(denied(fn()=>westy_queue_approval_step($p,$item)),'EN-6 one changed byte invalidates a fresh, unconsumed approval');
@@ -66,7 +66,10 @@ $p->prepare("UPDATE westy_diag_probes SET script=CONCAT(script,' ') WHERE id=?")
 check(denied(fn()=>mp_job_dispatch_rt($p,3,1,'powershell','Restart-Service Spooler ',['execution'=>['kind'=>'westy','subject_id'=>$pid,'probe_id'=>$pid,'session_id'=>$sid]])),'EN-6 changed bytes cannot reuse approval');
 foreach([1,3] as $agent){
     $otherSid=westy_diag_session_create($p,1,1,$agent,'Separate session','auto');
-    $otherProbe=westy_diag_probe_add($p,$otherSid,1,'Synthetic','Synthetic','Restart-Service Spooler','mutating','approved',$originalReview);
+    $added=westy_diag_probe_add($p,$otherSid,1,'Synthetic','Synthetic','Restart-Service Spooler','mutating','approved',$originalReview);
+    // The helper returns only id and hash; the binding check needs the stored row with its saved review.
+    $otherProbe=$p->query('SELECT * FROM westy_diag_probes WHERE id='.(int)$added['id'])->fetch(PDO::FETCH_ASSOC);
+    check(is_array($otherProbe)&&$otherProbe['terminal_review_json']!==null,'EN-7 fixture copied the approved review onto the other session');
     check(!endpoint_terminal_alert_automatic($p,$otherSid,(int)$otherProbe['id'],'Restart-Service Spooler'),'EN-7 equal hash on another agent/session has no approval');
     check(denied(fn()=>endpoint_terminal_alert_probe($p,westy_diag_session_get($p,1,$otherSid),$otherProbe)),'EN-7 copied approved exact-review binding cannot move to another session or agent');
 }

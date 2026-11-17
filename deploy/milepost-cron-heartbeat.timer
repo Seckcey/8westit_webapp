@@ -1,0 +1,11 @@
+[Unit]
+Description=Check Milepost cron heartbeats every 15 minutes
+
+[Timer]
+OnCalendar=*-*-* *:00/15:00
+AccuracySec=1s
+Persistent=true
+Unit=milepost-cron-heartbeat.service
+
+[Install]
+WantedBy=timers.target

@@ -33,7 +33,11 @@ function westy_autonomy_identity(string $script,?array $stage=null):?array
         $name=$stage['name'];
         if($name==='install_updates'){
             if(!$stage['updates']||$stage['timeout_seconds']!==3600)return null;
-            $built=westy_adaptive_install_script($stage['updates']);$class='C2-updates';
+            // A saved stage comes back from MySQL JSON with its object keys reordered. Rebuild from
+            // the planner's fixed key order, or the same updates would produce different bytes.
+            $built=westy_adaptive_install_script(array_map(
+                static fn(array $u):array=>['id'=>$u['id'],'revision'=>$u['revision'],'type'=>$u['type']],$stage['updates']));
+            $class='C2-updates';
         }else{
             if($stage['updates']!==[]||$stage['timeout_seconds']!==300)return null;
             $built=westy_adaptive_assessment_script($name);$class='read_only';
