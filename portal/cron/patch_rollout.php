@@ -18,7 +18,7 @@ declare(strict_types=1);
 $mpHeartbeat = null;
 if (PHP_SAPI === 'cli' && is_file(__DIR__ . '/../lib/cron_heartbeat.php')) {
     require_once __DIR__ . '/../lib/cron_heartbeat.php';
-    $mpHeartbeat = cron_heartbeat_start('patch_rollout', 60);
+    $mpHeartbeat = cron_heartbeat_start('patch_rollout', 900);
 }
 
 require_once __DIR__ . '/../lib/feature_customer_scope.php';
