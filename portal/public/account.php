@@ -92,7 +92,7 @@ if (!in_array($westyLevel, ['ask', 'auto', 'yolo'], true)) $westyLevel = 'ask';
 $westyLevels = [
     'ask'  => ['Ask first', 'Ask before every diagnostic probe, including read-only checks. Your explicit choice stays in effect.', false],
     'auto' => ['Auto', 'Run reviewed checks and ordinary task actions allowed by your workspace. Dangerous, disruptive or unknown actions still need exact approval.', false],
-    'yolo' => ['Legacy automatic mode', 'Uses the same current approval rules as Auto. Retained for existing preferences; it does not bypass approval.', false],
+    'yolo' => ['Auto (reviewed actions only)', 'Uses the same current approval rules as Auto. Personal preferences do not sponsor unattended work.', false],
 ];
 ?>
 <section class="card settings-section" id="westy">

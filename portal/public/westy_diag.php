@@ -91,8 +91,8 @@ function westy_diag_level_meta(string $level): array
                    'desc' => 'Ask before every diagnostic probe, including read-only checks.'],
         'auto' => ['label' => 'Auto', 'red' => false,
                    'desc' => 'Reviewed checks and ordinary task actions allowed by your workspace run automatically. Dangerous, disruptive or unknown actions need exact approval.'],
-        'yolo' => ['label' => 'Legacy automatic mode', 'red' => false,
-                   'desc' => 'Same current approval rules as Auto; retained for existing preferences.'],
+        'yolo' => ['label' => 'Auto (reviewed actions only)', 'red' => false,
+                   'desc' => 'Same current approval rules as Auto. Personal preferences do not sponsor unattended work.'],
     ];
     return $meta[$level] ?? $meta['ask'];
 }

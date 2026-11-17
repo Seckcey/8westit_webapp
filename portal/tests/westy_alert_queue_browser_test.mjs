@@ -112,6 +112,7 @@ function westy_diag_public_outcome(string $status,array $probes):?string{return 
 function westy_diag_probe_pending(PDO $pdo,int $sid):?array{return null;}
 function westy_diag_followups_available(PDO $pdo):bool{return false;}
 function westy_diag_fresh_level(PDO $pdo,int $uid):string{return 'auto';}
+function westy_autonomy_level(PDO $pdo,array $session,?array $queue=null):string{return 'auto';}
 require_once __DIR__.'/queue-readers.php';
 require_once __DIR__.'/westy_queue_policy.php';
 $p=db();

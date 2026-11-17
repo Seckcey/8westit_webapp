@@ -226,9 +226,9 @@ test('script bodies never become markup, and nothing persists in the browser', (
   assert.match(PAGE, /data-session/, 'the page exposes the resume id to the JS');
 });
 
-test('legacy automatic mode explains exact approval for changing and unknown commands', () => {
+test('reviewed automatic mode explains exact approval for changing and unknown commands', () => {
   assert.match(PAGE, /westy-yolo-banner/, 'the pre-session yolo banner renders');
-  assert.match(PAGE, /Legacy automatic mode/, 'the legacy stored value has an accurate label');
+  assert.match(PAGE, /Auto \(reviewed actions only\)/, 'the stored yolo value has an accurate label');
   assert.match(PAGE, /Changing or unknown commands\s+require exact approval/, 'the approval boundary is visible before a session');
   assert.doesNotMatch(PAGE, /runs mutating fixes without asking/, 'no dangerous automatic promise survives');
   assert.match(CSS, /\.westy-yolo-banner\{[^}]*var\(--alert-bg\)/, 'the banner uses the alert treatment');

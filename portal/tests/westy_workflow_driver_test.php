@@ -18,6 +18,24 @@ $root = sys_get_temp_dir() . '/mp-westy-driver-' . bin2hex(random_bytes(8));
 mkdir($root, 0700, true);
 copy(__DIR__ . '/../lib/westy_diag_driver.php', $root . '/westy_diag_driver.php');
 copy(__DIR__.'/../lib/westy_autonomy.php',$root.'/westy_autonomy.php');
+copy(__DIR__.'/../lib/westy_sponsor.php',$root.'/westy_sponsor.php');
+copy(__DIR__.'/../lib/westy_stop.php',$root.'/westy_stop.php');
+require_once __DIR__.'/westy_s1_fixture.php';
+$s1SponsorPdo=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
+$s1SponsorPdo->exec("CREATE TABLE users(id INTEGER PRIMARY KEY,tenant_id INTEGER,role TEXT,is_active INTEGER);INSERT INTO users VALUES(9,7,'admin',1);
+    CREATE TABLE westy_tenant_sponsors(tenant_id INTEGER PRIMARY KEY,user_id INTEGER,accepted_at TEXT,recorded_by INTEGER,audit_id INTEGER,revoked_at TEXT,revoked_by INTEGER,updated_at TEXT);
+    CREATE TABLE audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT,action TEXT);
+    CREATE TABLE westy_diag_sessions(id INTEGER,tenant_id INTEGER,workflow_key TEXT);INSERT INTO westy_diag_sessions VALUES(10,7,'fixture');
+    CREATE TABLE westy_alert_workflows(tenant_id INTEGER,session_id INTEGER)");
+function tenant_query(PDO $p,string $sql,array $params):PDOStatement{
+    global $s1SponsorPdo;$q=$s1SponsorPdo->prepare($sql);$q->execute($params);return $q;
+}
+function mp_active_tenant_write(PDO $p,int $tid,callable $write):mixed{
+    $p->beginTransaction();try{$value=$write();$p->commit();return $value;}catch(Throwable $e){$p->rollBack();throw $e;}
+}
+function mp_audit_write(PDO $p,?int $tid,?int $uid,?int $aid,string $action,string $detail='',?string $ip=null,bool $required=false):void{
+    $p->prepare('INSERT INTO audit_log(action) VALUES(?)')->execute([$action]);
+}
 file_put_contents($root.'/westy_untrusted.php','<?php');
 foreach (['ai.php','tenancy.php','realtime.php','job_dispatch.php','westy_failure.php','westy_diag.php','westy_workflow.php', 'westy_repair.php','westy_alert_queue.php','westy_adaptive.php'] as $file) {
     file_put_contents($root . '/' . $file, '<?php');
@@ -131,12 +149,14 @@ function driver_check(bool $ok, string $name): void {
     $passed++; echo 'PASS ' . $name . "\n";
 }
 function driver_run(array $overrides=[]): array {
-    global $fixture;
+    global $fixture,$s1SponsorPdo;
     $fixture=array_replace(['script'=>array_values(westy_workflow_checks())[0],'level'=>'auto','actor'=>true,
         'enabled'=>true,'approval'=>true,'ownership_before'=>true,'ownership_after'=>true,'after_provider'=>null,
         'on_provider_response'=>null,'done'=>false,'session_exists'=>true,'agent_id'=>71,'closes'=>[],
         'provider_calls'=>0,'ownership_checks'=>0,'proposals'=>[],'dispatches'=>[],'links'=>[],'state'=>'active',
         'terminal'=>false,'review'=>'ordinary','unattended'=>true,'evidence'=>[]], $overrides);
+    $s1SponsorPdo->exec('UPDATE westy_diag_sessions SET workflow_key='.($fixture['unattended']?"'fixture'":'NULL'));
+    s1_fixture_sponsor($s1SponsorPdo,9);
     $fixture['error']=diag_advance(db(),7,9,['id'=>10,'user_id'=>9,'agent_id'=>71,'problem'=>'Synthetic alert'],['id'=>71],null);
     return $fixture;
 }
@@ -157,8 +177,8 @@ foreach (['actor','enabled','approval'] as $gate) {
     $result=driver_run(['after_provider'=>static function () use ($gate): void { global $fixture; $fixture[$gate]=false; }]);
     driver_check($result['proposals']===[] && $result['dispatches']===[],'changed '.$gate.' after provider work prevents dispatch');
 }
-$result=driver_run(['after_provider'=>static function (): void { global $fixture; $fixture['level']='ask'; }]);
-driver_check($result['dispatches']===[] && $result['state']==='awaiting_approval','permission tightened during ownership refresh requires approval for reviewed checks');
+$result=driver_run(['after_provider'=>static function (): void { global $s1SponsorPdo; s1_fixture_sponsor($s1SponsorPdo,9,false); }]);
+driver_check($result['dispatches']===[] && $result['state']==='awaiting_approval','sponsor withdrawn during ownership refresh requires approval for reviewed checks');
 foreach (['aborted','done','error','awaiting_approval'] as $state) {
     $result=driver_run(['on_provider_response'=>static function () use ($state): void { global $fixture; $fixture['state']=$state; }]);
     driver_check($result['proposals']===[] && $result['dispatches']===[] && $result['state']===$state,

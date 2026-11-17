@@ -121,7 +121,7 @@ function endpoint_terminal_requires_approval(PDO $pdo,array $row,?array $review=
         try{
             [$receipt,$job]=endpoint_shell_alert_binding($pdo,$row);
             return !endpoint_terminal_alert_automatic($pdo,(int)$row['staff_session_id'],(int)$receipt['subject_id'],(string)$job['payload']);
-        }catch(Throwable){return true;}
+        }catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;return true;}
     }
     // S0b: the reviewer's verdict and the saved YOLO choice never authorize a model-written command.
     // Only an exact server identity in the user's own context runs by itself; see endpoint_terminal_fence.php.
@@ -317,6 +317,13 @@ function endpoint_terminal_exchange(PDO $pdo,array $row,mixed $input):array
     try{$progress=endpoint_terminal_progress($input);}catch(InvalidArgumentException){throw new DesktopRefused('invalid_result',400);}
     $meta=endpoint_terminal_metadata($row);
     if($progress['action_id']!==$row['action_id']||!hash_equals($meta['fingerprint'],$progress['fingerprint'])||$row['terminal_dispatched_at']===null)throw new DesktopRefused('terminal_result_owner');
+    require_once __DIR__.'/westy_stop.php';
+    $stopped=westy_stop_native_marked($pdo,$row);
+    if($stopped){
+        if(in_array($row['state'],['queued','claimed','running'],true))
+            $row=endpoint_shell_terminate($pdo,$row,$row['state']==='running'?'unknown':'cancelled','shell_westy_stopped');
+        if($progress['state']==='running')return ['ok'=>true,'state'=>$row['state']];
+    }
     $progress['stdout']=endpoint_shell_scrub($progress['stdout']);$progress['stderr']=endpoint_shell_scrub($progress['stderr']);
     $wire=json_encode($progress,JSON_THROW_ON_ERROR);
     if($row['result_hash']!==null){
@@ -336,8 +343,8 @@ function endpoint_terminal_exchange(PDO $pdo,array $row,mixed $input):array
         [json_encode($stored,JSON_THROW_ON_ERROR),json_encode($meta,JSON_THROW_ON_ERROR),$control===null?null:json_encode($control,JSON_THROW_ON_ERROR),$row['tenant_id'],$row['action_id']]);
     if($progress['state']!=='running'){
         $result=array_intersect_key($progress,array_flip(['state','stdout','stderr','exit_code','duration_ms','truncated']));
-        if($row['job_id']!==null){require_once __DIR__.'/endpoint_shell_alert.php';endpoint_shell_alert_settle($pdo,$row,$result);}
-        $state=$row['state']==='cancelled'?'cancelled':$progress['state'];
+        if(!$stopped&&$row['job_id']!==null){require_once __DIR__.'/endpoint_shell_alert.php';endpoint_shell_alert_settle($pdo,$row,$result);}
+        $state=$stopped?$row['state']:($row['state']==='cancelled'?'cancelled':$progress['state']);
         tenant_query($pdo,'UPDATE endpoint_shell_actions SET state=?,result_json=?,result_hash=?,finished_at=COALESCE(finished_at,UTC_TIMESTAMP()) WHERE tenant_id=? AND action_id=?',[$state,$expired?null:json_encode($result,JSON_THROW_ON_ERROR),hash('sha256',$wire),$row['tenant_id'],$row['action_id']]);
         endpoint_shell_event($pdo,$row,'terminal_result',['state'=>$state,'exit_code'=>$progress['exit_code'],'output_sha256'=>hash('sha256',$progress['stdout']."\n".$progress['stderr'])]);
         return ['ok'=>true,'state'=>$state];

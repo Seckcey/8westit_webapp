@@ -235,17 +235,29 @@ function repair_execution_reserve(PDO $pdo, int $agentId, int $jobId, string $pa
 }
 
 /** Current locking reads: a repeatable-read snapshot cannot preserve a revoked staff permission. */
-function repair_execution_session_authorized(PDO $pdo, int $sid, int $agentId, bool $automatic): bool
+function repair_execution_session_authorized(PDO $pdo, int $sid, int $agentId, bool $automatic, ?int $probeId=null): bool
 {
     require_once __DIR__.'/westy_diag_driver.php';
+    require_once __DIR__.'/westy_stop.php';
+    if(!$pdo->inTransaction())return false;
+    try{
     $s=tenant_query($pdo,'SELECT * FROM westy_diag_sessions WHERE id=? AND tenant_id=? FOR UPDATE',[$sid,tenant_require()])->fetch(PDO::FETCH_ASSOC);
     if (!$s || (int)$s['agent_id']!==$agentId || !in_array($s['status'],['active','awaiting_approval'],true)) return false;
     $actor=tenant_query($pdo,"SELECT * FROM users WHERE id=? AND tenant_id=? AND is_active=1 AND role IN ('admin','tech') FOR UPDATE",[$s['user_id'],tenant_require()])->fetch(PDO::FETCH_ASSOC);
-    if (!$actor || !westy_policy_allows($pdo,'diagnostics')||!ai_enabled() || ($automatic && !in_array(westy_policy_user_level($pdo,(int)$s['user_id'],$actor['westy_permission']),['auto','yolo'],true))) return false;
+    if (!$actor || westy_stop_fence($pdo,$s)!==null) return false;
+    if($probeId!==null){
+        $probe=$pdo->prepare('SELECT decision FROM westy_diag_probes WHERE id=? AND session_id=? FOR UPDATE');
+        $probe->execute([$probeId,$sid]);$decision=$probe->fetchColumn();
+        if(!in_array($decision,['auto','approved'],true))return false;
+        $automatic=$automatic||$decision==='auto';
+    }
+    $level=westy_autonomy_level($pdo,$s); // Locks and rechecks the current sponsor, including at delivery.
+    if (!westy_policy_allows($pdo,'diagnostics')||!ai_enabled() || ($automatic && $level!=='auto')) return false;
     $decisions=mp_lock_decisions($pdo,'assistant',MP_ASSISTANT_SUBJECT_ID);$fingerprint=ai_assistant_fingerprint(ai_assistant_material());
     $state=function_exists('ai_assistant_resolve_decisions')?ai_assistant_resolve_decisions($decisions,$fingerprint):automation_approval_resolve($decisions,$fingerprint);
     if ($state!==MP_APPROVAL_APPROVED) return false;
     return westy_workflow_can_work($pdo,$sid);
+    }catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;return false;}
 }
 
 /** Only the actual originating case grants or withholds case authority.
@@ -284,7 +296,11 @@ function repair_execution_origin_authorized(PDO $pdo,array $r,array $job,array $
             if(!$attempt||(int)$attempt['automation_run_id']!==(int)$run['id']
                 ||!hash_equals($attempt['script_sha256'],$r['script_sha256']))return false;
         }
-    }catch(RuntimeException){return false;}
+    }catch(RuntimeException $e){
+        // This runs before the session check loads the helper, so load it here.
+        require_once __DIR__.'/westy_stop.php';
+        if(westy_stop_retryable_database_error($e))throw $e;return false;
+    }
     return !$w||((int)$w['agent_id']===(int)$agent['id']&&westy_workflow_can_work($pdo,(int)$w['session_id']));
 }
 
@@ -341,7 +357,8 @@ function repair_execution_authorized(PDO $pdo, array $r, array $job, array $agen
     if (!empty($r['session_id'])) {
         require_once __DIR__.'/westy_diag_driver.php';
         $s=westy_diag_session_get($pdo,tenant_require(),(int)$r['session_id']);
-        if (!$s || !repair_execution_session_authorized($pdo,(int)$s['id'],(int)$agent['id'],$kind==='automation')) return false;
+        $automatic=$kind==='automation'&&!westy_repair_exact_approval($pdo,(int)$r['session_id'],$subject,$script,(int)$job['id']);
+        if (!$s || !repair_execution_session_authorized($pdo,(int)$s['id'],(int)$agent['id'],$automatic,$kind==='westy'?(int)$r['subject_id']:null)) return false;
         if ($kind==='westy') {
             $q=$pdo->prepare('SELECT * FROM westy_diag_probes WHERE id=? AND session_id=? FOR UPDATE');
             $q->execute([(int)$r['subject_id'],(int)$s['id']]); $probe=$q->fetch(PDO::FETCH_ASSOC);
@@ -353,11 +370,11 @@ function repair_execution_authorized(PDO $pdo, array $r, array $job, array $agen
                 require_once __DIR__.'/endpoint_terminal_alert.php';
                 try{
                     endpoint_terminal_alert_probe($pdo,$s,$probe);
-                }catch(Throwable){return false;}
+                }catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;return false;}
             }
             if($probe['decision']==='auto'&&!endpoint_terminal_alert_automatic($pdo,(int)$s['id'],(int)$probe['id'],$probe['script']))return false;
         }
-        if ($kind==='automation' && !westy_repair_authority($pdo,(int)$s['id'],$subject,$script)) return false;
+        if ($kind==='automation' && !westy_repair_authority($pdo,(int)$s['id'],$subject,$script,false,(int)$job['id'])) return false;
     }
     return true;
 }

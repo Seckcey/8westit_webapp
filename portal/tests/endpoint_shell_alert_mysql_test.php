@@ -44,6 +44,22 @@ $reset=static function()use($p,$native):void{
  $p->exec('DELETE FROM endpoint_shell_actions');$p->exec('DELETE FROM endpoint_shell_preferences');queue_reset();alert_feed();
  $native('shell_poll',['policy_version'=>1]);
 };
+// S1 T4 legacy native result: preserve late endpoint evidence without settling stopped work.
+$reset();[$q,$job]=$issue();
+$command=$native('shell_poll',['policy_version'=>1])['shell'];$request=['action_id'=>$command['action_id'],'fingerprint'=>$command['fingerprint']];
+check($native('shell_start',$request+['approved'=>false])['state']==='running','S1 legacy shell starts before Stop');
+westy_queue_control($p,$q['id'],1,'admin','stop');
+$result=['state'=>'completed','stdout'=>"late synthetic shell output\npassword=synthetic-fixture-value",'stderr'=>'','exit_code'=>0,'duration_ms'=>10,'truncated'=>false];
+check($native('shell_finish',$request+['result'=>$result])['state']==='unknown','S1 legacy late result stays unknown');
+$result['stdout']=endpoint_shell_scrub($result['stdout']);$action=endpoint_shell_alert_for_job($p,3,$job);
+$saved=json_decode($action['result_json'],true,16,JSON_THROW_ON_ERROR);$jobRow=$p->query('SELECT * FROM jobs WHERE id='.$job)->fetch();
+check($action['state']==='unknown'&&$saved==$result&&str_contains($saved['stdout'],'[redacted]')
+    &&$action['result_hash']===hash('sha256',json_encode($result,JSON_THROW_ON_ERROR))
+    &&$jobRow['status']==='expired'&&$jobRow['exit_code']===null,'S1 legacy evidence is scrubbed and hashed while the stopped job has no exit code');
+check($native('shell_finish',$request+['result'=>$result])['state']==='unknown','S1 legacy late result is idempotent');
+$events=tenant_query($p,"SELECT details_json FROM desktop_interactive_events WHERE tenant_id=1 AND action_id=? AND event='shell_result'",[$request['action_id']])->fetchAll(PDO::FETCH_COLUMN);
+check(count($events)===1,'S1 legacy late evidence emits one result event');$event=json_decode($events[0],true,16,JSON_THROW_ON_ERROR);
+check($event['state']==='unknown'&&$event['exit_code']===0&&$event['output_sha256']===hash('sha256',$result['stdout']."\n".$result['stderr']),'S1 legacy result event retains real exit code and output hash');
 $reset();[$q,$job,$action]=$issue();check($action!==null,'eligible companion chosen before job commit');
 $r=$p->query('SELECT * FROM repair_executions WHERE job_id='.$job)->fetch();
 check(preg_match('/\Anative:[a-f0-9]{57}\z/D',$r['owner_token'])===1&&(int)$r['generation']===(int)$action['execution_generation'],'core fence retains immutable route and generation');

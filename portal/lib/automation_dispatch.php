@@ -15,7 +15,7 @@ function automation_dispatch_candidate(int $aid, array $al, ?int $sessionId = nu
                 $pdo = $ctx['pdo'];
                 $a   = $ctx['subject'];                                       // locked current automation row
                 $id  = (int)$a['id'];
-                if ($sessionId !== null && !westy_repair_authority($pdo,$sessionId,$a,$ctx['script'])) return ['ok'=>false,'reason'=>'safety_blocked'];
+                if ($sessionId !== null && !westy_repair_authority($pdo,$sessionId,$a,$ctx['script'],$preview,null)) return ['ok'=>false,'reason'=>'safety_blocked'];
                 if (empty($a['is_enabled']))       return ['ok' => false, 'reason' => 'skipped'];             // no longer enabled
                 if (!automation_enabled())         return ['ok' => false, 'reason' => 'safety_blocked'];      // master gate flipped off
                 $contract = automation_v2_contract($a, $ctx['script']);

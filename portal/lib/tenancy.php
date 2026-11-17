@@ -253,6 +253,7 @@ function tenant_scoped_tables(): array
         'westy_queue_approvals',
         'westy_repair_attempts',
         'westy_tenant_policies',
+        'westy_tenant_sponsors',
     ];
 }
 

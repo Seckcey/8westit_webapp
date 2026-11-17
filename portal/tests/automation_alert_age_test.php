@@ -51,6 +51,8 @@ try {
     function westy_intake_state(PDO $pdo, bool $lock = false): array { return ['stopped' => false, 'revision' => 1, 'after_alert_id' => 0]; }
     function ai_tenant_readiness(int $tenant): array { return ['ready' => true]; }
     function westy_policy_user_level(PDO $pdo, int $id, string $level): string { return 'auto'; }
+    // S1: the automatic queue's owner is the named sponsor, never a personal preference.
+    function westy_sponsor_active(PDO $pdo, bool $lock = false): ?array { return ['user_id' => 1]; }
     function tenant_query(PDO $pdo, string $sql, array $params = []): AgeTestRows {
         global $candidateSql, $candidateParams;
         if (str_contains($sql, 'SELECT id,westy_permission')) return new AgeTestRows([['id' => 1, 'westy_permission' => 'auto']]);
@@ -69,7 +71,7 @@ try {
     function mp_active_tenant_write(PDO $pdo, int $tenant, callable $fn): mixed { global $phase; $phase = 1; return $fn(); }
     function westy_policy_allows(PDO $pdo, string $capability): bool { return true; }
     function westy_intake_update(PDO $pdo, int $revision, int $cursor, bool $stopped): void {}
-    function westy_queue_start(PDO $pdo, int $user, array $ids, string $request): array { global $selected; $selected = $ids; return ['id' => 1]; }
+    function westy_queue_start(PDO $pdo, int $user, array $ids, string $request, bool $automatic = false): array { global $selected; $selected = $ids; return ['id' => 1]; }
     function westy_workflow_uuid(): string { return 'synthetic-request'; }
     function westy_queue_event(PDO $pdo, array $queue, string $event, string $reason, int $user): void {}
     $result = westy_automatic_queue_start(new AgeTestPDO());

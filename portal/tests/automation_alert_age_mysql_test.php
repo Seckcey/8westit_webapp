@@ -80,7 +80,8 @@ function mp_active_tenant_write(PDO $p,int $t,callable $fn): mixed {$p->beginTra
 function westy_policy_allows(PDO $p,string $cap): bool {return true;}
 function westy_intake_update(PDO $p,int $revision,int $cursor,bool $stopped): void {}
 function westy_workflow_uuid(): string {return 'synthetic';}
-function westy_queue_start(PDO $p,int $uid,array $ids,string $request): array {foreach($ids as $id)tenant_query($p,'INSERT INTO intake VALUES(?,?)',[tenant_require(),$id]);return ['id'=>tenant_require()];}
+function westy_sponsor_active(PDO $p,bool $lock=false): ?array {return ['user_id'=>tenant_require()];}
+function westy_queue_start(PDO $p,int $uid,array $ids,string $request,bool $automatic=false): array {foreach($ids as $id)tenant_query($p,'INSERT INTO intake VALUES(?,?)',[tenant_require(),$id]);return ['id'=>tenant_require()];}
 function westy_queue_event(PDO $p,array $q,string $event,string $reason,int $uid): void {}
 PHP;
     file_put_contents($root . '/lib/runtime.php', $runtime);
