@@ -22,7 +22,7 @@ if (PHP_SAPI !== 'cli') {
 $mpHeartbeat = null;
 if (is_file(__DIR__ . '/../lib/cron_heartbeat.php')) {
     require_once __DIR__ . '/../lib/cron_heartbeat.php';
-    $mpHeartbeat = cron_heartbeat_start('script_dispatch', 60);
+    $mpHeartbeat = cron_heartbeat_start('script_dispatch', 1020);
 }
 
 require_once __DIR__ . '/../lib/scripts.php';

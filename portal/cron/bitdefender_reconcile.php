@@ -10,7 +10,7 @@ if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 $mpHeartbeat = null;
 if (is_file(__DIR__ . '/../lib/cron_heartbeat.php')) {
     require_once __DIR__ . '/../lib/cron_heartbeat.php';
-    $mpHeartbeat = cron_heartbeat_start('bitdefender_reconcile', 60);
+    $mpHeartbeat = cron_heartbeat_start('bitdefender_reconcile', 300);
 }
 
 require_once __DIR__ . '/../lib/bitdefender_reconcile_worker.php';

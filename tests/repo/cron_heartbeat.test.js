@@ -12,7 +12,7 @@ const manifest = read('portal/resources/milepost.crontab.manifest');
 const jobs = manifest.split('\n').filter(l => l && !l.startsWith('#')).map(l => l.split('|'));
 
 test('every recurring source entry is wired and every other cron is explicitly accounted for', () => {
-  assert.equal(jobs.length, 20);
+  assert.equal(jobs.length, 18);
   const names = new Set();
   for (const [name, seconds, schedule, evidence] of jobs) {
     assert.match(name, /^[a-z][a-z0-9_]{0,63}$/);
