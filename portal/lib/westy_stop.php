@@ -87,6 +87,7 @@ function westy_stop_cancel(PDO $pdo,array $item):array
 {
     if($pdo->inTransaction())throw new LogicException('Stop cancellation requires its own transaction');
     $counts=['receipts_refused'=>0,'jobs_expired'=>0,'native_cancelled'=>0,'native_unknown'=>0,'running_uncancellable'=>0];
+    $unsent=false;
     $pdo->beginTransaction();
     try{
         $agent=$pdo->prepare('SELECT id FROM agents WHERE id=? AND tenant_id=?'.westy_stop_lock($pdo));
@@ -105,14 +106,18 @@ function westy_stop_cancel(PDO $pdo,array $item):array
                 $counts[$state==='unknown'?'native_unknown':'native_cancelled']++;
                 if($r['delivered_at']===null&&$r['refused_at']===null)$counts['receipts_refused']++;
                 if(in_array($r['status'],['queued','running'],true))$counts['jobs_expired']++;
-            }elseif($r['delivered_at']===null){
-                $update=tenant_query($pdo,'UPDATE repair_executions SET refused_at=UTC_TIMESTAMP() WHERE tenant_id=? AND generation=? AND delivered_at IS NULL AND refused_at IS NULL',[tenant_require(),$r['generation']]);
-                $counts['receipts_refused']+=$update->rowCount();
-                $update=$pdo->prepare(script_runs_legacy_sql($pdo,"UPDATE jobs SET status='expired',finished_at=UTC_TIMESTAMP() WHERE id=? AND agent_id=? AND status='queued'/*script_run_legacy*/"));
-                $update->execute([$r['job_id'],$item['agent_id']]);$counts['jobs_expired']+=$update->rowCount();
+            }elseif($r['delivered_at']===null&&$r['refused_at']===null){
+                // Counted here and cancelled below. The Stop is already committed, so no claim
+                // can deliver this receipt in between: the fence refuses it.
+                $unsent=true;$counts['receipts_refused']++;
+                if($r['status']==='queued')$counts['jobs_expired']++;
             }elseif(!$native&&$r['status']==='running')$counts['running_uncancellable']++;
         }
-        $pdo->commit();return $counts;
+        $pdo->commit();
+        // One reviewed writer expires unsent jobs (script_run_writers.json): the same sweep cron
+        // runs for a stopping item. It takes the tenant lock first, so it runs after this commit.
+        if($unsent)westy_queue_unsettled($pdo,$item,true);
+        return $counts;
     }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
 }
 

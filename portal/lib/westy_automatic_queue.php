@@ -47,6 +47,8 @@ function westy_automatic_queue_predecessor(PDO $pdo,array $context,int $userId):
 function westy_automatic_queue_start(PDO $pdo): ?array
 {
     require_once __DIR__.'/westy_adaptive.php';
+    // The cron normally has this loaded through the driver; intake must not depend on that.
+    if(!function_exists('westy_sponsor_active'))require_once __DIR__.'/westy_sponsor.php';
     $policy=westy_policy_read($pdo);
     if($policy===null||!$policy['capabilities']['alert_automation']||!$policy['capabilities']['diagnostics']
         ||!$policy['capabilities']['automatic_diagnostics']||!westy_queue_enabled()||westy_queue_active($pdo))return null;
