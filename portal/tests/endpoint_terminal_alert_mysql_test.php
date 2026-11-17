@@ -358,7 +358,8 @@ check($invalidStageRejected&&!$invalidStageCalled,'a forged stage authorization 
 foreach(['read_only','maintenance'] as $mode){
     $resetV2();$setStaffGuard(null);$p->exec('DELETE FROM westy_tenant_policies');
     $session=$freeform();$sid=(int)$session['id'];
-    $script=$mode==='read_only'?'Get-Service -Name SyntheticService | Select-Object Name,Status':'Restart-Service -Name SyntheticService';
+    // S0: in a standalone session too, only an exact server catalog check runs without approval.
+    $script=$mode==='read_only'?westy_workflow_checks()['services']:'Restart-Service -Name SyntheticService';
     $propose($script);
     $error=diag_advance($p,1,1,$session,diag_load_agent($p,1,3),null);
     $probe=$p->query('SELECT * FROM westy_diag_probes WHERE session_id='.$sid.' ORDER BY seq LIMIT 1')->fetch();
@@ -383,7 +384,8 @@ foreach(['ask','review_approval','review_refuse','offline','stop_during_review',
         $policy=westy_policy_defaults();$policy['shell_commands']=false;
         $p->prepare('UPDATE westy_tenant_policies SET capabilities_json=? WHERE tenant_id=1')->execute([json_encode($policy)]);
     }
-    $propose('Get-Service -Name SyntheticService',$mode==='review_approval'?'approval':($mode==='review_refuse'?'refuse':'ordinary'),
+    // A catalog check would otherwise run by itself, so each mode proves its own block.
+    $propose(westy_workflow_checks()['services'],$mode==='review_approval'?'approval':($mode==='review_refuse'?'refuse':'ordinary'),
         static function()use($p,$sid,$mode):void{
             if($mode==='stop_during_review')westy_diag_session_close($p,1,$sid,'aborted',null);
             if($mode==='actor_disabled')$p->exec('UPDATE users SET is_active=0 WHERE id=1');
