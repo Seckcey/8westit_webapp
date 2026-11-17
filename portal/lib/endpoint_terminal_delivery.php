@@ -108,6 +108,8 @@ function endpoint_terminal_delivery_payload(array $row,array $meta):array
         throw new DesktopRefused('terminal_payload_invalid');
     $command=json_decode($payload['payload_json'],true,16,JSON_THROW_ON_ERROR);
     if(!is_array($command)||!is_string($command['command']??null))throw new DesktopRefused('terminal_payload_invalid');
+    // S0b: a recorded server identity must still rebuild from the exact bytes being delivered.
+    if(!endpoint_terminal_fence_bytes_hold($meta,$command['command']))throw new DesktopRefused('terminal_identity_changed');
     return [$envelope,$payload,$command];
 }
 

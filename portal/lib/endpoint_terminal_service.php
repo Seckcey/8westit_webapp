@@ -101,9 +101,11 @@ function endpoint_terminal_service(PDO $pdo,array $scope,array $binding,string $
         $prior=tenant_query($pdo,'SELECT * FROM endpoint_shell_actions WHERE tenant_id=? AND action_id=?',[$binding['tenant_id'],$input['action_id']])->fetch(PDO::FETCH_ASSOC);
         if(!$prior)throw new DesktopRefused('action_unavailable');
         endpoint_terminal_request_owner($prior,$scope,$binding,$input);
+        // S0b: refuse SYSTEM input before paying for a review; the locked recheck below still applies.
+        if(endpoint_terminal_metadata($prior)['execution_context']!=='user')throw new DesktopRefused('terminal_system_input_refused',403);
         $priorProgress=$prior['terminal_progress_json']===null?[]:json_decode($prior['terminal_progress_json'],true);
         $review=endpoint_terminal_review($input['authorized_task'],['tool'=>'write_stdin','action_fingerprint'=>endpoint_terminal_metadata($prior)['fingerprint'],'chars'=>$input['chars']],
-            ['stdout'=>mb_strcut($priorProgress['stdout']??'',-8000,null,'UTF-8'),'stderr'=>mb_strcut($priorProgress['stderr']??'',-2000,null,'UTF-8')]);
+            ['stdout'=>mb_strcut($priorProgress['stdout']??'',-8000,null,'UTF-8'),'stderr'=>mb_strcut($priorProgress['stderr']??'',-2000,null,'UTF-8')],null,false,true);
         $request=$input;unset($request['approved_fingerprint']);$inputHash=hash('sha256',json_encode($request,JSON_THROW_ON_ERROR));
     }
     return desktop_transaction($pdo,static function()use($pdo,$scope,$binding,$input,$operation,$review,$inputHash):array{
@@ -121,7 +123,10 @@ function endpoint_terminal_service(PDO $pdo,array $scope,array $binding,string $
         if($review['decision']==='refuse')return ['contract'=>ENDPOINT_TERMINAL_CONTRACT,'state'=>'refused','reason'=>$review['reason'],'retry_allowed'=>false];
         $approved=$input['approved_fingerprint']!==null&&hash_equals($inputHash,$input['approved_fingerprint']);
         if($input['approved_fingerprint']!==null&&!$approved)throw new DesktopRefused('approval_changed');
-        if((endpoint_terminal_requires_approval($pdo,$row)||endpoint_terminal_requires_approval($pdo,$row,$review))&&!$approved)return ['contract'=>ENDPOINT_TERMINAL_CONTRACT,'state'=>'awaiting_approval','approval_fingerprint'=>$inputHash,'chars'=>$input['chars'],'reason'=>$review['reason'],'retry_allowed'=>false];
+        // S0b: input to a running process is model-written bytes with no server identity. It always
+        // needs the customer's exact approval, and a SYSTEM process never takes input from this path.
+        if(endpoint_terminal_metadata($row)['execution_context']!=='user')throw new DesktopRefused('terminal_system_input_refused',403);
+        if((endpoint_terminal_requires_approval($pdo,$row,null,true)||endpoint_terminal_requires_approval($pdo,$row,$review,true))&&!$approved)return ['contract'=>ENDPOINT_TERMINAL_CONTRACT,'state'=>'awaiting_approval','approval_fingerprint'=>$inputHash,'chars'=>$input['chars'],'reason'=>$review['reason'],'retry_allowed'=>false];
         $old=$row['terminal_control_json']===null?null:json_decode($row['terminal_control_json'],true,16,JSON_THROW_ON_ERROR);
         if($old!==null&&$old['write_id']===$input['request_key']){
             if(!hash_equals($old['request_hash'],$inputHash))throw new DesktopRefused('request_changed');
@@ -163,7 +168,7 @@ function endpoint_terminal_review_prepared(PDO $pdo,array $scope,array $binding,
     });
     if(!isset($prepared['review_now'])&&!isset($prepared['review']))return endpoint_terminal_receipt($prepared['row']);
     $review=$prepared['review']??endpoint_terminal_review($input['authorized_task'],$command,
-        ['prior_unknown_tasks'=>endpoint_terminal_recovery_evidence($pdo,(int)$prepared['row']['agent_id'])],$reviewer);
+        ['prior_unknown_tasks'=>endpoint_terminal_recovery_evidence($pdo,(int)$prepared['row']['agent_id'])],$reviewer,false,true);
     return desktop_transaction($pdo,static function()use($pdo,$scope,$binding,$input,$command,$requestHash,$prepared,$review):array{
         $agent=desktop_agent($pdo,$binding['tenant_id'],(int)$prepared['row']['agent_id']);
         if((int)$agent['client_id']!==$binding['client_id'])throw new DesktopRefused('device_reassigned');

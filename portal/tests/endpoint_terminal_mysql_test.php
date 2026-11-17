@@ -9,9 +9,11 @@ preg_match('/CREATE TABLE IF NOT EXISTS westy_diag_probes \([\s\S]*?\) ENGINE=In
 $p->exec($probeDefinition[0]);
 $p->exec(file_get_contents(__DIR__.'/../db/migrations/endpoint_terminal_v2.sql'));
 dx_check(endpoint_terminal_installed($p),'v2 requires all columns and installed replacement constraint');
+// S0b: the fixture command is an exact server catalog check, so ordinary user-context flows still
+// run by themselves. General commands are exercised explicitly in the S0b block below.
 $terminalInput=static function(string $context='user')use($newInput):array{
     $old=$newInput();return array_intersect_key($old,array_flip(['run_id','request_key','conversation_id','origin_channel','device_reference','session_id']))
-        +['command'=>['command'=>"Write-Output 'synthetic result'",'working_directory'=>null,'execution_context'=>$context,'tty'=>false,'timeout_seconds'=>120,'effect'=>'Inspect synthetic state'],
+        +['command'=>['command'=>westy_workflow_checks()['storage'],'working_directory'=>null,'execution_context'=>$context,'tty'=>false,'timeout_seconds'=>120,'effect'=>'Inspect synthetic state'],
           'authorized_task'=>'Read the requested synthetic computer state.','approved_fingerprint'=>null];
 };
 $terminalIdentity=static fn(array $i,?string $id=null):array=>array_intersect_key($i,array_flip(['run_id','conversation_id','origin_channel']))+['action_id'=>$id,'request_key'=>$id===null?$i['request_key']:null];
@@ -49,15 +51,26 @@ dx_check($preferenceAuditRefused&&!$p->inTransaction()&&tenant_bound()===1&&$pre
 dx_check($shellSvc('shell_preferences',['automatic_diagnostics'=>$originalAutomatic])['automatic_diagnostics']===$originalAutomatic
     &&$shellSvc('shell_preferences',[])['automatic_diagnostics']===$originalAutomatic,'restoring the prior automatic preference persists through an independent read');
 $review=static function(array $input,?callable $provider=null)use($p,$shellScope,$binding):array{
-    $q=$p->prepare('SELECT * FROM endpoint_shell_actions WHERE tenant_id=1 AND run_id=? AND request_key=?');$q->execute([$input['run_id'],$input['request_key']]);$row=$q->fetch();
-    $request=$input;unset($request['approved_fingerprint']);
-    return endpoint_terminal_review_prepared($p,$shellScope,$binding,$input,$input['command'],hash('sha256',json_encode($request,JSON_THROW_ON_ERROR)),$row,
-        $provider??static fn()=>['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'Reads the requested synthetic state.']]);
+    $run=static function(array $input)use($p,$shellScope,$binding,$provider):array{
+        $q=$p->prepare('SELECT * FROM endpoint_shell_actions WHERE tenant_id=1 AND run_id=? AND request_key=?');$q->execute([$input['run_id'],$input['request_key']]);$row=$q->fetch();
+        $request=$input;unset($request['approved_fingerprint']);
+        return endpoint_terminal_review_prepared($p,$shellScope,$binding,$input,$input['command'],hash('sha256',json_encode($request,JSON_THROW_ON_ERROR)),$row,
+            $provider??static fn()=>['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'Reads the requested synthetic state.']]);
+    };
+    $result=$run($input);
+    // S0b: a customer SYSTEM command never runs by itself. With the default reviewer only, model the
+    // customer approving that exact SYSTEM request. Explicit reviewers and user commands are unchanged.
+    if($provider===null&&$input['command']['execution_context']==='system'&&($input['approved_fingerprint']??null)===null
+        &&$result['state']==='awaiting_approval'){
+        $input['approved_fingerprint']=$result['approval_fingerprint'];$result=$run($input);
+    }
+    return $result;
 };
 $system=static fn(string $op,array $data=[]):array=>endpoint_terminal_agent($p,['tenant_id'=>1,'id'=>1],['contract'=>ENDPOINT_TERMINAL_CONTRACT,'operation'=>$op,'data'=>$data]);
 dx_check($shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['state']==='idle','user runtime presence does not need screen consent');
 dx_check($system('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['state']==='idle','SYSTEM participant advertises independent presence');
 // Personal YOLO uses the real service, locked preference revision, claim and start paths.
+// S0b: the saved YOLO choice is still stored and returned, but it no longer unlocks anything.
 $approvalReview=static fn()=>['ok'=>true,'data'=>['decision'=>'approval','reason'=>'Synthetic request requires a personal choice.']];
 $setYolo=static function(bool $enabled,?string $guard=null)use($shellSvc):array{
     $saved=$shellSvc('terminal_preferences',[]);
@@ -70,11 +83,15 @@ $settleYolo=static function(array $command,int $inputSequence=0)use($shellNative
 };
 $defaultPrefs=$shellSvc('terminal_preferences',[]);
 dx_check($defaultPrefs['yolo']===true,'preferences GET defaults YOLO to a bool true');
-$i=$terminalInput();$prepared=$shellSvc('terminal_queue',$i);$ready=$review($i,$approvalReview);
-dx_check($ready['state']==='queued'&&$ready['review']['review_available']===true&&$ready['review']['decision']==='approval','completed approval review queues own user command with missing YOLO');
+$i=$terminalInput();$prepared=$shellSvc('terminal_queue',$i);$waiting=$review($i,$approvalReview);
+dx_check($waiting['state']==='awaiting_approval'&&$waiting['review']['review_available']===true&&$waiting['review']['decision']==='approval'
+    &&!isset($shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal']),
+    'S0b: a completed approval review waits for the customer even with the default YOLO choice');
+$i['approved_fingerprint']=$waiting['approval_fingerprint'];
+dx_check($review($i)['state']==='queued','exact customer approval of the waiting request makes it ready');
 $grant=$shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'];
 $command=['action_id'=>$prepared['action_id'],'fingerprint'=>$grant['fingerprint']];
-dx_check($grant['approval_required']===false&&$shellNative('terminal_start',$command+['approved'=>false])['state']==='running','default YOLO claims and starts without a human approval');
+dx_check($grant['approval_required']===false&&$shellNative('terminal_start',$command+['approved'=>false])['state']==='running','the exactly approved command claims and starts without a second native approval');
 $settleYolo($command);
 
 $materialized=$shellSvc('terminal_preferences',['revision'=>$defaultPrefs['revision'],'restrictions'=>$defaultPrefs['restrictions']]);
@@ -181,21 +198,24 @@ foreach(['personal','tenant'] as $switch){
     if($switch==='personal')$shellSvc('shell_preferences',['automatic_diagnostics'=>true]);
     else $p->prepare('UPDATE westy_tenant_policies SET capabilities_json=?,revision=revision+1 WHERE tenant_id=1')->execute([json_encode($policy)]);
 }
-// A changed personal choice is enforced again at native claim and start.
-$i=$terminalInput();$prepared=$shellSvc('terminal_queue',$i);$review($i,$approvalReview);$setYolo(false);
+// A changed personal choice is enforced again at native claim and start. S0b: YOLO no longer
+// changes anything here, so the personal automatic diagnostics choice is toggled instead.
+$i=$terminalInput();$prepared=$shellSvc('terminal_queue',$i);
+dx_check($review($i)['state']==='queued','ordinary-reviewed catalog check is ready with automatic diagnostics on');
+$shellSvc('shell_preferences',['automatic_diagnostics'=>false]);
 $grant=$shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'];
 $command=['action_id'=>$prepared['action_id'],'fingerprint'=>$grant['fingerprint']];
-dx_check($grant['approval_required']===true&&dx_denied(fn()=>$shellNative('terminal_start',$command+['approved'=>false])),'turning YOLO off before claim prevents an unapproved native start');
-$shellNative('terminal_start',$command+['approved'=>true]);$settleYolo($command);$setYolo(true);
+dx_check($grant['approval_required']===true&&dx_denied(fn()=>$shellNative('terminal_start',$command+['approved'=>false])),'turning automatic diagnostics off before claim prevents an unapproved native start');
+$shellNative('terminal_start',$command+['approved'=>true]);$settleYolo($command);$shellSvc('shell_preferences',['automatic_diagnostics'=>true]);
 // An already delivered grant does not freeze the person's saved choice.
-$i=$terminalInput();$prepared=$shellSvc('terminal_queue',$i);$review($i,$approvalReview);
+$i=$terminalInput();$prepared=$shellSvc('terminal_queue',$i);$review($i);
 $grant=$shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'];
 $command=['action_id'=>$prepared['action_id'],'fingerprint'=>$grant['fingerprint']];
-dx_check($grant['approval_required']===false,'YOLO on claim initially needs no approval');
-$setYolo(false);
-dx_check(dx_denied(fn()=>$shellNative('terminal_start',$command+['approved'=>false])),'turning YOLO off after claim still refuses unapproved native start');
-dx_check($shellNative('terminal_start',$command+['approved'=>true])['state']==='running','genuine native approval permits start after YOLO changes');
-$settleYolo($command);$setYolo(true);
+dx_check($grant['approval_required']===false,'automatic diagnostics on: the catalog check claim initially needs no approval');
+$shellSvc('shell_preferences',['automatic_diagnostics'=>false]);
+dx_check(dx_denied(fn()=>$shellNative('terminal_start',$command+['approved'=>false])),'turning automatic diagnostics off after claim still refuses unapproved native start');
+dx_check($shellNative('terminal_start',$command+['approved'=>true])['state']==='running','genuine native approval permits start after the personal choice changes');
+$settleYolo($command);$shellSvc('shell_preferences',['automatic_diagnostics'=>true]);
 
 // The named run_powershell adapter is absent from this repository. Exercise the
 // actual legacy script route, which must not inherit v2 command YOLO behavior.
@@ -235,14 +255,16 @@ dx_check($waiting['state']==='awaiting_approval','input completed approval revie
 $stdin['approved_fingerprint']=$waiting['approval_fingerprint'];
 dx_check($shellSvc('terminal_input',$stdin)['state']==='input_queued','YOLO off permits exact human-approved input');
 $inputProgress['sequence']++;$inputProgress['input_sequence']=1;$shellNative('terminal_progress',$command+['progress'=>$inputProgress]);
-$setYolo(true);$stdin=$inputRequest();$queued=$shellSvc('terminal_input',$stdin);
-dx_check($queued['state']==='input_queued'&&$queued['input_sequence']===2,'YOLO on queues completed approval input without a prompt');
+$setYolo(true);$stdin=$inputRequest();$waiting=$shellSvc('terminal_input',$stdin);
+dx_check($waiting['state']==='awaiting_approval','S0b: YOLO on no longer queues input without the exact customer approval');
+$stdin['approved_fingerprint']=$waiting['approval_fingerprint'];$queued=$shellSvc('terminal_input',$stdin);
+dx_check($queued['state']==='input_queued'&&$queued['input_sequence']===2,'exact approval queues the second input with YOLO on');
 $delivered=$shellNative('terminal_progress',$command+['progress'=>$inputProgress]);
-dx_check($delivered['input']['chars']===$stdin['chars']&&$delivered['input']['sequence']===2,'native exchange receives the exact YOLO input');
+dx_check($delivered['input']['chars']===$stdin['chars']&&$delivered['input']['sequence']===2,'native exchange receives the exact approved input');
 $inputProgress['sequence']++;$inputProgress['input_sequence']=2;$shellNative('terminal_progress',$command+['progress'=>$inputProgress]);
 foreach(['unavailable','refuse'] as $case){
     $GLOBALS['yolo_review_reply']=$case==='unavailable'?null:['ok'=>true,'data'=>['decision'=>'refuse','reason'=>'Synthetic refused input.']];
-    dx_check($shellSvc('terminal_input',$inputRequest())['state']===($case==='unavailable'?'awaiting_approval':'refused'),'YOLO input preserves '.$case.' review');
+    dx_check($shellSvc('terminal_input',$inputRequest())['state']===($case==='unavailable'?'awaiting_approval':'refused'),'input with YOLO on preserves '.$case.' review');
 }
 foreach(['personal','tenant'] as $switch){
     if($switch==='personal')$shellSvc('shell_preferences',['automatic_diagnostics'=>false]);
@@ -254,7 +276,7 @@ foreach(['personal','tenant'] as $switch){
     if($switch==='personal')$shellSvc('shell_preferences',['automatic_diagnostics'=>true]);
     else $p->prepare('UPDATE westy_tenant_policies SET capabilities_json=?,revision=revision+1 WHERE tenant_id=1')->execute([json_encode($policy)]);
 }
-dx_check(count($GLOBALS['yolo_review_proposals'])===9&&array_unique(array_column($GLOBALS['yolo_review_proposals'],'tool'))===['write_stdin'],'every input underwent its own independent synthetic review outside locks');
+dx_check(count($GLOBALS['yolo_review_proposals'])===10&&array_unique(array_column($GLOBALS['yolo_review_proposals'],'tool'))===['write_stdin'],'every input underwent its own independent synthetic review outside locks');
 $settleYolo($command,2);
 // A successful input review cannot waive the original command's failed review.
 $i=$terminalInput();$prepared=$shellSvc('terminal_queue',$i);
@@ -267,7 +289,72 @@ $shellNative('terminal_progress',$command+['progress'=>$inputProgress]);
 $GLOBALS['yolo_review_reply']=$approvalReview();
 $stdin=array_intersect_key($i,array_flip(['run_id','conversation_id','origin_channel']))
     +['action_id'=>$prepared['action_id'],'request_key'=>bin2hex(random_bytes(16)),'chars'=>'synthetic follow-up','authorized_task'=>'Continue the synthetic terminal.','approved_fingerprint'=>null];
-dx_check($shellSvc('terminal_input',$stdin)['state']==='awaiting_approval','YOLO input retains original unavailable-review approval requirement');
+dx_check($shellSvc('terminal_input',$stdin)['state']==='awaiting_approval','input after an approved unavailable-review command still awaits exact approval');
+$settleYolo($command);$GLOBALS['yolo_review_reply']=null;
+
+// S0b: a customer command runs without a person only when its exact bytes are a server identity
+// in the user's own context. Everything below uses the real service, review, claim and start paths
+// and leaves the device idle. YOLO is on and personal automatic diagnostics are on here.
+$s0bPoll=static fn():array=>$shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false]);
+$s0bSystemPoll=static fn():array=>$system('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false]);
+$s0bRow=static function(string $id)use($p):array{$q=$p->prepare('SELECT * FROM endpoint_shell_actions WHERE action_id=?');$q->execute([$id]);return $q->fetch();};
+$s0bOrdinary=static fn()=>['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'Synthetic ordinary review.']];
+$s0bGeneral="Write-Output 'synthetic general result'";
+dx_check($shellSvc('terminal_preferences',[])['yolo']===true&&$shellSvc('shell_preferences',[])['automatic_diagnostics']===true,'S0b fixture starts with YOLO and automatic diagnostics on');
+// 1. A general user command with an ordinary review waits for exact approval, with YOLO off or on.
+foreach([false,true] as $yolo){
+    $setYolo($yolo);
+    $i=$terminalInput();$i['command']['command']=$s0bGeneral;$prepared=$shellSvc('terminal_queue',$i);
+    $waiting=$review($i);
+    dx_check($waiting['state']==='awaiting_approval'&&$waiting['review']['decision']==='ordinary'&&$waiting['review']['review_available']===true
+        &&!isset($s0bPoll()['terminal']),'S0b: an ordinary review never runs a general user command by itself, YOLO '.($yolo?'on':'off'));
+    if(!$yolo)$shellSvc('terminal_cancel',$terminalIdentity($i));
+}
+$i['approved_fingerprint']=$waiting['approval_fingerprint'];
+dx_check($review($i)['state']==='queued','S0b: the exact customer approval makes the general user command ready');
+$grant=$s0bPoll()['terminal'];
+dx_check($grant['approval_required']===false&&json_decode($grant['payload_json'],true)['command']===$s0bGeneral,'S0b: the approved exact bytes are delivered without a second native prompt');
+$shellSvc('terminal_cancel',$terminalIdentity($i));
+dx_check($s0bRow($prepared['action_id'])['state']==='cancelled','S0b: the approved general command is cancelled before start');
+// 2. A general SYSTEM command is refused at queue, with no row left behind.
+$s0bSystemPoll();
+$i=$terminalInput('system');$i['command']['command']=$s0bGeneral;$s0bReason=null;
+try{$shellSvc('terminal_queue',$i);}catch(DesktopRefused $error){$s0bReason=$error->reason;}
+$s0bLeft=$p->prepare('SELECT COUNT(*) FROM endpoint_shell_actions WHERE run_id=? AND request_key=?');$s0bLeft->execute([$i['run_id'],$i['request_key']]);
+dx_check($s0bReason==='terminal_system_requires_server_identity'&&(int)$s0bLeft->fetchColumn()===0,'S0b: a general SYSTEM command is refused at queue and leaves no action');
+// 3. A ready catalog row whose recorded identity is removed needs a person at claim and start.
+$i=$terminalInput();$prepared=$shellSvc('terminal_queue',$i);
+dx_check($review($i)['state']==='queued','S0b: an ordinary-reviewed catalog check in the user context is ready by itself');
+$p->prepare("UPDATE endpoint_shell_actions SET terminal_json=JSON_REMOVE(terminal_json,'$.server_identity') WHERE action_id=?")->execute([$prepared['action_id']]);
+$grant=$s0bPoll()['terminal'];$command=['action_id'=>$prepared['action_id'],'fingerprint'=>$grant['fingerprint']];
+dx_check($grant['approval_required']===true&&dx_denied(fn()=>$shellNative('terminal_start',$command+['approved'=>false])),'S0b: a stale row without its server identity needs a person at claim and start');
+$shellSvc('terminal_cancel',$terminalIdentity($i));
+// 4. A crafted identity label on general bytes is refused at claim and never delivered.
+$i=$terminalInput();$i['command']['command']=$s0bGeneral;$prepared=$shellSvc('terminal_queue',$i);
+$waiting=$review($i);$i['approved_fingerprint']=$waiting['approval_fingerprint'];
+dx_check($review($i)['state']==='queued','S0b: the general command is approved to ready before its label is changed');
+$p->prepare("UPDATE endpoint_shell_actions SET terminal_json=JSON_SET(terminal_json,'$.server_identity','check:storage') WHERE action_id=?")->execute([$prepared['action_id']]);
+dx_check(!isset($s0bPoll()['terminal'])&&$s0bRow($prepared['action_id'])['state']==='refused','S0b: a crafted server identity that does not rebuild from the bytes is refused at claim');
+// 5. A stale SYSTEM row without its identity is refused at the SYSTEM claim.
+$s0bSystemPoll();
+$i=$terminalInput('system');$prepared=$shellSvc('terminal_queue',$i);
+$waiting=$review($i,$s0bOrdinary);
+dx_check($waiting['state']==='awaiting_approval'&&!isset($s0bSystemPoll()['terminal']),'S0b: an ordinary review never runs a SYSTEM catalog check by itself');
+$i['approved_fingerprint']=$waiting['approval_fingerprint'];
+dx_check($review($i)['state']==='queued','S0b: the exact customer approval makes the SYSTEM catalog check ready');
+$p->prepare("UPDATE endpoint_shell_actions SET terminal_json=JSON_REMOVE(terminal_json,'$.server_identity') WHERE action_id=?")->execute([$prepared['action_id']]);
+dx_check(!isset($s0bSystemPoll()['terminal'])&&$s0bRow($prepared['action_id'])['state']==='refused','S0b: a stale SYSTEM row without a server identity is refused at claim');
+// 6. Input to a running user action waits for exact approval even with an ordinary review and YOLO on.
+$i=$terminalInput();$prepared=$shellSvc('terminal_queue',$i);$review($i);
+$grant=$s0bPoll()['terminal'];$command=['action_id'=>$prepared['action_id'],'fingerprint'=>$grant['fingerprint']];
+dx_check($shellNative('terminal_start',$command+['approved'=>false])['state']==='running','S0b: the catalog check starts by itself in the user context');
+$shellNative('terminal_progress',$command+['progress'=>$command+['state'=>'running','sequence'=>1,'input_sequence'=>0,'exit_code'=>null,'stdout'=>'','stderr'=>'','duration_ms'=>1,'truncated'=>false]]);
+$GLOBALS['yolo_review_reply']=['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'Synthetic ordinary input review.']];
+$stdin=array_intersect_key($i,array_flip(['run_id','conversation_id','origin_channel']))
+    +['action_id'=>$prepared['action_id'],'request_key'=>bin2hex(random_bytes(16)),'chars'=>'synthetic s0b input','authorized_task'=>'Respond to the synthetic terminal.','approved_fingerprint'=>null];
+$waiting=$shellSvc('terminal_input',$stdin);
+dx_check($waiting['state']==='awaiting_approval'&&is_string($waiting['approval_fingerprint'])&&$shellSvc('terminal_preferences',[])['yolo']===true,
+    'S0b: input with an ordinary review and YOLO on still awaits exact approval');
 $settleYolo($command);$GLOBALS['yolo_review_reply']=null;
 echo "PASS $checks cumulative database assertions through personal YOLO preferences, commands and stdin\n";
 
@@ -423,7 +510,8 @@ $i=$terminalInput();$shellSvc('terminal_queue',$i);
 dx_check($shellSvc('terminal_result',$terminalIdentity($i))['state']==='review_pending','lost prepare is reconciled without resending');
 dx_check($shellSvc('terminal_cancel',$terminalIdentity($i))['state']==='cancelled','lost prepare can be cancelled before any claim');
 $audit=json_encode($p->query('SELECT * FROM desktop_interactive_events')->fetchAll());
-dx_check(!str_contains($audit,'synthetic output')&&!str_contains($audit,"Write-Output 'synthetic result'"),'central audit retains identity/hash/outcome without raw command/output');
+// S0b: the fixture command is the storage catalog check; its distinctive class name must not be audited.
+dx_check(!str_contains($audit,'synthetic output')&&!str_contains($audit,'Win32_LogicalDisk')&&!str_contains($audit,'synthetic general result'),'central audit retains identity/hash/outcome without raw command/output');
 // Finished temporary content expires without losing receipts or admitting stale output.
 $readTerminal=static function(string $id)use($p):array{$q=$p->prepare('SELECT * FROM endpoint_shell_actions WHERE action_id=?');$q->execute([$id]);return $q->fetch();};
 $id=$completedCommand['action_id'];$before=$readTerminal($id);
@@ -474,10 +562,18 @@ $p->exec("ALTER TABLE agents ADD agent_uid VARCHAR(36) DEFAULT '77777777-7777-47
 $p->exec('CREATE TABLE scripts(id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,catalog_key VARCHAR(64),body TEXT)');
 require_once $root.'/lib/script_catalog.php';$cleanup='';foreach(mp_builtin_script_catalog() as $entry)if($entry['key']==='maint_component_cleanup')$cleanup=$entry['body'];
 $cleanup=str_replace("\n","\r\n",str_replace(["\r\n","\r"],"\n",$cleanup));
-$i=$terminalInput();$i['command']['command']=$cleanup;$prepared=$shellSvc('terminal_queue',$i);$review($i);
+// S0b: these general commands need the customer's exact approval before they are ready to claim.
+$approvedReview=static function(array $input)use($review):array{
+    $waiting=$review($input);if($waiting['state']!=='awaiting_approval')return $waiting;
+    $input['approved_fingerprint']=$waiting['approval_fingerprint'];return $review($input);
+};
+$i=$terminalInput();$i['command']['command']=$cleanup;$prepared=$shellSvc('terminal_queue',$i);
+dx_check($approvedReview($i)['state']==='queued','S0b: the known cleanup command is approved to ready before the device Stop');
 $before=$readTerminal($prepared['action_id']);$frozen=json_decode(file_get_contents(desktop_transient_directory().'/'.$before['payload_id']),true)['value'];
 $mixedRequest=$terminalInput();$mixedRequest['command']['command']=preg_replace('/\r\n/',"\n",$cleanup,1);
-$mixedQueued=$shellSvc('terminal_queue',$mixedRequest);$review($mixedRequest);$mixedBefore=$readTerminal($mixedQueued['action_id']);
+$mixedQueued=$shellSvc('terminal_queue',$mixedRequest);
+dx_check($approvedReview($mixedRequest)['state']==='queued','S0b: the mixed-newline cleanup command is approved to ready before the device Stop');
+$mixedBefore=$readTerminal($mixedQueued['action_id']);
 $p->prepare("INSERT INTO westy_device_cleanup_stops(tenant_id,agent_id,client_id,customer_id,agent_identity_sha256,stopped,revision,reason,authority_ref,updated_by,updated_at) VALUES(1,1,10,?,?,1,1,'Synthetic owner stopped cleanup.','synthetic-human',1,UTC_TIMESTAMP())")
     ->execute([$shellScope['customer_id'],hash('sha256','77777777-7777-4777-8777-777777777777')]);
 $claim=$shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false]);$after=$readTerminal($prepared['action_id']);
@@ -488,7 +584,7 @@ $claim=$shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_s
 dx_check($claim['state']==='idle'&&!isset($claim['terminal'])&&$mixedAfter['state']==='refused'&&$mixedAfter['terminal_json']===$mixedBefore['terminal_json'],'existing decoded native command also honors Stop for mixed newline encodings without rewriting its fingerprint');
 $fresh=$terminalInput();$fresh['command']['command']=$cleanup;
 dx_check(dx_denied(fn()=>$shellSvc('terminal_queue',$fresh)),'ordinary native admission also honors the same known-cleanup Stop');
-$unrelated=$terminalInput();$unrelated['command']['command']='Get-Date';$allowed=$shellSvc('terminal_queue',$unrelated);$review($unrelated);
+$unrelated=$terminalInput();$unrelated['command']['command']='Get-Date';$allowed=$shellSvc('terminal_queue',$unrelated);$approvedReview($unrelated);
 $claim=$shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false]);
 dx_check($claim['state']==='claimed'&&json_decode($claim['terminal']['payload_json'],true)['command']==='Get-Date','device cleanup Stop permits unrelated native commands through the ordinary delivery path');
 $shellSvc('terminal_cancel',$terminalIdentity($unrelated,$allowed['action_id']));

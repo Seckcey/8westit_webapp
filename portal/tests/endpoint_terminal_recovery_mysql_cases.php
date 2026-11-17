@@ -1,12 +1,13 @@
 <?php
 /** Included after the real v2 database fixture; no provider or endpoint calls. */
-$i=$terminalInput();$i['command']['command']="Write-Output 'lost receipt fixture'";
+// S0b: distinct catalog checks, so ordinary-reviewed user commands still run by themselves.
+$i=$terminalInput();$i['command']['command']=westy_workflow_checks()['memory'];
 $prepared=$shellSvc('terminal_queue',$i);$review($i);
 $claim=$shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME]);
 $command=['action_id'=>$prepared['action_id'],'fingerprint'=>$claim['terminal']['fingerprint']];
 $shellNative('terminal_start',$command+['approved'=>false]);
 $shellSvc('terminal_cancel',$terminalIdentity($i));
-$next=$terminalInput();$next['command']['command']="Write-Output 'independent observation'";
+$next=$terminalInput();$next['command']['command']=westy_workflow_checks()['processes'];
 dx_check(dx_denied(fn()=>$shellSvc('terminal_queue',$next)),'explicit Deny guards new work with an unresolved action');
 $prefs=$shellSvc('terminal_preferences',[]);
 $saved=$shellSvc('terminal_preferences',['revision'=>$prefs['revision'],'restrictions'=>$prefs['restrictions']]);
@@ -41,8 +42,9 @@ $prefs=$shellSvc('terminal_preferences',[]);
 $shellSvc('terminal_preferences',['revision'=>$prefs['revision'],'restrictions'=>$prefs['restrictions'],'execution_guard'=>'allow']);
 $independent=$shellSvc('terminal_queue',$next);
 $evidenceSeen=false;
-$review($next,static function($system,$wire,$schema)use(&$evidenceSeen):array{
-    $data=json_decode($wire,true);$evidenceSeen=count($data['evidence']['prior_unknown_tasks']??[])>0;
+$review($next,static function($system,$wire,$schema)use(&$evidenceSeen,$i):array{
+    // S0b: customer evidence travels as capped untrusted text; the unresolved original command hash must be in it.
+    $data=json_decode($wire,true);$evidenceSeen=str_contains($data['untrusted_data']['fields']['evidence_prior_unknown_tasks']??'',hash('sha256',$i['command']['command']));
     return ['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'Fresh independent observation, not a replay.']];
 });
 dx_check($evidenceSeen,'independent action review receives unresolved outcomes rather than hiding history');

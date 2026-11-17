@@ -23,8 +23,8 @@ test('S0 all staff execution checkpoints use the same decision', () => {
 test('S0 reviewer cannot independently grant staff automation; other products stay scoped', () => {
   for (const name of fs.readdirSync(path.join(root, 'portal/lib')).filter(n => n.endsWith('.php'))) {
     let source = read('portal/lib/' + name);
-    // Explicit S0 exclusions: customer/Companion and desktop control retain their own policy.
-    if (name === 'endpoint_terminal.php') source = source.slice(0, source.indexOf("if(!endpoint_shell_preference($pdo,$row,json_decode($row['actor_scope_json'],true)))return true;"));
+    // Explicit S0 exclusion: desktop control retains its own policy. The customer/Companion
+    // terminal is no longer exempt: S0b put it behind endpoint_terminal_fence.php.
     if (name === 'desktop_control_v2.php' || name === 'westy_autonomy.php') continue;
     assert.doesNotMatch(source, /\['decision'\]\s*===\s*'ordinary'/, name);
   }
