@@ -56,7 +56,10 @@ test('S3 T31 every INSERT site has an explicit stamp decision, including audit f
 test('S3 T24/T29 migration is additive, append-only, and never fabricates human approval', () => {
   assert.equal((migration.match(/CREATE TABLE ai_/g) || []).length, 5);
   assert.equal((migration.match(/CREATE TRIGGER .* SIGNAL SQLSTATE '45000'/g) || []).length, 4);
-  assert.equal((migration.match(/ALGORITHM=INSTANT/g) || []).length, 8);
+  // Eight additive column statements, no hard-coded algorithm or lock, and no backfill of a large table.
+  assert.equal((migration.match(/^ALTER TABLE \w+ ADD COLUMN /gm) || []).length, 8);
+  assert.doesNotMatch(migration, /ALGORITHM\s*=|LOCK\s*=|UPDATE\s+audit_log/i);
+  assert.match(migration, /ADD COLUMN actor_type ENUM\('user','ai_staff','service','system'\) NULL,/);
   assert.doesNotMatch(migration, /DELIMITER|ADD COLUMN IF NOT EXISTS|westy_tenant_sponsors|UPDATE jobs|ALTER TABLE jobs[^;]*FOREIGN KEY/i);
   assert.match(migration, /WHERE t.id=1 AND t.slug='8west'/);
   assert.match(migration, /m.id,'created',NULL/);

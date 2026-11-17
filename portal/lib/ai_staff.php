@@ -4,7 +4,6 @@ declare(strict_types=1);
 // A caller may already hold the stop fence (westy_sponsor.php requires it); never load a second copy.
 if(!function_exists('westy_stop_lock'))require_once __DIR__.'/westy_stop.php';
 
-const AI_STAFF_FIXED_RESERVE = 250000;
 const AI_STAFF_CAP_DEFAULTS = ['case_micro_usd'=>1000000,'client_month_micro_usd'=>20000000,
     'tenant_day_micro_usd'=>10000000,'device_day_actions'=>3,'client_day_actions'=>10,'tenant_day_actions'=>30];
 
@@ -136,7 +135,11 @@ function ai_staff_stamp(PDO $pdo,?int $tenant):?int
     return (int)$actor['id'];
 }
 
-/** Fixed INSERT grammar only. The identity is part of the original INSERT, never a later repair. */
+/** Fixed INSERT grammar only. The identity is part of the original INSERT, never a later repair.
+ * Limit, on purpose: one row, a plain column list, and VALUES made of placeholders and literals. A
+ * function call or anything else with a bracket in VALUES (NOW(), COALESCE(?,?)), a second row, or an
+ * ON DUPLICATE KEY clause is refused with a LogicException for every caller, AI scope or not, so a
+ * writer that outgrows this grammar fails on its first run instead of losing its stamp. */
 function ai_staff_insert(PDO $pdo,string $sql,array $params,?int $tenant=null):PDOStatement
 {
     if(!preg_match('/\A\s*INSERT INTO (westy_alert_workflows|westy_diag_sessions|repair_executions|westy_repair_attempts|automation_runs|endpoint_shell_actions)\s*\(([^)]+)\)\s*VALUES\s*\(([^)]+)\)\s*\z/is',$sql,$m))
@@ -238,7 +241,8 @@ function ai_staff_reserve_amount(array $selection,string $system,string $user,ar
 {
     require_once __DIR__.'/tenant_ai/tenant_ai_contract.php';
     $entry=westy_tenant_ai_catalog()[$selection['provider']??'']['models'][$selection['model']??'']??null;
-    if(!$entry)return ['amount'=>AI_STAFF_FIXED_RESERVE,'fixed'=>true];
+    // A model the catalog cannot price has no honest worst case, so unattended work does not call it.
+    if(!$entry)throw new AiStaffRefused('ai_spend_unavailable');
     $input=strlen($system)+strlen($user)+strlen(json_encode($schema,JSON_THROW_ON_ERROR))+1024;
     if($input>$entry['max_input_tokens']||$output<1||$output>$entry['max_output_tokens'])throw new AiStaffRefused('ai_spend_unavailable');
     $rate=max($entry['rates']['input'],$entry['rates']['cache_write'],$entry['rates']['cache_write_1h']);
@@ -399,13 +403,13 @@ function ai_staff_claim_check(PDO $pdo,array $r):?string
     try{
         $s=tenant_query($pdo,'SELECT * FROM westy_diag_sessions WHERE tenant_id=? AND id=?',[tenant_require(),$r['session_id']])->fetch(PDO::FETCH_ASSOC);
         if(!$s)throw new AiStaffRefused('ai_actor_session');
-        $class=ai_staff_execution_class($pdo,$r);
         $actor=ai_staff_actor_for_session($pdo,$s,true);
         if(!$actor)return empty($r['ai_staff_id'])?null:'ai_actor_changed';
         if($actor['status']!=='active')return 'role_stopped';
         if((int)($r['ai_staff_id']??0)!==(int)$actor['id'])return 'ai_actor_changed';
         $caps=ai_staff_caps($pdo,true);
         ai_staff_spend_check($caps,ai_staff_spend_totals($pdo,(int)$s['id'],isset($r['client_id'])?(int)$r['client_id']:null));
+        $class=ai_staff_execution_class($pdo,$r);
         if($class!=='C0'){
             $day=gmdate('Y-m-d').' 00:00:00';
             // This receipt's own delivery is never counted against it: the native route rechecks a receipt
@@ -482,7 +486,6 @@ function ai_staff_settings_post(PDO $pdo):void
             $values[$key]=$value;
         }
     }elseif($id===false)throw new InvalidArgumentException('Choose a member of this MSP.');
-    require_once __DIR__.'/westy_sponsor.php';$sponsor=westy_sponsor_active($pdo);
     $pdo->beginTransaction();$member=null;
     try{
         if($action==='ai_staff_caps'){
@@ -498,8 +501,8 @@ function ai_staff_settings_post(PDO $pdo):void
             tenant_query($pdo,'UPDATE ai_staff_members SET status=?,stopped_by=?,stopped_at=?,stop_reason=?,updated_at=? WHERE tenant_id=? AND id=?',
                 [$stop?'stopped':'active',$stop?$user['id']:null,$stop?$now:null,$stop?'Stopped by a signed-in staff member':null,$now,tenant_require(),$id]);
             ai_staff_event($pdo,(int)$id,$stop?'stopped':'resumed',(int)$user['id'],$stop?'Signed-in Stop':'Signed-in Resume; queue and intake stay stopped');
-            $member['on_behalf_of_user_id']=$sponsor['user_id']??null;
-            ai_staff_action($pdo,$member,'recorded',$action,['actor_user_id'=>(int)$user['id']]);
+            // A person's Stop or Resume is their own act: the member history and the audit trail record it.
+            // ai_actions holds only what AI staff did.
             mp_audit_write($pdo,tenant_require(),(int)$user['id'],null,$stop?'ai_staff_stop':'ai_staff_resume','member='.$id,'',true);
         }
         $pdo->commit();

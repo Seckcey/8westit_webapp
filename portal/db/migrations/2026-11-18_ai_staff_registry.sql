@@ -1,4 +1,8 @@
 -- S3. Ship with the role-aware code. Do not rerun completed ALTER statements.
+-- No ALGORITHM clause: MySQL picks the cheapest way each table allows.
+-- No backfill: audit_log rows written before this file keep actor_type NULL, and a reader takes
+-- NULL to mean a person when user_id is set and Milepost itself when it is not. Every row
+-- written after this file names its actor.
 SET NAMES utf8mb4;
 SET time_zone = '+00:00';
 CREATE TABLE ai_staff_members (
@@ -71,16 +75,15 @@ CREATE TRIGGER ai_actions_no_update BEFORE UPDATE ON ai_actions FOR EACH ROW SIG
 CREATE TRIGGER ai_actions_no_delete BEFORE DELETE ON ai_actions FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='AI action history is append-only';
 CREATE TRIGGER ai_staff_events_no_update BEFORE UPDATE ON ai_staff_member_events FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='AI member history is append-only';
 CREATE TRIGGER ai_staff_events_no_delete BEFORE DELETE ON ai_staff_member_events FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='AI member history is append-only';
-ALTER TABLE audit_log ADD COLUMN actor_type ENUM('user','ai_staff','service','system') NOT NULL DEFAULT 'user', ADD COLUMN ai_staff_id BIGINT UNSIGNED NULL, ADD COLUMN on_behalf_of_user_id INT UNSIGNED NULL, ALGORITHM=INSTANT;
-ALTER TABLE westy_alert_workflows ADD COLUMN ai_staff_id BIGINT UNSIGNED NULL, ALGORITHM=INSTANT;
-ALTER TABLE westy_diag_sessions ADD COLUMN ai_staff_id BIGINT UNSIGNED NULL, ALGORITHM=INSTANT;
-ALTER TABLE repair_executions ADD COLUMN ai_staff_id BIGINT UNSIGNED NULL, ALGORITHM=INSTANT;
-ALTER TABLE westy_repair_attempts ADD COLUMN ai_staff_id BIGINT UNSIGNED NULL, ALGORITHM=INSTANT;
-ALTER TABLE automation_runs ADD COLUMN ai_staff_id BIGINT UNSIGNED NULL, ALGORITHM=INSTANT;
-ALTER TABLE endpoint_shell_actions ADD COLUMN ai_staff_id BIGINT UNSIGNED NULL, ALGORITHM=INSTANT;
-ALTER TABLE jobs ADD COLUMN created_by_ai_staff_id BIGINT UNSIGNED NULL, ALGORITHM=INSTANT;
-ALTER TABLE audit_log ADD INDEX ix_audit_actor(tenant_id,actor_type,on_behalf_of_user_id,created_at), ALGORITHM=INPLACE, LOCK=NONE;
-UPDATE audit_log SET actor_type='system' WHERE user_id IS NULL;
+ALTER TABLE audit_log ADD COLUMN actor_type ENUM('user','ai_staff','service','system') NULL, ADD COLUMN ai_staff_id BIGINT UNSIGNED NULL, ADD COLUMN on_behalf_of_user_id INT UNSIGNED NULL;
+ALTER TABLE westy_alert_workflows ADD COLUMN ai_staff_id BIGINT UNSIGNED NULL;
+ALTER TABLE westy_diag_sessions ADD COLUMN ai_staff_id BIGINT UNSIGNED NULL;
+ALTER TABLE repair_executions ADD COLUMN ai_staff_id BIGINT UNSIGNED NULL;
+ALTER TABLE westy_repair_attempts ADD COLUMN ai_staff_id BIGINT UNSIGNED NULL;
+ALTER TABLE automation_runs ADD COLUMN ai_staff_id BIGINT UNSIGNED NULL;
+ALTER TABLE endpoint_shell_actions ADD COLUMN ai_staff_id BIGINT UNSIGNED NULL;
+ALTER TABLE jobs ADD COLUMN created_by_ai_staff_id BIGINT UNSIGNED NULL;
+ALTER TABLE audit_log ADD INDEX ix_audit_actor(tenant_id,actor_type,on_behalf_of_user_id,created_at);
 INSERT INTO ai_staff_members(tenant_id,role_key,display_name,actor_key,created_by)
  SELECT t.id,r.role_key,r.display_name,CONCAT('ai-staff:',t.slug,':',r.role_key,':1'),NULL
  FROM tenants t CROSS JOIN (

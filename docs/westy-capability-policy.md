@@ -25,9 +25,9 @@ Default caps are $1 per case, $20 per client per UTC month and $10 per workspace
 per UTC day, plus 3 fixes per device, 10 per client and 30 per workspace per UTC
 day. Read-only checks do not consume fix counts. Administrators edit the caps on
 the page, with spend caps in dollars up to $1,000; configuration overrides can
-only lower them. A model outside the catalog cannot be priced, so each of its
-calls reserves a fixed $0.25 that is never settled down: about four calls fit
-under the default $1 case cap before the case is handed to a technician. Every unattended model call
+only lower them. A model outside the pricing catalog has no honest worst-case
+cost, so AI staff do not call it: the case is handed to a technician with the
+reason `ai_spend_unavailable`. A person's own chat is not affected. Every unattended model call
 reserves its maximum priced cost before contacting its provider. Unknown usage
 continues to count at the full reserve. A cap refusal closes the session for a
 technician; it does not retry on every tick. A nonpositive `ai.rate_limit` prevents

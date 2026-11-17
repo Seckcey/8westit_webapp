@@ -49,7 +49,7 @@ foreach(['8west','different'] as $slug){
         $afterSession=$pdo->query('SELECT * FROM westy_diag_sessions')->fetch();$stamp=$afterSession['ai_staff_id'];unset($afterSession['ai_staff_id']);
         s3m_check($stamp===null&&$afterSession===$beforeSession,'T1 preexisting session is not retroactively stamped');
         $audit=$pdo->query('SELECT actor_type,ai_staff_id,on_behalf_of_user_id FROM audit_log ORDER BY id')->fetchAll();
-        s3m_check($audit===[['actor_type'=>'user','ai_staff_id'=>null,'on_behalf_of_user_id'=>null],['actor_type'=>'system','ai_staff_id'=>null,'on_behalf_of_user_id'=>null]],'T1 audit backfill preserves human versus system');
+        s3m_check($audit===[['actor_type'=>null,'ai_staff_id'=>null,'on_behalf_of_user_id'=>null],['actor_type'=>null,'ai_staff_id'=>null,'on_behalf_of_user_id'=>null]],'T1 audit backfill preserves human versus system');
         $fkQuery->execute([$schema]);$afterFks=array_values(array_filter($fkQuery->fetchAll(),static fn(array $fk):bool=>in_array($fk['TABLE_NAME'],$oldTables,true)));
         $beforeFks=array_values(array_filter($beforeFks,static fn(array $fk):bool=>in_array($fk['TABLE_NAME'],$oldTables,true)));
         s3m_check($afterFks===$beforeFks,'T1 no foreign key added to a hot existing table');

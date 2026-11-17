@@ -70,7 +70,11 @@ function mp_audit_actor_where(array $filters,bool $installed):array
 {
     $where='';$params=[];
     if($filters['actor_type']!==null){
-        if($installed){$where.=' AND actor_type = ?';$params[]=$filters['actor_type'];}
+        // Rows written before the registry have no actor_type: a person when user_id is set, Milepost when not.
+        if($installed&&$filters['actor_type']==='ai_staff'){$where.=' AND actor_type = ?';$params[]='ai_staff';}
+        elseif($installed)$where.=$filters['actor_type']==='user'
+            ?" AND (actor_type = 'user' OR (actor_type IS NULL AND user_id IS NOT NULL))"
+            :" AND (actor_type = 'system' OR (actor_type IS NULL AND user_id IS NULL))";
         else $where.=match($filters['actor_type']){'user'=>' AND user_id IS NOT NULL','system'=>' AND user_id IS NULL',default=>' AND 1=0'};
     }
     if($filters['on_behalf_of_user_id']!==null){

@@ -40,8 +40,8 @@ ai_staff_insert($p,"INSERT INTO westy_diag_sessions(tenant_id,user_id,agent_id,p
 s3_check($p->query('SELECT ai_staff_id FROM westy_diag_sessions ORDER BY id DESC LIMIT 1')->fetchColumn()===null,'T10 later human INSERT remains unstamped');
 $bound=ai_staff_reserve_amount($selection,'system','user',['type'=>'object'],8000);
 s3_check($bound['amount']>0&&!$bound['fixed'],'T14 catalog price includes complete input and output bound');
-$unknown=ai_staff_reserve_amount(['provider'=>'synthetic','model'=>'unknown'],'','',[],8000);
-s3_check($unknown===['amount'=>AI_STAFF_FIXED_RESERVE,'fixed'=>true],'T15 unknown model reserves the fixed amount');
+$unpriced=null;try{ai_staff_reserve_amount(['provider'=>'synthetic','model'=>'unknown'],'','',[],8000);}catch(AiStaffRefused $e){$unpriced=$e->getMessage();}
+s3_check($unpriced==='ai_spend_unavailable','T15 a model the catalog cannot price is refused, never given a guessed reserve');
 $usage=['input'=>100,'cached_input'=>0,'cache_write'=>0,'cache_write_1h'=>0,'output'=>100];
 $receipt=['provider'=>'openai','model'=>'gpt-6-luna','usage'=>$usage,'cost_micro_usd'=>60];
 $id=ai_staff_spend_reserve($p,$actor,$selection,'planner',$bound);
@@ -52,10 +52,14 @@ ai_staff_spend_settle($p,$id,$receipt);
 s3_check(ai_staff_spend_totals($p,11,10)['case_micro_usd']===60,'T14 known cost replaces reserve');
 ai_staff_spend_settle($p,$id,array_replace($receipt,['cost_micro_usd'=>0,'usage'=>array_fill_keys(array_keys($usage),0)]));
 s3_check(ai_staff_spend_totals($p,11,10)['case_micro_usd']===60,'T14 settlement is one-way');
-$fixed=ai_staff_spend_reserve($p,$actor,['provider'=>'synthetic','model'=>'unknown'],'reviewer',$unknown);
-ai_staff_spend_settle($p,$fixed,['provider'=>'synthetic','model'=>'unknown','usage'=>$usage,'cost_micro_usd'=>0]);
-s3_check((int)$p->query('SELECT reserve_micro_usd FROM ai_spend_ledger WHERE id='.$fixed)->fetchColumn()===AI_STAFF_FIXED_RESERVE
-    &&$p->query('SELECT settled_at FROM ai_spend_ledger WHERE id='.$fixed)->fetchColumn()===null,'T15 unpriced model never settles down');
+// H1 the same unattended call: a priced model reaches the provider once, an unpriced one never does.
+$h1Calls=0;$h1Spy=static function()use(&$h1Calls):array{$h1Calls++;return ['ok'=>true,'data'=>[]];};
+$h1Rows=static fn():int=>(int)$p->query('SELECT COUNT(*) FROM ai_spend_ledger')->fetchColumn();
+$h1Before=$h1Rows();
+$h1Priced=ai_staff_scope($p,$actor,static fn()=>ai_staff_complete($p,'planner','system','user',['type'=>'object'],$selection,$h1Spy));
+s3_check(($h1Priced['ok']??false)===true&&$h1Calls===1&&$h1Rows()===$h1Before+1,'H1 control: a priced model is reserved and called once');
+$h1Unpriced=ai_staff_scope($p,$actor,static fn()=>ai_staff_complete($p,'planner','system','user',['type'=>'object'],['provider'=>'synthetic','model'=>'unknown'],$h1Spy));
+s3_check($h1Unpriced===['ok'=>false,'ai_staff_refusal'=>'ai_spend_unavailable']&&$h1Calls===1&&$h1Rows()===$h1Before+1,'H1 an unpriced model is refused before the provider, with no reservation');
 $calls=0;$provider=static function()use(&$calls,$p):array{s3_check(!$p->inTransaction(),'T16 provider called after reserve commit');$calls++;return ['ok'=>true,'data'=>[]];};
 $call=static fn()=>ai_staff_scope($p,$actor,static fn()=>ai_staff_complete($p,'planner','system','user',['type'=>'object'],$selection,$provider));
 foreach(['case_micro_usd'=>'ai_cap_case','client_month_micro_usd'=>'ai_cap_client','tenant_day_micro_usd'=>'ai_cap_tenant'] as $key=>$reason){
@@ -107,4 +111,13 @@ s3_throws(static fn()=>ai_staff_scope($p,$actor,static fn()=>null),'T11 control:
 $tenant=1;
 s3_check((int)$p->query('SELECT COUNT(*) FROM westy_diag_sessions')->fetchColumn()===$humanRows+1
     &&$p->query('SELECT ai_staff_id FROM westy_diag_sessions ORDER BY id DESC LIMIT 1')->fetchColumn()===null,'T10 unscoped writer needs no tenant of its own and stays unstamped');
+// L5 the stamping seam accepts one plain row only, and says so loudly for every caller.
+foreach(["INSERT INTO westy_diag_sessions(tenant_id,user_id,agent_id,problem,status,permission_snapshot,created_at) VALUES(?,?,?,?,'active',?,NOW())",
+    "INSERT INTO westy_diag_sessions(tenant_id,user_id,agent_id,problem,status,permission_snapshot) VALUES(?,?,?,?,'active',?),(?,?,?,?,'active',?)",
+    "INSERT INTO westy_diag_sessions(tenant_id,user_id,agent_id,problem,status,permission_snapshot) VALUES(?,?,?,?,'active',?) ON DUPLICATE KEY UPDATE problem=problem",
+    "INSERT INTO users(tenant_id) VALUES(?)"] as $outside){
+    $refused=null;try{ai_staff_insert($p,$outside,[1,7,1,'Outside the grammar','ask']);}catch(Throwable $e){$refused=$e;}
+    s3_check($refused instanceof LogicException,'L5 a writer outside the reviewed grammar is refused before it runs');
+}
+s3_check((int)$p->query("SELECT COUNT(*) FROM westy_diag_sessions WHERE problem='Outside the grammar'")->fetchColumn()===0,'L5 a refused writer inserted nothing');
 echo 'PASS '.$checks.' S3 hermetic checks'.PHP_EOL;

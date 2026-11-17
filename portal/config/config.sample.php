@@ -678,7 +678,7 @@ return [
         // Server-side abuse/cost protection: a per-user sliding window over the audit log, shared by
         // generate + analyze. Throttled requests get HTTP 429 BEFORE any provider call. rate_limit = 0
         // disables the limit — WARNING: that removes the cost cap; leave it set in production.
-        'rate_limit'      => 20,             // max generate+analyze per user per window (0 = unlimited)
+        'rate_limit'      => 20,             // max generate+analyze per user per window (0 = unlimited for people, and STOPS unattended AI staff work)
         'rate_window_min' => 60,             // sliding window, minutes
 
         // DEV/TEST ONLY. Leave false in production. When true AND provider is 'stub', the Assistant returns

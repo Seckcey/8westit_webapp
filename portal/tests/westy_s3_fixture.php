@@ -2,7 +2,7 @@
 /** Disposable MySQL fixtures only. Never loaded by an application entry point. */
 declare(strict_types=1);
 if(PHP_SAPI!=='cli')exit(2);
-const S3_FIXTURE_SHELL_STATEMENT="ALTER TABLE endpoint_shell_actions ADD COLUMN ai_staff_id BIGINT UNSIGNED NULL, ALGORITHM=INSTANT;";
+const S3_FIXTURE_SHELL_STATEMENT="ALTER TABLE endpoint_shell_actions ADD COLUMN ai_staff_id BIGINT UNSIGNED NULL;";
 /** After a suite installs endpoint_shell_v1.sql: the registry's column on its actions table. Idempotent. */
 function s3_fixture_shell(PDO $pdo):void
 {

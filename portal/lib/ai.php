@@ -309,7 +309,9 @@ function ai_type($key): ?array
 
 /**
  * Per-user sliding-window rate check (server-side abuse/cost protection; independent of the frontend).
- * generate + analyze share one budget, counted from the existing audit_log. `rate_limit` <= 0 disables it.
+ * generate + analyze share one budget, counted from the existing audit_log. `rate_limit` <= 0 disables it
+ * for a person's own requests. Once the AI staff registry is installed, `rate_limit` <= 0 also STOPS
+ * unattended AI work: AI staff make no model calls and open no automatic queues (lib/ai_staff.php).
  * Phase 6.3 §7: 'assistant_diag' provider turns count toward the same budget (the diagnostics loop
  * driver counts its turns exactly like chat turns; the chat endpoint's own check does likewise).
  */
