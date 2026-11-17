@@ -324,9 +324,17 @@ check(in_array(westy_queue_get($p,$q['id'])['status'],['stopping','stopped'],tru
     &&(int)$p->query('SELECT changed_by FROM westy_automatic_intake WHERE tenant_id=1')->fetchColumn()===2,'T34 control: the same tick stops the queue once that person may stop it');
 
 // T30 exact same authorized job mint outside and inside a staff scope.
-$resetS3();$p->exec("UPDATE agents SET capabilities_json='[\"powershell_jobs\",\"action_host_isolate\"]' WHERE id=3");
-$human=mp_job_insert($p,3,1,'host_isolate','{}');check($human>0,'T30 authorized human job type positive control');
-$a=ai_staff_member($p,'l1_tech');$reason=null;
-try{ai_staff_scope($p,$a,static fn()=>mp_job_insert($p,3,1,'host_isolate','{}'));}catch(AiStaffRefused $e){$reason=$e->getMessage();}
-check($reason==='ai_job_type'&&(int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===1,'T30 staff allowlist refuses at canonical job writer');
+// Every job type the product knows except the two diagnostic transports, the isolation types included.
+$resetS3();$otherTypes=array_values(array_diff(array_keys(mp_job_requirements()),['powershell','cmd']));
+check(count($otherTypes)>=2,'T30 the product has job types beyond the two AI staff may mint');
+$human=0;$controlType=null;
+foreach($otherTypes as $type){try{$human=mp_job_insert($p,3,1,$type,'{}');$controlType=$type;break;}catch(Throwable){}}
+check($human>0,'T30 authorized human job type positive control');
+$jobsBefore=(int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn();$a=ai_staff_member($p,'l1_tech');
+foreach($otherTypes as $type){
+    $reason=null;
+    try{ai_staff_scope($p,$a,static fn()=>mp_job_insert($p,3,1,$type,'{}'));}catch(AiStaffRefused $e){$reason=$e->getMessage();}
+    check($reason==='ai_job_type','T30 staff allowlist refuses '.($type===$controlType?'the type a person just minted':'a non-diagnostic type').' at the canonical job writer');
+}
+check((int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===$jobsBefore,'T30 no refused type minted a job');
 echo "S3 MySQL checks complete: $pass total fixture and S3 assertions.\n";

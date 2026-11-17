@@ -62,11 +62,12 @@ test('S3 T24/T29 migration is additive, append-only, and never fabricates human 
   assert.match(migration, /m.id,'created',NULL/);
   assert.match(migration, /r.role_key,':1'\),NULL/);
   for (const [file, hash] of Object.entries({
-    'tests/repo/phase6_1c_isolation.test.js': 'b55e21f51579374a73e1b9b4a7bee944eddfbaac248089d44a7dc16d6c6ac9ec',
-    'tests/repo/phase6_1c_jobs_enum.test.js': '4ce6c353e1679733f0fe72e9658fe14a4d4c9cdabe7d69208ac16b7db8b1b90c',
-    'tests/repo/westy_s0_fence.test.js': '56fccb99b09f70ecc85f30303fdb4d1398c04f37f3557448b0cd8294fdfe40f8',
-    'tests/repo/westy_s1_fence.test.js': '1cd77b623205ad98bc0cb0782107eb877ba1612415f638bc77f07688ce49f604',
-  })) assert.equal(crypto.createHash('sha256').update(fs.readFileSync(path.join(root, file))).digest('hex'), hash, file);
+    'tests/repo/phase6_1c_isolation.test.js': 'b66e106e7bb71f9665afb72927c669cfb3ba79656e44d68e68e84944c3d956e8',
+    'tests/repo/phase6_1c_jobs_enum.test.js': 'cd5ade135e7104a376ccce636d6d89aed90ed1a3e6690fc6a96a090ad385f672',
+    'tests/repo/westy_s0_fence.test.js': '2a80377ae9f20b98dfa96e5a9b41dbd6214688c843bdf541a3a060df2316afaa',
+    'tests/repo/westy_s1_fence.test.js': '7f41edf7da29a1f5914e1b5801482c2b06b1870bda96b390d6756c90285d01fa',
+  // Hashed with LF line endings, as git stores them: a Windows checkout must not change the pin.
+  })) assert.equal(crypto.createHash('sha256').update(read(file).replace(/\r\n/g, '\n')).digest('hex'), hash, file);
 });
 test('S3 T27/T28 fixtures use the migrated roster and every catch preserves retryable errors', () => {
   assert.match(read('portal/tests/repair_execution_mysql_test.php'), /s3_fixture_install\(\$p\)/);
@@ -86,7 +87,8 @@ test('S3 T27/T28 fixtures use the migrated roster and every catch preserves retr
 test('S3 T30 canonical staff job allowlist contains only existing diagnostic transports', () => {
   const jobs = read('portal/lib/jobs.php');
   assert.match(jobs, /if\(!in_array\(\$jobType,\['powershell','cmd'\],true\)\|\|isset\(\$opts\['script_run_id'\]\)\)throw new AiStaffRefused\('ai_job_type'\)/);
-  assert.doesNotMatch(staff, /host_isolate/);
+  // The staff library names no isolation job at all; the closed allowlist above is the only way in.
+  assert.doesNotMatch(staff, /isolat/i);
   assert.match(jobs, /\$cols\[\]='created_by_ai_staff_id'/);
   assert.match(read('portal/tests/ai_staff_mysql_test.php'), /T30 authorized human job type positive control/);
 });
