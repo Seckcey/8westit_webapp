@@ -255,7 +255,10 @@ function westy_queue_open_for(PDO $pdo, array $user): ?string
 
 function westy_queue_control(PDO $pdo, string $id, int $uid, string $role, string $action, ?int $itemId = null): void
 {
-    if($action==='stop'&&$pdo->inTransaction())throw new LogicException('Queue Stop must own its commit before cancellation');
+    // A Stop must never be refused. Inside a caller's transaction it still records the Stop there,
+    // and the cancel sweep is left to cron: it needs its own transactions (ST-8) and cannot run
+    // before the caller commits. The API never calls this inside a transaction.
+    $nested=$pdo->inTransaction();
     mp_active_tenant_write($pdo, tenant_require(), static function () use ($pdo,$id,$uid,$role,$action,$itemId): void {
         $q = westy_queue_get($pdo,$id);
         if (!$q) throw new InvalidArgumentException('Queue not found.');
@@ -301,6 +304,7 @@ function westy_queue_control(PDO $pdo, string $id, int $uid, string $role, strin
         westy_queue_event($pdo,$q,$action,'none',$uid);
     });
     if($action==='stop'){
+        if($nested)return; // westy_queue_tick retries the cancel for every stopping item.
         try{
             require_once __DIR__.'/westy_stop.php';
             westy_stop_cancel_queue($pdo,$id,$uid);
