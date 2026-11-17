@@ -186,9 +186,10 @@ function westy_diag_turn_normalize($data): array
         ]];
     }
 
-    $script = $script ?? '';
-    // Whitespace is part of an exact script identity and of the human-approved hash.
-    if (trim($script) === '') return ['ok' => false, 'error' => 'done=false without a probe_script', 'turn' => null];
+    // Outer whitespace is dropped once, here. Everything after this point (the identity match, the
+    // stored hash, the approval and the bytes sent to the device) sees the same trimmed script.
+    $script = $script === null ? '' : trim($script);
+    if ($script === '') return ['ok' => false, 'error' => 'done=false without a probe_script', 'turn' => null];
     if (mb_strlen($script) > 8192) return ['ok' => false, 'error' => 'probe_script exceeded 8192 characters', 'turn' => null];
     if(str_starts_with($script,'[')){
         require_once __DIR__.'/endpoint_shell_policy.php';

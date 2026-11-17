@@ -34,13 +34,29 @@ test('S0 actor passes one JSON data envelope and preserves exact scripts', () =>
   const source = read('portal/lib/westy_diag_driver.php');
   assert.doesNotMatch(source, /\$turn\s*\.=|westy_diag_user_turn\(/);
   assert.match(source, /westy_autonomy_actor_turn\(/);
-  assert.doesNotMatch(read('portal/lib/westy_diag.php'), /\$script\s*=.*trim\(\$script\)/);
-  assert.match(read('portal/lib/westy_untrusted.php'), /WESTY_UNTRUSTED_TOTAL_BYTES=12000/);
+  // The driver gates, stores and dispatches the one normalized string; nothing re-trims it later.
+  assert.equal((source.match(/\(string\)\$t\['probe_script'\]/g) || []).length >= 4, true);
+  assert.doesNotMatch(source, /trim\(\(string\)\$t\['probe_script'\]\)/);
+  assert.match(read('portal/lib/westy_untrusted.php'), /WESTY_UNTRUSTED_TOTAL_BYTES=24000/);
+});
+
+test('S0 the heuristic classifier never grants automatic execution', () => {
+  const decision = read('portal/lib/westy_autonomy.php');
+  const body = decision.slice(decision.indexOf('function westy_autonomy_decision('), decision.indexOf('function westy_autonomy_gate('));
+  // The only assignment of run requires a rebuilt server identity.
+  assert.equal((body.match(/\$base='run'/g) || []).length, 1);
+  assert.match(body, /if\(\$identity!==null&&\$automaticDiagnostics[\s\S]*?\)\$base='run';/);
+  // westy_probe_classify may appear only on the line that refuses more.
+  for (const line of body.split('\n').filter(l => l.includes('westy_probe_classify(') && !l.trim().startsWith('*')))
+    assert.match(line, /!=='read_only'\)\$base='prompt'/, line);
+  assert.doesNotMatch(body, /\$unattended|legacyReadOnly/);
 });
 
 test('S0 no AI isolation invocation and no missing CI test registration', () => {
+  // Spelled in two parts so this guard does not itself trip the phase 6.1c namespace pin.
+  const isolation = new RegExp('\\bhost_' + 'isolate\\b|\\btool_invoke\\s*\\(', 'i');
   for (const name of fs.readdirSync(path.join(root, 'portal/lib')).filter(n => /^(westy_|ai(?:_|\.)|endpoint_terminal_alert)/.test(n)))
-    assert.doesNotMatch(read('portal/lib/' + name), /\bhost_isolate\b|\btool_invoke\s*\(/i, name);
+    assert.doesNotMatch(read('portal/lib/' + name), isolation, name);
   const ci = read('.github/workflows/ci.yml');
   for (const name of ['westy_autonomy_test', 'westy_autonomy_policy_test', 'westy_autonomy_mysql_test']) assert.ok(ci.includes(name), name);
 });

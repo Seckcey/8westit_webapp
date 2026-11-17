@@ -23,46 +23,66 @@ Completed commands alone do not establish recovery of the reported problem.
 
 ### S0 automatic execution fence
 
-This is the source contract, not evidence of production activation. A session is
-attended only when database rows prove it has neither an alert workflow nor a
-queue item. Staff-started alerts remain unattended; missing storage or a failed
-lookup also means unattended. Permission level is not evidence of human presence.
+This is the source contract, not evidence of production activation.
 
-Unattended probes run only as byte-exact server catalog checks or validated,
-recompiled diagnostic plans. Existing server-built `assess` and `recheck_updates`
-stages are rebuilt and compared too. A model's catalog/stage label, hypothesis,
-classification or `ordinary` review cannot establish identity. Recipes retain
+**What runs without a human.** In every staff session, attended or not, a command
+runs automatically only when the server can rebuild its exact bytes:
+
+- a `westy_workflow_checks` catalog entry;
+- a validated diagnostic plan that recompiles to the same bytes;
+- the server-built `assess` and `recheck_updates` stages;
+- the server-built `install_updates` stage, only with the setting below.
+
+A model's catalog or stage label, hypothesis, `ordinary` review or read-only
+classification is never an identity. The read-only classifier is a heuristic that
+labels real changes read-only (a redirect to a file, a bare executable path, a
+static .NET process start), so it can only refuse more, never allow. Recipes keep
 their existing dispatcher, scope and approval rules: only the already permitted
-Defender signature recipe can be automatic; Spooler and cleanup still prompt.
+Defender signature recipe is automatic; Spooler and cleanup still prompt.
 
-Other unattended scripts, including read-only scripts, require the existing
-single-use human approval of their exact hash for that session and computer.
-Model-written mutating or unknown commands also prompt in standalone attended
-staff sessions, including YOLO. The compatibility output
-`dangerous_actions_require_approval` remains true and cannot disable this floor.
-Decision, reservation, delivery claim, native start and queue checks reuse the
-same rule. Missing native reviews do not fall through to legacy automation.
+**Everything else needs one exact approval.** Any other script, read-only ones
+included, waits for a human to approve that exact hash, once, for that session and
+computer. YOLO does not change this. `dangerous_actions_require_approval` stays in
+the policy output as true, and no stored value can switch it off.
 
-`install_updates` is class **C2-updates**. The **Automatic Windows and driver
-updates** tenant setting defaults off, including stored 12-, 11- and 8-key policy
-shapes and installations without policy storage. Off means exact approval is
-required; assessment/recheck remain available. Enabling it retains current review,
-runtime, identity, busy-installer and other execution conditions. No client policy
-is added in S0, and scripts merely claiming to be an update stage do not qualify.
+**The review can only tighten.** The independent review can turn run into prompt
+or refuse. It cannot turn prompt into run, and a missing or failed review prompts.
 
-Actor and staff-reviewer requests put device output, alert/problem text, prior
-hypotheses, case recall and adaptive facts in one structured `untrusted_data`
-field. Text is scrubbed of controls, escape sequences and invisible formatting,
-bounded to 4,000 bytes per field and 12,000 text bytes overall, with newest probe
-evidence first. Truncated reviewer evidence requires approval. Script bytes and
-their approval hashes are never sanitized or trimmed.
+**Checked five times.** The decision, the reservation, the delivery claim, the
+native start and the queue all call the same rule with fresh policy. A saved row
+that says `auto` with an `ordinary` review is refused at each point unless its
+bytes are a server identity. A terminal device with no saved review does not fall
+back to the older automatic route.
 
-The added capability and changed assistant material invalidate previous policy
-hashes/reviews. Release with the queue stopped/drained and expect renewed assistant
-approval and exact-action approvals. Keep tenant 1 automatic diagnostics off until
-the coordinator and Fable reviews, CI, and live acceptance pass. S0 does not change
-customer/Companion or desktop-control execution policy, create migrations, or add
-delivery Stop/sponsor work from later slices.
+**Updates are class C2-updates.** The **Automatic Windows and driver updates**
+tenant setting defaults off, for stored 12-, 11- and 8-key policies and for
+installations without policy storage. Off means Westy never installs by itself:
+
+- a session with an alert workflow or a queue item is unattended, so the install
+  stage is skipped, the case carries on with the original symptom, and the pending
+  updates go in the report;
+- a standalone staff session shows the exact install script for approval.
+
+The assessment and recheck still run. A session counts as attended only when
+database rows prove it has neither a workflow nor a queue item; staff-started
+alerts, missing storage and failed lookups all count as unattended. The permission
+level is not evidence that anyone is watching. Per-client policy arrives in S4.
+
+**Device text is data.** Actor and reviewer requests carry device output, alert
+and problem text, earlier hypotheses, case recall and update facts in one
+`untrusted_data` field, apart from the instructions. Text is stripped of control
+characters, escape sequences and invisible formatting, and capped at 4,000 bytes
+per field and 24,000 bytes in total. The problem, the device and the short trail
+of every probe are kept first, then results newest first. Over-long evidence is
+cut and marked. Script bytes and their approval hashes are never altered.
+
+**Release.** The new capability and the changed prompts change the policy and
+assistant fingerprints, so saved reviews, pending approvals and the assistant
+approval made before the release go stale and must be renewed. Release with the
+queue stopped or drained. Keep tenant 1 automatic diagnostics off until review,
+CI and live acceptance pass. S0 does not change customer/Companion or
+desktop-control execution, adds no migration, and leaves the delivery Stop and
+sponsor work to later slices.
 
 ### One update-first investigation
 

@@ -335,6 +335,17 @@ function westy_adaptive_opportunities(array $assessment):array
     usort($out,static fn(array $a,array $b):int=>$a['priority']<=>$b['priority']);return $out;
 }
 
+/** Pure: drop a planned install and tell the model, in server words, to carry on without it.
+ * The facts and staff recommendations stay; no stage or turn remains, so nothing is dispatched.
+ */
+function westy_adaptive_without_install(array $plan):array
+{
+    if(($plan['stage']['name']??null)!=='install_updates')return $plan;
+    return ['context'=>$plan['context']??'','opportunities'=>$plan['opportunities']??[],'instructions'=>[
+        'The current scan lists '.count($plan['stage']['updates']).' applicable Windows or driver update(s), but automatic update installation is turned off for this workspace. '
+        .'Do not install updates and do not start any updater. Continue with the original symptom, and name the pending updates in your report as a recommendation for staff.']];
+}
+
 function westy_adaptive_plan(PDO $pdo,array $session,array $agent):?array
 {
     if(!str_contains(strtolower((string)($agent['os_name']??'')),'windows')
@@ -344,6 +355,14 @@ function westy_adaptive_plan(PDO $pdo,array $session,array $agent):?array
     $plan=westy_adaptive_reduce($history);
     if(($plan['stage']['name']??null)==='install_updates'&&westy_adaptive_active_update($pdo,(int)$session['agent_id'])!==null)
         $plan=['context'=>$plan['context'],'waiting'=>'A Windows update is already queued or running on this computer. This case will continue after that update returns its result.'];
+    if(($plan['stage']['name']??null)==='install_updates'){
+        // C2-updates. With automatic_updates off, an attended session keeps the exact-approval card.
+        // An unattended one does not propose the install at all: nobody is watching for a card, and
+        // a parked or declined card would end the case before the real symptom was ever looked at.
+        require_once __DIR__.'/westy_autonomy.php';
+        if(!westy_policy_allows($pdo,'automatic_updates')&&westy_autonomy_unattended($pdo,(int)$session['id']))
+            $plan=westy_adaptive_without_install($plan);
+    }
     $plan['history']=$history;
     // Read effective policy now; a failed policy read is explicitly unknown.
     try{

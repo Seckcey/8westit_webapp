@@ -5,7 +5,11 @@ require_once __DIR__.'/westy_workflow_policy.php';
 require_once __DIR__.'/westy_probe_policy.php';
 require_once __DIR__.'/westy_adaptive.php';
 
-/** Only proved standalone sessions are attended. Missing storage is uncertainty. */
+/** Only proved standalone sessions are attended. Missing storage is uncertainty.
+ * Attendance never widens what runs automatically (see westy_autonomy_decision). It decides only
+ * how a refused step is handled: an attended session shows an approval card, and an unattended
+ * one skips the update-install stage instead of stranding the case on a card nobody is watching.
+ */
 function westy_autonomy_unattended(PDO $pdo,int $sid):bool
 {
     try{
@@ -55,24 +59,31 @@ function westy_autonomy_review_gate(string $base,?array $review):string
     return $base==='run'&&($review['decision']??null)==='ordinary'&&($review['review_available']??false)===true?'run':'prompt';
 }
 
-/** The only automatic decision. No caller-supplied class or catalog key is accepted. */
-function westy_autonomy_decision(string $level,string $script,bool $unattended,?array $policy,
-    bool $automaticDiagnostics,?array $review=null,?array $stage=null,bool $legacyReadOnly=false,bool $legacyClassifierRequired=false):string
+/** dangerous_actions_require_approval stays in the policy output for compatibility. It is a floor,
+ * not a switch: a script without a server identity always needs an exact human approval.
+ */
+function westy_autonomy_dangerous_needs_approval(?array $policy):bool
+{
+    // Deliberately not `return $policy['dangerous_actions_require_approval']`: a stored false, a
+    // missing key or a malformed row must never turn the approval requirement off.
+    return true;
+}
+
+/** The only automatic decision. No caller-supplied class or catalog key is accepted.
+ *
+ * A script runs without a human only when the server can rebuild its exact bytes. That holds for
+ * every session, attended or not: westy_probe_classify() is a heuristic and labels real mutations
+ * read_only (`Get-Date > C:\x`, `Get-Date; C:\Temp\a.exe`, `[Diagnostics.Process]::Start(...)`),
+ * so its label is never authority here. It is used below only to refuse more.
+ */
+function westy_autonomy_decision(string $level,string $script,?array $policy,
+    bool $automaticDiagnostics,?array $review=null,?array $stage=null,bool $legacyClassifierRequired=false):string
 {
     $base='prompt';
     $identity=westy_autonomy_identity($script,$stage);
-    $class=$identity['class']??(westy_probe_classify($script)['class']??'unknown');
-    // Read the compatibility rule and clamp attempts to disable the mandatory floor.
-    $dangerousApproval=$policy['dangerous_actions_require_approval']??true;
-    if($dangerousApproval!==true)$dangerousApproval=true;
-    if($automaticDiagnostics&&in_array($level,['auto','yolo'],true)){
-        if($identity!==null){
-            if($class!=='C2-updates'||($policy['capabilities']['automatic_updates']??false)===true)$base='run';
-        }elseif(!$unattended&&$legacyReadOnly&&$class==='read_only'&&$stage===null){
-            $base='run';
-        }
-    }
-    if($identity===null&&$dangerousApproval&&$class!=='read_only')$base='prompt';
+    if($identity!==null&&$automaticDiagnostics&&in_array($level,['auto','yolo'],true)
+        &&($identity['class']!=='C2-updates'||($policy['capabilities']['automatic_updates']??false)===true))$base='run';
+    if($identity===null&&westy_autonomy_dangerous_needs_approval($policy))$base='prompt';
     // Before policy storage, standalone legacy sessions also required the classifier.
     // A newly recognized catalog identity must not turn that former prompt into run.
     // Compiled plans already carried a read_only override in the original driver.
@@ -81,14 +92,14 @@ function westy_autonomy_decision(string $level,string $script,bool $unattended,?
     return westy_autonomy_review_gate($base,$review);
 }
 
-/** Fresh policy and DB attendance at every decision, reservation, claim and start. */
+/** Fresh policy and level at every decision, reservation, claim and start. */
 function westy_autonomy_gate(PDO $pdo,array $session,string $script,?array $saved,bool $terminal):string
 {
     try{
         $policy=westy_policy_read($pdo,$pdo->inTransaction());
         return westy_autonomy_decision(westy_diag_fresh_level($pdo,(int)$session['user_id']),$script,
-            westy_autonomy_unattended($pdo,(int)$session['id']),$policy,westy_policy_allows($pdo,'automatic_diagnostics'),
+            $policy,westy_policy_allows($pdo,'automatic_diagnostics'),
             $saved['review']??($terminal?['decision'=>'approval','review_available'=>false]:null),$saved['stage']??null,
-            $terminal,!$terminal&&$policy===null&&westy_workflow_for_session($pdo,(int)$session['id'])===null);
+            !$terminal&&$policy===null&&westy_workflow_for_session($pdo,(int)$session['id'])===null);
     }catch(Throwable){return 'prompt';}
 }
