@@ -7,7 +7,9 @@ $deliveryQueued=static function()use($p,$root,$resetV2,$propose):array{
     file_put_contents($root.'/http-workflow.json','{"state":"working"}');
     $resetV2();
     $p->exec("UPDATE audit_log SET created_at=UTC_TIMESTAMP()-INTERVAL 2 HOUR WHERE action IN ('ai_generate','ai_analyze','assistant_chat','assistant_diag')");
-    $queue=queue_start_one();$propose("Write-Output 'synthetic retained delivery'");westy_queue_tick($p);
+    $queue=queue_start_one();
+    // S0: only an exact server catalog check is dispatched without an approval.
+    $propose(westy_workflow_checks()['storage']);westy_queue_tick($p);
     $row=$p->query('SELECT * FROM endpoint_shell_actions ORDER BY created_at DESC LIMIT 1')->fetch();
     check(is_array($row)&&$row['state']==='queued','delivery fixture uses the real queue and original job');
     return [$row,$queue];

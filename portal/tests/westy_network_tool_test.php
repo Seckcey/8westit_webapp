@@ -86,18 +86,21 @@ wn_t('the settings page offers it in the Look group',
 
 // ── off by default: it sends customer network data to the AI provider ──
 $defaults = westy_policy_defaults();
+// automatic_updates (S0) is the only other capability that starts off.
 wn_t('network_topology defaults OFF; every other capability keeps its default on',
-    $defaults['network_topology'] === false && array_filter(array_diff_key($defaults, ['network_topology' => true]), static fn(bool $v): bool => !$v) === []);
+    $defaults['network_topology'] === false && $defaults['automatic_updates'] === false
+    && array_filter(array_diff_key($defaults, ['network_topology' => true, 'automatic_updates' => true]), static fn(bool $v): bool => !$v) === []);
 wn_t('the settings help says it is off until an administrator turns it on, and why',
     str_contains($catalog['network_topology']['help'], 'Off until an administrator turns it on')
     && str_contains($catalog['network_topology']['help'], 'AI provider'));
-$eleven = array_diff_key(westy_policy_defaults(), ['network_topology' => true]);
+// The real stored shapes predate both later capabilities.
+$eleven = array_diff_key(westy_policy_defaults(), ['network_topology' => true, 'automatic_updates' => true]);
 $eleven['print_repair'] = false;
 $filled = westy_policy_validate($eleven, true);
 wn_t('a stored eleven-key policy keeps its choices and gets network_topology OFF',
-    $filled['network_topology'] === false && $filled['print_repair'] === false && $filled['diagnostics'] === true
+    $filled['network_topology'] === false && $filled['automatic_updates'] === false && $filled['print_repair'] === false && $filled['diagnostics'] === true
     && count($filled) === count(westy_policy_defaults()));
-$eight = array_diff_key(westy_policy_defaults(), array_flip(['shell_commands', 'file_access', 'system_tools', 'network_topology']));
+$eight = array_diff_key(westy_policy_defaults(), array_flip(['shell_commands', 'file_access', 'system_tools', 'network_topology', 'automatic_updates']));
 $eightFilled = westy_policy_validate($eight, true);
 wn_t('the original eight-key policy loads with the later server tools on and Network map OFF',
     $eightFilled === westy_policy_defaults() && $eightFilled['network_topology'] === false && $eightFilled['system_tools'] === true);
