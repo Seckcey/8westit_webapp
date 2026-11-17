@@ -1,28 +1,29 @@
-# Source-derived recurring inventory, NOT an installable crontab or a verified live inventory.
-# job_name|expected_interval_s|documented schedule|source and qualification
-# All listed jobs are checked, including missing/never-started jobs. Reconcile the suggested/future
-# entries with the actual scheduler at release; absence must not silently produce a green check.
-# Users, wrappers, log paths and installation state must be verified on the host by the release owner.
-alerts_dispatch|60|* * * * *|portal/cron/alerts_dispatch.php header; legacy example
-automation_run|60|* * * * *|portal/cron/automation_run.php header; legacy example
-automation_verify|60|* * * * *|portal/cron/automation_verify.php header; future installation
-bitdefender_reconcile|60|* * * * *|portal/cron/bitdefender_reconcile.php header; suggested
-customer_device_operations|60|* * * * *|docs/CUSTOMER_DEVICE_DIAGNOSTICS.md; documented recurring worker
-desktop_transient_prune|60|systemd: *-*-* *:*:00|tools/deploy/desktop-cleanup/8west-desktop-cleanup-milepost.timer; wrapper service only
-installer_drift_check|3600|17 * * * *|portal/cron/installer_drift_check.php header; suggested
-isolation_watch|300|*/5 * * * *|portal/cron/isolation_watch.php header; legacy example
-managed_customer_dispatch|60|* * * * *|portal/cron/managed_customer_dispatch.php header; suggested
-managed_customer_identity_dispatch|60|* * * * *|portal/cron/managed_customer_identity_dispatch.php header; future installation
-metrics_rollup|900|every 15 minutes; minute phase undocumented|portal/cron/metrics_rollup.php header; suggested cadence only
-network_map_build|600|3,13,23,33,43,53 * * * *|portal/cron/network_map_build.php header; release does not install
-patch_rollout|60|* * * * *|portal/cron/patch_rollout.php header; legacy example
-script_dispatch|60|* * * * *|portal/cron/script_dispatch.php header; legacy example
-script_run_reconcile|60|* * * * *|deploy/script-runs.cron.example; release installation required
-snmp_health_rollup|900|7,22,37,52 * * * *; --apply|docs/SNMP_HEALTH_PILOT_CONTROLLER.md; installation unproven
-svc_dispatch|60|* * * * *|portal/cron/svc_dispatch.php header; legacy example
-unifi_sync|60|* * * * *|docs/UNIFI_NETWORK_INTEGRATION.md; documented installed reader
-westy_failure_dispatch|60|* * * * *|docs/WESTY_FAILURE_REPORTING.md; suggested after activation
-westy_workflow|60|* * * * *|docs/WESTY_WORKFLOW_SCHEDULER.md; documented existing scheduler
+# Recurring heartbeat inventory, reconciled against the production schedule (/etc/cron.d and the
+# desktop-cleanup systemd timer on the production host) on 2026-11-17. NOT an installable crontab.
+# job_name|expected_interval_s|production schedule|source and qualification
+# All listed jobs are checked, including missing/never-started jobs; absence must not silently produce a
+# green check. Re-reconcile with the live scheduler whenever a release adds, removes or reschedules a job.
+# Users, wrappers, log paths and installation state remain the release owner's to verify on the host.
+alerts_dispatch|60|* * * * *|portal/cron/alerts_dispatch.php; verified live 2026-11-17
+automation_run|60|* * * * *|portal/cron/automation_run.php; verified live 2026-11-17
+automation_verify|60|* * * * *|portal/cron/automation_verify.php; verified live 2026-11-17
+bitdefender_reconcile|300|*/5 * * * *|portal/cron/bitdefender_reconcile.php; verified live 2026-11-17
+customer_device_operations|60|* * * * *|docs/CUSTOMER_DEVICE_DIAGNOSTICS.md; verified live 2026-11-17
+desktop_transient_prune|60|systemd: *-*-* *:*:00|tools/deploy/desktop-cleanup/8west-desktop-cleanup-milepost.timer; verified live 2026-11-17
+installer_drift_check|3600|17 * * * *|portal/cron/installer_drift_check.php; verified live 2026-11-17
+isolation_watch|300|*/5 * * * *|portal/cron/isolation_watch.php; verified live 2026-11-17
+managed_customer_dispatch|60|* * * * *|portal/cron/managed_customer_dispatch.php; verified live 2026-11-17
+metrics_rollup|900|every 15 minutes|portal/cron/metrics_rollup.php; verified live 2026-11-17
+network_map_build|600|3,13,23,33,43,53 * * * *|portal/cron/network_map_build.php; verified live 2026-11-17
+patch_rollout|900|*/15 * * * *|portal/cron/patch_rollout.php; verified live 2026-11-17
+script_dispatch|1020|*/17 * * * * (longest gap 17 min)|portal/cron/script_dispatch.php; verified live 2026-11-17
+script_run_reconcile|60|* * * * *|deploy/script-runs.cron.example; verified live 2026-11-17
+snmp_health_rollup|900|7,22,37,52 * * * *; --apply|docs/SNMP_HEALTH_PILOT_CONTROLLER.md; verified live 2026-11-17
+svc_dispatch|60|* * * * *|portal/cron/svc_dispatch.php; verified live 2026-11-17
+unifi_sync|60|* * * * *|docs/UNIFI_NETWORK_INTEGRATION.md; verified live 2026-11-17
+westy_workflow|60|* * * * *|docs/WESTY_WORKFLOW_SCHEDULER.md; verified live 2026-11-17
+# Wired (cron_heartbeat_start at 60s) but not scheduled on production as of 2026-11-17; add back when
+# scheduled: managed_customer_identity_dispatch, westy_failure_dispatch.
 # Not independent recurring jobs: customer_signup, managed_client_onboarding, managed_provider_register,
 # suite_workspace_provision (invoked by suite onboarding), suite_integration_inspect, suite_link_health,
 # customer_subject_access, managed_customer_operator, tenancy_pool_preflight, snmp_health_pilot,
