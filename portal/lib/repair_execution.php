@@ -296,7 +296,11 @@ function repair_execution_origin_authorized(PDO $pdo,array $r,array $job,array $
             if(!$attempt||(int)$attempt['automation_run_id']!==(int)$run['id']
                 ||!hash_equals($attempt['script_sha256'],$r['script_sha256']))return false;
         }
-    }catch(RuntimeException $e){if(westy_stop_retryable_database_error($e))throw $e;return false;}
+    }catch(RuntimeException $e){
+        // This runs before the session check loads the helper, so load it here.
+        require_once __DIR__.'/westy_stop.php';
+        if(westy_stop_retryable_database_error($e))throw $e;return false;
+    }
     return !$w||((int)$w['agent_id']===(int)$agent['id']&&westy_workflow_can_work($pdo,(int)$w['session_id']));
 }
 
