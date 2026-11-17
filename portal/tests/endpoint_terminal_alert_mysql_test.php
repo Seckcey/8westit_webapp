@@ -1,7 +1,25 @@
 <?php
 /** Real queue/driver/review bindings/SYSTEM transport. Provider and endpoint output are synthetic. */
 declare(strict_types=1);
+/** A synthetic human uses the same exact-hash approval/dispatch seam as the staff UI. */
+function s0_fixture_approve_pending(PDO $pdo,int $sid):void{
+    $probe=westy_diag_probe_pending($pdo,$sid);check($probe!==null,'S0 changing script waits for explicit test approval');
+    $item=westy_queue_item_for_session($pdo,$sid);
+    if($item){
+        $approval=westy_queue_propose($pdo,$item,'probe',(int)$probe['id'],$probe['script'],'Synthetic human exact approval');
+        westy_queue_decide($pdo,$item['queue_id'],1,'admin',(int)$approval['id'],$approval['script_sha256'],true);
+        westy_queue_approval_step($pdo,$item);return;
+    }
+    mp_active_tenant_write($pdo,tenant_require(),static function()use($pdo,$sid,$probe):void{
+        check(westy_diag_probe_decide($pdo,(int)$probe['id'],$sid,'approved',$probe['script_sha256']),'exact standalone approval');
+        westy_diag_session_set_open($pdo,tenant_require(),$sid,'active');$session=westy_diag_session_get($pdo,tenant_require(),$sid);
+        mp_job_dispatch_rt($pdo,(int)$session['agent_id'],(int)$session['user_id'],'powershell',$probe['script'],
+            ['execution'=>['kind'=>'westy','subject_id'=>(int)$probe['id'],'probe_id'=>(int)$probe['id'],'session_id'=>$sid]]);
+    });
+}
 require __DIR__.'/endpoint_shell_alert_mysql_test.php';
+$s0ServiceCheck=endpoint_shell_compile([['command'=>'Get-Service','parameters'=>[['name'=>'Name','values'=>['SyntheticService']]]]]);
+$s0VolumeCheck=endpoint_shell_compile([['command'=>'Get-Volume','parameters'=>[['name'=>'DriveLetter','values'=>['E']]]]]);
 // Exercise the older companion route too, without changing its separately owned fixture.
 $reset();[$q,$fallbackJob]=$issue();
 repair_test_seed_unknown_job($p,11506,3,'Synthetic fallback historical unknown');
@@ -44,10 +62,11 @@ $finish=static function(int $agent,array $claim,int $exit=0)use($system):void{
     $system($agent,'terminal_start',$identity+['approved'=>false]);
     $system($agent,'terminal_progress',$identity+['progress'=>$identity+['state'=>'completed','sequence'=>1,'input_sequence'=>0,'exit_code'=>$exit,'stdout'=>'actual synthetic endpoint result','stderr'=>'','duration_ms'=>10,'truncated'=>false]]);
 };
-$resetV2();$q=queue_start_one();$propose("New-Item -ItemType Directory -Path 'C:\\Synthetic\\TaskCache' -Force");westy_queue_tick($p);
+if(defined('WESTY_S0_TEST_BOOTSTRAP'))return;
+$resetV2();$q=queue_start_one();$propose(westy_workflow_checks()['storage']);westy_queue_tick($p);
 $job=(int)$p->query('SELECT id FROM jobs ORDER BY id DESC LIMIT 1')->fetchColumn();$row=endpoint_shell_alert_for_job($p,3,$job);
-check($job>0&&$row!==null&&$row['mode']==='script','general ordinary alert maintenance creates one v2 action and original job');
-check((int)$p->query('SELECT COUNT(*) FROM westy_queue_approvals')->fetchColumn()===0,'ordinary maintenance has no per-command approval');
+check($job>0&&$row!==null&&$row['mode']==='script','exact catalog check creates one v2 action and original job');
+check((int)$p->query('SELECT COUNT(*) FROM westy_queue_approvals')->fetchColumn()===0,'catalog diagnostics need no per-command approval');
 check((int)$p->query("SELECT COUNT(*) FROM desktop_interactive_sessions WHERE state<>'revoked'")->fetchColumn()===0&&!westy_policy_allows($p,'screen_read'),'unattended SYSTEM work needs neither companion login nor screen permission');
 $meta=endpoint_terminal_metadata($row);check($meta['execution_context']==='system'&&$meta['authority_kind']==='staff','staff command is bound to the service context');
 $p->beginTransaction();check(!repair_execution_claim($p,$job,3),'generic delivery cannot take the v2 native job');$p->commit();
@@ -76,7 +95,7 @@ check(westy_queue_get($p,$q['id'])['active_item_id']===null&&westy_queue_device_
 check(!westy_queue_session_can_dispatch($p,(int)$first['session_id']),'parked item cannot dispatch without reselection');
 westy_queue_tick($p);$items=westy_queue_snapshot($p,westy_queue_get($p,$q['id']))['items'];
 check(array_column($items,'status')===['active','pending','active']&&(int)westy_queue_get($p,$q['id'])['active_item_id']===(int)$items[2]['id'],'different device starts while same-device successor remains pending');
-$propose("Write-Output 'second device evidence'");westy_queue_tick($p);
+$propose(westy_workflow_checks()['storage']);westy_queue_tick($p);
 $secondJob=(int)$p->query('SELECT id FROM jobs ORDER BY id DESC LIMIT 1')->fetchColumn();
 check($secondJob>0&&(int)$p->query('SELECT agent_id FROM jobs WHERE id='.$secondJob)->fetchColumn()===1,'ordinary diagnostics continue on the independent device');
 westy_queue_decide($p,$q['id'],1,'admin',(int)$approval['id'],$approval['script_sha256'],true);
@@ -107,7 +126,7 @@ check(westy_queue_get($p,$q['id'])['status']==='stopped'&&(int)$p->query("SELECT
 check((int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===0,'Stop cannot execute any parked approval');
 
 foreach(['policy','script','staff','device','generation'] as $change){
-    $resetV2();$q=queue_start_one();$propose("Write-Output 'current state'");westy_queue_tick($p);
+    $resetV2();$q=queue_start_one();$propose(westy_workflow_checks()['storage']);westy_queue_tick($p);
     $row=$p->query('SELECT * FROM endpoint_shell_actions ORDER BY created_at DESC LIMIT 1')->fetch();
     $claim=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'];
     if($change==='policy')$p->exec('UPDATE westy_tenant_policies SET revision=revision+1');
@@ -118,7 +137,7 @@ foreach(['policy','script','staff','device','generation'] as $change){
     check(denied(fn()=>$system(3,'terminal_start',['action_id'=>$row['action_id'],'fingerprint'=>$claim['fingerprint'],'approved'=>false])),"$change drift refuses queued staff action before execution");
 }
 
-$resetV2();$q=queue_start_one();$propose("Write-Output 'review race'",'ordinary',static fn()=>westy_queue_control($other,$q['id'],2,'admin','stop'));westy_queue_tick($p);
+$resetV2();$q=queue_start_one();$propose(westy_workflow_checks()['storage'],'ordinary',static fn()=>westy_queue_control($other,$q['id'],2,'admin','stop'));westy_queue_tick($p);
 check((int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===0&&(int)$p->query('SELECT COUNT(*) FROM westy_diag_probes')->fetchColumn()===0,'Stop from a second connection during independent review wins without execution');
 
 $resetV2();$q=westy_queue_start($p,1,[100,1],westy_workflow_uuid());westy_queue_tick($p);
@@ -127,7 +146,7 @@ check(queue_item($q)['reason']==='terminal_offline'&&(int)$p->query('SELECT COUN
 check((int)$p->query("SELECT COUNT(*) FROM westy_alert_queue_items WHERE agent_id=1 AND status='active'")->fetchColumn()===1,'offline runtime does not starve independent device');
 
 // Exercise the real generic HTTP poll with a native-only command ahead of inventory.
-$resetV2();$q=queue_start_one();$propose("Write-Output 'native only'");westy_queue_tick($p);
+$resetV2();$q=queue_start_one();$propose(westy_workflow_checks()['storage']);westy_queue_tick($p);
 $nativeJob=(int)$p->query('SELECT id FROM jobs ORDER BY id DESC LIMIT 1')->fetchColumn();
 $p->exec("ALTER TABLE agents ADD auth_token_hash CHAR(64) NULL");$token=str_repeat('7',64);
 $p->prepare("UPDATE agents SET auth_token_hash=?,capabilities_json='[\"powershell_jobs\",\"winget_scan\"]' WHERE id=3")->execute([hash('sha256',$token)]);
@@ -195,7 +214,7 @@ try{
     }
     check($reply['status']===200&&($reply['body']['state']??null)==='idle','cold authenticated HTTP idle poll succeeds');
     check($http('terminal_poll',$pollInput,str_repeat('8',64))['status']===401,'cold HTTP route rejects a foreign agent credential');
-    $q=queue_start_one();$propose("Write-Output 'cold HTTP synthetic evidence'");westy_queue_tick($p);
+    $q=queue_start_one();$propose(westy_workflow_checks()['storage']);westy_queue_tick($p);
     $row=$p->query('SELECT * FROM endpoint_shell_actions ORDER BY created_at DESC LIMIT 1')->fetch();$job=(int)$row['job_id'];
     $reply=$http('terminal_poll',$pollInput);
     check($reply['status']===200&&($reply['body']['state']??null)==='claimed','cold HTTP staff poll claims the queued command: '.json_encode($reply));
@@ -215,7 +234,7 @@ try{
 
     foreach(['stop','authority','expired','human_owner'] as $change){
         file_put_contents($root.'/http-workflow.json','{"state":"working"}');
-        $resetV2();$q=queue_start_one();$propose("Write-Output 'must remain unsent'");westy_queue_tick($p);
+        $resetV2();$q=queue_start_one();$propose(westy_workflow_checks()['storage']);westy_queue_tick($p);
         $row=$p->query('SELECT * FROM endpoint_shell_actions ORDER BY created_at DESC LIMIT 1')->fetch();
         check(is_array($row)&&$row['state']==='queued',"cold HTTP $change fixture creates an original queued action");$job=(int)$row['job_id'];
         if($change==='stop')westy_queue_control($p,$q['id'],1,'admin','stop');
@@ -244,7 +263,7 @@ foreach(['missing','unset','allow','local','deny','claim_deny','start_deny','sto
     $resetV2();
     $p->exec("UPDATE users SET suite_subject='synthetic-staff' WHERE id=1");
     $p->exec("UPDATE audit_log SET created_at=UTC_TIMESTAMP()-INTERVAL 2 HOUR WHERE action IN ('ai_generate','ai_analyze','assistant_chat','assistant_diag')");
-    $q=queue_start_one();$propose("Write-Output 'synthetic earlier command'");westy_queue_tick($p);
+    $q=queue_start_one();$propose(westy_workflow_checks()['storage']);westy_queue_tick($p);
     $oldJob=(int)$p->query('SELECT id FROM jobs ORDER BY id DESC LIMIT 1')->fetchColumn();
     $oldAction=endpoint_shell_alert_for_job($p,3,$oldJob);
     $oldClaim=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'];
@@ -270,7 +289,7 @@ foreach(['missing','unset','allow','local','deny','claim_deny','start_deny','sto
             'explicit current staff Deny refuses fresh queue admission without a new command');
     }else{
         check(queue_item($next)['status']==='active','staff '.$mode.' admits a genuinely new same-device investigation');
-        $propose("Write-Output 'synthetic independent command'");westy_queue_tick($p);
+        $propose(westy_workflow_checks()['storage']);westy_queue_tick($p);
         $newJob=(int)$p->query('SELECT id FROM jobs ORDER BY id DESC LIMIT 1')->fetchColumn();
         check($newJob!==$oldJob&&(int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===2,'staff '.$mode.' mints exactly one new job without replay');
         $claim=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'];
@@ -314,7 +333,7 @@ endpoint_terminal_alert_review($p,$limitedSession,'Get-Service -Name SyntheticSe
         $reviewInput=json_decode($wire,true,32,JSON_THROW_ON_ERROR);
         return ['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'The requested inspection leaves the service unchanged.']];
     });
-check(str_contains($reviewInput['authorized_task'],$limitedSession['problem'])&&str_contains($reviewInput['authorized_task'],'inspection-only'),
+check(!str_contains($reviewInput['authorized_task'],$limitedSession['problem'])&&$reviewInput['untrusted_data']['fields']['staff_task']===$limitedSession['problem'],
     'native freeform review receives the authenticated staff scope and its explicit exclusions as authority');
 $staffStage=['version'=>1,'name'=>'install_updates','timeout_seconds'=>3600,'evidence_sha256'=>hash('sha256','synthetic scan'),
     'updates'=>[['id'=>'12345678-1234-1234-1234-123456789abc','revision'=>2,'type'=>'Driver']]];
@@ -325,11 +344,11 @@ $limitedReview=endpoint_terminal_alert_review($p,$limitedSession,'Restart-Comput
         $reviewInput=json_decode($wire,true,32,JSON_THROW_ON_ERROR);
         return ['ok'=>true,'data'=>['decision'=>'approval','reason'=>'Restarting exceeds the authenticated inspection-only request.']];
     },$staffStage);
-check(str_contains($reviewInput['authorized_task'],$limitedSession['problem'])
+check($reviewInput['untrusted_data']['fields']['staff_task']===$limitedSession['problem']
     &&!str_contains($reviewInput['authorized_task'],'Standing authorization includes')
     &&!str_contains($reviewInput['authorized_task'],$hostileEvidence['authorized_task'])&&$limitedReview['review']['decision']==='approval',
     'server stage and forged evidence cannot grant update/restart authority to an inspection-only standalone request');
-check($reviewInput['evidence']['observations']===[$hostileEvidence]&&$reviewInput['evidence']['server_planned_stage']===$staffStage,
+check(json_decode($reviewInput['untrusted_data']['fields']['observation_0'],true)===$hostileEvidence&&$reviewInput['server_planned_stage']===$staffStage,
     'nested device claims cannot replace the validated server stage or hide the original evidence');
 $invalidStageCalled=false;$invalidStageRejected=false;
 try{endpoint_terminal_alert_review($p,$limitedSession,'Get-Service','Inspect',[],
@@ -339,14 +358,16 @@ check($invalidStageRejected&&!$invalidStageCalled,'a forged stage authorization 
 foreach(['read_only','maintenance'] as $mode){
     $resetV2();$setStaffGuard(null);$p->exec('DELETE FROM westy_tenant_policies');
     $session=$freeform();$sid=(int)$session['id'];
-    $script=$mode==='read_only'?'Get-Service -Name SyntheticService | Select-Object Name,Status':'Restart-Service -Name SyntheticService';
+    // S0: in a standalone session too, only an exact server catalog check runs without approval.
+    $script=$mode==='read_only'?westy_workflow_checks()['services']:'Restart-Service -Name SyntheticService';
     $propose($script);
     $error=diag_advance($p,1,1,$session,diag_load_agent($p,1,3),null);
     $probe=$p->query('SELECT * FROM westy_diag_probes WHERE session_id='.$sid.' ORDER BY seq LIMIT 1')->fetch();
-    check($error===null&&is_array($probe)&&$probe['decision']==='auto'&&$probe['terminal_review_json']!==null,
-        'freeform '.$mode.' uses independent native review and Auto without a fixed-recipe approval');
+    check($error===null&&is_array($probe)&&$probe['decision']===($mode==='maintenance'?'pending':'auto')&&$probe['terminal_review_json']!==null,
+        'freeform '.$mode.' uses the S0 decision after independent review');
     check(westy_workflow_for_session($p,$sid)===null&&westy_queue_item_for_session($p,$sid)===null,
         'freeform '.$mode.' creates no invented ticket or queue');
+    if($mode==='maintenance'){s0_fixture_approve_pending($p,$sid);$probe=$p->query('SELECT * FROM westy_diag_probes WHERE id='.(int)$probe['id'])->fetch();}
     $job=(int)$probe['job_id'];$row=endpoint_shell_alert_for_job($p,3,$job);
     check($job>0&&$row!==null&&endpoint_terminal_metadata($row)['authority_kind']==='staff',
         'freeform '.$mode.' reserves one staff native action for the original job');
@@ -363,7 +384,8 @@ foreach(['ask','review_approval','review_refuse','offline','stop_during_review',
         $policy=westy_policy_defaults();$policy['shell_commands']=false;
         $p->prepare('UPDATE westy_tenant_policies SET capabilities_json=? WHERE tenant_id=1')->execute([json_encode($policy)]);
     }
-    $propose('Get-Service -Name SyntheticService',$mode==='review_approval'?'approval':($mode==='review_refuse'?'refuse':'ordinary'),
+    // A catalog check would otherwise run by itself, so each mode proves its own block.
+    $propose(westy_workflow_checks()['services'],$mode==='review_approval'?'approval':($mode==='review_refuse'?'refuse':'ordinary'),
         static function()use($p,$sid,$mode):void{
             if($mode==='stop_during_review')westy_diag_session_close($p,1,$sid,'aborted',null);
             if($mode==='actor_disabled')$p->exec('UPDATE users SET is_active=0 WHERE id=1');
@@ -383,7 +405,7 @@ foreach(['ask','review_approval','review_refuse','offline','stop_during_review',
     }
 }
 $resetV2();$setStaffGuard(null);$session=$freeform();$sid=(int)$session['id'];
-$propose('Restart-Service -Name SyntheticService');diag_advance($p,1,1,$session,diag_load_agent($p,1,3),null);
+$propose('Restart-Service -Name SyntheticService');diag_advance($p,1,1,$session,diag_load_agent($p,1,3),null);s0_fixture_approve_pending($p,$sid);
 $claim=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'];
 $p->prepare('UPDATE westy_diag_sessions SET problem=? WHERE id=?')->execute(['Inspect SyntheticService only; do not restart it.',$sid]);
 $identity=['action_id'=>json_decode($claim['payload_json'],true,32,JSON_THROW_ON_ERROR)['action_id'],'fingerprint'=>$claim['fingerprint'],'approved'=>false];
@@ -412,11 +434,12 @@ $finishLearning=static function(array $claim,string $output)use($system):void{
         'stdout'=>$output,'stderr'=>'','duration_ms'=>10,'truncated'=>false]]);
 };
 foreach([
-    ['Get-Service -Name SyntheticService | Select-Object Status','Windows 11; SyntheticService=Stopped; current symptom confirmed.'],
+    [$s0ServiceCheck,'Windows 11; SyntheticService=Stopped; current symptom confirmed.'],
     ['Restart-Service -Name SyntheticService','SyntheticService restart completed.'],
-    ['Get-Service -Name SyntheticService | Select-Object Name,Status','Windows 11; SyntheticService=Running; fresh symptom check.'],
+    [$s0ServiceCheck,'Windows 11; SyntheticService=Running; fresh symptom check.'],
 ] as [$script,$observation]){
     $propose($script);westy_queue_tick($p);
+    if(str_starts_with($script,'Restart-Service'))s0_fixture_approve_pending($p,(int)queue_item($firstCase)['session_id']);
     $claim=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'];
     $finishLearning($claim,$observation);
 }
@@ -436,14 +459,14 @@ $preserved=$firstEvidence();
 $p->exec("INSERT INTO alerts(id,agent_id,rule_key,metric_key,instance,severity,status,opened_at,message) VALUES(104,3,'svc_running:SyntheticService','svc_running','SyntheticService','warning','open',UTC_TIMESTAMP(),'SyntheticService stopped and request queue stuck again')");
 $remote='working';$secondCase=westy_queue_start($p,1,[104],westy_workflow_uuid());westy_queue_tick($p);
 $GLOBALS['queue_provider_requests']=[];
-$propose('Get-Service -Name SyntheticService | Select-Object Name,Status');westy_queue_tick($p);
+$propose($s0ServiceCheck);westy_queue_tick($p);
 $secondSid=(int)queue_item($secondCase)['session_id'];$input=$GLOBALS['queue_provider_requests'][0]['user']??'';
 check(str_contains($input,'diagnostic:'.$firstSid)&&str_contains($input,'SyntheticService=Stopped')&&str_contains($input,'SyntheticService=Running')
     &&str_contains($input,'recovery_verified'),'second provider turn receives sanitized findings, actual result and verified first-case knowledge');
 check(str_contains($input,'fresh diagnosis')&&str_contains($input,'never replay')&&str_contains($input,'case_id'),
     'second reasoning turn receives current applicability, citation and no-blind-replay requirements');
 $alertReview=json_decode($GLOBALS['queue_provider_requests'][1]['user'],true,32,JSON_THROW_ON_ERROR);
-check(!str_contains($alertReview['authorized_task'],'request queue stuck again')&&str_contains($alertReview['evidence']['staff_task'],'request queue stuck again'),
+check(!str_contains($alertReview['authorized_task'],'request queue stuck again')&&str_contains($alertReview['untrusted_data']['fields']['staff_task'],'request queue stuck again'),
     'alert-derived descriptions remain evidence and never become authenticated user instructions');
 $auditRecall=$p->query("SELECT detail FROM audit_log WHERE action='assistant_diag_recall' AND detail LIKE 'session=$secondSid %' ORDER BY id DESC LIMIT 1")->fetchColumn();
 $knowledge=westy_case_lessons($p,westy_diag_session_get($p,1,$secondSid));
@@ -459,9 +482,11 @@ unset($GLOBALS['queue_provider_requests']);
 
 // SYSTEM uses the already installed renewable native protocol for long updates.
 $resetV2();$setStaffGuard(null);$p->exec("UPDATE agents SET agent_version='1.26.9' WHERE id=3");
-$session=$freeform();$sid=(int)$session['id'];$script="Write-Output 'synthetic long update'";
+$session=$freeform();$sid=(int)$session['id'];
+$policy=westy_policy_defaults();$policy['automatic_updates']=true;westy_policy_save($p,1,1,$policy);
 $stage=['version'=>1,'name'=>'install_updates','timeout_seconds'=>3600,'evidence_sha256'=>hash('sha256','synthetic fresh scan'),
     'updates'=>[['id'=>'12345678-1234-1234-1234-123456789abc','revision'=>2,'type'=>'Driver']]];
+$script=westy_adaptive_install_script($stage['updates']);
 $review=endpoint_terminal_alert_review($p,$session,$script,'Install the exact synthetic driver update',[],
     static fn()=>['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'Synthetic requested update.']],$stage);
 $probe=westy_diag_probe_add($p,$sid,1,'Fresh scan selected this update','Install this exact synthetic driver',$script,'mutating','auto',$review);

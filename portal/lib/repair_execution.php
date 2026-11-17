@@ -346,14 +346,16 @@ function repair_execution_authorized(PDO $pdo, array $r, array $job, array $agen
             $q=$pdo->prepare('SELECT * FROM westy_diag_probes WHERE id=? AND session_id=? FOR UPDATE');
             $q->execute([(int)$r['subject_id'],(int)$s['id']]); $probe=$q->fetch(PDO::FETCH_ASSOC);
             if (!$probe || !hash_equals($r['script_sha256'],hash('sha256',$probe['script']))
+                || !hash_equals($probe['script_sha256'],hash('sha256',$probe['script']))
+                || ($probe['job_id']!==null&&(int)$probe['job_id']!==(int)$job['id'])
                 || !in_array($probe['decision'],['auto','approved'],true)) return false;
             if(($probe['terminal_review_json']??null)!==null){
                 require_once __DIR__.'/endpoint_terminal_alert.php';
                 try{
                     endpoint_terminal_alert_probe($pdo,$s,$probe);
-                    if($probe['decision']==='auto'&&!endpoint_terminal_alert_automatic($pdo,(int)$s['id'],(int)$probe['id'],$probe['script']))return false;
-                }catch(DesktopRefused){return false;}
-            }elseif ($probe['decision']==='auto' && westy_workflow_probe_gate(westy_diag_fresh_level($pdo,(int)$s['user_id']),$probe['script'])!=='run') return false;
+                }catch(Throwable){return false;}
+            }
+            if($probe['decision']==='auto'&&!endpoint_terminal_alert_automatic($pdo,(int)$s['id'],(int)$probe['id'],$probe['script']))return false;
         }
         if ($kind==='automation' && !westy_repair_authority($pdo,(int)$s['id'],$subject,$script)) return false;
     }

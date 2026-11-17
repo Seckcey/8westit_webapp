@@ -10,7 +10,7 @@ Historical status on 2026-09-07: implemented in [Milepost PR 466](https://github
 
 From **Needs attention**, choose **Troubleshoot with Westy** on an alert. Milepost keeps the alert and computer together, shows the problem, and explains any setup blocker. **Ask Westy to troubleshoot this alert** starts one persistent session per alert. Opening a link does not start a command.
 
-Westy first obtains a Safeharbor ticket receipt. The ticket visibly belongs to Westy, with a human takeover action. In Milepost, each proposed command shows its exact content, purpose and result. On the current Windows v2 terminal path, independent review can authorize ordinary diagnostics and necessary bounded SYSTEM maintenance under the sponsor's current `auto`/`yolo` permission and enabled capabilities. Material effects outside the authorized task still require exact approval; Ask first continues to ask. An upgraded device without fresh v2 SYSTEM presence cannot fall back to generic execution. Older devices retain the exact-byte reviewed storage, memory, services and processes checks. See [the general runtime](WESTY_GENERAL_RUNTIME.md) for the current execution and review contract.
+Westy first obtains a Safeharbor ticket receipt. The ticket visibly belongs to Westy, with a human takeover action. In Milepost, each proposed command shows its exact content, purpose and result. Unattended staff commands require server identity and current policy as described below; an independent review can only tighten that decision. Ask first continues to ask. An upgraded device without fresh v2 SYSTEM presence cannot fall back to generic execution. Older devices retain their exact-byte reviewed checks and compiled diagnostic plans. See [the general runtime](WESTY_GENERAL_RUNTIME.md) for the execution protocol.
 
 **Ask Westy about this computer** starts a staff session without inventing an
 alert, ticket or queue. New sessions on supported Windows agents use the same
@@ -21,6 +21,69 @@ browser confirmation. An already-sent command may finish after Stop; its history
 remains. Existing pending proposals keep their original route and decision.
 Completed commands alone do not establish recovery of the reported problem.
 
+### S0 automatic execution fence
+
+This is the source contract, not evidence of production activation.
+
+**What runs without a human.** In every staff session, attended or not, a command
+runs automatically only when the server can rebuild its exact bytes:
+
+- a `westy_workflow_checks` catalog entry;
+- a validated diagnostic plan that recompiles to the same bytes;
+- the server-built `assess` and `recheck_updates` stages;
+- the server-built `install_updates` stage, only with the setting below.
+
+A model's catalog or stage label, hypothesis, `ordinary` review or read-only
+classification is never an identity. The read-only classifier is a heuristic that
+labels real changes read-only (a redirect to a file, a bare executable path, a
+static .NET process start), so it can only refuse more, never allow. Recipes keep
+their existing dispatcher, scope and approval rules: only the already permitted
+Defender signature recipe is automatic; Spooler and cleanup still prompt.
+
+**Everything else needs one exact approval.** Any other script, read-only ones
+included, waits for a human to approve that exact hash, once, for that session and
+computer. YOLO does not change this. `dangerous_actions_require_approval` stays in
+the policy output as true, and no stored value can switch it off.
+
+**The review can only tighten.** The independent review can turn run into prompt
+or refuse. It cannot turn prompt into run, and a missing or failed review prompts.
+
+**Checked five times.** The decision, the reservation, the delivery claim, the
+native start and the queue all call the same rule with fresh policy. A saved row
+that says `auto` with an `ordinary` review is refused at each point unless its
+bytes are a server identity. A terminal device with no saved review does not fall
+back to the older automatic route.
+
+**Updates are class C2-updates.** The **Automatic Windows and driver updates**
+tenant setting defaults off, for stored 12-, 11- and 8-key policies and for
+installations without policy storage. Off means Westy never installs by itself:
+
+- a session with an alert workflow or a queue item is unattended, so the install
+  stage is skipped, the case carries on with the original symptom, and the pending
+  updates go in the report;
+- a standalone staff session shows the exact install script for approval.
+
+The assessment and recheck still run. A session counts as attended only when
+database rows prove it has neither a workflow nor a queue item; staff-started
+alerts, missing storage and failed lookups all count as unattended. The permission
+level is not evidence that anyone is watching. Per-client policy arrives in S4.
+
+**Device text is data.** Actor and reviewer requests carry device output, alert
+and problem text, earlier hypotheses, case recall and update facts in one
+`untrusted_data` field, apart from the instructions. Text is stripped of control
+characters, escape sequences and invisible formatting, and capped at 4,000 bytes
+per field and 24,000 bytes in total. The problem, the device and the short trail
+of every probe are kept first, then results newest first. Over-long evidence is
+cut and marked. Script bytes and their approval hashes are never altered.
+
+**Release.** The new capability and the changed prompts change the policy and
+assistant fingerprints, so saved reviews, pending approvals and the assistant
+approval made before the release go stale and must be renewed. Release with the
+queue stopped or drained. Keep tenant 1 automatic diagnostics off until review,
+CI and live acceptance pass. S0 does not change customer/Companion or
+desktop-control execution, adds no migration, and leaves the delivery Stop and
+sponsor work to later slices.
+
 ### One update-first investigation
 
 New supported Windows cases use one plan in the existing diagnostic driver:
@@ -28,8 +91,9 @@ New supported Windows cases use one plan in the existing diagnostic driver:
 1. Read the current OS, Windows and driver update applicability, restart state
    and relevant hardware facts. Windows 11 has a `10.0` version number too;
    workstation/server type and build distinguish the platforms.
-2. On Windows 11, install applicable updates from the configured Windows Update
-   source. Bind each selection to its UpdateID, revision and type; a driver does
+2. On Windows 11, propose applicable updates from the configured Windows Update
+   source. Install only with explicit `automatic_updates` policy or exact human
+   approval. Bind each selection to its UpdateID, revision and type; a driver does
    not need a KB number. Record actual per-item results and restart requirements.
 3. Obtain fresh update and original-symptom evidence. A busy installer, incomplete
    inventory, pending restart or uncertain result remains visible. Do not start
@@ -140,7 +204,7 @@ Activation needs the reviewed additive migration, matching integration releases 
 
 Financial progress also needs independent operational activation: Safeharbor's `app/cron/westy_billing_dispatch.php` delivers closure evidence, and Coastmark's `coastmark:post-workflow-invoices <organization>` and `coastmark:send-workflow-invoices <organization>` commands post and send under their respective policies. Both Coastmark commands preview unless `--execute` is explicitly supplied; the enabled Safeharbor dispatcher has no dry-run argument. Each schedule belongs to its application's protected activation record. Stopping Milepost alone does not stop queued billing work. To contain the whole workflow, stop all four new workers/schedules and disable their workflow, handoff, posting and sending gates while retaining receipts. See the [Coastmark policy guide](https://github.com/Seckcey/coastmark/blob/main/docs/MSP_WORKFLOW_BILLING.md).
 
-With all three capability-policy tables installed, a missing tenant policy row means revision zero with all eleven supported capabilities allowed. Explicit restrictions and Stop remain effective. Automatic intake requires current signed AI readiness, an active administrator or technician with `auto`/`yolo` permission, supported Windows alerts, current identity admission, heartbeat and connectivity. It scans at most 50 candidates and queues at most 20 per tick through the existing durable queue; it never replays stopped, deferred or uncertain work. A cleared busy/offline condition may append fresh work for an untouched automatic deferral under the [queue continuation rules](WESTY_ALERT_QUEUE.md#behavior). The legacy `auto_start` tenant/customer/device/rule lists apply only when policy storage is absent. That fallback still requires exact nonempty scope and permits at most two starts per policy. Both paths retain current sponsor, tenant and assistant authority; capability availability alone does not authorize a generated command. The bounded existing-session pass visits at most five eligible workflows; exhausted handoffs require operator reconciliation. The [queue runbook](WESTY_ALERT_QUEUE.md) describes the narrow CLI retirement of an exhausted, authoritatively absent first claim with no command or queue history.
+With all three capability-policy tables installed, a missing tenant policy row means revision zero with supported capabilities allowed except the default-off automatic updates and network map settings. Explicit restrictions and Stop remain effective. Automatic intake requires current signed AI readiness, an active administrator or technician with `auto`/`yolo` permission, supported Windows alerts, current identity admission, heartbeat and connectivity. It scans at most 50 candidates and queues at most 20 per tick through the existing durable queue; it never replays stopped, deferred or uncertain work. A cleared busy/offline condition may append fresh work for an untouched automatic deferral under the [queue continuation rules](WESTY_ALERT_QUEUE.md#behavior). The legacy `auto_start` tenant/customer/device/rule lists apply only when policy storage is absent. That fallback still requires exact nonempty scope and permits at most two starts per policy. Both paths retain current sponsor, tenant and assistant authority; capability availability alone does not authorize a generated command. The bounded existing-session pass visits at most five eligible workflows; exhausted handoffs require operator reconciliation. The [queue runbook](WESTY_ALERT_QUEUE.md) describes the narrow CLI retirement of an exhausted, authoritatively absent first claim with no command or queue history.
 
 The November 5 repair release passed its one required live case on 8WV-FRANKIE.
 Controlled session 37 installed four applicable Windows/driver updates, verified
@@ -151,14 +215,14 @@ reload. This labeled demonstration does not establish recovery of unrelated
 historical alerts or end-to-end printing. No second live case or client-PC test
 was required or performed.
 
-The driver-update batch needed one operator approval because its saved review
+In that historical run, the driver-update batch needed one operator approval because its saved review
 identified possible display/audio/network interruption. The lead supplied that
 approval under the owner's existing authorization. The other five probes,
 including the service repair, ran automatically. Automatic intake does not
 guarantee unattended driver installation when the current review requires an
 operator; ordinary reviewed updates can use the existing automatic path.
 
-The corrected linked-alert review receives the standing Windows/driver
+That pre-S0 linked-alert review received standing Windows/driver
 update-first authorization and the validated server stage alongside the exact
 command and observations. Possible display, audio or connectivity interruption
 stays visible; the driver category or an interactive user alone does not mean
@@ -167,7 +231,9 @@ the task. This scope does not itself authorize a reboot, OS migration, untrusted
 software or overriding active-work restrictions. A standalone staff request
 keeps its own limits, including inspection-only requests; alert/device prose
 cannot expand authority. The scope joins the Assistant material fingerprint,
-so publication requires normal review of the changed current revision.
+so publication requires normal review of the changed current revision. The S0
+contract above replaces that standing installation authority with the default-off
+update capability and exact-command approval path; this history does not enable it.
 
 Supported tenant-1 intake then resumed through **Resume alert investigation**,
 with saved revision 9633 and the existing capability policy unchanged. Duplicate

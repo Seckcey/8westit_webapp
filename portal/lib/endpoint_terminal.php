@@ -113,8 +113,13 @@ function endpoint_terminal_requires_approval(PDO $pdo,array $row,?array $review=
     $meta=endpoint_terminal_metadata($row);
     $review??=$meta['review'];
     if(!westy_policy_allows($pdo,'automatic_diagnostics'))return true;
-    if($meta['authority_kind']==='staff')
-        return $review['decision']!=='ordinary'||!in_array(westy_diag_fresh_level($pdo,(int)$row['staff_user_id']),['auto','yolo'],true);
+    if($meta['authority_kind']==='staff'){
+        require_once __DIR__.'/endpoint_terminal_alert.php';
+        try{
+            [$receipt,$job]=endpoint_shell_alert_binding($pdo,$row);
+            return !endpoint_terminal_alert_automatic($pdo,(int)$row['staff_session_id'],(int)$receipt['subject_id'],(string)$job['payload']);
+        }catch(Throwable){return true;}
+    }
     if(!endpoint_shell_preference($pdo,$row,json_decode($row['actor_scope_json'],true)))return true;
     if($review['decision']==='ordinary')return false;
     return !($review['decision']==='approval'&&($review['review_available']??false)===true

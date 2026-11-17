@@ -78,13 +78,8 @@ function westy_queue_script_automatic(string $script): bool
 /** A v2 action needs its bound independent review; it cannot fall through to a v1 allowlist. */
 function westy_queue_probe_automatic(PDO $pdo,int $sid,int $probeId,string $script):bool
 {
-    $q=$pdo->prepare('SELECT * FROM westy_diag_probes WHERE session_id=? AND id=?'.($pdo->inTransaction()&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''));
-    $q->execute([$sid,$probeId]);$probe=$q->fetch(PDO::FETCH_ASSOC);
-    if(($probe['terminal_review_json']??null)!==null){
-        require_once __DIR__.'/endpoint_terminal_alert.php';
-        return endpoint_terminal_alert_automatic($pdo,$sid,$probeId,$script);
-    }
-    return westy_queue_script_automatic($script);
+    require_once __DIR__.'/endpoint_terminal_alert.php';
+    return endpoint_terminal_alert_automatic($pdo,$sid,$probeId,$script);
 }
 
 /** Reviewed copy is tied to the existing recipe, never supplied by the model. */

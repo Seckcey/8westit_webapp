@@ -209,6 +209,10 @@ t('multibyte cut stays valid UTF-8 within the budget',
 /* ── Provider-turn normalization: prose truncates, CODE refuses ──────────────────────────────── */
 $n = westy_diag_turn_normalize(['hypothesis' => 'disk is slow', 'probe_script' => 'Get-Date', 'explanation' => 'check clock', 'done' => false, 'report' => null]);
 t('a valid probe turn normalizes', !empty($n['ok']) && $n['turn']['probe_script'] === 'Get-Date' && $n['turn']['done'] === false && $n['turn']['report'] === null);
+$spaced = westy_diag_turn_normalize(['hypothesis'=>'exact bytes','probe_script'=>" Get-Date \r\n",'explanation'=>'inspect','done'=>false,'report'=>null]);
+t('S0 normalization trims outer whitespace once, so the stored, hashed and sent script are the same bytes', !empty($spaced['ok']) && $spaced['turn']['probe_script'] === 'Get-Date');
+$catalogCopy = westy_diag_turn_normalize(['hypothesis'=>'catalog','probe_script'=>'Get-Service | Select-Object -First 100 Name,Status,StartType | ConvertTo-Json -Compress'."\n",'explanation'=>'inspect','done'=>false,'report'=>null]);
+t('S0 a catalog check copied with a trailing newline is still the server\'s exact bytes', $catalogCopy['turn']['probe_script'] === 'Get-Service | Select-Object -First 100 Name,Status,StartType | ConvertTo-Json -Compress');
 $n = westy_diag_turn_normalize(['hypothesis' => 'conclusion', 'probe_script' => null, 'explanation' => '', 'done' => true, 'report' => 'Root cause: mechanical disk.']);
 t('a done turn carries its report', !empty($n['ok']) && $n['turn']['done'] === true && $n['turn']['report'] !== '' && $n['turn']['probe_script'] === null);
 t('done without a report refuses', empty(westy_diag_turn_normalize(['hypothesis' => '', 'probe_script' => null, 'explanation' => '', 'done' => true, 'report' => null])['ok']));
