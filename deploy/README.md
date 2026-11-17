@@ -63,22 +63,21 @@ including nonzero exits and fatal shutdowns. A heartbeat DB failure emits a fixe
 Receipts contain a job name, timing, interval, host and bounded error category;
 they contain no alert, device, tenant, payload, credential or raw exception data.
 
-`deploy/milepost.crontab.manifest` is the source-derived inventory, with the evidence
-and known gaps beside each schedule. It is not an installable crontab. The repo
+`portal/resources/milepost.crontab.manifest` is the source-derived inventory, with the
+evidence and known gaps beside each schedule. It is not an installable crontab. It ships
+in the normal `resources` release area, so `deploy.sh` packaging is unchanged. The repo
 does not prove the current production inventory; several entries describe future
 or suggested schedules, and the metrics rollup has no documented minute phase.
-Before enabling the watchdog, the release owner must compare the live scheduler
-with this inventory and reconcile those entries explicitly. Do not install manual
-CLIs or duplicate the wrapper-owned desktop cleanup timer. No live inventory was
-collected as part of this source change.
+Before enabling the watchdog, the release owner must compare `/etc/cron.d/milepost`
+with this inventory: every listed job is either scheduled live, logging under
+`/srv/8west/logs/milepost/`, or removed from the manifest in a follow-up change.
+Do not install manual CLIs or duplicate the wrapper-owned desktop cleanup timer.
 
-The deploy archive bundles this one manifest into
-`current/resources/milepost.crontab.manifest`. Run the independent read-only check
-as the application identity:
+Run the independent read-only check as the application identity. The coordinator's
+out-of-repo `release/mp_status.sh` should run the same command:
 
 ```bash
 sudo -u eightwest-milepost /usr/bin/php /srv/8west/apps/milepost/current/cron/cron_heartbeat_check.php
-bash deploy/mp_status.sh
 ```
 
 The table lists interval, grace, age and state. Grace is `max(600, 2 * interval)`
@@ -111,7 +110,7 @@ alerts remain open or acknowledged for human review; staff-selected queues and
 existing work keep their current behavior. Code rollback can retain the additive
 table; stop the new watchdog timer before rolling back to source without its CLI.
 
-## Applying database changes
+## Database changes
 
 Ship a database change together with its code:
 

@@ -60,7 +60,26 @@ hb_check(str_contains($pdo->writes[1][0], 'last_started_at=? AND host=?'), 'fini
 $logs = [];
 $failed = new CronHeartbeat('unavailable', 60, static function (): PDO { throw new RuntimeException('private database detail'); },
     static function (string $message) use (&$logs): void { $logs[] = $message; });
-hb_check($failed->finish(0) === 0 && count($logs) === 2, 'DB failure cannot change cron success or prevent finish attempt');
+hb_check($failed->finish(0) === 0 && count($logs) === 1, 'DB failure cannot change cron success, and a failed start skips the pointless finish');
+$connects = 0; $missingLogs = [];
+$missing = new CronHeartbeat('missing_table', 60, static function () use (&$connects): PDO {
+    $connects++;
+    return new class extends PDO {
+        public function __construct() {}
+        public function prepare(string $query, array $options = []): PDOStatement|false { throw new PDOException("SQLSTATE[42S02]: Base table or view not found: 1146 Table 'db.cron_heartbeats' doesn't exist"); }
+    };
+}, static function (string $message) use (&$missingLogs): void { $missingLogs[] = $message; });
+hb_check($missing->finish(3) === 3 && $connects === 1 && $missingLogs === ['CRON_HEARTBEAT_DB_ERROR job=missing_table operation=start'],
+    'missing table before the migration: one fixed stderr line, one connection, exit code unchanged');
+$flaky = 0; $flakyPdo = new HeartbeatTestPDO();
+$recovered = new CronHeartbeat('recovered', 60, static function () use (&$flaky, $flakyPdo): PDO {
+    if (++$flaky === 1) throw new RuntimeException('down');
+    return $flakyPdo;
+}, static function (string $message): void {});
+hb_check($recovered->finish(0) === 0 && $flakyPdo->writes === [], 'no finish is written for an invocation whose start was never recorded');
+hb_check(cron_heartbeat_dsn(['host' => 'localhost', 'port' => '', 'name' => 'x']) === 'mysql:host=localhost;dbname=x;charset=utf8mb4'
+    && cron_heartbeat_dsn(['host' => '10.0.0.5', 'port' => '3307', 'name' => 'x']) === 'mysql:host=10.0.0.5;port=3307;dbname=x;charset=utf8mb4',
+    'DSN matches bootstrap db(): a blank sample port means the driver default, not port 0');
 hb_check(!str_contains(implode('', $logs), 'private database detail') && str_contains($logs[0], 'CRON_HEARTBEAT_DB_ERROR'), 'stderr contains only safe fixed categories');
 $failedLog = new CronHeartbeat('broken_stderr', 60, static function (): PDO { throw new RuntimeException('unavailable'); },
     static function (string $message): void { throw new RuntimeException('unavailable stderr'); });

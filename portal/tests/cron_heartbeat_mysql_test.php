@@ -65,7 +65,8 @@ try {
     hbm_check($result === [2, '', "MILEPOST_CRON_HEARTBEAT_FAILURE check_unavailable=1\n"], 'missing schema is an independent fixed nonzero alarm');
     $logs = [];
     $unavailable = new CronHeartbeat('missing_schema', 60, null, static function (string $message) use (&$logs): void { $logs[] = $message; });
-    hbm_check($unavailable->finish(0) === 0 && count($logs) === 2, 'actual missing-schema DB errors never break the underlying cron');
+    hbm_check($unavailable->finish(0) === 0 && count($logs) === 1
+        && $logs[0] === 'CRON_HEARTBEAT_DB_ERROR job=missing_schema operation=start', 'actual missing-schema DB errors never break the underlying cron and log one fixed line per run');
     hbm_check($pdo->query('SELECT status FROM alerts WHERE id=1')->fetchColumn() === 'open', 'monitoring never changes alert ownership or state');
 } finally {
     foreach (['lib/cron_heartbeat.php', 'cron/cron_heartbeat_check.php', 'config/config.php', 'resources/milepost.crontab.manifest'] as $file) {

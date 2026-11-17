@@ -19,19 +19,26 @@ function cron_heartbeat_database(): PDO
     }
     $d = is_array($config) ? ($config['db'] ?? null) : null;
     if (!is_array($d)) throw new RuntimeException('configuration unavailable');
-    $port = (int)($d['port'] ?? 3306);
-    $pdo = new PDO('mysql:host=' . $d['host'] . ';port=' . $port . ';dbname=' . $d['name'] . ';charset=utf8mb4',
-        $d['user'], $d['pass'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+    $pdo = new PDO(cron_heartbeat_dsn($d), (string)($d['user'] ?? ''), (string)($d['pass'] ?? ''), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC, PDO::ATTR_EMULATE_PREPARES => false,
             PDO::ATTR_TIMEOUT => 2]);
     $pdo->exec("SET time_zone = '+00:00', innodb_lock_wait_timeout = 2, lock_wait_timeout = 2");
     return $pdo;
 }
 
+/** Same DSN shape as bootstrap db(): the sample config's blank port means the driver default. */
+function cron_heartbeat_dsn(array $d): string
+{
+    $port = (int)($d['port'] ?? 0);
+    return 'mysql:host=' . (string)($d['host'] ?? '') . ($port > 0 ? ';port=' . $port : '')
+        . ';dbname=' . (string)($d['name'] ?? '') . ';charset=utf8mb4';
+}
+
 final class CronHeartbeat
 {
     private ?PDO $pdo = null;
     private bool $finished = false;
+    private bool $started = false;
     private string $startedAt;
     private string $host;
     private Closure $connect;
@@ -46,7 +53,7 @@ final class CronHeartbeat
         $this->log = Closure::fromCallable($log ?? static function (string $message): void { fwrite(STDERR, $message . "\n"); });
         $this->startedAt = (new DateTimeImmutable('now', new DateTimeZone('UTC')))->format('Y-m-d H:i:s.u');
         $this->host = substr(preg_replace('/[^A-Za-z0-9_.-]/', '_', gethostname() ?: 'unknown'), 0, 128);
-        $this->write('start');
+        $this->started = $this->write('start');
     }
 
     /** Returns the original exit code so the caller can keep its existing exit behavior. */
@@ -54,7 +61,8 @@ final class CronHeartbeat
     {
         if (!$this->finished) {
             $this->finished = true;
-            $this->write('finish', $exitCode === 0 ? 'ok' : 'error', $fatal ? 'fatal_error' : ($exitCode === 0 ? '' : 'exit_nonzero'));
+            // A failed start left no receipt of this invocation to finish; skip a second slow/noisy attempt.
+            if ($this->started) $this->write('finish', $exitCode === 0 ? 'ok' : 'error', $fatal ? 'fatal_error' : ($exitCode === 0 ? '' : 'exit_nonzero'));
         }
         return $exitCode;
     }
@@ -66,7 +74,7 @@ final class CronHeartbeat
         $this->finish($fatal ? 1 : 0, $fatal);
     }
 
-    private function write(string $operation, string $exit = '', string $error = ''): void
+    private function write(string $operation, string $exit = '', string $error = ''): bool
     {
         try {
             $this->pdo ??= ($this->connect)();
@@ -85,10 +93,12 @@ final class CronHeartbeat
                     WHERE job_name=? AND last_started_at=? AND host=?');
                 $st->execute([$exit, substr($error, 0, 160), $this->job, $this->startedAt, $this->host]);
             }
+            return true;
         } catch (Throwable) {
             // Fixed categories only: PDO messages can contain credentials, SQL or connection details.
             try { ($this->log)('CRON_HEARTBEAT_DB_ERROR job=' . $this->job . ' operation=' . $operation); }
             catch (Throwable) { /* Even a failed stderr write must not break the job. */ }
+            return false;
         }
     }
 }
@@ -100,12 +110,10 @@ function cron_heartbeat_start(string $job, int $expectedInterval, ?callable $con
     return $heartbeat;
 }
 
-/** The source manifest is bundled into resources by deploy.sh; the fallback supports a checkout. */
+/** The manifest lives in portal/resources, which the normal release archive already ships. */
 function cron_heartbeat_manifest(?string $path = null): array
 {
-    $path ??= is_file(__DIR__ . '/../resources/milepost.crontab.manifest')
-        ? __DIR__ . '/../resources/milepost.crontab.manifest'
-        : dirname(__DIR__, 2) . '/deploy/milepost.crontab.manifest';
+    $path ??= __DIR__ . '/../resources/milepost.crontab.manifest';
     $lines = @file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
     if ($lines === false) throw new RuntimeException('heartbeat inventory unavailable');
     $jobs = [];

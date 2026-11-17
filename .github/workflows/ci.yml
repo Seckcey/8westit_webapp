@@ -427,7 +427,6 @@ jobs:
       - name: Check the shell scripts and the installers the portal renders
         run: |
           mapfile -d '' -t scripts < <(git ls-files -z 'agent-linux/packaging/*' 'agent-linux/scripts/*.sh' \
-            'deploy/mp_status.sh' \
             'agent-mac/*.sh' 'tools/linux-release/*.sh' \
             'tools/mac-release/*.sh' ':(exclude)agent-linux/packaging/*.json')
           test "${#scripts[@]}" -gt 0

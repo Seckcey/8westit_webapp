@@ -8,7 +8,7 @@ const os = require('node:os');
 const { spawnSync } = require('node:child_process');
 const root = path.resolve(__dirname, '../..');
 const read = p => fs.readFileSync(path.join(root, p), 'utf8').replace(/\r\n/g, '\n');
-const manifest = read('deploy/milepost.crontab.manifest');
+const manifest = read('portal/resources/milepost.crontab.manifest');
 const jobs = manifest.split('\n').filter(l => l && !l.startsWith('#')).map(l => l.split('|'));
 
 test('every recurring source entry is wired and every other cron is explicitly accounted for', () => {
@@ -38,12 +38,16 @@ test('every recurring source entry is wired and every other cron is explicitly a
   assert.match(read('portal/cron/snmp_health_rollup.php'), /if \(\$apply && is_file/);
 });
 
-test('the single inventory is shipped by the deploy archive, including compatibility with older source', () => {
+test('the inventory ships in the existing resources area and deploy.sh only gains the warning preflight', () => {
   const deploy = read('deploy/deploy.sh');
-  assert.match(deploy, /cat-file -e "\$2:deploy\/milepost\.crontab\.manifest"/);
-  assert.match(deploy, /cp -- "\$1\/deploy\/milepost\.crontab\.manifest" "\$NEW\/resources\/milepost\.crontab\.manifest"/);
+  // Packaging is unchanged: portal/resources is already in the release archive.
+  assert.match(deploy, /git_paths\(\) \{ echo portal\/lib portal\/public portal\/resources portal\/cron; \}/);
+  assert.match(deploy, /prepare_release\(\) \{[^\n]*\n  NEW="\$1\/portal"\n\}/);
+  assert.doesNotMatch(deploy, /milepost\.crontab\.manifest/);
   assert.match(deploy, /extra_checks\(\)[\s\S]*?cron_heartbeat_preflight/);
-  assert.match(read('deploy/mp_status.sh'), /exec .*cron_heartbeat_check\.php/);
+  assert.match(read('portal/lib/cron_heartbeat.php'), /__DIR__ \. '\/\.\.\/resources\/milepost\.crontab\.manifest'/);
+  // The real status script is the out-of-repo release/mp_status.sh; no competing copy lives here.
+  assert.ok(!fs.existsSync(path.join(root, 'deploy/mp_status.sh')));
 });
 
 test('release preflight warns and returns success for missing and failing checks', () => {

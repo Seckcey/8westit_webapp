@@ -39,20 +39,10 @@ PAUSE_TIMERS=(8west-suite-onboarding.timer 8west-desktop-cleanup-milepost.timer)
 REPORT_LOCK=''
 OLD_RELEASE_RECORD=''
 
-git_paths() {
-  echo portal/lib portal/public portal/resources portal/cron
-  # Older source releases predate the manifest; keep explicit older-commit deployments working.
-  if git -C "$1" cat-file -e "$2:deploy/milepost.crontab.manifest" 2> /dev/null; then
-    echo deploy/milepost.crontab.manifest
-  fi
-}
+git_paths() { echo portal/lib portal/public portal/resources portal/cron; }   # what goes into the release archive
 
 prepare_release() { # <stage>: shape the unpacked archive into what the server runs, and set NEW
   NEW="$1/portal"
-  # The single reviewed inventory ships alongside the checker, not as a second copied source file.
-  if [[ -f "$1/deploy/milepost.crontab.manifest" ]]; then
-    cp -- "$1/deploy/milepost.crontab.manifest" "$NEW/resources/milepost.crontab.manifest"
-  fi
 }
 
 extra_checks() { # a running SNMP health pilot must be stopped and cleaned up before code changes under it
@@ -124,7 +114,7 @@ run_local() {
       || die "${sha:0:12} is not on $branch; only merged code is deployed"
     echo "==> Packing $APP ${sha:0:12} from git"
     # shellcheck disable=SC2046  # git_paths is a fixed list of words
-    git -C "$repo" -c core.autocrlf=false -c core.eol=lf archive --format=tar.gz "$sha" $(git_paths "$repo" "$sha") \
+    git -C "$repo" -c core.autocrlf=false -c core.eol=lf archive --format=tar.gz "$sha" $(git_paths) \
       > "$WORK/release.tar.gz"
     if declare -F build_locally > /dev/null; then build_locally "$WORK/release.tar.gz"; fi
     for m in "${migrations[@]}"; do
