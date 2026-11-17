@@ -6,14 +6,20 @@
  */
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
+$mpHeartbeat = null;
+if (is_file(__DIR__ . '/../lib/cron_heartbeat.php')) {
+    require_once __DIR__ . '/../lib/cron_heartbeat.php';
+    $mpHeartbeat = cron_heartbeat_start('unifi_sync', 60);
+}
+
 require_once __DIR__ . '/../lib/unifi_store.php';
 require_once __DIR__ . '/../lib/unifi_account_store.php';
 $config = unifi_config();
-if (($config['enabled'] ?? false) !== true) { echo "UniFi reader disabled.\n"; exit(0); }
-if (!unifi_ready($config)) { fwrite(STDERR, "UniFi credential store unavailable.\n"); exit(1); }
+if (($config['enabled'] ?? false) !== true) { echo "UniFi reader disabled.\n"; $mpHeartbeat?->finish(0); exit(0); }
+if (!unifi_ready($config)) { fwrite(STDERR, "UniFi credential store unavailable.\n"); $mpHeartbeat?->finish(1); exit(1); }
 $pdo = db();
 $lock = $pdo->query("SELECT GET_LOCK('milepost:unifi-network-reader',0)");
-if ((int)$lock->fetchColumn() !== 1) { echo "UniFi reader already running.\n"; exit(0); }
+if ((int)$lock->fetchColumn() !== 1) { echo "UniFi reader already running.\n"; $mpHeartbeat?->finish(0); exit(0); }
 // Device-detail reads (one per device, for its uplink) have their own budget, so the inventory budget
 // still reaches three sites per run. A site whose uplink reads run out keeps its last complete uplink
 // set (unifi_snapshot_keep_uplinks) and tries again on its next refresh.
@@ -70,9 +76,9 @@ try {
         }
     });
     echo 'UniFi reads: checked=' . $checked . ' failed=' . $failed . ' failed_tenants=' . $run['failed'] . PHP_EOL;
-    exit($failed > 0 || $run['exit_code'] !== 0 ? 1 : 0);
+    $mpHeartbeat?->finish($failed > 0 || $run['exit_code'] !== 0 ? 1 : 0); exit($failed > 0 || $run['exit_code'] !== 0 ? 1 : 0);
 } catch (Throwable $e) {
-    fwrite(STDERR, "UniFi reader failed; administrator review required.\n"); exit(1);
+    fwrite(STDERR, "UniFi reader failed; administrator review required.\n"); $mpHeartbeat?->finish(1); exit(1);
 } finally {
     $pdo->query("SELECT RELEASE_LOCK('milepost:unifi-network-reader')");
 }

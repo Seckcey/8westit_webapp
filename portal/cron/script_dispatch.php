@@ -19,6 +19,12 @@ if (PHP_SAPI !== 'cli') {
     exit("Forbidden: this maintenance script is CLI-only.\n");
 }
 
+$mpHeartbeat = null;
+if (is_file(__DIR__ . '/../lib/cron_heartbeat.php')) {
+    require_once __DIR__ . '/../lib/cron_heartbeat.php';
+    $mpHeartbeat = cron_heartbeat_start('script_dispatch', 60);
+}
+
 require_once __DIR__ . '/../lib/scripts.php';
 // Phase 7 / Slice B: the per-tenant loop (mp_active_tenants / tenant_scope / tenant_query) lives in
 // tenancy.php, which this driver's require chain (scripts.php → bootstrap.php) does NOT pull in —
@@ -43,7 +49,7 @@ $line  = static function (string $s): void { fwrite(STDOUT, '[' . gmdate('Y-m-d 
 // Turning it on is a release requiring Mary + Frankie approval, not a Phase 4A sign-off.
 if (!scheduled_scripts_enabled()) {
     $line('scheduled scripts are OFF (automation.scheduled_enabled) — no dispatch, no database access.');
-    exit(0);
+    $mpHeartbeat?->finish(0); exit(0);
 }
 
 // SAFE AGGREGATE OUTPUT ONLY (Phase 4A.4 C6): bounded reason counts — never a name, id, agent id, rule key,
@@ -135,4 +141,4 @@ try {
 $parts = [];
 foreach ($counts as $k => $v) { if ($v > 0) $parts[] = $k . '=' . $v; }
 $line('done. ' . ($parts ? implode(', ', $parts) : 'nothing due'));
-exit($hadError ? 1 : 0);   // a top-level failure (e.g. DB unreachable) exits non-zero, without leaking details
+$mpHeartbeat?->finish($hadError ? 1 : 0); exit($hadError ? 1 : 0);   // a top-level failure (e.g. DB unreachable) exits non-zero, without leaking details

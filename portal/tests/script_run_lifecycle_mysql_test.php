@@ -38,6 +38,7 @@ require_once $root . '/lib/tenancy.php';
 require_once $root . '/lib/script_run_lifecycle.php';
 $p = db();
 mp_test_execute_sql($p, file_get_contents(__DIR__ . '/../db/schema.sql'));
+mp_test_execute_sql_file($p, mp_test_migration('2026-11-16_cron_heartbeats.sql'));
 $p->exec('ALTER TABLE users ADD tenant_id INT UNSIGNED NOT NULL DEFAULT 1');
 $p->exec('ALTER TABLE clients ADD tenant_id INT UNSIGNED NOT NULL DEFAULT 1');
 $p->exec('ALTER TABLE scripts ADD tenant_id INT UNSIGNED NULL DEFAULT 1');

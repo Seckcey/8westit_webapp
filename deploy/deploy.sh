@@ -50,6 +50,19 @@ extra_checks() { # a running SNMP health pilot must be stopped and cleaned up be
   for f in /srv/8west/apps/milepost/snmp-health-pilot-window.json /srv/8west/apps/milepost/snmp-health-pilot-stop-requested; do
     [[ ! -e "$f" ]] || fail "the SNMP health pilot is running or stopping ($f); finish it first"
   done
+  cron_heartbeat_preflight
+}
+
+cron_heartbeat_preflight() { # Warning-only during the first heartbeat release, including missing schema/code.
+  local output
+  if [[ ! -r "$APP_ROOT/cron/cron_heartbeat_check.php" ]]; then
+    say 'WARNING: cron heartbeat preflight unavailable; install/reconcile the heartbeat registry at release.'
+  elif output="$(runuser -u "$RUNTIME_USER" -- timeout 15s /usr/bin/php "$APP_ROOT/cron/cron_heartbeat_check.php" 2>&1)"; then
+    say 'Cron heartbeat preflight: passing.'
+  else
+    say 'WARNING: cron heartbeat preflight failed; review stale/missing jobs. This first-release check does not block deployment.'
+    say "$output"
+  fi
 }
 
 # ---- Everything below this line is the same in every 8 West app's deploy script -------------------

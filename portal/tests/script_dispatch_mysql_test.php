@@ -1,6 +1,7 @@
 <?php
 /** Run the actual scheduled-script cron against a disposable InnoDB schema. No agent runs jobs. */
 declare(strict_types=1);
+require_once __DIR__ . '/sql_file.php';
 
 $host = getenv('MILEPOST_TEST_DB_HOST');
 $base = (string)getenv('MILEPOST_TEST_DB_NAME');
@@ -45,6 +46,8 @@ require $root . '/lib/automation_approval.php';
 require_once $root . '/lib/tenancy.php';
 require_once $root . '/lib/jobs.php';
 $pdo = db();
+// The real cron now records operational receipts on its own independent connection.
+mp_test_execute_sql_file($pdo, mp_test_migration('2026-11-16_cron_heartbeats.sql'));
 foreach ([
     'tenants (id INT PRIMARY KEY, status VARCHAR(20))',
     'clients (id INT PRIMARY KEY, tenant_id INT, suite_customer_id CHAR(36))',

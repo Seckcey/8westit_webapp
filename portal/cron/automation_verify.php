@@ -17,6 +17,12 @@ if (PHP_SAPI !== 'cli') {
     exit("Forbidden: this maintenance script is CLI-only.\n");
 }
 
+$mpHeartbeat = null;
+if (is_file(__DIR__ . '/../lib/cron_heartbeat.php')) {
+    require_once __DIR__ . '/../lib/cron_heartbeat.php';
+    $mpHeartbeat = cron_heartbeat_start('automation_verify', 60);
+}
+
 require_once __DIR__ . '/../lib/bootstrap.php';
 require_once __DIR__ . '/../lib/tenancy.php';
 $mpSelfHealingLib = __DIR__ . '/../lib/self_healing.php';
@@ -51,4 +57,4 @@ try {
 $parts = [];
 foreach ($totals as $key => $value) $parts[] = $key . '=' . $value;
 $line('self-healing verification: ' . implode(', ', $parts));
-exit($hadError || $totals['failed'] > 0 ? 1 : 0);
+$mpHeartbeat?->finish($hadError || $totals['failed'] > 0 ? 1 : 0); exit($hadError || $totals['failed'] > 0 ? 1 : 0);

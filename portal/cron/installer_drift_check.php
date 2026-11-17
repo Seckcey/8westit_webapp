@@ -32,6 +32,12 @@ if (PHP_SAPI !== 'cli') {
     exit("CLI only\n");
 }
 
+$mpHeartbeat = null;
+if (is_file(__DIR__ . '/../lib/cron_heartbeat.php')) {
+    require_once __DIR__ . '/../lib/cron_heartbeat.php';
+    $mpHeartbeat = cron_heartbeat_start('installer_drift_check', 3600);
+}
+
 require_once __DIR__ . '/../lib/bootstrap.php';
 require_once __DIR__ . '/../lib/installer_delivery.php';
 
@@ -43,7 +49,7 @@ $rawDelivery = cfg('installer_delivery', []);
 $cfg = id_delivery_config($rawDelivery);
 if (($cfg['mode'] ?? '') !== 'immutable') {
     echo "[$stamp] installer drift: delivery mode is not 'immutable' — nothing to check.\n";
-    exit(0);
+    $mpHeartbeat?->finish(0); exit(0);
 }
 
 $au = cfg('agent_update', []);
@@ -79,7 +85,7 @@ $findings = array_merge(
 
 if ($findings === []) {
     echo "[$stamp] installer drift: OK — every selected installer and module matches its pinned release evidence and required signing policy.\n";
-    exit(0);
+    $mpHeartbeat?->finish(0); exit(0);
 }
 
 $lines = [];
@@ -95,4 +101,4 @@ echo "[$stamp] unverified artifact. Re-run the signing pipeline so the MSIs and 
 echo "[$stamp] produced together, or restore the matching .bak-<version> artifacts.\n";
 echo "[$stamp] For signing-policy drift, verify the signed release and update its publisher/certificate pins together with the artifacts.\n";
 error_log('[milepost] ' . str_replace("\n", ' | ', $msg));
-exit(1);
+$mpHeartbeat?->finish(1); exit(1);

@@ -12,6 +12,12 @@ declare(strict_types=1);
 if(PHP_SAPI!=='cli'){http_response_code(403);exit("Forbidden\n");}
 $dry=in_array('--dry-run',$argv??[],true);$apply=in_array('--apply',$argv??[],true);
 if($dry===$apply){fwrite(STDERR,"Usage: php snmp_health_rollup.php --dry-run|--apply\n");exit(2);}
+$mpHeartbeat = null;
+if ($apply && is_file(__DIR__ . '/../lib/cron_heartbeat.php')) {
+    require_once __DIR__ . '/../lib/cron_heartbeat.php';
+    $mpHeartbeat = cron_heartbeat_start('snmp_health_rollup', 900);
+}
+
 require_once __DIR__.'/../lib/snmp_health_monitoring.php';
 require_once __DIR__.'/../lib/snmp_interfaces.php';
 require_once __DIR__.'/../lib/snmp_lldp_topology.php';
@@ -293,4 +299,4 @@ try{$pdo=db();$configured=cfg('network_snmp',[]);$raw=is_array($configured)?$con
     });
     if(($result['exit_code']??1)!==0)throw new RuntimeException('tenant work failed');
     $line($dry?'done (read-only dry-run)':'done (rollups refreshed and retention applied)');
-}catch(Throwable$e){$line('FAILED: internal_error=1');exit(1);}
+}catch(Throwable$e){$line('FAILED: internal_error=1');$mpHeartbeat?->finish(1); exit(1);}

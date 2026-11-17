@@ -18,7 +18,14 @@ if (PHP_SAPI !== 'cli') {
     exit("Forbidden: this maintenance script is CLI-only.\n");
 }
 
+$mpHeartbeat = null;
+if (is_file(__DIR__ . '/../lib/cron_heartbeat.php')) {
+    require_once __DIR__ . '/../lib/cron_heartbeat.php';
+    $mpHeartbeat = cron_heartbeat_start('automation_run', 60);
+}
+
 require_once __DIR__ . '/../lib/automation.php';
+require_once __DIR__ . '/../lib/automation_alert_age.php';
 // Phase 7 / Slice B: the per-tenant loop (mp_active_tenants / tenant_scope / tenant_query) lives in
 // tenancy.php, which this driver's require chain (automation.php → scripts.php → bootstrap.php) does
 // NOT pull in — unlike alerts.php's chain. Tolerant for the hermetic containment fixture, which
@@ -41,7 +48,7 @@ if (is_file($mpAlertsLib)) require_once $mpAlertsLib;
 require_once __DIR__.'/../lib/automation_dispatch.php';
 
 $line = static function (string $s): void { fwrite(STDOUT, '[' . gmdate('Y-m-d H:i:s') . "Z] $s\n"); };
-if (!automation_enabled()) { $line('automation disabled — nothing to do.'); exit(0); }
+if (!automation_enabled()) { $line('automation disabled — nothing to do.'); $mpHeartbeat?->finish(0); exit(0); }
 
 // SAFE AGGREGATE OUTPUT ONLY (Phase 4A.4 C6): bounded reason counts — never a name, id, agent id, alert id,
 // job id, rule key, fingerprint, note, payload, SQL/PDO error, or stack trace.
@@ -67,15 +74,14 @@ try {
         throw new RuntimeException('self-healing v2 runtime unavailable');
     }
     $autos = self_healing_v2_policy_attach_many($pdo, $autos);
-    // ALL currently-open alerts on NON-archived agents — no age window; uq_autorun prevents re-firing, and a
-    // chronically-open alert must still trigger. Archived devices are excluded so a decommissioned endpoint
-    // never gets a self-heal job. (Cheap candidate list; the automation is re-fetched and LOCKED per fire.)
+    // Autonomous work only considers recent open alerts. Older alerts remain open for staff;
+    // a recovered scheduler must not unleash a month of accumulated automatic fixes.
     $alertsSt = $pdo->prepare(
-        "SELECT a.id, a.agent_id, a.rule_key, a.metric_key, a.instance, a.severity
+        "SELECT a.id, a.agent_id, a.rule_key, a.metric_key, a.instance, a.severity, a.opened_at
            FROM alerts a JOIN agents ag ON ag.id = a.agent_id
-          WHERE a.status='open' AND ag.is_archived=0 AND ag.tenant_id = ?"
+          WHERE a.status='open' AND ag.is_archived=0 AND ag.tenant_id = ? AND a.opened_at >= ?"
     );
-    $alertsSt->execute([tenant_require()]);
+    $alertsSt->execute([tenant_require(), automation_alert_age_cutoff()]);
     $alerts = $alertsSt->fetchAll();
 
     foreach ($autos as $listAuto) {
@@ -89,6 +95,7 @@ try {
                 ? self_healing_v2_trigger_matches($listAuto, $al, 'automation_matches')
                 : automation_matches($listAuto, $al);
             if (!$matches) continue;                                      // cheap pre-filter on the list row
+            if (!automation_alert_age_eligible($al)) { $bump('skipped'); continue; }
             if (!function_exists('automation_approval_guarded')) { $bump('storage_unavailable'); continue; }
 
             // Phase 4A.4 ATOMICITY — one transactionally-stable approval context per (automation, alert)
@@ -117,4 +124,4 @@ try {
 $parts = [];
 foreach ($counts as $k => $v) { if ($v > 0) $parts[] = $k . '=' . $v; }
 $line('done. ' . ($parts ? implode(', ', $parts) : 'nothing to do'));
-exit($hadError ? 1 : 0);   // a top-level failure (e.g. DB unreachable) exits non-zero, without leaking details
+$mpHeartbeat?->finish($hadError ? 1 : 0); exit($hadError ? 1 : 0);   // a top-level failure (e.g. DB unreachable) exits non-zero, without leaking details
