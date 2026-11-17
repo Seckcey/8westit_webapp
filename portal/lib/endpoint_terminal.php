@@ -5,6 +5,7 @@ require_once __DIR__.'/endpoint_shell.php';
 require_once __DIR__.'/endpoint_terminal_policy.php';
 require_once __DIR__.'/endpoint_terminal_recovery.php';
 require_once __DIR__.'/endpoint_terminal_delivery.php';
+require_once __DIR__.'/endpoint_terminal_fence.php';
 
 function endpoint_terminal_installed(PDO $pdo):bool
 {
@@ -30,7 +31,7 @@ function endpoint_terminal_installed(PDO $pdo):bool
 function endpoint_terminal_metadata(array $row):array
 {
     $meta=json_decode((string)($row['terminal_json']??'null'),true,16,JSON_THROW_ON_ERROR);
-    $optional=is_array($meta)?array_intersect_key($meta,array_flip(['content_expired','progress_sha256','refusal_reason','recovery','lease_version','timeout_seconds','delivery'])):[];
+    $optional=is_array($meta)?array_intersect_key($meta,array_flip(['content_expired','progress_sha256','refusal_reason','recovery','lease_version','timeout_seconds','delivery','server_identity'])):[];
     if(!is_array($meta)||!endpoint_terminal_keys(array_diff_key($meta,$optional),['version','runtime','execution_context','tty','fingerprint','review','authority_kind'])
         ||(array_key_exists('content_expired',$optional)&&!is_bool($optional['content_expired']))
         ||(array_key_exists('recovery',$optional)&&!endpoint_terminal_recovery_valid($optional['recovery']))
@@ -39,6 +40,8 @@ function endpoint_terminal_metadata(array $row):array
         ||(array_key_exists('lease_version',$optional)&&($optional['lease_version']!==1||!is_int($optional['timeout_seconds']??null)
             ||$optional['timeout_seconds']<0||$optional['timeout_seconds']>2147483))
         ||(array_key_exists('timeout_seconds',$optional)&&!array_key_exists('lease_version',$optional))
+        ||(array_key_exists('server_identity',$optional)&&(($meta['authority_kind']??null)!=='customer'||!is_string($optional['server_identity'])
+            ||!preg_match('/\A(?:check:[a-z0-9_]{1,64}|plan:[a-f0-9]{64})\z/D',$optional['server_identity'])))
         ||(array_key_exists('refusal_reason',$optional)&&$optional['refusal_reason']!=='connection_expiring')
         ||(array_key_exists('progress_sha256',$optional)&&(!is_string($optional['progress_sha256'])||!preg_match('/\A[a-f0-9]{64}\z/D',$optional['progress_sha256'])))
         ||$meta['version']!==2||$meta['runtime']!==ENDPOINT_TERMINAL_RUNTIME||!is_bool($meta['tty'])
@@ -108,7 +111,7 @@ function endpoint_terminal_personal(PDO $pdo,array $row):array
     if($row['origin_channel']==='alert')return endpoint_terminal_restriction_defaults();
     return endpoint_terminal_saved_preferences($pdo,$row)['restrictions'];
 }
-function endpoint_terminal_requires_approval(PDO $pdo,array $row,?array $review=null):bool
+function endpoint_terminal_requires_approval(PDO $pdo,array $row,?array $review=null,bool $input=false):bool
 {
     $meta=endpoint_terminal_metadata($row);
     $review??=$meta['review'];
@@ -120,10 +123,10 @@ function endpoint_terminal_requires_approval(PDO $pdo,array $row,?array $review=
             return !endpoint_terminal_alert_automatic($pdo,(int)$row['staff_session_id'],(int)$receipt['subject_id'],(string)$job['payload']);
         }catch(Throwable){return true;}
     }
-    if(!endpoint_shell_preference($pdo,$row,json_decode($row['actor_scope_json'],true)))return true;
-    if($review['decision']==='ordinary')return false;
-    return !($review['decision']==='approval'&&($review['review_available']??false)===true
-        &&$meta['execution_context']==='user'&&$row['origin_channel']!=='alert'&&endpoint_terminal_saved_preferences($pdo,$row)['yolo']);
+    // S0b: the reviewer's verdict and the saved YOLO choice never authorize a model-written command.
+    // Only an exact server identity in the user's own context runs by itself; see endpoint_terminal_fence.php.
+    return endpoint_terminal_fence_decision($meta,(string)$row['script_sha256'],true,
+        endpoint_shell_preference($pdo,$row,json_decode($row['actor_scope_json'],true)),$review,$input)!=='run';
 }
 function endpoint_terminal_authority(PDO $pdo,array $row,bool $start=false,bool $requireTtyPresence=true):void
 {
@@ -147,6 +150,9 @@ function endpoint_terminal_authority(PDO $pdo,array $row,bool $start=false,bool 
         require_once __DIR__.'/endpoint_shell_alert.php';endpoint_shell_alert_authority($pdo,$row);
     }else{
         if(!in_array($row['origin_channel'],['portal','companion'],true)||$row['job_id']!==null)throw new DesktopRefused('terminal_actor_changed');
+        // S0b: no approval can send a model-written SYSTEM command from a customer session.
+        if($meta['execution_context']!=='user'&&endpoint_terminal_fence_recorded($meta,(string)$row['script_sha256'])===null)
+            throw new DesktopRefused('terminal_system_requires_server_identity',403);
         $session=desktop_session($pdo,$row['session_id'],(int)$row['tenant_id'],(int)$row['client_id']);
         if((int)$session['agent_id']!==(int)$row['agent_id']||$session['actor_scope_json']!==$row['actor_scope_json']
             ||in_array($session['state'],['pairing','revoked','expired'],true))throw new DesktopRefused('terminal_actor_changed');
@@ -187,6 +193,9 @@ function endpoint_terminal_insert(PDO $pdo,array $row,array $command,array $revi
     $fingerprint=endpoint_terminal_fingerprint($payload);
     $meta=['version'=>2,'runtime'=>ENDPOINT_TERMINAL_RUNTIME,'execution_context'=>$command['execution_context'],'tty'=>$command['tty'],
         'fingerprint'=>$fingerprint,'review'=>$review,'authority_kind'=>$authority]+($renewable?['lease_version'=>1,'timeout_seconds'=>$command['timeout_seconds']]:[]);
+    // S0b: recorded from the exact bytes now, and rebuilt from the delivered bytes at claim.
+    $identity=$authority==='customer'?endpoint_terminal_fence_identity($command['command']):null;
+    if($identity!==null)$meta['server_identity']=$identity;
     $row['terminal_json']=json_encode($meta,JSON_THROW_ON_ERROR);
     $row['payload_id']=desktop_transient_put(['contract'=>ENDPOINT_TERMINAL_CONTRACT,'payload_json'=>$payload,'fingerprint'=>$fingerprint]);
     $columns=['action_id','tenant_id','client_id','agent_id','session_id','subject','actor_scope_json','conversation_id','run_id','origin_channel',
@@ -257,6 +266,9 @@ function endpoint_terminal_claim(PDO $pdo,array $row):array
     // Reuse the already decoded canonical native command for unusual mixed newline encodings.
     if(is_string($command['command']??null)&&mp_cleanup_payload_stopped($pdo,(int)$row['agent_id'],$command['command'])){
         endpoint_shell_terminate($pdo,$row,'refused','owner_stopped_cleanup');return ['ok'=>true,'state'=>'idle'];
+    }
+    if(!is_string($command['command']??null)||!endpoint_terminal_fence_bytes_hold($meta,$command['command'])){
+        endpoint_shell_terminate($pdo,$row,'refused','terminal_identity_changed');return ['ok'=>true,'state'=>'idle'];
     }
     if($meta['authority_kind']==='customer'){
         $session=desktop_session($pdo,$row['session_id'],(int)$row['tenant_id'],(int)$row['client_id']);

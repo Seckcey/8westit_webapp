@@ -156,6 +156,7 @@ jobs:
           php portal/tests/westy_workflow_driver_test.php
           php portal/tests/westy_autonomy_test.php
           php portal/tests/westy_autonomy_policy_test.php
+          php portal/tests/endpoint_terminal_fence_test.php
           php portal/tests/westy_workflow_learning_test.php
           php portal/tests/westy_workflow_queue_test.php
           php portal/tests/av_posture_test.php
