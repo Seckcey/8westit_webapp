@@ -317,6 +317,12 @@ function endpoint_terminal_exchange(PDO $pdo,array $row,mixed $input):array
     try{$progress=endpoint_terminal_progress($input);}catch(InvalidArgumentException){throw new DesktopRefused('invalid_result',400);}
     $meta=endpoint_terminal_metadata($row);
     if($progress['action_id']!==$row['action_id']||!hash_equals($meta['fingerprint'],$progress['fingerprint'])||$row['terminal_dispatched_at']===null)throw new DesktopRefused('terminal_result_owner');
+    require_once __DIR__.'/westy_stop.php';
+    if(westy_stop_native_marked($pdo,$row)){
+        if(in_array($row['state'],['queued','claimed','running'],true))
+            $row=endpoint_shell_terminate($pdo,$row,$row['state']==='running'?'unknown':'cancelled','shell_westy_stopped');
+        return ['ok'=>true,'state'=>$row['state']];
+    }
     $progress['stdout']=endpoint_shell_scrub($progress['stdout']);$progress['stderr']=endpoint_shell_scrub($progress['stderr']);
     $wire=json_encode($progress,JSON_THROW_ON_ERROR);
     if($row['result_hash']!==null){

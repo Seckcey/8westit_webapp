@@ -10,6 +10,18 @@ $root=sys_get_temp_dir().'/mp-repair-'.bin2hex(random_bytes(6));
 mkdir($root.'/lib',0700,true); mkdir($root.'/config',0700,true);
 mkdir($root.'/resources',0700);copy(__DIR__.'/../resources/endpoint-shell-policy.json',$root.'/resources/endpoint-shell-policy.json');
 foreach (glob(__DIR__.'/../lib/*.php') as $file) copy($file,$root.'/lib/'.basename($file));
+// Synthetic sign-in/CSRF boundary; the real sponsor POST, user locks, audit and writes run unchanged.
+require_once __DIR__.'/westy_s1_fixture.php';
+$auth=file_get_contents($root.'/lib/auth.php');
+$auth=str_replace(['function current_user(', 'function csrf_check('],['function s1_unused_current_user(', 'function s1_unused_csrf_check('],$auth);
+file_put_contents($root.'/lib/auth.php',$auth);
+if(!defined('WESTY_QUEUE_TEST_BOOTSTRAP')){
+    // This suite exercises the historical pre-capability pilot. S1 stop storage is
+    // present, while capability availability remains the original synthetic absence.
+    $policy=file_get_contents($root.'/lib/westy_capability_policy.php');
+    $policy=str_replace('function westy_policy_installed(', 'function s1_unused_policy_installed(', $policy);
+    file_put_contents($root.'/lib/westy_capability_policy.php',$policy."\nfunction westy_policy_installed(PDO \$pdo):bool{return false;}\n");
+}
 if(defined('WESTY_LEGACY_INTAKE_FIXTURE')){
     // Isolate existing policy/AI provisioning tests from the synthetic native
     // device transport. The real version/presence/automatic queue path is tested
@@ -119,7 +131,7 @@ $ddl=[
 "CREATE TABLE policy_assignments (id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,policy_id INT,scope_type VARCHAR(20),scope_id INT NULL,priority INT,is_enabled INT)",
 "CREATE TABLE westy_diag_sessions (id INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,tenant_id INT UNSIGNED,user_id INT UNSIGNED,agent_id INT UNSIGNED,status VARCHAR(20),workflow_key CHAR(36),problem TEXT,report TEXT,permission_snapshot VARCHAR(10),created_at DATETIME DEFAULT CURRENT_TIMESTAMP,closed_at DATETIME NULL)",
 "CREATE TABLE westy_diag_probes (id INT UNSIGNED PRIMARY KEY,session_id INT UNSIGNED,script TEXT,script_sha256 CHAR(64),decision VARCHAR(20),job_id INT NULL)",
-"CREATE TABLE audit_log (id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,tenant_id INT UNSIGNED,user_id INT NULL,agent_id INT NULL,action VARCHAR(80),detail TEXT,ip VARCHAR(64),created_at DATETIME DEFAULT CURRENT_TIMESTAMP)",
+"CREATE TABLE audit_log (id INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,tenant_id INT UNSIGNED,user_id INT NULL,agent_id INT NULL,action VARCHAR(80),detail TEXT,ip VARCHAR(64),created_at DATETIME DEFAULT CURRENT_TIMESTAMP)",
 ];
 foreach($ddl as $sql) $p->exec($sql.' ENGINE=InnoDB');
 // Execute the real alert schema so recovery tests cannot invent a comparator/evidence column.
@@ -195,6 +207,11 @@ foreach(['script','automation','schedule','assistant'] as $kind){
     approve($kind,1);
 }
 if (defined('WESTY_QUEUE_TEST_BOOTSTRAP')) return;
+// This historical pilot fixture now supplies the S1 stop and sponsor storage explicitly.
+mp_test_execute_sql_file($p,mp_test_migration('2026-11-17_westy_tenant_sponsors.sql'));
+mp_test_execute_sql_file($p,mp_test_migration('2026-10-02_westy_alert_queue.sql'));
+$p->exec('CREATE TABLE westy_automatic_intake(tenant_id INT UNSIGNED PRIMARY KEY,stopped INT NOT NULL)');
+s1_fixture_sponsor($p);
 check(repair_execution_required($p),'installed schema enforces shared ownership');
 check(denied(static fn()=>mp_job_insert(db(),2,null,'powershell','test')),'foreign tenant cannot queue');
 $p->beginTransaction(); $id=mp_job_insert($p,1,null,'powershell','test');
@@ -262,9 +279,9 @@ $p->beginTransaction(); check(!repair_execution_claim($p,$id,1),'changed custome
 $probeScript=array_values(westy_workflow_checks())[0];
 $p->prepare("INSERT INTO westy_diag_probes VALUES (1,1,?,?,'auto',NULL)")->execute([$probeScript,hash('sha256',$probeScript)]);
 $id=mp_job_insert($p,1,1,'powershell',$probeScript,['execution'=>['kind'=>'westy','subject_id'=>1,'session_id'=>1,'probe_id'=>1]]);
-$p->exec("UPDATE users SET westy_permission='ask' WHERE id=1");
-$p->beginTransaction(); check(!repair_execution_claim($p,$id,1),'permission downgrade stops an already queued Westy check'); $p->commit();
-$p->exec("UPDATE users SET westy_permission='auto' WHERE id=1");
+s1_fixture_sponsor($p,1,false);
+$p->beginTransaction(); check(!repair_execution_claim($p,$id,1),'sponsor withdrawal stops an already queued unattended Westy check'); $p->commit();
+s1_fixture_sponsor($p);
 $p->beginTransaction(); $p->query('SELECT * FROM users')->fetchAll();
 $other->exec("UPDATE users SET is_active=0 WHERE id=1");
 check(!repair_execution_session_authorized($p,1,1,true),'locking authorization rejects revocation newer than repeatable-read snapshot'); $p->rollBack();

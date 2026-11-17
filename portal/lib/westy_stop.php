@@ -1,0 +1,133 @@
+<?php
+/** Delivery-time Stop fence; cancellation is a separate, post-commit best effort. */
+declare(strict_types=1);
+require_once __DIR__.'/westy_autonomy.php';
+
+function westy_stop_missing_table(PDO $pdo,PDOException $e):bool
+{
+    return ($e->errorInfo[1]??null)===1146
+        ||($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'&&str_contains($e->getMessage(),'no such table'));
+}
+function westy_stop_lock(PDO $pdo):string
+{
+    return $pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
+}
+/** S3 has no role/session mapping yet: any non-active tenant role stops delivery.
+ * An absent future table is the ONLY database error that is a no-op.
+ */
+function westy_stop_role(PDO $pdo):bool
+{
+    try{
+        $q=$pdo->prepare('SELECT status FROM ai_staff_members WHERE tenant_id=?'.westy_stop_lock($pdo));
+        $q->execute([tenant_require()]);
+        foreach($q->fetchAll(PDO::FETCH_COLUMN) as $status)if($status!=='active')return true;
+        return false;
+    }catch(PDOException $e){return !westy_stop_missing_table($pdo,$e);}catch(Throwable){return true;}
+}
+/** S4 table absence is a documented no-op. No other missing column/query error is ignored. */
+function westy_stop_client(PDO $pdo,array $session):bool
+{
+    try{
+        $agent=$pdo->prepare('SELECT client_id FROM agents WHERE tenant_id=? AND id=?'.westy_stop_lock($pdo));
+        $agent->execute([tenant_require(),$session['agent_id']]);$client=$agent->fetchColumn();
+        if($client===false)return true;
+    }catch(Throwable){return true;}
+    try{
+        $q=$pdo->prepare('SELECT stopped_at FROM client_autonomy_policies WHERE tenant_id=? AND client_id=?'.westy_stop_lock($pdo));
+        $q->execute([tenant_require(),$client]);
+        foreach($q->fetchAll(PDO::FETCH_COLUMN) as $stopped)if($stopped!==null)return true;
+        return false;
+    }catch(PDOException $e){return !westy_stop_missing_table($pdo,$e);}catch(Throwable){return true;}
+}
+function westy_stop_config():bool
+{
+    try{$config=cfg('ai_staff',null);return $config!==null&&(!is_array($config)||($config['enabled']??null)===false);}
+    catch(Throwable){return true;}
+}
+
+/** null permits further authorization, never grants execution. Requires current locking reads. */
+function westy_stop_fence(PDO $pdo,array $session):?string
+{
+    try{
+        if(!$pdo->inTransaction()||(int)($session['tenant_id']??0)!==tenant_require())return 'stop_unavailable';
+        if(westy_stop_config())return 'staff_stopped';
+        if(westy_stop_role($pdo))return 'role_stopped';
+        if(westy_stop_client($pdo,$session))return 'client_stopped';
+        $suffix=westy_stop_lock($pdo);
+        $item=westy_queue_item_for_session($pdo,(int)$session['id']);
+        if(!$item&&!westy_autonomy_unattended($pdo,(int)$session['id'],true))return null;
+        $automatic=true;
+        if($item){
+            $queue=tenant_query($pdo,'SELECT status FROM westy_alert_queues WHERE tenant_id=? AND id=?'.$suffix,[tenant_require(),$item['queue_id']])->fetchColumn();
+            if($queue!=='running'||$item['status']!=='active')return 'queue_stopped';
+            $automatic=westy_queue_is_automatic($pdo,$item['queue_id']);
+        }
+        if($automatic){
+            $stopped=tenant_query($pdo,'SELECT stopped FROM westy_automatic_intake WHERE tenant_id=?'.$suffix,[tenant_require()])->fetchColumn();
+            if($stopped!==false&&(string)$stopped!=='0')return 'intake_stopped';
+        }
+        return null;
+    }catch(Throwable){return 'stop_unavailable';}
+}
+
+/** Retained queue state keeps late endpoint success from undoing Stop, even before cancellation
+ * reaches the device or after event pruning.
+ * This also holds an already-unknown action in that stopped queue for human review.
+ */
+function westy_stop_native_marked(PDO $pdo,array $row):bool
+{
+    if(empty($row['staff_session_id'])||!in_array($row['state'],['queued','claimed','running','unknown','cancelled'],true))return false;
+    return tenant_query($pdo,"SELECT q.id FROM westy_alert_queues q JOIN westy_alert_queue_items i ON i.queue_id=q.id AND i.tenant_id=q.tenant_id
+        WHERE q.tenant_id=? AND i.tenant_id=? AND i.session_id=? AND q.status IN ('stopping','stopped')".westy_stop_lock($pdo),
+        [tenant_require(),tenant_require(),$row['staff_session_id']])->fetchColumn()!==false;
+}
+
+/** Own transaction, agent first; NEVER inside the queue Stop transaction (ST-8). */
+function westy_stop_cancel(PDO $pdo,array $item):array
+{
+    if($pdo->inTransaction())throw new LogicException('Stop cancellation requires its own transaction');
+    $counts=['receipts_refused'=>0,'jobs_expired'=>0,'native_cancelled'=>0,'native_unknown'=>0,'running_uncancellable'=>0];
+    $pdo->beginTransaction();
+    try{
+        $agent=$pdo->prepare('SELECT id FROM agents WHERE id=? AND tenant_id=?'.westy_stop_lock($pdo));
+        $agent->execute([$item['agent_id'],tenant_require()]);
+        if($agent->fetchColumn()===false||(int)$item['tenant_id']!==tenant_require())throw new RuntimeException('Stop device ownership changed');
+        $rows=tenant_query($pdo,'SELECT r.*,j.status FROM jobs j JOIN repair_executions r ON r.job_id=j.id AND r.agent_id=j.agent_id
+            WHERE r.tenant_id=? AND r.session_id=? AND r.agent_id=?'.westy_stop_lock($pdo),
+            [tenant_require(),$item['session_id'],$item['agent_id']])->fetchAll(PDO::FETCH_ASSOC);
+        require_once __DIR__.'/endpoint_shell_alert.php';
+        foreach($rows as $r){
+            script_runs_assert_legacy_job($pdo,(int)$r['job_id'],(int)$item['agent_id']);
+            $native=endpoint_shell_alert_for_job($pdo,(int)$item['agent_id'],(int)$r['job_id'],true);
+            if($native&&in_array($native['state'],['queued','claimed','running'],true)){
+                $state=$native['state']==='running'?'unknown':'cancelled';
+                endpoint_shell_terminate($pdo,$native,$state,'shell_westy_stopped');
+                $counts[$state==='unknown'?'native_unknown':'native_cancelled']++;
+                if($r['delivered_at']===null&&$r['refused_at']===null)$counts['receipts_refused']++;
+                if(in_array($r['status'],['queued','running'],true))$counts['jobs_expired']++;
+            }elseif($r['delivered_at']===null){
+                $update=tenant_query($pdo,'UPDATE repair_executions SET refused_at=UTC_TIMESTAMP() WHERE tenant_id=? AND generation=? AND delivered_at IS NULL AND refused_at IS NULL',[tenant_require(),$r['generation']]);
+                $counts['receipts_refused']+=$update->rowCount();
+                $update=$pdo->prepare(script_runs_legacy_sql($pdo,"UPDATE jobs SET status='expired',finished_at=UTC_TIMESTAMP() WHERE id=? AND agent_id=? AND status='queued'/*script_run_legacy*/"));
+                $update->execute([$r['job_id'],$item['agent_id']]);$counts['jobs_expired']+=$update->rowCount();
+            }elseif(!$native&&$r['status']==='running')$counts['running_uncancellable']++;
+        }
+        $pdo->commit();return $counts;
+    }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
+}
+
+/** A failed sweep never rolls back or reports failure of the already committed Stop. */
+function westy_stop_cancel_queue(PDO $pdo,string $queue,int $actor):void
+{
+    $counts=['items'=>0,'failures'=>0,'receipts_refused'=>0,'jobs_expired'=>0,'native_cancelled'=>0,'native_unknown'=>0,'running_uncancellable'=>0];
+    try{
+        $items=tenant_query($pdo,'SELECT * FROM westy_alert_queue_items WHERE tenant_id=? AND queue_id=? AND session_id IS NOT NULL ORDER BY id',[tenant_require(),$queue])->fetchAll(PDO::FETCH_ASSOC);
+        foreach($items as $item){
+            $counts['items']++;
+            try{foreach(westy_stop_cancel($pdo,$item) as $key=>$count)$counts[$key]+=$count;}
+            catch(Throwable){$counts['failures']++;error_log('[milepost] Westy Stop cancellation deferred for item '.(int)$item['id']);}
+        }
+    }catch(Throwable){$counts['failures']++;error_log('[milepost] Westy Stop cancellation sweep deferred for tenant '.tenant_require());}
+    try{mp_audit_write($pdo,tenant_require(),$actor,null,'westy_stop_cancelled','queue='.$queue.' '.json_encode($counts,JSON_THROW_ON_ERROR),'',true);}
+    catch(Throwable){error_log('[milepost] Westy Stop cancellation audit unavailable for tenant '.tenant_require());}
+}

@@ -56,10 +56,6 @@ function westy_automatic_queue_start(PDO $pdo): ?array
     // credential fallback may create tickets for an unconfigured external MSP.
     $ai=function_exists('ai_tenant_readiness')?ai_tenant_readiness(tenant_require()):['ready'=>false];
     if(($ai['ready']??false)!==true)return null;
-    $actors=tenant_query($pdo,"SELECT id,westy_permission FROM users WHERE tenant_id=? AND is_active=1 AND role IN ('admin','tech') ORDER BY CASE WHEN role='admin' THEN 0 ELSE 1 END,id LIMIT 50",[tenant_require()])->fetchAll(PDO::FETCH_ASSOC);
-    $uid=null;
-    foreach($actors as $actor)if(in_array(westy_policy_user_level($pdo,(int)$actor['id'],$actor['westy_permission']),['auto','yolo'],true)){$uid=(int)$actor['id'];break;}
-    if($uid===null)return null;
     // Windows PowerShell is the existing command driver. Linux inventory remains
     // readable; this worker must not invent a Linux shell execution capability.
     $candidates=tenant_query($pdo,"SELECT al.id FROM alerts al JOIN agents a ON a.id=al.agent_id
@@ -83,13 +79,17 @@ function westy_automatic_queue_start(PDO $pdo): ?array
     }
     // Persist forward progress even when this page has no ready items. At the end
     // wrap once on the next tick, never in an unbounded loop inside a cron run.
-    return mp_active_tenant_write($pdo,tenant_require(),static function()use($pdo,$uid,$ids,$cursor,$state,$policy,$ai):?array{
+    return mp_active_tenant_write($pdo,tenant_require(),static function()use($pdo,$ids,$cursor,$state,$policy,$ai):?array{
         if(!westy_policy_allows($pdo,'alert_automation')||!westy_policy_allows($pdo,'automatic_diagnostics'))throw new WestyQueueRefused('policy_restricted');
         $fresh=westy_intake_state($pdo,true);
         if($fresh['stopped']||$fresh['revision']!==$state['revision'])throw new WestyQueueRefused('policy_restricted');
         if(westy_policy_read($pdo,true)['revision']!==$policy['revision'])throw new WestyQueueRefused('policy_restricted');
         $currentAI=ai_tenant_readiness(tenant_require());
         if(($currentAI['ready']??false)!==true||$currentAI!==$ai)return null;
+        $sponsor=westy_sponsor_active($pdo,true);
+        $uid=$sponsor?(int)$sponsor['user_id']:(int)tenant_query($pdo,"SELECT id FROM users WHERE tenant_id=? AND is_active=1 AND role='admin' ORDER BY id LIMIT 1 FOR UPDATE",[tenant_require()])->fetchColumn();
+        if($uid<1)return null;
+        $mode=$sponsor?'sponsored':'propose';
         $ready=[];$predecessors=[];
         foreach($ids as $id){
             $context=westy_queue_alert($pdo,$id);
@@ -101,9 +101,9 @@ function westy_automatic_queue_start(PDO $pdo): ?array
         }
         westy_intake_update($pdo,$state['revision'],$cursor,false);
         if(!$ready)return null;
-        $queue=westy_queue_start($pdo,$uid,$ready,westy_workflow_uuid());
+        $queue=westy_queue_start($pdo,$uid,$ready,westy_workflow_uuid(),true);
         tenant_query($pdo,'INSERT INTO westy_automatic_queue_origins(tenant_id,queue_id,policy_revision,created_at) VALUES(?,?,?,?)',[tenant_require(),$queue['id'],$policy['revision'],gmdate('Y-m-d H:i:s')]);
-        westy_queue_event($pdo,$queue,'automatic_started','none',$uid);
+        westy_queue_event($pdo,$queue,'automatic_started',$mode,$uid);
         foreach($predecessors as $alertId=>$previous){
             $next=tenant_query($pdo,'SELECT id FROM westy_alert_queue_items WHERE tenant_id=? AND queue_id=? AND alert_id=?',
                 [tenant_require(),$queue['id'],$alertId])->fetchColumn();

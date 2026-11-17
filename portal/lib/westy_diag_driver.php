@@ -287,7 +287,7 @@ function diag_advance(PDO $pdo, int $tid, int $uid, array $session, array $agent
         if (($workflow || $terminal) && !diag_workflow_actor_allowed($pdo, $tid, $uid)) {
             return 'The staff account or assistant approval changed. No command was sent.';
         }
-        $level = westy_diag_fresh_level($pdo, $uid);
+        $level = westy_autonomy_level($pdo, $session);
 
         if(!westy_policy_allows($pdo,'diagnostics'))return 'Computer checks were disabled while Westy was responding. No new command was sent.';
         $terminalReview=null;

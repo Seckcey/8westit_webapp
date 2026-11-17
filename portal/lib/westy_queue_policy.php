@@ -35,7 +35,7 @@ function westy_queue_reason(string $code): string
         'approval_expired' => 'This approval expired or its conditions changed. Review a fresh proposal before continuing.',
         'approval_denied' => 'You declined this action. A technician can review the saved evidence and take over the ticket.',
         'paused' => 'Paused. No new commands will start; already delivered work remains tracked.',
-        'stopping' => 'Stopping. Westy is waiting for already delivered work to finish.',
+        'stopping' => 'Stopping. Unsent work is cancelled and native commands are told to stop. Already delivered work stays tracked for human review.',
         'skipping' => 'Skipping after already delivered work finishes.',
         'stopped' => 'Stopped. No further alerts will start.',
         'skipped' => 'Skipped by a support technician.',

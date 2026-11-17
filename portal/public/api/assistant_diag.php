@@ -164,7 +164,7 @@ function diag_snapshot(PDO $pdo, int $tid, int $uid, int $sessionId, ?string $er
         'status'     => $status,
         'diagnostic_outcome' => westy_diag_public_outcome($status, $probes),
         // The FRESH level, so a mid-session flip repaints the banner/labels on the next response.
-        'permission' => westy_diag_fresh_level($pdo, $uid),
+        'permission' => westy_autonomy_level($pdo, $session),
         'agent'      => ['id' => $agentId, 'name' => $name],
         'probes'     => $probes,
         'pending'    => (!$readOnly && $status === 'awaiting_approval' && $pending) ? westy_diag_pending_card($pending) : null,
@@ -211,8 +211,8 @@ case 'start':
         json_err('Westy needs a breather — the assistant rate limit is reached. Try again a little later.', 429);
     }
 
-    $level = westy_diag_fresh_level($pdo, $uid);
     $alertId = (int)($_POST['alert_id'] ?? 0);
+    $level = westy_autonomy_level($pdo,['user_id'=>$uid,'workflow_key'=>$alertId>0?'alert':null]);
     $alert = null;
     if ($alertId > 0) {
         $alert = westy_workflow_alert($pdo, $alertId);
@@ -302,7 +302,7 @@ case 'approve':
     }
     westy_diag_session_set_open($pdo, $tid, $sid, 'active');
 
-    $level = westy_diag_fresh_level($pdo, $uid);   // §3: fresh at every probe execution
+    $level = westy_autonomy_level($pdo, $session); // Fresh at every probe execution.
     try {
         $d = mp_job_dispatch_rt($pdo, $agentId, $uid, 'powershell', (string)$probe['script'], ['timeout_secs' => 60, 'execution'=>['kind'=>'westy','subject_id'=>(int)$probe['id'],'session_id'=>$sid,'probe_id'=>(int)$probe['id']]]);
     } catch (Throwable $e) {

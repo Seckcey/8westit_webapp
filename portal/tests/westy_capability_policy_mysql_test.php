@@ -25,7 +25,7 @@ $p->exec('RENAME TABLE westy_automatic_intake TO hidden_intake');
 check(denied(static fn()=>westy_policy_read(db())),'partial policy migration refuses instead of downgrading to legacy authority');
 $p->exec('RENAME TABLE hidden_intake TO westy_automatic_intake');
 $p->exec("UPDATE users SET westy_permission='ask' WHERE id=1");
-check(westy_permission_level($p,1)==='auto','unaudited seeded ask receives the enabled default');
+check(westy_permission_level($p,1)==='ask','T11 unaudited seeded ask stays ask');
 westy_permission_set($p,1,'ask',1);
 check(westy_permission_level($p,1)==='ask','explicit personal ask survives enabled defaults');
 westy_permission_set($p,1,'auto',1);

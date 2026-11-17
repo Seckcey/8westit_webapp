@@ -14,6 +14,8 @@ check(!westy_queue_installed($p),'all three absent tables preserve legacy behavi
 mp_test_execute_sql_file($p,mp_test_migration('2026-10-02_westy_alert_queue.sql'));
 check((int)$p->query('SELECT (SELECT COUNT(*) FROM westy_alert_queues)+(SELECT COUNT(*) FROM westy_alert_queue_items)+(SELECT COUNT(*) FROM westy_queue_approvals)')->fetchColumn()===0,'queue migration creates empty tables without application rows');
 check(westy_queue_installed($p),'actual additive queue schema is detected');
+mp_test_execute_sql_file($p,mp_test_migration('2026-11-17_westy_tenant_sponsors.sql'));
+s1_fixture_sponsor($p);
 $p->exec('RENAME TABLE westy_alert_queues TO hidden_queue');
 check(denied(static fn()=>westy_queue_installed(db())),'missing first table with feature off cannot downgrade remaining queue fences');
 $p->exec('RENAME TABLE hidden_queue TO westy_alert_queues');

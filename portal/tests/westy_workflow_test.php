@@ -2,37 +2,6 @@
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require_once __DIR__ . '/../lib/westy_workflow_policy.php';
-$passed = 0;
-function wf_check(bool $ok, string $name): void {
-    global $passed;
-    if (!$ok) { fwrite(STDERR, "FAIL: $name\n"); exit(1); }
-    $passed++;
-}
-$checks = westy_workflow_checks();
-foreach ($checks as $script) {
-    wf_check(westy_workflow_probe_gate('ask', $script) === 'prompt', 'ask requires each check');
-    wf_check(westy_workflow_probe_gate('auto', $script) === 'run', 'reviewed check can run');
-    wf_check(westy_workflow_probe_gate('yolo', $script . '; Remove-Item C:\\data') === 'prompt', 'modified reviewed check cannot bypass approval');
-}
-foreach (['Get-Item .; . .\\hidden.ps1', 'Get-Process; [IO.File]::Delete("x")', 'Restart-Service Spooler', 'Get-Process', '', 'garbage'] as $script) {
-    foreach (['ask','auto','yolo','unknown'] as $level) wf_check(westy_workflow_probe_gate($level, $script) === 'prompt', 'generated command always asks');
-}
-for ($i = 0; $i < 10; $i++) wf_check(westy_workflow_uuid_valid(westy_workflow_uuid()), 'request UUID is v4');
-$now = strtotime('2026-09-07 12:10:00 UTC');
-$e = ['lineage_valid' => true,'job_id' => 7,'job_status' => 'done','exit_code' => 0,
-    'finished_at' => '2026-09-07 12:01:00','resolved_at' => '2026-09-07 12:08:00','last_eval_at' => '2026-09-07 12:09:00',
-    'started_at' => '2026-09-07 12:00:00','alert_status' => 'resolved','breach_level' => 'none','active_same_rule_count' => 0,
-    'metric_key' => 'disk_pct','tenant_id' => 1,'agent_id' => 4,'alert_id' => 6,'script_sha256' => str_repeat('a',64)];
-wf_check(westy_workflow_recovery($e,$now) !== null, 'completed job plus fresh original recovery accepted');
-foreach (['lineage_valid'=>false,'job_status'=>'error','exit_code'=>1,'alert_status'=>'open','breach_level'=>'warning',
-    'active_same_rule_count'=>1,'last_eval_at'=>null,'resolved_at'=>'2026-09-07 12:00:59',
-    'finished_at'=>null,'metric_key'=>'security_incident','started_at'=>'2026-09-07 12:02:00'] as $key=>$value) {
-    wf_check(westy_workflow_recovery(array_replace($e,[$key=>$value]),$now) === null, 'refuse incomplete recovery: '.$key);
-}
-wf_check(westy_workflow_recovery($e,$now+301) === null, 'stale monitoring cannot close');
-wf_check(westy_workflow_recovery(array_replace($e,['last_eval_at'=>'2026-09-07 12:24:00']),strtotime('2026-09-07 12:24:00 UTC')) === null, 'old alert resolution cannot mint a receiver-rejected proof even with fresh monitoring');
-wf_check(westy_workflow_recovery(array_replace($e,['last_eval_at'=>'2026-09-07 12:20:00']),$now) === null, 'future telemetry cannot close');
-
 /* Execute actual storage and tenant seam in an isolated tree, never loading checkout config. */
 $tmp = sys_get_temp_dir() . '/mp-westymsp-' . bin2hex(random_bytes(8));
 mkdir($tmp.'/lib',0700,true); mkdir($tmp.'/config',0700,true);
@@ -50,6 +19,44 @@ register_shutdown_function(static function () use ($tmp): void {
 unlink($tmp.'/lib/westy_workflow_policy.php'); file_put_contents($tmp.'/lib/westy_workflow_policy.php','<?php');
 file_put_contents($tmp.'/lib/endpoint_shell_policy.php','<?php'); // Already loaded with the pure policy above.
 require $tmp.'/lib/westy_workflow.php';
+// The compatibility entry point uses the same resolver as delivery. These are attended checks.
+function westy_diag_fresh_level(PDO $pdo,int $uid):string{return $GLOBALS['wf_level'];}
+$wfPdo=new PDO('sqlite::memory:');$wfSession=['user_id'=>1];
+$wfPdo->exec('CREATE TABLE westy_tenant_policies(tenant_id INTEGER,revision INTEGER,capabilities_json TEXT);
+    CREATE TABLE westy_automatic_intake(tenant_id INTEGER,revision INTEGER,after_alert_id INTEGER,stopped INTEGER);
+    CREATE TABLE westy_automatic_queue_origins(tenant_id INTEGER,queue_id TEXT,policy_revision INTEGER)');
+function wf_gate(string $level,string $script):string{global $wfPdo,$wfSession;$GLOBALS['wf_level']=$level;return tenant_scope(1,static fn()=>westy_workflow_probe_gate($wfPdo,$wfSession,$script));}
+$passed = 0;
+function wf_check(bool $ok, string $name): void {
+    global $passed;
+    if (!$ok) { fwrite(STDERR, "FAIL: $name\n"); exit(1); }
+    $passed++;
+}
+$checks = westy_workflow_checks();
+foreach ($checks as $script) {
+    wf_check(wf_gate('ask', $script) === 'prompt', 'ask requires each check');
+    wf_check(wf_gate('auto', $script) === 'run', 'reviewed check can run');
+    wf_check(wf_gate('yolo', $script . '; Remove-Item C:\\data') === 'prompt', 'modified reviewed check cannot bypass approval');
+}
+foreach (['Get-Item .; . .\\hidden.ps1', 'Get-Process; [IO.File]::Delete("x")', 'Restart-Service Spooler', 'Get-Process', '', 'garbage'] as $script) {
+    foreach (['ask','auto','yolo','unknown'] as $level) wf_check(wf_gate($level, $script) === 'prompt', 'generated command always asks');
+}
+for ($i = 0; $i < 10; $i++) wf_check(westy_workflow_uuid_valid(westy_workflow_uuid()), 'request UUID is v4');
+$now = strtotime('2026-09-07 12:10:00 UTC');
+$e = ['lineage_valid' => true,'job_id' => 7,'job_status' => 'done','exit_code' => 0,
+    'finished_at' => '2026-09-07 12:01:00','resolved_at' => '2026-09-07 12:08:00','last_eval_at' => '2026-09-07 12:09:00',
+    'started_at' => '2026-09-07 12:00:00','alert_status' => 'resolved','breach_level' => 'none','active_same_rule_count' => 0,
+    'metric_key' => 'disk_pct','tenant_id' => 1,'agent_id' => 4,'alert_id' => 6,'script_sha256' => str_repeat('a',64)];
+wf_check(westy_workflow_recovery($e,$now) !== null, 'completed job plus fresh original recovery accepted');
+foreach (['lineage_valid'=>false,'job_status'=>'error','exit_code'=>1,'alert_status'=>'open','breach_level'=>'warning',
+    'active_same_rule_count'=>1,'last_eval_at'=>null,'resolved_at'=>'2026-09-07 12:00:59',
+    'finished_at'=>null,'metric_key'=>'security_incident','started_at'=>'2026-09-07 12:02:00'] as $key=>$value) {
+    wf_check(westy_workflow_recovery(array_replace($e,[$key=>$value]),$now) === null, 'refuse incomplete recovery: '.$key);
+}
+wf_check(westy_workflow_recovery($e,$now+301) === null, 'stale monitoring cannot close');
+wf_check(westy_workflow_recovery(array_replace($e,['last_eval_at'=>'2026-09-07 12:24:00']),strtotime('2026-09-07 12:24:00 UTC')) === null, 'old alert resolution cannot mint a receiver-rejected proof even with fresh monitoring');
+wf_check(westy_workflow_recovery(array_replace($e,['last_eval_at'=>'2026-09-07 12:20:00']),$now) === null, 'future telemetry cannot close');
+
 $retiredBody=json_encode(['action'=>'claim','expected_version'=>0,'workflow_key'=>'fixture','tenant_slug'=>'fixture','customer_id'=>$customer,'alert_key'=>'alert:6']);
 $retired=['id'=>'fixture','tenant_slug'=>'fixture','customer_id'=>$customer,'alert_id'=>6,'pending_payload'=>$retiredBody,
     'attempts'=>10,'remote_state'=>'unclaimed','remote_version'=>0,'ticket_id'=>null,'ticket_url'=>null,'last_error'=>'operator_retired:'.hash('sha256',$retiredBody)];

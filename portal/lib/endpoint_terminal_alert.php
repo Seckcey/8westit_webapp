@@ -3,6 +3,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/endpoint_terminal.php';
 require_once __DIR__.'/westy_autonomy.php';
+require_once __DIR__.'/westy_stop.php';
 require_once __DIR__.'/westy_untrusted.php';
 
 function endpoint_terminal_alert_target(PDO $pdo,array $agent):bool
@@ -25,7 +26,8 @@ function endpoint_terminal_alert_policy(PDO $pdo,array $session):string
     $selection=ai_resolve_selection([]);
     return hash('sha256',json_encode(['tenant'=>tenant_require(),'session'=>(int)$session['id'],
         'agent'=>(int)$session['agent_id'],'user'=>(int)$session['user_id'],'task'=>hash('sha256',$session['problem']),
-        'policy'=>$policy,'permission'=>westy_diag_fresh_level($pdo,(int)$session['user_id']),
+        'policy'=>$policy,'permission'=>westy_autonomy_level($pdo,$session),
+        'sponsor'=>westy_sponsor_active($pdo,$pdo->inTransaction()),
         'assistant'=>ai_assistant_fingerprint(ai_assistant_material()),
         'tenant_ai_revision'=>$selection['_tenant_ai_revision']??null,
         'queue'=>$item===null?null:westy_queue_policy_hash($pdo,$item)],JSON_THROW_ON_ERROR));
@@ -110,6 +112,7 @@ function endpoint_terminal_alert_reserve(PDO $pdo,int $agent,int $job,string $sc
     $q->execute([tenant_require(),$context['probe_id'],$context['session_id']]);$probe=$q->fetch(PDO::FETCH_ASSOC);
     $staff=westy_diag_session_get($pdo,tenant_require(),(int)$context['session_id']);
     if(!$probe||!$staff||(int)$staff['agent_id']!==$agent||(int)$probe['job_id']!==$job||!hash_equals(hash('sha256',$script),hash('sha256',$probe['script'])))throw new DesktopRefused('staff_authority_changed');
+    if(westy_stop_fence($pdo,$staff)!==null)throw new DesktopRefused('westy_stopped');
     if(!in_array($probe['decision'],['auto','approved'],true)||($probe['decision']==='auto'&&!endpoint_terminal_alert_automatic($pdo,(int)$staff['id'],(int)$probe['id'],$script)))throw new DesktopRefused('approval_required');
     // Only an already approved legacy proposal may retain its original route on an upgraded device.
     if(($probe['terminal_review_json']??null)===null)return false;

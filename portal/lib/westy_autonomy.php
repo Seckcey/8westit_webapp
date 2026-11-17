@@ -4,22 +4,51 @@ declare(strict_types=1);
 require_once __DIR__.'/westy_workflow_policy.php';
 require_once __DIR__.'/westy_probe_policy.php';
 require_once __DIR__.'/westy_adaptive.php';
+require_once __DIR__.'/westy_sponsor.php';
+
+/** One effective level for decisions AND policy hashes. A supplied queue is the current
+ * server-read queue, including the interval before its first session is created.
+ */
+function westy_autonomy_level(PDO $pdo,array $session,?array $queue=null):string
+{
+    try{
+        if(isset($session['tenant_id'])&&(int)$session['tenant_id']!==tenant_require())return 'ask';
+        if($queue===null&&!empty($session['id'])){
+            $item=westy_queue_item_for_session($pdo,(int)$session['id']);
+            if($item){$queue=westy_queue_get($pdo,$item['queue_id']);if(!$queue)return 'ask';}
+        }
+        if($queue!==null){
+            if((int)$queue['tenant_id']!==tenant_require()||(int)$queue['user_id']!==(int)$session['user_id'])return 'ask';
+            $unattended=westy_queue_is_automatic($pdo,$queue['id']);
+        }else $unattended=!empty($session['id'])?westy_autonomy_unattended($pdo,(int)$session['id'],true):!empty($session['workflow_key']);
+        if($unattended){
+            $sponsor=westy_sponsor_active($pdo,$pdo->inTransaction());
+            return $sponsor&&(int)$sponsor['user_id']===(int)$session['user_id']?'auto':'ask';
+        }
+        $level=westy_diag_fresh_level($pdo,(int)$session['user_id']);
+        return in_array($level,['auto','yolo'],true)?'auto':'ask';
+    }catch(Throwable){return 'ask';}
+}
 
 /** Only proved standalone sessions are attended. Missing storage is uncertainty.
  * Attendance never widens what runs automatically (see westy_autonomy_decision). It decides only
  * how a refused step is handled: an attended session shows an approval card, and an unattended
  * one skips the update-install stage instead of stranding the case on a card nobody is watching.
  */
-function westy_autonomy_unattended(PDO $pdo,int $sid):bool
+function westy_autonomy_unattended(PDO $pdo,int $sid,bool $strict=false):bool
 {
     try{
+        // Authorization callers must see errors, not confuse uncertainty with proved
+        // unattended work. Lock the subqueries too: outer FOR UPDATE does not lock them.
+        $lock=$strict&&$pdo->inTransaction()&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
         $q=tenant_prepare($pdo,'SELECT s.workflow_key,
-            EXISTS(SELECT 1 FROM westy_alert_workflows w WHERE w.tenant_id=s.tenant_id AND w.session_id=s.id) AS has_workflow,
-            EXISTS(SELECT 1 FROM westy_alert_queue_items i WHERE i.tenant_id=s.tenant_id AND i.session_id=s.id) AS has_queue
-            FROM westy_diag_sessions s WHERE s.tenant_id=? AND s.id=?');
+            EXISTS(SELECT 1 FROM westy_alert_workflows w WHERE w.tenant_id=s.tenant_id AND w.session_id=s.id'.$lock.') AS has_workflow,
+            EXISTS(SELECT 1 FROM westy_alert_queue_items i WHERE i.tenant_id=s.tenant_id AND i.session_id=s.id'.$lock.') AS has_queue
+            FROM westy_diag_sessions s WHERE s.tenant_id=? AND s.id=?'.$lock);
         $q->execute([tenant_require(),$sid]);$row=$q->fetch(PDO::FETCH_ASSOC);
+        if($strict&&!$row)throw new RuntimeException('Session attendance is unavailable');
         return !$row||!empty($row['workflow_key'])||(int)$row['has_workflow']!==0||(int)$row['has_queue']!==0;
-    }catch(Throwable){return true;}
+    }catch(Throwable $e){if($strict)throw $e;return true;}
 }
 
 /** Rebuild exact server bytes. Stage names, model prose and classifier labels are not identities.
@@ -101,7 +130,7 @@ function westy_autonomy_gate(PDO $pdo,array $session,string $script,?array $save
 {
     try{
         $policy=westy_policy_read($pdo,$pdo->inTransaction());
-        return westy_autonomy_decision(westy_diag_fresh_level($pdo,(int)$session['user_id']),$script,
+        return westy_autonomy_decision(westy_autonomy_level($pdo,$session),$script,
             $policy,westy_policy_allows($pdo,'automatic_diagnostics'),
             $saved['review']??($terminal?['decision'=>'approval','review_available'=>false]:null),$saved['stage']??null,
             !$terminal&&$policy===null&&westy_workflow_for_session($pdo,(int)$session['id'])===null);

@@ -412,7 +412,7 @@ function westy_continuation_activate(PDO $pdo,array $intent,array $status,int $i
             [tenant_require(),$queue['id'],$w['alert_id']])->fetch(PDO::FETCH_ASSOC);
         if(!$item||$item['status']!=='pending'||$item['session_id']!==null)throw new RuntimeException('continuation_queue_changed');
         $sid=westy_diag_session_create($pdo,tenant_require(),$uid,(int)$w['agent_id'],
-            mb_substr('Continue the saved alert investigation: '.$ready['context']['alert']['message'],0,2000),westy_diag_fresh_level($pdo,$uid));
+            mb_substr('Continue the saved alert investigation: '.$ready['context']['alert']['message'],0,2000),westy_autonomy_level($pdo,['user_id'=>$uid],$queue));
         $bind=tenant_query($pdo,'UPDATE westy_diag_sessions SET workflow_key=? WHERE tenant_id=? AND id=? AND workflow_key IS NULL',[$w['id'],tenant_require(),$sid]);
         if($bind->rowCount()!==1)throw new RuntimeException('continuation_new_binding_failed');
         $cas=tenant_query($pdo,"UPDATE westy_alert_workflows SET session_id=?,remote_version=?,remote_state='working',

@@ -5,12 +5,15 @@ require_once __DIR__.'/../lib/westy_capability_policy.php';
 require_once __DIR__.'/../lib/westy_diag_driver.php';
 enforce_https();$user=require_login();
 if(($user['role']??'')!=='admin'){http_response_code(403);exit('A workspace administrator manages these settings.');}
-$error=null;$saved=false;$resumed=false;$policy=westy_policy_read(db());
+$error=null;$saved=false;$resumed=false;$sponsorSaved=false;$policy=westy_policy_read(db());
 if(($_SERVER['REQUEST_METHOD']??'')==='POST'){
     csrf_check();
     $lock=diag_lock(db(),'queue');
     try{
         if($lock===null)throw new RuntimeException('Westy is updating its queue. Try again shortly.');
+        if(in_array($_POST['action']??null,['sponsor_accept','sponsor_withdraw'],true)){
+            westy_sponsor_settings_post(db());$sponsorSaved=true;
+        }else{
         $revision=$_POST['revision']??'';
         if(!is_string($revision)||!preg_match('/^[0-9]{1,12}$/D',$revision))throw new InvalidArgumentException('Reload the current settings before saving.');
         if(($_POST['action']??'save')==='resume'){
@@ -23,10 +26,13 @@ if(($_SERVER['REQUEST_METHOD']??'')==='POST'){
         foreach($selected as $key)$values[$key]=true;
         $policy=westy_policy_save(db(),(int)$user['id'],(int)$revision,$values);$saved=true;
         }else throw new InvalidArgumentException('Choose a listed action.');
+        }
     }catch(InvalidArgumentException|RuntimeException $e){$error=$e instanceof PDOException?'Settings could not be saved. Reload and try again.':$e->getMessage();$policy=westy_policy_read(db());}
     finally{diag_unlock(db(),$lock);}
 }
 $intake=$policy===null?null:westy_intake_state(db());
+$sponsor=westy_sponsor_active(db());$sponsorName=null;
+if($sponsor)$sponsorName=tenant_query(db(),"SELECT COALESCE(NULLIF(full_name,''),username) FROM users WHERE tenant_id=? AND id=?",[tenant_require(),$sponsor['user_id']])->fetchColumn();
 $assistantApproval=function_exists('ai_assistant_approval_state')?ai_assistant_approval_state():null;
 layout_header('Westy settings',$user);
 ?>
@@ -37,9 +43,17 @@ layout_header('Westy settings',$user);
 ]); ?>
 <?php if($saved):?><p class="alert alert-ok" role="status">Westy settings saved. New work and command delivery use these restrictions.</p><?php endif;?>
 <?php if($resumed):?><p class="alert alert-ok" role="status">Automatic alert investigation resumed. New eligible alerts can enter the queue.</p><?php endif;?>
+<?php if($sponsorSaved):?><p class="alert alert-ok" role="status">Sponsor responsibility updated. Pending actions will recheck the current sponsor.</p><?php endif;?>
 <?php if($error!==null):?><div class="alert" role="alert"><p><?= e($error) ?></p><a class="btn-ghost" href="westy_settings.php">Reload current settings</a></div><?php endif;?>
 <div class="mp-callout"><div><strong>Westy always asks before deleting, restarting or doing anything it can't prove is safe.</strong><p>Turning something on here never skips that.</p></div></div>
 <p class="muted">Capabilities need a supported, connected computer, current access and the required service setup. Existing personal “Ask first” choices remain in effect. <a href="account.php#westy">My preferences</a>.</p>
+<section class="card settings-section"><h2>Sponsor</h2>
+<?php if($sponsor):?><p><?= e((string)$sponsorName) ?> accepted responsibility for unattended Westy work at <?= e($sponsor['accepted_at']) ?> UTC.</p>
+<?php else:?><p>There is no active sponsor. Automatic alert queues still open with an administrator as case owner, but every action waits for a named person's approval. Personal Auto preferences do not sponsor unattended work.</p><?php endif;?>
+<p>Accepting makes you responsible for unattended work within the MSP settings and reviewed action rules. You can accept only for yourself. Any administrator can withdraw the sponsorship.</p>
+<form method="post"><input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="sponsor_accept"><button class="btn-primary" type="submit">Accept responsibility as sponsor</button></form>
+<?php if($sponsor):?><form method="post"><input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="sponsor_withdraw"><button class="btn-ghost" type="submit">Withdraw sponsorship</button></form><?php endif;?>
+</section>
 <?php if($policy===null):?><p class="alert" role="alert">The capability settings migration has not been installed. Existing settings remain active.</p><?php else:?>
 <?php if($intake['stopped']):?><section class="card settings-section"><h2>Alert investigation is stopped</h2><p>Saving capability settings leaves this Stop decision in place. Resume when the current queue has finished stopping. Stopped, deferred and previously attempted items will not restart automatically.</p><form method="post"><input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="resume"><input type="hidden" name="revision" value="<?= (int)$intake['revision'] ?>"><button class="btn-primary" type="submit">Resume alert investigation</button></form></section><?php endif;?>
 <?php

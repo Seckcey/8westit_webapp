@@ -35,7 +35,8 @@ $GLOBALS['CONFIG']['westy_workflow']['auto_start']=[];
 mp_test_execute_sql_file($p,mp_test_migration('2026-10-04_westy_tenant_policies.sql'));
 $p->exec("UPDATE alerts SET status='resolved' WHERE id<>100");
 check((int)$p->query("SELECT COUNT(*) FROM automation_approval_decisions WHERE subject_type='assistant'")->fetchColumn()===0,'fresh MSP has no seeded assistant decision');
-check(westy_policy_read($p)['revision']===0&&westy_permission_level($p,1)==='auto','fresh installed defaults resolve unaudited ask without a settings save');
+check(westy_policy_read($p)['revision']===0&&westy_permission_level($p,1)==='ask','fresh installed defaults preserve unaudited ask');
+s1_fixture_sponsor($p); // Named synthetic administrator accepts through the settings POST seam.
 $lock=diag_lock($p,'queue');check($lock!==null,'fresh fixture holds shared queue driver lock');
 try{
     foreach(['unconfigured','skipped','disabled'] as $status){

@@ -437,6 +437,7 @@ $ddl = [
     // Capability policy has a separate exact-schema contract; all three owners must
     // still participate in the preflight's complete retained-tenant evidence sweep.
     "CREATE TABLE westy_tenant_policies (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
+    "CREATE TABLE westy_tenant_sponsors (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE westy_device_cleanup_stops (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE westy_device_contacts (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE westy_hardware_findings (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
@@ -541,7 +542,7 @@ foreach (['westy_alert_queues','westy_alert_queue_items','westy_queue_approvals'
     $pdo->exec("DELETE FROM $queueTable");
 }
 $houseSnapshot = mp_pool_preflight_snapshot($pdo);
-foreach (['westy_tenant_policies','westy_automatic_intake','westy_automatic_queue_origins'] as $policyTable) {
+foreach (['westy_tenant_policies','westy_tenant_sponsors','westy_automatic_intake','westy_automatic_queue_origins'] as $policyTable) {
     $pdo->exec("INSERT INTO $policyTable (tenant_id) VALUES (2)");
     $policyOwners=mp_pool_preflight_snapshot($pdo);
     t('pool preflight SQL: foreign Westy capability authority prevents house rollback: '.$policyTable,

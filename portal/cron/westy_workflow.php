@@ -69,7 +69,7 @@ try {
                         $dup->execute([$tid, (int)$alert['id']]);
                         if ($dup->fetchColumn()) return false;
                         $sid = westy_diag_session_create($pdo, $tid, $uid, $aid,
-                            mb_substr('Troubleshoot alert: ' . $alert['message'], 0, 2000), westy_diag_fresh_level($pdo, $uid));
+                            mb_substr('Troubleshoot alert: ' . $alert['message'], 0, 2000), westy_autonomy_level($pdo,['user_id'=>$uid,'workflow_key'=>'automatic']));
                         westy_workflow_attach($pdo, $sid, $alert);
                         mp_audit_write($pdo, $tid, $uid, $aid, 'westy_workflow_start', 'session=' . $sid . ' source=approved_policy', '', true);
                         return true;

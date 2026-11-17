@@ -21,6 +21,37 @@ browser confirmation. An already-sent command may finish after Stop; its history
 remains. Existing pending proposals keep their original route and decision.
 Completed commands alone do not establish recovery of the reported problem.
 
+### Stop and a named sponsor (S1)
+
+Queue **Stop** commits the Stop decision first, then immediately refuses unsent receipts,
+expires their queued jobs, and cancels queued or claimed native actions for every queue item.
+Running native actions, including Windows update installs, become **unknown** and the runtime
+is told to stop on its next progress exchange. Late results check the committed Stop even when
+cancellation is delayed, and do not turn it into success.
+A classic command already held by an agent cannot be killed by this server path; its history
+and device fence remain for human review. Cancellation failures leave Stop in place and are
+retried by the existing cron sweep. Delivery rechecks Stop independently of queue approvals,
+including unattended sessions that have no queue item.
+
+In **Westy settings → Sponsor**, a signed-in administrator can accept responsibility only
+for themself. The page shows their name and acceptance time; any administrator can withdraw
+the sponsorship. The additive `2026-11-17_westy_tenant_sponsors.sql` migration creates no
+sponsor or acceptance. There is no automatic backfill. Delivery requires that the sponsor is
+still active, still an administrator, and still the session owner. Changing the sponsor also
+invalidates pending approvals that were bound to the previous policy.
+
+Without an active sponsor, automatic intake still starts a queue in **propose mode**, with the
+first active administrator as case owner. Every step needs an exact approval card; personal
+Auto preferences cannot authorize unattended work. A current human-approved exact action
+can still be delivered. With no active administrator, no automatic queue starts. Stored
+**Ask first** now always means Ask first, including previously seeded technician preferences;
+technicians can deliberately choose Auto for their own sessions. The stored `yolo` preference
+is labelled **Auto (reviewed actions only)**. S0's reviewed-action boundary is unchanged.
+
+This source change does not add an idle Stop control, role/client policy tables, or a fence
+for sessionless background automations. It does not change the assistant approval material.
+Migration, CI and live acceptance remain separate release gates.
+
 ### S0 automatic execution fence
 
 This is the source contract, not evidence of production activation.
@@ -96,8 +127,8 @@ assistant fingerprints, so saved reviews, pending approvals and the assistant
 approval made before the release go stale and must be renewed. Release with the
 queue stopped or drained. Keep tenant 1 automatic diagnostics off until review,
 CI and live acceptance pass. S0 does not change customer/Companion or
-desktop-control execution, adds no migration, and leaves the delivery Stop and
-sponsor work to later slices.
+desktop-control execution and adds no migration. S1 adds the delivery Stop and
+named sponsor described above.
 
 ### One update-first investigation
 
@@ -219,7 +250,7 @@ Activation needs the reviewed additive migration, matching integration releases 
 
 Financial progress also needs independent operational activation: Safeharbor's `app/cron/westy_billing_dispatch.php` delivers closure evidence, and Coastmark's `coastmark:post-workflow-invoices <organization>` and `coastmark:send-workflow-invoices <organization>` commands post and send under their respective policies. Both Coastmark commands preview unless `--execute` is explicitly supplied; the enabled Safeharbor dispatcher has no dry-run argument. Each schedule belongs to its application's protected activation record. Stopping Milepost alone does not stop queued billing work. To contain the whole workflow, stop all four new workers/schedules and disable their workflow, handoff, posting and sending gates while retaining receipts. See the [Coastmark policy guide](https://github.com/Seckcey/coastmark/blob/main/docs/MSP_WORKFLOW_BILLING.md).
 
-With all three capability-policy tables installed, a missing tenant policy row means revision zero with supported capabilities allowed except the default-off automatic updates and network map settings. Explicit restrictions and Stop remain effective. Automatic intake requires current signed AI readiness, an active administrator or technician with `auto`/`yolo` permission, supported Windows alerts, current identity admission, heartbeat and connectivity. It scans at most 50 candidates and queues at most 20 per tick through the existing durable queue; it never replays stopped, deferred or uncertain work. A cleared busy/offline condition may append fresh work for an untouched automatic deferral under the [queue continuation rules](WESTY_ALERT_QUEUE.md#behavior). The legacy `auto_start` tenant/customer/device/rule lists apply only when policy storage is absent. That fallback still requires exact nonempty scope and permits at most two starts per policy. Both paths retain current sponsor, tenant and assistant authority; capability availability alone does not authorize a generated command. The bounded existing-session pass visits at most five eligible workflows; exhausted handoffs require operator reconciliation. The [queue runbook](WESTY_ALERT_QUEUE.md) describes the narrow CLI retirement of an exhausted, authoritatively absent first claim with no command or queue history.
+With all three capability-policy tables installed, a missing tenant policy row means revision zero with supported capabilities allowed except the default-off automatic updates and network map settings. Explicit restrictions and Stop remain effective. Automatic intake requires current signed AI readiness, an active administrator, supported Windows alerts, current identity admission, heartbeat and connectivity. An active sponsor owns automatic work; otherwise the first active administrator owns a propose-only queue whose actions each need exact approval. It scans at most 50 candidates and queues at most 20 per tick through the existing durable queue; it never replays stopped, deferred or uncertain work. A cleared busy/offline condition may append fresh work for an untouched automatic deferral under the [queue continuation rules](WESTY_ALERT_QUEUE.md#behavior). The legacy `auto_start` tenant/customer/device/rule lists apply only when policy storage is absent. That fallback still requires exact nonempty scope and permits at most two starts per policy. Both paths retain current sponsor, tenant and assistant authority; capability availability alone does not authorize a generated command. The bounded existing-session pass visits at most five eligible workflows; exhausted handoffs require operator reconciliation. The [queue runbook](WESTY_ALERT_QUEUE.md) describes the narrow CLI retirement of an exhausted, authoritatively absent first claim with no command or queue history.
 
 The November 5 repair release passed its one required live case on 8WV-FRANKIE.
 Controlled session 37 installed four applicable Windows/driver updates, verified

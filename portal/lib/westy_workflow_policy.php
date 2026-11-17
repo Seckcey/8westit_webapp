@@ -44,10 +44,10 @@ PS,
 }
 
 /** Even YOLO cannot bypass an alert workflow's exact-command human approval. */
-function westy_workflow_probe_gate(string $level, string $script): string
+function westy_workflow_probe_gate(PDO $pdo, array $session, string $script): string
 {
-    return in_array($level, ['auto', 'yolo'], true)
-        && (in_array($script, westy_workflow_checks(), true)||endpoint_shell_script_plan($script)!==null) ? 'run' : 'prompt';
+    require_once __DIR__.'/westy_autonomy.php';
+    return westy_autonomy_gate($pdo,$session,$script,null,false);
 }
 
 function westy_workflow_uuid(): string

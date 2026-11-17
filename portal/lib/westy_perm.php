@@ -44,7 +44,8 @@ function westy_permission_level(PDO $pdo, int $userId): string
 {
     if ($userId <= 0) return 'ask';
     $tenantId = tenant_require();   // loud refusal when no tenant is in scope
-    $st = tenant_prepare($pdo, 'SELECT westy_permission FROM users WHERE id=? AND tenant_id=?');
+    $lock=$pdo->inTransaction()&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
+    $st = tenant_prepare($pdo, 'SELECT westy_permission FROM users WHERE id=? AND tenant_id=?'.$lock);
     $st->execute([$userId, $tenantId]);
     $raw = $st->fetchColumn();
     if (!is_string($raw)) return 'ask';                       // no such user in this tenant

@@ -305,7 +305,13 @@ function endpoint_shell_finish(PDO $pdo,array $row,mixed $result): array
         if(!hash_equals($row['result_hash'],$hash))throw new DesktopRefused('result_already_recorded');
         return ['ok'=>true,'state'=>$row['state']];
     }
-    // Results are evidence, including after Stop. They never reinstate authority or dispatch work.
+    // A queue Stop holds unknown work for review even if cancellation has not reached this device.
+    require_once __DIR__.'/westy_stop.php';
+    if(westy_stop_native_marked($pdo,$row)){
+        if(in_array($row['state'],['queued','claimed','running'],true))
+            $row=endpoint_shell_terminate($pdo,$row,$row['state']==='running'?'unknown':'cancelled','shell_westy_stopped');
+        return ['ok'=>true,'state'=>$row['state']];
+    }
     if(!in_array($row['state'],['claimed','running','unknown','cancelled'],true)
         ||($result['state']==='completed'&&$row['started_at']===null))throw new DesktopRefused('invalid_result');
     $state=$row['state']==='cancelled'?'cancelled':($row['started_at']!==null&&$result['state']!=='completed'?'unknown':$result['state']);

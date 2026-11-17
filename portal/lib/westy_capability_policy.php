@@ -145,19 +145,14 @@ function westy_policy_save(PDO $pdo,int $actor,int $revision,array $capabilities
     });
 }
 
-/** Existing explicit personal choices survive; the old seeded ask value is not an opt-out. */
+/** A stored personal Ask first always means ask, including the original seeded value. */
 function westy_policy_user_level(PDO $pdo,int $userId,string $raw): string
 {
     if(!in_array($raw,['ask','auto','yolo'],true))return 'ask';
     $policy=westy_policy_read($pdo,$pdo->inTransaction());
     if($policy===null)return $raw;
     if(!$policy['capabilities']['automatic_diagnostics'])return 'ask';
-    if($raw!=='ask')return $raw;
-    // audit_log also contains legacy global rows, so it is deliberately outside
-    // tenant_query's table registry. This lookup always binds the current tenant.
-    $q=$pdo->prepare("SELECT id FROM audit_log WHERE tenant_id=? AND action='westy_permission_set' AND detail LIKE ? ORDER BY id DESC LIMIT 1");
-    $q->execute([tenant_require(),'user_id='.$userId.' %']);$choice=$q->fetchColumn();
-    return $choice===false?'auto':'ask';
+    return $raw;
 }
 
 function westy_intake_state(PDO $pdo,bool $lock=false): array
@@ -200,7 +195,8 @@ function westy_intake_resume(PDO $pdo,int $actor,int $revision): void
 function westy_queue_is_automatic(PDO $pdo,string $id): bool
 {
     if(!westy_policy_installed($pdo))return false;
-    return tenant_query($pdo,'SELECT queue_id FROM westy_automatic_queue_origins WHERE tenant_id=? AND queue_id=?',[tenant_require(),$id])->fetchColumn()!==false;
+    return tenant_query($pdo,'SELECT queue_id FROM westy_automatic_queue_origins WHERE tenant_id=? AND queue_id=?'
+        .($pdo->inTransaction()&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''),[tenant_require(),$id])->fetchColumn()!==false;
 }
 
 function westy_automatic_queue_permitted(PDO $pdo,string $id): bool
