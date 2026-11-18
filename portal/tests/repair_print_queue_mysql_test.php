@@ -9,6 +9,7 @@ require_once $root.'/lib/script_metric.php';
 $automatic=in_array('--auto',$argv,true);
 $cardVerify=in_array('--card-verify',$argv,true);
 $verify=$automatic || $cardVerify;
+$stopWhileObserving=in_array('--stop-while-observing',$argv,true);
 $key='custom_print_jobs_stuck';
 $rule=$key.':Spooler';
 $catalog=array_column(mp_builtin_script_catalog(),null,'key');
@@ -40,8 +41,9 @@ foreach ([2,3] as $aid) {
 }
 // The shared repair fixture never ran the scheduler. Give it the real recurrence column names.
 $p->exec('ALTER TABLE script_schedules RENAME COLUMN schedule_type TO recurrence, RENAME COLUMN time_of_day TO at_time, RENAME COLUMN days_of_week TO dow');
-$p->exec("UPDATE script_schedules SET script_id=3,interval_min=15 WHERE id=1");
-approve('schedule',1);
+// Run the global evidence check last in the five-schedule tick so the other schedules see an idle case computer.
+$p->exec("UPDATE script_schedules SET id=5,script_id=3,interval_min=15 WHERE id=1");
+approve('schedule',5);
 $jobs=static fn():int=>(int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn();
 mkdir($root.'/cron',0700);
 copy(__DIR__.'/../cron/script_dispatch.php',$root.'/cron/script_dispatch.php');
@@ -54,7 +56,7 @@ $dispatch=static function(string $counts) use ($root):void {
     check(proc_close($process)===0 && $err==='' && str_ends_with($out,'] done. '.$counts),
         'real scheduler reports '.$counts.' (received '.$out.')');
 };
-$lastCheck=static fn():int=>(int)$p->query('SELECT MAX(job_id) FROM script_dispatch_links WHERE schedule_id=1 AND script_id=3 AND agent_id=1')->fetchColumn();
+$lastCheck=static fn():int=>(int)$p->query('SELECT MAX(job_id) FROM script_dispatch_links WHERE schedule_id=5 AND script_id=3 AND agent_id=1')->fetchColumn();
 $countAlerts=static function() use ($p,$rule):int {
     $s=$p->prepare('SELECT COUNT(*) FROM alerts WHERE agent_id=1 AND rule_key=?');
     $s->execute([$rule]); return (int)$s->fetchColumn();
@@ -142,18 +144,21 @@ if ($automatic) {
     check(empty($duplicate['ok']) && $duplicate['reason']==='skipped','a second approved automation cannot clear the same computer twice in a rolling day');
 }
 if ($verify) {
-    $p->exec("INSERT INTO agents(id,tenant_id,client_id,os_name,capabilities_json,agent_version,last_seen_at,presence)
-        SELECT 3,tenant_id,client_id,os_name,capabilities_json,agent_version,last_seen_at,presence FROM agents WHERE id=1");
-    $p->exec("UPDATE script_schedules SET scope_type='global',scope_id=NULL,last_run_at=NULL WHERE id=1");
-    approve('schedule',1);
+    foreach ([3,4,5,6] as $otherAgent) {
+        $p->prepare('INSERT INTO agents(id,tenant_id,client_id,os_name,capabilities_json,agent_version,last_seen_at,presence)
+            SELECT ?,tenant_id,client_id,os_name,capabilities_json,agent_version,last_seen_at,presence FROM agents WHERE id=1')->execute([$otherAgent]);
+    }
+    $p->exec('UPDATE agents SET group_id=10 WHERE id IN (1,4)');
+    $p->exec("UPDATE script_schedules SET scope_type='global',scope_id=NULL,last_run_at=NULL WHERE id=5");
+    approve('schedule',5);
     foreach ([4=>['powershell',$diagnostic['body'].' '],5=>['powershell','Write-Output 42'],6=>['cmd',$diagnostic['body']]] as $id=>[$language,$body]) {
         $p->prepare("INSERT INTO scripts(id,tenant_id,name,language,platform,body,risk_level,review_required)
             VALUES(?,1,'Synthetic read-only check',?,?,?,'low',0)")->execute([$id,$language,$language,$body]);
         approve('script',$id);
     }
-    foreach ([2=>[5,1],3=>[3,3],4=>[4,1],5=>[6,1]] as $id=>[$scriptId,$device]) {
+    foreach ([1=>[6,'group',10],2=>[3,'device',3],3=>[5,'global',null],4=>[4,'device',1]] as $id=>[$scriptId,$scope,$scopeId]) {
         $p->prepare("INSERT INTO script_schedules(id,tenant_id,script_id,is_enabled,scope_type,scope_id,recurrence,interval_min)
-            VALUES(?,1,?,1,'device',?,'interval',15)")->execute([$id,$scriptId,$device]);
+            VALUES(?,1,?,1,?,?,'interval',15)")->execute([$id,$scriptId,$scope,$scopeId]);
         approve('schedule',$id);
     }
     $dispatch('skipped=5');
@@ -210,20 +215,41 @@ check($waiting()===null,'a missing run column with an otherwise eligible case ho
 $p->rollBack();
 $p->exec('DROP TEMPORARY TABLE automation_runs');
 
-// The two bodies differ by exactly one appended byte and both have current approvals.
-// Call the ordinary mint directly as well: a later receipt refusal gives a different error.
-foreach ([[2,1,null],[3,3,null],[4,1,null],[5,1,null],[1,1,1]] as [$scheduleId,$target,$sid]) {
+// Call the mint directly so a later receipt refusal cannot satisfy a queue-gate assertion.
+$mint=static function(string $kind,int $scheduleId,int $target,?int $sid) use ($p):int {
+    $sc=mp_lock_row($p,'script_schedules',$scheduleId);
+    $script=mp_lock_row($p,'scripts',(int)$sc['script_id']);
+    return mp_job_insert($p,$target,null,$script['language'],$script['body'],['execution'=>[
+        'kind'=>$kind,'session_id'=>$sid,'subject_id'=>$scheduleId,'fingerprint'=>mp_locked_fingerprint('schedule',$sc,$script)]]);
+};
+$expectMintRefused=static function(string $kind,int $scheduleId,int $target,?int $sid,string $when) use ($p,$mint):void {
     $p->beginTransaction();
     try {
-        $sc=mp_lock_row($p,'script_schedules',$scheduleId);
-        $script=mp_lock_row($p,'scripts',(int)$sc['script_id']);
-        mp_job_insert($p,$target,null,$script['language'],$script['body'],['execution'=>[
-            'kind'=>'schedule','session_id'=>$sid,'subject_id'=>$scheduleId,'fingerprint'=>mp_locked_fingerprint('schedule',$sc,$script)]]);
+        $mint($kind,$scheduleId,$target,$sid);
         $message='';
     } catch (RuntimeException $e) { $message=$e->getMessage(); }
-    $p->rollBack();
+    finally { $p->rollBack(); }
+    $sessionLabel=$sid===null?'session-less':'session '.$sid;
     check($message==='A staff-selected Westy queue reserves automatic execution for this tenant.',
-        'mint gate itself refuses approved schedule '.$scheduleId.' on computer '.$target);
+        "mint gate itself refuses $kind (schedule $scheduleId, computer $target, $sessionLabel) $when");
+};
+$expectMintAdmitted=static function() use ($p,$mint):void {
+    $waitPrefix='wait:'.westy_queue_active($p)['active_item_id'].':';
+    $minted=$mint('schedule',3,3,null); // The approved global PowerShell script runs Write-Output 42.
+    $receipt=tenant_query($p,'SELECT * FROM repair_executions WHERE tenant_id=? AND job_id=?',[1,$minted])->fetch();
+    check($minted>0 && $receipt && $receipt['owner_kind']==='schedule' && $receipt['session_id']===null
+        && (int)$receipt['agent_id']===3 && (int)$receipt['subject_id']===3 && str_starts_with($receipt['owner_token'],$waitPrefix),
+        'direct mint of the ordinary schedule on computer 3 creates a receipt bound to the waiting item');
+};
+$p->beginTransaction();
+$expectMintAdmitted();
+$p->rollBack(); // Leave the device free for the scheduler.
+foreach ([
+    ['automation',3,3,null],['westy',3,3,null],['schedule',3,3,1],['schedule',3,1,null],
+    ['schedule',4,1,null],['schedule',1,1,null],['schedule',5,1,1],['schedule',2,3,1],
+    ['automation',5,1,null],['automation',2,3,null],['westy',5,1,null],['westy',2,3,null],
+] as [$kind,$scheduleId,$target,$sid]) {
+    $expectMintRefused($kind,$scheduleId,$target,$sid,'during the wait');
 }
 
 // Keep every other piece of the successful fix intact so a weakened predicate is observable.
@@ -253,10 +279,27 @@ $limits=$policy['capabilities']; $limits['print_repair']=false;
 westy_policy_save($p,1,$policy['revision'],$limits);
 check($waiting()===null,'revoking print repair ends the exception');
 $p->rollBack();
-$p->beginTransaction();
+// The cron uses its own connection. Commit each refusal, run all five due rows, then restore the fixture.
+$priorClientPolicy = westy_client_policy_row($p,1)['row'];
 $changeC2('off');
+$p->beginTransaction();
 check($waiting()===null,'turning C2 Off while the clear is waiting ends the exception');
-$p->rollBack();
+$p->commit();
+$dispatch('skipped=5');
+$changeC2($priorClientPolicy['level_c2'] ?? 'propose');
+$p->exec('UPDATE client_autonomy_policies SET stopped_at=UTC_TIMESTAMP(),stopped_by=1 WHERE tenant_id=1 AND client_id=1');
+$dispatch('skipped=5');
+if ($priorClientPolicy === null) {
+    $p->exec('DELETE FROM client_autonomy_policies WHERE tenant_id=1 AND client_id=1');
+} else {
+    $p->prepare('UPDATE client_autonomy_policies SET stopped_at=NULL,stopped_by=NULL,revision=? WHERE tenant_id=1 AND client_id=1')
+        ->execute([$priorClientPolicy['revision']]);
+}
+[$sql,$params]=$refusals['expired observation window'];
+$p->prepare($sql)->execute($params);
+$dispatch('skipped=5');
+$p->prepare('UPDATE jobs j JOIN repair_executions ex ON ex.job_id=j.id SET j.finished_at=?,ex.delivered_at=? WHERE j.id=?')
+    ->execute([$at($finish),$at($finish-30),$job]);
 
 // Use an internally matching Spooler item and alert. A mismatch in the ordinary queue
 // context must not be what holds these due, approved schedules.
@@ -283,7 +326,7 @@ if ($cardVerify) {
 // outcome constraints and the exact relationships between the alert, samples and receipt.
 $ageQuarterHour=static function() use ($p,$job,$run,$key,$rule,$alert):void {
     $p->beginTransaction();
-    $p->exec('UPDATE script_schedules SET last_run_at=last_run_at-INTERVAL 15 MINUTE WHERE id=1');
+    $p->exec('UPDATE script_schedules SET last_run_at=last_run_at-INTERVAL 15 MINUTE WHERE tenant_id=1');
     $p->exec('UPDATE westy_alert_queue_items SET started_at=started_at-INTERVAL 15 MINUTE WHERE id=1');
     $p->prepare('UPDATE jobs SET picked_at=picked_at-INTERVAL 15 MINUTE,finished_at=finished_at-INTERVAL 15 MINUTE
         WHERE id=? OR id IN (SELECT job_id FROM script_dispatch_links)')->execute([$job]);
@@ -304,19 +347,42 @@ $ageQuarterHour=static function() use ($p,$job,$run,$key,$rule,$alert):void {
     $p->commit();
 };
 
+$newDispatches=static function(int $after) use ($p):array {
+    $q=$p->prepare('SELECT l.schedule_id,l.agent_id,l.job_id,j.job_type,r.owner_token,r.session_id FROM script_dispatch_links l
+        JOIN jobs j ON j.id=l.job_id AND j.agent_id=l.agent_id JOIN repair_executions r ON r.job_id=j.id AND r.agent_id=j.agent_id
+        WHERE l.job_id>? ORDER BY l.schedule_id,l.agent_id');
+    $q->execute([$after]);
+    return $q->fetchAll();
+};
+$lastRunSet=static fn():array=>array_map(static fn($at)=>$at!==null,
+    $p->query('SELECT id,last_run_at FROM script_schedules WHERE tenant_id=1 ORDER BY id')->fetchAll(PDO::FETCH_KEY_PAIR));
+$finishOtherJob=static function(array $row) use ($p):void {
+    check(repair_execution_claim($p,(int)$row['job_id'],(int)$row['agent_id']),'ordinary schedule passes its real claim during the same wait');
+    $p->prepare("UPDATE jobs SET status='done',exit_code=0,picked_at=UTC_TIMESTAMP(),finished_at=UTC_TIMESTAMP() WHERE id=?")->execute([$row['job_id']]);
+};
 $checks=[];
-for ($i=1;$i<=5;$i++) {
+$sampleTicks=$stopWhileObserving?1:5;
+for ($i=1;$i<=$sampleTicks;$i++) {
     if ($i>1) $ageQuarterHour();
     $p->exec('UPDATE agents SET last_seen_at=UTC_TIMESTAMP() WHERE id=1');
     $before=$jobs();
-    $dispatch('fired=1, skipped=4');
+    $lastJob=(int)$p->query('SELECT MAX(id) FROM jobs')->fetchColumn();
+    $dispatch('fired=4, skipped=1');
     $id=$lastCheck();
-    check($jobs()===$before+1 && $id>$checkJob && !in_array($id,$checks,true),
-        'only the in-scope case computer gets a new check on due tick '.$i);
+    $rows=$newDispatches($lastJob);
+    check($jobs()===$before+5 && $id>$checkJob && !in_array($id,$checks,true)
+        && array_map(static fn($r)=>[(int)$r['schedule_id'],(int)$r['agent_id'],$r['job_type']],$rows)
+            === [[1,4,'cmd'],[2,3,'powershell'],[3,5,'powershell'],[3,6,'powershell'],[5,1,'powershell']],
+        'CMD reaches 4, the device schedule reaches 3, the ordinary global reaches 5 and 6, and only the exact check reaches 1 on tick '.$i);
     $checks[]=$id;
-    check((int)$p->query('SELECT COUNT(*) FROM script_schedules WHERE id IN (2,3,4,5) AND last_run_at IS NOT NULL')->fetchColumn()===0,
-        'different body, second computer, one-byte copy and wrong interpreter all stay due');
+    check($lastRunSet()===[1=>true,2=>true,3=>true,4=>false,5=>true],
+        'schedules 1, 2, 3 and 5 have a last run and the case-only one-byte copy stays due on tick '.$i);
+    foreach ($rows as $row) {
+        $prefix=(int)$row['agent_id']===1?'print:1:':'wait:1:';
+        check($row['session_id']===null && str_starts_with($row['owner_token'],$prefix),'receipt binds its device role and original item');
+    }
     if ($i===1) {
+        $otherJob=(int)$rows[1]['job_id']; // Schedule 2 is scoped to computer 3.
         $p->beginTransaction();
         $r=tenant_query($p,'SELECT * FROM repair_executions WHERE tenant_id=? AND job_id=?',[1,$id])->fetch();
         $j=$p->query('SELECT * FROM jobs WHERE id='.$id)->fetch();
@@ -324,17 +390,45 @@ for ($i=1;$i<=5;$i++) {
             && !westy_queue_execution_approval($p,$r,array_replace($j,['payload'=>$j['payload'].' ']))
             && !westy_queue_execution_approval($p,$r,array_replace($j,['job_type'=>'cmd']))
             && !westy_queue_execution_approval($p,array_replace($r,['session_id'=>1]),$j)
+            && !westy_queue_execution_approval($p,array_replace($r,['owner_token'=>$rows[1]['owner_token']]),$j)
             && !westy_queue_execution_approval($p,array_replace($r,['agent_id'=>3]),array_replace($j,['agent_id'=>3])),
-            'the receipt gate independently requires the exact PowerShell check and case computer');
+            'only the exact PowerShell check can use its print receipt, and the case computer cannot use a wait receipt');
+        $otherReceipt=tenant_query($p,'SELECT * FROM repair_executions WHERE tenant_id=? AND job_id=?',[1,$otherJob])->fetch();
+        $otherPayload=$p->query('SELECT * FROM jobs WHERE id='.$otherJob)->fetch();
+        check(westy_queue_execution_approval($p,$otherReceipt,$otherPayload)
+            && !westy_queue_execution_approval($p,$otherReceipt,array_replace($otherPayload,['agent_id'=>1]))
+            && !westy_queue_execution_approval($p,array_replace($otherReceipt,['owner_token'=>str_repeat('a',64)]),$otherPayload),
+            'the other device needs its own bound receipt under an active queue');
+        $p->prepare("UPDATE repair_executions SET owner_token=REPLACE(owner_token,'print:','wait:') WHERE job_id=?")->execute([$id]);
+        check(!repair_execution_claim($p,$id,1),'a wait token cannot deliver even the exact check to the case computer');
+        $p->rollBack();
+        $p->beginTransaction();
+        // Give a different selected item the same eligible computer, session, alert and successful fix.
+        // The original receipt must fail solely because its item changed.
+        $p->exec("UPDATE westy_alert_queue_items SET session_id=NULL,alert_id=1,status='verified' WHERE id=1");
+        $p->prepare("INSERT INTO westy_alert_queue_items(id,tenant_id,queue_id,position,alert_id,agent_id,client_id,customer_id,
+            rule_key,device_name,alert_message,status,session_id,started_at)
+            SELECT 2,tenant_id,queue_id,2,?,agent_id,client_id,customer_id,rule_key,device_name,alert_message,'active',1,started_at
+            FROM westy_alert_queue_items WHERE id=1")->execute([$alert['id']]);
+        $p->prepare('UPDATE westy_alert_queues SET active_item_id=2 WHERE id=?')->execute([$queue]);
+        check($waiting()===1 && !repair_execution_claim($p,$otherJob,3) && !repair_execution_claim($p,$id,1)
+            && $p->query('SELECT status FROM jobs WHERE id='.$otherJob)->fetchColumn()==='expired',
+            'another eligible item cannot deliver the previous item’s wait or print receipt');
+        $p->rollBack();
+        $p->beginTransaction();
         // Stop writes in the caller's transaction. Roll back this branch after claim so the
         // very same receipt is the positive control at delivery.
         westy_queue_control($p,$queue,1,'admin','stop');
-        check(westy_queue_get($p,$queue)['status']==='stopping' && !repair_execution_claim($p,$id,1)
+        check(westy_queue_get($p,$queue)['status']==='stopping' && !repair_execution_claim($p,$otherJob,3) && !repair_execution_claim($p,$id,1)
             && $p->query('SELECT status FROM jobs WHERE id='.$id)->fetchColumn()==='expired',
             'Stop refuses and expires the reserved check at delivery');
         $p->rollBack();
     }
     $p->beginTransaction();
+    foreach ($rows as $row) {
+        if ((int)$row['agent_id']===1) continue;
+        $finishOtherJob($row);
+    }
     $result='MP-METRIC: '.$key.'=0';
     check(repair_execution_claim($p,$id,1),'real polling claim accepts waiting check '.$i);
     $p->prepare("UPDATE jobs SET status='done',exit_code=0,picked_at=UTC_TIMESTAMP(),finished_at=UTC_TIMESTAMP(),output=? WHERE id=?")
@@ -347,21 +441,81 @@ for ($i=1;$i<=5;$i++) {
     if ($i===5) {
         // Exercise a due schedule racing the queue tick after the final result. The extra
         // reservation remains undelivered and contributes no monitoring sample.
-        $p->exec('UPDATE script_schedules SET last_run_at=NULL WHERE id=1');
-        $dispatch('fired=1, skipped=4');
+        $p->exec('UPDATE script_schedules SET last_run_at=NULL WHERE id=5');
+        $dispatch('fired=1, skipped=1');
         $late=$lastCheck();
-        check($late>$id,'a final check is genuinely reserved while the attempt is still observing');
+        $lastRows=$newDispatches($id);
+        check($late>$id && array_map('intval',array_column($lastRows,'agent_id'))===[1,3,4,5,6],
+            'the final global exact check is reserved on every free computer while the attempt is still observing');
+        $lateOther=(int)$lastRows[1]['job_id'];
     }
     westy_queue_tick($p);
     $state=$attempt()['state'];
     check($state===($i<5?'observing':'verified') && $session()['status']===($i<5?'active':'done')
         && $item()['status']===($i<5?'active':'verified'),'queue tick records attempt, session and item after zero '.$i);
+    if ($i===1) {
+        $p->beginTransaction();
+        $p->prepare('UPDATE alerts SET threshold=5 WHERE id=?')->execute([$alert['id']]);
+        $sampleAt=$at($finish+60);
+        repair_observation_record($p,1,$rule,'none',4.0,$sampleAt);
+        $observation=$p->prepare('SELECT healthy FROM repair_observations WHERE generation=(SELECT generation FROM repair_executions WHERE job_id=?) AND observed_at=?');
+        $observation->execute([$job,$sampleAt]);
+        check((string)$observation->fetchColumn()==='0','an observing attempt records four stuck jobs as unhealthy even below a threshold of five');
+        $p->rollBack();
+    }
     if ($i===2) {
         check(westy_workflow_alert($p,(int)$alert['id'])['status']==='resolved' && !westy_queue_session_can_dispatch($p,1),
             'two zeros resolve the alert while normal fix dispatch is still refused');
     }
     if ($i===4) check(time()-strtotime($item()['started_at'].' UTC')>WESTY_QUEUE_ITEM_SECONDS && (int)westy_queue_get($p,$queue)['active_item_id']===1,
         'only the waiting clear retains its selected item beyond the ordinary two-hour limit');
+}
+if ($stopWhileObserving) {
+    // The first real sample left this attempt observing and all five computers idle.
+    $p->beginTransaction();
+    check($attempt()['state']==='observing' && $waiting()===1,'the ordinary global tick starts in a live wait on computer 1');
+    $waitPrefix='wait:'.westy_queue_active($p)['active_item_id'].':';
+    foreach ([1,3,4,5,6] as $agentId) {
+        check(!repair_execution_schedule_busy($p,$agentId),'computer '.$agentId.' is free before the ordinary global tick');
+    }
+    $p->exec('UPDATE script_schedules SET last_run_at=CASE WHEN id=3 THEN NULL ELSE UTC_TIMESTAMP() END WHERE tenant_id=1');
+    $p->commit();
+    $before=$jobs();
+    $lastJob=(int)$p->query('SELECT MAX(id) FROM jobs')->fetchColumn();
+    $dispatch('fired=1');
+    $globalRows=$newDispatches($lastJob);
+    check($jobs()===$before+4 && array_map('intval',array_column($globalRows,'agent_id'))===[3,4,5,6],
+        'one ordinary global schedule reaches exactly computers 3, 4, 5 and 6 in a single tick');
+    $p->beginTransaction();
+    foreach ($globalRows as $row) {
+        check((int)$row['schedule_id']===3 && $row['job_type']==='powershell' && $row['session_id']===null
+            && str_starts_with($row['owner_token'],$waitPrefix),'schedule 3 binds computer '.$row['agent_id'].' to the active item');
+        $finishOtherJob($row);
+    }
+    $p->exec('UPDATE script_schedules SET last_run_at=NULL WHERE tenant_id=1');
+    $p->commit();
+
+    $checkStop=static function(string $name,callable $stop) use ($p,$attempt,$waiting,$jobs,$dispatch,$lastRunSet,$expectMintAdmitted,$expectMintRefused):void {
+        $p->beginTransaction();
+        check($attempt()['state']==='observing' && $waiting()===1,'the wait holds on computer 1 immediately before '.$name);
+        $expectMintAdmitted();
+        $p->rollBack(); // The positive control must leave computer 3 idle for the stopped tick.
+        $before=$jobs();
+        $stop(); // The dispatcher uses a separate connection and must see the committed Stop.
+        $dispatch('skipped=5');
+        check($jobs()===$before && $lastRunSet()===[1=>false,2=>false,3=>false,4=>false,5=>false],
+            $name.' leaves every due schedule unclaimed and creates no job on any computer');
+        $expectMintRefused('schedule',3,3,null,'after '.$name);
+    };
+    require_once $root.'/lib/client_autonomy.php';
+    $GLOBALS['s1_fixture_user']=$p->query('SELECT * FROM users WHERE id=1')->fetch();
+    $_SERVER['REQUEST_METHOD']='POST';
+    $_POST=['csrf'=>'synthetic-s1-csrf'];
+    $checkStop('client Stop',static fn()=>client_autonomy_stop($p,1));
+    client_autonomy_resume($p,1,(int)westy_client_policy_row($p,1)['row']['revision']);
+    $checkStop('queue Stop',static fn()=>westy_queue_control($p,$queue,1,'admin','stop'));
+    echo "PASS print queue ".($automatic?'automatic':'approved card')."/Stop while observing ($pass checks)\n";
+    return;
 }
 $proof=westy_repair_evidence($p,$w,$attempt());
 $st=$p->prepare('SELECT observed_at,healthy FROM repair_observations WHERE generation=? ORDER BY observed_at'); $st->execute([$proof['generation']]);
@@ -372,14 +526,25 @@ check(count($samples)===5 && array_sum(array_column($samples,'healthy'))===5 && 
     && min($gaps)>=900 && max($gaps)<=1200 && $times[4]<=strtotime($proof['finished_at'].' UTC')+8400
     && $proof['outcome_state']==='healed' && westy_workflow_for_session($p,1)['remote_state']==='resolved',
     'five attributed healthy observations span an hour and the ticket receiver acknowledged resolution');
-$p->exec('UPDATE script_schedules SET last_run_at=NULL WHERE id=1');
+$p->exec('UPDATE script_schedules SET last_run_at=NULL WHERE tenant_id=1');
 $dispatch('skipped=5');
-if ($automatic) westy_queue_control($p,$queue,1,'admin','stop');
+if ($automatic) {
+    westy_queue_control($p,$queue,1,'admin','stop');
+    $dispatch('skipped=5');
+}
 westy_queue_tick($p);
 check(westy_queue_active($p)===null && westy_queue_get($p,$queue)['status']===($automatic?'stopped':'completed'),
     'the stopped or normally completed queue released the tenant before the last claim');
 $p->beginTransaction();
+$p->exec('UPDATE script_schedules SET is_enabled=0 WHERE id=5');
+check(!repair_execution_claim($p,$lateOther,3),'after the queue ends a wait receipt still requires an enabled schedule');
+$p->rollBack();
+$p->beginTransaction();
 check(!repair_execution_claim($p,$late,1) && $p->query('SELECT status FROM jobs WHERE id='.$late)->fetchColumn()==='expired',
     'a receipt reserved for the finished case cannot fall back to ordinary delivery after the slot is released');
+check(repair_execution_claim($p,$lateOther,3),'a wait receipt is delivered as an ordinary approved schedule once the queue has ended');
 $p->commit();
+// A committed queue Stop ends its case. Exercise that ending in a fresh disposable schema in the same mode.
+$process=proc_open([PHP_BINARY,__FILE__,$automatic?'--auto':'--card-verify','--stop-while-observing'],[1=>STDOUT,2=>STDERR],$pipes);
+check(is_resource($process) && proc_close($process)===0,'the independent Stop-while-observing scenario passes in this mode');
 echo "PASS print queue ".($automatic?'automatic':'approved card')."/verified ($pass checks)\n";

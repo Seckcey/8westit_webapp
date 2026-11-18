@@ -335,16 +335,12 @@ function westy_queue_session_can_dispatch(PDO $pdo, int $sid, bool $selected = t
     } catch (WestyQueueRefused) { return false; }
 }
 
-/** The selected computer waiting for print evidence. Schedule callers must supply their actual body.
- * A null body is for the queue tick or for observing the named, already delivered fix. */
+/** The selected computer waiting for scheduled evidence. A supplied body must be its exact check.
+ * A named fix job is for reconciliation of an already delivered repair. */
 function westy_queue_print_verify_agent(PDO $pdo, ?array $queue, ?string $scheduleBody, ?int $fixJobId = null): ?int
 {
     if (!$pdo->inTransaction() || ($queue['status'] ?? null) !== 'running'
         || (int)($queue['active_tenant'] ?? 0) !== tenant_require() || empty($queue['active_item_id'])) return null;
-    require_once __DIR__.'/script_catalog.php';
-    $catalog = array_column(mp_builtin_script_catalog(), null, 'key');
-    if ($scheduleBody !== null && !hash_equals($catalog['diag_print_jobs_stuck']['body'], $scheduleBody)) return null;
-
     try {
         $w = tenant_query($pdo, "SELECT w.*, i.rule_key FROM westy_alert_queue_items i
             JOIN westy_diag_sessions s ON s.tenant_id=i.tenant_id AND s.id=i.session_id AND s.agent_id=i.agent_id
@@ -353,7 +349,12 @@ function westy_queue_print_verify_agent(PDO $pdo, ?array $queue, ?string $schedu
             WHERE i.tenant_id=? AND i.queue_id=? AND i.id=? AND i.status='active'
                 AND s.status='active' AND w.remote_state='working' AND w.pending_payload IS NULL".westy_queue_lock_suffix($pdo),
             [tenant_require(), $queue['id'], $queue['active_item_id']])->fetch(PDO::FETCH_ASSOC);
-        if (!$w || $w['rule_key'] !== 'custom_print_jobs_stuck:Spooler') return null;
+        require_once __DIR__.'/repair_recipes.php';
+        $evidence = westy_repair_evidence_checks()[$w['rule_key'] ?? ''] ?? null;
+        if ($evidence === null) return null;
+        require_once __DIR__.'/script_catalog.php';
+        $catalog = array_column(mp_builtin_script_catalog(), null, 'key');
+        if ($scheduleBody !== null && !hash_equals($catalog[$evidence['check']]['body'], $scheduleBody)) return null;
         // A cold scheduler or endpoint poll has not loaded the queue driver.
         require_once __DIR__.'/westy_diag_driver.php';
         require_once __DIR__.'/westy_stop.php';
@@ -368,7 +369,7 @@ function westy_queue_print_verify_agent(PDO $pdo, ?array $queue, ?string $schedu
                 AND ex.delivered_at IS NOT NULL AND ex.refused_at IS NULL AND j.finished_at>=ex.delivered_at
                 AND ar.id=? AND ar.alert_id=? AND ar.agent_id=? AND j.job_type='powershell' AND j.status='done' AND j.exit_code=0"
             .westy_queue_lock_suffix($pdo), [tenant_require(), $sid, $attempt['automation_run_id'], $w['alert_id'], $w['agent_id']])->fetch(PDO::FETCH_ASSOC);
-        $clear = $catalog['maint_clear_print_queue'];
+        $clear = $catalog[$evidence['fix']];
         if (!$fix || !hash_equals($clear['body'], $fix['payload']) || !hash_equals($attempt['script_sha256'], $fix['script_sha256'])
             || !hash_equals($fix['script_sha256'], hash('sha256', $clear['body']))
             || ($fixJobId !== null && (int)$fix['id'] !== $fixJobId)) return null;
@@ -450,11 +451,17 @@ function westy_queue_execution_approval(PDO $pdo, array $r, array $job, ?int $pr
         if (!in_array($kind, ['automation','schedule','westy'], true)) return true;
         $queue = westy_queue_active($pdo);
         if ($kind !== 'schedule') return $queue === null;
-        // A check reserved for a case cannot become an ordinary schedule after that case ends.
         $owner = explode(':', (string)($r['owner_token'] ?? ''));
-        if ($owner[0] === 'print' && ($queue === null || ($owner[1] ?? '') !== (string)($queue['active_item_id'] ?? ''))) return false;
-        return $queue === null || (($job['job_type'] ?? '') === 'powershell' && (int)$job['agent_id'] === (int)$r['agent_id']
-            && westy_queue_print_verify_agent($pdo, $queue, (string)$job['payload']) === (int)$r['agent_id']);
+        // Only the case's own check expires with its item. Other computers resume ordinary scheduling.
+        if ($queue === null) return $owner[0] !== 'print';
+        if ((int)$job['agent_id'] !== (int)$r['agent_id']) return false;
+        if (in_array($owner[0], ['print','wait'], true) && ($owner[1] ?? '') !== (string)($queue['active_item_id'] ?? '')) return false;
+        if ($owner[0] === 'wait') {
+            $caseAgent = westy_queue_print_verify_agent($pdo, $queue, null);
+            return $caseAgent !== null && $caseAgent !== (int)$r['agent_id'];
+        }
+        return ($job['job_type'] ?? '') === 'powershell'
+            && westy_queue_print_verify_agent($pdo, $queue, (string)$job['payload']) === (int)$r['agent_id'];
     }
     $i=westy_queue_item_for_session($pdo,$sid);
     if (!$i) return westy_queue_active($pdo)===null;
@@ -971,7 +978,8 @@ function westy_queue_tick_scoped(PDO $pdo): void
             }
             // This item is already observing. Keep its slot for the next scheduled sample,
             // including a late clear, until the fix's existing bounded evidence window ends.
-            if (($item['rule_key'] ?? null) === 'custom_print_jobs_stuck:Spooler' && mp_active_tenant_write($pdo,tenant_require(),
+            require_once __DIR__.'/repair_recipes.php';
+            if (isset(westy_repair_evidence_checks()[$item['rule_key'] ?? '']) && mp_active_tenant_write($pdo,tenant_require(),
                 static fn() => westy_queue_print_verify_agent($pdo,westy_queue_active($pdo),null) === (int)$item['agent_id'])) return;
             if (time()-strtotime($item['started_at'].' UTC')>WESTY_QUEUE_ITEM_SECONDS) {
                 tenant_query($pdo,"UPDATE westy_alert_queue_items SET status='draining',reason='time_limit' WHERE tenant_id=? AND id=? AND status='active'",[tenant_require(),$item['id']]); return;

@@ -95,13 +95,15 @@ try {
             require_once __DIR__ . '/../lib/repair_execution.php';
             $queue = westy_queue_active($pdo);
             if ($queue !== null) {
-                if ($ctx['script']['language'] !== 'powershell') return ['ok' => false, 'reason' => 'skipped'];
-                $verifyAgent = westy_queue_print_verify_agent($pdo, $queue, (string)$ctx['script']['body']);
-                if ($verifyAgent === null || !in_array($verifyAgent, $agents, true)) return ['ok' => false, 'reason' => 'skipped'];
-                $agents = [$verifyAgent];
+                $caseAgent = westy_queue_print_verify_agent($pdo, $queue, null);
+                if ($caseAgent === null) return ['ok' => false, 'reason' => 'skipped'];
+                if (in_array($caseAgent, $agents, true) && ($ctx['script']['language'] !== 'powershell'
+                    || westy_queue_print_verify_agent($pdo, $queue, (string)$ctx['script']['body']) !== $caseAgent)) {
+                    $agents = array_diff($agents, [$caseAgent]);
+                }
             }
             $agents = array_filter($agents, static fn(int $id): bool =>
-                !repair_execution_required($pdo, $id) || !repair_execution_schedule_busy($pdo, $id));
+                ($queue === null && !repair_execution_required($pdo, $id)) || !repair_execution_schedule_busy($pdo, $id));
             if (!$agents) return ['ok' => false, 'reason' => 'skipped'];
             // Claim last_run_at atomically INSIDE the transaction (row already held FOR UPDATE).
             $now  = gmdate('Y-m-d H:i:s', $nowTs);

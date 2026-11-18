@@ -193,11 +193,16 @@ function mp_job_insert_scoped(PDO $pdo, int $agentId, ?int $createdBy, string $j
         // Customer operations bind their separate signed ledger below in this same
         // transaction; they still reserve the shared same-device execution fence.
         $sessionless = empty($execution['session_id']);
+        $caseAgent = null;
         if (!$customerExecution && in_array($execution['kind'] ?? '', ['automation','schedule','westy'], true)
-            && ($sessionless || $execution['kind'] === 'schedule') && ($queue = westy_queue_active($pdo)) !== null
-            && !($sessionless && $execution['kind'] === 'schedule' && $jobType === 'powershell'
-                && westy_queue_print_verify_agent($pdo, $queue, $payload) === $agentId)) {
-            throw new RuntimeException('A staff-selected Westy queue reserves automatic execution for this tenant.');
+            && ($sessionless || $execution['kind'] === 'schedule') && ($queue = westy_queue_active($pdo)) !== null) {
+            if ($sessionless && $execution['kind'] === 'schedule' && in_array($jobType, ['powershell','cmd'], true)) {
+                $caseAgent = westy_queue_print_verify_agent($pdo, $queue, null);
+            }
+            if ($caseAgent === null || ($agentId === $caseAgent && ($jobType !== 'powershell'
+                || westy_queue_print_verify_agent($pdo, $queue, $payload) !== $agentId))) {
+                throw new RuntimeException('A staff-selected Westy queue reserves automatic execution for this tenant.');
+            }
         }
         $decision = mp_agent_job_decision($agentRow, $jobType);
         if (!$decision['ok']) {
@@ -243,8 +248,9 @@ function mp_job_insert_scoped(PDO $pdo, int $agentId, ?int $createdBy, string $j
             }
         }
 
+        // A schedule admitted during the wait needs an item-bound receipt even in a limited device rollout.
         $coordinateExecution = $linkedRun || in_array($jobType, ['powershell','cmd'], true)
-            && ($customerExecution || repair_execution_required($pdo,$agentId));
+            && ($customerExecution || $caseAgent !== null || repair_execution_required($pdo,$agentId));
         if (($execution['kind']??null)==='rollback' && (!$coordinateExecution || $linkedRun || $customerExecution
             || $createdBy!==null || $jobType!=='powershell' || empty($execution['session_id'])
             || ($opts['delivered_via']??'poll')!=='poll' || ($opts['status']??'queued')!=='queued'))
@@ -304,7 +310,7 @@ function mp_job_insert_scoped(PDO $pdo, int $agentId, ?int $createdBy, string $j
                 require_once __DIR__.'/customer_device_operations.php';
                 mp_co_bind_execution($pdo,$execution,$agentId,$jobId,$payload);
             }
-            repair_execution_reserve($pdo,$agentId,$jobId,$payload,$opts['execution']??[],$jobType);
+            repair_execution_reserve($pdo,$agentId,$jobId,$payload,$opts['execution']??[],$jobType,$caseAgent);
             if (!empty($opts['execution']['probe_id'])) {
                 $link=$pdo->prepare('UPDATE westy_diag_probes SET job_id=? WHERE id=? AND session_id=? AND job_id IS NULL');
                 $link->execute([$jobId,$opts['execution']['probe_id'],$opts['execution']['session_id']]);

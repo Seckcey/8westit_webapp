@@ -23,8 +23,11 @@ $queue = westy_repair_recipe('custom_print_jobs_stuck:Spooler');
 rr_check($queue['catalog_key']==='maint_clear_print_queue' && $queue['title']==='Print queue clear' && $queue['action_class']==='C2'
     && $queue['max_level']==='auto' && $queue['service_code']==='print_queue_clear' && $queue['value_kind']==='stuck_jobs'
     && $queue['max_gap_seconds']===1200 && $queue['restart']===true,'destructive print recipe and verification metadata');
-foreach ([0,1,'9999.0000'] as $value) rr_check(westy_repair_sample_healthy($queue,'none',$value),'valid whole print count');
-foreach ([0.5,'10000',-1,'many',NAN,INF] as $value) rr_check(!westy_repair_sample_healthy($queue,'none',$value),'invalid print count');
+foreach ([0,'0','0.0000'] as $value) rr_check(westy_repair_sample_healthy($queue,'none',$value),'zero stuck jobs is healthy');
+foreach ([1,4,9999,'9999.0000',0.5,'10000',-1,'many',NAN,INF] as $value) rr_check(!westy_repair_sample_healthy($queue,'none',$value),'nonzero or invalid print count is unhealthy');
+rr_check(!westy_repair_sample_healthy($queue,'warning',0),'a zero with a breaching level is unhealthy');
+rr_check(westy_repair_original_threshold_clear($queue,4,'gte',5) && !westy_repair_sample_healthy($queue,'none',4),
+    'four jobs below a raised alert threshold cannot establish recovery');
 rr_check(westy_repair_original_threshold_clear($queue,0,'gte',1) && !westy_repair_original_threshold_clear($queue,1,'gte',1),
     'zero clears the original default threshold, even when the current alert is relaxed');
 rr_check(westy_repair_recipe('custom_print_jobs_stuck:Other')===null && westy_repair_recipe('custom_print_jobs_stuck')===null,'exact print rule only');

@@ -209,7 +209,7 @@ function repair_execution_staff_session_idle(PDO $pdo,int $agentId,int $sessionI
     repair_execution_staff_assert_idle($pdo,$agentId,(int)$s['user_id'],$sessionId,$ownJob,$ownAction);
 }
 
-function repair_execution_reserve(PDO $pdo, int $agentId, int $jobId, string $payload, array $context, ?string $jobType = null): void
+function repair_execution_reserve(PDO $pdo, int $agentId, int $jobId, string $payload, array $context, ?string $jobType = null, ?int $caseAgent = null): void
 {
     require_once __DIR__.'/ai_staff.php';
     if (script_runs_job_is_linked($pdo, $jobId, $agentId)) {
@@ -233,10 +233,15 @@ function repair_execution_reserve(PDO $pdo, int $agentId, int $jobId, string $pa
     $customer=$customerQuery->fetchColumn()?:null;
     $kind=$context['kind']??'operator';
     if (!in_array($kind,['automation','schedule','westy','operator','rollback'],true)) throw new InvalidArgumentException('Invalid execution owner');
-    // Keep exceptional receipts session-less. The item id survives Stop and queue completion,
-    // so the same job must still qualify for its original item at delivery.
+    // The mint selected the case computer under this transaction's queue lock. Authorization
+    // below and at delivery checks the binding against the current item and computer.
     $queue = $kind === 'schedule' ? westy_queue_active($pdo) : null;
-    $ownerToken = $queue === null ? bin2hex(random_bytes(32)) : 'print:'.(int)($queue['active_item_id'] ?? 0).':'.bin2hex(random_bytes(20));
+    if ($queue === null) {
+        $ownerToken = bin2hex(random_bytes(32));
+    } else {
+        $prefix = $caseAgent !== null && $agentId !== $caseAgent ? 'wait:' : 'print:';
+        $ownerToken = $prefix.(int)($queue['active_item_id'] ?? 0).':'.bin2hex(random_bytes(20));
+    }
     $snapshot=['job_id'=>$jobId,'agent_id'=>$agentId,'owner_token'=>$ownerToken,'client_id'=>$client?:null,'customer_id'=>$customer,'script_sha256'=>hash('sha256',$payload),'owner_kind'=>$kind,'subject_id'=>$context['subject_id']??null,'session_id'=>$context['session_id']??null,'approval_fingerprint'=>$context['fingerprint']??null];
     // The run already exists in this transaction, but receives its job link only
     // after enqueue succeeds. This server-only hint is never stored or used at claim.
