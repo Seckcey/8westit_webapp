@@ -93,7 +93,13 @@ try {
             $agents = schedule_runnable_agents($pdo, $agents, $ctx['script']);
             if (!$agents) return ['ok' => false, 'reason' => 'skipped'];                                   // no targets → nothing fires
             require_once __DIR__ . '/../lib/repair_execution.php';
-            if (westy_queue_active($pdo) !== null) return ['ok' => false, 'reason' => 'skipped'];
+            $queue = westy_queue_active($pdo);
+            if ($queue !== null) {
+                if ($ctx['script']['language'] !== 'powershell') return ['ok' => false, 'reason' => 'skipped'];
+                $verifyAgent = westy_queue_print_verify_agent($pdo, $queue, (string)$ctx['script']['body']);
+                if ($verifyAgent === null || !in_array($verifyAgent, $agents, true)) return ['ok' => false, 'reason' => 'skipped'];
+                $agents = [$verifyAgent];
+            }
             $agents = array_filter($agents, static fn(int $id): bool =>
                 !repair_execution_required($pdo, $id) || !repair_execution_schedule_busy($pdo, $id));
             if (!$agents) return ['ok' => false, 'reason' => 'skipped'];

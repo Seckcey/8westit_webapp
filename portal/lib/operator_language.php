@@ -25,6 +25,9 @@ function mp_operator_alert_language(array $alert): array
             'spooler' => 'Printing'][strtolower($instance)] ?? ($instance !== '' ? $instance : 'A Windows service');
         $title = $service . ' needs a check';
         $summary = 'A watched service matched an alert rule. Some services pause when idle; check its current state before taking action.';
+    } elseif ($metric === 'custom_print_jobs_stuck') {
+        $title = 'Print jobs stuck';
+        $summary = 'The scheduled check found print jobs still showing an error or waiting for deletion.';
     } elseif ($metric === 'offline') {
         $title = 'This computer has not checked in';
         $summary = 'It may be turned off or disconnected. Check with the person using it before troubleshooting.';

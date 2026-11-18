@@ -30,6 +30,12 @@ function Get-CimInstance($ClassName, $Filter, $ErrorAction) {
     [pscustomobject]@{FreeSpace=4294967296L; Size=17179869184L}
 }
 function Get-ChildItem($LiteralPath, [switch]$Force, [switch]$File) {
+    if ($LiteralPath -ceq "$env:SystemRoot\System32\spool\PRINTERS") {
+        Assert-QuietModuleLoad
+        if (-not $File -or -not $Force -or $mode -eq 'unreadable') { throw 'Queue listing unavailable' }
+        if ($mode -ne 'empty') { 'one.spl'; 'two.shd' }
+        return
+    }
     if ($LiteralPath -cne 'C:\Windows\Temp' -or -not $Force -or -not $File) { throw 'Unexpected candidate listing' }
     if ($mode -eq 'empty') { return }
     $old = (Get-Date).AddDays(-2)
@@ -50,6 +56,7 @@ function Get-MpComputerStatus {
 }
 
 $expected = [ordered]@{
+    maint_clear_print_queue = [ordered]@{name='Spooler'; status='Stopped'; job_files=2}
     fix_restart_spooler = [ordered]@{name='Spooler'; status='Stopped'; start_type='Automatic'}
     maint_clear_temp = [ordered]@{free_bytes=4294967296L; size_bytes=17179869184L; candidate_files=2; candidate_bytes=4294967304L}
     sec_defender_update_sigs = [ordered]@{signature_version='1.2.3'; engine_version='4.5.6'; signature_age_days=2}
@@ -57,6 +64,8 @@ $expected = [ordered]@{
 # The exact bytes each script prints. portal/tests/repair_prestate_test.php pins the same literals: the
 # server accepts a line only when it matches its own spelling of the values byte for byte.
 $printed = @{
+    'maint_clear_print_queue/normal' = 'MP-PRESTATE-V1 {"name":"Spooler","status":"Stopped","job_files":2}'
+    'maint_clear_print_queue/empty' = 'MP-PRESTATE-V1 {"name":"Spooler","status":"Stopped","job_files":0}'
     'fix_restart_spooler/normal' = 'MP-PRESTATE-V1 {"name":"Spooler","status":"Stopped","start_type":"Automatic"}'
     'maint_clear_temp/normal' = 'MP-PRESTATE-V1 {"free_bytes":4294967296,"size_bytes":17179869184,"candidate_files":2,"candidate_bytes":4294967304}'
     'maint_clear_temp/empty' = 'MP-PRESTATE-V1 {"free_bytes":4294967296,"size_bytes":17179869184,"candidate_files":0,"candidate_bytes":0}'
@@ -73,6 +82,7 @@ foreach ($key in $expected.Keys) {
     if (-not $prefix) { throw "Missing marker in $key" }
     $block = [scriptblock]::Create($prefix)
     $modes = @('normal','fail')
+    if ($key -eq 'maint_clear_print_queue') { $modes += 'empty','unreadable' }
     if ($key -eq 'maint_clear_temp') { $modes += 'empty','linked','incomplete','lengthMissing' }
     if ($key -eq 'sec_defender_update_sigs') { $modes += 'inactive','incomplete','neverUpdated' }
     foreach ($mode in $modes) {
@@ -95,7 +105,7 @@ foreach ($key in $expected.Keys) {
         if (($actual.PSObject.Properties.Name -join ',') -cne ($fields.Keys -join ',')) { throw "$key field names or order changed" }
         foreach ($field in $fields.Keys) {
             $wanted = $fields[$field]
-            if ($mode -eq 'empty' -and $field -in 'candidate_files','candidate_bytes') { $wanted = 0 }
+            if ($mode -eq 'empty' -and $field -in 'candidate_files','candidate_bytes','job_files') { $wanted = 0 }
             if ($mode -eq 'neverUpdated' -and $field -eq 'signature_age_days') { $wanted = 4294967295 }
             $value = $actual.$field
             if ($wanted -is [string]) {
@@ -104,4 +114,4 @@ foreach ($key in $expected.Keys) {
         }
     }
 }
-'PASS all three pre-state prefixes under Windows PowerShell 5.1'
+'PASS all four pre-state prefixes under Windows PowerShell 5.1'

@@ -541,15 +541,17 @@
       var thrLabels = {
         cpu: 'CPU', mem: 'Memory', disk_pct: 'Disk full', disk_free_gb: 'Disk free',
         disk_health: 'Disk health', svc_running: 'Service running',
-        av_rtp_enabled: 'AV real-time protection', av_signature_age_days: 'AV signature age'
+        av_rtp_enabled: 'AV real-time protection', av_signature_age_days: 'AV signature age',
+        custom_print_jobs_stuck: 'Print jobs stuck'
       };
-      var thrUnits = { cpu: '%', mem: '%', disk_pct: '%', disk_free_gb: ' GB', av_signature_age_days: ' days' };
-      var opWord = function (op) { return (op === 'lt' || op === 'lte') ? 'below' : 'over'; };
+      var thrUnits = { cpu: '%', mem: '%', disk_pct: '%', disk_free_gb: ' GB', av_signature_age_days: ' days', custom_print_jobs_stuck: ' jobs' };
+      var opWord = function (op) { return ({ lt: 'below', lte: 'at most', gte: 'at least', eq: 'at' })[op] || 'over'; };
+      var thresholdUnit = function (key, value) { return key === 'custom_print_jobs_stuck' && Number(value) === 1 ? ' job' : (thrUnits[key] || ''); };
       var tks = Object.keys(prop.alert_rule.thresholds);
       for (var ti = 0; ti < tks.length; ti++) {
         var tk = tks[ti], tv = prop.alert_rule.thresholds[tk] || {}, parts = [];
-        if (tv.warning !== null && tv.warning !== undefined) parts.push('warn ' + opWord(tv.op) + ' ' + tv.warning + (thrUnits[tk] || ''));
-        if (tv.critical !== null && tv.critical !== undefined) parts.push('page ' + opWord(tv.op) + ' ' + tv.critical + (thrUnits[tk] || ''));
+        if (tv.warning !== null && tv.warning !== undefined) parts.push('warn ' + opWord(tv.op) + ' ' + tv.warning + thresholdUnit(tk, tv.warning));
+        if (tv.critical !== null && tv.critical !== undefined) parts.push('page ' + opWord(tv.op) + ' ' + tv.critical + thresholdUnit(tk, tv.critical));
         var tLine = (thrLabels[tk] || tk) + ': ' + parts.join(', ');
         if (tv.for_min) tLine += ' — must hold ' + tv.for_min + ' minutes';
         card.appendChild(cardLine('westy-card-scopes', tLine));

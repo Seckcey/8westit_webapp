@@ -78,6 +78,7 @@ function alert_default_thresholds(): array
         // watching one is the operator's statement that it must be up, so a sensible default rule
         // ships: critical when not running for 3 consecutive minutes (a policy can override).
         'svc_running'  => ['op' => 'lt', 'critical' => 1, 'for_min' => 3],
+        'custom_print_jobs_stuck' => ['op' => 'gte', 'critical' => 1, 'for_min' => 10, 'clear_min' => 10],
         // Smarter Alerts v1. Process samples exist only for explicitly named executables.
         'proc_running' => ['op' => 'lt', 'critical' => 1, 'for_min' => 3],
         // Enabled-by-default System/Application Event Log sensor. A single Windows error is often
@@ -129,11 +130,11 @@ function alert_default_thresholds(): array
     ];
 }
 
-/** The generic device series accepts ordinary metric names. Patch ages belong to the server clock. */
+/** Patch ages use the server clock. Only a scheduled script can supply the print-queue check. */
 function alert_device_series_key_allowed(string $key): bool
 {
     return preg_match('/^[a-z][a-z0-9_]{0,39}$/D', $key) === 1
-        && !in_array($key, ['win_updates_critical_pending_days','win_reboot_pending_days'], true);
+        && !in_array($key, ['win_updates_critical_pending_days','win_reboot_pending_days','custom_print_jobs_stuck'], true);
 }
 
 /**
@@ -237,7 +238,7 @@ function alerts_evaluate_active(PDO $pdo, int $agentId, array $samples, string $
 
     // Preload this agent's state + active alerts so the loop is index lookups, not per-sample queries.
     $readLock = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite' ? ' FOR UPDATE' : '';
-    $stStmt = $pdo->prepare('SELECT rule_key, breach_level, breach_since, clear_since FROM alert_state WHERE agent_id=?' . $readLock);
+    $stStmt = $pdo->prepare('SELECT rule_key, breach_level, breach_since, clear_since, last_eval_at FROM alert_state WHERE agent_id=?' . $readLock);
     $stStmt->execute([$agentId]);
     $state = [];
     foreach ($stStmt as $r) $state[$r['rule_key']] = $r;
@@ -264,8 +265,14 @@ function alerts_evaluate_active(PDO $pdo, int $agentId, array $samples, string $
         $byRule[$ruleKey] = [$mk, $inst, (float)$s[2], $rule];
     }
     foreach ($byRule as $ruleKey => [$mk, $inst, $val, $rule]) {
+        $previous = $state[$ruleKey] ?? null;
+        // A missed check cannot sustain the built-in print alert across an outage.
+        // Its 15-minute schedule allows five minutes of jitter. Authored rules keep their own dwell.
+        if ($mk === 'custom_print_jobs_stuck' && $previous && !isset($active[$ruleKey])
+            && !isset($thresholds[$ruleKey]) && !isset($thresholds[$mk])
+            && strtotime($now . ' UTC') - strtotime($previous['last_eval_at'] . ' UTC') > 1200) $previous = null;
         alerts_apply($pdo, $agentId, $ruleKey, $mk, $inst, $val, $rule, $now,
-                     $state[$ruleKey] ?? null, $active[$ruleKey] ?? null);
+                     $previous, $active[$ruleKey] ?? null);
     }
 }
 
@@ -570,6 +577,7 @@ function webhook_target_string(array $w): string
 
 function alert_metric_label(string $mk, string $inst): string
 {
+    if ($mk === 'custom_print_jobs_stuck') return 'Print jobs stuck';
     if (preg_match('/^custom_([a-z0-9][a-z0-9_]{0,32})$/', $mk, $m)) {
         $base = 'Custom: ' . ucfirst(str_replace('_', ' ', (string)$m[1]));
         return $inst !== '' ? ($base . ' ' . $inst) : $base;
@@ -597,6 +605,7 @@ function alert_metric_unit(string $mk): string
         'cpu' => '%', 'mem' => '%', 'disk_pct' => '%', 'disk_free_gb' => ' GB',
         'net_up_kbps' => ' kbps', 'net_down_kbps' => ' kbps', 'temp_c' => '°C',
         'av_signature_age_days' => ' days',
+        'custom_print_jobs_stuck' => ' jobs',
         'win_updates_critical_pending_days' => ' days', 'win_reboot_pending_days' => ' days',
         'rw_write_velocity' => ' writes/min',
     ][$mk] ?? '';

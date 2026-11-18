@@ -19,6 +19,15 @@ rr_check(!westy_repair_sample_healthy($disk,'none',101),'invalid percentage refu
 rr_check(!westy_repair_sample_healthy($defender,'none',8),'relaxed Defender policy cannot certify old signatures');
 rr_check(!westy_repair_original_threshold_clear($disk,96,'gt',95),'relaxed disk policy cannot erase original threshold');
 rr_check(westy_repair_original_threshold_clear($free,6,'lt',5),'free-space recovery uses correct direction');
+$queue = westy_repair_recipe('custom_print_jobs_stuck:Spooler');
+rr_check($queue['catalog_key']==='maint_clear_print_queue' && $queue['title']==='Print queue clear' && $queue['action_class']==='C2'
+    && $queue['max_level']==='auto' && $queue['service_code']==='print_queue_clear' && $queue['value_kind']==='stuck_jobs'
+    && $queue['max_gap_seconds']===1200 && $queue['restart']===true,'destructive print recipe and verification metadata');
+foreach ([0,1,'9999.0000'] as $value) rr_check(westy_repair_sample_healthy($queue,'none',$value),'valid whole print count');
+foreach ([0.5,'10000',-1,'many',NAN,INF] as $value) rr_check(!westy_repair_sample_healthy($queue,'none',$value),'invalid print count');
+rr_check(westy_repair_original_threshold_clear($queue,0,'gte',1) && !westy_repair_original_threshold_clear($queue,1,'gte',1),
+    'zero clears the original default threshold, even when the current alert is relaxed');
+rr_check(westy_repair_recipe('custom_print_jobs_stuck:Other')===null && westy_repair_recipe('custom_print_jobs_stuck')===null,'exact print rule only');
 rr_check(!westy_repair_original_threshold_clear($free,4,'lt',5),'insufficient free space refused');
 rr_check(!westy_repair_original_threshold_clear($free,6,null,null),'missing original evidence refused');
 $settings=['westy_repairs'=>['recipes'=>['maint_clear_temp'=>'true']]];

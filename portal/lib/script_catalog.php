@@ -265,9 +265,26 @@ PS,
         [
             'key' => 'maint_clear_print_queue', 'category' => 'maintenance',
             'name' => 'Maintenance — Clear print queue',
-            'language' => 'powershell', 'risk_level' => 'medium',
-            'description' => 'Stops the Print Spooler, deletes every queued job file, and restarts the spooler. All users\' pending print jobs are discarded.',
+            'language' => 'powershell', 'risk_level' => 'high',
+            'description' => 'Stops and restarts the Print Spooler. Every pending print job on this computer is discarded for every user. This cannot be undone. People must print again.',
+            'self_heal' => [
+                'triggers' => [
+                    ['rule_key' => 'custom_print_jobs_stuck:Spooler', 'metric_key' => 'custom_print_jobs_stuck', 'instance' => 'Spooler'],
+                ],
+                'cooldown_min' => 1440, 'max_per_day' => 1,
+                'verification_timeout_min' => 60,
+                'circuit_failure_limit' => 2, 'circuit_window_min' => 1440,
+                'tenant_hourly_cap' => 1, 'eligible_seen_within_min' => 5,
+            ],
             'body' => <<<'PS'
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$service = Get-Service -Name Spooler -ErrorAction Stop
+$prestate = [ordered]@{ name = [string]$service.Name; status = [string]$service.Status; job_files = (Get-ChildItem -LiteralPath "$env:SystemRoot\System32\spool\PRINTERS" -File -Force | Measure-Object).Count }
+if ($prestate.name -cne 'Spooler' -or $prestate.status -cnotin 'Stopped','StartPending','StopPending','Running','ContinuePending','PausePending','Paused' -or $prestate.job_files -gt 1000000) {
+  throw 'Print queue state is unavailable.'
+}
+'MP-PRESTATE-V1 {0}' -f ($prestate | ConvertTo-Json -Compress -ErrorAction Stop)
 $ErrorActionPreference = 'SilentlyContinue'
 Stop-Service Spooler -Force
 $q = "$env:SystemRoot\System32\spool\PRINTERS"
@@ -662,6 +679,27 @@ $statusCode = $LASTEXITCODE
 if ($sourceCode -eq 0 -and $statusCode -eq 0) { exit 0 }
 'Windows Time status could not be queried completely; no configuration was changed.'
 exit 1
+PS,
+        ],
+        [
+            'key' => 'diag_print_jobs_stuck', 'category' => 'diagnostics',
+            'name' => 'Check — Stuck print jobs',
+            'language' => 'powershell', 'risk_level' => 'low',
+            'description' => 'Only reads the print queue. Counts jobs submitted more than 15 minutes ago that are in an error or deleting state, excluding paused, offline, out-of-paper jobs and jobs waiting for a person. Schedule it every 15 minutes. The built-in "Print jobs stuck" alert opens when the count is 1 or more on two checks in a row.',
+            'body' => <<<'PS'
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$cutoff = (Get-Date).ToUniversalTime().AddMinutes(-15)
+$count = 0
+foreach ($job in (Get-CimInstance -ClassName Win32_PrintJob -Property TimeSubmitted,StatusMask)) {
+  $mask = $job.StatusMask
+  if ($null -eq $mask) { throw 'Print job status is unavailable.' }
+  # Error (2) or Deleting (4), excluding Paused (1), Offline (32), PaperOut (64) and UserIntervention (1024).
+  if ($null -ne $job.TimeSubmitted -and $job.TimeSubmitted.ToUniversalTime() -lt $cutoff -and ($mask -band 6) -ne 0 -and ($mask -band 1121) -eq 0) {
+    $count += 1
+  }
+}
+'MP-METRIC: custom_print_jobs_stuck={0}' -f [Math]::Min($count, 9999)
 PS,
         ],
         [
@@ -1722,6 +1760,7 @@ function mp_catalog_import(PDO $pdo, array $plan, int $uid, int $tenantId): arra
 function mp_catalog_schedule_hint(string $category, string $key): ?array
 {
     $specific = [
+        'diag_print_jobs_stuck'   => ['recurrence' => 'interval', 'interval_min' => 15],
         'diag_pending_reboot'     => ['recurrence' => 'interval', 'interval_min' => 60],
         'sec_defender_quick_scan' => ['recurrence' => 'daily', 'at' => '03:30'],
     ];
@@ -1744,7 +1783,7 @@ function mp_catalog_schedule_hint_for(string $scriptName): ?array
 }
 
 
-/** PURE: true only for the three canonical entries with a valid, exact-trigger self-heal profile. */
+/** PURE: true only for canonical entries with a valid, exact-trigger self-heal profile. */
 function mp_catalog_automation_recommended_for(string $scriptName): bool
 {
     foreach (mp_builtin_script_catalog() as $e) {

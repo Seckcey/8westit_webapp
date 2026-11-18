@@ -328,11 +328,74 @@ function westy_queue_session_can_dispatch(PDO $pdo, int $sid, bool $selected = t
     try {
         westy_queue_assert_sponsor($pdo,(int)$q['user_id'],$q);
         $ctx = westy_queue_context($pdo,$i);
-        // An undo may restore a service after its alert closed. Keep every device, policy and
-        // identity check. The authenticated endpoint poll itself proves transport connectivity.
+        // Undo and observation of a delivered print clear can continue after alert resolution.
+        // Every device, policy and identity reason still applies.
         $reasons=westy_queue_readiness($pdo,$ctx);
         return ($undo?array_diff($reasons,['alert_resolved']):$reasons) === [];
     } catch (WestyQueueRefused) { return false; }
+}
+
+/** The selected computer waiting for print evidence. Schedule callers must supply their actual body.
+ * A null body is for the queue tick or for observing the named, already delivered fix. */
+function westy_queue_print_verify_agent(PDO $pdo, ?array $queue, ?string $scheduleBody, ?int $fixJobId = null): ?int
+{
+    if (!$pdo->inTransaction() || ($queue['status'] ?? null) !== 'running'
+        || (int)($queue['active_tenant'] ?? 0) !== tenant_require() || empty($queue['active_item_id'])) return null;
+    require_once __DIR__.'/script_catalog.php';
+    $catalog = array_column(mp_builtin_script_catalog(), null, 'key');
+    if ($scheduleBody !== null && !hash_equals($catalog['diag_print_jobs_stuck']['body'], $scheduleBody)) return null;
+
+    try {
+        $w = tenant_query($pdo, "SELECT w.*, i.rule_key FROM westy_alert_queue_items i
+            JOIN westy_diag_sessions s ON s.tenant_id=i.tenant_id AND s.id=i.session_id AND s.agent_id=i.agent_id
+            JOIN westy_alert_workflows w ON w.tenant_id=i.tenant_id AND w.id=s.workflow_key AND w.session_id=s.id
+                AND w.alert_id=i.alert_id AND w.agent_id=i.agent_id AND w.customer_id=i.customer_id
+            WHERE i.tenant_id=? AND i.queue_id=? AND i.id=? AND i.status='active'
+                AND s.status='active' AND w.remote_state='working' AND w.pending_payload IS NULL".westy_queue_lock_suffix($pdo),
+            [tenant_require(), $queue['id'], $queue['active_item_id']])->fetch(PDO::FETCH_ASSOC);
+        if (!$w || $w['rule_key'] !== 'custom_print_jobs_stuck:Spooler') return null;
+        // A cold scheduler or endpoint poll has not loaded the queue driver.
+        require_once __DIR__.'/westy_diag_driver.php';
+        require_once __DIR__.'/westy_stop.php';
+        $attempt = westy_repair_current_attempt($pdo, $w, true);
+        if (!isset($attempt['automation_run_id'], $attempt['state'], $attempt['script_sha256'])
+            || ($attempt['state'] !== 'dispatched' && $attempt['state'] !== 'observing')) return null;
+        $sid = (int)$w['session_id'];
+        $fix = tenant_query($pdo, "SELECT j.id, j.payload, j.finished_at, ex.script_sha256
+            FROM automation_runs ar JOIN jobs j ON j.id=ar.job_id AND j.agent_id=ar.agent_id
+            JOIN repair_executions ex ON ex.job_id=j.id AND ex.agent_id=j.agent_id AND ex.subject_id=ar.automation_id
+            WHERE ex.tenant_id=? AND ex.session_id=? AND ex.owner_kind='automation'
+                AND ex.delivered_at IS NOT NULL AND ex.refused_at IS NULL AND j.finished_at>=ex.delivered_at
+                AND ar.id=? AND ar.alert_id=? AND ar.agent_id=? AND j.job_type='powershell' AND j.status='done' AND j.exit_code=0"
+            .westy_queue_lock_suffix($pdo), [tenant_require(), $sid, $attempt['automation_run_id'], $w['alert_id'], $w['agent_id']])->fetch(PDO::FETCH_ASSOC);
+        $clear = $catalog['maint_clear_print_queue'];
+        if (!$fix || !hash_equals($clear['body'], $fix['payload']) || !hash_equals($attempt['script_sha256'], $fix['script_sha256'])
+            || !hash_equals($fix['script_sha256'], hash('sha256', $clear['body']))
+            || ($fixJobId !== null && (int)$fix['id'] !== $fixJobId)) return null;
+        $recipe = westy_repair_recipe($w['rule_key']);
+        $finish = self_healing_v2_utc_parse($fix['finished_at']);
+        if ($finish === null || $finish > time() || !$recipe || !westy_repair_enabled() || !westy_repair_recipe_enabled($recipe, $pdo)) return null;
+        // New checks end at recovery's existing deadline. Reconcile can still judge evidence
+        // that arrived by the deadline even if the worker reads it a little later.
+        if ($fixJobId === null && time() > $finish + 2 * 60 * $clear['self_heal']['verification_timeout_min'] + $recipe['max_gap_seconds']) return null;
+        $session = westy_diag_session_get($pdo, tenant_require(), $sid);
+        if (!$session || westy_stop_fence($pdo, $session) !== null || !westy_queue_session_can_dispatch($pdo, $sid, true, true)
+            || westy_autonomy_level($pdo, $session, $queue) !== 'auto'
+            || westy_autonomy_effective($pdo, $session, $recipe['action_class'], $recipe)['level'] === 'off') return null;
+        return (int)$w['agent_id'];
+    } catch (PDOException $e) {
+        // Pre-rollout or partially installed storage supplies no exception. Lock errors propagate.
+        if (in_array($e->getCode(), ['42S02','42S22'], true)
+            || ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'
+                && (str_contains($e->getMessage(), 'no such table') || str_contains($e->getMessage(), 'no such column')))) return null;
+        throw $e;
+    } catch (TenantScopeMissing $e) {
+        throw $e;
+    } catch (RuntimeException) {
+        // Partial policy/continuation storage can also report a domain refusal. It cannot
+        // grant this exception. PDO failures other than missing schema were rethrown above.
+        return null;
+    }
 }
 
 function westy_queue_policy_hash(PDO $pdo, array $item, string $fingerprint = ''): string
@@ -373,25 +436,36 @@ function westy_queue_propose(PDO $pdo, array $item, string $kind, int $subject, 
     });
 }
 
-function westy_queue_execution_approval(PDO $pdo, array $r, array $job): bool
+function westy_queue_execution_approval(PDO $pdo, array $r, array $job, ?int $printDeliveryAt = null): bool
 {
     $sid = (int)($r['session_id']??0);
+    // A schedule cannot borrow the selected session's probe or recipe approval.
+    if ($sid && ($r['owner_kind'] ?? '') === 'schedule' && westy_queue_active($pdo) !== null) return false;
     if (!$sid) {
         // Customer operations have independent signed authority and a same-device
         // execution fence. An unrelated queue cannot disable their diagnostics.
         if(($r['owner_kind']??'')==='automation'&&array_key_exists('subject_id',$r)&&$r['subject_id']===null)return true;
         // Background self-healing must not run around the selected queue's approval boundary.
-        return !in_array($r['owner_kind']??'', ['automation','schedule','westy'],true) || westy_queue_active($pdo)===null;
+        $kind = $r['owner_kind'] ?? '';
+        if (!in_array($kind, ['automation','schedule','westy'], true)) return true;
+        $queue = westy_queue_active($pdo);
+        if ($kind !== 'schedule') return $queue === null;
+        // A check reserved for a case cannot become an ordinary schedule after that case ends.
+        $owner = explode(':', (string)($r['owner_token'] ?? ''));
+        if ($owner[0] === 'print' && ($queue === null || ($owner[1] ?? '') !== (string)($queue['active_item_id'] ?? ''))) return false;
+        return $queue === null || (($job['job_type'] ?? '') === 'powershell' && (int)$job['agent_id'] === (int)$r['agent_id']
+            && westy_queue_print_verify_agent($pdo, $queue, (string)$job['payload']) === (int)$r['agent_id']);
     }
     $i=westy_queue_item_for_session($pdo,$sid);
     if (!$i) return westy_queue_active($pdo)===null;
-    if (!westy_queue_session_can_dispatch($pdo,$sid)) return false;
+    if (!westy_queue_session_can_dispatch($pdo,$sid,true,$printDeliveryAt !== null)) return false;
     $kind=$r['owner_kind']==='automation'?'recipe':'probe';
     if ($kind==='probe' && westy_queue_probe_automatic($pdo,$sid,(int)$r['subject_id'],(string)$job['payload'])) return true;
     if($kind==='recipe'&&westy_queue_recipe_automatic($pdo,$i,(int)$r['subject_id'],(string)$job['payload']))return true;
     $a=tenant_query($pdo,'SELECT * FROM westy_queue_approvals WHERE tenant_id=? AND item_id=? AND kind=? AND subject_id=? ORDER BY id DESC LIMIT 1',[tenant_require(),$i['id'],$kind,$r['subject_id']])->fetch(PDO::FETCH_ASSOC);
     if (!$a || !in_array($a['status'],['approved','consumed'],true)) return false;
-    return westy_queue_approval_matches($a,hash('sha256',$job['payload']),westy_queue_policy_hash($pdo,$i,(string)($r['approval_fingerprint']??'')),(int)($job['id']??0));
+    return westy_queue_approval_matches($a,hash('sha256',$job['payload']),westy_queue_policy_hash($pdo,$i,(string)($r['approval_fingerprint']??'')),
+        (int)($job['id']??0), $a['status'] === 'consumed' ? $printDeliveryAt : null);
 }
 
 /** Consumption and the original receipt/job commit together. Uncertain retry finds this job. */
@@ -895,6 +969,10 @@ function westy_queue_tick_scoped(PDO $pdo): void
                 westy_diag_session_close($pdo,tenant_require(),$sid,'error',null);
                 westy_queue_finish_item($pdo,$item,'needs_human','needs_human'); return;
             }
+            // This item is already observing. Keep its slot for the next scheduled sample,
+            // including a late clear, until the fix's existing bounded evidence window ends.
+            if (($item['rule_key'] ?? null) === 'custom_print_jobs_stuck:Spooler' && mp_active_tenant_write($pdo,tenant_require(),
+                static fn() => westy_queue_print_verify_agent($pdo,westy_queue_active($pdo),null) === (int)$item['agent_id'])) return;
             if (time()-strtotime($item['started_at'].' UTC')>WESTY_QUEUE_ITEM_SECONDS) {
                 tenant_query($pdo,"UPDATE westy_alert_queue_items SET status='draining',reason='time_limit' WHERE tenant_id=? AND id=? AND status='active'",[tenant_require(),$item['id']]); return;
             }

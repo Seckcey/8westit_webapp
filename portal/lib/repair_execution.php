@@ -209,7 +209,7 @@ function repair_execution_staff_session_idle(PDO $pdo,int $agentId,int $sessionI
     repair_execution_staff_assert_idle($pdo,$agentId,(int)$s['user_id'],$sessionId,$ownJob,$ownAction);
 }
 
-function repair_execution_reserve(PDO $pdo, int $agentId, int $jobId, string $payload, array $context): void
+function repair_execution_reserve(PDO $pdo, int $agentId, int $jobId, string $payload, array $context, ?string $jobType = null): void
 {
     require_once __DIR__.'/ai_staff.php';
     if (script_runs_job_is_linked($pdo, $jobId, $agentId)) {
@@ -233,18 +233,22 @@ function repair_execution_reserve(PDO $pdo, int $agentId, int $jobId, string $pa
     $customer=$customerQuery->fetchColumn()?:null;
     $kind=$context['kind']??'operator';
     if (!in_array($kind,['automation','schedule','westy','operator','rollback'],true)) throw new InvalidArgumentException('Invalid execution owner');
-    $snapshot=['job_id'=>$jobId,'client_id'=>$client?:null,'customer_id'=>$customer,'script_sha256'=>hash('sha256',$payload),'owner_kind'=>$kind,'subject_id'=>$context['subject_id']??null,'session_id'=>$context['session_id']??null,'approval_fingerprint'=>$context['fingerprint']??null];
+    // Keep exceptional receipts session-less. The item id survives Stop and queue completion,
+    // so the same job must still qualify for its original item at delivery.
+    $queue = $kind === 'schedule' ? westy_queue_active($pdo) : null;
+    $ownerToken = $queue === null ? bin2hex(random_bytes(32)) : 'print:'.(int)($queue['active_item_id'] ?? 0).':'.bin2hex(random_bytes(20));
+    $snapshot=['job_id'=>$jobId,'agent_id'=>$agentId,'owner_token'=>$ownerToken,'client_id'=>$client?:null,'customer_id'=>$customer,'script_sha256'=>hash('sha256',$payload),'owner_kind'=>$kind,'subject_id'=>$context['subject_id']??null,'session_id'=>$context['session_id']??null,'approval_fingerprint'=>$context['fingerprint']??null];
     // The run already exists in this transaction, but receives its job link only
     // after enqueue succeeds. This server-only hint is never stored or used at claim.
     $reservationRun=$context['automation_run_id']??null;
     if($reservationRun!==null&&(!is_int($reservationRun)||$reservationRun<1))throw new RuntimeException('Invalid automation origin');
     $agentQuery=$pdo->prepare('SELECT * FROM agents WHERE id=? AND tenant_id=? FOR UPDATE');
     $agentQuery->execute([$agentId,tenant_require()]);
-    if (!repair_execution_authorized($pdo,$snapshot,['id'=>$jobId,'payload'=>$payload],$agentQuery->fetch(PDO::FETCH_ASSOC),$reservationRun)) throw new RuntimeException('Execution authority changed before queueing');
+    if (!repair_execution_authorized($pdo,$snapshot,['id'=>$jobId,'agent_id'=>$agentId,'job_type'=>$jobType,'payload'=>$payload],$agentQuery->fetch(PDO::FETCH_ASSOC),$reservationRun)) throw new RuntimeException('Execution authority changed before queueing');
     ai_staff_insert($pdo, 'INSERT INTO repair_executions
         (tenant_id,agent_id,client_id,customer_id,job_id,owner_token,owner_kind,subject_id,session_id,script_sha256,approval_fingerprint,expires_at)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
-        [tenant_require(),$agentId,$client?:null,$customer,$jobId,bin2hex(random_bytes(32)),$kind,
+        [tenant_require(),$agentId,$client?:null,$customer,$jobId,$ownerToken,$kind,
          $context['subject_id']??null,$context['session_id']??null,hash('sha256',$payload),
          $context['fingerprint']??null,gmdate('Y-m-d H:i:s',time()+300)]);
     $generation=(int)$pdo->lastInsertId();
@@ -435,9 +439,10 @@ function repair_execution_rollback_material(PDO $pdo,int $agentId,int $sid,int $
         // auto_notify alone is not that permission for this recipe: there the fix waits for a person.
         if (!westy_queue_recipe_automatic($pdo,$item,(int)$origin['automation_id'],$fix['body'])) return $denied;
         // A person who approved this fix on a card was told there is no automatic rollback. The card
-        // was bound to the fix's job when it was queued, so it stays refused whatever the levels say now.
-        $card=tenant_query($pdo,"SELECT id FROM westy_queue_approvals WHERE tenant_id=? AND kind='recipe' AND job_id=? LIMIT 1",
-            [$tid,$origin['job_id']])->fetchColumn();
+        // may still be unbound if the client switched to automatic before dispatch.
+        $card=tenant_query($pdo,"SELECT id FROM westy_queue_approvals WHERE tenant_id=? AND kind='recipe'
+            AND (job_id=? OR (item_id=? AND subject_id=? AND status IN ('approved','consumed'))) LIMIT 1 FOR UPDATE",
+            [$tid,$origin['job_id'],$item['id'],$origin['automation_id']])->fetchColumn();
         if ($card!==false) return $denied;
     }
     if (!in_array(westy_autonomy_effective($pdo,$s,$recipe['action_class'],$recipe)['level'],['auto_notify','auto'],true)
@@ -449,7 +454,7 @@ function repair_execution_rollback_material(PDO $pdo,int $agentId,int $sid,int $
 }
 
 /** Current exact approval and scope; the saved body is never replaced by a newer script. */
-function repair_execution_authorized(PDO $pdo, array $r, array $job, array $agent,?int $reservationRun=null): bool
+function repair_execution_authorized(PDO $pdo, array $r, array $job, array $agent,?int $reservationRun=null,?int $printDeliveryAt=null): bool
 {
     if (script_runs_job_is_linked($pdo, (int)($job['id'] ?? 0), (int)$agent['id'])) {
         if (!class_exists('ScriptRunAdmission', false) || ScriptRunAdmission::current($pdo) === null) return false;
@@ -466,7 +471,7 @@ function repair_execution_authorized(PDO $pdo, array $r, array $job, array $agen
             westy_client_policy_context($pdo,$session);
         }catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;return false;}
     }
-    if ($r['owner_kind']!=='rollback' && !westy_queue_execution_approval($pdo,$r,$job)) return false;
+    if ($r['owner_kind']!=='rollback' && !westy_queue_execution_approval($pdo,$r,$job,$printDeliveryAt)) return false;
     if ((int)($agent['client_id']??0)!==(int)($r['client_id']??0) || !empty($agent['isolated'])) return false;
     $cq=tenant_query($pdo,'SELECT suite_customer_id FROM clients WHERE id=? AND tenant_id=? FOR UPDATE',[$agent['client_id']??0,tenant_require()]);
     if (($cq->fetchColumn()?:null)!==($r['customer_id']??null)) return false;
@@ -515,7 +520,7 @@ function repair_execution_authorized(PDO $pdo, array $r, array $job, array $agen
     if (!empty($r['session_id'])) {
         require_once __DIR__.'/westy_diag_driver.php';
         $s=westy_diag_session_get($pdo,tenant_require(),(int)$r['session_id']);
-        $automatic=$kind==='automation'&&!westy_repair_exact_approval($pdo,(int)$r['session_id'],$subject,$script,(int)$job['id']);
+        $automatic=$kind==='automation'&&!westy_repair_exact_approval($pdo,(int)$r['session_id'],$subject,$script,(int)$job['id'],$printDeliveryAt);
         if (!$s || !repair_execution_session_authorized($pdo,(int)$s['id'],(int)$agent['id'],$automatic,$kind==='westy'?(int)$r['subject_id']:null)) return false;
         if ($kind==='westy') {
             $q=$pdo->prepare('SELECT * FROM westy_diag_probes WHERE id=? AND session_id=? FOR UPDATE');
@@ -532,7 +537,7 @@ function repair_execution_authorized(PDO $pdo, array $r, array $job, array $agen
             }
             if($probe['decision']==='auto'&&!endpoint_terminal_alert_automatic($pdo,(int)$s['id'],(int)$probe['id'],$probe['script']))return false;
         }
-        if ($kind==='automation' && !westy_repair_authority($pdo,(int)$s['id'],$subject,$script,false,(int)$job['id'])) return false;
+        if ($kind==='automation' && !westy_repair_authority($pdo,(int)$s['id'],$subject,$script,false,(int)$job['id'],$printDeliveryAt)) return false;
     }
     return true;
 }

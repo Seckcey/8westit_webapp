@@ -21,6 +21,10 @@ function westy_repair_recipes(): array
             'action_class'=>'C1', 'max_level'=>'auto', 'prestate_probe'=>'defender_signatures', 'rollback'=>null,
             'rollback_reason'=>'rollback_lowers_protection', 'service_code'=>'defender_signatures', 'cause_code'=>'av_signatures_stale',
             'title' => 'Defender signature update', 'max_gap_seconds' => 1860, 'restart' => false, 'value_kind' => 'signature_age'],
+        'custom_print_jobs_stuck:Spooler' => ['catalog_key'=>'maint_clear_print_queue', 'title'=>'Print queue clear',
+            'action_class'=>'C2', 'max_level'=>'auto', 'prestate_probe'=>'print_queue', 'rollback'=>null,
+            'rollback_reason'=>'deleted_print_jobs_not_restorable', 'service_code'=>'print_queue_clear', 'cause_code'=>'print_jobs_stuck',
+            'max_gap_seconds'=>1200, 'restart'=>true, 'value_kind'=>'stuck_jobs'],
     ];
 }
 
@@ -35,10 +39,11 @@ function westy_repair_prestate_kinds(): array
 {
     $size = ['type'=>'integer', 'min'=>0, 'max'=>9007199254740992];
     $version = ['type'=>'string', 'pattern'=>'/\A[0-9.]{1,32}\z/'];
+    $serviceName = ['type'=>'string', 'rule_instance'=>true];
+    $serviceStatus = ['type'=>'string', 'enum'=>['Stopped','StartPending','StopPending','Running','ContinuePending','PausePending','Paused']];
     return [
         'service_state'=>[
-            'name'=>['type'=>'string', 'rule_instance'=>true],
-            'status'=>['type'=>'string', 'enum'=>['Stopped','StartPending','StopPending','Running','ContinuePending','PausePending','Paused']],
+            'name'=>$serviceName, 'status'=>$serviceStatus,
             'start_type'=>['type'=>'string', 'enum'=>['Automatic','Manual','Disabled','Boot','System']],
         ],
         'system_temp_space'=>[
@@ -49,6 +54,7 @@ function westy_repair_prestate_kinds(): array
             // Defender reports 4294967295 (the largest UInt32) when its signatures have never updated.
             'signature_age_days'=>['type'=>'integer', 'min'=>0, 'max'=>4294967295],
         ],
+        'print_queue'=>['name'=>$serviceName, 'status'=>$serviceStatus, 'job_files'=>['type'=>'integer', 'min'=>0, 'max'=>1000000]],
     ];
 }
 
@@ -74,6 +80,7 @@ function westy_repair_rollback_reasons(): array
 {
     return [
         'deleted_files_not_restorable'=>'Nothing was undone: deleted temporary files cannot be restored.',
+        'deleted_print_jobs_not_restorable'=>'Nothing was undone: deleted print jobs cannot be restored.',
         'rollback_lowers_protection'=>'Nothing was undone: going back to older Defender signatures would lower protection.',
         'service_not_running_before'=>'Nothing was undone: the service was not running before the fix.',
         'service_running_after'=>'',
@@ -179,7 +186,7 @@ function westy_repair_recipe_enabled(array $recipe,?PDO $pdo=null): bool
         if(!is_array($configured))return false;
         if(array_key_exists($recipe['catalog_key'],$configured)&&$configured[$recipe['catalog_key']]!==true)return false;
         return match($recipe['catalog_key']){
-            'fix_restart_spooler'=>westy_policy_allows($pdo,'print_repair'),
+            'fix_restart_spooler','maint_clear_print_queue'=>westy_policy_allows($pdo,'print_repair'),
             'maint_clear_temp'=>westy_policy_allows($pdo,'temporary_cleanup'),
             'sec_defender_update_sigs'=>westy_policy_allows($pdo,'low_risk_actions'),
             default=>false,
@@ -206,6 +213,7 @@ function westy_repair_sample_healthy(array $recipe, string $level, mixed $value)
     $v = (float)$value;
     return match ($recipe['value_kind']) {
         'service' => $v === 1.0,
+        'stuck_jobs' => $v >= 0 && $v <= 9999 && $v === floor($v),
         'disk_pct' => $v >= 0 && $v <= 100,
         'disk_free_gb' => $v >= 0,
         // This ceiling remains even if someone relaxes the alert threshold during observation.

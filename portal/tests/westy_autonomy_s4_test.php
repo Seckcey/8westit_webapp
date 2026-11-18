@@ -357,7 +357,9 @@ $mislabelled='Get-Date > C:\Windows\x.txt';
 s4_check(westy_probe_classify($mislabelled)['class']==='read_only'&&westy_autonomy_class($mislabelled)==='C4'&&westy_autonomy_class($unknown)==='C4'
     &&westy_autonomy_class($install,$stage)==='C2-updates'&&westy_autonomy_class($known)==='C0','T11 server classification');
 foreach(westy_repair_recipes() as $recipe){
-    s4_check($recipe['action_class']==='C1'&&$recipe['max_level']==='auto'&&array_key_exists('rollback',$recipe)&&array_key_exists('prestate_probe',$recipe)
+    // Clearing every user's queued print jobs is irreversible and uses the client's C2 setting.
+    $expectedClass=$recipe['catalog_key']==='maint_clear_print_queue'?'C2':'C1';
+    s4_check($recipe['action_class']===$expectedClass&&$recipe['max_level']==='auto'&&array_key_exists('rollback',$recipe)&&array_key_exists('prestate_probe',$recipe)
         &&isset(westy_repair_prestate_kinds()[$recipe['prestate_probe']])
         &&($recipe['rollback']===null||isset(westy_repair_rollbacks()[$recipe['rollback']]))
         &&preg_match('/\A[a-z][a-z0-9_]{1,63}\z/D',$recipe['service_code'])===1,'T10 recipe metadata');

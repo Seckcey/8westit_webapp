@@ -18,7 +18,7 @@ function westy_repair_window_open(?int $now=null): bool
 }
 
 /** Resolve an exact reviewed recipe and its immutable script only on the server. */
-function westy_repair_authority(PDO $pdo, int $sid, array $automation, array $script, bool $proposal=false, ?int $jobId=null): bool
+function westy_repair_authority(PDO $pdo, int $sid, array $automation, array $script, bool $proposal=false, ?int $jobId=null, ?int $printDeliveryAt=null): bool
 {
     if (!westy_repair_enabled()) return false;
     $s=westy_diag_session_get($pdo,tenant_require(),$sid);
@@ -29,7 +29,7 @@ function westy_repair_authority(PDO $pdo, int $sid, array $automation, array $sc
         require_once __DIR__.'/westy_cleanup_stop.php';
         if(mp_cleanup_catalog_stopped($pdo,(int)$s['agent_id'],$script))return false;
     }
-    $human=westy_repair_exact_approval($pdo,$sid,$automation,$script,$jobId);
+    $human=westy_repair_exact_approval($pdo,$sid,$automation,$script,$jobId,$printDeliveryAt);
     // Preview can produce a card, but cannot reserve or deliver a job. Execution always rechecks it.
     $card=$proposal&&westy_queue_item_for_session($pdo,$sid)!==null;
     if (!$s || !$w || $s['status']!=='active' || !repair_execution_required($pdo,(int)$s['agent_id'])
@@ -42,13 +42,18 @@ function westy_repair_authority(PDO $pdo, int $sid, array $automation, array $sc
     if(!$recipe)return false;
     $effective=westy_autonomy_effective($pdo,$s,$recipe['action_class'],$recipe);
     if($effective['level']==='off'||(!$human&&!$card&&!in_array($effective['level'],['auto_notify','auto'],true)))return false;
+    if($recipe['catalog_key']==='maint_clear_print_queue'){
+        // Pre-S4 ledgers record every change as C1. This irreversible action must be recorded as C2.
+        if(!ai_staff_installed($pdo)||!ai_staff_autonomy_columns($pdo))return false;
+        if(!$human && !$card && $effective['level']!=='auto')return false;
+    }
     if(westy_policy_read($pdo)!==null){
         if(!$recipe)return false;
         // Only the current WindowsTemp-only catalog body/profile can enter the
         // existing exact per-action approval. Old recursive/profile cleanup cannot.
         if($recipe['catalog_key']==='maint_clear_temp'
             &&(!westy_policy_allows($pdo,'temporary_cleanup')||!westy_repair_cleanup_material($automation,$script)))return false;
-        if($recipe['catalog_key']==='fix_restart_spooler'&&!westy_policy_allows($pdo,'print_repair'))return false;
+        if(in_array($recipe['catalog_key'],['fix_restart_spooler','maint_clear_print_queue'],true)&&!westy_policy_allows($pdo,'print_repair'))return false;
         if($recipe['catalog_key']==='sec_defender_update_sigs'&&!westy_policy_allows($pdo,'low_risk_actions'))return false;
         // Per-action approval is supplied by the durable queue, never a legacy
         // standing approval on an unattended session without a queue.
@@ -56,7 +61,7 @@ function westy_repair_authority(PDO $pdo, int $sid, array $automation, array $sc
     }
     if (!$recipe || !westy_repair_recipe_enabled($recipe,$pdo)
         || ($script['catalog_key']??'')!==$recipe['catalog_key']
-        || ($recipe['restart'] && $effective['level']!=='auto' && !westy_repair_window_open())) return false;
+        || ($recipe['restart'] && $effective['level']!=='auto' && $printDeliveryAt===null && !westy_repair_window_open())) return false;
     if(westy_policy_read($pdo)!==null)return true;
     // Legacy pre-policy releases retain the scoped pilot.
     return westy_repair_pilot_allows($s,$al['rule_key']);
@@ -73,7 +78,7 @@ function westy_repair_pilot_allows(array $s,string $rule): bool
 }
 
 /** Only the current exact action card can replace automatic sponsor authority. */
-function westy_repair_exact_approval(PDO $pdo,int $sid,array $automation,array $script,?int $jobId=null):bool
+function westy_repair_exact_approval(PDO $pdo,int $sid,array $automation,array $script,?int $jobId=null,?int $printDeliveryAt=null):bool
 {
     $item=westy_queue_item_for_session($pdo,$sid);
     if(!$item)return false;
@@ -82,7 +87,8 @@ function westy_repair_exact_approval(PDO $pdo,int $sid,array $automation,array $
     if(!$a||empty($a['decided_by']))return false;
     $fingerprint=mp_locked_fingerprint('automation',$automation,$script);
     return hash_equals((string)$a['approval_fingerprint'],$fingerprint)
-        &&westy_queue_approval_matches($a,hash('sha256',$script['body']),westy_queue_policy_hash($pdo,$item,$fingerprint),$jobId);
+        &&westy_queue_approval_matches($a,hash('sha256',$script['body']),westy_queue_policy_hash($pdo,$item,$fingerprint),
+            $jobId,$a['status']==='consumed'?$printDeliveryAt:null);
 }
 
 function westy_repair_event_detail(array $w,string $event,string $reason,?int $run=null,?int $undoJob=null): string
@@ -165,7 +171,7 @@ function westy_repair_step(PDO $pdo, array $session): bool
     return true;
 }
 
-/** Monitoring samples must span the complete window with no gap exceeding two minutes. */
+/** Monitoring samples must span the complete window with no gap exceeding the recipe's limit. */
 function westy_repair_recovery(array $r, array $e, int $now): array
 {
     $out=['state'=>$r['state'],'reason'=>$r['reason'],'healthy_since'=>$r['healthy_since'],'last_evidence_at'=>$r['last_evidence_at'],'verified_at'=>$r['verified_at']];
@@ -521,8 +527,14 @@ function westy_repair_reconcile(PDO $pdo, array $w): ?array
             $agentQuery->execute([$w['agent_id'],tenant_require()]); $agent=$agentQuery->fetch(PDO::FETCH_ASSOC);
             $jobQuery=$pdo->prepare('SELECT id,payload FROM jobs WHERE id=? AND agent_id=?');
             $jobQuery->execute([$e['job_id']??0,$w['agent_id']]); $job=$jobQuery->fetch(PDO::FETCH_ASSOC);
-            // Consumed queue approval remains bound to this exact dispatched job.
-            if (!$receipt || !$agent || !$job || !repair_execution_authorized($pdo,$receipt,$job,$agent)) {
+            // Only historical observation of this successful print clear may outlive alert
+            // resolution, the consumed card's delivery deadline or the restart window.
+            $printDeliveryAt = null;
+            if (($e['rule_key'] ?? '') === 'custom_print_jobs_stuck:Spooler' && $e['lineage_valid'] && $receipt && $job
+                && westy_queue_print_verify_agent($pdo, westy_queue_active($pdo), null, (int)$job['id']) === (int)$w['agent_id']) {
+                $printDeliveryAt = self_healing_v2_utc_parse($receipt['delivered_at']);
+            }
+            if (!$receipt || !$agent || !$job || !repair_execution_authorized($pdo,$receipt,$job,$agent,null,$printDeliveryAt)) {
                 $next['state']='failed'; $next['reason']='authority_or_ownership_changed'; $next['verified_at']=null;
             }
         }

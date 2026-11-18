@@ -143,6 +143,7 @@ function cr_rule_name(string $key): string
     if ($metric === 'disk_free_gb') return 'Disk' . $on . ' low on free space';
     if ($metric === 'svc_running') return $what !== '' ? 'Service stopped: ' . $what : 'A watched service stopped';
     if ($metric === 'proc_running') return $what !== '' ? 'Program not running: ' . $what : 'A watched program is not running';
+    if ($metric === 'custom_print_jobs_stuck') return 'Print jobs stuck';
     if (preg_match('/^custom_(.+)$/', $metric, $m) === 1) return 'Custom check: ' . str_replace('_', ' ', $m[1]) . $on;
     // Anything else: the name the Alerts page already uses for this measure, when it has one.
     if (function_exists('alert_metric_label') && ($shared = alert_metric_label($metric, $what)) !== trim($metric . ' ' . $what)) return $shared;

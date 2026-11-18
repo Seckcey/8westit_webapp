@@ -150,8 +150,8 @@ mp_page_head('Alerts', [
     </div>
     <p class="muted small">These rules apply to computers, not to network equipment alerts. The most specific rule wins: <b>Global → Client → Site → Group → Computer</b>.
        Any measurement you don't set here falls back to Milepost's built-in defaults, so alerting
-       works out of the box. A custom measurement appears after a successful scheduled script prints
-       a full line like <code>MP-METRIC: custom_backup_age_hours=2</code>.</p>
+       works out of the box. Print jobs stuck is built in. Other custom measurements appear after a
+       successful scheduled script prints a full line like <code>MP-METRIC: custom_backup_age_hours=2</code>.</p>
     <div id="rules-list"><p class="small"><span class="mp-skel"></span> <span class="mp-skel"></span></p></div>
 
     <?php if ($isAdmin): ?>
@@ -816,8 +816,9 @@ mp_page_head('Alerts', [
 
   /* ── Rules list ─────────────────────────────────────────────────────────── */
   function metricByKey(key) {
-    for (const m of (data.metrics || [])) if (m.key === key) return m;
-    return null;
+    const printInstance = key === 'custom_print_jobs_stuck:Spooler';
+    const metric = (data.metrics || []).find(m => m.key === (printInstance ? 'custom_print_jobs_stuck' : key));
+    return metric && printInstance ? {...metric, key, label: metric.label + ' (Spooler)'} : metric || null;
   }
 
   // "Warn when CPU stays above 90% for 10 minutes" — one plain sentence per threshold.
@@ -829,16 +830,16 @@ mp_page_head('Alerts', [
       const label = m ? m.label : key;
       const unit = (m && m.unit) ? (m.unit === '%' ? '%' : ' ' + m.unit) : '';
       const mins = parseInt(t.for_min, 10) || 0;
-      const below = (t.op === 'lt' || t.op === 'lte');
-      const at = (t.op === 'eq');
-      const phrase = mins > 0
-        ? (at ? 'stays at' : below ? 'stays below' : 'stays above')
-        : (at ? 'is at' : below ? 'drops below' : 'goes above');
+      const phrases = mins > 0
+        ? {eq:'stays at', lt:'stays below', lte:'stays at or below', gte:'stays at or above', gt:'stays above'}
+        : {eq:'is at', lt:'drops below', lte:'is at or below', gte:'is at or above', gt:'goes above'};
+      const phrase = phrases[t.op] || phrases.gt;
+      const amount = v => v + (unit === ' jobs' && Number(v) === 1 ? ' job' : unit);
       const dur = mins > 0 ? ' for ' + mins + ' minute' + (mins === 1 ? '' : 's') : '';
       if (t.warning !== undefined && t.warning !== null)
-        out.push('Warn when ' + label + ' ' + phrase + ' ' + t.warning + unit + dur);
+        out.push('Warn when ' + label + ' ' + phrase + ' ' + amount(t.warning) + dur);
       if (t.critical !== undefined && t.critical !== null)
-        out.push('Critical when ' + label + ' ' + phrase + ' ' + t.critical + unit + dur);
+        out.push('Critical when ' + label + ' ' + phrase + ' ' + amount(t.critical) + dur);
     }
     if (!out.length) out.push('No thresholds set');
     return out;
@@ -891,7 +892,13 @@ mp_page_head('Alerts', [
 
   function buildMetricRows(thresholds) {
     const tb = $('r-metrics'); tb.textContent = '';
-    for (const m of (data.metrics || [])) {
+    const metrics = (data.metrics || []).slice();
+    const printKey = 'custom_print_jobs_stuck:Spooler';
+    if (thresholds && thresholds[printKey]) {
+      const instance = metricByKey(printKey);
+      if (instance) metrics.push(instance);
+    }
+    for (const m of metrics) {
       const cur = (thresholds && thresholds[m.key]) || {};
       const def = m.default || {};
       const tr = el('tr'); tr.dataset.key = m.key;

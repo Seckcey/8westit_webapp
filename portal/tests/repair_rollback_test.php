@@ -43,6 +43,7 @@ $notRun=array_replace($good,['prestate_state'=>'not_run']);
 $checkDecision($notRun,true,false,1,'not_needed','sustained_monitoring');
 $checkDecision($notRun,false,false,1,'not_needed','fix_not_run');
 foreach (['disk_pct:C:'=>'deleted_files_not_restorable','disk_free_gb:C:'=>'deleted_files_not_restorable',
+    'custom_print_jobs_stuck:Spooler'=>'deleted_print_jobs_not_restorable',
     'av_signature_age_days:Microsoft Defender Antivirus'=>'rollback_lowers_protection'] as $key=>$reason) {
     $checkDecision($good,false,false,1,'none_declared',$reason,westy_repair_recipe($key),$key);
     $checkDecision($notRun,false,false,null,'not_needed','fix_not_run',westy_repair_recipe($key),$key);
