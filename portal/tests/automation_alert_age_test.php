@@ -30,7 +30,7 @@ $root = sys_get_temp_dir() . '/mp-age-intake-' . bin2hex(random_bytes(8));
 if (!mkdir($root, 0700)) throw new RuntimeException('Unable to create intake fixture');
 try {
     copy(__DIR__ . '/../lib/westy_automatic_queue.php', $root . '/westy_automatic_queue.php');
-    foreach(['ai_staff.php','westy_stop.php'] as $file)copy(__DIR__.'/../lib/'.$file,$root.'/'.$file);
+    foreach(['ai_staff.php','westy_stop.php','westy_routes.php'] as $file)copy(__DIR__.'/../lib/'.$file,$root.'/'.$file);
     // The actual age helper is already loaded above; do not redeclare it through a second path.
     file_put_contents($root . '/automation_alert_age.php', '<?php');
     file_put_contents($root . '/westy_adaptive.php', '<?php');
@@ -80,7 +80,7 @@ try {
     age_check($result === ['id' => 1] && $selected === [1], 'old selection and a candidate aged before final intake cannot start a queue');
     age_check(str_contains($candidateSql, 'al.opened_at>=?') && count($candidateParams) === 6, 'SQL filters age before the bounded candidate limit with a bound cutoff');
 } finally {
-    foreach (['westy_automatic_queue.php', 'automation_alert_age.php', 'westy_adaptive.php','ai_staff.php','westy_stop.php'] as $file) { if (is_file($root . '/' . $file)) unlink($root . '/' . $file); }
+    foreach (['westy_automatic_queue.php', 'automation_alert_age.php', 'westy_adaptive.php','ai_staff.php','westy_stop.php','westy_routes.php'] as $file) { if (is_file($root . '/' . $file)) unlink($root . '/' . $file); }
     rmdir($root);
 }
 echo "AUTOMATION ALERT AGE TESTS PASSED: $checks checks\n";

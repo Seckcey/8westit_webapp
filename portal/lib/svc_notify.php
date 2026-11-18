@@ -72,7 +72,21 @@ function svc_notify_alert_event(PDO $pdo, int $alertId, string $event): void
                 throw new TenantLifecycleInvalid('svc enqueue lineage changed');
             }
             if ($event === 'opened' && function_exists('alert_ignore_reason') && alert_ignore_reason($transactionPdo,$tenantId,$alertId) !== null) return;
-            $payload = svc_build_payload($lockedRow, $event);
+            // S11: an offline computer cannot be asked anything, so its ticket carries what the
+            // server already knows. The note is optional; the ticket is not. A failed read sends
+            // the alert without it. A tenancy refusal still stops the enqueue, as below.
+            $triage = [];
+            if ($event === 'opened' && $lockedRow['rule_key'] === 'offline') {
+                try {
+                    require_once __DIR__.'/svc_triage.php';
+                    $triage = svc_triage_read($transactionPdo, $lockedRow);
+                } catch (TenantScopeMissing|TenantNotScoped|TenantLifecycleInvalid $e) {
+                    throw $e;
+                } catch (Throwable $e) {
+                    error_log('svc_notify: offline triage unavailable (alert ' . $alertId . '): ' . $e->getMessage());
+                }
+            }
+            $payload = svc_build_payload($lockedRow, $event, $triage);
             if ($payload === null) return;
             tenant_query($transactionPdo,
                 'INSERT INTO svc_outbox (tenant_id, alert_id, event, payload_json, max_attempts, next_attempt_at)
@@ -105,7 +119,7 @@ function svc_alert_join_row(PDO $pdo, int $alertId): ?array
     $q = tenant_prepare($pdo,
         'SELECT a.id, a.agent_id, a.rule_key, a.metric_key, a.instance, a.severity, a.message,
                 a.opened_at, a.resolved_at,
-                ag.hostname, ag.display_name, ag.tenant_id, c.name AS client_name
+                ag.hostname, ag.display_name, ag.tenant_id, c.name AS client_name, c.suite_customer_id
            FROM alerts a
            JOIN agents  ag ON ag.id = a.agent_id
            JOIN clients c  ON c.id  = ag.client_id AND c.tenant_id = ?
@@ -116,16 +130,21 @@ function svc_alert_join_row(PDO $pdo, int $alertId): ?array
 }
 
 /** Pure payload builder (hermetically tested). Null when the event is out of contract. */
-function svc_build_payload(array $row, string $event): ?array
+function svc_build_payload(array $row, string $event, array $triage = []): ?array
 {
     if (!in_array($event, ['opened', 'resolved'], true)) return null;
     $when = ($event === 'resolved') ? ($row['resolved_at'] ?? null) : ($row['opened_at'] ?? null);
     $ts   = $when ? strtotime($when . ' UTC') : time();
-    return [
+    // S11: Safeharbor routes the ticket by this id, not by the client's name. Anything that is not
+    // a lowercase UUIDv4 is sent as null, which Safeharbor reads as "no id": it then matches the
+    // name as before. A malformed id would instead send the ticket to its intake client.
+    $id = $row['suite_customer_id'] ?? null;
+    $customer = is_string($id) && preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/D', $id) === 1 ? $id : null;
+    $payload = [
         'event'        => $event,
         'external_key' => 'alert:' . (int)$row['id'],
         'occurred_at'  => gmdate('c', $ts),
-        'client'       => ['name' => (string)($row['client_name'] ?? '')],
+        'client'       => ['name' => (string)($row['client_name'] ?? ''), 'customer_id'=>$customer],
         'endpoint'     => [
             'hostname'     => (string)($row['hostname'] ?? ''),
             'display_name' => (string)($row['display_name'] ?? ''),
@@ -138,6 +157,10 @@ function svc_build_payload(array $row, string $event): ?array
             'message'    => (string)($row['message'] ?? ''),
         ],
     ];
+    if ($event === 'opened' && $payload['alert']['rule_key'] === 'offline' && $triage !== []) {
+        $payload['alert']['triage'] = $triage;
+    }
+    return $payload;
 }
 
 /** Pure signing (hermetically tested against the Safeharbor verifier's algorithm). */
