@@ -655,7 +655,8 @@ $makeReceiver=static function(array $w,array &$server)use($p):Closure{
             $server['accepted']=['grant_key'=>$request['grant_key'],'continuation_key'=>$request['continuation_key'],'event_key'=>$request['event_key'],
                 'version'=>$server['version'],'accepted_at'=>$receipt['accepted_at'],'request_sha256'=>$receipt['request_sha256'],'original_receipt'=>$receipt];
             $server['receipts'][$request['event_key']]=['body'=>$body,'receipt'=>$receipt];
-            if(isset($server['after_resume']))($server['after_resume'])();
+            // What happens next is another process racing this one, so it runs outside this process's AI staff scope.
+            if(isset($server['after_resume']))fixture_other_process($server['after_resume']);
             return $server['lose_resume']?['ok'=>false]:$receipt;
         }
         if($server['accepted']&&$server['fail_after_accept'])return ['ok'=>false];
@@ -1111,7 +1112,7 @@ $unknownReceiver=static function(array $item,array &$server)use($p):void{
             +['receipt_id'=>$r['action']==='status'?null:$r['event_key'],'version'=>$server['version'],'state'=>$server['state'],
                 'ticket_id'=>(int)$w['ticket_id'],'ticket_url'=>$w['ticket_url']];
         if($r['action']==='escalate')$server['receipts'][$r['event_key']]=['body'=>$body,'receipt'=>$reply];
-        if(isset($server['after_'.$r['action']])){$hook=$server['after_'.$r['action']];unset($server['after_'.$r['action']]);$hook();}
+        if(isset($server['after_'.$r['action']])){$hook=$server['after_'.$r['action']];unset($server['after_'.$r['action']]);fixture_other_process($hook);}
         if(isset($server['reply_override']))$reply=array_replace($reply,$server['reply_override']);
         if($server['lose_'.$r['action']])return ['ok'=>false];
         return $reply;
