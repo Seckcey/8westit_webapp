@@ -113,6 +113,11 @@ try {
                 tenant_query($pdo, 'UPDATE westy_alert_workflows SET updated_at=? WHERE tenant_id=? AND session_id=?',
                     [gmdate('Y-m-d H:i:s'), $tid, $sid]);
             } catch (Throwable $error) {
+                if ($error instanceof WestyCaseLogTransactionLost) {
+                    if ($pdo->inTransaction()) $pdo->rollBack();
+                    fwrite(STDERR, 'Westy will retry session ' . $sid . ' after a work-log lock conflict.' . PHP_EOL);
+                    continue;
+                }
                 $heldSessions++;
                 try { westy_workflow_hold($pdo, $sid); }
                 catch (Throwable $holdError) {
