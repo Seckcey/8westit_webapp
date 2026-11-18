@@ -172,10 +172,13 @@ function endpoint_terminal_review(string $authorizedTask,array $proposal,array $
         if($provider===null){
             require_once __DIR__.'/ai.php';
             $selection=ai_resolve_selection([]);
-            $provider=static fn(string $system,string $user,array $shape):array=>ai_provider_complete($system,$user,$shape,$selection,tenant_require(),$selection['_tenant_ai_revision']??null);
+            require_once __DIR__.'/ai_staff.php';
+            $provider=static fn(string $system,string $user,array $shape):array=>ai_staff_complete(db(),'reviewer',$system,$user,$shape,$selection);
         }
         $response=$provider(ENDPOINT_TERMINAL_REVIEW_PROMPT,$wire,$schema);
-    }catch(Throwable){$response=['ok'=>false];}
+    }catch(Throwable $e){if(function_exists('westy_stop_retryable_database_error')&&westy_stop_retryable_database_error($e))throw $e;$response=['ok'=>false];}
+    if(isset($response['ai_staff_refusal']))return ['decision'=>'refuse','reason'=>$response['ai_staff_refusal'],
+        'review_sha256'=>hash('sha256',$wire),'review_available'=>false];
     $data=$response['data']??null;
     if(($response['ok']??false)!==true||!is_array($data)||!endpoint_terminal_keys($data,['decision','reason'])
         ||!in_array($data['decision'],['ordinary','approval','refuse'],true)||!is_string($data['reason'])||trim($data['reason'])===''||strlen($data['reason'])>1600)

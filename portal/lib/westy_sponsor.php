@@ -46,5 +46,9 @@ function westy_sponsor_settings_post(PDO $pdo):void
         }else{
             tenant_query($pdo,'INSERT INTO westy_tenant_sponsors(tenant_id,user_id,accepted_at,recorded_by,audit_id,updated_at) VALUES(?,?,?,?,?,?)',[$tid,$uid,$now,$uid,$audit,$now]);
         }
+        if($action==='sponsor_accept'){
+            require_once __DIR__.'/ai_staff.php';
+            ai_staff_roster_ensure($pdo,$uid);
+        }
     });
 }

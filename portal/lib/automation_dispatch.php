@@ -11,6 +11,14 @@ require_once __DIR__.'/westy_repair_continuation.php';
 /** Shared exact-approved reservation; preview uses identical guards but mints nothing. */
 function automation_dispatch_candidate(int $aid, array $al, ?int $sessionId = null, bool $preview = false): array
 {
+    require_once __DIR__.'/ai_staff.php';
+    $pdo=db();
+    return ai_staff_defer_role_lock($pdo,static fn()=>ai_staff_job_scope($pdo,$sessionId,
+        static fn()=>automation_dispatch_candidate_scoped($aid,$al,$sessionId,$preview)));
+}
+
+function automation_dispatch_candidate_scoped(int $aid, array $al, ?int $sessionId = null, bool $preview = false): array
+{
     return automation_approval_guarded('automation', $aid, static function (array $ctx) use ($al, $sessionId, $preview): array {
                 $pdo = $ctx['pdo'];
                 $a   = $ctx['subject'];                                       // locked current automation row
@@ -149,16 +157,17 @@ function automation_dispatch_candidate(int $aid, array $al, ?int $sessionId = nu
                         if($sessionId!==null)repair_execution_staff_session_idle($pdo,(int)$al['agent_id'],$sessionId);
                         else repair_execution_assert_idle($pdo,(int)$al['agent_id']);
                     }
-                    catch (Throwable $e) { return ['ok'=>false,'reason'=>'safety_blocked']; }
+                    catch (Throwable $e) { if(westy_stop_retryable_database_error($e))throw $e;return ['ok'=>false,'reason'=>'safety_blocked']; }
                 }
                 if ($preview) return ['ok'=>true, 'reason'=>'eligible'];
                 // Reserve (uq_autorun) INSIDE the txn — rolled back with everything on any later failure.
                 try {
-                    if($successor!==null)$pdo->prepare('INSERT INTO automation_runs (automation_id,alert_id,agent_id,attempt_key,predecessor_run_id) VALUES (?,?,?,?,?)')
-                        ->execute([$id,(int)$al['id'],(int)$al['agent_id'],$key,$successor['predecessor_run_id']]);
-                    else $pdo->prepare('INSERT INTO automation_runs (automation_id, alert_id, agent_id) VALUES (?,?,?)')->execute([$id, (int)$al['id'], (int)$al['agent_id']]);
+                    require_once __DIR__.'/ai_staff.php';
+                    if($successor!==null)ai_staff_insert($pdo,'INSERT INTO automation_runs (automation_id,alert_id,agent_id,attempt_key,predecessor_run_id) VALUES (?,?,?,?,?)',
+                        [$id,(int)$al['id'],(int)$al['agent_id'],$key,$successor['predecessor_run_id']]);
+                    else ai_staff_insert($pdo,'INSERT INTO automation_runs (automation_id, alert_id, agent_id) VALUES (?,?,?)',[$id, (int)$al['id'], (int)$al['agent_id']]);
                 }
-                catch (Throwable $e) { return ['ok' => false, 'reason' => 'skipped']; }   // uq_autorun: another tick claimed it
+                catch (Throwable $e) { if(westy_stop_retryable_database_error($e)||$e instanceof AiStaffRefused)throw $e;return ['ok' => false, 'reason' => 'skipped']; }   // uq_autorun: another tick claimed it
                 $runId = (int)$pdo->lastInsertId();
                 // Enqueue using the LOCKED script snapshot (no refetch), inside the same transaction. A failed
                 // enqueue (non-runnable snapshot, no positive job id, or run-count miss) returns a failed
@@ -180,6 +189,7 @@ function automation_dispatch_candidate(int $aid, array $al, ?int $sessionId = nu
                     }
                 }
                 if ($sessionId !== null) westy_repair_bind($pdo,$sessionId,$runId,$ctx['script']);
+                ai_staff_reservation_fence($pdo,$sessionId);
                 return ['ok' => true, 'reason' => 'fired', 'run_id'=>$runId, 'job_id'=>(int)$enq['job_id']];
             }, true);
 }

@@ -9,7 +9,7 @@ $p->exec("INSERT INTO users VALUES (41,1,1,'admin','auto','t1u41'),(42,1,1,'tech
     (43,1,0,'admin','auto','t1u43'),(44,2,1,'admin','auto','t2u44'),(45,1,1,'admin','auto',NULL)");
 $p->exec("INSERT INTO agents (id,tenant_id,client_id,os_name,capabilities_json,agent_version,last_seen_at,presence)
     VALUES (41,1,1,'Windows 11','[\"powershell_jobs\"]','1.26.15',UTC_TIMESTAMP(),'online')");
-$p->exec(file_get_contents(__DIR__.'/../db/migrations/endpoint_shell_v1.sql'));
+$p->exec(file_get_contents(__DIR__.'/../db/migrations/endpoint_shell_v1.sql'));s3_fixture_shell($p);
 $p->exec('ALTER TABLE endpoint_shell_preferences ADD COLUMN tool_restrictions_json JSON NULL');
 $shellId=str_repeat('4',32);
 $p->prepare("INSERT INTO endpoint_shell_actions

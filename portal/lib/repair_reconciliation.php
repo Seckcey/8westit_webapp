@@ -191,8 +191,8 @@ function repair_reconciliation_record(PDO $pdo, int $jobId, int $actorId, string
             (job_id,tenant_id,agent_id,client_id,customer_id,actor_id,evidence_job_id,review_fingerprint,job_sha256,evidence_sha256,job_picked_at,boot_at,observed_at)
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',[$jobId,tenant_require(),$m['agent_id'],$m['client_id'],$m['customer_id'],$actorId,$m['evidence_job_id'],$c['fingerprint'],$m['jobs'][$jobId]['sha256'],$m['evidence_output_sha256'],$c['job']['picked_at'],$c['proof']['boot_at'],$c['proof']['observed_at']]);
         // Audit must commit atomically with the receipt. No job-result, learning, or billing hooks.
-        $audit=$pdo->prepare("INSERT INTO audit_log (tenant_id,user_id,agent_id,action,detail,ip) VALUES (?,?,?,'repair_reconciled',?,'')");
-        $audit->execute([tenant_require(),$actorId,$m['agent_id'],'job='.$jobId.' evidence_job='.$m['evidence_job_id'].' disposition=ended_result_unknown']);
+        mp_audit_write($pdo,tenant_require(),$actorId,(int)$m['agent_id'],'repair_reconciled',
+            'job='.$jobId.' evidence_job='.$m['evidence_job_id'].' disposition=ended_result_unknown','',true);
         if (!repair_reconciliation_released($pdo,$jobId)) throw new RuntimeException('Closeout readback failed');
         $pdo->commit(); return ['job_id'=>$jobId,'already_recorded'=>false];
     } catch (Throwable $e) { if ($pdo->inTransaction()) $pdo->rollBack(); throw $e; }

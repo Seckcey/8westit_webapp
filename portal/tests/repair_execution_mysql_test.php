@@ -12,6 +12,7 @@ mkdir($root.'/resources',0700);copy(__DIR__.'/../resources/endpoint-shell-policy
 foreach (glob(__DIR__.'/../lib/*.php') as $file) copy($file,$root.'/lib/'.basename($file));
 // Synthetic sign-in/CSRF boundary; the real sponsor POST, user locks, audit and writes run unchanged.
 require_once __DIR__.'/westy_s1_fixture.php';
+require_once __DIR__.'/westy_s3_fixture.php';
 $auth=file_get_contents($root.'/lib/auth.php');
 $auth=str_replace(['function current_user(', 'function csrf_check('],['function s1_unused_current_user(', 'function s1_unused_csrf_check('],$auth);
 file_put_contents($root.'/lib/auth.php',$auth);
@@ -44,14 +45,30 @@ if(!defined('WESTY_REAL_TENANT_AI_TEST')){
         $ai.="\nfunction ai_tenant_context(?int \$tenantId=null,?int \$revision=null,string \$action='status'):array{return ['status'=>'internal_legacy','revision'=>0];}\n";
         file_put_contents($root.'/lib/ai.php',$ai);
     }
+    // S3 prices every unattended call from the tenant catalog and refuses a model it cannot price
+    // (H1). The fixture therefore selects a real catalog model; the answer still comes from the stub,
+    // because ai_legacy_complete() short-circuits on the configured provider before any network call.
+    if(str_contains($ai,'function ai_resolve_selection(')&&!str_contains($ai,'function fixture_unused_ai_resolve_selection(')){
+        $ai=str_replace('function ai_resolve_selection(', 'function fixture_unused_ai_resolve_selection(', $ai);
+        $ai.="\nfunction ai_resolve_selection(array \$in):array{return ['provider'=>'openai','model'=>'gpt-6-luna','effort'=>'low','_tenant_ai_revision'=>0,'_tenant_ai_status'=>'internal_legacy'];}\n";
+        file_put_contents($root.'/lib/ai.php',$ai);
+    }
+}
+function fixture_other_process(callable $hook):void
+{
+    $scope=$GLOBALS['ai_staff_actor_stack']??[];$GLOBALS['ai_staff_actor_stack']=[];
+    try{$hook();}finally{$GLOBALS['ai_staff_actor_stack']=$scope;}
 }
 if (defined('WESTY_QUEUE_TEST_BOOTSTRAP')) {
     // External presence/provider seams only; queue, transactions and dispatcher execute unchanged.
+    // A hook stands in for something another PHP process does while this one waits (a person's Stop
+    // on a second connection, a device going offline). That process is never inside this one's AI
+    // staff scope, so fixture_other_process() runs the hook with the scope set aside.
     $rt=file_get_contents($root.'/lib/realtime.php');
-    $rt=str_replace("\$p = rt_presence_one(\$agentId, \$tenantId);", "if (isset(\$GLOBALS['queue_presence_hook'])) { \$hook=\$GLOBALS['queue_presence_hook']; unset(\$GLOBALS['queue_presence_hook']); \$hook(); } return \$GLOBALS['queue_online'] ?? true;\n    \$p = rt_presence_one(\$agentId, \$tenantId);",$rt);
+    $rt=str_replace("\$p = rt_presence_one(\$agentId, \$tenantId);", "if (isset(\$GLOBALS['queue_presence_hook'])) { \$hook=\$GLOBALS['queue_presence_hook']; unset(\$GLOBALS['queue_presence_hook']); fixture_other_process(\$hook); } return \$GLOBALS['queue_online'] ?? true;\n    \$p = rt_presence_one(\$agentId, \$tenantId);",$rt);
     file_put_contents($root.'/lib/realtime.php',$rt);
     $ai=file_get_contents($root.'/lib/ai.php');
-    $ai=str_replace('return ai_stub_complete($schema);',"if (isset(\$GLOBALS['queue_provider_requests'])) \$GLOBALS['queue_provider_requests'][]=['system'=>\$system,'user'=>\$user]; if (isset(\$GLOBALS['queue_provider_hook'])) { \$hook=\$GLOBALS['queue_provider_hook']; unset(\$GLOBALS['queue_provider_hook']); \$hook(); } return \$GLOBALS['queue_provider_reply'] ?? ai_stub_complete(\$schema);",$ai);
+    $ai=str_replace('return ai_stub_complete($schema);',"if (isset(\$GLOBALS['queue_provider_requests'])) \$GLOBALS['queue_provider_requests'][]=['system'=>\$system,'user'=>\$user]; if (isset(\$GLOBALS['queue_provider_hook'])) { \$hook=\$GLOBALS['queue_provider_hook']; unset(\$GLOBALS['queue_provider_hook']); fixture_other_process(\$hook); } return \$GLOBALS['queue_provider_reply'] ?? ai_stub_complete(\$schema);",$ai);
     file_put_contents($root.'/lib/ai.php',$ai);
 }
 // Only signed remote availability is synthetic; the intake and all policy/queue
@@ -202,6 +219,7 @@ function approve(string $kind,int $id): void {
     else { $subject=mp_lock_row($p,$kind==='script'?'scripts':($kind==='automation'?'automations':'script_schedules'),$id); $script=$kind==='script'?null:mp_lock_row($p,'scripts',(int)$subject['script_id']); $fp=mp_locked_fingerprint($kind,$subject,$script); }
     $p->prepare("INSERT INTO automation_approval_decisions (tenant_id,subject_type,subject_id,fingerprint,decision) VALUES (1,?,?,?,'approved')")->execute([$kind,$id,$fp]); $p->commit();
 }
+s3_fixture_install($p);
 foreach(['script','automation','schedule','assistant'] as $kind){
     if($kind==='assistant'&&defined('WESTY_REAL_TENANT_AI_TEST'))continue;
     approve($kind,1);

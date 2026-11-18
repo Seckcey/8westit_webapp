@@ -19,17 +19,17 @@ function westy_stop_lock(PDO $pdo):string
 {
     return $pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
 }
-/** S3 has no role/session mapping yet: any non-active tenant role stops delivery.
- * An absent future table is the ONLY database error that is a no-op.
- */
-function westy_stop_role(PDO $pdo):bool
+/** Only the role executing an unattended session can stop its delivery. */
+function westy_stop_role(PDO $pdo,array $session):bool
 {
     try{
-        $q=$pdo->prepare('SELECT status FROM ai_staff_members WHERE tenant_id=?'.westy_stop_lock($pdo));
-        $q->execute([tenant_require()]);
-        foreach($q->fetchAll(PDO::FETCH_COLUMN) as $status)if($status!=='active')return true;
-        return false;
-    }catch(PDOException $e){if(westy_stop_retryable_database_error($e))throw $e;return !westy_stop_missing_table($pdo,$e);}catch(Throwable){return true;}
+        require_once __DIR__.'/ai_staff.php';
+        if(!ai_staff_installed($pdo))return false;
+        // A shared, current read (see ai_staff_share_lock): a Stop committed before this is always seen.
+        $actor=ai_staff_actor_for_session($pdo,$session,$pdo->inTransaction());
+        if(!$actor)return false;
+        return ($actor['status']??null)!=='active'||(isset($session['ai_staff_id'])&&(int)$session['ai_staff_id']!==(int)$actor['id']);
+    }catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;return true;}
 }
 /** S4 table absence is a documented no-op. No other missing column/query error is ignored. */
 function westy_stop_client(PDO $pdo,array $session):bool
@@ -59,7 +59,6 @@ function westy_stop_fence(PDO $pdo,array $session):?string
     try{
         if(!$pdo->inTransaction()||(int)($session['tenant_id']??0)!==tenant_require())return 'stop_unavailable';
         if(westy_stop_config())return 'staff_stopped';
-        if(westy_stop_role($pdo))return 'role_stopped';
         if(westy_stop_client($pdo,$session))return 'client_stopped';
         $suffix=westy_stop_lock($pdo);
         $item=westy_queue_item_for_session($pdo,(int)$session['id']);
@@ -74,7 +73,8 @@ function westy_stop_fence(PDO $pdo,array $session):?string
             $stopped=tenant_query($pdo,'SELECT stopped FROM westy_automatic_intake WHERE tenant_id=?'.$suffix,[tenant_require()])->fetchColumn();
             if($stopped!==false&&(string)$stopped!=='0')return 'intake_stopped';
         }
-        return null;
+        // Staff rows are last: queue, intake, session and user authority are already locked.
+        return westy_stop_role($pdo,$session)?'role_stopped':null;
     }catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;return 'stop_unavailable';}
 }
 

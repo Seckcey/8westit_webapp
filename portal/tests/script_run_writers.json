@@ -55,7 +55,7 @@
   },
   {
     "file": "portal/lib/endpoint_shell_alert.php",
-    "context": "endpoint_shell_alert_start",
+    "context": "endpoint_shell_alert_start_scoped",
     "signature": "34187956e3dc1a7c37b69134e699bab0949a5d6d92754d7d3f783603c0c96055",
     "sql": "update jobs set status='running',picked_at=utc_timestamp() where id=? and agent_id=? and status='queued'/*script_run_legacy*/",
     "alias": "jobs",
@@ -100,7 +100,7 @@
   },
   {
     "file": "portal/lib/repair_execution.php",
-    "context": "repair_execution_claim",
+    "context": "repair_execution_claim_scoped",
     "signature": "a50fe25ae621740045285a141891af3b111ac01fdfcd882f2721de51cd00999c",
     "sql": "update jobs set status='expired',finished_at=utc_timestamp() where id=? and agent_id=? and status='queued'/*script_run_legacy*/",
     "alias": "jobs",
@@ -109,7 +109,7 @@
   },
   {
     "file": "portal/lib/repair_execution.php",
-    "context": "repair_execution_claim",
+    "context": "repair_execution_claim_scoped",
     "signature": "d024fc49ed5e524d437ef99c9ac14b36891597f1aa5897e1532f39234ba3fb5d",
     "sql": "update jobs set status='expired',finished_at=utc_timestamp() where id=? and agent_id=? and status in ('queued','running')/*script_run_legacy*/",
     "alias": "jobs",

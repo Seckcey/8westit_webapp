@@ -5,14 +5,14 @@ require_once __DIR__ . '/../lib/westy_workflow_policy.php';
 /* Execute actual storage and tenant seam in an isolated tree, never loading checkout config. */
 $tmp = sys_get_temp_dir() . '/mp-westymsp-' . bin2hex(random_bytes(8));
 mkdir($tmp.'/lib',0700,true); mkdir($tmp.'/config',0700,true);
-foreach (['bootstrap.php','tenancy.php','westy_workflow.php','westy_workflow_continuation.php','westy_repair_continuation.php','endpoint_shell_policy.php','westy_workflow_policy.php','westy_workflow_learning.php','westy_queue_policy.php','westy_alert_queue.php','westy_capability_policy.php'] as $f) copy(__DIR__.'/../lib/'.$f,$tmp.'/lib/'.$f);
+foreach (['bootstrap.php','tenancy.php','westy_workflow.php','westy_workflow_continuation.php','westy_repair_continuation.php','endpoint_shell_policy.php','westy_workflow_policy.php','westy_workflow_learning.php','westy_queue_policy.php','westy_alert_queue.php','westy_capability_policy.php','ai_staff.php','westy_stop.php'] as $f) copy(__DIR__.'/../lib/'.$f,$tmp.'/lib/'.$f);
 $customer = westy_workflow_uuid();
 $config = ['tenancy'=>['mode'=>'pool'], 'westy_workflow'=>['enabled'=>true,'tenant_slugs'=>['fixture'],'customer_ids'=>[$customer],'agent_ids'=>[4]]];
 file_put_contents($tmp.'/config/config.php','<?php return '.var_export($config,true).';');
 register_shutdown_function(static function () use ($tmp): void {
     $resolved=realpath($tmp); $base=realpath(sys_get_temp_dir());
     if (!$resolved || !$base || !str_starts_with($resolved,$base.DIRECTORY_SEPARATOR) || !str_starts_with(basename($resolved),'mp-westymsp-')) return;
-    foreach (['bootstrap.php','tenancy.php','westy_workflow.php','westy_workflow_continuation.php','westy_repair_continuation.php','endpoint_shell_policy.php','westy_workflow_policy.php','westy_workflow_learning.php','westy_queue_policy.php','westy_alert_queue.php','westy_capability_policy.php'] as $f) @unlink($tmp.'/lib/'.$f);
+    foreach (['bootstrap.php','tenancy.php','westy_workflow.php','westy_workflow_continuation.php','westy_repair_continuation.php','endpoint_shell_policy.php','westy_workflow_policy.php','westy_workflow_learning.php','westy_queue_policy.php','westy_alert_queue.php','westy_capability_policy.php','ai_staff.php','westy_stop.php'] as $f) @unlink($tmp.'/lib/'.$f);
     @unlink($tmp.'/config/config.php'); @rmdir($tmp.'/config'); @rmdir($tmp.'/lib'); @rmdir($tmp);
 });
 /* The pure policy was loaded above; copy has identical declarations and is marked included. */

@@ -193,7 +193,19 @@ function mp_audit_write(
 
     $boundedDetail = mb_substr($detail, 0, 512);
     $boundedIp = mb_substr($ip ?? client_ip(), 0, 45);
-    if ($hasTenantColumn) {
+    if(is_file(__DIR__.'/ai_staff.php'))require_once __DIR__.'/ai_staff.php';
+    $staffId=function_exists('ai_staff_stamp')?ai_staff_stamp($pdo,$tenantId):null;
+    $staffColumns=function_exists('ai_staff_audit_columns')&&ai_staff_audit_columns($pdo);
+    if($staffId!==null&&!$staffColumns)throw new RuntimeException('AI audit storage unavailable');
+    if ($hasTenantColumn&&$staffColumns) {
+        // on_behalf_of_user_id is the sponsor at the moment this row is written (null: nobody is
+        // responsible); the person whose case it is goes in case_owner_user_id.
+        $stmt=$pdo->prepare('INSERT INTO audit_log (tenant_id,user_id,agent_id,action,detail,ip,actor_type,ai_staff_id,on_behalf_of_user_id,case_owner_user_id) VALUES(?,?,?,?,?,?,?,?,?,?)');
+        $params=[$tenantId,$userId,$agentId,$action,$boundedDetail,$boundedIp,
+            $staffId!==null?'ai_staff':($userId!==null?'user':'system'),$staffId,
+            $staffId!==null?ai_staff_sponsor_now($pdo):null,
+            $staffId!==null?(ai_staff_current()['case_owner_user_id']??null):null];
+    } elseif ($hasTenantColumn) {
         $stmt = $pdo->prepare(
             'INSERT INTO audit_log (tenant_id, user_id, agent_id, action, detail, ip) VALUES (?,?,?,?,?,?)'
         );

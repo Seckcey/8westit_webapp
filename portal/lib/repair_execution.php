@@ -83,8 +83,17 @@ function repair_execution_assert_idle(PDO $pdo, int $agentId, bool $retireExpire
     // Nothing here retires, clears, replays or settles an earlier job.
     if(endpoint_execution_guard_allows($pdo,$independent))return;
     // Only an unclaimed, expired reservation can be safely retired automatically.
-    if ($retireExpired) tenant_query($pdo, script_runs_legacy_sql($pdo, 'UPDATE repair_executions r JOIN jobs j ON j.id=r.job_id SET r.refused_at=UTC_TIMESTAMP(),j.status=\'expired\',j.finished_at=UTC_TIMESTAMP()
+    if ($retireExpired) {
+        require_once __DIR__.'/ai_staff.php';
+        if(ai_staff_installed($pdo)){
+            $expired=tenant_query($pdo,script_runs_legacy_sql($pdo,"SELECT r.* FROM repair_executions r JOIN jobs j ON j.id=r.job_id
+                WHERE r.tenant_id=? AND r.agent_id=? AND r.delivered_at IS NULL AND r.refused_at IS NULL
+                AND r.expires_at<=UTC_TIMESTAMP() AND j.status='queued'/*script_run_legacy*/ FOR UPDATE",'j'),[tenant_require(),$agentId])->fetchAll(PDO::FETCH_ASSOC);
+            foreach($expired as $receipt)ai_staff_execution_event($pdo,$receipt,'refused','reservation_expired');
+        }
+        tenant_query($pdo, script_runs_legacy_sql($pdo, 'UPDATE repair_executions r JOIN jobs j ON j.id=r.job_id SET r.refused_at=UTC_TIMESTAMP(),j.status=\'expired\',j.finished_at=UTC_TIMESTAMP()
         WHERE r.tenant_id=? AND r.agent_id=? AND r.delivered_at IS NULL AND r.refused_at IS NULL AND r.expires_at<=UTC_TIMESTAMP() AND j.status=\'queued\'/*script_run_legacy*/', 'j'), [tenant_require(),$agentId]);
+    }
     $q = tenant_query($pdo, 'SELECT r.*,j.status,j.exit_code,
         (r.delivered_at IS NULL AND r.refused_at IS NULL AND r.expires_at<=UTC_TIMESTAMP() AND j.status=\'queued\') AS safely_retireable
         FROM repair_executions r
@@ -202,6 +211,7 @@ function repair_execution_staff_session_idle(PDO $pdo,int $agentId,int $sessionI
 
 function repair_execution_reserve(PDO $pdo, int $agentId, int $jobId, string $payload, array $context): void
 {
+    require_once __DIR__.'/ai_staff.php';
     if (script_runs_job_is_linked($pdo, $jobId, $agentId)) {
         if (!class_exists('ScriptRunAdmission', false) || ScriptRunAdmission::current($pdo) === null) {
             throw new ScriptRunLinkedJob('Linked job requires the ordered saved-run reservation');
@@ -225,13 +235,16 @@ function repair_execution_reserve(PDO $pdo, int $agentId, int $jobId, string $pa
     $agentQuery=$pdo->prepare('SELECT * FROM agents WHERE id=? AND tenant_id=? FOR UPDATE');
     $agentQuery->execute([$agentId,tenant_require()]);
     if (!repair_execution_authorized($pdo,$snapshot,['id'=>$jobId,'payload'=>$payload],$agentQuery->fetch(PDO::FETCH_ASSOC),$reservationRun)) throw new RuntimeException('Execution authority changed before queueing');
-    tenant_query($pdo, 'INSERT INTO repair_executions
+    ai_staff_insert($pdo, 'INSERT INTO repair_executions
         (tenant_id,agent_id,client_id,customer_id,job_id,owner_token,owner_kind,subject_id,session_id,script_sha256,approval_fingerprint,expires_at)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
         [tenant_require(),$agentId,$client?:null,$customer,$jobId,bin2hex(random_bytes(32)),$kind,
          $context['subject_id']??null,$context['session_id']??null,hash('sha256',$payload),
          $context['fingerprint']??null,gmdate('Y-m-d H:i:s',time()+300)]);
+    $generation=(int)$pdo->lastInsertId();
     westy_queue_bind_execution($pdo,$context,$jobId,$payload);
+    ai_staff_execution_event($pdo,$snapshot+['tenant_id'=>tenant_require(),'agent_id'=>$agentId,'generation'=>$generation,
+        'ai_staff_id'=>ai_staff_stamp($pdo,tenant_require())],'reserved');
 }
 
 /** Current locking reads: a repeatable-read snapshot cannot preserve a revoked staff permission. */
@@ -382,6 +395,13 @@ function repair_execution_authorized(PDO $pdo, array $r, array $job, array $agen
 /** Fence the immutable generation/token AND expiry before delivery. Never renew an old owner. */
 function repair_execution_claim(PDO $pdo, int $jobId, int $agentId, ?array $owner = null, ?string $nativeAction = null): bool
 {
+    require_once __DIR__.'/ai_staff.php';
+    return ai_staff_defer_role_lock($pdo,static fn()=>ai_staff_receipt_scope($pdo,$jobId,$agentId,
+        static fn()=>repair_execution_claim_scoped($pdo,$jobId,$agentId,$owner,$nativeAction)));
+}
+
+function repair_execution_claim_scoped(PDO $pdo, int $jobId, int $agentId, ?array $owner = null, ?string $nativeAction = null): bool
+{
     if (script_runs_job_is_linked($pdo, $jobId, $agentId)) {
         if ($owner !== null || $nativeAction !== null) return false;
         if (!class_exists('ScriptRunAdmission', false) || ScriptRunAdmission::current($pdo) === null) return false;
@@ -412,21 +432,25 @@ function repair_execution_claim(PDO $pdo, int $jobId, int $agentId, ?array $owne
             catch(RepairExecutionStaffRefused|DesktopRefused){$ok=false;}
         }
     }
+    $aiReason=$ok?ai_staff_claim_check($pdo,$r):null;
+    if($aiReason!==null)$ok=false;
     if (!$ok) {
         if (!$r) {
             $pdo->prepare(script_runs_legacy_sql($pdo, "UPDATE jobs SET status='expired',finished_at=UTC_TIMESTAMP() WHERE id=? AND agent_id=? AND status='queued'/*script_run_legacy*/"))->execute([$jobId,$agentId]);
         }
         if (!$r || $r['delivered_at']===null) {
             mp_audit_write($pdo,tenant_require(),null,$agentId,'repair_refused',
-                'job='.$jobId.' reason=authority_expired_or_changed','',true);
+                'job='.$jobId.' reason='.($aiReason??'authority_expired_or_changed'),'',true);
         }
         if ($r && $r['delivered_at']===null) {
+            if($r['refused_at']===null)ai_staff_execution_event($pdo,$r,'refused',$aiReason??'authority_expired_or_changed');
             tenant_query($pdo,'UPDATE repair_executions SET refused_at=UTC_TIMESTAMP() WHERE generation=? AND tenant_id=?',[$r['generation'],tenant_require()]);
             $pdo->prepare(script_runs_legacy_sql($pdo, "UPDATE jobs SET status='expired',finished_at=UTC_TIMESTAMP() WHERE id=? AND agent_id=? AND status IN ('queued','running')/*script_run_legacy*/"))->execute([$jobId,$agentId]);
         }
         return false;
     }
     tenant_query($pdo,'UPDATE repair_executions SET delivered_at=UTC_TIMESTAMP() WHERE generation=? AND tenant_id=? AND delivered_at IS NULL',[$r['generation'],tenant_require()]);
+    ai_staff_execution_event($pdo,$r,'delivered');
     return true;
 }
 

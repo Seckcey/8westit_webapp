@@ -42,7 +42,7 @@ test('lib/audit_trail.php is pure and fail-closed, and both pages fold through i
   assert.ok(!/\bdb\(\)|\bcfg\(\)|require(_once)? /.test(LIB.replace(/\/\*[\s\S]*?\*\//g, '')),
     'the audit lib must stay pure so the hermetic suite proves it');
   assert.ok(LIB.includes('function mp_audit_filters(array $q): array'), 'the filter contract must exist');
-  assert.ok(LIB.includes('function mp_audit_normalize(array $rows, array $usersById, array $agentsById): array'),
+  assert.ok(LIB.includes('function mp_audit_normalize(array $rows, array $usersById, array $agentsById, array $staffById = []): array'),
     'the normalize contract must exist');
   assert.match(LIB, /FAIL-CLOSED FILTERS/, 'the fail-closed filter rule must stay documented');
   for (const src of [PAGE, EXPORT]) {

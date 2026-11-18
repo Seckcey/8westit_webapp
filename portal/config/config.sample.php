@@ -10,6 +10,22 @@
  */
 
 return [
+    // AI staff is on as soon as its migration is installed; this block is optional.
+    // 'enabled' => false stops all unattended Westy work (the S1 Stop switch).
+    // 'caps' can only LOWER the caps an administrator saves in Westy settings, never raise them,
+    // so leave 'caps' out unless you want a ceiling the page cannot exceed. Spend is in micro-USD
+    // (1000000 = $1).
+    'ai_staff' => [
+        'enabled' => true,
+        'caps' => [
+            'case_micro_usd' => 1000000,
+            'client_month_micro_usd' => 20000000,
+            'tenant_day_micro_usd' => 10000000,
+            'device_day_actions' => 3,
+            'client_day_actions' => 10,
+            'tenant_day_actions' => 30,
+        ],
+    ],
     // Verified ID signups only; existing dispatch switches/transports remain required.
     'customer_signup' => [
         'enabled' => false,
@@ -662,7 +678,7 @@ return [
         // Server-side abuse/cost protection: a per-user sliding window over the audit log, shared by
         // generate + analyze. Throttled requests get HTTP 429 BEFORE any provider call. rate_limit = 0
         // disables the limit — WARNING: that removes the cost cap; leave it set in production.
-        'rate_limit'      => 20,             // max generate+analyze per user per window (0 = unlimited)
+        'rate_limit'      => 20,             // max generate+analyze per user per window (0 = unlimited for people, and STOPS unattended AI staff work)
         'rate_window_min' => 60,             // sliding window, minutes
 
         // DEV/TEST ONLY. Leave false in production. When true AND provider is 'stub', the Assistant returns

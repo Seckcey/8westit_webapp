@@ -190,7 +190,7 @@ test('the scoped-table world matches the founder ruling', () => {
   for (const must of ['clients', 'users', 'policies', 'policy_assignments', 'script_schedules',
                       'scripts', 'automations', 'automation_approval_decisions', 'maintenance_windows',
                       'patch_rollouts', 'patch_rollout_schedules', 'software_licenses', 'alert_deliveries', 'svc_outbox',
-                      'tool_actions']) {
+                      'tool_actions', 'ai_staff_members', 'ai_staff_member_events', 'ai_staff_caps', 'ai_actions', 'ai_spend_ledger']) {
     assert.ok(SCOPED.includes(must), `${must} is per-tenant (T-0 §3.2/§3.4) and must be scoped`);
   }
   // Ruled GLOBAL — scoping it would add a replay-boundary failure mode for no confidentiality gain.

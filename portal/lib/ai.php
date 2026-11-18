@@ -309,7 +309,9 @@ function ai_type($key): ?array
 
 /**
  * Per-user sliding-window rate check (server-side abuse/cost protection; independent of the frontend).
- * generate + analyze share one budget, counted from the existing audit_log. `rate_limit` <= 0 disables it.
+ * generate + analyze share one budget, counted from the existing audit_log. `rate_limit` <= 0 disables it
+ * for a person's own requests. Once the AI staff registry is installed, `rate_limit` <= 0 also STOPS
+ * unattended AI work: AI staff make no model calls and open no automatic queues (lib/ai_staff.php).
  * Phase 6.3 §7: 'assistant_diag' provider turns count toward the same budget (the diagnostics loop
  * driver counts its turns exactly like chat turns; the chat endpoint's own check does likewise).
  */
@@ -472,21 +474,24 @@ function ai_analyze(array $in): array
 /**
  * Route to the selected provider. $sel is a validated selection from ai_resolve_selection() (null =
  * resolve from config defaults). Returns ['ok'=>bool,'data'=>array] | ['ok'=>false,'error','refusal'?].
+ * A failure also carries rejected_before_inference=>true when it is certain that no inference ran:
+ * the call was never sent, or the tenant's provider answered 401, 403, 404 or 429. The AI staff spend
+ * ledger settles such a call at zero. Every other failure may have been billed and says nothing.
  */
 function ai_provider_complete(string $system, string $user, array $schema, ?array $sel = null,
     ?int $tenantId = null, ?int $expectedRevision = null): array
 {
-    if (empty(ai_config()['enabled'])) return ['ok'=>false,'error'=>'AI is disabled on this application.'];
+    if (empty(ai_config()['enabled'])) return ['ok'=>false,'error'=>'AI is disabled on this application.','rejected_before_inference'=>true];
     $sel = $sel ?? ai_resolve_selection([]);
     $expectedRevision = $expectedRevision ?? ($sel['_tenant_ai_revision'] ?? null);
     $context = ai_tenant_context($tenantId, $expectedRevision, 'resolve');
     $state = $context['status'] ?? '';
     if ($state !== 'active' && $state !== 'internal_legacy') {
-        return ['ok'=>false,'error'=>'Your MSP’s AI connection needs setup or changed. Your other tools still work.'];
+        return ['ok'=>false,'error'=>'Your MSP’s AI connection needs setup or changed. Your other tools still work.','rejected_before_inference'=>true];
     }
     if ($state === 'active') {
         foreach (['provider','model','effort'] as $field) {
-            if (($sel[$field]??null) !== $context[$field]) return ['ok'=>false,'error'=>'The AI selection changed. Start a new request.'];
+            if (($sel[$field]??null) !== $context[$field]) return ['ok'=>false,'error'=>'The AI selection changed. Start a new request.','rejected_before_inference'=>true];
         }
         $result = westy_tenant_ai_complete($context,$system,
             [['role'=>'user','content'=>[['type'=>'text','text'=>$user]]]],
@@ -494,6 +499,10 @@ function ai_provider_complete(string $system, string $user, array $schema, ?arra
         $data = ($result['ok']??false) ? json_decode($result['text'],true) : null;
         $receipt = ['usage'=>$result['usage']??null,'cost_micro_usd'=>$result['cost_micro_usd']??null,
             'provider'=>$context['provider'],'model'=>$context['model'],'ai_revision'=>$context['revision']];
+        if (($result['ok']??false) !== true && ($result['usage']??null) === null
+            && in_array($result['reason']??null, ['needs_setup','credentials_refused','model_unavailable','quota_unavailable'], true)) {
+            $receipt['rejected_before_inference'] = true;
+        }
         $result = is_array($data) ? ['ok'=>true,'data'=>$data]+$receipt
             : ['ok'=>false,'error'=>'Your selected AI provider could not complete this request.']+$receipt;
     } else {
@@ -636,7 +645,8 @@ function ai_anthropic_complete(string $system, string $user, array $schema, arra
         'anthropic-version: ' . (string)($c['anthropic_version'] ?? '2023-06-01'),
     ], $body, (int)($c['timeout'] ?? 180));
     if (!empty($res['error'])) return ['ok' => false, 'error' => $res['error']];
-    return ai_parse_anthropic($res['http'], json_decode((string)$res['body'], true));
+    $json=json_decode((string)$res['body'],true);
+    return ai_parse_anthropic($res['http'],$json)+ai_legacy_usage_receipt($sel,$json);
 }
 
 /** OpenAI (ChatGPT) or xAI (Grok) via raw cURL — both OpenAI-compatible chat completions. */
@@ -652,7 +662,31 @@ function ai_openai_style_complete(string $system, string $user, array $schema, a
         'Authorization: Bearer ' . $key,
     ], $body, (int)($c['timeout'] ?? 180));
     if (!empty($res['error'])) return ['ok' => false, 'error' => $res['error']];
-    return ai_parse_openai($res['http'], json_decode((string)$res['body'], true));
+    $json=json_decode((string)$res['body'],true);
+    return ai_parse_openai($res['http'],$json)+ai_legacy_usage_receipt($sel,$json);
+}
+
+/** Accounting metadata only; assistant material, prompts and approved output are unchanged. */
+function ai_legacy_usage_receipt(array $selection,mixed $json):array
+{
+    $provider=$selection['provider']??'';$model=$selection['model']??'';
+    $receipt=['provider'=>$provider,'model'=>$model,'usage'=>null,'cost_micro_usd'=>null];
+    if(!is_array($json)||($json['model']??null)!==$model
+        ||!isset(westy_tenant_ai_catalog()[$provider]['models'][$model]))return $receipt;
+    $raw=$json['usage']??null;
+    if($provider==='openai'&&is_array($raw)){
+        // Chat Completions does not write a prompt cache; cached reads are disjoint.
+        $raw=['input_tokens'=>$raw['prompt_tokens']??null,'output_tokens'=>$raw['completion_tokens']??null,
+            'input_tokens_details'=>['cached_tokens'=>$raw['prompt_tokens_details']['cached_tokens']??0,'cache_write_tokens'=>0]];
+    }
+    // Accounting must never fail a completion: a selection this catalog cannot price returns no usage.
+    try{
+        $usage=westy_tenant_ai_usage($provider,$raw);
+        $entry=westy_tenant_ai_catalog()[$provider]['models'][$model];
+        $cost=$usage===null?null:westy_tenant_ai_cost(['provider'=>$provider,'model'=>$model,'effort'=>$entry['default_effort']],$usage);
+        if($usage!==null&&$cost!==null){$receipt['usage']=$usage;$receipt['cost_micro_usd']=$cost;}
+    }catch(Throwable){}
+    return $receipt;
 }
 
 /** One place that touches cURL. Returns ['http'=>int,'body'=>string] or ['error'=>string]. */

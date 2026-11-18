@@ -9,7 +9,7 @@ $adaptiveFacts=static fn(string $stage,bool $pending=false,bool $reboot=false):a
     'interactive_user_present'=>false,'reboot_pending'=>$reboot,
     'update_scan'=>['state'=>'complete','installer_busy'=>false,'total'=>$pending?1:0,'remaining'=>0,'updates'=>$pending?[$adaptiveDriver+['title'=>'Synthetic network driver','kb'=>'']]:[]]];
 $adaptiveBegin=static function()use($p,$resetV2,$setStaffGuard):array{
-    $resetV2();$setStaffGuard(null);$GLOBALS['CONFIG']['ai']['rate_limit']=0;
+    $resetV2();$setStaffGuard(null);$GLOBALS['CONFIG']['ai']['rate_limit']=1000000;
     $policy=westy_policy_defaults();$policy['automatic_updates']=true;westy_policy_save($p,1,1,$policy);
     $p->exec("UPDATE agents SET agent_version='1.26.24',capabilities_json='[\"powershell_jobs\",\"action_patch_install\"]' WHERE id=3");
     $p->exec("UPDATE alerts SET rule_key='svc_running:SyntheticService',metric_key='svc_running',instance='SyntheticService',message='SyntheticService is stopped' WHERE id=100");
@@ -259,7 +259,7 @@ foreach(['failed','unknown'] as $prerequisiteOutcome){
 foreach(['explicit_unknown','native_expiry'] as $receiptKind){
     $resetV2();$setStaffGuard(null);$messages=[];
     $policy=westy_policy_defaults();$policy['automatic_updates']=true;westy_policy_save($p,1,1,$policy);
-    $GLOBALS['CONFIG']['ai']['rate_limit']=0;$GLOBALS['CONFIG']['westy_queue']['enabled']=false;
+    $GLOBALS['CONFIG']['ai']['rate_limit']=1000000;$GLOBALS['CONFIG']['westy_queue']['enabled']=false;
     $p->exec("UPDATE agents SET agent_version='1.26.24' WHERE id=3");
     $p->exec("UPDATE alerts SET rule_key='svc_running:SyntheticService',metric_key='svc_running',instance='SyntheticService' WHERE id=100");
     $sid=westy_diag_session_create($p,1,1,3,'Repair the original SyntheticService symptom; preserve unresolved update findings.','auto');

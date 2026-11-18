@@ -434,6 +434,7 @@ try{
     [$previous]=$defer('device_offline');$before=$history($previous);
     foreach(['desktop_interactive_sessions_v1.sql','endpoint_shell_v1.sql','endpoint_terminal_v2.sql'] as $migration)
         mp_test_execute_sql_file($p,mp_test_migration($migration));
+    s3_fixture_shell($p);
     $action=str_repeat('a',32);$scope=['tenant_id'=>1,'client_id'=>1,'subject'=>'synthetic-customer'];
     $native=$p->prepare("INSERT INTO endpoint_shell_actions(action_id,tenant_id,client_id,agent_id,session_id,subject,actor_scope_json,
         conversation_id,run_id,origin_channel,request_key,request_hash,script_sha256,mode,effect,state,created_at,expires_at,finished_at)

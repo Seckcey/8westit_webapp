@@ -272,7 +272,8 @@ test('the audit pages read computer names for the viewer\'s workspace only', () 
   // the client an entry was about is named from this workspace's clients only, through the seam
   assert.ok(trail.includes("tenant_query(db(), 'SELECT id, name FROM clients WHERE tenant_id = ?', [tenant_require()])"));
   assert.doesNotMatch(read('portal/public/audit_export.php'), /FROM\s+clients/i, 'the CSV keeps the stored detail and reads no client names');
-  assert.strictEqual((trail.match(/tenant_require\(\)/g) || []).length, 6, 'people, client names, computer names, computer pages, the trail, the What list');
+  assert.strictEqual((trail.match(/tenant_require\(\)/g) || []).length, 7, 'AI staff names, people, client names, computer names, computer pages, the trail, the What list');
+  assert.ok(trail.includes("tenant_query(db(),'SELECT id,display_name FROM ai_staff_members WHERE tenant_id=?',[tenant_require()])"), 'AI staff are named from this workspace only, through the seam');
   // a computer's name is a link only when it is this workspace's and still has a page
   assert.ok(trail.includes("isset($agentPages[$ev['agent_id']], $agentsById[$ev['agent_id']])): ?><a href=\"agent.php?id=<?= (int)$ev['agent_id'] ?>\">"));
 });

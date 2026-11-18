@@ -386,6 +386,8 @@ function westy_continuation_can_work(PDO $pdo,array $w,array $intent,?callable $
 /** One atomic new binding; the old closed session and every execution/queue row remain untouched. */
 function westy_continuation_activate(PDO $pdo,array $intent,array $status,int $intakeRevision): array
 {
+    require_once __DIR__.'/ai_staff.php';
+    if(!ai_staff_intake_allowed($pdo))throw new AiStaffRefused('role_stopped');
     if($pdo->inTransaction())throw new LogicException('Continuation activation must own its commit');
     $prior=$intent['workflow'];$key=$intent['continuation_key'];
     return mp_active_tenant_write($pdo,tenant_require(),static function()use($pdo,$intent,$status,$intakeRevision,$prior,$key):array{
@@ -432,6 +434,7 @@ function westy_continuation_activate(PDO $pdo,array $intent,array $status,int $i
             'assignee_id'=>$intent['grant']['assignee_id'],'accepted_version'=>$receipt['version'],'activated_at'=>gmdate('Y-m-d\TH:i:s\Z')];
         westy_continuation_record($pdo,$w['id'],$key,'activated',$active,$uid,(int)$w['agent_id']);
         westy_continuation_current($pdo,westy_workflow_for_session($pdo,$sid));
+        if(!ai_staff_intake_allowed($pdo,true))throw new AiStaffRefused('role_stopped');
         return $active;
     });
 }
@@ -497,6 +500,14 @@ function westy_continuation_refusal(Throwable $error): bool
 
 /** One idempotent two-phase attempt. Caller holds the existing queue mutex; no transaction spans the send. */
 function westy_continuation_step(PDO $pdo,string $workflow,?callable $sender=null): array
+{
+    require_once __DIR__.'/ai_staff.php';
+    $w=tenant_query($pdo,'SELECT session_id FROM westy_alert_workflows WHERE tenant_id=? AND id=?',[tenant_require(),$workflow])->fetch(PDO::FETCH_ASSOC);
+    if(!$w)return ['state'=>'ineligible'];
+    return ai_staff_job_scope($pdo,(int)$w['session_id'],static fn()=>westy_continuation_step_scoped($pdo,$workflow,$sender));
+}
+
+function westy_continuation_step_scoped(PDO $pdo,string $workflow,?callable $sender=null): array
 {
     if($pdo->inTransaction())throw new LogicException('Continuation driver must own its commits');
     $sender??='westy_workflow_send';
