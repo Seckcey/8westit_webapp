@@ -1,0 +1,107 @@
+# Run the exact catalog prefixes. Every device read in these prefixes has a local fixture.
+$ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) {
+    throw 'Run this test with Windows PowerShell 5.1.'
+}
+$source = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../lib/script_catalog.php'))
+Add-Type -AssemblyName System.ServiceProcess
+$marker = 'MP-PRESTATE-V1 '
+$mode = 'normal'
+function Assert-QuietModuleLoad {
+    if ($ProgressPreference -ne 'SilentlyContinue') { throw 'First-use progress could precede the marker' }
+    Write-Progress -Activity 'Synthetic first module load' -Completed
+}
+function Get-Service($Name, $ErrorAction) {
+    Assert-QuietModuleLoad
+    if ($Name -cne 'Spooler' -or $mode -eq 'fail') { throw 'Service fixture unavailable' }
+    [pscustomobject]@{Name='Spooler'; Status=[System.ServiceProcess.ServiceControllerStatus]::Stopped
+        StartType=[System.ServiceProcess.ServiceStartMode]::Automatic}
+}
+function Get-Date { Assert-QuietModuleLoad; [datetime]'2026-11-17T12:00:00Z' }
+function Get-Item($LiteralPath, [switch]$Force) {
+    if (-not $Force -or $LiteralPath -cnotin 'C:\','C:\Windows','C:\Windows\Temp') { throw 'Unexpected ancestor' }
+    $attr = [IO.FileAttributes]::Directory
+    if ($mode -eq 'linked' -and $LiteralPath -ceq 'C:\Windows') { $attr = $attr -bor [IO.FileAttributes]::ReparsePoint }
+    [pscustomobject]@{PSIsContainer=$true; Attributes=$attr}
+}
+function Get-CimInstance($ClassName, $Filter, $ErrorAction) {
+    if ($ClassName -cne 'Win32_LogicalDisk' -or $Filter -cne "DeviceID='C:'" -or $mode -eq 'fail') { throw 'Disk fixture unavailable' }
+    if ($mode -eq 'incomplete') { return [pscustomobject]@{Size=17179869184L} }
+    [pscustomobject]@{FreeSpace=4294967296L; Size=17179869184L}
+}
+function Get-ChildItem($LiteralPath, [switch]$Force, [switch]$File) {
+    if ($LiteralPath -cne 'C:\Windows\Temp' -or -not $Force -or -not $File) { throw 'Unexpected candidate listing' }
+    if ($mode -eq 'empty') { return }
+    $old = (Get-Date).AddDays(-2)
+    if ($mode -eq 'lengthMissing') { return [pscustomobject]@{LastWriteTime=$old; Attributes=[IO.FileAttributes]::Normal} }
+    [pscustomobject]@{LastWriteTime=$old; Attributes=[IO.FileAttributes]::Normal; Length=4294967297L}
+    [pscustomobject]@{LastWriteTime=$old; Attributes=[IO.FileAttributes]::Normal; Length=7}
+    [pscustomobject]@{LastWriteTime=(Get-Date).AddHours(-24); Attributes=[IO.FileAttributes]::Normal; Length=3}
+    [pscustomobject]@{LastWriteTime=$old; Attributes=[IO.FileAttributes]::ReparsePoint; Length=15}
+}
+function Get-MpComputerStatus {
+    Assert-QuietModuleLoad
+    if ($mode -eq 'fail') { throw 'Defender fixture unavailable' }
+    if ($mode -eq 'incomplete') { return [pscustomobject]@{AntivirusEnabled=$true; AMServiceEnabled=$true; AntivirusSignatureVersion='1.2.3'; AMEngineVersion='4.5.6'} }
+    [pscustomobject]@{AntivirusEnabled=$mode -ne 'inactive'; AMServiceEnabled=$true
+        AntivirusSignatureVersion='1.2.3'; AMEngineVersion='4.5.6'
+        # Defender reports the largest UInt32 when its signatures have never updated. The fix must still run then.
+        AntivirusSignatureAge=$(if ($mode -eq 'neverUpdated') { [uint32]::MaxValue } else { [uint32]2 })}
+}
+
+$expected = [ordered]@{
+    fix_restart_spooler = [ordered]@{name='Spooler'; status='Stopped'; start_type='Automatic'}
+    maint_clear_temp = [ordered]@{free_bytes=4294967296L; size_bytes=17179869184L; candidate_files=2; candidate_bytes=4294967304L}
+    sec_defender_update_sigs = [ordered]@{signature_version='1.2.3'; engine_version='4.5.6'; signature_age_days=2}
+}
+# The exact bytes each script prints. portal/tests/repair_prestate_test.php pins the same literals: the
+# server accepts a line only when it matches its own spelling of the values byte for byte.
+$printed = @{
+    'fix_restart_spooler/normal' = 'MP-PRESTATE-V1 {"name":"Spooler","status":"Stopped","start_type":"Automatic"}'
+    'maint_clear_temp/normal' = 'MP-PRESTATE-V1 {"free_bytes":4294967296,"size_bytes":17179869184,"candidate_files":2,"candidate_bytes":4294967304}'
+    'maint_clear_temp/empty' = 'MP-PRESTATE-V1 {"free_bytes":4294967296,"size_bytes":17179869184,"candidate_files":0,"candidate_bytes":0}'
+    'sec_defender_update_sigs/normal' = 'MP-PRESTATE-V1 {"signature_version":"1.2.3","engine_version":"4.5.6","signature_age_days":2}'
+    'sec_defender_update_sigs/neverUpdated' = 'MP-PRESTATE-V1 {"signature_version":"1.2.3","engine_version":"4.5.6","signature_age_days":4294967295}'
+}
+$emits = @('normal','empty','neverUpdated')
+foreach ($key in $expected.Keys) {
+    $pattern = "(?s)'key' => '$key'.*?'body' => <<<'PS'\r?\n(?<body>.*?)\r?\nPS,"
+    $matchesForKey = [regex]::Matches($source,$pattern)
+    if ($matchesForKey.Count -ne 1) { throw "Missing or ambiguous catalog entry for $key" }
+    $body = $matchesForKey[0].Groups['body'].Value
+    $prefix = [regex]::Match($body,"(?ms)\A.*?^'MP-PRESTATE-V1 [^\r\n]+").Value
+    if (-not $prefix) { throw "Missing marker in $key" }
+    $block = [scriptblock]::Create($prefix)
+    $modes = @('normal','fail')
+    if ($key -eq 'maint_clear_temp') { $modes += 'empty','linked','incomplete','lengthMissing' }
+    if ($key -eq 'sec_defender_update_sigs') { $modes += 'inactive','incomplete','neverUpdated' }
+    foreach ($mode in $modes) {
+        $lines = [Collections.Generic.List[object]]::new()
+        $threw = $false
+        try { & $block | ForEach-Object { $lines.Add($_) } } catch {
+            if ($mode -in $emits) { throw }
+            $threw = $true
+        }
+        if ($mode -notin $emits) {
+            if (-not $threw -or $lines.Count -ne 0) { throw "$key should stop before the marker ($mode)" }
+            continue
+        }
+        if ($threw -or $lines.Count -ne 1 -or $lines[0] -isnot [string] -or -not $lines[0].StartsWith($marker)) {
+            throw "$key must emit the marker as its first and only pre-state line ($mode)"
+        }
+        if ($lines[0] -cne $printed["$key/$mode"]) { throw "$key printed a line the server would not accept ($mode): $($lines[0])" }
+        $actual = $lines[0].Substring($marker.Length) | ConvertFrom-Json
+        $fields = $expected[$key]
+        if (($actual.PSObject.Properties.Name -join ',') -cne ($fields.Keys -join ',')) { throw "$key field names or order changed" }
+        foreach ($field in $fields.Keys) {
+            $wanted = $fields[$field]
+            if ($mode -eq 'empty' -and $field -in 'candidate_files','candidate_bytes') { $wanted = 0 }
+            if ($mode -eq 'neverUpdated' -and $field -eq 'signature_age_days') { $wanted = 4294967295 }
+            $value = $actual.$field
+            if ($wanted -is [string]) {
+                if ($value -isnot [string] -or $value -cne $wanted) { throw "$key string field $field" }
+            } elseif (($value -isnot [int] -and $value -isnot [long]) -or $value -ne $wanted) { throw "$key integer field $field" }
+        }
+    }
+}
+'PASS all three pre-state prefixes under Windows PowerShell 5.1'

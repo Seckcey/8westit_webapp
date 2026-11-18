@@ -231,6 +231,7 @@ mp_test_execute_sql_file($p,mp_test_migration('2026-11-17_westy_tenant_sponsors.
 mp_test_execute_sql_file($p,mp_test_migration('2026-10-02_westy_alert_queue.sql'));
 $p->exec('CREATE TABLE westy_automatic_intake(tenant_id INT UNSIGNED PRIMARY KEY,stopped INT NOT NULL)');
 s1_fixture_sponsor($p);
+if (defined('WESTY_PRESTATE_TEST_BOOTSTRAP')) return;
 check(repair_execution_required($p),'installed schema enforces shared ownership');
 check(denied(static fn()=>mp_job_insert(db(),2,null,'powershell','test')),'foreign tenant cannot queue');
 $p->beginTransaction(); $id=mp_job_insert($p,1,null,'powershell','test');

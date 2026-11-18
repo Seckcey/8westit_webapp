@@ -1,4 +1,4 @@
-# Milepost CI. Every pull request and every push to main runs these five jobs, all of them, every
+# Milepost CI. Every pull request and every push to main runs these jobs, all of them, every
 # time. The Windows, macOS and Linux agents and the browser tests have their own workflows, which run
 # when their files change.
 #
@@ -37,6 +37,18 @@ jobs:
       # Secret and artifact scan, tenant-isolation scanners, and the safety checks around them.
       - name: Run repository guards
         run: node --test "tests/repo/*.test.js"
+
+  recipe-windows:
+    name: Recipe pre-state (Windows PowerShell 5.1)
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - name: Check the first line from each catalog recipe
+        shell: powershell
+        run: ./portal/tests/repair_prestate_recipe_test.ps1
 
   php:
     name: PHP tests
@@ -160,6 +172,7 @@ jobs:
           php portal/tests/westy_autonomy_policy_test.php
           php portal/tests/westy_s1_test.php
           php portal/tests/westy_autonomy_s4_test.php
+          php portal/tests/repair_prestate_test.php
           php portal/tests/ai_staff_test.php
           php portal/tests/ai_staff_settings_test.php
           php portal/tests/endpoint_terminal_fence_test.php
@@ -361,6 +374,7 @@ jobs:
           php portal/tests/customer_monitoring_mysql_test.php
           php portal/tests/alert_lifecycle_mysql_test.php
           php portal/tests/repair_execution_mysql_test.php
+          php portal/tests/repair_prestate_mysql_test.php
           php portal/tests/westy_alert_queue_mysql_test.php
           php portal/tests/westy_capability_policy_mysql_test.php
           php portal/tests/westy_repair_continuation_mysql_test.php

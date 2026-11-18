@@ -5,6 +5,11 @@ $source = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../lib/script_catalog
 $recipes = [regex]::Matches($source, "(?s)'key' => 'maint_clear_temp'.*?'body' => <<<'PS'\r?\n(?<body>.*?)\r?\nPS,")
 if ($recipes.Count -ne 1) { throw 'Expected one system temp catalog body' }
 $body = $recipes[0].Groups['body'].Value
+# Only the redirected temp tree is real. Supply the fixed C: drive read without accessing host CIM.
+function Get-CimInstance($ClassName, $Filter, $ErrorAction) {
+    if ($ClassName -cne 'Win32_LogicalDisk' -or $Filter -cne "DeviceID='C:'") { throw 'Unexpected disk query' }
+    [pscustomobject]@{FreeSpace=4096L; Size=8192L}
+}
 $tokens = $null; $errors = $null
 $null = [System.Management.Automation.Language.Parser]::ParseInput($body, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw 'Recipe syntax invalid' }

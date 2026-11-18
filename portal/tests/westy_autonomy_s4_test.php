@@ -358,7 +358,7 @@ s4_check(westy_probe_classify($mislabelled)['class']==='read_only'&&westy_autono
     &&westy_autonomy_class($install,$stage)==='C2-updates'&&westy_autonomy_class($known)==='C0','T11 server classification');
 foreach(westy_repair_recipes() as $recipe){
     s4_check($recipe['action_class']==='C1'&&$recipe['max_level']==='auto'&&array_key_exists('rollback',$recipe)&&array_key_exists('prestate_probe',$recipe)
-        &&($recipe['prestate_probe']===null||isset(westy_workflow_checks()[$recipe['prestate_probe']]))
+        &&isset(westy_repair_prestate_kinds()[$recipe['prestate_probe']])
         &&($recipe['rollback']===null||in_array($recipe['rollback'],array_column(westy_repair_recipes(),'catalog_key'),true))
         &&preg_match('/\A[a-z][a-z0-9_]{1,63}\z/D',$recipe['service_code'])===1,'T10 recipe metadata');
 }
