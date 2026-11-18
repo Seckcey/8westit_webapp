@@ -439,6 +439,8 @@ $ddl = [
     // still participate in the preflight's complete retained-tenant evidence sweep.
     "CREATE TABLE westy_tenant_policies (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE westy_tenant_sponsors (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
+    "CREATE TABLE westy_case_log_entries (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
+    "CREATE TABLE westy_case_log_outbox (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE client_autonomy_policies (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE client_autonomy_consents (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE ai_staff_members (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",

@@ -16,6 +16,10 @@ check((int)$p->query('SELECT (SELECT COUNT(*) FROM westy_alert_queues)+(SELECT C
 check(westy_queue_installed($p),'actual additive queue schema is detected');
 mp_test_execute_sql_file($p,mp_test_migration('2026-11-17_westy_tenant_sponsors.sql'));
 s1_fixture_sponsor($p);
+if (defined('WESTY_CASE_LOG_RESET_TEST') || defined('WESTY_CASE_LOG_FAILURE_TEST')) {
+    mp_test_execute_sql_file($p,mp_test_migration('2026-11-20_westy_case_log.sql'));
+    if (defined('WESTY_CASE_LOG_FAILURE_TEST')) $p->exec("CREATE TRIGGER s5_log_failure BEFORE INSERT ON westy_case_log_entries FOR EACH ROW BEGIN SET @s5_insert_attempts=COALESCE(@s5_insert_attempts,0)+1; SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic log unavailable'; END");
+}
 $p->exec('RENAME TABLE westy_alert_queues TO hidden_queue');
 check(denied(static fn()=>westy_queue_installed(db())),'missing first table with feature off cannot downgrade remaining queue fences');
 $p->exec('RENAME TABLE hidden_queue TO westy_alert_queues');
@@ -153,6 +157,12 @@ foreach(array_diff($receipt['retained_ticket_ids'],[141,433,434]) as $ticket)$re
     'ticket_status'=>'open','disposition'=>'retain_immutable_history','post_present'=>true,'unchanged'=>true];
 $receiptRaw=json_encode($receipt,JSON_THROW_ON_ERROR);$receiptHash=hash('sha256',$receiptRaw);
 $resetOutcome=null;$apply=static function()use($p,$plan,$planHash,$receiptRaw,$receiptHash,&$resetOutcome){return westy_reset_apply($p,$plan,$planHash,$receiptRaw,$receiptHash,$resetOutcome);};
+if (defined('WESTY_CASE_LOG_RESET_TEST')) {
+    require_once $root.'/lib/westy_case_log.php';
+    westy_case_log_step($p,$original['id'],'reset:retention','note','Synthetic retained reset evidence.',['system'=>true]);
+    $s5ResetRows=westy_case_log_rows($p,$original['id']);
+    check(count($s5ResetRows)>0,'M9 positive retained log control before actual reset');
+}
 check(westy_workflow_for_session($p,$oldSid)===$original && queue_item($oldQueue)===$originalItem,'preview changes no workflow or queue history');
 check(denied(static fn()=>westy_reset_plan($p,3,[$oldSid],[],'01a1488a-276e-7842-82d8-82fd83d4264e:01a19ef9-e444-7bc3-ac62-9e5576506b9e')),'other tenant admin cannot preview reset');
 check(denied(static fn()=>westy_reset_apply($p,$plan,str_repeat('0',64),$receiptRaw,$receiptHash)),'wrong manifest hash refuses reset');
@@ -216,6 +226,10 @@ check(denied($apply),'archive readback refuses truncated durable chunk before de
 $p->exec('DROP TRIGGER reset_corrupt_chunk');
 check(westy_workflow_for_session($p,$oldSid)===$original && (int)$p->query('SELECT COUNT(*) FROM audit_log')->fetchColumn()===$beforeAudit,'corrupt archive rollback retains original workflow and prior audit');
 $result=$apply();check($result['applied']===true,'exact completed receipt resets terminal queued claim');
+if (defined('WESTY_CASE_LOG_RESET_TEST')) {
+    check(westy_case_log_rows($p,$original['id'])===$s5ResetRows,'M9 westy_reset_apply retains every log byte');
+    check(westy_case_log_timeline($p,$oldSid)['rows']===$s5ResetRows,'M9 archived session still reads retained history');
+}
 $archive=westy_reset_archive_read($p,$planHash);
 check(westy_reset_json($archive['data']['workflows'][0])===westy_reset_json($original),'archive round trip preserves every original workflow field and exact pending bytes');
 check(westy_diag_session_get($p,1,$oldSid)===$originalSession && queue_item($oldQueue)===$originalItem,'session status times report key and queue evidence remain unchanged');
@@ -1584,8 +1598,15 @@ PHP
         $process=proc_open([PHP_BINARY,$root.'/hardware-cron.php'],[1=>['pipe','w'],2=>['pipe','w']],$pipes);
         $cronOut=stream_get_contents($pipes[1]);$cronError=stream_get_contents($pipes[2]);fclose($pipes[1]);fclose($pipes[2]);$cronExit=proc_close($process);
     }finally{diag_unlock($p,$cronQueueLock);}
-    check($cronExit===0&&$cronError===''&&str_contains($cronOut,'failed=0'),
-        'actual normal cron completes with queue contention, active queue and AI/workflow starts disabled: '.$cronOut.$cronError);
+    if (defined('WESTY_CASE_LOG_FAILURE_TEST')) {
+        $summary = "Westy workflow: tenants=2 failed=0 start_failed=0 held=0\n";
+        $logLines = '/\A(?:\[milepost\] case_log_(?:step|sync|seal|gap_receipt|schema|rollback|deliver|tick|hook|cron)_unavailable\r?\n)+\z/';
+        check($cronExit === 0 && $cronOut === $summary && preg_match($logLines, $cronError) === 1,
+            'actual cron completes the same work during the injected log outage: '.$cronOut.$cronError);
+    } else {
+        check($cronExit===0&&$cronError===''&&str_contains($cronOut,'failed=0'),
+            'actual normal cron completes with queue contention, active queue and AI/workflow starts disabled: '.$cronOut.$cronError);
+    }
     $cronFinding=mp_hw_finding($p,$hardwareFinding['finding_key']);$cronCurrent=json_decode($cronFinding['current_status_json'],true);
     check($cronCurrent['notice']['state']==='no_device_contact'&&$cronCurrent['notice']['mail_queue_id']===null
         &&(int)$cronFinding['status_pending']===0&&$cronFinding['next_status_at']===null&&westy_workflow_for_session($p,$sid)['remote_state']==='human_owned',

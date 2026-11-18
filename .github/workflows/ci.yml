@@ -168,6 +168,7 @@ jobs:
           php tests/desktop_contract.php
           php portal/tests/westy_diag_test.php
           php portal/tests/westy_workflow_test.php
+          php portal/tests/westy_case_log_test.php
           php portal/tests/westy_hardware_test.php
           php portal/tests/westy_workflow_driver_test.php
           php portal/tests/westy_autonomy_test.php
@@ -388,6 +389,10 @@ jobs:
           php portal/tests/westy_s11_mysql_test.php
           php portal/tests/westy_repair_continuation_mysql_test.php
           php portal/tests/ai_staff_migration_mysql_test.php
+          php portal/tests/westy_case_log_migration_mysql_test.php
+          php portal/tests/westy_case_log_mysql_test.php
+          php portal/tests/westy_case_log_reset_mysql_test.php
+          php portal/tests/westy_case_log_failure_mysql_test.php
           php portal/tests/endpoint_terminal_migration_mysql_test.php
           php portal/tests/alert_ignores_migration_mysql_test.php
           php portal/tests/westy_diag_followups_mysql_test.php

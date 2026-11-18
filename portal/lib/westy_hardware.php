@@ -294,6 +294,7 @@ function mp_hw_cache_current(PDO $pdo,array $w,array $r): void
 {
     tenant_query($pdo,'UPDATE westy_alert_workflows SET remote_version=?,remote_state=?,updated_at=? WHERE tenant_id=? AND id=? AND remote_version<=? AND pending_payload IS NULL',
         [$r['version'],$r['state'],gmdate('Y-m-d H:i:s'),tenant_require(),$w['id'],$r['version']]);
+    westy_workflow_log($pdo,'received',$w);
 }
 function mp_hw_status_failed(PDO $pdo,array $f): void
 {
@@ -600,6 +601,7 @@ function mp_hw_refresh_staff_status(PDO $pdo, string $id, ?callable $sender = nu
 function mp_hw_tick(PDO $pdo): void
 {
     if(!mp_hw_available($pdo))return;
+    $callerTransaction = $pdo->inTransaction();
     $noticeState = "JSON_EXTRACT(current_status_json,'$.notice.state')";
     $staffNext = "JSON_EXTRACT(current_status_json,'$.staff_status.next_check_at')";
     if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
@@ -628,7 +630,8 @@ function mp_hw_tick(PDO $pdo): void
             if ($row['staff_due'] !== null) mp_hw_refresh_staff_status($pdo, $row['finding_key']);
             elseif ($row['delivery_state'] === 'accepted') mp_hw_refresh_status($pdo, $row['finding_key']);
             else mp_hw_deliver($pdo, $row['finding_key']);
-        } catch (Throwable) {
+        } catch (Throwable $error) {
+            if ($callerTransaction && $error instanceof WestyCaseLogTransactionLost) throw $error;
             error_log('[westy-hardware] handoff_unavailable');
         }
     }
