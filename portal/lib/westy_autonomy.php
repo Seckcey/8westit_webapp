@@ -77,17 +77,18 @@ function westy_autonomy_effective(PDO $pdo,array $session,string $class,?array $
 {
     $result=['level'=>'propose','limits'=>[],'client_id'=>null,'client_revision'=>null];
     try{
-        $read=westy_client_policy_read($pdo,$session);$row=$read['row'];
+        $read=westy_client_policy_read($pdo,$session,true);$row=$read['row'];
         $result['client_id']=$read['client_id'];
         $result['client_revision']=$row===null?null:(isset($row['revision'])?(int)$row['revision']:null);
         $result['limits']=westy_autonomy_client_limits($row,$class,$recipe);
         // Read Stop first so a failed policy or sponsor read cannot erase a readable Stop.
         if(westy_stop_config())$result['limits']['stop']='off';
         if(!in_array($class,westy_autonomy_classes(),true))$result['limits']['class']='propose';
-        $sid=(int)($session['id']??0);
-        $unattended=$sid>0&&westy_autonomy_unattended($pdo,$sid,true);
-        $result['limits']['base']=westy_autonomy_level($pdo,$session)==='auto'
-            ?($unattended?'auto':'auto_notify'):'propose';
+        if($read['source']===null||$read['source']==='unavailable')throw new RuntimeException('Session source unavailable');
+        $result['limits']['base']='propose';
+        if(westy_autonomy_level_for_source($pdo,$session,$read['source'])==='auto'){
+            $result['limits']['base']=$read['source']==='automatic_queue'?'auto':'auto_notify';
+        }
         $result['limits']+=westy_autonomy_tenant_limits($pdo,$class);
     }catch(Throwable $e){
         if(westy_stop_retryable_database_error($e))throw $e;
@@ -104,26 +105,32 @@ function westy_autonomy_level(PDO $pdo,array $session,?array $queue=null):string
 {
     try{
         if(isset($session['tenant_id'])&&(int)$session['tenant_id']!==tenant_require())return 'ask';
-        if($queue===null&&!empty($session['id'])){
-            $item=westy_queue_item_for_session($pdo,(int)$session['id']);
-            if($item){$queue=westy_queue_get($pdo,$item['queue_id']);if(!$queue)return 'ask';}
-        }
-        if($queue!==null){
-            if((int)$queue['tenant_id']!==tenant_require()||(int)$queue['user_id']!==(int)$session['user_id'])return 'ask';
-            $unattended=westy_queue_is_automatic($pdo,$queue['id']);
-        }else $unattended=!empty($session['id'])?westy_autonomy_unattended($pdo,(int)$session['id'],true):!empty($session['workflow_key']);
-        if($unattended){
-            $sponsor=westy_sponsor_active($pdo,$pdo->inTransaction());
-            return $sponsor&&(int)$sponsor['user_id']===(int)$session['user_id']?'auto':'ask';
-        }
-        $level=westy_diag_fresh_level($pdo,(int)$session['user_id']);
-        return in_array($level,['auto','yolo'],true)?'auto':'ask';
+        $source=westy_session_queue_source($pdo,$session,$queue)??westy_autonomy_unqueued_source($pdo,$session);
+        return westy_autonomy_level_for_source($pdo,$session,$source);
     }catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;return 'ask';}
 }
 
-/** Authorization uses the strict read. Only an existing unattended case may use client auto.
- * The non-strict planner also uses attendance to skip an install that would wait for approval.
- */
+/** A standalone workflow can use its sponsor's existing permission, including before session creation. */
+function westy_autonomy_unqueued_source(PDO $pdo,array $session):string
+{
+    $sid=(int)($session['id']??0);
+    $workflow=$sid>0?westy_autonomy_unattended($pdo,$sid,true):!empty($session['workflow_key']);
+    return $workflow?'workflow':'personal';
+}
+
+/** Both public level readers resolve the same current sponsor or personal setting. */
+function westy_autonomy_level_for_source(PDO $pdo,array $session,string $source):string
+{
+    if($source==='personal'){
+        $level=westy_diag_fresh_level($pdo,(int)$session['user_id']);
+        return in_array($level,['auto','yolo'],true)?'auto':'ask';
+    }
+    if($source!=='automatic_queue'&&$source!=='workflow')return 'ask';
+    $sponsor=westy_sponsor_active($pdo,$pdo->inTransaction());
+    return $sponsor&&(int)$sponsor['user_id']===(int)$session['user_id']?'auto':'ask';
+}
+
+/** Stop, legacy session permission and the planner also need workflow attendance. */
 function westy_autonomy_unattended(PDO $pdo,int $sid,bool $strict=false):bool
 {
     try{

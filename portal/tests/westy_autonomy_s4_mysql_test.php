@@ -29,6 +29,37 @@ function s4m_probe(PDO $pdo,array $session,int $probe):array
         [tenant_require(),$probe,$session['id']])->fetch(PDO::FETCH_ASSOC);
 }
 
+// Run the actual POST controller against the current disposable fixture. Only the HTTP response
+// and request shutdown are captured so its exit and named locks end this request inside the suite.
+final class S4mResponse extends RuntimeException
+{
+    public function __construct(public array $body,public int $status){parent::__construct('End of fixture request');}
+}
+function s4m_json_out(array $body,int $status=200):never{throw new S4mResponse($body,$status);}
+function s4m_json_err(string $message,int $status=400):never{s4m_json_out(['ok'=>false,'error'=>$message],$status);}
+function s4m_on_shutdown(Closure $callback):void{$GLOBALS['s4m_shutdown'][]=$callback;}
+function s4m_start_alert_chat(PDO $pdo,string $root,int $alert,int $agent):array
+{
+    $dir=$root.'/public/api';
+    if(!is_dir($dir))mkdir($dir,0700,true);
+    $file=$dir.'/assistant_diag.php';
+    file_put_contents($file,strtr(file_get_contents(__DIR__.'/../public/api/assistant_diag.php'),[
+        'json_out('=>'s4m_json_out(','json_err('=>'s4m_json_err(','register_shutdown_function('=>'s4m_on_shutdown(']));
+    return s4m_post($pdo,static function()use($file,$alert,$agent):array{
+        $_POST+=['action'=>'start','alert_id'=>$alert,'agent_id'=>$agent,'problem'=>'Check the synthetic alert'];
+        $GLOBALS['s4m_shutdown']=[];
+        try{require $file;}
+        catch(S4mResponse $response){
+            check($response->status===200&&($response->body['ok']??false)===true,'D2 alert start HTTP response '.($response->body['error']??''));
+            return $response->body;
+        }finally{
+            foreach($GLOBALS['s4m_shutdown'] as $callback)$callback();
+            unset($GLOBALS['s4m_shutdown']);
+        }
+        throw new RuntimeException('Alert start returned without a response');
+    });
+}
+
 // T20: use the actual S3 fixture. This key is from the earlier Android migration which the small
 // execution fixture does not otherwise need. The production S4 migration adds no parent-table key.
 $p->exec('ALTER TABLE clients ADD UNIQUE KEY uq_clients_tenant_id(tenant_id,id)');
@@ -171,6 +202,60 @@ check($card&&$card['status']==='pending'&&$card['script_sha256']===hash('sha256'
 check((int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===0
     &&(int)$p->query("SELECT COUNT(*) FROM ai_actions WHERE phase='reserved'")->fetchColumn()===0,'T22 hold creates neither job nor reservation');
 
+// The same native terminal and freely proposed command exercise both foreground start paths.
+// Intake requires 1.26.9. At proposal time all cases use 1.26.6, which supports this terminal
+// and goes straight to the fixture planner on a fresh session, before update-first planning.
+$personSetup=static function()use($p,$resetS4):void{
+    $resetS4();
+    $p->exec("UPDATE users SET role='tech',westy_permission='auto' WHERE tenant_id=1 AND id=2");
+};
+$firstProposal=static function()use($p,$propose,$script):void{
+    $p->exec("UPDATE agents SET agent_version='1.26.6' WHERE tenant_id=1 AND id=3");
+    $propose($script,'ordinary');
+};
+foreach(['D2','D3'] as $case){
+    $personSetup();$q=$startS1();$item=queue_item($q);
+    $s=westy_diag_session_get($p,1,(int)$item['session_id']);
+    $firstProposal();
+    check(westy_queue_is_automatic($p,$q['id'])&&(int)$s['user_id']===(int)westy_sponsor_active($p)['user_id']
+        &&westy_autonomy_effective($p,$s,'C4')['level']==='auto',$case.' same-client automatic control is eligible');
+    check(diag_advance($p,1,(int)$s['user_id'],$s,diag_load_agent($p,1,3),null)===null,$case.' automatic control completes its driver turn');
+    $job=tenant_query($p,"SELECT j.id FROM jobs j JOIN westy_diag_probes p ON p.job_id=j.id
+        JOIN westy_diag_sessions s ON s.id=p.session_id AND s.agent_id=j.agent_id
+        WHERE s.tenant_id=? AND s.id=? AND p.decision='auto' AND p.script_sha256=? AND j.status='queued'",[1,$s['id'],hash('sha256',$script)])->fetchColumn();
+    check($job!==false&&endpoint_shell_alert_for_job($p,3,(int)$job)!==null,$case.' control actually reserved the same command as a job');
+
+    $personSetup();$firstProposal();
+    if($case==='D2'){
+        $response=s4m_start_alert_chat($p,$root,100,3);
+        $sid=(int)$response['session_id'];$s=westy_diag_session_get($p,1,$sid);
+        $workflow=westy_workflow_for_session($p,$sid);
+        check((int)$workflow['alert_id']===100&&(int)$s['user_id']===(int)westy_sponsor_active($p)['user_id']
+            &&westy_queue_item_for_session($p,$sid)===null,'D2 signed-in sponsor opened the alert in a chat');
+        check($response['status']==='awaiting_approval'&&$response['pending']['script']===$script
+            &&$response['pending']['script_sha256']===hash('sha256',$script),'D2 response contains the exact pending approval');
+    }else{
+        $q=westy_queue_start($p,2,[100],westy_workflow_uuid());westy_queue_tick($p);$item=queue_item($q);
+        $sid=(int)$item['session_id'];$s=westy_diag_session_get($p,1,$sid);
+        check(!westy_queue_is_automatic($p,$q['id'])&&(int)$s['user_id']===2&&(int)westy_sponsor_active($p)['user_id']===1
+            &&westy_diag_fresh_level($p,2)==='auto','D3 technician started a manual queue with personal Auto');
+        check(diag_advance($p,1,2,$s,diag_load_agent($p,1,3),null)===null,'D3 manual queue completes its driver turn');
+    }
+    $pending=westy_diag_probe_pending($p,$sid);
+    check($pending!==null&&$pending['decision']==='pending'&&$pending['script']===$script&&$pending['job_id']===null
+        &&westy_diag_session_get($p,1,$sid)['status']==='awaiting_approval',$case.' exact pending probe and session');
+    $saved=endpoint_terminal_alert_probe($p,$s,s4m_probe($p,$s,(int)$pending['id']));
+    check(westy_autonomy_effective($p,$s,'C4')['limits']['base']==='auto_notify'&&$saved['review']['review_available']===true
+        &&$saved['review']['decision']==='ordinary'&&!isset($saved['review']['rules']),$case.' base cap and available ordinary review under existing rules');
+    if($case==='D3'){
+        $card=tenant_query($p,"SELECT * FROM westy_queue_approvals WHERE tenant_id=? AND item_id=? AND session_id=? AND kind='probe' AND subject_id=?",
+            [1,$item['id'],$sid,$pending['id']])->fetch(PDO::FETCH_ASSOC);
+        check($card&&$card['status']==='pending'&&$card['script_sha256']===hash('sha256',$script)&&$card['job_id']===null,'D3 exact pending queue approval');
+    }
+    check((int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===0
+        &&(int)$p->query("SELECT COUNT(*) FROM ai_actions WHERE phase='reserved'")->fetchColumn()===0,$case.' no job or reservation');
+}
+
 // Replay a genuine old-format approval on an already reserved job. Keep the policy hash,
 // command, reviewer answer and live client level identical; only the review contract changes.
 $resetS4();$q=$startS1();
@@ -237,12 +322,11 @@ foreach(['pause_auto','stop_auto','pause_approved','expired'] as $case){
 // T25: deterministic daytime clock in the fixture, production recipe/dispatch code unchanged.
 $GLOBALS['s4_restart_clock']=strtotime('2026-09-17 18:00:00 UTC');
 check(!westy_repair_window_open($GLOBALS['s4_restart_clock']),'T25 positive daytime precondition');
-$recipeCase=static function(string $level)use($p,$resetS4):array{
-    $resetS4();$p->exec("UPDATE alerts SET status='resolved' WHERE id<>1");$p->exec("UPDATE alerts SET status='open',resolved_at=NULL WHERE id=1");
-    $p->exec("UPDATE agents SET agent_version='1.24.0' WHERE id=1");
-    $p->exec("UPDATE users SET westy_permission='auto' WHERE id=1");
+$recipeCase=static function(string $level)use($p,$resetS4,$startS1):array{
+    $resetS4();$p->exec("UPDATE alerts SET status='resolved' WHERE id<>1");$p->exec("UPDATE alerts SET status='open',opened_at=UTC_TIMESTAMP(),resolved_at=NULL WHERE id=1");
     $p->prepare('UPDATE client_autonomy_policies SET level_c1=? WHERE tenant_id=1 AND client_id=1')->execute([$level]);
-    $queue=westy_queue_start($p,1,[1],westy_workflow_uuid());westy_queue_tick($p);$item=queue_item($queue);
+    $queue=$startS1();$item=queue_item($queue);
+    check((int)$item['alert_id']===1&&westy_queue_is_automatic($p,$queue['id']),'T25 restart recipe was selected by automatic intake');
     $GLOBALS['CONFIG']['westy_repairs']['enabled']=true;
     return [$item,westy_workflow_alert($p,1)];
 };

@@ -28,7 +28,7 @@ test('S4 G1 one decision, fresh effective levels at each execution boundary', ()
   const prefix = body(stop, 'westy_client_policy_context');
   assert.ok(prefix.indexOf('FROM agents') < prefix.indexOf('FROM westy_diag_sessions'));
   assert.ok(prefix.indexOf('FROM westy_diag_sessions') < prefix.indexOf('FROM users'));
-  assert.ok(prefix.indexOf('FROM users') < prefix.indexOf('westy_queue_item_for_session('));
+  assert.match(prefix, /FROM users[\s\S]*westy_session_queue_source\([\s\S]*FROM westy_automatic_intake/);
   const reserve = body(read('portal/lib/endpoint_terminal_alert.php'), 'endpoint_terminal_alert_reserve_scoped');
   assert.ok(reserve.indexOf('westy_autonomy_probe_enabled(') < reserve.indexOf("$probe['decision']==='auto'"), 'approved probes also pass the hold check');
   assert.match(body(read('portal/lib/repair_execution.php'), 'repair_execution_session_authorized'), /westy_autonomy_probe_enabled\(\$pdo,\$s,\$probeRow\)/);
@@ -113,7 +113,7 @@ test('S4 G7 the owner approval binds both pinned unattended reviewer texts', () 
   const scope = /^const ENDPOINT_TERMINAL_AUTO_SCOPE=<<<'SCOPE'\n([^\n]+)\nSCOPE;$/m.exec(policy);
   assert.ok(prompt && scope, 'both complete literal values exist');
   const sha = value => crypto.createHash('sha256').update(value, 'utf8').digest('hex');
-  assert.equal(sha(prompt[1]), 'd1c5c7ce10b48d97f5d17c0eb042534203d08aeac1b4f0eddd050625f0e7f5ce');
+  assert.equal(sha(prompt[1]), 'fabc71cd36d6f01d671e99e80988652e38acf7deb1f4363c5e3f9ca732b9c641');
   assert.equal(sha(scope[1]), '046ffc9687735715ee15880701c5949b27e9debe341b43f2cb58e21e70988901');
 });
 
@@ -137,4 +137,30 @@ test('S4 G8 only automatic staff rules accept hold, and only the exact install c
   assert.match(decision, /\$base='prompt';[\s\S]*?if\(\$allowed&&\$automaticDiagnostics[\s\S]*?\$base='run';/);
   assert.match(decision, /return \$level==='auto_notify'\?westy_autonomy_review_gate\(\$base,\$review\):\$base/);
   assert.match(body(autonomy, 'westy_autonomy_review_gate'), /==='ordinary'&&[\s\S]*?\?'run':'prompt'/);
+});
+
+test('S4 G9 only a server-recorded automatic queue can raise the session base to auto', () => {
+  const stop = read('portal/lib/westy_stop.php');
+  const source = body(stop, 'westy_session_queue_source');
+  assert.match(source, /\$item=westy_queue_item_for_session\(\$pdo,\$sid\);\s*if\(\$item\)\{\s*\$queue=westy_queue_get\(\$pdo,\$item\['queue_id'\]\)/);
+  assert.match(source, /if\(\$queue===null\)return null;\s*if\(\(int\)\$queue\['tenant_id'\]!==tenant_require\(\)\)return 'unavailable';\s*\$source=westy_queue_is_automatic\(\$pdo,\$queue\['id'\]\)\?'automatic_queue':'personal';\s*return \(int\)\$queue\['user_id'\]===\(int\)\$session\['user_id'\]\?\$source:'unavailable';/);
+  assert.equal((source.match(/'automatic_queue'/g) || []).length, 1);
+  const prefix = body(stop, 'westy_client_policy_context');
+  assert.match(prefix, /\$source=null;[\s\S]*\$source=westy_session_queue_source\(\$pdo,\$session\);/);
+  assert.deepEqual([...prefix.matchAll(/\$source\s*=(?!=)\s*([^;]+);/g)].map(match => match[1]),
+    ['null', 'westy_session_queue_source($pdo,$session)', 'westy_autonomy_unqueued_source($pdo,$session)', 'null']);
+  assert.doesNotMatch(body(autonomy, 'westy_autonomy_unqueued_source'), /automatic_queue/);
+  assert.match(prefix, /return \['client_id'=>\$client,'source'=>\$source\];/);
+  assert.match(body(stop, 'westy_client_policy_read'), /\$context=westy_client_policy_context\([^)]+\);\s*return westy_client_policy_row\([^;]+\)\+\$context;/);
+  const effective = body(autonomy, 'westy_autonomy_effective');
+  assert.match(effective, /\$read=westy_client_policy_read\(\$pdo,\$session,true\)/);
+  assert.match(effective, /if\(westy_autonomy_level_for_source\(\$pdo,\$session,\$read\['source'\]\)==='auto'\)\{\s*\$result\['limits'\]\['base'\]=\$read\['source'\]==='automatic_queue'\?'auto':'auto_notify';\s*\}/);
+  assert.equal((effective.match(/\['base'\]\s*=/g) || []).length, 2);
+  assert.match(effective, /\$result\['limits'\]\['base'\]='propose';/);
+  assert.doesNotMatch(effective, /westy_(?:queue_|autonomy_unattended\(|session_queue_source\()/);
+
+  const insertsOrigin = /\b(?:INSERT(?:\s+(?:LOW_PRIORITY|DELAYED|HIGH_PRIORITY|IGNORE))*|REPLACE)\s+(?:INTO\s+)?`?westy_automatic_queue_origins\b/i;
+  const writers = files('portal').filter(file => /\.(?:php|sql)$/i.test(file)
+    && !/^portal\/(?:tests|config)\//.test(file) && insertsOrigin.test(read(file)));
+  assert.deepEqual(writers.sort(), ['portal/lib/westy_automatic_queue.php', 'portal/lib/westy_workflow_continuation.php']);
 });

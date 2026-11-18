@@ -35,7 +35,7 @@ function westy_stop_role(PDO $pdo,array $session):bool
  * the tenant/device transaction. Repeating this prefix in that transaction takes no new late locks.
  * The existing client ownership lock also precedes policy: settings take user -> client -> policy.
  */
-function westy_client_policy_context(PDO $pdo,array $session):?int
+function westy_client_policy_context(PDO $pdo,array $session,bool $readSource=false):array
 {
     $tid=tenant_require();
     // As in westy_autonomy_level(): a session array that names another MSP is refused; one that
@@ -50,20 +50,48 @@ function westy_client_policy_context(PDO $pdo,array $session):?int
     $client=$client===null?null:(int)$client;
     if($client!==null&&($client<1||!tenant_query($pdo,'SELECT id FROM clients WHERE tenant_id=? AND id=?',[$tid,$client])->fetchColumn()))
         throw new RuntimeException('Client policy client unavailable');
-    if($pdo->inTransaction()&&!empty($session['id'])){
+    if(($readSource||$pdo->inTransaction())&&!empty($session['id'])){
         $current=tenant_query($pdo,'SELECT * FROM westy_diag_sessions WHERE tenant_id=? AND id=?'.$lock,[$tid,$session['id']])->fetch(PDO::FETCH_ASSOC);
         if(!$current||(int)$current['agent_id']!==(int)$session['agent_id']||(int)$current['user_id']!==(int)$session['user_id'])
             throw new RuntimeException('Client policy session changed');
-        tenant_query($pdo,'SELECT id FROM users WHERE tenant_id=? AND id=?'.$lock,[$tid,$current['user_id']])->fetchColumn();
-        if($client!==null)tenant_query($pdo,'SELECT id FROM clients WHERE tenant_id=? AND id=?'.$lock,[$tid,$client])->fetchColumn();
-        $item=westy_queue_item_for_session($pdo,(int)$session['id']);
-        if($item)tenant_query($pdo,'SELECT status FROM westy_alert_queues WHERE tenant_id=? AND id=?'.$lock,[$tid,$item['queue_id']])->fetchColumn();
-        if(westy_policy_installed($pdo)){
-            if($item)westy_queue_is_automatic($pdo,$item['queue_id']);
-            tenant_query($pdo,'SELECT stopped FROM westy_automatic_intake WHERE tenant_id=?'.$lock,[$tid])->fetchColumn();
+        if($pdo->inTransaction()){
+            tenant_query($pdo,'SELECT id FROM users WHERE tenant_id=? AND id=?'.$lock,[$tid,$current['user_id']])->fetchColumn();
+            if($client!==null)tenant_query($pdo,'SELECT id FROM clients WHERE tenant_id=? AND id=?'.$lock,[$tid,$client])->fetchColumn();
         }
     }
-    return $client;
+    $source=null;
+    if($readSource||($pdo->inTransaction()&&!empty($session['id']))){
+        try{
+            $source=westy_session_queue_source($pdo,$session);
+            if($source===null&&$readSource)$source=westy_autonomy_unqueued_source($pdo,$session);
+            if($pdo->inTransaction()&&!empty($session['id'])&&westy_policy_installed($pdo))
+                tenant_query($pdo,'SELECT stopped FROM westy_automatic_intake WHERE tenant_id=?'.$lock,[$tid])->fetchColumn();
+        }catch(Throwable $e){
+            if(!$readSource||westy_stop_retryable_database_error($e))throw $e;
+            // Still read the client row: a readable Stop wins over an unknown source.
+            $source=null;
+        }
+    }
+    return ['client_id'=>$client,'source'=>$source];
+}
+
+/** Lock the session's item, queue and origin before judging queue ownership. Only the level
+ * reader accepts a supplied server-read queue before its first session is created.
+ */
+function westy_session_queue_source(PDO $pdo,array $session,?array $queue=null):?string
+{
+    $sid=(int)($session['id']??0);
+    if($queue===null&&$sid>0){
+        $item=westy_queue_item_for_session($pdo,$sid);
+        if($item){
+            $queue=westy_queue_get($pdo,$item['queue_id']);
+            if(!$queue)return 'unavailable';
+        }
+    }
+    if($queue===null)return null;
+    if((int)$queue['tenant_id']!==tenant_require())return 'unavailable';
+    $source=westy_queue_is_automatic($pdo,$queue['id'])?'automatic_queue':'personal';
+    return (int)$queue['user_id']===(int)$session['user_id']?$source:'unavailable';
 }
 
 /** The one row reader used by Stop, effective levels, settings and review hashes. Only a missing
@@ -85,9 +113,10 @@ function westy_client_policy_row(PDO $pdo,?int $client):array
         return ['client_id'=>$client,'row'=>null,'installed'=>false];
     }
 }
-function westy_client_policy_read(PDO $pdo,array $session):array
+function westy_client_policy_read(PDO $pdo,array $session,bool $readSource=false):array
 {
-    return westy_client_policy_row($pdo,westy_client_policy_context($pdo,$session));
+    $context=westy_client_policy_context($pdo,$session,$readSource);
+    return westy_client_policy_row($pdo,$context['client_id'])+$context;
 }
 function westy_stop_client(PDO $pdo,array $session):bool
 {

@@ -85,7 +85,7 @@ layout_header('Autonomy',$user);
 <form method="post" class="card">
 <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="revision" value="<?= e((string)$revision) ?>"><input type="hidden" name="action" value="levels">
 <h2>Kinds of work</h2>
-<p>These levels are for work Westy does by itself. In a technician's own chat, Westy always asks before running a command it wrote itself. Each action still needs the required access and an available computer, and stays within the action and spending limits.</p>
+<p>These levels are for work Westy does by itself. In a technician's own chat, Westy always asks before running a command it wrote itself. Westy also asks before running its own commands in a queue a person starts by hand. Each action still needs the required access and an available computer, and stays within the action and spending limits.</p>
 <div class="table-wrap"><table data-phone="stack"><thead><tr><th>Work</th><th>Saved level</th><th>Effective level</th></tr></thead><tbody>
 <?php foreach(client_autonomy_labels() as $class=>[$label,$meaning]):
     $column=westy_autonomy_columns()[$class];$stored=$row[$column]??westy_autonomy_defaults()[$class];$current=$effective[$class]; ?>

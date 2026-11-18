@@ -36,7 +36,8 @@ $s1SponsorPdo=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMO
 $s1SponsorPdo->exec("CREATE TABLE users(id INTEGER PRIMARY KEY,tenant_id INTEGER,role TEXT,is_active INTEGER);INSERT INTO users VALUES(9,7,'admin',1);
     CREATE TABLE westy_tenant_sponsors(tenant_id INTEGER PRIMARY KEY,user_id INTEGER,accepted_at TEXT,recorded_by INTEGER,audit_id INTEGER,revoked_at TEXT,revoked_by INTEGER,updated_at TEXT);
     CREATE TABLE audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT,action TEXT);
-    CREATE TABLE westy_diag_sessions(id INTEGER,tenant_id INTEGER,workflow_key TEXT);INSERT INTO westy_diag_sessions VALUES(10,7,'fixture');
+    CREATE TABLE westy_diag_sessions(id INTEGER,tenant_id INTEGER,agent_id INTEGER,user_id INTEGER,workflow_key TEXT);
+    INSERT INTO westy_diag_sessions VALUES(10,7,71,9,'fixture');
     CREATE TABLE westy_alert_workflows(tenant_id INTEGER,session_id INTEGER)");
 function tenant_query(PDO $p,string $sql,array $params):PDOStatement{
     global $s1SponsorPdo;$q=$s1SponsorPdo->prepare($sql);$q->execute($params);return $q;

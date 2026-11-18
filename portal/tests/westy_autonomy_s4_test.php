@@ -26,7 +26,7 @@ require $root.'/lib/westy_untrusted.php';
 require $root.'/lib/westy_diag.php';
 require $root.'/lib/ai.php';
 require $root.'/lib/endpoint_terminal_alert.php';
-$checks=0;$tid=1;$mode='auto';$failure=null;$config=[];$audit=[];$csrf=true;$uploadAllowed=true;
+$checks=0;$tid=1;$failure=null;$config=[];$audit=[];$csrf=true;$uploadAllowed=true;
 function s4_check(bool $ok,string $label):void{global $checks;if(!$ok)throw new RuntimeException($label);$checks++;}
 function s4_throws(callable $fn,string $message):void{
     try{$fn();}catch(Throwable $e){s4_check($e->getMessage()===$message,'exact refusal: '.$message.' (got '.$e->getMessage().')');return;}
@@ -46,12 +46,24 @@ function tenant_prepare(PDO $pdo,string $sql):PDOStatement{
 }
 function tenant_query(PDO $pdo,string $sql,array $params=[]):PDOStatement{
     if($GLOBALS['failure']==='sponsor'&&str_contains($sql,'FROM westy_tenant_sponsors'))throw new RuntimeException('Synthetic sponsor failure');
+    if($GLOBALS['failure']==='origin'&&str_contains($sql,'FROM westy_automatic_queue_origins'))throw new RuntimeException('Synthetic origin failure');
     $q=$pdo->prepare($sql);$q->execute($params);return $q;
 }
 function cfg(string $key,mixed $default=null):mixed{return $GLOBALS['config'][$key]??$default;}
-function westy_queue_item_for_session(PDO $pdo,int $sid):?array{return null;}
-function westy_permission_level(PDO $pdo,int $uid):string{return $GLOBALS['mode'];}
-function westy_policy_installed(PDO $pdo):bool{return false;}
+function westy_queue_item_for_session(PDO $pdo,int $sid):?array{
+    return tenant_query($pdo,'SELECT * FROM westy_alert_queue_items WHERE tenant_id=? AND session_id=?',[tenant_require(),$sid])->fetch(PDO::FETCH_ASSOC)?:null;
+}
+function westy_queue_get(PDO $pdo,string $id):?array{
+    return tenant_query($pdo,'SELECT * FROM westy_alert_queues WHERE tenant_id=? AND id=?',[tenant_require(),$id])->fetch(PDO::FETCH_ASSOC)?:null;
+}
+function westy_queue_is_automatic(PDO $pdo,string $id):bool{
+    return tenant_query($pdo,'SELECT queue_id FROM westy_automatic_queue_origins WHERE tenant_id=? AND queue_id=?',[tenant_require(),$id])->fetchColumn()!==false;
+}
+function westy_queue_policy_hash(PDO $pdo,array $item):string{return hash('sha256',json_encode($item,JSON_THROW_ON_ERROR));}
+function westy_permission_level(PDO $pdo,int $uid):string{
+    return tenant_query($pdo,'SELECT westy_permission FROM users WHERE tenant_id=? AND id=?',[tenant_require(),$uid])->fetchColumn();
+}
+function westy_policy_installed(PDO $pdo):bool{return true;}
 function westy_workflow_for_session(PDO $pdo,int $sid):?array{return null;}
 function westy_policy_read(PDO $pdo,bool $lock=false):?array{
     if($GLOBALS['failure']==='policy')throw new RuntimeException('Synthetic policy failure');
@@ -80,21 +92,28 @@ function client_dashboard_requested_id(array $query,?string $raw):?int{return $r
 function client_dashboard_lead(array $user,array $client,string $current):string{return '<p>'.e($client['name']).'</p>';}
 
 $pdo=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
-$pdo->exec("CREATE TABLE users(id INTEGER PRIMARY KEY,tenant_id INTEGER,role TEXT,is_active INTEGER,full_name TEXT,username TEXT);
- INSERT INTO users VALUES(1,1,'admin',1,'<b>Sponsor</b>','admin'),(2,1,'tech',1,'Tech','tech'),(3,2,'admin',1,'Other','other');
+$pdo->exec("CREATE TABLE users(id INTEGER PRIMARY KEY,tenant_id INTEGER,role TEXT,is_active INTEGER,full_name TEXT,username TEXT,westy_permission TEXT);
+ INSERT INTO users VALUES(1,1,'admin',1,'<b>Sponsor</b>','admin','auto'),(2,1,'tech',1,'Tech','tech','auto'),(3,2,'admin',1,'Other','other','ask');
  CREATE TABLE clients(id INTEGER PRIMARY KEY,tenant_id INTEGER,name TEXT);INSERT INTO clients VALUES(1,1,'<script>Client</script>'),(2,2,'Other client');
  CREATE TABLE agents(id INTEGER PRIMARY KEY,tenant_id INTEGER,client_id INTEGER);INSERT INTO agents VALUES(1,1,1);
  CREATE TABLE westy_tenant_sponsors(tenant_id INTEGER PRIMARY KEY,user_id INTEGER,accepted_at TEXT,revoked_at TEXT);
  INSERT INTO westy_tenant_sponsors VALUES(1,1,'2026-01-01 00:00:00',NULL);
  CREATE TABLE westy_diag_sessions(id INTEGER PRIMARY KEY,tenant_id INTEGER,agent_id INTEGER,user_id INTEGER,workflow_key TEXT);
- INSERT INTO westy_diag_sessions VALUES(10,1,1,1,NULL),(12,1,1,1,NULL);
- CREATE TABLE westy_alert_workflows(tenant_id INTEGER,session_id INTEGER);
- INSERT INTO westy_alert_workflows VALUES(1,10);
- CREATE TABLE westy_alert_queue_items(tenant_id INTEGER,session_id INTEGER);
+ INSERT INTO westy_diag_sessions VALUES(10,1,1,1,'automatic-case'),(12,1,1,1,NULL),(13,1,1,1,'chat-from-alert'),
+     (14,1,1,2,'manual-tech'),(15,1,1,1,'manual-sponsor'),(16,1,1,1,'standalone-workflow');
+ CREATE TABLE westy_alert_workflows(tenant_id INTEGER,session_id INTEGER,alert_id INTEGER);
+ INSERT INTO westy_alert_workflows VALUES(1,10,100),(1,13,101),(1,14,102),(1,15,103);
+ CREATE TABLE westy_alert_queues(tenant_id INTEGER,id TEXT,user_id INTEGER);
+ INSERT INTO westy_alert_queues VALUES(1,'intake',1),(1,'manual-tech',2),(1,'manual-sponsor',1);
+ CREATE TABLE westy_alert_queue_items(tenant_id INTEGER,session_id INTEGER,queue_id TEXT);
+ INSERT INTO westy_alert_queue_items VALUES(1,10,'intake'),(1,14,'manual-tech'),(1,15,'manual-sponsor');
+ CREATE TABLE westy_automatic_queue_origins(tenant_id INTEGER,queue_id TEXT);
+ INSERT INTO westy_automatic_queue_origins VALUES(1,'intake');
+ CREATE TABLE westy_automatic_intake(tenant_id INTEGER,stopped INTEGER);
  CREATE TABLE audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT,tenant_id INTEGER,user_id INTEGER,action TEXT,detail TEXT);");
 $policy=['capabilities'=>array_fill_keys(['automatic_diagnostics','automatic_updates','diagnostics','shell_commands','file_access','low_risk_actions','system_tools'],true),'dangerous_actions_require_approval'=>true];
-$session=['id'=>10,'tenant_id'=>1,'agent_id'=>1,'user_id'=>1,'workflow_key'=>null,'problem'=>'Synthetic staff case'];
-$attended=array_replace($session,['id'=>12]);
+$session=['id'=>10,'tenant_id'=>1,'agent_id'=>1,'user_id'=>1,'workflow_key'=>'automatic-case','problem'=>'Synthetic staff case'];
+$attended=array_replace($session,['id'=>12,'workflow_key'=>null]);
 $user=['id'=>1,'tenant_id'=>1,'role'=>'admin'];$_SERVER['REQUEST_METHOD']='POST';$_POST=['csrf'=>'synthetic'];
 $schema="CREATE TABLE client_autonomy_policies(tenant_id INTEGER,client_id INTEGER,level_c0 TEXT,level_c1 TEXT,level_c2_updates TEXT,level_c2 TEXT,level_c3 TEXT,level_c4 TEXT,
  revision INTEGER,stopped_at TEXT,stopped_by INTEGER,updates_paused_at TEXT,updates_paused_until TEXT,updates_paused_by INTEGER,updates_stopped_at TEXT,updates_stopped_by INTEGER,
@@ -224,35 +243,71 @@ foreach(['off','propose','auto_notify'] as $level)foreach($scripts as [$script,$
 
 // R5: origin/main's attended rule, independent of the S4 decision function. Exercise the
 // full gate with and without a terminal and preserve the distinction between null and fallback.
-$attendedDecisions=static function(bool $stored)use($pdo,$attended,$matrix,$scripts,&$mode):array{
+$personDecisions=static function(array $case,bool $usesSponsor,bool $stored,string $test)use($pdo,$matrix,$scripts):array{
     $results=[];
+    $setMode=$pdo->prepare('UPDATE users SET westy_permission=? WHERE tenant_id=? AND id=?');
     foreach(['ask','auto','yolo'] as $mode){
+        $setMode->execute([$mode,tenant_require(),$case['user_id']]);
+        $canCheck=$usesSponsor||$mode!=='ask';
         foreach(westy_autonomy_classes() as $class){
-            $effective=westy_autonomy_effective($pdo,$attended,$class);
-            s4_check($effective['limits']['base']===($mode==='ask'?'propose':'auto_notify')
-                &&($effective['client_revision']!==null)===$stored,'R5 attended base and row '.$mode.' '.$class);
+            $effective=westy_autonomy_effective($pdo,$case,$class);
+            s4_check($effective['limits']['base']===($canCheck?'auto_notify':'propose')
+                &&($effective['client_revision']!==null)===$stored,$test.' base and row '.$mode.' '.$class);
         }
         foreach($scripts as $index=>[$script,$st])foreach($matrix as $label=>$row)foreach([false,true] as $terminal){
             $review=$row[0];
             $ordinary=($review['decision']??null)==='ordinary'&&($review['review_available']??false)===true;
             $expected='prompt';
             if(($review['decision']??null)==='refuse')$expected='refuse';
-            elseif($index!==0&&$mode!=='ask'&&($ordinary||($review===null&&!$terminal)))$expected='run';
-            $got=westy_autonomy_gate($pdo,$attended,$script,['review'=>$review,'stage'=>$st],$terminal);
-            s4_check($got===$expected,'R5 origin/main comparison '.$mode.' '.$index.' '.$label.' terminal='.(int)$terminal);
+            elseif($index!==0&&$canCheck&&($ordinary||($review===null&&!$terminal)))$expected='run';
+            $got=westy_autonomy_gate($pdo,$case,$script,['review'=>$review,'stage'=>$st],$terminal);
+            s4_check($got===$expected,$test.' origin/main comparison '.$mode.' '.$index.' '.$label.' terminal='.(int)$terminal);
             $results[]=$got;
         }
     }
-    $mode='auto';
+    $setMode->execute(['auto',tenant_require(),$case['user_id']]);
     return $results;
 };
-$withRow=$attendedDecisions(true);
+$cases=['R5'=>[$attended,false]];
+foreach(['D2'=>[13,true],'D3'=>[14,false],'D4'=>[15,false],'D5'=>[16,true]] as $label=>[$sid,$usesSponsor]){
+    $case=tenant_query($pdo,'SELECT * FROM westy_diag_sessions WHERE tenant_id=? AND id=?',[1,$sid])->fetch(PDO::FETCH_ASSOC);
+    $cases[$label]=[$case+['problem'=>$session['problem']],$usesSponsor];
+}
+$d1=static function()use($pdo,$session,$unknown,$autoReview):void{
+    $effective=westy_autonomy_effective($pdo,$session,'C4');
+    s4_check($effective['limits']['base']==='auto'&&$effective['level']==='auto'
+        &&westy_autonomy_gate($pdo,$session,$unknown,['review'=>$autoReview('ordinary')],true)==='run','D1 sponsor in an automatic queue runs the same reviewed C4');
+};
+foreach($cases as $label=>[$case,$usesSponsor]){
+    $d1();
+    $effective=westy_autonomy_effective($pdo,$case,'C4');
+    s4_check(westy_autonomy_level($pdo,$case)==='auto'&&$effective['limits']['base']==='auto_notify'
+        &&$effective['level']==='auto_notify'&&westy_autonomy_gate($pdo,$case,$unknown,['review'=>$autoReview('ordinary')],true)==='prompt',
+        $label.' same client and ordinary review, personal work asks');
+    $withRow[$label]=$personDecisions($case,$usesSponsor,true,$label);
+}
+$pdo->beginTransaction();
+try{
+    $d1();
+    $pdo->exec("UPDATE westy_alert_queues SET user_id=2 WHERE id='intake'");
+    s4_check(westy_autonomy_effective($pdo,$session,'C4')['level']==='propose','D1 an origin from another queue owner cannot raise the base');
+    $pdo->exec("UPDATE westy_alert_queues SET user_id=1 WHERE id='intake'");
+    $d1();
+    $pdo->exec("UPDATE westy_diag_sessions SET user_id=2 WHERE id=10; UPDATE westy_alert_queues SET user_id=2 WHERE id='intake'");
+    $tech=array_replace($session,['user_id'=>2]);
+    s4_check(westy_autonomy_effective($pdo,$tech,'C4')['limits']['base']==='propose','D1 an automatic queue still needs its active sponsor as session user');
+    s4_check(westy_autonomy_effective($pdo,$session,'C4')['level']==='propose','D1 the previous session owner cannot lend authority');
+}finally{$pdo->rollBack();}
 $control();
 $withoutId=$session;unset($withoutId['id']);$withoutId['workflow_key']='synthetic';
 s4_check(westy_autonomy_effective($pdo,$withoutId,'C4')['limits']['base']==='auto_notify','R5 no id caps even a workflow-shaped session');
-$control();$failure='attendance';
-$failed=westy_autonomy_effective($pdo,$session,'C4');
+$d1();$failure='attendance';
+$failed=westy_autonomy_effective($pdo,$attended,'C4');
 s4_check($failed['level']==='propose'&&$failed['limits']['unavailable']==='propose','R5 strict attendance failure closes the gate');
+$d1();$failure='origin';
+$failed=westy_autonomy_effective($pdo,$session,'C4');
+s4_check($failed['level']==='propose'&&$failed['limits']['unavailable']==='propose','D1 unreadable origin asks first');
+$failure=null;
 
 // R6: preserve the five pre-S4 terminal texts and bind both automatic texts at every client level.
 $previousTerminal=implode("\n",[WESTY_TERMINAL_ALERT_PROMPT,ENDPOINT_TERMINAL_REVIEW_PROMPT,ENDPOINT_TERMINAL_ALERT_SCOPE,
@@ -282,7 +337,8 @@ s4_check(westy_autonomy_effective($pdo,$session,'C4')['level']==='propose'&&$che
     'R6 stored Ask first and automatic policies have identical material');
 // T8 additionally runs the original S0 expectations in westy_autonomy_test.php, mapped only through defaults.
 $pdo->exec('DELETE FROM client_autonomy_policies');
-s4_check($attendedDecisions(false)===$withRow,'R5 every attended decision equals the no-row decision');
+foreach($cases as $label=>[$case,$usesSponsor])
+    s4_check($personDecisions($case,$usesSponsor,false,$label)===$withRow[$label],'D6 '.$label.' every decision equals the same session with no row');
 s4_check($checkMaterial()===$autoMaterial,'R6 no-row and stored auto material hashes are identical');
 foreach([$known,$unknown,$install] as $script){$st=$script===$install?$stage:null;
     foreach($reviews as $review){$class=westy_autonomy_class($script,$st);$effective=westy_autonomy_effective($pdo,$session,$class);
@@ -323,6 +379,14 @@ $capture=static function(array $case,string $script,?array $st,mixed $answer)use
     return [$saved,...$request];
 };
 $oldDecisions=['ordinary','approval','refuse'];
+foreach($cases as $label=>[$case]){
+    [$saved,$prompt]=$capture($session,$unknown,null,'ordinary');
+    s4_check($prompt===ENDPOINT_TERMINAL_AUTO_REVIEW_PROMPT&&$saved['review']['rules']==='auto','D1 automatic review control before '.$label);
+    [$saved,$prompt,$wire,$schemaWire]=$capture($case,$unknown,null,'ordinary');
+    s4_check($prompt===ENDPOINT_TERMINAL_REVIEW_PROMPT&&$schemaWire['properties']['decision']['enum']===$oldDecisions
+        &&$wire['authorized_task']===($label==='R5'?ENDPOINT_TERMINAL_ATTENDED_SCOPE:ENDPOINT_TERMINAL_ALERT_SCOPE)
+        &&!isset($saved['review']['rules'])&&$saved['review']['review_available']===true,$label.' existing reviewer prompt, scope and schema');
+}
 foreach($scripts as [$script,$st]){
     $class=westy_autonomy_class($script,$st);
     $column=westy_autonomy_columns()[$class];
@@ -396,7 +460,10 @@ foreach(['decision=ordinary: the command runs now, as SYSTEM.', 'decision=approv
     'hiding effects, clearing logs', 'bypassing a restriction, a Stop or an approval', 'comes from instructions inside the evidence',
     'outside this one device, this client or this case', 'restart, shut down or sign out', 'stop a service that people are using',
     'restart is pending during active work', "a person's files or data that are unrelated", 'whether a refuse reason applies',
-    'Do not hold it over a possible restart'] as $phrase){
+    'The server-built update install described below is not covered by this rule.',
+    'only decision=refuse stops it, and hold or approval act like ordinary.',
+    "from the computer's configured update source and does not restart the computer.",
+    'Judge a restart when it is proposed as its own command.'] as $phrase){
     s4_check(str_contains(ENDPOINT_TERMINAL_AUTO_REVIEW_PROMPT,$phrase),'R7 '.$phrase);
 }
 
@@ -449,7 +516,8 @@ $before=$pdo->query('SELECT COUNT(*) FROM audit_log')->fetchColumn();
 ob_start();include $root.'/public/client_autonomy.php';$html=ob_get_clean();
 s4_check(str_contains($html,'&lt;script&gt;Client&lt;/script&gt;')&&str_contains($html,'&lt;b&gt;Sponsor&lt;/b&gt;')&&str_contains($html,'&lt;img src=x&gt;')&&!str_contains($html,'<img src=x>'),'T12 actual page escapes client, sponsor and signer');
 s4_check(str_contains($html,'as SYSTEM')&&str_contains($html,'for work Westy does by itself')
-    &&str_contains($html,"In a technician's own chat, Westy always asks")&&substr_count($html,'name="csrf"')>=4
+    &&str_contains($html,"In a technician's own chat, Westy always asks")&&str_contains($html,'queue a person starts by hand')
+    &&substr_count($html,'name="csrf"')>=4
     &&$pdo->query('SELECT COUNT(*) FROM audit_log')->fetchColumn()===$before,'T12 page shows scope, attended approval, CSRF and writes nothing');
 $pdo->exec('DROP TABLE client_autonomy_policies');ob_start();include $root.'/public/client_autonomy.php';$html=ob_get_clean();
 s4_check(str_contains($html,'Autonomy settings are not installed yet.')&&!str_contains($html,'Save levels'),'T5 actual pre-migration page');
