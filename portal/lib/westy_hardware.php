@@ -601,6 +601,7 @@ function mp_hw_refresh_staff_status(PDO $pdo, string $id, ?callable $sender = nu
 function mp_hw_tick(PDO $pdo): void
 {
     if(!mp_hw_available($pdo))return;
+    $callerTransaction = $pdo->inTransaction();
     $noticeState = "JSON_EXTRACT(current_status_json,'$.notice.state')";
     $staffNext = "JSON_EXTRACT(current_status_json,'$.staff_status.next_check_at')";
     if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
@@ -629,7 +630,8 @@ function mp_hw_tick(PDO $pdo): void
             if ($row['staff_due'] !== null) mp_hw_refresh_staff_status($pdo, $row['finding_key']);
             elseif ($row['delivery_state'] === 'accepted') mp_hw_refresh_status($pdo, $row['finding_key']);
             else mp_hw_deliver($pdo, $row['finding_key']);
-        } catch (Throwable) {
+        } catch (Throwable $error) {
+            if ($callerTransaction && $error instanceof WestyCaseLogTransactionLost) throw $error;
             error_log('[westy-hardware] handoff_unavailable');
         }
     }

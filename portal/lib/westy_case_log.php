@@ -8,6 +8,16 @@ require_once __DIR__.'/repair_recipes.php';
 const WESTY_CASE_LOG_FLAGS = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR;
 const WESTY_CASE_LOG_GAP_SUMMARY = 'A workflow update was sent before the log could record it.';
 
+final class WestyCaseLogTransactionLost extends PDOException
+{
+    public function __construct(Throwable $previous)
+    {
+        parent::__construct('case_log_transaction_lost', 0, $previous);
+        // Queue and repair already propagate SQLSTATE 40001 to the owner. The cause keeps its native code.
+        $this->code = '40001';
+    }
+}
+
 function westy_case_log_json(mixed $value): string { return json_encode($value, WESTY_CASE_LOG_FLAGS); }
 function westy_case_log_genesis(string $case): string { return hash('sha256', "milepost-westy-case-log-v1\n".$case); }
 
@@ -76,6 +86,8 @@ function westy_case_log_verify(string $case,array $rows,?int $sealedSeq=null,?st
             if (!hash_equals($prev,(string)$row['entry_sha256'])) return false;
             if ($n===$sealedSeq) $atSeal=$prev;
         }
+    } catch (WestyCaseLogTransactionLost $lost) {
+        throw $lost;
     } catch (Throwable $invalidRow) { return false; }
     return $sealedSeq===null?$seal===null:($atSeal!==null && is_string($seal) && hash_equals($atSeal,$seal));
 }
@@ -133,17 +145,28 @@ function westy_case_log_error(string $operation): void
     if (!isset($seen[$operation])) { $seen[$operation]=true; error_log('[milepost] case_log_'.$operation.'_unavailable'); }
 }
 
+/** Inside a transaction, let the savepoint decide whether a lock timeout was statement-only. */
+function westy_case_log_check_failure(PDO $pdo, Throwable $error): void
+{
+    if ($error instanceof WestyCaseLogTransactionLost || !$pdo->inTransaction()
+        || ($error instanceof PDOException && in_array((int)($error->errorInfo[1] ?? 0), [1205, 1213], true))) {
+        throw $error;
+    }
+}
+
 /** Also probe the additive columns: a partly applied migration must not affect real work. */
 function westy_case_log_available(PDO $pdo): bool
 {
     static $cache=null;$cache??=new WeakMap();
     if (isset($cache[$pdo])) return $cache[$pdo];
+    $inTransaction = $pdo->inTransaction();
     try {
         tenant_query($pdo,'SELECT seq,entry_sha256 FROM westy_case_log_entries WHERE tenant_id=? LIMIT 0',[tenant_require()]);
         tenant_query($pdo,'SELECT payload FROM westy_case_log_outbox WHERE tenant_id=? LIMIT 0',[tenant_require()]);
         tenant_query($pdo,'SELECT log_sha256,log_sealed_seq,log_sealed_at,qa_state FROM westy_alert_workflows WHERE tenant_id=? LIMIT 0',[tenant_require()]);
         return $cache[$pdo]=true;
     } catch (PDOException $e) {
+        if ($inTransaction) westy_case_log_check_failure($pdo, $e);
         if (in_array($e->errorInfo[1]??0,[1146,1054],true) || ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'
             && (str_contains($e->getMessage(),'no such table') || str_contains($e->getMessage(),'no such column')))) return $cache[$pdo]=false;
         westy_case_log_error('schema');
@@ -158,28 +181,58 @@ function westy_case_log_case(PDO $pdo,string $case,bool $lock=false): ?array
         [tenant_require(),$case])->fetch(PDO::FETCH_ASSOC)?:null;
 }
 
-/** Savepoints isolate S5 failures from a caller's claim, result, repair or handoff transaction. */
+/** Only a successful savepoint recovery allows the owner to keep using its transaction. */
 function westy_case_log_atomic(PDO $pdo,string $operation,callable $fn): mixed
 {
-    $own=false;$save=null;
+    $own = !$pdo->inTransaction();
+    $save = null;
     try {
-        if (!westy_case_log_available($pdo)) return null;
-        $own=!$pdo->inTransaction();
-        if ($own) $pdo->beginTransaction();
-        else { static $next=0;$save='westy_log_'.++$next;$pdo->exec('SAVEPOINT '.$save); }
-        $result=$fn();
-        if ($own) $pdo->commit(); else $pdo->exec('RELEASE SAVEPOINT '.$save);
+        if ($own) {
+            if (!westy_case_log_available($pdo)) return null;
+            if (!$pdo->beginTransaction()) throw new RuntimeException('case_log_begin');
+            $result = $fn();
+            if (!$pdo->commit()) throw new RuntimeException('case_log_commit');
+            return $result;
+        }
+
+        static $next = 0;
+        $name = 'westy_log_'.++$next;
+        if ($pdo->exec('SAVEPOINT '.$name) === false) throw new RuntimeException('case_log_savepoint');
+        $save = $name;
+        $result = westy_case_log_available($pdo) ? $fn() : null;
+        if ($pdo->exec('RELEASE SAVEPOINT '.$save) === false || !$pdo->inTransaction()) throw new RuntimeException('case_log_release');
         return $result;
-    } catch (Throwable $e) {
+    } catch (Throwable $error) {
+        if ($error instanceof WestyCaseLogTransactionLost) {
+            if (!$own) throw $error;
+        } else {
+            westy_case_log_error($operation);
+        }
+        if ($own) {
+            try {
+                if ($pdo->inTransaction()) $pdo->rollBack();
+            } catch (Throwable) { /* The operation already emitted its fixed diagnostic. */ }
+            return null;
+        }
+
+        // InnoDB has already rolled the whole transaction back on 1213, even if PDO still reports it open.
+        $deadlock = $error instanceof PDOException && (int)($error->errorInfo[1] ?? 0) === 1213;
         try {
-            if ($pdo->inTransaction()) {
-                if ($own) $pdo->rollBack();
-                elseif ($save!==null) { $pdo->exec('ROLLBACK TO SAVEPOINT '.$save);$pdo->exec('RELEASE SAVEPOINT '.$save); }
+            if (!$deadlock && $save !== null && $pdo->inTransaction()
+                && $pdo->exec('ROLLBACK TO SAVEPOINT '.$save) !== false
+                && $pdo->exec('RELEASE SAVEPOINT '.$save) !== false && $pdo->inTransaction()) {
+                return null;
             }
-        } catch (Throwable $rollback) { westy_case_log_error('rollback'); }
-        westy_case_log_error($operation);
-        return null;
+        } catch (Throwable) { /* Keep the original failure as the cause. */ }
+        throw new WestyCaseLogTransactionLost($error);
     }
+}
+
+/** Protect a borrowed transaction during hook preflight reads. Standalone reads stay in autocommit. */
+function westy_case_log_read(PDO $pdo, string $operation, callable $read): mixed
+{
+    if ($pdo->inTransaction()) return westy_case_log_atomic($pdo, $operation, $read);
+    return westy_case_log_available($pdo) ? $read() : null;
 }
 
 /** Internal options come only from source rows or the current trusted scope, never model fields. */
@@ -199,6 +252,7 @@ function westy_case_log_actor(PDO $pdo,array $opts): array
         $key = tenant_query($pdo,'SELECT actor_key FROM ai_staff_members WHERE tenant_id=? AND id=?',[$tid,$memberId])->fetchColumn();
         return ['actor_type'=>'ai_staff','ai_staff_id'=>(int)$memberId,'user_id'=>null,'actor_key'=>westy_case_log_actor_key($key,'ai_staff')];
     } catch (PDOException | InvalidArgumentException $unavailableIdentity) {
+        westy_case_log_check_failure($pdo, $unavailableIdentity);
         return $system;
     }
 }
@@ -218,7 +272,7 @@ function westy_case_log_step(PDO $pdo,string $caseId,string $stepKey,string $kin
         if ($seq===501) { $stepKey='log:full';$kind='note';$summary='The work log is full. Further evidence remains in the original records.';$opts=['system'=>true]; }
         $actor=westy_case_log_actor($pdo,$opts);
         // A failed identity read can end an InnoDB transaction. Never append after losing its case lock.
-        if (!$pdo->inTransaction()) return null;
+        if (!$pdo->inTransaction()) throw new RuntimeException('case_log_actor_transaction_ended');
         if ($kind==='decision' && $actor['actor_type']==='user' && isset($opts['named_summary'])) $summary=$opts['named_summary'];
         $entry=westy_case_log_material($kind,$summary,$opts)+$actor;
         westy_case_log_actor_key($entry['actor_key'],$entry['actor_type']);
@@ -398,7 +452,7 @@ function westy_case_log_seal(PDO $pdo,array $w): ?bool
             }
         } catch (PDOException $unavailableRoster) {
             // Keep the checkpoint as Milepost when its Scribe cannot be read.
-            if (!$pdo->inTransaction()) return false;
+            westy_case_log_check_failure($pdo, $unavailableRoster);
         }
         $checkpoint='seal:'.$w['remote_version'].':'.$sourceSeq;
         westy_case_log_step($pdo,$w['id'],$checkpoint,'note','Work log checkpoint recorded.',$opts);
@@ -417,8 +471,7 @@ function westy_case_log_seal(PDO $pdo,array $w): ?bool
 /** Called only after a validated receipt has been cached; idempotent on repeated status receipts. */
 function westy_case_log_received(PDO $pdo,array $w,?array $v1Receipt=null): void
 {
-    if (!westy_case_log_available($pdo)) return;
-    $fresh=westy_case_log_case($pdo,(string)$w['id']);
+    $fresh=westy_case_log_read($pdo,'received',static fn()=>westy_case_log_case($pdo,(string)$w['id']));
     if (!$fresh) return;
     if ($v1Receipt !== null) westy_case_log_record_gap($pdo,$fresh,$v1Receipt);
     if ($fresh['remote_state']==='human_owned') westy_case_log_step($pdo,$fresh['id'],'handoff:'.$fresh['remote_version'],'handoff','A technician owns this case.',
@@ -454,13 +507,16 @@ function westy_case_log_tick(PDO $pdo,int $limit=5,?callable $sender=null): int
 {
     $sent=0;
     try {
-        if (!westy_case_log_available($pdo)) return 0;
+        $cases=westy_case_log_read($pdo,'tick',static fn()=>westy_case_log_recovery_cases($pdo));
+        if ($cases===null) return 0;
         $limit=max(0,min(5,$limit));
-        foreach (westy_case_log_recovery_cases($pdo) as $w) westy_case_log_received($pdo,$w);
+        foreach ($cases as $w) westy_case_log_received($pdo,$w);
         for ($i=0;$i<$limit;$i++) {
             if (westy_case_log_deliver($pdo,$sender)!==true) break;
             $sent++;
         }
+    } catch (WestyCaseLogTransactionLost $lost) {
+        throw $lost;
     } catch (Throwable $e) { westy_case_log_error('tick'); }
     return $sent;
 }
@@ -539,7 +595,10 @@ function westy_case_log_deliver(PDO $pdo,?callable $sender=null,?int $now=null):
         if ($o['state']!=='pending' || ($o['next_attempt_at']!==null && $o['next_attempt_at']>$at)) return false;
         $q=json_decode($o['payload'],true,32,JSON_THROW_ON_ERROR);$r=[];
         try { $r=$w && $w['ticket_id']!==null?($sender??'westy_case_log_send')($o['payload']):['ok'=>false,'error'=>'workflow_not_found','http_status'=>409]; }
-        catch (Throwable $transport) { $r=['ok'=>false,'error'=>'transport_failed']; }
+        catch (Throwable $transport) {
+            westy_case_log_check_failure($pdo, $transport);
+            $r=['ok'=>false,'error'=>'transport_failed'];
+        }
         $prior=tenant_query($pdo,"SELECT receipt_json FROM westy_case_log_outbox WHERE tenant_id=? AND case_id=? AND id<? AND action='log' AND state='sent' ORDER BY id DESC LIMIT 1",[$tid,$o['case_id'],$o['id']])->fetchColumn();
         $seal=$prior?json_decode($prior,true,32,JSON_THROW_ON_ERROR)['log_sha256']:null;
         if ($w && is_array($r) && westy_case_log_receipt_valid($q,$r,(int)$w['ticket_id'],$seal)) {
@@ -596,21 +655,24 @@ function westy_case_qa_enqueue(PDO $pdo,array $w,string $verdict,string $reasonC
 function westy_case_log_timeline(PDO $pdo,int $session): ?array
 {
     try {
-        if (!westy_case_log_available($pdo)) return null;
-        $s=tenant_query($pdo,'SELECT workflow_key FROM westy_diag_sessions WHERE tenant_id=? AND id=?',[tenant_require(),$session])->fetch(PDO::FETCH_ASSOC);
-        if (!$s || !$s['workflow_key']) return null;
-        $rows=westy_case_log_rows($pdo,$s['workflow_key']);$w=westy_case_log_case($pdo,$s['workflow_key']);
-        $seq=isset($w['log_sealed_seq'])?(int)$w['log_sealed_seq']:null;$seal=$w['log_sha256']??null;
-        if ($w===null) {
-            $raw=tenant_query($pdo,"SELECT payload FROM westy_case_log_outbox WHERE tenant_id=? AND case_id=? AND action='log' ORDER BY last_seq DESC LIMIT 1",
-                [tenant_require(),$s['workflow_key']])->fetchColumn();
-            if (is_string($raw)) {
-                $checkpoint=json_decode($raw,true,32,JSON_THROW_ON_ERROR);
-                $seq=$checkpoint['sealed_seq'];$seal=$checkpoint['log_sha256'];
+        return westy_case_log_read($pdo,'timeline',static function()use($pdo,$session):?array {
+            $s=tenant_query($pdo,'SELECT workflow_key FROM westy_diag_sessions WHERE tenant_id=? AND id=?',[tenant_require(),$session])->fetch(PDO::FETCH_ASSOC);
+            if (!$s || !$s['workflow_key']) return null;
+            $rows=westy_case_log_rows($pdo,$s['workflow_key']);$w=westy_case_log_case($pdo,$s['workflow_key']);
+            $seq=isset($w['log_sealed_seq'])?(int)$w['log_sealed_seq']:null;$seal=$w['log_sha256']??null;
+            if ($w===null) {
+                $raw=tenant_query($pdo,"SELECT payload FROM westy_case_log_outbox WHERE tenant_id=? AND case_id=? AND action='log' ORDER BY last_seq DESC LIMIT 1",
+                    [tenant_require(),$s['workflow_key']])->fetchColumn();
+                if (is_string($raw)) {
+                    $checkpoint=json_decode($raw,true,32,JSON_THROW_ON_ERROR);
+                    $seq=$checkpoint['sealed_seq'];$seal=$checkpoint['log_sha256'];
+                }
             }
-        }
-        return ['rows'=>$rows,'workflow_exists'=>$w!==null,'sealed_seq'=>$seq,'log_sha256'=>$seal,
-            'matches'=>westy_case_log_verify($s['workflow_key'],$rows,$seq,$seal)];
+            return ['rows'=>$rows,'workflow_exists'=>$w!==null,'sealed_seq'=>$seq,'log_sha256'=>$seal,
+                'matches'=>westy_case_log_verify($s['workflow_key'],$rows,$seq,$seal)];
+        });
+    } catch (WestyCaseLogTransactionLost $lost) {
+        throw $lost;
     } catch (Throwable $e) { westy_case_log_error('timeline');return null; }
 }
 

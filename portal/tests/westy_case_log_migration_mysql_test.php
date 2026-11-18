@@ -29,7 +29,14 @@ try {
     $p->prepare("INSERT INTO westy_diag_sessions(id,tenant_id,agent_id,workflow_key,problem) VALUES(1,1,1,?,'Synthetic case')")->execute([$case]);
     $p->prepare("INSERT INTO westy_alert_workflows(id,tenant_id,alert_id,agent_id,session_id,tenant_slug,customer_id)
         VALUES(?,1,1,1,1,'8west','11111111-1111-4111-8111-111111111111')")->execute([$case]);
-    mp_test_execute_sql_file($p,mp_test_migration('2026-11-20_westy_case_log.sql'));
+    $migration=mp_test_migration('2026-11-20_westy_case_log.sql');
+    $p->exec('SET SESSION lock_wait_timeout=7');
+    mp_test_execute_sql_file($p,$migration);
+    if ((int)$p->query('SELECT @@SESSION.lock_wait_timeout')->fetchColumn()!==60) throw new RuntimeException('M1 metadata lock timeout');
+    // Replay just the first statement. The existing ALTER and triggers are once-only.
+    $p->exec('SET SESSION lock_wait_timeout=7');
+    $p->exec(mp_test_sql_statements(file_get_contents($migration))[0]);
+    if ((int)$p->query('SELECT @@SESSION.lock_wait_timeout')->fetchColumn()!==60) throw new RuntimeException('M1 first statement must restore the metadata lock timeout on replay');
     $columns=$p->query('SHOW COLUMNS FROM westy_alert_workflows')->fetchAll();
     foreach (['log_sha256','log_sealed_seq','log_sealed_at','qa_state'] as $name) {
         $found=array_values(array_filter($columns,static fn(array $c):bool=>$c['Field']===$name));
@@ -64,5 +71,17 @@ try {
         if ($p->inTransaction()) $p->rollBack();
         $reader->rollBack();
     }
-    echo "PASS M1 exact predecessor migration, nullable columns, triggers, shared-lock append, no reset-blocking FK\n";
+    // A full replay must stop at the existing once-only ALTER, with the timeout set and the two rows intact.
+    $p->exec('SET SESSION lock_wait_timeout=7');
+    try {
+        mp_test_execute_sql_file($p,$migration);
+        throw new RuntimeException('M1 expected duplicate column on full replay');
+    } catch (PDOException $error) {
+        if ((int)($error->errorInfo[1] ?? 0) !== 1060) throw $error;
+    }
+    $saved=$p->prepare('SELECT seq FROM westy_case_log_entries WHERE tenant_id=1 AND case_id=? ORDER BY seq');
+    $saved->execute([$case]);
+    if ((int)$p->query('SELECT @@SESSION.lock_wait_timeout')->fetchColumn()!==60
+        || array_map('intval',$saved->fetchAll(PDO::FETCH_COLUMN))!==[1,2]) throw new RuntimeException('M1 replay affected timeout or history');
+    echo "PASS M1 exact predecessor migration, replay timeout, nullable columns, triggers, shared-lock append, no reset-blocking FK\n";
 } finally { $admin->exec('DROP DATABASE `'.$schema.'`'); }

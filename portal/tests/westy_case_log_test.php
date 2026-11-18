@@ -86,4 +86,162 @@ tenant_scope(1,static function()use($absent):void {
         && westy_case_log_seal($absent,$w)===null && westy_case_log_deliver($absent)===null && westy_case_log_tick($absent)===0
         && westy_case_qa_enqueue($absent,$w,'passed','test')===null && westy_case_log_timeline($absent,1)===null,'M7 all writers delivery QA and timeline no-op');
 });
+
+tenant_scope(1, static function () use ($p): void {
+    $p->exec('CREATE TABLE caller_writes (marker TEXT)');
+    $markers = static fn() => $p->query('SELECT marker FROM caller_writes ORDER BY rowid')->fetchAll(PDO::FETCH_COLUMN);
+    $original = new RuntimeException('synthetic hook failure');
+    $fail = static function () use ($p, $original): void {
+        $p->exec("INSERT INTO caller_writes VALUES ('hook')");
+        throw $original;
+    };
+    $p->beginTransaction();
+    $p->exec("INSERT INTO caller_writes VALUES ('before')");
+    s5_check(westy_case_log_atomic($p, 'step', $fail) === null && $p->inTransaction() && $markers() === ['before'],
+        'M11 a failed hook rolls back only its own write and leaves the caller open');
+    $p->rollBack();
+
+    $endAndFail = static function () use ($p, $original): void {
+        $p->rollBack();
+        throw $original;
+    };
+    foreach (['flat', 'nested'] as $path) {
+        $p->beginTransaction();
+        $p->exec("INSERT INTO caller_writes VALUES ('before')");
+        $inner = null;
+        $caught = null;
+        try {
+            westy_case_log_atomic($p, 'seal', static function () use ($p, $path, $endAndFail, &$inner): void {
+                if ($path === 'flat') $endAndFail();
+                try {
+                    westy_case_log_atomic($p, 'step', $endAndFail);
+                } catch (WestyCaseLogTransactionLost $lost) {
+                    $inner = $lost;
+                    throw $lost;
+                }
+            });
+            $p->exec("INSERT INTO caller_writes VALUES ('after')");
+        } catch (WestyCaseLogTransactionLost $lost) {
+            $caught = $lost;
+        }
+        s5_check($caught?->getPrevious() === $original && westy_stop_retryable_database_error($caught) && ($path === 'flat' || $inner === $caught)
+            && !$p->inTransaction() && $markers() === [], 'M11 '.$path.' loss reaches the caller with its original cause');
+    }
+    s5_check(westy_case_log_atomic($p, 'seal', static fn() => westy_case_log_atomic($p, 'step', $endAndFail)) === null
+        && !$p->inTransaction() && $markers() === [], 'M11 the outermost log-owned transaction absorbs its nested loss');
+
+    foreach ([[1205,false], [1205,true], [1213,false]] as [$errno,$rolledBack]) {
+        $error = new PDOException('synthetic driver error');
+        $error->errorInfo = ['HY000', $errno, 'synthetic'];
+        $p->beginTransaction();
+        $p->exec("INSERT INTO caller_writes VALUES ('before')");
+        $caught = null;
+        try {
+            $result = westy_case_log_atomic($p, 'step', static function () use ($p, $rolledBack, $error): void {
+                if ($rolledBack) $p->rollBack();
+                throw $error;
+            });
+        } catch (WestyCaseLogTransactionLost $lost) {
+            $caught = $lost;
+        }
+        s5_check(($rolledBack || $errno === 1213 ? $caught?->getPrevious() === $error : $caught === null && $result === null)
+            && $p->inTransaction() === !$rolledBack && $markers() === ($rolledBack ? [] : ['before']),
+            'M11 driver '.$errno.($rolledBack ? ' ended the transaction' : ' with a still-open transaction'));
+        if ($p->inTransaction()) $p->rollBack();
+    }
+});
+
+// Recovery must also fail closed when the transaction survives but one savepoint command does not.
+$damaged = new class('sqlite::memory:') extends PDO {
+    public string $failCommand = '';
+    public function exec(string $statement): int|false
+    {
+        if ($this->failCommand !== '' && str_starts_with($statement, $this->failCommand)) {
+            throw new PDOException('synthetic savepoint failure');
+        }
+        return parent::exec($statement);
+    }
+};
+s5_fixture($damaged);
+tenant_scope(1, static function () use ($damaged): void {
+    foreach (['ROLLBACK TO SAVEPOINT', 'RELEASE SAVEPOINT'] as $command) {
+        $cause = new RuntimeException('synthetic hook failure');
+        $caught = null;
+        $damaged->beginTransaction();
+        try {
+            $damaged->failCommand = $command;
+            westy_case_log_atomic($damaged, 'step', static fn() => throw $cause);
+        } catch (WestyCaseLogTransactionLost $lost) {
+            $caught = $lost;
+        } finally {
+            $damaged->failCommand = '';
+        }
+        s5_check($caught?->getPrevious() === $cause && $damaged->inTransaction(), 'M11 failed '.$command.' reaches the owner');
+        $damaged->rollBack();
+    }
+});
+
+// Exercise the public hook and its nested writers with real statement-only and whole-transaction rollbacks.
+foreach (['event', 'sync', 'received', 'tick'] as $operation) {
+    foreach (['ABORT', 'ROLLBACK'] as $failure) {
+        $db = new S5Sqlite('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        s5_fixture($db);
+        tenant_scope(1, static function () use ($db, $operation, $failure): void {
+            $w = s5_case($db, 1, gmdate('Y-m-d H:i:s'));
+            $request = westy_workflow_payload($w, 'progress', 'Synthetic update.');
+            $db->prepare("UPDATE westy_alert_workflows SET remote_state='resolved', pending_payload=? WHERE id=?")
+                ->execute([westy_case_log_json($request), $w['id']]);
+            $db->exec("CREATE TRIGGER break_step BEFORE INSERT ON westy_case_log_entries BEGIN SELECT RAISE($failure,'synthetic log failure'); END");
+            $db->beginTransaction();
+            $db->exec("UPDATE alerts SET status='acked' WHERE id=1");
+            $args = match ($operation) { 'event' => [$w, $request], 'tick' => [0], default => [$w] };
+            $caught = null;
+            try {
+                westy_workflow_log($db, $operation, ...$args);
+                s5_check($db->inTransaction(), 'M11 ordinary '.$operation.' failure keeps the caller open');
+                $db->exec("UPDATE alerts SET rule_key='after' WHERE id=1");
+                $db->commit();
+            } catch (WestyCaseLogTransactionLost $lost) {
+                $caught = $lost;
+            }
+            $state = $db->query('SELECT status,rule_key FROM alerts WHERE id=1')->fetch(PDO::FETCH_NUM);
+            $expected = $failure === 'ROLLBACK' ? ['open','svc_running:Spooler'] : ['acked','after'];
+            s5_check(($failure === 'ROLLBACK' ? $caught?->getPrevious() instanceof PDOException : $caught === null)
+                && $state === $expected && westy_case_log_rows($db, $w['id']) === [],
+                'M11 workflow '.$operation.' delivers the correct caller outcome for '.$failure);
+        });
+    }
+}
+
+// Lose the v1 receipt-cache transaction while sealing, after the synthetic receiver has accepted delivery.
+$db = new S5Sqlite('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+s5_fixture($db);
+tenant_scope(1, static function () use ($db): void {
+    $w = s5_case($db);
+    westy_workflow_enqueue($db, $w, 'escalate', 'Synthetic escalation.');
+    $frozen = westy_case_log_case($db, $w['id'])['pending_payload'];
+    $requests = [];
+    $sender = static function (string $body) use (&$requests): array {
+        $requests[] = $body;
+        return s5_v1_receipt($body);
+    };
+    $db->sqliteCreateFunction('s5_end_transaction', static fn() => (int)$db->rollBack());
+    $db->exec("CREATE TRIGGER lose_seal BEFORE INSERT ON westy_case_log_entries WHEN NEW.step_key LIKE 'seal:%'
+        BEGIN SELECT s5_end_transaction(); SELECT RAISE(ABORT,'synthetic seal failure'); END");
+    $caught = null;
+    try {
+        westy_workflow_deliver($db, 1, $sender);
+    } catch (WestyCaseLogTransactionLost $lost) {
+        $caught = $lost;
+    }
+    $saved = westy_case_log_case($db, $w['id']);
+    s5_check($caught?->getPrevious() instanceof PDOException && !$db->inTransaction() && $requests === [$frozen]
+        && $saved['pending_payload'] === $frozen && (int)$saved['remote_version'] === 0 && $saved['log_sealed_seq'] === null,
+        'M11 v1 delivery rolls back its receipt update and retains the exact frozen request');
+    $db->exec('DROP TRIGGER lose_seal');
+    $saved = westy_workflow_deliver($db, 1, $sender);
+    s5_check($requests === [$frozen,$frozen] && $saved['pending_payload'] === null && (int)$saved['remote_version'] === 1
+        && westy_case_log_verify($w['id'], westy_case_log_rows($db, $w['id']), 2, $saved['log_sha256']),
+        'M11 retry of the frozen v1 event advances once and seals the recovered log');
+});
 echo $s5Checks." S5 pure/storage checks passed\n";

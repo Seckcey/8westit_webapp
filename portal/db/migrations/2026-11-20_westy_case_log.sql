@@ -5,6 +5,7 @@
  * The PHP writer serializes appends with FOR UPDATE on the workflow row. The insert trigger
  * uses FOR SHARE on the workflow and log entries to validate against the latest committed rows.
  */
+SET SESSION lock_wait_timeout=60;
 SET NAMES utf8mb4;
 SET time_zone = '+00:00';
 

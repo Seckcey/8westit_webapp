@@ -295,7 +295,7 @@ function westy_workflow_enqueue(PDO $pdo, array $w, string $action, string $summ
     }
 }
 
-/** Optional recording is never a workflow prerequisite, including in older isolated fixtures. */
+/** Optional recording can fail independently only while the workflow's own transaction is intact. */
 function westy_workflow_log(PDO $pdo,string $operation,mixed ...$args): mixed
 {
     try {
@@ -308,6 +308,8 @@ function westy_workflow_log(PDO $pdo,string $operation,mixed ...$args): mixed
             'tick'=>westy_case_log_tick($pdo,...$args),
             default=>null,
         };
+    } catch (WestyCaseLogTransactionLost $lost) {
+        throw $lost;
     } catch (Throwable $logError) {
         if (function_exists('westy_case_log_error')) westy_case_log_error('hook');
         return null;

@@ -13,11 +13,61 @@ require_once __DIR__.'/sql_file.php';
 $dsn='mysql:host='.$host.';port='.(getenv('MILEPOST_TEST_DB_PORT')?:3306).';charset=utf8mb4';
 $dbUser=getenv('MILEPOST_TEST_DB_USER');$dbPass=getenv('MILEPOST_TEST_DB_PASS')?:'';
 $options=[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,PDO::ATTR_EMULATE_PREPARES=>false];
-if (($argv[1]??null)==='writer') {
+
+/** Each caller owns a different workflow and holds a compatible lock on the same empty index gap. */
+function s5_deadlock_caller(PDO $p, string $case, string $ready, string $peerReady): string
+{
+    $p->exec('SET SESSION innodb_lock_wait_timeout=3');
+    $p->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+    $p->beginTransaction();
+    try {
+        $tid = tenant_require();
+        tenant_query($p, "UPDATE westy_alert_workflows SET last_error='caller_before' WHERE tenant_id=? AND id=?", [$tid,$case]);
+        $key = 'deadlock:append';
+        // Both new case IDs sort beyond the last entry. Their first INSERTs need this same gap.
+        $gap = tenant_query($p, 'SELECT seq FROM westy_case_log_entries FORCE INDEX (uq_westy_case_log_step)
+            WHERE tenant_id=? AND case_id=? AND step_key=? FOR UPDATE', [$tid,$case,$key]);
+        if ($gap->fetchColumn() !== false) throw new RuntimeException('M11 expected an empty step-key gap');
+        if (!touch($ready)) throw new RuntimeException('M11 could not publish lock readiness');
+        $deadline = microtime(true) + 5;
+        while (!is_file($peerReady) && microtime(true) < $deadline) usleep(10000);
+        if (!is_file($peerReady)) return 'barrier_timeout';
+
+        $row = westy_case_log_step($p, $case, $key, 'note', 'Concurrent case update.', ['system'=>true]);
+        // Deliberately follow the normal caller path. A swallowed deadlock would autocommit this marker.
+        tenant_query($p, 'UPDATE westy_alert_workflows SET attempts=1 WHERE tenant_id=? AND id=?', [$tid,$case]);
+        if (!$p->inTransaction()) throw new RuntimeException('M11 the hook returned to a caller outside its transaction');
+        $p->commit();
+        return $row === null ? 'caller_only' : 'committed';
+    } catch (WestyCaseLogTransactionLost $lost) {
+        $cause = $lost->getPrevious();
+        if ($cause instanceof PDOException) {
+            if ((int)($cause->errorInfo[1] ?? 0) === 1213) {
+                // Observe the engine's rollback before the caller's finally can clean anything up.
+                $w = westy_case_log_case($p, $case);
+                if (!$w || $w['last_error'] !== null || (int)$w['attempts'] !== 0 || $p->inTransaction()) {
+                    throw new RuntimeException('M11 the deadlock victim retained caller state');
+                }
+                return 'victim';
+            }
+            if ((int)($cause->errorInfo[1] ?? 0) === 1205) return 'timeout_rollback';
+        }
+        throw $lost;
+    } finally {
+        if ($p->inTransaction()) $p->rollBack();
+    }
+}
+
+$mode = $argv[1] ?? null;
+if (in_array($mode, ['writer','deadlock'], true)) {
     $schema=$argv[2]??'';
     if (!preg_match('/^'.preg_quote($base,'/').'_s5_[a-f0-9]{6}$/D',$schema)) exit(2);
     $p=new PDO($dsn.';dbname='.$schema,$dbUser,$dbPass,$options);
     $p->exec("SET time_zone='+00:00'");
+    if ($mode === 'deadlock') {
+        echo tenant_scope(1, static fn() => s5_deadlock_caller($p, $argv[3], $argv[4], $argv[5]));
+        exit(0);
+    }
     $deadline=microtime(true)+10;
     while (!is_file($argv[5]) && microtime(true)<$deadline) usleep(10000);
     if (!is_file($argv[5])) exit(3);
@@ -112,6 +162,54 @@ try {
     tenant_scope(1,static function()use($p,$concurrent):void {
         $rows=westy_case_log_rows($p,$concurrent['id']);
         s5_check(array_map('intval',array_column($rows,'seq'))===[1,2] && westy_case_log_verify($concurrent['id'],$rows),'M3 two concurrent writers form a consecutive valid chain');
+    });
+    tenant_scope(1, static function () use ($p, $schema, $s5Root): void {
+        if (!(int)$p->query('SELECT @@GLOBAL.innodb_deadlock_detect')->fetchColumn()) {
+            echo "SKIP M11 log deadlock: InnoDB deadlock detection is disabled\n";
+            return;
+        }
+        $cases = [s5_case($p, 900)['id'], s5_case($p, 901)['id']];
+        $tail = tenant_query($p, 'SELECT COUNT(*) FROM westy_case_log_entries WHERE tenant_id=? AND case_id>=?', [1,$cases[0]]);
+        s5_check((int)$tail->fetchColumn() === 0, 'M11 both new keys share the upper index gap');
+        $a = $s5Root.'/caller-a.ready';
+        $b = $s5Root.'/caller-b.ready';
+        $proc = proc_open([PHP_BINARY,__FILE__,'deadlock',$schema,$cases[1],$b,$a],
+            [1=>['pipe','w'],2=>['pipe','w']], $pipes);
+        if (!is_resource($proc)) throw new RuntimeException('M11 could not start the peer caller');
+        try {
+            $first = s5_deadlock_caller($p, $cases[0], $a, $b);
+            $deadline = microtime(true) + 10;
+            while (($status = proc_get_status($proc))['running'] && microtime(true) < $deadline) usleep(10000);
+            if ($status['running']) {
+                echo "SKIP M11 log deadlock: peer exceeded the bounded rendezvous and lock wait\n";
+                return;
+            }
+            $second = trim(stream_get_contents($pipes[1]));
+            s5_check($status['exitcode'] === 0, 'M11 peer caller finished without an unhandled error');
+        } finally {
+            if (proc_get_status($proc)['running']) proc_terminate($proc);
+            foreach ($pipes as $pipe) fclose($pipe);
+            proc_close($proc);
+            foreach ([$a,$b] as $file) if (is_file($file)) unlink($file);
+        }
+        $outcomes = [$first, $second];
+        foreach ($outcomes as $i => $outcome) {
+            s5_check(in_array($outcome, ['victim','committed','caller_only','barrier_timeout','timeout_rollback'], true),
+                'M11 caller returned a recognized transaction outcome');
+            $w = westy_case_log_case($p, $cases[$i]);
+            $rows = westy_case_log_rows($p, $cases[$i]);
+            $committed = in_array($outcome, ['committed','caller_only'], true);
+            s5_check($w['last_error'] === ($committed ? 'caller_before' : null) && (int)$w['attempts'] === (int)$committed,
+                'M11 '.$outcome.' has the expected durable before and after writes');
+            s5_check(array_column($rows,'step_key') === ($outcome === 'committed' ? ['deadlock:append'] : [])
+                && westy_case_log_verify($cases[$i], $rows), 'M11 '.$outcome.' has the expected committed log');
+        }
+        sort($outcomes);
+        if (!in_array('victim', $outcomes, true)) {
+            echo 'SKIP M11 log deadlock: no MySQL 1213, caller outcomes '.implode(', ', $outcomes)."\n";
+            return;
+        }
+        s5_check($outcomes === ['committed','victim'], 'M11 one caller sees the real 1213 and the survivor commits');
     });
     echo $s5Checks." S5 MySQL checks passed\n";
 } finally { $admin->exec('DROP DATABASE `'.$schema.'`'); }
