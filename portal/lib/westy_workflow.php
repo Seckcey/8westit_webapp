@@ -289,6 +289,29 @@ function westy_workflow_enqueue(PDO $pdo, array $w, string $action, string $summ
     $s = tenant_prepare($pdo, 'UPDATE westy_alert_workflows SET pending_payload=?, attempts=0, next_attempt_at=?, updated_at=? WHERE id=? AND tenant_id=? AND pending_payload IS NULL');
     $now = gmdate('Y-m-d H:i:s');
     $s->execute([$body, $now, $now, $w['id'], tenant_require()]);
+    if ($s->rowCount()===1) {
+        westy_workflow_log($pdo,'sync',$w);
+        westy_workflow_log($pdo,'event',$w,json_decode($body,true,32,JSON_THROW_ON_ERROR));
+    }
+}
+
+/** Optional recording is never a workflow prerequisite, including in older isolated fixtures. */
+function westy_workflow_log(PDO $pdo,string $operation,mixed ...$args): mixed
+{
+    try {
+        if (!is_file(__DIR__.'/westy_case_log.php')) return null;
+        require_once __DIR__.'/westy_case_log.php';
+        return match($operation) {
+            'event'=>westy_case_log_event($pdo,...$args),
+            'sync'=>westy_case_log_sync($pdo,...$args),
+            'received'=>westy_case_log_received($pdo,...$args),
+            'tick'=>westy_case_log_tick($pdo,...$args),
+            default=>null,
+        };
+    } catch (Throwable $logError) {
+        if (function_exists('westy_case_log_error')) westy_case_log_error('hook');
+        return null;
+    }
 }
 
 /** Caller holds the tenant/session start lock and owns the surrounding transaction. */
@@ -392,8 +415,11 @@ function westy_workflow_deliver(PDO $pdo, int $sid, ?callable $sender = null): ?
         $r = $sender($w['pending_payload']);
         if (is_array($r) && westy_workflow_receipt_valid($request, $r)
             && ($w['ticket_id']===null || (int)$r['ticket_id']===(int)$w['ticket_id'])) {
+            westy_workflow_log($pdo,'sync',$w);
+            westy_workflow_log($pdo,'event',$w,$request);
             $s = tenant_prepare($pdo, 'UPDATE westy_alert_workflows SET remote_version=?,remote_state=?,ticket_id=?,ticket_url=?,pending_payload=NULL,attempts=0,last_error=NULL,updated_at=? WHERE id=? AND tenant_id=?');
             $s->execute([$r['version'], $r['state'], $r['ticket_id'], $r['ticket_url'], gmdate('Y-m-d H:i:s'), $w['id'], $tid]);
+            westy_workflow_log($pdo,'received',$w,$r);
         } else {
             $attempt = (int)$w['attempts'] + 1;
             $s = tenant_prepare($pdo, 'UPDATE westy_alert_workflows SET attempts=?,next_attempt_at=?,last_error=?,updated_at=? WHERE id=? AND tenant_id=?');
@@ -458,6 +484,7 @@ function westy_workflow_reconcile(PDO $pdo, array $session): ?array
 {
     $sid = (int)$session['id'];
     $w = westy_workflow_for_session($pdo, $sid);
+    if ($w) westy_workflow_log($pdo,'sync',$w);
     if (!$w || !westy_workflow_enabled() || (int)$w['attempts'] >= 10) return $w;
     if(is_file(__DIR__.'/westy_hardware.php')){
         require_once __DIR__.'/westy_hardware.php';

@@ -123,6 +123,14 @@ try {
         }
         } finally { diag_unlock($pdo, $queueLock); }
     });
+    // Recording delivery has its own pass, after real work, including terminal/held cases.
+    // The five-batch budget is global to this cron invocation, not multiplied by tenant count.
+    $logBatches=0;
+    try {
+        mp_run_active_tenants($pdo,static function()use($pdo,&$logBatches):void {
+            if ($logBatches<5) $logBatches+=(int)westy_workflow_log($pdo,'tick',5-$logBatches);
+        });
+    } catch (Throwable $logError) { error_log('[milepost] case_log_cron_unavailable'); }
     fwrite(STDOUT, 'Westy workflow: tenants=' . $result['attempted'] . ' failed=' . $result['failed']
         . ' start_failed=' . $startFailures . ' held=' . $heldSessions . "\n");
     $mpHeartbeat?->finish($startFailures > 0 || $heldSessions > 0 ? 1 : $result['exit_code']); exit($startFailures > 0 || $heldSessions > 0 ? 1 : $result['exit_code']);

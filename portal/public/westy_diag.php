@@ -165,6 +165,9 @@ $anyOnline = false;
 foreach ($devices as $a) { if ($a['_online']) { $anyOnline = true; break; } }
 
 $resumeSession = (int)($_GET['session'] ?? 0);
+if ($resumeSession>0 && !tenant_query($pdo,'SELECT id FROM westy_diag_sessions WHERE tenant_id=? AND id=?',[$tenantId,$resumeSession])->fetchColumn()) {
+    http_response_code(404); exit('Session not found.');
+}
 $workflowKey = (string)($_GET['workflow'] ?? '');
 if ($workflowKey !== '') {
     if (!westy_workflow_uuid_valid($workflowKey) || !westy_workflow_available($pdo)) {
@@ -184,6 +187,8 @@ $workflowMode = $alertId > 0 || $resumeWorkflow !== null;
 $workflowReady = !$alertContext || (westy_workflow_available($pdo) && westy_workflow_allowed($alertContext, $pdo));
 $workflowReasons = $alertContext ? westy_workflow_readiness($alertContext,westy_workflow_config(),westy_workflow_available($pdo),westy_workflow_managed_admitted($pdo,$alertContext)) : [];
 $queueItem = $resumeSession > 0 ? westy_queue_item_for_session($pdo,$resumeSession) : null;
+require_once __DIR__.'/../lib/westy_case_log.php';
+$workLog = $resumeSession>0 ? westy_case_log_timeline($pdo,$resumeSession) : null;
 $queueOpen = westy_queue_open_for($pdo, $user);   // the Alert queue tab, while a queue runs that this person may open
 $initialProblem = $alertContext ? mb_substr('Troubleshoot this alert: ' . (string)$alertContext['message'], 0, 2000) : '';
 $csrf = csrf_token();
@@ -205,6 +210,7 @@ layout_header('Westy Troubleshooting', $user);
 
 <?php if ($queueItem): ?><p class="alert" role="status">This is the saved evidence for a queue item. <a href="westy_queue.php?id=<?= e($queueItem['queue_id']) ?>">Open the alert queue to approve, pause, or stop work</a>.</p><?php endif; ?>
 <div id="westy-diag" data-csrf="<?= e($csrf) ?>" data-session="<?= $resumeSession > 0 ? $resumeSession : '' ?>" data-alert="<?= $alertId ?>" data-workflow="<?= $workflowMode ? '1' : '0' ?>" data-readonly="<?= $queueItem || in_array($resumeWorkflow['state']??'', ['reset','continued'],true) ? '1' : '0' ?>" data-followups="<?= $followupsReady ? '1' : '' ?>">
+  <?= westy_case_log_render($workLog) ?>
 
   <section class="card" id="wd-start-card"<?= $resumeSession > 0 ? ' hidden' : '' ?>>
     <h3>Start a diagnostic session</h3>

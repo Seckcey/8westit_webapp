@@ -294,6 +294,7 @@ function mp_hw_cache_current(PDO $pdo,array $w,array $r): void
 {
     tenant_query($pdo,'UPDATE westy_alert_workflows SET remote_version=?,remote_state=?,updated_at=? WHERE tenant_id=? AND id=? AND remote_version<=? AND pending_payload IS NULL',
         [$r['version'],$r['state'],gmdate('Y-m-d H:i:s'),tenant_require(),$w['id'],$r['version']]);
+    westy_workflow_log($pdo,'received',$w);
 }
 function mp_hw_status_failed(PDO $pdo,array $f): void
 {
