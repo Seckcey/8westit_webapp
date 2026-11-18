@@ -18,7 +18,7 @@ $spooler = 'svc_running:Spooler';
 $disk = 'disk_pct:C:';
 $defender = 'av_signature_age_days:Microsoft Defender Antivirus';
 $metadata = [
-    $spooler=>['service_state','restart_not_reversible','service_stopped'],
+    $spooler=>['service_state',null,'service_stopped'],
     $disk=>['system_temp_space','deleted_files_not_restorable','system_drive_low_space'],
     'disk_free_gb:C:'=>['system_temp_space','deleted_files_not_restorable','system_drive_low_space'],
     $defender=>['defender_signatures','rollback_lowers_protection','av_signatures_stale'],
@@ -27,11 +27,15 @@ $kinds = westy_repair_prestate_kinds();
 $reasons = westy_repair_rollback_reasons();
 ps_check(array_keys(westy_repair_recipes()) === array_keys($metadata), 'R6 exact rule keys');
 ps_check(array_keys($kinds) === ['service_state','system_temp_space','defender_signatures'], 'R6 closed kinds');
-ps_check(array_keys($reasons) === ['restart_not_reversible','deleted_files_not_restorable','rollback_lowers_protection'], 'R6 closed reasons');
+ps_check(array_keys($reasons) === ['deleted_files_not_restorable','rollback_lowers_protection','service_not_running_before',
+    'service_running_after','lineage_changed','prestate_not_recorded','undo_not_approved','not_allowed_now','not_started_in_time',
+    'undo_done','undo_failed','undo_expired','undo_no_result'], 'R6 closed reasons');
 foreach ($metadata as $rule=>[$kind,$reason,$cause]) {
     $recipe = westy_repair_recipe($rule);
-    ps_check($recipe['prestate_probe'] === $kind && $recipe['rollback'] === null && $recipe['rollback_reason'] === $reason
-        && $recipe['cause_code'] === $cause && str_starts_with($reasons[$reason],'Nothing was undone: '), 'R6 declared facts for '.$rule);
+    ps_check($recipe['prestate_probe'] === $kind && $recipe['cause_code'] === $cause
+        && ($reason===null ? $recipe['rollback']==='undo_start_spooler' && !isset($recipe['rollback_reason'])
+            : $recipe['rollback']===null && $recipe['rollback_reason']===$reason && str_starts_with($reasons[$reason],'Nothing was undone: ')),
+        'R6 declared facts for '.$rule);
     foreach (['cause_code','service_code'] as $code) ps_check((bool)preg_match('/\A[a-z][a-z0-9_]{1,63}\z/',$recipe[$code]),'R6 fixed code');
 }
 // No kind can store free text: every string field is an enum, a pattern or the rule's own instance.

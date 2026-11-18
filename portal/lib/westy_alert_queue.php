@@ -317,7 +317,7 @@ function westy_queue_control(PDO $pdo, string $id, int $uid, string $role, strin
 }
 
 /** Called at reservation AND delivery under the existing tenant/device transaction. */
-function westy_queue_session_can_dispatch(PDO $pdo, int $sid, bool $selected = true): bool
+function westy_queue_session_can_dispatch(PDO $pdo, int $sid, bool $selected = true, bool $undo = false): bool
 {
     $i = westy_queue_item_for_session($pdo,$sid);
     if (!$i) return westy_queue_active($pdo) === null;
@@ -328,9 +328,10 @@ function westy_queue_session_can_dispatch(PDO $pdo, int $sid, bool $selected = t
     try {
         westy_queue_assert_sponsor($pdo,(int)$q['user_id'],$q);
         $ctx = westy_queue_context($pdo,$i);
-        // A stopped/resolved symptom never authorizes a new command. Delivery rechecks fresh
-        // heartbeat; the authenticated agent poll itself proves transport connectivity.
-        return westy_queue_readiness($pdo,$ctx) === [];
+        // An undo may restore a service after its alert closed. Keep every device, policy and
+        // identity check. The authenticated endpoint poll itself proves transport connectivity.
+        $reasons=westy_queue_readiness($pdo,$ctx);
+        return ($undo?array_diff($reasons,['alert_resolved']):$reasons) === [];
     } catch (WestyQueueRefused) { return false; }
 }
 

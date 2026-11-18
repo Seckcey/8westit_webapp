@@ -750,6 +750,26 @@ if ($st -eq 'Running') { exit 0 } else { "Spooler did not reach Running."; exit 
 PS,
         ],
         [
+            'key' => 'undo_start_spooler', 'category' => 'remediation',
+            'name' => 'Undo — Start Print Spooler',
+            'language' => 'powershell', 'risk_level' => 'low',
+            'description' => 'Only starts the Print Spooler service. Used when a failed repair left a previously running service stopped.',
+            'body' => <<<'PS'
+$ErrorActionPreference = 'Stop'
+try {
+  $service = Get-Service -Name Spooler
+  if ($service.Status -eq 'Running') { 'Print Spooler is already running.'; exit 0 }
+  Start-Service -Name Spooler
+  $service.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Running, [TimeSpan]::FromSeconds(30))
+  'Print Spooler reached Running.'
+  exit 0
+} catch {
+  'Print Spooler could not be confirmed running.'
+  exit 1
+}
+PS,
+        ],
+        [
             'key' => 'fix_ensure_bits_running', 'category' => 'remediation',
             'name' => 'Repair — Ensure BITS service is running',
             'language' => 'powershell', 'risk_level' => 'low',

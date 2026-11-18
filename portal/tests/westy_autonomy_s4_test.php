@@ -359,7 +359,7 @@ s4_check(westy_probe_classify($mislabelled)['class']==='read_only'&&westy_autono
 foreach(westy_repair_recipes() as $recipe){
     s4_check($recipe['action_class']==='C1'&&$recipe['max_level']==='auto'&&array_key_exists('rollback',$recipe)&&array_key_exists('prestate_probe',$recipe)
         &&isset(westy_repair_prestate_kinds()[$recipe['prestate_probe']])
-        &&($recipe['rollback']===null||in_array($recipe['rollback'],array_column(westy_repair_recipes(),'catalog_key'),true))
+        &&($recipe['rollback']===null||isset(westy_repair_rollbacks()[$recipe['rollback']]))
         &&preg_match('/\A[a-z][a-z0-9_]{1,63}\z/D',$recipe['service_code'])===1,'T10 recipe metadata');
 }
 $saved=client_autonomy_save_levels($pdo,1,0,$allAuto,'Synthetic owner choice');

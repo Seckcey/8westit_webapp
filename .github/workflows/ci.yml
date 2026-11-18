@@ -173,6 +173,7 @@ jobs:
           php portal/tests/westy_s1_test.php
           php portal/tests/westy_autonomy_s4_test.php
           php portal/tests/repair_prestate_test.php
+          php portal/tests/repair_rollback_test.php
           php portal/tests/ai_staff_test.php
           php portal/tests/ai_staff_settings_test.php
           php portal/tests/endpoint_terminal_fence_test.php
@@ -375,6 +376,8 @@ jobs:
           php portal/tests/alert_lifecycle_mysql_test.php
           php portal/tests/repair_execution_mysql_test.php
           php portal/tests/repair_prestate_mysql_test.php
+          php portal/tests/repair_rollback_mysql_test.php
+          php portal/tests/repair_rollback_mysql_test.php --policy-queue
           php portal/tests/westy_alert_queue_mysql_test.php
           php portal/tests/westy_capability_policy_mysql_test.php
           php portal/tests/westy_repair_continuation_mysql_test.php

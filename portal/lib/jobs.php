@@ -242,6 +242,10 @@ function mp_job_insert_scoped(PDO $pdo, int $agentId, ?int $createdBy, string $j
 
         $coordinateExecution = $linkedRun || in_array($jobType, ['powershell','cmd'], true)
             && ($customerExecution || repair_execution_required($pdo,$agentId));
+        if (($execution['kind']??null)==='rollback' && (!$coordinateExecution || $linkedRun || $customerExecution
+            || $createdBy!==null || $jobType!=='powershell' || empty($execution['session_id'])
+            || ($opts['delivered_via']??'poll')!=='poll' || ($opts['status']??'queued')!=='queued'))
+            throw new RuntimeException('An undo requires a fenced session and polling delivery');
         if(in_array($jobType,['patch_install','patch_rollback'],true)){
             require_once __DIR__.'/westy_adaptive.php';
             if(westy_adaptive_active_update($pdo,$agentId)!==null)throw new WestyAdaptiveUpdateBusy('A Windows update is already queued or running.');
@@ -271,7 +275,7 @@ function mp_job_insert_scoped(PDO $pdo, int $agentId, ?int $createdBy, string $j
                 if($createdBy===null||$createdBy<1||$execution['subject_id']!==$createdBy
                     ||array_diff(array_keys($execution),['kind','subject_id']))throw new MpManualCommandRefused('actor_changed');
                 manual_admin_command_assert_idle($pdo,$agentId,$createdBy);
-            }elseif(in_array($execution['kind']??null,['westy','automation'],true)&&!empty($execution['session_id'])&&!$customerExecution){
+            }elseif(in_array($execution['kind']??null,['westy','automation','rollback'],true)&&!empty($execution['session_id'])&&!$customerExecution){
                 // Resolve the current staff identity from the real session. The reservation
                 // below still validates the exact probe/recipe and origin in this transaction.
                 repair_execution_staff_session_idle($pdo,$agentId,(int)$execution['session_id']);

@@ -37,7 +37,7 @@ $capture = 'MP-PRESTATE-V1 '.$canonical;
 $malicious = '$(Get-Date)';
 $invalid = 'MP-PRESTATE-V1 '.json_encode(['name'=>$malicious,'status'=>'Stopped','start_type'=>'Automatic']);
 $ordinary = 'The repair did not produce verified sustained recovery. Frankie must review the saved attempt.';
-$reason = 'restart_not_reversible';
+$reason = 'service_not_running_before';
 $sentence = westy_repair_rollback_reasons()[$reason];
 $resolved = 'Print Spooler recovery completed. Fresh monitoring of the original symptom remained healthy for the full recovery window.';
 // The whole escalation is fixed text: the ordinary sentence, what is known about the pre-state, then why nothing was undone.
@@ -100,7 +100,7 @@ foreach ([
     ['invalid',$invalid,true,true,'valid'], ['not_run',$capture,false,true,'valid'],
     ['captured',$capture,true,false,'valid'], ['invalid',$capture,true,true,'changed_hash'],
     ['invalid',$capture,true,true,'changed_alert'], [null,$capture,true,true,'unrecognized_rule'],
-    ['invalid',$capture,false,true,'picked_without_delivery'], ['invalid',$capture,false,true,'changed_hash'],
+    ['invalid',$capture,false,true,'picked_without_delivery'], ['not_run',$capture,false,true,'changed_hash'],
 ] as [$expected,$output,$delivered,$ai,$lineage]) {
     $p->beginTransaction();
     try {
@@ -123,15 +123,18 @@ foreach ([
             continue;
         }
         // A fix that never reached the computer changed nothing, so there is nothing to undo.
-        $decision = $expected === 'not_run' ? 'not_needed' : 'none_declared';
-        $why = $expected === 'not_run' ? null : $reason;
+        [$decision,$why]=match ($expected) {
+            'not_run'=>['not_needed',null],
+            'captured'=>['not_applicable',$reason],
+            default=>['unavailable',in_array($lineage,['changed_hash','changed_alert'],true)?'lineage_changed':'prestate_not_recorded'],
+        };
         $sha = $expected === 'captured' ? hash('sha256',$canonical) : null;
         check($r['prestate_state'] === $expected && $r['prestate_sha256'] === $sha
             && $r['prestate_json'] === ($sha === null ? null : $canonical),'typed attempt data for '.$expected);
         check($r['rollback_state'] === $decision && $r['rollback_reason'] === $why && $r['rollback_job_id'] === null,'R6 one undo decision');
         check(count($audit) === 2 && str_contains($audit[0],' event=prestate_'.$expected.' ')
             && str_ends_with($audit[1],' event=rollback_'.$decision.' reason='.($why ?? 'fix_not_run')),'exact audit pair');
-        check($note['action'] === 'escalate' && $note['summary'] === $ordinary.$said[$expected].($why === null ? '' : ' '.$sentence),
+        check($note['action'] === 'escalate' && $note['summary'] === $ordinary.$said[$expected].($why === null ? '' : ' '.westy_repair_rollback_reasons()[$why]),
             'escalation is exactly the fixed sentences for '.$expected);
         check(!str_contains(json_encode([$before,$p->query('SELECT report FROM westy_diag_sessions WHERE id=1')->fetchColumn()],JSON_THROW_ON_ERROR),$malicious),
             'R3 hostile job output absent from every derived row and note');

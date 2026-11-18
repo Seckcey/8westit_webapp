@@ -150,7 +150,7 @@ function repair_execution_staff_assert_idle(PDO $pdo,int $agentId,int $userId,?i
         $r=tenant_query($pdo,'SELECT * FROM repair_executions WHERE tenant_id=? AND agent_id=? AND job_id=? FOR UPDATE',[$tid,$agentId,$ownJob])->fetch(PDO::FETCH_ASSOC);
         $q=$pdo->prepare('SELECT * FROM jobs WHERE id=? AND agent_id=? FOR UPDATE');$q->execute([$ownJob,$agentId]);$job=$q->fetch(PDO::FETCH_ASSOC);
         if($sessionId===null||!$r||!$job||(int)$r['session_id']!==$sessionId
-            ||!in_array($r['owner_kind'],['westy','automation'],true)||$job['status']!=='queued'
+            ||!in_array($r['owner_kind'],['westy','automation','rollback'],true)||$job['status']!=='queued'
             ||$r['delivered_at']!==null||$r['refused_at']!==null||$r['expires_at']<=gmdate('Y-m-d H:i:s')
             ||!repair_execution_authorized($pdo,$r,$job,$agent))throw new RepairExecutionStaffRefused('Staff execution binding changed');
         require_once __DIR__.'/endpoint_shell_alert.php';
@@ -232,7 +232,7 @@ function repair_execution_reserve(PDO $pdo, int $agentId, int $jobId, string $pa
     $customerQuery=tenant_query($pdo,'SELECT suite_customer_id FROM clients WHERE id=? AND tenant_id=? FOR UPDATE',[$client?:0,tenant_require()]);
     $customer=$customerQuery->fetchColumn()?:null;
     $kind=$context['kind']??'operator';
-    if (!in_array($kind,['automation','schedule','westy','operator'],true)) throw new InvalidArgumentException('Invalid execution owner');
+    if (!in_array($kind,['automation','schedule','westy','operator','rollback'],true)) throw new InvalidArgumentException('Invalid execution owner');
     $snapshot=['job_id'=>$jobId,'client_id'=>$client?:null,'customer_id'=>$customer,'script_sha256'=>hash('sha256',$payload),'owner_kind'=>$kind,'subject_id'=>$context['subject_id']??null,'session_id'=>$context['session_id']??null,'approval_fingerprint'=>$context['fingerprint']??null];
     // The run already exists in this transaction, but receives its job link only
     // after enqueue succeeds. This server-only hint is never stored or used at claim.
@@ -248,7 +248,8 @@ function repair_execution_reserve(PDO $pdo, int $agentId, int $jobId, string $pa
          $context['subject_id']??null,$context['session_id']??null,hash('sha256',$payload),
          $context['fingerprint']??null,gmdate('Y-m-d H:i:s',time()+300)]);
     $generation=(int)$pdo->lastInsertId();
-    westy_queue_bind_execution($pdo,$context,$jobId,$payload);
+    // The undo has its own mandatory catalog and automatic-session authority. It consumes no human card.
+    if ($kind!=='rollback') westy_queue_bind_execution($pdo,$context,$jobId,$payload);
     ai_staff_execution_event($pdo,$snapshot+['tenant_id'=>tenant_require(),'agent_id'=>$agentId,'generation'=>$generation,
         'ai_staff_id'=>ai_staff_stamp($pdo,tenant_require())],'reserved');
 }
@@ -326,6 +327,117 @@ function repair_execution_origin_authorized(PDO $pdo,array $r,array $job,array $
     return !$w||((int)$w['agent_id']===(int)$agent['id']&&westy_workflow_can_work($pdo,(int)$w['session_id']));
 }
 
+/** Include the legacy pilot's separate intake Stop before acquiring policy or sponsor locks. */
+function repair_execution_rollback_context(PDO $pdo,array $session): void
+{
+    $context=westy_client_policy_context($pdo,$session);
+    tenant_query($pdo,'SELECT stopped FROM westy_automatic_intake WHERE tenant_id=? FOR UPDATE',[tenant_require()])->fetchColumn();
+    westy_client_policy_row($pdo,$context['client_id']);
+}
+
+/** One locked source of truth for both rollback reservation and endpoint delivery.
+ * A generation is assigned by the reservation INSERT, so only a delivery receipt can have one.
+ * A successful result contains exclusively catalog bytes and the current tenant script fingerprint.
+ * Every other result has a reason and no body. It also names a state only when nothing was refused
+ * and the undo is simply no longer needed.
+ */
+function repair_execution_rollback_material(PDO $pdo,int $agentId,int $sid,int $run,?array $receipt=null): array
+{
+    $denied=['reason'=>'not_allowed_now'];
+    $changed=['reason'=>'lineage_changed'];
+    if (!$pdo->inTransaction() || !$sid || !$run || !repair_execution_enabled() || !westy_repair_enabled()
+        || !ai_staff_enabled($pdo)) return $denied;
+    $tid=tenant_require();
+    $q=$pdo->prepare('SELECT * FROM agents WHERE tenant_id=? AND id=? FOR UPDATE');
+    $q->execute([$tid,$agentId]); $agent=$q->fetch(PDO::FETCH_ASSOC);
+    $s=tenant_query($pdo,'SELECT * FROM westy_diag_sessions WHERE tenant_id=? AND id=? FOR UPDATE',[$tid,$sid])->fetch(PDO::FETCH_ASSOC);
+    if (!$agent || !empty($agent['isolated']) || !empty($agent['is_archived']) || !$s || $s['status']!=='active'
+        || $s['closed_at']!==null || (int)$s['agent_id']!==$agentId) return $denied;
+    // Device -> session -> user -> client -> queue/origin -> intake -> client policy.
+    repair_execution_rollback_context($pdo,$s);
+    $w=tenant_query($pdo,'SELECT * FROM westy_alert_workflows WHERE tenant_id=? AND session_id=? FOR UPDATE',[$tid,$sid])->fetch(PDO::FETCH_ASSOC);
+    if (!$w || $w['id']!==$s['workflow_key'] || (int)$w['agent_id']!==$agentId) return $changed;
+    if ($w['remote_state']!=='working' || $w['pending_payload']!==null) return $denied;
+    $r=westy_repair_current_attempt($pdo,$w,true);
+    if (!$r || (int)$r['automation_run_id']!==$run || $r['state']!=='undoing' || $r['verified_at']!==null || $r['reason']==='none') return $changed;
+    $delivery=isset($receipt['generation']);
+    if ($delivery ? ($r['rollback_state']!=='dispatched' || (int)$r['rollback_job_id']!==(int)$receipt['job_id'])
+        : ($r['rollback_state']!=='pending' || $r['rollback_job_id']!==null)) return $changed;
+    $others=tenant_query($pdo,"SELECT job_id,generation,created_at>=UTC_TIMESTAMP()-INTERVAL 15 MINUTE AS timely
+        FROM repair_executions WHERE tenant_id=? AND owner_kind='rollback'
+        AND subject_id=? LIMIT 2 FOR UPDATE",[$tid,$run])->fetchAll(PDO::FETCH_ASSOC);
+    if ($delivery ? (count($others)!==1 || (int)$others[0]['job_id']!==(int)$receipt['job_id']
+        || (string)$others[0]['generation']!==(string)$receipt['generation']) : (bool)$others) return $changed;
+    if ($delivery && ((int)$receipt['agent_id']!==$agentId || (int)$receipt['tenant_id']!==$tid)) return $changed;
+    if ($delivery ? !(int)$others[0]['timely'] : !westy_repair_rollback_pending_timely($pdo,$w,$r)) return ['reason'=>'not_started_in_time'];
+
+    $origin=tenant_query($pdo,"SELECT ar.automation_id,j.finished_at,j.output,j.status,j.job_type,
+        SHA2(j.payload,256) AS payload_sha256,ex.script_sha256,ex.approval_fingerprint,o.trigger_rule_key,
+        st.last_val,st.last_eval_at FROM automation_runs ar
+        JOIN automation_run_outcomes o ON o.automation_run_id=ar.id
+        JOIN jobs j ON j.id=ar.job_id AND j.agent_id=ar.agent_id
+        JOIN repair_executions ex ON ex.tenant_id=? AND ex.job_id=j.id AND ex.agent_id=ar.agent_id
+            AND ex.owner_kind='automation' AND ex.subject_id=ar.automation_id AND ex.session_id=?
+            AND ex.client_id=? AND ex.customer_id=? AND ex.approval_fingerprint=o.approval_fingerprint
+            AND ex.delivered_at IS NOT NULL AND ex.refused_at IS NULL
+        JOIN alerts a ON a.id=ar.alert_id AND a.agent_id=ar.agent_id AND a.rule_key=o.trigger_rule_key
+        JOIN clients c ON c.tenant_id=? AND c.id=ex.client_id AND c.suite_customer_id=ex.customer_id
+        LEFT JOIN alert_state st ON st.agent_id=ar.agent_id AND st.rule_key=o.trigger_rule_key
+        WHERE ar.id=? AND ar.agent_id=? AND ar.alert_id=? FOR UPDATE",
+        [$tid,$sid,$agent['client_id'],$w['customer_id'],$tid,$run,$agentId,$w['alert_id']])->fetch(PDO::FETCH_ASSOC);
+    if (!$origin || !in_array($origin['status'],['done','error','expired'],true) || $origin['job_type']!=='powershell'
+        || $origin['finished_at']===null || !hash_equals($r['script_sha256'],$origin['script_sha256'])
+        || !hash_equals($r['script_sha256'],$origin['payload_sha256'])) return $changed;
+    $rule=$origin['trigger_rule_key'];
+    $recipe=westy_repair_recipe($rule);
+    $undo=$recipe?westy_repair_rollback_catalog($recipe):null;
+    if (!$undo) return $changed;
+    $decision=westy_repair_rollback_decision($recipe,$rule,$r,false,true,westy_repair_after_value($origin,time()));
+    // A sample taken since the decision can show the service running again. That is an outcome,
+    // not a refusal: the attempt must say the undo was not needed, not that Westy was not allowed.
+    if ($decision===['state'=>'not_needed','reason'=>'service_running_after']) return $decision;
+    if ($decision['state']!=='pending') return $decision['reason']==='prestate_not_recorded'?['reason'=>$decision['reason']]:$denied;
+    $captured=westy_repair_prestate_parse($recipe,$rule,$origin['output']);
+    if ($captured['state']!=='captured' || !hash_equals($captured['sha256'],$r['prestate_sha256'])) return ['reason'=>'prestate_not_recorded'];
+
+    $scripts=tenant_query($pdo,'SELECT * FROM scripts WHERE tenant_id=? AND catalog_key=? ORDER BY id LIMIT 2 FOR UPDATE',
+        [$tid,$undo['key']])->fetchAll(PDO::FETCH_ASSOC);
+    $script=$scripts[0]??null;
+    if (count($scripts)!==1 || $script['catalog_key']!==$undo['key'] || !hash_equals($script['body'],$undo['body'])
+        || $script['language']!=='powershell' || $script['platform']!=='powershell'
+        || automation_approval_script_state($script,mp_lock_decisions($pdo,'script',(int)$script['id']))!==MP_APPROVAL_APPROVED)
+        return ['reason'=>'undo_not_approved'];
+    // Keep the original automation's approval, scope and switch. No fresh-alert, cooldown,
+    // first-fix count, circuit or restart-window check applies to restoring the previous state.
+    $automation=mp_lock_row($pdo,'automations',(int)$origin['automation_id']);
+    $fix=$automation?mp_lock_row($pdo,'scripts',(int)$automation['script_id']):null;
+    if (!$fix || $fix['catalog_key']!==$recipe['catalog_key'] || !hash_equals($origin['script_sha256'],hash('sha256',$fix['body']))) return $changed;
+    $contract=automation_v2_contract($automation,$fix);
+    if (empty($contract['ok']) || $contract['mode']!=='v2' || !is_array($contract['policy'])) return $changed;
+    if (!automation_enabled() || empty($automation['is_enabled']) || !self_healing_v2_scope_matches($automation,$agent)
+        || !hash_equals($origin['approval_fingerprint'],mp_locked_fingerprint('automation',$automation,$fix))
+        || automation_approval_subject_state('automation',$automation,$fix,mp_lock_decisions($pdo,'automation',(int)$automation['id']))!==MP_APPROVAL_APPROVED
+        || automation_approval_script_state($fix,mp_lock_decisions($pdo,'script',(int)$fix['id']))!==MP_APPROVAL_APPROVED) return $denied;
+    $windows=tenant_query($pdo,'SELECT * FROM maintenance_windows WHERE tenant_id=? AND is_enabled=1 FOR UPDATE',[$tid])->fetchAll(PDO::FETCH_ASSOC);
+    $now=time();
+    foreach ($windows as $window) if (self_healing_v2_scope_matches($window,$agent) && self_healing_v2_window_active($window,$now)) return $denied;
+    if (empty(self_healing_v2_endpoint_eligibility($agent,$contract['policy'],mp_agent_job_decision($agent,'powershell'),false,$now)['ok'])) return $denied;
+    $alert=westy_workflow_alert($pdo,(int)$w['alert_id']);
+    if (!$alert || !westy_workflow_allowed($alert,$pdo) || !westy_repair_recipe_enabled($recipe,$pdo)
+        || !westy_queue_session_can_dispatch($pdo,$sid,true,true)) return $denied;
+    $item=westy_queue_item_for_session($pdo,$sid);
+    if ($item && ((int)$item['alert_id']!==(int)$w['alert_id'] || (int)$item['agent_id']!==$agentId
+        || (int)$item['client_id']!==(int)$agent['client_id'] || $item['customer_id']!==$w['customer_id']
+        || $item['rule_key']!==$rule)) return $changed;
+    if (westy_policy_read($pdo,true)!==null ? !$item : !westy_repair_pilot_allows($s,$rule)) return $denied;
+    if (!in_array(westy_autonomy_effective($pdo,$s,$recipe['action_class'],$recipe)['level'],['auto_notify','auto'],true)
+        || !repair_execution_session_authorized($pdo,$sid,$agentId,true)) return $denied;
+    $actor=ai_staff_current();
+    if (!$actor || $actor['role_key']!=='l1_tech' || (int)$s['ai_staff_id']!==(int)$actor['id']
+        || ($delivery && (int)$receipt['ai_staff_id']!==(int)$actor['id'])) return $denied;
+    return ['body'=>$undo['body'],'fingerprint'=>automation_approval_script_fingerprint($script)];
+}
+
 /** Current exact approval and scope; the saved body is never replaced by a newer script. */
 function repair_execution_authorized(PDO $pdo, array $r, array $job, array $agent,?int $reservationRun=null): bool
 {
@@ -344,7 +456,7 @@ function repair_execution_authorized(PDO $pdo, array $r, array $job, array $agen
             westy_client_policy_context($pdo,$session);
         }catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;return false;}
     }
-    if (!westy_queue_execution_approval($pdo,$r,$job)) return false;
+    if ($r['owner_kind']!=='rollback' && !westy_queue_execution_approval($pdo,$r,$job)) return false;
     if ((int)($agent['client_id']??0)!==(int)($r['client_id']??0) || !empty($agent['isolated'])) return false;
     $cq=tenant_query($pdo,'SELECT suite_customer_id FROM clients WHERE id=? AND tenant_id=? FOR UPDATE',[$agent['client_id']??0,tenant_require()]);
     if (($cq->fetchColumn()?:null)!==($r['customer_id']??null)) return false;
@@ -354,6 +466,13 @@ function repair_execution_authorized(PDO $pdo, array $r, array $job, array $agen
         if(mp_cleanup_payload_stopped($pdo,(int)$agent['id'],(string)$job['payload']))return false;
     }
     $kind=$r['owner_kind'];
+    if ($kind==='rollback') {
+        if (empty($r['session_id']) || (int)$r['job_id']!==(int)$job['id'] || ($job['job_type']??'powershell')!=='powershell') return false;
+        try { $material=repair_execution_rollback_material($pdo,(int)$agent['id'],(int)$r['session_id'],(int)$r['subject_id'],$r); }
+        catch (Throwable $e) { if (westy_stop_retryable_database_error($e)) throw $e; return false; }
+        return isset($material['body']) && hash_equals($material['body'],(string)$job['payload'])
+            && hash_equals($material['fingerprint'],(string)$r['approval_fingerprint']);
+    }
     if($kind==='operator'&&($r['subject_id']??null)!==null){
         require_once __DIR__.'/manual_admin_commands.php';
         return manual_admin_command_authorized($pdo,$r,$job,$agent);
@@ -443,7 +562,7 @@ function repair_execution_claim_scoped(PDO $pdo, int $jobId, int $agentId, ?arra
     if ($ok) {
         $agent=$job; $agent['id']=$agentId;
         $ok=repair_execution_authorized($pdo,$r,$job,$agent);
-        if($ok&&in_array($r['owner_kind'],['westy','automation'],true)&&!empty($r['session_id'])){
+        if($ok&&in_array($r['owner_kind'],['westy','automation','rollback'],true)&&!empty($r['session_id'])){
             try{repair_execution_staff_session_idle($pdo,$agentId,(int)$r['session_id'],$jobId,$nativeAction);}
             catch(RepairExecutionStaffRefused|DesktopRefused){$ok=false;}
         }
@@ -477,7 +596,7 @@ function repair_execution_circuit_open(PDO $pdo, int $automationId, array $polic
     foreach ($rows as &$row) {
         $state=tenant_query($pdo,'SELECT state FROM westy_repair_attempts WHERE automation_run_id=? AND tenant_id=? FOR UPDATE',
             [$row['automation_run_id'],tenant_require()])->fetchColumn();
-        if (in_array($state,['failed','recurrence'],true)) $row['outcome_state']='failed';
+        if (in_array($state,['failed','recurrence','undoing'],true)) $row['outcome_state']='failed';
     }
     unset($row);
     return self_healing_v2_circuit_decision($rows,$policy,$now)['open'];

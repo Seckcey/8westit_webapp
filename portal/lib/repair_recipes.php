@@ -6,8 +6,8 @@ function westy_repair_recipes(): array
 {
     return [
         'svc_running:Spooler' => ['catalog_key' => 'fix_restart_spooler', 'title' => 'Print Spooler recovery',
-            'action_class'=>'C1', 'max_level'=>'auto', 'prestate_probe'=>'service_state', 'rollback'=>null,
-            'rollback_reason'=>'restart_not_reversible', 'service_code'=>'print_spooler_recovery', 'cause_code'=>'service_stopped',
+            'action_class'=>'C1', 'max_level'=>'auto', 'prestate_probe'=>'service_state', 'rollback'=>'undo_start_spooler',
+            'service_code'=>'print_spooler_recovery', 'cause_code'=>'service_stopped',
             'max_gap_seconds' => 120, 'restart' => true, 'value_kind' => 'service'],
         'disk_pct:C:' => ['catalog_key' => 'maint_clear_temp', 'title' => 'System temporary-file cleanup',
             'action_class'=>'C1', 'max_level'=>'auto', 'prestate_probe'=>'system_temp_space', 'rollback'=>null,
@@ -52,14 +52,71 @@ function westy_repair_prestate_kinds(): array
     ];
 }
 
-/** Why a failed fix was not undone. One fixed sentence per code, for the technician's escalation note. */
+function westy_repair_rollbacks(): array
+{
+    return [
+        'undo_start_spooler'=>['prestate_probe'=>'service_state',
+            'when'=>['status'=>['Running'],'start_type'=>['Automatic','Manual']]],
+    ];
+}
+
+function westy_repair_rollback_catalog(array $recipe): ?array
+{
+    $key=$recipe['rollback']??null;
+    if (!isset(westy_repair_rollbacks()[$key])) return null;
+    require_once __DIR__.'/script_catalog.php';
+    foreach (mp_builtin_script_catalog() as $entry) if ($entry['key']===$key) return $entry;
+    return null;
+}
+
+/** Only these fixed sentences can be appended to a technician's escalation. */
 function westy_repair_rollback_reasons(): array
 {
     return [
-        'restart_not_reversible'=>'Nothing was undone: a service restart cannot be reversed.',
         'deleted_files_not_restorable'=>'Nothing was undone: deleted temporary files cannot be restored.',
         'rollback_lowers_protection'=>'Nothing was undone: going back to older Defender signatures would lower protection.',
+        'service_not_running_before'=>'Nothing was undone: the service was not running before the fix.',
+        'service_running_after'=>'',
+        'lineage_changed'=>'Nothing was undone: the saved record of this fix no longer matches.',
+        'prestate_not_recorded'=>'Nothing was undone: the state before the fix was not recorded.',
+        'undo_not_approved'=>'Nothing was undone: the undo script is not imported and approved.',
+        'not_allowed_now'=>'Nothing was undone: Westy is not allowed to act on this computer right now.',
+        'not_started_in_time'=>'The undo did not start in time. Check the service by hand.',
+        'undo_done'=>'The undo ran: the service was started again, as it was before the fix.',
+        'undo_failed'=>'The undo ran and did not succeed. Check the service by hand.',
+        'undo_expired'=>'The undo was not delivered to the computer. Check the service by hand.',
+        'undo_no_result'=>'The undo was handed to the computer and reported no result. Check the service by hand.',
     ];
+}
+
+/** Decide only for a terminal fix. An eligible decision selects a catalog key, never command text. */
+function westy_repair_rollback_decision(array $recipe,string $rule,array $attempt,bool $verified,bool $lineage,mixed $afterValue): array
+{
+    if ($verified) return ['state'=>'not_needed','reason'=>'sustained_monitoring'];
+    if ($attempt['prestate_state']==='not_run') return ['state'=>'not_needed','reason'=>'fix_not_run'];
+    if ($recipe['rollback']===null) return ['state'=>'none_declared','reason'=>$recipe['rollback_reason']];
+    if (!$lineage) return ['state'=>'unavailable','reason'=>'lineage_changed'];
+    $undo=westy_repair_rollbacks()[$recipe['rollback']]??null;
+    $json=$attempt['prestate_json']??null;
+    $parsed=is_string($json)?westy_repair_prestate_parse($recipe,$rule,'MP-PRESTATE-V1 '.$json):null;
+    if ($attempt['prestate_state']!=='captured' || !$undo || $undo['prestate_probe']!==$recipe['prestate_probe']
+        || ($parsed['state']??null)!=='captured' || !hash_equals($parsed['sha256'],hash('sha256',$json))
+        || !is_string($attempt['prestate_sha256']??null) || !hash_equals($parsed['sha256'],$attempt['prestate_sha256']))
+        return ['state'=>'unavailable','reason'=>'prestate_not_recorded'];
+    foreach ($undo['when'] as $field=>$allowed) {
+        if (!in_array($parsed['values'][$field]??null,$allowed,true))
+            return ['state'=>'not_applicable','reason'=>'service_not_running_before'];
+    }
+    if (is_numeric($afterValue) && (float)$afterValue===1.0) return ['state'=>'not_needed','reason'=>'service_running_after'];
+    return ['state'=>'pending','reason'=>null];
+}
+
+/** The latest sample of this rule must be strictly after the fix and already observed. */
+function westy_repair_after_value(array $e,int $now): mixed
+{
+    $finished=self_healing_v2_utc_parse($e['finished_at']??null);
+    $at=self_healing_v2_utc_parse($e['last_eval_at']??null);
+    return $finished!==null && $at!==null && $finished<$at && $at<=$now ? ($e['last_val']??null) : null;
 }
 
 /**

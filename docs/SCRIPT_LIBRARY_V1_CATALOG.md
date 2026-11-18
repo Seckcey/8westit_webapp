@@ -21,7 +21,7 @@ publish/import/upgrade gates are live, while the Community shelf starts at zero 
 
 ## What this is
 
-A curated catalog of **47 common operational scripts** for the fleet, defined **in code**
+A curated catalog of **48 common operational scripts** for the fleet, defined **in code**
 (`portal/lib/script_catalog.php`) and imported into the database script library only by an explicit
 admin action on the new **`portal/public/script_catalog.php`** page (linked from the Scripts and fixes
 hub, admin-only). The repository is the catalog's source of truth — versioned and reviewable in PRs.
@@ -37,7 +37,7 @@ imported name's prefix, which groups the library list naturally):
 |---|---|---|---|
 | Maintenance & cleanup | `Maintenance — ` | 11 | temp/caches/queues/update-cache hygiene |
 | Diagnostics & info | `Diagnostics — ` | 16 | **read-only** health/space/network/event/SMART/inventory reports |
-| Remediation & repair | `Repair — ` | 12 | spooler, network stack, SFC/DISM, WMI, BITS, search index, … |
+| Remediation & repair | `Repair — `, `Undo — ` | 13 | Spooler repair and undo, network stack, SFC/DISM, WMI, BITS, search index, … |
 | Security & compliance | `Security — ` | 8 | Defender, firewall, BitLocker, local-admin/stale-account audits |
 
 Every body is written for the agent's real execution context: **SYSTEM account, non-interactive**
@@ -77,7 +77,10 @@ catalog key/revision/import-time record for the exact current built-in entry. A 
 `tenant_id = NULL` row, an old catalog revision, or a row whose name, description, language/platform,
 body, risk, review state, or self-heal profile drifted from that entry is not eligible for v2.
 
-Profile metadata is code-defined policy, not an activation mechanism. The other 44 entries, including
+The parameterless **Undo — Start Print Spooler** entry can run once after a failed Spooler repair when
+the tenant has imported and approved it and the session still has automatic authority. It has no
+self-heal profile. See the [repair and undo lifecycle](SELF_HEALING_V2_SLICE1.md#undo-after-a-failed-spooler-repair).
+The other 44 entries, including
 the staging cleanup and all new diagnostics, remain manual/scheduled-library content only. Importing
 any entry still creates or updates an inert script row and does not create, approve, or enable an
 automation.
@@ -128,7 +131,7 @@ An imported script is inert library content:
 
 ## Tests
 
-- `portal/tests/script_catalog_test.php` — hermetic: the 47-entry/category counts and exact seven new
+- `portal/tests/script_catalog_test.php` — hermetic: the 48-entry/category counts and exact seven Slice 1
   keys; strict three-profile schema, exact trigger identities, canonical-row fail-closed lookup, and
   staging/reparse/InstallerCache protections; plus prefixes, PS5.1/non-interactive bounds,
   fingerprint/status/plan semantics, and the full import path against a throwaway in-memory SQLite
