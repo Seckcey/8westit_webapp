@@ -346,7 +346,8 @@ check((int)$m3Audit['on_behalf_of_user_id']===ai_staff_sponsor_now($p)&&(int)$m3
 tenant_unbind();tenant_bind(2);mp_audit_write($p,2,3,null,'synthetic_foreign','', '',true);tenant_unbind();tenant_bind(1);
 foreach([['actor_type'=>'ai_staff'],['actor_type'=>'user'],['on_behalf_of_user_id'=>'1']] as $filter){
     [$where,$params]=mp_audit_actor_where(mp_audit_actor_filters($filter),true);
-    $rows=tenant_query($p,'SELECT * FROM audit_log WHERE tenant_id=? AND id>?'.$where,[1,$auditBefore,...$params])->fetchAll();
+    // audit_log is outside the tenancy seam's table list, so this reads it directly, as the audit page does.
+    $read=$p->prepare('SELECT * FROM audit_log WHERE tenant_id=? AND id>?'.$where);$read->execute([1,$auditBefore,...$params]);$rows=$read->fetchAll();
     check(count($rows)===1&&$rows[0]['action']===((($filter['actor_type']??null)==='user')?'synthetic_person':'synthetic_staff'),'T25 actor/sponsor filter includes only its tenant and actor');
 }
 check(denied(static fn()=>ai_staff_scope($p,['id'=>$foreign,'tenant_id'=>2,'role_key'=>'l1_tech'],static fn()=>mp_audit_write($p,1,1,null,'bad','', '',true))),'T11 foreign scope cannot stamp tenant A');
