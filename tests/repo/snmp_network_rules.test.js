@@ -156,7 +156,9 @@ test('retirement and tenant shutdown terminalize the complete rule family', () =
   assert.match(rules, /function snmp_network_rules_retire_device[\s\S]*UPDATE network_rule_deliveries d JOIN network_rule_alerts a[\s\S]*UPDATE network_rule_policies SET is_enabled=0,notifications_enabled=0/);
 });
 
-test('rule execution creates no SNMP, endpoint, automation, job, or ticket side effect', () => {
+test('rule evaluation cannot send tickets and delivery creates no SNMP or endpoint work', () => {
+  assert.doesNotMatch(stripComments(rules + interfaces),
+    /\b(?:svc_notify_\w+|svc_outbox|svc_post|mp_network_dispatch_ticket)\b/i);
   const execution = stripComments([rules, interfaces, dispatch.slice(
     dispatch.indexOf('function mp_network_rule_dispatch_candidate'),
     dispatch.indexOf("if (defined('MP_ALERTS_DISPATCH_SEAM_ONLY')"))].join('\n'));

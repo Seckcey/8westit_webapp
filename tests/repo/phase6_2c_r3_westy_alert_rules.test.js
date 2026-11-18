@@ -58,6 +58,7 @@ test('kind="alert_rule" rides the same pipeline', () => {
 
 test('the metric vocabulary is REAL and pinned to alert_default_thresholds()', () => {
   const westyKeys = phpList(LIB, 'westy_alert_rule_metric_keys');
+  for (const key of ['win_updates_critical_pending_days', 'win_reboot_pending_days']) assert.ok(westyKeys.includes(key));
   // The bare keys of alert_default_thresholds(), minus the swept 'offline' pseudo-metric.
   const defM = ALERTSLIB.match(/function alert_default_thresholds\(\): array\s*\{([\s\S]*?)\n\}/);
   assert.ok(defM, 'alert_default_thresholds exists');

@@ -6,6 +6,21 @@ if(!function_exists('westy_stop_lock'))require_once __DIR__.'/westy_stop.php';
 
 const AI_STAFF_CAP_DEFAULTS = ['case_micro_usd'=>1000000,'client_month_micro_usd'=>20000000,
     'tenant_day_micro_usd'=>10000000,'device_day_actions'=>3,'client_day_actions'=>10,'tenant_day_actions'=>30];
+const AI_STAFF_DIAGNOSE_ONLY_CAP_DEFAULTS = ['diagnose_only_device_rule_day'=>1,
+    'diagnose_only_client_day'=>5,'diagnose_only_tenant_day'=>15];
+
+/** These count cases, independently of the stored spend and action limits. */
+function ai_staff_diagnose_only_caps():array
+{
+    $config=cfg('ai_staff',null);
+    $overrides=is_array($config) && is_array($config['caps']??null)?$config['caps']:[];
+    $caps=AI_STAFF_DIAGNOSE_ONLY_CAP_DEFAULTS;
+    foreach($caps as $key=>$default){
+        $value=$overrides[$key]??null;
+        if(is_int($value) && $value>=0 && $value<=1000)$caps[$key]=$value;
+    }
+    return $caps;
+}
 
 final class AiStaffRefused extends RuntimeException {}
 
@@ -228,7 +243,7 @@ function ai_staff_caps(PDO $pdo,bool $lock=false):array
     $config=cfg('ai_staff',null);
     if(!$row||($config!==null&&!is_array($config)))throw new AiStaffRefused('ai_spend_unavailable');
     $overrides=$config['caps']??[];
-    if(!is_array($overrides)||array_diff(array_keys($overrides),array_keys(AI_STAFF_CAP_DEFAULTS)))throw new AiStaffRefused('ai_spend_unavailable');
+    if(!is_array($overrides)||array_diff_key($overrides,AI_STAFF_CAP_DEFAULTS+AI_STAFF_DIAGNOSE_ONLY_CAP_DEFAULTS))throw new AiStaffRefused('ai_spend_unavailable');
     $caps=[];
     foreach(AI_STAFF_CAP_DEFAULTS as $key=>$default){
         $value=$row[$key]??null;

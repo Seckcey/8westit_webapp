@@ -83,18 +83,19 @@ function snmp_network_notification_quiesce(PDO$pdo,array$spec,string$switch,?cal
 }
 
 /** A recovery across re-enable is useful only if this exact tenant/incident's opening was sent. */
-function snmp_network_incident_open_sent(PDO$pdo,int$tenantId,int$alertId,bool$rules):bool
+function snmp_network_incident_open_sent(PDO$pdo,int$tenantId,int$alertId,bool$rules,bool$peopleOnly=false):bool
 {
+    $channels = $peopleOnly ? " AND channel IN ('email','webhook')" : '';
     $st=$rules?tenant_prepare($pdo,"SELECT 1 FROM network_rule_deliveries
-        WHERE tenant_id=? AND network_rule_alert_id=? AND event='open' AND status='sent' LIMIT 1",$tenantId)
+        WHERE tenant_id=? AND network_rule_alert_id=? AND event='open' AND status='sent'".$channels." LIMIT 1",$tenantId)
         :tenant_prepare($pdo,"SELECT 1 FROM network_alert_deliveries
-        WHERE tenant_id=? AND network_alert_id=? AND event='open' AND status='sent' LIMIT 1",$tenantId);
+        WHERE tenant_id=? AND network_alert_id=? AND event='open' AND status='sent'".$channels." LIMIT 1",$tenantId);
     $st->execute([$tenantId,$alertId]);return$st->fetchColumn()!==false;
 }
 
 /** True admits, false proves exclusion; null holds unreadable/transient admission state for retry. */
 function snmp_network_delivery_admitted(PDO$pdo,int$tenantId,int$alertId,string$event,bool$rules,
-    ?array$admission=null,?DateTimeImmutable$now=null):?bool
+    ?array$admission=null,?DateTimeImmutable$now=null,string$channel='email'):?bool
 {
     if(!function_exists('snmp_health_pilot_window_load'))require_once __DIR__.'/snmp_health_pilot.php';
     try{$loaded=$admission??snmp_health_pilot_window_load($now);}
@@ -108,11 +109,32 @@ function snmp_network_delivery_admitted(PDO$pdo,int$tenantId,int$alertId,string$
     $switch=$rules?'rules_enabled':'alerts_enabled';
     $window=snmp_network_evaluation_admission($pdo,$tenantId,(int)$alert['device_id'],$switch,$loaded,$now);
     if($window===null)return false;
-    if($window['kind']!==MP_SNMP_HEALTH_MONITORING_KIND)return true;
-    $at=$alert[$event==='open'?'opened_at':'resolved_at'];
-    $since=snmp_health_pilot_utc($window[MP_SNMP_HEALTH_OPT_IN_STARTS[$switch]])->format('Y-m-d H:i:s');
-    return is_string($at)&&$at>$since&&((string)$alert['opened_at']>$since
-        ||($event==='resolve'&&snmp_network_incident_open_sent($pdo,$tenantId,$alertId,$rules)));
+    if($window['kind']===MP_SNMP_HEALTH_MONITORING_KIND){
+        $at=$alert[$event==='open'?'opened_at':'resolved_at'];
+        $since=snmp_health_pilot_utc($window[MP_SNMP_HEALTH_OPT_IN_STARTS[$switch]])->format('Y-m-d H:i:s');
+        if(!is_string($at)||$at<=$since)return false;
+        // A ticket alone cannot admit a new email or webhook across an opt-in boundary.
+        if($event==='resolve' && $channel!=='svc' && (string)$alert['opened_at']<=$since)
+            return snmp_network_incident_open_sent($pdo,$tenantId,$alertId,$rules,true);
+    }
+    if($event!=='resolve' || $channel!=='svc')return true;
+    // Within either kind of window, a ticket recovery needs its own opening. Availability may
+    // recover while that opening is still pending. Let the opening reach a decision first.
+    $open=$rules?tenant_prepare($pdo,"SELECT status FROM network_rule_deliveries
+        WHERE tenant_id=? AND network_rule_alert_id=? AND event='open' AND channel='svc' AND target=''",$tenantId)
+        :tenant_prepare($pdo,"SELECT status FROM network_alert_deliveries
+        WHERE tenant_id=? AND network_alert_id=? AND event='open' AND channel='svc' AND target=''",$tenantId);
+    $open->execute([$tenantId,$alertId]);
+    return match($open->fetchColumn()){'sent'=>true,'pending'=>null,default=>false};
+}
+
+/** The same optional service module is used by the endpoint alert sender. */
+function snmp_network_ticket_enabled(PDO $pdo): bool
+{
+    if (!is_file(__DIR__.'/svc_notify.php')) return false;
+    require_once __DIR__.'/svc_notify.php';
+    // The source column is installed last, after both delivery tables can store the channel.
+    return svc_enabled() && svc_outbox_has_source($pdo);
 }
 
 /** Exact, fail-closed master gate. Integers and truthy strings never activate alerting. */
@@ -215,7 +237,8 @@ function snmp_network_alert_enqueue(
     int $tenantId,
     int $alertId,
     string $event,
-    ?string $suppressReason = null
+    ?string $suppressReason = null,
+    bool $openingBeforeOptIn = false
 ): void
 {
     if (!in_array($event, ['open', 'resolve'], true)) {
@@ -248,6 +271,13 @@ function snmp_network_alert_enqueue(
     $now = gmdate('Y-m-d H:i:s');
     $deliveryStatus = $suppressReason === null ? 'pending' : 'skipped';
     $deliveryError = $suppressReason === null ? '' : mb_substr($suppressReason, 0, 255);
+    if (snmp_network_ticket_enabled($pdo)) {
+        $insert->execute([$tenantId, $alertId, $event, 'svc', '', $deliveryStatus, $deliveryError, $now]);
+    }
+    if ($suppressReason === null && $openingBeforeOptIn && !snmp_network_incident_open_sent($pdo,$tenantId,$alertId,false,true)) {
+        $deliveryStatus = 'skipped';
+        $deliveryError = 'No opening email or webhook was sent before monitoring resumed';
+    }
     $email = array_values(array_unique(array_filter(
         array_map(static fn($v): string => trim((string)$v), $recipients['email_to'] ?? []),
         static fn(string $v): bool => $v !== ''
@@ -453,7 +483,8 @@ function snmp_network_alert_transition(
             $tenantId,
             (int)$active['id'],
             'resolve',
-            $allowOpenAndNotify ? null : 'Stopped because SNMP network alerts are disabled'
+            $allowOpenAndNotify ? null : 'Stopped because SNMP network alerts are disabled',
+            $since !== null && (string)$active['opened_at'] <= $since
         );
         return 'resolved';
     }

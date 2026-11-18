@@ -37,6 +37,8 @@ jobs:
       # Secret and artifact scan, tenant-isolation scanners, and the safety checks around them.
       - name: Run repository guards
         run: node --test "tests/repo/*.test.js"
+      - name: Exercise the reviewed Windows checks with synthetic data
+        run: pwsh -NoProfile -File portal/tests/westy_s11_checks.ps1
 
   recipe-windows:
     name: Recipe pre-state (Windows PowerShell 5.1)
@@ -171,6 +173,7 @@ jobs:
           php portal/tests/westy_autonomy_test.php
           php portal/tests/westy_autonomy_policy_test.php
           php portal/tests/westy_s1_test.php
+          php portal/tests/westy_s11_test.php
           php portal/tests/westy_autonomy_s4_test.php
           php portal/tests/repair_prestate_test.php
           php portal/tests/repair_rollback_test.php
@@ -212,6 +215,7 @@ jobs:
           php portal/tests/tenant_cron_fanout_test.php
           php portal/tests/tenancy_pool_preflight_test.php
           php portal/tests/svc_notify_test.php
+          php portal/tests/svc_network_alert_test.php
           php portal/tests/svc_dispatch_driver_test.php
           php portal/tests/managed_customer_test.php
           php portal/tests/managed_customer_dispatch_driver_test.php
@@ -380,6 +384,7 @@ jobs:
           php portal/tests/repair_rollback_mysql_test.php --policy-queue
           php portal/tests/westy_alert_queue_mysql_test.php
           php portal/tests/westy_capability_policy_mysql_test.php
+          php portal/tests/westy_s11_mysql_test.php
           php portal/tests/westy_repair_continuation_mysql_test.php
           php portal/tests/ai_staff_migration_mysql_test.php
           php portal/tests/endpoint_terminal_migration_mysql_test.php
@@ -410,6 +415,7 @@ jobs:
           php portal/tests/snmp_health_rollup_db_test.php
           php portal/tests/snmp_health_pilot_db_test.php
           php portal/tests/snmp_network_alerts_db_test.php
+          php portal/tests/svc_network_alert_mysql_test.php
           php portal/tests/snmp_interfaces_db_test.php
           php portal/tests/snmp_lldp_topology_db_test.php
           php portal/tests/network_map_db_test.php

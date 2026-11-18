@@ -85,6 +85,15 @@ function westy_autonomy_effective(PDO $pdo,array $session,string $class,?array $
         if(westy_stop_config())$result['limits']['stop']='off';
         if(!in_array($class,westy_autonomy_classes(),true))$result['limits']['class']='propose';
         if($read['source']===null||$read['source']==='unavailable')throw new RuntimeException('Session source unavailable');
+        // S11: a diagnose-only rule lets Westy look, never change. Read-only work (C0) is not
+        // limited, so its sessions are not even looked up. Any other class is held at Ask first.
+        // An alert link that cannot be read counts as diagnose-only; the limits below are still
+        // read and recorded. No other rule gains or loses a limit.
+        if($class!=='C0'){
+            try{$diagnoseOnly=westy_autonomy_session_diagnose_only($pdo,$session);}
+            catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;$diagnoseOnly=true;}
+            if($diagnoseOnly)$result['limits']['route']='propose';
+        }
         $result['limits']['base']='propose';
         if(westy_autonomy_level_for_source($pdo,$session,$read['source'])==='auto'){
             $result['limits']['base']=$read['source']==='automatic_queue'?'auto':'auto_notify';
@@ -96,6 +105,55 @@ function westy_autonomy_effective(PDO $pdo,array $session,string $class,?array $
     }
     $result['level']=westy_autonomy_min($result['limits']);
     return $result;
+}
+
+/** True when the server's own records tie this session to an alert whose rule is diagnose-only.
+ * Two records can do that: the session's queue item, which froze the rule when the alert was
+ * queued, and the workflow bound to the session. One diagnose-only rule between them is enough.
+ * A session with neither record has no alert. Nothing the model, the request or a payload says
+ * is read: the caller's array supplies the session id only.
+ *
+ * Throws when a record exists but cannot be read: a queue item with no rule, a workflow whose
+ * alert is not on its own computer, or a workflow link the existing reader refuses (for example
+ * a session a continuation has replaced). westy_autonomy_effective() holds all of those to
+ * diagnosis.
+ */
+function westy_autonomy_session_diagnose_only(PDO $pdo,array $session):bool
+{
+    $sid=(int)($session['id']??0);
+    if($sid<1)return false;
+    if(!function_exists('westy_workflow_for_session'))require_once __DIR__.'/westy_workflow.php';
+    $tenant=tenant_require();
+    $rules=[];
+    // Read with a lock inside a transaction, so this is the item as it stands now. rule_key
+    // here and alert_id below are NOT NULL columns: a row without one is a reduced test row.
+    $item=westy_queue_item_for_session($pdo,$sid);
+    if($item!==null&&array_key_exists('rule_key',$item))$rules[]=$item['rule_key'];
+    $workflow=westy_workflow_for_session($pdo,$sid);
+    if($workflow===null&&$item===null&&$pdo->inTransaction()&&($lock=westy_stop_lock($pdo))!==''){
+        // Only its workflow ties an unqueued session to an alert, and that reader does not lock.
+        // A workflow attached after this transaction took its snapshot must still count, so read
+        // the row as it stands now. westy_autonomy_unattended() already locked it.
+        $workflow=tenant_query($pdo,'SELECT agent_id,alert_id FROM westy_alert_workflows WHERE tenant_id=? AND session_id=?'.$lock,
+            [$tenant,$sid])->fetch(PDO::FETCH_ASSOC)?:null;
+    }
+    if($workflow!==null&&array_key_exists('alert_id',$workflow)){
+        // The alert must be on the workflow's own computer in this tenant. alerts.rule_key is
+        // never rewritten, so it needs no lock. (alerts and agents take their tenant from the
+        // computer, so they are read outside the tenancy seam.)
+        $alert=$pdo->prepare('SELECT al.rule_key FROM alerts al JOIN agents a ON a.id=al.agent_id
+            WHERE a.tenant_id=? AND a.id=? AND al.id=?');
+        $alert->execute([$tenant,$workflow['agent_id']??0,$workflow['alert_id']??0]);
+        $rules[]=$alert->fetchColumn();
+    }
+    if($rules===[])return false;
+    require_once __DIR__.'/westy_routes.php';
+    $diagnoseOnly=false;
+    foreach($rules as $rule){
+        if(!is_string($rule)||$rule==='')throw new RuntimeException('Linked alert rule unavailable');
+        $diagnoseOnly=$diagnoseOnly||westy_route_diagnose_only($rule);
+    }
+    return $diagnoseOnly;
 }
 
 /** One effective level for decisions AND policy hashes. A supplied queue is the current

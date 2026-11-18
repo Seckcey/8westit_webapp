@@ -202,6 +202,17 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
     $adaptive=$terminal?westy_adaptive_plan($pdo,$session,$agentRow):null;
     if(isset($adaptive['waiting']))return $adaptive['waiting'];
     $instructions=[];
+    // Tell the model what westy_autonomy_effective() will enforce, so it does not spend the case
+    // proposing changes that can only be parked. If the alert link cannot be read, say nothing:
+    // the ceiling still applies there, and this line is guidance, not the control.
+    try {
+        if(westy_autonomy_session_diagnose_only($pdo,$session)){
+            require_once __DIR__.'/westy_routes.php';
+            $instructions[]=WESTY_DIAGNOSE_ONLY_INSTRUCTION;
+        }
+    } catch (Throwable $e) {
+        if(westy_stop_retryable_database_error($e)||$e instanceof TenantScopeMissing||$e instanceof TenantNotScoped)throw $e;
+    }
     if(is_file(__DIR__.'/westy_cleanup_stop.php')){
         require_once __DIR__.'/westy_cleanup_stop.php';
         if(mp_cleanup_stopped($pdo,$agentId))$instructions[]='The owner stopped disk cleanup, deletion, component-store and cache reclaim on this computer. Do not propose or run those actions. Other authorized diagnostics and repairs remain available. This instruction survives a new ticket.';
