@@ -54,13 +54,21 @@ if(!defined('WESTY_REAL_TENANT_AI_TEST')){
         file_put_contents($root.'/lib/ai.php',$ai);
     }
 }
+function fixture_other_process(callable $hook):void
+{
+    $scope=$GLOBALS['ai_staff_actor_stack']??[];$GLOBALS['ai_staff_actor_stack']=[];
+    try{$hook();}finally{$GLOBALS['ai_staff_actor_stack']=$scope;}
+}
 if (defined('WESTY_QUEUE_TEST_BOOTSTRAP')) {
     // External presence/provider seams only; queue, transactions and dispatcher execute unchanged.
+    // A hook stands in for something another PHP process does while this one waits (a person's Stop
+    // on a second connection, a device going offline). That process is never inside this one's AI
+    // staff scope, so fixture_other_process() runs the hook with the scope set aside.
     $rt=file_get_contents($root.'/lib/realtime.php');
-    $rt=str_replace("\$p = rt_presence_one(\$agentId, \$tenantId);", "if (isset(\$GLOBALS['queue_presence_hook'])) { \$hook=\$GLOBALS['queue_presence_hook']; unset(\$GLOBALS['queue_presence_hook']); \$hook(); } return \$GLOBALS['queue_online'] ?? true;\n    \$p = rt_presence_one(\$agentId, \$tenantId);",$rt);
+    $rt=str_replace("\$p = rt_presence_one(\$agentId, \$tenantId);", "if (isset(\$GLOBALS['queue_presence_hook'])) { \$hook=\$GLOBALS['queue_presence_hook']; unset(\$GLOBALS['queue_presence_hook']); fixture_other_process(\$hook); } return \$GLOBALS['queue_online'] ?? true;\n    \$p = rt_presence_one(\$agentId, \$tenantId);",$rt);
     file_put_contents($root.'/lib/realtime.php',$rt);
     $ai=file_get_contents($root.'/lib/ai.php');
-    $ai=str_replace('return ai_stub_complete($schema);',"if (isset(\$GLOBALS['queue_provider_requests'])) \$GLOBALS['queue_provider_requests'][]=['system'=>\$system,'user'=>\$user]; if (isset(\$GLOBALS['queue_provider_hook'])) { \$hook=\$GLOBALS['queue_provider_hook']; unset(\$GLOBALS['queue_provider_hook']); \$hook(); } return \$GLOBALS['queue_provider_reply'] ?? ai_stub_complete(\$schema);",$ai);
+    $ai=str_replace('return ai_stub_complete($schema);',"if (isset(\$GLOBALS['queue_provider_requests'])) \$GLOBALS['queue_provider_requests'][]=['system'=>\$system,'user'=>\$user]; if (isset(\$GLOBALS['queue_provider_hook'])) { \$hook=\$GLOBALS['queue_provider_hook']; unset(\$GLOBALS['queue_provider_hook']); fixture_other_process(\$hook); } return \$GLOBALS['queue_provider_reply'] ?? ai_stub_complete(\$schema);",$ai);
     file_put_contents($root.'/lib/ai.php',$ai);
 }
 // Only signed remote availability is synthetic; the intake and all policy/queue
