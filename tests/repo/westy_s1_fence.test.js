@@ -85,7 +85,7 @@ test('S1 decisions and policy hashes share the effective level and sponsor ident
 
 test('S1 T22 assistant material and its workflow catalog/prompt remain approval-compatible', () => {
   const ai = read('portal/lib/ai.php');
-  assert.equal(sha(body(ai, 'function ai_assistant_material()', 'function ai_assistant_fingerprint(')), 'acbdb05c5dda402f8c7b1575b607e9c37efe9602ec788dfaf6316520f6d94fe9');
+  assert.equal(sha(body(ai, 'function ai_assistant_material()', 'function ai_assistant_fingerprint(')), '4e923b9a831a54623bf3eeb7f10b4e0ca8423080d0d0bed5d88cdbb8f605273c');
   const workflow = read('portal/lib/westy_workflow_policy.php');
   assert.equal(sha(body(workflow, 'function westy_workflow_checks()', '/** Even YOLO') + workflow.slice(workflow.indexOf('const WESTY_WORKFLOW_PROMPT'))), '2660c3bfaa819a4df1ed8897f2bc5ace095340b23f502e362cc8768c031fd789');
 });

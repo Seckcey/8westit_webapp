@@ -84,7 +84,10 @@ function westy_autonomy_effective(PDO $pdo,array $session,string $class,?array $
         // Read Stop first so a failed policy or sponsor read cannot erase a readable Stop.
         if(westy_stop_config())$result['limits']['stop']='off';
         if(!in_array($class,westy_autonomy_classes(),true))$result['limits']['class']='propose';
-        $result['limits']['base']=westy_autonomy_level($pdo,$session)==='auto'?'auto':'propose';
+        $sid=(int)($session['id']??0);
+        $unattended=$sid>0&&westy_autonomy_unattended($pdo,$sid,true);
+        $result['limits']['base']=westy_autonomy_level($pdo,$session)==='auto'
+            ?($unattended?'auto':'auto_notify'):'propose';
         $result['limits']+=westy_autonomy_tenant_limits($pdo,$class);
     }catch(Throwable $e){
         if(westy_stop_retryable_database_error($e))throw $e;
@@ -118,10 +121,8 @@ function westy_autonomy_level(PDO $pdo,array $session,?array $queue=null):string
     }catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;return 'ask';}
 }
 
-/** Only proved standalone sessions are attended. Missing storage is uncertainty.
- * Attendance never widens what runs automatically (see westy_autonomy_decision). It decides only
- * how a refused step is handled: an attended session shows an approval card, and an unattended
- * one skips the update-install stage instead of stranding the case on a card nobody is watching.
+/** Authorization uses the strict read. Only an existing unattended case may use client auto.
+ * The non-strict planner also uses attendance to skip an install that would wait for approval.
  */
 function westy_autonomy_unattended(PDO $pdo,int $sid,bool $strict=false):bool
 {
@@ -181,17 +182,29 @@ function westy_autonomy_review_gate(string $base,?array $review):string
 }
 
 /** Pure decision for a server-resolved effective level. The classifier can only refuse more.
- * A free-form script is C4, and needs both stored auto and an available non-refusing review.
+ * A free-form script needs a positive, available review under the unattended automatic rules.
  */
 function westy_autonomy_decision(string $level,string $script,?array $policy,
     bool $automaticDiagnostics,?array $review=null,?array $stage=null,bool $legacyClassifierRequired=false):string
 {
     $identity=westy_autonomy_identity($script,$stage);
-    if(($review['decision']??null)==='refuse'||$level==='off')return 'refuse';
+    $verdict=$review['decision']??null;
+    if($verdict==='refuse'||$level==='off')return 'refuse';
     $base='prompt';
-    $allowed=$level==='auto'
-        ?($identity!==null||(($review['review_available']??false)===true&&in_array($review['decision']??null,['ordinary','approval'],true)))
-        :($level==='auto_notify'&&$identity!==null);
+    $allowed=$level==='auto_notify'&&$identity!==null;
+    if($level==='auto'){
+        $autoRules=($review['rules']??null)==='auto';
+        $available=$review['review_available']??null;
+        if($identity===null){
+            $allowed=$autoRules&&$available===true&&in_array($verdict,['ordinary','approval'],true);
+        }elseif($review===null||$identity['class']==='C2-updates'){
+            // Legacy checks have no reviewer. The exact non-restarting install honors refusal above.
+            $allowed=true;
+        }elseif($available===true){
+            $allowed=$autoRules?in_array($verdict,['ordinary','approval'],true)
+                :!array_key_exists('rules',$review)&&$verdict==='ordinary';
+        }
+    }
     if($allowed&&$automaticDiagnostics
         &&(($identity['class']??null)!=='C2-updates'||($policy['capabilities']['automatic_updates']??false)===true))$base='run';
     // Before policy storage, standalone legacy sessions also required the classifier.

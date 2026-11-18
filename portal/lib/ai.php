@@ -786,7 +786,8 @@ function ai_assistant_material(): array
     if (is_file($nativePolicy)) {
         require_once $nativePolicy; // Pure include; no database or transport.
         $nativePrompt = "\n" . WESTY_TERMINAL_ALERT_PROMPT . "\n" . ENDPOINT_TERMINAL_REVIEW_PROMPT . "\n" . ENDPOINT_TERMINAL_ALERT_SCOPE
-            . "\n" . ENDPOINT_TERMINAL_ATTENDED_SCOPE . "\n" . ENDPOINT_TERMINAL_AUTOMATIC_UPDATES_SCOPE;
+            . "\n" . ENDPOINT_TERMINAL_ATTENDED_SCOPE . "\n" . ENDPOINT_TERMINAL_AUTOMATIC_UPDATES_SCOPE
+            . "\n" . ENDPOINT_TERMINAL_AUTO_REVIEW_PROMPT . "\n" . ENDPOINT_TERMINAL_AUTO_SCOPE;
         if(is_file(__DIR__.'/westy_adaptive.php')){
             require_once __DIR__.'/westy_adaptive.php';
             $nativePrompt.="\n".westy_adaptive_material();

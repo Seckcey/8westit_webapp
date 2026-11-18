@@ -50,11 +50,12 @@ test('S0 the heuristic classifier never grants automatic execution', () => {
   const decision = read('portal/lib/westy_autonomy.php');
   const body = decision.slice(decision.indexOf('function westy_autonomy_decision('), decision.indexOf('function westy_autonomy_gate('));
   // The only assignment of run requires the effective level: auto_notify needs an identity;
-  // auto admits C4 only with an available ordinary/approval review. A refusal always wins first.
+  // auto admits C4 only with an available ordinary/approval under the automatic rules.
   assert.equal((body.match(/\$base='run'/g) || []).length, 1);
-  assert.match(body, /\$allowed=\$level==='auto'[\s\S]*?\$identity!==null\|\|\(\(\$review\['review_available'\]\?\?false\)===true&&in_array\(\$review\['decision'\]\?\?null,\['ordinary','approval'\],true\)\)[\s\S]*?\$level==='auto_notify'&&\$identity!==null/);
+  assert.match(body, /\$allowed=\$level==='auto_notify'&&\$identity!==null;/);
+  assert.match(body, /if\(\$level==='auto'\)\{\s*\$autoRules=\(\$review\['rules'\]\?\?null\)==='auto';\s*\$available=\$review\['review_available'\]\?\?null;\s*if\(\$identity===null\)\{\s*\$allowed=\$autoRules&&\$available===true&&in_array\(\$verdict,\['ordinary','approval'\],true\);\s*\}else/);
   assert.match(body, /if\(\$allowed&&\$automaticDiagnostics[\s\S]*?\)\$base='run';/);
-  assert.ok(body.indexOf("==='refuse'") < body.indexOf("$base='run'"));
+  assert.match(body, /if\(\$verdict==='refuse'\|\|\$level==='off'\)return 'refuse';[\s\S]*?\$base='run'/);
   // westy_probe_classify may appear only on the line that refuses more.
   for (const line of body.split('\n').filter(l => l.includes('westy_probe_classify(') && !l.trim().startsWith('*')))
     assert.match(line, /!=='read_only'\)\$base='prompt'/, line);

@@ -85,7 +85,7 @@ layout_header('Autonomy',$user);
 <form method="post" class="card">
 <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="revision" value="<?= e((string)$revision) ?>"><input type="hidden" name="action" value="levels">
 <h2>Kinds of work</h2>
-<p>Effective levels below describe unattended work. A technician chatting with Westy also keeps their personal Ask first setting. Each action still needs the required access and available computer, and stays within the action and spending limits.</p>
+<p>These levels are for work Westy does by itself. In a technician's own chat, Westy always asks before running a command it wrote itself. Each action still needs the required access and an available computer, and stays within the action and spending limits.</p>
 <div class="table-wrap"><table data-phone="stack"><thead><tr><th>Work</th><th>Saved level</th><th>Effective level</th></tr></thead><tbody>
 <?php foreach(client_autonomy_labels() as $class=>[$label,$meaning]):
     $column=westy_autonomy_columns()[$class];$stored=$row[$column]??westy_autonomy_defaults()[$class];$current=$effective[$class]; ?>
@@ -95,7 +95,7 @@ layout_header('Autonomy',$user);
 </select></td><td><?= e($levelLabels[$current['level']]) ?>
 <?php if($current['level']!==$stored): ?><p class="muted small"><?php $reasons=[];foreach($current['limits'] as $key=>$limit)if($limit===$current['level'])$reasons[]=$limitLabels[$key]??'A current limit';echo e(implode('. ',array_unique($reasons))); ?>.</p><?php endif; ?></td></tr>
 <?php endforeach; ?></tbody></table></div>
-<p><strong>At Automatic unless the reviewer refuses, Commands Westy writes itself allows Westy to run commands it wrote itself on this client's computers as SYSTEM, with full Windows system access, without a person approving each command.</strong> The reviewer must be available and must not refuse the command.</p>
+<p><strong>When Westy works by itself, setting Commands Westy writes itself to Automatic unless the reviewer refuses lets it run its own commands on this client's computers as SYSTEM, with full Windows system access, without a person approving each command.</strong> If the reviewer puts a command on hold or is unavailable, a technician must decide. If the reviewer refuses, the command is blocked.</p>
 <p>Windows and driver updates also need Automatic Windows and driver updates turned on in <a href="westy_settings.php">Westy settings</a>. Updates start from a case; this does not schedule updates across every computer.</p>
 <?php if(!$admin): ?><p>You can stop work and pause updates. An MSP administrator can change levels and resume work.</p><?php endif; ?>
 <?php if($admin): ?>

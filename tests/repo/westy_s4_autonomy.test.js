@@ -102,3 +102,39 @@ test('S4 G6 the existing isolation pin is unchanged and S4 scenarios are registe
   for (let n = 19; n <= 28; n++) assert.ok(mysql.includes('T' + n), 'T' + n);
   assert.match(read('portal/lib/ai_staff.php'), /phase='delivered' AND action_class<>'C0'/);
 });
+
+test('S4 G7 the owner approval binds both pinned unattended reviewer texts', () => {
+  const policy = read('portal/lib/endpoint_terminal_policy.php');
+  const material = body(read('portal/lib/ai.php'), 'ai_assistant_material');
+  assert.match(material, /ENDPOINT_TERMINAL_REVIEW_PROMPT/);
+  assert.match(material, /\bENDPOINT_TERMINAL_AUTO_REVIEW_PROMPT\b/);
+  assert.match(material, /\bENDPOINT_TERMINAL_AUTO_SCOPE\b/);
+  const prompt = /^const ENDPOINT_TERMINAL_AUTO_REVIEW_PROMPT=<<<'PROMPT'\n([\s\S]*?)\nPROMPT;$/m.exec(policy);
+  const scope = /^const ENDPOINT_TERMINAL_AUTO_SCOPE=<<<'SCOPE'\n([^\n]+)\nSCOPE;$/m.exec(policy);
+  assert.ok(prompt && scope, 'both complete literal values exist');
+  const sha = value => crypto.createHash('sha256').update(value, 'utf8').digest('hex');
+  assert.equal(sha(prompt[1]), 'd1c5c7ce10b48d97f5d17c0eb042534203d08aeac1b4f0eddd050625f0e7f5ce');
+  assert.equal(sha(scope[1]), '046ffc9687735715ee15880701c5949b27e9debe341b43f2cb58e21e70988901');
+});
+
+test('S4 G8 only automatic staff rules accept hold, and only the exact install can run on hold', () => {
+  const policy = read('portal/lib/endpoint_terminal_policy.php');
+  const review = body(policy, 'endpoint_terminal_review');
+  const shape = body(policy, 'endpoint_terminal_review_shape');
+  assert.match(body(policy, 'endpoint_terminal_review_decisions'),
+    /return \$autoRules\?\['ordinary','approval','refuse','hold'\]:\['ordinary','approval','refuse'\];/);
+  assert.match(review, /\$decisions=endpoint_terminal_review_decisions\(\$autoRules\)/);
+  assert.match(review, /'enum'=>\$decisions/);
+  assert.match(review, /!in_array\(\$data\['decision'\],\$decisions,true\)/);
+  assert.match(shape, /\$autoRules=\$staff&&\(\$review\['rules'\]\?\?null\)==='auto';\s*if\(\$autoRules\)\$keys\[\]='rules';/);
+  assert.match(shape, /endpoint_terminal_keys\(\$review,\$keys\)&&in_array\(\$review\['decision'\],endpoint_terminal_review_decisions\(\$autoRules\),true\)/);
+  assert.match(body(read('portal/lib/endpoint_terminal_alert.php'), 'endpoint_terminal_alert_probe'), /!endpoint_terminal_review_shape\(\$saved\['review'\],true\)/);
+  assert.match(body(read('portal/lib/endpoint_terminal.php'), 'endpoint_terminal_metadata'), /!endpoint_terminal_review_shape\(\$meta\['review'\],\$meta\['authority_kind'\]==='staff',true\)/);
+  const decision = body(autonomy, 'westy_autonomy_decision');
+  assert.match(decision, /if\(\$identity===null\)\{\s*\$allowed=\$autoRules&&\$available===true&&in_array\(\$verdict,\['ordinary','approval'\],true\);/);
+  assert.match(decision, /if\(\$verdict==='refuse'\|\|\$level==='off'\)return 'refuse';[\s\S]*?elseif\(\$review===null\|\|\$identity\['class'\]==='C2-updates'\)\{\s*(?:\/\/[^\n]*\n\s*)?\$allowed=true;/);
+  assert.match(decision, /elseif\(\$available===true\)\{\s*\$allowed=\$autoRules\?in_array\(\$verdict,\['ordinary','approval'\],true\)\s*:!array_key_exists\('rules',\$review\)&&\$verdict==='ordinary';/);
+  assert.match(decision, /\$base='prompt';[\s\S]*?if\(\$allowed&&\$automaticDiagnostics[\s\S]*?\$base='run';/);
+  assert.match(decision, /return \$level==='auto_notify'\?westy_autonomy_review_gate\(\$base,\$review\):\$base/);
+  assert.match(body(autonomy, 'westy_autonomy_review_gate'), /==='ordinary'&&[\s\S]*?\?'run':'prompt'/);
+});
