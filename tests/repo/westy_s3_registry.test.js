@@ -174,7 +174,8 @@ test('S3 agent-facing receipt entry never throws for a missing roster or session
   assert.match(claim, /\$actor=ai_staff_actor_for_session\(\$pdo,\$s,true\);/);
   assert.match(claim, /return \$e instanceof AiStaffRefused\?\$e->getMessage\(\):'ai_spend_unavailable';/);
   // A delivered receipt is never counted against its own recheck on the native route.
-  assert.match(claim, /phase='delivered' AND action_class<>'C0' AND created_at>=\? AND job_id<>\?/);
+  assert.match(claim, /phase='delivered' AND action_class<>'C0' AND created_at>=\? AND \(job_id IS NULL OR job_id<>\?\)/);
+  assert.doesNotMatch(claim, /created_at>=\? AND job_id<>\?/, 'a delivered row with no job id must still be counted');
   assert.match(claim, /\[tenant_require\(\),\$day,\(int\)\$r\['job_id'\]\]/);
 });
 test('S3 the queue Stop after a role Stop is recorded for the person who stopped the role', () => {

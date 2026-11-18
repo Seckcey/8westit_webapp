@@ -240,14 +240,19 @@ $m3Id=ai_staff_spend_reserve($p,$actor,$selection,'planner',$bound);
 $m3=$p->query('SELECT on_behalf_of_user_id,case_owner_user_id,case_key FROM ai_spend_ledger WHERE id='.$m3Id)->fetch();
 check($m3Sponsor!==null&&(int)$m3['on_behalf_of_user_id']===$m3Sponsor&&(int)$m3['case_owner_user_id']===(int)$caseSession['user_id']&&$m3['case_key']===$caseKey,
     'M3 a reservation names the current sponsor and, separately, the case owner');
-check(!empty($caseSession['workflow_key'])&&$caseKey===$caseSession['workflow_key'],'M6 the case key of a workflow session is its workflow id');
-$m6Sid=westy_diag_session_create($p,1,(int)$caseSession['user_id'],(int)$caseSession['agent_id'],'Synthetic continuation of the same workflow','auto');
-$p->prepare('UPDATE westy_diag_sessions SET workflow_key=? WHERE id=?')->execute([$caseKey,$m6Sid]);
-$m6Other=westy_diag_session_create($p,1,(int)$caseSession['user_id'],(int)$caseSession['agent_id'],'Synthetic unrelated session','auto');
+// Two sessions bound to one workflow id, as a continuation leaves them, and one session with none.
+$m6Key='a6a6a6a6-0000-4000-8000-00000000a6a6';$m6Sessions=[];
+foreach(['first session of the workflow','continuation of the same workflow','unrelated session'] as $m6Label)
+    $m6Sessions[]=westy_diag_session_create($p,1,(int)$caseSession['user_id'],(int)$caseSession['agent_id'],'Synthetic '.$m6Label,'auto');
+[$m6First,$m6Sid,$m6Other]=$m6Sessions;
+$p->prepare('UPDATE westy_diag_sessions SET workflow_key=? WHERE id IN (?,?)')->execute([$m6Key,$m6First,$m6Sid]);
+check(ai_staff_case_key($p->query('SELECT * FROM westy_diag_sessions WHERE id='.$m6Sid)->fetch())===$m6Key
+    &&ai_staff_case_key($p->query('SELECT * FROM westy_diag_sessions WHERE id='.$m6Other)->fetch())==='session:'.$m6Other,'M6 the case key is the workflow id, or the session when there is no workflow');
 $m6Actor=array_replace($actor,['session_id'=>$m6Sid]);
 $p->exec('UPDATE ai_staff_caps SET case_micro_usd='.(2*$bound['amount']).' WHERE tenant_id=1');
+ai_staff_spend_reserve($p,array_replace($actor,['session_id'=>$m6First]),$selection,'planner',$bound);
 ai_staff_spend_reserve($p,$m6Actor,$selection,'planner',$bound);
-check(ai_staff_spend_totals($p,$caseKey,1)['case_micro_usd']===2*$bound['amount'],'M6 two sessions of one workflow share one case total');
+check(ai_staff_spend_totals($p,$m6Key,1)['case_micro_usd']===2*$bound['amount'],'M6 two sessions of one workflow share one case total');
 $m6Reason=null;try{ai_staff_spend_reserve($p,$m6Actor,$selection,'planner',$bound);}catch(AiStaffRefused $e){$m6Reason=$e->getMessage();}
 check($m6Reason==='ai_cap_case','M6 a continuation session cannot spend a second case cap');
 check(ai_staff_spend_reserve($p,array_replace($actor,['session_id'=>$m6Other]),$selection,'planner',$bound)>0

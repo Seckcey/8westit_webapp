@@ -478,14 +478,15 @@ function ai_staff_claim_check(PDO $pdo,array $r):?string
             // This receipt's own delivery is never counted against it: the native route rechecks a receipt
             // after it is delivered, and that recheck must give the answer the delivery itself was given.
             // Three counts, each over its own index. They are locking reads for the same reason the sums are.
-            $tenantDay=tenant_query($pdo,"SELECT COUNT(*) FROM ai_actions WHERE tenant_id=? AND phase='delivered' AND action_class<>'C0' AND created_at>=? AND job_id<>?".ai_staff_share_lock($pdo),
+            // A delivered row with no job is still a delivered fix and is counted.
+            $tenantDay=tenant_query($pdo,"SELECT COUNT(*) FROM ai_actions WHERE tenant_id=? AND phase='delivered' AND action_class<>'C0' AND created_at>=? AND (job_id IS NULL OR job_id<>?)".ai_staff_share_lock($pdo),
                 [tenant_require(),$day,(int)$r['job_id']])->fetchColumn();
-            $device=tenant_query($pdo,"SELECT COUNT(*) FROM ai_actions WHERE tenant_id=? AND phase='delivered' AND action_class<>'C0' AND created_at>=? AND job_id<>? AND agent_id=?".ai_staff_share_lock($pdo),
+            $device=tenant_query($pdo,"SELECT COUNT(*) FROM ai_actions WHERE tenant_id=? AND phase='delivered' AND action_class<>'C0' AND created_at>=? AND (job_id IS NULL OR job_id<>?) AND agent_id=?".ai_staff_share_lock($pdo),
                 [tenant_require(),$day,(int)$r['job_id'],(int)$r['agent_id']])->fetchColumn();
             $clientDay=$client===null
-                ?tenant_query($pdo,"SELECT COUNT(*) FROM ai_actions WHERE tenant_id=? AND phase='delivered' AND action_class<>'C0' AND created_at>=? AND job_id<>? AND client_id IS NULL".ai_staff_share_lock($pdo),
+                ?tenant_query($pdo,"SELECT COUNT(*) FROM ai_actions WHERE tenant_id=? AND phase='delivered' AND action_class<>'C0' AND created_at>=? AND (job_id IS NULL OR job_id<>?) AND client_id IS NULL".ai_staff_share_lock($pdo),
                     [tenant_require(),$day,(int)$r['job_id']])->fetchColumn()
-                :tenant_query($pdo,"SELECT COUNT(*) FROM ai_actions WHERE tenant_id=? AND phase='delivered' AND action_class<>'C0' AND created_at>=? AND job_id<>? AND client_id=?".ai_staff_share_lock($pdo),
+                :tenant_query($pdo,"SELECT COUNT(*) FROM ai_actions WHERE tenant_id=? AND phase='delivered' AND action_class<>'C0' AND created_at>=? AND (job_id IS NULL OR job_id<>?) AND client_id=?".ai_staff_share_lock($pdo),
                     [tenant_require(),$day,(int)$r['job_id'],$client])->fetchColumn();
             $counts=['device_day_actions'=>(int)$device,'client_day_actions'=>(int)$clientDay,'tenant_day_actions'=>(int)$tenantDay];
             foreach(['device_day_actions','client_day_actions','tenant_day_actions'] as $key)
