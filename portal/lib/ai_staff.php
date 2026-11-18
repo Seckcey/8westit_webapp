@@ -416,6 +416,7 @@ function ai_staff_action(PDO $pdo,array $actor,string $phase,string $action,arra
 function ai_staff_execution_class(PDO $pdo,array $r):string
 {
     $q=$pdo->prepare('SELECT payload FROM jobs WHERE id=? AND agent_id=?');$q->execute([$r['job_id'],$r['agent_id']]);$payload=$q->fetchColumn();
+    if(($r['owner_kind']??null)==='rollback')return ai_staff_execution_recipe($pdo,$r,$payload)['action_class']??'C4';
     require_once __DIR__.'/westy_autonomy.php';
     $recipe=ai_staff_execution_recipe($pdo,$r,$payload);
     if($recipe!==null)return $recipe['action_class'];
@@ -433,8 +434,17 @@ function ai_staff_execution_class(PDO $pdo,array $r):string
  */
 function ai_staff_execution_recipe(PDO $pdo,array $r,mixed $payload):?array
 {
-    if(($r['owner_kind']??null)!=='automation'||!is_string($payload))return null;
+    if(!is_string($payload))return null;
     require_once __DIR__.'/repair_recipes.php';
+    if(($r['owner_kind']??null)==='rollback'){
+        $rule=tenant_query($pdo,'SELECT o.trigger_rule_key FROM westy_repair_attempts wr
+            JOIN automation_run_outcomes o ON o.automation_run_id=wr.automation_run_id
+            WHERE wr.tenant_id=? AND wr.automation_run_id=?',[tenant_require(),$r['subject_id']??0])->fetchColumn();
+        $recipe=westy_repair_recipe((string)$rule);
+        $undo=$recipe?westy_repair_rollback_catalog($recipe):null;
+        return $undo && hash_equals($undo['body'],$payload)?$recipe:null;
+    }
+    if(($r['owner_kind']??null)!=='automation')return null;
     require_once __DIR__.'/script_catalog.php';
     $script=tenant_query($pdo,'SELECT s.catalog_key,s.body FROM automations a JOIN scripts s ON s.id=a.script_id AND s.tenant_id=a.tenant_id
         WHERE a.tenant_id=? AND s.tenant_id=? AND a.id=?',[tenant_require(),tenant_require(),$r['subject_id']??0])->fetch(PDO::FETCH_ASSOC);
@@ -473,6 +483,7 @@ function ai_staff_execution_event(PDO $pdo,array $r,string $phase,?string $outco
     $actor['case_owner_user_id']=(int)$s['user_id'];
     $r['action_class']=ai_staff_execution_class($pdo,$r);$r['outcome']=$outcome;
     if(ai_staff_autonomy_columns($pdo)&&in_array($phase,['reserved','delivered'],true)){
+        require_once __DIR__.'/westy_autonomy.php';
         $q=$pdo->prepare('SELECT payload FROM jobs WHERE id=? AND agent_id=?');$q->execute([$r['job_id'],$r['agent_id']]);
         $effective=westy_autonomy_effective($pdo,$s,$r['action_class'],ai_staff_execution_recipe($pdo,$r,$q->fetchColumn()));
         $r['effective_level']=$effective['level'];$r['client_policy_rev']=$effective['client_revision'];

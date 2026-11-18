@@ -29,13 +29,19 @@ try {
         $queueLock = diag_lock($pdo, 'queue');
         if ($queueLock === null) return;
         try {
-        if (westy_queue_active($pdo)) { westy_queue_tick($pdo); return; }
-        // Reconcile frozen handback intent even after Stop/AI restrictions. The
-        // continuation driver never starts a session without fresh current authority.
-        if(westy_continuation_tick($pdo))return;
-        if (!westy_workflow_enabled()) return;
-        if (!westy_workflow_available($pdo)) throw new RuntimeException('Workflow storage unavailable.');
-        westy_repair_recurrences($pdo);
+        $queue=westy_queue_active($pdo);
+        if ($queue) westy_queue_tick($pdo);
+        // A queued case keeps its driver. A continuation checks its own current authority.
+        $driveWorkflows=!$queue && !westy_continuation_tick($pdo) && westy_workflow_enabled();
+        if ($driveWorkflows) {
+            if (!westy_workflow_available($pdo)) throw new RuntimeException('Workflow storage unavailable.');
+            westy_repair_recurrences($pdo);
+        }
+        // Terminal records must still converge when a stopped or closed case has lost its driver.
+        require_once __DIR__.'/../lib/ai_staff.php';
+        ai_staff_record_after($pdo,static fn()=>westy_repair_fact_sweep($pdo),'Repair fact sweep unavailable');
+        ai_staff_record_after($pdo,static fn()=>westy_repair_rollback_outcomes($pdo),'Repair undo reconciliation unavailable');
+        if (!$driveWorkflows) return;
         $cfg = westy_workflow_config();
         if (!ai_enabled() || empty(ai_assistant_gate((string)(ai_assistant_approval_state()['state'] ?? ''))['ok'])) return;
         /* Installed policies use current admission and supported rules. Before migration,

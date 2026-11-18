@@ -47,7 +47,7 @@ function t(string $name, bool $cond): void
 
 /* ── 1. Catalog content invariants ────────────────────────────────────────────────────────────── */
 $cat = mp_builtin_script_catalog();
-t('catalog has exactly 47 entries', count($cat) === 47);
+t('catalog has exactly 48 entries', count($cat) === 48);
 t('catalog passes its own validation', mp_catalog_validate($cat) === []);
 
 $byCat = [];
@@ -55,9 +55,9 @@ foreach ($cat as $e) $byCat[$e['category']][] = $e;
 t('all four categories are populated', count($byCat) === 4
     && !empty($byCat['maintenance']) && !empty($byCat['diagnostics'])
     && !empty($byCat['remediation']) && !empty($byCat['security']));
-t('category counts are pinned at 11/16/12/8',
+t('category counts are pinned at 11/16/13/8',
     count($byCat['maintenance']) === 11 && count($byCat['diagnostics']) === 16
-    && count($byCat['remediation']) === 12 && count($byCat['security']) === 8);
+    && count($byCat['remediation']) === 13 && count($byCat['security']) === 8);
 
 $byKey = array_column($cat, null, 'key');
 $newKeys = [
@@ -76,6 +76,7 @@ foreach ($cat as $e) {
     // Name prefix must match the category label family (groups the imported library list).
     $prefix = ['maintenance' => 'Maintenance — ', 'diagnostics' => 'Diagnostics — ',
                'remediation' => 'Repair — ', 'security' => 'Security — '][$e['category']];
+    if ($e['key'] === 'undo_start_spooler' && $e['category'] === 'remediation') $prefix = 'Undo — ';
     if (strpos($e['name'], $prefix) !== 0) $allOk = false;
 }
 t('every entry is powershell/cmd with a category-prefixed name', $allOk);
@@ -644,14 +645,14 @@ if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
     $pdo->exec('DELETE FROM scripts');
     $r6 = mp_catalog_import($pdo, mp_catalog_import_plan($cat, array_column($cat, 'key'), []), 1, 7);
     $n6 = (int)$pdo->query('SELECT COUNT(*) FROM scripts')->fetchColumn();
-    t('the full 47-entry catalog imports end-to-end', $r6['ok'] && $r6['created'] === 47 && $n6 === 47);
+    t('the full 48-entry catalog imports end-to-end', $r6['ok'] && $r6['created'] === 48 && $n6 === 48);
     $provenance6 = $pdo->query("SELECT COUNT(*) AS total,
         COUNT(DISTINCT catalog_key) AS distinct_keys,
         SUM(tenant_id=7 AND catalog_key IS NOT NULL AND catalog_revision IS NOT NULL
             AND catalog_imported_at IS NOT NULL) AS exact_count FROM scripts")->fetch(PDO::FETCH_ASSOC);
     t('the full catalog is tenant-owned with one complete provenance tuple per entry',
-        (int)$provenance6['total'] === 47 && (int)$provenance6['distinct_keys'] === 47
-        && (int)$provenance6['exact_count'] === 47);
+        (int)$provenance6['total'] === 48 && (int)$provenance6['distinct_keys'] === 48
+        && (int)$provenance6['exact_count'] === 48);
     $enabledCols = $pdo->query('SELECT COUNT(*) FROM pragma_table_info(\'scripts\') WHERE name=\'is_enabled\'')->fetchColumn();
     t('the scripts table has no is_enabled for import to touch (sanity)', (int)$enabledCols === 0);
 }

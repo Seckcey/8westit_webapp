@@ -44,6 +44,8 @@ declare(strict_types=1);
 require_once __DIR__.'/westy_workflow.php';
 require_once __DIR__.'/westy_alert_queue.php';
 function westy_repair_recurrences(PDO $pdo): void {}
+function westy_repair_fact_sweep(PDO $pdo): void {}
+function westy_repair_rollback_outcomes(PDO $pdo): void {}
 function ai_enabled(): bool { return true; }
 function ai_assistant_approval_state(): array { return ['state'=>'approved']; }
 function ai_assistant_gate(string $state): array { return ['ok'=>$state==='approved']; }
