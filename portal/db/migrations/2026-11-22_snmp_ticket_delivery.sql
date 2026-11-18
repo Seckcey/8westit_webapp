@@ -10,10 +10,16 @@
 -- Run this before deploying the code. The other order is safe too: the new code queues no ticket
 -- delivery until source exists.
 --
+-- Cost: the two channel changes each copy their table (ALGORITHM=COPY). MySQL 8.0 will not change
+-- a column in place, or instantly, on a table that has enforced CHECK constraints, and both
+-- delivery tables have them; asking for INPLACE fails with error 1845. Writes to a delivery table
+-- wait while it is copied, and reads continue. Both tables hold only SNMP notification rows, so
+-- the copy is short: 50,000 rows took under a second on the small test database. Adding source
+-- is instant and changes metadata only.
+--
 -- Safe to run again: each change is applied only when missing, and a column with any other
--- definition stops the run instead of being used. Each ALTER is one metadata-only statement
--- (INPLACE or INSTANT, no table rebuild). source is added last, so a run that stops part-way
--- leaves ticket delivery off; run the file again to finish it.
+-- definition stops the run instead of being used. source is added last, so a run that stops
+-- part-way leaves ticket delivery off; run the file again to finish it.
 -- Needs MySQL 8.0.23 or later for INVISIBLE columns. Production and CI run 8.0.46.
 DROP PROCEDURE IF EXISTS mp_s11_outbox_source;
 DROP PROCEDURE IF EXISTS mp_s11_ticket_channel;
@@ -40,10 +46,10 @@ BEGIN
     IF BINARY existing_type='enum(''email'',''webhook'')' THEN
         IF delivery_table='network_alert_deliveries' THEN
             ALTER TABLE network_alert_deliveries MODIFY COLUMN channel ENUM('email','webhook','svc')
-                NOT NULL, ALGORITHM=INPLACE;
+                NOT NULL, ALGORITHM=COPY;
         ELSEIF delivery_table='network_rule_deliveries' THEN
             ALTER TABLE network_rule_deliveries MODIFY COLUMN channel ENUM('email','webhook','svc')
-                NOT NULL, ALGORITHM=INPLACE;
+                NOT NULL, ALGORITHM=COPY;
         ELSE
             SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Unknown network delivery table';
         END IF;
