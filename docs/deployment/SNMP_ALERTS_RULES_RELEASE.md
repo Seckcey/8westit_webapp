@@ -143,6 +143,32 @@ already running; its `monitoring_gate` must say polling allowed.
 - Preserve the controller receipts and `snmp_alerts_enabled` / `snmp_rules_enabled` audit rows,
   exact release identity and two-poll evidence in the coordinator's release report.
 
+## Helpdesk tickets
+
+With the helpdesk bridge on (`svc.enabled`) and `2026-11-22_snmp_ticket_delivery.sql` applied, each
+incident that queues notifications also queues one `svc` delivery row. The same dispatcher pass
+decides it, after the same admission, pause and technician-mute checks as its email and webhook
+rows. An admitted row writes one event to `svc_outbox` (`source` is `network_alert` or
+`network_rule_alert`, the key is `netalert:<id>` or `netrule:<id>`) and is marked `sent`.
+`cron/svc_dispatch.php` posts it to Safeharbor and retries from there.
+
+- The ticket carries the device's reported name, the address Milepost polls, the client with its
+  customer id, and fixed wording. Interface names and aliases reported by the device are not sent.
+- A recovery is sent only after that incident's own ticket opening was sent. It adds a note in
+  Safeharbor, and a technician closes the ticket. Incidents already open when the migration runs
+  get no ticket.
+- `disable-alerts` and `disable-rules` skip pending `svc` rows together with the other channels.
+  An event already written to `svc_outbox` is still posted.
+- A network ticket never starts a Westy case.
+- Safeharbor must accept the two key prefixes before this source is deployed.
+- **Before deploying older source**, after the disable steps below, wait until this returns 0.
+  Older code reads every outbox row as an endpoint alert:
+
+```sql
+SELECT COUNT(*) FROM svc_outbox
+ WHERE source <> 'alert' AND delivered_at IS NULL AND attempts < max_attempts;
+```
+
 ## Disable, resume and rollback
 
 Using the same `controller` helper and full scope:

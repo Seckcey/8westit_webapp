@@ -7,6 +7,7 @@ define('MP_BOOTSTRAP_THROW_ON_MISSING_CONFIG',true);
 $pdo=null;$applyOutcome=['state'=>'not_started'];$level=ob_get_level();ob_start();
 try{
     require_once __DIR__.'/../lib/westy_diag_driver.php';
+    require_once __DIR__.'/../lib/svc_notify.php';
     $o=getopt('',['tenant:','user:','sessions:','failures:','svc-ids:','svc-cutoff:','authorization:','manifest:','manifest-sha256:','receipt:','receipt-sha256:','confirm:']);
     $tid=filter_var($o['tenant']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
     $uid=filter_var($o['user']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
@@ -20,6 +21,7 @@ try{
         if($o['confirm']!=='RESET EXACT WESTY HANDOFFS')throw new RuntimeException('reset_confirmation_invalid');
         $m=json_decode($load((string)($o['manifest']??'')),true,64,JSON_THROW_ON_ERROR);
         if(($m['tenant_id']??null)!==$tid||($m['administrator_id']??null)!==$uid||($m['authorization']??null)!==($o['authorization']??null))throw new RuntimeException('reset_identity_mismatch');
+        svc_require_endpoint_reset_rows($pdo,array_column($m['svc_outbox']??[],'id'));
         $r=westy_reset_apply($pdo,$m,(string)($o['manifest-sha256']??''),$load((string)($o['receipt']??'')),(string)($o['receipt-sha256']??''),$applyOutcome);
     }else{
         $ids=static function(string $value):array{
@@ -29,7 +31,8 @@ try{
         };
         $pdo->exec('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
         $pdo->exec('SET SESSION TRANSACTION READ ONLY');$pdo->beginTransaction();
-        $m=westy_reset_plan($pdo,$uid,$ids((string)($o['sessions']??'')),$ids((string)($o['failures']??'')),(string)($o['authorization']??''),false,$ids((string)($o['svc-ids']??'')),(int)($o['svc-cutoff']??0));
+        $svcIds=$ids((string)($o['svc-ids']??''));svc_require_endpoint_reset_rows($pdo,$svcIds);
+        $m=westy_reset_plan($pdo,$uid,$ids((string)($o['sessions']??'')),$ids((string)($o['failures']??'')),(string)($o['authorization']??''),false,$svcIds,(int)($o['svc-cutoff']??0));
         $pdo->rollBack();$r=['applied'=>false,'manifest'=>$m,'manifest_sha256'=>westy_reset_hash($m)];
     }
     while(ob_get_level()>$level)ob_end_clean();

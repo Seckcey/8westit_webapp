@@ -168,7 +168,7 @@ function snmp_network_rule_message(array$policy,array$interface,string$value): s
 
 /** Enqueue one incident edge inside the caller-owned tenant transaction. */
 function snmp_network_rule_enqueue(
-    PDO$pdo,int$tenantId,int$alertId,string$event,?string$suppressReason=null
+    PDO$pdo,int$tenantId,int$alertId,string$event,?string$suppressReason=null,bool$openingBeforeOptIn=false
 ): void {
     if(!in_array($event,['open','resolve'],true))throw new InvalidArgumentException('invalid network rule event');
     if(!$pdo->inTransaction())throw new RuntimeException('network rule enqueue requires a transaction');
@@ -183,6 +183,12 @@ function snmp_network_rule_enqueue(
     $insert=tenant_prepare($pdo,'INSERT INTO network_rule_deliveries
         (tenant_id,network_rule_alert_id,event,channel,target,status,last_error,next_try_at)
         VALUES(?,?,?,?,?,?,?,?)',$tenantId);
+    if(snmp_network_ticket_enabled($pdo))
+        $insert->execute([$tenantId,$alertId,$event,'svc','',$status,$error,$now]);
+    if($suppressReason===null && $openingBeforeOptIn && !snmp_network_incident_open_sent($pdo,$tenantId,$alertId,true,true)){
+        $status='skipped';
+        $error='No opening email or webhook was sent before monitoring resumed';
+    }
     $email=array_values(array_unique(array_filter(array_map(
         static fn($v):string=>trim((string)$v),$recipients['email_to']??[]),
         static fn(string$v):bool=>$v!=='')));
@@ -204,7 +210,8 @@ function snmp_network_rule_skip_pending(PDO$pdo,int$tenantId,int$alertId,string$
 
 /** Resolve one locked active incident with monotonic time and optional skipped delivery. */
 function snmp_network_rule_resolve_locked(
-    PDO$pdo,int$tenantId,array$active,int$runId,string$value,string$at,string$reason,?string$suppressReason=null
+    PDO$pdo,int$tenantId,array$active,int$runId,string$value,string$at,string$reason,?string$suppressReason=null,
+    bool$openingBeforeOptIn=false
 ): void {
     if(!in_array($reason,['recovered','policy_disabled','policy_changed','retired'],true))
         throw new InvalidArgumentException('invalid network rule resolution');
@@ -216,7 +223,7 @@ function snmp_network_rule_resolve_locked(
     $st->execute([$runId,$value,$effective,$effective,$reason,$tenantId,(int)$active['id']]);
     if($st->rowCount()!==1)throw new RuntimeException('network rule resolution lost ownership');
     snmp_network_rule_skip_pending($pdo,$tenantId,(int)$active['id'],'Superseded by '.$reason);
-    snmp_network_rule_enqueue($pdo,$tenantId,(int)$active['id'],'resolve',$suppressReason);
+    snmp_network_rule_enqueue($pdo,$tenantId,(int)$active['id'],'resolve',$suppressReason,$openingBeforeOptIn);
 }
 
 /** Only a run from this rule evidence window may update rule state, even on failure. */
@@ -337,7 +344,8 @@ function snmp_network_rules_evaluate_device(
         if($next['state']==='clear'){
             if(is_array($active)&&(int)$next['clear_streak']>=(int)$policy['clear_count']){
                 snmp_network_rule_resolve_locked($pdo,$tenantId,$active,$interfaceRunId,(string)$next['value'],
-                    $observedAt,'recovered',$notify?null:'Outside the current SNMP rules evidence window');
+                    $observedAt,'recovered',$notify?null:'Outside the current SNMP rules evidence window',
+                    $since!==null && (string)$active['opened_at']<=$since);
                 $result['resolved']++;
             }elseif(is_array($active)){
                 $clearUpdate=tenant_prepare($pdo,'UPDATE network_rule_alerts SET last_interface_run_id=?,
