@@ -45,7 +45,9 @@ CREATE TABLE ai_staff_caps (
 CREATE TABLE ai_actions (
  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
  tenant_id INT UNSIGNED NOT NULL, ai_staff_id BIGINT UNSIGNED NOT NULL,
- actor_key VARCHAR(255) NOT NULL, on_behalf_of_user_id INT UNSIGNED NULL,
+ -- on_behalf_of_user_id is the sponsor when the row was written (NULL: nobody was responsible).
+ -- case_owner_user_id is the person whose case it is. They are often different people.
+ actor_key VARCHAR(255) NOT NULL, on_behalf_of_user_id INT UNSIGNED NULL, case_owner_user_id INT UNSIGNED NULL,
  actor_user_id INT UNSIGNED NULL, session_id INT UNSIGNED NULL,
  client_id INT UNSIGNED NULL, agent_id INT UNSIGNED NULL, job_id INT UNSIGNED NULL,
  execution_generation BIGINT UNSIGNED NULL, script_sha256 CHAR(64) NULL,
@@ -55,27 +57,33 @@ CREATE TABLE ai_actions (
  client_policy_rev BIGINT UNSIGNED NULL, consent_id BIGINT UNSIGNED NULL,
  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
  PRIMARY KEY(id), KEY ix_ai_actions_caps(tenant_id,phase,created_at,client_id,agent_id),
+ -- The daily fix counts per computer and per client each read one short index range.
+ KEY ix_ai_actions_device(tenant_id,phase,agent_id,created_at), KEY ix_ai_actions_client(tenant_id,phase,client_id,created_at),
  -- No parent FKs: reserving history must not acquire staff locks before the remaining job locks.
  KEY ix_ai_actions_job(tenant_id,job_id,phase)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 CREATE TABLE ai_spend_ledger (
  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
  tenant_id INT UNSIGNED NOT NULL, ai_staff_id BIGINT UNSIGNED NOT NULL,
- on_behalf_of_user_id INT UNSIGNED NULL, session_id INT UNSIGNED NOT NULL,
+ on_behalf_of_user_id INT UNSIGNED NULL, case_owner_user_id INT UNSIGNED NULL, session_id INT UNSIGNED NOT NULL,
+ -- One case is one alert workflow, however many sessions continue it: the workflow id, or the
+ -- word session, a colon and the session id when there is no workflow. The case cap sums on this.
+ case_key VARCHAR(64) NOT NULL,
  client_id INT UNSIGNED NULL, agent_id INT UNSIGNED NOT NULL,
  purpose ENUM('planner','reviewer') NOT NULL, provider VARCHAR(40) NOT NULL, model VARCHAR(160) NOT NULL,
  ai_revision BIGINT UNSIGNED NULL, reserve_micro_usd BIGINT UNSIGNED NOT NULL,
- cost_micro_usd BIGINT UNSIGNED NULL, usage_json JSON NULL, fixed_reserve TINYINT(1) NOT NULL DEFAULT 0,
+ cost_micro_usd BIGINT UNSIGNED NULL, usage_json JSON NULL,
  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, settled_at DATETIME NULL,
- PRIMARY KEY(id), KEY ix_ai_spend_case(tenant_id,session_id),
+ -- One index per cap: the case, the tenant day, and the client month.
+ PRIMARY KEY(id), KEY ix_ai_spend_case(tenant_id,case_key),
  -- No parent FKs: the member/caps reservation lock must remain the last authority lock.
- KEY ix_ai_spend_period(tenant_id,created_at,client_id)
+ KEY ix_ai_spend_period(tenant_id,created_at), KEY ix_ai_spend_client(tenant_id,client_id,created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 CREATE TRIGGER ai_actions_no_update BEFORE UPDATE ON ai_actions FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='AI action history is append-only';
 CREATE TRIGGER ai_actions_no_delete BEFORE DELETE ON ai_actions FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='AI action history is append-only';
 CREATE TRIGGER ai_staff_events_no_update BEFORE UPDATE ON ai_staff_member_events FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='AI member history is append-only';
 CREATE TRIGGER ai_staff_events_no_delete BEFORE DELETE ON ai_staff_member_events FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='AI member history is append-only';
-ALTER TABLE audit_log ADD COLUMN actor_type ENUM('user','ai_staff','service','system') NULL, ADD COLUMN ai_staff_id BIGINT UNSIGNED NULL, ADD COLUMN on_behalf_of_user_id INT UNSIGNED NULL;
+ALTER TABLE audit_log ADD COLUMN actor_type ENUM('user','ai_staff','service','system') NULL, ADD COLUMN ai_staff_id BIGINT UNSIGNED NULL, ADD COLUMN on_behalf_of_user_id INT UNSIGNED NULL, ADD COLUMN case_owner_user_id INT UNSIGNED NULL;
 ALTER TABLE westy_alert_workflows ADD COLUMN ai_staff_id BIGINT UNSIGNED NULL;
 ALTER TABLE westy_diag_sessions ADD COLUMN ai_staff_id BIGINT UNSIGNED NULL;
 ALTER TABLE repair_executions ADD COLUMN ai_staff_id BIGINT UNSIGNED NULL;

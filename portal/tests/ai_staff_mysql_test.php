@@ -201,6 +201,7 @@ $unrefused($job,'T13 rollback preserves queued and undelivered receipt');$claimC
 // T14-T17/T19/T20/T28: provider spy, real caps locks, settlement and current sums.
 $actor=ai_staff_actor_for_session($p,westy_diag_session_get($p,1,(int)queue_item($q)['session_id']));
 $selection=['provider'=>'openai','model'=>'gpt-6-luna','effort'=>'low'];$bound=ai_staff_reserve_amount($selection,'system','user',[],8000);
+$caseSession=$p->query('SELECT * FROM westy_diag_sessions WHERE id='.(int)$actor['session_id'])->fetch();$caseKey=ai_staff_case_key($caseSession);
 $calls=0;$provider=static function()use(&$calls,$p):array{check(!$p->inTransaction(),'T16 no transaction spans provider');$calls++;return ['ok'=>true];};
 $call=static fn()=>ai_staff_scope($p,$actor,static fn()=>ai_staff_complete($p,'planner','system','user',[],$selection,$provider));
 $clearSpend=static function()use($p):void{$p->exec('DELETE FROM ai_spend_ledger');$p->exec('UPDATE ai_staff_caps SET case_micro_usd=1000000,client_month_micro_usd=20000000,tenant_day_micro_usd=10000000');};
@@ -210,9 +211,9 @@ foreach(['case_micro_usd'=>'ai_cap_case','client_month_micro_usd'=>'ai_cap_clien
     $calls=0;$reply=$call();check(($reply['ai_staff_refusal']??null)===$reason&&$calls===0,'T16 '.$key.' crossing cap never calls provider');
 }
 $clearSpend();$id=ai_staff_spend_reserve($p,$actor,$selection,'reviewer',$bound);
-check(ai_staff_spend_totals($p,$actor['session_id'],1)['case_micro_usd']===$bound['amount'],'T15 unknown usage counts full reserve');
+check(ai_staff_spend_totals($p,$caseKey,1)['case_micro_usd']===$bound['amount'],'T15 unknown usage counts full reserve');
 ai_staff_spend_settle($p,$id,['provider'=>'openai','model'=>'gpt-6-luna','usage'=>['input'=>100,'cached_input'=>0,'cache_write'=>0,'cache_write_1h'=>0,'output'=>100],'cost_micro_usd'=>60]);
-check(ai_staff_spend_totals($p,$actor['session_id'],1)['case_micro_usd']===60,'T14 real usage replaces reserve');
+check(ai_staff_spend_totals($p,$caseKey,1)['case_micro_usd']===60,'T14 real usage replaces reserve');
 foreach(['transaction','caps','ledger','config','rate'] as $fault){
     $clearSpend();$calls=0;check($call()['ok']&&$calls===1,'T17/T19/T20 '.$fault.' positive control');
     if($fault==='transaction')$p->beginTransaction();if($fault==='caps')$p->exec('RENAME TABLE ai_staff_caps TO s3_hidden_caps');if($fault==='ledger')$p->exec('RENAME TABLE ai_spend_ledger TO s3_hidden_ledger');
@@ -227,10 +228,72 @@ check($caught instanceof PDOException&&westy_stop_retryable_database_error($caug
 check($call()['ok'],'T28 released lock allows progress');
 
 // T18 cap below spent refuses a valid C0 receipt; restore allows. C0 never consumes fix caps.
-$clearSpend();ai_staff_spend_reserve($p,$actor,$selection,'planner',['amount'=>10,'fixed'=>false]);
+$clearSpend();ai_staff_spend_reserve($p,$actor,$selection,'planner',['amount'=>10]);
 $claimControl($job,'T18 under spend cap delivers');$p->exec('UPDATE ai_staff_caps SET case_micro_usd=9 WHERE tenant_id=1');
 $p->beginTransaction();try{check(!repair_execution_claim($p,$job,3),'T18 lowered spend cap refuses delivery');}finally{$p->rollBack();}
 $p->exec('UPDATE ai_staff_caps SET case_micro_usd=10,device_day_actions=0,client_day_actions=0,tenant_day_actions=0 WHERE tenant_id=1');$claimControl($job,'T18 C0 delivers with zero fix caps');
+
+// M3/M6/M7 on MySQL. The reservation names the sponsor at the time of writing, the case owner and the
+// workflow; a continuation session of the same workflow shares the case cap; a refused call settles at zero.
+$clearSpend();$m3Sponsor=ai_staff_sponsor_now($p);
+$m3Id=ai_staff_spend_reserve($p,$actor,$selection,'planner',$bound);
+$m3=$p->query('SELECT on_behalf_of_user_id,case_owner_user_id,case_key FROM ai_spend_ledger WHERE id='.$m3Id)->fetch();
+check($m3Sponsor!==null&&(int)$m3['on_behalf_of_user_id']===$m3Sponsor&&(int)$m3['case_owner_user_id']===(int)$caseSession['user_id']&&$m3['case_key']===$caseKey,
+    'M3 a reservation names the current sponsor and, separately, the case owner');
+check(!empty($caseSession['workflow_key'])&&$caseKey===$caseSession['workflow_key'],'M6 the case key of a workflow session is its workflow id');
+$m6Sid=westy_diag_session_create($p,1,(int)$caseSession['user_id'],(int)$caseSession['agent_id'],'Synthetic continuation of the same workflow','auto');
+$p->prepare('UPDATE westy_diag_sessions SET workflow_key=? WHERE id=?')->execute([$caseKey,$m6Sid]);
+$m6Other=westy_diag_session_create($p,1,(int)$caseSession['user_id'],(int)$caseSession['agent_id'],'Synthetic unrelated session','auto');
+$m6Actor=array_replace($actor,['session_id'=>$m6Sid]);
+$p->exec('UPDATE ai_staff_caps SET case_micro_usd='.(2*$bound['amount']).' WHERE tenant_id=1');
+ai_staff_spend_reserve($p,$m6Actor,$selection,'planner',$bound);
+check(ai_staff_spend_totals($p,$caseKey,1)['case_micro_usd']===2*$bound['amount'],'M6 two sessions of one workflow share one case total');
+$m6Reason=null;try{ai_staff_spend_reserve($p,$m6Actor,$selection,'planner',$bound);}catch(AiStaffRefused $e){$m6Reason=$e->getMessage();}
+check($m6Reason==='ai_cap_case','M6 a continuation session cannot spend a second case cap');
+check(ai_staff_spend_reserve($p,array_replace($actor,['session_id'=>$m6Other]),$selection,'planner',$bound)>0
+    &&ai_staff_spend_totals($p,'session:'.$m6Other,1)['case_micro_usd']===$bound['amount'],'M6 control: an unrelated session has its own case total');
+$p->exec('UPDATE westy_tenant_sponsors SET revoked_at=UTC_TIMESTAMP() WHERE tenant_id=1');
+try{
+    $p->beginTransaction();ai_staff_action($p,$actor,'recorded','synthetic_no_sponsor');$m3Action=(int)$p->lastInsertId();$p->commit();
+}finally{$p->exec('UPDATE westy_tenant_sponsors SET revoked_at=NULL WHERE tenant_id=1');}
+$m3=$p->query('SELECT on_behalf_of_user_id,case_owner_user_id FROM ai_actions WHERE id='.$m3Action)->fetch();
+check($m3['on_behalf_of_user_id']===null&&(int)$m3['case_owner_user_id']===(int)$caseSession['user_id'],'M3 with the sponsor withdrawn an action names nobody and still names the case owner');
+$clearSpend();
+$m7=static fn(array $reply):array=>ai_staff_scope($p,$actor,static fn()=>ai_staff_complete($p,'planner','system','user',[],$selection,static fn():array=>$reply));
+$m7(['ok'=>false,'error'=>'Refused','rejected_before_inference'=>true,'usage'=>null]);
+$m7Row=$p->query('SELECT cost_micro_usd,settled_at,usage_json FROM ai_spend_ledger ORDER BY id DESC LIMIT 1')->fetch();
+check((string)$m7Row['cost_micro_usd']==='0'&&$m7Row['settled_at']!==null&&$m7Row['usage_json']===null&&ai_staff_spend_totals($p,$caseKey,1)['case_micro_usd']===0,'M7 a call refused before inference settles at zero');
+$m7(['ok'=>false,'error'=>'Timed out']);
+check(ai_staff_spend_totals($p,$caseKey,1)['case_micro_usd']===$bound['amount'],'M7 an uncertain failure keeps its full reserve');
+
+// M2 the device's result always commits. Control: the result is stored, stamped and settled.
+$m2Write=static fn(int $job,int $exit):callable=>static function()use($p,$job,$exit):bool{
+    $q=$p->prepare("UPDATE jobs SET status=?,exit_code=?,output='Synthetic M2 output',finished_at=UTC_TIMESTAMP() WHERE id=? AND agent_id=3 AND exit_code IS NULL");
+    $q->execute([$exit===0?'done':'error',$exit,$job]);
+    if($q->rowCount()>0)audit(null,3,'job_result',"job=$job exit=$exit");
+    return true;
+};
+$m2Audits=static fn(int $after):array=>$p->query("SELECT actor_type,ai_staff_id FROM audit_log WHERE id>$after AND action='job_result'")->fetchAll();
+$m2Settled=static fn(int $job):array=>$p->query("SELECT outcome FROM ai_actions WHERE job_id=$job AND phase='settled' ORDER BY id")->fetchAll(PDO::FETCH_COLUMN);
+$resetS3();$q=$startS1();[$m2Job]=$issueS1($q,false);check($claimClassic($m2Job),'M2 control delivery');
+$m2Start=(int)$p->query('SELECT COALESCE(MAX(id),0) FROM audit_log')->fetchColumn();
+endpoint_shell_background_result($p,3,$m2Job,$m2Write($m2Job,0));
+$m2Row=$p->query("SELECT status,exit_code FROM jobs WHERE id=$m2Job")->fetch();$m2Audit=$m2Audits($m2Start);
+check($m2Row['status']==='done'&&(string)$m2Row['exit_code']==='0'&&$m2Settled($m2Job)===['done'],'M2 control: the result is stored and settled');
+check(count($m2Audit)===1&&$m2Audit[0]['actor_type']==='ai_staff'&&(int)$m2Audit[0]['ai_staff_id']===$l1,'M2 control: the result audit row carries the AI staff stamp');
+// Now the AI record cannot be written. The result must still be stored, with a plain audit row.
+$resetS3();$q=$startS1();[$m2Job]=$issueS1($q,false);check($claimClassic($m2Job),'M2 delivery before the forced failure');
+$m2Start=(int)$p->query('SELECT COALESCE(MAX(id),0) FROM audit_log')->fetchColumn();$m2Thrown=null;
+$p->exec("CREATE TRIGGER s3_result_failure BEFORE INSERT ON ai_actions FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Synthetic ledger failure'");
+try{endpoint_shell_background_result($p,3,$m2Job,$m2Write($m2Job,7));}catch(Throwable $e){$m2Thrown=$e;}
+finally{if($p->inTransaction())$p->rollBack();$p->exec('DROP TRIGGER s3_result_failure');}
+$m2Row=$p->query("SELECT status,exit_code,output FROM jobs WHERE id=$m2Job")->fetch();$m2Audit=$m2Audits($m2Start);
+check($m2Thrown===null,'M2 a failed AI record does not fail the device result'.($m2Thrown?': '.get_class($m2Thrown).' '.$m2Thrown->getMessage():''));
+check($m2Row['status']==='error'&&(string)$m2Row['exit_code']==='7'&&$m2Row['output']==='Synthetic M2 output','M2 the result row is stored with its exit code and output');
+check(count($m2Audit)===1&&$m2Audit[0]['actor_type']==='system'&&$m2Audit[0]['ai_staff_id']===null,'M2 the result is audited once, plainly and unstamped');
+check($m2Settled($m2Job)===[],'M2 the failed AI record left no partial row');
+endpoint_shell_background_result($p,3,$m2Job,static fn():bool=>true);
+check($m2Settled($m2Job)===['error'],'M2 a later delivery of the same result completes the AI record');
 
 // A later real result is appended after unknown, while duplicate delivery of the same result
 // cannot create another settlement. The actual generic result transaction owns every state write.
@@ -272,7 +335,9 @@ $resetS3();$p->exec("UPDATE ai_staff_members SET status='stopped' WHERE tenant_i
 $q=$startS1();[$job]=$issueS1($q,false);$claimControl($job,'T21 foreign stopped roles and zero caps do not affect tenant A');
 $auditBefore=(int)$p->query('SELECT MAX(id) FROM audit_log')->fetchColumn();
 mp_audit_write($p,1,1,null,'synthetic_person','', '',true);
-$a=ai_staff_member($p,'l1_tech');$a['on_behalf_of_user_id']=1;ai_staff_scope($p,$a,static fn()=>mp_audit_write($p,1,1,null,'synthetic_staff','', '',true));
+$a=ai_staff_member($p,'l1_tech');$a['case_owner_user_id']=2;ai_staff_scope($p,$a,static fn()=>mp_audit_write($p,1,1,null,'synthetic_staff','', '',true));
+$m3Audit=$p->query("SELECT on_behalf_of_user_id,case_owner_user_id FROM audit_log WHERE id>$auditBefore AND action='synthetic_staff'")->fetch();
+check((int)$m3Audit['on_behalf_of_user_id']===ai_staff_sponsor_now($p)&&(int)$m3Audit['case_owner_user_id']===2,'M3 an AI audit row names the current sponsor and, separately, the case owner');
 tenant_unbind();tenant_bind(2);mp_audit_write($p,2,3,null,'synthetic_foreign','', '',true);tenant_unbind();tenant_bind(1);
 foreach([['actor_type'=>'ai_staff'],['actor_type'=>'user'],['on_behalf_of_user_id'=>'1']] as $filter){
     [$where,$params]=mp_audit_actor_where(mp_audit_actor_filters($filter),true);

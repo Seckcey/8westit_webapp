@@ -129,7 +129,8 @@ function westy_automatic_queue_start_scoped(PDO $pdo): ?array
         if(!ai_staff_installed($pdo))return $start();
         $actor=ai_staff_member($pdo,'dispatcher');
         if(!$actor)throw new AiStaffRefused('role_stopped');
-        $actor['on_behalf_of_user_id']=$sponsor?(int)$sponsor['user_id']:null;
+        // The queue's owner is the case owner. Who it is on behalf of is read when each row is written.
+        $actor['case_owner_user_id']=$uid;
         return ai_staff_scope($pdo,$actor,$start);
     });
 }

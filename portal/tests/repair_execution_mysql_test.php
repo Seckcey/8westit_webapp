@@ -45,6 +45,14 @@ if(!defined('WESTY_REAL_TENANT_AI_TEST')){
         $ai.="\nfunction ai_tenant_context(?int \$tenantId=null,?int \$revision=null,string \$action='status'):array{return ['status'=>'internal_legacy','revision'=>0];}\n";
         file_put_contents($root.'/lib/ai.php',$ai);
     }
+    // S3 prices every unattended call from the tenant catalog and refuses a model it cannot price
+    // (H1). The fixture therefore selects a real catalog model; the answer still comes from the stub,
+    // because ai_legacy_complete() short-circuits on the configured provider before any network call.
+    if(str_contains($ai,'function ai_resolve_selection(')&&!str_contains($ai,'function fixture_unused_ai_resolve_selection(')){
+        $ai=str_replace('function ai_resolve_selection(', 'function fixture_unused_ai_resolve_selection(', $ai);
+        $ai.="\nfunction ai_resolve_selection(array \$in):array{return ['provider'=>'openai','model'=>'gpt-6-luna','effort'=>'low','_tenant_ai_revision'=>0,'_tenant_ai_status'=>'internal_legacy'];}\n";
+        file_put_contents($root.'/lib/ai.php',$ai);
+    }
 }
 if (defined('WESTY_QUEUE_TEST_BOOTSTRAP')) {
     // External presence/provider seams only; queue, transactions and dispatcher execute unchanged.

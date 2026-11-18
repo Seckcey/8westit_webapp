@@ -832,7 +832,7 @@ function westy_queue_tick(PDO $pdo): void
     // L1 is stopped but the queue is not stopping (the Stop could not be pressed for that person):
     // hold the queue as it is. Nothing is planned, sent or marked attempted until Resume or a queue Stop.
     if($actor['status']!=='active'&&$q['status']!=='stopping')return;
-    $actor['on_behalf_of_user_id']=(int)$q['user_id'];
+    $actor['case_owner_user_id']=(int)$q['user_id'];
     ai_staff_scope($pdo,$actor,static fn()=>westy_queue_tick_scoped($pdo));
 }
 

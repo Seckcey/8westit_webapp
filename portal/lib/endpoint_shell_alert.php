@@ -110,12 +110,19 @@ function endpoint_shell_background_result(PDO $pdo,int $agent,int $job,callable 
         if($q->fetchColumn()===false)throw new DesktopRefused('job_unavailable',404);
         if(endpoint_shell_job_is_native($pdo,$agent,$job))throw new DesktopRefused('native_receipt_required');
         require_once __DIR__.'/ai_staff.php';
-        return ai_staff_receipt_scope($pdo,$job,$agent,static function()use($pdo,$job,$agent,$write):mixed{
-            $result=$write();
-            $q=$pdo->prepare('SELECT status,exit_code FROM jobs WHERE id=? AND agent_id=?');$q->execute([$job,$agent]);$saved=$q->fetch(PDO::FETCH_ASSOC);
-            if($saved&&in_array($saved['status'],['done','error'],true)&&$saved['exit_code']!==null)ai_staff_settle_job($pdo,$job,$agent,$saved['status']);
-            return $result;
+        // The device's result always commits. It is first written as AI staff work (its audit row
+        // stamped, the action settled) inside a savepoint. If that record cannot be written, the
+        // savepoint is undone and the same result is stored with a plain, unstamped audit row.
+        $result=null;
+        $recorded=ai_staff_record_after($pdo,static function()use($pdo,$job,$agent,$write,&$result):void{
+            $result=ai_staff_receipt_scope($pdo,$job,$agent,static function()use($pdo,$job,$agent,$write):mixed{
+                $stored=$write();
+                $q=$pdo->prepare('SELECT status,exit_code FROM jobs WHERE id=? AND agent_id=?');$q->execute([$job,$agent]);$saved=$q->fetch(PDO::FETCH_ASSOC);
+                if($saved&&in_array($saved['status'],['done','error'],true)&&$saved['exit_code']!==null)ai_staff_settle_job($pdo,$job,$agent,$saved['status']);
+                return $stored;
+            });
         });
+        return $recorded?$result:$write();
     });
 }
 function endpoint_shell_alert_authority(PDO $pdo,array $row):void
@@ -148,12 +155,13 @@ function endpoint_shell_alert_settle(PDO $pdo,array $row,?array $result=null):vo
         $q=$pdo->prepare(script_runs_legacy_sql($pdo, "UPDATE jobs SET status=?,exit_code=?,output=?,finished_at=UTC_TIMESTAMP() WHERE id=? AND agent_id=? AND status IN ('running','expired') AND exit_code IS NULL/*script_run_legacy*/"));
         $q->execute([$result['exit_code']===0?'done':'error',$result['exit_code'],$result['stdout']."\n".$result['stderr'],$row['job_id'],$row['agent_id']]);
         if($q->rowCount()!==1)throw new DesktopRefused('job_result_already_recorded');
-        ai_staff_settle_job($pdo,(int)$row['job_id'],(int)$row['agent_id'],$result['exit_code']===0?'done':'error');
+        // The result row above is stored whatever happens to the AI record of it.
+        ai_staff_record_after($pdo,static fn()=>ai_staff_settle_job($pdo,(int)$row['job_id'],(int)$row['agent_id'],$result['exit_code']===0?'done':'error'));
         return;
     }
     if($r['delivered_at']===null){
-        if($r['refused_at']===null)ai_staff_execution_event($pdo,$r,'refused',$row['state']);
+        if($r['refused_at']===null)ai_staff_record_after($pdo,static fn()=>ai_staff_execution_event($pdo,$r,'refused',$row['state']));
         tenant_query($pdo,'UPDATE repair_executions SET refused_at=COALESCE(refused_at,UTC_TIMESTAMP()) WHERE tenant_id=? AND generation=?',[$row['tenant_id'],$row['execution_generation']]);
-    }else ai_staff_settle_job($pdo,(int)$row['job_id'],(int)$row['agent_id'],$row['state']);
+    }else ai_staff_record_after($pdo,static fn()=>ai_staff_settle_job($pdo,(int)$row['job_id'],(int)$row['agent_id'],$row['state']));
     $pdo->prepare(script_runs_legacy_sql($pdo, "UPDATE jobs SET status='expired',finished_at=UTC_TIMESTAMP() WHERE id=? AND agent_id=? AND status IN ('queued','running') AND exit_code IS NULL/*script_run_legacy*/"))->execute([$row['job_id'],$row['agent_id']]);
 }

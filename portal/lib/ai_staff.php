@@ -43,7 +43,7 @@ function ai_staff_driver_start_scope(PDO $pdo,int $uid,int $agent,callable $fn):
     if(!ai_staff_intake_allowed($pdo))throw new AiStaffRefused('role_stopped');
     $actor=ai_staff_member($pdo,'l1_tech');
     if(!$actor)throw new AiStaffRefused('role_stopped');
-    $actor['on_behalf_of_user_id']=$uid;$actor['agent_id']=$agent;
+    $actor['case_owner_user_id']=$uid;$actor['agent_id']=$agent;
     return ai_staff_scope($pdo,$actor,$fn);
 }
 
@@ -103,10 +103,30 @@ function ai_staff_actor_for_session(PDO $pdo,array $session,bool $lock=false):?a
     if((int)($session['tenant_id']??0)!==tenant_require())throw new AiStaffRefused('ai_actor_tenant');
     require_once __DIR__.'/westy_autonomy.php';
     if(!westy_autonomy_unattended($pdo,(int)$session['id'],true))return null;
+    // Lock order everywhere: the sponsor, then the member, then the caps.
+    if($lock)ai_staff_sponsor_now($pdo);
     $member=ai_staff_member($pdo,'l1_tech',$lock);
     if(!$member)throw new AiStaffRefused('role_stopped');
-    return $member+['on_behalf_of_user_id'=>(int)$session['user_id'],'session_id'=>(int)$session['id'],
+    return $member+['case_owner_user_id'=>(int)$session['user_id'],'session_id'=>(int)$session['id'],
         'agent_id'=>(int)$session['agent_id']];
+}
+
+/** One case is one alert workflow, however many sessions continue it. A continuation binds its new
+ * session to the same workflow id, so every session of the case shares one per-case cap. */
+function ai_staff_case_key(array $session):string
+{
+    $key=$session['workflow_key']??null;
+    return is_string($key)&&$key!==''?$key:'session:'.(int)$session['id'];
+}
+
+/** Who is responsible right now: the active sponsor, or nobody (null). It is read again for every row
+ * that is written, with a locking read inside a transaction, so a row never names a sponsor who has
+ * withdrawn. The case owner is a different fact and is stored in its own column. */
+function ai_staff_sponsor_now(PDO $pdo):?int
+{
+    if(!function_exists('westy_sponsor_active'))require_once __DIR__.'/westy_sponsor.php';
+    $sponsor=westy_sponsor_active($pdo,$pdo->inTransaction());
+    return $sponsor?(int)$sponsor['user_id']:null;
 }
 
 function ai_staff_current():?array
@@ -171,7 +191,7 @@ function ai_staff_audit_columns(PDO $pdo):bool
 {
     static $cache=null;$cache??=new WeakMap();
     if(isset($cache[$pdo]))return $cache[$pdo];
-    try{$pdo->query('SELECT actor_type,ai_staff_id,on_behalf_of_user_id FROM audit_log LIMIT 0');return $cache[$pdo]=true;}
+    try{$pdo->query('SELECT actor_type,ai_staff_id,on_behalf_of_user_id,case_owner_user_id FROM audit_log LIMIT 0');return $cache[$pdo]=true;}
     catch(PDOException $e){
         if(westy_stop_retryable_database_error($e))throw $e;
         if(($e->errorInfo[1]??null)===1054||westy_stop_missing_table($pdo,$e)
@@ -213,21 +233,23 @@ function ai_staff_caps(PDO $pdo,bool $lock=false):array
     return $caps;
 }
 
-function ai_staff_spend_totals(PDO $pdo,int $session,?int $client):array
+/** Three sums, one per cap, each over its own index (case, client month, tenant day). No row leaves
+ * the database. Inside a transaction they are locking reads: a plain read would answer from the
+ * snapshot the transaction took when it began and miss a reservation committed since then. */
+function ai_staff_spend_totals(PDO $pdo,string $caseKey,?int $client):array
 {
     $day=gmdate('Y-m-d').' 00:00:00';$month=gmdate('Y-m-01').' 00:00:00';
-    // Locking reads see current committed reservations, even after an older repeatable-read snapshot.
-    $rows=tenant_query($pdo,'SELECT session_id,client_id,created_at,cost_micro_usd,reserve_micro_usd FROM ai_spend_ledger
-        WHERE tenant_id=? AND (session_id=? OR created_at>=?)'.($pdo->inTransaction()?westy_stop_lock($pdo):''),
-        [tenant_require(),$session,$month])->fetchAll(PDO::FETCH_ASSOC);
-    $totals=['case_micro_usd'=>0,'client_month_micro_usd'=>0,'tenant_day_micro_usd'=>0];
-    foreach($rows as $row){
-        $cost=(int)($row['cost_micro_usd']??$row['reserve_micro_usd']);
-        if((int)$row['session_id']===$session)$totals['case_micro_usd']+=$cost;
-        if(($row['client_id']===null?null:(int)$row['client_id'])===$client&&$row['created_at']>=$month)$totals['client_month_micro_usd']+=$cost;
-        if($row['created_at']>=$day)$totals['tenant_day_micro_usd']+=$cost;
-    }
-    return $totals;
+    $case=tenant_query($pdo,'SELECT COALESCE(SUM(COALESCE(cost_micro_usd,reserve_micro_usd)),0) FROM ai_spend_ledger
+        WHERE tenant_id=? AND case_key=?'.($pdo->inTransaction()?ai_staff_share_lock($pdo):''),[tenant_require(),$caseKey])->fetchColumn();
+    // A computer with no client is its own group: NULL is matched as NULL, never as "any client".
+    $clientMonth=$client===null
+        ?tenant_query($pdo,'SELECT COALESCE(SUM(COALESCE(cost_micro_usd,reserve_micro_usd)),0) FROM ai_spend_ledger
+            WHERE tenant_id=? AND client_id IS NULL AND created_at>=?'.($pdo->inTransaction()?ai_staff_share_lock($pdo):''),[tenant_require(),$month])->fetchColumn()
+        :tenant_query($pdo,'SELECT COALESCE(SUM(COALESCE(cost_micro_usd,reserve_micro_usd)),0) FROM ai_spend_ledger
+            WHERE tenant_id=? AND client_id=? AND created_at>=?'.($pdo->inTransaction()?ai_staff_share_lock($pdo):''),[tenant_require(),$client,$month])->fetchColumn();
+    $tenantDay=tenant_query($pdo,'SELECT COALESCE(SUM(COALESCE(cost_micro_usd,reserve_micro_usd)),0) FROM ai_spend_ledger
+        WHERE tenant_id=? AND created_at>=?'.($pdo->inTransaction()?ai_staff_share_lock($pdo):''),[tenant_require(),$day])->fetchColumn();
+    return ['case_micro_usd'=>(int)$case,'client_month_micro_usd'=>(int)$clientMonth,'tenant_day_micro_usd'=>(int)$tenantDay];
 }
 
 function ai_staff_spend_check(array $caps,array $totals,int $reserve=0):void
@@ -246,7 +268,7 @@ function ai_staff_reserve_amount(array $selection,string $system,string $user,ar
     $input=strlen($system)+strlen($user)+strlen(json_encode($schema,JSON_THROW_ON_ERROR))+1024;
     if($input>$entry['max_input_tokens']||$output<1||$output>$entry['max_output_tokens'])throw new AiStaffRefused('ai_spend_unavailable');
     $rate=max($entry['rates']['input'],$entry['rates']['cache_write'],$entry['rates']['cache_write_1h']);
-    return ['amount'=>(int)ceil(($input*$rate+$output*$entry['rates']['output'])/1000000),'fixed'=>false];
+    return ['amount'=>(int)ceil(($input*$rate+$output*$entry['rates']['output'])/1000000)];
 }
 
 /** No transaction may cross the provider call. Caps serialize every reservation for a tenant. */
@@ -259,15 +281,21 @@ function ai_staff_spend_reserve(PDO $pdo,array $actor,array $selection,string $p
     if((int)(ai_config()['rate_limit']??20)<=0)throw new AiStaffRefused('ai_rate_limit_required');
     $q=$pdo->prepare('SELECT client_id FROM agents WHERE tenant_id=? AND id=?');$q->execute([tenant_require(),$actor['agent_id']]);
     $client=$q->fetchColumn();if($client===false)throw new AiStaffRefused('ai_spend_unavailable');$client=$client===null?null:(int)$client;
+    // The session row, not the scope, says whose case this is and which workflow it belongs to.
+    $session=tenant_query($pdo,'SELECT * FROM westy_diag_sessions WHERE tenant_id=? AND id=?',[tenant_require(),$actor['session_id']])->fetch(PDO::FETCH_ASSOC);
+    if(!$session)throw new AiStaffRefused('ai_spend_unavailable');
+    $case=ai_staff_case_key($session);
     $pdo->beginTransaction();
     try{
+        // Lock order: the sponsor, then the member, then the caps.
+        $sponsor=ai_staff_sponsor_now($pdo);
         $member=ai_staff_member($pdo,'l1_tech',true);
         if(!$member||$member['status']!=='active'||(int)$member['id']!==(int)$actor['id'])throw new AiStaffRefused('role_stopped');
         $caps=ai_staff_caps($pdo,true);
-        ai_staff_spend_check($caps,ai_staff_spend_totals($pdo,(int)$actor['session_id'],$client),(int)$reserve['amount']);
-        tenant_query($pdo,'INSERT INTO ai_spend_ledger(tenant_id,ai_staff_id,on_behalf_of_user_id,session_id,client_id,agent_id,purpose,provider,model,ai_revision,reserve_micro_usd,fixed_reserve)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',[tenant_require(),$actor['id'],$actor['on_behalf_of_user_id']??null,$actor['session_id'],$client,$actor['agent_id'],
-                $purpose,$selection['provider'],$selection['model'],$selection['_tenant_ai_revision']??null,$reserve['amount'],(int)$reserve['fixed']]);
+        ai_staff_spend_check($caps,ai_staff_spend_totals($pdo,$case,$client),(int)$reserve['amount']);
+        tenant_query($pdo,'INSERT INTO ai_spend_ledger(tenant_id,ai_staff_id,on_behalf_of_user_id,case_owner_user_id,session_id,case_key,client_id,agent_id,purpose,provider,model,ai_revision,reserve_micro_usd)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',[tenant_require(),$actor['id'],$sponsor,(int)$session['user_id'],$actor['session_id'],$case,$client,$actor['agent_id'],
+                $purpose,$selection['provider'],$selection['model'],$selection['_tenant_ai_revision']??null,$reserve['amount']]);
         $id=(int)$pdo->lastInsertId();$pdo->commit();return $id;
     }catch(Throwable $e){
         if($pdo->inTransaction())$pdo->rollBack();
@@ -288,10 +316,22 @@ function ai_staff_spend_settle(PDO $pdo,int $id,array $receipt):void
     if($cost===null||$cost!==$receipt['cost_micro_usd'])return;
     // Use the actual known cost only after a usable, matching provider receipt.
     tenant_query($pdo,'UPDATE ai_spend_ledger SET cost_micro_usd=?,usage_json=?,settled_at=?
-        WHERE tenant_id=? AND id=? AND provider=? AND model=? AND fixed_reserve=0
+        WHERE tenant_id=? AND id=? AND provider=? AND model=?
         AND cost_micro_usd IS NULL AND usage_json IS NULL AND settled_at IS NULL',
         [$receipt['cost_micro_usd'],json_encode($receipt['usage'],JSON_THROW_ON_ERROR),gmdate('Y-m-d H:i:s'),
             tenant_require(),$id,$receipt['provider']??'',$receipt['model']??'']);
+}
+
+/** The provider refused the call before any inference ran, so nothing was spent and the reservation
+ * settles at zero. ai_provider_complete() sets rejected_before_inference only when that is certain:
+ * the call was never sent, or the provider answered 401, 403, 404 or 429. A timeout, a dropped
+ * connection, a 5xx or an unusable answer may have been billed, so it keeps its full reserve. */
+function ai_staff_spend_release(PDO $pdo,int $id):void
+{
+    if($pdo->inTransaction())throw new AiStaffRefused('ai_spend_unavailable');
+    tenant_query($pdo,'UPDATE ai_spend_ledger SET cost_micro_usd=0,settled_at=?
+        WHERE tenant_id=? AND id=? AND cost_micro_usd IS NULL AND usage_json IS NULL AND settled_at IS NULL',
+        [gmdate('Y-m-d H:i:s'),tenant_require(),$id]);
 }
 
 /** Shared planner/reviewer seam. A refusal is explicit and must close or hand off the session. */
@@ -312,8 +352,10 @@ function ai_staff_complete(PDO $pdo,string $purpose,string $system,string $user,
         return ['ok'=>false,'ai_staff_refusal'=>$e instanceof AiStaffRefused?$e->getMessage():'ai_spend_unavailable'];
     }
     $receipt=$provider($system,$user,$schema);
-    try{ai_staff_spend_settle($pdo,$id,$receipt);}
-    catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;return ['ok'=>false,'ai_staff_refusal'=>'ai_spend_unavailable'];}
+    try{
+        if(($receipt['ok']??null)===false&&($receipt['rejected_before_inference']??null)===true&&!isset($receipt['usage']))ai_staff_spend_release($pdo,$id);
+        else ai_staff_spend_settle($pdo,$id,$receipt);
+    }catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;return ['ok'=>false,'ai_staff_refusal'=>'ai_spend_unavailable'];}
     return $receipt;
 }
 
@@ -328,8 +370,8 @@ function ai_staff_action(PDO $pdo,array $actor,string $phase,string $action,arra
 {
     if(!$pdo->inTransaction())throw new LogicException('AI actions require the state transaction');
     if((int)$actor['tenant_id']!==tenant_require())throw new AiStaffRefused('ai_actor_tenant');
-    tenant_query($pdo,'INSERT INTO ai_actions(tenant_id,ai_staff_id,actor_key,on_behalf_of_user_id,actor_user_id,session_id,client_id,agent_id,job_id,execution_generation,script_sha256,phase,action_class,action,outcome,detail)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',[tenant_require(),$actor['id'],$actor['actor_key'],$actor['on_behalf_of_user_id']??null,
+    tenant_query($pdo,'INSERT INTO ai_actions(tenant_id,ai_staff_id,actor_key,on_behalf_of_user_id,case_owner_user_id,actor_user_id,session_id,client_id,agent_id,job_id,execution_generation,script_sha256,phase,action_class,action,outcome,detail)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',[tenant_require(),$actor['id'],$actor['actor_key'],ai_staff_sponsor_now($pdo),$actor['case_owner_user_id']??null,
         $record['actor_user_id']??null,$record['session_id']??$actor['session_id']??null,$record['client_id']??null,$record['agent_id']??$actor['agent_id']??null,
         $record['job_id']??null,$record['generation']??null,$record['script_sha256']??null,$phase,$record['action_class']??'C0',$action,
         $record['outcome']??null,json_encode($record['detail']??[],JSON_THROW_ON_ERROR)]);
@@ -365,7 +407,7 @@ function ai_staff_execution_event(PDO $pdo,array $r,string $phase,?string $outco
         if(in_array($phase,['refused','settled'],true))return;
         throw new AiStaffRefused($actor?'ai_actor_session':'ai_actor_tenant');
     }
-    $actor['on_behalf_of_user_id']=(int)$s['user_id'];
+    $actor['case_owner_user_id']=(int)$s['user_id'];
     $r['action_class']=ai_staff_execution_class($pdo,$r);$r['outcome']=$outcome;
     ai_staff_action($pdo,$actor,$phase,'execution',$r);
 }
@@ -396,6 +438,26 @@ function ai_staff_settle_job(PDO $pdo,int $job,int $agent,string $outcome):void
     ai_staff_execution_event($pdo,$r,'settled',$outcome);
 }
 
+/** A result or a refusal has already happened on the device, and storing it comes first. The AI
+ * side of it (the stamp, the settled row) is written inside a savepoint: if that fails for a reason
+ * a retry cannot fix, only the savepoint is undone, the failure is logged, and the caller's own
+ * writes stay in the transaction and commit. A retryable database error still goes to the caller. */
+function ai_staff_record_after(PDO $pdo,callable $record):bool
+{
+    $inside=$pdo->inTransaction();
+    if($inside)$pdo->exec('SAVEPOINT ai_staff_record');
+    try{
+        $record();
+        if($inside)$pdo->exec('RELEASE SAVEPOINT ai_staff_record');
+        return true;
+    }catch(Throwable $e){
+        if(westy_stop_retryable_database_error($e))throw $e;
+        if($inside)$pdo->exec('ROLLBACK TO SAVEPOINT ai_staff_record');
+        error_log('[milepost] AI staff record skipped after a device receipt ('.get_class($e).')');
+        return false;
+    }
+}
+
 /** Run after every ordinary authority/busy check, before delivery, with staff/caps locks LAST. */
 function ai_staff_claim_check(PDO $pdo,array $r):?string
 {
@@ -408,19 +470,24 @@ function ai_staff_claim_check(PDO $pdo,array $r):?string
         if($actor['status']!=='active')return 'role_stopped';
         if((int)($r['ai_staff_id']??0)!==(int)$actor['id'])return 'ai_actor_changed';
         $caps=ai_staff_caps($pdo,true);
-        ai_staff_spend_check($caps,ai_staff_spend_totals($pdo,(int)$s['id'],isset($r['client_id'])?(int)$r['client_id']:null));
+        $client=isset($r['client_id'])?(int)$r['client_id']:null;
+        ai_staff_spend_check($caps,ai_staff_spend_totals($pdo,ai_staff_case_key($s),$client));
         $class=ai_staff_execution_class($pdo,$r);
         if($class!=='C0'){
             $day=gmdate('Y-m-d').' 00:00:00';
             // This receipt's own delivery is never counted against it: the native route rechecks a receipt
             // after it is delivered, and that recheck must give the answer the delivery itself was given.
-            $rows=tenant_query($pdo,"SELECT agent_id,client_id FROM ai_actions WHERE tenant_id=? AND phase='delivered' AND action_class<>'C0' AND created_at>=? AND job_id<>?".westy_stop_lock($pdo),
-                [tenant_require(),$day,(int)$r['job_id']])->fetchAll(PDO::FETCH_ASSOC);
-            $counts=['tenant_day_actions'=>count($rows),'device_day_actions'=>0,'client_day_actions'=>0];
-            foreach($rows as $row){
-                if((int)$row['agent_id']===(int)$r['agent_id'])$counts['device_day_actions']++;
-                if(($row['client_id']===null?null:(int)$row['client_id'])===(isset($r['client_id'])?(int)$r['client_id']:null))$counts['client_day_actions']++;
-            }
+            // Three counts, each over its own index. They are locking reads for the same reason the sums are.
+            $tenantDay=tenant_query($pdo,"SELECT COUNT(*) FROM ai_actions WHERE tenant_id=? AND phase='delivered' AND action_class<>'C0' AND created_at>=? AND job_id<>?".ai_staff_share_lock($pdo),
+                [tenant_require(),$day,(int)$r['job_id']])->fetchColumn();
+            $device=tenant_query($pdo,"SELECT COUNT(*) FROM ai_actions WHERE tenant_id=? AND phase='delivered' AND action_class<>'C0' AND created_at>=? AND job_id<>? AND agent_id=?".ai_staff_share_lock($pdo),
+                [tenant_require(),$day,(int)$r['job_id'],(int)$r['agent_id']])->fetchColumn();
+            $clientDay=$client===null
+                ?tenant_query($pdo,"SELECT COUNT(*) FROM ai_actions WHERE tenant_id=? AND phase='delivered' AND action_class<>'C0' AND created_at>=? AND job_id<>? AND client_id IS NULL".ai_staff_share_lock($pdo),
+                    [tenant_require(),$day,(int)$r['job_id']])->fetchColumn()
+                :tenant_query($pdo,"SELECT COUNT(*) FROM ai_actions WHERE tenant_id=? AND phase='delivered' AND action_class<>'C0' AND created_at>=? AND job_id<>? AND client_id=?".ai_staff_share_lock($pdo),
+                    [tenant_require(),$day,(int)$r['job_id'],$client])->fetchColumn();
+            $counts=['device_day_actions'=>(int)$device,'client_day_actions'=>(int)$clientDay,'tenant_day_actions'=>(int)$tenantDay];
             foreach(['device_day_actions','client_day_actions','tenant_day_actions'] as $key)
                 if((int)$counts[$key]>=$caps[$key])return 'ai_cap_'.$key;
         }

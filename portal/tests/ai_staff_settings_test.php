@@ -33,7 +33,7 @@ try{
         CREATE TABLE clients(id INT,tenant_id INT,name TEXT);
         CREATE TABLE ai_staff_members(id INT,tenant_id INT,role_key TEXT,display_name TEXT,status TEXT,stopped_by INT,stopped_at TEXT);
         CREATE TABLE ai_staff_caps(tenant_id INT,case_micro_usd INT,client_month_micro_usd INT,tenant_day_micro_usd INT,device_day_actions INT,client_day_actions INT,tenant_day_actions INT);
-        CREATE TABLE ai_spend_ledger(tenant_id INT,session_id INT,client_id INT,created_at TEXT,cost_micro_usd INT,reserve_micro_usd INT);
+        CREATE TABLE ai_spend_ledger(tenant_id INT,session_id INT,case_key TEXT,client_id INT,created_at TEXT,cost_micro_usd INT,reserve_micro_usd INT);
         INSERT INTO users VALUES(1,1,'<b>Synthetic sponsor</b>',NULL);
         INSERT INTO ai_staff_members VALUES(1,1,'l1_tech','<img src=x onerror=synthetic>','stopped',1,'2026-11-18 00:00:00');
         INSERT INTO ai_staff_caps VALUES(1,1000000,20000000,10000000,3,10,30);");

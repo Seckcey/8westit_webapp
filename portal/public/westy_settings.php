@@ -49,7 +49,7 @@ try{
     if($staffInstalled){
         $staffRows=tenant_query(db(),'SELECT m.*,u.username AS stopped_name FROM ai_staff_members m LEFT JOIN users u ON u.tenant_id=m.tenant_id AND u.id=m.stopped_by WHERE m.tenant_id=? ORDER BY m.id',[tenant_require()])->fetchAll(PDO::FETCH_ASSOC);
         if($staffRows){
-            $staffCaps=ai_staff_caps(db());$staffSpend=ai_staff_spend_totals(db(),0,null);
+            $staffCaps=ai_staff_caps(db());$staffSpend=ai_staff_spend_totals(db(),'',null);
             $staffClients=tenant_query(db(),'SELECT l.client_id,c.name, SUM(COALESCE(l.cost_micro_usd,l.reserve_micro_usd)) AS spent FROM ai_spend_ledger l LEFT JOIN clients c ON c.id=l.client_id AND c.tenant_id=l.tenant_id WHERE l.tenant_id=? AND l.created_at>=? GROUP BY l.client_id,c.name ORDER BY l.client_id',[tenant_require(),gmdate('Y-m-01').' 00:00:00'])->fetchAll(PDO::FETCH_ASSOC);
         }
     }

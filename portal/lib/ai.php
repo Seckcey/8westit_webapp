@@ -474,21 +474,24 @@ function ai_analyze(array $in): array
 /**
  * Route to the selected provider. $sel is a validated selection from ai_resolve_selection() (null =
  * resolve from config defaults). Returns ['ok'=>bool,'data'=>array] | ['ok'=>false,'error','refusal'?].
+ * A failure also carries rejected_before_inference=>true when it is certain that no inference ran:
+ * the call was never sent, or the tenant's provider answered 401, 403, 404 or 429. The AI staff spend
+ * ledger settles such a call at zero. Every other failure may have been billed and says nothing.
  */
 function ai_provider_complete(string $system, string $user, array $schema, ?array $sel = null,
     ?int $tenantId = null, ?int $expectedRevision = null): array
 {
-    if (empty(ai_config()['enabled'])) return ['ok'=>false,'error'=>'AI is disabled on this application.'];
+    if (empty(ai_config()['enabled'])) return ['ok'=>false,'error'=>'AI is disabled on this application.','rejected_before_inference'=>true];
     $sel = $sel ?? ai_resolve_selection([]);
     $expectedRevision = $expectedRevision ?? ($sel['_tenant_ai_revision'] ?? null);
     $context = ai_tenant_context($tenantId, $expectedRevision, 'resolve');
     $state = $context['status'] ?? '';
     if ($state !== 'active' && $state !== 'internal_legacy') {
-        return ['ok'=>false,'error'=>'Your MSP’s AI connection needs setup or changed. Your other tools still work.'];
+        return ['ok'=>false,'error'=>'Your MSP’s AI connection needs setup or changed. Your other tools still work.','rejected_before_inference'=>true];
     }
     if ($state === 'active') {
         foreach (['provider','model','effort'] as $field) {
-            if (($sel[$field]??null) !== $context[$field]) return ['ok'=>false,'error'=>'The AI selection changed. Start a new request.'];
+            if (($sel[$field]??null) !== $context[$field]) return ['ok'=>false,'error'=>'The AI selection changed. Start a new request.','rejected_before_inference'=>true];
         }
         $result = westy_tenant_ai_complete($context,$system,
             [['role'=>'user','content'=>[['type'=>'text','text'=>$user]]]],
@@ -496,6 +499,10 @@ function ai_provider_complete(string $system, string $user, array $schema, ?arra
         $data = ($result['ok']??false) ? json_decode($result['text'],true) : null;
         $receipt = ['usage'=>$result['usage']??null,'cost_micro_usd'=>$result['cost_micro_usd']??null,
             'provider'=>$context['provider'],'model'=>$context['model'],'ai_revision'=>$context['revision']];
+        if (($result['ok']??false) !== true && ($result['usage']??null) === null
+            && in_array($result['reason']??null, ['needs_setup','credentials_refused','model_unavailable','quota_unavailable'], true)) {
+            $receipt['rejected_before_inference'] = true;
+        }
         $result = is_array($data) ? ['ok'=>true,'data'=>$data]+$receipt
             : ['ok'=>false,'error'=>'Your selected AI provider could not complete this request.']+$receipt;
     } else {

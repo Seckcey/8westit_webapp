@@ -151,7 +151,7 @@ layout_header('Audit trail', $user);
   <?php endforeach; ?>
   </div>
   <label>Actor kind <select name="actor_type"><option value="">All actors</option><?php foreach(['user'=>'People','ai_staff'=>'AI staff','system'=>'System'] as $kind=>$label):?><option value="<?= e($kind) ?>"<?= e($actorFilters['actor_type']===$kind?' selected':'') ?>><?= e($label) ?></option><?php endforeach;?></select></label>
-  <label>On behalf of <select name="on_behalf_of_user_id"><option value="">Any sponsor or case owner</option><?php foreach($usersById as $id=>$name):?><option value="<?= (int)$id ?>"<?= e($actorFilters['on_behalf_of_user_id']===(int)$id?' selected':'') ?>><?= e($name) ?></option><?php endforeach;?></select></label>
+  <label>On behalf of <select name="on_behalf_of_user_id"><option value="">Any sponsor</option><?php foreach($usersById as $id=>$name):?><option value="<?= (int)$id ?>"<?= e($actorFilters['on_behalf_of_user_id']===(int)$id?' selected':'') ?>><?= e($name) ?></option><?php endforeach;?></select></label>
   <label>Person <select name="user_id">
     <option value="">Anyone</option>
     <?php foreach ($personOptions as $id => $name): ?>
