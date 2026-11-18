@@ -73,6 +73,7 @@ function mp_builtin_script_catalog(): array
             ],
             'body' => <<<'PS'
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 $cutoff = (Get-Date).AddHours(-24)
 $root = 'C:\Windows\Temp'
 foreach ($parent in @('C:\', 'C:\Windows', $root)) {
@@ -81,6 +82,27 @@ foreach ($parent in @('C:\', 'C:\Windows', $root)) {
     throw 'System temp location is not an ordinary directory.'
   }
 }
+$disk = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='C:'" -ErrorAction Stop
+if ($null -eq $disk.FreeSpace -or $null -eq $disk.Size -or $disk.FreeSpace -lt 0 -or $disk.FreeSpace -gt $disk.Size -or $disk.Size -gt 9007199254740992L) {
+  throw 'System drive space is unavailable.'
+}
+[int64]$candidateFiles = 0
+[int64]$candidateBytes = 0
+Get-ChildItem -LiteralPath $root -Force -File | Where-Object {
+  $_.LastWriteTime -lt $cutoff -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint)
+} | ForEach-Object {
+  if ($null -eq $_.Length -or $_.Length -lt 0) { throw 'System temp file length is unavailable.' }
+  $candidateFiles += 1
+  $candidateBytes += [int64]$_.Length
+}
+if ($candidateBytes -gt 9007199254740992L -or $candidateFiles -gt 9007199254740992L) { throw 'System temp totals exceed the supported range.' }
+$prestate = [ordered]@{
+  free_bytes = [int64]$disk.FreeSpace
+  size_bytes = [int64]$disk.Size
+  candidate_files = $candidateFiles
+  candidate_bytes = $candidateBytes
+}
+'MP-PRESTATE-V1 {0}' -f ($prestate | ConvertTo-Json -Compress -ErrorAction Stop)
 $freed = 0L; $failed = 0
 # No recursion: nested folders and user-controlled directory links are never traversed.
 foreach ($file in Get-ChildItem -LiteralPath $root -Force -File) {
@@ -713,6 +735,13 @@ PS,
                 'tenant_hourly_cap' => 10, 'eligible_seen_within_min' => 5,
             ],
             'body' => <<<'PS'
+$ProgressPreference = 'SilentlyContinue'
+$service = Get-Service -Name Spooler -ErrorAction Stop
+$prestate = [ordered]@{ name = [string]$service.Name; status = [string]$service.Status; start_type = [string]$service.StartType }
+if ($prestate.name -cne 'Spooler' -or $prestate.status -cnotin 'Stopped','StartPending','StopPending','Running','ContinuePending','PausePending','Paused' -or $prestate.start_type -cnotin 'Automatic','Manual','Disabled','Boot','System') {
+  throw 'Print Spooler state is unavailable.'
+}
+'MP-PRESTATE-V1 {0}' -f ($prestate | ConvertTo-Json -Compress -ErrorAction Stop)
 Restart-Service Spooler -Force -ErrorAction SilentlyContinue
 Start-Sleep -Seconds 2
 $st = (Get-Service Spooler).Status
@@ -995,8 +1024,18 @@ PS,
             ],
             'body' => <<<'PS'
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 $status = Get-MpComputerStatus
 if (-not $status.AntivirusEnabled -or -not $status.AMServiceEnabled) { throw 'Microsoft Defender is not the active antivirus service.' }
+if ($status.AntivirusSignatureVersion -cnotmatch '\A[0-9.]{1,32}\z' -or $status.AMEngineVersion -cnotmatch '\A[0-9.]{1,32}\z' -or $null -eq $status.AntivirusSignatureAge -or $status.AntivirusSignatureAge -lt 0 -or $status.AntivirusSignatureAge -gt 4294967295) {
+  throw 'Defender signature state is unavailable.'
+}
+$prestate = [ordered]@{
+  signature_version = [string]$status.AntivirusSignatureVersion
+  engine_version = [string]$status.AMEngineVersion
+  signature_age_days = [int64]$status.AntivirusSignatureAge
+}
+'MP-PRESTATE-V1 {0}' -f ($prestate | ConvertTo-Json -Compress -ErrorAction Stop)
 $before = $status.AntivirusSignatureVersion
 "Signature version before: $before"
 Update-MpSignature

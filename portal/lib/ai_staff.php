@@ -494,8 +494,9 @@ function ai_staff_settle_job(PDO $pdo,int $job,int $agent,string $outcome):void
 /** A result or a refusal has already happened on the device, and storing it comes first. The AI
  * side of it (the stamp, the settled row) is written inside a savepoint: if that fails for a reason
  * a retry cannot fix, only the savepoint is undone, the failure is logged, and the caller's own
- * writes stay in the transaction and commit. A retryable database error still goes to the caller. */
-function ai_staff_record_after(PDO $pdo,callable $record):bool
+ * writes stay in the transaction and commit. A retryable database error still goes to the caller.
+ * Other records that must never undo the work they describe use it too, and name themselves in $what. */
+function ai_staff_record_after(PDO $pdo,callable $record,string $what='AI staff record skipped after a device receipt'):bool
 {
     $inside=$pdo->inTransaction();
     if($inside)$pdo->exec('SAVEPOINT ai_staff_record');
@@ -506,7 +507,7 @@ function ai_staff_record_after(PDO $pdo,callable $record):bool
     }catch(Throwable $e){
         if(westy_stop_retryable_database_error($e))throw $e;
         if($inside)$pdo->exec('ROLLBACK TO SAVEPOINT ai_staff_record');
-        error_log('[milepost] AI staff record skipped after a device receipt ('.get_class($e).')');
+        error_log('[milepost] '.$what.' ('.get_class($e).')');
         return false;
     }
 }

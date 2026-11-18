@@ -6,21 +6,113 @@ function westy_repair_recipes(): array
 {
     return [
         'svc_running:Spooler' => ['catalog_key' => 'fix_restart_spooler', 'title' => 'Print Spooler recovery',
-            'action_class'=>'C1', 'max_level'=>'auto', 'prestate_probe'=>'services', 'rollback'=>null, 'service_code'=>'print_spooler_recovery',
+            'action_class'=>'C1', 'max_level'=>'auto', 'prestate_probe'=>'service_state', 'rollback'=>null,
+            'rollback_reason'=>'restart_not_reversible', 'service_code'=>'print_spooler_recovery', 'cause_code'=>'service_stopped',
             'max_gap_seconds' => 120, 'restart' => true, 'value_kind' => 'service'],
         'disk_pct:C:' => ['catalog_key' => 'maint_clear_temp', 'title' => 'System temporary-file cleanup',
-            'action_class'=>'C1', 'max_level'=>'auto', 'prestate_probe'=>'storage', 'rollback'=>null, 'service_code'=>'system_temp_cleanup',
+            'action_class'=>'C1', 'max_level'=>'auto', 'prestate_probe'=>'system_temp_space', 'rollback'=>null,
+            'rollback_reason'=>'deleted_files_not_restorable', 'service_code'=>'system_temp_cleanup', 'cause_code'=>'system_drive_low_space',
             'max_gap_seconds' => 120, 'restart' => false, 'value_kind' => 'disk_pct'],
         'disk_free_gb:C:' => ['catalog_key' => 'maint_clear_temp', 'title' => 'System temporary-file cleanup',
-            'action_class'=>'C1', 'max_level'=>'auto', 'prestate_probe'=>'storage', 'rollback'=>null, 'service_code'=>'system_temp_cleanup',
+            'action_class'=>'C1', 'max_level'=>'auto', 'prestate_probe'=>'system_temp_space', 'rollback'=>null,
+            'rollback_reason'=>'deleted_files_not_restorable', 'service_code'=>'system_temp_cleanup', 'cause_code'=>'system_drive_low_space',
             'max_gap_seconds' => 120, 'restart' => false, 'value_kind' => 'disk_free_gb'],
         'av_signature_age_days:Microsoft Defender Antivirus' => ['catalog_key' => 'sec_defender_update_sigs',
-            'action_class'=>'C1', 'max_level'=>'auto', 'prestate_probe'=>null, 'rollback'=>null, 'service_code'=>'defender_signatures',
+            'action_class'=>'C1', 'max_level'=>'auto', 'prestate_probe'=>'defender_signatures', 'rollback'=>null,
+            'rollback_reason'=>'rollback_lowers_protection', 'service_code'=>'defender_signatures', 'cause_code'=>'av_signatures_stale',
             'title' => 'Defender signature update', 'max_gap_seconds' => 1860, 'restart' => false, 'value_kind' => 'signature_age'],
     ];
 }
 
 function westy_repair_recipe(string $rule): ?array { return westy_repair_recipes()[$rule] ?? null; }
+
+/**
+ * What a recipe script reports about the computer before it changes anything. Closed: each kind
+ * lists its exact fields, in the order the script prints them and the server hashes them. Every
+ * string field must have an enum, a pattern or the rule's own instance, so no free text is stored.
+ */
+function westy_repair_prestate_kinds(): array
+{
+    $size = ['type'=>'integer', 'min'=>0, 'max'=>9007199254740992];
+    $version = ['type'=>'string', 'pattern'=>'/\A[0-9.]{1,32}\z/'];
+    return [
+        'service_state'=>[
+            'name'=>['type'=>'string', 'rule_instance'=>true],
+            'status'=>['type'=>'string', 'enum'=>['Stopped','StartPending','StopPending','Running','ContinuePending','PausePending','Paused']],
+            'start_type'=>['type'=>'string', 'enum'=>['Automatic','Manual','Disabled','Boot','System']],
+        ],
+        'system_temp_space'=>[
+            'free_bytes'=>$size, 'size_bytes'=>$size, 'candidate_files'=>$size, 'candidate_bytes'=>$size,
+        ],
+        'defender_signatures'=>[
+            'signature_version'=>$version, 'engine_version'=>$version,
+            // Defender reports 4294967295 (the largest UInt32) when its signatures have never updated.
+            'signature_age_days'=>['type'=>'integer', 'min'=>0, 'max'=>4294967295],
+        ],
+    ];
+}
+
+/** Why a failed fix was not undone. One fixed sentence per code, for the technician's escalation note. */
+function westy_repair_rollback_reasons(): array
+{
+    return [
+        'restart_not_reversible'=>'Nothing was undone: a service restart cannot be reversed.',
+        'deleted_files_not_restorable'=>'Nothing was undone: deleted temporary files cannot be restored.',
+        'rollback_lowers_protection'=>'Nothing was undone: going back to older Defender signatures would lower protection.',
+    ];
+}
+
+/**
+ * Reads the one pre-state line a recipe script prints before it changes anything.
+ *
+ * The first non-empty line of the output must be the marker followed by exactly the JSON this
+ * server writes for the accepted values: the kind's keys in the kind's order, with no padding,
+ * escapes or repeats. A first line without the marker is `missing`; a marked line that differs
+ * in any byte is `invalid`. Neither stores a value. Later lines are never searched, and device
+ * output is never trimmed or repaired into shape.
+ */
+function westy_repair_prestate_parse(array $recipe, string $ruleKey, ?string $output): array
+{
+    $none = ['values'=>null, 'json'=>null, 'sha256'=>null];
+    $invalid = ['state'=>'invalid'] + $none;
+    $marker = 'MP-PRESTATE-V1 ';
+    $output = (string)$output;
+    if (str_starts_with($output, "\xEF\xBB\xBF")) $output = substr($output, 3);
+    $start = strspn($output, "\r\n");
+    $end = strpos($output, "\n", $start);
+    $line = substr($output, $start, ($end === false ? strlen($output) : $end) - $start);
+    if (str_ends_with($line, "\r")) $line = substr($line, 0, -1);
+    if (!str_starts_with($line, $marker)) return ['state'=>'missing'] + $none;
+
+    $kind = $recipe['prestate_probe'] ?? null;
+    $fields = is_string($kind) ? (westy_repair_prestate_kinds()[$kind] ?? null) : null;
+    if ($fields === null || strlen($line) > 2048
+        || (westy_repair_recipe($ruleKey)['prestate_probe'] ?? null) !== $kind) return $invalid;
+    $json = substr($line, strlen($marker));
+    try {
+        $reported = json_decode($json, true, 2, JSON_THROW_ON_ERROR);
+    } catch (JsonException) {
+        return $invalid;
+    }
+    if (!is_array($reported)) return $invalid;
+    $values = [];
+    foreach ($fields as $key=>$field) {
+        $value = $reported[$key] ?? null;
+        $accepted = $field['type'] === 'integer'
+            ? is_int($value) && $value >= $field['min'] && $value <= $field['max']
+            : is_string($value)
+                && (!isset($field['enum']) || in_array($value, $field['enum'], true))
+                && (!isset($field['pattern']) || preg_match($field['pattern'], $value) === 1)
+                && (!isset($field['rule_instance']) || $value === (explode(':', $ruleKey, 2)[1] ?? null));
+        if (!$accepted) return $invalid;
+        $values[$key] = $value;
+    }
+    if ($kind === 'system_temp_space' && $values['free_bytes'] > $values['size_bytes']) return $invalid;
+    // One comparison rejects extra, repeated or reordered keys, whitespace and escaped spellings.
+    $canonical = json_encode($values, JSON_THROW_ON_ERROR);
+    if ($canonical !== $json) return $invalid;
+    return ['state'=>'captured', 'values'=>$values, 'json'=>$canonical, 'sha256'=>hash('sha256', $canonical)];
+}
 
 /** Installed defaults enable supported recipes while preserving explicit restrictions. */
 function westy_repair_recipe_enabled(array $recipe,?PDO $pdo=null): bool

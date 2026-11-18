@@ -454,6 +454,15 @@ tenant_scope(1,static function()use($pdo,$workflow,$source,$sender,$mysql,$schem
     hw_check(mp_cleanup_stopped($pdo,23)&&mp_cleanup_payload_stopped($pdo,23,$cleanup['body']),'Stop prevents known component cleanup at delivery boundary');
     hw_check(mp_cleanup_payload_stopped($pdo,23,str_replace("\n","\r\n",$canonicalCleanup))&&mp_cleanup_payload_stopped($pdo,23,str_replace("\n","\r",$canonicalCleanup)),'normal UI CRLF and lone-CR known cleanup remain stopped');
     hw_check(mp_cleanup_payload_stopped($pdo,23,$historicalWire),'historical LF catalog body also recognizes unchanged UI CRLF wire bytes');
+    $tempEntry=array_column(mp_builtin_script_catalog(),null,'key')['maint_clear_temp'];
+    $withoutProgress=str_replace("\$ProgressPreference = 'SilentlyContinue'\n",'',str_replace("\r\n","\n",$tempEntry['body']));
+    $oldTemp=preg_replace("~^\\\$disk = Get-CimInstance.*?^'MP-PRESTATE-V1 [^\\n]*\\n~ms",'',$withoutProgress,1,$blocks);
+    hw_check($blocks===1&&hash('sha256',$oldTemp)===MP_CLEANUP_PRE_S12_TEMP_HASHES['lf'],'recognizes the actual replaced temp script');
+    foreach(["\n","\r\n","\r"] as $ending){
+        $wire=str_replace("\n",$ending,$oldTemp);
+        hw_check(mp_cleanup_payload_stopped($pdo,23,$wire)&&mp_cleanup_script_hash_stopped($pdo,23,hash('sha256',$wire)),
+            'Stop covers pre-S12 jobs even after the previous imported row was replaced');
+    }
     hw_check(mp_cleanup_script_hash_stopped($pdo,23,hash('sha256',str_replace("\n","\r\n",$canonicalCleanup)))&&mp_cleanup_script_hash_stopped($pdo,23,hash('sha256',$historicalWire)),'native original-command identity recognizes current and historical CRLF cleanup without parsing transport JSON');
     hw_check(!mp_cleanup_script_hash_stopped($pdo,23,hash('sha256','Get-Date')),'native Stop leaves unrelated command identities allowed');
     hw_check(mp_cleanup_catalog_stopped($pdo,23,['catalog_key'=>'maint_clear_temp']),'future ticket or automation uses same durable device Stop');

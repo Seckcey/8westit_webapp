@@ -37,6 +37,9 @@ foreach (['disk_pct:C:'=>50.0,'disk_free_gb:C:'=>30.0,'av_signature_age_days:Mic
     if (empty($result['ok'])) echo json_encode($result).PHP_EOL;
     check(!empty($result['ok']),$rule.' dispatch uses shared execution lease');
     $job=(int)$result['job_id'];
+    $payloadQuery=$p->prepare('SELECT payload FROM jobs WHERE id=? AND agent_id=?');
+    $payloadQuery->execute([$job,$aid]);
+    check($payloadQuery->fetchColumn()===$entry['body'],$rule.' dispatches the exact parameterless catalog body');
     $run=(int)$p->query('SELECT id FROM automation_runs WHERE job_id='.$job)->fetchColumn();
     $CONFIG['westy_repairs']['recipes'][$entry['key']]=false;
     $p->beginTransaction(); check(!repair_execution_claim($p,$job,$aid),$rule.' opt-out blocks queued claim'); $p->rollBack();

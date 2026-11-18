@@ -2,6 +2,13 @@
 /** An explicit device cleanup Stop, never a consequence of a hardware finding. Default: Allow. */
 declare(strict_types=1);
 const MP_CLEANUP_CATALOG_KEYS=['maint_clear_temp','maint_empty_recycle_bin','maint_reset_wu_cache','maint_component_cleanup','maint_clear_browser_caches','maint_milepost_disposable_staging_cleanup'];
+// Historical identity for Stop only. A catalog update can replace the saved body while an
+// older job still exists. Native receipts can retain any of the three textarea line endings.
+const MP_CLEANUP_PRE_S12_TEMP_HASHES = [
+    'lf'=>'4f5215dac4bf8b3e04403d4d84a672855d23b8c06665fb6efee03a06c012eda5',
+    'crlf'=>'b0eb7af5fb1ea46036071e46248ee5fba9f31a57c7999d70b95c6d77c41fd757',
+    'cr'=>'018ecedb6d49f700027d3dfe4a9721c6f8c67c1b5cb5cb484f59cafbfd976591',
+];
 function mp_cleanup_storage(PDO $pdo): bool
 {
     return (bool)($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'
@@ -29,6 +36,7 @@ function mp_cleanup_payload_stopped(PDO $pdo,int $agentId,string $payload): bool
     // Classification alone treats ordinary textarea newline encodings as equivalent.
     // The original payload, signed hashes, approvals and job history are never rewritten.
     $normalized=str_replace(["\r\n","\r"],"\n",$payload);
+    if(hash_equals(MP_CLEANUP_PRE_S12_TEMP_HASHES['lf'],hash('sha256',$normalized)))return true;
     foreach(mp_builtin_script_catalog() as $script)if(in_array($script['key'],MP_CLEANUP_CATALOG_KEYS,true)
         &&hash_equals(hash('sha256',str_replace(["\r\n","\r"],"\n",$script['body'])),hash('sha256',$normalized)))return true;
     // Retained old imported catalog versions remain known cleanup after a later library revision.
@@ -40,6 +48,7 @@ function mp_cleanup_payload_stopped(PDO $pdo,int $agentId,string $payload): bool
 function mp_cleanup_script_hash_stopped(PDO $pdo,int $agentId,string $sha): bool
 {
     if(preg_match('/^[a-f0-9]{64}$/D',$sha)!==1||!mp_cleanup_stopped($pdo,$agentId))return false;
+    if(in_array($sha,MP_CLEANUP_PRE_S12_TEMP_HASHES,true))return true;
     require_once __DIR__.'/script_catalog.php';
     $matches=static function(string $body)use($sha):bool{
         $lf=str_replace(["\r\n","\r"],"\n",$body);
