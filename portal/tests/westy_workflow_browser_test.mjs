@@ -51,29 +51,49 @@ function check(name, condition, detail = '') {
 const phpShell = `<?php
 declare(strict_types=1);
 define('MP_ASSET_VER', 'fixture');
-class WorkflowFixturePdo extends PDO { public function __construct() {} }
-class WorkflowFixtureStatement extends PDOStatement {
-    public function __construct() {}
-    public function execute(?array $params = null): bool { return true; }
-    public function fetchAll(int $mode = PDO::FETCH_DEFAULT, mixed ...$args): array {
-        return [
-            ['id'=>71,'hostname'=>'CLIENT-PC-01','display_name'=>'Front desk computer','client_name'=>'Demo MSP client','os_name'=>'Windows 11','capabilities_json'=>'{}','_fixture_online'=>true],
-            ['id'=>72,'hostname'=>'CLIENT-PC-02','display_name'=>'Offline computer','client_name'=>'Demo MSP client','os_name'=>'Windows 11','capabilities_json'=>'{}','_fixture_online'=>false],
-        ];
-    }
-    public function fetchColumn(int $column = 0): mixed { return 101; }
+function db(): PDO {
+    static $pdo;
+    if ($pdo) return $pdo;
+    $pdo = new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
+    $open = '11111111-1111-4111-8111-111111111111';
+    $sealed = '22222222-2222-4222-8222-222222222222';
+    // Seed a valid one-entry chain before the real page loads the work-log reader.
+    $summary = 'Checked <em>disk</em> & memory.';
+    $entry = [1,'2026-11-17T12:00:00Z','system:milepost','note',$summary,'unknown',null,'alert:42',false];
+    $genesis = hash('sha256',"milepost-westy-case-log-v1\\n".$sealed);
+    $hash = hash('sha256',$genesis."\\n".json_encode($entry,JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+    $pdo->exec("CREATE TABLE clients(id INTEGER,tenant_id INTEGER,name TEXT);
+      CREATE TABLE agents(id INTEGER,tenant_id INTEGER,client_id INTEGER,is_archived INTEGER,hostname TEXT,display_name TEXT,
+        os_name TEXT,capabilities_json TEXT,last_seen_at TEXT,heartbeat_secs INTEGER);
+      INSERT INTO clients VALUES(1,7,'Demo MSP client');
+      INSERT INTO agents VALUES(71,7,1,0,'CLIENT-PC-01','Front desk computer','Windows 11','{}',NULL,60),
+        (72,7,1,0,'CLIENT-PC-02','Offline computer','Windows 11','{}',NULL,60);
+      CREATE TABLE westy_diag_sessions(id INTEGER,tenant_id INTEGER,workflow_key TEXT);
+      CREATE TABLE westy_alert_workflows(id TEXT,tenant_id INTEGER,session_id INTEGER,remote_state TEXT,
+        log_sha256 TEXT,log_sealed_seq INTEGER,log_sealed_at TEXT,qa_state TEXT);
+      CREATE TABLE westy_case_log_outbox(tenant_id INTEGER,payload TEXT);
+      CREATE TABLE westy_case_log_entries(tenant_id INTEGER,case_id TEXT,seq INTEGER,occurred_at TEXT,actor_type TEXT,
+        actor_key TEXT,kind TEXT,summary TEXT,cause_code TEXT,milepost_ref TEXT,customer_visible INTEGER,entry_sha256 TEXT);
+      INSERT INTO westy_diag_sessions VALUES(101,7,'$open'),(102,7,'$sealed');
+      INSERT INTO westy_alert_workflows VALUES('$open',7,101,'working',NULL,NULL,NULL,NULL),
+        ('$sealed',7,102,'resolved','$hash',1,'2026-11-17 12:00:00',NULL);");
+    $pdo->prepare("INSERT INTO westy_case_log_entries VALUES(7,?,1,'2026-11-17 12:00:00','system','system:milepost',
+        'note',?,'unknown','alert:42',0,?)")->execute([$sealed,$summary,$hash]);
+    return $pdo;
 }
 function enforce_https(): void {}
 function require_login(): array { return ['id'=>9,'role'=>($_GET['fixture_role'] ?? 'tech'),'westy_permission'=>'yolo']; }
-function db(): PDO { return new WorkflowFixturePdo; }
 function tenant_require(): int { return 7; }
-function tenant_prepare(PDO $pdo, string $sql): PDOStatement { return new WorkflowFixtureStatement; }
+function tenant_prepare(PDO $pdo, string $sql): PDOStatement { return $pdo->prepare($sql); }
+function tenant_query(PDO $pdo, string $sql, array $args): PDOStatement {
+    $q = tenant_prepare($pdo,$sql); $q->execute($args); return $q;
+}
 function mp_agent_supports_capability(array $agent, string $capability): bool { return true; }
-function agent_is_online(array $agent): bool { return $agent['_fixture_online']; }
+function agent_is_online(array $agent): bool { return (int)$agent['id']===71; }
 function e(mixed $value): string { return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8'); }
 require_once ${JSON.stringify(path.join(PORTAL,'tests','page_head_standin.php'))};eval(page_head_source());   // the real page head (lib/render.php)
 function csrf_token(): string { return 'browser-fixture-csrf'; }
-function westy_workflow_uuid_valid(string $id): bool { return true; }
+require_once __DIR__.'/westy_workflow_policy.php';
 function westy_workflow_available(PDO $pdo): bool { return true; }
 function westy_queue_item_for_session(PDO $pdo,int $sid): ?array { return isset($_GET['fixture_queue']) ? ['queue_id'=>'11111111-1111-4111-8111-111111111111'] : null; }
 function westy_queue_open_for(PDO $pdo,array $user): ?string { return isset($_GET['fixture_queue_open']) ? '11111111-1111-4111-8111-111111111111' : null; }
@@ -82,8 +102,13 @@ function westy_workflow_managed_admitted(PDO $pdo,array $alert): bool { return f
 function westy_workflow_readiness(array $a,array $c,bool $s,bool $managedAdmitted=false): array { return ($_GET['fixture_enabled'] ?? '1')==='1'?[]:['client_not_enabled']; }
 function westy_queue_reason(string $r): string { return 'This client is not in the approved Westy scope.'; }
 function westy_workflow_allowed(array $alert,?PDO $pdo=null): bool { return ($_GET['fixture_enabled'] ?? '1') === '1'; }
-function westy_workflow_for_session(PDO $pdo, int $session): ?array { return ['id'=>'fixture-workflow']; }
-function westy_workflow_snapshot(PDO $pdo, int $session): ?array { return ['id'=>'fixture-workflow','state'=>isset($_GET['fixture_continued'])?'continued':(isset($_GET['fixture_reset'])?'reset':'working')]; }
+function westy_workflow_snapshot(PDO $pdo, int $session): ?array {
+    $w = tenant_query($pdo,'SELECT id,remote_state AS state FROM westy_alert_workflows WHERE tenant_id=? AND session_id=?',[tenant_require(),$session])->fetch();
+    if (!$w) return null;
+    if (isset($_GET['fixture_continued'])) $w['state']='continued';
+    if (isset($_GET['fixture_reset'])) $w['state']='reset';
+    return $w;
+}
 function westy_workflow_alert(PDO $pdo, int $alert): ?array {
     return $alert === 42 ? ['agent_id'=>71,'message'=>'Storage usage is above the warning threshold.'] : null;
 }
@@ -253,6 +278,9 @@ try {
   await writeFile(path.join(fixtureRoot,'portal','lib','tenancy.php'),'<?php');
   await writeFile(path.join(fixtureRoot,'portal','lib','westy_workflow.php'),'<?php');
   await writeFile(path.join(fixtureRoot,'portal','lib','westy_alert_queue.php'),'<?php');
+  for (const file of ['westy_case_log.php','westy_workflow_learning.php','westy_workflow_policy.php','endpoint_shell_policy.php','repair_recipes.php']) {
+    await writeFile(path.join(fixtureRoot,'portal','lib',file),await readFile(path.join(PORTAL,'lib',file)));
+  }
   await writeFile(path.join(fixtureRoot,'portal','public','westy_diag.php'),await readFile(path.join(PUBLIC,'westy_diag.php')));
   await writeFile(path.join(fixtureRoot,'render.php'),"<?php parse_str($argv[1] ?? '', $_GET); $_SERVER['REQUEST_METHOD']='GET'; $_SESSION=[]; require __DIR__.'/portal/public/westy_diag.php';");
 
@@ -293,6 +321,7 @@ try {
   check('the actual page refuses customer roles before rendering controls',denied.includes('only to authorized support staff')&&!denied.includes('wd-start-form'));
   const unknownAlert = renderPage('alert_id=99');
   check('an unavailable alert does not render a device or troubleshooting controls',unknownAlert==='Alert not found.');
+  check('an unknown session stops before its work log is rendered',renderPage('session=999')==='Session not found.');
   // Westy's row of tabs (mp_tab_family('westy')): each page marked as itself, the Alert queue only while one is open to this person.
   check('Westy Troubleshooting draws Westy\'s row, marked as itself, with no Alert queue when none is open',
     renderPage('').includes('<nav class="seg mp-tabs" aria-label="Westy"><a class="seg-btn" href="westy.php">Overview</a><a class="seg-btn is-on" href="westy_diag.php" aria-current="page">Troubleshooting</a></nav>'));
@@ -302,6 +331,14 @@ try {
     quiet.includes('<nav class="seg mp-tabs" aria-label="Westy"><a class="seg-btn is-on" href="westy.php" aria-current="page">Overview</a><a class="seg-btn" href="westy_diag.php">Troubleshooting</a></nav>'));
 
   browser = await chromium.launch({headless:true});
+  const sealed = await newFixture({query:'session=102',initial:snapshot({session_id:102,status:'done',pending:null,
+    workflow:{...snapshot().workflow,state:'resolved'}})});
+  const workLog = sealed.page.locator('section.card').filter({has:sealed.page.getByRole('heading',{name:'Work log',level:3,exact:true})});
+  check('the saved workflow shows a Work log card',await workLog.isVisible());
+  check('the stored summary displays its literal markup and ampersand',
+    await workLog.getByText('Checked <em>disk</em> & memory.',{exact:true}).isVisible() && await workLog.locator('li em').count()===0);
+  check('the card reports a matching seal for the stored entry',await workLog.getByText('Seal matches',{exact:true}).isVisible());
+  await sealed.context.close();
   for (const width of [1440,390]) {
     const hub = await newFixture({hub:true,width,query:''});
     await hub.page.getByRole('heading',{name:'Saved diagnostics',exact:true}).waitFor();

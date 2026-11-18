@@ -1598,8 +1598,15 @@ PHP
         $process=proc_open([PHP_BINARY,$root.'/hardware-cron.php'],[1=>['pipe','w'],2=>['pipe','w']],$pipes);
         $cronOut=stream_get_contents($pipes[1]);$cronError=stream_get_contents($pipes[2]);fclose($pipes[1]);fclose($pipes[2]);$cronExit=proc_close($process);
     }finally{diag_unlock($p,$cronQueueLock);}
-    check($cronExit===0&&$cronError===''&&str_contains($cronOut,'failed=0'),
-        'actual normal cron completes with queue contention, active queue and AI/workflow starts disabled: '.$cronOut.$cronError);
+    if (defined('WESTY_CASE_LOG_FAILURE_TEST')) {
+        $summary = "Westy workflow: tenants=2 failed=0 start_failed=0 held=0\n";
+        $logLines = '/\A(?:\[milepost\] case_log_(?:step|sync|seal|gap_receipt|schema|rollback|deliver|tick|hook|cron)_unavailable\r?\n)+\z/';
+        check($cronExit === 0 && $cronOut === $summary && preg_match($logLines, $cronError) === 1,
+            'actual cron completes the same work during the injected log outage: '.$cronOut.$cronError);
+    } else {
+        check($cronExit===0&&$cronError===''&&str_contains($cronOut,'failed=0'),
+            'actual normal cron completes with queue contention, active queue and AI/workflow starts disabled: '.$cronOut.$cronError);
+    }
     $cronFinding=mp_hw_finding($p,$hardwareFinding['finding_key']);$cronCurrent=json_decode($cronFinding['current_status_json'],true);
     check($cronCurrent['notice']['state']==='no_device_contact'&&$cronCurrent['notice']['mail_queue_id']===null
         &&(int)$cronFinding['status_pending']===0&&$cronFinding['next_status_at']===null&&westy_workflow_for_session($p,$sid)['remote_state']==='human_owned',
