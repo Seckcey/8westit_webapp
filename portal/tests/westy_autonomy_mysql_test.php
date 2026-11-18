@@ -5,7 +5,7 @@ define('WESTY_S0_TEST_BOOTSTRAP',true);
 require __DIR__.'/endpoint_terminal_alert_mysql_test.php';
 $ordinary=static fn()=>['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'Synthetic independent review']];
 $seed=static function(string $script,bool $reviewed=true,?array $stage=null)use($p,$resetV2,$ordinary):array{
-    $resetV2();$GLOBALS['CONFIG']['ai']['rate_limit']=0;
+    $resetV2();$GLOBALS['CONFIG']['ai']['rate_limit']=1000000;
     if($stage!==null)$p->exec("UPDATE agents SET agent_version='1.26.9' WHERE id=3");
     $q=queue_start_one();$item=queue_item($q);$sid=(int)$item['session_id'];$session=westy_diag_session_get($p,1,$sid);
     $review=$reviewed?endpoint_terminal_alert_review($p,$session,$script,'Synthetic task effect',[],$ordinary,$stage):null;
