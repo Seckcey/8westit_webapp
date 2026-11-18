@@ -380,28 +380,66 @@ function ai_staff_action(PDO $pdo,array $actor,string $phase,string $action,arra
 {
     if(!$pdo->inTransaction())throw new LogicException('AI actions require the state transaction');
     if((int)$actor['tenant_id']!==tenant_require())throw new AiStaffRefused('ai_actor_tenant');
-    tenant_query($pdo,'INSERT INTO ai_actions(tenant_id,ai_staff_id,actor_key,on_behalf_of_user_id,case_owner_user_id,actor_user_id,session_id,client_id,agent_id,job_id,execution_generation,script_sha256,phase,action_class,action,outcome,detail)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',[tenant_require(),$actor['id'],$actor['actor_key'],ai_staff_sponsor_now($pdo),$actor['case_owner_user_id']??null,
+    $s4=ai_staff_autonomy_columns($pdo);
+    $class=$record['action_class']??'C0';
+    if(!$s4)$class=$class==='C0'?'C0':'C1';
+    $params=[tenant_require(),$actor['id'],$actor['actor_key'],ai_staff_sponsor_now($pdo),$actor['case_owner_user_id']??null,
         $record['actor_user_id']??null,$record['session_id']??$actor['session_id']??null,$record['client_id']??null,$record['agent_id']??$actor['agent_id']??null,
-        $record['job_id']??null,$record['generation']??null,$record['script_sha256']??null,$phase,$record['action_class']??'C0',$action,
-        $record['outcome']??null,json_encode($record['detail']??[],JSON_THROW_ON_ERROR)]);
+        $record['job_id']??null,$record['generation']??null,$record['script_sha256']??null,$phase,$class,$action,
+        $record['outcome']??null,json_encode($record['detail']??[],JSON_THROW_ON_ERROR)];
+    if($s4){$params[]=$record['effective_level']??null;$params[]=$record['client_policy_rev']??null;}
+    if($s4){
+        tenant_query($pdo,'INSERT INTO ai_actions(tenant_id,ai_staff_id,actor_key,on_behalf_of_user_id,case_owner_user_id,actor_user_id,session_id,client_id,agent_id,job_id,execution_generation,script_sha256,phase,action_class,action,outcome,detail,effective_level,client_policy_rev)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',$params);
+    }else{
+        tenant_query($pdo,'INSERT INTO ai_actions(tenant_id,ai_staff_id,actor_key,on_behalf_of_user_id,case_owner_user_id,actor_user_id,session_id,client_id,agent_id,job_id,execution_generation,script_sha256,phase,action_class,action,outcome,detail)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',$params);
+    }
 }
 
 /** Recorded class cannot be relaxed by a provider's read_only label. */
 function ai_staff_execution_class(PDO $pdo,array $r):string
 {
-    $existing=tenant_query($pdo,"SELECT action_class FROM ai_actions WHERE tenant_id=? AND job_id=? AND phase='reserved' ORDER BY id LIMIT 1",[tenant_require(),$r['job_id']])->fetchColumn();
-    if($existing!==false)return (string)$existing;
     $q=$pdo->prepare('SELECT payload FROM jobs WHERE id=? AND agent_id=?');$q->execute([$r['job_id'],$r['agent_id']]);$payload=$q->fetchColumn();
     require_once __DIR__.'/westy_autonomy.php';
+    $recipe=ai_staff_execution_recipe($pdo,$r,$payload);
+    if($recipe!==null)return $recipe['action_class'];
     $stage=null;
     if(($r['owner_kind']??'')==='westy'){
         $q=$pdo->prepare('SELECT * FROM westy_diag_probes WHERE id=? AND session_id=?');$q->execute([$r['subject_id'],$r['session_id']]);$probe=$q->fetch(PDO::FETCH_ASSOC);
         $review=$probe?json_decode((string)($probe['terminal_review_json']??''),true):null;
         $stage=$review['stage']??null;
     }
-    $identity=$payload===false?null:westy_autonomy_identity((string)$payload,$stage);
-    return ($identity['class']??null)==='read_only'?'C0':'C1';
+    return $payload===false?'C4':westy_autonomy_class((string)$payload,$stage);
+}
+
+/** Match a current server recipe to the exact job bytes; neither payload JSON nor a ledger class
+ * is an authority source. A non-catalog script takes the conservative C4 class.
+ */
+function ai_staff_execution_recipe(PDO $pdo,array $r,mixed $payload):?array
+{
+    if(($r['owner_kind']??null)!=='automation'||!is_string($payload))return null;
+    require_once __DIR__.'/repair_recipes.php';
+    require_once __DIR__.'/script_catalog.php';
+    $script=tenant_query($pdo,'SELECT s.catalog_key,s.body FROM automations a JOIN scripts s ON s.id=a.script_id AND s.tenant_id=a.tenant_id
+        WHERE a.tenant_id=? AND s.tenant_id=? AND a.id=?',[tenant_require(),tenant_require(),$r['subject_id']??0])->fetch(PDO::FETCH_ASSOC);
+    if(!$script||!hash_equals($script['body'],$payload))return null;
+    foreach(westy_repair_recipes() as $recipe)if($recipe['catalog_key']===$script['catalog_key']){
+        foreach(mp_builtin_script_catalog() as $entry)
+            if($entry['key']===$recipe['catalog_key']&&hash_equals($entry['body'],$payload))return $recipe;
+    }
+    return null;
+}
+
+/** Code ships before S4's atomic ai_actions ALTER. Pre-S4 history keeps its old enum until then. */
+function ai_staff_autonomy_columns(PDO $pdo):bool
+{
+    try{tenant_query($pdo,'SELECT effective_level FROM ai_actions WHERE tenant_id=? LIMIT 0',[tenant_require()]);return true;}
+    catch(PDOException $e){
+        if(westy_stop_retryable_database_error($e))throw $e;
+        if(($e->errorInfo[1]??null)===1054||($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'&&str_contains($e->getMessage(),'no such column')))return false;
+        throw $e;
+    }
 }
 
 function ai_staff_execution_event(PDO $pdo,array $r,string $phase,?string $outcome=null):void
@@ -410,7 +448,7 @@ function ai_staff_execution_event(PDO $pdo,array $r,string $phase,?string $outco
     $actor=$phase==='refused'?ai_staff_current():null;
     if(!$actor&&empty($r['ai_staff_id']))return;
     $actor??=tenant_query($pdo,'SELECT * FROM ai_staff_members WHERE tenant_id=? AND id=?',[tenant_require(),$r['ai_staff_id']])->fetch(PDO::FETCH_ASSOC);
-    $s=tenant_query($pdo,'SELECT user_id FROM westy_diag_sessions WHERE tenant_id=? AND id=?',[tenant_require(),$r['session_id']??null])->fetch(PDO::FETCH_ASSOC);
+    $s=tenant_query($pdo,'SELECT * FROM westy_diag_sessions WHERE tenant_id=? AND id=?',[tenant_require(),$r['session_id']??null])->fetch(PDO::FETCH_ASSOC);
     if(!$actor||!$s){
         // A refusal or an outcome has already happened: it is recorded when it can be attributed and
         // never blocks the state it describes. Reserving or delivering without an identity fails closed.
@@ -419,6 +457,11 @@ function ai_staff_execution_event(PDO $pdo,array $r,string $phase,?string $outco
     }
     $actor['case_owner_user_id']=(int)$s['user_id'];
     $r['action_class']=ai_staff_execution_class($pdo,$r);$r['outcome']=$outcome;
+    if(ai_staff_autonomy_columns($pdo)&&in_array($phase,['reserved','delivered'],true)){
+        $q=$pdo->prepare('SELECT payload FROM jobs WHERE id=? AND agent_id=?');$q->execute([$r['job_id'],$r['agent_id']]);
+        $effective=westy_autonomy_effective($pdo,$s,$r['action_class'],ai_staff_execution_recipe($pdo,$r,$q->fetchColumn()));
+        $r['effective_level']=$effective['level'];$r['client_policy_rev']=$effective['client_revision'];
+    }
     ai_staff_action($pdo,$actor,$phase,'execution',$r);
 }
 

@@ -438,6 +438,8 @@ $ddl = [
     // still participate in the preflight's complete retained-tenant evidence sweep.
     "CREATE TABLE westy_tenant_policies (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE westy_tenant_sponsors (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
+    "CREATE TABLE client_autonomy_policies (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
+    "CREATE TABLE client_autonomy_consents (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE ai_staff_members (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE ai_staff_member_events (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE ai_staff_caps (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
@@ -547,7 +549,7 @@ foreach (['westy_alert_queues','westy_alert_queue_items','westy_queue_approvals'
     $pdo->exec("DELETE FROM $queueTable");
 }
 $houseSnapshot = mp_pool_preflight_snapshot($pdo);
-foreach (['westy_tenant_policies','westy_tenant_sponsors','westy_automatic_intake','westy_automatic_queue_origins'] as $policyTable) {
+foreach (['westy_tenant_policies','westy_tenant_sponsors','westy_automatic_intake','westy_automatic_queue_origins','client_autonomy_policies','client_autonomy_consents'] as $policyTable) {
     $pdo->exec("INSERT INTO $policyTable (tenant_id) VALUES (2)");
     $policyOwners=mp_pool_preflight_snapshot($pdo);
     t('pool preflight SQL: foreign Westy capability authority prevents house rollback: '.$policyTable,

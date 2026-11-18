@@ -6,12 +6,16 @@ function westy_repair_recipes(): array
 {
     return [
         'svc_running:Spooler' => ['catalog_key' => 'fix_restart_spooler', 'title' => 'Print Spooler recovery',
+            'action_class'=>'C1', 'max_level'=>'auto', 'prestate_probe'=>'services', 'rollback'=>null, 'service_code'=>'print_spooler_recovery',
             'max_gap_seconds' => 120, 'restart' => true, 'value_kind' => 'service'],
         'disk_pct:C:' => ['catalog_key' => 'maint_clear_temp', 'title' => 'System temporary-file cleanup',
+            'action_class'=>'C1', 'max_level'=>'auto', 'prestate_probe'=>'storage', 'rollback'=>null, 'service_code'=>'system_temp_cleanup',
             'max_gap_seconds' => 120, 'restart' => false, 'value_kind' => 'disk_pct'],
         'disk_free_gb:C:' => ['catalog_key' => 'maint_clear_temp', 'title' => 'System temporary-file cleanup',
+            'action_class'=>'C1', 'max_level'=>'auto', 'prestate_probe'=>'storage', 'rollback'=>null, 'service_code'=>'system_temp_cleanup',
             'max_gap_seconds' => 120, 'restart' => false, 'value_kind' => 'disk_free_gb'],
         'av_signature_age_days:Microsoft Defender Antivirus' => ['catalog_key' => 'sec_defender_update_sigs',
+            'action_class'=>'C1', 'max_level'=>'auto', 'prestate_probe'=>null, 'rollback'=>null, 'service_code'=>'defender_signatures',
             'title' => 'Defender signature update', 'max_gap_seconds' => 1860, 'restart' => false, 'value_kind' => 'signature_age'],
     ];
 }

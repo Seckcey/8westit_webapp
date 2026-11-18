@@ -1,10 +1,102 @@
 <?php
-/** S0: server identity is authority; a model verdict can only narrow it. */
+/** S4: only current stored client policy can widen the S0 execution defaults. */
 declare(strict_types=1);
 require_once __DIR__.'/westy_workflow_policy.php';
 require_once __DIR__.'/westy_probe_policy.php';
 require_once __DIR__.'/westy_adaptive.php';
 require_once __DIR__.'/westy_sponsor.php';
+
+function westy_autonomy_classes():array { return ['C0','C1','C2-updates','C2','C3','C4']; }
+function westy_autonomy_levels():array { return ['off','propose','auto_notify','auto']; }
+function westy_autonomy_defaults():array
+{
+    return ['C0'=>'auto_notify','C1'=>'auto_notify','C2-updates'=>'auto_notify','C2'=>'propose','C3'=>'propose','C4'=>'propose'];
+}
+function westy_autonomy_columns():array
+{
+    return ['C0'=>'level_c0','C1'=>'level_c1','C2-updates'=>'level_c2_updates','C2'=>'level_c2','C3'=>'level_c3','C4'=>'level_c4'];
+}
+/** Unknown values can only narrow. A readable Stop wins even over malformed inputs. */
+function westy_autonomy_min(array $levels):string
+{
+    $rank=3;
+    foreach($levels as $level){$n=array_search($level,westy_autonomy_levels(),true);$rank=min($rank,$n===false?1:$n);}
+    return westy_autonomy_levels()[$rank];
+}
+function westy_autonomy_class(string $script,?array $stage=null):string
+{
+    $identity=westy_autonomy_identity($script,$stage);
+    return $identity===null?'C4':($identity['class']==='C2-updates'?'C2-updates':'C0');
+}
+/** Only server catalog entries may be passed as recipes. Never accept a payload's class. */
+function westy_autonomy_client_limits(?array $row,string $class,?array $recipe=null,?int $now=null):array
+{
+    $column=westy_autonomy_columns()[$class]??null;
+    $limits=['client'=>$column===null?'propose':($row===null?westy_autonomy_defaults()[$class]:($row[$column]??'propose'))];
+    if($row!==null){
+        if(!isset($row['revision'])||!ctype_digit((string)$row['revision'])||(int)$row['revision']<1)$limits['storage']='propose';
+        foreach(westy_autonomy_columns() as $field)if(!in_array($row[$field]??null,westy_autonomy_levels(),true))$limits['storage']='propose';
+    }
+    if($recipe!==null)$limits['recipe']=$recipe['max_level']??'propose';
+    $limits['stop']=($row['stopped_at']??null)!==null?'off':'auto';
+    if($class==='C2-updates'){
+        $paused=($row['updates_paused_at']??null)!==null;
+        $until=$row['updates_paused_until']??null;
+        // An unreadable pause end cannot expire a Stop.
+        $end=$until===null?false:strtotime($until.' UTC');
+        if(($row['updates_stopped_at']??null)!==null||($paused&&($until===null||$end===false||$end>($now??time()))))$limits['stop']='off';
+    }
+    return $limits;
+}
+
+/** The MSP-wide inputs: the sponsor and the MSP's own Westy setting for this kind of work. The
+ * Autonomy page calls this too, so what it shows is what the gate decides.
+ *
+ * With no active sponsor a kind of work is held at its built-in default, never above it. That is
+ * what an MSP without a sponsor has today, so storing a row (a Stop, a Pause, a lowered level)
+ * never takes away what it already had, and nothing raised is in force until someone is responsible.
+ */
+function westy_autonomy_tenant_limits(PDO $pdo,string $class):array
+{
+    $lock=$pdo->inTransaction();
+    $limits=['sponsor'=>westy_sponsor_active($pdo,$lock)!==null?'auto':(westy_autonomy_defaults()[$class]??'propose')];
+    $policy=westy_policy_read($pdo,$lock);
+    $capability=match($class){'C0'=>'automatic_diagnostics','C2-updates'=>'automatic_updates',default=>null};
+    // Before policy storage existed, only automatic diagnostics were on (see westy_policy_allows).
+    $limits['capability']=$capability===null
+        ||($policy===null?$capability==='automatic_diagnostics':($policy['capabilities'][$capability]??false)===true)?'auto':'propose';
+    return $limits;
+}
+
+/** Re-read on every call. No cache, request level, review verdict or ledger row grants permission.
+ * The lowest input wins. Anything unreadable or unrecognised gives Ask first; a readable Stop
+ * gives Off even then. A client with no row keeps the built-in defaults, which are what ran
+ * before this table existed.
+ */
+function westy_autonomy_effective(PDO $pdo,array $session,string $class,?array $recipe=null):array
+{
+    $result=['level'=>'propose','limits'=>[],'client_id'=>null,'client_revision'=>null];
+    try{
+        $read=westy_client_policy_read($pdo,$session,true);$row=$read['row'];
+        $result['client_id']=$read['client_id'];
+        $result['client_revision']=$row===null?null:(isset($row['revision'])?(int)$row['revision']:null);
+        $result['limits']=westy_autonomy_client_limits($row,$class,$recipe);
+        // Read Stop first so a failed policy or sponsor read cannot erase a readable Stop.
+        if(westy_stop_config())$result['limits']['stop']='off';
+        if(!in_array($class,westy_autonomy_classes(),true))$result['limits']['class']='propose';
+        if($read['source']===null||$read['source']==='unavailable')throw new RuntimeException('Session source unavailable');
+        $result['limits']['base']='propose';
+        if(westy_autonomy_level_for_source($pdo,$session,$read['source'])==='auto'){
+            $result['limits']['base']=$read['source']==='automatic_queue'?'auto':'auto_notify';
+        }
+        $result['limits']+=westy_autonomy_tenant_limits($pdo,$class);
+    }catch(Throwable $e){
+        if(westy_stop_retryable_database_error($e))throw $e;
+        $result['limits']['unavailable']='propose';
+    }
+    $result['level']=westy_autonomy_min($result['limits']);
+    return $result;
+}
 
 /** One effective level for decisions AND policy hashes. A supplied queue is the current
  * server-read queue, including the interval before its first session is created.
@@ -13,28 +105,32 @@ function westy_autonomy_level(PDO $pdo,array $session,?array $queue=null):string
 {
     try{
         if(isset($session['tenant_id'])&&(int)$session['tenant_id']!==tenant_require())return 'ask';
-        if($queue===null&&!empty($session['id'])){
-            $item=westy_queue_item_for_session($pdo,(int)$session['id']);
-            if($item){$queue=westy_queue_get($pdo,$item['queue_id']);if(!$queue)return 'ask';}
-        }
-        if($queue!==null){
-            if((int)$queue['tenant_id']!==tenant_require()||(int)$queue['user_id']!==(int)$session['user_id'])return 'ask';
-            $unattended=westy_queue_is_automatic($pdo,$queue['id']);
-        }else $unattended=!empty($session['id'])?westy_autonomy_unattended($pdo,(int)$session['id'],true):!empty($session['workflow_key']);
-        if($unattended){
-            $sponsor=westy_sponsor_active($pdo,$pdo->inTransaction());
-            return $sponsor&&(int)$sponsor['user_id']===(int)$session['user_id']?'auto':'ask';
-        }
-        $level=westy_diag_fresh_level($pdo,(int)$session['user_id']);
-        return in_array($level,['auto','yolo'],true)?'auto':'ask';
+        $source=westy_session_queue_source($pdo,$session,$queue)??westy_autonomy_unqueued_source($pdo,$session);
+        return westy_autonomy_level_for_source($pdo,$session,$source);
     }catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;return 'ask';}
 }
 
-/** Only proved standalone sessions are attended. Missing storage is uncertainty.
- * Attendance never widens what runs automatically (see westy_autonomy_decision). It decides only
- * how a refused step is handled: an attended session shows an approval card, and an unattended
- * one skips the update-install stage instead of stranding the case on a card nobody is watching.
- */
+/** A standalone workflow can use its sponsor's existing permission, including before session creation. */
+function westy_autonomy_unqueued_source(PDO $pdo,array $session):string
+{
+    $sid=(int)($session['id']??0);
+    $workflow=$sid>0?westy_autonomy_unattended($pdo,$sid,true):!empty($session['workflow_key']);
+    return $workflow?'workflow':'personal';
+}
+
+/** Both public level readers resolve the same current sponsor or personal setting. */
+function westy_autonomy_level_for_source(PDO $pdo,array $session,string $source):string
+{
+    if($source==='personal'){
+        $level=westy_diag_fresh_level($pdo,(int)$session['user_id']);
+        return in_array($level,['auto','yolo'],true)?'auto':'ask';
+    }
+    if($source!=='automatic_queue'&&$source!=='workflow')return 'ask';
+    $sponsor=westy_sponsor_active($pdo,$pdo->inTransaction());
+    return $sponsor&&(int)$sponsor['user_id']===(int)$session['user_id']?'auto':'ask';
+}
+
+/** Stop, legacy session permission and the planner also need workflow attendance. */
 function westy_autonomy_unattended(PDO $pdo,int $sid,bool $strict=false):bool
 {
     try{
@@ -92,47 +188,62 @@ function westy_autonomy_review_gate(string $base,?array $review):string
     return $base==='run'&&($review['decision']??null)==='ordinary'&&($review['review_available']??false)===true?'run':'prompt';
 }
 
-/** dangerous_actions_require_approval stays in the policy output for compatibility. It is a floor,
- * not a switch: a script without a server identity always needs an exact human approval.
- */
-function westy_autonomy_dangerous_needs_approval(?array $policy):bool
-{
-    // Deliberately not `return $policy['dangerous_actions_require_approval']`: a stored false, a
-    // missing key or a malformed row must never turn the approval requirement off.
-    return true;
-}
-
-/** The only automatic decision. No caller-supplied class or catalog key is accepted.
- *
- * A script runs without a human only when the server can rebuild its exact bytes. That holds for
- * every session, attended or not: westy_probe_classify() is a heuristic and labels real mutations
- * read_only (`Get-Date > C:\x`, `Get-Date; C:\Temp\a.exe`, `[Diagnostics.Process]::Start(...)`),
- * so its label is never authority here. It is used below only to refuse more.
+/** Pure decision for a server-resolved effective level. The classifier can only refuse more.
+ * A free-form script needs a positive, available review under the unattended automatic rules.
  */
 function westy_autonomy_decision(string $level,string $script,?array $policy,
     bool $automaticDiagnostics,?array $review=null,?array $stage=null,bool $legacyClassifierRequired=false):string
 {
-    $base='prompt';
     $identity=westy_autonomy_identity($script,$stage);
-    if($identity!==null&&$automaticDiagnostics&&in_array($level,['auto','yolo'],true)
-        &&($identity['class']!=='C2-updates'||($policy['capabilities']['automatic_updates']??false)===true))$base='run';
-    if($identity===null&&westy_autonomy_dangerous_needs_approval($policy))$base='prompt';
+    $verdict=$review['decision']??null;
+    if($verdict==='refuse'||$level==='off')return 'refuse';
+    $base='prompt';
+    $allowed=$level==='auto_notify'&&$identity!==null;
+    if($level==='auto'){
+        $autoRules=($review['rules']??null)==='auto';
+        $available=$review['review_available']??null;
+        if($identity===null){
+            $allowed=$autoRules&&$available===true&&in_array($verdict,['ordinary','approval'],true);
+        }elseif($review===null||$identity['class']==='C2-updates'){
+            // Legacy checks have no reviewer. The exact non-restarting install honors refusal above.
+            $allowed=true;
+        }elseif($available===true){
+            $allowed=$autoRules?in_array($verdict,['ordinary','approval'],true)
+                :!array_key_exists('rules',$review)&&$verdict==='ordinary';
+        }
+    }
+    if($allowed&&$automaticDiagnostics
+        &&(($identity['class']??null)!=='C2-updates'||($policy['capabilities']['automatic_updates']??false)===true))$base='run';
     // Before policy storage, standalone legacy sessions also required the classifier.
     // A newly recognized catalog identity must not turn that former prompt into run.
     // Compiled plans already carried a read_only override in the original driver.
     if($legacyClassifierRequired&&!str_starts_with($identity['key']??'','plan:')
         &&(westy_probe_classify($script)['class']??'unknown')!=='read_only')$base='prompt';
-    return westy_autonomy_review_gate($base,$review);
+    return $level==='auto_notify'?westy_autonomy_review_gate($base,$review):$base;
 }
 
 /** Fresh policy and level at every decision, reservation, claim and start. */
 function westy_autonomy_gate(PDO $pdo,array $session,string $script,?array $saved,bool $terminal):string
 {
     try{
+        $effective=westy_autonomy_effective($pdo,$session,westy_autonomy_class($script,$saved['stage']??null));
+        if($effective['level']==='off')return 'refuse';
         $policy=westy_policy_read($pdo,$pdo->inTransaction());
-        return westy_autonomy_decision(westy_autonomy_level($pdo,$session),$script,
+        return westy_autonomy_decision($effective['level'],$script,
             $policy,westy_policy_allows($pdo,'automatic_diagnostics'),
             $saved['review']??($terminal?['decision'=>'approval','review_available'=>false]:null),$saved['stage']??null,
             !$terminal&&$policy===null&&westy_workflow_for_session($pdo,(int)$session['id'])===null);
     }catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;return 'prompt';}
+}
+
+/** Applies to auto AND approved probes. The existing exact-approval checks remain the authority
+ * for a proposed action; an approval cannot override Off or an update hold.
+ */
+function westy_autonomy_probe_enabled(PDO $pdo,array $session,array $probe):bool
+{
+    try{
+        $saved=($probe['terminal_review_json']??null)===null?null:json_decode($probe['terminal_review_json'],true,16,JSON_THROW_ON_ERROR);
+        $class=westy_autonomy_class((string)$probe['script'],$saved['stage']??null);
+        return westy_autonomy_effective($pdo,$session,$class)['level']!=='off';
+    }catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;return false;}
 }

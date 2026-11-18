@@ -451,6 +451,7 @@ $row = substr($row, 0, (int)strpos($row, '</nav>') + 6);
 check($row === '<nav class="seg mp-tabs" aria-label="&lt;script&gt;Client &amp; Co&lt;/script&gt;">'
     . '<a class="seg-btn is-on" href="client.php?id=7" aria-current="page">Computers</a><a class="seg-btn" href="alerts.php?client=7">Alerts</a>'
     . '<a class="seg-btn" href="patches.php?client=7">Updates</a><a class="seg-btn" href="bitdefender.php?tab=computers&amp;client_id=7">Protection</a>'
+    . '<a class="seg-btn" href="client_autonomy.php?id=7">Autonomy</a>'
     . '<a class="seg-btn" href="client_report.php?id=7">Report</a></nav>', 'a technician\'s row: computers (marked), alerts, updates, Protection and report, named for the client');
 check(strpos($rowHtml, '</h1>') < strpos($rowHtml, '<nav class="seg mp-tabs"') && strpos($rowHtml, '<nav class="seg mp-tabs"') < strpos($rowHtml, 'class="client-tiles"'),
     'the row sits under the head and above the tiles');

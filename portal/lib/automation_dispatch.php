@@ -64,6 +64,17 @@ function automation_dispatch_candidate_scoped(int $aid, array $al, ?int $session
                     if (!is_array($agent)) return ['ok' => false, 'reason' => 'safety_blocked'];
                 }
 
+                if($sessionId!==null){
+                    // Legacy recipes need the same device lock too. Recheck after it, before mint.
+                    $locked=$pdo->prepare('SELECT id FROM agents WHERE tenant_id=? AND id=? FOR UPDATE');
+                    $locked->execute([tenant_require(),(int)$al['agent_id']]);
+                    $session=westy_diag_session_get($pdo,tenant_require(),$sessionId);
+                    $recipe=westy_repair_recipe((string)$al['rule_key']);
+                    if(!$locked->fetchColumn()||!$session||!$recipe
+                        ||westy_autonomy_effective($pdo,$session,$recipe['action_class'],$recipe)['level']==='off'
+                        ||!westy_repair_authority($pdo,$sessionId,$a,$ctx['script'],$preview,null))return ['ok'=>false,'reason'=>'safety_blocked'];
+                }
+
                 // One decision clock, sampled inside the protected callback after the v2 ownership locks.
                 $decisionTs = time();
                 $matches = $isV2

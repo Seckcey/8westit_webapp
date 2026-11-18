@@ -313,6 +313,7 @@ const SCREEN_STATES = {
   'client.php': [{ state: 'default', query: 'id=10' },
     { state: 'setup-link-and-no-computer', query: 'id=60', sso: 'msp-waiting', roles: ['admin'] }],
   'client_report.php': [{ state: 'default', query: 'id=10' }],
+  'client_autonomy.php': [{ state: 'default', query: 'id=10' }],
   'customer_monitoring.php': [{ state: 'default', query: 'id=10' }],
   'unifi_network.php': [{ state: 'default', query: 'id=30' }, { state: 'connected', query: 'id=30', connected: true }],
   // All devices (administrators only): one client's computers, LAN scan and SNMP devices merged into one

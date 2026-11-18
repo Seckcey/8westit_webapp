@@ -46,9 +46,8 @@ function endpoint_terminal_metadata(array $row):array
         ||(array_key_exists('progress_sha256',$optional)&&(!is_string($optional['progress_sha256'])||!preg_match('/\A[a-f0-9]{64}\z/D',$optional['progress_sha256'])))
         ||$meta['version']!==2||$meta['runtime']!==ENDPOINT_TERMINAL_RUNTIME||!is_bool($meta['tty'])
         ||!in_array($meta['execution_context'],['user','system'],true)||!is_string($meta['fingerprint'])||!preg_match('/\A[a-f0-9]{64}\z/D',$meta['fingerprint'])
-        ||!in_array($meta['authority_kind'],['customer','staff'],true)||!is_array($meta['review'])
-        ||!endpoint_terminal_keys($meta['review'],['decision','reason','phase','review_available','review_sha256'])
-        ||!in_array($meta['review']['decision']??null,['ordinary','approval','refuse'],true)
+        ||!in_array($meta['authority_kind'],['customer','staff'],true)
+        ||!endpoint_terminal_review_shape($meta['review'],$meta['authority_kind']==='staff',true)
         ||!in_array($meta['review']['phase']??null,['pending','reviewing','approval','ready','refused'],true)
         ||!is_bool($meta['review']['review_available'])||!is_string($meta['review']['reason'])||strlen($meta['review']['reason'])>1600
         ||($meta['review']['review_sha256']===null?!in_array($meta['review']['phase'],['pending','reviewing'],true):

@@ -85,6 +85,7 @@ function mp_screens(): array
         // One client, and one computer of a client.
         ['client.php', '', 'clients.php'],
         ['customer_monitoring.php', '', 'client.php'],
+        ['client_autonomy.php', '', 'client.php'],
         // a client's report and its compliance pack are tabs of the client (D7), so they light Clients &
         // computers, as their crumb says; Reports' list still links to them
         ['client_report.php', '', 'client.php'],

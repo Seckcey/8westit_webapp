@@ -121,16 +121,17 @@ $clientTabs = static fn(array $u, array $context): array => array_map(static fn(
 $forEveryone = [['Computers', 'client.php?id=7'], ['Alerts', 'alerts.php?client=7'], ['Updates', 'patches.php?client=7']];
 $network = [['Network', 'network_integrations.php?id=7']];
 $protection = [['Protection', 'bitdefender.php?tab=computers&client_id=7']];
+$autonomy = [['Autonomy', 'client_autonomy.php?id=7']];
 $monitoring = [['Monitoring settings', 'customer_monitoring.php?id=7']];
 $report = [['Report', 'client_report.php?id=7']];
 $compliancePack = [['Compliance pack', 'compliance_pack.php?id=7']];
 t('B14: a client\'s administrator is offered every page of the client, the compliance pack only while that feature is on',
-    $clientTabs($admin, ['client' => 7, 'compliance' => true]) === [...$forEveryone, ...$network, ...$protection, ...$monitoring, ...$report, ...$compliancePack]
-    && $clientTabs($admin, ['client' => 7]) === [...$forEveryone, ...$network, ...$protection, ...$monitoring, ...$report]
+    $clientTabs($admin, ['client' => 7, 'compliance' => true]) === [...$forEveryone, ...$network, ...$protection, ...$autonomy, ...$monitoring, ...$report, ...$compliancePack]
+    && $clientTabs($admin, ['client' => 7]) === [...$forEveryone, ...$network, ...$protection, ...$autonomy, ...$monitoring, ...$report]
     && $clientTabs($admin, ['client' => 7, 'compliance' => 1]) === $clientTabs($admin, ['client' => 7])
     && $clientTabs($house, ['client' => 7, 'compliance' => true]) === $clientTabs($admin, ['client' => 7, 'compliance' => true]));
-t('B15: a technician is offered the client\'s computers, alerts, updates, Protection and report: no network monitoring, monitoring settings or compliance pack',
-    $clientTabs($tech, ['client' => 7, 'compliance' => true]) === [...$forEveryone, ...$protection, ...$report]
+t('B15: a technician is offered the client\'s computers, alerts, updates, Protection, Autonomy and report: no network monitoring, monitoring settings or compliance pack',
+    $clientTabs($tech, ['client' => 7, 'compliance' => true]) === [...$forEveryone, ...$protection, ...$autonomy, ...$report]
     && $clientTabs($tech, ['client' => 7]) === $clientTabs($tech, ['client' => 7, 'compliance' => true]));
 t('B16: any other reader (the app has no read-only role today) is offered only the pages that let every signed-in person in',
     $clientTabs($viewer, ['client' => 7, 'compliance' => true]) === [...$forEveryone, ...$report] && $clientTabs([], ['client' => 7]) === [...$forEveryone, ...$report]);
@@ -150,6 +151,7 @@ $gate = [
     'customer_monitoring.php' => '$user = require_admin();',
     'compliance_pack.php' => '$user = require_admin();',
     'bitdefender.php' => "if (!in_array((string)(\$user['role'] ?? ''), ['admin', 'tech'], true)) {",
+    'client_autonomy.php' => "if(!in_array(\$user['role']??null,['admin','tech'],true))",
 ];
 $gated = [];
 foreach (mp_tab_family('client', $house, [], ['client' => 7, 'compliance' => true]) as $tab) {
@@ -157,7 +159,7 @@ foreach (mp_tab_family('client', $house, [], ['client' => 7, 'compliance' => tru
     $source = str_replace("\r\n", "\n", (string)@file_get_contents($portal . '/public/' . $file));
     if (!isset($gate[$file]) || !str_contains($source, $gate[$file])) $gated[] = $file;
 }
-t('B18: each client tab\'s page keeps the check its readers were chosen by (' . implode(', ', $gated) . ')', $gated === [] && count($gate) === 8);
+t('B18: each client tab\'s page keeps the check its readers were chosen by (' . implode(', ', $gated) . ')', $gated === [] && count($gate) === 9);
 t('B19: the compliance pack is offered while that feature is on, as compliance_pack.php itself decides',
     str_contains(str_replace("\r\n", "\n", (string)file_get_contents($portal . '/public/compliance_pack.php')), "if (!(cfg('compliance', [])['enabled'] ?? false)) {")
     && str_contains(str_replace("\r\n", "\n", (string)file_get_contents($portal . '/lib/client_dashboard.php')),
@@ -209,6 +211,7 @@ $draws = [
     // the view the tabs it may offer), and each other page is led by the crumb and the row (client_dashboard_lead())
     'client.php' => "mp_tabs(\$clientName !== '' ? \$clientName : 'Client', \$tabs, 'client.php?id=' . (int)(\$client['id'] ?? 0))",
     'customer_monitoring.php' => "client_dashboard_lead(\$user, \$client, 'customer_monitoring.php?id=' . \$clientId)",
+    'client_autonomy.php' => "client_dashboard_lead(\$user, \$client, 'client_autonomy.php?id=' . \$clientId)",
     'client_report.php' => "client_dashboard_lead(\$user, \$client, 'client_report.php?id=' . (int)\$clientId)",
     'compliance_pack.php' => "client_dashboard_lead(\$user, \$client, 'compliance_pack.php?id=' . (int)\$clientId)",
     'network_integrations.php' => "\$data['client_lead']=client_dashboard_lead(\$user,\$client,'network_integrations.php?id='.\$clientId);",

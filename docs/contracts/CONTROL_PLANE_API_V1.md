@@ -53,6 +53,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | `automation_closeout.php` | session-page | Read-only Phase 4A.6 review closeout surface. |
 | `automation_review.php` | session-page | Read-only Phase 4A.3 automation safety inventory. |
 | `client.php` | session-page | Accepted client-dashboard route (see the Mission Control read contract). |
+| `client_autonomy.php` | session-page | Per-client Autonomy tab for authenticated admin/tech users: how much Westy may do for one client without a person approving each action. GET writes nothing. CSRF-protected POST rechecks the signed-in user, role, client ownership and form revision under locks. Administrators save levels, resume and record or revoke optional consent evidence (only a SHA-256 of the uploaded document is kept; the file is never stored); raising a kind of work above its built-in default also needs an active sponsor. Administrators and technicians can Stop Westy for the client and Pause or Stop updates. Every change is audited. |
 | `client_report.php` | session-page | Per-client executive report (read-only period summary; print-friendly; operator-facing). |
 | `clients.php` | session-page | Client management. |
 | `computers.php` | session-page | Read-only tenant fleet directory with current check-ins, measured isolation badges, and links through the existing governed remote/details action renderer. Retains the fleet polling view previously at index.php. |

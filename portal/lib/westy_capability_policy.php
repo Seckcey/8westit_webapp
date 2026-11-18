@@ -12,11 +12,11 @@ function westy_capability_catalog(): array
         'automatic_updates'=>['label'=>'Automatic Windows and driver updates','help'=>'Off by default. Allow the server-planned update stage to install exact updates from the current scan. Other commands still need their own authority.'],
         'alert_automation'=>['label'=>'Alert investigation','help'=>'Investigate supported alerts automatically, with bounded work and an audit trail.'],
         'low_risk_actions'=>['label'=>'Reviewed low-risk actions','help'=>'Allow only explicitly reviewed automatic actions. This never approves a destructive or disruptive action.'],
-        'temporary_cleanup'=>['label'=>'Temporary-file cleanup','help'=>'Preview supported system temporary files. Deletion always requires exact approval.'],
-        'print_repair'=>['label'=>'Print-service repair','help'=>'Prepare a supported repair. Restarting the service always requires exact approval.'],
+        'temporary_cleanup'=>['label'=>'Temporary-file cleanup','help'=>'Preview supported system temporary files. The reviewed cleanup needs exact approval to delete files unless the client’s Autonomy tab allows it to run automatically for work Westy does by itself.'],
+        'print_repair'=>['label'=>'Print-service repair','help'=>'Prepare a supported repair. The reviewed fix needs exact approval to restart the print service unless the client’s Autonomy tab allows it to run automatically for work Westy does by itself.'],
         'screen_read'=>['label'=>'Read the desktop','help'=>'Available only with a supported companion and an active user-authorized control session.'],
         'computer_use'=>['label'=>'Desktop and browser interaction','help'=>'Available only with a supported companion and an active control session. Stop ends control; dangerous actions still require exact approval.'],
-        'shell_commands'=>['label'=>'General commands','help'=>'Run commands for the requested task. Dangerous or disruptive actions still require approval. Requires file and repair access.'],
+        'shell_commands'=>['label'=>'General commands','help'=>'Run commands for the requested task. In your chat, Westy always asks before running a command it wrote itself. The client’s Autonomy tab sets the approval level for work Westy does by itself. Requires file and repair access.'],
         'file_access'=>['label'=>'Files','help'=>'Read and change files for the requested task. Turning this off also disables general commands.'],
         'system_tools'=>['label'=>'Administrator tools','help'=>'Use the authenticated endpoint service for system work, including background alert repairs.'],
         'network_topology'=>['label'=>'Network map','help'=>'Off until an administrator turns it on, because it sends the client’s saved network map (device names, addresses, links and recent changes) to your AI provider. Westy can then describe and draw the network map of the client an administrator is asking about, point out what changed, and suggest link fixes that an administrator accepts or dismisses. Read-only; like the network page, technicians cannot use it.'],
@@ -105,6 +105,8 @@ function westy_policy_validate(mixed $values,bool $legacy=false): array
 /** Re-read at start, queueing and delivery. No cache can retain a revoked capability. */
 function westy_policy_read(PDO $pdo,bool $lock=false): ?array
 {
+    // dangerous_actions_require_approval is retained for compatibility. Staff execution now uses
+    // the per-client C4 level; customer/Companion terminal authority remains separately fenced.
     if(!westy_policy_installed($pdo))return null;
     $suffix=$lock&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)!=='sqlite'?' FOR UPDATE':'';
     $row=tenant_query($pdo,'SELECT revision,capabilities_json FROM westy_tenant_policies WHERE tenant_id=?'.$suffix,[tenant_require()])->fetch(PDO::FETCH_ASSOC);
