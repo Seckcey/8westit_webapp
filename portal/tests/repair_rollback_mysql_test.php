@@ -34,7 +34,10 @@ $p->exec('ALTER TABLE clients ADD UNIQUE KEY uq_clients_tenant_id(tenant_id,id)'
 mp_test_execute_sql_file($p,mp_test_migration('2026-11-19_client_autonomy.sql'));
 mp_test_execute_sql_file($p,mp_test_migration('2026-11-21_recipe_prestate.sql'));
 $p->exec("INSERT INTO client_autonomy_policies(tenant_id,client_id,level_c0,level_c1,level_c2_updates,level_c2,level_c3,level_c4,revision,reason,updated_at)
-    VALUES(1,1,'auto','auto','auto','auto','auto','auto',1,'Synthetic client choice',UTC_TIMESTAMP())");
+    VALUES(1,1,'auto','auto','auto','auto','auto','auto',1,'Synthetic client choice',UTC_TIMESTAMP())
+    -- With a tenant policy installed, the client autonomy migration has already seeded this client.
+    ON DUPLICATE KEY UPDATE level_c0='auto',level_c1='auto',level_c2_updates='auto',level_c2='auto',level_c3='auto',level_c4='auto',
+        stopped_at=NULL,stopped_by=NULL,reason='Synthetic client choice',updated_at=UTC_TIMESTAMP()");
 $entry=westy_repair_rollback_catalog(westy_repair_recipe('svc_running:Spooler'));
 $p->prepare("INSERT INTO scripts(id,tenant_id,name,description,language,platform,body,risk_level,review_required,catalog_key,catalog_revision,catalog_imported_at)
     VALUES(2,1,?,?,'powershell','powershell',?,'low',0,?,?,UTC_TIMESTAMP())")
