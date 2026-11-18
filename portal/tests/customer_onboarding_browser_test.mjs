@@ -206,7 +206,7 @@ try {
     assert.equal(await actions.getByRole('link',{name:'Manage Users for This Client'}).count(),1,'the people link is one of the client\'s actions');
     assert.ok((await statusLink(page).getAttribute('title')).startsWith('8 West ID checks your current access to this client.'));
     const tabs=page.locator('nav.mp-tabs');
-    assert.deepEqual((await tabs.locator('a').allTextContents()).map(s=>s.trim()),['Computers','Alerts','Updates','Network','Protection','Monitoring settings','Report'],'an administrator\'s row');
+    assert.deepEqual((await tabs.locator('a').allTextContents()).map(s=>s.trim()),['Computers','Alerts','Updates','Network','Protection','Autonomy','Monitoring settings','Report'],'an administrator\'s row');
     assert.equal(await tabs.locator('a[aria-current="page"]').textContent(),'Computers');
     assert.equal(await tabs.getByRole('link',{name:'Monitoring settings'}).getAttribute('href'),'customer_monitoring.php?id='+client.id);
     assert.equal(await page.locator('.client-more').count(),0,'the old More menu is gone');

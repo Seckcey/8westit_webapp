@@ -483,23 +483,28 @@ function westy_queue_approval_step(PDO $pdo, array $item): bool
     return true;
 }
 
-/** Exact built-in signature refresh only. Tenant/script approval, caps, maintenance,
- * symptom freshness and execution ownership still run through the ordinary dispatcher. */
+/** Stored auto permits the current reviewed recipe; auto_notify retains the original signature-only
+ * automatic rule. Tenant/script approval, caps and ownership still run in the dispatcher. */
 function westy_queue_recipe_automatic(PDO $pdo,array $item,int $automationId,string $body): bool
 {
+    if(!function_exists('westy_autonomy_effective'))require_once __DIR__.'/westy_autonomy.php';
+    if(!function_exists('westy_repair_recipe'))require_once __DIR__.'/repair_recipes.php';
     $session=westy_diag_session_get($pdo,tenant_require(),(int)$item['session_id']);
-    if(!$session||westy_autonomy_level($pdo,$session)!=='auto')return false;
+    $recipe=westy_repair_recipe((string)$item['rule_key']);
+    if(!$session||!$recipe)return false;
+    $level=westy_autonomy_effective($pdo,$session,$recipe['action_class'],$recipe)['level'];
+    if(!in_array($level,['auto_notify','auto'],true))return false;
     // Returning a proved unsent repair requires its own fresh exact action approval.
     $workflow=westy_workflow_for_session($pdo,(int)$item['session_id']);
     if($workflow){$intent=westy_continuation_current($pdo,$workflow);if($intent&&isset($intent['history']['repair']))return false;}
-    if(westy_policy_read($pdo)===null||!westy_policy_allows($pdo,'low_risk_actions')
+    if(westy_policy_read($pdo)===null||!westy_repair_recipe_enabled($recipe,$pdo)
         ||!westy_policy_allows($pdo,'automatic_diagnostics')||!westy_policy_allows($pdo,'diagnostics')
-        ||$item['rule_key']!=='av_signature_age_days:Microsoft Defender Antivirus')return false;
+        ||($level!=='auto'&&$item['rule_key']!=='av_signature_age_days:Microsoft Defender Antivirus'))return false;
     $automation=mp_lock_row($pdo,'automations',$automationId);
     $script=$automation?mp_lock_row($pdo,'scripts',(int)$automation['script_id']):null;
-    if(!$script||$script['body']!==$body||($script['catalog_key']??'')!=='sec_defender_update_sigs')return false;
+    if(!$script||$script['body']!==$body||($script['catalog_key']??'')!==$recipe['catalog_key'])return false;
     require_once __DIR__.'/script_catalog.php';
-    foreach(mp_builtin_script_catalog() as $entry)if($entry['key']==='sec_defender_update_sigs')return mp_catalog_entry_status($entry,$script)==='up_to_date';
+    foreach(mp_builtin_script_catalog() as $entry)if($entry['key']===$recipe['catalog_key'])return mp_catalog_entry_status($entry,$script)==='up_to_date';
     return false;
 }
 

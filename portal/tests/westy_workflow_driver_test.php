@@ -29,6 +29,9 @@ function ai_staff_complete(PDO $pdo,string $purpose,string $system,string $user,
     return ai_provider_complete($system,$user,$schema,$selection,tenant_require(),$selection['_tenant_ai_revision']??null);
 }
 require_once __DIR__.'/westy_s1_fixture.php';
+// The decision now reads the ai_staff.enabled switch, as delivery always has. This fixture has no
+// application config, and an unreadable switch means stopped, so give it an empty readable one.
+if(!function_exists('cfg')){function cfg(string $key,mixed $default=null):mixed{return $default;}}
 $s1SponsorPdo=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
 $s1SponsorPdo->exec("CREATE TABLE users(id INTEGER PRIMARY KEY,tenant_id INTEGER,role TEXT,is_active INTEGER);INSERT INTO users VALUES(9,7,'admin',1);
     CREATE TABLE westy_tenant_sponsors(tenant_id INTEGER PRIMARY KEY,user_id INTEGER,accepted_at TEXT,recorded_by INTEGER,audit_id INTEGER,revoked_at TEXT,revoked_by INTEGER,updated_at TEXT);
@@ -74,10 +77,11 @@ register_shutdown_function(static function () use ($root): void {
 });
 $fixture = [];
 final class WorkflowDriverStatement extends PDOStatement {
-    public function __construct(private bool $actor = false) {}
+    public function __construct(private bool $actor = false, private bool $noClient = false) {}
     public function execute(?array $params = null): bool { return true; }
     public function fetchColumn(int $column = 0): mixed {
         global $fixture;
+        if ($this->noClient) return null; // the fixture computer is assigned to no client
         return $this->actor ? ($fixture['actor'] ? 9 : false) : 0;
     }
     public function fetch(int $mode=PDO::FETCH_DEFAULT,int $cursorOrientation=PDO::FETCH_ORI_NEXT,int $cursorOffset=0):mixed{
@@ -87,7 +91,9 @@ final class WorkflowDriverStatement extends PDOStatement {
 final class WorkflowDriverPdo extends PDO {
     public function __construct() {}
     public function inTransaction():bool{return false;}
-    public function prepare(string $query, array $options = []): PDOStatement|false { return new WorkflowDriverStatement; }
+    public function prepare(string $query, array $options = []): PDOStatement|false {
+        return new WorkflowDriverStatement(false, str_starts_with($query, 'SELECT client_id FROM agents'));
+    }
 }
 function db(): PDO { static $pdo; return $pdo ??= new WorkflowDriverPdo; }
 function tenant_prepare(PDO $pdo, string $query, ?int $tid = null): PDOStatement { return new WorkflowDriverStatement(true); }

@@ -31,20 +31,68 @@ function westy_stop_role(PDO $pdo,array $session):bool
         return ($actor['status']??null)!=='active'||(isset($session['ai_staff_id'])&&(int)$session['ai_staff_id']!==(int)$actor['id']);
     }catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;return true;}
 }
-/** S4 table absence is a documented no-op. No other missing column/query error is ignored. */
+/** Current execution locks, before client policy, sponsor, staff and caps. The outer delivery owns
+ * the tenant/device transaction. Repeating this prefix in that transaction takes no new late locks.
+ * The existing client ownership lock also precedes policy: settings take user -> client -> policy.
+ */
+function westy_client_policy_context(PDO $pdo,array $session):?int
+{
+    $tid=tenant_require();
+    // As in westy_autonomy_level(): a session array that names another MSP is refused; one that
+    // names none is read under the current MSP, which every query below is scoped to.
+    if(isset($session['tenant_id'])&&(int)$session['tenant_id']!==$tid)throw new RuntimeException('Client policy belongs to another MSP');
+    $lock=$pdo->inTransaction()?westy_stop_lock($pdo):'';
+    $agent=$pdo->prepare('SELECT client_id FROM agents WHERE tenant_id=? AND id=?'.$lock);
+    $agent->execute([$tid,$session['agent_id']??0]);$client=$agent->fetchColumn();
+    if($client===false)throw new RuntimeException('Client policy device unavailable');
+    // agents.client_id is nullable. A computer with no client has no client policy: it keeps the
+    // built-in defaults and no client Stop applies, exactly as before this table existed.
+    $client=$client===null?null:(int)$client;
+    if($client!==null&&($client<1||!tenant_query($pdo,'SELECT id FROM clients WHERE tenant_id=? AND id=?',[$tid,$client])->fetchColumn()))
+        throw new RuntimeException('Client policy client unavailable');
+    if($pdo->inTransaction()&&!empty($session['id'])){
+        $current=tenant_query($pdo,'SELECT * FROM westy_diag_sessions WHERE tenant_id=? AND id=?'.$lock,[$tid,$session['id']])->fetch(PDO::FETCH_ASSOC);
+        if(!$current||(int)$current['agent_id']!==(int)$session['agent_id']||(int)$current['user_id']!==(int)$session['user_id'])
+            throw new RuntimeException('Client policy session changed');
+        tenant_query($pdo,'SELECT id FROM users WHERE tenant_id=? AND id=?'.$lock,[$tid,$current['user_id']])->fetchColumn();
+        if($client!==null)tenant_query($pdo,'SELECT id FROM clients WHERE tenant_id=? AND id=?'.$lock,[$tid,$client])->fetchColumn();
+        $item=westy_queue_item_for_session($pdo,(int)$session['id']);
+        if($item)tenant_query($pdo,'SELECT status FROM westy_alert_queues WHERE tenant_id=? AND id=?'.$lock,[$tid,$item['queue_id']])->fetchColumn();
+        if(westy_policy_installed($pdo)){
+            if($item)westy_queue_is_automatic($pdo,$item['queue_id']);
+            tenant_query($pdo,'SELECT stopped FROM westy_automatic_intake WHERE tenant_id=?'.$lock,[$tid])->fetchColumn();
+        }
+    }
+    return $client;
+}
+
+/** The one row reader used by Stop, effective levels, settings and review hashes. Only a missing
+ * table is a deployment compatibility state. Missing columns and other errors are not defaults.
+ * A null client (a computer assigned to no client) has no row and is never queried.
+ */
+function westy_client_policy_row(PDO $pdo,?int $client):array
+{
+    if($client===null)return ['client_id'=>null,'row'=>null,'installed'=>true];
+    try{
+        $q=tenant_query($pdo,'SELECT tenant_id,client_id,level_c0,level_c1,level_c2_updates,level_c2,level_c3,level_c4,revision,
+            stopped_at,stopped_by,updates_paused_at,updates_paused_until,updates_paused_by,updates_stopped_at,updates_stopped_by,
+            updated_by,reason,updated_at FROM client_autonomy_policies WHERE tenant_id=? AND client_id=?'
+            .($pdo->inTransaction()?westy_stop_lock($pdo):''),[tenant_require(),$client]);
+        return ['client_id'=>$client,'row'=>$q->fetch(PDO::FETCH_ASSOC)?:null,'installed'=>true];
+    }catch(PDOException $e){
+        if(westy_stop_retryable_database_error($e))throw $e;
+        if(!westy_stop_missing_table($pdo,$e))throw $e;
+        return ['client_id'=>$client,'row'=>null,'installed'=>false];
+    }
+}
+function westy_client_policy_read(PDO $pdo,array $session):array
+{
+    return westy_client_policy_row($pdo,westy_client_policy_context($pdo,$session));
+}
 function westy_stop_client(PDO $pdo,array $session):bool
 {
-    try{
-        $agent=$pdo->prepare('SELECT client_id FROM agents WHERE tenant_id=? AND id=?'.westy_stop_lock($pdo));
-        $agent->execute([tenant_require(),$session['agent_id']]);$client=$agent->fetchColumn();
-        if($client===false)return true;
-    }catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;return true;}
-    try{
-        $q=$pdo->prepare('SELECT stopped_at FROM client_autonomy_policies WHERE tenant_id=? AND client_id=?'.westy_stop_lock($pdo));
-        $q->execute([tenant_require(),$client]);
-        foreach($q->fetchAll(PDO::FETCH_COLUMN) as $stopped)if($stopped!==null)return true;
-        return false;
-    }catch(PDOException $e){if(westy_stop_retryable_database_error($e))throw $e;return !westy_stop_missing_table($pdo,$e);}catch(Throwable){return true;}
+    try{return (westy_client_policy_read($pdo,$session)['row']['stopped_at']??null)!==null;}
+    catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;return true;}
 }
 function westy_stop_config():bool
 {

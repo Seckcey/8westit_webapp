@@ -61,6 +61,7 @@ $p->exec("CREATE TABLE users(id INTEGER PRIMARY KEY,tenant_id INTEGER,role TEXT,
     CREATE TABLE westy_diag_sessions(id INTEGER PRIMARY KEY,tenant_id INTEGER,user_id INTEGER,agent_id INTEGER,workflow_key TEXT,status TEXT);
     INSERT INTO westy_diag_sessions VALUES(1,1,1,10,'workflow','active'),(2,1,2,10,NULL,'active'),(3,1,1,10,'legacy','active');
     CREATE TABLE agents(id INTEGER,tenant_id INTEGER,client_id INTEGER);INSERT INTO agents VALUES(10,1,11);
+    CREATE TABLE clients(id INTEGER,tenant_id INTEGER);INSERT INTO clients VALUES(11,1);
     CREATE TABLE westy_alert_workflows(tenant_id INTEGER,session_id INTEGER);
     CREATE TABLE westy_alert_queues(id TEXT PRIMARY KEY,tenant_id INTEGER,user_id INTEGER,status TEXT);
     INSERT INTO westy_alert_queues VALUES('queue',1,1,'running');
@@ -128,9 +129,13 @@ s1_check(westy_stop_fence($p,$attended)===null,'T10 attended standalone ignores 
 $p->exec('UPDATE westy_automatic_intake SET stopped=0');
 foreach(['paused','stopping'] as $status){$p->prepare('UPDATE westy_alert_queues SET status=?')->execute([$status]);s1_check(westy_stop_fence($p,$s)==='queue_stopped','T5 queue '.$status);}
 $p->exec("UPDATE westy_alert_queues SET status='running';UPDATE westy_alert_queue_items SET status='draining'");s1_check(westy_stop_fence($p,$s)==='queue_stopped','T5 inactive item');
-$p->exec("UPDATE westy_alert_queue_items SET status='active';CREATE TABLE client_autonomy_policies(tenant_id INTEGER,client_id INTEGER,stopped_at TEXT);INSERT INTO client_autonomy_policies VALUES(2,11,'now'),(1,12,'now')");
+$p->exec("UPDATE westy_alert_queue_items SET status='active';CREATE TABLE client_autonomy_policies(tenant_id INTEGER,client_id INTEGER,
+    level_c0 TEXT,level_c1 TEXT,level_c2_updates TEXT,level_c2 TEXT,level_c3 TEXT,level_c4 TEXT,revision INTEGER,
+    stopped_at TEXT,stopped_by INTEGER,updates_paused_at TEXT,updates_paused_until TEXT,updates_paused_by INTEGER,
+    updates_stopped_at TEXT,updates_stopped_by INTEGER,updated_by INTEGER,reason TEXT,updated_at TEXT);
+    INSERT INTO client_autonomy_policies(tenant_id,client_id,stopped_at) VALUES(2,11,'now'),(1,12,'now')");
 s1_check(westy_stop_fence($p,$s)===null,'T8 hook client and tenant isolation');
-$p->exec("INSERT INTO client_autonomy_policies VALUES(1,11,'now')");s1_check(westy_stop_fence($p,$s)==='client_stopped','T8 client stop');
+$p->exec("INSERT INTO client_autonomy_policies(tenant_id,client_id,stopped_at) VALUES(1,11,'now')");s1_check(westy_stop_fence($p,$s)==='client_stopped','T8 client stop');
 $p->exec('DROP TABLE client_autonomy_policies');
 $roleDb=new S1PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
 foreach($p->query("SELECT name,sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")->fetchAll() as $table){

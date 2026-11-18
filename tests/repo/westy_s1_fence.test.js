@@ -72,7 +72,7 @@ test('S1 T11/T16 seeded ask never promotes and only the authenticated settings P
 
 test('S1 decisions and policy hashes share the effective level and sponsor identity', () => {
   for (const file of ['endpoint_terminal_alert.php', 'westy_alert_queue.php', 'westy_repair.php', 'repair_execution.php', 'westy_diag_driver.php']) {
-    assert.match(read('portal/lib/' + file), /westy_autonomy_level\(/, file);
+    assert.match(read('portal/lib/' + file), file === 'westy_repair.php' ? /westy_autonomy_effective\(/ : /westy_autonomy_level\(/, file);
     assert.doesNotMatch(read('portal/lib/' + file), /westy_diag_fresh_level\(/, file);
   }
   for (const file of ['endpoint_terminal_alert.php', 'westy_alert_queue.php']) assert.match(read('portal/lib/' + file), /'sponsor'=>westy_sponsor_active\(/);

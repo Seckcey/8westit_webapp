@@ -1,0 +1,134 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__.'/../lib/render.php';
+require_once __DIR__.'/../lib/client_dashboard.php';
+require_once __DIR__.'/../lib/client_autonomy.php';
+enforce_https();
+$user=require_login();
+if(!in_array($user['role']??null,['admin','tech'],true)){http_response_code(403);exit('Staff access required.');}
+$clientId=client_dashboard_requested_id($_GET,$_SERVER['QUERY_STRING']??null);
+$client=$clientId===null?null:client_autonomy_find(db(),$clientId);
+if(!$client){http_response_code(404);layout_header('Client unavailable',$user);echo '<p>Client unavailable.</p>';layout_footer();exit;}
+$admin=$user['role']==='admin';$error=null;
+$text=static function(string $key,string $default=''):string{
+    $value=$_POST[$key]??$default;
+    if(!is_string($value))throw new DomainException('Reload the form and try again.');
+    return $value;
+};
+if(($_SERVER['REQUEST_METHOD']??'')==='POST'){
+    csrf_check();
+    try{
+        $revision=filter_var($text('revision','0'),FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
+        if($revision===false)throw new DomainException('Reload the form before saving.');
+        switch($text('action')){
+            case 'levels':
+                $levels=[];foreach(westy_autonomy_columns() as $class=>$column)$levels[$class]=$text($column);
+                client_autonomy_save_levels(db(),$clientId,$revision,$levels,$text('reason'));break;
+            case 'stop':client_autonomy_stop(db(),$clientId);break;
+            case 'resume':client_autonomy_resume(db(),$clientId,$revision);break;
+            case 'updates_pause':client_updates_pause(db(),$clientId,client_autonomy_date($text('until'),true));break;
+            case 'updates_stop':client_updates_stop(db(),$clientId);break;
+            case 'updates_resume':client_updates_resume(db(),$clientId,$revision);break;
+            case 'consent_add':
+                $classes=$_POST['classes']??[];
+                if(!is_array($classes)||array_filter($classes,static fn($v):bool=>!is_string($v)))throw new DomainException('Choose listed kinds of work.');
+                client_autonomy_consent_add(db(),$clientId,$text('signer_name'),$text('signer_email'),$classes,
+                    client_autonomy_date($text('effective')),client_autonomy_date($text('expires'),true));break;
+            case 'consent_revoke':
+                $consent=filter_var($text('consent_id'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+                if($consent===false)throw new DomainException('Choose a listed consent record.');
+                client_autonomy_consent_revoke(db(),$clientId,$consent);break;
+            default:throw new DomainException('Choose a listed action.');
+        }
+        $_SESSION['mp_flash']=['ok','Client settings saved.'];
+        header('Location: client_autonomy.php?id='.$clientId);exit;
+    }catch(DomainException $e){if($e->getCode()===404)http_response_code(404);$error=$e->getMessage();}
+    catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;$error='These settings could not be saved. Reload and try again.';}
+}
+$flash=$_SESSION['mp_flash']??null;unset($_SESSION['mp_flash']);
+$available=true;$installed=false;$row=null;$sponsor=null;$sponsorName='';$evidence=[];$effective=[];
+$levelLabels=client_autonomy_level_labels();
+$limitLabels=['sponsor'=>'No active sponsor','capability'=>'The MSP setting is off',
+    'client'=>'The saved client level','recipe'=>'The supported recipe limit','stop'=>'Work is stopped or paused',
+    'storage'=>'The saved settings need review','unavailable'=>'Settings could not be read'];
+try{
+    $read=westy_client_policy_row(db(),$clientId);$installed=$read['installed'];$row=$read['row'];
+    if($installed){
+        $sponsor=westy_sponsor_active(db());
+        if($sponsor)$sponsorName=tenant_query(db(),"SELECT COALESCE(NULLIF(full_name,''),username) FROM users WHERE tenant_id=? AND id=?",
+            [tenant_require(),$sponsor['user_id']])->fetchColumn()?:'MSP administrator';
+        $evidence=client_autonomy_consents(db(),$clientId);
+        foreach(westy_autonomy_classes() as $class){
+            // The same inputs the gate uses, apart from the one that belongs to a single case
+            // (whose case it is), so the page shows what unattended work will be allowed.
+            $limits=westy_autonomy_client_limits($row,$class)+westy_autonomy_tenant_limits(db(),$class);
+            if(westy_stop_config())$limits['stop']='off';
+            $effective[$class]=['level'=>westy_autonomy_min($limits),'limits'=>$limits];
+        }
+    }
+}catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;$available=false;$error='These settings could not be read. Reload and try again.';}
+$revision=(int)($row['revision']??0);
+layout_header('Autonomy',$user);
+?>
+<?= client_dashboard_lead($user, $client, 'client_autonomy.php?id=' . $clientId) ?>
+<?php mp_page_head('Autonomy',['summary'=>'Choose how much Westy may do for this client without a person approving each action.']); ?>
+<?php if($error): ?><div class="alert" role="alert"><?= e($error) ?></div><?php endif; ?>
+<?php if($flash): ?><div class="alert alert-ok" role="status"><?= e($flash[1]) ?></div><?php endif; ?>
+<?php if($available&&!$installed): ?><section class="card"><p>Autonomy settings are not installed yet. Westy continues to use the existing settings.</p></section><?php endif; ?>
+<?php if($available&&$installed): ?>
+<section class="card"><h2>Responsibility</h2>
+<?php if($sponsor): ?><p>Active sponsor: <?= e($sponsorName) ?>. Responsibility accepted <?= e($sponsor['accepted_at']) ?> UTC.</p>
+<?php else: ?><p>There is no active sponsor. Until someone accepts responsibility, nothing above today's usual level is in force, whatever is saved below.</p><?php endif; ?>
+<p><a href="westy_settings.php">Review the sponsor and MSP settings</a>.</p>
+<?php if($row===null): ?><p>This client uses the existing defaults. Viewing this page does not save or raise any level.</p><?php endif; ?>
+</section>
+<form method="post" class="card">
+<input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="revision" value="<?= e((string)$revision) ?>"><input type="hidden" name="action" value="levels">
+<h2>Kinds of work</h2>
+<p>Effective levels below describe unattended work. A technician chatting with Westy also keeps their personal Ask first setting. Each action still needs the required access and available computer, and stays within the action and spending limits.</p>
+<div class="table-wrap"><table data-phone="stack"><thead><tr><th>Work</th><th>Saved level</th><th>Effective level</th></tr></thead><tbody>
+<?php foreach(client_autonomy_labels() as $class=>[$label,$meaning]):
+    $column=westy_autonomy_columns()[$class];$stored=$row[$column]??westy_autonomy_defaults()[$class];$current=$effective[$class]; ?>
+<tr><th><label for="<?= e($column) ?>"><?= e($label) ?></label><p class="muted small"><?= e($meaning) ?></p></th>
+<td><select name="<?= e($column) ?>" id="<?= e($column) ?>" <?= $admin?'':'disabled' ?>>
+<?php foreach($levelLabels as $value=>$words): ?><option value="<?= e($value) ?>" <?= $value===$stored?'selected':'' ?> <?= !$admin&&array_search($value,westy_autonomy_levels(),true)>array_search($stored,westy_autonomy_levels(),true)?'disabled':'' ?>><?= e($words) ?></option><?php endforeach; ?>
+</select></td><td><?= e($levelLabels[$current['level']]) ?>
+<?php if($current['level']!==$stored): ?><p class="muted small"><?php $reasons=[];foreach($current['limits'] as $key=>$limit)if($limit===$current['level'])$reasons[]=$limitLabels[$key]??'A current limit';echo e(implode('. ',array_unique($reasons))); ?>.</p><?php endif; ?></td></tr>
+<?php endforeach; ?></tbody></table></div>
+<p><strong>At Automatic unless the reviewer refuses, Commands Westy writes itself allows Westy to run commands it wrote itself on this client's computers as SYSTEM, with full Windows system access, without a person approving each command.</strong> The reviewer must be available and must not refuse the command.</p>
+<p>Windows and driver updates also need Automatic Windows and driver updates turned on in <a href="westy_settings.php">Westy settings</a>. Updates start from a case; this does not schedule updates across every computer.</p>
+<?php if(!$admin): ?><p>You can stop work and pause updates. An MSP administrator can change levels and resume work.</p><?php endif; ?>
+<?php if($admin): ?>
+<label for="reason">Reason for changing these levels</label><input id="reason" name="reason" maxlength="255" required>
+<button class="btn-primary" type="submit">Save levels</button>
+<?php endif; ?>
+</form>
+<section class="card"><h2>Stop work for this client</h2>
+<p><?= ($row['stopped_at']??null)!==null?'Westy is stopped for this client.':'Westy can work within the levels above.' ?> Stop blocks new deliveries, including approved actions. A command already running may continue; its result is still recorded.</p>
+<form method="post"><input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="revision" value="<?= e((string)$revision) ?>">
+<button name="action" value="stop" type="submit">Stop Westy for this client</button>
+<?php if($admin&&($row['stopped_at']??null)!==null): ?><button name="action" value="resume" type="submit">Resume Westy for this client</button><?php endif; ?></form>
+</section>
+<section class="card"><h2>Windows and driver updates</h2>
+<?php if(($row['updates_stopped_at']??null)!==null): ?><p>Updates are stopped.</p><?php endif; ?>
+<?php if(($row['updates_paused_at']??null)!==null): ?><p>Pause recorded <?= e($row['updates_paused_at']) ?> UTC. <?= ($row['updates_paused_until']??null)===null?'It lasts until an administrator resumes updates.':'It ends '.e($row['updates_paused_until']).' UTC; an expired pause no longer holds updates.' ?></p><?php endif; ?>
+<form method="post"><input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="revision" value="<?= e((string)$revision) ?>">
+<label for="until">Pause until (UTC, optional)</label><input type="datetime-local" id="until" name="until"><p class="muted small">Leave blank to pause until an administrator resumes updates.</p>
+<button name="action" value="updates_pause" type="submit">Pause updates</button><button name="action" value="updates_stop" type="submit">Stop updates</button>
+<?php if($admin): ?><button name="action" value="updates_resume" type="submit">Resume updates</button><?php endif; ?></form>
+</section>
+<section class="card"><h2>Consent records</h2><p>These optional records keep evidence of an agreement. They do not change Westy's permissions. Only a document fingerprint is kept; the document itself is not stored.</p>
+<?php if(!$evidence): ?><p>No consent records.</p><?php else: ?><div class="table-wrap"><table data-phone="stack"><thead><tr><th>Signer</th><th>Work</th><th>Dates (UTC)</th><th>Document fingerprint</th><th>Status</th></tr></thead><tbody>
+<?php foreach($evidence as $record): ?><tr><td><?= e($record['signer_name']) ?></td><td><?php $names=[];foreach(json_decode($record['classes'],true,8,JSON_THROW_ON_ERROR) as $class)$names[]=client_autonomy_labels()[$class][0]??'Unknown work';echo e(implode(', ',$names)); ?></td>
+<td><?= e($record['effective_at']) ?> to <?= e($record['expires_at']??'No end date') ?></td><td><code><?= e($record['document_sha256']) ?></code></td><td><?= $record['revoked_at']===null?'Recorded':'Revoked' ?>
+<?php if($admin&&$record['revoked_at']===null): ?><form method="post"><input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="consent_revoke"><input type="hidden" name="consent_id" value="<?= e((string)$record['id']) ?>"><button type="submit">Revoke record</button></form><?php endif; ?></td></tr><?php endforeach; ?></tbody></table></div><?php endif; ?>
+<?php if($admin): ?><form method="post" enctype="multipart/form-data">
+<input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="consent_add"><input type="hidden" name="MAX_FILE_SIZE" value="<?= e((string)CLIENT_AUTONOMY_UPLOAD_MAX) ?>">
+<label for="signer-name">Signer name</label><input id="signer-name" name="signer_name" maxlength="128" required>
+<label for="signer-email">Signer email (optional; only its fingerprint is kept)</label><input id="signer-email" name="signer_email" type="email" maxlength="254">
+<fieldset><legend>Kinds of work named in the agreement</legend><?php foreach(client_autonomy_labels() as $class=>[$label]): ?><label><input type="checkbox" name="classes[]" value="<?= e($class) ?>"> <?= e($label) ?></label><?php endforeach; ?></fieldset>
+<label for="document">Document (up to 20 MB)</label><input id="document" type="file" name="document" required>
+<label for="effective">Start date and time (UTC)</label><input id="effective" name="effective" type="datetime-local" required>
+<label for="expires">End date and time (UTC, optional)</label><input id="expires" name="expires" type="datetime-local">
+<button type="submit">Record consent evidence</button></form><?php endif; ?></section>
+<?php endif; layout_footer(); ?>

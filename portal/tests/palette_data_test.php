@@ -216,12 +216,12 @@ t('F: a computer\'s parts are its five tabs by their names, with agent.php\'s ow
 $tabsOf = static fn(array $data): array => array_map(static fn(array $t): string => $t['label'] . ' ' . $t['href'], $data['client_tabs'] ?? []);
 t('F: a technician gets a client\'s tabs as its pages draw them for a technician, the id left as {id}',
     $tabsOf($d) === ['Computers client.php?id={id}', 'Alerts alerts.php?client={id}', 'Updates patches.php?client={id}',
-                     'Protection bitdefender.php?tab=computers&client_id={id}', 'Report client_report.php?id={id}']);
+                     'Protection bitdefender.php?tab=computers&client_id={id}', 'Autonomy client_autonomy.php?id={id}', 'Report client_report.php?id={id}']);
 $adminData = $run(['id' => 8, 'tenant_id' => 2, 'role' => 'admin'])['data'];
 t('F: an administrator also gets the client\'s Network and Monitoring settings tabs',
     $tabsOf($adminData) === ['Computers client.php?id={id}', 'Alerts alerts.php?client={id}', 'Updates patches.php?client={id}',
                              'Network network_integrations.php?id={id}', 'Protection bitdefender.php?tab=computers&client_id={id}',
-                             'Monitoring settings customer_monitoring.php?id={id}', 'Report client_report.php?id={id}']);
+                             'Autonomy client_autonomy.php?id={id}', 'Monitoring settings customer_monitoring.php?id={id}', 'Report client_report.php?id={id}']);
 $viewerData = $viewerRun['data'];
 t('F: a viewer is not staff: no computer parts, and only the client tabs drawn for everyone',
     ($viewerData['staff'] ?? null) === false && ($viewerData['computer_tabs'] ?? null) === [] && ($viewerData['recent'] ?? null) === []

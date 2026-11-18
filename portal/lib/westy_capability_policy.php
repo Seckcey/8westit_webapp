@@ -105,6 +105,8 @@ function westy_policy_validate(mixed $values,bool $legacy=false): array
 /** Re-read at start, queueing and delivery. No cache can retain a revoked capability. */
 function westy_policy_read(PDO $pdo,bool $lock=false): ?array
 {
+    // dangerous_actions_require_approval is retained for compatibility. Staff execution now uses
+    // the per-client C4 level; customer/Companion terminal authority remains separately fenced.
     if(!westy_policy_installed($pdo))return null;
     $suffix=$lock&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)!=='sqlite'?' FOR UPDATE':'';
     $row=tenant_query($pdo,'SELECT revision,capabilities_json FROM westy_tenant_policies WHERE tenant_id=?'.$suffix,[tenant_require()])->fetch(PDO::FETCH_ASSOC);

@@ -1,0 +1,251 @@
+<?php
+/** S4 T19-T28. Real disposable MySQL transactions; provider, device and ticket transport are fixtures. */
+declare(strict_types=1);
+define('WESTY_S4_TEST_BOOTSTRAP',true);
+define('WESTY_S3_TEST_BOOTSTRAP',true);
+require __DIR__.'/westy_s1_mysql_test.php';
+require_once $root.'/lib/client_autonomy.php';
+require_once $root.'/lib/ai_staff.php';
+
+function s4m_post(PDO $pdo,callable $act,int $uid=1):mixed
+{
+    $before=[$_SERVER['REQUEST_METHOD']??null,$_POST,$GLOBALS['s1_fixture_user']??null];
+    try{
+        $GLOBALS['s1_fixture_user']=tenant_query($pdo,'SELECT * FROM users WHERE tenant_id=? AND id=?',[tenant_require(),$uid])->fetch(PDO::FETCH_ASSOC);
+        $_SERVER['REQUEST_METHOD']='POST';$_POST=['csrf'=>'synthetic-s1-csrf'];return $act();
+    }finally{[$_SERVER['REQUEST_METHOD'],$_POST,$GLOBALS['s1_fixture_user']]=$before;}
+}
+function s4m_reason(callable $act,string $reason):void
+{
+    try{$act();}catch(Throwable $e){
+        $actual=$e instanceof DesktopRefused?$e->reason:$e->getMessage();
+        check($actual===$reason,'exact refusal '.$reason.' (actual '.$actual.')');return;
+    }
+    throw new RuntimeException('Missing refusal: '.$reason);
+}
+function s4m_probe(PDO $pdo,array $session,int $probe):array
+{
+    return tenant_query($pdo,'SELECT p.* FROM westy_diag_probes p JOIN westy_diag_sessions s ON s.id=p.session_id WHERE s.tenant_id=? AND p.id=? AND p.session_id=?',
+        [tenant_require(),$probe,$session['id']])->fetch(PDO::FETCH_ASSOC);
+}
+
+// T20: use the actual S3 fixture. This key is from the earlier Android migration which the small
+// execution fixture does not otherwise need. The production S4 migration adds no parent-table key.
+$p->exec('ALTER TABLE clients ADD UNIQUE KEY uq_clients_tenant_id(tenant_id,id)');
+$p->exec("INSERT INTO clients(id,tenant_id,suite_customer_id,name) VALUES(3,2,'44444444-4444-4444-8444-444444444444','Synthetic tenant two')");
+$resetS1();
+$beforePolicy=$p->query('SELECT * FROM westy_tenant_policies ORDER BY tenant_id')->fetchAll();
+mp_test_execute_sql_file($p,mp_test_migration('2026-11-19_client_autonomy.sql'));
+check((int)$p->query('SELECT COUNT(*) FROM client_autonomy_policies')->fetchColumn()===0,'T20 a different tenant-one slug seeds no clients');
+check($p->query('SELECT * FROM westy_tenant_policies ORDER BY tenant_id')->fetchAll()===$beforePolicy,'T19 no tenant policy mutation for a different slug');
+// Reset ONLY the new DDL in this disposable database to exercise the second seed condition.
+$p->exec('DROP TABLE client_autonomy_consents');$p->exec('DROP TABLE client_autonomy_policies');
+$p->exec("ALTER TABLE ai_actions DROP COLUMN effective_level,MODIFY COLUMN action_class ENUM('C0','C1') NOT NULL");
+$p->exec("UPDATE tenants SET slug='8west' WHERE id=1");
+mp_test_execute_sql_file($p,mp_test_migration('2026-11-19_client_autonomy.sql'));
+$seeds=$p->query('SELECT * FROM client_autonomy_policies ORDER BY client_id')->fetchAll();
+check(count($seeds)===2&&array_column($seeds,'client_id')===[1,2],'T20 only tenant one existing clients seeded');
+foreach($seeds as $seed){
+    foreach(westy_autonomy_columns() as $column)check($seed[$column]==='auto','T20 seed '.$column);
+    check($seed['updated_by']===null&&(int)$seed['revision']===1&&$seed['reason']==='Release seed: owner decision of 2026-11-18','T20 release seed never names a person');
+}
+check((int)$p->query('SELECT COUNT(*) FROM client_autonomy_policies WHERE tenant_id=2')->fetchColumn()===0,'T20 tenant two has no rows');
+check($p->query('SELECT * FROM westy_tenant_policies ORDER BY tenant_id')->fetchAll()===$beforePolicy,'T19 migration preserves revision and exact capability JSON');
+$p->beginTransaction();$p->exec("INSERT INTO client_autonomy_policies SELECT 2,3,level_c0,level_c1,level_c2_updates,level_c2,level_c3,level_c4,revision,stopped_at,stopped_by,updates_paused_at,updates_paused_until,updates_paused_by,updates_stopped_at,updates_stopped_by,updated_by,reason,updated_at FROM client_autonomy_policies WHERE tenant_id=1 AND client_id=1");$p->rollBack();
+try{$p->exec("INSERT INTO client_autonomy_policies SELECT 2,1,level_c0,level_c1,level_c2_updates,level_c2,level_c3,level_c4,revision,stopped_at,stopped_by,updates_paused_at,updates_paused_until,updates_paused_by,updates_stopped_at,updates_stopped_by,updated_by,reason,updated_at FROM client_autonomy_policies WHERE tenant_id=1 AND client_id=1");throw new RuntimeException('Cross-tenant FK accepted');}
+catch(PDOException $e){check((int)$e->errorInfo[1]===1452,'T20 composite FK refuses another tenant client');}
+
+$resetS4=static function(bool $sponsor=true)use($p,$resetS1):void{
+    $resetS1($sponsor);unset($GLOBALS['CONFIG']['ai_staff']);
+    $GLOBALS['CONFIG']['westy_workflow']['tenant_slugs']=['test','8west'];
+    $p->exec("UPDATE client_autonomy_policies SET level_c0='auto',level_c1='auto',level_c2_updates='auto',level_c2='auto',level_c3='auto',level_c4='auto',revision=1,
+        stopped_at=NULL,stopped_by=NULL,updates_paused_at=NULL,updates_paused_until=NULL,updates_paused_by=NULL,updates_stopped_at=NULL,updates_stopped_by=NULL WHERE tenant_id=1");
+    $p->exec("UPDATE ai_staff_members SET status='active',stopped_by=NULL,stopped_at=NULL WHERE tenant_id=1");
+    $p->exec('TRUNCATE TABLE ai_actions');$p->exec('DELETE FROM ai_spend_ledger');
+    $p->exec('UPDATE ai_staff_caps SET case_micro_usd=1000000000,client_month_micro_usd=1000000000,tenant_day_micro_usd=1000000000,device_day_actions=1000,client_day_actions=1000,tenant_day_actions=1000');
+};
+$enableUpdates=static function()use($p):void{$current=westy_policy_read($p);$caps=$current['capabilities'];$caps['automatic_updates']=true;westy_policy_save($p,1,$current['revision'],$caps);};
+$ordinary=static fn()=>['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'Synthetic independent review']];
+$script='Get-Date > C:\Windows\Temp\synthetic-s4.txt';
+$updates=[['id'=>'12345678-1234-1234-1234-123456789abc','revision'=>1,'type'=>'Driver']];
+$stage=westy_adaptive_stage('install_updates',3600,'Synthetic current scan',$updates);$install=westy_adaptive_install_script($updates);
+$prepare=static function(array $q,string $body,?array $serverStage=null,?callable $provider=null,bool $approved=false)use($p,$ordinary):array{
+    $item=queue_item($q);$sid=(int)$item['session_id'];$session=westy_diag_session_get($p,1,$sid);
+    $saved=endpoint_terminal_alert_review($p,$session,$body,'Synthetic task effect',[],$provider??$ordinary,$serverStage);
+    $probe=westy_diag_probe_add($p,$sid,westy_diag_probe_count($p,$sid)+1,'Synthetic hypothesis','Synthetic effect',$body,'unknown',$approved?'pending':'auto',$saved);
+    return [$session,$probe,$item,$saved];
+};
+$dispatch=static function(array $prepared,string $body,bool $approved=false)use($p):int{
+    [$session,$probe,$item]=$prepared;
+    if($approved){
+        $a=westy_queue_propose($p,$item,'probe',(int)$probe['id'],$body,'Synthetic exact human approval');
+        westy_queue_decide($p,$item['queue_id'],1,'admin',(int)$a['id'],$a['script_sha256'],true);westy_queue_approval_step($p,$item);
+        return (int)s4m_probe($p,$session,(int)$probe['id'])['job_id'];
+    }
+    return (int)mp_job_dispatch_rt($p,3,(int)$session['user_id'],'powershell',$body,
+        ['execution'=>['kind'=>'westy','subject_id'=>(int)$probe['id'],'probe_id'=>(int)$probe['id'],'session_id'=>(int)$session['id']]])['job_id'];
+};
+$authorityControl=static function(int $job)use($p):array{
+    $row=endpoint_shell_alert_for_job($p,3,$job);check($row!==null,'native row exists');
+    $p->beginTransaction();try{endpoint_terminal_authority($p,$row);check(true,'same-state native authority positive control');}finally{$p->rollBack();}
+    return $row;
+};
+$deliver=static function(int $job)use($p,$system,$finish):void{
+    $claim=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal']??null;
+    check(is_array($claim),'native poll delivers claim');$finish(3,$claim);
+    check($p->query('SELECT status FROM jobs WHERE id='.$job)->fetchColumn()==='done','native start and result finish the actual job');
+};
+
+// T21: an actual tenant-two unattended session uses exactly the old no-row decisions.
+tenant_unbind();tenant_bind(2);s1_fixture_sponsor($p,3);
+$p->exec('UPDATE agents SET client_id=3 WHERE id=2 AND tenant_id=2');
+$sid2=westy_diag_session_create($p,2,3,2,'Synthetic tenant-two case','auto');
+$p->prepare('UPDATE westy_diag_sessions SET workflow_key=? WHERE id=?')->execute([westy_workflow_uuid(),$sid2]);
+$s2=westy_diag_session_get($p,2,$sid2);
+$review=['review'=>['decision'=>'ordinary','review_available'=>true]];
+check(westy_autonomy_gate($p,$s2,westy_workflow_checks()['storage'],$review,true)==='run','T21 tenant-two unattended identified check runs');
+check(westy_autonomy_gate($p,$s2,$script,$review,true)==='prompt','T21 tenant-two unattended C4 still prompts');
+tenant_unbind();tenant_bind(1);
+
+// T19: the stored client auto level does not turn on the tenant update capability.
+$resetS4();$q=$startS1();$ready=$prepare($q,$install,$stage);$s=$ready[0];
+check(westy_autonomy_effective($p,$s,'C2-updates')['level']==='propose'&&!westy_policy_allows($p,'automatic_updates'),'T19 seeded updates remain ask first');
+// Positive control with capability enabled, then the only changed input is switched off.
+$enableUpdates();$ready=$prepare($q,$install,$stage);check(westy_autonomy_gate($p,$s,$install,$ready[3],true)==='run','T19 enabled capability control');
+$current=westy_policy_read($p);$caps=$current['capabilities'];$caps['automatic_updates']=false;westy_policy_save($p,1,$current['revision'],$caps);
+$ready=$prepare($q,$install,$stage);check(westy_autonomy_gate($p,$s,$install,$ready[3],true)==='prompt','T19 exact capability refusal');
+s4m_reason(fn()=>$dispatch($ready,$install),'Execution authority changed before queueing');
+check((int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===0,'T19 no install reserved with capability off');
+$enableUpdates();$ready=$prepare($q,$install,$stage);$job=$dispatch($ready,$install);$deliver($job);
+
+// T22: unattended C4, real review, reservation, native claim/start, accounting and result.
+$resetS4();$q=$startS1();$ready=$prepare($q,$script);$job=$dispatch($ready,$script);$authorityControl($job);$deliver($job);
+$rows=tenant_query($p,"SELECT * FROM ai_actions WHERE tenant_id=? AND job_id=? AND phase IN ('reserved','delivered') ORDER BY id",[1,$job])->fetchAll();
+check(count($rows)===2,'T22 reservation and delivery each ledgered');
+foreach($rows as $row)check($row['action_class']==='C4'&&$row['effective_level']==='auto'&&(int)$row['client_policy_rev']===1,'T22 true C4 class, effective level and client revision');
+foreach(['refuse','unavailable','sponsor'] as $fault){
+    $resetS4();$q=$startS1();$ready=$prepare($q,$script);
+    check(endpoint_terminal_alert_automatic($p,(int)$ready[0]['id'],(int)$ready[1]['id'],$script),'T22 same-state automatic positive control '.$fault);
+    $provider=$fault==='refuse'?static fn()=>['ok'=>true,'data'=>['decision'=>'refuse','reason'=>'Synthetic refusal']]
+        :($fault==='unavailable'?static fn()=>['ok'=>false,'error'=>'Synthetic unavailable']:null);
+    if($fault==='sponsor')s1_fixture_sponsor($p,1,false);
+    $bad=$prepare($q,$script,null,$provider);
+    check(westy_autonomy_gate($p,$bad[0],$script,$bad[3],true)===($fault==='refuse'?'refuse':'prompt'),'T22 exact gate result '.$fault);
+    s4m_reason(fn()=>$dispatch($bad,$script),'Execution authority changed before queueing');
+    check((int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===0,'T22 refused admission creates no job '.$fault);
+}
+
+// T23: stale-review protection AND the level fence itself, with refreshed synthetic review so
+// removing the effective-level check cannot be masked by the independent hash check.
+foreach(['lower','stop'] as $fault){
+    $resetS4();$q=$startS1();$ready=$prepare($q,$script);$job=$dispatch($ready,$script);$row=$authorityControl($job);$s=$ready[0];
+    if($fault==='lower'){
+        $levels=array_fill_keys(westy_autonomy_classes(),'auto');$levels['C4']='propose';s4m_post($p,fn()=>client_autonomy_save_levels($p,1,1,$levels,'Synthetic lower before delivery'));
+        s4m_reason(fn()=>endpoint_terminal_alert_probe($p,$s,s4m_probe($p,$s,(int)$ready[1]['id'])),'staff_review_changed');
+        $fresh=endpoint_terminal_alert_review($p,$s,$script,'Synthetic refreshed review',[],$ordinary);
+        $p->prepare('UPDATE westy_diag_probes SET terminal_review_json=? WHERE id=?')->execute([json_encode($fresh),$ready[1]['id']]);
+        check(westy_autonomy_gate($p,$s,$script,$fresh,true)==='prompt','T23 lowered policy itself prompts with fresh review');
+    }else{
+        s4m_post($p,fn()=>client_autonomy_stop($p,1));
+        $p->beginTransaction();check(westy_stop_fence($p,$s)==='client_stopped','T23 exact client Stop reason');$p->rollBack();
+    }
+    $p->beginTransaction();try{s4m_reason(fn()=>endpoint_shell_alert_authority($p,$row),'staff_authority_changed');}finally{$p->rollBack();}
+    check($p->query('SELECT delivered_at FROM repair_executions WHERE job_id='.$job)->fetchColumn()===null,'T23 no delivery after '.$fault);
+}
+
+// T24: exercise the approved path independently of the review hash. Session authorization never
+// reads that hash: only its update hold check can make these negatives pass.
+foreach(['pause_auto','stop_auto','pause_approved','expired'] as $case){
+    $resetS4();$enableUpdates();$q=$startS1();$approved=$case==='pause_approved';$ready=$prepare($q,$install,$stage,null,$approved);
+    $job=$dispatch($ready,$install,$approved);$row=$authorityControl($job);$s=$ready[0];$probe=(int)$ready[1]['id'];
+    $p->beginTransaction();check(repair_execution_session_authorized($p,(int)$s['id'],3,!$approved,$probe),'T24 session authority positive control '.$case);$p->rollBack();
+    if($case==='stop_auto')s4m_post($p,fn()=>client_updates_stop($p,1));else s4m_post($p,fn()=>client_updates_pause($p,1,null));
+    if($case==='expired'){
+        $p->exec("UPDATE client_autonomy_policies SET updates_paused_until='2000-01-01 00:00:00' WHERE tenant_id=1 AND client_id=1");
+        $fresh=endpoint_terminal_alert_review($p,$s,$install,'Synthetic expired pause review',[],$ordinary,$stage);
+        $p->prepare('UPDATE westy_diag_probes SET terminal_review_json=? WHERE id=?')->execute([json_encode($fresh),$probe]);
+        check(westy_autonomy_effective($p,$s,'C2-updates')['level']==='auto','T24 expired Pause is not a hold');$deliver($job);continue;
+    }
+    $p->beginTransaction();
+    check(westy_autonomy_effective($p,$s,'C2-updates')['limits']['stop']==='off','T24 exact update hold reason '.$case);
+    check(!repair_execution_session_authorized($p,(int)$s['id'],3,!$approved,$probe),'T24 actual session fence blocks '.$case);$p->rollBack();
+    $p->beginTransaction();try{s4m_reason(fn()=>endpoint_terminal_alert_reserve_scoped($p,3,$job,$install,['probe_id'=>$probe,'session_id'=>$s['id']]),'client_action_off');}finally{$p->rollBack();}
+    $p->beginTransaction();try{s4m_reason(fn()=>endpoint_shell_alert_authority($p,$row),'staff_authority_changed');}finally{$p->rollBack();}
+    check($p->query('SELECT delivered_at FROM repair_executions WHERE job_id='.$job)->fetchColumn()===null,'T24 held install remains undelivered '.$case);
+}
+
+// T25: deterministic daytime clock in the fixture, production recipe/dispatch code unchanged.
+$GLOBALS['s4_restart_clock']=strtotime('2026-09-17 18:00:00 UTC');
+check(!westy_repair_window_open($GLOBALS['s4_restart_clock']),'T25 positive daytime precondition');
+$recipeCase=static function(string $level)use($p,$resetS4):array{
+    $resetS4();$p->exec("UPDATE alerts SET status='resolved' WHERE id<>1");$p->exec("UPDATE alerts SET status='open',resolved_at=NULL WHERE id=1");
+    $p->exec("UPDATE agents SET agent_version='1.24.0' WHERE id=1");
+    $p->exec("UPDATE users SET westy_permission='auto' WHERE id=1");
+    $p->prepare('UPDATE client_autonomy_policies SET level_c1=? WHERE tenant_id=1 AND client_id=1')->execute([$level]);
+    $queue=westy_queue_start($p,1,[1],westy_workflow_uuid());westy_queue_tick($p);$item=queue_item($queue);
+    $GLOBALS['CONFIG']['westy_repairs']['enabled']=true;
+    return [$item,westy_workflow_alert($p,1)];
+};
+[$item,$alert]=$recipeCase('auto');$sid=(int)$item['session_id'];
+$fired=automation_dispatch_candidate(1,$alert,$sid);check(($fired['reason']??null)==='fired','T25 stored auto dispatches the restart recipe during daytime');
+$p->beginTransaction();check(repair_execution_claim($p,(int)$fired['job_id'],1),'T25 recipe delivery uses stored auto');$p->rollBack();
+foreach(['auto_notify','propose'] as $level){
+    [$item,$alert]=$recipeCase('auto');$sid=(int)$item['session_id'];
+    check((automation_dispatch_candidate(1,$alert,$sid,true)['reason']??null)==='eligible','T25 same-state positive preview '.$level);
+    $p->prepare('UPDATE client_autonomy_policies SET level_c1=? WHERE tenant_id=1 AND client_id=1')->execute([$level]);
+    $blocked=automation_dispatch_candidate(1,$alert,$sid);check($blocked===['ok'=>false,'reason'=>'safety_blocked'],'T25 exact recipe refusal '.$level);
+    check((int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===0,'T25 no automatic recipe job '.$level);
+}
+$resetS4();$p->exec("UPDATE alerts SET status='open',resolved_at=NULL WHERE id=1");
+$humanBefore=automation_dispatch_candidate(1,westy_workflow_alert($p,1),null,true);
+$p->exec("UPDATE client_autonomy_policies SET level_c1='off',stopped_at=UTC_TIMESTAMP() WHERE tenant_id=1");
+check(($humanBefore['reason']??null)==='eligible'&&automation_dispatch_candidate(1,westy_workflow_alert($p,1),null,true)===$humanBefore,'T25 sessionless human automation unchanged by client policy');
+
+// T26: two real independent processes use the production signed-in writers against one revision.
+$raceFile=$root.'/s4-race.php';
+$raceCode='<?php require '.var_export(__DIR__.'/westy_s1_fixture.php',true).'; require '.var_export($root.'/lib/westy_diag_driver.php',true).'; require '.var_export($root.'/lib/client_autonomy.php',true).'; tenant_bind(1); '
+    .'$p=db(); $GLOBALS["s1_fixture_user"]=$p->query("SELECT * FROM users WHERE id=1")->fetch(PDO::FETCH_ASSOC); $_SERVER["REQUEST_METHOD"]="POST"; $_POST=["csrf"=>"synthetic-s1-csrf"]; '
+    .'file_put_contents($argv[1].".ready","ready"); $deadline=microtime(true)+10; while(!is_file($argv[1].".go")){if(microtime(true)>$deadline)exit(3);usleep(10000);} '
+    .'try { if($argv[2]==="stop")client_autonomy_stop($p,1); else { $levels=array_fill_keys(westy_autonomy_classes(),"auto"); $levels["C4"]=$argv[2]; client_autonomy_save_levels($p,1,(int)$argv[3],$levels,"Synthetic racing save"); } echo "ok"; } catch(DomainException $e){echo $e->getMessage();}';
+file_put_contents($raceFile,$raceCode);
+$race=static function(array $modes,int $revision)use($root,$raceFile):array{
+    $processes=[];$barriers=[];
+    foreach($modes as $n=>$mode){$barrier=$root.'/barrier-'.bin2hex(random_bytes(4));$barriers[]=$barrier;
+        $proc=proc_open([PHP_BINARY,$raceFile,$barrier,$mode,(string)$revision],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
+        if(!is_resource($proc))throw new RuntimeException('S4 race worker unavailable');fclose($pipes[0]);$processes[]=[$proc,$pipes];}
+    $deadline=microtime(true)+10;
+    while(array_filter($barriers,static fn(string $b):bool=>!is_file($b.'.ready'))){if(microtime(true)>$deadline)throw new RuntimeException('S4 race readiness timed out');usleep(10000);}
+    foreach($barriers as $b)file_put_contents($b.'.go','go');$results=[];
+    foreach($processes as [$proc,$pipes]){$out=stream_get_contents($pipes[1]);$err=stream_get_contents($pipes[2]);fclose($pipes[1]);fclose($pipes[2]);
+        check(proc_close($proc)===0&&$err==='','T26 race process completed cleanly '.$err);$results[]=$out;}
+    return $results;
+};
+$resetS4();$p->exec("UPDATE client_autonomy_policies SET level_c4='propose' WHERE tenant_id=1 AND client_id=1");
+$results=$race(['auto','stop'],1);
+check($results[1]==='ok'&&in_array($results[0],['ok','These settings changed. Reload before saving.'],true)
+    &&westy_client_policy_row($p,1)['row']['stopped_at']!==null,'T26 racing raise cannot undo Stop');
+$resetS4();$p->exec("UPDATE client_autonomy_policies SET level_c4='propose' WHERE tenant_id=1 AND client_id=1");
+$results=$race(['auto','auto_notify'],1);sort($results);
+check($results===['These settings changed. Reload before saving.','ok']&&(int)westy_client_policy_row($p,1)['row']['revision']===2,'T26 same revision has exactly one winner');
+
+// T27: a C4 action really increments the same daily counter used at the next claim.
+$resetS4();$q=$startS1();$ready=$prepare($q,$script);$job=$dispatch($ready,$script);$deliver($job);
+check((int)$p->query("SELECT COUNT(*) FROM ai_actions WHERE phase='delivered' AND action_class='C4' AND agent_id=3")->fetchColumn()===1,'T27 C4 delivery counts as a fix');
+$next=$prepare($q,$script.' ');$nextJob=$dispatch($next,$script.' ');$receipt=$p->query('SELECT * FROM repair_executions WHERE job_id='.$nextJob)->fetch();
+$p->beginTransaction();check(ai_staff_claim_check($p,$receipt)===null,'T27 positive cap control');$p->rollBack();
+$claim=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal']??null;
+check(is_array($claim),'T27 native claim passes before the cap is lowered');
+$p->exec('UPDATE ai_staff_caps SET device_day_actions=1 WHERE tenant_id=1');
+$p->beginTransaction();check(ai_staff_claim_check($p,$receipt)==='ai_cap_device_day_actions','T27 exact device action cap refusal');$p->rollBack();
+s4m_reason(fn()=>$system(3,'terminal_start',['action_id'=>json_decode($claim['payload_json'],true)['action_id'],'fingerprint'=>$claim['fingerprint'],'approved'=>false]),'staff_authority_changed');
+check($p->query('SELECT delivered_at FROM repair_executions WHERE job_id='.$nextJob)->fetchColumn()===null,'T27 capped C4 not delivered');
+
+// T28: every enum member inserts, with positive INSERTs immediately before each immutable-history check.
+$member=ai_staff_member($p,'l1_tech');
+foreach(westy_autonomy_classes() as $class)foreach(['UPDATE','DELETE'] as $operation){
+    $p->beginTransaction();ai_staff_action($p,$member,'recorded','synthetic_s4_class',['action_class'=>$class]);$id=(int)$p->lastInsertId();$p->commit();
+    check($p->query('SELECT action_class FROM ai_actions WHERE id='.$id)->fetchColumn()===$class,'T28 enum INSERT '.$class);
+    try{$p->exec($operation==='UPDATE'?"UPDATE ai_actions SET outcome='changed' WHERE id=$id":"DELETE FROM ai_actions WHERE id=$id");throw new RuntimeException('Append-only trigger missing');}
+    catch(PDOException $e){check(($e->errorInfo[0]??null)==='45000'&&($e->errorInfo[2]??null)==='AI action history is append-only','T28 exact immutable history refusal '.$operation);}
+}
+echo "S4 MySQL scenarios passed.\n";

@@ -1,0 +1,104 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const root = path.resolve(__dirname, '../..');
+const read = p => fs.readFileSync(path.join(root, p), 'utf8').replace(/\r\n/g, '\n');
+const files = dir => fs.readdirSync(path.join(root, dir), { withFileTypes: true }).flatMap(entry =>
+  entry.isDirectory() ? files(dir + '/' + entry.name) : [dir + '/' + entry.name]);
+const body = (text, name) => text.slice(text.indexOf('function ' + name + '(')).split('\nfunction ')[0];
+const autonomy = read('portal/lib/westy_autonomy.php');
+const settings = read('portal/lib/client_autonomy.php');
+const page = read('portal/public/client_autonomy.php');
+const migration = read('portal/db/migrations/2026-11-19_client_autonomy.sql');
+
+test('S4 G1 one decision, fresh effective levels at each execution boundary', () => {
+  for (const [file, name] of [['westy_autonomy.php', 'westy_autonomy_gate'], ['westy_repair.php', 'westy_repair_authority'],
+    ['automation_dispatch.php', 'automation_dispatch_candidate_scoped']]) {
+    assert.match(body(read('portal/lib/' + file), name), /westy_autonomy_effective\(/, name);
+  }
+  const assignments = files('portal/lib').filter(p => p.endsWith('.php') && /\$base\s*=\s*['"]run['"]/.test(read(p)));
+  assert.deepEqual(assignments, ['portal/lib/westy_autonomy.php']);
+  assert.equal((autonomy.match(/\$base='run'/g) || []).length, 1);
+  const stop = read('portal/lib/westy_stop.php');
+  assert.match(body(stop, 'westy_stop_client'), /westy_client_policy_read\(/);
+  assert.match(body(autonomy, 'westy_autonomy_effective'), /westy_client_policy_read\(/);
+  const prefix = body(stop, 'westy_client_policy_context');
+  assert.ok(prefix.indexOf('FROM agents') < prefix.indexOf('FROM westy_diag_sessions'));
+  assert.ok(prefix.indexOf('FROM westy_diag_sessions') < prefix.indexOf('FROM users'));
+  assert.ok(prefix.indexOf('FROM users') < prefix.indexOf('westy_queue_item_for_session('));
+  const reserve = body(read('portal/lib/endpoint_terminal_alert.php'), 'endpoint_terminal_alert_reserve_scoped');
+  assert.ok(reserve.indexOf('westy_autonomy_probe_enabled(') < reserve.indexOf("$probe['decision']==='auto'"), 'approved probes also pass the hold check');
+  assert.match(body(read('portal/lib/repair_execution.php'), 'repair_execution_session_authorized'), /westy_autonomy_probe_enabled\(\$pdo,\$s,\$probeRow\)/);
+  assert.match(body(autonomy, 'westy_autonomy_effective'), /westy_stop_retryable_database_error\(\$e\)\)throw \$e/);
+});
+
+test('S4 G2 consent evidence never enters execution decisions', () => {
+  const allowed = new Set(['portal/lib/client_autonomy.php', 'portal/public/client_autonomy.php',
+    'portal/lib/tenancy.php', 'portal/db/migrations/2026-11-19_client_autonomy.sql']);
+  // tenancy.php only registers the tenant-scoped table; it performs no evidence read.
+  for (const dir of ['portal/lib', 'portal/public', 'portal/cron', 'portal/db/migrations']) {
+    for (const file of files(dir).filter(p => /\.(php|sql)$/.test(p))) {
+      if (!allowed.has(file)) assert.doesNotMatch(read(file), /client_autonomy_consents/, file);
+    }
+  }
+  assert.doesNotMatch(read('portal/lib/tenancy.php'), /(?:FROM|JOIN|INTO|UPDATE)\s+client_autonomy_consents/i);
+  assert.doesNotMatch(autonomy, /consent_id|client_autonomy_consents/);
+});
+
+test('S4 G3 uploads are fingerprinted in place and every mutation has authenticated guards', () => {
+  assert.doesNotMatch(settings + page, /move_uploaded_file|innerHTML/);
+  for (const literal of ['is_uploaded_file(', 'filesize(', "hash_file('sha256'", '20*1024*1024', 'csrf_check()', 'current_user()',
+    'mp_active_tenant_write(', 'is_active=1', 'client_autonomy_revision(']) assert.ok(settings.includes(literal), literal);
+  assert.match(body(settings, 'client_autonomy_save_levels'), /client_autonomy_write\(\$pdo,\$client,true/);
+  assert.match(page, /e\(\$record\['signer_name'\]\)/);
+  assert.match(page, /as SYSTEM/);
+});
+
+test('S4 G4 migration has scoped release seeds, additive history and safe MySQL names', () => {
+  assert.match(migration, /WHERE t\.id=1 AND t\.slug='8west'/);
+  assert.match(migration, /SELECT c\.tenant_id,c\.id,'auto','auto','auto','auto','auto','auto',1,NULL/);
+  assert.match(migration, /Release seed: owner decision of 2026-11-18/);
+  assert.doesNotMatch(migration, /westy_tenant_policies|westy_tenant_sponsors|IF NOT EXISTS|\bALGORITHM\b|\bLOCK\s*=/i);
+  assert.match(migration, /ENUM\('C0','C1','C2-updates','C2','C3','C4'\)/);
+  assert.equal((migration.match(/FOREIGN KEY\(tenant_id,client_id\) REFERENCES clients\(tenant_id,id\) ON DELETE RESTRICT/g) || []).length, 2);
+  // Reuse the complete reserved-word vocabulary from the S3 guard as data, never eval its code.
+  const vocabulary = read('tests/repo/westy_s3_registry.test.js').split('const MYSQL_RESERVED = new Set((')[1].split(".split(' ')")[0];
+  const reserved = new Set([...vocabulary.matchAll(/'([^']*)'/g)].map(m => m[1]).join('').split(' '));
+  assert.ok(reserved.has('USAGE') && reserved.has('SYSTEM') && reserved.size > 250);
+  const names = [];
+  const ddl = migration.replace(/--[^\n]*/g, '').split('-- Append')[0];
+  for (const match of ddl.matchAll(/(?:CREATE TABLE|ADD COLUMN|MODIFY COLUMN|CONSTRAINT|KEY)\s+(\w+)/g)) names.push(match[1]);
+  for (const match of ddl.matchAll(/(?:^|[,\n])\s*(\w+)\s+(?:INT|BIGINT|ENUM|DATETIME|VARCHAR|CHAR|JSON)\b/gm)) names.push(match[1]);
+  for (const name of ['level_c4', 'effective_level', 'document_sha256', 'fk_client_autonomy_policies_client_id']) assert.ok(names.includes(name), name);
+  assert.deepEqual(names.filter(n => reserved.has(n.toUpperCase())), []);
+  assert.doesNotMatch(migration, /DROP TRIGGER|UPDATE ai_actions|DELETE FROM ai_actions/i);
+});
+
+test('S4 G5 execution class comes from exact server identity or recipe code', () => {
+  assert.match(body(autonomy, 'westy_autonomy_class'), /westy_autonomy_identity\(\$script,\$stage\)/);
+  assert.match(body(autonomy, 'westy_autonomy_class'), /\$identity===null\?'C4'/);
+  const staff = read('portal/lib/ai_staff.php');
+  const classify = body(staff, 'ai_staff_execution_class');
+  assert.doesNotMatch(classify, /SELECT action_class|FROM ai_actions|\$_(?:POST|GET)|read_json_body/);
+  assert.match(classify, /westy_autonomy_class\(/);
+  assert.match(body(staff, 'ai_staff_execution_recipe'), /hash_equals\(\$entry\['body'\],\$payload\)/);
+  for (const file of ['westy_autonomy.php', 'repair_recipes.php', 'westy_repair.php', 'endpoint_terminal_alert.php', 'automation_dispatch.php']) {
+    assert.doesNotMatch(read('portal/lib/' + file), /\$_(?:POST|GET|REQUEST)\s*\[\s*['"](?:action_class|effective_level|automatic)['"]|\$(?:payload|reply|response|decoded)\s*\[\s*['"]action_class['"]/, file);
+  }
+  assert.match(body(staff, 'ai_staff_execution_event'), /\$r\['effective_level'\]=\$effective\['level'\];\$r\['client_policy_rev'\]=\$effective\['client_revision'\]/);
+});
+
+test('S4 G6 the existing isolation pin is unchanged and S4 scenarios are registered', () => {
+  const pin = 'tests/repo/phase6_1c_isolation.test.js';
+  assert.equal(crypto.createHash('sha256').update(read(pin)).digest('hex'), 'b66e106e7bb71f9665afb72927c669cfb3ba79656e44d68e68e84944c3d956e8');
+  const ci = read('.github/workflows/ci.yml');
+  assert.match(ci, /php portal\/tests\/westy_autonomy_s4_test\.php/);
+  assert.match(ci, /for desktop_suite in [^\n]*westy_autonomy_s4_mysql_test/);
+  const mysql = read('portal/tests/westy_autonomy_s4_mysql_test.php');
+  assert.match(mysql, /require_once \$root\.'\/lib\/client_autonomy\.php'/);
+  for (let n = 19; n <= 28; n++) assert.ok(mysql.includes('T' + n), 'T' + n);
+  assert.match(read('portal/lib/ai_staff.php'), /phase='delivered' AND action_class<>'C0'/);
+});

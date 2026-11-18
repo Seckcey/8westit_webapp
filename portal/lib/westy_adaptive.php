@@ -360,7 +360,8 @@ function westy_adaptive_plan(PDO $pdo,array $session,array $agent):?array
         // An unattended one does not propose the install at all: nobody is watching for a card, and
         // a parked or declined card would end the case before the real symptom was ever looked at.
         require_once __DIR__.'/westy_autonomy.php';
-        if(!westy_policy_allows($pdo,'automatic_updates')&&westy_autonomy_unattended($pdo,(int)$session['id']))
+        $level=westy_autonomy_effective($pdo,$session,'C2-updates')['level'];
+        if($level==='off'||($level==='propose'&&westy_autonomy_unattended($pdo,(int)$session['id'])))
             $plan=westy_adaptive_without_install($plan);
     }
     $plan['history']=$history;

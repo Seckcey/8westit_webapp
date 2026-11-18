@@ -456,6 +456,7 @@ function mp_tab_family(string $group, array $u, array $counts = [], array $conte
             ['Updates', 'patches.php?client=' . $client],
         ], $admin ? [['Network', 'network_integrations.php?id=' . $client]] : [],   // network_integrations.php: administrators
             $staff ? [['Protection', $protection('computers')]] : [],              // bitdefender.php: administrators and technicians
+            $staff ? [['Autonomy', 'client_autonomy.php?id=' . $client]] : [],
             $admin ? [['Monitoring settings', 'customer_monitoring.php?id=' . $client]] : [],   // customer_monitoring.php: administrators
             [['Report', 'client_report.php?id=' . $client]],
             $admin && ($context['compliance'] ?? false) === true ? [['Compliance pack', 'compliance_pack.php?id=' . $client]] : []) : [],

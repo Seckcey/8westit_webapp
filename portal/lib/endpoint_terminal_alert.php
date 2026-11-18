@@ -21,6 +21,7 @@ function endpoint_terminal_alert_presence(PDO $pdo,int $agent):bool
 }
 function endpoint_terminal_alert_policy(PDO $pdo,array $session):string
 {
+    $client=westy_client_policy_read($pdo,$session);$row=$client['row'];
     $policy=westy_policy_read($pdo,$pdo->inTransaction());
     $item=westy_queue_item_for_session($pdo,(int)$session['id']);
     $selection=ai_resolve_selection([]);
@@ -30,7 +31,12 @@ function endpoint_terminal_alert_policy(PDO $pdo,array $session):string
         'sponsor'=>westy_sponsor_active($pdo,$pdo->inTransaction()),
         'assistant'=>ai_assistant_fingerprint(ai_assistant_material()),
         'tenant_ai_revision'=>$selection['_tenant_ai_revision']??null,
-        'queue'=>$item===null?null:westy_queue_policy_hash($pdo,$item)],JSON_THROW_ON_ERROR));
+        'queue'=>$item===null?null:westy_queue_policy_hash($pdo,$item)]
+        // No row retains the exact S0 hash as well as its decisions. Stored values only: an expired
+        // pause does not change this hash every second and a save always changes the revision.
+        +($row===null?[]:['client_policy'=>['client_id'=>$client['client_id'],'revision'=>$row['revision'],
+            'stopped_at'=>$row['stopped_at'],'updates_stopped_at'=>$row['updates_stopped_at'],
+            'updates_paused_at'=>$row['updates_paused_at'],'updates_paused_until'=>$row['updates_paused_until']]]),JSON_THROW_ON_ERROR));
 }
 /** Review only outside transactions. The saved context is rechecked before reservation and delivery. */
 function endpoint_terminal_alert_review(PDO $pdo,array $session,string $script,string $effect,array $evidence=[],?callable $provider=null,?array $stage=null):array
@@ -47,7 +53,8 @@ function endpoint_terminal_alert_review(PDO $pdo,array $session,string $script,s
     $scope=$unattended?ENDPOINT_TERMINAL_ALERT_SCOPE:ENDPOINT_TERMINAL_ATTENDED_SCOPE;
     $identity=westy_autonomy_identity($script,$stage);
     // Attended sessions keep the exact-approval card for installs: the staff request's own limits stand.
-    if($unattended&&($identity['class']??null)==='C2-updates'&&westy_policy_allows($pdo,'automatic_updates'))
+    if($unattended&&($identity['class']??null)==='C2-updates'
+        &&in_array(westy_autonomy_effective($pdo,$session,'C2-updates')['level'],['auto_notify','auto'],true))
         $scope.=ENDPOINT_TERMINAL_AUTOMATIC_UPDATES_SCOPE;
     $review=endpoint_terminal_review($scope,
         $command,['staff_task'=>$session['problem'],'observations'=>$evidence,
@@ -123,6 +130,8 @@ function endpoint_terminal_alert_reserve_scoped(PDO $pdo,int $agent,int $job,str
     $staff=westy_diag_session_get($pdo,tenant_require(),(int)$context['session_id']);
     if(!$probe||!$staff||(int)$staff['agent_id']!==$agent||(int)$probe['job_id']!==$job||!hash_equals(hash('sha256',$script),hash('sha256',$probe['script'])))throw new DesktopRefused('staff_authority_changed');
     if(westy_stop_fence($pdo,$staff)!==null)throw new DesktopRefused('westy_stopped');
+    // Exact human approval cannot override a client's Off, Stop updates or Pause updates.
+    if(!westy_autonomy_probe_enabled($pdo,$staff,$probe))throw new DesktopRefused('client_action_off');
     if(!in_array($probe['decision'],['auto','approved'],true)||($probe['decision']==='auto'&&!endpoint_terminal_alert_automatic($pdo,(int)$staff['id'],(int)$probe['id'],$script)))throw new DesktopRefused('approval_required');
     // Only an already approved legacy proposal may retain its original route on an upgraded device.
     if(($probe['terminal_review_json']??null)===null)return false;

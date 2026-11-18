@@ -107,7 +107,8 @@ $workflow=substr($workflow,0,$start)."function westy_workflow_send(string \$body
 file_put_contents($root.'/lib/westy_workflow.php',$workflow);
 // The window itself is tested below. Make the integration scenario independent of CI wall-clock hour.
 $repair=file_get_contents($root.'/lib/westy_repair.php');
-$repair=str_replace('westy_repair_window_open()','westy_repair_window_open(1789614000)',$repair);
+$repair=str_replace('westy_repair_window_open()',defined('WESTY_S4_TEST_BOOTSTRAP')
+    ?'westy_repair_window_open((int)($GLOBALS["s4_restart_clock"]??1789614000))':'westy_repair_window_open(1789614000)',$repair);
 file_put_contents($root.'/lib/westy_repair.php',$repair);
 $customer='11111111-1111-4111-8111-111111111111';
 $config=['db'=>['host'=>$host,'port'=>(int)(getenv('MILEPOST_TEST_DB_PORT')?:3306),'name'=>$schema,
