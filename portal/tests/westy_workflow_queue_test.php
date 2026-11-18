@@ -8,9 +8,9 @@ function queue_check(bool $condition,string $name): void {
     if (!$condition) throw new RuntimeException($name);
     $checks++;
 }
-function queue_php(string $path): array {
+function queue_php(string $path, string ...$args): array {
     // No runtime config is copied. Disabling curl additionally prevents an accidental send.
-    $process=proc_open([PHP_BINARY,'-d','allow_url_fopen=0','-d','disable_functions=curl_init',$path],
+    $process=proc_open([PHP_BINARY,'-d','allow_url_fopen=0','-d','disable_functions=curl_init',$path,...$args],
         [0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
     if (!is_resource($process)) throw new RuntimeException('Fixture process unavailable');
     fclose($pipes[0]); $out=stream_get_contents($pipes[1]); $err=stream_get_contents($pipes[2]);
@@ -29,9 +29,27 @@ try {
 declare(strict_types=1);
 date_default_timezone_set('UTC');
 define('APP_ROOT',dirname(__DIR__));
+final class QueueFixturePdo extends PDO {
+    public ?string $reconcileFault = null;
+
+    public function prepare(string $query, array $options = []): PDOStatement|false {
+        if ($this->reconcileFault !== null) {
+            // Fail either the work-log schema probe inside sync's savepoint or reconcile's own session lookup.
+            $target = $this->reconcileFault === 'workflow' ? 'SELECT * FROM westy_alert_workflows' : 'FROM westy_case_log_entries';
+            if (str_contains($query, $target)) {
+                if ($this->reconcileFault === 'rolled-back') $this->rollBack();
+                $this->reconcileFault = null;
+                $error = new PDOException('Synthetic deadlock');
+                $error->errorInfo = ['40001', 1213, 'Synthetic deadlock'];
+                throw $error;
+            }
+        }
+        return parent::prepare($query, $options);
+    }
+}
 function db(): PDO {
     static $pdo;
-    return $pdo??=new PDO('sqlite:'.APP_ROOT.'/queue.sqlite',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
+    return $pdo??=new QueueFixturePdo('sqlite:'.APP_ROOT.'/queue.sqlite',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
 }
 function cfg(string $key,$default=null) {
     return ['tenancy'=>['mode'=>'pool'],'westy_workflow'=>['enabled'=>true,'auto_start'=>[],
@@ -72,6 +90,14 @@ function diag_poll_step(PDO $pdo,int $tid,int $uid,array $session): void {
     // The external diagnostic edge only advances to waiting for approval: no command runs.
     $pdo->prepare("UPDATE westy_diag_sessions SET polls=polls+1,status='awaiting_approval' WHERE tenant_id=? AND id=?")->execute([$tid,$session['id']]);
     $pdo->prepare('INSERT INTO queue_events(kind,scope) VALUES(?,?)')->execute(['progress',(string)$session['id']]);
+    if ((int)$session['id'] === 1 && isset($GLOBALS['argv'][1])) {
+        $pdo->reconcileFault = $GLOBALS['argv'][1];
+        if ($pdo->reconcileFault !== 'workflow') {
+            ini_set('error_log', APP_ROOT.'/hook.log');
+            $pdo->beginTransaction();
+            $pdo->exec("INSERT INTO queue_events(kind,scope) VALUES('uncommitted','session:1')");
+        }
+    }
 }
 PHP);
     $pdo=new PDO('sqlite:'.$temp.'/queue.sqlite',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
@@ -132,12 +158,51 @@ PHP);
     queue_check((int)$pdo->query("SELECT COUNT(*) FROM queue_events WHERE kind='lock' AND scope='session:1'")->fetchColumn()===1,'held row never re-enters bounded session queue');
     queue_check((int)$pdo->query('SELECT COUNT(*) FROM active_locks')->fetchColumn()===0,'all locks released after second invocation');
     queue_check((int)$pdo->query("SELECT COUNT(*) FROM queue_events WHERE kind='close'")->fetchColumn()===0,'no automatic close while ownership remains unknown');
+
+    // The earlier runs cover a pre-S5 fixture. Now let the real work-log hook classify a synthetic 1213.
+    foreach (['westy_case_log.php', 'repair_recipes.php'] as $file) copy(__DIR__.'/../lib/'.$file, $temp.'/lib/'.$file);
+    $pdo->exec('UPDATE westy_diag_sessions SET agent_id=4 WHERE id=1');
+    $readWorkflow = static fn(PDO $db) => $db->query('SELECT * FROM westy_alert_workflows WHERE session_id=1')->fetch();
+    $cron = $temp.'/cron/westy_workflow.php';
+    $summary = "Westy workflow: tenants=1 failed=0 start_failed=0 held=0\n";
+    foreach (['rolled-back', 'still-open', 'workflow'] as $fault) {
+        $pdo->exec("UPDATE westy_alert_workflows SET attempts=3,last_error=NULL,pending_payload=NULL,next_attempt_at=NULL,
+            updated_at='2000-01-01 00:00:00' WHERE session_id=1");
+        $before = $readWorkflow($pdo);
+        $peerPolls = (int)$pdo->query('SELECT polls FROM westy_diag_sessions WHERE id=2')->fetchColumn();
+        $run = queue_php($cron, $fault);
+        if ($fault === 'workflow') {
+            queue_check($run['code'] === 1 && $run['out'] === "Westy workflow: tenants=1 failed=0 start_failed=0 held=1\n"
+                && $run['err'] === 'Westy stopped session 1; operator review required.'.PHP_EOL, 'ordinary reconcile deadlock reports the operator hold');
+            $held = $readWorkflow($pdo);
+            queue_check((int)$held['attempts'] === 10 && $held['last_error'] === 'workflow_needs_operator', 'ordinary reconcile deadlock still writes the durable hold');
+            continue;
+        }
+        queue_check($run['code'] === 0 && $run['out'] === $summary, "$fault work-log conflict leaves cron counts and exit status healthy");
+        queue_check($run['err'] === 'Westy will retry session 1 after a work-log lock conflict.'.PHP_EOL, "$fault work-log conflict prints only the fixed retry line");
+        $hookLines = file($temp.'/hook.log', FILE_IGNORE_NEW_LINES);
+        queue_check(is_array($hookLines) && count($hookLines) === 1 && str_ends_with($hookLines[0], '[milepost] case_log_sync_unavailable'),
+            "$fault sync logs its existing fixed diagnostic once");
+        unlink($temp.'/hook.log');
+        queue_check($readWorkflow($pdo) === $before, "$fault work-log conflict preserves the full workflow including its three attempts");
+        queue_check((int)$pdo->query("SELECT COUNT(*) FROM queue_events WHERE kind='uncommitted'")->fetchColumn() === 0
+            && (int)$pdo->query('SELECT COUNT(*) FROM active_locks')->fetchColumn() === 0
+            && (int)$pdo->query('SELECT polls FROM westy_diag_sessions WHERE id=2')->fetchColumn() === $peerPolls + 1,
+            "$fault partial write rolls back, locks release and the next session progresses in the same run");
+        $retry = queue_php($cron);
+        $after = $readWorkflow($pdo);
+        $request = json_decode($after['pending_payload'] ?? '', true);
+        queue_check($retry['code'] === 0 && $retry['out'] === $summary && $retry['err'] === ''
+            && $after['updated_at'] !== $before['updated_at'] && ($request['action'] ?? null) === 'status',
+            "$fault session is selected on the next cron run and reconciles a fresh status request");
+    }
     echo "Westy workflow queue: $checks passed.\n";
 } finally {
     $pdo=null;
     $resolved=realpath($temp); $parent=realpath(sys_get_temp_dir());
     if (!$resolved || !$parent || !str_starts_with($resolved,$parent.DIRECTORY_SEPARATOR) || !str_starts_with(basename($resolved),'mp-westy-queue-')) throw new RuntimeException('Fixture cleanup scope changed');
     foreach (['bootstrap.php','tenancy.php','script_runs.php','westy_workflow.php','westy_workflow_continuation.php','westy_repair_continuation.php','endpoint_shell_policy.php','westy_workflow_policy.php','westy_workflow_learning.php','westy_queue_policy.php','westy_alert_queue.php','westy_diag_driver.php','westy_capability_policy.php','westy_automatic_queue.php','automation_alert_age.php','westy_hardware.php','westy_hardware_contract.php','ai_staff.php','westy_stop.php'] as $file) @unlink($temp.'/lib/'.$file);
-    foreach (['queue.sqlite','queue.sqlite-journal','queue.sqlite-wal','queue.sqlite-shm','held-probe.php'] as $file) @unlink($temp.'/'.$file);
+    foreach (['westy_case_log.php', 'repair_recipes.php'] as $file) @unlink($temp.'/lib/'.$file);
+    foreach (['queue.sqlite','queue.sqlite-journal','queue.sqlite-wal','queue.sqlite-shm','held-probe.php','hook.log'] as $file) @unlink($temp.'/'.$file);
     @unlink($temp.'/cron/westy_workflow.php'); @rmdir($temp.'/lib'); @rmdir($temp.'/cron'); @rmdir($temp);
 }

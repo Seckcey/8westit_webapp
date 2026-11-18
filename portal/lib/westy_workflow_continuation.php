@@ -379,6 +379,7 @@ function westy_continuation_can_work(PDO $pdo,array $w,array $intent,?callable $
         tenant_query($pdo,'UPDATE westy_alert_workflows SET remote_version=?,remote_state=?,updated_at=?
             WHERE tenant_id=? AND id=? AND session_id=? AND pending_payload IS NULL AND remote_version<=?',
             [$r['version'],$r['state'],gmdate('Y-m-d H:i:s'),tenant_require(),$w['id'],$w['session_id'],$r['version']]);
+        westy_workflow_log($pdo,'received',$w);
     });
     return westy_continuation_owned($intent,$r);
 }
@@ -474,11 +475,13 @@ function westy_continuation_stop(PDO $pdo,array $intent,array $status,string $re
     if($request['expected_version']!==$status['version'])return ['state'=>'stopped','reason'=>'escalation_reconciliation_required'];
     $r=$sender($outbox['body']);
     if(is_array($r)&&westy_workflow_receipt_valid($request,$r)){
+        westy_workflow_log($pdo,'event',$w,$request);
         westy_continuation_save($pdo,$intent,'escalated',$r);
         mp_active_tenant_write($pdo,tenant_require(),static function()use($pdo,$w,$r):void{
             tenant_query($pdo,'UPDATE westy_alert_workflows SET remote_version=?,remote_state=?,updated_at=?
                 WHERE tenant_id=? AND id=? AND session_id=? AND pending_payload IS NULL AND remote_version<=?',
                 [$r['version'],$r['state'],gmdate('Y-m-d H:i:s'),tenant_require(),$w['id'],$w['session_id'],$r['version']]);
+            westy_workflow_log($pdo,'received',$w,$r);
         });
     }
     return ['state'=>'stopped','reason'=>$stopped['reason']];

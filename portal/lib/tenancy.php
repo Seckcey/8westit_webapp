@@ -249,6 +249,8 @@ function tenant_scoped_tables(): array
         'westy_alert_workflows',
         'westy_automatic_intake',
         'westy_automatic_queue_origins',
+        'westy_case_log_entries',
+        'westy_case_log_outbox',
         'westy_device_cleanup_stops',
         'westy_device_contacts',
         'westy_diag_sessions',

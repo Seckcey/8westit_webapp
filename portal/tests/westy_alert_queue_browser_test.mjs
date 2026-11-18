@@ -73,7 +73,7 @@ function westy_workflow_available(PDO $pdo):bool{return true;}
 function westy_workflow_managed_admitted(PDO $pdo,array $alert):bool{return false;}
 function westy_workflow_config():array{return ['enabled'=>true,'tenant_slugs'=>['fixture'],'customer_ids'=>['22222222-2222-4222-8222-222222222222'],'agent_ids'=>[10,11]];}
 function westy_workflow_alert(PDO $pdo,int $id):?array{return ['agent_id'=>$id===100?10:11,'tenant_slug'=>'fixture','suite_customer_id'=>'22222222-2222-4222-8222-222222222222'];}
-function westy_workflow_uuid_valid(?string $id):bool{return is_string($id)&&preg_match('/^[a-f0-9-]{36}$/D',$id)===1;}
+require_once __DIR__.'/westy_workflow_policy.php';
 function diag_lock(PDO $pdo,string $scope):?string{return isset($_SERVER['HTTP_X_FIXTURE_BUSY'])?null:$scope;}
 function diag_unlock(PDO $pdo,?string $scope):void{}
 function json_out(array $data,int $status=200):never{http_response_code($status);header('Content-Type: application/json');echo json_encode($data);exit;}
@@ -117,6 +117,8 @@ require_once __DIR__.'/queue-readers.php';
 require_once __DIR__.'/westy_queue_policy.php';
 $p=db();
 $p->exec("INSERT OR IGNORE INTO users VALUES(2,1,'tech',1),(3,2,'admin',1);INSERT OR IGNORE INTO clients VALUES(2,1,'Example Accounting');
+CREATE TABLE IF NOT EXISTS westy_diag_sessions(id INTEGER PRIMARY KEY,tenant_id INTEGER);
+INSERT OR IGNORE INTO westy_diag_sessions VALUES(101,1);
 CREATE TABLE IF NOT EXISTS westy_alert_queues(id TEXT PRIMARY KEY,tenant_id INTEGER,user_id INTEGER,status TEXT,reason TEXT,message TEXT,active_item_id INTEGER,created_at TEXT,updated_at TEXT);
 CREATE TABLE IF NOT EXISTS westy_alert_queue_items(id INTEGER PRIMARY KEY,tenant_id INTEGER,queue_id TEXT,position INTEGER,alert_id INTEGER,agent_id INTEGER,client_id INTEGER,device_name TEXT,alert_message TEXT,status TEXT,reason TEXT,session_id INTEGER,started_at TEXT,finished_at TEXT);
 CREATE TABLE IF NOT EXISTS westy_queue_approvals(id INTEGER PRIMARY KEY,tenant_id INTEGER,item_id INTEGER,kind TEXT,script TEXT,script_sha256 TEXT,reason TEXT,impact TEXT,status TEXT,expires_at TEXT);
@@ -139,7 +141,8 @@ try {
  const queue=await readFile(path.join(portal,'lib','westy_alert_queue.php'),'utf8');
  await writeFile(path.join(root,'lib','queue-readers.php'),'<?php\n'+['westy_queue_get','westy_queue_assert_owner','westy_queue_snapshot','westy_queue_open_for'].map(n=>sourceFunction(queue,n)).join('\n'));
  for(const name of ['render','auth','ai','tenancy','realtime','patch','job_dispatch','westy_failure','westy_diag','westy_workflow','westy_alert_queue','westy_diag_driver']) await writeFile(path.join(root,'lib',name+'.php'),"<?php require_once __DIR__.'/fixture.php';");
- for(const name of ['alert_ignore','work_queue','activity_events','operator_language','freshness','suite_preferences','westy_queue_policy']) await copyFile(path.join(portal,'lib',name+'.php'),path.join(root,'lib',name+'.php'));
+ for(const name of ['alert_ignore','work_queue','activity_events','operator_language','freshness','suite_preferences','westy_queue_policy',
+   'westy_case_log','westy_workflow_learning','westy_workflow_policy','endpoint_shell_policy','repair_recipes']) await copyFile(path.join(portal,'lib',name+'.php'),path.join(root,'lib',name+'.php'));
  for(const name of ['work_queue','westy_queue','westy_diag']) await copyFile(path.join(portal,'public',name+'.php'),path.join(root,'public',name+'.php'));
  await copyFile(path.join(portal,'public','api','assistant_queue.php'),path.join(root,'public','api','assistant_queue.php'));
  await copyFile(path.join(portal,'public','api','assistant_diag.php'),path.join(root,'public','api','assistant_diag.php'));
