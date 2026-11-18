@@ -67,7 +67,7 @@ $newCase=static function() use ($p,$customer): array {
     static $id=0; ++$id;
     $p->exec('UPDATE agents SET last_seen_at=UTC_TIMESTAMP() WHERE id=1');
     if ($id>1) {
-        $p->exec("UPDATE automation_run_outcomes SET created_at=UTC_TIMESTAMP()-INTERVAL 1 DAY WHERE created_at>=UTC_DATE()");
+        $p->exec("UPDATE automation_run_outcomes SET created_at=UTC_TIMESTAMP()-INTERVAL 1 DAY WHERE created_at>=UTC_TIMESTAMP()-INTERVAL 1 HOUR");
         $p->exec("UPDATE alerts SET status='resolved',resolved_at=UTC_TIMESTAMP() WHERE status='open'");
         $p->prepare("INSERT INTO alerts(id,agent_id,rule_key,metric_key,instance,severity,status,opened_at)
             VALUES(?,1,'svc_running:Spooler','svc_running','Spooler','critical','open',UTC_TIMESTAMP())")->execute([$id]);
@@ -88,6 +88,10 @@ $newCase=static function() use ($p,$customer): array {
 $finishFix=static function(int $job,string $before='Running') use ($p): void {
     check(repair_execution_claim($p,$job,1),'original fix delivered');
     $json=json_encode(['name'=>'Spooler','status'=>$before,'start_type'=>'Manual'],JSON_THROW_ON_ERROR);
+    // The fix ends a minute ago so a sample taken now is later. Its outcome row must be older still:
+    // ck_autorunoutcome_times refuses a job that ended before its outcome row was created.
+    $p->prepare("UPDATE automation_run_outcomes o JOIN automation_runs ar ON ar.id=o.automation_run_id
+        SET o.created_at=UTC_TIMESTAMP()-INTERVAL 5 MINUTE WHERE ar.job_id=?")->execute([$job]);
     $p->prepare("UPDATE jobs SET status='error',exit_code=1,picked_at=UTC_TIMESTAMP()-INTERVAL 2 MINUTE,
         finished_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE,output=? WHERE id=?")->execute(['MP-PRESTATE-V1 '.$json,$job]);
 };
