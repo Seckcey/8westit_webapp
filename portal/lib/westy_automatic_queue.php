@@ -5,9 +5,63 @@ require_once __DIR__.'/automation_alert_age.php';
 
 function westy_automatic_rule_supported(string $rule): bool
 {
-    return in_array($rule,['cpu','mem','av_signature_age_days:Microsoft Defender Antivirus'],true)
-        ||preg_match('/^(disk_pct|disk_free_gb):[A-Za-z]:$/D',$rule)===1
-        ||preg_match('/^(svc_running|proc_running):[A-Za-z0-9_.-]{1,128}$/D',$rule)===1;
+    require_once __DIR__.'/westy_routes.php';
+    return westy_route_mode($rule)!==null;
+}
+
+/** Only the first automatic admission starts the 24-hour clock. Later queues may continue it.
+ * Inside the tenant write, current reads include any admission committed while acquiring the lock. */
+function westy_automatic_route_counts(PDO $pdo):array
+{
+    $lock=$pdo->inTransaction()?ai_staff_share_lock($pdo):'';
+    $q=tenant_query($pdo,"SELECT i.agent_id,i.client_id,i.rule_key FROM westy_automatic_queue_origins o
+        JOIN westy_alert_queue_items i ON i.queue_id=o.queue_id AND i.tenant_id=o.tenant_id
+        WHERE o.tenant_id=? AND o.created_at>=? AND NOT EXISTS (
+            SELECT 1 FROM westy_alert_queue_items p JOIN westy_automatic_queue_origins po
+                ON po.queue_id=p.queue_id AND po.tenant_id=p.tenant_id
+            WHERE p.tenant_id=i.tenant_id AND p.alert_id=i.alert_id AND p.id<i.id".$lock.')'.$lock,
+        [tenant_require(),gmdate('Y-m-d H:i:s',time()-86400)]);
+    $counts=['tenant'=>0,'clients'=>[],'devices'=>[]];
+    foreach($q as $row){
+        if(westy_route_diagnose_only($row['rule_key'])){
+            westy_automatic_count_case($counts,(int)$row['client_id'],(int)$row['agent_id'],$row['rule_key']);
+        }
+    }
+    return $counts;
+}
+
+function westy_automatic_count_case(array &$counts,int $client,int $agent,string $rule):void
+{
+    $rule=strtolower($rule); // Windows log names and the stored alert key are case-insensitive.
+    ++$counts['tenant'];
+    $counts['clients'][$client]=($counts['clients'][$client]??0)+1;
+    $counts['devices'][$agent][$rule]=($counts['devices'][$agent][$rule]??0)+1;
+}
+
+/** The preview and the locked selection each build a fresh budget, including this tick's picks. */
+function westy_automatic_route_admit(PDO $pdo,array $context,?bool $continuation,?array &$budget):bool
+{
+    $rule=(string)$context['alert']['rule_key'];
+    if(!westy_route_diagnose_only($rule))return true;
+    $budget??=['caps'=>ai_staff_diagnose_only_caps(),'counts'=>null];
+    $caps=$budget['caps'];
+    if(in_array(0,$caps,true))return false;
+    if($continuation===null){
+        $continuation=tenant_query($pdo,'SELECT i.id FROM westy_alert_queue_items i
+            JOIN westy_automatic_queue_origins o ON o.tenant_id=i.tenant_id AND o.queue_id=i.queue_id
+            WHERE i.tenant_id=? AND i.agent_id=? AND i.alert_id=? LIMIT 1',
+            [tenant_require(),$context['agent']['id'],$context['alert']['id']])->fetchColumn()!==false;
+    }
+    if($continuation)return true;
+    $client=(int)$context['agent']['client_id'];
+    $agent=(int)$context['agent']['id'];
+    $budget['counts']??=westy_automatic_route_counts($pdo);
+    $counts=&$budget['counts'];
+    if($counts['tenant'] >= $caps['diagnose_only_tenant_day']
+        || ($counts['clients'][$client]??0) >= $caps['diagnose_only_client_day']
+        || ($counts['devices'][$agent][strtolower($rule)]??0) >= $caps['diagnose_only_device_rule_day'])return false;
+    westy_automatic_count_case($counts,$client,$agent,$rule);
+    return true;
 }
 
 /** 0 is a new alert; a positive id is an untouched, never-started predecessor.
@@ -80,11 +134,13 @@ function westy_automatic_queue_start_scoped(PDO $pdo): ?array
         ORDER BY al.id LIMIT 50",[tenant_require(),tenant_require(),$state['after_alert_id'],automation_alert_age_cutoff(),tenant_require(),tenant_require()])->fetchAll(PDO::FETCH_COLUMN);
     $ids=[];
     $cursor=0;
+    $budget=null;
     foreach($candidates as $id){
         $cursor=(int)$id;
         $context=westy_queue_alert($pdo,(int)$id);
         if(!$context||!automation_alert_age_eligible($context['alert'])||!westy_adaptive_intake_ready($pdo,$context['agent'])||!westy_automatic_rule_supported((string)$context['alert']['rule_key'])
-            ||westy_queue_readiness($pdo,$context,true)!==[])continue;
+            ||westy_queue_readiness($pdo,$context,true)!==[]
+            ||!westy_automatic_route_admit($pdo,$context,null,$budget))continue;
         $ids[]=(int)$id;if(count($ids)>=20)break;
     }
     // Persist forward progress even when this page has no ready items. At the end
@@ -100,12 +156,13 @@ function westy_automatic_queue_start_scoped(PDO $pdo): ?array
         $uid=$sponsor?(int)$sponsor['user_id']:(int)tenant_query($pdo,"SELECT id FROM users WHERE tenant_id=? AND is_active=1 AND role='admin' ORDER BY id LIMIT 1 FOR UPDATE",[tenant_require()])->fetchColumn();
         if($uid<1)return null;
         $mode=$sponsor?'sponsored':'propose';
-        $ready=[];$predecessors=[];
+        $ready=[];$predecessors=[];$budget=null;
         foreach($ids as $id){
             $context=westy_queue_alert($pdo,$id);
-            if(!$context||!automation_alert_age_eligible($context['alert'])||!westy_adaptive_intake_ready($pdo,$context['agent'])||westy_queue_readiness($pdo,$context)!==[])continue;
+            if(!$context||!automation_alert_age_eligible($context['alert'])||!westy_adaptive_intake_ready($pdo,$context['agent'])
+                ||!westy_automatic_rule_supported((string)$context['alert']['rule_key'])||westy_queue_readiness($pdo,$context)!==[])continue;
             $previous=westy_automatic_queue_predecessor($pdo,$context,$uid);
-            if($previous===false)continue;
+            if($previous===false||!westy_automatic_route_admit($pdo,$context,$previous>0,$budget))continue;
             $ready[]=$id;
             if($previous>0)$predecessors[$id]=$previous;
         }

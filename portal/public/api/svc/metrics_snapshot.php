@@ -107,7 +107,7 @@ foreach ($items as $it) {
                     if ($n >= 200) break;                       // cap rows per agent per snapshot
                     if (!is_array($sp)) continue;
                     $k = (string)($sp['k'] ?? '');
-                    if (!preg_match('/^[a-z][a-z0-9_]{0,39}$/', $k)) continue;
+                    if (!alert_device_series_key_allowed($k)) continue;
                     if (!isset($sp['v']) || !is_numeric($sp['v'])) continue;
                     $v = (float)$sp['v'];
                     if (!is_finite($v)) continue;

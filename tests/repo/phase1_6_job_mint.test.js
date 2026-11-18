@@ -182,6 +182,11 @@ const RAW_INSERT_ALLOWLIST = new Set([
   // Legacy reconciliation must seed already-delivered jobs, which cannot be minted through
   // the live queue. This CLI suite creates a new synthetic MySQL schema and copied config.
   'portal/tests/repair_execution_mysql_test.php',
+  // Runs inside that same disposable schema. It seeds one second job for the daily-cap check, which
+  // the live queue would refuse while the first repair job is still held.
+  'portal/tests/repair_prestate_mysql_test.php',
+  // In-memory SQLite only, no portal bootstrap: one job row whose payload the recipe matcher reads.
+  'portal/tests/repair_prestate_test.php',
   // Included only by that guarded disposable suite; seeds a historical unknown, never a live job.
   'portal/tests/manual_admin_command_mysql_cases.php',
   // Native ownership tests seed an already-running Windows job in a scratch MySQL schema

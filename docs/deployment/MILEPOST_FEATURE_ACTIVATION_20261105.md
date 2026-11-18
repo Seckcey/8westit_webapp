@@ -163,6 +163,7 @@ Weekly schedule 6 retains approved fingerprint
 `7d2bd566db6903999da6c3716f592a24e8d995472655109cd064324e4c46a069`
 and script hash
 `4f5215dac4bf8b3e04403d4d84a672855d23b8c06665fb6efee03a06c012eda5`.
+This digest identifies the version observed on November 5. The weekly maintenance runbook lists the S12 replacement and its approval steps.
 The signed-in page and canonical readback agree it is on and approved. The first
 draft inventory reader omitted the schedule name needed by the canonical
 fingerprint and falsely reported a stale review; the corrected v4 reader uses

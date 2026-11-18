@@ -40,6 +40,73 @@ function Read-PerformanceRow($item, [string[]]$names) {
 } | ConvertTo-Json -Depth 4 -Compress
 PS,
         'database_services' => 'Get-Service | Where-Object { $_.Name -like "MSSQL*" -or $_.Name -like "SQLAgent*" -or $_.Name -eq "SQLSERVERAGENT" -or $_.Name -like "postgres*" -or $_.Name -like "mysql*" -or $_.Name -like "MariaDB*" } | Select-Object -First 30 Name,Status,StartType | ConvertTo-Json -Compress',
+        'event_log_errors' => <<<'PS'
+$ErrorActionPreference = 'Stop'
+function Read-EventText([string]$value, [int]$limit) {
+    $value = $value -replace '[\p{Cc}\p{Zl}\p{Zp}]+', ' '
+    $value.Substring(0, [Math]::Min($value.Length, $limit))
+}
+$since = (Get-Date).AddDays(-1)
+$unreadable = @()
+$events = @(foreach ($log in @('System','Application')) {
+    try {
+        Get-WinEvent -FilterHashtable @{LogName=$log; Level=1,2; StartTime=$since} -MaxEvents 256
+    } catch {
+        if ($_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*') { $unreadable += @($log) }
+    }
+})
+foreach ($log in $unreadable) { "Could not read the $log log." }
+'Counts among the newest 256 critical or error events per log in the last 24 hours'
+$events | Group-Object LogName,ProviderName,Id |
+    Sort-Object Count -Descending | Select-Object -First 20 | ForEach-Object {
+        $e = $_.Group[0]
+        '{0} | {1} | {2} | {3}' -f $_.Count,$e.LogName,(Read-EventText $e.ProviderName 64),$e.Id
+    }
+'Newest events (UTC)'
+$events | Sort-Object TimeCreated -Descending | Select-Object -First 10 | ForEach-Object {
+    $e = $_
+    try { $message = Read-EventText $e.Message 300 } catch { $message = 'Message unavailable' }
+    '{0:u} | {1} | {2} | {3} | {4}' -f $e.TimeCreated.ToUniversalTime(),$e.LogName,(Read-EventText $e.ProviderName 64),$e.Id,$message
+}
+PS,
+        'agent_update' => <<<'PS'
+$ErrorActionPreference = 'Stop'
+try {
+    $service = Get-Service -Name EightWestAgent
+    'Milepost service: {0}, start type: {1}' -f $service.Status,$service.StartType
+} catch { 'Milepost service information unavailable' }
+try {
+    $programs = $env:ProgramW6432
+    if (!$programs) { $programs = $env:ProgramFiles }
+    $exe = [IO.Path]::Combine($programs,'8 West IT\Agent\EightWestAgent.exe')
+    $version = [Reflection.AssemblyName]::GetAssemblyName($exe).Version
+    'Installed agent version: {0}.{1}.{2}' -f $version.Major,$version.Minor,$version.Build
+} catch { 'Installed agent version unavailable' }
+try {
+    $task = Get-ScheduledTask -TaskPath '\' -TaskName EightWestAgentUpdate
+    'Agent update task: {0}' -f $task.State
+} catch { 'Agent update task absent or unavailable' }
+try {
+    $disk = Get-CimInstance Win32_LogicalDisk -Filter ("DeviceID='{0}'" -f $env:SystemDrive)
+    if ($null -eq $disk.FreeSpace) { throw 'Unavailable' }
+    'System drive free space: {0:N1} GB' -f ($disk.FreeSpace / 1GB)
+} catch { 'System drive free space unavailable' }
+try {
+    $cbs = Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending'
+    $wu = Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired'
+    'Restart pending: {0}' -f ($cbs -or $wu)
+} catch { 'Restart status unavailable' }
+try {
+    $log = [IO.Path]::Combine($env:ProgramData,'8WestIT\Agent\agent.log')
+    'Last 30 entries in the agent log used by the updater'
+    Get-Content -LiteralPath $log -Encoding UTF8 -Tail 30 | ForEach-Object {
+        $line = ([string]$_) -replace '[\p{Cc}\p{Zl}\p{Zp}]+', ' '
+        $line = $line.Substring(0, [Math]::Min($line.Length, 300))
+        while ([Text.Encoding]::UTF8.GetByteCount($line) -gt 400) { $line = $line.Substring(0, $line.Length - 1) }
+        $line
+    }
+} catch { 'Agent update log unavailable' }
+PS,
     ];
 }
 

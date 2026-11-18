@@ -11,7 +11,9 @@
  *      with exponential backoff and a per-delivery attempt cap. Detection only ENQUEUES; this is
  *      the only place mail is sent, so a slow mail server never touches the metrics hot path.
  *   3) Drain the separate SNMP network-alert outbox when its independent exact gate is on. These
- *      rows never inherit endpoint maintenance, reminder, dependency, automation, or ticket hooks.
+ *      rows never inherit endpoint maintenance, reminder, dependency or automation hooks. Their
+ *      `svc` channel is the only way a network incident becomes a helpdesk ticket, and it passes
+ *      the same admission, pause and mute checks as their email and webhook channels.
  *
  * CLI-ONLY (refuses any web request) — it takes no auth and must never be reachable over HTTP.
  * Endpoint work is gated by config.php `alerts.enabled`; a disabled pass still terminalizes any
@@ -182,6 +184,65 @@ function mp_alert_dispatch_candidate(
     );
 }
 
+/**
+ * Deliver one admitted `svc` row. The incident's ticket event is frozen into the signed helpdesk
+ * outbox and the delivery row is settled in the caller's tenant transaction, so neither can exist
+ * without the other. "sent" means that outbox now owns the event: cron/svc_dispatch.php posts it
+ * and retries from there. A ticket that cannot be built is settled as failed, never thrown: a
+ * throw would roll back, leave the row pending, and stop this tenant's pass at it every minute.
+ */
+function mp_network_dispatch_ticket(
+    PDO $pdo, int $tenantId, int $deliveryId, int $incidentId, string $event, bool $rules
+): string {
+    if (!$pdo->inTransaction() || $tenantId !== tenant_require())
+        throw new TenantLifecycleInvalid('Network ticket delivery requires its tenant transaction');
+    $settle = $rules
+        ? tenant_prepare($pdo, "UPDATE network_rule_deliveries SET status=?,sent_at=?,attempts=attempts+?,last_error=?
+              WHERE tenant_id=? AND id=? AND status='pending'", $tenantId)
+        : tenant_prepare($pdo, "UPDATE network_alert_deliveries SET status=?,sent_at=?,attempts=attempts+?,last_error=?
+              WHERE tenant_id=? AND id=? AND status='pending'", $tenantId);
+    $finish = static function (string $status, string $error = '') use ($settle, $tenantId, $deliveryId): string {
+        $settle->execute([$status, $status === 'sent' ? gmdate('Y-m-d H:i:s') : null,
+            $status === 'skipped' ? 0 : 1, $error, $tenantId, $deliveryId]);
+        if ($settle->rowCount() !== 1) throw new RuntimeException('Network ticket delivery lost its pending row');
+        return $status;
+    };
+    if (!snmp_network_ticket_enabled($pdo)) return $finish('skipped', 'Ticket delivery is disabled');
+
+    $query = $rules
+        ? tenant_prepare($pdo, 'SELECT ra.id,ra.severity,ra.opened_at,ra.resolved_at,ra.rule_kind,ra.direction,ra.if_index,
+                  ra.opened_value,ra.threshold_snapshot,nd.sys_name,c.name AS client_name,c.suite_customer_id,
+                  (SELECT da.ip_address FROM network_device_addresses da
+                    WHERE da.tenant_id=ra.tenant_id AND da.device_id=ra.device_id
+                    ORDER BY da.is_primary DESC,da.id LIMIT 1) AS ip_address
+             FROM network_rule_alerts ra
+             JOIN network_devices nd ON nd.tenant_id=ra.tenant_id AND nd.id=ra.device_id
+             JOIN clients c ON c.tenant_id=nd.tenant_id AND c.id=nd.client_id
+            WHERE ra.tenant_id=? AND ra.id=?', $tenantId)
+        : tenant_prepare($pdo, 'SELECT na.id,na.severity,na.opened_at,na.resolved_at,na.last_failure_code,
+                  na.last_consecutive_failures,nd.sys_name,c.name AS client_name,c.suite_customer_id,
+                  (SELECT nda.ip_address FROM network_device_addresses nda
+                    WHERE nda.tenant_id=na.tenant_id AND nda.device_id=na.device_id
+                    ORDER BY nda.is_primary DESC,nda.id LIMIT 1) AS ip_address
+             FROM network_alerts na
+             JOIN network_devices nd ON nd.tenant_id=na.tenant_id AND nd.id=na.device_id
+             JOIN clients c ON c.tenant_id=nd.tenant_id AND c.id=nd.client_id
+            WHERE na.tenant_id=? AND na.id=?', $tenantId);
+    $query->execute([$tenantId, $incidentId]);
+    $row = $query->fetch();
+    $source = $rules ? 'network_rule_alert' : 'network_alert';
+    $wireEvent = ['open' => 'opened', 'resolve' => 'resolved'][$event] ?? '';
+    $payload = is_array($row) ? svc_build_network_payload($source, $row, $wireEvent) : null;
+    $json = $payload === null ? false : json_encode($payload, JSON_UNESCAPED_SLASHES);
+    if ($json === false) return $finish('failed', 'Ticket data was not valid');
+    tenant_query($pdo,
+        'INSERT INTO svc_outbox (tenant_id,source,alert_id,event,payload_json,max_attempts,next_attempt_at)
+         VALUES (?,?,?,?,?,?,?)',
+        [$tenantId, $source, $incidentId, $wireEvent, $json, SVC_MAX_ATTEMPTS_DEFAULT, gmdate('Y-m-d H:i:s')],
+        $tenantId);
+    return $finish('sent');
+}
+
 /** Lock, deliver, and update one SNMP network-alert outbox row under the tenant lifecycle lock. */
 function mp_network_alert_dispatch_candidate(
     PDO $pdo,
@@ -203,7 +264,7 @@ function mp_network_alert_dispatch_candidate(
         ): ?string {
             $lock = tenant_prepare(
                 $transactionPdo,
-                "SELECT d.id,d.attempts FROM network_alert_deliveries d
+                "SELECT d.id,d.attempts,d.network_alert_id,d.event,d.channel,d.target FROM network_alert_deliveries d
                   WHERE d.id=? AND d.tenant_id=? AND d.status='pending'
                     AND (d.next_try_at IS NULL OR d.next_try_at<=?) FOR UPDATE",
                 $tenantId
@@ -211,13 +272,17 @@ function mp_network_alert_dispatch_candidate(
             $lock->execute([(int)$candidate['id'],$tenantId,$now]);
             $current=$lock->fetch();
             if(!is_array($current))return null;
+            // The locked row, not the earlier unlocked scan, names the incident, event and channel.
+            $candidate=$current+$candidate;
 
             $admitted=snmp_network_delivery_admitted($transactionPdo,$tenantId,(int)$candidate['network_alert_id'],
-                (string)$candidate['event'],false,$admission,new DateTimeImmutable($now,new DateTimeZone('UTC')));
+                (string)$candidate['event'],false,$admission,new DateTimeImmutable($now,new DateTimeZone('UTC')),
+                (string)$candidate['channel']);
             if($admitted===null){
                 $hold=tenant_prepare($transactionPdo,"UPDATE network_alert_deliveries SET next_try_at=?,
-                    last_error='SNMP admission temporarily unreadable' WHERE tenant_id=? AND id=? AND status='pending'",$tenantId);
+                    last_error=? WHERE tenant_id=? AND id=? AND status='pending'",$tenantId);
                 $hold->execute([(new DateTimeImmutable($now,new DateTimeZone('UTC')))->modify('+60 seconds')->format('Y-m-d H:i:s'),
+                    $candidate['channel']==='svc'?'Waiting for SNMP admission or for the ticket opening':'SNMP admission temporarily unreadable',
                     $tenantId,(int)$candidate['id']]);return 'held';
             }
             if($admitted===false){
@@ -230,6 +295,9 @@ function mp_network_alert_dispatch_candidate(
             if($muteReason!==null){$skip=tenant_prepare($transactionPdo,
                 "UPDATE network_alert_deliveries SET status='skipped',last_error=? WHERE id=? AND tenant_id=? AND status='pending'",$tenantId);
                 $skip->execute([$muteReason,(int)$candidate['id'],$tenantId]);return'skipped';}
+
+            if($candidate['channel']==='svc')return mp_network_dispatch_ticket($transactionPdo,$tenantId,
+                (int)$candidate['id'],(int)$candidate['network_alert_id'],(string)$candidate['event'],false);
 
             [$subject,$body]=snmp_network_alert_email_render($candidate,(string)$candidate['event'],$base);
             $channel=(string)$candidate['channel'];$err=null;$ok=false;
@@ -306,17 +374,21 @@ function mp_network_rule_dispatch_candidate(
     $maxTry=max(1,min(1000,$maxTry));
     return mp_active_tenant_write($pdo,$tenantId,
         static function(PDO$tx)use($tenantId,$candidate,$now,$maxTry,$base,$webhookSender,$mailSender,$admission):?string{
-            $lock=tenant_prepare($tx,"SELECT id,attempts FROM network_rule_deliveries
+            $lock=tenant_prepare($tx,"SELECT id,attempts,network_rule_alert_id,event,channel,target FROM network_rule_deliveries
                 WHERE id=? AND tenant_id=? AND status='pending'
                   AND (next_try_at IS NULL OR next_try_at<=?) FOR UPDATE",$tenantId);
             $lock->execute([(int)$candidate['id'],$tenantId,$now]);$current=$lock->fetch();
             if(!is_array($current))return null;
+            // The locked row, not the earlier unlocked scan, names the incident, event and channel.
+            $candidate=$current+$candidate;
             $admitted=snmp_network_delivery_admitted($tx,$tenantId,(int)$candidate['network_rule_alert_id'],
-                (string)$candidate['event'],true,$admission,new DateTimeImmutable($now,new DateTimeZone('UTC')));
+                (string)$candidate['event'],true,$admission,new DateTimeImmutable($now,new DateTimeZone('UTC')),
+                (string)$candidate['channel']);
             if($admitted===null){
                 $hold=tenant_prepare($tx,"UPDATE network_rule_deliveries SET next_try_at=?,
-                    last_error='SNMP admission temporarily unreadable' WHERE tenant_id=? AND id=? AND status='pending'",$tenantId);
+                    last_error=? WHERE tenant_id=? AND id=? AND status='pending'",$tenantId);
                 $hold->execute([(new DateTimeImmutable($now,new DateTimeZone('UTC')))->modify('+60 seconds')->format('Y-m-d H:i:s'),
+                    $candidate['channel']==='svc'?'Waiting for SNMP admission or for the ticket opening':'SNMP admission temporarily unreadable',
                     $tenantId,(int)$candidate['id']]);return 'held';
             }
             if($admitted===false){
@@ -328,6 +400,8 @@ function mp_network_rule_dispatch_candidate(
             if($muteReason!==null){$skip=tenant_prepare($tx,"UPDATE network_rule_deliveries SET status='skipped',last_error=?
                 WHERE id=? AND tenant_id=? AND status='pending'",$tenantId);
                 $skip->execute([$muteReason,(int)$candidate['id'],$tenantId]);return'skipped';}
+            if($candidate['channel']==='svc')return mp_network_dispatch_ticket($tx,$tenantId,
+                (int)$candidate['id'],(int)$candidate['network_rule_alert_id'],(string)$candidate['event'],true);
             [$subject,$body]=snmp_network_rule_email_render($candidate,(string)$candidate['event'],$base);
             $channel=(string)$candidate['channel'];$err=null;$ok=false;
             try{
@@ -644,7 +718,8 @@ foreach ($rows as $candidate) {
 $line("outbox: sent={$sent} retry={$retry} failed={$failed} held={$held} skipped={$skipped} (scanned=" . count($rows) . ')');
 
 /* ── 2b) Drain the separate SNMP network-device delivery outbox. No agent maintenance,
-          dependency, automation, or service-ticket semantics are inherited here. ──────────── */
+          dependency or automation semantics are inherited here. A helpdesk ticket is written
+          only for an admitted `svc` row, never from evaluation or incident insert. ─────────── */
 if ($networkAlertsOn) {
     $networkSel=tenant_prepare($pdo,
         "SELECT d.id,d.network_alert_id,d.event,d.channel,d.target,d.attempts,
@@ -686,7 +761,8 @@ if ($networkAlertsOn) {
 }
 
 /* ── 2c) Drain typed exact-interface rule deliveries. This family is directly tenant-owned and
-          deliberately inherits no endpoint maintenance, dependency, automation, or ticket path. ── */
+          deliberately inherits no endpoint maintenance, dependency or automation path. Its
+          admitted `svc` rows are the only way a rule incident becomes a helpdesk ticket. ──────── */
 if($networkRulesOn){
     $ruleSel=tenant_prepare($pdo,"SELECT rd.id,rd.network_rule_alert_id,rd.event,rd.channel,rd.target,rd.attempts,
             ra.device_id,ra.if_index,ra.rule_kind,ra.direction,ra.severity,ra.message,ra.opened_at,ra.resolved_at,

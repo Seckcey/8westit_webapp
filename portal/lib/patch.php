@@ -27,12 +27,41 @@ function patch_scan_interval_hours(): int
     return max(1, (int)($p['scan_interval_hours'] ?? 8));
 }
 
+/** The same definition drives both the stored count and the age threshold. */
+function patch_critical_update(array $item): bool
+{
+    return strtolower((string)($item['severity'] ?? '')) === 'critical'
+        || str_contains(strtolower((string)($item['classification'] ?? '')), 'security');
+}
+
+/** A stored "since" stamp is exact UTC 'Y-m-d H:i:s' and not in the future. Anything else is no stamp. */
+function patch_seen_time(mixed $value, int $now): ?int
+{
+    if (!is_string($value) || strlen($value) !== 19) return null;
+    $at = DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $value, new DateTimeZone('UTC'));
+    return $at && $at->format('Y-m-d H:i:s') === $value && $at->getTimestamp() <= $now ? $at->getTimestamp() : null;
+}
+
+/** When a condition that also held on the previous scan began. A condition that is new, or whose
+ *  stored start is unusable, begins now. Only the server's own stamp is read; the device has none. */
+function patch_pending_since(bool $heldBefore, mixed $storedSince, int $now): string
+{
+    return $heldBefore && patch_seen_time($storedSince, $now) !== null ? $storedSince : gmdate('Y-m-d H:i:s', $now);
+}
+
 /**
- * Validate + upsert one agent's Windows Update scan report.
- * $scan (decoded agent JSON): { pending:[{kb,title,classification,severity,reboot_required}],
- *                               reboot_pending:bool, compliance_pct?:number }.
+ * Build the stored row from this scan and the previous server row.
+ *
+ * S11 ages two conditions per computer: "a critical or security update is pending" and "a restart
+ * is pending". Each clock starts on the first scan that shows the condition, runs while every
+ * later scan still shows it, and clears on a scan that does not. The clock belongs to the computer,
+ * not to the update, on purpose: Windows replaces each month's cumulative update with a new KB, so
+ * a per-update clock would restart every month on exactly the computers that never patch. A
+ * computer that does install its updates has a scan with none pending, and that scan resets it.
+ *
+ * $trackAge is false only on a database that does not have the two "since" columns yet.
  */
-function patch_upsert_status(int $agentId, array $scan): void
+function patch_scan_snapshot(array $scan, array $previous, int $now, bool $trackAge = true): array
 {
     $pending = (isset($scan['pending']) && is_array($scan['pending'])) ? $scan['pending'] : [];
     $clean = []; $critical = 0; $n = 0;
@@ -46,9 +75,7 @@ function patch_upsert_status(int $agentId, array $scan): void
             'severity'       => mb_substr((string)($u['severity'] ?? ''), 0, 24),
             'reboot'         => !empty($u['reboot_required']),
         ];
-        if (strtolower($item['severity']) === 'critical' || strpos(strtolower($item['classification']), 'security') !== false) {
-            $critical++;
-        }
+        if (patch_critical_update($item)) $critical++;
         $clean[] = $item; $n++;
     }
     $count  = count($clean);
@@ -63,14 +90,57 @@ function patch_upsert_status(int $agentId, array $scan): void
         $compliance = 100.0;
     }
 
-    db()->prepare(
-        'INSERT INTO agent_patch_status
-            (agent_id, last_scan_at, compliance_pct, pending_count, critical_count, reboot_pending, pending_json)
-         VALUES (?, NOW(), ?, ?, ?, ?, ?)
-         ON DUPLICATE KEY UPDATE last_scan_at=NOW(), compliance_pct=VALUES(compliance_pct),
-           pending_count=VALUES(pending_count), critical_count=VALUES(critical_count),
-           reboot_pending=VALUES(reboot_pending), pending_json=VALUES(pending_json)'
-    )->execute([$agentId, $compliance, $count, $critical, $reboot, json_encode($clean, JSON_UNESCAPED_SLASHES)]);
+    $row = ['last_scan_at' => gmdate('Y-m-d H:i:s', $now), 'compliance_pct' => $compliance, 'pending_count' => $count,
+        'critical_count' => $critical, 'reboot_pending' => $reboot,
+        'pending_json' => json_encode($clean, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)];
+    if ($trackAge) {
+        $row['critical_pending_since'] = $critical > 0
+            ? patch_pending_since((int)($previous['critical_count'] ?? 0) > 0, $previous['critical_pending_since'] ?? null, $now) : null;
+        $row['reboot_pending_since'] = $reboot
+            ? patch_pending_since(!empty($previous['reboot_pending']), $previous['reboot_pending_since'] ?? null, $now) : null;
+    }
+    return $row;
+}
+
+/** Whole elapsed UTC days for the two S11 alert metrics. A condition that does not hold, or has no
+ *  usable start, is zero: the first scan after the migration starts every clock at zero. */
+function patch_age_metrics(array $status, int $now): array
+{
+    $days = static function (bool $holds, mixed $since) use ($now): int {
+        $at = $holds ? patch_seen_time($since, $now) : null;
+        return $at === null ? 0 : intdiv($now - $at, 86400);
+    };
+    return [
+        'win_updates_critical_pending_days' => $days((int)($status['critical_count'] ?? 0) > 0, $status['critical_pending_since'] ?? null),
+        'win_reboot_pending_days' => $days(!empty($status['reboot_pending']), $status['reboot_pending_since'] ?? null),
+    ];
+}
+
+/**
+ * Validate + upsert one agent's Windows Update scan report.
+ * $scan (decoded agent JSON): { pending:[{kb,title,classification,severity,reboot_required}],
+ *                               reboot_pending:bool, compliance_pct?:number }.
+ * The previous row is read under a lock so two reports cannot both restart a clock.
+ */
+function patch_upsert_status(int $agentId, array $scan): void
+{
+    $tenant = tenant_require();
+    mp_active_tenant_write(db(), $tenant, static function (PDO $pdo) use ($agentId,$scan,$tenant): void {
+        // Lock the parent even on the first scan, when there is no patch row yet.
+        $q = $pdo->prepare('SELECT a.id, s.* FROM agents a LEFT JOIN agent_patch_status s ON s.agent_id=a.id
+            WHERE a.id=? AND a.tenant_id=? FOR UPDATE');
+        $q->execute([$agentId,$tenant]);
+        $previous = $q->fetch(PDO::FETCH_ASSOC);
+        if (!$previous) throw new TenantLifecycleInvalid('Update report device ownership changed');
+        $row = patch_scan_snapshot($scan, $previous, time(),
+            array_key_exists('critical_pending_since', $previous) && array_key_exists('reboot_pending_since', $previous));
+        // Column names come exclusively from patch_scan_snapshot's fixed server schema.
+        $columns = array_keys($row);
+        $assign = array_map(static fn(string $name): string => "$name=VALUES($name)", $columns);
+        $values = array_fill(0, count($columns)+1, '?');
+        $pdo->prepare('INSERT INTO agent_patch_status (agent_id,'.implode(',', $columns).') VALUES ('.implode(',', $values)
+            .') ON DUPLICATE KEY UPDATE '.implode(',', $assign))->execute([$agentId,...array_values($row)]);
+    });
 }
 
 /** Latest patch status for one agent, or null. Tolerant of a pre-migration DB. */
@@ -78,10 +148,9 @@ function patch_status(int $agentId): ?array
 {
     try {
         $st = db()->prepare(
-            'SELECT agent_id, last_scan_at, compliance_pct, pending_count, critical_count, reboot_pending, pending_json
-               FROM agent_patch_status WHERE agent_id=?'
+            'SELECT s.* FROM agent_patch_status s JOIN agents a ON a.id=s.agent_id WHERE a.tenant_id=? AND s.agent_id=?'
         );
-        $st->execute([$agentId]);
+        $st->execute([tenant_require(), $agentId]);
         return $st->fetch() ?: null;
     } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "never scanned"
     catch (Throwable $e) { return null; }
