@@ -82,7 +82,7 @@ function westy_repair_rollback_reasons(): array
         'undo_not_approved'=>'Nothing was undone: the undo script is not imported and approved.',
         'not_allowed_now'=>'Nothing was undone: Westy is not allowed to act on this computer right now.',
         'not_started_in_time'=>'The undo did not start in time. Check the service by hand.',
-        'undo_done'=>'The undo ran: the service was started again, as it was before the fix.',
+        'undo_done'=>'The undo ran and the service reported Running.',
         'undo_failed'=>'The undo ran and did not succeed. Check the service by hand.',
         'undo_expired'=>'The undo was not delivered to the computer. Check the service by hand.',
         'undo_no_result'=>'The undo was handed to the computer and reported no result. Check the service by hand.',

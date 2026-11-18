@@ -2,6 +2,8 @@
 /** Real repair dispatch, polling claim, outcome ledger and outbox in the disposable MySQL fixture. */
 declare(strict_types=1);
 $policyQueue=in_array('--policy-queue',$argv,true);
+// With --policy-queue: the fix was approved by a person on a card, and the run ends when the undo is refused.
+$cardApproved=$policyQueue && in_array('--card-approved',$argv,true);
 if ($policyQueue) define('WESTY_QUEUE_TEST_BOOTSTRAP',true);
 define('WESTY_PRESTATE_TEST_BOOTSTRAP',true);
 require __DIR__.'/repair_execution_mysql_test.php';
@@ -115,6 +117,37 @@ if ($policyQueue) {
         return ai_staff_defer_role_lock($p,static fn()=>ai_staff_job_scope($p,1,
             static fn()=>repair_execution_rollback_material($p,1,1,$run)));
     };
+    // What approving the fix on a card leaves behind: one consumed recipe approval bound to the fix's job.
+    $card=static function() use ($p,$run): void {
+        $q=$p->prepare("INSERT INTO westy_queue_approvals(tenant_id,item_id,session_id,kind,subject_id,script,script_sha256,policy_sha256,
+            approval_fingerprint,reason,impact,status,expires_at,decided_by,decided_at,job_id)
+            SELECT 1,1,1,'recipe',ar.automation_id,j.payload,SHA2(j.payload,256),REPEAT('0',64),REPEAT('0',64),'Synthetic card',
+                'Synthetic impact','consumed',UTC_TIMESTAMP()+INTERVAL 1 HOUR,1,UTC_TIMESTAMP(),j.id
+            FROM automation_runs ar JOIN jobs j ON j.id=ar.job_id AND j.agent_id=ar.agent_id WHERE ar.id=?");
+        $q->execute([$run]);
+        check($q->rowCount()===1,'synthetic card is bound to the original fix');
+    };
+    if ($cardApproved) {
+        $card(); $before=$jobs(); $step($w);
+        $r=$attempt($w);
+        check($r['state']==='failed' && $r['rollback_state']==='unavailable' && $r['rollback_reason']==='not_allowed_now'
+            && $r['rollback_job_id']===null && $jobs()===$before && $session($w)['status']==='error'
+            && $note($w)['summary']===$ordinary.' '.$reasons['not_allowed_now'],
+            'a fix approved on a card ends unavailable, with no undo job');
+        echo "PASS repair rollback after a card-approved fix ($pass checks)\n";
+        return;
+    }
+    $isolated(static function() use ($checkGate): void {
+        check(isset($checkGate()['body']),'the unchanged case is eligible for its undo');
+    });
+    $isolated(static function() use ($card,$checkGate): void {
+        $card();
+        check(($checkGate()['reason']??null)==='not_allowed_now','a fix approved on a card gets no undo at reservation');
+    });
+    $isolated(static function() use ($p,$checkGate): void {
+        $p->exec("UPDATE client_autonomy_policies SET level_c1='auto_notify' WHERE tenant_id=1 AND client_id=1");
+        check(($checkGate()['reason']??null)==='not_allowed_now','auto_notify cannot run this fix with no card, so it permits no undo');
+    });
     foreach (["UPDATE westy_alert_queue_items SET session_id=NULL WHERE id=1",
         "UPDATE westy_alert_queues SET active_item_id=NULL WHERE active_tenant=1",
         "UPDATE westy_alert_queues SET status='paused' WHERE active_tenant=1"] as $mutation) {
@@ -131,6 +164,10 @@ if ($policyQueue) {
     $isolated(static function() use ($p,$undo): void {
         $p->exec("UPDATE westy_alert_queue_items SET session_id=NULL WHERE id=1");
         check(!repair_execution_claim($p,$undo,1),'installed policy requires the queue item again at delivery');
+    });
+    $isolated(static function() use ($p,$undo,$card): void {
+        $card();
+        check(!repair_execution_claim($p,$undo,1),'a fix approved on a card gets no undo at delivery');
     });
     $p->beginTransaction(); check(repair_execution_claim($p,$undo,1),'installed policy permits delivery in the selected queue'); $p->commit();
     echo "PASS repair rollback on an installed policy queue ($pass checks)\n";
@@ -157,6 +194,15 @@ $isolated(static function() use ($p,$w,$job,$jobs,$finishFix,$attempt): void {
     westy_repair_reconcile($p,$w);
     check($attempt($w)['rollback_state']==='not_needed' && $attempt($w)['rollback_reason']==='service_running_after'
         && $jobs()===$count,'fresh running sample avoids the undo');
+});
+$isolated(static function() use ($p,$w,$job,$jobs,$finishFix,$attempt,$session,$note,$reasons): void {
+    $count=$jobs(); $finishFix($job);
+    $p->exec('UPDATE agents SET isolated=1 WHERE id=1');
+    westy_repair_reconcile($p,$w);
+    $r=$attempt($w);
+    check($r['state']==='failed' && $r['reason']==='authority_or_ownership_changed' && $r['rollback_state']==='unavailable'
+        && $r['rollback_reason']==='not_allowed_now' && $jobs()===$count && $session($w)['status']==='error'
+        && str_ends_with($note($w)['summary'],$reasons['not_allowed_now']),'a fix that lost its authority is closed, never held open for an undo');
 });
 $p->exec("CREATE TRIGGER rollback_test_reject_fact BEFORE INSERT ON ai_actions FOR EACH ROW
     BEGIN IF NEW.action='recipe_rollback' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic recording failure'; END IF; END");
@@ -277,9 +323,11 @@ check($attempt($w)['state']==='failed' && $attempt($w)['reason']===$fixReason &&
 $events=tenant_query($p,"SELECT phase,action_class FROM ai_actions WHERE tenant_id=? AND job_id=? AND action='execution' ORDER BY id",[1,$undo])->fetchAll();
 check(array_column($events,'phase')===['reserved','delivered','settled'] && array_unique(array_column($events,'action_class'))===['C1'],
     'one charged C1 delivery and ordinary execution history');
-$facts=tenant_query($p,"SELECT detail FROM ai_actions WHERE tenant_id=? AND job_id=? AND phase='recorded' AND action='recipe_rollback' ORDER BY id",[1,$job])->fetchAll(PDO::FETCH_COLUMN);
-$facts=array_map(static fn($row)=>json_decode($row,true,16,JSON_THROW_ON_ERROR),$facts);
-check(array_column($facts,'decision')===['pending','done'] && $facts[1]['rollback_job_id']===$undo,'decision and outcome ledger pair');
+$facts=tenant_query($p,"SELECT action,detail FROM ai_actions WHERE tenant_id=? AND job_id=? AND phase='recorded'
+    AND action IN ('recipe_rollback','recipe_rollback_outcome') ORDER BY id",[1,$job])->fetchAll(PDO::FETCH_ASSOC);
+$details=array_map(static fn($row)=>json_decode($row['detail'],true,16,JSON_THROW_ON_ERROR),$facts);
+check(array_column($facts,'action')===['recipe_rollback','recipe_rollback_outcome'] && array_column($details,'decision')===['pending','done']
+    && $details[1]['rollback_job_id']===$undo,'one decision row and one outcome row in the ledger');
 $audit=$p->prepare("SELECT detail FROM audit_log WHERE tenant_id=? AND agent_id=? AND action='westy_repair'
     AND detail LIKE ? AND detail LIKE '% event=rollback!_%' ESCAPE '!' ORDER BY id");
 $audit->execute([1,1,'workflow='.$w['id'].' %']);
@@ -308,4 +356,16 @@ foreach ($gates as $label=>[$why,$change,$restore]) {
             $label.' closed at reservation without minting');
     } finally { if ($restore) $restore($case); }
 }
+
+// One attempt that cannot be closed must not hold up the attempts behind it.
+[$stuck,$stuckJob]=$newCase(); $pending($stuck,$stuckJob);
+[$next,$nextJob]=$newCase(); $pending($next,$nextJob);
+$p->exec("UPDATE audit_log SET created_at=UTC_TIMESTAMP()-INTERVAL 16 MINUTE WHERE detail LIKE '% event=rollback_pending %'");
+$p->exec("CREATE TRIGGER rollback_test_stuck_attempt BEFORE UPDATE ON westy_repair_attempts FOR EACH ROW
+    BEGIN IF NEW.workflow_id=".$p->quote($stuck['id'])." AND NEW.state='failed' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic stuck attempt'; END IF; END");
+try { westy_repair_rollback_outcomes($p); } finally { $p->exec('DROP TRIGGER rollback_test_stuck_attempt'); }
+check($attempt($stuck)['state']==='undoing' && $attempt($next)['state']==='failed' && $attempt($next)['rollback_reason']==='not_started_in_time'
+    && $session($next)['status']==='error','an attempt that cannot be closed does not hold up the one behind it');
+westy_repair_rollback_outcomes($p);
+check($attempt($stuck)['state']==='failed' && $attempt($stuck)['rollback_reason']==='not_started_in_time','the stuck attempt closes on a later pass');
 echo "PASS repair rollback gates, lifecycle and receipts ($pass checks)\n";

@@ -371,7 +371,7 @@ function repair_execution_rollback_material(PDO $pdo,int $agentId,int $sid,int $
     if ($delivery && ((int)$receipt['agent_id']!==$agentId || (int)$receipt['tenant_id']!==$tid)) return $changed;
     if ($delivery ? !(int)$others[0]['timely'] : !westy_repair_rollback_pending_timely($pdo,$w,$r)) return ['reason'=>'not_started_in_time'];
 
-    $origin=tenant_query($pdo,"SELECT ar.automation_id,j.finished_at,j.output,j.status,j.job_type,
+    $origin=tenant_query($pdo,"SELECT ar.automation_id,ar.job_id,j.finished_at,j.output,j.status,j.job_type,
         SHA2(j.payload,256) AS payload_sha256,ex.script_sha256,ex.approval_fingerprint,o.trigger_rule_key,
         st.last_val,st.last_eval_at FROM automation_runs ar
         JOIN automation_run_outcomes o ON o.automation_run_id=ar.id
@@ -430,6 +430,16 @@ function repair_execution_rollback_material(PDO $pdo,int $agentId,int $sid,int $
         || (int)$item['client_id']!==(int)$agent['client_id'] || $item['customer_id']!==$w['customer_id']
         || $item['rule_key']!==$rule)) return $changed;
     if (westy_policy_read($pdo,true)!==null ? !$item : !westy_repair_pilot_allows($s,$rule)) return $denied;
+    if ($item) {
+        // In a queue, an undo needs the standing permission the fix itself needs to run with no card.
+        // auto_notify alone is not that permission for this recipe: there the fix waits for a person.
+        if (!westy_queue_recipe_automatic($pdo,$item,(int)$origin['automation_id'],$fix['body'])) return $denied;
+        // A person who approved this fix on a card was told there is no automatic rollback. The card
+        // was bound to the fix's job when it was queued, so it stays refused whatever the levels say now.
+        $card=tenant_query($pdo,"SELECT id FROM westy_queue_approvals WHERE tenant_id=? AND kind='recipe' AND job_id=? LIMIT 1",
+            [$tid,$origin['job_id']])->fetchColumn();
+        if ($card!==false) return $denied;
+    }
     if (!in_array(westy_autonomy_effective($pdo,$s,$recipe['action_class'],$recipe)['level'],['auto_notify','auto'],true)
         || !repair_execution_session_authorized($pdo,$sid,$agentId,true)) return $denied;
     $actor=ai_staff_current();
