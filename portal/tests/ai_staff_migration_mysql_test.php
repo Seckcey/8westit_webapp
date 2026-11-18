@@ -5,6 +5,7 @@
 declare(strict_types=1);
 if(PHP_SAPI!=='cli')exit(2);
 require_once __DIR__.'/sql_file.php';
+require_once __DIR__.'/../lib/audit_trail.php';
 $host=getenv('MILEPOST_TEST_DB_HOST');$base=getenv('MILEPOST_TEST_DB_NAME');
 if(getenv('CI')!=='true'||!in_array($host,['127.0.0.1','localhost'],true)
     ||!preg_match('/^milepost_[a-z0-9_]*test[a-z0-9_]*$/',(string)$base)||getenv('MILEPOST_TEST_DB_ALLOW_DROP')!=='YES')exit(2);
@@ -49,7 +50,19 @@ foreach(['8west','different'] as $slug){
         $afterSession=$pdo->query('SELECT * FROM westy_diag_sessions')->fetch();$stamp=$afterSession['ai_staff_id'];unset($afterSession['ai_staff_id']);
         s3m_check($stamp===null&&$afterSession===$beforeSession,'T1 preexisting session is not retroactively stamped');
         $audit=$pdo->query('SELECT actor_type,ai_staff_id,on_behalf_of_user_id FROM audit_log ORDER BY id')->fetchAll();
-        s3m_check($audit===[['actor_type'=>null,'ai_staff_id'=>null,'on_behalf_of_user_id'=>null],['actor_type'=>null,'ai_staff_id'=>null,'on_behalf_of_user_id'=>null]],'T1 audit backfill preserves human versus system');
+        s3m_check($audit===[['actor_type'=>null,'ai_staff_id'=>null,'on_behalf_of_user_id'=>null],['actor_type'=>null,'ai_staff_id'=>null,'on_behalf_of_user_id'=>null]],'T1 no backfill: rows written before the migration keep an empty actor_type');
+        // M1 the read rule, on the real migrated rows and through the page's own filter: an empty
+        // actor_type is a person when user_id is set and Milepost itself when it is not.
+        $m1Read=static function(string $actor)use($pdo):array{
+            [$where,$bind]=mp_audit_actor_where(mp_audit_actor_filters(['actor_type'=>$actor]),mp_audit_actor_columns($pdo));
+            $q=$pdo->prepare('SELECT action FROM audit_log WHERE tenant_id=1'.$where.' ORDER BY id');$q->execute($bind);return $q->fetchAll(PDO::FETCH_COLUMN);
+        };
+        s3m_check(mp_audit_actor_columns($pdo),'M1 the audit page sees the migrated actor columns');
+        s3m_check($m1Read('user')===['synthetic_human']&&$m1Read('system')===['synthetic_system']&&$m1Read('ai_staff')===[],
+            'M1 an old row with no actor_type reads as a person when user_id is set and as Milepost when it is not');
+        $pdo->exec("INSERT INTO audit_log(user_id,agent_id,action,detail,ip,tenant_id,actor_type) VALUES(1,1,'synthetic_new_human','','',1,'user'),(NULL,1,'synthetic_new_system','','',1,'system')");
+        s3m_check($m1Read('user')===['synthetic_human','synthetic_new_human']&&$m1Read('system')===['synthetic_system','synthetic_new_system'],
+            'M1 old rows and rows that name their actor are read together by the same filter');
         $fkQuery->execute([$schema]);$afterFks=array_values(array_filter($fkQuery->fetchAll(),static fn(array $fk):bool=>in_array($fk['TABLE_NAME'],$oldTables,true)));
         $beforeFks=array_values(array_filter($beforeFks,static fn(array $fk):bool=>in_array($fk['TABLE_NAME'],$oldTables,true)));
         s3m_check($afterFks===$beforeFks,'T1 no foreign key added to a hot existing table');

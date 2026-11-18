@@ -130,6 +130,18 @@ foreach([['40001',0],['HY000',1213],['HY000',1205]] as [$state,$code]){
     $error=new PDOException('Synthetic retryable error');$error->errorInfo=[$state,$code,'synthetic'];
     s3_check(westy_stop_retryable_database_error($error),'T28 retryable '.$state.'/'.$code);
 }
+// M1 read rule: a row written before the registry has no actor_type. It is a person when user_id is
+// set and Milepost itself when it is not, and it is never AI staff.
+$p->exec("CREATE TABLE audit_log(id INTEGER PRIMARY KEY,tenant_id INT,user_id INT,action TEXT,actor_type TEXT,ai_staff_id INT,on_behalf_of_user_id INT);
+ INSERT INTO audit_log(tenant_id,user_id,action,actor_type,ai_staff_id) VALUES(1,7,'old_human',NULL,NULL),(1,NULL,'old_system',NULL,NULL),
+  (1,7,'new_human','user',NULL),(1,NULL,'new_system','system',NULL),(1,7,'new_staff','ai_staff',1)");
+$m1Read=static function(string $actor,bool $installed=true)use($p):array{
+    [$where,$bind]=mp_audit_actor_where(mp_audit_actor_filters(['actor_type'=>$actor]),$installed);
+    $q=$p->prepare('SELECT action FROM audit_log WHERE tenant_id=1'.$where.' ORDER BY id');$q->execute($bind);return $q->fetchAll(PDO::FETCH_COLUMN);
+};
+s3_check($m1Read('user')===['old_human','new_human'],'M1 an old row with a user_id reads as a person, beside rows that say so');
+s3_check($m1Read('system')===['old_system','new_system'],'M1 an old row with no user_id reads as Milepost itself, beside rows that say so');
+s3_check($m1Read('ai_staff')===['new_staff'],'M1 an old row never reads as AI staff');
 $f=mp_audit_actor_filters(['actor_type'=>'ai_staff','on_behalf_of_user_id'=>'7']);
 [$sql,$bind]=mp_audit_actor_where($f,true);s3_check($bind===['ai_staff',7]&&!str_contains($sql,'7'),'T25 filter values are bound');
 [$sql,$bind]=mp_audit_actor_where($f,false);s3_check(str_contains($sql,'1=0')&&$bind===[],'T11b absent migration cannot broaden an AI filter');

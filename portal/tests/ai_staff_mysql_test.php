@@ -271,6 +271,42 @@ check((string)$m7Row['cost_micro_usd']==='0'&&$m7Row['settled_at']!==null&&$m7Ro
 $m7(['ok'=>false,'error'=>'Timed out']);
 check(ai_staff_spend_totals($p,$caseKey,1)['case_micro_usd']===$bound['amount'],'M7 an uncertain failure keeps its full reserve');
 
+// Lock order. A delivery locks the case owner's users row first and the sponsor row second. The
+// sponsor read that names "on behalf of" must therefore lock the sponsor row only: if it also locked
+// a users row, a reservation and a delivery could each hold the row the other is waiting for.
+// A second connection holds the sponsor's users row for the whole case.
+$clearSpend();$lockSponsor=ai_staff_sponsor_now($p);check($lockSponsor!==null,'lock order: the fixture has a sponsor');
+if($other->inTransaction())$other->rollBack();
+$other->beginTransaction();$p->exec('SET SESSION innodb_lock_wait_timeout=2');
+try{
+    $other->prepare('SELECT id FROM users WHERE tenant_id=1 AND id=? FOR UPDATE')->execute([$lockSponsor]);
+    $lockHeld=null;
+    try{$p->beginTransaction();$p->prepare('SELECT id FROM users WHERE tenant_id=1 AND id=? FOR UPDATE')->execute([$lockSponsor]);$lockHeld=false;}
+    catch(PDOException $e){$lockHeld=(int)($e->errorInfo[1]??0)===1205;}
+    finally{if($p->inTransaction())$p->rollBack();}
+    check($lockHeld===true,'lock order control: the second connection really holds the sponsor\'s users row');
+    $lockThrown=null;$lockId=0;
+    try{$lockId=ai_staff_spend_reserve($p,$actor,$selection,'planner',$bound);}catch(Throwable $e){$lockThrown=$e;}
+    check($lockThrown===null&&$lockId>0,'lock order: a reservation never waits for a users row'.($lockThrown?' ('.get_class($lockThrown).': '.$lockThrown->getMessage().')':''));
+    check((int)$p->query('SELECT on_behalf_of_user_id FROM ai_spend_ledger WHERE id='.$lockId)->fetchColumn()===$lockSponsor,'lock order: the reservation still names the sponsor');
+    $lockThrown=null;$lockAction=0;
+    try{$p->beginTransaction();ai_staff_action($p,$actor,'recorded','synthetic_lock_order');$lockAction=(int)$p->lastInsertId();$p->commit();}
+    catch(Throwable $e){$lockThrown=$e;if($p->inTransaction())$p->rollBack();}
+    check($lockThrown===null&&(int)$p->query('SELECT on_behalf_of_user_id FROM ai_actions WHERE id='.$lockAction)->fetchColumn()===$lockSponsor,
+        'lock order: an action recorded inside a transaction names the sponsor without waiting for a users row'.($lockThrown?' ('.get_class($lockThrown).': '.$lockThrown->getMessage().')':''));
+}finally{
+    if($other->inTransaction())$other->rollBack();
+    $p->exec('SET SESSION innodb_lock_wait_timeout=50');
+}
+// And the sponsor row itself is locked by that read, so a withdrawal waits for the writer to finish.
+$p->beginTransaction();
+try{
+    ai_staff_sponsor_now($p);$other->exec('SET SESSION innodb_lock_wait_timeout=2');$lockHeld=null;
+    try{$other->exec('UPDATE westy_tenant_sponsors SET updated_at=updated_at WHERE tenant_id=1');$lockHeld=false;}
+    catch(PDOException $e){$lockHeld=(int)($e->errorInfo[1]??0)===1205;}
+    check($lockHeld===true,'lock order: the sponsor read holds the sponsor row until its transaction ends');
+}finally{$p->rollBack();$other->exec('SET SESSION innodb_lock_wait_timeout=50');}
+
 // M2 the device's result always commits. Control: the result is stored, stamped and settled.
 $m2Write=static fn(int $job,int $exit):callable=>static function()use($p,$job,$exit):bool{
     $q=$p->prepare("UPDATE jobs SET status=?,exit_code=?,output='Synthetic M2 output',finished_at=UTC_TIMESTAMP() WHERE id=? AND agent_id=3 AND exit_code IS NULL");

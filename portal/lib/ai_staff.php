@@ -120,13 +120,23 @@ function ai_staff_case_key(array $session):string
 }
 
 /** Who is responsible right now: the active sponsor, or nobody (null). It is read again for every row
- * that is written, with a locking read inside a transaction, so a row never names a sponsor who has
- * withdrawn. The case owner is a different fact and is stored in its own column. */
+ * that is written, so a row never names a sponsor who has withdrawn. The case owner is a different
+ * fact and is stored in its own column.
+ * Inside a transaction this locks the sponsor row and nothing else (FOR UPDATE OF s). It must never
+ * lock a users row: a delivery locks the case owner's users row first and the sponsor row second, so
+ * a reader that took them the other way round (as a plain FOR UPDATE on this join does) could
+ * deadlock with it. The users row is only read here, to tell whether that person is still an active
+ * administrator; the authority checks that depend on it lock it themselves, in their own order. */
 function ai_staff_sponsor_now(PDO $pdo):?int
 {
-    if(!function_exists('westy_sponsor_active'))require_once __DIR__.'/westy_sponsor.php';
-    $sponsor=westy_sponsor_active($pdo,$pdo->inTransaction());
-    return $sponsor?(int)$sponsor['user_id']:null;
+    try{
+        $lock=$pdo->inTransaction()&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE OF s':'';
+        $id=tenant_query($pdo,"SELECT s.user_id FROM westy_tenant_sponsors s
+            JOIN users u ON u.id=s.user_id AND u.tenant_id=s.tenant_id
+            WHERE s.tenant_id=? AND s.revoked_at IS NULL AND s.accepted_at IS NOT NULL
+            AND u.is_active=1 AND u.role='admin'".$lock,[tenant_require()])->fetchColumn();
+        return $id===false||$id===null?null:(int)$id;
+    }catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;return null;}
 }
 
 function ai_staff_current():?array
