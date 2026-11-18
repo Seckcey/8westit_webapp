@@ -80,6 +80,7 @@ function westy_chat_system_prompt(): string
  * hermetic-pure (no alerts.php dependency), and the repo guard pins parity with
  * alert_default_thresholds() so the two lists can never drift apart silently.
  *
+ * The one custom key with a built-in threshold is custom_print_jobs_stuck.
  * A sensed metric that ships with NO default threshold stays OUT of this list — 'rw_canary_count'
  * (6.1b b4) and 'usb_storage_present' (6.2b) are both informational gauges, and the parity guard
  * (tests/repo/phase6_2c_r3_westy_alert_rules.test.js) enforces exact equality, so adding one here
@@ -87,7 +88,7 @@ function westy_chat_system_prompt(): string
  */
 function westy_alert_rule_metric_keys(): array
 {
-    return ['cpu', 'native_load', 'native_swap', 'native_failed_services', 'native_reboot_required', 'native_containers_unhealthy', 'mem', 'disk_pct', 'disk_free_gb', 'disk_health', 'svc_running', 'proc_running', 'eventlog_error_count', 'av_rtp_enabled', 'av_signature_age_days', 'rw_canary_tripped', 'rw_write_velocity', 'rw_watch_overflow', 'agent_update_stalled', 'win_updates_critical_pending_days', 'win_reboot_pending_days'];
+    return ['cpu', 'native_load', 'native_swap', 'native_failed_services', 'native_reboot_required', 'native_containers_unhealthy', 'mem', 'disk_pct', 'disk_free_gb', 'disk_health', 'svc_running', 'custom_print_jobs_stuck', 'proc_running', 'eventlog_error_count', 'av_rtp_enabled', 'av_signature_age_days', 'rw_canary_tripped', 'rw_write_velocity', 'rw_watch_overflow', 'agent_update_stalled', 'win_updates_critical_pending_days', 'win_reboot_pending_days'];
 }
 
 /**

@@ -25,8 +25,8 @@ zero as proof that the problem was fixed. It adds:
 - a seven-state outcome lifecycle; and
 - a passive verifier that converges outcomes even when the dispatch master switch is off.
 
-The built-in library contains 48 scripts. Only three synchronous, measurable repairs are candidates
-for v2 event automation: low-disk temp cleanup, Print Spooler start/restart, and Defender signature update.
+The built-in library contains 49 scripts. Four synchronous repairs have v2 profiles for low-disk temp
+cleanup, Print Spooler start/restart, Defender signature update and print queue clear.
 BITS and Windows Update repair scripts remain available for manual, diagnosis-led use, but an idle stopped
 state alone is normal for those Manual/Trigger Start services and is not a self-healing signal. The catalog also
 includes one undo for a failed Spooler repair. The other 44 entries are available for manual or scheduled use.
@@ -40,6 +40,20 @@ The Spooler recipe reads the service name, status and start type before restarti
 **S12 pre-state rollout.** The release that added pre-state capture changed all three fix bodies. Frank must import those versions using **Import selected scripts** in **Script catalog** and approve their current versions in **Approvals**. Both low-disk rules use the same temp script. Review each affected automatic fix and any schedule that uses the updated script.
 
 Deploy the compatible code before applying `2026-11-21_recipe_prestate.sql`. Once all six columns exist and the original job has finished or expired, reconcile saves the validated measurement and its SHA-256 on the attempt. The server accepts only the exact JSON it produces for those values. A failed fix's escalation names a missing or invalid measurement. A verified fix still requires sustained monitoring and records `not_needed`. A fix that never reached the computer records `not_run` and `not_needed`. If the case closed while the job was queued or running, a passive sweep fills missing facts after the job becomes terminal. It checks up to 50 attempts from the last three days per tenant and never queues work.
+
+### Print queue clear
+
+**Clearing the queue permanently discards every user's pending print jobs on the computer. People must print again.** Before stopping Spooler, the repair records its service name, status and the number of files in the spool folder. If it cannot read those values, it stops before changing anything. A failed clear has no undo. The escalation says “Nothing was undone: deleted print jobs cannot be restored.”
+
+**Check — Stuck print jobs** only reads. It counts jobs submitted more than 15 minutes ago whose current status includes Error or Deleting. Windows provides the submission time and current status. It does not report when a job entered that status. The check excludes paused jobs and jobs flagged offline, out of paper or waiting for a person. It reports one count capped at 9999. An unreadable queue produces no sample.
+
+The server attaches the fixed instance `Spooler` to the scheduled check's count so the alert and repair can match one exact rule, `custom_print_jobs_stuck:Spooler`. On the 15-minute schedule, two consecutive counts of at least one open a critical **Print jobs stuck** alert. Two zeros clear it. Both timers use 10 minutes so an early second result still counts. A zero or a gap of more than 20 minutes restarts the opening timer. Computers with no check produce no alert for missing data. An operator can change the threshold.
+
+The repair uses **C2** and the existing **Print-service repair** capability. **Off** disables it. **Ask first** (the default) and **Automatic when the reviewer clears it** require a person's approval card for each run. These levels also respect the 7 p.m. to 7 a.m. Pacific restart window. **Automatic unless the reviewer refuses** permits an approved automatic Westy queue to run it unattended, including during the day. Existing client choices apply, including the house clients seeded to this level. A standalone automation tick cannot dispatch this repair.
+
+For each participating tenant, import and approve **Check — Stuck print jobs**, create and approve a 15-minute schedule for the intended Windows computers, then turn that schedule on. Import and approve the current **Maintenance — Clear print queue**. Create and approve the automatic fix for the exact print alert and intended devices, then turn it on. Turn existing referring rows off before approving a changed script or automation. The import itself creates no schedule, approval or execution.
+
+A successful script exit only confirms Spooler was running at the final check. While the active queue waits to verify that clear, only the approved **Check — Stuck print jobs** schedule can run alongside the queue’s own work, and only on the case computer. All other scheduled work stays on hold across the tenant. Five zeros 15 minutes apart provide a full hour of recovery evidence. A gap of more than 20 minutes breaks that hour. Westy checks the case again before delivering each check, so a stopped or finished case cannot use a check it reserved earlier.
 
 ### Undo after a failed Spooler repair
 

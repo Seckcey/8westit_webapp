@@ -237,7 +237,7 @@ foreach (maintenance_windows_list() as $w) {
 $def     = alert_default_thresholds();
 $metrics = [];
 $metricKeys = ['cpu', 'mem', 'disk_pct', 'disk_free_gb', 'disk_health', 'net_up_kbps', 'net_down_kbps', 'temp_c', 'proc_running', 'eventlog_error_count'];
-$customMetricKeys = [];
+$customMetricKeys = ['custom_print_jobs_stuck'=>true]; // Built-in rule, configurable even before the first sample.
 // Keep an already-authored custom rule editable even if its raw sample has aged out of retention.
 // These rows came from the tenant-scoped policy read above.
 foreach ($rules as $rule) {
@@ -247,7 +247,7 @@ foreach ($rules as $rule) {
     }
 }
 try {
-    // Custom keys become authorable only after THIS tenant has observed them. agent_metric_samples
+    // Other custom keys are discovered only after THIS tenant has observed them. agent_metric_samples
     // inherits ownership through agents, so the explicit parent join/predicate is the boundary.
     $metricTenantId = tenant_require();
     $cm = db()->prepare(

@@ -17,17 +17,19 @@ $prefix = 'MP-PRESTATE-V1 ';
 $spooler = 'svc_running:Spooler';
 $disk = 'disk_pct:C:';
 $defender = 'av_signature_age_days:Microsoft Defender Antivirus';
+$queue = 'custom_print_jobs_stuck:Spooler';
 $metadata = [
     $spooler=>['service_state',null,'service_stopped'],
     $disk=>['system_temp_space','deleted_files_not_restorable','system_drive_low_space'],
     'disk_free_gb:C:'=>['system_temp_space','deleted_files_not_restorable','system_drive_low_space'],
     $defender=>['defender_signatures','rollback_lowers_protection','av_signatures_stale'],
+    $queue=>['print_queue','deleted_print_jobs_not_restorable','print_jobs_stuck'],
 ];
 $kinds = westy_repair_prestate_kinds();
 $reasons = westy_repair_rollback_reasons();
 ps_check(array_keys(westy_repair_recipes()) === array_keys($metadata), 'R6 exact rule keys');
-ps_check(array_keys($kinds) === ['service_state','system_temp_space','defender_signatures'], 'R6 closed kinds');
-ps_check(array_keys($reasons) === ['deleted_files_not_restorable','rollback_lowers_protection','service_not_running_before',
+ps_check(array_keys($kinds) === ['service_state','system_temp_space','defender_signatures','print_queue'], 'R6 closed kinds');
+ps_check(array_keys($reasons) === ['deleted_files_not_restorable','deleted_print_jobs_not_restorable','rollback_lowers_protection','service_not_running_before',
     'service_running_after','lineage_changed','prestate_not_recorded','undo_not_approved','not_allowed_now','not_started_in_time',
     'undo_done','undo_failed','undo_expired','undo_no_result'], 'R6 closed reasons');
 foreach ($metadata as $rule=>[$kind,$reason,$cause]) {
@@ -50,6 +52,7 @@ $valid = [
     $spooler=>['name'=>'Spooler','status'=>'Stopped','start_type'=>'Automatic'],
     $disk=>['free_bytes'=>0,'size_bytes'=>9007199254740992,'candidate_files'=>0,'candidate_bytes'=>9007199254740992],
     $defender=>['signature_version'=>'1.2.3','engine_version'=>'1.0','signature_age_days'=>4294967295],
+    $queue=>['name'=>'Spooler','status'=>'Running','job_files'=>1000000],
 ];
 $expect = static function(string $rule, ?string $output, string $state) {
     $result = westy_repair_prestate_parse(westy_repair_recipe($rule),$rule,$output);
@@ -110,11 +113,18 @@ $expect($disk,$prefix.json_encode(array_replace($valid[$disk],['free_bytes'=>1,'
 $expect('disk_free_gb:C:',$diskLine,'captured');
 $expect($defender,$prefix.json_encode(array_replace($valid[$defender],['signature_age_days'=>4294967296])),'invalid');
 $expect($defender,$prefix.json_encode(array_replace($valid[$defender],['signature_age_days'=>0,'engine_version'=>str_repeat('9',32)])),'captured');
+$queueLine = $prefix.json_encode($valid[$queue]);
+$expect($queue,"ordinary output\n".$queueLine,'missing');
+$expect($queue,str_replace('Spooler','BITS',$queueLine),'invalid');
+$expect($queue,str_replace('1000000','1000001',$queueLine),'invalid');
+$expect($queue,$queueLine."\n".$prefix.'{}','captured');
 
 // What Windows PowerShell 5.1 prints for the fixtures in repair_prestate_recipe_test.ps1, which pins
 // the same literals. The scripts and this parser must agree byte for byte, so keep the two lists identical.
 foreach ([
     [$spooler,'MP-PRESTATE-V1 {"name":"Spooler","status":"Stopped","start_type":"Automatic"}'],
+    [$queue,'MP-PRESTATE-V1 {"name":"Spooler","status":"Stopped","job_files":2}'],
+    [$queue,'MP-PRESTATE-V1 {"name":"Spooler","status":"Stopped","job_files":0}'],
     [$disk,'MP-PRESTATE-V1 {"free_bytes":4294967296,"size_bytes":17179869184,"candidate_files":2,"candidate_bytes":4294967304}'],
     [$disk,'MP-PRESTATE-V1 {"free_bytes":4294967296,"size_bytes":17179869184,"candidate_files":0,"candidate_bytes":0}'],
     [$defender,'MP-PRESTATE-V1 {"signature_version":"1.2.3","engine_version":"4.5.6","signature_age_days":2}'],
@@ -139,6 +149,7 @@ $oldBodies = [
     'fix_restart_spooler'=>['$service = Get-Service','a8cebb84edc0801e613dbf0c37503530032faf1664d123d1acd534089ca75e78'],
     'maint_clear_temp'=>['$disk = Get-CimInstance','4f5215dac4bf8b3e04403d4d84a672855d23b8c06665fb6efee03a06c012eda5'],
     'sec_defender_update_sigs'=>['if ($status.AntivirusSignatureVersion','20a1f38bbdf2db06545564b45327e8e8d4da9d819def8ecc73991598d30e9dd2'],
+    'maint_clear_print_queue'=>['$ErrorActionPreference','7e67705e78a9b1c0f27960f4146df758f86c14b5e6a2910832f97681b8753964'],
 ];
 $receipt = ['subject_id'=>1,'agent_id'=>1,'job_id'=>1,'owner_kind'=>'automation'];
 foreach ($oldBodies as $key=>[$start,$digest]) {
@@ -154,6 +165,11 @@ foreach ($oldBodies as $key=>[$start,$digest]) {
     $pdo->exec('DELETE FROM scripts');
     $pdo->prepare('INSERT INTO scripts VALUES(1,1,?,?)')->execute([$key,$body]);
     ps_check(ai_staff_execution_recipe($pdo,$receipt,$body)['catalog_key'] === $key,'R2 current import and job match');
+    if ($key === 'maint_clear_print_queue') {
+        $pdo->prepare('UPDATE jobs SET payload=? WHERE id=1')->execute([$body]);
+        ps_check(ai_staff_execution_recipe($pdo,$receipt,$body)['action_class'] === 'C2'
+            && ai_staff_execution_class($pdo,$receipt) === 'C2','only the exact queue clear is classified as the C2 recipe');
+    }
     ps_check(ai_staff_execution_recipe($pdo,$receipt,$old) === null,'R8 stale job rejected');
     $pdo->prepare('UPDATE scripts SET body=? WHERE id=1')->execute([$old]);
     $pdo->prepare('UPDATE jobs SET payload=? WHERE id=1')->execute([$old]);

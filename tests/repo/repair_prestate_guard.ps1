@@ -4,7 +4,7 @@ $allowedCommands = @('Get-Service','Get-CimInstance','Get-Item','Get-ChildItem',
     'Measure-Object','Where-Object','ForEach-Object','Select-Object','ConvertTo-Json')
 $allowedNodes = @('ArrayExpressionAst','ArrayLiteralAst','AssignmentStatementAst','BinaryExpressionAst','CommandAst',
     'CommandExpressionAst','CommandParameterAst','ConstantExpressionAst','ConvertExpressionAst','ForEachStatementAst',
-    'HashtableAst','IfStatementAst','InvokeMemberExpressionAst','MemberExpressionAst','NamedBlockAst','ParenExpressionAst',
+    'ExpandableStringExpressionAst','HashtableAst','IfStatementAst','InvokeMemberExpressionAst','MemberExpressionAst','NamedBlockAst','ParenExpressionAst',
     'PipelineAst','ScriptBlockAst','ScriptBlockExpressionAst','StatementBlockAst','StringConstantExpressionAst',
     'ThrowStatementAst','TypeConstraintAst','TypeExpressionAst','UnaryExpressionAst','VariableExpressionAst')
 $allowedVariables = @('_','candidateBytes','candidateFiles','cutoff','disk','ErrorActionPreference','ProgressPreference','item','null',
@@ -37,7 +37,7 @@ function Test-RecipeBody([string]$body) {
                 }
             }
             'InvokeMemberExpressionAst' {
-                # The existing age cutoff is the sole method call in the three reviewed prefixes.
+                # The existing age cutoff is the sole method call in the reviewed prefixes.
                 if ($n.Extent.Text -cne '(Get-Date).AddHours(-24)') { return $false }
             }
             'MemberExpressionAst' {
@@ -48,7 +48,13 @@ function Test-RecipeBody([string]$body) {
                 if ($n.Operator -notin 'Equals','PlusEquals' -or $n.Left.Extent.Text -notmatch '^(?:\[int64\])?\$\w+$') { return $false }
             }
             'VariableExpressionAst' {
+                if ($n.VariablePath.UserPath -ceq 'env:SystemRoot' -and !$n.Splatted -and
+                    $n.Parent.Extent.Text -ceq '"$env:SystemRoot\System32\spool\PRINTERS"') { break }
                 if ($n.Splatted -or $n.VariablePath.UserPath -notin $allowedVariables) { return $false }
+            }
+            'ExpandableStringExpressionAst' {
+                if ($n.Extent.Text -cne '"$env:SystemRoot\System32\spool\PRINTERS"' -or
+                    $n.Parent.Extent.Text -cne 'Get-ChildItem -LiteralPath "$env:SystemRoot\System32\spool\PRINTERS" -File -Force') { return $false }
             }
             'TypeExpressionAst' { if ($n.TypeName.FullName -ne 'IO.FileAttributes') { return $false } }
             'TypeConstraintAst' { if ($n.TypeName.FullName -notin 'int64','string','ordered') { return $false } }

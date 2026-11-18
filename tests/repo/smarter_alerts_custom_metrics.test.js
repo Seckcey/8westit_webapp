@@ -44,6 +44,14 @@ test('only successful attributed scheduled jobs can store samples', () => {
   assert.doesNotMatch(LIB, /INSERT INTO alerts/i, 'this slice must not create a parallel alert writer');
 });
 
+test('Spooler is the only assigned instance and device output cannot specify one', () => {
+  assert.match(LIB, /const MP_SCRIPT_METRIC_INSTANCES = \['custom_print_jobs_stuck' => 'Spooler'\];/);
+  const evaluator = LIB.split('function script_metric_eval(')[1].split('\n}')[0];
+  assert.ok(evaluator.includes(String.raw`/^MP-METRIC:\s*(custom_[a-z0-9][a-z0-9_]{0,32})\s*=\s*(-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)$/`));
+  assert.match(evaluator, /\$samples = \[\];\s*foreach \(\$values as \$key => \$value\) \$samples\[\] = \[\$key, MP_SCRIPT_METRIC_INSTANCES\[\$key\] \?\? '', \$value\];\s*return \$samples;\s*$/);
+  assert.equal((evaluator.match(/\breturn\b/g) || []).length, 2);
+});
+
 test('both result paths invoke the guarded custom-metric hook after their durable write', () => {
   for (const [label, src, write] of [
     ['poll', POLL, 'UPDATE jobs SET status=?, exit_code=?, output=?, finished_at=NOW()'],
@@ -58,7 +66,8 @@ test('both result paths invoke the guarded custom-metric hook after their durabl
   }
 });
 
-test('the rule editor discovers only this tenant\'s observed custom keys', () => {
+test('the rule editor offers the built-in print rule and discovers other custom keys within its tenant', () => {
+  assert.match(DATA, /\$customMetricKeys = \['custom_print_jobs_stuck'=>true\]/);
   assert.match(DATA, /FROM agents a JOIN agent_metric_samples s ON s\.agent_id = a\.id/);
   assert.match(DATA, /WHERE a\.tenant_id = \?/);
   assert.match(DATA, /LEFT\(s\.metric_key, 7\) = 'custom_'/);
@@ -68,5 +77,27 @@ test('the rule editor discovers only this tenant\'s observed custom keys', () =>
     'an authored custom rule must remain editable after raw history retention expires');
   assert.match(ALERTS, /'Custom: ' \./, 'custom keys need a readable alert label');
   assert.match(PAGE, /MP-METRIC: custom_backup_age_hours=2/, 'the UI must show the exact first-slice format');
+});
+
+test('the rule editor describes both print rule identities and preserves an authored exact override', () => {
+  const vm = require('node:vm');
+  const key = 'custom_print_jobs_stuck';
+  const exact = key + ':Spooler';
+  const context = {data: {metrics: [{key, label: 'Print jobs stuck', unit: 'jobs'}]}};
+  const names = PAGE.slice(PAGE.indexOf('  function metricByKey('), PAGE.indexOf('  function renderRules('));
+  const form = PAGE.slice(PAGE.indexOf('  function buildMetricRows('), PAGE.indexOf('  function openEditor('));
+  vm.runInNewContext(names + form, context);
+  const rule = {op: 'gte', critical: 1, for_min: 10};
+  assert.equal(context.ruleSentences({[key]: rule})[0], 'Critical when Print jobs stuck stays at or above 1 job for 10 minutes');
+  assert.match(context.ruleSentences({[exact]: rule})[0], /Print jobs stuck \(Spooler\)/);
+  const formRows = [];
+  context.$ = () => ({appendChild: row => formRows.push(row.dataset.key)});
+  context.el = () => ({dataset: {}, appendChild() {}});
+  context.OPS = {gte: '≥'};
+  context.buildMetricRows({[exact]: rule});
+  assert.deepEqual(formRows, [key, exact]);
+  formRows.length = 0;
+  context.buildMetricRows({});
+  assert.deepEqual(formRows, [key]);
 });
 

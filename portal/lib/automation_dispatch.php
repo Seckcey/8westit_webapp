@@ -39,6 +39,12 @@ function automation_dispatch_candidate_scoped(int $aid, array $al, ?int $session
                 $alSt->execute([(int)$al['id'], tenant_require()]);
                 $al = $alSt->fetch();
                 if (!$al)                          return ['ok' => false, 'reason' => 'skipped'];             // closed/gone alert or archived agent
+                // A standalone cron tick has no client's C2 decision or per-action card. An old
+                // substring automation must not pick up this newly built-in alert either.
+                if ($al['rule_key'] === 'custom_print_jobs_stuck:Spooler'
+                    && ($sessionId === null || !$isV2 || ($ctx['script']['catalog_key'] ?? '') !== 'maint_clear_print_queue')) {
+                    return ['ok' => false, 'reason' => 'safety_blocked'];
+                }
                 if(is_file(__DIR__.'/westy_cleanup_stop.php')){
                     require_once __DIR__.'/westy_cleanup_stop.php';
                     if(mp_cleanup_catalog_stopped($pdo,(int)$al['agent_id'],$ctx['script']))return ['ok'=>false,'reason'=>'safety_blocked'];
@@ -109,6 +115,16 @@ function automation_dispatch_candidate_scoped(int $aid, array $al, ?int $session
                     return ['ok'=>true,'reason'=>'reconciled','run_id'=>(int)$prior['id'],'job_id'=>(int)$prior['job_id']];
                 }
                 $cap = (int)$a['max_per_day'];                               // authoritative cap, under lock
+                if ($al['rule_key'] === 'custom_print_jobs_stuck:Spooler') {
+                    // One clear per computer in a rolling 24 hours across all approved
+                    // automations, under the v2 device lock acquired above.
+                    $previousClear = tenant_query($pdo,'SELECT ar.id FROM automation_runs ar
+                        JOIN automations a ON a.id=ar.automation_id
+                        JOIN automation_run_outcomes o ON o.automation_run_id=ar.id
+                        WHERE a.tenant_id=? AND ar.agent_id=? AND o.trigger_rule_key=? AND ar.created_at>? LIMIT 1 FOR UPDATE',
+                        [tenant_require(),$al['agent_id'],$al['rule_key'],gmdate('Y-m-d H:i:s',$decisionTs-86400)]);
+                    if ($previousClear->fetchColumn() !== false) return ['ok'=>false,'reason'=>'skipped'];
+                }
                 if ($cap > 0) {
                     $c = $pdo->prepare('SELECT COUNT(*) FROM automation_runs WHERE automation_id=? AND created_at >= ?');
                     $c->execute([$id, gmdate('Y-m-d 00:00:00', $decisionTs)]);

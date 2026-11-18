@@ -26,13 +26,14 @@ unset($__mpAlerts);
 
 const MP_SCRIPT_METRIC_MAX_SAMPLES = 16;
 const MP_SCRIPT_METRIC_ABS_MAX = 1000000000000.0;
+const MP_SCRIPT_METRIC_INSTANCES = ['custom_print_jobs_stuck' => 'Spooler'];
 
 /**
  * Pure evaluator. Returns a list of [metric_key, instance, value] samples.
  *
  * The whole trimmed line must match. Duplicate keys are deterministic (last valid value wins),
  * malformed/out-of-range lines are ignored, and new keys beyond the sixteen-key ceiling are
- * ignored. Instances/labels are deliberately not part of this first slice.
+ * ignored. Only the server can assign an instance to a scheduled-script metric.
  */
 function script_metric_eval(string $output): array
 {
@@ -48,12 +49,13 @@ function script_metric_eval(string $output): array
         $key = (string)$m[1];
         $value = (float)$m[2];
         if (!is_finite($value) || abs($value) > MP_SCRIPT_METRIC_ABS_MAX) continue;
+        if ($key === 'custom_print_jobs_stuck' && ($value < 0 || $value > 9999 || $value !== floor($value))) continue;
         if (!array_key_exists($key, $values) && count($values) >= MP_SCRIPT_METRIC_MAX_SAMPLES) continue;
         $values[$key] = $value;
     }
 
     $samples = [];
-    foreach ($values as $key => $value) $samples[] = [$key, '', $value];
+    foreach ($values as $key => $value) $samples[] = [$key, MP_SCRIPT_METRIC_INSTANCES[$key] ?? '', $value];
     return $samples;
 }
 
@@ -73,6 +75,21 @@ function script_metric_handle_completion(PDO $pdo, int $jobId, int $agentId, str
         $q = $pdo->prepare('SELECT schedule_id, script_id FROM script_dispatch_links WHERE job_id=? AND agent_id=?');
         $q->execute([$jobId, $agentId]);
         if (!is_array($q->fetch())) return;
+
+        // This key can trigger an irreversible repair. Credit only a completion of the reviewed
+        // check body saved in the job at dispatch. Other custom lines keep their original contract.
+        if (in_array('custom_print_jobs_stuck', array_column($samples, 0), true)) {
+            require_once __DIR__.'/script_catalog.php';
+            $q = $pdo->prepare("SELECT j.payload FROM jobs j JOIN agents ag ON ag.id=j.agent_id
+                WHERE ag.tenant_id=? AND j.id=? AND j.agent_id=? AND j.job_type='powershell' AND j.status='done'");
+            $q->execute([tenant_require(),$jobId,$agentId]);
+            $body = $q->fetchColumn();
+            $checks = array_column(mp_builtin_script_catalog(), 'body', 'key');
+            if (!is_string($body) || !hash_equals($checks['diag_print_jobs_stuck'], $body)) {
+                $samples = array_values(array_filter($samples, static fn(array $s): bool => $s[0] !== 'custom_print_jobs_stuck'));
+                if (!$samples) return;
+            }
+        }
 
         $sampledAt = gmdate('Y-m-d H:i:s');
         $ph = implode(',', array_fill(0, count($samples), '(?,?,?,?,?)'));

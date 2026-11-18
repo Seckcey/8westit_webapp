@@ -4,6 +4,7 @@ declare(strict_types=1);
 const WESTY_ALERT_ROUTES = [
     ['key' => 'cpu', 'mode' => 'standard'],
     ['key' => 'mem', 'mode' => 'standard'],
+    ['key' => 'custom_print_jobs_stuck:Spooler', 'mode' => 'standard'],
     ['key' => 'av_signature_age_days:Microsoft Defender Antivirus', 'mode' => 'standard'],
     ['pattern' => '/^(disk_pct|disk_free_gb):[A-Za-z]:$/D', 'mode' => 'standard'],
     ['pattern' => '/^(svc_running|proc_running):[A-Za-z0-9_.-]{1,128}$/D', 'mode' => 'standard'],

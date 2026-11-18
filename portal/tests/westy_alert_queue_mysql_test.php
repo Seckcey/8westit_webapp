@@ -474,6 +474,16 @@ check(!westy_repair_exact_approval($p,(int)$s['id'],$recipeAutomation,$recipeScr
     &&!westy_repair_exact_approval($p,(int)$s['id'],$recipeAutomation,$recipeScript,null),'consumed recipe approval cannot authorize job B or a proposal without a job');
 check(repair_execution_claim($p,$recipeJob,1),'approved repair passes its actual durable claim alongside expired UNKNOWN history');$p->commit();
 check($recipeHistory()===$recipeBefore,'approved repair admission, mint and claim preserve original UNKNOWN job and receipt bytes');
+// Known gap, recorded here and not fixed by the print-queue work: under an installed queue the
+// fix's authority is checked again at reconcile, and the queue refuses once the alert has resolved.
+// A Spooler restart that worked therefore ends failed and escalates instead of verifying. Only the
+// print queue clear has the narrow allowance for observing an already delivered fix. When this gap
+// is closed for the other recipes, this check changes with it.
+queue_finish_job($recipeJob);
+$p->exec("UPDATE alerts SET status='resolved',resolved_at=UTC_TIMESTAMP() WHERE id=1");
+$spooler=westy_repair_reconcile($p,westy_workflow_for_session($p,(int)$s['id']));
+check($spooler['state']==='failed' && $spooler['reason']==='authority_or_ownership_changed',
+    'known gap, unchanged: a Spooler restart is not verified after its alert resolves under an installed queue');
 
 foreach (['pause','stop'] as $control) {
     queue_reset(); $q=queue_start_one(); $i=queue_item($q);

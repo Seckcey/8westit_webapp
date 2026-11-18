@@ -9,28 +9,9 @@ define('WESTY_PRESTATE_TEST_BOOTSTRAP',true);
 require __DIR__.'/repair_execution_mysql_test.php';
 
 if ($policyQueue) {
-    mp_test_execute_sql_file($p,mp_test_migration('2026-10-02_westy_alert_queue.sql'));
-    mp_test_execute_sql_file($p,mp_test_migration('2026-10-04_westy_tenant_policies.sql'));
-    mp_test_execute_sql_file($p,mp_test_migration('2026-11-17_westy_tenant_sponsors.sql'));
-    s1_fixture_sponsor($p);
-    $p->exec("UPDATE tenants SET slug='8west' WHERE id=1");
-    $p->exec("UPDATE westy_alert_workflows SET tenant_slug='8west' WHERE tenant_id=1");
-    $p->exec('ALTER TABLE clients ADD suite_customer_version INT UNSIGNED NOT NULL DEFAULT 1');
-    $p->exec('CREATE TABLE managed_customer_identity_bindings(tenant_id INT UNSIGNED,suite_customer_id CHAR(36),identity_tenant_slug VARCHAR(63))');
-    $p->prepare("INSERT INTO managed_customer_identity_bindings VALUES(1,?,'alpha')")->execute([$customer]);
-    foreach (['managed_customer_outbox','managed_customer_identity_outbox'] as $table) {
-        $p->exec('CREATE TABLE '.$table.'(tenant_id INT UNSIGNED,suite_customer_id CHAR(36),source_version INT UNSIGNED,status VARCHAR(16),delivered_at DATETIME)');
-        $p->prepare('INSERT INTO '.$table." VALUES(1,?,1,'active',UTC_TIMESTAMP())")->execute([$customer]);
-    }
-    $GLOBALS['CONFIG']['westy_queue']['enabled']=true;
-    $GLOBALS['CONFIG']['westy_workflow']['escalation_assignees']['8west']=1;
-    $queue=westy_workflow_uuid();
-    $p->prepare("INSERT INTO westy_alert_queues(id,tenant_id,user_id,request_key,selection_sha256,active_tenant,active_item_id)
-        VALUES(?,1,1,?,?,1,1)")->execute([$queue,westy_workflow_uuid(),hash('sha256','selected synthetic alert')]);
-    $p->prepare("INSERT INTO westy_alert_queue_items(id,tenant_id,queue_id,position,alert_id,agent_id,client_id,customer_id,
-        rule_key,device_name,alert_message,status,session_id,started_at)
-        VALUES(1,1,?,1,1,1,1,?,'svc_running:Spooler','Test computer','Spooler','active',1,UTC_TIMESTAMP())")->execute([$queue,$customer]);
-    $p->prepare('INSERT INTO westy_automatic_queue_origins VALUES(1,?,0,UTC_TIMESTAMP())')->execute([$queue]);
+    require_once __DIR__.'/repair_policy_queue_fixture.php';
+    repair_test_queue_policy($p,$customer);
+    $queue=repair_test_selected_queue($p,$customer,1,'svc_running:Spooler','Spooler');
 }
 $p->exec('ALTER TABLE clients ADD UNIQUE KEY uq_clients_tenant_id(tenant_id,id)');
 mp_test_execute_sql_file($p,mp_test_migration('2026-11-19_client_autonomy.sql'));
@@ -118,14 +99,14 @@ if ($policyQueue) {
             static fn()=>repair_execution_rollback_material($p,1,1,$run)));
     };
     // What approving the fix on a card leaves behind: one consumed recipe approval bound to the fix's job.
-    $card=static function() use ($p,$run): void {
+    $card=static function(string $status='consumed',bool $bound=true) use ($p,$run): void {
         $q=$p->prepare("INSERT INTO westy_queue_approvals(tenant_id,item_id,session_id,kind,subject_id,script,script_sha256,policy_sha256,
             approval_fingerprint,reason,impact,status,expires_at,decided_by,decided_at,job_id)
             SELECT 1,1,1,'recipe',ar.automation_id,j.payload,SHA2(j.payload,256),REPEAT('0',64),REPEAT('0',64),'Synthetic card',
-                'Synthetic impact','consumed',UTC_TIMESTAMP()+INTERVAL 1 HOUR,1,UTC_TIMESTAMP(),j.id
+                'Synthetic impact',?,UTC_TIMESTAMP()+INTERVAL 1 HOUR,1,UTC_TIMESTAMP(),IF(?=1,j.id,NULL)
             FROM automation_runs ar JOIN jobs j ON j.id=ar.job_id AND j.agent_id=ar.agent_id WHERE ar.id=?");
-        $q->execute([$run]);
-        check($q->rowCount()===1,'synthetic card is bound to the original fix');
+        $q->execute([$status,(int)$bound,$run]);
+        check($q->rowCount()===1,'synthetic card recorded for the original item and automation');
     };
     if ($cardApproved) {
         $card(); $before=$jobs(); $step($w);
@@ -143,6 +124,15 @@ if ($policyQueue) {
     $isolated(static function() use ($card,$checkGate): void {
         $card();
         check(($checkGate()['reason']??null)==='not_allowed_now','a fix approved on a card gets no undo at reservation');
+    });
+    foreach (['approved','consumed'] as $status) $isolated(static function() use ($card,$checkGate,$status): void {
+        $card($status,false);
+        check(($checkGate()['reason']??null)==='not_allowed_now',$status.' unbound card refuses undo reservation');
+    });
+    $isolated(static function() use ($p,$card,$checkGate): void {
+        $card('approved',false);
+        $p->exec('UPDATE westy_queue_approvals SET subject_id=2 WHERE item_id=1');
+        check(isset($checkGate()['body']),'a card for a different automation leaves the undo eligible');
     });
     $isolated(static function() use ($p,$checkGate): void {
         $p->exec("UPDATE client_autonomy_policies SET level_c1='auto_notify' WHERE tenant_id=1 AND client_id=1");
@@ -168,6 +158,10 @@ if ($policyQueue) {
     $isolated(static function() use ($p,$undo,$card): void {
         $card();
         check(!repair_execution_claim($p,$undo,1),'a fix approved on a card gets no undo at delivery');
+    });
+    foreach (['approved','consumed'] as $status) $isolated(static function() use ($p,$undo,$card,$status): void {
+        $card($status,false);
+        check(!repair_execution_claim($p,$undo,1),$status.' unbound card refuses undo delivery');
     });
     $p->beginTransaction(); check(repair_execution_claim($p,$undo,1),'installed policy permits delivery in the selected queue'); $p->commit();
     echo "PASS repair rollback on an installed policy queue ($pass checks)\n";

@@ -12,7 +12,8 @@ MP-METRIC: custom_backup_age_hours=2
 
 Milepost stores that number in its existing computer-metric history. After the first successful report,
 the key appears in **Alerts → Rules**, where a technician can set warning, critical, and sustained-time
-thresholds. Custom keys have no automatic threshold: collecting a number alone does not create an alert.
+thresholds. Operator-defined keys need a threshold before they alert. **Print jobs stuck** is the one
+built-in custom metric with a threshold. Its rule is available in the editor before a device reports it.
 
 The existing alert engine still owns the full lifecycle: sustained duration, one active alert per rule,
 hysteresis on recovery, maintenance-window suppression, notification delivery, and acknowledge/resolve.
@@ -26,7 +27,11 @@ There is no second custom-alert engine.
 - The value must be a finite number between `-1,000,000,000,000` and `1,000,000,000,000` inclusive.
 - One run may report at most 16 unique keys. When the same valid key appears more than once, the last value
   wins.
-- This first slice has no instance labels. Give each measurement one clear key per computer.
+- The marker accepts a key and a value. Only the server assigns an instance. It assigns `Spooler` to
+  `custom_print_jobs_stuck` and the empty instance to every other custom key.
+- For the reserved print key, the server accepts whole counts from 0 through 9999 from a completed,
+  attributed job whose saved script is exactly the current **Check — Stuck print jobs** body. Other scheduled scripts can
+  still report their own custom measurements. See the [print check and its alert](SELF_HEALING_V2_SLICE1.md#print-queue-clear).
 
 Bad marker lines are ignored. Their contents are not copied into logs.
 

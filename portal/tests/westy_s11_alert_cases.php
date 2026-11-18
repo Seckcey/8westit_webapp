@@ -46,6 +46,16 @@ $legacy=patch_scan_snapshot(['pending'=>[$security],'reboot_pending'=>true],[],$
 s11_check($legacy['critical_count']===1 && !array_key_exists('critical_pending_since',$legacy)
     && !array_key_exists('reboot_pending_since',$legacy),'a pre-migration write leaves the clocks out');
 s11_check(alert_device_series_key_allowed('eventlog_error_count'),'ordinary service series accepted');
+$printKey='custom_print_jobs_stuck';
+$printRule=alert_lookup_rule([],$printKey,'Spooler');
+s11_check($printRule===['op'=>'gte','warning'=>null,'critical'=>1.0,'for_min'=>10,'clear_min'=>10]
+    && alert_default_thresholds()[$printKey]['clear_min']===10
+    && alert_level(1.0,$printRule)===['critical',1.0] && alert_level(0.0,$printRule)===['none',null],'sustained critical print threshold');
+s11_check(alert_lookup_rule([$printKey=>['op'=>'gt','warning'=>8]],$printKey,'Spooler')['warning']===8.0
+    && alert_lookup_rule([$printKey=>['enabled'=>false]],$printKey,'Spooler')===null,'bare operator rule overrides the print default');
+s11_check(!alert_device_series_key_allowed($printKey) && alert_device_series_key_allowed('custom_backup_age_hours')
+    && alert_metric_label($printKey,'Spooler')==='Print jobs stuck' && alert_metric_unit($printKey)===' jobs',
+    'only a scheduled script can supply the print metric and its label and unit are readable');
 foreach(['win_updates_critical_pending_days'=>[14,30,'Security updates waiting'],'win_reboot_pending_days'=>[7,14,'Restart pending']] as $key=>[$warn,$crit,$label]){
     s11_check(alert_default_thresholds()[$key]===['op'=>'gte','warning'=>$warn,'critical'=>$crit,'for_min'=>0],'monitoring defaults '.$key);
     s11_check(str_starts_with(alert_message($key,'',16,null,'gte'),$label.' 16 days') && mp_operator_alert_language(['metric_key'=>$key])['title']!=='A monitoring rule needs review','operator wording '.$key);

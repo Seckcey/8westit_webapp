@@ -11,6 +11,7 @@ if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 $GLOBALS['metric_alerts_on'] = true;
 $GLOBALS['metric_evaluations'] = [];
 function alerts_enabled(): bool { return (bool)$GLOBALS['metric_alerts_on']; }
+function tenant_require(): int { return 1; }
 function alerts_evaluate(PDO $pdo, int $agentId, array $samples, string $now): void
 {
     $GLOBALS['metric_evaluations'][] = [$agentId, $samples, $now];
@@ -45,6 +46,10 @@ final class MetricStmt extends PDOStatement
     {
         return array_shift($this->pdo->fetchQueue);
     }
+    public function fetchColumn(int $column = 0): mixed
+    {
+        return array_shift($this->pdo->fetchQueue);
+    }
 }
 
 final class MetricPdo extends PDO
@@ -66,6 +71,11 @@ t('C: whitespace, decimals, negatives, and exponents are accepted',
     script_metric_eval("  MP-METRIC: custom_ratio = -1.25e2  \r\nMP-METRIC: custom_zero=0")
         === [['custom_ratio', '', -125.0], ['custom_zero', '', 0.0]]);
 t('D: the entire line must match', script_metric_eval('echo MP-METRIC: custom_x=1') === []);
+t('only the print queue has a server-assigned instance', script_metric_eval(
+    "MP-METRIC: custom_print_jobs_stuck=4\nMP-METRIC: custom_x=5\nMP-METRIC: custom_print_jobs_stuck:Other=1\nMP-METRIC: custom_x:Spooler=1")
+    === [['custom_print_jobs_stuck','Spooler',4.0],['custom_x','',5.0]]);
+t('a reported print count must be a bounded whole number', script_metric_eval(
+    "MP-METRIC: custom_print_jobs_stuck=-1\nMP-METRIC: custom_print_jobs_stuck=0.5\nMP-METRIC: custom_print_jobs_stuck=10000")===[]);
 t('E: only lowercase reserved custom keys are accepted',
     script_metric_eval("MP-METRIC: cpu=1\nMP-METRIC: Custom_x=2\nMP-METRIC: custom_=3") === []);
 t('F: NaN, infinity syntax, and out-of-range values are ignored',
@@ -127,6 +137,17 @@ t('P: the existing alert engine receives the exact stored samples',
     ($eval[0] ?? null) === 5
     && ($eval[1] ?? null) === [['custom_x', '', 1.0], ['custom_y', '', 2.5]]
     && ($eval[2] ?? null) === ($insert['params'][4] ?? null));
+
+require_once dirname(__DIR__).'/lib/script_catalog.php';
+$checkBody=array_column(mp_builtin_script_catalog(),'body','key')['diag_print_jobs_stuck'];
+foreach ([$checkBody,'different scheduled script'] as $payload) {
+    $pdo=$reset();
+    $pdo->fetchQueue=[['schedule_id'=>7,'script_id'=>13],$payload];
+    script_metric_handle_completion($pdo,10,5,'done',"MP-METRIC: custom_print_jobs_stuck=2\nMP-METRIC: custom_x=3");
+    $expected=$payload===$checkBody ? [['custom_print_jobs_stuck','Spooler',2.0],['custom_x','',3.0]] : [['custom_x','',3.0]];
+    t('print evidence binds to the finished job body while other custom samples remain independent',
+        $pdo->executed[1]['params']===[1,10,5] && $GLOBALS['metric_evaluations'][0][1]===$expected);
+}
 
 $pdo = $reset();
 $GLOBALS['metric_alerts_on'] = false;

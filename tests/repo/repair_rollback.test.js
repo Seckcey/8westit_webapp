@@ -11,11 +11,12 @@ function scriptBody(key) {
   return /'body' => <<<'PS'\r?\n([\s\S]*?)\r?\nPS,/.exec(entry)[1];
 }
 
-test('the three original fix bodies retain their exact PR 1 Git bytes', () => {
+test('the three original fixes and the Spooler undo retain their approved Git bytes', () => {
   const pins = {
     fix_restart_spooler: '676757a67e20d523e68cf18235fa24ed6c9b43af52597dbe6566afb8edf1fa5f',
     maint_clear_temp: '0476e4d4d39b82d8da31a511476cc0e30e46d121638d2dbaae15089b86f9066f',
     sec_defender_update_sigs: 'cdf9c96508d1d6875c27fed164f7305071dcdb5ddb9000dda6b05dd8bd6d5b52',
+    undo_start_spooler: '57af4c7500de3f0af0e95ab1e51a5bd66913451f336c418bc9ac2e1e46a05698',
   };
   for (const [key, digest] of Object.entries(pins)) {
     // Account only for a uniformly CRLF checkout, as produced by Git on Windows.

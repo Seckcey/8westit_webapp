@@ -250,6 +250,26 @@ check(alert_native_capacity_rule($diskRule,['disk_free_gb'=>['critical'=>1]],'di
 check(alert_native_capacity_rule($diskRule,[],'disk_free_gb','C:',[])===$diskRule,'D4 Windows and callers without capacities remain unchanged');
 check(alert_native_capacity_rule($diskRule,[],'disk_free_gb','/',['/'=>500])===$diskRule,'D5 large disk default retains existing ceilings');
 check(alert_native_capacity_rule($diskRule,[],'disk_free_gb','/',['/'=>0])===$diskRule,'D6 unavailable capacity never suppresses a rule');
+
+$key='custom_print_jobs_stuck';
+$rule=$key.':Spooler';
+$printSample=static fn(int $minutes,int $count)=>alerts_evaluate($pdo,1,[[$key,'Spooler',$count]],mp_t($T0,$minutes));
+$printSample(0,1);
+check(mp_alert_row($pdo,1,$rule)===null,'E1 one stuck-job check never opens the default alert');
+$printSample(30,1);
+check(mp_alert_row($pdo,1,$rule)===null,'E2 a missed check cannot sustain a prior print breach');
+$printSample(45,0); $printSample(60,1);
+check(mp_alert_row($pdo,1,$rule)===null,'E3 a clear check restarts the print dwell');
+$jittered=static fn(int $minutes,int $count)=>alerts_evaluate($pdo,1,[[$key,'Spooler',$count]],
+    gmdate('Y-m-d H:i:s',strtotime(mp_t($T0,$minutes).' UTC')-30));
+$jittered(75,1);
+$printAlert=mp_alert_row($pdo,1,$rule);
+check($printAlert && $printAlert['severity']==='critical' && $printAlert['metric_key']===$key
+    && $printAlert['instance']==='Spooler' && $printAlert['compare_op']==='gte','E4 a second breach 14 minutes 30 seconds later opens the exact alert');
+$printSample(90,0);
+check(mp_alert_row($pdo,1,$rule)['status']==='open','E5 one zero leaves the print alert open');
+$jittered(105,0);
+check(mp_alert_row($pdo,1,$rule)['status']==='resolved','E6 a second zero 14 minutes 30 seconds later clears the print alert');
 /* ── result ─────────────────────────────────────────────────────────────────────────────────── */
 echo "\n" . ($fail === 0 ? 'ALERT STATE MACHINE TESTS PASSED' : 'ALERT STATE MACHINE TESTS FAILED') . " ($pass pass, $fail fail)\n";
 exit($fail === 0 ? 0 : 1);

@@ -51,6 +51,9 @@ jobs:
       - name: Check the first line from each catalog recipe
         shell: powershell
         run: ./portal/tests/repair_prestate_recipe_test.ps1
+      - name: Exercise the scheduled print check with synthetic jobs
+        shell: powershell
+        run: ./portal/tests/repair_print_check_test.ps1
 
   php:
     name: PHP tests
@@ -380,6 +383,9 @@ jobs:
           php portal/tests/alert_lifecycle_mysql_test.php
           php portal/tests/repair_execution_mysql_test.php
           php portal/tests/repair_prestate_mysql_test.php
+          php portal/tests/repair_print_queue_mysql_test.php
+          php portal/tests/repair_print_queue_mysql_test.php --auto
+          php portal/tests/repair_print_queue_mysql_test.php --card-verify
           php portal/tests/repair_rollback_mysql_test.php
           php portal/tests/repair_rollback_mysql_test.php --policy-queue
           php portal/tests/repair_rollback_mysql_test.php --policy-queue --card-approved
