@@ -39,3 +39,6 @@ portal/db/migrations/2026-10-07_agent_update_policy.sql text eol=lf
 
 # Released shared UI files are byte-pinned by their manifest on every host.
 portal/public/assets/w365/**             -text
+
+# S11: shared byte for byte with Safeharbor and pinned by hash; Git must not rewrite its line endings.
+portal/tests/fixtures/svc_alert_vectors.json -text

@@ -43,6 +43,12 @@ function mp_operator_alert_language(array $alert): array
     } elseif ($metric === 'agent_update_stalled') {
         $title = 'The monitoring software update needs a review';
         $summary = 'Milepost has not received the expected update progress. Review the latest computer activity.';
+    } elseif ($metric === 'win_updates_critical_pending_days') {
+        $title = 'Windows security updates are waiting';
+        $summary = 'Review the updates in the latest scan and arrange a time to install them.';
+    } elseif ($metric === 'win_reboot_pending_days') {
+        $title = 'Windows is waiting for a restart';
+        $summary = 'Arrange a time with the person using this computer to restart it.';
     }
 
     return ['title' => $title, 'summary' => $summary, 'technical_detail' => $technical, 'review_label' => 'Review alert'];

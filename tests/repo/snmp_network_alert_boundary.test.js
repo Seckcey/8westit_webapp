@@ -193,7 +193,7 @@ test('either alert kill switch sweeps network deliveries before endpoint work or
     'the independent SNMP kill switch is applied before endpoint work can fail');
 });
 
-test('availability alerts create no endpoint work, automation, service ticket, SNMP I/O, or directive', () => {
+test('availability evaluation and delivery create no endpoint work, automation, SNMP I/O, or directive', () => {
   const networkHelpersStart = DISPATCH.indexOf('function mp_network_alert_dispatch_candidate');
   const networkHelpersEnd = DISPATCH.indexOf("if (defined('MP_ALERTS_DISPATCH_SEAM_ONLY')", networkHelpersStart);
   const networkDispatchStart = DISPATCH.indexOf('2b) Drain the separate SNMP network-device delivery outbox');
@@ -233,6 +233,70 @@ test('availability alerts create no endpoint work, automation, service ticket, S
     'no collector response, heartbeat directive, or agent operation gains a network-alert command');
   assert.doesNotMatch(AUTOMATION_RUN, /\bnetwork_alert(?:s)?\b/i,
     'the automation engine does not consume network-device availability incidents');
-  assert.doesNotMatch(SERVICE_NOTIFY, /\bnetwork_alert(?:s)?\b/i,
-    'the service-ticket bridge does not consume network-device availability incidents');
+});
+
+test('only an admitted svc delivery can freeze a network ticket', () => {
+  const fn = (src, name) => {
+    const start = src.indexOf('function ' + name + '(');
+    const end = src.indexOf('\n}', start);
+    assert.ok(start >= 0 && end > start, name);
+    return stripComments(src.slice(start, end));
+  };
+  const rules = read('portal/lib/snmp_network_rules.php');
+  for (const [src, name] of [[RUNTIME, 'snmp_network_alert_transition'], [rules, 'snmp_network_rules_evaluate_device'],
+    [rules, 'snmp_network_rule_resolve_locked']]) {
+    assert.doesNotMatch(fn(src, name), /\b(?:svc\w*|mp_network_dispatch_ticket|snmp_network_ticket_enabled)\b/i);
+  }
+  const snmpModules = fs.readdirSync(path.join(REPO_ROOT, 'portal/lib')).filter(f => /^snmp_.*\.php$/.test(f));
+  for (const file of snmpModules) {
+    assert.doesNotMatch(stripComments(read('portal/lib/' + file)), /\b(?:svc_outbox|svc_notify_\w+|svc_dispatch_due|svc_post|svc_build_network_payload|mp_network_dispatch_ticket)\b/i, file);
+  }
+  const writer = fn(DISPATCH, 'mp_network_dispatch_ticket');
+  assert.match(writer, /INSERT INTO svc_outbox \(tenant_id,source,alert_id,event,/);
+  assert.match(writer, /\$source = \$rules \? 'network_rule_alert' : 'network_alert'/);
+  assert.doesNotMatch(writer, /\b(?:FROM|JOIN)\s+alerts\b|\bsvc_post\b/i);
+  assert.match(writer, /!\$pdo->inTransaction\(\) \|\| \$tenantId !== tenant_require\(\)\)\s*throw new TenantLifecycleInvalid/,
+    'the writer runs only inside the bound tenant transaction');
+  for (const table of ['network_alert_deliveries', 'network_rule_deliveries']) {
+    assert.match(writer, new RegExp(`UPDATE ${table} SET status=\\?,sent_at=\\?,attempts=attempts\\+\\?,last_error=\\?\\s+`
+      + `WHERE tenant_id=\\? AND id=\\? AND status='pending'`), `${table} is settled only while pending`);
+  }
+  assert.match(writer, /\$settle->rowCount\(\) !== 1\) throw new RuntimeException/,
+    'a delivery that was not settled rolls the frozen event back');
+  assert.match(writer, /snmp_network_ticket_enabled\(\$pdo\)\) return \$finish\('skipped'[\s\S]*\$json === false\) return \$finish\('failed'[\s\S]*INSERT INTO svc_outbox[\s\S]*return \$finish\('sent'\);/,
+    'disabled or unbuildable tickets settle without an event, and "sent" follows the insert');
+  assert.equal((writer.match(/\bINSERT\b/gi) || []).length, 1);
+  assert.equal((DISPATCH.match(/\bmp_network_dispatch_ticket\(/g) || []).length, 3);
+  for (const dir of ['portal/lib','portal/cron','portal/public']) {
+    for (const file of fs.readdirSync(path.join(REPO_ROOT,dir), {recursive:true})) {
+      if (!file.endsWith('.php') || path.basename(file) === 'config.php') continue;
+      const relative = path.join(dir,file).split(path.sep).join('/');
+      if (relative === 'portal/cron/alerts_dispatch.php') continue;
+      assert.doesNotMatch(stripComments(read(relative)), /\bmp_network_dispatch_ticket\s*\(|\bINSERT\s+INTO\s+svc_outbox\s*\([^)]*\bsource\b/i, relative);
+    }
+  }
+  for (const name of ['mp_network_alert_dispatch_candidate', 'mp_network_rule_dispatch_candidate']) {
+    const body = fn(DISPATCH, name);
+    // Lock, re-read the row, ask admission for this channel, hold or skip, honour a mute, and only
+    // then hand a `svc` row to the writer. Nothing is rendered or sent for that row.
+    assert.match(body, /mp_active_tenant_write\([\s\S]*FOR UPDATE[\s\S]*\$candidate=\$current\+\$candidate;[\s\S]*snmp_network_delivery_admitted\([\s\S]*?\(string\)\$candidate\['channel'\]\);[\s\S]*return 'held'[\s\S]*return 'skipped'[\s\S]*alert_workflow_mute_reason\([\s\S]*if\(\$candidate\['channel'\]==='svc'\)return mp_network_dispatch_ticket\(/);
+    const ticket = body.indexOf('mp_network_dispatch_ticket(');
+    assert.doesNotMatch(body.slice(0, ticket), /email_render\(|\$webhookSender\(|\$mailSender\(/, name);
+    assert.doesNotMatch(body, /\bINSERT\b/i, `${name} writes a ticket only through the writer`);
+  }
+  assert.match(fn(SERVICE_NOTIFY, 'svc_dispatch_due'), /\$source === 'alert' &&[^\n]*alert_ignore_reason\(/);
+  const reset = read('portal/cron/westy_reset_handoffs.php');
+  assert.match(reset,/svc_require_endpoint_reset_rows\([^;]+;\s*\$r=westy_reset_apply\(/);
+  assert.match(reset,/svc_require_endpoint_reset_rows\([^;]+;\s*\$m=westy_reset_plan\(/);
+});
+
+test('Westy reads endpoint incidents and builds claims only in the alert namespace', () => {
+  const intake = read('portal/lib/westy_automatic_queue.php');
+  const workflow = read('portal/lib/westy_workflow.php');
+  assert.match(intake, /FROM alerts al JOIN agents a ON a\.id=al\.agent_id/);
+  assert.match(intake, /!westy_automatic_rule_supported\(\(string\)\$context\['alert'\]\['rule_key'\]\)/);
+  assert.match(workflow, /function westy_workflow_alert\([\s\S]*?FROM alerts al JOIN agents ag ON ag\.id=al\.agent_id/);
+  assert.match(workflow, /function westy_workflow_payload\([\s\S]*?'alert_key' => 'alert:' \. \(int\)\$w\['alert_id'\]/);
+  assert.doesNotMatch(intake + workflow + read('portal/lib/westy_routes.php'),
+    /netalert:|netrule:|snmp_availability|snmp_rule:|\b(?:FROM|JOIN)\s+network_(?:rule_)?alerts\b/i);
 });

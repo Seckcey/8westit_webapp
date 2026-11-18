@@ -33,4 +33,23 @@ try {
     json_err('Store failed', 500);
 }
 
+try {
+    require_once __DIR__ . '/../../lib/alerts.php';
+    if (alerts_enabled()) {
+        // A newer scan may already have committed. Evaluate the latest report under the same
+        // tenant lock the writer uses, so an older request cannot reopen a cleared alert.
+        mp_active_tenant_write(db(), tenant_require(), static function (PDO $pdo) use ($agent): void {
+            $id = (int)$agent['id'];
+            $status = patch_status($id);
+            if ($status === null) throw new RuntimeException('Patch status unavailable');
+            $now = time();
+            $samples = [];
+            foreach (patch_age_metrics($status, $now) as $key => $value) $samples[] = [$key, '', $value];
+            alerts_evaluate($pdo, $id, $samples, gmdate('Y-m-d H:i:s', $now));
+        });
+    }
+} catch (Throwable $e) {
+    error_log('patch_report: alert evaluation unavailable');
+}
+
 json_out(['ok' => true]);

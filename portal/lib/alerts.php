@@ -116,6 +116,8 @@ function alert_default_thresholds(): array
         // sustain window — the AGENT already served a 30-minute grace before it reports 1 at all,
         // and it reports 0 the moment the update takes, so this auto-resolves normally.
         'agent_update_stalled' => ['op' => 'gte', 'warning' => 1, 'for_min' => 0],
+        'win_updates_critical_pending_days' => ['op' => 'gte', 'warning' => 14, 'critical' => 30, 'for_min' => 0],
+        'win_reboot_pending_days' => ['op' => 'gte', 'warning' => 7, 'critical' => 14, 'for_min' => 0],
         // 'offline' is not a sampled metric — evaluated by alerts_sweep_offline() from last_seen_at.
         // 4320 min = 72 hours (founder decision, Frankie 2026-07-22): endpoints are routinely off for
         // evenings/weekends/travel, and sub-day windows buried the alert feed in noise. A device is
@@ -125,6 +127,13 @@ function alert_default_thresholds(): array
         // alerts for agents now inside the window on its next pass.
         'offline'      => ['for_min' => 4320, 'severity' => 'critical'],
     ];
+}
+
+/** The generic device series accepts ordinary metric names. Patch ages belong to the server clock. */
+function alert_device_series_key_allowed(string $key): bool
+{
+    return preg_match('/^[a-z][a-z0-9_]{0,39}$/D', $key) === 1
+        && !in_array($key, ['win_updates_critical_pending_days','win_reboot_pending_days'], true);
 }
 
 /**
@@ -575,6 +584,8 @@ function alert_metric_label(string $mk, string $inst): string
         'rw_canary_tripped' => 'Ransomware canary', 'rw_write_velocity' => 'File-write velocity',
         'rw_watch_overflow' => 'File-activity overflow', 'rw_canary_count' => 'Ransomware canaries',
         'agent_update_stalled' => 'Agent update stalled',
+        'win_updates_critical_pending_days' => 'Security updates waiting',
+        'win_reboot_pending_days' => 'Restart pending',
         'usb_storage_present' => 'USB storage devices',
     ][$mk] ?? $mk;
     return $inst !== '' ? ($base . ' ' . $inst) : $base;
@@ -586,6 +597,7 @@ function alert_metric_unit(string $mk): string
         'cpu' => '%', 'mem' => '%', 'disk_pct' => '%', 'disk_free_gb' => ' GB',
         'net_up_kbps' => ' kbps', 'net_down_kbps' => ' kbps', 'temp_c' => '°C',
         'av_signature_age_days' => ' days',
+        'win_updates_critical_pending_days' => ' days', 'win_reboot_pending_days' => ' days',
         'rw_write_velocity' => ' writes/min',
     ][$mk] ?? '';
 }

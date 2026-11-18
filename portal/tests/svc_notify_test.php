@@ -90,6 +90,15 @@ $p = svc_build_payload($ROW, 'opened');
 t('payload_opened_event_and_key', $p !== null && $p['event'] === 'opened' && $p['external_key'] === 'alert:42');
 t('payload_opened_occurred_at', $p['occurred_at'] === gmdate('c', strtotime('2026-07-28 10:41:00 UTC')));
 t('payload_client_name', $p['client']['name'] === 'Acme Dental');
+// S11: customer_id is always present. Only a lowercase UUIDv4 is sent; anything else is null,
+// which Safeharbor reads as "no id" and routes by name as before.
+t('payload_customer_id_null_without_binding', array_key_exists('customer_id', $p['client']) && $p['client']['customer_id'] === null);
+foreach (['3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b' => '3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b',
+          '3F2B8C1E-5A4D-4E6F-9B7A-1C2D3E4F5A6B' => null, '3f2b8c1e-5a4d-1e6f-9b7a-1c2d3e4f5a6b' => null,
+          "3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b\n" => null, '' => null] as $stored => $sent) {
+    $withId = svc_build_payload($ROW + ['suite_customer_id' => (string)$stored], 'resolved');
+    t('payload_customer_id_' . bin2hex(substr((string)$stored, 0, 4)) . '_' . strlen((string)$stored), $withId['client']['customer_id'] === $sent);
+}
 t('payload_endpoint_fields', $p['endpoint']['hostname'] === 'ACME-DC01' && $p['endpoint']['display_name'] === 'Acme DC (primary)');
 t('payload_alert_fields', $p['alert']['rule_key'] === 'disk_free' && $p['alert']['metric_key'] === 'disk.percent_free'
     && $p['alert']['instance'] === 'C:' && $p['alert']['severity'] === 'critical'
@@ -165,14 +174,15 @@ if ($dsn === null) {
         // clients.tenant_id mirrors the live T-2 shape too (NOT NULL DEFAULT 1): T-7 predicates the
         // enqueue join on it, and a fixture without the column fails the join, not the contract.
         $pdo->exec("CREATE TABLE tenants (id INT PRIMARY KEY, status VARCHAR(16) NOT NULL) ENGINE=InnoDB");
-        $pdo->exec('CREATE TABLE clients (id INT PRIMARY KEY, name VARCHAR(128), tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB');
+        // S11: the enqueue join also selects clients.suite_customer_id (live since 2026-08-26).
+        $pdo->exec('CREATE TABLE clients (id INT PRIMARY KEY, name VARCHAR(128), tenant_id INT NOT NULL DEFAULT 1, suite_customer_id CHAR(36) NULL) ENGINE=InnoDB');
         $pdo->exec('CREATE TABLE agents (id INT PRIMARY KEY, client_id INT, hostname VARCHAR(128), display_name VARCHAR(128), tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB');
         $pdo->exec("CREATE TABLE alerts (id BIGINT PRIMARY KEY, agent_id INT, rule_key VARCHAR(80), metric_key VARCHAR(40),
                         `instance` VARCHAR(64), severity VARCHAR(16), message VARCHAR(255),
                         opened_at DATETIME NULL, resolved_at DATETIME NULL) ENGINE=InnoDB");
     } else {
         $pdo->exec('CREATE TABLE tenants (id INTEGER PRIMARY KEY, status TEXT NOT NULL)');
-        $pdo->exec('CREATE TABLE clients (id INTEGER PRIMARY KEY, name TEXT, tenant_id INTEGER NOT NULL DEFAULT 1)');
+        $pdo->exec('CREATE TABLE clients (id INTEGER PRIMARY KEY, name TEXT, tenant_id INTEGER NOT NULL DEFAULT 1, suite_customer_id TEXT NULL)');
         $pdo->exec('CREATE TABLE agents (id INTEGER PRIMARY KEY, client_id INTEGER, hostname TEXT, display_name TEXT, tenant_id INTEGER NOT NULL DEFAULT 1)');
         $pdo->exec("CREATE TABLE alerts (id INTEGER PRIMARY KEY, agent_id INTEGER, rule_key TEXT, metric_key TEXT,
                         instance TEXT, severity TEXT, message TEXT, opened_at TEXT, resolved_at TEXT)");
@@ -191,7 +201,7 @@ if ($dsn === null) {
     }
     $pdo->exec('CREATE TABLE alert_ignores (id INT PRIMARY KEY,tenant_id INT,scope VARCHAR(12),agent_id INT,client_id INT,alert_id INT,rule_key VARCHAR(190),restored_at VARCHAR(30))');
     $pdo->exec("INSERT INTO tenants (id, status) VALUES (1, 'active')");
-    $pdo->exec("INSERT INTO clients (id, name) VALUES (1, 'Acme Dental')");
+    $pdo->exec("INSERT INTO clients (id, name, suite_customer_id) VALUES (1, 'Acme Dental', '3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b')");
     $pdo->exec("INSERT INTO agents (id, client_id, hostname, display_name) VALUES (7, 1, 'ACME-DC01', 'Acme DC (primary)')");
     $pdo->exec("INSERT INTO alerts (id, agent_id, rule_key, metric_key, instance, severity, message, opened_at, resolved_at)
                 VALUES (42, 7, 'disk_free', 'disk.percent_free', 'C:', 'critical', 'C: free space 4.1% (threshold 10%)',
@@ -213,6 +223,9 @@ if ($dsn === null) {
     $payload = json_decode((string)$row['payload_json'], true);
     t('enqueued_payload_decodes_to_contract', is_array($payload) && $payload['event'] === 'opened'
         && $payload['external_key'] === 'alert:42' && $payload['client']['name'] === 'Acme Dental');
+    // S11: the id Safeharbor routes by is read from the client row and frozen with the payload.
+    t('enqueued_payload_carries_customer_id', ($payload['client'] ?? null)
+        === ['name' => 'Acme Dental', 'customer_id' => '3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b']);
     t('enqueued_due_immediately', abs(strtotime($row['next_attempt_at'] . ' UTC') - time()) < 5
         && (int)$row['attempts'] === 0 && $row['delivered_at'] === null);
 
