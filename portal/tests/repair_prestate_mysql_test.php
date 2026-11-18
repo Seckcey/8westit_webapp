@@ -48,8 +48,13 @@ $said = ['captured'=>'','missing'=>' The computer did not report its state befor
 $attempt = static fn()=>westy_repair_current_attempt($p,$w);
 $rows = static fn()=>tenant_query($p,"SELECT * FROM ai_actions WHERE tenant_id=? AND job_id=? AND action IN ('recipe_prestate','recipe_rollback') ORDER BY id",
     [1,$job])->fetchAll();
-$audits = static fn()=>tenant_query($p,"SELECT detail FROM audit_log WHERE tenant_id=? AND agent_id=? AND action='westy_repair'
-    AND (detail LIKE '% event=prestate!_%' ESCAPE '!' OR detail LIKE '% event=rollback!_%' ESCAPE '!') ORDER BY id",[1,1])->fetchAll(PDO::FETCH_COLUMN);
+// audit_log carries tenant_id but is not behind the tenancy seam, so it is read directly, as the other suites do.
+$audits = static function() use ($p): array {
+    $q = $p->prepare("SELECT detail FROM audit_log WHERE tenant_id=? AND agent_id=? AND action='westy_repair'
+        AND (detail LIKE '% event=prestate!_%' ESCAPE '!' OR detail LIKE '% event=rollback!_%' ESCAPE '!') ORDER BY id");
+    $q->execute([1,1]);
+    return $q->fetchAll(PDO::FETCH_COLUMN);
+};
 $pending = static fn()=>json_decode(tenant_query($p,'SELECT pending_payload FROM westy_alert_workflows WHERE tenant_id=? AND id=?',
     [1,$w['id']])->fetchColumn(),true,16,JSON_THROW_ON_ERROR);
 $finish = static function(string $status,string $output,bool $delivered=true) use ($p,$job): void {
