@@ -30,6 +30,14 @@ function westy_repair_recipes(): array
 
 function westy_repair_recipe(string $rule): ?array { return westy_repair_recipes()[$rule] ?? null; }
 
+/** Scheduled evidence for a completed repair, keyed by the queue item's exact rule. */
+function westy_repair_evidence_checks(): array
+{
+    return [
+        'custom_print_jobs_stuck:Spooler' => ['check' => 'diag_print_jobs_stuck', 'fix' => 'maint_clear_print_queue'],
+    ];
+}
+
 /**
  * What a recipe script reports about the computer before it changes anything. Closed: each kind
  * lists its exact fields, in the order the script prints them and the server hashes them. Every
@@ -213,7 +221,7 @@ function westy_repair_sample_healthy(array $recipe, string $level, mixed $value)
     $v = (float)$value;
     return match ($recipe['value_kind']) {
         'service' => $v === 1.0,
-        'stuck_jobs' => $v >= 0 && $v <= 9999 && $v === floor($v),
+        'stuck_jobs' => $v === 0.0,
         'disk_pct' => $v >= 0 && $v <= 100,
         'disk_free_gb' => $v >= 0,
         // This ceiling remains even if someone relaxes the alert threshold during observation.

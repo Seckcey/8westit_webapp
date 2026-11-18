@@ -247,10 +247,12 @@ if ($isAdmin && ($gs = (int)($_GET['guide_schedule'] ?? 0)) > 0) {
    catalog scripts carry a sensible recommended schedule; anything else keeps the plain defaults.
    Pre-fill only — the operator can change every field, and the schedule still saves turned Off. */
 $prefillRec = 'daily'; $prefillAt = '02:00'; $prefillDow = 0; $prefillInt = 60; $prefillRecommended = false;
+$prefillCadenceNote = null;
 if ($prefillScript > 0) {
     $hint = mp_catalog_schedule_hint_for($prefillName);
     if (is_array($hint)) {
         $prefillRecommended = true;
+        $prefillCadenceNote = schedule_print_check_cadence_note((string)($autoScriptRows[$prefillScript]['body'] ?? ''));
         $prefillRec = (string)($hint['recurrence'] ?? 'daily');
         if (isset($hint['at']))           $prefillAt  = (string)$hint['at'];
         if (isset($hint['dow']))          $prefillDow = (int)$hint['dow'];
@@ -558,6 +560,7 @@ if ($mpGuide): ?>
       </select></label>
       <label id="sc-int-wrap" hidden>Every (minutes)<input type="number" name="interval_min" id="sc-int" value="<?= (int)$prefillInt ?>" min="1" style="width:90px"></label>
     </div>
+    <?php if ($prefillCadenceNote !== null): ?><p class="muted small"><?= e($prefillCadenceNote) ?></p><?php endif; ?>
     <div class="rule-editor-actions mp-sticky-actions">
       <button class="btn-sm btn-primary<?= $prefillScript > 0 ? ' mp-btn-highlight' : '' ?>">Save schedule</button>
       <button type="button" class="btn-sm btn-ghost" onclick="scReset()">Clear</button>

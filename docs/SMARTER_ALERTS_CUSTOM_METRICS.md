@@ -30,8 +30,11 @@ There is no second custom-alert engine.
 - The marker accepts a key and a value. Only the server assigns an instance. It assigns `Spooler` to
   `custom_print_jobs_stuck` and the empty instance to every other custom key.
 - For the reserved print key, the server accepts whole counts from 0 through 9999 from a completed,
-  attributed job whose saved script is exactly the current **Check — Stuck print jobs** body. Other scheduled scripts can
-  still report their own custom measurements. See the [print check and its alert](SELF_HEALING_V2_SLICE1.md#print-queue-clear).
+  attributed job whose saved script is exactly the current **Check — Stuck print jobs** body. To save or turn on
+  its schedule, choose **Interval** and set it to 1 through 15 minutes. While Westy waits to verify a queue
+  clear, the case computer gets only this scheduled check. Other computers keep running their usual schedules.
+  Recovery requires a full hour of zero stuck jobs, even with a higher alert threshold. Other scheduled scripts
+  can still report their own custom measurements. See the [print check and its alert](SELF_HEALING_V2_SLICE1.md#print-queue-clear).
 
 Bad marker lines are ignored. Their contents are not copied into logs.
 

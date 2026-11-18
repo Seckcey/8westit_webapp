@@ -434,11 +434,27 @@ function schedule_is_due(array $s, int $nowTs): bool
     return $sched !== false && $nowTs >= $sched && $last < $sched;
 }
 
+/** Show the exact check's requirement on its form, or return it when saved settings violate it. */
+function schedule_print_check_cadence_note(string $body, ?array $schedule = null): ?string
+{
+    require_once __DIR__ . '/script_catalog.php';
+    $minutes = $schedule['interval_min'] ?? null;
+    if (($schedule['recurrence'] ?? null) === 'interval'
+        && (is_int($minutes) || (is_string($minutes) && ctype_digit(trim($minutes))))
+        && (int)$minutes >= 1 && (int)$minutes <= MP_PRINT_CHECK_MAX_INTERVAL_MIN) return null;
+    $catalog = array_column(mp_builtin_script_catalog(), null, 'key');
+    if (!hash_equals($catalog['diag_print_jobs_stuck']['body'], $body)) return null;
+    return 'For the stuck print jobs check, choose Interval and run it every ' . MP_PRINT_CHECK_MAX_INTERVAL_MIN . ' minutes or less.';
+}
+
 /** Create (id<=0) or update a schedule. Returns ['ok'=>bool, 'id'|'error'=>…]. */
 function schedule_save(array $in, ?int $uid): array
 {
     $scriptId = (int)($in['script_id'] ?? 0);
-    if ($scriptId <= 0 || !script_get($scriptId)) return ['ok' => false, 'error' => 'Pick a script.'];
+    $script = $scriptId > 0 ? script_get($scriptId) : null;
+    if (!$script) return ['ok' => false, 'error' => 'Pick a script.'];
+    $error = schedule_print_check_cadence_note((string)$script['body'], $in);
+    if ($error !== null) return ['ok' => false, 'error' => $error];
     $scopeType = in_array($in['scope_type'] ?? 'global', ['global', 'client', 'site', 'group', 'device'], true) ? (string)$in['scope_type'] : 'global';
     $scopeId   = $scopeType === 'global' ? null : ((int)($in['scope_id'] ?? 0) ?: null);
     if ($scopeType !== 'global' && $scopeId === null) return ['ok' => false, 'error' => 'Pick a scope target.'];
@@ -504,6 +520,8 @@ function schedule_set_enabled(int $id, bool $on): array
         return ['ok' => false, 'changed' => false, 'error' => 'Approval status is unavailable, so turning this on is refused.'];
     }
     return automation_approval_guarded('schedule', $id, static function (array $ctx): array {
+        $error = schedule_print_check_cadence_note((string)$ctx['script']['body'], $ctx['subject']);
+        if ($error !== null) return ['ok' => false, 'changed' => false, 'error' => $error];
         return mp_set_row_enabled('script_schedules', (int)$ctx['subject']['id'], true);
     });
 }

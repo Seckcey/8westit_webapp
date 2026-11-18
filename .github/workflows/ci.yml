@@ -111,6 +111,7 @@ jobs:
           php portal/tests/computer_setup_test.php
           php portal/tests/customer_monitoring_test.php
           php portal/tests/repair_recipes_test.php
+          php portal/tests/repair_print_schedule_test.php
           pwsh -NoProfile -NonInteractive -File portal/tests/westy_adaptive_install_test.ps1
           php portal/tests/customer_health_result_test.php
           php portal/tests/fleet_plain_words_test.php

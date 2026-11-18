@@ -1751,6 +1751,8 @@ function mp_catalog_import(PDO $pdo, array $plan, int $uid, int $tenantId): arra
 }
 
 
+const MP_PRINT_CHECK_MAX_INTERVAL_MIN = 15;
+
 /**
  * PURE: the RECOMMENDED schedule for a catalog entry — the pre-fill for the guided schedule form
  * (UX sweep 2026-07-29: "how often needs to be preloaded with the recommended settings"). Only ever a
@@ -1760,7 +1762,7 @@ function mp_catalog_import(PDO $pdo, array $plan, int $uid, int $tenantId): arra
 function mp_catalog_schedule_hint(string $category, string $key): ?array
 {
     $specific = [
-        'diag_print_jobs_stuck'   => ['recurrence' => 'interval', 'interval_min' => 15],
+        'diag_print_jobs_stuck'   => ['recurrence' => 'interval', 'interval_min' => MP_PRINT_CHECK_MAX_INTERVAL_MIN],
         'diag_pending_reboot'     => ['recurrence' => 'interval', 'interval_min' => 60],
         'sec_defender_quick_scan' => ['recurrence' => 'daily', 'at' => '03:30'],
     ];
