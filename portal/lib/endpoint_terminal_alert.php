@@ -21,6 +21,7 @@ function endpoint_terminal_alert_presence(PDO $pdo,int $agent):bool
 }
 function endpoint_terminal_alert_policy(PDO $pdo,array $session):string
 {
+    $client=westy_client_policy_read($pdo,$session);$row=$client['row'];
     $policy=westy_policy_read($pdo,$pdo->inTransaction());
     $item=westy_queue_item_for_session($pdo,(int)$session['id']);
     $selection=ai_resolve_selection([]);
@@ -30,7 +31,12 @@ function endpoint_terminal_alert_policy(PDO $pdo,array $session):string
         'sponsor'=>westy_sponsor_active($pdo,$pdo->inTransaction()),
         'assistant'=>ai_assistant_fingerprint(ai_assistant_material()),
         'tenant_ai_revision'=>$selection['_tenant_ai_revision']??null,
-        'queue'=>$item===null?null:westy_queue_policy_hash($pdo,$item)],JSON_THROW_ON_ERROR));
+        'queue'=>$item===null?null:westy_queue_policy_hash($pdo,$item)]
+        // No row retains the exact S0 hash as well as its decisions. Stored values only: an expired
+        // pause does not change this hash every second and a save always changes the revision.
+        +($row===null?[]:['client_policy'=>['client_id'=>$client['client_id'],'revision'=>$row['revision'],
+            'stopped_at'=>$row['stopped_at'],'updates_stopped_at'=>$row['updates_stopped_at'],
+            'updates_paused_at'=>$row['updates_paused_at'],'updates_paused_until'=>$row['updates_paused_until']]]),JSON_THROW_ON_ERROR));
 }
 /** Review only outside transactions. The saved context is rechecked before reservation and delivery. */
 function endpoint_terminal_alert_review(PDO $pdo,array $session,string $script,string $effect,array $evidence=[],?callable $provider=null,?array $stage=null):array
@@ -41,18 +47,22 @@ function endpoint_terminal_alert_review(PDO $pdo,array $session,string $script,s
     $policy=endpoint_terminal_alert_policy($pdo,$session);
     $command=endpoint_terminal_command(['command'=>$script,'working_directory'=>null,'execution_context'=>'system',
         'tty'=>false,'timeout_seconds'=>$stage['timeout_seconds']??60,'effect'=>mb_strcut($effect,0,600,'UTF-8')]);
-    // Scope is server text. Even a staff problem can contain pasted device output.
-    // Both scopes and the update sentence are approval-bound constants (ai_assistant_material).
-    $unattended=westy_autonomy_unattended($pdo,(int)$session['id']);
-    $scope=$unattended?ENDPOINT_TERMINAL_ALERT_SCOPE:ENDPOINT_TERMINAL_ATTENDED_SCOPE;
+    // Choose the review contract from current server policy for these exact command bytes.
+    $class=westy_autonomy_class($script,$stage);
+    $level=westy_autonomy_effective($pdo,$session,$class)['level'];
+    $autoRules=$level==='auto';
     $identity=westy_autonomy_identity($script,$stage);
-    // Attended sessions keep the exact-approval card for installs: the staff request's own limits stand.
-    if($unattended&&($identity['class']??null)==='C2-updates'&&westy_policy_allows($pdo,'automatic_updates'))
-        $scope.=ENDPOINT_TERMINAL_AUTOMATIC_UPDATES_SCOPE;
+    if($autoRules){
+        $scope=ENDPOINT_TERMINAL_AUTO_SCOPE;
+    }else{
+        $unattended=westy_autonomy_unattended($pdo,(int)$session['id']);
+        $scope=$unattended?ENDPOINT_TERMINAL_ALERT_SCOPE:ENDPOINT_TERMINAL_ATTENDED_SCOPE;
+        if($unattended&&$class==='C2-updates'&&$level==='auto_notify')$scope.=ENDPOINT_TERMINAL_AUTOMATIC_UPDATES_SCOPE;
+    }
     $review=endpoint_terminal_review($scope,
         $command,['staff_task'=>$session['problem'],'observations'=>$evidence,
             'server_identity'=>$identity===null?null:['class'=>$identity['class'],'key'=>$identity['key']]]
-            +($stage===null?[]:['server_planned_stage'=>$stage]),$provider,true);
+            +($stage===null?[]:['server_planned_stage'=>$stage]),$provider,true,autoRules:$autoRules);
     $review['reason']=endpoint_shell_scrub($review['reason']);
     return ['version'=>$stage===null?2:3,'tenant_id'=>tenant_require(),'session_id'=>(int)$session['id'],'agent_id'=>(int)$session['agent_id'],
         'user_id'=>(int)$session['user_id'],'script_sha256'=>hash('sha256',$script),'policy_sha256'=>$policy,'review'=>$review]
@@ -62,7 +72,9 @@ function endpoint_terminal_alert_review(PDO $pdo,array $session,string $script,s
 function endpoint_terminal_alert_probe(PDO $pdo,array $session,array $probe):?array
 {
     if(($probe['terminal_review_json']??null)===null)return null;
-    $saved=json_decode($probe['terminal_review_json'],true,16,JSON_THROW_ON_ERROR);
+    if(!is_string($probe['terminal_review_json']))throw new DesktopRefused('staff_review_changed');
+    try{$saved=json_decode($probe['terminal_review_json'],true,16,JSON_THROW_ON_ERROR);}
+    catch(JsonException){throw new DesktopRefused('staff_review_changed');}
     $staged=($saved['version']??null)===3;
     $keys=['version','tenant_id','session_id','agent_id','user_id','script_sha256','policy_sha256','review'];
     if($staged)$keys=array_merge($keys,['stage','stage_sha256']);
@@ -71,8 +83,7 @@ function endpoint_terminal_alert_probe(PDO $pdo,array $session,array $probe):?ar
         ||$saved['agent_id']!==(int)$session['agent_id']||$saved['user_id']!==(int)$session['user_id']
         ||!is_string($saved['script_sha256'])||!hash_equals(hash('sha256',$probe['script']),$saved['script_sha256'])
         ||!is_string($saved['policy_sha256'])||!hash_equals(endpoint_terminal_alert_policy($pdo,$session),$saved['policy_sha256'])
-        ||!is_array($saved['review'])||!endpoint_terminal_keys($saved['review'],['decision','reason','review_sha256','review_available'])
-        ||!in_array($saved['review']['decision'],['ordinary','approval','refuse'],true)||!is_string($saved['review']['reason'])
+        ||!endpoint_terminal_review_shape($saved['review'],true)||!is_string($saved['review']['reason'])
         ||!is_bool($saved['review']['review_available'])||!is_string($saved['review']['review_sha256'])
         ||!preg_match('/\A[a-f0-9]{64}\z/D',$saved['review']['review_sha256']))throw new DesktopRefused('staff_review_changed');
     if($staged&&(!endpoint_terminal_staff_stage($saved['stage'])||!is_string($saved['stage_sha256'])
@@ -123,6 +134,8 @@ function endpoint_terminal_alert_reserve_scoped(PDO $pdo,int $agent,int $job,str
     $staff=westy_diag_session_get($pdo,tenant_require(),(int)$context['session_id']);
     if(!$probe||!$staff||(int)$staff['agent_id']!==$agent||(int)$probe['job_id']!==$job||!hash_equals(hash('sha256',$script),hash('sha256',$probe['script'])))throw new DesktopRefused('staff_authority_changed');
     if(westy_stop_fence($pdo,$staff)!==null)throw new DesktopRefused('westy_stopped');
+    // Exact human approval cannot override a client's Off, Stop updates or Pause updates.
+    if(!westy_autonomy_probe_enabled($pdo,$staff,$probe))throw new DesktopRefused('client_action_off');
     if(!in_array($probe['decision'],['auto','approved'],true)||($probe['decision']==='auto'&&!endpoint_terminal_alert_automatic($pdo,(int)$staff['id'],(int)$probe['id'],$script)))throw new DesktopRefused('approval_required');
     // Only an already approved legacy proposal may retain its original route on an upgraded device.
     if(($probe['terminal_review_json']??null)===null)return false;

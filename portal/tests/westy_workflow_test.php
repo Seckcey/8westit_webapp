@@ -21,7 +21,11 @@ file_put_contents($tmp.'/lib/endpoint_shell_policy.php','<?php'); // Already loa
 require $tmp.'/lib/westy_workflow.php';
 // The compatibility entry point uses the same resolver as delivery. These are attended checks.
 function westy_diag_fresh_level(PDO $pdo,int $uid):string{return $GLOBALS['wf_level'];}
-$wfPdo=new PDO('sqlite::memory:');$wfSession=['user_id'=>1];
+$wfPdo=new PDO('sqlite::memory:');$wfSession=['user_id'=>1,'agent_id'=>1];
+// The gate reads the computer's client. There is deliberately no client_autonomy_policies table:
+// this is the code-before-migration state, which must decide exactly as before.
+$wfPdo->exec('CREATE TABLE agents(id INTEGER PRIMARY KEY,tenant_id INTEGER,client_id INTEGER);INSERT INTO agents VALUES(1,1,5);
+    CREATE TABLE clients(id INTEGER PRIMARY KEY,tenant_id INTEGER);INSERT INTO clients VALUES(5,1)');
 $wfPdo->exec('CREATE TABLE westy_tenant_policies(tenant_id INTEGER,revision INTEGER,capabilities_json TEXT);
     CREATE TABLE westy_automatic_intake(tenant_id INTEGER,revision INTEGER,after_alert_id INTEGER,stopped INTEGER);
     CREATE TABLE westy_automatic_queue_origins(tenant_id INTEGER,queue_id TEXT,policy_revision INTEGER)');

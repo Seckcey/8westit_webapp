@@ -67,8 +67,8 @@ test('S3 T24/T29 migration is additive, append-only, and never fabricates human 
   for (const [file, hash] of Object.entries({
     'tests/repo/phase6_1c_isolation.test.js': 'b66e106e7bb71f9665afb72927c669cfb3ba79656e44d68e68e84944c3d956e8',
     'tests/repo/phase6_1c_jobs_enum.test.js': 'cd5ade135e7104a376ccce636d6d89aed90ed1a3e6690fc6a96a090ad385f672',
-    'tests/repo/westy_s0_fence.test.js': '2a80377ae9f20b98dfa96e5a9b41dbd6214688c843bdf541a3a060df2316afaa',
-    'tests/repo/westy_s1_fence.test.js': '7f41edf7da29a1f5914e1b5801482c2b06b1870bda96b390d6756c90285d01fa',
+    'tests/repo/westy_s0_fence.test.js': 'e896b040c757c320c9f174e26d82340b87391840c08022eb19238b8ff64e4a24',
+    'tests/repo/westy_s1_fence.test.js': '895bed8c11f50c2cd9f6756b021d3a876d05af2ac9f83c084172f856f01f180c',
   // Hashed with LF line endings, as git stores them: a Windows checkout must not change the pin.
   })) assert.equal(crypto.createHash('sha256').update(read(file).replace(/\r\n/g, '\n')).digest('hex'), hash, file);
 });

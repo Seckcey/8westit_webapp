@@ -18,18 +18,37 @@ require $root.'/portal/lib/ai.php';
 $checks=0;$check=static function(bool $value,string $name)use(&$checks):void{if(!$value)throw new RuntimeException('FAIL '.$name);$checks++;};
 $CONFIG['westy_workflow']=['enabled'=>false];$disabled=ai_assistant_material();$base=ai_assistant_fingerprint($disabled);
 $check(ai_assistant_fingerprint(ai_assistant_material())===$base,'disabled material is deterministic');
-$check($disabled['diag_prompt']===WESTY_DIAG_SYSTEM_PROMPT."\n".WESTY_TERMINAL_ALERT_PROMPT."\n".ENDPOINT_TERMINAL_REVIEW_PROMPT."\n".ENDPOINT_TERMINAL_ALERT_SCOPE."\n".ENDPOINT_TERMINAL_ATTENDED_SCOPE."\n".ENDPOINT_TERMINAL_AUTOMATIC_UPDATES_SCOPE."\n".westy_adaptive_material(),
+$previousNative=[WESTY_TERMINAL_ALERT_PROMPT,ENDPOINT_TERMINAL_REVIEW_PROMPT,ENDPOINT_TERMINAL_ALERT_SCOPE,
+    ENDPOINT_TERMINAL_ATTENDED_SCOPE,ENDPOINT_TERMINAL_AUTOMATIC_UPDATES_SCOPE];
+$native=[...$previousNative,ENDPOINT_TERMINAL_AUTO_REVIEW_PROMPT,ENDPOINT_TERMINAL_AUTO_SCOPE,westy_adaptive_material()];
+$check($disabled['diag_prompt']===WESTY_DIAG_SYSTEM_PROMPT."\n".implode("\n",$native),
     'standalone sessions bind native proposer and reviewer material even with ticket workflows off');
 $unbound=$disabled;$unbound['diag_prompt']=WESTY_DIAG_SYSTEM_PROMPT;
 $check(ai_assistant_fingerprint($unbound)!==$base,'old standalone approval does not silently cover previously unbound native prompts');
 $CONFIG['westy_workflow']['enabled']=true;$enabled=ai_assistant_material();$current=ai_assistant_fingerprint($enabled);
-foreach([WESTY_TERMINAL_ALERT_PROMPT,ENDPOINT_TERMINAL_REVIEW_PROMPT,ENDPOINT_TERMINAL_ALERT_SCOPE,ENDPOINT_TERMINAL_ATTENDED_SCOPE,
-    ENDPOINT_TERMINAL_AUTOMATIC_UPDATES_SCOPE,westy_adaptive_material()] as $prompt){
+foreach($native as $prompt){
     $check(str_contains($enabled['diag_prompt'],$prompt),'actual terminal proposer and reviewer prompts are both bound');
     $changed=$enabled;$changed['diag_prompt']=str_replace($prompt,$prompt.' Synthetic change.',$changed['diag_prompt']);
     $check(ai_assistant_fingerprint($changed)!==$current,'either terminal authority prompt change invalidates old fingerprint');
     $changed=$disabled;$changed['diag_prompt']=str_replace($prompt,$prompt.' Synthetic change.',$changed['diag_prompt']);
     $check(ai_assistant_fingerprint($changed)!==$base,'native instruction changes invalidate standalone approval as well');
+}
+foreach([$disabled,$enabled] as $workflow=>$material){
+    $previous=$material;
+    $previous['diag_prompt']=WESTY_DIAG_SYSTEM_PROMPT
+        .($workflow?"\n".WESTY_WORKFLOW_PROMPT."\n".json_encode(westy_workflow_checks(),JSON_THROW_ON_ERROR):'')
+        ."\n".implode("\n",$previousNative)."\n".westy_adaptive_material();
+    $previousFingerprint=ai_assistant_fingerprint($previous);
+    $decisions=[['id'=>1,'fingerprint'=>$previousFingerprint,'decision'=>'approved']];
+    $check(automation_approval_resolve($decisions,$previousFingerprint)===MP_APPROVAL_APPROVED,'approval matches the exact pre-S4 material');
+    $state=ai_assistant_resolve_decisions($decisions,ai_assistant_fingerprint($material),$activation);
+    $check($state===MP_APPROVAL_STALE&&$activation===null&&!ai_assistant_gate($state)['ok'],'pre-S4 approval is stale with the automatic reviewer bound');
+    // A recognized model can preserve an approval only while the reviewed behavior matches.
+    $models=westy_tenant_ai_catalog()['openai']['models'];$model=array_key_first($models);
+    $reviewed=array_replace($previous,['provider'=>'openai','model'=>$model,'tenant_ai_effort'=>$models[$model]['default_effort']]);
+    $decisions[0]['fingerprint']=ai_assistant_fingerprint($reviewed);
+    $check(ai_assistant_prior_approval_same_behavior($decisions,$previous),'known model matches the old instructions');
+    $check(!ai_assistant_prior_approval_same_behavior($decisions,$material),'a model change cannot carry a pre-S4 approval across the new instructions');
 }
 $old=$enabled;$old['diag_prompt']=str_replace("\n".WESTY_TERMINAL_ALERT_PROMPT."\n".ENDPOINT_TERMINAL_REVIEW_PROMPT,'',$old['diag_prompt']);
 $oldFingerprint=ai_assistant_fingerprint($old);

@@ -23,6 +23,8 @@ function westy_repair_authority(PDO $pdo, int $sid, array $automation, array $sc
     if (!westy_repair_enabled()) return false;
     $s=westy_diag_session_get($pdo,tenant_require(),$sid);
     $w=westy_workflow_for_session($pdo,$sid);
+    try{if($s)westy_client_policy_context($pdo,$s);}
+    catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;return false;}
     if($s&&is_file(__DIR__.'/westy_cleanup_stop.php')){
         require_once __DIR__.'/westy_cleanup_stop.php';
         if(mp_cleanup_catalog_stopped($pdo,(int)$s['agent_id'],$script))return false;
@@ -32,12 +34,14 @@ function westy_repair_authority(PDO $pdo, int $sid, array $automation, array $sc
     $card=$proposal&&westy_queue_item_for_session($pdo,$sid)!==null;
     if (!$s || !$w || $s['status']!=='active' || !repair_execution_required($pdo,(int)$s['agent_id'])
         || !repair_execution_session_authorized($pdo,$sid,(int)$s['agent_id'],!$human&&!$card)
-        || (!$human&&!$card&&westy_autonomy_level($pdo,$s)!=='auto')
         || !westy_workflow_can_work($pdo,$sid)) return false;
     $al=westy_workflow_alert($pdo,(int)$w['alert_id']);
     if (!$al || !westy_workflow_allowed($al, $pdo) || $al['suite_customer_id']!==$w['customer_id']
         || (int)$al['agent_id']!==(int)$s['agent_id']) return false;
     $recipe=westy_repair_recipe((string)$al['rule_key']);
+    if(!$recipe)return false;
+    $effective=westy_autonomy_effective($pdo,$s,$recipe['action_class'],$recipe);
+    if($effective['level']==='off'||(!$human&&!$card&&!in_array($effective['level'],['auto_notify','auto'],true)))return false;
     if(westy_policy_read($pdo)!==null){
         if(!$recipe)return false;
         // Only the current WindowsTemp-only catalog body/profile can enter the
@@ -52,7 +56,7 @@ function westy_repair_authority(PDO $pdo, int $sid, array $automation, array $sc
     }
     if (!$recipe || !westy_repair_recipe_enabled($recipe,$pdo)
         || ($script['catalog_key']??'')!==$recipe['catalog_key']
-        || ($recipe['restart'] && !westy_repair_window_open())) return false;
+        || ($recipe['restart'] && $effective['level']!=='auto' && !westy_repair_window_open())) return false;
     if(westy_policy_read($pdo)!==null)return true;
     // Legacy pre-policy releases retain the scoped pilot.
     foreach (westy_workflow_config()['auto_start']??[] as $policy) {

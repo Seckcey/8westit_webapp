@@ -220,6 +220,12 @@ function repair_execution_reserve(PDO $pdo, int $agentId, int $jobId, string $pa
         script_run_reserve($pdo, $agentId, $jobId, $payload, $context);
         return;
     }
+    if(!empty($context['session_id'])){
+        require_once __DIR__.'/westy_autonomy.php';
+        $session=westy_diag_session_get($pdo,tenant_require(),(int)$context['session_id']);
+        if(!$session)throw new RuntimeException('Execution session unavailable');
+        westy_client_policy_context($pdo,$session);
+    }
     $q=$pdo->prepare('SELECT client_id FROM agents WHERE id=? AND tenant_id=? FOR UPDATE');
     $q->execute([$agentId,tenant_require()]);
     $client=$q->fetchColumn();
@@ -254,14 +260,17 @@ function repair_execution_session_authorized(PDO $pdo, int $sid, int $agentId, b
     require_once __DIR__.'/westy_stop.php';
     if(!$pdo->inTransaction())return false;
     try{
+    $device=$pdo->prepare('SELECT id FROM agents WHERE tenant_id=? AND id=? FOR UPDATE');
+    $device->execute([tenant_require(),$agentId]);if(!$device->fetchColumn())return false;
     $s=tenant_query($pdo,'SELECT * FROM westy_diag_sessions WHERE id=? AND tenant_id=? FOR UPDATE',[$sid,tenant_require()])->fetch(PDO::FETCH_ASSOC);
     if (!$s || (int)$s['agent_id']!==$agentId || !in_array($s['status'],['active','awaiting_approval'],true)) return false;
     $actor=tenant_query($pdo,"SELECT * FROM users WHERE id=? AND tenant_id=? AND is_active=1 AND role IN ('admin','tech') FOR UPDATE",[$s['user_id'],tenant_require()])->fetch(PDO::FETCH_ASSOC);
     if (!$actor || westy_stop_fence($pdo,$s)!==null) return false;
     if($probeId!==null){
-        $probe=$pdo->prepare('SELECT decision FROM westy_diag_probes WHERE id=? AND session_id=? FOR UPDATE');
-        $probe->execute([$probeId,$sid]);$decision=$probe->fetchColumn();
+        $probe=$pdo->prepare('SELECT * FROM westy_diag_probes WHERE id=? AND session_id=? FOR UPDATE');
+        $probe->execute([$probeId,$sid]);$probeRow=$probe->fetch(PDO::FETCH_ASSOC);$decision=$probeRow['decision']??null;
         if(!in_array($decision,['auto','approved'],true))return false;
+        if(!westy_autonomy_probe_enabled($pdo,$s,$probeRow))return false;
         $automatic=$automatic||$decision==='auto';
     }
     $level=westy_autonomy_level($pdo,$s); // Locks and rechecks the current sponsor, including at delivery.
@@ -328,6 +337,13 @@ function repair_execution_authorized(PDO $pdo, array $r, array $job, array $agen
     // A cold authenticated agent poll has not loaded the cron driver. Queue
     // approval already needs its staff/assistant/workflow authority helpers.
     if(!empty($r['session_id']))require_once __DIR__.'/westy_diag_driver.php';
+    if(!empty($r['session_id'])){
+        try{
+            $session=westy_diag_session_get($pdo,tenant_require(),(int)$r['session_id']);
+            if(!$session)return false;
+            westy_client_policy_context($pdo,$session);
+        }catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;return false;}
+    }
     if (!westy_queue_execution_approval($pdo,$r,$job)) return false;
     if ((int)($agent['client_id']??0)!==(int)($r['client_id']??0) || !empty($agent['isolated'])) return false;
     $cq=tenant_query($pdo,'SELECT suite_customer_id FROM clients WHERE id=? AND tenant_id=? FOR UPDATE',[$agent['client_id']??0,tenant_require()]);

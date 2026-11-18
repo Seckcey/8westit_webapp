@@ -150,6 +150,8 @@ function tenant_scoped_tables(): array
         'bitdefender_deployments',
         'business_customer_signups',
         'central_device_accounts',
+        'client_autonomy_consents',
+        'client_autonomy_policies',
         'clients',
         'customer_benefit_employee_attributions',
         'customer_benefit_owner_requests',
