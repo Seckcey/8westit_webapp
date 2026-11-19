@@ -47,7 +47,7 @@ function t(string $name, bool $cond): void
 
 /* ── 1. Catalog content invariants ────────────────────────────────────────────────────────────── */
 $cat = mp_builtin_script_catalog();
-t('catalog has exactly 49 entries', count($cat) === 49);
+t('catalog has exactly 51 entries', count($cat) === 51);
 t('catalog passes its own validation', mp_catalog_validate($cat) === []);
 
 $byCat = [];
@@ -55,9 +55,9 @@ foreach ($cat as $e) $byCat[$e['category']][] = $e;
 t('all four categories are populated', count($byCat) === 4
     && !empty($byCat['maintenance']) && !empty($byCat['diagnostics'])
     && !empty($byCat['remediation']) && !empty($byCat['security']));
-t('category counts are pinned at 11/17/13/8',
+t('category counts are pinned at 11/17/15/8',
     count($byCat['maintenance']) === 11 && count($byCat['diagnostics']) === 17
-    && count($byCat['remediation']) === 13 && count($byCat['security']) === 8);
+    && count($byCat['remediation']) === 15 && count($byCat['security']) === 8);
 
 $byKey = array_column($cat, null, 'key');
 $newKeys = [
@@ -106,9 +106,9 @@ t('long-running operations (SFC/DISM/AV scan) launch detached', $longRunnersDeta
 
 $profileKeys = array_keys(mp_catalog_self_heal_profiles());
 $expectedProfileKeys = [
-    'maint_clear_temp', 'maint_clear_print_queue', 'fix_restart_spooler', 'sec_defender_update_sigs',
+    'maint_clear_temp', 'maint_clear_print_queue', 'fix_restart_spooler', 'fix_restart_audiosrv', 'fix_restart_wsearch', 'sec_defender_update_sigs',
 ];
-t('exactly four canonical scripts carry valid self-heal profiles', $profileKeys === $expectedProfileKeys);
+t('exactly six canonical scripts carry valid self-heal profiles', $profileKeys === $expectedProfileKeys);
 $profileFields = [
     'triggers', 'cooldown_min', 'max_per_day', 'verification_timeout_min',
     'circuit_failure_limit', 'circuit_window_min', 'tenant_hourly_cap', 'eligible_seen_within_min',
@@ -119,7 +119,46 @@ foreach (mp_catalog_self_heal_profiles() as $profile) {
     $wantFields = $profileFields; sort($wantFields);
     if ($actualFields !== $wantFields || mp_catalog_self_heal_profile_validate($profile) !== []) $profilesStrict = false;
 }
-t('all four profiles use the strict complete schema', $profilesStrict);
+t('all six profiles use the strict complete schema', $profilesStrict);
+t('exact Automatic-only service identities', MP_RESTART_SERVICES === [
+    'Audiosrv'=>['catalog_key'=>'fix_restart_audiosrv','label'=>'Windows Audio','symptom'=>'sound'],
+    'WSearch'=>['catalog_key'=>'fix_restart_wsearch','label'=>'Windows Search','symptom'=>'search'],
+]);
+$digests=[
+    'Audiosrv'=>'e8f1aa4f78767e4052cc952f32a166769f5d7621cb58c5b629870a93d9f5437c',
+    'WSearch'=>'365170abc239fdafa17e28ed665abf1d2217351d54f141f8dfd11bf20b10435f',
+];
+$forms=[];
+$orderedKeys=array_column($cat,'key');
+t('service starts follow the existing undo',array_slice($orderedKeys,array_search('undo_start_spooler',$orderedKeys,true)+1,2)
+    ===array_column(MP_RESTART_SERVICES,'catalog_key'));
+foreach (MP_RESTART_SERVICES as $name=>$service) {
+    $entry=$byKey[$service['catalog_key']];
+    $body=$entry['body'];
+    $label=$service['label'];
+    t($name.' catalog identity and operator description',$entry['name']==='Repair — Start '.$label
+        && $entry['category']==='remediation' && $entry['language']==='powershell' && $entry['risk_level']==='medium'
+        && $entry['description']==="Starts $label if it has stopped and is set to start automatically. Restarts it only if it does not come up. Never changes its startup setting and never stops another service. Changes nothing if the service is missing or is not set to Automatic.");
+    t($name.' exact reviewed bytes, no tokens',hash('sha256',$body)===$digests[$name]
+        && !preg_match('/__\w+__|\{\{|\$args\b|param/i',$body));
+    $forms[]=strtr($body,[$name=>'__SERVICE__',$service['label']=>'__LABEL__']);
+    $expectedProfile=$byKey['fix_restart_spooler']['self_heal'];
+    $expectedProfile['triggers']=[['rule_key'=>'svc_running:'.$name,'metric_key'=>'svc_running','instance'=>$name]];
+    t($name.' exact trigger and Spooler limits',$entry['self_heal']===$expectedProfile);
+    $row=$entry+['tenant_id'=>1,'platform'=>'powershell','catalog_key'=>$entry['key'],'catalog_imported_at'=>'2026-11-18 00:00:00',
+        'catalog_revision'=>mp_catalog_revision($entry),'review_required'=>1,'generated_by_ai'=>0,'ai_review_status'=>'none'];
+    t($name.' import resolves to its exact profile',mp_catalog_self_heal_profile_for_script($row)['catalog_key']===$entry['key']
+        && mp_catalog_self_heal_profile_for_script(array_replace($row,['catalog_revision'=>str_repeat('0',64)]))===null);
+}
+t('service bodies differ only in literal identity',$forms[0]===$forms[1]);
+// Every approved name/label pair already satisfies both patterns. With the closed map in place,
+// no input can isolate either regex. The Node renderer test pins both preg_match terms independently.
+foreach ([['Audiosrv;','Windows Audio'],['WSearch','Windows Search$'],['Bits','Windows Audio'],['Audiosrv','Windows Search'],
+          [str_repeat('A',33),'Windows Audio'],['Audiosrv',str_repeat('A',41)]] as [$name,$label]) {
+    $refused=false;
+    try { mp_catalog_service_restart_body($name,$label); } catch (InvalidArgumentException) { $refused=true; }
+    t('renderer refuses unsafe or unlisted inputs',$refused);
+}
 $queueProfile=mp_catalog_self_heal_profile('maint_clear_print_queue');
 t('the destructive print repair has one trigger and the reviewed limits', $queueProfile === [
     'triggers'=>[['rule_key'=>'custom_print_jobs_stuck:Spooler','metric_key'=>'custom_print_jobs_stuck','instance'=>'Spooler']],
@@ -297,7 +336,7 @@ $recommendedNames = [];
 foreach ($cat as $entry) if (mp_catalog_automation_recommended_for($entry['name'])) $recommendedNames[] = $entry['name'];
 t('the read-only print check suggests its 15-minute schedule',
     mp_catalog_schedule_hint_for($byKey['diag_print_jobs_stuck']['name']) === ['recurrence'=>'interval','interval_min'=>15]);
-t('automation recommendation is limited to the same exact four canonical names',
+t('automation recommendation is limited to the same exact six canonical names',
     $recommendedNames === array_map(static fn(string $key): string => $byKey[$key]['name'], $expectedProfileKeys)
     && !mp_catalog_automation_recommended_for($byKey['fix_network_reset']['name'])
     && !mp_catalog_automation_recommended_for($byKey['fix_ensure_bits_running']['name'])
@@ -655,14 +694,14 @@ if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
     $pdo->exec('DELETE FROM scripts');
     $r6 = mp_catalog_import($pdo, mp_catalog_import_plan($cat, array_column($cat, 'key'), []), 1, 7);
     $n6 = (int)$pdo->query('SELECT COUNT(*) FROM scripts')->fetchColumn();
-    t('the full 49-entry catalog imports end-to-end', $r6['ok'] && $r6['created'] === 49 && $n6 === 49);
+    t('the full 51-entry catalog imports end-to-end', $r6['ok'] && $r6['created'] === 51 && $n6 === 51);
     $provenance6 = $pdo->query("SELECT COUNT(*) AS total,
         COUNT(DISTINCT catalog_key) AS distinct_keys,
         SUM(tenant_id=7 AND catalog_key IS NOT NULL AND catalog_revision IS NOT NULL
             AND catalog_imported_at IS NOT NULL) AS exact_count FROM scripts")->fetch(PDO::FETCH_ASSOC);
     t('the full catalog is tenant-owned with one complete provenance tuple per entry',
-        (int)$provenance6['total'] === 49 && (int)$provenance6['distinct_keys'] === 49
-        && (int)$provenance6['exact_count'] === 49);
+        (int)$provenance6['total'] === 51 && (int)$provenance6['distinct_keys'] === 51
+        && (int)$provenance6['exact_count'] === 51);
     $enabledCols = $pdo->query('SELECT COUNT(*) FROM pragma_table_info(\'scripts\') WHERE name=\'is_enabled\'')->fetchColumn();
     t('the scripts table has no is_enabled for import to touch (sanity)', (int)$enabledCols === 0);
 }

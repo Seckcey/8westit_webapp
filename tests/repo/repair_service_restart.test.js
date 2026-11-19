@@ -1,0 +1,83 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const {createHash} = require('node:crypto');
+const {execFileSync} = require('node:child_process');
+const services = require('./repair_service_catalog')();
+const read = path => fs.readFileSync(path, 'utf8');
+
+test('the two service identities and rendered Git bytes are closed', () => {
+  assert.deepEqual(services.map(({body, ...identity}) => identity), [
+    {name:'Audiosrv', key:'fix_restart_audiosrv', label:'Windows Audio', symptom:'sound'},
+    {name:'WSearch', key:'fix_restart_wsearch', label:'Windows Search', symptom:'search'},
+  ]);
+  const pins = {
+    Audiosrv:'e8f1aa4f78767e4052cc952f32a166769f5d7621cb58c5b629870a93d9f5437c',
+    WSearch:'365170abc239fdafa17e28ed665abf1d2217351d54f141f8dfd11bf20b10435f',
+  };
+  const renderer = read('portal/lib/script_catalog.php').split('function mp_catalog_service_restart_body(')[1].split('$template =')[0];
+  for (const [field, pattern] of [['name','[A-Za-z]{1,32}'],['label','[A-Za-z ]{1,40}']]) {
+    assert.ok(renderer.includes("!preg_match('/\\A" + pattern + "\\z/', $" + field + ")"));
+  }
+  for (const {name,body} of services) {
+    assert.doesNotMatch(body, /__\w+__|\{\{|\$args\b|param/i);
+    assert.equal(createHash('sha256').update(body).digest('hex'), pins[name]);
+  }
+});
+
+test('only three service recipes can observe a resolved alert and dispatch supplies no observation run', () => {
+  const registry = read('portal/lib/repair_recipes.php').split('function westy_repair_recipe(')[0];
+  const literals = [...registry.matchAll(/'([^']+)'\s*=>\s*\[([^[\]]*)\]/g)]
+    .filter(([, , fields]) => /'value_kind'\s*=>\s*'service'/.test(fields)).map(m => m[1]);
+  assert.match(registry, /foreach \(MP_RESTART_SERVICES as \$name=>\$entry\) \{\s*\$recipes\['svc_running:'\.\$name\]=\[[\s\S]*?'value_kind'=>'service'\];\s*\}/);
+  assert.equal([...registry.matchAll(/'value_kind'\s*=>\s*'service'/g)].length, 2);
+  assert.deepEqual([...literals, ...services.map(s => 'svc_running:' + s.name)].sort(),
+    ['svc_running:Audiosrv','svc_running:Spooler','svc_running:WSearch']);
+  const receipt = read('portal/lib/repair_execution.php');
+  assert.match(receipt, /return repair_execution_check_authority\(\$pdo,\$r,\$job,\$agent,\$reservationRun,\$printDeliveryAt,null\);/);
+  const repair = read('portal/lib/westy_repair.php');
+  assert.match(repair, /\$e\['lineage_valid'\] && \$e\['alert_status'\]==='resolved' && \$e\['job_status'\]==='done'\s*&& \(westy_repair_recipe\(\$e\['rule_key'\]\)\['value_kind'\]\?\?null\)==='service'/);
+  const queue = read('portal/lib/westy_alert_queue.php');
+  assert.match(queue, /if \(\(\$recipe\['value_kind'\] \?\? null\) !== 'service'\) return false/);
+  // Removing either independent capability check has to fail even though the other still refuses.
+  assert.match(read('portal/lib/repair_recipes.php').split('function westy_repair_recipe_enabled(')[1],
+    /if\(mp_catalog_restart_service_name\(\$recipe\['catalog_key'\]\)!==null\)return westy_policy_allows\(\$pdo,'low_risk_actions'\)/);
+  assert.match(repair, /\$service=mp_catalog_restart_service_name\(\$recipe\['catalog_key'\]\);/);
+  assert.match(repair, /if\(\(\$service!==null \|\| \$recipe\['catalog_key'\]==='sec_defender_update_sigs'\)&&!westy_policy_allows\(\$pdo,'low_risk_actions'\)\)return false/);
+  const dispatch = read('portal/lib/automation_dispatch.php');
+  assert.match(dispatch, /if \(\$sessionId === null && mp_catalog_restart_service_name\(\$ctx\['script'\]\['catalog_key'\] \?\? ''\) !== null\)\s*return \['ok'=>false,'reason'=>'safety_blocked'\];/);
+});
+
+test('whole Windows service bodies accept only exact commands and literal targets', () => {
+  const cases = [];
+  for (const {name,body} of services) {
+    const start = 'Start-Service -Name ' + name + ' -ErrorAction Stop -WarningAction SilentlyContinue';
+    const restart = start.replace('Start-Service', 'Restart-Service');
+    cases.push({name,body,label:name,expected:true});
+    const reject = (label,candidate) => cases.push({name,body:candidate,label:name + ' ' + label,expected:false});
+    for (const plant of ['Stop-Service -Name ' + name, 'Set-Service -Name ' + name + ' -StartupType Manual',
+      'sc.exe config x','net stop x','& $x','iex x','param([string]$x)','$args[0]',
+      'Get-Service -Name ' + name + ' > x',start,'Get-Date','Get-Service -Name ' + name + ' -OutVariable x',
+      'Get-Service -Name ' + name + ' | Stop-Service', '$service.Stop()', "[Diagnostics.Process]::Start('x')",
+      '{ Stop-Service x }.Invoke()']) {
+      reject(plant, plant + '\n' + body);
+    }
+    for (const target of ['BITS','wuauserv','$service','$prestate.name']) {
+      reject(target,body.replace(start,start.replace('-Name ' + name,'-Name ' + target)));
+    }
+    reject('Force',body.replace(restart,restart + ' -Force'));
+    reject('explicit Force true',body.replace(restart,restart + ' -Force:$true'));
+    reject('second target in name list',body.replace(start,start.replace(name,name + ',BITS')));
+    reject('positional and named targets',body.replace(start,start.replace('-Name ' + name,name + ' -Name BITS')));
+    reject('mutating pipeline',body.replace(restart,'Get-Service -Name ' + name + ' -ErrorAction Stop | ' + restart));
+    reject('DisplayName',body.replace(start,start.replace('-Name','-DisplayName')));
+    reject('InputObject',body.replace(start,'Start-Service -InputObject $service'));
+    reject('missing start',body.replace(start,''));
+    reject('duplicate restart',body + '\n' + restart);
+  }
+  const windows = process.platform === 'win32';
+  const result = execFileSync(windows ? 'powershell.exe' : 'pwsh',
+    ['-NoProfile','-NonInteractive',...(windows ? ['-ExecutionPolicy','RemoteSigned'] : []),'-File','tests/repo/repair_service_restart_guard.ps1'],
+    {input:JSON.stringify(cases),encoding:'utf8'});
+  assert.equal(result.trim(),'All service controls passed');
+});

@@ -21,10 +21,23 @@ function Test-RecipeBody([string]$body) {
     $position = [Array]::IndexOf($lines,$marker)
     if ($position -lt 0 -or [Array]::LastIndexOf($lines,$marker) -ne $position) { return $false }
     $prefix = $lines[0..$position] -join [Environment]::NewLine
+    $initialServiceRead = $lines.Count -gt 2 -and $lines[1] -ceq 'try {' -and
+        $lines[2] -cmatch '^  \$service = Get-Service -Name (Audiosrv|WSearch) -ErrorAction Stop$'
+    if ($initialServiceRead) {
+        $label = @{ Audiosrv = 'Windows Audio'; WSearch = 'Windows Search' }[$Matches[1]]
+        $missingServiceCatch = "catch {`n  '$label is not installed on this computer or could not be read. Nothing was changed.'`n  exit 1`n}"
+    }
     $ast = [System.Management.Automation.Language.Parser]::ParseInput($prefix,[ref]$tokens,[ref]$errors)
     if ($errors.Count -or $ast.ScriptRequirements) { return $false }
     foreach ($n in $ast.FindAll({$true},$true)) {
         $type = $n.GetType().Name
+        # A failed first read may print only this fixed diagnosis and exit 1. The try body
+        # is still visited in full by the ordinary read-only prefix checks.
+        if ($initialServiceRead) {
+            if ($type -eq 'TryStatementAst' -and $n.Extent.StartLineNumber -eq 2 -and !$n.Finally -and $n.CatchClauses.Count -eq 1) { continue }
+            if ($type -eq 'CatchClauseAst' -and ($n.Extent.Text -replace '\r\n', "`n") -ceq $missingServiceCatch) { continue }
+            if ($type -eq 'ExitStatementAst' -and $n.Extent.Text -ceq 'exit 1' -and $n.Parent.Parent.GetType().Name -eq 'CatchClauseAst') { continue }
+        }
         if ($type -notin $allowedNodes) { return $false }
         switch ($type) {
             'CommandAst' {

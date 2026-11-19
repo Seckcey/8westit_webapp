@@ -37,6 +37,14 @@ $settings=['westy_repairs'=>['recipes'=>['maint_clear_temp'=>'true']]];
 rr_check(!westy_repair_recipe_enabled($disk),'string flag does not activate');
 $settings['westy_repairs']['recipes']['maint_clear_temp']=true;
 rr_check(westy_repair_recipe_enabled($disk),'literal explicit opt-in recognized');
+foreach (MP_RESTART_SERVICES as $name=>$entry) {
+    $serviceRecipe=westy_repair_recipe('svc_running:'.$name);
+    $settings['westy_repairs']['recipes'][$entry['catalog_key']]='true';
+    rr_check(!westy_repair_recipe_enabled($serviceRecipe),'legacy string cannot opt in '.$name);
+    $settings['westy_repairs']['recipes'][$entry['catalog_key']]=true;
+    rr_check(westy_repair_recipe_enabled($serviceRecipe),'legacy exact-key boolean opt-in '.$name);
+    unset($settings['westy_repairs']['recipes'][$entry['catalog_key']]);
+}
 foreach(mp_builtin_script_catalog() as $entry)if($entry['key']==='maint_clear_temp')$temp=$entry;
 $script=$temp+['tenant_id'=>1,'catalog_key'=>$temp['key'],'catalog_revision'=>mp_catalog_revision($temp),
     'catalog_imported_at'=>'2026-11-03 12:00:00','platform'=>$temp['language'],'generated_by_ai'=>0,
@@ -56,4 +64,13 @@ foreach(['disk_pct:C:','disk_free_gb:C:'] as $rule){
     rr_check(!westy_repair_cleanup_material($wrong,$script),'changed cleanup profile refused');
 }
 
+function westy_policy_read(PDO $pdo):array{return ['capabilities'=>$GLOBALS['testCaps']];}
+function westy_policy_allows(PDO $pdo,string $capability):bool{return $GLOBALS['testCaps'][$capability];}
+$policyDb=new PDO('sqlite::memory:');
+foreach ([false,true] as $lowRisk) foreach ([false,true] as $print) {
+    $GLOBALS['testCaps']=['low_risk_actions'=>$lowRisk,'print_repair'=>$print];
+    foreach (MP_RESTART_SERVICES as $name=>$entry)
+        rr_check(westy_repair_recipe_enabled(westy_repair_recipe('svc_running:'.$name),$policyDb)===$lowRisk,'independent low-risk gate '.$name);
+    rr_check(westy_repair_recipe_enabled(westy_repair_recipe('svc_running:Spooler'),$policyDb)===$print,'independent print gate');
+}
 echo "PASS repair recipe evidence: $n checks\n";

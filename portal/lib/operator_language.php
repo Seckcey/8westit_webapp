@@ -22,7 +22,8 @@ function mp_operator_alert_language(array $alert): array
     // legitimately stop while idle. Keep the configured severity and raw evidence unchanged.
     if ($metric === 'svc_running') {
         $service = ['wuauserv' => 'Windows Update', 'bits' => 'Windows background download service',
-            'spooler' => 'Printing'][strtolower($instance)] ?? ($instance !== '' ? $instance : 'A Windows service');
+            'spooler' => 'Printing', 'audiosrv'=>'Windows Audio', 'wsearch'=>'Windows Search'][strtolower($instance)]
+            ?? ($instance !== '' ? $instance : 'A Windows service');
         $title = $service . ' needs a check';
         $summary = 'A watched service matched an alert rule. Some services pause when idle; check its current state before taking action.';
     } elseif ($metric === 'custom_print_jobs_stuck') {

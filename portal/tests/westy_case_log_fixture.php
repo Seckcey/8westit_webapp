@@ -7,7 +7,7 @@ mkdir($s5Root.'/lib',0700,true);mkdir($s5Root.'/config',0700,true);
 $s5Files=['bootstrap.php','tenancy.php','westy_workflow.php','westy_workflow_continuation.php','westy_repair_continuation.php',
     'endpoint_shell_policy.php','westy_workflow_policy.php','westy_workflow_learning.php','westy_queue_policy.php',
     'westy_alert_queue.php','westy_capability_policy.php','ai_staff.php','westy_stop.php','westy_case_log.php','repair_recipes.php',
-    'jobs.php','script_runs.php','capabilities.php','rustdesk.php','repair_execution.php'];
+    'jobs.php','script_runs.php','capabilities.php','rustdesk.php','repair_execution.php','script_catalog.php'];
 foreach ($s5Files as $file) copy(__DIR__.'/../lib/'.$file,$s5Root.'/lib/'.$file);
 $s5Config=['tenancy'=>['mode'=>'pool'],'westy_workflow'=>['enabled'=>true,'hmac_secret'=>str_repeat('s',40),
     'tenant_slugs'=>['8west'],'customer_ids'=>['11111111-1111-4111-8111-111111111111'],'agent_ids'=>[1]]];

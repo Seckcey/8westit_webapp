@@ -6,6 +6,8 @@ require_once __DIR__.'/../lib/repair_recipes.php';
 require_once __DIR__.'/../lib/script_catalog.php';
 require_once __DIR__.'/../lib/self_healing.php';
 require_once __DIR__.'/../lib/ai_staff.php';
+require_once __DIR__.'/../lib/westy_queue_policy.php';
+require_once __DIR__.'/../lib/operator_language.php';
 
 function ps_check(bool $ok, string $label): void
 {
@@ -24,12 +26,15 @@ $metadata = [
     'disk_free_gb:C:'=>['system_temp_space','deleted_files_not_restorable','system_drive_low_space'],
     $defender=>['defender_signatures','rollback_lowers_protection','av_signatures_stale'],
     $queue=>['print_queue','deleted_print_jobs_not_restorable','print_jobs_stuck'],
+    'svc_running:Audiosrv'=>['service_state','restart_not_reversible','service_stopped'],
+    'svc_running:WSearch'=>['service_state','restart_not_reversible','service_stopped'],
 ];
 $kinds = westy_repair_prestate_kinds();
 $reasons = westy_repair_rollback_reasons();
+ps_check($reasons['restart_not_reversible']==='Nothing was undone: starting or restarting a service has no undo.','fixed no-undo sentence');
 ps_check(array_keys(westy_repair_recipes()) === array_keys($metadata), 'R6 exact rule keys');
 ps_check(array_keys($kinds) === ['service_state','system_temp_space','defender_signatures','print_queue'], 'R6 closed kinds');
-ps_check(array_keys($reasons) === ['deleted_files_not_restorable','deleted_print_jobs_not_restorable','rollback_lowers_protection','service_not_running_before',
+ps_check(array_keys($reasons) === ['deleted_files_not_restorable','deleted_print_jobs_not_restorable','rollback_lowers_protection','restart_not_reversible','service_not_running_before',
     'service_running_after','lineage_changed','prestate_not_recorded','undo_not_approved','not_allowed_now','not_started_in_time',
     'undo_done','undo_failed','undo_expired','undo_no_result'], 'R6 closed reasons');
 foreach ($metadata as $rule=>[$kind,$reason,$cause]) {
@@ -54,6 +59,22 @@ $valid = [
     $defender=>['signature_version'=>'1.2.3','engine_version'=>'1.0','signature_age_days'=>4294967295],
     $queue=>['name'=>'Spooler','status'=>'Running','job_files'=>1000000],
 ];
+$serviceRules=array_keys(array_filter(westy_repair_recipes(),static fn(array $r):bool=>$r['value_kind']==='service'));
+ps_check($serviceRules===[$spooler,'svc_running:Audiosrv','svc_running:WSearch'],'D13 exact service observation set');
+foreach (['BITS','wuauserv','audiosrv','Audiosrv ','AudioEndpointBuilder'] as $excluded)
+    ps_check(westy_repair_recipe('svc_running:'.$excluded)===null,'no repair for '.json_encode($excluded));
+ps_check(!in_array('fix_reset_search_index',array_column(westy_repair_recipes(),'catalog_key'),true),'manual index reset cannot be selected');
+foreach (MP_RESTART_SERVICES as $name=>$entry) {
+    $rule='svc_running:'.$name;
+    $valid[$rule]=['name'=>$name,'status'=>'Stopped','start_type'=>'Automatic'];
+    ps_check(westy_repair_recipe($rule)===['catalog_key'=>$entry['catalog_key'],'title'=>$entry['label'].' recovery','action_class'=>'C1',
+        'max_level'=>'auto','prestate_probe'=>'service_state','rollback'=>null,'rollback_reason'=>'restart_not_reversible',
+        'service_code'=>'service_restart','cause_code'=>'service_stopped','max_gap_seconds'=>120,'restart'=>true,'value_kind'=>'service'],
+        'closed service recipe '.$name);
+    $impact='Starts the '.$entry['label'].' service if it has stopped and is set to start automatically, and restarts it only if it does not come up. It never changes how the service starts and never stops another service. There is no automatic rollback. If '.$entry['symptom'].' does not recover, a technician must inspect the service.';
+    ps_check(westy_queue_impact('recipe',$rule)===$impact && westy_queue_impact('probe',$rule)!==$impact,'reviewed recipe impact '.$name);
+    ps_check(mp_operator_alert_language(['rule_key'=>$rule])['title']===$entry['label'].' needs a check','operator label '.$name);
+}
 $expect = static function(string $rule, ?string $output, string $state) {
     $result = westy_repair_prestate_parse(westy_repair_recipe($rule),$rule,$output);
     ps_check($result['state'] === $state,'R3-R5 '.$rule.' expected '.$state);
@@ -119,10 +140,38 @@ $expect($queue,str_replace('Spooler','BITS',$queueLine),'invalid');
 $expect($queue,str_replace('1000000','1000001',$queueLine),'invalid');
 $expect($queue,$queueLine."\n".$prefix.'{}','captured');
 
+$manualNote=" Nothing was changed: the service is not set to start automatically on this computer. Remove it from this computer's watched services, or set it to Automatic if it should always run.";
+$missingNote=" The fix stopped before it changed anything. If this service is not installed on this computer, remove it from this computer's watched services.";
+foreach ($serviceRules as $rule) {
+    $name=$valid[$rule]['name'];
+    $service=westy_repair_recipe($rule);
+    foreach (array_diff(['Audiosrv','WSearch','Spooler',strtolower($name)],[$name]) as $wrong) {
+        $expect($rule,$prefix.json_encode(array_replace($valid[$rule],['name'=>$wrong])),'invalid');
+    }
+    $expect($rule,'ordinary device text','missing');
+    foreach (['Automatic','Manual','Disabled','Boot','System'] as $type) {
+        $json=json_encode(array_replace($valid[$rule],['start_type'=>$type]),JSON_THROW_ON_ERROR);
+        $attempt=['prestate_state'=>'captured','prestate_json'=>$json,'prestate_sha256'=>hash('sha256',$json)];
+        ps_check(westy_repair_service_failure_note($rule,$attempt,'error',1)===($rule!==$spooler && $type!=='Automatic'?$manualNote:''),
+            'non-Automatic technician sentence '.$rule.' '.$type);
+        $badHash=array_replace($attempt,['prestate_sha256'=>str_repeat('0',64)]);
+        ps_check(westy_repair_service_failure_note($rule,$badHash,'error',1)==='','changed saved facts cannot advise a watch change');
+        if ($rule!==$spooler) ps_check(westy_repair_rollback_decision($service,$rule,$attempt,false,true,0)
+            ===['state'=>'none_declared','reason'=>'restart_not_reversible'],'failed service start never enters undoing');
+    }
+    foreach (['missing','invalid','not_run'] as $state) foreach ([['done',0],['error',1],['done',1],['expired',null]] as [$status,$exit]) {
+        $wanted=$rule!==$spooler && $state==='missing' && $exit===1 ? $missingNote : '';
+        ps_check(westy_repair_service_failure_note($rule,['prestate_state'=>$state],$status,$exit)===$wanted,
+            'missing-read advice for '.$rule.' '.$state.' '.$status.' '.(string)$exit);
+    }
+}
+
 // What Windows PowerShell 5.1 prints for the fixtures in repair_prestate_recipe_test.ps1, which pins
 // the same literals. The scripts and this parser must agree byte for byte, so keep the two lists identical.
 foreach ([
     [$spooler,'MP-PRESTATE-V1 {"name":"Spooler","status":"Stopped","start_type":"Automatic"}'],
+    ['svc_running:Audiosrv','MP-PRESTATE-V1 {"name":"Audiosrv","status":"Stopped","start_type":"Automatic"}'],
+    ['svc_running:WSearch','MP-PRESTATE-V1 {"name":"WSearch","status":"Stopped","start_type":"Automatic"}'],
     [$queue,'MP-PRESTATE-V1 {"name":"Spooler","status":"Stopped","job_files":2}'],
     [$queue,'MP-PRESTATE-V1 {"name":"Spooler","status":"Stopped","job_files":0}'],
     [$disk,'MP-PRESTATE-V1 {"free_bytes":4294967296,"size_bytes":17179869184,"candidate_files":2,"candidate_bytes":4294967304}'],
@@ -152,6 +201,19 @@ $oldBodies = [
     'maint_clear_print_queue'=>['$ErrorActionPreference','7e67705e78a9b1c0f27960f4146df758f86c14b5e6a2910832f97681b8753964'],
 ];
 $receipt = ['subject_id'=>1,'agent_id'=>1,'job_id'=>1,'owner_kind'=>'automation'];
+foreach (MP_RESTART_SERVICES as $name=>$entry) {
+    $body=$entryByKey[$entry['catalog_key']]['body'];
+    $other=$name==='Audiosrv'?'fix_restart_wsearch':'fix_restart_audiosrv';
+    foreach ([[$entry['catalog_key'],$body,$body,true],[$other,$body,$body,false],
+              [$entry['catalog_key'],$body.' ',$body.' ',false],[$entry['catalog_key'],$body,$body.' ',false],
+              [$entry['catalog_key'],$body.' ',$body,false]] as [$key,$stored,$payload,$exact]) {
+        $pdo->exec('DELETE FROM scripts');
+        $pdo->prepare('INSERT INTO scripts VALUES(1,1,?,?)')->execute([$key,$stored]);
+        $pdo->prepare('UPDATE jobs SET payload=? WHERE id=1')->execute([$payload]);
+        ps_check(ai_staff_execution_recipe($pdo,$receipt,$payload)===($exact?westy_repair_recipe('svc_running:'.$name):null)
+            && ai_staff_execution_class($pdo,$receipt)===($exact?'C1':'C4'),'job, script row and catalog bytes for '.$name);
+    }
+}
 foreach ($oldBodies as $key=>[$start,$digest]) {
     $entry = $entryByKey[$key];
     $body = $entry['body'];

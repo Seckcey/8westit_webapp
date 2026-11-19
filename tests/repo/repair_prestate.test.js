@@ -3,16 +3,21 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { execFileSync } = require('node:child_process');
 const read = path => fs.readFileSync(path, 'utf8').replace(/\r\n/g, '\n');
+const serviceCatalog = require('./repair_service_catalog');
 
 test('R1/R2 every registered recipe has a read-only prefix and a static parameterless body', () => {
   const registry = read('portal/lib/repair_recipes.php').split('function westy_repair_recipe(')[0];
   const keys = [...new Set(Array.from(registry.matchAll(/'catalog_key'\s*=>\s*'(\w+)'/g), match => match[1]))];
-  assert.deepEqual(keys.sort(), ['fix_restart_spooler', 'maint_clear_print_queue', 'maint_clear_temp', 'sec_defender_update_sigs']);
+  const services = serviceCatalog();
+  assert.match(registry, /foreach \(MP_RESTART_SERVICES as \$name=>\$entry\)/);
+  keys.push(...services.map(entry => entry.key));
+  assert.deepEqual(keys.sort(), ['fix_restart_audiosrv', 'fix_restart_spooler', 'fix_restart_wsearch', 'maint_clear_print_queue', 'maint_clear_temp', 'sec_defender_update_sigs']);
   const catalog = read('portal/lib/script_catalog.php');
   const cases = [];
   for (const key of keys) {
-    const entry = catalog.split("'key' => '" + key + "'")[1].split("\n        ],")[0];
-    const body = /'body' => <<<'PS'\n([\s\S]+?)\nPS,/.exec(entry)?.[1];
+    const entry = catalog.split("'key' => '" + key + "'")[1]?.split("\n        ],")[0];
+    const service = services.find(service => service.key === key);
+    const body = service?.body ?? /'body' => <<<'PS'\n([\s\S]+?)\nPS,/.exec(entry)?.[1];
     assert.ok(body, key);
     cases.push({label: key, body, expected: true});
     // Exercised by the same parser as the catalog, with only the planted statement changed.
@@ -23,6 +28,13 @@ test('R1/R2 every registered recipe has a read-only prefix and a static paramete
     cases.push({label: key + ' / parameter', body: 'param([string]$name)\n' + body, expected: false});
     cases.push({label: key + ' / placeholder', body: body + '\n"{{name}}"', expected: false});
     cases.push({label: key + ' / indirection', body: body + '\n$args[0]', expected: false});
+    if (service) {
+      cases.push({label: key + ' / successful unreadable exit', body: body.replace('  exit 1\n}', '  exit 0\n}'), expected: false});
+      cases.push({label: key + ' / different first read', body: body.replace(/Get-Service -Name (Audiosrv|WSearch)/, 'Get-Service -Name Spooler'), expected: false});
+      const other = services.find(entry => entry.key !== key);
+      cases.push({label: key + ' / swapped missing-service label',
+        body: body.replace(service.label + ' is not installed', other.label + ' is not installed'), expected: false});
+    }
     if (key === 'maint_clear_print_queue') {
       for (const path of ['$env:TEMP\\other', '$env:SystemRoot\\Windows', '$(Get-Date)\\PRINTERS']) {
         cases.push({label: key + ' / path ' + path, body: body.replace('$env:SystemRoot\\System32\\spool\\PRINTERS', path), expected: false});

@@ -328,7 +328,7 @@ function westy_queue_session_can_dispatch(PDO $pdo, int $sid, bool $selected = t
     try {
         westy_queue_assert_sponsor($pdo,(int)$q['user_id'],$q);
         $ctx = westy_queue_context($pdo,$i);
-        // Undo and observation of a delivered print clear can continue after alert resolution.
+        // Undo and observation of a proved, delivered repair can continue after alert resolution.
         // Every device, policy and identity reason still applies.
         $reasons=westy_queue_readiness($pdo,$ctx);
         return ($undo?array_diff($reasons,['alert_resolved']):$reasons) === [];
@@ -466,6 +466,13 @@ function westy_queue_execution_approval(PDO $pdo, array $r, array $job, ?int $pr
     $i=westy_queue_item_for_session($pdo,$sid);
     if (!$i) return westy_queue_active($pdo)===null;
     if (!westy_queue_session_can_dispatch($pdo,$sid,true,$printDeliveryAt !== null)) return false;
+    return westy_queue_item_execution_approval($pdo,$i,$r,$job,$printDeliveryAt);
+}
+
+/** The same automatic authority or exact action card is required for execution and observation. */
+function westy_queue_item_execution_approval(PDO $pdo,array $i,array $r,array $job,?int $printDeliveryAt): bool
+{
+    $sid=(int)$i['session_id'];
     $kind=$r['owner_kind']==='automation'?'recipe':'probe';
     if ($kind==='probe' && westy_queue_probe_automatic($pdo,$sid,(int)$r['subject_id'],(string)$job['payload'])) return true;
     if($kind==='recipe'&&westy_queue_recipe_automatic($pdo,$i,(int)$r['subject_id'],(string)$job['payload']))return true;
@@ -473,6 +480,48 @@ function westy_queue_execution_approval(PDO $pdo, array $r, array $job, ?int $pr
     if (!$a || !in_array($a['status'],['approved','consumed'],true)) return false;
     return westy_queue_approval_matches($a,hash('sha256',$job['payload']),westy_queue_policy_hash($pdo,$i,(string)($r['approval_fingerprint']??'')),
         (int)($job['id']??0), $a['status'] === 'consumed' ? $printDeliveryAt : null);
+}
+
+/** Ordinary service telemetry needs no scheduled command. Only the original completed job can use
+ * this readiness check, and a consumed approval is still checked at the current time. */
+function westy_queue_service_observation_approval(PDO $pdo,array $r,array $job,array $agent,int $run): bool
+{
+    if (!$pdo->inTransaction() || $r['owner_kind'] !== 'automation' || empty($r['session_id'])) return false;
+    $sid=(int)$r['session_id'];
+    $item=westy_queue_item_for_session($pdo,$sid);
+    return $item && westy_queue_service_observation_matches($pdo,$item,$r,$job,$agent,$run)
+        && westy_queue_session_can_dispatch($pdo,$sid,true,true)
+        && westy_queue_item_execution_approval($pdo,$item,$r,$job,null);
+}
+
+/** Prove the historical job independently of today's queue and case authority. */
+function westy_queue_service_observation_matches(PDO $pdo,array $item,array $r,array $job,array $agent,int $run): bool
+{
+    $sid=(int)$r['session_id'];
+    $recipe=westy_repair_recipe($item['rule_key']);
+    if (($recipe['value_kind'] ?? null) !== 'service') return false;
+
+    $w=westy_workflow_for_session($pdo,$sid);
+    if (!$w || $w['remote_state'] !== 'working' || $w['pending_payload'] !== null
+        || (int)$w['alert_id'] !== (int)$item['alert_id'] || $w['customer_id'] !== $item['customer_id']
+        || (int)$w['agent_id'] !== (int)$agent['id'] || (int)$w['agent_id'] !== (int)$item['agent_id']) return false;
+    $attempt=westy_repair_current_attempt($pdo,$w,true);
+    if (!$attempt || (int)$attempt['automation_run_id'] !== $run || !in_array($attempt['state'],['dispatched','observing'],true)) return false;
+    $fix=tenant_query($pdo,"SELECT j.payload,ex.script_sha256 FROM automation_runs ar
+        JOIN jobs j ON j.id=ar.job_id AND j.agent_id=ar.agent_id
+        JOIN repair_executions ex ON ex.job_id=j.id AND ex.agent_id=j.agent_id AND ex.subject_id=ar.automation_id
+        JOIN alerts a ON a.id=ar.alert_id AND a.agent_id=ar.agent_id
+        JOIN automation_run_outcomes o ON o.automation_run_id=ar.id AND BINARY o.trigger_rule_key=BINARY a.rule_key
+          AND BINARY o.trigger_metric_key=BINARY a.metric_key AND BINARY o.trigger_instance=BINARY a.instance
+        WHERE ex.tenant_id=? AND ex.session_id=? AND ex.generation=? AND ex.owner_kind='automation'
+          AND ar.id=? AND ar.alert_id=? AND ar.agent_id=? AND j.id=? AND BINARY a.rule_key=? AND a.status='resolved'
+          AND BINARY a.rule_key=BINARY CONCAT(a.metric_key,':',a.instance)
+          AND ex.delivered_at IS NOT NULL AND ex.refused_at IS NULL AND j.finished_at>=ex.delivered_at
+          AND j.finished_at<=UTC_TIMESTAMP() AND j.job_type='powershell' AND j.status='done' AND j.exit_code=0 FOR UPDATE",
+        [tenant_require(),$sid,$r['generation'],$run,$w['alert_id'],$w['agent_id'],$job['id'],$item['rule_key']])->fetch(PDO::FETCH_ASSOC);
+    require_once __DIR__.'/ai_staff.php';
+    return $fix && hash_equals($attempt['script_sha256'],$fix['script_sha256'])
+        && hash_equals($fix['payload'],$job['payload']) && ai_staff_execution_recipe($pdo,$r,$fix['payload']) === $recipe;
 }
 
 /** Consumption and the original receipt/job commit together. Uncertain retry finds this job. */

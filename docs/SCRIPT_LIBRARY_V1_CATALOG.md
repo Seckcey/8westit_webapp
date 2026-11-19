@@ -21,7 +21,7 @@ publish/import/upgrade gates are live, while the Community shelf starts at zero 
 
 ## What this is
 
-A curated catalog of **49 common operational scripts** for the fleet, defined **in code**
+A curated catalog of **51 common operational scripts** for the fleet, defined **in code**
 (`portal/lib/script_catalog.php`) and imported into the database script library only by an explicit
 admin action on the new **`portal/public/script_catalog.php`** page (linked from the Scripts and fixes
 hub, admin-only). The repository is the catalog's source of truth — versioned and reviewable in PRs.
@@ -37,7 +37,7 @@ imported name's prefix, which groups the library list naturally):
 |---|---|---|---|
 | Maintenance & cleanup | `Maintenance — ` | 11 | temp/caches/queues/update-cache hygiene |
 | Diagnostics & info | `Diagnostics — `, `Check — ` | 17 | **read-only** health/space/network/event/SMART/inventory reports and the scheduled print check |
-| Remediation & repair | `Repair — `, `Undo — ` | 13 | Spooler repair and undo, network stack, SFC/DISM, WMI, BITS, search index, … |
+| Remediation & repair | `Repair — `, `Undo — ` | 15 | Spooler repair and undo, Windows Audio, Windows Search, network stack, SFC/DISM, WMI, BITS, search index, … |
 | Security & compliance | `Security — ` | 8 | Defender, firewall, BitLocker, local-admin/stale-account audits |
 
 Every body is written for the agent's real execution context: **SYSTEM account, non-interactive**
@@ -69,9 +69,14 @@ The seven net-new entries are deliberately bounded:
 every 15 minutes to report the number of old jobs currently in Error or Deleting. It ignores paused,
 offline, out-of-paper and user-intervention jobs. Its single output is a count from 0 to 9999.
 
-Four canonical entries carry the optional strict `self_heal` profile. They clear temp files (only exact
+Six canonical entries carry the optional strict `self_heal` profile. They clear temp files (only exact
 `disk_pct:C:` and `disk_free_gb:C:` triggers), restart Spooler, update Defender signatures, or clear a stuck
-print queue (only `custom_print_jobs_stuck:Spooler`). The updated high-risk **Maintenance — Clear print queue**
+print queue (only `custom_print_jobs_stuck:Spooler`), or start Windows Audio or Windows Search.
+**Repair — Start Windows Audio** (`fix_restart_audiosrv`) and **Repair — Start Windows Search**
+(`fix_restart_wsearch`) each name one service. Both are medium-risk PowerShell scripts. They act only
+on an Automatic service, try a restart only after a start fails to bring it up, and leave its startup
+type and dependent services alone. Both use the Spooler profile's limits.
+The high-risk **Maintenance — Clear print queue**
 (`maint_clear_print_queue`) permanently discards everyone's pending jobs on that computer. People must print
 again. See the [print queue clear setup and verification limits](SELF_HEALING_V2_SLICE1.md#print-queue-clear).
 The BITS and Windows Update
@@ -79,7 +84,7 @@ repairs deliberately carry no `self_heal` profile. Each profile supplies exact
 `rule_key`/`metric_key`/`instance` identity plus cooldown,
 daily cap, verification timeout, circuit-breaker, tenant hourly cap, and evidence-freshness limits.
 Defender uses a 390-minute verification window, the print queue clear uses 60 minutes, and the
-Spooler restart and disk repairs use 15 minutes. The lookup
+three service starts and disk repairs use 15 minutes. The lookup
 fails closed unless the script is owned by the same tenant as the automation and carries a complete
 catalog key/revision/import-time record for the exact current built-in entry. A legacy row, a shared
 `tenant_id = NULL` row, an old catalog revision, or a row whose name, description, language/platform,
@@ -88,7 +93,7 @@ body, risk, review state, or self-heal profile drifted from that entry is not el
 The parameterless **Undo — Start Print Spooler** entry can run once after a failed Spooler repair when
 the tenant has imported and approved it and the session still has automatic authority. It has no
 self-heal profile. See the [repair and undo lifecycle](SELF_HEALING_V2_SLICE1.md#undo-after-a-failed-spooler-repair).
-The other 44 entries, including
+The remaining 44 catalog entries, including
 the staging cleanup and all new diagnostics, remain manual/scheduled-library content only. Importing
 any entry still creates or updates an inert script row and does not create, approve, or enable an
 automation.
@@ -139,8 +144,8 @@ An imported script is inert library content:
 
 ## Tests
 
-- `portal/tests/script_catalog_test.php` covers the 49-entry/category counts, the seven original Slice 1
-  keys, four strict profiles, exact trigger identities, canonical-row fail-closed lookup, and
+- `portal/tests/script_catalog_test.php` covers the 51-entry/category counts, the seven original Slice 1
+  keys, six strict profiles, exact trigger identities, canonical-row fail-closed lookup, and
   staging/reparse/InstallerCache protections; plus prefixes, PS5.1/non-interactive bounds,
   fingerprint/status/plan semantics, and the full import path against a throwaway in-memory SQLite
   (create/update/idempotence, NULL-shared copy-on-import, atomic rollback, provenance, AI-conflict

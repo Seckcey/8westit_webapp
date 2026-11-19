@@ -1,10 +1,11 @@
 <?php
 /** Reviewed symptoms and evidence only. Neither an AI response nor policy input can add a recipe. */
 declare(strict_types=1);
+require_once __DIR__.'/script_catalog.php';
 
 function westy_repair_recipes(): array
 {
-    return [
+    $recipes = [
         'svc_running:Spooler' => ['catalog_key' => 'fix_restart_spooler', 'title' => 'Print Spooler recovery',
             'action_class'=>'C1', 'max_level'=>'auto', 'prestate_probe'=>'service_state', 'rollback'=>'undo_start_spooler',
             'service_code'=>'print_spooler_recovery', 'cause_code'=>'service_stopped',
@@ -26,6 +27,13 @@ function westy_repair_recipes(): array
             'rollback_reason'=>'deleted_print_jobs_not_restorable', 'service_code'=>'print_queue_clear', 'cause_code'=>'print_jobs_stuck',
             'max_gap_seconds'=>1200, 'restart'=>true, 'value_kind'=>'stuck_jobs'],
     ];
+    foreach (MP_RESTART_SERVICES as $name=>$entry) {
+        $recipes['svc_running:'.$name]=['catalog_key'=>$entry['catalog_key'], 'title'=>$entry['label'].' recovery',
+            'action_class'=>'C1', 'max_level'=>'auto', 'prestate_probe'=>'service_state', 'rollback'=>null,
+            'rollback_reason'=>'restart_not_reversible', 'service_code'=>'service_restart', 'cause_code'=>'service_stopped',
+            'max_gap_seconds'=>120, 'restart'=>true, 'value_kind'=>'service'];
+    }
+    return $recipes;
 }
 
 function westy_repair_recipe(string $rule): ?array { return westy_repair_recipes()[$rule] ?? null; }
@@ -90,6 +98,7 @@ function westy_repair_rollback_reasons(): array
         'deleted_files_not_restorable'=>'Nothing was undone: deleted temporary files cannot be restored.',
         'deleted_print_jobs_not_restorable'=>'Nothing was undone: deleted print jobs cannot be restored.',
         'rollback_lowers_protection'=>'Nothing was undone: going back to older Defender signatures would lower protection.',
+        'restart_not_reversible'=>'Nothing was undone: starting or restarting a service has no undo.',
         'service_not_running_before'=>'Nothing was undone: the service was not running before the fix.',
         'service_running_after'=>'',
         'lineage_changed'=>'Nothing was undone: the saved record of this fix no longer matches.',
@@ -102,6 +111,24 @@ function westy_repair_rollback_reasons(): array
         'undo_expired'=>'The undo was not delivered to the computer. Check the service by hand.',
         'undo_no_result'=>'The undo was handed to the computer and reported no result. Check the service by hand.',
     ];
+}
+
+/** Only verified facts for the two Automatic-only scripts can add these sentences to an escalation. */
+function westy_repair_service_failure_note(string $rule,array $attempt,string $jobStatus,mixed $exitCode): string
+{
+    $recipe=westy_repair_recipe($rule);
+    if (!$recipe || mp_catalog_restart_service_name($recipe['catalog_key'])===null) return '';
+    $sentences=[
+        'nonautomatic'=>"Nothing was changed: the service is not set to start automatically on this computer. Remove it from this computer's watched services, or set it to Automatic if it should always run.",
+        'missing'=>"The fix stopped before it changed anything. If this service is not installed on this computer, remove it from this computer's watched services.",
+    ];
+    if ($attempt['prestate_state']==='missing' && ($jobStatus==='error' || ($jobStatus==='done' && $exitCode!==null && (int)$exitCode!==0))) {
+        return ' '.$sentences['missing'];
+    }
+    if ($attempt['prestate_state']!=='captured' || !is_string($attempt['prestate_json']??null) || !is_string($attempt['prestate_sha256']??null)) return '';
+    $parsed=westy_repair_prestate_parse($recipe,$rule,'MP-PRESTATE-V1 '.$attempt['prestate_json']);
+    return $parsed['state']==='captured' && hash_equals($parsed['sha256'],$attempt['prestate_sha256'])
+        && $parsed['values']['start_type']!=='Automatic' ? ' '.$sentences['nonautomatic'] : '';
 }
 
 /** Decide only for a terminal fix. An eligible decision selects a catalog key, never command text. */
@@ -193,6 +220,7 @@ function westy_repair_recipe_enabled(array $recipe,?PDO $pdo=null): bool
         $configured=cfg('westy_repairs',[])['recipes']??[];
         if(!is_array($configured))return false;
         if(array_key_exists($recipe['catalog_key'],$configured)&&$configured[$recipe['catalog_key']]!==true)return false;
+        if(mp_catalog_restart_service_name($recipe['catalog_key'])!==null)return westy_policy_allows($pdo,'low_risk_actions');
         return match($recipe['catalog_key']){
             'fix_restart_spooler','maint_clear_print_queue'=>westy_policy_allows($pdo,'print_repair'),
             'maint_clear_temp'=>westy_policy_allows($pdo,'temporary_cleanup'),

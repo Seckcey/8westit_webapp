@@ -44,6 +44,69 @@ function mp_catalog_categories(): array
     ];
 }
 
+/** The complete list of additional Automatic Windows services Westy may start. */
+const MP_RESTART_SERVICES = [
+    'Audiosrv' => ['catalog_key'=>'fix_restart_audiosrv', 'label'=>'Windows Audio', 'symptom'=>'sound'],
+    'WSearch' => ['catalog_key'=>'fix_restart_wsearch', 'label'=>'Windows Search', 'symptom'=>'search'],
+];
+
+function mp_catalog_restart_service_name(string $key): ?string
+{
+    foreach (MP_RESTART_SERVICES as $name=>$entry) {
+        if ($entry['catalog_key'] === $key) return $name;
+    }
+    return null;
+}
+
+function mp_catalog_service_restart_body(string $name,string $label): string
+{
+    if (!preg_match('/\A[A-Za-z]{1,32}\z/', $name) || !preg_match('/\A[A-Za-z ]{1,40}\z/', $label)
+        || (MP_RESTART_SERVICES[$name]['label'] ?? null) !== $label) {
+        throw new InvalidArgumentException('Unknown or unsafe catalog service identity');
+    }
+    $template = <<<'SERVICE_PS'
+$ProgressPreference = 'SilentlyContinue'
+try {
+  $service = Get-Service -Name __SERVICE__ -ErrorAction Stop
+  $prestate = [ordered]@{ name = [string]$service.Name; status = [string]$service.Status; start_type = [string]$service.StartType }
+  if ($prestate.name -cne '__SERVICE__' -or $prestate.status -cnotin 'Stopped','StartPending','StopPending','Running','ContinuePending','PausePending','Paused' -or $prestate.start_type -cnotin 'Automatic','Manual','Disabled','Boot','System') {
+    throw 'Service state unavailable.'
+  }
+} catch {
+  '__LABEL__ is not installed on this computer or could not be read. Nothing was changed.'
+  exit 1
+}
+'MP-PRESTATE-V1 {0}' -f ($prestate | ConvertTo-Json -Compress -ErrorAction Stop)
+if ($prestate.start_type -cne 'Automatic') {
+  '__LABEL__ is not set to start automatically on this computer. Nothing was changed.'
+  exit 1
+}
+if ($prestate.status -ceq 'Running') {
+  '__LABEL__ is already running. Nothing was changed.'
+  exit 0
+}
+foreach ($action in 'start','restart') {
+  if ($action -ceq 'start') {
+    try { Start-Service -Name __SERVICE__ -ErrorAction Stop -WarningAction SilentlyContinue } catch {}
+  } else {
+    try { Restart-Service -Name __SERVICE__ -ErrorAction Stop -WarningAction SilentlyContinue } catch {}
+  }
+  for ($seconds = 0; $seconds -le 30; $seconds++) {
+    try { $status = [string](Get-Service -Name __SERVICE__ -ErrorAction Stop).Status } catch { $status = 'unknown' }
+    if ($status -cnotin 'Stopped','StartPending','StopPending','Running','ContinuePending','PausePending','Paused') { $status = 'unknown' }
+    if ($status -ceq 'Running' -or $seconds -eq 30) { break }
+    Start-Sleep -Seconds 1
+  }
+  if ($status -ceq 'Running' -or $status -ceq 'unknown') { break }
+}
+'__LABEL__: {0}' -f $status
+if ($status -ceq 'Running') { exit 0 }
+'__LABEL__ did not reach Running.'
+exit 1
+SERVICE_PS;
+    return strtr($template, ["\r\n"=>"\n", '__SERVICE__'=>$name, '__LABEL__'=>$label]);
+}
+
 /**
  * The built-in catalog. Each entry: key (stable identifier), category, name (unique, ≤160, prefixed),
  * language ('powershell'|'cmd'), risk_level ('low'|'medium'|'high' — declared honestly; the 4A.5 safety
@@ -52,6 +115,21 @@ function mp_catalog_categories(): array
  */
 function mp_builtin_script_catalog(): array
 {
+    $serviceRepairs = [];
+    foreach (MP_RESTART_SERVICES as $name=>$service) {
+        $label=$service['label'];
+        $serviceRepairs[]=[
+            'key'=>$service['catalog_key'], 'category'=>'remediation', 'name'=>'Repair — Start '.$label,
+            'language'=>'powershell', 'risk_level'=>'medium',
+            'description'=>"Starts $label if it has stopped and is set to start automatically. Restarts it only if it does not come up. Never changes its startup setting and never stops another service. Changes nothing if the service is missing or is not set to Automatic.",
+            'self_heal'=>[
+                'triggers'=>[['rule_key'=>'svc_running:'.$name, 'metric_key'=>'svc_running', 'instance'=>$name]],
+                'cooldown_min'=>60, 'max_per_day'=>3, 'verification_timeout_min'=>15,
+                'circuit_failure_limit'=>3, 'circuit_window_min'=>360, 'tenant_hourly_cap'=>10, 'eligible_seen_within_min'=>5,
+            ],
+            'body'=>mp_catalog_service_restart_body($name,$label),
+        ];
+    }
     return [
 
         /* ══ Maintenance & cleanup ══════════════════════════════════════════════════════════════ */
@@ -807,6 +885,7 @@ try {
 }
 PS,
         ],
+        ...$serviceRepairs,
         [
             'key' => 'fix_ensure_bits_running', 'category' => 'remediation',
             'name' => 'Repair — Ensure BITS service is running',
