@@ -68,7 +68,8 @@ function standing_race_request(PDO $pdo, string $action, int $id, bool $first): 
     echo json_encode(['ok'=>$ok], JSON_THROW_ON_ERROR), "\n";
 }
 
-function standing_race_cases(PDO $pdo, string $schema): void
+/** Install the material the normal policy preview and the locking races both read. */
+function standing_test_automation_schema(PDO $pdo): void
 {
     mp_test_execute_sql($pdo, "ALTER TABLE automation_approval_decisions MODIFY id INT NOT NULL AUTO_INCREMENT,
         ADD subject_type VARCHAR(16), ADD subject_id INT, ADD fingerprint CHAR(64), ADD note VARCHAR(500),
@@ -83,7 +84,13 @@ function standing_race_cases(PDO $pdo, string $schema): void
         CREATE TABLE automation_v2_policies(automation_id INT PRIMARY KEY, match_rule_key VARCHAR(100), match_metric_key VARCHAR(96),
             match_instance VARCHAR(100), verification_timeout_min INT, circuit_failure_limit INT, circuit_window_min INT,
             tenant_hourly_cap INT, eligible_seen_within_min INT) ENGINE=InnoDB;
+        CREATE TABLE script_schedules(id INT PRIMARY KEY, tenant_id INT, script_id INT, name VARCHAR(128),
+            recurrence VARCHAR(16), interval_min INT, is_enabled INT) ENGINE=InnoDB;
         CREATE TABLE jobs(id INT PRIMARY KEY, status VARCHAR(16)) ENGINE=InnoDB;");
+}
+
+function standing_race_cases(PDO $pdo, PDO $otherConnection, string $schema): void
+{
     $insert = static function (string $table, array $row) use ($pdo): void {
         $sql = 'INSERT INTO ' . $table . '(' . implode(',', array_keys($row)) . ') VALUES(' . implode(',', array_fill(0, count($row), '?')) . ')';
         $pdo->prepare($sql)->execute(array_values($row));
@@ -143,4 +150,58 @@ function standing_race_cases(PDO $pdo, string $schema): void
             wa_check($job->fetchColumn() === ($first === 'claim' ? 'running' : 'expired'), 'queued job reflects which request won');
         }
     }
+
+    wa_check(automation_standing_set_by_admin($pdo, 'off', 4)['ok'], 'withdraw the policy before previewing live blocked fixes');
+    $profile = $entry['self_heal'];
+    $rule = $profile['triggers'][0]['rule_key'];
+    $ids = range(1000000001, 1000000199);
+    foreach ($ids as $id) {
+        $insert('automations', ['id'=>$id, 'tenant_id'=>1, 'script_id'=>7, 'name'=>'Live fix ' . $id,
+            'match_rule'=>$rule, 'cooldown_min'=>$profile['cooldown_min'], 'max_per_day'=>$profile['max_per_day'],
+            'is_enabled'=>(int)($id === $ids[0])]);
+        $insert('automation_v2_policies', self_healing_v2_profile_bind($id, $profile, $rule)['policy']);
+    }
+    $scheduleId = $ids[0];
+    $insert('script_schedules', ['id'=>$scheduleId, 'tenant_id'=>1, 'script_id'=>7, 'name'=>'Nightly check',
+        'recurrence'=>'interval', 'interval_min'=>60, 'is_enabled'=>0]);
+    $fp = automation_approval_current_fingerprint('schedule', $scheduleId);
+    wa_check(automation_approval_record('schedule', $scheduleId, 'approved', '', 1, $fp)['ok'], 'the administrator approves the Off schedule while its script needs approval');
+    $preview = static fn(): array => automation_standing_starting_items($pdo, automation_standing_read($pdo), ['low', 'medium']);
+    $rendered = $preview();
+    wa_check($rendered['low'] === [] && array_keys($rendered['medium']) === ['a' . $ids[0]], 'initial MySQL preview contains exactly one live fix');
+    mp_active_tenant_write($otherConnection, 1, static function (PDO $connection) use ($ids, $scheduleId): void {
+        tenant_query($connection, 'UPDATE automations SET is_enabled=1 WHERE tenant_id=? AND id>=?', [1, $ids[0]]);
+        tenant_query($connection, 'UPDATE script_schedules SET is_enabled=1 WHERE tenant_id=? AND id=?', [1, $scheduleId]);
+    });
+    $state = static fn(): array => [automation_standing_read($pdo),
+        $pdo->query('SELECT * FROM automation_standing_policy_history ORDER BY revision')->fetchAll(),
+        $pdo->query('SELECT * FROM audit_log ORDER BY id')->fetchAll()];
+    $before = $state();
+    wa_check(automation_standing_set_by_admin($pdo, 'medium', 5, true, 'a' . $ids[0])['reason'] === 'confirm_running'
+        && $state() === $before, 'the setter sees switches committed by the second connection since render and writes nothing');
+    $refreshed = array_keys($preview()['medium']);
+    $keys = [...array_map(static fn(int $id): string => 'a' . $id, $ids), 's' . $scheduleId];
+    wa_check($refreshed === $keys && automation_standing_set_by_admin($pdo, 'medium', 5, false, implode(',', $refreshed))['reason'] === 'confirm_running'
+        && $state() === $before, 'a fresh list still needs its tick and refusal leaves all three tables unchanged');
+    // A material-only writer can hold these locks. The policy setter must not wait for them.
+    $otherConnection->beginTransaction();
+    try {
+        $otherConnection->query('SELECT id FROM automations WHERE tenant_id=1 FOR UPDATE')->fetchAll();
+        $otherConnection->query('SELECT id FROM script_schedules WHERE tenant_id=1 FOR UPDATE')->fetchAll();
+        $otherConnection->query('SELECT p.automation_id FROM automation_v2_policies p JOIN automations a ON a.id=p.automation_id
+            WHERE a.tenant_id=1 FOR UPDATE')->fetchAll();
+        $otherConnection->query('SELECT id FROM scripts WHERE tenant_id=1 FOR UPDATE')->fetchAll();
+        $otherConnection->query('SELECT id FROM automation_approval_decisions WHERE tenant_id=1 FOR UPDATE')->fetchAll();
+        wa_check(automation_standing_set_by_admin($pdo, 'medium', 5, true, implode(',', $refreshed))['ok'],
+            'the confirmed policy commits while the material rows and decision ranges are locked on the second connection');
+    } finally {
+        $otherConnection->rollBack();
+    }
+    $detail = $otherConnection->query("SELECT detail FROM audit_log WHERE action='standing_approval_set' ORDER BY id DESC LIMIT 1")->fetchColumn();
+    $prefix = 'old_enabled=0 old_max_risk=low old_revision=5 new_enabled=1 new_max_risk=medium new_revision=6 starts_count=200 starts=';
+    wa_check(strlen($detail) <= 512 && str_starts_with($detail, $prefix) && str_ends_with($detail, '+more'),
+        'the existing MySQL column stores the total for 200 starting items and the overflow marker');
+    $shown = explode(',', substr($detail, strlen($prefix), -strlen('+more')));
+    wa_check($shown === array_slice($keys, 0, count($shown)) && count($shown) < count($keys)
+        && strlen($detail . ',' . $keys[count($shown)]) > 512, 'the receipt fits as many whole typed keys as the actual policy text allows');
 }

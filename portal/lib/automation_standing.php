@@ -120,8 +120,81 @@ function automation_standing_blocked_note(string $kind, ?array $subject, ?array 
     return 'It is switched on. ' . $why . ', so it will not run. Turn it off before approving it here.';
 }
 
+/** Only a wider ceiling can supply an approval that is missing under the current policy. */
+function automation_standing_wider_choices(?array $current): array
+{
+    return match (automation_standing_ceiling($current)) {
+        'medium' => [],
+        'low' => ['medium'],
+        default => ['low', 'medium'],
+    };
+}
+
+/** Return newly passing items for each requested ceiling, sorted by kind and then numeric ID.
+ * All material reads are non-locking. The saver takes the tenant lock before the first snapshot read.
+ * A failed read must reach the caller; an incomplete preview cannot authorize a save.
+ */
+function automation_standing_starting_items(PDO $pdo, ?array $current, array $choices): array
+{
+    $starts = array_fill_keys($choices, []);
+    $tenantId = tenant_require();
+    $previews = [];
+    foreach (array_intersect($choices, automation_standing_wider_choices($current)) as $choice) {
+        $previews[$choice] = ['tenant_id' => $tenantId, 'enabled' => 1, 'max_risk' => $choice,
+            'revision' => max(1, (int)($current['revision'] ?? 0))];
+    }
+    if (!$previews) return $starts;
+
+    foreach (['automation' => 'a', 'schedule' => 's'] as $kind => $prefix) {
+        foreach (automation_approval_standing_material($pdo, $kind) as [$subject, $script, $decisions, $scriptDecisions]) {
+            $passes = static function (?array $policy) use ($kind, $subject, $script, $decisions, $scriptDecisions): bool {
+                $states = automation_approval_material_states($kind, $subject, $script, $decisions, $scriptDecisions, $policy);
+                return automation_approval_gate($states['subject_state'], $states['script_state'])['ok'];
+            };
+            if ($passes($current)) continue;
+            $id = (int)$subject['id'];
+            $name = (string)($subject['name'] ?? '');
+            foreach ($previews as $choice => $preview) {
+                if ($passes($preview)) $starts[$choice][$prefix . $id] = trim($name) === '' ? '#' . $id : $name;
+            }
+        }
+    }
+    return $starts;
+}
+
+/** The browser's typed keys are used only to detect a change to the preview. */
+function automation_standing_rendered_ids(?string $list): ?array
+{
+    if ($list === null) return null;
+    if ($list === '') return [];
+    $ids = [];
+    foreach (explode(',', $list) as $key) {
+        if (!preg_match('/\A[as]([1-9][0-9]{0,9})\z/', $key, $match) || (int)$match[1] > 4294967295) return null;
+        $ids[$key] = true;
+    }
+    ksort($ids, SORT_NATURAL);
+    return array_keys($ids);
+}
+
+/** Fit whole, server-recomputed keys and an overflow marker into the existing audit detail. */
+function automation_standing_set_detail(string $change, array $startIds): string
+{
+    $detail = $change . ' starts_count=' . count($startIds) . ' starts=';
+    $marker = '+more';
+    $lastWithMarker = strlen($detail);
+    foreach ($startIds as $index => $key) {
+        $part = ($index === 0 ? '' : ',') . $key;
+        if (strlen($detail) + strlen($part) > 512) return substr($detail, 0, $lastWithMarker) . $marker;
+        $detail .= $part;
+        // Keep complete keys up to the full limit unless a later key actually overflows.
+        if (strlen($detail) + strlen($marker) <= 512) $lastWithMarker = strlen($detail);
+    }
+    return $detail;
+}
+
 /** The signed-in administrator owns this POST. Revision zero denotes the absence of a policy. */
-function automation_standing_set_by_admin(PDO $pdo, string $choice, int $expectedRevision): array
+function automation_standing_set_by_admin(PDO $pdo, string $choice, int $expectedRevision,
+    bool $confirmRunning = false, ?string $renderedIds = ''): array
 {
     require_once __DIR__ . '/auth.php';
     require_once __DIR__ . '/ai_staff.php';
@@ -141,7 +214,9 @@ function automation_standing_set_by_admin(PDO $pdo, string $choice, int $expecte
     $unavailable = ['ok' => false, 'reason' => 'storage_unavailable', 'error' => 'The built-in scripts policy could not be saved.'];
     if ($pdo !== db() || $pdo->inTransaction()) return $unavailable;
     try {
-        return mp_active_tenant_write($pdo, $tenantId, static function (PDO $pdo) use ($tenantId, $userId, $enabled, $ceiling, $expectedRevision, $denied): array {
+        return mp_active_tenant_write($pdo, $tenantId, static function (PDO $pdo) use (
+            $tenantId, $userId, $choice, $enabled, $ceiling, $expectedRevision, $confirmRunning, $renderedIds, $denied
+        ): array {
             $lock = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE';
             $admin = tenant_query($pdo, "SELECT id FROM users WHERE tenant_id=? AND id=? AND role='admin' AND is_active=1" . $lock,
                 [$tenantId, $userId])->fetchColumn();
@@ -149,10 +224,21 @@ function automation_standing_set_by_admin(PDO $pdo, string $choice, int $expecte
             // All setters own a fresh tenant-locked transaction. On the first save the INSERT locks the new key.
             // Taking a gap lock before that INSERT could deadlock two different tenants creating their first rows.
             $policyLock = $expectedRevision === 0 ? '' : $lock;
-            $previous = tenant_query($pdo, 'SELECT revision, enabled, max_risk FROM automation_standing_policy
+            $previous = tenant_query($pdo, 'SELECT tenant_id, revision, enabled, max_risk FROM automation_standing_policy
                 WHERE tenant_id=?' . $policyLock, [$tenantId])->fetch(PDO::FETCH_ASSOC);
             if ((int)($previous['revision'] ?? 0) !== $expectedRevision) {
                 return ['ok' => false, 'reason' => 'stale_revision', 'error' => 'Another administrator changed this policy. Reload and review the current setting.'];
+            }
+            $current = $previous ?: null;
+            $startIds = [];
+            if (in_array($choice, automation_standing_wider_choices($current), true)) {
+                $startIds = array_keys(automation_standing_starting_items($pdo, $current, [$choice])[$choice]);
+                if (automation_standing_rendered_ids($renderedIds) !== $startIds) {
+                    return ['ok' => false, 'reason' => 'confirm_running', 'error' => 'The list of items that would start has changed. Review the list and save again.'];
+                }
+                if ($startIds && !$confirmRunning) {
+                    return ['ok' => false, 'reason' => 'confirm_running', 'error' => 'Tick the box for your chosen setting to confirm which items will start running.'];
+                }
             }
             $revision = $expectedRevision + 1;
             $now = gmdate('Y-m-d H:i:s');
@@ -168,8 +254,8 @@ function automation_standing_set_by_admin(PDO $pdo, string $choice, int $expecte
             if ($history->rowCount() !== 1) throw new RuntimeException('Policy history could not be confirmed');
             $oldEnabled = (int)($previous['enabled'] ?? 0);
             $oldCeiling = (string)($previous['max_risk'] ?? 'low');
-            mp_audit_write($pdo, $tenantId, $userId, null, 'standing_approval_set',
-                "old_enabled=$oldEnabled old_max_risk=$oldCeiling old_revision=$expectedRevision new_enabled=$enabled new_max_risk=$ceiling new_revision=$revision", null, true);
+            $change = "old_enabled=$oldEnabled old_max_risk=$oldCeiling old_revision=$expectedRevision new_enabled=$enabled new_max_risk=$ceiling new_revision=$revision";
+            mp_audit_write($pdo, $tenantId, $userId, null, 'standing_approval_set', automation_standing_set_detail($change, $startIds), null, true);
             return ['ok' => true, 'revision' => $revision];
         });
     } catch (TenantScopeMissing|TenantNotScoped $error) {

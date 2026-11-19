@@ -226,7 +226,7 @@ if ($standingOnly || in_array('--standing-off',$argv,true) || in_array('--standi
     mp_test_execute_sql_file($p,mp_test_migration('2026-11-20_standing_script_approval.sql'));
     if (!in_array('--standing-empty',$argv,true)) {
         require_once __DIR__.'/repair_standing_fixture.php';
-        repair_test_set_standing($p,$standingOnly?'medium':'off',0);
+        repair_test_set_standing($p,$standingOnly?'medium':'off',0,$standingOnly?'a1':'');
     }
 }
 foreach(['script','automation','schedule','assistant'] as $kind){

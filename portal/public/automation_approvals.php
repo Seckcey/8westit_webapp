@@ -52,8 +52,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     $action = (string)($_POST['action'] ?? '');
     if ($action === 'save_builtin_policy') {
         $revision = filter_var($_POST['policy_revision'] ?? null, FILTER_VALIDATE_INT);
-        $result = automation_standing_set_by_admin(db(), is_string($_POST['coverage'] ?? null) ? $_POST['coverage'] : '',
-            $revision === false ? -1 : $revision);
+        $choice = is_string($_POST['coverage'] ?? null) ? $_POST['coverage'] : '';
+        $renderedIds = $_POST['running_ids'][$choice] ?? '';
+        $result = automation_standing_set_by_admin(db(), $choice, $revision === false ? -1 : $revision,
+            ($_POST['confirm_running'][$choice] ?? null) === '1', is_string($renderedIds) ? $renderedIds : null);
         $_SESSION['mp_flash'] = $result['ok'] ? ['ok', 'Built-in scripts policy saved.'] : ['err', $result['error']];
         header('Location: automation_approvals.php');
         exit;
@@ -140,6 +142,13 @@ if ($standing !== null) {
 }
 $coverageCounts = ['off' => 0, 'low' => 0, 'medium' => 0];
 $catalogByKey = array_column(mp_builtin_script_catalog(), null, 'key');
+$widerChoices = automation_standing_wider_choices($standing);
+try {
+    $startingItems = automation_standing_starting_items(db(), $standing, $widerChoices);
+} catch (PDOException $error) {
+    // A failed read cannot be presented as an empty list. Off and narrower choices cannot start items.
+    $startingItems = array_fill_keys($widerChoices, null);
+}
 
 /* Server-side focus (this page runs NO JavaScript — the 4A.4 contract forbids any script tag here): a link
    from another page or from a row here carries ?focus=kind-id; the matching item is shown as a full card
@@ -402,15 +411,34 @@ mp_page_head('Automation Approvals', $pageHead); ?>
 <section class="card">
   <div class="card-head"><h3>Built-in scripts</h3></div>
   <p>This policy applies to alert-triggered fixes and Westy’s built-in repairs that use built-in scripts exactly as shipped. Choose the risk levels it covers for your team.</p>
-  <p>Scheduled tasks need their own approval. Run on computers, high-risk scripts, changed copies and anything a person or Westy wrote still need a person’s approval here. A rejection always applies. Turning this policy off stops it applying at once.</p>
+  <p>A scheduled task needs its own approval from a person. Once it has that approval, this policy can cover its script. Run on computers, high-risk scripts, changed copies and anything a person or Westy wrote still need a person’s approval here. A rejection always applies. Turning this policy off stops it applying at once.</p>
   <form method="post">
     <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
     <input type="hidden" name="action" value="save_builtin_policy">
     <input type="hidden" name="policy_revision" value="<?= (int)($standing['revision'] ?? 0) ?>">
     <fieldset><legend>Approval policy</legend>
-    <?php foreach (['off' => 'Off', 'low' => 'Low risk only', 'medium' => 'Low and medium risk'] as $value => $label): ?>
-      <p><label><input type="radio" name="coverage" value="<?= e($value) ?>"<?= $value === $policyChoice ? ' checked' : '' ?>>
-        <?= e($label) ?><br><small><?= e($plural($coverageCounts[$value], 'script', 'scripts')) ?> covered in your library</small></label></p>
+    <?php foreach (['off' => 'Off', 'low' => 'Low risk only', 'medium' => 'Low and medium risk'] as $value => $label):
+        $starts = array_key_exists($value, $startingItems) ? $startingItems[$value] : [];
+    ?>
+      <div><label><input type="radio" name="coverage" value="<?= e($value) ?>"<?= $value === $policyChoice ? ' checked' : '' ?> aria-describedby="policy-impact-<?= e($value) ?>">
+        <?= e($label) ?><br><small><?= e($plural($coverageCounts[$value], 'script', 'scripts')) ?> covered in your library</small></label><br>
+        <input type="hidden" name="running_ids[<?= e($value) ?>]" value="<?= e(implode(',', array_keys($starts ?? []))) ?>">
+        <?php if ($starts === null): ?>
+          <small id="policy-impact-<?= e($value) ?>">The list of items that would start is unavailable. Reload the page to check it.</small>
+        <?php elseif (!$starts): ?>
+          <small id="policy-impact-<?= e($value) ?>">No item that is switched on would start running.</small>
+        <?php else: $count = count($starts); ?>
+          <div id="policy-impact-<?= e($value) ?>">
+            <ul id="policy-starts-<?= e($value) ?>">
+              <?php foreach (array_slice($starts, 0, 10, true) as $key => $name): ?>
+                <li><?= $key[0] === 'a' ? 'Fix: ' : 'Scheduled task: ' ?><?= e($name) ?></li>
+              <?php endforeach; ?>
+              <?php if ($count > 10): ?><li>and <?= $count - 10 ?> more</li><?php endif; ?>
+            </ul>
+            <label><input type="checkbox" aria-describedby="policy-starts-<?= e($value) ?>" name="confirm_running[<?= e($value) ?>]" value="1">
+              I understand that <?= e($plural($count, 'item that is switched on', 'items that are switched on')) ?> will start running.</label>
+          </div>
+        <?php endif; ?></div>
     <?php endforeach; ?>
     </fieldset>
     <?php if ($standing !== null): ?><p class="muted small">Last set by <?= e($policyOwner) ?> on <?= e((string)$standing['set_at']) ?> UTC.</p><?php endif; ?>

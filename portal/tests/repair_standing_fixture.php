@@ -2,14 +2,14 @@
 /** Inputs and observations for the disposable InnoDB repair fixture. */
 declare(strict_types=1);
 
-function repair_test_set_standing(PDO $pdo,string $choice,int $revision): void
+function repair_test_set_standing(PDO $pdo,string $choice,int $revision,string $startingIds=''): void
 {
     $before=[$_SERVER['REQUEST_METHOD']??null,$_POST,$GLOBALS['s1_fixture_user']??null];
     try {
         $GLOBALS['s1_fixture_user']=$pdo->query('SELECT * FROM users WHERE tenant_id=1 AND id=1')->fetch();
         $_SERVER['REQUEST_METHOD']='POST';
         $_POST=['csrf'=>'synthetic-s1-csrf'];
-        $result=automation_standing_set_by_admin($pdo,$choice,$revision);
+        $result=automation_standing_set_by_admin($pdo,$choice,$revision,$startingIds!=='',$startingIds);
         check($result===['ok'=>true,'revision'=>$revision+1],'signed admin saved '.$choice.' at revision '.($revision+1));
     } finally {
         [$_SERVER['REQUEST_METHOD'],$_POST,$GLOBALS['s1_fixture_user']]=$before;

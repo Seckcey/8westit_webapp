@@ -519,6 +519,50 @@ function automation_approval_decisions_for(string $subjectType, int $subjectId):
     }
 }
 
+/** Non-locking material for the standing-policy preview and its transactional recheck, ordered by subject ID.
+ * Missing or foreign scripts cannot gain standing approval. Query failures propagate to the caller.
+ */
+function automation_approval_standing_material(PDO $pdo, string $kind): Generator
+{
+    $tenantId = tenant_require();
+    $subjects = match ($kind) {
+        'automation' => tenant_query($pdo, 'SELECT a.*, p.automation_id, p.match_rule_key, p.match_metric_key, p.match_instance,
+            p.verification_timeout_min, p.circuit_failure_limit, p.circuit_window_min, p.tenant_hourly_cap, p.eligible_seen_within_min
+            FROM automations a LEFT JOIN automation_v2_policies p ON p.automation_id=a.id
+            WHERE a.tenant_id=? AND a.is_enabled<>0 ORDER BY a.id', [$tenantId]),
+        'schedule' => tenant_query($pdo, 'SELECT * FROM script_schedules
+            WHERE tenant_id=? AND is_enabled<>0 ORDER BY id', [$tenantId]),
+    };
+    // Fetch shared bodies once per batch, and only the decision fields the gate consumes.
+    foreach (array_chunk($subjects->fetchAll(PDO::FETCH_ASSOC), 200) as $batch) {
+        $subjectIds = array_column($batch, 'id');
+        $scriptIds = array_values(array_unique(array_column($batch, 'script_id')));
+        $subjectMarks = implode(',', array_fill(0, count($subjectIds), '?'));
+        $scriptMarks = implode(',', array_fill(0, count($scriptIds), '?'));
+        $scripts = tenant_query($pdo, "SELECT * FROM scripts WHERE tenant_id=? AND id IN ($scriptMarks)",
+            [$tenantId, ...$scriptIds])->fetchAll(PDO::FETCH_ASSOC);
+        $scripts = array_column($scripts, null, 'id');
+        $history = tenant_query($pdo, "SELECT id, subject_type, subject_id, fingerprint, decision
+            FROM automation_approval_decisions WHERE tenant_id=? AND
+            ((subject_type=? AND subject_id IN ($subjectMarks)) OR (subject_type='script' AND subject_id IN ($scriptMarks)))",
+            [$tenantId, $kind, ...$subjectIds, ...$scriptIds]);
+        $decisions = [];
+        foreach ($history as $row) $decisions[$row['subject_type']][$row['subject_id']][] = $row;
+
+        foreach ($batch as $subject) {
+            $id = (int)$subject['id'];
+            $script = $scripts[$subject['script_id']] ?? null;
+            if ($script === null) continue;
+            if ($kind === 'automation' && $subject['automation_id'] !== null) {
+                $validated = self_healing_v2_policy_validate($subject, $id);
+                if (!$validated['ok']) continue;
+                $subject['v2_policy'] = $validated['policy'];
+            }
+            yield [$subject, $script, $decisions[$kind][$id] ?? [], $decisions['script'][$script['id']] ?? []];
+        }
+    }
+}
+
 /** Fetch one subject row (script/schedule/automation) by id, or null. Self-contained (no scripts.php). */
 function automation_approval_fetch_subject(string $kind, int $id): ?array
 {

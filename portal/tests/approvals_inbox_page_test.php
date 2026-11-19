@@ -61,6 +61,17 @@ const MP_APPROVAL_STORAGE = 'storage_unavailable';
 const MP_APPROVAL_MALFORMED = 'malformed';
 function automation_approval_display_policy(): ?array { return $GLOBALS['fx']['policy'] ?? null; }
 function automation_standing_ceiling(?array $policy): ?string { return empty($policy['enabled']) ? null : $policy['max_risk']; }
+function automation_standing_wider_choices(?array $policy): array {
+    return match (automation_standing_ceiling($policy)) { 'medium' => [], 'low' => ['medium'], default => ['low','medium'] };
+}
+function automation_standing_starting_items(object $pdo, ?array $policy, array $choices): array {
+    if (!empty($GLOBALS['fx']['preview_unavailable'])) throw new PDOException('synthetic preview failure');
+    return array_intersect_key($GLOBALS['fx']['starts'] ?? [], array_flip($choices));
+}
+function automation_standing_set_by_admin(object $pdo, string $choice, int $revision, bool $tick, ?string $ids): array {
+    $GLOBALS['save'] = [$choice, $revision, $tick, $ids];
+    return ['ok'=>true];
+}
 function db(): object { return new stdClass; }
 function tenant_require(): int { return 1; }
 function tenant_query(object $pdo,string $sql,array $params): object {
@@ -126,9 +137,10 @@ $GLOBALS['fx'] = $input['fx']; $GLOBALS['context_calls'] = []; $GLOBALS['title']
 foreach (['script', 'schedule', 'automation'] as $k) {   // JSON turns integer keys into strings and back
     $GLOBALS['fx'][$k] = array_combine(array_map('intval', array_keys($GLOBALS['fx'][$k])), array_values($GLOBALS['fx'][$k])) ?: [];
 }
-$_GET = $input['get']; $_SERVER['REQUEST_METHOD'] = 'GET'; $_SESSION = [];
+$_GET = $input['get']; $_POST = $input['post'] ?? []; $_SERVER['REQUEST_METHOD'] = $_POST ? 'POST' : 'GET'; $_SESSION = [];
 register_shutdown_function(static function (): void {
-    echo "\n__TEST_STATE__" . json_encode(['title' => $GLOBALS['title'], 'tokens' => $_SESSION['mp_review_tokens'] ?? [], 'context_calls' => $GLOBALS['context_calls']]);
+    echo "\n__TEST_STATE__" . json_encode(['title' => $GLOBALS['title'], 'tokens' => $_SESSION['mp_review_tokens'] ?? [], 'context_calls' => $GLOBALS['context_calls'],
+        'save' => $GLOBALS['save'] ?? null]);
 });
 require __DIR__ . '/public/automation_approvals.php';
 PHP);
@@ -160,8 +172,8 @@ $fx = [
     ],
 ];
 /** @param array<string,mixed> $get */
-$run = static function (array $get = [], ?array $fixture = null) use ($root, $fx): array {
-    $arg = json_encode(['get' => $get, 'fx' => $fixture ?? $fx], JSON_THROW_ON_ERROR);
+$run = static function (array $get = [], ?array $fixture = null, array $post = []) use ($root, $fx): array {
+    $arg = json_encode(['get' => $get, 'fx' => $fixture ?? $fx, 'post' => $post], JSON_THROW_ON_ERROR);
     $pipes = [];
     $proc = proc_open([PHP_BINARY, $root . '/run.php'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
     if (!is_resource($proc)) throw new RuntimeException('Child process unavailable');
@@ -355,4 +367,33 @@ $personalRow = $item($h,'script-3');
 inbox_check(str_contains($policyRow,'Approved by the built-in scripts policy') && !str_contains($policyRow,'Synthetic administrator')
     && substr_count($h,'Synthetic administrator')===1, 'Policy approval identifies its source and never attributes the item to the setter');
 inbox_check(!str_contains($personalRow,'built-in scripts policy') && str_contains($personalRow,'2 days ago'), 'Personal approval keeps its own evidence');
+inbox_check(substr_count($h, 'No item that is switched on would start running.') === 3
+    && !str_contains($h, 'name="confirm_running['), 'no starting items means a plain message and no tick box for each choice');
+$starts = $fx;
+$names = ['a20'=>'Restart <spooler>', 's20'=>'Nightly <cleanup>'];
+foreach (range(21, 30) as $id) $names['s' . $id] = 'Nightly task ' . $id;
+$starts['starts'] = ['low'=>['s20'=>$names['s20']], 'medium'=>$names];
+$h = $run([], $starts)['html'];
+inbox_check(substr_count($h, 'No item that is switched on would start running.') === 1
+    && !str_contains($h, 'name="confirm_running[off]"'), 'Off has no tick when both broader choices have starts');
+inbox_check(str_contains($h, 'I understand that 1 item that is switched on will start running.')
+    && str_contains($h, 'name="confirm_running[low]" value="1">'), 'one scheduled task gets the singular sentence and an unchecked choice-specific tick');
+preg_match('/<ul id="policy-starts-medium">(.*?)<\/ul>/s', $h, $list);
+preg_match_all('/<li>(.*?)<\/li>/', $list[1] ?? '', $rows);
+$expectedNames = ['Fix: Restart &lt;spooler&gt;', 'Scheduled task: Nightly &lt;cleanup&gt;'];
+foreach (range(21, 28) as $id) $expectedNames[] = 'Scheduled task: Nightly task ' . $id;
+inbox_check(str_contains($h, 'I understand that 12 items that are switched on will start running.')
+    && $rows[1] === [...$expectedNames, 'and 2 more'], 'one medium list names and escapes the first ten items by kind, then reports the remaining count');
+$csv = implode(',', array_keys($names));
+inbox_check(str_contains($h, 'name="running_ids[low]" value="s20"') && str_contains($h, 'name="running_ids[medium]" value="'.$csv.'"'),
+    'each hidden list carries all its typed keys, including both kinds at ID 20 and the two undisplayed items');
+$post = ['action'=>'save_builtin_policy', 'coverage'=>'medium', 'policy_revision'=>'4',
+    'confirm_running'=>['low'=>'1'], 'running_ids'=>['low'=>'s20','medium'=>$csv]];
+inbox_check($run([], $starts, $post)['save'] === ['medium',4,false,$csv], 'a tick for low does not confirm medium on the actual POST');
+$post['confirm_running']['medium'] = '1';
+inbox_check($run([], $starts, $post)['save'] === ['medium',4,true,$csv], 'the chosen tick and full rendered ID set reach the setter');
+$starts['preview_unavailable'] = true;
+$h = $run([], $starts)['html'];
+inbox_check(substr_count($h, 'The list of items that would start is unavailable.') === 2
+    && substr_count($h, 'No item that is switched on would start running.') === 1, 'an unreadable preview is reported separately from a choice with zero starts');
 echo "Approvals inbox: $count checks passed\n";

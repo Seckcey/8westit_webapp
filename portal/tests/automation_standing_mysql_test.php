@@ -35,6 +35,7 @@ try {
         INSERT INTO tenants VALUES (1,'active'),(2,'active');
         INSERT INTO users VALUES (1,1,'admin',1),(2,1,'tech',1);
         INSERT INTO automation_approval_decisions VALUES (1,1,'rejected'),(2,2,'approved');");
+    standing_test_automation_schema($writer);
     $history = static fn() => $writer->query('SELECT * FROM automation_standing_policy_history ORDER BY tenant_id,revision')->fetchAll();
     $set = static fn(string $choice, int $revision) => wa_checked($writer, static fn() => automation_standing_set_by_admin($writer, $choice, $revision));
     $migration = mp_test_migration('2026-11-20_standing_script_approval.sql');
@@ -81,7 +82,7 @@ try {
     catch (PDOException $error) { $timedOut = (int)$error->errorInfo[1] === 1205; }
     wa_check($timedOut && $reader->inTransaction(), 'a policy lock timeout propagates while the transaction remains open');
     $reader->rollBack(); $writer->rollBack();
-    standing_race_cases($writer, $schema);
+    standing_race_cases($writer, $reader, $schema);
     echo 'PASS ', $GLOBALS['wa_checks'], " MySQL standing policy checks\n";
 } finally {
     if (isset($reader) && $reader->inTransaction()) $reader->rollBack();

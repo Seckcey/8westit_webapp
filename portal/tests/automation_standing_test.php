@@ -197,7 +197,8 @@ foreach ([['HY000',1205],['40001',1213],['HY000',2006],['HY000',2013],['08S01',0
 }
 $pdo->exec('CREATE TABLE automation_standing_policy(tenant_id INTEGER PRIMARY KEY, revision INT, enabled INT, max_risk TEXT, set_by_user_id INT, set_at TEXT);
     CREATE TABLE automation_standing_policy_history(tenant_id INT, revision INT, enabled INT, max_risk TEXT, set_by_user_id INT, set_at TEXT, PRIMARY KEY(tenant_id, revision));');
-$set = static fn(string $choice, int $revision): array => wa_checked($pdo, static fn() => automation_standing_set_by_admin($pdo, $choice, $revision));
+$set = static fn(string $choice, int $revision, bool $tick = false, ?string $ids = ''): array =>
+    wa_checked($pdo, static fn() => automation_standing_set_by_admin($pdo, $choice, $revision, $tick, $ids));
 wa_check(automation_standing_read($pdo) === null, 'tenant defaults to Off');
 $absentPolicyResults = $pageChecks();
 $admin = $GLOBALS['wa_user'];
@@ -242,7 +243,7 @@ $audits = $pdo->query('SELECT * FROM audit_log ORDER BY id')->fetchAll();
 wa_check(array_column($history, 'revision') === [1,2,3] && array_column($history, 'enabled') === [1,1,0], 'one ordered history row per successful save');
 wa_check(count($audits) === 3 && $audits[2]['action'] === 'standing_approval_set' && $audits[2]['actor_type'] === 'user'
     && (int)$audits[2]['user_id'] === 1 && $audits[2]['ai_staff_id'] === null
-    && $audits[2]['detail'] === 'old_enabled=1 old_max_risk=low old_revision=2 new_enabled=0 new_max_risk=low new_revision=3', 'policy audit records operator and both settings');
+    && $audits[2]['detail'] === 'old_enabled=1 old_max_risk=low old_revision=2 new_enabled=0 new_max_risk=low new_revision=3 starts_count=0 starts=', 'policy audit records operator, both settings, zero count and the empty start list');
 foreach (['audit_log', 'automation_standing_policy_history'] as $table) {
     $pdo->exec("CREATE TRIGGER refuse_fixture BEFORE INSERT ON $table BEGIN SELECT RAISE(ABORT, 'fixture'); END");
     wa_check($set('medium', 3)['reason'] === 'storage_unavailable' && (int)automation_standing_read($pdo)['revision'] === 3
@@ -263,18 +264,64 @@ $onItem = ['id' => 22, 'tenant_id' => 1, 'script_id' => 8, 'name' => 'Audio serv
     'cooldown_min' => $secondProfile['cooldown_min'], 'max_per_day' => $secondProfile['max_per_day'], 'is_enabled' => 1];
 $insertFixture('automations', $onItem);
 $insertFixture('automation_v2_policies', self_healing_v2_profile_bind(22, $secondProfile, $secondRule)['policy']);
-wa_check($set('medium', 3)['revision'] === 4, 'policy covers the separate live-item fixture');
+$preview = static fn(): array => automation_standing_starting_items($pdo, automation_standing_read($pdo), ['off', 'low', 'medium']);
+wa_check(automation_standing_rendered_ids('s10,a10,s2,a2,a10') === ['a2','a10','s2','s10'],
+    'submitted keys are compared as a set sorted by kind and numeric ID');
+$savedRows = static fn(): array => [automation_standing_read($pdo),
+    $pdo->query('SELECT * FROM automation_standing_policy_history ORDER BY revision')->fetchAll(),
+    $pdo->query('SELECT * FROM audit_log ORDER BY id')->fetchAll()];
+$insertFix = static function (int $id, string $name, int $on, int $tenant = 1) use ($insertFixture, $onItem, $secondProfile, $secondRule): void {
+    $insertFixture('automations', ['id' => $id, 'tenant_id' => $tenant, 'name' => $name, 'is_enabled' => $on] + $onItem);
+    $insertFixture('automation_v2_policies', self_healing_v2_profile_bind($id, $secondProfile, $secondRule)['policy']);
+};
+$insertFix(23, 'Second audio fix', 0);
+$insertFix(24, 'Foreign audio fix', 1, 2);
+wa_check(automation_set_enabled(12, true)['ok'], 'a live personally approved fix is present for the preview');
+$pdo->exec('UPDATE script_schedules SET script_id=8, is_enabled=1 WHERE id=17');
+$snap = $savedRows();
+wa_check($preview() === ['off'=>[], 'low'=>[], 'medium'=>['a22'=>'Audio service']], 'only medium would start the live blocked fix; an unreviewed schedule sharing its script, off, already passing and foreign items are absent');
+wa_check($set('medium', 3, false, 'a22')['reason'] === 'confirm_running' && $savedRows() === $snap, 'missing tick refuses before policy, history or audit writes');
+foreach (['', '22', 's22', 'a23', 'a22,a23', 'a22,unknown', 'a022', 's4294967296', null] as $wrongIds) {
+    wa_check($set('medium', 3, true, $wrongIds)['reason'] === 'confirm_running' && $savedRows() === $snap, 'checked but mismatched or malformed preview refuses without writes');
+}
+$pdo->exec('UPDATE automations SET is_enabled=1 WHERE id=23');
+wa_check($set('medium', 3, true, 'a22')['reason'] === 'confirm_running' && $savedRows() === $snap, 'an additional fix switched on since render requires a fresh confirmation');
+$pdo->exec('UPDATE automations SET is_enabled=0 WHERE id=22');
+wa_check($set('medium', 3, true, 'a22')['reason'] === 'confirm_running' && $savedRows() === $snap, 'a different ID at the same count also refuses');
+$pdo->exec('UPDATE automations SET is_enabled=0 WHERE id=23');
+wa_check($set('medium', 3, true, 'a22')['reason'] === 'confirm_running' && $savedRows() === $snap, 'the last previewed fix disappearing also requires a fresh list');
+$insertFixture('script_schedules', ['id'=>22, 'script_id'=>8, 'name'=>'Nightly audio check', 'is_enabled'=>0] + $schedule);
+$scheduleFp = automation_approval_current_fingerprint('schedule', 22);
+wa_check(automation_approval_record('schedule', 22, 'approved', '', 1, $scheduleFp)['ok'], 'a person approves the switched-off schedule while its medium script is unreviewed');
+$pdo->exec('UPDATE script_schedules SET is_enabled=1 WHERE id=22');
+$snap = $savedRows();
+wa_check($preview() === ['off'=>[], 'low'=>[], 'medium'=>['s22'=>'Nightly audio check']], 'medium would start the personally approved schedule alone; the unreviewed schedule using the same script stays blocked');
+wa_check($set('medium', 3, false, 's22')['reason'] === 'confirm_running' && $savedRows() === $snap, 'a schedule alone requires the medium tick and refusal writes nothing');
+wa_check($set('medium', 3, true, 'a22')['reason'] === 'confirm_running' && $savedRows() === $snap, 'a schedule replacing a fix with the same numeric ID invalidates the checked preview');
+$pdo->exec('UPDATE script_schedules SET interval_min=61 WHERE id=22');
+wa_check($preview()['medium'] === [] && $set('medium', 3, true, 's22')['reason'] === 'confirm_running' && $savedRows() === $snap,
+    'a changed schedule loses its personal approval and invalidates the checked preview');
+$pdo->exec('UPDATE script_schedules SET interval_min=60 WHERE id=22');
+$pdo->exec('UPDATE automations SET is_enabled=1 WHERE id=22');
+wa_check($preview()['medium'] === ['a22'=>'Audio service', 's22'=>'Nightly audio check']
+    && $set('medium', 3, true, 's22')['reason'] === 'confirm_running' && $savedRows() === $snap, 'both names and both typed keys are required when the fix is switched on too');
+wa_check($set('medium', 3, true, 's22,a22')['revision'] === 4, 'admin confirms both live items');
+$latestDetail = static fn(): string => $pdo->query("SELECT detail FROM audit_log WHERE action='standing_approval_set' ORDER BY id DESC LIMIT 1")->fetchColumn();
+wa_check(str_ends_with($latestDetail(), ' starts_count=2 starts=a22,s22') && $preview() === ['off'=>[], 'low'=>[], 'medium'=>[]], 'audit preserves both kinds at the same ID in sorted order and an already passing item is never a new start');
+wa_check(automation_set_enabled(12, false)['ok'], 'return the personally approved fixture to Off');
+$pdo->exec('UPDATE script_schedules SET is_enabled=0 WHERE id IN (17,22)');
 $policy = automation_standing_read($pdo);
 $scriptFp = automation_approval_current_fingerprint('script', 8);
 $onFp = automation_approval_current_fingerprint('automation', 22);
 wa_check(automation_approval_script_state($secondScript, automation_approval_decisions_for('script', 8), $policy) === MP_APPROVAL_APPROVED
     && automation_approval_subject_state('automation', automation_approval_fetch_subject('automation', 22), $secondScript, [], $policy) === MP_APPROVAL_APPROVED,
     'both prerequisites in this fixture come from standing approval');
+$beforeClicks = wa_approvals($pdo);
 $noScriptClick = automation_approval_record('script', 8, 'approved', '', 1, $scriptFp);
 $noItemClick = automation_approval_record('automation', 22, 'approved', '', 1, $onFp);
 wa_check(!$noScriptClick['ok'] && $noScriptClick['error'] === mp_approval_activation_guard('script', 'approved', 0, 1)
     && !$noItemClick['ok'] && $noItemClick['error'] === mp_approval_activation_guard('automation', 'approved', 1, 0)
-    && wa_approvals($pdo) === $originalDecisions, 'the real recorder refuses both live approval clicks with no writes');
+    && wa_approvals($pdo) === $beforeClicks, 'the real recorder refuses both live approval clicks with no writes');
 $rejection = automation_approval_record('script', 8, 'rejected', 'Fixture rejection', 1, $scriptFp);
 wa_check($rejection['ok'] && automation_approval_script_state($secondScript, automation_approval_decisions_for('script', 8), $policy) === MP_APPROVAL_REJECTED
     && (int)automation_approval_fetch_subject('automation', 22)['is_enabled'] === 1, 'a personal rejection takes precedence immediately while the switch stays on');
@@ -323,7 +370,7 @@ wa_check($set('low', 4)['ok'], 'ceiling lowered after enable');
 $gateMatrix('low withdraws medium', false);
 wa_check(str_contains(automation_approval_state('automation', 12)['policy_note'], 'no longer covers it')
     && str_contains(automation_approval_review_context('automation', 12)['policy_note'], 'Turn it off'), 'both displays explain a previously covered live fix');
-wa_check($set('medium', 5)['ok'], 'ceiling restored');
+wa_check($preview()['medium'] === ['a12'=>'Print service'] && $set('medium', 5, true, 'a12')['ok'], 'restoring the ceiling explicitly confirms the still-On fix with stale personal decisions');
 $pdo->exec('UPDATE automations SET max_per_day=max_per_day+1 WHERE id=12');
 $gateMatrix('profile drift', false);
 $pdo->exec('UPDATE automations SET max_per_day=max_per_day-1 WHERE id=12');
@@ -372,4 +419,54 @@ wa_check($mixedSchedule['ok'] && $mixedSchedule['standing_approval']['item']==='
 $scheduleRollup = automation_rollup_load()['schedule'];
 wa_check(array_column($scheduleRollup['items'],null,'id')[16]['label']===$policyLabel.' (script only)'
     && $scheduleRollup['labels'][$policyLabel.' (script only)']===1, 'schedule rollup identifies the script as the only policy-approved part');
+
+wa_check($set('off', 6)['ok'], 'turning Off needs no tick while fixes and tasks are switched on');
+$pdo->exec('UPDATE automations SET is_enabled=1 WHERE id=22');
+wa_check($set('low', 7)['ok'] && str_ends_with($latestDetail(), ' starts_count=0 starts='), 'live medium items need no tick for low');
+$largeIds = range(4294967098, 4294967295);
+foreach ($largeIds as $id) $insertFix($id, $id === $largeIds[0] ? '' : 'Fix ' . $id, 1);
+$pdo->prepare('UPDATE automations SET is_enabled=2 WHERE id=?')->execute([$largeIds[0]]);
+$ids = ['a22', ...array_map(static fn(int $id): string => 'a' . $id, $largeIds), 's16'];
+$largePreview = $preview()['medium'];
+wa_check(count($ids) === 200 && array_keys($largePreview) === $ids, 'the full 200 starting items are sorted by kind and numeric ID even beyond the ten displayed names');
+wa_check($largePreview['a' . $largeIds[0]] === '#' . $largeIds[0], 'an unnamed historical fix with a nonzero On flag is still identified in the preview');
+$submitted = implode(',', array_reverse([...$ids, 'a22']));
+$snap = $savedRows();
+foreach (['automation_v2_policies', 'script_schedules'] as $table) {
+    $pdo->exec("ALTER TABLE $table RENAME TO unavailable_material");
+    wa_check($set('medium', 8, true, $submitted)['reason'] === 'storage_unavailable' && $savedRows() === $snap,
+        "an unreadable $table cannot authorize a policy increase");
+    $pdo->exec("ALTER TABLE unavailable_material RENAME TO $table");
+}
+wa_check($set('medium', 8, true, $submitted)['ok'], 'confirmation compares sets, accepting reordered and repeated IDs');
+$detail = $latestDetail();
+$change = 'old_enabled=1 old_max_risk=low old_revision=8 new_enabled=1 new_max_risk=medium new_revision=9';
+$prefix = $change . ' starts_count=200 starts=';
+wa_check(strlen($detail) <= 512 && str_starts_with($detail, $prefix) && str_ends_with($detail, '+more'), 'the persisted 200-item audit fits in 512 characters and marks the omitted items');
+$shown = explode(',', substr($detail, strlen($prefix), -strlen('+more')));
+wa_check($shown === array_slice($ids, 0, count($shown)) && count($shown) < count($ids)
+    && strlen($detail . ',' . $ids[count($shown)]) > 512, 'the receipt contains the longest sorted prefix of complete typed keys that fits with the marker');
+$shortKeys = array_map(static fn(int $id): string => 'a' . $id, range(1, 99));
+$exact = $change . ' starts_count=100 starts=' . implode(',', $shortKeys) . ',s10000';
+wa_check(strlen($exact) === 512 && automation_standing_set_detail($change, [...$shortKeys, 's10000']) === $exact,
+    'all 100 short keys are preserved without a marker when the full receipt fits exactly');
+wa_check(automation_standing_set_detail($change, [...$shortKeys, 's10000', 's10001'])
+    === $change . ' starts_count=101 starts=' . implode(',', $shortKeys) . '+more',
+    'a further key makes room for the marker only at a whole-key boundary');
+wa_check($set('low', 9)['ok'] && $set('off', 10)['ok'], 'lowering and Off both succeed without confirmation for the same live fixes');
+
+// Both items have a current personal approval. Only their common low-risk script still needs one.
+$insertFixture('scripts', ['id'=>9] + $lowScript);
+$insertFixture('automations', ['id'=>25, 'script_id'=>9, 'is_enabled'=>0, 'name'=>'Low fix'] + $onItem);
+$insertFixture('script_schedules', ['id'=>27, 'script_id'=>9, 'is_enabled'=>0, 'name'=>'Low task'] + $schedule);
+foreach (['automation'=>25, 'schedule'=>27] as $kind => $id) {
+    $fp = automation_approval_current_fingerprint($kind, $id);
+    wa_check(automation_approval_record($kind, $id, 'approved', '', 1, $fp)['ok'], "record the personal $kind approval while Off");
+}
+$pdo->exec('UPDATE automations SET is_enabled=1 WHERE id=25');
+$pdo->exec('UPDATE script_schedules SET is_enabled=1 WHERE id=27');
+wa_check($preview()['low'] === ['a25'=>'Low fix', 's27'=>'Low task'] && $set('low', 11, true, 'a25,s27')['ok'],
+    'a personally approved fix and schedule both start when their shared low script gains coverage');
+wa_check(automation_approval_can_enable('schedule', 27)['ok'] && array_keys($preview()['medium']) === $ids,
+    'raising from low excludes the fix and schedule already running under low and includes every newly covered medium item');
 echo 'PASS ', $GLOBALS['wa_checks'], " standing approval checks\n";

@@ -45,7 +45,7 @@ if (in_array('--schedule',$argv,true)) {
     approve('schedule',1);
     repair_test_set_standing($p,'low',1);
     check(str_contains($tick(),'approval_blocked=1') && $unclaimed(),'lower ceiling refuses scheduled reservation without advancing cadence');
-    repair_test_set_standing($p,'medium',2);
+    repair_test_set_standing($p,'medium',2,'a1,s1');
     $p->beginTransaction(); repair_test_reject_current($p,'script',1); $p->commit();
     check(str_contains($tick(),'approval_blocked=1') && $unclaimed(),'human script rejection also blocks the scheduled reservation');
     $p->exec("DELETE FROM automation_approval_decisions WHERE tenant_id=1 AND subject_type='script' AND decision='rejected'");
