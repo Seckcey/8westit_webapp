@@ -155,6 +155,8 @@ function westy_admin_context(PDO $pdo, string $key, array $args): array
         if ($row) $scopes[] = ['scope_type'=>$row['scope_type'],'scope_id'=>(int)$row['scope_id']];
     }
     if (in_array('global', array_column($scopes, 'scope_type'), true)) {
+        // A global item has no client Stop to resolve when turning it off.
+        if (in_array($key, ['automation_disable', 'schedule_disable'], true)) return $ctx;
         throw new WestySettingsRefused('suggest_only', 'This change affects everyone. Review it on the settings page.');
     }
     foreach ($scopes as $s) {
@@ -425,16 +427,21 @@ function westy_admin_import(PDO $pdo, string $key, array $args, array $ctx): arr
     if (count($entries) !== count($args['keys'])) throw new WestySettingsRefused('target_missing','Unknown catalog keys: '
         . implode(', ', array_diff($args['keys'],array_keys($entries))) . '.');
     $plan = mp_catalog_import_plan($catalog, $args['keys'], westy_admin_catalog_index($pdo, $entries));
+    if ($plan['update']) {
+        $name = $plan['update'][0][0]['name'];
+        throw new WestySettingsRefused('catalog_conflict', 'The library copy of "' . $name
+            . '" differs from the built-in version. Review and update it in Fix library.');
+    }
     foreach ($plan['skip'] as [$item,$reason]) {
         if ($reason !== 'up_to_date') throw new WestySettingsRefused('catalog_conflict','The library has a conflicting copy of "' . $item . '". Review it in Fix library.');
     }
     $result = mp_catalog_import_locked($pdo, $plan, null, tenant_require());
-    if (!$result['created'] && !$result['updated'] && !$result['claimed']) throw new WestySettingsRefused('unchanged','The selected scripts are already up to date.');
+    if (!$result['created'] && !$result['claimed']) throw new WestySettingsRefused('unchanged','The selected scripts are already up to date.');
     $current = array_column($plan['skip'],0);
     $changed = array_values(array_diff($args['keys'],$current));
     return ['message'=>'Imported ' . implode(', ', $changed) . ' into Fix library.',
-        'detail'=>['before'=>['current'=>$current, 'replaced'=>array_column(array_column($plan['update'],0),'key'),
-            'linked'=>array_column(array_column($plan['claim'],0),'key')], 'after'=>$args['keys']]];
+        'detail'=>['before'=>['current'=>$current, 'replaced'=>[], 'linked'=>array_column(array_column($plan['claim'],0),'key')],
+            'after'=>$args['keys']]];
 }
 
 function westy_admin_recipe(PDO $pdo, string $key, array $args, array $ctx): array

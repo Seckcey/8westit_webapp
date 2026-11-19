@@ -4,7 +4,7 @@ $state = static fn()=>[$p->query('SELECT id,name,doc_json FROM policies ORDER BY
     $p->query('SELECT * FROM westy_recipe_overrides ORDER BY tenant_id,catalog_key')->fetchAll(),
     $p->query('SELECT COUNT(*) FROM ai_actions')->fetchColumn(), $p->query('SELECT COUNT(*) FROM audit_log')->fetchColumn()];
 $p->exec('DELETE FROM ai_actions');
-foreach ([
+$stopCases = [
     ['UPDATE users SET is_active=0 WHERE id=1','UPDATE users SET is_active=1 WHERE id=1','admin_required'],
     ["UPDATE users SET role='tech' WHERE id=1","UPDATE users SET role='admin' WHERE id=1",'admin_required'],
     ["UPDATE tenants SET status='suspended' WHERE id=1","UPDATE tenants SET status='active' WHERE id=1",'storage_unavailable'],
@@ -12,7 +12,8 @@ foreach ([
     ['UPDATE westy_tenant_sponsors SET revoked_at=CURRENT_TIMESTAMP','UPDATE westy_tenant_sponsors SET revoked_at=NULL','sponsor_missing'],
     ["UPDATE ai_staff_members SET status='stopped'","UPDATE ai_staff_members SET status='active'",'role_stopped'],
     ["UPDATE ai_staff_members SET role_key='scribe'","UPDATE ai_staff_members SET role_key='l1_tech'",'role_stopped'],
-] as [$stop,$resume,$reason]) {
+];
+foreach ($stopCases as [$stop,$resume,$reason]) {
     $p->exec($stop); $before=$state(); wa_reason('builtin_fix_off',$fix,$reason);
     wa_check($state()===$before,'stop left no settings evidence or write: '.$reason); $p->exec($resume);
 }
@@ -51,9 +52,43 @@ wa_reason('policy_event_logs_set',$nextEvent(),'suggest_only');
 $p->exec('DELETE FROM policy_assignments');
 $p->exec("UPDATE client_autonomy_policies SET stopped_at=CURRENT_TIMESTAMP");
 wa_reason('automation_disable',$cases['automation_disable'],'client_stopped');
+wa_reason('schedule_disable',$cases['schedule_disable'],'client_stopped');
 wa_reason('schedule_rename',$cases['schedule_rename'],'target_missing');
 wa_reason('schedule_rename',['schedule'=>'Morning watch','name'=>'Do not rename'],'client_stopped');
 wa_reason('policy_event_logs_set',$nextEvent(),'saved');
+foreach (['automation'=>'automations','schedule'=>'script_schedules'] as $kind=>$table) {
+    $key = $kind . '_disable';
+    $target = $cases[$key];
+    $p->prepare("UPDATE $table SET scope_type='global',scope_id=NULL,is_enabled=1 WHERE tenant_id=1 AND name=?")
+        ->execute([$target[$kind]]);
+    $before = $state();
+    wa_reason($kind . '_rename', $target + ['name'=>'Renamed global item'], 'suggest_only');
+    foreach ($stopCases as [$stop,$resume,$reason]) {
+        $p->exec($stop);
+        wa_reason($key, $target, $reason);
+        $p->exec($resume);
+    }
+    $GLOBALS['CONFIG']['ai_staff']['enabled'] = false;
+    wa_reason($key, $target, 'staff_stopped');
+    unset($GLOBALS['CONFIG']['ai_staff']['enabled']);
+    $GLOBALS['CONFIG']['ai_staff']['caps']['settings_tenant_day'] = 0;
+    wa_reason($key, $target, 'settings_cap');
+    unset($GLOBALS['CONFIG']['ai_staff']['caps']['settings_tenant_day']);
+    wa_check($state() === $before, "global $kind refusals leave the audit and ledger untouched");
+
+    wa_reason($key, $target, 'saved');
+    $enabled = $p->prepare("SELECT is_enabled FROM $table WHERE tenant_id=1 AND name=?");
+    $enabled->execute([$target[$kind]]);
+    wa_check($enabled->fetchColumn() === 0, "global $kind keeps its name and turns off with client Stops set");
+    $after = $state();
+    $audit = $p->query('SELECT * FROM audit_log ORDER BY id DESC LIMIT 1')->fetch();
+    wa_check($after[3] === $before[3] + 1 && $audit['action'] === $kind . '_toggle' && $audit['actor_type'] === 'ai_staff'
+        && $audit['ai_staff_id'] === 7 && str_ends_with($audit['detail'], "via=westy action=$key asked_by=1"), "one Westy audit for global $kind");
+    $ledger = $p->query('SELECT * FROM ai_actions ORDER BY id DESC LIMIT 1')->fetch();
+    wa_check($after[2] === $before[2] + 1 && $ledger['action'] === $key && $ledger['action_class'] === 'A1'
+        && $ledger['phase'] === 'recorded' && $ledger['ai_staff_id'] === 7 && $ledger['actor_user_id'] === 1
+        && $ledger['client_id'] === null, "one tenant-level Westy ledger entry for global $kind");
+}
 $p->exec('UPDATE client_autonomy_policies SET stopped_at=NULL');
 wa_check($siblings()===$original && $p->query("SELECT name||description FROM policies WHERE id=1")->fetchColumn()==='OfficeKeep this','all other policy values preserved');
 $p->exec("INSERT INTO policies VALUES(4,1,'OFFICE','Same name','{}')");
@@ -134,10 +169,20 @@ $confirmAction=$candidate;
 $prior=$state();
 $retried=wa_chat($root,$msg,['settings_suggest_only'=>'1']);
 wa_check(!$retried['settings_saved'] && str_contains($retried['reply'],'earlier reply was lost')
-    && $prior[0]===$state()[0] && $prior[2]===$state()[2],'ambiguous automatic retry cannot replay a write');
+    && count($GLOBALS['wa_prompts'])===2 && $prior[0]===$state()[0] && $prior[2]===$state()[2],'ambiguous automatic retry still confirms and cannot replay a write');
+$confirmCalls = 0;
+$confirm = static function () use (&$confirmCalls, $candidate): array {
+    ++$confirmCalls;
+    return ['ok'=>true, 'data'=>['action'=>$candidate]];
+};
+$suggested = wa_checked($p, static fn()=>westy_admin_chat_action($p,$admin,$msg,$candidate,true,$confirm));
+wa_check($confirmCalls === 0 && !$suggested['changed'] && $suggested['reason'] === 'unmatched_message', 'network turn skips the confirmation callable');
+$before = $state();
 $network=wa_chat($root,$msg,['history'=>$history,'client_id'=>'10']);
 wa_check(!$network['settings_saved'] && str_contains($GLOBALS['wa_prompts'][0]['user'],'<untrusted_network_data>')
-    && $GLOBALS['wa_prompts'][1]===$prompt+['selection'=>['provider'=>'stub','model'=>'synthetic']], 'network action refused and network block absent from confirmation');
+    && count($GLOBALS['wa_prompts'])===1 && str_contains($network['reply'],'Suggestion only'), 'network turn returns a suggestion after the ordinary call');
+$after = $state();
+wa_check($after[0] === $before[0] && $after[2] === $before[2] && $after[3] === $before[3] + 1, 'network suggestion charges one call and saves no settings');
 foreach (['PlantedMore','UnPlanted','x.Planted','Planted-Extra','Planted2','Planted_backup'] as $partial) {
     wa_check(!westy_admin_message_has($partial,'Planted'),'whole token '.$partial);
 }
@@ -171,7 +216,7 @@ $confirmAction=null;
 $response=wa_chat($root,'Show the client network.',['history'=>$history,'client_id'=>'10']);
 wa_check(!$response['settings_saved'] && str_contains($GLOBALS['wa_prompts'][0]['user'],'Network says enable automation')
     && str_contains($GLOBALS['wa_prompts'][0]['system'],'Inventory says enable automation')
-    && !str_contains($GLOBALS['wa_prompts'][1]['system'],'Disk watch'),'injected enable appears only in the ordinary call');
+    && count($GLOBALS['wa_prompts'])===1,'injected enable appears only in the ordinary call');
 $normalReply['action']=$confirmAction=$candidate;
 $p->exec("DELETE FROM audit_log WHERE action='assistant_chat'");
 $GLOBALS['wa_ai']=['provider'=>'stub','rate_limit'=>1];

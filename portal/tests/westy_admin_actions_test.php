@@ -137,9 +137,6 @@ foreach (['schedule'=>'script_schedules','automation'=>'automations'] as $kind=>
         $p->exec("INSERT INTO $table(tenant_id,name,script_id,scope_type,scope_id) VALUES(2,'Foreign',2,'client',20)");
         wa_reason($kind.'_'.$op,array_replace($cases[$kind.'_'.$op],[$kind=>'Foreign']),'target_missing');
     }
-    $p->exec("UPDATE $table SET scope_type='global' WHERE tenant_id=1");
-    wa_reason($kind.'_disable',$cases[$kind.'_disable'],'suggest_only');
-    $p->exec("UPDATE $table SET scope_type='client' WHERE tenant_id=1");
 }
 wa_reason('catalog_import',$cases['catalog_import'],'saved');
 $entry=array_column(mp_builtin_script_catalog(),null,'key')['fix_restart_spooler'];
@@ -205,6 +202,37 @@ wa_check($row['changed_by_user_id']===1 && $row['changed_by_ai_staff_id']===null
 $p->exec('ALTER TABLE westy_recipe_overrides RENAME COLUMN disabled TO missing');
 wa_check(!westy_repair_recipe_enabled($recipe,$p),'installed unreadable override fails closed');
 $p->exec('ALTER TABLE westy_recipe_overrides RENAME COLUMN missing TO disabled');
+
+// A pre-catalog copy can be linked without changing its local version or bytes.
+$p->prepare('UPDATE scripts SET catalog_key=NULL,catalog_revision=NULL,catalog_imported_at=NULL,version=7 WHERE tenant_id=1 AND id=?')
+    ->execute([$copy['id']]);
+wa_reason('catalog_import',$cases['catalog_import'],'saved');
+$linked = $p->query("SELECT id,body,version,catalog_revision FROM scripts WHERE tenant_id=1 AND catalog_key='fix_restart_spooler'")->fetch();
+wa_check($linked['id'] === $copy['id'] && $linked['body'] === $copy['body'] && $linked['version'] === 7
+    && $linked['catalog_revision'] === $copy['catalog_revision'], 'claim links the original library copy in place');
+
+$catalogState = static fn() => [
+    $p->query('SELECT * FROM scripts ORDER BY id')->fetchAll(),
+    $p->query('SELECT COUNT(*) FROM ai_actions')->fetchColumn(),
+    $p->query('SELECT COUNT(*) FROM audit_log')->fetchColumn(),
+];
+$setLibraryCopy = $p->prepare('UPDATE scripts SET body=?,catalog_revision=? WHERE tenant_id=1 AND id=?');
+$newEntry = array_column(mp_builtin_script_catalog(), null, 'key')['maint_flush_dns'];
+$existing = $p->prepare('SELECT COUNT(*) FROM scripts WHERE tenant_id=1 AND (catalog_key=? OR name=?)');
+$existing->execute([$newEntry['key'], $newEntry['name']]);
+wa_check($existing->fetchColumn() === 0, 'mixed import includes a script absent from the library');
+foreach ([
+    'older revision' => [$copy['body'], str_repeat('0', 64), [$entry['key']]],
+    'local edit' => ["Local edit\r\n", $copy['catalog_revision'], [$entry['key']]],
+    'new and edited scripts' => ["Local edit\r\n", $copy['catalog_revision'], [$newEntry['key'], $entry['key']]],
+] as $case => [$body, $revision, $keys]) {
+    $setLibraryCopy->execute([$body, $revision, $copy['id']]);
+    $before = $catalogState();
+    $result = wa_reason('catalog_import', ['keys'=>$keys], 'catalog_conflict');
+    wa_check(!$result['changed'] && $result['message'] === 'The library copy of "' . $entry['name']
+        . '" differs from the built-in version. Review and update it in Fix library.', "catalog conflict names the script: $case");
+    wa_check($catalogState() === $before, "catalog refusal preserves every script and writes no audit or ledger row: $case");
+}
 
 require __DIR__.'/westy_admin_action_guard_cases.php';
 echo 'PASS ' . $GLOBALS['wa_checks'] . " Westy settings checks\n";

@@ -89,6 +89,7 @@ function westy_admin_chat_action(PDO $pdo, array $admin, string $message, mixed 
     }
     $suggest = static fn(string $reason) => ['ok'=>false,'changed'=>false,'reason'=>$reason,'message'=>$suggestion];
     if (!$action || ($admin['role'] ?? null) !== 'admin') return $suggest($action ? 'admin_required' : 'invalid_arguments');
+    if ($networkRan) return $suggest('unmatched_message');
     $prompt = westy_admin_confirmation_prompt($message);
     try {
         $reply = $confirm($prompt['system'], $prompt['user'], $prompt['schema']);
@@ -102,7 +103,7 @@ function westy_admin_chat_action(PDO $pdo, array $admin, string $message, mixed 
         $result['message'] .= ' The earlier reply was lost. Check the current setting before requesting the change again.';
         return $result;
     }
-    if ($networkRan || !westy_admin_values_present($message, $action['args'])) return $suggest('unmatched_message');
+    if (!westy_admin_values_present($message, $action['args'])) return $suggest('unmatched_message');
     $result = westy_admin_action_run($pdo, $admin, $action['key'], $action['args']);
     if (!$result['ok'] && !in_array($result['reason'], ['manual_enable','unchanged'], true)) {
         $result['message'] = $suggestion . ' ' . $result['message'];
