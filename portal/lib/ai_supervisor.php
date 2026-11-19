@@ -110,10 +110,11 @@ function ai_supervisor_spike(array $rows,array $alert,string $start,string $end,
 /** Lazy reads keep lower-priority failures from masking a decision already established. */
 function ai_supervisor_decide(array $w,array $entries,array $config,callable $read):array
 {
-    $proof=ai_supervisor_proof($entries);
     $seq=(int)$w['log_sealed_seq'];
-    if(!$proof || (int)end($entries)['seq']!==$seq || !westy_case_log_verify($w['id'],$entries,$seq,$w['log_sha256']))
+    if(!westy_case_log_verify($w['id'],$entries,$seq,$w['log_sha256']) || (int)end($entries)['seq']!==$seq)
         return ai_supervisor_result(null,'log_mismatch');
+    $proof=ai_supervisor_proof($entries);
+    if($proof===null)return ai_supervisor_result(null,'no_ai_resolution');
     $alert=$read('alert');
     if(!$alert || $alert['opened_at']===null || ($alert['status']==='resolved' && $alert['resolved_at']===null))
         throw new UnexpectedValueException('Case alert evidence unavailable.');
@@ -190,20 +191,29 @@ function ai_supervisor_read(PDO $pdo,array $w,array $config,string $kind,array $
     }
 }
 
-/** A missing proof can only be quarantined. Its checkpoint date never qualifies a verdict. */
+/** Without a proof timestamp, the seal dates the integrity check. Only a proof can qualify a verdict. */
 function ai_supervisor_candidates(PDO $pdo,int $memberId,int $hours,?int $now=null):array
 {
-    $cutoff=ai_supervisor_at(($now??time())-$hours*3600);
+    $now??=time();
+    $cutoff=ai_supervisor_at($now-$hours*3600);
+    // Leave room for a final evidence check at 24 hours, even when an earlier cron run was delayed.
+    $hourAgo=ai_supervisor_at($now-3600);
+    $firstFailureAt23h=ai_supervisor_at($now-23*3600);
+    $firstFailureAt24h=ai_supervisor_at($now-24*3600);
     return tenant_query($pdo,"SELECT due.* FROM (
-        SELECT w.id,w.log_sealed_at,(SELECT e.occurred_at FROM westy_case_log_entries e
+        SELECT w.id,w.log_sealed_at,w.supervisor_check_failed_at,
+            COALESCE(w.supervisor_check_last_failed_at,w.supervisor_check_failed_at) AS last_failure,
+            (SELECT e.occurred_at FROM westy_case_log_entries e
             WHERE e.tenant_id=w.tenant_id AND e.case_id=CAST(w.id AS BINARY) AND e.kind='verify' AND e.step_key LIKE 'event:%'
             AND e.evidence_sha256 IS NOT NULL ORDER BY e.seq DESC LIMIT 1) AS resolved_at
         FROM westy_alert_workflows w WHERE w.tenant_id=? AND w.remote_state='resolved' AND w.ticket_id>0
         AND w.log_sealed_seq IS NOT NULL AND w.qa_state IS NULL AND (w.ai_staff_id IS NULL OR w.ai_staff_id<>?)
         AND NOT EXISTS(SELECT 1 FROM ai_supervisor_reviews r WHERE r.tenant_id=w.tenant_id AND r.case_id=CAST(w.id AS BINARY))
-        ) due WHERE due.resolved_at<=? OR (due.resolved_at IS NULL AND (due.log_sealed_at IS NULL OR due.log_sealed_at<=?))
-        ORDER BY COALESCE(due.resolved_at,due.log_sealed_at),due.id LIMIT 20",
-        [tenant_require(),$memberId,$cutoff,$cutoff])->fetchAll(PDO::FETCH_ASSOC);
+        ) due WHERE (due.resolved_at<=? OR (due.resolved_at IS NULL AND (due.log_sealed_at IS NULL OR due.log_sealed_at<=?)))
+        AND (due.supervisor_check_failed_at IS NULL OR (due.last_failure<=?
+            AND (due.supervisor_check_failed_at>=? OR due.supervisor_check_failed_at<=?)))
+        ORDER BY due.supervisor_check_failed_at IS NOT NULL,due.last_failure,COALESCE(due.resolved_at,due.log_sealed_at),due.id LIMIT 20",
+        [tenant_require(),$memberId,$cutoff,$cutoff,$hourAgo,$firstFailureAt23h,$firstFailureAt24h])->fetchAll(PDO::FETCH_ASSOC);
 }
 function ai_supervisor_case_context(PDO $pdo,array $w,?array $proof):array
 {
@@ -214,7 +224,7 @@ function ai_supervisor_case_context(PDO $pdo,array $w,?array $proof):array
         WHEN COUNT(DISTINCT a.action_class)=1 THEN MIN(a.action_class) END FROM ai_actions a
         JOIN westy_diag_sessions s ON s.tenant_id=a.tenant_id AND s.id=a.session_id AND s.agent_id=a.agent_id
         WHERE a.tenant_id=g.tenant_id AND a.agent_id=g.id AND a.client_id=c.id AND (s.workflow_key=? OR s.id=?)
-        AND a.phase='delivered' AND a.action='execution') AS action_class
+        AND a.phase='delivered' AND a.action='execution' AND a.action_class<>'C0') AS action_class
         FROM agents g LEFT JOIN clients c ON c.id=g.client_id AND c.tenant_id=g.tenant_id AND c.suite_customer_id=?
         WHERE g.tenant_id=? AND g.id=?",[$job,$job,$w['id'],$w['session_id'],$w['customer_id'],tenant_require(),$w['agent_id']])->fetch(PDO::FETCH_ASSOC);
     return $row?:['client_id'=>null,'action_class'=>null];
@@ -271,11 +281,14 @@ function ai_supervisor_review(PDO $pdo,string $case,array $member,array $config,
         if(!ai_supervisor_member_active($pdo,$member,!$dry))return null;
         $context=['client_id'=>null,'action_class'=>null];
         $resolved=null;
+        $firstFailure=$w['supervisor_check_failed_at'];
+        $lastFailure=$w['supervisor_check_last_failed_at']??$firstFailure;
+        if(!$checkFailed && $lastFailure!==null && !ai_supervisor_due($lastFailure,1,$now))return null;
         if($checkFailed){
-            if($w['supervisor_check_failed_at']===null || !ai_supervisor_due($w['supervisor_check_failed_at'],24,$now)){
-                if(!$dry && $w['supervisor_check_failed_at']===null)tenant_query($pdo,
-                    'UPDATE westy_alert_workflows SET supervisor_check_failed_at=? WHERE tenant_id=? AND id=?',
-                    [ai_supervisor_at($now),$tid,$case]);
+            if($firstFailure===null || !ai_supervisor_due($firstFailure,24,$now)){
+                if(!$dry)tenant_query($pdo,'UPDATE westy_alert_workflows
+                    SET supervisor_check_failed_at=COALESCE(supervisor_check_failed_at,?),supervisor_check_last_failed_at=?
+                    WHERE tenant_id=? AND id=?',[ai_supervisor_at($now),ai_supervisor_at($now),$tid,$case]);
                 return ['case_id'=>$case,'state'=>'retry','reason_code'=>'check_error'];
             }
             $decision=ai_supervisor_result(null,'check_error');
@@ -298,7 +311,11 @@ function ai_supervisor_review(PDO $pdo,string $case,array $member,array $config,
                 throw new AiSupervisorCheckError('Supervisor evidence unavailable.',0,$error);
             }
         }
-        $state=$decision['verdict']===null?'held':'enqueued';
+        $state=match(true){
+            $decision['verdict']!==null=>'enqueued',
+            $decision['reason_code']==='no_ai_resolution'=>'not_applicable',
+            default=>'held',
+        };
         if(!$dry){
             if($state==='enqueued' && westy_case_qa_enqueue($pdo,$w,$decision['verdict'],$decision['reason_code'])!==true){
                 $current=westy_case_log_case($pdo,$case);
@@ -310,7 +327,7 @@ function ai_supervisor_review(PDO $pdo,string $case,array $member,array $config,
             }
             ai_supervisor_save_review($pdo,$w,$context,$resolved,$decision,$state,$now);
         }
-        return ['case_id'=>$case,'state'=>$state]+$context+$decision;
+        return ['case_id'=>$case,'state'=>$state,'resolved_at'=>$resolved]+$context+$decision;
     };
     return $dry?$work():mp_active_tenant_write($pdo,$tid,$work);
 }
@@ -383,18 +400,21 @@ function ai_supervisor_triggers(PDO $pdo,int $now,array $projected):array
         $detail=json_decode($json,true,32,JSON_THROW_ON_ERROR);
         foreach($detail['ids'] as $id)$used[$detail['source']][(string)$id]=true;
     }
-    $recurrences=tenant_query($pdo,"SELECT r.case_id AS source_id,r.client_id,r.action_class FROM ai_supervisor_reviews r
+    $recurrences=tenant_query($pdo,"SELECT r.case_id AS source_id,r.client_id,r.action_class,r.resolved_at FROM ai_supervisor_reviews r
         JOIN agents g ON g.tenant_id=r.tenant_id AND g.id=r.agent_id AND g.client_id=r.client_id
-        WHERE r.tenant_id=? AND r.verdict='void' AND r.verdict_reason_code='recurrence' AND r.action_class IS NOT NULL
-        AND r.created_at BETWEEN ? AND ? ORDER BY r.created_at,r.case_id",[$tid,$week,$at])->fetchAll(PDO::FETCH_ASSOC);
+        WHERE r.tenant_id=? AND r.verdict='void' AND r.verdict_reason_code='recurrence' AND r.action_class<>'C0'
+        AND r.resolved_at BETWEEN ? AND ? ORDER BY r.resolved_at,r.case_id",[$tid,$week,$at])->fetchAll(PDO::FETCH_ASSOC);
     foreach($projected as $r){
-        if(($r['verdict']??null)==='void' && $r['reason_code']==='recurrence' && $r['action_class']!==null)
+        if(($r['verdict']??null)==='void' && $r['reason_code']==='recurrence' && $r['action_class']!==null
+            && $r['action_class']!=='C0' && ai_supervisor_in_window($r['resolved_at'],$week,$at))
             $recurrences[]=['source_id'=>$r['case_id']]+$r;
     }
+    if($projected)usort($recurrences,static fn(array $a,array $b):int=>
+        [$a['resolved_at'],$a['source_id']]<=>[$b['resolved_at'],$b['source_id']]);
     $outcomes=tenant_query($pdo,"SELECT o.automation_run_id AS source_id,d.client_id,MIN(d.action_class) AS action_class
         FROM automation_run_outcomes o JOIN automation_runs ar ON ar.id=o.automation_run_id
         JOIN agents g ON g.id=ar.agent_id JOIN ai_actions d ON d.tenant_id=g.tenant_id AND d.agent_id=g.id
-            AND d.client_id=g.client_id AND d.job_id=ar.job_id AND d.phase='delivered' AND d.action='execution'
+            AND d.client_id=g.client_id AND d.job_id=ar.job_id AND d.phase='delivered' AND d.action='execution' AND d.action_class<>'C0'
         WHERE g.tenant_id=? AND o.outcome_state='not_healed' AND o.terminal_at BETWEEN ? AND ?
         GROUP BY o.automation_run_id,d.client_id,o.terminal_at HAVING COUNT(DISTINCT d.action_class)=1
         ORDER BY o.terminal_at,o.automation_run_id",[$tid,$week,$at])->fetchAll(PDO::FETCH_ASSOC);
@@ -519,6 +539,8 @@ function ai_supervisor_digest_data(PDO $pdo,int $hours,?int $now=null):array
         ORDER BY verdict,verdict_reason_code',[$tid,$day,$at])->fetchAll(PDO::FETCH_ASSOC);
     $data['cleared']=(int)tenant_query($pdo,"SELECT COUNT(*) FROM ai_supervisor_reviews WHERE tenant_id=?
         AND state='delivered' AND verdict='passed' AND updated_at>? AND updated_at<=?",[$tid,$day,$at])->fetchColumn();
+    $data['not_applicable']=(int)tenant_query($pdo,"SELECT COUNT(*) FROM ai_supervisor_reviews WHERE tenant_id=?
+        AND state='not_applicable' AND created_at>? AND created_at<=?",[$tid,$day,$at])->fetchColumn();
     $data['waiting']=tenant_query($pdo,"SELECT p.*,COUNT(*) OVER() AS total FROM (
         SELECT w.id AS case_id,w.ticket_id,(SELECT e.occurred_at FROM westy_case_log_entries e
             WHERE e.tenant_id=w.tenant_id AND e.case_id=CAST(w.id AS BINARY) AND e.kind='verify' AND e.step_key LIKE 'event:%'
@@ -556,6 +578,7 @@ function ai_supervisor_reason_text(string $code):string
 {
     $label=match($code){
         'checks_passed'=>'Checks passed','log_mismatch'=>'The sealed work log could not be verified',
+        'no_ai_resolution'=>'The work log has no AI resolution proof',
         'recurrence'=>'The same alert returned','alert_open'=>'The original alert is still open',
         'own_job'=>'An earlier job may have caused the alert','own_patch'=>'A software update or rollback preceded the alert',
         'own_reboot'=>'A restart preceded the alert','agent_update'=>'The device agent was updated',
@@ -598,6 +621,7 @@ function ai_supervisor_digest_text(array $data,bool $active,int $hours,?int $now
         'Passed: '.$verdicts['passed'].'   Zero charge: '.$verdicts['fault_zero'].'   Voided: '.$verdicts['void'],
         'Cleared for billing: '.$data['cleared'],
         'Waiting for '.$hours.' hours: '.$counts['waiting'].'   Held: '.$counts['held'].'   Refused: '.$counts['refused'],
+        'Cases without AI resolution proof: '.$data['not_applicable'],
         'Client levels lowered: '.$counts['demote'].'   Clients stopped: '.$counts['stop'],
         'AI spend (including reservations with unknown cost): $'.number_format($data['spend']['day_cost']/1e6,2)
             .' in 24 hours, $'.number_format($data['spend']['today_cost']/1e6,2).' today UTC, $'
@@ -625,6 +649,7 @@ function ai_supervisor_digest(PDO $pdo,array $config,bool $active,bool $dry,?int
     $now??=time();
     $date=gmdate('Y-m-d',$now);
     $tid=tenant_require();
+    if(!ai_staff_installed($pdo) || !ai_staff_member($pdo,'supervisor'))return ['digest'=>'no_supervisor'];
     $read=static fn()=>tenant_query($pdo,'SELECT state,attempts FROM ai_supervisor_digests WHERE tenant_id=? AND digest_date=?',
         [$tid,$date])->fetch(PDO::FETCH_ASSOC)?:null;
     if(!ai_supervisor_digest_due($config['digest_hour_utc'],$read(),$now))return ['digest'=>'not_due'];
@@ -635,18 +660,19 @@ function ai_supervisor_digest(PDO $pdo,array $config,bool $active,bool $dry,?int
     $state=$recipients?'sending':'no_recipients';
     if($dry)return ['digest'=>$state==='sending'?'would_send':$state,'date'=>$date,'body'=>$body];
     if($pdo->inTransaction())throw new LogicException('Digest delivery needs its own committed claim.');
-    $claimed=mp_active_tenant_write($pdo,$tid,static function()use($pdo,$tid,$date,$read,$state,$config,$now,$body):bool{
+    $claimed=mp_active_tenant_write($pdo,$tid,static function()use($pdo,$tid,$date,$read,$state,$config,$now,$body):string{
+        if(!ai_staff_member($pdo,'supervisor',true))return 'no_supervisor';
         $row=$read();
-        if(!ai_supervisor_digest_due($config['digest_hour_utc'],$row,$now))return false;
+        if(!ai_supervisor_digest_due($config['digest_hour_utc'],$row,$now))return 'not_due';
         $attempts=(int)($row['attempts']??0)+($state==='sending'?1:0);
         $hash=hash('sha256',$body);
         if($row)tenant_query($pdo,'UPDATE ai_supervisor_digests SET state=?,attempts=?,body_sha256=? WHERE tenant_id=? AND digest_date=?',
             [$state,$attempts,$hash,$tid,$date]);
         else tenant_query($pdo,'INSERT INTO ai_supervisor_digests(tenant_id,digest_date,state,attempts,body_sha256) VALUES(?,?,?,?,?)',
             [$tid,$date,$state,$attempts,$hash]);
-        return true;
+        return $state;
     });
-    if(!$claimed || !$recipients)return ['digest'=>$claimed?$state:'not_due'];
+    if($claimed!=='sending')return ['digest'=>$claimed];
     // An exception or process loss leaves the durable sending claim in place.
     $accepted=($mail??'mailer_send')($recipients,'8 West AI staff daily report — '.$date,$body);
     if(!is_bool($accepted))throw new UnexpectedValueException('Digest delivery result unknown.');

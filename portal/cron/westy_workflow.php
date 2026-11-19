@@ -121,18 +121,20 @@ try {
                     [gmdate('Y-m-d H:i:s'), $tid, $sid]);
                 if(function_exists('westy_case_log_lost_retries'))westy_case_log_lost_retries($pdo,$sid,false);
             } catch (Throwable $error) {
-                if ($error instanceof WestyCaseLogTransactionLost) {
-                    if ($pdo->inTransaction()) $pdo->rollBack();
-                    if(westy_case_log_lost_retries($pdo,$sid,true)<10){
-                        fwrite(STDERR, 'Westy will retry session ' . $sid . ' after a work-log lock conflict.' . PHP_EOL);
-                        continue;
+                try {
+                    if ($error instanceof WestyCaseLogTransactionLost) {
+                        if ($pdo->inTransaction()) $pdo->rollBack();
+                        if (!westy_case_log_hold_after_loss($pdo,$sid)) {
+                            fwrite(STDERR, 'Westy will retry session ' . $sid . ' after a work-log lock conflict.' . PHP_EOL);
+                            continue;
+                        }
+                    } else {
+                        westy_workflow_hold($pdo, $sid);
                     }
-                }
-                $heldSessions++;
-                try { westy_workflow_hold($pdo, $sid); }
-                catch (Throwable $holdError) {
+                } catch (Throwable $holdError) {
                     fwrite(STDERR, 'Westy could not record the hold for session ' . $sid . '.' . PHP_EOL);
                 }
+                $heldSessions++;
                 fwrite(STDERR, 'Westy stopped session ' . $sid . '; operator review required.' . PHP_EOL);
             } finally { diag_unlock($pdo, $lock); }
         }

@@ -77,13 +77,14 @@ function client_autonomy_store(PDO $pdo,array $old,array $next,array $actor,stri
         'updates_paused_by','updates_stopped_at','updates_stopped_by','updated_by','reason','updated_at'];
     $params=array_map(static fn(string $column):mixed=>$next[$column],$columns);
     if((int)$old['revision']===0){
-        tenant_query($pdo,'INSERT INTO client_autonomy_policies(tenant_id,client_id,level_c0,level_c1,level_c2_updates,level_c2,level_c3,level_c4,
+        $write=tenant_query($pdo,'INSERT INTO client_autonomy_policies(tenant_id,client_id,level_c0,level_c1,level_c2_updates,level_c2,level_c3,level_c4,
             revision,stopped_at,stopped_by,updates_paused_at,updates_paused_until,updates_paused_by,updates_stopped_at,updates_stopped_by,updated_by,reason,updated_at)
             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',[tenant_require(),$old['client_id'],...$params]);
     }else{
-        tenant_query($pdo,'UPDATE client_autonomy_policies SET '.implode(',',array_map(static fn(string $column):string=>$column.'=?',$columns))
+        $write=tenant_query($pdo,'UPDATE client_autonomy_policies SET '.implode(',',array_map(static fn(string $column):string=>$column.'=?',$columns))
             .' WHERE tenant_id=? AND client_id=? AND revision=?',[...$params,tenant_require(),$old['client_id'],$old['revision']]);
     }
+    if($write->rowCount()!==1)throw new DomainException('These settings changed. Reload before saving.');
     return $next;
 }
 function client_autonomy_audit_detail(array $old,array $next):string
@@ -110,6 +111,7 @@ function client_autonomy_supervisor_row(PDO $pdo,int $client):array
 }
 function client_autonomy_supervisor_demote(PDO $pdo,int $client,string $class,string $reason,?int $now=null):?array
 {
+    if($class==='C0')throw new DomainException('The Supervisor cannot lower read-only checks.');
     $old=client_autonomy_supervisor_row($pdo,$client);
     $column=westy_autonomy_columns()[$class]??throw new DomainException('Unknown action class.');
     $from=$old[$column];

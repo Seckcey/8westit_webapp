@@ -10,7 +10,7 @@ final class S6Sqlite extends PDO
             ' FOR UPDATE'=>'',
             'CAST(? AS BINARY)'=>'(? COLLATE BINARY)',
             'CAST(w.id AS BINARY)'=>'(w.id COLLATE BINARY)',
-            'ON DUPLICATE KEY UPDATE retry_count=LEAST(10,retry_count+1)'=>'ON CONFLICT(tenant_id,kind,trigger_key) DO UPDATE SET retry_count=MIN(10,retry_count+1)',
+            'ON DUPLICATE KEY UPDATE retry_count='=>'ON CONFLICT(tenant_id,kind,trigger_key) DO UPDATE SET retry_count=',
         ]);
         return parent::prepare($query,$options);
     }
@@ -59,6 +59,7 @@ function s6_sqlite_fixture():PDO
         CREATE TABLE ai_supervisor_actions(tenant_id INT,kind TEXT,trigger_key TEXT,client_id INT,action_class TEXT,detail TEXT,retry_count INT DEFAULT 0,
             created_at TEXT,PRIMARY KEY(tenant_id,kind,trigger_key));
         CREATE TABLE ai_supervisor_digests(tenant_id INT,digest_date TEXT,state TEXT,attempts INT,body_sha256 TEXT,sent_at TEXT,PRIMARY KEY(tenant_id,digest_date));
-        ALTER TABLE westy_alert_workflows ADD supervisor_check_failed_at TEXT;");
+        ALTER TABLE westy_alert_workflows ADD supervisor_check_failed_at TEXT;
+        ALTER TABLE westy_alert_workflows ADD supervisor_check_last_failed_at TEXT;");
     return $p;
 }

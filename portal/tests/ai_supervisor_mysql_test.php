@@ -64,13 +64,22 @@ function s6_case(PDO $p,int $n,int $resolve,string $state='resolved',string $pro
     s6_sql($p,'INSERT INTO westy_alert_workflows(id,tenant_id,alert_id,agent_id,session_id,tenant_slug,customer_id,
         remote_state,ticket_id,updated_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
         [$case,$tid,$n,$agent,$n,$tid===1?'8west':'other',$customer,$state,200+$n,$at,$opened]);
-    $event=$proof==='missing'?'note':($state==='resolved'?'verify':'escalate');
+    if($state==='working')return westy_case_log_case($p,$case);
+    if($proof==='missing'){
+        // Recover a bound pre-S5 workflow after Safeharbor's resolve receipt was already cached.
+        s6_sql($p,'UPDATE westy_alert_workflows SET remote_version=2,ticket_url=? WHERE id=?',
+            ['https://safeharbor.8westit.com/ticket.php?id='.(200+$n),$case]);
+        westy_case_log_received($p,['id'=>$case]);
+        s6_sql($p,'UPDATE westy_alert_workflows SET log_sealed_at=? WHERE id=?',[$at,$case]);
+        return westy_case_log_case($p,$case);
+    }
+    $event=$state==='resolved'?'verify':'escalate';
     $entry=westy_case_log_step($p,$case,'event:'.westy_workflow_uuid(),$event,'Synthetic case evidence.',
         ['system'=>true,'occurred_at'=>$at,'evidence_sha256'=>str_repeat('a',64),'evidence_ref'=>$job===null?[]:['job'=>$job]]);
     if(!$entry)throw new RuntimeException('Could not seed S5 event.');
-    if($proof==='bad'||$proof==='missing'){
+    if($proof==='bad'){
         s6_sql($p,'UPDATE westy_alert_workflows SET log_sealed_seq=1,log_sha256=?,log_sealed_at=? WHERE id=?',
-            [$proof==='bad'?str_repeat('0',64):$entry['entry_sha256'],$at,$case]);
+            [str_repeat('0',64),$at,$case]);
     }elseif(westy_case_log_seal($p,westy_case_log_case($p,$case))!==true)throw new RuntimeException('Could not seal S5 case.');
     return westy_case_log_case($p,$case);
 }
@@ -134,7 +143,8 @@ function s6_cases(PDO $p,int $resolve,array $foreign):void
     s5_check($preview['reviews'][0]['verdict']==='passed' && s6_qa($p,$w)===null && westy_case_log_case($p,$w['id'])['qa_state']===null,
         'dry run at 24h uses the proof clock and writes no verdict');
     $run();
-    s5_check(s6_qa($p,$w)['verdict']==='passed' && s6_qa($p,$w)['action_class']===null,'non-AI case clears at exactly 24h');
+    s5_check(s6_qa($p,$w)['verdict']==='passed' && s6_qa($p,$w)['action_class']===null,
+        'a proof-bearing case without a delivered AI execution clears at exactly 24h');
     s5_check((int)s6_sql($p,"SELECT COUNT(*) FROM westy_case_log_outbox WHERE action='qa' AND case_id=?",[$w['id']])->fetchColumn()===1,
         'one real frozen QA event');
     s5_check((int)s6_sql($p,'SELECT COUNT(*) FROM westy_case_log_entries WHERE case_id=?',[$w['id']])->fetchColumn()===(int)$w['log_sealed_seq'],
@@ -165,9 +175,27 @@ function s6_cases(PDO $p,int $resolve,array $foreign):void
         'reconcile delivered and refused with one hold audit');
     $tamper=s6_case($p,3,$resolve,'resolved','bad');$missing=s6_case($p,4,$resolve,'resolved','missing');
     $open=s6_case($p,5,$resolve);s6_sql($p,"UPDATE alerts SET status='open',resolved_at=NULL WHERE id=5");
+    s5_check(!in_array($missing['id'],array_column(ai_supervisor_candidates($p,3,24,$now-1),'id'),true),
+        'a proof-free case still waits from its actual seal');
+    $preview=array_column($run(null,true)['reviews'],null,'case_id');
+    s5_check($preview[$missing['id']]['state']==='not_applicable' && $preview[$tamper['id']]['state']==='held',
+        'preview distinguishes a valid proof-free seal from a damaged one');
     $run();
-    foreach([$tamper,$missing] as $bad)s5_check(s6_qa($p,$bad)['reason_code']==='log_mismatch' && !s6_qa($p,$bad)['verdict']
-        && !(int)s6_sql($p,"SELECT COUNT(*) FROM westy_case_log_outbox WHERE case_id=? AND action='qa'",[$bad['id']])->fetchColumn(),'unusable seal or missing proof stays held');
+    foreach([[$tamper,'held','log_mismatch'],[$missing,'not_applicable','no_ai_resolution']] as [$case,$state,$reason]){
+        $review=s6_qa($p,$case);
+        s5_check($review['state']===$state && $review['reason_code']===$reason && $review['verdict']===null && $review['qa_outbox_id']===null
+            && westy_case_log_case($p,$case['id'])['qa_state']===null
+            && !(int)s6_sql($p,"SELECT COUNT(*) FROM westy_case_log_outbox WHERE case_id=? AND action='qa'",[$case['id']])->fetchColumn(),
+            'no verdict or QA event for '.$state);
+    }
+    $entries=westy_case_log_rows($p,$missing['id']);
+    $audits=s6_sql($p,'SELECT action FROM audit_log WHERE ai_staff_id=3 AND agent_id=?',[$missing['agent_id']])->fetchAll(PDO::FETCH_COLUMN);
+    s5_check(array_column($entries,'step_key')===['gap:2','seal:2:1'] && $audits===['ai_staff_supervisor_qa']
+        && $run()['reviews']===[],'recovered gap and checkpoint receive one ordinary QA audit');
+    $digest=ai_supervisor_digest_data($p,24,$now);
+    s5_check($digest['not_applicable']===1 && !in_array($missing['id'],array_column($digest['holds'],'case_id'),true)
+        && in_array($tamper['id'],array_column($digest['holds'],'case_id'),true)
+        && ai_supervisor_digest_data($p,24,$now+86400)['not_applicable']===0,'proof-free reviews count only for their day and stay out of the holds list');
     s5_check(s6_qa($p,$open)['reason_code']==='alert_open','own alert currently open voids');
 
     $point=$resolve-3600;
@@ -220,9 +248,12 @@ function s6_cases(PDO $p,int $resolve,array $foreign):void
     $p->exec('DELETE FROM client_autonomy_policies WHERE tenant_id=1 AND client_id=1');
     foreach([1,2,3] as $i){
         s6_outcome($p,$r,50+$i,'not_healed',$now-$i);
-        if($i<3)s6_action($p,$r,$point,'C1',1050+$i);
+        if($i<3){
+            s6_action($p,$r,$point,'C0',1050+$i);
+            s6_action($p,$r,$point,'C1',1050+$i);
+        }
         $result=$run();
-        s5_check(count($result['actions'])===($i===2?1:0),'fresh unused AI outcomes '.$i);
+        s5_check(count($result['actions'])===($i===2?1:0),'fresh unused AI outcomes count only the class above read-only '.$i);
     }
     $policy=$p->query('SELECT * FROM client_autonomy_policies WHERE client_id=1')->fetch();
     s5_check($policy['level_c1']==='propose' && $policy['level_c0']===westy_autonomy_defaults()['C0'] && $policy['updated_by']===null,
@@ -244,16 +275,37 @@ function s6_cases(PDO $p,int $resolve,array $foreign):void
     s5_check((int)$p->query("SELECT COUNT(*) FROM audit_log WHERE action LIKE 'ai_staff_supervisor_%'
         AND (actor_type<>'ai_staff' OR ai_staff_id<>3 OR user_id IS NOT NULL OR tenant_id<>1)")->fetchColumn()===0
         && (int)$p->query("SELECT COUNT(DISTINCT action) FROM audit_log WHERE ai_staff_id=3")->fetchColumn()===4,'all four audit events name the Supervisor');
-    for($i=1;$i<=10;$i++)s5_check(westy_case_log_lost_retries($p,700,true,$now)===$i,'consecutive lock conflict '.$i);
-    s5_check(westy_case_log_lost_retries($p,700,true,$now)===10,'lost retry count stays capped at ten');
-    westy_case_log_lost_retries($p,700,false,$now);
-    s5_check(westy_case_log_lost_retries($p,700,true,$now)===1,'successful pass clears retry counter');
+    s6_lost_retry_cases($p,$now);
+    westy_case_log_lost_retries($p,700,true,$now);
     s6_reject_write($p,'s6_reject_counter','INSERT ON ai_supervisor_actions',"NEW.kind='lost_retry'");
     try{
         s5_check(westy_case_log_lost_retries($p,700,true,$now)===0,'a counter write failure leaves the session for a later retry');
     }finally{$p->exec('DROP TRIGGER s6_reject_counter');}
     s5_check(westy_case_log_lost_retries($p,700,true,$now)===2,'the counter recovers from the last stored value');
     s6_digest_cases($p,$now);
+}
+
+function s6_lost_retry_cases(PDO $p,int $now):void
+{
+    $w=s6_case($p,700,$now,'working');
+    $count=static fn()=>s6_sql($p,"SELECT retry_count FROM ai_supervisor_actions
+        WHERE tenant_id=1 AND kind='lost_retry' AND trigger_key='session:700'")->fetchColumn();
+    for($i=1;$i<10;$i++)s5_check(!westy_case_log_hold_after_loss($p,700,$now) && (int)$count()===$i,'consecutive lock conflict '.$i);
+    s6_reject_write($p,'s6_reject_hold','UPDATE ON westy_alert_workflows',"NEW.session_id=700 AND NEW.attempts=10");
+    try{
+        $failed=false;
+        try{westy_case_log_hold_after_loss($p,700,$now);}catch(PDOException){$failed=true;}
+        s5_check($failed && (int)$count()===9 && (int)westy_case_log_case($p,$w['id'])['attempts']===0,
+            'a failed operator hold rolls back the tenth count');
+    }finally{$p->exec('DROP TRIGGER s6_reject_hold');}
+    s5_check(westy_case_log_hold_after_loss($p,700,$now) && (int)westy_case_log_case($p,$w['id'])['attempts']===10 && $count()===false,
+        'the tenth conflict commits the operator hold and clears its counter');
+    s6_sql($p,"UPDATE westy_alert_workflows SET attempts=0,last_error=NULL WHERE id=?",[$w['id']]);
+    s5_check(!westy_case_log_hold_after_loss($p,700,$now) && (int)$count()===1,'first conflict after an operator resumes starts at one');
+    s6_sql($p,"UPDATE ai_supervisor_actions SET retry_count=10 WHERE tenant_id=1 AND kind='lost_retry' AND trigger_key='session:700'");
+    s5_check(!westy_case_log_hold_after_loss($p,700,$now) && (int)$count()===1,'a resumed session with an older capped counter starts at one');
+    westy_case_log_lost_retries($p,700,false,$now);
+    s5_check($count()===false,'a successful pass removes the stored counter');
 }
 
 function s6_digest_cases(PDO $p,int $now):void
@@ -306,17 +358,26 @@ function s6_suite(PDO $p):void
     $now=$resolve+86400+5*3600;
     $GLOBALS['CONFIG']['westy_supervisor']['digest_recipients']=['staff@example.invalid'];
     tenant_scope(2,static function()use($p,$now):void{
+        $unexpected=static fn()=>throw new LogicException('Missing Supervisor must not send mail.');
+        foreach([true,false] as $dry){
+            $result=ai_supervisor_run($p,$dry,$now,$unexpected);
+            s5_check(!$result['active'] && $result['digest']==='no_supervisor' && !isset($result['body'])
+                && (int)$p->query('SELECT COUNT(*) FROM ai_supervisor_digests WHERE tenant_id=2')->fetchColumn()===0,
+                'absent roster member skips the digest and claim in '.($dry?'preview':'the worker'));
+        }
+        $p->exec("INSERT INTO ai_staff_members VALUES(4,2,'supervisor','stopped','ai-staff:other:supervisor:1')");
         $recipients=[];
         $result=ai_supervisor_run($p,false,$now,static function($to,$subject,$body)use(&$recipients):bool{
             $recipients=$to;return str_contains($body,'Supervisor: off') && !str_contains($body,'qa_charge_already_dispatched');
         });
         s5_check(!$result['active'] && $result['digest']==='sent' && $recipients===['other@example.invalid'],
-            'another tenant uses its own alert recipients even with a house digest list and a missing member');
+            'a stopped member still sends the off digest to its own tenant recipients on the same date');
     });
     unset($GLOBALS['CONFIG']['westy_supervisor']['digest_recipients']);
     tenant_scope(1,static fn()=>s6_recovery_cases($p,$resolve+14*86400));
     s6_review_error_cases($p,$resolve+28*86400);
     tenant_scope(1,static fn()=>s6_trigger_error_cases($p,$resolve+35*86400));
+    tenant_scope(1,static fn()=>s6_demotion_window_cases($p,$resolve+49*86400));
 }
 
 function s6_recovery_cases(PDO $p,int $now):void
@@ -351,20 +412,47 @@ function s6_recovery_cases(PDO $p,int $now):void
     s5_check(s6_qa($p,$one)['refusal_audited_at']!==null && (int)s6_sql($p,
         "SELECT COUNT(*) FROM audit_log WHERE action='ai_staff_supervisor_hold' AND agent_id=? AND ai_staff_id=3",[$one['agent_id']])->fetchColumn()===1,
         'restored identity records the single outstanding refusal audit');
-    $ambiguous=s6_case($p,32,$resolve);$exact=s6_case($p,33,$resolve,'resolved','valid',6033);
-    foreach([$ambiguous,$exact] as $w){
-        s6_action($p,$w,$resolve-120,'C1',6033);s6_action($p,$w,$resolve-60,'C0',6133);
-        s6_recur($p,$w,$resolve+60,5000+(int)$w['alert_id']);
+    $evidenceCases=[];
+    foreach([
+        32=>[null,['C1','C2','C0'],null],
+        33=>[6033,['C1','C2','C0'],'C1'],
+        34=>[6133,['C1','C0'],'C1'],
+        35=>[6033,['C0'],null],
+        36=>[6233,['C1','C2','C0'],null],
+        37=>[null,['C1','C0'],'C1'],
+    ] as $n=>[$proofJob,$classes,$expected]){
+        $w=s6_case($p,$n,$resolve,'resolved','valid',$proofJob);
+        foreach($classes as $i=>$class)s6_action($p,$w,$resolve-60,$class,6033+$i*100);
+        s6_recur($p,$w,$resolve+60,5000+$n);
+        $evidenceCases[]=[$w,$expected];
     }
     $run();
-    s5_check(s6_qa($p,$ambiguous)['action_class']===null && s6_qa($p,$ambiguous)['verdict']==='void'
-        && s6_qa($p,$exact)['action_class']==='C1','sealed job selects the delivered class and ambiguous classes cannot change a policy');
+    foreach($evidenceCases as [$w,$expected]){
+        $review=s6_qa($p,$w);
+        $consumed=s6_sql($p,"SELECT action_class FROM ai_supervisor_actions WHERE tenant_id=1 AND kind='demote' AND trigger_key=?",
+            ['case:'.$w['id']])->fetchColumn();
+        s5_check($review['verdict']==='void' && $review['action_class']===$expected && $consumed===($expected??false),
+            'recurrence uses only an attributable non-C0 class for case '.$w['alert_id']);
+    }
+    foreach([201=>['C0'],202=>['C0'],203=>['C1','C2'],204=>['C1','C2']] as $id=>$classes){
+        s6_outcome($p,$healed,$id,'not_healed',$now-1);
+        foreach($classes as $class)s6_action($p,$healed,$resolve-60,$class,1000+$id);
+    }
+    s5_check($run()['actions']===[],'read-only and ambiguous not-healed runs cannot form a demotion pair');
     $cases=[];
     foreach(range(40,61) as $n)$cases[]=s6_case($p,$n,$resolve-$n);
     $plans=$run(true);
     s5_check(count($plans['reviews'])===20 && $plans['reviews'][0]['case_id']===$cases[21]['id']
         && $plans['reviews'][19]['case_id']===$cases[2]['id'],'per-tenant limit is 20 with oldest proof first');
-    s5_check(count($run()['reviews'])===20 && count($run()['reviews'])===2,'remaining cases advance on the next run');
+    $retry=$cases[21]['id'];
+    s6_sql($p,'UPDATE westy_alert_workflows SET supervisor_check_failed_at=?,supervisor_check_last_failed_at=? WHERE id=?',
+        [ai_supervisor_at($now-86400),ai_supervisor_at($now-3600),$retry]);
+    $batch=$run()['reviews'];
+    s5_check(count($batch)===20 && $batch[0]['case_id']===$cases[20]['id'] && !in_array($retry,array_column($batch,'case_id'),true),
+        'twenty fresh cases take priority over the oldest case even when its retry is due');
+    $remaining=$run()['reviews'];
+    s5_check(array_column($remaining,'case_id')===[$cases[0]['id'],$retry] && $remaining[1]['verdict']==='passed',
+        'the remaining fresh case precedes a retry that passes its final evidence check at 24 hours');
     $waiting=s6_case($p,62,$now-3600);
     $self=s6_case($p,63,$now-3600);
     s6_sql($p,'UPDATE westy_alert_workflows SET ai_staff_id=3 WHERE id=?',[$self['id']]);
@@ -408,13 +496,24 @@ function s6_review_error_cases(PDO $p,int $now):void
             $workflow=westy_case_log_case($p,$lost['id']);
             s5_check($workflow['supervisor_check_failed_at']===ai_supervisor_at($now) && $workflow['qa_state']===null && s6_qa($p,$lost)===null,
                 'an enqueue transaction loss starts its own retry clock');
-            $report=$run($now+86399);
-            s5_check($report['errors']===2 && $report['reviews'][0]['state']==='retry'
-                && westy_case_log_case($p,$bad['id'])['supervisor_check_failed_at']===ai_supervisor_at($now),'retries keep the first failure time');
+            foreach([900,3599] as $delta){
+                $report=$run($now+$delta);
+                s5_check($report['errors']===0 && $report['reviews']===[] && ai_supervisor_candidates($p,3,24,$now+$delta)===[],
+                    'failed cases use no review slots at second '.$delta);
+            }
+            foreach([3600,22*3600] as $delta){
+                $report=$run($now+$delta);
+                $workflow=westy_case_log_case($p,$bad['id']);
+                s5_check($report['errors']===2 && $report['reviews'][0]['state']==='retry'
+                    && $workflow['supervisor_check_failed_at']===ai_supervisor_at($now)
+                    && $workflow['supervisor_check_last_failed_at']===ai_supervisor_at($now+$delta),'hourly retry preserves the first failure at second '.$delta);
+            }
+            s5_check(ai_supervisor_candidates($p,3,24,$now+86399)===[] && $run($now+86399)['errors']===0,
+                'a delayed cron reserves the final attempt for the original 24-hour deadline');
             $report=$run($now+86400);
             $held=s6_qa($p,$bad);
             s5_check($report['errors']===2 && $held['state']==='held' && $held['reason_code']==='check_error' && $held['verdict']===null,
-                'the non-check exception produces a hold at exactly 24 hours');
+                'the final evidence attempt at exactly 24 hours confirms the error before holding');
             $held=s6_qa($p,$lost);
             s5_check($held['state']==='held' && $held['reason_code']==='check_error' && $held['verdict']===null,
                 'a recurring enqueue transaction loss also reaches a hold');
@@ -433,11 +532,11 @@ function s6_trigger_error_cases(PDO $p,int $now):void
     $p->exec("INSERT INTO clients(id,tenant_id,suite_customer_id) VALUES(3,1,'44444444-4444-4444-8444-444444444444')");
     $p->exec("UPDATE client_autonomy_policies SET level_c0='auto',level_c1='auto' WHERE tenant_id=1 AND client_id=1");
     $keys=[];
-    foreach([80=>[1,'C0'],81=>[3,'C1'],82=>[1,'C1'],83=>[1,'C1'],84=>[3,'C1']] as $n=>[$client,$class]){
+    foreach([80=>[1,'C2'],81=>[3,'C1'],82=>[1,'C1'],83=>[1,'C1'],84=>[3,'C1']] as $n=>[$client,$class]){
         $w=s6_case($p,$n,$now-86400);
         s6_sql($p,'UPDATE agents SET client_id=? WHERE id=?',[$client,$w['agent_id']]);
         ai_staff_scope($p,$member,static fn()=>ai_supervisor_save_review($p,$w,['client_id'=>$client,'action_class'=>$class],
-            $w['log_sealed_at'],ai_supervisor_result('void','recurrence'),'delivered',$now));
+            ai_supervisor_at($now-86400),ai_supervisor_result('void','recurrence'),'delivered',$now));
         $keys[$n]='case:'.$w['id'];
     }
     $afterAction=static function(string $name,string $key,string $sql)use($p):void{
@@ -476,10 +575,68 @@ function s6_trigger_error_cases(PDO $p,int $now):void
         && $run()['actions']===[],'only the transient failure retries and it changes the policy once');
 }
 
+function s6_demotion_window_cases(PDO $p,int $now):void
+{
+    $p->exec("UPDATE client_autonomy_policies SET level_c0='auto',level_c1='auto' WHERE tenant_id=1 AND client_id=1");
+    $member=ai_staff_member($p,'supervisor');
+    $run=static fn(bool $dry)=>ai_supervisor_run($p,$dry,$now,static fn()=>throw new LogicException('Unexpected mail.'));
+    $week=$now-7*86400;
+    $caseIds=[];
+    foreach([90=>$week-1,91=>$week] as $n=>$resolved){
+        $w=s6_case($p,$n,$resolved);
+        $caseIds[$n]=$w['id'];
+        s6_action($p,$w,$resolved-60);
+        s6_recur($p,$w,$resolved+60,5000+$n);
+    }
+    $recent=ai_supervisor_at($now-86400);
+    foreach([92=>[null,'C1'],93=>[$recent,'C0'],94=>[$recent,'C1']] as $n=>[$resolved,$class]){
+        $w=s6_case($p,$n,$now-86400);
+        $caseIds[$n]=$w['id'];
+        ai_staff_scope($p,$member,static fn()=>ai_supervisor_save_review($p,$w,['client_id'=>1,'action_class'=>$class],
+            $resolved,ai_supervisor_result('void','recurrence'),'delivered',$now));
+    }
+    foreach([true,false] as $dry){
+        $report=$run($dry);
+        s5_check(array_column($report['reviews'],'verdict')===['void','void'] && array_column($report['actions'],'ids')===[[$caseIds[91]],[$caseIds[94]]]
+            && array_column($report['actions'],'to')===['auto_notify','propose'],
+            'the seven-day boundary and a newer stored recurrence lower in resolution order in '.($dry?'preview':'the worker'));
+    }
+    $policy=westy_client_policy_row($p,1)['row'];
+    $refused=false;
+    try{
+        ai_staff_scope($p,$member,static fn()=>mp_active_tenant_write($p,1,
+            static fn()=>client_autonomy_supervisor_demote($p,1,'C0','Synthetic read-only class',$now)));
+    }catch(DomainException $e){$refused=$e->getMessage()==='The Supervisor cannot lower read-only checks.';}
+    s5_check($refused && $policy['level_c0']==='auto' && westy_client_policy_row($p,1)['row']===$policy,
+        'the writer itself refuses C0 without changing a revision');
+
+    $_SERVER['REQUEST_METHOD']='POST';$_POST=['csrf'=>'fixture'];
+    $saved=client_autonomy_stop($p,1);
+    $stale=false;
+    try{
+        mp_active_tenant_write($p,1,static fn()=>client_autonomy_store($p,$policy,$policy,['id'=>null],'Stale settings',$now));
+    }catch(DomainException $e){$stale=$e->getMessage()==='These settings changed. Reload before saving.';}
+    $current=westy_client_policy_row($p,1)['row'];
+    s5_check($stale && (int)$current['revision']===(int)$policy['revision']+1 && $current['reason']===$saved['reason']
+        && $current['stopped_at']!==null,'zero affected rows on a stale store preserve the signed-in staff change');
+}
+
 if($local){
     require __DIR__.'/ai_supervisor_sqlite_fixture.php';
     $p=s6_sqlite_fixture();
     s6_suite($p);
+    // SQLite can suppress a plain INSERT without an error, allowing the zero-row insert path to run.
+    tenant_scope(1,static function()use($p):void{
+        $p->exec("INSERT INTO clients(id,tenant_id,suite_customer_id) VALUES(4,1,'55555555-5555-4555-8555-555555555555');
+            CREATE TRIGGER s6_ignore_insert BEFORE INSERT ON client_autonomy_policies WHEN NEW.client_id=4 BEGIN SELECT RAISE(IGNORE); END");
+        $_SERVER['REQUEST_METHOD']='POST';$_POST=['csrf'=>'fixture'];
+        $auditCount=static fn()=>(int)$p->query("SELECT COUNT(*) FROM audit_log WHERE action='client_autonomy_stop'")->fetchColumn();
+        $before=$auditCount();
+        $refused=false;
+        try{client_autonomy_stop($p,4);}catch(DomainException $e){$refused=$e->getMessage()==='These settings changed. Reload before saving.';}
+        s5_check($refused && westy_client_policy_row($p,4)['row']===null && $auditCount()===$before,
+            'a zero-row first insert cannot be reported or audited as a staff change');
+    });
     echo $s5Checks." Supervisor SQLite checks passed.\n";
     exit(0);
 }

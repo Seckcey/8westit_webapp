@@ -18,6 +18,7 @@ test('client writers only lower a single locked level or set an absent Stop', ()
   const source = read('portal/lib/client_autonomy.php');
   const body = name => source.split('function client_autonomy_supervisor_' + name + '(')[1].split('\nfunction ')[0];
   const demote = body('demote');
+  assert.match(demote, /if\s*\(\$class\s*===\s*'C0'\)\s*throw new DomainException/);
   assert.match(demote, /client_autonomy_supervisor_row\(/);
   assert.match(demote, /array_diff_assoc\(\$next,\$old\)!==\[\$column=>\$to\]/);
   assert.match(demote, /array_search\(\$from,westy_autonomy_levels\(\),true\)-1/);

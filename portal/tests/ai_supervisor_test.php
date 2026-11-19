@@ -47,10 +47,18 @@ $sources=['alert'=>$alert,'recurrence'=>[$related],'jobs'=>[$job],'agent_update'
     'rule_change'=>[$rule],'tenant_spike'=>$spike];
 $decide=static fn(array $input,array $entries,array $workflow)=>ai_supervisor_decide($workflow,$entries,$config,
     static fn(string $kind)=>$input[$kind]??[]);
-foreach(['hash'=>[array_replace($proof,['summary'=>'Changed'])],'tail'=>[$proof,$proof+[]],
-    'proof'=>[array_replace($proof,['step_key'=>'outcome:4'])],'evidence'=>[array_replace($proof,['evidence_sha256'=>null])]] as $kind=>$entries){
-    if($kind==='tail')$entries[1]['seq']=2;
-    s5_check($decide($sources,$entries,$w)['reason_code']==='log_mismatch','log precedes all data: '.$kind);
+$tail=array_replace($proof,['seq'=>2,'kind'=>'note','step_key'=>'seal:1:1']);
+$tail['entry_sha256']=westy_case_log_hash($proof['entry_sha256'],$tail);
+foreach(['hash'=>[array_replace($proof,['summary'=>'Changed'])],'unsealed tail'=>[$proof,$tail],
+    'empty'=>[],'corrupt without proof'=>[array_replace($proof,['evidence_sha256'=>null])]] as $kind=>$entries){
+    s5_check($decide($sources,$entries,$w)['reason_code']==='log_mismatch','integrity check precedes proof lookup: '.$kind);
+}
+foreach(['outcome only'=>['step_key'=>'outcome:4'],'event without evidence'=>['evidence_sha256'=>null],
+    'checkpoint only'=>['kind'=>'note','step_key'=>'seal:1:0']] as $kind=>$changes){
+    $row=array_replace($proof,$changes);
+    $row['entry_sha256']=westy_case_log_hash(westy_case_log_genesis($case),$row);
+    $decision=$decide([],[$row],array_replace($w,['log_sha256'=>$row['entry_sha256']]));
+    s5_check($decision['verdict']===null && $decision['reason_code']==='no_ai_resolution','valid seal without AI proof: '.$kind);
 }
 foreach(['recurrence'=>['void','recurrence'],'jobs'=>['fault_zero','own_reboot'],'agent_update'=>['fault_zero','agent_update'],
     'ai_action'=>['fault_zero','ai_action'],'rule_change'=>['fault_zero','rule_change'],'tenant_spike'=>['fault_zero','tenant_spike']]
@@ -82,18 +90,19 @@ s5_check(ai_supervisor_record_fault('ai_action',[array_replace($action,['phase'=
 foreach([14=>false,15=>true,23=>true] as $hour=>$due)
     s5_check(ai_supervisor_digest_due(15,null,strtotime("2026-11-17 $hour:00 UTC"))===$due,'daily send hour '.$hour);
 $empty=['cases'=>[],'verdicts'=>[],'waiting'=>[],'holds'=>[],'changes'=>[],'roles'=>[],
-    'cleared'=>0,'spend'=>['day_cost'=>0,'today_cost'=>0,'month_cost'=>0],'delivered'=>0];
+    'cleared'=>0,'not_applicable'=>0,'spend'=>['day_cost'=>0,'today_cost'=>0,'month_cost'=>0],'delivered'=>0];
 $text=ai_supervisor_digest_text($empty,false,24,$now);
 s5_check(str_starts_with($text,'Cases opened: 0') && str_contains($text,'Supervisor: off') && str_contains($text,'Cleared for billing: 0')
-    && substr_count($text,'not configured')===6,'empty digest counts, roles and disabled state');
+    && str_contains($text,'Cases without AI resolution proof: 0') && substr_count($text,'not configured')===6,'empty digest counts, roles and disabled state');
 $busy=$empty;$busy['cleared']=7;$busy['spend']=['day_cost'=>14999,'today_cost'=>4999,'month_cost'=>4105000];
-$busy['roles']=['supervisor'=>'active'];$busy['verdicts']=[['verdict'=>'fault_zero','reason_code'=>'own_patch','total'=>6]];
+$busy['not_applicable']=3;$busy['roles']=['supervisor'=>'active'];$busy['verdicts']=[['verdict'=>'fault_zero','reason_code'=>'own_patch','total'=>6]];
 for($i=1;$i<=21;$i++)$busy['holds'][]=['case_id'=>'case-'.$i,'ticket_id'=>$i,'reason_code'=>'log_mismatch','state'=>'held','total'=>21];
 $busy['changes'][]=['kind'=>'demote','client_id'=>1,'name'=>'Synthetic client','action_class'=>'C1',
     'detail'=>json_encode(['from'=>'auto','to'=>'auto_notify']),'total'=>1];
 $text=ai_supervisor_digest_text($busy,true,24,$now);
 s5_check(str_contains($text,'Held: 21') && substr_count($text,'log_mismatch')===20 && !str_contains($text,'case-21')
     && str_contains($text,'Cleared for billing: 7') && str_contains($text,'6 Zero charge') && str_contains($text,'own_patch')
+    && str_contains($text,'Cases without AI resolution proof: 3')
     && str_contains($text,'Synthetic client (C1)') && str_contains($text,'Supervisor — active'),'busy digest totals, capped examples, reasons and changes');
 s5_check(str_contains($text,'$0.01 in 24 hours, $0.00 today UTC, $4.11 this UTC month.'),'all three spend totals round to cents');
 echo $s5Checks." Supervisor pure checks passed.\n";

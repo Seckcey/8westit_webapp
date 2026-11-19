@@ -7,6 +7,7 @@ require_once __DIR__.'/repair_recipes.php';
 
 const WESTY_CASE_LOG_FLAGS = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR;
 const WESTY_CASE_LOG_GAP_SUMMARY = 'A workflow update was sent before the log could record it.';
+const WESTY_CASE_LOG_LOST_RETRY_CAP = 10;
 
 final class WestyCaseLogTransactionLost extends PDOException
 {
@@ -667,9 +668,10 @@ function westy_case_log_lost_retries(PDO $pdo,int $sid,bool $lost,?int $now=null
             }
             return 0;
         }
+        // An older held session can re-enter the queue with its former capped counter.
         tenant_query($pdo,"INSERT INTO ai_supervisor_actions(tenant_id,kind,trigger_key,detail,retry_count,created_at)
-            VALUES(?,'lost_retry',?,'{}',1,?) ON DUPLICATE KEY UPDATE retry_count=LEAST(10,retry_count+1)",
-            [$tid,$key,gmdate('Y-m-d H:i:s',$now)]);
+            VALUES(?,'lost_retry',?,'{}',1,?) ON DUPLICATE KEY UPDATE retry_count=CASE WHEN retry_count>=? THEN 1 ELSE retry_count+1 END",
+            [$tid,$key,gmdate('Y-m-d H:i:s',$now),WESTY_CASE_LOG_LOST_RETRY_CAP]);
         return (int)$readCount();
     }catch(PDOException $error){
         require_once __DIR__.'/westy_stop.php';
@@ -677,6 +679,16 @@ function westy_case_log_lost_retries(PDO $pdo,int $sid,bool $lost,?int $now=null
         error_log('[milepost] case_log_retry_counter_unavailable');
         return 0;
     }
+}
+
+/** Commit the tenth loss and its operator hold together. A failed hold leaves the previous count. */
+function westy_case_log_hold_after_loss(PDO $pdo,int $sid,?int $now=null):bool
+{
+    return mp_active_tenant_write($pdo,tenant_require(),static function()use($pdo,$sid,$now):bool{
+        if(westy_case_log_lost_retries($pdo,$sid,true,$now)<WESTY_CASE_LOG_LOST_RETRY_CAP)return false;
+        westy_workflow_hold($pdo,$sid);
+        return true;
+    });
 }
 
 /** Read-only view also works for an archived session after the workflow row was reset away. */

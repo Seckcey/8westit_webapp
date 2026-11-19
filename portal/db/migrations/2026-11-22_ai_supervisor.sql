@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS ai_supervisor_reviews (
     client_id INT UNSIGNED NULL,
     action_class ENUM('C0','C1','C2-updates','C2','C3','C4') NULL,
     verdict ENUM('passed','fault_zero','void') NULL,
-    state ENUM('enqueued','delivered','refused','held') NOT NULL,
+    state ENUM('enqueued','delivered','refused','held','not_applicable') NOT NULL,
     reason_code VARCHAR(100) NOT NULL,
     verdict_reason_code VARCHAR(100) NULL,
     qa_outbox_id BIGINT UNSIGNED NULL,
@@ -26,7 +26,8 @@ CREATE TABLE IF NOT EXISTS ai_supervisor_reviews (
     PRIMARY KEY (tenant_id,case_id),
     UNIQUE KEY uq_supervisor_qa_event (tenant_id,qa_outbox_id),
     KEY ix_supervisor_reviews_state (tenant_id,state,handled_at),
-    KEY ix_supervisor_reviews_time (tenant_id,created_at)
+    KEY ix_supervisor_reviews_time (tenant_id,created_at),
+    KEY ix_supervisor_reviews_recurrence (tenant_id,verdict,verdict_reason_code,resolved_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS ai_supervisor_actions (
@@ -52,5 +53,7 @@ CREATE TABLE IF NOT EXISTS ai_supervisor_digests (
     PRIMARY KEY (tenant_id,digest_date)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
--- An infrastructure failure is not a verdict. Start its own retry clock on the first failed check.
-ALTER TABLE westy_alert_workflows ADD COLUMN supervisor_check_failed_at DATETIME NULL;
+-- The first failure dates the 24-hour hold. The latest failure dates the next hourly attempt.
+ALTER TABLE westy_alert_workflows
+    ADD COLUMN supervisor_check_failed_at DATETIME NULL,
+    ADD COLUMN supervisor_check_last_failed_at DATETIME NULL;
