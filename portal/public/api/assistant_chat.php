@@ -45,7 +45,8 @@ if (!ai_enabled()) json_err('Westy is not set up on this Milepost installation.'
 $gate = ai_assistant_gate((string)(ai_assistant_approval_state()['state'] ?? ''));
 if (empty($gate['ok'])) json_err((string)$gate['error'], 403);
 
-$msg = trim((string)($_POST['message'] ?? ''));
+$typedMessage = (string)($_POST['message'] ?? '');
+$msg = trim($typedMessage);
 if ($msg === '') json_err('Say something first.', 400);
 if (mb_strlen($msg) > 2000) json_err('Keep it under 2000 characters.', 400);
 
@@ -341,7 +342,7 @@ if (($r['data']['action'] ?? null) !== null) {
             audit($uid, null, 'assistant_chat', 'settings_confirmation msg_len=' . mb_strlen($typed));
         }
     };
-    $setting = westy_admin_chat_action(db(), $user, $msg, $r['data']['action'], $networkTool === 'ran', $confirm,
+    $setting = westy_admin_chat_action(db(), $user, $typedMessage, $r['data']['action'], $networkTool === 'ran', $confirm,
         ($_POST['settings_suggest_only'] ?? null) === '1');
     $reply = $setting['message'];
     $changed = $setting['changed'];

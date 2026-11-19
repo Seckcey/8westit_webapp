@@ -47,11 +47,12 @@ test('only the confirmed chat path calls the settings runner', () => {
     ['portal/lib/westy_admin_chat.php','action_run'], ['portal/public/api/assistant_chat.php','chat_action'],
   ]);
   const ep = read('portal/public/api/assistant_chat.php');
-  const call = ep.indexOf('westy_admin_chat_action(db(), $user, $msg,');
+  const call = ep.indexOf('westy_admin_chat_action(db(), $user, $typedMessage,');
   assert.ok(call > ep.indexOf('csrf_check();') && call > ep.indexOf('ai_provider_complete($sys, $userTurn'));
   assert.match(ep, /if \(!\$chatRateAvailable\(\)\) return [^\n]+rate_limit[\s\S]*?ai_provider_complete\(\$system, \$typed, \$schema, \$selection\)[\s\S]*?settings_confirmation msg_len=/);
   assert.doesNotMatch(read('portal/public/api/assistant_apply.php'), /westy_admin_action/);
   const bubble = read('portal/public/assets/js/westy.js');
+  assert.match(read('portal/lib/westy.php'), /<textarea\s+id="westy-input"[^>]*><\/textarea>/);
   assert.match(bubble, /function retryAfterUncertainReply\(\)[^}]*body\.set\('settings_suggest_only', '1'\)/);
   assert.match(bubble, /res\.j === null\) retryAfterUncertainReply\(\)/);
   assert.match(bubble, /\.catch\(function \(\) \{\s*if \(attempts < 2\) \{ retryAfterUncertainReply\(\)/);

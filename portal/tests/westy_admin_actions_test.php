@@ -121,17 +121,45 @@ wa_check(json_decode($historyDetail,true)['before']==='unrecognized setting' && 
     'malformed older event settings never copy arbitrary contents into history');
 foreach ([0,61,'5',null] as $iv) wa_reason('policy_event_logs_set',array_replace($event,['interval_minutes'=>$iv]),'invalid_arguments');
 wa_reason('schedule_create',$schedule,'saved'); wa_reason('automation_create',$automation,'saved');
+$settingsHistory = static fn() => [
+    $p->query('SELECT * FROM ai_actions ORDER BY id')->fetchAll(),
+    $p->query("SELECT * FROM audit_log WHERE action <> 'assistant_chat' ORDER BY id")->fetchAll(),
+];
+$before = $settingsHistory();
+foreach (['automation'=>$automation['name'],'schedule'=>$schedule['name']] as $kind=>$name) {
+    $manual = wa_reason($kind.'_enable',[$kind=>$name],'manual_enable');
+    wa_check(!$manual['changed'] && str_contains($manual['message'],'Its script needs review')
+        && $settingsHistory() === $before, "enabling $kind with an unapproved script only gives directions");
+}
+$approveFixture = $p->prepare("INSERT INTO automation_approval_decisions(tenant_id,subject_type,subject_id,fingerprint,decision,decided_by,decided_at)
+    VALUES(1,?,?,?,'approved',1,CURRENT_TIMESTAMP)");
+$approveFixture->execute(['script',1,automation_approval_current_fingerprint('script',1)]);
 foreach (['schedule'=>'script_schedules','automation'=>'automations'] as $kind=>$table) {
     $row=$p->query("SELECT * FROM $table WHERE tenant_id=1")->fetch();
     wa_check((int)$row['is_enabled']===0 && $row['created_by']===null,"born off, no human attribution $kind");
-    $p->exec("UPDATE $table SET is_enabled=1 WHERE tenant_id=1");
-    wa_reason($kind.'_rename',$cases[$kind.'_rename'],'saved');
+    $id = (int)$row['id'];
+    $approveFixture->execute([$kind,$id,automation_approval_current_fingerprint($kind,$id)]);
+    $p->prepare("UPDATE $table SET is_enabled=1 WHERE tenant_id=1 AND id=?")->execute([$id]);
+    wa_check(automation_approval_can_enable($kind,$id)['ok'], "enabled $kind has current item and script approvals");
+    $before = $settingsHistory();
+    $refused = wa_reason($kind.'_rename',$cases[$kind.'_rename'],'rename_enabled');
+    wa_check(!$refused['changed'] && $refused['message'] === '"' . $row['name']
+        . '" is turned on. Rename it in Scripts and fixes; it will need approval again afterwards.', "enabled $kind rename guidance");
+    wa_check($p->query("SELECT * FROM $table WHERE tenant_id=1")->fetch() === array_replace($row,['is_enabled'=>1])
+        && $settingsHistory() === $before, "refused $kind rename preserves the row, audit and ledger");
+    wa_reason($kind.'_disable',[$kind=>$row['name']],'saved');
+    $renameKey = $kind.'_rename';
+    $rename = ['key'=>$renameKey,'args'=>json_encode($cases[$renameKey],JSON_THROW_ON_ERROR)];
+    $message = 'rename "' . $row['name'] . '" to "' . $cases[$renameKey]['name'] . '"';
+    $saved = wa_checked($p,static fn()=>westy_admin_chat_action($p,$admin,$message,$rename,false,
+        static fn()=>['ok'=>true,'data'=>['action'=>$rename]]));
+    wa_check($saved['changed'] && $saved['reason'] === 'saved', "short quoted names allow the confirmed $kind rename once off");
     $edited=$p->query("SELECT * FROM $table WHERE tenant_id=1")->fetch();
-    wa_check($edited===array_replace($row,['name'=>$cases[$kind.'_rename']['name'],'is_enabled'=>1]),"rename kept every other field $kind");
+    wa_check($edited===array_replace($row,['name'=>$cases[$kind.'_rename']['name']]),"off $kind renamed with every other field intact");
+    wa_check(automation_approval_state($kind,$id)['state'] === MP_APPROVAL_STALE, "old $kind approval no longer covers the new name");
     $manual=wa_reason($kind.'_enable',$cases[$kind.'_enable'],'manual_enable');
     wa_check(str_contains($manual['message'],'Scripts and fixes') && str_contains($manual['message'],'Approvals'),'read-only enable guidance');
-    wa_check((int)$p->query("SELECT is_enabled FROM $table WHERE tenant_id=1")->fetchColumn()===1,'manual guidance made no change');
-    wa_reason($kind.'_disable',$cases[$kind.'_disable'],'saved');
+    wa_check((int)$p->query("SELECT is_enabled FROM $table WHERE tenant_id=1")->fetchColumn()===0,'manual guidance made no change');
     wa_reason($kind.'_disable',$cases[$kind.'_disable'],'unchanged');
     foreach (['rename','disable','enable'] as $op) {
         $p->exec("INSERT INTO $table(tenant_id,name,script_id,scope_type,scope_id) VALUES(2,'Foreign',2,'client',20)");
@@ -149,7 +177,7 @@ $v2=['name'=>'Verified fix','match_rule'=>'svc_running:Spooler','automation_mode
 wa_reason('automation_create',$v2,'saved');
 wa_reason('automation_rename',['automation'=>'Verified fix','name'=>'Verified print'],'saved');
 $p->exec("UPDATE automations SET is_enabled=1 WHERE name='Verified print'");
-wa_reason('automation_rename',['automation'=>'Verified print','name'=>'Must stay'],'writer_refused');
+wa_reason('automation_rename',['automation'=>'Verified print','name'=>'Must stay'],'rename_enabled');
 $input=['name'=>'Page test','script_id'=>(int)$copy['id'],'scope_type'=>'client','scope_id'=>10,
     'match_severity'=>'any','match_rule'=>'svc_running:Spooler','automation_mode'=>'v2'];
 $created=wa_checked($p,static fn()=>automation_v2_save($input,1));

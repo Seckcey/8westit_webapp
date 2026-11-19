@@ -653,10 +653,18 @@
 
   /* ── chat send (with ONE quiet retry on a provider hiccup) ────────────────── */
 
+  input.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
+      ev.preventDefault();
+      form.requestSubmit();
+    }
+  });
+
   form.addEventListener('submit', function (ev) {
     ev.preventDefault();
     if (busy) return;
-    var msg = input.value.trim();
+    var typedMessage = input.value;
+    var msg = typedMessage.trim();
     if (!msg) return;
     busy = true;
     sendBtn.disabled = true;
@@ -670,7 +678,7 @@
 
     var body = new URLSearchParams();
     body.set('csrf', root.getAttribute('data-csrf') || '');
-    body.set('message', msg);
+    body.set('message', typedMessage);
     body.set('history', JSON.stringify(history.slice(-6)));
     // A client page binds the chat to its client, so Westy's read-only network tool reads only that
     // client. The server re-resolves it inside the signed-in workspace; it never trusts this alone.

@@ -53,7 +53,7 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>Milepost W
       <button type="button" id="westy-close" aria-label="Close chat">&times;</button>
     </header>
     <div class="westy-log" id="westy-log"></div>
-    <form id="westy-form"><input id="westy-input"><button id="westy-send" type="submit">Send</button></form>
+    <form id="westy-form"><textarea id="westy-input" rows="1"></textarea><button id="westy-send" type="submit">Send</button></form>
   </section>
 </div>
 <script>

@@ -108,33 +108,51 @@ function westy_admin_string(mixed $value, string $type): string
 /** A code-owned query for each entity. Sites and groups inherit tenancy through their client. */
 function westy_admin_target(PDO $pdo, string $kind, string|int $value): array
 {
-    $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
     $name = $kind === 'device' ? "COALESCE(NULLIF(t.display_name,''),t.hostname)" : 't.name';
-    $predicate = is_int($value) ? 't.id=?' : ($mysql ? "BINARY LOWER($name)=BINARY LOWER(?)" : "LOWER($name)=LOWER(?)");
-    $end = " AND $predicate ORDER BY t.id LIMIT 6" . westy_stop_lock($pdo);
-    $bind = [tenant_require(), $value];
-    if ($kind === 'device') {
-        // Agents inherit access directly through their tenant_id, outside the tenancy seam.
-        $st = $pdo->prepare("SELECT t.id,COALESCE(NULLIF(t.display_name,''),t.hostname) AS name,t.client_id FROM agents t WHERE t.tenant_id=? AND t.is_archived=0" . $end);
-        $st->execute($bind);
-    } else {
-        $st = match ($kind) {
-            'policy'=>tenant_query($pdo, 'SELECT t.* FROM policies t WHERE t.tenant_id=?' . $end, $bind),
-            'automation'=>tenant_query($pdo, 'SELECT t.* FROM automations t WHERE t.tenant_id=?' . $end, $bind),
-            'schedule'=>tenant_query($pdo, 'SELECT t.* FROM script_schedules t WHERE t.tenant_id=?' . $end, $bind),
-            'script'=>tenant_query($pdo, 'SELECT t.id,t.name FROM scripts t WHERE t.tenant_id=?' . $end, $bind),
-            'client'=>tenant_query($pdo, 'SELECT t.id,t.name,t.id AS client_id FROM clients t WHERE t.tenant_id=?' . $end, $bind),
-            'site'=>tenant_query($pdo, 'SELECT t.id,t.name,t.client_id FROM sites t JOIN clients c ON c.id=t.client_id WHERE c.tenant_id=?' . $end, $bind),
-            'group'=>tenant_query($pdo, 'SELECT t.id,t.name,t.client_id FROM device_groups t JOIN clients c ON c.id=t.client_id WHERE c.tenant_id=?' . $end, $bind),
+    $read = static function (string $columns, string $where, array $bind) use ($pdo, $kind): PDOStatement {
+        if ($kind === 'device') {
+            // Agents inherit access directly through their tenant_id, outside the tenancy seam.
+            $st = $pdo->prepare("SELECT $columns FROM agents t WHERE t.tenant_id=? AND t.is_archived=0" . $where);
+            $st->execute($bind);
+            return $st;
+        }
+        return match ($kind) {
+            'policy'=>tenant_query($pdo, "SELECT $columns FROM policies t WHERE t.tenant_id=?" . $where, $bind),
+            'automation'=>tenant_query($pdo, "SELECT $columns FROM automations t WHERE t.tenant_id=?" . $where, $bind),
+            'schedule'=>tenant_query($pdo, "SELECT $columns FROM script_schedules t WHERE t.tenant_id=?" . $where, $bind),
+            'script'=>tenant_query($pdo, "SELECT $columns FROM scripts t WHERE t.tenant_id=?" . $where, $bind),
+            'client'=>tenant_query($pdo, "SELECT $columns FROM clients t WHERE t.tenant_id=?" . $where, $bind),
+            'site'=>tenant_query($pdo, "SELECT $columns FROM sites t JOIN clients c ON c.id=t.client_id WHERE c.tenant_id=?" . $where, $bind),
+            'group'=>tenant_query($pdo, "SELECT $columns FROM device_groups t JOIN clients c ON c.id=t.client_id WHERE c.tenant_id=?" . $where, $bind),
         };
+    };
+
+    $tenant = tenant_require();
+    $missing = "No $kind matched \"$value\" in this MSP.";
+    $where = ' AND t.id=?';
+    $bind = [$tenant, $value];
+    if (is_string($value)) {
+        $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
+        $sameName = $mysql ? "BINARY LOWER($name)=BINARY LOWER(?)" : "LOWER($name)=LOWER(?)";
+        $matches = $read("t.id,$name AS name", " AND $sameName ORDER BY t.id LIMIT 6", $bind)->fetchAll(PDO::FETCH_ASSOC);
+        if (!$matches) throw new WestySettingsRefused('target_missing', $missing);
+        if (count($matches) > 1) {
+            $names = array_map(static fn(array $r) => $r['name'] . ' (#' . (int)$r['id'] . ')', $matches);
+            throw new WestySettingsRefused('target_ambiguous', 'Several names matched: ' . implode(', ', $names) . '. Choose the intended item on its settings page.');
+        }
+        // The name scan is unlocked. Recheck the same name and ownership on the current primary-key row.
+        $where .= " AND $sameName";
+        $bind = [$tenant, (int)$matches[0]['id'], $value];
     }
-    $rows = $st->fetchAll(PDO::FETCH_ASSOC);
-    if (!$rows) throw new WestySettingsRefused('target_missing', "No $kind matched \"$value\" in this MSP.");
-    if (count($rows) > 1) {
-        $names = array_map(static fn(array $r) => $r['name'] . ' (#' . (int)$r['id'] . ')', $rows);
-        throw new WestySettingsRefused('target_ambiguous', 'Several names matched: ' . implode(', ', $names) . '. Choose the intended item on its settings page.');
-    }
-    return $rows[0];
+    $columns = match ($kind) {
+        'policy','automation','schedule'=>'t.*',
+        'script'=>'t.id,t.name',
+        'client'=>'t.id,t.name,t.id AS client_id',
+        'site','group','device'=>"t.id,$name AS name,t.client_id",
+    };
+    $row = $read($columns, $where . westy_stop_lock($pdo), $bind)->fetch(PDO::FETCH_ASSOC);
+    if (!$row) throw new WestySettingsRefused('target_missing', $missing);
+    return $row;
 }
 
 /** All lookups and assignment reads occur after the active tenant row is locked. */
@@ -366,6 +384,9 @@ function westy_admin_save_rule(PDO $pdo, string $key, array $args, array $ctx): 
     $before = $row['name'] ?? null;
     $policy = null;
     if ($row) {
+        if ((int)$row['is_enabled'] === 1) {
+            throw new WestySettingsRefused('rename_enabled', '"' . $before . '" is turned on. Rename it in Scripts and fixes; it will need approval again afterwards.');
+        }
         if ($before === $args['name']) throw new WestySettingsRefused('unchanged','The item already has that name.');
         $input = $row;
         $input['name'] = $args['name'];

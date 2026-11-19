@@ -4,6 +4,19 @@ declare(strict_types=1);
 require __DIR__.'/westy_admin_actions_fixture.php';
 require_once __DIR__.'/sql_file.php';
 
+/** MySQL has materialized this buffered SELECT before the independent editor is allowed to write. */
+final class WaPolicyReadStatement extends PDOStatement
+{
+    protected function __construct(private Closure $afterRead) {}
+
+    public function execute(?array $params = null): bool
+    {
+        $ok = parent::execute($params);
+        if ($ok && str_contains($this->queryString, 'FROM policies t')) ($this->afterRead)();
+        return $ok;
+    }
+}
+
 $host = getenv('MILEPOST_TEST_DB_HOST');
 $base = (string)getenv('MILEPOST_TEST_DB_NAME');
 if (getenv('CI') !== 'true' || !in_array($host,['localhost','127.0.0.1'],true)
@@ -150,6 +163,62 @@ try {
     wa_check($siblings()===$before && $policy['name']==='Office' && $policy['description']==='Keep this'
         && $doc['monitor_services']===['Spooler'] && $doc['monitor_event_logs']['enabled']===true
         && $doc['monitor_event_logs']['interval_minutes']===17,'MySQL retained JSON types and untouched policy fields');
+
+    $p->exec("INSERT INTO policies VALUES(2,1,'Desk policy','Concurrent edit','{}')");
+    $editor = $connect($schema);
+    $editor->exec('SET SESSION innodb_lock_wait_timeout=2');
+    $edit = $editor->prepare('UPDATE policies SET name=?,doc_json=? WHERE tenant_id=1 AND id=2');
+    $statementClass = $p->getAttribute(PDO::ATTR_STATEMENT_CLASS);
+    $settingsHistory = static fn() => [
+        $p->query('SELECT * FROM ai_actions ORDER BY id')->fetchAll(),
+        $p->query('SELECT * FROM audit_log ORDER BY id')->fetchAll(),
+    ];
+    foreach ([
+        ['Desk policy','Désk policy','Spooler','target_missing'],
+        ['Désk policy','DÉSK POLICY','WinRM','saved'],
+    ] as [$requestedName,$newName,$service,$expected]) {
+        $before = $settingsHistory();
+        $edited = false;
+        $afterRead = static function () use ($edit,$newName,$service,&$edited): void {
+            if ($edited) return;
+            $edit->execute([$newName,json_encode(['monitor_services'=>[$service]],JSON_THROW_ON_ERROR)]);
+            $edited = true;
+        };
+        $p->setAttribute(PDO::ATTR_STATEMENT_CLASS, [WaPolicyReadStatement::class,[$afterRead]]);
+        try {
+            wa_reason('policy_monitor_add',['policy'=>$requestedName,'list'=>'monitor_services','values'=>['BITS']],$expected);
+        } finally {
+            $p->setAttribute(PDO::ATTR_STATEMENT_CLASS, $statementClass);
+        }
+        wa_check($edited, 'independent edit committed between candidate selection and the primary-key lock');
+        $current = $p->query('SELECT name,doc_json FROM policies WHERE tenant_id=1 AND id=2')->fetch();
+        $services = json_decode($current['doc_json'],true,512,JSON_THROW_ON_ERROR)['monitor_services'];
+        wa_check($current['name'] === $newName && $services === ($expected === 'saved' ? [$service,'BITS'] : [$service]),
+            'locked read rechecks the exact folded name and supplies the current monitor list: '.$expected);
+        if ($expected === 'target_missing') {
+            wa_check($settingsHistory() === $before, 'concurrent rename wrote no settings audit or ledger');
+        }
+    }
+
+    foreach (['DÉSK POLICY',2] as $target) {
+        $p->beginTransaction();
+        $editor->beginTransaction();
+        try {
+            $row = westy_admin_target($p,'policy',$target);
+            $other = $editor->query('SELECT id FROM policies WHERE tenant_id=1 AND id=1 FOR UPDATE NOWAIT')->fetchColumn();
+            $locked = false;
+            try { $editor->query('SELECT id FROM policies WHERE tenant_id=1 AND id=2 FOR UPDATE NOWAIT'); }
+            catch (PDOException $e) {
+                if ((int)($e->errorInfo[1] ?? 0) !== 3572) throw $e; // ER_LOCK_NOWAIT
+                $locked = true;
+            }
+            wa_check((int)$row['id'] === 2 && (int)$other === 1 && $locked, 'lookup locks only the chosen policy: '.$target);
+        } finally {
+            $editor->rollBack();
+            $p->rollBack();
+        }
+    }
+
     $count=static fn()=>(int)$p->query("SELECT COUNT(*) FROM ai_actions WHERE tenant_id=1 AND phase='recorded' AND action_class IN ('A1','A2')")->fetchColumn();
     $p->beginTransaction();
     for ($i=$count();$i<19;$i++) ai_staff_action($p,$actor,'recorded','synthetic',['action_class'=>'A1']);

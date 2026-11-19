@@ -53,17 +53,32 @@ function westy_admin_message_has(string $message, string $value): bool
     return preg_match($pattern, $message) === 1;
 }
 
+/** Inspect the original message, including whitespace at either end. */
+function westy_admin_message_is_pasted(string $message): bool
+{
+    if (mb_strlen($message, 'UTF-8') > 300 || strpbrk($message, "\r\n`") !== false
+        || str_contains($message, '~~~') || preg_match('/\A\h*>.{81}/u', $message)) return true;
+
+    // Pair each quotation so that two short names do not include the prose between them.
+    preg_match_all('/"[^"]*"|“[^”]*”|["“”][^"“”]*["“”]/u', $message, $quotes);
+    foreach ($quotes[0] as $quoted) {
+        if (mb_strlen($quoted, 'UTF-8') - 2 > 80) return true;
+    }
+    return false;
+}
+
 function westy_admin_values_present(string $message, array $args): bool
 {
     foreach ($args as $field=>$arg) {
+        $text = $field === 'enabled' ? preg_replace('/ {2,}/', ' ', $message) : $message;
         foreach (is_array($arg) ? $arg : [$arg] as $value) {
             $forms = match ($field) {
-                'enabled'=>$value ? ['true','on','enable','enabled'] : ['false','off','disable','disabled'],
+                'enabled'=>$value ? ['enable','enabled','turn on','switch on'] : ['disable','disabled','turn off','switch off'],
                 'list'=>$value === 'monitor_services' ? ['monitor_services','service','services'] : ['monitor_processes','process','processes'],
                 'recurrence'=>$value === 'interval' ? ['interval','every'] : [$value],
                 default=>[(string)$value],
             };
-            foreach ($forms as $form) if (westy_admin_message_has($message,$form)) continue 2;
+            foreach ($forms as $form) if (westy_admin_message_has($text,$form)) continue 2;
             return false;
         }
     }
@@ -87,10 +102,13 @@ function westy_admin_chat_action(PDO $pdo, array $admin, string $message, mixed 
                 . '" in Scripts and fixes. Open Approvals to check the item and its script.';
         }
     }
-    $suggest = static fn(string $reason) => ['ok'=>false,'changed'=>false,'reason'=>$reason,'message'=>$suggestion];
+    $suggest = static fn(string $reason, string $detail = '') => ['ok'=>false,'changed'=>false,'reason'=>$reason,'message'=>$suggestion . $detail];
     if (!$action || ($admin['role'] ?? null) !== 'admin') return $suggest($action ? 'admin_required' : 'invalid_arguments');
+    if (westy_admin_message_is_pasted($message)) {
+        return $suggest('pasted_message', ' Westy only makes a change from a short, direct request. Westy does not act on pasted text.');
+    }
     if ($networkRan) return $suggest('unmatched_message');
-    $prompt = westy_admin_confirmation_prompt($message);
+    $prompt = westy_admin_confirmation_prompt(trim($message));
     try {
         $reply = $confirm($prompt['system'], $prompt['user'], $prompt['schema']);
     } catch (Throwable $e) { return $suggest('confirmation_unavailable'); }

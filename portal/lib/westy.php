@@ -795,7 +795,7 @@ function westy_bubble_render(): void
     </header>
     <div class="westy-log" id="westy-log" aria-live="polite"></div>
     <form id="westy-form" autocomplete="off">
-      <input id="westy-input" maxlength="2000" aria-label="Ask Westy" placeholder="Ask how to use Milepost…" required>
+      <textarea id="westy-input" rows="1" maxlength="2000" aria-label="Ask Westy" placeholder="Ask how to use Milepost…" required></textarea>
       <button class="btn-sm btn-primary" id="westy-send" type="submit">Send</button>
     </form>
     <nav class="westy-card-actions" aria-label="Westy troubleshooting">
