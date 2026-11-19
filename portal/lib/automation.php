@@ -283,6 +283,18 @@ function automations_list_with_v2(): array
  */
 function automation_v2_save(array $in, ?int $uid): array
 {
+    $input = automation_v2_save_input($in);
+    if (isset($input['error'])) return $input;
+    try {
+        $pdo = db();
+        return automation_save_transaction($pdo, static fn() => automation_v2_save_locked($pdo, $input, $uid), 'Save failed.');
+    } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
+    catch (Throwable $e) { return ['ok' => false, 'error' => 'Save failed.']; }
+}
+
+/** The page keeps its preflight refusals even when called in an already open transaction. */
+function automation_v2_save_input(array $in): array
+{
     if (!function_exists('mp_catalog_self_heal_profile_for_script')
         || !function_exists('self_healing_v2_profile_bind')
         || !function_exists('self_healing_v2_policy_save')) {
@@ -306,60 +318,72 @@ function automation_v2_save(array $in, ?int $uid): array
     $name = mb_substr(trim((string)($in['name'] ?? '')), 0, 160);
     $id = (int)($in['id'] ?? 0);
 
+    return compact('scriptId', 'rule', 'scopeType', 'scopeId', 'severity', 'name', 'id');
+}
+
+/** Caller owns the transaction. Parent, exact script, then policy retain the page's lock order. */
+function automation_v2_save_locked(PDO $pdo, array $input, ?int $uid): array
+{
+    if (!$pdo->inTransaction() || $pdo !== db()) throw new LogicException('An active save transaction is required');
+    ['scriptId'=>$scriptId, 'rule'=>$rule, 'scopeType'=>$scopeType, 'scopeId'=>$scopeId,
+        'severity'=>$severity, 'name'=>$name, 'id'=>$id] = $input;
+    $tid = tenant_require();
+    if ($id > 0) {
+        $owner = tenant_query($pdo,
+            'SELECT id, is_enabled FROM automations WHERE id=? AND tenant_id=? FOR UPDATE', [$id, $tid])->fetch();
+        if (!is_array($owner) || (int)$owner['id'] !== $id) throw new UnexpectedValueException('automation owner mismatch');
+        if (!empty($owner['is_enabled'])) {
+            return ['ok' => false, 'error' => 'Turn this alert-triggered fix off before changing its v2 trigger or safety profile.'];
+        }
+    }
+
+    // Lock and revalidate the exact script after the parent automation lock. A catalogue script edit
+    // cannot race this save and leave a newly-written policy bound to stale body/profile material.
+    $scriptSt = tenant_prepare($pdo,
+        'SELECT * FROM scripts WHERE id=? AND tenant_id=? FOR UPDATE');
+    $scriptSt->execute([$scriptId, $tid]);
+    $lockedScript = $scriptSt->fetch() ?: null;
+    $profile = is_array($lockedScript) ? mp_catalog_self_heal_profile_for_script($lockedScript) : null;
+    if (!is_array($profile)) {
+        return ['ok' => false, 'error' => 'Pick an exact eligible canonical self-healing catalog script.'];
+    }
+    $cooldown = (int)$profile['cooldown_min'];
+    $maxPerDay = (int)$profile['max_per_day'];
+
+    if ($id > 0) {
+        tenant_query($pdo,
+            'UPDATE automations SET name=?,match_rule=?,match_severity=?,scope_type=?,scope_id=?,script_id=?,cooldown_min=?,max_per_day=? WHERE id=? AND tenant_id=?',
+            [$name, $rule, $severity, $scopeType, $scopeId, $scriptId, $cooldown, $maxPerDay, $id, $tid]);
+    } else {
+        tenant_query($pdo,
+            'INSERT INTO automations (tenant_id,name,match_rule,match_severity,scope_type,scope_id,script_id,cooldown_min,max_per_day,is_enabled,created_by) VALUES (?,?,?,?,?,?,?,?,?,0,?)',
+            [$tid, $name, $rule, $severity, $scopeType, $scopeId, $scriptId, $cooldown, $maxPerDay, $uid]);
+        $id = (int)$pdo->lastInsertId();
+        if ($id <= 0) throw new RuntimeException('automation insert failed');
+    }
+    $bound = self_healing_v2_profile_bind($id, $profile, $rule);
+    if (empty($bound['ok']) || !is_array($bound['policy'] ?? null)
+        || !self_healing_v2_policy_save($pdo, $id, $bound['policy'])) {
+        throw new UnexpectedValueException('self-healing policy refused');
+    }
+    return ['ok' => true, 'id' => $id];
+}
+
+function automation_save_transaction(PDO $pdo, callable $save, string $error): array
+{
+    if ($pdo->inTransaction()) return ['ok' => false, 'error' => 'Save failed.'];
     try {
-        $pdo = db();
-        if ($pdo->inTransaction() || !$pdo->beginTransaction()) {
-            return ['ok' => false, 'error' => 'Save failed.'];
-        }
-        $tid = tenant_require();
-        if ($id > 0) {
-            $owner = tenant_query($pdo,
-                'SELECT id, is_enabled FROM automations WHERE id=? AND tenant_id=? FOR UPDATE', [$id, $tid])->fetch();
-            if (!is_array($owner) || (int)$owner['id'] !== $id) throw new UnexpectedValueException('automation owner mismatch');
-            if (!empty($owner['is_enabled'])) {
-                $pdo->rollBack();
-                return ['ok' => false, 'error' => 'Turn this alert-triggered fix off before changing its v2 trigger or safety profile.'];
-            }
-        }
-
-        // Lock and revalidate the exact script after the parent automation lock. A catalogue script edit
-        // cannot race this save and leave a newly-written policy bound to stale body/profile material.
-        $scriptSt = tenant_prepare($pdo,
-            'SELECT * FROM scripts WHERE id=? AND tenant_id=? FOR UPDATE');
-        $scriptSt->execute([$scriptId, $tid]);
-        $lockedScript = $scriptSt->fetch() ?: null;
-        $profile = is_array($lockedScript) ? mp_catalog_self_heal_profile_for_script($lockedScript) : null;
-        if (!is_array($profile)) {
-            $pdo->rollBack();
-            return ['ok' => false, 'error' => 'Pick an exact eligible canonical self-healing catalog script.'];
-        }
-        $cooldown = (int)$profile['cooldown_min'];
-        $maxPerDay = (int)$profile['max_per_day'];
-
-        if ($id > 0) {
-            tenant_query($pdo,
-                'UPDATE automations SET name=?,match_rule=?,match_severity=?,scope_type=?,scope_id=?,script_id=?,cooldown_min=?,max_per_day=? WHERE id=? AND tenant_id=?',
-                [$name, $rule, $severity, $scopeType, $scopeId, $scriptId, $cooldown, $maxPerDay, $id, $tid]);
-        } else {
-            tenant_query($pdo,
-                'INSERT INTO automations (tenant_id,name,match_rule,match_severity,scope_type,scope_id,script_id,cooldown_min,max_per_day,is_enabled,created_by) VALUES (?,?,?,?,?,?,?,?,?,0,?)',
-                [$tid, $name, $rule, $severity, $scopeType, $scopeId, $scriptId, $cooldown, $maxPerDay, $uid]);
-            $id = (int)$pdo->lastInsertId();
-            if ($id <= 0) throw new RuntimeException('automation insert failed');
-        }
-        $bound = self_healing_v2_profile_bind($id, $profile, $rule);
-        if (empty($bound['ok']) || !is_array($bound['policy'] ?? null)
-            || !self_healing_v2_policy_save($pdo, $id, $bound['policy'])) {
-            throw new UnexpectedValueException('self-healing policy refused');
-        }
-        if (!$pdo->commit()) throw new RuntimeException('automation commit failed');
-        return ['ok' => true, 'id' => $id];
+        if (!$pdo->beginTransaction()) return ['ok' => false, 'error' => 'Save failed.'];
+        $result = $save();
+        if (empty($result['ok'])) $pdo->rollBack();
+        elseif (!$pdo->commit()) throw new RuntimeException('Automation save did not commit');
+        return $result;
     } catch (TenantScopeMissing|TenantNotScoped $e) {
-        if (isset($pdo) && $pdo instanceof PDO && $pdo->inTransaction()) $pdo->rollBack();
+        if ($pdo->inTransaction()) $pdo->rollBack();
         throw $e;
     } catch (Throwable $e) {
-        if (isset($pdo) && $pdo instanceof PDO && $pdo->inTransaction()) $pdo->rollBack();
-        return ['ok' => false, 'error' => 'Save failed.'];
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        return ['ok' => false, 'error' => $error];
     }
 }
 
@@ -368,52 +392,50 @@ function automation_v2_save(array $in, ?int $uid): array
  * row cannot be downgraded through the legacy writer; conversion in either direction is an explicit future
  * workflow. A legacy row may opt into v2 only while Off (enforced by automation_v2_save()).
  */
-function automation_save_routed(array $in, ?int $uid): array
+function automation_save_routed(array $in, ?int $uid, ?PDO $transaction = null): array
 {
+    if ($transaction !== null && (!$transaction->inTransaction() || $transaction !== db())) {
+        throw new LogicException('An active save transaction is required');
+    }
     $requested = (string)($in['automation_mode'] ?? 'legacy');
     if (!in_array($requested, ['legacy', 'v2'], true)) {
         return ['ok' => false, 'error' => 'Pick a valid automation safety model.'];
     }
     $id = (int)($in['id'] ?? 0);
-    if ($id <= 0) return $requested === 'v2' ? automation_v2_save($in, $uid) : automation_save($in, $uid);
-    if ($requested === 'v2') return automation_v2_save($in, $uid);
+    if ($requested === 'v2') {
+        if ($transaction === null) return automation_v2_save($in, $uid);
+        $input = automation_v2_save_input($in);
+        return isset($input['error']) ? $input : automation_v2_save_locked($transaction, $input, $uid);
+    }
+    if ($id <= 0) return automation_save($in, $uid);
     if (!function_exists('self_healing_v2_policy_fetch')) {
         return ['ok' => false, 'error' => 'Automation safety storage is unavailable, so this edit was refused.'];
     }
+    if ($transaction !== null) return automation_legacy_edit_locked($transaction, $in, $uid);
+    $error = 'Automation safety storage is unavailable, so this edit was refused.';
     try {
-        // Serialize the persisted-mode decision with v2 conversion. Every policy mutation locks this parent
-        // first; checking after the same lock means two concurrent saves cannot produce v2 policy + legacy
-        // base fields while both claim success. The unchanged legacy writer uses this same PDO transaction.
         $pdo = db();
-        if ($pdo->inTransaction() || !$pdo->beginTransaction()) {
-            return ['ok' => false, 'error' => 'Save failed.'];
-        }
-        $tid = tenant_require();
-        $owner = tenant_query($pdo,
-            'SELECT id FROM automations WHERE id=? AND tenant_id=? FOR UPDATE', [$id, $tid])->fetchColumn();
-        if ((int)$owner !== $id) {
-            $pdo->rollBack();
-            return ['ok' => false, 'error' => 'This alert-triggered fix no longer exists.'];
-        }
-        $policy = self_healing_v2_policy_fetch($pdo, $id);
-        if (is_array($policy)) {
-            $pdo->rollBack();
-            return ['ok' => false, 'error' => 'This is an outcome-verified v2 rule and cannot be downgraded through the legacy editor.'];
-        }
-        $result = automation_save($in, $uid);
-        if (empty($result['ok'])) {
-            $pdo->rollBack();
-            return $result;
-        }
-        if (!$pdo->commit()) throw new RuntimeException('automation legacy save commit failed');
-        return $result;
-    } catch (TenantScopeMissing|TenantNotScoped $e) {
-        if (isset($pdo) && $pdo instanceof PDO && $pdo->inTransaction()) $pdo->rollBack();
-        throw $e;
-    } catch (Throwable $e) {
-        if (isset($pdo) && $pdo instanceof PDO && $pdo->inTransaction()) $pdo->rollBack();
-        return ['ok' => false, 'error' => 'Automation safety storage is unavailable, so this edit was refused.'];
+        return automation_save_transaction($pdo, static fn() => automation_legacy_edit_locked($pdo, $in, $uid), $error);
+    } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
+    catch (Throwable $e) { return ['ok' => false, 'error' => $error]; }
+}
+
+/** Conversion and edits contend on the same parent before reading the persisted safety model. */
+function automation_legacy_edit_locked(PDO $pdo, array $in, ?int $uid): array
+{
+    if (!$pdo->inTransaction() || $pdo !== db()) throw new LogicException('An active save transaction is required');
+    $id = (int)$in['id'];
+    $tid = tenant_require();
+    $owner = tenant_query($pdo,
+        'SELECT id FROM automations WHERE id=? AND tenant_id=? FOR UPDATE', [$id, $tid])->fetchColumn();
+    if ((int)$owner !== $id) {
+        return ['ok' => false, 'error' => 'This alert-triggered fix no longer exists.'];
     }
+    $policy = self_healing_v2_policy_fetch($pdo, $id);
+    if (is_array($policy)) {
+        return ['ok' => false, 'error' => 'This is an outcome-verified v2 rule and cannot be downgraded through the legacy editor.'];
+    }
+    return automation_save($in, $uid);
 }
 
 /** Create (id<=0) or update an automation. Returns ['ok'=>bool, 'id'|'error'=>…]. */

@@ -164,13 +164,13 @@ test('the page authenticates admin-only BEFORE gathering data', () => {
   assert.match(PAGE, /enforce_https\s*\(\s*\)/, 'the page must enforce HTTPS');
 });
 
-test('every POST is CSRF-checked, only "import" exists, and PRG follows', () => {
+test('every POST is CSRF-checked, only import and the built-in fix setting exist, and PRG follows', () => {
   assert.match(PAGE, /REQUEST_METHOD.*===\s*'POST'/s, 'the POST branch must exist');
   const postIdx = PAGE.indexOf("'POST'");
   const csrfIdx = PAGE.indexOf('csrf_check(');
   assert.ok(csrfIdx > postIdx && csrfIdx >= 0, 'csrf_check() must run inside the POST branch');
   const actions = [...PAGE.matchAll(/name="action"\s+value="([a-z_]+)"/g)].map((m) => m[1]);
-  assert.deepEqual([...new Set(actions)], ['import'], 'the page must carry exactly one POST action: import');
+  assert.deepEqual([...new Set(actions)], ['westy_recipe_override', 'import'], 'only the reviewed catalog actions may post');
   assert.match(PAGE, /header\s*\(\s*'Location:\s*script_catalog\.php'\s*\)/, 'POST must redirect (PRG)');
 });
 

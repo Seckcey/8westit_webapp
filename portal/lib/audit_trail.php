@@ -319,6 +319,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'script_save'           => 'Saved a script',
     'script_delete'         => 'Deleted a script',
     'ai_script_save'        => 'Saved a script that Westy drafted',
+    'westy_recipe_override' => 'Changed a built-in fix setting',
     'catalog_import'        => 'Added scripts from the catalog',
     'playbook_add'          => 'Added a ready-made fix to the script library',
     'community_script_publish'  => 'Shared a script in the shared script library',

@@ -243,7 +243,7 @@ function ai_staff_caps(PDO $pdo,bool $lock=false):array
     $config=cfg('ai_staff',null);
     if(!$row||($config!==null&&!is_array($config)))throw new AiStaffRefused('ai_spend_unavailable');
     $overrides=$config['caps']??[];
-    if(!is_array($overrides)||array_diff_key($overrides,AI_STAFF_CAP_DEFAULTS+AI_STAFF_DIAGNOSE_ONLY_CAP_DEFAULTS))throw new AiStaffRefused('ai_spend_unavailable');
+    if(!is_array($overrides)||array_diff_key($overrides,AI_STAFF_CAP_DEFAULTS+AI_STAFF_DIAGNOSE_ONLY_CAP_DEFAULTS+['settings_tenant_day'=>20]))throw new AiStaffRefused('ai_spend_unavailable');
     $caps=[];
     foreach(AI_STAFF_CAP_DEFAULTS as $key=>$default){
         $value=$row[$key]??null;
@@ -397,7 +397,9 @@ function ai_staff_action(PDO $pdo,array $actor,string $phase,string $action,arra
     if((int)$actor['tenant_id']!==tenant_require())throw new AiStaffRefused('ai_actor_tenant');
     $s4=ai_staff_autonomy_columns($pdo);
     $class=$record['action_class']??'C0';
-    if(!$s4)$class=$class==='C0'?'C0':'C1';
+    $settings=in_array($class,['A1','A2'],true);
+    if(is_string($class)&&str_starts_with($class,'A')&&!$settings)throw new AiStaffRefused('settings_class_unavailable');
+    if(!$s4&&!$settings)$class=$class==='C0'?'C0':'C1';
     $params=[tenant_require(),$actor['id'],$actor['actor_key'],ai_staff_sponsor_now($pdo),$actor['case_owner_user_id']??null,
         $record['actor_user_id']??null,$record['session_id']??$actor['session_id']??null,$record['client_id']??null,$record['agent_id']??$actor['agent_id']??null,
         $record['job_id']??null,$record['generation']??null,$record['script_sha256']??null,$phase,$class,$action,
@@ -409,6 +411,13 @@ function ai_staff_action(PDO $pdo,array $actor,string $phase,string $action,arra
     }else{
         tenant_query($pdo,'INSERT INTO ai_actions(tenant_id,ai_staff_id,actor_key,on_behalf_of_user_id,case_owner_user_id,actor_user_id,session_id,client_id,agent_id,job_id,execution_generation,script_sha256,phase,action_class,action,outcome,detail)
             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',$params);
+    }
+    // A permissive MySQL session can coerce an unknown ENUM to ''. Verify our own insert
+    // under its transaction even on a partially migrated installation.
+    if($settings){
+        $id=(int)$pdo->lastInsertId();
+        $stored=tenant_query($pdo,'SELECT action_class FROM ai_actions WHERE tenant_id=? AND id=?',[tenant_require(),$id])->fetchColumn();
+        if($stored!==$class)throw new AiStaffRefused('settings_class_unavailable');
     }
 }
 
@@ -559,14 +568,14 @@ function ai_staff_claim_check(PDO $pdo,array $r):?string
             // after it is delivered, and that recheck must give the answer the delivery itself was given.
             // Three counts, each over its own index. They are locking reads for the same reason the sums are.
             // A delivered row with no job is still a delivered fix and is counted.
-            $tenantDay=tenant_query($pdo,"SELECT COUNT(*) FROM ai_actions WHERE tenant_id=? AND phase='delivered' AND action_class<>'C0' AND created_at>=? AND (job_id IS NULL OR job_id<>?)".ai_staff_share_lock($pdo),
+            $tenantDay=tenant_query($pdo,"SELECT COUNT(*) FROM ai_actions WHERE tenant_id=? AND phase='delivered' AND action_class<>'C0' AND created_at>=? AND (job_id IS NULL OR job_id<>?) AND action_class NOT IN ('A1','A2')".ai_staff_share_lock($pdo),
                 [tenant_require(),$day,(int)$r['job_id']])->fetchColumn();
-            $device=tenant_query($pdo,"SELECT COUNT(*) FROM ai_actions WHERE tenant_id=? AND phase='delivered' AND action_class<>'C0' AND created_at>=? AND (job_id IS NULL OR job_id<>?) AND agent_id=?".ai_staff_share_lock($pdo),
+            $device=tenant_query($pdo,"SELECT COUNT(*) FROM ai_actions WHERE tenant_id=? AND phase='delivered' AND action_class<>'C0' AND created_at>=? AND (job_id IS NULL OR job_id<>?) AND action_class NOT IN ('A1','A2') AND agent_id=?".ai_staff_share_lock($pdo),
                 [tenant_require(),$day,(int)$r['job_id'],(int)$r['agent_id']])->fetchColumn();
             $clientDay=$client===null
-                ?tenant_query($pdo,"SELECT COUNT(*) FROM ai_actions WHERE tenant_id=? AND phase='delivered' AND action_class<>'C0' AND created_at>=? AND (job_id IS NULL OR job_id<>?) AND client_id IS NULL".ai_staff_share_lock($pdo),
+                ?tenant_query($pdo,"SELECT COUNT(*) FROM ai_actions WHERE tenant_id=? AND phase='delivered' AND action_class<>'C0' AND created_at>=? AND (job_id IS NULL OR job_id<>?) AND action_class NOT IN ('A1','A2') AND client_id IS NULL".ai_staff_share_lock($pdo),
                     [tenant_require(),$day,(int)$r['job_id']])->fetchColumn()
-                :tenant_query($pdo,"SELECT COUNT(*) FROM ai_actions WHERE tenant_id=? AND phase='delivered' AND action_class<>'C0' AND created_at>=? AND (job_id IS NULL OR job_id<>?) AND client_id=?".ai_staff_share_lock($pdo),
+                :tenant_query($pdo,"SELECT COUNT(*) FROM ai_actions WHERE tenant_id=? AND phase='delivered' AND action_class<>'C0' AND created_at>=? AND (job_id IS NULL OR job_id<>?) AND action_class NOT IN ('A1','A2') AND client_id=?".ai_staff_share_lock($pdo),
                     [tenant_require(),$day,(int)$r['job_id'],$client])->fetchColumn();
             $counts=['device_day_actions'=>(int)$device,'client_day_actions'=>(int)$clientDay,'tenant_day_actions'=>(int)$tenantDay];
             foreach(['device_day_actions','client_day_actions','tenant_day_actions'] as $key)

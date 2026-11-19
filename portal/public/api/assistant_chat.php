@@ -4,10 +4,8 @@
  *   message  — the user's question (<= 2000 chars)
  *   history  — optional JSON array of recent {q,a} pairs (<= 6, each side <= 500 chars) for context
  *
- * Westy ADVISES, it never ACTS (founder directive 2026-07-29): this endpoint's only external effect
- * is one provider call — it cannot click, approve, schedule, run, close a ticket, or change an
- * endpoint. It may atomically record fixed-message provider health/failure metadata for a later, separate
- * Safeharbor worker. The provider keys live only in server config and are never sent to the browser.
+ * A normal response may suggest a settings action. A separate current-message-only confirmation,
+ * followed by tenant-bound server checks, is required before an administrator's request can be saved.
  *
  * One derived write: on a network question (administrator, Network map capability on), reading the
  * client's map through network_map_for_page() can build a map that does not exist yet or refresh one
@@ -69,19 +67,21 @@ if ($rawH !== '') {
 
 // Rate limit: chat exchanges share the generate/analyze per-user budget (audit_log sliding window).
 // Phase 6.3 §7: diagnostics turns ('assistant_diag') count toward the same budget too.
-$c      = ai_config();
-$limit  = (int)($c['rate_limit'] ?? 20);
-$window = max(1, (int)($c['rate_window_min'] ?? 60));
-if ($limit > 0) {
+$chatRateAvailable = static function () use ($uid): bool {
+    $c      = ai_config();
+    $limit  = (int)($c['rate_limit'] ?? 20);
+    $window = max(1, (int)($c['rate_window_min'] ?? 60));
+    if ($limit <= 0) return true;
     $cutoff = gmdate('Y-m-d H:i:s', time() - $window * 60);
     $st = db()->prepare(
-        "SELECT COUNT(*) FROM audit_log
-          WHERE user_id = ? AND action IN ('ai_generate','ai_analyze','assistant_chat','assistant_diag') AND created_at >= ?"
+            "SELECT COUNT(*) FROM audit_log
+              WHERE user_id = ? AND action IN ('ai_generate','ai_analyze','assistant_chat','assistant_diag') AND created_at >= ?"
     );
     $st->execute([$uid, $cutoff]);
-    if ((int)$st->fetchColumn() >= $limit) {
-        json_err('Westy needs a breather — the assistant rate limit is reached. Try again a little later.', 429);
-    }
+    return (int)$st->fetchColumn() < $limit;
+};
+if (!$chatRateAvailable()) {
+    json_err('Westy needs a breather — the assistant rate limit is reached. Try again a little later.', 429);
 }
 
 // Fold the bounded history into the single user turn (the provider call is stateless).
@@ -330,4 +330,21 @@ audit($uid, null, 'assistant_chat', 'msg_len=' . mb_strlen($msg) . ' reply_len='
     . ($proposalOut !== null ? ' proposal=' . (string)$proposalOut['kind'] . ' approvable=' . (!empty($proposalOut['approvable']) ? '1' : '0') : '')
     . ($networkTool !== 'none' ? ' tool=get_network_topology result=' . $networkTool : '')
     . $proposalNote);
-json_out(['ok' => true, 'reply' => $reply, 'proposal' => $proposalOut, 'diagram' => $networkDiagram]);
+$changed = false;
+if (($r['data']['action'] ?? null) !== null) {
+    $confirm = static function (string $system, string $typed, array $schema) use ($selection,$chatRateAvailable,$uid): array {
+        // The ordinary call's usage audit is already durable and counts towards this same limit.
+        if (!$chatRateAvailable()) return ['ok'=>false,'reason'=>'rate_limit'];
+        try {
+            return ai_provider_complete($system, $typed, $schema, $selection);
+        } finally {
+            audit($uid, null, 'assistant_chat', 'settings_confirmation msg_len=' . mb_strlen($typed));
+        }
+    };
+    $setting = westy_admin_chat_action(db(), $user, $msg, $r['data']['action'], $networkTool === 'ran', $confirm,
+        ($_POST['settings_suggest_only'] ?? null) === '1');
+    $reply = $setting['message'];
+    $changed = $setting['changed'];
+    if ($changed) $proposalOut = null;
+}
+json_out(['ok' => true, 'reply' => $reply, 'proposal' => $proposalOut, 'diagram' => $networkDiagram, 'settings_saved' => $changed]);

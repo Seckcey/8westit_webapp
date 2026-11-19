@@ -7,7 +7,8 @@
  * selected entries into the database script library.
  *
  * Contract: existing HTTPS + session boundary, admin-only. GET renders the catalog + each entry's import
- * status against the current library. POST supports ONLY the CSRF-protected 'import' action, which
+ * status against the current library. A separate CSRF-protected control narrows Westy's use of a built-in fix.
+ * The import action
  * creates/updates rows in `scripts` and NOTHING else — it never touches script_schedules, automations,
  * jobs, or any is_enabled column; never runs, schedules, enables, or dispatches anything; and never
  * contacts an agent or an AI provider. An imported script is inert library content: running it stays the
@@ -19,6 +20,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../lib/script_catalog.php';
+require_once __DIR__ . '/../lib/repair_recipes.php';
 require_once __DIR__ . '/../lib/script_library_navigation.php';
 require_once __DIR__ . '/../lib/guide.php';   // UX sweep 2026-07-29 — the Setting-up bar starts here too
 
@@ -54,7 +56,16 @@ $loadExistingIndex = static function (): array {
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     csrf_check();
     $action = (string)($_POST['action'] ?? '');
-    if ($action === 'import') {
+    if ($action === 'westy_recipe_override') {
+        try {
+            $state = $_POST['disabled'] ?? null;
+            if (!in_array($state, ['0','1'], true) || !is_string($_POST['catalog_key'] ?? null)) throw new InvalidArgumentException();
+            westy_recipe_override_by_admin(db(), (int)$user['id'], $_POST['catalog_key'], $state === '1');
+            $_SESSION['mp_flash'] = ['ok', $state === '1' ? 'Turned off this built-in fix for Westy.' : 'Allowed this built-in fix wherever the current settings permit it.'];
+        } catch (Throwable $e) {
+            $_SESSION['mp_flash'] = ['err', 'The built-in fix setting could not be saved.'];
+        }
+    } elseif ($action === 'import') {
         $keys = array_values(array_filter((array)($_POST['keys'] ?? []), 'is_string'));
         if ($problems) {
             // Fail loudly rather than import from a malformed catalog definition.
@@ -116,6 +127,14 @@ $cats     = mp_catalog_categories();
 $byCat    = [];
 foreach ($catalog as $e) $byCat[(string)$e['category']][] = $e;
 
+$recipeRules = [];
+foreach (westy_repair_recipes() as $rule => $recipe) {
+    $recipeRules[$recipe['catalog_key']][] = match ($rule) {
+        'disk_pct:C:' => 'high system drive use',
+        'disk_free_gb:C:' => 'low free space on the system drive',
+        default => $recipe['title'],
+    };
+}
 $statusMeta = [
     'not_imported' => ['Not imported', 'tag-st-acked'],
     'up_to_date'   => ['Imported · up to date', 'tag-st-resolved'],
@@ -169,6 +188,13 @@ if ($mpGuide): ?>
 </section>
 <?php else: ?>
 
+<?php foreach ([0,1] as $off): ?>
+<form method="post" id="westy-recipe-<?= $off ?>">
+  <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+  <input type="hidden" name="action" value="westy_recipe_override">
+  <input type="hidden" name="disabled" value="<?= $off ?>">
+</form>
+<?php endforeach; ?>
 <form method="post">
   <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
   <input type="hidden" name="action" value="import">
@@ -197,6 +223,12 @@ if ($mpGuide): ?>
         <span class="tag <?= e($stCls) ?>"><?= e($stLbl) ?></span>
       </div>
       <div class="mp-panel-sub muted small"><?= e((string)$e0['description']) ?></div>
+      <?php if (isset($recipeRules[$e0['key']])): ?>
+        <p class="small">Westy uses this fix for <?= e(implode(' and ', $recipeRules[$e0['key']])) ?>.
+        <?php try { $disabled = westy_recipe_override_disabled(db(), $e0['key']); ?>
+          <button type="submit" class="btn-sm btn-ghost" form="westy-recipe-<?= $disabled ? 0 : 1 ?>" name="catalog_key" value="<?= e($e0['key']) ?>"><?= $disabled ? 'Allow when the current settings permit' : 'Turn off for Westy' ?></button>
+        <?php } catch (Throwable $e) { ?>The fix setting is unavailable.<?php } ?></p>
+      <?php endif; ?>
       <details class="mp-adv"><summary>Show the script (<?= e(['powershell' => 'PowerShell', 'cmd' => 'Command Prompt', 'bash' => 'Bash', 'python' => 'Python'][strtolower((string)$e0['language'])] ?? ucfirst((string)$e0['language'])) ?>)</summary>
         <pre style="white-space:pre-wrap;word-break:break-word;overflow:auto;max-height:340px;border:1px solid var(--border,#ccc);padding:8px;border-radius:6px"><?= e((string)$e0['body']) ?></pre>
       </details>

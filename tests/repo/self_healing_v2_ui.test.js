@@ -46,7 +46,8 @@ const POLICIES_PAGE = readN('portal/public/policies.php');
 const PATCH_ACTION = readN('portal/public/patches_action.php');
 
 test('v2 saves are forced Off and derive immutable limits from the locked catalog script', () => {
-  const fn = phpFunction(LIB, 'automation_v2_save');
+  const fn = phpFunction(LIB, 'automation_v2_save_locked');
+  assert.match(phpFunction(LIB, 'automation_v2_save'), /automation_save_transaction\([^;]*automation_v2_save_locked/s);
   const parentLock = fn.indexOf('SELECT id, is_enabled FROM automations WHERE id=? AND tenant_id=? FOR UPDATE');
   const scriptLock = fn.indexOf('SELECT * FROM scripts WHERE id=? AND tenant_id=? FOR UPDATE');
   assert.ok(parentLock >= 0 && scriptLock > parentLock,
@@ -62,16 +63,19 @@ test('v2 saves are forced Off and derive immutable limits from the locked catalo
 });
 
 test('persisted mode routing is race-safe and never downgrades a v2 row', () => {
-  const fn = phpFunction(LIB, 'automation_save_routed');
+  const route = phpFunction(LIB, 'automation_save_routed');
+  const fn = phpFunction(LIB, 'automation_legacy_edit_locked');
   const parentLock = fn.indexOf('SELECT id FROM automations WHERE id=? AND tenant_id=? FOR UPDATE');
   const policyRead = fn.indexOf('self_healing_v2_policy_fetch($pdo, $id)');
   const legacyWrite = fn.indexOf('automation_save($in, $uid)', policyRead);
-  assert.match(fn, /if \(\$requested === 'v2'\) return automation_v2_save\(\$in, \$uid\);/);
+  assert.match(route, /if \(\$requested === 'v2'\)[\s\S]*return automation_v2_save\(\$in, \$uid\);/);
   assert.ok(parentLock >= 0 && policyRead > parentLock && legacyWrite > policyRead,
     'legacy edit must lock the parent, check persisted policy, then use the unchanged writer in one transaction');
   assert.match(fn, /cannot be downgraded through the legacy editor/);
   assert.ok(!fn.includes('self_healing_v2_policy_delete'), 'the editor must not delete a v2 policy');
-  assert.ok(fn.indexOf('$pdo->commit()') > legacyWrite, 'legacy edit must commit only after the writer succeeds');
+  assert.match(route, /automation_save_transaction\([^;]*automation_legacy_edit_locked/s);
+  const owner = phpFunction(LIB, 'automation_save_transaction');
+  assert.match(owner, /\$result = \$save\(\);[\s\S]*empty\(\$result\['ok'\]\)\) \$pdo->rollBack\(\);[\s\S]*\$pdo->commit\(\)/);
 });
 
 test('approval cannot bless catalog/profile drift', () => {

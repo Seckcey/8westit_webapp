@@ -875,6 +875,7 @@ details.mp-collapse > summary.mp-collapse-sum .mp-tile-sum { font-weight: 400; }
 #westy-close { background: none; border: none; color: var(--slate); font-size: 1.3rem; cursor: pointer; padding: 0 4px; }
 #westy-close:hover { color: var(--ink); }
 .westy-log { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.westy-msg.westy-saved { border-inline-start: 3px solid var(--ok, #39845a); }
 .westy-msg { max-width: 88%; padding: 8px 12px; border-radius: var(--r-sm); font-size: .86rem;
   line-height: 1.45; white-space: pre-wrap; word-break: break-word; }
 .westy-westy { align-self: flex-start; background: var(--surface-2); color: var(--ink); }

@@ -1755,44 +1755,9 @@ function mp_catalog_import(PDO $pdo, array $plan, int $uid, int $tenantId): arra
         }
         if (!$pdo->beginTransaction()) throw new RuntimeException('catalog import transaction did not start');
         $ownsTransaction = true;
-        $verify = tenant_prepare($pdo, "SELECT * FROM scripts WHERE id=? AND tenant_id=? AND version=? AND catalog_key=? FOR UPDATE");
-        $ins = tenant_prepare($pdo, "INSERT INTO scripts (tenant_id, name, description, language, platform, body, risk_level, generated_by_ai, ai_review_status, review_required, catalog_key, catalog_revision, catalog_imported_at, created_by) VALUES (?,?,?,?,?,?,?,0,'none',?,?,?,CURRENT_TIMESTAMP,?)");
-        $upd = tenant_prepare($pdo, "UPDATE scripts SET name=?, description=?, language=?, platform=?, body=?, risk_level=?, generated_by_ai=0, ai_review_status='none', review_required=?, catalog_revision=?, catalog_imported_at=CURRENT_TIMESTAMP, version=version+1 WHERE id=? AND tenant_id=? AND version=? AND catalog_key=? AND generated_by_ai=0");
-        $claim = tenant_prepare($pdo, "UPDATE scripts SET catalog_key=?, catalog_revision=?, catalog_imported_at=CURRENT_TIMESTAMP WHERE id=? AND tenant_id=? AND version=? AND catalog_key IS NULL AND catalog_revision IS NULL AND catalog_imported_at IS NULL AND name=? AND description=? AND language=? AND platform=? AND body=? AND risk_level=? AND generated_by_ai=0 AND ai_review_status='none' AND review_required=?");
-        foreach ($plan['verify'] ?? [] as [$e, $rowId, $expectedVersion]) {
-            $verify->execute([(int)$rowId, $tenantId, (int)$expectedVersion, $e['key']]);
-            $current = $verify->fetch();
-            if (!is_array($current) || mp_catalog_entry_status($e, $current) !== 'up_to_date') {
-                throw new RuntimeException('catalog import verification did not match one current owned row');
-            }
-        }
-        foreach ($plan['create'] ?? [] as $e) {
-            $reviewReq = in_array($e['risk_level'], ['medium', 'high'], true) ? 1 : 0;
-            $ins->execute([$tenantId, $e['name'], $e['description'], $e['language'], $e['language'], $e['body'],
-                $e['risk_level'], $reviewReq, $e['key'], mp_catalog_revision($e), $uid]);
-            if ($ins->rowCount() !== 1) throw new RuntimeException('catalog import create did not affect one row');
-            $created++;
-        }
-        foreach ($plan['update'] ?? [] as [$e, $rowId, $expectedVersion]) {
-            $reviewReq = in_array($e['risk_level'], ['medium', 'high'], true) ? 1 : 0;
-            $upd->execute([$e['name'], $e['description'], $e['language'], $e['language'], $e['body'],
-                $e['risk_level'], $reviewReq, mp_catalog_revision($e), (int)$rowId, $tenantId,
-                (int)$expectedVersion, $e['key']]);
-            if ($upd->rowCount() !== 1) throw new RuntimeException('catalog import update did not affect one owned row');
-            $updated++;
-        }
-        foreach ($plan['claim'] ?? [] as [$e, $rowId, $expectedVersion]) {
-            $reviewReq = in_array($e['risk_level'], ['medium', 'high'], true) ? 1 : 0;
-            $claim->execute([$e['key'], mp_catalog_revision($e), (int)$rowId, $tenantId,
-                (int)$expectedVersion, $e['name'], $e['description'], $e['language'], $e['language'],
-                $e['body'], $e['risk_level'], $reviewReq]);
-            if ($claim->rowCount() !== 1) throw new RuntimeException('catalog import provenance claim did not affect one exact owned row');
-            $claimed++;
-        }
+        $result = mp_catalog_import_locked($pdo, $plan, $uid, $tenantId);
         if (!$pdo->commit()) throw new RuntimeException('catalog import transaction did not commit');
-        $ownsTransaction = false;
-        return ['ok' => true, 'created' => $created, 'updated' => $updated, 'claimed' => $claimed,
-            'skipped' => $plan['skip'] ?? [], 'error' => null];
+        return $result;
     } catch (TenantScopeMissing|TenantNotScoped $e) {
         if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
         // NEVER swallowed. A tenancy refusal is not an import failure: reported as "Import failed."
@@ -1827,6 +1792,49 @@ function mp_catalog_import(PDO $pdo, array $plan, int $uid, int $tenantId): arra
         return ['ok' => false, 'created' => $created, 'updated' => $updated, 'claimed' => $claimed,
             'skipped' => $plan['skip'] ?? [], 'error' => $error];
     }
+}
+
+/** Apply the page's plan atomically with the caller's other writes. Errors reach the transaction owner. */
+function mp_catalog_import_locked(PDO $pdo, array $plan, ?int $uid, int $tenantId): array
+{
+    if (!$pdo->inTransaction()) throw new LogicException('Catalog import needs an open transaction');
+    $created = 0; $updated = 0; $claimed = 0;
+    $verify = tenant_prepare($pdo, "SELECT * FROM scripts WHERE id=? AND tenant_id=? AND version=? AND catalog_key=? FOR UPDATE");
+    $ins = tenant_prepare($pdo, "INSERT INTO scripts (tenant_id, name, description, language, platform, body, risk_level, generated_by_ai, ai_review_status, review_required, catalog_key, catalog_revision, catalog_imported_at, created_by) VALUES (?,?,?,?,?,?,?,0,'none',?,?,?,CURRENT_TIMESTAMP,?)");
+    $upd = tenant_prepare($pdo, "UPDATE scripts SET name=?, description=?, language=?, platform=?, body=?, risk_level=?, generated_by_ai=0, ai_review_status='none', review_required=?, catalog_revision=?, catalog_imported_at=CURRENT_TIMESTAMP, version=version+1 WHERE id=? AND tenant_id=? AND version=? AND catalog_key=? AND generated_by_ai=0");
+    $claim = tenant_prepare($pdo, "UPDATE scripts SET catalog_key=?, catalog_revision=?, catalog_imported_at=CURRENT_TIMESTAMP WHERE id=? AND tenant_id=? AND version=? AND catalog_key IS NULL AND catalog_revision IS NULL AND catalog_imported_at IS NULL AND name=? AND description=? AND language=? AND platform=? AND body=? AND risk_level=? AND generated_by_ai=0 AND ai_review_status='none' AND review_required=?");
+    foreach ($plan['verify'] ?? [] as [$e, $rowId, $expectedVersion]) {
+        $verify->execute([(int)$rowId, $tenantId, (int)$expectedVersion, $e['key']]);
+        $current = $verify->fetch();
+        if (!is_array($current) || mp_catalog_entry_status($e, $current) !== 'up_to_date') {
+            throw new RuntimeException('catalog import verification did not match one current owned row');
+        }
+    }
+    foreach ($plan['create'] ?? [] as $e) {
+        $reviewReq = in_array($e['risk_level'], ['medium', 'high'], true) ? 1 : 0;
+        $ins->execute([$tenantId, $e['name'], $e['description'], $e['language'], $e['language'], $e['body'],
+            $e['risk_level'], $reviewReq, $e['key'], mp_catalog_revision($e), $uid]);
+        if ($ins->rowCount() !== 1) throw new RuntimeException('catalog import create did not affect one row');
+        $created++;
+    }
+    foreach ($plan['update'] ?? [] as [$e, $rowId, $expectedVersion]) {
+        $reviewReq = in_array($e['risk_level'], ['medium', 'high'], true) ? 1 : 0;
+        $upd->execute([$e['name'], $e['description'], $e['language'], $e['language'], $e['body'],
+            $e['risk_level'], $reviewReq, mp_catalog_revision($e), (int)$rowId, $tenantId,
+            (int)$expectedVersion, $e['key']]);
+        if ($upd->rowCount() !== 1) throw new RuntimeException('catalog import update did not affect one owned row');
+        $updated++;
+    }
+    foreach ($plan['claim'] ?? [] as [$e, $rowId, $expectedVersion]) {
+        $reviewReq = in_array($e['risk_level'], ['medium', 'high'], true) ? 1 : 0;
+        $claim->execute([$e['key'], mp_catalog_revision($e), (int)$rowId, $tenantId,
+            (int)$expectedVersion, $e['name'], $e['description'], $e['language'], $e['language'],
+            $e['body'], $e['risk_level'], $reviewReq]);
+        if ($claim->rowCount() !== 1) throw new RuntimeException('catalog import provenance claim did not affect one exact owned row');
+        $claimed++;
+    }
+    return ['ok' => true, 'created' => $created, 'updated' => $updated, 'claimed' => $claimed,
+        'skipped' => $plan['skip'] ?? [], 'error' => null];
 }
 
 
