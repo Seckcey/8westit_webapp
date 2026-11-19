@@ -144,6 +144,8 @@ function tenant_scoped_tables(): array
         'android_policy_revisions',
         'android_security_alerts',
         'automation_approval_decisions',
+        'automation_standing_policy',
+        'automation_standing_policy_history',
         'automations',
         'bitdefender_customer_deployments',
         'bitdefender_deployment_events',

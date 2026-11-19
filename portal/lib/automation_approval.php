@@ -34,6 +34,7 @@ $mpSelfHealingLib = __DIR__ . '/self_healing.php';
 if (is_file($mpSelfHealingLib)) require_once $mpSelfHealingLib;
 $mpScriptCatalogLib = __DIR__ . '/script_catalog.php';
 if (is_file($mpScriptCatalogLib)) require_once $mpScriptCatalogLib;
+if (is_file(__DIR__ . '/automation_standing.php')) require_once __DIR__ . '/automation_standing.php';
 
 /** A legacy row has no extra contract. A declared v2 row must still equal its exact catalogue profile. */
 function automation_approval_v2_contract_valid(string $kind, array $subject, array $script): bool
@@ -281,7 +282,7 @@ function automation_approval_ai_blocked(array $s): bool
  * awaiting AI review (ai_review_required, which can never be 'approved') → otherwise the decision state
  * (approved | unreviewed | stale). Only MP_APPROVAL_APPROVED permits use.
  */
-function automation_approval_script_state(?array $script, ?array $decisions): string
+function automation_approval_script_state(?array $script, ?array $decisions, ?array $standing = null): string
 {
     if ($script === null) return MP_APPROVAL_MISSING_REFERENCE;
     $fp = automation_approval_script_fingerprint($script);
@@ -292,6 +293,8 @@ function automation_approval_script_state(?array $script, ?array $decisions): st
     if ($state === MP_APPROVAL_MALFORMED) return MP_APPROVAL_MALFORMED;
     if ($state === MP_APPROVAL_REJECTED)  return MP_APPROVAL_REJECTED;
     if (automation_approval_ai_blocked($script)) return MP_APPROVAL_AI_REVIEW;
+    if ($standing !== null && function_exists('automation_standing_approval_source')
+        && automation_standing_approval_source($state, 'script', null, $script, $standing) === 'standing') return MP_APPROVAL_APPROVED;
     return $state;                                          // approved | unreviewed | stale
 }
 
@@ -299,7 +302,7 @@ function automation_approval_script_state(?array $script, ?array $decisions): st
  * PURE schedule/automation approval STATE — the SUBJECT'S OWN decision state (the referenced-script state is
  * checked separately by the gate). Missing subject or missing referenced script → missing_reference.
  */
-function automation_approval_subject_state(string $kind, ?array $subject, ?array $script, ?array $subjectDecisions): string
+function automation_approval_subject_state(string $kind, ?array $subject, ?array $script, ?array $subjectDecisions, ?array $standing = null): string
 {
     if ($subject === null) return MP_APPROVAL_MISSING_REFERENCE;
     if ($script === null)  return MP_APPROVAL_MISSING_REFERENCE;
@@ -314,6 +317,8 @@ function automation_approval_subject_state(string $kind, ?array $subject, ?array
 
     $state = automation_approval_resolve($subjectDecisions, $subjFp);
     if ($state === MP_APPROVAL_MALFORMED) return MP_APPROVAL_MALFORMED;
+    if ($standing !== null && function_exists('automation_standing_approval_source')
+        && automation_standing_approval_source($state, $kind, $subject, $script, $standing) === 'standing') return MP_APPROVAL_APPROVED;
     return $state;                                          // approved | rejected | unreviewed | stale
 }
 
@@ -378,8 +383,9 @@ function automation_approval_effective_state(string $subjectState, string $scrip
 }
 
 /** PURE: a short, safe human label for a state (badges/history) — no sensitive content. */
-function automation_approval_label(string $state): string
+function automation_approval_label(string $state, ?string $source = null): string
 {
+    if ($state === MP_APPROVAL_APPROVED && $source === 'standing') return 'Approved by the built-in scripts policy';
     switch ($state) {
         case MP_APPROVAL_APPROVED:          return 'Approved';
         case MP_APPROVAL_REJECTED:          return 'Rejected';

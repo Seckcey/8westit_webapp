@@ -439,6 +439,8 @@ $ddl = [
     "CREATE TABLE westy_tenant_policies (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE westy_tenant_sponsors (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE westy_recipe_overrides (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
+    "CREATE TABLE automation_standing_policy (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
+    "CREATE TABLE automation_standing_policy_history (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE westy_case_log_entries (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE westy_case_log_outbox (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE client_autonomy_policies (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
@@ -553,6 +555,7 @@ foreach (['westy_alert_queues','westy_alert_queue_items','westy_queue_approvals'
 }
 $houseSnapshot = mp_pool_preflight_snapshot($pdo);
 foreach (['westy_tenant_policies','westy_tenant_sponsors','westy_recipe_overrides','westy_automatic_intake',
+    'automation_standing_policy','automation_standing_policy_history',
     'westy_automatic_queue_origins','client_autonomy_policies','client_autonomy_consents'] as $policyTable) {
     $pdo->exec("INSERT INTO $policyTable (tenant_id) VALUES (2)");
     $policyOwners=mp_pool_preflight_snapshot($pdo);
