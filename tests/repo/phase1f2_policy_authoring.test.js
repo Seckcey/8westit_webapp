@@ -75,13 +75,15 @@ test('every mutation is PRG-redirected, audited, and refreshes affected policy e
   const redirects = (PAGE.match(/pol_redirect\(/g) || []).length;
   assert.ok(redirects >= audits, 'every mutating branch must end in a PRG redirect');
   // Every mutation persists affected etags through one of the two refresh helpers.
-  // 5 refresh call-sites remain in the page (group_delete, member_set, policy_save(update),
+  // 4 refresh call-sites remain in the page (group_delete, member_set,
   // policy_delete, assign_toggle/delete). Phase 6.2b moved assign_add's refresh into the SHARED
   // writer policy_admin_assign (one behavior, two front doors) — pinned in its new home below.
   // (group_add/rename and policy_save-insert change no existing device's resolution, so they
   // legitimately don't refresh.)
   const refreshes = (PAGE.match(/policy_refresh_scope_(etags|rows)\(|refresh_agent_policy_etag\(/g) || []).length;
-  assert.ok(refreshes >= 5, `every resolution-changing mutation must refresh affected policy etags (saw ${refreshes})`);
+  assert.match(PAGE, /policy_admin_update\(\$id, \$name, \$desc, \$v\['doc'\]\)/);
+  assert.match(LIB, /function policy_admin_update\([\s\S]*?policy_refresh_scope_rows\(policy_admin_enabled_scopes\(\$pdo, \$id\)\)/);
+  assert.ok(refreshes >= 4, `every resolution-changing mutation must refresh affected policy etags (saw ${refreshes})`);
   const assignFnStart = LIB.indexOf('function policy_admin_assign(');
   assert.ok(assignFnStart >= 0, 'the shared assign writer must exist in lib/policy_admin.php');
   const assignFnBody = LIB.slice(assignFnStart, LIB.indexOf('function ', assignFnStart + 10) === -1 ? LIB.length : LIB.indexOf('function ', assignFnStart + 10));

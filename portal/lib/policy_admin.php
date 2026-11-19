@@ -359,6 +359,43 @@ function policy_admin_create(string $name, string $desc, array $validatedDoc, in
     });
 }
 
+/** Both the scope classification and etag refresh see the same assignment rows. */
+function policy_admin_enabled_scopes(PDO $pdo, int $id): array
+{
+    $lock = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE';
+    return tenant_query($pdo, 'SELECT DISTINCT scope_type, scope_id FROM policy_assignments WHERE policy_id = ? AND is_enabled = 1 AND tenant_id = ?'
+        . $lock, [$id, tenant_require()])->fetchAll(PDO::FETCH_ASSOC);
+}
+
+/** The editor replaces its authorable dimension. A monitor edit replaces only its validated JSON member. */
+function policy_admin_update(int $id, string $name, string $desc, array $validatedDoc, ?string $monitorKey = null): bool
+{
+    $tid = tenant_require();
+    return mp_active_tenant_write(db(), $tid, static function (PDO $pdo) use ($id, $tid, $name, $desc, $validatedDoc, $monitorKey): bool {
+        $sqlite = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite';
+        $cur = tenant_query($pdo, 'SELECT doc_json FROM policies WHERE id = ? AND tenant_id = ?'
+            . ($sqlite ? '' : ' FOR UPDATE'), [$id, $tid])->fetchColumn();
+        if ($cur === false) return false;
+        if ($monitorKey === null) {
+            $existing = json_decode((string)$cur, true);
+            if (!is_array($existing)) $existing = [];
+            foreach (policy_admin_authorable_keys() as $key) unset($existing[$key]);
+            $merged = array_merge($existing, $validatedDoc);
+            tenant_query($pdo, 'UPDATE policies SET name = ?, description = ?, doc_json = ? WHERE id = ? AND tenant_id = ?',
+                [$name, $desc, json_encode($merged, JSON_UNESCAPED_SLASHES), $id, $tid]);
+        } else {
+            if (!in_array($monitorKey, ['monitor_services','monitor_processes','monitor_event_logs'], true)
+                || array_keys($validatedDoc) !== [$monitorKey]) throw new LogicException('Invalid monitor edit');
+            // Preserve untouched JSON types, including {}, numeric object keys and large integers.
+            $json = $sqlite ? 'json(?)' : 'CAST(? AS JSON)';
+            tenant_query($pdo, "UPDATE policies SET doc_json = JSON_SET(doc_json, ?, $json) WHERE id = ? AND tenant_id = ?",
+                ['$.' . $monitorKey, json_encode($validatedDoc[$monitorKey], JSON_THROW_ON_ERROR), $id, $tid]);
+        }
+        policy_refresh_scope_rows(policy_admin_enabled_scopes($pdo, $id));
+        return true;
+    });
+}
+
 /** Locked implementation for policy_admin_assign(); caller holds the active-tenant row. */
 function policy_admin_assign_locked(
     PDO $pdo,

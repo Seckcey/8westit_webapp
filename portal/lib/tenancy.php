@@ -260,6 +260,7 @@ function tenant_scoped_tables(): array
         'westy_hardware_issues',
         'westy_provider_health',
         'westy_queue_approvals',
+        'westy_recipe_overrides',
         'westy_repair_attempts',
         'westy_tenant_policies',
         'westy_tenant_sponsors',

@@ -6,4 +6,4 @@
  */
 declare(strict_types=1);
 
-if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20261116-mr2');
+if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20261119-westy-settings-r5');

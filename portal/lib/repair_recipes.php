@@ -216,6 +216,18 @@ function westy_repair_prestate_parse(array $recipe, string $ruleKey, ?string $ou
 /** Installed defaults enable supported recipes while preserving explicit restrictions. */
 function westy_repair_recipe_enabled(array $recipe,?PDO $pdo=null): bool
 {
+    if (!westy_repair_recipe_config_allows($recipe, $pdo)) return false;
+    if ($pdo === null) return true;
+    try { return !westy_recipe_override_disabled($pdo, $recipe['catalog_key']); }
+    catch (Throwable $e) {
+        if (function_exists('westy_stop_retryable_database_error') && westy_stop_retryable_database_error($e)) throw $e;
+        return false;
+    }
+}
+
+/** The existing config and capability ceiling, before the optional per-key restriction. */
+function westy_repair_recipe_config_allows(array $recipe, ?PDO $pdo): bool
+{
     if($pdo!==null&&westy_policy_read($pdo)!==null){
         $configured=cfg('westy_repairs',[])['recipes']??[];
         if(!is_array($configured))return false;
@@ -230,6 +242,49 @@ function westy_repair_recipe_enabled(array $recipe,?PDO $pdo=null): bool
     }
     return $recipe['catalog_key'] === 'fix_restart_spooler'
         || (cfg('westy_repairs', [])['recipes'][$recipe['catalog_key']] ?? false) === true;
+}
+
+/** A missing table is a supported rolling-upgrade state. Other read errors must reach the caller. */
+function westy_recipe_override_disabled(PDO $pdo, string $key): bool
+{
+    $sqlite = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite';
+    if ($sqlite && !$pdo->query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='westy_recipe_overrides'")->fetchColumn()) return false;
+    try {
+        $lock = !$sqlite && $pdo->inTransaction() ? ' FOR SHARE' : '';
+        $value = tenant_query($pdo, 'SELECT disabled FROM westy_recipe_overrides WHERE tenant_id=? AND catalog_key=?' . $lock,
+            [tenant_require(), $key])->fetchColumn();
+        return $value !== false && (string)$value !== '0';
+    } catch (PDOException $e) {
+        if (($e->errorInfo[1] ?? null) === 1146) return false;
+        throw $e;
+    }
+}
+
+/** One tenant/key override, attributed to exactly one writer. Caller holds the active tenant lock. */
+function westy_recipe_override_write(PDO $pdo, string $key, bool $disabled, ?int $userId, ?int $staffId): void
+{
+    if (!$pdo->inTransaction() || ($userId === null) === ($staffId === null)
+        || !in_array($key, array_column(westy_repair_recipes(), 'catalog_key'), true)) {
+        throw new InvalidArgumentException('Choose a built-in fix.');
+    }
+    $params = [tenant_require(), $key, (int)$disabled, $userId, $staffId, gmdate('Y-m-d H:i:s')];
+    $upsert = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'
+        ? ' ON CONFLICT(tenant_id,catalog_key) DO UPDATE SET disabled=excluded.disabled,changed_by_user_id=excluded.changed_by_user_id,changed_by_ai_staff_id=excluded.changed_by_ai_staff_id,changed_at=excluded.changed_at'
+        : ' ON DUPLICATE KEY UPDATE disabled=VALUES(disabled),changed_by_user_id=VALUES(changed_by_user_id),changed_by_ai_staff_id=VALUES(changed_by_ai_staff_id),changed_at=VALUES(changed_at)';
+    tenant_query($pdo, 'INSERT INTO westy_recipe_overrides (tenant_id,catalog_key,disabled,changed_by_user_id,changed_by_ai_staff_id,changed_at) VALUES(?,?,?,?,?,?)' . $upsert, $params);
+}
+
+/** The signed-in Fix library form writes its own audit in the override transaction. */
+function westy_recipe_override_by_admin(PDO $pdo, int $uid, string $key, bool $disabled): void
+{
+    $tid = tenant_require();
+    mp_active_tenant_write($pdo, $tid, static function () use ($pdo,$tid,$uid,$key,$disabled): void {
+        $lock = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
+        $admin = tenant_query($pdo, "SELECT id FROM users WHERE tenant_id=? AND id=? AND is_active=1 AND role='admin'" . $lock, [$tid,$uid]);
+        if (!$admin->fetchColumn()) throw new DomainException('An active administrator is required.');
+        westy_recipe_override_write($pdo, $key, $disabled, $uid, null);
+        mp_audit_write($pdo, $tid, $uid, null, 'westy_recipe_override', ($disabled ? 'off ' : 'on ') . $key, null, true);
+    });
 }
 
 /** Cleanup admission names the current catalog material and its exact bounded v2 profile. */

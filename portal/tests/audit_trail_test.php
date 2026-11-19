@@ -229,6 +229,11 @@ $families = [
 ];
 $computed = [
     // file => [expression => [why, the file it is read back from, a pattern whose captures are every action it can record, those actions]]
+    'lib/westy_admin_actions.php' => [
+        "\$action['audit']" => ['the fixed settings registry supplies the audit action',
+            'lib/westy_admin_actions.php', "~'westy_admin_[a-z_]+',\\s*'([a-z_]+)'\\]~",
+            ['policy_save','automation_save','schedule_save','automation_toggle','schedule_toggle','catalog_import','westy_recipe_override']],
+    ],
     'lib/isolation.php' => [
         "\$spec['audit_action']" => ['what the computer reported about its network isolation (mp_isolation_event_alert())',
             'lib/isolation.php', "~'audit_action'\\s*=>\\s*'([a-z_]+)'~", ['host_isolation_self_lift', 'host_isolation_lift_external']],

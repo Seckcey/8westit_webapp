@@ -40,9 +40,9 @@
     catch (e) {}      // private mode / quota / disabled storage → chat simply behaves as before
   }
 
-  function addMsg(who, text) {
+  function addMsg(who, text, saved) {
     var div = document.createElement('div');
-    div.className = 'westy-msg westy-' + who;
+    div.className = 'westy-msg westy-' + who + (saved ? ' westy-saved' : '');
     div.textContent = text;
     log.appendChild(div);
     log.scrollTop = log.scrollHeight;
@@ -653,10 +653,18 @@
 
   /* ── chat send (with ONE quiet retry on a provider hiccup) ────────────────── */
 
+  input.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
+      ev.preventDefault();
+      form.requestSubmit();
+    }
+  });
+
   form.addEventListener('submit', function (ev) {
     ev.preventDefault();
     if (busy) return;
-    var msg = input.value.trim();
+    var typedMessage = input.value;
+    var msg = typedMessage.trim();
     if (!msg) return;
     busy = true;
     sendBtn.disabled = true;
@@ -670,7 +678,7 @@
 
     var body = new URLSearchParams();
     body.set('csrf', root.getAttribute('data-csrf') || '');
-    body.set('message', msg);
+    body.set('message', typedMessage);
     body.set('history', JSON.stringify(history.slice(-6)));
     // A client page binds the chat to its client, so Westy's read-only network tool reads only that
     // client. The server re-resolves it inside the signed-in workspace; it never trusts this alone.
@@ -679,6 +687,11 @@
     if (/^[1-9][0-9]{0,9}$/.test(boundId)) body.set('client_id', boundId);
 
     var attempts = 0;
+    function retryAfterUncertainReply() {
+      // The first request may have committed before its response was lost.
+      body.set('settings_suggest_only', '1');
+      setTimeout(attempt, 1200);
+    }
     function finish() { busy = false; sendBtn.disabled = false; input.focus(); }
     function attempt() {
       attempts++;
@@ -695,7 +708,7 @@
       }).then(function (res) {
         if (res.http === 200 && res.j && res.j.ok && res.j.reply) {
           thinking.remove();
-          addMsg('westy', res.j.reply);
+          addMsg('westy', res.j.reply, res.j.settings_saved === true);
           history.push({ q: msg, a: res.j.reply });
           if (history.length > 6) history = history.slice(-6);
           save();   // mirror to the per-tab store so the next page keeps this exchange
@@ -710,14 +723,15 @@
         // a single dropped provider call read as "not connected" and cost an evening of doubt).
         if ((res.http === 502 || res.j === null) && attempts < 2) {
           thinking.textContent = 'Westy hit a hiccup — trying once more…';
-          setTimeout(attempt, 1200);
+          if (res.j === null) retryAfterUncertainReply();
+          else setTimeout(attempt, 1200);
           return;
         }
         thinking.remove();
         addMsg('westy', (res.j && res.j.error) ? res.j.error : 'Westy is unavailable right now — try again in a minute.');
         finish();
       }).catch(function () {
-        if (attempts < 2) { setTimeout(attempt, 1200); return; }
+        if (attempts < 2) { retryAfterUncertainReply(); return; }
         thinking.remove();
         addMsg('westy', 'Westy could not reach Milepost — check your connection and try again.');
         finish();

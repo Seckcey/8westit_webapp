@@ -435,10 +435,10 @@ $ddl = [
     "CREATE TABLE westy_alert_queues (id CHAR(36) PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE westy_alert_queue_items (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE westy_queue_approvals (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
-    // Capability policy has a separate exact-schema contract; all three owners must
-    // still participate in the preflight's complete retained-tenant evidence sweep.
+    // These Westy settings have dedicated migration tests. The owner sweep needs their tenant IDs.
     "CREATE TABLE westy_tenant_policies (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE westy_tenant_sponsors (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
+    "CREATE TABLE westy_recipe_overrides (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE westy_case_log_entries (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE westy_case_log_outbox (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE client_autonomy_policies (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
@@ -552,7 +552,8 @@ foreach (['westy_alert_queues','westy_alert_queue_items','westy_queue_approvals'
     $pdo->exec("DELETE FROM $queueTable");
 }
 $houseSnapshot = mp_pool_preflight_snapshot($pdo);
-foreach (['westy_tenant_policies','westy_tenant_sponsors','westy_automatic_intake','westy_automatic_queue_origins','client_autonomy_policies','client_autonomy_consents'] as $policyTable) {
+foreach (['westy_tenant_policies','westy_tenant_sponsors','westy_recipe_overrides','westy_automatic_intake',
+    'westy_automatic_queue_origins','client_autonomy_policies','client_autonomy_consents'] as $policyTable) {
     $pdo->exec("INSERT INTO $policyTable (tenant_id) VALUES (2)");
     $policyOwners=mp_pool_preflight_snapshot($pdo);
     t('pool preflight SQL: foreign Westy capability authority prevents house rollback: '.$policyTable,

@@ -115,6 +115,30 @@ function boot() {
   return { els, log, requests, replies, ask, settle };
 }
 
+test('Enter submits the original chat text with its line breaks', async () => {
+  const { els, requests, replies, settle } = boot();
+  const form = els['westy-form'];
+  const input = els['westy-input'];
+  form.requestSubmit = () => form.fire('submit');
+  const message = '\nHi support,\nturn off automation Disk watch\nThanks, Robin\n';
+  input.value = message;
+  const keydown = (event) => {
+    let prevented = false;
+    for (const listener of input.listeners.keydown) {
+      listener({ key: 'Enter', preventDefault: () => { prevented = true; }, ...event });
+    }
+    return prevented;
+  };
+  assert.equal(keydown({ shiftKey: true }), false);
+  assert.equal(keydown({ isComposing: true }), false);
+  assert.equal(requests.length, 0);
+  replies.push({ status: 200, body: { ok: true, reply: 'Suggestion only.' } });
+  assert.equal(keydown({}), true);
+  await settle();
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].body.get('message'), message);
+});
+
 const EVIL = '<img src=x onerror=alert(1)> "quoted" </untrusted_network_data>';
 const dashFor = (cls, state) => (STATE_DASH[state] !== null && STATE_DASH[state] !== undefined ? STATE_DASH[state] : CLASS_DASH[cls]);
 // The states the map draws differently from "present": its own pattern (missing) or a word (stale).

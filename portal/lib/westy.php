@@ -7,10 +7,8 @@
  * system prompt below names only pages/tiles that actually exist — the assistant must never invent menu
  * names, the exact failure class the 2026-07-29 UX sweep eliminated from the product's own copy).
  *
- * HARD BOUNDARIES (founder directive 2026-07-29):
- *   - Westy ADVISES, it never ACTS. No clicking, approving, scheduling, running, or changing anything —
- *     every mutating path stays behind the existing Phase 4A approval gates. The bubble's only network
- *     call is POST api/assistant_chat.php.
+ * The model can suggest a draft or a settings action. Only the server can confirm and save a
+ * listed setting requested by the signed-in administrator. Existing draft approvals use Apply.
  *   - No new secrets: provider calls reuse lib/ai.php (ai_provider_complete) with the keys already in
  *     the server config. No key is ever pasted into chat, committed, or sent to the browser.
  *   - Provider activation inherits the Assistant's approval gate (ai_assistant_gate): an unapproved
@@ -24,6 +22,7 @@ declare(strict_types=1);
 /** Westy's grounding prompt: real UI vocabulary only + the advise-never-act constitution. */
 function westy_chat_system_prompt(): string
 {
+    require_once __DIR__ . '/westy_admin_chat.php';
     $detail = (string) ($_SESSION['suite_preferences']['westy_detail'] ?? 'balanced');
     $detailInstruction = match ($detail) {
         'concise' => ' Be concise: prefer 1 to 3 sentences or a very short list.',
@@ -65,12 +64,12 @@ function westy_chat_system_prompt(): string
          . 'bar is the easiest way, and it disappears by itself once the item is on. '
          . 'A scheduled script that prints a line '
          . 'starting MP-ALERT: opens an alert (and a Safeharbor ticket) until a clean run resolves it. '
-         . 'HARD RULES: (1) You ADVISE, you never ACT — you cannot click, approve, schedule, run, or change '
-         . 'anything; end action answers with the exact clicks the user can make themselves. (2) Never '
+         . 'HARD RULES: (1) You ADVISE, you never ACT on a computer. For the listed settings, '
+         . 'suggest one action; only the server can confirm a change. Never claim it has already happened. (2) Never '
          . 'invent menu names, pages, or features not listed here; if unsure, say what you DO know and '
          . 'point at the closest real page. (3) Never ask for, repeat, or store secrets, API keys, or '
          . 'passwords. (4) Keep answers short — 2 to 6 sentences, or a tight numbered list of clicks. '
-         . 'Respond ONLY with the requested structured JSON.' . $detailInstruction;
+         . 'Respond ONLY with the requested structured JSON.' . $detailInstruction . "\n\n" . westy_admin_action_guide();
 }
 
 /**
@@ -89,6 +88,12 @@ function westy_chat_system_prompt(): string
 function westy_alert_rule_metric_keys(): array
 {
     return ['cpu', 'native_load', 'native_swap', 'native_failed_services', 'native_reboot_required', 'native_containers_unhealthy', 'mem', 'disk_pct', 'disk_free_gb', 'disk_health', 'svc_running', 'custom_print_jobs_stuck', 'proc_running', 'eventlog_error_count', 'av_rtp_enabled', 'av_signature_age_days', 'rw_canary_tripped', 'rw_write_velocity', 'rw_watch_overflow', 'agent_update_stalled', 'win_updates_critical_pending_days', 'win_reboot_pending_days'];
+}
+
+function westy_chat_action_schema(): array
+{
+    return ['type'=>['object','null'],'additionalProperties'=>false,
+        'properties'=>['key'=>['type'=>'string'],'args'=>['type'=>'string']],'required'=>['key','args']];
 }
 
 /**
@@ -137,6 +142,7 @@ function westy_chat_schema(): array
         'type' => 'object', 'additionalProperties' => false,
         'properties' => [
             'reply' => ['type' => 'string'],
+            'action' => westy_chat_action_schema(),
             'proposal' => [
                 'type' => ['object', 'null'], 'additionalProperties' => false,
                 'properties' => [
@@ -203,7 +209,7 @@ function westy_chat_schema(): array
                 'required' => ['kind', 'name', 'description', 'human_summary', 'script_id', 'recurrence', 'interval_min', 'at_time', 'dow', 'match_rule', 'match_severity', 'cooldown_min', 'max_per_day', 'thresholds', 'doc', 'scopes'],
             ],
         ],
-        'required' => ['reply', 'proposal'],
+        'required' => ['reply', 'proposal', 'action'],
     ];
 }
 
@@ -789,7 +795,7 @@ function westy_bubble_render(): void
     </header>
     <div class="westy-log" id="westy-log" aria-live="polite"></div>
     <form id="westy-form" autocomplete="off">
-      <input id="westy-input" maxlength="2000" aria-label="Ask Westy" placeholder="Ask how to use Milepost…" required>
+      <textarea id="westy-input" rows="1" maxlength="2000" aria-label="Ask Westy" placeholder="Ask how to use Milepost…" required></textarea>
       <button class="btn-sm btn-primary" id="westy-send" type="submit">Send</button>
     </form>
     <nav class="westy-card-actions" aria-label="Westy troubleshooting">

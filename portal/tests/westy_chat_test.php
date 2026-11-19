@@ -39,10 +39,11 @@ $schema = westy_chat_schema();
 t('A: schema is a closed object requiring reply:string + the nullable proposal',
     ($schema['type'] ?? '') === 'object'
     && ($schema['additionalProperties'] ?? null) === false
-    && ($schema['required'] ?? []) === ['reply', 'proposal']
+    && ($schema['required'] ?? []) === ['reply', 'proposal', 'action']
     && ($schema['properties']['reply']['type'] ?? '') === 'string'
     && ($schema['properties']['proposal']['type'] ?? null) === ['object', 'null']
-    && count($schema['properties'] ?? []) === 2);
+    && count($schema['properties'] ?? []) === 3
+    && ($schema['properties']['action']['type'] ?? null) === ['object','null']);
 
 /* ── 2. Grounding: the prompt names REAL UI surfaces and carries the constitution. ───────────── */
 $p = westy_chat_system_prompt();

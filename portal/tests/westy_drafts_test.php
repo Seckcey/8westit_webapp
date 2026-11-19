@@ -106,8 +106,8 @@ $schema = westy_chat_schema();
 t('A: top-level closed object requiring reply + proposal',
     ($schema['type'] ?? '') === 'object'
     && ($schema['additionalProperties'] ?? null) === false
-    && ($schema['required'] ?? []) === ['reply', 'proposal']
-    && count($schema['properties'] ?? []) === 2);
+    && ($schema['required'] ?? []) === ['reply', 'proposal', 'action']
+    && count($schema['properties'] ?? []) === 3);
 $prop = $schema['properties']['proposal'] ?? [];
 t('A: proposal is a nullable closed object with the 6.2c r3 required fields',
     ($prop['type'] ?? null) === ['object', 'null']

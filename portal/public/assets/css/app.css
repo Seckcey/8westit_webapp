@@ -875,6 +875,7 @@ details.mp-collapse > summary.mp-collapse-sum .mp-tile-sum { font-weight: 400; }
 #westy-close { background: none; border: none; color: var(--slate); font-size: 1.3rem; cursor: pointer; padding: 0 4px; }
 #westy-close:hover { color: var(--ink); }
 .westy-log { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.westy-msg.westy-saved { border-inline-start: 3px solid var(--ok, #39845a); }
 .westy-msg { max-width: 88%; padding: 8px 12px; border-radius: var(--r-sm); font-size: .86rem;
   line-height: 1.45; white-space: pre-wrap; word-break: break-word; }
 .westy-westy { align-self: flex-start; background: var(--surface-2); color: var(--ink); }
@@ -883,7 +884,7 @@ details.mp-collapse > summary.mp-collapse-sum .mp-tile-sum { font-weight: 400; }
 #westy-form { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); }
 #westy-input { flex: 1; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-sm);
   background: var(--surface); color: var(--ink); font-size: .86rem; }
-#westy-input { border-color: var(--mp-control-border); }
+#westy-input { border-color: var(--mp-control-border); font-family: var(--font-ui); }
 #westy-input:focus { outline: 0; border-color: var(--mp-focus); box-shadow: 0 0 0 3px var(--mp-ring); }
 
 

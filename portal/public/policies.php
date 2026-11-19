@@ -156,28 +156,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $v = policy_validate_doc($decoded);
             if (!$v['ok']) { $_SESSION['mp_flash'] = ['err', (string)$v['error']]; pol_redirect('policies'); }
             if ($id > 0) {
-                // The `policies` table is SHARED with the Alerts/Updates writers (thresholds /
-                // patch_settings live in the same doc_json). Read-modify-write: replace ONLY the
-                // authorable dimension and preserve every server-only/unknown key already on the
-                // row (mirrors alerts_action.php / patches_action.php). A blind overwrite here
-                // would silently erase fleet-wide alert thresholds or patch rings.
-                $tid = tenant_require();
-                $updated = $policyWrite(static function (PDO $pdo) use ($id, $tid, $name, $desc, $v): bool {
-                    $cur = tenant_prepare($pdo, 'SELECT doc_json FROM policies WHERE id = ? AND tenant_id = ? FOR UPDATE');
-                    $cur->execute([$id, $tid]);
-                    $existing = $cur->fetchColumn();
-                    if ($existing === false) return false;
-                    $curDoc = json_decode((string)$existing, true);
-                    if (!is_array($curDoc)) $curDoc = [];
-                    foreach (policy_admin_authorable_keys() as $ak) unset($curDoc[$ak]);
-                    $merged = array_merge($curDoc, $v['doc']);
-                    tenant_prepare($pdo, 'UPDATE policies SET name = ?, description = ?, doc_json = ? WHERE id = ? AND tenant_id = ?')
-                        ->execute([$name, $desc, json_encode($merged, JSON_UNESCAPED_SLASHES), $id, $tid]);
-                    $sc = tenant_prepare($pdo, 'SELECT DISTINCT scope_type, scope_id FROM policy_assignments WHERE policy_id = ? AND is_enabled = 1 AND tenant_id = ? FOR UPDATE');
-                    $sc->execute([$id, $tid]);
-                    policy_refresh_scope_rows($sc->fetchAll());
-                    return true;
-                });
+                $updated = policy_admin_update($id, $name, $desc, $v['doc']);
                 if (!$updated) { $_SESSION['mp_flash'] = ['err', 'That policy no longer exists.']; pol_redirect('policies'); }
                 audit($uid, null, 'policy_save', 'policy=' . $id);
                 $_SESSION['mp_flash'] = ['ok', 'Policy updated.'];
