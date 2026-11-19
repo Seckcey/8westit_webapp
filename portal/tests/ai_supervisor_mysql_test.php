@@ -53,7 +53,7 @@ function s6_schema(PDO $p):void
 function s6_case(PDO $p,int $n,int $resolve,string $state='resolved',string $proof='valid',?int $job=null):array
 {
     $tid=tenant_require(); $agent=100+$n;
-    $case=sprintf('22222222-2222-4222-8222-%012d',$n);
+    $case=sprintf('a2222222-2222-4222-8222-%012d',$n);
     $customer=$tid===1?'11111111-1111-4111-8111-111111111111':'33333333-3333-4333-8333-333333333333';
     $at=ai_supervisor_at($resolve); $opened=ai_supervisor_at($resolve-3600);
     s6_sql($p,"INSERT INTO agents(id,tenant_id,client_id,is_archived,os_name,capabilities_json,agent_version)
@@ -97,11 +97,36 @@ function s6_outcome(PDO $p,array $w,int $id,string $state,int $time):void
     s6_sql($p,'INSERT INTO automation_runs VALUES(?,?,?,?)',[$id,1000+$id,$w['agent_id'],$w['alert_id']]);
     s6_sql($p,"INSERT INTO automation_run_outcomes VALUES(?,?,'none',?,?)",[$id,$state,ai_supervisor_at($time),ai_supervisor_at($time)]);
 }
+function s6_case_key_checks(PDO $p,array $w,int $resolved):void
+{
+    $tid=tenant_require();
+    $upper=strtoupper($w['id']);
+    $due=$resolved+86400;
+    $p->beginTransaction();
+    try{
+        // Signed history survives a workflow reset. Use keys that differ by just one ASCII letter.
+        s6_sql($p,'UPDATE westy_alert_workflows SET id=?,log_sealed_at=? WHERE tenant_id=? AND id=?',
+            [$upper,ai_supervisor_at($due),$tid,$w['id']]);
+        $digest=ai_supervisor_digest_data($p,24,$resolved+3600);
+        s5_check(ai_supervisor_candidates($p,3,24,$due)===[] && $digest['waiting']===[]
+            && array_column($digest['cases'],'kind')===['opened'],'a differently cased proof cannot age the case or enter its digest');
+
+        s6_sql($p,"INSERT INTO ai_supervisor_reviews(tenant_id,case_id,alert_id,agent_id,state,reason_code,evidence,created_at,updated_at)
+            SELECT tenant_id,id,alert_id,agent_id,'held','log_mismatch','{}',created_at,updated_at
+            FROM westy_alert_workflows WHERE tenant_id=? AND id=?",[$tid,$upper]);
+        s6_sql($p,'UPDATE westy_alert_workflows SET id=? WHERE tenant_id=? AND id=?',[$w['id'],$tid,$upper]);
+        $waiting=ai_supervisor_digest_data($p,24,$resolved+3600)['waiting'];
+        s5_check(array_column($waiting,'case_id')===[$w['id']]
+            && array_column(ai_supervisor_candidates($p,3,24,$due),'id')===[$w['id']],
+            'a differently cased retained review leaves the original case waiting and then eligible');
+    }finally{$p->rollBack();}
+}
 function s6_cases(PDO $p,int $resolve,array $foreign):void
 {
     $now=$resolve+86400;
     $run=static fn(?int $time=null,bool $dry=false)=>ai_supervisor_run($p,$dry,$time??$now,static fn()=>throw new LogicException('Unexpected mail.'));
     $w=s6_case($p,1,$resolve);
+    s6_case_key_checks($p,$w,$resolve);
     $run($now-60);
     s5_check(s6_qa($p,$w)===null,'23h59m does not release a case');
     s6_sql($p,'UPDATE westy_alert_workflows SET updated_at=? WHERE id=?',[ai_supervisor_at($now),$w['id']]);
@@ -117,11 +142,19 @@ function s6_cases(PDO $p,int $resolve,array $foreign):void
     s5_check(!s6_sql($p,'SELECT qa_state FROM westy_alert_workflows WHERE id=?',[$foreign['id']])->fetchColumn()
         && (int)$p->query('SELECT COUNT(*) FROM ai_supervisor_reviews WHERE tenant_id=2')->fetchColumn()===0,'other tenant case untouched');
 
-    $r=s6_case($p,2,$resolve);s6_action($p,$r,$resolve-60);s6_recur($p,$r,$now,1020);
+    $r=s6_case($p,2,$resolve);s6_action($p,$r,$resolve-60);
+    // Each earlier alert differs in just one key. The exact match must reach the LIMIT first.
+    foreach ([['S6_2','value','a'], ['s6_2','Value','a'], ['s6_2','value','A']] as $i=>[$rule,$metric,$instance]) {
+        s6_sql($p,"INSERT INTO alerts(id,agent_id,status,rule_key,metric_key,instance,opened_at) VALUES(?,?,'open',?,?,?,?)",
+            [1010+$i,$r['agent_id'],$rule,$metric,$instance,ai_supervisor_at($resolve+1+$i)]);
+    }
+    s6_recur($p,$r,$now,1020);
     $preview=$run(null,true);
     s5_check($preview['reviews'][0]['reason_code']==='recurrence' && $preview['actions'][0]['to']==='auto_notify'
         && $p->query('SELECT level_c1 FROM client_autonomy_policies WHERE client_id=1')->fetchColumn()==='auto','dry recurrence projects its demotion');
     $run();$again=$run();
+    $evidence=json_decode(s6_qa($p,$r)['evidence'],true,32,JSON_THROW_ON_ERROR);
+    s5_check($evidence['alert_id']===1020,'recurrence evidence uses the exact rule, metric and instance');
     s5_check(s6_qa($p,$r)['verdict']==='void' && $p->query('SELECT level_c1 FROM client_autonomy_policies WHERE client_id=1')->fetchColumn()==='auto_notify'
         && $again['actions']===[] && $again['reviews']===[],'recurrence voids and lowers once');
     s6_sql($p,"UPDATE westy_case_log_outbox SET state='sent' WHERE case_id=? AND action='qa'",[$w['id']]);

@@ -657,16 +657,22 @@ function westy_case_log_lost_retries(PDO $pdo,int $sid,bool $lost,?int $now=null
     $tid=tenant_require();
     $key='session:'.$sid;
     try{
+        // Probe the session key before using the S6 upsert. Older schemas have no counter table.
+        $readCount=static fn()=>tenant_query($pdo,"SELECT retry_count FROM ai_supervisor_actions
+            WHERE tenant_id=? AND kind='lost_retry' AND trigger_key=?",[$tid,$key])->fetchColumn();
+        $count=$readCount();
         if(!$lost){
-            tenant_query($pdo,"DELETE FROM ai_supervisor_actions WHERE tenant_id=? AND kind='lost_retry' AND trigger_key=?",[$tid,$key]);
+            if($count!==false){
+                tenant_query($pdo,"DELETE FROM ai_supervisor_actions WHERE tenant_id=? AND kind='lost_retry' AND trigger_key=?",[$tid,$key]);
+            }
             return 0;
         }
         tenant_query($pdo,"INSERT INTO ai_supervisor_actions(tenant_id,kind,trigger_key,detail,retry_count,created_at)
             VALUES(?,'lost_retry',?,'{}',1,?) ON DUPLICATE KEY UPDATE retry_count=LEAST(10,retry_count+1)",
             [$tid,$key,gmdate('Y-m-d H:i:s',$now)]);
-        return (int)tenant_query($pdo,"SELECT retry_count FROM ai_supervisor_actions WHERE tenant_id=? AND kind='lost_retry' AND trigger_key=?",
-            [$tid,$key])->fetchColumn();
+        return (int)$readCount();
     }catch(PDOException $error){
+        require_once __DIR__.'/westy_stop.php';
         if(westy_stop_missing_table($pdo,$error))return 0;
         error_log('[milepost] case_log_retry_counter_unavailable');
         return 0;

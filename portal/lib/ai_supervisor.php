@@ -147,7 +147,7 @@ function ai_supervisor_read(PDO $pdo,array $w,array $config,string $kind,array $
             $until=ai_supervisor_at(strtotime($alert['resolved_at'].' UTC')+$config['recurrence_hours']*3600);
             $q=$pdo->prepare('SELECT a.id,a.agent_id,a.rule_key,a.metric_key,a.instance,a.opened_at
                 FROM agents g JOIN alerts a ON a.agent_id=g.id WHERE g.tenant_id=? AND g.id=? AND a.id<>?
-                AND BINARY a.rule_key=BINARY ? AND BINARY a.metric_key=BINARY ? AND BINARY a.instance=BINARY ?
+                AND a.rule_key=CAST(? AS BINARY) AND a.metric_key=CAST(? AS BINARY) AND a.instance=CAST(? AS BINARY)
                 AND a.opened_at>? AND a.opened_at<=? ORDER BY a.opened_at,a.id LIMIT 1');
             $q->execute([$tid,$agent,$alert['id'],$alert['rule_key'],$alert['metric_key'],$alert['instance'],$alert['resolved_at'],$until]);
             return $q->fetchAll(PDO::FETCH_ASSOC);
@@ -182,7 +182,7 @@ function ai_supervisor_read(PDO $pdo,array $w,array $config,string $kind,array $
                 ORDER BY a.created_at,a.id",[$tid,$start,$end])->fetchAll(PDO::FETCH_ASSOC);
         case 'tenant_spike':
             $q=$pdo->prepare('SELECT MIN(a.id) AS id,a.agent_id,a.rule_key,MIN(a.opened_at) AS opened_at FROM alerts a
-                JOIN agents g ON g.id=a.agent_id WHERE g.tenant_id=? AND g.id<>? AND BINARY a.rule_key=BINARY ?
+                JOIN agents g ON g.id=a.agent_id WHERE g.tenant_id=? AND g.id<>? AND a.rule_key=CAST(? AS BINARY)
                 AND a.opened_at BETWEEN ? AND ? GROUP BY a.agent_id,a.rule_key ORDER BY a.agent_id LIMIT 50');
             $q->execute([$tid,$agent,$alert['rule_key'],$start,$end]);
             return $q->fetchAll(PDO::FETCH_ASSOC);
@@ -196,11 +196,11 @@ function ai_supervisor_candidates(PDO $pdo,int $memberId,int $hours,?int $now=nu
     $cutoff=ai_supervisor_at(($now??time())-$hours*3600);
     return tenant_query($pdo,"SELECT due.* FROM (
         SELECT w.id,w.log_sealed_at,(SELECT e.occurred_at FROM westy_case_log_entries e
-            WHERE e.tenant_id=w.tenant_id AND e.case_id=w.id AND e.kind='verify' AND e.step_key LIKE 'event:%'
+            WHERE e.tenant_id=w.tenant_id AND e.case_id=CAST(w.id AS BINARY) AND e.kind='verify' AND e.step_key LIKE 'event:%'
             AND e.evidence_sha256 IS NOT NULL ORDER BY e.seq DESC LIMIT 1) AS resolved_at
         FROM westy_alert_workflows w WHERE w.tenant_id=? AND w.remote_state='resolved' AND w.ticket_id>0
         AND w.log_sealed_seq IS NOT NULL AND w.qa_state IS NULL AND (w.ai_staff_id IS NULL OR w.ai_staff_id<>?)
-        AND NOT EXISTS(SELECT 1 FROM ai_supervisor_reviews r WHERE r.tenant_id=w.tenant_id AND r.case_id=w.id)
+        AND NOT EXISTS(SELECT 1 FROM ai_supervisor_reviews r WHERE r.tenant_id=w.tenant_id AND r.case_id=CAST(w.id AS BINARY))
         ) due WHERE due.resolved_at<=? OR (due.resolved_at IS NULL AND (due.log_sealed_at IS NULL OR due.log_sealed_at<=?))
         ORDER BY COALESCE(due.resolved_at,due.log_sealed_at),due.id LIMIT 20",
         [tenant_require(),$memberId,$cutoff,$cutoff])->fetchAll(PDO::FETCH_ASSOC);
@@ -400,7 +400,7 @@ function ai_supervisor_triggers(PDO $pdo,int $now,array $projected):array
         ORDER BY o.terminal_at,o.automation_run_id",[$tid,$week,$at])->fetchAll(PDO::FETCH_ASSOC);
     $unknown=tenant_query($pdo,"SELECT u.id AS source_id,u.client_id FROM (
         SELECT w.id,c.id AS client_id,w.created_at,
-            (SELECT MIN(e.occurred_at) FROM westy_case_log_entries e WHERE e.tenant_id=w.tenant_id AND e.case_id=w.id
+            (SELECT MIN(e.occurred_at) FROM westy_case_log_entries e WHERE e.tenant_id=w.tenant_id AND e.case_id=CAST(w.id AS BINARY)
               AND ((e.kind='escalate' AND e.step_key LIKE 'event:%') OR (e.kind='handoff' AND e.step_key LIKE 'handoff:%'))) AS escalated_at
         FROM westy_alert_workflows w JOIN agents g ON g.id=w.agent_id AND g.tenant_id=w.tenant_id
         JOIN clients c ON c.id=g.client_id AND c.tenant_id=w.tenant_id AND c.suite_customer_id=w.customer_id
@@ -504,12 +504,12 @@ function ai_supervisor_digest_data(PDO $pdo,int $hours,?int $now=null):array
         SELECT w.id AS case_id,w.ticket_id,'opened' AS kind,w.created_at AS event_at
         FROM westy_alert_workflows w WHERE w.tenant_id=? AND w.created_at>? AND w.created_at<=?
         UNION ALL
-        SELECT e.case_id,w.ticket_id,CASE WHEN e.kind='verify' THEN 'resolved' ELSE 'escalated' END AS kind,
+        SELECT w.id,w.ticket_id,CASE WHEN e.kind='verify' THEN 'resolved' ELSE 'escalated' END AS kind,
             MIN(e.occurred_at) AS event_at FROM westy_case_log_entries e JOIN westy_alert_workflows w
-            ON w.tenant_id=e.tenant_id AND w.id=e.case_id WHERE e.tenant_id=? AND (
+            ON w.tenant_id=e.tenant_id AND e.case_id=CAST(w.id AS BINARY) WHERE e.tenant_id=? AND (
                 (e.kind IN ('verify','escalate') AND e.step_key LIKE 'event:%')
                 OR (e.kind='handoff' AND e.step_key LIKE 'handoff:%'))
-            GROUP BY e.case_id,w.ticket_id,CASE WHEN e.kind='verify' THEN 'resolved' ELSE 'escalated' END
+            GROUP BY w.id,w.ticket_id,CASE WHEN e.kind='verify' THEN 'resolved' ELSE 'escalated' END
             HAVING MIN(e.occurred_at)>? AND MIN(e.occurred_at)<=?),
         ranked AS (SELECT events.*,COUNT(*) OVER(PARTITION BY kind) AS total,
             ROW_NUMBER() OVER(PARTITION BY kind ORDER BY event_at DESC,case_id) AS rn FROM events)
@@ -521,13 +521,13 @@ function ai_supervisor_digest_data(PDO $pdo,int $hours,?int $now=null):array
         AND state='delivered' AND verdict='passed' AND updated_at>? AND updated_at<=?",[$tid,$day,$at])->fetchColumn();
     $data['waiting']=tenant_query($pdo,"SELECT p.*,COUNT(*) OVER() AS total FROM (
         SELECT w.id AS case_id,w.ticket_id,(SELECT e.occurred_at FROM westy_case_log_entries e
-            WHERE e.tenant_id=w.tenant_id AND e.case_id=w.id AND e.kind='verify' AND e.step_key LIKE 'event:%'
+            WHERE e.tenant_id=w.tenant_id AND e.case_id=CAST(w.id AS BINARY) AND e.kind='verify' AND e.step_key LIKE 'event:%'
             AND e.evidence_sha256 IS NOT NULL ORDER BY e.seq DESC LIMIT 1) AS proof_at
         FROM westy_alert_workflows w WHERE w.tenant_id=? AND w.remote_state='resolved' AND w.qa_state IS NULL
         AND w.ticket_id>0 AND w.log_sealed_seq IS NOT NULL AND NOT EXISTS(
             SELECT 1 FROM ai_staff_members m WHERE m.tenant_id=w.tenant_id AND m.role_key='supervisor' AND m.id=w.ai_staff_id)
         AND NOT EXISTS(
-            SELECT 1 FROM ai_supervisor_reviews r WHERE r.tenant_id=w.tenant_id AND r.case_id=w.id)
+            SELECT 1 FROM ai_supervisor_reviews r WHERE r.tenant_id=w.tenant_id AND r.case_id=CAST(w.id AS BINARY))
         ) p WHERE p.proof_at>? AND p.proof_at<=? ORDER BY p.proof_at,p.case_id LIMIT 20",
         [$tid,ai_supervisor_at($now-$hours*3600),$at])->fetchAll(PDO::FETCH_ASSOC);
     $data['holds']=tenant_query($pdo,"SELECT h.* FROM (SELECT case_id,ticket_id,reason_code,state,

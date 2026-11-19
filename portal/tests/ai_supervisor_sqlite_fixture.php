@@ -6,8 +6,12 @@ final class S6Sqlite extends PDO
     public int $clock=0;
     public function prepare(string $query,array $options=[]):PDOStatement|false
     {
-        $query=str_replace([' FOR UPDATE','BINARY ','ON DUPLICATE KEY UPDATE retry_count=LEAST(10,retry_count+1)'],
-            ['','','ON CONFLICT(tenant_id,kind,trigger_key) DO UPDATE SET retry_count=MIN(10,retry_count+1)'],$query);
+        $query=strtr($query,[
+            ' FOR UPDATE'=>'',
+            'CAST(? AS BINARY)'=>'(? COLLATE BINARY)',
+            'CAST(w.id AS BINARY)'=>'(w.id COLLATE BINARY)',
+            'ON DUPLICATE KEY UPDATE retry_count=LEAST(10,retry_count+1)'=>'ON CONFLICT(tenant_id,kind,trigger_key) DO UPDATE SET retry_count=MIN(10,retry_count+1)',
+        ]);
         return parent::prepare($query,$options);
     }
     public function exec(string $statement):int|false
