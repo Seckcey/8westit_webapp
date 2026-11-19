@@ -106,6 +106,7 @@ try {
                 if (!$u->fetchColumn()) {
                     westy_diag_session_close($pdo, $tid, $sid, 'error', null);
                     westy_workflow_reconcile($pdo, westy_diag_session_get($pdo, $tid, $sid));
+                    if(function_exists('westy_case_log_lost_retries'))westy_case_log_lost_retries($pdo,$sid,false);
                     continue;
                 }
                 $session = westy_diag_session_get($pdo, $tid, $sid);
@@ -118,11 +119,14 @@ try {
                 // Rotate waiting sessions through the bounded queue so five approvals cannot starve later work.
                 tenant_query($pdo, 'UPDATE westy_alert_workflows SET updated_at=? WHERE tenant_id=? AND session_id=?',
                     [gmdate('Y-m-d H:i:s'), $tid, $sid]);
+                if(function_exists('westy_case_log_lost_retries'))westy_case_log_lost_retries($pdo,$sid,false);
             } catch (Throwable $error) {
                 if ($error instanceof WestyCaseLogTransactionLost) {
                     if ($pdo->inTransaction()) $pdo->rollBack();
-                    fwrite(STDERR, 'Westy will retry session ' . $sid . ' after a work-log lock conflict.' . PHP_EOL);
-                    continue;
+                    if(westy_case_log_lost_retries($pdo,$sid,true)<10){
+                        fwrite(STDERR, 'Westy will retry session ' . $sid . ' after a work-log lock conflict.' . PHP_EOL);
+                        continue;
+                    }
                 }
                 $heldSessions++;
                 try { westy_workflow_hold($pdo, $sid); }

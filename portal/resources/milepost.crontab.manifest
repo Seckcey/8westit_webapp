@@ -4,6 +4,7 @@
 # All listed jobs are checked, including missing/never-started jobs; absence must not silently produce a
 # green check. Re-reconcile with the live scheduler whenever a release adds, removes or reschedules a job.
 # Users, wrappers, log paths and installation state remain the release owner's to verify on the host.
+ai_supervisor|900|*/15 * * * *|portal/cron/ai_supervisor.php; release installs /srv/8west/logs/milepost/ai_supervisor.log
 alerts_dispatch|60|* * * * *|portal/cron/alerts_dispatch.php; verified live 2026-11-17
 automation_run|60|* * * * *|portal/cron/automation_run.php; verified live 2026-11-17
 automation_verify|60|* * * * *|portal/cron/automation_verify.php; verified live 2026-11-17

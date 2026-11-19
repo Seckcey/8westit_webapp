@@ -626,7 +626,7 @@ function westy_case_qa_request(array $w,string $verdict,string $reason,string $e
         'log_sha256'=>$w['log_sha256'],'evidence_sha256'=>$evidence];
 }
 
-/** No production caller in S5. A verdict cannot move ownership, execution or money. */
+/** The Supervisor queues QA against the original sealed proof. */
 function westy_case_qa_enqueue(PDO $pdo,array $w,string $verdict,string $reasonCode): ?bool
 {
     return westy_case_log_atomic($pdo,'qa',static function()use($pdo,$w,$verdict,$reasonCode):bool {
@@ -649,6 +649,28 @@ function westy_case_qa_enqueue(PDO $pdo,array $w,string $verdict,string $reasonC
         tenant_query($pdo,'UPDATE westy_alert_workflows SET qa_state=? WHERE tenant_id=? AND id=?',[$verdict,tenant_require(),$w['id']]);
         return true;
     });
+}
+
+/** The caller owns the session lock. Pre-S6 installations keep their existing retry behavior. */
+function westy_case_log_lost_retries(PDO $pdo,int $sid,bool $lost,?int $now=null):int
+{
+    $tid=tenant_require();
+    $key='session:'.$sid;
+    try{
+        if(!$lost){
+            tenant_query($pdo,"DELETE FROM ai_supervisor_actions WHERE tenant_id=? AND kind='lost_retry' AND trigger_key=?",[$tid,$key]);
+            return 0;
+        }
+        tenant_query($pdo,"INSERT INTO ai_supervisor_actions(tenant_id,kind,trigger_key,detail,retry_count,created_at)
+            VALUES(?,'lost_retry',?,'{}',1,?) ON DUPLICATE KEY UPDATE retry_count=LEAST(10,retry_count+1)",
+            [$tid,$key,gmdate('Y-m-d H:i:s',$now)]);
+        return (int)tenant_query($pdo,"SELECT retry_count FROM ai_supervisor_actions WHERE tenant_id=? AND kind='lost_retry' AND trigger_key=?",
+            [$tid,$key])->fetchColumn();
+    }catch(PDOException $error){
+        if(westy_stop_missing_table($pdo,$error))return 0;
+        error_log('[milepost] case_log_retry_counter_unavailable');
+        return 0;
+    }
 }
 
 /** Read-only view also works for an archived session after the workflow row was reset away. */
