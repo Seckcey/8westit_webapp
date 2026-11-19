@@ -221,7 +221,16 @@ function approve(string $kind,int $id): void {
     $p->prepare("INSERT INTO automation_approval_decisions (tenant_id,subject_type,subject_id,fingerprint,decision) VALUES (1,?,?,?,'approved')")->execute([$kind,$id,$fp]); $p->commit();
 }
 s3_fixture_install($p);
+$standingOnly=in_array('--standing',$argv,true);
+if ($standingOnly || in_array('--standing-off',$argv,true) || in_array('--standing-empty',$argv,true)) {
+    mp_test_execute_sql_file($p,mp_test_migration('2026-11-20_standing_script_approval.sql'));
+    if (!in_array('--standing-empty',$argv,true)) {
+        require_once __DIR__.'/repair_standing_fixture.php';
+        repair_test_set_standing($p,$standingOnly?'medium':'off',0);
+    }
+}
 foreach(['script','automation','schedule','assistant'] as $kind){
+    if ($standingOnly && $kind!=='assistant') continue;
     if($kind==='assistant'&&defined('WESTY_REAL_TENANT_AI_TEST'))continue;
     approve($kind,1);
 }

@@ -321,6 +321,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'ai_script_save'        => 'Saved a script that Westy drafted',
     'westy_recipe_override' => 'Changed a built-in fix setting',
     'standing_approval_set' => 'Changed the built-in scripts approval policy',
+    'standing_approval_used' => 'Used the built-in scripts approval policy',
     'catalog_import'        => 'Added scripts from the catalog',
     'playbook_add'          => 'Added a ready-made fix to the script library',
     'community_script_publish'  => 'Shared a script in the shared script library',

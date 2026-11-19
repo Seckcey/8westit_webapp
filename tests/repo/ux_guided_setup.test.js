@@ -127,7 +127,8 @@ test('re-saving a fix you already have is a signpost, never a dead end', () => {
   assert.match(block, /strcasecmp\(\(string\)\(\$s0\['name'\] \?\? ''\), \(string\)\$tpl\['name'\]\) === 0/,
     'the handler must find the existing script by name first');
   // The four truthful branches, each naming the next click:
-  assert.match(block, /is already saved and already working/, 'a fully-working duplicate must say nothing-to-do');
+  assert.match(block, /automation_approval_can_enable\(\$kind, \$use\[3\]\)[^]*if \(!\$gate\['ok'\]\)[^]*scheduled_scripts_enabled\(\) : automation_enabled\(\)[^]*Its current approvals are in place/);
+  assert.doesNotMatch(block, /already working/i, 'a switch and approvals alone do not prove successful execution');
   assert.match(block, /is turned off — the Setting-up bar will walk you to the switch/,
     'a disabled user item must route the walk to ITS switch');
   assert.match(block, /is already saved and approved\. Next: put it on a timer/,

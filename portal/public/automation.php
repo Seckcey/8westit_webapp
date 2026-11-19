@@ -70,7 +70,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             if ($sid > 0) {
                 $r = schedule_set_enabled($sid, $on);
                 if ($r['ok'] && !empty($r['changed'])) {
-                    audit((int)$user['id'], null, 'schedule_toggle', 'schedule#' . $sid . ($on ? ' enabled' : ' disabled'));
+                    $source = isset($r['standing_approval']) ? ' approval=standing_policy rev=' . (int)$r['standing_approval']['revision'] : '';
+                    audit((int)$user['id'], null, 'schedule_toggle', 'schedule#' . $sid . ($on ? ' enabled' : ' disabled') . $source);
                     $_SESSION['mp_flash'] = ['ok', $on ? 'Schedule turned on.' : 'Schedule turned off.'];
                 } elseif ($r['ok']) {
                     $_SESSION['mp_flash'] = ['ok', $on ? 'Schedule was already on. No change was made.' : 'Schedule was already off. No change was made.'];
@@ -104,7 +105,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             if ($aid > 0) {
                 $r = automation_set_enabled($aid, $on);
                 if ($r['ok'] && !empty($r['changed'])) {
-                    audit((int)$user['id'], null, 'automation_toggle', 'automation#' . $aid . ($on ? ' enabled' : ' disabled'));
+                    $source = isset($r['standing_approval']) ? ' approval=standing_policy rev=' . (int)$r['standing_approval']['revision'] : '';
+                    audit((int)$user['id'], null, 'automation_toggle', 'automation#' . $aid . ($on ? ' enabled' : ' disabled') . $source);
                     $_SESSION['mp_flash'] = ['ok', $on ? 'Alert-triggered fix turned on.' : 'Alert-triggered fix turned off.'];
                 } elseif ($r['ok']) {
                     $_SESSION['mp_flash'] = ['ok', $on ? 'Alert-triggered fix was already on. No change was made.' : 'Alert-triggered fix was already off. No change was made.'];
@@ -130,7 +132,18 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                     foreach (schedules_list() as $sc0) { if ((int)($sc0['script_id'] ?? 0) === $xid) { $use = ['schedule', (string)($sc0['name'] ?? ''), !empty($sc0['is_enabled']), (int)$sc0['id']]; break; } }
                     if ($use === null) { foreach (automations_list() as $au0) { if ((int)($au0['script_id'] ?? 0) === $xid) { $use = ['alert-triggered fix', (string)($au0['name'] ?? ''), !empty($au0['is_enabled']), (int)$au0['id']]; break; } } }
                     if ($use !== null && $use[2]) {
-                        $_SESSION['mp_flash'] = ['ok', '"' . $tpl['name'] . '" is already saved and already working — the ' . $use[0] . ' "' . ($use[1] !== '' ? $use[1] : ('#' . $use[3])) . '" that uses it is on. Nothing to do.'];
+                        $kind = $use[0] === 'schedule' ? 'schedule' : 'automation';
+                        $gate = automation_approval_can_enable($kind, $use[3]);
+                        $message = '"' . $tpl['name'] . '" is already saved. The ' . $use[0] . ' that uses it is switched on.';
+                        if (!$gate['ok']) {
+                            $message .= ' Its approval requirements are not met. Review it on the Approvals page.';
+                            mp_guide_set($kind, $use[3]);
+                        } elseif (!($kind === 'schedule' ? scheduled_scripts_enabled() : automation_enabled())) {
+                            $message .= ' Its server switch is off.';
+                        } else {
+                            $message .= ' Its current approvals are in place.';
+                        }
+                        $_SESSION['mp_flash'] = ['ok', $message];
                     } elseif ($use !== null) {
                         $_SESSION['mp_flash'] = ['ok', '"' . $tpl['name'] . '" is already saved. The ' . $use[0] . ' "' . ($use[1] !== '' ? $use[1] : ('#' . $use[3])) . '" that uses it is turned off — the Setting-up bar will walk you to the switch.'];
                         mp_guide_set($use[0] === 'schedule' ? 'schedule' : 'automation', $use[3]);
@@ -315,15 +328,13 @@ $fmtCadence = static function (array $s) use ($DAYS): string {
 // the referenced script is rejected/unreviewed/stale/AI-blocked/missing/malformed/unavailable. A script reports
 // its own state. Only "Approved" is positive; every other state fails closed. It NEVER means "safe", "healthy",
 // "activated", or "production-ready".
-$approvalStateOf = static function (string $kind, int $id): string {
+$approvalBadge = static function (string $kind, int $id) use ($isAdmin): string {
     $info = automation_approval_state($kind, $id);
-    return $kind === 'script'
+    $state = $kind === 'script'
         ? (string)$info['state']
         : automation_approval_effective_state((string)$info['state'], (string)$info['script_state']);
-};
-$approvalBadge = static function (string $state, string $kind = '', int $id = 0) use ($isAdmin): string {
     $cls = $state === MP_APPROVAL_APPROVED ? 'tag-st-resolved' : ($state === MP_APPROVAL_REJECTED ? 'tag-st-open' : 'tag-st-acked');
-    $badge = '<span class="tag ' . e($cls) . '" title="Approval of the version it is now">' . e(automation_approval_label($state)) . '</span>';
+    $badge = '<span class="tag ' . e($cls) . '" title="Approval of the version it is now">' . e(automation_approval_label($state, $info['standing_approval']['item'] ?? null)) . '</span>';
     // UX sweep (founder directive 2026-07-29): a state message is a dead end unless it tells you the next
     // click — anything not Approved links straight to its OWN review panel on the Approvals page (the
     // anchor opens that panel's review fold and rings it), so the next click is visible, not implied.
@@ -359,8 +370,14 @@ $rowStatus = static function (string $kind, int $id, bool $on, bool $gateOn, int
     $own  = (string)$info['state'];
     $scr  = (string)$info['script_state'];
     $eff  = automation_approval_effective_state($own, $scr);
+    $approval = '';
+    if (isset($info['standing_approval'])) {
+        $sources = $info['standing_approval'];
+        $scope = $sources['item'] !== 'standing' ? ' (script only)' : ($sources['script'] !== 'standing' ? ' (fix only)' : '');
+        $approval = automation_approval_label(MP_APPROVAL_APPROVED, 'standing') . $scope . '.';
+    }
     $st   = static fn (string $key, string $label, string $cls, string $why, bool $review = false): array
-        => ['key' => $key, 'label' => $label, 'cls' => $cls, 'why' => $why, 'review' => $review];
+        => ['key' => $key, 'label' => $label, 'cls' => $cls, 'why' => trim($why . ' ' . $approval), 'review' => $review];
     $butOn = $on ? ' It is switched on, but it will not run.' : '';
     if ($hard !== '') return $st('cannot', 'Cannot run', 'tag-st-open', $hard . $butOn);
     if ($eff !== MP_APPROVAL_APPROVED) {
@@ -376,7 +393,7 @@ $rowStatus = static function (string $kind, int $id, bool $on, bool $gateOn, int
         if ($side === MP_APPROVAL_STALE)         $why = $mine ? 'It changed after it was approved.' : 'Its script changed after it was approved.';
         elseif ($side === MP_APPROVAL_AI_REVIEW) $why = 'Its script was drafted by the assistant and has not passed its own review yet.';
         else                                     $why = $mine ? 'Nobody has approved this version yet.' : 'Its script is not approved yet.';
-        return $st('waiting', 'Waiting for approval', 'tag-st-acked', $why . ($on ? ' It is switched on, but it will not run until then.' : ''), true);
+        return $st('waiting', 'Waiting for approval', 'tag-st-acked', $info['policy_note'] ?? ($why . ($on ? ' It is switched on, but it will not run until then.' : '')), true);
     }
     if (!$on) return $st('off', 'Off', '', '');
     if ($targets === 0) return $st('cannot', 'Cannot run', 'tag-st-open', 'It applies to no computer: the ones it was aimed at are archived or gone. It is switched on.');
@@ -638,7 +655,7 @@ if ($mpGuide): ?>
       <tbody>
       <?php foreach ($scripts as $s): ?>
         <tr>
-          <td><b><?= e($s['name']) ?></b> <?= $approvalBadge($approvalStateOf('script', (int)$s['id']), 'script', (int)$s['id']) ?></td>
+          <td><b><?= e($s['name']) ?></b> <?= $approvalBadge('script', (int)$s['id']) ?></td>
           <td class="muted small" data-label="Type"><?= e(['powershell' => 'PowerShell', 'cmd' => 'Command Prompt', 'bash' => 'Bash'][(string)$s['language']] ?? (string)$s['language']) ?></td>
           <td class="muted small"><?= e(['low' => 'Low risk', 'medium' => 'Medium risk', 'high' => 'High risk'][(string)($s['risk_level'] ?? '')] ?? 'Risk not set') ?></td>
           <td class="muted small mp-vl"><?= e($s['description']) ?></td>
@@ -813,7 +830,7 @@ if ($mpGuide): ?>
   </ul>
   <?php endif; ?>
   <div class="mp-panel-sub"><?= e('This panel is informational only. It reports the current state and changes nothing: it enables no feature, queues no work, and contacts no AI provider. A switch being on is an operational state — it is not the same as reviewed and approved for production.') ?></div>
-  <div class="mp-panel-sub"><?= e('Version-bound approval enforcement is installed in code. Before a schedule or alert-triggered fix can be turned on or run on its own, its exact current revision must be production-approved on the Automation Approvals page. Background dispatchers re-check that approval before every run. Approval is one prerequisite, and the master switches remain separate release controls. Reading this report changes no approvals or switch settings.') ?></div>
+  <div class="mp-panel-sub"><?= e('Version-bound approval enforcement is installed in code. Before a scheduled task or alert-triggered fix can be turned on or run on its own, the task or fix and its script must have current approval. The built-in scripts policy can approve an exact built-in script and its matching alert-triggered fix. Scheduled tasks need their own approval. Background dispatchers re-check that approval before every run. Approval is one prerequisite, and the master switches remain separate release controls. Reading this report changes no approvals or switch settings.') ?></div>
   <table class="grid mini fx-cardrows" style="margin-top:10px">
     <thead><tr><th>Automation surface</th><th>Readiness</th><th>What this means</th></tr></thead>
     <tbody>

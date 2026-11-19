@@ -247,6 +247,9 @@ function westy_admin_action_run(PDO $pdo, array $admin, string $key, array $args
                 $message = 'Open Scripts and fixes to turn on "' . $row['name'] . '".';
                 foreach (['subject_state'=>'This item','script_state'=>'Its script'] as $field=>$label) {
                     if ($gate[$field] !== 'approved') $message .= ' ' . $label . ' needs review on Approvals (' . automation_approval_label($gate[$field]) . ').';
+                    elseif (($gate['standing_approval'][$field === 'subject_state' ? 'item' : 'script'] ?? null) === 'standing') {
+                        $message .= ' ' . $label . ': ' . automation_approval_label($gate[$field], 'standing') . '.';
+                    }
                 }
                 throw new WestySettingsRefused('manual_enable', $message);
             }
@@ -294,7 +297,8 @@ function westy_admin_list(PDO $pdo, string $key): array
             $text = $entry['name'] . ' (' . $entry['key'] . ')';
             if ($match['row'] && in_array($match['status'], ['up_to_date','differs','legacy_exact'], true)) {
                 $id = (int)$match['row']['id'];
-                $text .= ' #' . $id . ', ' . automation_approval_label(automation_approval_state('script',$id)['state']);
+                $state = automation_approval_state('script', $id);
+                $text .= ' #' . $id . ', ' . automation_approval_label($state['state'], $state['standing_approval']['script'] ?? null);
             } else {
                 $text .= $match['status'] === 'not_imported' ? ', available to import' : ', library conflict';
             }
@@ -311,8 +315,8 @@ function westy_admin_list(PDO $pdo, string $key): array
             $name = $row['name'] . ' (#' . (int)$row['id'] . ')';
             if (isset($row['is_enabled'])) {
                 $state = automation_approval_state($key === 'list_schedules' ? 'schedule' : 'automation', (int)$row['id']);
-                $name .= ($row['is_enabled'] ? ', on' : ', off') . ', ' . automation_approval_label($state['state'])
-                    . ', script: ' . automation_approval_label($state['script_state']);
+                $name .= ($row['is_enabled'] ? ', on' : ', off') . ', ' . automation_approval_label($state['state'], $state['standing_approval']['item'] ?? null)
+                    . ', script: ' . automation_approval_label($state['script_state'], $state['standing_approval']['script'] ?? null);
             }
             $names[] = $name;
         }
@@ -384,7 +388,7 @@ function westy_admin_save_rule(PDO $pdo, string $key, array $args, array $ctx): 
     $before = $row['name'] ?? null;
     $policy = null;
     if ($row) {
-        if ((int)$row['is_enabled'] === 1) {
+        if ((int)$row['is_enabled'] !== 0) {
             throw new WestySettingsRefused('rename_enabled', '"' . $before . '" is turned on. Rename it in Scripts and fixes; it will need approval again afterwards.');
         }
         if ($before === $args['name']) throw new WestySettingsRefused('unchanged','The item already has that name.');

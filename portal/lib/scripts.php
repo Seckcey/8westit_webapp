@@ -523,5 +523,5 @@ function schedule_set_enabled(int $id, bool $on): array
         $error = schedule_print_check_cadence_note((string)$ctx['script']['body'], $ctx['subject']);
         if ($error !== null) return ['ok' => false, 'changed' => false, 'error' => $error];
         return mp_set_row_enabled('script_schedules', (int)$ctx['subject']['id'], true);
-    });
+    }, true);
 }

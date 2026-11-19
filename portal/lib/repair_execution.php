@@ -249,7 +249,7 @@ function repair_execution_reserve(PDO $pdo, int $agentId, int $jobId, string $pa
     if($reservationRun!==null&&(!is_int($reservationRun)||$reservationRun<1))throw new RuntimeException('Invalid automation origin');
     $agentQuery=$pdo->prepare('SELECT * FROM agents WHERE id=? AND tenant_id=? FOR UPDATE');
     $agentQuery->execute([$agentId,tenant_require()]);
-    if (!repair_execution_authorized($pdo,$snapshot,['id'=>$jobId,'agent_id'=>$agentId,'job_type'=>$jobType,'payload'=>$payload],$agentQuery->fetch(PDO::FETCH_ASSOC),$reservationRun)) throw new RuntimeException('Execution authority changed before queueing');
+    if (!repair_execution_authorized($pdo,$snapshot,['id'=>$jobId,'agent_id'=>$agentId,'job_type'=>$jobType,'payload'=>$payload],$agentQuery->fetch(PDO::FETCH_ASSOC),$reservationRun,null,$standingUse)) throw new RuntimeException('Execution authority changed before queueing');
     ai_staff_insert($pdo, 'INSERT INTO repair_executions
         (tenant_id,agent_id,client_id,customer_id,job_id,owner_token,owner_kind,subject_id,session_id,script_sha256,approval_fingerprint,expires_at)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
@@ -261,6 +261,7 @@ function repair_execution_reserve(PDO $pdo, int $agentId, int $jobId, string $pa
     if ($kind!=='rollback') westy_queue_bind_execution($pdo,$context,$jobId,$payload);
     ai_staff_execution_event($pdo,$snapshot+['tenant_id'=>tenant_require(),'agent_id'=>$agentId,'generation'=>$generation,
         'ai_staff_id'=>ai_staff_stamp($pdo,tenant_require())],'reserved');
+    if ($standingUse !== null) automation_standing_audit_use($pdo, $agentId, $standingUse);
 }
 
 /** Current locking reads: a repeatable-read snapshot cannot preserve a revoked staff permission. */
@@ -409,24 +410,31 @@ function repair_execution_rollback_material(PDO $pdo,int $agentId,int $sid,int $
     $captured=westy_repair_prestate_parse($recipe,$rule,$origin['output']);
     if ($captured['state']!=='captured' || !hash_equals($captured['sha256'],$r['prestate_sha256'])) return ['reason'=>'prestate_not_recorded'];
 
+    // Lock the originating subject before either script, like the normal approval gates.
+    $automation=mp_lock_row($pdo,'automations',(int)$origin['automation_id']);
+    $fix=$automation?mp_lock_row($pdo,'scripts',(int)$automation['script_id']):null;
     $scripts=tenant_query($pdo,'SELECT * FROM scripts WHERE tenant_id=? AND catalog_key=? ORDER BY id LIMIT 2 FOR UPDATE',
         [$tid,$undo['key']])->fetchAll(PDO::FETCH_ASSOC);
     $script=$scripts[0]??null;
     if (count($scripts)!==1 || $script['catalog_key']!==$undo['key'] || !hash_equals($script['body'],$undo['body'])
-        || $script['language']!=='powershell' || $script['platform']!=='powershell'
-        || automation_approval_script_state($script,mp_lock_decisions($pdo,'script',(int)$script['id']))!==MP_APPROVAL_APPROVED)
+        || $script['language']!=='powershell' || $script['platform']!=='powershell')
         return ['reason'=>'undo_not_approved'];
     // Keep the original automation's approval, scope and switch. No fresh-alert, cooldown,
     // first-fix count, circuit or restart-window check applies to restoring the previous state.
-    $automation=mp_lock_row($pdo,'automations',(int)$origin['automation_id']);
-    $fix=$automation?mp_lock_row($pdo,'scripts',(int)$automation['script_id']):null;
+    $itemDecisions = $automation ? mp_lock_decisions($pdo, 'automation', (int)$automation['id']) : null;
+    $fixDecisions = $fix ? mp_lock_decisions($pdo, 'script', (int)$fix['id']) : null;
+    $undoDecisions = mp_lock_decisions($pdo, 'script', (int)$script['id']);
+    $standing = automation_standing_read($pdo, true);
+    if (automation_approval_script_state($script, $undoDecisions, $standing, $undoSource) !== MP_APPROVAL_APPROVED) {
+        return ['reason'=>'undo_not_approved'];
+    }
     if (!$fix || $fix['catalog_key']!==$recipe['catalog_key'] || !hash_equals($origin['script_sha256'],hash('sha256',$fix['body']))) return $changed;
     $contract=automation_v2_contract($automation,$fix);
     if (empty($contract['ok']) || $contract['mode']!=='v2' || !is_array($contract['policy'])) return $changed;
+    $states = automation_approval_material_states('automation', $automation, $fix, $itemDecisions, $fixDecisions, $standing);
     if (!automation_enabled() || empty($automation['is_enabled']) || !self_healing_v2_scope_matches($automation,$agent)
         || !hash_equals($origin['approval_fingerprint'],mp_locked_fingerprint('automation',$automation,$fix))
-        || automation_approval_subject_state('automation',$automation,$fix,mp_lock_decisions($pdo,'automation',(int)$automation['id']))!==MP_APPROVAL_APPROVED
-        || automation_approval_script_state($fix,mp_lock_decisions($pdo,'script',(int)$fix['id']))!==MP_APPROVAL_APPROVED) return $denied;
+        || $states['subject_state'] !== MP_APPROVAL_APPROVED || $states['script_state'] !== MP_APPROVAL_APPROVED) return $denied;
     $windows=tenant_query($pdo,'SELECT * FROM maintenance_windows WHERE tenant_id=? AND is_enabled=1 FOR UPDATE',[$tid])->fetchAll(PDO::FETCH_ASSOC);
     $now=time();
     foreach ($windows as $window) if (self_healing_v2_scope_matches($window,$agent) && self_healing_v2_window_active($window,$now)) return $denied;
@@ -455,18 +463,27 @@ function repair_execution_rollback_material(PDO $pdo,int $agentId,int $sid,int $
     $actor=ai_staff_current();
     if (!$actor || $actor['role_key']!=='l1_tech' || (int)$s['ai_staff_id']!==(int)$actor['id']
         || ($delivery && (int)$receipt['ai_staff_id']!==(int)$actor['id'])) return $denied;
-    return ['body'=>$undo['body'],'fingerprint'=>automation_approval_script_fingerprint($script)];
+    $material = ['body'=>$undo['body'],'fingerprint'=>automation_approval_script_fingerprint($script)];
+    if ($undoSource === 'standing' || ($states['standing_approval']['item'] ?? null) === 'standing') {
+        $material['standing_approval'] = ['kind'=>'automation', 'subject_id'=>(int)$automation['id'], 'script_id'=>(int)$script['id'],
+            'item'=>$states['standing_approval']['item'] ?? 'person', 'script'=>$undoSource, 'revision'=>(int)$standing['revision']];
+    } elseif (isset($states['standing_approval'])) {
+        // The only policy contribution is the original fix script. Identify the script whose approval was used.
+        $material['standing_approval'] = $states['standing_approval'];
+    }
+    return $material;
 }
 
 /** Current exact approval and scope; the saved body is never replaced by a newer script. */
-function repair_execution_authorized(PDO $pdo, array $r, array $job, array $agent,?int $reservationRun=null,?int $printDeliveryAt=null): bool
+function repair_execution_authorized(PDO $pdo, array $r, array $job, array $agent,?int $reservationRun=null,?int $printDeliveryAt=null,?array &$standingUse=null): bool
 {
-    return repair_execution_check_authority($pdo,$r,$job,$agent,$reservationRun,$printDeliveryAt,null);
+    return repair_execution_check_authority($pdo,$r,$job,$agent,$reservationRun,$printDeliveryAt,null,$standingUse);
 }
 
 /** Only the reconciler supplies a service run. Queue approval proves its completed job from storage. */
-function repair_execution_check_authority(PDO $pdo,array $r,array $job,array $agent,?int $reservationRun,?int $printDeliveryAt,?int $serviceObservationRun): bool
+function repair_execution_check_authority(PDO $pdo,array $r,array $job,array $agent,?int $reservationRun,?int $printDeliveryAt,?int $serviceObservationRun,?array &$standingUse=null): bool
 {
+    $standingUse = null;
     if (script_runs_job_is_linked($pdo, (int)($job['id'] ?? 0), (int)$agent['id'])) {
         if ($serviceObservationRun !== null) return false;
         if (!class_exists('ScriptRunAdmission', false) || ScriptRunAdmission::current($pdo) === null) return false;
@@ -498,9 +515,14 @@ function repair_execution_check_authority(PDO $pdo,array $r,array $job,array $ag
     if ($kind==='rollback') {
         if (empty($r['session_id']) || (int)$r['job_id']!==(int)$job['id'] || ($job['job_type']??'powershell')!=='powershell') return false;
         try { $material=repair_execution_rollback_material($pdo,(int)$agent['id'],(int)$r['session_id'],(int)$r['subject_id'],$r); }
-        catch (Throwable $e) { if (westy_stop_retryable_database_error($e)) throw $e; return false; }
-        return isset($material['body']) && hash_equals($material['body'],(string)$job['payload'])
-            && hash_equals($material['fingerprint'],(string)$r['approval_fingerprint']);
+        catch (Throwable $e) {
+            if (westy_stop_retryable_database_error($e) || automation_standing_transient_error($e)) throw $e;
+            return false;
+        }
+        if (!isset($material['body']) || !hash_equals($material['body'], (string)$job['payload'])
+            || !hash_equals($material['fingerprint'], (string)$r['approval_fingerprint'])) return false;
+        $standingUse = $material['standing_approval'] ?? null;
+        return true;
     }
     if($kind==='operator'&&($r['subject_id']??null)!==null){
         require_once __DIR__.'/manual_admin_commands.php';
@@ -521,10 +543,13 @@ function repair_execution_check_authority(PDO $pdo,array $r,array $job,array $ag
         if (!$subject || empty($subject['is_enabled']) || !($kind==='automation'?automation_enabled():scheduled_scripts_enabled())) return false;
         $script=mp_lock_row($pdo,'scripts',(int)$subject['script_id']);
         if (!$script || !hash_equals($r['script_sha256'],hash('sha256',$script['body']))
-            || !hash_equals((string)$r['approval_fingerprint'],mp_locked_fingerprint($kind,$subject,$script))
-            || automation_approval_subject_state($kind,$subject,$script,mp_lock_decisions($pdo,$kind,(int)$subject['id']))!==MP_APPROVAL_APPROVED
-            || automation_approval_script_state($script,mp_lock_decisions($pdo,'script',(int)$script['id']))!==MP_APPROVAL_APPROVED
-            || !self_healing_v2_scope_matches($subject,$agent)) return false;
+            || !hash_equals((string)$r['approval_fingerprint'],mp_locked_fingerprint($kind,$subject,$script))) return false;
+        $itemDecisions = mp_lock_decisions($pdo, $kind, (int)$subject['id']);
+        $scriptDecisions = mp_lock_decisions($pdo, 'script', (int)$script['id']);
+        $standing = automation_standing_read($pdo, true);
+        $states = automation_approval_material_states($kind, $subject, $script, $itemDecisions, $scriptDecisions, $standing);
+        if ($states['subject_state'] !== MP_APPROVAL_APPROVED || $states['script_state'] !== MP_APPROVAL_APPROVED
+            || !self_healing_v2_scope_matches($subject, $agent)) return false;
         $windows=tenant_query($pdo,'SELECT * FROM maintenance_windows WHERE tenant_id=? AND is_enabled=1 FOR UPDATE',[tenant_require()])->fetchAll(PDO::FETCH_ASSOC);
         foreach ($windows as $window) if (self_healing_v2_scope_matches($window,$agent) && self_healing_v2_window_active($window,time())) return false;
         // A schedule has no originating alert. An automation has exactly one
@@ -553,6 +578,7 @@ function repair_execution_check_authority(PDO $pdo,array $r,array $job,array $ag
         }
         if ($kind==='automation' && !westy_repair_authority($pdo,(int)$s['id'],$subject,$script,false,(int)$job['id'],$printDeliveryAt)) return false;
     }
+    $standingUse = $states['standing_approval'] ?? null;
     return true;
 }
 

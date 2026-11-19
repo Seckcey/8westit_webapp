@@ -3,6 +3,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/automation_standing_fixture.php';
 require_once __DIR__ . '/sql_file.php';
+require_once __DIR__ . '/automation_standing_race_cases.php';
 
 $host = getenv('MILEPOST_TEST_DB_HOST');
 $base = (string)getenv('MILEPOST_TEST_DB_NAME');
@@ -12,6 +13,12 @@ $dsn = 'mysql:host=' . $host . ';port=' . (getenv('MILEPOST_TEST_DB_PORT') ?: 33
 $connect = static fn(string $database = ''): PDO => new PDO($dsn . ($database === '' ? '' : ';dbname=' . $database),
     getenv('MILEPOST_TEST_DB_USER'), getenv('MILEPOST_TEST_DB_PASS') ?: '',
     [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC, PDO::ATTR_EMULATE_PREPARES => false]);
+if (($argv[1] ?? '') === 'request') {
+    $schema = $argv[2] ?? '';
+    if (!preg_match('/\A'.preg_quote($base, '/').'_standing_[a-f0-9]{8}\z/D', $schema)) exit(2);
+    standing_race_request($connect($schema), $argv[3], (int)$argv[4], $argv[5] === 'first');
+    exit;
+}
 $schema = $base . '_standing_' . bin2hex(random_bytes(4));
 $server = $connect();
 $server->exec("CREATE DATABASE `$schema` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci");
@@ -65,6 +72,16 @@ try {
     wa_check((int)$writer->query("SELECT COUNT(*) FROM audit_log WHERE action='standing_approval_set' AND actor_type='user' AND user_id=1")->fetchColumn() === 3,
         'one human policy audit per committed save');
     wa_check(wa_approvals($writer) === $before, 'personal decision history is identical');
+    $writer->beginTransaction();
+    $writer->query('SELECT tenant_id FROM automation_standing_policy WHERE tenant_id=1 FOR UPDATE')->fetchColumn();
+    $reader->exec('SET SESSION innodb_lock_wait_timeout=1');
+    $reader->beginTransaction();
+    $timedOut = false;
+    try { automation_standing_read($reader, true); }
+    catch (PDOException $error) { $timedOut = (int)$error->errorInfo[1] === 1205; }
+    wa_check($timedOut && $reader->inTransaction(), 'a policy lock timeout propagates while the transaction remains open');
+    $reader->rollBack(); $writer->rollBack();
+    standing_race_cases($writer, $schema);
     echo 'PASS ', $GLOBALS['wa_checks'], " MySQL standing policy checks\n";
 } finally {
     if (isset($reader) && $reader->inTransaction()) $reader->rollBack();

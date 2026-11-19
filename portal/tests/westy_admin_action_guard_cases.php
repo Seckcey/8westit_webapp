@@ -157,6 +157,19 @@ foreach ([
 ] as $case=>[$text,$pasted]) {
     wa_check(westy_admin_message_is_pasted($text) === $pasted, 'pasted message rule: '.$case);
 }
+foreach ([...range(0, 31), ...range(127, 159), 0x2028, 0x2029] as $code) {
+    wa_check(westy_admin_message_is_pasted('Rename' . mb_chr($code, 'UTF-8') . 'Disk watch') === ($code !== 9),
+        'paste check for code point ' . $code);
+}
+wa_check(westy_admin_message_is_pasted("Rename \xC3\x28"), 'invalid UTF-8 is pasted');
+foreach ([['"', '"'], ['“', '”'], ["'", "'"], ['‘', '’'], ['«', '»'], ['‹', '›']] as [$open, $close]) {
+    wa_check(westy_admin_message_is_pasted('Rename (' . $open . str_repeat('é', 81) . $close . ').'), 'long quotation ' . $open);
+    wa_check(!westy_admin_message_is_pasted('Rename ' . $open . 'Desk watch' . $close . ' please'), 'short quoted name ' . $open);
+    wa_check(!westy_admin_message_is_pasted($open . str_repeat('é', 80) . $close), 'exactly 80 characters ' . $open);
+}
+$sentence = str_pad("Frank's team and Robin’s team don't need to rename the saved rule ", 190, 'today ');
+wa_check(!westy_admin_message_is_pasted($sentence . "and won't."), 'apostrophes in 200 characters of plain prose');
+wa_check(westy_admin_message_is_pasted("'Frank's " . str_repeat('word ', 16) . "rule'."), 'an apostrophe inside a quoted span is not its end');
 foreach ([
     [true,['enable','enabled','turn on','switch on','TURN   ON']],
     [false,['disable','disabled','turn off','switch off','SWITCH   OFF']],

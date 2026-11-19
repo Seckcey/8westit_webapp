@@ -115,11 +115,12 @@ function boot() {
   return { els, log, requests, replies, ask, settle };
 }
 
-test('Enter submits the original chat text with its line breaks', async () => {
+for (const submitMethod of ['requestSubmit', 'button click']) test('Enter preserves line breaks using ' + submitMethod, async () => {
   const { els, requests, replies, settle } = boot();
   const form = els['westy-form'];
   const input = els['westy-input'];
-  form.requestSubmit = () => form.fire('submit');
+  if (submitMethod === 'requestSubmit') form.requestSubmit = () => form.fire('submit');
+  else els['westy-send'].click = () => form.fire('submit');
   const message = '\nHi support,\nturn off automation Disk watch\nThanks, Robin\n';
   input.value = message;
   const keydown = (event) => {

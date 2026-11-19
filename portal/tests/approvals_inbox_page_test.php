@@ -59,7 +59,20 @@ const MP_APPROVAL_MISSING_REFERENCE = 'missing_reference';
 const MP_APPROVAL_AI_REVIEW = 'ai_review_required';
 const MP_APPROVAL_STORAGE = 'storage_unavailable';
 const MP_APPROVAL_MALFORMED = 'malformed';
-function automation_approval_label(string $state): string {
+function automation_approval_display_policy(): ?array { return $GLOBALS['fx']['policy'] ?? null; }
+function automation_standing_ceiling(?array $policy): ?string { return empty($policy['enabled']) ? null : $policy['max_risk']; }
+function db(): object { return new stdClass; }
+function tenant_require(): int { return 1; }
+function tenant_query(object $pdo,string $sql,array $params): object {
+    if ($params !== [1,7] || !str_contains($sql,'SELECT username FROM users WHERE tenant_id=? AND id=?')) throw new LogicException('Unexpected setter lookup');
+    return new class { public function fetchColumn(): string { return 'Synthetic administrator'; } };
+}
+function mp_builtin_script_catalog(): array { return []; }
+function automation_standing_covers_script(array $script, array $policy, array $catalog): bool {
+    return ($script['fixture_risk'] ?? '') === 'low' || (($script['fixture_risk'] ?? '') === 'medium' && $policy['max_risk'] === 'medium');
+}
+function automation_approval_label(string $state, ?string $source=null): string {
+    if ($state === 'approved' && $source === 'standing') return 'Approved by the built-in scripts policy';
     return ['approved' => 'Approved', 'rejected' => 'Rejected', 'unreviewed' => 'Not reviewed', 'stale' => 'Changed since approval',
             'missing_reference' => 'Reference missing', 'ai_review_required' => 'AI review required',
             'storage_unavailable' => 'Approval status unavailable', 'malformed' => 'Cannot be validated'][$state] ?? 'Unknown';
@@ -80,7 +93,8 @@ function automation_approval_review_context(string $kind, int $id): array {
     $scriptState = $script === null ? 'missing_reference' : (string)$script['state'];
     return ['ok' => true, 'kind' => $kind, 'id' => $id, 'subject' => $row, 'script' => $script, 'fingerprint' => (string)$row['fp'],
             'subject_state' => (string)$row['state'], 'script_state' => $scriptState,
-            'effective_state' => automation_approval_effective_state((string)$row['state'], $scriptState), 'history' => $row['history'] ?? []];
+            'effective_state' => automation_approval_effective_state((string)$row['state'], $scriptState), 'history' => $row['history'] ?? []]
+        + array_intersect_key($row, ['standing_approval'=>true, 'policy_note'=>true]);
 }
 function automation_approval_record(...$args): array { throw new LogicException('This test never posts a decision'); }
 function mp_approval_success_flash(...$args): string { return ''; }
@@ -164,7 +178,7 @@ $forms = static function (string $html): array {
         $field = static fn (string $name): string => preg_match('/name="' . $name . '" value="([^"]*)"/', $f, $x) === 1 ? $x[1] : '';
         return ['action' => $field('action'), 'type' => $field('subject_type'), 'id' => $field('subject_id'), 'token' => $field('review_token'),
                 'csrf' => $field('csrf'), 'note' => preg_match('/<input name="note"/', $f) === 1, 'required' => str_contains($f, '<input name="note" maxlength="500" required>')];
-    }, $m[1]);
+    }, array_values(array_filter($m[1], static fn(string $f): bool => !str_contains($f, 'value="save_builtin_policy"'))));
 };
 /** One card or row, by its anchor. */
 $item = static function (string $html, string $anchor): string {
@@ -178,6 +192,8 @@ $tabOn = static fn (string $html): string => preg_match('/<a class="seg-btn is-o
 /* ── Waiting for you: the default view. ── */
 $r = $run();
 $h = $r['html'];
+inbox_check(substr_count($h, 'value="save_builtin_policy"') === 1 && str_contains($h, 'name="coverage" value="off" checked')
+    && str_contains($h, 'name="policy_revision" value="0"'), 'one separate policy form starts Off at revision zero');
 inbox_check($r['title'] === 'Automation Approvals' && str_contains($h, '<h1>Automation Approvals</h1>'), 'The page keeps its name');
 inbox_check(str_contains($h, '<div class="page-head"><div class="page-head-copy"><nav class="mp-crumbs" aria-label="Breadcrumb"><ol><li><a href="automation.php">Scripts and fixes</a></li></ol></nav><h1>Automation Approvals</h1><p class="page-sub">Nothing runs by itself until someone approves the exact version shown here.')
     && substr_count($h, 'Back to Scripts and fixes') <= 1,
@@ -322,4 +338,21 @@ $mine = array_values(array_filter($f, static fn (array $x): bool => $x['type'] =
 inbox_check(count($mine) === 2 && isset($r['tokens'][$mine[0]['token']]) && $r['tokens'][$mine[0]['token']]['id'] === 304, 'and it has its two forms and a token that is in the store');
 inbox_check(substr_count($h, '<article class="ap-card') === 200 && count($r['tokens']) === 200, 'The page still renders no more cards than the store keeps');
 
+$active = $fx;
+$active['policy'] = ['tenant_id'=>1,'enabled'=>1,'max_risk'=>'medium','revision'=>8,'set_by_user_id'=>7,'set_at'=>'2026-11-19 12:30:00'];
+$active['script'][1]['fixture_risk'] = 'medium';
+$active['script'][1]['state'] = 'approved';
+$active['script'][1]['standing_approval'] = ['item'=>'standing','script'=>'standing','revision'=>8];
+$active['script'][3]['fixture_risk'] = 'low';
+$h = $run(['tab'=>'approved'], $active)['html'];
+inbox_check(str_contains($h, 'name="coverage" value="medium" checked') && str_contains($h, 'name="policy_revision" value="8"')
+    && str_contains($h, 'Last set by Synthetic administrator on 2026-11-19 12:30:00 UTC.'), 'Card shows current risk, revision and the human who set it');
+foreach (['0 scripts','1 script','2 scripts'] as $number) {
+    inbox_check(str_contains($h,$number.' covered in your library'), 'Actual library preview shows '.$number);
+}
+$policyRow = $item($h,'script-1');
+$personalRow = $item($h,'script-3');
+inbox_check(str_contains($policyRow,'Approved by the built-in scripts policy') && !str_contains($policyRow,'Synthetic administrator')
+    && substr_count($h,'Synthetic administrator')===1, 'Policy approval identifies its source and never attributes the item to the setter');
+inbox_check(!str_contains($personalRow,'built-in scripts policy') && str_contains($personalRow,'2 days ago'), 'Personal approval keeps its own evidence');
 echo "Approvals inbox: $count checks passed\n";

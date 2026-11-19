@@ -92,8 +92,8 @@ test('approval cannot bless catalog/profile drift', () => {
   assert.match(claim, /mp_lock_decisions\(\$pdo, 'script', \$scriptId\)/);
   assert.match(claim, /hash_equals\(\$expectedFingerprint, \$currentFingerprint\)/,
     'claim-time contract must equal the exact retained dispatch fingerprint');
-  assert.match(claim, /automation_approval_subject_state.*MP_APPROVAL_APPROVED/s);
-  assert.match(claim, /automation_approval_script_state.*MP_APPROVAL_APPROVED/s);
+  assert.match(claim, /if \(!\$contractCurrent\) return \$closed;[^]*automation_standing_read\(\$pdo, true\)[^]*automation_approval_material_states\('automation', \$automation, \$script, \$automationDecisions, \$scriptDecisions, \$standing\)/);
+  assert.match(claim, /\$states\['subject_state'\] === MP_APPROVAL_APPROVED && \$states\['script_state'\] === MP_APPROVAL_APPROVED/);
 });
 
 test('the editor never substitutes an ineligible script and recovers only after an explicit valid choice', () => {

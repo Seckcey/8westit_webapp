@@ -4,8 +4,11 @@ require_once __DIR__ . '/automation_standing_fixture.php';
 
 final class StandingTestSqlite extends PDO
 {
+    public ?PDOException $policyReadFailure = null;
+
     public function prepare(string $query, array $options = []): PDOStatement|false
     {
+        if ($this->policyReadFailure !== null && str_contains($query, 'FROM automation_standing_policy WHERE')) throw $this->policyReadFailure;
         return parent::prepare(preg_replace('/ FOR (?:SHARE|UPDATE)$/D', '', $query), $options);
     }
 }
@@ -13,7 +16,7 @@ final class StandingTestSqlite extends PDO
 $pdo = new StandingTestSqlite('sqlite::memory:', null, null, [
     PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
 ]);
-standing_test_application($pdo);
+$fixtureRoot = standing_test_application($pdo);
 $catalog = array_column(mp_builtin_script_catalog(), null, 'key');
 wa_check(count($catalog) === count(MP_SCRIPT_CATALOG_PINS) && !array_diff_key(MP_SCRIPT_CATALOG_PINS, $catalog), 'pin set equals catalog');
 foreach ($catalog as $key => $entry) wa_check(mp_catalog_pin_ok($entry), 'body pin for ' . $key);
@@ -31,8 +34,6 @@ wa_check(!automation_standing_covers_script($script, $low, $catalog), 'actual me
 wa_check(!automation_standing_covers_script(standing_test_script($catalog['maint_clear_print_queue']), $medium, $catalog), 'high never covered');
 foreach ([
     'edited body' => ['body' => $script['body'] . "\n# fixture"],
-    'bumped local version only' => ['version' => 2],
-    'missing version' => ['version' => null],
     'wrong risk on row' => ['risk_level' => 'low'],
     'AI author' => ['generated_by_ai' => 1],
     'unknown author' => ['generated_by_ai' => null],
@@ -66,6 +67,10 @@ foreach ([
     wa_check(!automation_standing_covers_script($copy, $medium, [$candidate['key'] => $candidate]), "$label excluded from policy");
 }
 $fingerprint = automation_approval_script_fingerprint($script);
+$restored = ['version' => 8] + $script;
+wa_check(automation_standing_covers_script($restored, $medium, $catalog), 'an exact copy at a later local version is covered');
+wa_check(!automation_standing_covers_script(['body' => $script['body'] . ' '] + $restored, $medium, $catalog), 'one changed byte in the same later version excludes it');
+wa_check(automation_approval_script_fingerprint($restored) !== $fingerprint, 'restoring exact material does not restore a personal approval fingerprint');
 $approved = [['id' => 1, 'fingerprint' => $fingerprint, 'decision' => 'approved']];
 $rejected = [['id' => 2, 'fingerprint' => $fingerprint, 'decision' => 'rejected']];
 $stale = [['id' => 3, 'fingerprint' => str_repeat('a', 64), 'decision' => 'approved']];
@@ -154,6 +159,10 @@ $GLOBALS['CONFIG'] = ['automation' => ['enabled' => true, 'scheduled_enabled' =>
 $pageChecks = static function () use ($pdo, $subjectFp): array {
     $before = wa_approvals($pdo);
     $reads = [automation_approval_state('script', 7), automation_approval_review_context('automation', 12), automation_approval_can_enable('schedule', 17)];
+    $reserve = static fn(array $ctx) => ['ok'=>true, 'script_id'=>(int)$ctx['script']['id']];
+    $reservations = [automation_approval_guarded('automation', 12, $reserve, true), automation_approval_guarded('schedule', 16, $reserve, true),
+        automation_approval_guarded('schedule', 17, $reserve, true)];
+    wa_check($reservations[0]['ok'] && $reservations[1]['ok'] && !$reservations[2]['ok'], 'both dispatcher reservation gates retain personal decisions');
     $result = [automation_set_enabled(12, true), schedule_set_enabled(16, true), schedule_set_enabled(17, true)];
     wa_check($result[0]['ok'] && $result[0]['changed'] && $result[1]['ok'] && $result[1]['changed'], 'personal approvals allow each public page toggle');
     wa_check(!$result[2]['ok'] && str_contains($result[2]['error'], 'Waiting task'), 'public toggle names the item needing its own click');
@@ -163,7 +172,7 @@ $pageChecks = static function () use ($pdo, $subjectFp): array {
     wa_check($claim === ['contract_current' => true, 'approval_current' => true], 'personal approvals pass the existing claim');
     wa_check(automation_set_enabled(12, false)['ok'] && schedule_set_enabled(16, false)['ok'], 'public containment switches still turn off');
     wa_check(wa_approvals($pdo) === $before, 'wrappers, display and claim preserve personal history');
-    return [$reads, $result, $claim];
+    return [$reads, $result, $reservations, $claim];
 };
 $originalDecisions = wa_approvals($pdo);
 wa_check(automation_standing_read($pdo) === null && automation_approval_script_state($script, $approved, automation_standing_read($pdo)) === MP_APPROVAL_APPROVED,
@@ -174,6 +183,18 @@ $pdo->rollBack();
 $requiresTransaction = false;
 try { automation_standing_read($pdo, true); } catch (LogicException $error) { $requiresTransaction = true; }
 wa_check($requiresTransaction, 'locking reads require a transaction');
+foreach ([['HY000',1205],['40001',1213],['HY000',2006],['HY000',2013],['08S01',0],['42000',1142]] as [$sqlState,$driverCode]) {
+    $error = new PDOException('Synthetic policy read failure');
+    $error->errorInfo = [$sqlState,$driverCode,'synthetic'];
+    $pdo->policyReadFailure = $error;
+    $pdo->beginTransaction();
+    try {
+        $result = automation_standing_read($pdo,true);
+        wa_check($driverCode===1142 && $result===null, 'unreadable table provides no policy inside a valid transaction');
+    } catch (PDOException $raised) {
+        wa_check($driverCode!==1142 && $raised===$error, 'original retryable failure reaches the transaction owner '.$sqlState.'/'.$driverCode);
+    } finally { $pdo->rollBack(); $pdo->policyReadFailure=null; }
+}
 $pdo->exec('CREATE TABLE automation_standing_policy(tenant_id INTEGER PRIMARY KEY, revision INT, enabled INT, max_risk TEXT, set_by_user_id INT, set_at TEXT);
     CREATE TABLE automation_standing_policy_history(tenant_id INT, revision INT, enabled INT, max_risk TEXT, set_by_user_id INT, set_at TEXT, PRIMARY KEY(tenant_id, revision));');
 $set = static fn(string $choice, int $revision): array => wa_checked($pdo, static fn() => automation_standing_set_by_admin($pdo, $choice, $revision));
@@ -263,4 +284,92 @@ $decisions = automation_approval_decisions_for('script', 8);
 wa_check($click['ok'] && (int)$decisions[0]['decided_by'] === 1 && count($decisions) === 2
     && automation_standing_approval_source(automation_approval_script_state($secondScript, $decisions), 'script', null, $secondScript, $policy) === 'person'
     && (int)automation_approval_fetch_subject('automation', 22)['is_enabled'] === 0, 'the subsequent Off-state approval is recorded as that person');
+// A new personal version can go stale while the shipped material remains eligible.
+$pdo->exec("UPDATE scripts SET version=version+1 WHERE id=7");
+$subjectFp = automation_approval_current_fingerprint('automation', 12);
+$reserve = static fn(array $ctx): array => ['ok'=>true, 'subject_id'=>(int)$ctx['subject']['id']];
+$gateMatrix = static function (string $case, bool $allowed) use ($pdo, $subjectFp, $reserve): void {
+    $before = wa_approvals($pdo);
+    $toggle = automation_set_enabled(12, true);
+    $reservation = automation_approval_guarded('automation', 12, $reserve, true);
+    $pdo->beginTransaction();
+    try { $claim = automation_approval_claim_gates_locked($pdo, 12, $subjectFp); }
+    finally { $pdo->rollBack(); }
+    wa_check($toggle['ok'] === $allowed && $reservation['ok'] === $allowed && $claim['approval_current'] === $allowed,
+        "$case at the actual switch, reservation and claim");
+    if ($allowed) {
+        wa_check($toggle['standing_approval'] === $reservation['standing_approval']
+            && $reservation['standing_approval'] === $claim['standing_approval']
+            && $claim['standing_approval']['item'] === 'standing' && $claim['standing_approval']['script'] === 'standing',
+            'sources and revision agree across gates');
+    }
+    wa_check(!schedule_set_enabled(16, true)['ok'] && !automation_approval_guarded('schedule', 16, $reserve, true)['ok'],
+        "$case cannot approve a schedule by policy");
+    wa_check(wa_approvals($pdo) === $before, "$case writes no decisions");
+};
+$gateMatrix('medium covers restored bytes', true);
+$useAudit = static fn()=>$pdo->query("SELECT detail FROM audit_log WHERE action='standing_approval_used' ORDER BY id")->fetchAll(PDO::FETCH_COLUMN);
+$pdo->beginTransaction();
+try {
+    $claimed = automation_approval_claim_gates_locked($pdo, 12, $subjectFp);
+    automation_standing_audit_use($pdo,9,$claimed['standing_approval']);
+    wa_check($useAudit()===['automation#12 script#7 item=standing script=standing rev=4'], 'claim evidence carries the locked sources and revision');
+} finally { $pdo->rollBack(); }
+wa_check($useAudit()===[], 'the audit cannot survive its claim transaction rolling back');
+wa_check(automation_approval_state('automation', 12)['standing_approval']['revision'] === 4, 'live display uses the saved revision');
+wa_check(automation_approval_review_context('automation', 12)['standing_approval']['item'] === 'standing', 'review shows the policy and keeps personal history separate');
+$pdo->exec("INSERT INTO audit_log(tenant_id, action, detail) VALUES(1,'automation_toggle','automation#12 enabled approval=standing_policy rev=4')");
+wa_check($set('low', 4)['ok'], 'ceiling lowered after enable');
+$gateMatrix('low withdraws medium', false);
+wa_check(str_contains(automation_approval_state('automation', 12)['policy_note'], 'no longer covers it')
+    && str_contains(automation_approval_review_context('automation', 12)['policy_note'], 'Turn it off'), 'both displays explain a previously covered live fix');
+wa_check($set('medium', 5)['ok'], 'ceiling restored');
+$pdo->exec('UPDATE automations SET max_per_day=max_per_day+1 WHERE id=12');
+$gateMatrix('profile drift', false);
+$pdo->exec('UPDATE automations SET max_per_day=max_per_day-1 WHERE id=12');
+
+// Real personal-only writers, with inert fixture modules for unrelated UI and endpoint services.
+foreach (['script_run_create','script_run_admission','capabilities','script_community_store','script_community','script_audit','automation_rollup'] as $lib) {
+    copy(dirname(__DIR__) . "/lib/$lib.php", "$fixtureRoot/lib/$lib.php");
+}
+foreach (['render','endpoint_shell','westy_cleanup_stop'] as $lib) file_put_contents("$fixtureRoot/lib/$lib.php", '<?php');
+require_once "$fixtureRoot/lib/script_run_create.php";
+require_once "$fixtureRoot/lib/script_community_store.php";
+require_once "$fixtureRoot/lib/automation_rollup.php";
+$pdo->beginTransaction();
+try {
+    $refusal = null;
+    try { script_run_review_script($pdo, 7); } catch (ScriptRunRefused $error) { $refusal = $error->getMessage(); }
+    wa_check(str_contains((string)$refusal, 'needs approval'), 'Run on computers refuses the policy-only script');
+} finally { $pdo->rollBack(); }
+$scriptFp = automation_approval_current_fingerprint('script', 7);
+wa_check(mp_community_publish($pdo, 7, 1, $scriptFp)['reason'] === 'source_has_provenance', 'community publisher refuses the policy-only imported script');
+$rollup = automation_rollup_load();
+$scriptItems = array_column($rollup['script']['items'], null, 'id');
+wa_check($scriptItems[7]['label'] === 'Approved by the built-in scripts policy' && $scriptItems[8]['label'] === 'Approved',
+    'rollup distinguishes standing from current personal approval');
+wa_check($rollup['script']['labels'] === ['Approved'=>1, 'Approved by the built-in scripts policy'=>1], 'counts preserve both label sources');
+$policyLabel = 'Approved by the built-in scripts policy';
+$listed = westy_admin_list($pdo,'list_automations');
+wa_check(str_contains($listed['message'],'Print service (#12), on, '.$policyLabel.', script: '.$policyLabel),
+    'Westy identifies the source for both the fix and its referenced script');
+wa_check(westy_proposal_fix_prereqs(7)['approval_label']===$policyLabel && !isset(westy_proposal_fix_prereqs(8)['approval_label']),
+    'Westy prerequisites distinguish policy-covered and personally approved scripts');
+wa_check($useAudit()===[], 'approval displays, rollup and Westy reads never record policy use');
+$scriptReject = automation_approval_record('script',7,'rejected','Synthetic live script rejection',1,$scriptFp);
+wa_check($scriptReject['ok'] && (int)automation_approval_fetch_subject('automation',12)['is_enabled']===1, 'script rejection is accepted while its fix stays switched on');
+$gateMatrix('personal rejection of the script', false);
+// Restore the preceding decision history in the private fixture so the item rejection stands alone.
+$pdo->exec("DELETE FROM automation_approval_decisions WHERE tenant_id=1 AND subject_type='script' AND subject_id=7 AND decision='rejected'");
+$onRejection = automation_approval_record('automation', 12, 'rejected', 'Synthetic rejection', 1, $subjectFp);
+wa_check($onRejection['ok'] && $onRejection['script_state'] === MP_APPROVAL_STALE, 'personal receipt excludes policy even when rejecting a live fix');
+$gateMatrix('personal rejection of the item', false);
+$scheduleFp = automation_approval_current_fingerprint('schedule',16);
+wa_check(automation_approval_record('schedule',16,'approved','',1,$scheduleFp)['ok'], 'human gives a fresh personal approval to the Off schedule');
+$mixedSchedule = schedule_set_enabled(16,true);
+wa_check($mixedSchedule['ok'] && $mixedSchedule['standing_approval']['item']==='person' && $mixedSchedule['standing_approval']['script']==='standing',
+    'personally reviewed schedule can use a policy-covered script without claiming the policy approved the schedule');
+$scheduleRollup = automation_rollup_load()['schedule'];
+wa_check(array_column($scheduleRollup['items'],null,'id')[16]['label']===$policyLabel.' (script only)'
+    && $scheduleRollup['labels'][$policyLabel.' (script only)']===1, 'schedule rollup identifies the script as the only policy-approved part');
 echo 'PASS ', $GLOBALS['wa_checks'], " standing approval checks\n";

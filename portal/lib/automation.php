@@ -528,7 +528,7 @@ function automation_set_enabled(int $id, bool $on): array
                     'error' => 'This self-healing rule no longer matches its approved catalog profile, so turning it on is refused.'];
         }
         return mp_set_row_enabled('automations', (int)$ctx['subject']['id'], true);
-    });
+    }, true);
 }
 
 /** Recent automation firings (self-heal activity log), joined for display. Tolerant of a pre-migration DB. */

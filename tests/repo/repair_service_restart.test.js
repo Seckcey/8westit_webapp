@@ -34,7 +34,7 @@ test('only three service recipes can observe a resolved alert and dispatch suppl
   assert.deepEqual([...literals, ...services.map(s => 'svc_running:' + s.name)].sort(),
     ['svc_running:Audiosrv','svc_running:Spooler','svc_running:WSearch']);
   const receipt = read('portal/lib/repair_execution.php');
-  assert.match(receipt, /return repair_execution_check_authority\(\$pdo,\$r,\$job,\$agent,\$reservationRun,\$printDeliveryAt,null\);/);
+  assert.match(receipt, /return repair_execution_check_authority\(\$pdo,\$r,\$job,\$agent,\$reservationRun,\$printDeliveryAt,null,\$standingUse\);/);
   const repair = read('portal/lib/westy_repair.php');
   assert.match(repair, /\$e\['lineage_valid'\] && \$e\['alert_status'\]==='resolved' && \$e\['job_status'\]==='done'\s*&& \(westy_repair_recipe\(\$e\['rule_key'\]\)\['value_kind'\]\?\?null\)==='service'/);
   const queue = read('portal/lib/westy_alert_queue.php');

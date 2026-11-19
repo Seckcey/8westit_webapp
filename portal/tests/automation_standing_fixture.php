@@ -3,7 +3,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/westy_admin_actions_fixture.php';
 
 /** Use the real gate, catalog, audit, tenant seam and staff identity with a synthetic request. */
-function standing_test_application(PDO $pdo): void
+function standing_test_application(PDO $pdo): string
 {
     $GLOBALS['wa_pdo'] = $pdo;
     $root = wa_application();
@@ -17,6 +17,7 @@ function standing_test_application(PDO $pdo): void
     $GLOBALS['CONFIG'] = [];
     $_SERVER['REQUEST_METHOD'] = 'POST';
     $_POST = ['csrf' => 'synthetic-form'];
+    return $root;
 }
 
 function standing_test_script(array $entry): array

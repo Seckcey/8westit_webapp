@@ -255,8 +255,10 @@ test('schedule/automation ON toggles apply the version-bound approval gate ATOMI
   assert.match(guarded, /mp_lock_row\(\$pdo, 'scripts', \$scriptId\)/, 'must lock the referenced script row FOR UPDATE');
   assert.match(guarded, /mp_lock_decisions\(\$pdo, \$kind, \$id\)/, 'must lock the subject decision range');
   assert.match(guarded, /mp_lock_decisions\(\$pdo, 'script', \$scriptId\)/, 'must lock the script decision range');
-  assert.match(guarded, /automation_approval_subject_state\(/, 'must recompute the subject state from locked data');
-  assert.match(guarded, /automation_approval_script_state\(/, 'must recompute the script state from locked data');
+  assert.match(guarded, /mp_lock_decisions\(\$pdo, 'script', \$scriptId\)[^]*automation_standing_read\(\$pdo, true\)[^]*automation_approval_material_states\(\$kind, \$subject, \$script, \$subjDec, \$scrDec, \$standing\)/);
+  const states = phpFunction(LIB, 'automation_approval_material_states');
+  assert.match(states, /automation_approval_subject_state\(\$kind, \$subject, \$script, \$subjectDecisions, \$standing,/);
+  assert.match(states, /automation_approval_script_state\(\$script, \$scriptDecisions, \$standing,/);
   assert.match(guarded, /\$subjectState !== MP_APPROVAL_APPROVED \|\| \$scriptState !== MP_APPROVAL_APPROVED/, 'must permit ONLY when BOTH are approved');
   assert.match(guarded, /rollBack\s*\(/, 'must roll back on refusal / failure');
   assert.match(guarded, /->commit\s*\(\)/, 'must commit only after the protected op succeeds');
@@ -448,7 +450,9 @@ test('record binds the reviewed revision under lock and refuses to be the activa
   assert.match(rec, /'effective_state' => \$effective/, 'record must return the effective state');
   assert.match(rec, /'subject_state' => \$subjStateOut/, 'record must return the subject state');
   // Still append-only, still no browser-fingerprint authority, still no driver message.
-  assert.ok(!/\bUPDATE\b/.test(rec) && !/\bDELETE\b/.test(rec), 'recording stays append-only — no UPDATE/DELETE of a decision');
+  assert.doesNotMatch(rec.replace(/FOR UPDATE/g, ''), /\b(?:UPDATE|DELETE)\b/i, 'recording stays append-only');
+  const tenantLock = rec.indexOf('SELECT id FROM tenants WHERE id=? FOR UPDATE');
+  assert.ok(tenantLock >= 0 && tenantLock < rec.indexOf('mp_lock_row($pdo, $subjTable'), 'item recording locks its tenant before its subject');
 });
 
 test('the pure activation guard blocks a live-item approval, and the success copy never implies activation', () => {
@@ -555,7 +559,7 @@ test('automation_approval_record records append-only INSIDE a locked transaction
   const retry = fs.readFileSync(path.join(REPO_ROOT, 'portal/lib/script_run_lifecycle.php'), 'utf8');
   assert.match(retry, /\$result = \$body\(\)[\s\S]*->commit\(\)/, 'wrapper commits only after confirmed callback success');
   assert.match(retry, /rollBack\(\)/, 'wrapper rolls back all failures');
-  assert.ok(!/\bUPDATE\b/.test(rec) && !/\bDELETE\b/.test(rec), 'recording is append-only — no UPDATE/DELETE');
+  assert.doesNotMatch(rec.replace(/FOR UPDATE/g, ''), /\b(?:UPDATE|DELETE)\b/i, 'recording is append-only');
   assert.ok(!/getMessage\s*\(/.test(rec), 'must not surface a driver message');
 });
 
@@ -563,7 +567,7 @@ test('the approval page badges the EFFECTIVE state and flags an enabled-but-unap
   // The schedule/automation headline badge combines subject + referenced-script state, so it cannot read
   // "Approved" while the referenced script is not approved; the separate "script:" badge stays for detail.
   assert.match(PAGE, /automation_approval_effective_state\(/, 'the page must badge the effective (subject + script) state');
-  assert.match(PAGE, /\[\$slbl, \$scls\] = \$badge\(\(string\)\$ctx\['script_state'\]\)/, 'the page must keep the referenced script\'s own state');
+  assert.match(PAGE, /\[\$slbl, \$scls\] = \$badge\(\(string\)\$ctx\['script_state'\], \$scriptSource\)/, 'the page must keep the referenced script\'s own state and source');
   assert.match(PAGE, /'Its script is not approved yet \(' \. strtolower\(\$slbl\) \. '\)\. Decide the script first\.'/, 'and say it on the card of the task or fix that runs it');
   assert.match(PAGE, /'It is switched on, but it will not run until ' \. \(\$own !== MP_APPROVAL_APPROVED \? 'this version is approved' : 'its script is approved'\)/,
     'an enabled-but-unapproved subject must be flagged, and the block attributed to the script when that is the cause');
@@ -585,7 +589,8 @@ test('the Automatic Fixes page shows the EFFECTIVE approval state, names the blo
   assert.match(HUB, /if \(\$eff !== MP_APPROVAL_APPROVED\) \{[^]*?return \$st\('waiting', 'Waiting for approval'/, 'a row that is not approved must read "Waiting for approval"');
   assert.match(HUB, /\$mine \? 'Nobody has approved this version yet\.' : 'Its script is not approved yet\.'/, 'the hub must name the side that holds a row up: the item, or its script');
   assert.match(HUB, /\$on \? ' It is switched on, but it will not run until then\.' : ''/, 'a row that is on but not approved must say it will not run');
-  assert.match(HUB, /return \$st\('on', 'On', 'tag-st-resolved', ''\);\s*\};/, '"On" is the last status: only a row that nothing holds up reads On');
+  assert.match(HUB, /return \$st\('on', 'On', 'tag-st-resolved', ''\);\s*\};/, '"On" is the last status after every prerequisite');
+  assert.match(HUB, /'why' => trim\(\$why \. ' ' \. \$approval\)/, 'every displayed status carries applicable policy attribution');
   assert.match(HUB, /Version-bound approval enforcement is installed in code/, 'the readiness copy must state approval enforcement is installed');
   assert.match(HUB, /Approval is one prerequisite/, 'the copy must state approval is one prerequisite, not authorization');
   assert.match(HUB, /Reading this report changes no approvals or switch settings/,

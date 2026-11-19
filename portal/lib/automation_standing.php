@@ -4,6 +4,17 @@ declare(strict_types=1);
 // Historical approval fixtures can load the gate alone. Without the reviewed pins there is no coverage.
 if (is_file(__DIR__ . '/script_catalog_pins.php')) require_once __DIR__ . '/script_catalog_pins.php';
 
+/** Only a saved, enabled revision with a recognized ceiling can grant standing approval. */
+function automation_standing_ceiling(?array $policy): ?string
+{
+    $revision = $policy['revision'] ?? null;
+    $ceiling = $policy['max_risk'] ?? null;
+    if (!in_array($policy['enabled'] ?? null, [1, '1'], true) || !in_array($ceiling, ['low', 'medium'], true)
+        || (!is_int($revision) && !is_string($revision)) || (string)(int)$revision !== (string)$revision
+        || filter_var($revision, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) === false) return null;
+    return $ceiling;
+}
+
 /** Compare material to the code catalog. No policy or script is obtained from request data. */
 function automation_standing_covers_script(array $script, ?array $policy, array $catalogByKey): bool
 {
@@ -11,19 +22,14 @@ function automation_standing_covers_script(array $script, ?array $policy, array 
     if ((!is_int($tenantId) && !is_string($tenantId)) || (string)(int)$tenantId !== (string)$tenantId
         || (int)$tenantId < 1 || (int)$tenantId > 4294967295
         || !in_array($policy['tenant_id'] ?? null, [(int)$tenantId, (string)$tenantId], true)) return false;
-    $revision = $policy['revision'] ?? null;
-    if (!in_array($policy['enabled'] ?? null, [1, '1'], true) || (!is_int($revision) && !is_string($revision))
-        || (string)(int)$revision !== (string)$revision
-        || filter_var($revision, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) === false) return false;
-    $ceiling = $policy['max_risk'] ?? null;
+    $ceiling = automation_standing_ceiling($policy);
     $key = $script['catalog_key'] ?? null;
-    if (!in_array($ceiling, ['low', 'medium'], true) || !is_string($key) || $key === ''
+    if ($ceiling === null || !is_string($key) || $key === ''
         || str_starts_with($key, 'community_') || isset($script['community_publication_id'])
         || isset($script['community_publisher_tenant_id'])) return false;
 
-    // Normal saves and catalog replacements increment version, even if the bytes later match again.
-    if (!in_array($script['version'] ?? null, [1, '1'], true)
-        || !in_array($script['generated_by_ai'] ?? null, [0, '0'], true)) return false;
+    // Personal fingerprints bind local version. Standing approval binds the shipped material.
+    if (!in_array($script['generated_by_ai'] ?? null, [0, '0'], true)) return false;
     $entry = $catalogByKey[$key] ?? null;
     if (!is_array($entry) || ($entry['key'] ?? null) !== $key) return false;
     $risk = $entry['risk_level'] ?? null;
@@ -68,9 +74,50 @@ function automation_standing_read(PDO $pdo, bool $lock = false): ?array
         return $row ?: null;
     } catch (PDOException $error) {
         // A missing table or an unreadable policy supplies no authority. Never continue a lost transaction.
-        if ($lock && !$pdo->inTransaction()) throw $error;
+        if ($lock && (automation_standing_transient_error($error) || !$pdo->inTransaction())) throw $error;
         return null;
     }
+}
+
+/** InnoDB can leave a transaction open after a lock wait. Its owner must handle that failure. */
+function automation_standing_transient_error(Throwable $error): bool
+{
+    if (!$error instanceof PDOException) return false;
+    $state = (string)($error->errorInfo[0] ?? $error->getCode());
+    return $state === '40001' || str_starts_with($state, '08')
+        || in_array((int)($error->errorInfo[1] ?? 0), [1205, 1213, 2006, 2013, 2055], true);
+}
+
+/** Persist the sources captured by the successful mutation, on its PDO before commit. */
+function automation_standing_audit_use(PDO $pdo, int $agentId, array $use): void
+{
+    if (!$pdo->inTransaction()) throw new LogicException('Standing approval audit requires the job transaction');
+    $detail = $use['kind'] . '#' . $use['subject_id'] . ' script#' . $use['script_id']
+        . ' item=' . $use['item'] . ' script=' . $use['script'] . ' rev=' . $use['revision'];
+    mp_audit_write($pdo, tenant_require(), null, $agentId, 'standing_approval_used', $detail, null, true);
+}
+
+/** Explain a live exact-profile fix whose current ceiling no longer supplies a missing approval. Display only. */
+function automation_standing_blocked_note(string $kind, ?array $subject, ?array $script, array $states, ?array $policy): ?string
+{
+    if ($kind !== 'automation' || empty($subject['is_enabled']) || $script === null || $policy === null
+        || !in_array(automation_approval_effective_state($states['subject_state'], $states['script_state']),
+            [MP_APPROVAL_UNREVIEWED, MP_APPROVAL_STALE], true)
+        || array_diff([$states['subject_state'], $states['script_state']], [MP_APPROVAL_UNREVIEWED, MP_APPROVAL_STALE, MP_APPROVAL_APPROVED])) return null;
+    $widest = ['enabled' => 1, 'max_risk' => 'medium'] + $policy;
+    if (automation_standing_approval_source(MP_APPROVAL_UNREVIEWED, $kind, $subject, $script, $widest) !== 'standing') return null;
+    $prefix = 'automation#' . (int)$subject['id'] . ' ';
+    try {
+        $audit = db()->prepare("SELECT detail FROM audit_log WHERE tenant_id=? AND action='automation_toggle'
+            AND detail LIKE ? ORDER BY id DESC LIMIT 1");
+        $audit->execute([tenant_require(), $prefix . '%']);
+        $detail = $audit->fetchColumn();
+    } catch (PDOException $error) {
+        $detail = false;
+    }
+    $why = is_string($detail) && str_starts_with($detail, $prefix . 'enabled approval=standing_policy rev=')
+        ? 'The built-in scripts policy no longer covers it' : 'The current built-in scripts policy does not cover it';
+    return 'It is switched on. ' . $why . ', so it will not run. Turn it off before approving it here.';
 }
 
 /** The signed-in administrator owns this POST. Revision zero denotes the absence of a policy. */

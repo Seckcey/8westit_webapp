@@ -37,8 +37,14 @@ function check(bool $ok, string $message): void {
     if (!$ok) throw new RuntimeException($message);
 }
 
-$scheduleDb = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+// The page now takes the same tenant lock as the dispatcher. SQLite serializes writes at database level.
+$scheduleDb = new class('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]) extends PDO {
+    public function prepare(string $query,array $options=[]): PDOStatement|false {
+        return parent::prepare(str_replace(' FOR UPDATE','',$query),$options);
+    }
+};
 $masterOn = true;
+$scheduleDb->exec("CREATE TABLE tenants (id INTEGER PRIMARY KEY,status TEXT); INSERT INTO tenants VALUES (1,'active')");
 $scheduleDb->exec('CREATE TABLE scripts (id INTEGER PRIMARY KEY, tenant_id INTEGER, name TEXT, body TEXT, catalog_key TEXT, catalog_revision TEXT, catalog_imported_at TEXT)');
 $scheduleDb->exec('CREATE TABLE script_schedules (id INTEGER PRIMARY KEY, tenant_id INTEGER, script_id INTEGER, name TEXT, scope_type TEXT,
     scope_id INTEGER, recurrence TEXT, at_time TEXT, dow INTEGER, interval_min INTEGER, is_enabled INTEGER, created_by INTEGER)');

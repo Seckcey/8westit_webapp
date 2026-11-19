@@ -44,7 +44,7 @@ if (!empty($request['ok'])) {
             $httpStatus = 404;
             $eligibility = ['ok' => false, 'reason' => 'not_found', 'error' => 'That script is unavailable.'];
         } else {
-            $approval = automation_approval_state('script', (int)$request['script_id']);
+            $approval = automation_approval_state('script', (int)$request['script_id'], false);
             $displayedFingerprint = automation_approval_script_fingerprint($script);
             $approvalFingerprint = $approval['fingerprint'] ?? null;
             if (!is_string($approvalFingerprint) || preg_match('/^[0-9a-f]{64}$/D', $approvalFingerprint) !== 1

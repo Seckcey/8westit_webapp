@@ -54,7 +54,7 @@ function csrf_token(): string { return 'synthetic-csrf'; }
 function csrf_check(): void {}
 function e(mixed $v): string { return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8'); }
 function time_ago(?string $when): string { return $when ? 'some time ago' : 'never'; }
-function audit(...$args): void {}
+function audit(...$args): void { $GLOBALS['fx_audits'][] = $args; }
 function layout_header(...$args): void { $GLOBALS['title'] = (string)$args[0]; }
 function layout_footer(...$args): void { $GLOBALS['footer_calls'] = ($GLOBALS['footer_calls'] ?? 0) + 1; }
 PHP . "\n" . page_head_source());   // the real page head and row of tabs (lib/render.php), as the page prints them
@@ -67,6 +67,7 @@ file_put_contents($root . '/lib/scripts.php', <<<'PHP'
 <?php
 function scripts_list(): array { return $GLOBALS['fx']['scripts']; }
 function schedules_list(): array { return $GLOBALS['fx']['schedules']; }
+function schedule_set_enabled(int $id, bool $on): array { return $GLOBALS['fx']['toggle_result']; }
 function script_get(int $id): ?array { foreach ($GLOBALS['fx']['scripts'] as $s) if ((int)$s['id'] === $id) return $s + ['body' => "Write-Output 'synthetic'"]; return null; }
 function scheduled_scripts_enabled($section = null): bool { return (bool)$GLOBALS['fx']['gates']['sched']; }
 /** As many computers as the fixture says this scope reaches. */
@@ -79,6 +80,7 @@ PHP);
 file_put_contents($root . '/lib/automation.php', <<<'PHP'
 <?php
 function automations_list_with_v2(): array { return $GLOBALS['fx']['automations']; }
+function automation_set_enabled(int $id, bool $on): array { return $GLOBALS['fx']['toggle_result']; }
 function automation_v2_contract(array $row, array $script): array { return ['ok' => !empty($row['contract_ok']), 'mode' => isset($row['v2_policy']) ? 'v2' : 'legacy']; }
 function automation_playbook_templates(): array { return $GLOBALS['fx']['templates']; }
 function automation_enabled(): bool { return (bool)$GLOBALS['fx']['gates']['event']; }
@@ -104,7 +106,8 @@ const MP_APPROVAL_MISSING_REFERENCE = 'missing_reference';
 const MP_APPROVAL_AI_REVIEW = 'ai_review_required';
 const MP_APPROVAL_STORAGE = 'storage_unavailable';
 const MP_APPROVAL_MALFORMED = 'malformed';
-function automation_approval_label(string $state): string {
+function automation_approval_label(string $state, ?string $source = null): string {
+    if ($state === 'approved' && $source === 'standing') return 'Approved by the built-in scripts policy';
     return ['approved' => 'Approved', 'rejected' => 'Rejected', 'unreviewed' => 'Not reviewed', 'stale' => 'Changed since approval',
             'missing_reference' => 'Reference missing', 'ai_review_required' => 'AI review required',
             'storage_unavailable' => 'Approval status unavailable', 'malformed' => 'Cannot be validated'][$state] ?? 'Unknown';
@@ -117,7 +120,8 @@ function automation_approval_state(string $kind, int $id): array {
     $scriptState = static function (int $sid): string { foreach ($GLOBALS['fx']['scripts'] as $s) if ((int)$s['id'] === $sid) return (string)$s['state']; return 'missing_reference'; };
     if ($kind === 'script') return ['state' => $scriptState($id), 'fingerprint' => '', 'script_state' => ''];
     foreach ($GLOBALS['fx'][$kind === 'schedule' ? 'schedules' : 'automations'] as $row) {
-        if ((int)$row['id'] === $id) return ['state' => (string)$row['state'], 'fingerprint' => '', 'script_state' => $scriptState((int)$row['script_id'])];
+        if ((int)$row['id'] === $id) return ['state' => (string)$row['state'], 'fingerprint' => '', 'script_state' => $scriptState((int)$row['script_id'])]
+            + array_intersect_key($row, ['standing_approval' => true, 'policy_note' => true]);
     }
     return ['state' => 'missing_reference', 'fingerprint' => '', 'script_state' => 'missing_reference'];
 }
@@ -145,8 +149,12 @@ file_put_contents($root . '/run.php', <<<'PHP'
 <?php
 $input = json_decode((string)stream_get_contents(STDIN), true, 32, JSON_THROW_ON_ERROR);
 $GLOBALS['fx'] = $input['fx']; $GLOBALS['title'] = '';
-$_GET = $input['get']; $_SERVER['REQUEST_METHOD'] = 'GET'; $_SESSION = [];
-register_shutdown_function(static function (): void { echo "\n__TEST_STATE__" . json_encode(['title' => $GLOBALS['title'], 'footer_calls' => $GLOBALS['footer_calls'] ?? 0]); });
+$_GET = $input['get']; $_POST = $input['post'] ?? []; $_SESSION = [];
+$_SERVER['REQUEST_METHOD'] = isset($input['post']) ? 'POST' : 'GET';
+register_shutdown_function(static function (): void {
+    echo "\n__TEST_STATE__" . json_encode(['title' => $GLOBALS['title'], 'footer_calls' => $GLOBALS['footer_calls'] ?? 0,
+        'audits' => $GLOBALS['fx_audits'] ?? [], 'flash' => $_SESSION['mp_flash'] ?? []]);
+});
 require __DIR__ . '/public/automation.php';
 PHP);
 
@@ -201,8 +209,8 @@ $fx = [
     'guide' => null,
 ];
 /** @param array<string,mixed> $get */
-$run = static function (array $get = [], array $change = []) use ($root, $fx): array {
-    $arg = json_encode(['get' => $get, 'fx' => $change + $fx], JSON_THROW_ON_ERROR);
+$run = static function (array $get = [], array $change = [], ?array $post = null) use ($root, $fx): array {
+    $arg = json_encode(['get' => $get, 'fx' => $change + $fx, 'post' => $post], JSON_THROW_ON_ERROR);
     $pipes = [];
     $proc = proc_open([PHP_BINARY, $root . '/run.php'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
     if (!is_resource($proc)) throw new RuntimeException('Child process unavailable');
@@ -212,6 +220,10 @@ $run = static function (array $get = [], array $change = []) use ($root, $fx): a
     [$html, $state] = explode('__TEST_STATE__', $html, 2);
     if (preg_match('/(Warning|Notice|Deprecated|Fatal error)<\/b>:|^(Warning|Notice|Deprecated|Fatal error): /m', $html, $m) === 1) throw new RuntimeException('The page printed a PHP message: ' . $m[0]);
     $state = json_decode($state, true, 32, JSON_THROW_ON_ERROR);
+    if ($post !== null) {
+        if (trim($html) !== '' || $state['footer_calls'] !== 0) throw new RuntimeException('The POST rendered a page before redirecting');
+        return $state;
+    }
     // Every render ends by closing the page: without the footer call the page has no </main>, no app.js and
     // no </body>. The script block is the last thing the page itself prints.
     if (($state['footer_calls'] ?? 0) !== 1) throw new RuntimeException('The page did not call layout_footer() exactly once (' . (int)($state['footer_calls'] ?? 0) . ')');
@@ -444,6 +456,38 @@ fixes_check(!str_contains($run([], ['guide' => $step, 'role' => 'technician'])['
 $working = strip_tags(substr($h, (int)strpos($h, '<div class="page-head">'), (int)strpos($h, 'data-tab-panel="safety"') - (int)strpos($h, '<div class="page-head">')));
 foreach (['v2', 'legacy', 'healed', 'tenant', 'circuit', 'catalog', 'dispatch', 'device', 'endpoint', 'fingerprint', 'master switch', 'substring', 'outcome-verified'] as $word) {
     fixes_check(preg_match('/\b' . preg_quote($word, '/') . '/i', $working) === 0, "The working tabs do not say \"$word\"");
+}
+
+$schedules = $fx['schedules'];
+$automations = $fx['automations'];
+$schedules[0]['standing_approval'] = ['item' => 'person', 'script' => 'standing'];
+$automations[0]['v2_policy'] = $policy;
+$automations[0]['contract_ok'] = 1;
+$automations[0]['standing_approval'] = ['item' => 'standing', 'script' => 'person'];
+$withdrawn = 'It is switched on. The built-in scripts policy no longer covers it, so it will not run. Turn it off before approving it here.';
+$automations[3]['is_enabled'] = 1;
+$automations[3]['state'] = 'unreviewed';
+$automations[3]['policy_note'] = $withdrawn;
+$mixed = $run([], ['schedules' => $schedules, 'automations' => $automations])['html'];
+fixes_check($status($row($mixed, 'schedule-1'))['why'] === 'Approved by the built-in scripts policy (script only).', 'A personally approved schedule identifies its covered script');
+fixes_check($status($row($mixed, 'automation-1'))['why'] === 'Approved by the built-in scripts policy (fix only).', 'A covered fix identifies the policy on the fix alone');
+fixes_check($status($row($mixed, 'schedule-2'))['why'] === '', 'A personal approval has no policy attribution');
+fixes_check($status($row($mixed, 'automation-4'))['why'] === $withdrawn, 'A switched-on fix displays the supplied withdrawal guidance');
+
+foreach (['automation', 'schedule'] as $kind) {
+    $post = ['csrf' => 'synthetic-csrf', 'action' => $kind . '_toggle', 'id' => 2, 'on' => 1];
+    $change = ['ok' => true, 'changed' => true];
+    $proof = ['item' => $kind === 'schedule' ? 'person' : 'standing', 'script' => 'standing', 'revision' => 8];
+    $audit = [7, null, $kind . '_toggle', $kind . '#2 enabled'];
+    $personal = $run([], ['toggle_result' => $change], $post);
+    fixes_check($personal['audits'] === [$audit] && $personal['flash'][0] === 'ok', "A personal $kind switch keeps its original audit detail");
+    $standing = $run([], ['toggle_result' => $change + ['standing_approval' => $proof]], $post);
+    $audit[3] .= ' approval=standing_policy rev=8';
+    fixes_check($standing['audits'] === [$audit] && $standing['flash'][0] === 'ok', "A policy-assisted $kind switch records the revision of its decision");
+    $repeat = $run([], ['toggle_result' => ['ok' => true, 'changed' => false]], $post);
+    fixes_check($repeat['audits'] === [] && $repeat['flash'][0] === 'ok', "A repeated $kind switch writes no audit");
+    $refused = $run([], ['toggle_result' => ['ok' => false, 'error' => 'Approval required.']], $post);
+    fixes_check($refused['audits'] === [] && $refused['flash'] === ['err', 'Approval required.'], "A refused $kind switch writes no audit");
 }
 
 echo "Automatic fixes page: $count checks passed\n";
