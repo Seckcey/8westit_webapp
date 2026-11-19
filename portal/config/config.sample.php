@@ -26,6 +26,14 @@ return [
             'tenant_day_actions' => 30,
         ],
     ],
+    'westy_supervisor' => [
+        'enabled' => true,
+        'digest_recipients' => [], // Optional staff addresses for tenant 1. By default each tenant uses its own alert recipients.
+        'digest_hour_utc' => 15,
+        'recurrence_hours' => 24,
+        'fault_lookback_hours' => 24,
+        'spike_agents' => 3,
+    ],
     // Verified ID signups only; existing dispatch switches/transports remain required.
     'customer_signup' => [
         'enabled' => false,

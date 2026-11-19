@@ -179,8 +179,9 @@ function westy_workflow_hold(PDO $pdo, int $sid): void
 {
     $tid = tenant_require();
     mp_active_tenant_write($pdo, $tid, static function (PDO $pdo) use ($tid,$sid): void {
-        tenant_query($pdo, "UPDATE westy_alert_workflows SET attempts=10,last_error=?,updated_at=? WHERE tenant_id=? AND session_id=? AND (last_error IS NULL OR last_error NOT LIKE 'operator_retired:%')",
+        $held=tenant_query($pdo, "UPDATE westy_alert_workflows SET attempts=10,last_error=?,updated_at=? WHERE tenant_id=? AND session_id=? AND (last_error IS NULL OR last_error NOT LIKE 'operator_retired:%')",
             ['workflow_needs_operator',gmdate('Y-m-d H:i:s'),$tid,$sid]);
+        if ($held->rowCount()===1) westy_workflow_log($pdo,'clear_lost_retries',$sid);
     });
 }
 
@@ -305,6 +306,7 @@ function westy_workflow_log(PDO $pdo,string $operation,mixed ...$args): mixed
             'event'=>westy_case_log_event($pdo,...$args),
             'sync'=>westy_case_log_sync($pdo,...$args),
             'received'=>westy_case_log_received($pdo,...$args),
+            'clear_lost_retries'=>westy_case_log_lost_retries($pdo,$args[0],false),
             'tick'=>westy_case_log_tick($pdo,...$args),
             default=>null,
         };

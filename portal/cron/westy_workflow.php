@@ -106,6 +106,7 @@ try {
                 if (!$u->fetchColumn()) {
                     westy_diag_session_close($pdo, $tid, $sid, 'error', null);
                     westy_workflow_reconcile($pdo, westy_diag_session_get($pdo, $tid, $sid));
+                    if(function_exists('westy_case_log_lost_retries'))westy_case_log_lost_retries($pdo,$sid,false);
                     continue;
                 }
                 $session = westy_diag_session_get($pdo, $tid, $sid);
@@ -118,17 +119,22 @@ try {
                 // Rotate waiting sessions through the bounded queue so five approvals cannot starve later work.
                 tenant_query($pdo, 'UPDATE westy_alert_workflows SET updated_at=? WHERE tenant_id=? AND session_id=?',
                     [gmdate('Y-m-d H:i:s'), $tid, $sid]);
+                if(function_exists('westy_case_log_lost_retries'))westy_case_log_lost_retries($pdo,$sid,false);
             } catch (Throwable $error) {
-                if ($error instanceof WestyCaseLogTransactionLost) {
-                    if ($pdo->inTransaction()) $pdo->rollBack();
-                    fwrite(STDERR, 'Westy will retry session ' . $sid . ' after a work-log lock conflict.' . PHP_EOL);
-                    continue;
-                }
-                $heldSessions++;
-                try { westy_workflow_hold($pdo, $sid); }
-                catch (Throwable $holdError) {
+                try {
+                    if ($error instanceof WestyCaseLogTransactionLost) {
+                        if ($pdo->inTransaction()) $pdo->rollBack();
+                        if (!westy_case_log_hold_after_loss($pdo,$sid)) {
+                            fwrite(STDERR, 'Westy will retry session ' . $sid . ' after a work-log lock conflict.' . PHP_EOL);
+                            continue;
+                        }
+                    } else {
+                        westy_workflow_hold($pdo, $sid);
+                    }
+                } catch (Throwable $holdError) {
                     fwrite(STDERR, 'Westy could not record the hold for session ' . $sid . '.' . PHP_EOL);
                 }
+                $heldSessions++;
                 fwrite(STDERR, 'Westy stopped session ' . $sid . '; operator review required.' . PHP_EOL);
             } finally { diag_unlock($pdo, $lock); }
         }

@@ -13,24 +13,7 @@ require_once __DIR__ . '/endpoint_terminal_alert.php';
 require_once __DIR__ . '/westy_adaptive.php';
 require_once __DIR__ . '/westy_autonomy.php';
 require_once __DIR__ . '/westy_untrusted.php';
-
-/** One driver at a time across browser tabs and workers, without holding a transaction over AI. */
-function diag_lock(PDO $pdo, string $scope): ?string
-{
-    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'mysql') return 'fixture';
-    $name = 'westy:' . tenant_require() . ':' . $scope;
-    $s = $pdo->prepare('SELECT GET_LOCK(?,0)');
-    $s->execute([$name]);
-    if ((int)$s->fetchColumn() !== 1) return null;
-    return $name;
-}
-
-function diag_unlock(PDO $pdo, ?string $name): void
-{
-    if ($name === null || $name === 'fixture') return;
-    $s = $pdo->prepare('SELECT RELEASE_LOCK(?)');
-    $s->execute([$name]);
-}
+require_once __DIR__ . '/westy_diag_lock.php';
 
 /** Shared browser/worker continuation. A completed report is not a verified repair. */
 function diag_poll_step(PDO $pdo, int $tid, int $uid, array $session, bool $queueDriver = false): ?string

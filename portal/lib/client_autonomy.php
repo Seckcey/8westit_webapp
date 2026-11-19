@@ -46,44 +46,94 @@ function client_autonomy_write(PDO $pdo,int $client,bool $admin,callable $write)
         $actor=tenant_query($pdo,"SELECT id,role FROM users WHERE tenant_id=? AND id=? AND is_active=1 AND role IN ('admin','tech')".$suffix,
             [tenant_require(),$user['id']])->fetch(PDO::FETCH_ASSOC);
         if(!$actor||($admin&&$actor['role']!=='admin'))throw new DomainException('Only a current MSP administrator can do that.');
-        $owned=tenant_query($pdo,'SELECT id FROM clients WHERE tenant_id=? AND id=?'.$suffix,[tenant_require(),$client])->fetchColumn();
-        if(!$owned)throw new DomainException('Client unavailable.',404);
-        $read=westy_client_policy_row($pdo,$client);
-        if(!$read['installed'])throw new DomainException('Autonomy settings are not installed yet.');
-        $old=$read['row'];
-        if($old===null){
-            $old=['tenant_id'=>tenant_require(),'client_id'=>$client,'revision'=>0,'stopped_at'=>null,'stopped_by'=>null,
-                'updates_paused_at'=>null,'updates_paused_until'=>null,'updates_paused_by'=>null,'updates_stopped_at'=>null,'updates_stopped_by'=>null,
-                'updated_by'=>null,'reason'=>'Existing defaults','updated_at'=>null];
-            foreach(westy_autonomy_columns() as $class=>$column)$old[$column]=westy_autonomy_defaults()[$class];
-        }
-        return $write($actor,$old);
+        return $write($actor,client_autonomy_locked_row($pdo,$client));
     });
+}
+/** The client lock also serializes concurrent creation of the first policy row. */
+function client_autonomy_locked_row(PDO $pdo,int $client):array
+{
+    if(!$pdo->inTransaction())throw new LogicException('Client settings need a transaction.');
+    $owned=tenant_query($pdo,'SELECT id FROM clients WHERE tenant_id=? AND id=?'.westy_stop_lock($pdo),
+        [tenant_require(),$client])->fetchColumn();
+    if(!$owned)throw new DomainException('Client unavailable.',404);
+    $read=westy_client_policy_row($pdo,$client);
+    if(!$read['installed'])throw new DomainException('Autonomy settings are not installed yet.');
+    if($read['row']!==null)return $read['row'];
+    $old=['tenant_id'=>tenant_require(),'client_id'=>$client,'revision'=>0,'stopped_at'=>null,'stopped_by'=>null,
+        'updates_paused_at'=>null,'updates_paused_until'=>null,'updates_paused_by'=>null,'updates_stopped_at'=>null,'updates_stopped_by'=>null,
+        'updated_by'=>null,'reason'=>'Existing defaults','updated_at'=>null];
+    foreach(westy_autonomy_columns() as $class=>$column)$old[$column]=westy_autonomy_defaults()[$class];
+    return $old;
 }
 function client_autonomy_revision(array $old,int $revision):void
 {
     if($revision<0||(int)$old['revision']!==$revision)throw new DomainException('These settings changed. Reload before saving.');
 }
-function client_autonomy_store(PDO $pdo,array $old,array $next,array $actor,string $reason):array
+function client_autonomy_store(PDO $pdo,array $old,array $next,array $actor,string $reason,?int $now=null):array
 {
-    $next['revision']=(int)$old['revision']+1;$next['updated_by']=(int)$actor['id'];
-    $next['reason']=client_autonomy_reason($reason);$next['updated_at']=gmdate('Y-m-d H:i:s');
+    $next['revision']=(int)$old['revision']+1;$next['updated_by']=$actor['id']===null?null:(int)$actor['id'];
+    $next['reason']=client_autonomy_reason($reason);$next['updated_at']=gmdate('Y-m-d H:i:s',$now);
     $columns=[...array_values(westy_autonomy_columns()),'revision','stopped_at','stopped_by','updates_paused_at','updates_paused_until',
         'updates_paused_by','updates_stopped_at','updates_stopped_by','updated_by','reason','updated_at'];
     $params=array_map(static fn(string $column):mixed=>$next[$column],$columns);
     if((int)$old['revision']===0){
-        tenant_query($pdo,'INSERT INTO client_autonomy_policies(tenant_id,client_id,level_c0,level_c1,level_c2_updates,level_c2,level_c3,level_c4,
+        $write=tenant_query($pdo,'INSERT INTO client_autonomy_policies(tenant_id,client_id,level_c0,level_c1,level_c2_updates,level_c2,level_c3,level_c4,
             revision,stopped_at,stopped_by,updates_paused_at,updates_paused_until,updates_paused_by,updates_stopped_at,updates_stopped_by,updated_by,reason,updated_at)
             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',[tenant_require(),$old['client_id'],...$params]);
     }else{
-        tenant_query($pdo,'UPDATE client_autonomy_policies SET '.implode(',',array_map(static fn(string $column):string=>$column.'=?',$columns))
+        $write=tenant_query($pdo,'UPDATE client_autonomy_policies SET '.implode(',',array_map(static fn(string $column):string=>$column.'=?',$columns))
             .' WHERE tenant_id=? AND client_id=? AND revision=?',[...$params,tenant_require(),$old['client_id'],$old['revision']]);
     }
+    if($write->rowCount()!==1)throw new DomainException('These settings changed. Reload before saving.');
     return $next;
 }
 function client_autonomy_audit_detail(array $old,array $next):string
 {
     return json_encode(['client_id'=>(int)$old['client_id'],'old'=>$old,'new'=>$next],JSON_THROW_ON_ERROR);
+}
+
+function client_autonomy_lower_step(string $level):?string
+{
+    return match($level){'auto'=>'auto_notify','auto_notify'=>'propose','propose','off'=>null,
+        default=>throw new DomainException('Unknown saved autonomy level.')};
+}
+/** Recheck the trusted actor and the locked policy before either cron writer stores a change. */
+function client_autonomy_supervisor_row(PDO $pdo,int $client):array
+{
+    $actor=ai_staff_current();
+    $old=client_autonomy_locked_row($pdo,$client);
+    ai_staff_sponsor_now($pdo);
+    $member=ai_staff_member($pdo,'supervisor',true);
+    if(!$actor || !$member || $member['status']!=='active' || $actor['role_key']!=='supervisor'
+        || ai_staff_stamp($pdo,tenant_require())!==(int)$member['id'] || !ai_staff_enabled($pdo)
+        || (cfg('westy_supervisor',[])['enabled']??true)===false)throw new DomainException('Supervisor unavailable.');
+    return $old;
+}
+function client_autonomy_supervisor_demote(PDO $pdo,int $client,string $class,string $reason,?int $now=null):?array
+{
+    if($class==='C0')throw new DomainException('The Supervisor cannot lower read-only checks.');
+    $old=client_autonomy_supervisor_row($pdo,$client);
+    $column=westy_autonomy_columns()[$class]??throw new DomainException('Unknown action class.');
+    $from=$old[$column];
+    $to=client_autonomy_lower_step($from);
+    if($to===null)return null;
+    $next=$old;
+    $next[$column]=$to;
+    if(array_diff_assoc($next,$old)!==[$column=>$to] || !in_array($to,['auto_notify','propose'],true)
+        || array_search($to,westy_autonomy_levels(),true)!==array_search($from,westy_autonomy_levels(),true)-1)
+        throw new LogicException('A Supervisor demotion must lower exactly one class by one step.');
+    $stored=client_autonomy_store($pdo,$old,$next,['id'=>null],$reason,$now);
+    return ['from'=>$from,'to'=>$to,'revision'=>$stored['revision']];
+}
+function client_autonomy_supervisor_stop(PDO $pdo,int $client,string $reason,?int $now=null):?array
+{
+    $old=client_autonomy_supervisor_row($pdo,$client);
+    if($old['stopped_at']!==null)return null;
+    $next=$old;
+    $next['stopped_at']=gmdate('Y-m-d H:i:s',$now);
+    $next['stopped_by']=null;
+    $stored=client_autonomy_store($pdo,$old,$next,['id'=>null],$reason,$now);
+    return ['from'=>'running','to'=>'stopped','revision'=>$stored['revision']];
 }
 function client_autonomy_save_levels(PDO $pdo,int $client,int $revision,array $levels,string $reason):array
 {

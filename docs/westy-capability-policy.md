@@ -1,13 +1,21 @@
 # Westy capability settings and customer device operations
 
-## AI staff (S3)
+## AI staff
 
 AI Staff in Westy settings lists Dispatcher, L1 Technician, Scribe, Billing Clerk,
 Supervisor and Update Planner (role key `patch_planner`). L1 Technician identifies unattended sessions,
-including queues a person starts; Dispatcher identifies automatic intake. The
-other four roles have no execution path yet. Audit entries show the AI member and
+including queues a person starts. Dispatcher identifies automatic intake. Scribe can
+sign work-log checkpoints. Supervisor reviews sealed cases after the recurrence
+window, sends QA to Safeharbor and can lower one client setting or stop work for
+one client. Billing Clerk and Update Planner have no execution path here. Audit entries show the AI member and
 the sponsor or case starter separately. Existing exact approval and Stop rules
 still apply. A person's own attended work is not stamped as AI staff.
+
+Supervisor uses recorded evidence. Its role has no model, device command, ticket
+reopening or billing authority. Pausing Supervisor leaves new verdicts and policy
+changes pending. The daily staff email still reports outstanding holds. Administrators
+restore client levels and resume stopped clients on the client's **Autonomy** page.
+[Supervisor rules and staff procedures](AI_SUPERVISOR.md)
 
 An active administrator or technician can Stop any role. L1 Technician Stop
 immediately prevents unattended delivery, commits, then stops the current queue;

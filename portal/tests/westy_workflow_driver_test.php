@@ -17,6 +17,7 @@ require_once __DIR__ . '/../lib/westy_untrusted.php';
 $root = sys_get_temp_dir() . '/mp-westy-driver-' . bin2hex(random_bytes(8));
 mkdir($root, 0700, true);
 copy(__DIR__ . '/../lib/westy_diag_driver.php', $root . '/westy_diag_driver.php');
+copy(__DIR__ . '/../lib/westy_diag_lock.php', $root . '/westy_diag_lock.php');
 copy(__DIR__.'/../lib/westy_autonomy.php',$root.'/westy_autonomy.php');
 copy(__DIR__.'/../lib/westy_sponsor.php',$root.'/westy_sponsor.php');
 copy(__DIR__.'/../lib/westy_stop.php',$root.'/westy_stop.php');

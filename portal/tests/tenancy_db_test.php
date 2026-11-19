@@ -448,6 +448,9 @@ $ddl = [
     "CREATE TABLE ai_staff_caps (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE ai_actions (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE ai_spend_ledger (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
+    "CREATE TABLE ai_supervisor_reviews (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
+    "CREATE TABLE ai_supervisor_actions (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
+    "CREATE TABLE ai_supervisor_digests (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE westy_device_cleanup_stops (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE westy_device_contacts (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE westy_hardware_findings (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
@@ -559,6 +562,14 @@ foreach (['westy_tenant_policies','westy_tenant_sponsors','westy_recipe_override
     t('pool preflight SQL: foreign Westy capability authority prevents house rollback: '.$policyTable,
         mp_pool_preflight_decide($policyOwners,'single')['ok']===false && $policyOwners['foreign_owner_rows']>0);
     $pdo->exec("DELETE FROM $policyTable");
+}
+foreach (['ai_supervisor_reviews', 'ai_supervisor_actions', 'ai_supervisor_digests'] as $supervisorTable) {
+    $pdo->exec("INSERT INTO $supervisorTable (tenant_id) VALUES (2)");
+    $decision = mp_pool_preflight_decide(mp_pool_preflight_snapshot($pdo), 'single');
+    t('pool preflight SQL: foreign Supervisor history prevents house rollback: ' . $supervisorTable,
+        $decision['ok'] === false && $decision['checks']['owner_table_set_complete']
+        && $decision['counts']['foreign_owner_rows'] === 1);
+    $pdo->exec("DELETE FROM $supervisorTable");
 }
 foreach(['westy_device_cleanup_stops','westy_device_contacts','westy_hardware_deliveries','westy_hardware_findings','westy_hardware_issues'] as $hardwareTable){
     $pdo->exec("INSERT INTO $hardwareTable(id,tenant_id) VALUES(1,2)");
