@@ -40,6 +40,12 @@ function westy_repair_authority(PDO $pdo, int $sid, array $automation, array $sc
         || (int)$al['agent_id']!==(int)$s['agent_id']) return false;
     $recipe=westy_repair_recipe((string)$al['rule_key']);
     if(!$recipe)return false;
+    $service=mp_catalog_restart_service_name($recipe['catalog_key']);
+    if ($service!==null) {
+        $contract=mp_catalog_self_heal_contract($automation,$script);
+        if (!$contract['ok'] || $contract['mode']!=='v2' || $automation['match_rule']!==$al['rule_key']
+            || !hash_equals(mp_catalog_service_restart_body($service,MP_RESTART_SERVICES[$service]['label']),(string)$script['body'])) return false;
+    }
     $effective=westy_autonomy_effective($pdo,$s,$recipe['action_class'],$recipe);
     if($effective['level']==='off'||(!$human&&!$card&&!in_array($effective['level'],['auto_notify','auto'],true)))return false;
     if($recipe['catalog_key']==='maint_clear_print_queue'){
@@ -54,7 +60,7 @@ function westy_repair_authority(PDO $pdo, int $sid, array $automation, array $sc
         if($recipe['catalog_key']==='maint_clear_temp'
             &&(!westy_policy_allows($pdo,'temporary_cleanup')||!westy_repair_cleanup_material($automation,$script)))return false;
         if(in_array($recipe['catalog_key'],['fix_restart_spooler','maint_clear_print_queue'],true)&&!westy_policy_allows($pdo,'print_repair'))return false;
-        if($recipe['catalog_key']==='sec_defender_update_sigs'&&!westy_policy_allows($pdo,'low_risk_actions'))return false;
+        if(($service!==null || $recipe['catalog_key']==='sec_defender_update_sigs')&&!westy_policy_allows($pdo,'low_risk_actions'))return false;
         // Per-action approval is supplied by the durable queue, never a legacy
         // standing approval on an unattended session without a queue.
         if(!westy_queue_item_for_session($pdo,$sid))return false;
@@ -419,7 +425,8 @@ function westy_repair_record_facts(PDO $pdo,array $w,array $r,array $e,string $s
     $reason=$r['rollback_reason']??null;
     $undoing=false;
     $terminal=false;
-    $kept=ai_staff_record_after($pdo,static function() use ($pdo,$w,$r,$e,$state,$why,&$prestate,&$reason,&$undoing,&$terminal): void {
+    $serviceNote='';
+    $kept=ai_staff_record_after($pdo,static function() use ($pdo,$w,$r,$e,$state,$why,&$prestate,&$reason,&$undoing,&$terminal,&$serviceNote): void {
         if (!westy_repair_prestate_columns($pdo)) return;
         $statuses=['done','error','expired'];
         if (isset($e['job_status']) && !in_array($e['job_status'],$statuses,true)) return;
@@ -474,13 +481,16 @@ function westy_repair_record_facts(PDO $pdo,array $w,array $r,array $e,string $s
                 $ledger['recipe_rollback'] = ['decision'=>$d['state'],'rollback_reason'=>$reason];
             }
         }
+        if ($state==='failed' && $lineage && $source['delivered_at']!==null) {
+            $serviceNote=westy_repair_service_failure_note($source['rule_key'],$r,$source['status'],$e['exit_code']??null);
+        }
         westy_repair_fact_ledger($pdo,$w,$r,$source,$recipe,$ledger);
     }, 'Repair pre-state and undo facts not recorded');
     if (!$kept) {
         $prestate=$r['prestate_state']??null;
         if ($undoing) $reason='not_allowed_now';
     }
-    return ['undoing'=>$kept && $undoing,'note'=>$state==='failed' && $terminal?westy_repair_failure_note($prestate,$reason):''];
+    return ['undoing'=>$kept && $undoing,'note'=>$state==='failed' && $terminal?westy_repair_failure_note($prestate,$reason).($kept?$serviceNote:''):''];
 }
 
 function westy_repair_evidence(PDO $pdo,array $w,array $r): array
@@ -534,7 +544,14 @@ function westy_repair_reconcile(PDO $pdo, array $w): ?array
                 && westy_queue_print_verify_agent($pdo, westy_queue_active($pdo), null, (int)$job['id']) === (int)$w['agent_id']) {
                 $printDeliveryAt = self_healing_v2_utc_parse($receipt['delivered_at']);
             }
-            if (!$receipt || !$agent || !$job || !repair_execution_authorized($pdo,$receipt,$job,$agent,null,$printDeliveryAt)) {
+            $serviceObservationRun=null;
+            if ($e['lineage_valid'] && $e['alert_status']==='resolved' && $e['job_status']==='done'
+                && (westy_repair_recipe($e['rule_key'])['value_kind']??null)==='service'
+                && westy_queue_item_for_session($pdo,(int)$w['session_id'])!==null) {
+                $serviceObservationRun=(int)$r['automation_run_id'];
+            }
+            if (!$receipt || !$agent || !$job
+                || !repair_execution_check_authority($pdo,$receipt,$job,$agent,null,$printDeliveryAt,$serviceObservationRun)) {
                 $next['state']='failed'; $next['reason']='authority_or_ownership_changed'; $next['verified_at']=null;
             }
         }

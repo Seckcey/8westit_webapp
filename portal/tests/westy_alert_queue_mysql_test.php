@@ -488,16 +488,49 @@ check(!westy_repair_exact_approval($p,(int)$s['id'],$recipeAutomation,$recipeScr
     &&!westy_repair_exact_approval($p,(int)$s['id'],$recipeAutomation,$recipeScript,null),'consumed recipe approval cannot authorize job B or a proposal without a job');
 check(repair_execution_claim($p,$recipeJob,1),'approved repair passes its actual durable claim alongside expired UNKNOWN history');$p->commit();
 check($recipeHistory()===$recipeBefore,'approved repair admission, mint and claim preserve original UNKNOWN job and receipt bytes');
-// Known gap, recorded here and not fixed by the print-queue work: under an installed queue the
-// fix's authority is checked again at reconcile, and the queue refuses once the alert has resolved.
-// A Spooler restart that worked therefore ends failed and escalates instead of verifying. Only the
-// print queue clear has the narrow allowance for observing an already delivered fix. When this gap
-// is closed for the other recipes, this check changes with it.
+require_once __DIR__.'/repair_policy_queue_fixture.php';
+$workflow=westy_workflow_for_session($p,(int)$s['id']);
+// The same recently completed Spooler job can still be observed on its original live card.
+// Change only expiry in the second transaction. Both start before Westy decides this attempt.
 queue_finish_job($recipeJob);
-$p->exec("UPDATE alerts SET status='resolved',resolved_at=UTC_TIMESTAMP() WHERE id=1");
-$spooler=westy_repair_reconcile($p,westy_workflow_for_session($p,(int)$s['id']));
-check($spooler['state']==='failed' && $spooler['reason']==='authority_or_ownership_changed',
-    'known gap, unchanged: a Spooler restart is not verified after its alert resolves under an installed queue');
+$p->prepare('UPDATE jobs j JOIN repair_executions ex ON ex.job_id=j.id SET j.picked_at=ex.delivered_at WHERE j.id=?')->execute([$recipeJob]);
+$p->prepare("UPDATE alerts SET status='resolved',resolved_at=UTC_TIMESTAMP() WHERE id=?")->execute([$workflow['alert_id']]);
+foreach ([false,true] as $expireCard) {
+    $p->beginTransaction();
+    try {
+        if ($expireCard) $p->prepare('UPDATE westy_queue_approvals SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 SECOND WHERE job_id=?')->execute([$recipeJob]);
+        $result=westy_repair_reconcile($p,$workflow);
+        if ($expireCard) {
+            check($result['state']==='failed' && $result['reason']==='authority_or_ownership_changed','expiry alone removes authority to observe the original legacy job');
+        } else {
+            check($result['state']==='observing' && $result['verified_at']===null,'the original current legacy card permits observation while the recovery window is incomplete');
+        }
+    } finally {
+        $p->rollBack();
+    }
+}
+// After the full window, a card issued before actual delivery has naturally expired.
+repair_test_recovered_job($p,$workflow,$recipeJob,'svc_running:Spooler',1.0,'Synthetic successful result');
+$p->prepare("UPDATE westy_queue_approvals a JOIN jobs j ON j.id=a.job_id
+    SET a.created_at=TIMESTAMPADD(SECOND,-50,j.picked_at),a.decided_at=TIMESTAMPADD(SECOND,-40,j.picked_at),
+        a.expires_at=TIMESTAMPADD(SECOND,850,j.picked_at) WHERE a.job_id=?")->execute([$recipeJob]);
+check(westy_repair_reconcile($p,$workflow)['state']==='failed' && $recipeHistory()===$recipeBefore,
+    'a resolved service cannot use an expired approval or alter the unrelated historical job');
+
+// The resolved-alert gap is closed for service starts and remains for disk cleanup and Defender.
+// Use the real installed-policy fixture in its own disposable schema. The legacy queue tests
+// below must retain their original schema and no-policy assumptions.
+foreach (['Spooler'=>['verified','sustained_monitoring','resolve',true],
+          'disk'=>['failed','authority_or_ownership_changed','escalate',false],
+          'Defender'=>['failed','authority_or_ownership_changed','escalate',false]] as $case=>$expected) {
+    $process=proc_open([PHP_BINARY,__DIR__.'/repair_service_restart_mysql_test.php',$case,'--queue-result'],[STDIN,['pipe','w'],STDERR],$pipes);
+    if (!is_resource($process)) throw new RuntimeException('Could not start the installed queue regression');
+    $lines=explode("\n",trim(stream_get_contents($pipes[1]))); fclose($pipes[1]);
+    check(proc_close($process)===0,'installed queue fixture completed '.$case);
+    $result=json_decode(end($lines),true,8,JSON_THROW_ON_ERROR);
+    check([$result['state'],$result['reason'],$result['action'],$result['history_verified']]===$expected && $result['job_count']===1,
+        'resolved alert after one successful job and a full window: '.$case.' '.$expected[0]);
+}
 
 foreach (['pause','stop'] as $control) {
     queue_reset(); $q=queue_start_one(); $i=queue_item($q);

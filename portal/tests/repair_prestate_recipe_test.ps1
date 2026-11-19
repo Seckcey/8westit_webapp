@@ -13,8 +13,8 @@ function Assert-QuietModuleLoad {
 }
 function Get-Service($Name, $ErrorAction) {
     Assert-QuietModuleLoad
-    if ($Name -cne 'Spooler' -or $mode -eq 'fail') { throw 'Service fixture unavailable' }
-    [pscustomobject]@{Name='Spooler'; Status=[System.ServiceProcess.ServiceControllerStatus]::Stopped
+    if ($Name -cne $expectedService -or $mode -eq 'fail') { throw 'Service fixture unavailable' }
+    [pscustomobject]@{Name=$Name; Status=[System.ServiceProcess.ServiceControllerStatus]::Stopped
         StartType=[System.ServiceProcess.ServiceStartMode]::Automatic}
 }
 function Get-Date { Assert-QuietModuleLoad; [datetime]'2026-11-17T12:00:00Z' }
@@ -73,15 +73,31 @@ $printed = @{
     'sec_defender_update_sigs/neverUpdated' = 'MP-PRESTATE-V1 {"signature_version":"1.2.3","engine_version":"4.5.6","signature_age_days":4294967295}'
 }
 $emits = @('normal','empty','neverUpdated')
+$services = node (Join-Path $PSScriptRoot '../../tests/repo/repair_service_catalog.js') | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or $services.Count -ne 2) { throw 'Could not render both catalog bodies' }
+$byKey = @{}
+foreach ($entry in $services) {
+    $byKey[$entry.key] = $entry
+    $expected[$entry.key] = [ordered]@{name=$entry.name; status='Stopped'; start_type='Automatic'}
+    $printed[($entry.key + '/normal')] = 'MP-PRESTATE-V1 {"name":"' + $entry.name + '","status":"Stopped","start_type":"Automatic"}'
+}
 foreach ($key in $expected.Keys) {
-    $pattern = "(?s)'key' => '$key'.*?'body' => <<<'PS'\r?\n(?<body>.*?)\r?\nPS,"
-    $matchesForKey = [regex]::Matches($source,$pattern)
-    if ($matchesForKey.Count -ne 1) { throw "Missing or ambiguous catalog entry for $key" }
-    $body = $matchesForKey[0].Groups['body'].Value
+    $expectedService = 'Spooler'
+    if ($byKey.ContainsKey($key)) {
+        $body = $byKey[$key].body
+        $expectedService = $byKey[$key].name
+    } else {
+        $pattern = "(?s)'key' => '$key'.*?'body' => <<<'PS'\r?\n(?<body>.*?)\r?\nPS,"
+        $matchesForKey = [regex]::Matches($source,$pattern)
+        if ($matchesForKey.Count -ne 1) { throw "Missing or ambiguous catalog entry for $key" }
+        $body = $matchesForKey[0].Groups['body'].Value
+    }
     $prefix = [regex]::Match($body,"(?ms)\A.*?^'MP-PRESTATE-V1 [^\r\n]+").Value
     if (-not $prefix) { throw "Missing marker in $key" }
     $block = [scriptblock]::Create($prefix)
     $modes = @('normal','fail')
+    # Their missing-read branches exit the script; the whole-body test checks that exact output and exit.
+    if ($byKey.ContainsKey($key)) { $modes = @('normal') }
     if ($key -eq 'maint_clear_print_queue') { $modes += 'empty','unreadable' }
     if ($key -eq 'maint_clear_temp') { $modes += 'empty','linked','incomplete','lengthMissing' }
     if ($key -eq 'sec_defender_update_sigs') { $modes += 'inactive','incomplete','neverUpdated' }
@@ -114,4 +130,4 @@ foreach ($key in $expected.Keys) {
         }
     }
 }
-'PASS all four pre-state prefixes under Windows PowerShell 5.1'
+'PASS all six pre-state prefixes under Windows PowerShell 5.1'

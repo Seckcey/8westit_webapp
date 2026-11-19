@@ -461,7 +461,14 @@ function repair_execution_rollback_material(PDO $pdo,int $agentId,int $sid,int $
 /** Current exact approval and scope; the saved body is never replaced by a newer script. */
 function repair_execution_authorized(PDO $pdo, array $r, array $job, array $agent,?int $reservationRun=null,?int $printDeliveryAt=null): bool
 {
+    return repair_execution_check_authority($pdo,$r,$job,$agent,$reservationRun,$printDeliveryAt,null);
+}
+
+/** Only the reconciler supplies a service run. Queue approval proves its completed job from storage. */
+function repair_execution_check_authority(PDO $pdo,array $r,array $job,array $agent,?int $reservationRun,?int $printDeliveryAt,?int $serviceObservationRun): bool
+{
     if (script_runs_job_is_linked($pdo, (int)($job['id'] ?? 0), (int)$agent['id'])) {
+        if ($serviceObservationRun !== null) return false;
         if (!class_exists('ScriptRunAdmission', false) || ScriptRunAdmission::current($pdo) === null) return false;
         require_once __DIR__ . '/script_run_admission.php';
         return saved_script_command_authorized($pdo, $r, $job, $agent);
@@ -476,7 +483,9 @@ function repair_execution_authorized(PDO $pdo, array $r, array $job, array $agen
             westy_client_policy_context($pdo,$session);
         }catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;return false;}
     }
-    if ($r['owner_kind']!=='rollback' && !westy_queue_execution_approval($pdo,$r,$job,$printDeliveryAt)) return false;
+    if ($serviceObservationRun !== null) {
+        if (!westy_queue_service_observation_approval($pdo,$r,$job,$agent,$serviceObservationRun)) return false;
+    } elseif ($r['owner_kind']!=='rollback' && !westy_queue_execution_approval($pdo,$r,$job,$printDeliveryAt)) return false;
     if ((int)($agent['client_id']??0)!==(int)($r['client_id']??0) || !empty($agent['isolated'])) return false;
     $cq=tenant_query($pdo,'SELECT suite_customer_id FROM clients WHERE id=? AND tenant_id=? FOR UPDATE',[$agent['client_id']??0,tenant_require()]);
     if (($cq->fetchColumn()?:null)!==($r['customer_id']??null)) return false;

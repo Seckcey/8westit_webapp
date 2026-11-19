@@ -85,6 +85,14 @@ function westy_queue_probe_automatic(PDO $pdo,int $sid,int $probeId,string $scri
 /** Reviewed copy is tied to the existing recipe, never supplied by the model. */
 function westy_queue_impact(string $kind, string $rule): string
 {
+    if ($kind === 'recipe') {
+        require_once __DIR__.'/script_catalog.php';
+        foreach (MP_RESTART_SERVICES as $name=>$entry) {
+            if ($rule === 'svc_running:'.$name) {
+                return 'Starts the '.$entry['label'].' service if it has stopped and is set to start automatically, and restarts it only if it does not come up. It never changes how the service starts and never stops another service. There is no automatic rollback. If '.$entry['symptom'].' does not recover, a technician must inspect the service.';
+            }
+        }
+    }
     if ($kind === 'recipe') return match ($rule) {
         'custom_print_jobs_stuck:Spooler' => 'Stops and restarts the Print Spooler. Every pending print job on this computer is discarded for every user. This cannot be undone. People must print again.',
         'svc_running:Spooler' => 'Restarts the Windows Print Spooler. Printing pauses during the restart. There is no automatic rollback; if printing does not recover, a technician must inspect the service and pending print jobs.',

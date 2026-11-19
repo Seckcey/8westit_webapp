@@ -25,11 +25,47 @@ zero as proof that the problem was fixed. It adds:
 - a seven-state outcome lifecycle; and
 - a passive verifier that converges outcomes even when the dispatch master switch is off.
 
-The built-in library contains 49 scripts. Four synchronous repairs have v2 profiles for low-disk temp
-cleanup, Print Spooler start/restart, Defender signature update and print queue clear.
+The built-in library contains 51 scripts. Six synchronous repairs have v2 profiles for low-disk temp
+cleanup, Print Spooler recovery, Defender signature update, print queue clear, Windows Audio and Windows Search.
 BITS and Windows Update repair scripts remain available for manual, diagnosis-led use, but an idle stopped
 state alone is normal for those Manual/Trigger Start services and is not a self-healing signal. The catalog also
-includes one undo for a failed Spooler repair. The other 44 entries are available for manual or scheduled use.
+includes one undo for a failed Spooler repair. There are 44 further entries for manual or scheduled use.
+
+## Allowlisted service start (Windows Audio, Windows Search)
+
+Westy can start Windows Audio (`Audiosrv`) and Windows Search (`WSearch`). Each has its own reviewed
+script, exact alert rule and automation. BITS and Windows Update can stop while idle because they use
+Manual or trigger-start modes. A stopped reading alone gives Westy no reason to start them.
+
+The script first reads the named service and records its name, status and start type. It leaves a
+running service alone. If an Automatic service is down, it requests one start and watches for Running
+for up to 30 seconds. If the last reading still shows a known non-running state, it requests one
+restart and watches for another 30 seconds. It never changes the startup setting or forces a dependent
+service to stop. A missing or unreadable service, or a service set to anything other than Automatic,
+causes the script to exit before changing the computer. The technician sees guidance to remove an
+absent service from the watch list, or to review the startup setting and watch list for a
+non-Automatic service. These two repairs have no undo. Stopping the service later would interrupt
+users and cannot restore its previous process.
+
+To enable a service, import and approve **Repair — Start Windows Audio** or **Repair — Start Windows
+Search** in the Script Library. Add `Audiosrv` or `WSearch` to the policy's `monitor_services`
+using that exact spelling and case. Create a self-healing automation for its exact service rule,
+approve it and turn it on. Repeat these steps for each service you intend to watch.
+
+The default service alert opens after three minutes down. Both recipes use C1 and the
+`low_risk_actions` capability. At client level `auto`, an eligible queue can act without a card at
+any hour. At `auto_notify`, the service needs a queue approval and the restart window is before
+07:00 or from 19:00 Pacific. The cooldown is 60 minutes, with at most three runs a day and ten
+tenant runs an hour. Three failures within 360 minutes trip the circuit. The computer must have
+been seen within five minutes. The verification window is 15 minutes.
+
+Under an installed queue, Windows Audio, Windows Search and Print Spooler can now verify a delivered,
+successful service repair after its alert resolves. Westy checks the current case, authority and exact
+job again. Ordinary monitoring must show Running for the full window with no gap over two minutes.
+A verified Spooler repair resolves the case without escalating it. When the run used an approval
+card, that card must still be current. Its 15-minute lifetime can expire while Westy waits for the
+full recovery window. A resolved alert still blocks new device work. Disk cleanup and Defender
+still fail their queue authority check after alert resolution.
 
 ## Current material and its execution effect
 
