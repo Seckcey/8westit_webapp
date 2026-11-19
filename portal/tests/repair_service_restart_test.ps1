@@ -99,3 +99,4 @@ try {
     }
 } finally { if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file } }
 "PASS $($services.Count * $cases.Count) complete service scripts under Windows PowerShell 5.1"
+exit 0
