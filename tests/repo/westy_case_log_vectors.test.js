@@ -13,7 +13,7 @@ function vectors() {
   const rows = [
     [1, '2026-11-17T11:50:00Z', 'system:milepost', 'detect', 'Print Spooler service stopped.', 'unknown', null, 'alert:4242', true],
     [2, '2026-11-17T11:52:00Z', 'ai-staff:8west:l1_tech:1', 'action', 'Restarted the Print Spooler service (café ✓ a/b).', 'svc_running:Spooler', 'a'.repeat(64), 'alert:4242;job:345;repair_execution:7', true],
-    [3, '2026-11-17T11:58:00Z', 'ai-staff:8west:l1_tech:1', 'verify', 'Fresh monitoring confirms the service is running.', 'svc_running:Spooler', 'b'.repeat(64), 'alert:4242;job:345;outcome:9', false],
+    [3, '2026-11-17T11:58:00Z', 'ai-staff:8west:l1_tech:1', 'verify', 'Fresh monitoring confirms the service is running.', 'svc_running:Spooler', 'b'.repeat(64), 'alert:4242;job:345;outcome:9;service:print_spooler_recovery', false],
   ];
   let previous = genesis;
   const keys = ['seq', 'occurred_at', 'actor_key', 'kind', 'summary', 'cause_code', 'evidence_sha256', 'milepost_ref', 'customer_visible'];

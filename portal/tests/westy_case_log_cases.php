@@ -58,6 +58,16 @@ function s5_cases(PDO $p):void
             && $rows[1]['actor_key']==='milepost-user:1' && $rows[2]['actor_key']==='ai-staff:8west:l1_tech:1','M2 roster and named decision identities');
         s5_check($rows[2]['cause_code']==='svc_running:Spooler' && str_contains($rows[2]['milepost_ref'],'repair_execution:12'),'M2 real run and generation keys, code recipe');
         s5_check($rows[3]['evidence_sha256']===hash('sha256','Synthetic result'),'M2 hashes stored output');
+        $attemptRef='alert:2;job:'.$job.';repair_execution:12';
+        $outcomeRef=$attemptRef.';outcome:11';
+        $outcome=$rows[4];
+        s5_check($rows[2]['kind']==='action' && $rows[2]['milepost_ref']===$attemptRef
+            && !array_key_exists('service',json_decode($rows[2]['evidence_ref'],true,32,JSON_THROW_ON_ERROR)),'S9 attempt has no service code');
+        s5_check($outcome['kind']==='verify' && $outcome['milepost_ref']===$outcomeRef.';service:print_spooler_recovery'
+            && json_decode($outcome['evidence_ref'],true,32,JSON_THROW_ON_ERROR)['service']==='print_spooler_recovery','S9 healed outcome stores its recipe code in both references');
+        s5_check(westy_case_log_verify($pid,$rows) && westy_case_log_hash($rows[3]['entry_sha256'],array_replace($outcome,['milepost_ref'=>$outcomeRef]))!==$outcome['entry_sha256'],
+            'S9 the healed entry hash covers the service code');
+        s5_check(westy_case_log_sync($p,$pulled)===true && westy_case_log_rows($p,$pid)===$rows,'S9 replay preserves the coded outcome and its chain');
         westy_workflow_enqueue($p,$pulled,'progress','A later finding.');westy_case_log_sync($p,$pulled);westy_case_log_sync($p,$pulled);
         s5_check(count(westy_case_log_rows($p,$pid))===6,'M11b interleaved pull and push remain idempotent');
         // Standalone decisions have no deciding-user column. Queue records may also lack a person.
@@ -72,6 +82,11 @@ function s5_cases(PDO $p):void
                 && $row['user_id']===null && str_contains($row['summary'],'without a named person'),'M2/M6 unnamed decision '.$key);
         }
         $actors=s5_case($p,14);
+        $other=westy_case_log_step($p,$actors['id'],'outcome:999','verify','Synthetic verification.',
+            ['recipe_rule'=>'svc_running:Spooler','evidence_ref'=>['outcome'=>999,'service'=>'print_spooler_recovery']]);
+        s5_check($other['milepost_ref']==='alert:14;outcome:999'
+            && !array_key_exists('service',json_decode(westy_case_log_rows($p,$actors['id'])[0]['evidence_ref'],true,32,JSON_THROW_ON_ERROR)),
+            'S9 ordinary append options cannot supply a service code');
         $member=ai_staff_member($p,'l1_tech');
         $member['actor_key']='ai-staff:stale:snapshot';
         $fromScope=ai_staff_scope($p,$member,static fn()=>westy_case_log_step($p,$actors['id'],'scope','note','Recorded in scope.'));
@@ -263,15 +278,40 @@ function s5_cases(PDO $p):void
         for ($i=1;$i<=503;$i++) westy_case_log_step($p,$cap['id'],'cap:'.$i,'note','Bounded synthetic row.');
         $rows=westy_case_log_rows($p,$cap['id']);
         s5_check(count($rows)===501 && end($rows)['step_key']==='log:full' && westy_case_log_verify($cap['id'],$rows),'M2/H14 five hundred entries then exactly one full note');
-        foreach (['not_healed','no_fresh_evidence','failed'] as $i=>$state) {
-            $unhealed=s5_case($p,10+$i);$run=100+$i;
+        foreach ([
+            [10,'not_healed','svc_running:Spooler',null],
+            [11,'no_fresh_evidence','svc_running:Spooler',null],
+            [12,'failed','svc_running:Spooler',null],
+            [17,'healed','print_spooler_recovery',null], // A service code is not a recipe rule.
+            [18,'healed','av_signature_age_days:Microsoft Defender Antivirus','defender_signatures'],
+            [19,'healed','svc_running:WSearch','service_restart'],
+        ] as [$id,$state,$rule,$service]) {
+            $repair=s5_case($p,$id);$run=100+$id;
+            $p->prepare('UPDATE alerts SET rule_key=? WHERE id=?')->execute([$rule,$id]);
             $job=mp_job_insert($p,1,1,'message','Synthetic outcome fixture.');
-            $p->prepare('INSERT INTO automation_runs VALUES(?,?,1,?)')->execute([$run,$job,10+$i]);
-            $p->prepare('INSERT INTO westy_repair_attempts VALUES(?,1,?,?,?,NULL)')->execute([$unhealed['id'],$run,str_repeat('a',64),'2026-11-17 11:00:00']);
-            $p->prepare("INSERT INTO automation_run_outcomes VALUES(?,?,'no_fresh_evidence','2026-11-17 11:01:00',NULL)")->execute([$run,$state]);
-            s5_check(westy_case_log_sync($p,$unhealed)===true,'M2 terminal outcome source '.$state);
-            $outcomeRows=westy_case_log_rows($p,$unhealed['id']);
-            s5_check(count($outcomeRows)===2 && end($outcomeRows)['kind']==='finding','M2 unverified outcome never becomes verified '.$state);
+            $p->prepare('INSERT INTO automation_runs VALUES(?,?,1,?)')->execute([$run,$job,$id]);
+            $p->prepare('INSERT INTO westy_repair_attempts VALUES(?,1,?,?,?,NULL)')->execute([$repair['id'],$run,str_repeat('a',64),'2026-11-17 11:00:00']);
+            $p->prepare("INSERT INTO automation_run_outcomes VALUES(?,?,?,'2026-11-17 11:01:00',?)")->execute([$run,$state,
+                $state==='healed'?'alert_resolved':'no_fresh_evidence',$state==='healed'?'2026-11-17 11:00:30':null]);
+            s5_check(westy_case_log_sync($p,$repair)===true,'M2 terminal outcome source '.$state);
+            $outcomeRows=westy_case_log_rows($p,$repair['id']);
+            $outcome=$outcomeRows[1];
+            $evidence=json_decode($outcome['evidence_ref'],true,32,JSON_THROW_ON_ERROR);
+            $ref="alert:$id;job:$job;outcome:$run";
+            if ($service===null) {
+                s5_check(!array_key_exists('service',$evidence),'S9 no service in stored evidence for '.$rule.' '.$state);
+            } else {
+                $ref.=';service:'.$service;
+                s5_check($evidence['service']===$service,'S9 stored recipe code for '.$rule);
+            }
+            s5_check(count($outcomeRows)===2 && $outcome['kind']===($state==='healed'?'verify':'finding') && $outcome['milepost_ref']===$ref,
+                'S9 outcome reference for '.$rule.' '.$state);
+            if ($state==='healed' && $service===null) {
+                // Replay a stored pre-service outcome with a rule that now has a registered code.
+                $p->prepare("UPDATE alerts SET rule_key='svc_running:Spooler' WHERE id=?")->execute([$id]);
+                s5_check(westy_case_log_sync($p,$repair)===true && westy_case_log_rows($p,$repair['id'])===$outcomeRows
+                    && westy_case_log_verify($repair['id'],$outcomeRows),'S9 replay preserves the original uncoded rows and hashes');
+            }
         }
         for ($i=30;$i<37;$i++) {
             $due=s5_case($p,$i);westy_case_log_step($p,$due['id'],'tick:control','note','Synthetic cron batch.');

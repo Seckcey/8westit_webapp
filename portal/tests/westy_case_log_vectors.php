@@ -1,5 +1,5 @@
 <?php
-/** Fixed shared inputs from S5 section 3.2; expected hashes live in the independent JSON fixture. */
+/** Shared S5 inputs with the S9 healed repair reference. */
 declare(strict_types=1);
 function s5_vectors():array
 {
@@ -8,7 +8,7 @@ function s5_vectors():array
     $rows=[
         [1,'2026-11-17T11:50:00Z','system:milepost','detect','Print Spooler service stopped.','unknown',null,'alert:4242',true],
         [2,'2026-11-17T11:52:00Z','ai-staff:8west:l1_tech:1','action','Restarted the Print Spooler service (café ✓ a/b).','svc_running:Spooler',str_repeat('a',64),'alert:4242;job:345;repair_execution:7',true],
-        [3,'2026-11-17T11:58:00Z','ai-staff:8west:l1_tech:1','verify','Fresh monitoring confirms the service is running.','svc_running:Spooler',str_repeat('b',64),'alert:4242;job:345;outcome:9',false],
+        [3,'2026-11-17T11:58:00Z','ai-staff:8west:l1_tech:1','verify','Fresh monitoring confirms the service is running.','svc_running:Spooler',str_repeat('b',64),'alert:4242;job:345;outcome:9;service:print_spooler_recovery',false],
     ];
     $genesis=westy_case_log_genesis($w['id']);$previous=$genesis;$entries=[];$hashes=[];
     foreach ($rows as $row) {
