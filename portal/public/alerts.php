@@ -816,9 +816,10 @@ mp_page_head('Alerts', [
 
   /* ── Rules list ─────────────────────────────────────────────────────────── */
   function metricByKey(key) {
-    const printInstance = key === 'custom_print_jobs_stuck:Spooler';
-    const metric = (data.metrics || []).find(m => m.key === (printInstance ? 'custom_print_jobs_stuck' : key));
-    return metric && printInstance ? {...metric, key, label: metric.label + ' (Spooler)'} : metric || null;
+    const exact = ['custom_print_jobs_stuck:Spooler', 'custom_restart_overdue_days:Windows'].includes(key);
+    const [base, instance] = exact ? key.split(':') : [key];
+    const metric = (data.metrics || []).find(m => m.key === base);
+    return metric && exact ? {...metric, key, label: metric.label + ' (' + instance + ')'} : metric || null;
   }
 
   // "Warn when CPU stays above 90% for 10 minutes" — one plain sentence per threshold.
@@ -893,9 +894,9 @@ mp_page_head('Alerts', [
   function buildMetricRows(thresholds) {
     const tb = $('r-metrics'); tb.textContent = '';
     const metrics = (data.metrics || []).slice();
-    const printKey = 'custom_print_jobs_stuck:Spooler';
-    if (thresholds && thresholds[printKey]) {
-      const instance = metricByKey(printKey);
+    for (const key of ['custom_print_jobs_stuck:Spooler', 'custom_restart_overdue_days:Windows']) {
+      if (!thresholds || !thresholds[key]) continue;
+      const instance = metricByKey(key);
       if (instance) metrics.push(instance);
     }
     for (const m of metrics) {

@@ -22,20 +22,20 @@ $pdo->exec('CREATE TABLE westy_tenant_policies(tenant_id INTEGER PRIMARY KEY,rev
     INSERT INTO users VALUES(9,7,"admin",1);');
 $defaults=westy_policy_defaults();
 s0p_check(!$defaults['automatic_updates']&&in_array('automatic_updates',westy_policy_default_off(),true)&&in_array('automatic_updates',westy_policy_later_capabilities(),true),'UP-1 default off');
-$twelve=$defaults;unset($twelve['automatic_updates']);$eleven=$twelve;unset($eleven['network_topology']);
+$twelve=$defaults;unset($twelve['computer_restart'],$twelve['automatic_updates']);$eleven=$twelve;unset($eleven['network_topology']);
 $eight=$eleven;unset($eight['shell_commands'],$eight['file_access'],$eight['system_tools']);
 foreach([$twelve,$eleven,$eight] as $old){
     $pdo->exec('DELETE FROM westy_tenant_policies');
     $pdo->prepare('INSERT INTO westy_tenant_policies(tenant_id,revision,capabilities_json) VALUES(7,1,?)')->execute([json_encode($old)]);
     $read=westy_policy_read($pdo);
-    s0p_check(!$read['capabilities']['automatic_updates']&&$read['dangerous_actions_require_approval']===true,'UP-2/DA-3 stored '.count($old).' keys');
+    s0p_check(!$read['capabilities']['automatic_updates']&&!$read['capabilities']['computer_restart']&&$read['dangerous_actions_require_approval']===true,'UP-2/DA-3 stored '.count($old).' keys');
 }
 // The page builds every current key as false, then sets posted checkboxes. Old forms omit the new box.
 $page=file_get_contents(__DIR__.'/../public/westy_settings.php');
-s0p_check(str_contains($page,"'Updates'=>['automatic_updates']")&&str_contains($page,'$values=array_fill_keys(array_keys(westy_capability_catalog()),false);'),'UP-4 settings group and old checkbox handling');
+s0p_check(str_contains($page,"'Updates'=>['automatic_updates','computer_restart']")&&str_contains($page,'$values=array_fill_keys(array_keys(westy_capability_catalog()),false);'),'UP-4 settings group and old checkbox handling');
 $oldForm=array_fill_keys(array_keys(westy_capability_catalog()),false);foreach(array_keys($twelve) as $key)$oldForm[$key]=true;
 $saved=westy_policy_save($pdo,9,1,$oldForm);
-s0p_check(!$saved['capabilities']['automatic_updates'],'UP-4 old form saves off');
+s0p_check(!$saved['capabilities']['automatic_updates']&&!$saved['capabilities']['computer_restart'],'UP-4 old form saves both off');
 $on=$saved['capabilities'];$on['automatic_updates']=true;$saved=westy_policy_save($pdo,9,2,$on);
 s0p_check(westy_policy_allows($pdo,'automatic_updates')&&$saved['capabilities']===$on,'UP-4 explicit opt-in round trip');
 echo "S0 policy: $checks assertions passed.\n";

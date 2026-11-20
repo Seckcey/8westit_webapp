@@ -19,6 +19,7 @@ $cleanup = static function () use (&$root, $tmpParent, $prefix): void {
 register_shutdown_function($cleanup);
 if (!@mkdir($root . '/portal/lib', 0700, true)
     || !@copy(dirname(__DIR__) . '/lib/script_runs.php', $root . '/portal/lib/script_runs.php')
+    || !@copy(dirname(__DIR__) . '/lib/script_catalog.php', $root . '/portal/lib/script_catalog.php')
     || !@copy(dirname(__DIR__) . '/lib/self_healing.php', $root . '/portal/lib/self_healing.php')) {
     fwrite(STDERR, "fixture setup failed\n"); exit(2);
 }
@@ -216,6 +217,19 @@ $claim = [
 ];
 $claimGates = ['master_enabled' => true, 'contract_current' => true,
                'approval_current' => true, 'maintenance_active' => false];
+require_once $root . '/portal/lib/script_catalog.php';
+$catalogBodies = array_column(mp_builtin_script_catalog(), 'body', 'key');
+$restartRule = 'custom_restart_overdue_days:Windows';
+foreach ([[$restartRule,'fix_restart_overdue',true], ['custom_print_jobs_stuck:Spooler','maint_clear_print_queue',false],
+    ['svc_running:Spooler','fix_restart_spooler',false], [$restartRule,'maint_clear_print_queue',false],
+    ['svc_running:Spooler','fix_restart_overdue',false], ['custom_restart_overdue_days:windows','fix_restart_overdue',false]] as [$rule,$key,$inside]) {
+    foreach ([false,true] as $maintenance) {
+        $d=self_healing_v2_claim_decision($claim+['trigger_rule_key'=>$rule],mut($claimGates,['maintenance_active'=>$maintenance]),$now,$catalogBodies[$key]);
+        t('claim window and exact job '.$rule.' '.$key.' '.(int)$maintenance,$d['allow']===(!$maintenance || $inside));
+    }
+}
+$d = self_healing_v2_claim_decision($claim+['trigger_rule_key'=>$restartRule],mut($claimGates,['maintenance_active'=>true]),$now,$catalogBodies['fix_restart_overdue'].' ');
+t('one byte of drift loses the restart window exception',!$d['allow'] && $d['reason_code']==='claim_maintenance');
 $d = self_healing_v2_claim_decision($claim, $claimGates, $now);
 t('claim: current managed dispatched job is allowed', $d['allow'] && $d['managed'] && $d['reason_code'] === 'ok');
 t('claim: allowed job carries no refusal mutation', !$d['expire_job'] && !$d['terminalize_outcome'] && $d['outcome_transition'] === null);

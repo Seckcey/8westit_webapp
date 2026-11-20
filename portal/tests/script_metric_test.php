@@ -71,7 +71,7 @@ t('C: whitespace, decimals, negatives, and exponents are accepted',
     script_metric_eval("  MP-METRIC: custom_ratio = -1.25e2  \r\nMP-METRIC: custom_zero=0")
         === [['custom_ratio', '', -125.0], ['custom_zero', '', 0.0]]);
 t('D: the entire line must match', script_metric_eval('echo MP-METRIC: custom_x=1') === []);
-t('only the print queue has a server-assigned instance', script_metric_eval(
+t('the print queue has its server-assigned instance', script_metric_eval(
     "MP-METRIC: custom_print_jobs_stuck=4\nMP-METRIC: custom_x=5\nMP-METRIC: custom_print_jobs_stuck:Other=1\nMP-METRIC: custom_x:Spooler=1")
     === [['custom_print_jobs_stuck','Spooler',4.0],['custom_x','',5.0]]);
 t('a reported print count must be a bounded whole number', script_metric_eval(
@@ -142,13 +142,27 @@ require_once dirname(__DIR__).'/lib/script_catalog.php';
 $checkBody=array_column(mp_builtin_script_catalog(),'body','key')['diag_print_jobs_stuck'];
 foreach ([$checkBody,'different scheduled script'] as $payload) {
     $pdo=$reset();
-    $pdo->fetchQueue=[['schedule_id'=>7,'script_id'=>13],$payload];
+    $pdo->fetchQueue=[['schedule_id'=>7,'script_id'=>13],['payload'=>$payload,'exit_code'=>0]];
     script_metric_handle_completion($pdo,10,5,'done',"MP-METRIC: custom_print_jobs_stuck=2\nMP-METRIC: custom_x=3");
     $expected=$payload===$checkBody ? [['custom_print_jobs_stuck','Spooler',2.0],['custom_x','',3.0]] : [['custom_x','',3.0]];
     t('print evidence binds to the finished job body while other custom samples remain independent',
         $pdo->executed[1]['params']===[1,10,5] && $GLOBALS['metric_evaluations'][0][1]===$expected);
 }
 
+$key='custom_restart_overdue_days';
+$body=array_column(mp_builtin_script_catalog(),'body','key')['diag_restart_overdue'];
+foreach (['0','14','9999','-1','10000','0.5','1e-600','9999.00000000000001','0:Windows'] as $literal) {
+    $expected=in_array($literal,['0','14','9999'],true)?[[$key,'Windows',(float)$literal]]:[];
+    t('restart metric whole-day literal '.$literal,script_metric_eval('MP-METRIC: '.$key.'='.$literal)===$expected);
+}
+t('device cannot supply a restart instance',script_metric_eval('MP-METRIC: '.$key.':Windows=8')===[]);
+foreach ([[$body,true,0],[$checkBody,true,0],[$body.' ',true,0],[$body,false,0],[$body,true,1],[$body,true,null]] as [$payload,$scheduled,$exit]) {
+    $pdo=$reset(); $pdo->fetchQueue=$scheduled?[['schedule_id'=>7,'script_id'=>13],['payload'=>$payload,'exit_code'=>$exit]]:[];
+    script_metric_handle_completion($pdo,10,5,'done',"MP-METRIC: ".$key."=0\nMP-METRIC: custom_print_jobs_stuck=3\nMP-METRIC: custom_x=5");
+    $expected=$payload===$body && $exit===0?[[$key,'Windows',0.0]]:($payload===$checkBody?[['custom_print_jobs_stuck','Spooler',3.0]]:[]);
+    $expected[]=['custom_x','',5.0];
+    t('each reviewed scheduled body credits only its own protected metric',($GLOBALS['metric_evaluations'][0][1]??[])===($scheduled?$expected:[]));
+}
 $pdo = $reset();
 $GLOBALS['metric_alerts_on'] = false;
 $pdo->fetchQueue = [['schedule_id' => 7, 'script_id' => 13]];

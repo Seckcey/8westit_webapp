@@ -26,6 +26,9 @@ function mp_operator_alert_language(array $alert): array
             ?? ($instance !== '' ? $instance : 'A Windows service');
         $title = $service . ' needs a check';
         $summary = 'A watched service matched an alert rule. Some services pause when idle; check its current state before taking action.';
+    } elseif ($metric === 'custom_restart_overdue_days') {
+        $title = 'Restart overdue';
+        $summary = 'The scheduled check reports 0 when Windows has no restart pending. Otherwise it reports whole days since the computer last started, counting less than a day as 1.';
     } elseif ($metric === 'custom_print_jobs_stuck') {
         $title = 'Print jobs stuck';
         $summary = 'The scheduled check found print jobs still showing an error or waiting for deletion.';

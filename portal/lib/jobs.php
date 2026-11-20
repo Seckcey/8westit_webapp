@@ -251,6 +251,17 @@ function mp_job_insert_scoped(PDO $pdo, int $agentId, ?int $createdBy, string $j
         // A schedule admitted during the wait needs an item-bound receipt even in a limited device rollout.
         $coordinateExecution = $linkedRun || in_array($jobType, ['powershell','cmd'], true)
             && ($customerExecution || $caseAgent !== null || repair_execution_required($pdo,$agentId));
+        // This reviewed body can also be selected in the ordinary script library. Its per-case
+        // authority must still run there. The marker is only a fast path before byte comparison.
+        if ($jobType === 'powershell' && str_contains($payload, "kind='restart_pending'")) {
+            require_once __DIR__.'/script_catalog.php';
+            if (mp_catalog_window_restart('custom_restart_overdue_days:Windows', $payload)
+                && (!$coordinateExecution || $linkedRun || $customerExecution || $createdBy !== null
+                    || ($execution['kind'] ?? null) !== 'automation' || empty($execution['session_id'])
+                    || empty($execution['automation_run_id']) || ($opts['status'] ?? 'queued') !== 'queued'
+                    || ($opts['delivered_via'] ?? 'poll') !== 'poll'))
+                throw new RuntimeException('The overdue restart requires its approved case and polling receipt.');
+        }
         if (($execution['kind']??null)==='rollback' && (!$coordinateExecution || $linkedRun || $customerExecution
             || $createdBy!==null || $jobType!=='powershell' || empty($execution['session_id'])
             || ($opts['delivered_via']??'poll')!=='poll' || ($opts['status']??'queued')!=='queued'))

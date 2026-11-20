@@ -26,6 +26,10 @@ function westy_repair_recipes(): array
             'action_class'=>'C2', 'max_level'=>'auto', 'prestate_probe'=>'print_queue', 'rollback'=>null,
             'rollback_reason'=>'deleted_print_jobs_not_restorable', 'service_code'=>'print_queue_clear', 'cause_code'=>'print_jobs_stuck',
             'max_gap_seconds'=>1200, 'restart'=>true, 'value_kind'=>'stuck_jobs'],
+        'custom_restart_overdue_days:Windows' => ['catalog_key'=>'fix_restart_overdue', 'title'=>'Overdue computer restart',
+            'action_class'=>'C2', 'max_level'=>'auto', 'prestate_probe'=>'restart_pending', 'rollback'=>null,
+            'rollback_reason'=>'restart_not_reversible', 'service_code'=>'pending_restart', 'cause_code'=>'restart_overdue',
+            'max_gap_seconds'=>4500, 'restart'=>false, 'value_kind'=>'restart_overdue_days'],
     ];
     foreach (MP_RESTART_SERVICES as $name=>$entry) {
         $recipes['svc_running:'.$name]=['catalog_key'=>$entry['catalog_key'], 'title'=>$entry['label'].' recovery',
@@ -43,6 +47,7 @@ function westy_repair_evidence_checks(): array
 {
     return [
         'custom_print_jobs_stuck:Spooler' => ['check' => 'diag_print_jobs_stuck', 'fix' => 'maint_clear_print_queue'],
+        'custom_restart_overdue_days:Windows' => ['check' => 'diag_restart_overdue', 'fix' => 'fix_restart_overdue'],
     ];
 }
 
@@ -71,6 +76,11 @@ function westy_repair_prestate_kinds(): array
             'signature_age_days'=>['type'=>'integer', 'min'=>0, 'max'=>4294967295],
         ],
         'print_queue'=>['name'=>$serviceName, 'status'=>$serviceStatus, 'job_files'=>['type'=>'integer', 'min'=>0, 'max'=>1000000]],
+        'restart_pending'=>[
+            'kind'=>['type'=>'string','enum'=>['restart_pending']], 'cbs_pending'=>['type'=>'boolean'], 'wu_pending'=>['type'=>'boolean'],
+            'uptime_days'=>['type'=>'integer','min'=>0,'max'=>9999],
+            'active_sessions'=>['type'=>'integer','min'=>-1,'max'=>65535], 'installer_busy'=>['type'=>'boolean'],
+        ],
     ];
 }
 
@@ -197,12 +207,15 @@ function westy_repair_prestate_parse(array $recipe, string $ruleKey, ?string $ou
     $values = [];
     foreach ($fields as $key=>$field) {
         $value = $reported[$key] ?? null;
-        $accepted = $field['type'] === 'integer'
-            ? is_int($value) && $value >= $field['min'] && $value <= $field['max']
-            : is_string($value)
+        $accepted = match ($field['type']) {
+            'integer' => is_int($value) && $value >= $field['min'] && $value <= $field['max'],
+            'boolean' => is_bool($value),
+            'string' => is_string($value)
                 && (!isset($field['enum']) || in_array($value, $field['enum'], true))
                 && (!isset($field['pattern']) || preg_match($field['pattern'], $value) === 1)
-                && (!isset($field['rule_instance']) || $value === (explode(':', $ruleKey, 2)[1] ?? null));
+                && (!isset($field['rule_instance']) || $value === (explode(':', $ruleKey, 2)[1] ?? null)),
+            default => false,
+        };
         if (!$accepted) return $invalid;
         $values[$key] = $value;
     }
@@ -243,11 +256,13 @@ function westy_repair_recipe_config_allows(array $recipe, ?PDO $pdo): bool
         if(mp_catalog_restart_service_name($recipe['catalog_key'])!==null)return westy_policy_allows($pdo,'low_risk_actions');
         return match($recipe['catalog_key']){
             'fix_restart_spooler','maint_clear_print_queue'=>westy_policy_allows($pdo,'print_repair'),
+            'fix_restart_overdue'=>westy_policy_allows($pdo,'computer_restart'),
             'maint_clear_temp'=>westy_policy_allows($pdo,'temporary_cleanup'),
             'sec_defender_update_sigs'=>westy_policy_allows($pdo,'low_risk_actions'),
             default=>false,
         };
     }
+    if ($recipe['catalog_key'] === 'fix_restart_overdue') return false;
     return $recipe['catalog_key'] === 'fix_restart_spooler'
         || (cfg('westy_repairs', [])['recipes'][$recipe['catalog_key']] ?? false) === true;
 }
@@ -313,6 +328,7 @@ function westy_repair_sample_healthy(array $recipe, string $level, mixed $value)
     return match ($recipe['value_kind']) {
         'service' => $v === 1.0,
         'stuck_jobs' => $v === 0.0,
+        'restart_overdue_days' => $v === 0.0 && (!is_string($value) || preg_match('/\A0(?:\.0+)?\z/D', $value) === 1),
         'disk_pct' => $v >= 0 && $v <= 100,
         'disk_free_gb' => $v >= 0,
         // This ceiling remains even if someone relaxes the alert threshold during observation.

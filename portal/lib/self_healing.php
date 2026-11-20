@@ -266,7 +266,7 @@ function self_healing_v2_scope_matches(array $automation, array $agent): bool
  * @return array{managed:bool,allow:bool,reason_code:string,expire_job:bool,
  *   terminalize_outcome:bool,outcome_transition:?array}
  */
-function self_healing_v2_claim_decision(array $provenance, array $gates, int $nowTs): array
+function self_healing_v2_claim_decision(array $provenance, array $gates, int $nowTs, string $jobBody = ''): array
 {
     $managed = $provenance['managed'] ?? null;
     $jobPresent = ($provenance['job_present'] ?? null) === true;
@@ -349,7 +349,11 @@ function self_healing_v2_claim_decision(array $provenance, array $gates, int $no
     if ($provenance['agent_present'] !== true) return $result(true, false, 'claim_agent_missing', $canExpire, $canTerminalize);
     if ($provenance['agent_archived'] !== false) return $result(true, false, 'claim_agent_archived', $canExpire, $canTerminalize);
     if ($provenance['agent_isolated'] !== false) return $result(true, false, 'claim_agent_isolated', $canExpire, $canTerminalize);
-    if ($gates['maintenance_active'] !== false) return $result(true, false, 'claim_maintenance', $canExpire, $canTerminalize);
+    if ($gates['maintenance_active']) {
+        require_once __DIR__.'/script_catalog.php';
+        if (!mp_catalog_window_restart((string)($provenance['trigger_rule_key'] ?? ''), $jobBody))
+            return $result(true, false, 'claim_maintenance', $canExpire, $canTerminalize);
+    }
     return $result(true, true, 'ok', false, false);
 }
 

@@ -15,11 +15,11 @@ check((int)$p->query('SELECT (SELECT COUNT(*) FROM westy_tenant_policies)+(SELEC
 $stopClause=(string)$p->query("SELECT check_clause FROM information_schema.check_constraints WHERE constraint_schema=DATABASE() AND constraint_name='ck_westy_intake_stopped'")->fetchColumn();
 check(preg_replace('/[\s`]+/','',strtolower($stopClause))==='(stoppedin(0,1))','Stop flag only accepts 0 or 1');
 $policy=westy_policy_read($p);
-// Network map sends customer network data to the AI provider, so it alone starts off until an administrator turns it on.
+// Later opt-in capabilities are disabled on first read and on policies stored before their introduction.
 $offByDefault=array_keys(array_filter($policy['capabilities'],static fn(bool $on):bool=>!$on));
-check($policy['revision']===0&&$offByDefault===['automatic_updates','network_topology']&&$policy['capabilities']===westy_policy_defaults()
+check($policy['revision']===0&&$offByDefault===['automatic_updates','computer_restart','network_topology']&&$policy['capabilities']===westy_policy_defaults()
     &&$policy['dangerous_actions_require_approval'],
-    'installed policy enables every supported capability except opt-in updates and the network map, without granting dangerous action approval');
+    'installed policy enables every supported capability except opt-in updates, computer restarts and the network map, without granting dangerous action approval');
 check(!westy_policy_allows($p,'network_topology'),'installed default policy does not send network data to the AI provider');
 $p->exec('RENAME TABLE westy_automatic_intake TO hidden_intake');
 check(denied(static fn()=>westy_policy_read(db())),'partial policy migration refuses instead of downgrading to legacy authority');
@@ -30,6 +30,8 @@ westy_permission_set($p,1,'ask',1);
 check(westy_permission_level($p,1)==='ask','explicit personal ask survives enabled defaults');
 westy_permission_set($p,1,'auto',1);
 check(westy_permission_level($p,3)==='ask','other tenant user cannot receive implicit auto');
+$legacy=westy_policy_defaults(); unset($legacy['computer_restart']);
+check(westy_policy_validate($legacy,true)===westy_policy_defaults(),'a stored policy predating computer restarts keeps the new capability off');
 $defaults=westy_policy_defaults();$restricted=$defaults;$restricted['print_repair']=false;
 $saved=westy_policy_save($p,1,0,$restricted);
 check(!$saved['capabilities']['print_repair']&&$saved['revision']===1,'current admin saves a versioned restriction');

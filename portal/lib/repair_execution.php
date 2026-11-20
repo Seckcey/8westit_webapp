@@ -501,7 +501,7 @@ function repair_execution_check_authority(PDO $pdo,array $r,array $job,array $ag
         }catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;return false;}
     }
     if ($serviceObservationRun !== null) {
-        if (!westy_queue_service_observation_approval($pdo,$r,$job,$agent,$serviceObservationRun)) return false;
+        if (!westy_queue_service_observation_approval($pdo,$r,$job,$agent,$serviceObservationRun,$printDeliveryAt)) return false;
     } elseif ($r['owner_kind']!=='rollback' && !westy_queue_execution_approval($pdo,$r,$job,$printDeliveryAt)) return false;
     if ((int)($agent['client_id']??0)!==(int)($r['client_id']??0) || !empty($agent['isolated'])) return false;
     $cq=tenant_query($pdo,'SELECT suite_customer_id FROM clients WHERE id=? AND tenant_id=? FOR UPDATE',[$agent['client_id']??0,tenant_require()]);
@@ -551,7 +551,9 @@ function repair_execution_check_authority(PDO $pdo,array $r,array $job,array $ag
         if ($states['subject_state'] !== MP_APPROVAL_APPROVED || $states['script_state'] !== MP_APPROVAL_APPROVED
             || !self_healing_v2_scope_matches($subject, $agent)) return false;
         $windows=tenant_query($pdo,'SELECT * FROM maintenance_windows WHERE tenant_id=? AND is_enabled=1 FOR UPDATE',[tenant_require()])->fetchAll(PDO::FETCH_ASSOC);
-        foreach ($windows as $window) if (self_healing_v2_scope_matches($window,$agent) && self_healing_v2_window_active($window,time())) return false;
+        $restart = $kind === 'automation' && !empty($r['session_id']) && ($script['catalog_key'] ?? null) === 'fix_restart_overdue'
+            && mp_catalog_window_restart((string)$subject['match_rule'], (string)$job['payload']);
+        foreach ($windows as $window) if (!$restart && self_healing_v2_scope_matches($window,$agent) && self_healing_v2_window_active($window,time())) return false;
         // A schedule has no originating alert. An automation has exactly one
         // durable run origin; unrelated historical cases cannot veto new work.
         if($kind==='automation'&&!repair_execution_origin_authorized($pdo,$r,$job,$agent,$reservationRun))return false;

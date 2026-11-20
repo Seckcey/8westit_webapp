@@ -94,6 +94,7 @@ function westy_queue_impact(string $kind, string $rule): string
         }
     }
     if ($kind === 'recipe') return match ($rule) {
+        'custom_restart_overdue_days:Windows' => 'Restarts the computer in five minutes. Open programs close. Unsaved work in a locked or disconnected session is lost. This cannot be undone.',
         'custom_print_jobs_stuck:Spooler' => 'Stops and restarts the Print Spooler. Every pending print job on this computer is discarded for every user. This cannot be undone. People must print again.',
         'svc_running:Spooler' => 'Restarts the Windows Print Spooler. Printing pauses during the restart. There is no automatic rollback; if printing does not recover, a technician must inspect the service and pending print jobs.',
         'disk_pct:C:', 'disk_free_gb:C:' => 'Deletes eligible system temporary files on C:. Deleted files cannot be restored by this action. Review the exact paths and age checks below; decline if this cleanup is unsuitable.',

@@ -189,7 +189,7 @@ t('A: the metric allowlist mirrors alert_default_thresholds() bare keys minus of
     // 'usb_storage_present' is NOT here: it ships with no default rule, like b4's 'rw_canary_count',
     // and parity is exact equality — an informational gauge in this list is a guard failure.
     // Native operations add five observation thresholds with real default rules.
-    westy_alert_rule_metric_keys() === ['cpu', 'native_load', 'native_swap', 'native_failed_services', 'native_reboot_required', 'native_containers_unhealthy', 'mem', 'disk_pct', 'disk_free_gb', 'disk_health', 'svc_running', 'custom_print_jobs_stuck', 'proc_running', 'eventlog_error_count', 'av_rtp_enabled', 'av_signature_age_days', 'rw_canary_tripped', 'rw_write_velocity', 'rw_watch_overflow', 'agent_update_stalled', 'win_updates_critical_pending_days', 'win_reboot_pending_days']);
+    westy_alert_rule_metric_keys() === ['cpu', 'native_load', 'native_swap', 'native_failed_services', 'native_reboot_required', 'native_containers_unhealthy', 'mem', 'disk_pct', 'disk_free_gb', 'disk_health', 'svc_running', 'custom_print_jobs_stuck', 'custom_restart_overdue_days', 'proc_running', 'eventlog_error_count', 'av_rtp_enabled', 'av_signature_age_days', 'rw_canary_tripped', 'rw_write_velocity', 'rw_watch_overflow', 'agent_update_stalled', 'win_updates_critical_pending_days', 'win_reboot_pending_days']);
 
 /* ── B. Grounding: real inventory in, invention forbidden ────────────────────────────────────── */
 $g = westy_drafts_grounding([

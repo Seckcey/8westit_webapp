@@ -79,6 +79,7 @@ function alert_default_thresholds(): array
         // ships: critical when not running for 3 consecutive minutes (a policy can override).
         'svc_running'  => ['op' => 'lt', 'critical' => 1, 'for_min' => 3],
         'custom_print_jobs_stuck' => ['op' => 'gte', 'critical' => 1, 'for_min' => 10, 'clear_min' => 10],
+        'custom_restart_overdue_days' => ['op' => 'gte', 'warning' => 7, 'critical' => 14, 'for_min' => 0],
         // Smarter Alerts v1. Process samples exist only for explicitly named executables.
         'proc_running' => ['op' => 'lt', 'critical' => 1, 'for_min' => 3],
         // Enabled-by-default System/Application Event Log sensor. A single Windows error is often
@@ -134,7 +135,7 @@ function alert_default_thresholds(): array
 function alert_device_series_key_allowed(string $key): bool
 {
     return preg_match('/^[a-z][a-z0-9_]{0,39}$/D', $key) === 1
-        && !in_array($key, ['win_updates_critical_pending_days','win_reboot_pending_days','custom_print_jobs_stuck'], true);
+        && !in_array($key, ['win_updates_critical_pending_days','win_reboot_pending_days','custom_print_jobs_stuck','custom_restart_overdue_days'], true);
 }
 
 /**
@@ -577,6 +578,7 @@ function webhook_target_string(array $w): string
 
 function alert_metric_label(string $mk, string $inst): string
 {
+    if ($mk === 'custom_restart_overdue_days') return 'Restart overdue';
     if ($mk === 'custom_print_jobs_stuck') return 'Print jobs stuck';
     if (preg_match('/^custom_([a-z0-9][a-z0-9_]{0,32})$/', $mk, $m)) {
         $base = 'Custom: ' . ucfirst(str_replace('_', ' ', (string)$m[1]));
@@ -605,7 +607,7 @@ function alert_metric_unit(string $mk): string
         'cpu' => '%', 'mem' => '%', 'disk_pct' => '%', 'disk_free_gb' => ' GB',
         'net_up_kbps' => ' kbps', 'net_down_kbps' => ' kbps', 'temp_c' => '°C',
         'av_signature_age_days' => ' days',
-        'custom_print_jobs_stuck' => ' jobs',
+        'custom_print_jobs_stuck' => ' jobs', 'custom_restart_overdue_days' => ' days',
         'win_updates_critical_pending_days' => ' days', 'win_reboot_pending_days' => ' days',
         'rw_write_velocity' => ' writes/min',
     ][$mk] ?? '';
@@ -1031,16 +1033,18 @@ function alert_manual_resolve(int $alertId, ?PDO $pdo = null): bool
 /**
  * True if any ENABLED maintenance window whose scope matches the agent's chain
  * (global/client/site/group/device) is active at $nowTs. Per-request cached. Tolerant of a
- * pre-migration DB (no table -> not in maintenance).
+ * pre-migration DB (no table -> not in maintenance). With a through time, authorize only
+ * one complete interval using a fresh locked read. Storage errors cannot establish a window.
  */
-function maintenance_active_for_agent(int $agentId, int $nowTs): bool
+function maintenance_active_for_agent(int $agentId, int $nowTs, ?int $throughTs = null): bool
 {
     static $cache = [];
     $ck = tenant_effective() . ':' . $agentId;   // Slice B: wrong-bind = miss, never a poisoned hit
-    if (array_key_exists($ck, $cache)) return $cache[$ck];
+    if ($throughTs === null && array_key_exists($ck, $cache)) return $cache[$ck];
     try {
         $chain  = policy_agent_chain($agentId);
         $scopes = [['global', null]];
+        if ($throughTs !== null && (!$chain || $throughTs < $nowTs || !db()->inTransaction())) return false;
         if ($chain) {
             if (!empty($chain['client_id'])) $scopes[] = ['client', (int)$chain['client_id']];
             if (!empty($chain['site_id']))   $scopes[] = ['site',   (int)$chain['site_id']];
@@ -1057,23 +1061,28 @@ function maintenance_active_for_agent(int $agentId, int $nowTs): bool
         // the whole disjunction, never just its last branch (the §4 precedence trap).
         $st = tenant_prepare(db(),
             'SELECT starts_at, ends_at, recurrence FROM maintenance_windows
-              WHERE tenant_id=? AND is_enabled=1 AND (' . implode(' OR ', $conds) . ')'
+              WHERE tenant_id=? AND is_enabled=1 AND (' . implode(' OR ', $conds) . ')' . ($throughTs === null ? '' : ' FOR UPDATE')
         );
         $st->execute(array_merge([tenant_require()], $args));
         foreach ($st as $w) {
-            if (mw_is_active_now($w, $nowTs)) return $cache[$ck] = true;
+            if ($throughTs !== null) {
+                // One occurrence must cover the entire warning. Do not reuse or populate the alert reader's cache.
+                if (mw_is_active_now($w, $nowTs, $throughTs)) return true;
+            } elseif (mw_is_active_now($w, $nowTs)) return $cache[$ck] = true;
         }
     } catch (TenantScopeMissing|TenantNotScoped $e) {
         throw $e;   // a refusal must never read as "not in maintenance" — alerts would page during a real window
     } catch (Throwable $e) {
+        if ($throughTs !== null) return false;
         return $cache[$ck] = false;   // table not present yet
     }
-    return $cache[$ck] = false;
+    return $throughTs === null ? ($cache[$ck] = false) : false;
 }
 
 /** Is a single window row active at $nowTs? Handles one-off + daily/weekly recurrence (all UTC). */
-function mw_is_active_now(array $w, int $nowTs): bool
+function mw_is_active_now(array $w, int $nowTs, ?int $throughTs = null): bool
 {
+    $throughTs ??= $nowTs;
     $start = strtotime((string)$w['starts_at'] . ' UTC');
     $end   = strtotime((string)$w['ends_at'] . ' UTC');
     if ($start === false || $end === false || $end <= $start) return false;
@@ -1081,12 +1090,12 @@ function mw_is_active_now(array $w, int $nowTs): bool
 
     switch ((string)$w['recurrence']) {
         case 'none':
-            return $nowTs >= $start && $nowTs <= $end;
+            return $nowTs >= $start && $throughTs <= $end;
         case 'daily':
             // check today's and yesterday's occurrence (covers windows that span midnight)
             for ($d = 0; $d <= 1; $d++) {
                 $occ = strtotime(gmdate('Y-m-d', $nowTs - $d * 86400) . ' ' . gmdate('H:i:s', $start) . ' UTC');
-                if ($occ >= $start && $nowTs >= $occ && $nowTs <= $occ + $dur) return true;
+                if ($occ >= $start && $nowTs >= $occ && $throughTs <= $occ + $dur) return true;
             }
             return false;
         case 'weekly':
@@ -1095,7 +1104,7 @@ function mw_is_active_now(array $w, int $nowTs): bool
                 $dayTs = $nowTs - $d * 86400;
                 if ((int)gmdate('w', $dayTs) !== $wday) continue;
                 $occ = strtotime(gmdate('Y-m-d', $dayTs) . ' ' . gmdate('H:i:s', $start) . ' UTC');
-                if ($occ >= $start && $nowTs >= $occ && $nowTs <= $occ + $dur) return true;
+                if ($occ >= $start && $nowTs >= $occ && $throughTs <= $occ + $dur) return true;
             }
             return false;
     }

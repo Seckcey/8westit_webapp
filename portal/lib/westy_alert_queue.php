@@ -482,16 +482,17 @@ function westy_queue_item_execution_approval(PDO $pdo,array $i,array $r,array $j
         (int)($job['id']??0), $a['status'] === 'consumed' ? $printDeliveryAt : null);
 }
 
-/** Ordinary service telemetry needs no scheduled command. Only the original completed job can use
- * this readiness check, and a consumed approval is still checked at the current time. */
-function westy_queue_service_observation_approval(PDO $pdo,array $r,array $job,array $agent,int $run): bool
+/** Only the original completed job can use this readiness check. Service cards keep their
+ * normal expiry. Overdue restart observation can use its independently proven delivery time. */
+function westy_queue_service_observation_approval(PDO $pdo,array $r,array $job,array $agent,int $run,?int $deliveredAt=null): bool
 {
     if (!$pdo->inTransaction() || $r['owner_kind'] !== 'automation' || empty($r['session_id'])) return false;
     $sid=(int)$r['session_id'];
     $item=westy_queue_item_for_session($pdo,$sid);
     return $item && westy_queue_service_observation_matches($pdo,$item,$r,$job,$agent,$run)
         && westy_queue_session_can_dispatch($pdo,$sid,true,true)
-        && westy_queue_item_execution_approval($pdo,$item,$r,$job,null);
+        && westy_queue_item_execution_approval($pdo,$item,$r,$job,
+            mp_catalog_window_restart($item['rule_key'], $job['payload']) ? $deliveredAt : null);
 }
 
 /** Prove the historical job independently of today's queue and case authority. */
@@ -499,7 +500,7 @@ function westy_queue_service_observation_matches(PDO $pdo,array $item,array $r,a
 {
     $sid=(int)$r['session_id'];
     $recipe=westy_repair_recipe($item['rule_key']);
-    if (($recipe['value_kind'] ?? null) !== 'service') return false;
+    if (($recipe['value_kind'] ?? null) !== 'service' && !mp_catalog_window_restart($item['rule_key'], $job['payload'])) return false;
 
     $w=westy_workflow_for_session($pdo,$sid);
     if (!$w || $w['remote_state'] !== 'working' || $w['pending_payload'] !== null

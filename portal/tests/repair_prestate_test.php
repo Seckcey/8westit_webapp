@@ -20,12 +20,14 @@ $spooler = 'svc_running:Spooler';
 $disk = 'disk_pct:C:';
 $defender = 'av_signature_age_days:Microsoft Defender Antivirus';
 $queue = 'custom_print_jobs_stuck:Spooler';
+$restart = 'custom_restart_overdue_days:Windows';
 $metadata = [
     $spooler=>['service_state',null,'service_stopped'],
     $disk=>['system_temp_space','deleted_files_not_restorable','system_drive_low_space'],
     'disk_free_gb:C:'=>['system_temp_space','deleted_files_not_restorable','system_drive_low_space'],
     $defender=>['defender_signatures','rollback_lowers_protection','av_signatures_stale'],
     $queue=>['print_queue','deleted_print_jobs_not_restorable','print_jobs_stuck'],
+    $restart=>['restart_pending','restart_not_reversible','restart_overdue'],
     'svc_running:Audiosrv'=>['service_state','restart_not_reversible','service_stopped'],
     'svc_running:WSearch'=>['service_state','restart_not_reversible','service_stopped'],
 ];
@@ -33,7 +35,7 @@ $kinds = westy_repair_prestate_kinds();
 $reasons = westy_repair_rollback_reasons();
 ps_check($reasons['restart_not_reversible']==='Nothing was undone: starting or restarting a service has no undo.','fixed no-undo sentence');
 ps_check(array_keys(westy_repair_recipes()) === array_keys($metadata), 'R6 exact rule keys');
-ps_check(array_keys($kinds) === ['service_state','system_temp_space','defender_signatures','print_queue'], 'R6 closed kinds');
+ps_check(array_keys($kinds) === ['service_state','system_temp_space','defender_signatures','print_queue','restart_pending'], 'R6 closed kinds');
 ps_check(array_keys($reasons) === ['deleted_files_not_restorable','deleted_print_jobs_not_restorable','rollback_lowers_protection','restart_not_reversible','service_not_running_before',
     'service_running_after','lineage_changed','prestate_not_recorded','undo_not_approved','not_allowed_now','not_started_in_time',
     'undo_done','undo_failed','undo_expired','undo_no_result'], 'R6 closed reasons');
@@ -47,13 +49,14 @@ foreach ($metadata as $rule=>[$kind,$reason,$cause]) {
 }
 // No kind can store free text: every string field is an enum, a pattern or the rule's own instance.
 foreach ($kinds as $kind=>$fields) foreach ($fields as $name=>$field) {
-    ps_check($field['type'] === 'integer' ? isset($field['min'],$field['max']) && $field['min'] >= 0
-        : $field['type'] === 'string' && (isset($field['enum']) || isset($field['pattern']) || isset($field['rule_instance'])),
+    ps_check($field['type'] === 'integer' ? isset($field['min'],$field['max']) && $field['min'] >= ($kind==='restart_pending' && $name==='active_sessions' ? -1 : 0)
+        : $field['type'] === 'boolean' || ($field['type'] === 'string' && (isset($field['enum']) || isset($field['pattern']) || isset($field['rule_instance']))),
         'R5 bounded field '.$kind.'.'.$name);
 }
 
 // The Defender row is the real never-updated reading: 4294967295 days. The fix must still run then.
 $valid = [
+    $restart=>['kind'=>'restart_pending','cbs_pending'=>true,'wu_pending'=>false,'uptime_days'=>9999,'active_sessions'=>0,'installer_busy'=>false],
     $spooler=>['name'=>'Spooler','status'=>'Stopped','start_type'=>'Automatic'],
     $disk=>['free_bytes'=>0,'size_bytes'=>9007199254740992,'candidate_files'=>0,'candidate_bytes'=>9007199254740992],
     $defender=>['signature_version'=>'1.2.3','engine_version'=>'1.0','signature_age_days'=>4294967295],
@@ -99,8 +102,9 @@ foreach ($valid as $rule=>$values) {
         $incomplete = $values;
         unset($incomplete[$key]);
         $expect($rule,$prefix.json_encode($incomplete),'invalid');
-        $bad = [null,true,[],['nested'=>$value], '"; Stop-Computer', '$(Get-Date)', "line\nbreak", 'Ｓpooler'];
-        $bad = array_merge($bad,is_int($value) ? [-1,(string)$value,1.5] : [0,'',str_repeat('9',33)]);
+        $bad = [null,[],['nested'=>$value], '"; Stop-Computer', '$(Get-Date)', "line\nbreak", 'Ｓpooler'];
+        if (!is_bool($value)) $bad[] = true;
+        $bad = array_merge($bad,is_int($value) ? [($key==='active_sessions' ? -2 : -1),(string)$value,1.5] : [0,'',str_repeat('9',33)]);
         foreach ($bad as $v) $expect($rule,$prefix.json_encode(array_replace($values,[$key=>$v]),JSON_THROW_ON_ERROR),'invalid');
     }
 }
@@ -134,6 +138,9 @@ $expect($disk,$prefix.json_encode(array_replace($valid[$disk],['free_bytes'=>1,'
 $expect('disk_free_gb:C:',$diskLine,'captured');
 $expect($defender,$prefix.json_encode(array_replace($valid[$defender],['signature_age_days'=>4294967296])),'invalid');
 $expect($defender,$prefix.json_encode(array_replace($valid[$defender],['signature_age_days'=>0,'engine_version'=>str_repeat('9',32)])),'captured');
+foreach ([['uptime_days',10000],['active_sessions',65536],['kind','other'],['cbs_pending',1],['installer_busy','true']] as [$field,$value])
+    $expect($restart,$prefix.json_encode(array_replace($valid[$restart],[$field=>$value])),'invalid');
+$expect($restart,$prefix.json_encode(array_replace($valid[$restart],['active_sessions'=>-1])),'captured');
 $queueLine = $prefix.json_encode($valid[$queue]);
 $expect($queue,"ordinary output\n".$queueLine,'missing');
 $expect($queue,str_replace('Spooler','BITS',$queueLine),'invalid');
@@ -230,7 +237,7 @@ foreach ($oldBodies as $key=>[$start,$digest]) {
     if ($key === 'maint_clear_print_queue') {
         $pdo->prepare('UPDATE jobs SET payload=? WHERE id=1')->execute([$body]);
         ps_check(ai_staff_execution_recipe($pdo,$receipt,$body)['action_class'] === 'C2'
-            && ai_staff_execution_class($pdo,$receipt) === 'C2','only the exact queue clear is classified as the C2 recipe');
+            && ai_staff_execution_class($pdo,$receipt) === 'C2','the exact queue clear is classified as C2');
     }
     ps_check(ai_staff_execution_recipe($pdo,$receipt,$old) === null,'R8 stale job rejected');
     $pdo->prepare('UPDATE scripts SET body=? WHERE id=1')->execute([$old]);

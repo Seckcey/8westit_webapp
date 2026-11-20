@@ -25,7 +25,7 @@ test('the two service identities and rendered Git bytes are closed', () => {
   }
 });
 
-test('only three service recipes can observe a resolved alert and dispatch supplies no observation run', () => {
+test('three service repairs and the exact overdue restart may observe their resolved alert, with no observation grant at dispatch', () => {
   const registry = read('portal/lib/repair_recipes.php').split('function westy_repair_recipe(')[0];
   const literals = [...registry.matchAll(/'([^']+)'\s*=>\s*\[([^[\]]*)\]/g)]
     .filter(([, , fields]) => /'value_kind'\s*=>\s*'service'/.test(fields)).map(m => m[1]);
@@ -36,9 +36,19 @@ test('only three service recipes can observe a resolved alert and dispatch suppl
   const receipt = read('portal/lib/repair_execution.php');
   assert.match(receipt, /return repair_execution_check_authority\(\$pdo,\$r,\$job,\$agent,\$reservationRun,\$printDeliveryAt,null,\$standingUse\);/);
   const repair = read('portal/lib/westy_repair.php');
-  assert.match(repair, /\$e\['lineage_valid'\] && \$e\['alert_status'\]==='resolved' && \$e\['job_status'\]==='done'\s*&& \(westy_repair_recipe\(\$e\['rule_key'\]\)\['value_kind'\]\?\?null\)==='service'/);
+  assert.ok(repair.replace(/\s+/g, ' ').includes(
+    "if ($e['lineage_valid'] && $e['alert_status']==='resolved' && $e['job_status']==='done' "
+    + "&& ((westy_repair_recipe($e['rule_key'])['value_kind']??null)==='service' "
+    + "|| ($job && mp_catalog_window_restart($e['rule_key'], $job['payload']))) "
+    + "&& westy_queue_item_for_session($pdo,(int)$w['session_id'])!==null)"));
   const queue = read('portal/lib/westy_alert_queue.php');
-  assert.match(queue, /if \(\(\$recipe\['value_kind'\] \?\? null\) !== 'service'\) return false/);
+  assert.ok(queue.includes("if (($recipe['value_kind'] ?? null) !== 'service' && !mp_catalog_window_restart($item['rule_key'], $job['payload'])) return false;"));
+  const catalog = read('portal/lib/script_catalog.php');
+  const windowRule = catalog.split('function mp_catalog_window_restart(')[1].split('\n}')[0];
+  assert.ok(windowRule.includes("if ($rule !== 'custom_restart_overdue_days:Windows') return false;"));
+  assert.ok(windowRule.includes("['fix_restart_overdue']") && windowRule.includes('return hash_equals($reviewed, $body);'));
+  assert.ok(read('portal/lib/repair_recipes.php').includes("'fix_restart_overdue'=>westy_policy_allows($pdo,'computer_restart')"));
+  assert.ok(repair.includes("!westy_policy_allows($pdo, 'computer_restart')"));
   // Removing either independent capability check has to fail even though the other still refuses.
   assert.match(read('portal/lib/repair_recipes.php').split('function westy_repair_recipe_enabled(')[1],
     /if\(mp_catalog_restart_service_name\(\$recipe\['catalog_key'\]\)!==null\)return westy_policy_allows\(\$pdo,'low_risk_actions'\)/);

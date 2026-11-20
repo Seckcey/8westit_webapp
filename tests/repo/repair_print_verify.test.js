@@ -71,7 +71,8 @@ test('the print wait predicate, tick, gates and token mint use only their listed
 test('the wait and tick select only an exact rule and its two catalog bodies from the closed map', () => {
   const map = between(recipes, 'function westy_repair_evidence_checks()', '\n}');
   assert.equal(map.replace(/\s+/g, ' '), "function westy_repair_evidence_checks(): array { return [ "
-    + "'custom_print_jobs_stuck:Spooler' => ['check' => 'diag_print_jobs_stuck', 'fix' => 'maint_clear_print_queue'], ];");
+    + "'custom_print_jobs_stuck:Spooler' => ['check' => 'diag_print_jobs_stuck', 'fix' => 'maint_clear_print_queue'], "
+    + "'custom_restart_overdue_days:Windows' => ['check' => 'diag_restart_overdue', 'fix' => 'fix_restart_overdue'], ];");
   for (const part of [fn, tick, gate, mint, approval, tokenMint]) {
     assert.doesNotMatch(part, /\$catalog\s*\[\s*['"]/);
   }

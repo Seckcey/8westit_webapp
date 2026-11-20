@@ -194,7 +194,7 @@ if ($method === 'GET') {
                         'contract_current' => ($approvalGates['contract_current'] ?? null) === true,
                         'approval_current' => ($approvalGates['approval_current'] ?? null) === true,
                         'maintenance_active' => $maintenanceActive,
-                    ], $claimNow);
+                    ], $claimNow, (string)$candidate['payload']);
                     if (($claimDecision['allow'] ?? null) !== true) {
                         $applied = self_healing_v2_claim_refusal_apply(
                             $pdo,
