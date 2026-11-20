@@ -224,7 +224,7 @@ $before = $writes();
 wa_check(!$tick() && $p->beforeTransaction !== null && $writes() === $before,
     'legacy unqueued case opens no setup transaction and writes nothing');
 $p->beforeTransaction = null;
-foreach (['agent_update_stalled','custom_print_jobs_stuck:Spooler','custom_restart_overdue_days:Windows','svc_running:Themes'] as $rule) {
+foreach (['agent_update_stalled','custom_print_jobs_stuck:Spooler','custom_restart_overdue_days:Windows','custom_component_cleanup_due:C:','svc_running:Themes'] as $rule) {
     $reset(); $setRule($rule);
     $p->beforeTransaction = static function () {};
     $before = $writes();

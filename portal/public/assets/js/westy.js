@@ -543,7 +543,8 @@
         cpu: 'CPU', mem: 'Memory', disk_pct: 'Disk full', disk_free_gb: 'Disk free',
         disk_health: 'Disk health', svc_running: 'Service running',
         av_rtp_enabled: 'AV real-time protection', av_signature_age_days: 'AV signature age',
-        custom_print_jobs_stuck: 'Print jobs stuck', custom_restart_overdue_days: 'Restart overdue'
+        custom_print_jobs_stuck: 'Print jobs stuck', custom_restart_overdue_days: 'Restart overdue',
+        custom_component_cleanup_due: 'System drive cleanup due'
       };
       var thrUnits = { cpu: '%', mem: '%', disk_pct: '%', disk_free_gb: ' GB', av_signature_age_days: ' days', custom_print_jobs_stuck: ' jobs', custom_restart_overdue_days: ' days' };
       var opWord = function (op) { return ({ lt: 'below', lte: 'at most', gte: 'at least', eq: 'at' })[op] || 'over'; };

@@ -358,7 +358,7 @@ s4_check(westy_probe_classify($mislabelled)['class']==='read_only'&&westy_autono
     &&westy_autonomy_class($install,$stage)==='C2-updates'&&westy_autonomy_class($known)==='C0','T11 server classification');
 foreach(westy_repair_recipes() as $recipe){
     // Clearing every user's queued print jobs is irreversible and uses the client's C2 setting.
-    $expectedClass=in_array($recipe['catalog_key'],['maint_clear_print_queue','fix_restart_overdue'],true)?'C2':'C1';
+    $expectedClass=in_array($recipe['catalog_key'],['maint_clear_print_queue','fix_restart_overdue','fix_component_cleanup_low_disk'],true)?'C2':'C1';
     s4_check($recipe['action_class']===$expectedClass&&$recipe['max_level']==='auto'&&array_key_exists('rollback',$recipe)&&array_key_exists('prestate_probe',$recipe)
         &&isset(westy_repair_prestate_kinds()[$recipe['prestate_probe']])
         &&($recipe['rollback']===null||isset(westy_repair_rollbacks()[$recipe['rollback']]))

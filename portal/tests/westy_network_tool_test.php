@@ -86,21 +86,21 @@ wn_t('the settings page offers it in the Look group',
 
 // ── off by default: it sends customer network data to the AI provider ──
 $defaults = westy_policy_defaults();
-// All three independently optional capabilities are excluded from the default-on set.
+// All four independently optional capabilities are excluded from the default-on set.
 wn_t('the exact opt-in capabilities start off and ordinary capabilities stay on',
-    $defaults['network_topology'] === false && $defaults['automatic_updates'] === false && $defaults['computer_restart'] === false
-    && array_filter(array_diff_key($defaults, ['network_topology' => true, 'automatic_updates' => true, 'computer_restart' => true]), static fn(bool $v): bool => !$v) === []);
+    $defaults['network_topology'] === false && $defaults['automatic_updates'] === false && $defaults['computer_restart'] === false && $defaults['component_cleanup'] === false
+    && array_filter(array_diff_key($defaults, ['network_topology' => true, 'automatic_updates' => true, 'computer_restart' => true, 'component_cleanup' => true]), static fn(bool $v): bool => !$v) === []);
 wn_t('the settings help says it is off until an administrator turns it on, and why',
     str_contains($catalog['network_topology']['help'], 'Off until an administrator turns it on')
     && str_contains($catalog['network_topology']['help'], 'AI provider'));
-// The real stored shapes predate all three later capabilities.
-$eleven = array_diff_key(westy_policy_defaults(), ['network_topology' => true, 'automatic_updates' => true, 'computer_restart' => true]);
+// The real stored shapes predate all four later capabilities.
+$eleven = array_diff_key(westy_policy_defaults(), ['network_topology' => true, 'automatic_updates' => true, 'computer_restart' => true, 'component_cleanup' => true]);
 $eleven['print_repair'] = false;
 $filled = westy_policy_validate($eleven, true);
 wn_t('a stored eleven-key policy keeps its choices and gets network_topology OFF',
-    $filled['network_topology'] === false && $filled['automatic_updates'] === false && $filled['computer_restart'] === false && $filled['print_repair'] === false && $filled['diagnostics'] === true
+    $filled['network_topology'] === false && $filled['automatic_updates'] === false && $filled['computer_restart'] === false && $filled['component_cleanup'] === false && $filled['print_repair'] === false && $filled['diagnostics'] === true
     && count($filled) === count(westy_policy_defaults()));
-$eight = array_diff_key(westy_policy_defaults(), array_flip(['shell_commands', 'file_access', 'system_tools', 'network_topology', 'automatic_updates', 'computer_restart']));
+$eight = array_diff_key(westy_policy_defaults(), array_flip(['shell_commands', 'file_access', 'system_tools', 'network_topology', 'automatic_updates', 'computer_restart', 'component_cleanup']));
 $eightFilled = westy_policy_validate($eight, true);
 wn_t('the original eight-key policy loads with the later server tools on and Network map OFF',
     $eightFilled === westy_policy_defaults() && $eightFilled['network_topology'] === false && $eightFilled['system_tools'] === true);

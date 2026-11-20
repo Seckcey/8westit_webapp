@@ -163,6 +163,22 @@ foreach ([[$body,true,0],[$checkBody,true,0],[$body.' ',true,0],[$body,false,0],
     $expected[]=['custom_x','',5.0];
     t('each reviewed scheduled body credits only its own protected metric',($GLOBALS['metric_evaluations'][0][1]??[])===($scheduled?$expected:[]));
 }
+$cleanupKey='custom_component_cleanup_due';
+$cleanupBody=array_column(mp_builtin_script_catalog(),'body','key')['diag_system_drive_cleanup_due'];
+foreach (['0','1','2','-1','-0','+1','1.0','0.0','01','00','1e0','1e-600','0:C:'] as $literal) {
+    $expected=in_array($literal,['0','1'],true)?[[$cleanupKey,'C:',(float)$literal]]:[];
+    t('cleanup metric literal '.$literal,script_metric_eval('MP-METRIC: '.$cleanupKey.'='.$literal)===$expected);
+}
+t('a device cannot assign even the correct drive instance',script_metric_eval('MP-METRIC: '.$cleanupKey.':C:=1')===[]);
+foreach ([0,1] as $flag) {
+    foreach ([[$cleanupBody,true,0],[$cleanupBody.' ',true,0],[$body,true,0],[$checkBody,true,0],[$cleanupBody,false,0],
+              [$cleanupBody,true,1],[$cleanupBody,true,null]] as [$payload,$scheduled,$exit]) {
+        $pdo=$reset(); $pdo->fetchQueue=$scheduled?[['schedule_id'=>7,'script_id'=>13],['payload'=>$payload,'exit_code'=>$exit]]:[];
+        script_metric_handle_completion($pdo,10,5,'done','MP-METRIC: '.$cleanupKey.'='.$flag);
+        $expected=$scheduled && $payload===$cleanupBody && $exit===0?[[$cleanupKey,'C:',(float)$flag]]:[];
+        t('only the exact successful scheduled check credits cleanup '.$flag,($GLOBALS['metric_evaluations'][0][1]??[])===$expected);
+    }
+}
 $pdo = $reset();
 $GLOBALS['metric_alerts_on'] = false;
 $pdo->fetchQueue = [['schedule_id' => 7, 'script_id' => 13]];

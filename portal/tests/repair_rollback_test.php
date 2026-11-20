@@ -44,6 +44,7 @@ $checkDecision($notRun,true,false,1,'not_needed','sustained_monitoring');
 $checkDecision($notRun,false,false,1,'not_needed','fix_not_run');
 foreach (['disk_pct:C:'=>'deleted_files_not_restorable','disk_free_gb:C:'=>'deleted_files_not_restorable',
     'custom_restart_overdue_days:Windows'=>'restart_not_reversible',
+    'custom_component_cleanup_due:C:'=>'removed_components_not_restorable',
     'custom_print_jobs_stuck:Spooler'=>'deleted_print_jobs_not_restorable',
     'av_signature_age_days:Microsoft Defender Antivirus'=>'rollback_lowers_protection'] as $key=>$reason) {
     $checkDecision($good,false,false,1,'none_declared',$reason,westy_repair_recipe($key),$key);

@@ -47,6 +47,9 @@ foreach($corpus as $rule) s11_check(westy_automatic_rule_supported($rule)===$leg
     && westy_route_mode($rule)===($legacy($rule)?'standard':null),'legacy corpus: '.json_encode($rule));
 $new=['agent_update_stalled','eventlog_error_count:System','eventlog_error_count:'.str_repeat('A',64),'eventlog_error_count:App log.1-_'];
 foreach($new as $rule)s11_check(westy_automatic_rule_supported($rule)&&westy_route_diagnose_only($rule),'new route: '.$rule);
+s11_check(westy_route_mode('custom_component_cleanup_due:C:')==='standard','exact component cleanup check');
+foreach (['custom_component_cleanup_due','custom_component_cleanup_due:C','custom_component_cleanup_due:c:','custom_component_cleanup_due:D:'] as $otherRule)
+    s11_check(!westy_automatic_rule_supported($otherRule),'no cleanup route for '.$otherRule);
 s11_check(westy_route_mode('custom_restart_overdue_days:Windows')==='standard','exact restart check');
 foreach (['custom_restart_overdue_days','custom_restart_overdue_days:Other','custom_restart_overdue_days:windows'] as $rule)
     s11_check(!westy_automatic_rule_supported($rule),'no restart route for '.$rule);

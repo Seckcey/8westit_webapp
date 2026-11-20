@@ -5,6 +5,7 @@ const WESTY_ALERT_ROUTES = [
     ['key' => 'cpu', 'mode' => 'standard'],
     ['key' => 'mem', 'mode' => 'standard'],
     ['key' => 'custom_restart_overdue_days:Windows', 'mode' => 'standard'],
+    ['key' => 'custom_component_cleanup_due:C:', 'mode' => 'standard'],
     ['key' => 'custom_print_jobs_stuck:Spooler', 'mode' => 'standard'],
     ['key' => 'av_signature_age_days:Microsoft Defender Antivirus', 'mode' => 'standard'],
     ['pattern' => '/^(disk_pct|disk_free_gb):[A-Za-z]:$/D', 'mode' => 'standard'],

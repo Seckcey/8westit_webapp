@@ -21,6 +21,7 @@ $disk = 'disk_pct:C:';
 $defender = 'av_signature_age_days:Microsoft Defender Antivirus';
 $queue = 'custom_print_jobs_stuck:Spooler';
 $restart = 'custom_restart_overdue_days:Windows';
+$cleanup = 'custom_component_cleanup_due:C:';
 $metadata = [
     $spooler=>['service_state',null,'service_stopped'],
     $disk=>['system_temp_space','deleted_files_not_restorable','system_drive_low_space'],
@@ -28,6 +29,7 @@ $metadata = [
     $defender=>['defender_signatures','rollback_lowers_protection','av_signatures_stale'],
     $queue=>['print_queue','deleted_print_jobs_not_restorable','print_jobs_stuck'],
     $restart=>['restart_pending','restart_not_reversible','restart_overdue'],
+    $cleanup=>['component_cleanup','removed_components_not_restorable','system_drive_low'],
     'svc_running:Audiosrv'=>['service_state','restart_not_reversible','service_stopped'],
     'svc_running:WSearch'=>['service_state','restart_not_reversible','service_stopped'],
 ];
@@ -35,15 +37,16 @@ $kinds = westy_repair_prestate_kinds();
 $reasons = westy_repair_rollback_reasons();
 ps_check($reasons['restart_not_reversible']==='Nothing was undone: starting or restarting a service has no undo.','fixed no-undo sentence');
 ps_check(array_keys(westy_repair_recipes()) === array_keys($metadata), 'R6 exact rule keys');
-ps_check(array_keys($kinds) === ['service_state','system_temp_space','defender_signatures','print_queue','restart_pending'], 'R6 closed kinds');
-ps_check(array_keys($reasons) === ['deleted_files_not_restorable','deleted_print_jobs_not_restorable','rollback_lowers_protection','restart_not_reversible','service_not_running_before',
+ps_check(array_keys($kinds) === ['service_state','system_temp_space','defender_signatures','print_queue','restart_pending','component_cleanup'], 'R6 closed kinds');
+ps_check(array_keys($reasons) === ['deleted_files_not_restorable','deleted_print_jobs_not_restorable','removed_components_not_restorable','rollback_lowers_protection','restart_not_reversible','service_not_running_before',
     'service_running_after','lineage_changed','prestate_not_recorded','undo_not_approved','not_allowed_now','not_started_in_time',
     'undo_done','undo_failed','undo_expired','undo_no_result'], 'R6 closed reasons');
 foreach ($metadata as $rule=>[$kind,$reason,$cause]) {
     $recipe = westy_repair_recipe($rule);
     ps_check($recipe['prestate_probe'] === $kind && $recipe['cause_code'] === $cause
         && ($reason===null ? $recipe['rollback']==='undo_start_spooler' && !isset($recipe['rollback_reason'])
-            : $recipe['rollback']===null && $recipe['rollback_reason']===$reason && str_starts_with($reasons[$reason],'Nothing was undone: ')),
+            : $recipe['rollback']===null && $recipe['rollback_reason']===$reason && ($rule===$cleanup
+                ? $reasons[$reason]==='Removed Windows component versions cannot be restored.' : str_starts_with($reasons[$reason],'Nothing was undone: '))),
         'R6 declared facts for '.$rule);
     foreach (['cause_code','service_code'] as $code) ps_check((bool)preg_match('/\A[a-z][a-z0-9_]{1,63}\z/',$recipe[$code]),'R6 fixed code');
 }
@@ -56,6 +59,7 @@ foreach ($kinds as $kind=>$fields) foreach ($fields as $name=>$field) {
 
 // The Defender row is the real never-updated reading: 4294967295 days. The fix must still run then.
 $valid = [
+    $cleanup=>['kind'=>'component_cleanup','free_bytes'=>0,'size_bytes'=>9007199254740992,'candidate_bytes'=>9007199254740992,'restart_pending'=>false,'servicing_busy'=>true],
     $restart=>['kind'=>'restart_pending','cbs_pending'=>true,'wu_pending'=>false,'uptime_days'=>9999,'active_sessions'=>0,'installer_busy'=>false],
     $spooler=>['name'=>'Spooler','status'=>'Stopped','start_type'=>'Automatic'],
     $disk=>['free_bytes'=>0,'size_bytes'=>9007199254740992,'candidate_files'=>0,'candidate_bytes'=>9007199254740992],
@@ -141,6 +145,9 @@ $expect($defender,$prefix.json_encode(array_replace($valid[$defender],['signatur
 foreach ([['uptime_days',10000],['active_sessions',65536],['kind','other'],['cbs_pending',1],['installer_busy','true']] as [$field,$value])
     $expect($restart,$prefix.json_encode(array_replace($valid[$restart],[$field=>$value])),'invalid');
 $expect($restart,$prefix.json_encode(array_replace($valid[$restart],['active_sessions'=>-1])),'captured');
+foreach (['free_bytes','size_bytes','candidate_bytes'] as $field)
+    $expect($cleanup,$prefix.json_encode(array_replace($valid[$cleanup],[$field=>9007199254740993])),'invalid');
+$expect($cleanup,$prefix.json_encode(array_replace($valid[$cleanup],['size_bytes'=>2,'free_bytes'=>3])),'invalid');
 $queueLine = $prefix.json_encode($valid[$queue]);
 $expect($queue,"ordinary output\n".$queueLine,'missing');
 $expect($queue,str_replace('Spooler','BITS',$queueLine),'invalid');
@@ -179,6 +186,7 @@ foreach ([
     [$spooler,'MP-PRESTATE-V1 {"name":"Spooler","status":"Stopped","start_type":"Automatic"}'],
     ['svc_running:Audiosrv','MP-PRESTATE-V1 {"name":"Audiosrv","status":"Stopped","start_type":"Automatic"}'],
     ['svc_running:WSearch','MP-PRESTATE-V1 {"name":"WSearch","status":"Stopped","start_type":"Automatic"}'],
+    [$cleanup,'MP-PRESTATE-V1 {"kind":"component_cleanup","free_bytes":4294967296,"size_bytes":107374182400,"candidate_bytes":0,"restart_pending":false,"servicing_busy":false}'],
     [$queue,'MP-PRESTATE-V1 {"name":"Spooler","status":"Stopped","job_files":2}'],
     [$queue,'MP-PRESTATE-V1 {"name":"Spooler","status":"Stopped","job_files":0}'],
     [$disk,'MP-PRESTATE-V1 {"free_bytes":4294967296,"size_bytes":17179869184,"candidate_files":2,"candidate_bytes":4294967304}'],

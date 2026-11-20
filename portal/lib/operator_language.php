@@ -29,6 +29,9 @@ function mp_operator_alert_language(array $alert): array
     } elseif ($metric === 'custom_restart_overdue_days') {
         $title = 'Restart overdue';
         $summary = 'The scheduled check reports 0 when Windows has no restart pending. Otherwise it reports whole days since the computer last started, counting less than a day as 1.';
+    } elseif ($metric === 'custom_component_cleanup_due') {
+        $title = 'System drive cleanup due';
+        $summary = 'The scheduled check found drive C: critically low on space (under 5 GB free or over 95% used), and clearing old system temporary files would not be enough.';
     } elseif ($metric === 'custom_print_jobs_stuck') {
         $title = 'Print jobs stuck';
         $summary = 'The scheduled check found print jobs still showing an error or waiting for deletion.';

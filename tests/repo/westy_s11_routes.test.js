@@ -59,10 +59,11 @@ test('the route table is data: anchored entries, two modes, and intake reads not
     const routes = read('westy_routes.php');
     const table = between(routes, 'const WESTY_ALERT_ROUTES = [', '];');
     const entries = table.split('\n').slice(1).map(line => line.trim()).filter(Boolean);
-    assert.equal(entries.length, 9);
+    assert.equal(entries.length, 10);
     // Exact entry and closed patterns: a generic pattern could otherwise admit custom keys without naming them.
     assert.deepEqual(entries.filter(entry => entry.includes('custom_')), [
         "['key' => 'custom_restart_overdue_days:Windows', 'mode' => 'standard'],",
+        "['key' => 'custom_component_cleanup_due:C:', 'mode' => 'standard'],",
         "['key' => 'custom_print_jobs_stuck:Spooler', 'mode' => 'standard'],",
     ]);
     assert.deepEqual(entries.filter(entry => entry.startsWith("['pattern'")), [
