@@ -20,16 +20,13 @@ final class StandingRaceStatement extends PDOStatement
     }
 }
 
-function standing_race_request(PDO $pdo, string $action, int $id, bool $first): void
+function standing_race_participant(PDO $pdo, bool $first, callable $action): void
 {
-    standing_test_application($pdo);
-    $GLOBALS['CONFIG']['automation']['enabled'] = true;
-    $fp = automation_approval_current_fingerprint('automation', $id);
     $pdo->exec('SET SESSION innodb_lock_wait_timeout=8');
     $GLOBALS['race_lock_errors'] = 0;
     $observed = false;
     $before = static function (string $sql) use (&$observed, $first): void {
-        if ($observed || !str_contains($sql, 'FOR UPDATE')) return;
+        if ($observed || !preg_match('/\bFOR (UPDATE|SHARE)\b/i', $sql)) return;
         if (!preg_match('/SELECT (id|status) FROM tenants WHERE id\s*=\s*\? FOR UPDATE/i', $sql)) {
             throw new LogicException('First locking read must be the tenant');
         }
@@ -45,27 +42,39 @@ function standing_race_request(PDO $pdo, string $action, int $id, bool $first): 
         if (trim((string)fgets(STDIN)) !== 'release') throw new RuntimeException('Race barrier closed');
     };
     $pdo->setAttribute(PDO::ATTR_STATEMENT_CLASS, [StandingRaceStatement::class, [$before, $after]]);
+    $ok = $action();
+    if (!$observed || $GLOBALS['race_lock_errors'] !== 0) throw new RuntimeException('Missing tenant lock or retried lock failure');
+    echo json_encode(['ok'=>$ok], JSON_THROW_ON_ERROR), "\n";
+}
+
+function standing_race_request(PDO $pdo, string $action, int $id, bool $first): void
+{
+    standing_test_application($pdo);
+    $GLOBALS['CONFIG']['automation']['enabled'] = true;
+    $fp = automation_approval_current_fingerprint('automation', $id);
     if ($action === 'reject') {
-        $ok = automation_approval_record('automation', $id, 'rejected', 'Synthetic operator rejection', 1, $fp)['ok'];
+        $request = static fn() => automation_approval_record('automation', $id, 'rejected', 'Synthetic operator rejection', 1, $fp)['ok'];
     } elseif ($action === 'toggle') {
-        $ok = automation_set_enabled($id, true)['ok'];
+        $request = static fn() => automation_set_enabled($id, true)['ok'];
     } elseif ($action === 'claim') {
-        // The device poll's tenant and queued-row locks surround the real managed approval gate.
-        $pdo->beginTransaction();
-        $tenant = $pdo->prepare('SELECT status FROM tenants WHERE id=? FOR UPDATE');
-        $tenant->execute([1]);
-        if ($tenant->fetchColumn() !== 'active') throw new LogicException('Fixture tenant missing');
-        $job = $pdo->prepare("SELECT id FROM jobs WHERE id=? AND status='queued' FOR UPDATE");
-        $job->execute([$id]);
-        if (!$job->fetchColumn()) throw new LogicException('Fixture job is not queued');
-        $ok = automation_approval_claim_gates_locked($pdo, $id, $fp)['approval_current'];
-        $pdo->prepare("UPDATE jobs SET status=? WHERE id=? AND status='queued'")->execute([$ok ? 'running' : 'expired', $id]);
-        $pdo->commit();
+        $request = static function () use ($pdo, $id, $fp): bool {
+            // The device poll's tenant and queued-row locks surround the real managed approval gate.
+            $pdo->beginTransaction();
+            $tenant = $pdo->prepare('SELECT status FROM tenants WHERE id=? FOR UPDATE');
+            $tenant->execute([1]);
+            if ($tenant->fetchColumn() !== 'active') throw new LogicException('Fixture tenant missing');
+            $job = $pdo->prepare("SELECT id FROM jobs WHERE id=? AND status='queued' FOR UPDATE");
+            $job->execute([$id]);
+            if (!$job->fetchColumn()) throw new LogicException('Fixture job is not queued');
+            $ok = automation_approval_claim_gates_locked($pdo, $id, $fp)['approval_current'];
+            $pdo->prepare("UPDATE jobs SET status=? WHERE id=? AND status='queued'")->execute([$ok ? 'running' : 'expired', $id]);
+            $pdo->commit();
+            return $ok;
+        };
     } else {
         throw new InvalidArgumentException('Unknown fixture action');
     }
-    if (!$observed || $GLOBALS['race_lock_errors'] !== 0) throw new RuntimeException('Missing tenant lock or retried lock failure');
-    echo json_encode(['ok'=>$ok], JSON_THROW_ON_ERROR), "\n";
+    standing_race_participant($pdo, $first, $request);
 }
 
 /** Install the material the normal policy preview and the locking races both read. */
@@ -89,19 +98,11 @@ function standing_test_automation_schema(PDO $pdo): void
         CREATE TABLE jobs(id INT PRIMARY KEY, status VARCHAR(16)) ENGINE=InnoDB;");
 }
 
-function standing_race_cases(PDO $pdo, PDO $otherConnection, string $schema): void
+/** Both child commands use the given disposable schema. Confirm InnoDB sees a tenant-row wait before releasing the first. */
+function standing_race_pair(PDO $pdo, string $schema, array $firstCommand, array $secondCommand, callable $check): array
 {
-    $insert = static function (string $table, array $row) use ($pdo): void {
-        $sql = 'INSERT INTO ' . $table . '(' . implode(',', array_keys($row)) . ') VALUES(' . implode(',', array_fill(0, count($row), '?')) . ')';
-        $pdo->prepare($sql)->execute(array_values($row));
-    };
-    $entry = array_column(mp_builtin_script_catalog(), null, 'key')['fix_restart_spooler'];
-    $script = standing_test_script($entry);
-    $insert('scripts', $script);
-    wa_check(automation_standing_set_by_admin($pdo, 'medium', 3)['ok'], 'race fixture enabled revision four');
-    $start = static function (string $action, int $id, bool $first) use ($schema): array {
-        $process = proc_open([PHP_BINARY, __DIR__.'/automation_standing_mysql_test.php', 'request', $schema, $action, (string)$id, $first ? 'first' : 'second'],
-            [0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']], $pipes);
+    $start = static function (array $command, string $position): array {
+        $process = proc_open([...$command, $position], [0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']], $pipes);
         if (!is_resource($process)) throw new RuntimeException('Cannot start race participant');
         stream_set_timeout($pipes[1], 12);
         return [$process, $pipes];
@@ -114,6 +115,35 @@ function standing_race_cases(PDO $pdo, PDO $otherConnection, string $schema): vo
         if (proc_close($proc) !== 0 || $err !== '') throw new RuntimeException('Race worker failed: ' . $err);
         return json_decode((string)$out, true, 4, JSON_THROW_ON_ERROR)['ok'];
     };
+    $leader = $start($firstCommand, 'first');
+    $check(trim((string)fgets($leader[1][1])) === 'HELD', 'first request holds the tenant lock');
+    $other = $start($secondCommand, 'second');
+    $check(trim((string)fgets($other[1][1])) === 'WAITING', 'second request attempts the tenant lock');
+    $wait = $pdo->prepare("SELECT COUNT(*) FROM performance_schema.data_lock_waits w
+        JOIN performance_schema.data_locks requested ON requested.ENGINE_LOCK_ID=w.REQUESTING_ENGINE_LOCK_ID
+        WHERE requested.OBJECT_SCHEMA=? AND requested.OBJECT_NAME='tenants'");
+    $deadline = microtime(true) + 4;
+    do {
+        $wait->execute([$schema]);
+        $waiting = (int)$wait->fetchColumn() > 0;
+        if (!$waiting) usleep(10000);
+    } while (!$waiting && microtime(true) < $deadline);
+    fwrite($leader[1][0], "release\n"); fflush($leader[1][0]);
+    $outcomes = [$finish($leader), $finish($other)];
+    $check($waiting, 'InnoDB observed contention on the tenant row');
+    return $outcomes;
+}
+
+function standing_race_cases(PDO $pdo, PDO $otherConnection, string $schema): void
+{
+    $insert = static function (string $table, array $row) use ($pdo): void {
+        $sql = 'INSERT INTO ' . $table . '(' . implode(',', array_keys($row)) . ') VALUES(' . implode(',', array_fill(0, count($row), '?')) . ')';
+        $pdo->prepare($sql)->execute(array_values($row));
+    };
+    $entry = array_column(mp_builtin_script_catalog(), null, 'key')['fix_restart_spooler'];
+    $script = standing_test_script($entry);
+    $insert('scripts', $script);
+    wa_check(automation_standing_set_by_admin($pdo, 'medium', 3)['ok'], 'race fixture enabled revision four');
     foreach ([['reject','claim'], ['claim','reject'], ['reject','toggle'], ['toggle','reject']] as $i => [$first, $second]) {
         $id = 20 + $i;
         $jobCase = in_array('claim', [$first,$second], true);
@@ -123,23 +153,10 @@ function standing_race_cases(PDO $pdo, PDO $otherConnection, string $schema): vo
             'cooldown_min'=>$profile['cooldown_min'],'max_per_day'=>$profile['max_per_day'],'is_enabled'=>(int)$jobCase]);
         $insert('automation_v2_policies', self_healing_v2_profile_bind($id, $profile, $rule)['policy']);
         $insert('jobs', ['id'=>$id,'status'=>'queued']);
-        $leader = $start($first, $id, true);
-        wa_check(trim((string)fgets($leader[1][1])) === 'HELD', "$first holds the first tenant lock");
-        $other = $start($second, $id, false);
-        wa_check(trim((string)fgets($other[1][1])) === 'WAITING', "$second reaches the same tenant lock");
-        $wait = $pdo->prepare("SELECT COUNT(*) FROM performance_schema.data_lock_waits w
-            JOIN performance_schema.data_locks requested ON requested.ENGINE_LOCK_ID=w.REQUESTING_ENGINE_LOCK_ID
-            WHERE requested.OBJECT_SCHEMA=? AND requested.OBJECT_NAME='tenants'");
-        $deadline = microtime(true) + 4;
-        do {
-            $wait->execute([$schema]);
-            $waiting = (int)$wait->fetchColumn() > 0;
-            if (!$waiting) usleep(10000);
-        } while (!$waiting && microtime(true) < $deadline);
-        fwrite($leader[1][0], "release\n"); fflush($leader[1][0]);
-        wa_check($waiting, "InnoDB observed $second waiting for the tenant held by $first");
-        wa_check($finish($leader), "$first commits successfully");
-        wa_check($finish($other) === ($second === 'reject'), "$second observes the serialized state with no deadlock");
+        $command = static fn(string $action) => [PHP_BINARY, __DIR__.'/automation_standing_mysql_test.php', 'request', $schema, $action, (string)$id];
+        [$firstOk, $secondOk] = standing_race_pair($pdo, $schema, $command($first), $command($second), 'wa_check');
+        wa_check($firstOk, "$first commits successfully");
+        wa_check($secondOk === ($second === 'reject'), "$second observes the serialized state with no deadlock");
         $state = automation_approval_state('automation', $id);
         wa_check($state['state'] === MP_APPROVAL_REJECTED && count(automation_approval_decisions_for('automation', $id)) === 1,
             'one rejection is current and no later claim or enable can pass');

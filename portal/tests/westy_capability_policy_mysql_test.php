@@ -314,7 +314,7 @@ foreach(['missing','foreign','wrong_agent','already_bound'] as $fault){
         }
         return mp_enqueue_locked_script($pdo,$ctx['script'],3,['kind'=>'automation','subject_id'=>2,'automation_run_id'=>$run,
             'fingerprint'=>mp_locked_fingerprint('automation',$ctx['subject'],$ctx['script'])]);
-    });
+    },true);
     check(empty($r['ok'])&&(int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===0
         &&(int)$p->query('SELECT COUNT(*) FROM automation_runs')->fetchColumn()===0,$fault.' reservation origin refuses and rolls back its job/run');
 }
@@ -322,7 +322,7 @@ $w=$originFixture(false);$p->exec('UPDATE script_schedules SET scope_id=3 WHERE 
 $scheduled=automation_approval_guarded('schedule',1,static function(array $ctx):array{
     return mp_enqueue_locked_script($ctx['pdo'],$ctx['script'],3,['kind'=>'schedule','subject_id'=>1,
         'fingerprint'=>mp_locked_fingerprint('schedule',$ctx['subject'],$ctx['script'])]);
-});
+},true);
 check(!empty($scheduled['ok']),'a schedule with no origin case does not invent a historical case veto');
 $p->beginTransaction();check(repair_execution_claim($p,(int)$scheduled['job_id'],3),'no-origin scheduled execution passes its real delivery authority');$p->rollBack();
 check(westy_workflow_for_session($p,(int)$w['session_id'])===$w,'schedule leaves unrelated frozen case history untouched');

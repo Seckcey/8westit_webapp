@@ -141,7 +141,6 @@ if ($standing !== null) {
     } catch (PDOException $error) { /* The stored user id still identifies the setter. */ }
 }
 $coverageCounts = ['off' => 0, 'low' => 0, 'medium' => 0];
-$catalogByKey = array_column(mp_builtin_script_catalog(), null, 'key');
 $widerChoices = automation_standing_wider_choices($standing);
 try {
     $startingItems = automation_standing_starting_items(db(), $standing, $widerChoices);
@@ -187,7 +186,8 @@ foreach ($scripts as $s) {
         foreach (['low', 'medium'] as $ceiling) {
             $preview = ['tenant_id' => $user['tenant_id'], 'revision' => max(1, (int)($standing['revision'] ?? 0)),
                 'enabled' => 1, 'max_risk' => $ceiling];
-            if (automation_standing_covers_script($ctx['script'], $preview, $catalogByKey)) ++$coverageCounts[$ceiling];
+            // Count eligible library copies even when they already have a personal approval.
+            if (automation_standing_approval_source(MP_APPROVAL_UNREVIEWED, 'script', null, $ctx['script'], $preview, $ctx['history']) === 'standing') ++$coverageCounts[$ceiling];
         }
     }
     $items[] = ['anchor' => 'script-' . $sid, 'kind' => 'script', 'ctx' => $ctx, 'own' => $st, 'eff' => $st, 'tab' => $whereShown($st, $st)];
@@ -410,7 +410,7 @@ mp_page_head('Automation Approvals', $pageHead); ?>
 
 <section class="card">
   <div class="card-head"><h3>Built-in scripts</h3></div>
-  <p>This policy applies to alert-triggered fixes and Westy’s built-in repairs that use built-in scripts exactly as shipped. Choose the risk levels it covers for your team.</p>
+  <p>This policy applies to alert-triggered fixes and Westy’s built-in repairs that use built-in scripts exactly as shipped. An alert-triggered fix that matches a built-in script’s own profile is covered whether it applies to every device or to one client. Choose the risk levels it covers for your team.</p>
   <p>A scheduled task needs its own approval from a person. Once it has that approval, this policy can cover its script. Run on computers, high-risk scripts, changed copies and anything a person or Westy wrote still need a person’s approval here. A rejection always applies. Turning this policy off stops it applying at once.</p>
   <form method="post">
     <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
@@ -597,7 +597,7 @@ if ($mpGuide): ?>
     <?php if (($kind === 'schedule' || $kind === 'automation') && $scr !== null && (string)$ctx['script_state'] !== MP_APPROVAL_APPROVED): ?>
     <p class="ap-fact"><a href="?focus=script-<?= (int)($sub['script_id'] ?? 0) ?>#script-<?= (int)($sub['script_id'] ?? 0) ?>">Open its script</a></p>
     <?php endif; ?>
-    <p class="ap-fact ap-changed"><?= e($whatChanged($own, $ctx['history'] ?? null, $thing, $itemSource)) ?></p>
+    <p class="ap-fact ap-changed"><?= e($ctx['rejection_note'] ?? $whatChanged($own, $ctx['history'] ?? null, $thing, $itemSource)) ?></p>
     <?php foreach ($warn as $w): ?><p class="ap-warn"><?= e($w) ?></p><?php endforeach; ?>
     <?php if ($body !== null):
       $lines = preg_split('/\r\n|\n|\r/', rtrim($body, "\r\n"));

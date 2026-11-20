@@ -409,11 +409,15 @@ jobs:
           php portal/tests/ai_staff_migration_mysql_test.php
           php portal/tests/westy_admin_actions_mysql_test.php
           php portal/tests/automation_standing_mysql_test.php
+          for order in reject-dispatch dispatch-reject lower-dispatch dispatch-lower; do
+            php portal/tests/automation_standing_dispatch_mysql_test.php --standing "$order"
+          done
           php portal/tests/automation_standing_claim_mysql_test.php
           php portal/tests/automation_standing_claim_mysql_test.php --standing-empty
           php portal/tests/automation_standing_claim_mysql_test.php --standing-off
           php portal/tests/automation_standing_claim_mysql_test.php --standing
           php portal/tests/automation_standing_claim_mysql_test.php --standing --withdraw
+          php portal/tests/automation_standing_claim_mysql_test.php --standing --rejected-version
           php portal/tests/automation_standing_claim_mysql_test.php --standing --schedule
           php portal/tests/westy_case_log_migration_mysql_test.php
           php portal/tests/westy_case_log_mysql_test.php

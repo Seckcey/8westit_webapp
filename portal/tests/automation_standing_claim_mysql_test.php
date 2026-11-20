@@ -60,12 +60,22 @@ if (in_array('--schedule',$argv,true)) {
     return;
 }
 $withdraw=in_array('--withdraw',$argv,true);
+$rejectedVersion=in_array('--rejected-version',$argv,true);
+if ($rejectedVersion) {
+    $original = script_get(1);
+    $previousFp = automation_approval_script_fingerprint($original);
+    check(script_save(1, $original['name'], $original['description'], $original['language'], $original['body'], 1)['ok'],
+        'the normal script writer saves the same built-in body');
+    $current = script_get(1);
+    check($current['body'] === $original['body'] && (int)$current['version'] === (int)$original['version'] + 1
+        && automation_approval_script_fingerprint($current) !== $previousFp, 'the queued fixture uses the new version of the same material');
+}
 // Exercise a mixed-source receipt as well as two standing sources. The medium script still needs the policy.
-if ($standingOnly && !$withdraw) approve('automation',1);
+if ($standingOnly && !$withdraw && !$rejectedVersion) approve('automation',1);
 $dispatch=automation_dispatch_candidate(1,['id'=>1,'agent_id'=>1]);
 check(!empty($dispatch['ok']),'committed a managed sessionless repair reservation');
 $job=(int)$dispatch['job_id'];
-$detail='automation#1 script#1 item='.($withdraw?'standing':'person').' script=standing rev=1';
+$detail='automation#1 script#1 item='.($withdraw || $rejectedVersion?'standing':'person').' script=standing rev=1';
 $status=static fn()=>$other->query('SELECT status FROM jobs WHERE id='.$job)->fetchColumn();
 $delivered=static fn()=>$other->query('SELECT delivered_at FROM repair_executions WHERE job_id='.$job)->fetchColumn();
 if (!$standingOnly) {
@@ -78,7 +88,30 @@ if (!$standingOnly) {
     return;
 }
 check(repair_test_policy_audits($other)===[$detail],'independent connection observes one reservation audit');
-if ($withdraw) {
+if ($rejectedVersion) {
+    // Start with a real, valid current-version receipt. Vary only the decision history so a stale
+    // queued fingerprint, an invalid repair origin or a missing lease cannot explain the refusal.
+    $authority = static function () use ($p, $job): bool {
+        $p->beginTransaction();
+        try {
+            $p->query('SELECT id FROM tenants WHERE id=1 FOR UPDATE')->fetchColumn();
+            $agent = $p->query('SELECT * FROM agents WHERE id=1 AND tenant_id=1 FOR UPDATE')->fetch();
+            $queued = $p->query('SELECT * FROM jobs WHERE id=' . $job . ' FOR UPDATE')->fetch();
+            $receipt = $p->query('SELECT * FROM repair_executions WHERE job_id=' . $job . ' FOR UPDATE')->fetch();
+            return repair_execution_check_authority($p, $receipt, $queued, $agent, null, null, null);
+        } finally { $p->rollBack(); }
+    };
+    check($authority(), 'the queued repair has current authority before the earlier rejection is present');
+    $other->prepare("INSERT INTO automation_approval_decisions(tenant_id,subject_type,subject_id,fingerprint,decision)
+        VALUES(1,'script',1,?,'rejected')")->execute([$previousFp]);
+    check(!$authority(), 'repair authority refuses the same receipt when the last decision rejected the previous version');
+    $next = automation_dispatch_candidate(1, ['id'=>1, 'agent_id'=>1]);
+    check(!$next['ok'] && $next['subject_state'] === MP_APPROVAL_UNREVIEWED && $next['script_state'] === MP_APPROVAL_STALE,
+        'the actual dispatcher refuses the exact-profile fix at approval');
+    $reply = $poll();
+    check($reply['ok'] && $reply['job'] === null && $status() === 'expired' && $delivered() === null
+        && repair_test_policy_audits($other) === [$detail], 'a current-fingerprint job with a prior script rejection never reaches the device');
+} elseif ($withdraw) {
     repair_test_set_standing($p,'low',1);
     $reply=$poll();
     check($reply['ok'] && $reply['job']===null && $status()==='expired' && $delivered()===null,

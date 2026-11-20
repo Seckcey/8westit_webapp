@@ -78,9 +78,10 @@ function tenant_query(object $pdo,string $sql,array $params): object {
     if ($params !== [1,7] || !str_contains($sql,'SELECT username FROM users WHERE tenant_id=? AND id=?')) throw new LogicException('Unexpected setter lookup');
     return new class { public function fetchColumn(): string { return 'Synthetic administrator'; } };
 }
-function mp_builtin_script_catalog(): array { return []; }
-function automation_standing_covers_script(array $script, array $policy, array $catalog): bool {
-    return ($script['fixture_risk'] ?? '') === 'low' || (($script['fixture_risk'] ?? '') === 'medium' && $policy['max_risk'] === 'medium');
+function automation_standing_approval_source(string $state, string $kind, ?array $subject, array $script, array $policy, ?array $history): ?string {
+    if ($state !== 'unreviewed' || $kind !== 'script' || $history === null || ($history && $history[0]['decision'] !== 'approved')) return null;
+    $covered = ($script['fixture_risk'] ?? '') === 'low' || (($script['fixture_risk'] ?? '') === 'medium' && $policy['max_risk'] === 'medium');
+    return $covered ? 'standing' : null;
 }
 function automation_approval_label(string $state, ?string $source=null): string {
     if ($state === 'approved' && $source === 'standing') return 'Approved by the built-in scripts policy';
@@ -105,7 +106,7 @@ function automation_approval_review_context(string $kind, int $id): array {
     return ['ok' => true, 'kind' => $kind, 'id' => $id, 'subject' => $row, 'script' => $script, 'fingerprint' => (string)$row['fp'],
             'subject_state' => (string)$row['state'], 'script_state' => $scriptState,
             'effective_state' => automation_approval_effective_state((string)$row['state'], $scriptState), 'history' => $row['history'] ?? []]
-        + array_intersect_key($row, ['standing_approval'=>true, 'policy_note'=>true]);
+        + array_intersect_key($row, ['standing_approval'=>true, 'policy_note'=>true, 'rejection_note'=>true]);
 }
 function automation_approval_record(...$args): array { throw new LogicException('This test never posts a decision'); }
 function mp_approval_success_flash(...$args): string { return ''; }
@@ -364,11 +365,22 @@ foreach (['0 scripts','1 script','2 scripts'] as $number) {
 }
 $policyRow = $item($h,'script-1');
 $personalRow = $item($h,'script-3');
+inbox_check(str_contains($h, 'whether it applies to every device or to one client'), 'policy card explains coverage for both scopes');
 inbox_check(str_contains($policyRow,'Approved by the built-in scripts policy') && !str_contains($policyRow,'Synthetic administrator')
     && substr_count($h,'Synthetic administrator')===1, 'Policy approval identifies its source and never attributes the item to the setter');
 inbox_check(!str_contains($personalRow,'built-in scripts policy') && str_contains($personalRow,'2 days ago'), 'Personal approval keeps its own evidence');
 inbox_check(substr_count($h, 'No item that is switched on would start running.') === 3
     && !str_contains($h, 'name="confirm_running['), 'no starting items means a plain message and no tick box for each choice');
+$blocked = $active;
+$rejectionNote = 'A person rejected an earlier version, so the built-in scripts policy does not apply. Approve the current version to use it.';
+$blocked['script'][1]['state'] = 'stale';
+unset($blocked['script'][1]['standing_approval']);
+$blocked['script'][1]['history'] = [['id'=>17, 'fingerprint'=>str_repeat('b',64), 'decision'=>'rejected', 'note'=>'', 'decided_at'=>'2026-11-18 12:00:00']];
+$blocked['script'][1]['rejection_note'] = $blocked['automation'][1]['rejection_note'] = $rejectionNote;
+$h = $run([], $blocked)['html'];
+inbox_check(str_contains($item($h, 'script-1'), $rejectionNote) && str_contains($item($h, 'automation-1'), $rejectionNote),
+    'both waiting approval cards show why a person must approve the current version');
+inbox_check(substr_count($h, '1 script covered in your library') === 2, 'the rejected medium copy is excluded from the library count');
 $starts = $fx;
 $names = ['a20'=>'Restart <spooler>', 's20'=>'Nightly <cleanup>'];
 foreach (range(21, 30) as $id) $names['s' . $id] = 'Nightly task ' . $id;

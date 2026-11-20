@@ -228,6 +228,13 @@ test('the pure gate permits ON only when BOTH states are approved, and fails clo
 /* ── 5. Toggle enforcement: ON runs master gate + the ATOMIC version-bound approval context; OFF is
       unconditional and never consults approval storage. ─────────────────────────────────────────────── */
 
+test('both page switches and both dispatch reservations request the tenant lock first', () => {
+  for (const [source, name] of [[SCR, 'schedule_set_enabled'], [AUTO, 'automation_set_enabled'], [CRON2, 'automation_dispatch_candidate_scoped']]) {
+    assert.match(stripPhpComments(phpFunction(source, name)), /return automation_approval_guarded\([^]*\},\s*true\);\s*\}\s*$/, name);
+  }
+  assert.match(stripPhpComments(CRON1), /\$res = automation_approval_guarded\([^]*\},\s*true\);\s*\$bump\(/);
+});
+
 test('schedule/automation ON toggles apply the version-bound approval gate ATOMICALLY; OFF is unconditional', () => {
   const s = phpFunction(SCR, 'schedule_set_enabled');
   const a = phpFunction(AUTO, 'automation_set_enabled');

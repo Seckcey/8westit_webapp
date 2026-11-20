@@ -59,8 +59,9 @@ function automation_rollup_subject_items(string $kind, array $subjects, array $s
         $id       = (int)($sub['id'] ?? 0);
         $scriptId = (int)($sub['script_id'] ?? 0);
         $script   = $scriptsById[$scriptId] ?? null;
-        $subjState = automation_approval_subject_state($kind, $sub, $script, $subjectDecisionsById[$id] ?? null, $standing, $itemSource);
-        $scrState  = automation_approval_script_state($script, $scriptDecisionsById[$scriptId] ?? null, $standing, $scriptSource);
+        $scriptDecisions = $scriptDecisionsById[$scriptId] ?? null;
+        $subjState = automation_approval_subject_state($kind, $sub, $script, $subjectDecisionsById[$id] ?? null, $standing, $itemSource, $scriptDecisions);
+        $scrState  = automation_approval_script_state($script, $scriptDecisions, $standing, $scriptSource);
         $state     = automation_approval_effective_state($subjState, $scrState);
         $label = automation_approval_label($state, $itemSource === 'standing' ? $itemSource : $scriptSource);
         if ($state === MP_APPROVAL_APPROVED && $itemSource !== $scriptSource) {

@@ -48,19 +48,49 @@ function automation_standing_covers_subject(string $kind, array $subject, array 
     return function_exists('automation_v2_contract') && automation_v2_contract($subject, $script)['ok'] === true;
 }
 
-/** Pass the state resolved from personal decisions alone. A refusal has no approval source. */
-function automation_standing_approval_source(string $personalState, string $kind, ?array $subject, ?array $script, ?array $standing): ?string
+/** Only the code catalog is immutable for this request. Policy, material and decisions come from the caller. */
+function automation_standing_material_covered(string $kind, ?array $subject, array $script, array $standing): bool
 {
+    if (!function_exists('mp_builtin_script_catalog')) return false;
+    static $catalog = null;
+    $catalog ??= array_column(mp_builtin_script_catalog(), null, 'key');
+    return $kind === 'script' ? automation_standing_covers_script($script, $standing, $catalog)
+        : ($subject !== null && automation_standing_covers_subject($kind, $subject, $script, $standing, $catalog));
+}
+
+/** Locked, display and batched histories can arrive in different orders. IDs are unsigned BIGINTs. */
+function automation_standing_latest_decision(?array $decisions): ?string
+{
+    if ($decisions === null) return 'unknown';
+    if ($decisions === []) return null;
+    $latestId = '';
+    $decision = null;
+    foreach ($decisions as $row) {
+        $id = $row['id'] ?? null;
+        if (!is_int($id) && !is_string($id)) return 'unknown';
+        $id = (string)$id;
+        if (!ctype_digit($id) || $id[0] === '0') return 'unknown';
+        if (strlen($id) > strlen($latestId) || (strlen($id) === strlen($latestId) && strcmp($id, $latestId) > 0)) {
+            $latestId = $id;
+            $decision = $row['decision'] ?? null;
+        }
+    }
+    return in_array($decision, ['approved', 'rejected'], true) ? $decision : 'unknown';
+}
+
+/** Personal approval is fingerprint-bound. Standing approval also needs the latest human decision in each history. */
+function automation_standing_approval_source(string $personalState, string $kind, ?array $subject, ?array $script,
+    ?array $standing, ?array $decisions, ?array $scriptDecisions = null, ?bool &$blockedByRejection = null): ?string
+{
+    $blockedByRejection = false;
     if ($personalState === MP_APPROVAL_APPROVED) return 'person';
     if (!in_array($standing['enabled'] ?? null, [1, '1'], true) || $script === null
         || !in_array($personalState, [MP_APPROVAL_UNREVIEWED, MP_APPROVAL_STALE], true)
-        || !function_exists('mp_builtin_script_catalog')) return null;
-    // Only code-defined entries are immutable for the request. Each policy and decision comes from the caller.
-    static $catalog = null;
-    $catalog ??= array_column(mp_builtin_script_catalog(), null, 'key');
-    $covered = $kind === 'script' ? automation_standing_covers_script($script, $standing, $catalog)
-        : ($subject !== null && automation_standing_covers_subject($kind, $subject, $script, $standing, $catalog));
-    return $covered ? 'standing' : null;
+        || !automation_standing_material_covered($kind, $subject, $script, $standing)) return null;
+    $latest = [automation_standing_latest_decision($decisions)];
+    if ($kind === 'automation') $latest[] = automation_standing_latest_decision($scriptDecisions);
+    $blockedByRejection = in_array('rejected', $latest, true);
+    return $blockedByRejection || in_array('unknown', $latest, true) ? null : 'standing';
 }
 
 /** A locking read uses the caller's transaction. No request, cross-connection or process cache. */
@@ -105,7 +135,7 @@ function automation_standing_blocked_note(string $kind, ?array $subject, ?array 
             [MP_APPROVAL_UNREVIEWED, MP_APPROVAL_STALE], true)
         || array_diff([$states['subject_state'], $states['script_state']], [MP_APPROVAL_UNREVIEWED, MP_APPROVAL_STALE, MP_APPROVAL_APPROVED])) return null;
     $widest = ['enabled' => 1, 'max_risk' => 'medium'] + $policy;
-    if (automation_standing_approval_source(MP_APPROVAL_UNREVIEWED, $kind, $subject, $script, $widest) !== 'standing') return null;
+    if (!automation_standing_material_covered($kind, $subject, $script, $widest)) return null;
     $prefix = 'automation#' . (int)$subject['id'] . ' ';
     try {
         $audit = db()->prepare("SELECT detail FROM audit_log WHERE tenant_id=? AND action='automation_toggle'

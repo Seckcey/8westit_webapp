@@ -340,8 +340,9 @@ $approvalBadge = static function (string $kind, int $id) use ($isAdmin): string 
     // anchor opens that panel's review fold and rings it), so the next click is visible, not implied.
     if ($state !== MP_APPROVAL_APPROVED && $isAdmin) {
         $href = 'automation_approvals.php' . ($kind !== '' && $id > 0 ? ('?focus=' . $kind . '-' . $id . '#' . $kind . '-' . $id) : '');
-        return '<a href="' . e($href) . '" title="It needs approval before it can run. Open its review on the Approvals page." style="text-decoration:none">' . $badge . '</a>';
+        $badge = '<a href="' . e($href) . '" title="It needs approval before it can run. Open its review on the Approvals page." style="text-decoration:none">' . $badge . '</a>';
     }
+    if (isset($info['policy_note'])) $badge .= '<br><small>' . e($info['policy_note']) . '</small>';
     return $badge;
 };
 

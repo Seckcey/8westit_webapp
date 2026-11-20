@@ -118,7 +118,10 @@ function automation_approval_effective_state(string $subject, string $script): s
 }
 function automation_approval_state(string $kind, int $id): array {
     $scriptState = static function (int $sid): string { foreach ($GLOBALS['fx']['scripts'] as $s) if ((int)$s['id'] === $sid) return (string)$s['state']; return 'missing_reference'; };
-    if ($kind === 'script') return ['state' => $scriptState($id), 'fingerprint' => '', 'script_state' => ''];
+    if ($kind === 'script') {
+        $row = array_column($GLOBALS['fx']['scripts'], null, 'id')[$id] ?? [];
+        return ['state' => $scriptState($id), 'fingerprint' => '', 'script_state' => ''] + array_intersect_key($row, ['policy_note'=>true]);
+    }
     foreach ($GLOBALS['fx'][$kind === 'schedule' ? 'schedules' : 'automations'] as $row) {
         if ((int)$row['id'] === $id) return ['state' => (string)$row['state'], 'fingerprint' => '', 'script_state' => $scriptState((int)$row['script_id'])]
             + array_intersect_key($row, ['standing_approval' => true, 'policy_note' => true]);
@@ -473,6 +476,19 @@ fixes_check($status($row($mixed, 'schedule-1'))['why'] === 'Approved by the buil
 fixes_check($status($row($mixed, 'automation-1'))['why'] === 'Approved by the built-in scripts policy (fix only).', 'A covered fix identifies the policy on the fix alone');
 fixes_check($status($row($mixed, 'schedule-2'))['why'] === '', 'A personal approval has no policy attribution');
 fixes_check($status($row($mixed, 'automation-4'))['why'] === $withdrawn, 'A switched-on fix displays the supplied withdrawal guidance');
+$priorNote = 'A person rejected an earlier version, so the built-in scripts policy does not apply. Approve the current version to use it.';
+$scripts = $fx['scripts'];
+$scripts[0]['state'] = 'stale';
+$scripts[0]['policy_note'] = $priorNote;
+$automations[0]['state'] = 'unreviewed';
+$automations[0]['policy_note'] = $priorNote;
+unset($automations[0]['standing_approval']);
+$blocked = $run(['tab'=>'library'], ['scripts'=>$scripts, 'automations'=>$automations])['html'];
+fixes_check(str_contains($blocked, 'focus=script-1#script-1') && str_contains($blocked, '<br><small>' . $priorNote . '</small>'),
+    'the script library shows why standing approval cannot apply');
+$statusAfterRejection = $status($row($blocked, 'automation-1'));
+fixes_check($statusAfterRejection['label'] === 'Waiting for approval' && $statusAfterRejection['why'] === $priorNote,
+    'the exact-profile fix stays waiting and explains the earlier rejection');
 
 foreach (['automation', 'schedule'] as $kind) {
     $post = ['csrf' => 'synthetic-csrf', 'action' => $kind . '_toggle', 'id' => 2, 'on' => 1];

@@ -391,10 +391,10 @@ foreach ([[MP_APPROVAL_APPROVED, MP_APPROVAL_APPROVED], [MP_APPROVAL_APPROVED, M
       by the repo guard; behaviour against a real DB is out of scope for this DB-free test. ─────────────── */
 $ran  = false;
 $prot = static function (array $ctx) use (&$ran): array { $ran = true; return ['ok' => true]; };
-t('guarded: invalid kind refused purely (protected NOT run)', empty(automation_approval_guarded('device', 1, $prot)['ok']) && $ran === false);
-t('guarded: non-positive id refused purely (protected NOT run)', empty(automation_approval_guarded('schedule', 0, $prot)['ok']) && $ran === false);
+t('guarded: invalid kind refused purely (protected NOT run)', empty(automation_approval_guarded('device', 1, $prot, true)['ok']) && $ran === false);
+t('guarded: non-positive id refused purely (protected NOT run)', empty(automation_approval_guarded('schedule', 0, $prot, true)['ok']) && $ran === false);
 $ran = false;
-$g   = automation_approval_guarded('schedule', 1, $prot);
+$g   = automation_approval_guarded('schedule', 1, $prot, true);
 t('guarded: unreachable DB => refused (fail closed)', empty($g['ok']));
 t('guarded: the protected mutation is NEVER invoked when approval is unconfirmed', $ran === false);
 t('guarded: the refusal is safe English (no path/secret/sql/fingerprint)',

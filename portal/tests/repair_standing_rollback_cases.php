@@ -5,10 +5,31 @@ declare(strict_types=1);
 $dispatch=static fn()=>automation_dispatch_candidate(1,['id'=>1,'agent_id'=>1],1);
 $fixAudit='automation#1 script#1 item=standing script=standing rev=1';
 $undoAudit='automation#1 script#2 item=standing script=standing rev=1';
+$p->beginTransaction();
+repair_test_reject_current($p, 'script', 1);
+$rejectionId = $p->lastInsertId();
+$p->commit();
+$older = [];
+foreach ([1, 2] as $scriptId) {
+    $row = script_get($scriptId);
+    $older[$scriptId] = automation_approval_script_fingerprint($row);
+    check(script_save($scriptId, $row['name'], $row['description'], $row['language'], $row['body'], 1)['ok'],
+        'save the exact shipped repair material at a new local version');
+}
+$refused = $dispatch();
+check(!$refused['ok'] && $refused['subject_state'] === MP_APPROVAL_UNREVIEWED && $refused['script_state'] === MP_APPROVAL_STALE
+    && $jobs() === 0 && repair_test_policy_audits($p) === [], 'a rejection followed by an unchanged save prevents an actual repair reservation');
+// Restore the fixture history before minting the valid current-version receipts used below.
+$p->prepare('DELETE FROM automation_approval_decisions WHERE id=? AND tenant_id=1')->execute([$rejectionId]);
+$rejectEarlier = static function (int $scriptId) use ($p, $older): void {
+    $p->prepare("INSERT INTO automation_approval_decisions(tenant_id,subject_type,subject_id,fingerprint,decision)
+        VALUES(1,'script',?,?,'rejected')")->execute([$scriptId, $older[$scriptId]]);
+};
 $mutations=[
     'low ceiling'=>static fn()=>$p->exec("UPDATE automation_standing_policy SET max_risk='low' WHERE tenant_id=1"),
     'current item rejection'=>static fn()=>repair_test_reject_current($p,'automation',1),
     'current script rejection'=>static fn()=>repair_test_reject_current($p,'script',1),
+    'earlier fix-script rejection'=>static fn()=>$rejectEarlier(1),
     'drifted profile'=>static fn()=>$p->exec('UPDATE automations SET cooldown_min=cooldown_min+1 WHERE id=1'),
 ];
 $script=script_get(1);
@@ -53,6 +74,7 @@ $material=static fn()=>ai_staff_defer_role_lock($p,static fn()=>ai_staff_job_sco
     static fn()=>repair_execution_rollback_material($p,1,1,$run)));
 $undoMutations=$mutations+[
     'current undo rejection'=>static fn()=>repair_test_reject_current($p,'script',2),
+    'earlier undo-script rejection'=>static fn()=>$rejectEarlier(2),
     'scheduled origin'=>static fn()=>$p->prepare("UPDATE repair_executions SET owner_kind='schedule' WHERE job_id=?")->execute([$job]),
 ];
 foreach ($undoMutations as $label=>$mutate) {

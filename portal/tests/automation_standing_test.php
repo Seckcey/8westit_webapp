@@ -90,7 +90,7 @@ foreach ([
     wa_check(automation_approval_script_state($candidate, $decisions) === $personal, 'original personal state ' . $personal);
     wa_check(automation_approval_script_state($candidate, $decisions, $off) === $personal, 'explicit Off returns ' . $personal);
     wa_check(automation_approval_script_state($candidate, $decisions, $medium) === $effective, 'standing precedence for ' . $personal);
-    wa_check(automation_standing_approval_source($personal, 'script', null, $candidate, $medium) === $source, 'attribution for ' . $personal);
+    wa_check(automation_standing_approval_source($personal, 'script', null, $candidate, $medium, $decisions) === $source, 'attribution for ' . $personal);
 }
 wa_check(automation_approval_label(MP_APPROVAL_APPROVED, 'standing') === 'Approved by the built-in scripts policy', 'policy attribution has no operator name');
 wa_check(automation_approval_label(MP_APPROVAL_APPROVED, 'person') === 'Approved', 'personal label preserved');
@@ -115,11 +115,54 @@ foreach ([['approved', MP_APPROVAL_APPROVED], ['rejected', MP_APPROVAL_REJECTED]
     $decisions = [['id' => 7, 'fingerprint' => $subjectFp, 'decision' => $decision]];
     wa_check(automation_approval_subject_state('automation', $subject, $script, $decisions, $medium) === $state, 'subject decision ' . $decision);
 }
-$subjectState = automation_approval_subject_state('automation', $subject, $script, [], $medium);
-wa_check($subjectState === MP_APPROVAL_APPROVED && automation_approval_subject_state('automation', $subject, $script, $stale, $medium) === $subjectState, 'unreviewed and stale subject');
+$subjectState = automation_approval_subject_state('automation', $subject, $script, [], $medium, scriptDecisions: []);
+wa_check($subjectState === MP_APPROVAL_APPROVED && automation_approval_subject_state('automation', $subject, $script, $stale, $medium, scriptDecisions: []) === $subjectState, 'unreviewed and stale subject');
 wa_check(automation_approval_subject_state('automation', $subject, $script, null, $medium) === MP_APPROVAL_STORAGE, 'unavailable subject decisions');
 wa_check(automation_approval_subject_state('automation', $subject, null, [], $medium) === MP_APPROVAL_MISSING_REFERENCE, 'missing subject reference');
 wa_check(!automation_approval_gate($subjectState, automation_approval_script_state($script, $rejected, $medium))['ok'], 'rejection blocks a policy-covered item');
+$rejectionNote = 'A person rejected an earlier version, so the built-in scripts policy does not apply. Approve the current version to use it.';
+$oldFp = str_repeat('b', 64);
+$oldYes = ['id' => 10, 'fingerprint' => $oldFp, 'decision' => 'approved'];
+$oldNo = ['id' => 20, 'fingerprint' => $oldFp, 'decision' => 'rejected'];
+$newYes = ['id' => 30] + $oldYes;
+$unknown = ['id' => 40, 'decision' => 'unexpected'] + $oldNo;
+wa_check(automation_standing_latest_decision([['id'=>'18446744073709551614'] + $oldNo, ['id'=>'18446744073709551615'] + $oldYes]) === 'approved',
+    'decision IDs retain their unsigned BIGINT ordering above the PHP integer limit');
+foreach ([[$oldNo, $oldYes], [$oldYes, $oldNo], [$unknown, $oldNo, $oldYes], [$oldYes, $oldNo, $unknown],
+    [$oldNo, $newYes, $oldYes]] as $history) {
+    $allows = in_array($newYes, $history, true);
+    $explainsRejection = !$allows && !in_array($unknown, $history, true);
+    $states = automation_approval_material_states('automation', $subject, $script, [], $history, $medium);
+    wa_check($states['script_state'] === ($allows ? MP_APPROVAL_APPROVED : MP_APPROVAL_STALE)
+        && $states['subject_state'] === ($allows ? MP_APPROVAL_APPROVED : MP_APPROVAL_UNREVIEWED)
+        && ($states['standing_approval']['item'] ?? null) === ($allows ? 'standing' : null),
+        'only the highest script decision ID controls standing approval for either side');
+    wa_check(($states['rejection_note'] ?? null) === ($explainsRejection ? $rejectionNote : null), 'only a known rejection gets the rejection note');
+    $states = automation_approval_material_states('automation', $subject, $script, $history, [], $medium);
+    wa_check($states['subject_state'] === ($allows ? MP_APPROVAL_APPROVED : MP_APPROVAL_STALE)
+        && $states['script_state'] === MP_APPROVAL_APPROVED
+        && ($states['rejection_note'] ?? null) === ($explainsRejection ? $rejectionNote : null),
+        'only the highest fix decision ID controls its standing approval');
+}
+wa_check(automation_approval_subject_state('automation', $subject, $script, [], $medium) === MP_APPROVAL_UNREVIEWED,
+    'missing script history cannot supply standing approval to a fix');
+$currentYes = ['id' => 50, 'fingerprint' => $fingerprint, 'decision' => 'approved'];
+wa_check(automation_approval_script_state($script, [$oldNo, $currentYes], $medium, $source) === MP_APPROVAL_APPROVED && $source === 'person',
+    'a personal approval of the current version supersedes an old rejection');
+wa_check(automation_approval_subject_state('automation', $subject, $script, [$oldNo, ['fingerprint'=>$subjectFp] + $currentYes],
+    $medium, $source, []) === MP_APPROVAL_APPROVED && $source === 'person', 'a current personal fix approval after rejection retains its human source');
+wa_check(automation_approval_script_state($restored, [$unknown, $currentYes], $medium, $source) === MP_APPROVAL_APPROVED && $source === 'standing',
+    'a newer approval of an older version allows standing coverage despite an earlier unknown value');
+$mixedHistory = [$approved[0], $oldNo];
+$mixed = automation_approval_material_states('automation', $subject, $script, [], $mixedHistory, $medium);
+wa_check($mixed['script_state'] === MP_APPROVAL_APPROVED && $mixed['subject_state'] === MP_APPROVAL_UNREVIEWED
+    && ($mixed['rejection_note'] ?? null) === $rejectionNote, 'an exact personal script approval cannot grant the fix standing approval across a newer rejection');
+wa_check(automation_approval_material_states('automation', $subject, $restored, [], [$oldNo], null)
+    === automation_approval_material_states('automation', $subject, $restored, [], [$oldNo], $off), 'absent and disabled policies preserve the personal states and display shape after rejection');
+foreach ([['scope_type'=>'global', 'scope_id'=>null], ['scope_type'=>'client', 'scope_id'=>3]] as $scope) {
+    wa_check(automation_approval_subject_state('automation', $scope + $subject, $script, [], $medium, scriptDecisions: []) === MP_APPROVAL_APPROVED,
+        'an exact-profile fix qualifies in ' . $scope['scope_type'] . ' scope');
+}
 wa_check(!automation_approval_gate(automation_approval_subject_state('automation', $subject, $script, [], $off),
     automation_approval_script_state($script, [], $off))['ok'] && $subject['is_enabled'] === 1, 'policy withdrawal leaves the switch on and denies the pure gate');
 wa_check(mp_approval_activation_guard('script', 'approved', 0, 1) !== null
@@ -314,7 +357,7 @@ $policy = automation_standing_read($pdo);
 $scriptFp = automation_approval_current_fingerprint('script', 8);
 $onFp = automation_approval_current_fingerprint('automation', 22);
 wa_check(automation_approval_script_state($secondScript, automation_approval_decisions_for('script', 8), $policy) === MP_APPROVAL_APPROVED
-    && automation_approval_subject_state('automation', automation_approval_fetch_subject('automation', 22), $secondScript, [], $policy) === MP_APPROVAL_APPROVED,
+    && automation_approval_subject_state('automation', automation_approval_fetch_subject('automation', 22), $secondScript, [], $policy, scriptDecisions: []) === MP_APPROVAL_APPROVED,
     'both prerequisites in this fixture come from standing approval');
 $beforeClicks = wa_approvals($pdo);
 $noScriptClick = automation_approval_record('script', 8, 'approved', '', 1, $scriptFp);
@@ -325,11 +368,35 @@ wa_check(!$noScriptClick['ok'] && $noScriptClick['error'] === mp_approval_activa
 $rejection = automation_approval_record('script', 8, 'rejected', 'Fixture rejection', 1, $scriptFp);
 wa_check($rejection['ok'] && automation_approval_script_state($secondScript, automation_approval_decisions_for('script', 8), $policy) === MP_APPROVAL_REJECTED
     && (int)automation_approval_fetch_subject('automation', 22)['is_enabled'] === 1, 'a personal rejection takes precedence immediately while the switch stays on');
+wa_check(script_save(8, $secondScript['name'], $secondScript['description'], $secondScript['language'], $secondScript['body'], 1)['ok'],
+    'the script editor saves the same shipped body after a rejection');
+$resaved = script_get(8);
+$newScriptFp = automation_approval_current_fingerprint('script', 8);
+$newFixFp = automation_approval_current_fingerprint('automation', 22);
+wa_check((int)$resaved['version'] === (int)$secondScript['version'] + 1 && $resaved['body'] === $secondScript['body']
+    && $scriptFp !== $newScriptFp && $onFp !== $newFixFp, 'both personal fingerprints change on an unchanged save');
+$beforeGates = wa_approvals($pdo);
+$fix = automation_approval_state('automation', 22);
+wa_check($fix['state'] === MP_APPROVAL_UNREVIEWED && $fix['script_state'] === MP_APPROVAL_STALE
+    && $fix['policy_note'] === $rejectionNote && automation_approval_state('script', 8)['policy_note'] === $rejectionNote,
+    'the fix and script keep their personal states and explain the earlier rejection');
+wa_check(automation_approval_review_context('automation', 22)['rejection_note'] === $rejectionNote
+    && automation_approval_review_context('script', 8)['rejection_note'] === $rejectionNote, 'both approval cards get the rejection note');
+$starts = automation_standing_starting_items($pdo, null, ['medium']);
+wa_check(!isset($starts['medium']['a22']) && !automation_approval_can_enable('automation', 22)['ok'],
+    'the wider policy preview and read-only switch check exclude the switched-on fix');
+$pdo->beginTransaction();
+try { $claim = automation_approval_claim_gates_locked($pdo, 22, $newFixFp); }
+finally { $pdo->rollBack(); }
+wa_check($claim === ['contract_current'=>true, 'approval_current'=>false], 'a matching queued fingerprint reaches and fails the history check');
 wa_check(automation_set_enabled(22, false)['ok'], 'operator turns off the referencing item');
-$click = automation_approval_record('script', 8, 'approved', '', 1, $scriptFp);
+wa_check(!automation_set_enabled(22, true)['ok'] && !(int)automation_approval_fetch_subject('automation', 22)['is_enabled']
+    && wa_approvals($pdo) === $beforeGates, 'the page cannot switch the fix back on or change personal history');
+$click = automation_approval_record('script', 8, 'approved', '', 1, $newScriptFp);
+$secondScript = $resaved;
 $decisions = automation_approval_decisions_for('script', 8);
 wa_check($click['ok'] && (int)$decisions[0]['decided_by'] === 1 && count($decisions) === 2
-    && automation_standing_approval_source(automation_approval_script_state($secondScript, $decisions), 'script', null, $secondScript, $policy) === 'person'
+    && automation_standing_approval_source(automation_approval_script_state($secondScript, $decisions), 'script', null, $secondScript, $policy, $decisions) === 'person'
     && (int)automation_approval_fetch_subject('automation', 22)['is_enabled'] === 0, 'the subsequent Off-state approval is recorded as that person');
 // A new personal version can go stale while the shipped material remains eligible.
 $pdo->exec("UPDATE scripts SET version=version+1 WHERE id=7");
@@ -411,6 +478,15 @@ $pdo->exec("DELETE FROM automation_approval_decisions WHERE tenant_id=1 AND subj
 $onRejection = automation_approval_record('automation', 12, 'rejected', 'Synthetic rejection', 1, $subjectFp);
 wa_check($onRejection['ok'] && $onRejection['script_state'] === MP_APPROVAL_STALE, 'personal receipt excludes policy even when rejecting a live fix');
 $gateMatrix('personal rejection of the item', false);
+$pdo->exec("UPDATE automations SET name='Renamed print fix' WHERE id=12 AND tenant_id=1");
+$renamed = automation_approval_state('automation', 12);
+wa_check($renamed['state'] === MP_APPROVAL_STALE && $renamed['script_state'] === MP_APPROVAL_APPROVED
+    && $renamed['policy_note'] === $rejectionNote && !automation_set_enabled(12, true)['ok']
+    && !isset(automation_standing_starting_items($pdo, null, ['medium'])['medium']['a12']),
+    'editing a rejected fix keeps the exact-profile fix out of the switch and widening preview');
+$pdo->prepare('UPDATE automations SET name=? WHERE id=12 AND tenant_id=1')->execute([$subject['name']]);
+wa_check(automation_approval_state('automation', 12)['state'] === MP_APPROVAL_REJECTED && !automation_set_enabled(12, true)['ok'],
+    'restoring the fix to the rejected fingerprint keeps it blocked');
 $scheduleFp = automation_approval_current_fingerprint('schedule',16);
 wa_check(automation_approval_record('schedule',16,'approved','',1,$scheduleFp)['ok'], 'human gives a fresh personal approval to the Off schedule');
 $mixedSchedule = schedule_set_enabled(16,true);
