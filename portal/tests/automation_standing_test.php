@@ -32,6 +32,8 @@ wa_check(automation_standing_covers_script($lowScript, $low, $catalog), 'low scr
 wa_check(automation_standing_covers_script($lowScript, $medium, $catalog), 'low script at medium ceiling');
 wa_check(!automation_standing_covers_script($script, $low, $catalog), 'actual medium risk above ceiling');
 wa_check(!automation_standing_covers_script(standing_test_script($catalog['maint_clear_print_queue']), $medium, $catalog), 'high never covered');
+wa_check(automation_standing_covers_script(standing_test_script($catalog['diag_restart_overdue']), $low, $catalog), 'pinned restart check is covered at low');
+wa_check(!automation_standing_covers_script(standing_test_script($catalog['fix_restart_overdue']), $medium, $catalog), 'computer restart requires independent approval');
 foreach ([
     'edited body' => ['body' => $script['body'] . "\n# fixture"],
     'wrong risk on row' => ['risk_level' => 'low'],

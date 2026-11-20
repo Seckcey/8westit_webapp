@@ -26,7 +26,8 @@ unset($__mpAlerts);
 
 const MP_SCRIPT_METRIC_MAX_SAMPLES = 16;
 const MP_SCRIPT_METRIC_ABS_MAX = 1000000000000.0;
-const MP_SCRIPT_METRIC_INSTANCES = ['custom_print_jobs_stuck' => 'Spooler'];
+const MP_SCRIPT_METRIC_INSTANCES = ['custom_print_jobs_stuck' => 'Spooler', 'custom_restart_overdue_days' => 'Windows'];
+const MP_SCRIPT_METRIC_CHECKS = ['custom_print_jobs_stuck' => 'diag_print_jobs_stuck', 'custom_restart_overdue_days' => 'diag_restart_overdue'];
 
 /**
  * Pure evaluator. Returns a list of [metric_key, instance, value] samples.
@@ -50,6 +51,7 @@ function script_metric_eval(string $output): array
         $value = (float)$m[2];
         if (!is_finite($value) || abs($value) > MP_SCRIPT_METRIC_ABS_MAX) continue;
         if ($key === 'custom_print_jobs_stuck' && ($value < 0 || $value > 9999 || $value !== floor($value))) continue;
+        if ($key === 'custom_restart_overdue_days' && !preg_match('/\A(?:0|[1-9][0-9]{0,3})\z/', $m[2])) continue;
         if (!array_key_exists($key, $values) && count($values) >= MP_SCRIPT_METRIC_MAX_SAMPLES) continue;
         $values[$key] = $value;
     }
@@ -78,17 +80,21 @@ function script_metric_handle_completion(PDO $pdo, int $jobId, int $agentId, str
 
         // This key can trigger an irreversible repair. Credit only a completion of the reviewed
         // check body saved in the job at dispatch. Other custom lines keep their original contract.
-        if (in_array('custom_print_jobs_stuck', array_column($samples, 0), true)) {
+        if (array_intersect(array_keys(MP_SCRIPT_METRIC_CHECKS), array_column($samples, 0))) {
             require_once __DIR__.'/script_catalog.php';
-            $q = $pdo->prepare("SELECT j.payload FROM jobs j JOIN agents ag ON ag.id=j.agent_id
+            $q = $pdo->prepare("SELECT j.payload,j.exit_code FROM jobs j JOIN agents ag ON ag.id=j.agent_id
                 WHERE ag.tenant_id=? AND j.id=? AND j.agent_id=? AND j.job_type='powershell' AND j.status='done'");
             $q->execute([tenant_require(),$jobId,$agentId]);
-            $body = $q->fetchColumn();
+            $job = $q->fetch(PDO::FETCH_ASSOC);
+            $body = $job['payload'] ?? null;
+            $succeeded = (string)($job['exit_code'] ?? '') === '0';
             $checks = array_column(mp_builtin_script_catalog(), 'body', 'key');
-            if (!is_string($body) || !hash_equals($checks['diag_print_jobs_stuck'], $body)) {
-                $samples = array_values(array_filter($samples, static fn(array $s): bool => $s[0] !== 'custom_print_jobs_stuck'));
-                if (!$samples) return;
-            }
+            $samples = array_values(array_filter($samples, static function (array $sample) use ($checks, $body, $succeeded): bool {
+                if ($sample[0] === 'custom_restart_overdue_days' && !$succeeded) return false;
+                $check = MP_SCRIPT_METRIC_CHECKS[$sample[0]] ?? null;
+                return $check === null || (is_string($body) && hash_equals($checks[$check], $body));
+            }));
+            if (!$samples) return;
         }
 
         $sampledAt = gmdate('Y-m-d H:i:s');

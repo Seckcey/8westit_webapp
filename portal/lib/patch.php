@@ -310,6 +310,63 @@ function patch_settings_for_agent(int $agentId): array
     return $cache[$ck] = $s;
 }
 
+/** Lock every applicable assignment, including ones whose policy is missing from this tenant. */
+function patch_overdue_restart_assignments(PDO $pdo, array $scopes): ?array
+{
+    $tid = tenant_require();
+    // MySQL's null-safe equality also matches the global scope, whose id is NULL.
+    $matches = implode(' OR ', array_fill(0, count($scopes), '(pa.scope_type = ? AND pa.scope_id <=> ?)'));
+    $rows = tenant_query($pdo, "SELECT pa.scope_type, pa.scope_id, pa.priority, p.doc_json
+        FROM policy_assignments pa LEFT JOIN policies p ON p.id = pa.policy_id AND p.tenant_id = ?
+        WHERE pa.tenant_id = ? AND pa.is_enabled = 1 AND ($matches)
+        ORDER BY pa.id FOR UPDATE", array_merge([$tid, $tid], ...$scopes))->fetchAll(PDO::FETCH_ASSOC);
+
+    $byScope = [];
+    foreach ($rows as $row) {
+        $doc = json_decode((string)$row['doc_json']);
+        if (!($doc instanceof stdClass)) return null;
+        if (!property_exists($doc, 'patch_settings')) continue;
+        $patch = $doc->patch_settings;
+        if (!($patch instanceof stdClass)) return null;
+        if (!property_exists($patch, 'reboot')) continue;
+        $reboot = $patch->reboot;
+        if (!($reboot instanceof stdClass)) return null;
+        if (!property_exists($reboot, 'policy')) continue;
+        if (!in_array($reboot->policy, ['never', 'if_required', 'force'], true)) return null;
+        $key = policy_scope_key($row['scope_type'], $row['scope_id'] === null ? null : (int)$row['scope_id']);
+        $byScope[$key][] = ['priority' => (int)($row['priority'] ?? 100), 'doc' => ['policy' => $reboot->policy]];
+    }
+    return $byScope;
+}
+
+/** Both the client's policy and the computer's effective policy must permit the restart. */
+function patch_allows_overdue_restart(PDO $pdo, int $agentId): bool
+{
+    if (!$pdo->inTransaction()) return false;
+    try {
+        $query = $pdo->prepare('SELECT id,client_id,site_id,group_id FROM agents
+            WHERE id=? AND tenant_id=? AND is_archived=0 FOR UPDATE');
+        $query->execute([$agentId, tenant_require()]);
+        $agent = $query->fetch(PDO::FETCH_ASSOC);
+        if (!$agent) return false;
+        $scopes = policy_scope_chain($agent);
+        if (!in_array('client', array_column($scopes, 0), true)) return false;
+        $assignments = patch_overdue_restart_assignments($pdo, $scopes);
+    } catch (PDOException $e) {
+        require_once __DIR__.'/westy_stop.php';
+        if (westy_stop_retryable_database_error($e)) throw $e;
+        return false;
+    }
+    if ($assignments === null) return false;
+    $clientScopes = array_filter($scopes, static fn(array $scope): bool => in_array($scope[0], ['global', 'client'], true));
+    $defaults = ['policy' => patch_default_settings()['reboot']['policy']];
+    foreach ([$clientScopes, $scopes] as $chain) {
+        $effective = policy_resolve($chain, $assignments, $defaults);
+        if (!in_array($effective['policy'], ['if_required', 'force'], true)) return false;
+    }
+    return true;
+}
+
 /**
  * KBs from an agent's latest scan whose classification/severity matches its auto_approve list.
  * The rollout cron uses this to decide what to auto-install (Security/Critical by default).

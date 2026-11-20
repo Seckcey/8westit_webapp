@@ -11,7 +11,7 @@ function client_autonomy_labels():array
         'C0'=>['Checks (read only)','Read computer details and check for problems.'],
         'C1'=>['Reviewed low-risk fixes','Use a reviewed fix, such as print-service recovery.'],
         'C2-updates'=>['Windows and driver updates','Install the exact updates found by this case.'],
-        'C2'=>['Maintenance fixes','Use a reviewed maintenance fix that cannot be undone. Today that means clearing a stuck print queue, which permanently discards every pending print job on the computer. With “Ask first” or “Automatic when the reviewer clears it”, a person approves each run. Only “Automatic unless the reviewer refuses” allows it to run unattended.'],
+        'C2'=>['Maintenance fixes','Use a reviewed maintenance fix that cannot be undone. Westy can clear a stuck print queue, which discards every pending print job, or restart a computer whose restart is overdue, which closes open programs. With “Ask first” or “Automatic when the reviewer clears it”, a person approves each run. Only “Automatic unless the reviewer refuses” allows it to run unattended.'],
         'C3'=>['System changes','Use supported recipes that change the system when available.'],
         'C4'=>['Commands Westy writes itself','Run a command Westy creates for the task.'],
     ];

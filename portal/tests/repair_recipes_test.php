@@ -21,6 +21,16 @@ rr_check(!westy_repair_sample_healthy($disk,'none',101),'invalid percentage refu
 rr_check(!westy_repair_sample_healthy($defender,'none',8),'relaxed Defender policy cannot certify old signatures');
 rr_check(!westy_repair_original_threshold_clear($disk,96,'gt',95),'relaxed disk policy cannot erase original threshold');
 rr_check(westy_repair_original_threshold_clear($free,6,'lt',5),'free-space recovery uses correct direction');
+$restart = westy_repair_recipe('custom_restart_overdue_days:Windows');
+rr_check($restart === ['catalog_key'=>'fix_restart_overdue','title'=>'Overdue computer restart','action_class'=>'C2','max_level'=>'auto',
+    'prestate_probe'=>'restart_pending','rollback'=>null,'rollback_reason'=>'restart_not_reversible','service_code'=>'pending_restart',
+    'cause_code'=>'restart_overdue','max_gap_seconds'=>4500,'restart'=>false,'value_kind'=>'restart_overdue_days'],'exact computer restart contract');
+rr_check(westy_repair_recipe('custom_restart_overdue_days:Other')===null && westy_repair_recipe('custom_restart_overdue_days')===null,'no other restart identity');
+rr_check(westy_repair_sample_healthy($restart,'none',0) && westy_repair_sample_healthy($restart,'none','0.0000')
+    && !westy_repair_sample_healthy($restart,'warning',0) && !westy_repair_sample_healthy($restart,'none',1)
+    && !westy_repair_sample_healthy($restart,'none','1e-600'),'only a clear exact zero can sustain restart recovery');
+$settings['westy_repairs']['recipes']['fix_restart_overdue']=true;
+rr_check(!westy_repair_recipe_enabled($restart),'legacy config alone cannot grant computer restart');
 $queue = westy_repair_recipe('custom_print_jobs_stuck:Spooler');
 rr_check($queue['catalog_key']==='maint_clear_print_queue' && $queue['title']==='Print queue clear' && $queue['action_class']==='C2'
     && $queue['max_level']==='auto' && $queue['service_code']==='print_queue_clear' && $queue['value_kind']==='stuck_jobs'
@@ -69,6 +79,10 @@ foreach(['disk_pct:C:','disk_free_gb:C:'] as $rule){
 function westy_policy_read(PDO $pdo):array{return ['capabilities'=>$GLOBALS['testCaps']];}
 function westy_policy_allows(PDO $pdo,string $capability):bool{return $GLOBALS['testCaps'][$capability];}
 $policyDb=new PDO('sqlite::memory:');
+foreach ([false,true] as $allow) {
+    $GLOBALS['testCaps']=['computer_restart'=>$allow,'print_repair'=>!$allow,'low_risk_actions'=>!$allow];
+    rr_check(westy_repair_recipe_enabled($restart,$policyDb)===$allow,'only the dedicated restart capability enables the recipe');
+}
 foreach ([false,true] as $lowRisk) foreach ([false,true] as $print) {
     $GLOBALS['testCaps']=['low_risk_actions'=>$lowRisk,'print_repair'=>$print];
     foreach (MP_RESTART_SERVICES as $name=>$entry)

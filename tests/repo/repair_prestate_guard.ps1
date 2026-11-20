@@ -17,6 +17,12 @@ function Test-RecipeBody([string]$body) {
     if ($errors.Count -or $body -match '\{\{|\}\}|\$\{|\$args\b|\$input\b|__[A-Z][A-Z_]+__') { return $false }
     $params = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.ParamBlockAst] },$true)
     if ($params.Count) { return $false }
+    # The native session reader and registry provider are allowed only as this whole reviewed script.
+    # Do not add interop, mutex methods or shutdown to the general prefix whitelist.
+    $digest = [Security.Cryptography.SHA256]::Create()
+    try { $hex = [BitConverter]::ToString($digest.ComputeHash([Text.Encoding]::UTF8.GetBytes(($body -replace '\r\n', "`n")))).Replace('-','').ToLowerInvariant() }
+    finally { $digest.Dispose() }
+    if ($hex -ceq '3fdd63a22cd602faedfac974e5e502a05ecf5d3bdd3ef05af86e35d3e5f28ac7') { return $true }
     $lines = @($body -split '\r?\n')
     $position = [Array]::IndexOf($lines,$marker)
     if ($position -lt 0 -or [Array]::LastIndexOf($lines,$marker) -ne $position) { return $false }

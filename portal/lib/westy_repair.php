@@ -48,10 +48,24 @@ function westy_repair_authority(PDO $pdo, int $sid, array $automation, array $sc
     }
     $effective=westy_autonomy_effective($pdo,$s,$recipe['action_class'],$recipe);
     if($effective['level']==='off'||(!$human&&!$card&&!in_array($effective['level'],['auto_notify','auto'],true)))return false;
-    if($recipe['catalog_key']==='maint_clear_print_queue'){
+    if(in_array($recipe['catalog_key'], ['maint_clear_print_queue','fix_restart_overdue'], true)){
         // Pre-S4 ledgers record every change as C1. This irreversible action must be recorded as C2.
         if(!ai_staff_installed($pdo)||!ai_staff_autonomy_columns($pdo))return false;
         if(!$human && !$card && $effective['level']!=='auto')return false;
+    }
+    if ($recipe['catalog_key'] === 'fix_restart_overdue') {
+        require_once __DIR__.'/patch.php';
+        $rule = (string)$al['rule_key'];
+        $contract = mp_catalog_self_heal_contract($automation, $script);
+        if (!mp_catalog_window_restart($rule, (string)$script['body']) || $automation['match_rule'] !== $rule
+            || !$contract['ok'] || $contract['mode'] !== 'v2' || !westy_policy_allows($pdo, 'computer_restart')
+            || !patch_allows_overdue_restart($pdo, (int)$s['agent_id'])) return false;
+        // Skip the window check when a person approved this exact action, when previewing a card
+        // at a client level other than auto, or when observing a delivery already proved complete.
+        if (!$human && !($card && $effective['level'] !== 'auto') && $printDeliveryAt === null) {
+            $now = time();
+            if (!maintenance_active_for_agent((int)$s['agent_id'], $now, $now + 300)) return false;
+        }
     }
     if(westy_policy_read($pdo)!==null){
         if(!$recipe)return false;
@@ -91,6 +105,7 @@ function westy_repair_exact_approval(PDO $pdo,int $sid,array $automation,array $
     $a=tenant_query($pdo,"SELECT * FROM westy_queue_approvals WHERE tenant_id=? AND item_id=? AND kind='recipe' AND subject_id=? ORDER BY id DESC LIMIT 1",
         [tenant_require(),$item['id'],$automation['id']])->fetch(PDO::FETCH_ASSOC);
     if(!$a||empty($a['decided_by']))return false;
+    if (($script['catalog_key'] ?? null) === 'fix_restart_overdue' && !in_array($a['status'], ['approved','consumed'], true)) return false;
     $fingerprint=mp_locked_fingerprint('automation',$automation,$script);
     return hash_equals((string)$a['approval_fingerprint'],$fingerprint)
         &&westy_queue_approval_matches($a,hash('sha256',$script['body']),westy_queue_policy_hash($pdo,$item,$fingerprint),
@@ -277,9 +292,11 @@ function westy_repair_fact_ledger(PDO $pdo,array $w,array $r,array $source,array
     }
 }
 
-function westy_repair_failure_note(?string $prestate,?string $reason): string
+function westy_repair_failure_note(?string $prestate,?string $reason,?string $rule=null): string
 {
     $sentence=westy_repair_rollback_reasons()[$reason??'']??'';
+    if ($rule === 'custom_restart_overdue_days:Windows' && $reason === 'restart_not_reversible')
+        $sentence = 'A computer restart cannot be undone.';
     return match ($prestate) {
         'missing' => ' The computer did not report its state before the fix.',
         'invalid' => ' The computer\'s record of its state before the fix was not valid and was not saved.',
@@ -428,8 +445,8 @@ function westy_repair_record_facts(PDO $pdo,array $w,array $r,array $e,string $s
     $reason=$r['rollback_reason']??null;
     $undoing=false;
     $terminal=false;
-    $serviceNote='';
-    $kept=ai_staff_record_after($pdo,static function() use ($pdo,$w,$r,$e,$state,$why,&$prestate,&$reason,&$undoing,&$terminal,&$serviceNote): void {
+    $failureNote='';
+    $kept=ai_staff_record_after($pdo,static function() use ($pdo,$w,$r,$e,$state,$why,&$prestate,&$reason,&$undoing,&$terminal,&$failureNote): void {
         if (!westy_repair_prestate_columns($pdo)) return;
         $statuses=['done','error','expired'];
         if (isset($e['job_status']) && !in_array($e['job_status'],$statuses,true)) return;
@@ -485,7 +502,11 @@ function westy_repair_record_facts(PDO $pdo,array $w,array $r,array $e,string $s
             }
         }
         if ($state==='failed' && $lineage && $source['delivered_at']!==null) {
-            $serviceNote=westy_repair_service_failure_note($source['rule_key'],$r,$source['status'],$e['exit_code']??null);
+            $failureNote=westy_repair_service_failure_note($source['rule_key'],$r,$source['status'],$e['exit_code']??null);
+            if ($source['rule_key'] === 'custom_restart_overdue_days:Windows' && in_array($source['status'], ['done','error'], true)
+                && (string)($e['exit_code'] ?? '') === '1') {
+                $failureNote = ' Windows did not confirm scheduling the restart. Check whether a restart is still pending, someone is using the computer, or Windows is installing software.';
+            }
         }
         westy_repair_fact_ledger($pdo,$w,$r,$source,$recipe,$ledger);
     }, 'Repair pre-state and undo facts not recorded');
@@ -493,7 +514,7 @@ function westy_repair_record_facts(PDO $pdo,array $w,array $r,array $e,string $s
         $prestate=$r['prestate_state']??null;
         if ($undoing) $reason='not_allowed_now';
     }
-    return ['undoing'=>$kept && $undoing,'note'=>$state==='failed' && $terminal?westy_repair_failure_note($prestate,$reason).($kept?$serviceNote:''):''];
+    return ['undoing'=>$kept && $undoing,'note'=>$state==='failed' && $terminal?westy_repair_failure_note($prestate,$reason,$e['rule_key']??null).($kept?$failureNote:''):''];
 }
 
 function westy_repair_evidence(PDO $pdo,array $w,array $r): array
@@ -543,16 +564,17 @@ function westy_repair_reconcile(PDO $pdo, array $w): ?array
             $agentQuery->execute([$w['agent_id'],tenant_require()]); $agent=$agentQuery->fetch(PDO::FETCH_ASSOC);
             $jobQuery=$pdo->prepare('SELECT id,payload FROM jobs WHERE id=? AND agent_id=?');
             $jobQuery->execute([$e['job_id']??0,$w['agent_id']]); $job=$jobQuery->fetch(PDO::FETCH_ASSOC);
-            // Only historical observation of this successful print clear may outlive alert
-            // resolution, the consumed card's delivery deadline or the restart window.
+            // Only historical observation of a proven completed scheduled-check repair can use its delivery time.
             $printDeliveryAt = null;
-            if (($e['rule_key'] ?? '') === 'custom_print_jobs_stuck:Spooler' && $e['lineage_valid'] && $receipt && $job
+            if ($e['lineage_valid'] && $receipt && $job
+                && ($e['rule_key'] === 'custom_print_jobs_stuck:Spooler' || mp_catalog_window_restart($e['rule_key'], $job['payload']))
                 && westy_queue_print_verify_agent($pdo, westy_queue_active($pdo), null, (int)$job['id']) === (int)$w['agent_id']) {
                 $printDeliveryAt = self_healing_v2_utc_parse($receipt['delivered_at']);
             }
             $serviceObservationRun=null;
             if ($e['lineage_valid'] && $e['alert_status']==='resolved' && $e['job_status']==='done'
-                && (westy_repair_recipe($e['rule_key'])['value_kind']??null)==='service'
+                && ((westy_repair_recipe($e['rule_key'])['value_kind']??null)==='service'
+                    || ($job && mp_catalog_window_restart($e['rule_key'], $job['payload'])))
                 && westy_queue_item_for_session($pdo,(int)$w['session_id'])!==null) {
                 $serviceObservationRun=(int)$r['automation_run_id'];
             }

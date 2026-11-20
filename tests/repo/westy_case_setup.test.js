@@ -97,12 +97,17 @@ test('the closed step map uses the settings catalog and its existing writer only
   assert.deepEqual(includes, ['westy_admin_actions.php','ai_staff.php','policy_admin.php','westy_case_log.php','westy_routes.php']);
 });
 
-test('setup enforces the same recipe capability predicates as repair authority', () => {
-  const authority = repair.slice(repair.indexOf('function westy_repair_authority'), repair.indexOf('function ',repair.indexOf('function westy_repair_authority') + 9));
+test('setup enforces all three C1 capability predicates and excludes C2 computer restarts', () => {
+  const authority = phpFunction(repair, 'westy_repair_authority');
   const a = authority.replace(/\s+/g,'').replaceAll("$recipe['catalog_key']", '$key');
-  const s = setup.slice(setup.indexOf('private static function authority'), setup.indexOf('private static function verifyCoverage')).replace(/\s+/g,'');
+  const s = phpFunction(setup, 'authority').replace(/\s+/g,'');
   const keys = src => [...src.matchAll(/westy_policy_allows\(\$pdo,'([^']+)'\)/g)].map(m => m[1]);
-  assert.deepEqual(keys(s), keys(a));
+  const shared = ['temporary_cleanup', 'print_repair', 'low_risk_actions'];
+  assert.deepEqual(keys(s), shared);
+  assert.deepEqual(keys(a), ['computer_restart', ...shared]);
+  assert.match(a, /if\(\$key==='fix_restart_overdue'\)\{[^{}]*\|\|!westy_policy_allows\(\$pdo,'computer_restart'\)[^{};]*\)returnfalse;/);
+  assert.match(phpFunction(setup, 'recipe'), /return \(\$recipe\['action_class'\] \?\? null\) === 'C1' && !westy_route_diagnose_only\(\$rule\) \? \$recipe : null;/);
+  assert.match(s, /\|\|!\$recipe\|\|\$recipe\['action_class'\]!=='C1'\|\|!westy_repair_recipe_enabled\([^;{}]*\)\)\{thrownewWestySettingsRefused\('recipe_unavailable',/);
   assert.match(a, /\$service=mp_catalog_restart_service_name\(\$key\)/);
   for (const src of [a.replaceAll('$service!==null', 'mp_catalog_restart_service_name($key)!==null'), s]) {
     assert.match(src, /\$key==='maint_clear_temp'&&\(?\!westy_policy_allows\(\$pdo,'temporary_cleanup'\)/);

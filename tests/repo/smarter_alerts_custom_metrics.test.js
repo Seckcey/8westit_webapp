@@ -44,8 +44,8 @@ test('only successful attributed scheduled jobs can store samples', () => {
   assert.doesNotMatch(LIB, /INSERT INTO alerts/i, 'this slice must not create a parallel alert writer');
 });
 
-test('Spooler is the only assigned instance and device output cannot specify one', () => {
-  assert.match(LIB, /const MP_SCRIPT_METRIC_INSTANCES = \['custom_print_jobs_stuck' => 'Spooler'\];/);
+test('Only Spooler and Windows are assigned instances and device output cannot specify one', () => {
+  assert.match(LIB, /const MP_SCRIPT_METRIC_INSTANCES = \['custom_print_jobs_stuck' => 'Spooler', 'custom_restart_overdue_days' => 'Windows'\];/);
   const evaluator = LIB.split('function script_metric_eval(')[1].split('\n}')[0];
   assert.ok(evaluator.includes(String.raw`/^MP-METRIC:\s*(custom_[a-z0-9][a-z0-9_]{0,32})\s*=\s*(-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)$/`));
   assert.match(evaluator, /\$samples = \[\];\s*foreach \(\$values as \$key => \$value\) \$samples\[\] = \[\$key, MP_SCRIPT_METRIC_INSTANCES\[\$key\] \?\? '', \$value\];\s*return \$samples;\s*$/);
@@ -67,7 +67,7 @@ test('both result paths invoke the guarded custom-metric hook after their durabl
 });
 
 test('the rule editor offers the built-in print rule and discovers other custom keys within its tenant', () => {
-  assert.match(DATA, /\$customMetricKeys = \['custom_print_jobs_stuck'=>true\]/);
+  assert.match(DATA, /\$customMetricKeys = \['custom_print_jobs_stuck'=>true,'custom_restart_overdue_days'=>true\]/);
   assert.match(DATA, /FROM agents a JOIN agent_metric_samples s ON s\.agent_id = a\.id/);
   assert.match(DATA, /WHERE a\.tenant_id = \?/);
   assert.match(DATA, /LEFT\(s\.metric_key, 7\) = 'custom_'/);
@@ -99,5 +99,11 @@ test('the rule editor describes both print rule identities and preserves an auth
   formRows.length = 0;
   context.buildMetricRows({});
   assert.deepEqual(formRows, [key]);
+  const restart = 'custom_restart_overdue_days';
+  context.data.metrics = [{key: restart, label: 'Restart overdue', unit: 'days'}];
+  assert.match(context.ruleSentences({[restart + ':Windows']: {op:'gte', warning:7}})[0], /Restart overdue \(Windows\).*7 days/);
+  formRows.length = 0;
+  context.buildMetricRows({[restart + ':Windows']: rule});
+  assert.deepEqual(formRows, [restart, restart + ':Windows']);
 });
 

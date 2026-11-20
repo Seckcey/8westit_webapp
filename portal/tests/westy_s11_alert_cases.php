@@ -46,6 +46,21 @@ $legacy=patch_scan_snapshot(['pending'=>[$security],'reboot_pending'=>true],[],$
 s11_check($legacy['critical_count']===1 && !array_key_exists('critical_pending_since',$legacy)
     && !array_key_exists('reboot_pending_since',$legacy),'a pre-migration write leaves the clocks out');
 s11_check(alert_device_series_key_allowed('eventlog_error_count'),'ordinary service series accepted');
+$scheduled=static fn(string $s):int => strtotime($s.' UTC');
+foreach (['none'=>0,'daily'=>86400,'weekly'=>604800] as $recurrence=>$offset) {
+    $window=['starts_at'=>'2026-11-01 23:55:00','ends_at'=>'2026-11-02 00:10:00','recurrence'=>$recurrence];
+    $atWindow=$scheduled('2026-11-02 00:05:00')+$offset;
+    s11_check(mw_is_active_now($window,$atWindow,$atWindow+300)
+        && !mw_is_active_now($window,$atWindow+1,$atWindow+301) && mw_is_active_now($window,$atWindow+1),
+        $recurrence.' window covers the whole warning in the same occurrence, including across midnight');
+}
+$restartKey='custom_restart_overdue_days';
+$restartRule=alert_lookup_rule([],$restartKey,'Windows');
+s11_check($restartRule===['op'=>'gte','warning'=>7.0,'critical'=>14.0,'for_min'=>0,'clear_min'=>0]
+    && alert_level(6.0,$restartRule)===['none',null] && alert_level(7.0,$restartRule)===['warning',7.0]
+    && alert_level(14.0,$restartRule)===['critical',14.0], 'restart alert boundaries');
+s11_check(!alert_device_series_key_allowed($restartKey) && alert_metric_label($restartKey,'Windows')==='Restart overdue'
+    && alert_metric_unit($restartKey)===' days' && mp_operator_alert_language(['metric_key'=>$restartKey])['title']==='Restart overdue','scheduled restart identity and wording');
 $printKey='custom_print_jobs_stuck';
 $printRule=alert_lookup_rule([],$printKey,'Spooler');
 s11_check($printRule===['op'=>'gte','warning'=>null,'critical'=>1.0,'for_min'=>10,'clear_min'=>10]

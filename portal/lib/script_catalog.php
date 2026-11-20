@@ -33,6 +33,15 @@
  */
 declare(strict_types=1);
 
+/** Only this exact server-owned rule and catalog payload use a maintenance window for a restart. */
+function mp_catalog_window_restart(string $rule, string $body): bool
+{
+    if ($rule !== 'custom_restart_overdue_days:Windows') return false;
+    static $reviewed;
+    $reviewed ??= array_column(mp_builtin_script_catalog(), 'body', 'key')['fix_restart_overdue'];
+    return hash_equals($reviewed, $body);
+}
+
 /** Category keys → display labels, in display order. */
 function mp_catalog_categories(): array
 {
@@ -116,6 +125,24 @@ SERVICE_PS;
 // Review each body edit together with its SHA-256 in script_catalog_pins.php.
 function mp_builtin_script_catalog(): array
 {
+    // Both reviewed scripts read the same two machine-wide indicators and the same boot clock.
+    $restartReadings = <<<'PS'
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$pending = foreach ($path in @(
+  'SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending',
+  'SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired'
+)) {
+  $result = Invoke-CimMethod -Namespace root/default -ClassName StdRegProv -MethodName EnumKey -Arguments @{hDefKey=[uint32]2147483650; sSubKeyName=$path} -ErrorAction Stop
+  if ($result.ReturnValue -isnot [uint32] -or $result.ReturnValue -notin 0,2,3) { throw 'Restart indicators could not be read.' }
+  $result.ReturnValue -eq 0
+}
+$boot = (Get-CimInstance -ClassName Win32_OperatingSystem -Property LastBootUpTime -ErrorAction Stop).LastBootUpTime
+if ($boot -isnot [datetime]) { throw 'Last boot time could not be read.' }
+$age = ([datetime]::UtcNow - $boot.ToUniversalTime()).TotalDays
+if ($age -lt 0) { throw 'Last boot time is in the future.' }
+$days = [int][Math]::Min(9999, [Math]::Floor($age))
+PS;
     $serviceRepairs = [];
     foreach (MP_RESTART_SERVICES as $name=>$service) {
         $label=$service['label'];
@@ -761,6 +788,15 @@ exit 1
 PS,
         ],
         [
+            'key' => 'diag_restart_overdue', 'category' => 'diagnostics',
+            'name' => 'Check — Restart overdue', 'language' => 'powershell', 'risk_level' => 'low',
+            'description' => 'Reports 0 when Windows has no restart pending. When a restart is pending, it reports whole days since boot, with a minimum of 1 even on the day of boot and a maximum of 9999. Schedule it hourly.',
+            'body' => $restartReadings . "\n" . <<<'PS'
+if ($pending[0] -or $pending[1]) { $days = [Math]::Max(1, $days) } else { $days = 0 }
+'MP-METRIC: custom_restart_overdue_days={0}' -f $days
+PS,
+        ],
+        [
             'key' => 'diag_print_jobs_stuck', 'category' => 'diagnostics',
             'name' => 'Check — Stuck print jobs',
             'language' => 'powershell', 'risk_level' => 'low',
@@ -1089,6 +1125,89 @@ foreach ($u in (Get-ChildItem 'C:\Users' -Directory)) {
 "Teams caches cleared. Approximate space reclaimed: {0:N1} MB" -f ($freed / 1MB)
 "Users will need to sign in to Teams again."
 exit 0
+PS,
+        ],
+        [
+            'key' => 'fix_restart_overdue', 'category' => 'remediation',
+            'name' => 'Repair — Restart computer (restart overdue)', 'language' => 'powershell', 'risk_level' => 'high',
+            'description' => 'Schedules a restart in five minutes to finish updates when nobody is using the computer and Windows is not installing software. Open programs close and unsaved work is lost.',
+            'self_heal' => [
+                'triggers' => [['rule_key' => 'custom_restart_overdue_days:Windows', 'metric_key' => 'custom_restart_overdue_days', 'instance' => 'Windows']],
+                'cooldown_min' => 1440, 'max_per_day' => 1, 'verification_timeout_min' => 720,
+                'circuit_failure_limit' => 2, 'circuit_window_min' => 1440,
+                'tenant_hourly_cap' => 1, 'eligible_seen_within_min' => 5,
+            ],
+            'body' => $restartReadings . "\n" . <<<'PS'
+try {
+  Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class MilepostRestartSessions {
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Session { public int Id; public IntPtr Station; public int State; }
+    [DllImport("wtsapi32.dll", ExactSpelling=true, SetLastError=true)]
+    private static extern bool WTSEnumerateSessionsW(IntPtr server, int reserved, int version, out IntPtr buffer, out int count);
+    [DllImport("wtsapi32.dll", ExactSpelling=true)]
+    private static extern void WTSFreeMemory(IntPtr buffer);
+    public static Session[] Read() {
+        IntPtr buffer;
+        int count;
+        if (!WTSEnumerateSessionsW(IntPtr.Zero, 0, 1, out buffer, out count))
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        try {
+            if (buffer == IntPtr.Zero || count < 1 || count > 65535) throw new InvalidOperationException();
+            var rows = new Session[count];
+            int size = Marshal.SizeOf(typeof(Session));
+            for (int i = 0; i < count; i++)
+                rows[i] = (Session)Marshal.PtrToStructure(IntPtr.Add(buffer, i * size), typeof(Session));
+            return rows;
+        } finally { WTSFreeMemory(buffer); }
+    }
+}
+'@ -ErrorAction Stop
+  $sessions = [MilepostRestartSessions]::Read()
+  $locked = @{}
+  foreach ($screen in @(Get-CimInstance -ClassName Win32_Process -Filter "Name='LogonUI.exe'" -Property ProcessId,SessionId,ExecutablePath -ErrorAction Stop)) {
+    if ($screen.ExecutablePath -ieq "$env:SystemRoot\System32\LogonUI.exe") {
+      $owner = Invoke-CimMethod -InputObject $screen -MethodName GetOwnerSid -ErrorAction Stop
+      if ($owner.ReturnValue -ne 0) { throw 'Screen owner is unknown.' }
+      if ($owner.Sid -ceq 'S-1-5-18') { $locked[[int]$screen.SessionId] = $true }
+    }
+  }
+  $active = 0
+  foreach ($session in $sessions) {
+    if ($session.Id -eq 0 -or $session.State -in 4,6) { continue }
+    if ($session.State -notin 0,1) { throw 'Interactive session state is unknown.' }
+    if (!$locked.ContainsKey($session.Id)) { $active++ }
+  }
+} catch { $active = -1 }
+$mutex = $null
+try {
+  $msi = [Threading.Mutex]::TryOpenExisting('Global\_MSIExecute', [ref]$mutex)
+  $workers = @(Get-CimInstance -ClassName Win32_Process -Filter "Name='TiWorker.exe'" -Property ProcessId -ErrorAction Stop)
+  $busy = $msi -or $workers.Count -gt 0
+} catch { $busy = $true }
+finally { if ($null -ne $mutex) { $mutex.Dispose() } }
+$prestate = [ordered]@{kind='restart_pending'; cbs_pending=$pending[0]; wu_pending=$pending[1]; uptime_days=$days; active_sessions=$active; installer_busy=$busy}
+'MP-PRESTATE-V1 {0}' -f ($prestate | ConvertTo-Json -Compress -ErrorAction Stop)
+if (!$pending[0] -and !$pending[1]) {
+  'Not applicable: no restart is pending. Nothing was changed.'
+  exit 1
+}
+if ($active -ne 0) {
+  'Deferred: someone is using this computer. Nothing was changed.'
+  exit 1
+}
+if ($busy) {
+  'Deferred: Windows is installing software. Nothing was changed.'
+  exit 1
+}
+try {
+  $null = & "$env:SystemRoot\System32\shutdown.exe" /r /t 300 /d p:2:17 /c "Your IT provider is restarting this computer in 5 minutes to finish updates. Please save your work now." 2>&1
+  if ($LASTEXITCODE -eq 0) { 'Restart scheduled in 5 minutes.'; exit 0 }
+} catch {}
+'Windows could not schedule the restart.'
+exit 1
 PS,
         ],
         [
@@ -1851,6 +1970,7 @@ function mp_catalog_schedule_hint(string $category, string $key): ?array
 {
     $specific = [
         'diag_print_jobs_stuck'   => ['recurrence' => 'interval', 'interval_min' => MP_PRINT_CHECK_MAX_INTERVAL_MIN],
+        'diag_restart_overdue'    => ['recurrence' => 'interval', 'interval_min' => 60],
         'diag_pending_reboot'     => ['recurrence' => 'interval', 'interval_min' => 60],
         'sec_defender_quick_scan' => ['recurrence' => 'daily', 'at' => '03:30'],
     ];

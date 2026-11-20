@@ -47,6 +47,9 @@ foreach($corpus as $rule) s11_check(westy_automatic_rule_supported($rule)===$leg
     && westy_route_mode($rule)===($legacy($rule)?'standard':null),'legacy corpus: '.json_encode($rule));
 $new=['agent_update_stalled','eventlog_error_count:System','eventlog_error_count:'.str_repeat('A',64),'eventlog_error_count:App log.1-_'];
 foreach($new as $rule)s11_check(westy_automatic_rule_supported($rule)&&westy_route_diagnose_only($rule),'new route: '.$rule);
+s11_check(westy_route_mode('custom_restart_overdue_days:Windows')==='standard','exact restart check');
+foreach (['custom_restart_overdue_days','custom_restart_overdue_days:Other','custom_restart_overdue_days:windows'] as $rule)
+    s11_check(!westy_automatic_rule_supported($rule),'no restart route for '.$rule);
 s11_check(westy_route_mode('custom_print_jobs_stuck:Spooler')==='standard','exact scheduled print check');
 foreach(['custom_print_jobs_stuck','custom_print_jobs_stuck:Other','custom_x:Spooler','custom_print_jobs_stuck:spooler',
     "custom_print_jobs_stuck:Spooler\n"] as $rule)s11_check(!westy_automatic_rule_supported($rule),'unsupported print rule '.$rule);
