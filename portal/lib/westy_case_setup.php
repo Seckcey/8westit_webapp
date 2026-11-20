@@ -1,0 +1,356 @@
+<?php
+/** Setup for the current alert case. The only caller inputs used to select work are two row IDs. */
+declare(strict_types=1);
+require_once __DIR__.'/westy_admin_actions.php';
+require_once __DIR__.'/ai_staff.php';
+require_once __DIR__.'/policy_admin.php';
+require_once __DIR__.'/westy_case_log.php';
+require_once __DIR__.'/westy_routes.php';
+
+enum WestySetupStep: string
+{
+    case Import = 'import';
+    case Create = 'create';
+    case Enable = 'enable';
+    case Monitor = 'monitor';
+
+    public function action(): string
+    {
+        return match ($this) {
+            self::Import => 'catalog_import',
+            self::Create => 'automation_create',
+            self::Enable => 'automation_enable',
+            self::Monitor => 'policy_monitor_add',
+        };
+    }
+}
+
+/** The optional case-log API may report a recoverable write failure as an empty result. */
+final class WestySetupLogUnavailable extends RuntimeException {}
+
+final class WestyCaseSetup
+{
+    /** Pure. Even the planner takes the catalog key and title from the exact stored rule's recipe. */
+    public static function plan(string $rule, array $facts): ?array
+    {
+        $recipe = westy_repair_recipe($rule);
+        if (!$recipe || $recipe['action_class'] !== 'C1') {
+            if (!$recipe && !westy_route_diagnose_only($rule)) return null;
+            return ['step'=>WestySetupStep::Import,'note'=>'This alert is outside the built-in setup rules.'];
+        }
+        $key = $recipe['catalog_key'];
+        if ($facts['created'] !== null) {
+            $own = $facts['own_fix'];
+            if (!$own || (int)$own['is_enabled'] !== 0) return null;
+            $plan = ['step'=>WestySetupStep::Enable];
+            if ((int)$facts['created']['script_id'] !== $facts['script_id'] || (int)$own['script_id'] !== $facts['script_id']
+                || $own['scope_type'] !== 'client' || (int)$own['scope_id'] !== $facts['client_id'] || $own['match_rule'] !== $rule) {
+                return $plan + ['note'=>'The fix this case created has changed. Review it in Scripts and fixes.'];
+            }
+            return $plan + ['args'=>['automation'=>(int)$own['id']]];
+        }
+        if ($facts['status'] !== 'up_to_date') {
+            // The same locked import executor used by chat names the conflicting row and refuses it.
+            return ['step'=>WestySetupStep::Import,'args'=>['keys'=>[$key]]];
+        }
+        if ($facts['covered']) return null;
+        $plan = ['step'=>WestySetupStep::Create];
+        if ($facts['name_taken']) return $plan + ['note'=>'A fix already has this name. Review it in Scripts and fixes.'];
+        return $plan + ['args'=>['name'=>self::name($recipe, $facts['client_name']), 'automation_mode'=>'v2',
+            'match_rule'=>$rule,'scope_type'=>'client','scope'=>$facts['client_id'],'script'=>$facts['script_id']]];
+    }
+
+    private static function name(array $recipe, string $client): string
+    {
+        return mb_substr('Westy: '.$recipe['title'].' ('.$client.')', 0, 160);
+    }
+
+    /** The alert inherits its tenant through the agent. No free text is selected from any case input. */
+    private static function current(PDO $pdo, int $sid, string $workflow, bool $lock): ?array
+    {
+        $tid = tenant_require();
+        return tenant_query($pdo, "SELECT s.id,s.tenant_id,s.user_id,s.agent_id,s.ai_staff_id,s.workflow_key,
+                w.alert_id,w.customer_id,c.id AS client_id,c.name AS client_name,al.rule_key
+            FROM westy_diag_sessions s JOIN westy_alert_workflows w ON w.tenant_id=s.tenant_id AND w.session_id=s.id
+                AND w.agent_id=s.agent_id AND w.id=s.workflow_key
+            JOIN agents ag ON ag.id=s.agent_id AND ag.tenant_id=s.tenant_id AND ag.is_archived=0
+            JOIN clients c ON c.tenant_id=ag.tenant_id AND c.id=ag.client_id AND c.suite_customer_id=w.customer_id
+            JOIN alerts al ON al.id=w.alert_id AND al.agent_id=ag.id
+            WHERE s.tenant_id=? AND w.tenant_id=? AND c.tenant_id=? AND s.id=? AND w.id=?
+                AND s.status='active' AND al.status='open' AND w.remote_state='working' AND w.pending_payload IS NULL
+                AND w.attempts<10".($lock ? westy_stop_lock($pdo) : ''), [$tid,$tid,$tid,$sid,$workflow])->fetch(PDO::FETCH_ASSOC) ?: null;
+    }
+
+    /** Continuations retain the same workflow_key. Chat rows cannot establish ownership of a fix. */
+    private static function history(PDO $pdo, array $case, bool $lock): array
+    {
+        $tid = tenant_require();
+        $key = ai_staff_case_key($case);
+        $share = $lock ? ai_staff_share_lock($pdo) : '';
+        $rows = tenant_query($pdo, "SELECT a.action,a.action_class,a.client_id,a.detail FROM ai_actions a
+            JOIN westy_diag_sessions s ON s.id=a.session_id AND s.tenant_id=a.tenant_id
+            WHERE a.tenant_id=? AND s.tenant_id=? AND s.workflow_key=? AND a.phase='recorded'
+            AND a.action_class IN ('A1','A2') AND a.actor_user_id IS NULL ORDER BY a.id".$share, [$tid,$tid,$key]);
+        $taken = [];
+        $created = null;
+        foreach ($rows as $row) {
+            $detail = json_decode($row['detail'], true, 32, JSON_THROW_ON_ERROR);
+            $step = WestySetupStep::tryFrom($detail['step'] ?? '');
+            if (!$step || $step->action() !== $row['action'] || ($detail['case'] ?? null) !== $key) continue;
+            $taken[$step->value] = true;
+            if ($step === WestySetupStep::Create && $row['action_class'] === 'A1'
+                && (int)$row['client_id'] === (int)$case['client_id'] && is_int($detail['automation_id'] ?? null)
+                && $detail['automation_id'] > 0 && is_int($detail['script_id'] ?? null) && $detail['script_id'] > 0) {
+                $created = $detail;
+            }
+        }
+        return [$taken,$created];
+    }
+
+    private static function decision(PDO $pdo, array $case, bool $lock): ?array
+    {
+        $rule = $case['rule_key'];
+        $recipe = westy_repair_recipe($rule);
+        [$taken,$created] = self::history($pdo, $case, $lock);
+        if (!$recipe || $recipe['action_class'] !== 'C1') {
+            $plan = self::plan($rule, []);
+        } else {
+            $tid = tenant_require();
+            $entry = array_column(mp_builtin_script_catalog(), null, 'key')[$recipe['catalog_key']];
+            // A page edit may hold the parent or script before checking another row (including
+            // the creator FK). With the case's authority already locked, never queue behind it.
+            $suffix = $lock && $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE NOWAIT' : '';
+            $own = $created ? tenant_query($pdo, 'SELECT id,script_id,scope_type,scope_id,is_enabled,match_rule FROM automations
+                WHERE tenant_id=? AND id=?'.$suffix, [$tid,$created['automation_id']])->fetch(PDO::FETCH_ASSOC) : null;
+            $scripts = tenant_query($pdo, 'SELECT * FROM scripts WHERE tenant_id=? AND (catalog_key=? OR name=?)'.$suffix,
+                [$tid,$entry['key'],$entry['name']]);
+            $index = mp_catalog_owned_rows_index($scripts, $tid);
+            $library = mp_catalog_entry_resolution($entry, $index['by_key'], $index['by_name']);
+            $script = (int)($library['row']['id'] ?? 0);
+            $client = (int)$case['client_id'];
+            $covered = $nameTaken = false;
+            if ($library['status'] === 'up_to_date' && $created === null) {
+                $covered = tenant_query($pdo, "SELECT a.id FROM automations a
+                    LEFT JOIN sites st ON a.scope_type='site' AND st.id=a.scope_id
+                    LEFT JOIN device_groups g ON a.scope_type='group' AND g.id=a.scope_id
+                    LEFT JOIN agents d ON a.scope_type='device' AND d.id=a.scope_id AND d.tenant_id=a.tenant_id
+                    WHERE a.tenant_id=? AND a.script_id=? AND (a.scope_type='global' OR
+                        (a.scope_type='client' AND a.scope_id=?) OR st.client_id=? OR g.client_id=? OR d.client_id=?)
+                    LIMIT 1".$suffix, [$tid,$script,$client,$client,$client,$client])->fetchColumn() !== false;
+                $nameTaken = tenant_query($pdo, 'SELECT id FROM automations WHERE tenant_id=? AND LOWER(name)=LOWER(?) LIMIT 1'.$suffix,
+                    [$tid,self::name($recipe, $case['client_name'])])->fetchColumn() !== false;
+            }
+            $plan = self::plan($rule, ['created'=>$created,'own_fix'=>$own,'status'=>$library['status'],
+                'client_id'=>$client,'client_name'=>$case['client_name'],'script_id'=>$script,'covered'=>$covered,'name_taken'=>$nameTaken]);
+            if ($plan && !mp_catalog_pin_ok($entry)) {
+                $plan = ['step'=>$plan['step'],'note'=>'The built-in script could not be verified. Review it in Fix library.'];
+            }
+        }
+        if (!$plan || isset($taken[$plan['step']->value])) return null;
+        $stepKey = 'setup:'.$plan['step']->value;
+        $logged = tenant_query($pdo, 'SELECT seq FROM westy_case_log_entries WHERE tenant_id=? AND case_id=?
+            AND step_key IN (?,?) LIMIT 1'.($lock ? westy_stop_lock($pdo) : ''),
+            [tenant_require(),ai_staff_case_key($case),$stepKey,$stepKey.':suggested'])->fetchColumn();
+        return $logged === false ? $plan : null;
+    }
+
+    private static function consent(PDO $pdo, int $client): bool
+    {
+        $now = gmdate('Y-m-d H:i:s');
+        $rows = tenant_query($pdo, 'SELECT classes FROM client_autonomy_consents WHERE tenant_id=? AND client_id=?
+            AND revoked_at IS NULL AND effective_at<=? AND (expires_at IS NULL OR expires_at>?)'.ai_staff_share_lock($pdo),
+            [tenant_require(),$client,$now,$now]);
+        foreach ($rows->fetchAll(PDO::FETCH_COLUMN) as $json) {
+            $classes = json_decode($json, true, 8, JSON_THROW_ON_ERROR);
+            if (is_array($classes) && array_is_list($classes) && in_array('C1', $classes, true)) return true;
+        }
+        return false;
+    }
+
+    private static function staff(PDO $pdo, array $case): array
+    {
+        if (!westy_repair_enabled() || westy_stop_config()) throw new WestySettingsRefused('stopped','Automatic repair setup is stopped.');
+        if (westy_intake_state($pdo, true)['stopped']) throw new WestySettingsRefused('intake_stopped','Westy intake is stopped.');
+        if (westy_stop_fence($pdo, $case) !== null) throw new WestySettingsRefused('stopped','A Westy Stop prevents setup for this case.');
+        $client = (int)$case['client_id'];
+        $actor = westy_admin_require_staff($pdo, [$client]);
+        $overrides = cfg('ai_staff', [])['caps'] ?? [];
+        $limit = array_key_exists('settings_client_day', $overrides) ? $overrides['settings_client_day'] : 3;
+        if (!is_int($limit) || $limit < 0 || $limit > 1000) throw new WestySettingsRefused('cap_unavailable','The daily client settings limit could not be checked.');
+        $count = tenant_query($pdo, "SELECT COUNT(*) FROM ai_actions WHERE tenant_id=? AND client_id=? AND phase='recorded'
+            AND action_class IN ('A1','A2') AND created_at>=?".ai_staff_share_lock($pdo),
+            [tenant_require(),$client,gmdate('Y-m-d H:i:s', time()-86400)])->fetchColumn();
+        if ((int)$count >= min(3, $limit)) throw new WestySettingsRefused('client_cap','Westy has reached the daily settings limit for this client.');
+        return $actor;
+    }
+
+    private static function authority(PDO $pdo, array $case, WestySetupStep $step, array $member): array
+    {
+        $sid = (int)$case['id'];
+        $i = westy_queue_item_for_session($pdo, $sid);
+        if (!westy_autonomy_unattended($pdo, $sid, true) || !$i || (int)$i['alert_id'] !== (int)$case['alert_id']
+            || (int)$i['agent_id'] !== (int)$case['agent_id'] || (int)$i['client_id'] !== (int)$case['client_id']
+            || $i['customer_id'] !== $case['customer_id'] || $i['rule_key'] !== $case['rule_key']
+            || !westy_queue_session_can_dispatch($pdo, $sid)) {
+            throw new WestySettingsRefused('queue_unavailable','This case needs a current alert queue item before Westy can set up a fix.');
+        }
+        $actor = ai_staff_actor_for_session($pdo, $case, true);
+        if (!$actor || (int)$actor['id'] !== (int)$member['id'] || $actor['status'] !== 'active'
+            || (isset($case['ai_staff_id']) && (int)$case['ai_staff_id'] !== (int)$actor['id'])) {
+            throw new WestySettingsRefused('role_stopped','The Westy technician is unavailable.');
+        }
+        $alert = westy_workflow_alert($pdo, (int)$case['alert_id']);
+        $recipe = westy_repair_recipe($case['rule_key']);
+        if (!$alert || !westy_workflow_allowed($alert, $pdo) || !$recipe || $recipe['action_class'] !== 'C1'
+            || !westy_repair_recipe_enabled($recipe, $pdo)) {
+            throw new WestySettingsRefused('recipe_unavailable','This built-in fix is unavailable for this case.');
+        }
+        // These are the same recipe-specific capability keys checked at repair reservation and delivery.
+        $key = $recipe['catalog_key'];
+        if (($key === 'maint_clear_temp' && !westy_policy_allows($pdo, 'temporary_cleanup'))
+            || (in_array($key, ['fix_restart_spooler','maint_clear_print_queue'], true) && !westy_policy_allows($pdo, 'print_repair'))
+            || ((mp_catalog_restart_service_name($key) !== null || $key === 'sec_defender_update_sigs') && !westy_policy_allows($pdo, 'low_risk_actions'))) {
+            throw new WestySettingsRefused('policy_restricted','The current Westy policy does not allow this repair.');
+        }
+        $effective = westy_autonomy_effective($pdo, $case, 'C1', $recipe);
+        if ($effective['client_id'] !== (int)$case['client_id'] || !in_array($effective['level'], ['auto_notify','auto'], true)
+            || !self::consent($pdo, (int)$case['client_id'])) {
+            throw new WestySettingsRefused('client_authority','This setup needs current client permission and consent for this kind of repair.');
+        }
+        if ($step === WestySetupStep::Enable && $effective['level'] !== 'auto') {
+            throw new WestySettingsRefused('notify_only','The fix stays off because this client requires notice. Review it in Scripts and fixes.');
+        }
+        return [$actor,$effective];
+    }
+
+    /** The page also admits personal approvals. Unattended activation additionally needs standing
+     * coverage and no rejection anywhere in either history. All these rows were locked by its gate. */
+    private static function verifyCoverage(PDO $pdo, array $fix): void
+    {
+        $script = mp_lock_row($pdo, 'scripts', (int)$fix['script_id']);
+        $fix = self_healing_v2_policy_attach($pdo, $fix, true);
+        $itemHistory = mp_lock_decisions($pdo, 'automation', (int)$fix['id']);
+        $scriptHistory = mp_lock_decisions($pdo, 'script', (int)$fix['script_id']);
+        $standing = automation_standing_read($pdo, true);
+        if (!$standing || !$script || !automation_standing_material_covered('automation', $fix, $script, $standing)
+            || in_array('rejected', array_column($itemHistory, 'decision'), true)
+            || in_array('rejected', array_column($scriptHistory, 'decision'), true)) {
+            throw new WestySettingsRefused('standing_required','The fix stays off. It needs built-in scripts policy coverage and a history without a rejection.');
+        }
+    }
+
+    private static function line(PDO $pdo, array $case, WestySetupStep $step, string $text, bool $suggested): void
+    {
+        $key = 'setup:'.$step->value.($suggested ? ':suggested' : '');
+        $entry = westy_case_log_step($pdo, $case['workflow_key'], $key, $suggested ? 'note' : 'action', $text,
+            ['system'=>true,'recipe_rule'=>$case['rule_key']]);
+        if (!$entry || $entry['seq'] >= 501 || tenant_query($pdo, 'SELECT entry_sha256 FROM westy_case_log_entries
+            WHERE tenant_id=? AND case_id=? AND step_key=?'.westy_stop_lock($pdo),
+            [tenant_require(),$case['workflow_key'],$key])->fetchColumn() !== $entry['entry_sha256']) {
+            throw new WestySetupLogUnavailable('Setup case line could not be recorded');
+        }
+    }
+
+    public static function run(PDO $pdo, array $session, array $workflow): bool
+    {
+        try {
+            if (func_num_args() !== 3 || $pdo->inTransaction() || $pdo !== db()) return false;
+            $case = self::current($pdo, (int)($session['id'] ?? 0), (string)($workflow['id'] ?? ''), false);
+            if (!$case) return false;
+            $plan = self::decision($pdo, $case, false);
+            if (!$plan) return false;
+            $step = $plan['step'];
+            $action = westy_admin_actions()[$step->action()];
+            $discovered = null;
+            try {
+                if (isset($plan['args'])) {
+                    $args = $action['validator']($plan['args'], true);
+                    $discovered = westy_admin_context($pdo, $action['key'], $args);
+                }
+            } catch (WestySettingsRefused $e) { $discovered = $e; }
+
+            return mp_active_tenant_write($pdo, tenant_require(), static function () use ($pdo,$case,$plan,$step,$action,$discovered): bool {
+                $note = null;
+                try { $member = self::staff($pdo, $case); }
+                catch (WestySettingsRefused $e) { $note = $e->getMessage(); }
+                catch (AiStaffRefused $e) { $note = 'The Westy technician or its settings limits could not be verified.'; }
+                $current = self::current($pdo, (int)$case['id'], $case['workflow_key'], true);
+                if ($current !== $case || tenant_query($pdo, 'SELECT automation_run_id FROM westy_repair_attempts
+                    WHERE tenant_id=? AND workflow_id=? LIMIT 1'.westy_stop_lock($pdo), [tenant_require(),$case['workflow_key']])->fetchColumn() !== false) return false;
+                if ($note === null) {
+                    try { [$actor,$effective] = self::authority($pdo, $current, $step, $member); }
+                    catch (WestySettingsRefused $e) { $note = $e->getMessage(); }
+                }
+                $next = self::decision($pdo, $current, true);
+                if (!$next || $next['step'] !== $step) return false; // A racing case may have supplied this step.
+                $note ??= $next['note'] ?? null;
+                if ($note === null && $discovered instanceof WestySettingsRefused) $note = $discovered->getMessage();
+                if ($note === null && ($next !== $plan || !is_array($discovered))) $note = 'The setup target changed. Review the current settings.';
+                $tail = tenant_query($pdo, 'SELECT seq FROM westy_case_log_entries WHERE tenant_id=? AND case_id=?
+                    ORDER BY seq DESC LIMIT 1'.westy_stop_lock($pdo), [tenant_require(),$case['workflow_key']])->fetchColumn();
+                if ((int)$tail >= 500) return false; // Entry 501 belongs to the log-full notice.
+                if ($note !== null) {
+                    self::line($pdo, $current, $step, $note, true);
+                    return false;
+                }
+                // On a refusal the only committed write is the suggestion. Keep the case locked
+                // across rollback so another tick cannot execute between the refusal and its marker.
+                $pdo->exec('SAVEPOINT westy_setup_setting');
+                try {
+                    $args = $action['validator']($next['args'], true);
+                    if ($step === WestySetupStep::Create && ($args['scope_type'] !== 'client' || $args['scope'] !== $effective['client_id'])) {
+                        throw new WestySettingsRefused('scope_changed','The client for this fix changed.');
+                    }
+                    $ctx = westy_admin_context($pdo, $action['key'], $args, $discovered);
+                    if ($step !== WestySetupStep::Import && $ctx['clients'] !== [$effective['client_id']]) {
+                        throw new WestySettingsRefused('scope_changed','The client for this fix changed.');
+                    }
+                    $record = ['actor_user_id'=>null,'session_id'=>(int)$case['id'],'agent_id'=>(int)$case['agent_id'],
+                        'client_id'=>$effective['client_id'],'effective_level'=>$effective['level'],'client_policy_rev'=>$effective['client_revision'],
+                        'detail'=>['step'=>$step->value,'case'=>$case['workflow_key']]];
+                    $saved = westy_admin_save_setting($pdo, $step->action(), $args, $ctx, $actor, $record, 'case='.$case['workflow_key']);
+                    if ($step === WestySetupStep::Enable) self::verifyCoverage($pdo, $ctx['automation']);
+                    $text = match ($step) {
+                        WestySetupStep::Import => 'Added the built-in script for '.westy_repair_recipe($case['rule_key'])['title'].'. Remove it in Fix library.',
+                        WestySetupStep::Create => 'Created "'.$saved['detail']['after'].'". The fix is off until its approval is checked. Remove it in Scripts and fixes.',
+                        WestySetupStep::Enable => 'Turned on "'.$ctx['automation']['name'].'". Turn it off or remove it in Scripts and fixes.',
+                    };
+                    self::line($pdo, $current, $step, $text, false);
+                    $pdo->exec('RELEASE SAVEPOINT westy_setup_setting');
+                    return true;
+                } catch (Throwable $e) {
+                    if ($e instanceof WestySetupLogUnavailable || self::retryable($e) || !$pdo->inTransaction()) throw $e;
+                    // These page helpers erase the database cause. The script already exists under
+                    // our lock. An unreadable script or an unconfirmed switch is not a case refusal.
+                    if ($e instanceof WestySettingsRefused && $e->reason === 'writer_refused'
+                        && (($step === WestySetupStep::Create && $e->getMessage() === 'Pick a script.')
+                            || ($step === WestySetupStep::Enable && $e->getMessage() === 'Update failed.'))) throw $e;
+                    $pdo->exec('ROLLBACK TO SAVEPOINT westy_setup_setting');
+                    $pdo->exec('RELEASE SAVEPOINT westy_setup_setting');
+                    if ($e instanceof WestySettingsRefused && $e->reason === 'unchanged') return false;
+                    $text = $e instanceof WestySettingsRefused ? $e->getMessage() : 'Westy could not save this setup step. Review the current settings.';
+                    self::line($pdo, $current, $step, $text, true);
+                    return false;
+                }
+            });
+        } catch (Throwable $e) {
+            if ($e instanceof PDOException && (int)($e->errorInfo[1] ?? 0) === 3572) {
+                // MySQL NOWAIT. The driver already recognizes serialization failures for retry.
+                throw new PDOException('A concurrent edit locked the setup target', 40001, $e);
+            }
+            if (self::retryable($e)) throw $e;
+            return false;
+        }
+    }
+
+    private static function retryable(Throwable $e): bool
+    {
+        return westy_stop_retryable_database_error($e) || automation_standing_transient_error($e)
+            || ($e instanceof PDOException && (int)($e->errorInfo[1] ?? 0) === 3572);
+    }
+}
+
+function westy_case_setup_before_repair(PDO $pdo, array $session, array $workflow): bool
+{
+    return func_num_args() === 3 && WestyCaseSetup::run($pdo, $session, $workflow);
+}

@@ -168,7 +168,10 @@ function westy_repair_step(PDO $pdo, array $session): bool
     if ($old) { westy_repair_reconcile($pdo,$w); return true; }
     if ($session['status']!=='active') return false;
     $choices=westy_repair_choices($pdo,$w);
-    if (!$choices) return false;
+    if (!$choices) {
+        require_once __DIR__.'/westy_case_setup.php';
+        return westy_case_setup_before_repair($pdo, $session, $w);
+    }
     if (westy_queue_recipe_proposal($pdo,$w,$choices)) return true;
     // Deterministic controller selection: the language model cannot supply code or parameters.
     $al=westy_workflow_alert($pdo,(int)$w['alert_id']);

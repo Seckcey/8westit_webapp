@@ -289,23 +289,34 @@ function westy_admin_action_run(PDO $pdo, array $admin, string $key, array $args
             $actor = westy_admin_require_staff($pdo, $clients);
             if ($discovered instanceof WestySettingsRefused) throw $discovered;
             $ctx = westy_admin_context($pdo, $key, $args, $discovered);
-            return ai_staff_scope($pdo, $actor, static function () use ($pdo,$key,$args,$ctx,$actor,$uid,$action): array {
-                if (ai_staff_stamp($pdo, tenant_require()) !== (int)$actor['id']) {
-                    throw new WestySettingsRefused('role_stopped', 'The Westy technician is unavailable.');
-                }
-                $result = $action['executor']($pdo, $key, $args, $ctx);
-                ai_staff_action($pdo, $actor, 'recorded', $key, ['action_class'=>$action['class'],'actor_user_id'=>$uid,
-                    'client_id'=>count($ctx['clients']) === 1 ? $ctx['clients'][0] : null,'detail'=>$result['detail']]);
-                $audit = ($result['audit'] ?? mb_substr($result['message'], 0, 370)) . " via=westy action=$key asked_by=$uid";
-                mp_audit_write($pdo, tenant_require(), null, null, $action['audit'], $audit, null, true);
-                return ['ok'=>true,'changed'=>true,'reason'=>'saved','message'=>$result['message']];
-            });
+            $result = westy_admin_save_setting($pdo, $key, $args, $ctx, $actor,
+                ['actor_user_id'=>$uid,'client_id'=>count($ctx['clients']) === 1 ? $ctx['clients'][0] : null], "asked_by=$uid");
+            return ['ok'=>true,'changed'=>true,'reason'=>'saved','message'=>$result['message']];
         });
     } catch (WestySettingsRefused $e) {
         return ['ok'=>false,'changed'=>false,'reason'=>$e->reason,'message'=>$e->getMessage()];
     } catch (Throwable $e) {
         return ['ok'=>false,'changed'=>false,'reason'=>'storage_unavailable','message'=>'The settings request could not be saved. Check the current settings before trying again.'];
     }
+}
+
+/** Both transaction owners have checked their own authority and revalidated the named targets. */
+function westy_admin_save_setting(PDO $pdo, string $key, array $args, array $ctx, array $actor, array $record, string $attribution): array
+{
+    if (!$pdo->inTransaction() || $pdo !== db()) throw new LogicException('A settings transaction is required');
+    $action = westy_admin_actions()[$key] ?? null;
+    if (!in_array($action['class'] ?? null, ['A1','A2'], true)) throw new LogicException('A listed settings write is required');
+    return ai_staff_scope($pdo, $actor, static function () use ($pdo,$key,$action,$args,$ctx,$actor,$record,$attribution): array {
+        if (ai_staff_stamp($pdo, tenant_require()) !== (int)$actor['id']) {
+            throw new WestySettingsRefused('role_stopped', 'The Westy technician is unavailable.');
+        }
+        $result = $action['executor']($pdo, $key, $args, $ctx);
+        $record['detail'] = ($record['detail'] ?? []) + $result['detail'];
+        ai_staff_action($pdo, $actor, 'recorded', $key, ['action_class'=>$action['class']] + $record);
+        $audit = ($result['audit'] ?? mb_substr($result['message'], 0, 370)) . " via=westy action=$key $attribution";
+        mp_audit_write($pdo, tenant_require(), null, $record['agent_id'] ?? null, $action['audit'], $audit, null, true);
+        return $result;
+    });
 }
 
 /** Read only library rows that can participate in the selected built-in entries' import plan. */
@@ -462,7 +473,9 @@ function westy_admin_save_rule(PDO $pdo, string $key, array $args, array $ctx): 
     $type = $automation ? 'alert-triggered fix' : 'scheduled task';
     $message = $row ? 'Renamed the ' . $type . ' "' . $before . '" to "' . $name . '".'
         : 'Created the ' . $type . ' "' . $name . '" turned off.';
-    return ['message'=>$message, 'detail'=>['before'=>$before,'after'=>$name]];
+    $detail = ['before'=>$before,'after'=>$name];
+    if ($key === 'automation_create') $detail += ['automation_id'=>(int)$current['id'],'script_id'=>(int)$current['script_id']];
+    return ['message'=>$message, 'detail'=>$detail];
 }
 
 function westy_admin_disable(PDO $pdo, string $key, array $args, array $ctx): array

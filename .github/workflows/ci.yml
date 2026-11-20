@@ -168,6 +168,7 @@ jobs:
           php portal/tests/westy_chat_test.php
           php portal/tests/westy_admin_actions_test.php
           php portal/tests/westy_admin_enable_test.php
+          php portal/tests/westy_case_setup_test.php
           php portal/tests/automation_standing_test.php
           php portal/tests/westy_failure_test.php
           php portal/tests/westy_failure_dispatch_driver_test.php
@@ -411,6 +412,18 @@ jobs:
           php portal/tests/westy_repair_continuation_mysql_test.php
           php portal/tests/ai_staff_migration_mysql_test.php
           php portal/tests/westy_admin_actions_mysql_test.php
+          # The shared repair fixture copies its library directory. Give these cases only the allowed sources.
+          (
+            setup_copy=$(mktemp -d "$RUNNER_TEMP/westy-case-setup.XXXXXXXX")
+            mkdir -p "$setup_copy/portal"
+            rsync -a --exclude='config.php' --exclude='network_snmp*' --exclude='snmp_*' portal/{lib,tests,db,resources} "$setup_copy/portal/"
+            cd "$setup_copy"
+            sed -i 's@/config/config\.php@/config/synthetic-settings.php@g' portal/lib/bootstrap.php portal/tests/repair_execution_mysql_test.php
+            php portal/tests/westy_case_setup_mysql_test.php chain --standing
+            php portal/tests/westy_case_setup_mysql_test.php stops --standing
+            php portal/tests/westy_case_setup_mysql_test.php rollback --standing
+            php portal/tests/westy_case_setup_mysql_test.php race --standing
+          )
           php portal/tests/westy_admin_enable_mysql_test.php --standing
           php portal/tests/westy_admin_enable_mysql_test.php --standing --claim-first
           php portal/tests/automation_standing_mysql_test.php
