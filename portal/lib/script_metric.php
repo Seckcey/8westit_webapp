@@ -26,8 +26,8 @@ unset($__mpAlerts);
 
 const MP_SCRIPT_METRIC_MAX_SAMPLES = 16;
 const MP_SCRIPT_METRIC_ABS_MAX = 1000000000000.0;
-const MP_SCRIPT_METRIC_INSTANCES = ['custom_print_jobs_stuck' => 'Spooler', 'custom_restart_overdue_days' => 'Windows'];
-const MP_SCRIPT_METRIC_CHECKS = ['custom_print_jobs_stuck' => 'diag_print_jobs_stuck', 'custom_restart_overdue_days' => 'diag_restart_overdue'];
+const MP_SCRIPT_METRIC_INSTANCES = ['custom_print_jobs_stuck' => 'Spooler', 'custom_restart_overdue_days' => 'Windows', 'custom_component_cleanup_due' => 'C:'];
+const MP_SCRIPT_METRIC_CHECKS = ['custom_print_jobs_stuck' => 'diag_print_jobs_stuck', 'custom_restart_overdue_days' => 'diag_restart_overdue', 'custom_component_cleanup_due' => 'diag_system_drive_cleanup_due'];
 
 /**
  * Pure evaluator. Returns a list of [metric_key, instance, value] samples.
@@ -52,6 +52,7 @@ function script_metric_eval(string $output): array
         if (!is_finite($value) || abs($value) > MP_SCRIPT_METRIC_ABS_MAX) continue;
         if ($key === 'custom_print_jobs_stuck' && ($value < 0 || $value > 9999 || $value !== floor($value))) continue;
         if ($key === 'custom_restart_overdue_days' && !preg_match('/\A(?:0|[1-9][0-9]{0,3})\z/', $m[2])) continue;
+        if ($key === 'custom_component_cleanup_due' && !in_array($m[2], ['0','1'], true)) continue;
         if (!array_key_exists($key, $values) && count($values) >= MP_SCRIPT_METRIC_MAX_SAMPLES) continue;
         $values[$key] = $value;
     }
@@ -90,7 +91,7 @@ function script_metric_handle_completion(PDO $pdo, int $jobId, int $agentId, str
             $succeeded = (string)($job['exit_code'] ?? '') === '0';
             $checks = array_column(mp_builtin_script_catalog(), 'body', 'key');
             $samples = array_values(array_filter($samples, static function (array $sample) use ($checks, $body, $succeeded): bool {
-                if ($sample[0] === 'custom_restart_overdue_days' && !$succeeded) return false;
+                if (!$succeeded && in_array($sample[0], ['custom_restart_overdue_days','custom_component_cleanup_due'], true)) return false;
                 $check = MP_SCRIPT_METRIC_CHECKS[$sample[0]] ?? null;
                 return $check === null || (is_string($body) && hash_equals($checks[$check], $body));
             }));

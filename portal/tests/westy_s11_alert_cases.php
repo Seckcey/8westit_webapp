@@ -61,6 +61,15 @@ s11_check($restartRule===['op'=>'gte','warning'=>7.0,'critical'=>14.0,'for_min'=
     && alert_level(14.0,$restartRule)===['critical',14.0], 'restart alert boundaries');
 s11_check(!alert_device_series_key_allowed($restartKey) && alert_metric_label($restartKey,'Windows')==='Restart overdue'
     && alert_metric_unit($restartKey)===' days' && mp_operator_alert_language(['metric_key'=>$restartKey])['title']==='Restart overdue','scheduled restart identity and wording');
+$cleanupKey='custom_component_cleanup_due';
+$cleanupRule=alert_lookup_rule([],$cleanupKey,'C:');
+s11_check($cleanupRule===['op'=>'gte','warning'=>null,'critical'=>1.0,'for_min'=>0,'clear_min'=>0]
+    && alert_level(0.0,$cleanupRule)===['none',null] && alert_level(1.0,$cleanupRule)===['critical',1.0], 'low-drive cleanup alarm');
+$copy=mp_operator_alert_language(['rule_key'=>'custom_component_cleanup_due:C:']);
+s11_check(!alert_device_series_key_allowed($cleanupKey) && alert_metric_label($cleanupKey,'C:')==='System drive cleanup due'
+    && alert_metric_unit($cleanupKey)==='' && $copy['title']==='System drive cleanup due'
+    && $copy['summary']==='The scheduled check found drive C: critically low on space (under 5 GB free or over 95% used), and clearing old system temporary files would not be enough.',
+    'cleanup evidence is scheduled only and the operator sees what it measured');
 $printKey='custom_print_jobs_stuck';
 $printRule=alert_lookup_rule([],$printKey,'Spooler');
 s11_check($printRule===['op'=>'gte','warning'=>null,'critical'=>1.0,'for_min'=>10,'clear_min'=>10]

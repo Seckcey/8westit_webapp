@@ -80,6 +80,7 @@ function alert_default_thresholds(): array
         'svc_running'  => ['op' => 'lt', 'critical' => 1, 'for_min' => 3],
         'custom_print_jobs_stuck' => ['op' => 'gte', 'critical' => 1, 'for_min' => 10, 'clear_min' => 10],
         'custom_restart_overdue_days' => ['op' => 'gte', 'warning' => 7, 'critical' => 14, 'for_min' => 0],
+        'custom_component_cleanup_due' => ['op' => 'gte', 'critical' => 1, 'for_min' => 0],
         // Smarter Alerts v1. Process samples exist only for explicitly named executables.
         'proc_running' => ['op' => 'lt', 'critical' => 1, 'for_min' => 3],
         // Enabled-by-default System/Application Event Log sensor. A single Windows error is often
@@ -135,7 +136,7 @@ function alert_default_thresholds(): array
 function alert_device_series_key_allowed(string $key): bool
 {
     return preg_match('/^[a-z][a-z0-9_]{0,39}$/D', $key) === 1
-        && !in_array($key, ['win_updates_critical_pending_days','win_reboot_pending_days','custom_print_jobs_stuck','custom_restart_overdue_days'], true);
+        && !in_array($key, ['win_updates_critical_pending_days','win_reboot_pending_days','custom_print_jobs_stuck','custom_restart_overdue_days','custom_component_cleanup_due'], true);
 }
 
 /**
@@ -579,6 +580,7 @@ function webhook_target_string(array $w): string
 function alert_metric_label(string $mk, string $inst): string
 {
     if ($mk === 'custom_restart_overdue_days') return 'Restart overdue';
+    if ($mk === 'custom_component_cleanup_due') return 'System drive cleanup due';
     if ($mk === 'custom_print_jobs_stuck') return 'Print jobs stuck';
     if (preg_match('/^custom_([a-z0-9][a-z0-9_]{0,32})$/', $mk, $m)) {
         $base = 'Custom: ' . ucfirst(str_replace('_', ' ', (string)$m[1]));

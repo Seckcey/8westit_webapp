@@ -72,7 +72,8 @@ test('the wait and tick select only an exact rule and its two catalog bodies fro
   const map = between(recipes, 'function westy_repair_evidence_checks()', '\n}');
   assert.equal(map.replace(/\s+/g, ' '), "function westy_repair_evidence_checks(): array { return [ "
     + "'custom_print_jobs_stuck:Spooler' => ['check' => 'diag_print_jobs_stuck', 'fix' => 'maint_clear_print_queue'], "
-    + "'custom_restart_overdue_days:Windows' => ['check' => 'diag_restart_overdue', 'fix' => 'fix_restart_overdue'], ];");
+    + "'custom_restart_overdue_days:Windows' => ['check' => 'diag_restart_overdue', 'fix' => 'fix_restart_overdue'], "
+    + "'custom_component_cleanup_due:C:' => ['check' => 'diag_system_drive_cleanup_due', 'fix' => 'fix_component_cleanup_low_disk'], ];");
   for (const part of [fn, tick, gate, mint, approval, tokenMint]) {
     assert.doesNotMatch(part, /\$catalog\s*\[\s*['"]/);
   }

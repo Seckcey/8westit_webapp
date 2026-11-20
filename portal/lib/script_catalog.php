@@ -42,6 +42,15 @@ function mp_catalog_window_restart(string $rule, string $body): bool
     return hash_equals($reviewed, $body);
 }
 
+/** Identify the reviewed low-disk repair for dispatch and historical observation. */
+function mp_catalog_component_cleanup(string $rule, string $body): bool
+{
+    if ($rule !== 'custom_component_cleanup_due:C:') return false;
+    static $reviewed;
+    $reviewed ??= array_column(mp_builtin_script_catalog(), 'body', 'key')['fix_component_cleanup_low_disk'];
+    return hash_equals($reviewed, $body);
+}
+
 /** Category keys → display labels, in display order. */
 function mp_catalog_categories(): array
 {
@@ -142,6 +151,37 @@ if ($boot -isnot [datetime]) { throw 'Last boot time could not be read.' }
 $age = ([datetime]::UtcNow - $boot.ToUniversalTime()).TotalDays
 if ($age -lt 0) { throw 'Last boot time is in the future.' }
 $days = [int][Math]::Min(9999, [Math]::Floor($age))
+PS;
+    // The scheduled check and the fix measure the same files and use the same integer boundaries.
+    $cleanupReadings = <<<'PS'
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$cutoff = (Get-Date).AddHours(-24)
+$root = 'C:\Windows\Temp'
+foreach ($parent in @('C:\', 'C:\Windows', $root)) {
+  $item = Get-Item -LiteralPath $parent -Force
+  if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw 'System temp location is not an ordinary directory.'
+  }
+}
+$disk = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='C:'" -ErrorAction Stop
+if ($null -eq $disk.FreeSpace -or $null -eq $disk.Size -or $disk.FreeSpace -lt 0 -or $disk.FreeSpace -gt $disk.Size -or $disk.Size -gt 9007199254740992L) {
+  throw 'System drive space is unavailable.'
+}
+[int64]$free = $disk.FreeSpace
+[int64]$size = $disk.Size
+[int64]$candidateBytes = 0
+Get-ChildItem -LiteralPath $root -Force -File | Where-Object {
+  $_.LastWriteTime -lt $cutoff -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint)
+} | ForEach-Object {
+  if ($null -eq $_.Length -or $_.Length -lt 0) { throw 'System temp file length is unavailable.' }
+  $candidateBytes += [int64]$_.Length
+}
+if ($candidateBytes -gt 9007199254740992L) { throw 'System temp totals exceed the supported range.' }
+$afterTemp = [Math]::Min($size, $free + $candidateBytes)
+$lowNow = $free -lt 5368709120L -or ($size - $free) * 100L -gt $size * 95L
+$lowAfterTemp = $afterTemp -lt 5368709120L -or ($size - $afterTemp) * 100L -gt $size * 95L
+$due = $lowNow -and $lowAfterTemp
 PS;
     $serviceRepairs = [];
     foreach (MP_RESTART_SERVICES as $name=>$service) {
@@ -788,6 +828,20 @@ exit 1
 PS,
         ],
         [
+            'key' => 'diag_system_drive_cleanup_due', 'category' => 'diagnostics',
+            'name' => 'Check — System drive cleanup due', 'language' => 'powershell', 'risk_level' => 'low',
+            'description' => 'Reports 1 when drive C: is critically low on space (under 5 GB free or over 95% used) and clearing old system temporary files would not be enough. Reports 0 only when the drive is not critically low. Schedule it hourly.',
+            'body' => $cleanupReadings . "\n" . <<<'PS'
+# 0 must mean only "not critically low". When old temporary files alone would be enough, report no reading.
+if ($lowNow -and -not $due) {
+  'Drive C: is critically low, but clearing old temporary files would be enough. No reading was reported.'
+  exit 0
+}
+'MP-METRIC: custom_component_cleanup_due={0}' -f [int]$due
+exit 0
+PS,
+        ],
+        [
             'key' => 'diag_restart_overdue', 'category' => 'diagnostics',
             'name' => 'Check — Restart overdue', 'language' => 'powershell', 'risk_level' => 'low',
             'description' => 'Reports 0 when Windows has no restart pending. When a restart is pending, it reports whole days since boot, with a minimum of 1 even on the day of boot and a maximum of 9999. Schedule it hourly.',
@@ -1125,6 +1179,66 @@ foreach ($u in (Get-ChildItem 'C:\Users' -Directory)) {
 "Teams caches cleared. Approximate space reclaimed: {0:N1} MB" -f ($freed / 1MB)
 "Users will need to sign in to Teams again."
 exit 0
+PS,
+        ],
+        [
+            'key' => 'fix_component_cleanup_low_disk', 'category' => 'remediation',
+            'name' => 'Repair — Component store cleanup (system drive low)', 'language' => 'powershell', 'risk_level' => 'medium',
+            'description' => 'Runs Windows component store cleanup when old temporary files cannot relieve critically low space on C:. Removed Windows component versions cannot be restored.',
+            'self_heal' => [
+                'triggers' => [['rule_key'=>'custom_component_cleanup_due:C:', 'metric_key'=>'custom_component_cleanup_due', 'instance'=>'C:']],
+                'cooldown_min' => 10080, 'max_per_day' => 1, 'verification_timeout_min' => 240,
+                'circuit_failure_limit' => 2, 'circuit_window_min' => 1440,
+                'tenant_hourly_cap' => 1, 'eligible_seen_within_min' => 5,
+            ],
+            'body' => $cleanupReadings . "\n" . <<<'PS'
+$pending = foreach ($path in @(
+  'SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending',
+  'SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired'
+)) {
+  $result = Invoke-CimMethod -Namespace root/default -ClassName StdRegProv -MethodName EnumKey -Arguments @{hDefKey=[uint32]2147483650; sSubKeyName=$path} -ErrorAction Stop
+  if ($result.ReturnValue -isnot [uint32] -or $result.ReturnValue -notin 0,2,3) { throw 'Restart indicators could not be read.' }
+  $result.ReturnValue -eq 0
+}
+$mutex = $null
+try {
+  $msi = [Threading.Mutex]::TryOpenExisting('Global\_MSIExecute', [ref]$mutex)
+  $workers = @(Get-CimInstance -ClassName Win32_Process -Filter "Name='TiWorker.exe' OR Name='dism.exe' OR Name='DismHost.exe'" -Property ProcessId -ErrorAction Stop)
+  $busy = $msi -or $workers.Count -gt 0
+} catch { $busy = $true }
+finally { if ($null -ne $mutex) { $mutex.Dispose() } }
+$prestate = [ordered]@{kind='component_cleanup'; free_bytes=$free; size_bytes=$size; candidate_bytes=$candidateBytes; restart_pending=($pending[0] -or $pending[1]); servicing_busy=$busy}
+'MP-PRESTATE-V1 {0}' -f ($prestate | ConvertTo-Json -Compress -ErrorAction Stop)
+if (-not $due) {
+  'Not applicable: drive C: is not critically low, or clearing temporary files would be enough. Nothing was changed.'
+  exit 1
+}
+if ($prestate.restart_pending) {
+  'Deferred: Windows has a restart pending. Restart the computer first. Nothing was changed.'
+  exit 1
+}
+if ($busy) {
+  'Deferred: Windows is installing or servicing software. Nothing was changed.'
+  exit 1
+}
+# PS 5.1 shell launch keeps the agent's output pipes out of the child. The five-minute cap kills only PowerShell.
+# No redirected log in the user-writable Windows Temp directory.
+try {
+  $process = Start-Process -FilePath "$env:SystemRoot\System32\dism.exe" -ArgumentList '/Online','/Cleanup-Image','/StartComponentCleanup' -WindowStyle Hidden -PassThru
+} catch {
+  'Component store cleanup could not be started.'
+  exit 1
+}
+if ($null -eq $process) { 'Component store cleanup could not be started.'; exit 1 }
+try {
+  if (-not $process.WaitForExit(150000)) {
+    'Component store cleanup is still running. The scheduled check confirms the result.'
+    exit 0
+  }
+  if ($process.ExitCode -in 0,3010) { 'Component store cleanup finished.'; exit 0 }
+} catch {}
+'Component store cleanup did not complete.'
+exit 1
 PS,
         ],
         [
@@ -1971,6 +2085,7 @@ function mp_catalog_schedule_hint(string $category, string $key): ?array
     $specific = [
         'diag_print_jobs_stuck'   => ['recurrence' => 'interval', 'interval_min' => MP_PRINT_CHECK_MAX_INTERVAL_MIN],
         'diag_restart_overdue'    => ['recurrence' => 'interval', 'interval_min' => 60],
+        'diag_system_drive_cleanup_due' => ['recurrence' => 'interval', 'interval_min' => 60],
         'diag_pending_reboot'     => ['recurrence' => 'interval', 'interval_min' => 60],
         'sec_defender_quick_scan' => ['recurrence' => 'daily', 'at' => '03:30'],
     ];

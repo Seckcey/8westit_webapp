@@ -220,7 +220,8 @@ $claimGates = ['master_enabled' => true, 'contract_current' => true,
 require_once $root . '/portal/lib/script_catalog.php';
 $catalogBodies = array_column(mp_builtin_script_catalog(), 'body', 'key');
 $restartRule = 'custom_restart_overdue_days:Windows';
-foreach ([[$restartRule,'fix_restart_overdue',true], ['custom_print_jobs_stuck:Spooler','maint_clear_print_queue',false],
+foreach ([[$restartRule,'fix_restart_overdue',true], ['custom_component_cleanup_due:C:','fix_component_cleanup_low_disk',false],
+    [$restartRule,'fix_component_cleanup_low_disk',false], ['custom_component_cleanup_due:C:','fix_restart_overdue',false], ['custom_print_jobs_stuck:Spooler','maint_clear_print_queue',false],
     ['svc_running:Spooler','fix_restart_spooler',false], [$restartRule,'maint_clear_print_queue',false],
     ['svc_running:Spooler','fix_restart_overdue',false], ['custom_restart_overdue_days:windows','fix_restart_overdue',false]] as [$rule,$key,$inside]) {
     foreach ([false,true] as $maintenance) {

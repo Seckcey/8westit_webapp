@@ -21,6 +21,18 @@ rr_check(!westy_repair_sample_healthy($disk,'none',101),'invalid percentage refu
 rr_check(!westy_repair_sample_healthy($defender,'none',8),'relaxed Defender policy cannot certify old signatures');
 rr_check(!westy_repair_original_threshold_clear($disk,96,'gt',95),'relaxed disk policy cannot erase original threshold');
 rr_check(westy_repair_original_threshold_clear($free,6,'lt',5),'free-space recovery uses correct direction');
+$cleanup = westy_repair_recipe('custom_component_cleanup_due:C:');
+rr_check($cleanup === ['catalog_key'=>'fix_component_cleanup_low_disk','title'=>'Component store cleanup','action_class'=>'C2','max_level'=>'auto',
+    'prestate_probe'=>'component_cleanup','rollback'=>null,'rollback_reason'=>'removed_components_not_restorable','service_code'=>'component_cleanup',
+    'cause_code'=>'system_drive_low','max_gap_seconds'=>4500,'restart'=>false,'value_kind'=>'component_cleanup_due'],'exact component cleanup contract');
+foreach (['custom_component_cleanup_due','custom_component_cleanup_due:C','custom_component_cleanup_due:D:'] as $other)
+    rr_check(westy_repair_recipe($other)===null,'no cleanup recipe for '.$other);
+foreach ([0,0.0,'0','0.0000'] as $zero) rr_check(westy_repair_sample_healthy($cleanup,'none',$zero),'database zero is healthy');
+foreach ([1,2,null,NAN,INF,-INF,-1,'01','-0','1e-600','0e0','0 ','00'] as $bad)
+    rr_check(!westy_repair_sample_healthy($cleanup,'none',$bad),'only a clear stored zero is healthy');
+rr_check(!westy_repair_sample_healthy($cleanup,'critical',0),'a breach cannot be healthy');
+$settings['westy_repairs']['recipes']['fix_component_cleanup_low_disk']=true;
+rr_check(!westy_repair_recipe_enabled($cleanup),'legacy config cannot enable component cleanup');
 $restart = westy_repair_recipe('custom_restart_overdue_days:Windows');
 rr_check($restart === ['catalog_key'=>'fix_restart_overdue','title'=>'Overdue computer restart','action_class'=>'C2','max_level'=>'auto',
     'prestate_probe'=>'restart_pending','rollback'=>null,'rollback_reason'=>'restart_not_reversible','service_code'=>'pending_restart',
@@ -80,6 +92,8 @@ function westy_policy_read(PDO $pdo):array{return ['capabilities'=>$GLOBALS['tes
 function westy_policy_allows(PDO $pdo,string $capability):bool{return $GLOBALS['testCaps'][$capability];}
 $policyDb=new PDO('sqlite::memory:');
 foreach ([false,true] as $allow) {
+    $GLOBALS['testCaps']=['component_cleanup'=>$allow,'temporary_cleanup'=>!$allow,'computer_restart'=>!$allow];
+    rr_check(westy_repair_recipe_enabled($cleanup,$policyDb)===$allow,'component cleanup requires its own capability');
     $GLOBALS['testCaps']=['computer_restart'=>$allow,'print_repair'=>!$allow,'low_risk_actions'=>!$allow];
     rr_check(westy_repair_recipe_enabled($restart,$policyDb)===$allow,'only the dedicated restart capability enables the recipe');
 }

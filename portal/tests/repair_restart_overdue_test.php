@@ -8,7 +8,7 @@ register_shutdown_function(static function() use ($root):void {
     foreach (glob($root.'/*.php') as $file) unlink($file);
     rmdir($root);
 });
-foreach (['westy_repair','repair_recipes','script_catalog','self_healing','westy_queue_policy'] as $lib)
+foreach (['westy_repair','repair_recipes','script_catalog','self_healing','westy_queue_policy','westy_cleanup_stop'] as $lib)
     copy(__DIR__.'/../lib/'.$lib.'.php',$root.'/'.$lib.'.php');
 foreach (['script_runs','automation_dispatch','repair_execution','repair_observation','patch'] as $lib)
     file_put_contents($root.'/'.$lib.'.php','<?php');
@@ -35,8 +35,8 @@ function westy_autonomy_effective(PDO $pdo,array $s,string $class,array $recipe)
 }
 function ai_staff_installed(PDO $pdo):bool { return $GLOBALS['inputs']['staff']; }
 function ai_staff_autonomy_columns(PDO $pdo):bool { return $GLOBALS['inputs']['columns']; }
-function westy_policy_read(PDO $pdo):array { return ['version'=>1]; }
-function westy_policy_allows(PDO $pdo,string $key):bool { return $key==='computer_restart' && $GLOBALS['inputs']['cap']; }
+function westy_policy_read(PDO $pdo):?array { return ($GLOBALS['inputs']['stored']??true) ? ['version'=>1] : null; }
+function westy_policy_allows(PDO $pdo,string $key):bool { return $key===($GLOBALS['capability']??'computer_restart') && $GLOBALS['inputs']['cap']; }
 function patch_allows_overdue_restart(PDO $pdo,int $agent):bool { return $agent===1 && $GLOBALS['inputs']['patch']; }
 function maintenance_active_for_agent(int $agent,int $now,int $through):bool {
     return $agent===1 && $through===$now+300 && $GLOBALS['inputs']['window'];
@@ -83,4 +83,62 @@ $inputs['patch']=false; rr_assert(!$authorize(),'never overrides an otherwise ex
 $inputs['patch']=true; rr_assert($authorize(),'human approval with readable permitted patch policy');
 rr_assert(!westy_repair_authority($p,1,$automation,array_replace($script,['body'=>$script['body'].' '])), 'one changed script byte');
 rr_assert(!westy_repair_authority($p,1,array_replace($automation,['v2_policy'=>null]),$script), 'legacy automation');
-echo "PASS hermetic restart authority matrix\n";
+// Reuse the same authority harness with a different exact case and policy capability.
+$rule='custom_component_cleanup_due:C:';
+$capability='component_cleanup';
+$entry=array_column(mp_builtin_script_catalog(),null,'key')['fix_component_cleanup_low_disk'];
+$script=array_replace($script,$entry,['catalog_key'=>$entry['key'],'catalog_revision'=>mp_catalog_revision($entry)]);
+$automation=array_replace($automation,['match_rule'=>$rule,'cooldown_min'=>10080,'v2_policy'=>self_healing_v2_profile_bind(3,$entry,$rule)['policy']]);
+$p->exec("DELETE FROM westy_queue_approvals;
+    CREATE TABLE agents(id INTEGER, tenant_id INTEGER, client_id INTEGER, agent_uid TEXT, is_archived INTEGER);
+    CREATE TABLE clients(id INTEGER, tenant_id INTEGER, suite_customer_id TEXT);
+    CREATE TABLE scripts(id INTEGER, tenant_id INTEGER, catalog_key TEXT, body TEXT);
+    CREATE TABLE westy_device_cleanup_stops(tenant_id INTEGER, agent_id INTEGER, client_id INTEGER, customer_id TEXT, stopped INTEGER, agent_identity_sha256 TEXT);
+    INSERT INTO agents VALUES(1,1,1,'cleanup-fixture',0); INSERT INTO clients VALUES(1,1,'fixture')");
+$p->prepare("INSERT INTO westy_device_cleanup_stops VALUES(1,1,1,'fixture',0,?)")->execute([hash('sha256','cleanup-fixture')]);
+$allowed=static fn(bool $preview=false):bool=>westy_repair_authority($p,1,$automation,$script,$preview);
+// Restart's patch policy and mandatory window are both unavailable in the positive cleanup control.
+$good=array_replace($good,['stored'=>true,'patch'=>false,'window'=>false]);
+foreach (['off','propose','auto_notify','auto'] as $level) {
+    $inputs=array_replace($good,['level'=>$level]);
+    rr_assert($allowed()===($level==='auto') && $allowed(true)===($level!=='off'),'component cleanup C2 authority and card preview at '.$level);
+}
+foreach (['cap','staff','columns','stored'] as $gate) {
+    $inputs=array_replace($good,[$gate=>false]);
+    rr_assert(!$allowed() && !$allowed(true),'cleanup requires '.$gate.' even for selection');
+}
+$inputs=array_replace($good,['stopped'=>true]);
+rr_assert(!$allowed(),'the ordinary Stop fence applies');
+$inputs=$good;
+rr_assert($allowed() && !mp_cleanup_payload_stopped($p,1,$script['body']),'exact component cleanup outside maintenance');
+$p->exec('UPDATE westy_device_cleanup_stops SET stopped=1');
+rr_assert(!$allowed() && mp_cleanup_catalog_stopped($p,1,$script) && mp_cleanup_payload_stopped($p,1,$script['body']),
+    'the explicit device Stop blocks both dispatch material and the exact library payload');
+rr_assert(!mp_cleanup_payload_stopped($p,1,array_column(mp_builtin_script_catalog(),'body','key')['diag_system_drive_cleanup_due']),
+    'the read-only cleanup check remains available during Stop');
+$oldBody="# Synthetic earlier imported cleanup\nexit 0";
+$p->prepare("INSERT INTO scripts VALUES(4,1,'fix_component_cleanup_low_disk',?)")->execute([$oldBody]);
+foreach (["\n","\r\n","\r"] as $separator) {
+    $wire=str_replace("\n",$separator,$oldBody);
+    rr_assert(mp_cleanup_payload_stopped($p,1,$wire) && mp_cleanup_script_hash_stopped($p,1,hash('sha256',$wire)),
+        'the same device Stop covers retained library and native payloads in each ordinary line ending');
+}
+rr_assert(!mp_cleanup_script_hash_stopped($p,1,hash('sha256',$oldBody.' ')),'an unrelated native digest is separate from cleanup');
+$p->exec('UPDATE westy_device_cleanup_stops SET stopped=0');
+foreach ([['v2_policy'=>null],['match_rule'=>'component_cleanup'],['cooldown_min'=>1]] as $change)
+    rr_assert(!westy_repair_authority($p,1,array_replace($automation,$change),$script),'exact cleanup v2 contract');
+foreach ([['body'=>$script['body'].' '],['catalog_key'=>'maint_component_cleanup']] as $change)
+    rr_assert(!westy_repair_authority($p,1,$automation,array_replace($script,$change)),'cleanup material drift');
+rr_assert(mp_catalog_component_cleanup($rule,$script['body'])
+    && !mp_catalog_component_cleanup($rule,$script['body'].' ') && !mp_catalog_component_cleanup('custom_component_cleanup_due:D:',$script['body'])
+    && !mp_catalog_window_restart($rule,$script['body']),'cleanup identity is exact and never grants the restart window');
+$inputs['level']='propose';
+$p->prepare("INSERT INTO westy_queue_approvals VALUES(1,1,1,'recipe',3,7,'pending',?,?,?,?,?,NULL)")
+    ->execute([$script['body'],hash('sha256',$script['body']),mp_locked_fingerprint('automation',$automation,$script),
+        westy_queue_policy_hash($p,[],'fixture'),gmdate('Y-m-d H:i:s',time()+600)]);
+rr_assert(!$allowed(),'a pending card cannot provide human approval even with an inconsistent decision owner');
+$p->exec("UPDATE westy_queue_approvals SET status='approved'");
+rr_assert($allowed(),'a real exact approved cleanup card at propose can authorize one delivery');
+$inputs['cap']=false;
+rr_assert(!$allowed(),'a card cannot override the disabled cleanup capability');
+echo "PASS hermetic restart and component cleanup authority matrices\n";

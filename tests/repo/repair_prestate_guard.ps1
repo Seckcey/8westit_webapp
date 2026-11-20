@@ -23,6 +23,8 @@ function Test-RecipeBody([string]$body) {
     try { $hex = [BitConverter]::ToString($digest.ComputeHash([Text.Encoding]::UTF8.GetBytes(($body -replace '\r\n', "`n")))).Replace('-','').ToLowerInvariant() }
     finally { $digest.Dispose() }
     if ($hex -ceq '3fdd63a22cd602faedfac974e5e502a05ecf5d3bdd3ef05af86e35d3e5f28ac7') { return $true }
+    # Only this whole reviewed cleanup script may read the installer mutex and registry before its marker.
+    if ($hex -ceq 'd16bfc9836051a9df03f99fd729737fb19dd2482dac6a183a46b39f4d5e466c0') { return $true }
     $lines = @($body -split '\r?\n')
     $position = [Array]::IndexOf($lines,$marker)
     if ($position -lt 0 -or [Array]::LastIndexOf($lines,$marker) -ne $position) { return $false }

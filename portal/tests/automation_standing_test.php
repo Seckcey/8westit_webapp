@@ -33,6 +33,9 @@ wa_check(automation_standing_covers_script($lowScript, $medium, $catalog), 'low 
 wa_check(!automation_standing_covers_script($script, $low, $catalog), 'actual medium risk above ceiling');
 wa_check(!automation_standing_covers_script(standing_test_script($catalog['maint_clear_print_queue']), $medium, $catalog), 'high never covered');
 wa_check(automation_standing_covers_script(standing_test_script($catalog['diag_restart_overdue']), $low, $catalog), 'pinned restart check is covered at low');
+wa_check(automation_standing_covers_script(standing_test_script($catalog['diag_system_drive_cleanup_due']), $low, $catalog), 'low standing policy covers the pinned cleanup diagnostic');
+wa_check(automation_standing_covers_script(standing_test_script($catalog['fix_component_cleanup_low_disk']), $medium, $catalog)
+    && !automation_standing_covers_script(standing_test_script($catalog['fix_component_cleanup_low_disk']), $low, $catalog), 'medium standing policy covers the pinned fix');
 wa_check(!automation_standing_covers_script(standing_test_script($catalog['fix_restart_overdue']), $medium, $catalog), 'computer restart requires independent approval');
 foreach ([
     'edited body' => ['body' => $script['body'] . "\n# fixture"],
