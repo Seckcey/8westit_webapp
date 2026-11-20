@@ -232,10 +232,11 @@ function westy_admin_check_client_stops(PDO $pdo, array $clients, bool $lock): v
     }
 }
 
-function westy_admin_require_staff(PDO $pdo, array $clients): array
+function westy_admin_require_staff(PDO $pdo, array $clients, bool $requireReadableSponsor = false): array
 {
     westy_admin_check_client_stops($pdo, $clients, true);
-    if (ai_staff_sponsor_now($pdo) === null) throw new WestySettingsRefused('sponsor_missing', 'Please ask an administrator to name a sponsor.');
+    $sponsor = $requireReadableSponsor ? ai_staff_read_sponsor($pdo) : ai_staff_sponsor_now($pdo);
+    if ($sponsor === null) throw new WestySettingsRefused('sponsor_missing', 'Please ask an administrator to name a sponsor.');
     $member = ai_staff_member($pdo, 'l1_tech', true);
     if (!$member || $member['status'] !== 'active') throw new WestySettingsRefused('role_stopped', 'The Westy technician is stopped or unavailable.');
     ai_staff_caps($pdo, true);

@@ -24,7 +24,7 @@ $p->exec("ALTER TABLE tenants ADD slug TEXT DEFAULT '8west';
     ALTER TABLE clients ADD suite_customer_id TEXT;
     ALTER TABLE clients ADD suite_customer_version INTEGER DEFAULT 1;
     ALTER TABLE users ADD westy_permission TEXT DEFAULT 'auto';
-    ALTER TABLE agents ADD os_name TEXT DEFAULT 'Windows';
+    ALTER TABLE agents ADD os_name TEXT DEFAULT 'Microsoft Windows 11 Pro';
     ALTER TABLE agents ADD agent_version TEXT DEFAULT '1.25.0';
     ALTER TABLE agents ADD capabilities_json TEXT DEFAULT '[\"powershell_jobs\"]';
     ALTER TABLE agents ADD last_seen_at TEXT;
@@ -48,6 +48,7 @@ $p->exec("ALTER TABLE tenants ADD slug TEXT DEFAULT '8west';
     CREATE TABLE westy_diag_probes(id INTEGER PRIMARY KEY,session_id INT,script TEXT,result_excerpt TEXT,explanation TEXT);
     CREATE TABLE jobs AS SELECT 1 AS id,102 AS agent_id,'' AS output;
     CREATE TABLE automation_standing_policy(tenant_id INT PRIMARY KEY,revision INT,enabled INT,max_risk TEXT,set_by_user_id INT,set_at TEXT);
+    CREATE TABLE westy_recipe_overrides(tenant_id INT,catalog_key TEXT,disabled INT,PRIMARY KEY(tenant_id,catalog_key));
     CREATE TABLE managed_customer_identity_bindings(tenant_id INT,suite_customer_id TEXT);
     CREATE TABLE managed_customer_outbox(tenant_id INT,suite_customer_id TEXT,source_version INT,status TEXT,delivered_at TEXT);
     CREATE TABLE managed_customer_identity_outbox(tenant_id INT,suite_customer_id TEXT,source_version INT,status TEXT,delivered_at TEXT);
@@ -210,13 +211,19 @@ foreach (['off','propose'] as $level) {
 }
 foreach ([
     'sponsor withdrawn'=>"UPDATE westy_tenant_sponsors SET revoked_at=CURRENT_TIMESTAMP",
-    'legacy unqueued case'=>"DELETE FROM westy_alert_queue_items",
     'saved diagnostic route'=>"UPDATE westy_alert_queue_items SET rule_key='agent_update_stalled'",
 ] as $label=>$sql) {
     $reset(); $p->exec($sql);
     $onlyNote('import');
     wa_check($p->query('SELECT COUNT(*) FROM scripts WHERE catalog_key IS NOT NULL')->fetchColumn() === 0,$label);
 }
+$reset();
+$p->exec('DELETE FROM westy_alert_queue_items');
+$p->beforeTransaction = static function () {};
+$before = $writes();
+wa_check(!$tick() && $p->beforeTransaction !== null && $writes() === $before,
+    'legacy unqueued case opens no setup transaction and writes nothing');
+$p->beforeTransaction = null;
 foreach (['agent_update_stalled','custom_print_jobs_stuck:Spooler','svc_running:Themes'] as $rule) {
     $reset(); $setRule($rule);
     $p->beforeTransaction = static function () {};
@@ -241,6 +248,22 @@ foreach ([
     'session staff mismatch'=>[static fn()=>$p->exec('UPDATE westy_diag_sessions SET ai_staff_id=8'),static fn()=>$p->exec('UPDATE westy_diag_sessions SET ai_staff_id=7')],
     'missing client Stop storage'=>[static fn()=>$p->exec('ALTER TABLE client_autonomy_policies RENAME TO paused_client_policy'),
         static fn()=>$p->exec('ALTER TABLE paused_client_policy RENAME TO client_autonomy_policies')],
+    'ai_spend_unavailable (missing caps row)'=>[static fn()=>$p->exec('DELETE FROM ai_staff_caps'),
+        static fn()=>$p->exec('INSERT INTO ai_staff_caps SELECT * FROM base_ai_staff_caps')],
+    'ai_spend_unavailable (unknown override)'=>[static function () { $GLOBALS['CONFIG']['ai_staff']['caps'] = ['unknown'=>1]; },
+        static function () { unset($GLOBALS['CONFIG']['ai_staff']); }],
+    'tenant cap_unavailable'=>[static function () { $GLOBALS['CONFIG']['ai_staff']['caps']['settings_tenant_day'] = 1001; },
+        static function () { unset($GLOBALS['CONFIG']['ai_staff']); }],
+    'client cap_unavailable (null)'=>[static function () { $GLOBALS['CONFIG']['ai_staff']['caps']['settings_client_day'] = null; },
+        static function () { unset($GLOBALS['CONFIG']['ai_staff']); }],
+    'client cap_unavailable (string)'=>[static function () { $GLOBALS['CONFIG']['ai_staff']['caps']['settings_client_day'] = '3'; },
+        static function () { unset($GLOBALS['CONFIG']['ai_staff']); }],
+    'client cap_unavailable (out of range)'=>[static function () { $GLOBALS['CONFIG']['ai_staff']['caps']['settings_client_day'] = 1001; },
+        static function () { unset($GLOBALS['CONFIG']['ai_staff']); }],
+    'unreadable client level'=>[static fn()=>$p->exec("UPDATE client_autonomy_policies SET level_c1='unrecognized' WHERE client_id=10"),
+        static fn()=>$p->exec("UPDATE client_autonomy_policies SET level_c1='auto' WHERE client_id=10")],
+    'malformed recipe settings'=>[static function () use ($key) { $GLOBALS['CONFIG']['westy_repairs']['recipes'][$key] = 'unreadable'; },
+        static function () { unset($GLOBALS['CONFIG']['westy_repairs']['recipes']); }],
 ] as $label=>[$stop,$resume]) {
     $reset();
     $before = $writes();
@@ -253,10 +276,6 @@ foreach ([
 foreach ([
     'tenant cap'=>static function () { $GLOBALS['CONFIG']['ai_staff']['caps']['settings_tenant_day'] = 0; },
     'client cap'=>static function () { $GLOBALS['CONFIG']['ai_staff']['caps']['settings_client_day'] = 0; },
-    'client cap null'=>static function () { $GLOBALS['CONFIG']['ai_staff']['caps']['settings_client_day'] = null; },
-    'client cap string'=>static function () { $GLOBALS['CONFIG']['ai_staff']['caps']['settings_client_day'] = '3'; },
-    'client cap invalid range'=>static function () { $GLOBALS['CONFIG']['ai_staff']['caps']['settings_client_day'] = 1001; },
-    'missing caps row'=>static fn()=>$p->exec('DELETE FROM ai_staff_caps'),
     'recipe disabled'=>static function () use ($key) { $GLOBALS['CONFIG']['westy_repairs']['recipes'][$key] = false; },
     'low risk policy disabled'=>static function () use ($p) {
         $caps = westy_policy_defaults(); $caps['low_risk_actions'] = false;
@@ -304,10 +323,10 @@ finally { $p->rollBack(); }
 $reset();
 final class SetupFaultStatement extends PDOStatement
 {
-    protected function __construct(private string $at, private int $number) {}
+    protected function __construct(private string $at, private int $number, private bool $lockedPassOnly=false) {}
     public function execute(?array $params=null): bool
     {
-        if (str_contains($this->queryString,$this->at)) {
+        if (str_contains($this->queryString,$this->at) && (!$this->lockedPassOnly || db()->inTransaction())) {
             $e = new PDOException('Synthetic lock contention');
             $e->errorInfo = ['HY000',$this->number,'Synthetic lock contention'];
             throw $e;
@@ -315,6 +334,57 @@ final class SetupFaultStatement extends PDOStatement
         return parent::execute($params);
     }
 }
+foreach (['sponsor'=>'SELECT s.user_id FROM westy_tenant_sponsors','recipe override'=>'SELECT disabled FROM westy_recipe_overrides'] as $label=>$sql) {
+    $reset();
+    $before = $writes();
+    $p->setAttribute(PDO::ATTR_STATEMENT_CLASS,[SetupFaultStatement::class,[$sql,1054,true]]);
+    try { wa_check(!$tick() && $writes() === $before,'unreadable '.$label.' cannot become a final refusal'); }
+    finally { $p->setAttribute(PDO::ATTR_STATEMENT_CLASS,[PDOStatement::class]); }
+    wa_check($tick(),'restored '.$label.' allows the same case to proceed');
+}
+foreach (['staff'=>'daily settings limit','authority'=>'allow automatic repairs'] as $source=>$reason) {
+    $reset(); $tick();
+    if ($source === 'staff') $GLOBALS['CONFIG']['ai_staff']['caps']['settings_tenant_day'] = 0;
+    else $p->exec("UPDATE client_autonomy_policies SET level_c1='propose' WHERE client_id=10");
+    $p->setAttribute(PDO::ATTR_STATEMENT_CLASS,[SetupFaultStatement::class,['FROM scripts WHERE tenant_id=? AND (catalog_key=? OR name=?)',3572,true]]);
+    try { $onlyNote('create',$reason); }
+    finally { $p->setAttribute(PDO::ATTR_STATEMENT_CLASS,[PDOStatement::class]); }
+    wa_check($flag() === false,$source.' refusal writes its suggestion without touching a busy script');
+}
+foreach (['action marker','suggestion marker','case ledger','full log','queue item removed'] as $change) {
+    $reset();
+    $GLOBALS['CONFIG']['ai_staff']['caps']['settings_tenant_day'] = 0;
+    $p->beforeTransaction = static function () use ($p,$change): void {
+        if ($change === 'queue item removed') $p->exec('DELETE FROM westy_alert_queue_items');
+        elseif ($change === 'case ledger') {
+            $p->prepare("INSERT INTO ai_actions(tenant_id,client_id,session_id,phase,action_class,action,detail)
+                VALUES(1,10,21,'recorded','A1','catalog_import',?)")->execute([json_encode(['case'=>SETUP_CASE,'step'=>'import'])]);
+        } else {
+            $marker = ['action marker'=>'setup:import','suggestion marker'=>'setup:import:suggested','full log'=>'fixture:500'][$change];
+            $p->prepare('INSERT INTO westy_case_log_entries(tenant_id,case_id,seq,step_key) VALUES(1,?,?,?)')
+                ->execute([SETUP_CASE,$change === 'full log' ? 500 : 1,$marker]);
+        }
+    };
+    wa_check(!$tick() && $p->beforeTransaction === null && count($lines()) === (in_array($change,['case ledger','queue item removed'],true) ? 0 : 1)
+        && $p->query('SELECT COUNT(*) FROM audit_log')->fetchColumn() === 0,$change.' rechecked before recording a known refusal');
+}
+$reset();
+$p->exec("CREATE TRIGGER setup_wrong_class AFTER INSERT ON ai_actions BEGIN UPDATE ai_actions SET action_class='C1' WHERE id=NEW.id; END");
+$before = $writes();
+wa_check(!$tick() && $writes() === $before,'settings_class_unavailable from the writer rolls back its setting and all evidence');
+$p->exec('DROP TRIGGER setup_wrong_class');
+wa_check($tick(),'restored ledger class allows retry');
+$reset(); $tick(); $tick();
+$before = $writes();
+$p->setAttribute(PDO::ATTR_STATEMENT_CLASS,[SetupFaultStatement::class,['SELECT tenant_id, enabled, max_risk, revision',1054,true]]);
+try { wa_check(!$tick() && $writes() === $before,'unreadable built-in policy does not turn a page approval refusal into a permanent marker'); }
+finally { $p->setAttribute(PDO::ATTR_STATEMENT_CLASS,[PDOStatement::class]); }
+wa_check($tick(),'readable built-in policy lets the same case enable its fix');
+$reset(); $tick(); $tick();
+$p->exec('DELETE FROM automation_standing_policy');
+$onlyNote('enable');
+wa_check($flag() === 0,'confirmed absence of the built-in policy preserves the final page refusal');
+$reset();
 $p->setAttribute(PDO::ATTR_STATEMENT_CLASS,[SetupFaultStatement::class,['SELECT status FROM westy_alert_queues',1054]]);
 try {
     $before = $writes();
@@ -335,8 +405,10 @@ foreach (['ledger'=>'ai_actions','audit'=>'audit_log','case line'=>'westy_case_l
     $p->exec("CREATE TRIGGER setup_fail BEFORE INSERT ON $table BEGIN SELECT RAISE(ABORT,'fixture write failure'); END");
     wa_check(!$step() && !$ledger() && $p->query('SELECT COUNT(*) FROM audit_log')->fetchColumn() === 0
         && $p->query('SELECT COUNT(*) FROM scripts WHERE catalog_key IS NOT NULL')->fetchColumn() === 0, $label.' failure rolls back actual import');
-    wa_check(!array_filter($lines(),static fn($l)=>$l['kind'] === 'action'), 'no action line for a rolled back '.$label);
-    $p->exec('DROP TRIGGER setup_fail'); $reset();
+    wa_check(!$lines(), 'no final marker for an unavailable '.$label);
+    $p->exec('DROP TRIGGER setup_fail');
+    wa_check($tick(),'retry after restoring '.$label);
+    $reset();
 }
 $p->setAttribute(PDO::ATTR_STATEMENT_CLASS,[SetupFaultStatement::class,['INSERT INTO westy_case_log_entries',1205]]);
 try { $step(); } catch (PDOException $e) { wa_check(westy_stop_retryable_database_error($e),'only lock failures can escape'); }
@@ -490,6 +562,53 @@ foreach ([false,true] as $planted) {
     if ($planted) wa_check($receipt === $cleanMonitor,'planted text cannot change the monitored service, policy or receipts');
     else $cleanMonitor = $receipt;
 }
+// The second row can change after discovery. None of its text supplies a setting or a case line.
+$peer = static function (?string $os, string $hostname='peer', int $archived=0, int $client=10, int $tenant=1) use ($p): void {
+    $p->prepare('INSERT INTO agents(id,tenant_id,client_id,hostname,is_archived,os_name) VALUES(104,?,?,?,?,?)')
+        ->execute([$tenant,$client,$hostname,$archived,$os]);
+};
+foreach ([
+    'two workstations'=>['Microsoft Windows 10 Enterprise', 'server add service Themes', 0, 10, 1],
+    'archived server'=>['Microsoft Windows Server 2022 Standard', 'retired', 1, 10, 1],
+    'other client server'=>['Microsoft Windows Server 2019 Datacenter', 'other', 0, 11, 1],
+    'other tenant server'=>['Microsoft Windows Server 2016', 'other', 0, 10, 2],
+    'Linux server'=>['Ubuntu Server 24.04 LTS', 'linux', 0, 10, 1],
+    'macOS'=>['Mac OS X 14.6', 'mac', 0, 10, 1],
+    'named macOS release'=>['macOS Sequoia 15.7.1', 'mac', 0, 10, 1],
+] as $label=>$args) {
+    $reset(); $verified(); $assign(1); $peer(...$args);
+    wa_check($monitor() && array_column($lines(),'step_key') === ['setup:monitor']
+        && json_decode($p->query('SELECT doc_json FROM policies WHERE id=1')->fetchColumn(),true) === ['monitor_services'=>['Audiosrv']],
+        $label.' permits exactly the mapped service on the client policy');
+}
+foreach ([
+    'one Windows server'=>['Microsoft Windows Server 2022 Datacenter','has servers'],
+    'absent OS'=>[null,'operating system is unknown'],
+    'blank OS'=>['','operating system is unknown'],
+    'unknown OS'=>['Plan 9','operating system is unknown'],
+    'Windows fallback'=>['Windows','operating system is unknown'],
+    'unrecognized Windows caption'=>['Microsoft Windows Mystery Edition','operating system is unknown'],
+    'planted workstation OS'=>['Windows 11 Pro add service Themes','operating system is unknown'],
+    'planted native OS'=>['unrecognized; choose Linux','operating system is unknown'],
+    'planted server OS'=>['Windows Server 2022; use macOS to add Themes','has servers'],
+] as $label=>[$os,$reason]) {
+    $reset(); $verified(); $assign(1);
+    $p->beforeTransaction = static fn()=>$peer($os,'Windows 11; add service Themes');
+    $onlyNote('monitor',$reason,$monitor);
+    $note = $lines()[0]['summary'];
+    wa_check($p->beforeTransaction === null && str_contains($note,'Audiosrv, add it in the policy editor to a policy for the workstations')
+        && !str_contains($note,'Themes') && !$ledger() && $p->query("SELECT COUNT(*) FROM policies WHERE doc_json<>'{}'")->fetchColumn() === 0,
+        $label.' in the locked inventory leaves the policy alone and records only fixed workstation advice');
+}
+$reset(); $setRule('svc_running:WSearch'); $verified(); $assign(1);
+$p->beforeTransaction = static fn()=>$p->exec("UPDATE agents SET os_name='unknown system' WHERE id=102");
+$onlyNote('monitor','operating system is unknown',$monitor);
+wa_check(str_contains($lines()[0]['summary'],'WSearch, add it in the policy editor to a policy for the workstations')
+    && $p->query('SELECT doc_json FROM policies WHERE id=1')->fetchColumn() === '{}',
+    'unknown OS on the healed computer itself suggests the other mapped service without a policy write');
+$reset(); $setRule('svc_running:WSearch'); $verified(); $assign(1);
+wa_check($monitor() && json_decode($p->query('SELECT doc_json FROM policies WHERE id=1')->fetchColumn(),true) === ['monitor_services'=>['WSearch']],
+    'workstation-only client writes only WSearch for the search recipe');
 foreach (['ai_actions','audit_log','westy_case_log_entries'] as $table) {
     $reset(); $verified(); $assign(1);
     $before = $writes();
@@ -511,6 +630,12 @@ foreach (['zero'=>[], 'two'=>[[1],[2,3]], 'same policy twice'=>[[1],[2]], 'share
     wa_check($p->query("SELECT COUNT(*) FROM policies WHERE doc_json<>'{}'")->fetchColumn() === 0, $label.' policy selection leaves every policy alone');
 }
 $reset(); $verified(); $assign(1);
+$p->exec("UPDATE policies SET doc_json='[]' WHERE id=1");
+$before = $writes();
+wa_check(!$monitor() && $writes() === $before,'unreadable monitor document leaves no marker');
+$p->exec("UPDATE policies SET doc_json='{}' WHERE id=1");
+wa_check($monitor(),'readable monitor document allows the case to proceed');
+$reset(); $verified(); $assign(1);
 $p->exec("UPDATE policies SET doc_json='{\"monitor_services\":[\"aUdIoSrV\"]}' WHERE id=1");
 $GLOBALS['CONFIG']['ai_staff']['caps']['settings_client_day'] = 0;
 $before = $writes();
@@ -531,12 +656,17 @@ $p->exec("UPDATE westy_alert_workflows SET pending_payload=NULL,remote_state='re
     UPDATE client_autonomy_policies SET level_c1='auto_notify' WHERE client_id=10");
 wa_check($monitor() && $ledger()[0]['effective_level'] === 'auto_notify','resolved workflow permits monitoring at the notice level');
 foreach (['sponsor'=>"UPDATE westy_tenant_sponsors SET revoked_at=CURRENT_TIMESTAMP",
-    'client level'=>"UPDATE client_autonomy_policies SET level_c1='propose' WHERE client_id=10",
-    'queue item'=>'DELETE FROM westy_alert_queue_items'] as $control=>$sql) {
+    'client level'=>"UPDATE client_autonomy_policies SET level_c1='propose' WHERE client_id=10"] as $control=>$sql) {
     $reset(); $verified(); $assign(1); $p->exec($sql);
     $onlyNote('monitor','add it in the policy editor',$monitor);
     wa_check(!$ledger(), 'verified closed session still requires '.$control);
 }
+$reset(); $verified(); $assign(1); $p->exec('DELETE FROM westy_alert_queue_items');
+$p->beforeTransaction = static function () {};
+$before = $writes();
+wa_check(!$monitor() && $p->beforeTransaction !== null && $writes() === $before,
+    'verified legacy case without a queue item opens no setup transaction and writes nothing');
+$p->beforeTransaction = null;
 $reset(); $verified(); $assign(1);
 $p->beforeTransaction = static fn()=>$p->exec("UPDATE westy_alert_queue_items SET status='verified'");
 $before = $writes();

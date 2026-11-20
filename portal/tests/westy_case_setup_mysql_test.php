@@ -159,8 +159,7 @@ if ($mode === 'rollback') {
                 && !$ledger() && $auditCount() === $auditBefore,$table.' failure rolls back the real setting and evidence');
             $kinds = $p->prepare('SELECT kind FROM westy_case_log_entries WHERE tenant_id=1 AND case_id=?');
             $kinds->execute([$workflow['id']]);
-            check($kinds->fetchAll(PDO::FETCH_COLUMN) === ($table === 'westy_case_log_entries' ? [] : ['note']),
-                $table.' failure leaves only the allowed case evidence');
+            check($kinds->fetchAll(PDO::FETCH_COLUMN) === [],$table.' failure leaves the case unmarked for a retry');
         } finally { $p->exec('DROP TRIGGER setup_fixture_failure'); }
     }
     // Force a real statement-only InnoDB timeout inside the optional log helper's savepoint.
@@ -183,6 +182,8 @@ if ($mode === 'rollback') {
     try {
         $busy = $other->prepare('SELECT id FROM scripts WHERE tenant_id=1 AND catalog_key=? FOR UPDATE');
         $busy->execute([$catalogKey]); $busy->fetchColumn();
+        setup_test_refused_with_held_script($p,$createCase,$ledger);
+        $p->prepare('UPDATE westy_alert_queues SET active_item_id=? WHERE tenant_id=1')->execute([$session['id']]);
         try {
             westy_case_setup_before_repair($p,$session,$workflow);
             check(false,'a busy script must defer the create');
@@ -248,6 +249,48 @@ try {
     }
 } finally { $cleanup(); }
 setup_test_verify_monitor($p,$other,$w,'concurrent Stop');
+
+/** The editor on the second connection already holds the candidate script exclusively. */
+function setup_test_refused_with_held_script(PDO $p, Closure $createCase, Closure $ledger): void
+{
+    [$legacy,$legacyWorkflow] = $createCase(41);
+    $p->exec('UPDATE westy_alert_queue_items SET session_id=NULL WHERE tenant_id=1 AND id=41');
+    $receipts = $ledger();
+    $audits = $p->query('SELECT COUNT(*) FROM audit_log')->fetchColumn();
+    $notes = $p->prepare('SELECT step_key FROM westy_case_log_entries WHERE tenant_id=1 AND case_id=? ORDER BY seq');
+    $lockingReads = [];
+    $trace = static function (string $sql) use (&$lockingReads): void {
+        if (preg_match('/\b(?:FOR (?:UPDATE|SHARE)|LOCK IN SHARE MODE)\b/i',$sql)) $lockingReads[] = $sql;
+    };
+    $p->setAttribute(PDO::ATTR_STATEMENT_CLASS,[StandingRaceStatement::class,[$trace,static function () {}]]);
+    try {
+        check(!westy_case_setup_before_repair($p,$legacy,$legacyWorkflow) && $lockingReads === [] && !$p->inTransaction(),
+            'legacy session with an edited script performs no locking read or setup transaction');
+        $notes->execute([$legacyWorkflow['id']]);
+        check($notes->fetchAll(PDO::FETCH_COLUMN) === [],'legacy session writes no case line');
+        foreach ([42=>'staff',43=>'authority'] as $id=>$reason) {
+            [$s,$w] = $createCase($id);
+            $p->prepare('UPDATE westy_alert_queues SET active_item_id=? WHERE tenant_id=1')->execute([$id]);
+            if ($reason === 'staff') $GLOBALS['CONFIG']['ai_staff']['caps']['settings_client_day'] = 0;
+            else $p->exec("UPDATE client_autonomy_policies SET level_c1='propose' WHERE tenant_id=1 AND client_id=1");
+            $lockingReads = [];
+            check(!westy_case_setup_before_repair($p,$s,$w) && $lockingReads !== []
+                && !preg_grep('/NOWAIT|\b(?:scripts|automations)\b/i',$lockingReads),
+                $reason.' refusal with a held script performs no locked target lookup');
+            $notes->execute([$w['id']]);
+            check($notes->fetchAll(PDO::FETCH_COLUMN) === ['setup:create:suggested'],
+                $reason.' refusal records the discovered create suggestion while the editor still holds the script');
+            unset($GLOBALS['CONFIG']['ai_staff']['caps']['settings_client_day']);
+        }
+        check($ledger() === $receipts && $p->query('SELECT COUNT(*) FROM audit_log')->fetchColumn() === $audits
+            && $p->query("SELECT COUNT(*) FROM automations WHERE name LIKE 'Westy:%'")->fetchColumn() == 0,
+            'refused and unqueued cases add no fix, ledger or settings audit');
+    } finally {
+        $p->setAttribute(PDO::ATTR_STATEMENT_CLASS,[PDOStatement::class]);
+        unset($GLOBALS['CONFIG']['ai_staff']['caps']['settings_client_day']);
+        $p->exec("UPDATE client_autonomy_policies SET level_c1='auto' WHERE tenant_id=1 AND client_id=1");
+    }
+}
 
 /** A real delivered service job, with the same sustained recovery evidence as the repair suite. */
 function setup_test_recovered_case(PDO $p, array $w): int
@@ -377,19 +420,32 @@ function setup_test_verify_monitor(PDO $p, PDO $other, array $w, string $scenari
     try { check(westy_repair_reconcile($p,$w)['state'] === 'verified' && $seen === 0,'an already verified poll never triggers the monitor'); }
     finally { $p->setAttribute(PDO::ATTR_STATEMENT_CLASS,[PDOStatement::class]); }
     if (in_array($scenario,['lock timeout','concurrent Stop'],true)) {
+        $other->exec("INSERT INTO agents(id,tenant_id,client_id,os_name) VALUES(83,1,1,'Microsoft Windows 10 Pro')");
         $order = [];
         $recordLock = static function (string $sql) use (&$order): void {
             if (!str_contains($sql,'FOR UPDATE')) return;
             foreach (['policy'=>'SELECT id,doc_json FROM policies','assignments'=>'SELECT id,scope_type,scope_id FROM policy_assignments',
-                'queue rule'=>'SELECT pa.id AS assignment_id'] as $name=>$query) {
+                'queue rule'=>'SELECT pa.id AS assignment_id','client agents'=>'SELECT os_name FROM agents'] as $name=>$query) {
                 if (str_contains($sql,$query) && !in_array($name,$order,true)) $order[] = $name;
             }
         };
-        $p->setAttribute(PDO::ATTR_STATEMENT_CLASS,[StandingRaceStatement::class,[$recordLock,static function () {}]]);
+        $peerLocked = false;
+        $probe = static function (string $sql) use ($other,&$peerLocked): void {
+            if (!str_contains($sql,'SELECT os_name FROM agents') || !str_contains($sql,'FOR UPDATE')) return;
+            $other->beginTransaction();
+            try {
+                $other->query('SELECT id FROM agents WHERE id=83 FOR UPDATE NOWAIT')->fetchColumn();
+            } catch (PDOException $e) {
+                if ((int)($e->errorInfo[1] ?? 0) !== 3572) throw $e;
+                $peerLocked = true;
+            } finally { $other->rollBack(); }
+        };
+        $p->setAttribute(PDO::ATTR_STATEMENT_CLASS,[StandingRaceStatement::class,[$recordLock,$probe]]);
         try {
             check(westy_case_setup_after_repair($p,$w) && json_decode($monitorRows($p)[0],true)['monitor_services'] === ['Audiosrv'],
                 'positive control adds the service after releasing '.$scenario);
-            check($order === ['policy','assignments','queue rule'],'monitor locks its target before the queue rechecks the stored rule hash');
+            check($order === ['policy','assignments','client agents','queue rule'] && $peerLocked,
+                'monitor holds the second workstation after the private policy and assignments, before the queued rule hash');
         } finally { $p->setAttribute(PDO::ATTR_STATEMENT_CLASS,[PDOStatement::class]); }
     }
 }

@@ -144,14 +144,19 @@ function ai_staff_case_key(array $session):string
  * administrator; the authority checks that depend on it lock it themselves, in their own order. */
 function ai_staff_sponsor_now(PDO $pdo):?int
 {
-    try{
-        $lock=$pdo->inTransaction()&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE OF s':'';
-        $id=tenant_query($pdo,"SELECT s.user_id FROM westy_tenant_sponsors s
-            JOIN users u ON u.id=s.user_id AND u.tenant_id=s.tenant_id
-            WHERE s.tenant_id=? AND s.revoked_at IS NULL AND s.accepted_at IS NOT NULL
-            AND u.is_active=1 AND u.role='admin'".$lock,[tenant_require()])->fetchColumn();
-        return $id===false||$id===null?null:(int)$id;
-    }catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;return null;}
+    try{return ai_staff_read_sponsor($pdo);}
+    catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;return null;}
+}
+
+/** A null result proves absence. An unreadable row cannot justify a permanent case note. */
+function ai_staff_read_sponsor(PDO $pdo):?int
+{
+    $lock=$pdo->inTransaction()&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE OF s':'';
+    $id=tenant_query($pdo,"SELECT s.user_id FROM westy_tenant_sponsors s
+        JOIN users u ON u.id=s.user_id AND u.tenant_id=s.tenant_id
+        WHERE s.tenant_id=? AND s.revoked_at IS NULL AND s.accepted_at IS NOT NULL
+        AND u.is_active=1 AND u.role='admin'".$lock,[tenant_require()])->fetchColumn();
+    return $id===false||$id===null?null:(int)$id;
 }
 
 function ai_staff_current():?array
