@@ -236,9 +236,11 @@ test('both page switches and both dispatch reservations request the tenant lock 
 });
 
 test('schedule/automation ON toggles apply the version-bound approval gate ATOMICALLY; OFF is unconditional', () => {
-  const s = phpFunction(SCR, 'schedule_set_enabled');
-  const a = phpFunction(AUTO, 'automation_set_enabled');
-  for (const [name, fn, table] of [['schedule_set_enabled', s, 'script_schedules'], ['automation_set_enabled', a, 'automations']]) {
+  for (const [kind, src, table] of [['schedule', SCR, 'script_schedules'], ['automation', AUTO, 'automations']]) {
+    const name = kind + '_set_enabled';
+    assert.match(phpFunction(src, name), new RegExp(`return ${kind}_apply_toggle\\(\\$id, \\$on, null\\)`));
+    assert.match(phpFunction(src, kind + '_enable_locked'), new RegExp(`return ${kind}_apply_toggle\\(\\$id, true, \\$pdo\\)`));
+    const fn = phpFunction(src, kind + '_apply_toggle');
     // The Phase 4A.2 master gate stays FIRST and returns its refusal before any mutation.
     assert.match(fn, /mp_toggle_decision\(/, `${name} must keep the Phase 4A.2 master-gate check first`);
     assert.match(fn, /if\s*\(\s*!\$d\['ok'\]\s*\)\s*return \$d;/, `${name} must return the master-gate refusal before touching the row`);
@@ -249,16 +251,23 @@ test('schedule/automation ON toggles apply the version-bound approval gate ATOMI
     assert.match(fn, /function_exists\('automation_approval_guarded'\)/, `${name} must fail closed when the approval library is absent`);
     assert.match(fn, /automation_approval_guarded\(/, `${name} must apply the approval gate via the atomic guarded context`);
     assert.ok(fn.indexOf('automation_approval_guarded') > fn.indexOf('if (!$on)'), `${name}: OFF must not reach the approval context`);
-    assert.match(fn.slice(fn.indexOf('automation_approval_guarded')),
+    const callback = fn.slice(fn.indexOf('$enable = static function'), fn.indexOf('if ($transaction !== null)'));
+    assert.match(callback,
       new RegExp(`mp_set_row_enabled\\('${table}', \\(int\\)\\$ctx\\['subject'\\]\\['id'\\], true\\)`),
       `${name}: the ON enable must run inside the guarded callback, from the LOCKED subject row`);
+    assert.match(fn, new RegExp(`return automation_approval_guarded_locked\\(\\$transaction, '${kind}', \\$id, \\$enable\\)`));
+    assert.match(fn, new RegExp(`return automation_approval_guarded\\('${kind}', \\$id, \\$enable, true\\)`));
   }
   // The transactionally-stable context: opens a transaction, locks subject + referenced script + BOTH decision
   // ranges in a deterministic order, recomputes BOTH states from the LOCKED rows, permits ONLY when both are
   // approved, and commits ONLY after the protected op succeeds (else rolls back). Never nests; leaks no error.
-  const guarded = phpFunction(LIB, 'automation_approval_guarded');
-  assert.match(guarded, /beginTransaction\s*\(/, 'the guarded context must open a transaction');
-  assert.match(guarded, /mp_lock_row\(\$pdo, \$subjTable, \$id\)/, 'must lock the subject row FOR UPDATE');
+  const owner = phpFunction(LIB, 'automation_approval_guarded');
+  const guarded = phpFunction(LIB, 'automation_approval_guarded_locked');
+  assert.match(owner, /beginTransaction\s*\(/, 'the owner must open a transaction');
+  assert.match(owner, /if \(\$lockTenantFirst\)[^]*SELECT status FROM tenants WHERE id=\? FOR UPDATE[^]*automation_approval_guarded_locked\(\$pdo, \$kind, \$id, \$protected\)/);
+  assert.match(guarded, /!\$pdo->inTransaction\(\) \|\| \$pdo !== db\(\)/);
+  assert.doesNotMatch(guarded, /->(?:beginTransaction|commit|rollBack)\s*\(/i);
+  assert.match(guarded, /mp_lock_row\(\$pdo, \$subjTable, \$id, false\)/, 'must lock the subject before fetching its current profile');
   assert.match(guarded, /mp_lock_row\(\$pdo, 'scripts', \$scriptId\)/, 'must lock the referenced script row FOR UPDATE');
   assert.match(guarded, /mp_lock_decisions\(\$pdo, \$kind, \$id\)/, 'must lock the subject decision range');
   assert.match(guarded, /mp_lock_decisions\(\$pdo, 'script', \$scriptId\)/, 'must lock the script decision range');
@@ -267,9 +276,8 @@ test('schedule/automation ON toggles apply the version-bound approval gate ATOMI
   assert.match(states, /automation_approval_subject_state\(\$kind, \$subject, \$script, \$subjectDecisions, \$standing,/);
   assert.match(states, /automation_approval_script_state\(\$script, \$scriptDecisions, \$standing,/);
   assert.match(guarded, /\$subjectState !== MP_APPROVAL_APPROVED \|\| \$scriptState !== MP_APPROVAL_APPROVED/, 'must permit ONLY when BOTH are approved');
-  assert.match(guarded, /rollBack\s*\(/, 'must roll back on refusal / failure');
-  assert.match(guarded, /->commit\s*\(\)/, 'must commit only after the protected op succeeds');
-  assert.match(guarded, /inTransaction\s*\(\)/, 'must refuse to nest inside an existing transaction');
+  assert.match(owner, /if \(empty\(\$result\['ok'\]\)\)\s*\{\s*\$pdo->rollBack\(\);\s*\} else \{\s*\$pdo->commit\(\)/, 'commit only on success, roll back a refused callback');
+  assert.match(owner, /if \(\$pdo->inTransaction\(\)\)/, 'must refuse to nest inside an existing transaction');
   assert.ok(!/getMessage\s*\(/.test(guarded), 'the guarded context must not surface a driver/lock message');
   // Deterministic, deadlock-safe lock order: subject row → script row → subject decisions → script decisions.
   assert.ok(guarded.indexOf("mp_lock_row($pdo, $subjTable") < guarded.indexOf("mp_lock_row($pdo, 'scripts'"), 'lock order: subject row before script row');

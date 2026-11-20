@@ -31,8 +31,8 @@ function westy_admin_actions(): array
         'catalog_import'=>['A1','Import built-in scripts by catalog key',['keys'=>'keys'],'westy_admin_import','catalog_import'],
         'builtin_fix_off'=>['A1','Turn off a built-in fix',$recipe,'westy_admin_recipe','westy_recipe_override'],
         'builtin_fix_on'=>['A2','Allow a built-in fix within the current settings',$recipe,'westy_admin_recipe','westy_recipe_override'],
-        'automation_enable'=>['A2','Show how to turn on an alert-triggered fix',['automation'=>'target'],null,null],
-        'schedule_enable'=>['A2','Show how to turn on a scheduled task',['schedule'=>'target'],null,null],
+        'automation_enable'=>['A2','Turn on an alert-triggered fix',['automation'=>'target'],'westy_admin_enable','automation_toggle'],
+        'schedule_enable'=>['A2','Turn on a scheduled task',['schedule'=>'target'],'westy_admin_enable','schedule_toggle'],
         'other'=>['A3','Suggest a change for an administrator',[],null,null],
     ];
     $actions = [];
@@ -106,7 +106,7 @@ function westy_admin_string(mixed $value, string $type): string
 }
 
 /** A code-owned query for each entity. Sites and groups inherit tenancy through their client. */
-function westy_admin_target(PDO $pdo, string $kind, string|int $value): array
+function westy_admin_target(PDO $pdo, string $kind, string|int $value, bool $lock = true, ?string $expectedName = null): array
 {
     $name = $kind === 'device' ? "COALESCE(NULLIF(t.display_name,''),t.hostname)" : 't.name';
     $read = static function (string $columns, string $where, array $bind) use ($pdo, $kind): PDOStatement {
@@ -129,79 +129,117 @@ function westy_admin_target(PDO $pdo, string $kind, string|int $value): array
 
     $tenant = tenant_require();
     $missing = "No $kind matched \"$value\" in this MSP.";
-    $where = ' AND t.id=?';
-    $bind = [$tenant, $value];
+    $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
+    $sameName = $mysql ? "BINARY LOWER($name)=BINARY LOWER(?)" : "LOWER($name)=LOWER(?)";
+    $columns = match ($kind) {
+        'policy'=>$lock ? 't.*' : 't.id,t.name',
+        'automation','schedule'=>$lock ? 't.*' : 't.id,t.name,t.scope_type,t.scope_id',
+        'script'=>'t.id,t.name',
+        'client'=>'t.id,t.name,t.id AS client_id',
+        'site','group','device'=>"t.id,$name AS name,t.client_id",
+    };
     if (is_string($value)) {
-        $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
-        $sameName = $mysql ? "BINARY LOWER($name)=BINARY LOWER(?)" : "LOWER($name)=LOWER(?)";
-        $matches = $read("t.id,$name AS name", " AND $sameName ORDER BY t.id LIMIT 6", $bind)->fetchAll(PDO::FETCH_ASSOC);
+        $matches = $read($lock ? "t.id,$name AS name" : $columns, " AND $sameName ORDER BY t.id LIMIT 6", [$tenant,$value])->fetchAll(PDO::FETCH_ASSOC);
         if (!$matches) throw new WestySettingsRefused('target_missing', $missing);
         if (count($matches) > 1) {
             $names = array_map(static fn(array $r) => $r['name'] . ' (#' . (int)$r['id'] . ')', $matches);
             throw new WestySettingsRefused('target_ambiguous', 'Several names matched: ' . implode(', ', $names) . '. Choose the intended item on its settings page.');
         }
-        // The name scan is unlocked. Recheck the same name and ownership on the current primary-key row.
-        $where .= " AND $sameName";
-        $bind = [$tenant, (int)$matches[0]['id'], $value];
+        if (!$lock) return $matches[0];
+        $expectedName = $value;
+        $value = (int)$matches[0]['id'];
     }
-    $columns = match ($kind) {
-        'policy','automation','schedule'=>'t.*',
-        'script'=>'t.id,t.name',
-        'client'=>'t.id,t.name,t.id AS client_id',
-        'site','group','device'=>"t.id,$name AS name,t.client_id",
-    };
-    $row = $read($columns, $where . westy_stop_lock($pdo), $bind)->fetch(PDO::FETCH_ASSOC);
+    $where = ' AND t.id=?';
+    $bind = [$tenant,$value];
+    if ($expectedName !== null) {
+        $where .= " AND $sameName";
+        $bind[] = $expectedName;
+        $missing = "No $kind matched \"$expectedName\" in this MSP.";
+    }
+    $row = $read($columns, $where . ($lock ? westy_stop_lock($pdo) : ''), $bind)->fetch(PDO::FETCH_ASSOC);
     if (!$row) throw new WestySettingsRefused('target_missing', $missing);
     return $row;
 }
 
-/** All lookups and assignment reads occur after the active tenant row is locked. */
-function westy_admin_context(PDO $pdo, string $key, array $args): array
+/** Discover without locks. With a discovery result, read current rows by primary key and verify every binding. */
+function westy_admin_context(PDO $pdo, string $key, array $args, ?array $discovered = null): array
 {
-    $ctx = ['clients'=>[]];
+    $lock = $discovered !== null;
+    $ctx = ['clients'=>[], 'scopes'=>[]];
+    $target = static function (string $kind, string|int $value, ?array $prior) use ($pdo,$lock): array {
+        return westy_admin_target($pdo, $kind, $prior === null ? $value : (int)$prior['id'], $lock, $prior['name'] ?? null);
+    };
     $scopes = [];
     foreach (['policy','automation','schedule','script'] as $kind) {
         if (!isset($args[$kind])) continue;
-        $ctx[$kind] = westy_admin_target($pdo, $kind, $args[$kind]);
+        $ctx[$kind] = $target($kind, $args[$kind], $discovered[$kind] ?? null);
     }
     if (isset($ctx['policy'])) {
-        $scopes = policy_admin_enabled_scopes($pdo, (int)$ctx['policy']['id']);
+        $scopes = policy_admin_enabled_scopes($pdo, (int)$ctx['policy']['id'], $lock);
+        $ctx['assignments'] = array_map(static fn(array $s) => $s['scope_type'] . ':' . $s['scope_id'], $scopes);
+        sort($ctx['assignments'], SORT_STRING);
     } elseif (isset($args['scope_type'])) {
         $scopes[] = ['scope_type'=>$args['scope_type'], 'scope_id'=>$args['scope'] ?? null];
-    } elseif (!str_ends_with($key, '_enable')) {
+    } else {
         $row = $ctx['schedule'] ?? $ctx['automation'] ?? null;
         if ($row) $scopes[] = ['scope_type'=>$row['scope_type'],'scope_id'=>(int)$row['scope_id']];
     }
     if (in_array('global', array_column($scopes, 'scope_type'), true)) {
-        // A global item has no client Stop to resolve when turning it off.
-        if (in_array($key, ['automation_disable', 'schedule_disable'], true)) return $ctx;
-        throw new WestySettingsRefused('suggest_only', 'This change affects everyone. Review it on the settings page.');
+        // A global assignment covers everyone even if an older, narrower assignment is orphaned.
+        $scopes = [['scope_type'=>'global','scope_id'=>null]];
     }
     foreach ($scopes as $s) {
         $type = $s['scope_type'];
+        if ($type === 'global') {
+            $ctx['scopes']['global'] = null;
+            continue;
+        }
         if (!in_array($type, ['client','site','group','device'], true)) throw new WestySettingsRefused('target_missing','The saved scope is unavailable.');
         $value = isset($args['scope_type']) ? $s['scope_id'] : (int)$s['scope_id'];
-        $scope = westy_admin_target($pdo, $type, $value);
+        $priorId = isset($args['scope_type']) ? ($discovered['scope_id'] ?? null) : $value;
+        $scope = $target($type, $value, $discovered['scopes'][$type . ':' . $priorId] ?? null);
         $ctx['scope_id'] = (int)$scope['id'];
+        $ctx['scopes'][$type . ':' . $ctx['scope_id']] = $scope;
+        if ($type === 'device' && $scope['client_id'] !== null) {
+            // An agent has its own tenant column. Also prove its client belongs to this tenant.
+            westy_admin_target($pdo, 'client', (int)$scope['client_id'], $lock);
+        }
         if ($scope['client_id'] !== null) $ctx['clients'][] = (int)$scope['client_id'];
     }
     $ctx['clients'] = array_values(array_unique($ctx['clients']));
     sort($ctx['clients'], SORT_NUMERIC);
+    ksort($ctx['scopes'], SORT_STRING);
+    if ($lock && (($ctx['assignments'] ?? null) !== ($discovered['assignments'] ?? null)
+        || array_keys($ctx['scopes']) !== array_keys($discovered['scopes'])
+        || array_column($ctx['scopes'], 'client_id') !== array_column($discovered['scopes'], 'client_id'))) {
+        // The write is already refused. Stop setters hold this same tenant lock. Classify any newly
+        // affected client without acquiring another Stop lock after the subject or changing the lock order.
+        westy_admin_check_client_stops($pdo, array_diff($ctx['clients'], $discovered['clients']), false);
+        throw new WestySettingsRefused('target_missing', 'The scope changed. Check the current item before requesting the change again.');
+    }
+    if ($lock && array_key_exists('global', $ctx['scopes']) && !in_array($key, ['automation_disable','schedule_disable'], true)) {
+        throw new WestySettingsRefused('suggest_only', 'This change affects everyone. Review it on the settings page.');
+    }
     return $ctx;
 }
 
-function westy_admin_require_staff(PDO $pdo, array $clients): array
+function westy_admin_check_client_stops(PDO $pdo, array $clients, bool $lock): void
 {
     foreach ($clients as $client) {
-        westy_admin_target($pdo, 'client', $client);
-        $state = westy_client_policy_row($pdo, $client);
+        $state = westy_client_policy_row($pdo, $client, $lock);
         if (!$state['installed']) throw new WestySettingsRefused('stop_unavailable', 'The client Stop could not be checked.');
         if (($state['row']['stopped_at'] ?? null) !== null) throw new WestySettingsRefused('client_stopped', 'Westy is stopped for one of the clients this change affects.');
     }
+}
+
+function westy_admin_require_staff(PDO $pdo, array $clients, bool $settingsWrite): array
+{
+    westy_admin_check_client_stops($pdo, $clients, true);
     if (ai_staff_sponsor_now($pdo) === null) throw new WestySettingsRefused('sponsor_missing', 'Please ask an administrator to name a sponsor.');
     $member = ai_staff_member($pdo, 'l1_tech', true);
     if (!$member || $member['status'] !== 'active') throw new WestySettingsRefused('role_stopped', 'The Westy technician is stopped or unavailable.');
     ai_staff_caps($pdo, true);
+    if (!$settingsWrite) return $member; // Read-only lists never consume or need a free settings slot.
     $overrides = cfg('ai_staff', [])['caps'] ?? [];
     $limit = array_key_exists('settings_tenant_day', $overrides) ? $overrides['settings_tenant_day'] : 20;
     if (!is_int($limit) || $limit < 0 || $limit > 1000) throw new WestySettingsRefused('cap_unavailable', 'The daily settings limit could not be checked.');
@@ -234,29 +272,24 @@ function westy_admin_action_run(PDO $pdo, array $admin, string $key, array $args
         }
         csrf_check();
         if ($pdo !== db() || $pdo->inTransaction()) throw new LogicException('Settings require the request database and their own transaction');
-        return mp_active_tenant_write($pdo, tenant_require(), static function () use ($pdo,$admin,$action,$key,$args): array {
+        try {
+            $discovered = westy_admin_context($pdo, $key, $args);
+        } catch (WestySettingsRefused $refusal) {
+            // Only return a discovery refusal after the live administrator and staff checks.
+            $discovered = $refusal;
+        }
+        return mp_active_tenant_write($pdo, tenant_require(), static function () use ($pdo,$admin,$action,$key,$args,$discovered): array {
             $uid = (int)$admin['id'];
             $user = tenant_query($pdo, "SELECT id FROM users WHERE tenant_id=? AND id=? AND role='admin' AND is_active=1"
                 . westy_stop_lock($pdo), [tenant_require(), $uid])->fetchColumn();
             if (!$user) throw new WestySettingsRefused('admin_required', 'An active administrator must request this change.');
-            if ($action['class'] === 'A0') return $action['executor']($pdo, $key);
-            if ($action['executor'] === null) {
-                $kind = $key === 'automation_enable' ? 'automation' : 'schedule';
-                $row = westy_admin_target($pdo, $kind, $args[$kind]);
-                $gate = automation_approval_can_enable($kind, (int)$row['id']);
-                $message = 'Open Scripts and fixes to turn on "' . $row['name'] . '".';
-                foreach (['subject_state'=>'This item','script_state'=>'Its script'] as $field=>$label) {
-                    if ($gate[$field] !== 'approved') $message .= ' ' . $label . ' needs review on Approvals (' . automation_approval_label($gate[$field]) . ').';
-                    elseif (($gate['standing_approval'][$field === 'subject_state' ? 'item' : 'script'] ?? null) === 'standing') {
-                        $message .= ' ' . $label . ': ' . automation_approval_label($gate[$field], 'standing') . '.';
-                    }
-                }
-                throw new WestySettingsRefused('manual_enable', $message);
-            }
             if (westy_stop_config()) throw new WestySettingsRefused('staff_stopped', 'Westy staff is turned off.');
             if (westy_intake_state($pdo, true)['stopped']) throw new WestySettingsRefused('intake_stopped', 'Westy intake is stopped.');
-            $ctx = westy_admin_context($pdo, $key, $args);
-            $actor = westy_admin_require_staff($pdo, $ctx['clients']);
+            $clients = is_array($discovered) ? $discovered['clients'] : [];
+            $actor = westy_admin_require_staff($pdo, $clients, $action['class'] !== 'A0');
+            if ($discovered instanceof WestySettingsRefused) throw $discovered;
+            if ($action['class'] === 'A0') return $action['executor']($pdo, $key);
+            $ctx = westy_admin_context($pdo, $key, $args, $discovered);
             return ai_staff_scope($pdo, $actor, static function () use ($pdo,$key,$args,$ctx,$actor,$uid,$action): array {
                 if (ai_staff_stamp($pdo, tenant_require()) !== (int)$actor['id']) {
                     throw new WestySettingsRefused('role_stopped', 'The Westy technician is unavailable.');
@@ -264,7 +297,7 @@ function westy_admin_action_run(PDO $pdo, array $admin, string $key, array $args
                 $result = $action['executor']($pdo, $key, $args, $ctx);
                 ai_staff_action($pdo, $actor, 'recorded', $key, ['action_class'=>$action['class'],'actor_user_id'=>$uid,
                     'client_id'=>count($ctx['clients']) === 1 ? $ctx['clients'][0] : null,'detail'=>$result['detail']]);
-                $audit = mb_substr($result['message'], 0, 370) . " via=westy action=$key asked_by=$uid";
+                $audit = ($result['audit'] ?? mb_substr($result['message'], 0, 370)) . " via=westy action=$key asked_by=$uid";
                 mp_audit_write($pdo, tenant_require(), null, null, $action['audit'], $audit, null, true);
                 return ['ok'=>true,'changed'=>true,'reason'=>'saved','message'=>$result['message']];
             });
@@ -442,6 +475,27 @@ function westy_admin_disable(PDO $pdo, string $key, array $args, array $ctx): ar
     if (!$result['ok']) throw new WestySettingsRefused('writer_refused', $result['error']);
     if (!$result['changed']) throw new WestySettingsRefused('unchanged','This item is already off.');
     return ['message'=>'Turned off "' . $row['name'] . '".','detail'=>['name'=>$row['name'],'before'=>'on','after'=>'off']];
+}
+
+function westy_admin_enable(PDO $pdo, string $key, array $args, array $ctx): array
+{
+    $kind = $key === 'automation_enable' ? 'automation' : 'schedule';
+    $row = $ctx[$kind];
+    $id = (int)$row['id'];
+    $result = $kind === 'automation' ? automation_enable_locked($pdo, $id) : schedule_enable_locked($pdo, $id);
+    if (!$result['ok']) throw new WestySettingsRefused($result['reason'] ?? 'writer_refused', $result['error']);
+    if (!$result['changed']) throw new WestySettingsRefused('unchanged', '"' . $row['name'] . '" is already on.');
+    $use = $result['standing_approval'] ?? null;
+    $approval = ['item'=>$use['item'] ?? 'person', 'script'=>$use['script'] ?? 'person'];
+    $audit = "$kind#$id enabled";
+    if ($use !== null) {
+        $approval['revision'] = (int)$use['revision'];
+        $audit .= ' approval=standing_policy rev=' . $approval['revision'];
+    }
+    $audit .= ' item=' . $approval['item'] . ' script=' . $approval['script'];
+    $label = $kind === 'automation' ? 'alert-triggered fix' : 'scheduled task';
+    return ['message'=>'Turned on the ' . $label . ' "' . $row['name'] . '".', 'audit'=>$audit,
+        'detail'=>['name'=>$row['name'],'before'=>'off','after'=>'on','approval'=>$approval]];
 }
 
 function westy_admin_import(PDO $pdo, string $key, array $args, array $ctx): array

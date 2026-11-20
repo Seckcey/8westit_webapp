@@ -121,9 +121,11 @@ function mp_set_row_enabled(string $table, int $id, bool $on): array
         $upd->execute([$want, $id, $want, $tid]);
         $affected = $upd->rowCount();
         // Confirm the final state rather than assume it: a missing row must never report success.
+        // A caller may already have an older repeatable-read snapshot, even for a no-op UPDATE.
+        $current = db()->inTransaction() && db()->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
         $chk = $table === 'script_schedules'
-            ? tenant_prepare(db(), 'SELECT is_enabled FROM script_schedules WHERE id=? AND tenant_id=?')
-            : tenant_prepare(db(), 'SELECT is_enabled FROM automations WHERE id=? AND tenant_id=?');
+            ? tenant_prepare(db(), 'SELECT is_enabled FROM script_schedules WHERE id=? AND tenant_id=?' . $current)
+            : tenant_prepare(db(), 'SELECT is_enabled FROM automations WHERE id=? AND tenant_id=?' . $current);
         $chk->execute([$id, $tid]);
         $row = $chk->fetch();
         $found = !empty($row);
@@ -508,6 +510,18 @@ function schedule_delete(int $id): void
  */
 function schedule_set_enabled(int $id, bool $on): array
 {
+    return schedule_apply_toggle($id, $on, null);
+}
+
+/** Caller holds the active tenant lock and owns the ledger, audit and transaction. */
+function schedule_enable_locked(PDO $pdo, int $id): array
+{
+    return schedule_apply_toggle($id, true, $pdo);
+}
+
+/** Both entry points use one master decision and one protected cadence callback. */
+function schedule_apply_toggle(int $id, bool $on, ?PDO $transaction): array
+{
     $d = mp_toggle_decision('schedule', $on, scheduled_scripts_enabled());
     if (!$d['ok']) return $d;                       // refused (master gate off) — the row is NOT touched
     if (!$on) return mp_set_row_enabled('script_schedules', $id, false);   // OFF: unconditional containment
@@ -519,9 +533,11 @@ function schedule_set_enabled(int $id, bool $on): array
     if (!function_exists('automation_approval_guarded')) {
         return ['ok' => false, 'changed' => false, 'error' => 'Approval status is unavailable, so turning this on is refused.'];
     }
-    return automation_approval_guarded('schedule', $id, static function (array $ctx): array {
+    $enable = static function (array $ctx): array {
         $error = schedule_print_check_cadence_note((string)$ctx['script']['body'], $ctx['subject']);
         if ($error !== null) return ['ok' => false, 'changed' => false, 'error' => $error];
         return mp_set_row_enabled('script_schedules', (int)$ctx['subject']['id'], true);
-    }, true);
+    };
+    if ($transaction !== null) return automation_approval_guarded_locked($transaction, 'schedule', $id, $enable);
+    return automation_approval_guarded('schedule', $id, $enable, true);
 }

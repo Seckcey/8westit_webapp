@@ -17,7 +17,7 @@ function wa_application(): string
         rmdir($root);
     });
     foreach (['westy','westy_admin_chat','westy_admin_actions','ai_staff','westy_stop','policy','policy_admin',
-        'tenancy','automation','automation_approval','scripts','script_catalog','self_healing','script_runs',
+        'tenancy','automation','automation_approval','automation_standing','scripts','script_catalog','script_catalog_pins','self_healing','script_runs',
         'repair_recipes','westy_capability_policy'] as $lib) {
         if (!copy("$source/lib/$lib.php","$root/lib/$lib.php")) throw new RuntimeException('Source copy failed');
     }

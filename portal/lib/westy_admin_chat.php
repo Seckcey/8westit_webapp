@@ -13,6 +13,7 @@ function westy_admin_action_guide(): string
         $lines[] = $action['key'] . '(' . implode(', ', $fields) . '): ' . $action['label'] . '.';
     }
     return "Use one listed action only if the administrator plainly asks for it in this message. Otherwise return action=null. "
+        . "Use automation_enable or schedule_enable only when the administrator asks to turn that exact item on. "
         . "Use exact names for targets, never database IDs. args is a JSON object encoded as a string. Omit optional fields marked ?. "
         . "Use monitor_services or monitor_processes for list. values and keys are lists of complete strings. "
         . "scope_type is client, site, group, device or global. Use interval, daily or weekly for recurrence. Use real booleans and whole numbers.\n"
@@ -72,22 +73,45 @@ function westy_admin_message_is_pasted(string $message): bool
     return false;
 }
 
+/** Share the whole-phrase matcher. A boolean field also accepts the words "enabled" and "disabled". */
+function westy_admin_message_has_switch_verb(string $message, bool $on, bool $allowStateWord = false): bool
+{
+    $text = preg_replace('/ {2,}/', ' ', $message);
+    $forms = $on ? ['enable','turn on','switch on'] : ['disable','turn off','switch off'];
+    if ($allowStateWord) $forms[] = $on ? 'enabled' : 'disabled';
+    foreach ($forms as $form) if (westy_admin_message_has($text, $form)) return true;
+    return false;
+}
+
 function westy_admin_values_present(string $message, array $args): bool
 {
     foreach ($args as $field=>$arg) {
-        $text = $field === 'enabled' ? preg_replace('/ {2,}/', ' ', $message) : $message;
+        if ($field === 'enabled') {
+            if (!westy_admin_message_has_switch_verb($message, $arg, true)) return false;
+            continue;
+        }
         foreach (is_array($arg) ? $arg : [$arg] as $value) {
             $forms = match ($field) {
-                'enabled'=>$value ? ['enable','enabled','turn on','switch on'] : ['disable','disabled','turn off','switch off'],
                 'list'=>$value === 'monitor_services' ? ['monitor_services','service','services'] : ['monitor_processes','process','processes'],
                 'recurrence'=>$value === 'interval' ? ['interval','every'] : [$value],
                 default=>[(string)$value],
             };
-            foreach ($forms as $form) if (westy_admin_message_has($text,$form)) continue 2;
+            foreach ($forms as $form) if (westy_admin_message_has($message,$form)) continue 2;
             return false;
         }
     }
     return true;
+}
+
+/** The four target-only switches need an explicit direction in the administrator's own words. */
+function westy_admin_switch_verb_present(string $message, string $key): bool
+{
+    $on = match ($key) {
+        'automation_enable','schedule_enable' => true,
+        'automation_disable','schedule_disable' => false,
+        default => null,
+    };
+    return $on === null || (westy_admin_message_has_switch_verb($message, $on) && !westy_admin_message_has_switch_verb($message, !$on));
 }
 
 /** No proposed key, inventory, history, page data or draft is an argument to the confirmation provider. */
@@ -112,7 +136,7 @@ function westy_admin_chat_action(PDO $pdo, array $admin, string $message, mixed 
     if (westy_admin_message_is_pasted($message)) {
         return $suggest('pasted_message', ' Westy only makes a change from a short, direct request. Westy does not act on pasted text.');
     }
-    if ($networkRan) return $suggest('unmatched_message');
+    if ($networkRan || !westy_admin_switch_verb_present($message, $action['key'])) return $suggest('unmatched_message');
     $prompt = westy_admin_confirmation_prompt(trim($message));
     try {
         $reply = $confirm($prompt['system'], $prompt['user'], $prompt['schema']);
@@ -128,7 +152,8 @@ function westy_admin_chat_action(PDO $pdo, array $admin, string $message, mixed 
     }
     if (!westy_admin_values_present($message, $action['args'])) return $suggest('unmatched_message');
     $result = westy_admin_action_run($pdo, $admin, $action['key'], $action['args']);
-    if (!$result['ok'] && !in_array($result['reason'], ['manual_enable','unchanged'], true)) {
+    $enable = in_array($action['key'], ['automation_enable','schedule_enable'], true);
+    if (!$result['ok'] && $result['reason'] !== 'unchanged' && (!$enable || $result['reason'] === 'suggest_only')) {
         $result['message'] = $suggestion . ' ' . $result['message'];
     }
     return $result;
