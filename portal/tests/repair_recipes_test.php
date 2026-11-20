@@ -9,6 +9,8 @@ function cfg($key,$default=[]){global $settings;return $settings[$key]??$default
 function rr_check(bool $ok,string $message):void{global $n;if(!$ok)throw new RuntimeException($message);$n++;}
 foreach(westy_repair_recipes() as $rule=>$recipe){
     rr_check(westy_repair_recipe($rule)===$recipe,'exact rule lookup');
+    rr_check(is_string($recipe['service_code']??null) && preg_match('/\A[a-z][a-z0-9_]{0,63}\z/D',$recipe['service_code'])===1,
+        'valid case log service code for '.$rule);
     rr_check(westy_repair_recipe_enabled($recipe)===($recipe['catalog_key']==='fix_restart_spooler'),'new recipe is off by default');
     foreach([null,NAN,INF,-1] as $bad) rr_check(!westy_repair_sample_healthy($recipe,'none',$bad),'missing or impossible value refused');
     rr_check(!westy_repair_sample_healthy($recipe,'critical',1),'breaching value refused');

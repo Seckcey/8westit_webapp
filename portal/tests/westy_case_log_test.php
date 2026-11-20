@@ -8,6 +8,16 @@ s5_check(westy_case_log_json($vectors)===$fixture,'M4/M13 independent shared vec
 $q=json_decode($vectors['log_body'],true,32,JSON_THROW_ON_ERROR);
 s5_check(westy_case_log_ref(['outcome'=>9,'job'=>345,'alert'=>4242,'probe'=>null])==='alert:4242;job:345;outcome:9','M4 fixed reference order');
 s5_check(westy_case_log_ref([])===null,'M4 absent references are null');
+$max=PHP_INT_MAX;$service='a'.str_repeat('9_',31).'z';
+$longest=westy_case_log_ref(['service'=>$service,'outcome'=>$max,'ai_action'=>$max,'repair_execution'=>$max,'job'=>$max,'probe'=>$max,'alert'=>$max]);
+s5_check($longest==="alert:$max;probe:$max;job:$max;repair_execution:$max;ai_action:$max;outcome:$max;service:$service"
+    && preg_match('/\A[a-z_0-9:;]{1,255}\z/D',$longest)===1,'S9 largest reference fits the Safeharbor v4 alphabet and byte limit');
+foreach (['','Upper','2fix','_fix','fix;job:1','fix-me',"fix\n",'réparer',str_repeat('a',65),12,false,[],null] as $bad) {
+    $refused=false;
+    try { westy_case_log_ref(['alert'=>1,'service'=>$bad]); }
+    catch (InvalidArgumentException $e) { $refused=$e->getMessage()==='case_log_reference'; }
+    s5_check($refused,'S9 malformed service code refused');
+}
 foreach (['seq'=>2,'occurred_at'=>'2026-11-17T11:50:01Z','actor_key'=>'milepost-user:7','kind'=>'finding','summary'=>'Changed.',
     'cause_code'=>'other','evidence_sha256'=>str_repeat('c',64),'milepost_ref'=>'alert:1','customer_visible'=>false] as $key=>$value) {
     s5_check(westy_case_log_hash($vectors['genesis'],array_replace($q['entries'][0],[$key=>$value]))!==$vectors['entry_sha256'][0],'M4 tampered '.$key.' changes hash');

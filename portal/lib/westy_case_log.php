@@ -22,6 +22,11 @@ final class WestyCaseLogTransactionLost extends PDOException
 function westy_case_log_json(mixed $value): string { return json_encode($value, WESTY_CASE_LOG_FLAGS); }
 function westy_case_log_genesis(string $case): string { return hash('sha256', "milepost-westy-case-log-v1\n".$case); }
 
+function westy_case_log_service_valid(mixed $service): bool
+{
+    return is_string($service) && preg_match('/\A[a-z][a-z0-9_]{0,63}\z/D',$service)===1;
+}
+
 function westy_case_log_ref(array $ids): ?string
 {
     $parts=[];
@@ -29,6 +34,10 @@ function westy_case_log_ref(array $ids): ?string
         if (!isset($ids[$key])) continue;
         if (!is_int($ids[$key]) || $ids[$key]<1) throw new InvalidArgumentException('case_log_reference');
         $parts[]=$key.':'.$ids[$key];
+    }
+    if (array_key_exists('service',$ids)) {
+        if (!westy_case_log_service_valid($ids['service'])) throw new InvalidArgumentException('case_log_reference');
+        $parts[]='service:'.$ids['service'];
     }
     $value=implode(';',$parts);
     if (strlen($value)>255) throw new InvalidArgumentException('case_log_reference');
@@ -259,9 +268,9 @@ function westy_case_log_actor(PDO $pdo,array $opts): array
 }
 
 /** The only entries INSERT. The locked case serializes both the tail read and duplicate check. */
-function westy_case_log_step(PDO $pdo,string $caseId,string $stepKey,string $kind,string $summary,array $opts=[]): ?array
+function westy_case_log_step(PDO $pdo,string $caseId,string $stepKey,string $kind,string $summary,array $opts=[],bool $fromSync=false): ?array
 {
-    return westy_case_log_atomic($pdo,'step',static function()use($pdo,$caseId,$stepKey,$kind,$summary,$opts):?array {
+    return westy_case_log_atomic($pdo,'step',static function()use($pdo,$caseId,$stepKey,$kind,$summary,$opts,$fromSync):?array {
         $w=westy_case_log_case($pdo,$caseId,true);
         if (!$w) return null;
         $tid=(int)$w['tenant_id'];
@@ -279,6 +288,9 @@ function westy_case_log_step(PDO $pdo,string $caseId,string $stepKey,string $kin
         westy_case_log_actor_key($entry['actor_key'],$entry['actor_type']);
         $ids=array_intersect_key($opts['evidence_ref']??[],array_flip(['alert','probe','job','repair_execution','ai_action','outcome']));
         $ids['alert']=(int)$w['alert_id'];
+        if ($fromSync && $kind==='verify' && isset($ids['outcome'],$opts['evidence_ref']['service']) && $stepKey==='outcome:'.$ids['outcome']) {
+            $ids['service']=$opts['evidence_ref']['service'];
+        }
         $entry+=['seq'=>$seq,'occurred_at'=>westy_case_log_time($opts['occurred_at']??gmdate('Y-m-d H:i:s')),
             'milepost_ref'=>westy_case_log_ref($ids)];
         $entry['entry_sha256']=westy_case_log_hash($tail['entry_sha256']??westy_case_log_genesis($caseId),$entry);
@@ -396,9 +408,15 @@ function westy_case_log_sync(PDO $pdo,array $w): ?bool
             if (!isset($logged[$attemptKey])) $steps[]=[$r['created_at'],$attemptKey,'action','Reviewed repair attempt recorded.',
                 $actor+['recipe_rule'=>$r['rule_key'],'evidence_ref'=>$refs,'evidence_sha256'=>$r['script_sha256']]];
             if ($newOutcome) {
-                $steps[]=[$r['terminal_at'],$outcomeKey,$r['outcome_state']==='healed'?'verify':'finding',
-                    $r['outcome_state']==='healed'?'Monitoring recorded recovery after the repair.':'Repair monitoring did not record recovery.',
-                    $actor+['recipe_rule'=>$r['rule_key'],'evidence_ref'=>$refs+['outcome'=>(int)$r['automation_run_id']],
+                $healed=$r['outcome_state']==='healed';
+                $refs['outcome']=(int)$r['automation_run_id'];
+                if ($healed) {
+                    $service=westy_repair_recipe($r['rule_key']??'')['service_code']??null;
+                    if (westy_case_log_service_valid($service)) $refs['service']=$service;
+                }
+                $steps[]=[$r['terminal_at'],$outcomeKey,$healed?'verify':'finding',
+                    $healed?'Monitoring recorded recovery after the repair.':'Repair monitoring did not record recovery.',
+                    $actor+['recipe_rule'=>$r['rule_key'],'evidence_ref'=>$refs,
                     'evidence_sha256'=>hash('sha256',westy_case_log_json([(int)$r['automation_run_id'],$r['outcome_state'],$r['reason_code'],$r['terminal_at'],$r['evidence_observed_at']]))]];
             }
         }
@@ -415,7 +433,7 @@ function westy_case_log_sync(PDO $pdo,array $w): ?bool
                 $summary=$probe['hypothesis'].' '.($probe['result_excerpt']??$probe['output']);
                 $opts['evidence_sha256']=hash('sha256',(string)$probe['output']);
             }
-            $entry=westy_case_log_step($pdo,$w['id'],$key,$kind,$summary,$opts+['occurred_at'=>$at]);
+            $entry=westy_case_log_step($pdo,$w['id'],$key,$kind,$summary,$opts+['occurred_at'=>$at],fromSync:true);
             if ($entry===null) return false;
             if ($entry['seq']===501) return true;
             $logged[$key]=true;
