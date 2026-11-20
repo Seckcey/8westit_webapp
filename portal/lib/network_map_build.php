@@ -26,6 +26,7 @@
  * (UTF-8 repair, control and invisible formatting characters removed, length caps) and stays untrusted.
  */
 declare(strict_types=1);
+require_once __DIR__ . '/capabilities.php';
 require_once __DIR__ . '/network_map_types.php';
 require_once __DIR__ . '/snmp_network_topology.php';
 
@@ -196,7 +197,7 @@ function network_map_build(array $in): array
         $os = snmp_topology_text($agent['os_name'] ?? '', 64);
         $add(['id' => 'agent:' . $id, 'kind' => 'agent', 'macs' => array_keys($macs), 'ips' => array_keys($ips),
             'v4' => array_filter($v4), 'name' => $name, 'detail' => $os,
-            'type' => stripos($os, 'server') !== false ? 'server' : 'computer', 'type_rank' => 2,
+            'type' => mp_os_name_is_server($os) ? 'server' : 'computer', 'type_rank' => 2,
             'refs' => ['agent_id' => $id], 'local_ip' => $localIp]);
     }
 

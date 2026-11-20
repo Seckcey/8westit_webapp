@@ -188,6 +188,12 @@ function mp_platform_values(): array
     return ['windows', 'macos', 'linux', 'android', 'unknown'];
 }
 
+/** The network map identifies servers from the OS caption in inventory. */
+function mp_os_name_is_server(string $osName): bool
+{
+    return stripos($osName, 'server') !== false;
+}
+
 /**
  * Normalize a legacy agents.os_name value into the closed platform vocabulary. PURE.
  *

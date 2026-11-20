@@ -214,13 +214,21 @@ function westy_repair_prestate_parse(array $recipe, string $ruleKey, ?string $ou
 }
 
 /** Installed defaults enable supported recipes while preserving explicit restrictions. */
-function westy_repair_recipe_enabled(array $recipe,?PDO $pdo=null): bool
+function westy_repair_recipe_enabled(array $recipe,?PDO $pdo=null,bool $strict=false): bool
 {
+    if ($strict) {
+        $config = cfg('westy_repairs', []);
+        $overrides = $config['recipes'] ?? [];
+        if (!is_array($config) || (array_key_exists('recipes', $config) && !is_array($config['recipes']))
+            || (array_key_exists($recipe['catalog_key'], $overrides) && !is_bool($overrides[$recipe['catalog_key']]))) {
+            throw new UnexpectedValueException('The recipe settings could not be checked.');
+        }
+    }
     if (!westy_repair_recipe_config_allows($recipe, $pdo)) return false;
     if ($pdo === null) return true;
     try { return !westy_recipe_override_disabled($pdo, $recipe['catalog_key']); }
     catch (Throwable $e) {
-        if (function_exists('westy_stop_retryable_database_error') && westy_stop_retryable_database_error($e)) throw $e;
+        if ($strict || (function_exists('westy_stop_retryable_database_error') && westy_stop_retryable_database_error($e))) throw $e;
         return false;
     }
 }
