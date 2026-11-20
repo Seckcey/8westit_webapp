@@ -273,7 +273,8 @@ for (const [label, file, gate, kind] of [
 ]) {
   test(`${label}(): refuses ON before mutating when its master gate is off, and returns a result`, () => {
     const src = file.endsWith('scripts.php') ? SCRIPTS : LIB;
-    const fn = phpFunction(src, label);
+    assert.match(phpFunction(src, label), new RegExp(`return ${kind}_apply_toggle\\(\\$id, \\$on, null\\)`));
+    const fn = phpFunction(src, kind + '_apply_toggle');
 
     // It returns a structured result — never void, never a silent swallow.
     assert.match(src, new RegExp(`function\\s+${label}\\s*\\([^)]*\\)\\s*:\\s*array`),

@@ -758,7 +758,7 @@ function self_healing_v2_claim_context_lock(PDO $pdo, int $jobId, int $agentId):
 }
 
 /** One validated v2 policy or null when this automation intentionally remains legacy. */
-function self_healing_v2_policy_fetch(PDO $pdo, int $automationId): ?array
+function self_healing_v2_policy_fetch(PDO $pdo, int $automationId, bool $current = false): ?array
 {
     if ($automationId <= 0 || !function_exists('tenant_require') || !function_exists('tenant_query')) {
         throw new LogicException('self-healing v2 policy fetch is not tenant-scoped');
@@ -771,7 +771,7 @@ function self_healing_v2_policy_fetch(PDO $pdo, int $automationId): ?array
                 p.tenant_hourly_cap, p.eligible_seen_within_min
            FROM automation_v2_policies p
            JOIN automations a ON a.id = p.automation_id
-          WHERE p.automation_id = ? AND a.tenant_id = ?',
+          WHERE p.automation_id = ? AND a.tenant_id = ?' . ($current && $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR SHARE' : ''),
         [$automationId, $tid]
     )->fetch();
     if (!$row) return null;
@@ -813,11 +813,11 @@ function self_healing_v2_policy_map(PDO $pdo, array $automationIds): array
 }
 
 /** Stable approval/dispatch seam: always attach v2_policy, null means a real legacy row. */
-function self_healing_v2_policy_attach(PDO $pdo, array $automation): array
+function self_healing_v2_policy_attach(PDO $pdo, array $automation, bool $current = false): array
 {
     $id = (int)($automation['id'] ?? 0);
     if ($id <= 0) throw new InvalidArgumentException('self-healing v2 policy attach needs an automation id');
-    $automation[MP_SELF_HEALING_V2_POLICY_KEY] = self_healing_v2_policy_fetch($pdo, $id);
+    $automation[MP_SELF_HEALING_V2_POLICY_KEY] = self_healing_v2_policy_fetch($pdo, $id, $current);
     return $automation;
 }
 

@@ -167,6 +167,7 @@ jobs:
           php portal/tests/script_metric_test.php
           php portal/tests/westy_chat_test.php
           php portal/tests/westy_admin_actions_test.php
+          php portal/tests/westy_admin_enable_test.php
           php portal/tests/automation_standing_test.php
           php portal/tests/westy_failure_test.php
           php portal/tests/westy_failure_dispatch_driver_test.php
@@ -410,6 +411,8 @@ jobs:
           php portal/tests/westy_repair_continuation_mysql_test.php
           php portal/tests/ai_staff_migration_mysql_test.php
           php portal/tests/westy_admin_actions_mysql_test.php
+          php portal/tests/westy_admin_enable_mysql_test.php --standing
+          php portal/tests/westy_admin_enable_mysql_test.php --standing --claim-first
           php portal/tests/automation_standing_mysql_test.php
           for order in reject-dispatch dispatch-reject lower-dispatch dispatch-lower; do
             php portal/tests/automation_standing_dispatch_mysql_test.php --standing "$order"

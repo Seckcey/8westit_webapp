@@ -360,9 +360,9 @@ function policy_admin_create(string $name, string $desc, array $validatedDoc, in
 }
 
 /** Both the scope classification and etag refresh see the same assignment rows. */
-function policy_admin_enabled_scopes(PDO $pdo, int $id): array
+function policy_admin_enabled_scopes(PDO $pdo, int $id, bool $lockRows = true): array
 {
-    $lock = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE';
+    $lock = $lockRows && $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite' ? ' FOR UPDATE' : '';
     return tenant_query($pdo, 'SELECT DISTINCT scope_type, scope_id FROM policy_assignments WHERE policy_id = ? AND is_enabled = 1 AND tenant_id = ?'
         . $lock, [$id, tenant_require()])->fetchAll(PDO::FETCH_ASSOC);
 }

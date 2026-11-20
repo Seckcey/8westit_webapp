@@ -98,14 +98,14 @@ function westy_session_queue_source(PDO $pdo,array $session,?array $queue=null):
  * table is a deployment compatibility state. Missing columns and other errors are not defaults.
  * A null client (a computer assigned to no client) has no row and is never queried.
  */
-function westy_client_policy_row(PDO $pdo,?int $client):array
+function westy_client_policy_row(PDO $pdo,?int $client,bool $lock=true):array
 {
     if($client===null)return ['client_id'=>null,'row'=>null,'installed'=>true];
     try{
         $q=tenant_query($pdo,'SELECT tenant_id,client_id,level_c0,level_c1,level_c2_updates,level_c2,level_c3,level_c4,revision,
             stopped_at,stopped_by,updates_paused_at,updates_paused_until,updates_paused_by,updates_stopped_at,updates_stopped_by,
             updated_by,reason,updated_at FROM client_autonomy_policies WHERE tenant_id=? AND client_id=?'
-            .($pdo->inTransaction()?westy_stop_lock($pdo):''),[tenant_require(),$client]);
+            .($lock&&$pdo->inTransaction()?westy_stop_lock($pdo):''),[tenant_require(),$client]);
         return ['client_id'=>$client,'row'=>$q->fetch(PDO::FETCH_ASSOC)?:null,'installed'=>true];
     }catch(PDOException $e){
         if(westy_stop_retryable_database_error($e))throw $e;

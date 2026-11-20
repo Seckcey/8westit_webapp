@@ -511,6 +511,18 @@ function automation_delete_routed(int $id): array
  */
 function automation_set_enabled(int $id, bool $on): array
 {
+    return automation_apply_toggle($id, $on, null);
+}
+
+/** Caller holds the active tenant lock and owns the ledger, audit and transaction. */
+function automation_enable_locked(PDO $pdo, int $id): array
+{
+    return automation_apply_toggle($id, true, $pdo);
+}
+
+/** Both entry points use one master decision and one protected v2 callback. */
+function automation_apply_toggle(int $id, bool $on, ?PDO $transaction): array
+{
     $d = mp_toggle_decision('automation', $on, automation_enabled());
     if (!$d['ok']) return $d;                       // refused (master gate off) — the row is NOT touched
     if (!$on) return mp_set_row_enabled('automations', $id, false);   // OFF: unconditional containment
@@ -521,14 +533,16 @@ function automation_set_enabled(int $id, bool $on): array
     if (!function_exists('automation_approval_guarded')) {
         return ['ok' => false, 'changed' => false, 'error' => 'Approval status is unavailable, so turning this on is refused.'];
     }
-    return automation_approval_guarded('automation', $id, static function (array $ctx): array {
+    $enable = static function (array $ctx): array {
         $contract = automation_v2_contract($ctx['subject'], $ctx['script']);
         if (empty($contract['ok'])) {
             return ['ok' => false, 'changed' => false, 'reason' => 'malformed',
                     'error' => 'This self-healing rule no longer matches its approved catalog profile, so turning it on is refused.'];
         }
         return mp_set_row_enabled('automations', (int)$ctx['subject']['id'], true);
-    }, true);
+    };
+    if ($transaction !== null) return automation_approval_guarded_locked($transaction, 'automation', $id, $enable);
+    return automation_approval_guarded('automation', $id, $enable, true);
 }
 
 /** Recent automation firings (self-heal activity log), joined for display. Tolerant of a pre-migration DB. */

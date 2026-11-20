@@ -7,9 +7,6 @@ function standing_test_application(PDO $pdo): string
 {
     $GLOBALS['wa_pdo'] = $pdo;
     $root = wa_application();
-    foreach (['script_catalog_pins', 'automation_standing', 'script_run_controls', 'script_run_lifecycle'] as $lib) {
-        if (!copy(dirname(__DIR__) . "/lib/$lib.php", "$root/lib/$lib.php")) throw new RuntimeException('Fixture copy failed');
-    }
     require_once "$root/lib/automation.php";
     require_once "$root/lib/automation_approval.php";
     require_once "$root/lib/ai_staff.php";

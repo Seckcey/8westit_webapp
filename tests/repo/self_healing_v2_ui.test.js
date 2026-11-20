@@ -86,6 +86,9 @@ test('approval cannot bless catalog/profile drift', () => {
   assert.match(locked, /automation_approval_v2_contract_valid\(\$kind, \$subject, \$script\).*return ''/s);
   assert.match(APPROVAL_LIB, /if \(\$table === 'automations'.*self_healing_v2_policy_attach\(\$pdo, \$row\)/s,
     'locked approval context must attach the policy from the same PDO transaction');
+  const joined = phpFunction(APPROVAL_LIB, 'automation_approval_guarded_locked');
+  assert.match(joined, /mp_lock_row\(\$pdo, \$subjTable, \$id, false\).*mp_lock_row\(\$pdo, 'scripts', \$scriptId\).*self_healing_v2_policy_attach\(\$pdo, \$subject, true\).*mp_lock_decisions/s,
+    'joined approval reads the current v2 profile after locking its parent and script');
   assert.match(claim, /\$automation\s*=\s*mp_lock_row\(\$pdo, 'automations', \$automationId\)/);
   assert.match(claim, /\$script\s*=.*mp_lock_row\(\$pdo, 'scripts', \$scriptId\)/s);
   assert.match(claim, /mp_lock_decisions\(\$pdo, 'automation', \$automationId\)/);
@@ -137,9 +140,9 @@ test('runtime stays exact, Windows-only, outcome-bound, and retry-free', () => {
   assert.match(RUNNER, /automation_approval_guarded\('automation', \$aid,[\s\S]*?\}, true\);/,
     'v2 dispatch must acquire the tenant lock before approval/automation/outcome locks');
   const guard = phpFunction(APPROVAL_LIB, 'automation_approval_guarded');
-  assert.ok(guard.indexOf("SELECT status FROM tenants WHERE id=? FOR UPDATE")
-      < guard.indexOf('mp_lock_row($pdo, $subjTable, $id)'),
-    'the guarded tenant-first mode must establish one global lock order');
+  assert.match(guard, /if \(\$lockTenantFirst\)[\s\S]*?SELECT status FROM tenants WHERE id=\? FOR UPDATE[\s\S]*?automation_approval_guarded_locked\(\$pdo, \$kind, \$id, \$protected\)/,
+    'the owner locks the active tenant before handing control to the shared approval gate');
+  assert.match(phpFunction(APPROVAL_LIB, 'automation_approval_guarded_locked'), /mp_lock_row\(\$pdo, \$subjTable, \$id, false\)/);
   assert.match(RUNNER, /automation_matches_agent_snapshot\(\$automation, \$alert, \$agent\)/,
     'v2 scope must be checked against the locked current endpoint snapshot');
   assert.match(RUNNER, /policy_load_assignments\(true\)/,

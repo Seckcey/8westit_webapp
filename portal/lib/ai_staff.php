@@ -406,15 +406,16 @@ function ai_staff_action(PDO $pdo,array $actor,string $phase,string $action,arra
         $record['outcome']??null,json_encode($record['detail']??[],JSON_THROW_ON_ERROR)];
     if($s4){$params[]=$record['effective_level']??null;$params[]=$record['client_policy_rev']??null;}
     if($s4){
-        tenant_query($pdo,'INSERT INTO ai_actions(tenant_id,ai_staff_id,actor_key,on_behalf_of_user_id,case_owner_user_id,actor_user_id,session_id,client_id,agent_id,job_id,execution_generation,script_sha256,phase,action_class,action,outcome,detail,effective_level,client_policy_rev)
+        $insert=tenant_query($pdo,'INSERT INTO ai_actions(tenant_id,ai_staff_id,actor_key,on_behalf_of_user_id,case_owner_user_id,actor_user_id,session_id,client_id,agent_id,job_id,execution_generation,script_sha256,phase,action_class,action,outcome,detail,effective_level,client_policy_rev)
             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',$params);
     }else{
-        tenant_query($pdo,'INSERT INTO ai_actions(tenant_id,ai_staff_id,actor_key,on_behalf_of_user_id,case_owner_user_id,actor_user_id,session_id,client_id,agent_id,job_id,execution_generation,script_sha256,phase,action_class,action,outcome,detail)
+        $insert=tenant_query($pdo,'INSERT INTO ai_actions(tenant_id,ai_staff_id,actor_key,on_behalf_of_user_id,case_owner_user_id,actor_user_id,session_id,client_id,agent_id,job_id,execution_generation,script_sha256,phase,action_class,action,outcome,detail)
             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',$params);
     }
     // A permissive MySQL session can coerce an unknown ENUM to ''. Verify our own insert
     // under its transaction even on a partially migrated installation.
     if($settings){
+        if($insert->rowCount()!==1)throw new AiStaffRefused('settings_class_unavailable');
         $id=(int)$pdo->lastInsertId();
         $stored=tenant_query($pdo,'SELECT action_class FROM ai_actions WHERE tenant_id=? AND id=?',[tenant_require(),$id])->fetchColumn();
         if($stored!==$class)throw new AiStaffRefused('settings_class_unavailable');

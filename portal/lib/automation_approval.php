@@ -769,7 +769,6 @@ function automation_approval_guarded(string $kind, int $id, callable $protected,
     if (!in_array($kind, ['schedule', 'automation'], true) || $id <= 0) {
         return ['ok' => false, 'reason' => 'missing_reference', 'error' => automation_approval_refusal('missing_reference')];
     }
-    $subjTable = $kind === 'schedule' ? 'script_schedules' : 'automations';
     try {
         $pdo = db();
     } catch (Throwable $e) {
@@ -794,40 +793,54 @@ function automation_approval_guarded(string $kind, int $id, callable $protected,
                         'error' => 'The tenant is not active, so this operation was refused.'];
             }
         }
-        $subject = mp_lock_row($pdo, $subjTable, $id);
-        if ($subject === null) { $pdo->rollBack(); return ['ok' => false, 'reason' => 'missing_reference', 'error' => automation_approval_refusal('missing_reference')]; }
-        $scriptId = (int)($subject['script_id'] ?? 0);
-        $script = $scriptId > 0 ? mp_lock_row($pdo, 'scripts', $scriptId) : null;
-        if ($script === null) { $pdo->rollBack(); return ['ok' => false, 'reason' => 'missing_reference', 'error' => automation_approval_refusal('missing_reference')]; }
-        $subjDec = mp_lock_decisions($pdo, $kind, $id);
-        $scrDec  = mp_lock_decisions($pdo, 'script', $scriptId);
-
-        // Recompute BOTH states from the LOCKED rows + decisions (never a detached earlier snapshot).
-        $standing = function_exists('automation_standing_read') ? automation_standing_read($pdo, true) : null;
-        $states = automation_approval_material_states($kind, $subject, $script, $subjDec, $scrDec, $standing);
-        $subjectState = $states['subject_state'];
-        $scriptState = $states['script_state'];
-        if ($subjectState !== MP_APPROVAL_APPROVED || $scriptState !== MP_APPROVAL_APPROVED) {
+        $result = automation_approval_guarded_locked($pdo, $kind, $id, $protected);
+        if (empty($result['ok'])) {
             $pdo->rollBack();
-            $gate = automation_approval_gate($subjectState, $scriptState) + ['subject_state' => $subjectState, 'script_state' => $scriptState];
-            // UX sweep 2026-07-29: replace the generic refusal with one that NAMES the blocking item(s)
-            // (built from the locked rows above) so the operator knows exactly what to approve.
-            $gate['error'] = mp_named_enable_refusal($kind, $subject, $script, $subjectState, $scriptState, (string)($gate['error'] ?? ''));
-            return $gate;
+        } else {
+            $pdo->commit();
         }
-        // Both approved under lock — run the protected mutation INSIDE the transaction.
-        $res = $protected(['pdo' => $pdo, 'subject' => $subject, 'script' => $script]);
-        if (!is_array($res) || empty($res['ok'])) { $pdo->rollBack(); return is_array($res) ? $res : ['ok' => false, 'reason' => 'internal_error']; }
-        $pdo->commit();
-        return $res + ['reason' => $res['reason'] ?? 'approved'] + array_intersect_key($states, ['standing_approval' => true]);
+        return $result;
     } catch (Throwable $e) {
         try { if ($pdo->inTransaction()) $pdo->rollBack(); } catch (Throwable $e2) { /* connection lost */ }
         return ['ok' => false, 'reason' => 'internal_error', 'error' => automation_approval_refusal('storage_unavailable')];
     }
 }
 
+/** Join the request transaction. The caller owns the tenant lock and must roll back a refusal or exception. */
+function automation_approval_guarded_locked(PDO $pdo, string $kind, int $id, callable $protected): array
+{
+    if (!$pdo->inTransaction() || $pdo !== db()) throw new LogicException('Approval requires the active request transaction');
+    $missing = ['ok' => false, 'reason' => 'missing_reference', 'error' => automation_approval_refusal('missing_reference')];
+    if (!in_array($kind, ['schedule', 'automation'], true) || $id <= 0) return $missing;
+    $subjTable = $kind === 'schedule' ? 'script_schedules' : 'automations';
+    $subject = mp_lock_row($pdo, $subjTable, $id, false);
+    if ($subject === null) return $missing;
+    $scriptId = (int)($subject['script_id'] ?? 0);
+    $script = $scriptId > 0 ? mp_lock_row($pdo, 'scripts', $scriptId) : null;
+    if ($script === null) return $missing;
+    // Read the profile from current material even if the caller already owns an MVCC snapshot.
+    // Parent then script then profile also matches the editor when a missing profile range is locked.
+    if ($kind === 'automation' && function_exists('self_healing_v2_policy_attach')) {
+        $subject = self_healing_v2_policy_attach($pdo, $subject, true);
+    }
+    $subjDec = mp_lock_decisions($pdo, $kind, $id);
+    $scrDec  = mp_lock_decisions($pdo, 'script', $scriptId);
+    $standing = function_exists('automation_standing_read') ? automation_standing_read($pdo, true) : null;
+    $states = automation_approval_material_states($kind, $subject, $script, $subjDec, $scrDec, $standing);
+    $subjectState = $states['subject_state'];
+    $scriptState = $states['script_state'];
+    if ($subjectState !== MP_APPROVAL_APPROVED || $scriptState !== MP_APPROVAL_APPROVED) {
+        $gate = automation_approval_gate($subjectState, $scriptState) + ['subject_state' => $subjectState, 'script_state' => $scriptState];
+        $gate['error'] = mp_named_enable_refusal($kind, $subject, $script, $subjectState, $scriptState, (string)$gate['error']);
+        return $gate;
+    }
+    $res = $protected(['pdo' => $pdo, 'subject' => $subject, 'script' => $script]);
+    if (!is_array($res) || empty($res['ok'])) return is_array($res) ? $res : ['ok' => false, 'reason' => 'internal_error'];
+    return $res + ['reason' => 'approved'] + array_intersect_key($states, ['standing_approval' => true]);
+}
+
 /** Lock ONE row FOR UPDATE (whitelisted table). Returns the locked row, or null if absent. Must run in a txn. */
-function mp_lock_row(PDO $pdo, string $table, int $id): ?array
+function mp_lock_row(PDO $pdo, string $table, int $id, bool $attachPolicy = true): ?array
 {
     if ($id <= 0) return null;
     // Literal statements, not "FROM $table": an interpolated table name is invisible to both
@@ -842,7 +855,7 @@ function mp_lock_row(PDO $pdo, string $table, int $id): ?array
     if ($st === null) return null;
     $st->execute([$id, tenant_require()]);
     $row = $st->fetch() ?: null;
-    if ($table === 'automations' && is_array($row) && function_exists('self_healing_v2_policy_attach')) {
+    if ($table === 'automations' && $attachPolicy && is_array($row) && function_exists('self_healing_v2_policy_attach')) {
         // All application policy mutations lock this parent row first, so the attached policy cannot change
         // between approval verification and the protected enable/dispatch callback.
         $row = self_healing_v2_policy_attach($pdo, $row);
