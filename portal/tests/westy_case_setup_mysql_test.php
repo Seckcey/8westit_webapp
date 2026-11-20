@@ -54,8 +54,6 @@ $p->prepare("UPDATE alerts SET rule_key=?,metric_key='svc_running',instance='Aud
 $p->exec("UPDATE policies SET doc_json=JSON_SET(doc_json,'$.monitor_services',JSON_ARRAY('Spooler','Audiosrv')) WHERE id=1");
 $q = repair_test_selected_queue($p,$customer,1,$rule,'Synthetic audio alert');
 $p->exec("UPDATE client_autonomy_policies SET level_c1='auto',revision=4,reason='Synthetic test choice' WHERE tenant_id=1 AND client_id=1");
-$p->exec("INSERT INTO client_autonomy_consents(tenant_id,client_id,signer_name,classes,document_sha256,effective_at,recorded_by,recorded_at)
-    VALUES(1,1,'Fixture signer',JSON_ARRAY('C1'),REPEAT('1',64),UTC_TIMESTAMP()-INTERVAL 1 DAY,1,UTC_TIMESTAMP())");
 $createCase = static function (int $n) use ($p,$customer,$q,$rule): array {
     $id = westy_workflow_uuid();
     $p->prepare("INSERT INTO alerts(id,agent_id,rule_key,metric_key,instance,severity,status,compare_op,threshold,opened_at)

@@ -226,19 +226,6 @@ final class WestyCaseSetup
         return $logged === false ? $plan : null;
     }
 
-    private static function consent(PDO $pdo, int $client): bool
-    {
-        $now = gmdate('Y-m-d H:i:s');
-        $rows = tenant_query($pdo, 'SELECT classes FROM client_autonomy_consents WHERE tenant_id=? AND client_id=?
-            AND revoked_at IS NULL AND effective_at<=? AND (expires_at IS NULL OR expires_at>?)'.ai_staff_share_lock($pdo),
-            [tenant_require(),$client,$now,$now]);
-        foreach ($rows->fetchAll(PDO::FETCH_COLUMN) as $json) {
-            $classes = json_decode($json, true, 8, JSON_THROW_ON_ERROR);
-            if (is_array($classes) && array_is_list($classes) && in_array('C1', $classes, true)) return true;
-        }
-        return false;
-    }
-
     private static function staff(PDO $pdo, array $case): array
     {
         if (!westy_repair_enabled()) throw new WestySettingsRefused('repair_disabled','Automatic repair setup is stopped.');
@@ -297,9 +284,8 @@ final class WestyCaseSetup
             throw new WestySettingsRefused('policy_restricted','The current Westy policy does not allow this repair.');
         }
         $effective = westy_autonomy_effective($pdo, $case, 'C1', $recipe);
-        if ($effective['client_id'] !== (int)$case['client_id'] || !in_array($effective['level'], ['auto_notify','auto'], true)
-            || !self::consent($pdo, (int)$case['client_id'])) {
-            throw new WestySettingsRefused('client_authority','This setup needs current client permission and consent for this kind of repair.');
+        if ($effective['client_id'] !== (int)$case['client_id'] || !in_array($effective['level'], ['auto_notify','auto'], true)) {
+            throw new WestySettingsRefused('client_authority','The client settings must allow automatic repairs before Westy can set up this fix.');
         }
         if ($step === WestySetupStep::Enable && $effective['level'] !== 'auto') {
             throw new WestySettingsRefused('notify_only','This client requires notice before Westy can turn it on. Review it in Scripts and fixes.');

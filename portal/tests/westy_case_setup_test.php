@@ -46,20 +46,17 @@ $p->exec("ALTER TABLE tenants ADD slug TEXT DEFAULT '8west';
         evidence_sha256 TEXT,customer_visible INT,entry_sha256 TEXT,UNIQUE(tenant_id,case_id,step_key),UNIQUE(tenant_id,case_id,seq));
     CREATE TABLE westy_case_log_outbox(tenant_id INT,payload TEXT);
     CREATE TABLE westy_diag_probes(id INTEGER PRIMARY KEY,session_id INT,script TEXT,result_excerpt TEXT,explanation TEXT);
-    CREATE TABLE jobs(id INTEGER PRIMARY KEY,agent_id INT,output TEXT);
-    CREATE TABLE client_autonomy_consents(tenant_id INT,client_id INT,classes TEXT,effective_at TEXT,expires_at TEXT,revoked_at TEXT);
+    CREATE TABLE jobs AS SELECT 1 AS id,102 AS agent_id,'' AS output;
     CREATE TABLE automation_standing_policy(tenant_id INT PRIMARY KEY,revision INT,enabled INT,max_risk TEXT,set_by_user_id INT,set_at TEXT);
     CREATE TABLE managed_customer_identity_bindings(tenant_id INT,suite_customer_id TEXT);
     CREATE TABLE managed_customer_outbox(tenant_id INT,suite_customer_id TEXT,source_version INT,status TEXT,delivered_at TEXT);
     CREATE TABLE managed_customer_identity_outbox(tenant_id INT,suite_customer_id TEXT,source_version INT,status TEXT,delivered_at TEXT);
     INSERT INTO automation_standing_policy VALUES(1,5,1,'medium',1,CURRENT_TIMESTAMP);
-    INSERT INTO client_autonomy_consents VALUES(1,10,'[\"C1\"]','2020-01-01',NULL,NULL);
     UPDATE client_autonomy_policies SET level_c0='auto_notify',level_c1='auto',level_c2_updates='auto_notify',
         level_c2='propose',level_c3='propose',level_c4='propose',revision=6 WHERE client_id=10;
     INSERT INTO westy_automatic_queue_origins VALUES(1,'q',1);
     INSERT INTO westy_alert_queues VALUES('q',1,4,1,1,'running');
-    INSERT INTO westy_diag_probes VALUES(1,21,'','','');
-    INSERT INTO jobs VALUES(1,102,'');");
+    INSERT INTO westy_diag_probes VALUES(1,21,'','','');");
 $p->prepare('UPDATE clients SET suite_customer_id=? WHERE id=10')->execute([SETUP_CUSTOMER]);
 $p->prepare("INSERT INTO managed_customer_identity_bindings VALUES(1,?)")->execute([SETUP_CUSTOMER]);
 foreach (['managed_customer_outbox','managed_customer_identity_outbox'] as $table) {
@@ -207,15 +204,11 @@ $setRule = static function (string $rule) use ($p): void {
 foreach (['off','propose'] as $level) {
     $reset();
     $p->prepare('UPDATE client_autonomy_policies SET level_c1=? WHERE client_id=10')->execute([$level]);
-    $onlyNote('import','permission');
+    $onlyNote('import','allow automatic repairs');
+    wa_check($p->query('SELECT COUNT(*) FROM scripts WHERE catalog_key IS NOT NULL')->fetchColumn() === 0,
+        'C1 '.$level.' leaves the fix library unchanged');
 }
 foreach ([
-    'consent missing'=>"DELETE FROM client_autonomy_consents",
-    'consent expired'=>"UPDATE client_autonomy_consents SET expires_at='2020-02-01'",
-    'consent future'=>"UPDATE client_autonomy_consents SET effective_at='2999-01-01'",
-    'consent revoked'=>"UPDATE client_autonomy_consents SET revoked_at=CURRENT_TIMESTAMP",
-    'consent for another class'=>"UPDATE client_autonomy_consents SET classes='[\"C0\"]'",
-    'consent for another client'=>"UPDATE client_autonomy_consents SET client_id=11",
     'sponsor withdrawn'=>"UPDATE westy_tenant_sponsors SET revoked_at=CURRENT_TIMESTAMP",
     'legacy unqueued case'=>"DELETE FROM westy_alert_queue_items",
     'saved diagnostic route'=>"UPDATE westy_alert_queue_items SET rule_key='agent_update_stalled'",
@@ -269,7 +262,7 @@ foreach ([
         $caps = westy_policy_defaults(); $caps['low_risk_actions'] = false;
         $p->prepare('INSERT INTO westy_tenant_policies VALUES(1,1,?)')->execute([json_encode($caps,JSON_THROW_ON_ERROR)]);
     },
-    'revoked between reads'=>static fn()=>$p->exec('UPDATE client_autonomy_consents SET revoked_at=CURRENT_TIMESTAMP'),
+    'client level lowered between reads'=>static fn()=>$p->exec("UPDATE client_autonomy_policies SET level_c1='propose' WHERE client_id=10"),
 ] as $label=>$edit) {
     $reset(); $p->beforeTransaction = $edit;
     $onlyNote('import');
@@ -538,7 +531,7 @@ $p->exec("UPDATE westy_alert_workflows SET pending_payload=NULL,remote_state='re
     UPDATE client_autonomy_policies SET level_c1='auto_notify' WHERE client_id=10");
 wa_check($monitor() && $ledger()[0]['effective_level'] === 'auto_notify','resolved workflow permits monitoring at the notice level');
 foreach (['sponsor'=>"UPDATE westy_tenant_sponsors SET revoked_at=CURRENT_TIMESTAMP",
-    'client level'=>"UPDATE client_autonomy_policies SET level_c1='propose'", 'consent'=>'DELETE FROM client_autonomy_consents',
+    'client level'=>"UPDATE client_autonomy_policies SET level_c1='propose' WHERE client_id=10",
     'queue item'=>'DELETE FROM westy_alert_queue_items'] as $control=>$sql) {
     $reset(); $verified(); $assign(1); $p->exec($sql);
     $onlyNote('monitor','add it in the policy editor',$monitor);
