@@ -29,15 +29,15 @@ require_once __DIR__ . '/tenancy.php';   // Phase 7 / T-1: the scoping seam
  * treated as null (fail closed — storage unavailable, never "unreviewed"). Each returned item is
  * ['id'=>int,'name'=>string,'state'=>string,'label'=>string] — safe for presentation (no body/fingerprint).
  */
-function automation_rollup_script_items(array $scripts, array $decisionsById): array
+function automation_rollup_script_items(array $scripts, array $decisionsById, ?array $standing = null): array
 {
     $items = [];
     foreach ($scripts as $s) {
         if (!is_array($s)) continue;
         $id    = (int)($s['id'] ?? 0);
-        $state = automation_approval_script_state($s, $decisionsById[$id] ?? null);
+        $state = automation_approval_script_state($s, $decisionsById[$id] ?? null, $standing, $source);
         $items[] = ['id' => $id, 'name' => (string)($s['name'] ?? ''), 'state' => $state,
-                    'label' => automation_approval_label($state)];
+                    'label' => automation_approval_label($state, $source)];
     }
     return $items;
 }
@@ -50,7 +50,7 @@ function automation_rollup_script_items(array $scripts, array $decisionsById): a
  * missing_reference. $subjectDecisionsById / $scriptDecisionsById map id => decision list or null (storage
  * unavailable; a missing key is treated as null — fail closed). Items carry only id/name/state/label.
  */
-function automation_rollup_subject_items(string $kind, array $subjects, array $scriptsById, array $subjectDecisionsById, array $scriptDecisionsById): array
+function automation_rollup_subject_items(string $kind, array $subjects, array $scriptsById, array $subjectDecisionsById, array $scriptDecisionsById, ?array $standing = null): array
 {
     if (!in_array($kind, ['schedule', 'automation'], true)) return [];
     $items = [];
@@ -59,11 +59,15 @@ function automation_rollup_subject_items(string $kind, array $subjects, array $s
         $id       = (int)($sub['id'] ?? 0);
         $scriptId = (int)($sub['script_id'] ?? 0);
         $script   = $scriptsById[$scriptId] ?? null;
-        $subjState = automation_approval_subject_state($kind, $sub, $script, $subjectDecisionsById[$id] ?? null);
-        $scrState  = automation_approval_script_state($script, $scriptDecisionsById[$scriptId] ?? null);
+        $scriptDecisions = $scriptDecisionsById[$scriptId] ?? null;
+        $subjState = automation_approval_subject_state($kind, $sub, $script, $subjectDecisionsById[$id] ?? null, $standing, $itemSource, $scriptDecisions);
+        $scrState  = automation_approval_script_state($script, $scriptDecisions, $standing, $scriptSource);
         $state     = automation_approval_effective_state($subjState, $scrState);
-        $items[] = ['id' => $id, 'name' => (string)($sub['name'] ?? ''), 'state' => $state,
-                    'label' => automation_approval_label($state)];
+        $label = automation_approval_label($state, $itemSource === 'standing' ? $itemSource : $scriptSource);
+        if ($state === MP_APPROVAL_APPROVED && $itemSource !== $scriptSource) {
+            $label .= $scriptSource === 'standing' ? ' (script only)' : ' (fix only)';
+        }
+        $items[] = ['id' => $id, 'name' => (string)($sub['name'] ?? ''), 'state' => $state, 'label' => $label];
     }
     return $items;
 }
@@ -90,6 +94,16 @@ function automation_rollup_counts(array $items): array
         $orderedStates[$st] = $n;
         $orderedLabels[automation_approval_label($st)] = ($orderedLabels[automation_approval_label($st)] ?? 0) + $n;
     }
+    $policyLabel = automation_approval_label(MP_APPROVAL_APPROVED, 'standing');
+    $personLabel = automation_approval_label(MP_APPROVAL_APPROVED);
+    $displayCounts = array_count_values(array_column($items, 'label'));
+    foreach ([$policyLabel, $policyLabel . ' (script only)', $policyLabel . ' (fix only)'] as $label) {
+        $covered = $displayCounts[$label] ?? 0;
+        if ($covered === 0) continue;
+        $orderedLabels[$personLabel] -= $covered;
+        if (!$orderedLabels[$personLabel]) unset($orderedLabels[$personLabel]);
+        $orderedLabels[$label] = $covered;
+    }
     return ['total' => count($items), 'states' => $orderedStates, 'labels' => $orderedLabels];
 }
 
@@ -110,6 +124,9 @@ function automation_rollup_load(): ?array
         $scripts    = tenant_query($pdo, 'SELECT * FROM scripts WHERE tenant_id IS NULL OR tenant_id = ?', [$tid])->fetchAll();
         $schedules  = tenant_query($pdo, 'SELECT * FROM script_schedules WHERE tenant_id = ?', [$tid])->fetchAll();
         $automations = tenant_query($pdo, 'SELECT * FROM automations WHERE tenant_id = ?', [$tid])->fetchAll();
+        $standing = automation_approval_display_policy();
+        $enabled = $standing !== null && automation_standing_ceiling($standing) !== null;
+        if ($enabled) $automations = self_healing_v2_policy_attach_many($pdo, $automations);
         // Only what the state layer needs — never the operator note.
         $decRows    = tenant_query($pdo, 'SELECT id, subject_type, subject_id, fingerprint, decision FROM automation_approval_decisions WHERE tenant_id = ? ORDER BY id', [$tid])->fetchAll();
     } catch (TenantScopeMissing|TenantNotScoped $e) {
@@ -122,6 +139,12 @@ function automation_rollup_load(): ?array
     }
 
     $decisions = ['script' => [], 'schedule' => [], 'automation' => []];
+    if ($enabled) {
+        // The full decision query succeeded. An empty range is an unreviewed item eligible for evaluation.
+        foreach (['script' => $scripts, 'schedule' => $schedules, 'automation' => $automations] as $kind => $rows) {
+            $decisions[$kind] = array_fill_keys(array_column($rows, 'id'), []);
+        }
+    }
     foreach ($decRows as $d) {
         $type = (string)($d['subject_type'] ?? '');
         if (!isset($decisions[$type])) continue;
@@ -132,9 +155,9 @@ function automation_rollup_load(): ?array
     foreach ($scripts as $s) { $scriptsById[(int)($s['id'] ?? 0)] = $s; }
 
     $kinds = [];
-    $kinds['script'] = automation_rollup_script_items($scripts, $decisions['script']);
+    $kinds['script'] = automation_rollup_script_items($scripts, $decisions['script'], $standing);
     foreach (['schedule' => $schedules, 'automation' => $automations] as $kind => $rows) {
-        $kinds[$kind] = automation_rollup_subject_items($kind, $rows, $scriptsById, $decisions[$kind], $decisions['script']);
+        $kinds[$kind] = automation_rollup_subject_items($kind, $rows, $scriptsById, $decisions[$kind], $decisions['script'], $standing);
     }
 
     $out = [];

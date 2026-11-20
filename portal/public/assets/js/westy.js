@@ -527,6 +527,7 @@
       (isSchedule ? 'Scheduled task: ' : isAutomation ? 'Alert-triggered fix: ' : isAlertRule ? 'Alert rule: ' : 'Policy: ') + (prop.name || '')));
     if ((isSchedule || isAutomation) && prop.script_label) {
       card.appendChild(cardLine('westy-card-scopes', 'Runs: ' + prop.script_label));
+      if (prop.approval_label) card.appendChild(cardLine('westy-card-scopes', prop.approval_label));
     }
     if (isAutomation && prop.automation) {
       var when = 'When: an alert matching "' + (prop.automation.match_rule || '') + '" fires'
@@ -656,7 +657,7 @@
   input.addEventListener('keydown', function (ev) {
     if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
       ev.preventDefault();
-      form.requestSubmit();
+      form.requestSubmit ? form.requestSubmit() : sendBtn.click();
     }
   });
 

@@ -16,7 +16,10 @@ test('Westy settings code cannot record or perform a guarded approval', () => {
     if (visited.has(name)) return;
     visited.add(name);
     const src = read('portal/lib/' + name);
-    assert.doesNotMatch(src, /automation_approval_(?:record|guarded)\s*\(|automation_approval_decisions/i, name);
+    assert.doesNotMatch(src, /automation_approval_(?:record|guarded(?:_locked)?)\s*\(|automation_standing_set_by_admin\s*\(|automation_approval_decisions/i, name);
+    // PR 1 turns items off through these two literal calls. Enables must go through the locked page writers.
+    const withoutOff = src.replace(/\b(?:automation|schedule)_set_enabled\s*\(\s*\$id\s*,\s*false\s*\)/gi, '');
+    assert.doesNotMatch(withoutOff, /\b(?:mp_set_row_enabled|(?:automation|schedule)_set_enabled)\s*\(/i, name);
     // Find PHP keywords outside strings and comments, then check the literal path in the original.
     const code = src.replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, m => ' '.repeat(m.length));
     for (const token of code.matchAll(/\b(?:require|include)(?:_once)?\b/g)) {
@@ -27,6 +30,7 @@ test('Westy settings code cannot record or perform a guarded approval', () => {
   }
   check('westy_admin_actions.php');
   check('westy_admin_chat.php');
+  assert.doesNotMatch(read('portal/lib/automation_standing.php'), /automation_approval_record\s*\(|automation_approval_decisions/i);
 });
 
 test('only the confirmed chat path calls the settings runner', () => {
@@ -37,6 +41,9 @@ test('only the confirmed chat path calls the settings runner', () => {
       if (entry.isDirectory()) { visit(rel); continue; }
       if (!entry.name.endsWith('.php') || entry.name === 'config.php') continue;
       const src = read(rel);
+      if (rel !== 'portal/lib/automation_standing.php' && rel !== 'portal/public/automation_approvals.php') {
+        assert.doesNotMatch(src, /\bautomation_standing_set_by_admin\s*\(/i, rel);
+      }
       for (const match of src.matchAll(/\bwesty_admin_(action_run|chat_action)\s*\(/g)) {
         if (!/\bfunction\s+$/.test(src.slice(0,match.index))) uses.push([rel,match[1]]);
       }

@@ -59,7 +59,32 @@ const MP_APPROVAL_MISSING_REFERENCE = 'missing_reference';
 const MP_APPROVAL_AI_REVIEW = 'ai_review_required';
 const MP_APPROVAL_STORAGE = 'storage_unavailable';
 const MP_APPROVAL_MALFORMED = 'malformed';
-function automation_approval_label(string $state): string {
+function automation_approval_display_policy(): ?array { return $GLOBALS['fx']['policy'] ?? null; }
+function automation_standing_ceiling(?array $policy): ?string { return empty($policy['enabled']) ? null : $policy['max_risk']; }
+function automation_standing_wider_choices(?array $policy): array {
+    return match (automation_standing_ceiling($policy)) { 'medium' => [], 'low' => ['medium'], default => ['low','medium'] };
+}
+function automation_standing_starting_items(object $pdo, ?array $policy, array $choices): array {
+    if (!empty($GLOBALS['fx']['preview_unavailable'])) throw new PDOException('synthetic preview failure');
+    return array_intersect_key($GLOBALS['fx']['starts'] ?? [], array_flip($choices));
+}
+function automation_standing_set_by_admin(object $pdo, string $choice, int $revision, bool $tick, ?string $ids): array {
+    $GLOBALS['save'] = [$choice, $revision, $tick, $ids];
+    return ['ok'=>true];
+}
+function db(): object { return new stdClass; }
+function tenant_require(): int { return 1; }
+function tenant_query(object $pdo,string $sql,array $params): object {
+    if ($params !== [1,7] || !str_contains($sql,'SELECT username FROM users WHERE tenant_id=? AND id=?')) throw new LogicException('Unexpected setter lookup');
+    return new class { public function fetchColumn(): string { return 'Synthetic administrator'; } };
+}
+function automation_standing_approval_source(string $state, string $kind, ?array $subject, array $script, array $policy, ?array $history): ?string {
+    if ($state !== 'unreviewed' || $kind !== 'script' || $history === null || ($history && $history[0]['decision'] !== 'approved')) return null;
+    $covered = ($script['fixture_risk'] ?? '') === 'low' || (($script['fixture_risk'] ?? '') === 'medium' && $policy['max_risk'] === 'medium');
+    return $covered ? 'standing' : null;
+}
+function automation_approval_label(string $state, ?string $source=null): string {
+    if ($state === 'approved' && $source === 'standing') return 'Approved by the built-in scripts policy';
     return ['approved' => 'Approved', 'rejected' => 'Rejected', 'unreviewed' => 'Not reviewed', 'stale' => 'Changed since approval',
             'missing_reference' => 'Reference missing', 'ai_review_required' => 'AI review required',
             'storage_unavailable' => 'Approval status unavailable', 'malformed' => 'Cannot be validated'][$state] ?? 'Unknown';
@@ -80,7 +105,8 @@ function automation_approval_review_context(string $kind, int $id): array {
     $scriptState = $script === null ? 'missing_reference' : (string)$script['state'];
     return ['ok' => true, 'kind' => $kind, 'id' => $id, 'subject' => $row, 'script' => $script, 'fingerprint' => (string)$row['fp'],
             'subject_state' => (string)$row['state'], 'script_state' => $scriptState,
-            'effective_state' => automation_approval_effective_state((string)$row['state'], $scriptState), 'history' => $row['history'] ?? []];
+            'effective_state' => automation_approval_effective_state((string)$row['state'], $scriptState), 'history' => $row['history'] ?? []]
+        + array_intersect_key($row, ['standing_approval'=>true, 'policy_note'=>true, 'rejection_note'=>true]);
 }
 function automation_approval_record(...$args): array { throw new LogicException('This test never posts a decision'); }
 function mp_approval_success_flash(...$args): string { return ''; }
@@ -112,9 +138,10 @@ $GLOBALS['fx'] = $input['fx']; $GLOBALS['context_calls'] = []; $GLOBALS['title']
 foreach (['script', 'schedule', 'automation'] as $k) {   // JSON turns integer keys into strings and back
     $GLOBALS['fx'][$k] = array_combine(array_map('intval', array_keys($GLOBALS['fx'][$k])), array_values($GLOBALS['fx'][$k])) ?: [];
 }
-$_GET = $input['get']; $_SERVER['REQUEST_METHOD'] = 'GET'; $_SESSION = [];
+$_GET = $input['get']; $_POST = $input['post'] ?? []; $_SERVER['REQUEST_METHOD'] = $_POST ? 'POST' : 'GET'; $_SESSION = [];
 register_shutdown_function(static function (): void {
-    echo "\n__TEST_STATE__" . json_encode(['title' => $GLOBALS['title'], 'tokens' => $_SESSION['mp_review_tokens'] ?? [], 'context_calls' => $GLOBALS['context_calls']]);
+    echo "\n__TEST_STATE__" . json_encode(['title' => $GLOBALS['title'], 'tokens' => $_SESSION['mp_review_tokens'] ?? [], 'context_calls' => $GLOBALS['context_calls'],
+        'save' => $GLOBALS['save'] ?? null]);
 });
 require __DIR__ . '/public/automation_approvals.php';
 PHP);
@@ -146,8 +173,8 @@ $fx = [
     ],
 ];
 /** @param array<string,mixed> $get */
-$run = static function (array $get = [], ?array $fixture = null) use ($root, $fx): array {
-    $arg = json_encode(['get' => $get, 'fx' => $fixture ?? $fx], JSON_THROW_ON_ERROR);
+$run = static function (array $get = [], ?array $fixture = null, array $post = []) use ($root, $fx): array {
+    $arg = json_encode(['get' => $get, 'fx' => $fixture ?? $fx, 'post' => $post], JSON_THROW_ON_ERROR);
     $pipes = [];
     $proc = proc_open([PHP_BINARY, $root . '/run.php'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
     if (!is_resource($proc)) throw new RuntimeException('Child process unavailable');
@@ -164,7 +191,7 @@ $forms = static function (string $html): array {
         $field = static fn (string $name): string => preg_match('/name="' . $name . '" value="([^"]*)"/', $f, $x) === 1 ? $x[1] : '';
         return ['action' => $field('action'), 'type' => $field('subject_type'), 'id' => $field('subject_id'), 'token' => $field('review_token'),
                 'csrf' => $field('csrf'), 'note' => preg_match('/<input name="note"/', $f) === 1, 'required' => str_contains($f, '<input name="note" maxlength="500" required>')];
-    }, $m[1]);
+    }, array_values(array_filter($m[1], static fn(string $f): bool => !str_contains($f, 'value="save_builtin_policy"'))));
 };
 /** One card or row, by its anchor. */
 $item = static function (string $html, string $anchor): string {
@@ -178,6 +205,8 @@ $tabOn = static fn (string $html): string => preg_match('/<a class="seg-btn is-o
 /* ── Waiting for you: the default view. ── */
 $r = $run();
 $h = $r['html'];
+inbox_check(substr_count($h, 'value="save_builtin_policy"') === 1 && str_contains($h, 'name="coverage" value="off" checked')
+    && str_contains($h, 'name="policy_revision" value="0"'), 'one separate policy form starts Off at revision zero');
 inbox_check($r['title'] === 'Automation Approvals' && str_contains($h, '<h1>Automation Approvals</h1>'), 'The page keeps its name');
 inbox_check(str_contains($h, '<div class="page-head"><div class="page-head-copy"><nav class="mp-crumbs" aria-label="Breadcrumb"><ol><li><a href="automation.php">Scripts and fixes</a></li></ol></nav><h1>Automation Approvals</h1><p class="page-sub">Nothing runs by itself until someone approves the exact version shown here.')
     && substr_count($h, 'Back to Scripts and fixes') <= 1,
@@ -322,4 +351,61 @@ $mine = array_values(array_filter($f, static fn (array $x): bool => $x['type'] =
 inbox_check(count($mine) === 2 && isset($r['tokens'][$mine[0]['token']]) && $r['tokens'][$mine[0]['token']]['id'] === 304, 'and it has its two forms and a token that is in the store');
 inbox_check(substr_count($h, '<article class="ap-card') === 200 && count($r['tokens']) === 200, 'The page still renders no more cards than the store keeps');
 
+$active = $fx;
+$active['policy'] = ['tenant_id'=>1,'enabled'=>1,'max_risk'=>'medium','revision'=>8,'set_by_user_id'=>7,'set_at'=>'2026-11-19 12:30:00'];
+$active['script'][1]['fixture_risk'] = 'medium';
+$active['script'][1]['state'] = 'approved';
+$active['script'][1]['standing_approval'] = ['item'=>'standing','script'=>'standing','revision'=>8];
+$active['script'][3]['fixture_risk'] = 'low';
+$h = $run(['tab'=>'approved'], $active)['html'];
+inbox_check(str_contains($h, 'name="coverage" value="medium" checked') && str_contains($h, 'name="policy_revision" value="8"')
+    && str_contains($h, 'Last set by Synthetic administrator on 2026-11-19 12:30:00 UTC.'), 'Card shows current risk, revision and the human who set it');
+foreach (['0 scripts','1 script','2 scripts'] as $number) {
+    inbox_check(str_contains($h,$number.' covered in your library'), 'Actual library preview shows '.$number);
+}
+$policyRow = $item($h,'script-1');
+$personalRow = $item($h,'script-3');
+inbox_check(str_contains($h, 'whether it applies to every device or to one client'), 'policy card explains coverage for both scopes');
+inbox_check(str_contains($policyRow,'Approved by the built-in scripts policy') && !str_contains($policyRow,'Synthetic administrator')
+    && substr_count($h,'Synthetic administrator')===1, 'Policy approval identifies its source and never attributes the item to the setter');
+inbox_check(!str_contains($personalRow,'built-in scripts policy') && str_contains($personalRow,'2 days ago'), 'Personal approval keeps its own evidence');
+inbox_check(substr_count($h, 'No item that is switched on would start running.') === 3
+    && !str_contains($h, 'name="confirm_running['), 'no starting items means a plain message and no tick box for each choice');
+$blocked = $active;
+$rejectionNote = 'A person rejected an earlier version, so the built-in scripts policy does not apply. Approve the current version to use it.';
+$blocked['script'][1]['state'] = 'stale';
+unset($blocked['script'][1]['standing_approval']);
+$blocked['script'][1]['history'] = [['id'=>17, 'fingerprint'=>str_repeat('b',64), 'decision'=>'rejected', 'note'=>'', 'decided_at'=>'2026-11-18 12:00:00']];
+$blocked['script'][1]['rejection_note'] = $blocked['automation'][1]['rejection_note'] = $rejectionNote;
+$h = $run([], $blocked)['html'];
+inbox_check(str_contains($item($h, 'script-1'), $rejectionNote) && str_contains($item($h, 'automation-1'), $rejectionNote),
+    'both waiting approval cards show why a person must approve the current version');
+inbox_check(substr_count($h, '1 script covered in your library') === 2, 'the rejected medium copy is excluded from the library count');
+$starts = $fx;
+$names = ['a20'=>'Restart <spooler>', 's20'=>'Nightly <cleanup>'];
+foreach (range(21, 30) as $id) $names['s' . $id] = 'Nightly task ' . $id;
+$starts['starts'] = ['low'=>['s20'=>$names['s20']], 'medium'=>$names];
+$h = $run([], $starts)['html'];
+inbox_check(substr_count($h, 'No item that is switched on would start running.') === 1
+    && !str_contains($h, 'name="confirm_running[off]"'), 'Off has no tick when both broader choices have starts');
+inbox_check(str_contains($h, 'I understand that 1 item that is switched on will start running.')
+    && str_contains($h, 'name="confirm_running[low]" value="1">'), 'one scheduled task gets the singular sentence and an unchecked choice-specific tick');
+preg_match('/<ul id="policy-starts-medium">(.*?)<\/ul>/s', $h, $list);
+preg_match_all('/<li>(.*?)<\/li>/', $list[1] ?? '', $rows);
+$expectedNames = ['Fix: Restart &lt;spooler&gt;', 'Scheduled task: Nightly &lt;cleanup&gt;'];
+foreach (range(21, 28) as $id) $expectedNames[] = 'Scheduled task: Nightly task ' . $id;
+inbox_check(str_contains($h, 'I understand that 12 items that are switched on will start running.')
+    && $rows[1] === [...$expectedNames, 'and 2 more'], 'one medium list names and escapes the first ten items by kind, then reports the remaining count');
+$csv = implode(',', array_keys($names));
+inbox_check(str_contains($h, 'name="running_ids[low]" value="s20"') && str_contains($h, 'name="running_ids[medium]" value="'.$csv.'"'),
+    'each hidden list carries all its typed keys, including both kinds at ID 20 and the two undisplayed items');
+$post = ['action'=>'save_builtin_policy', 'coverage'=>'medium', 'policy_revision'=>'4',
+    'confirm_running'=>['low'=>'1'], 'running_ids'=>['low'=>'s20','medium'=>$csv]];
+inbox_check($run([], $starts, $post)['save'] === ['medium',4,false,$csv], 'a tick for low does not confirm medium on the actual POST');
+$post['confirm_running']['medium'] = '1';
+inbox_check($run([], $starts, $post)['save'] === ['medium',4,true,$csv], 'the chosen tick and full rendered ID set reach the setter');
+$starts['preview_unavailable'] = true;
+$h = $run([], $starts)['html'];
+inbox_check(substr_count($h, 'The list of items that would start is unavailable.') === 2
+    && substr_count($h, 'No item that is switched on would start running.') === 1, 'an unreadable preview is reported separately from a choice with zero starts');
 echo "Approvals inbox: $count checks passed\n";

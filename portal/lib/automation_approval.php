@@ -13,10 +13,10 @@
  *     changes the fingerprint, so a decision recorded for an older fingerprint can NEVER authorize the new
  *     revision. Approval never survives a changed script body — the script fingerprint binds a hash of the
  *     body, and the schedule/automation fingerprint binds the script fingerprint.
- *   - Only the state `approved` (newest decision for the current fingerprint is 'approved') satisfies the
- *     prerequisite. Missing storage, query failure, malformed data, a missing reference, a stale fingerprint,
- *     an unknown decision value, or an AI script still awaiting AI review ALL fail closed for turning ON and
- *     for autonomous dispatch.
+ *   - A current personal decision or the workspace policy for exact pinned built-ins can supply approval.
+ *     A current rejection, missing decision storage, malformed material, a missing reference and pending
+ *     AI review take precedence. A latest rejection or unknown decision in the item or its script history
+ *     also withholds standing approval. Personal decision recording and saved-script runs use personal decisions.
  *   - The raw script body NEVER enters a fingerprint input verbatim, the decision record, an audit line, or
  *     a returned snapshot — only its normalized SHA-256.
  *
@@ -34,6 +34,7 @@ $mpSelfHealingLib = __DIR__ . '/self_healing.php';
 if (is_file($mpSelfHealingLib)) require_once $mpSelfHealingLib;
 $mpScriptCatalogLib = __DIR__ . '/script_catalog.php';
 if (is_file($mpScriptCatalogLib)) require_once $mpScriptCatalogLib;
+if (is_file(__DIR__ . '/automation_standing.php')) require_once __DIR__ . '/automation_standing.php';
 
 /** A legacy row has no extra contract. A declared v2 row must still equal its exact catalogue profile. */
 function automation_approval_v2_contract_valid(string $kind, array $subject, array $script): bool
@@ -281,8 +282,11 @@ function automation_approval_ai_blocked(array $s): bool
  * awaiting AI review (ai_review_required, which can never be 'approved') → otherwise the decision state
  * (approved | unreviewed | stale). Only MP_APPROVAL_APPROVED permits use.
  */
-function automation_approval_script_state(?array $script, ?array $decisions): string
+function automation_approval_script_state(?array $script, ?array $decisions, ?array $standing = null, ?string &$source = null,
+    ?bool &$blockedByRejection = null): string
 {
+    $source = null;
+    $blockedByRejection = false;
     if ($script === null) return MP_APPROVAL_MISSING_REFERENCE;
     $fp = automation_approval_script_fingerprint($script);
     if ($fp === '')        return MP_APPROVAL_MALFORMED;
@@ -292,15 +296,23 @@ function automation_approval_script_state(?array $script, ?array $decisions): st
     if ($state === MP_APPROVAL_MALFORMED) return MP_APPROVAL_MALFORMED;
     if ($state === MP_APPROVAL_REJECTED)  return MP_APPROVAL_REJECTED;
     if (automation_approval_ai_blocked($script)) return MP_APPROVAL_AI_REVIEW;
-    return $state;                                          // approved | unreviewed | stale
+    $source = $state === MP_APPROVAL_APPROVED ? 'person' : null;
+    if ($standing !== null && function_exists('automation_standing_approval_source')) {
+        $source = automation_standing_approval_source($state, 'script', null, $script, $standing, $decisions, null, $blockedByRejection);
+    }
+    return $source === 'standing' ? MP_APPROVAL_APPROVED : $state;
 }
 
 /**
  * PURE schedule/automation approval STATE — the SUBJECT'S OWN decision state (the referenced-script state is
- * checked separately by the gate). Missing subject or missing referenced script → missing_reference.
+ * checked separately by the gate). Standing approval for a fix requires both decision histories.
+ * Missing subject or missing referenced script → missing_reference.
  */
-function automation_approval_subject_state(string $kind, ?array $subject, ?array $script, ?array $subjectDecisions): string
+function automation_approval_subject_state(string $kind, ?array $subject, ?array $script, ?array $subjectDecisions,
+    ?array $standing = null, ?string &$source = null, ?array $scriptDecisions = null, ?bool &$blockedByRejection = null): string
 {
+    $source = null;
+    $blockedByRejection = false;
     if ($subject === null) return MP_APPROVAL_MISSING_REFERENCE;
     if ($script === null)  return MP_APPROVAL_MISSING_REFERENCE;
     if (!automation_approval_v2_contract_valid($kind, $subject, $script)) return MP_APPROVAL_MALFORMED;
@@ -314,7 +326,46 @@ function automation_approval_subject_state(string $kind, ?array $subject, ?array
 
     $state = automation_approval_resolve($subjectDecisions, $subjFp);
     if ($state === MP_APPROVAL_MALFORMED) return MP_APPROVAL_MALFORMED;
-    return $state;                                          // approved | rejected | unreviewed | stale
+    $source = $state === MP_APPROVAL_APPROVED ? 'person' : null;
+    if ($standing !== null && function_exists('automation_standing_approval_source')) {
+        $source = automation_standing_approval_source($state, $kind, $subject, $script, $standing, $subjectDecisions, $scriptDecisions, $blockedByRejection);
+    }
+    return $source === 'standing' ? MP_APPROVAL_APPROVED : $state;
+}
+
+/** Resolve both sides once from the same rows. Only an actual policy contribution adds attribution. */
+function automation_approval_material_states(string $kind, ?array $subject, ?array $script, ?array $subjectDecisions,
+    ?array $scriptDecisions, ?array $standing): array
+{
+    $scriptState = automation_approval_script_state($script, $scriptDecisions, $standing, $scriptSource, $scriptRejection);
+    $subjectRejection = false;
+    if ($kind === 'script') {
+        $subjectState = $scriptState;
+        $subjectSource = $scriptSource;
+    } else {
+        $subjectState = automation_approval_subject_state($kind, $subject, $script, $subjectDecisions, $standing, $subjectSource,
+            $scriptDecisions, $subjectRejection);
+    }
+    $states = ['subject_state' => $subjectState, 'script_state' => $scriptState];
+    if (($scriptRejection || $subjectRejection) && !array_diff([$subjectState, $scriptState],
+            [MP_APPROVAL_UNREVIEWED, MP_APPROVAL_STALE, MP_APPROVAL_APPROVED])) {
+        $states['rejection_note'] = 'A person rejected an earlier version, so the built-in scripts policy does not apply. Approve the current version to use it.';
+    }
+    if ($subjectSource === 'standing' || $scriptSource === 'standing') {
+        $states['standing_approval'] = ['kind' => $kind, 'subject_id' => (int)($subject['id'] ?? 0),
+            'script_id' => (int)$script['id'], 'item' => $subjectSource, 'script' => $scriptSource,
+            'revision' => (int)$standing['revision']];
+    }
+    return $states;
+}
+
+/** The non-locking policy snapshot for displays. Historical installations may lack policy storage. */
+function automation_approval_display_policy(): ?array
+{
+    if (!function_exists('automation_standing_read')) return null;
+    try { return automation_standing_read(db()); }
+    catch (TenantScopeMissing|TenantNotScoped $error) { throw $error; }
+    catch (Throwable $error) { return null; }
 }
 
 /* ── Enable/dispatch gate + safe messaging (PURE). ─────────────────────────────────────────────────── */
@@ -378,8 +429,9 @@ function automation_approval_effective_state(string $subjectState, string $scrip
 }
 
 /** PURE: a short, safe human label for a state (badges/history) — no sensitive content. */
-function automation_approval_label(string $state): string
+function automation_approval_label(string $state, ?string $source = null): string
 {
+    if ($state === MP_APPROVAL_APPROVED && $source === 'standing') return 'Approved by the built-in scripts policy';
     switch ($state) {
         case MP_APPROVAL_APPROVED:          return 'Approved';
         case MP_APPROVAL_REJECTED:          return 'Rejected';
@@ -479,6 +531,50 @@ function automation_approval_decisions_for(string $subjectType, int $subjectId):
     }
 }
 
+/** Non-locking material for the standing-policy preview and its transactional recheck, ordered by subject ID.
+ * Missing or foreign scripts cannot gain standing approval. Query failures propagate to the caller.
+ */
+function automation_approval_standing_material(PDO $pdo, string $kind): Generator
+{
+    $tenantId = tenant_require();
+    $subjects = match ($kind) {
+        'automation' => tenant_query($pdo, 'SELECT a.*, p.automation_id, p.match_rule_key, p.match_metric_key, p.match_instance,
+            p.verification_timeout_min, p.circuit_failure_limit, p.circuit_window_min, p.tenant_hourly_cap, p.eligible_seen_within_min
+            FROM automations a LEFT JOIN automation_v2_policies p ON p.automation_id=a.id
+            WHERE a.tenant_id=? AND a.is_enabled<>0 ORDER BY a.id', [$tenantId]),
+        'schedule' => tenant_query($pdo, 'SELECT * FROM script_schedules
+            WHERE tenant_id=? AND is_enabled<>0 ORDER BY id', [$tenantId]),
+    };
+    // Fetch shared bodies once per batch, and only the decision fields the gate consumes.
+    foreach (array_chunk($subjects->fetchAll(PDO::FETCH_ASSOC), 200) as $batch) {
+        $subjectIds = array_column($batch, 'id');
+        $scriptIds = array_values(array_unique(array_column($batch, 'script_id')));
+        $subjectMarks = implode(',', array_fill(0, count($subjectIds), '?'));
+        $scriptMarks = implode(',', array_fill(0, count($scriptIds), '?'));
+        $scripts = tenant_query($pdo, "SELECT * FROM scripts WHERE tenant_id=? AND id IN ($scriptMarks)",
+            [$tenantId, ...$scriptIds])->fetchAll(PDO::FETCH_ASSOC);
+        $scripts = array_column($scripts, null, 'id');
+        $history = tenant_query($pdo, "SELECT id, subject_type, subject_id, fingerprint, decision
+            FROM automation_approval_decisions WHERE tenant_id=? AND
+            ((subject_type=? AND subject_id IN ($subjectMarks)) OR (subject_type='script' AND subject_id IN ($scriptMarks)))",
+            [$tenantId, $kind, ...$subjectIds, ...$scriptIds]);
+        $decisions = [];
+        foreach ($history as $row) $decisions[$row['subject_type']][$row['subject_id']][] = $row;
+
+        foreach ($batch as $subject) {
+            $id = (int)$subject['id'];
+            $script = $scripts[$subject['script_id']] ?? null;
+            if ($script === null) continue;
+            if ($kind === 'automation' && $subject['automation_id'] !== null) {
+                $validated = self_healing_v2_policy_validate($subject, $id);
+                if (!$validated['ok']) continue;
+                $subject['v2_policy'] = $validated['policy'];
+            }
+            yield [$subject, $script, $decisions[$kind][$id] ?? [], $decisions['script'][$script['id']] ?? []];
+        }
+    }
+}
+
 /** Fetch one subject row (script/schedule/automation) by id, or null. Self-contained (no scripts.php). */
 function automation_approval_fetch_subject(string $kind, int $id): ?array
 {
@@ -515,13 +611,17 @@ function automation_approval_fetch_subject(string $kind, int $id): ?array
  * SUBJECT'S OWN state (the referenced-script state is applied by the enable/dispatch gate). Fail closed.
  * Returns ['state'=>string, 'fingerprint'=>string, 'script_state'=>string] (script_state is '' for a script).
  */
-function automation_approval_state(string $kind, int $id): array
+function automation_approval_state(string $kind, int $id, bool $includeStanding = true): array
 {
+    $standing = $includeStanding ? automation_approval_display_policy() : null;
     if ($kind === 'script') {
         $script    = automation_approval_fetch_subject('script', $id);
         $decisions = $script === null ? null : automation_approval_decisions_for('script', $id);
         $fp        = $script === null ? '' : automation_approval_script_fingerprint($script);
-        return ['state' => automation_approval_script_state($script, $decisions), 'fingerprint' => $fp, 'script_state' => ''];
+        $states = automation_approval_material_states($kind, $script, $script, $decisions, $decisions, $standing);
+        return (isset($states['rejection_note']) ? ['policy_note' => $states['rejection_note']] : [])
+            + ['state' => $states['subject_state'], 'fingerprint' => $fp, 'script_state' => '']
+            + array_intersect_key($states, ['standing_approval' => true]);
     }
     $subject  = automation_approval_fetch_subject($kind, $id);
     $scriptId = $subject !== null ? (int)($subject['script_id'] ?? 0) : 0;
@@ -536,18 +636,17 @@ function automation_approval_state(string $kind, int $id): array
             ? automation_approval_schedule_fingerprint($subject, $sfp)
             : automation_approval_automation_fingerprint($subject, $sfp);
     }
-    return [
-        'state'        => automation_approval_subject_state($kind, $subject, $script, $subjDec),
-        'fingerprint'  => $fp,
-        'script_state' => automation_approval_script_state($script, $scrDec),
-    ];
+    $states = automation_approval_material_states($kind, $subject, $script, $subjDec, $scrDec, $standing);
+    $note = $states['rejection_note'] ?? ($standing === null ? null
+        : automation_standing_blocked_note($kind, $subject, $script, $states, $standing));
+    return ($note === null ? [] : ['policy_note' => $note])
+        + ['state' => $states['subject_state'], 'fingerprint' => $fp, 'script_state' => $states['script_state']]
+        + array_intersect_key($states, ['standing_approval' => true]);
 }
 
 /**
- * The version-bound ENABLE/DISPATCH decision for a schedule or automation — the SINGLE approval check shared
- * by the ON toggle and BOTH autonomous dispatchers, so they enforce identical prerequisites. Fetches the
- * subject, its referenced script, and both decision lists; applies the PURE gate. Fail closed on any DB
- * error. Returns ['ok'=>bool,'reason'=>bucket,'error'=>?string,'subject_state'=>…,'script_state'=>…].
+ * Read-only preview of the enable/dispatch decision for a schedule or automation.
+ * The actual switch and dispatchers repeat the evaluation under locks in automation_approval_guarded.
  */
 function automation_approval_can_enable(string $kind, int $id): array
 {
@@ -561,16 +660,14 @@ function automation_approval_can_enable(string $kind, int $id): array
     $subjDec  = $subject === null ? null : automation_approval_decisions_for($kind, $id);
     $scrDec   = $script === null ? null : automation_approval_decisions_for('script', $scriptId);
 
-    $subjectState = automation_approval_subject_state($kind, $subject, $script, $subjDec);
-    $scriptState  = automation_approval_script_state($script, $scrDec);
-    $gate = automation_approval_gate($subjectState, $scriptState);
-    return $gate + ['subject_state' => $subjectState, 'script_state' => $scriptState];
+    $states = automation_approval_material_states($kind, $subject, $script, $subjDec, $scrDec, automation_approval_display_policy());
+    return automation_approval_gate($states['subject_state'], $states['script_state']) + $states;
 }
 
 /** Current server-recomputed canonical fingerprint of a subject (never trust a browser-submitted one), or ''. */
 function automation_approval_current_fingerprint(string $kind, int $id): string
 {
-    return (string)(automation_approval_state($kind, $id)['fingerprint'] ?? '');
+    return (string)(automation_approval_state($kind, $id, false)['fingerprint'] ?? '');
 }
 
 /**
@@ -594,16 +691,18 @@ function automation_approval_review_context(string $kind, int $id): array
               'subject_state' => MP_APPROVAL_MISSING_REFERENCE, 'script_state' => MP_APPROVAL_MISSING_REFERENCE,
               'effective_state' => MP_APPROVAL_MISSING_REFERENCE, 'history' => null];
     if (!in_array($kind, ['script', 'schedule', 'automation'], true) || $id <= 0) return $blank;
+    $standing = automation_approval_display_policy();
 
     if ($kind === 'script') {
         $script = automation_approval_fetch_subject('script', $id);
         if ($script === null) return $blank;
         $dec   = automation_approval_decisions_for('script', $id);
-        $state = automation_approval_script_state($script, $dec);
+        $states = automation_approval_material_states($kind, $script, $script, $dec, $dec, $standing);
+        $state = $states['script_state'];
         $fp    = automation_approval_script_fingerprint($script);
         return ['ok' => ($fp !== ''), 'kind' => $kind, 'id' => $id, 'subject' => $script, 'script' => $script,
                 'fingerprint' => $fp, 'subject_state' => $state, 'script_state' => $state, 'effective_state' => $state,
-                'history' => $dec];
+                'history' => $dec] + $states;
     }
 
     $subject = automation_approval_fetch_subject($kind, $id);
@@ -612,9 +711,12 @@ function automation_approval_review_context(string $kind, int $id): array
     $script   = $scriptId > 0 ? automation_approval_fetch_subject('script', $scriptId) : null;
     $subjDec  = automation_approval_decisions_for($kind, $id);
     $scrDec   = $script === null ? null : automation_approval_decisions_for('script', $scriptId);
-    $subjState = automation_approval_subject_state($kind, $subject, $script, $subjDec);
-    $scrState  = automation_approval_script_state($script, $scrDec);
+    $states = automation_approval_material_states($kind, $subject, $script, $subjDec, $scrDec, $standing);
+    $subjState = $states['subject_state'];
+    $scrState = $states['script_state'];
     $eff       = automation_approval_effective_state($subjState, $scrState);
+    $note = $standing === null || isset($states['rejection_note']) ? null
+        : automation_standing_blocked_note($kind, $subject, $script, $states, $standing);
     $fp = '';
     if ($script !== null && automation_approval_v2_contract_valid($kind, $subject, $script)) {
         $sfp = automation_approval_script_fingerprint($script);
@@ -626,25 +728,11 @@ function automation_approval_review_context(string $kind, int $id): array
     }
     return ['ok' => ($fp !== ''), 'kind' => $kind, 'id' => $id, 'subject' => $subject, 'script' => $script,
             'fingerprint' => $fp, 'subject_state' => $subjState, 'script_state' => $scrState, 'effective_state' => $eff,
-            'history' => $subjDec];
+            'history' => $subjDec] + $states + ($note === null ? [] : ['policy_note' => $note]);
 }
 
 /* ── Transactionally-stable approval context (closes the approve/edit → execute race). ─────────────── */
 
-/**
- * Run $protected(ctx) inside ONE database transaction that holds row + decision-range locks on the EXACT
- * current subject and its referenced script, having confirmed BOTH are 'approved' from the LOCKED rows. No
- * script, subject, or decision can change between the approval check and the protected enablement/dispatch,
- * so the exact approved revision is the one used.
- *
- * Deterministic, deadlock-safe lock order — subject row → referenced script row → subject decision range →
- * script decision range — used by EVERY approval-governed mutation path.
- *
- * $protected receives ['pdo'=>PDO,'subject'=>lockedSubjectRow,'script'=>lockedScriptRow] and returns
- * ['ok'=>bool, ...]. COMMIT happens only when both states are approved AND $protected returns ok; otherwise
- * (refusal, missing/malformed row, missing table, query/lock failure, write failure, or any exception) the
- * transaction ROLLS BACK. Fail-closed; never leaks a driver/lock error to the caller.
- */
 /**
  * PURE enable-refusal that NAMES what blocks, in plain words (UX sweep 2026-07-29 — field-found: "Open
  * the Approvals page and click Approve" was useless when you could not tell WHICH item to approve:
@@ -669,6 +757,13 @@ function mp_named_enable_refusal(string $kind, array $subject, array $script, st
         . $kindLabel . ' "' . $sName . '".';
 }
 
+/**
+ * Owns the transaction for a page enable or dispatch reservation. All four production callers pass true
+ * to lock the active tenant FOR UPDATE first. The optional false path skips only that tenant check.
+ * Next lock the subject, its script and their decision ranges FOR UPDATE, then read the policy FOR SHARE.
+ * Both approvals must pass before $protected receives the PDO and locked subject and script. Commit only
+ * on a successful callback. A refusal or error rolls back the transaction.
+ */
 function automation_approval_guarded(string $kind, int $id, callable $protected, bool $lockTenantFirst = false): array
 {
     if (!in_array($kind, ['schedule', 'automation'], true) || $id <= 0) {
@@ -708,8 +803,10 @@ function automation_approval_guarded(string $kind, int $id, callable $protected,
         $scrDec  = mp_lock_decisions($pdo, 'script', $scriptId);
 
         // Recompute BOTH states from the LOCKED rows + decisions (never a detached earlier snapshot).
-        $subjectState = automation_approval_subject_state($kind, $subject, $script, $subjDec);
-        $scriptState  = automation_approval_script_state($script, $scrDec);
+        $standing = function_exists('automation_standing_read') ? automation_standing_read($pdo, true) : null;
+        $states = automation_approval_material_states($kind, $subject, $script, $subjDec, $scrDec, $standing);
+        $subjectState = $states['subject_state'];
+        $scriptState = $states['script_state'];
         if ($subjectState !== MP_APPROVAL_APPROVED || $scriptState !== MP_APPROVAL_APPROVED) {
             $pdo->rollBack();
             $gate = automation_approval_gate($subjectState, $scriptState) + ['subject_state' => $subjectState, 'script_state' => $scriptState];
@@ -722,7 +819,7 @@ function automation_approval_guarded(string $kind, int $id, callable $protected,
         $res = $protected(['pdo' => $pdo, 'subject' => $subject, 'script' => $script]);
         if (!is_array($res) || empty($res['ok'])) { $pdo->rollBack(); return is_array($res) ? $res : ['ok' => false, 'reason' => 'internal_error']; }
         $pdo->commit();
-        return $res + ['reason' => $res['reason'] ?? 'approved'];
+        return $res + ['reason' => $res['reason'] ?? 'approved'] + array_intersect_key($states, ['standing_approval' => true]);
     } catch (Throwable $e) {
         try { if ($pdo->inTransaction()) $pdo->rollBack(); } catch (Throwable $e2) { /* connection lost */ }
         return ['ok' => false, 'reason' => 'internal_error', 'error' => automation_approval_refusal('storage_unavailable')];
@@ -824,10 +921,13 @@ function automation_approval_claim_gates_locked(
     $currentFingerprint = mp_locked_fingerprint('automation', $automation, $script);
     $contractCurrent = preg_match('/^[0-9a-f]{64}$/D', $currentFingerprint) === 1
         && hash_equals($expectedFingerprint, $currentFingerprint);
-    $approvalCurrent = $contractCurrent
-        && automation_approval_subject_state('automation', $automation, $script, $automationDecisions) === MP_APPROVAL_APPROVED
-        && automation_approval_script_state($script, $scriptDecisions) === MP_APPROVAL_APPROVED;
-    return ['contract_current' => $contractCurrent, 'approval_current' => $approvalCurrent];
+    if (!$contractCurrent) return $closed;
+    $standing = function_exists('automation_standing_read') ? automation_standing_read($pdo, true) : null;
+    $states = automation_approval_material_states('automation', $automation, $script, $automationDecisions, $scriptDecisions, $standing);
+    $approvalCurrent = $states['subject_state'] === MP_APPROVAL_APPROVED && $states['script_state'] === MP_APPROVAL_APPROVED;
+    $result = ['contract_current' => true, 'approval_current' => $approvalCurrent];
+    if ($approvalCurrent && isset($states['standing_approval'])) $result['standing_approval'] = $states['standing_approval'];
+    return $result;
 }
 
 final class AutomationApprovalRecordRefused extends RuntimeException
@@ -877,9 +977,15 @@ function automation_approval_record(string $kind, int $id, string $decision, str
         require_once __DIR__ . '/script_run_controls.php';
         return script_run_retry_transaction($pdo, static function () use ($pdo, $kind, $id, $decision, $note, $uid, $expectedFp): array {
             // Script decisions must lock tenant -> affected runs -> targets before the catalog.
-            $runSets = $kind === 'script' ? script_run_lock_catalog_roots($pdo, $id) : [];
+            $runSets = [];
+            if ($kind === 'script') {
+                $runSets = script_run_lock_catalog_roots($pdo, $id);
+            } else {
+                $tenant = $pdo->prepare('SELECT id FROM tenants WHERE id=? FOR UPDATE');
+                $tenant->execute([tenant_require()]);
+                if (!$tenant->fetchColumn()) throw new RuntimeException('Your team is unavailable');
+            }
             $subjTable = ['script' => 'scripts', 'schedule' => 'script_schedules', 'automation' => 'automations'][$kind];
-            // Schedule/automation retain their subject-first order; script roots are already held.
             $subject = mp_lock_row($pdo, $subjTable, $id);
             if ($subject === null) { throw new AutomationApprovalRecordRefused(['ok' => false, 'error' => 'This item no longer exists.']); }
             $script = $kind === 'script' ? $subject : mp_lock_row($pdo, 'scripts', (int)($subject['script_id'] ?? 0));

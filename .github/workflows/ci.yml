@@ -167,6 +167,7 @@ jobs:
           php portal/tests/script_metric_test.php
           php portal/tests/westy_chat_test.php
           php portal/tests/westy_admin_actions_test.php
+          php portal/tests/automation_standing_test.php
           php portal/tests/westy_failure_test.php
           php portal/tests/westy_failure_dispatch_driver_test.php
           php portal/tests/westy_drafts_test.php
@@ -390,12 +391,17 @@ jobs:
           php portal/tests/customer_monitoring_mysql_test.php
           php portal/tests/alert_lifecycle_mysql_test.php
           php portal/tests/repair_execution_mysql_test.php
+          php portal/tests/repair_execution_mysql_test.php --standing-empty
+          php portal/tests/repair_execution_mysql_test.php --standing-off
           php portal/tests/repair_prestate_mysql_test.php
           php portal/tests/repair_service_restart_mysql_test.php
           php portal/tests/repair_print_queue_mysql_test.php
           php portal/tests/repair_print_queue_mysql_test.php --auto
           php portal/tests/repair_print_queue_mysql_test.php --card-verify
           php portal/tests/repair_rollback_mysql_test.php
+          php portal/tests/repair_rollback_mysql_test.php --standing-empty
+          php portal/tests/repair_rollback_mysql_test.php --standing-off
+          php portal/tests/repair_rollback_mysql_test.php --standing
           php portal/tests/repair_rollback_mysql_test.php --policy-queue
           php portal/tests/repair_rollback_mysql_test.php --policy-queue --card-approved
           php portal/tests/westy_alert_queue_mysql_test.php
@@ -404,6 +410,17 @@ jobs:
           php portal/tests/westy_repair_continuation_mysql_test.php
           php portal/tests/ai_staff_migration_mysql_test.php
           php portal/tests/westy_admin_actions_mysql_test.php
+          php portal/tests/automation_standing_mysql_test.php
+          for order in reject-dispatch dispatch-reject lower-dispatch dispatch-lower; do
+            php portal/tests/automation_standing_dispatch_mysql_test.php --standing "$order"
+          done
+          php portal/tests/automation_standing_claim_mysql_test.php
+          php portal/tests/automation_standing_claim_mysql_test.php --standing-empty
+          php portal/tests/automation_standing_claim_mysql_test.php --standing-off
+          php portal/tests/automation_standing_claim_mysql_test.php --standing
+          php portal/tests/automation_standing_claim_mysql_test.php --standing --withdraw
+          php portal/tests/automation_standing_claim_mysql_test.php --standing --rejected-version
+          php portal/tests/automation_standing_claim_mysql_test.php --standing --schedule
           php portal/tests/westy_case_log_migration_mysql_test.php
           php portal/tests/westy_case_log_mysql_test.php
           php portal/tests/ai_supervisor_mysql_test.php

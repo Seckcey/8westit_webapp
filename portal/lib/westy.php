@@ -679,7 +679,9 @@ function westy_proposal_fix_prereqs(int $scriptId): array
         $missing[] = "The automatic-fixes master switch is off (the 'automation.enabled' server setting) — turning fixes on is refused sitewide until an admin enables it.";
     }
 
-    return ['ok' => $missing === [], 'missing' => $missing, 'script_label' => $label];
+    $result = ['ok' => $missing === [], 'missing' => $missing, 'script_label' => $label];
+    if (($st['standing_approval']['script'] ?? null) === 'standing') $result['approval_label'] = automation_approval_label($st['state'], 'standing');
+    return $result;
 }
 
 /**

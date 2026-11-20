@@ -882,7 +882,7 @@ details.mp-collapse > summary.mp-collapse-sum .mp-tile-sum { font-weight: 400; }
 .westy-me { align-self: flex-end; background: var(--mp-accent); color: var(--on-accent); }
 .westy-thinking { color: var(--slate); font-style: italic; }
 #westy-form { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); }
-#westy-input { flex: 1; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-sm);
+#westy-input { flex: 1; resize: none; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-sm);
   background: var(--surface); color: var(--ink); font-size: .86rem; }
 #westy-input { border-color: var(--mp-control-border); font-family: var(--font-ui); }
 #westy-input:focus { outline: 0; border-color: var(--mp-focus); box-shadow: 0 0 0 3px var(--mp-ring); }

@@ -113,6 +113,7 @@ SERVICE_PS;
  * audit independently re-derives signals from the body and deliberately over-flags), description (≤500),
  * body. PURE — no I/O, no config, no database.
  */
+// Review each body edit together with its SHA-256 in script_catalog_pins.php.
 function mp_builtin_script_catalog(): array
 {
     $serviceRepairs = [];

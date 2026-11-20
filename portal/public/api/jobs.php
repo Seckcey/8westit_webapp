@@ -248,7 +248,12 @@ if ($method === 'GET') {
                         script_runs_legacy_sql($pdo, 'UPDATE jobs SET status="running", picked_at=NOW() WHERE id=? AND status="queued"/*script_run_legacy*/')
                     );
                     $upd->execute([$candidate['id']]);
-                    if ($upd->rowCount() > 0) $job = $candidate;
+                    if ($upd->rowCount() > 0) {
+                        $job = $candidate;
+                        if (isset($approvalGates['standing_approval'])) {
+                            automation_standing_audit_use($pdo, (int)$claimAgent['id'], $approvalGates['standing_approval']);
+                        }
+                    }
                 }
             }
         }

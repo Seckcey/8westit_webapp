@@ -147,6 +147,11 @@ foreach (['schedule'=>'script_schedules','automation'=>'automations'] as $kind=>
         . '" is turned on. Rename it in Scripts and fixes; it will need approval again afterwards.', "enabled $kind rename guidance");
     wa_check($p->query("SELECT * FROM $table WHERE tenant_id=1")->fetch() === array_replace($row,['is_enabled'=>1])
         && $settingsHistory() === $before, "refused $kind rename preserves the row, audit and ledger");
+    $p->prepare("UPDATE $table SET is_enabled=2 WHERE tenant_id=1 AND id=?")->execute([$id]);
+    wa_reason($kind.'_rename',$cases[$kind.'_rename'],'rename_enabled');
+    wa_check($p->query("SELECT * FROM $table WHERE tenant_id=1")->fetch() === array_replace($row,['is_enabled'=>2])
+        && $settingsHistory() === $before, "nonzero $kind switch refuses rename without side effects");
+    $p->prepare("UPDATE $table SET is_enabled=1 WHERE tenant_id=1 AND id=?")->execute([$id]);
     wa_reason($kind.'_disable',[$kind=>$row['name']],'saved');
     $renameKey = $kind.'_rename';
     $rename = ['key'=>$renameKey,'args'=>json_encode($cases[$renameKey],JSON_THROW_ON_ERROR)];

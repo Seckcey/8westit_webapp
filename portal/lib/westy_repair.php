@@ -392,7 +392,7 @@ function westy_repair_dispatch_rollback(PDO $pdo,array $w,int $run): void
                 ai_staff_reservation_fence($pdo,$sid);
             })));
     } catch (Throwable $e) {
-        if (westy_stop_retryable_database_error($e)) throw $e;
+        if (westy_stop_retryable_database_error($e) || automation_standing_transient_error($e)) throw $e;
         error_log('[milepost] Repair undo reservation unavailable ('.get_class($e).')');
         // The entire mint rolled back, or its commit result was uncertain. Read the attempt anew;
         // never replay the insert or overwrite the binding to a job that actually committed.
@@ -623,7 +623,7 @@ function westy_repair_sweep_row(PDO $pdo,string $what,callable $row): void
     try {
         $row();
     } catch (Throwable $e) {
-        if (!$own || westy_stop_retryable_database_error($e)) throw $e;
+        if (!$own || westy_stop_retryable_database_error($e) || automation_standing_transient_error($e)) throw $e;
         error_log('[milepost] Repair '.$what.' skipped one attempt ('.get_class($e).')');
     }
 }

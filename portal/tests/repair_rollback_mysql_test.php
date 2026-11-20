@@ -25,7 +25,7 @@ $entry=westy_repair_rollback_catalog(westy_repair_recipe('svc_running:Spooler'))
 $p->prepare("INSERT INTO scripts(id,tenant_id,name,description,language,platform,body,risk_level,review_required,catalog_key,catalog_revision,catalog_imported_at)
     VALUES(2,1,?,?,'powershell','powershell',?,'low',0,?,?,UTC_TIMESTAMP())")
     ->execute([$entry['name'],$entry['description'],$entry['body'],$entry['key'],mp_catalog_revision($entry)]);
-approve('script',2);
+if (!$standingOnly) approve('script',2);
 $ordinary='The repair did not produce verified sustained recovery. Frankie must review the saved attempt.';
 $reasons=westy_repair_rollback_reasons();
 $jobs=static fn()=>(int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn();
@@ -90,6 +90,10 @@ $pending=static function(array $w,int $job) use ($p,$finishFix,$attempt,$session
         $p->commit();
     } catch (Throwable $e) { $p->rollBack(); throw $e; }
 };
+if ($standingOnly) {
+    require __DIR__.'/repair_standing_rollback_cases.php';
+    return;
+}
 [$w,$job]=$newCase();
 if ($policyQueue) {
     $pending($w,$job);

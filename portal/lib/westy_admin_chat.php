@@ -56,13 +56,18 @@ function westy_admin_message_has(string $message, string $value): bool
 /** Inspect the original message, including whitespace at either end. */
 function westy_admin_message_is_pasted(string $message): bool
 {
-    if (mb_strlen($message, 'UTF-8') > 300 || strpbrk($message, "\r\n`") !== false
+    if (!mb_check_encoding($message, 'UTF-8') || mb_strlen($message, 'UTF-8') > 300
+        || preg_match('/[\x00-\x08\x0A-\x1F\x7F-\x{9F}\x{2028}\x{2029}]/u', $message) || str_contains($message, '`')
         || str_contains($message, '~~~') || preg_match('/\A\h*>.{81}/u', $message)) return true;
 
     // Pair each quotation so that two short names do not include the prose between them.
-    preg_match_all('/"[^"]*"|“[^”]*”|["“”][^"“”]*["“”]/u', $message, $quotes);
-    foreach ($quotes[0] as $quoted) {
-        if (mb_strlen($quoted, 'UTF-8') - 2 > 80) return true;
+    // A single quote inside a word is an apostrophe. Stop at the first valid closing delimiter.
+    foreach (['/"[^"]*"|“[^”]*”|["“”][^"“”]*["“”]/u', '/«[^»]*»|‹[^›]*›/u',
+        '/(?<![^\s\p{Ps}])\x27.*?\x27(?=[\s\p{P}]|\z)/u', '/(?<![^\s\p{Ps}])‘.*?’(?=[\s\p{P}]|\z)/u'] as $pattern) {
+        preg_match_all($pattern, $message, $quotes);
+        foreach ($quotes[0] as $quoted) {
+            if (mb_strlen($quoted, 'UTF-8') - 2 > 80) return true;
+        }
     }
     return false;
 }

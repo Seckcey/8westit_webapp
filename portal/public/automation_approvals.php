@@ -9,7 +9,7 @@
  * Automatic Fixes page; autonomous dispatch independently reconfirms approval before every job.
  *
  * Contract: existing HTTPS + session boundary, admin-only; GET renders posture + append-only history; POST
- * supports ONLY approve/reject of the exact current revision, CSRF-protected, Post/Redirect/Get, no
+ * supports a revision-bound personal decision or an admin's built-in policy change, CSRF-protected, Post/Redirect/Get, no
  * JavaScript at all, no master-switch/enable/execution/delete/edit/AI/job control. Approve is an explicit
  * form submit. Reject is two deliberate steps without a browser dialog: open "Reject", give the required
  * reason, then "Confirm reject".
@@ -50,6 +50,16 @@ foreach ($_SESSION['mp_review_tokens'] as $tk => $meta) {
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     csrf_check();
     $action = (string)($_POST['action'] ?? '');
+    if ($action === 'save_builtin_policy') {
+        $revision = filter_var($_POST['policy_revision'] ?? null, FILTER_VALIDATE_INT);
+        $choice = is_string($_POST['coverage'] ?? null) ? $_POST['coverage'] : '';
+        $renderedIds = $_POST['running_ids'][$choice] ?? '';
+        $result = automation_standing_set_by_admin(db(), $choice, $revision === false ? -1 : $revision,
+            ($_POST['confirm_running'][$choice] ?? null) === '1', is_string($renderedIds) ? $renderedIds : null);
+        $_SESSION['mp_flash'] = $result['ok'] ? ['ok', 'Built-in scripts policy saved.'] : ['err', $result['error']];
+        header('Location: automation_approvals.php');
+        exit;
+    }
     $kind   = (string)($_POST['subject_type'] ?? '');
     $id     = (int)($_POST['subject_id'] ?? 0);
     $note   = (string)($_POST['note'] ?? '');   // bounded + trimmed inside automation_approval_record()
@@ -119,6 +129,25 @@ $scripts     = scripts_list();
 $schedules   = schedules_list();
 $automations = automations_list();
 $aCtx        = ai_assistant_review_context();
+$standing = automation_approval_display_policy();
+$policyChoice = automation_standing_ceiling($standing) ?? 'off';
+$policyOwner = '';
+if ($standing !== null) {
+    $policyOwner = 'User #' . (int)$standing['set_by_user_id'];
+    try {
+        $username = tenant_query(db(), 'SELECT username FROM users WHERE tenant_id=? AND id=?',
+            [tenant_require(), (int)$standing['set_by_user_id']])->fetchColumn();
+        if (is_string($username) && $username !== '') $policyOwner = $username;
+    } catch (PDOException $error) { /* The stored user id still identifies the setter. */ }
+}
+$coverageCounts = ['off' => 0, 'low' => 0, 'medium' => 0];
+$widerChoices = automation_standing_wider_choices($standing);
+try {
+    $startingItems = automation_standing_starting_items(db(), $standing, $widerChoices);
+} catch (PDOException $error) {
+    // A failed read cannot be presented as an empty list. Off and narrower choices cannot start items.
+    $startingItems = array_fill_keys($widerChoices, null);
+}
 
 /* Server-side focus (this page runs NO JavaScript — the 4A.4 contract forbids any script tag here): a link
    from another page or from a row here carries ?focus=kind-id; the matching item is shown as a full card
@@ -128,8 +157,8 @@ $focus = (string)($_GET['focus'] ?? '');
 if ($focus !== 'assistant' && preg_match('/^(script|schedule|automation)-[1-9]\d*$/', $focus) !== 1) $focus = '';
 
 /** Badge [label, css-class] for a state — only existing tag classes; approved is the ONLY positive one. */
-$badge = static function (string $state): array {
-    $label = automation_approval_label($state);
+$badge = static function (string $state, ?string $source = null): array {
+    $label = automation_approval_label($state, $source);
     if ($state === MP_APPROVAL_APPROVED) return [$label, 'tag-st-resolved'];
     if ($state === MP_APPROVAL_REJECTED) return [$label, 'tag-st-open'];
     return [$label === 'Not reviewed' ? 'Waiting' : $label, 'tag-st-acked'];
@@ -153,6 +182,14 @@ foreach ($scripts as $s) {
     $sid = (int)$s['id'];
     $ctx = automation_approval_review_context('script', $sid);
     $st  = (string)$ctx['script_state'];
+    if (is_array($ctx['script']) && in_array($st, [MP_APPROVAL_APPROVED, MP_APPROVAL_UNREVIEWED, MP_APPROVAL_STALE], true)) {
+        foreach (['low', 'medium'] as $ceiling) {
+            $preview = ['tenant_id' => $user['tenant_id'], 'revision' => max(1, (int)($standing['revision'] ?? 0)),
+                'enabled' => 1, 'max_risk' => $ceiling];
+            // Count eligible library copies even when they already have a personal approval.
+            if (automation_standing_approval_source(MP_APPROVAL_UNREVIEWED, 'script', null, $ctx['script'], $preview, $ctx['history']) === 'standing') ++$coverageCounts[$ceiling];
+        }
+    }
     $items[] = ['anchor' => 'script-' . $sid, 'kind' => 'script', 'ctx' => $ctx, 'own' => $st, 'eff' => $st, 'tab' => $whereShown($st, $st)];
 }
 foreach ($schedules as $sc) {
@@ -230,7 +267,8 @@ $lastDecision = static function (?array $rows, string $decision): ?array {
     return null;
 };
 /** What happened to this exact version, in one sentence, from the item's own state and history. */
-$whatChanged = static function (string $own, ?array $rows, string $thing) use ($lastDecision): string {
+$whatChanged = static function (string $own, ?array $rows, string $thing, ?string $source) use ($lastDecision): string {
+    if ($source === 'standing') return automation_approval_label($own, $source) . '.';
     switch ($own) {
         case MP_APPROVAL_APPROVED:
             $d = $lastDecision($rows, 'approved');
@@ -361,12 +399,52 @@ $issueReviewToken = static function (array $ctx) use ($user, $nowTs, $MP_REVIEW_
 layout_header('Automation Approvals', $user, false, true);
 ?>
 <link rel="stylesheet" href="assets/css/approvals.css?v=<?= e(MP_ASSET_VER) ?>-approvals4">
-<?php mp_page_head('Automation Approvals', [
+<?php $pageHead = [
     'crumbs' => [['Scripts and fixes', 'automation.php']],
     'summary' => 'Nothing runs by itself until someone approves the exact version shown here. Approving does not turn anything on.',
-]); ?>
+];
+if ($policyChoice !== 'off') $pageHead['summary'] = 'Review your scripts and fixes. You can turn an approved fix on from Scripts and fixes.';
+mp_page_head('Automation Approvals', $pageHead); ?>
 <?= mp_tabs('Scripts and fixes', mp_tab_family('scripts', $user), 'automation_approvals.php') ?>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
+
+<section class="card">
+  <div class="card-head"><h3>Built-in scripts</h3></div>
+  <p>This policy applies to alert-triggered fixes and Westy’s built-in repairs that use built-in scripts exactly as shipped. An alert-triggered fix that matches a built-in script’s own profile is covered whether it applies to every device or to one client. Choose the risk levels it covers for your team.</p>
+  <p>A scheduled task needs its own approval from a person. Once it has that approval, this policy can cover its script. Run on computers, high-risk scripts, changed copies and anything a person or Westy wrote still need a person’s approval here. A rejection always applies. Turning this policy off stops it applying at once.</p>
+  <form method="post">
+    <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+    <input type="hidden" name="action" value="save_builtin_policy">
+    <input type="hidden" name="policy_revision" value="<?= (int)($standing['revision'] ?? 0) ?>">
+    <fieldset><legend>Approval policy</legend>
+    <?php foreach (['off' => 'Off', 'low' => 'Low risk only', 'medium' => 'Low and medium risk'] as $value => $label):
+        $starts = array_key_exists($value, $startingItems) ? $startingItems[$value] : [];
+    ?>
+      <div><label><input type="radio" name="coverage" value="<?= e($value) ?>"<?= $value === $policyChoice ? ' checked' : '' ?> aria-describedby="policy-impact-<?= e($value) ?>">
+        <?= e($label) ?><br><small><?= e($plural($coverageCounts[$value], 'script', 'scripts')) ?> covered in your library</small></label><br>
+        <input type="hidden" name="running_ids[<?= e($value) ?>]" value="<?= e(implode(',', array_keys($starts ?? []))) ?>">
+        <?php if ($starts === null): ?>
+          <small id="policy-impact-<?= e($value) ?>">The list of items that would start is unavailable. Reload the page to check it.</small>
+        <?php elseif (!$starts): ?>
+          <small id="policy-impact-<?= e($value) ?>">No item that is switched on would start running.</small>
+        <?php else: $count = count($starts); ?>
+          <div id="policy-impact-<?= e($value) ?>">
+            <ul id="policy-starts-<?= e($value) ?>">
+              <?php foreach (array_slice($starts, 0, 10, true) as $key => $name): ?>
+                <li><?= $key[0] === 'a' ? 'Fix: ' : 'Scheduled task: ' ?><?= e($name) ?></li>
+              <?php endforeach; ?>
+              <?php if ($count > 10): ?><li>and <?= $count - 10 ?> more</li><?php endif; ?>
+            </ul>
+            <label><input type="checkbox" aria-describedby="policy-starts-<?= e($value) ?>" name="confirm_running[<?= e($value) ?>]" value="1">
+              I understand that <?= e($plural($count, 'item that is switched on', 'items that are switched on')) ?> will start running.</label>
+          </div>
+        <?php endif; ?></div>
+    <?php endforeach; ?>
+    </fieldset>
+    <?php if ($standing !== null): ?><p class="muted small">Last set by <?= e($policyOwner) ?> on <?= e((string)$standing['set_at']) ?> UTC.</p><?php endif; ?>
+    <button class="btn-primary" type="submit">Save policy</button>
+  </form>
+</section>
 
 <?php
 /* Guided setup bar — it follows the operator here from the Scripts and fixes hub and keeps pointing at the
@@ -404,7 +482,8 @@ if ($mpGuide): ?>
 <p class="muted small ap-tabnote">Read what each one would do, then approve or reject it. If something changes after you approve it, that approval ends by itself and the item comes back here.</p>
 <?php elseif ($shown): ?>
 <p class="muted small ap-tabnote"><?= $tab === 'approved'
-    ? 'Approved for the version each one has now. If one changes, it comes back to “Waiting for you”. To withdraw an approval, open the item and reject it.'
+    ? ($policyChoice === 'off' ? 'Approved for the version each one has now. If one changes, it comes back to “Waiting for you”. To withdraw an approval, open the item and reject it.'
+        : 'These items have current approval. A change is checked against personal approvals and the built-in scripts policy. To withdraw approval, open the item and reject its current version.')
     : 'Each of these was rejected in the version it has now, so it cannot run. If one changes, it comes back to “Waiting for you”. To approve one after all, open it.' ?></p>
 <?php endif; ?>
 
@@ -416,7 +495,9 @@ if ($mpGuide): ?>
   $anchor = $it['anchor'];
   $own    = $it['own'];
   $eff    = $it['eff'];
-  [$lbl, $cls] = $badge($eff);
+  $itemSource = $ctx['standing_approval']['item'] ?? null;
+  $scriptSource = $ctx['standing_approval']['script'] ?? null;
+  [$lbl, $cls] = $badge($eff, $itemSource);
   $card   = $isCard($it) && $cardsLeft > 0;
   if ($isCard($it) && !$card) continue;   // more waiting than one page can carry tokens for; said below the list
 
@@ -450,7 +531,7 @@ if ($mpGuide): ?>
           $line .= $uses ? ' Used by ' . implode(' and ', $uses) . '.' : ' Nothing uses it yet.';
           $facts[] = $line;
           if (!empty($sub['generated_by_ai'])) $facts[] = 'Written with the script assistant. Its own review of the script: ' . str_replace('_', ' ', (string)($sub['ai_review_status'] ?? 'none')) . '.';
-          if ($u['on'] > 0 && $own !== MP_APPROVAL_APPROVED) $warn[] = 'Something that uses this script is switched on. Turn it off on Scripts and fixes first: an approval is refused while it is on.';
+          if ($u['on'] > 0 && ($own !== MP_APPROVAL_APPROVED || $itemSource === 'standing')) $warn[] = 'Something that uses this script is switched on. Turn it off on Scripts and fixes first: an approval is refused while it is on.';
           $after = 'The scheduled tasks and alert-triggered fixes that use this script can then be approved and turned on.';
           if (isset($sub['body'])) $body = (string)$sub['body'];
       }
@@ -487,18 +568,18 @@ if ($mpGuide): ?>
                   $facts[] = 'It does not check afterwards whether the alert cleared.';
               }
           }
-          [$slbl, $scls] = $badge((string)$ctx['script_state']);
+          [$slbl, $scls] = $badge((string)$ctx['script_state'], $scriptSource);
           if ($scr === null) {
               $warn[] = 'Its script no longer exists, so it cannot run.';
           } elseif ((string)$ctx['script_state'] === MP_APPROVAL_APPROVED) {
-              $facts[] = 'Its script is approved.';
+              $facts[] = $scriptSource === 'standing' ? $slbl . ' (script).' : 'Its script is approved.';
           } else {
               $warn[] = 'Its script is not approved yet (' . strtolower($slbl) . '). Decide the script first.';
           }
           if ($isOn && $eff !== MP_APPROVAL_APPROVED) {
-              $warn[] = 'It is switched on, but it will not run until ' . ($own !== MP_APPROVAL_APPROVED ? 'this version is approved' : 'its script is approved') . '.';
+              $warn[] = $ctx['policy_note'] ?? ('It is switched on, but it will not run until ' . ($own !== MP_APPROVAL_APPROVED ? 'this version is approved' : 'its script is approved') . '.');
           }
-          if ($isOn && $own !== MP_APPROVAL_APPROVED) $warn[] = 'Turn it off on Scripts and fixes before you approve it: an approval is refused while it is switched on.';
+          if ($isOn && !isset($ctx['policy_note']) && ($own !== MP_APPROVAL_APPROVED || $itemSource === 'standing')) $warn[] = 'Turn it off on Scripts and fixes before you approve it: an approval is refused while it is switched on.';
           $after = 'You can then turn it on from Scripts and fixes.';
       }
   }
@@ -516,7 +597,7 @@ if ($mpGuide): ?>
     <?php if (($kind === 'schedule' || $kind === 'automation') && $scr !== null && (string)$ctx['script_state'] !== MP_APPROVAL_APPROVED): ?>
     <p class="ap-fact"><a href="?focus=script-<?= (int)($sub['script_id'] ?? 0) ?>#script-<?= (int)($sub['script_id'] ?? 0) ?>">Open its script</a></p>
     <?php endif; ?>
-    <p class="ap-fact ap-changed"><?= e($whatChanged($own, is_array($ctx['history'] ?? null) ? $ctx['history'] : null, $thing)) ?></p>
+    <p class="ap-fact ap-changed"><?= e($ctx['rejection_note'] ?? $whatChanged($own, $ctx['history'] ?? null, $thing, $itemSource)) ?></p>
     <?php foreach ($warn as $w): ?><p class="ap-warn"><?= e($w) ?></p><?php endforeach; ?>
     <?php if ($body !== null):
       $lines = preg_split('/\r\n|\n|\r/', rtrim($body, "\r\n"));
@@ -532,7 +613,7 @@ if ($mpGuide): ?>
     </details>
     <?php endif; ?>
     <?php if ($own === MP_APPROVAL_APPROVED): ?>
-    <p class="ap-after">To withdraw this approval, reject this version below. Approving it again changes nothing.</p>
+    <p class="ap-after">To withdraw this approval, reject this version below.<?= $itemSource === 'standing' ? '' : ' Approving it again changes nothing.' ?></p>
     <?php else: ?>
     <p class="ap-after"><b>After you approve:</b> nothing turns on. <?= e($after) ?></p>
     <?php endif; ?>
@@ -541,7 +622,8 @@ if ($mpGuide): ?>
   <?php else: ?>
   <div class="ap-row" id="<?= e($anchor) ?>">
     <div class="ap-row-main"><span class="ap-kind"><?= e($KIND_LABEL[$kind]) ?></span><b><?= e($name) ?></b><span class="tag <?= e($cls) ?>"><?= e($lbl) ?></span>
-      <span class="muted small"><?= e($whatChanged($own, is_array($ctx['history'] ?? null) ? $ctx['history'] : null, $thing)) ?></span></div>
+      <span class="muted small"><?= e($whatChanged($own, $ctx['history'] ?? null, $thing, $itemSource)) ?></span>
+      <?php if ($scriptSource === 'standing' && $itemSource !== 'standing'): ?><span class="muted small"><?= e(automation_approval_label(MP_APPROVAL_APPROVED, $scriptSource)) ?> (script).</span><?php endif; ?></div>
     <a class="btn-sm btn-ghost" href="?tab=<?= e($tab) ?>&amp;focus=<?= e($anchor) ?>#<?= e($anchor) ?>">Open</a>
     <?= $historyUi($ctx) ?>
   </div>
