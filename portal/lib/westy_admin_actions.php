@@ -232,14 +232,13 @@ function westy_admin_check_client_stops(PDO $pdo, array $clients, bool $lock): v
     }
 }
 
-function westy_admin_require_staff(PDO $pdo, array $clients, bool $settingsWrite): array
+function westy_admin_require_staff(PDO $pdo, array $clients): array
 {
     westy_admin_check_client_stops($pdo, $clients, true);
     if (ai_staff_sponsor_now($pdo) === null) throw new WestySettingsRefused('sponsor_missing', 'Please ask an administrator to name a sponsor.');
     $member = ai_staff_member($pdo, 'l1_tech', true);
     if (!$member || $member['status'] !== 'active') throw new WestySettingsRefused('role_stopped', 'The Westy technician is stopped or unavailable.');
     ai_staff_caps($pdo, true);
-    if (!$settingsWrite) return $member; // Read-only lists never consume or need a free settings slot.
     $overrides = cfg('ai_staff', [])['caps'] ?? [];
     $limit = array_key_exists('settings_tenant_day', $overrides) ? $overrides['settings_tenant_day'] : 20;
     if (!is_int($limit) || $limit < 0 || $limit > 1000) throw new WestySettingsRefused('cap_unavailable', 'The daily settings limit could not be checked.');
@@ -283,12 +282,12 @@ function westy_admin_action_run(PDO $pdo, array $admin, string $key, array $args
             $user = tenant_query($pdo, "SELECT id FROM users WHERE tenant_id=? AND id=? AND role='admin' AND is_active=1"
                 . westy_stop_lock($pdo), [tenant_require(), $uid])->fetchColumn();
             if (!$user) throw new WestySettingsRefused('admin_required', 'An active administrator must request this change.');
+            if ($action['class'] === 'A0') return $action['executor']($pdo, $key);
             if (westy_stop_config()) throw new WestySettingsRefused('staff_stopped', 'Westy staff is turned off.');
             if (westy_intake_state($pdo, true)['stopped']) throw new WestySettingsRefused('intake_stopped', 'Westy intake is stopped.');
             $clients = is_array($discovered) ? $discovered['clients'] : [];
-            $actor = westy_admin_require_staff($pdo, $clients, $action['class'] !== 'A0');
+            $actor = westy_admin_require_staff($pdo, $clients);
             if ($discovered instanceof WestySettingsRefused) throw $discovered;
-            if ($action['class'] === 'A0') return $action['executor']($pdo, $key);
             $ctx = westy_admin_context($pdo, $key, $args, $discovered);
             return ai_staff_scope($pdo, $actor, static function () use ($pdo,$key,$args,$ctx,$actor,$uid,$action): array {
                 if (ai_staff_stamp($pdo, tenant_require()) !== (int)$actor['id']) {

@@ -229,16 +229,20 @@ test('the pure gate permits ON only when BOTH states are approved, and fails clo
       unconditional and never consults approval storage. ─────────────────────────────────────────────── */
 
 test('both page switches and both dispatch reservations request the tenant lock first', () => {
-  for (const [source, name] of [[SCR, 'schedule_set_enabled'], [AUTO, 'automation_set_enabled'], [CRON2, 'automation_dispatch_candidate_scoped']]) {
-    assert.match(stripPhpComments(phpFunction(source, name)), /return automation_approval_guarded\([^]*\},\s*true\);\s*\}\s*$/, name);
+  for (const [source, kind] of [[SCR, 'schedule'], [AUTO, 'automation']]) {
+    const page = stripPhpComments(phpFunction(source, kind + '_set_enabled'));
+    assert.match(page, new RegExp(`\\{\\s*return ${kind}_apply_toggle\\(\\$id, \\$on, null\\);\\s*\\}\\s*$`), kind);
+    const toggle = stripPhpComments(phpFunction(source, kind + '_apply_toggle'));
+    assert.match(toggle, new RegExp(`return automation_approval_guarded\\('${kind}', \\$id, \\$enable, true\\);\\s*\\}\\s*$`), kind);
   }
+  const alertDispatch = stripPhpComments(phpFunction(CRON2, 'automation_dispatch_candidate_scoped'));
+  assert.match(alertDispatch, /return automation_approval_guarded\([^]*\},\s*true\);\s*\}\s*$/);
   assert.match(stripPhpComments(CRON1), /\$res = automation_approval_guarded\([^]*\},\s*true\);\s*\$bump\(/);
 });
 
 test('schedule/automation ON toggles apply the version-bound approval gate ATOMICALLY; OFF is unconditional', () => {
   for (const [kind, src, table] of [['schedule', SCR, 'script_schedules'], ['automation', AUTO, 'automations']]) {
     const name = kind + '_set_enabled';
-    assert.match(phpFunction(src, name), new RegExp(`return ${kind}_apply_toggle\\(\\$id, \\$on, null\\)`));
     assert.match(phpFunction(src, kind + '_enable_locked'), new RegExp(`return ${kind}_apply_toggle\\(\\$id, true, \\$pdo\\)`));
     const fn = phpFunction(src, kind + '_apply_toggle');
     // The Phase 4A.2 master gate stays FIRST and returns its refusal before any mutation.
@@ -256,7 +260,6 @@ test('schedule/automation ON toggles apply the version-bound approval gate ATOMI
       new RegExp(`mp_set_row_enabled\\('${table}', \\(int\\)\\$ctx\\['subject'\\]\\['id'\\], true\\)`),
       `${name}: the ON enable must run inside the guarded callback, from the LOCKED subject row`);
     assert.match(fn, new RegExp(`return automation_approval_guarded_locked\\(\\$transaction, '${kind}', \\$id, \\$enable\\)`));
-    assert.match(fn, new RegExp(`return automation_approval_guarded\\('${kind}', \\$id, \\$enable, true\\)`));
   }
   // The transactionally-stable context: opens a transaction, locks subject + referenced script + BOTH decision
   // ranges in a deterministic order, recomputes BOTH states from the LOCKED rows, permits ONLY when both are

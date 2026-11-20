@@ -111,7 +111,8 @@ test('settings acquire staff and cap locks before revalidating a target and reco
   }
   const runner = src.slice(src.indexOf('function westy_admin_action_run('), src.indexOf('function westy_admin_catalog_index('));
   ordered(runner, ['csrf_check()', 'westy_admin_context($pdo, $key, $args)', 'mp_active_tenant_write(',
-    'SELECT id FROM users', 'westy_stop_config()', 'westy_intake_state($pdo, true)', 'westy_admin_require_staff(',
+    'SELECT id FROM users', 'if (!$user) throw', "if ($action['class'] === 'A0') return $action['executor']($pdo, $key)",
+    'westy_stop_config()', 'westy_intake_state($pdo, true)', 'westy_admin_require_staff(',
     'westy_admin_context($pdo, $key, $args, $discovered)', 'ai_staff_scope(', "$action['executor']($pdo, $key, $args, $ctx)",
     'ai_staff_action(', 'mp_audit_write(']);
   const staff = src.slice(src.indexOf('function westy_admin_require_staff('), src.indexOf('function westy_admin_action_run('));

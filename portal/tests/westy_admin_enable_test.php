@@ -195,25 +195,40 @@ foreach ([
     $reply = wa_checked($p, static fn() => westy_admin_chat_action($p, ['role'=>$role]+$admin, $message, $enable, $network, $confirm));
     wa_check($calls === $expectedCalls && $reply['reason'] === $reason && !$reply['changed'] && $state() === $before, "confirmation boundary $reason: $message");
 }
+$checkLists = static function (string $expectedReason = 'listed') use ($unchanged, $fix, $task): void {
+    $allowed = $expectedReason === 'listed';
+    foreach (['list_policies'=>'Office', 'list_automations'=>$fix['automation'], 'list_schedules'=>$task['schedule'],
+        'list_catalog'=>mp_builtin_script_catalog()[0]['name']] as $key=>$name) {
+        $result = $unchanged($key, [], $expectedReason);
+        wa_check($result['ok'] === $allowed && str_contains($result['message'], $name) === $allowed,
+            "$key returns its contents only to an active administrator");
+    }
+};
 $GLOBALS['CONFIG']['ai_staff']['enabled'] = false;
 $unchanged('automation_enable',$fix,'staff_stopped');
-$unchanged('list_schedules',[],'staff_stopped');
+$checkLists();
 unset($GLOBALS['CONFIG']['ai_staff']);
 foreach ([
     ['users','is_active=0 WHERE id=1','is_active=1 WHERE id=1','admin_required'],
+    ['users',"role='tech' WHERE id=1","role='admin' WHERE id=1",'admin_required'],
     ['westy_automatic_intake','stopped=1','stopped=0','intake_stopped'],
     ['westy_tenant_sponsors','revoked_at=CURRENT_TIMESTAMP','revoked_at=NULL','sponsor_missing'],
     ['ai_staff_members',"status='stopped'","status='active'",'role_stopped'],
     ['client_autonomy_policies','stopped_at=CURRENT_TIMESTAMP WHERE client_id=10','stopped_at=NULL','client_stopped'],
+    ['ai_staff_caps','tenant_day_actions=NULL','tenant_day_actions=30','storage_unavailable'],
 ] as [$table,$stop,$restore,$reason]) {
     $p->exec("UPDATE $table SET $stop");
     $unchanged('automation_enable',$fix,$reason);
-    if ($reason !== 'client_stopped') $unchanged('list_schedules',[],$reason);
+    $checkLists($reason === 'admin_required' ? 'admin_required' : 'listed');
     if ($reason === 'sponsor_missing') $unchanged('automation_enable',['automation'=>'Missing fix'],$reason);
     $p->exec("UPDATE $table SET $restore");
 }
+$GLOBALS['wa_user'] = ['id'=>2, 'tenant_id'=>1, 'role'=>'tech'];
+$checkLists('admin_required');
+$GLOBALS['wa_user'] = $admin;
 $GLOBALS['CONFIG']['ai_staff']['caps']['settings_tenant_day'] = 0;
 $unchanged('automation_enable',$fix,'settings_cap');
+$checkLists();
 unset($GLOBALS['CONFIG']['ai_staff']);
 $_SERVER['REQUEST_METHOD'] = 'GET';
 $unchanged('automation_enable',$fix,'admin_required');
@@ -257,6 +272,35 @@ $p->beforeTransaction = static fn() => $p->exec("UPDATE policy_assignments SET s
 wa_reason('policy_monitor_add',['policy'=>'Office','list'=>'monitor_services','values'=>['Spooler']],'target_missing');
 wa_check($evidence() === $before && $p->query('SELECT doc_json FROM policies WHERE id=1')->fetchColumn() === '{}',
     'same-client assignment change refuses the policy edit and leaves its document intact');
+
+wa_check(automation_standing_set_by_admin($p, 'medium', 2)['ok'], 'administrator enables standing approval for the shipped fix');
+$script = script_get($scriptId);
+$fingerprint = automation_approval_script_fingerprint($script);
+$rejection = automation_approval_record('script', $scriptId, 'rejected', 'Fixture administrator rejected this script.', $admin['id'], $fingerprint);
+wa_check($rejection['ok'] && $rejection['state'] === MP_APPROVAL_REJECTED, 'administrator rejects the shipped script');
+wa_check(script_save($scriptId, $script['name'], $script['description'], $script['language'], $script['body'], $admin['id'])['ok'],
+    'administrator saves the rejected script unchanged in the editor');
+$resaved = script_get($scriptId);
+wa_check($resaved['version'] === $script['version'] + 1 && $resaved['body'] === $script['body']
+    && automation_approval_script_fingerprint($resaved) !== $fingerprint
+    && automation_standing_covers_subject('automation', automation_approval_fetch_subject('automation', $id), $resaved,
+        automation_standing_read($p), [$entry['key']=>$entry]),
+    'the re-saved script and its fix still match the shipped material and policy ceiling');
+$page = automation_set_enabled($id, true);
+wa_check(!$page['ok'] && $page['subject_state'] === MP_APPROVAL_STALE && $page['script_state'] === MP_APPROVAL_STALE,
+    'the earlier script rejection withholds standing approval from the fix and script');
+$before = $state();
+$writes = $p->query('SELECT total_changes()')->fetchColumn();
+$refused = westy_admin_chat_action($p, $admin, 'Turn on North printer fix', $enable, false,
+    static fn() => ['ok'=>true,'data'=>['action'=>$enable]]);
+wa_check(!$refused['ok'] && !$refused['changed'] && $refused['reason'] === 'stale' && $refused['message'] === $page['error']
+    && str_contains($refused['message'], $fix['automation']) && str_contains($refused['message'], $entry['name']),
+    'confirmed chat returns the page refusal naming the fix and its rejected script');
+wa_check($state() === $before && $p->query('SELECT total_changes()')->fetchColumn() === $writes
+    && (int)automation_approval_fetch_subject('automation', $id)['is_enabled'] === 0,
+    'chat leaves the fix off and writes nothing after the rejected script is saved unchanged');
+wa_check(automation_standing_set_by_admin($p, 'off', 3)['ok'], 'administrator restores the policy to off');
+
 $p->prepare('UPDATE scripts SET body=? WHERE id=?')->execute([array_column(mp_builtin_script_catalog(),null,'key')['diag_print_jobs_stuck']['body'],$scriptId]);
 $decision('script',$scriptId); $decision('schedule',$sid);
 $cadence = $unchanged('schedule_enable',$task,'writer_refused');
