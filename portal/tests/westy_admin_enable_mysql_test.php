@@ -36,7 +36,7 @@ if (($argv[1] ?? '') === 'request') {
         if ($GLOBALS['race_lock_errors']) fwrite(STDERR, "Participant encountered a lock error\n"); // includes recovered retries
     });
     $barrier = static function (string $mark, bool $wait): void {
-        echo $mark, "\n"; fflush(STDOUT);
+        fwrite(STDOUT, $mark . "\n"); fflush(STDOUT);
         if ($wait) {
             stream_set_timeout(STDIN,15);
             if (trim((string)fgets(STDIN)) !== 'release') throw new RuntimeException('Missing barrier release');
