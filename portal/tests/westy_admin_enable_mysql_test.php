@@ -84,13 +84,22 @@ if (($argv[1] ?? '') === 'request') {
     exit;
 }
 
+// Stop participants before the fixture's shutdown handler tries to drop their database.
+$liveWorkers = [];
+register_shutdown_function(static function () use (&$liveWorkers): void {
+    foreach ($liveWorkers as $proc) {
+        if (proc_get_status($proc)['running']) proc_terminate($proc);
+        proc_close($proc);
+    }
+});
+
 // Use the ordinary repair reservation and device polling fixture. The admin requests use the unmodified
 // settings and policy libraries in their own request fixture, pointed at this very same database.
 define('WESTY_PRESTATE_TEST_BOOTSTRAP',true);
 if (!in_array('--standing',$argv,true)) throw new LogicException('This test needs the medium standing policy');
 require __DIR__.'/repair_execution_mysql_test.php';
 require_once __DIR__.'/repair_standing_fixture.php';
-$p->exec("ALTER TABLE clients ADD name VARCHAR(160), ADD UNIQUE KEY fixture_client(tenant_id,id);
+mp_test_execute_sql($p,"ALTER TABLE clients ADD name VARCHAR(160), ADD UNIQUE KEY fixture_client(tenant_id,id);
     ALTER TABLE agents ADD display_name VARCHAR(160), ADD hostname VARCHAR(160), ADD auth_token_hash CHAR(64);
     ALTER TABLE automation_approval_decisions ADD note VARCHAR(500), ADD decided_by INT UNSIGNED, ADD decided_at DATETIME DEFAULT CURRENT_TIMESTAMP;
     UPDATE tenants SET slug='8west' WHERE id=1;
@@ -98,7 +107,7 @@ $p->exec("ALTER TABLE clients ADD name VARCHAR(160), ADD UNIQUE KEY fixture_clie
     INSERT INTO clients(id,tenant_id,name) VALUES(2,1,'South');
     UPDATE agents SET display_name='Fixture printer' WHERE id=1;
     DELETE FROM westy_alert_workflows WHERE alert_id=1;
-    UPDATE westy_diag_sessions SET status='done',closed_at=UTC_TIMESTAMP() WHERE id=1");
+    UPDATE westy_diag_sessions SET status='done',closed_at=UTC_TIMESTAMP() WHERE id=1;");
 // Replace only this disposable base fixture's two-column S1 intake stand-in with the real S2 tables.
 $p->exec('DROP TABLE westy_automatic_intake');
 foreach (['2026-10-04_westy_tenant_policies.sql','2026-11-19_client_autonomy.sql','2026-11-19_westy_admin_actions.sql'] as $migration) {
@@ -108,10 +117,11 @@ $token = bin2hex(random_bytes(32));
 $p->prepare('UPDATE agents SET auth_token_hash=? WHERE id=1')->execute([hash('sha256',$token)]);
 mkdir($root.'/public/api',0700,true);
 copy(__DIR__.'/../public/api/jobs.php',$root.'/public/api/jobs.php');
-$start = static function (string $op,string $position,int $id) use ($schema,$root,$token): array {
+$start = static function (string $op,string $position,int $id) use ($schema,$root,$token,&$liveWorkers): array {
     $proc = proc_open([PHP_BINARY,__FILE__,'request',$schema,$root,$op,$position,(string)$id],
         [0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
     if (!is_resource($proc)) throw new RuntimeException('Could not start participant');
+    $liveWorkers[get_resource_id($proc)] = $proc;
     stream_set_timeout($pipes[1],18);
     if ($op === 'poll') { fwrite($pipes[0],$token."\n"); fflush($pipes[0]); }
     return [$proc,$pipes];
@@ -119,13 +129,19 @@ $start = static function (string $op,string $position,int $id) use ($schema,$roo
 $release = static function (array $worker): void { fwrite($worker[1][0],"release\n"); fflush($worker[1][0]); };
 $expect = static function (array $worker,string $mark): void {
     $line = trim((string)fgets($worker[1][1]));
-    if ($line !== $mark) throw new RuntimeException("Expected $mark. Child returned " . $line . ' ' . stream_get_contents($worker[1][2]));
+    if ($line !== $mark) {
+        $err = proc_get_status($worker[0])['running'] ? '' : stream_get_contents($worker[1][2]);
+        throw new RuntimeException("Expected $mark. Child returned " . $line . ' ' . $err);
+    }
 };
-$finish = static function (array $worker): array {
+$finish = static function (array $worker) use (&$liveWorkers): array {
     [$proc,$pipes] = $worker;
+    $workerId = get_resource_id($proc);
     fclose($pipes[0]); $json = stream_get_contents($pipes[1]); fclose($pipes[1]);
     $err = stream_get_contents($pipes[2]); fclose($pipes[2]);
-    if (proc_close($proc) !== 0 || $err !== '') throw new RuntimeException('Participant failed: '.$err);
+    $exitCode = proc_close($proc);
+    unset($liveWorkers[$workerId]);
+    if ($exitCode !== 0 || $err !== '') throw new RuntimeException('Participant failed: '.$err);
     return json_decode($json,true,16,JSON_THROW_ON_ERROR);
 };
 $race = static function (string $first,string $second,int $id) use ($p,$schema,$start,$expect,$release,$finish): array {
@@ -175,25 +191,30 @@ if (!$claimFirst) {
     }
     $seed(4);
     foreach ([
-        ["UPDATE automations SET name='Moved' WHERE id=4",'discovery','target_missing'],
-        ['UPDATE automations SET scope_id=2 WHERE id=4','discovery','target_missing'],
-        ['UPDATE client_autonomy_policies SET stopped_at=UTC_TIMESTAMP() WHERE client_id=1','discovery','client_stopped'],
-        ['UPDATE automations SET scope_id=2 WHERE id=4; UPDATE client_autonomy_policies SET stopped_at=UTC_TIMESTAMP() WHERE client_id=2','discovery','client_stopped'],
-        ['UPDATE automation_v2_policies SET verification_timeout_min=verification_timeout_min+1 WHERE automation_id=4','material','malformed'],
-        ['UPDATE automations SET is_enabled=1 WHERE id=4','material','unchanged'],
+        ["UPDATE automations SET name='Moved' WHERE id=4;",'discovery','target_missing'],
+        ['UPDATE automations SET scope_id=2 WHERE id=4;','discovery','target_missing'],
+        ['UPDATE client_autonomy_policies SET stopped_at=UTC_TIMESTAMP() WHERE client_id=1;','discovery','client_stopped'],
+        ['UPDATE automations SET scope_id=2 WHERE id=4; UPDATE client_autonomy_policies SET stopped_at=UTC_TIMESTAMP() WHERE client_id=2;','discovery','client_stopped'],
+        ['UPDATE automation_v2_policies SET verification_timeout_min=verification_timeout_min+1 WHERE automation_id=4;','material','malformed'],
+        ['UPDATE automations SET is_enabled=1 WHERE id=4;','material','unchanged'],
     ] as [$sql,$position,$reason]) {
         $worker = $start('enable',$position,4);
         $expect($worker,$position === 'material' ? 'BEFORE_TARGET' : 'DISCOVERED');
         $before = $evidence();
         $other->beginTransaction();
-        $other->query('SELECT id FROM automations WHERE id=4 FOR UPDATE')->fetchColumn();
-        foreach (mp_test_sql_statements($sql) as $statement) $other->exec($statement);
-        $other->commit();
+        try {
+            $other->query('SELECT id FROM automations WHERE id=4 FOR UPDATE')->fetchColumn();
+            foreach (mp_test_sql_statements($sql) as $statement) $other->exec($statement);
+            $other->commit();
+        } finally {
+            if ($other->inTransaction()) $other->rollBack();
+        }
         $release($worker);
         $reply = $finish($worker);
         check($reply['reason'] === $reason && $evidence() === $before && (int)$p->query('SELECT is_enabled FROM automations WHERE id=4')->fetchColumn() === (int)($reason==='unchanged'),
             "two connections preserve the editor result and all chat evidence on $reason");
-        $p->exec("UPDATE automations SET name='Chat fix 4',scope_id=1,is_enabled=0 WHERE id=4; UPDATE client_autonomy_policies SET stopped_at=NULL");
+        $p->exec("UPDATE automations SET name='Chat fix 4',scope_id=1,is_enabled=0 WHERE id=4");
+        $p->exec('UPDATE client_autonomy_policies SET stopped_at=NULL');
         $p->prepare('UPDATE automation_v2_policies SET verification_timeout_min=? WHERE automation_id=4')->execute([$profile['policy']['verification_timeout_min']]);
     }
     $before = $evidence();

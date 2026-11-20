@@ -44,14 +44,24 @@ function westy_admin_decode_action(mixed $raw): ?array
 }
 
 /** Bound whole names, including punctuation within identifiers. A final sentence period is punctuation. */
-function westy_admin_message_has(string $message, string $value): bool
+function westy_admin_value_pattern(string $value): string
 {
     $word = '[\p{L}\p{N}\p{M}_]';
     $join = '[.:\-\/\\\\@]';
     $sign = ctype_digit($value) ? '(?<![+\-])' : '';
-    $pattern = '~' . $sign . '(?<!' . $word . ')(?<!' . $word . $join . ')' . preg_quote($value, '~')
+    return '~' . $sign . '(?<!' . $word . ')(?<!' . $word . $join . ')' . preg_quote($value, '~')
         . '(?!' . $word . '|' . $join . $word . ')~iu';
-    return preg_match($pattern, $message) === 1;
+}
+
+function westy_admin_message_has(string $message, string $value): bool
+{
+    return preg_match(westy_admin_value_pattern($value), $message) === 1;
+}
+
+function westy_admin_message_without_target(string $message, ?string $target): string
+{
+    // The marker prevents "turn <name> on" from becoming "turn on".
+    return $target === null ? $message : preg_replace(westy_admin_value_pattern($target), '[]', $message);
 }
 
 /** Inspect the original message, including whitespace at either end. */
@@ -83,11 +93,32 @@ function westy_admin_message_has_switch_verb(string $message, bool $on, bool $al
     return false;
 }
 
+function westy_admin_enabled_value_present(string $message, array $args): bool
+{
+    $text = westy_admin_message_without_target($message, $args['policy'] ?? null);
+    return westy_admin_message_has_switch_verb($text, $args['enabled'], true);
+}
+
+function westy_admin_enable_is_negated(string $message, string $verbText, string $target): bool
+{
+    $pattern = "/\b(?:don['’]?t|do\h+not|never|no)\b/iu";
+    if (!preg_match_all($pattern, $message, $negations)) return false;
+    foreach ($negations[0] as $negation) {
+        // A name such as "Not" can mask part of "do not". Such a name contains no switch verb.
+        if (westy_admin_message_has($negation, $target)) {
+            $verbText = $message;
+            break;
+        }
+    }
+    return preg_match($pattern, $verbText, $first, PREG_OFFSET_CAPTURE)
+        && westy_admin_message_has_switch_verb(substr($verbText, $first[0][1]), true);
+}
+
 function westy_admin_values_present(string $message, array $args): bool
 {
     foreach ($args as $field=>$arg) {
         if ($field === 'enabled') {
-            if (!westy_admin_message_has_switch_verb($message, $arg, true)) return false;
+            if (!westy_admin_enabled_value_present($message, $args)) return false;
             continue;
         }
         foreach (is_array($arg) ? $arg : [$arg] as $value) {
@@ -103,15 +134,20 @@ function westy_admin_values_present(string $message, array $args): bool
     return true;
 }
 
-/** The four target-only switches need an explicit direction in the administrator's own words. */
-function westy_admin_switch_verb_present(string $message, string $key): bool
+/** Check the requested direction before sending the administrator's original message for confirmation. */
+function westy_admin_switch_verb_present(string $message, string $key, array $args): bool
 {
     $on = match ($key) {
         'automation_enable','schedule_enable' => true,
         'automation_disable','schedule_disable' => false,
         default => null,
     };
-    return $on === null || (westy_admin_message_has_switch_verb($message, $on) && !westy_admin_message_has_switch_verb($message, !$on));
+    if ($on === null) return !isset($args['enabled']) || westy_admin_enabled_value_present($message, $args);
+    if ($on && preg_match('/\?\s*\z/u', $message)) return false;
+    $target = $args['automation'] ?? $args['schedule'];
+    $text = westy_admin_message_without_target($message, $target);
+    if ($on && westy_admin_enable_is_negated($message, $text, $target)) return false;
+    return westy_admin_message_has_switch_verb($text, $on) && !westy_admin_message_has_switch_verb($text, !$on);
 }
 
 /** No proposed key, inventory, history, page data or draft is an argument to the confirmation provider. */
@@ -136,7 +172,7 @@ function westy_admin_chat_action(PDO $pdo, array $admin, string $message, mixed 
     if (westy_admin_message_is_pasted($message)) {
         return $suggest('pasted_message', ' Westy only makes a change from a short, direct request. Westy does not act on pasted text.');
     }
-    if ($networkRan || !westy_admin_switch_verb_present($message, $action['key'])) return $suggest('unmatched_message');
+    if ($networkRan || !westy_admin_switch_verb_present($message, $action['key'], $action['args'])) return $suggest('unmatched_message');
     $prompt = westy_admin_confirmation_prompt(trim($message));
     try {
         $reply = $confirm($prompt['system'], $prompt['user'], $prompt['schema']);

@@ -22,6 +22,27 @@ $cases=['list_policies'=>[], 'list_automations'=>[], 'list_schedules'=>[], 'list
     'schedule_disable'=>['schedule'=>'Morning watch'], 'catalog_import'=>['keys'=>['fix_restart_spooler']],
     'builtin_fix_off'=>$fix, 'builtin_fix_on'=>$fix, 'automation_enable'=>['automation'=>'Disk watch'], 'schedule_enable'=>['schedule'=>'Morning watch'],'other'=>[]];
 wa_check(array_diff_key(westy_admin_actions(),$cases)===[], 'every registered action has a test');
+foreach ([
+    ['policy_event_logs_set',['policy'=>'Enabled events','enabled'=>true],'Check ENABLED EVENTS',0],
+    ['policy_event_logs_set',['policy'=>'Turn off alerts','enabled'=>false],'Check turn off alerts',0],
+    ['automation_disable',['automation'=>'Disable SMBv1'],'Check disable SMBv1',0],
+    ['schedule_disable',['schedule'=>'Turn off BitLocker'],'Turn off BitLocker',0],
+    ['automation_disable',['automation'=>'Enable SMBv1'],'Can you turn off Enable SMBv1?',1],
+    ['schedule_disable',['schedule'=>'Turn on BitLocker'],"Don't disable Turn on BitLocker",1],
+] as [$key,$args,$message,$expectedCalls]) {
+    $candidate = ['key'=>$key,'args'=>json_encode($args,JSON_THROW_ON_ERROR)];
+    $calls = 0;
+    $decline = static function () use (&$calls): array { ++$calls; return ['ok'=>true,'data'=>['action'=>null]]; };
+    $writes = $p->query('SELECT total_changes()')->fetchColumn();
+    $result = westy_admin_chat_action($p,$admin,$message,$candidate,false,$decline);
+    wa_check($calls === $expectedCalls && !$result['changed'] && $result['reason'] === ($expectedCalls ? 'not_confirmed' : 'unmatched_message')
+        && $p->query('SELECT total_changes()')->fetchColumn() === $writes, "$key confirmation boundary: $message");
+}
+foreach ([[true,'Enabled events','enable'],[false,'Disabled events','turn off']] as [$enabled,$name,$verb]) {
+    $args = ['policy'=>$name,'enabled'=>$enabled];
+    wa_check(!westy_admin_values_present("Check $name", $args) && !westy_admin_values_present("$verb other events", $args)
+        && westy_admin_values_present("$verb " . strtoupper($name), $args), 'the boolean value and the complete policy name must both appear');
+}
 foreach ($cases as $key=>$args) {
     wa_reason($key,$args+['surprise'=>true],'invalid_arguments');
     if ($key==='other') { wa_reason($key,[],'suggest_only'); continue; }

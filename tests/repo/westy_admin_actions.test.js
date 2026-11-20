@@ -41,7 +41,7 @@ test('only the confirmed chat path calls the settings runner', () => {
     for (const entry of fs.readdirSync(path.join(root,dir),{withFileTypes:true})) {
       const rel = dir + '/' + entry.name;
       if (entry.isDirectory()) { visit(rel); continue; }
-      if (!entry.name.endsWith('.php') || entry.name === 'config.php' || /^(?:network_snmp|snmp_)/.test(entry.name)) continue;
+      if (!entry.name.endsWith('.php') || entry.name === 'config.php') continue;
       const src = read(rel);
       const code = src.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
       if (/^westy(?:_|\.)/.test(entry.name)) {
@@ -50,11 +50,14 @@ test('only the confirmed chat path calls the settings runner', () => {
           ? code.replace(/\b(?:automation|schedule)_set_enabled\(\$id, false\)/g, '') : code;
         assert.doesNotMatch(allowedOff, /\b(?:mp_set_row_enabled|(?:automation|schedule)_set_enabled)\s*\(|UPDATE\s+(?:automations|script_schedules)\s+SET\s+is_enabled\s*=/i, rel);
       }
-      for (const match of code.matchAll(/\b(automation_approval_guarded_locked|(?:automation|schedule)_(?:enable_locked|apply_toggle))\s*\(/gi)) {
-        const before = code.slice(0, match.index);
-        if (/\bfunction\s+$/.test(before)) continue;
-        const owner = [...before.matchAll(/\bfunction\s+(\w+)\s*\(/g)].at(-1)?.[1];
-        lockedCalls.push([rel, owner, match[1]]);
+      // SNMP is outside the scope of the new locked-call scan for enable writers.
+      if (!/^(?:network_snmp|snmp_)/.test(entry.name)) {
+        for (const match of code.matchAll(/\b(automation_approval_guarded_locked|(?:automation|schedule)_(?:enable_locked|apply_toggle))\s*\(/gi)) {
+          const before = code.slice(0, match.index);
+          if (/\bfunction\s+$/.test(before)) continue;
+          const owner = [...before.matchAll(/\bfunction\s+(\w+)\s*\(/g)].at(-1)?.[1];
+          lockedCalls.push([rel, owner, match[1]]);
+        }
       }
       for (const match of code.matchAll(/\bautomation_approval_guarded\s*\(/g)) {
         if (!/\bfunction\s+$/.test(code.slice(0, match.index))) owningCalls.push(rel);

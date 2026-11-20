@@ -121,6 +121,23 @@ try {
         'successful switch remains in the caller transaction');
 } finally { $p->rollBack(); }
 wa_check($state() === $before, 'caller rollback removes the successful switch');
+$checkChatSwitch = static function (string $key, array $args, string $message, bool $shouldSave) use ($p,$admin,$wire): void {
+    $candidate = $wire($key, $args);
+    $calls = 0;
+    $confirm = static function () use (&$calls,$candidate): array {
+        ++$calls;
+        return ['ok'=>true,'data'=>['action'=>$candidate]];
+    };
+    $writes = $p->query('SELECT total_changes()')->fetchColumn();
+    $out = wa_checked($p, static fn() => westy_admin_chat_action($p,$admin,$message,$candidate,false,$confirm));
+    if ($shouldSave) {
+        wa_check($calls === 1 && $out['ok'] && $out['changed'] && $out['reason'] === 'saved', "$key confirms and saves: $message");
+    } else {
+        wa_check($calls === 0 && !$out['ok'] && !$out['changed'] && $out['reason'] === 'unmatched_message'
+            && str_starts_with($out['message'], 'Suggestion only:') && $p->query('SELECT total_changes()')->fetchColumn() === $writes,
+            "$key suggests without confirmation or writes: $message");
+    }
+};
 foreach (['automation'=>[$id,$fix,'enabled','automations'], 'schedule'=>[$sid,$task,'scheduled_enabled','script_schedules']] as $kind=>[$targetId,$args,$master,$table]) {
     $key = $kind . '_enable';
     $GLOBALS['CONFIG']['automation'][$master] = false;
@@ -137,7 +154,7 @@ foreach (['automation'=>[$id,$fix,'enabled','automations'], 'schedule'=>[$sid,$t
     wa_check($calls === 1 && $out['reason'] === 'suggest_only' && str_starts_with($out['message'], 'Suggestion only:')
         && !$out['changed'] && $state() === $before, "$kind global stays a suggestion after the independent confirmation");
     $p->exec("UPDATE $table SET scope_type='client',scope_id=10 WHERE id=$targetId");
-    wa_reason($key, $args, 'saved');
+    $checkChatSwitch($key, $args, 'Please enable ' . $args[$kind], true);
     $assertReceipt($kind, $targetId, 'person', 'person', null);
     $unchanged($key, $args, 'unchanged');
     wa_reason($kind . '_disable', $args, 'saved');
@@ -154,20 +171,37 @@ foreach (['automation'=>[$id,$fix,'enabled','automations'], 'schedule'=>[$sid,$t
     }
     foreach (['on'=>['enable','TURN   ON','switch on'], 'off'=>['disable','turn off','SWITCH   OFF']] as $direction=>$forms) {
         $switch = $kind . ($direction === 'on' ? '_enable' : '_disable');
-        foreach ($forms as $form) wa_check(westy_admin_switch_verb_present($form . ' the item', $switch), "$switch accepts $form");
+        foreach ($forms as $form) wa_check(westy_admin_switch_verb_present($form . ' the item', $switch, [$kind=>'the item']), "$switch accepts $form");
         foreach (['on','off','true','false','enabled','disabled','reenable','x.disable','turn-on',"turn\ton",'enable then switch off'] as $text) {
-            wa_check(!westy_admin_switch_verb_present($text, $switch), "$switch requires a single complete switch verb: $text");
+            wa_check(!westy_admin_switch_verb_present($text, $switch, $args), "$switch requires a single complete switch verb: $text");
         }
-        $candidate = $wire($switch, $args);
         foreach ([$args[$kind] . ' ' . $direction, 'Enable then turn off ' . $args[$kind]] as $message) {
-            $before = $state();
-            $calls = 0;
-            $confirm = static function () use (&$calls,$candidate): array { ++$calls; return ['ok'=>true,'data'=>['action'=>$candidate]]; };
-            $out = westy_admin_chat_action($p,$admin,$message,$candidate,false,$confirm);
-            wa_check($calls === 0 && !$out['changed'] && $out['reason'] === 'unmatched_message' && $state() === $before,
-                "$switch refuses missing or conflicting verbs before confirmation");
+            $checkChatSwitch($switch, $args, $message, false);
         }
     }
+    $renameFixture = $p->prepare("UPDATE $table SET name=?,is_enabled=0 WHERE id=?");
+    $onName = $kind === 'automation' ? 'Enable BitLocker [pilot]' : 'Turn on BitLocker (night)';
+    $renameFixture->execute([$onName,$targetId]);
+    $decision($kind, $targetId);
+    foreach ([$onName, 'Check ' . strtoupper($onName), "$onName, $onName", "Turn $onName on",
+        "Can you turn on $onName?  \t", "Don't enable $onName", "DONT switch on $onName", "Don’t enable $onName",
+        "Do not turn on $onName", "DO   NOT please switch on $onName", "Do\tnot enable $onName",
+        "Never enable $onName", "No, please enable $onName",
+        "Enable $onName, but never turn on $onName"] as $message) {
+        $checkChatSwitch($key, [$kind=>$onName], $message, false);
+    }
+    $checkChatSwitch($key, [$kind=>'Not'], 'Do not enable Not', false);
+    $checkChatSwitch($key, [$kind=>'No'], 'No, please turn on No', false);
+    $offName = $kind === 'automation' ? 'Disable SMBv1' : 'Turn off BitLocker';
+    $renameFixture->execute([$offName,$targetId]);
+    $decision($kind, $targetId);
+    $checkChatSwitch($key, [$kind=>$offName], 'Turn on ' . strtoupper($offName), true);
+    $assertReceipt($kind, $targetId, 'person', 'person', null);
+    $renameFixture->execute([$args[$kind],$targetId]);
+    $decision($kind, $targetId);
+    wa_check(westy_admin_switch_verb_present('Notify me, please enable No alerts, no reply needed.', $key, [$kind=>'No alerts'])
+        && westy_admin_switch_verb_present('No alerts, please enable.', $key, [$kind=>'No alerts']),
+        "$key ignores negation inside the name, inside a longer word or after the verb");
 }
 
 // An ignored insert can leave the previous A2 row as lastInsertId. It cannot stand in for the new receipt.
