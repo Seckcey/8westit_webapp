@@ -520,9 +520,12 @@ function westy_repair_evidence(PDO $pdo,array $w,array $r): array
 
 function westy_repair_reconcile(PDO $pdo, array $w): ?array
 {
-    return mp_active_tenant_write($pdo,tenant_require(),static function(PDO $pdo) use($w): ?array {
+    $callerTransaction = $pdo->inTransaction();
+    $previousState = null;
+    $result = mp_active_tenant_write($pdo,tenant_require(),static function(PDO $pdo) use($w,&$previousState): ?array {
         $r=westy_repair_current_attempt($pdo,$w,true);
         if (!$r) return null;
+        $previousState = $r['state'];
         if ($r['state']==='undoing') {
             $current=tenant_query($pdo,'SELECT * FROM westy_alert_workflows WHERE tenant_id=? AND id=? AND session_id=? FOR UPDATE',
                 [tenant_require(),$w['id'],$w['session_id']])->fetch(PDO::FETCH_ASSOC);
@@ -588,6 +591,16 @@ function westy_repair_reconcile(PDO $pdo, array $w): ?array
         }
         return $next;
     });
+    if (!$callerTransaction && !$pdo->inTransaction() && $previousState !== 'verified' && ($result['state'] ?? null) === 'verified') {
+        try {
+            require_once __DIR__.'/westy_case_setup.php';
+            westy_case_setup_after_repair($pdo, $w);
+        } catch (Throwable) {
+            // Even a retryable monitor error belongs to the second transaction. The heal,
+            // session close and resolve message have committed and must be returned as verified.
+        }
+    }
+    return $result;
 }
 
 /** Backfill the exact historical attempt, including a predecessor of today's session. Facts only. */

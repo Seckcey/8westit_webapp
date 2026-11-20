@@ -31,7 +31,8 @@ require_once __DIR__.'/repair_policy_queue_fixture.php';
 require_once "$root/lib/westy_case_setup.php";
 repair_test_queue_policy($p,$customer);
 mp_test_execute_sql($p, "ALTER TABLE clients ADD name VARCHAR(160), ADD UNIQUE KEY fixture_client(tenant_id,id);
-    ALTER TABLE agents ADD hostname VARCHAR(160), ADD display_name VARCHAR(160);
+    ALTER TABLE agents ADD hostname VARCHAR(160), ADD display_name VARCHAR(160), ADD policy_etag CHAR(12);
+    ALTER TABLE policies ADD name VARCHAR(160), ADD description TEXT;
     ALTER TABLE scripts ADD created_by INT UNSIGNED NULL, ADD UNIQUE KEY fixture_script_key(tenant_id,catalog_key);
     ALTER TABLE automation_v2_policies DROP FOREIGN KEY fk_autov2policy_automation;
     ALTER TABLE automations MODIFY id INT UNSIGNED NOT NULL AUTO_INCREMENT, ADD created_by INT UNSIGNED NULL;
@@ -39,7 +40,10 @@ mp_test_execute_sql($p, "ALTER TABLE clients ADD name VARCHAR(160), ADD UNIQUE K
         REFERENCES automations(id) ON DELETE CASCADE ON UPDATE RESTRICT;
     CREATE TABLE sites(id INT UNSIGNED PRIMARY KEY,client_id INT UNSIGNED NOT NULL);
     CREATE TABLE device_groups(id INT UNSIGNED PRIMARY KEY,client_id INT UNSIGNED NOT NULL);
-    UPDATE clients SET name='Synthetic north office' WHERE id=1;");
+    UPDATE clients SET name='Synthetic north office' WHERE id=1;
+    UPDATE policies SET name='Device monitoring',description='' WHERE id=1;
+    INSERT INTO policies(id,tenant_id,doc_json,name,description) VALUES(2,1,'{}','Client monitoring','');
+    INSERT INTO policy_assignments VALUES(2,1,2,'client',1,100,1);");
 foreach (['2026-11-19_client_autonomy.sql','2026-11-19_westy_admin_actions.sql','2026-11-20_westy_case_log.sql',
     '2026-11-21_recipe_prestate.sql'] as $file) {
     mp_test_execute_sql_file($p,mp_test_migration($file));
@@ -86,6 +90,7 @@ if ($mode === 'chain') {
     check(array_column($choices,'automation_id') === [(int)$created['id']], 'tick 4 finds the new fix through real dispatch preview');
     check($p->query('SELECT * FROM automation_approval_decisions ORDER BY id')->fetchAll() === $decisions,'case never records a human decision');
     check(!$tick() && count($ledger()) === 3,'idempotent at the spent client cap');
+    setup_test_verify_monitor($p,$other,$w,'spent cap');
     exit;
 }
 if ($mode === 'stops') {
@@ -95,6 +100,8 @@ if ($mode === 'stops') {
             VALUES(1,?,'ai-staff:fixture',?,?,'recorded','A1','catalog_import',?)")->execute([$staff,$client,$sid,json_encode($detail,JSON_THROW_ON_ERROR)]);
     };
     $serial = 10;
+    $setupCounts = static fn()=>[$copies(),$ledger(),$p->query('SELECT COUNT(*) FROM audit_log')->fetchColumn(),
+        $p->query('SELECT COUNT(*) FROM westy_case_log_entries')->fetchColumn()];
     foreach (['config','intake','queue','role','client','case cap','tenant cap','client cap'] as $condition) {
         [$session,$workflow] = $createCase(++$serial);
         $p->prepare("UPDATE westy_alert_queues SET status='running',active_item_id=? WHERE tenant_id=1")->execute([$serial]);
@@ -124,14 +131,19 @@ if ($mode === 'stops') {
                 }
             });
         };
+        $prior = $setupCounts();
         $p->setAttribute(PDO::ATTR_STATEMENT_CLASS,[StandingRaceStatement::class,[$before,static function(){}]]);
         check(!westy_case_setup_before_repair($p,$session,$workflow) && $crossed && $copies() === 0,$condition.' committed between discovery and write');
         $p->setAttribute(PDO::ATTR_STATEMENT_CLASS,[PDOStatement::class]);
         $notes = $p->prepare('SELECT step_key FROM westy_case_log_entries WHERE tenant_id=1 AND case_id=?');
         $notes->execute([$workflow['id']]);
-        check($notes->fetchAll(PDO::FETCH_COLUMN) === ($condition === 'case cap' ? [] : ['setup:import:suggested']),
+        check($notes->fetchAll(PDO::FETCH_COLUMN) === (in_array($condition,['tenant cap','client cap'],true) ? ['setup:import:suggested'] : []),
             $condition.' produces only its allowed case evidence');
+        if (in_array($condition,['config','intake','queue','role','client'],true)) {
+            check($setupCounts() === $prior,$condition.' leaves the setting, ledger, audit and log untouched');
+        }
     }
+    setup_test_verify_monitor($p,$other,$w,'ordinary failure');
     exit;
 }
 
@@ -183,6 +195,7 @@ if ($mode === 'rollback') {
     } finally { $other->rollBack(); }
     check(westy_case_setup_before_repair($p,$session,$workflow) && $ledger() === ['catalog_import','automation_create'],
         'the create succeeds after the competing script editor releases the row');
+    setup_test_verify_monitor($p,$other,$w,'lock timeout');
     exit;
 }
 
@@ -236,3 +249,149 @@ try {
         check(count($ledger()) === ($attempt === 'import' ? 1 : 2) && $copies() === 1,'one setting and receipt per contended step');
     }
 } finally { $cleanup(); }
+setup_test_verify_monitor($p,$other,$w,'concurrent Stop');
+
+/** A real delivered service job, with the same sustained recovery evidence as the repair suite. */
+function setup_test_recovered_case(PDO $p, array $w): int
+{
+    $rule = 'svc_running:Audiosrv';
+    $key = westy_repair_recipe($rule)['catalog_key'];
+    // Other scenarios in this private schema have finished. Leave one active alert and queue item.
+    $p->exec("UPDATE westy_alert_queues SET active_item_id=1 WHERE tenant_id=1;
+        UPDATE westy_alert_queue_items SET status='verified' WHERE tenant_id=1 AND id<>1;
+        UPDATE westy_diag_sessions SET status='done' WHERE tenant_id=1 AND id<>1;
+        UPDATE alerts SET status='resolved',resolved_at=UTC_TIMESTAMP() WHERE agent_id=1 AND id<>1;
+        UPDATE agents SET last_seen_at=UTC_TIMESTAMP() WHERE id=1");
+    // New selections in production persist this hash, which exercises the locked policy
+    // read inside queue readiness even after the alert resolves.
+    mp_active_tenant_write($p,1,static function (PDO $db): void {
+        $item = westy_queue_item_for_session($db,1);
+        $hash = westy_queue_rule_hash(westy_queue_context($db,$item));
+        $db->prepare('UPDATE westy_alert_queue_items SET rule_sha256=? WHERE tenant_id=1 AND id=?')->execute([$hash,$item['id']]);
+    });
+    $target = $p->prepare("SELECT a.id,a.is_enabled FROM automations a JOIN scripts s ON s.id=a.script_id AND s.tenant_id=a.tenant_id
+        WHERE a.tenant_id=1 AND s.catalog_key=? AND a.scope_type='client' AND a.scope_id=1");
+    $target->execute([$key]);
+    $fix = $target->fetch();
+    if (!$fix) {
+        // The Stop suite ends with an empty library and spent caps. Set up its repair as an operator.
+        $index = mp_catalog_owned_rows_index($p->query('SELECT * FROM scripts')->fetchAll(),1);
+        $plan = mp_catalog_import_plan(mp_builtin_script_catalog(),[$key],$index);
+        check(mp_catalog_import($p,$plan,1,1)['created'] === 1,'fixture operator imports the service repair');
+        $script = $p->prepare('SELECT id FROM scripts WHERE tenant_id=1 AND catalog_key=?');
+        $script->execute([$key]);
+        $saved = automation_save_routed(['automation_mode'=>'v2','name'=>'Fixture audio repair','scope_type'=>'client',
+            'scope_id'=>1,'script_id'=>(int)$script->fetchColumn(),'match_rule'=>$rule,'match_severity'=>'any'],1);
+        check($saved['ok'],'fixture operator creates the client repair through the normal writer');
+        $target->execute([$key]); $fix = $target->fetch();
+    }
+    if (!(int)$fix['is_enabled']) check(automation_set_enabled((int)$fix['id'],true)['ok'],'fixture repair passes the normal page enable gate');
+    check(westy_repair_step($p,westy_diag_session_get($p,1,1)),'selected service repair dispatches');
+    $job = (int)$p->query('SELECT job_id FROM automation_runs WHERE agent_id=1 AND alert_id=1')->fetchColumn();
+    $p->beginTransaction();
+    try {
+        check($job > 0 && repair_execution_claim($p,$job,1),'service repair is claimed');
+        $p->commit();
+    } finally { if ($p->inTransaction()) $p->rollBack(); }
+    repair_test_recovered_job($p,$w,$job,$rule,1.0,'MP-PRESTATE-V1 {"name":"Audiosrv","status":"Stopped","start_type":"Automatic"}');
+    return $job;
+}
+
+function setup_test_verify_monitor(PDO $p, PDO $other, array $w, string $scenario): void
+{
+    $job = setup_test_recovered_case($p,$w);
+    $healRows = static function (PDO $db) use ($w): array {
+        $attempt = $db->prepare('SELECT * FROM westy_repair_attempts WHERE tenant_id=1 AND workflow_id=?');
+        $attempt->execute([$w['id']]);
+        return [$attempt->fetch(),$db->query('SELECT * FROM westy_diag_sessions WHERE tenant_id=1 AND id=1')->fetch(),
+            $db->query('SELECT * FROM westy_alert_workflows WHERE tenant_id=1 AND session_id=1')->fetch()];
+    };
+    $monitorRows = static fn(PDO $db)=>[
+        $db->query('SELECT doc_json FROM policies WHERE tenant_id=1 AND id=2')->fetchColumn(),
+        $db->query("SELECT id FROM ai_actions WHERE tenant_id=1 AND action='policy_monitor_add'")->fetchAll(),
+        $db->query("SELECT id FROM audit_log WHERE tenant_id=1 AND action='policy_save'")->fetchAll(),
+        $db->query("SELECT step_key FROM westy_case_log_entries WHERE tenant_id=1 AND step_key LIKE 'setup:monitor%'")->fetchAll(PDO::FETCH_COLUMN),
+    ];
+    $discoverySql = 'SELECT s.id,s.tenant_id,s.user_id,s.agent_id,s.ai_staff_id,s.workflow_key';
+    $seen = 0;
+    $observe = static function (string $sql) use ($discoverySql,&$seen): void { if (str_contains($sql,$discoverySql)) $seen++; };
+    $before = $monitorRows($other);
+    $p->beginTransaction();
+    try {
+        $p->setAttribute(PDO::ATTR_STATEMENT_CLASS,[StandingRaceStatement::class,[$observe,static function () {}]]);
+        check(westy_repair_reconcile($p,$w)['state'] === 'verified' && $p->inTransaction() && $seen === 0
+            && $monitorRows($p) === $before && $healRows($other)[0]['state'] === 'dispatched',
+            'caller-owned verification never invokes the monitor and remains private until commit');
+    } finally { $p->setAttribute(PDO::ATTR_STATEMENT_CLASS,[PDOStatement::class]); $p->rollBack(); }
+
+    // Snapshot the unmodified heal from the second connection immediately before setup. This
+    // compares the actual UUID, timestamps, evidence and message without any clock normalization.
+    $committed = null;
+    $atLock = false;
+    $GLOBALS['race_lock_errors'] = 0;
+    $barrier = static function (string $sql) use ($p,$other,$discoverySql,$healRows,$scenario,&$committed,&$atLock): void {
+        if ($committed === null && str_contains($sql,$discoverySql) && !$p->inTransaction()) {
+            $committed = $healRows($other);
+        }
+        if ($committed === null || $atLock || !preg_match('/SELECT status FROM tenants WHERE id\s*=\s*\? FOR UPDATE/i',$sql)) return;
+        $atLock = true;
+        if ($scenario === 'concurrent Stop') {
+            mp_active_tenant_write($other,1,static fn(PDO $db)=>$db->exec(
+                'UPDATE client_autonomy_policies SET stopped_at=UTC_TIMESTAMP() WHERE tenant_id=1 AND client_id=1'));
+        } elseif ($scenario === 'lock timeout') {
+            $other->beginTransaction();
+            $other->query('SELECT id FROM policies WHERE tenant_id=1 AND id=2 FOR UPDATE')->fetchColumn();
+        } elseif ($scenario === 'ordinary failure') {
+            throw new RuntimeException('Synthetic monitor failure after verification committed');
+        }
+    };
+    $p->exec('SET SESSION innodb_lock_wait_timeout=1');
+    $p->setAttribute(PDO::ATTR_STATEMENT_CLASS,[StandingRaceStatement::class,[$barrier,static function () {}]]);
+    try { $result = westy_repair_reconcile($p,$w); }
+    finally {
+        $p->setAttribute(PDO::ATTR_STATEMENT_CLASS,[PDOStatement::class]);
+        if ($other->inTransaction()) $other->rollBack();
+    }
+    check($atLock && $committed !== null && $committed === $healRows($other) && !$p->inTransaction(),
+        $scenario.' leaves the committed attempt, session close and resolve rows byte-identical');
+    [$attempt,$session,$workflow] = $committed;
+    $proof = json_decode($workflow['pending_payload'],true,32,JSON_THROW_ON_ERROR);
+    $expected = [];
+    foreach (['state','reason','healthy_since','last_evidence_at','verified_at'] as $field) $expected[$field] = $attempt[$field];
+    check($result === $expected && $result['state'] === 'verified' && $session['status'] === 'done' && $session['closed_at'] !== null
+        && $proof['action'] === 'resolve' && $proof['job_id'] === $job
+        && $other->query('SELECT status FROM westy_alert_queue_items WHERE tenant_id=1 AND id=1')->fetchColumn() === 'active',
+        $scenario.' returns the original result and resolve message while the item is active');
+    if ($scenario === 'spent cap') {
+        $before[3][] = 'setup:monitor:suggested';
+        check(str_contains($p->query("SELECT summary FROM westy_case_log_entries WHERE tenant_id=1 AND step_key='setup:monitor:suggested'")->fetchColumn(),
+            'daily settings limit for this client'),'three actual setup steps consume the monitor budget');
+    }
+    check($monitorRows($p) === $before,$scenario.' leaves exactly the permitted policy and receipts');
+    if ($scenario === 'lock timeout') check($GLOBALS['race_lock_errors'] === 1,'real retryable monitor timeout is swallowed after the verify commit');
+    if ($scenario === 'concurrent Stop') {
+        check($other->query('SELECT stopped_at FROM client_autonomy_policies WHERE tenant_id=1 AND client_id=1')->fetchColumn() !== null,
+            'second connection committed the Stop before the hook acquired its tenant lock');
+        $other->exec('UPDATE client_autonomy_policies SET stopped_at=NULL WHERE tenant_id=1 AND client_id=1');
+    }
+    $seen = 0;
+    $p->setAttribute(PDO::ATTR_STATEMENT_CLASS,[StandingRaceStatement::class,[$observe,static function () {}]]);
+    try { check(westy_repair_reconcile($p,$w)['state'] === 'verified' && $seen === 0,'an already verified poll never triggers the monitor'); }
+    finally { $p->setAttribute(PDO::ATTR_STATEMENT_CLASS,[PDOStatement::class]); }
+    if (in_array($scenario,['lock timeout','concurrent Stop'],true)) {
+        $order = [];
+        $recordLock = static function (string $sql) use (&$order): void {
+            if (!str_contains($sql,'FOR UPDATE')) return;
+            foreach (['policy'=>'SELECT id,doc_json FROM policies','assignments'=>'SELECT id,scope_type,scope_id FROM policy_assignments',
+                'queue rule'=>'SELECT pa.id AS assignment_id'] as $name=>$query) {
+                if (str_contains($sql,$query) && !in_array($name,$order,true)) $order[] = $name;
+            }
+        };
+        $p->setAttribute(PDO::ATTR_STATEMENT_CLASS,[StandingRaceStatement::class,[$recordLock,static function () {}]]);
+        try {
+            check(westy_case_setup_after_repair($p,$w) && json_decode($monitorRows($p)[0],true)['monitor_services'] === ['Audiosrv'],
+                'positive control adds the service after releasing '.$scenario);
+            check($order === ['policy','assignments','queue rule'],'monitor locks its target before the queue rechecks the stored rule hash');
+        } finally { $p->setAttribute(PDO::ATTR_STATEMENT_CLASS,[PDOStatement::class]); }
+    }
+}

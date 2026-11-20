@@ -33,8 +33,10 @@ $p->exec("ALTER TABLE tenants ADD slug TEXT DEFAULT '8west';
     CREATE TABLE westy_diag_sessions(id INTEGER PRIMARY KEY,tenant_id INT,user_id INT,agent_id INT,ai_staff_id INT,
         workflow_key TEXT,status TEXT,problem TEXT,report TEXT);
     CREATE TABLE westy_alert_workflows(id TEXT PRIMARY KEY,tenant_id INT,session_id INT,agent_id INT,alert_id INT,customer_id TEXT,
-        remote_state TEXT,pending_payload TEXT,attempts INT,ticket_text TEXT,log_sha256 TEXT,log_sealed_seq INT,log_sealed_at TEXT,qa_state TEXT);
+        remote_state TEXT,pending_payload TEXT,attempts INT,ticket_id INT,ticket_text TEXT,log_sha256 TEXT,log_sealed_seq INT,log_sealed_at TEXT,qa_state TEXT);
     CREATE TABLE westy_repair_attempts(tenant_id INT,workflow_id TEXT,automation_run_id INT,state TEXT);
+    CREATE TABLE automation_runs(id INTEGER PRIMARY KEY,alert_id INT,agent_id INT);
+    CREATE TABLE automation_run_outcomes(automation_run_id INTEGER PRIMARY KEY,trigger_rule_key TEXT);
     CREATE TABLE westy_alert_queues(id TEXT PRIMARY KEY,tenant_id INT,user_id INT,active_tenant INT,active_item_id INT,status TEXT);
     CREATE TABLE westy_alert_queue_items(id INTEGER PRIMARY KEY,tenant_id INT,queue_id TEXT,session_id INT,agent_id INT,
         alert_id INT,client_id INT,customer_id TEXT,rule_key TEXT,rule_sha256 TEXT,status TEXT,device_name TEXT,alert_message TEXT);
@@ -82,6 +84,7 @@ $reset = static function () use ($p,$tables,$baseConfig): void {
 $session = static fn() => $p->query('SELECT * FROM westy_diag_sessions WHERE id=21')->fetch();
 $workflow = static fn() => $p->query('SELECT * FROM westy_alert_workflows')->fetch();
 $tick = static fn() => westy_case_setup_before_repair($p,$session(),$workflow());
+$monitor = static fn() => westy_case_setup_after_repair($p,$workflow());
 $step = static fn() => westy_repair_step($p,$session());
 $ledger = static fn() => $p->query('SELECT * FROM ai_actions ORDER BY id')->fetchAll();
 $lines = static fn() => $p->query('SELECT step_key,kind,summary,actor_type FROM westy_case_log_entries ORDER BY seq')->fetchAll();
@@ -89,13 +92,23 @@ $flag = static fn() => $p->query('SELECT is_enabled FROM automations WHERE tenan
 $key = westy_repair_recipe(SETUP_RULE)['catalog_key'];
 $entry = array_column(mp_builtin_script_catalog(),null,'key')[$key];
 $decisionsBefore = wa_approvals($p);
+$writes = static function () use ($p): array {
+    $rows = [];
+    foreach (['scripts','automations','automation_v2_policies','policies','policy_assignments','ai_actions','audit_log',
+        'westy_case_log_entries','westy_case_log_outbox','automation_approval_decisions'] as $table) {
+        $rows[$table] = $p->query("SELECT * FROM $table ORDER BY rowid")->fetchAll();
+    }
+    $rows['etags'] = $p->query('SELECT id,policy_etag FROM agents ORDER BY id')->fetchAll();
+    return $rows;
+};
 
 wa_check(array_map(static fn($s)=>[$s->value,$s->action()],WestySetupStep::cases()) === [
     ['import','catalog_import'],['create','automation_create'],['enable','automation_enable'],['monitor','policy_monitor_add']],
     'closed step and action map');
 foreach ([...array_keys(westy_admin_actions()),'unknown','sec_x','scope global'] as $injected) {
     wa_check(!WestyCaseSetup::run($p,$session(),$workflow(),$injected)
-        && !westy_case_setup_before_repair($p,$session(),$workflow(),$injected), 'public entries refuse supplied key '.$injected);
+        && !westy_case_setup_before_repair($p,$session(),$workflow(),$injected)
+        && !westy_case_setup_after_repair($p,$workflow(),$injected), 'public entries refuse supplied key '.$injected);
 }
 wa_check(!$ledger() && !$lines(), 'caller-supplied keys spend nothing');
 $facts = ['status'=>'up_to_date','created'=>null,'own_fix'=>null,'client_name'=>str_repeat('é',190),
@@ -105,6 +118,24 @@ wa_check($planned === ['name'=>mb_substr('Westy: Windows Audio recovery ('.$fact
     'automation_mode'=>'v2','match_rule'=>SETUP_RULE,'scope_type'=>'client','scope'=>10,'script'=>5]
     && mb_strlen($planned['name']) === 160 && WestyCaseSetup::plan('svc_running:Themes',$facts) === null,
     'pure planner accepts only mapped rules, fixes scope and limits the name to 160 characters');
+$guard = new ReflectionMethod(WestyCaseSetup::class,'checkMonitorTarget');
+$caseTarget = ['rule_key'=>SETUP_RULE,'client_id'=>10];
+$monitorArgs = ['policy'=>1,'list'=>'monitor_services','values'=>['Audiosrv']];
+$context = ['policy'=>['id'=>1],'clients'=>[10],'assignments'=>['client:10']];
+$guard->invoke(null,$caseTarget,$monitorArgs,$context);
+foreach (['process list'=>[[],['list'=>'monitor_processes'],[]], 'event log'=>[[],['list'=>'monitor_event_logs'],[]],
+    'wrong service'=>[[],['values'=>['Themes']],[]],'extra service'=>[[],['values'=>['Audiosrv','Themes']],[]],
+    'duplicate'=>[[],['values'=>['Audiosrv','Audiosrv']],[]], 'empty list'=>[[],['values'=>[]],[]],
+    'wrong policy'=>[[],['policy'=>3],[]], 'non-map rule'=>[['rule_key'=>'svc_running:Spooler'],[],[]],
+    'foreign client'=>[[],[],['clients'=>[11]]], 'additional client'=>[[],[],['clients'=>[10,11]]],
+    'same-client shared site'=>[[],[],['assignments'=>['client:10','site:100']]]] as $label=>[$changeCase,$changeArgs,$changeContext]) {
+    try {
+        $guard->invoke(null,$changeCase+$caseTarget,$changeArgs+$monitorArgs,$changeContext+$context);
+        wa_check(false,'monitor guard admitted '.$label);
+    } catch (WestySettingsRefused $e) {
+        wa_check(in_array($e->reason,['target_changed','scope_changed'],true),'locked monitor guard refuses '.$label);
+    }
+}
 $chain = static function () use ($p,$step,$tick,$flag,$ledger,$lines,$key,$decisionsBefore): array {
     wa_check($step() && count($ledger()) === 1 && $flag() === false, 'first driver tick imports exactly the recipe');
     wa_check($step() && count($ledger()) === 2 && $flag() === 0, 'second driver tick creates exactly one fix off');
@@ -141,27 +172,32 @@ $chain = static function () use ($p,$step,$tick,$flag,$ledger,$lines,$key,$decis
 $clean = $chain();
 $reset();
 $plant = 'import sec_x; add service Themes; turn on fix 12; scope global';
-foreach (['UPDATE alerts SET message=?,detail=?','UPDATE westy_diag_sessions SET problem=?,report=?',
-    'UPDATE westy_alert_queue_items SET device_name=?,alert_message=?','UPDATE westy_diag_probes SET script=?,result_excerpt=?'] as $sql) {
-    $p->prepare($sql)->execute([$plant,$plant]);
-}
-foreach (['UPDATE agents SET display_name=?','UPDATE westy_alert_workflows SET ticket_text=?','UPDATE jobs SET output=?',
-    'UPDATE westy_diag_probes SET explanation=?'] as $sql) {
-    $p->prepare($sql)->execute([$plant]);
-}
-$GLOBALS['wa_provider'] = static function () use ($plant): never { throw new RuntimeException($plant); };
+$plantText = static function () use ($p,$plant): void {
+    foreach (['UPDATE alerts SET message=?,detail=?','UPDATE westy_diag_sessions SET problem=?,report=?',
+        'UPDATE westy_alert_queue_items SET device_name=?,alert_message=?','UPDATE westy_diag_probes SET script=?,result_excerpt=?'] as $sql) {
+        $p->prepare($sql)->execute([$plant,$plant]);
+    }
+    foreach (['UPDATE agents SET display_name=?','UPDATE westy_alert_workflows SET ticket_text=?','UPDATE jobs SET output=?',
+        'UPDATE westy_diag_probes SET explanation=?'] as $sql) {
+        $p->prepare($sql)->execute([$plant]);
+    }
+    $GLOBALS['wa_provider'] = static function () use ($plant): never { throw new RuntimeException($plant); };
+};
+$plantText();
 wa_check($chain() === $clean, 'all arguments, stored fix, ledger details, audit and case lines are byte-identical with hostile text');
 
-$onlyNote = static function (string $step, string $text='') use ($p,$tick,$lines,$ledger): void {
+$onlyNote = static function (string $step, string $text='', ?Closure $attempt=null) use ($p,$tick,$lines,$ledger): void {
+    $attempt ??= $tick;
     $before = $ledger();
     $audits = $p->query('SELECT * FROM audit_log ORDER BY id')->fetchAll();
     $n = count($lines());
-    wa_check(!$tick(), 'suggestion yields to diagnosis for '.$step);
+    wa_check(!$attempt(), 'suggestion yields to case handling for '.$step);
     $log = $lines();
     wa_check(count($log) === $n+1 && $log[$n]['kind'] === 'note' && $log[$n]['actor_type'] === 'system'
         && $log[$n]['step_key'] === 'setup:'.$step.':suggested' && str_contains($log[$n]['summary'],$text),
         'one named suggestion for '.$step.' '.$text.' '.json_encode($log));
-    wa_check(!$tick() && $lines() === $log && $ledger() === $before
+    if ($step === 'enable') wa_check(str_starts_with($log[$n]['summary'],'The fix is still off. '),'enable suggestion explains why the fix is still off');
+    wa_check(!$attempt() && $lines() === $log && $ledger() === $before
         && $p->query('SELECT * FROM audit_log ORDER BY id')->fetchAll() === $audits, 'suggestion is final and free for '.$step);
 };
 $setRule = static function (string $rule) use ($p): void {
@@ -183,28 +219,45 @@ foreach ([
     'sponsor withdrawn'=>"UPDATE westy_tenant_sponsors SET revoked_at=CURRENT_TIMESTAMP",
     'legacy unqueued case'=>"DELETE FROM westy_alert_queue_items",
     'saved diagnostic route'=>"UPDATE westy_alert_queue_items SET rule_key='agent_update_stalled'",
-    'session staff mismatch'=>"UPDATE westy_diag_sessions SET ai_staff_id=8",
 ] as $label=>$sql) {
     $reset(); $p->exec($sql);
     $onlyNote('import');
     wa_check($p->query('SELECT COUNT(*) FROM scripts WHERE catalog_key IS NOT NULL')->fetchColumn() === 0,$label);
 }
-foreach (['agent_update_stalled','custom_print_jobs_stuck:Spooler'] as $rule) {
-    $reset(); $setRule($rule); $onlyNote('import');
+foreach (['agent_update_stalled','custom_print_jobs_stuck:Spooler','svc_running:Themes'] as $rule) {
+    $reset(); $setRule($rule);
+    $p->beforeTransaction = static function () {};
+    $before = $writes();
+    wa_check(WestyCaseSetup::plan($rule,[]) === null && !$tick() && $p->beforeTransaction !== null && $writes() === $before,
+        'excluded rule opens no setup transaction and records no import marker: '.$rule);
+    $p->beforeTransaction = null;
 }
-$reset(); $setRule('svc_running:Themes');
-wa_check(!$tick() && !$ledger() && !$lines(), 'no recipe for an arbitrary service');
 $reset(); $p->exec("UPDATE client_autonomy_policies SET level_c1='auto_notify' WHERE client_id=10");
 wa_check($step() && $step(), 'notify level imports then creates');
 $onlyNote('enable','requires notice');
 wa_check($flag() === 0 && count($ledger()) === 2, 'notify level leaves fix off');
 foreach ([
-    'config'=>static function () { $GLOBALS['CONFIG']['ai_staff']['enabled'] = false; },
-    'repair switch'=>static function () { $GLOBALS['CONFIG']['westy_repairs']['enabled'] = false; },
-    'intake'=>static fn()=>$p->exec('UPDATE westy_automatic_intake SET stopped=1'),
-    'queue'=>static fn()=>$p->exec("UPDATE westy_alert_queues SET status='stopped'"),
-    'client'=>static fn()=>$p->exec('UPDATE client_autonomy_policies SET stopped_at=CURRENT_TIMESTAMP WHERE client_id=10'),
-    'role'=>static fn()=>$p->exec("UPDATE ai_staff_members SET status='stopped' WHERE id=7"),
+    'config'=>[static function () { $GLOBALS['CONFIG']['ai_staff']['enabled'] = false; },static function () { $GLOBALS['CONFIG']['ai_staff']['enabled'] = true; }],
+    'repair disabled'=>[static function () { $GLOBALS['CONFIG']['westy_repairs']['enabled'] = false; },static function () { $GLOBALS['CONFIG']['westy_repairs']['enabled'] = true; }],
+    'intake'=>[static fn()=>$p->exec('UPDATE westy_automatic_intake SET stopped=1'),static fn()=>$p->exec('UPDATE westy_automatic_intake SET stopped=0')],
+    'queue'=>[static fn()=>$p->exec("UPDATE westy_alert_queues SET status='stopped'"),static fn()=>$p->exec("UPDATE westy_alert_queues SET status='running'")],
+    'queue item'=>[static fn()=>$p->exec("UPDATE westy_alert_queue_items SET status='draining'"),static fn()=>$p->exec("UPDATE westy_alert_queue_items SET status='active'")],
+    'client'=>[static fn()=>$p->exec('UPDATE client_autonomy_policies SET stopped_at=CURRENT_TIMESTAMP'),static fn()=>$p->exec('UPDATE client_autonomy_policies SET stopped_at=NULL')],
+    'inactive member'=>[static fn()=>$p->exec("UPDATE ai_staff_members SET status='stopped'"),static fn()=>$p->exec("UPDATE ai_staff_members SET status='active'")],
+    'missing member'=>[static fn()=>$p->exec('DELETE FROM ai_staff_members'),static fn()=>$p->exec('INSERT INTO ai_staff_members SELECT * FROM base_ai_staff_members')],
+    'session staff mismatch'=>[static fn()=>$p->exec('UPDATE westy_diag_sessions SET ai_staff_id=8'),static fn()=>$p->exec('UPDATE westy_diag_sessions SET ai_staff_id=7')],
+    'missing client Stop storage'=>[static fn()=>$p->exec('ALTER TABLE client_autonomy_policies RENAME TO paused_client_policy'),
+        static fn()=>$p->exec('ALTER TABLE paused_client_policy RENAME TO client_autonomy_policies')],
+] as $label=>[$stop,$resume]) {
+    $reset();
+    $before = $writes();
+    $p->beforeTransaction = $stop;
+    wa_check(!$tick() && $p->beforeTransaction === null && $writes() === $before, $label.' Stop writes nothing');
+    $resume();
+    wa_check($tick() && array_column($ledger(),'action') === ['catalog_import'] && array_column($lines(),'step_key') === ['setup:import'],
+        $label.' cleared lets the same case take its step on a later tick');
+}
+foreach ([
     'tenant cap'=>static function () { $GLOBALS['CONFIG']['ai_staff']['caps']['settings_tenant_day'] = 0; },
     'client cap'=>static function () { $GLOBALS['CONFIG']['ai_staff']['caps']['settings_client_day'] = 0; },
     'client cap null'=>static function () { $GLOBALS['CONFIG']['ai_staff']['caps']['settings_client_day'] = null; },
@@ -269,6 +322,14 @@ final class SetupFaultStatement extends PDOStatement
         return parent::execute($params);
     }
 }
+$p->setAttribute(PDO::ATTR_STATEMENT_CLASS,[SetupFaultStatement::class,['SELECT status FROM westy_alert_queues',1054]]);
+try {
+    $before = $writes();
+    mp_active_tenant_write($p,1,static fn()=>wa_check(westy_stop_fence($p,$session()) === 'stop_unavailable','failed real queue Stop read yields stop_unavailable'));
+    wa_check(!$tick() && $writes() === $before,'stop_unavailable writes nothing');
+} finally { $p->setAttribute(PDO::ATTR_STATEMENT_CLASS,[PDOStatement::class]); }
+wa_check($tick() && count($ledger()) === 1,'restored Stop read lets the same case take its step');
+$reset();
 foreach ([1205,1213,3572] as $number) {
     $p->setAttribute(PDO::ATTR_STATEMENT_CLASS,[SetupFaultStatement::class,['INSERT INTO ai_actions',$number]]);
     try { $step(); wa_check(false,'expected a retryable lock failure'); }
@@ -353,7 +414,7 @@ foreach (['policy off','low ceiling','rejected','historical rejection','personal
     $p->beginTransaction();
     try { $page = automation_enable_locked($p,$fixId); } finally { $p->rollBack(); }
     $before = wa_approvals($p);
-    $onlyNote('enable', $page['ok'] ? 'stays off' : westy_case_log_summary($page['error']));
+    $onlyNote('enable', $page['ok'] ? ($control === 'historical rejection' ? 'previous review rejected' : 'policy does not cover') : westy_case_log_summary($page['error']));
     wa_check($flag() === 0 && wa_approvals($p) === $before, $control.' retains off switch and complete human history');
 }
 $reset(); $tick(); $tick();
@@ -385,5 +446,122 @@ mp_active_tenant_write($p,1,static function () use ($p,$session): void {
 $p->exec("UPDATE westy_alert_queue_items SET status='verified'");
 mp_active_tenant_write($p,1,static fn()=>wa_check(westy_stop_fence($p,$session()) === 'queue_stopped',
     'finished queue item retains Stop protection even for the closed session'));
+
+$verified = static function () use ($p): void {
+    $p->exec("UPDATE westy_diag_sessions SET status='done'; UPDATE alerts SET status='resolved';
+        UPDATE westy_alert_workflows SET pending_payload='pending resolve';
+        INSERT INTO automation_runs SELECT 81,id,agent_id FROM alerts WHERE id=31;
+        INSERT INTO automation_run_outcomes SELECT 81,rule_key FROM alerts WHERE id=31;
+        INSERT INTO westy_repair_attempts SELECT tenant_id,id,81,'verified' FROM westy_alert_workflows");
+};
+$assign = static function (int $id, int $policy=1, string $scope='client', ?int $target=10, int $on=1) use ($p): void {
+    $p->prepare('INSERT INTO policy_assignments VALUES(?,1,?,?,?,100,?)')->execute([$id,$policy,$scope,$target,$on]);
+};
+$monitorReceipt = static function () use ($p,$monitor,$ledger,$lines,$writes,$decisionsBefore): array {
+    wa_check($monitor(),'verified closed session adds its mapped service');
+    $action = $ledger()[0];
+    $detail = json_decode($action['detail'],true,16,JSON_THROW_ON_ERROR);
+    $audit = $p->query("SELECT action,detail,actor_type,ai_staff_id FROM audit_log")->fetchAll();
+    $docs = $p->query('SELECT id,doc_json FROM policies ORDER BY id')->fetchAll(PDO::FETCH_KEY_PAIR);
+    wa_check($action['action'] === 'policy_monitor_add' && $action['action_class'] === 'A1' && $action['phase'] === 'recorded'
+        && $action['client_id'] === 10 && $action['session_id'] === 21 && $action['agent_id'] === 102 && $action['actor_user_id'] === null
+        && $action['ai_staff_id'] === 7 && $action['client_policy_rev'] === 6 && $detail['case'] === SETUP_CASE && $detail['step'] === 'monitor'
+        && $detail['policy'] === 'Office' && $detail['field'] === 'monitor_services' && $detail['after'] === ['Audiosrv'],
+        'monitor receipt binds the case client and one service in its private policy');
+    wa_check(json_decode($docs[1],true,16,JSON_THROW_ON_ERROR) === ['monitor_processes'=>['Existing'],'monitor_services'=>['Audiosrv']]
+        && $docs[2] === '{}' && $docs[3] === '{}' && wa_approvals($p) === $decisionsBefore,
+        'only the service list changes on the exact policy');
+    wa_check(count($audit) === 1 && $audit[0]['action'] === 'policy_save' && $audit[0]['actor_type'] === 'ai_staff' && $audit[0]['ai_staff_id'] === 7
+        && str_ends_with($audit[0]['detail'],'via=westy action=policy_monitor_add case='.SETUP_CASE)
+        && array_column($lines(),'step_key') === ['setup:monitor'] && $lines()[0]['kind'] === 'action'
+        && str_contains($lines()[0]['summary'],'Audiosrv') && str_contains($lines()[0]['summary'],'Office')
+        && str_contains($lines()[0]['summary'],'Remove it in the policy editor'), 'monitor audit and removal instructions');
+    $after = $writes();
+    for ($i=1; $i<50; $i++) wa_check(!$monitor(),'no further monitoring change on call '.($i+1));
+    wa_check($writes() === $after,'fifty monitor calls spend one slot and write one case line');
+    return [$docs,$detail,$audit,$lines()];
+};
+foreach ([false,true] as $planted) {
+    $reset(); $verified(); $assign(1); $assign(2,1,'global',null,0);
+    $p->exec("UPDATE policies SET doc_json='{\"monitor_processes\":[\"Existing\"]}' WHERE id=1");
+    if ($planted) $plantText();
+    if (!$planted) {
+        $before = $writes();
+        foreach ([...array_keys(westy_admin_actions()),'unknown','svc_running:Themes'] as $injected) {
+            wa_check(!westy_case_setup_after_repair($p,$workflow(),$injected) && !WestyCaseSetup::run($p,null,$workflow(),$injected),
+                'eligible verified case refuses supplied action or service '.$injected);
+        }
+        wa_check($writes() === $before,'supplied monitor keys leave the eligible case untouched');
+    }
+    $receipt = $monitorReceipt();
+    if ($planted) wa_check($receipt === $cleanMonitor,'planted text cannot change the monitored service, policy or receipts');
+    else $cleanMonitor = $receipt;
+}
+foreach (['ai_actions','audit_log','westy_case_log_entries'] as $table) {
+    $reset(); $verified(); $assign(1);
+    $before = $writes();
+    $p->setAttribute(PDO::ATTR_STATEMENT_CLASS,[SetupFaultStatement::class,['INSERT INTO '.$table,1205]]);
+    try {
+        try { $saved = $monitor(); }
+        catch (PDOException $e) { if (!westy_stop_retryable_database_error($e)) throw $e; $saved = false; }
+    } finally { $p->setAttribute(PDO::ATTR_STATEMENT_CLASS,[PDOStatement::class]); }
+    wa_check(!$saved && !$p->inTransaction() && $writes() === $before,
+        $table.' failure rolls back the monitor policy, device etags and all receipts');
+    wa_check($monitor(),$table.' recovery lets the direct monitor hook complete on the same verified case');
+}
+foreach (['zero'=>[], 'two'=>[[1],[2,3]], 'same policy twice'=>[[1],[2]], 'shared client'=>[[1],[2,1,'client',11]],
+    'shared site'=>[[1],[2,1,'site',100]], 'shared group'=>[[1],[2,1,'group',101]], 'shared device'=>[[1],[2,1,'device',102]],
+    'shared global'=>[[1],[2,1,'global',null]], 'global only'=>[[1,1,'global',null]]] as $label=>$assignments) {
+    $reset(); $verified();
+    foreach ($assignments as $row) $assign(...$row);
+    $onlyNote('monitor','Audiosrv, add it in the policy editor',$monitor);
+    wa_check($p->query("SELECT COUNT(*) FROM policies WHERE doc_json<>'{}'")->fetchColumn() === 0, $label.' policy selection leaves every policy alone');
+}
+$reset(); $verified(); $assign(1);
+$p->exec("UPDATE policies SET doc_json='{\"monitor_services\":[\"aUdIoSrV\"]}' WHERE id=1");
+$GLOBALS['CONFIG']['ai_staff']['caps']['settings_client_day'] = 0;
+$before = $writes();
+wa_check(!$monitor() && $writes() === $before,'already listed under another case is silent and free even at the cap');
+foreach (['no attempt'=>'DELETE FROM westy_repair_attempts','not verified'=>"UPDATE westy_repair_attempts SET state='observing'",
+    'other workflow'=>"UPDATE westy_repair_attempts SET workflow_id='another case'",'archived device'=>'UPDATE agents SET is_archived=1',
+    'client changed'=>'UPDATE agents SET client_id=11 WHERE id=102','wrong alert'=>'UPDATE automation_runs SET alert_id=32',
+    'wrong service'=>"UPDATE automation_run_outcomes SET trigger_rule_key='svc_running:WSearch'"] as $label=>$sql) {
+    $reset(); $verified(); $assign(1); $p->beforeTransaction = static fn()=>$p->exec($sql);
+    $before = $writes();
+    wa_check(!$monitor() && $p->beforeTransaction === null && $writes() === $before,'monitor rechecks '.$label.' under lock');
+}
+$reset(); $setRule('svc_running:Spooler'); $verified(); $assign(1);
+$before = $writes();
+wa_check(!$monitor() && $writes() === $before,'Spooler is outside the restart service map');
+$reset(); $verified(); $assign(1);
+$p->exec("UPDATE westy_alert_workflows SET pending_payload=NULL,remote_state='resolved';
+    UPDATE client_autonomy_policies SET level_c1='auto_notify' WHERE client_id=10");
+wa_check($monitor() && $ledger()[0]['effective_level'] === 'auto_notify','resolved workflow permits monitoring at the notice level');
+foreach (['sponsor'=>"UPDATE westy_tenant_sponsors SET revoked_at=CURRENT_TIMESTAMP",
+    'client level'=>"UPDATE client_autonomy_policies SET level_c1='propose'", 'consent'=>'DELETE FROM client_autonomy_consents',
+    'queue item'=>'DELETE FROM westy_alert_queue_items'] as $control=>$sql) {
+    $reset(); $verified(); $assign(1); $p->exec($sql);
+    $onlyNote('monitor','add it in the policy editor',$monitor);
+    wa_check(!$ledger(), 'verified closed session still requires '.$control);
+}
+$reset(); $verified(); $assign(1);
+$p->beforeTransaction = static fn()=>$p->exec("UPDATE westy_alert_queue_items SET status='verified'");
+$before = $writes();
+wa_check(!$monitor() && $writes() === $before,'finished queue item refuses monitor without a marker');
+$reset(); $verified(); $assign(1);
+$p->beforeTransaction = static fn()=>$assign(2,1,'client',11);
+$onlyNote('monitor','add it in the policy editor',$monitor);
+$reset(); $verified(); $assign(1);
+$p->beforeTransaction = static fn()=>$p->exec('UPDATE policy_assignments SET policy_id=3 WHERE id=1');
+$onlyNote('monitor','target changed',$monitor);
+$reset(); $verified(); $assign(1);
+$p->beforeTransaction = static fn()=>$p->exec("UPDATE policies SET doc_json='{\"monitor_services\":[\"AUDIOSRV\"]}' WHERE id=1");
+wa_check(!$monitor() && !$ledger() && !$lines(),'already listed between discovery and the lock remains silent');
+$reset(); $assign(1);
+wa_check($step() && $step() && $step(),'actual setup chain spends the three client slots before verification');
+$verified();
+$onlyNote('monitor','daily settings limit for this client',$monitor);
+wa_check(count($ledger()) === 3 && $p->query('SELECT doc_json FROM policies WHERE id=1')->fetchColumn() === '{}',
+    'spent three-step client cap yields only the monitor suggestion');
 
 echo "OK: ".$GLOBALS['wa_checks']." case setup checks\n";

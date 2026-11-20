@@ -24,20 +24,61 @@ function productionPhp(dir) {
   return files;
 }
 
-test('the empty repair choice is the sole application entry for case setup', () => {
+function phpFunction(source, name) {
+  const match = source.match(new RegExp('^( *)(?:(?:private|public|static) +)*function ' + name +
+    '\\([^\\n]*\\n\\1\\{[\\s\\S]*?\\n\\1\\}', 'm'));
+  assert.ok(match, 'expected the body of ' + name);
+  return match[0].replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
+}
+
+test('only empty repair choices and a committed verification call case setup; both writers have fixed callers', () => {
   const calls = [];
-  for (const file of ['portal/lib','portal/public','portal/cron'].flatMap(productionPhp)) {
+  for (const file of ['portal/lib','portal/public','portal/cron','portal/resources','tools','ops'].flatMap(productionPhp)) {
     const src = read(file).replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
-    for (const m of src.matchAll(/\b(westy_case_setup_before_repair|WestyCaseSetup::(?:run|plan)|westy_admin_save_setting)\b/g)) {
+    for (const m of src.matchAll(/\b(westy_case_setup_(?:before|after)_repair|WestyCaseSetup::(?:run|plan)|westy_admin_save_setting)\b/g)) {
       if (!/\bfunction\s+$/.test(src.slice(0, m.index))) calls.push([file, m[1]]);
     }
   }
   assert.deepEqual(calls.sort(), [
-    [repairFile,'westy_case_setup_before_repair'], [setupFile,'WestyCaseSetup::run'],
+    [repairFile,'westy_case_setup_before_repair'], [repairFile,'westy_case_setup_after_repair'],
+    [setupFile,'WestyCaseSetup::run'], [setupFile,'WestyCaseSetup::run'],
     [adminFile,'westy_admin_save_setting'], [setupFile,'westy_admin_save_setting'],
   ].sort());
   assert.match(repair, /\$choices=westy_repair_choices\(\$pdo,\$w\);\s*if \(!\$choices\) \{\s*require_once __DIR__\.'\/westy_case_setup.php';\s*return westy_case_setup_before_repair\(\$pdo, \$session, \$w\);\s*\}/);
   assert.match(setup, /function westy_case_setup_before_repair\(PDO \$pdo, array \$session, array \$workflow\)/);
+  assert.match(phpFunction(setup,'westy_case_setup_before_repair'), /WestyCaseSetup::run\(\$pdo, \$session, \$workflow\)/);
+  assert.match(phpFunction(setup,'westy_case_setup_after_repair'), /function westy_case_setup_after_repair\(PDO \$pdo, array \$workflow\)[\s\S]+WestyCaseSetup::run\(\$pdo, null, \$workflow\)/);
+  assert.match(phpFunction(repair,'westy_repair_reconcile'), /if \(!\$callerTransaction && !\$pdo->inTransaction\(\) && \$previousState !== 'verified' && \(\$result\['state'\] \?\? null\) === 'verified'\)[\s\S]+westy_case_setup_after_repair\(\$pdo, \$w\)/);
+  assert.match(phpFunction(admin,'westy_admin_action_run'), /\bwesty_admin_save_setting\(/);
+  assert.match(phpFunction(setup.slice(setup.indexOf('final class WestyCaseSetup')),'run'), /\bwesty_admin_save_setting\(/);
+});
+
+test('case setup depends on the page helpers retaining their ambiguous database failure messages', () => {
+  for (const [file, fn, message] of [
+    ['automation.php','automation_v2_save_input','Pick a script.'],
+    ['scripts.php','mp_set_row_enabled','Update failed.'],
+    ['scripts.php','mp_classify_toggle','Update failed.'],
+  ]) {
+    assert.ok(phpFunction(read('portal/lib/' + file),fn).includes("'error' => '" + message + "'"),
+      'WestyCaseSetup needs ' + fn + ' to return "' + message + '" to roll back without a marker');
+    assert.ok(setup.includes("$e->getMessage() === '" + message + "'"));
+  }
+});
+
+test('the normal queue and workflow drivers enforce their time limits before another setup tick', () => {
+  assert.match(read('portal/lib/westy_queue_policy.php'), /const WESTY_QUEUE_ITEM_SECONDS = 7200;/);
+  const queue = phpFunction(read('portal/lib/westy_alert_queue.php'),'westy_queue_tick_scoped');
+  assert.match(queue, /strtotime\(\$item\['started_at'\][^\n]+>WESTY_QUEUE_ITEM_SECONDS\)\s*\{[^}]+status='draining',reason='time_limit'[^}]+return;\s*\}[\s\S]+diag_poll_step\(/);
+  const cron = read('portal/cron/westy_workflow.php');
+  assert.match(cron, /strtotime\(\$session\['created_at'\][^\n]+> 7200[^\n]+\['active','awaiting_approval'\][^\n]+\{\s*westy_diag_session_close\([^;]+;\s*\$session = westy_diag_session_get\([^;]+;\s*\}\s*diag_poll_step\(/);
+});
+
+test('CI runs the four case setup MySQL modes directly on the checkout', () => {
+  const workflow = read('.github/workflows/ci.yml');
+  const block = workflow.slice(workflow.indexOf('          php portal/tests/westy_admin_actions_mysql_test.php\n'),
+    workflow.indexOf('          php portal/tests/westy_admin_enable_mysql_test.php --standing\n'));
+  assert.deepEqual(block.trimEnd().split('\n'), ['          php portal/tests/westy_admin_actions_mysql_test.php',
+    ...['chain','stops','rollback','race'].map(mode => '          php portal/tests/westy_case_setup_mysql_test.php ' + mode + ' --standing')]);
 });
 
 test('the closed step map uses the settings catalog and its existing writer only', () => {
@@ -49,6 +90,7 @@ test('the closed step map uses the settings catalog and its existing writer only
   }
   assert.match(setup, /\$action = westy_admin_actions\(\)\[\$step->action\(\)\]/);
   assert.match(setup, /\$args = \$action\['validator'\]\(\$next\['args'\], true\)[\s\S]*?westy_admin_context\(\$pdo, \$action\['key'\], \$args, \$discovered\)[\s\S]*?westy_admin_save_setting\(/);
+  assert.match(phpFunction(setup,'run'), /\$ctx = westy_admin_context\([^;]+;\s*if \(\$monitor\)\s*\{\s*self::checkMonitorTarget\(\$current, \$next\['args'\], \$ctx\);[\s\S]+westy_admin_save_setting\(/);
   assert.doesNotMatch(setup, /automation_approval_(?:record|guarded)\w*|automation_approval_decisions|automation_standing_set\w*|policy_admin_(?:assign|create)\w*|\b(?:DELETE|INSERT\s+INTO|UPDATE\s+\w+\s+SET|REPLACE\s+INTO)\b/i);
   assert.doesNotMatch(setup, /\b(?:westy_admin_(?:chat|import|save_rule|enable|monitor|disable|recipe)|automation_(?:save|set_enabled|enable_locked)|schedule_\w+|script_import\w*|policy_admin_\w+|call_user_func\w*|eval)\s*\(|\['executor'\]\s*\(/);
   const includes = [...setup.matchAll(/require_once\s+__DIR__\.'\/([^']+)'/g)].map(m => m[1]);
