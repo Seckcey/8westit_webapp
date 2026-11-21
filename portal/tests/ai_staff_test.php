@@ -16,7 +16,7 @@ function s3_throws(callable $fn,string $label):void{$thrown=false;try{$fn();}cat
 $p=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
 $p->exec("CREATE TABLE ai_staff_members(id INTEGER PRIMARY KEY,tenant_id INT,role_key TEXT,status TEXT,actor_key TEXT);
  CREATE TABLE ai_staff_caps(tenant_id INT PRIMARY KEY,case_micro_usd INT,client_month_micro_usd INT,tenant_day_micro_usd INT,device_day_actions INT,client_day_actions INT,tenant_day_actions INT);
- CREATE TABLE ai_spend_ledger(id INTEGER PRIMARY KEY,tenant_id INT,ai_staff_id INT,on_behalf_of_user_id INT,session_id INT,client_id INT,agent_id INT,purpose TEXT,provider TEXT,model TEXT,ai_revision INT,reserve_micro_usd INT,cost_micro_usd INT,usage_json TEXT,case_owner_user_id INT,case_key TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP,settled_at TEXT);
+ CREATE TABLE ai_spend_ledger(id INTEGER PRIMARY KEY,tenant_id INT,ai_staff_id INT,on_behalf_of_user_id INT,session_id INT,client_id INT,agent_id INT,purpose TEXT CHECK(purpose IN ('planner','reviewer','supervisor')),provider TEXT,model TEXT,ai_revision INT,reserve_micro_usd INT,cost_micro_usd INT,usage_json TEXT,case_owner_user_id INT,case_key TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP,settled_at TEXT);
  CREATE TABLE agents(id INT PRIMARY KEY,tenant_id INT,client_id INT);
  CREATE TABLE westy_diag_sessions(id INTEGER PRIMARY KEY,tenant_id INT,user_id INT,agent_id INT,problem TEXT,status TEXT,permission_snapshot TEXT,ai_staff_id INT,workflow_key TEXT);
  CREATE TABLE users(id INTEGER PRIMARY KEY,tenant_id INT,is_active INT,role TEXT);

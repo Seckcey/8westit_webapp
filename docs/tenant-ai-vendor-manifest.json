@@ -1,24 +1,17 @@
 {
   "upstream": "Seckcey/8_west_westy",
-  "commit": "3003a3c897edace2140de00f02e9279914ea1638",
+  "commit": "8db0946f705dd85f31cc5ecacde8a3c9000b2b9d",
   "contract": 1,
   "catalog": "2026-10-04.1",
   "files": {
-    "portal/lib/tenant_ai/tenant_ai_contract.php": "9a8dfa1bcb347924307e9abf9593efa7fb4901540f3b23e071c981b40a3a8f05",
-    "portal/lib/tenant_ai/tenant_ai_client.php": "d3a0b40da042eff0812932cfecc208f2e6f2fbe5782fd6673c3ce4f8123d54a3",
+    "portal/lib/tenant_ai/tenant_ai_contract.php": "2c6da6b49409fbafbedb35abbd2a8996a367f59cd31e57e9aafbd3ed5e3335e0",
+    "portal/lib/tenant_ai/tenant_ai_client.php": "f0a56ba97f91f9bbb0285385ba51e77f310184c65f06724f2834f2034005f830",
     "portal/lib/tenant_ai/tenant_ai_provider.php": "db55a1fdd400698b709c498ff5e497189ca609e9e3c88f011afc396925083268"
   },
   "upstream_files": {
-    "portal/lib/tenant_ai/tenant_ai_contract.php": "3fb920e2358c0342f3dcd215c65443d25f8ec1fc2226b9b7f4122ed3ff4d96e9",
-    "portal/lib/tenant_ai/tenant_ai_client.php": "d3a0b40da042eff0812932cfecc208f2e6f2fbe5782fd6673c3ce4f8123d54a3",
+    "portal/lib/tenant_ai/tenant_ai_contract.php": "2c6da6b49409fbafbedb35abbd2a8996a367f59cd31e57e9aafbd3ed5e3335e0",
+    "portal/lib/tenant_ai/tenant_ai_client.php": "f0a56ba97f91f9bbb0285385ba51e77f310184c65f06724f2834f2034005f830",
     "portal/lib/tenant_ai/tenant_ai_provider.php": "db55a1fdd400698b709c498ff5e497189ca609e9e3c88f011afc396925083268"
-  },
-  "local_patch": {
-    "id": "tenant-ai-catalog-2026-10-08.1",
-    "description": "Add reviewed gpt-6.1-sol and correct Sonnet 5.5 cached-input estimate; credential compatibility preserved",
-    "files": [
-      "portal/lib/tenant_ai/tenant_ai_contract.php"
-    ]
   },
   "hash_format": "SHA-256 of canonical LF Git file bytes"
 }

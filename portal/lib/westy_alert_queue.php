@@ -128,7 +128,7 @@ function westy_queue_assert_sponsor(PDO $pdo, int $uid, ?array $queue=null, bool
 {
     require_once __DIR__.'/westy_autonomy.php';
     $u = tenant_query($pdo, "SELECT id,westy_permission FROM users WHERE tenant_id=? AND id=? AND is_active=1 AND role IN ('admin','tech')" . westy_queue_lock_suffix($pdo), [tenant_require(), $uid])->fetch(PDO::FETCH_ASSOC);
-    $decisions=mp_lock_decisions($pdo,'assistant',MP_ASSISTANT_SUBJECT_ID);$fingerprint=ai_assistant_fingerprint(ai_assistant_material());
+    $decisions=mp_lock_decisions($pdo,'assistant',MP_ASSISTANT_SUBJECT_ID);$fingerprint=ai_assistant_fingerprint(ai_assistant_material(),true);
     $approval=function_exists('ai_assistant_resolve_decisions')?ai_assistant_resolve_decisions($decisions,$fingerprint):automation_approval_resolve($decisions,$fingerprint);
     $propose=$automatic||($queue!==null&&westy_queue_is_automatic($pdo,$queue['id']));
     $level=westy_autonomy_level($pdo,['user_id'=>$uid,'workflow_key'=>$automatic?'automatic':null],$queue);
@@ -410,7 +410,7 @@ function westy_queue_policy_hash(PDO $pdo, array $item, string $fingerprint = ''
         'alert'=>(int)$item['alert_id'],'rule'=>$item['rule_key'],'rule_hash'=>westy_queue_rule_hash($ctx),
         'workflow'=>array_intersect_key($c,array_flip(['enabled','tenant_slugs','customer_ids','agent_ids','auto_start','managed_providers_enabled'])),
         'repairs'=>cfg('westy_repairs',[]),'execution'=>cfg('repair_execution',[]),
-        'assistant'=>ai_assistant_fingerprint(ai_assistant_material()),'recipe'=>$fingerprint,
+        'assistant'=>ai_assistant_fingerprint(ai_assistant_material(),true),'recipe'=>$fingerprint,
         'permission'=>westy_autonomy_level($pdo,['id'=>$item['session_id']??0,'user_id'=>$q['user_id']],$q),
         'sponsor'=>westy_sponsor_active($pdo,$pdo->inTransaction()),
         'catalog'=>hash('sha256',json_encode(westy_workflow_checks(),JSON_THROW_ON_ERROR)),

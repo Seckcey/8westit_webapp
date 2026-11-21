@@ -305,7 +305,7 @@ function ai_staff_reserve_amount(array $selection,string $system,string $user,ar
 function ai_staff_spend_reserve(PDO $pdo,array $actor,array $selection,string $purpose,array $reserve):int
 {
     if($pdo->inTransaction())throw new AiStaffRefused('ai_spend_unavailable');
-    if(!in_array($purpose,['planner','reviewer'],true)||(int)($reserve['amount']??0)<1
+    if(!in_array($purpose,['planner','reviewer','supervisor'],true)||(int)($reserve['amount']??0)<1
         ||(int)($actor['session_id']??0)<1||(int)$actor['tenant_id']!==tenant_require())throw new AiStaffRefused('ai_spend_unavailable');
     if(!ai_staff_enabled($pdo))throw new AiStaffRefused('staff_stopped');
     if((int)(ai_config()['rate_limit']??20)<=0)throw new AiStaffRefused('ai_rate_limit_required');
@@ -315,11 +315,14 @@ function ai_staff_spend_reserve(PDO $pdo,array $actor,array $selection,string $p
     $session=tenant_query($pdo,'SELECT * FROM westy_diag_sessions WHERE tenant_id=? AND id=?',[tenant_require(),$actor['session_id']])->fetch(PDO::FETCH_ASSOC);
     if(!$session)throw new AiStaffRefused('ai_spend_unavailable');
     $case=ai_staff_case_key($session);
+    if($purpose==='supervisor' && (($actor['role_key']??null)!=='supervisor' || (isset($actor['case_key']) && $case!==$actor['case_key'])
+        || (int)$session['agent_id']!==(int)$actor['agent_id']))
+        throw new AiStaffRefused('ai_spend_unavailable');
     $pdo->beginTransaction();
     try{
         // Lock order: the sponsor, then the member, then the caps.
         $sponsor=ai_staff_sponsor_now($pdo);
-        $member=ai_staff_member($pdo,'l1_tech',true);
+        $member=ai_staff_member($pdo,$purpose==='supervisor'?'supervisor':'l1_tech',true);
         if(!$member||$member['status']!=='active'||(int)$member['id']!==(int)$actor['id'])throw new AiStaffRefused('role_stopped');
         $caps=ai_staff_caps($pdo,true);
         ai_staff_spend_check($caps,ai_staff_spend_totals($pdo,$case,$client),(int)$reserve['amount']);
@@ -364,13 +367,20 @@ function ai_staff_spend_release(PDO $pdo,int $id):void
         [gmdate('Y-m-d H:i:s'),tenant_require(),$id]);
 }
 
-/** Shared planner/reviewer seam. A refusal is explicit and must close or hand off the session. */
+/** Review and planner spend share the case caps. Only an active scoped Supervisor can buy a sample. */
 function ai_staff_complete(PDO $pdo,string $purpose,string $system,string $user,array $schema,array $selection,?callable $provider=null):array
 {
     $provider??=static fn()=>ai_provider_complete($system,$user,$schema,$selection,tenant_require(),$selection['_tenant_ai_revision']??null);
     $actor=ai_staff_current();
+    if(isset($selection['_tenant_ai_role']) && $selection['_tenant_ai_role']!==$purpose)
+        return ['ok'=>false,'ai_staff_refusal'=>'ai_actor_role'];
+    if($purpose==='supervisor' && (($actor['role_key']??null)!=='supervisor'
+        || ($selection['_tenant_ai_role']??null)!=='supervisor' || ($selection['_tenant_ai_status']??null)!=='active'
+        || ($selection['_tenant_ai_role_source']??null)!=='override' || !ai_staff_installed($pdo)))
+        return ['ok'=>false,'ai_staff_refusal'=>'ai_actor_role'];
     if(!$actor||!ai_staff_installed($pdo))return $provider($system,$user,$schema);
     try{
+        if($purpose==='supervisor')ai_staff_stamp($pdo,tenant_require());
         // The same ceiling ai_provider_complete() sends: clamped for a tenant connection, as configured otherwise.
         $configured=(int)(ai_config()['max_tokens']??8000);
         $output=($selection['_tenant_ai_status']??'')==='internal_legacy'?$configured:min(16000,max(1024,$configured));

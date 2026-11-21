@@ -136,6 +136,7 @@ function tenant_scoped_tables(): array
         'ai_supervisor_actions',
         'ai_supervisor_digests',
         'ai_supervisor_reviews',
+        'ai_supervisor_samples',
         'alert_deliveries',
         'alert_ignores',
         'alert_workflows',

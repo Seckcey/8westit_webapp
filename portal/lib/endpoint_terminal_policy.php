@@ -182,8 +182,9 @@ function endpoint_terminal_review_shape(mixed $review,bool $staff,bool $withPhas
 }
 
 /** Called before acquiring execution locks; its result is bound to exact task/action bytes and tenant AI revision. */
-function endpoint_terminal_review(string $authorizedTask,array $proposal,array $evidence=[],?callable $provider=null,bool $staff=false,bool $terminalClient=false,bool $autoRules=false):array
+function endpoint_terminal_review(string $authorizedTask,array $proposal,array $evidence=[],?callable $provider=null,bool $staff=false,bool $terminalClient=false,bool $autoRules=false,?string &$reviewerAudit=null):array
 {
+    $reviewerAudit='reviewer=unavailable';
     if(trim($authorizedTask)===''||strlen($authorizedTask)>12000)throw new InvalidArgumentException('Authenticated task scope is required');
     if($autoRules&&(!$staff||$terminalClient))throw new InvalidArgumentException('Automatic review requires a staff action');
     $decisions=endpoint_terminal_review_decisions($autoRules);
@@ -218,7 +219,17 @@ function endpoint_terminal_review(string $authorizedTask,array $proposal,array $
     try{
         if($provider===null){
             require_once __DIR__.'/ai.php';
-            $selection=ai_resolve_selection([]);
+            $selection=ai_resolve_selection([],'reviewer');
+            $status=$selection['_tenant_ai_status']??null;
+            if($status!==null && !in_array($status,['active','internal_legacy'],true))throw new RuntimeException('reviewer_unavailable');
+            if($status==='active' || isset($selection['_tenant_ai_role_source'])){
+                $source=$selection['_tenant_ai_role_source']??null;
+                if($status!=='active' || ($selection['_tenant_ai_role']??null)!=='reviewer' || !in_array($source,['base','override'],true))
+                    throw new RuntimeException('reviewer_unavailable');
+                if($source==='override' && westy_tenant_ai_family($selection['provider'])===westy_tenant_ai_family($selection['_tenant_ai_base_provider']))
+                    throw new RuntimeException('reviewer_same_family');
+                $family=$source==='override'?'independent':'same';
+            }elseif($status==='internal_legacy')$family='legacy';
             require_once __DIR__.'/ai_staff.php';
             $provider=static fn(string $system,string $user,array $shape):array=>ai_staff_complete(db(),'reviewer',$system,$user,$shape,$selection);
         }
@@ -231,6 +242,7 @@ function endpoint_terminal_review(string $authorizedTask,array $proposal,array $
         ||!in_array($data['decision'],$decisions,true)||!is_string($data['reason'])||trim($data['reason'])===''||strlen($data['reason'])>1600)
         return ['decision'=>'approval','reason'=>'The independent review could not verify this action. Review its exact command, target and effects before approving.',
             'review_sha256'=>hash('sha256',$wire),'review_available'=>false]+$rules;
+    if(isset($family))$reviewerAudit='reviewer='.rawurlencode($selection['provider']).'/'.rawurlencode($selection['model']).' family='.$family;
     return $data+['review_sha256'=>hash('sha256',$wire),'review_available'=>true]+$rules;
 }
 

@@ -8,7 +8,11 @@ $s5Files=['bootstrap.php','tenancy.php','westy_workflow.php','westy_workflow_con
     'endpoint_shell_policy.php','westy_workflow_policy.php','westy_workflow_learning.php','westy_queue_policy.php',
     'westy_alert_queue.php','westy_capability_policy.php','ai_staff.php','westy_stop.php','westy_case_log.php','repair_recipes.php',
     'jobs.php','script_runs.php','capabilities.php','rustdesk.php','repair_execution.php','script_catalog.php',...($s5ExtraFiles??[])];
-foreach ($s5Files as $file) copy(__DIR__.'/../lib/'.$file,$s5Root.'/lib/'.$file);
+foreach ($s5Files as $file) {
+    $dir=dirname($s5Root.'/lib/'.$file);
+    if (!is_dir($dir)) mkdir($dir,0700,true);
+    copy(__DIR__.'/../lib/'.$file,$s5Root.'/lib/'.$file);
+}
 $s5Config=['tenancy'=>['mode'=>'pool'],'westy_workflow'=>['enabled'=>true,'hmac_secret'=>str_repeat('s',40),
     'tenant_slugs'=>['8west'],'customer_ids'=>['11111111-1111-4111-8111-111111111111'],'agent_ids'=>[1]]];
 file_put_contents($s5Root.'/config/config.php','<?php return '.var_export($s5Config,true).';');
@@ -16,6 +20,7 @@ register_shutdown_function(static function()use($s5Root,$s5Files):void {
     $root=realpath($s5Root);$tmp=realpath(sys_get_temp_dir());
     if (!$root || !$tmp || !str_starts_with($root,$tmp.DIRECTORY_SEPARATOR) || !str_starts_with(basename($root),'mp-s5-')) return;
     foreach ($s5Files as $file) @unlink($root.'/lib/'.$file);
+    foreach (array_unique(array_map('dirname',$s5Files)) as $dir) if ($dir!=='.') @rmdir($root.'/lib/'.$dir);
     @unlink($root.'/config/config.php');@rmdir($root.'/lib');@rmdir($root.'/config');@rmdir($root);
 });
 require $s5Root.'/lib/westy_case_log.php';

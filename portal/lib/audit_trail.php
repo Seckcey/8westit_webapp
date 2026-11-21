@@ -187,6 +187,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'ai_staff_hold' => 'Held an AI case for a technician',
     'ai_staff_supervisor_qa' => 'Queued a case review for Safeharbor',
     'ai_staff_supervisor_hold' => 'Flagged a case review for a technician',
+    'ai_staff_supervisor_sample' => 'Requested a technician review after a second AI check',
     'ai_staff_supervisor_demote' => 'Lowered a client’s automation level',
     'ai_staff_supervisor_stop' => 'Stopped automated work for a client',
     // signing in and people

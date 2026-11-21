@@ -11,11 +11,13 @@ function westy_policy_allows(PDO $pdo,string $capability):bool{return true;}
 function westy_policy_read(PDO $pdo,bool $lock=false):?array{return null;}
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require_once __DIR__ . '/../lib/westy_workflow_policy.php';
-require_once __DIR__ . '/../lib/endpoint_terminal_policy.php';
+require_once __DIR__.'/../lib/tenant_ai/tenant_ai_contract.php';
 require_once __DIR__ . '/../lib/westy_probe_policy.php';
 require_once __DIR__ . '/../lib/westy_untrusted.php';
 $root = sys_get_temp_dir() . '/mp-westy-driver-' . bin2hex(random_bytes(8));
 mkdir($root, 0700, true);
+copy(__DIR__.'/../lib/endpoint_terminal_policy.php',$root.'/endpoint_terminal_policy.php');
+require_once $root.'/endpoint_terminal_policy.php';
 copy(__DIR__ . '/../lib/westy_diag_driver.php', $root . '/westy_diag_driver.php');
 copy(__DIR__ . '/../lib/westy_diag_lock.php', $root . '/westy_diag_lock.php');
 copy(__DIR__.'/../lib/westy_autonomy.php',$root.'/westy_autonomy.php');
@@ -27,6 +29,10 @@ file_put_contents($root.'/ai_staff.php','<?php');
 function ai_staff_session_scope(PDO $pdo,array $session,callable $fn):mixed{return $fn();}
 function ai_staff_roster_ensure(PDO $pdo,int $adminUserId):void{}
 function ai_staff_complete(PDO $pdo,string $purpose,string $system,string $user,array $schema,array $selection):array{
+    if($purpose==='reviewer'){
+        if(($selection['_tenant_ai_role']??null)!=='reviewer')throw new LogicException('Expected reviewer selection');
+        return ['ok'=>true,'data'=>['decision'=>$GLOBALS['fixture']['review'],'reason'=>'Synthetic independent verdict']];
+    }
     return ai_provider_complete($system,$user,$schema,$selection,tenant_require(),$selection['_tenant_ai_revision']??null);
 }
 require_once __DIR__.'/westy_s1_fixture.php';
@@ -61,14 +67,14 @@ function endpoint_terminal_alert_target(PDO $pdo,array $agent):bool{return $GLOB
 function endpoint_terminal_alert_presence(PDO $pdo,int $agent):bool{return true;}
 function westy_adaptive_plan(PDO $pdo,array $session,array $agent):?array{return null;}
 function endpoint_terminal_alert_policy(PDO $pdo,array $session):string{return hash('sha256','synthetic policy');}
-function endpoint_terminal_alert_review(PDO $pdo,array $session,string $script,string $effect,array $evidence=[],?callable $provider=null,?array $stage=null):array{
+function endpoint_terminal_alert_review(PDO $pdo,array $session,string $script,string $effect,array $evidence=[],?callable $provider=null,?array $stage=null,?string &$reviewerAudit=null):array{
     $review=endpoint_terminal_review(ENDPOINT_TERMINAL_ALERT_SCOPE,
         ['command'=>$script,'effect'=>$effect],['staff_task'=>$session['problem'],'observations'=>$evidence],
-        static function(string $system,string $wire):array{
+        ($GLOBALS['fixture']['role_review']??false)?null:static function(string $system,string $wire):array{
             $GLOBALS['fixture']['review_wire']=$wire;
             if($GLOBALS['fixture']['review']==='throws')throw new RuntimeException('Synthetic unavailable reviewer');
             return ['ok'=>true,'data'=>['decision'=>$GLOBALS['fixture']['review'],'reason'=>'Synthetic independent verdict']];
-        },true);
+        },true,reviewerAudit:$reviewerAudit);
     return ['version'=>2,'review'=>$review,'policy_sha256'=>endpoint_terminal_alert_policy($pdo,$session)];
 }
 register_shutdown_function(static function () use ($root): void {
@@ -104,7 +110,12 @@ function ai_config(): array { return ['rate_limit'=>20]; }
 function ai_enabled(): bool { global $fixture; return $fixture['enabled']; }
 function ai_assistant_approval_state(): array { global $fixture; return ['state'=>$fixture['approval'] ? 'approved' : 'stale']; }
 function ai_assistant_gate(string $state): array { return ['ok'=>$state === 'approved']; }
-function ai_resolve_selection(array $args): array { return ['_tenant_ai_revision'=>42]; }
+function ai_resolve_selection(array $args,?string $role=null): array {
+    if($role==='reviewer')return ['provider'=>'anthropic','model'=>'claude-sonnet-5-5','effort'=>'medium',
+        '_tenant_ai_revision'=>42,'_tenant_ai_status'=>'active','_tenant_ai_role'=>'reviewer',
+        '_tenant_ai_role_source'=>'override','_tenant_ai_base_provider'=>'openai'];
+    return ['_tenant_ai_revision'=>42];
+}
 function ai_provider_complete(string $prompt, string $turn, array $schema, array $selection,?int $tenantId=null,?int $expectedRevision=null): array {
     if($tenantId!==7||$expectedRevision!==42)throw new RuntimeException('Driver must pin tenant and AI revision');
     global $fixture;
@@ -156,7 +167,7 @@ function mp_job_dispatch_rt(PDO $pdo, int $agentId, int $uid, string $type, stri
     return ['job_id'=>61,'path'=>'fixture'];
 }
 function westy_diag_probe_attach_job(PDO $pdo, int $probeId, int $jobId): bool { global $fixture; $fixture['links'][]=[$probeId,$jobId]; return true; }
-function audit(?int $uid, ?int $agentId, string $action, string $details): void {}
+function audit(?int $uid, ?int $agentId, string $action, string $details): void {$GLOBALS['fixture']['audit'][]=$details;}
 require $root . '/westy_diag_driver.php';
 $passed=0;
 function driver_check(bool $ok, string $name): void {
@@ -243,5 +254,14 @@ foreach(westy_workflow_checks() as $key=>$script){
 foreach(['approval','throws','malformed','refuse'] as $review){
     $result=driver_run(['terminal'=>true,'review'=>$review]);
     driver_check($result['dispatches']===[]&&$result['state']===($review==='refuse'?'error':'awaiting_approval'),'RV-2/3/4 reviewer only tightens: '.$review);
+}
+foreach(['ordinary','refuse'] as $verdict){
+    $expected=driver_run(['terminal'=>true,'review'=>$verdict]);
+    $actual=driver_run(['terminal'=>true,'role_review'=>true,'review'=>$verdict]);
+    driver_check($actual['dispatches']===$expected['dispatches'] && $actual['closes']===$expected['closes']
+        && $actual['state']===$expected['state'] && ($verdict!=='refuse'||$actual['state']==='error'),
+        'S15 independent '.$verdict.' keeps the original driver outcome');
+    driver_check((bool)preg_grep('/independent_review='.$verdict.' sha256=[0-9a-f]{64} reviewer=anthropic\/claude-sonnet-5-5 family=independent$/',$actual['audit']),
+        'S15 driver audit names the model for '.$verdict);
 }
 echo "Westy workflow driver: $passed passed.\n";

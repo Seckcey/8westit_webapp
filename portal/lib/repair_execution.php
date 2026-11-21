@@ -286,7 +286,7 @@ function repair_execution_session_authorized(PDO $pdo, int $sid, int $agentId, b
     }
     $level=westy_autonomy_level($pdo,$s); // Locks and rechecks the current sponsor, including at delivery.
     if (!westy_policy_allows($pdo,'diagnostics')||!ai_enabled() || ($automatic && $level!=='auto')) return false;
-    $decisions=mp_lock_decisions($pdo,'assistant',MP_ASSISTANT_SUBJECT_ID);$fingerprint=ai_assistant_fingerprint(ai_assistant_material());
+    $decisions=mp_lock_decisions($pdo,'assistant',MP_ASSISTANT_SUBJECT_ID);$fingerprint=ai_assistant_fingerprint(ai_assistant_material(),true);
     $state=function_exists('ai_assistant_resolve_decisions')?ai_assistant_resolve_decisions($decisions,$fingerprint):automation_approval_resolve($decisions,$fingerprint);
     if ($state!==MP_APPROVAL_APPROVED) return false;
     return westy_workflow_can_work($pdo,$sid);

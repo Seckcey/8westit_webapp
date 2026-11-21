@@ -451,6 +451,7 @@ $ddl = [
     "CREATE TABLE ai_actions (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE ai_spend_ledger (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE ai_supervisor_reviews (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
+    "CREATE TABLE ai_supervisor_samples (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE ai_supervisor_actions (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE ai_supervisor_digests (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE westy_device_cleanup_stops (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
@@ -566,7 +567,7 @@ foreach (['westy_tenant_policies','westy_tenant_sponsors','westy_recipe_override
         mp_pool_preflight_decide($policyOwners,'single')['ok']===false && $policyOwners['foreign_owner_rows']>0);
     $pdo->exec("DELETE FROM $policyTable");
 }
-foreach (['ai_supervisor_reviews', 'ai_supervisor_actions', 'ai_supervisor_digests'] as $supervisorTable) {
+foreach (['ai_supervisor_reviews', 'ai_supervisor_samples', 'ai_supervisor_actions', 'ai_supervisor_digests'] as $supervisorTable) {
     $pdo->exec("INSERT INTO $supervisorTable (tenant_id) VALUES (2)");
     $decision = mp_pool_preflight_decide(mp_pool_preflight_snapshot($pdo), 'single');
     t('pool preflight SQL: foreign Supervisor history prevents house rollback: ' . $supervisorTable,

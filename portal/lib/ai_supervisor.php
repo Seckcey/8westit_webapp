@@ -7,6 +7,8 @@ require_once __DIR__.'/client_autonomy.php';
 require_once __DIR__.'/mailer.php';
 require_once __DIR__.'/isolation.php';
 
+const AI_SUPERVISOR_SAMPLE_PERCENT = 10;
+
 function ai_supervisor_config(?array $raw=null):array
 {
     $raw??=cfg('westy_supervisor',[]);
@@ -274,7 +276,8 @@ function ai_supervisor_review(PDO $pdo,string $case,array $member,array $config,
 {
     $now??=time();
     $tid=tenant_require();
-    $work=static function()use($pdo,$case,$member,$config,$dry,$now,$tid,$checkFailed):?array{
+    $sample=null;
+    $work=static function()use($pdo,$case,$member,$config,$dry,$now,$tid,$checkFailed,&$sample):?array{
         $w=westy_case_log_case($pdo,$case,!$dry);
         if(!ai_supervisor_reviewable($w,$member) || tenant_query($pdo,
             'SELECT 1 FROM ai_supervisor_reviews WHERE tenant_id=? AND case_id=?',[$tid,$case])->fetchColumn())return null;
@@ -326,10 +329,25 @@ function ai_supervisor_review(PDO $pdo,string $case,array $member,array $config,
                 $state='held';
             }
             ai_supervisor_save_review($pdo,$w,$context,$resolved,$decision,$state,$now);
+            if($decision['verdict']==='passed' && hexdec(substr(hash('sha256',$tid.':'.$case),0,8))%100<AI_SUPERVISOR_SAMPLE_PERCENT)
+                $sample=[$w,$entries];
         }
         return ['case_id'=>$case,'state'=>$state,'resolved_at'=>$resolved]+$context+$decision;
     };
-    return $dry?$work():mp_active_tenant_write($pdo,$tid,$work);
+    if($dry)return $work();
+    $review=mp_active_tenant_write($pdo,$tid,$work);
+    // The verdict and outbox commit before any ID or model call. Keep sample failures out of QA retries.
+    if($sample!==null && !$pdo->inTransaction()){
+        try{
+            require_once __DIR__.'/ai_supervisor_sample.php';
+            $base=ai_tenant_context();
+            if(($base['status']??null)==='active' && in_array('supervisor',$base['role_overrides']??[],true)){
+                $selection=ai_resolve_selection([],'supervisor');
+                ai_supervisor_sample($pdo,$member,$sample[0],$sample[1],$selection,$base,$now);
+            }
+        }catch(Throwable $error){ai_supervisor_log_error($case,$error);}
+    }
+    return $review;
 }
 
 function ai_supervisor_reconcile(PDO $pdo,?array $member,bool $dry,?int $now=null):array
@@ -556,6 +574,15 @@ function ai_supervisor_digest_data(PDO $pdo,int $hours,?int $now=null):array
         COUNT(*) OVER(PARTITION BY state) AS total, ROW_NUMBER() OVER(PARTITION BY state ORDER BY updated_at,case_id) AS rn
         FROM ai_supervisor_reviews WHERE tenant_id=? AND state IN ('held','refused') AND handled_at IS NULL
         ) h WHERE h.rn<=20 ORDER BY h.state,h.rn",[$tid])->fetchAll(PDO::FETCH_ASSOC);
+    try{
+        $data['samples']=tenant_query($pdo,"SELECT s.id,s.case_id,r.ticket_id FROM ai_supervisor_samples s
+            JOIN ai_supervisor_reviews r ON r.tenant_id=s.tenant_id AND r.case_id=s.case_id
+            WHERE s.tenant_id=? AND s.finding='needs_person' AND s.digest_sent_at IS NULL AND s.created_at<=?
+            ORDER BY s.created_at,s.case_id",[$tid,$at])->fetchAll(PDO::FETCH_ASSOC);
+    }catch(PDOException $error){
+        if(!westy_stop_missing_table($pdo,$error))throw $error;
+        $data['samples']=[]; // A pre-S15 installation can still send its ordinary staff digest.
+    }
     $data['changes']=tenant_query($pdo,"SELECT changeset.* FROM (SELECT a.kind,a.client_id,c.name,a.action_class,a.detail,
         COUNT(*) OVER(PARTITION BY a.kind) AS total,
         ROW_NUMBER() OVER(PARTITION BY a.kind ORDER BY a.created_at DESC,a.trigger_key) AS rn FROM ai_supervisor_actions a
@@ -636,6 +663,10 @@ function ai_supervisor_digest_text(array $data,bool $active,int $hours,?int $now
         $lines[]=''; $lines[]=$title;
         foreach(array_slice($lists[$kind],0,20) as $line)$lines[]='  '.$line;
     }
+    if(!empty($data['samples'])){
+        $lines[]=''; $lines[]='Second AI check asks a person to look';
+        foreach($data['samples'] as $row)$lines[]='  Ticket '.$row['ticket_id'].', case '.$row['case_id'];
+    }
     $lines[]=''; $lines[]='Staff status';
     foreach(ai_staff_roles() as $key=>$label)$lines[]='  '.$label.' — '.($data['roles'][$key]??'not configured');
     return implode("\n",$lines)."\n";
@@ -656,7 +687,8 @@ function ai_supervisor_digest(PDO $pdo,array $config,bool $active,bool $dry,?int
     $recipients=$tid===1 && $config['digest_recipients']!==[]
         ?$config['digest_recipients']:mp_alert_recipients($pdo,$tid)['email_to'];
     $recipients=array_values(array_unique(array_filter($recipients,static fn($v)=>is_string($v)&&filter_var($v,FILTER_VALIDATE_EMAIL))));
-    $body=ai_supervisor_digest_text(ai_supervisor_digest_data($pdo,$config['recurrence_hours'],$now),$active,$config['recurrence_hours'],$now);
+    $data=ai_supervisor_digest_data($pdo,$config['recurrence_hours'],$now);
+    $body=ai_supervisor_digest_text($data,$active,$config['recurrence_hours'],$now);
     $state=$recipients?'sending':'no_recipients';
     if($dry)return ['digest'=>$state==='sending'?'would_send':$state,'date'=>$date,'body'=>$body];
     if($pdo->inTransaction())throw new LogicException('Digest delivery needs its own committed claim.');
@@ -677,8 +709,20 @@ function ai_supervisor_digest(PDO $pdo,array $config,bool $active,bool $dry,?int
     $accepted=($mail??'mailer_send')($recipients,'8 West AI staff daily report — '.$date,$body);
     if(!is_bool($accepted))throw new UnexpectedValueException('Digest delivery result unknown.');
     $result=$accepted?'sent':'failed';
-    tenant_query($pdo,"UPDATE ai_supervisor_digests SET state=?,sent_at=? WHERE tenant_id=? AND digest_date=? AND state='sending'",
-        [$result,$accepted?ai_supervisor_at($now):null,$tid,$date]);
+    $sentAt=$accepted?ai_supervisor_at($now):null;
+    $sampleIds=$accepted?array_column($data['samples'],'id'):[];
+    $finish=static function()use($pdo,$result,$sentAt,$tid,$date,$sampleIds):void{
+        $updated=tenant_query($pdo,"UPDATE ai_supervisor_digests SET state=?,sent_at=? WHERE tenant_id=? AND digest_date=? AND state='sending'",
+            [$result,$sentAt,$tid,$date]);
+        if($updated->rowCount()!==1)return;
+        // Mark precisely the findings present in the accepted body, including after delayed sends.
+        foreach(array_chunk($sampleIds,250) as $ids){
+            $marks=implode(',',array_fill(0,count($ids),'?'));
+            tenant_query($pdo,"UPDATE ai_supervisor_samples SET digest_sent_at=? WHERE tenant_id=? AND id IN ($marks) AND digest_sent_at IS NULL",
+                [$sentAt,$tid,...$ids]);
+        }
+    };
+    if($sampleIds)mp_active_tenant_write($pdo,$tid,$finish); else $finish();
     return ['digest'=>$result];
 }
 

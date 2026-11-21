@@ -197,6 +197,7 @@ jobs:
           php portal/tests/repair_prestate_test.php
           php portal/tests/repair_rollback_test.php
           php portal/tests/ai_staff_test.php
+          php portal/tests/ai_role_models_test.php
           php portal/tests/ai_supervisor_test.php
           php portal/tests/ai_supervisor_mysql_test.php --sqlite
           php portal/tests/ai_staff_settings_test.php
