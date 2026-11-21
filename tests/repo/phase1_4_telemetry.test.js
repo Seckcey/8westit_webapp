@@ -84,6 +84,31 @@ test('the Mission-Control presence-write path is untouched', () => {
   assert.match(SNAP, /require_service\(\)/, 'the snapshot endpoint stays service-signed');
 });
 
+test('snapshot sorts numeric agent IDs before retrying the whole transaction', () => {
+  const code = SNAP.replace(/\/\/[^\n]*/g, '');
+  const attempts = code.indexOf('for ($attempt = 1; $attempt <= $maxAttempts; $attempt++)');
+  const begin = code.indexOf('$pdo->beginTransaction()');
+  const items = code.indexOf('foreach ($items as $it)');
+  const commit = code.indexOf('$pdo->commit()');
+  assert.ok(attempts >= 0 && attempts < begin && begin < items && items < commit,
+    'each of at most three attempts must enclose the full item loop and commit');
+  const setup = code.slice(0, attempts);
+  assert.match(setup, /\$maxAttempts = 3;/);
+  assert.match(setup, /usort\(\$items,[^;]*\(int\)\$a\['agent_id'\] <=> \(int\)\$b\['agent_id'\]/);
+  assert.match(setup, /\$e->getCode\(\) === '40001'/);
+  assert.match(setup, /\$e->errorInfo\[0\] \?\? null\) === '40001'/);
+  assert.match(setup, /\$e->errorInfo\[1\] \?\? 0\) === 1213/);
+  const reset = code.slice(attempts, begin).replace(/\s+/g, ' ');
+  for (const init of ['$updated = 0;', '$skipped = 0;', '$denied = [];', '$tenantByAgent = [];',
+    '$histRows = [];', "$sampledAt = gmdate('Y-m-d H:i:s');"]) {
+    assert.ok(reset.includes(init), 'each attempt must reset ' + init);
+  }
+  assert.match(code.slice(items, commit), /catch \(Throwable \$e\) \{\s*if \(\$isBatchRollback\(\$e\)\) throw \$e;\s*\$skipped\+\+;/,
+    'a per-item catch must rethrow a transaction rollback before counting a skip');
+  assert.match(code.slice(commit), /\$pdo->commit\(\);\s*break;\s*\} catch \(Throwable \$e\) \{\s*\$retry = \$attempt < \$maxAttempts && \$isBatchRollback\(\$e\)/,
+    'commit must be inside the same retry boundary as the item writes');
+});
+
 test('visible telemetry uses real WSS readings, ages them without invented samples, and releases on hide', async () => {
   const vm = require('node:vm');
   const app = readN('portal/public/assets/js/app.js');

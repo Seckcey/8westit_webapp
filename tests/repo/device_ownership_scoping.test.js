@@ -111,8 +111,9 @@ test('the service endpoints are covered by the T-5 svc-claim guard, not this one
   // agent_policy.php and job_create.php, were RETIRED outright 2026-08-09; the svc guard now
   // pins their ABSENCE instead of their gates.)
   const svcGuard = readN('tests/repo/tenancy_svc_claims.test.js');
+  const gatedEndpoints = svcGuard.match(/const GATED = \[([\s\S]*?)\];/)?.[1] ?? '';
   for (const name of ['job_result.php', 'job_requeue.php', 'metrics_snapshot.php']) {
-    assert.ok(svcGuard.includes(name), `tenancy_svc_claims.test.js must cover ${name}`);
+    assert.ok(gatedEndpoints.includes(`'portal/public/api/svc/${name}'`), `tenancy_svc_claims.test.js must exercise ${name}`);
   }
   for (const name of ['agent_policy.php', 'job_create.php']) {
     assert.ok(svcGuard.includes(name),

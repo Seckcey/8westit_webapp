@@ -57,7 +57,9 @@ test('the heartbeat directive is policy-driven, best-effort, and omitted when em
 test('charset parity: ingest, serve-side sanitize, and agent sanitize accept the SAME instance alphabet', () => {
   // portal ingest strips to [A-Za-z0-9 :._-]; the serve-side sanitize and the agent must mirror it,
   // or a watched name would silently mismatch its stored instance.
-  assert.match(INGEST, /\[\^A-Za-z0-9 :\._\\-\]/, 'the ingest charset anchor moved — re-verify parity');
+  const series = INGEST.slice(INGEST.indexOf("foreach ($it['series'] as $sp)"), INGEST.indexOf('$pdo->commit()'));
+  assert.match(series, /\$inst = preg_replace\('\/\[\^A-Za-z0-9 :\._\\-\]\//, 'ingest must sanitize the instance on each attempt');
+  assert.match(series, /\$histRows\[\] = \[\$aid, \$k, \$inst, \$v, \$sampledAt\]/, 'history must receive the sanitized instance');
   assert.match(POLICY, /\[\^A-Za-z0-9 :\._\\-\]/, 'mp_monitor_services_sanitize must strip to the ingest charset');
   assert.match(SW, /char\.IsLetterOrDigit\(ch\) \|\| ch == ' ' \|\| ch == ':' \|\| ch == '\.' \|\| ch == '_' \|\| ch == '-'/,
     'ServiceWatch.SanitizeName must accept exactly the ingest charset');

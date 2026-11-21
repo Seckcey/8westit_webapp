@@ -75,6 +75,11 @@ test('every gated svc endpoint derives via its own agents row + mp_svc_tenant_ga
       assert.match(code, /if \(!\$gate\['ok'\]\) \{[^}]*continue;/s,
         `${rel} must SKIP a refused item before its writes`);
       assert.match(code, /tenant_scope\(\$tenantByAgent/, `${rel} must per-item scope the alert evaluation`);
+      assert.match(code, /\$tenantByAgent\[\$aid\] = \$gate\['tenant_id'\]/,
+        'the alert scope must come from the accepted gate result');
+      const auditAt = code.indexOf("audit(null, null, 'svc_tenant_deny'");
+      const commitAt = code.indexOf('$pdo->commit()');
+      assert.ok(commitAt >= 0 && auditAt > commitAt, 'only committed attempts may audit denials');
       assert.ok(!/tenant_bind\(/.test(code), `${rel} must NOT process-bind — one batch, many tenants`);
     } else {
       assert.match(code, /if \(!\$gate\['ok'\]\) \{[\s\S]{0,220}?json_err\('Not accepted'/,

@@ -50,15 +50,18 @@ final class FakeStatement {
 final class FakePdo {
     public function prepare(string $sql): FakeStatement { return new FakeStatement($sql); }
     public function beginTransaction(): bool { return true; }
-    public function commit(): bool { return true; }
+    public function commit(): bool {
+        file_put_contents((string)getenv('MP_ALERT_MARKER'), "commit\n", FILE_APPEND);
+        return true;
+    }
     public function rollBack(): bool { return true; }
 }
 function enforce_https(): void {}
 function require_service(): void {}
 function read_json_body(): array {
     return ['items' => [
-        ['agent_id' => 1, 'tenant_id' => 101, 'online' => true, 'cpu' => 91],
         ['agent_id' => 2, 'tenant_id' => 202, 'online' => true, 'cpu' => 42],
+        ['agent_id' => 1, 'tenant_id' => 101, 'online' => true, 'cpu' => 91],
     ]];
 }
 function db(): FakePdo { return new FakePdo(); }
@@ -106,7 +109,7 @@ function alerts_evaluate($pdo, int $agentId, array $samples, string $sampledAt):
     skipped: 0,
     history: 2,
   }, 'the post-commit alert failure must not alter or decorate the metrics response');
-  assert.equal(fs.readFileSync(marker, 'utf8'), 'scope:101\nscope:202\nalert:2\n',
+  assert.equal(fs.readFileSync(marker, 'utf8'), 'commit\nscope:101\nscope:202\nalert:2\n',
     'the later agent in a different tenant scope must still be evaluated after the first throws');
   assert.equal(run.stderr.trim(), 'metrics_snapshot: post-commit alert failures=1',
     'stderr must contain only the bounded aggregate failure count');
