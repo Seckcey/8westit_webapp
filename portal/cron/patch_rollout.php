@@ -3,7 +3,7 @@
  * Milepost — Phase 3 increment 2b: patch ring-rollout driver (CLI-only, every 1 min).
  *
  * Drives each `running` patch_rollouts row through its ring order. Per current-ring device:
- *   pending -> (in window + online + has auto-approve KBs) create patch_install job -> installing
+ *   pending -> installing when online with approved Windows updates or app upgrades inside a window
  *   installing -> (job done) installed | (job error) failed
  *   installed -> (auto-approve updates gone) [reboot if required + policy allows] -> verified
  *                | (still pending) failed
@@ -262,14 +262,17 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs): void
     $state = (string)$t['state'];
 
     if ($state === 'pending') {
-        // Only kick off when the device is ONLINE and inside the install window, so the queued job
-        // runs (near-)immediately within the window rather than whenever the agent next polls.
-        if (!rollout_online($pdo, $aid, $nowTs) || !rollout_in_window($pdo, $ro, $aid, $nowTs)) return;
+        if (!rollout_online($pdo, $aid, $nowTs)) return;
         $kbs  = array_slice(patch_auto_approve_kbs($aid), 0, 100);   // WU track
         $apps = array_slice(winget_auto_upgrade_ids($aid), 0, 100);  // winget track (opt-in per policy)
         if (!$kbs && !$apps) {   // nothing auto-approvable pending → this device is already compliant
             $pdo->prepare("UPDATE patch_rollout_targets SET state='verified' WHERE id=? AND state='pending'")->execute([$tid]);
             return;
+        }
+        // A vendor app installer can restart Windows. Outside a window, a mixed target leaves apps for the next plan.
+        if ($apps && !rollout_in_window($pdo, $ro, $aid, $nowTs)) {
+            if (!$kbs) return;
+            $apps = [];
         }
         if ($kbs && !patch_agent_supports_action($pdo, $aid, 'action_patch_install')) {
             $pdo->prepare("UPDATE patch_rollout_targets SET state='failed', last_error=? WHERE id=? AND state='pending'")
@@ -465,7 +468,7 @@ function rollout_online(PDO $pdo, int $agentId, int $nowTs): bool
     return ($nowTs - strtotime($a['last_seen_at'] . ' UTC')) <= $hb * 2.5;
 }
 
-/** Install/reboot only inside the rollout's maintenance window (or any window if none is set). */
+/** WinGet uses the selected window, or any maintenance window that covers the computer. */
 function rollout_in_window(PDO $pdo, array $ro, int $agentId, int $nowTs): bool
 {
     $wid = $ro['window_id'] !== null ? (int)$ro['window_id'] : 0;

@@ -72,6 +72,16 @@ test('manual and automated dispatch enforce master switches and install capabili
   assert.match(CRON, /patch_agent_supports_action\(\$pdo, \$aid, 'action_winget_install'\)/);
 });
 
+test('only app upgrades wait for a window on an online, pending target', () => {
+  const pending = CRON.slice(CRON.indexOf("if ($state === 'pending')"), CRON.indexOf("if ($state === 'installing')"));
+  assert.match(pending, /if \(!rollout_online\(\$pdo, \$aid, \$nowTs\)\) return;/);
+  const appWindow = /if \(\$apps && !rollout_in_window\(\$pdo, \$ro, \$aid, \$nowTs\)\) \{\s*if \(!\$kbs\) return;\s*\$apps = \[\];\s*\}/;
+  assert.match(pending, appWindow, 'apps alone must wait, while a mixed target can send just its KBs');
+  assert.doesNotMatch(pending.replace(appWindow, ''), /\b(?:\w*window\w*|maintenance_active_for_agent|mw_is_active_now)\s*\(/i,
+    'a second window check must not block the Windows update job');
+  assert.strictEqual((CRON.match(/\brollout_in_window\s*\(/g) || []).length, 2, 'one call and its definition');
+});
+
 test('agent 1.27.0 retains the 1.16.0 capability boundary for patch installation', () => {
   for (const key of ['action_patch_install', 'action_winget_install', 'action_patch_reboot']) {
     assert.match(CAPS, new RegExp(`'${key}'[^\\n]*'min_version' => '1\\.16\\.0'`));
