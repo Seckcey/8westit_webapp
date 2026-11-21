@@ -62,7 +62,7 @@ function s6_case(PDO $p,int $n,int $resolve,string $state='resolved',string $pro
     s6_sql($p,'INSERT INTO alerts(id,agent_id,status,rule_key,opened_at,resolved_at) VALUES(?,?,?,?,?,?)',
         [$n,$agent,$state==='resolved'?'resolved':'open','s6_'.$n,$opened,$state==='resolved'?$at:null]);
     s6_sql($p,"INSERT INTO westy_diag_sessions VALUES(?,?,?,?,?,NULL,'done',?,?)",[$n,$tid,$case,$agent,$tid,$opened,$at]);
-    s6_sql($p,'INSERT INTO westy_alert_workflows(id,tenant_id,alert_id,agent_id,session_id,tenant_slug,customer_id,
+    ai_staff_insert($p,'INSERT INTO westy_alert_workflows(id,tenant_id,alert_id,agent_id,session_id,tenant_slug,customer_id,
         remote_state,ticket_id,updated_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
         [$case,$tid,$n,$agent,$n,$tid===1?'8west':'other',$customer,$state,200+$n,$at,$opened]);
     if($state==='working')return westy_case_log_case($p,$case);
@@ -129,6 +129,50 @@ function s6_case_key_checks(PDO $p,array $w,int $resolved):void
         s5_check(array_column($waiting,'case_id')===[$w['id']]
             && array_column(ai_supervisor_candidates($p,3,24,$due),'id')===[$w['id']],
             'a differently cased retained review leaves the original case waiting and then eligible');
+    }finally{$p->rollBack();}
+}
+function s6_case_owner_checks(PDO $p,int $resolve):void
+{
+    $now=$resolve+86400;
+    $supervisor=ai_staff_member($p,'supervisor');
+    $tech=ai_staff_member($p,'l1_tech');
+    $config=ai_supervisor_config();
+    $p->beginTransaction();
+    try{
+        $p->exec("INSERT INTO ai_staff_members VALUES(5,1,'dispatcher','active','ai-staff:8west:dispatcher:1'),
+            (6,2,'l1_tech','active','ai-staff:other:l1_tech:1'),(7,1,'patch_planner','active','ai-staff:8west:patch_planner:1'),
+            (8,1,'billing_clerk','active','ai-staff:8west:billing_clerk:1')");
+        $person=s6_case($p,801,$resolve);
+        $l1=ai_staff_scope($p,$tech,static fn()=>s6_case($p,802,$resolve));
+        s5_check($person['ai_staff_id']===null && (int)$l1['ai_staff_id']===(int)$tech['id'],'production L1 insert stamps the case');
+        $stamps=['supervisor'=>3,'dispatcher'=>5,'scribe'=>1,'patch planner'=>7,'billing clerk'=>8,'unknown'=>9999,'other tenant L1'=>6];
+        $blocked=[];
+        foreach(array_keys($stamps) as $i=>$label)$blocked[$label]=s6_case($p,803+$i,$resolve);
+        $blockedIds=array_column($blocked,'id');
+        $candidates=static fn()=>array_column(ai_supervisor_candidates($p,(int)$supervisor['id'],24,$now),'id');
+        $eligible=[$person['id'],$l1['id']];
+        s5_check($candidates()===array_merge($eligible,$blockedIds),'unstamped cases can enter candidate selection');
+        foreach($stamps as $label=>$stamp){
+            s6_sql($p,'UPDATE westy_alert_workflows SET ai_staff_id=? WHERE tenant_id=? AND id=?',[$stamp,1,$blocked[$label]['id']]);
+        }
+        s5_check($candidates()===$eligible,'only the person and same-tenant L1 remain candidates');
+        $digest=ai_supervisor_digest_data($p,24,$resolve+3600);
+        s5_check(array_column($digest['waiting'],'case_id')===$eligible,'only eligible owners appear in the waiting list');
+        s5_check(array_column($digest['holds'],'case_id')===$blockedIds && (int)$digest['holds'][0]['total']===count($blocked)
+            && substr_count(ai_supervisor_digest_text($digest,true,24,$now),'(case_owner)')===count($blocked),'all excluded owners appear in Held for staff');
+        foreach($blocked as $label=>$w){
+            $review=ai_staff_scope($p,$supervisor,static fn()=>ai_supervisor_review($p,$w['id'],$supervisor,$config,false,$now));
+            s5_check($review===null && s6_qa($p,$w)===null && westy_case_log_case($p,$w['id'])['qa_state']===null
+                && !s6_sql($p,"SELECT 1 FROM westy_case_log_outbox WHERE tenant_id=1 AND case_id=? AND action='qa'",[$w['id']])->fetchColumn(),
+                $label.' stamp discovered after selection leaves the case for a person');
+        }
+        $run=ai_supervisor_run($p,false,$now,static fn()=>throw new LogicException('Unexpected mail.'));
+        s5_check(array_column($run['reviews'],'case_id')===$eligible && s6_qa($p,$person)['verdict']==='passed'
+            && s6_qa($p,$l1)['verdict']==='passed','the worker reviews both the person and the L1 Technician cases');
+        $handled=$blocked['dispatcher']['id'];
+        s6_sql($p,"UPDATE westy_alert_workflows SET qa_state='passed' WHERE tenant_id=1 AND id=?",[$handled]);
+        s5_check(!in_array($handled,array_column(ai_supervisor_digest_data($p,24,$now)['holds'],'case_id'),true),
+            'recorded QA clears the digest-only staff hold');
     }finally{$p->rollBack();}
 }
 function s6_cases(PDO $p,int $resolve,array $foreign):void
@@ -353,6 +397,7 @@ function s6_digest_cases(PDO $p,int $now):void
 function s6_suite(PDO $p):void
 {
     $resolve=strtotime('2029-11-17 10:00:00 UTC');
+    tenant_scope(1,static fn()=>s6_case_owner_checks($p,$resolve));
     $foreign=tenant_scope(2,static fn()=>s6_case($p,99,$resolve));
     tenant_scope(1,static fn()=>s6_cases($p,$resolve,$foreign));
     $p->exec("DELETE FROM ai_staff_members WHERE id=4");
@@ -367,6 +412,7 @@ function s6_suite(PDO $p):void
                 'absent roster member skips the digest and claim in '.($dry?'preview':'the worker'));
         }
         $p->exec("INSERT INTO ai_staff_members VALUES(4,2,'supervisor','stopped','ai-staff:other:supervisor:1')");
+        s5_check(ai_supervisor_digest_data($p,24,$now)['holds']===[],'staff holds appear only in the case tenant');
         $recipients=[];
         $result=ai_supervisor_run($p,false,$now,static function($to,$subject,$body)use(&$recipients):bool{
             $recipients=$to;return str_contains($body,'Supervisor: off') && !str_contains($body,'qa_charge_already_dispatched');
