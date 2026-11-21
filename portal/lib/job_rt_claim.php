@@ -18,8 +18,8 @@
  *   - a powershell/cmd payload is not known cleanup the owner stopped for this computer;
  *   - it is claimed within 300 s of the push (picked_at), the portal's own default push deadline.
  *
- * Anything else answers job:null with a reason from a closed list. Nothing is changed in that
- * case: the agent declines the frame, the backend returns the job to the polling queue, and the
+ * A refusal answers job:null with a reason. A held rollout restart is closed and unlinked.
+ * On other refusals, the agent declines the frame, the backend requeues the job, and the
  * polling claim (with all of its gates) decides. jobs.id stays the end-to-end idempotency key.
  */
 declare(strict_types=1);
@@ -47,7 +47,7 @@ function mp_job_rt_claim_id($raw): int
  * @param array $agent the row require_agent() returned (id, auth_token_hash)
  * @return array{job: ?array{id:int,job_type:string,payload:string,not_after:int}, reason: string}
  *         reason: ok | bad_id | tenant_inactive | unauthorized | not_claimable | job_type_refused
- *                 | cleanup_stopped | expired | polling_required
+ *                 | cleanup_stopped | expired | polling_required | maintenance_window
  */
 function mp_job_rt_claim(PDO $pdo, array $agent, int $tenantId, int $jobId, int $now): array
 {
@@ -90,11 +90,17 @@ function mp_job_rt_claim(PDO $pdo, array $agent, int $tenantId, int $jobId, int 
             $pdo->rollBack();
             return $none('cleanup_stopped');
         }
+        if ($type === 'restart') {
+            require_once __DIR__ . '/patch_restart_gate.php';
+            if (!patch_restart_claim_allowed($pdo, (int)$claimAgent['id'], $job)) {
+                if (!$pdo->commit()) throw new RuntimeException('Restart hold commit failed');
+                return $none('maintenance_window');
+            }
+        }
         $picked = (int)($job['picked_ts'] ?? 0);
         $notAfter = $picked + MP_JOB_RT_CLAIM_WINDOW_SECS;
         if ($picked <= 0 || $now > $notAfter) { $pdo->rollBack(); return $none('expired'); }
-
-        $pdo->commit();
+        if (!$pdo->commit()) throw new RuntimeException('Job claim commit failed');
         return ['job' => [
             'id'        => (int)$job['id'],
             'job_type'  => $type,

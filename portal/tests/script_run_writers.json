@@ -90,6 +90,15 @@
     "next_slice": "exclude"
   },
   {
+    "file": "portal/lib/patch_restart_gate.php",
+    "context": "patch_restart_expire",
+    "signature": "c054dc60176d2e840c0718ad654869c30a5425096ff3e3b3cb1b922db40160fe",
+    "sql": "update jobs set status='expired', finished_at=utc_timestamp(), output=? where id=? and agent_id=? and job_type='restart' and status in ('queued','running') and exists (select 1 from agents a where a.id=jobs.agent_id and a.tenant_id=?)/*script_run_legacy*/",
+    "alias": "jobs",
+    "handling": "exclude",
+    "next_slice": "exclude"
+  },
+  {
     "file": "portal/lib/repair_execution.php",
     "context": "repair_execution_assert_idle",
     "signature": "b5bab15540c8f15e6a1350579168749786f1ad3db3ea5ae36ed1f219498b0281",

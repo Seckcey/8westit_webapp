@@ -92,7 +92,8 @@ const ROUTED = {
   'portal/public/agent.php':           { requires: "require_once __DIR__ . '/../lib/job_dispatch.php'", mints: 8, dispatches: 1 },
   'portal/lib/tools.php':              { requires: "require_once __DIR__ . '/job_dispatch.php'", mints: 0, dispatches: 1 },
   'portal/public/patches_action.php':  { requires: "require_once __DIR__ . '/../lib/jobs.php'", mints: 1, dispatches: 0 },
-  'portal/cron/patch_rollout.php':     { requires: "require_once __DIR__ . '/../lib/jobs.php'", mints: 4, dispatches: 0 },
+  'portal/cron/patch_rollout.php':     { requires: "require_once __DIR__ . '/../lib/jobs.php'", mints: 3, dispatches: 0 },
+  'portal/lib/patch_restart_gate.php': { requires: "require_once __DIR__ . '/jobs.php'", mints: 1, dispatches: 0 },
   'portal/lib/job_dispatch.php':       { requires: "require_once __DIR__ . '/jobs.php'", mints: 3, dispatches: 0 },
   'portal/lib/scripts.php':            { requires: "require_once __DIR__ . '/jobs.php'", mints: 2, dispatches: 0 },
 };
@@ -110,8 +111,13 @@ test('every reviewed caller routes job creation through the helpers', () => {
     const dispatches = (src.match(/(?<!function )mp_job_dispatch_rt\(/g) || []).length;
     assert.equal(dispatches, want.dispatches,
       `${rel} must call mp_job_dispatch_rt exactly ${want.dispatches} time(s)`);
-    assert.doesNotMatch(src, /UPDATE jobs SET status=/i,
-      `${rel} must not hand-inline the guarded demotion`);
+    if (rel === 'portal/lib/patch_restart_gate.php') {
+      assert.match(src, /UPDATE jobs SET status='expired'/);
+      assert.doesNotMatch(src, /UPDATE jobs SET status=(?!'expired')/i, 'the gate may only expire a held restart');
+    } else {
+      assert.doesNotMatch(src, /UPDATE jobs SET status=/i,
+        `${rel} must not hand-inline the guarded demotion`);
+    }
   }
 
   const dispatcher = stripPhpComments(readN('portal/lib/job_dispatch.php'));

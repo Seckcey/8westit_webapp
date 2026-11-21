@@ -112,6 +112,22 @@ test('recurring templates are default-off, idempotent, tenant-scoped, and expand
   assert.match(UI, /Recurring plan saved off/);
 });
 
+test('rollout restarts require one covering occurrence at mint and at both delivery paths', () => {
+  assert.doesNotMatch(CRON, /\(\s*\$policy\s*===\s*'force'\s*\)\s*\|\|/);
+  const gate = readN('portal/lib/patch_restart_gate.php');
+  assert.doesNotMatch(gate, /\(\s*\$policy\s*===\s*'force'\s*\)\s*\|\|/);
+  assert.match(CRON, /patch_restart_mint\(/);
+  assert.match(gate, /maintenance_active_for_agent\(\$agentId, \$start, \$through\)/);
+  assert.match(gate, /mw_is_active_now\(\$window, \$start, \$through\)/);
+  assert.match(readN('portal/public/api/jobs.php'), /patch_restart_claim_allowed\(/);
+  assert.match(readN('portal/lib/job_rt_claim.php'), /patch_restart_claim_allowed\(/);
+  const create = ACTION.slice(ACTION.indexOf("if ($action === 'rollout_create')"), ACTION.indexOf("if ($action === 'rollout_status')"));
+  assert.match(create, /if \(\$window->fetch\(\) === false\) return null;[\s\S]*INSERT INTO patch_rollouts/);
+  assert.match(create, /if \(\$rid === null\) json_err\('scope or maintenance window not found', 404\)/);
+  assert.doesNotMatch(UI, /Restart any time/);
+  assert.match(UI, /waiting for a maintenance window/i);
+});
+
 test('the pure recurring-schedule decision suite passes', (t) => {
   try {
     const out = execFileSync('php', ['portal/tests/patch_schedule_test.php'], { cwd: REPO_ROOT, encoding: 'utf8' });

@@ -52,6 +52,7 @@ function sr_writer_matrix(PDO $db, array $inventory, bool $column, bool $storage
         preg_match('/(?:j\.)?status\s*(?:=|in\s*\()\s*[\'"]([a-z]+)[\'"]/', $where, $statusMatch);
         $status = $statusMatch[1] ?? 'queued';
         $type = str_contains($sql, 'interval 90 minute') ? 'patch_install' : 'powershell';
+        if ($writer['context'] === 'patch_restart_expire') $type = 'restart';
         $reset = static function (?int $link) use ($db, $column, $status, $type): void {
             $db->prepare("UPDATE jobs SET job_type=?,status=?,exit_code=NULL,output=NULL,finished_at=NULL,
                 picked_at=" . ($status === 'queued' ? 'NULL' : "'2001-01-01'") . ",delivered_via='realtime'"
@@ -322,8 +323,6 @@ foreach ([
     'ALTER TABLE tool_invocations ADD COLUMN agent_id INT UNSIGNED NULL',
     'CREATE TABLE alert_deliveries(tenant_id INT UNSIGNED,status VARCHAR(20),last_error TEXT) ENGINE=InnoDB',
     'CREATE TABLE svc_outbox(tenant_id INT UNSIGNED,attempts INT,max_attempts INT,last_error TEXT,next_attempt_at DATETIME,delivered_at DATETIME) ENGINE=InnoDB',
-    'CREATE TABLE patch_rollout_targets(agent_id INT UNSIGNED,state VARCHAR(20),last_error TEXT) ENGINE=InnoDB',
-    'CREATE TABLE patch_rollouts(tenant_id INT UNSIGNED,status VARCHAR(20),halted_at DATETIME) ENGINE=InnoDB',
     'CREATE TABLE patch_rollout_schedules(tenant_id INT UNSIGNED,is_enabled INT) ENGINE=InnoDB',
 ] as $sql) $db->exec($sql);
 // clients.id is not auto-incrementing here and is already referenced by foreign keys.
@@ -350,4 +349,4 @@ au_check(!script_runs_storage_available($connect()) && script_runs_job_column($c
 $p->exec('ALTER TABLE script_run_targets ADD INDEX idx_script_run_targets_agent_state(agent_id,state,last_considered_at,run_id)');
 $p->exec('ALTER TABLE script_run_targets DROP COLUMN result_sha256');
 au_check(!script_runs_storage_available($connect()) && script_runs_job_column($connect()), '1054 partial target storage retains independent ownership');
-echo "Script-run legacy compatibility: all 30 writers, four schema states, both switch values and helper refusals checked\n";
+echo "Script-run legacy compatibility: all 31 writers, four schema states, both switch values and helper refusals checked\n";

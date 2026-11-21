@@ -14,8 +14,8 @@ $reject = static function (callable $call, string $why) use ($check): void {
     try { $call(); } catch (RuntimeException) { $check(true, $why); return; }
     throw new RuntimeException('Scanner accepted ' . $why);
 };
-$check(count($writers) === 34, 'thirty legacy writers plus four canonical settlement/admission writers');
-$check(count(array_unique(array_column($writers, 'file'))) === 15, 'fifteen writer files');
+$check(count($writers) === 35, 'thirty-one legacy writers plus four canonical settlement/admission writers');
+$check(count(array_unique(array_column($writers, 'file'))) === 16, 'sixteen writer files');
 $canonical = array_values(array_filter($manifest, static fn(array $w): bool => $w['handling'] === 'canonical_linked'));
 $check(count($canonical) === 4, 'canonical statements are individually enumerated');
 $canonicalExtra = '<?php function script_run_extra($pdo) { $pdo->exec("UPDATE jobs SET status=1 WHERE id=? AND agent_id=? AND script_run_id=?"); }';
@@ -90,4 +90,4 @@ $wrong = str_replace('"j"));', '"jobs"));', '<?php $p->exec(script_runs_legacy_s
 $check(!sr_scan_source($wrong, 'wrong.php')[0]['guarded'], 'wrong jobs alias is not a guard');
 $heredocGuard = sr_scan_source("<?php \$pdo->exec(script_runs_legacy_sql(\$pdo, <<<SQL\nUPDATE jobs SET status=1 WHERE id=1/*script_run_legacy*/\nSQL));", 'guard.php');
 $check(count($heredocGuard) === 1 && $heredocGuard[0]['guarded'], 'heredoc builder argument stays bounded');
-echo "script-run writer scanner: $checks passed; " . count($writers) . " writers in 15 files\n";
+echo "script-run writer scanner: $checks passed; " . count($writers) . " writers in 16 files\n";
