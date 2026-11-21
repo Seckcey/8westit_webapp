@@ -29,7 +29,7 @@ function endpoint_terminal_alert_policy(PDO $pdo,array $session):string
         'agent'=>(int)$session['agent_id'],'user'=>(int)$session['user_id'],'task'=>hash('sha256',$session['problem']),
         'policy'=>$policy,'permission'=>westy_autonomy_level($pdo,$session),
         'sponsor'=>westy_sponsor_active($pdo,$pdo->inTransaction()),
-        'assistant'=>ai_assistant_fingerprint(ai_assistant_material()),
+        'assistant'=>ai_assistant_fingerprint(ai_assistant_material(),true),
         'tenant_ai_revision'=>$selection['_tenant_ai_revision']??null,
         'queue'=>$item===null?null:westy_queue_policy_hash($pdo,$item)]
         // No row retains the exact S0 hash as well as its decisions. Stored values only: an expired
@@ -39,7 +39,7 @@ function endpoint_terminal_alert_policy(PDO $pdo,array $session):string
             'updates_paused_at'=>$row['updates_paused_at'],'updates_paused_until'=>$row['updates_paused_until']]]),JSON_THROW_ON_ERROR));
 }
 /** Review only outside transactions. The saved context is rechecked before reservation and delivery. */
-function endpoint_terminal_alert_review(PDO $pdo,array $session,string $script,string $effect,array $evidence=[],?callable $provider=null,?array $stage=null):array
+function endpoint_terminal_alert_review(PDO $pdo,array $session,string $script,string $effect,array $evidence=[],?callable $provider=null,?array $stage=null,?string &$reviewerAudit=null):array
 {
     if($pdo->inTransaction())throw new LogicException('Independent review cannot hold execution locks');
     if(endpoint_shell_scrub($script)!==$script)throw new DesktopRefused('sensitive_text');
@@ -62,7 +62,7 @@ function endpoint_terminal_alert_review(PDO $pdo,array $session,string $script,s
     $review=endpoint_terminal_review($scope,
         $command,['staff_task'=>$session['problem'],'observations'=>$evidence,
             'server_identity'=>$identity===null?null:['class'=>$identity['class'],'key'=>$identity['key']]]
-            +($stage===null?[]:['server_planned_stage'=>$stage]),$provider,true,autoRules:$autoRules);
+            +($stage===null?[]:['server_planned_stage'=>$stage]),$provider,true,autoRules:$autoRules,reviewerAudit:$reviewerAudit);
     $review['reason']=endpoint_shell_scrub($review['reason']);
     return ['version'=>$stage===null?2:3,'tenant_id'=>tenant_require(),'session_id'=>(int)$session['id'],'agent_id'=>(int)$session['agent_id'],
         'user_id'=>(int)$session['user_id'],'script_sha256'=>hash('sha256',$script),'policy_sha256'=>$policy,'review'=>$review]

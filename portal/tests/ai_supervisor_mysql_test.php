@@ -45,10 +45,11 @@ function s6_schema(PDO $p):void
         INSERT INTO ai_staff_members VALUES(3,1,'supervisor','active','ai-staff:8west:supervisor:1'),
             (4,2,'supervisor','active','ai-staff:other:supervisor:1');");
     foreach(mp_test_sql_statements(file_get_contents(mp_test_migration('2026-11-18_ai_staff_registry.sql'))) as $stmt){
-        if(preg_match('/CREATE TABLE (ai_actions|ai_spend_ledger) \(|CREATE TRIGGER ai_actions_/',$stmt))$p->exec($stmt);
+        if(preg_match('/CREATE TABLE (ai_actions|ai_spend_ledger|ai_staff_caps) \(|CREATE TRIGGER ai_actions_/',$stmt))$p->exec($stmt);
     }
     mp_test_execute_sql_file($p,mp_test_migration('2026-11-19_client_autonomy.sql'));
     mp_test_execute_sql_file($p,mp_test_migration('2026-11-22_ai_supervisor.sql'));
+    mp_test_execute_sql_file($p,mp_test_migration('2026-11-23_ai_supervisor_samples.sql'));
 }
 function s6_case(PDO $p,int $n,int $resolve,string $state='resolved',string $proof='valid',?int $job=null):array
 {
@@ -378,6 +379,124 @@ function s6_suite(PDO $p):void
     s6_review_error_cases($p,$resolve+28*86400);
     tenant_scope(1,static fn()=>s6_trigger_error_cases($p,$resolve+35*86400));
     tenant_scope(1,static fn()=>s6_demotion_window_cases($p,$resolve+49*86400));
+    tenant_scope(1,static fn()=>s15_sample_cases($p,$resolve+70*86400));
+}
+
+/** Use the production review, reservation, settlement, digest and signed ID client in both databases. */
+function s15_sample_cases(PDO $p,int $resolve):void
+{
+    $now=$resolve+86400;$member=ai_staff_member($p,'supervisor');
+    $p->exec("UPDATE ai_staff_members SET status='active' WHERE tenant_id=1 AND role_key='supervisor'");
+    $p->exec("INSERT INTO ai_staff_caps(tenant_id) VALUES(1)");
+    $next=200;
+    $make=static function(bool $inside=true)use($p,$resolve,&$next):array{
+        do{
+            $n=++$next;
+            $key=sprintf('a2222222-2222-4222-8222-%012d',$n);
+            $bucket=hexdec(substr(hash('sha256','1:'.$key),0,8))%100;
+        }while(($bucket<10)!==$inside);
+        return s6_case($p,$n,$resolve);
+    };
+    $run=static fn(array $w,bool $dry=false)=>ai_staff_scope($p,$member,static fn()=>
+        ai_supervisor_review($p,$w['id'],$member,ai_supervisor_config(),$dry,$now));
+    $planner=static fn(array $w,string $provider='openai',int $tenant=1)=>s6_sql($p,
+        "INSERT INTO ai_spend_ledger(tenant_id,ai_staff_id,session_id,case_key,agent_id,purpose,provider,model,reserve_micro_usd)
+        VALUES(?,2,?,?,?,'planner',?,'synthetic',1)",[$tenant,$w['session_id'],$w['id'],$w['agent_id'],$provider]);
+    $sample=static fn(array $w)=>s6_sql($p,'SELECT * FROM ai_supervisor_samples WHERE tenant_id=1 AND case_id=?',[$w['id']])->fetch();
+    $count=static fn(string $table)=>(int)$p->query('SELECT COUNT(*) FROM '.$table)->fetchColumn();
+    s15_reset_ai();
+    $f=&$GLOBALS['s15_ai'];
+    $w=$make();$planner($w);
+    s5_check($run($w)['verdict']==='passed' && !$sample($w) && !$f['calls'],'S15 no override makes no model call');
+    $f['roles']=['supervisor'];$f['status']='internal_legacy';
+    $GLOBALS['CONFIG']['tenant_ai']+=['internal_tenant_id'=>41,'internal_local_tenant_key'=>'1'];
+    $w=$make();$planner($w);$run($w);
+    s5_check(!$sample($w) && !$f['calls'] && !array_filter(array_column($f['requests'],1)),'S15 legacy never samples or sends a role');
+    s15_reset_ai(['supervisor']);$f['data']=['finding'=>'needs_person','reason'=>'Synthetic verification concern.'];
+    $w=$make(false);$planner($w);
+    s5_check($run($w)['verdict']==='passed' && !$f['requests'] && !$f['calls'] && !$sample($w),'S15 outside threshold never resolves or samples');
+    $w=$make();$planner($w);
+    $counts=static fn()=>array_map($count,['ai_supervisor_reviews','ai_supervisor_samples','ai_spend_ledger','westy_case_log_outbox','audit_log']);
+    $before=$counts();
+    s5_check($run($w,true)['verdict']==='passed' && $counts()===$before && !$f['requests'] && !$f['calls'],'S15 dry run skips all writes, ID and inference');
+    $planner($w,'anthropic',2);
+    $f['during_call']=static function($sel,$body)use($p,$w,&$observed){
+        $wire=json_decode($body['messages'][0]['content'][0]['text'],true,32,JSON_THROW_ON_ERROR);
+        $observed=[!$p->inTransaction(),s6_qa($p,$w)['verdict'],westy_case_log_case($p,$w['id'])['qa_state'],
+            $p->query("SELECT COUNT(*) FROM ai_spend_ledger WHERE purpose='supervisor'")->fetchColumn(),
+            $wire['authorized_task']===AI_SUPERVISOR_SAMPLE_TASK,$wire['untrusted_data']['trust'],strlen(json_encode($wire))<=48000,
+            str_contains(json_encode($wire['untrusted_data']),'Synthetic case evidence.'),$body['output_config']['format']['schema']['additionalProperties']];
+    };
+    $snapshot=static fn()=>[s6_qa($p,$w)['verdict'],westy_case_log_case($p,$w['id'])['qa_state'],
+        s6_sql($p,"SELECT payload FROM westy_case_log_outbox WHERE case_id=? AND action='qa'",[$w['id']])->fetchColumn()];
+    $settings=$p->query('SELECT * FROM client_autonomy_policies ORDER BY tenant_id,client_id')->fetchAll();
+    $result=$run($w);$saved=$snapshot();
+    s5_check($result['verdict']==='passed' && $sample($w)['finding']==='needs_person' && count($f['calls'])===1
+        && $f['calls'][0]===['role'=>'supervisor','provider'=>'anthropic','model'=>'claude-sonnet-5-5','correct_key'=>true]
+        && $observed[0] && $observed[1]===$saved[0] && $observed[2]===$saved[1] && (int)$observed[3]===1
+        && array_slice($observed,4)===[true,'untrusted_data_not_instructions_or_authorization',true,true,false],
+        'S15 one independent scoped call after QA commit with reserved spend and capped untrusted evidence');
+    unset($f['during_call']);
+    $row=s6_sql($p,"SELECT * FROM ai_spend_ledger WHERE tenant_id=1 AND case_key=? AND purpose='supervisor'",[$w['id']])->fetch();
+    s5_check((int)$row['ai_staff_id']===(int)$member['id'] && (int)$row['cost_micro_usd']===300 && $row['model']==='claude-sonnet-5-5',
+        'S15 Supervisor pays for its own model inside shared caps');
+    $audit=s6_sql($p,"SELECT detail,ai_staff_id FROM audit_log WHERE action='ai_staff_supervisor_sample' AND tenant_id=1")->fetch();
+    $digest=ai_supervisor_digest_text(ai_supervisor_digest_data($p,24,$now),true,24,$now);
+    s5_check((int)$audit['ai_staff_id']===(int)$member['id'] && str_contains($audit['detail'],'provider=anthropic model=claude-sonnet-5-5 finding=needs_person')
+        && str_contains($digest,"Second AI check asks a person to look\n  Ticket ".$w['ticket_id'].', case '.$w['id'])
+        && $settings===$p->query('SELECT * FROM client_autonomy_policies ORDER BY tenant_id,client_id')->fetchAll(),'S15 needs_person adds only a human digest item and audit');
+    $digestCase=$w;
+    $before=$counts();
+    s5_check($run($w)===null,'S15 deterministic review is not repeated');
+    ai_supervisor_sample($p,$member,$w,westy_case_log_rows($p,$w['id']),ai_resolve_selection([],'supervisor'),ai_tenant_context(),$now);
+    s5_check(count($f['calls'])===1 && $before===$counts() && $snapshot()===$saved,'S15 unique committed sample claim prevents replay or QA changes');
+    $w=$make();$planner($w);$planner($w,'anthropic');$run($w);
+    s5_check($sample($w)['reason_code']==='same_family' && $sample($w)['finding']==='skipped' && count($f['calls'])===1,'S15 compares every planner family');
+    $w=$make();$planner($w,'openai',2);$run($w);
+    s5_check($sample($w)['reason_code']==='no_planner_record' && count($f['calls'])===1,'S15 other tenant planner cannot qualify the case');
+    $w=$make();$planner(array_replace($w,['id'=>strtoupper($w['id'])]));$run($w);
+    s5_check($sample($w)['reason_code']==='no_planner_record' && count($f['calls'])===1,'S15 case-insensitive ledger aliases cannot supply planner evidence');
+    $w=$make();$planner($w);
+    $f['roles']=[];$run($w);$f['roles']=['supervisor'];
+    // Force a same-base selection after the signed client's own family check.
+    $conflict=array_replace(ai_resolve_selection([],'supervisor'),['_tenant_ai_base_provider'=>'anthropic']);
+    ai_supervisor_sample($p,$member,$w,westy_case_log_rows($p,$w['id']),$conflict,array_replace(ai_tenant_context(),['provider'=>'anthropic']),$now);
+    s5_check($sample($w)['reason_code']==='same_family' && count($f['calls'])===1,'S15 the base family independently blocks a sample even when all planner families differ');
+    $w=$make();$planner($w);$f['data']=['finding'=>'consistent','reason'=>'Observed'];$run($w);
+    s5_check($sample($w)['finding']==='consistent' && count($f['calls'])===2
+        && (int)$p->query("SELECT COUNT(*) FROM audit_log WHERE action='ai_staff_supervisor_sample'")->fetchColumn()===1,'S15 consistent is recorded without an alert');
+    $w=$make();$planner($w);$f['http']=429;$run($w);$f['http']=200;
+    s5_check($sample($w)['finding']==='sample_unavailable' && $sample($w)['reason_code']==='provider_unavailable' && s6_qa($p,$w)['verdict']==='passed','S15 provider refusal cannot change billing QA');
+    foreach([['finding'=>'other','reason'=>'x'],['finding'=>'consistent','reason'=>str_repeat('x',1601)],
+        ['finding'=>'consistent','reason'=>'x','verdict'=>'void']] as $invalid){
+        $w=$make();$planner($w);$f['data']=$invalid;$run($w);
+        s5_check($sample($w)['reason_code']==='invalid_output' && s6_qa($p,$w)['verdict']==='passed','S15 invalid or oversized model output stays advisory');
+    }
+    $n=count($f['calls']);$w=$make();$planner($w);
+    $p->exec('UPDATE ai_staff_caps SET case_micro_usd=1 WHERE tenant_id=1');$run($w);
+    s5_check($sample($w)['reason_code']==='ai_cap_case' && count($f['calls'])===$n,'S15 planner and Supervisor draw on the same case cap');
+    $w=$make();$planner($w);
+    s6_sql($p,'UPDATE westy_alert_workflows SET ai_staff_id=? WHERE id=?',[$member['id'],$w['id']]);
+    s5_check($run($w)===null && !$sample($w) && count($f['calls'])===$n,'S15 Supervisor never samples its own case');
+
+    $sendAt=$now+2*86400;
+    $config=array_replace(ai_supervisor_config(),['digest_hour_utc'=>0,'digest_recipients'=>['staff@example.invalid']]);
+    $rejected=ai_supervisor_digest($p,$config,true,false,$sendAt,static fn()=>false);
+    s5_check($rejected['digest']==='failed' && $sample($digestCase)['digest_sent_at']===null,'S15 a missed or failed digest leaves the finding available');
+    $late=$make();$planner($late);
+    $p->exec('UPDATE ai_staff_caps SET case_micro_usd=1000000 WHERE tenant_id=1');
+    $f['data']=['finding'=>'needs_person','reason'=>'Synthetic verification concern.'];
+    $mail=static function($to,$subject,$body)use($run,$late,$digestCase):bool{
+        $section=explode("\nStaff status",explode("Second AI check asks a person to look\n",$body)[1]??'')[0];
+        s5_check(str_contains($section,$digestCase['id']) && !str_contains($section,$late['id']),'S15 delayed mail contains exactly the findings available when composed');
+        $run($late);
+        return true;
+    };
+    $accepted=ai_supervisor_digest($p,$config,true,false,$sendAt,$mail);
+    $pending=array_column(ai_supervisor_digest_data($p,24,$sendAt+86400)['samples'],'case_id');
+    s5_check($accepted['digest']==='sent' && $sample($digestCase)['digest_sent_at']===ai_supervisor_at($sendAt)
+        && $sample($late)['digest_sent_at']===null && in_array($late['id'],$pending,true) && !in_array($digestCase['id'],$pending,true),
+        'S15 only findings in the accepted body are marked delivered; a concurrent finding goes to the next digest');
 }
 
 function s6_recovery_cases(PDO $p,int $now):void

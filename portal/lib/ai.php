@@ -23,7 +23,7 @@ require_once __DIR__ . '/tenant_ai/tenant_ai_client.php';
 require_once __DIR__ . '/tenant_ai/tenant_ai_provider.php';
 
 /** Every paid call resolves the authenticated/bound MSP, never an input tenant ID. */
-function ai_tenant_context(?int $tenantId = null, ?int $revision = null, string $action = 'status'): array
+function ai_tenant_context(?int $tenantId = null, ?int $revision = null, string $action = 'status', ?string $role = null): array
 {
     try {
         $scope = tenant_bound();
@@ -34,7 +34,15 @@ function ai_tenant_context(?int $tenantId = null, ?int $revision = null, string 
         }
         if ($scope === null || $scope < 1 || ($tenantId !== null && $tenantId !== $scope)) return ['status'=>'unavailable'];
         $config = cfg('tenant_ai', []);
-        return westy_tenant_ai_resolve(is_array($config) ? $config : [], 'milepost', (string)$scope, $action, $revision);
+        $config = is_array($config) ? $config : [];
+        if ($role !== null && ($config['internal_local_tenant_key'] ?? null) === (string)$scope) {
+            // Only this local binding can receive a valid legacy response. Ask ID without a role
+            // or key first; the signed answer, never the binding alone, selects legacy routing.
+            $base = westy_tenant_ai_resolve($config, 'milepost', (string)$scope, 'status', $revision);
+            if (($base['status'] ?? '') !== 'active') return $base;
+            $revision = $base['revision'];
+        }
+        return westy_tenant_ai_resolve($config, 'milepost', (string)$scope, $action, $revision, null, $role);
     } catch (Throwable) { return ['status'=>'unavailable']; }
 }
 
@@ -50,13 +58,17 @@ function ai_provider_catalog(): array
 }
 
 /** Browser choices cannot override the MSP owner's central selection. No credential in this value. */
-function ai_resolve_selection(array $in): array
+function ai_resolve_selection(array $in, ?string $role = null): array
 {
-    $context = ai_tenant_context();
+    $context = ai_tenant_context(null, null, 'status', $role);
     $selection = ($context['status'] ?? '') === 'internal_legacy' ? ai_legacy_selection($in)
         : ['provider'=>$context['provider']??'', 'model'=>$context['model']??'', 'effort'=>$context['effort']??''];
-    return $selection + ['_tenant_ai_revision'=>$context['revision']??null,
-        '_tenant_ai_status'=>$context['status']??'unavailable'];
+    $selection += ['_tenant_ai_revision'=>$context['revision']??null,'_tenant_ai_status'=>$context['status']??'unavailable'];
+    if ($role !== null && $selection['_tenant_ai_status'] === 'active') {
+        $selection += ['_tenant_ai_role'=>$role, '_tenant_ai_role_source'=>$context['role_source'],
+            '_tenant_ai_base_provider'=>$context['base_provider']];
+    }
+    return $selection;
 }
 
 function ai_enabled(): bool
@@ -484,14 +496,22 @@ function ai_provider_complete(string $system, string $user, array $schema, ?arra
     if (empty(ai_config()['enabled'])) return ['ok'=>false,'error'=>'AI is disabled on this application.','rejected_before_inference'=>true];
     $sel = $sel ?? ai_resolve_selection([]);
     $expectedRevision = $expectedRevision ?? ($sel['_tenant_ai_revision'] ?? null);
-    $context = ai_tenant_context($tenantId, $expectedRevision, 'resolve');
+    $role = $sel['_tenant_ai_role'] ?? null;
+    if (array_key_exists('_tenant_ai_role',$sel) && !westy_tenant_ai_role($role))
+        return ['ok'=>false,'error'=>'The AI selection changed. Start a new request.','rejected_before_inference'=>true];
+    $context = ai_tenant_context($tenantId, $expectedRevision, 'resolve', $role);
     $state = $context['status'] ?? '';
-    if ($state !== 'active' && $state !== 'internal_legacy') {
+    if ($state !== 'active' && ($state !== 'internal_legacy' || $role !== null)) {
         return ['ok'=>false,'error'=>'Your MSP’s AI connection needs setup or changed. Your other tools still work.','rejected_before_inference'=>true];
     }
     if ($state === 'active') {
-        foreach (['provider','model','effort'] as $field) {
-            if (($sel[$field]??null) !== $context[$field]) return ['ok'=>false,'error'=>'The AI selection changed. Start a new request.','rejected_before_inference'=>true];
+        $expected = ['provider'=>$sel['provider']??null,'model'=>$sel['model']??null,'effort'=>$sel['effort']??null];
+        if ($role !== null) {
+            $expected += ['role'=>$role,'role_source'=>$sel['_tenant_ai_role_source']??null,
+                'base_provider'=>$sel['_tenant_ai_base_provider']??null];
+        }
+        foreach ($expected as $field=>$value) {
+            if ($value === null || ($context[$field]??null) !== $value) return ['ok'=>false,'error'=>'The AI selection changed. Start a new request.','rejected_before_inference'=>true];
         }
         $result = westy_tenant_ai_complete($context,$system,
             [['role'=>'user','content'=>[['type'=>'text','text'=>$user]]]],
@@ -509,8 +529,12 @@ function ai_provider_complete(string $system, string $user, array $schema, ?arra
         $result = ai_legacy_complete($system,$user,$schema,$sel);
     }
     // A removal, suspension or selection change during inference cannot authorize an action.
-    $fresh = ai_tenant_context($tenantId,$context['revision'],'status');
-    if (($fresh['status']??'') !== $state || ($fresh['revision']??null) !== $context['revision']) {
+    $fresh = ai_tenant_context($tenantId,$context['revision'],'status',$role);
+    $changed = ($fresh['status']??'') !== $state || ($fresh['revision']??null) !== $context['revision'];
+    if ($role !== null) {
+        foreach ($expected as $field=>$value) if (($fresh[$field]??null) !== $value) $changed = true;
+    }
+    if ($changed) {
         unset($result['data']);
         return ['ok'=>false,'error'=>'The AI connection changed while responding. Start a new request.']
             + array_intersect_key($result,array_flip(['usage','cost_micro_usd','provider','model','ai_revision']));
@@ -811,8 +835,9 @@ function ai_assistant_material(): array
  * endpoint) is IGNORED — secrets can never perturb the fingerprint, and rotating a key never invalidates an
  * approval. Deterministic across PHP processes.
  */
-function ai_assistant_fingerprint(array $m): string
+function ai_assistant_fingerprint(array $m, bool $current = false): string
 {
+    if ($current) $m = ai_assistant_role_material($m);
     $types = $m['script_types'] ?? [];
     if (!is_array($types)) $types = [];
     $fields = [
@@ -824,7 +849,24 @@ function ai_assistant_fingerprint(array $m): string
         ['script_types', implode(',', array_map('strval', $types))],
     ];
     if (array_key_exists('tenant_ai_effort', $m)) $fields[] = ['tenant_ai_effort', (string)$m['tenant_ai_effort']];
+    if (array_key_exists('tenant_ai_role_revision',$m)) {
+        if (!is_int($m['tenant_ai_role_revision'])) return '';
+        $fields[] = ['tenant_ai_role_revision', (string)$m['tenant_ai_role_revision']];
+    }
     return mp_approval_canon($fields);
+}
+
+/** Compose current role routing with the pinned S1 base material. Historical fingerprint comparisons
+ * remain pure. A conflicting signed base snapshot cannot authorize a different configuration. */
+function ai_assistant_role_material(array $material, ?array $status = null): array
+{
+    if (!array_key_exists('tenant_ai_effort',$material)) return $material;
+    $status ??= ai_tenant_context();
+    if (($status['status']??null)!=='active' || $status['provider']!==$material['provider']
+        || $status['model']!==$material['model'] || $status['effort']!==$material['tenant_ai_effort']) {
+        return $material + ['tenant_ai_role_revision'=>null];
+    }
+    return empty($status['role_overrides']) ? $material : $material + ['tenant_ai_role_revision'=>$status['revision']];
 }
 
 /**
@@ -919,7 +961,7 @@ function ai_assistant_resolve_decisions(?array $decisions, string $fingerprint, 
         $context = ai_tenant_context();
         if (($context['status'] ?? '') !== 'active' || !is_int($context['revision'] ?? null) || $context['revision'] < 1) return $state;
         if (!$initial) {
-            $material = ai_assistant_material();
+            $material = ai_assistant_role_material(ai_assistant_material(), $context);
             if (!hash_equals($fingerprint, ai_assistant_fingerprint($material))
                 || !ai_assistant_prior_approval_same_behavior($decisions, $material)) return $state;
             // A concurrent central edit during the material comparison never
@@ -936,7 +978,7 @@ function ai_assistant_resolve_decisions(?array $decisions, string $fingerprint, 
 /** Read-only current activation state; unavailable storage and explicit decisions fail closed. */
 function ai_assistant_approval_state(): array
 {
-    $fp = ai_assistant_fingerprint(ai_assistant_material());
+    $fp = ai_assistant_fingerprint(ai_assistant_material(), true);
     $decisions = automation_approval_decisions_for('assistant', MP_ASSISTANT_SUBJECT_ID);
     $state = ai_assistant_resolve_decisions($decisions, $fp, $activation);
     return ['state' => $state, 'fingerprint' => $fp,
@@ -951,7 +993,7 @@ function ai_assistant_approval_state(): array
  */
 function ai_assistant_review_context(): array
 {
-    $material = ai_assistant_material();
+    $material = ai_assistant_role_material(ai_assistant_material());
     $fp       = ai_assistant_fingerprint($material);
     $dec      = automation_approval_decisions_for('assistant', MP_ASSISTANT_SUBJECT_ID);
     $state    = ai_assistant_resolve_decisions($dec, $fp, $activation);
@@ -987,7 +1029,7 @@ function ai_assistant_record_decision(string $decision, string $note, ?int $uid,
     try {
         mp_lock_decisions($pdo, 'assistant', MP_ASSISTANT_SUBJECT_ID);   // gap-lock the range we insert into
 
-        $fp = ai_assistant_fingerprint(ai_assistant_material());
+        $fp = ai_assistant_fingerprint(ai_assistant_material(), true);
         if (!preg_match('/^[0-9a-f]{64}$/', $fp)) { $pdo->rollBack(); return ['ok' => false, 'error' => 'The Assistant could not be validated, so no decision was recorded.']; }
         if (!hash_equals($fp, $expectedFp)) {
             $pdo->rollBack();
@@ -1010,7 +1052,7 @@ function ai_assistant_record_decision(string $decision, string $note, ?int $uid,
             $pdo->rollBack(); return ['ok' => false, 'error' => 'The decision could not be confirmed and was not recorded as applied.'];
         }
         // Recompute the fingerprint and confirm it is unchanged.
-        if (!hash_equals($fp, ai_assistant_fingerprint(ai_assistant_material()))) { $pdo->rollBack(); return ['ok' => false, 'error' => 'The configuration changed while recording; no decision was applied.']; }
+        if (!hash_equals($fp, ai_assistant_fingerprint(ai_assistant_material(), true))) { $pdo->rollBack(); return ['ok' => false, 'error' => 'The configuration changed while recording; no decision was applied.']; }
 
         // Confirm the inserted row is the NEWEST decision for this fingerprint.
         $bestId = -1;

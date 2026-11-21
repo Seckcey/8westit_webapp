@@ -67,6 +67,14 @@ foreach(['8west','different'] as $slug){
         $beforeFks=array_values(array_filter($beforeFks,static fn(array $fk):bool=>in_array($fk['TABLE_NAME'],$oldTables,true)));
         s3m_check($afterFks===$beforeFks,'T1 no foreign key added to a hot existing table');
         foreach($oldTables as $table){$column=$table==='jobs'?'created_by_ai_staff_id':'ai_staff_id';$c=$pdo->query("SHOW COLUMNS FROM $table LIKE '$column'")->fetch();s3m_check($c&&$c['Null']==='YES','T1 additive nullable identity on '.$table);}
+        mp_test_execute_sql_file($pdo,mp_test_migration('2026-11-22_ai_supervisor.sql'));
+        $pdo->exec("INSERT INTO ai_spend_ledger(tenant_id,ai_staff_id,session_id,case_key,agent_id,purpose,provider,model,reserve_micro_usd)
+            VALUES(1,1,1,'existing',1,'reviewer','openai','gpt-6-luna',100)");
+        for($i=0;$i<2;++$i)mp_test_execute_sql_file($pdo,mp_test_migration('2026-11-23_ai_supervisor_samples.sql'));
+        s3m_check($pdo->query("SHOW COLUMNS FROM ai_spend_ledger LIKE 'purpose'")->fetch()['Type']==="enum('planner','reviewer','supervisor')"
+            && $pdo->query("SELECT purpose FROM ai_spend_ledger WHERE case_key='existing'")->fetchColumn()==='reviewer','S15 repeatable purpose extension preserves old rows');
+        $indexes=$pdo->query("SHOW INDEX FROM ai_supervisor_samples WHERE Key_name='uq_supervisor_sample_review'")->fetchAll();
+        s3m_check(array_column($indexes,'Column_name')===['tenant_id','case_id'] && (int)$indexes[0]['Non_unique']===0,'S15 only one sample per tenant and review');
     }finally{$admin->exec('DROP DATABASE `'.$schema.'`');}
 }
 echo "PASS $checks S3 migration checks\n";

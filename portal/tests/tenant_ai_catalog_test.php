@@ -19,7 +19,7 @@ function refuses(callable $run):void{try{$run();}catch(InvalidArgumentException)
 $luna=westy_tenant_ai_selection('openai','gpt-6-luna','low');
 check($luna===['provider'=>'openai','model'=>'gpt-6-luna','effort'=>'low','catalog'=>'2026-10-04.1'],'existing credential compatibility unchanged');
 $sol=westy_tenant_ai_selection('openai','gpt-6.1-sol','medium');
-check($sol['catalog']===$luna['catalog'] && WESTY_TENANT_AI_CATALOG_REVIEW==='2026-10-08.1','additive review edition separate from credentials');
+check($sol['catalog']===$luna['catalog'] && WESTY_TENANT_AI_CATALOG_REVIEW==='2026-11-20.1','additive review edition separate from credentials');
 foreach(['gpt-6.1','gpt-6.1-sol-latest','new-unreviewed-model'] as $id)refuses(fn()=>westy_tenant_ai_selection('openai',$id,'medium'));
 refuses(fn()=>westy_tenant_ai_selection('openai','gpt-6.1-sol','ultra'));
 check(westy_tenant_ai_cost($sol,['input'=>200,'cached_input'=>60,'cache_write'=>40,'cache_write_1h'=>0,'output'=>30])===806,'standard Sol rates include cache writes and reads');

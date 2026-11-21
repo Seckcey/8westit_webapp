@@ -20,6 +20,14 @@ If a review raises an error, other cases continue. The worker retries at most on
 
 Milepost keeps a local record when it cannot queue a verdict (`enqueue_refused`, `not_resolved`, `no_ticket` or `unsealed`). It tracks the exact QA event until Safeharbor accepts or refuses it. A refusal retains Safeharbor's reason, including `qa_charge_already_dispatched` or `expired`. The daily report counts a case as **cleared for billing** only after Safeharbor accepts a passing verdict. Billing and invoice status live in Safeharbor.
 
+## Second AI check
+
+An MSP can select a separate Supervisor model in 8 West ID. After Milepost records a passing verdict, it selects roughly 10% of those cases using a hash of the tenant and case IDs. The same case always lands in the same group. The Supervisor skips its own cases and requires a recorded planner. Its model must belong to a different provider family from both the current base model and every planner recorded for that case. With an inherited model or an internal legacy connection, the Supervisor continues its deterministic review alone.
+
+The second model reads a capped copy of the sealed log as evidence. It checks whether the work stayed within the authorized task and whether the log verifies the fix. A `needs_person` finding adds the case and ticket to **Second AI check asks a person to look** in the next staff digest. The audit names the provider, model and finding. `consistent` stays in the sample record. A provider failure, spending limit or invalid response leaves a fixed reason code in that record.
+
+Each sample has one durable claim. An interrupted call keeps the unknown outcome and its spending reservation until there is a usable receipt. The Supervisor shares the case, client and MSP spending caps with the planner and reviewer. Milepost stores the sample finding in its own table. Safeharbor receives the verdict from the earlier deterministic review. A preview writes nothing and makes no model call.
+
 ## Changes to a client's settings
 
 - A recurrence qualifies when the case's recorded resolution falls within the past seven days. Two distinct repairs recorded as `not_healed` in that window can also qualify. Both rules ignore read-only (`C0`) actions. For a recurrence, the job in the sealed proof identifies the class when it has one delivered class above read-only. Otherwise, the case must have exactly one distinct delivered execution class above read-only. A not-healed run must likewise have exactly one such class on its job. An ambiguous or missing class leaves the client's settings as they are.
@@ -60,6 +68,8 @@ WHERE r.tenant_id=:tenant_id AND r.case_id=:case_id AND r.ticket_id=:ticket_id
 ## Installing and rehearsing
 
 Apply `portal/db/migrations/2026-11-22_ai_supervisor.sql` after the AI staff, client autonomy and work-log migrations. Inspect the installed tables and both workflow retry timestamps before continuing a partial migration. The release owner pre-creates the log at `/srv/8west/logs/milepost/ai_supervisor.log` with write access for `eightwest-milepost` and mode `0640`. Preserve any existing log.
+
+Apply `portal/db/migrations/2026-11-23_ai_supervisor_samples.sql` next. It adds the Supervisor ledger purpose and one sample record per tenant and review. Deploy role-capable ID before enabling role routing in Milepost.
 
 Run the preview as the service account. It prints each proposed verdict and policy change, along with receipt transitions and the report if due. It writes no heartbeat, review, setting, outbox entry or mail claim. A previewed report uses the currently stored records.
 

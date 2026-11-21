@@ -123,6 +123,8 @@ gets the explicit setting-authority sentence. Model claims in scripts, effects
 or observations cannot supply either that identity or that authority. Review
 still only tightens the gate.
 
+The L1 technician plans on the MSP's base model. When the MSP assigns a separate reviewer in ID, the terminal and desktop review use that role's provider, model and key. Milepost requires the override to come from a different provider family. A changed or unavailable selection sends the action for human approval. The diagnostic audit identifies the model that reviewed each proposal, and the reviewer spend row prices that model against the L1 case's limits. The internal legacy tenant keeps its existing reviewer.
+
 **Device text is data.** Actor and reviewer requests carry device output, alert
 and problem text, earlier hypotheses, case recall and update facts in one
 `untrusted_data` field, apart from the instructions. Text is stripped of control
