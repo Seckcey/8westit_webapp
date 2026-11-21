@@ -31,6 +31,35 @@ const readN = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replac
 const SEAM_FILE = 'portal/lib/tenancy.php';
 const SEAM = readN(SEAM_FILE);
 
+test('locked maintenance blockers keep the window kind and evaluate quiet hours only', () => {
+  const healing = readN('portal/lib/self_healing.php');
+  assert.match(healing, /SELECT mw\.\*[\s\S]*?JOIN maintenance_windows mw ON mw\.tenant_id = a\.tenant_id[\s\S]*?FOR UPDATE[\s\S]*?self_healing_v2_matching_windows_active\(\$windows, \$nowTs\)/);
+  for (const [file, evaluator, count] of [
+    ['repair_execution', 'self_healing_v2_window_active', 2],
+    ['customer_device_operations', 'self_healing_v2_matching_windows_active', 1],
+    ['customer_security_orders', 'self_healing_v2_matching_windows_active', 1],
+  ]) {
+    const source = readN('portal/lib/' + file + '.php');
+    const readers = [...source.matchAll(/SELECT \* FROM maintenance_windows WHERE tenant_id=\? AND is_enabled=1 FOR UPDATE/g)];
+    assert.equal(readers.length, count, file + ' reads full locked tenant rows, including their kind');
+    for (const reader of readers) {
+      const decision = source.slice(reader.index, source.indexOf('\n}', reader.index));
+      assert.match(decision, /self_healing_v2_scope_matches\(/, file + ' checks device scope');
+      assert.ok(decision.includes(evaluator + '('), file + ' checks quiet hours');
+    }
+  }
+  for (const [name, exclusion] of [
+    ['self_healing_v2_window_active', /\(\$window\['purpose'\] \?\? null\) === 'restarts_only'\) return false;/],
+    ['self_healing_v2_matching_windows_active', /\(\$window\['purpose'\] \?\? null\) === 'restarts_only'\) continue;/],
+  ]) {
+    const start = healing.indexOf('function ' + name + '(');
+    assert.match(healing.slice(start, healing.indexOf('\n}', start)), exclusion, name + ' excludes restart-only rows');
+  }
+  const alerts = readN('portal/lib/alerts.php');
+  assert.match(alerts, /'quiet' => \$purpose !== 'restarts_only'/);
+  assert.match(alerts, /'restart' => in_array\(\$purpose, \['quiet_hours', 'restarts_only'\], true\)/);
+});
+
 /** Roots scanned for raw scoped SQL. */
 // portal/cron ADDED 2026-08-08. The guard had never watched it: 16 raw scoped driver calls across
 // four cron scripts sat outside the closed world — in exactly the directory where tenant binding is

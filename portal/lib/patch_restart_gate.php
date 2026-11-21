@@ -32,17 +32,17 @@ function patch_restart_window_covers(PDO $pdo, int $agentId, ?int $windowId, int
     if (!$chain) return false;
 
     if ($windowId !== null) {
-        $st = tenant_prepare($pdo, 'SELECT starts_at, ends_at, recurrence FROM maintenance_windows
+        $st = tenant_prepare($pdo, 'SELECT * FROM maintenance_windows
             WHERE id=? AND tenant_id=? AND is_enabled=1 FOR UPDATE', $tenantId);
         $st->execute([$windowId, $tenantId]);
         $window = $st->fetch(PDO::FETCH_ASSOC);
         if (!$window) return false;
-        $covers = static fn(int $start, int $through): bool => mw_is_active_now($window, $start, $through);
+        $covers = static fn(int $start, int $through): bool => mw_is_active_now($window, $start, $through, 'restart');
     } else {
         // The shared reader resolves scopes with an ordinary read. A transaction that already
         // has an older snapshot must wait for another tick rather than use the previous client.
         if (policy_agent_chain($agentId) != $chain) return false;
-        $covers = static fn(int $start, int $through): bool => maintenance_active_for_agent($agentId, $start, $through);
+        $covers = static fn(int $start, int $through): bool => maintenance_active_for_agent($agentId, $start, $through, 'restart');
     }
 
     if (!$covers($nowTs, $throughTs)) return false;
@@ -123,7 +123,7 @@ function patch_restart_waiting_count(PDO $pdo, array $rollout, array $windows, i
                 if (!array_key_exists($scope, $scopes) || ($scope !== 'global' && $scopes[$scope] === null)
                     || $scopes[$scope] !== $window['scope_id']) continue;
             }
-            if (mw_is_active_now($window, $now, patch_restart_through($now, $warning))) continue 2;
+            if (mw_is_active_now($window, $now, patch_restart_through($now, $warning), 'restart')) continue 2;
         }
         ++$waiting;
     }

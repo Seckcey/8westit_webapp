@@ -191,10 +191,9 @@ mp_page_head('Alerts', [
       <h3>Quiet hours</h3>
       <?php if ($isAdmin): ?><button class="btn-sm btn-ghost" id="mw-add">+ Add window</button><?php endif; ?>
     </div>
-    <p class="muted small">While a window is active, computer alerting is <b>fully suppressed</b> for matching
-       enrolled computers (no alerts, no notifications) — use it around planned reboots and update work.
-       Quiet hours do not silence network equipment alerts. Scope inherits like rules.
-       Enter times in <b>your local time</b>; Milepost stores them in UTC.</p>
+    <p class="muted small">Quiet hours pause computer alerts and automatic fixes. Choose Restarts only to allow update restarts while alerts and fixes keep running.
+       The window applies to the computers you choose. Network equipment alerts keep running.
+       Enter times in <b>your local time</b>. Milepost stores them in UTC.</p>
     <div id="mw-list"><p class="small"><span class="mp-skel"></span> <span class="mp-skel"></span></p></div>
 
     <?php if ($isAdmin): ?>
@@ -202,6 +201,12 @@ mp_page_head('Alerts', [
       <input type="hidden" id="mw-id" value="">
       <div class="rule-editor-row">
         <label>Name<input id="mw-name" placeholder="e.g. Sunday patching"></label>
+        <label>Kind
+          <select id="mw-purpose">
+            <option value="quiet_hours">Quiet hours (pause alerts and fixes)</option>
+            <option value="restarts_only">Restarts only (alerts and fixes keep running)</option>
+          </select>
+        </label>
         <label>Scope
           <select id="mw-scope-type">
             <option value="global">Global (all computers)</option>
@@ -1021,19 +1026,21 @@ mp_page_head('Alerts', [
     const wins = data.windows || [];
     if (!wins.length) {
       wrap.appendChild(emptyBox('🌙', ADMIN
-        ? 'No quiet hours. Add a schedule to pause computer alerts during planned work.'
-        : 'No quiet hours — computer alerts are not paused by a schedule right now.'));
+        ? 'No windows yet. Add a window to set quiet hours or allow update restarts.'
+        : 'No windows are set.'));
       return;
     }
     const tbl = el('table', 'grid mini');
     const thead = el('thead'), htr = el('tr');
-    ['Name', 'Scope', 'When', 'Repeat', 'Status', ''].forEach(h => htr.appendChild(el('th', null, h)));
+    const columns = ['Name', 'Kind', 'Scope', 'When', 'Repeat', 'Status', ''];
+    columns.forEach(label => htr.appendChild(el('th', null, label)));
     thead.appendChild(htr); tbl.appendChild(thead);
     const tb = el('tbody');
     const repeatLbl = { none: 'Once', daily: 'Daily', weekly: 'Weekly' };
     for (const w of wins) {
       const tr = el('tr');
       tr.appendChild(el('td', null, w.name));
+      tr.appendChild(el('td', null, w.purpose === 'restarts_only' ? 'Restarts only' : 'Quiet hours'));
       tr.appendChild(el('td', 'muted', w.scope_label));
       const whenTd = el('td', 'muted small');
       whenTd.appendChild(utcSpan(w.starts_at));
@@ -1053,7 +1060,7 @@ mp_page_head('Alerts', [
           .then((yes) => { if (yes) post({ action: 'mw_delete', id: w.id }).then(load); })));
       }
       tr.appendChild(act);
-      ['Name', 'Scope', 'When', 'Repeat', 'Status', 'Actions'].forEach((label, i) => { tr.children[i].dataset.label = label; });
+      columns.forEach((label, i) => { tr.children[i].dataset.label = label || 'Actions'; });
       tb.appendChild(tr);
     }
     tbl.appendChild(tb); wrap.appendChild(tbl);
@@ -1073,6 +1080,7 @@ mp_page_head('Alerts', [
     $('mw-msg').textContent = '';
     $('mw-id').value = w ? w.id : '';
     $('mw-name').value = w ? w.name : '';
+    $('mw-purpose').value = w ? (w.purpose || 'quiet_hours') : 'quiet_hours';
     $('mw-scope-type').value = w ? w.scope_type : 'global';
     $('mw-enabled').checked = w ? !!w.is_enabled : true;
     $('mw-recurrence').value = w ? w.recurrence : 'none';
@@ -1093,6 +1101,7 @@ mp_page_head('Alerts', [
       action: 'mw_save',
       id: $('mw-id').value || '',
       name: $('mw-name').value,
+      purpose: $('mw-purpose').value,
       scope_type: $('mw-scope-type').value,
       is_enabled: $('mw-enabled').checked ? 1 : 0,
       starts_at: start,

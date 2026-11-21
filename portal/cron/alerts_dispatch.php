@@ -572,7 +572,7 @@ try {
         $reminded = 0;
         foreach ($cand->fetchAll() as $al) {
             if (!mp_reminder_severity_match((string)$al['severity'], $rcfg)) continue;
-            // Symmetric with detection: no reminder while the device is inside a maintenance window.
+            // Detection and reminders both pause during the computer's quiet hours.
             if (maintenance_active_for_agent((int)$al['agent_id'], $nowTs)) continue;
             // Symmetric with delivery: no reminder while notifications for this device are
             // dependency-suppressed (its policy-declared gateway is offline — Phase 2.3 slice 3).

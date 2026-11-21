@@ -67,6 +67,7 @@ $p->prepare('INSERT INTO endpoint_shell_preferences(tenant_id,client_id,subject,
     ->execute([$scope['subject'],json_encode(endpoint_terminal_restriction_defaults()+['execution_guard'=>'deny'])]);
 $reference='3:'.hash_hmac('sha256','device:1:'.$customer.':3',$config['secret']);
 $input=['device_reference'=>$reference,'request_key'=>bin2hex(random_bytes(16))];
+if (defined('MW_PURPOSE_TEST_FIXTURE')) return;
 tenant_bind(1);check(!repair_execution_required($p,3),'new off-pilot computer starts outside legacy scope');
 $bad=$scope;$bad['role']='client_staff';check(denied(static fn()=>mp_co_start($p,$config,$bad,$input,'health',time())),'customer staff cannot dispatch');
 $bad=$input;$bad['device_reference']='2:'.substr($reference,2);check(denied(static fn()=>mp_co_start($p,$config,$scope,$bad,'health',time())),'substituted computer reference refused');

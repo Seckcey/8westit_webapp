@@ -105,7 +105,11 @@ check((int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===$jobsBefore,'
 // Authority changes between a customer click and the real agent poll always refuse delivery.
 foreach(['maintenance','malformed_maintenance','isolation','payload','identity_binding','feature_off','reservation_expiry'] as $change){
     $device=co_device();$operation=co_start_health($device);
-    if(in_array($change,['maintenance','malformed_maintenance'],true))$p->exec("INSERT INTO maintenance_windows VALUES(99,1,'device',".$device['id'].",UTC_TIMESTAMP()-INTERVAL 1 MINUTE,UTC_TIMESTAMP()+INTERVAL 1 HOUR,".($change==='maintenance'?"'none'":"NULL").",1)");
+    if(in_array($change,['maintenance','malformed_maintenance'],true)) {
+        $p->prepare("INSERT INTO maintenance_windows(id,tenant_id,scope_type,scope_id,starts_at,ends_at,recurrence,is_enabled)
+            VALUES(99,1,'device',?,UTC_TIMESTAMP()-INTERVAL 1 MINUTE,UTC_TIMESTAMP()+INTERVAL 1 HOUR,?,1)")
+            ->execute([$device['id'], $change==='maintenance'?'none':null]);
+    }
     if($change==='isolation')$p->exec('UPDATE agents SET isolated=1 WHERE id='.$device['id']);
     if($change==='payload')$p->exec("UPDATE jobs SET payload='Write-Output substituted' WHERE id=".(int)$operation['job_id']);
     if($change==='identity_binding')$p->exec("UPDATE managed_customer_identity_bindings SET identity_tenant_slug='different' WHERE tenant_id=1");

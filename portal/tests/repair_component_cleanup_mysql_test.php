@@ -81,7 +81,8 @@ $trial=static function(callable $test) use ($p):void {
     $p->beginTransaction();
     try { $test(); } finally { $p->rollBack(); $GLOBALS['remote']='working'; }
 };
-$p->exec("INSERT INTO maintenance_windows VALUES(1,1,'device',1,UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()+INTERVAL 2 HOUR,'none',0)");
+$p->exec("INSERT INTO maintenance_windows(id,tenant_id,scope_type,scope_id,starts_at,ends_at,recurrence,is_enabled)
+    VALUES(1,1,'device',1,UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()+INTERVAL 2 HOUR,'none',0)");
 $window=static fn(bool $on)=>$p->prepare('UPDATE maintenance_windows SET is_enabled=? WHERE id=1')->execute([(int)$on]);
 $stop=static fn(bool $on,int $revision)=>mp_cleanup_save_stop($p,1,1,$on,$revision,'Synthetic cleanup instruction','Disposable test');
 if ($mode==='auto') {

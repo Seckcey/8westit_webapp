@@ -668,7 +668,19 @@ layout_header('Updates', $user);
   function fillScopeSelects() {
     if (!ADMIN) return;
     // Keep the selected maintenance window when the editor refreshes.
-    const ws = $('ro-window'); if (ws) { const keep = ws.value; ws.length = 1; for (const w of (data.windows || [])) { const o = el('option', null, w.name); o.value = w.id; ws.appendChild(o); } ws.value = keep; if (ws.value !== keep) ws.value = ''; }
+    const ws = $('ro-window');
+    if (ws) {
+      const keep = ws.value;
+      ws.length = 1;
+      for (const w of (data.windows || [])) {
+        const kind = w.purpose === 'restarts_only' ? 'restarts only' : 'quiet hours';
+        const option = el('option', null, w.name + ' (' + kind + ')');
+        option.value = w.id;
+        ws.appendChild(option);
+      }
+      ws.value = keep;
+      if (ws.value !== keep) ws.value = '';
+    }
     updateRoWindowWarn();
   }
   function planHasWindow() {

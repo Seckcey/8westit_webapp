@@ -127,8 +127,10 @@ test('rollout restarts require one covering occurrence at mint and at both deliv
   const gate = readN('portal/lib/patch_restart_gate.php');
   assert.doesNotMatch(gate, /\(\s*\$policy\s*===\s*'force'\s*\)\s*\|\|/);
   assert.match(CRON, /patch_restart_mint\(/);
-  assert.match(gate, /maintenance_active_for_agent\(\$agentId, \$start, \$through\)/);
-  assert.match(gate, /mw_is_active_now\(\$window, \$start, \$through\)/);
+  assert.match(gate, /maintenance_active_for_agent\(\$agentId, \$start, \$through, 'restart'\)/);
+  assert.match(gate, /mw_is_active_now\(\$window, \$start, \$through, 'restart'\)/);
+  assert.match(CRON, /maintenance_active_for_agent\(\$agentId, \$nowTs, null, 'restart'\)/);
+  assert.match(CRON, /mw_is_active_now\(\$win, \$nowTs, null, 'restart'\)/);
   assert.match(readN('portal/public/api/jobs.php'), /patch_restart_claim_allowed\(/);
   assert.match(readN('portal/lib/job_rt_claim.php'), /patch_restart_claim_allowed\(/);
   const create = ACTION.slice(ACTION.indexOf("if ($action === 'rollout_create')"), ACTION.indexOf("if ($action === 'rollout_status')"));
@@ -136,6 +138,21 @@ test('rollout restarts require one covering occurrence at mint and at both deliv
   assert.match(create, /if \(\$rid === null\) json_err\('scope or maintenance window not found', 404\)/);
   assert.doesNotMatch(UI, /Restart any time/);
   assert.match(UI, /waiting for a maintenance window/i);
+});
+
+test('Quiet hours and Updates show which kind of window is selected', () => {
+  const alerts = readN('portal/public/alerts.php');
+  assert.match(alerts, /<option value="quiet_hours">Quiet hours \(pause alerts and fixes\)<\/option>/);
+  assert.match(alerts, /<option value="restarts_only">Restarts only \(alerts and fixes keep running\)<\/option>/);
+  assert.match(alerts, /Quiet hours pause computer alerts and automatic fixes\./);
+  assert.match(alerts, /w\.purpose === 'restarts_only' \? 'Restarts only' : 'Quiet hours'/);
+  assert.match(alerts, /const columns = \['Name', 'Kind', 'Scope', 'When', 'Repeat', 'Status', ''\]/);
+  assert.match(alerts, /columns\.forEach\(\(label, i\) => \{ tr\.children\[i\]\.dataset\.label = label \|\| 'Actions'/);
+  assert.match(alerts, /purpose: \$\('mw-purpose'\)\.value/);
+  assert.match(readN('portal/public/alerts_data.php'), /'purpose'\s*=> \$w\['purpose'\] \?\? 'quiet_hours'/);
+  assert.match(DATA, /'purpose' => \$w\['purpose'\] \?\? 'quiet_hours'/);
+  assert.match(UI, /w\.purpose === 'restarts_only' \? 'restarts only' : 'quiet hours'/);
+  assert.match(UI, /el\('option', null, w\.name \+ ' \(' \+ kind \+ '\)'\)/);
 });
 
 test('the pure recurring-schedule decision suite passes', (t) => {

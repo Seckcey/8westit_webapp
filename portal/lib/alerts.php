@@ -234,8 +234,7 @@ function alerts_evaluate(PDO $pdo, int $agentId, array $samples, string $now, ar
 /** Internal evaluator; callers must hold the active tenant and device locks above. */
 function alerts_evaluate_active(PDO $pdo, int $agentId, array $samples, string $now, array $nativeDiskCapacities): void
 {
-    // Maintenance window = full suppression: skip evaluation entirely (no open/escalate/resolve,
-    // no notifications) while a matching window is active. Real conditions surface after it ends.
+    // Quiet hours pause evaluation and notifications for matching computers.
     if (maintenance_active_for_agent($agentId, strtotime($now . ' UTC'))) return;
     $thresholds = alert_thresholds_for_agent($agentId);
 
@@ -693,7 +692,7 @@ function alerts_sweep_offline_locked(PDO $pdo, string $now): array
     $rows = $rowsSt->fetchAll();
     foreach ($rows as $r) {
         $aid = (int)$r['id'];
-        if (maintenance_active_for_agent($aid, $nowTs)) continue;   // planned reboot -> no offline alert
+        if (maintenance_active_for_agent($aid, $nowTs)) continue;   // quiet hours pause offline alerts
         $orule    = alert_offline_rule($aid);   // per-agent: policy > config > built-in default
         $offMin   = $orule['for_min'];
         $lastSeen = !empty($r['last_seen_at']) ? strtotime($r['last_seen_at'] . ' UTC') : null;
@@ -1042,14 +1041,15 @@ function alert_manual_resolve(int $alertId, ?PDO $pdo = null): bool
 
 /**
  * True if any ENABLED maintenance window whose scope matches the agent's chain
- * (global/client/site/group/device) is active at $nowTs. Per-request cached. Tolerant of a
+ * (global/client/site/group/device) is active at $nowTs for the requested use. Per-request cached. Tolerant of a
  * pre-migration DB (no table -> not in maintenance). With a through time, authorize only
  * one complete interval using a fresh locked read. Storage errors cannot establish a window.
  */
-function maintenance_active_for_agent(int $agentId, int $nowTs, ?int $throughTs = null): bool
+function maintenance_active_for_agent(int $agentId, int $nowTs, ?int $throughTs = null, string $for = 'quiet'): bool
 {
     static $cache = [];
-    $ck = tenant_effective() . ':' . $agentId;   // Slice B: wrong-bind = miss, never a poisoned hit
+    if (!in_array($for, ['quiet', 'restart'], true)) throw new InvalidArgumentException('Unknown maintenance window use');
+    $ck = tenant_effective() . ':' . $agentId . ':' . $for;
     if ($throughTs === null && array_key_exists($ck, $cache)) return $cache[$ck];
     try {
         $chain  = policy_agent_chain($agentId);
@@ -1070,15 +1070,15 @@ function maintenance_active_for_agent(int $agentId, int $nowTs, ?int $throughTs 
         // The scope conditions form an OR chain — parenthesised, so the tenant predicate ANDs onto
         // the whole disjunction, never just its last branch (the §4 precedence trap).
         $st = tenant_prepare(db(),
-            'SELECT starts_at, ends_at, recurrence FROM maintenance_windows
+            'SELECT * FROM maintenance_windows
               WHERE tenant_id=? AND is_enabled=1 AND (' . implode(' OR ', $conds) . ')' . ($throughTs === null ? '' : ' FOR UPDATE')
         );
         $st->execute(array_merge([tenant_require()], $args));
         foreach ($st as $w) {
             if ($throughTs !== null) {
                 // One occurrence must cover the entire warning. Do not reuse or populate the alert reader's cache.
-                if (mw_is_active_now($w, $nowTs, $throughTs)) return true;
-            } elseif (mw_is_active_now($w, $nowTs)) return $cache[$ck] = true;
+                if (mw_is_active_now($w, $nowTs, $throughTs, $for)) return true;
+            } elseif (mw_is_active_now($w, $nowTs, null, $for)) return $cache[$ck] = true;
         }
     } catch (TenantScopeMissing|TenantNotScoped $e) {
         throw $e;   // a refusal must never read as "not in maintenance" — alerts would page during a real window
@@ -1089,9 +1089,16 @@ function maintenance_active_for_agent(int $agentId, int $nowTs, ?int $throughTs 
     return $throughTs === null ? ($cache[$ck] = false) : false;
 }
 
-/** Is a single window row active at $nowTs? Handles one-off + daily/weekly recurrence (all UTC). */
-function mw_is_active_now(array $w, int $nowTs, ?int $throughTs = null): bool
+/** Evaluate the kind and a single UTC occurrence. Older tables have no purpose column. */
+function mw_is_active_now(array $w, int $nowTs, ?int $throughTs = null, string $for = 'quiet'): bool
 {
+    $purpose = array_key_exists('purpose', $w) ? $w['purpose'] : 'quiet_hours';
+    $applies = match ($for) {
+        'quiet' => $purpose !== 'restarts_only',
+        'restart' => in_array($purpose, ['quiet_hours', 'restarts_only'], true),
+        default => throw new InvalidArgumentException('Unknown maintenance window use'),
+    };
+    if (!$applies) return false;
     $throughTs ??= $nowTs;
     $start = strtotime((string)$w['starts_at'] . ' UTC');
     $end   = strtotime((string)$w['ends_at'] . ' UTC');
@@ -1126,8 +1133,7 @@ function maintenance_windows_list(): array
 {
     try {
         return tenant_query(db(),
-            'SELECT id, name, scope_type, scope_id, starts_at, ends_at, recurrence, is_enabled
-               FROM maintenance_windows WHERE tenant_id = ? ORDER BY is_enabled DESC, starts_at DESC',
+            'SELECT * FROM maintenance_windows WHERE tenant_id = ? ORDER BY is_enabled DESC, starts_at DESC',
             [tenant_require()]
         )->fetchAll();
     } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no windows"

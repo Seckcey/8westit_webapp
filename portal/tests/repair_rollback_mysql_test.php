@@ -255,7 +255,8 @@ $gates=[
     'case closed'=>['not_allowed_now',static fn(array $case)=>westy_diag_session_close($p,1,(int)$case['session_id'],'error',null),null],
     'device isolated'=>['not_allowed_now',$sql('UPDATE agents SET isolated=1 WHERE id=1'),$sql('UPDATE agents SET isolated=0 WHERE id=1')],
     'device offline'=>['not_allowed_now',$sql("UPDATE agents SET presence='offline' WHERE id=1"),$sql("UPDATE agents SET presence='online' WHERE id=1")],
-    'maintenance'=>['not_allowed_now',$sql("INSERT INTO maintenance_windows VALUES(1,1,'device',1,UTC_TIMESTAMP()-INTERVAL 5 MINUTE,UTC_TIMESTAMP()+INTERVAL 5 MINUTE,'none',1)"),
+    'maintenance'=>['not_allowed_now',$sql("INSERT INTO maintenance_windows(id,tenant_id,scope_type,scope_id,starts_at,ends_at,recurrence,is_enabled)
+        VALUES(1,1,'device',1,UTC_TIMESTAMP()-INTERVAL 5 MINUTE,UTC_TIMESTAMP()+INTERVAL 5 MINUTE,'none',1)"),
         $sql('DELETE FROM maintenance_windows WHERE id=1')],
     'second execution'=>['lineage_changed',static function(array $case) use ($p,$attempt): void {
         $next=(int)$p->query('SELECT MAX(id)+1 FROM jobs')->fetchColumn();

@@ -35,6 +35,7 @@ $p->exec("INSERT INTO policy_assignments VALUES(11,1,11,'device',11,100,1),(12,1
 $p->exec("INSERT INTO maintenance_windows(id,tenant_id,scope_type,scope_id,is_enabled,starts_at,ends_at,recurrence) VALUES
     (1,1,'client',1,1,'2000-01-01','2000-01-02','none'),(2,2,'client',1,1,'2000-01-01','2000-01-02','none'),
     (3,1,'device',1,1,'2000-01-01','2000-01-02','none'),(4,1,'client',1,0,'2000-01-01','2000-01-02','none')");
+$p->exec("UPDATE maintenance_windows SET purpose='restarts_only' WHERE tenant_id=1 AND id=1");
 $GLOBALS['CONFIG']['patch'] = ['enabled'=>true];
 $GLOBALS['CONFIG']['ai_staff'] = ['enabled'=>true];
 $member = ai_staff_member($p, 'patch_planner');

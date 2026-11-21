@@ -38,7 +38,8 @@ function ai_staff_autonomy_columns(PDO $pdo):bool { return $GLOBALS['inputs']['c
 function westy_policy_read(PDO $pdo):?array { return ($GLOBALS['inputs']['stored']??true) ? ['version'=>1] : null; }
 function westy_policy_allows(PDO $pdo,string $key):bool { return $key===($GLOBALS['capability']??'computer_restart') && $GLOBALS['inputs']['cap']; }
 function patch_allows_overdue_restart(PDO $pdo,int $agent):bool { return $agent===1 && $GLOBALS['inputs']['patch']; }
-function maintenance_active_for_agent(int $agent,int $now,int $through):bool {
+function maintenance_active_for_agent(int $agent,int $now,int $through,string $for='quiet'):bool {
+    if ($for !== 'restart') throw new RuntimeException('The overdue restart must request restart permission');
     return $agent===1 && $through===$now+300 && $GLOBALS['inputs']['window'];
 }
 function westy_queue_item_for_session(PDO $pdo,int $sid):array { return ['id'=>1]; }
