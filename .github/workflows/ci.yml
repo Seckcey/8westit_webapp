@@ -430,6 +430,7 @@ jobs:
           php portal/tests/ai_staff_migration_mysql_test.php
           php portal/tests/westy_admin_actions_mysql_test.php
           php portal/tests/westy_case_setup_mysql_test.php chain --standing
+          php portal/tests/westy_case_setup_mysql_test.php adaptive --standing
           php portal/tests/westy_case_setup_mysql_test.php stops --standing
           php portal/tests/westy_case_setup_mysql_test.php rollback --standing
           php portal/tests/westy_case_setup_mysql_test.php race --standing

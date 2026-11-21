@@ -76,6 +76,19 @@ function diag_poll_step_scoped(PDO $pdo, int $tid, int $uid, array $session, boo
             westy_diag_session_close($pdo, $tid, $sid, 'error', null);
             return 'A command handoff was interrupted. A technician must review the device history before retrying.';
         }
+        // An idle adaptive case can prepare a fix for later alerts. Only a saved step spends this tick.
+        if ($adaptiveOwns && $workflow && $queueItem && $session['status'] === 'active' && westy_repair_enabled()
+            && westy_queue_session_can_dispatch($pdo, $sid)) {
+            try {
+                if (!westy_repair_choices($pdo, $workflow, recordRefusals: false)) {
+                    require_once __DIR__.'/westy_case_setup.php';
+                    if (westy_case_setup_before_repair($pdo, $session, $workflow)) return null;
+                }
+            } catch (PDOException $e) {
+                if (westy_stop_retryable_database_error($e) || automation_standing_transient_error($e)) throw $e;
+                // An unreadable fix list cannot justify setup. Continue the adaptive turn.
+            }
+        }
     }
     $agent = diag_load_agent($pdo, $tid, $aid);
     if (!$agent) {

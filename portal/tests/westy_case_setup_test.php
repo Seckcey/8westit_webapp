@@ -6,47 +6,91 @@ require __DIR__.'/westy_admin_actions_sqlite_fixture.php';
 foreach (['westy_case_setup','westy_case_log','westy_workflow','westy_workflow_policy','westy_workflow_learning',
     'westy_queue_policy','westy_workflow_continuation','westy_repair_continuation','westy_adaptive','westy_autonomy',
     'westy_probe_policy','westy_sponsor','westy_routes','westy_alert_queue','westy_repair','repair_execution',
-    'repair_observation','automation_dispatch','endpoint_shell_policy','endpoint_terminal_policy','alerts','capabilities'] as $lib) {
+    'repair_observation','automation_dispatch','endpoint_terminal_policy','alerts','capabilities',
+    'westy_diag_driver','westy_diag','westy_diag_lock','westy_untrusted','westy_perm','computer_clock','job_dispatch',
+    'jobs','rustdesk','realtime','rt_wakeup','endpoint_terminal_alert','patch','winget','patch_schedule','patch_health_gate'] as $lib) {
     if (!copy(__DIR__."/../lib/$lib.php", "$root/lib/$lib.php")) throw new RuntimeException('Missing fixture dependency '.$lib);
 }
-require_once "$root/lib/westy_repair.php";
+// SQLite has no native SYSTEM runtime or external ticket receiver. Keep the poll, ownership
+// decision, planner and setting writers real and stop a proposed native command at review.
+file_put_contents("$root/lib/endpoint_terminal.php", '<?php function endpoint_terminal_installed(PDO $pdo): bool { return true; }');
+$terminal = file_get_contents("$root/lib/endpoint_terminal_alert.php");
+file_put_contents("$root/lib/endpoint_terminal_alert.php", str_replace('function endpoint_terminal_alert_review(',
+    'function fixture_unused_terminal_review(', $terminal));
+$workflowSource = file_get_contents("$root/lib/westy_workflow.php");
+file_put_contents("$root/lib/westy_workflow.php", str_replace("'westy_workflow_send'", "'setup_ticket_reply'", $workflowSource));
+// The pure catalog reader resolves its JSON resource relative to its own source directory.
+file_put_contents("$root/lib/endpoint_shell_policy.php", '<?php require_once '.var_export(__DIR__.'/../lib/endpoint_shell_policy.php',true).';');
+require_once "$root/lib/westy_diag_driver.php";
+require_once "$root/lib/endpoint_shell_policy.php";
 require_once "$root/lib/westy_case_setup.php";
 require_once "$root/lib/ai.php";
-// Only the unrelated assistant configuration fingerprint is synthetic. Queue permission still uses
-// the normal decision-range reader and resolver, independent of the fix and its script.
+// Queue permission uses the normal decision-range reader and resolver with a fixed assistant fingerprint.
 function ai_assistant_material(): array { return ['fixture'=>1]; }
 function ai_assistant_fingerprint(array $m): string { return hash('sha256', json_encode($m, JSON_THROW_ON_ERROR)); }
 const MP_ASSISTANT_SUBJECT_ID = 1;
 const SETUP_CASE = '20000000-0000-4000-8000-000000000001';
 const SETUP_CUSTOMER = '10000000-0000-4000-8000-000000000001';
 const SETUP_RULE = 'svc_running:Audiosrv';
+final class SetupReviewReached extends RuntimeException {}
+function endpoint_terminal_alert_review(PDO $pdo, array $session, string $script, string $effect, array $evidence,
+    ?callable $provider=null, ?array $stage=null, ?string &$audit=null): never
+{
+    if ($pdo->inTransaction() || $script !== westy_adaptive_assessment_script()) throw new LogicException('Unexpected review input');
+    throw new SetupReviewReached($stage['name'] ?? '');
+}
+function setup_ticket_reply(string $body): array
+{
+    $request = json_decode($body, true, 32, JSON_THROW_ON_ERROR);
+    $state = $GLOBALS['setup_ticket_state'] ?? 'working';
+    return ['ok'=>true,'receipt_id'=>$request['action']==='status' ? null : $request['event_key'],
+        'version'=>$request['expected_version']+($request['action']==='status' ? 0 : 1),'state'=>$state,
+        'ticket_id'=>5,'ticket_url'=>'https://safeharbor.8westit.com/ticket.php?id=5'] + $request;
+}
+$p->sqliteCreateFunction('NOW', static fn()=>gmdate('Y-m-d H:i:s'));
 $p->exec("ALTER TABLE tenants ADD slug TEXT DEFAULT '8west';
     ALTER TABLE clients ADD suite_customer_id TEXT;
     ALTER TABLE clients ADD suite_customer_version INTEGER DEFAULT 1;
     ALTER TABLE users ADD westy_permission TEXT DEFAULT 'auto';
     ALTER TABLE agents ADD os_name TEXT DEFAULT 'Microsoft Windows 11 Pro';
     ALTER TABLE agents ADD agent_version TEXT DEFAULT '1.25.0';
+    ALTER TABLE agents ADD os_version TEXT;
+    ALTER TABLE agents ADD last_user TEXT;
     ALTER TABLE agents ADD capabilities_json TEXT DEFAULT '[\"powershell_jobs\"]';
     ALTER TABLE agents ADD last_seen_at TEXT;
     UPDATE agents SET last_seen_at=CURRENT_TIMESTAMP;
-    CREATE TABLE alerts(id INTEGER PRIMARY KEY,agent_id INT,status TEXT,rule_key TEXT,message TEXT,detail TEXT);
+    CREATE TABLE inventory(agent_id INT,data_json TEXT,updated_at TEXT);
+    CREATE TABLE alerts(id INTEGER PRIMARY KEY,agent_id INT,status TEXT,rule_key TEXT,message TEXT,detail TEXT,
+        metric_key TEXT DEFAULT 'svc_running',instance TEXT DEFAULT 'Audiosrv',severity TEXT DEFAULT 'critical',opened_at TEXT,resolved_at TEXT);
+    CREATE TABLE alert_state(agent_id INT,rule_key TEXT,last_eval_at TEXT,breach_level TEXT);
     CREATE TABLE westy_diag_sessions(id INTEGER PRIMARY KEY,tenant_id INT,user_id INT,agent_id INT,ai_staff_id INT,
-        workflow_key TEXT,status TEXT,problem TEXT,report TEXT);
+        workflow_key TEXT,status TEXT,problem TEXT,report TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP,closed_at TEXT);
     CREATE TABLE westy_alert_workflows(id TEXT PRIMARY KEY,tenant_id INT,session_id INT,agent_id INT,alert_id INT,customer_id TEXT,
-        remote_state TEXT,pending_payload TEXT,attempts INT,ticket_id INT,ticket_text TEXT,log_sha256 TEXT,log_sealed_seq INT,log_sealed_at TEXT,qa_state TEXT);
-    CREATE TABLE westy_repair_attempts(tenant_id INT,workflow_id TEXT,automation_run_id INT,state TEXT);
-    CREATE TABLE automation_runs(id INTEGER PRIMARY KEY,alert_id INT,agent_id INT);
-    CREATE TABLE automation_run_outcomes(automation_run_id INTEGER PRIMARY KEY,trigger_rule_key TEXT);
+        remote_state TEXT,pending_payload TEXT,attempts INT,ticket_id INT,ticket_text TEXT,log_sha256 TEXT,log_sealed_seq INT,log_sealed_at TEXT,qa_state TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,tenant_slug TEXT DEFAULT '8west',remote_version INT DEFAULT 1,
+        ticket_url TEXT,next_attempt_at TEXT,updated_at TEXT,last_error TEXT);
+    CREATE TABLE westy_repair_attempts(tenant_id INT,workflow_id TEXT,automation_run_id INT,state TEXT,rollback_state TEXT,rollback_job_id INT,
+        script_sha256 TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP,ai_staff_id INT);
+    CREATE TABLE automation_runs(id INTEGER PRIMARY KEY,alert_id INT,agent_id INT,job_id INT);
+    CREATE TABLE automation_run_outcomes(automation_run_id INTEGER PRIMARY KEY,trigger_rule_key TEXT,
+        outcome_state TEXT,reason_code TEXT,terminal_at TEXT,evidence_observed_at TEXT);
     CREATE TABLE westy_alert_queues(id TEXT PRIMARY KEY,tenant_id INT,user_id INT,active_tenant INT,active_item_id INT,status TEXT);
     CREATE TABLE westy_alert_queue_items(id INTEGER PRIMARY KEY,tenant_id INT,queue_id TEXT,session_id INT,agent_id INT,
         alert_id INT,client_id INT,customer_id TEXT,rule_key TEXT,rule_sha256 TEXT,status TEXT,device_name TEXT,alert_message TEXT);
-    CREATE TABLE westy_queue_approvals(id INTEGER PRIMARY KEY,tenant_id INT);
+    CREATE TABLE westy_queue_approvals(id INTEGER PRIMARY KEY,tenant_id INT,item_id INT,session_id INT,kind TEXT,subject_id INT,status TEXT,decided_by INT,decided_at TEXT);
     CREATE TABLE westy_case_log_entries(tenant_id INT,case_id TEXT,seq INT,step_key TEXT,occurred_at TEXT,actor_type TEXT,
         ai_staff_id INT,user_id INT,actor_key TEXT,kind TEXT,summary TEXT,cause_code TEXT,evidence_ref TEXT,milepost_ref TEXT,
         evidence_sha256 TEXT,customer_visible INT,entry_sha256 TEXT,UNIQUE(tenant_id,case_id,step_key),UNIQUE(tenant_id,case_id,seq));
-    CREATE TABLE westy_case_log_outbox(tenant_id INT,payload TEXT);
-    CREATE TABLE westy_diag_probes(id INTEGER PRIMARY KEY,session_id INT,script TEXT,result_excerpt TEXT,explanation TEXT);
-    CREATE TABLE jobs AS SELECT 1 AS id,102 AS agent_id,'' AS output;
+    CREATE TABLE westy_case_log_outbox(tenant_id INT,case_id TEXT,event_key TEXT,action TEXT,first_seq INT,last_seq INT,payload TEXT);
+    CREATE TABLE westy_diag_probes(id INTEGER PRIMARY KEY,session_id INT,script TEXT,result_excerpt TEXT,explanation TEXT,
+        seq INT,hypothesis TEXT,script_sha256 TEXT,class TEXT,decision TEXT,job_id INT,created_at TEXT,decided_at TEXT,terminal_review_json TEXT);
+    CREATE TABLE jobs AS SELECT CAST(1 AS INTEGER) AS id,CAST(102 AS INTEGER) AS agent_id,'' AS output,'running' AS status,NULL AS exit_code,
+        CURRENT_TIMESTAMP AS created_at,NULL AS finished_at;
+    CREATE TABLE repair_executions(tenant_id INT,session_id INT,agent_id INT,client_id INT,customer_id TEXT,
+        job_id INT,subject_id INT,generation INT,script_sha256 TEXT,owner_kind TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP,delivered_at TEXT,refused_at TEXT);
+    CREATE TABLE endpoint_shell_actions(tenant_id INT,agent_id INT,job_id INT,staff_session_id INT,execution_generation INT,
+        script_sha256 TEXT,terminal_progress_json TEXT,result_json TEXT);
+    CREATE TABLE endpoint_shell_presence(tenant_id INT,agent_id INT,session_id TEXT,policy_version INT,last_seen_at TEXT);
     CREATE TABLE automation_standing_policy(tenant_id INT PRIMARY KEY,revision INT,enabled INT,max_risk TEXT,set_by_user_id INT,set_at TEXT);
     CREATE TABLE westy_recipe_overrides(tenant_id INT,catalog_key TEXT,disabled INT,PRIMARY KEY(tenant_id,catalog_key));
     CREATE TABLE managed_customer_identity_bindings(tenant_id INT,suite_customer_id TEXT);
@@ -57,16 +101,17 @@ $p->exec("ALTER TABLE tenants ADD slug TEXT DEFAULT '8west';
         level_c2='propose',level_c3='propose',level_c4='propose',revision=6 WHERE client_id=10;
     INSERT INTO westy_automatic_queue_origins VALUES(1,'q',1);
     INSERT INTO westy_alert_queues VALUES('q',1,4,1,1,'running');
-    INSERT INTO westy_diag_probes VALUES(1,21,'','','');");
+    INSERT INTO westy_diag_probes(id,session_id,script,result_excerpt,explanation) VALUES(1,21,'','','');");
 $p->prepare('UPDATE clients SET suite_customer_id=? WHERE id=10')->execute([SETUP_CUSTOMER]);
 $p->prepare("INSERT INTO managed_customer_identity_bindings VALUES(1,?)")->execute([SETUP_CUSTOMER]);
 foreach (['managed_customer_outbox','managed_customer_identity_outbox'] as $table) {
     $p->prepare("INSERT INTO $table VALUES(1,?,1,'active',CURRENT_TIMESTAMP)")->execute([SETUP_CUSTOMER]);
 }
-$p->prepare("INSERT INTO westy_diag_sessions VALUES(21,1,4,102,7,?,'active','','')")->execute([SETUP_CASE]);
+$p->prepare("INSERT INTO westy_diag_sessions(id,tenant_id,user_id,agent_id,ai_staff_id,workflow_key,status,problem,report)
+    VALUES(21,1,4,102,7,?,'active','','')")->execute([SETUP_CASE]);
 $p->prepare("INSERT INTO westy_alert_workflows(id,tenant_id,session_id,agent_id,alert_id,customer_id,remote_state,attempts)
     VALUES(?,1,21,102,31,?,'working',0)")->execute([SETUP_CASE,SETUP_CUSTOMER]);
-$p->prepare("INSERT INTO alerts VALUES(31,102,'open',?,'','')")->execute([SETUP_RULE]);
+$p->prepare("INSERT INTO alerts(id,agent_id,status,rule_key,message,detail) VALUES(31,102,'open',?,'','')")->execute([SETUP_RULE]);
 $p->prepare("INSERT INTO westy_alert_queue_items VALUES(1,1,'q',21,102,31,10,?,?,NULL,'active','','')")->execute([SETUP_CUSTOMER,SETUP_RULE]);
 $p->prepare("INSERT INTO automation_approval_decisions(tenant_id,subject_type,subject_id,fingerprint,decision)
     VALUES(1,'assistant',?,?,'approved')")->execute([MP_ASSISTANT_SUBJECT_ID,ai_assistant_fingerprint(ai_assistant_material())]);
@@ -224,6 +269,142 @@ $before = $writes();
 wa_check(!$tick() && $p->beforeTransaction !== null && $writes() === $before,
     'legacy unqueued case opens no setup transaction and writes nothing');
 $p->beforeTransaction = null;
+$adaptiveCase = static function () use ($p,$reset): void {
+    $reset();
+    $p->exec("DELETE FROM westy_diag_probes; UPDATE agents SET agent_version='1.26.9' WHERE id=102");
+    $p->prepare('INSERT INTO endpoint_shell_presence VALUES(1,102,?,2,CURRENT_TIMESTAMP)')
+        ->execute([substr(hash('sha256','terminal-service:1:102'),0,32)]);
+    unset($GLOBALS['setup_ticket_state']);
+};
+$poll = static function () use ($p,$session): ?string {
+    try { return diag_poll_step($p,1,4,$session(),true); }
+    catch (SetupReviewReached $review) { return 'review '.$review->getMessage(); }
+};
+$probe = static function (string $decision, ?int $job, string $stageName='assess') use ($p): void {
+    $stage = westy_adaptive_stage($stageName,60,'synthetic stage');
+    $review = ['version'=>3,'stage'=>$stage,'stage_sha256'=>endpoint_terminal_staff_stage_hash($stage)];
+    $p->prepare("INSERT INTO westy_diag_probes(id,session_id,seq,decision,job_id,terminal_review_json)
+        VALUES(1,21,1,?,?,?)")->execute([$decision,$job,json_encode($review,JSON_THROW_ON_ERROR)]);
+};
+$setupKeys = static fn() => $p->query("SELECT step_key FROM westy_case_log_entries WHERE step_key LIKE 'setup:%' ORDER BY seq")->fetchAll(PDO::FETCH_COLUMN);
+$adaptiveCase();
+$probe('auto',1);
+$result = $poll();
+wa_check($result === null && !$ledger() && !$setupKeys() && $session()['status']==='active',
+    'executing adaptive probe stays in flight without a setup step');
+$adaptiveCase();
+$probe('pending',null);
+$p->exec("UPDATE westy_diag_sessions SET status='awaiting_approval'");
+wa_check($poll() === null && !$ledger() && !$setupKeys() && $session()['status']==='awaiting_approval',
+    'pending adaptive approval stays pending without a setup step');
+$adaptiveCase();
+$p->exec('DELETE FROM endpoint_shell_presence');
+wa_check(str_starts_with((string)$poll(),'The supported SYSTEM runtime is unavailable') && !$ledger() && !$setupKeys(),
+    'automatic runtime wait returns before setup');
+$adaptiveCase();
+$GLOBALS['setup_ticket_state'] = 'human_owned';
+wa_check(str_starts_with((string)$poll(),'Waiting for the ticket handoff') && !$ledger() && !$setupKeys(),
+    'human-owned ticket returns before setup');
+$adaptiveCase();
+$p->exec("UPDATE westy_diag_sessions SET status='done',closed_at=CURRENT_TIMESTAMP");
+wa_check($poll() === null && !$ledger() && !$setupKeys(), 'closed adaptive session skips setup');
+$adaptiveCase();
+$p->exec("UPDATE westy_alert_queues SET status='paused'");
+wa_check(str_starts_with((string)$poll(),'The alert queue is paused') && !$ledger() && !$setupKeys(),
+    'paused queue cannot set up a fix');
+$adaptiveCase();
+$p->exec("INSERT INTO westy_repair_attempts(tenant_id,workflow_id,automation_run_id,state,rollback_state,rollback_job_id)
+        SELECT tenant_id,id,81,'undoing','dispatched',1 FROM westy_alert_workflows;
+    INSERT INTO repair_executions(tenant_id,agent_id,session_id,job_id,owner_kind,subject_id,delivered_at)
+        VALUES(1,102,21,1,'rollback',81,CURRENT_TIMESTAMP)");
+wa_check($poll() === null && !$tick() && !$ledger() && !$setupKeys() && westy_repair_current_attempt($p,$workflow())['state']==='undoing',
+    'existing repair attempt keeps reconciliation and prevents adaptive setup');
+$adaptiveCase();
+$p->exec("UPDATE client_autonomy_policies SET level_c1='propose' WHERE client_id=10");
+wa_check($poll() === 'review assess' && !$ledger(), 'a refused setting yields to adaptive assessment on the same tick');
+wa_check($setupKeys() === ['setup:import:suggested'], 'adaptive refusal records the one case suggestion');
+$adaptiveCase();
+$controlState = static function () use ($p): array {
+    $rows = [];
+    foreach (['westy_diag_sessions','westy_diag_probes','westy_queue_approvals','westy_repair_attempts','automation_runs','jobs','endpoint_shell_actions'] as $table) {
+        $rows[$table] = $p->query("SELECT * FROM $table ORDER BY rowid")->fetchAll();
+    }
+    $rows['recipe_events'] = $p->query("SELECT id,detail FROM audit_log WHERE action='westy_repair' ORDER BY id")->fetchAll();
+    return $rows;
+};
+$before = $controlState();
+$expected = [];
+foreach (['import'=>false,'create'=>0,'enable'=>1] as $action=>$enabled) {
+    $expected[] = 'setup:'.$action;
+    wa_check($poll() === null && $setupKeys() === $expected && count($ledger()) === count($expected) && $flag() === $enabled,
+        'idle adaptive tick takes exactly one step: '.$action);
+    wa_check($controlState() === $before, 'adaptive execution history and ownership preserved during '.$action);
+}
+wa_check($poll() === 'review assess' && $setupKeys() === $expected && $controlState() === $before,
+    'same case reaches its original adaptive assessment after Enable without selecting or dispatching a recipe');
+$adaptiveCase();
+wa_check($tick() && $tick() && $tick(), 'prepare an enabled fix for the refusal audit checks');
+$p->exec('UPDATE automation_standing_policy SET enabled=0');
+wa_check($poll() === 'review assess' && !$p->query("SELECT id FROM audit_log WHERE action='westy_repair'")->fetchColumn(),
+    'adaptive preview of a refused recipe produces no repair refusal audit');
+wa_check(!westy_repair_choices($p,$workflow()) && $p->query("SELECT id FROM audit_log WHERE action='westy_repair'")->fetchColumn(),
+    'recipe path retains its own refusal audit');
+
+$adaptiveCase();
+$probe('auto',1,'diagnose');
+$p->exec("UPDATE jobs SET status='done',exit_code=0,finished_at=datetime('now','-1 minute');
+    UPDATE westy_diag_sessions SET status='done'; UPDATE alerts SET status='resolved'");
+$now = time();
+$proof = westy_workflow_recovery(['lineage_valid'=>true,'job_id'=>1,'job_status'=>'done','exit_code'=>0,
+    'tenant_id'=>1,'agent_id'=>102,'alert_id'=>31,'script_sha256'=>hash('sha256','read-only diagnosis'),
+    'alert_status'=>'resolved','breach_level'=>'none','metric_key'=>'svc_running','active_same_rule_count'=>0,
+    'started_at'=>gmdate('Y-m-d H:i:s',$now-120),'finished_at'=>gmdate('Y-m-d H:i:s',$now-60),
+    'resolved_at'=>gmdate('Y-m-d H:i:s',$now-20),'last_eval_at'=>gmdate('Y-m-d H:i:s',$now-10)],$now);
+wa_check(westy_adaptive_recovery_ready($p,$session()) && ($proof['verification_method'] ?? null)==='agent_job_and_alert_recovery'
+    && westy_repair_current_attempt($p,$workflow()) === null && !$monitor() && !$ledger() && !$setupKeys(),
+    'diagnosis and fresh symptom recovery can verify an alert without a verified recipe heal');
+
+$adaptiveCase();
+$p->exec('ALTER TABLE automations RENAME TO unavailable_automations');
+try {
+    wa_check($poll() === 'review assess' && !$ledger() && !$setupKeys(), 'an unavailable fix lookup still yields the current adaptive turn');
+} finally { $p->exec('ALTER TABLE unavailable_automations RENAME TO automations'); }
+
+$caseAge = static function (int $seconds) use ($p): void {
+    $p->prepare('UPDATE westy_alert_workflows SET created_at=? WHERE tenant_id=1 AND id=?')
+        ->execute([gmdate('Y-m-d H:i:s', time()-$seconds), SETUP_CASE]);
+};
+$reset();
+$caseAge(WESTY_QUEUE_ITEM_SECONDS - 60);
+wa_check($tick() && array_column($ledger(),'action') === ['catalog_import'], 'inside the age limit a queued case still imports');
+$reset();
+$p->exec("UPDATE client_autonomy_policies SET level_c1='propose' WHERE client_id=10");
+$logAttempts = 0;
+$p->sqliteCreateFunction('count_setup_log_attempt', static function () use (&$logAttempts): int { return ++$logAttempts; });
+$p->exec("CREATE TEMP TRIGGER setup_log_down BEFORE INSERT ON westy_case_log_entries
+    WHEN NEW.step_key='setup:import:suggested' BEGIN SELECT count_setup_log_attempt(); SELECT RAISE(FAIL,'fixture log unavailable'); END");
+$before = $writes();
+try {
+    $caseAge(WESTY_QUEUE_ITEM_SECONDS - 60);
+    wa_check(!$tick() && !$tick() && $logAttempts === 2 && $writes() === $before, 'failed suggestions retry inside the limit');
+    $caseAge(WESTY_QUEUE_ITEM_SECONDS + 60);
+    $p->beforeTransaction = static function () {};
+    wa_check(!$tick() && !$tick() && $logAttempts === 2 && $p->beforeTransaction !== null && $writes() === $before,
+        'expired queued case never attempts the failing suggestion or opens a setup transaction');
+    $caseAge(WESTY_QUEUE_ITEM_SECONDS - 60);
+    $p->exec('DELETE FROM westy_alert_queue_items');
+    $priorAttempts = $logAttempts;
+    $p->beforeTransaction = static function () {};
+    wa_check(!$tick() && !$tick() && $logAttempts === $priorAttempts && $p->beforeTransaction !== null && $writes() === $before,
+        'unqueued legacy case never reaches the failing suggestion even inside the lifetime');
+} finally {
+    $p->beforeTransaction = null;
+    $p->exec('DROP TRIGGER setup_log_down');
+}
+$reset();
+$p->beforeTransaction = static fn() => $caseAge(WESTY_QUEUE_ITEM_SECONDS + 60);
+$before = $writes();
+wa_check(!$tick() && $writes() === $before && $p->beforeTransaction === null, 'expiry between discovery and the locked read stops an otherwise valid setting');
 foreach (['agent_update_stalled','custom_print_jobs_stuck:Spooler','custom_restart_overdue_days:Windows','custom_component_cleanup_due:C:','svc_running:Themes'] as $rule) {
     $reset(); $setRule($rule);
     $p->beforeTransaction = static function () {};
@@ -311,7 +492,7 @@ wa_check(wa_run('catalog_import',['keys'=>[$key]])['ok'] && count($ledger()) ===
     && !$lines(),'the existing signed-in administrator can import when the unattended client cap is zero');
 foreach (['archived'=>"UPDATE agents SET is_archived=1 WHERE id=102", 'closed'=>"UPDATE westy_diag_sessions SET status='done'",
     'taken over'=>"UPDATE westy_alert_workflows SET remote_state='human_owned'",'changed owner'=>"UPDATE agents SET client_id=11 WHERE id=102",
-    'resolved'=>"UPDATE alerts SET status='resolved'",'prior attempt'=>"INSERT INTO westy_repair_attempts VALUES(1,'".SETUP_CASE."',1,'failed')",
+    'resolved'=>"UPDATE alerts SET status='resolved'",'prior attempt'=>"INSERT INTO westy_repair_attempts(tenant_id,workflow_id,automation_run_id,state) VALUES(1,'".SETUP_CASE."',1,'failed')",
     'foreign tenant'=>"UPDATE westy_diag_sessions SET tenant_id=2"] as $label=>$sql) {
     $reset(); $p->beforeTransaction = static fn()=>$p->exec($sql);
     wa_check(!$tick() && !$ledger() && !$lines(),$label.' invalidates the case before writing');
@@ -490,7 +671,7 @@ $reset(); $tick(); $tick();
 // Historical session rows retain the same workflow key. Retire the old binding and continue
 // the case with the same queue, device and client, then make the current binding the sole owner.
 $p->exec("UPDATE westy_diag_sessions SET id=22 WHERE id=21;
-    INSERT INTO westy_diag_sessions SELECT 21,tenant_id,user_id,agent_id,ai_staff_id,workflow_key,'done',problem,report FROM westy_diag_sessions WHERE id=22;
+    INSERT INTO westy_diag_sessions SELECT 21,tenant_id,user_id,agent_id,ai_staff_id,workflow_key,'done',problem,report,created_at,closed_at FROM westy_diag_sessions WHERE id=22;
     UPDATE westy_alert_workflows SET session_id=22; UPDATE westy_alert_queue_items SET session_id=22");
 $successor = $p->query('SELECT * FROM westy_diag_sessions WHERE id=22')->fetch();
 wa_check(!westy_case_setup_before_repair($p,$session(),$workflow()),'predecessor cannot act for the successor');
@@ -515,9 +696,9 @@ mp_active_tenant_write($p,1,static fn()=>wa_check(westy_stop_fence($p,$session()
 $verified = static function () use ($p): void {
     $p->exec("UPDATE westy_diag_sessions SET status='done'; UPDATE alerts SET status='resolved';
         UPDATE westy_alert_workflows SET pending_payload='pending resolve';
-        INSERT INTO automation_runs SELECT 81,id,agent_id FROM alerts WHERE id=31;
-        INSERT INTO automation_run_outcomes SELECT 81,rule_key FROM alerts WHERE id=31;
-        INSERT INTO westy_repair_attempts SELECT tenant_id,id,81,'verified' FROM westy_alert_workflows");
+        INSERT INTO automation_runs(id,alert_id,agent_id) SELECT 81,id,agent_id FROM alerts WHERE id=31;
+        INSERT INTO automation_run_outcomes(automation_run_id,trigger_rule_key) SELECT 81,rule_key FROM alerts WHERE id=31;
+        INSERT INTO westy_repair_attempts(tenant_id,workflow_id,automation_run_id,state) SELECT tenant_id,id,81,'verified' FROM westy_alert_workflows");
 };
 $assign = static function (int $id, int $policy=1, string $scope='client', ?int $target=10, int $on=1) use ($p): void {
     $p->prepare('INSERT INTO policy_assignments VALUES(?,1,?,?,?,100,?)')->execute([$id,$policy,$scope,$target,$on]);
@@ -686,5 +867,7 @@ $verified();
 $onlyNote('monitor','daily settings limit for this client',$monitor);
 wa_check(count($ledger()) === 3 && $p->query('SELECT doc_json FROM policies WHERE id=1')->fetchColumn() === '{}',
     'spent three-step client cap yields only the monitor suggestion');
+$reset(); $verified(); $assign(1); $caseAge(WESTY_QUEUE_ITEM_SECONDS + 60);
+wa_check($monitor() && array_column($ledger(),'action') === ['policy_monitor_add'], 'pre-repair expiry preserves the single verified-heal monitor opportunity');
 
 echo "OK: ".$GLOBALS['wa_checks']." case setup checks\n";
