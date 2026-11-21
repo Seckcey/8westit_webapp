@@ -11,6 +11,7 @@ const WESTY_ALERT_ROUTES = [
     ['pattern' => '/^(disk_pct|disk_free_gb):[A-Za-z]:$/D', 'mode' => 'standard'],
     ['pattern' => '/^(svc_running|proc_running):[A-Za-z0-9_.-]{1,128}$/D', 'mode' => 'standard'],
     ['key' => 'agent_update_stalled', 'mode' => 'diagnose_only'],
+    ['key' => 'win_patch_install_failed', 'mode' => 'diagnose_only'],
     ['pattern' => '/^eventlog_error_count:[A-Za-z0-9 ._-]{1,64}$/D', 'mode' => 'diagnose_only'],
 ];
 

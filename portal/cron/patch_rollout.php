@@ -109,6 +109,7 @@ $tenantRun = mp_run_active_tenants($pdo, function () use ($pdo, $now, $nowTs, $l
         $rollouts = $rolloutsSt->fetchAll();
         $line('running rollouts: ' . count($rollouts));
         foreach ($rollouts as $candidate) {
+            $failedInstallAgents = [];
             try {
                 // The initial list may be stale. Take the same active-tenant registry lock used by
                 // suspend/close, then lock and re-read the exact running rollout before any target
@@ -118,7 +119,7 @@ $tenantRun = mp_run_active_tenants($pdo, function () use ($pdo, $now, $nowTs, $l
                     $pdo,
                     $tenantId,
                     static function (PDO $transactionPdo) use (
-                        $candidate, $tenantId, $now, $nowTs, $line, &$tenantFailures
+                        $candidate, $tenantId, $now, $nowTs, $line, &$tenantFailures, &$failedInstallAgents
                     ): void {
                         $lock = tenant_prepare(
                             $transactionPdo,
@@ -136,10 +137,13 @@ $tenantRun = mp_run_active_tenants($pdo, function () use ($pdo, $now, $nowTs, $l
                             $now,
                             $nowTs,
                             $line,
-                            $tenantFailures
+                            $tenantFailures,
+                            $failedInstallAgents
                         );
                     }
                 );
+                // Alert evaluation gets its own transaction. Its failure cannot roll back this tick.
+                foreach (array_keys($failedInstallAgents) as $agentId) patch_alert_after_install_failure($pdo, $agentId);
             }
             catch (TenantLifecycleInvalid $e) { throw $e; }
             catch (Throwable $e) { if ($tenantFailures < 9999) $tenantFailures++; }
@@ -159,7 +163,8 @@ if ($tenantRun['exit_code'] !== 0) {
 $line('done.');
 
 /** Advance one locked, currently-running rollout by one tick. */
-function patch_rollout_tick(PDO $pdo, array $ro, string $now, int $nowTs, callable $line, int &$tenantFailures): void
+function patch_rollout_tick(PDO $pdo, array $ro, string $now, int $nowTs, callable $line, int &$tenantFailures,
+                            array &$failedInstallAgents = []): void
 {
     if (!$pdo->inTransaction()) {
         throw new TenantLifecycleInvalid('patch rollout tick requires an active-tenant transaction');
@@ -192,7 +197,7 @@ function patch_rollout_tick(PDO $pdo, array $ro, string $now, int $nowTs, callab
     $ts = $pdo->prepare('SELECT * FROM patch_rollout_targets WHERE rollout_id=? AND ring=? FOR UPDATE');
     $ts->execute([$roId, $ring]);
     foreach ($ts->fetchAll() as $t) {
-        try { patch_target_step($pdo, $ro, $t, $nowTs); }
+        try { patch_target_step($pdo, $ro, $t, $nowTs, $failedInstallAgents); }
         catch (Throwable $e) { if ($tenantFailures < 9999) $tenantFailures++; }
     }
 
@@ -255,7 +260,7 @@ function patch_rollout_tick(PDO $pdo, array $ro, string $now, int $nowTs, callab
     }
 }
 
-function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs): void
+function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$failedInstallAgents): void
 {
     $aid   = (int)$t['agent_id'];
     $tid   = (int)$t['id'];
@@ -275,13 +280,11 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs): void
             $apps = [];
         }
         if ($kbs && !patch_agent_supports_action($pdo, $aid, 'action_patch_install')) {
-            $pdo->prepare("UPDATE patch_rollout_targets SET state='failed', last_error=? WHERE id=? AND state='pending'")
-                ->execute(['Agent has not advertised safe Windows patch installation; update the Milepost agent first.', $tid]);
+            rollout_install_failed($pdo, $t, 'Agent has not advertised safe Windows patch installation; update the Milepost agent first.', $failedInstallAgents);
             return;
         }
         if ($apps && !patch_agent_supports_action($pdo, $aid, 'action_winget_install')) {
-            $pdo->prepare("UPDATE patch_rollout_targets SET state='failed', last_error=? WHERE id=? AND state='pending'")
-                ->execute(['Agent has not advertised safe app patch installation; update the Milepost agent first.', $tid]);
+            rollout_install_failed($pdo, $t, 'Agent has not advertised safe app patch installation; update the Milepost agent first.', $failedInstallAgents);
             return;
         }
         $kbPayload  = implode(',', $kbs);
@@ -311,7 +314,10 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs): void
             if ($job['status'] === 'expired') { $err = mb_substr($label . ': job expired', 0, 255); break; }
             if ($job['status'] !== 'done') $allDone = false;
         }
-        if ($err !== null) { $pdo->prepare("UPDATE patch_rollout_targets SET state='failed', last_error=? WHERE id=? AND state='installing'")->execute([$err, $tid]); return; }
+        if ($err !== null) {
+            rollout_install_failed($pdo, $t, $err, $failedInstallAgents);
+            return;
+        }
         if ($allDone) $pdo->prepare("UPDATE patch_rollout_targets SET state='installed' WHERE id=? AND state='installing'")->execute([$tid]);
         return;   // queued/running → wait
     }
@@ -338,12 +344,12 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs): void
             $fresh = $scanTs !== null && $wu !== null && $wu['start'] !== null && $scanTs > $wu['start'];
             if (!$fresh) {
                 if ($wu !== null && $wu['done'] !== null && ($nowTs - $wu['done']) >= $SIX_HOURS) {
-                    $pdo->prepare("UPDATE patch_rollout_targets SET state='failed', last_error='no post-install scan received' WHERE id=? AND state='installed'")->execute([$tid]);
+                    rollout_install_failed($pdo, $t, 'no post-install scan received', $failedInstallAgents);
                 }
                 return;   // keep waiting (bounded by the 6h-after-completion check above)
             }
             if (array_intersect($kbList, patch_auto_approve_kbs($aid))) {
-                $pdo->prepare("UPDATE patch_rollout_targets SET state='failed', last_error='updates still pending after install' WHERE id=? AND state='installed'")->execute([$tid]);
+                rollout_install_failed($pdo, $t, 'updates still pending after install', $failedInstallAgents);
                 return;
             }
         }
@@ -355,12 +361,12 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs): void
             $fresh  = $scanTs !== null && $app !== null && $app['start'] !== null && $scanTs > $app['start'];
             if (!$fresh) {
                 if ($app !== null && $app['done'] !== null && ($nowTs - $app['done']) >= $SIX_HOURS) {
-                    $pdo->prepare("UPDATE patch_rollout_targets SET state='failed', last_error='no post-install scan received' WHERE id=? AND state='installed'")->execute([$tid]);
+                    rollout_install_failed($pdo, $t, 'no post-install scan received', $failedInstallAgents);
                 }
                 return;
             }
             if (array_intersect($appList, winget_auto_upgrade_ids($aid))) {
-                $pdo->prepare("UPDATE patch_rollout_targets SET state='failed', last_error='updates still pending after install' WHERE id=? AND state='installed'")->execute([$tid]);
+                rollout_install_failed($pdo, $t, 'updates still pending after install', $failedInstallAgents);
                 return;
             }
         }
@@ -423,6 +429,16 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs): void
         }
         $pdo->prepare("UPDATE patch_rollout_targets SET state='verified' WHERE id=? AND state='installed'")->execute([$tid]);
     }
+}
+
+/** The caller locked this target. Record an alert candidate only for a committed install transition. */
+function rollout_install_failed(PDO $pdo, array $target, string $reason, array &$failedInstallAgents): void
+{
+    $update = tenant_query($pdo, "UPDATE patch_rollout_targets t
+        JOIN patch_rollouts r ON r.id=t.rollout_id JOIN agents a ON a.id=t.agent_id AND a.tenant_id=r.tenant_id
+        SET t.state='failed', t.last_error=? WHERE t.id=? AND t.state=? AND t.agent_id=? AND r.tenant_id=?",
+        [$reason, $target['id'], $target['state'], $target['agent_id'], tenant_require()]);
+    if ($update->rowCount() === 1) $failedInstallAgents[(int)$target['agent_id']] = true;
 }
 
 /** Job timing (UTC epochs): start = picked_at (fallback finished_at), done = finished_at (fallback picked_at). */

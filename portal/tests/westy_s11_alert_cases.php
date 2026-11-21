@@ -87,6 +87,23 @@ foreach(['win_updates_critical_pending_days'=>[14,30,'Security updates waiting']
     $native=mp_native_telemetry_normalize(['schema'=>'milepost.native_telemetry.v1',$key=>50,'updates'=>[$key=>50,'available'=>3]]);
     s11_check(!in_array($key,array_column(mp_native_telemetry_samples($native),0),true),'native series rejected '.$key);
 }
+$failedKey = 'win_patch_install_failed';
+$case = ['alert'=>['rule_key'=>$failedKey], 'agent'=>['id'=>1,'client_id'=>1]];
+$budget = ['caps'=>AI_STAFF_DIAGNOSE_ONLY_CAP_DEFAULTS, 'counts'=>['tenant'=>0,'clients'=>[],'devices'=>[]]];
+s11_check(westy_automatic_route_admit($p, $case, false, $budget) && !westy_automatic_route_admit($p, $case, false, $budget),
+    'failed installs consume the same daily device and rule allowance as other diagnosis cases');
+foreach ([['tenant'=>15,'clients'=>[],'devices'=>[]], ['tenant'=>5,'clients'=>[1=>5],'devices'=>[]]] as $full) {
+    $budget['counts'] = $full;
+    s11_check(!westy_automatic_route_admit($p, $case, false, $budget), 'failed install respects the shared client and MSP limits');
+}
+s11_check(alert_default_thresholds()[$failedKey] === ['op'=>'gte','warning'=>1,'critical'=>1,'for_min'=>0]
+    && !alert_device_series_key_allowed($failedKey) && script_metric_eval('MP-METRIC: '.$failedKey.'=1') === [],
+    'only the server can supply the install failure rule');
+s11_check(alert_metric_label($failedKey, '') === 'Update plans with failed installs'
+    && mp_operator_alert_language(['metric_key'=>$failedKey])['title'] === 'Updates failed to install on this computer.',
+    'failed installs have a readable alert and investigation text');
+s11_check(str_contains(alert_message($failedKey, '', 1, 1, 'gte'), 'Check the install job for an exit code.'),
+    'the existing case message includes the investigation guidance');
 $f=__DIR__.'/fixtures/svc_alert_vectors.json';
 $vectorDigest='66b544f75e1ea81057f67248f56cdb52be0c414ff96dc4ebc6115444b5e47e0f';
 s11_check(hash_file('sha256',$f)===$vectorDigest,'byte-pinned shared fixture');

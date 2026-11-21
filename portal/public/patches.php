@@ -519,7 +519,19 @@ layout_header('Updates', $user);
     const body = el('tbody');
     for (const ro of data.rollouts) {
       const tr = el('tr');
-      tr.appendChild(el('td', null, ro.name));
+      const name = el('td', null, ro.name);
+      if (ro.ai_drafted) {
+        name.appendChild(el('div', 'muted small', ro.status === 'draft'
+          ? 'Drafted by the Update Planner. Review it and press Start when ready.' : 'Drafted by the Update Planner.'));
+        const rings = ro.ring_order || [];
+        if (ro.status === 'draft' && rings.length && !rings.includes('canary')) {
+          const first = rings.length === 1 ? 'All computers in this plan update in the first stage.'
+            : 'This plan updates ' + rings.map(stageLbl).join(', then ') + '.';
+          name.appendChild(el('div', 'muted small', 'No test computer is set for this client. ' + first));
+        }
+      }
+      if (ro.review_classes) name.appendChild(el('div', 'muted small', 'Includes driver or feature updates. Check these before starting.'));
+      tr.appendChild(name);
       tr.appendChild(el('td', 'muted', ro.scope_label));
       const stage = el('td', null, stageLbl(ro.current_ring));
       stage.appendChild(el('div', 'muted small', 'Order: ' + (ro.ring_order || []).map(stageLbl).join(', then ')));

@@ -121,6 +121,7 @@ function alert_default_thresholds(): array
         'agent_update_stalled' => ['op' => 'gte', 'warning' => 1, 'for_min' => 0],
         'win_updates_critical_pending_days' => ['op' => 'gte', 'warning' => 14, 'critical' => 30, 'for_min' => 0],
         'win_reboot_pending_days' => ['op' => 'gte', 'warning' => 7, 'critical' => 14, 'for_min' => 0],
+        'win_patch_install_failed' => ['op' => 'gte', 'warning' => 1, 'critical' => 1, 'for_min' => 0],
         // 'offline' is not a sampled metric — evaluated by alerts_sweep_offline() from last_seen_at.
         // 4320 min = 72 hours (founder decision, Frankie 2026-07-22): endpoints are routinely off for
         // evenings/weekends/travel, and sub-day windows buried the alert feed in noise. A device is
@@ -136,7 +137,7 @@ function alert_default_thresholds(): array
 function alert_device_series_key_allowed(string $key): bool
 {
     return preg_match('/^[a-z][a-z0-9_]{0,39}$/D', $key) === 1
-        && !in_array($key, ['win_updates_critical_pending_days','win_reboot_pending_days','custom_print_jobs_stuck','custom_restart_overdue_days','custom_component_cleanup_due'], true);
+        && !in_array($key, ['win_updates_critical_pending_days','win_reboot_pending_days','win_patch_install_failed','custom_print_jobs_stuck','custom_restart_overdue_days','custom_component_cleanup_due'], true);
 }
 
 /**
@@ -598,6 +599,7 @@ function alert_metric_label(string $mk, string $inst): string
         'agent_update_stalled' => 'Agent update stalled',
         'win_updates_critical_pending_days' => 'Security updates waiting',
         'win_reboot_pending_days' => 'Restart pending',
+        'win_patch_install_failed' => 'Update plans with failed installs',
         'usb_storage_present' => 'USB storage devices',
     ][$mk] ?? $mk;
     return $inst !== '' ? ($base . ' ' . $inst) : $base;
@@ -628,6 +630,12 @@ function alert_message(string $mk, string $inst, float $val, ?float $thr, string
     if ($thr !== null) {
         $sym = in_array($op, ['lt', 'lte'], true) ? '≤' : '≥';
         $line .= ' (' . $sym . ' ' . alert_fmt($thr) . $unit . ')';
+    }
+    if ($mk === 'win_patch_install_failed') {
+        // The signed case already carries this message. Give staff the same guidance as the alert page.
+        require_once __DIR__.'/operator_language.php';
+        $words = mp_operator_alert_language(['metric_key'=>$mk]);
+        return $words['title'].' '.$words['summary'].' '.$line;
     }
     return $line;
 }

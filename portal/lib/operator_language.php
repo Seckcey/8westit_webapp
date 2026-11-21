@@ -59,6 +59,9 @@ function mp_operator_alert_language(array $alert): array
     } elseif ($metric === 'win_reboot_pending_days') {
         $title = 'Windows is waiting for a restart';
         $summary = 'Arrange a time with the person using this computer to restart it.';
+    } elseif ($metric === 'win_patch_install_failed') {
+        $title = 'Updates failed to install on this computer.';
+        $summary = 'Compare the KB numbers in the failed plan with the latest update scan. Check the install job for an exit code.';
     }
 
     return ['title' => $title, 'summary' => $summary, 'technical_detail' => $technical, 'review_label' => 'Review alert'];

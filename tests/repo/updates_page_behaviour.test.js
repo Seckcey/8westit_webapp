@@ -152,6 +152,31 @@ test('a first load that fails says so on Update rules too, with its own Try agai
   assert.strictEqual(p.$('upd-load-error').hidden, true, 'and the failure is cleared once it loads');
 });
 
+test('planner attribution, stage order and policy warnings explain a draft without starting it', async () => {
+  const data = GOOD();
+  Object.assign(data.rollouts[0], { ai_drafted: true, ring_order: ['early','broad'], review_classes: true });
+  const next = GOOD();
+  Object.assign(next.rollouts[0], { ai_drafted: true, ring_order: ['broad'] });
+  const started = GOOD();
+  Object.assign(started.rollouts[0], { ai_drafted: true, status: 'running' });
+  const p = open({ admin: false, replies: [data, next, started, GOOD()] });
+  await p.settle();
+  const text = () => p.$('ro-list').textContent;
+  assert.match(text(), /Drafted by the Update Planner\. Review it and press Start when ready\./);
+  assert.match(text(), /No test computer.*Early group.*Everyone/);
+  assert.doesNotMatch(text(), /all computers.*first stage/);
+  assert.match(text(), /Includes driver or feature updates\. Check these before starting\./);
+  await p.tick();
+  assert.match(text(), /No test computer.*first stage/);
+  assert.doesNotMatch(text(), /Includes driver or feature updates/);
+  await p.tick();
+  assert.match(text(), /Drafted by the Update Planner\./);
+  assert.doesNotMatch(text(), /press Start when ready|No test computer/);
+  await p.tick();
+  assert.doesNotMatch(text(), /Drafted by the Update Planner/);
+  assert.equal(p.posts().length, 0);
+});
+
 test('running plans show the restart window wait and clear it on refresh', async () => {
   const data = GOOD();
   Object.assign(data.rollouts[0], { status: 'running', total: 1, progress: { installed: 1 },

@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../lib/auth.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../lib/patch.php';
+require_once __DIR__ . '/../lib/patch_planner.php';
 require_once __DIR__ . '/../lib/patch_restart_gate.php';
 require_once __DIR__ . '/../lib/alerts.php';   // mw_is_active_now() for the per-rollout window flags
 enforce_https();
@@ -59,6 +60,7 @@ $label = static function (string $t, ?int $id) use ($cmap, $smap, $gmap, $amap):
 
 // Rollouts with per-state progress.
 $rollouts = [];
+$reviewScopes = null;
 foreach (patch_rollouts_list() as $ro) {
     $roId = (int)$ro['id'];
     $by = ['pending' => 0, 'installing' => 0, 'installed' => 0, 'verified' => 0, 'failed' => 0];
@@ -83,7 +85,15 @@ foreach (patch_rollouts_list() as $ro) {
         catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
         catch (PDOException $e) { /* Older schemas can still show ordinary rollout progress. */ }
     }
+    $reviewClasses = false;
+    if (in_array($ro['status'], ['draft', 'paused'], true)) {
+        $reviewScopes ??= patch_planner_review_scopes($agents, policy_load_assignments() ?? []);
+        $key = policy_scope_key((string)$ro['scope_type'], $ro['scope_id'] === null ? null : (int)$ro['scope_id']);
+        $reviewClasses = isset($reviewScopes[$key]);
+    }
     $rollouts[] = [
+        'ai_drafted'        => isset($ro['created_by_ai_staff_id'], $ro['planned_for']),
+        'review_classes'    => $reviewClasses,
         'restart_waiting'   => $restartWaiting,
         'id'                => $roId,
         'name'              => (string)$ro['name'],

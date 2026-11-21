@@ -116,6 +116,52 @@ function patch_age_metrics(array $status, int $now): array
     ];
 }
 
+/** Count each recent failed target once, even if several of its KBs are still offered. */
+function patch_failed_install_count(iterable $targets, ?string $pendingJson): int
+{
+    $pending = json_decode($pendingJson ?? '[]', true, flags: JSON_THROW_ON_ERROR);
+    if (!is_array($pending)) return 0;
+    $kbs = array_fill_keys(patch_kb_sanitize(array_filter(array_column($pending, 'kb'), 'is_string'), PHP_INT_MAX), true);
+    if (!$kbs) return 0;
+    $count = 0;
+    foreach ($targets as $target) {
+        foreach (patch_kb_sanitize($target['kb_list'], PHP_INT_MAX) as $kb) {
+            if (isset($kbs[$kb])) { ++$count; break; }
+        }
+    }
+    return $count;
+}
+
+/** An unreadable metric must not clear an alert or prevent the scan's two age samples. */
+function patch_failed_install_metric(PDO $pdo, int $agentId, ?string $pendingJson, int $now): ?int
+{
+    try {
+        $targets = tenant_query($pdo, "SELECT t.kb_list FROM patch_rollout_targets t
+            JOIN patch_rollouts r ON r.id=t.rollout_id JOIN agents a ON a.id=t.agent_id AND a.tenant_id=r.tenant_id
+            WHERE r.tenant_id=? AND t.agent_id=? AND t.state='failed' AND t.updated_at BETWEEN ? AND ?",
+            [tenant_require(), $agentId, gmdate('Y-m-d H:i:s', $now-30*86400), gmdate('Y-m-d H:i:s', $now)]);
+        return patch_failed_install_count($targets, $pendingJson);
+    } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
+    catch (Throwable $e) { error_log('Update install failure metric unavailable for computer '.$agentId.'.'); return null; }
+}
+
+/** Called after the rollout tick commits. Read the current scan under the scan writer's tenant lock. */
+function patch_alert_after_install_failure(PDO $pdo, int $agentId): void
+{
+    try {
+        if (!alerts_enabled()) return;
+        mp_active_tenant_write($pdo, tenant_require(), static function () use ($pdo, $agentId): void {
+            $status = patch_status($agentId);
+            if ($status === null) return;
+            $now = time();
+            $count = patch_failed_install_metric($pdo, $agentId, $status['pending_json'], $now);
+            if ($count !== null) alerts_evaluate($pdo, $agentId, [['win_patch_install_failed', '', $count]], gmdate('Y-m-d H:i:s', $now));
+        });
+    } catch (Throwable $e) {
+        error_log('Update plan could not evaluate install failures for computer '.$agentId.'.');
+    }
+}
+
 /**
  * Validate + upsert one agent's Windows Update scan report.
  * $scan (decoded agent JSON): { pending:[{kb,title,classification,severity,reboot_required}],
