@@ -94,7 +94,9 @@ final class WestyCaseSetup
     {
         $tid = tenant_require();
         $beforeRepair = " AND s.status='active' AND al.status='open' AND w.remote_state='working'
-            AND w.pending_payload IS NULL AND w.attempts<10";
+            AND w.pending_payload IS NULL AND w.attempts<10 AND w.created_at>=?";
+        $params = [$tid,$tid,$tid,$sid,$workflow];
+        if (!$monitor) $params[] = gmdate('Y-m-d H:i:s', time() - WESTY_QUEUE_ITEM_SECONDS);
         $case = tenant_query($pdo, "SELECT s.id,s.tenant_id,s.user_id,s.agent_id,s.ai_staff_id,s.workflow_key,
                 w.alert_id,w.customer_id,w.ticket_id,c.id AS client_id,c.name AS client_name,al.rule_key
             FROM westy_diag_sessions s JOIN westy_alert_workflows w ON w.tenant_id=s.tenant_id AND w.session_id=s.id
@@ -104,7 +106,7 @@ final class WestyCaseSetup
             JOIN clients c ON c.tenant_id=ag.tenant_id AND c.id=ag.client_id AND c.suite_customer_id=w.customer_id
             JOIN alerts al ON al.id=w.alert_id AND al.agent_id=ag.id
             WHERE s.tenant_id=? AND w.tenant_id=? AND c.tenant_id=? AND s.id=? AND w.id=?"
-            .($monitor ? '' : $beforeRepair).($lock ? westy_stop_lock($pdo) : ''), [$tid,$tid,$tid,$sid,$workflow])->fetch(PDO::FETCH_ASSOC);
+            .($monitor ? '' : $beforeRepair).($lock ? westy_stop_lock($pdo) : ''), $params)->fetch(PDO::FETCH_ASSOC);
         if (!$case) return null;
         if ($monitor) {
             $attempt = westy_repair_current_attempt($pdo, ['id'=>$workflow,'session_id'=>$sid,'ticket_id'=>$case['ticket_id']], $lock);

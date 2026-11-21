@@ -23,7 +23,7 @@ if (($argv[1] ?? '') === 'participant') {
     exit;
 }
 $mode = $argv[1] ?? '';
-if (!in_array($mode,['chain','stops','rollback','race'],true) || !in_array('--standing',$argv,true)) exit(2);
+if (!in_array($mode,['chain','adaptive','stops','rollback','race'],true) || !in_array('--standing',$argv,true)) exit(2);
 define('WESTY_QUEUE_TEST_BOOTSTRAP',true);
 define('WESTY_S4_TEST_BOOTSTRAP',true);
 require __DIR__.'/repair_execution_mysql_test.php';
@@ -75,19 +75,52 @@ $copies = static function () use ($p,$catalogKey):int {
     return (int)$st->fetchColumn();
 };
 $tick = static fn()=>westy_case_setup_before_repair($p,$s,$w);
-if ($mode === 'chain') {
+if ($mode === 'chain' || $mode === 'adaptive') {
+    $drive = static fn() => westy_repair_step($p,$s);
+    if ($mode === 'adaptive') {
+        $p->exec("ALTER TABLE agents ADD os_version VARCHAR(80), ADD last_user VARCHAR(80);
+            ALTER TABLE westy_diag_probes ADD seq INT, ADD hypothesis TEXT, ADD explanation TEXT, ADD class VARCHAR(20),
+                ADD result_excerpt TEXT, ADD created_at DATETIME, ADD decided_at DATETIME;
+            UPDATE agents SET agent_version='1.26.9' WHERE id=1");
+        foreach (['desktop_interactive_sessions_v1.sql','endpoint_shell_v1.sql','endpoint_terminal_v2.sql'] as $file) {
+            mp_test_execute_sql_file($p,mp_test_migration($file));
+        }
+        s3_fixture_shell($p);
+        $presence = $p->prepare("INSERT INTO endpoint_shell_presence(session_id,tenant_id,agent_id,policy_version,last_seen_at)
+            VALUES(?,1,1,2,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE last_seen_at=UTC_TIMESTAMP()");
+        $poll = static function () use ($p,$presence): ?string {
+            $presence->execute([substr(hash('sha256','terminal-service:1:1'),0,32)]);
+            return diag_poll_step($p,1,1,westy_diag_session_get($p,1,1),true);
+        };
+        $drive = static fn() => $poll() === null;
+        $execution = static fn() => $p->query("SELECT (SELECT COUNT(*) FROM jobs), (SELECT COUNT(*) FROM westy_diag_probes),
+            (SELECT COUNT(*) FROM westy_repair_attempts), (SELECT COUNT(*) FROM westy_queue_approvals),
+            (SELECT COUNT(*) FROM automation_runs), (SELECT COUNT(*) FROM endpoint_shell_actions)")->fetch(PDO::FETCH_NUM);
+        $before = $execution();
+    }
     $decisions = $p->query('SELECT * FROM automation_approval_decisions ORDER BY id')->fetchAll();
-    check(westy_repair_step($p,$s) && $copies() === 1 && $ledger() === ['catalog_import'],'driver tick 1 imports');
-    check(westy_repair_step($p,$s) && $ledger() === ['catalog_import','automation_create'],'driver tick 2 creates');
+    check($drive() && $copies() === 1 && $ledger() === ['catalog_import'],'driver tick 1 imports');
+    check($drive() && $ledger() === ['catalog_import','automation_create'],'driver tick 2 creates');
     $target = $p->prepare('SELECT a.* FROM automations a JOIN scripts s ON s.id=a.script_id AND s.tenant_id=a.tenant_id
         WHERE a.tenant_id=1 AND s.catalog_key=?');
     $target->execute([$catalogKey]); $created = $target->fetch();
     check((int)$created['is_enabled'] === 0 && $created['scope_type'] === 'client' && (int)$created['scope_id'] === 1,'new client fix starts off');
-    check(westy_repair_step($p,$s) && $ledger() === ['catalog_import','automation_create','automation_enable'],'driver tick 3 enables');
+    check($drive() && $ledger() === ['catalog_import','automation_create','automation_enable'],'driver tick 3 enables');
     $choices = westy_repair_choices($p,$w);
     check(array_column($choices,'automation_id') === [(int)$created['id']], 'tick 4 finds the new fix through real dispatch preview');
     check($p->query('SELECT * FROM automation_approval_decisions ORDER BY id')->fetchAll() === $decisions,'case never records a human decision');
     check(!$tick() && count($ledger()) === 3,'idempotent at the spent client cap');
+    if ($mode === 'adaptive') {
+        check($execution() === $before,'adaptive setup creates no probe, approval, attempt, run, job or native action');
+        $plan = westy_adaptive_plan($p,$s,diag_load_agent($p,1,1));
+        check(($plan['stage']['name'] ?? null) === 'assess','the same session still plans its first assessment with the enabled fix');
+        // Stop at the diagnostic budget check so the fourth poll cannot contact a provider or a device.
+        $GLOBALS['CONFIG']['ai']['rate_limit'] = 1;
+        mp_audit_write($p,1,1,1,'assistant_diag','Synthetic diagnostic budget sample.','',true);
+        check(str_contains((string)$poll(),'assistant rate limit') && $execution() === $before && count($ledger()) === 3,
+            'fourth poll advances diagnostics despite a real runnable recipe and leaves the recipe unselected');
+        exit;
+    }
     setup_test_verify_monitor($p,$other,$w,'spent cap');
     exit;
 }

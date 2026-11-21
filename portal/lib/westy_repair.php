@@ -154,8 +154,8 @@ function westy_repair_bind(PDO $pdo, int $sid, int $runId, array $script): void
     westy_repair_event($pdo,$w,'selected','exact_approved_'.$script['catalog_key']);
 }
 
-/** Same guarded evaluator as dispatch, including caps, current alert, ownership and maintenance. */
-function westy_repair_choices(PDO $pdo, array $w): array
+/** Same guarded preview as dispatch. Only a case on the recipe path reports refusals as repair events. */
+function westy_repair_choices(PDO $pdo, array $w, bool $recordRefusals = true): array
 {
     if (!westy_repair_enabled()) return [];
     $al=westy_workflow_alert($pdo,(int)$w['alert_id']);
@@ -166,7 +166,7 @@ function westy_repair_choices(PDO $pdo, array $w): array
     $choices=[];
     foreach ($rows as $id) {
         $r=automation_dispatch_candidate((int)$id,$al,(int)$w['session_id'],true);
-        if (empty($r['ok'])) westy_repair_event($pdo,$w,'refused',(string)($r['reason']??'safety_blocked'));
+        if ($recordRefusals && empty($r['ok'])) westy_repair_event($pdo,$w,'refused',(string)($r['reason']??'safety_blocked'));
         if (!empty($r['ok'])) $choices[]=['automation_id'=>(int)$id,'recipe'=>$recipe['catalog_key'],'symptom'=>$al['rule_key']];
     }
     return $choices;
