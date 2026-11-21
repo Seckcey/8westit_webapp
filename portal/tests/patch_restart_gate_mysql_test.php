@@ -86,6 +86,7 @@ $waiting = static function (string $message) use ($target): void {
     $t = $target();
     check($t['state'] === 'installed' && $t['last_error'] === '' && $t['reboot_job_id'] === null, $message);
 };
+if (defined('MW_PURPOSE_TEST_FIXTURE')) return;
 $mint($now);
 $waiting('force without windows waits without a target error');
 check($count() === 0, 'no restart was queued');

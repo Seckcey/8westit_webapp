@@ -222,6 +222,7 @@ foreach (maintenance_windows_list() as $w) {
     $windows[] = [
         'id'          => (int)$w['id'],
         'name'        => (string)$w['name'],
+        'purpose'     => $w['purpose'] ?? 'quiet_hours',
         'scope_type'  => $st,
         'scope_id'    => $sid,
         'scope_label' => $st === 'global' ? 'Global' : (ucfirst($st) . ': ' . $target),
@@ -229,7 +230,7 @@ foreach (maintenance_windows_list() as $w) {
         'ends_at'     => (string)$w['ends_at'],
         'recurrence'  => (string)$w['recurrence'],
         'is_enabled'  => (int)$w['is_enabled'],
-        'active_now'  => ((int)$w['is_enabled'] === 1 && mw_is_active_now($w, $nowTs)),
+        'active_now'  => ((int)$w['is_enabled'] === 1 && mw_is_active_now($w, $nowTs, null, 'restart')),
     ];
 }
 

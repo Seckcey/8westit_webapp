@@ -167,6 +167,10 @@ foreach(['2026-08-21_self_healing_v2.sql','2026-09-07_westy_alert_workflows.sql'
 }
 require_once __DIR__.'/sql_file.php';
 // Shared by the real customer-operation and Westy cron fixtures too.
+if (!defined('MW_PURPOSE_TEST_FIXTURE')) {
+    // The purpose suite starts from the older schema and applies this migration itself.
+    mp_test_execute_sql_file($p,mp_test_migration('2026-11-25_maintenance_window_purpose.sql'));
+}
 mp_test_execute_sql_file($p,mp_test_migration('2026-11-16_cron_heartbeats.sql'));
 mp_test_execute_sql_file($p,mp_test_migration('2026-09-17_repair_execution.sql'));
 if ((int)$p->query('SELECT (SELECT COUNT(*) FROM repair_executions)+(SELECT COUNT(*) FROM repair_observations)+(SELECT COUNT(*) FROM westy_repair_attempts)')->fetchColumn()!==0) throw new RuntimeException('Repair tables must start empty');

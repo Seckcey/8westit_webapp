@@ -64,7 +64,7 @@ function westy_repair_authority(PDO $pdo, int $sid, array $automation, array $sc
         // at a client level other than auto, or when observing a delivery already proved complete.
         if (!$human && !($card && $effective['level'] !== 'auto') && $printDeliveryAt === null) {
             $now = time();
-            if (!maintenance_active_for_agent((int)$s['agent_id'], $now, $now + 300)) return false;
+            if (!maintenance_active_for_agent((int)$s['agent_id'], $now, $now + 300, 'restart')) return false;
         }
     }
     if ($recipe['catalog_key'] === 'fix_component_cleanup_low_disk') {

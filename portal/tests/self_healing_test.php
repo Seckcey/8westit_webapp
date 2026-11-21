@@ -435,6 +435,17 @@ $strictWindowThrows = static function (array $windows) use ($now): bool {
 t('window: strict lookup refuses malformed date storage', $strictWindowThrows([mut($validWindow, ['starts_at' => 'bad'])]));
 t('window: strict lookup refuses end not after start', $strictWindowThrows([mut($validWindow, ['ends_at' => '2026-08-21 10:00:00'])]));
 t('window: strict lookup refuses unknown recurrence', $strictWindowThrows([mut($validWindow, ['recurrence' => 'monthly'])]));
+foreach (['quiet_hours' => true, 'restarts_only' => false] as $purpose => $blocks) {
+    $row = $validWindow + ['purpose' => $purpose];
+    t("window: strict validator accepts $purpose", (self_healing_v2_window_require_valid($row)['purpose'] ?? null) === $purpose);
+    t("window: strict and tolerant blockers honor $purpose", self_healing_v2_matching_windows_active([$row], $now) === $blocks
+        && self_healing_v2_window_active($row, $now) === $blocks);
+}
+foreach (['other', null, ''] as $badPurpose) {
+    t('window: strict collection refuses corrupt purpose even after an active row',
+        $strictWindowThrows([$validWindow, $validWindow + ['purpose' => $badPurpose]]));
+}
+t('window: tolerant blocker treats unknown purpose as quiet hours', self_healing_v2_window_active($validWindow + ['purpose'=>'other'], $now));
 t('window: valid active row cannot hide a later malformed matching row', $strictWindowThrows([$validWindow, mut($validWindow, ['recurrence' => 'monthly'])]));
 
 $managedDbRow = [

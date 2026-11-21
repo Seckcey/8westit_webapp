@@ -122,6 +122,10 @@ if ($action === 'rule_save') {
 
 if ($action === 'mw_save') {
     if (($user['role'] ?? '') !== 'admin') json_err('Admins only', 403);   // maintenance windows are admin-managed
+    if (array_key_exists('purpose', $_POST) && !in_array($_POST['purpose'], ['quiet_hours', 'restarts_only'], true)) {
+        json_err('Choose a valid window kind.', 400);
+    }
+    $purpose = $_POST['purpose'] ?? null;
     $scopeType = (string)($_POST['scope_type'] ?? 'global');
     if (!in_array($scopeType, ['global', 'client', 'site', 'group', 'device'], true)) json_err('Bad scope', 400);
     $scopeId = null;
@@ -159,19 +163,33 @@ if ($action === 'mw_save') {
 
     $id = (int)($_POST['id'] ?? 0);
     $tid = tenant_require();
-    $id = mp_active_tenant_write(db(), $tid, static function (PDO $pdo) use (
-        $id, $tid, $name, $scopeType, $scopeId, $start, $end, $recur, $isEnabled, $uid
-    ): int {
-        if ($id > 0) {
-            tenant_prepare($pdo, 'UPDATE maintenance_windows SET name=?, scope_type=?, scope_id=?, starts_at=?, ends_at=?, recurrence=?, is_enabled=? WHERE id=? AND tenant_id=?')
-                ->execute([$name, $scopeType, $scopeId, $start, $end, $recur, $isEnabled, $id, $tid]);
-            return $id;
-        }
-        tenant_prepare($pdo, 'INSERT INTO maintenance_windows (tenant_id, name, scope_type, scope_id, starts_at, ends_at, recurrence, is_enabled, created_by) VALUES (?,?,?,?,?,?,?,?,?)')
-            ->execute([$tid, $name, $scopeType, $scopeId, $start, $end, $recur, $isEnabled, $uid]);
-        return (int)$pdo->lastInsertId();
-    });
-    audit($uid, null, 'maint_window_save', 'mw#' . $id . ' ' . $scopeType . ($scopeId ? (':' . $scopeId) : ''));
+    try {
+        $saved = mp_active_tenant_write(db(), $tid, static function (PDO $pdo) use (
+            $id, $tid, $name, $scopeType, $scopeId, $start, $end, $recur, $isEnabled, $uid, $purpose
+        ): ?array {
+            if ($id > 0) {
+                tenant_prepare($pdo, 'UPDATE maintenance_windows SET name=?, scope_type=?, scope_id=?, starts_at=?, ends_at=?, recurrence=?, is_enabled=? WHERE id=? AND tenant_id=?')
+                    ->execute([$name, $scopeType, $scopeId, $start, $end, $recur, $isEnabled, $id, $tid]);
+            } else {
+                tenant_prepare($pdo, 'INSERT INTO maintenance_windows (tenant_id, name, scope_type, scope_id, starts_at, ends_at, recurrence, is_enabled, created_by) VALUES (?,?,?,?,?,?,?,?,?)')
+                    ->execute([$tid, $name, $scopeType, $scopeId, $start, $end, $recur, $isEnabled, $uid]);
+                $id = (int)$pdo->lastInsertId();
+            }
+            // Read the row we just locked. Omitting kind preserves a newer editor's choice.
+            $row = tenant_query($pdo, 'SELECT * FROM maintenance_windows WHERE id=? AND tenant_id=? FOR UPDATE', [$id, $tid])->fetch(PDO::FETCH_ASSOC);
+            if (!$row) return null;
+            $stored = $row['purpose'] ?? 'quiet_hours';
+            if ($purpose !== null && $purpose !== $stored) {
+                if (!array_key_exists('purpose', $row)) throw new DomainException('Update the database before saving a restarts-only window.');
+                tenant_query($pdo, 'UPDATE maintenance_windows SET purpose=? WHERE id=? AND tenant_id=?', [$purpose, $id, $tid]);
+                $stored = $purpose;
+            }
+            return [$id, $stored];
+        });
+    } catch (DomainException $e) { json_err($e->getMessage(), 409); }
+    if ($saved === null) json_err('Window not found.', 404);
+    [$id, $kind] = $saved;
+    audit($uid, null, 'maint_window_save', 'mw#' . $id . ' ' . $scopeType . ($scopeId ? (':' . $scopeId) : '') . ' ' . $kind);
     json_out(['ok' => true, 'id' => $id]);
 }
 
@@ -180,10 +198,13 @@ if ($action === 'mw_delete') {
     $id = (int)($_POST['id'] ?? 0);
     if ($id <= 0) json_err('id required', 400);
     $tid = tenant_require();
-    mp_active_tenant_write(db(), $tid, static function (PDO $pdo) use ($id, $tid): void {
+    $kind = mp_active_tenant_write(db(), $tid, static function (PDO $pdo) use ($id, $tid): ?string {
+        $row = tenant_query($pdo, 'SELECT * FROM maintenance_windows WHERE id=? AND tenant_id=? FOR UPDATE', [$id, $tid])->fetch(PDO::FETCH_ASSOC);
+        if (!$row) return null;
         tenant_prepare($pdo, 'DELETE FROM maintenance_windows WHERE id=? AND tenant_id=?')->execute([$id, $tid]);
+        return $row['purpose'] ?? 'quiet_hours';
     });
-    audit($uid, null, 'maint_window_delete', 'mw#' . $id);
+    if ($kind !== null) audit($uid, null, 'maint_window_delete', 'mw#' . $id . ' ' . $kind);
     json_out(['ok' => true]);
 }
 

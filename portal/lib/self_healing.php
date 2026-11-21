@@ -1023,18 +1023,22 @@ function self_healing_v2_window_require_valid(array $window): array
     $start = self_healing_v2_utc_parse($window['starts_at'] ?? null);
     $end = self_healing_v2_utc_parse($window['ends_at'] ?? null);
     $recurrence = $window['recurrence'] ?? null;
+    $purpose = array_key_exists('purpose', $window) ? $window['purpose'] : 'quiet_hours';
     if ($start === null || $end === null || $end <= $start
+        || !in_array($purpose, ['quiet_hours', 'restarts_only'], true)
         || !is_string($recurrence) || !in_array($recurrence, ['none', 'daily', 'weekly'], true)) {
         throw new UnexpectedValueException('self-healing maintenance window storage is invalid');
     }
     return ['starts_at' => self_healing_v2_utc($start), 'ends_at' => self_healing_v2_utc($end),
-            'recurrence' => $recurrence];
+            'recurrence' => $recurrence, 'purpose' => $purpose];
 }
 
 /** Pure tolerant evaluator API; malformed rows are inactive, never plausibly active. */
 function self_healing_v2_window_active(array $window, int $nowTs): bool
 {
-    if ($nowTs <= 0) return false;
+    if ($nowTs <= 0 || ($window['purpose'] ?? null) === 'restarts_only') return false;
+    // The tolerant repair reader treats an unknown kind as quiet hours. Strict callers validate it first.
+    $window['purpose'] = 'quiet_hours';
     try {
         $window = self_healing_v2_window_require_valid($window);
     } catch (UnexpectedValueException $e) {
@@ -1066,7 +1070,7 @@ function self_healing_v2_window_active(array $window, int $nowTs): bool
 }
 
 /**
- * Strict collection seam used by autonomous dispatch. Validate EVERY matching enabled row before
+ * Strict collection seam used by autonomous dispatch. Validate EVERY relevant blocking row before
  * evaluating any of them, so an active valid row cannot hide a later corrupt row via early return.
  */
 function self_healing_v2_matching_windows_active(array $windows, int $nowTs): bool
@@ -1075,6 +1079,7 @@ function self_healing_v2_matching_windows_active(array $windows, int $nowTs): bo
     $valid = [];
     foreach ($windows as $window) {
         if (!is_array($window)) throw new UnexpectedValueException('self-healing maintenance window storage is invalid');
+        if (($window['purpose'] ?? null) === 'restarts_only') continue;
         $valid[] = self_healing_v2_window_require_valid($window);
     }
     foreach ($valid as $window) if (self_healing_v2_window_active($window, $nowTs)) return true;
@@ -1111,7 +1116,7 @@ function self_healing_v2_maintenance_active(PDO $pdo, int $automationId, int $ag
     }
     $windows = tenant_query(
         $pdo,
-        'SELECT mw.starts_at, mw.ends_at, mw.recurrence
+        'SELECT mw.*
            FROM automations a
            JOIN maintenance_windows mw ON mw.tenant_id = a.tenant_id
           WHERE a.id = ? AND a.tenant_id = ? AND mw.is_enabled = 1

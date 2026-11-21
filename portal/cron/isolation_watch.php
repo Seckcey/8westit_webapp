@@ -9,8 +9,8 @@
  * alert ('isolated_device_silent') carries the probe result to the operator.
  *
  * The alert LATCHES (one active per device; a flap never pages twice) and auto-resolves when the
- * device heartbeats again OR isolation ends — either way the mystery is over. A device's planned
- * maintenance window suppresses the probe exactly like the offline sweep.
+ * device heartbeats again OR isolation ends. Quiet hours pause this probe and the offline sweep
+ * for the matching computer.
  *
  * Deliberate timing note (design §6.2/§7): this probe fires at the SAME 15-minute mark as the
  * agent's dead-man self-lift, so the operator alert and the agent's self-lift report corroborate
@@ -101,7 +101,7 @@ foreach ($activeByAgent as $aid => $alertId) {
 foreach ($isolated as $r) {
     $aid = (int)$r['id'];
     try {
-        if (maintenance_active_for_agent($aid, $nowTs)) continue;   // planned work -> no probe, no alert
+        if (maintenance_active_for_agent($aid, $nowTs)) continue;   // quiet hours pause the probe
         $active = $activeByAgent[$aid] ?? null;
         if (!mp_isolation_silent($r['last_seen_at'] ?? null, $nowTs, $silentSecs)) {
             // Reporting normally: resolve any latched probe alert.

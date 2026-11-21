@@ -87,7 +87,8 @@ $cap = static function(bool $enable) use ($p):void {
     $caps=$policy['capabilities']; $caps['computer_restart']=$enable;
     westy_policy_save($p,1,$policy['revision'],$caps);
 };
-$p->exec("INSERT INTO maintenance_windows VALUES(1,1,'device',1,UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()+INTERVAL 2 HOUR,'none',0)");
+$p->exec("INSERT INTO maintenance_windows(id,tenant_id,scope_type,scope_id,starts_at,ends_at,recurrence,is_enabled)
+    VALUES(1,1,'device',1,UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()+INTERVAL 2 HOUR,'none',0)");
 $window = static function(bool $on) use ($p):void {
     $p->prepare('UPDATE maintenance_windows SET is_enabled=? WHERE id=1')->execute([(int)$on]);
 };
@@ -105,6 +106,7 @@ $refused = static function(string $reason) use ($dispatch,$jobs,$attempt):void {
     $r=$dispatch();
     check(empty($r['ok']) && $jobs()===0 && $attempt()===null,$reason);
 };
+if (defined('MW_PURPOSE_TEST_FIXTURE')) return;
 if ($mode==='auto') {
     // Exercise the production PDO route and tenancy verifier directly, before any other dispatch gate.
     $trial(static function() use ($p,$patch):void {
@@ -153,7 +155,8 @@ if ($mode==='auto') {
             $p->prepare('INSERT INTO agents(id,tenant_id,client_id,os_name,capabilities_json,agent_version,last_seen_at,presence)
                 SELECT ?,tenant_id,client_id,os_name,capabilities_json,agent_version,last_seen_at,presence FROM agents WHERE id=1')->execute([$target]);
         }
-        $p->exec("INSERT INTO maintenance_windows VALUES(2,1,'device',4,UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()+INTERVAL 1 HOUR,'none',1)");
+        $p->exec("INSERT INTO maintenance_windows(id,tenant_id,scope_type,scope_id,starts_at,ends_at,recurrence,is_enabled)
+            VALUES(2,1,'device',4,UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()+INTERVAL 1 HOUR,'none',1)");
         $wire='MP-METRIC: custom_restart_overdue_days=14';
         foreach ([3,4] as $target) {
             $job=70+$target;

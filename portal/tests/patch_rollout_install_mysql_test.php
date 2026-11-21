@@ -82,8 +82,8 @@ $t = $target(11);
 check($t['state'] === 'installed' && $t['reboot_job_id'] === null && $t['last_error'] === '' && $jobs(11) === ['patch_install'],
     'the installed computer waits for a restart window even after a fresh scan and zero grace');
 
-$p->exec("INSERT INTO maintenance_windows VALUES(1,1,'client',3,UTC_TIMESTAMP() - INTERVAL 1 HOUR,
-          UTC_TIMESTAMP() + INTERVAL 1 HOUR,'none',1)");
+$p->exec("INSERT INTO maintenance_windows(id,tenant_id,scope_type,scope_id,starts_at,ends_at,recurrence,is_enabled,purpose)
+          VALUES(1,1,'client',3,UTC_TIMESTAMP() - INTERVAL 1 HOUR,UTC_TIMESTAMP() + INTERVAL 1 HOUR,'none',1,'restarts_only')");
 $p->exec('UPDATE agents SET last_seen_at=UTC_TIMESTAMP() WHERE tenant_id=1 AND client_id=3');
 $tick();
 $tick();

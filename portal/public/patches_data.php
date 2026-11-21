@@ -28,8 +28,12 @@ try {
                             FROM agents WHERE is_archived=0 AND tenant_id = ? ORDER BY name");
     $aSt->execute([$scTid]);
     $agents = $aSt->fetchAll();
-    $windows = tenant_query($pdo, 'SELECT id, name FROM maintenance_windows WHERE tenant_id = ? ORDER BY name', [$scTid])->fetchAll();
-    $enabledWindows = tenant_query($pdo, 'SELECT id, scope_type, scope_id, starts_at, ends_at, recurrence, is_enabled FROM maintenance_windows WHERE is_enabled=1 AND tenant_id = ?', [$scTid])->fetchAll();
+    $windowRows = tenant_query($pdo, 'SELECT * FROM maintenance_windows WHERE tenant_id = ? ORDER BY name', [$scTid])->fetchAll(PDO::FETCH_ASSOC);
+    $enabledWindows = [];
+    foreach ($windowRows as $w) {
+        $windows[] = ['id' => $w['id'], 'name' => $w['name'], 'purpose' => $w['purpose'] ?? 'quiet_hours'];
+        if ((int)$w['is_enabled'] === 1) $enabledWindows[] = $w;
+    }
 } catch (TenantScopeMissing|TenantNotScoped $e) {
     throw $e;   // a refusal must never render as empty scope pickers on a healthy page
 } catch (Throwable $e) { /* pre-migration tolerance: empty lists */ }
@@ -41,7 +45,7 @@ $enabledWindowScopes = [];
 foreach ($enabledWindows ?? [] as $w) {
     $enabledWindowScopes[] = ['id' => $w['id'], 'scope_type' => $w['scope_type'], 'scope_id' => $w['scope_id']];
     $anyEnabled = true;
-    $act = mw_is_active_now($w, $nowTs);
+    $act = mw_is_active_now($w, $nowTs, null, 'restart');
     $winActiveById[(int)$w['id']] = $act;
     if ($act) $anyActive = true;
 }

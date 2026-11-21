@@ -489,10 +489,10 @@ function rollout_in_window(PDO $pdo, array $ro, int $agentId, int $nowTs): bool
 {
     $wid = $ro['window_id'] !== null ? (int)$ro['window_id'] : 0;
     if ($wid > 0) {
-        $w = tenant_prepare($pdo, 'SELECT starts_at, ends_at, recurrence, is_enabled FROM maintenance_windows WHERE id=? AND tenant_id=?');
+        $w = tenant_prepare($pdo, 'SELECT * FROM maintenance_windows WHERE id=? AND tenant_id=?');
         $w->execute([$wid, tenant_require()]);
         $win = $w->fetch();
-        return $win && (int)$win['is_enabled'] === 1 && mw_is_active_now($win, $nowTs);
+        return $win && (int)$win['is_enabled'] === 1 && mw_is_active_now($win, $nowTs, null, 'restart');
     }
-    return maintenance_active_for_agent($agentId, $nowTs);
+    return maintenance_active_for_agent($agentId, $nowTs, null, 'restart');
 }

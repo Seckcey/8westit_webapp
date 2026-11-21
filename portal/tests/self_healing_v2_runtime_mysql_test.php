@@ -330,6 +330,7 @@ try {
     $pdo->exec("INSERT INTO tenants (id,status) VALUES (1,'active'),(2,'active')");
 
     mp_test_execute_sql_file($pdo, mp_test_migration('2026-08-21_self_healing_v2.sql'));
+    mp_test_execute_sql_file($pdo, mp_test_migration('2026-11-25_maintenance_window_purpose.sql'));
 
     $now = time();
     shv2_runtime_bind(1);
