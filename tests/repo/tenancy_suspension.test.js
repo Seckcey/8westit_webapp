@@ -52,6 +52,11 @@ test('svc writes and heartbeat refuse non-active pool tenants', () => {
       `${rel} must fetch lifecycle status in its authoritative row lookup`);
   }
 
+  const snapshot = readN('portal/public/api/svc/metrics_snapshot.php');
+  const item = snapshot.slice(snapshot.indexOf('foreach ($items as $it)'), snapshot.indexOf('$updOnline->execute'));
+  assert.match(item, /\$agFetch->execute\(\[\$aid\]\);\s*\$agRow = \$agFetch->fetch\(\) \?: null;\s*\$gate\s*=\s*mp_svc_tenant_gate\([^;]*\$agRow\['tenant_status'\]/,
+    'each replay must read the current tenant status and gate the agent before writing');
+
   const hb = readN('portal/public/api/heartbeat.php');
   const gateAt = hb.indexOf("tenant_mode() === 'pool'");
   const bindAt = hb.indexOf('tenant_bind(tenant_of_agent(');

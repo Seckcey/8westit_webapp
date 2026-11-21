@@ -30,6 +30,10 @@ require_service();
 $in    = read_json_body();
 $items = isset($in['items']) && is_array($in['items']) ? $in['items'] : [];
 
+$items = array_filter($items, static fn($it): bool => is_array($it) && (int)($it['agent_id'] ?? 0) > 0);
+// Match the policy writers' lock order. PHP 8's stable sort keeps duplicate IDs in receipt order.
+usort($items, static fn(array $a, array $b): int => (int)$a['agent_id'] <=> (int)$b['agent_id']);
+
 $pdo = db();
 $agFetch = $pdo->prepare('SELECT a.id, a.tenant_id, t.status AS tenant_status FROM agents a LEFT JOIN tenants t ON t.id = a.tenant_id WHERE a.id = ?');
 $svcMode = tenant_mode();
@@ -44,87 +48,108 @@ $upsert = $pdo->prepare(
        uptime_secs=VALUES(uptime_secs),logged_user=VALUES(logged_user),sampled_at=VALUES(sampled_at)'
 );
 
-$updated = 0;
-$skipped = 0;
-$denied  = [];            // reason => count, audited once per batch (never one row per item)
-$tenantByAgent = [];      // gated-ok items only; feeds the per-agent alert scope below
-// Time-series rows accumulated during the loop (NO DB I/O here) and written best-effort AFTER
-// the presence/latest commit, so a history failure can never roll back the critical path.
-$histRows  = [];
-$sampledAt = gmdate('Y-m-d H:i:s'); // one UTC stamp for the whole batch (db() pins +00:00)
-$pdo->beginTransaction();
-foreach ($items as $it) {
-    if (!is_array($it)) continue;
-    $aid = (int)($it['agent_id'] ?? 0);
-    if ($aid <= 0) continue;
-    $online = !empty($it['online']);
+// InnoDB deadlocks invalidate the transaction. Default lock-wait timeouts (1205) affect one statement.
+$isBatchRollback = static function (Throwable $e): bool {
+    return $e instanceof PDOException
+        && ((string)$e->getCode() === '40001' || ($e->errorInfo[0] ?? null) === '40001'
+            || (int)($e->errorInfo[1] ?? 0) === 1213);
+};
 
-    // T-5 gate: derive this item's tenant from OUR agents row, cross-check the item's claim.
-    $agFetch->execute([$aid]);
-    $agRow = $agFetch->fetch() ?: null;
-    $gate  = mp_svc_tenant_gate($agRow, $it['tenant_id'] ?? null, $svcMode, $agRow['tenant_status'] ?? null);
-    if (!$gate['ok']) {
-        $denied[$gate['reason']] = ($denied[$gate['reason']] ?? 0) + 1;
-        $skipped++;
-        continue;
-    }
-    $tenantByAgent[$aid] = $gate['tenant_id'];
-
-    // Per-item guard: a single stale/deleted agent_id (FK violation on the metrics
-    // upsert) must NOT roll back the whole batch and 500 — it would discard every
-    // other agent's presence/metrics. InnoDB rolls back only the failing statement,
-    // so we skip just this item and keep going.
+$maxAttempts = 3;
+for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
+    $updated = 0;
+    $skipped = 0;
+    $denied  = [];            // reason => count, audited once per batch (never one row per item)
+    $tenantByAgent = [];      // gated-ok items only; feeds the per-agent alert scope below
+    // Time-series rows accumulated during the loop (NO DB I/O here) and written best-effort AFTER
+    // the presence/latest commit, so a history failure can never roll back the critical path.
+    $histRows  = [];
+    $sampledAt = gmdate('Y-m-d H:i:s'); // UTC fallback until an online item supplies its sample time
     try {
-        if ($online) {
-            // Receipt of the actual WSS frame, not the later periodic flush of a cached value.
-            $received = $it['received_at'] ?? null;
-            $sampledAt = is_int($received) && $received > 0 && $received <= time() + 300
-                ? gmdate('Y-m-d H:i:s', $received) : gmdate('Y-m-d H:i:s');
-            $localIp  = mb_substr((string)($it['local_ip'] ?? ''), 0, 45);
-            $lastUser = mb_substr((string)($it['last_user'] ?? ''), 0, 128);
-            $updOnline->execute([$localIp, $lastUser, $aid]);
+        $pdo->beginTransaction();
+        foreach ($items as $it) {
+            $aid = (int)$it['agent_id'];
+            $online = !empty($it['online']);
 
-            $cpu    = isset($it['cpu'])    ? (float)$it['cpu']    : null;
-            $mem    = isset($it['mem'])    ? (float)$it['mem']    : null;
-            $diskC  = isset($it['disk_c']) ? (float)$it['disk_c'] : null;
-            $uptime = isset($it['uptime_secs']) ? (int)$it['uptime_secs'] : null;
-            $logged = mb_substr((string)($it['logged_user'] ?? ($it['last_user'] ?? '')), 0, 128);
-            $upsert->execute([$aid, $cpu, $mem, $diskC, $uptime, $logged, $sampledAt]);
-
-            // Queue the core numeric samples for the time-series store (back-compat: works for
-            // pre-1.1.8 agents that only send these flat fields).
-            if ($cpu   !== null) $histRows[] = [$aid, 'cpu',      '',   $cpu, $sampledAt];
-            if ($mem   !== null) $histRows[] = [$aid, 'mem',      '',   $mem, $sampledAt];
-            if ($diskC !== null) $histRows[] = [$aid, 'disk_pct', 'C:', $diskC, $sampledAt];
-
-            // Phase 2 wider metric set: the generic `series` channel ([{k,i,v},...]) carries
-            // per-volume disk, network, SMART, temperature, etc. Validate every tuple — the keys
-            // and instances become metric_key/instance in the store and (escaped) labels in the UI,
-            // so enforce a strict charset, finite numeric values, and a per-agent cap.
-            if (isset($it['series']) && is_array($it['series'])) {
-                $n = 0;
-                foreach ($it['series'] as $sp) {
-                    if ($n >= 200) break;                       // cap rows per agent per snapshot
-                    if (!is_array($sp)) continue;
-                    $k = (string)($sp['k'] ?? '');
-                    if (!alert_device_series_key_allowed($k)) continue;
-                    if (!isset($sp['v']) || !is_numeric($sp['v'])) continue;
-                    $v = (float)$sp['v'];
-                    if (!is_finite($v)) continue;
-                    $inst = preg_replace('/[^A-Za-z0-9 :._\-]/', '', (string)($sp['i'] ?? ''));
-                    $inst = mb_substr($inst, 0, 64);
-                    $histRows[] = [$aid, $k, $inst, $v, $sampledAt];
-                    $n++;
-                }
+            // T-5 gate: derive this item's tenant from OUR agents row, cross-check the item's claim.
+            $agFetch->execute([$aid]);
+            $agRow = $agFetch->fetch() ?: null;
+            $gate  = mp_svc_tenant_gate($agRow, $it['tenant_id'] ?? null, $svcMode, $agRow['tenant_status'] ?? null);
+            if (!$gate['ok']) {
+                $denied[$gate['reason']] = ($denied[$gate['reason']] ?? 0) + 1;
+                $skipped++;
+                continue;
             }
-        } else {
-            $updOffline->execute([$aid]);
+            $tenantByAgent[$aid] = $gate['tenant_id'];
+
+            // A stale agent's FK failure affects one statement. A deadlock discards the whole batch.
+            try {
+                if ($online) {
+                    // Receipt of the actual WSS frame, not the later periodic flush of a cached value.
+                    $received = $it['received_at'] ?? null;
+                    $sampledAt = is_int($received) && $received > 0 && $received <= time() + 300
+                        ? gmdate('Y-m-d H:i:s', $received) : gmdate('Y-m-d H:i:s');
+                    $localIp  = mb_substr((string)($it['local_ip'] ?? ''), 0, 45);
+                    $lastUser = mb_substr((string)($it['last_user'] ?? ''), 0, 128);
+                    $updOnline->execute([$localIp, $lastUser, $aid]);
+
+                    $cpu    = isset($it['cpu'])    ? (float)$it['cpu']    : null;
+                    $mem    = isset($it['mem'])    ? (float)$it['mem']    : null;
+                    $diskC  = isset($it['disk_c']) ? (float)$it['disk_c'] : null;
+                    $uptime = isset($it['uptime_secs']) ? (int)$it['uptime_secs'] : null;
+                    $logged = mb_substr((string)($it['logged_user'] ?? ($it['last_user'] ?? '')), 0, 128);
+                    $upsert->execute([$aid, $cpu, $mem, $diskC, $uptime, $logged, $sampledAt]);
+
+                    // Queue the core numeric samples for the time-series store (back-compat: works for
+                    // pre-1.1.8 agents that only send these flat fields).
+                    if ($cpu   !== null) $histRows[] = [$aid, 'cpu',      '',   $cpu, $sampledAt];
+                    if ($mem   !== null) $histRows[] = [$aid, 'mem',      '',   $mem, $sampledAt];
+                    if ($diskC !== null) $histRows[] = [$aid, 'disk_pct', 'C:', $diskC, $sampledAt];
+
+                    // Phase 2 wider metric set: the generic `series` channel ([{k,i,v},...]) carries
+                    // per-volume disk, network, SMART, temperature, etc. Validate every tuple — the keys
+                    // and instances become metric_key/instance in the store and (escaped) labels in the UI,
+                    // so enforce a strict charset, finite numeric values, and a per-agent cap.
+                    if (isset($it['series']) && is_array($it['series'])) {
+                        $n = 0;
+                        foreach ($it['series'] as $sp) {
+                            if ($n >= 200) break;                       // cap rows per agent per snapshot
+                            if (!is_array($sp)) continue;
+                            $k = (string)($sp['k'] ?? '');
+                            if (!alert_device_series_key_allowed($k)) continue;
+                            if (!isset($sp['v']) || !is_numeric($sp['v'])) continue;
+                            $v = (float)$sp['v'];
+                            if (!is_finite($v)) continue;
+                            $inst = preg_replace('/[^A-Za-z0-9 :._\-]/', '', (string)($sp['i'] ?? ''));
+                            $inst = mb_substr($inst, 0, 64);
+                            $histRows[] = [$aid, $k, $inst, $v, $sampledAt];
+                            $n++;
+                        }
+                    }
+                } else {
+                    $updOffline->execute([$aid]);
+                }
+                $updated++;
+            } catch (Throwable $e) {
+                if ($isBatchRollback($e)) throw $e;
+                $skipped++;
+            }
         }
-        $updated++;
+        $pdo->commit();
+        break;
     } catch (Throwable $e) {
-        $skipped++;
+        $retry = $attempt < $maxAttempts && $isBatchRollback($e);
+        try {
+            // InnoDB may already have rolled back. Discard any surviving transaction before replay.
+            if ($pdo->inTransaction() && !$pdo->rollBack()) $retry = false;
+        } catch (Throwable $rollbackError) {
+            $retry = false;
+        }
+        if (!$retry) json_err('Snapshot failed', 500);
+        usleep(random_int(20_000, 80_000));
     }
 }
+
 // Batch-level audit of tenant-gate denials: one row per request, never one per item — a
 // persistently mis-claiming backend must be visible without burying audit_log (the 7,933-row
 // sso_deny pile is the standing cautionary tale).
@@ -133,13 +158,6 @@ if ($denied) {
     foreach ($denied as $reason => $n) $parts[] = "$reason=$n";
     audit(null, null, 'svc_tenant_deny', 'endpoint=metrics_snapshot ' . implode(' ', $parts));
     error_log('[milepost] MP_SVC_TENANT_DENY metrics_snapshot ' . implode(' ', $parts));
-}
-try {
-    $pdo->commit();
-} catch (Throwable $e) {
-    // Only a catastrophic failure (lost connection, deadlock) reaches here.
-    try { $pdo->rollBack(); } catch (Throwable $e2) { /* nothing to roll back */ }
-    json_err('Snapshot failed', 500);
 }
 
 // ── Time-series history (best-effort, post-commit). A failure here is swallowed: presence and

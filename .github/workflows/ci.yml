@@ -217,6 +217,7 @@ jobs:
           php portal/tests/rt_hello_test.php
           php portal/tests/rotation_refused_test.php
           php portal/tests/verify_agent_endpoint_test.php
+          php portal/tests/metrics_snapshot_batch_test.php
           php portal/tests/job_rt_claim_test.php
           php portal/tests/freshness_test.php
           php portal/tests/phones_tablets_view_test.php
