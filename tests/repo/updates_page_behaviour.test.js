@@ -64,6 +64,7 @@ const GOOD = () => ({
   schedules: [], rules: [],
   scopes: { clients: [{ id: 5, name: 'Tanner Engineering' }, { id: 12, name: 'Harbor Dental' }], sites: [], groups: [], agents: [] },
   windows: [{ id: 1, name: 'Weeknights' }], windows_any_enabled: true,
+  enabled_window_scopes: [{ id: 1, scope_type: 'global', scope_id: null }],
 });
 
 /** Runs the page script. `replies` is a queue of replies for fetch; the last one repeats. */
@@ -151,20 +152,80 @@ test('a first load that fails says so on Update rules too, with its own Try agai
   assert.strictEqual(p.$('upd-load-error').hidden, true, 'and the failure is cleared once it loads');
 });
 
+test('planner attribution, stage order and policy warnings explain a draft without starting it', async () => {
+  const data = GOOD();
+  Object.assign(data.rollouts[0], { ai_drafted: true, ring_order: ['early','broad'], review_classes: true });
+  const next = GOOD();
+  Object.assign(next.rollouts[0], { ai_drafted: true, ring_order: ['broad'] });
+  const started = GOOD();
+  Object.assign(started.rollouts[0], { ai_drafted: true, status: 'running' });
+  const p = open({ admin: false, replies: [data, next, started, GOOD()] });
+  await p.settle();
+  const text = () => p.$('ro-list').textContent;
+  assert.match(text(), /Drafted by the Update Planner\. Review it and press Start when ready\./);
+  assert.match(text(), /No test computer.*Early group.*Everyone/);
+  assert.doesNotMatch(text(), /all computers.*first stage/);
+  assert.match(text(), /Includes driver or feature updates\. Check these before starting\./);
+  await p.tick();
+  assert.match(text(), /No test computer.*first stage/);
+  assert.doesNotMatch(text(), /Includes driver or feature updates/);
+  await p.tick();
+  assert.match(text(), /Drafted by the Update Planner\./);
+  assert.doesNotMatch(text(), /press Start when ready|No test computer/);
+  await p.tick();
+  assert.doesNotMatch(text(), /Drafted by the Update Planner/);
+  assert.equal(p.posts().length, 0);
+});
+
 test('running plans show the restart window wait and clear it on refresh', async () => {
   const data = GOOD();
   Object.assign(data.rollouts[0], { status: 'running', total: 1, progress: { installed: 1 },
-    window_resolvable: true, window_active: true, restart_waiting: 1 });
+    window_resolvable: false, window_active: false, restart_waiting: 1 });
   const next = GOOD();
   Object.assign(next.rollouts[0], data.rollouts[0], { restart_waiting: 0 });
-  const p = open({ replies: [data, next] });
+  const outside = GOOD();
+  Object.assign(outside.rollouts[0], next.rollouts[0], { window_resolvable: true, progress: { pending: 1 } });
+  const p = open({ replies: [data, next, outside] });
   await p.settle();
   assert.match(p.$('ro-list').textContent, /1 computer is waiting for a maintenance window to restart\./);
   await p.tick();
-  assert.doesNotMatch(p.$('ro-list').textContent, /waiting for a maintenance window/);
+  assert.doesNotMatch(p.$('ro-list').textContent, /waiting for a maintenance window|allowed install time/i);
+  await p.tick();
+  assert.doesNotMatch(p.$('ro-list').textContent, /maintenance window|allowed install time|app upgrades/i);
 });
 
 const ROW = { 'data-upd-plan': '12', 'data-upd-plan-name': 'Harbor Dental' };
+
+test('the plan editor explains the wait only when the selected scope has no enabled window', async () => {
+  const data = GOOD();
+  data.scopes.agents = [{ id: 20, name: 'Office PC', client_id: 5, site_id: null, group_id: null }];
+  data.windows = [{ id: 1, name: 'Office PC only' }, { id: 2, name: 'Disabled' }];
+  data.enabled_window_scopes = [{ id: 1, scope_type: 'device', scope_id: 20 }];
+  const p = open({ replies: [data] });
+  await p.settle();
+  const warn = p.$('ro-window-warn');
+  await p.click(ROW);
+  assert.strictEqual(warn.hidden, false, 'another client owns the only enabled window');
+  p.$('ro-scope-id').value = '5';
+  await p.$('ro-scope-id').fire('change');
+  assert.strictEqual(warn.hidden, true, 'a device window covers a computer in the selected client');
+  p.$('ro-window').value = '2';
+  await p.$('ro-window').fire('change');
+  assert.strictEqual(warn.hidden, false, 'a disabled named window cannot be used');
+  await p.click(ROW);
+  p.$('ro-window').value = '1';
+  await p.$('ro-window').fire('change');
+  assert.strictEqual(warn.hidden, true, 'a named enabled window supplies the time for the plan');
+  data.windows = [];
+  data.windows_any_enabled = false;
+  data.enabled_window_scopes = [];
+  await p.tick();
+  assert.strictEqual(warn.hidden, false, 'the editor refreshes when the last window is removed');
+  data.enabled_window_scopes = null;
+  await p.tick();
+  assert.strictEqual(warn.hidden, true, 'an unavailable scope list does not claim that no window is set');
+  assert.strictEqual(p.posts().length, 0);
+});
 
 test('"Update this client" fills the plan editor and sends nothing by itself', async () => {
   const p = open();
@@ -187,7 +248,7 @@ test('"Update this client" works before the plan data has loaded, and still send
   assert.strictEqual(p.posts().length, 0);
   assert.strictEqual(p.$('ro-scope-id').value, '12', 'the row itself supplies the client');
   assert.strictEqual(p.$('ro-scope-id').options.length, 1);
-  assert.strictEqual(p.$('ro-window-warn').hidden, true, 'no "would never start" warning while the data is unknown');
+  assert.strictEqual(p.$('ro-window-warn').hidden, true, 'the window notice waits until the plan data has loaded');
 });
 
 test('only submitting the editor posts, and it posts a draft that nothing starts', async () => {

@@ -56,10 +56,12 @@ test('rollout and target transitions cannot overwrite lifecycle terminal states'
   assert.match(TICK, /SELECT \* FROM patch_rollout_targets WHERE rollout_id=\? AND ring=\? FOR UPDATE/,
     'target stepping must use current locked rows, not the initial snapshot');
 
-  assert.equal((TARGET.match(/UPDATE patch_rollout_targets/g) || []).length, 18,
-    'eighteen target writes remain in the cron after moving the two restart writes');
-  assert.equal((TARGET.match(/WHERE id=\? AND state=/g) || []).length, 18,
-    'every target write must require the exact predecessor state');
+  assert.equal((TARGET.match(/UPDATE patch_rollout_targets/g) || []).length, 12,
+    'seven install failure paths share one target transition');
+  assert.equal((TARGET.match(/WHERE (?:t\.)?id=\? AND (?:t\.)?state=/g) || []).length, 12,
+    'every target write must require its predecessor state');
+  assert.equal((TARGET.match(/rollout_install_failed\(\$pdo, \$t,/g) || []).length, 7);
+  assert.match(TARGET, /WHERE t\.id=\? AND t\.state=\? AND t\.agent_id=\? AND r\.tenant_id=\?[\s\S]*?\$target\['state'\]/);
   const restart = stripPhpComments(readN('portal/lib/patch_restart_gate.php'));
   assert.match(TARGET, /patch_restart_mint\(/);
   assert.match(restart, /SET t\.reboot_job_id=\?[\s\S]+?t\.state='installed'\s+AND \(t\.reboot_job_id IS NULL OR t\.reboot_job_id=0\)/,

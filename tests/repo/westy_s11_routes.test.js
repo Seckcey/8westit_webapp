@@ -59,7 +59,7 @@ test('the route table is data: anchored entries, two modes, and intake reads not
     const routes = read('westy_routes.php');
     const table = between(routes, 'const WESTY_ALERT_ROUTES = [', '];');
     const entries = table.split('\n').slice(1).map(line => line.trim()).filter(Boolean);
-    assert.equal(entries.length, 10);
+    assert.equal(entries.length, 11);
     // Exact entry and closed patterns: a generic pattern could otherwise admit custom keys without naming them.
     assert.deepEqual(entries.filter(entry => entry.includes('custom_')), [
         "['key' => 'custom_restart_overdue_days:Windows', 'mode' => 'standard'],",
@@ -76,6 +76,7 @@ test('the route table is data: anchored entries, two modes, and intake reads not
     }
     assert.deepEqual(entries.filter(entry => entry.includes("'diagnose_only'")), [
         "['key' => 'agent_update_stalled', 'mode' => 'diagnose_only'],",
+        "['key' => 'win_patch_install_failed', 'mode' => 'diagnose_only'],",
         "['pattern' => '/^eventlog_error_count:[A-Za-z0-9 ._-]{1,64}$/D', 'mode' => 'diagnose_only'],",
     ]);
     assert.doesNotMatch(table, /offline|win_updates_critical_pending_days|win_reboot_pending_days|snmp|netalert|netrule/);

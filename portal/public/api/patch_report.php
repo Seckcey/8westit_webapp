@@ -45,6 +45,8 @@ try {
             $now = time();
             $samples = [];
             foreach (patch_age_metrics($status, $now) as $key => $value) $samples[] = [$key, '', $value];
+            $failed = patch_failed_install_metric($pdo, $id, $status['pending_json'], $now);
+            if ($failed !== null) $samples[] = ['win_patch_install_failed', '', $failed];
             alerts_evaluate($pdo, $id, $samples, gmdate('Y-m-d H:i:s', $now));
         });
     }

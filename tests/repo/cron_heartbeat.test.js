@@ -12,7 +12,8 @@ const manifest = read('portal/resources/milepost.crontab.manifest');
 const jobs = manifest.split('\n').filter(l => l && !l.startsWith('#')).map(l => l.split('|'));
 
 test('every recurring source entry is wired and every other cron is explicitly accounted for', () => {
-  assert.equal(jobs.length, 20);
+  assert.equal(jobs.length, 21);
+  assert.deepEqual(jobs.find(([name]) => name === 'patch_planner').slice(0, 3), ['patch_planner', '86400', '17 3 * * *']);
   assert.deepEqual(jobs.find(([name]) => name === 'managed_customer_identity_dispatch'),
     ['managed_customer_identity_dispatch', '60', '* * * * *', '/etc/cron.d/8west-ventures-workers; verified live 2026-11-17']);
   const names = new Set();

@@ -17,6 +17,7 @@ managed_customer_dispatch|60|* * * * *|portal/cron/managed_customer_dispatch.php
 managed_customer_identity_dispatch|60|* * * * *|/etc/cron.d/8west-ventures-workers; verified live 2026-11-17
 metrics_rollup|900|every 15 minutes|portal/cron/metrics_rollup.php; verified live 2026-11-17
 network_map_build|600|3,13,23,33,43,53 * * * *|portal/cron/network_map_build.php; verified live 2026-11-17
+patch_planner|86400|17 3 * * *|portal/cron/patch_planner.php; release installs the daily planner
 patch_rollout|900|*/15 * * * *|portal/cron/patch_rollout.php; verified live 2026-11-17
 script_dispatch|1020|*/17 * * * * (longest gap 17 min)|portal/cron/script_dispatch.php; verified live 2026-11-17
 script_run_reconcile|60|* * * * *|deploy/script-runs.cron.example; verified live 2026-11-17

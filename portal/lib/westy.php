@@ -87,7 +87,7 @@ function westy_chat_system_prompt(): string
  */
 function westy_alert_rule_metric_keys(): array
 {
-    return ['cpu', 'native_load', 'native_swap', 'native_failed_services', 'native_reboot_required', 'native_containers_unhealthy', 'mem', 'disk_pct', 'disk_free_gb', 'disk_health', 'svc_running', 'custom_print_jobs_stuck', 'custom_restart_overdue_days', 'custom_component_cleanup_due', 'proc_running', 'eventlog_error_count', 'av_rtp_enabled', 'av_signature_age_days', 'rw_canary_tripped', 'rw_write_velocity', 'rw_watch_overflow', 'agent_update_stalled', 'win_updates_critical_pending_days', 'win_reboot_pending_days'];
+    return ['cpu', 'native_load', 'native_swap', 'native_failed_services', 'native_reboot_required', 'native_containers_unhealthy', 'mem', 'disk_pct', 'disk_free_gb', 'disk_health', 'svc_running', 'custom_print_jobs_stuck', 'custom_restart_overdue_days', 'custom_component_cleanup_due', 'proc_running', 'eventlog_error_count', 'av_rtp_enabled', 'av_signature_age_days', 'rw_canary_tripped', 'rw_write_velocity', 'rw_watch_overflow', 'agent_update_stalled', 'win_updates_critical_pending_days', 'win_reboot_pending_days', 'win_patch_install_failed'];
 }
 
 function westy_chat_action_schema(): array

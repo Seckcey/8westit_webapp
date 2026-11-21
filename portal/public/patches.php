@@ -312,7 +312,8 @@ layout_header('Updates', $user);
 <div class="upd-panel" data-tab-panel="plans"<?= $tab === 'plans' ? '' : ' hidden' ?>>
 <section class="card" id="deploy-plans">
   <div class="card-head"><h3>Update plans</h3></div>
-  <p class="muted small upd-plans-intro">A plan installs updates in stages during your allowed install times: the computers set to Test computers first, then the other stages you include.
+  <p class="muted small upd-plans-intro">A plan runs the stages you include, starting with Test computers if selected.
+     In each stage, Windows updates install as soon as each computer is online. App upgrades and restarts wait for a maintenance window.
      It moves on by itself when things look healthy and stops if too many computers fail. Each computer's stage is set in <a href="patches.php?tab=rules">Update rules</a>.</p>
   <div class="upd-callout is-caution" id="upd-load-error" role="alert" hidden>
     <div>
@@ -345,10 +346,10 @@ layout_header('Updates', $user);
         <label id="ro-at-wrap" hidden>At (UTC)<input type="time" id="ro-at" value="03:00"><span class="upd-local-hint" id="ro-at-local"></span></label>
         <label id="ro-dow-wrap" hidden>Day<select id="ro-dow"><option value="0">Sunday</option><option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option></select></label>
         <label id="ro-dom-wrap" hidden>Day of month<input type="number" id="ro-dom" value="1" min="1" max="28"></label>
-        <label>Install during<select id="ro-window"><option value="">Any allowed install time</option></select></label>
-        <a class="upd-form-link" href="alerts.php">Set allowed install times</a>
+        <label>Restart during<select id="ro-window"><option value="">Any maintenance window for the computer</option></select></label>
+        <a class="upd-form-link" href="alerts.php">Set maintenance windows</a>
       </div>
-      <div id="ro-window-warn" class="alert alert-info" hidden></div>
+      <div id="ro-window-warn" class="alert alert-info" hidden>Windows updates will install, but app upgrades and restarts wait until a maintenance window is set.</div>
     </div>
     <div class="upd-step" role="group" aria-labelledby="ro-step-3">
       <h5 class="upd-step-title" id="ro-step-3"><span class="upd-step-n" aria-hidden="true">3</span> How carefully</h5>
@@ -417,8 +418,8 @@ layout_header('Updates', $user);
       <label>Wait before restart (min)<input type="number" id="pr-grace" class="upd-narrow" value="60" step="1"></label>
       <label class="chk"><input type="checkbox" id="pr-prompt" checked> Give signed-in users a 5-minute warning</label>
     </div>
-    <p class="muted small">Restarts happen during the allowed install time, after the wait period. Checked gives users a
-       5-minute Windows warning; unchecked keeps a 30-second safety warning.</p>
+    <p class="muted small">Restarts happen during a maintenance window, after the wait period. Users get a
+       5-minute Windows warning with the box checked and a 30-second warning with it unchecked.</p>
     <div class="rule-editor-row">
       <label class="chk"><input type="checkbox" id="pr-winget"> Also update non-Microsoft apps (Chrome, Zoom, etc.) during plans</label>
     </div>
@@ -518,7 +519,19 @@ layout_header('Updates', $user);
     const body = el('tbody');
     for (const ro of data.rollouts) {
       const tr = el('tr');
-      tr.appendChild(el('td', null, ro.name));
+      const name = el('td', null, ro.name);
+      if (ro.ai_drafted) {
+        name.appendChild(el('div', 'muted small', ro.status === 'draft'
+          ? 'Drafted by the Update Planner. Review it and press Start when ready.' : 'Drafted by the Update Planner.'));
+        const rings = ro.ring_order || [];
+        if (ro.status === 'draft' && rings.length && !rings.includes('canary')) {
+          const first = rings.length === 1 ? 'All computers in this plan update in the first stage.'
+            : 'This plan updates ' + rings.map(stageLbl).join(', then ') + '.';
+          name.appendChild(el('div', 'muted small', 'No test computer is set for this client. ' + first));
+        }
+      }
+      if (ro.review_classes) name.appendChild(el('div', 'muted small', 'Includes driver or feature updates. Check these before starting.'));
+      tr.appendChild(name);
       tr.appendChild(el('td', 'muted', ro.scope_label));
       const stage = el('td', null, stageLbl(ro.current_ring));
       stage.appendChild(el('div', 'muted small', 'Order: ' + (ro.ring_order || []).map(stageLbl).join(', then ')));
@@ -554,13 +567,9 @@ layout_header('Updates', $user);
         }
         progTd.appendChild(history);
       }
-      // Explain why a running plan may not be progressing: it only installs inside an allowed install time.
-      if (ro.status === 'running' && !gate.held) {
-        let note = '';
-        if (ro.restart_waiting > 0) note = ro.restart_waiting + (ro.restart_waiting === 1 ? ' computer is' : ' computers are') + ' waiting for a maintenance window to restart.';
-        else if (!ro.window_resolvable) note = 'No allowed install time is set up for this plan, so it cannot install yet';
-        else if (!ro.window_active)  note = 'Waiting for the next allowed install time';
-        if (note) progTd.appendChild(el('div', 'muted small', note));
+      if (ro.status === 'running' && !gate.held && ro.restart_waiting > 0) {
+        const note = ro.restart_waiting + (ro.restart_waiting === 1 ? ' computer is' : ' computers are') + ' waiting for a maintenance window to restart.';
+        progTd.appendChild(el('div', 'muted small', note));
       }
       tr.appendChild(progTd);
       const actTd = el('td'), act = el('div', 'row-actions upd-row-actions'); actTd.appendChild(act);
@@ -658,22 +667,29 @@ layout_header('Updates', $user);
   function optionsFor(type) { return { client: data.scopes.clients, site: data.scopes.sites, group: data.scopes.groups, device: data.scopes.agents }[type] || []; }
   function fillScopeSelects() {
     if (!ADMIN) return;
-    // Rebuilt on every refresh; keep the install time someone has already picked in the open editor.
+    // Keep the selected maintenance window when the editor refreshes.
     const ws = $('ro-window'); if (ws) { const keep = ws.value; ws.length = 1; for (const w of (data.windows || [])) { const o = el('option', null, w.name); o.value = w.id; ws.appendChild(o); } ws.value = keep; if (ws.value !== keep) ws.value = ''; }
     updateRoWindowWarn();
   }
-  // A plan only installs inside an allowed install time. If "(any allowed install time)" is chosen and
-  // none is switched on at all, the plan can never start — warn up front.
+  function planHasWindow() {
+    const enabled = data.enabled_window_scopes;
+    const picked = $('ro-window').value;
+    if (picked) return enabled.some(w => String(w.id) === picked);
+    const type = $('ro-scope-type').value, id = $('ro-scope-id').value;
+    if (type === 'global') return enabled.length > 0;
+    if (!id) return true; // Wait for the user to choose a target.
+    const target = optionsFor(type).find(row => String(row.id) === id);
+    const scopes = new Set(enabled.map(w => w.scope_type + ':' + (w.scope_id ?? '')));
+    if (scopes.has('global:') || scopes.has(type + ':' + id)) return true;
+    const levels = ['client', 'site', 'group'];
+    const hasParentWindow = row => levels.some(level => row[level + '_id'] != null && scopes.has(level + ':' + row[level + '_id']));
+    if (target && hasParentWindow(target)) return true;
+    return data.scopes.agents.some(a => String(a[type === 'device' ? 'id' : type + '_id']) === id
+      && (hasParentWindow(a) || scopes.has('device:' + a.id)));
+  }
   function updateRoWindowWarn() {
     const warn = $('ro-window-warn'); if (!warn) return;
-    if (loadedOnce && $('ro-window').value === '' && !data.windows_any_enabled) {
-      warn.textContent = 'This plan only installs during an allowed install time, and none is set up yet, so it would never start. ';
-      const a = document.createElement('a'); a.href = 'alerts.php'; a.textContent = 'Set allowed install times';
-      warn.appendChild(a);
-      warn.hidden = false;
-    } else {
-      warn.hidden = true;
-    }
+    warn.hidden = !loadedOnce || !Array.isArray(data.enabled_window_scopes) || planHasWindow();
   }
   function updateRoAtHint() {
     const hint = $('ro-at-local'); if (!hint) return;
@@ -745,6 +761,7 @@ layout_header('Updates', $user);
     const sel = $('ro-scope-id');
     if (!Array.from(sel.options).some(o => o.value === String(id))) { const o = el('option', null, name); o.value = id; sel.appendChild(o); }
     sel.value = String(id);
+    updateRoWindowWarn();
     $('ro-name').value = name + ' updates, ' + new Date().toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
     $('ro-name').focus({ preventScroll: true });
   }
@@ -794,7 +811,10 @@ layout_header('Updates', $user);
   if (ADMIN) {
     $('ro-add').addEventListener('click', newPlan);
     $('ro-cancel').addEventListener('click', () => { $('ro-editor').hidden = true; });
-    $('ro-scope-type').addEventListener('change', () => fillTarget('ro-scope-type', 'ro-target-wrap', 'ro-scope-id'));
+    $('ro-scope-type').addEventListener('change', () => {
+      fillTarget('ro-scope-type', 'ro-target-wrap', 'ro-scope-id'); updateRoWindowWarn();
+    });
+    $('ro-scope-id').addEventListener('change', updateRoWindowWarn);
     $('ro-window').addEventListener('change', updateRoWindowWarn);
     $('ro-recurrence').addEventListener('change', updateRoRecurrence);
     // "How carefully": a preset ticks the stage boxes. Ticking a box by hand leaves the preset that matches

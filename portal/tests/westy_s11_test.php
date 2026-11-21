@@ -45,7 +45,7 @@ $corpus=['cpu','CPU','mem','memory','av_signature_age_days:Microsoft Defender An
     'eventlog_error_count:System:X','eventlog_error_counts:System','eventlog_error_count:日本','agent_update_stalled:'];
 foreach($corpus as $rule) s11_check(westy_automatic_rule_supported($rule)===$legacy($rule)
     && westy_route_mode($rule)===($legacy($rule)?'standard':null),'legacy corpus: '.json_encode($rule));
-$new=['agent_update_stalled','eventlog_error_count:System','eventlog_error_count:'.str_repeat('A',64),'eventlog_error_count:App log.1-_'];
+$new=['agent_update_stalled','win_patch_install_failed','eventlog_error_count:System','eventlog_error_count:'.str_repeat('A',64),'eventlog_error_count:App log.1-_'];
 foreach($new as $rule)s11_check(westy_automatic_rule_supported($rule)&&westy_route_diagnose_only($rule),'new route: '.$rule);
 s11_check(westy_route_mode('custom_component_cleanup_due:C:')==='standard','exact component cleanup check');
 foreach (['custom_component_cleanup_due','custom_component_cleanup_due:C','custom_component_cleanup_due:c:','custom_component_cleanup_due:D:'] as $otherRule)
@@ -105,7 +105,7 @@ foreach(['event_log_errors','agent_update'] as $key){
     s11_check(westy_probe_classify($script)['class']==='read_only' && westy_autonomy_class($script)==='C0','read-only '.$key);
     s11_check(endpoint_terminal_fence_recorded(['authority_kind'=>'customer','server_identity'=>'check:'.$key],hash('sha256',$script))==='check:'.$key,'fence '.$key);
 }
-foreach(['cpu',$new[0],$new[1]] as $rule){
+foreach(['cpu','agent_update_stalled','eventlog_error_count:System','win_patch_install_failed'] as $rule){
     $setRule($rule);
     foreach(westy_autonomy_levels() as $requested){
         $setLevel($requested);

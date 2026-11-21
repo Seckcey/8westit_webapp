@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../lib/auth.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../lib/patch.php';
+require_once __DIR__ . '/../lib/patch_planner.php';
 require_once __DIR__ . '/../lib/patch_restart_gate.php';
 require_once __DIR__ . '/../lib/alerts.php';   // mw_is_active_now() for the per-rollout window flags
 enforce_https();
@@ -23,7 +24,7 @@ try {
     $gSt = tenant_prepare($pdo, 'SELECT g.id, g.name, g.client_id, g.site_id FROM device_groups g JOIN clients c ON c.id = g.client_id AND c.tenant_id = ? ORDER BY g.name');
     $gSt->execute([$scTid]);
     $groups = $gSt->fetchAll();
-    $aSt = $pdo->prepare("SELECT id, COALESCE(NULLIF(display_name,''), NULLIF(hostname,''), CONCAT('agent#',id)) AS name
+    $aSt = $pdo->prepare("SELECT id, client_id, site_id, group_id, COALESCE(NULLIF(display_name,''), NULLIF(hostname,''), CONCAT('agent#',id)) AS name
                             FROM agents WHERE is_archived=0 AND tenant_id = ? ORDER BY name");
     $aSt->execute([$scTid]);
     $agents = $aSt->fetchAll();
@@ -33,11 +34,12 @@ try {
     throw $e;   // a refusal must never render as empty scope pickers on a healthy page
 } catch (Throwable $e) { /* pre-migration tolerance: empty lists */ }
 
-// Enabled maintenance windows + their current activeness, for per-rollout "will it ever run" flags.
-// A rollout only installs inside a window; if none is resolvable it can never start (see patches.php copy).
+// Keep the existing window status fields for callers of this endpoint.
 $nowTs      = strtotime(gmdate('Y-m-d H:i:s') . ' UTC');
 $anyEnabled = false; $anyActive = false; $winActiveById = [];
+$enabledWindowScopes = [];
 foreach ($enabledWindows ?? [] as $w) {
+    $enabledWindowScopes[] = ['id' => $w['id'], 'scope_type' => $w['scope_type'], 'scope_id' => $w['scope_id']];
     $anyEnabled = true;
     $act = mw_is_active_now($w, $nowTs);
     $winActiveById[(int)$w['id']] = $act;
@@ -58,6 +60,7 @@ $label = static function (string $t, ?int $id) use ($cmap, $smap, $gmap, $amap):
 
 // Rollouts with per-state progress.
 $rollouts = [];
+$reviewScopes = null;
 foreach (patch_rollouts_list() as $ro) {
     $roId = (int)$ro['id'];
     $by = ['pending' => 0, 'installing' => 0, 'installed' => 0, 'verified' => 0, 'failed' => 0];
@@ -82,7 +85,15 @@ foreach (patch_rollouts_list() as $ro) {
         catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
         catch (PDOException $e) { /* Older schemas can still show ordinary rollout progress. */ }
     }
+    $reviewClasses = false;
+    if (in_array($ro['status'], ['draft', 'paused'], true)) {
+        $reviewScopes ??= patch_planner_review_scopes($agents, policy_load_assignments() ?? []);
+        $key = policy_scope_key((string)$ro['scope_type'], $ro['scope_id'] === null ? null : (int)$ro['scope_id']);
+        $reviewClasses = isset($reviewScopes[$key]);
+    }
     $rollouts[] = [
+        'ai_drafted'        => isset($ro['created_by_ai_staff_id'], $ro['planned_for']),
+        'review_classes'    => $reviewClasses,
         'restart_waiting'   => $restartWaiting,
         'id'                => $roId,
         'name'              => (string)$ro['name'],
@@ -155,5 +166,6 @@ json_out([
     'defaults' => patch_default_settings(),
     'scopes'   => ['clients' => $clients, 'sites' => $sites, 'groups' => $groups, 'agents' => $agents],
     'windows'  => $windows,
-    'windows_any_enabled' => $anyEnabled,   // for the "any active window but none exist → never starts" editor warning
+    'windows_any_enabled' => $anyEnabled,
+    'enabled_window_scopes' => $enabledWindows === null ? null : $enabledWindowScopes,
 ]);

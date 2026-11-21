@@ -279,6 +279,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'winget_scan'           => 'Checked for app updates',
     'winget_install'        => 'Updated apps',
     'patch_rollout_create'  => 'Created an update rollout',
+    'patch_plan_skip'       => 'Skipped a monthly update plan',
     'patch_rollout_delete'  => 'Deleted an update rollout',
     'patch_rollout_rollback' => 'Rolled back an update rollout',
     'patch_rollout_status'  => 'Changed an update rollout\'s status',

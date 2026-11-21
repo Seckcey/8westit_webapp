@@ -260,7 +260,10 @@ updates_check(str_contains($form, '<select id="ro-advance"><option value="60">1 
     && str_contains($form, 'id="ro-maxfail" class="upd-narrow" value="20"'), 'The wait between stages is a choice in words that posts minutes; the defaults are 1 day and 20%');
 updates_check(str_contains($form, '<details class="upd-safety">') && !str_contains($form, '<details class="upd-safety" open') && strpos($form, '<details class="upd-safety">') < strpos($form, 'class="ro-ring" value="canary"')
     && str_contains($form, 'Unless you change it: wait 1 day between stages, and stop if more than 20% of computers fail.'), 'Safety settings are closed until asked for, and the defaults are said in a sentence');
-updates_check(str_contains($form, '<option value="">Any allowed install time</option>') && str_contains($form, '<a class="upd-form-link" href="alerts.php">Set allowed install times</a>'), 'Install times: the default choice in words, and the way to set them beside it');
+updates_check(str_contains($form, '<label>Restart during<select id="ro-window"><option value="">Any maintenance window for the computer</option>')
+    && str_contains($form, '<a class="upd-form-link" href="alerts.php">Set maintenance windows</a>'), 'The restart window selector names the default and links to maintenance windows');
+updates_check(str_contains($form, 'Windows updates will install, but app upgrades and restarts wait until a maintenance window is set.'), 'The editor explains what happens without a window');
+updates_check(str_contains($ph, 'Restarts happen during a maintenance window, after the wait period.'), 'The restart rule describes the maintenance window');
 updates_check(substr_count($form, 'type="submit"') === 1 && str_contains($form, '>Create plan</button>') && !str_contains($form, 'Create and start'), 'One submit: a new plan is still saved, not started');
 $script = substr($ph, (int)strrpos($ph, '<script>'));
 updates_check(str_contains($script, "const PRESETS = { staged: 'canary,broad', full: 'canary,early,broad', all: 'broad' };") && str_contains($script, "document.querySelectorAll('.ro-ring')).filter(c => c.checked).map(c => c.value)"), 'The presets tick the stage boxes; the boxes are what is posted');
@@ -289,7 +292,9 @@ foreach ($said as $value => [$name, $leftOut]) {
     updates_check(preg_match('/class="ro-preset" value="' . $value . '"[^>]*> <span>' . preg_quote($name, '/') . '<small>([^<]*)<\/small>/', $form, $m) === 1 && str_contains($m[1], $leftOut),
         "The choice \"$name\" names its stages and says which computers it leaves out");
 }
-updates_check(str_contains($ph, 'the computers set to Test computers first, then the other stages you include.') && !str_contains($ph, 'a few test computers first, then everyone'), 'The card says a plan runs the stages you include, not everyone');
+updates_check(str_contains($ph, 'A plan runs the stages you include, starting with Test computers if selected.')
+    && str_contains($ph, 'In each stage, Windows updates install as soon as each computer is online.')
+    && str_contains($ph, 'App upgrades and restarts wait for a maintenance window.'), 'The plan explains which stages run and when each kind of update starts');
 updates_check(!str_contains($form, 'Everyone at once') && !str_contains($form, 'Every computer in the plan is offered') && !str_contains($form, 'Everyone else follows') && !str_contains($form, 'all remaining computers')
     && str_contains($form, "A plan updates only the computers whose stage is one of the stages ticked here. A computer's stage is Everyone unless an update rule sets another."),
     'No choice or note promises computers that its stages do not reach');

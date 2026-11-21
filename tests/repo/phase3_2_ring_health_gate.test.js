@@ -75,7 +75,7 @@ test('observation is tenant-bound audit evidence and the UI cannot override prom
   assert.match(ui, /Held for health/);
   assert.match(ui, /first observed/);
   assert.match(ui, /Health-gate history unavailable; current hold state is unknown/);
-  assert.match(ui, /if \(ro.status === 'running' && !gate.held\)/, 'maintenance-window note must not obscure health hold');
+  assert.match(ui, /if \(ro.status === 'running' && !gate.held && ro.restart_waiting > 0\)/, 'the restart wait must not obscure a health hold');
   assert.doesNotMatch(ui, /innerHTML/, 'audit reasons must render as text');
   assert.doesNotMatch(ui, /action: ['"](?:unhold|override|health_gate)/, 'no new health override action');
 });
@@ -91,7 +91,7 @@ test('actual rollout renderer shows held evidence, unknown state and retained hi
   const render = ui.slice(ui.indexOf('function renderRollouts()'), ui.indexOf('function renderSchedules()'));
   const el = (tag, cls, text = '') => ({tag, cls, textContent: text, children: [], appendChild(child) { this.children.push(child); }});
   const root = el('div');
-  const ro = { name: 'Synthetic plan', status: 'running', scope_label: 'Synthetic tenant', current_ring: 'canary', ring_order: ['canary', 'early'], progress: {verified: 1}, total: 1, window_resolvable: false };
+  const ro = { name: 'Synthetic plan', status: 'running', scope_label: 'Synthetic tenant', current_ring: 'canary', ring_order: ['canary', 'early'], progress: {installed: 1}, total: 1, restart_waiting: 1 };
   const context = { el, $: () => root, ADMIN: false, RO_STATUS_TAG: {}, stageLbl: x => x, data: {rollouts: []} };
   vm.createContext(context); vm.runInContext(render, context);
   const flatten = node => [node.textContent, ...node.children.flatMap(flatten)].join(' ');
@@ -102,9 +102,10 @@ test('actual rollout renderer shows held evidence, unknown state and retained hi
   assert.match(text, /Held for health/); assert.match(text, /Observed for 5 min/);
   assert.ok(text.includes(reason), 'reason is literal text, never interpreted HTML');
   assert.match(text, /Health-gate history/); assert.match(text, /Review alerts/);
-  assert.doesNotMatch(text, /No matching maintenance window/);
+  assert.doesNotMatch(text, /waiting for a maintenance window to restart/);
   text = draw({held: false, state: 'inactive', history});
   assert.doesNotMatch(text, /Held for health|Observed for/); assert.match(text, /Health-gate history/);
+  assert.match(text, /1 computer is waiting for a maintenance window to restart/);
   text = draw({held: false, state: 'unavailable', history: []});
   assert.match(text, /current hold state is unknown/);
   text = draw({held: false, state: 'not_recorded', history: []});
