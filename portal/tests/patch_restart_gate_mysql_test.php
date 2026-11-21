@@ -1,0 +1,193 @@
+<?php
+/** Real rollout mint and both HTTP claim handlers, using the disposable repair MySQL fixture. */
+declare(strict_types=1);
+if (PHP_SAPI !== 'cli') exit(2);
+define('WESTY_QUEUE_TEST_BOOTSTRAP', true);
+require __DIR__ . '/repair_execution_mysql_test.php';
+require_once $root . '/lib/patch_restart_gate.php';
+require_once $root . '/lib/patch.php';
+require_once $root . '/lib/alerts.php';
+require_once $root . '/lib/jobs.php';
+
+mp_test_execute_sql_file($p, mp_test_migration('2026-07-02_phase3_patch_rollout.sql'));
+$p->exec('ALTER TABLE patch_rollouts ADD tenant_id INT UNSIGNED NOT NULL DEFAULT 1');
+$p->exec('ALTER TABLE agents ADD auth_token_hash CHAR(64) NULL');
+$p->prepare('UPDATE agents SET capabilities_json=?, auth_token_hash=? WHERE id=1')
+    ->execute([json_encode(['powershell_jobs','action_patch_reboot']), hash('sha256', 'patch-fixture')]);
+$p->exec("INSERT INTO patch_rollouts(id,tenant_id,name,ring_order,status) VALUES(1,1,'fixture','[\"broad\"]','running')");
+$p->exec("INSERT INTO patch_rollout_targets(id,rollout_id,agent_id,state) VALUES(1,1,1,'installed')");
+
+mkdir($root . '/public/api', 0700, true);
+copy(__DIR__ . '/../public/patches_action.php', $root . '/public/patches_action.php');
+copy(__DIR__ . '/../public/api/jobs.php', $root . '/public/api/jobs.php');
+copy(__DIR__ . '/westy_s1_fixture.php', $root . '/fixture_user.php');
+file_put_contents($root . '/request.php', <<<'PHP'
+<?php
+require __DIR__ . '/fixture_user.php';
+require __DIR__ . '/lib/patch.php';
+tenant_bind(1);
+$GLOBALS['CONFIG']['patch'] = ['enabled' => true];
+ob_start();
+register_shutdown_function(static function (): void {
+    $body = ob_get_clean();
+    echo json_encode([http_response_code() ?: 200, json_decode($body, true)]);
+});
+if (in_array($argv[1], ['create', 'delete'], true)) {
+    $GLOBALS['s1_fixture_user'] = ['id' => 1, 'role' => 'admin'];
+    $_SERVER['REQUEST_METHOD'] = 'POST';
+    $_POST = ['csrf'=>'synthetic-s1-csrf'] + ($argv[1] === 'create'
+        ? ['action'=>'rollout_create','window_id'=>$argv[2]] : ['action'=>'rollout_delete','id'=>$argv[2]]);
+    require __DIR__ . '/public/patches_action.php';
+} else {
+    $_SERVER['REQUEST_METHOD'] = 'GET';
+    $_SERVER['HTTP_AUTHORIZATION'] = 'Bearer patch-fixture';
+    if ($argv[1] === 'rt') $_GET['job_id'] = $argv[2];
+    require __DIR__ . '/public/api/jobs.php';
+}
+PHP);
+$request = static function (string $action, string $arg = '') use ($root): array {
+    $proc = proc_open([PHP_BINARY, $root . '/request.php', $action, $arg],
+        [STDIN, ['pipe','w'], STDERR], $pipes);
+    if (!is_resource($proc)) throw new RuntimeException('Fixture request unavailable');
+    $body = stream_get_contents($pipes[1]);
+    fclose($pipes[1]);
+    if (proc_close($proc) !== 0) throw new RuntimeException('Fixture request failed');
+    return json_decode($body, true, 512, JSON_THROW_ON_ERROR);
+};
+$claim = static function (string $route = 'poll', int $job = 0) use ($request): ?array {
+    [$status, $reply] = $request($route, (string)$job);
+    check($status === 200 && ($reply['ok'] ?? null) === true && array_key_exists('job', $reply), 'claim returns a job decision');
+    return $reply['job'];
+};
+$p->exec('CREATE TABLE agent_patch_status(agent_id INT UNSIGNED PRIMARY KEY,reboot_pending TINYINT NOT NULL)');
+$p->exec('INSERT INTO agent_patch_status VALUES(1,1)');
+$viewWaits = static function (int $at) use ($p): int {
+    $ro = $p->query('SELECT * FROM patch_rollouts WHERE id=1')->fetch();
+    $windows = $p->query('SELECT * FROM maintenance_windows WHERE tenant_id=1 AND is_enabled=1')->fetchAll();
+    return patch_restart_waiting_count($p, $ro, $windows, $at);
+};
+$now = time();
+$window = static function (int $id, int $tenant, string $scope, ?int $owner, int $from, int $end,
+                          string $recurrence = 'none', int $enabled = 1) use ($p): void {
+    $p->prepare('INSERT INTO maintenance_windows(id,tenant_id,scope_type,scope_id,starts_at,ends_at,recurrence,is_enabled)
+                 VALUES(?,?,?,?,?,?,?,?)')
+        ->execute([$id,$tenant,$scope,$owner,gmdate('Y-m-d H:i:s',$from),gmdate('Y-m-d H:i:s',$end),$recurrence,$enabled]);
+};
+$mint = static function (int $at) use ($p): void {
+    mp_active_tenant_write($p, 1, static function (PDO $p) use ($at): void {
+        patch_restart_mint($p, 1, 1, 1, 'force', $at - 3600, 60, true, $at, static fn(): int => $at);
+    });
+};
+$target = static fn(): array => $p->query('SELECT state,last_error,reboot_job_id FROM patch_rollout_targets WHERE id=1')->fetch();
+$count = static fn(): int => (int)$p->query("SELECT COUNT(*) FROM jobs WHERE job_type='restart'")->fetchColumn();
+$waiting = static function (string $message) use ($target): void {
+    $t = $target();
+    check($t['state'] === 'installed' && $t['last_error'] === '' && $t['reboot_job_id'] === null, $message);
+};
+$mint($now);
+$waiting('force without windows waits without a target error');
+check($count() === 0, 'no restart was queued');
+$window(2, 1, 'client', 9, $now-60, $now+1000);
+$window(3, 1, 'device', 2, $now-60, $now+1000);
+$mint($now);
+check($count() === 0 && $viewWaits($now) === 1, 'unrelated client and device windows cannot admit the job or hide the wait');
+
+$window(4, 1, 'global', null, $now-60, $now+1000, 'none', 0);
+$window(5, 2, 'global', null, $now-60, $now+1000);
+$window(6, 1, 'global', null, $now-60, $now+419);
+$selectWindow = $p->prepare('UPDATE patch_rollouts SET window_id=? WHERE id=1');
+foreach ([4,5,6] as $wid) {
+    $selectWindow->execute([$wid]);
+    $mint($now);
+    check($count() === 0, "disabled, foreign or short explicit window $wid refused");
+}
+$selectWindow->execute([null]);
+$window(7, 1, 'client', 1, $now-2000, $now-1000);
+$p->exec('ALTER TABLE patch_rollout_targets ADD CONSTRAINT reject_restart_link CHECK (reboot_job_id IS NULL)');
+mp_active_tenant_write($p, 1, static function () use ($mint, $now): void {
+    check(denied(static fn() => $mint($now-1800)), 'failed target association propagates to the tick');
+});
+check($count() === 0, 'the outer tick can commit after a link failure without leaving a deliverable restart');
+$p->exec('ALTER TABLE patch_rollout_targets DROP CHECK reject_restart_link');
+check($viewWaits($now-1800) === 0, 'the progress message clears inside the covering client window');
+$mint($now-1800);
+$mint($now-1800);
+$old = (int)$target()['reboot_job_id'];
+check($old > 0 && $count() === 1, 'two steps in a covering client window mint exactly one linked job');
+$p->exec('ALTER TABLE patch_rollout_targets ADD CONSTRAINT reject_restart_clear CHECK (reboot_job_id IS NOT NULL)');
+[$code, $failure] = $request('poll');
+check($code === 503 && empty($failure['job']), 'a storage error while clearing the link returns no payload');
+check((int)$target()['reboot_job_id'] === $old && $p->query('SELECT status FROM jobs WHERE id=' . $old)->fetchColumn() === 'queued',
+    'the refused claim rolls back both writes');
+$p->exec('ALTER TABLE patch_rollout_targets DROP CHECK reject_restart_clear');
+check($claim() === null, 'a poll after the original window receives nothing');
+$held = $p->prepare('SELECT status, output FROM jobs WHERE id=?');
+$held->execute([$old]);
+check($held->fetch() === ['status'=>'expired','output'=>'Restart held: outside the maintenance window'], 'held job is terminal with fixed output');
+$waiting('outside claim clears the link and preserves the installed target');
+
+$window(8, 1, 'device', 1, $now-30, $now+1800);
+$mint($now);
+$new = (int)$target()['reboot_job_id'];
+$delivered = $claim();
+check($new > $old && $count() === 2 && $delivered['id'] === $new && $delivered['job_type'] === 'restart',
+    'a later window mints a new job and the real poll delivers it');
+check($claim() === null && $claim('rt', $new) === null, 'a running poll restart is never handed out again');
+
+$p->exec("UPDATE jobs SET delivered_via='realtime',picked_at=UTC_TIMESTAMP() WHERE id=" . $new);
+$p->exec('UPDATE maintenance_windows SET is_enabled=0');
+check($claim('rt', $new) === null, 'a running realtime restart cannot bypass the window');
+$waiting('by-ID refusal releases the same target');
+$p->exec('UPDATE maintenance_windows SET is_enabled=1 WHERE id=8');
+$mint($now);
+$p->prepare('UPDATE maintenance_windows SET ends_at=? WHERE id=8')->execute([gmdate('Y-m-d H:i:s', $now+220)]);
+check($viewWaits($now) === 1 && $claim() === null, 'a queued 300-second warning is held when 220 seconds remain');
+$waiting('insufficient warning time leaves the target available');
+$p->exec('UPDATE maintenance_windows SET is_enabled=0 WHERE id=8');
+$manual = mp_job_insert($p, 1, 1, 'restart', '');
+check($claim()['id'] === $manual, 'manual restart with no window is delivered');
+
+$first = strtotime('2026-11-02 23:55:00 UTC');
+foreach (['daily'=>1, 'weekly'=>7] as $recurrence => $days) {
+    $wid = 10+$days;
+    $window($wid, 1, 'global', null, $first, $first+1200, $recurrence);
+    $selectWindow->execute([$wid]);
+    $at = $first + $days*86400 + 420;
+    $before = $count();
+    $mint($at);
+    check($count() === $before+1 && (int)$target()['reboot_job_id'] > 0, "$recurrence occurrence across midnight covers the warning");
+    $p->prepare('UPDATE maintenance_windows SET is_enabled=0 WHERE id=?')->execute([$wid]);
+    check($claim() === null, 'disabled recurring occurrence is refused on delivery');
+}
+
+$before = (int)$p->query('SELECT COUNT(*) FROM patch_rollouts')->fetchColumn();
+foreach (['999999','5'] as $wid) {
+    [$code, $reply] = $request('create', $wid);
+    check($code === 404 && $reply['error'] === 'scope or maintenance window not found', 'invalid or foreign window returns the schedule 404');
+    check((int)$p->query('SELECT COUNT(*) FROM patch_rollouts')->fetchColumn() === $before, '404 creates no rollout');
+}
+[$code, $created] = $request('create', '');
+check($code === 200 && $created['ok'] && $p->query('SELECT window_id FROM patch_rollouts ORDER BY id DESC LIMIT 1')->fetchColumn() === null,
+    'empty window input still creates a draft with NULL window');
+
+$selectWindow->execute([8]);
+$p->prepare('UPDATE maintenance_windows SET is_enabled=1, ends_at=? WHERE id=8')->execute([gmdate('Y-m-d H:i:s', $now+1800)]);
+$mint($now);
+$tagged = (int)$target()['reboot_job_id'];
+// The old cron minted this exact payload with no creating user or durable payload tag.
+$legacyPayload = json_encode(['warning_seconds'=>300, 'comment'=>PATCH_RESTART_COMMENT]);
+$legacy = mp_job_insert($p, 1, null, 'restart', $legacyPayload);
+$p->exec('DELETE FROM patch_rollouts WHERE id=1');
+foreach ([$tagged, $legacy] as $orphan) {
+    check($claim() === null, 'a deleted plan cannot turn a current or legacy rollout restart into a manual job');
+    $held->execute([$orphan]);
+    check($held->fetch() === ['status'=>'expired','output'=>PATCH_RESTART_HELD], 'the orphan was closed');
+}
+$p->exec("INSERT INTO patch_rollouts(id,name,ring_order) VALUES(20,'older plan','[\"broad\"]')");
+$blank = mp_job_insert($p, 1, null, 'restart', '');
+$p->prepare("INSERT INTO patch_rollout_targets(rollout_id,agent_id,state,reboot_job_id) VALUES(20,1,'installed',?)")->execute([$blank]);
+[$code, $reply] = $request('delete', '20');
+$held->execute([$blank]);
+check($code === 200 && $reply['ok'] && $held->fetch() === ['status'=>'expired','output'=>'Restart cancelled: update plan deleted'],
+    'deleting a plan closes its pre-warning blank restart before the target link disappears');
+echo "Patch restart MySQL checks passed\n";

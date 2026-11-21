@@ -6,7 +6,7 @@
  *                                   returns { ok, job: {id, job_type, payload} } or { ok, job:null }
  *   GET  /api/jobs.php?job_id=N  -> the by-id claim after a realtime wake-up (lib/job_rt_claim.php):
  *                                   returns { ok, job: {id, job_type, payload, not_after}, reason:"ok" }
- *                                   or { ok, job:null, reason } and changes nothing. The realtime
+ *                                   or { ok, job:null, reason }. An out-of-window rollout restart is held. The realtime
  *                                   frame is only a wake-up; the agent runs what THIS returns.
  *   POST /api/jobs.php           -> report a result for a job
  *                                   body: { job_id, status:"done"|"error", exit_code, output }
@@ -35,7 +35,9 @@ $pdo    = db();
 if ($method === 'GET' && array_key_exists('job_id', $_GET)) {
     require_once __DIR__ . '/../../lib/job_rt_claim.php';
     if (is_file(__DIR__ . '/../../lib/westy_cleanup_stop.php')) require_once __DIR__ . '/../../lib/westy_cleanup_stop.php';
-    $claim = mp_job_rt_claim($pdo, $agent, tenant_require(), mp_job_rt_claim_id($_GET['job_id']), time());
+    try {
+        $claim = mp_job_rt_claim($pdo, $agent, tenant_require(), mp_job_rt_claim_id($_GET['job_id']), time());
+    } catch (Throwable $e) { json_err('Could not claim job', 503); }
     if ($claim['reason'] === 'unauthorized') json_err('Unauthorized', 401);
     json_out(['ok' => true, 'job' => $claim['job'], 'reason' => $claim['reason']]);
 }
@@ -242,6 +244,10 @@ if ($method === 'GET') {
                 }
                 if ($claimAllowed && !mp_native_is_job((string)$candidate['job_type']) && repair_execution_required($pdo,(int)$claimAgent['id'])) {
                     $claimAllowed=repair_execution_claim($pdo,(int)$candidate['id'],(int)$claimAgent['id']);
+                }
+                if ($claimAllowed && $candidate['job_type'] === 'restart') {
+                    require_once __DIR__ . '/../../lib/patch_restart_gate.php';
+                    $claimAllowed = patch_restart_claim_allowed($pdo, (int)$claimAgent['id'], $candidate);
                 }
                 if ($claimAllowed) {
                     $upd = $pdo->prepare(

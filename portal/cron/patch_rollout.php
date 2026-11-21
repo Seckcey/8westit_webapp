@@ -30,6 +30,7 @@ if (PHP_SAPI !== 'cli') {
 }
 
 require_once __DIR__ . '/../lib/patch.php';
+require_once __DIR__ . '/../lib/patch_restart_gate.php';
 require_once __DIR__ . '/../lib/alerts.php';   // maintenance_active_for_agent() + mw_is_active_now()
 require_once __DIR__ . '/../lib/jobs.php';     // mp_job_insert() — the canonical jobs-row mint
 require_once __DIR__ . '/../lib/patch_health_gate.php';   // pure ring-promotion gate (DEFAULT OFF)
@@ -369,27 +370,11 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs): void
         $status   = patch_status($aid);
         $needBoot = $status && (int)$status['reboot_pending'] === 1 && in_array($policy, ['if_required', 'force'], true);
         if ($needBoot && (int)$t['reboot_job_id'] === 0) {
-            // Reboot inside the maintenance window, but only AFTER the grace period has elapsed since
-            // the install finished (roadmap: if_required reboots in-window with grace).
-            $installDone = max((int)($wu['done'] ?? 0), (int)($app['done'] ?? 0));   // completion time; 0 if neither
-            $graceOk     = $installDone === 0 || ($nowTs >= $installDone + $graceMin * 60);
-            $canBoot     = ($policy === 'force') || rollout_in_window($pdo, $ro, $aid, $nowTs);
-            if ($graceOk && $canBoot && rollout_online($pdo, $aid, $nowTs)) {
-                if (!patch_agent_supports_action($pdo, $aid, 'action_patch_reboot')) {
-                    $pdo->prepare("UPDATE patch_rollout_targets SET state='failed', last_error=? WHERE id=? AND state='installed'")
-                        ->execute(['Agent has not advertised controlled post-patch restart support; update the Milepost agent first.', $tid]);
-                    return;
-                }
-                $warningSeconds = $prompt ? 300 : 30;
-                $payload = json_encode([
-                    'warning_seconds' => $warningSeconds,
-                    'comment' => 'Milepost is restarting this computer to finish approved updates. Save your work now.',
-                ], JSON_UNESCAPED_SLASHES);
-                $rebootJob = mp_job_insert($pdo, $aid, null, 'restart', $payload);
-                $pdo->prepare("UPDATE patch_rollout_targets SET reboot_job_id=? WHERE id=? AND state='installed' AND (reboot_job_id IS NULL OR reboot_job_id=0)")
-                    ->execute([$rebootJob, $tid]);
+            if (rollout_online($pdo, $aid, $nowTs)) {
+                $installDone = max((int)($wu['done'] ?? 0), (int)($app['done'] ?? 0));
+                patch_restart_mint($pdo, (int)$ro['id'], $tid, $aid, $policy, $installDone, $graceMin, $prompt, $nowTs);
             }
-            return;   // wait for grace / window / reboot to clear reboot_pending
+            return;
         }
         if ($needBoot && (int)$t['reboot_job_id'] !== 0) {
             $reboot = rollout_job_state($pdo, (int)$t['reboot_job_id']);

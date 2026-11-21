@@ -68,7 +68,9 @@ if ($action === 'rollout_create') {
     if (!in_array($scopeType, ['global', 'client', 'site', 'group', 'device'], true)) json_err('Bad scope', 400);
     $scopeId = $scopeType === 'global' ? null : (int)($_POST['scope_id'] ?? 0);
     if ($scopeType !== 'global' && ($scopeId === null || $scopeId <= 0)) json_err('scope target required', 400);
-    $windowId = ($_POST['window_id'] ?? '') !== '' ? (int)$_POST['window_id'] : null;
+    $rawWindow = $_POST['window_id'] ?? '';
+    if ($rawWindow !== '' && (!is_scalar($rawWindow) || !ctype_digit((string)$rawWindow))) json_err('scope or maintenance window not found', 404);
+    $windowId = $rawWindow === '' ? null : (int)$rawWindow;
     $known = ['canary', 'early', 'broad'];
     $rings = [];
     foreach (explode(',', (string)($_POST['ring_order'] ?? '')) as $r) {
@@ -88,11 +90,11 @@ if ($action === 'rollout_create') {
         if ($effectiveWindowId !== null) {
             $window = tenant_prepare(
                 $transactionPdo,
-                'SELECT id FROM maintenance_windows WHERE id=? AND tenant_id=?',
+                'SELECT id FROM maintenance_windows WHERE id=? AND tenant_id=? FOR UPDATE',
                 $tenantId
             );
             $window->execute([$effectiveWindowId, $tenantId]);
-            if ($window->fetch() === false) $effectiveWindowId = null;
+            if ($window->fetch() === false) return null;
         }
 
         $insert = tenant_prepare(
@@ -117,7 +119,7 @@ if ($action === 'rollout_create') {
         audit($uid, null, 'patch_rollout_create', "rollout#$rolloutId $scopeType" . ($scopeId ? ":$scopeId" : ''));
         return $rolloutId;
     });
-    if ($rid === null) json_err('scope target not found', 404);
+    if ($rid === null) json_err('scope or maintenance window not found', 404);
     json_out(['ok' => true, 'id' => $rid]);
 }
 
@@ -266,6 +268,17 @@ if ($action === 'rollout_delete') {
     if ($rid <= 0) json_err('id required', 400);
     $activeTenantWrite(static function (PDO $transactionPdo) use ($rid, $uid): void {
         $tenantId = tenant_require();
+        // Early rollouts queued an empty restart payload. Preserve its known origin before
+        // deleting the target that distinguishes it from a manual restart.
+        require_once __DIR__ . '/../lib/patch_restart_gate.php';
+        $older = tenant_query($transactionPdo, "SELECT j.id, j.agent_id FROM patch_rollouts r
+            JOIN patch_rollout_targets t ON t.rollout_id=r.id JOIN agents a ON a.id=t.agent_id AND a.tenant_id=r.tenant_id
+            JOIN jobs j ON j.id=t.reboot_job_id AND j.agent_id=a.id
+            WHERE r.tenant_id=? AND r.id=? AND j.job_type='restart' AND j.status='queued'
+              AND j.created_by IS NULL AND j.payload='' FOR UPDATE", [$tenantId, $rid]);
+        foreach ($older->fetchAll() as $job) {
+            patch_restart_expire($transactionPdo, (int)$job['agent_id'], (int)$job['id'], 'Restart cancelled: update plan deleted');
+        }
         tenant_prepare(
             $transactionPdo,
             'DELETE FROM patch_rollouts WHERE id=? AND tenant_id=?',

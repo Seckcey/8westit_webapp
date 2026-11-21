@@ -151,6 +151,19 @@ test('a first load that fails says so on Update rules too, with its own Try agai
   assert.strictEqual(p.$('upd-load-error').hidden, true, 'and the failure is cleared once it loads');
 });
 
+test('running plans show the restart window wait and clear it on refresh', async () => {
+  const data = GOOD();
+  Object.assign(data.rollouts[0], { status: 'running', total: 1, progress: { installed: 1 },
+    window_resolvable: true, window_active: true, restart_waiting: 1 });
+  const next = GOOD();
+  Object.assign(next.rollouts[0], data.rollouts[0], { restart_waiting: 0 });
+  const p = open({ replies: [data, next] });
+  await p.settle();
+  assert.match(p.$('ro-list').textContent, /1 computer is waiting for a maintenance window to restart\./);
+  await p.tick();
+  assert.doesNotMatch(p.$('ro-list').textContent, /waiting for a maintenance window/);
+});
+
 const ROW = { 'data-upd-plan': '12', 'data-upd-plan-name': 'Harbor Dental' };
 
 test('"Update this client" fills the plan editor and sends nothing by itself', async () => {

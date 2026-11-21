@@ -121,6 +121,7 @@ jobs:
           php portal/tests/customer_monitoring_test.php
           php portal/tests/repair_recipes_test.php
           php portal/tests/repair_restart_overdue_test.php
+          php portal/tests/patch_restart_gate_test.php
           php portal/tests/repair_print_schedule_test.php
           pwsh -NoProfile -NonInteractive -File portal/tests/westy_adaptive_install_test.ps1
           php portal/tests/customer_health_result_test.php
@@ -404,6 +405,7 @@ jobs:
           php portal/tests/repair_execution_mysql_test.php --standing-off
           php portal/tests/repair_prestate_mysql_test.php
           php portal/tests/repair_restart_overdue_mysql_test.php
+          php portal/tests/patch_restart_gate_mysql_test.php
           php portal/tests/repair_component_cleanup_mysql_test.php
           php portal/tests/repair_service_restart_mysql_test.php
           php portal/tests/repair_print_queue_mysql_test.php

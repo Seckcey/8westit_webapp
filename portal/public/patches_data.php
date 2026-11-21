@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../lib/auth.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../lib/patch.php';
+require_once __DIR__ . '/../lib/patch_restart_gate.php';
 require_once __DIR__ . '/../lib/alerts.php';   // mw_is_active_now() for the per-rollout window flags
 enforce_https();
 if (!current_user()) json_err('Unauthorized', 401);
@@ -12,7 +13,7 @@ $pdo = db();
 // T-7: each read is inline, seam-routed where it touches a scoped table, and tenant-bounded — the
 // old $all closure took its SQL as a variable (invisible to every static guard, the pre-flight
 // finding #5 hole) and read the scoped `clients` and `maintenance_windows` tables unscoped.
-$clients = []; $sites = []; $groups = []; $agents = []; $windows = []; $enabledWindows = [];
+$clients = []; $sites = []; $groups = []; $agents = []; $windows = []; $enabledWindows = null;
 try {
     $scTid = tenant_require();
     $clients = tenant_query($pdo, 'SELECT id, name FROM clients WHERE tenant_id = ? ORDER BY name', [$scTid])->fetchAll();
@@ -27,7 +28,7 @@ try {
     $aSt->execute([$scTid]);
     $agents = $aSt->fetchAll();
     $windows = tenant_query($pdo, 'SELECT id, name FROM maintenance_windows WHERE tenant_id = ? ORDER BY name', [$scTid])->fetchAll();
-    $enabledWindows = tenant_query($pdo, 'SELECT id, starts_at, ends_at, recurrence, is_enabled FROM maintenance_windows WHERE is_enabled=1 AND tenant_id = ?', [$scTid])->fetchAll();
+    $enabledWindows = tenant_query($pdo, 'SELECT id, scope_type, scope_id, starts_at, ends_at, recurrence, is_enabled FROM maintenance_windows WHERE is_enabled=1 AND tenant_id = ?', [$scTid])->fetchAll();
 } catch (TenantScopeMissing|TenantNotScoped $e) {
     throw $e;   // a refusal must never render as empty scope pickers on a healthy page
 } catch (Throwable $e) { /* pre-migration tolerance: empty lists */ }
@@ -36,7 +37,7 @@ try {
 // A rollout only installs inside a window; if none is resolvable it can never start (see patches.php copy).
 $nowTs      = strtotime(gmdate('Y-m-d H:i:s') . ' UTC');
 $anyEnabled = false; $anyActive = false; $winActiveById = [];
-foreach ($enabledWindows as $w) {
+foreach ($enabledWindows ?? [] as $w) {
     $anyEnabled = true;
     $act = mw_is_active_now($w, $nowTs);
     $winActiveById[(int)$w['id']] = $act;
@@ -75,7 +76,14 @@ foreach (patch_rollouts_list() as $ro) {
         $winResolvable = $anyEnabled;
         $winActive     = $anyActive;
     }
+    $restartWaiting = null;
+    if ($ro['status'] === 'running' && $by['installed'] > 0 && $enabledWindows !== null) {
+        try { $restartWaiting = patch_restart_waiting_count($pdo, $ro, $enabledWindows, $nowTs); }
+        catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
+        catch (PDOException $e) { /* Older schemas can still show ordinary rollout progress. */ }
+    }
     $rollouts[] = [
+        'restart_waiting'   => $restartWaiting,
         'id'                => $roId,
         'name'              => (string)$ro['name'],
         'scope_label'       => $label((string)$ro['scope_type'], $ro['scope_id'] !== null ? (int)$ro['scope_id'] : null),

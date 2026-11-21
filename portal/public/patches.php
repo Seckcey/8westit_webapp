@@ -387,7 +387,7 @@ layout_header('Updates', $user);
     <?php if ($isAdmin): ?><button type="button" class="btn-sm btn-ghost" id="pr-add">Add rule</button><?php endif; ?>
   </div>
   <p class="muted small">Set which stage each computer is in, which kinds of updates install automatically, and how restarts are handled.
-     A rule for one computer beats a rule for its group, site or client. Without a rule, a computer is in stage <b>Everyone</b>, installs <b>Security and Critical</b> updates automatically, and restarts <b>only if needed, during an allowed install time</b>.</p>
+     A rule for one computer beats a rule for its group, site or client. Without a rule, a computer is in stage <b>Everyone</b>, installs <b>Security and Critical</b> updates automatically, and restarts <b>only if needed, during a maintenance window</b>.</p>
   <div id="pr-list"><div class="upd-skel-rows" aria-hidden="true"><span class="mp-skel"></span><span class="mp-skel"></span><span class="mp-skel"></span></div></div>
 
   <?php if ($isAdmin): ?>
@@ -412,7 +412,8 @@ layout_header('Updates', $user);
       </label>
     </div>
     <div class="rule-editor-row">
-      <label>Restart<select id="pr-reboot"><option value="if_required">Restart only if needed (during install time)</option><option value="never">Never restart (just report)</option><option value="force">Restart any time</option></select></label>
+      <label>Restart<select id="pr-reboot"><option value="if_required">Restart only if needed</option><option value="never">Never restart (just report)</option><option value="force">Restart in a maintenance window</option></select></label>
+      <p class="muted small">Restarts happen only inside a maintenance window, and computers wait if none is set.</p>
       <label>Wait before restart (min)<input type="number" id="pr-grace" class="upd-narrow" value="60" step="1"></label>
       <label class="chk"><input type="checkbox" id="pr-prompt" checked> Give signed-in users a 5-minute warning</label>
     </div>
@@ -493,7 +494,7 @@ layout_header('Updates', $user);
   const STAGE = { canary: 'Test computers', early: 'Early group', broad: 'Everyone', exclude: 'Skip' };
   // a stage Milepost has no name for is shown by its own name and marked, so it never reads as a built-in one
   const stageLbl = (s) => STAGE[s] || (s ? String(s).charAt(0).toUpperCase() + String(s).slice(1).replace(/_/g, ' ') + ' (custom stage)' : '—');
-  const REBOOT = { if_required: 'Restart only if needed', never: 'Never restart', force: 'Restart any time' };
+  const REBOOT = { if_required: 'Restart only if needed', never: 'Never restart', force: 'Restart in a maintenance window' };
   const DOW = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   const CLS = { SecurityUpdates: 'Security', CriticalUpdates: 'Critical', UpdateRollups: 'Rollups', Updates: 'Updates', Drivers: 'Drivers', FeaturePacks: 'Feature' };
   // Stored times are UTC. These only change what is shown: the viewer's own clock beside the stored one.
@@ -556,7 +557,8 @@ layout_header('Updates', $user);
       // Explain why a running plan may not be progressing: it only installs inside an allowed install time.
       if (ro.status === 'running' && !gate.held) {
         let note = '';
-        if (!ro.window_resolvable)   note = 'No allowed install time is set up for this plan, so it cannot install yet';
+        if (ro.restart_waiting > 0) note = ro.restart_waiting + (ro.restart_waiting === 1 ? ' computer is' : ' computers are') + ' waiting for a maintenance window to restart.';
+        else if (!ro.window_resolvable) note = 'No allowed install time is set up for this plan, so it cannot install yet';
         else if (!ro.window_active)  note = 'Waiting for the next allowed install time';
         if (note) progTd.appendChild(el('div', 'muted small', note));
       }
