@@ -22,7 +22,7 @@ Milepost keeps a local record when it cannot queue a verdict (`enqueue_refused`,
 
 ## Second AI check
 
-An MSP can select a separate Supervisor model in 8 West ID. After Milepost records a passing verdict, it selects roughly 10% of those cases using a hash of the tenant and case IDs. The same case always lands in the same group. The Supervisor skips its own cases and requires a recorded planner. Its model must belong to a different provider family from both the current base model and every planner recorded for that case. With an inherited model or an internal legacy connection, the Supervisor continues its deterministic review alone.
+An MSP can select a separate Supervisor model in 8 West ID. After Milepost records a passing verdict, it selects roughly 10% of those cases using a hash of the tenant and case IDs. The same case always lands in the same group. The sampled check requires a recorded planner and uses a different provider family from the current base model and every planner that worked on the case. With an inherited model or an internal legacy connection, the Supervisor continues its deterministic review alone.
 
 The second model reads a capped copy of the sealed log as evidence. It checks whether the work stayed within the authorized task and whether the log verifies the fix. A `needs_person` finding adds the case and ticket to **Second AI check asks a person to look** in the next staff digest. The audit names the provider, model and finding. `consistent` stays in the sample record. A provider failure, spending limit or invalid response leaves a fixed reason code in that record.
 
@@ -39,7 +39,7 @@ Each settings change is recorded independently. If the client has been deleted, 
 
 ## Daily report and settings
 
-An MSP with a Supervisor on its roster gets a plain-text staff report on the first run at or after the configured UTC hour, including on empty days. A paused or stopped member appears as **Supervisor: off**. An MSP without this role receives the `no_supervisor` run result and has no daily mail claim. The report counts cases with intact logs that lacked resolution proof during the past 24 hours. Its staff lists include unresolved holds from earlier days, policy changes, delivered actions and role status, with up to 20 examples per section. AI spend includes unsettled usage at its reserved cost. The Supervisor skips its own cases.
+An MSP with a Supervisor on its roster gets a plain-text staff report on the first run at or after the configured UTC hour, including on empty days. A paused or stopped member appears as **Supervisor: off**. An MSP without this role receives the `no_supervisor` run result and has no daily mail claim. The report counts cases with intact logs that lacked resolution proof during the past 24 hours. Its staff lists include unresolved holds from earlier days, policy changes, delivered actions and role status, with up to 20 examples per section. AI spend includes unsettled usage at its reserved cost. The Supervisor reviews only cases worked by people or this MSP's L1 Technician and lists all other stamped cases, including its own, under **Held for staff** while they await QA.
 
 | `westy_supervisor` setting | Default | Accepted values |
 | --- | --- | --- |

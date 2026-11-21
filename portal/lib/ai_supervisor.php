@@ -8,6 +8,8 @@ require_once __DIR__.'/mailer.php';
 require_once __DIR__.'/isolation.php';
 
 const AI_SUPERVISOR_SAMPLE_PERCENT = 10;
+const AI_SUPERVISOR_L1_STAMP_SQL = "SELECT 1 FROM ai_staff_members m
+    WHERE m.tenant_id=w.tenant_id AND m.id=w.ai_staff_id AND m.role_key='l1_tech'";
 
 function ai_supervisor_config(?array $raw=null):array
 {
@@ -209,7 +211,8 @@ function ai_supervisor_candidates(PDO $pdo,int $memberId,int $hours,?int $now=nu
             WHERE e.tenant_id=w.tenant_id AND e.case_id=CAST(w.id AS BINARY) AND e.kind='verify' AND e.step_key LIKE 'event:%'
             AND e.evidence_sha256 IS NOT NULL ORDER BY e.seq DESC LIMIT 1) AS resolved_at
         FROM westy_alert_workflows w WHERE w.tenant_id=? AND w.remote_state='resolved' AND w.ticket_id>0
-        AND w.log_sealed_seq IS NOT NULL AND w.qa_state IS NULL AND (w.ai_staff_id IS NULL OR w.ai_staff_id<>?)
+        AND w.log_sealed_seq IS NOT NULL AND w.qa_state IS NULL
+        AND (w.ai_staff_id IS NULL OR (w.ai_staff_id<>? AND EXISTS(".AI_SUPERVISOR_L1_STAMP_SQL.")))
         AND NOT EXISTS(SELECT 1 FROM ai_supervisor_reviews r WHERE r.tenant_id=w.tenant_id AND r.case_id=CAST(w.id AS BINARY))
         ) due WHERE (due.resolved_at<=? OR (due.resolved_at IS NULL AND (due.log_sealed_at IS NULL OR due.log_sealed_at<=?)))
         AND (due.supervisor_check_failed_at IS NULL OR (due.last_failure<=?
@@ -231,10 +234,14 @@ function ai_supervisor_case_context(PDO $pdo,array $w,?array $proof):array
         WHERE g.tenant_id=? AND g.id=?",[$job,$job,$w['id'],$w['session_id'],$w['customer_id'],tenant_require(),$w['agent_id']])->fetch(PDO::FETCH_ASSOC);
     return $row?:['client_id'=>null,'action_class'=>null];
 }
-function ai_supervisor_reviewable(?array $w,array $member):bool
+function ai_supervisor_reviewable(PDO $pdo,array $w,array $member,bool $lock):bool
 {
-    return $w && $w['remote_state']==='resolved' && (int)$w['ticket_id']>0 && $w['log_sealed_seq']!==null
-        && $w['qa_state']===null && (int)$w['ai_staff_id']!==(int)$member['id'];
+    if($w['remote_state']!=='resolved' || (int)$w['ticket_id']<=0 || $w['log_sealed_seq']===null
+        || $w['qa_state']!==null || !array_key_exists('ai_staff_id',$w))return false;
+    if($w['ai_staff_id']===null)return true;
+    $tech=ai_staff_member($pdo,'l1_tech',$lock);
+    return $tech && (int)$tech['tenant_id']===(int)$w['tenant_id']
+        && (string)$tech['id']===(string)$w['ai_staff_id'] && (string)$tech['id']!==(string)$member['id'];
 }
 function ai_supervisor_member_active(PDO $pdo,array $member,bool $lock=false):bool
 {
@@ -279,9 +286,9 @@ function ai_supervisor_review(PDO $pdo,string $case,array $member,array $config,
     $sample=null;
     $work=static function()use($pdo,$case,$member,$config,$dry,$now,$tid,$checkFailed,&$sample):?array{
         $w=westy_case_log_case($pdo,$case,!$dry);
-        if(!ai_supervisor_reviewable($w,$member) || tenant_query($pdo,
+        if(!$w || tenant_query($pdo,
             'SELECT 1 FROM ai_supervisor_reviews WHERE tenant_id=? AND case_id=?',[$tid,$case])->fetchColumn())return null;
-        if(!ai_supervisor_member_active($pdo,$member,!$dry))return null;
+        if(!ai_supervisor_member_active($pdo,$member,!$dry) || !ai_supervisor_reviewable($pdo,$w,$member,!$dry))return null;
         $context=['client_id'=>null,'action_class'=>null];
         $resolved=null;
         $firstFailure=$w['supervisor_check_failed_at'];
@@ -564,16 +571,22 @@ function ai_supervisor_digest_data(PDO $pdo,int $hours,?int $now=null):array
             WHERE e.tenant_id=w.tenant_id AND e.case_id=CAST(w.id AS BINARY) AND e.kind='verify' AND e.step_key LIKE 'event:%'
             AND e.evidence_sha256 IS NOT NULL ORDER BY e.seq DESC LIMIT 1) AS proof_at
         FROM westy_alert_workflows w WHERE w.tenant_id=? AND w.remote_state='resolved' AND w.qa_state IS NULL
-        AND w.ticket_id>0 AND w.log_sealed_seq IS NOT NULL AND NOT EXISTS(
-            SELECT 1 FROM ai_staff_members m WHERE m.tenant_id=w.tenant_id AND m.role_key='supervisor' AND m.id=w.ai_staff_id)
+        AND w.ticket_id>0 AND w.log_sealed_seq IS NOT NULL AND (w.ai_staff_id IS NULL OR EXISTS(".AI_SUPERVISOR_L1_STAMP_SQL."))
         AND NOT EXISTS(
             SELECT 1 FROM ai_supervisor_reviews r WHERE r.tenant_id=w.tenant_id AND r.case_id=CAST(w.id AS BINARY))
         ) p WHERE p.proof_at>? AND p.proof_at<=? ORDER BY p.proof_at,p.case_id LIMIT 20",
         [$tid,ai_supervisor_at($now-$hours*3600),$at])->fetchAll(PDO::FETCH_ASSOC);
-    $data['holds']=tenant_query($pdo,"SELECT h.* FROM (SELECT case_id,ticket_id,reason_code,state,
+    $data['holds']=tenant_query($pdo,"WITH holds AS (
+        SELECT r.case_id,r.ticket_id,r.reason_code,r.state,r.updated_at FROM ai_supervisor_reviews r
+        WHERE r.tenant_id=? AND r.state IN ('held','refused') AND r.handled_at IS NULL
+        UNION ALL
+        SELECT w.id,w.ticket_id,'case_owner','held',w.updated_at FROM westy_alert_workflows w
+        WHERE w.tenant_id=? AND w.remote_state='resolved' AND w.qa_state IS NULL AND w.ticket_id>0 AND w.log_sealed_seq IS NOT NULL
+        AND w.ai_staff_id IS NOT NULL AND NOT EXISTS(".AI_SUPERVISOR_L1_STAMP_SQL.")
+        AND NOT EXISTS(SELECT 1 FROM ai_supervisor_reviews r WHERE r.tenant_id=w.tenant_id AND r.case_id=CAST(w.id AS BINARY))
+        ) SELECT h.* FROM (SELECT case_id,ticket_id,reason_code,state,
         COUNT(*) OVER(PARTITION BY state) AS total, ROW_NUMBER() OVER(PARTITION BY state ORDER BY updated_at,case_id) AS rn
-        FROM ai_supervisor_reviews WHERE tenant_id=? AND state IN ('held','refused') AND handled_at IS NULL
-        ) h WHERE h.rn<=20 ORDER BY h.state,h.rn",[$tid])->fetchAll(PDO::FETCH_ASSOC);
+        FROM holds) h WHERE h.rn<=20 ORDER BY h.state,h.rn",[$tid,$tid])->fetchAll(PDO::FETCH_ASSOC);
     try{
         $data['samples']=tenant_query($pdo,"SELECT s.id,s.case_id,r.ticket_id FROM ai_supervisor_samples s
             JOIN ai_supervisor_reviews r ON r.tenant_id=s.tenant_id AND r.case_id=s.case_id
@@ -606,6 +619,7 @@ function ai_supervisor_reason_text(string $code):string
     $label=match($code){
         'checks_passed'=>'Checks passed','log_mismatch'=>'The sealed work log could not be verified',
         'no_ai_resolution'=>'The work log has no AI resolution proof',
+        'case_owner'=>'A technician needs to check who worked on this case',
         'recurrence'=>'The same alert returned','alert_open'=>'The original alert is still open',
         'own_job'=>'An earlier job may have caused the alert','own_patch'=>'A software update or rollback preceded the alert',
         'own_reboot'=>'A restart preceded the alert','agent_update'=>'The device agent was updated',
