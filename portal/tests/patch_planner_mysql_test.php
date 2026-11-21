@@ -79,7 +79,13 @@ $skip(2, $nov, 'client_unavailable');
 $late = strtotime('2026-11-08 00:00:00 UTC');
 $skip(1, $late, 'outside_first_week');
 check(patch_planner_run($p, $late) === 0 && $total() === 0, 'no late plan from the daily run');
-tenant_scope(2, static function () use ($skip, $nov): void { $skip(2, $nov, 'planner_inactive'); });
+// The harness keeps tenant 1 bound. Leave it, run as tenant 2, then bind tenant 1 again.
+$asTenant2 = static function (callable $fn): void {
+    $bound = tenant_bound();
+    tenant_unbind();
+    try { tenant_scope(2, $fn); } finally { if ($bound !== null) tenant_bind($bound); }
+};
+$asTenant2(static function () use ($skip, $nov): void { $skip(2, $nov, 'planner_inactive'); });
 
 check(patch_planner_run($p, $nov) === 1 && patch_planner_run($p, $nov) === 0, 'first eligible run creates one plan and the next creates none');
 $skip(1, $nov, 'already_drafted');
@@ -190,7 +196,7 @@ check(patch_failed_install_metric($p, 1, $pending, $at) === 0, 'older failure do
 $p->prepare("UPDATE patch_rollout_targets SET state='verified',updated_at=? WHERE rollout_id=?")->execute([gmdate('Y-m-d H:i:s', $at), $manual]);
 check(patch_failed_install_metric($p, 1, $pending, $at) === 0, 'a recent successful target does not count');
 $p->prepare("UPDATE patch_rollout_targets SET state='failed',updated_at=? WHERE rollout_id=?")->execute([gmdate('Y-m-d H:i:s', $at), $manual]);
-tenant_scope(2, static function () use ($p, $pending, $at): void {
+$asTenant2(static function () use ($p, $pending, $at): void {
     check(patch_failed_install_metric($p, 1, $pending, $at) === 0, 'another tenant cannot count the device or its rollout');
 });
 // An alert outage during a new install failure must not undo the target transition or fail the cron.
