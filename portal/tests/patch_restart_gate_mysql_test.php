@@ -9,6 +9,8 @@ require_once $root . '/lib/patch.php';
 require_once $root . '/lib/alerts.php';
 require_once $root . '/lib/jobs.php';
 
+// Fresh HTTP requests require tenant 1 to have the house slug in pool mode.
+$p->exec("UPDATE tenants SET slug='8west' WHERE id=1");
 mp_test_execute_sql_file($p, mp_test_migration('2026-07-02_phase3_patch_rollout.sql'));
 $p->exec('ALTER TABLE patch_rollouts ADD tenant_id INT UNSIGNED NOT NULL DEFAULT 1');
 $p->exec('ALTER TABLE agents ADD auth_token_hash CHAR(64) NULL');
