@@ -1,0 +1,278 @@
+<?php
+/** The same review and isolation cases run with two real PDO connections on SQLite and MySQL. */
+declare(strict_types=1);
+if (PHP_SAPI !== 'cli') exit(2);
+require_once __DIR__.'/westy_lessons_fixture.php';
+
+function runbook_seed_lesson(PDO $p, int $tenant, int $client, string $cause, int $successes, array $summaries,
+    int $caseNumber, string $kind = 'recipe', array $attempts = []): int
+{
+    $catalog = $kind === 'recipe' ? 'fix_restart_spooler' : 'fixture_queue_fix';
+    $key = $kind === 'recipe' ? 'svc_running:Spooler' : $catalog;
+    lesson_sql($p, "INSERT INTO westy_lessons(tenant_id,client_id,cause_code,fix_kind,fix_key,catalog_key,script_sha256,
+        verify_outcome,summaries,failed_attempts,successes,first_success_at,last_success_at)
+        VALUES (?,?,?,?,?,?,?,'healed',?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+        [$tenant,$client,$cause,$kind,$key,$catalog,hash('sha256','version one'),json_encode($summaries,JSON_THROW_ON_ERROR),
+         json_encode($attempts,JSON_THROW_ON_ERROR),$successes]);
+    $id = (int)$p->lastInsertId();
+    for ($index = 0; $index < $successes; $index++) {
+        $case = sprintf('abcdef00-0000-4000-8000-%012d', $caseNumber+$index);
+        lesson_sql($p, "INSERT INTO westy_lesson_case_marks(tenant_id,case_id,client_id,cause_code,result,lesson_id)
+            VALUES (?,?,?,?,'lesson',?)", [$tenant,$case,$client,$cause,$id]);
+        lesson_sql($p, "INSERT INTO ai_spend_ledger VALUES (?,?,'planner','openai')", [$tenant,$case]);
+    }
+    return $id;
+}
+
+function runbook_checks(PDO $p, PDO $peer): void
+{
+    $rule = 'svc_running:Spooler';
+    foreach ([31,32] as $tenant) {
+        lesson_sql($p, 'INSERT INTO tenants(id,slug,status) VALUES (?,?,?)', [$tenant,'fixture-'.$tenant,'active']);
+        foreach (['North Practice','East Practice','Other Practice','Fourth Practice'] as $i=>$name) {
+            lesson_sql($p, 'INSERT INTO clients(id,tenant_id,name) VALUES (?,?,?)', [$tenant*100+$i+1,$tenant,$name]);
+        }
+        lesson_sql($p, 'INSERT INTO agents(id,tenant_id,client_id,hostname,display_name) VALUES (?,?,?,?,?)',
+            [$tenant,$tenant,$tenant*100+1,'PX-WORK-17','Lobby Station']);
+        lesson_sql($p, 'INSERT INTO users(id,tenant_id,full_name,username,email) VALUES (?,?,?,?,?)',
+            [$tenant,$tenant,'Avery Example','fixture.operator','dispatch@example.invalid']);
+    }
+    $first = runbook_seed_lesson($p,31,3101,$rule,2,['Check service state.','Zephyr.','Bravo.','Delta.','Echo.','Foxtrot.'],101);
+    $attempt = ['fix_kind'=>'catalog','fix_key'=>'earlier_fix'];
+    $second = runbook_seed_lesson($p,31,3102,$rule,1,['Check service state.','Alpha.'],201,'recipe',[$attempt]);
+    runbook_seed_lesson($p,32,3201,$rule,3,['Other tenant evidence.'],101);
+    $row = static fn($tenant=31, $cause='svc_running:Spooler', $kind='recipe') => lesson_sql($p,
+        'SELECT * FROM westy_runbooks WHERE tenant_id=? AND cause_code=? AND fix_kind=?', [$tenant,$cause,$kind])->fetch(PDO::FETCH_ASSOC);
+    $review = static fn() => tenant_scope(31, static fn() => westy_runbooks_review($p,31));
+    $draft = static fn() => westy_runbooks_draft($p,31);
+    $sources = static fn($id) => array_map('intval',lesson_sql($p,'SELECT lesson_id FROM westy_runbook_sources
+        WHERE tenant_id=31 AND runbook_id=? ORDER BY lesson_id', [$id])->fetchAll(PDO::FETCH_COLUMN));
+    $privacy = ['other practice','PX-WORK-17','Lobby Station','Avery Example','fixture.operator','dispatch@example.invalid',
+        '192.0.2.4','2001:db8::44','https://example.invalid/a','C:\\Profiles\\demo','/srv/example/private','\\\\fileserver\\demo'];
+    s15_reset_ai(['reviewer']);
+    $stub = &$GLOBALS['s15_ai'];
+    $stub['data'] = ['finding'=>'approve','reason_code'=>'accurate'];
+    $draft();
+    $draft();
+    $base = $row();
+    s5_check($base && $base['status']==='draft' && $base['drafted_by']==='milepost-template-v1' && (int)$base['successes']===3
+        && (int)$base['client_count']===2 && $sources($base['id'])===[$first,$second] && count($stub['calls'])===0,
+        'three successes at two clients produce one deterministic draft and two unique source links');
+    s5_check(westy_runbooks_draft($p,32)['draft']===0 && !$row(32), 'three successes at one client cannot borrow another tenant for quorum');
+    s5_check($base['title']==='Print Spooler recovery for Printing needs a check'
+        && str_contains($base['body'], "Confirm first\n- Check service state.\n- Alpha.\n- Bravo.\n- Delta.\n- Echo.")
+        && !str_contains($base['body'],'Foxtrot.') && str_contains($base['body'],"Didn't work\n- catalog earlier_fix")
+        && str_ends_with($base['body'],'Worked 3 times at 2 clients.'), 'template uses the alert title, five ranked checks, failed fixes and counts');
+    s5_check(!westy_runbook_fix_resolves($p,32,$base) && !westy_runbook_fix_resolves($p,31,array_replace($base,['catalog_key'=>'other'])),
+        'read-time resolution checks the owner and the exact recipe catalog identity');
+
+    foreach ($privacy as $n=>$value) {
+        $cause = 'privacy_'.$n;
+        runbook_seed_lesson($p,31,3101,$cause,2,['Private observation '.$value],1000+$n*10);
+        runbook_seed_lesson($p,31,3102,$cause,1,['Observe queue.'],1003+$n*10);
+    }
+    $draft();
+    foreach ($privacy as $n=>$value) {
+        $held = $row(31,'privacy_'.$n);
+        s5_check($held['status']==='refused_scrub' && $held['title']==='Runbook withheld' && $held['body']==='',
+            'privacy hit '.($n+1).' withholds the complete text');
+    }
+    s15_reset_ai();
+    $review();
+    s5_check($row()['status']==='needs_reviewer' && !$stub['calls'],
+        'an inherited base selection and scrub refusals make zero provider calls');
+    s15_reset_ai(['reviewer']);
+    $stub['data'] = ['finding'=>'approve','reason_code'=>'accurate'];
+    $sourceCase = 'abcdef00-0000-4000-8000-000000000201';
+    lesson_sql($p,"INSERT INTO ai_spend_ledger VALUES (31,?,'planner','anthropic')",[$sourceCase]);
+    $draft();
+    $review();
+    s5_check($row()['status']==='needs_reviewer' && !$stub['calls'], 'one matching planner among multiple source providers prevents the paid call');
+    lesson_sql($p,"DELETE FROM ai_spend_ledger WHERE tenant_id=31 AND case_key=? AND provider='anthropic'",[$sourceCase]);
+    lesson_sql($p,"INSERT INTO ai_spend_ledger VALUES (32,?,'planner','anthropic'),(31,?,'reviewer','anthropic'),
+        (31,?,'planner','anthropic')",[$sourceCase,$sourceCase,strtoupper($sourceCase)]);
+    $draft();
+    $observed = [];
+    $stub['during_call'] = static function ($selection,$request) use ($p,$peer,$base,&$observed) {
+        $observed['claim'] = lesson_sql($peer,'SELECT status FROM westy_runbooks WHERE id=?',[$base['id']])->fetchColumn();
+        $observed['competing'] = westy_runbooks_review($peer,31);
+        $observed['transaction'] = $p->inTransaction();
+        $observed['wire'] = json_decode($request['messages'][0]['content'][0]['text'],true,32,JSON_THROW_ON_ERROR);
+        $observed['schema'] = $request['output_config']['format']['schema'];
+        $observed['prompt'] = $request['system'];
+    };
+    $review();
+    unset($stub['during_call']);
+    $approved = $row();
+    s5_check($observed['claim']==='reviewing' && !$observed['transaction'] && array_sum($observed['competing'])===0
+        && count($stub['calls'])===1 && $approved['status']==='approved' && $approved['reason_code']==='accurate'
+        && $approved['approved_by']==='anthropic:claude-sonnet-5-5', 'a committed claim on two connections permits exactly one different-family provider call');
+    s5_check($observed['wire']===['untrusted_data'=>westy_untrusted_fields(['title'=>$base['title'],'body'=>$base['body']])]
+        && $observed['schema']['additionalProperties']===false && $observed['schema']['required']===['finding','reason_code']
+        && $observed['schema']['properties']['reason_code']['enum']===WESTY_RUNBOOK_REASONS
+        && $observed['prompt']===WESTY_RUNBOOK_REVIEW_PROMPT, 'the provider receives the complete draft in untrusted fields and a closed result schema');
+    runbook_seed_lesson($p,31,3103,$rule,1,['Later observation.'],301);
+    $draft();
+    s5_check($row()['body']===$approved['body'] && (int)$row()['successes']===4 && (int)$row()['client_count']===3
+        && $sources($base['id'])===[$first,$second], 'approved wording and its reviewed sources stay fixed as live counts grow');
+    lesson_sql($p,"UPDATE westy_runbooks SET status='withdrawn',withdrawn_by=31,withdrawn_at=CURRENT_TIMESTAMP WHERE id=?",[$base['id']]);
+    $withdrawn = $row();
+    $draft(); $review();
+    s5_check($row()===$withdrawn && count($stub['calls'])===1, 'a withdrawal leaves every stored field intact and prevents another call');
+    lesson_sql($p,'UPDATE westy_runbooks SET allow_again=2 WHERE id=?',[$base['id']]);
+    $draft();
+    s5_check($row()['status']==='withdrawn' && (int)$row()['allow_again']===2, 'only the explicit Allow again value releases a withdrawal');
+    lesson_sql($p,'UPDATE westy_runbooks SET allow_again=1 WHERE id=?',[$base['id']]);
+    $draft();
+    s5_check($row()['status']==='draft' && (int)$row()['allow_again']===0 && $row()['approved_by']===null
+        && str_ends_with($row()['body'],'Worked 4 times at 3 clients.'), 'Allow again consumes the flag and rebuilds from current sources');
+    $stub['http']=503;
+    $review();
+    s5_check($row()['status']==='draft' && $row()['reason_code']===null && count($stub['calls'])===2, 'a provider error returns the row to draft once for the next hour');
+    $stub['http']=200;
+    $stub['data']=['finding'=>'approve','reason_code'=>'accurate','extra'=>'private reply'];
+    $review();
+    s5_check($row()['status']==='draft' && !str_contains(json_encode($row()),'private reply'), 'extra model output cannot be published or stored');
+    $stub['data']=['finding'=>'refuse','reason_code'=>'unsafe_step'];
+    $review();
+    $rejected=$row();
+    lesson_sql($p,'UPDATE westy_lessons SET successes=successes+1 WHERE id=?',[$first]);
+    $draft(); $review();
+    s5_check($rejected['status']==='refused' && $rejected['reason_code']==='unsafe_step' && $rejected['approved_by']===null
+        && $row()===$rejected && count($stub['calls'])===4, 'a refusal persists when the same lesson only gains successes');
+    runbook_seed_lesson($p,31,3104,$rule,1,['New corroboration.'],401);
+    $draft();
+    s5_check($row()['status']==='draft' && count($sources($base['id']))===4, 'a larger source set reopens a refused draft');
+    $stub['during_call']=static function () use ($peer,$base) {
+        lesson_sql($peer,"UPDATE westy_runbooks SET status='withdrawn' WHERE id=?",[$base['id']]);
+    };
+    $review();
+    unset($stub['during_call']);
+    s5_check($row()['status']==='withdrawn', 'withdrawal during an in-flight call wins over the late answer');
+
+    $catKey='fixture_queue_fix';
+    lesson_sql($p,"INSERT INTO scripts(id,tenant_id,body,catalog_key,catalog_revision,catalog_imported_at,version,language,name)
+        VALUES (310,31,'version one',?,?,'2026-01-01 00:00:00',1,'powershell','Queue recovery')",[$catKey,hash('sha256',$catKey)]);
+    $script=lesson_sql($p,'SELECT * FROM scripts WHERE id=310')->fetch(PDO::FETCH_ASSOC);
+    runbook_seed_lesson($p,31,3101,$rule,2,['Inspect queue.'],501,'catalog');
+    runbook_seed_lesson($p,31,3102,$rule,1,['Inspect queue.'],601,'catalog');
+    $draft();
+    s5_check(!$row(31,$rule,'catalog'), 'matching script bytes without current approval cannot draft');
+    lesson_sql($p,"INSERT INTO automation_approval_decisions(id,tenant_id,subject_type,subject_id,fingerprint,decision)
+        VALUES (310,31,'script',310,?,'approved')",[automation_approval_script_fingerprint($script)]);
+    $draft();
+    $stub['data']=['finding'=>'approve','reason_code'=>'accurate'];
+    $review();
+    $cat=$row(31,$rule,'catalog');
+    s5_check($cat['status']==='approved' && $cat['title']==='Queue recovery for Printing needs a check' && westy_runbook_fix_resolves($p,31,$cat),
+        'a current tenant catalog approval and its exact body qualify at draft and read time');
+    $p->exec("UPDATE scripts SET body='version two' WHERE id=310");
+    $revised=lesson_sql($p,'SELECT * FROM scripts WHERE id=310')->fetch(PDO::FETCH_ASSOC);
+    lesson_sql($p,"INSERT INTO automation_approval_decisions(id,tenant_id,subject_type,subject_id,fingerprint,decision)
+        VALUES (311,31,'script',310,?,'approved')",[automation_approval_script_fingerprint($revised)]);
+    $draft();
+    s5_check(!westy_runbook_fix_resolves($p,31,$cat) && $row(31,$rule,'catalog')['status']==='stale',
+        'even an approved replacement body cannot inherit the old runbook');
+    $p->exec("UPDATE scripts SET body='version one' WHERE id=310");
+    $draft(); $review();
+    $p->exec('DELETE FROM scripts WHERE id=310');
+    $draft();
+    s5_check(!westy_runbook_fix_resolves($p,31,$cat) && $row(31,$rule,'catalog')['status']==='stale',
+        'deleting the reviewed script invalidates read-time resolution and the approved row');
+
+    $addMark=static function(int $tenant,int $number,int $client) use ($p,$rule) {
+        lesson_sql($p,"INSERT INTO westy_lesson_case_marks(tenant_id,case_id,client_id,cause_code,result,created_at)
+            VALUES (?,?,?,?,'no_fix',?)",[$tenant,sprintf('01234567-0000-4000-8000-%012d',$number),$client,$rule,'2026-11-0'.$number.' 10:00:00']);
+    };
+    foreach ([31,32] as $tenant) {
+        $addMark($tenant,1,$tenant*100+1); $addMark($tenant,2,$tenant*100+1);
+        $addMark($tenant,3,$tenant===31 ? 3102 : 3201);
+    }
+    $requests=static fn($tid) => lesson_sql($p,'SELECT * FROM westy_recipe_requests WHERE tenant_id=?',[$tid])->fetchAll(PDO::FETCH_ASSOC);
+    s5_check(westy_runbooks_preview($p,31)['recipe_request_groups']===1 && westy_runbooks_preview($p,32)['recipe_request_groups']===0
+        && !$requests(31) && !$requests(32), 'read-only preview counts qualifying groups without writing a request');
+    westy_runbooks_recipe_requests($p,31); westy_runbooks_recipe_requests($p,31); westy_runbooks_recipe_requests($p,32);
+    $request=$requests(31);
+    s5_check(count($request)===1 && (int)$request[0]['cases']===3 && (int)$request[0]['clients']===2 && !$requests(32),
+        'identical no-fix cases remain separate and replay does not duplicate requests');
+    $addMark(31,4,3103); $addMark(32,4,3202);
+    westy_runbooks_recipe_requests($p,31); westy_runbooks_recipe_requests($p,32);
+    $updated=$requests(31)[0];
+    s5_check($request[0]['id']===$updated['id'] && (int)$updated['cases']===4 && (int)$updated['clients']===3
+        && $updated['first_seen_at']==='2026-11-01 10:00:00' && $updated['last_seen_at']==='2026-11-04 10:00:00'
+        && (int)$requests(32)[0]['clients']===2, 'request counts and first/last mark times upsert independently for both tenants');
+    runbook_seed_lesson($p,32,3202,$rule,1,['Tenant B check.'],201);
+    westy_runbooks_draft($p,32);
+    s5_check((int)$row(32)['successes']===4 && (int)$row(32)['client_count']===2
+        && str_contains($row(32)['body'],'Other tenant evidence.') && !str_contains($row(32)['body'],'New corroboration.')
+        && !str_contains($row()['body'],'Tenant B check.'), 'two qualified tenants each retain their own runbook and source text');
+
+    $privacyRow=$row(31,'privacy_0');
+    lesson_sql($p,"UPDATE westy_lessons SET summaries='[]',successes=successes+1 WHERE tenant_id=31 AND cause_code='privacy_0'");
+    $draft();
+    s5_check($row(31,'privacy_0')===$privacyRow, 'removing a name from old sources alone cannot reopen a scrub refusal');
+    runbook_seed_lesson($p,31,3103,'privacy_0',1,['Check current state.'],2001);
+    $draft();
+    s5_check($row(31,'privacy_0')['status']==='draft','a new source allows a scrub refusal to be rebuilt and checked again');
+    $p->exec("UPDATE westy_lessons SET didnt_work_count=successes WHERE tenant_id=31 AND cause_code='privacy_0' AND client_id IN (3101,3102)");
+    $calls=count($stub['calls']);
+    $review();
+    s5_check($row(31,'privacy_0')['status']==='stale' && count($stub['calls'])===$calls,
+        'loss of recallable support between draft and review prevents a paid call');
+    $p->exec("DELETE FROM ai_spend_ledger WHERE tenant_id=32 AND purpose='planner'");
+    tenant_scope(32,static fn()=>westy_runbooks_review($p,32));
+    s5_check($row(32)['status']==='needs_reviewer' && count($stub['calls'])===$calls, 'no source planner history cannot establish independence');
+    for ($i=0; $i<4; $i++) {
+        runbook_seed_lesson($p,31,3101,'budget_'.$i,2,['Verify queue.'],3000+$i*10);
+        runbook_seed_lesson($p,31,3102,'budget_'.$i,1,['Verify queue.'],3002+$i*10);
+    }
+    $draft();
+    $batch=$review();
+    s5_check($batch['approved']===3 && count($stub['calls'])===$calls+3 && westy_runbooks_preview($p,31)['drafts_awaiting_review']===1,
+        'the default hourly budget stops after three calls and leaves the next draft queued');
+}
+
+/** Exercise the actual cron entry point on a read-only connection. Any model selection fails the child. */
+function runbook_cron_preview(string $root): void
+{
+    $file = $root.'/preview.sqlite';
+    $p = new S5Sqlite('sqlite:'.$file);
+    lesson_fixture($p,true);
+    runbook_seed_lesson($p,1,1,'svc_running:Spooler',2,['Check state.'],101);
+    runbook_seed_lesson($p,1,3,'svc_running:Spooler',1,['Check state.'],201);
+    westy_runbooks_draft($p,1);
+    $p = null;
+    mkdir($root.'/cron',0700);
+    $cron = $root.'/cron/westy_lessons.php';
+    $lock = $root.'/lib/westy_diag_lock.php';
+    try {
+        copy(__DIR__.'/../cron/westy_lessons.php',$cron);
+        copy(__DIR__.'/../lib/westy_diag_lock.php',$lock);
+        $boot = $root.'/lib/bootstrap.php';
+        $src = str_replace('function db(): PDO','function unused_fixture_db(): PDO',file_get_contents($boot),$count);
+        if ($count!==1) throw new LogicException('Missing fixture database seam');
+        $dsn = var_export('sqlite:file:'.str_replace('\\','/',$file).'?mode=ro',true);
+        file_put_contents($boot,$src."\nfunction db(): PDO { return new PDO(".$dsn."); }\n");
+        file_put_contents($root.'/lib/ai.php',"<?php throw new LogicException('A dry run reached model selection');");
+        $child=proc_open([PHP_BINARY,$cron,'--dry-run'],[1=>['pipe','w'],2=>['pipe','w']],$pipes);
+        $out=stream_get_contents($pipes[1]); fclose($pipes[1]);
+        $err=stream_get_contents($pipes[2]); fclose($pipes[2]);
+        $exit=proc_close($child);
+        $rows=array_map(static fn($line)=>json_decode($line,true,16,JSON_THROW_ON_ERROR),explode("\n",trim($out)));
+        s5_check($exit===0 && $err==='' && array_column($rows,'tenant_id')===[1,2]
+            && $rows[0]['dry_run']===true && $rows[0]['runbook_groups_to_check']===1 && $rows[0]['drafts_awaiting_review']===1
+            && $rows[0]['recipe_request_groups']===0 && $rows[1]['runbook_groups_to_check']===0,
+            'actual cron dry run reports both tenants on a read-only database without reaching the model');
+    } finally {
+        unlink($cron); unlink($lock); rmdir($root.'/cron'); unlink($file);
+    }
+}
+
+if (realpath($_SERVER['SCRIPT_FILENAME']) === __FILE__) {
+    $dsn = 'sqlite:file:runbooks-'.bin2hex(random_bytes(8)).'?mode=memory&cache=shared';
+    $p = new S5Sqlite($dsn);
+    lesson_fixture($p,true);
+    runbook_checks($p,new S5Sqlite($dsn));
+    runbook_cron_preview($s5Root);
+    echo $s5Checks." runbook SQLite checks passed.\n";
+}

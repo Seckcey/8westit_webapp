@@ -10,77 +10,7 @@ if (!$sqlite && (getenv('CI') !== 'true' || !in_array($host, ['127.0.0.1','local
     fwrite(STDERR, "Lesson tests require an explicitly enabled disposable loopback MySQL database.\n");
     exit(2);
 }
-$s5ExtraFiles = ['automation_approval.php','self_healing.php','westy_lessons.php'];
-require __DIR__.'/westy_case_log_fixture.php';
-require_once $s5Root.'/lib/westy_lessons.php';
-require_once __DIR__.'/sql_file.php';
-
-function lesson_sql(PDO $p, string $sql, array $params = []): PDOStatement
-{
-    $st = $p->prepare($sql);
-    $st->execute($params);
-    return $st;
-}
-
-function lesson_fixture(PDO $p, bool $sqlite): void
-{
-    s5_fixture($p);
-    if ($sqlite) {
-        $p->exec('PRAGMA foreign_keys=ON');
-    } else {
-        $p->exec('ALTER TABLE tenants MODIFY id INT UNSIGNED NOT NULL;
-            ALTER TABLE users MODIFY id INT UNSIGNED NOT NULL;
-            ALTER TABLE clients MODIFY id INT UNSIGNED NOT NULL, MODIFY tenant_id INT UNSIGNED NOT NULL');
-    }
-    $p->exec("CREATE UNIQUE INDEX uq_clients_tenant_id ON clients(tenant_id,id);
-        ALTER TABLE clients ADD name VARCHAR(128);
-        ALTER TABLE users ADD full_name VARCHAR(128);
-        ALTER TABLE users ADD username VARCHAR(64);
-        ALTER TABLE agents ADD hostname VARCHAR(128);
-        ALTER TABLE agents ADD display_name VARCHAR(128);
-        ALTER TABLE automation_runs ADD automation_id INT;
-        ALTER TABLE automation_run_outcomes ADD approval_fingerprint CHAR(64);
-        ALTER TABLE automation_run_outcomes ADD trigger_rule_key VARCHAR(80);
-        UPDATE clients SET name='Example North' WHERE id=1;
-        UPDATE agents SET hostname='WS-SYNTHETIC-01',display_name='Reception Computer' WHERE id=1;
-        UPDATE users SET full_name='Example Technician',username='example.tech' WHERE id=1;
-        INSERT INTO clients(id,tenant_id,suite_customer_id,name) VALUES
-            (2,2,'33333333-3333-4333-8333-333333333333','Example South'),
-            (3,1,'44444444-4444-4444-8444-444444444444','Example East');
-        INSERT INTO agents(id,tenant_id,client_id,hostname,display_name) VALUES
-            (2,2,2,'WS-SYNTHETIC-02','Remote Computer'),(3,1,3,'WS-SYNTHETIC-03','Desk Computer');
-        CREATE TABLE ai_supervisor_reviews(tenant_id INT,case_id CHAR(36),verdict VARCHAR(16),state VARCHAR(20),PRIMARY KEY(tenant_id,case_id));
-        CREATE TABLE ai_supervisor_samples(tenant_id INT,case_id CHAR(36),finding VARCHAR(32),PRIMARY KEY(tenant_id,case_id));
-        CREATE TABLE scripts(id INT PRIMARY KEY,tenant_id INT,body TEXT,catalog_key VARCHAR(64),catalog_revision CHAR(64),
-            catalog_imported_at DATETIME,version INT,language VARCHAR(16));
-        CREATE TABLE automations(id INT PRIMARY KEY,tenant_id INT,script_id INT,name VARCHAR(80));
-        CREATE TABLE automation_v2_policies(automation_id INT PRIMARY KEY,match_rule_key VARCHAR(80),match_metric_key VARCHAR(40),
-            match_instance VARCHAR(64),verification_timeout_min INT,circuit_failure_limit INT,circuit_window_min INT,
-            tenant_hourly_cap INT,eligible_seen_within_min INT)");
-    foreach ([1,2] as $tenant) {
-        foreach ([1 => 'fix_restart_spooler', 2 => 'alternate_reviewed_fix', 3 => null] as $index => $key) {
-            $id = 10 * $tenant + $index;
-            // Two catalog keys deliberately have identical body bytes.
-            lesson_sql($p, 'INSERT INTO scripts VALUES (?,?,?,?,?,?,?,?)', [$id, $tenant, 'synthetic fixture body', $key,
-                $key ? hash('sha256', $key) : null, $key ? '2026-01-01 00:00:00' : null, 1, 'powershell']);
-            lesson_sql($p, 'INSERT INTO automations VALUES (?,?,?,?)', [$id, $tenant, $id, 'Synthetic automation']);
-            lesson_sql($p, "INSERT INTO automation_v2_policies VALUES (?,'svc_running:Spooler','svc_running','Spooler',5,3,60,10,10)", [$id]);
-        }
-    }
-    if (!$sqlite) {
-        $migration = mp_test_migration('2026-11-27_westy_lessons.sql');
-        mp_test_execute_sql_file($p, $migration);
-        mp_test_execute_sql_file($p, $migration);
-        return;
-    }
-    // SQLite exercises the production queries. MySQL above owns the five-table migration and FK contract.
-    $p->exec("CREATE TABLE westy_lessons(id INTEGER PRIMARY KEY AUTOINCREMENT,tenant_id INT NOT NULL,client_id INT NOT NULL,
-        cause_code TEXT,fix_kind TEXT,fix_key TEXT,catalog_key TEXT,script_sha256 TEXT,verify_outcome TEXT,summaries TEXT,
-        failed_attempts TEXT,successes INT DEFAULT 0,didnt_work_count INT DEFAULT 0,first_success_at TEXT,last_success_at TEXT,last_failed_at TEXT,
-        UNIQUE(tenant_id,client_id,cause_code,fix_kind,fix_key),FOREIGN KEY(tenant_id,client_id) REFERENCES clients(tenant_id,id) ON DELETE CASCADE);
-        CREATE TABLE westy_lesson_case_marks(tenant_id INT NOT NULL,case_id TEXT,client_id INT,cause_code TEXT,result TEXT,lesson_id INT,
-        PRIMARY KEY(tenant_id,case_id),FOREIGN KEY(lesson_id) REFERENCES westy_lessons(id) ON DELETE SET NULL)");
-}
+require_once __DIR__.'/westy_lessons_fixture.php';
 
 /** Create the immutable dispatch receipt and let S5 generate the paired action/outcome steps. */
 function lesson_attempt(PDO $p, array $w, int $run, int $scriptId, string $outcome, string $rule, int $when): void
@@ -233,6 +163,12 @@ function lesson_checks(PDO $p, bool $sqlite): void
     $current = lesson_read($p,1,1);
     s5_check($before['summaries'] === $current['summaries'] && $current['last_success_at'] === $before['last_success_at']
         && $current['first_success_at'] === gmdate('Y-m-d H:i:s',$oldSeal) && (int)$current['successes'] === 3, 'out-of-order review cannot replace the newest evidence');
+    westy_runbooks_draft($p,1);
+    $book = lesson_sql($p,'SELECT * FROM westy_runbooks WHERE tenant_id=1 AND cause_code=?',[$rule])->fetch(PDO::FETCH_ASSOC);
+    s5_check($book && $book['status']==='draft' && (int)$book['successes']===4 && (int)$book['client_count']===2
+        && (int)lesson_sql($p,'SELECT COUNT(*) FROM westy_runbook_sources WHERE tenant_id=1 AND runbook_id=?',[$book['id']])->fetchColumn()===2
+        && (int)$p->query('SELECT COUNT(*) FROM westy_runbooks WHERE tenant_id=2')->fetchColumn()===0,
+        'sealed S5 cases flow through the lesson builder into a single two-client runbook for their own MSP');
     $moved = lesson_case($p, 17, 1, 3, $heal);
     $p->exec('UPDATE agents SET client_id=1 WHERE id=3');
     westy_lessons_build($p,1);
@@ -301,6 +237,10 @@ try {
     }
     lesson_fixture($p, $sqlite);
     lesson_checks($p, $sqlite);
+    if (!$sqlite) {
+        require_once __DIR__.'/westy_runbooks_test.php';
+        runbook_checks($p, new PDO($dsn.';dbname='.$schema, $user, $pass, $options));
+    }
     printf("%d lesson checks passed (%s).\n", $s5Checks, $sqlite ? 'SQLite' : 'MySQL');
 } finally {
     if ($createdSchema !== null) $admin->exec('DROP DATABASE '.$createdSchema);

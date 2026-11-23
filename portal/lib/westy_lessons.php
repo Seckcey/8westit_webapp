@@ -30,28 +30,28 @@ function westy_lessons_for_recall(PDO $pdo, int $tenantId, int $clientId, string
     }
 }
 
-/** Render one complete lesson so both positive and negative evidence share the same byte budget. */
+/** A stored newline or heading stays inside its JSON string when the planner reads the array. */
 function westy_lesson_recall_text(array $lesson): string
 {
     $fix = $lesson['fix_kind'] === 'recipe' ? 'recipe '.$lesson['fix_key'] : 'catalog '.$lesson['catalog_key'];
-    $lines = ['Cause: '.$lesson['cause_code'], 'Fix: '.$fix,
-        sprintf('Worked %d times (last on %s).', $lesson['successes'], substr($lesson['last_success_at'], 0, 10))];
-    if ($lesson['didnt_work_count'] > 0) {
-        $lines[] = sprintf('This fix later failed %d times (last on %s).',
-            $lesson['didnt_work_count'], substr($lesson['last_failed_at'], 0, 10));
-    }
     $summaries = json_decode($lesson['summaries'], false, 16, JSON_THROW_ON_ERROR);
     $attempts = json_decode($lesson['failed_attempts'], false, 16, JSON_THROW_ON_ERROR);
     if (!is_array($summaries) || !is_array($attempts)) throw new UnexpectedValueException('Invalid stored lesson lists');
-    foreach ($summaries as $summary) {
-        if (is_string($summary)) $lines[] = 'Summary: '.$summary;
-    }
+    $tried = [];
     foreach ($attempts as $attempt) {
         if (in_array($attempt->fix_kind ?? null, ['recipe', 'catalog'], true) && is_string($attempt->fix_key ?? null)) {
-            $lines[] = 'Tried first without success: '.$attempt->fix_kind.' '.$attempt->fix_key;
+            $tried[] = $attempt->fix_kind.' '.$attempt->fix_key;
         }
     }
-    return implode("\n", $lines)."\n";
+    $json = json_encode([
+        'cause' => $lesson['cause_code'], 'fix' => $fix, 'worked' => (int)$lesson['successes'],
+        'last_success' => substr($lesson['last_success_at'], 0, 10), 'later_failed' => (int)$lesson['didnt_work_count'],
+        'last_failed' => $lesson['last_failed_at'] === null ? null : substr($lesson['last_failed_at'], 0, 10),
+        'summaries' => array_values(array_filter($summaries, 'is_string')), 'tried_without_success' => $tried,
+    ], JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES|JSON_HEX_TAG|JSON_HEX_AMP);
+    // Preserve even a verbatim copy of the heading as data, with just one literal heading on the wire.
+    $heading = trim(WESTY_LESSON_RECALL_SEPARATOR);
+    return str_replace($heading, '\u0056'.substr($heading, 1), $json);
 }
 
 /** Both passes exclude marked cases. A terminal finding can be actionable before QA finishes. */
@@ -135,12 +135,13 @@ function westy_lessons_fix(PDO $pdo, int $tenantId, array $case, int $run, array
 }
 
 /** Names are only used in memory to scrub summaries, once per tenant batch. */
-function westy_lessons_name_patterns(PDO $pdo, int $tenantId): array
+function westy_lessons_name_patterns(PDO $pdo, int $tenantId, bool $includeEmails = false): array
 {
     $names = [];
-    $rows = tenant_query($pdo, 'SELECT hostname,display_name FROM agents WHERE agents.tenant_id=?
-        UNION ALL SELECT name,NULL FROM clients WHERE clients.tenant_id=?
-        UNION ALL SELECT full_name,username FROM users WHERE users.tenant_id=?', array_fill(0, 3, $tenantId), $tenantId);
+    $email = $includeEmails ? 'email' : 'NULL';
+    $rows = tenant_query($pdo, "SELECT hostname,display_name,NULL FROM agents WHERE agents.tenant_id=?
+        UNION ALL SELECT name,NULL,NULL FROM clients WHERE clients.tenant_id=?
+        UNION ALL SELECT full_name,username,$email FROM users WHERE users.tenant_id=?", array_fill(0, 3, $tenantId), $tenantId);
     while ($row = $rows->fetch(PDO::FETCH_NUM)) {
         foreach ($row as $name) {
             $name = trim((string)$name);

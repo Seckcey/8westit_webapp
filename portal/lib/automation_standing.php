@@ -94,13 +94,14 @@ function automation_standing_approval_source(string $personalState, string $kind
 }
 
 /** A locking read uses the caller's transaction. No request, cross-connection or process cache. */
-function automation_standing_read(PDO $pdo, bool $lock = false): ?array
+function automation_standing_read(PDO $pdo, bool $lock = false, ?int $tenantId = null): ?array
 {
     if ($lock && !$pdo->inTransaction()) throw new LogicException('Standing approval requires an open transaction');
     $suffix = $lock && $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite' ? ' FOR SHARE' : '';
     try {
+        $tenantId ??= tenant_require();
         $row = tenant_query($pdo, 'SELECT tenant_id, enabled, max_risk, revision, set_by_user_id, set_at
-            FROM automation_standing_policy WHERE tenant_id=?' . $suffix, [tenant_require()])->fetch(PDO::FETCH_ASSOC);
+            FROM automation_standing_policy WHERE tenant_id=?' . $suffix, [$tenantId], $tenantId)->fetch(PDO::FETCH_ASSOC);
         return $row ?: null;
     } catch (PDOException $error) {
         // A missing table or an unreadable policy supplies no authority. Never continue a lost transaction.

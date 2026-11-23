@@ -1,4 +1,4 @@
-# Westy client lessons
+# Westy client lessons and MSP runbooks
 
 Milepost learns a fix for one client when a resolved case has a sealed work log, the Supervisor passes it, and monitoring records recovery for a reviewed repair. The hourly worker pairs the action and its outcome by automation run ID. Each case can change a lesson once.
 
@@ -22,11 +22,32 @@ An unmatched negative case waits while its review is absent or enqueued. Each re
 
 For an alert, the planner looks up the three most recent eligible lessons for the same MSP, client and exact alert rule. Each lesson shows the reviewed fix, success count and date, any later failures, the stored summaries and the fixes tried first without success. Standalone sessions use prior case history only.
 
-Lessons follow the prior cases in the planner’s untrusted history field. Prior cases have first use of the 32 KiB recall budget. A lesson appears only when its complete entry fits. The planner’s existing field limit can shorten the history further before it reaches the model.
+Lessons follow the prior cases in the planner’s untrusted history field as a JSON array. Each lesson has its own object. Newlines and a copy of the heading inside a summary stay inside its string. Prior cases have first use of the 32 KiB recall budget. The worker drops whole lessons from the end until the array fits. The planner’s existing field limit can shorten the history further before it reaches the model.
 
 ## Runbook records
 
-The migration also creates the MSP's runbook, source and recipe-request tables. The L1 worker populates lessons and case marks. Runbook states reserved by the schema are `draft`, `refused_scrub` (privacy check), `needs_reviewer`, `reviewing`, `approved`, `refused`, `withdrawn` and `stale` (fix changed or unavailable). A source link binds both the runbook and its lesson to the same MSP.
+A runbook qualifies when one MSP has at least three successes at two or more distinct clients for the same cause and reviewed fix. Only recallable lessons contribute. A recipe must still map to its recorded catalog key. A catalog script must belong to this MSP, have current approval under the normal approval policy, and match the recorded body SHA-256. A changed version needs qualifying evidence of its own.
+
+Milepost writes the title and body from a fixed template. It uses the alert's display title, up to five checks ranked by the number of source lessons that mention them, the reviewed fix name and key, monitoring verification, prior failed fixes, and the success and client counts. If the failed-fix list fills the reviewer’s field budget, the text gives the count of additional fixes. Each source link identifies a lesson in the same MSP.
+
+The worker scrubs the assembled text again and checks it against the MSP’s client names, computer hostnames and display names, staff names, usernames and emails, and address, URL and path patterns. A privacy hit withholds the entire title and body before a reviewer can see them.
+
+| Status | Meaning |
+| --- | --- |
+| `draft` | The template is ready for review. A provider failure or invalid reply returns the draft to the hourly queue. |
+| `refused_scrub` | The privacy check withheld the text. A larger source set is needed to try again. |
+| `needs_reviewer` | The MSP needs a configured reviewer whose family can be checked against the recorded source planners. The next hourly pass checks again. |
+| `reviewing` | A worker committed a claim before contacting the provider. A crash with an unknown result leaves this claim in place to prevent a second charge. |
+| `approved` | The review succeeded. The row records the provider, model and reason code. Its wording and reviewed sources stay fixed while its live counts update. |
+| `refused` | The reviewer returned a refusal code. More successes on the same source lessons do not trigger another call. |
+| `withdrawn` | The worker leaves the row alone. An administrator’s Allow again decision permits a fresh draft when the evidence qualifies. |
+| `stale` | The recorded fix stopped resolving, or an unapproved draft lost its qualifying evidence. A qualifying replacement must pass a fresh review. |
+
+The reviewer sees the complete scrubbed title and body in untrusted fields. It can approve or refuse using one fixed reason code. Its reply cannot edit the template. Milepost compares the reviewer’s family with every recorded planner provider joined through the runbook’s source lessons and their case marks. A matching family, an unrecognized family, or an empty planner history defers review.
+
+Only the review stage can incur a model charge. Each hourly pass attempts at most three provider calls per MSP. A provider error can result in a new attempt in a later hour. The review uses the MSP’s model connection and has no single diagnostic session. The existing AI staff wrapper therefore creates no per-case spend reservation for this call. The worker writes the final decision only while it owns the original claim, so an intervening withdrawal takes effect immediately.
+
+Three `no_fix` cases at two or more clients with the same cause create one recipe request for that MSP. Later cases update its counts and first and last mark times. A request records a need for a reviewed fix and takes no action on a computer.
 
 ## Hourly job
 
@@ -38,4 +59,6 @@ Install this entry in the system crontab for Milepost.
 17 * * * * eightwest-milepost /usr/bin/php /srv/8west/apps/milepost/current/cron/westy_lessons.php >> /srv/8west/logs/milepost/westy_lessons.log 2>&1
 ```
 
-Run `php /srv/8west/apps/milepost/current/cron/westy_lessons.php --dry-run` as the runtime user to see counts of passed candidates, possible failure cases and expired lessons for each active tenant. The preview writes no rows or heartbeat. A candidate can appear in both lists when a successful repair followed an earlier failed attempt. The scheduled run writes its heartbeat under `westy_lessons` with a 3,600-second interval.
+Run `php /srv/8west/apps/milepost/current/cron/westy_lessons.php --dry-run` as the runtime user to see current counts of passed candidates, possible failure cases, expired lessons, runbook groups to check, drafts waiting for review and qualifying recipe-request groups. The preview uses the existing stored evidence, makes no model calls and writes no rows or heartbeat. A case can appear in both candidate lists when a successful repair followed an earlier failed attempt.
+
+The scheduled run holds the existing per-MSP lock while it builds lessons, records failures, expires old lessons, drafts runbooks, reviews them and updates recipe requests, in that order. It writes its heartbeat under `westy_lessons` with a 3,600-second interval.

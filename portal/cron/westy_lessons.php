@@ -12,7 +12,7 @@ if (!$dry) {
     require_once __DIR__.'/../lib/cron_heartbeat.php';
     $mpHeartbeat = cron_heartbeat_start('westy_lessons', 3600);
 }
-require_once __DIR__.'/../lib/westy_lessons.php';
+require_once __DIR__.'/../lib/westy_runbooks.php';
 require_once __DIR__.'/../lib/westy_diag_lock.php';
 try {
     $pdo = db();
@@ -25,13 +25,16 @@ try {
         }
         try {
             if ($dry) {
-                $counts = westy_lessons_preview($pdo, $tenantId);
+                $counts = westy_lessons_preview($pdo, $tenantId) + westy_runbooks_preview($pdo, $tenantId);
             } else {
                 $counts = [
                     'passed_case_marks' => westy_lessons_build($pdo, $tenantId),
                     'failed_notes' => westy_lessons_fail_notes($pdo, $tenantId),
                     'expired_lessons' => westy_lessons_retention($pdo, $tenantId),
                 ];
+                $counts['runbooks'] = westy_runbooks_draft($pdo, $tenantId);
+                $counts['runbook_reviews'] = westy_runbooks_review($pdo, $tenantId);
+                $counts['recipe_request_groups'] = westy_runbooks_recipe_requests($pdo, $tenantId);
             }
             echo json_encode(['tenant_id' => $tenantId, 'dry_run' => $dry] + $counts, JSON_THROW_ON_ERROR).PHP_EOL;
         } finally {
