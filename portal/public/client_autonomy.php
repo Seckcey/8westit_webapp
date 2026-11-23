@@ -74,7 +74,7 @@ layout_header('Autonomy',$user);
 <?= client_dashboard_lead($user, $client, 'client_autonomy.php?id=' . $clientId) ?>
 <?php mp_page_head('Autonomy', [
     'summary' => 'Choose how much Westy may do for this client without a person approving each action.',
-    'actions' => static function () use ($user): void { echo mp_help_link($user, 'mp-autonomy'); },
+    'actions' => mp_help_link_action(mp_help_link($user, 'mp-autonomy')),
 ]); ?>
 <?php if($error): ?><div class="alert" role="alert"><?= e($error) ?></div><?php endif; ?>
 <?php if($flash): ?><div class="alert alert-ok" role="status"><?= e($flash[1]) ?></div><?php endif; ?>

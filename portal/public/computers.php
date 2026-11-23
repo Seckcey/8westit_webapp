@@ -128,7 +128,7 @@ layout_header('All computers', $user);
 <div class="cl-page" data-computer-list>
 <?php /* The shared page head; its line counts the list (with live numbers and links), so it is a note. */
       mp_page_head('All computers', [
-    'actions' => static function () use ($user): void { echo mp_help_link($user, 'mp-find-computer'); },
+    'actions' => mp_help_link_action(mp_help_link($user, 'mp-find-computer')),
     'note' => static function () use ($total, $online, $offline, $alertCountsReady, $withAlerts): void { ?>
     <?php if ($total > 0): ?>
     <p class="cl-summary"><?= (int)$total ?> <?= $total === 1 ? 'computer' : 'computers' ?>.

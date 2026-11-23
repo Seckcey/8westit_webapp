@@ -434,17 +434,18 @@ $pausedWhat = (!$schedGateOn && !$eventGateOn) ? 'Scheduled tasks and alert-trig
     : (!$schedGateOn ? 'Scheduled tasks are' : (!$eventGateOn ? 'Alert-triggered fixes are' : ''));
 
 layout_header('Scripts and fixes', $user);
+$helpLink = mp_help_link($user, 'mp-scripts-and-fixes');
 ?>
 <link rel="stylesheet" href="assets/css/fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet5">
 <?php mp_page_head('Scripts and fixes', [
     'summary' => 'Fixes Milepost runs for you, on a timer or when an alert opens.',
-    'actions' => static function () use ($isAdmin, $user): void { ?>
+    'actions' => ($isAdmin || $helpLink !== '') ? static function () use ($isAdmin, $helpLink): void { ?>
     <?php if ($isAdmin): ?>
     <a class="btn-ghost" href="automation.php?new=schedule#sec-sched" data-open="sec-sched" data-new="sc">New scheduled task</a>
     <a class="btn-ghost" href="automation.php?new=fix#sec-auto" data-open="sec-auto" data-new="au">New alert-triggered fix</a>
     <?php endif; ?>
-    <?= mp_help_link($user, 'mp-scripts-and-fixes') ?>
-<?php },
+    <?= $helpLink ?>
+<?php } : null,
 ]); ?>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 <?php if ($pausedWhat !== ''): ?>

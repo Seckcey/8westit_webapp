@@ -197,7 +197,7 @@ layout_header('Westy Troubleshooting', $user);
 ?>
 <?php mp_page_head('Westy Troubleshooting', [
     'crumbs' => [['Westy', 'westy.php']],
-    'actions' => static function () use ($user): void { echo mp_help_link($user, 'mp-westy-troubleshoot'); },
+    'actions' => mp_help_link_action(mp_help_link($user, 'mp-westy-troubleshoot')),
     'summary' => $workflowMode
         ? 'Westy opens or claims the Safeharbor ticket, checks this computer, and asks you to approve proposed changes. Fresh monitoring must confirm recovery before the ticket closes. Coastmark handles reviewed billing.'
         : 'Describe the problem, pick a computer, and Westy works the loop with you — form a hypothesis, run a probe, read the result, repeat — up to 8 diagnostic steps, then a plain-English report. Supported Windows computers first receive OS, update and hardware checks; these preparation steps do not consume the diagnostic budget. Reviewed checks and ordinary task actions follow your permission level and workspace settings. Dangerous, disruptive or unknown actions show their exact script for approval.',

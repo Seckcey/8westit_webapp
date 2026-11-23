@@ -62,6 +62,13 @@ function mp_help_link(array $user, string $articleId): string
     return '<a class="mp-help-link" href="'.e($row['href']).'" aria-label="'.$label.'" title="'.$label.'">?</a>';
 }
 
+/** Adapt the output of mp_help_link() for a page where the guide is the only header action. */
+function mp_help_link_action(string $helpLink): ?Closure
+{
+    if ($helpLink === '') return null;
+    return static function () use ($helpLink): void { echo $helpLink; };
+}
+
 function mp_help_inline(string $text): string
 {
     return preg_replace_callback('/\*\*([^*]+)\*\*|`([^`]+)`/u',

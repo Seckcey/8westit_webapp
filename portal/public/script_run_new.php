@@ -69,7 +69,7 @@ try {
 catch (InvalidArgumentException|ScriptRunRefused $e) { http_response_code(409); $error=$e->getMessage(); }
 catch (ScriptRunUnavailable $e) { http_response_code(503); $error=$e->getMessage(); }
 catch (Throwable $e) { http_response_code(503); $error='Could not load this review. Try again; no new run was created.'; }
-$headActions = static function () use ($user): void { echo mp_help_link($user, 'mp-run-script'); };
+$headActions = mp_help_link_action(mp_help_link($user, 'mp-run-script'));
 script_run_web_head($review ? 'Review your run' : 'Choose computers', $user, 'Run an approved saved script on computers belonging to one client.', actions: $headActions, allowApiRequests: true);
 $csrf = csrf_token();
 ?>

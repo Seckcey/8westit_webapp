@@ -402,7 +402,7 @@ layout_header('Automation Approvals', $user, false, true);
 <link rel="stylesheet" href="assets/css/approvals.css?v=<?= e(MP_ASSET_VER) ?>-approvals4">
 <?php $pageHead = [
     'crumbs' => [['Scripts and fixes', 'automation.php']],
-    'actions' => static function () use ($user): void { echo mp_help_link($user, 'mp-approvals'); },
+    'actions' => mp_help_link_action(mp_help_link($user, 'mp-approvals')),
     'summary' => 'Nothing runs by itself until someone approves the exact version shown here. Approving does not turn anything on.',
 ];
 if ($policyChoice !== 'off') $pageHead['summary'] = 'Review your scripts and fixes. You can turn an approved fix on from Scripts and fixes.';

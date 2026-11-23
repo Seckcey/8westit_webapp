@@ -26,17 +26,18 @@ layout_header('Alerts', $user);
 <div class="alerts-page alerts-triage">
 <?php
 $platformSettings = mp_settings_platform($user);
+$helpLink = mp_help_link($user, 'mp-work-alert');
 // The line under the title is rewritten by the script below as the list loads, so it keeps its id.
 mp_page_head('Alerts', [
     'note' => function () use ($clientFilter): void { ?><p id="alert-triage-summary" class="page-sub">See what needs a look and who is reviewing it.</p><?php
         echo mp_client_filter_chip($clientFilter, 'alerts.php', [], false); },
-    'actions' => function () use ($isAdmin, $platformSettings, $user): void { ?>
+    'actions' => ($isAdmin || $platformSettings || $helpLink !== '') ? function () use ($isAdmin, $platformSettings, $helpLink): void { ?>
   <div class="alerts-head-actions">
   <?php if ($isAdmin): ?><button type="button" id="alert-settings-open" class="btn btn-ghost">Rules and quiet hours</button><?php endif; ?>
   <?php if ($platformSettings): ?><a class="btn-sm btn-ghost" href="email_test.php">Email delivery</a><?php endif; ?>
-  <?= mp_help_link($user, 'mp-work-alert') ?>
+  <?= $helpLink ?>
   </div>
-<?php }]); ?>
+<?php } : null]); ?>
 <?php if ($isAdmin): ?>
   <div class="seg alerts-settings-tabs" id="section-tabs" role="group" aria-label="Alert settings views" hidden>
     <button type="button" class="seg-btn is-on" data-section="alerts" aria-pressed="true">Alerts</button>
