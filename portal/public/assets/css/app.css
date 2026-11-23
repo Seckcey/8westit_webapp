@@ -1156,6 +1156,9 @@ svg.nm-svg[data-nm-editable="1"] a.nm-node:active{cursor:grabbing}
 #westy-panel .westy-card-actions { display: flex; gap: 8px; margin-top: 10px; }
 #westy-panel .westy-diagram-svg { margin: 8px 0 4px; }
 #westy-panel .westy-card-link { display: inline-block; margin-top: 8px; font-weight: 600; }
+#westy-panel .westy-help-sources { margin-top: 8px; white-space: normal; }
+#westy-panel .westy-help-sources ul { margin: 0; padding-inline-start: 1.3em; }
+#westy-panel .westy-help-sources .westy-card-link { margin-top: 0; }
 /* Westy's map legend: the page legend's own classes, a little tighter for the chat panel. */
 #westy-panel .westy-map-legend { margin-top: 8px; }
 #westy-panel .westy-map-legend .nm-legend-list { gap: 6px 14px; }

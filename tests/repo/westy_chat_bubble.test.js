@@ -21,6 +21,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert');
+const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -32,6 +33,15 @@ const LIB = read('portal/lib/westy.php');
 const JS = read('portal/public/assets/js/westy.js');
 const RENDER = read('portal/lib/render.php');
 const BOOTSTRAP = read('portal/lib/bootstrap.php');
+
+test('Help searches the current message and keeps the grammar-limited provider schema intact', () => {
+  assert.match(EP, /mp_help_westy_matches\(\$user, \$msg\)/);
+  const schema = LIB.replace(/\r\n/g, '\n').match(/^function westy_chat_schema\(\): array\n\{[\s\S]*?^\}/m);
+  assert.ok(schema, 'find the complete schema function through its closing brace');
+  // Source on reviewed M4 (c5358037), with LF line endings on every checkout.
+  assert.equal(createHash('sha256').update(schema[0]).digest('hex'),
+    '5a800ce359c1297a545df6aee173682a5c1ae470f13b3859802d085c447ab911');
+});
 
 test('endpoint discipline: auth, POST-only, CSRF, internal roles, gate before provider', () => {
   assert.match(EP, /current_user\(\)/, 'session auth required');

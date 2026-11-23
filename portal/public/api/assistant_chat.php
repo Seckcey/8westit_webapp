@@ -17,13 +17,14 @@
  * Access + cost discipline mirrors assistant_action.php: internal roles only; ai_enabled required;
  * the Assistant's version-bound approval gate runs BEFORE validation/rate-limit so an unapproved
  * assistant configuration never invokes a provider; chat exchanges count toward the same per-user
- * sliding-window budget as generate/analyze; the audit row records lengths only — never the message
- * body (usage is visible without storing content).
+ * sliding-window budget as generate/analyze. The usage audit counts attached guides and records the
+ * lengths of the message and reply without storing their text.
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../../lib/auth.php';    // current_user()/csrf_check() live here (api/ is TWO levels below portal/)
 require_once __DIR__ . '/../../lib/ai.php';
 require_once __DIR__ . '/../../lib/westy.php';
+require_once __DIR__ . '/../../lib/help_westy.php';
 require_once __DIR__ . '/../../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../../lib/westy_failure.php';
 enforce_https();
@@ -178,6 +179,11 @@ $sys = westy_chat_system_prompt() . westy_drafts_grounding($inv);
 // device data only to the user turn.
 $sys .= $networkSystem ?? '';
 $userTurn .= $networkBlock ?? '';
+$matches = mp_help_westy_matches($user, $msg);
+if ($matches) {
+    $sys .= mp_help_westy_rules();
+    $userTurn .= "\n\n".mp_help_westy_block($matches);
+}
 $selection = ai_resolve_selection([]);
 $provider = (string)$selection['provider'];
 $model = (string)$selection['model'];
@@ -326,8 +332,9 @@ if (is_array($rawProp)) {
     }
 }
 
-// Bounded audit: lengths + proposal metadata only, never the message body.
+// Bounded usage audit: lengths, guide count and provider, tool and proposal metadata.
 audit($uid, null, 'assistant_chat', 'msg_len=' . mb_strlen($msg) . ' reply_len=' . mb_strlen($reply)
+    . ' help=' . count($matches)
     . ' provider_health=' . $healthState
     . ($proposalOut !== null ? ' proposal=' . (string)$proposalOut['kind'] . ' approvable=' . (!empty($proposalOut['approvable']) ? '1' : '0') : '')
     . ($networkTool !== 'none' ? ' tool=get_network_topology result=' . $networkTool : '')
@@ -349,4 +356,5 @@ if (($r['data']['action'] ?? null) !== null) {
     $changed = $setting['changed'];
     if ($changed) $proposalOut = null;
 }
-json_out(['ok' => true, 'reply' => $reply, 'proposal' => $proposalOut, 'diagram' => $networkDiagram, 'settings_saved' => $changed]);
+json_out(['ok' => true, 'reply' => $reply, 'proposal' => $proposalOut, 'diagram' => $networkDiagram,
+    'settings_saved' => $changed, 'help_sources' => mp_help_westy_sources($matches)]);

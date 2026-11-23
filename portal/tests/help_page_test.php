@@ -14,33 +14,6 @@ function help_check(bool $ok, string $label): void
     $checks++;
 }
 
-function help_test_row(string $id, string $app, array $audiences, int $order, array $changes = []): array
-{
-    return $changes + [
-        'id' => $id, 'app' => $app, 'audience' => $audiences, 'order' => $order, 'legacy_guide' => false,
-        'title' => 'Guide '.$id, 'summary' => 'Summary for '.$id.'.', 'anchor' => 'anchor-'.$id,
-        'keywords' => ['private-keyword-marker'], 'ui_labels' => ['private-ui-marker'], 'related' => [],
-        'audience_label' => 'private-audience-marker', 'application' => null,
-        'approval' => ['approved_by' => 'opus-5.5', 'verdict' => 'drafted_by gpt-6.2-astra'],
-        'last_verified' => ['date' => '2026-11-23', 'commit' => '123abcd'],
-        'body' => ['format' => 'text', 'text' => 'Read **Help** for `details`.'],
-    ];
-}
-
-function help_test_install(string $root, string $name, array $articles): void
-{
-    $file = $name.'-index.json';
-    $version = '1.0.0';
-    $index = ['format' => '8west-help-index-v1', 'index' => $name, 'version' => $version, 'articles' => $articles];
-    $bytes = json_encode($index, JSON_THROW_ON_ERROR)."\n";
-    $manifest = ['format' => '8west-help-manifest-v1', 'index' => $name, 'version' => $version,
-        'files' => [$file => ['sha256' => hash('sha256', $bytes), 'bytes' => strlen($bytes)]],
-        'hash_format' => 'SHA-256 of the exact LF file bytes'];
-    file_put_contents($root.'/'.$name.'/'.$file, $bytes);
-    file_put_contents($root.'/'.$name.'/help-manifest.json', json_encode($manifest, JSON_THROW_ON_ERROR)."\n");
-    help_catalog_use_dir($root);
-}
-
 function help_test_request(string $dir, string $role, string $method = 'GET', array $post = [], array $get = [], array $files = [], bool $votesTable = false): array
 {
     [$status, $html, $log] = help_fixture_request($dir, 'help.php', compact('role', 'method', 'post', 'get', 'files', 'votesTable'));
