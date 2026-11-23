@@ -82,6 +82,8 @@ jobs:
       - name: PHP tests (no database, or SQLite)
         run: |
           php portal/tests/help_catalog_test.php
+          php portal/tests/help_page_test.php
+          php portal/tests/help_drift_test.php
           php portal/tests/immutable_delivery_test.php
           php portal/tests/sql_file_test.php
           php portal/tests/cron_heartbeat_test.php

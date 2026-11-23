@@ -76,6 +76,7 @@ function mp_screens(): array
         // The rail's last items.
         ['tenants.php', 'rail', '', 'Platform operations', 'house', 'tenants', 'msp tenancy'],
         ['account.php', 'rail', '', 'My preferences', 'all', 'person', 'settings account password profile milepost', 'nav-settings'],
+        ['help.php', 'rail', '', 'Help', 'staff', 'help', 'help guides how to'],
 
         // Offered by search only.
         ['deploy.php', 'search', 'clients.php', 'Add computer', 'all', '', 'add a computer install setup link deploy'],

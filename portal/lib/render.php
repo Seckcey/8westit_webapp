@@ -176,6 +176,7 @@ function mp_nav_icon(string $name): string
         'brand'     => '<rect x="3.5" y="4.5" width="17" height="15" rx="3"/><circle cx="9" cy="10" r="1.8"/><path d="m5 17.5 4.5-4.5 3 3 2.5-2.5 4 4"/>',
         'tune'      => '<path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/>',
         'person'    => '<circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c.8-3.8 3.5-5.5 7-5.5s6.2 1.7 7 5.5"/>',
+        'help'      => '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 0 1 5 .3c0 1.9-2.5 2.1-2.5 4.2M12 16.5h.01"/>',
         'search'    => '<circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/>',
         'keys'      => '<rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M9.5 10h.01M13 10h.01M16.5 10h.01M8 14.5h8"/>',
     ];

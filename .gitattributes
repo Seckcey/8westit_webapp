@@ -41,7 +41,7 @@ portal/db/migrations/2026-10-07_agent_update_policy.sql text eol=lf
 portal/public/assets/w365/**             -text
 
 # The help manifests hash the exact release bytes, including line endings.
-portal/help/**/*.json -text
+portal/resources/help/**/*.json -text
 tools/help/sync-help-catalog.sh text eol=lf
 
 # S11: shared byte for byte with Safeharbor and pinned by hash; Git must not rewrite its line endings.

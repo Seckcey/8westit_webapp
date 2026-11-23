@@ -3,7 +3,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/../lib/help_catalog.php';
 
-const CATALOG_DIR = __DIR__.'/../help';
+const CATALOG_DIR = __DIR__.'/../resources/help';
 const CATALOG_VERSION = '0.2.0';
 // The release files do not embed a source SHA. These manifest pins identify its exact dist/ bytes.
 const CATALOG_SOURCE_COMMIT = 'cd1e429c778096154bfd7f7eae1e7ce55e761658';

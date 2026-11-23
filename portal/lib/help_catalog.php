@@ -29,7 +29,7 @@ final class HelpCatalog {
 
     public static function index(string $index): array {
         self::expect(isset(self::AUDIENCES[$index]));
-        return self::$cached[$index] ??= self::load($index, self::$root ?? __DIR__.'/../help');
+        return self::$cached[$index] ??= self::load($index, self::$root ?? __DIR__.'/../resources/help');
     }
 
     /** Select a catalog root for hermetic tests and the release sync. */

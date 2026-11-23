@@ -1,10 +1,12 @@
 # Milepost help catalog
 
 Milepost keeps one index and one `help-manifest.json` in each of
-`portal/help/customer/` and `portal/help/staff/`. The
+`portal/resources/help/customer/` and `portal/resources/help/staff/`. The
 `v0.2.0` release contains 37 customer articles and an empty staff index. Both directories sit
-outside the web root. Staff articles are never served to customers. Staff-facing code
-must select articles for the signed-in person's role before rendering or searching them.
+outside the web root and ship with the portal. The staff Help page filters Milepost and
+Safeharbor desk guides by the signed-in person's role. It also includes every non-legacy
+customer guide so staff can help clients. Search uses the same set. Only signed-in
+technicians and administrators can open the page. Customer sessions never receive staff articles.
 The release comes from the [8 West help catalog](https://github.com/Seckcey/8_west_help_catalog).
 
 ## Sync a release

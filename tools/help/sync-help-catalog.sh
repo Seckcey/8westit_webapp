@@ -20,7 +20,7 @@ done
 [[ -n $tag ]] || usage
 
 portal=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../portal" && pwd -P)
-work=$(mktemp -d -- "$portal/.help-catalog.XXXXXXXX")
+work=$(mktemp -d -- "$portal/resources/.help-catalog.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 stage="$work/help"
@@ -91,7 +91,7 @@ if [[ -n $sha ]]; then
 fi
 
 # Publish the parent directory in one operation. Never remove the live copy to make room.
-"$python" - "$stage" "$portal/help" <<'PY'
+"$python" - "$stage" "$portal/resources/help" <<'PY'
 import ctypes
 import os
 from pathlib import Path
