@@ -18,6 +18,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { copyPageHelp } from './help_browser_fixture.mjs';
 
 const require = createRequire(import.meta.url);
 let chromium;
@@ -273,6 +274,7 @@ async function nextPoll(fixture) {
 try {
   await mkdir(path.join(fixtureRoot,'portal','lib'),{recursive:true});
   await mkdir(path.join(fixtureRoot,'portal','public'),{recursive:true});
+  await copyPageHelp(PORTAL, path.join(fixtureRoot, 'portal'));
   await mkdir(SCREENSHOTS,{recursive:true});
   await writeFile(path.join(fixtureRoot,'portal','lib','render.php'),phpShell);
   await writeFile(path.join(fixtureRoot,'portal','lib','tenancy.php'),'<?php');
@@ -323,8 +325,10 @@ try {
   check('an unavailable alert does not render a device or troubleshooting controls',unknownAlert==='Alert not found.');
   check('an unknown session stops before its work log is rendered',renderPage('session=999')==='Session not found.');
   // Westy's row of tabs (mp_tab_family('westy')): each page marked as itself, the Alert queue only while one is open to this person.
+  const troubleshooting = renderPage('');
+  check('Westy Troubleshooting links to its guide for a technician', troubleshooting.includes('href="help.php#mp-westy-troubleshoot"'));
   check('Westy Troubleshooting draws Westy\'s row, marked as itself, with no Alert queue when none is open',
-    renderPage('').includes('<nav class="seg mp-tabs" aria-label="Westy"><a class="seg-btn" href="westy.php">Overview</a><a class="seg-btn is-on" href="westy_diag.php" aria-current="page">Troubleshooting</a></nav>'));
+    troubleshooting.includes('<nav class="seg mp-tabs" aria-label="Westy"><a class="seg-btn" href="westy.php">Overview</a><a class="seg-btn is-on" href="westy_diag.php" aria-current="page">Troubleshooting</a></nav>'));
   check('and the Alert queue tab while one is open to this person',
     renderPage('fixture_queue_open=1').includes('<a class="seg-btn is-on" href="westy_diag.php" aria-current="page">Troubleshooting</a><a class="seg-btn" href="westy_queue.php?id=11111111-1111-4111-8111-111111111111">Alert queue</a></nav>'));
   check('the Westy hub draws the same row, on Overview (the real queue lib finds no queue here)',

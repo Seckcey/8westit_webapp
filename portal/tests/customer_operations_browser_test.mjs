@@ -82,6 +82,7 @@ function ai_assistant_approval_state():array{return ['state'=>'stale','source'=>
 try {
   await mkdir(path.join(root,'lib')); await mkdir(path.join(root,'public')); await mkdir(shots,{recursive:true});
   await cp(path.join(portal,'lib'),path.join(root,'lib'),{recursive:true});
+  await cp(path.join(portal,'resources','help'),path.join(root,'resources','help'),{recursive:true});
   await writeFile(path.join(root,'lib','fixture.php'),fixture);
   for(const name of ['render','bootstrap','tenancy','managed_customer','onboarding','westy_diag_driver']) await writeFile(path.join(root,'lib',name+'.php'),"<?php require_once __DIR__.'/fixture.php';");
   for(const name of ['customer_monitoring','deploy','setup_status','westy_settings']) await copyFile(path.join(portal,'public',name+'.php'),path.join(root,'public',name+'.php'));

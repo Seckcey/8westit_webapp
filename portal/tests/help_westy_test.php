@@ -109,6 +109,23 @@ try {
     wa_check($answer['help_sources'] === $techSources && $GLOBALS['wa_prompts'][0]['user'] === $question."\n\n".$techBlock
         && str_contains($auditDetail(), ' help=1 '), 'request role cannot add an admin guide to a tech turn or its sources');
 
+    $rankingQuery = 'recover stalled spooler locally today';
+    $rankingRows = [];
+    for ($i = 1; $i <= 4; $i++) {
+        $rankingRows[] = help_test_row('mp-note-'.$i, 'milepost', ['technician'], $i, [
+            'body' => ['format' => 'text', 'text' => str_repeat($rankingQuery.'. ', 8)],
+        ]);
+    }
+    $rankingRows[] = help_test_row('mp-printing', 'milepost', ['technician'], 5, ['keywords' => ['spooler']]);
+    help_test_install($root, 'staff', $rankingRows);
+    $ranked = help_catalog_search(mp_help_set($tech), $rankingQuery, 5);
+    wa_check(array_column($ranked, 'id') === array_column($rankingRows, 'id')
+        && array_column($ranked, 'title_or_keyword_hit') === [false, false, false, false, true]
+        && $ranked[3]['score'] > $ranked[4]['score'],
+        'four body-only guides outrank the keyword guide in catalog search');
+    wa_check(array_column(mp_help_westy_matches($tech, $rankingQuery), 'id') === ['mp-printing'],
+        'Westy finds the eligible keyword guide below the first four body-only hits');
+
     $long = [];
     foreach ([str_repeat('x', 5800), str_repeat("é<&>\n", 960), str_repeat('星', 1900), 'Fourth guide'] as $i => $text) {
         $long[] = help_test_row('mp-volume-'.$i, 'milepost', ['technician'], $i, [

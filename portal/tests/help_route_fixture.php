@@ -29,6 +29,32 @@ function help_test_install(string $root, string $name, array $articles): void
     help_catalog_use_dir($root);
 }
 
+/** Supply both released indexes to private copies of the real Help loader. */
+function help_fixture_copy_vendored_catalog(string $root): void
+{
+    foreach (['customer', 'staff'] as $index) {
+        $path = 'resources/help/'.$index;
+        if (!mkdir($root.'/'.$path, 0700, true)) throw new RuntimeException('Cannot create fixture catalog directory');
+        foreach ([$index.'-index.json', 'help-manifest.json'] as $name) {
+            if (!copy(__DIR__.'/../'.$path.'/'.$name, $root.'/'.$path.'/'.$name)) {
+                throw new RuntimeException('Cannot copy fixture catalog file '.$name);
+            }
+        }
+    }
+}
+
+function help_fixture_remove_vendored_catalog(string $root): void
+{
+    foreach (['customer', 'staff'] as $index) {
+        $dir = $root.'/resources/help/'.$index;
+        foreach ([$index.'-index.json', 'help-manifest.json'] as $name) {
+            if (is_file($dir.'/'.$name)) unlink($dir.'/'.$name);
+        }
+        if (is_dir($dir)) rmdir($dir);
+    }
+    if (is_dir($root.'/resources/help')) rmdir($root.'/resources/help');
+}
+
 function help_fixture_install(string $dir, string $catalog, string $databaseCode): void
 {
     foreach (['lib', 'public', 'public/api'] as $subdir) mkdir($dir.'/'.$subdir);

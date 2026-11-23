@@ -12,8 +12,9 @@ function mp_help_westy_matches(array $user, string $message): array
     try {
         $tokens = array_diff(help_catalog_search_tokens(help_catalog_search_query($message), 8), $stopWords);
         if (!$tokens) return [];
-        $matches = help_catalog_search(mp_help_set($user), $message, 3);
-        return array_values(array_filter($matches, static function (array $row) use ($tokens): bool {
+        $set = mp_help_set($user);
+        $matches = help_catalog_search($set, $message, count($set));
+        $eligible = array_filter($matches, static function (array $row) use ($tokens): bool {
             if (!$row['title_or_keyword_hit']) return false;
             $words = help_catalog_search_tokens($row['title'].' '.implode(' ', $row['keywords']));
             foreach ($tokens as $token) {
@@ -22,7 +23,8 @@ function mp_help_westy_matches(array $user, string $message): array
                 }
             }
             return false;
-        }));
+        });
+        return array_slice($eligible, 0, 3);
     } catch (Throwable) {
         return [];
     }
