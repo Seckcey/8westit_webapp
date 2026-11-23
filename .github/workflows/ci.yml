@@ -81,6 +81,7 @@ jobs:
           git ls-files -z 'portal/**/*.php' | xargs -0 -n1 php -l > /dev/null
       - name: PHP tests (no database, or SQLite)
         run: |
+          php portal/tests/help_catalog_test.php
           php portal/tests/immutable_delivery_test.php
           php portal/tests/sql_file_test.php
           php portal/tests/cron_heartbeat_test.php
@@ -524,7 +525,7 @@ jobs:
       - name: Check the shell scripts and the installers the portal renders
         run: |
           mapfile -d '' -t scripts < <(git ls-files -z 'agent-linux/packaging/*' 'agent-linux/scripts/*.sh' \
-            'agent-mac/*.sh' 'tools/linux-release/*.sh' \
+            'agent-mac/*.sh' 'tools/linux-release/*.sh' 'tools/help/sync-help-catalog.sh' \
             'tools/mac-release/*.sh' ':(exclude)agent-linux/packaging/*.json')
           test "${#scripts[@]}" -gt 0
           for script in "${scripts[@]}"; do bash -n "$script"; done

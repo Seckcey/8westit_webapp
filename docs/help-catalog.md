@@ -1,0 +1,30 @@
+# Milepost help catalog
+
+Milepost keeps one index and one `help-manifest.json` in each of
+`portal/help/customer/` and `portal/help/staff/`. The
+`v0.2.0` release contains 37 customer articles and an empty staff index. Both directories sit
+outside the web root. Staff articles are never served to customers. Staff-facing code
+must select articles for the signed-in person's role before rendering or searching them.
+The release comes from the [8 West help catalog](https://github.com/Seckcey/8_west_help_catalog).
+
+## Sync a release
+
+From the Milepost repository root, use Bash, Python 3 and PHP CLI. This command
+downloads the release with an authenticated GitHub CLI.
+
+```sh
+bash tools/help/sync-help-catalog.sh --tag v0.2.0
+```
+
+For an offline sync, point `--from` at the directory containing
+`help-customer-v0.2.0.zip` and `help-staff-v0.2.0.zip`.
+
+```sh
+bash tools/help/sync-help-catalog.sh --tag v0.2.0 --from /path/to/release-zips
+```
+
+The sync verifies both manifests, exact LF bytes, versions, approvals and audiences
+before replacing the whole catalog in one operation. A download also checks the manifests
+against the tagged commit on catalog `main`. When upgrading, update the source commit,
+version, manifest hashes and expected article counts in `portal/tests/help_catalog_test.php`,
+then run `php portal/tests/help_catalog_test.php` with the PHP mbstring extension enabled.
