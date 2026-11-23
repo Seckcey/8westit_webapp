@@ -290,7 +290,7 @@ try {
   await mkdir(path.join(fixtureRoot,'hub','public'),{recursive:true});
   await writeFile(path.join(fixtureRoot,'hub','lib','render.php'),hubPhpShell);
   await writeFile(path.join(fixtureRoot,'hub','lib','native_management.php'),"<?php function mp_native_job_visibility_sql(): string { return '1=1'; }");
-  for (const file of ['westy_hub.php','activity_events.php','westy_feedback.php','westy_feedback_render.php',
+  for (const file of ['westy_hub.php','westy_runbook_queue.php','activity_events.php','westy_feedback.php','westy_feedback_render.php',
     'westy_opportunities_render.php','westy_adaptive.php','endpoint_terminal_policy.php','westy_alert_queue.php','westy_queue_policy.php','script_runs.php']) {
     await writeFile(path.join(fixtureRoot,'hub','lib',file),await readFile(path.join(PORTAL,'lib',file)));
   }
@@ -301,6 +301,8 @@ try {
     check('actual hub refuses unavailable direct computer '+id,renderPage('agent_id='+id,'hub-render.php')==='Computer not found.');
   }
   const missing = renderPage('fixture_missing_storage=1','hub-render.php');
+  check('the runbook queue renders its pre-migration message on the actual hub',
+    missing.includes('id="westy-runbooks"') && missing.includes('Lessons and runbooks are not set up yet.'));
   check('missing history storage renders unavailable instead of empty success',missing.includes('Saved diagnostics are unavailable')&&missing.includes('Task history is unavailable')&&!missing.includes('No saved diagnostic sessions found'));
   check('missing recommendation storage renders unavailable instead of an empty assessment',missing.includes('Saved recommendations are unavailable'));
   // Every jump on the hub lands on something that is on the page, whatever the page has to show.

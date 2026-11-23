@@ -2,6 +2,14 @@
 SET NAMES utf8mb4;
 SET time_zone = '+00:00';
 
+/* Append the role without changing existing ENUM ordinals. Existing members keep their status. */
+ALTER TABLE ai_staff_members
+    MODIFY role_key ENUM('dispatcher','l1_tech','scribe','billing_clerk','supervisor','patch_planner','reviewer') NOT NULL;
+/* MSP-wide reviews have a runbook case_key and no diagnostic session, device or customer. */
+ALTER TABLE ai_spend_ledger
+    MODIFY session_id INT UNSIGNED NULL,
+    MODIFY agent_id INT UNSIGNED NULL;
+
 CREATE TABLE IF NOT EXISTS westy_lessons (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     tenant_id INT UNSIGNED NOT NULL,
@@ -59,6 +67,7 @@ CREATE TABLE IF NOT EXISTS westy_runbooks (
     approved_by VARCHAR(160) NULL,
     approved_at DATETIME NULL,
     reason_code VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
+    review_attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
     successes INT UNSIGNED NOT NULL DEFAULT 0,
     client_count INT UNSIGNED NOT NULL DEFAULT 0,
     withdrawn_by INT UNSIGNED NULL,

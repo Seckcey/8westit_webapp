@@ -163,7 +163,7 @@ function lesson_checks(PDO $p, bool $sqlite): void
     $current = lesson_read($p,1,1);
     s5_check($before['summaries'] === $current['summaries'] && $current['last_success_at'] === $before['last_success_at']
         && $current['first_success_at'] === gmdate('Y-m-d H:i:s',$oldSeal) && (int)$current['successes'] === 3, 'out-of-order review cannot replace the newest evidence');
-    westy_runbooks_draft($p,1);
+    tenant_scope(1,static fn() => westy_runbooks_draft($p,1));
     $book = lesson_sql($p,'SELECT * FROM westy_runbooks WHERE tenant_id=1 AND cause_code=?',[$rule])->fetch(PDO::FETCH_ASSOC);
     s5_check($book && $book['status']==='draft' && (int)$book['successes']===4 && (int)$book['client_count']===2
         && (int)lesson_sql($p,'SELECT COUNT(*) FROM westy_runbook_sources WHERE tenant_id=1 AND runbook_id=?',[$book['id']])->fetchColumn()===2
@@ -200,6 +200,13 @@ function lesson_checks(PDO $p, bool $sqlite): void
         && lesson_sql($p, 'SELECT lesson_id FROM westy_lesson_case_marks WHERE tenant_id=1 AND case_id=?', [$a])->fetchColumn() === null
         && westy_lessons_build($p,1)['lesson'] === 0, 'retention removes only expired lessons in the requested tenant and marks prevent rebuilding them');
     if (!$sqlite) {
+        try {
+            $p->exec('CREATE TABLE composite_mark_probe(tenant_id INT UNSIGNED NOT NULL, lesson_id BIGINT UNSIGNED NULL,
+                FOREIGN KEY(tenant_id,lesson_id) REFERENCES westy_lessons(tenant_id,id) ON DELETE SET NULL) ENGINE=InnoDB');
+            throw new RuntimeException('MySQL accepted SET NULL on a mandatory tenant id');
+        } catch (PDOException $e) {
+            s5_check((int)$e->errorInfo[1]===1830, 'MySQL rejects a composite SET NULL foreign key with the required tenant ID');
+        }
         $p->exec("INSERT INTO westy_runbooks(tenant_id,cause_code,fix_kind,fix_key,catalog_key,script_sha256,title,body,drafted_by)
             SELECT tenant_id,cause_code,fix_kind,fix_key,catalog_key,script_sha256,'Synthetic','Synthetic','fixture' FROM westy_lessons WHERE tenant_id=1");
         $runbook = $p->lastInsertId();

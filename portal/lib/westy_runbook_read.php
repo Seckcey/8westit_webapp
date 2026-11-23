@@ -3,13 +3,20 @@
 declare(strict_types=1);
 require_once __DIR__.'/tenancy.php';
 require_once __DIR__.'/repair_recipes.php';
+require_once __DIR__.'/westy_capability_policy.php';
 require_once __DIR__.'/automation_approval.php';
 
 function westy_runbook_current_fix(PDO $pdo, int $tenantId, string $kind, string $key): ?array
 {
     if ($kind === 'recipe') {
+        if (tenant_require() !== $tenantId) throw new TenantBindInvalid('Runbook recipe settings must belong to the bound MSP.');
         $recipe = westy_repair_recipe($key);
-        return $recipe ? ['title'=>$recipe['title'], 'catalog_key'=>$recipe['catalog_key']] : null;
+        if (!$recipe) return null;
+        // Even the legacy policy fallback treats the spooler as installed by default. Respect an explicit config limit here.
+        $limits = cfg('westy_repairs', [])['recipes'] ?? [];
+        if (!is_array($limits) || (array_key_exists($recipe['catalog_key'],$limits) && $limits[$recipe['catalog_key']] !== true)
+            || !westy_repair_recipe_enabled($recipe, $pdo)) return null;
+        return ['title'=>$recipe['title'], 'catalog_key'=>$recipe['catalog_key']];
     }
     if ($kind !== 'catalog' || $key === '') return null;
     $script = automation_approved_catalog_script($pdo, $tenantId, $key);

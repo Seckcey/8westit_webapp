@@ -7,30 +7,57 @@ require_once __DIR__.'/../../lib/westy_runbook_queue.php';
 enforce_https();
 session_start_secure();
 header('Cache-Control: no-store');
+$json = false;
+foreach (explode(',', $_SERVER['HTTP_ACCEPT'] ?? '') as $range) {
+    if (strtolower(trim(explode(';',$range,2)[0])) === 'application/json' && !preg_match('/;\s*q\s*=\s*0(?:\.0*)?\s*(?:;|$)/i',$range)) {
+        $json = true;
+        break;
+    }
+}
+$respond = static function (int $status, string $message) use ($json): never {
+    if ($json) {
+        if ($status === 303) json_out(['ok'=>true]);
+        json_err($message, $status);
+    }
+    if ($status === 303 || in_array($status,[403,404,409],true)) {
+        $_SESSION['westy_runbook_flash'] = [$status === 303 ? 'ok' : 'err', $message];
+        header('Location: ../westy.php#westy-runbooks', true, 303);
+        exit;
+    }
+    http_response_code($status);
+    header('Content-Type: text/plain; charset=utf-8');
+    exit($message);
+};
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
     header('Allow: POST');
-    json_err('POST required.', 405);
+    $respond(405, 'POST required.');
 }
 $user = current_user();
-if (!$user) json_err('Sign in to continue.', 401);
-if (($user['role'] ?? '') !== 'admin') json_err('Only administrators can change runbooks.', 403);
+if (!$user) $respond(401, 'Sign in to continue.');
+if (($user['role'] ?? '') !== 'admin') $respond(403, 'Only administrators can change runbooks.');
 $type = strtolower(trim(explode(';', $_SERVER['CONTENT_TYPE'] ?? '', 2)[0]));
-if ($type !== 'application/x-www-form-urlencoded' || $_FILES) json_err('Invalid form.', 400);
+if ($type !== 'application/x-www-form-urlencoded' || $_FILES) $respond(400, 'Invalid form.');
+// Give an expired form the same redirect as other denials before the shared CSRF guard exits.
+$sent = $_POST['csrf'] ?? '';
+$expected = $_SESSION['csrf'] ?? '';
+if (!is_string($sent) || !is_string($expected) || $expected === '' || !hash_equals($expected,$sent)) {
+    $respond(403, 'Your form expired. Reload Westy and try again.');
+}
 csrf_check();
 // PHP normalizes field names and collapses duplicates. Check the three wire fields as well.
 $stream = PHP_SAPI === 'cli' ? 'php://stdin' : 'php://input';
 $raw = file_get_contents($stream, false, null, 0, 513);
 $form = [];
-if (!is_string($raw) || strlen($raw) > 512 || preg_match('/%(?![0-9a-f]{2})/i', $raw)) json_err('Invalid form.', 400);
+if (!is_string($raw) || strlen($raw) > 512 || preg_match('/%(?![0-9a-f]{2})/i', $raw)) $respond(400, 'Invalid form.');
 foreach (explode('&', $raw) as $pair) {
     $parts = explode('=', $pair, 2);
     $key = urldecode($parts[0]);
-    if (count($parts) !== 2 || isset($form[$key]) || !in_array($key, ['csrf','id','action'], true)) json_err('Invalid form.', 400);
+    if (count($parts) !== 2 || isset($form[$key]) || !in_array($key, ['csrf','id','action'], true)) $respond(400, 'Invalid form.');
     $form[$key] = urldecode($parts[1]);
 }
-if (count($form) !== 3 || $form !== $_POST || !in_array($form['action'], ['withdraw','allow_again'], true)) json_err('Invalid form.', 400);
+if (count($form) !== 3 || $form !== $_POST || !in_array($form['action'], ['withdraw','allow_again'], true)) $respond(400, 'Invalid form.');
 $id = filter_var($form['id'], FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
-if ($id === false || (string)$id !== $form['id']) json_err('Invalid runbook.', 400);
+if ($id === false || (string)$id !== $form['id']) $respond(400, 'Invalid runbook.');
 $tenantId = tenant_require();
 $userId = (int)$user['id'];
 $action = $form['action'];
@@ -46,9 +73,11 @@ try {
         return $status;
     });
 } catch (PDOException|TenantLifecycleInvalid $error) {
-    json_err('The runbook could not be changed.', 503);
+    $respond(503, 'The runbook could not be changed.');
 }
-if ($status === 403) json_err('Only administrators can change runbooks.', 403);
-if ($status === 404) json_err('Runbook not found.', 404);
-if ($status === 409) json_err('The runbook has changed. Reload the Westy page.', 409);
-header('Location: ../westy.php#westy-runbooks', true, 303);
+$respond($status, match ($status) {
+    303 => $action === 'withdraw' ? 'Runbook withdrawn.' : 'Runbook queued to be drafted again.',
+    403 => 'Only administrators can change runbooks.',
+    404 => 'Runbook not found.',
+    409 => 'The runbook has changed. Reload the Westy page.',
+});

@@ -96,10 +96,20 @@ function ai_staff_enabled(PDO $pdo):bool
     return ($config['enabled']??null)!==false;
 }
 
-function ai_staff_roles():array
+function ai_staff_roles(?PDO $pdo=null):array
 {
-    return ['dispatcher'=>'Dispatcher','l1_tech'=>'L1 Technician','scribe'=>'Scribe',
+    $roles=['dispatcher'=>'Dispatcher','l1_tech'=>'L1 Technician','scribe'=>'Scribe',
         'billing_clerk'=>'Billing Clerk','supervisor'=>'Supervisor','patch_planner'=>'Update Planner'];
+    // Roster setup can still run against the previous six-value ENUM during deployment.
+    if($pdo!==null){
+        try{tenant_query($pdo,'SELECT 1 FROM westy_runbooks WHERE tenant_id=? LIMIT 0',[tenant_require()]);}
+        catch(PDOException $e){
+            if(westy_stop_retryable_database_error($e))throw $e;
+            if(westy_stop_missing_table($pdo,$e))return $roles;
+            throw $e;
+        }
+    }
+    return $roles+['reviewer'=>'Runbook Reviewer'];
 }
 
 function ai_staff_member(PDO $pdo,string $role,bool $lock=false):?array
@@ -266,26 +276,30 @@ function ai_staff_caps(PDO $pdo,bool $lock=false):array
 /** Three sums, one per cap, each over its own index (case, client month, tenant day). No row leaves
  * the database. Inside a transaction they are locking reads: a plain read would answer from the
  * snapshot the transaction took when it began and miss a reservation committed since then. */
-function ai_staff_spend_totals(PDO $pdo,string $caseKey,?int $client):array
+function ai_staff_spend_totals(PDO $pdo,string $caseKey,?int $client,bool $mspReview=false):array
 {
     $day=gmdate('Y-m-d').' 00:00:00';$month=gmdate('Y-m-01').' 00:00:00';
     $case=tenant_query($pdo,'SELECT COALESCE(SUM(COALESCE(cost_micro_usd,reserve_micro_usd)),0) FROM ai_spend_ledger
         WHERE tenant_id=? AND case_key=?'.($pdo->inTransaction()?ai_staff_share_lock($pdo):''),[tenant_require(),$caseKey])->fetchColumn();
     // A computer with no client is its own group: NULL is matched as NULL, never as "any client".
-    $clientMonth=$client===null
-        ?tenant_query($pdo,'SELECT COALESCE(SUM(COALESCE(cost_micro_usd,reserve_micro_usd)),0) FROM ai_spend_ledger
-            WHERE tenant_id=? AND client_id IS NULL AND created_at>=?'.($pdo->inTransaction()?ai_staff_share_lock($pdo):''),[tenant_require(),$month])->fetchColumn()
-        :tenant_query($pdo,'SELECT COALESCE(SUM(COALESCE(cost_micro_usd,reserve_micro_usd)),0) FROM ai_spend_ledger
-            WHERE tenant_id=? AND client_id=? AND created_at>=?'.($pdo->inTransaction()?ai_staff_share_lock($pdo):''),[tenant_require(),$client,$month])->fetchColumn();
+    $clientMonth=0;
+    if(!$mspReview){
+        $group=$client===null?'client_id IS NULL AND session_id IS NOT NULL':'client_id=?';
+        $params=$client===null?[tenant_require(),$month]:[tenant_require(),$client,$month];
+        $clientMonth=(int)tenant_query($pdo,'SELECT COALESCE(SUM(COALESCE(cost_micro_usd,reserve_micro_usd)),0) FROM ai_spend_ledger
+            WHERE tenant_id=? AND '.$group.' AND created_at>=?'.($pdo->inTransaction()?ai_staff_share_lock($pdo):''),$params)->fetchColumn();
+    }
     $tenantDay=tenant_query($pdo,'SELECT COALESCE(SUM(COALESCE(cost_micro_usd,reserve_micro_usd)),0) FROM ai_spend_ledger
         WHERE tenant_id=? AND created_at>=?'.($pdo->inTransaction()?ai_staff_share_lock($pdo):''),[tenant_require(),$day])->fetchColumn();
-    return ['case_micro_usd'=>(int)$case,'client_month_micro_usd'=>(int)$clientMonth,'tenant_day_micro_usd'=>(int)$tenantDay];
+    return ['case_micro_usd'=>(int)$case,'client_month_micro_usd'=>$clientMonth,'tenant_day_micro_usd'=>(int)$tenantDay];
 }
 
-function ai_staff_spend_check(array $caps,array $totals,int $reserve=0):void
+function ai_staff_spend_check(array $caps,array $totals,int $reserve=0,bool $mspReview=false):void
 {
-    foreach(['case_micro_usd'=>'ai_cap_case','client_month_micro_usd'=>'ai_cap_client','tenant_day_micro_usd'=>'ai_cap_tenant'] as $key=>$reason)
+    foreach(['case_micro_usd'=>'ai_cap_case','client_month_micro_usd'=>'ai_cap_client','tenant_day_micro_usd'=>'ai_cap_tenant'] as $key=>$reason){
+        if($mspReview && $key==='client_month_micro_usd')continue;
         if($totals[$key]+$reserve>$caps[$key])throw new AiStaffRefused($reason);
+    }
 }
 
 /** Prices the complete serialized input conservatively (bytes, not estimated tokens). */
@@ -306,28 +320,45 @@ function ai_staff_spend_reserve(PDO $pdo,array $actor,array $selection,string $p
 {
     if($pdo->inTransaction())throw new AiStaffRefused('ai_spend_unavailable');
     if(!in_array($purpose,['planner','reviewer','supervisor'],true)||(int)($reserve['amount']??0)<1
-        ||(int)($actor['session_id']??0)<1||(int)$actor['tenant_id']!==tenant_require())throw new AiStaffRefused('ai_spend_unavailable');
+        ||(int)$actor['tenant_id']!==tenant_require())throw new AiStaffRefused('ai_spend_unavailable');
     if(!ai_staff_enabled($pdo))throw new AiStaffRefused('staff_stopped');
     if((int)(ai_config()['rate_limit']??20)<=0)throw new AiStaffRefused('ai_rate_limit_required');
-    $q=$pdo->prepare('SELECT client_id FROM agents WHERE tenant_id=? AND id=?');$q->execute([tenant_require(),$actor['agent_id']]);
-    $client=$q->fetchColumn();if($client===false)throw new AiStaffRefused('ai_spend_unavailable');$client=$client===null?null:(int)$client;
-    // The session row, not the scope, says whose case this is and which workflow it belongs to.
-    $session=tenant_query($pdo,'SELECT * FROM westy_diag_sessions WHERE tenant_id=? AND id=?',[tenant_require(),$actor['session_id']])->fetch(PDO::FETCH_ASSOC);
-    if(!$session)throw new AiStaffRefused('ai_spend_unavailable');
-    $case=ai_staff_case_key($session);
-    if($purpose==='supervisor' && (($actor['role_key']??null)!=='supervisor' || (isset($actor['case_key']) && $case!==$actor['case_key'])
-        || (int)$session['agent_id']!==(int)$actor['agent_id']))
-        throw new AiStaffRefused('ai_spend_unavailable');
+    $mspReview=($actor['role_key']??null)==='reviewer';
+    $role=$purpose==='supervisor'?'supervisor':'l1_tech';
+    $client=$owner=$sessionId=$agent=null;
+    if($mspReview){
+        if($purpose!=='reviewer'||($selection['_tenant_ai_role']??null)!=='reviewer'
+            ||($selection['_tenant_ai_role_source']??null)!=='override'||($selection['_tenant_ai_status']??null)!=='active'
+            ||(int)($actor['runbook_id']??0)<1||empty($actor['runbook_claim']))throw new AiStaffRefused('ai_actor_role');
+        $role='reviewer';
+        $case='runbook:'.$actor['runbook_id'];
+    }else{
+        $sessionId=(int)($actor['session_id']??0);
+        if($sessionId<1)throw new AiStaffRefused('ai_spend_unavailable');
+        $agent=$actor['agent_id'];
+        $q=$pdo->prepare('SELECT client_id FROM agents WHERE tenant_id=? AND id=?');$q->execute([tenant_require(),$agent]);
+        $client=$q->fetchColumn();if($client===false)throw new AiStaffRefused('ai_spend_unavailable');$client=$client===null?null:(int)$client;
+        // The session row owns the case and its operator.
+        $session=tenant_query($pdo,'SELECT * FROM westy_diag_sessions WHERE tenant_id=? AND id=?',[tenant_require(),$sessionId])->fetch(PDO::FETCH_ASSOC);
+        if(!$session)throw new AiStaffRefused('ai_spend_unavailable');
+        $case=ai_staff_case_key($session);
+        $owner=(int)$session['user_id'];
+        if($purpose==='supervisor' && (($actor['role_key']??null)!=='supervisor' || (isset($actor['case_key']) && $case!==$actor['case_key'])
+            || (int)$session['agent_id']!==(int)$agent))throw new AiStaffRefused('ai_spend_unavailable');
+    }
     $pdo->beginTransaction();
     try{
+        if($mspReview && !tenant_query($pdo,"SELECT id FROM westy_runbooks WHERE tenant_id=? AND id=? AND status='reviewing' AND reason_code=?"
+            .ai_staff_share_lock($pdo),[tenant_require(),$actor['runbook_id'],$actor['runbook_claim']])->fetchColumn())
+            throw new AiStaffRefused('ai_spend_unavailable');
         // Lock order: the sponsor, then the member, then the caps.
         $sponsor=ai_staff_sponsor_now($pdo);
-        $member=ai_staff_member($pdo,$purpose==='supervisor'?'supervisor':'l1_tech',true);
+        $member=ai_staff_member($pdo,$role,true);
         if(!$member||$member['status']!=='active'||(int)$member['id']!==(int)$actor['id'])throw new AiStaffRefused('role_stopped');
         $caps=ai_staff_caps($pdo,true);
-        ai_staff_spend_check($caps,ai_staff_spend_totals($pdo,$case,$client),(int)$reserve['amount']);
+        ai_staff_spend_check($caps,ai_staff_spend_totals($pdo,$case,$client,$mspReview),(int)$reserve['amount'],$mspReview);
         tenant_query($pdo,'INSERT INTO ai_spend_ledger(tenant_id,ai_staff_id,on_behalf_of_user_id,case_owner_user_id,session_id,case_key,client_id,agent_id,purpose,provider,model,ai_revision,reserve_micro_usd)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',[tenant_require(),$actor['id'],$sponsor,(int)$session['user_id'],$actor['session_id'],$case,$client,$actor['agent_id'],
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',[tenant_require(),$actor['id'],$sponsor,$owner,$sessionId,$case,$client,$agent,
                 $purpose,$selection['provider'],$selection['model'],$selection['_tenant_ai_revision']??null,$reserve['amount']]);
         $id=(int)$pdo->lastInsertId();$pdo->commit();return $id;
     }catch(Throwable $e){
@@ -380,7 +411,7 @@ function ai_staff_complete(PDO $pdo,string $purpose,string $system,string $user,
         return ['ok'=>false,'ai_staff_refusal'=>'ai_actor_role'];
     if(!$actor||!ai_staff_installed($pdo))return $provider($system,$user,$schema);
     try{
-        if($purpose==='supervisor')ai_staff_stamp($pdo,tenant_require());
+        if($purpose==='supervisor'||($actor['role_key']??null)==='reviewer')ai_staff_stamp($pdo,tenant_require());
         // The same ceiling ai_provider_complete() sends: clamped for a tenant connection, as configured otherwise.
         $configured=(int)(ai_config()['max_tokens']??8000);
         $output=($selection['_tenant_ai_status']??'')==='internal_legacy'?$configured:min(16000,max(1024,$configured));
@@ -628,7 +659,7 @@ function ai_staff_roster_ensure(PDO $pdo,int $adminUserId):void
     mp_active_tenant_write($pdo,tenant_require(),static function()use($pdo,$adminUserId):void{
         $q=$pdo->prepare('SELECT slug FROM tenants WHERE id=?');$q->execute([tenant_require()]);$slug=$q->fetchColumn();
         if(!is_string($slug)||$slug==='')throw new RuntimeException('MSP identity unavailable.');
-        foreach(ai_staff_roles() as $role=>$name){
+        foreach(ai_staff_roles($pdo) as $role=>$name){
             if(ai_staff_member($pdo,$role,true))continue;
             tenant_query($pdo,'INSERT INTO ai_staff_members(tenant_id,role_key,display_name,actor_key,created_by) VALUES(?,?,?,?,?)',
                 [tenant_require(),$role,$name,'ai-staff:'.$slug.':'.$role.':1',$adminUserId]);

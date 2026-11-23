@@ -29,6 +29,20 @@ PHP);
     foreach (['public/westy.php','public/api/westy_runbook_action.php','lib/westy_runbook_queue.php'] as $file) {
         copy(dirname(__DIR__).'/'.$file, $app.'/'.$file);
     }
+    // CLI does not retain response headers. Record Location and carry the synthetic session across the redirect.
+    $route = $app.'/public/api/westy_runbook_action.php';
+    file_put_contents($route, str_replace('header(', 'queue_fixture_header(', file_get_contents($route)));
+    file_put_contents($app.'/lib/auth.php', <<<'PHP'
+$_SERVER['HTTP_ACCEPT'] = $fixture['accept'] ?? '';
+$_SESSION = $fixture['session'] ?? ['csrf'=>csrf_token()];
+function queue_fixture_header(string $header, bool $replace = true, int $code = 0): void {
+    if (str_starts_with($header,'Location: ')) $GLOBALS['queue_location'] = substr($header,10);
+    header($header,$replace,$code);
+}
+if (!empty($fixture['capture'])) register_shutdown_function(static function (): void {
+    echo "\nFIXTURE ".json_encode([$GLOBALS['queue_location'] ?? null,$_SESSION],JSON_THROW_ON_ERROR);
+});
+PHP, FILE_APPEND);
     file_put_contents($app.'/lib/render.php', <<<'PHP'
 <?php
 require_once __DIR__.'/auth.php';
@@ -112,11 +126,33 @@ PHP);
     $act = static function (string $raw, array $request = []) use ($app): int {
         parse_str($raw, $post);
         [$status,,$log] = help_fixture_request($app, 'api/westy_runbook_action.php', $request + [
-            'role'=>'admin','method'=>'POST','type'=>'application/x-www-form-urlencoded','post'=>$post], $raw);
+            'role'=>'admin','method'=>'POST','accept'=>'application/json','type'=>'application/x-www-form-urlencoded','post'=>$post], $raw);
         queue_check($log === '', 'route emitted no error log');
         return $status;
     };
     $withdraw = 'csrf=test-session-token&id=1&action=withdraw';
+    foreach ([
+        [$withdraw, ['role'=>'tech'], 403, 'Only administrators can change runbooks.'],
+        [$withdraw, ['userId'=>12], 403, 'Only administrators can change runbooks.'],
+        [str_replace('test-session-token','wrong',$withdraw), [], 403, 'Your form expired. Reload Westy and try again.'],
+        [str_replace('id=1','id=21',$withdraw), [], 404, 'Runbook not found.'],
+        [str_replace('id=1','id=6',$withdraw), [], 409, 'The runbook has changed. Reload the Westy page.'],
+    ] as [$raw,$actor,$expectedStatus,$message]) {
+        parse_str($raw,$post);
+        $request = $actor + ['role'=>'admin','method'=>'POST','type'=>'application/x-www-form-urlencoded','post'=>$post];
+        [$status,$body,$log] = help_fixture_request($app,'api/westy_runbook_action.php',$request + ['capture'=>true,'accept'=>'text/html'], $raw);
+        [$page,$meta] = explode("\nFIXTURE ",$body);
+        [$location,$session] = json_decode($meta,true,16,JSON_THROW_ON_ERROR);
+        queue_check($status===303 && $location==='../westy.php#westy-runbooks' && $page==='' && $log==='',
+            'the normal form redirects back to the queue for '.$expectedStatus);
+        [, $next] = help_fixture_request($app,'westy.php',['method'=>'GET','role'=>'tech','session'=>$session,'capture'=>true]);
+        [$html,$meta] = explode("\nFIXTURE ",$next);
+        [, $after] = json_decode($meta,true,16,JSON_THROW_ON_ERROR);
+        queue_check(str_contains($html,$message) && !isset($after['westy_runbook_flash']),'the hub shows the form error once');
+        [$status,$json,$log] = help_fixture_request($app,'api/westy_runbook_action.php',$request + ['accept'=>'application/json'], $raw);
+        queue_check($status===$expectedStatus && json_decode($json,true,16,JSON_THROW_ON_ERROR)===['ok'=>false,'error'=>$message] && $log==='',
+            'JSON clients receive the original HTTP status and error message');
+    }
     queue_check($act($withdraw, ['method'=>'GET']) === 405 && $act($withdraw, ['role'=>'tech']) === 403, 'method and administrator checks');
     queue_check($act($withdraw, ['userId'=>12]) === 403 && $act($withdraw, ['userId'=>21]) === 403,
         'a stale administrator session cannot write after a role or MSP change');
@@ -127,9 +163,9 @@ PHP);
         'foreign and nonexistent runbooks have the same response');
     queue_check($act(str_replace('id=1','id=6',$withdraw)) === 409 && (int)$pdo->query('SELECT COUNT(*) FROM audit_log')->fetchColumn() === 0,
         'a refused runbook cannot be withdrawn and refused requests have no action audit');
-    queue_check($act($withdraw) === 303 && $pdo->query("SELECT COUNT(*) FROM westy_runbooks WHERE id=1 AND status='withdrawn'
+    queue_check($act($withdraw, ['accept'=>'text/html']) === 303 && $pdo->query("SELECT COUNT(*) FROM westy_runbooks WHERE id=1 AND status='withdrawn'
         AND withdrawn_by=11 AND withdrawn_at IS NOT NULL AND allow_again=0")->fetchColumn() == 1, 'successful withdrawal records actor and time');
-    queue_check($act(str_replace('action=withdraw','action=allow_again',$withdraw)) === 303
+    queue_check($act(str_replace('action=withdraw','action=allow_again',$withdraw)) === 200
         && $pdo->query("SELECT allow_again FROM westy_runbooks WHERE id=1 AND status='withdrawn'")->fetchColumn() == 1,
         'allow again leaves the runbook withdrawn until cron redrafts it');
     queue_check($act(str_replace('action=withdraw','action=allow_again',$withdraw)) === 409

@@ -202,6 +202,11 @@ layout_header('Westy',$user);
 </section>
 <section id="westy-runbooks" class="card" aria-labelledby="westy-runbooks-title">
   <h3 id="westy-runbooks-title">Lessons and runbooks</h3>
+  <?php if (isset($_SESSION['westy_runbook_flash'])):
+      [$kind,$message] = $_SESSION['westy_runbook_flash'];
+      unset($_SESSION['westy_runbook_flash']); ?>
+    <div class="alert <?= e($kind === 'ok' ? 'alert-ok' : 'alert-err') ?>" role="status"><?= e($message) ?></div>
+  <?php endif; ?>
   <?php mp_westy_runbook_queue_render($pdo, $tenantId, $user['role'] === 'admin'); ?>
 </section>
 <?php mp_feedback_render($feedbackQuery,$feedbackData,$feedbackError); ?>

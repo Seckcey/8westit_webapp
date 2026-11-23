@@ -44,14 +44,15 @@ $intake=$policy===null?null:westy_intake_state(db());
 $sponsor=westy_sponsor_active(db());$sponsorName=null;
 if($sponsor)$sponsorName=tenant_query(db(),"SELECT COALESCE(NULLIF(full_name,''),username) FROM users WHERE tenant_id=? AND id=?",[tenant_require(),$sponsor['user_id']])->fetchColumn();
 $assistantApproval=function_exists('ai_assistant_approval_state')?ai_assistant_approval_state():null;
-$staffInstalled=false;$staffRows=[];$staffCaps=null;$staffSpend=null;$staffClients=[];$staffError=null;
+$staffInstalled=false;$staffRows=[];$staffSetupMissing=false;$staffCaps=null;$staffSpend=null;$staffClients=[];$staffError=null;
 try{
     $staffInstalled=ai_staff_installed(db());
     if($staffInstalled){
         $staffRows=tenant_query(db(),'SELECT m.*,u.username AS stopped_name FROM ai_staff_members m LEFT JOIN users u ON u.tenant_id=m.tenant_id AND u.id=m.stopped_by WHERE m.tenant_id=? ORDER BY m.id',[tenant_require()])->fetchAll(PDO::FETCH_ASSOC);
+        $staffSetupMissing=$isAdmin && array_diff(array_keys(ai_staff_roles(db())),array_column($staffRows,'role_key'));
         if($staffRows){
             $staffCaps=ai_staff_caps(db());$staffSpend=ai_staff_spend_totals(db(),'',null);
-            $staffClients=tenant_query(db(),'SELECT l.client_id,c.name, SUM(COALESCE(l.cost_micro_usd,l.reserve_micro_usd)) AS spent FROM ai_spend_ledger l LEFT JOIN clients c ON c.id=l.client_id AND c.tenant_id=l.tenant_id WHERE l.tenant_id=? AND l.created_at>=? GROUP BY l.client_id,c.name ORDER BY l.client_id',[tenant_require(),gmdate('Y-m-01').' 00:00:00'])->fetchAll(PDO::FETCH_ASSOC);
+            $staffClients=tenant_query(db(),'SELECT l.client_id,c.name, SUM(COALESCE(l.cost_micro_usd,l.reserve_micro_usd)) AS spent FROM ai_spend_ledger l LEFT JOIN clients c ON c.id=l.client_id AND c.tenant_id=l.tenant_id WHERE l.tenant_id=? AND l.session_id IS NOT NULL AND l.created_at>=? GROUP BY l.client_id,c.name ORDER BY l.client_id',[tenant_require(),gmdate('Y-m-01').' 00:00:00'])->fetchAll(PDO::FETCH_ASSOC);
         }
     }
 }catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;$staffError='AI staff storage or caps could not be read. Unattended work is held until this is corrected.';}
@@ -76,12 +77,14 @@ layout_header('Westy settings',$user);
 <p>AI staff act on behalf of the person responsible for the case. <a href="#sponsor">Review the MSP sponsor</a>.</p>
 <?php if($staffError!==null):?><p class="alert"><?= e($staffError) ?></p><?php elseif(!$staffInstalled):?><p>The AI staff migration is not installed.</p><?php else:?>
 <?php if((int)(ai_config()['rate_limit']??20)<=0):?><p class="alert">AI staff cannot make model calls or start automatic queues while the assistant rate limit is zero or negative. An administrator must configure a positive rate limit.</p><?php endif;?>
-<?php if(!$staffRows):?><p>An administrator must set up AI staff before unattended work can continue.</p><?php if($isAdmin):?><form method="post"><input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="ai_staff_setup"><button class="btn-primary" type="submit">Set up AI staff</button></form><?php endif;?><?php else:?>
+<?php if(!$staffRows):?><p>An administrator must set up AI staff before unattended work can continue.</p><?php endif;?>
+<?php if($staffSetupMissing):?><form method="post"><input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="ai_staff_setup"><button class="btn-primary" type="submit">Set up AI staff</button></form><?php endif;?>
+<?php if($staffRows):?>
 <table class="grid" data-phone="stack"><thead><tr><th>Name</th><th>Role</th><th>Status</th><th>Stopped by / UTC time</th><th>Controls</th></tr></thead><tbody>
 <?php foreach($staffRows as $member):?><tr><td><?= e($member['display_name']) ?></td><td><?= e(ai_staff_roles()[$member['role_key']]) ?></td><td><?= e($member['status']) ?></td><td><?= e((string)($member['stopped_name']??$member['stopped_by']??'')) ?> <?= e((string)($member['stopped_at']??'')) ?></td><td>
 <form method="post"><input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="ai_staff_id" value="<?= (int)$member['id'] ?>"><input type="hidden" name="action" value="ai_staff_stop"><button class="btn-ghost" type="submit">Stop</button></form>
 <?php if($isAdmin&&$member['status']!=='active'):?><form method="post"><input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="ai_staff_id" value="<?= (int)$member['id'] ?>"><input type="hidden" name="action" value="ai_staff_resume"><button class="btn-ghost" type="submit">Resume</button></form><?php endif;?></td></tr><?php endforeach;?></tbody></table>
-<p>Stopping L1 Technician stops unattended delivery and asks the current queue to stop. Dispatcher Stop prevents new automatic queues; existing cases continue. The other four roles have no work path yet. To restart intake: resume L1 Technician and Dispatcher, wait for the queue to finish stopping, then click “Resume alert investigation” below.</p>
+<p>Stopping L1 Technician stops unattended delivery and asks the current queue to stop. Dispatcher Stop prevents new automatic queues. Stopping the Runbook Reviewer pauses new runbook reviews. To restart intake, resume L1 Technician and Dispatcher, wait for the queue to finish stopping, then click “Resume alert investigation” below.</p>
 <?php if($staffCaps!==null):?><div class="card"><strong>MSP spend today (UTC)</strong><p>$<?= e(number_format($staffSpend['tenant_day_micro_usd']/1000000,6)) ?> / $<?= e(number_format($staffCaps['tenant_day_micro_usd']/1000000,2)) ?></p><p>Unknown usage counts at its full reservation.</p></div>
 <?php foreach($staffClients as $client):?><div class="card"><strong><?= e((string)($client['name']??'Unassigned client')) ?> — this month (UTC)</strong><p>$<?= e(number_format((int)$client['spent']/1000000,6)) ?> / $<?= e(number_format($staffCaps['client_month_micro_usd']/1000000,2)) ?></p></div><?php endforeach;?>
 <?php if($isAdmin):?><form method="post"><input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="ai_staff_caps"><fieldset><legend>AI staff caps</legend><p>Spend caps are in US dollars, up to $1,000. The server configuration may set lower caps than these. Zero stops that spending or those fixes.</p>

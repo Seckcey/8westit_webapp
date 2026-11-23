@@ -22,11 +22,11 @@ An unmatched negative case waits while its review is absent or enqueued. Each re
 
 For an alert, the planner looks up the three most recent eligible lessons for the same MSP, client and exact alert rule. Each lesson shows the reviewed fix, success count and date, any later failures, the stored summaries and the fixes tried first without success. Standalone sessions use prior case history only.
 
-Lessons follow the prior cases in the planner’s untrusted history field as a JSON array. Each lesson has its own object. Newlines and a copy of the heading inside a summary stay inside its string. Prior cases have first use of the 32 KiB recall budget. The worker drops whole lessons from the end until the array fits. The planner’s existing field limit can shorten the history further before it reaches the model.
+The planner displays prior cases, lessons and runbooks in that order, each as a JSON array under a fixed heading. A heading or newline inside a stored summary stays inside its JSON string. The planner passes the space left in its untrusted history field, at most 4,000 bytes. After reserving the fixed wording, Milepost fits up to two whole runbooks first, then up to three whole lessons and finally up to three whole prior cases. A field too short for the fixed wording carries no history.
 
 ## Runbook records
 
-A runbook qualifies when one MSP has at least three successes at two or more distinct clients for the same cause and reviewed fix. Only recallable lessons contribute. A recipe must still map to its recorded catalog key. A catalog script must belong to this MSP, have current approval under the normal approval policy, and match the recorded body SHA-256. A changed version needs qualifying evidence of its own.
+A runbook qualifies when one MSP has at least three successes at two or more distinct clients for the same cause and reviewed fix. Only recallable lessons contribute. A recipe must remain enabled for that MSP and map to its recorded catalog key. A catalog script must belong to this MSP, have current approval under the normal approval policy, and match the recorded body SHA-256. A changed version needs qualifying evidence of its own.
 
 Milepost writes the title and body from a fixed template. It uses the alert's display title, up to five checks ranked by the number of source lessons that mention them, the reviewed fix name and key, monitoring verification, prior failed fixes, and the success and client counts. If the failed-fix list fills the reviewer’s field budget, the text gives the count of additional fixes. Each source link identifies a lesson in the same MSP.
 
@@ -34,18 +34,18 @@ The worker scrubs the assembled text again and checks it against the MSP’s cli
 
 | Status | Meaning |
 | --- | --- |
-| `draft` | The template is ready for review. A provider failure or invalid reply returns the draft to the hourly queue. |
+| `draft` | The template is ready for review. A provider failure or invalid reply can be retried on the next hourly pass. |
 | `refused_scrub` | The privacy check withheld the text. A larger source set is needed to try again. |
-| `needs_reviewer` | The MSP needs a configured reviewer whose family can be checked against the recorded source planners. The next hourly pass checks again. |
-| `reviewing` | A worker committed a claim before contacting the provider. A crash with an unknown result leaves this claim in place to prevent a second charge. |
+| `needs_reviewer` | The reviewer is unavailable, planner evidence is incomplete, spending was refused, or three attempts failed. A spending refusal retains its code. After three failures, `review_failed` holds the draft until a refresh adds new source lessons. |
+| `reviewing` | A worker committed a claim before contacting the provider. After two hours an abandoned claim counts as a failed attempt. A late reply can only update its own claim. |
 | `approved` | The review succeeded. The row records the provider, model and reason code. Its wording and reviewed sources stay fixed while its live counts update. |
-| `refused` | The reviewer returned a refusal code. More successes on the same source lessons do not trigger another call. |
+| `refused` | The reviewer declined, or its decision contradicted its reason (`inconsistent_answer`). Another review requires a larger source set. |
 | `withdrawn` | The worker leaves the row alone. An administrator’s Allow again decision permits a fresh draft when the evidence qualifies. |
-| `stale` | The recorded fix stopped resolving, or an unapproved draft lost its qualifying evidence. A qualifying replacement must pass a fresh review. |
+| `stale` | The fix stopped resolving, a draft lost its qualifying evidence, or every surviving reviewed source has at least as many failures as successes (`fix_failed`). An approved snapshot can survive expiration of all its sources while the fix still resolves. |
 
-The reviewer sees the complete scrubbed title and body in untrusted fields. It can approve or refuse using one fixed reason code. Its reply cannot edit the template. Milepost compares the reviewer’s family with every recorded planner provider joined through the runbook’s source lessons and their case marks. A matching family, an unrecognized family, or an empty planner history defers review.
+The reviewer sees the complete scrubbed title and body in untrusted fields. It returns a decision and a fixed reason code. Every successful case marked for each source lesson must have a planner ledger record. A missing record, unknown provider family, or family shared with the reviewer defers review before any provider call.
 
-Only the review stage can incur a model charge. Each hourly pass attempts at most three provider calls per MSP. A provider error can result in a new attempt in a later hour. The review uses the MSP’s model connection and has no single diagnostic session. The existing AI staff wrapper therefore creates no per-case spend reservation for this call. The worker writes the final decision only while it owns the original claim, so an intervening withdrawal takes effect immediately.
+Only review can incur a model charge, with up to three calls per MSP per hourly pass. It requires an active **Runbook Reviewer** staff member and an explicit reviewer model. An administrator can add a missing member through **Set up AI staff** in Westy settings. The ledger reserves against the per-case limit using `runbook:<id>` and against the MSP’s daily limit. The review has no customer, device or diagnostic session. Known provider usage settles the reservation. An unknown charge retains the reserved amount. Withdrawing the runbook prevents publication of an in-flight reply.
 
 Three `no_fix` cases at two or more clients with the same cause create one recipe request for that MSP. Later cases update its counts and first and last mark times. A request records a need for a reviewed fix and takes no action on a computer.
 
@@ -55,9 +55,9 @@ Open **Westy** and choose **Lessons and runbooks**. Technicians and administrato
 
 An administrator can choose **Withdraw** on an approved runbook or one awaiting or undergoing review. A withdrawal also stops an in-flight reviewer from publishing its answer. **Allow again** makes a withdrawn runbook eligible for the next hourly draft and review. It remains withdrawn until then.
 
-For an alert, the diagnostic planner can recall up to two approved runbooks with that exact cause code from across the same MSP. Prior cases and the current client’s lessons have first use of the 32 KiB recall budget. Complete runbooks use the remaining space in the planner’s untrusted reference field. Milepost records each included runbook once per bound case in `westy_runbook_recalls`. The receipt records a reference, without implying a repair ran or worked.
+For an alert, the diagnostic planner can recall approved runbooks with that exact cause code from across the same MSP. Milepost records each runbook that fits in the planner field once per bound case in `westy_runbook_recalls`. The receipt identifies which reference the planner received.
 
-Technician chat matches a question against runbook titles and cause codes using the same word-prefix rule as Help. At most three guides and runbooks appear together under **Related guides**. A **Runbook:** link opens this section. Both planner and chat check the reviewed fix when reading it. A missing recipe, a changed recipe catalog key, or a missing, unapproved or changed catalog script makes the runbook **Out of date**.
+Technician chat matches a question against runbook titles and cause codes using the same word-prefix rule as Help. At most three guides and runbooks appear together under **Related guides**. A **Runbook:** link opens this section. Both planner and chat check the reviewed fix when reading it. A missing or disabled recipe, a changed recipe catalog key, or a missing, unapproved or changed catalog script makes the runbook **Out of date**.
 
 ## Hourly job
 

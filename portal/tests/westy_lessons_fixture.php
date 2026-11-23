@@ -64,11 +64,22 @@ function lesson_fixture(PDO $p, bool $sqlite): void
             lesson_sql($p, "INSERT INTO automation_v2_policies VALUES (?,'svc_running:Spooler','svc_running','Spooler',5,3,60,10,10)", [$id]);
         }
     }
+    $idType = $sqlite ? 'INTEGER PRIMARY KEY' : 'BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY';
     $p->exec("ALTER TABLE scripts ADD name VARCHAR(190) NOT NULL DEFAULT 'Synthetic script';
         CREATE TABLE automation_approval_decisions(id INT PRIMARY KEY,tenant_id INT,subject_type VARCHAR(20),subject_id INT,
             fingerprint CHAR(64),decision VARCHAR(16),note TEXT,decided_by INT,decided_at DATETIME);
-        CREATE TABLE ai_spend_ledger(tenant_id INT,case_key VARCHAR(64),purpose VARCHAR(16),provider VARCHAR(40))");
+        CREATE TABLE ai_staff_caps(tenant_id INT PRIMARY KEY,case_micro_usd INT DEFAULT 1000000,
+            client_month_micro_usd INT DEFAULT 20000000,tenant_day_micro_usd INT DEFAULT 10000000,
+            device_day_actions INT DEFAULT 3,client_day_actions INT DEFAULT 10,tenant_day_actions INT DEFAULT 30);
+        CREATE TABLE ai_spend_ledger(id $idType,tenant_id INT,case_key VARCHAR(64),purpose VARCHAR(16),provider VARCHAR(40),
+            ai_staff_id BIGINT,on_behalf_of_user_id INT,case_owner_user_id INT,session_id INT,client_id INT,agent_id INT,
+            model VARCHAR(160),ai_revision BIGINT,reserve_micro_usd BIGINT,cost_micro_usd BIGINT,usage_json TEXT,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,settled_at DATETIME);
+        CREATE TABLE westy_recipe_overrides(tenant_id INT,catalog_key VARCHAR(128),disabled INT,changed_by_user_id INT,
+            changed_by_ai_staff_id BIGINT,changed_at DATETIME,PRIMARY KEY(tenant_id,catalog_key))");
     if (!$sqlite) {
+        $p->exec("ALTER TABLE ai_staff_members MODIFY role_key ENUM('dispatcher','l1_tech','scribe','billing_clerk','supervisor','patch_planner') NOT NULL;
+            ALTER TABLE ai_spend_ledger MODIFY session_id INT UNSIGNED NOT NULL, MODIFY agent_id INT UNSIGNED NOT NULL");
         $migration = mp_test_migration('2026-11-27_westy_lessons.sql');
         mp_test_execute_sql_file($p, $migration);
         mp_test_execute_sql_file($p, $migration);
@@ -83,7 +94,7 @@ function lesson_fixture(PDO $p, bool $sqlite): void
         created_at TEXT DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(tenant_id,case_id),FOREIGN KEY(lesson_id) REFERENCES westy_lessons(id) ON DELETE SET NULL);
         CREATE TABLE westy_runbooks(id INTEGER PRIMARY KEY,tenant_id INT,cause_code TEXT,fix_kind TEXT,fix_key TEXT,catalog_key TEXT,
             script_sha256 TEXT,title TEXT,body TEXT,status TEXT DEFAULT 'draft',drafted_by TEXT,approved_by TEXT,approved_at TEXT,reason_code TEXT,
-            successes INT,client_count INT,withdrawn_by INT,withdrawn_at TEXT,allow_again INT DEFAULT 0,updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            review_attempts INT NOT NULL DEFAULT 0,successes INT,client_count INT,withdrawn_by INT,withdrawn_at TEXT,allow_again INT DEFAULT 0,updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
             UNIQUE(tenant_id,cause_code,fix_kind,fix_key),UNIQUE(tenant_id,id));
         CREATE TABLE westy_runbook_sources(tenant_id INT,runbook_id INT,lesson_id INT,PRIMARY KEY(runbook_id,lesson_id),
             FOREIGN KEY(tenant_id,runbook_id) REFERENCES westy_runbooks(tenant_id,id) ON DELETE CASCADE,

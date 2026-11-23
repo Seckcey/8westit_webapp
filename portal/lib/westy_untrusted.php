@@ -36,7 +36,7 @@ function westy_untrusted_fields(array $fields):array
     foreach($fields as $name=>$value){
         if($left===0){$truncated=true;break;}
         $limit=min(WESTY_UNTRUSTED_FIELD_BYTES,$left);
-        // The planner builds recall last, when the space available for complete runbooks is known.
+        // The planner builds whole recall entries within the remaining field and envelope budget.
         $text=westy_untrusted_text((string)($value instanceof Closure ? $value($limit) : $value));
         if(strlen($text)>$limit){
             $text=$limit>=strlen($marker)?mb_strcut($text,0,$limit-strlen($marker),'UTF-8').$marker:'';
