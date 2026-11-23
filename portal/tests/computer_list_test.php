@@ -159,6 +159,7 @@ copy(__DIR__ . '/../lib/computer_list.php', $root . '/lib/computer_list.php');
 copy(__DIR__ . '/../lib/alert_ignore.php', $root . '/lib/alert_ignore.php');
 $written = ['public/computers.php', 'lib/computer_list.php', 'lib/alert_ignore.php', 'lib/auth.php', 'lib/render.php', 'lib/tenancy.php',
     'lib/realtime.php', 'lib/patch.php', 'lib/onboarding.php', 'run.php'];
+$written[] = install_page_help_fixture($root);
 register_shutdown_function(static function () use ($root, $written): void {
     foreach ($written as $file) @unlink($root . '/' . $file);
     @rmdir($root . '/public'); @rmdir($root . '/lib'); @rmdir($root);

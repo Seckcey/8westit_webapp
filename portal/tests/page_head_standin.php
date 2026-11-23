@@ -40,6 +40,17 @@ function page_head_source(): string
     return render_functions_source(['mp_crumbs', 'mp_page_head', 'mp_tabs', 'mp_tab_family']);
 }
 
+/** Load the real Help helper and vendored guides in a copied page. Return its fixture path for cleanup. */
+function install_page_help_fixture(string $root): string
+{
+    $file = 'lib/help_page.php';
+    $helper = var_export(__DIR__ . '/../lib/help_page.php', true);
+    if (file_put_contents($root . '/' . $file, "<?php require_once $helper;") === false) {
+        throw new RuntimeException('Could not install the page Help fixture.');
+    }
+    return $file;
+}
+
 function tabs_source(): string
 {
     return render_functions_source(['mp_tabs', 'mp_tab_family']);

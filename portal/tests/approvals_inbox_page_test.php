@@ -22,6 +22,7 @@ $root = sys_get_temp_dir() . '/mp-approvals-inbox-' . bin2hex(random_bytes(8));
 mkdir($root . '/public', 0700, true); mkdir($root . '/lib', 0700);
 copy(__DIR__ . '/../public/automation_approvals.php', $root . '/public/automation_approvals.php');
 $written = ['public/automation_approvals.php', 'lib/render.php', 'lib/scripts.php', 'lib/automation.php', 'lib/automation_approval.php', 'lib/ai.php', 'lib/guide.php', 'run.php'];
+$written[] = install_page_help_fixture($root);
 register_shutdown_function(static function () use ($root, $written): void {
     foreach ($written as $file) @unlink($root . '/' . $file);
     @rmdir($root . '/public'); @rmdir($root . '/lib'); @rmdir($root);

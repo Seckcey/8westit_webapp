@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
+require_once __DIR__ . '/../lib/help_page.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../lib/managed_customer.php';
 require_once __DIR__ . '/../lib/installer_delivery.php';
@@ -273,6 +274,7 @@ layout_header('Add a computer', $user, true, $newReady, '', $statusChecking ? 's
     <div><?= mp_crumbs([['Clients & computers', 'clients.php']]) ?><h1>Add a computer</h1>
       <p class="page-sub">Connect it to the right client in three clear steps.</p></div>
     <picture class="setup-coast" aria-hidden="true"><img src="assets/img/experience-coast-day.png" alt=""></picture>
+    <?= mp_help_link($user, 'mp-add-computer') ?>
   </header>
   <ol class="setup-steps" aria-label="Computer setup progress">
     <?php foreach ([1 => 'Choose client', 2 => 'Choose system', 3 => 'Connect computer'] as $number => $label): ?>

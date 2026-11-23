@@ -24,6 +24,7 @@ mkdir($root . '/public', 0700, true); mkdir($root . '/lib', 0700);
 copy(__DIR__ . '/../public/automation.php', $root . '/public/automation.php');
 $libs = ['render', 'tenancy', 'scripts', 'script_library_navigation', 'automation', 'automation_approval', 'automation_rollup', 'ai', 'guide', 'script_catalog'];
 $written = array_merge(['public/automation.php', 'run.php'], array_map(static fn (string $l): string => "lib/$l.php", $libs));
+$written[] = install_page_help_fixture($root);
 register_shutdown_function(static function () use ($root, $written): void {
     foreach ($written as $file) @unlink($root . '/' . $file);
     @rmdir($root . '/public'); @rmdir($root . '/lib'); @rmdir($root);
@@ -353,8 +354,10 @@ $single = $run([], ['schedules' => [$sched(3, 'C off, never approved', 0, 'unrev
 fixes_check(str_contains($single, '<strong>1 scheduled task or alert-triggered fix is waiting for approval.</strong>'), 'One waiting item is counted in the singular');
 
 /* ── A technician sees everything and can change nothing ──────────────────────────────────────── */
-$t = $run(['new' => 'schedule', 'edit' => '1'], ['role' => 'technician'])['html'];
+$t = $run(['new' => 'schedule', 'edit' => '1'], ['role' => 'tech'])['html'];
 fixes_check(!str_contains($t, '<form') && !str_contains($t, '<button class="btn-sm') && !str_contains($t, 'onclick="edit'), 'A technician gets no form and no row button');
+fixes_check(str_contains($t, 'href="help.php#mp-scripts-and-fixes"') && str_contains($h, 'href="help.php#mp-scripts-and-fixes"'),
+    'Technicians and administrators can open the Scripts and fixes guide from the page');
 fixes_check(!str_contains($t, 'New scheduled task') && !str_contains($t, 'href="automation_approvals.php') && !str_contains($t, 'href="script_catalog.php"') && !str_contains($t, 'id="source-nav"'),
     'and no "New" button, no link to the Approvals page, no import');
 fixes_check(substr_count($t, '<tr id="schedule-') === 11 && $status($row($t, 'schedule-3'))['label'] === 'Waiting for approval' && substr_count($t, '<td class="fx-actions"></td>') >= 16,
@@ -444,7 +447,7 @@ foreach (['automation_review.php' => 'Safety review', 'script_audit.php' => 'Scr
 }
 fixes_check(str_contains($safe, 'Alert-triggered fixes: master switch is ON.') && str_contains($safe, 'Scheduled tasks: master switch is ON.') && str_contains($safe, 'Saving never turns anything on.'), 'The explanation of the switches is kept, whole');
 fixes_check(str_contains($safe, 'Synthetic summary.') && str_contains($safe, '<code>automation.scheduled_enabled</code>') && str_contains($safe, 'Approval coverage for current versions'), 'The readiness tables are kept, with the setting names for an administrator');
-fixes_check(!str_contains($run(['tab' => 'safety'], ['role' => 'technician'])['html'], '<code>automation.scheduled_enabled</code>'), 'A technician is not shown the setting names');
+fixes_check(!str_contains($run(['tab' => 'safety'], ['role' => 'tech'])['html'], '<code>automation.scheduled_enabled</code>'), 'A technician is not shown the setting names');
 
 /* ── The Setting-up card ──────────────────────────────────────────────────────────────────────── */
 $step = ['done' => false, 'name' => 'Clear temp files', 'step' => 2, 'total' => 4, 'text' => 'Put it on a timer.', 'detail' => 'It saves turned off.', 'href' => 'automation.php?guide_schedule=1#sec-sched', 'cta' => 'Open Scheduled tasks', 'target' => '#sec-sched'];
@@ -453,7 +456,7 @@ fixes_check(str_contains($g, '<section class="card mp-guide" id="mp-guide" data-
 $g = $run([], ['guide' => ['done' => true] + $step])['html'];
 fixes_check(str_contains($g, '<section class="card mp-guide is-done" id="mp-guide"') && str_contains($g, '<h3>All set!</h3>') && !str_contains($g, 'Stop guiding me'), 'and says when it is done');
 fixes_check(preg_match('/🧭|🎉|📄|⏰|🩹/u', $g . $h . $empty . $none) === 0 && !str_contains($g, 'style="border:1px solid'), 'No emoji and no inline border');
-fixes_check(!str_contains($run([], ['guide' => $step, 'role' => 'technician'])['html'], 'id="mp-guide"'), 'A technician is not walked through a set-up');
+fixes_check(!str_contains($run([], ['guide' => $step, 'role' => 'tech'])['html'], 'id="mp-guide"'), 'A technician is not walked through a set-up');
 
 /* ── Words: nothing a technician would have to look up, in the three working tabs ─────────────── */
 $working = strip_tags(substr($h, (int)strpos($h, '<div class="page-head">'), (int)strpos($h, 'data-tab-panel="safety"') - (int)strpos($h, '<div class="page-head">')));

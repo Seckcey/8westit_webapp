@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/../lib/render.php';
+require_once __DIR__.'/../lib/help_page.php';
 require_once __DIR__.'/../lib/westy_capability_policy.php';
 require_once __DIR__.'/../lib/westy_diag_driver.php';
 require_once __DIR__.'/../lib/westy_sponsor.php';
@@ -59,7 +60,10 @@ layout_header('Westy settings',$user);
 <div class="westy-capabilities">
 <?php mp_page_head('Westy settings', [
     'summary' => 'Set what Westy may do for this workspace.',
-    'actions' => function (): void { ?><a class="btn-ghost" href="work_queue.php">View work queue</a><?php },
+    'actions' => function () use ($user): void { ?>
+        <a class="btn-ghost" href="work_queue.php">View work queue</a>
+        <?= mp_help_link($user, 'mp-westy-settings') ?>
+    <?php },
 ]); ?>
 <?php if($saved):?><p class="alert alert-ok" role="status">Westy settings saved. New work and command delivery use these restrictions.</p><?php endif;?>
 <?php if($resumed):?><p class="alert alert-ok" role="status">Automatic alert investigation resumed. New eligible alerts can enter the queue.</p><?php endif;?>

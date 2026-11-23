@@ -1,7 +1,7 @@
 {
   "format": "8west-help-index-v1",
   "index": "customer",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "articles": [
     {
       "id": "co-connect",

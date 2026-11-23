@@ -2,6 +2,7 @@
 /** Automation — Phase 4. Increment 1: the Script library (admin-managed reusable scripts). */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
+require_once __DIR__ . '/../lib/help_page.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../lib/scripts.php';
 require_once __DIR__ . '/../lib/script_library_navigation.php';
@@ -437,10 +438,13 @@ layout_header('Scripts and fixes', $user);
 <link rel="stylesheet" href="assets/css/fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet5">
 <?php mp_page_head('Scripts and fixes', [
     'summary' => 'Fixes Milepost runs for you, on a timer or when an alert opens.',
-    'actions' => $isAdmin ? static function (): void { ?>
+    'actions' => static function () use ($isAdmin, $user): void { ?>
+    <?php if ($isAdmin): ?>
     <a class="btn-ghost" href="automation.php?new=schedule#sec-sched" data-open="sec-sched" data-new="sc">New scheduled task</a>
     <a class="btn-ghost" href="automation.php?new=fix#sec-auto" data-open="sec-auto" data-new="au">New alert-triggered fix</a>
-<?php } : null,
+    <?php endif; ?>
+    <?= mp_help_link($user, 'mp-scripts-and-fixes') ?>
+<?php },
 ]); ?>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 <?php if ($pausedWhat !== ''): ?>

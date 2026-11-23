@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
+require_once __DIR__ . '/../lib/help_page.php';
 require_once __DIR__ . '/../lib/alert_reminders.php';   // pure parse — for the truthful escalation-status line
 require_once __DIR__ . '/../lib/feature_customer_scope.php';
 require_once __DIR__ . '/../lib/client_filter.php';
@@ -29,12 +30,13 @@ $platformSettings = mp_settings_platform($user);
 mp_page_head('Alerts', [
     'note' => function () use ($clientFilter): void { ?><p id="alert-triage-summary" class="page-sub">See what needs a look and who is reviewing it.</p><?php
         echo mp_client_filter_chip($clientFilter, 'alerts.php', [], false); },
-    'actions' => ($isAdmin || $platformSettings) ? function () use ($isAdmin, $platformSettings): void { ?>
+    'actions' => function () use ($isAdmin, $platformSettings, $user): void { ?>
   <div class="alerts-head-actions">
   <?php if ($isAdmin): ?><button type="button" id="alert-settings-open" class="btn btn-ghost">Rules and quiet hours</button><?php endif; ?>
   <?php if ($platformSettings): ?><a class="btn-sm btn-ghost" href="email_test.php">Email delivery</a><?php endif; ?>
+  <?= mp_help_link($user, 'mp-work-alert') ?>
   </div>
-<?php } : null]); ?>
+<?php }]); ?>
 <?php if ($isAdmin): ?>
   <div class="seg alerts-settings-tabs" id="section-tabs" role="group" aria-label="Alert settings views" hidden>
     <button type="button" class="seg-btn is-on" data-section="alerts" aria-pressed="true">Alerts</button>
