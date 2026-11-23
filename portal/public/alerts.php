@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
+require_once __DIR__ . '/../lib/help_page.php';
 require_once __DIR__ . '/../lib/alert_reminders.php';   // pure parse — for the truthful escalation-status line
 require_once __DIR__ . '/../lib/feature_customer_scope.php';
 require_once __DIR__ . '/../lib/client_filter.php';
@@ -25,14 +26,16 @@ layout_header('Alerts', $user);
 <div class="alerts-page alerts-triage">
 <?php
 $platformSettings = mp_settings_platform($user);
+$helpLink = mp_help_link($user, 'mp-work-alert');
 // The line under the title is rewritten by the script below as the list loads, so it keeps its id.
 mp_page_head('Alerts', [
     'note' => function () use ($clientFilter): void { ?><p id="alert-triage-summary" class="page-sub">See what needs a look and who is reviewing it.</p><?php
         echo mp_client_filter_chip($clientFilter, 'alerts.php', [], false); },
-    'actions' => ($isAdmin || $platformSettings) ? function () use ($isAdmin, $platformSettings): void { ?>
+    'actions' => ($isAdmin || $platformSettings || $helpLink !== '') ? function () use ($isAdmin, $platformSettings, $helpLink): void { ?>
   <div class="alerts-head-actions">
   <?php if ($isAdmin): ?><button type="button" id="alert-settings-open" class="btn btn-ghost">Rules and quiet hours</button><?php endif; ?>
   <?php if ($platformSettings): ?><a class="btn-sm btn-ghost" href="email_test.php">Email delivery</a><?php endif; ?>
+  <?= $helpLink ?>
   </div>
 <?php } : null]); ?>
 <?php if ($isAdmin): ?>

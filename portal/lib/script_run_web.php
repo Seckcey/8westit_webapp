@@ -23,7 +23,7 @@ function script_run_presence(array $ids): array
     return rt_enabled() ? rt_presence($ids, tenant_effective()) : [];
 }
 
-function script_run_web_head(string $title, array $user, string $description = '', bool $allowApiRequests = false): void
+function script_run_web_head(string $title, array $user, string $description = '', bool $allowApiRequests = false, ?callable $actions = null): void
 {
     // Creation and results opt in to their API; history and output use the plain sensitive shell.
     if ($allowApiRequests) {
@@ -32,7 +32,7 @@ function script_run_web_head(string $title, array $user, string $description = '
         layout_header($title, $user, false, true);
     }
     echo '<link rel="stylesheet" href="assets/css/script-runs.css?v=' . e(MP_ASSET_VER) . '-sr1">';
-    mp_page_head($title, ['summary'=>$description]);
+    mp_page_head($title, ['summary'=>$description, 'actions'=>$actions]);
     echo mp_tabs('Scripts and fixes', mp_tab_family('scripts', $user), 'script_runs.php');
 }
 

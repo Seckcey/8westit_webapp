@@ -40,10 +40,34 @@
     catch (e) {}      // private mode / quota / disabled storage → chat simply behaves as before
   }
 
-  function addMsg(who, text, saved) {
+  function addHelpSources(message, sources) {
+    if (!Array.isArray(sources) || !sources.length) return;
+    var list = document.createElement('ul');
+    sources.forEach(function (source) {
+      if (!source || typeof source.title !== 'string') return;
+      var item = document.createElement('li');
+      if (typeof source.href === 'string' && /^help\.php#[a-z][a-z0-9-]{0,63}$/.test(source.href)) {
+        var link = document.createElement('a');
+        link.className = 'westy-card-link';
+        link.setAttribute('href', source.href);
+        link.textContent = source.title;
+        item.appendChild(link);
+      } else {
+        item.textContent = source.title;
+      }
+      list.appendChild(item);
+    });
+    if (!list.children.length) return;
+    var guides = cardLine('westy-help-sources small muted', 'Related guides');
+    guides.appendChild(list);
+    message.appendChild(guides);
+  }
+
+  function addMsg(who, text, saved, sources) {
     var div = document.createElement('div');
     div.className = 'westy-msg westy-' + who + (saved ? ' westy-saved' : '');
     div.textContent = text;
+    addHelpSources(div, sources);
     log.appendChild(div);
     log.scrollTop = log.scrollHeight;
   }
@@ -710,7 +734,7 @@
       }).then(function (res) {
         if (res.http === 200 && res.j && res.j.ok && res.j.reply) {
           thinking.remove();
-          addMsg('westy', res.j.reply, res.j.settings_saved === true);
+          addMsg('westy', res.j.reply, res.j.settings_saved === true, res.j.help_sources);
           history.push({ q: msg, a: res.j.reply });
           if (history.length > 6) history = history.slice(-6);
           save();   // mirror to the per-tab store so the next page keeps this exchange

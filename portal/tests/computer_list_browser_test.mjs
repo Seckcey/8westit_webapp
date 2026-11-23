@@ -16,6 +16,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { copyPageHelp } from './help_browser_fixture.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -134,6 +135,7 @@ async function prepare() {
     await writeFile(path.join(root, 'lib', stub + '.php'), "<?php require_once __DIR__ . '/render.php';\n");
   }
   await copyFile(path.join(portal, 'lib', 'computer_list.php'), path.join(root, 'lib', 'computer_list.php'));
+  await copyPageHelp(portal, root);
   await copyFile(path.join(portal, 'public', 'computers.php'), path.join(root, 'public', 'computers.php'));
   await writeFile(path.join(root, 'public', 'status.php'), statusFixture);
   await writeFile(path.join(root, 'public', 'fixture_control.php'), controlFixture);

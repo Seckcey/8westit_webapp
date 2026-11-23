@@ -454,6 +454,8 @@ $ddl = [
     "CREATE TABLE ai_supervisor_samples (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE ai_supervisor_actions (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE ai_supervisor_digests (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
+    // The owner sweep needs only the tenant stamp. help_votes_mysql_test.php exercises the full migration.
+    "CREATE TABLE help_article_votes (tenant_id INT UNSIGNED PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE westy_device_cleanup_stops (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE westy_device_contacts (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE westy_hardware_findings (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
@@ -575,6 +577,14 @@ foreach (['ai_supervisor_reviews', 'ai_supervisor_samples', 'ai_supervisor_actio
         && $decision['counts']['foreign_owner_rows'] === 1);
     $pdo->exec("DELETE FROM $supervisorTable");
 }
+$pdo->exec('INSERT INTO help_article_votes (tenant_id) VALUES (2)');
+$voteDecision = mp_pool_preflight_decide(mp_pool_preflight_snapshot($pdo), 'single');
+t('pool preflight SQL: a foreign help vote prevents house rollback',
+    $voteDecision['ok'] === false && $voteDecision['checks']['owner_table_set_complete']
+    && $voteDecision['counts']['foreign_owner_rows'] === 1);
+$pdo->exec('DELETE FROM help_article_votes WHERE tenant_id = 2');
+t('pool preflight SQL: removing the foreign help vote restores the house baseline',
+    mp_pool_preflight_snapshot($pdo) === $houseSnapshot);
 foreach(['westy_device_cleanup_stops','westy_device_contacts','westy_hardware_deliveries','westy_hardware_findings','westy_hardware_issues'] as $hardwareTable){
     $pdo->exec("INSERT INTO $hardwareTable(id,tenant_id) VALUES(1,2)");
     $hardwareOwners=mp_pool_preflight_snapshot($pdo);

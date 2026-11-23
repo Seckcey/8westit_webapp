@@ -2,6 +2,7 @@
 /** A private copy of the real writers and tenancy/audit code. Only the connection, session and provider are fixtures. */
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') exit(2);
+require_once __DIR__.'/help_route_fixture.php';
 
 function wa_application(): string
 {
@@ -9,6 +10,8 @@ function wa_application(): string
     $root = sys_get_temp_dir() . '/mp-settings-' . bin2hex(random_bytes(10));
     if (!mkdir($root . '/lib',0700,true) || !mkdir($root . '/public/api',0700,true)) throw new RuntimeException('Fixture directory unavailable');
     register_shutdown_function(static function () use ($root): void {
+        help_fixture_remove_vendored_catalog($root);
+        if (is_dir($root.'/resources')) rmdir($root.'/resources');
         foreach (['lib','public/api'] as $dir) {
             foreach (glob($root . '/' . $dir . '/*.php') as $f) unlink($f);
             rmdir($root . '/' . $dir);
@@ -16,7 +19,9 @@ function wa_application(): string
         rmdir($root . '/public');
         rmdir($root);
     });
+    help_fixture_copy_vendored_catalog($root);
     foreach (['westy','westy_admin_chat','westy_admin_actions','ai_staff','westy_stop','policy','policy_admin',
+        'help_westy','help_page','help_catalog','westy_untrusted',
         'tenancy','automation','automation_approval','automation_standing','scripts','script_catalog','script_catalog_pins','self_healing','script_runs',
         'script_run_controls','script_run_lifecycle','repair_recipes','westy_capability_policy'] as $lib) {
         if (!copy("$source/lib/$lib.php","$root/lib/$lib.php")) throw new RuntimeException('Source copy failed');

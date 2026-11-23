@@ -335,9 +335,17 @@ $successHarness = <<<'PHP'
 declare(strict_types=1);
 $fixture_uuid_calls=0;
 $fixture_health_calls=0;
-$inv=[];$userTurn='question';$gtid=1;$uid=1;
+$user = ['id' => 1, 'role' => 'tech'];
+$msg = 'question';
+$inv = [];
+$userTurn = $msg;
+$gtid = 1;
+$uid = $user['id'];
 function westy_chat_system_prompt(): string { return 'system'; }
 function westy_drafts_grounding(array $inventory): string { return ''; }
+function mp_help_westy_matches(array $user, string $message): array { return []; }
+function mp_help_westy_rules(): string { return ''; }
+function mp_help_westy_block(array $matches): string { return ''; }
 function ai_resolve_selection(array $input): array {
     return ['provider'=>'openai','model'=>'gpt-5.2','effort'=>'medium'];
 }

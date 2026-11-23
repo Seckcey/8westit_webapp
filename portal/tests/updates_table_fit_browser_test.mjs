@@ -33,6 +33,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { copyPageHelp } from './help_browser_fixture.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -147,6 +148,7 @@ async function measure(page) {
 try {
   await mkdir(path.join(root, 'public'), { recursive: true });
   await mkdir(path.join(root, 'lib'), { recursive: true });
+  await copyPageHelp(portal, root);
   await copyFile(path.join(portal, 'public', 'patches.php'), path.join(root, 'public', 'patches.php'));
   await writeFile(path.join(root, 'lib', 'render.php'), renderStub);
   await writeFile(path.join(root, 'lib', 'patch.php'), patchStub);

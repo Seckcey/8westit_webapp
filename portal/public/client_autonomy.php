@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/../lib/render.php';
+require_once __DIR__.'/../lib/help_page.php';
 require_once __DIR__.'/../lib/client_dashboard.php';
 require_once __DIR__.'/../lib/client_autonomy.php';
 enforce_https();
@@ -71,7 +72,10 @@ $revision=(int)($row['revision']??0);
 layout_header('Autonomy',$user);
 ?>
 <?= client_dashboard_lead($user, $client, 'client_autonomy.php?id=' . $clientId) ?>
-<?php mp_page_head('Autonomy',['summary'=>'Choose how much Westy may do for this client without a person approving each action.']); ?>
+<?php mp_page_head('Autonomy', [
+    'summary' => 'Choose how much Westy may do for this client without a person approving each action.',
+    'actions' => mp_help_link_action(mp_help_link($user, 'mp-autonomy')),
+]); ?>
 <?php if($error): ?><div class="alert" role="alert"><?= e($error) ?></div><?php endif; ?>
 <?php if($flash): ?><div class="alert alert-ok" role="status"><?= e($flash[1]) ?></div><?php endif; ?>
 <?php if($available&&!$installed): ?><section class="card"><p>Autonomy settings are not installed yet. Westy continues to use the existing settings.</p></section><?php endif; ?>

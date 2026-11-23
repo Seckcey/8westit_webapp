@@ -2,6 +2,7 @@
 /** S4 pure matrix, actual SQLite readers/settings, and rendered page. No application configuration. */
 declare(strict_types=1);
 if(PHP_SAPI!=='cli')exit(2);
+require_once __DIR__.'/help_route_fixture.php';
 $root=sys_get_temp_dir().'/mp-s4-'.bin2hex(random_bytes(6));mkdir($root.'/lib',0700,true);mkdir($root.'/public',0700);
 mkdir($root.'/resources',0700);copy(__DIR__.'/../resources/endpoint-shell-policy.json',$root.'/resources/endpoint-shell-policy.json');
 foreach(glob(__DIR__.'/../lib/*.php') as $file)copy($file,$root.'/lib/'.basename($file));
@@ -17,9 +18,11 @@ foreach(['render','client_dashboard','bootstrap','tenancy','tenant_ai/tenant_ai_
     file_put_contents($root.'/lib/'.$fixture.'.php','<?php');
 file_put_contents($root.'/lib/desktop_sessions.php',"<?php require_once __DIR__.'/desktop_contract.php';");
 register_shutdown_function(static function()use($root):void{
+    help_fixture_remove_vendored_catalog($root);
     foreach(['public','lib/tenant_ai','lib','resources'] as $dir){foreach(glob($root.'/'.$dir.'/*') as $f)if(is_file($f))unlink($f);rmdir($root.'/'.$dir);}
     foreach(glob($root.'/*') as $f)if(is_file($f))unlink($f);rmdir($root);
 });
+help_fixture_copy_vendored_catalog($root);
 require $root.'/lib/client_autonomy.php';
 require $root.'/lib/repair_recipes.php';
 require $root.'/lib/westy_untrusted.php';

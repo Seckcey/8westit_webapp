@@ -14,6 +14,7 @@ $root = sys_get_temp_dir() . '/mp-updates-page-' . bin2hex(random_bytes(8));
 mkdir($root . '/public', 0700, true); mkdir($root . '/lib', 0700);
 copy(__DIR__ . '/../public/patches.php', $root . '/public/patches.php');
 $written = ['public/patches.php', 'lib/render.php', 'lib/patch.php', 'lib/client_filter.php', 'run.php'];
+$written[] = install_page_help_fixture($root);
 // The client filter (lib/client_filter.php, tested on its own in client_filter_test.php): ?client=N is
 // one client here, and the chip is a marker.
 file_put_contents($root . '/lib/client_filter.php', <<<'PHP'

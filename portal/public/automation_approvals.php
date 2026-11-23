@@ -20,6 +20,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
+require_once __DIR__ . '/../lib/help_page.php';
 require_once __DIR__ . '/../lib/scripts.php';
 require_once __DIR__ . '/../lib/automation.php';
 require_once __DIR__ . '/../lib/automation_approval.php';
@@ -401,6 +402,7 @@ layout_header('Automation Approvals', $user, false, true);
 <link rel="stylesheet" href="assets/css/approvals.css?v=<?= e(MP_ASSET_VER) ?>-approvals4">
 <?php $pageHead = [
     'crumbs' => [['Scripts and fixes', 'automation.php']],
+    'actions' => mp_help_link_action(mp_help_link($user, 'mp-approvals')),
     'summary' => 'Nothing runs by itself until someone approves the exact version shown here. Approving does not turn anything on.',
 ];
 if ($policyChoice !== 'off') $pageHead['summary'] = 'Review your scripts and fixes. You can turn an approved fix on from Scripts and fixes.';

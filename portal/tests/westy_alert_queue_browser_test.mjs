@@ -9,6 +9,7 @@ import {createRequire} from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import { copyPageHelp } from './help_browser_fixture.mjs';
 const require=createRequire(import.meta.url);
 const portal=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const root=await mkdtemp(path.join(os.tmpdir(),'mp-westy-queue-browser-'));
@@ -136,6 +137,7 @@ if(isset($_SERVER['HTTP_X_FIXTURE_MULTIPLE'])){
 try {
  await mkdir(path.join(root,'lib'));await mkdir(path.join(root,'sessions'));await mkdir(path.join(root,'public','api'),{recursive:true});await mkdir(shots,{recursive:true});
  await writeFile(path.join(root,'lib','fixture.php'),shell);
+ await copyPageHelp(portal, root);
  const auth=await readFile(path.join(portal,'lib','auth.php'),'utf8');
  await writeFile(path.join(root,'lib','csrf.php'),'<?php\n'+['csrf_token','csrf_check'].map(n=>sourceFunction(auth,n)).join('\n'));
  const queue=await readFile(path.join(portal,'lib','westy_alert_queue.php'),'utf8');

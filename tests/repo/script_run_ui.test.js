@@ -50,7 +50,7 @@ test('every script-run HTML page uses the shared head and only creation and resu
   const web=read('portal/lib/script_run_web.php');
   assert.match(web,/bool \$allowApiRequests = false/);
   assert.match(web,/if \(\$allowApiRequests\) \{\s*layout_header\(\$title, \$user, false, true, '', 'api\/script_runs\.php'\);\s*\} else \{\s*layout_header\(\$title, \$user, false, true\);\s*\}/);
-  assert.match(web,/mp_page_head\(\$title, \['summary'=>\$description\]\)/);
+  assert.match(web,/mp_page_head\(\$title, \['summary'=>\$description, 'actions'=>\$actions\]\)/);
   for (const file of ['script_run_new.php','script_run.php','script_runs.php','script_run_output.php']) {
     const page=read(`portal/public/${file}`);
     assert.match(page,/require_once __DIR__ \. '\/\.\.\/lib\/script_run_web\.php';/,file);

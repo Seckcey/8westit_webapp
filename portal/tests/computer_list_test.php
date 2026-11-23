@@ -159,6 +159,7 @@ copy(__DIR__ . '/../lib/computer_list.php', $root . '/lib/computer_list.php');
 copy(__DIR__ . '/../lib/alert_ignore.php', $root . '/lib/alert_ignore.php');
 $written = ['public/computers.php', 'lib/computer_list.php', 'lib/alert_ignore.php', 'lib/auth.php', 'lib/render.php', 'lib/tenancy.php',
     'lib/realtime.php', 'lib/patch.php', 'lib/onboarding.php', 'run.php'];
+$written[] = install_page_help_fixture($root);
 register_shutdown_function(static function () use ($root, $written): void {
     foreach ($written as $file) @unlink($root . '/' . $file);
     @rmdir($root . '/public'); @rmdir($root . '/lib'); @rmdir($root);
@@ -261,6 +262,12 @@ list_check($r['status'] === 200 && $r['receipt_tenant'] === 1, 'Workspace 1 tech
 list_check(str_contains($h, '<title>All computers</title>') && str_contains($h, '<h1>All computers</h1>'), 'Title says what the rail says');
 list_check(str_contains($h, '<div class="page-head"><div class="page-head-copy"><h1>All computers</h1>') && str_contains($h, '<p class="cl-summary">4 computers.'),
     'The shared page head, with the list\'s count as its line');
+list_check(str_contains($h, 'class="page-head-actions"') && str_contains($h, 'href="help.php#mp-find-computer"'),
+    'A technician can open the guide from the page head');
+$viewer = $run(['tenant_id' => 1, 'role' => 'viewer'], $sql);
+list_check($viewer['status'] === 200 && str_contains($viewer['html'], '<h1>All computers</h1>')
+    && !str_contains($viewer['html'], 'class="page-head-actions"'),
+    'A viewer with no guide sees the list without an empty actions block');
 list_check(str_contains($h, '<table class="grid agents-grid" id="cl-table" data-status-poll="page">'), 'One table, with the class the client page shares, marked as reading its own status');
 list_check(substr_count($h, '<table') === 1 && substr_count($h, 'data-cl-row') === 4, 'Four computers, one table: no card per client');
 foreach (['FRONTDESK-02', 'TANNER-SRV-01', 'TANNER-WS-04', 'Loose &lt;b&gt;LT&lt;/b&gt;'] as $name) list_check(str_contains($h, $name), "Shows $name");

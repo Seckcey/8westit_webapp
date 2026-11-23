@@ -25,6 +25,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
+require_once __DIR__ . '/../lib/help_page.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam — mandatory on every tenant-bounded read
 require_once __DIR__ . '/../lib/realtime.php';
 require_once __DIR__ . '/../lib/terminal_grant.php';
@@ -79,7 +80,7 @@ layout_header('Terminal', $user, true, false, $wsOrigin);
 ?>
 <link rel="stylesheet" href="assets/vendor/xterm/xterm.css?v=5.5.0">
 <link rel="stylesheet" href="assets/css/terminal.css?v=<?= e(MP_ASSET_VER) ?>-t1">
-<div class="page-head"><h2>Terminal</h2></div>
+<div class="page-head"><h2>Terminal</h2><?= mp_help_link($user, 'mp-terminal') ?></div>
 <p class="page-sub">Type commands on a Windows computer as they run. Commands have full system rights. A session
   closes after 15 minutes without typing, or after 2 hours.</p>
 

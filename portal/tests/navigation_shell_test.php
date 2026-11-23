@@ -308,8 +308,9 @@ t('F: a sensitive response that may poll its own origin keeps search', str_conta
 t('F: a signed-out shell offers neither search nor Add computer', !str_contains(render_bar(null), 'data-mp-palette-open') && !str_contains(render_bar(null), 'deploy.php'));
 // The rail's last item lists the keys search answers to (D10), wherever search is offered and nowhere else.
 $keysItem = '<button type="button" class="nav-keys" data-mp-shortcuts-open aria-haspopup="dialog"><svg class="nav-ico"';
-t('F: the rail ends with Keyboard shortcuts, after My preferences',
-    preg_match('~class="nav-settings".*?</a>\s*' . preg_quote($keysItem, '~') . '.*?<span class="nav-txt">Keyboard shortcuts</span></button>\s*</nav>~s', render_rail($tech, 'index.php')) === 1);
+t('F: the staff rail ends with My preferences, Help, then Keyboard shortcuts',
+    array_slice(array_keys($techLinks), -2) === ['account.php', 'help.php'] && $techLinks['help.php'] === 'Help'
+    && preg_match('~<span class="nav-txt">Help</span></a>\s*' . preg_quote($keysItem, '~') . '.*?<span class="nav-txt">Keyboard shortcuts</span></button>\s*</nav>~s', render_rail($tech, 'index.php')) === 1);
 t('F: a secret-bearing response lists no keys, as it offers no search', !str_contains(render_rail($tech, 'index.php', true, true), 'data-mp-shortcuts-open'));
 t('F: a sensitive response that may poll its own origin keeps the keys with its search', str_contains(render_rail($tech, 'index.php', true, true, true), 'data-mp-shortcuts-open'));
 t('F: a page that may poll only its one status file lists no keys either', !str_contains(render_rail($tech, 'index.php', true, true, 'status.php'), 'data-mp-shortcuts-open'));

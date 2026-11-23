@@ -224,6 +224,20 @@ button:disabled,.btn-primary[aria-disabled="true"],.btn-ghost[aria-disabled="tru
   box-shadow:var(--shadow-sm)}
 .card h3{margin:0 0 14px;font:700 16px/1.3 var(--font-display);letter-spacing:-.005em}
 .card .card{box-shadow:none}
+.mp-help{max-width:80ch}
+.mp-help-search{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.mp-help-search label{flex-basis:100%;margin:0}
+.mp-help-search input[type=search]{flex:1 1 16rem;min-width:0}
+.mp-help :is(section,article)[id]{scroll-margin-block-start:5rem}
+.mp-help article{border-top:1px solid var(--line);padding-block:1rem;overflow-wrap:anywhere}
+.mp-help article > :is(h3,h4){margin:0;font:700 1.15rem/1.35 var(--font-display)}
+.mp-help-vote{margin:1rem 0 0;padding:0;border:0}
+.mp-help-vote legend{padding:0;margin-bottom:.25rem}
+.mp-help-vote button[aria-pressed=true]{background:var(--mp-accent);border-color:var(--mp-accent);color:var(--on-accent);text-decoration:underline}
+.mp-help-link{display:inline-flex;flex:none;align-items:center;justify-content:center;width:32px;height:32px;
+  border:1px solid var(--line-strong);border-radius:50%;background:var(--surface);color:var(--ink);font:700 1rem/1 var(--font-ui);text-decoration:none}
+.mp-help-link:hover{background:var(--surface-2);color:var(--ink);text-decoration:none}
+.setup-heading>.mp-help-link{z-index:1}
 .card.danger{border-color:var(--alert-border)}
 .cols{display:grid;grid-template-columns:1fr 1fr;gap:18px}
 .inv-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px}
@@ -1142,6 +1156,9 @@ svg.nm-svg[data-nm-editable="1"] a.nm-node:active{cursor:grabbing}
 #westy-panel .westy-card-actions { display: flex; gap: 8px; margin-top: 10px; }
 #westy-panel .westy-diagram-svg { margin: 8px 0 4px; }
 #westy-panel .westy-card-link { display: inline-block; margin-top: 8px; font-weight: 600; }
+#westy-panel .westy-help-sources { margin-top: 8px; white-space: normal; }
+#westy-panel .westy-help-sources ul { margin: 0; padding-inline-start: 1.3em; }
+#westy-panel .westy-help-sources .westy-card-link { margin-top: 0; }
 /* Westy's map legend: the page legend's own classes, a little tighter for the chat panel. */
 #westy-panel .westy-map-legend { margin-top: 8px; }
 #westy-panel .westy-map-legend .nm-legend-list { gap: 6px 14px; }

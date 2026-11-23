@@ -1,0 +1,2199 @@
+{
+  "format": "8west-help-index-v1",
+  "index": "staff",
+  "version": "0.3.0",
+  "articles": [
+    {
+      "id": "mp-find-computer",
+      "app": "milepost",
+      "audience": [
+        "technician",
+        "msp_admin"
+      ],
+      "title": "Find a computer in All computers",
+      "summary": "Find a computer by name or person, sort a client’s list, and see where someone needs help.",
+      "keywords": [
+        "offline",
+        "signed in",
+        "hostname",
+        "open alerts",
+        "sort",
+        "client filter"
+      ],
+      "ui_labels": [
+        "Filter by name, person, client or system",
+        "All clients",
+        "Needs attention first",
+        "Group by client",
+        "Needs you",
+        "Clear filter"
+      ],
+      "related": [
+        "mp-computer-page",
+        "mp-clients"
+      ],
+      "anchor": "find-computer",
+      "audience_label": "Technician or Administrator",
+      "application": "Milepost",
+      "order": 10,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "e7b5adedfd25c0cbdd13fc10403d571682f8ebe4"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Use **All computers** when you know who uses a computer, which client it belongs to, or what needs a look. Sign in as a technician or administrator."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open **Technician tools**, then **All computers**. Type what you know in **Filter by name, person, client or system**.",
+              "Choose **Online**, **Offline**, or **Needs attention**. Use **All** to see every status. Open **All clients** to pick one business.",
+              "Under **Sort by**, pick an order such as **Needs attention first**. To see a heading for each business, choose **Group by client**. Choose it again to return to one list.",
+              "Read **Needs you** on the computer’s row. Choose an alert count to see alerts, an update count to see updates, or the computer’s name to open its page."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** The rows match your filters. Under **Needs you**, a computer may show an alert, a waiting update, or a restart. Only an administrator can use **Run a saved script** from this list."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If you see **No computers match**, choose **Clear filter** and try the computer name again. If it still does not appear, ask an administrator to check which client it belongs to."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step, role gate and switch rule checked against Milepost e7b5aded; all ui_labels verbatim; glossary words; server switches point to 8 West IT."
+      }
+    },
+    {
+      "id": "mp-computer-page",
+      "app": "milepost",
+      "audience": [
+        "technician",
+        "msp_admin"
+      ],
+      "title": "Read a computer’s page, wake it, or change its display name",
+      "summary": "Check who is signed in, find recent activity, and use the actions offered for this computer.",
+      "keywords": [
+        "last seen",
+        "uptime",
+        "rename",
+        "offline",
+        "history",
+        "computer details"
+      ],
+      "ui_labels": [
+        "Last report",
+        "Updates and software",
+        "More actions",
+        "Rename or move",
+        "Display name",
+        "Save name"
+      ],
+      "related": [
+        "mp-run-tool",
+        "mp-connect",
+        "mp-updates-status"
+      ],
+      "anchor": "computer-page",
+      "audience_label": "Technician or Administrator",
+      "application": "Milepost",
+      "order": 20,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "e7b5adedfd25c0cbdd13fc10403d571682f8ebe4"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Open a computer’s page to check its latest report or change the name your team sees in Milepost. Sign in as a technician or administrator and make sure you have the right computer."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "In **All computers**, choose the computer’s name. Read the strip at the top for **Signed in**, **Client**, **System**, and **Address**. An online computer shows **Up for** and **Last report**. An offline one shows **Last seen**.",
+              "Use **Overview** for items that need attention, **Updates and software** for software, and **Run** for available checks. Use **Activity** for alerts and recent work. **Details** holds hardware facts and performance readings.",
+              "If an offline Windows computer offers **Wake**, choose it to ask another online computer on the same local network to send the wake signal. Check back for **Online** to see if it woke up.",
+              "To rename it, open **More actions**, then **Rename**. On Windows, administrators see **Rename or move**. Enter the **Display name** and choose **Save** on Windows or **Save name** on a Mac or Linux computer. Only an administrator can move a computer to another client."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** The saved name appears at the top of the page. After a wake request, the computer may still show **Offline** until it checks in."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If Windows shows one long page, open **Advanced computer details** to find **Display name**. If **Wake** is missing, check the message about the address or the computer that sends the signal. If you don’t see any tools in the Windows **Tools** card, 8 West IT may need to turn them on. Ask 8 West IT support if the computer still fails to check in."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step, role gate and switch rule checked against Milepost e7b5aded; all ui_labels verbatim; glossary words; server switches point to 8 West IT."
+      }
+    },
+    {
+      "id": "mp-add-computer",
+      "app": "milepost",
+      "audience": [
+        "technician",
+        "msp_admin"
+      ],
+      "title": "Add a computer to the right client",
+      "summary": "Make a setup link and use it on one computer or several computers that belong to the same client.",
+      "keywords": [
+        "installer",
+        "enroll",
+        "Windows",
+        "macOS",
+        "Linux",
+        "check in"
+      ],
+      "ui_labels": [
+        "Create setup link →",
+        "This computer",
+        "Another computer",
+        "Many computers",
+        "Copy setup link",
+        "Computers connected with this link"
+      ],
+      "related": [
+        "mp-setup-links",
+        "mp-clients"
+      ],
+      "anchor": "add-computer",
+      "audience_label": "Technician or Administrator",
+      "application": "Milepost",
+      "order": 30,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "e7b5adedfd25c0cbdd13fc10403d571682f8ebe4"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Use **Add a computer** to install the Milepost agent. Sign in as a technician or administrator. Know the client’s name and have someone at the computer who can approve the install."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Choose **Add computer**. At **Choose client**, select the business and choose **Continue →**. Only an administrator can add a client if the business is missing.",
+              "At **Choose system**, pick **Windows**, which is always offered, or **macOS** or **Linux** if shown. Under **Optional setup details**, you can set when the link expires. Choose **Create setup link →**.",
+              "At **Connect computer** on Windows, choose **This computer** to **Download installer**, open it, and choose **Yes** when Windows asks. For **Another computer**, choose **Copy setup link** and send it to the person there. With **Many computers**, send the same link to each person at that client. Each person downloads and runs their own copy within four hours.",
+              "For a Mac or Linux computer, choose **Copy install command**. On that computer, open Terminal, paste the command, and press Return. Enter that computer’s administrator password when asked.",
+              "Back on the setup page, look under **Computers connected with this link**. Choose **Refresh status** to check for the computer."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** Each computer appears under the chosen client when it checks in. A technician can return to the setup page for the last link they made in the same sign-in session for up to four hours. Only an administrator can open the full list of setup links."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If you don’t see **macOS** or **Linux**, 8 West IT may need to turn it on. If a Windows installer is over four hours old, download a fresh copy from the active link. If setup shows an error, give the message to 8 West IT support."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step, role gate and switch rule checked against Milepost e7b5aded; all ui_labels verbatim; glossary words; server switches point to 8 West IT."
+      }
+    },
+    {
+      "id": "mp-clients",
+      "app": "milepost",
+      "audience": [
+        "technician",
+        "msp_admin"
+      ],
+      "title": "Find a client’s computers and manage the client list",
+      "summary": "Open a business and its tabs, or use administrator access to add or remove a client.",
+      "keywords": [
+        "business name",
+        "weekly report",
+        "locations",
+        "remove client",
+        "monitoring settings"
+      ],
+      "ui_labels": [
+        "Clients & computers",
+        "Your clients",
+        "Business name",
+        "Review client",
+        "Add the report contact later",
+        "Remove client"
+      ],
+      "related": [
+        "mp-add-computer",
+        "mp-autonomy"
+      ],
+      "anchor": "clients",
+      "audience_label": "Technician or Administrator",
+      "application": "Milepost",
+      "order": 40,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "e7b5adedfd25c0cbdd13fc10403d571682f8ebe4"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Start with **Clients & computers** when you know the business but need to find its computers, alerts, or report. A technician or administrator can look up a client."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open **Clients & computers**. Under **Your clients**, select the business. If there are several, type its name in **Find a client**. Open **Computers** to see its list.",
+              "Use **Alerts**, **Updates**, **Protection**, **Autonomy**, or **Report** for that business. Only an administrator can open **Network** or **Monitoring settings**, change autonomy levels, or open **Compliance pack** when it is offered.",
+              "Only an administrator can add a client. From the list, choose **+ Add client** and enter the **Business name**. Give a weekly report contact or select **Add the report contact later**. Choose **Review client**, check the details, then choose **Add client** to save.",
+              "Only an administrator can remove a client. For a client with no assigned computers, open **Manage** on its row and choose **Remove client**. The confirmation explains that its enrollment keys will be deleted and its setup links will stop working. Confirm only for the intended business."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** A saved client appears in **Your clients**. You can open its page before its first computer checks in. A successful removal takes the client out of the list."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If the business is missing, ask an administrator to check the name. If removal is refused, read what is still linked. Assigned computers or linked Android equipment can prevent removal. Ask 8 West IT support if you need help with those links."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step, role gate and switch rule checked against Milepost e7b5aded; all ui_labels verbatim; glossary words; server switches point to 8 West IT."
+      }
+    },
+    {
+      "id": "mp-setup-links",
+      "app": "milepost",
+      "audience": [
+        "msp_admin"
+      ],
+      "title": "Reopen a setup link or manage enrollment keys",
+      "summary": "Find an existing setup link, stop new installs, or make a key for a manual install.",
+      "keywords": [
+        "turn off",
+        "turn on",
+        "expired",
+        "manual install",
+        "continue setup"
+      ],
+      "ui_labels": [
+        "Setup links",
+        "Continue setup →",
+        "Ready to use",
+        "Enrollment keys",
+        "Create key",
+        "Installing by hand"
+      ],
+      "related": [
+        "mp-add-computer"
+      ],
+      "anchor": "setup-links",
+      "audience_label": "Administrator",
+      "application": "Milepost",
+      "order": 50,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "e7b5adedfd25c0cbdd13fc10403d571682f8ebe4"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Sign in as an administrator to manage links that add computers to a client. Have the client name and, if there is more than one link, the site. **Enrollment keys** is the older way to set up a computer by hand."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open **Add computer** and expand **Setup links**. Check the **Client**, **Site**, and **Status** on the row. For a link marked **Ready to use**, choose **Continue setup →** to reopen its setup page.",
+              "To stop new installs, open **Manage** and choose **Turn off**. To use the link again, choose **Turn on**. It must still belong to a client and be within its expiry date.",
+              "For a manual install, use Milepost search to open **Enrollment keys**. Under **Create a key**, enter a **Label**, select the **Client**, and choose **Create key**.",
+              "Find the new key on its client’s row. Use **Reveal** or **Copy** when you are ready to install. Open **Installing by hand** for the instructions."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** A link you switch off shows **Turned off**. Computers already added stay with their client. A new key appears in the key list and belongs to the client you chose."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** An **Expired** link needs a replacement. Make a new link for the intended client from **Add a computer**. If an active link still fails, tell 8 West IT support the client and the status you see. Keep the link and key private."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step, role gate and switch rule checked against Milepost e7b5aded; all ui_labels verbatim; glossary words; server switches point to 8 West IT."
+      }
+    },
+    {
+      "id": "mp-needs-attention",
+      "app": "milepost",
+      "audience": [
+        "technician",
+        "msp_admin"
+      ],
+      "title": "Work through Needs attention with your team",
+      "summary": "Filter the work list, hide a matching alert for the team, restore it, or ask Westy to work through selected alerts.",
+      "keywords": [
+        "queue",
+        "ignore",
+        "restore",
+        "offline",
+        "start Westy",
+        "triage"
+      ],
+      "ui_labels": [
+        "Filter by computer, client or issue",
+        "Ignore once",
+        "Ignore for this computer",
+        "Manage ignored alerts",
+        "Restore",
+        "Start Westy"
+      ],
+      "related": [
+        "mp-work-alert",
+        "mp-westy-troubleshoot"
+      ],
+      "anchor": "needs-attention",
+      "audience_label": "Technician or Administrator",
+      "application": "Milepost",
+      "order": 60,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "e7b5adedfd25c0cbdd13fc10403d571682f8ebe4"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Open **Needs attention** to see which computers or alerts need a person. Sign in as a technician or administrator. An ignore choice affects everyone on your team."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "On **Current work**, choose **Alerts**, **Offline**, **Updates**, or **Commands**. Use **Filter by computer, client or issue** to narrow the list. Choose **Review** on a computer alert to open that computer’s **Activity** tab.",
+              "To hide an alert, open the three-dot menu beside **Review**. Choose **Ignore once** for this alert, **Ignore for this computer** for the same alert type on that computer, or **Ignore for this client** for that type across the client.",
+              "To undo the choice, open **Manage ignored alerts**. Under **Ignored alerts**, find the rule and its computer or client, then choose **Restore**.",
+              "To have Westy look into alerts, return to **Current work**. When **Start Westy** is offered, tick up to 50 alerts in the order you want them checked, then choose **Start Westy**. The queue shows what can proceed and what must wait."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** An ignored alert is hidden from the work list. Monitoring and alert history continue. Restoring a rule lets matching open alerts show again. Starting Westy opens the queue where you can follow the work."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If **Start Westy** is dim, select an alert. If your team already has a queue, open it from the notice above the list. If you don’t see the queue controls, 8 West IT may need to turn them on. Ask an administrator if you still need help."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step, role gate and switch rule checked against Milepost e7b5aded; all ui_labels verbatim; glossary words; server switches point to 8 West IT."
+      }
+    },
+    {
+      "id": "mp-work-alert",
+      "app": "milepost",
+      "audience": [
+        "technician",
+        "msp_admin"
+      ],
+      "title": "Take, assign, pause, or resolve an alert",
+      "summary": "Tell your team who is looking at an alert, pause its notifications, and close computer alerts you have checked.",
+      "keywords": [
+        "acknowledge",
+        "owner",
+        "mute",
+        "bulk",
+        "network equipment",
+        "recovery"
+      ],
+      "ui_labels": [
+        "I'm on it",
+        "Mark resolved",
+        "Assign to",
+        "Pause notifications for",
+        "Resume notifications",
+        "Waiting for readings to recover"
+      ],
+      "related": [
+        "mp-needs-attention",
+        "mp-alert-rules"
+      ],
+      "anchor": "work-alert",
+      "audience_label": "Technician or Administrator",
+      "application": "Milepost",
+      "order": 70,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "e7b5adedfd25c0cbdd13fc10403d571682f8ebe4"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Use **Alerts** to work on one alert or several at once. A technician or administrator can update an alert. Check the affected computer before marking its alert resolved."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open **Technician tools**, then **Alerts**. Under **Open**, use **Priority**, **Client**, **Assigned to**, or **Filter** to find the row. Choose the computer name to open its **Activity** tab. Network alerts list the equipment name instead.",
+              "Choose **I'm on it** to tell the team you are looking. To name a reviewer, open the row’s three-dot menu. If **Assign to** is shown, pick the teammate or choose **Unassigned** to clear the name.",
+              "To quiet messages for this alert, open its menu, choose a duration under **Pause notifications for**, then choose **Pause**. Use **Resume notifications** to end the pause early.",
+              "When you have checked a computer and the issue is settled, choose **Mark resolved** on its row or in its menu. A network alert closes only when fresh readings show recovery.",
+              "To work on several alerts, tick their rows. Use the bar for **I'm on it**, **Mark resolved**, or **Pause**. Check the affected alerts in the confirmation. The action applies only to rows that support it."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** Closed computer alerts move to **Resolved**. A pause leaves the alert open. A network alert your team has acknowledged can show **Waiting for readings to recover**."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If a group action reports a problem, read the names that could not be changed and check their rows. Only an administrator can open a network alert’s equipment page. Ask an administrator or 8 West IT support if fresh readings do not arrive."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step, role gate and switch rule checked against Milepost e7b5aded; all ui_labels verbatim; glossary words; server switches point to 8 West IT."
+      }
+    },
+    {
+      "id": "mp-alert-rules",
+      "app": "milepost",
+      "audience": [
+        "msp_admin"
+      ],
+      "title": "Choose when a computer raises an alert",
+      "summary": "Set warning and critical levels for one computer, a group, a site, a client, or all computers.",
+      "keywords": [
+        "threshold",
+        "measurement",
+        "custom metric",
+        "priority",
+        "warning",
+        "duration"
+      ],
+      "ui_labels": [
+        "Rules and quiet hours",
+        "Computer alert rules",
+        "+ Add rule",
+        "Global (all computers)",
+        "For (min)",
+        "Save rule"
+      ],
+      "related": [
+        "mp-quiet-hours",
+        "mp-work-alert"
+      ],
+      "anchor": "alert-rules",
+      "audience_label": "Administrator",
+      "application": "Milepost",
+      "order": 80,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "e7b5adedfd25c0cbdd13fc10403d571682f8ebe4"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Sign in as an administrator. Use **Computer alert rules** when you know which reading to watch, what level matters, and which computers the rule should cover."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open **Alerts** and choose **Rules and quiet hours**. On **Alert rules**, choose **+ Add rule**, or choose **Edit** on an existing rule.",
+              "Give the rule a **Name**. For **Scope**, choose **Global (all computers)**, **Client**, **Site**, **Group**, or **Computer**. For anything smaller than global, pick the **Target**.",
+              "Find the reading under **Metric**. Choose its comparison under **Test**. Enter a **Warning** or **Critical** value, or both. Under **For (min)**, enter how many minutes the reading must meet that test.",
+              "Leave **Enabled** checked to use the rule, then choose **Save rule**. In the list, read **When to warn** and check the scope and whether the rule is on."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** For a reading set at more than one level, the closest setting wins. A computer comes first, then its group, site, client, and finally all computers. Milepost uses its defaults where nothing is set. These rules cover computer alerts."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** **Print jobs stuck** is built in. For a new custom reading, its scheduled script must finish successfully and print the measurement on its own line. The example above the rules shows the format. If the reading still does not appear, ask 8 West IT support."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step, role gate and switch rule checked against Milepost e7b5aded; all ui_labels verbatim; glossary words; server switches point to 8 West IT."
+      }
+    },
+    {
+      "id": "mp-quiet-hours",
+      "app": "milepost",
+      "audience": [
+        "msp_admin"
+      ],
+      "title": "Set quiet hours or a restarts-only window",
+      "summary": "Choose which computers get a maintenance window, what it allows, and when it repeats.",
+      "keywords": [
+        "maintenance window",
+        "pause alerts",
+        "update restarts",
+        "local time",
+        "repeat"
+      ],
+      "ui_labels": [
+        "Rules and quiet hours",
+        "+ Add window",
+        "Quiet hours (pause alerts and fixes)",
+        "Restarts only (alerts and fixes keep running)",
+        "Start (your local time)",
+        "Save window"
+      ],
+      "related": [
+        "mp-update-plans",
+        "mp-alert-rules"
+      ],
+      "anchor": "quiet-hours",
+      "audience_label": "Administrator",
+      "application": "Milepost",
+      "order": 90,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "e7b5adedfd25c0cbdd13fc10403d571682f8ebe4"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Sign in as an administrator. Use **Quiet hours** to set a maintenance window. Know which computers it covers and the start and end times in your own time zone."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open **Alerts** and choose **Rules and quiet hours**. Select **Quiet hours**, then **+ Add window**. Give the window a **Name** you will recognize.",
+              "For **Kind**, choose **Quiet hours (pause alerts and fixes)** to pause computer alerts and automatic fixes. Choose **Restarts only (alerts and fixes keep running)** to allow update restarts while alerts and fixes continue.",
+              "Under **Scope**, choose **Global (all computers)**, **Client**, **Site**, **Group**, or **Computer**. Pick the **Target** if one is needed. Keep **Enabled** checked to use the window.",
+              "Enter **Start (your local time)** and **End (your local time)**. Under **Repeat**, choose **Once**, **Daily**, or **Weekly**. Choose **Save window**."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** The list shows the kind, scope, times, and repeat choice you saved. The status reads **Scheduled**, **Active now**, or **Off**. Network equipment alerts keep running during either kind of window."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If the window will not save, check that the end is after the start. If a computer alert appears during a window, check the kind, scope, status, and local times. Ask 8 West IT support if they match and the alert still looks wrong."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step, role gate and switch rule checked against Milepost e7b5aded; all ui_labels verbatim; glossary words; server switches point to 8 West IT."
+      }
+    },
+    {
+      "id": "mp-scripts-and-fixes",
+      "app": "milepost",
+      "audience": [
+        "technician",
+        "msp_admin"
+      ],
+      "title": "Find scripts, fixes, and their results",
+      "summary": "See what your team has saved, what can run on its own, and whether a fix cleared an alert.",
+      "keywords": [
+        "automation",
+        "timer",
+        "activity",
+        "approval",
+        "script assistant",
+        "safety checks"
+      ],
+      "ui_labels": [
+        "Runs by itself",
+        "Fix library",
+        "Ready-made fixes",
+        "Recent activity",
+        "Safety checks",
+        "Script assistant"
+      ],
+      "related": [
+        "mp-fix-library",
+        "mp-scheduled-fixes",
+        "mp-approvals",
+        "mp-run-script",
+        "mp-script-assistant"
+      ],
+      "anchor": "scripts-and-fixes",
+      "audience_label": "Technician or Administrator",
+      "application": "Milepost",
+      "order": 100,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "e7b5adedfd25c0cbdd13fc10403d571682f8ebe4"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Open **Scripts and fixes** under **Technician tools** to see jobs that run on a timer or when an alert opens. A technician or administrator can read the lists and check results."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "On **Runs by itself**, find the task or fix by name. Check what starts it, which computers it covers, and its status. For an alert-triggered fix, expand **Safety limits** to see how often it may run.",
+              "Open **Fix library**. Under **Your scripts**, read the saved names, types, and risk levels. Open **Ready-made fixes** to see fixes for common problems.",
+              "Open **Activity** and look under **Recent activity**. A result of **Fixed** means Milepost checked that the alert cleared. Open **Safety checks** to see the status of the server switches for tasks and fixes.",
+              "Use **Script assistant** to draft or analyze a script when the assistant is available. Only an administrator can edit, approve, or run a saved script. Administrators also see **Script runs** and **Approvals**."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** New scheduled tasks and alert-triggered fixes start **Off**. The exact versions of the item and its script need approval. An administrator’s built-in scripts policy can cover an unchanged built-in script and a matching fix. A schedule always needs its own approval. Approving runs nothing. An administrator must also turn on the item, and its server switch must be on."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If a row says **Waiting for approval**, ask an administrator to check the item and its script. If you don’t see a task or fix run and its row says **Paused by server setting**, 8 West IT may need to turn on the switch for that kind of work."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step, role gate and switch rule checked against Milepost e7b5aded; all ui_labels verbatim; glossary words; server switches point to 8 West IT."
+      }
+    },
+    {
+      "id": "mp-fix-library",
+      "app": "milepost",
+      "audience": [
+        "msp_admin"
+      ],
+      "title": "Add, import, share, or delete a script in Fix library",
+      "summary": "Save your own script, copy a built-in fix, or review an exact version to share with other teams.",
+      "keywords": [
+        "ready-made",
+        "built in",
+        "publish",
+        "risk",
+        "PowerShell",
+        "import"
+      ],
+      "ui_labels": [
+        "New script",
+        "Import built-in scripts",
+        "Import selected scripts",
+        "Use this fix",
+        "Publish reviewed version",
+        "Delete script"
+      ],
+      "related": [
+        "mp-approvals",
+        "mp-run-script"
+      ],
+      "anchor": "fix-library",
+      "audience_label": "Administrator",
+      "application": "Milepost",
+      "order": 110,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "e7b5adedfd25c0cbdd13fc10403d571682f8ebe4"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Sign in as an administrator and open **Scripts and fixes**, then **Fix library**. Under **Your scripts**, check whether your team already has the script you need."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "To write a script, choose **New script**. Enter a **Name**, choose its **Language** and **Risk**, and enter the script text. Choose **Add script**. To change an existing script, choose **Edit** on its row, then **Save changes**.",
+              "To copy a built-in script, choose **Import built-in scripts**. Expand **Show the script** on an entry and check its status. Import can overwrite a different local copy of that built-in script. Tick the entries you want, then choose **Import selected scripts**.",
+              "For a ready-made fix, open **Ready-made fixes** and read what it does. Choose **Use this fix** to add its script to your list. A fix already saved is marked **In your library ✓**.",
+              "To share one of your team’s scripts, choose **Share** on its row. Read the **Exact script body** and check the version. If publishing is available and this version is approved and eligible, choose **Publish reviewed version** to share that version.",
+              "To remove a saved script, choose **Delete** on its row. Check which script you selected, then confirm with **Delete script**."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** Saved scripts appear under **Your scripts**. Adding or importing a script runs nothing. Sharing publishes only the version you reviewed. Later edits need a new approval and a new publication to be shared."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If the import reports a name conflict, read which entry was refused. If Milepost says a script must stay because it has repair history, turn off its alert-triggered fixes. Ask 8 West IT support if you need help with a refused import, share, or removal."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step, role gate and switch rule checked against Milepost e7b5aded; all ui_labels verbatim; glossary words; server switches point to 8 West IT."
+      }
+    },
+    {
+      "id": "mp-run-script",
+      "app": "milepost",
+      "audience": [
+        "msp_admin"
+      ],
+      "title": "Run a saved script on several computers",
+      "summary": "Review the script and computers for one client, send the run, and check each computer’s result.",
+      "keywords": [
+        "batch",
+        "Windows",
+        "PowerShell",
+        "failed",
+        "unknown",
+        "pause",
+        "pilot"
+      ],
+      "ui_labels": [
+        "Show computers",
+        "Try on one computer first",
+        "Review run",
+        "Run on the first computer",
+        "Run on the remaining computers",
+        "Resume remaining computers"
+      ],
+      "related": [
+        "mp-approvals",
+        "mp-fix-library"
+      ],
+      "anchor": "run-script",
+      "audience_label": "Administrator",
+      "application": "Milepost",
+      "order": 120,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "e7b5adedfd25c0cbdd13fc10403d571682f8ebe4"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Sign in as an administrator. This run needs Windows computers from one client and a saved PowerShell or Command Prompt script. An administrator must have approved this exact script version for a run on several computers."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open **Scripts and fixes**, then **Script runs** and **Run a script**. Choose the **Saved script** and **Client**, then **Show computers**.",
+              "Tick the computers for this run. Filtering the list keeps your earlier choices. Choose what to do with **Offline computers**, how long to wait, and how many to **Send at a time**. To hold the rest, select one of the ticked computers under **Try on one computer first**.",
+              "Choose **Review run**. Check the version, script text, client, computer names, and any skipped rows. To start, choose **Run on the first computer** or the run button that shows how many computers will receive it.",
+              "On the results page, check each computer’s **Result** and **Output**. If you chose a first computer, review its result and tick the box to confirm. Choose **Run on the remaining computers** when you are ready.",
+              "If sending pauses, use **Results** to find **Failed** and **Unknown** rows. Review them before using **Resume remaining computers**, or choose **Cancel remaining work** to stop sending. Work already sent may still finish."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** The page counts computers waiting, sent, and finished. At first, sending pauses at 3 failed or unknown results, or when they reach 20% of the results checked, whichever comes first. Even the first failure can pause a run. After you resume, the page shows the new pause rule."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If you don’t see the option to start a run or sending is disabled, 8 West IT may need to turn it on. If the review expired, review the current version and selection again. For an unknown result, use **Refresh results** and check the output before sending anything else. Ask 8 West IT support if the result stays unclear."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step, role gate and switch rule checked against Milepost e7b5aded; all ui_labels verbatim; glossary words; server switches point to 8 West IT."
+      }
+    },
+    {
+      "id": "mp-scheduled-fixes",
+      "app": "milepost",
+      "audience": [
+        "msp_admin"
+      ],
+      "title": "Set up a scheduled task or an alert-triggered fix",
+      "summary": "Choose what starts a saved script, which computers it covers, and the limits for an alert-triggered fix.",
+      "keywords": [
+        "timer",
+        "daily",
+        "automatic repair",
+        "safety limits",
+        "cooldown",
+        "turn on"
+      ],
+      "ui_labels": [
+        "New scheduled task",
+        "Save schedule",
+        "New alert-triggered fix",
+        "Save alert-triggered fix",
+        "Safety limits",
+        "Turn on"
+      ],
+      "related": [
+        "mp-approvals",
+        "mp-quiet-hours"
+      ],
+      "anchor": "scheduled-fixes",
+      "audience_label": "Administrator",
+      "application": "Milepost",
+      "order": 130,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "e7b5adedfd25c0cbdd13fc10403d571682f8ebe4"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Sign in as an administrator and have a script in **Fix library**. Use a scheduled task to run it at a set time. Use an alert-triggered fix to run it on the computer where a matching alert opens."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "For a timer, open **Scripts and fixes** and choose **New scheduled task**. Pick the **Script**, enter a **Name**, and choose the computers under **Applies to**. Set **How often**. For a daily or weekly task, enter the time under **At (UTC)** and check the local time beside it. Choose **Save schedule**.",
+              "For an alert, choose **New alert-triggered fix**. Name it and pick the script under **Run script**. In **Result check**, the choice to check that the alert cleared needs a matching built-in script and an **Exact alert**. For a fix that does not check the result, use **Alert name contains**. Check **Severity** and **Applies to**.",
+              "Review **Wait between runs (minutes)** for each computer and **Max per day** for the fix in total. A fix that checks its result uses the built-in limits. Choose **Save alert-triggered fix**. Under **Runs by itself**, expand **Safety limits** on its row to see what you saved.",
+              "New tasks and fixes start **Off**. Their rows may say **Waiting for approval**. In **Approvals**, check the exact script version and the task or fix that uses it. A built-in scripts policy can cover a matching built-in script and fix. Each schedule needs its own approval.",
+              "When the item and script have approval and the server switch for that kind of work is on, return to **Runs by itself**. Choose **Turn on** on the correct row and confirm."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** Saving and approving run nothing. Once you turn the item on, it can run at its scheduled time or when a matching alert opens. Check **Activity** for the result of an alert-triggered fix."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If you don’t see **Turn on**, check the row for **Review** or a reason it cannot run. 8 West IT may need to turn on the server switch for scheduled tasks or for alert-triggered fixes. If the switch is on and the approvals are current, ask 8 West IT support."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step, role gate and switch rule checked against Milepost e7b5aded; all ui_labels verbatim; glossary words; server switches point to 8 West IT."
+      }
+    },
+    {
+      "id": "mp-approvals",
+      "app": "milepost",
+      "audience": [
+        "msp_admin"
+      ],
+      "title": "Approve or reject one version of a script or fix",
+      "summary": "Review what a script, scheduled task, or alert-triggered fix would do and record a decision for that version.",
+      "keywords": [
+        "waiting for you",
+        "review",
+        "decision history",
+        "changed script",
+        "built-in policy"
+      ],
+      "ui_labels": [
+        "Waiting for you",
+        "Open its script",
+        "Approve this version",
+        "Reject",
+        "Confirm reject",
+        "View history"
+      ],
+      "related": [
+        "mp-scheduled-fixes",
+        "mp-fix-library"
+      ],
+      "anchor": "approvals",
+      "audience_label": "Administrator",
+      "application": "Milepost",
+      "order": 140,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "e7b5adedfd25c0cbdd13fc10403d571682f8ebe4"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Sign in as an administrator to use **Approvals**. An approval covers the version you read. A new scheduled task or alert-triggered fix needs approval for both the item and the script it uses."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open **Scripts and fixes**, then **Approvals**. Under **Waiting for you**, find the item by name. Choose **Open** if only a short row is shown.",
+              "For a script, read its full text, version, risk, and what uses it. For a task or fix, check its script, timing or alert, and which computers it covers. If **Open its script** appears, review the script first.",
+              "To approve it, add a **Note (optional)** if needed, then choose **Approve this version**. A schedule always needs its own approval. Your team’s built-in scripts policy may already cover an unchanged built-in script or its matching fix.",
+              "To reject it, open **Reject**, enter the reason, and choose **Confirm reject**. To withdraw an earlier approval, find the item under **Approved**, open it, and reject its current version.",
+              "Choose **View history** to see when the decision was made, any note, and whether it covers this version or an earlier one."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** Approving a version runs nothing and leaves a new task or fix **Off**. An administrator turns it on separately in **Scripts and fixes** once its server switch is on. A rejected version blocks automatic work that depends on it. A changed version needs current approval."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If the item changed while you were reading, reload it and review the current version. If the page says something that uses it is on, turn that item off before you approve the version. Ask 8 West IT support if you still cannot record a decision."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step, role gate and switch rule checked against Milepost e7b5aded; all ui_labels verbatim; glossary words; server switches point to 8 West IT."
+      }
+    },
+    {
+      "id": "mp-script-assistant",
+      "app": "milepost",
+      "audience": [
+        "technician",
+        "msp_admin"
+      ],
+      "title": "Draft or analyze a script with Script assistant",
+      "summary": "Ask for a draft or an explanation, read what the script needs, and save it for review if you are an administrator.",
+      "keywords": [
+        "generate",
+        "explain",
+        "review",
+        "permissions",
+        "test plan",
+        "save"
+      ],
+      "ui_labels": [
+        "Generate a script",
+        "Analyze an existing script",
+        "Required permissions",
+        "Save to script library",
+        "Save script",
+        "Activation pending approval."
+      ],
+      "related": [
+        "mp-fix-library",
+        "mp-approvals"
+      ],
+      "anchor": "script-assistant",
+      "audience_label": "Technician or Administrator",
+      "application": "Milepost",
+      "order": 150,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "e7b5adedfd25c0cbdd13fc10403d571682f8ebe4"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Technicians and administrators can use **Script assistant** when it is on and its setup is approved. Have a goal or a script to review. Your request goes to your team’s AI provider. Leave out passwords and private client information."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open **Scripts and fixes** and choose **Script assistant**. To ask for a draft, use **Generate a script**. Choose a **Script type**, enter your **Goal**, and describe any limits under **Constraints**. Choose **Generate**.",
+              "To check a script you already have, use **Analyze an existing script** instead. Paste it in **Script** and choose **Analyze**.",
+              "Under **Review**, read the explanation and **Required permissions**. A draft can include **Safety warnings** and a **Test plan**. For a script you pasted, check **Risky commands** and **Suggested improvements**.",
+              "Only an administrator can choose **Save to script library**. For a draft, check or edit the text before saving. For an analysis, the saved copy contains the script that was pasted. Enter a **Name** and choose **Save script**."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** Generating or analyzing gives you a review on screen. Neither action runs the script. After an administrator saves a copy, the page says **Saved to the library (pending review).**"
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If you don’t see the forms, 8 West IT may need to turn the assistant on. The message **Activation pending approval.** means an administrator needs to review the current setup in **Approvals**. If the forms still do not open, contact 8 West IT support."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step, role gate and switch rule checked against Milepost e7b5aded; all ui_labels verbatim; glossary words; server switches point to 8 West IT."
+      }
+    },
+    {
+      "id": "mp-policies",
+      "app": "milepost",
+      "audience": [
+        "msp_admin"
+      ],
+      "title": "Assign agent policy settings and check a computer’s rules",
+      "summary": "Group computers, save a rule set, and see which settings Milepost calculates for one computer.",
+      "keywords": [
+        "JSON",
+        "priority",
+        "group membership",
+        "block list",
+        "assignment",
+        "preview"
+      ],
+      "ui_labels": [
+        "Group membership",
+        "Rules (JSON)",
+        "Save policy",
+        "Rules for a computer",
+        "See rules",
+        "Set by"
+      ],
+      "related": [
+        "mp-clients"
+      ],
+      "anchor": "policies",
+      "audience_label": "Administrator",
+      "application": "Milepost",
+      "order": 160,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "e7b5adedfd25c0cbdd13fc10403d571682f8ebe4"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Sign in as an administrator and open **Policies** under **MSP Admin**. You need the agent policy settings you want to enter and the computers they should cover. You can check an existing computer’s rules without making changes."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "To make a group, open **Groups**. Under **Create a group**, choose the **Client**, add a site if needed, enter a **Group name**, and choose **Create group**. Under **Group membership**, find the computer, choose **Move to group**, and **Save**.",
+              "Open **Rule sets**. Under **Create or update a rule set**, choose an existing set to update or leave the choice on **— create new —**. Enter a **Name**. Type the agent policy settings as a JSON object in **Rules (JSON)**, then choose **Save policy**.",
+              "Under **Assignments**, find **Assign a rule set**. Pick the rule set. For **Applies to**, choose **All computers**, **Client**, **Site**, **Group**, or **Computer**. Select the target if needed, set **Priority**, then choose **Assign**.",
+              "To check one computer, open **Rules for a computer** and choose **See rules** beside its name. Under **Rules this computer gets**, read the **Value** and **Set by** columns for the setting you want."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** For each setting, the closest rule wins. Milepost checks the computer, its group, site, client, then all computers. At the same level, a higher priority number wins. Block lists add up. A closer rule keeps blocks from wider rules. The preview shows the settings Milepost calculated."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If a rule set will not save, check that the JSON uses the settings and values listed below the form. If a value looks wrong, check the computer’s group and the assignment’s status and priority. Ask 8 West IT support if the preview still differs from what you expect."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step, role gate and switch rule checked against Milepost e7b5aded; all ui_labels verbatim; glossary words; server switches point to 8 West IT."
+      }
+    },
+    {
+      "id": "mp-updates-status",
+      "app": "milepost",
+      "audience": [
+        "technician",
+        "msp_admin"
+      ],
+      "title": "Find Windows computers that need updates or a restart",
+      "summary": "Read the update totals, find the client or site that needs attention, and ask one Windows computer for a fresh scan.",
+      "keywords": [
+        "critical",
+        "waiting",
+        "scan",
+        "security",
+        "spreadsheet",
+        "missing report"
+      ],
+      "ui_labels": [
+        "Waiting to restart",
+        "Not reporting",
+        "Needs updates",
+        "Search clients",
+        "Export CSV",
+        "Scan now"
+      ],
+      "related": [
+        "mp-update-plans",
+        "mp-update-rules"
+      ],
+      "anchor": "updates-status",
+      "audience_label": "Technician or Administrator",
+      "application": "Milepost",
+      "order": 170,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "e7b5adedfd25c0cbdd13fc10403d571682f8ebe4"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Use **Updates** to find a client with Windows updates waiting. Sign in as a technician or administrator. Either role can read and export the report and request a scan."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open **Updates** and choose **Status**. **Up to date** means nothing is waiting to install. **Critical updates** counts computers with urgent updates. **Waiting to restart** counts those that still need a restart. **Not reporting** means Milepost has no Windows update report for that computer.",
+              "Choose **Needs updates**, then type a client or site name in **Search clients**. Read the tag beside the client. For example, **Restart needed** means the next step is a restart. Choose **Export CSV** to download the full report for your team.",
+              "For one Windows computer, open its page and find **Windows updates** under **Updates and software**. Choose **Scan now**. The request waits for the computer to check in.",
+              "Only an administrator can use **Update this client** or change update plans and rules. The button opens a plan for the chosen client. Only an administrator can use **Install selected** or **Roll back selected** on one computer. A prompt asks them to confirm the updates they picked."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** After the computer reports back, **Windows updates** shows the scan time and what is waiting. A computer can have all its updates installed and still need a restart."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If update management is off, ask 8 West IT support to turn it on. **App updates** for non-Microsoft apps may also need to be turned on by 8 West IT. If a Windows scan time stays the same, check when the computer last reported. **Not reporting** can also include Macs and Linux computers."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step, role gate and switch rule checked against Milepost e7b5aded; all ui_labels verbatim; glossary words; server switches point to 8 West IT."
+      }
+    },
+    {
+      "id": "mp-update-plans",
+      "app": "milepost",
+      "audience": [
+        "msp_admin"
+      ],
+      "title": "Start, pause, or roll back a staged Windows update plan",
+      "summary": "Pick the computers and stages for a plan, check a health hold, and decide when to start or stop the work.",
+      "keywords": [
+        "rollout",
+        "test group",
+        "held",
+        "maintenance window",
+        "Update Planner",
+        "schedule"
+      ],
+      "ui_labels": [
+        "New update plan",
+        "Show safety settings",
+        "Create plan",
+        "Held for health",
+        "Review alerts",
+        "Roll back stage"
+      ],
+      "related": [
+        "mp-update-rules",
+        "mp-quiet-hours"
+      ],
+      "anchor": "update-plans",
+      "audience_label": "Administrator",
+      "application": "Milepost",
+      "order": 180,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "e7b5adedfd25c0cbdd13fc10403d571682f8ebe4"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Use a plan to update Windows computers in groups. Sign in as an administrator. A monthly draft from **Update Planner** waits for an administrator to review it and choose **Start**."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open **Updates**, then **Update plans**. To use an existing draft, check its name, target and stages. To make your own, choose **New update plan**, enter a name, and use **Applies to** to pick its computers.",
+              "For a single run, choose **One time**. Under **Restart during**, choose a maintenance window. Under **How carefully**, choose the stages you want. A plan reaches only the stages you include. Use **Show safety settings** to check the wait between stages and the failure limit.",
+              "Choose **Create plan**, check the saved row, then choose **Start** when ready. A recurring plan is saved off. For that kind of plan, check the schedule in **Recurring plans** and choose **Turn on** when ready.",
+              "Watch the numbers for each stage. If it says **Held for health**, read the reason and choose **Review alerts**. Use **Pause** to pause a running plan and **Start** to resume it. To stop it from moving to more computers, open **More**, choose **Stop** and confirm.",
+              "A paused, stopped, or finished plan may offer **Roll back stage** under **More**. It tries to remove updates this plan installed in the current stage. Read the prompt before you confirm. Some updates may stay installed, and a restart may be needed."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** Windows updates can install when the computer is online. Plan restarts and app upgrades need a maintenance window. If both Windows and app updates are due outside a window, Windows updates can go ahead and the apps may wait for a later plan. The row shows how many computers finished or failed."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If a stage stays on hold, check the listed alerts and the affected computers before moving on. If update management is off, ask 8 West IT support to turn it on."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step, role gate and switch rule checked against Milepost e7b5aded; all ui_labels verbatim; glossary words; server switches point to 8 West IT."
+      }
+    },
+    {
+      "id": "mp-update-rules",
+      "app": "milepost",
+      "audience": [
+        "msp_admin"
+      ],
+      "title": "Choose update stages, update types, and restart rules",
+      "summary": "Set which Windows computers a rule covers, which updates their plans install, and when those computers can restart.",
+      "keywords": [
+        "drivers",
+        "security",
+        "critical",
+        "warning",
+        "maintenance window",
+        "skip"
+      ],
+      "ui_labels": [
+        "Update rules",
+        "Add rule",
+        "Applies to",
+        "Which kinds of updates install automatically",
+        "Never restart (just report)",
+        "Save rule"
+      ],
+      "related": [
+        "mp-update-plans",
+        "mp-quiet-hours"
+      ],
+      "anchor": "update-rules",
+      "audience_label": "Administrator",
+      "application": "Milepost",
+      "order": 190,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "e7b5adedfd25c0cbdd13fc10403d571682f8ebe4"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Sign in as an administrator to set rules for Windows update plans. With no rule, the computer is in **Everyone**. Its plans install **Security** and **Critical** updates. It restarts only if needed, during a maintenance window."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open **Updates**, choose **Update rules**, then **Add rule**. Give the rule a name. Under **Applies to**, choose all computers, a client, a site, a group, or one computer. Pick the target if asked.",
+              "Choose its **Stage**. **Test computers** go first in a plan that includes them. **Early group** and **Everyone** run when their stage is included. Choose **Skip** to keep these computers out of staged plans.",
+              "Under **Which kinds of updates install automatically**, select the types you want. Updates marked critical by severity can still be picked for a plan. Turn on the option for non-Microsoft apps if the plan should also upgrade them.",
+              "Under **Restart**, choose **Restart only if needed**, **Never restart (just report)**, or **Restart in a maintenance window**. Set the wait and warning. Leave **Enabled** checked if the rule should apply, then choose **Save rule**."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** The rule appears in the list. A computer’s own rule takes priority over its group, then its site, its client, and finally the rule for all computers. Restarts and app upgrades in a plan wait for a maintenance window."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If a computer behaves differently, check for a more specific rule and make sure its stage is in the plan. If non-Microsoft apps still have no updates, ask 8 West IT support to check that app updates are turned on. Ask 8 West IT support if the rules still do not explain the result."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step, role gate and switch rule checked against Milepost e7b5aded; all ui_labels verbatim; glossary words; server switches point to 8 West IT."
+      }
+    },
+    {
+      "id": "mp-connect",
+      "app": "milepost",
+      "audience": [
+        "technician",
+        "msp_admin"
+      ],
+      "title": "Connect to a computer’s screen",
+      "summary": "Open the remote viewer for a ready computer, or connect with the help of the person at a Mac.",
+      "keywords": [
+        "remote access",
+        "screen sharing",
+        "RustDesk",
+        "attended",
+        "offline"
+      ],
+      "ui_labels": [
+        "See how to fix it",
+        "Connect (attended)",
+        "Start attended connection",
+        "Open RustDesk",
+        "Continue to connect"
+      ],
+      "related": [
+        "mp-mac-unattended",
+        "mp-terminal"
+      ],
+      "anchor": "connect",
+      "audience_label": "Technician or Administrator",
+      "application": "Milepost",
+      "order": 200,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "e7b5adedfd25c0cbdd13fc10403d571682f8ebe4"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Sign in as a technician or administrator. Open the computer you need to support. Have RustDesk ready on your support computer. When remote access is ready, Milepost lets you open the screen. Milepost has no file transfer."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Check the name and client on the computer’s page. Choose **Connect** when offered. On a verified Mac, choose **Continue to connect** under **Verified and ready**. Then choose **Open RustDesk**.",
+              "If someone is at the Mac, tell them to expect a request to share their screen. Choose **Connect (attended)** if offered, or open the Mac’s **Connect** page. Choose **Start attended connection**, then **Open RustDesk**. Ask the person to click **Accept** in RustDesk on their Mac.",
+              "If a Windows computer shows a remote access warning, read the reason and choose **See how to fix it**. A current remote ID, a running service and a verified setup are required. On a Mac, open **Remote access** or **Remote setup**, whichever is shown, to read what still needs attention."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** Once connected, the viewer shows the screen of the computer you chose. An attended Mac session starts when the person accepts. Only an administrator can set up or verify unattended access on a Mac."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If the viewer says the computer is offline, follow the viewer setup steps on the connection page. If the Mac shows a permissions warning, ask the person to open **Remote support setup** in Westy Companion. Ask an administrator if a check still fails."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step, role gate and switch rule checked against Milepost e7b5aded; all ui_labels verbatim; glossary words; server switches point to 8 West IT."
+      }
+    },
+    {
+      "id": "mp-mac-unattended",
+      "app": "milepost",
+      "audience": [
+        "msp_admin"
+      ],
+      "title": "Verify unattended screen access on a Mac",
+      "summary": "Record the Mac’s permanent password when asked, test screen control, and save the result for this Mac.",
+      "keywords": [
+        "RustDesk",
+        "remote setup",
+        "password",
+        "controlled test",
+        "verification",
+        "expires"
+      ],
+      "ui_labels": [
+        "Record credential",
+        "Start controlled test",
+        "Unattended control worked",
+        "Test failed",
+        "Verified and ready"
+      ],
+      "related": [
+        "mp-connect"
+      ],
+      "anchor": "mac-unattended",
+      "audience_label": "Administrator",
+      "application": "Milepost",
+      "order": 210,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "e7b5adedfd25c0cbdd13fc10403d571682f8ebe4"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Use this setup when you need to see a Mac’s screen with no one there to click **Accept**. Sign in as an administrator. The Mac must report its setup, and you need RustDesk on your support computer."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "On the Mac’s page, open the remote access button beside its name. It may say **Remote setup** or **Connect (attended)**. Find the unattended access section and follow the checks listed there. If the Mac is setting its own password, wait for its next report.",
+              "If **Record the permanent unattended password** appears, enter the same permanent password set in RustDesk on that Mac. Choose **Record credential**.",
+              "Under **Run a controlled connection test**, choose **Start controlled test**, then **Open RustDesk**. Test whether you can see and control the correct Mac without anyone there clicking **Accept**.",
+              "Return to the test page. Choose **Unattended control worked** only after you have used the screen. If the attempt failed, choose **Test failed**."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** A successful test shows **Verified and ready** and makes **Continue to connect** available to staff. Verification lasts up to 30 days and ends sooner if the Mac’s remote setup changes."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** Read the reason on the remote access page. If a failed test offers **Replace credential** and the recorded password was mistyped, correct it and run a new test. Ask 8 West IT support if the checks continue to fail."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step, role gate and switch rule checked against Milepost e7b5aded; all ui_labels verbatim; glossary words; server switches point to 8 West IT."
+      }
+    },
+    {
+      "id": "mp-terminal",
+      "app": "milepost",
+      "audience": [
+        "msp_admin"
+      ],
+      "title": "Open and close a Windows administrator terminal",
+      "summary": "Choose an online computer, confirm its name, and see when its live terminal session ends.",
+      "keywords": [
+        "PowerShell",
+        "console",
+        "system rights",
+        "idle",
+        "session limit",
+        "recording"
+      ],
+      "ui_labels": [
+        "Choose a computer",
+        "Open terminal",
+        "Type the computer name to continue",
+        "Open admin shell",
+        "Sessions are not recorded"
+      ],
+      "related": [
+        "mp-run-tool",
+        "mp-connect"
+      ],
+      "anchor": "terminal",
+      "audience_label": "Administrator",
+      "application": "Milepost",
+      "order": 220,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "e7b5adedfd25c0cbdd13fc10403d571682f8ebe4"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Use **Terminal** when you need live access to a Windows computer you administer. Sign in as an administrator. The computer needs a current Milepost agent and a live connection. This shell runs with full Windows system rights."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open **Terminal**. Under **Choose a computer**, find the intended Windows computer and choose **Open terminal**.",
+              "At **Type the computer name to continue**, enter the name shown for the computer. Choose **Open admin shell**. Wait for the session to say **live** before typing.",
+              "Watch the idle time and time left on the session. When you finish, choose **Close**. If the connection drops, read the reason shown before opening a new session."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** The terminal displays output as you work. **Sessions are not recorded**. Milepost keeps who opened and closed a session, which computer it used, its duration and why it ended. It closes after 15 minutes without typing or after 2 hours in total."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** At most two sessions can be open on one computer. If both are in use, wait for one to close. If **Open terminal** is unavailable, check that the computer is online and the terminal is set up. Ask 8 West IT support if it stays unavailable."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step, role gate and switch rule checked against Milepost e7b5aded; all ui_labels verbatim; glossary words; server switches point to 8 West IT."
+      }
+    },
+    {
+      "id": "mp-run-tool",
+      "app": "milepost",
+      "audience": [
+        "technician",
+        "msp_admin"
+      ],
+      "title": "Run a tool and read its result on one computer",
+      "summary": "Find a Windows tool or a Mac or Linux check, see what it does, and read the result for that computer.",
+      "keywords": [
+        "diagnostics",
+        "health",
+        "recent logs",
+        "processes",
+        "command",
+        "history"
+      ],
+      "ui_labels": [
+        "Tools",
+        "Recent commands",
+        "View result",
+        "Health check",
+        "Recent logs",
+        "Run a command"
+      ],
+      "related": [
+        "mp-terminal",
+        "mp-computer-page"
+      ],
+      "anchor": "run-tool",
+      "audience_label": "Technician or Administrator",
+      "application": "Milepost",
+      "order": 230,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "e7b5adedfd25c0cbdd13fc10403d571682f8ebe4"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Open the computer’s page as a technician or administrator. The **Run** tab shows the tools available for that computer and your role. Check its name before starting."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "On Windows, open **Run** and find **Tools**. Read the description and risk level beside the tool. Both roles can run read or standard tools when available. Fill in any fields, then choose the button with the tool’s name.",
+              "Only an administrator can run an elevated or destructive tool. These tools ask for confirmation. Windows tools run with full system rights. Only an administrator can use **Run a command** to enter a command of their own.",
+              "Read the result as it arrives. To return to a Windows result later, find the entry in **Recent commands** and choose **View result**.",
+              "On a Mac or Linux computer, open **Run** and look under **Checks**. Use **Run** beside **Health check**, or open **Running processes** or **Recent logs** and review the choices. Open **Activity** for the result."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** The result belongs to the computer you chose. A queued or running item is still in progress. On a Mac or Linux computer, the checks show what the computer reported."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If you don’t see any Windows tools, 8 West IT may need to turn them on. The **Tools** card can still appear with a message explaining that tools are off. If a Mac or Linux check is unavailable, read the reason beside it. Ask an administrator if you still need help."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step, role gate and switch rule checked against Milepost e7b5aded; all ui_labels verbatim; glossary words; server switches point to 8 West IT."
+      }
+    },
+    {
+      "id": "mp-westy-chat",
+      "app": "milepost",
+      "audience": [
+        "technician",
+        "msp_admin"
+      ],
+      "title": "Ask Westy how to use Milepost and open a related guide",
+      "summary": "Ask a how-to question, follow a guide from the answer, or review a change Westy suggests.",
+      "keywords": [
+        "chat",
+        "help bubble",
+        "instructions",
+        "settings",
+        "network map"
+      ],
+      "ui_labels": [
+        "Ask Westy — Milepost helper",
+        "Ask how to use Milepost…",
+        "Troubleshoot a computer",
+        "Approve & save",
+        "Discard"
+      ],
+      "related": [
+        "mp-westy-troubleshoot",
+        "mp-westy-settings"
+      ],
+      "anchor": "westy-chat",
+      "audience_label": "Technician or Administrator",
+      "application": "Milepost",
+      "order": 240,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "e7b5adedfd25c0cbdd13fc10403d571682f8ebe4"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Sign in as a technician or administrator. Use the Westy bubble for questions about Milepost. It appears when Westy is set up for your team."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open the **Ask Westy — Milepost helper** bubble. In **Ask how to use Milepost…**, ask a question such as “How do I find computers waiting to restart?” Choose **Send**.",
+              "Read the answer. When Westy finds matching Help guides, **Related guides** appears below the answer. Choose a title to open the steps for your role.",
+              "Only an administrator can apply a settings change from chat. Westy can save some changes after checking a short, direct request. If a draft appears, review what it affects and choose **Approve & save** to accept it or **Discard** to drop it. Read the reply to see what was saved.",
+              "For a problem on a particular Windows computer, choose **Troubleshoot a computer**. Only an administrator can ask Westy about a client’s network map, and the **Network map** setting must be on."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** A how-to question gives you an answer and links to any matching guides. A settings suggestion can stay a draft. The reply tells you when a change has gone through."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If you don’t see the bubble, an administrator may need to set up Westy. If you don’t see a guide, try the name of the button or screen you need. If a reply was lost after a change request, check the setting before asking again."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step, role gate and switch rule checked against Milepost e7b5aded; all ui_labels verbatim; glossary words; server switches point to 8 West IT."
+      }
+    },
+    {
+      "id": "mp-westy-troubleshoot",
+      "app": "milepost",
+      "audience": [
+        "technician",
+        "msp_admin"
+      ],
+      "title": "Use Westy Troubleshooting to check a Windows computer",
+      "summary": "Start a diagnostic session, read the report, and review the exact action Westy wants to run for an alert.",
+      "keywords": [
+        "diagnosis",
+        "alert queue",
+        "ask first",
+        "permission",
+        "follow-up",
+        "online"
+      ],
+      "ui_labels": [
+        "Personal Westy permission",
+        "Save Westy permission",
+        "Start diagnosing",
+        "Ask about this diagnosis",
+        "Review this action",
+        "Approve and run"
+      ],
+      "related": [
+        "mp-westy-chat",
+        "mp-autonomy"
+      ],
+      "anchor": "westy-troubleshoot",
+      "audience_label": "Technician or Administrator",
+      "application": "Milepost",
+      "order": 250,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "e7b5adedfd25c0cbdd13fc10403d571682f8ebe4"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Use **Westy Troubleshooting** as a technician or administrator. You need an online Windows computer and a short description of what went wrong."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "In **My preferences**, find **Personal Westy permission**. **Ask first** is the default and asks before each diagnostic check. **Auto** allows reviewed checks and ordinary actions your team permits. Dangerous, disruptive or unknown actions always need approval for the exact action. Choose **Save Westy permission** if you change your choice.",
+              "From the Westy bubble, choose **Troubleshoot a computer**. Pick the online computer, describe the symptom under **What's wrong?**, and choose **Start diagnosing**. Watch each check and its result. You can choose **Stop** to end the session.",
+              "Read the report. For a question about a finding, use **Ask about this diagnosis**, then **Ask Westy**. Follow-up answers use only evidence from this session. Start a new session if you need fresh checks.",
+              "If you’re working from **Needs attention**, you can use **Start Westy** on selected alerts when offered. In the alert queue, read **Review this action** and the exact script. **Approve and run** runs that script once on the named computer. Choose **Decline** if the action is unclear."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** Westy runs up to eight diagnostic checks and writes a plain-language report. Supported computers may have setup checks first. The report explains what Westy found. Fresh readings show whether an alert has cleared."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If the computer is missing or dimmed, check that it is a supported Windows computer and is online. If Westy still cannot start, ask an administrator to check the team’s settings. A change to your personal permission applies from the next check."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step, role gate and switch rule checked against Milepost e7b5aded; all ui_labels verbatim; glossary words; server switches point to 8 West IT."
+      }
+    },
+    {
+      "id": "mp-westy-settings",
+      "app": "milepost",
+      "audience": [
+        "msp_admin"
+      ],
+      "title": "Choose what Westy can do for your team",
+      "summary": "Manage Westy’s permissions, AI staff, sponsor and limits on spending and fixes.",
+      "keywords": [
+        "capabilities",
+        "stop",
+        "resume",
+        "sponsor",
+        "caps",
+        "automatic updates"
+      ],
+      "ui_labels": [
+        "Save Westy settings",
+        "AI Staff",
+        "Resume alert investigation",
+        "Accept responsibility as sponsor",
+        "Withdraw sponsorship",
+        "Save AI staff caps"
+      ],
+      "related": [
+        "mp-autonomy",
+        "mp-westy-troubleshoot"
+      ],
+      "anchor": "westy-settings",
+      "audience_label": "Administrator",
+      "application": "Milepost",
+      "order": 260,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "e7b5adedfd25c0cbdd13fc10403d571682f8ebe4"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Sign in as an administrator and open **Westy settings** to choose what Westy may do for your team. You can also see who is responsible for work that runs on its own."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Review the checkboxes under **Look**, **Updates**, **Fix**, and **Use the screen**. The four that start off are **Network map**, **Automatic Windows and driver updates**, **Restart a computer whose restart is overdue**, and **Component store cleanup on a low system drive**. Read what a choice allows before you turn it on. Choose **Save Westy settings**.",
+              "Under **AI Staff**, check the name of the role before choosing **Stop**. Technicians can stop a role too. Stopping **Dispatcher** prevents new automatic queues. Stopping **L1 Technician** stops new unattended work from that role and asks its current queue to stop.",
+              "To restart automatic alert intake after a stop, use **Resume** for each of those two roles that was stopped. When the queue has finished stopping, choose **Resume alert investigation** if shown. Only an administrator can resume.",
+              "Under **Sponsor**, choose **Accept responsibility as sponsor** to accept for yourself. Any administrator can choose **Withdraw sponsorship**. Without a sponsor, automatic queues can open. Each action then waits for a named person’s approval.",
+              "Under **AI staff caps**, set the spending limits per case, per client per month and per team per day. Set the daily limits on fixes per computer, per client and per team. Choose **Save AI staff caps**."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** The page shows the saved choices, each role’s status and the active sponsor. New work follows the limits. Saving a checkbox leaves a previous stop in place, and a command already delivered may still be running."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If automatic work stays stopped, check the roles, sponsor, caps and alert intake message. If the settings cannot be saved, reload the page and review its current values. Contact 8 West IT support if the problem continues."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step, role gate and switch rule checked against Milepost e7b5aded; all ui_labels verbatim; glossary words; server switches point to 8 West IT."
+      }
+    },
+    {
+      "id": "mp-autonomy",
+      "app": "milepost",
+      "audience": [
+        "technician",
+        "msp_admin"
+      ],
+      "title": "Check a client’s Westy levels, stop work, or pause updates",
+      "summary": "Read what Westy may do on its own for one client and use the controls for a pause or stop.",
+      "keywords": [
+        "autonomy",
+        "sponsor",
+        "reason",
+        "resume",
+        "approval",
+        "driver updates"
+      ],
+      "ui_labels": [
+        "Kinds of work",
+        "Effective level",
+        "Reason for changing these levels",
+        "Save levels",
+        "Stop Westy for this client",
+        "Pause updates"
+      ],
+      "related": [
+        "mp-westy-settings"
+      ],
+      "anchor": "autonomy",
+      "audience_label": "Technician or Administrator",
+      "application": "Milepost",
+      "order": 270,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "e7b5adedfd25c0cbdd13fc10403d571682f8ebe4"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Open **Autonomy** for one client as a technician or administrator. These levels are for work Westy does on its own. In a technician’s own chat, Westy always asks first before running a command it wrote itself."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open **Clients & computers**, choose the client, then open **Autonomy**. Under **Kinds of work**, find the row you need. There are rows for checks, low-risk fixes, Windows and driver updates, maintenance fixes, system changes, and commands Westy writes. Compare **Saved level** with **Effective level** to see what is allowed now.",
+              "Read the level for that row. The choices are **Off**, **Ask first**, **Automatic when the reviewer clears it**, and **Automatic unless the reviewer refuses**. Read the row’s explanation too. Maintenance fixes can still need a person to approve each run.",
+              "Only an administrator can change levels. Pick a level, enter the **Reason for changing these levels**, and choose **Save levels**. Without an active sponsor, the usual level for each kind of work is the most Westy can do.",
+              "Either staff role can choose **Stop Westy for this client** to block new work. To pause Windows and driver updates alone, choose **Pause updates**. Enter an end time in UTC or leave it blank for an open-ended pause.",
+              "Only an administrator can choose **Resume Westy for this client** or **Resume updates**. A timed update pause ends at the time shown."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** The client page shows the level in force and any stop or pause. A stop blocks new work, including work approved earlier. A command that was already running may finish."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If the level in force is lower than the saved choice, look at the reason beside it and check **Responsibility** for the sponsor. Ask an administrator to review the team’s settings or to resume work for this client."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step, role gate and switch rule checked against Milepost e7b5aded; all ui_labels verbatim; glossary words; server switches point to 8 West IT."
+      }
+    },
+    {
+      "id": "desk-queue",
+      "app": "safeharbor",
+      "audience": [
+        "technician",
+        "msp_admin"
+      ],
+      "title": "Find the next ticket to work in the Queue",
+      "summary": "Choose a queue view, narrow it by client or owner, and read a ticket’s status and priority.",
+      "keywords": [
+        "assigned",
+        "urgent",
+        "waiting",
+        "unassigned",
+        "Westy",
+        "filter"
+      ],
+      "ui_labels": [
+        "Needs attention",
+        "Unassigned",
+        "Waiting on client",
+        "All open",
+        "Filters",
+        "Clear filters"
+      ],
+      "related": [
+        "desk-ticket",
+        "desk-reply"
+      ],
+      "anchor": "desk-queue",
+      "audience_label": "Technician or Administrator",
+      "application": "Safeharbor desk",
+      "order": 300,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "b5e00ab3c7e9504745d55d32c2ac83abd4475bdc"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Use **Queue** to find work across the desk. Sign in as a tech, admin or owner. Each row shows a ticket’s priority, status and owner."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Start with **Needs attention** for tickets due for a first reply, tickets nobody owns, or tickets you own where the client replied last and the status is not **Waiting**. Choose **Mine** for your unresolved tickets, or **Unassigned** for work nobody owns.",
+              "Choose **Waiting on client** to follow up, **All open** for everything still open, or **Resolved** for finished tickets. If **Westy** is shown as the owner, Westy is working the ticket. It can still appear in **Needs attention** when a first reply is due.",
+              "Use **Client**, **Priority**, or **Owner** to narrow the view. On a phone, open **Filters** first. Use **Sort** to change the order and choose **Apply** if the button is shown.",
+              "Open a row to read its ticket. Status shows whether it is **Open**, **In progress**, **Waiting**, or **Resolved**. Priority tells you how urgent it is, from **Low** through **Normal** and **High** to **Urgent**. Only an owner or admin can use **Select** to delete tickets in bulk."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** The list now shows tickets in the chosen view that match your filters. Use **Clear filters** to see the rest of that view again."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If a ticket is missing, clear the filters and try **All open**, then **Resolved**. If the list changed while you were paging, follow the notice to start again. Ask an admin or owner if the ticket still does not appear."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step and owner/admin-only rule checked against the Safeharbor desk at b5e00ab; all ui_labels verbatim in staff views; plain words."
+      }
+    },
+    {
+      "id": "desk-ticket",
+      "app": "safeharbor",
+      "audience": [
+        "technician",
+        "msp_admin"
+      ],
+      "title": "Create, assign, merge, or resolve a ticket",
+      "summary": "Log a client’s issue, choose who owns it, and keep the conversation on the right ticket.",
+      "keywords": [
+        "new ticket",
+        "phone call",
+        "duplicate",
+        "status",
+        "priority",
+        "keyboard"
+      ],
+      "ui_labels": [
+        "New ticket",
+        "Who asked",
+        "Create ticket",
+        "Assigned to",
+        "Merge",
+        "Reopen"
+      ],
+      "related": [
+        "desk-reply",
+        "desk-time"
+      ],
+      "anchor": "desk-ticket",
+      "audience_label": "Technician or Administrator",
+      "application": "Safeharbor desk",
+      "order": 310,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "b5e00ab3c7e9504745d55d32c2ac83abd4475bdc"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Sign in to the desk as a tech, admin or owner. To log new work, have the client’s name, a short subject and the details of the issue. For a ticket already in the **Queue**, open its row."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Choose **New ticket**, pick the **Client**, and use **Who asked** if you know the contact. Enter a **Subject** and **What they said**. Use **What you told them (optional)** for advice you already gave on the call. It is saved as the first reply without sending an email.",
+              "Check **Priority** and **Start my timer**, then choose **Create ticket**. The new ticket is assigned to you. If the issue was already fixed, **Create and resolve** closes it as you create it.",
+              "On the ticket, use **Status**, **Priority**, or **Assigned to** to choose a new value. When you are outside a text box, **S** opens status, **P** opens priority, and **T** opens the assignee list. See **Keyboard shortcuts** for more keys.",
+              "For a duplicate, open the ticket you want to merge away. Choose **Merge**, pick the other open ticket for the same client, and check the destination number before confirming. Continue the conversation on that ticket.",
+              "When the work is finished, choose **Resolve**. Use **Reopen** on a resolved ticket if the issue needs more work."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** The ticket shows its current status, priority and owner. After a merge, the original ticket points to the one that holds the conversation. A reopened ticket shows **Open**."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If the destination is missing from **Merge**, check the client and ticket number. If you open a ticket marked **Merged**, follow its link to the current conversation. Ask an admin or owner if the tickets still do not match."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step and owner/admin-only rule checked against the Safeharbor desk at b5e00ab; all ui_labels verbatim in staff views; plain words."
+      }
+    },
+    {
+      "id": "desk-reply",
+      "app": "safeharbor",
+      "audience": [
+        "technician",
+        "msp_admin"
+      ],
+      "title": "Reply to a client or leave an internal note",
+      "summary": "Choose who can see a message, add a saved reply or file, and decide what happens to the ticket after you send.",
+      "keywords": [
+        "attachment",
+        "private",
+        "waiting",
+        "customer",
+        "resolved",
+        "template"
+      ],
+      "ui_labels": [
+        "Internal note",
+        "Saved replies",
+        "Attach a file",
+        "Send reply",
+        "Send and wait for the customer",
+        "Send and resolve"
+      ],
+      "related": [
+        "desk-ticket"
+      ],
+      "anchor": "desk-reply",
+      "audience_label": "Technician or Administrator",
+      "application": "Safeharbor desk",
+      "order": 320,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "b5e00ab3c7e9504745d55d32c2ac83abd4475bdc"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Open the ticket from **Queue** as a tech, admin or owner. Read the latest message and check who should see your answer. The hint below the message box tells you where a reply will go."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Choose **Reply** to answer the client, or **Internal note** to write only to your team. Type your message. Choose **Saved replies** or type `/` to insert a saved response, then edit it to fit this ticket.",
+              "Choose **Attach a file** to add up to five files, each 15 MB or smaller. Check the selected files and the audience before you send.",
+              "For a team-only note, choose **Save note**. For a regular client reply, choose **Send reply**. A regular reply moves an open ticket to **In progress** and leaves other statuses as they are.",
+              "To send a reply and change the status at the same time, open the arrow beside **Send reply**. Choose **Send and wait for the customer** if you need their answer, or **Send and resolve** if the work is done."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** The message appears in the conversation. An internal note stays with your team. A waiting ticket returns to **Open** after 72 hours of silence. Sending and waiting again starts a fresh 72-hour wait."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If someone added a message while you were writing, read it above your saved draft, check the files again, and then send. If a file is missing, check its size and the number you added. Ask an admin or owner for help if the conversation still looks wrong."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step and owner/admin-only rule checked against the Safeharbor desk at b5e00ab; all ui_labels verbatim in staff views; plain words."
+      }
+    },
+    {
+      "id": "desk-time",
+      "app": "safeharbor",
+      "audience": [
+        "technician",
+        "msp_admin"
+      ],
+      "title": "Log time on a ticket and check its review status",
+      "summary": "Use a ticket timer or activity suggestion, follow a time entry through review, and see when it can go to billing.",
+      "keywords": [
+        "timer",
+        "minutes",
+        "billable",
+        "rejected",
+        "approve",
+        "Coastmark"
+      ],
+      "ui_labels": [
+        "Start timer",
+        "Stop and log",
+        "Suggested from your activity",
+        "Correct and resubmit",
+        "Approved, ready for billing",
+        "Send to billing"
+      ],
+      "related": [
+        "desk-ticket"
+      ],
+      "anchor": "desk-time",
+      "audience_label": "Technician or Administrator",
+      "application": "Safeharbor desk",
+      "order": 330,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "b5e00ab3c7e9504745d55d32c2ac83abd4475bdc"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Sign in as a tech, admin or owner and open the ticket you are working on. Use **Time** to see what you have logged and what is waiting for review."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "On the ticket, choose **Start timer** when work starts. When you finish, open **Time** and choose **Stop and log**. Check the ticket number and minutes on the entry.",
+              "On **Time**, look under **Suggested from your activity** if shown. The minutes are a guess based on ticket activity. Choose **Log it** only if they match the work you did. Choose **Dismiss** to leave the suggestion out.",
+              "Find your entry under **Today** or **Earlier**. It can say **Waiting for review**, **Approved**, or **Rejected**. If an entry was rejected, read the reason and use **Correct and resubmit** when offered.",
+              "Only an owner or admin can use **Approve** or **Reject** under **To review**, or send time to billing. Under **Approved, ready for billing**, they can choose **Send to billing** on an eligible billable entry when the billing connection is available."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** Your time is linked to the ticket. A corrected entry goes back for review and the rejected entry stays in the history. Approval and sending time to billing are separate steps."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If logging was interrupted, look for the entry and use **Retry logging** on the stopped timer if needed. If billing shows **Check billing status**, ask an owner or admin to check the existing handoff before trying to send again."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step and owner/admin-only rule checked against the Safeharbor desk at b5e00ab; all ui_labels verbatim in staff views; plain words."
+      }
+    },
+    {
+      "id": "desk-clients-reports",
+      "app": "safeharbor",
+      "audience": [
+        "technician",
+        "msp_admin"
+      ],
+      "title": "Find a client’s tickets and read desk reports",
+      "summary": "Look up one client’s work, compare desk results over time, and see who can export approved billable time.",
+      "keywords": [
+        "directory",
+        "plan",
+        "team",
+        "response time",
+        "open longest",
+        "CSV"
+      ],
+      "ui_labels": [
+        "Find a client",
+        "Open tickets",
+        "You and the team",
+        "Open longest",
+        "Time by client",
+        "Export time"
+      ],
+      "related": [
+        "desk-queue",
+        "desk-time"
+      ],
+      "anchor": "desk-clients-reports",
+      "audience_label": "Technician or Administrator",
+      "application": "Safeharbor desk",
+      "order": 340,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "b5e00ab3c7e9504745d55d32c2ac83abd4475bdc"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Sign in to the desk as a tech, admin or owner. Use **Clients** for one client’s history. Use **Reports** to see how the whole desk is doing over a chosen period."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open **Clients**. Under **Find a client**, type part of the name or domain. The directory shows **Open tickets**, **Oldest open**, and **Plan**. Choose the client’s name to open its desk record.",
+              "On the client page, choose **Open** or **Resolved** to see its tickets. Check **Contacts**, or choose **New ticket** to start one with this client already selected. Only an owner or admin can edit the client’s plan or change access on **Team**.",
+              "Open **Reports** and pick the last 7, 30 or 90 days. Read the counts and first-reply times. A tech sees **You and the team**, with their own row and totals for the whole team. An owner or admin sees **By technician**.",
+              "Open a ticket under **Open longest** to follow up. Use **Time by client** for approved billable time. Only an owner or admin can choose **Export time** to download approved billable time for the selected period as a CSV file."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** The client page shows work for the selected client. The report compares the chosen period with the period of the same length immediately before it. The team total includes everyone’s approved billable time."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If a row says **Waiting for client details from Milepost**, its desk details are still pending. Check the name or domain and try again later. If a report looks wrong, check its period and ask an owner or admin to check the time entries."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step and owner/admin-only rule checked against the Safeharbor desk at b5e00ab; all ui_labels verbatim in staff views; plain words."
+      }
+    }
+  ]
+}

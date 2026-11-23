@@ -42,6 +42,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | Endpoint | Class | Purpose |
 |---|---|---|
 | `account.php` | session-page | Own-account settings (password change). |
+| `help.php` | session-page | Technicians and administrators can read and search their guides. Search uses a CSRF-protected POST. The page shows the signed-in person's unexpired votes. |
 | `tenant-brand-logo.php` | tenant-brand-media | GET-only private logo for the current signed-in tenant and current enrolled provider; no browser provider, tenant or revision selector. Missing logo or ineligible context uses the fixed default. |
 | `agent_update_policy.php` | session-page | POST-only, CSRF-protected hold/resume. Current active admin, tenant/device ownership and policy revision rechecked under lock; mutation and audit commit together. |
 | `agent.php` | session-page | Device detail page (workspace/classic) + operator actions. |
@@ -158,6 +159,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | Endpoint | Class | Purpose |
 |---|---|---|
 | `alerts_action.php` | session-json-action | Alert acknowledge/close. |
+| `api/help_vote.php` | session-json-action | Technicians and administrators can set or clear their own vote on an article they can read. Accepts a form-encoded POST of up to 256 bytes with `csrf`, `article` and `helpful` (1, 0 or empty). Votes expire 400 days after the last vote. |
 | `assistant_action.php` | session-json-action | AI assistant actions (gated by `ai.enabled`). |
 | `api/assistant_chat.php` | session-json-action | Westy chat bubble — advise-only Q&A + optional validated policy-draft card (internal roles; Assistant approval-gated; bounded audit, lengths only). On a client page an optional `client_id` binds the read-only `get_network_topology` tool: resolved through the tenant-scoped client lookup (404 otherwise), run only for an administrator (like the network page), only for network questions and only once an administrator turns on Network map (off by default, because it sends customer network data to the AI provider); for a technician client_id is ignored entirely (no lookup, identical answers); device text reaches the model only as an ASCII-escaped data block (at most 48 KB) in the user turn, a network turn never returns a draft card, and the reply carries a Milepost-built diagram. |
 | `api/assistant_apply.php` | session-json-action | Westy Drafts apply — the human approval click that persists a twice-validated policy proposal through the shared policy writers (admin-only; CSRF; confirm_global for fleet scope; audits via=westy). |

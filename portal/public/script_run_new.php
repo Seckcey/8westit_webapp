@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/script_run_web.php';
 $user = script_run_web_user();
+require_once __DIR__ . '/../lib/help_page.php';
 $pdo = db(); $error = ''; $review = null; $selected = []; $clientId = 0; $scriptId = 0; $agents = []; $scripts = []; $clients = [];
 try {
     script_run_require_creation($pdo);
@@ -68,7 +69,8 @@ try {
 catch (InvalidArgumentException|ScriptRunRefused $e) { http_response_code(409); $error=$e->getMessage(); }
 catch (ScriptRunUnavailable $e) { http_response_code(503); $error=$e->getMessage(); }
 catch (Throwable $e) { http_response_code(503); $error='Could not load this review. Try again; no new run was created.'; }
-script_run_web_head($review ? 'Review your run' : 'Choose computers',$user,'Run an approved saved script on computers belonging to one client.', allowApiRequests: true);
+$headActions = mp_help_link_action(mp_help_link($user, 'mp-run-script'));
+script_run_web_head($review ? 'Review your run' : 'Choose computers', $user, 'Run an approved saved script on computers belonging to one client.', actions: $headActions, allowApiRequests: true);
 $csrf = csrf_token();
 ?>
 <div class="sr-page" data-script-run-new>

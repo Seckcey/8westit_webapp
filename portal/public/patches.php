@@ -9,6 +9,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
+require_once __DIR__ . '/../lib/help_page.php';
 require_once __DIR__ . '/../lib/patch.php';
 require_once __DIR__ . '/../lib/client_filter.php';
 enforce_https();
@@ -128,9 +129,10 @@ layout_header('Updates', $user);
             echo '<p class="muted small" data-client-filter-note>Plans and update rules are shown for every client: each applies wherever it is aimed.</p>';
         }
     },
-    'actions' => static function () use ($isAdmin): void { ?>
+    'actions' => static function () use ($isAdmin, $user): void { ?>
     <a class="btn-ghost" href="patches_export.php" title="Download these figures as a spreadsheet (CSV)">Export CSV</a>
     <?php if ($isAdmin): ?><button type="button" class="btn-primary" id="ro-add">New update plan</button><?php endif; ?>
+    <?= mp_help_link($user, 'mp-updates-status') ?>
 <?php },
 ]); ?>
 <?= mp_tabs('Updates', mp_tab_family('updates', $user), $tab) ?>

@@ -39,6 +39,7 @@ $real = ['public/setup_status.php', 'public/deploy.php', 'lib/computer_setup.php
     'lib/linux_installer.php', 'resources/views/setup_not_showing.php'];
 foreach ($real as $file) copy(dirname(__DIR__) . '/' . $file, $root . '/' . $file);
 $standIns = ['lib/render.php', 'lib/tenancy.php', 'lib/managed_customer.php', 'lib/onboarding.php', 'run.php', 'test.sqlite'];
+$standIns[] = install_page_help_fixture($root);
 register_shutdown_function(static function () use ($root, $real, $standIns): void {
     foreach (array_merge($real, $standIns) as $file) @unlink($root . '/' . $file);
     @rmdir($root . '/public'); @rmdir($root . '/lib'); @rmdir($root . '/resources/views'); @rmdir($root . '/resources'); @rmdir($root);
