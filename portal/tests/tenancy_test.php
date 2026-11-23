@@ -94,7 +94,8 @@ foreach (['clients','users','policies','policy_assignments','script_schedules','
           'network_lldp_neighbors','network_lldp_runs',
           'network_rule_alerts','network_rule_deliveries','network_rule_policies','network_rule_states',
           'network_poll_run_targets','network_poll_runs',
-          'network_scan_profiles','network_scan_runs'] as $must) {
+          'network_scan_profiles','network_scan_runs','westy_lessons','westy_lesson_case_marks',
+          'westy_runbooks','westy_runbook_sources','westy_recipe_requests'] as $must) {
     t("scoped world contains $must", in_array($must, $scoped, true));
 }
 // service_nonces is genuinely global (random anti-replay tokens describe nobody) — T-0 §3.3.
