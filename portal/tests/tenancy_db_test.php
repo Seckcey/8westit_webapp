@@ -462,6 +462,8 @@ $ddl = [
     "CREATE TABLE ai_supervisor_digests (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     // The owner sweep needs only the tenant stamp. help_votes_mysql_test.php exercises the full migration.
     "CREATE TABLE help_article_votes (tenant_id INT UNSIGNED PRIMARY KEY) ENGINE=InnoDB",
+    "CREATE TABLE help_gap_questions (tenant_id INT UNSIGNED PRIMARY KEY) ENGINE=InnoDB",
+    "CREATE TABLE help_health_marks (tenant_id INT UNSIGNED PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE westy_device_cleanup_stops (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE westy_device_contacts (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE westy_hardware_findings (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
@@ -591,6 +593,13 @@ t('pool preflight SQL: a foreign help vote prevents house rollback',
 $pdo->exec('DELETE FROM help_article_votes WHERE tenant_id = 2');
 t('pool preflight SQL: removing the foreign help vote restores the house baseline',
     mp_pool_preflight_snapshot($pdo) === $houseSnapshot);
+foreach (['help_gap_questions','help_health_marks'] as $healthTable) {
+    $pdo->exec("INSERT INTO $healthTable (tenant_id) VALUES (2)");
+    $decision = mp_pool_preflight_decide(mp_pool_preflight_snapshot($pdo), 'single');
+    t('pool preflight SQL: foreign Help health data prevents house rollback: '.$healthTable,
+        !$decision['ok'] && $decision['checks']['owner_table_set_complete'] && $decision['counts']['foreign_owner_rows'] === 1);
+    $pdo->exec("DELETE FROM $healthTable WHERE tenant_id=2");
+}
 foreach (['westy_lessons','westy_lesson_case_marks','westy_runbooks','westy_runbook_sources','westy_runbook_recalls','westy_recipe_requests'] as $lessonTable) {
     $pdo->exec("INSERT INTO $lessonTable (tenant_id) VALUES (2)");
     $decision = mp_pool_preflight_decide(mp_pool_preflight_snapshot($pdo), 'single');

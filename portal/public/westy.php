@@ -6,6 +6,8 @@ require_once __DIR__ . '/../lib/westy_runbook_queue.php';
 require_once __DIR__ . '/../lib/westy_opportunities_render.php';
 require_once __DIR__ . '/../lib/westy_feedback.php';
 require_once __DIR__ . '/../lib/westy_feedback_render.php';
+require_once __DIR__ . '/../lib/westy_help_health.php';
+require_once __DIR__ . '/../lib/westy_help_health_render.php';
 require_once __DIR__ . '/../lib/native_management.php';
 require_once __DIR__ . '/../lib/activity_events.php';
 require_once __DIR__ . '/../lib/westy_alert_queue.php';   // read only here: is a queue open to this person, and is an approval waiting in it?
@@ -56,6 +58,17 @@ try {
 catch (MpFeedbackException $error) { $feedbackData = null; $feedbackError = mp_feedback_error_message($error->reason); }
 catch (RuntimeException $error) { $feedbackData = null; $feedbackError = mp_feedback_error_message($error->getMessage()); }
 catch (Throwable) { $feedbackData = null; $feedbackError = mp_feedback_error_message('feedback_unavailable'); }
+$showHelpHealth = $user['role'] === 'admin';
+$healthDays = 7; $healthPage = 1; $healthView = null; $healthError = null;
+if ($showHelpHealth) {
+    try {
+        [$healthDays,$healthPage] = mp_help_health_controls($_GET);
+        $healthView = mp_help_health_view($pdo, $user, $tenantId, $healthDays, $healthPage);
+    } catch (InvalidArgumentException $error) { $healthError = $error->getMessage(); }
+    catch (PDOException) { $healthError = 'Help health is unavailable right now.'; }
+    $fresh = require_login();
+    $showHelpHealth = $fresh['role']==='admin' && (int)$fresh['id']===(int)$user['id'] && tenant_require()===$tenantId;
+}
 $name = static fn(array $row): string => trim((string)($row['display_name'] ?? '')) ?: (string)$row['hostname'];
 
 // An approval waiting in this person's alert queue is said once, near the top. Who may be told is the
@@ -152,6 +165,7 @@ layout_header('Westy',$user);
   <a class="btn-sm btn-ghost" href="#westy-tasks">Tasks &amp; history</a>
   <a class="btn-sm btn-ghost" href="#westy-runbooks">Lessons and runbooks</a>
   <a class="btn-sm btn-ghost" href="westy.php?fb_sort=date_desc#westy-feedback">Reply feedback</a>
+  <?php if ($showHelpHealth): ?><a class="btn-sm btn-ghost" href="#westy-help-health">Help health</a><?php endif; ?>
 </nav>
 <section class="card" id="westy-queries" aria-labelledby="westy-queries-title">
   <h3 id="westy-queries-title">Saved diagnostics</h3>
@@ -210,5 +224,6 @@ layout_header('Westy',$user);
   <?php mp_westy_runbook_queue_render($pdo, $tenantId, $user['role'] === 'admin'); ?>
 </section>
 <?php mp_feedback_render($feedbackQuery,$feedbackData,$feedbackError); ?>
+<?php if ($showHelpHealth) mp_help_health_render($healthView,$healthDays,$healthPage,$healthError); ?>
 </div>
 <?php layout_footer(); ?>

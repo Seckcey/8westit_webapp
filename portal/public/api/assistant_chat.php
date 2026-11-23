@@ -25,6 +25,7 @@ require_once __DIR__ . '/../../lib/auth.php';    // current_user()/csrf_check() 
 require_once __DIR__ . '/../../lib/ai.php';
 require_once __DIR__ . '/../../lib/westy.php';
 require_once __DIR__ . '/../../lib/help_westy.php';
+require_once __DIR__ . '/../../lib/help_gap_questions.php';
 require_once __DIR__ . '/../../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../../lib/westy_failure.php';
 enforce_https();
@@ -179,7 +180,7 @@ $sys = westy_chat_system_prompt() . westy_drafts_grounding($inv);
 // device data only to the user turn.
 $sys .= $networkSystem ?? '';
 $userTurn .= $networkBlock ?? '';
-$matches = mp_help_westy_matches($user, $msg);
+$matches = mp_help_westy_matches($user, $msg, null, $helpAvailable);
 if ($matches) {
     $sys .= mp_help_westy_rules();
     $userTurn .= "\n\n".mp_help_westy_block($matches);
@@ -199,6 +200,8 @@ if (empty($r['ok'])) {
     // length-capped, and it never contains the API key (ai.php builds these strings from status codes
     // and the provider's message field, never from config).
     $why = trim((string)($r['error'] ?? ''));
+    // Some providers echo the input in their failure message. Keep it out of the usage audit.
+    $why = str_ireplace($msg, '[question omitted]', $why);
     $safeWhy = mp_westy_failure_scrub_detail($why === '' ? 'Provider call failed.' : $why);
     $reportState = 'not_applicable';
     if ($providerCallWasEligible && empty($r['refusal'])) {
@@ -356,5 +359,6 @@ if (($r['data']['action'] ?? null) !== null) {
     $changed = $setting['changed'];
     if ($changed) $proposalOut = null;
 }
+if ($helpAvailable) mp_help_gap_record($user, $msg, $matches);
 json_out(['ok' => true, 'reply' => $reply, 'proposal' => $proposalOut, 'diagram' => $networkDiagram,
     'settings_saved' => $changed, 'help_sources' => mp_help_westy_sources($matches)]);

@@ -150,6 +150,8 @@ const SKIP = {
   'tools_action.php': 'JSON action endpoint',
   'tools_data.php': 'JSON endpoint (quick actions)',
   'westy_feedback_export.php': 'file download (CSV)',
+  'westy_help_health_action.php': 'POST-only form action',
+  'westy_help_health_export.php': 'file download (CSV)',
   'westy_feedback_scope.php': 'JSON endpoint',
   // Form steps: these pages are the answer to a submitted form, so a plain visit cannot show them.
   'script_library_import.php': 'form step: shown only as the answer to a submitted import (GET answers 405)',

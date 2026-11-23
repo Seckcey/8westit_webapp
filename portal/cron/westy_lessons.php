@@ -14,6 +14,7 @@ if (!$dry) {
 }
 require_once __DIR__.'/../lib/westy_runbooks.php';
 require_once __DIR__.'/../lib/westy_diag_lock.php';
+require_once __DIR__.'/../lib/help_gap_questions.php';
 try {
     $pdo = db();
     $result = mp_run_active_tenants($pdo, static function () use ($pdo, $dry): void {
@@ -42,6 +43,14 @@ try {
         }
     });
     $status = (int)$result['exit_code'];
+    if (!$dry) {
+        // Retention also applies to suspended and closed MSPs. Lesson processing stays active-only.
+        foreach ($pdo->query('SELECT id FROM tenants ORDER BY id')->fetchAll(PDO::FETCH_COLUMN) as $owner) {
+            $owner = (int)$owner;
+            try { tenant_scope($owner, static fn() => mp_help_gap_expire($pdo, $owner)); }
+            catch (PDOException) { $status = 1; }
+        }
+    }
     if ($status !== 0) fwrite(STDERR, "Lesson maintenance could not finish for every tenant.\n");
 } catch (Throwable) {
     fwrite(STDERR, "Lesson maintenance could not finish this run.\n");

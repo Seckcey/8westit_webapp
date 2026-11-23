@@ -13,7 +13,7 @@ function queue_check(bool $ok, string $label): void
 
 $app = sys_get_temp_dir().'/mp-runbook-queue-'.bin2hex(random_bytes(8));
 mkdir($app);
-$otherPanels = ['westy_hub','westy_opportunities_render','westy_feedback','westy_feedback_render',
+$otherPanels = ['westy_hub','westy_opportunities_render','westy_feedback','westy_feedback_render','westy_help_health','westy_help_health_render',
     'native_management','activity_events','westy_alert_queue'];
 try {
     help_fixture_install($app, $app.'/catalog', <<<'PHP'
@@ -64,6 +64,9 @@ function mp_tab_family(): array { return []; }
 function mp_tabs(): string { return ''; }
 function mp_westy_opportunities_render(): void {}
 function mp_feedback_render(): void {}
+function mp_help_health_controls(): array { return [7,1]; }
+function mp_help_health_view(): array { return []; }
+function mp_help_health_render(): void {}
 function layout_footer(): void { echo '</main>'; }
 PHP);
     $pdo = new PDO('sqlite:'.$app.'/queue.sqlite');

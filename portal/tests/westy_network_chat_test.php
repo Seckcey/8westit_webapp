@@ -36,6 +36,7 @@ $root = sys_get_temp_dir() . '/mp-westy-network-chat-' . bin2hex(random_bytes(8)
 mkdir($root . '/public/api', 0700, true); mkdir($root . '/lib', 0700);
 $real = ['public/api/assistant_chat.php', 'lib/westy.php', 'lib/westy_admin_chat.php', 'lib/westy_admin_actions.php', 'lib/westy_network_tool.php', 'lib/westy_capability_policy.php',
     'lib/help_westy.php', 'lib/help_page.php', 'lib/help_catalog.php', 'lib/westy_untrusted.php',
+    'lib/help_gap_questions.php','lib/westy_workflow_learning.php','lib/westy_workflow_policy.php','lib/endpoint_shell_policy.php',
     'lib/westy_runbook_read.php', 'lib/repair_recipes.php', 'lib/script_catalog.php', 'lib/automation_approval.php',
     'lib/client_dashboard.php', 'lib/tenancy.php', 'lib/snmp_foundation.php', 'lib/capabilities.php', 'lib/snmp_collector_contract.php',
     'lib/snmp_polling.php', 'lib/snmp_network_alerts.php', 'lib/snmp_health_monitoring.php', 'lib/snmp_health_pilot_stop.php',

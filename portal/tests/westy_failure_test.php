@@ -343,7 +343,10 @@ $gtid = 1;
 $uid = $user['id'];
 function westy_chat_system_prompt(): string { return 'system'; }
 function westy_drafts_grounding(array $inventory): string { return ''; }
-function mp_help_westy_matches(array $user, string $message): array { return []; }
+function mp_help_westy_matches(array $user, string $message, ?PDO $pdo=null, ?bool &$available=null): array {
+    $available = true;
+    return [];
+}
 function mp_help_westy_rules(): string { return ''; }
 function mp_help_westy_block(array $matches): string { return ''; }
 function ai_resolve_selection(array $input): array {

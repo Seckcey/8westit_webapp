@@ -2,7 +2,7 @@
 /** Read-only consumer of Safeharbor's existing private reply feedback. */
 declare(strict_types=1);
 
-const MP_FEEDBACK_CONTRACT = 'westy-feedback-review-v1';
+const MP_FEEDBACK_CONTRACT = 'westy-feedback-review-v2';
 const MP_FEEDBACK_SCOPE_CONTRACT = 'westy-feedback-scope-v1';
 const MP_FEEDBACK_URL = 'https://safeharbor.8westit.com/api/westy_feedback_review.php';
 const MP_FEEDBACK_EXPORT_ROWS = 1000;
@@ -204,17 +204,30 @@ function mp_feedback_utc(mixed $value): bool
     return $date!==false && $date->format('Y-m-d\TH:i:s\Z')===$value;
 }
 
+function mp_feedback_article_id(mixed $id): bool
+{
+    return is_string($id) && preg_match('/\A[a-z][a-z0-9-]{0,63}\z/D', $id) === 1;
+}
+
 /** A closed field projection is shared by HTML and CSV; accidental raw payloads are refused. */
 function mp_feedback_item(array $item): array
 {
     $keys=['id','response_id','revision','reaction','created_at','reacted_at','expires_at','provider','model','model_version',
         'catalog_version','ai_revision','task_kind','outcome','reason_code','context_kind','conversation','operation','customer_id',
-        'context_summary','context_available','context_unavailable_reason','context_redacted','context_truncated'];
+        'context_summary','context_available','context_unavailable_reason','context_redacted','context_truncated','sources','help_gap'];
     if (!mp_feedback_exact_keys($item,$keys) || !is_string($item['id']) || preg_match('/\A[1-9][0-9]{0,19}\z/D',$item['id'])!==1
         || !is_int($item['revision']) || $item['revision']<1 || !in_array($item['reaction'],['up','down','none'],true)
         || !is_string($item['response_id']) || preg_match('/\A[a-f0-9]{64}\z/D',$item['response_id'])!==1
         || !is_string($item['customer_id']) || preg_match('/\A[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\z/D',$item['customer_id'])!==1) {
         throw new MpFeedbackException('feedback_unavailable');
+    }
+    if (!is_bool($item['help_gap']) || !is_array($item['sources']) || !array_is_list($item['sources']) || count($item['sources'])>5) {
+        throw new MpFeedbackException('feedback_unavailable');
+    }
+    $seen = [];
+    foreach ($item['sources'] as $id) {
+        if (!mp_feedback_article_id($id) || isset($seen[$id])) throw new MpFeedbackException('feedback_unavailable');
+        $seen[$id] = true;
     }
     foreach (['conversation','operation'] as $field) {
         if (!is_string($item[$field]) || preg_match('/\A[a-f0-9]{32}\z/D',$item[$field])!==1) throw new MpFeedbackException('feedback_unavailable');
@@ -247,11 +260,9 @@ function mp_feedback_matches_filters(array $item, array $filters): bool
     return ($filters['from']==='' || $day>=$filters['from']) && ($filters['to']==='' || $day<=$filters['to']);
 }
 
-/** The response must describe the exact actor tenant and requested slice, never an inferred scope. */
-function mp_feedback_read(array $actor, array $query, bool $export = false, ?callable $transport = null): array
+/** Both review actions share the same authenticated, size-limited response envelope. */
+function mp_feedback_response(array $actor, array $request, ?callable $transport): array
 {
-    $request = ['contract'=>MP_FEEDBACK_CONTRACT,'action'=>$export?'export':'list','filters'=>$query['filters'],'sort'=>$query['sort'],
-        'page'=>$export?1:$query['page'],'page_size'=>$export?MP_FEEDBACK_EXPORT_ROWS:$query['page_size']];
     $response = ($transport??'mp_feedback_http')($actor['token'],$request);
     if (is_array($response) && in_array($response['status']??null,[401,403],true)) throw new MpFeedbackException('feedback_not_permitted',403);
     if (is_array($response) && ($response['status']??null)===409) throw new MpFeedbackException('scope_changed',409);
@@ -260,8 +271,50 @@ function mp_feedback_read(array $actor, array $query, bool $export = false, ?cal
     }
     try { $data=json_decode($response['body'],true,8,JSON_THROW_ON_ERROR); }
     catch (JsonException) { throw new MpFeedbackException('feedback_unavailable'); }
-    if (!is_array($data) || !mp_feedback_exact_keys($data,['ok','contract','tenant_slug','page','page_size','has_more','row_count','truncated','items'])
-        || $data['ok']!==true || $data['contract']!==MP_FEEDBACK_CONTRACT || $data['tenant_slug']!==$actor['tenant_slug']
+    if (!is_array($data) || ($data['ok']??null)!==true || ($data['contract']??null)!==MP_FEEDBACK_CONTRACT
+        || ($data['tenant_slug']??null)!==$actor['tenant_slug']) throw new MpFeedbackException('feedback_unavailable');
+    return $data;
+}
+
+function mp_feedback_health_read(array $actor, int $days, ?callable $transport = null): array
+{
+    if (!in_array($days, [7,30,90], true)) throw new InvalidArgumentException('Choose 7, 30 or 90 days.');
+    $data = mp_feedback_response($actor, ['contract'=>MP_FEEDBACK_CONTRACT,'action'=>'help_health','period'=>$days], $transport);
+    if (!mp_feedback_exact_keys($data, ['ok','contract','tenant_slug','articles','gaps'])
+        || !is_array($data['articles']) || !array_is_list($data['articles'])
+        || !is_array($data['gaps']) || !array_is_list($data['gaps']) || count($data['gaps'])>50) {
+        throw new MpFeedbackException('feedback_unavailable');
+    }
+    $seen = [];
+    $counts = ['cited','up','down','votes_helpful','votes_unhelpful'];
+    foreach ($data['articles'] as $row) {
+        if (!is_array($row) || !mp_feedback_exact_keys($row, ['article_id', ...$counts])
+            || !mp_feedback_article_id($row['article_id']) || isset($seen[$row['article_id']])) throw new MpFeedbackException('feedback_unavailable');
+        $seen[$row['article_id']] = true;
+        foreach ($counts as $field) {
+            if (!is_int($row[$field]) || $row[$field]<0 || $row[$field]>4294967295) throw new MpFeedbackException('feedback_unavailable');
+        }
+    }
+    $seen = [];
+    foreach ($data['gaps'] as $row) {
+        if (!is_array($row) || !mp_feedback_exact_keys($row, ['question','count','last_seen'])
+            || !is_string($row['question']) || trim($row['question'])==='' || strlen($row['question'])>200
+            || preg_match('/[\x00-\x1f\x7f]/', $row['question']) || isset($seen[$row['question']])
+            || !is_int($row['count']) || $row['count']<1 || $row['count']>4294967295 || !mp_feedback_utc($row['last_seen'])) {
+            throw new MpFeedbackException('feedback_unavailable');
+        }
+        $seen[$row['question']] = true;
+    }
+    return $data;
+}
+
+/** The response must describe the exact actor tenant and requested slice, never an inferred scope. */
+function mp_feedback_read(array $actor, array $query, bool $export = false, ?callable $transport = null): array
+{
+    $request = ['contract'=>MP_FEEDBACK_CONTRACT,'action'=>$export?'export':'list','filters'=>$query['filters'],'sort'=>$query['sort'],
+        'page'=>$export?1:$query['page'],'page_size'=>$export?MP_FEEDBACK_EXPORT_ROWS:$query['page_size']];
+    $data = mp_feedback_response($actor, $request, $transport);
+    if (!mp_feedback_exact_keys($data,['ok','contract','tenant_slug','page','page_size','has_more','row_count','truncated','items'])
         || $data['page']!==$request['page'] || $data['page_size']!==$request['page_size'] || !is_bool($data['has_more'])
         || !is_array($data['items']) || !array_is_list($data['items']) || count($data['items'])>$request['page_size']
         || $data['row_count']!==count($data['items']) || $data['truncated']!==$data['has_more']) {

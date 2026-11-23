@@ -188,6 +188,8 @@ function tenant_scoped_tables(): array
         'endpoint_shell_preferences',
         'endpoint_shell_presence',
         'help_article_votes',
+        'help_gap_questions',
+        'help_health_marks',
         'maintenance_windows',
         'managed_customer_identity_bindings',
         'managed_customer_identity_outbox',
