@@ -177,7 +177,7 @@ foreach ([1,2] as $read) {
     wa_check($failed['remote_available'] === false, 'failed reads stay unavailable');
 }
 wa_check(count($calls) === $before+1, 'a different bearer reads again and a failed read is memoised');
-$actor = ['token'=>'fixture.feedback.one','tenant_slug'=>'demo','subject'=>'fixture-admin'];
+$actor = ['token'=>'fake-reply','tenant_slug'=>'demo','subject'=>'fixture-admin'];
 $transport = mp_feedback_scoped_transport($actor,1,[],http:$http);
 mp_feedback_read($actor,mp_feedback_query([]),false,$transport);
 wa_check(end($calls) === ['list',1,3,20], 'Reply feedback keeps its original twenty-second timeout');
