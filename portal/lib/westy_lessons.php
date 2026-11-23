@@ -11,6 +11,49 @@ function westy_lesson_recallable(array $lesson): bool
     return (int)$lesson['didnt_work_count'] < (int)$lesson['successes'];
 }
 
+function westy_lessons_for_recall(PDO $pdo, int $tenantId, int $clientId, string $causeCode, int $limit = 3): array
+{
+    $limit = min(3, max(0, $limit));
+    if ($limit === 0) return [];
+    try {
+        // Filter before LIMIT. The length check keeps MySQL's space-padded ASCII collation an exact match.
+        return tenant_query($pdo, "SELECT cause_code,fix_kind,fix_key,catalog_key,successes,didnt_work_count,
+                last_success_at,last_failed_at,summaries,failed_attempts
+            FROM westy_lessons WHERE tenant_id=? AND client_id=? AND cause_code=? AND LENGTH(cause_code)=LENGTH(?)
+                AND didnt_work_count<successes
+            ORDER BY last_success_at DESC,id DESC LIMIT $limit", [$tenantId, $clientId, $causeCode, $causeCode], $tenantId)
+            ->fetchAll(PDO::FETCH_ASSOC);
+    } catch (PDOException $e) {
+        if ($e->getCode() === '42S02' || ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'
+            && str_contains($e->getMessage(), 'no such table'))) return [];
+        throw $e;
+    }
+}
+
+/** Render one complete lesson so both positive and negative evidence share the same byte budget. */
+function westy_lesson_recall_text(array $lesson): string
+{
+    $fix = $lesson['fix_kind'] === 'recipe' ? 'recipe '.$lesson['fix_key'] : 'catalog '.$lesson['catalog_key'];
+    $lines = ['Cause: '.$lesson['cause_code'], 'Fix: '.$fix,
+        sprintf('Worked %d times (last on %s).', $lesson['successes'], substr($lesson['last_success_at'], 0, 10))];
+    if ($lesson['didnt_work_count'] > 0) {
+        $lines[] = sprintf('This fix later failed %d times (last on %s).',
+            $lesson['didnt_work_count'], substr($lesson['last_failed_at'], 0, 10));
+    }
+    $summaries = json_decode($lesson['summaries'], false, 16, JSON_THROW_ON_ERROR);
+    $attempts = json_decode($lesson['failed_attempts'], false, 16, JSON_THROW_ON_ERROR);
+    if (!is_array($summaries) || !is_array($attempts)) throw new UnexpectedValueException('Invalid stored lesson lists');
+    foreach ($summaries as $summary) {
+        if (is_string($summary)) $lines[] = 'Summary: '.$summary;
+    }
+    foreach ($attempts as $attempt) {
+        if (in_array($attempt->fix_kind ?? null, ['recipe', 'catalog'], true) && is_string($attempt->fix_key ?? null)) {
+            $lines[] = 'Tried first without success: '.$attempt->fix_kind.' '.$attempt->fix_key;
+        }
+    }
+    return implode("\n", $lines)."\n";
+}
+
 /** Both passes exclude marked cases. A terminal finding can be actionable before QA finishes. */
 function westy_lessons_candidates(PDO $pdo, int $tenantId, bool $failures, int $limit, ?array $after = null): array
 {

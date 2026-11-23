@@ -172,6 +172,10 @@ function lesson_checks(PDO $p, bool $sqlite): void
         && (int)$p->query('SELECT COUNT(*) FROM westy_lessons')->fetchColumn() === 0, 'dry run counts only the tenant and writes nothing');
     s5_check(westy_lessons_build($p, 1)['lesson'] === 1 && lesson_mark($p, 1, $a) === 'lesson', 'passed case creates one marked lesson');
     $lesson = lesson_read($p, 1, 1);
+    $rule = $lesson['cause_code'];
+    s5_check(array_column(westy_lessons_for_recall($p, 1, 1, $rule), 'fix_key') === [$lesson['fix_key']]
+        && westy_lessons_for_recall($p, 1, 1, strtolower($rule)) === []
+        && westy_lessons_for_recall($p, 1, 1, $rule.' ') === [], 'recall matches the built cause exactly, including case and trailing spaces');
     $summaries = json_decode($lesson['summaries'], true, 16, JSON_THROW_ON_ERROR);
     s5_check($lesson['fix_key'] === 'svc_running:Spooler' && $lesson['catalog_key'] === 'fix_restart_spooler'
         && $lesson['verify_outcome'] === 'healed' && $lesson['script_sha256'] === hash('sha256', 'synthetic fixture body'), 'dispatch-bound recipe, SHA and outcome');

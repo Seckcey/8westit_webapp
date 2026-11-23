@@ -18,6 +18,12 @@ Only summary text enters the lesson. The worker scrubs it again, redacts tenant 
 
 An unmatched negative case waits while its review is absent or enqueued. Each recorded failure increments the lesson's failure count and keeps the latest failure time. A lesson qualifies for recall while its success count exceeds its failure count. The worker deletes up to 500 lessons per tenant per run after 365 days without a success. Case marks survive lesson expiration and client deletion so old cases cannot recreate them.
 
+## Diagnostic recall
+
+For an alert, the planner looks up the three most recent eligible lessons for the same MSP, client and exact alert rule. Each lesson shows the reviewed fix, success count and date, any later failures, the stored summaries and the fixes tried first without success. Standalone sessions use prior case history only.
+
+Lessons follow the prior cases in the planner’s untrusted history field. Prior cases have first use of the 32 KiB recall budget. A lesson appears only when its complete entry fits. The planner’s existing field limit can shorten the history further before it reaches the model.
+
 ## Runbook records
 
 The migration also creates the MSP's runbook, source and recipe-request tables. The L1 worker populates lessons and case marks. Runbook states reserved by the schema are `draft`, `refused_scrub` (privacy check), `needs_reviewer`, `reviewing`, `approved`, `refused`, `withdrawn` and `stale` (fix changed or unavailable). A source link binds both the runbook and its lesson to the same MSP.
