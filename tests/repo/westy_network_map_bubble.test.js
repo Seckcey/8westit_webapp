@@ -120,9 +120,10 @@ test('Related guides renders local article links and leaves forged destinations 
   await ask('First', { ok: true, reply: 'Ordinary reply.', help_sources: [] });
   assert.equal(log.children.at(-1).textContent, 'Ordinary reply.');
 
-  const valid = ['help.php#mp-approvals', 'help.php#' + 'a'.repeat(64)];
+  const valid = ['help.php#mp-approvals', 'help.php#' + 'a'.repeat(64), 'westy.php#westy-runbooks'];
   const invalid = ['//other.invalid/help.php#x', 'javascript:void(0)', 'help.php#Upper', 'help.php#a/b',
-    'help.php#' + 'a'.repeat(65), 'help.php#valid\n', null];
+    'help.php#' + 'a'.repeat(65), 'help.php#valid\n', 'westy.php#other', 'westy.php#westy-runbooks\n',
+    'westy.php?next=1#westy-runbooks', '//other.invalid/westy.php#westy-runbooks', null];
   const sources = [...valid, ...invalid].map((href, i) => ({ href, title: '<b>Guide ' + i + '</b>' }));
   await ask('Second', { ok: true, reply: 'Answer.', help_sources: sources });
   const msg = log.children.at(-1);

@@ -24,6 +24,7 @@ script_run_reconcile|60|* * * * *|deploy/script-runs.cron.example; verified live
 snmp_health_rollup|900|7,22,37,52 * * * *; --apply|docs/SNMP_HEALTH_PILOT_CONTROLLER.md; verified live 2026-11-17
 svc_dispatch|60|* * * * *|portal/cron/svc_dispatch.php; verified live 2026-11-17
 unifi_sync|60|* * * * *|docs/UNIFI_NETWORK_INTEGRATION.md; verified live 2026-11-17
+westy_lessons|3600|17 * * * *|portal/cron/westy_lessons.php; release installs /srv/8west/logs/milepost/westy_lessons.log
 westy_workflow|60|* * * * *|docs/WESTY_WORKFLOW_SCHEDULER.md; verified live 2026-11-17
 # Wired (cron_heartbeat_start at 60s) but not scheduled on production as of 2026-11-17; add back when
 # scheduled: westy_failure_dispatch.

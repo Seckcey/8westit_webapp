@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/westy_hub.php';
+require_once __DIR__ . '/../lib/westy_runbook_queue.php';
 require_once __DIR__ . '/../lib/westy_opportunities_render.php';
 require_once __DIR__ . '/../lib/westy_feedback.php';
 require_once __DIR__ . '/../lib/westy_feedback_render.php';
@@ -149,6 +150,7 @@ layout_header('Westy',$user);
   <a class="btn-sm btn-ghost" href="#westy-alerts">Alerts<?= $alerts ? ' ' . count($alerts) : '' ?></a>
   <a class="btn-sm btn-ghost" href="#westy-recommendations">Recommended next steps</a>
   <a class="btn-sm btn-ghost" href="#westy-tasks">Tasks &amp; history</a>
+  <a class="btn-sm btn-ghost" href="#westy-runbooks">Lessons and runbooks</a>
   <a class="btn-sm btn-ghost" href="westy.php?fb_sort=date_desc#westy-feedback">Reply feedback</a>
 </nav>
 <section class="card" id="westy-queries" aria-labelledby="westy-queries-title">
@@ -197,6 +199,15 @@ layout_header('Westy',$user);
   </table>
   <?php endif; ?>
   <?php if ($selected): ?><p><a href="agent.php?id=<?= $agentId ?>&amp;tab=timeline">Open this computer’s full activity</a></p><?php endif; ?>
+</section>
+<section id="westy-runbooks" class="card" aria-labelledby="westy-runbooks-title">
+  <h3 id="westy-runbooks-title">Lessons and runbooks</h3>
+  <?php if (isset($_SESSION['westy_runbook_flash'])):
+      [$kind,$message] = $_SESSION['westy_runbook_flash'];
+      unset($_SESSION['westy_runbook_flash']); ?>
+    <div class="alert <?= e($kind === 'ok' ? 'alert-ok' : 'alert-err') ?>" role="status"><?= e($message) ?></div>
+  <?php endif; ?>
+  <?php mp_westy_runbook_queue_render($pdo, $tenantId, $user['role'] === 'admin'); ?>
 </section>
 <?php mp_feedback_render($feedbackQuery,$feedbackData,$feedbackError); ?>
 </div>

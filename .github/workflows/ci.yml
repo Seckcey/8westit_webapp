@@ -207,6 +207,9 @@ jobs:
           php portal/tests/ai_role_models_test.php
           php portal/tests/ai_supervisor_test.php
           php portal/tests/ai_supervisor_mysql_test.php --sqlite
+          php portal/tests/westy_lessons_mysql_test.php --sqlite
+          php portal/tests/westy_runbooks_test.php
+          php portal/tests/westy_runbook_queue_test.php
           php portal/tests/ai_staff_settings_test.php
           php portal/tests/endpoint_terminal_fence_test.php
           php portal/tests/westy_workflow_learning_test.php
@@ -456,6 +459,7 @@ jobs:
           php portal/tests/westy_case_log_migration_mysql_test.php
           php portal/tests/westy_case_log_mysql_test.php
           php portal/tests/ai_supervisor_mysql_test.php
+          php portal/tests/westy_lessons_mysql_test.php
           php portal/tests/westy_case_log_reset_mysql_test.php
           php portal/tests/westy_case_log_failure_mysql_test.php
           php portal/tests/endpoint_terminal_migration_mysql_test.php

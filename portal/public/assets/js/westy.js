@@ -46,7 +46,8 @@
     sources.forEach(function (source) {
       if (!source || typeof source.title !== 'string') return;
       var item = document.createElement('li');
-      if (typeof source.href === 'string' && /^help\.php#[a-z][a-z0-9-]{0,63}$/.test(source.href)) {
+      if (typeof source.href === 'string' && (source.href === 'westy.php#westy-runbooks' ||
+          /^help\.php#[a-z][a-z0-9-]{0,63}$/.test(source.href))) {
         var link = document.createElement('a');
         link.className = 'westy-card-link';
         link.setAttribute('href', source.href);

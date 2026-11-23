@@ -39,7 +39,7 @@ test('reviewed tenant catalog preserves signed routing and material approvals', 
   assert.match(output, /tenant_ai_catalog_test: \d+ checks passed/);
 });
 
-test('only the pre-execution reviewer and advisory Supervisor select a role', () => {
+test('only the pre-execution review, Supervisor and runbook review select a role', () => {
   const files = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '*.php'],
     { cwd: REPO_ROOT, encoding: 'utf8' }).split('\0').filter(file => file
       && !/(?:^|\/)(?:tests?|fixtures|vendor|node_modules)(?:\/|$)|(?:^|\/)config\.php$/i.test(file));
@@ -77,6 +77,7 @@ test('only the pre-execution reviewer and advisory Supervisor select a role', ()
   assert.deepEqual(calls.filter(([, name]) => name === 'ai_resolve_selection').sort(), [
     ['portal/lib/ai_supervisor.php', 'ai_resolve_selection', "'supervisor'"],
     ['portal/lib/endpoint_terminal_policy.php', 'ai_resolve_selection', "'reviewer'"],
+    ['portal/lib/westy_runbooks.php', 'ai_resolve_selection', "'reviewer'"],
   ]);
   assert.ok(calls.every(([, , role]) => !role.includes('billing_clerk')));
   const sample = readFileSync(join(REPO_ROOT, 'portal/lib/ai_supervisor_sample.php'), 'utf8');

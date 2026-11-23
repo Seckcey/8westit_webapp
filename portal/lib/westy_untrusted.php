@@ -35,7 +35,9 @@ function westy_untrusted_fields(array $fields):array
     $left=WESTY_UNTRUSTED_TOTAL_BYTES;$out=[];$truncated=false;$marker="\n[truncated by server]";
     foreach($fields as $name=>$value){
         if($left===0){$truncated=true;break;}
-        $text=westy_untrusted_text((string)$value);$limit=min(WESTY_UNTRUSTED_FIELD_BYTES,$left);
+        $limit=min(WESTY_UNTRUSTED_FIELD_BYTES,$left);
+        // The planner builds whole recall entries within the remaining field and envelope budget.
+        $text=westy_untrusted_text((string)($value instanceof Closure ? $value($limit) : $value));
         if(strlen($text)>$limit){
             $text=$limit>=strlen($marker)?mb_strcut($text,0,$limit-strlen($marker),'UTF-8').$marker:'';
             $truncated=true;
@@ -47,7 +49,7 @@ function westy_untrusted_fields(array $fields):array
 
 /** One JSON object, never device text spliced between instruction paragraphs. */
 function westy_autonomy_actor_turn(array $session,array $probes,string $device,?string $note,
-    array $instructions=[],string $recall='',string $adaptive=''):string
+    array $instructions=[],string|Closure $recall='',string $adaptive=''):string
 {
     // Budget order: what the case is about first, then the short trail of every probe, then results
     // newest first, then history from other cases. A long output can crowd out older results, never

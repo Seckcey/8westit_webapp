@@ -57,6 +57,20 @@ try{
     $p->exec('DELETE FROM ai_staff_members');
     s3page_check(str_contains($render('admin'),'value="ai_staff_setup"'),'T23 administrator setup control');
     s3page_check(!str_contains($render('tech'),'value="ai_staff_setup"'),'T23 technician has no setup control');
+    $member=$p->prepare('INSERT INTO ai_staff_members(id,tenant_id,role_key,display_name,status) VALUES (?,1,?,?,?)');
+    $idSeed=0;
+    foreach(ai_staff_roles($p) as $role=>$label)$member->execute([++$idSeed,$role,$label,'active']);
+    s3page_check(!str_contains($render('admin'),'value="ai_staff_setup"'),'a complete pre-runbook roster needs no setup');
+    $p->exec('CREATE TABLE westy_runbooks(tenant_id INT)');
+    s3page_check(str_contains($render('admin'),'value="ai_staff_setup"'),'an administrator can add the missing reviewer to an existing roster');
+    $member->execute([++$idSeed,'reviewer','Runbook Reviewer','stopped']);
+    $p->exec("INSERT INTO ai_spend_ledger VALUES(1,NULL,'runbook:7',NULL,CURRENT_TIMESTAMP,1250000,2000000),
+        (1,17,'session:17',NULL,CURRENT_TIMESTAMP,250000,300000)");
+    $complete=$render('admin');
+    s3page_check(!str_contains($complete,'value="ai_staff_setup"') && str_contains($complete,'Runbook Reviewer</td><td>stopped'),
+        'a stopped reviewer stays on the roster and does not prompt for setup');
+    s3page_check(str_contains($complete,'$1.500000 / $10.00') && str_contains($complete,'$0.250000 / $20.00'),
+        'runbook review spending appears in the MSP total while the unassigned client total includes only its case');
 }finally{
     foreach(glob($root.'/lib/*')?:[] as $file)unlink($file);
     @unlink($root.'/public/westy_settings.php');@rmdir($root.'/public');@rmdir($root.'/lib');@rmdir($root);

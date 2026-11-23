@@ -443,6 +443,12 @@ $ddl = [
     "CREATE TABLE automation_standing_policy_history (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE westy_case_log_entries (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE westy_case_log_outbox (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
+    "CREATE TABLE westy_lessons (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
+    "CREATE TABLE westy_lesson_case_marks (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
+    "CREATE TABLE westy_runbooks (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
+    "CREATE TABLE westy_runbook_sources (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
+    "CREATE TABLE westy_runbook_recalls (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
+    "CREATE TABLE westy_recipe_requests (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE client_autonomy_policies (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE client_autonomy_consents (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE ai_staff_members (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
@@ -585,6 +591,13 @@ t('pool preflight SQL: a foreign help vote prevents house rollback',
 $pdo->exec('DELETE FROM help_article_votes WHERE tenant_id = 2');
 t('pool preflight SQL: removing the foreign help vote restores the house baseline',
     mp_pool_preflight_snapshot($pdo) === $houseSnapshot);
+foreach (['westy_lessons','westy_lesson_case_marks','westy_runbooks','westy_runbook_sources','westy_runbook_recalls','westy_recipe_requests'] as $lessonTable) {
+    $pdo->exec("INSERT INTO $lessonTable (tenant_id) VALUES (2)");
+    $decision = mp_pool_preflight_decide(mp_pool_preflight_snapshot($pdo), 'single');
+    t('pool preflight SQL: foreign lesson or runbook data prevents house rollback: '.$lessonTable,
+        $decision['ok'] === false && $decision['checks']['owner_table_set_complete'] && $decision['counts']['foreign_owner_rows'] === 1);
+    $pdo->exec("DELETE FROM $lessonTable");
+}
 foreach(['westy_device_cleanup_stops','westy_device_contacts','westy_hardware_deliveries','westy_hardware_findings','westy_hardware_issues'] as $hardwareTable){
     $pdo->exec("INSERT INTO $hardwareTable(id,tenant_id) VALUES(1,2)");
     $hardwareOwners=mp_pool_preflight_snapshot($pdo);

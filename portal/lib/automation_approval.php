@@ -513,22 +513,34 @@ function mp_approval_success_flash(string $decision, string $effectiveLabel): st
  * WHERE subject_type='assistant' query simply matches nothing (unreviewed → fail closed), and recording
  * fails closed on the INSERT.
  */
-function automation_approval_decisions_for(string $subjectType, int $subjectId): ?array
+function automation_approval_decisions_for(string $subjectType, int $subjectId, ?PDO $pdo = null, ?int $tenantId = null): ?array
 {
     if (!in_array($subjectType, ['script', 'schedule', 'automation', 'assistant'], true) || $subjectId <= 0) return null;
     try {
-        $st = tenant_prepare(db(),
+        $tenantId ??= tenant_require();
+        $st = tenant_prepare($pdo ?? db(),
             'SELECT id, fingerprint, decision, note, decided_by, decided_at
                FROM automation_approval_decisions
-              WHERE subject_type=? AND subject_id=? AND tenant_id=? ORDER BY id DESC'
+              WHERE subject_type=? AND subject_id=? AND tenant_id=? ORDER BY id DESC', $tenantId
         );
-        $st->execute([$subjectType, $subjectId, tenant_require()]);
+        $st->execute([$subjectType, $subjectId, $tenantId]);
         return $st->fetchAll();
     } catch (TenantScopeMissing|TenantNotScoped $e) {
         throw $e;   // a seam refusal is a mis-scoped caller, never "storage unavailable"
     } catch (Throwable $e) {
         return null;   // fail closed — never a driver message
     }
+}
+
+/** Read the currently approved tenant catalog entry on the caller's connection. */
+function automation_approved_catalog_script(PDO $pdo, int $tenantId, string $key): ?array
+{
+    $script = tenant_query($pdo, 'SELECT * FROM scripts WHERE tenant_id=? AND catalog_key=?',
+        [$tenantId, $key], $tenantId)->fetch(PDO::FETCH_ASSOC);
+    if (!$script || $script['catalog_key'] !== $key) return null;
+    $history = automation_approval_decisions_for('script', (int)$script['id'], $pdo, $tenantId);
+    $standing = automation_standing_read($pdo, false, $tenantId);
+    return automation_approval_script_state($script, $history, $standing) === MP_APPROVAL_APPROVED ? $script : null;
 }
 
 /** Non-locking material for the standing-policy preview and its transactional recheck, ordered by subject ID.

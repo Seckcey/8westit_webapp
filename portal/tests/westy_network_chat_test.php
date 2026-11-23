@@ -36,6 +36,7 @@ $root = sys_get_temp_dir() . '/mp-westy-network-chat-' . bin2hex(random_bytes(8)
 mkdir($root . '/public/api', 0700, true); mkdir($root . '/lib', 0700);
 $real = ['public/api/assistant_chat.php', 'lib/westy.php', 'lib/westy_admin_chat.php', 'lib/westy_admin_actions.php', 'lib/westy_network_tool.php', 'lib/westy_capability_policy.php',
     'lib/help_westy.php', 'lib/help_page.php', 'lib/help_catalog.php', 'lib/westy_untrusted.php',
+    'lib/westy_runbook_read.php', 'lib/repair_recipes.php', 'lib/script_catalog.php', 'lib/automation_approval.php',
     'lib/client_dashboard.php', 'lib/tenancy.php', 'lib/snmp_foundation.php', 'lib/capabilities.php', 'lib/snmp_collector_contract.php',
     'lib/snmp_polling.php', 'lib/snmp_network_alerts.php', 'lib/snmp_health_monitoring.php', 'lib/snmp_health_pilot_stop.php',
     'lib/snmp_health_pilot.php', 'lib/snmp_health_assignment.php', 'lib/snmp_interface_history.php', 'lib/snmp_network_rules.php',
@@ -180,6 +181,12 @@ function wc_call(string $root, array $post, string $sql, ?array $user = ['id' =>
 }
 
 $asked = wc_call($root, ['message' => 'Can you draw the network for this client?', 'client_id' => '30'], $sql);
+$bookSql = "CREATE TABLE westy_runbooks(id INTEGER PRIMARY KEY,tenant_id INT,cause_code TEXT,fix_kind TEXT,fix_key TEXT,
+    catalog_key TEXT,script_sha256 TEXT,title TEXT,body TEXT,status TEXT,successes INT,client_count INT);
+    INSERT INTO westy_runbooks VALUES(71,7,'printing','recipe','svc_running:Spooler','fix_restart_spooler','','Fixture spooler guide','Check the queue.','approved',3,2);";
+$bookReply = wc_call($root,['message'=>'Fixture spooler guide'],$sql.$bookSql);
+wc_t('the copied chat endpoint loads the live recipe and attaches its approved runbook',
+    in_array('runbook-71',array_column($bookReply['response']['help_sources'] ?? [],'id'),true));
 $system = (string)($asked['provider'][0]['system'] ?? '');
 $userTurn = (string)($asked['provider'][0]['user'] ?? '');
 $diagram = $asked['response']['diagram'] ?? null;
