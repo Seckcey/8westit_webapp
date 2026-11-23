@@ -24,7 +24,7 @@ function mp_westy_runbook_change(PDO $pdo, int $tenantId, int $userId, int $id, 
             withdrawn_at=CURRENT_TIMESTAMP,allow_again=0 WHERE tenant_id=? AND id=?
             AND status IN ('approved','draft','needs_reviewer','reviewing')", [$userId,$tenantId,$id], $tenantId);
     } elseif ($action === 'allow_again') {
-        $update = tenant_query($pdo, "UPDATE westy_runbooks SET allow_again=1 WHERE tenant_id=? AND id=?
+        $update = tenant_query($pdo, "UPDATE westy_runbooks SET allow_again=1,review_attempts=0 WHERE tenant_id=? AND id=?
             AND status='withdrawn' AND allow_again<>1", [$tenantId,$id], $tenantId);
     } else {
         throw new InvalidArgumentException('Unknown runbook action.');

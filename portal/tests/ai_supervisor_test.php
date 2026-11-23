@@ -93,7 +93,8 @@ $empty=['cases'=>[],'verdicts'=>[],'waiting'=>[],'holds'=>[],'changes'=>[],'role
     'cleared'=>0,'not_applicable'=>0,'spend'=>['day_cost'=>0,'today_cost'=>0,'month_cost'=>0],'delivered'=>0];
 $text=ai_supervisor_digest_text($empty,false,24,$now);
 s5_check(str_starts_with($text,'Cases opened: 0') && str_contains($text,'Supervisor: off') && str_contains($text,'Cleared for billing: 0')
-    && str_contains($text,'Cases without AI resolution proof: 0') && substr_count($text,'not configured')===6,'empty digest counts, roles and disabled state');
+    && str_contains($text,'Cases without AI resolution proof: 0') && substr_count($text,'not configured')===7
+    && str_contains($text,'Runbook Reviewer — not configured'),'empty digest counts, roles and disabled state');
 $busy=$empty;$busy['cleared']=7;$busy['spend']=['day_cost'=>14999,'today_cost'=>4999,'month_cost'=>4105000];
 $busy['not_applicable']=3;$busy['roles']=['supervisor'=>'active'];$busy['verdicts']=[['verdict'=>'fault_zero','reason_code'=>'own_patch','total'=>6]];
 for($i=1;$i<=21;$i++)$busy['holds'][]=['case_id'=>'case-'.$i,'ticket_id'=>$i,'reason_code'=>'log_mismatch','state'=>'held','total'=>21];

@@ -60,6 +60,10 @@ function runbook_checks(PDO $p, PDO $peer): void
     $draft();
     $draft();
     $base = $row();
+    $ageReview = static function (int $hours) use ($p,$base): void {
+        lesson_sql($p,'UPDATE westy_runbooks SET updated_at=? WHERE tenant_id=31 AND id=?',
+            [gmdate('Y-m-d H:i:s',time()-$hours*3600),$base['id']]);
+    };
     s5_check($base && $base['status']==='draft' && $base['drafted_by']==='milepost-template-v1' && (int)$base['successes']===3
         && (int)$base['client_count']===2 && $sources($base['id'])===[$first,$second] && count($stub['calls'])===0,
         'three successes at two clients produce one deterministic draft and two unique source links');
@@ -91,36 +95,51 @@ function runbook_checks(PDO $p, PDO $peer): void
     $review();
     s5_check($row()['status']==='needs_reviewer' && !$stub['calls'],
         'an inherited base selection and scrub refusals make zero provider calls');
+    $ageReview(23);
+    $waiting = $row();
+    s5_check($draft()['draft']===0 && array_sum($review())===0 && $row()===$waiting && !$stub['calls'],
+        'hourly refresh preserves the waiting row and its original clock before 24 hours');
     s15_reset_ai(['reviewer']);
     $stub['data'] = ['finding'=>'approve','reason_code'=>'accurate'];
     $sourceCase = 'abcdef00-0000-4000-8000-000000000201';
     lesson_sql($p,"INSERT INTO ai_spend_ledger(tenant_id,case_key,purpose,provider) VALUES (31,?,'planner','anthropic')",[$sourceCase]);
-    $draft();
-    $review();
-    s5_check($row()['status']==='needs_reviewer' && !$stub['calls'], 'one matching planner among multiple source providers prevents the paid call');
+    $ageReview(24); $draft();
+    s5_check($review()['needs_reviewer']===1 && $row()['status']==='needs_reviewer' && !$stub['calls'],
+        'one matching planner among multiple source providers prevents the paid call when the daily retry is due');
     lesson_sql($p,"DELETE FROM ai_spend_ledger WHERE tenant_id=31 AND case_key=? AND provider='anthropic'",[$sourceCase]);
     lesson_sql($p,"DELETE FROM ai_spend_ledger WHERE tenant_id=31 AND case_key=? AND purpose='planner'",[$sourceCase]);
-    $draft(); $review();
-    s5_check($row()['status']==='needs_reviewer' && !$stub['calls'], 'one missing planner record among three source cases prevents the call');
+    $ageReview(24); $draft();
+    s5_check($review()['needs_reviewer']===1 && !$stub['calls'], 'one missing planner record among three source cases prevents the call');
     lesson_sql($p,"INSERT INTO ai_spend_ledger(tenant_id,case_key,purpose,provider) VALUES (31,?,'planner','openai')",[$sourceCase]);
     lesson_sql($p,"INSERT INTO westy_lesson_case_marks(tenant_id,case_id,client_id,cause_code,result,lesson_id)
         VALUES (31,'failed-note-fixture',3102,?,'failed_note',?)",[$rule,$second]);
     $p->exec("DELETE FROM ai_staff_members WHERE tenant_id=31 AND role_key='reviewer'");
-    $draft(); $review();
-    s5_check($row()['status']==='needs_reviewer' && !$stub['calls'], 'an active model without a tenant reviewer member makes no call');
+    $ageReview(24); $draft();
+    s5_check($review()['needs_reviewer']===1 && !$stub['calls'], 'an active model without a tenant reviewer member makes no call');
     $p->exec("INSERT INTO ai_staff_members(id,tenant_id,role_key,status,actor_key) VALUES (31,31,'reviewer','paused','ai-staff:fixture-31:reviewer:1')");
-    $draft(); $review();
-    s5_check($row()['status']==='needs_reviewer' && !$stub['calls'], 'a paused reviewer cannot spend');
+    $ageReview(24); $draft();
+    s5_check($review()['needs_reviewer']===1 && !$stub['calls'], 'a paused reviewer cannot spend');
     $p->exec("UPDATE ai_staff_members SET status='active' WHERE id=31");
+    $p->exec('DELETE FROM ai_staff_caps WHERE tenant_id=31');
+    $ageReview(24); $draft(); $review();
+    s5_check($row()['status']==='needs_reviewer' && $row()['reason_code']==='ai_spend_unavailable'
+        && (int)$row()['review_attempts']===0 && !$stub['calls'], 'an unavailable reservation consumes no paid attempt');
+    $p->exec('INSERT INTO ai_staff_caps(tenant_id) VALUES (31)');
     $p->exec('UPDATE ai_staff_caps SET tenant_day_micro_usd=0 WHERE tenant_id=31');
-    $draft(); $review();
+    $ageReview(24); $draft(); $review();
     s5_check($row()['status']==='needs_reviewer' && $row()['reason_code']==='ai_cap_tenant' && !$stub['calls'],
         'a spend refusal preserves its exact reason and makes no provider call');
+    $ageReview(24);
+    s5_check($draft()['draft']===1 && $review()['needs_reviewer']===1 && $row()['reason_code']==='ai_cap_tenant',
+        'the unchanged cap gets one check after 24 hours');
+    $waiting = $row();
+    s5_check($draft()['draft']===0 && array_sum($review())===0 && $row()===$waiting
+        && (int)$waiting['review_attempts']===0 && !$stub['calls'], 'a second cap refusal starts a new wait without spending');
     $p->exec('UPDATE ai_staff_caps SET tenant_day_micro_usd=10000000 WHERE tenant_id=31');
     $p->exec('UPDATE ai_staff_caps SET client_month_micro_usd=0 WHERE tenant_id=31');
     lesson_sql($p,"INSERT INTO ai_spend_ledger(tenant_id,case_key,purpose,provider) VALUES (32,?,'planner','anthropic'),(31,?,'reviewer','anthropic'),
         (31,?,'planner','anthropic')",[$sourceCase,$sourceCase,strtoupper($sourceCase)]);
-    $draft();
+    $ageReview(24); $draft();
     $observed = [];
     $stub['during_call'] = static function ($selection,$request) use ($p,$peer,$base,&$observed) {
         $observed['reserved'] = lesson_sql($peer,"SELECT * FROM ai_spend_ledger WHERE tenant_id=31 AND purpose='reviewer' AND ai_staff_id=31")->fetch(PDO::FETCH_ASSOC);
@@ -192,8 +211,8 @@ function runbook_checks(PDO $p, PDO $peer): void
         && $afterWithdraw['withdrawn_at']!==null && (int)$afterWithdraw['allow_again']===0 && $afterWithdraw['approved_at']===null,
         'withdrawal during an in-flight call wins over the late answer');
 
-    // Run the complete hourly draft/review sequence: an unchanged refresh must never reset the retry bound.
-    lesson_sql($p,'UPDATE westy_runbooks SET allow_again=1 WHERE id=?',[$base['id']]);
+    // An Allow again request already queued by the previous version can still carry its old count.
+    lesson_sql($p,'UPDATE westy_runbooks SET allow_again=1,review_attempts=3 WHERE id=?',[$base['id']]);
     $stub['http']=503;
     $beforeErrors=count($stub['calls']);
     $unknownCharges=static fn() => (int)lesson_sql($p,"SELECT COUNT(*) FROM ai_spend_ledger WHERE tenant_id=31 AND case_key=?
@@ -236,6 +255,37 @@ function runbook_checks(PDO $p, PDO $peer): void
     $review(); $draft(); $review();
     s5_check($row()['status']==='needs_reviewer' && $row()['reason_code']==='review_failed' && (int)$row()['review_attempts']===3
         && count($stub['calls'])===$beforeLease, 'the third lost review is held without replaying it');
+
+    tenant_scope(31,static function () use ($p,$base): void {
+        foreach (['withdraw','allow_again'] as $action) {
+            mp_active_tenant_write($p,31,static fn() => mp_westy_runbook_change($p,31,31,(int)$base['id'],$action));
+        }
+    });
+    $draft();
+    s5_check($row()['status']==='draft' && (int)$row()['review_attempts']===0, 'Allow again gives the same sources a fresh review budget');
+    $stub['data']=['finding'=>'approve','reason_code'=>'accurate'];
+    $beforeCalls=count($stub['calls']);
+    $beforeCharges=$unknownCharges();
+    // Inserts still reserve spend. Only the update recording the successful stub receipt fails.
+    $p->exec('CREATE TRIGGER fixture_settle_failure BEFORE UPDATE ON ai_spend_ledger FOR EACH ROW '
+        .($p->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'
+            ? "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture settlement failure'"
+            : "BEGIN SELECT RAISE(ABORT,'fixture settlement failure'); END"));
+    try {
+        for ($attempt=1; $attempt<=3; $attempt++) {
+            $draft(); $review();
+            $retry=$row();
+            s5_check((int)$retry['review_attempts']===$attempt && $retry['status']===($attempt<3?'draft':'needs_reviewer')
+                && $retry['reason_code']===($attempt<3?null:'review_failed') && $retry['approved_by']===null
+                && count($stub['calls'])===$beforeCalls+$attempt && $unknownCharges()===$beforeCharges+$attempt,
+                'a successful provider call with an unsettled receipt counts once on attempt '.$attempt);
+        }
+        $ageReview(25); $draft(); $review();
+        s5_check($row()['reason_code']==='review_failed' && (int)$row()['review_attempts']===3
+            && count($stub['calls'])===$beforeCalls+3, 'the daily retry cannot buy a fourth call after settlement failures');
+    } finally {
+        $p->exec('DROP TRIGGER fixture_settle_failure');
+    }
 
     $p->exec("UPDATE westy_runbooks SET status='approved',reason_code='accurate' WHERE tenant_id=31 AND cause_code='svc_running:Spooler'");
     $p->exec("UPDATE westy_lessons SET didnt_work_count=successes WHERE tenant_id=31 AND cause_code='svc_running:Spooler'");
@@ -320,6 +370,10 @@ function runbook_checks(PDO $p, PDO $peer): void
     $p->exec("DELETE FROM ai_spend_ledger WHERE tenant_id=32 AND purpose='planner'");
     tenant_scope(32,static fn()=>westy_runbooks_review($p,32));
     s5_check($row(32)['status']==='needs_reviewer' && count($stub['calls'])===$calls, 'no source planner history cannot establish independence');
+    runbook_seed_lesson($p,32,3203,$rule,1,['Another observation.'],4201);
+    tenant_scope(32,static fn()=>westy_runbooks_draft($p,32));
+    s5_check($row(32)['status']==='draft' && (int)$row(32)['client_count']===3,
+        'a larger source set reopens a waiting runbook immediately');
     for ($i=0; $i<4; $i++) {
         runbook_seed_lesson($p,31,3101,'budget_'.$i,2,['Verify queue.'],3000+$i*10);
         runbook_seed_lesson($p,31,3102,'budget_'.$i,1,['Verify queue.'],3002+$i*10);

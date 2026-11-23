@@ -104,6 +104,8 @@ function westy_runbook_refresh(PDO $pdo, int $tenantId, array $key, ?array &$nam
         $args, $tenantId)->fetch(PDO::FETCH_ASSOC);
     $status = $row['status'] ?? null;
     if ($status === 'reviewing' || ($status === 'withdrawn' && (int)$row['allow_again'] !== 1)) return null;
+    // A pending Allow again from an earlier version may still carry the withdrawn runbook's count.
+    $attempts = $status === 'withdrawn' ? 0 : (int)($row['review_attempts'] ?? 0);
 
     $fix = westy_runbook_current_fix($pdo, $tenantId, $key['fix_kind'], $key['fix_key']);
     $rows = tenant_query($pdo, 'SELECT id,client_id,successes,didnt_work_count,catalog_key,script_sha256,summaries,failed_attempts
@@ -130,10 +132,10 @@ function westy_runbook_refresh(PDO $pdo, int $tenantId, array $key, ?array &$nam
                 $reason = 'fix_failed';
             }
         }
-        tenant_query($pdo, 'UPDATE westy_runbooks SET successes=?,client_count=?,status=?,allow_again=0,reason_code=?,approved_by=?,approved_at=?
+        tenant_query($pdo, 'UPDATE westy_runbooks SET successes=?,client_count=?,status=?,allow_again=0,reason_code=?,approved_by=?,approved_at=?,review_attempts=?
             WHERE tenant_id=? AND id=?', [$successes,$clients,$statusNow,$reason,
                 $status === 'withdrawn' ? null : $row['approved_by'],$status === 'withdrawn' ? null : $row['approved_at'],
-                $tenantId,$row['id']], $tenantId);
+                $attempts,$tenantId,$row['id']], $tenantId);
         return $statusNow;
     }
     $previous = $row ? tenant_query($pdo, 'SELECT lesson_id FROM westy_runbook_sources WHERE tenant_id=? AND runbook_id=?',
@@ -145,6 +147,9 @@ function westy_runbook_refresh(PDO $pdo, int $tenantId, array $key, ?array &$nam
     $refused = in_array($status, ['refused','refused_scrub'], true)
         || ($status === 'stale' && in_array($row['reason_code'], [...array_slice(WESTY_RUNBOOK_REASONS, 1),'inconsistent_answer'], true));
     if ($refused && !$grew) return null;
+    // Leave the last pre-call refusal timestamp intact until new evidence or the daily retry.
+    if ($status === 'needs_reviewer' && $row['reason_code'] !== 'review_failed' && !$grew
+        && $row['updated_at'] > gmdate('Y-m-d H:i:s',time()-86400)) return null;
 
     $statusNow = 'draft';
     [$title,$body] = westy_runbook_template($key, $fix['title'], $sources, $successes, $clients);
@@ -156,7 +161,6 @@ function westy_runbook_refresh(PDO $pdo, int $tenantId, array $key, ?array &$nam
     }
     $title = mb_substr($title, 0, 200, 'UTF-8');
     $reason = $statusNow === 'refused_scrub' ? 'identity_present' : null;
-    $attempts = (int)($row['review_attempts'] ?? 0);
     if ($statusNow === 'draft') {
         if ($newSources) $attempts = 0;
         if ($attempts >= WESTY_RUNBOOK_REVIEW_LIMIT) {
@@ -282,10 +286,11 @@ function westy_runbook_review_one(PDO $pdo, int $tenantId, int $id, array $selec
                 ai_staff_complete($pdo, 'reviewer', WESTY_RUNBOOK_REVIEW_PROMPT, $wire, $schema, $selection));
             $data = $response['data'] ?? null;
             if (isset($response['ai_staff_refusal'])) {
-                $status = 'needs_reviewer';
-                $reason = $response['ai_staff_refusal'];
-                // A settlement failure can follow a paid call. Other spend refusals precede inference.
-                $attempted = $reason === 'ai_spend_unavailable';
+                $attempted = $response['provider_attempted'] ?? false;
+                if (!$attempted) {
+                    $status = 'needs_reviewer';
+                    $reason = $response['ai_staff_refusal'];
+                }
             } elseif (($response['ok'] ?? false) === true && is_array($data) && count($data) === 2
                 && in_array($data['finding'] ?? null, ['approve','refuse'], true)
                 && in_array($data['reason_code'] ?? null, WESTY_RUNBOOK_REASONS, true)) {

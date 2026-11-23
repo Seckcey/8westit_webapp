@@ -82,7 +82,8 @@ PHP);
         CREATE TABLE audit_log(tenant_id INT,user_id INT,action TEXT,detail TEXT);
         CREATE TABLE westy_lessons(tenant_id INT,client_id INT,cause_code TEXT,successes INT,last_success_at TEXT);
         CREATE TABLE westy_runbooks(id INTEGER PRIMARY KEY,tenant_id INT,title TEXT,body TEXT,status TEXT,approved_by TEXT,
-            approved_at TEXT,successes INT,client_count INT,updated_at TEXT,withdrawn_by INT,withdrawn_at TEXT,allow_again INT DEFAULT 0);
+            approved_at TEXT,successes INT,client_count INT,updated_at TEXT,withdrawn_by INT,withdrawn_at TEXT,allow_again INT DEFAULT 0,
+            review_attempts INT NOT NULL DEFAULT 0);
         CREATE TABLE westy_recipe_requests(tenant_id INT,cause_code TEXT,cases INT,clients INT,last_seen_at TEXT)");
     $html = $hub('admin');
     foreach (['No lessons have been recorded yet.', 'No runbooks have been drafted yet.', 'No recipe requests are waiting.'] as $empty) {
@@ -165,9 +166,10 @@ PHP);
         'a refused runbook cannot be withdrawn and refused requests have no action audit');
     queue_check($act($withdraw, ['accept'=>'text/html']) === 303 && $pdo->query("SELECT COUNT(*) FROM westy_runbooks WHERE id=1 AND status='withdrawn'
         AND withdrawn_by=11 AND withdrawn_at IS NOT NULL AND allow_again=0")->fetchColumn() == 1, 'successful withdrawal records actor and time');
+    $pdo->exec('UPDATE westy_runbooks SET review_attempts=3 WHERE id=1');
     queue_check($act(str_replace('action=withdraw','action=allow_again',$withdraw)) === 200
-        && $pdo->query("SELECT allow_again FROM westy_runbooks WHERE id=1 AND status='withdrawn'")->fetchColumn() == 1,
-        'allow again leaves the runbook withdrawn until cron redrafts it');
+        && $pdo->query("SELECT COUNT(*) FROM westy_runbooks WHERE id=1 AND status='withdrawn' AND allow_again=1 AND review_attempts=0")->fetchColumn() == 1,
+        'Allow again clears three failed attempts and leaves the runbook withdrawn until cron redrafts it');
     queue_check($act(str_replace('action=withdraw','action=allow_again',$withdraw)) === 409
         && str_contains($hub('admin'), 'Waiting to be drafted again.'), 'an already queued redraft is shown and never audited twice');
     queue_check($pdo->query('SELECT detail FROM audit_log WHERE tenant_id=1 AND user_id=11 AND action=\'westy_runbook_action\' ORDER BY rowid')

@@ -34,9 +34,9 @@ The worker scrubs the assembled text again and checks it against the MSP’s cli
 
 | Status | Meaning |
 | --- | --- |
-| `draft` | The template is ready for review. A provider failure or invalid reply can be retried on the next hourly pass. |
+| `draft` | The template is ready for review. A provider error, an invalid reply, or a failure to record spend after the call counts as one failed attempt. The next hourly pass can retry while fewer than three attempts have failed. |
 | `refused_scrub` | The privacy check withheld the text. A larger source set is needed to try again. |
-| `needs_reviewer` | The reviewer is unavailable, planner evidence is incomplete, spending was refused, or three attempts failed. A spending refusal retains its code. After three failures, `review_failed` holds the draft until a refresh adds new source lessons. |
+| `needs_reviewer` | If the reviewer is unavailable, planner evidence is incomplete, or spending is refused before a call, Milepost checks again when the source set grows or 24 hours have passed since the last check. A spending refusal retains its code. After three failed attempts, `review_failed` holds the draft until it gains a new source or an administrator withdraws it and chooses **Allow again**. |
 | `reviewing` | A worker committed a claim before contacting the provider. After two hours an abandoned claim counts as a failed attempt. A late reply can only update its own claim. |
 | `approved` | The review succeeded. The row records the provider, model and reason code. Its wording and reviewed sources stay fixed while its live counts update. |
 | `refused` | The reviewer declined, or its decision contradicted its reason (`inconsistent_answer`). Another review requires a larger source set. |
@@ -53,7 +53,7 @@ Three `no_fix` cases at two or more clients with the same cause create one recip
 
 Open **Westy** and choose **Lessons and runbooks**. Technicians and administrators see their MSP’s lesson totals by cause, the number of clients and the newest success. Expand a runbook’s title to read the reviewed or draft wording. The status, success count, client count, reviewer and UTC approval time are shown beside it. Recipe requests identify causes that still need a reviewed fix.
 
-An administrator can choose **Withdraw** on an approved runbook or one awaiting or undergoing review. A withdrawal also stops an in-flight reviewer from publishing its answer. **Allow again** makes a withdrawn runbook eligible for the next hourly draft and review. It remains withdrawn until then.
+An administrator can choose **Withdraw** on an approved runbook or one awaiting or undergoing review. A withdrawal also stops an in-flight reviewer from publishing its answer. **Allow again** resets the failed-attempt count to zero. The next hourly pass checks whether the current evidence qualifies the withdrawn runbook for a new draft.
 
 For an alert, the diagnostic planner can recall approved runbooks with that exact cause code from across the same MSP. Milepost records each runbook that fits in the planner field once per bound case in `westy_runbook_recalls`. The receipt identifies which reference the planner received.
 

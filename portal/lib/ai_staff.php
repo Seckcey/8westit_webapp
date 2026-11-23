@@ -426,7 +426,10 @@ function ai_staff_complete(PDO $pdo,string $purpose,string $system,string $user,
     try{
         if(($receipt['ok']??null)===false&&($receipt['rejected_before_inference']??null)===true&&!isset($receipt['usage']))ai_staff_spend_release($pdo,$id);
         else ai_staff_spend_settle($pdo,$id,$receipt);
-    }catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;return ['ok'=>false,'ai_staff_refusal'=>'ai_spend_unavailable'];}
+    }catch(Throwable $e){
+        if(westy_stop_retryable_database_error($e))throw $e;
+        return ['ok'=>false,'ai_staff_refusal'=>'ai_spend_unavailable','provider_attempted'=>true];
+    }
     return $receipt;
 }
 
