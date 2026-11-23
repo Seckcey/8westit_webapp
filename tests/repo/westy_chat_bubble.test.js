@@ -10,8 +10,8 @@
  *   2. Westy advises, never acts on its own: the bubble JS calls ONLY api/assistant_chat.php, —
  *      since 6.2b — api/assistant_apply.php, ONLY from the human's own approval click, and — since
  *      the automatic network map — network_map_edit.php, ONLY from an administrator's own Accept on a
- *      suggested map fix; the chat endpoint performs exactly ONE mutating write — a bounded audit row
- *      that records message LENGTHS, never content;
+ *      suggested map fix. The usage audit records message lengths. An unmatched how-to can also
+ *      contribute one scrubbed, short-lived technician question to Help health;
  *   3. no secrets: nothing in the shipped browser assets mentions API keys, and the endpoint pulls the
  *      provider only through lib/ai.php;
  *   4. the bubble renders from the shared layout_footer (every page) and fails closed when signed out,
@@ -35,7 +35,8 @@ const RENDER = read('portal/lib/render.php');
 const BOOTSTRAP = read('portal/lib/bootstrap.php');
 
 test('Help searches the current message and keeps the grammar-limited provider schema intact', () => {
-  assert.match(EP, /mp_help_westy_matches\(\$user, \$msg\)/);
+  assert.match(EP, /mp_help_westy_matches\(\$user, \$msg, null, \$helpAvailable\)/);
+  assert.match(EP, /if \(\$helpAvailable\) mp_help_gap_record\(\$user, \$msg, \$matches\)/);
   const schema = LIB.replace(/\r\n/g, '\n').match(/^function westy_chat_schema\(\): array\n\{[\s\S]*?^\}/m);
   assert.ok(schema, 'find the complete schema function through its closing brace');
   // Source on reviewed M4 (c5358037), with LF line endings on every checkout.
@@ -54,7 +55,7 @@ test('endpoint discipline: auth, POST-only, CSRF, internal roles, gate before pr
     'the gate must run BEFORE any provider invocation');
 });
 
-test('advise-never-act: the browser calls only chat + the human-click apply and map-fix endpoints; the server writes one bounded audit row', () => {
+test('advise-never-act: chat and human-click actions use their existing routes and the usage audit omits chat text', () => {
   const fetches = [...JS.matchAll(/fetch\(\s*['"]([^'"]+)['"]/g)].map((m) => m[1]).sort();
   assert.deepEqual(fetches, ['api/assistant_apply.php', 'api/assistant_chat.php', 'network_map_edit.php'],
     'the bubble JS calls only the chat endpoint, the human-click apply endpoint (6.2b) and the map edit endpoint for an accepted map fix');
@@ -64,7 +65,7 @@ test('advise-never-act: the browser calls only chat + the human-click apply and 
   for (const d of audits) {
     assert.ok(!d.includes('$msg') && !d.includes('$reply'), 'audit detail must never carry message content');
   }
-  assert.doesNotMatch(EP, /INSERT INTO(?!.*audit_log)/is, 'no writes besides the audit row');
+  assert.doesNotMatch(EP, /INSERT INTO(?!.*audit_log)/is, 'the chat route keeps storage inside the scoped helpers');
 });
 
 test('a provider failure records WHY server-side, while the browser keeps the generic sentence', () => {

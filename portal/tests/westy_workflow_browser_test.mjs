@@ -124,6 +124,7 @@ const hubPhpShell = `<?php
 declare(strict_types=1);
 function enforce_https(): void {}
 function require_login(): array { return ['id'=>9,'role'=>($_GET['fixture_role'] ?? 'tech')]; }
+function csrf_token(): string { return 'browser-fixture-csrf'; }
 function tenant_require(): int { return 7; }
 function tenant_prepare(PDO $pdo,string $sql,?int $tenant=null): PDOStatement { return $pdo->prepare($sql); }
 function tenant_query(PDO $pdo,string $sql,array $args=[],?int $tenant=null): PDOStatement { $q=$pdo->prepare($sql); $q->execute($args); return $q; }
@@ -138,6 +139,12 @@ function db(): PDO {
       CREATE TABLE westy_diag_sessions(id INTEGER,tenant_id INTEGER,user_id INTEGER,agent_id INTEGER,problem TEXT,status TEXT,created_at TEXT,closed_at TEXT);
       CREATE TABLE jobs(id INTEGER,agent_id INTEGER,job_type TEXT,status TEXT,exit_code INTEGER,created_at TEXT);
       INSERT INTO clients VALUES(1,7,'Demo client'),(2,8,'Other tenant');
+      CREATE TABLE users(id INTEGER,tenant_id INTEGER,username TEXT);
+      CREATE TABLE help_health_marks(tenant_id INTEGER,row_kind TEXT,row_key TEXT,state TEXT,metric INTEGER,user_id INTEGER,updated_at TEXT);
+      CREATE TABLE help_gap_questions(tenant_id INTEGER,surface TEXT,question TEXT,created_at TEXT,expires_at TEXT);
+      CREATE TABLE help_article_votes(tenant_id INTEGER,article_id TEXT,helpful INTEGER,updated_at TEXT,expires_at TEXT);
+      INSERT INTO help_gap_questions VALUES(7,'technician','Where is the fixture guide?',datetime('now'),datetime('now','+90 days')),
+        (8,'technician','Private foreign gap',datetime('now'),datetime('now','+90 days'));
       INSERT INTO agents VALUES
         (71,7,1,0,'DEMO-01','Front desk computer','Windows 11','{}',NULL,60),
         (72,7,1,0,'DEMO-02','Offline computer','Windows 11','{}',NULL,60),
@@ -288,9 +295,11 @@ try {
 
   await mkdir(path.join(fixtureRoot,'hub','lib'),{recursive:true});
   await mkdir(path.join(fixtureRoot,'hub','public'),{recursive:true});
+  await copyPageHelp(PORTAL, path.join(fixtureRoot, 'hub'));
   await writeFile(path.join(fixtureRoot,'hub','lib','render.php'),hubPhpShell);
   await writeFile(path.join(fixtureRoot,'hub','lib','native_management.php'),"<?php function mp_native_job_visibility_sql(): string { return '1=1'; }");
   for (const file of ['westy_hub.php','westy_runbook_queue.php','activity_events.php','westy_feedback.php','westy_feedback_render.php',
+    'westy_help_health.php','westy_help_health_render.php',
     'westy_opportunities_render.php','westy_adaptive.php','endpoint_terminal_policy.php','westy_alert_queue.php','westy_queue_policy.php','script_runs.php']) {
     await writeFile(path.join(fixtureRoot,'hub','lib',file),await readFile(path.join(PORTAL,'lib',file)));
   }
@@ -379,6 +388,19 @@ try {
     await hub.context.close();
   }
   const adminHub = renderPage('fixture_role=admin','hub-render.php');
+  check('the ordinary admin hub offers local Help health and a link to load customer portal data',
+    adminHub.includes('href="westy.php?hh_days=7&amp;hh_page=1#westy-help-health"') && adminHub.includes('Load customer portal data')
+    && adminHub.includes('Where is the fixture guide?') && !adminHub.includes('Customer portal data is unavailable right now')
+    && adminHub.includes('Mark for fixing')
+    && !adminHub.includes('Private foreign gap') && !renderPage('fixture_role=tech','hub-render.php').includes('westy-help-health'));
+  const offlineHub = renderPage('fixture_role=admin&hh_days=7&hh_page=1','hub-render.php');
+  check('opening Help health during an outage keeps local actions and shows the outage notice',
+    offlineHub.includes('Customer portal data is unavailable right now') && offlineHub.includes('Where is the fixture guide?')
+    && offlineHub.includes('Mark for fixing') && !offlineHub.includes('Load customer portal data'));
+  const afterLocalAction = renderPage('fixture_role=admin&hh_days=30&hh_page=2&hh_local=1','hub-render.php');
+  check('the return from a local action keeps its window without waiting for the customer portal',
+    afterLocalAction.includes('value="30" selected') && afterLocalAction.includes('Load customer portal data')
+    && !afterLocalAction.includes('Customer portal data is unavailable right now') && !afterLocalAction.includes('Previous disliked answers'));
   check('hub administrator retains existing permitted session visibility',adminHub.includes('Another operator question')&&!adminHub.includes('Other tenant question'));
   const disabled = await newFixture({query:'alert_id=42&fixture_enabled=0'});
   await disabled.page.getByText(/This client is not in the approved Westy scope\./).waitFor();

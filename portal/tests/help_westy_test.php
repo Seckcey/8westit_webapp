@@ -4,6 +4,9 @@ declare(strict_types=1);
 require_once __DIR__.'/help_route_fixture.php';
 require_once __DIR__.'/westy_admin_actions_sqlite_fixture.php';
 
+// Pass provider detail through so the test can see exactly what the chat route sends to its audit.
+function mp_westy_failure_scrub_detail(string $detail): string { return $detail; }
+
 [$db, $app, $admin] = wa_sqlite_settings_fixture();
 require_once $app.'/lib/help_westy.php';
 $tech = ['id' => 2, 'tenant_id' => 1, 'role' => 'tech'];
@@ -38,6 +41,55 @@ try {
     foreach (['staff', 'customer'] as $index) mkdir($root.'/'.$index);
     help_test_install($root, 'staff', $staff);
     help_test_install($root, 'customer', $customer);
+    $db->exec('CREATE TABLE help_gap_questions (tenant_id INT,user_id INT,surface TEXT,question TEXT,created_at TEXT,expires_at TEXT)');
+    $gapMessage = 'Where can I find quetzal? Ask synthetic@example.invalid';
+    $answered = wa_chat($app, $gapMessage, ['tenant_id'=>'2','history'=>json_encode([['q'=>'Earlier private question','a'=>'Earlier reply']])]);
+    $storedGap = $db->query('SELECT * FROM help_gap_questions')->fetch();
+    wa_check($answered['ok'] && $answered['help_sources'] === [] && $storedGap && (int)$storedGap['tenant_id'] === 1
+        && (int)$storedGap['user_id'] === $admin['id'] && $storedGap['surface'] === 'technician'
+        && $storedGap['question'] === 'Where can I find quetzal? Ask [redacted email]'
+        && strtotime($storedGap['expires_at'].' UTC') - strtotime($storedGap['created_at'].' UTC') === 90*86400,
+        'successful unmatched how-to stores only this scrubbed current question for the signed-in MSP');
+    wa_chat($app, $question);
+    wa_chat($app, $unrelated);
+    wa_check((int)$db->query('SELECT COUNT(*) FROM help_gap_questions')->fetchColumn()===1,
+        'a question with an attached guide and a non-how-to do not add gaps');
+    $db->exec("CREATE TRIGGER refuse_gap BEFORE INSERT ON help_gap_questions BEGIN SELECT RAISE(ABORT,'fixture insert refused'); END");
+    $logPath = $app.'/gap-error.log';
+    $oldLog = ini_set('error_log',$logPath);
+    try {
+        $failedInsert = wa_chat($app, $gapMessage);
+        $audit = implode(' ', $db->query("SELECT detail FROM audit_log WHERE action='assistant_chat'")->fetchAll(PDO::FETCH_COLUMN));
+        wa_check($failedInsert === $answered && !str_contains($audit,'quetzal') && !str_contains($audit,'synthetic@example')
+            && !is_file($logPath), 'a rejected gap insert preserves the complete reply and keeps question text out of logs');
+    } finally {
+        ini_set('error_log',(string)$oldLog);
+        if (is_file($logPath)) unlink($logPath);
+        $db->exec('DROP TRIGGER refuse_gap');
+    }
+    $successfulProvider = $GLOBALS['wa_provider'];
+    $GLOBALS['wa_provider'] = static fn() => ['ok'=>false,'error'=>'Bad request: '.$gapMessage];
+    try {
+        $failedReply = wa_chat($app,$gapMessage);
+        wa_check(!$failedReply['ok'] && str_contains($auditDetail(),'Bad request: [question omitted]')
+            && !str_contains($auditDetail(),'quetzal') && (int)$db->query('SELECT COUNT(*) FROM help_gap_questions')->fetchColumn()===1,
+            'a failed provider cannot echo the question into the audit or add a gap');
+        $long = 'How do I find "été" in C:\\Help/guide? '.str_repeat('猫',35).' after this point?';
+        $prefix = mb_substr($long,0,60,'UTF-8');
+        foreach ([$long, substr(json_encode($long),1,-1), $prefix, substr(json_encode($prefix),1,-1)] as $echo) {
+            $GLOBALS['wa_provider'] = static fn()=>['ok'=>false,'error'=>'Rejected: '.$echo.' (code 42)'];
+            wa_chat($app,$long);
+            wa_check(str_contains($auditDetail(),'Rejected: [question omitted] (code 42)'), 'removes a raw or JSON-escaped full or 60-character echo');
+        }
+        foreach (['1','été猫猫猫猫','12345678'] as $short) {
+            $GLOBALS['wa_provider'] = static fn()=>['ok'=>false,'error'=>'Code '.$short.' (retry 1)'];
+            wa_chat($app,$short);
+            $expected = $short === '12345678' ? '[question omitted]' : $short;
+            wa_check(str_contains($auditDetail(),'Code '.$expected.' (retry 1)'), 'eight-character threshold preserves short diagnostics');
+        }
+    } finally {
+        $GLOBALS['wa_provider'] = $successfulProvider;
+    }
     wa_check(mp_help_westy_rules() === $rules, 'only the fixed rules, with a single leading space');
 
     $adminMatches = mp_help_westy_matches($admin, $question);
@@ -198,6 +250,8 @@ try {
         file_put_contents($root.'/'.$index.'/'.$index.'-index.json', "\n", FILE_APPEND);
         help_catalog_use_dir($root);
         $answer = wa_chat($app, $question);
+        wa_check((int)$db->query('SELECT COUNT(*) FROM help_gap_questions')->fetchColumn()===1,
+            "an unavailable $index catalog does not turn a how-to into a gap");
         wa_check($answer['ok'] && $answer['reply'] === $reply && $answer['help_sources'] === [] && str_contains($auditDetail(), ' help=0 ')
             && $GLOBALS['wa_prompts'][0]['system'] === $baseSystem && $GLOBALS['wa_prompts'][0]['user'] === $question,
             "a damaged $index index leaves ordinary chat available");

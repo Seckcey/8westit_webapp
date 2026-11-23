@@ -84,6 +84,7 @@ jobs:
           php portal/tests/help_catalog_test.php
           php portal/tests/help_page_test.php
           php portal/tests/help_westy_test.php
+          php portal/tests/westy_help_health_test.php
           php portal/tests/help_drift_test.php
           php portal/tests/immutable_delivery_test.php
           php portal/tests/sql_file_test.php
@@ -338,6 +339,7 @@ jobs:
           php portal/tests/remote_readiness_db_test.php
           php portal/tests/tenancy_db_test.php
           php portal/tests/help_votes_mysql_test.php
+          php portal/tests/westy_help_health_mysql_test.php
           php portal/tests/cron_heartbeat_mysql_test.php
           php portal/tests/automation_alert_age_mysql_test.php
           php portal/tests/lan_tenant_scope_mysql_test.php

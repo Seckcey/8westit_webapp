@@ -67,6 +67,7 @@ $feedbackItem=[
     'conversation'=>str_repeat('b',32),'operation'=>str_repeat('c',32),'customer_id'=>'11111111-1111-4111-8111-111111111111',
     'context_summary'=>'Saved chat reply; recorded outcome complete.','context_available'=>false,
     'context_unavailable_reason'=>'no_existing_conversation_access','context_redacted'=>false,'context_truncated'=>false,
+    'sources'=>['mp-find-computer'],'help_gap'=>false,
 ];
 $feedbackReply=['ok'=>true,'contract'=>MP_FEEDBACK_CONTRACT,'tenant_slug'=>'example-provider','page'=>1,'page_size'=>50,
     'has_more'=>false,'row_count'=>1,'truncated'=>false,'items'=>[$feedbackItem]];
@@ -75,6 +76,13 @@ $feedbackTransport=static function(string $token,array $request) use (&$feedback
 };
 $feedbackData=mp_feedback_read($feedbackActor,$feedbackDefault,false,$feedbackTransport);
 t('feedback consumes the exact safe response while preserving a BIGINT identifier', $feedbackData['items'][0]['id']==='9007199254740993' && $feedbackSentRequest['action']==='list');
+t('v2 keeps first-cited guide IDs and the help gap flag', $feedbackSentRequest['contract']==='westy-feedback-review-v2'
+    && $feedbackData['items'][0]['sources']===['mp-find-computer'] && $feedbackData['items'][0]['help_gap']===false);
+foreach ([['sources'=>['x','x']],['sources'=>array_fill(0,6,'a')],['sources'=>['bad/id']],['sources'=>null],['help_gap'=>0]] as $badHelp) {
+    try { mp_feedback_item(array_replace($feedbackItem,$badHelp)); $rejected=false; }
+    catch (MpFeedbackException) { $rejected=true; }
+    t('v2 rejects malformed help fields '.json_encode($badHelp),$rejected);
+}
 t('feedback request contains only contract, action, filters, order and bounded slice',mp_feedback_exact_keys($feedbackSentRequest,['contract','action','filters','sort','page','page_size']) && !str_contains(json_encode($feedbackSentRequest),'signature'));
 foreach ([
     array_replace($feedbackReply,['tenant_slug'=>'other-provider']),

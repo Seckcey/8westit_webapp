@@ -15,8 +15,7 @@ installation was not observed, and no further Cua diagnosis or retest is assigne
 Open **Westy → Reply feedback** in Milepost's existing operator hub. Apply the
 model, unknown model-build, task, outcome, reaction and inclusive UTC date
 filters. Choose an order and use the previous/next links to review up to 50
-responses per page. Opening the ordinary hub does not fetch feedback until
-the review link or filters are used.
+responses per page. The Reply feedback table loads when its link or filters are used.
 
 Each row shows the latest saved reaction to one response, including a cleared
 reaction and its revision. The original append-only reaction history remains in
@@ -76,7 +75,7 @@ silently incomplete. No session, account or profile is created or updated.
 
 Safeharbor's canonical POST
 `https://safeharbor.8westit.com/api/westy_feedback_review.php` uses contract
-`westy-feedback-review-v1`, closed filters, a fixed sort allowlist, and an
+`westy-feedback-review-v2`, closed filters, a fixed sort allowlist, and an
 explicit `list` or `export` action. Review pages are bounded to 50 rows; export
 is page one with at most 1,000 rows. Safeharbor checks the current Milepost UUID
 scope before its query and again before output, intersecting its own active
@@ -87,8 +86,41 @@ URLs, logs, HTML or exports. Read failures remain visibly unavailable.
 
 Expired or erased parent conversations and feedback are excluded. Existing
 Safeharbor expiry, exact-scope erasure, immutable snapshots and reaction history
-remain authoritative. There is no new store, schema or deletion UI. A downloaded
+remain authoritative. A downloaded
 CSV is a separate copy and follows the operator's retention/deletion process.
+
+## Help health
+
+Administrators can open **Westy → Help health** to see the last 7, 30 or 90 days.
+The ordinary hub shows Milepost rows immediately. The **Help health** jump,
+**Load customer portal data** link and period selector include customer results.
+Disliked answers list their cited guide titles or article IDs. The v2 list and
+export items carry up to five source IDs and a `help_gap` flag. The v2
+`help_health` action supplies unhelpful votes by article and the top 50 unanswered
+questions for the current client scope. Safeharbor combines its portal and
+Companion questions. Milepost shows its top 50 technician questions separately
+and adds its guide votes to the total for shared articles. Votes on staff-only
+guides come from Milepost. When Safeharbor is unavailable, the hub shows the
+Milepost results and labels the interruption.
+
+After a successful staff chat reply, a how-to question with no attached guide
+or runbook is scrubbed with the case-log rules and limited to 200 UTF-8 bytes.
+The hourly Westy lessons job prunes expired questions after 90 days. The other
+rows show runbooks recalled in a case that received a zero-charge or void
+Supervisor verdict during the period, and published guides last checked more
+than 90 UTC calendar days ago.
+
+Choose **Mark for fixing** to include a row in the administrator CSV. **Dismiss**
+hides the row while its count stays within 50% of the count at dismissal.
+Both actions remain available for technician questions, staff-only guide votes,
+failed-case runbooks and stale guides during a portal outage. After a local
+action, the hub returns to the same window with Milepost rows visible. For a customer
+question, disliked answer or shared guide, retry after the portal is available
+so the saved count includes every source.
+The CSV includes the number at marking, the administrator and the time in UTC.
+Marks store opaque question keys. A download resolves question titles from the
+unexpired, permitted sources and displays “Question text unavailable” when the
+source can no longer supply the question.
 
 ## Validation and release handoff
 

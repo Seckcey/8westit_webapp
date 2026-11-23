@@ -32,15 +32,16 @@ function mp_help_westy_runbooks(PDO $pdo, int $tenantId, array $tokens): array
     return $rows;
 }
 
-function mp_help_westy_matches(array $user, string $message, ?PDO $pdo = null): array
+function mp_help_westy_matches(array $user, string $message, ?PDO $pdo = null, ?bool &$available = null): array
 {
+    $available = true;
     $stopWords = ['a', 'an', 'and', 'are', 'at', 'can', 'do', 'does', 'for', 'get', 'how', 'i', 'in',
         'is', 'it', 'me', 'my', 'of', 'on', 'or', 'the', 'this', 'to', 'what', 'when', 'where',
         'which', 'who', 'why', 'with', 'you', 'your'];
     try {
         $tokens = array_diff(help_catalog_search_tokens(help_catalog_search_query($message), 8), $stopWords);
         if (!$tokens || mp_help_audiences($user) === []) return [];
-        $set = mp_help_set($user);
+        $set = mp_help_set($user, $available);
         try {
             $tenantId = tenant_require();
             if ((int)($user['tenant_id'] ?? $tenantId) === $tenantId) {
@@ -54,6 +55,7 @@ function mp_help_westy_matches(array $user, string $message, ?PDO $pdo = null): 
             && mp_help_westy_title_hit($row['title'], $row['keywords'], $tokens));
         return array_slice($eligible, 0, 3);
     } catch (Throwable) {
+        $available = false;
         return [];
     }
 }
