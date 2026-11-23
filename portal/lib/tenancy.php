@@ -187,6 +187,7 @@ function tenant_scoped_tables(): array
         'endpoint_shell_actions',
         'endpoint_shell_preferences',
         'endpoint_shell_presence',
+        'help_article_votes',
         'maintenance_windows',
         'managed_customer_identity_bindings',
         'managed_customer_identity_outbox',

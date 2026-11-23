@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/../lib/render.php';
 require_once __DIR__.'/../lib/help_page.php';
+require_once __DIR__.'/../lib/help_votes.php';
 
 enforce_https();
 $user = require_login('help.php');
@@ -31,10 +32,19 @@ if ($method === 'POST') {
 }
 
 $articles = mp_help_set($user);
+$votes = null;
+if ($articles !== []) {
+    try {
+        $pdo = db();
+        if (mp_help_votes_ready($pdo)) $votes = mp_help_votes_for($pdo, tenant_require(), (int)$user['id']);
+    } catch (Throwable $error) {
+        error_log('[mp-help-vote] request_failed type='.$error::class);
+    }
+}
 $sections = [
     'milepost' => ['title' => 'Milepost', 'apps' => ['milepost' => '']],
     'desk' => ['title' => 'Safeharbor desk', 'apps' => ['safeharbor' => '']],
-    'customer' => ['title' => 'Customer guides', 'apps' => [
+    'customer' => ['title' => 'Guides for your clients', 'apps' => [
         'id' => '8 West ID', 'safeharbor' => 'Safeharbor portal', 'companion' => 'Westy Companion',
         'milepost' => 'Milepost', 'coastmark' => 'Coastmark', 'all' => 'All apps',
     ]],
@@ -91,9 +101,21 @@ mp_page_head('Help', ['summary' => 'Step-by-step guides for Milepost, the Safeha
   <?php if ($subhead !== ''): ?><h3><?= e($subhead) ?></h3><?php endif; ?>
   <?php foreach ($groups[$section][$app] as $article): ?>
   <article id="<?= e($article['id']) ?>">
-    <h2><?= e($article['title']) ?></h2>
+    <?php if ($subhead === ''): ?>
+    <h3><?= e($article['title']) ?></h3>
+    <?php else: ?>
+    <h4><?= e($article['title']) ?></h4>
+    <?php endif; ?>
     <?php if ($section === 'customer'): ?><p class="muted"><?= e(mp_help_customer_audience($article['audience'])) ?></p><?php endif; ?>
     <?= mp_help_body_html($article['body']) ?>
+    <?php if ($votes !== null): $vote = $votes[$article['id']] ?? null; ?>
+    <fieldset class="mp-help-vote">
+      <legend>Was this helpful?</legend>
+      <button type="button" class="btn-ghost btn-sm" data-helpful="1" aria-pressed="<?= $vote === true ? 'true' : 'false' ?>">Yes</button>
+      <button type="button" class="btn-ghost btn-sm" data-helpful="0" aria-pressed="<?= $vote === false ? 'true' : 'false' ?>">No</button>
+      <span role="status"></span>
+    </fieldset>
+    <?php endif; ?>
   </article>
   <?php endforeach; ?>
   <?php endforeach; ?>
@@ -101,4 +123,5 @@ mp_page_head('Help', ['summary' => 'Step-by-step guides for Milepost, the Safeha
 <?php endforeach; ?>
 <?php endif; ?>
 </div>
+<?php if ($votes !== null): ?><script src="assets/js/help.js?v=<?= e(MP_ASSET_VER) ?>" defer></script><?php endif; ?>
 <?php layout_footer(); ?>

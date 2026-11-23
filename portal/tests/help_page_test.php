@@ -2,6 +2,7 @@
 /** Exercise the real Help route and catalog with synthetic sessions and verified local indexes. */
 declare(strict_types=1);
 require_once __DIR__.'/../lib/help_page.php';
+require_once __DIR__.'/help_route_fixture.php';
 
 function e(string $s): string { return htmlspecialchars($s, ENT_QUOTES, 'UTF-8'); }
 
@@ -40,22 +41,11 @@ function help_test_install(string $root, string $name, array $articles): void
     help_catalog_use_dir($root);
 }
 
-/** The copied entry point only substitutes the DB-backed login and shell. Capture exits as well as rendered pages. */
-function help_test_request(string $dir, string $role, string $method = 'GET', array $post = [], array $get = [], array $files = []): array
+function help_test_request(string $dir, string $role, string $method = 'GET', array $post = [], array $get = [], array $files = [], bool $votesTable = false): array
 {
-    $child = proc_open([PHP_BINARY, $dir.'/public/help.php'],
-        [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-    if (!is_resource($child)) throw new RuntimeException('Could not start the Help page fixture');
-    fwrite($pipes[0], json_encode(compact('role', 'method', 'post', 'get', 'files'), JSON_THROW_ON_ERROR));
-    fclose($pipes[0]);
-    $html = stream_get_contents($pipes[1]);
-    fclose($pipes[1]);
-    $status = stream_get_contents($pipes[2]);
-    fclose($pipes[2]);
-    if (proc_close($child) !== 0 || !preg_match('/^status=([0-9]{3})$/D', $status, $match)) {
-        throw new RuntimeException('Help route failed: '.$status);
-    }
-    return [(int)$match[1], $html];
+    [$status, $html, $log] = help_fixture_request($dir, 'help.php', compact('role', 'method', 'post', 'get', 'files', 'votesTable'));
+    if ($log !== '') throw new RuntimeException('Help page failed: '.$log);
+    return [$status, $html];
 }
 
 function help_dom(string $html): DOMXPath
@@ -101,27 +91,30 @@ $techIds = ['mp-first', 'mp-both', 'desk-shared', 'sh-support', 'id-needle', 'co
 $adminIds = ['mp-first', 'mp-admin-only', 'mp-both', 'desk-shared', 'sh-support', 'id-needle', 'co-shared'];
 
 try {
-    foreach ([$dir, $dir.'/public', $dir.'/lib', $root, $root.'/staff', $root.'/customer'] as $path) mkdir($path);
-    copy(__DIR__.'/../public/help.php', $dir.'/public/help.php');
-    copy(__DIR__.'/../lib/help_page.php', $dir.'/lib/help_page.php');
-    copy(__DIR__.'/../lib/help_catalog.php', $dir.'/lib/help_catalog.php');
+    foreach ([$dir, $root, $root.'/staff', $root.'/customer'] as $path) mkdir($path);
+    help_fixture_install($dir, $root, <<<'PHP'
+function db(): PDO {
+    static $pdo;
+    if ($pdo !== null) return $pdo;
+    $pdo = new PDO('sqlite::memory:');
+    $pdo->sqliteCreateFunction('UTC_TIMESTAMP', static fn() => '2026-11-23 12:00:00');
+    if (!empty($GLOBALS['fixture']['votesTable'])) {
+        $pdo->exec('CREATE TABLE help_article_votes(tenant_id INTEGER, user_id INTEGER, article_id TEXT, helpful INTEGER, expires_at TEXT)');
+        $pdo->exec("INSERT INTO help_article_votes VALUES
+            (1, 11, 'mp-first', 1, '2027-01-01'), (1, 11, 'desk-shared', 0, '2027-01-01'),
+            (1, 11, 'id-needle', 1, '2026-11-22'), (1, 12, 'co-shared', 1, '2027-01-01'),
+            (2, 21, 'sh-support', 1, '2027-01-01')");
+    }
+    return $pdo;
+}
+PHP);
     file_put_contents($dir.'/lib/render.php', <<<'PHP'
 <?php
-$fixture = json_decode(stream_get_contents(STDIN), true, 32, JSON_THROW_ON_ERROR);
-$_SERVER['REQUEST_METHOD'] = $fixture['method'];
-$_GET = $fixture['get'];
-$_POST = $fixture['post'];
-$_FILES = $fixture['files'];
-http_response_code(200);
-register_shutdown_function(static function (): void { fwrite(STDERR, 'status='.http_response_code()); });
-require_once __DIR__.'/help_page.php';
-help_catalog_use_dir(__DIR__.'/../catalog');
-function enforce_https(): void {}
+require_once __DIR__.'/auth.php';
 function require_login(string $returnTo): array {
     if ($returnTo !== 'help.php') throw new RuntimeException('Unexpected sign-in return path');
-    return ['role' => $GLOBALS['fixture']['role']];
+    return current_user();
 }
-function csrf_token(): string { return 'test-session-token'; }
 function e(string $s): string { return htmlspecialchars($s, ENT_QUOTES, 'UTF-8'); }
 function layout_header(string $title, array $user): void { echo '<!doctype html><meta charset="utf-8"><title>'.e($title).'</title><main>'; }
 function mp_page_head(string $title, array $options): void { echo '<h1>'.e($title).'</h1><p>'.e($options['summary']).'</p>'; }
@@ -162,8 +155,11 @@ PHP);
         help_check(count($ids) === count(array_unique($ids)) && !in_array('shared', $ids, true), "$role uses unique article IDs across indexes with a shared anchor");
         $expected = $role === 'admin' ? $adminIds : $techIds;
         $articleIds = help_values($dom, '//article/@id');
-        help_check(count($articleIds) === count($expected) && !array_diff($expected, $articleIds)
-            && count(help_values($dom, '//article/h2')) === count($articleIds), "$role renders every eligible article once with an h2");
+        help_check(count($articleIds) === count($expected) && !array_diff($expected, $articleIds), "$role renders every eligible article once");
+        help_check(help_values($dom, '//section[@id="help.milepost" or @id="help.desk"]/article[h3]/@id')
+            === array_slice($expected, 0, -3)
+            && help_values($dom, '//section[@id="help.customer"]/article[h4]/@id') === ['id-needle', 'sh-support', 'co-shared']
+            && help_values($dom, '//article/h2') === [], "$role article headings follow their section or app heading");
         $results = '//section[@id="help-results"]';
         $hits = $role === 'admin' ? ['id-needle', 'mp-first', 'mp-admin-only', 'desk-shared'] : ['id-needle', 'mp-first', 'desk-shared'];
         help_check(help_values($dom, $results.'/h2') === ['Search results']
@@ -174,8 +170,8 @@ PHP);
             help_check(!str_contains($html, $hidden), "$role hides $hidden");
         }
         $toc = '//nav[@aria-label="Contents"]';
-        help_check(help_values($dom, $toc.'//a') === ['Milepost', 'Safeharbor desk', 'Customer guides']
-            && help_values($dom, '//section[article]/h2') === ['Milepost', 'Safeharbor desk', 'Customer guides']
+        help_check(help_values($dom, $toc.'//a') === ['Milepost', 'Safeharbor desk', 'Guides for your clients']
+            && help_values($dom, '//section[article]/h2') === ['Milepost', 'Safeharbor desk', 'Guides for your clients']
             && help_values($dom, '//section/h3') === ['8 West ID', 'Safeharbor portal', 'Westy Companion'], "$role contents and section order");
         foreach (help_values($dom, $toc.'//a/@href') as $href) {
             help_check(str_starts_with($href, '#') && in_array(substr($href, 1), $ids, true), "$role contents link resolves");
@@ -183,7 +179,7 @@ PHP);
         help_check(help_values($dom, '//article[@id="id-needle"]/p[1]') === ['For owners and admins']
             && help_values($dom, '//article[@id="sh-support"]/p[1]') === ['For employees and viewers']
             && help_values($dom, '//article[@id="co-shared"]/p[1]') === ['For everyone'], "$role sees who each customer guide is for");
-        help_check(str_contains($html, '<h2>Needle &amp; &quot;Tools&quot; &lt;guide&gt;</h2>')
+        help_check(str_contains($html, '<h3>Needle &amp; &quot;Tools&quot; &lt;guide&gt;</h3>')
             && str_contains($html, '<p>Read &lt;this&gt; &amp; continue.</p>')
             && str_contains($html, '<p>Open <strong>Tools &amp; &lt;more&gt;</strong>.</p><ol><li>Read <code>&lt;label&gt;</code>.</li><li>Choose <strong>Next</strong>.</li></ol>')
             && str_contains($html, '<p>Read <strong>Help</strong> for <code>details</code>.</p>'), "$role escapes titles, summaries, text and formatted blocks");
@@ -193,6 +189,56 @@ PHP);
     help_check(help_test_request($dir, 'tech', 'PUT') === [405, 'Method not allowed'], 'only GET and POST are served');
     [, $getHtml] = help_test_request($dir, 'tech', 'GET', [], ['q' => 'Needle for approvals', 'role' => 'admin']);
     help_check(!str_contains($getHtml, 'help-results') && !str_contains($getHtml, 'mp-admin-only') && !str_contains($getHtml, 'Needle for approvals'), 'GET cannot supply search text or a role');
+    help_check(str_contains($getHtml, '<article id="mp-first">') && !str_contains($getHtml, 'Was this helpful?')
+        && !str_contains($getHtml, 'data-helpful') && !str_contains($getHtml, 'assets/js/help.js'), 'a missing vote table leaves articles readable without controls or script');
+    foreach (['tech', 'admin'] as $role) {
+        [, $html] = help_test_request($dir, $role, votesTable: true);
+        $dom = help_dom($html);
+        $groups = '//article/fieldset[legend="Was this helpful?"]';
+        $expected = help_values($dom, '//article/@id');
+        help_check(help_values($dom, $groups.'[button[@data-helpful="1"]="Yes" and button[@data-helpful="0"]="No" and span[@role="status"]]/../@id')
+            === $expected, "$role has Yes, No and a status under each visible article");
+        help_check(help_values($dom, $groups.'/button[@aria-pressed="true"]/../../@id') === ['mp-first', 'desk-shared']
+            && help_values($dom, $groups.'/button[@aria-pressed="true"]') === ['Yes', 'No']
+            && count(help_values($dom, $groups.'/button[@aria-pressed="false"]')) === 2 * count($expected) - 2,
+            "$role sees only their own unexpired votes");
+        require_once __DIR__.'/../lib/asset_version.php';
+        help_check(help_values($dom, '//script/@src') === ['assets/js/help.js?v='.MP_ASSET_VER], "$role loads the versioned vote script once");
+    }
+    $rawVote = 'csrf=test-session-token&article=mp-first&helpful=1';
+    $fields = '&article=mp-first&helpful=1';
+    $atLimit = 'csrf='.str_repeat('x', 256 - strlen('csrf='.$fields)).$fields;
+    $overLimit = 'csrf=x'.substr($atLimit, strlen('csrf='));
+    $voteRoute = static fn(array $args, string $body) => help_fixture_request($dir, 'api/help_vote.php', $args, $body);
+    foreach ([
+        [[], $rawVote, 401, 'Unauthorized'],
+        [['role' => 'viewer'], $rawVote, 403, 'forbidden'],
+        [['role' => 'tech', 'method' => 'GET'], '', 405, 'method_not_allowed'],
+        [['role' => 'tech'], str_replace('test-session-token', 'stale', $rawVote), 403, 'invalid_csrf'],
+        [['role' => 'tech', 'type' => 'application/json'], $rawVote, 400, 'invalid_request'],
+        [['role' => 'tech', 'length' => '257'], $rawVote, 400, 'invalid_request'],
+        [['role' => 'tech'], $atLimit, 403, 'invalid_csrf'],
+        [['role' => 'tech'], $overLimit, 400, 'invalid_request'],
+        [['role' => 'tech', 'length' => '1'], $rawVote, 400, 'invalid_request'],
+        [['role' => 'tech', 'files' => ['extra' => ['name' => 'example']]], $rawVote, 400, 'invalid_request'],
+        [['role' => 'tech'], $rawVote.'&helpful=0', 400, 'invalid_request'],
+        [['role' => 'tech'], 'csrf=test-session-token&article=mp-first', 400, 'invalid_request'],
+        [['role' => 'tech'], str_replace('article=', 'article%00other=', $rawVote), 400, 'invalid_request'],
+        [['role' => 'tech'], str_replace('helpful=1', 'helpful[]=1', $rawVote), 400, 'invalid_request'],
+        [['role' => 'tech'], str_replace('helpful=1', 'helpful=true', $rawVote), 400, 'invalid_request'],
+        [['role' => 'tech'], $rawVote.'&tenant_id=2', 400, 'invalid_request'],
+        [['role' => 'tech'], $rawVote.'&user_id=12', 400, 'invalid_request'],
+        [['role' => 'tech'], $rawVote.'&role=admin', 400, 'invalid_request'],
+        [['role' => 'tech', 'get' => ['role' => 'admin']], str_replace('mp-first', 'mp-admin-only', $rawVote), 404, 'not_found'],
+        [['role' => 'admin'], str_replace('mp-first', 'sh-old', $rawVote), 404, 'not_found'],
+    ] as [$args, $body, $code, $reason]) {
+        [$status, $out, $log] = $voteRoute($args, $body);
+        help_check($status === $code && json_decode($out, true) === ['ok' => false, 'error' => $reason] && $log === '',
+            "vote route returns $code/$reason before storage");
+    }
+    [$status, $out, $log] = $voteRoute(['role' => 'admin'], str_replace('mp-first', 'mp-admin-only', $rawVote));
+    help_check($status === 503 && json_decode($out, true) === ['ok' => false, 'error' => 'feedback_unavailable']
+        && $log === '[mp-help-vote] request_failed type=RuntimeException', 'an eligible administrator reaches the missing-table check with a private failure');
     foreach ([[], ['csrf' => 'test-session-token'], ['q' => 'needle'], ['csrf' => 'stale'] + $valid,
         ['q' => ['needle']] + $valid, ['csrf' => ['test-session-token']] + $valid, $valid + ['role' => 'admin']] as $bad) {
         [, $html] = help_test_request($dir, 'tech', 'POST', $bad);
@@ -213,6 +259,9 @@ PHP);
         help_check(mp_help_set($admin) === [] && mp_help_link($admin, 'mp-first') === '', "a damaged $name index suppresses the entire set");
         help_check($status === 200 && str_contains($html, '<h1>Help</h1>') && str_contains($html, 'Help is unavailable right now.')
             && !str_contains($html, '<article') && !str_contains($html, 'id="help-results"'), "a damaged $name index leaves the page available without partial results");
+        [$status, $out, $log] = $voteRoute(['role' => 'tech'], $rawVote);
+        help_check($status === 503 && json_decode($out, true)['error'] === 'feedback_unavailable'
+            && $log === '[mp-help-vote] request_failed type=HelpCatalogException', "a damaged $name index returns 503 without revealing the article");
         help_test_install($root, $name, $rows);
     }
     help_test_install($root, 'staff', []);
@@ -237,10 +286,8 @@ PHP);
             if (is_file($path)) unlink($path);
         }
     }
-    foreach (['public/help.php', 'lib/render.php', 'lib/help_page.php', 'lib/help_catalog.php'] as $file) {
-        if (is_file($dir.'/'.$file)) unlink($dir.'/'.$file);
-    }
-    foreach ([$root.'/staff', $root.'/customer', $root, $dir.'/public', $dir.'/lib', $dir] as $path) {
+    help_fixture_cleanup($dir);
+    foreach ([$root.'/staff', $root.'/customer', $root, $dir] as $path) {
         if (is_dir($path)) rmdir($path);
     }
 }

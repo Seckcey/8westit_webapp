@@ -38,7 +38,7 @@ function mp_glossary(): array
         'retired' => [
             'endpoint'            => ['computer', ['Endpoint protection', 'Endpoint Protection'], false],
             'machine'             => ['computer', [], false],
-            'customer'            => ['client', ['Customer guides'], false],
+            'customer'            => ['client', [], false],
             'tenant'              => ['your team, or another MSP', [], false],
             'patch'               => ['update', [], false],
             'Remote In'           => ['Connect', [], false],

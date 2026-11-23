@@ -13,8 +13,9 @@ function mp_help_audiences(array $user): array
 }
 
 /** Visible articles keyed by article ID, in section order and then catalog display order. */
-function mp_help_set(array $user): array
+function mp_help_set(array $user, ?bool &$available = null): array
 {
+    $available = true;
     $audiences = mp_help_audiences($user);
     if ($audiences === []) return [];
 
@@ -22,12 +23,16 @@ function mp_help_set(array $user): array
         $staff = help_catalog_index('staff');
         $customer = help_catalog_index('customer');
     } catch (HelpCatalogException) {
+        $available = false;
         return [];
     }
 
     // The loader verifies each index independently. Their IDs share one page, even across roles.
     $occupiedIds = array_merge(['help-q', 'help-results'], array_column($staff['articles'], 'id'));
-    if (array_intersect($occupiedIds, array_column($customer['articles'], 'id'))) return [];
+    if (array_intersect($occupiedIds, array_column($customer['articles'], 'id'))) {
+        $available = false;
+        return [];
+    }
 
     $sections = ['milepost' => [], 'desk' => [], 'customer' => []];
     foreach ($staff['articles'] as $row) {

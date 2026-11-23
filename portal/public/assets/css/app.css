@@ -230,7 +230,10 @@ button:disabled,.btn-primary[aria-disabled="true"],.btn-ghost[aria-disabled="tru
 .mp-help-search input[type=search]{flex:1 1 16rem;min-width:0}
 .mp-help :is(section,article)[id]{scroll-margin-block-start:5rem}
 .mp-help article{border-top:1px solid var(--line);padding-block:1rem;overflow-wrap:anywhere}
-.mp-help article h2{margin:0;font:700 1.15rem/1.35 var(--font-display)}
+.mp-help article > :is(h3,h4){margin:0;font:700 1.15rem/1.35 var(--font-display)}
+.mp-help-vote{margin:1rem 0 0;padding:0;border:0}
+.mp-help-vote legend{padding:0;margin-bottom:.25rem}
+.mp-help-vote button[aria-pressed=true]{background:var(--mp-accent);border-color:var(--mp-accent);color:var(--on-accent);text-decoration:underline}
 .mp-help-link{display:inline-flex;align-items:center;justify-content:center;width:2rem;height:2rem;border:1px solid var(--line-strong);border-radius:50%;font-weight:700}
 .card.danger{border-color:var(--alert-border)}
 .cols{display:grid;grid-template-columns:1fr 1fr;gap:18px}
