@@ -65,7 +65,8 @@ function mp_tabs(): string { return ''; }
 function mp_westy_opportunities_render(): void {}
 function mp_feedback_render(): void {}
 function mp_help_health_controls(): array { return [7,1]; }
-function mp_help_health_view(): array { return []; }
+function mp_help_health_view(...$args): array { return []; }
+function mp_help_health_link(int $days, int $page): string { return 'westy.php?hh_days='.$days.'&hh_page='.$page.'#westy-help-health'; }
 function mp_help_health_render(): void {}
 function layout_footer(): void { echo '</main>'; }
 PHP);

@@ -388,10 +388,19 @@ try {
     await hub.context.close();
   }
   const adminHub = renderPage('fixture_role=admin','hub-render.php');
-  check('only administrators see the Help health jump, local questions and actions during a portal outage',
-    adminHub.includes('href="#westy-help-health"') && adminHub.includes('Where is the fixture guide?')
-    && adminHub.includes('Customer portal data is unavailable right now') && adminHub.includes('Mark for fixing')
+  check('the ordinary admin hub offers local Help health and a link to load customer portal data',
+    adminHub.includes('href="westy.php?hh_days=7&amp;hh_page=1#westy-help-health"') && adminHub.includes('Load customer portal data')
+    && adminHub.includes('Where is the fixture guide?') && !adminHub.includes('Customer portal data is unavailable right now')
+    && adminHub.includes('Mark for fixing')
     && !adminHub.includes('Private foreign gap') && !renderPage('fixture_role=tech','hub-render.php').includes('westy-help-health'));
+  const offlineHub = renderPage('fixture_role=admin&hh_days=7&hh_page=1','hub-render.php');
+  check('opening Help health during an outage keeps local actions and shows the outage notice',
+    offlineHub.includes('Customer portal data is unavailable right now') && offlineHub.includes('Where is the fixture guide?')
+    && offlineHub.includes('Mark for fixing') && !offlineHub.includes('Load customer portal data'));
+  const afterLocalAction = renderPage('fixture_role=admin&hh_days=30&hh_page=2&hh_local=1','hub-render.php');
+  check('the return from a local action keeps its window without waiting for the customer portal',
+    afterLocalAction.includes('value="30" selected') && afterLocalAction.includes('Load customer portal data')
+    && !afterLocalAction.includes('Customer portal data is unavailable right now') && !afterLocalAction.includes('Previous disliked answers'));
   check('hub administrator retains existing permitted session visibility',adminHub.includes('Another operator question')&&!adminHub.includes('Other tenant question'));
   const disabled = await newFixture({query:'alert_id=42&fixture_enabled=0'});
   await disabled.page.getByText(/This client is not in the approved Westy scope\./).waitFor();

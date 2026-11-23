@@ -172,7 +172,7 @@ function mp_feedback_scope_request(string $body): void
 }
 
 /** Fixed canonical TLS destination; the token never enters query strings, logs or the response. */
-function mp_feedback_http(string $token, array $request): array
+function mp_feedback_http(string $token, array $request, int $connectTimeout = 3, int $timeout = 20): array
 {
     if (!function_exists('curl_init')) throw new MpFeedbackException('feedback_unavailable');
     $body = json_encode($request,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
@@ -181,7 +181,7 @@ function mp_feedback_http(string $token, array $request): array
     curl_setopt_array($ch,[CURLOPT_POST=>true,CURLOPT_POSTFIELDS=>$body,
         CURLOPT_HTTPHEADER=>['Content-Type: application/json','Accept: application/json','Authorization: Bearer '.$token],
         CURLOPT_FOLLOWLOCATION=>false,CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,
-        CURLOPT_CONNECTTIMEOUT=>3,CURLOPT_TIMEOUT=>20,
+        CURLOPT_CONNECTTIMEOUT=>$connectTimeout,CURLOPT_TIMEOUT=>$timeout,
         CURLOPT_WRITEFUNCTION=>static function($ch,string $chunk) use (&$raw): int {
             if (strlen($raw)+strlen($chunk)>8388608) return 0;
             $raw.=$chunk; return strlen($chunk);
@@ -190,6 +190,27 @@ function mp_feedback_http(string $token, array $request): array
     finally { curl_close($ch); }
     if ($ok===false) throw new MpFeedbackException('feedback_unavailable');
     return ['status'=>$status,'body'=>$raw];
+}
+
+/** Reuse an identical read only within this PHP request and the same verified client scope. */
+function mp_feedback_scoped_transport(array $actor, int $tenantId, array $customers, int $timeout = 20, ?callable $http = null): Closure
+{
+    static $responses = [];
+    $http ??= 'mp_feedback_http';
+    $scope = hash('sha256', serialize([$actor, $tenantId, $customers]));
+    return static function (string $token, array $request) use ($scope, $timeout, $http, &$responses): array {
+        $key = $scope.serialize($request);
+        if (!isset($responses[$key])) {
+            try {
+                $responses[$key] = $http($token, $request, 3, $timeout);
+            } catch (Throwable $error) {
+                $responses[$key] = $error;
+            }
+        }
+        $response = $responses[$key];
+        if ($response instanceof Throwable) throw $response;
+        return $response;
+    };
 }
 
 function mp_feedback_exact_keys(array $value, array $keys): bool

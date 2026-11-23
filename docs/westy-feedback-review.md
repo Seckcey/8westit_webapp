@@ -92,13 +92,16 @@ CSV is a separate copy and follows the operator's retention/deletion process.
 ## Help health
 
 Administrators can open **Westy → Help health** to see the last 7, 30 or 90 days.
+The ordinary hub shows Milepost rows immediately. The **Help health** jump,
+**Load customer portal data** link and period selector include customer results.
 Disliked answers list their cited guide titles or article IDs. The v2 list and
 export items carry up to five source IDs and a `help_gap` flag. The v2
 `help_health` action supplies unhelpful votes by article and the top 50 unanswered
 questions for the current client scope. Safeharbor combines its portal and
 Companion questions. Milepost shows its top 50 technician questions separately
-and adds its guide votes to the total. When Safeharbor is unavailable, the hub
-shows the Milepost results and labels the interruption.
+and adds its guide votes to the total for shared articles. Votes on staff-only
+guides come from Milepost. When Safeharbor is unavailable, the hub shows the
+Milepost results and labels the interruption.
 
 After a successful staff chat reply, a how-to question with no attached guide
 or runbook is scrubbed with the case-log rules and limited to 200 UTF-8 bytes.
@@ -109,6 +112,11 @@ than 90 UTC calendar days ago.
 
 Choose **Mark for fixing** to include a row in the administrator CSV. **Dismiss**
 hides the row while its count stays within 50% of the count at dismissal.
+Both actions remain available for technician questions, staff-only guide votes,
+failed-case runbooks and stale guides during a portal outage. After a local
+action, the hub returns to the same window with Milepost rows visible. For a customer
+question, disliked answer or shared guide, retry after the portal is available
+so the saved count includes every source.
 The CSV includes the number at marking, the administrator and the time in UTC.
 Marks store opaque question keys. A download resolves question titles from the
 unexpired, permitted sources and displays “Question text unavailable” when the

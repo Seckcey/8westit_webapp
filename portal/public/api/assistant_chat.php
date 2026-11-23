@@ -201,7 +201,15 @@ if (empty($r['ok'])) {
     // and the provider's message field, never from config).
     $why = trim((string)($r['error'] ?? ''));
     // Some providers echo the input in their failure message. Keep it out of the usage audit.
-    $why = str_ireplace($msg, '[question omitted]', $why);
+    if (mb_strlen($msg, 'UTF-8') >= 8) {
+        $prefix = mb_substr($msg, 0, 60, 'UTF-8');
+        $echoes = [];
+        foreach (array_unique([$msg, $prefix]) as $part) {
+            $echoes[] = $part;
+            $echoes[] = substr(json_encode($part, JSON_INVALID_UTF8_SUBSTITUTE), 1, -1);
+        }
+        $why = str_ireplace(array_unique($echoes), '[question omitted]', $why);
+    }
     $safeWhy = mp_westy_failure_scrub_detail($why === '' ? 'Provider call failed.' : $why);
     $reportState = 'not_applicable';
     if ($providerCallWasEligible && empty($r['refusal'])) {

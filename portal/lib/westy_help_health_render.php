@@ -1,11 +1,6 @@
 <?php
 declare(strict_types=1);
 
-function mp_help_health_link(int $days, int $page): string
-{
-    return 'westy.php?hh_days='.$days.'&hh_page='.$page.'#westy-help-health';
-}
-
 function mp_help_health_render(?array $view, int $days, int $page, ?string $error): void
 { ?>
 <section class="card" id="westy-help-health" aria-labelledby="westy-help-health-title">
@@ -18,7 +13,8 @@ function mp_help_health_render(?array $view, int $days, int $page, ?string $erro
   </form>
   <?php if ($error !== null): ?><p role="status"><?= e($error) ?></p>
   <?php elseif ($view !== null): ?>
-    <?php if (!$view['remote_available']): ?><p role="status">Customer portal data is unavailable right now</p><?php endif; ?>
+    <?php if ($view['remote_available'] === null): ?><p><a href="<?= e(mp_help_health_link($days,$page)) ?>">Load customer portal data</a></p>
+    <?php elseif (!$view['remote_available']): ?><p role="status">Customer portal data is unavailable right now</p><?php endif; ?>
     <?php if (!$view['catalog_available']): ?><p role="status">Guide titles and check dates are unavailable right now.</p><?php endif; ?>
     <?php if (!$view['rows']): ?><p>No help issues to show for this period.</p><?php endif; ?>
     <?php $units = ['disliked_answer'=>'Dislikes','gap'=>'Times asked','unhelpful_guide'=>'Unhelpful votes',
@@ -43,7 +39,7 @@ function mp_help_health_render(?array $view, int $days, int $page, ?string $erro
         </tr><?php endforeach; ?>
         </tbody></table>
     <?php endforeach; ?>
-    <?php if ($page>1): ?><a href="<?= e(mp_help_health_link($days,$page-1)) ?>">Previous disliked answers</a><?php endif; ?>
+    <?php if ($view['remote_available'] !== null && $page>1): ?><a href="<?= e(mp_help_health_link($days,$page-1)) ?>">Previous disliked answers</a><?php endif; ?>
     <?php if ($view['more']): ?><a href="<?= e(mp_help_health_link($days,$page+1)) ?>">More disliked answers</a><?php endif; ?>
   <?php endif; ?>
 </section>

@@ -11,6 +11,19 @@ const MP_HELP_HEALTH_KINDS = [
     'runbook_failed' => 'Runbooks used in failed cases',
     'stale_guide' => 'Guides due for a check',
 ];
+const MP_HELP_HEALTH_EMPTY_PORTAL = ['articles'=>[], 'gaps'=>[], 'items'=>[], 'more'=>false];
+
+/** Only the customer catalog accepts votes in Safeharbor. Unknown historical IDs may be shared. */
+function mp_help_health_row_source(string $kind, string $key, array $guides): string
+{
+    return match ($kind) {
+        'disliked_answer' => preg_match('/\A[1-9][0-9]{0,19}\z/D', $key) ? 'list' : 'local',
+        'gap' => preg_match('/\Acustomer:[a-f0-9]{64}\z/D', $key) ? 'help_health' : 'local',
+        'unhelpful_guide' => mp_feedback_article_id($key) && !in_array($guides[$key]['section'] ?? null, ['milepost','desk'], true)
+            ? 'help_health' : 'local',
+        default => 'local',
+    };
+}
 
 function mp_help_health_controls(array $input): array
 {
@@ -23,28 +36,52 @@ function mp_help_health_controls(array $input): array
     return [(int)$days, (int)$page];
 }
 
+function mp_help_health_link(int $days, int $page, bool $localOnly = false): string
+{
+    return 'westy.php?hh_days='.$days.'&hh_page='.$page.($localOnly ? '&hh_local=1' : '').'#westy-help-health';
+}
+
 /** Neither remote result can be used after a change to this principal or their visible clients. */
-function mp_help_health_scoped_read(PDO $pdo, array $user, int $tenantId, callable $read): array
+function mp_help_health_scoped_read(PDO $pdo, array $user, int $tenantId, callable $read, ?callable $http = null): array
 {
     $actor = mp_feedback_current_actor($user, $tenantId);
     $clients = mp_feedback_scope_customers($pdo, $tenantId);
-    $data = $read($actor);
-    $fresh = require_login();
-    if (($fresh['role'] ?? '') !== 'admin' || mp_feedback_current_actor($fresh, tenant_require()) !== $actor
-        || mp_feedback_scope_customers($pdo, $tenantId) !== $clients) throw new MpFeedbackException('scope_changed',409);
+    $checkScope = static function () use ($pdo, $actor, $tenantId, $clients): void {
+        $fresh = require_login();
+        if (($fresh['role'] ?? '') !== 'admin' || tenant_require() !== $tenantId
+            || mp_feedback_current_actor($fresh, $tenantId) !== $actor
+            || mp_feedback_scope_customers($pdo, $tenantId) !== $clients) throw new MpFeedbackException('scope_changed',409);
+    };
+    // Aggregates have no client IDs to check on reuse. Verify their scope before putting a reply in the cache.
+    $checkedHttp = static function (string $token, array $request, int $connect, int $timeout) use ($http, $checkScope): array {
+        $reply = ($http ?? 'mp_feedback_http')($token, $request, $connect, $timeout);
+        if ($request['action'] === 'help_health') $checkScope();
+        return $reply;
+    };
+    $data = $read($actor, mp_feedback_scoped_transport($actor, $tenantId, $clients, 5, $checkedHttp));
+    $checkScope();
     if (isset($data['items'])) mp_feedback_check_customers($data, $clients);
     return $data;
 }
 
-function mp_help_health_portal(PDO $pdo, array $user, int $tenantId, int $days, int $page, int $now): array
+function mp_help_health_portal(PDO $pdo, array $user, int $tenantId, int $days, int $page, int $now, string $source = 'all', ?callable $http = null): array
 {
-    $query = mp_feedback_query(['fb_reaction'=>'down','fb_page'=>(string)$page,
-        'fb_from'=>gmdate('Y-m-d', $now-$days*86400), 'fb_to'=>gmdate('Y-m-d', $now)]);
-    $data = mp_help_health_scoped_read($pdo, $user, $tenantId, static function (array $actor) use ($days,$query): array {
-        $health = mp_feedback_health_read($actor, $days);
-        $answers = mp_feedback_read($actor, $query);
-        return ['articles'=>$health['articles'], 'gaps'=>$health['gaps'], 'items'=>$answers['items'], 'more'=>$answers['has_more']];
-    });
+    $data = mp_help_health_scoped_read($pdo, $user, $tenantId, static function (array $actor, callable $transport) use ($days,$page,$now,$source): array {
+        $data = MP_HELP_HEALTH_EMPTY_PORTAL;
+        if ($source === 'all' || $source === 'help_health') {
+            $health = mp_feedback_health_read($actor, $days, $transport);
+            $data['articles'] = $health['articles'];
+            $data['gaps'] = $health['gaps'];
+        }
+        if ($source === 'all' || $source === 'list') {
+            $query = mp_feedback_query(['fb_reaction'=>'down','fb_page'=>(string)$page,
+                'fb_from'=>gmdate('Y-m-d', $now-$days*86400), 'fb_to'=>gmdate('Y-m-d', $now)]);
+            $answers = mp_feedback_read($actor, $query, false, $transport);
+            $data['items'] = $answers['items'];
+            $data['more'] = $answers['has_more'];
+        }
+        return $data;
+    }, $http);
     $cutoff = gmdate('Y-m-d\TH:i:s\Z', $now-$days*86400);
     // The review list takes UTC calendar dates. Trim its first day to the same rolling window as the aggregates.
     $items = array_values(array_filter($data['items'], static fn(array $item): bool => $item['reacted_at'] >= $cutoff));
@@ -112,7 +149,7 @@ function mp_help_health_hidden(?array $mark, int $metric, bool $complete = true)
 }
 
 /** Build the same scoped view for the hub and its form action. Only the remote pair is optional. */
-function mp_help_health_view(PDO $pdo, array $user, int $tenantId, int $days, int $page, ?callable $portal = null, ?int $now = null): array
+function mp_help_health_view(PDO $pdo, array $user, int $tenantId, int $days, int $page, ?callable $portal = null, ?int $now = null, string $source = 'all'): array
 {
     $now ??= time();
     $since = gmdate('Y-m-d H:i:s', $now-$days*86400);
@@ -135,12 +172,15 @@ function mp_help_health_view(PDO $pdo, array $user, int $tenantId, int $days, in
         $rows[] = ['kind'=>'runbook_failed','key'=>(string)$book['id'],'title'=>$book['title'],'metric'=>(int)$book['cases'],
             'detail'=>'Recalled in a case the Supervisor marked as zero charge or void'];
     }
-    $remoteAvailable = true;
-    try {
-        $remote = ($portal ?? 'mp_help_health_portal')($pdo, $user, $tenantId, $days, $page, $now);
-    } catch (Throwable) {
-        $remoteAvailable = false;
-        $remote = ['articles'=>[], 'gaps'=>[], 'items'=>[], 'more'=>false];
+    $remoteAvailable = null;
+    $remote = MP_HELP_HEALTH_EMPTY_PORTAL;
+    if ($source !== 'local') {
+        try {
+            $remote = ($portal ?? 'mp_help_health_portal')($pdo, $user, $tenantId, $days, $page, $now, $source);
+            $remoteAvailable = true;
+        } catch (Throwable) {
+            $remoteAvailable = false;
+        }
     }
     foreach ($remote['items'] as $item) {
         $titles = array_map(static fn(string $id): string => $guides[$id]['title'] ?? $id, $item['sources']);
@@ -154,10 +194,11 @@ function mp_help_health_view(PDO $pdo, array $user, int $tenantId, int $days, in
     $remoteVotes = array_column($remote['articles'], 'votes_unhelpful', 'article_id');
     foreach (array_keys($votes + $remoteVotes) as $id) {
         $localCount = (int)($votes[$id] ?? 0);
-        $remoteCount = (int)($remoteVotes[$id] ?? 0);
+        $shared = mp_help_health_row_source('unhelpful_guide', $id, $guides) === 'help_health';
+        $remoteCount = $shared ? (int)($remoteVotes[$id] ?? 0) : 0;
         if ($localCount+$remoteCount===0) continue;
         $detail = 'Milepost: '.$localCount;
-        if ($remoteAvailable) $detail .= ' · Client portal and Companion: '.$remoteCount;
+        if ($shared && $remoteAvailable) $detail .= ' · Client portal and Companion: '.$remoteCount;
         $rows[] = ['kind'=>'unhelpful_guide','key'=>$id,'title'=>$guides[$id]['title'] ?? $id,
             'metric'=>$localCount+$remoteCount,'detail'=>$detail];
     }
@@ -167,7 +208,9 @@ function mp_help_health_view(PDO $pdo, array $user, int $tenantId, int $days, in
     foreach ($rows as $row) {
         $id = $row['kind'].'/'.$row['key'];
         $mark = $marks[$id] ?? null;
-        if (!mp_help_health_hidden($mark, $row['metric'], $remoteAvailable || $row['kind']!=='unhelpful_guide')) {
+        $complete = $remoteAvailable === true || $row['kind'] !== 'unhelpful_guide'
+            || mp_help_health_row_source($row['kind'], $row['key'], $guides) === 'local';
+        if (!mp_help_health_hidden($mark, $row['metric'], $complete)) {
             $visible[$id] = $row + ['marked'=>($mark['state'] ?? '')==='marked'];
         }
     }
@@ -190,7 +233,7 @@ function mp_help_health_save(PDO $pdo, int $tenantId, int $userId, array $row, s
 }
 
 /** Resolve titles at download time. A mark must never extend the retention or scope of a question. */
-function mp_help_health_csv(PDO $pdo, array $user, int $tenantId): string
+function mp_help_health_csv(PDO $pdo, array $user, int $tenantId, ?callable $http = null): string
 {
     $marks = mp_help_health_marks($pdo, $tenantId, true);
     $guides = mp_help_set($user);
@@ -216,17 +259,17 @@ function mp_help_health_csv(PDO $pdo, array $user, int $tenantId): string
     }
     if ($neededCustomer) {
         try {
-            $customerGaps = mp_help_health_scoped_read($pdo, $user, $tenantId, static function (array $actor) use ($neededCustomer): array {
+            $customerGaps = mp_help_health_scoped_read($pdo, $user, $tenantId, static function (array $actor, callable $transport) use ($neededCustomer): array {
                 $found = [];
                 foreach ([7,30,90] as $days) {
-                    foreach (mp_feedback_health_read($actor, $days)['gaps'] as $gap) {
+                    foreach (mp_feedback_health_read($actor, $days, $transport)['gaps'] as $gap) {
                         $key = mp_help_health_gap_key('customer', $gap['question']);
                         if (isset($neededCustomer[$key])) $found[$key] = $gap['question'];
                     }
                     if (count($found)===count($neededCustomer)) break;
                 }
                 return $found;
-            });
+            }, $http);
         } catch (Throwable) {
             // Keep the administrator's decision exportable using a content-free title.
         }

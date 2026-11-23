@@ -20,16 +20,21 @@ try {
     [$days,$page] = mp_help_health_controls($_POST);
     $pdo = db();
     $tenantId = tenant_require();
-    $view = mp_help_health_view($pdo, $user, $tenantId, $days, $page);
+    $guides = $kind === 'unhelpful_guide' ? mp_help_set($user) : [];
+    $source = mp_help_health_row_source($kind, $key, $guides);
+    $view = mp_help_health_view($pdo, $user, $tenantId, $days, $page, source: $source);
     $fresh = require_admin();
     if ((int)$fresh['id']!==(int)$user['id'] || tenant_require()!==$tenantId) {
         http_response_code(403); exit('Your access changed.');
+    }
+    if ($view['remote_available'] === false) {
+        http_response_code(503); exit('Customer portal data is unavailable right now, try again');
     }
     $row = $view['rows'][$kind.'/'.$key] ?? null;
     if ($row === null) { http_response_code(404); exit('This item is no longer in the list.'); }
     if (!mp_help_health_save($pdo, $tenantId, (int)$fresh['id'], $row, $state)) {
         http_response_code(403); exit('Only administrators can change Help health.');
     }
-    header('Location: westy.php?hh_days='.$days.'&hh_page='.$page.'#westy-help-health', true, 303);
+    header('Location: '.mp_help_health_link($days, $page, $source === 'local'), true, 303);
 } catch (InvalidArgumentException $error) { http_response_code(400); echo $error->getMessage(); }
 catch (PDOException|TenantLifecycleInvalid) { http_response_code(503); echo 'The change could not be saved.'; }

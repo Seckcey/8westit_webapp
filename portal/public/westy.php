@@ -49,7 +49,8 @@ try {
     // Load on the review link or filter submission; ordinary hub navigation stays a local read.
     if (array_filter(array_keys($_GET),static fn($key): bool => is_string($key) && str_starts_with($key,'fb_'))) {
         $feedbackActor = mp_feedback_current_actor($user,$tenantId);
-        $feedbackData = mp_feedback_read($feedbackActor,$feedbackQuery);
+        $feedbackClients = mp_feedback_scope_customers($pdo,$tenantId);
+        $feedbackData = mp_feedback_read($feedbackActor,$feedbackQuery,false,mp_feedback_scoped_transport($feedbackActor,$tenantId,$feedbackClients));
         $freshUser = require_login();
         if (mp_feedback_current_actor($freshUser,tenant_require())!==$feedbackActor) throw new MpFeedbackException('scope_changed',409);
         mp_feedback_check_customers($feedbackData,mp_feedback_scope_customers($pdo,$tenantId));
@@ -63,7 +64,9 @@ $healthDays = 7; $healthPage = 1; $healthView = null; $healthError = null;
 if ($showHelpHealth) {
     try {
         [$healthDays,$healthPage] = mp_help_health_controls($_GET);
-        $healthView = mp_help_health_view($pdo, $user, $tenantId, $healthDays, $healthPage);
+        $loadPortal = (isset($_GET['hh_days']) || isset($_GET['hh_page'])) && ($_GET['hh_local'] ?? '') !== '1';
+        $source = $loadPortal ? 'all' : 'local';
+        $healthView = mp_help_health_view($pdo, $user, $tenantId, $healthDays, $healthPage, source: $source);
     } catch (InvalidArgumentException $error) { $healthError = $error->getMessage(); }
     catch (PDOException) { $healthError = 'Help health is unavailable right now.'; }
     $fresh = require_login();
@@ -165,7 +168,7 @@ layout_header('Westy',$user);
   <a class="btn-sm btn-ghost" href="#westy-tasks">Tasks &amp; history</a>
   <a class="btn-sm btn-ghost" href="#westy-runbooks">Lessons and runbooks</a>
   <a class="btn-sm btn-ghost" href="westy.php?fb_sort=date_desc#westy-feedback">Reply feedback</a>
-  <?php if ($showHelpHealth): ?><a class="btn-sm btn-ghost" href="#westy-help-health">Help health</a><?php endif; ?>
+  <?php if ($showHelpHealth): ?><a class="btn-sm btn-ghost" href="<?= e(mp_help_health_link($healthDays,$healthPage)) ?>">Help health</a><?php endif; ?>
 </nav>
 <section class="card" id="westy-queries" aria-labelledby="westy-queries-title">
   <h3 id="westy-queries-title">Saved diagnostics</h3>

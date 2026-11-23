@@ -74,6 +74,19 @@ try {
         wa_check(!$failedReply['ok'] && str_contains($auditDetail(),'Bad request: [question omitted]')
             && !str_contains($auditDetail(),'quetzal') && (int)$db->query('SELECT COUNT(*) FROM help_gap_questions')->fetchColumn()===1,
             'a failed provider cannot echo the question into the audit or add a gap');
+        $long = 'How do I find "été" in C:\\Help/guide? '.str_repeat('猫',35).' after this point?';
+        $prefix = mb_substr($long,0,60,'UTF-8');
+        foreach ([$long, substr(json_encode($long),1,-1), $prefix, substr(json_encode($prefix),1,-1)] as $echo) {
+            $GLOBALS['wa_provider'] = static fn()=>['ok'=>false,'error'=>'Rejected: '.$echo.' (code 42)'];
+            wa_chat($app,$long);
+            wa_check(str_contains($auditDetail(),'Rejected: [question omitted] (code 42)'), 'removes a raw or JSON-escaped full or 60-character echo');
+        }
+        foreach (['1','été猫猫猫猫','12345678'] as $short) {
+            $GLOBALS['wa_provider'] = static fn()=>['ok'=>false,'error'=>'Code '.$short.' (retry 1)'];
+            wa_chat($app,$short);
+            $expected = $short === '12345678' ? '[question omitted]' : $short;
+            wa_check(str_contains($auditDetail(),'Code '.$expected.' (retry 1)'), 'eight-character threshold preserves short diagnostics');
+        }
     } finally {
         $GLOBALS['wa_provider'] = $successfulProvider;
     }
