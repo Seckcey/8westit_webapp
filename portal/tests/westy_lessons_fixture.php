@@ -2,7 +2,8 @@
 /** Disposable S5 case, lesson and runbook tables shared by the SQLite and MySQL suites. */
 declare(strict_types=1);
 $s5ExtraFiles = ['automation_approval.php','automation_standing.php','self_healing.php','westy_lessons.php',
-    'operator_language.php','westy_runbooks.php','westy_untrusted.php','ai.php','westy_credentials.php',
+    'operator_language.php','westy_runbooks.php','westy_runbook_read.php','westy_untrusted.php','ai.php','westy_credentials.php',
+    'help_catalog.php','help_page.php','help_westy.php',
     'tenant_ai/tenant_ai_contract.php','tenant_ai/tenant_ai_client.php','tenant_ai/tenant_ai_provider.php'];
 require __DIR__.'/westy_case_log_fixture.php';
 require_once __DIR__.'/fixtures/ai_role_transports.php';
@@ -73,7 +74,7 @@ function lesson_fixture(PDO $p, bool $sqlite): void
         mp_test_execute_sql_file($p, $migration);
         return;
     }
-    // SQLite exercises the production queries. MySQL above owns the five-table migration and FK contract.
+    // SQLite exercises the production queries. MySQL above owns the migration and FK contract.
     $p->exec("CREATE TABLE westy_lessons(id INTEGER PRIMARY KEY AUTOINCREMENT,tenant_id INT NOT NULL,client_id INT NOT NULL,
         cause_code TEXT,fix_kind TEXT,fix_key TEXT,catalog_key TEXT,script_sha256 TEXT,verify_outcome TEXT,summaries TEXT,
         failed_attempts TEXT,successes INT DEFAULT 0,didnt_work_count INT DEFAULT 0,first_success_at TEXT,last_success_at TEXT,last_failed_at TEXT,
@@ -81,12 +82,16 @@ function lesson_fixture(PDO $p, bool $sqlite): void
         CREATE TABLE westy_lesson_case_marks(tenant_id INT NOT NULL,case_id TEXT,client_id INT,cause_code TEXT,result TEXT,lesson_id INT,
         created_at TEXT DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(tenant_id,case_id),FOREIGN KEY(lesson_id) REFERENCES westy_lessons(id) ON DELETE SET NULL);
         CREATE TABLE westy_runbooks(id INTEGER PRIMARY KEY,tenant_id INT,cause_code TEXT,fix_kind TEXT,fix_key TEXT,catalog_key TEXT,
-            script_sha256 TEXT,title TEXT,body TEXT,status TEXT DEFAULT 'draft',drafted_by TEXT,approved_by TEXT,reason_code TEXT,
+            script_sha256 TEXT,title TEXT,body TEXT,status TEXT DEFAULT 'draft',drafted_by TEXT,approved_by TEXT,approved_at TEXT,reason_code TEXT,
             successes INT,client_count INT,withdrawn_by INT,withdrawn_at TEXT,allow_again INT DEFAULT 0,updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
             UNIQUE(tenant_id,cause_code,fix_kind,fix_key),UNIQUE(tenant_id,id));
         CREATE TABLE westy_runbook_sources(tenant_id INT,runbook_id INT,lesson_id INT,PRIMARY KEY(runbook_id,lesson_id),
             FOREIGN KEY(tenant_id,runbook_id) REFERENCES westy_runbooks(tenant_id,id) ON DELETE CASCADE,
             FOREIGN KEY(lesson_id) REFERENCES westy_lessons(id) ON DELETE CASCADE);
+        CREATE TABLE westy_runbook_recalls(tenant_id INT NOT NULL,case_id TEXT NOT NULL,runbook_id INT NOT NULL,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(tenant_id,case_id,runbook_id),
+            FOREIGN KEY(tenant_id) REFERENCES tenants(id) ON DELETE CASCADE,
+            FOREIGN KEY(tenant_id,runbook_id) REFERENCES westy_runbooks(tenant_id,id) ON DELETE CASCADE);
         CREATE TABLE westy_recipe_requests(id INTEGER PRIMARY KEY,tenant_id INT,cause_code TEXT,cases INT,clients INT,
             first_seen_at TEXT,last_seen_at TEXT,UNIQUE(tenant_id,cause_code))");
 }

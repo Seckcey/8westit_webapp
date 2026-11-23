@@ -447,6 +447,7 @@ $ddl = [
     "CREATE TABLE westy_lesson_case_marks (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE westy_runbooks (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE westy_runbook_sources (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
+    "CREATE TABLE westy_runbook_recalls (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE westy_recipe_requests (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE client_autonomy_policies (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE client_autonomy_consents (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
@@ -590,7 +591,7 @@ t('pool preflight SQL: a foreign help vote prevents house rollback',
 $pdo->exec('DELETE FROM help_article_votes WHERE tenant_id = 2');
 t('pool preflight SQL: removing the foreign help vote restores the house baseline',
     mp_pool_preflight_snapshot($pdo) === $houseSnapshot);
-foreach (['westy_lessons','westy_lesson_case_marks','westy_runbooks','westy_runbook_sources','westy_recipe_requests'] as $lessonTable) {
+foreach (['westy_lessons','westy_lesson_case_marks','westy_runbooks','westy_runbook_sources','westy_runbook_recalls','westy_recipe_requests'] as $lessonTable) {
     $pdo->exec("INSERT INTO $lessonTable (tenant_id) VALUES (2)");
     $decision = mp_pool_preflight_decide(mp_pool_preflight_snapshot($pdo), 'single');
     t('pool preflight SQL: foreign lesson or runbook data prevents house rollback: '.$lessonTable,

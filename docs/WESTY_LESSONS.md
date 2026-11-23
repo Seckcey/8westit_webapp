@@ -49,6 +49,16 @@ Only the review stage can incur a model charge. Each hourly pass attempts at mos
 
 Three `no_fix` cases at two or more clients with the same cause create one recipe request for that MSP. Later cases update its counts and first and last mark times. A request records a need for a reviewed fix and takes no action on a computer.
 
+## Lessons and runbooks in Westy
+
+Open **Westy** and choose **Lessons and runbooks**. Technicians and administrators see their MSP’s lesson totals by cause, the number of clients and the newest success. Expand a runbook’s title to read the reviewed or draft wording. The status, success count, client count, reviewer and UTC approval time are shown beside it. Recipe requests identify causes that still need a reviewed fix.
+
+An administrator can choose **Withdraw** on an approved runbook or one awaiting or undergoing review. A withdrawal also stops an in-flight reviewer from publishing its answer. **Allow again** makes a withdrawn runbook eligible for the next hourly draft and review. It remains withdrawn until then.
+
+For an alert, the diagnostic planner can recall up to two approved runbooks with that exact cause code from across the same MSP. Prior cases and the current client’s lessons have first use of the 32 KiB recall budget. Complete runbooks use the remaining space in the planner’s untrusted reference field. Milepost records each included runbook once per bound case in `westy_runbook_recalls`. The receipt records a reference, without implying a repair ran or worked.
+
+Technician chat matches a question against runbook titles and cause codes using the same word-prefix rule as Help. At most three guides and runbooks appear together under **Related guides**. A **Runbook:** link opens this section. Both planner and chat check the reviewed fix when reading it. A missing recipe, a changed recipe catalog key, or a missing, unapproved or changed catalog script makes the runbook **Out of date**.
+
 ## Hourly job
 
 Apply `portal/db/migrations/2026-11-27_westy_lessons.sql` before installing the job. Pre-create `/srv/8west/logs/milepost/westy_lessons.log` with owner and group `eightwest-milepost` and mode `0640`. Preserve the contents of any existing log.

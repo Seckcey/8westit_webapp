@@ -220,10 +220,6 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
     }
     // Server-written planner guidance is an instruction; the device facts beside it stay data.
     foreach($adaptive['instructions']??[] as $line)$instructions[]=$line;
-    $recall=westy_case_recall($pdo,$session);
-    $turn=westy_autonomy_actor_turn($session,westy_diag_probes_for($pdo,$sid),
-        westy_diag_device_context($agentRow,diag_agent_alerts($pdo,$agentId)),$note,$instructions,$recall['context'],$adaptive['context']??'');
-
     $aiSelection = ai_resolve_selection([]);
     for ($attempt = 0; $attempt < 2; $attempt++) {
         if (!diag_session_still_active($pdo, $tid, $sid, $agentId)) {
@@ -238,8 +234,17 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
         if($attempt===0&&isset($adaptive['turn'])){
             $r=['ok'=>true,'data'=>$adaptive['turn']];
         }else{
-            if($recall['cases'])audit($uid,$agentId,'assistant_diag_recall','session='.$sid.' cases='.json_encode(
-                array_map(static fn(array $case):array=>['id'=>$case['case_id'],'sha256'=>$case['case_sha256']],$recall['cases']),JSON_THROW_ON_ERROR));
+            $cases = [];
+            $recall = static function (int $bytes) use ($pdo,$session,&$cases): string {
+                $result = westy_case_recall($pdo, $session, $bytes);
+                $cases = $result['cases'];
+                return $result['context'];
+            };
+            $device = westy_diag_device_context($agentRow, $attempt === 0 ? diag_agent_alerts($pdo,$agentId) : []);
+            $turn = westy_autonomy_actor_turn($session, westy_diag_probes_for($pdo,$sid), $device, $note,
+                $instructions, $recall, $adaptive['context'] ?? '');
+            if($cases)audit($uid,$agentId,'assistant_diag_recall','session='.$sid.' cases='.json_encode(
+                array_map(static fn(array $case):array=>['id'=>$case['case_id'],'sha256'=>$case['case_sha256']],$cases),JSON_THROW_ON_ERROR));
             $prompt=$terminal?WESTY_TERMINAL_ALERT_PROMPT:($workflow?WESTY_WORKFLOW_PROMPT:westy_diag_system_prompt());
             if($adaptive)$prompt.="\n".WESTY_ADAPTIVE_PROMPT;
             $r = ai_staff_complete($pdo,'planner',$prompt,$turn,westy_diag_schema(),$aiSelection);
@@ -288,10 +293,7 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
                 audit($uid, $agentId, 'assistant_diag', 'session=' . $sid . ' error: probe budget exhausted without a final report');
                 return 'Westy did not settle on a root cause within the 8-probe limit. The transcript stays above; a human can take it from here.';
             }
-            $turn = westy_autonomy_actor_turn($session, westy_diag_probes_for($pdo, $sid),
-                westy_diag_device_context($agentRow, []),
-                'ADAPTIVE DIAGNOSIS BUDGET EXHAUSTED (8 of 8). Do NOT propose another probe — respond done=true with your best final report from the evidence already gathered.',
-                $instructions,$recall['context'],$adaptive['context']??'');
+            $note = 'ADAPTIVE DIAGNOSIS BUDGET EXHAUSTED (8 of 8). Do NOT propose another probe — respond done=true with your best final report from the evidence already gathered.';
             continue;
         }
 

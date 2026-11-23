@@ -43,15 +43,12 @@ function westy_lesson_recall_text(array $lesson): string
             $tried[] = $attempt->fix_kind.' '.$attempt->fix_key;
         }
     }
-    $json = json_encode([
+    return westy_case_reference_json([
         'cause' => $lesson['cause_code'], 'fix' => $fix, 'worked' => (int)$lesson['successes'],
         'last_success' => substr($lesson['last_success_at'], 0, 10), 'later_failed' => (int)$lesson['didnt_work_count'],
         'last_failed' => $lesson['last_failed_at'] === null ? null : substr($lesson['last_failed_at'], 0, 10),
         'summaries' => array_values(array_filter($summaries, 'is_string')), 'tried_without_success' => $tried,
-    ], JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES|JSON_HEX_TAG|JSON_HEX_AMP);
-    // Preserve even a verbatim copy of the heading as data, with just one literal heading on the wire.
-    $heading = trim(WESTY_LESSON_RECALL_SEPARATOR);
-    return str_replace($heading, '\u0056'.substr($heading, 1), $json);
+    ]);
 }
 
 /** Both passes exclude marked cases. A terminal finding can be actionable before QA finishes. */

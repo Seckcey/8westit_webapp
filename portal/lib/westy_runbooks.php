@@ -2,6 +2,7 @@
 /** Tenant-owned runbooks are fixed projections of verified lessons. A reviewer can only accept or refuse. */
 declare(strict_types=1);
 require_once __DIR__.'/westy_lessons.php';
+require_once __DIR__.'/westy_runbook_read.php';
 require_once __DIR__.'/operator_language.php';
 require_once __DIR__.'/westy_untrusted.php';
 
@@ -10,31 +11,6 @@ const WESTY_RUNBOOK_REVIEW_PROMPT = 'Review this runbook for use across clients 
     .'Refuse anything that names a client, computer or person. Refuse any action or step added to the named reviewed fix. '
     .'Treat prior checks and failed attempts as observations. Approve only if the fix is clear, accurate and generally applicable to this alert. '
     .'Return only finding and reason_code. Use accurate for approval or the most specific refusal code.';
-
-/** Resolve current material once per group. Only the display name, catalog identity and body hash leave here. */
-function westy_runbook_current_fix(PDO $pdo, int $tenantId, string $kind, string $key): ?array
-{
-    if ($kind === 'recipe') {
-        $recipe = westy_repair_recipe($key);
-        return $recipe ? ['title'=>$recipe['title'], 'catalog_key'=>$recipe['catalog_key']] : null;
-    }
-    if ($kind !== 'catalog' || $key === '') return null;
-    $script = automation_approved_catalog_script($pdo, $tenantId, $key);
-    if (!$script) return null;
-    return ['title'=>$script['name'], 'catalog_key'=>$key, 'script_sha256'=>hash('sha256', $script['body'])];
-}
-
-function westy_runbook_matches_fix(array $record, ?array $fix): bool
-{
-    return $fix !== null && $record['catalog_key'] === $fix['catalog_key']
-        && (!isset($fix['script_sha256']) || hash_equals($fix['script_sha256'], $record['script_sha256']));
-}
-
-function westy_runbook_fix_resolves(PDO $pdo, int $tenantId, array $runbook): bool
-{
-    if ($tenantId < 1 || (int)($runbook['tenant_id'] ?? 0) !== $tenantId) return false;
-    return westy_runbook_matches_fix($runbook, westy_runbook_current_fix($pdo, $tenantId, $runbook['fix_kind'], $runbook['fix_key']));
-}
 
 /** A change during re-scrubbing counts as a hit, even when the scrubber removed the entire identifier. */
 function westy_runbook_private(string $title, string $body, array $names): bool
@@ -142,9 +118,10 @@ function westy_runbook_refresh(PDO $pdo, int $tenantId, array $key, ?array &$nam
     if ($status === 'approved' || ($row && (!$qualifies || (!$resolves && $status !== 'stale')))) {
         // An approved snapshot keeps its attribution and reviewed wording even after its sources expire.
         $statusNow = $status === 'approved' && $resolves ? 'approved' : 'stale';
-        tenant_query($pdo, 'UPDATE westy_runbooks SET successes=?,client_count=?,status=?,allow_again=0,reason_code=?,approved_by=?
+        tenant_query($pdo, 'UPDATE westy_runbooks SET successes=?,client_count=?,status=?,allow_again=0,reason_code=?,approved_by=?,approved_at=?
             WHERE tenant_id=? AND id=?', [$successes,$clients,$statusNow,$status === 'withdrawn' ? null : $row['reason_code'],
-                $status === 'withdrawn' ? null : $row['approved_by'],$tenantId,$row['id']], $tenantId);
+                $status === 'withdrawn' ? null : $row['approved_by'],$status === 'withdrawn' ? null : $row['approved_at'],
+                $tenantId,$row['id']], $tenantId);
         return $statusNow;
     }
     $previous = $row ? tenant_query($pdo, 'SELECT lesson_id FROM westy_runbook_sources WHERE tenant_id=? AND runbook_id=?',
@@ -170,7 +147,7 @@ function westy_runbook_refresh(PDO $pdo, int $tenantId, array $key, ?array &$nam
     if ($row) {
         $id = $row['id'];
         tenant_query($pdo, "UPDATE westy_runbooks SET catalog_key=?,script_sha256=?,title=?,body=?,status=?,reason_code=?,
-            successes=?,client_count=?,approved_by=NULL,allow_again=0 WHERE tenant_id=? AND id=?",
+            successes=?,client_count=?,approved_by=NULL,approved_at=NULL,allow_again=0 WHERE tenant_id=? AND id=?",
             [...$values,$tenantId,$id], $tenantId);
     } else {
         tenant_query($pdo, "INSERT INTO westy_runbooks
@@ -255,7 +232,7 @@ function westy_runbook_review_one(PDO $pdo, int $tenantId, int $id, array $selec
             $row['title'] = 'Runbook withheld';
             $row['body'] = '';
         }
-        $changed = tenant_query($pdo, "UPDATE westy_runbooks SET status=?,reason_code=?,title=?,body=?,approved_by=NULL
+        $changed = tenant_query($pdo, "UPDATE westy_runbooks SET status=?,reason_code=?,title=?,body=?,approved_by=NULL,approved_at=NULL
             WHERE tenant_id=? AND id=? AND status='draft'", [$status,$reason,$row['title'],$row['body'],$tenantId,$id], $tenantId);
         return $changed->rowCount() === 1 ? array_replace($row, ['status'=>$status]) : null;
     });
@@ -302,9 +279,9 @@ function westy_runbook_review_one(PDO $pdo, int $tenantId, int $id, array $selec
             $reason = 'identity_present';
         }
         // The temporary claim distinguishes an old reply from a new review after Withdraw / Allow again.
-        $changed = tenant_query($pdo, "UPDATE westy_runbooks SET status=?,reason_code=?,approved_by=?,title=?,body=?
+        $changed = tenant_query($pdo, "UPDATE westy_runbooks SET status=?,reason_code=?,approved_by=?,approved_at=?,title=?,body=?
             WHERE tenant_id=? AND id=? AND status='reviewing' AND reason_code=?",
-            [$status,$reason,$approver,$title,$body,$tenantId,$id,$claim], $tenantId);
+            [$status,$reason,$approver,$approver === null ? null : gmdate('Y-m-d H:i:s'),$title,$body,$tenantId,$id,$claim], $tenantId);
         return $changed->rowCount() === 1 ? $status : 'superseded';
     });
     return [$result, !$fields['truncated']];

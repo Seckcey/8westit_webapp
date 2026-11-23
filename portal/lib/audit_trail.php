@@ -440,6 +440,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'westy_sponsor_withdrawn' => 'Withdrew Westy\'s sponsor',
     'westy_stop_cancelled'  => 'Cancelled Westy\'s unfinished work after a Stop',
     'westy_queue_unknown'   => 'Could not confirm what happened to a step in its alert queue',
+    'westy_runbook_action'  => 'Changed a runbook’s availability',
     'westy_workflow_start'  => 'Started a repair from an approved policy',
     'westy_workflow_retire' => 'Retired a repair',
     'westy_ticket_reset'    => 'Reset a repair\'s ticket',

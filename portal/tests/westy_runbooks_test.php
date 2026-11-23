@@ -3,6 +3,8 @@
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') exit(2);
 require_once __DIR__.'/westy_lessons_fixture.php';
+require_once __DIR__.'/../lib/westy_runbook_queue.php';
+require_once $s5Root.'/lib/help_westy.php';
 
 function runbook_seed_lesson(PDO $p, int $tenant, int $client, string $cause, int $successes, array $summaries,
     int $caseNumber, string $kind = 'recipe', array $attempts = []): int
@@ -106,7 +108,8 @@ function runbook_checks(PDO $p, PDO $peer): void
     $approved = $row();
     s5_check($observed['claim']==='reviewing' && !$observed['transaction'] && array_sum($observed['competing'])===0
         && count($stub['calls'])===1 && $approved['status']==='approved' && $approved['reason_code']==='accurate'
-        && $approved['approved_by']==='anthropic:claude-sonnet-5-5', 'a committed claim on two connections permits exactly one different-family provider call');
+        && $approved['approved_by']==='anthropic:claude-sonnet-5-5' && $approved['approved_at'] !== null,
+        'a committed claim on two connections permits one different-family approval and records its date');
     s5_check($observed['wire']===['untrusted_data'=>westy_untrusted_fields(['title'=>$base['title'],'body'=>$base['body']])]
         && $observed['schema']['additionalProperties']===false && $observed['schema']['required']===['finding','reason_code']
         && $observed['schema']['properties']['reason_code']['enum']===WESTY_RUNBOOK_REASONS
@@ -144,11 +147,15 @@ function runbook_checks(PDO $p, PDO $peer): void
     $draft();
     s5_check($row()['status']==='draft' && count($sources($base['id']))===4, 'a larger source set reopens a refused draft');
     $stub['during_call']=static function () use ($peer,$base) {
-        lesson_sql($peer,"UPDATE westy_runbooks SET status='withdrawn' WHERE id=?",[$base['id']]);
+        $status = mp_active_tenant_write($peer, 31, static fn() => mp_westy_runbook_change($peer,31,31,(int)$base['id'],'withdraw'));
+        s5_check($status === 303, 'the administrator can withdraw a claimed draft on a second connection');
     };
     $review();
     unset($stub['during_call']);
-    s5_check($row()['status']==='withdrawn', 'withdrawal during an in-flight call wins over the late answer');
+    $afterWithdraw = $row();
+    s5_check($afterWithdraw['status']==='withdrawn' && (int)$afterWithdraw['withdrawn_by']===31
+        && $afterWithdraw['withdrawn_at']!==null && (int)$afterWithdraw['allow_again']===0 && $afterWithdraw['approved_at']===null,
+        'withdrawal during an in-flight call wins over the late answer');
 
     $catKey='fixture_queue_fix';
     lesson_sql($p,"INSERT INTO scripts(id,tenant_id,body,catalog_key,catalog_revision,catalog_imported_at,version,language,name)
@@ -170,12 +177,16 @@ function runbook_checks(PDO $p, PDO $peer): void
     $revised=lesson_sql($p,'SELECT * FROM scripts WHERE id=310')->fetch(PDO::FETCH_ASSOC);
     lesson_sql($p,"INSERT INTO automation_approval_decisions(id,tenant_id,subject_type,subject_id,fingerprint,decision)
         VALUES (311,31,'script',310,?,'approved')",[automation_approval_script_fingerprint($revised)]);
+    s5_check(westy_runbook_recall_block($p,31,$rule,null,32768) === '' && $row(31,$rule,'catalog')['status'] === 'stale',
+        'planner lookup marks a changed script stale even when the replacement has its own approval');
     $draft();
     s5_check(!westy_runbook_fix_resolves($p,31,$cat) && $row(31,$rule,'catalog')['status']==='stale',
         'even an approved replacement body cannot inherit the old runbook');
     $p->exec("UPDATE scripts SET body='version one' WHERE id=310");
     $draft(); $review();
     $p->exec('DELETE FROM scripts WHERE id=310');
+    $matches = tenant_scope(31, static fn() => mp_help_westy_matches(['role'=>'tech','tenant_id'=>31],'queue recovery',$p));
+    s5_check(!$matches && $row(31,$rule,'catalog')['status'] === 'stale', 'chat marks the deleted catalog fix stale before cron runs');
     $draft();
     s5_check(!westy_runbook_fix_resolves($p,31,$cat) && $row(31,$rule,'catalog')['status']==='stale',
         'deleting the reviewed script invalidates read-time resolution and the approved row');
@@ -230,6 +241,37 @@ function runbook_checks(PDO $p, PDO $peer): void
     $batch=$review();
     s5_check($batch['approved']===3 && count($stub['calls'])===$calls+3 && westy_runbooks_preview($p,31)['drafts_awaiting_review']===1,
         'the default hourly budget stops after three calls and leaves the next draft queued');
+
+    $cause = 'shared_fixture_alert';
+    $caseId = '03000000-0000-4000-8000-000000000001';
+    $books = [];
+    foreach ([31,32] as $tenant) {
+        lesson_sql($p, "INSERT INTO westy_runbooks(tenant_id,cause_code,fix_kind,fix_key,catalog_key,script_sha256,
+            title,body,status,drafted_by,successes,client_count) VALUES (?,?,'recipe',?,'fix_restart_spooler',?,
+            'Shared fixture title',?,'approved','fixture',3,2)", [$tenant,$cause,$rule,str_repeat('0',64),'Evidence '.$tenant]);
+        $books[$tenant] = (int)$p->lastInsertId();
+    }
+    foreach ($books as $tenant => $id) {
+        $other = $tenant === 31 ? 32 : 31;
+        $recall = westy_runbook_recall_block($p,$tenant,$cause,$caseId,32768);
+        $repeat = westy_runbook_recall_block($p,$tenant,$cause,$caseId,32768);
+        $entries = json_decode(substr($recall,strlen(WESTY_RUNBOOK_RECALL_SEPARATOR)),true,16,JSON_THROW_ON_ERROR);
+        $chat = tenant_scope($tenant,static fn() => mp_help_westy_matches(['role'=>'tech','tenant_id'=>$tenant],'shared fixture title',$p));
+        s5_check($recall === $repeat && array_column($entries,'id') === [$id] && $entries[0]['body'] === 'Evidence '.$tenant
+            && array_column($chat,'id') === ['runbook-'.$id] && !str_contains(mp_help_westy_block($chat), 'Evidence '.$other),
+            'recall and chat use only the signed-in MSP for identical runbook titles and causes, MSP '.$tenant);
+        s5_check((int)lesson_sql($p,'SELECT COUNT(*) FROM westy_runbook_recalls WHERE tenant_id=? AND case_id=? AND runbook_id=?',
+            [$tenant,$caseId,$id])->fetchColumn() === 1, 'replayed recall has one receipt for MSP '.$tenant);
+    }
+    try {
+        westy_runbook_record_recalls($p,31,$caseId,[$books[32]]);
+        throw new RuntimeException('Mixed-MSP receipt accepted');
+    } catch (PDOException $error) {
+        s5_check($error->getCode() === '23000', 'composite receipt FK rejects another MSP’s runbook');
+    }
+    lesson_sql($p,'DELETE FROM westy_runbooks WHERE tenant_id=31 AND id=?',[$books[31]]);
+    s5_check(lesson_sql($p,'SELECT tenant_id FROM westy_runbook_recalls WHERE case_id=?',[$caseId])->fetchAll(PDO::FETCH_COLUMN)
+        == [32], 'runbook deletion removes only its own receipts');
 }
 
 /** Exercise the actual cron entry point on a read-only connection. Any model selection fails the child. */

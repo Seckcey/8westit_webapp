@@ -272,6 +272,7 @@ function tenant_scoped_tables(): array
         'westy_recipe_overrides',
         'westy_recipe_requests',
         'westy_repair_attempts',
+        'westy_runbook_recalls',
         'westy_runbook_sources',
         'westy_runbooks',
         'westy_tenant_policies',

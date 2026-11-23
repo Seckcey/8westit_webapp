@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS westy_runbooks (
     status ENUM('draft','refused_scrub','needs_reviewer','reviewing','approved','refused','withdrawn','stale') NOT NULL DEFAULT 'draft',
     drafted_by VARCHAR(64) NOT NULL,
     approved_by VARCHAR(160) NULL,
+    approved_at DATETIME NULL,
     reason_code VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
     successes INT UNSIGNED NOT NULL DEFAULT 0,
     client_count INT UNSIGNED NOT NULL DEFAULT 0,
@@ -81,6 +82,17 @@ CREATE TABLE IF NOT EXISTS westy_runbook_sources (
     KEY ix_westy_runbook_sources_tenant (tenant_id),
     CONSTRAINT fk_westy_runbook_sources_runbook_id FOREIGN KEY (tenant_id, runbook_id) REFERENCES westy_runbooks(tenant_id, id) ON DELETE CASCADE,
     CONSTRAINT fk_westy_runbook_sources_lesson_id FOREIGN KEY (tenant_id, lesson_id) REFERENCES westy_lessons(tenant_id, id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS westy_runbook_recalls (
+    tenant_id INT UNSIGNED NOT NULL,
+    case_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    runbook_id BIGINT UNSIGNED NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (tenant_id, case_id, runbook_id),
+    KEY ix_westy_runbook_recalls_runbook (tenant_id, runbook_id),
+    CONSTRAINT fk_westy_runbook_recalls_tenant_id FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE,
+    CONSTRAINT fk_westy_runbook_recalls_runbook_id FOREIGN KEY (tenant_id, runbook_id) REFERENCES westy_runbooks(tenant_id, id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS westy_recipe_requests (
