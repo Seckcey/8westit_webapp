@@ -364,8 +364,8 @@ inbox_check(array_column($mine, 'action') === ['reject'] && !str_contains($c, 'A
 $plainToken = array_values(array_filter($forms($run(['focus' => 'assistant'], ['assistant' => ['state' => 'unreviewed'] + $fx['assistant']] + $fx)['html']), static fn (array $x): bool => $x['type'] === 'assistant'));
 inbox_check(array_column($plainToken, 'action') === ['approve', 'reject'], 'With the role models read the assistant card still offers Approve and Reject');
 /* The POST refuses an approval made with a reject-only token, and still records a rejection with one. */
-$tokenMeta = static fn (array $extra): array => ['synthetic-token' => ['t' => 'assistant', 'id' => 1, 'fp' => $fp('assistant'), 'uid' => 7, 'exp' => time() + 600] + $extra];
-$decidePost = static fn (string $action): array => ['action' => $action, 'subject_type' => 'assistant', 'subject_id' => '1', 'note' => 'Synthetic reason', 'review_token' => 'synthetic-token'];
+$tokenMeta = static fn (array $extra): array => ['tok-1' => ['t' => 'assistant', 'id' => 1, 'fp' => $fp('assistant'), 'uid' => 7, 'exp' => time() + 600] + $extra];
+$decidePost = static fn (string $action): array => ['action' => $action, 'subject_type' => 'assistant', 'subject_id' => '1', 'note' => 'Synthetic reason', 'review_token' => 'tok-1'];
 $r = $run([], null, $decidePost('approve'), ['mp_review_tokens' => $tokenMeta(['reject_only' => true])]);
 inbox_check($r['recorded'] === [] && ($r['flash'][0] ?? '') === 'err' && str_contains((string)($r['flash'][1] ?? ''), 'cannot be approved from that page') && $r['tokens'] === [],
     'An approval with a reject-only token records nothing, says why, and uses up the token');
