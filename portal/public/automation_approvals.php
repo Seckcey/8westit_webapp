@@ -513,6 +513,9 @@ if ($mpGuide): ?>
       $facts[] = 'It uses ' . ((string)($aCat[$aProv]['label'] ?? $aProv) !== '' ? (string)($aCat[$aProv]['label'] ?? $aProv) : 'no provider yet')
                . (((string)($aMat['model'] ?? '')) !== '' ? ', model ' . (string)$aMat['model'] : '') . '. It is ' . (ai_enabled() ? 'switched on' : 'switched off') . '.';
       $facts[] = 'This approval covers the provider, the model, the instructions the assistant is given and the kinds of script it may write. If any of them changes, a new approval is needed. Keys and addresses are not part of it and are never shown here.';
+      // Only a connection that says how its model is reached (an API key or a subscription) has this fact.
+      if (isset($aMat['tenant_ai_auth'])) $facts[] = 'The model is reached with ' . ($aMat['tenant_ai_auth'] === 'subscription' ? 'a subscription' : 'an API key') . '. This approval covers that too: a switch between an API key and a subscription needs a new approval.';
+      if (!empty($ctx['model_review_required'])) $warn[] = 'The AI connection uses a model that has not been reviewed for this assistant. It is not approved automatically, and an approval given on another model does not carry over. Approve it here before the assistant can be used on this model.';
       $after = 'The assistant still needs its own master switch, and it checks this approval every time it is asked something.';
       $tech[] = ['Instructions (first characters of their SHA-256)', substr(hash('sha256', (string)($aMat['system_prompt'] ?? '')), 0, 12) . '…'];
       $tech[] = ['Kinds of script', implode(', ', array_map('strval', (array)($aMat['script_types'] ?? [])))];

@@ -118,8 +118,9 @@ file_put_contents($root . '/lib/ai.php', <<<'PHP'
 const MP_ASSISTANT_SUBJECT_ID = 1;
 function ai_assistant_review_context(): array {
     $a = $GLOBALS['fx']['assistant'];
-    return ['ok' => true, 'kind' => 'assistant', 'id' => 1, 'subject' => ['provider' => 'example', 'model' => 'example-model-1', 'system_prompt' => 'synthetic', 'script_types' => ['powershell', 'bash']],
-            'script' => null, 'fingerprint' => (string)$a['fp'], 'subject_state' => (string)$a['state'], 'script_state' => '', 'effective_state' => (string)$a['state'], 'history' => $a['history'] ?? []];
+    return ['ok' => true, 'kind' => 'assistant', 'id' => 1, 'subject' => ['provider' => 'example', 'model' => 'example-model-1', 'system_prompt' => 'synthetic', 'script_types' => ['powershell', 'bash']] + ($a['subject'] ?? []),
+            'script' => null, 'fingerprint' => (string)$a['fp'], 'subject_state' => (string)$a['state'], 'script_state' => '', 'effective_state' => (string)$a['state'], 'history' => $a['history'] ?? []]
+        + ($a['context'] ?? []);
 }
 function ai_provider_catalog(): array { return ['example' => ['label' => 'Example AI']]; }
 function ai_enabled(): bool { return false; }
@@ -308,6 +309,18 @@ $c = $item($h, 'assistant');
 inbox_check(str_contains($c, 'It uses Example AI, model example-model-1. It is switched off.') && str_contains($c, 'To withdraw this approval, reject this version below. Approving it again changes nothing.'), 'It says what it uses, and how to withdraw an approval');
 inbox_check(preg_match('/<details class="mp-adv ap-tech"><summary>Technical details<\/summary>.*?<code>ai\.enabled<\/code>.*?<\/details>/s', $c) === 1 && !str_contains(preg_replace('/<details class="mp-adv ap-tech">.*?<\/details>/s', '', $c), 'ai.enabled'),
     'The setting name and the hash are inside "Technical details" only');
+$authFact = 'This approval covers that too: a switch between an API key and a subscription needs a new approval.';
+$modelWarn = 'The AI connection uses a model that has not been reviewed for this assistant. It is not approved automatically, and an approval given on another model does not carry over. Approve it here before the assistant can be used on this model.';
+inbox_check(!str_contains($c, $authFact) && !str_contains($c, 'has not been reviewed'), 'A connection that names no auth mode says nothing about one, and asks for no model review');
+/* A connection that says how its model is reached, on a model outside the reviewed catalog. */
+$unreviewed = $fx;
+$unreviewed['assistant'] = ['state' => 'stale', 'subject' => ['tenant_ai_auth' => 'subscription'], 'context' => ['model_review_required' => true]] + $fx['assistant'];
+$c = $item($run(['focus' => 'assistant'], $unreviewed)['html'], 'assistant');
+inbox_check(str_contains($c, '<p class="ap-fact">The model is reached with a subscription. ' . $authFact . '</p>') && str_contains($c, '<p class="ap-warn">' . $modelWarn . '</p>'),
+    'The card says the approval covers the auth mode, and that this model needs an administrator’s approval because it has not been reviewed');
+$unreviewed['assistant'] = ['subject' => ['tenant_ai_auth' => 'api_key']] + $fx['assistant'];
+$c = $item($run(['focus' => 'assistant'], $unreviewed)['html'], 'assistant');
+inbox_check(str_contains($c, 'The model is reached with an API key. ' . $authFact) && !str_contains($c, 'has not been reviewed'), 'A reviewed model on an API key names the auth mode and asks for no model review');
 $r = $run(['focus' => 'schedule-1']);
 inbox_check($tabOn($r['html']) === 'waiting' && str_contains($r['html'], '<article class="ap-card mp-focus" id="schedule-1">') && count($r['tokens']) === 4, '?focus= on a waiting item rings its card and mints nothing extra');
 $r = $run(['focus' => 'script-4', 'tab' => 'approved']);

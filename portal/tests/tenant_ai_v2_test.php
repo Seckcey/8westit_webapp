@@ -398,5 +398,128 @@ tenant_scope(1,static function()use($p,$schema):void{
             && $r['rejected_before_inference']===true && $f['lab']===[] && $f['runner']===[],
             'a '.$role.' override on the base lab ('.$baseAnswer.' with '.$override.') is refused and nothing is sent');
     }
+
+    // ── Assistant approval: version 1 fingerprints are the ones origin/main computes ──
+    $pinned=['provider'=>'openai','model'=>'gpt-6-luna','tenant_ai_effort'=>'low','system_prompt'=>'Pinned system prompt',
+        'diag_prompt'=>'Pinned diagnostic prompt','script_types'=>['powershell','bash']];
+    $legacy=array_replace($pinned,['provider'=>'anthropic','model'=>'claude-opus-4-8']);unset($legacy['tenant_ai_effort']);
+    // Computed with portal/lib/ai.php at origin/main 7d5ee532da899036f142b98dca6886110f5d149e.
+    v2_check(ai_assistant_fingerprint($pinned)==='f4765c032e3189be10eb4db4499a5422aa435e5964ec5c3a3aaf2a313ea8d4cc'
+        && ai_assistant_fingerprint($legacy)==='8b58068a4fd20bb0b654e9cf1afd5b429a2225aad7ec5c2c2a047106cc3117f7'
+        && ai_assistant_fingerprint($pinned+['tenant_ai_role_revision'=>8])==='5f5d252ea2c3ec9b5c5f5857874c10a6353e6b652b41b69930303160bad8e9c1',
+        'version 1, legacy and role-bound fingerprints are byte-identical to origin/main');
+    $byKey=ai_assistant_fingerprint($pinned+['tenant_ai_auth'=>'api_key']);$byPlan=ai_assistant_fingerprint($pinned+['tenant_ai_auth'=>'subscription']);
+    v2_check(preg_match('/\A[0-9a-f]{64}\z/D',$byKey)===1 && preg_match('/\A[0-9a-f]{64}\z/D',$byPlan)===1
+        && count(array_unique([$byKey,$byPlan,ai_assistant_fingerprint($pinned)]))===3,'version 2 material binds its auth mode into the fingerprint');
+    v2_check(ai_assistant_fingerprint($pinned+['tenant_ai_auth'=>'other'])==='' && ai_assistant_fingerprint($pinned+['tenant_ai_auth'=>null])==='',
+        'an auth mode that is not an API key or a subscription has no fingerprint');
+    v2_use('v1');
+    v2_check(array_keys(ai_assistant_material())===['provider','model','system_prompt','diag_prompt','script_types','tenant_ai_effort'],
+        'version 1 approval material has exactly the fields it always had');
+    $v1Material=ai_assistant_material();
+    v2_check(ai_assistant_role_material($v1Material)===$v1Material && ai_assistant_fingerprint($v1Material,true)===ai_assistant_fingerprint($v1Material)
+        && ai_assistant_review_context()['subject']===$v1Material,'a version 1 answer adds no auth mode to the current material, its fingerprint or the reviewed subject');
+    // The base material is the pinned S1 function; the current material adds the auth mode of a version 2 answer.
+    v2_use('luna_key');$keyBase=ai_assistant_material();$keyMaterial=ai_assistant_role_material($keyBase);$keyFp=ai_assistant_fingerprint($keyBase,true);
+    v2_use('luna_plan');$planBase=ai_assistant_material();$planMaterial=ai_assistant_role_material($planBase);$planFp=ai_assistant_fingerprint($planBase,true);
+    v2_check($keyBase===$v1Material && $planBase===$v1Material && $keyMaterial===$v1Material+['tenant_ai_auth'=>'api_key']
+        && $planMaterial===$v1Material+['tenant_ai_auth'=>'subscription'] && ai_assistant_review_context()['subject']===$planMaterial,
+        'the same model by version 2 API key and by subscription differs only in its auth mode');
+    v2_check($keyFp===ai_assistant_fingerprint($keyMaterial) && $planFp===ai_assistant_fingerprint($planMaterial)
+        && count(array_unique([$keyFp,$planFp,ai_assistant_fingerprint($v1Material)]))===3 && ai_assistant_approval_state()['fingerprint']===$planFp,
+        'every current fingerprint of a version 2 answer binds its auth mode');
+
+    // Role routing is composed only with an answer that agrees with the material, auth mode included.
+    $v1Status=['status'=>'active','revision'=>5,'provider'=>'openai','model'=>'gpt-6-luna','effort'=>'low','role_overrides'=>['reviewer']];
+    $planStatus=$v1Status+['auth'=>'subscription','model_info'=>v2_info(['rates'=>null,'rates_basis'=>'subscription'])];
+    $byKeyMaterial=$pinned+['tenant_ai_auth'=>'api_key'];
+    v2_check(ai_assistant_role_material($pinned,$v1Status)===$pinned+['tenant_ai_role_revision'=>5]
+        && ai_assistant_role_material($pinned,$planStatus)===$pinned+['tenant_ai_auth'=>'subscription','tenant_ai_role_revision'=>5]
+        && ai_assistant_role_material($byKeyMaterial,array_replace($planStatus,['auth'=>'api_key']))===$byKeyMaterial+['tenant_ai_role_revision'=>5],
+        'current material takes the auth mode of a version 2 answer, and the routing revision while roles are overridden');
+    v2_check(ai_assistant_role_material($byKeyMaterial,$planStatus)===$byKeyMaterial+['tenant_ai_role_revision'=>null]
+        && ai_assistant_fingerprint(ai_assistant_role_material($byKeyMaterial,$planStatus))===''
+        && ai_assistant_role_material($byKeyMaterial,$v1Status)===$byKeyMaterial+['tenant_ai_role_revision'=>null]
+        && ai_assistant_role_material($pinned,array_replace($planStatus,['model'=>'gpt-9-unlisted']))===$pinned+['tenant_ai_role_revision'=>null],
+        'an answer on another auth mode, of another version or for another model cannot authorize the material');
+
+    // The pure comparison alone: an approval of the pinned version 1 material, against version 2 material.
+    $history=[['id'=>7,'fingerprint'=>ai_assistant_fingerprint($pinned),'decision'=>'approved']];
+    $sol=array_replace($pinned,['model'=>'gpt-6.1-sol','tenant_ai_effort'=>'medium']);
+    v2_check(ai_assistant_prior_approval_same_behavior($history,$sol) && ai_assistant_prior_approval_same_behavior($history,$sol+['tenant_ai_auth'=>'api_key']),
+        'a version 1 approval is recognized for a reviewed model, by version 1 and by a version 2 API key');
+    v2_check(!ai_assistant_prior_approval_same_behavior($history,$sol+['tenant_ai_auth'=>'subscription'])
+        && !ai_assistant_prior_approval_same_behavior($history,array_replace($sol,['model'=>'gpt-9-unlisted'])+['tenant_ai_auth'=>'api_key'])
+        && !ai_assistant_prior_approval_same_behavior($history,array_replace($sol,['provider'=>'google','model'=>'gemini-3-pro'])+['tenant_ai_auth'=>'api_key']),
+        'it is not recognized for a subscription, nor for a version 2 model outside the catalog');
+    $history=[['id'=>8,'fingerprint'=>$byPlan,'decision'=>'approved']];
+    v2_check(ai_assistant_prior_approval_same_behavior($history,$sol+['tenant_ai_auth'=>'subscription'])
+        && !ai_assistant_prior_approval_same_behavior($history,$sol+['tenant_ai_auth'=>'api_key']) && !ai_assistant_prior_approval_same_behavior($history,$sol),
+        'a subscription approval is recognized only for a subscription');
+
+    // ── Assistant approval: activation and carry-forward need a reviewed model on both sides ──
+    $decide=static function(string $fingerprint,string $decision='approved')use($p):void{
+        $p->prepare("INSERT INTO automation_approval_decisions(tenant_id,subject_type,subject_id,fingerprint,decision,note,decided_by) VALUES(1,'assistant',1,?,?,'',5)")
+            ->execute([$fingerprint,$decision]);
+    };
+    $decisions=static fn():int=>(int)$p->query('SELECT COUNT(*) FROM automation_approval_decisions')->fetchColumn();
+    $on=static function(string $answer):array{v2_use($answer,V2_RUNNER);return ai_assistant_approval_state();};
+    $is=static fn(array $s,string $state,string $source):bool=>$s['state']===$state && $s['source']===$source
+        && ($s['ai_revision']!==null)===($source==='tenant_ai_activation') && ai_assistant_gate($s['state'])['ok']===($state==='approved');
+    $review=static function(string $answer):array{v2_use($answer,V2_RUNNER);return ai_assistant_review_context();};
+
+    // With no approval history, activation alone approves only a reviewed model.
+    foreach(['v1','v1_sol','sol_key','luna_key','claude_plan'] as $answer)
+        v2_check($is($on($answer),'approved','tenant_ai_activation'),'with no history, activation approves the reviewed model of '.$answer);
+    v2_check(!array_key_exists('model_review_required',$review('sol_key')),'a reviewed model asks for no model review');
+    foreach(['unpriced','xai','google','subscription'] as $answer){
+        $s=$on($answer);$context=$review($answer);
+        v2_check($is($s,'unreviewed','approval_history') && $context['effective_state']==='unreviewed' && ($context['model_review_required']??null)===true
+            && str_contains($context['explanation'],'has not been reviewed') && str_contains(ai_assistant_gate($s['state'])['error'],'An administrator must approve'),
+            'with no history, a model outside the catalog ('.$answer.') is not approved by activation and waits for an administrator');
+    }
+    v2_check($decisions()===0,'activation and refusal fabricate no decision rows');
+
+    // An administrator approved the Assistant on a reviewed model by API key (a version 1 fingerprint).
+    $decide($on('v1')['fingerprint']);
+    v2_check($is($on('v1'),'approved','approval_history'),'a recorded approval covers its exact configuration');
+    v2_check($is($on('v1_sol'),'approved','tenant_ai_activation'),'between two version 1 answers the approval carries as it always did');
+    foreach(['sol_key','luna_key'] as $answer)
+        v2_check($is($on($answer),'approved','tenant_ai_activation'),'the approval carries to a reviewed model on a version 2 API key ('.$answer.')');
+    foreach(['unpriced','google','xai'] as $answer){
+        $s=$on($answer);$context=$review($answer);
+        v2_check($is($s,'stale','approval_history') && ($context['model_review_required']??null)===true && str_contains($context['explanation'],'does not carry over'),
+            'the approval does not carry to a model outside the catalog ('.$answer.'): an administrator reviews it');
+    }
+    foreach(['luna_plan','claude_plan'] as $answer){
+        $s=$on($answer);
+        v2_check($is($s,'stale','approval_history') && !array_key_exists('model_review_required',$review($answer)),
+            'an approval made on an API key does not carry to a subscription, even on a reviewed model ('.$answer.')');
+    }
+    v2_check($is($on('subscription'),'stale','approval_history'),'nor to a subscription model outside the catalog');
+
+    // An administrator approved the Assistant on a model outside the catalog.
+    $p->exec('DELETE FROM automation_approval_decisions');
+    $decide($on('xai')['fingerprint']);
+    v2_check($is($on('xai'),'approved','approval_history'),'an administrator can approve the Assistant on a model outside the catalog');
+    foreach(['xai_other','google','sol_key','v1'] as $answer)
+        v2_check($is($on($answer),'stale','approval_history'),'that approval never carries to another model ('.$answer.')');
+
+    // An administrator approved the Assistant on a reviewed model by subscription.
+    $p->exec('DELETE FROM automation_approval_decisions');
+    $decide($on('claude_plan')['fingerprint']);
+    v2_check($is($on('claude_plan'),'approved','approval_history') && $is($on('sonnet_plan'),'approved','tenant_ai_activation'),
+        'a subscription approval carries to another reviewed model on a subscription');
+    v2_check($is($on('v1_opus'),'stale','approval_history') && $is($on('subscription'),'stale','approval_history'),
+        'a subscription approval carries neither to the same model on an API key nor to a subscription model outside the catalog');
+
+    // An administrator approved the Assistant on a reviewed model by a version 2 API key.
+    $p->exec('DELETE FROM automation_approval_decisions');
+    $decide($on('luna_key')['fingerprint']);
+    v2_check($is($on('sol_key'),'approved','tenant_ai_activation') && $is($on('luna_plan'),'stale','approval_history'),
+        'on version 2 the approval carries to a reviewed model on the same auth mode, and moving the same model to a subscription makes it stale');
+    $decide($on('luna_key')['fingerprint'],'rejected');
+    v2_check(!$is($on('sol_key'),'approved','tenant_ai_activation') && $on('sol_key')['state']==='stale' && $decisions()===2,
+        'a later rejection is never carried forward as an approval, and no decision row was fabricated');
 });
 echo $checks." tenant AI version 2 host checks passed.\n";

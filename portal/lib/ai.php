@@ -913,6 +913,12 @@ function ai_assistant_fingerprint(array $m, bool $current = false): string
         ['script_types', implode(',', array_map('strval', $types))],
     ];
     if (array_key_exists('tenant_ai_effort', $m)) $fields[] = ['tenant_ai_effort', (string)$m['tenant_ai_effort']];
+    // Only version 2 material names its auth mode. Version 1 material has no such field, so its
+    // fingerprint is the one it always was.
+    if (array_key_exists('tenant_ai_auth', $m)) {
+        if (!in_array($m['tenant_ai_auth'], WESTY_TENANT_AI_AUTH_MODES, true)) return '';
+        $fields[] = ['tenant_ai_auth', $m['tenant_ai_auth']];
+    }
     if (array_key_exists('tenant_ai_role_revision',$m)) {
         if (!is_int($m['tenant_ai_role_revision'])) return '';
         $fields[] = ['tenant_ai_role_revision', (string)$m['tenant_ai_role_revision']];
@@ -920,16 +926,32 @@ function ai_assistant_fingerprint(array $m, bool $current = false): string
     return mp_approval_canon($fields);
 }
 
+/** A provider and model in the reviewed (frozen) catalog. A version 1 answer can name no other; a version 2
+ * answer can name any model its lab lists. */
+function ai_assistant_reviewed_model(mixed $provider, mixed $model): bool
+{
+    return is_string($provider) && is_string($model) && isset(westy_tenant_ai_catalog()[$provider]['models'][$model]);
+}
+
 /** Compose current role routing with the pinned S1 base material. Historical fingerprint comparisons
- * remain pure. A conflicting signed base snapshot cannot authorize a different configuration. */
+ * remain pure. A conflicting signed base snapshot cannot authorize a different configuration.
+ * A version 2 answer (it carries model_info) also adds its auth mode here: an API key calls the model
+ * directly and a subscription runs it inside the lab's own client, so how the model is reached is
+ * approval-bound. A version 1 answer adds nothing, so its material and fingerprint are unchanged.
+ * Every current fingerprint is taken through this function; the base material alone names no auth mode. */
 function ai_assistant_role_material(array $material, ?array $status = null): array
 {
     if (!array_key_exists('tenant_ai_effort',$material)) return $material;
     $status ??= ai_tenant_context();
+    $v2 = array_key_exists('model_info',$status);
+    $auth = $v2 ? ($status['auth']??null) : null;
     if (($status['status']??null)!=='active' || $status['provider']!==$material['provider']
-        || $status['model']!==$material['model'] || $status['effort']!==$material['tenant_ai_effort']) {
+        || $status['model']!==$material['model'] || $status['effort']!==$material['tenant_ai_effort']
+        // Material that already names an auth mode must name this answer's.
+        || (array_key_exists('tenant_ai_auth',$material) && $material['tenant_ai_auth']!==$auth)) {
         return $material + ['tenant_ai_role_revision'=>null];
     }
+    if ($v2) $material['tenant_ai_auth'] = $auth;
     return empty($status['role_overrides']) ? $material : $material + ['tenant_ai_role_revision'=>$status['revision']];
 }
 
@@ -968,6 +990,12 @@ function ai_assistant_gate(string $approvalState): array
  * Legacy rows contain hashes, not material snapshots. Reconstructing their exact hash
  * with CURRENT prompts/workflows/types preserves those approvals without guessing
  * unknown custom models or treating arbitrary stale history as consent.
+ *
+ * Version 2 material (it names its auth mode) can name any model a lab lists, so BOTH sides
+ * must be reviewed: the current model must be in the reviewed catalog as well, and the route
+ * must be the same. A version 1 or legacy approval was always made on an API key, so it carries
+ * only to an API key; an approval made on a subscription carries only to a subscription.
+ * Version 1 material is compared exactly as it always was.
  */
 function ai_assistant_prior_approval_same_behavior(array $decisions, array $material): bool
 {
@@ -982,23 +1010,34 @@ function ai_assistant_prior_approval_same_behavior(array $decisions, array $mate
         if ($latest === null || (int)$decision['id'] > (int)$latest['id']) $latest = $decision;
     }
     if ($latest === null || $latest['decision'] !== 'approved') return false;
+    $v2 = array_key_exists('tenant_ai_auth', $material);
+    if ($v2 && !ai_assistant_reviewed_model($material['provider'] ?? null, $material['model'] ?? null)) return false;
+    // Fingerprints with no auth field (version 1 and legacy) were approved on an API key.
+    $apiKey = !$v2 || $material['tenant_ai_auth'] === 'api_key';
     $matches = static fn(array $candidate): bool => hash_equals($latest['fingerprint'], ai_assistant_fingerprint($candidate));
     foreach (westy_tenant_ai_catalog() as $provider => $entry) {
         foreach ($entry['models'] as $model => $details) {
             foreach ($details['efforts'] as $effort) {
+                // Version 2 material keeps its own auth mode here: an earlier version 2 approval on the same route.
                 $candidate = array_replace($material, ['provider'=>$provider, 'model'=>$model, 'tenant_ai_effort'=>$effort]);
                 if ($matches($candidate)) return true;
+                if ($v2 && $apiKey) {
+                    unset($candidate['tenant_ai_auth']);
+                    if ($matches($candidate)) return true;
+                }
             }
+            if (!$apiKey) continue;
             // The original legacy fingerprint did not contain an effort field.
             $candidate = array_replace($material, ['provider'=>$provider, 'model'=>$model]);
-            unset($candidate['tenant_ai_effort']);
+            unset($candidate['tenant_ai_effort'], $candidate['tenant_ai_auth']);
             if ($matches($candidate)) return true;
         }
     }
+    if (!$apiKey) return false;
     foreach (ai_legacy_catalog(false) as $provider => $entry) {
         foreach ($entry['models'] as $model) {
             $candidate = array_replace($material, ['provider'=>$provider, 'model'=>$model['id']]);
-            unset($candidate['tenant_ai_effort']);
+            unset($candidate['tenant_ai_effort'], $candidate['tenant_ai_auth']);
             if ($matches($candidate)) return true;
         }
     }
@@ -1010,6 +1049,8 @@ function ai_assistant_prior_approval_same_behavior(array $decisions, array $mate
  * carries forward a proven positive review across only a known model/effort change.
  * Current and latest historical denials, malformed/unreadable history and changed
  * non-provider behavior retain their gate. No approval/audit rows are fabricated.
+ * Neither path approves a version 2 answer whose model is outside the reviewed catalog,
+ * and neither carries an approval across a switch between an API key and a subscription.
  */
 function ai_assistant_resolve_decisions(?array $decisions, string $fingerprint, ?array &$activation = null): string
 {
@@ -1024,6 +1065,11 @@ function ai_assistant_resolve_decisions(?array $decisions, string $fingerprint, 
         if (!function_exists('westy_policy_read') || westy_policy_read(db()) === null) return $state;
         $context = ai_tenant_context();
         if (($context['status'] ?? '') !== 'active' || !is_int($context['revision'] ?? null) || $context['revision'] < 1) return $state;
+        // A version 2 answer (it carries model_info) can name any model its lab lists. Central activation
+        // approves, and an earlier approval carries to, only a model in the reviewed catalog. Any other
+        // model keeps its plain state until an administrator approves the Assistant on that model.
+        if (array_key_exists('model_info', $context)
+            && !ai_assistant_reviewed_model($context['provider'] ?? null, $context['model'] ?? null)) return $state;
         if (!$initial) {
             $material = ai_assistant_role_material(ai_assistant_material(), $context);
             if (!hash_equals($fingerprint, ai_assistant_fingerprint($material))
@@ -1061,11 +1107,18 @@ function ai_assistant_review_context(): array
     $fp       = ai_assistant_fingerprint($material);
     $dec      = automation_approval_decisions_for('assistant', MP_ASSISTANT_SUBJECT_ID);
     $state    = ai_assistant_resolve_decisions($dec, $fp, $activation);
+    // Version 2 only: the connection names a model outside the reviewed catalog, so neither activation
+    // nor an earlier approval covers it and an administrator has to approve the Assistant on this model.
+    $modelReview = in_array($state, [MP_APPROVAL_UNREVIEWED, MP_APPROVAL_STALE], true) && array_key_exists('tenant_ai_auth', $material)
+        && !ai_assistant_reviewed_model($material['provider'], $material['model']);
     return ['ok' => ($fp !== ''), 'kind' => 'assistant', 'id' => MP_ASSISTANT_SUBJECT_ID,
             'subject' => $material, 'script' => null, 'fingerprint' => $fp,
             'subject_state' => $state, 'script_state' => '', 'effective_state' => $state, 'history' => $dec,
             'source' => $activation['source'] ?? 'approval_history', 'ai_revision' => $activation['revision'] ?? null,
-            'explanation' => $activation ? 'Enabled by your MSP’s active AI connection. Your Westy restrictions and action approval requirements still apply.' : 'Uses the recorded approval history for this configuration.'];
+            'explanation' => $activation ? 'Enabled by your MSP’s active AI connection. Your Westy restrictions and action approval requirements still apply.'
+                : ($modelReview ? 'Your MSP’s AI connection uses a model that has not been reviewed for the Assistant. It is not approved automatically, and an approval made on another model does not carry over. An administrator must approve the Assistant on this model.'
+                    : 'Uses the recorded approval history for this configuration.')]
+        + ($modelReview ? ['model_review_required' => true] : []);
 }
 
 /**
