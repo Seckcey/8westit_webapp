@@ -355,6 +355,10 @@ function westy_runbooks_review(PDO $pdo, int $tenantId, int $limit = 3): array
     require_once __DIR__.'/ai.php';
     require_once __DIR__.'/ai_staff.php';
     $selection = ai_resolve_selection([], 'reviewer');
+    // This path never reads the Assistant gate. A reviewer on a model outside the reviewed catalog, or on a
+    // subscription, reviews only while an administrator's approval of the Assistant's current configuration
+    // is in force. Otherwise the drafts wait for a reviewer, exactly as with no independent reviewer.
+    if (!ai_assistant_selection_cleared($selection, $pdo)) $selection = ['_tenant_ai_status'=>'unavailable'];
     foreach ($ids as $id) {
         [$status,$attempted] = westy_runbook_review_one($pdo, $tenantId, (int)$id, $selection);
         if ($status === null) continue;

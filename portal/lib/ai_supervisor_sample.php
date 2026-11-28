@@ -30,6 +30,9 @@ function ai_supervisor_sample_result(PDO $pdo,array $w,array $entries,array $sel
     if(strlen($wire)>48000)return ['sample_unavailable','input_too_large'];
     $schema=['type'=>'object','additionalProperties'=>false,'required'=>['finding','reason'],'properties'=>[
         'finding'=>['type'=>'string','enum'=>['consistent','needs_person']],'reason'=>['type'=>'string','maxLength'=>1600]]];
+    // This path never reads the Assistant gate. A model outside the reviewed catalog, or a subscription, is
+    // sampled only while an administrator's approval of the Assistant's current configuration is in force.
+    if(!ai_assistant_selection_cleared($selection,$pdo))return ['sample_unavailable','model_not_approved'];
     $response=ai_staff_complete($pdo,'supervisor',AI_SUPERVISOR_SAMPLE_PROMPT,$wire,$schema,$selection);
     if(($response['ok']??false)!==true){
         $code=$response['ai_staff_refusal']??null;
