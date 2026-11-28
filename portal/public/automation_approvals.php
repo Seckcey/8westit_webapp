@@ -89,6 +89,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             // No valid review token for THIS admin + item, or it expired / was already used: the administrator
             // must reload and consciously review the current revision before a decision is bound to it.
             $_SESSION['mp_flash'] = ['err', 'Please reload this page and review the current revision before deciding — your review session expired, did not match this item, or was already used.'];
+        } elseif ($want === 'approved' && !empty($tmeta['reject_only'])) {
+            // The card this token came from could not show the AI staff roles' models, so it offered no
+            // approval: an approval covers those models. A rejection from it is still allowed.
+            $_SESSION['mp_flash'] = ['err', 'This set-up was shown without the models used by AI staff roles, so it cannot be approved from that page. Reload this page and review it before you approve it.'];
         } else {
             // The inserted fingerprint is recomputed server-side inside the recorder (the assistant's from
             // its current non-secret material — it has no DB row to lock); the token's server-stored expected
@@ -344,11 +348,17 @@ $historyUi = static function (array $ctx) use ($badge): string {
 $decisionUi = static function (array $ctx, string $token, bool $open = false) use ($csrf, $historyUi): string {
     $kind = (string)$ctx['kind'];
     $id   = (int)$ctx['id'];
+    // An assistant whose AI staff role models could not be read can be rejected, never approved: an
+    // approval covers those models. Its token is marked the same way, and the POST refuses an approval.
+    $rejectOnly = $kind === 'assistant' && !empty($ctx['roles_unavailable']);
     ob_start(); ?>
     <?php if ($token === ''): ?>
     <p class="ap-note">This item cannot be decided right now: its current version could not be checked. Correct it, then reload this page.</p>
     <?php else: ?>
     <div class="ap-decide">
+      <?php if ($rejectOnly): ?>
+      <p class="ap-note">This set-up cannot be approved until the models used by AI staff roles can be read. Reload this page to approve it.</p>
+      <?php else: ?>
       <form method="post" class="ap-approve">
         <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
         <input type="hidden" name="review_token" value="<?= e($token) ?>">
@@ -358,6 +368,7 @@ $decisionUi = static function (array $ctx, string $token, bool $open = false) us
         <label>Note (optional)<input name="note" maxlength="500" placeholder="Anything the next reviewer should know"></label>
         <button class="btn-sm btn-primary<?= $open ? ' mp-btn-highlight' : '' ?>">Approve this version</button>
       </form>
+      <?php endif; ?>
       <details class="ap-reject">
         <summary class="btn-sm btn-danger">Reject</summary>
         <form method="post">
@@ -390,7 +401,9 @@ $issueReviewToken = static function (array $ctx) use ($user, $nowTs, $MP_REVIEW_
     }
     $tok = bin2hex(random_bytes(32));
     $_SESSION['mp_review_tokens'][$tok] = ['t' => (string)$ctx['kind'], 'id' => (int)$ctx['id'], 'fp' => $fp,
-                                           'uid' => (int)$user['id'], 'exp' => $nowTs + $MP_REVIEW_TTL];
+                                           'uid' => (int)$user['id'], 'exp' => $nowTs + $MP_REVIEW_TTL]
+        // A card that could not show the AI staff roles' models offers only a rejection (see $decisionUi).
+        + ((string)$ctx['kind'] === 'assistant' && !empty($ctx['roles_unavailable']) ? ['reject_only' => true] : []);
     return $tok;
 };
 
@@ -526,7 +539,7 @@ if ($mpGuide): ?>
                    . (($aRole['reviewed'] ?? null) === true ? '' : ' This model has not been reviewed for this assistant.');
       }
       if ($aRoles) $facts[] = 'This approval covers the role models listed here too. While a role has its own model, any change to the AI connection needs a new approval.';
-      if (!empty($ctx['roles_unavailable'])) $warn[] = 'One or more roles use their own model, but those models could not be read just now, so they are not listed here. Reload this page before you decide.';
+      if (!empty($ctx['roles_unavailable'])) $warn[] = 'One or more roles use their own model, but those models could not be read just now, so they are not listed here. Reload this page before you approve it.';
       // Why this version is approved without a decision, or why it cannot be: said once, by the review context.
       $aWhy = is_string($ctx['explanation'] ?? null) ? trim($ctx['explanation']) : '';
       if ($aWhy !== '') { if (!empty($ctx['review_holds'])) $warn[] = $aWhy; else $facts[] = $aWhy; }

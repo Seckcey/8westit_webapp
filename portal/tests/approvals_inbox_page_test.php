@@ -124,7 +124,8 @@ function ai_assistant_review_context(): array {
 }
 function ai_provider_catalog(): array { return ['example' => ['label' => 'Example AI']]; }
 function ai_enabled(): bool { return false; }
-function ai_assistant_record_decision(...$args): array { throw new LogicException('This test never posts a decision'); }
+// Only the assistant's POST reaches the recorder in this test; it records what it was asked and changes nothing.
+function ai_assistant_record_decision(...$args): array { $GLOBALS['recorded'][] = $args; return ['ok' => true, 'state' => $args[0], 'effective_state' => $args[0]]; }
 PHP);
 file_put_contents($root . '/lib/guide.php', <<<'PHP'
 <?php
@@ -140,10 +141,10 @@ $GLOBALS['fx'] = $input['fx']; $GLOBALS['context_calls'] = []; $GLOBALS['title']
 foreach (['script', 'schedule', 'automation'] as $k) {   // JSON turns integer keys into strings and back
     $GLOBALS['fx'][$k] = array_combine(array_map('intval', array_keys($GLOBALS['fx'][$k])), array_values($GLOBALS['fx'][$k])) ?: [];
 }
-$_GET = $input['get']; $_POST = $input['post'] ?? []; $_SERVER['REQUEST_METHOD'] = $_POST ? 'POST' : 'GET'; $_SESSION = [];
+$_GET = $input['get']; $_POST = $input['post'] ?? []; $_SERVER['REQUEST_METHOD'] = $_POST ? 'POST' : 'GET'; $_SESSION = $input['session'] ?? [];
 register_shutdown_function(static function (): void {
     echo "\n__TEST_STATE__" . json_encode(['title' => $GLOBALS['title'], 'tokens' => $_SESSION['mp_review_tokens'] ?? [], 'context_calls' => $GLOBALS['context_calls'],
-        'save' => $GLOBALS['save'] ?? null]);
+        'save' => $GLOBALS['save'] ?? null, 'flash' => $_SESSION['mp_flash'] ?? null, 'recorded' => $GLOBALS['recorded'] ?? []]);
 });
 require __DIR__ . '/public/automation_approvals.php';
 PHP);
@@ -175,8 +176,8 @@ $fx = [
     ],
 ];
 /** @param array<string,mixed> $get */
-$run = static function (array $get = [], ?array $fixture = null, array $post = []) use ($root, $fx): array {
-    $arg = json_encode(['get' => $get, 'fx' => $fixture ?? $fx, 'post' => $post], JSON_THROW_ON_ERROR);
+$run = static function (array $get = [], ?array $fixture = null, array $post = [], array $session = []) use ($root, $fx): array {
+    $arg = json_encode(['get' => $get, 'fx' => $fixture ?? $fx, 'post' => $post, 'session' => $session], JSON_THROW_ON_ERROR);
     $pipes = [];
     $proc = proc_open([PHP_BINARY, $root . '/run.php'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
     if (!is_resource($proc)) throw new RuntimeException('Child process unavailable');
@@ -351,8 +352,28 @@ inbox_check(substr_count($c, 'This model has not been reviewed for this assistan
     'Only that role is marked; the card says the approval covers the role models, and why this version needs an approval');
 $unreviewed['assistant'] = ['state' => 'unreviewed', 'context' => ['roles_unavailable' => true]] + $fx['assistant'];
 $c = $item($run(['focus' => 'assistant'], $unreviewed)['html'], 'assistant');
-inbox_check(str_contains($c, '<p class="ap-warn">One or more roles use their own model, but those models could not be read just now, so they are not listed here. Reload this page before you decide.</p>')
+inbox_check(str_contains($c, '<p class="ap-warn">One or more roles use their own model, but those models could not be read just now, so they are not listed here. Reload this page before you approve it.</p>')
     && !str_contains($c, 'uses its own model:') && !str_contains($c, $rolesFact), 'When the role models cannot be read the card says so instead of listing none');
+$r = $run(['focus' => 'assistant'], $unreviewed);
+$mine = array_values(array_filter($forms($r['html']), static fn (array $x): bool => $x['type'] === 'assistant'));
+$c = $item($r['html'], 'assistant');
+inbox_check(array_column($mine, 'action') === ['reject'] && !str_contains($c, 'Approve this version') && !str_contains($c, 'value="approve"')
+    && str_contains($c, '<p class="ap-note">This set-up cannot be approved until the models used by AI staff roles can be read. Reload this page to approve it.</p>')
+    && ($r['tokens'][$mine[0]['token']]['reject_only'] ?? null) === true,
+    'While the role models cannot be read the card offers only a rejection, and its token is marked reject-only');
+$plainToken = array_values(array_filter($forms($run(['focus' => 'assistant'], ['assistant' => ['state' => 'unreviewed'] + $fx['assistant']] + $fx)['html']), static fn (array $x): bool => $x['type'] === 'assistant'));
+inbox_check(array_column($plainToken, 'action') === ['approve', 'reject'], 'With the role models read the assistant card still offers Approve and Reject');
+/* The POST refuses an approval made with a reject-only token, and still records a rejection with one. */
+$tokenMeta = static fn (array $extra): array => ['synthetic-token' => ['t' => 'assistant', 'id' => 1, 'fp' => $fp('assistant'), 'uid' => 7, 'exp' => time() + 600] + $extra];
+$decidePost = static fn (string $action): array => ['action' => $action, 'subject_type' => 'assistant', 'subject_id' => '1', 'note' => 'Synthetic reason', 'review_token' => 'synthetic-token'];
+$r = $run([], null, $decidePost('approve'), ['mp_review_tokens' => $tokenMeta(['reject_only' => true])]);
+inbox_check($r['recorded'] === [] && ($r['flash'][0] ?? '') === 'err' && str_contains((string)($r['flash'][1] ?? ''), 'cannot be approved from that page') && $r['tokens'] === [],
+    'An approval with a reject-only token records nothing, says why, and uses up the token');
+$r = $run([], null, $decidePost('reject'), ['mp_review_tokens' => $tokenMeta(['reject_only' => true])]);
+inbox_check(count($r['recorded']) === 1 && $r['recorded'][0][0] === 'rejected' && $r['recorded'][0][3] === $fp('assistant') && ($r['flash'][0] ?? '') === 'ok',
+    'A rejection with a reject-only token is recorded for the reviewed fingerprint');
+$r = $run([], null, $decidePost('approve'), ['mp_review_tokens' => $tokenMeta([])]);
+inbox_check(count($r['recorded']) === 1 && $r['recorded'][0][0] === 'approved' && ($r['flash'][0] ?? '') === 'ok', 'An approval with an ordinary token reaches the recorder');
 $r = $run(['focus' => 'schedule-1']);
 inbox_check($tabOn($r['html']) === 'waiting' && str_contains($r['html'], '<article class="ap-card mp-focus" id="schedule-1">') && count($r['tokens']) === 4, '?focus= on a waiting item rings its card and mints nothing extra');
 $r = $run(['focus' => 'script-4', 'tab' => 'approved']);
