@@ -82,9 +82,10 @@ function v2_use(string $answer,?array $runner=null):void
     // `roles` maps a role to the answer its override uses, in the order of WESTY_TENANT_AI_ROLES.
     // `pinned` answers a base status request that names its expected revision (the re-check after a comparison).
     // `role_down` is a role 8 West ID cannot answer for, and `role_revision` the revision its role answers carry.
-    // `requests` lists every request as [action, role].
+    // `role_fail` maps a role to how many of its next requests fail, and `bump_at` is the request (counted
+    // from 1) from which every answer carries the next revision. `requests` lists every request as [action, role].
     $GLOBALS['v2']=['answer'=>$answer,'revision'=>($GLOBALS['v2']['revision']??10)+1,'lab'=>[],'runner'=>[],'usage'=>true,'resolve'=>null,'roles'=>[],
-        'pinned'=>null,'role_down'=>null,'role_revision'=>null,'requests'=>[],'data'=>['decision'=>'ordinary']];
+        'pinned'=>null,'role_down'=>null,'role_fail'=>[],'bump_at'=>null,'role_revision'=>null,'requests'=>[],'data'=>['decision'=>'ordinary']];
     $GLOBALS['CONFIG']['tenant_ai']=['enabled'=>true,'service_secret'=>str_repeat('a',64)]+($runner===null?[]:['runner'=>$runner]);
     $GLOBALS['CONFIG']['ai']=['enabled'=>true,'max_tokens'=>8000,'rate_limit'=>20];
 }
@@ -99,7 +100,9 @@ function v2_id_http(array $headers,string $body):array
     if($request['version']!==1)throw new LogicException('The request format must not change');
     $role=$request['role']??null;$override=$role!==null&&isset($f['roles'][$role]);
     $f['requests'][]=[$request['action'],$role];
+    if($f['bump_at']!==null&&count($f['requests'])===$f['bump_at'])++$f['revision'];
     if($role!==null&&$role===$f['role_down'])return ['status'=>503,'body'=>'','signature'=>''];
+    if($role!==null&&($f['role_fail'][$role]??0)>0){--$f['role_fail'][$role];return ['status'=>503,'body'=>'','signature'=>''];}
     $name=$override?$f['roles'][$role]:($request['action']==='resolve'&&$f['resolve']!==null?$f['resolve']:$f['answer']);
     if($role===null&&$request['action']==='status'&&$request['expected_revision']!==null&&$f['pinned']!==null)$name=$f['pinned'];
     $answer=v2_answers()[$name];$key=$answer['key']??null;$runner=$answer['runner']??null;unset($answer['key'],$answer['runner']);
@@ -456,8 +459,9 @@ tenant_scope(1,static function()use($p,$schema):void{
     // The pure comparison alone: an approval of the pinned version 1 material, against version 2 material.
     $history=[['id'=>7,'fingerprint'=>ai_assistant_fingerprint($pinned),'decision'=>'approved']];
     $sol=array_replace($pinned,['model'=>'gpt-6.1-sol','tenant_ai_effort'=>'medium']);
-    v2_check(ai_assistant_prior_approval_same_behavior($history,$sol) && ai_assistant_prior_approval_same_behavior($history,$sol+['tenant_ai_auth'=>'api_key']),
-        'a version 1 approval is recognized for a reviewed model, by version 1 and by a version 2 API key');
+    v2_check(ai_assistant_prior_approval_same_behavior($history,$sol) && ai_assistant_prior_approval_same_behavior($history,$sol+['tenant_ai_auth'=>'api_key'])
+        && ai_assistant_prior_approval_same_behavior($history,array_replace($sol,['provider'=>'anthropic','model'=>'claude-opus-5-5'])+['tenant_ai_auth'=>'api_key']),
+        'a version 1 approval is recognized for a reviewed model, by version 1 and by a version 2 API key, of any lab as on main');
     v2_check(!ai_assistant_prior_approval_same_behavior($history,$sol+['tenant_ai_auth'=>'subscription'])
         && !ai_assistant_prior_approval_same_behavior($history,array_replace($sol,['model'=>'gpt-9-unlisted'])+['tenant_ai_auth'=>'api_key'])
         && !ai_assistant_prior_approval_same_behavior($history,array_replace($sol,['provider'=>'google','model'=>'gemini-3-pro'])+['tenant_ai_auth'=>'api_key']),
@@ -474,6 +478,8 @@ tenant_scope(1,static function()use($p,$schema):void{
     v2_check(ai_assistant_prior_approval_same_behavior($history,$sol+['tenant_ai_auth'=>'subscription'])
         && !ai_assistant_prior_approval_same_behavior($history,$sol+['tenant_ai_auth'=>'api_key']) && !ai_assistant_prior_approval_same_behavior($history,$sol),
         'a subscription approval is recognized only for a subscription');
+    v2_check(!ai_assistant_prior_approval_same_behavior($history,array_replace($sol,['provider'=>'anthropic','model'=>'claude-opus-5-5'])+['tenant_ai_auth'=>'subscription']),
+        'a subscription approval made with one lab is not recognized for another lab’s subscription');
 
     // ── Assistant approval: activation and carry-forward need a reviewed model on both sides ──
     $decide=static function(string $fingerprint,string $decision='approved')use($p):void{
@@ -544,6 +550,8 @@ tenant_scope(1,static function()use($p,$schema):void{
         'one approval by an administrator covers a subscription, and it carries to another reviewed model on a subscription');
     v2_check($is($on('v1_opus'),'stale','approval_history') && $is($on('subscription'),'stale','approval_history'),
         'a subscription approval carries neither to the same model on an API key nor to a subscription model outside the catalog');
+    v2_check($is($on('luna_plan'),'stale','approval_history'),
+        'nor to a reviewed model on another lab’s subscription: an Anthropic plan approval does not cover an OpenAI plan');
 
     // An administrator approved the Assistant on a reviewed model by a version 2 API key.
     $p->exec('DELETE FROM automation_approval_decisions');
@@ -601,12 +609,20 @@ tenant_scope(1,static function()use($p,$schema):void{
         'model_label'=>'Synthetic model','auth'=>'api_key','reviewed'=>false] && $context['roles'][0]['reviewed']===true,
         'the card marks only the role whose model has not been reviewed');
     // A role on a subscription is never approved by activation alone, even on a reviewed model.
-    foreach([['v1',['reviewer'=>'claude_plan']],['luna_key',['supervisor'=>'sonnet_plan']]] as [$base,$roles]){
+    foreach([['v1',['reviewer'=>'claude_plan'],'Reviewer'],['luna_key',['supervisor'=>'sonnet_plan'],'Supervisor']] as [$base,$roles,$label]){
         $s=$with($base,$roles);$context=$card($base,$roles);
         v2_check($is($s,'unreviewed','approval_history') && $context['review_holds']===['subscription'] && !array_key_exists('model_review_required',$context)
-            && array_column($context['roles'],'auth')===['subscription'] && array_column($context['roles'],'reviewed')===[true],
-            'with no history, '.$base.' with '.$names($roles).' is not approved by activation: a role is on a subscription');
+            && array_column($context['roles'],'auth')===['subscription'] && array_column($context['roles'],'reviewed')===[true]
+            && str_contains($context['explanation'],'The '.$label.' role reaches its model with a subscription, which is never approved automatically.')
+            && !str_contains($context['explanation'],'Your MSP’s AI connection reaches'),
+            'with no history, '.$base.' with '.$names($roles).' is not approved by activation: the card names the role on a subscription, not the connection');
     }
+    $context=$card('v1',['reviewer'=>'claude_plan','supervisor'=>'sonnet_plan']);
+    v2_check(str_contains($context['explanation'],'The Reviewer and Supervisor roles reach their models with a subscription')
+        && !str_contains($context['explanation'],'Your MSP’s AI connection reaches'),'two roles on a subscription are named together');
+    $context=$card('claude_plan',['reviewer'=>'luna_plan']);
+    v2_check($context['review_holds']===['subscription'] && str_contains($context['explanation'],'Your MSP’s AI connection reaches a model with a subscription')
+        && str_contains($context['explanation'],'The Reviewer role reaches its model with a subscription'),'a subscription base and a role on a subscription are both named');
     // A role that cannot be read fails closed: 8 West ID is down for it, answers at another revision, or refuses the override.
     foreach([['role_down','reviewer'],['role_revision',999]] as [$fault,$value]){
         v2_use('v1',V2_RUNNER);$f['roles']=['reviewer'=>'v1_opus'];$f[$fault]=$value;
@@ -641,7 +657,9 @@ tenant_scope(1,static function()use($p,$schema):void{
     v2_check($is(ai_assistant_approval_state(),'stale','approval_history') && !array_key_exists('review_holds',ai_assistant_review_context()),
         'nor when the role moves to a reviewed model: the routing revision is part of the approval, as on main');
 
-    // A carried approval is held the same way. 8 West ID never repeats a revision; the fixture does, to reach the comparison.
+    // A carried approval is held the same way. 8 West ID never repeats a revision; the fixture does, to reach the
+    // comparison, so it also forgets the role models this process kept for that revision each time it changes them.
+    $forget=static function():void{$memo=&ai_assistant_role_memo();$memo=[];};
     $p->exec('DELETE FROM automation_approval_decisions');
     v2_use('v1',V2_RUNNER);$f['roles']=['reviewer'=>'v1_opus'];$revision=$f['revision'];
     $decide(ai_assistant_approval_state()['fingerprint']);
@@ -649,11 +667,53 @@ tenant_scope(1,static function()use($p,$schema):void{
     v2_check($is(ai_assistant_approval_state(),'approved','tenant_ai_activation'),
         'at one routing revision an approval carries between two reviewed base models while the role is on a reviewed model');
     foreach(['a model outside the catalog'=>'xai_other','a subscription'=>'claude_plan'] as $kind=>$answer){
-        $f['roles']=['reviewer'=>$answer];
+        $f['roles']=['reviewer'=>$answer];$forget();
         v2_check($is(ai_assistant_approval_state(),'stale','approval_history'),'it does not carry while the role is on '.$kind);
     }
-    $f['roles']=['reviewer'=>'v1_opus'];$f['role_down']='reviewer';
+    $f['roles']=['reviewer'=>'v1_opus'];$f['role_down']='reviewer';$forget();
     v2_check($is(ai_assistant_approval_state(),'stale','approval_history'),'nor while the role cannot be read');
+
+    // ── Role reads: a success is kept for this process at its revision, a failure is not, and a failure is retried once ──
+    $p->exec('DELETE FROM automation_approval_decisions');
+    $both=['reviewer'=>'v1_opus','supervisor'=>'sonnet_key'];
+    v2_use('v1',V2_RUNNER);$f['roles']=$both;
+    $first=ai_assistant_approval_state();$made=$f['requests'];$f['requests']=[];
+    $second=ai_assistant_approval_state();
+    v2_check($is($first,'approved','tenant_ai_activation') && $made===$reads($both) && $second===$first && $f['requests']===array_fill(0,3,['status',null]),
+        'a second gate read at the same routing revision makes no role request and gives the same answer');
+    ++$f['revision'];$f['requests']=[];
+    $third=ai_assistant_approval_state();
+    v2_check($is($third,'approved','tenant_ai_activation') && $third['ai_revision']===$f['revision'] && $f['requests']===$reads($both),
+        'a new routing revision reads every role again');
+    v2_use('v1',V2_RUNNER);$f['roles']=['reviewer'=>'v1_opus'];$f['role_down']='reviewer';
+    $down=ai_assistant_approval_state();$made=$f['requests'];
+    $f['role_down']=null;$f['requests']=[];
+    $up=ai_assistant_approval_state();
+    v2_check($is($down,'unreviewed','approval_history') && $made===[...array_fill(0,3,['status',null]),['status','reviewer'],['status','reviewer']]
+        && $is($up,'approved','tenant_ai_activation') && $f['requests']===$reads(['reviewer'=>1]),
+        'a failed role read is tried once more, is not kept, and the next gate read at the same revision asks again');
+    v2_use('v1',V2_RUNNER);$f['roles']=$both;$f['role_fail']=['supervisor'=>1];
+    $retried=ai_assistant_approval_state();
+    v2_check($is($retried,'approved','tenant_ai_activation') && $retried['state']===$third['state'] && $retried['ai_revision']===$f['revision']
+        && $f['requests']===[...array_fill(0,3,['status',null]),['status','reviewer'],['status','supervisor'],['status','supervisor']],
+        'one transient role failure followed by a success gives the same answer as no failure');
+    v2_use('v1',V2_RUNNER);$f['roles']=$both;$f['role_fail']=['reviewer'=>2];
+    v2_check($is(ai_assistant_approval_state(),'unreviewed','approval_history')
+        && $f['requests']===[...array_fill(0,3,['status',null]),['status','reviewer'],['status','reviewer']],
+        'the retry is bounded: two failures in a row fail closed and read no further role');
+    // The base provider named by the role answer must be the base answer's own.
+    v2_use('v1',V2_RUNNER);$f['roles']=['reviewer'=>'v1_opus'];
+    $roleContext=['status'=>'active','revision'=>$f['revision'],'provider'=>'openai','role_overrides'=>['reviewer']];
+    v2_check(ai_assistant_role_models(['provider'=>'anthropic']+$roleContext)===null && ai_assistant_role_models(['provider'=>null]+$roleContext)===null
+        && (ai_assistant_role_models($roleContext)['reviewer']['model']??null)==='claude-opus-5-5',
+        'a role answer for another base provider has no role models');
+    // The card reuses the gate's role models only at its own routing revision. Here the gate's read of the base
+    // answer (the third request) already sees the next revision, so the card reads the roles at its own and fails closed.
+    v2_use('v1',V2_RUNNER);$f['roles']=['reviewer'=>'v1_opus'];$f['bump_at']=3;
+    $context=ai_assistant_review_context();
+    v2_check(($context['roles_unavailable']??null)===true && !array_key_exists('roles',$context) && $context['ai_revision']===$f['revision']
+        && $f['requests'][3]===['status','reviewer'] && count($f['requests'])===6,
+        'the card does not reuse role models the gate read at another routing revision');
 
     // ── The terminal reviewer never reads the Assistant gate, so it checks the approval for a route that was not reviewed ──
     $p->exec('DELETE FROM automation_approval_decisions');
@@ -705,5 +765,41 @@ tenant_scope(1,static function()use($p,$schema):void{
         && ai_assistant_selection_cleared(['provider'=>'anthropic','model'=>'claude-opus-4-8','_tenant_ai_status'=>'internal_legacy'])
         && ai_assistant_selection_cleared(['_tenant_ai_status'=>'unavailable']) && $f['requests']===[],
         'a reviewed model on an API key, the house route and a selection that is not active are left to their callers, with no request');
+    // A refusal while the decisions are read never clears a route.
+    $p->exec('DELETE FROM automation_approval_decisions');
+    $decide($on('xai')['fingerprint']);
+    $refusing=new class('sqlite::memory:') extends PDO{
+        public function prepare(string $query,array $options=[]):PDOStatement|false{throw new TenantNotScoped('synthetic refusal');}
+    };
+    $xaiRoute=['provider'=>'xai','model'=>'grok-4-7','_tenant_ai_status'=>'active','_tenant_ai_auth'=>'api_key'];
+    v2_check(ai_assistant_selection_cleared($xaiRoute) && !ai_assistant_selection_cleared($xaiRoute,$refusing),
+        'an approval in force clears a route that was not reviewed, and an exception while reading the decisions does not');
+
+    // ── Recording an approval: every role model it covers must be readable at that moment ──
+    // SQLite has no FOR UPDATE; this connection drops it so the real recorder runs end to end.
+    $locking=new class('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]) extends PDO{
+        public function prepare(string $query,array $options=[]):PDOStatement|false{return parent::prepare(str_replace(' FOR UPDATE','',$query),$options);}
+    };
+    $locking->exec('CREATE TABLE automation_approval_decisions(id INTEGER PRIMARY KEY,tenant_id INT,subject_type TEXT,subject_id INT,fingerprint TEXT,decision TEXT,
+        note TEXT,decided_by INT,decided_at TEXT DEFAULT CURRENT_TIMESTAMP)');
+    $recorded=static fn():array=>$locking->query('SELECT decision FROM automation_approval_decisions ORDER BY id')->fetchAll(PDO::FETCH_COLUMN);
+    $GLOBALS['fixturePdo']=$locking;
+    try{
+        v2_use('v1',V2_RUNNER);$f['roles']=['reviewer'=>'xai_other'];
+        $fp=ai_assistant_review_context()['fingerprint'];
+        $forget();$f['role_down']='reviewer';$f['requests']=[];
+        $r=ai_assistant_record_decision('approved','',5,$fp);
+        v2_check($r['ok']===false && str_contains($r['error'],'could not be read just now, so the Assistant was not approved') && $recorded()===[]
+            && in_array(['status','reviewer'],$f['requests'],true),'an approval is refused while a role model it covers cannot be read, and nothing is recorded');
+        $r=ai_assistant_record_decision('rejected','Synthetic reason',5,$fp);
+        v2_check($r['ok']===true && $recorded()===['rejected'],'a rejection is still recorded while the role model cannot be read');
+        $f['role_down']=null;$forget();
+        $r=ai_assistant_record_decision('approved','',5,$fp);
+        v2_check($r['ok']===true && $r['state']==='approved' && $recorded()===['rejected','approved'],'once the role model can be read the approval is recorded');
+        v2_use('v1',V2_RUNNER);
+        $fp=ai_assistant_review_context()['fingerprint'];$f['requests']=[];
+        $r=ai_assistant_record_decision('approved','',5,$fp);
+        v2_check($r['ok']===true && !in_array('reviewer',array_column($f['requests'],1),true),'with no role override an approval reads no role, as before');
+    }finally{$GLOBALS['fixturePdo']=$p;}
 });
 echo $checks." tenant AI version 2 host checks passed.\n";

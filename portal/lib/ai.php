@@ -944,17 +944,26 @@ function ai_assistant_reviewed_route(mixed $provider, mixed $model, mixed $auth 
  * The model each overridden AI staff role runs on. A version 2 override can name any model its lab lists,
  * whatever the base answer is, so the base answer alone does not say what the roles run. Each role is read
  * from 8 West ID exactly as its callers read it, pinned to the base answer's revision: one status request
- * per overridden role, no key, nothing cached. Returns [] with no overrides, and null when any overridden
- * role cannot be read as an override of this base at this revision, so every caller fails closed.
+ * per overridden role, no key. A role whose read fails is read once more at once, with the same timeout,
+ * before it counts as unreadable. Returns [] with no overrides, and null when any overridden role cannot
+ * be read as an override of this base at this revision, so every caller fails closed.
+ * A successful result is kept for the rest of this PHP process (ai_assistant_role_memo()), keyed by tenant,
+ * routing revision, base provider and the overridden roles. The base answer is always read fresh and names
+ * the revision, and 8 West ID never reuses a revision, so a later read at the same revision would find the
+ * same role models. A failure is never kept: the next read asks 8 West ID again.
  * @return array<string,array{provider:string,model:string,auth:string,label:string,reviewed:bool}>|null
  */
 function ai_assistant_role_models(array $context): ?array
 {
     $overrides = $context['role_overrides'] ?? [];
     if (!is_array($overrides) || ($context['status'] ?? null) !== 'active' || !is_int($context['revision'] ?? null)) return null;
-    $models = [];
-    foreach ($overrides as $role) {
-        if (!westy_tenant_ai_role($role) || isset($models[$role])) return null;
+    if ($overrides === []) return [];
+    try { $tenant = tenant_effective(); } catch (Throwable) { $tenant = null; }
+    $key = is_int($tenant) && $tenant > 0
+        ? json_encode([$tenant, $context['revision'], $context['provider'] ?? null, array_values($overrides)]) : false;
+    $memo = &ai_assistant_role_memo();
+    if (is_string($key) && array_key_exists($key, $memo)) return $memo[$key];
+    $read = static function (string $role) use ($context): ?array {
         $answer = ai_tenant_context(null, $context['revision'], 'status', $role);
         if (($answer['status'] ?? null) !== 'active' || ($answer['revision'] ?? null) !== $context['revision']
             || ($answer['role'] ?? null) !== $role || ($answer['role_source'] ?? null) !== 'override'
@@ -963,11 +972,26 @@ function ai_assistant_role_models(array $context): ?array
         $auth = westy_tenant_ai_auth($answer);
         if (!in_array($auth, WESTY_TENANT_AI_AUTH_MODES, true)) return null;
         $label = $answer['model_info']['label'] ?? (westy_tenant_ai_catalog()[$answer['provider']]['models'][$answer['model']]['label'] ?? null);
-        $models[$role] = ['provider' => $answer['provider'], 'model' => $answer['model'], 'auth' => $auth,
+        return ['provider' => $answer['provider'], 'model' => $answer['model'], 'auth' => $auth,
             'label' => is_string($label) && $label !== '' ? $label : $answer['model'],
             'reviewed' => ai_assistant_reviewed_model($answer['provider'], $answer['model'])];
+    };
+    $models = [];
+    foreach ($overrides as $role) {
+        if (!westy_tenant_ai_role($role) || isset($models[$role])) return null;
+        $entry = $read($role) ?? $read($role);   // one immediate retry, then fail closed
+        if ($entry === null) return null;
+        $models[$role] = $entry;
     }
+    if (is_string($key)) $memo[$key] = $models;
     return $models;
+}
+
+/** The process memo of successful ai_assistant_role_models() results. Only that function writes it. */
+function &ai_assistant_role_memo(): array
+{
+    static $memo = [];
+    return $memo;
 }
 
 /**
@@ -978,7 +1002,7 @@ function ai_assistant_role_models(array $context): ?array
  *   role_model        an overridden role runs a model outside the reviewed catalog;
  *   subscription      with no history ($initial), the base is reached with a subscription: activation alone
  *                     never approves one. An approval made on a subscription base still carries between two
- *                     reviewed models on that route, because the fingerprint names the base auth mode. It
+ *                     reviewed models of the same lab on that route, because the fingerprint names the base auth mode. It
  *                     does not name a role's, so a role on a subscription is held on both paths.
  * $roles is ai_assistant_role_models() for the same answer.
  */
@@ -1085,7 +1109,7 @@ function ai_assistant_gate(string $approvalState): array
  * Version 2 material (it names its auth mode) can name any model a lab lists, so BOTH sides
  * must be reviewed: the current model must be in the reviewed catalog as well, and the route
  * must be the same. A version 1 or legacy approval was always made on an API key, so it carries
- * only to an API key; an approval made on a subscription carries only to a subscription.
+ * only to an API key; an approval made on a subscription carries only to a subscription of the same lab.
  * Version 1 material is compared exactly as it always was.
  */
 function ai_assistant_prior_approval_same_behavior(array $decisions, array $material): bool
@@ -1107,6 +1131,8 @@ function ai_assistant_prior_approval_same_behavior(array $decisions, array $mate
     $apiKey = !$v2 || $material['tenant_ai_auth'] === 'api_key';
     $matches = static fn(array $candidate): bool => hash_equals($latest['fingerprint'], ai_assistant_fingerprint($candidate));
     foreach (westy_tenant_ai_catalog() as $provider => $entry) {
+        // A subscription runs inside its own lab's client, so an approval made on one carries only within that lab.
+        if (!$apiKey && $provider !== ($material['provider'] ?? null)) continue;
         foreach ($entry['models'] as $model => $details) {
             foreach ($details['efforts'] as $effort) {
                 // Version 2 material keeps its own auth mode here: an earlier version 2 approval on the same route.
@@ -1228,13 +1254,24 @@ function ai_assistant_review_context(): array
         }
     }
     // Why neither activation nor an earlier approval covers this configuration, when that is the case.
+    $initial = $dec === [] && $state === MP_APPROVAL_UNREVIEWED;
     $holds = $routed && in_array($state, [MP_APPROVAL_UNREVIEWED, MP_APPROVAL_STALE], true)
-        ? ai_assistant_routing_holds($status, $roles, $dec === [] && $state === MP_APPROVAL_UNREVIEWED) : [];
+        ? ai_assistant_routing_holds($status, $roles, $initial) : [];
     $why = [];
     if (in_array('model', $holds, true)) $why[] = 'Your MSP’s AI connection uses a model that has not been reviewed for the Assistant.';
     if (in_array('role_model', $holds, true)) $why[] = 'An AI staff role uses a model that has not been reviewed for the Assistant.';
     if (in_array('roles_unavailable', $holds, true)) $why[] = 'The models used by AI staff roles could not be read, so they could not be checked.';
-    if (in_array('subscription', $holds, true)) $why[] = 'Your MSP’s AI connection reaches a model with a subscription, which is never approved automatically.';
+    if (in_array('subscription', $holds, true)) {
+        // Name what is on the subscription: the connection itself (only ever held with no history), or a role.
+        if ($initial && westy_tenant_ai_auth($status) !== 'api_key') $why[] = 'Your MSP’s AI connection reaches a model with a subscription, which is never approved automatically.';
+        $planRoles = [];
+        foreach (is_array($roles) ? $roles : [] as $role => $entry) if (($entry['auth'] ?? null) !== 'api_key') $planRoles[] = ai_assistant_role_label($role);
+        if ($planRoles) {
+            $lastRole = array_pop($planRoles);
+            $why[] = 'The ' . ($planRoles ? implode(', ', $planRoles) . ' and ' . $lastRole . ' roles reach their models' : $lastRole . ' role reaches its model')
+                . ' with a subscription, which is never approved automatically.';
+        }
+    }
     if ($why) $why[] = $holds === ['subscription'] ? 'An administrator must approve the Assistant on this configuration once.'
         : 'This configuration is not approved automatically, and an approval of any other configuration does not carry over to it. An administrator must approve the Assistant on this exact configuration.';
     if ($holds) $extra['review_holds'] = $holds;
@@ -1281,11 +1318,22 @@ function ai_assistant_record_decision(string $decision, string $note, ?int $uid,
     try {
         mp_lock_decisions($pdo, 'assistant', MP_ASSISTANT_SUBJECT_ID);   // gap-lock the range we insert into
 
-        $fp = ai_assistant_fingerprint(ai_assistant_material(), true);
+        // One read of the routing gives the fingerprint and, for an approval, the role models it covers
+        // (the same composition as ai_assistant_fingerprint($material, true)).
+        $base   = ai_assistant_material();
+        $status = array_key_exists('tenant_ai_effort', $base) ? ai_tenant_context() : null;
+        $fp = ai_assistant_fingerprint(ai_assistant_role_material($base, $status));
         if (!preg_match('/^[0-9a-f]{64}$/', $fp)) { $pdo->rollBack(); return ['ok' => false, 'error' => 'The Assistant could not be validated, so no decision was recorded.']; }
         if (!hash_equals($fp, $expectedFp)) {
             $pdo->rollBack();
             return ['ok' => false, 'error' => 'The Assistant configuration changed since you opened it for review. Reload the Automation Approvals page and review the current revision before deciding.'];
+        }
+        // An approval covers what every overridden AI staff role runs, so it is never recorded while one of
+        // those models cannot be read: it could cover a model nobody was shown. A rejection is always allowed.
+        if ($decision === 'approved' && is_array($status) && ($status['status'] ?? null) === 'active'
+            && !empty($status['role_overrides']) && ai_assistant_role_models($status) === null) {
+            $pdo->rollBack();
+            return ['ok' => false, 'error' => 'The models used by AI staff roles could not be read just now, so the Assistant was not approved. Reload the Automation Approvals page and try again.'];
         }
         $noteVal = mb_substr(trim($note), 0, 500);   // bounded operator note (never a secret)
 
