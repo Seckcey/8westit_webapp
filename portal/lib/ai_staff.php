@@ -308,14 +308,30 @@ function ai_staff_reserve_amount(array $selection,string $system,string $user,ar
     require_once __DIR__.'/tenant_ai/tenant_ai_contract.php';
     $input=strlen($system)+strlen($user)+strlen(json_encode($schema,JSON_THROW_ON_ERROR))+1024;
     if(array_key_exists('_tenant_ai_model_info',$selection)){
-        // A version 2 selection brings its own limits and rates in the signed answer. A subscription has no
-        // per-token charge and holds 0. `estimate` says the hold is not a bound: no known price (the highest
-        // reviewed rates are held), an estimated price, or xAI reasoning its output limit may not cover.
+        // A version 2 selection brings its own limits and rates in the signed answer. Only a subscription has
+        // no per-token charge and holds 0. An API key is billed per token, so it needs a signed input and
+        // output rate above zero: with no rates (the shared hold would fall back to the highest reviewed
+        // rates, which a dearer model exceeds while its real cost stays unknown) or a zero rate there is no
+        // honest worst case, and unattended work does not call the model.
+        $auth=$selection['_tenant_ai_auth']??null;$info=$selection['_tenant_ai_model_info'];
+        $signed=['provider'=>$selection['provider']??null,'auth'=>$auth,'model'=>$selection['model']??null,
+            'effort'=>$selection['effort']??null,'model_info'=>$info];
         try{
-            $hold=westy_tenant_ai_reservation(['provider'=>$selection['provider']??null,'auth'=>$selection['_tenant_ai_auth']??null,
-                'model'=>$selection['model']??null,'effort'=>$selection['effort']??null,'model_info'=>$selection['_tenant_ai_model_info']],$input,$output);
+            if($auth!=='subscription'){
+                // The rule lives in ai.php, which built this selection. Without it nothing is priced.
+                if(!function_exists('ai_tenant_api_key_priced')||!ai_tenant_api_key_priced($info))throw new AiStaffRefused('ai_spend_unavailable');
+                // The shared hold prices input at the dearest of the plain and cache-write rates. A cached
+                // read is input too, so a signed cached rate above those is held as well.
+                if(is_int($info['rates']['cached_input']??null))
+                    $signed['model_info']['rates']['input']=max($info['rates']['input'],$info['rates']['cached_input']);
+            }
+            $hold=westy_tenant_ai_reservation($signed,$input,$output);
         }catch(Throwable){throw new AiStaffRefused('ai_spend_unavailable');}
-        return ['amount'=>$hold['micro_usd'],'no_charge'=>$hold['micro_usd']===0,
+        // `estimate` stays true for a price 8 West ID signed as an estimate (`estimated_rates`) and for xAI
+        // reasoning its output limit may not cover (`xai_reasoning`): both hold a signed, published rate.
+        if(in_array('unknown_rates',$hold['estimate_reasons'],true)||($hold['micro_usd']===0)!==($auth==='subscription'))
+            throw new AiStaffRefused('ai_spend_unavailable');
+        return ['amount'=>$hold['micro_usd'],'no_charge'=>$auth==='subscription',
             'estimate'=>$hold['estimate'],'estimate_reasons'=>$hold['estimate_reasons']];
     }
     $entry=westy_tenant_ai_catalog()[$selection['provider']??'']['models'][$selection['model']??'']??null;
@@ -330,10 +346,12 @@ function ai_staff_reserve_amount(array $selection,string $system,string $user,ar
 function ai_staff_spend_reserve(PDO $pdo,array $actor,array $selection,string $purpose,array $reserve):int
 {
     if($pdo->inTransaction())throw new AiStaffRefused('ai_spend_unavailable');
-    // Only a version 2 hold may be zero: a subscription, or a model its lab lists at no charge.
+    // Only a signed version 2 subscription holds zero, and it holds nothing else. An API key always holds an amount.
     $amount=$reserve['amount']??null;
+    $noCharge=($reserve['no_charge']??null)===true&&array_key_exists('_tenant_ai_model_info',$selection)
+        &&($selection['_tenant_ai_auth']??null)==='subscription';
     if(!in_array($purpose,['planner','reviewer','supervisor'],true)||!is_int($amount)||$amount<0
-        ||($amount===0&&($reserve['no_charge']??null)!==true)
+        ||($amount===0)!==$noCharge||(($reserve['no_charge']??null)===true)!==$noCharge
         ||(int)$actor['tenant_id']!==tenant_require())throw new AiStaffRefused('ai_spend_unavailable');
     if(!ai_staff_enabled($pdo))throw new AiStaffRefused('staff_stopped');
     if((int)(ai_config()['rate_limit']??20)<=0)throw new AiStaffRefused('ai_rate_limit_required');
@@ -393,6 +411,9 @@ function ai_staff_spend_settle(PDO $pdo,int $id,array $receipt,array $selection=
         // turn with known usage is 0. A receipt for another provider, model or auth mode keeps the hold.
         if(($receipt['provider']??null)!==($selection['provider']??null)||($receipt['model']??null)!==($selection['model']??null)
             ||($receipt['auth']??'api_key')!==($selection['_tenant_ai_auth']??null))return;
+        // An API key with no signed price above zero is never settled, least of all at 0.
+        if($selection['_tenant_ai_auth']!=='subscription'&&(!function_exists('ai_tenant_api_key_priced')
+            ||!ai_tenant_api_key_priced($selection['_tenant_ai_model_info'])))return;
         try{
             $cost=westy_tenant_ai_cost(['provider'=>$selection['provider'],'auth'=>$selection['_tenant_ai_auth'],'model'=>$selection['model'],
                 'effort'=>$selection['effort']??null,'model_info'=>$selection['_tenant_ai_model_info']],$receipt['usage']);
@@ -458,6 +479,10 @@ function ai_staff_complete(PDO $pdo,string $purpose,string $system,string $user,
         if(westy_stop_retryable_database_error($e))throw $e;
         return ['ok'=>false,'ai_staff_refusal'=>'ai_spend_unavailable','provider_attempted'=>true];
     }
+    // Version 2 only: whether the hold was a bound or an estimate, and why, travels with the receipt.
+    // The ledger records the amount alone; it has no column for this.
+    if(array_key_exists('estimate',$bound))$receipt['spend_hold']=['micro_usd'=>$bound['amount'],
+        'estimate'=>$bound['estimate'],'estimate_reasons'=>$bound['estimate_reasons']];
     return $receipt;
 }
 

@@ -79,6 +79,16 @@ function ai_tenant_output_tokens(mixed $modelInfo = null): int
     return min($limit, max(1024, (int)(ai_config()['max_tokens'] ?? 8000)));
 }
 
+/** An API key is billed per token, so a version 2 answer must sign an input and an output rate above zero
+ * before a call on it can be priced. Missing rates, or a zero one, mean the price is not known: that is never
+ * "no charge". Only a subscription has no per-token charge. */
+function ai_tenant_api_key_priced(mixed $modelInfo): bool
+{
+    $rates = is_array($modelInfo) ? ($modelInfo['rates'] ?? null) : null;
+    return is_array($rates) && is_int($rates['input'] ?? null) && $rates['input'] > 0
+        && is_int($rates['output'] ?? null) && $rates['output'] > 0;
+}
+
 /** Only the centrally selected model is offered to an external MSP. */
 function ai_provider_catalog(): array
 {
@@ -560,8 +570,11 @@ function ai_provider_complete(string $system, string $user, array $schema, ?arra
             ['schema'=>$schema,'max_output_tokens'=>ai_tenant_output_tokens($context['model_info']??null),
                 'runner'=>ai_tenant_runner_config()]);
         $data = ($result['ok']??false) ? json_decode($result['text'],true) : null;
-        // A subscription turn costs 0 when its usage is known; unknown usage leaves both null.
-        $receipt = ['usage'=>$result['usage']??null,'cost_micro_usd'=>$result['cost_micro_usd']??null,
+        // A subscription turn costs 0 when its usage is known; unknown usage leaves both null. A version 2
+        // API key whose signed input or output rate is missing or zero has no known price: unknown, never 0.
+        $cost = $result['cost_micro_usd'] ?? null;
+        if ($auth !== 'subscription' && array_key_exists('model_info',$context) && !ai_tenant_api_key_priced($context['model_info'])) $cost = null;
+        $receipt = ['usage'=>$result['usage']??null,'cost_micro_usd'=>$cost,
             'provider'=>$context['provider'],'model'=>$context['model'],'ai_revision'=>$context['revision']]
             + (array_key_exists('auth',$context) ? ['auth'=>$context['auth']] : []);
         if (($result['ok']??false) !== true && ($result['usage']??null) === null

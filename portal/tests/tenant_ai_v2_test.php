@@ -55,11 +55,30 @@ function v2_answers():array
             'model_info'=>v2_info($subscription),'runner'=>['connection'=>V2_CONNECTION]],
         'claude_plan'=>['version'=>2,'provider'=>'anthropic','auth'=>'subscription','model'=>'claude-opus-5-5','effort'=>'low',
             'model_info'=>v2_info($subscription),'runner'=>['connection'=>V2_CONNECTION]],
+        // Reviewed (frozen catalog) models, by version 1 and by version 2 on each auth mode.
+        'v1_sol'=>['version'=>1,'provider'=>'openai','model'=>'gpt-6.1-sol','effort'=>'medium','catalog'=>WESTY_TENANT_AI_CATALOG],
+        'v1_opus'=>['version'=>1,'provider'=>'anthropic','model'=>'claude-opus-5-5','effort'=>'low','catalog'=>WESTY_TENANT_AI_CATALOG],
+        'sol_key'=>['version'=>2,'provider'=>'openai','auth'=>'api_key','model'=>'gpt-6.1-sol','effort'=>'high','model_info'=>v2_info()],
+        'luna_key'=>['version'=>2,'provider'=>'openai','auth'=>'api_key','model'=>'gpt-6-luna','effort'=>'low','model_info'=>v2_info()],
+        'luna_plan'=>['version'=>2,'provider'=>'openai','auth'=>'subscription','model'=>'gpt-6-luna','effort'=>'low',
+            'model_info'=>v2_info($subscription),'runner'=>['connection'=>V2_CONNECTION]],
+        'sonnet_plan'=>['version'=>2,'provider'=>'anthropic','auth'=>'subscription','model'=>'claude-sonnet-5-5','effort'=>'high',
+            'model_info'=>v2_info($subscription),'runner'=>['connection'=>V2_CONNECTION]],
+        // Models outside the catalog, with the prices 8 West ID can sign for an API key.
+        'xai_other'=>['version'=>2,'provider'=>'xai','auth'=>'api_key','model'=>'grok-4-7-fast','effort'=>'low',
+            'model_info'=>v2_info(),'key'=>'xai-'.str_repeat('synthetic',4)],
+        'estimated'=>['version'=>2,'provider'=>'google','auth'=>'api_key','model'=>'gemini-3-flash','effort'=>'low',
+            'model_info'=>v2_info(['rates_basis'=>'estimate']),'key'=>'AIza'.str_repeat('Synthetic',4)],
+        'free'=>['version'=>2,'provider'=>'openai','auth'=>'api_key','model'=>'gpt-9-free','effort'=>'low',
+            'model_info'=>v2_info(['rates'=>array_fill_keys(array_keys(V2_RATES),0)]),'key'=>'sk-'.str_repeat('synthetic',4)],
+        'cached_dearer'=>['version'=>2,'provider'=>'google','auth'=>'api_key','model'=>'gemini-3-cache','effort'=>'low',
+            'model_info'=>v2_info(['rates'=>['cached_input'=>5000000]+V2_RATES]),'key'=>'AIza'.str_repeat('Synthetic',4)],
     ];
 }
 function v2_use(string $answer,?array $runner=null):void
 {
-    $GLOBALS['v2']=['answer'=>$answer,'revision'=>($GLOBALS['v2']['revision']??10)+1,'lab'=>[],'runner'=>[],'usage'=>true,'resolve'=>null];
+    // `roles` maps a role to the answer its override uses, in the order of WESTY_TENANT_AI_ROLES.
+    $GLOBALS['v2']=['answer'=>$answer,'revision'=>($GLOBALS['v2']['revision']??10)+1,'lab'=>[],'runner'=>[],'usage'=>true,'resolve'=>null,'roles'=>[]];
     $GLOBALS['CONFIG']['tenant_ai']=['enabled'=>true,'service_secret'=>str_repeat('a',64)]+($runner===null?[]:['runner'=>$runner]);
     $GLOBALS['CONFIG']['ai']=['enabled'=>true,'max_tokens'=>8000,'rate_limit'=>20];
 }
@@ -72,13 +91,15 @@ function v2_id_http(array $headers,string $body):array
     if(!westy_tenant_ai_valid_signature($headers['X-8W-AI-Signature'],'request',$stamp,$nonce,$body,$secret))throw new LogicException('Invalid fixture request');
     // The request is the same for both answer versions.
     if($request['version']!==1)throw new LogicException('The request format must not change');
-    $name=$request['action']==='resolve'&&$f['resolve']!==null?$f['resolve']:$f['answer'];
+    $role=$request['role']??null;$override=$role!==null&&isset($f['roles'][$role]);
+    $name=$override?$f['roles'][$role]:($request['action']==='resolve'&&$f['resolve']!==null?$f['resolve']:$f['answer']);
     $answer=v2_answers()[$name];$key=$answer['key']??null;$runner=$answer['runner']??null;unset($answer['key'],$answer['runner']);
     $reply=['version'=>$answer['version'],'app'=>'milepost','tenant_id'=>41,'tenant_slug'=>'synthetic','local_tenant_key'=>$request['local_tenant_key'],
-        'status'=>'active','revision'=>$f['revision'],'credential_version'=>1,'role_overrides'=>[]]+$answer;
+        'status'=>'active','revision'=>$f['revision'],'credential_version'=>1,'role_overrides'=>array_keys($f['roles'])]+$answer;
+    if($role!==null)$reply+=['role'=>$role,'role_source'=>$override?'override':'base','base_provider'=>v2_answers()[$f['answer']]['provider']];
     if($request['action']==='resolve'){
         if($runner!==null)$reply['runner']=$runner;
-        else $reply['api_key']=$key??'sk-'.str_repeat('synthetic',4);
+        else $reply['api_key']=$key??($answer['provider']==='anthropic'?'sk-ant-api-':'sk-').str_repeat('synthetic',4);
     }
     $raw=json_encode($reply,JSON_THROW_ON_ERROR);
     return ['status'=>200,'body'=>$raw,'signature'=>westy_tenant_ai_signature('response',$stamp,$nonce,$raw,$secret,200)];
@@ -87,7 +108,7 @@ function v2_lab_http(array $selection,array $body,bool $countOnly=false):array
 {
     $f=&$GLOBALS['v2'];
     [$url,$headers]=westy_tenant_ai_endpoint(westy_tenant_ai_route($selection),$selection['api_key']??null);
-    $f['lab'][]=['provider'=>$selection['provider'],'url'=>$url,'auth_header'=>explode(':',$headers[1])[0],'body'=>$body];
+    $f['lab'][]=['provider'=>$selection['provider'],'url'=>$url,'auth_header'=>explode(':',$headers[1])[0],'body'=>$body,'role'=>$selection['role']??null];
     $text=json_encode(['decision'=>'ordinary'],JSON_THROW_ON_ERROR);
     if($selection['provider']==='google'){
         $reply=['modelVersion'=>$selection['model'],'candidates'=>[['finishReason'=>'STOP','content'=>['role'=>'model','parts'=>[['text'=>$text]]]]],
@@ -110,7 +131,9 @@ function v2_runner_http(array $config,array $request):array
 }
 
 $p=$fixturePdo=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
-$p->exec("CREATE TABLE ai_staff_members(id INT,tenant_id INT,role_key TEXT,status TEXT); INSERT INTO ai_staff_members VALUES(1,1,'l1_tech','active');
+$p->exec("CREATE TABLE ai_staff_members(id INT,tenant_id INT,role_key TEXT,status TEXT); INSERT INTO ai_staff_members VALUES(1,1,'l1_tech','active'),(3,1,'supervisor','active');
+    CREATE TABLE automation_approval_decisions(id INTEGER PRIMARY KEY,tenant_id INT,subject_type TEXT,subject_id INT,fingerprint TEXT,decision TEXT,
+        note TEXT,decided_by INT,decided_at TEXT DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE ai_staff_caps(tenant_id INT,case_micro_usd INT,client_month_micro_usd INT,tenant_day_micro_usd INT,device_day_actions INT,client_day_actions INT,tenant_day_actions INT);
     INSERT INTO ai_staff_caps VALUES(1,5000000,20000000,10000000,3,10,30);
     CREATE TABLE agents(id INT,tenant_id INT,client_id INT); INSERT INTO agents VALUES(1,1,NULL);
@@ -147,6 +170,13 @@ tenant_scope(1,static function()use($p,$schema):void{
     v2_check(ai_staff_reserve_amount($v1,'system','user',['type'=>'object'],8000)===['amount'=>4132],'a version 1 hold is the same number, with no extra fields');
     $r=$staff($v1);$row=$last();
     v2_check($r['ok'] && (int)$row['reserve_micro_usd']>0 && (int)$row['cost_micro_usd']===15 && $row['settled_at']!==null,'a version 1 AI staff call reserves and settles as before');
+    v2_check(array_keys($r)===['ok','data','usage','cost_micro_usd','provider','model','ai_revision'],'a version 1 AI staff receipt has exactly the fields it always had');
+    $rows=static fn():int=>(int)$p->query('SELECT COUNT(*) FROM ai_spend_ledger')->fetchColumn();
+    $bytes=strlen('Synthetic system')+strlen('Synthetic question')+strlen(json_encode($schema,JSON_THROW_ON_ERROR))+1024;
+    $refusal=static function(array $selection)use($schema):?string{
+        try{ai_staff_reserve_amount($selection,'Synthetic system','Synthetic question',$schema,8000);return null;}
+        catch(AiStaffRefused $e){return $e->getMessage();}
+    };
 
     // ── Version 2, API key: xAI ──
     v2_use('xai');
@@ -170,6 +200,8 @@ tenant_scope(1,static function()use($p,$schema):void{
     $r=$staff($xai);$row=$last();
     v2_check($r['ok'] && $row['provider']==='xai' && (int)$row['reserve_micro_usd']===$hold['amount'] && (int)$row['cost_micro_usd']===260
         && $row['settled_at']!==null,'an AI staff xAI call holds the estimate and settles at the known cost');
+    v2_check($r['spend_hold']===['micro_usd'=>$hold['amount'],'estimate'=>true,'estimate_reasons'=>['xai_reasoning']],
+        'the receipt says the xAI hold was an estimate, and why');
 
     // ── Version 2, API key: Gemini ──
     v2_use('google');
@@ -180,15 +212,66 @@ tenant_scope(1,static function()use($p,$schema):void{
         && $f['lab'][0]['auth_header']==='x-goog-api-key' && $f['lab'][0]['body']['generationConfig']['maxOutputTokens']===4000,
         'the Gemini call is dispatched to generateContent, with the output allowance cut to the model limit');
     v2_check(ai_provider_catalog()['google']['label']==='Gemini (Google)','the picker names the fourth lab');
+    // This model allows 4,000 output tokens, fewer than the configured 8,000.
+    $hold=ai_staff_reserve_amount($google,'Synthetic system','Synthetic question',$schema,4000);
+    v2_check($hold===['amount'=>(int)ceil(($bytes*2000000+4000*6000000)/1000000),'no_charge'=>false,'estimate'=>false,'estimate_reasons'=>[]]
+        && $refusal($google)==='ai_spend_unavailable','a hold is priced at the model’s own smaller output limit, and more output than that cannot be reserved');
+    $r=$staff($google);$row=$last();
+    v2_check($r['ok'] && $row['provider']==='google' && (int)$row['reserve_micro_usd']===$hold['amount'] && (int)$row['cost_micro_usd']===$r['cost_micro_usd']
+        && $row['settled_at']!==null && end($f['lab'])['body']['generationConfig']['maxOutputTokens']===4000
+        && $r['spend_hold']===['micro_usd'=>$hold['amount'],'estimate'=>false,'estimate_reasons'=>[]],
+        'an AI staff call on that model holds the smaller limit, sends the same limit and settles');
 
-    // ── Version 2, API key with no known price ──
+    // ── Version 2, API key with no known price: AI staff does not call it ──
     v2_use('unpriced');
     $unpriced=ai_resolve_selection([]);
-    $hold=ai_staff_reserve_amount($unpriced,'Synthetic system','Synthetic question',$schema,8000);
-    v2_check($hold['estimate']===true && $hold['estimate_reasons']===['unknown_rates'] && $hold['amount']>0,'an unknown price holds the highest reviewed rates as an estimate');
-    $r=$staff($unpriced);$row=$last();
-    v2_check($r['ok'] && $r['cost_micro_usd']===null && $r['usage']!==null && $row['cost_micro_usd']===null && $row['settled_at']===null
-        && (int)$row['reserve_micro_usd']===$hold['amount'],'a call whose cost is unknown keeps its whole hold');
+    v2_check($refusal($unpriced)==='ai_spend_unavailable','an API key model with no known price cannot be reserved');
+    $before=$rows();$r=$staff($unpriced);
+    v2_check($r===['ok'=>false,'ai_staff_refusal'=>'ai_spend_unavailable'] && $rows()===$before && $f['lab']===[] && $f['runner']===[],
+        'AI staff work on a model with no known price is refused with no hold, no ledger row and no call');
+    $r=$ask($unpriced);
+    v2_check($r['ok'] && $r['usage']!==null && $r['cost_micro_usd']===null && count($f['lab'])===1,'a person’s own request on that model still runs, and its cost stays unknown');
+
+    // ── Version 2, API key with an estimated price: 8 West ID signs a published ceiling, so it is held ──
+    v2_use('estimated');
+    $estimated=ai_resolve_selection([]);
+    $hold=ai_staff_reserve_amount($estimated,'Synthetic system','Synthetic question',$schema,8000);
+    v2_check($hold===['amount'=>(int)ceil(($bytes*2000000+8000*6000000)/1000000),'no_charge'=>false,'estimate'=>true,'estimate_reasons'=>['estimated_rates']],
+        'an estimated price is held at the signed rates and marked as an estimate');
+    $r=$staff($estimated);$row=$last();
+    v2_check($r['ok'] && $row['model']==='gemini-3-flash' && (int)$row['reserve_micro_usd']===$hold['amount'] && (int)$row['cost_micro_usd']===260
+        && $row['settled_at']!==null && $r['spend_hold']===['micro_usd'=>$hold['amount'],'estimate'=>true,'estimate_reasons'=>['estimated_rates']],
+        'an AI staff call on an estimated price runs, settles at the known cost and says its hold was an estimate');
+
+    // ── Version 2, API key whose signed rates are zero: not priceable, and never "no charge" ──
+    v2_use('free');
+    $free=ai_resolve_selection([]);
+    v2_check($free['_tenant_ai_auth']==='api_key' && $refusal($free)==='ai_spend_unavailable','an API key model with zero rates cannot be reserved');
+    foreach(['input','output'] as $kind){
+        $partial=$free;$partial['_tenant_ai_model_info']['rates']=[$kind=>0]+V2_RATES;
+        v2_check($refusal($partial)==='ai_spend_unavailable','a zero '.$kind.' rate alone cannot be reserved');
+    }
+    $before=$rows();$r=$staff($free);
+    v2_check($r===['ok'=>false,'ai_staff_refusal'=>'ai_spend_unavailable'] && $rows()===$before && $f['lab']===[],
+        'AI staff work on a zero-rate API key is refused before any call');
+    $refused=null;
+    try{ai_staff_scope($p,$actor,static fn()=>ai_staff_spend_reserve($p,$actor,$free,'planner',['amount'=>0,'no_charge'=>true]));}
+    catch(AiStaffRefused $e){$refused=$e->getMessage();}
+    v2_check($refused==='ai_spend_unavailable' && $rows()===$before,'a zero hold marked no charge is refused for an API key');
+    $r=$ask($free);
+    v2_check($r['ok'] && $r['auth']==='api_key' && $r['usage']!==null && $r['cost_micro_usd']===null,'a zero-rate API key call has an unknown cost, never 0');
+    $id=ai_staff_scope($p,$actor,static fn()=>ai_staff_spend_reserve($p,$actor,$free,'planner',['amount'=>1000]));
+    ai_staff_spend_settle($p,$id,['provider'=>'openai','model'=>'gpt-9-free','auth'=>'api_key','cost_micro_usd'=>0,
+        'usage'=>['input'=>100,'cached_input'=>0,'cache_write'=>0,'cache_write_1h'=>0,'output'=>10]],$free);
+    $row=$last();
+    v2_check((int)$row['id']===$id && (int)$row['reserve_micro_usd']===1000 && $row['cost_micro_usd']===null && $row['settled_at']===null,
+        'a zero-rate API key receipt never settles a hold at 0');
+
+    // ── A cached-input rate above the input rate is input too ──
+    v2_use('cached_dearer');
+    $hold=ai_staff_reserve_amount(ai_resolve_selection([]),'Synthetic system','Synthetic question',$schema,8000);
+    v2_check($hold===['amount'=>(int)ceil(($bytes*5000000+8000*6000000)/1000000),'no_charge'=>false,'estimate'=>false,'estimate_reasons'=>[]],
+        'the hold prices input at the dearest signed input rate, cached reads included');
 
     // ── Subscription with no runner configured: needs setup, never a fallback ──
     v2_use('subscription');
@@ -237,6 +320,12 @@ tenant_scope(1,static function()use($p,$schema):void{
     try{ai_staff_scope($p,$actor,static fn()=>ai_staff_spend_reserve($p,$actor,$v1,'planner',['amount'=>0]));}
     catch(AiStaffRefused $e){$refused=$e->getMessage();}
     v2_check($refused==='ai_spend_unavailable','a zero hold is still refused unless the signed selection has no charge');
+    foreach([[$plan,['amount'=>0]],[$plan,['amount'=>500,'no_charge'=>true]],[$v1,['amount'=>0,'no_charge'=>true]],[$v1,['amount'=>500,'no_charge'=>true]]] as [$selection,$forged]){
+        $refused=null;$before=$rows();
+        try{ai_staff_scope($p,$actor,static fn()=>ai_staff_spend_reserve($p,$actor,$selection,'planner',$forged));}
+        catch(AiStaffRefused $e){$refused=$e->getMessage();}
+        v2_check($refused==='ai_spend_unavailable' && $rows()===$before,'no charge means a signed subscription holding exactly zero, and nothing else');
+    }
 
     // ── A Claude plan uses the runner too, never the Messages API ──
     v2_use('claude_plan',V2_RUNNER);
@@ -254,5 +343,60 @@ tenant_scope(1,static function()use($p,$schema):void{
     $refused=null;try{ai_staff_reserve_amount(array_replace($selection,['_tenant_ai_model_info'=>['label'=>'x']]),'system','user',$schema,8000);}
     catch(AiStaffRefused $e){$refused=$e->getMessage();}
     v2_check($refused==='ai_spend_unavailable','a malformed model description cannot be reserved');
+
+    // ── Reviewer and Supervisor overrides on the new labs ──
+    $roleCall=static fn(array $who,string $purpose,array $selection):array=>ai_staff_scope($p,$who,
+        static fn()=>ai_staff_complete($p,$purpose,'Synthetic system','Synthetic question',$schema,$selection));
+    $supervisorActor=ai_staff_member($p,'supervisor')+['session_id'=>11,'agent_id'=>1,'case_key'=>'case-one'];
+    v2_use('v1',V2_RUNNER);$f['roles']=['reviewer'=>'xai','supervisor'=>'google'];
+    $base=ai_resolve_selection([]);$reviewer=ai_resolve_selection([],'reviewer');$supervisor=ai_resolve_selection([],'supervisor');
+    v2_check($base['provider']==='openai' && !array_key_exists('_tenant_ai_auth',$base) && !isset($base['_tenant_ai_role']),'the base selection stays version 1 while roles are overridden');
+    v2_check($reviewer['provider']==='xai' && $reviewer['model']==='grok-4-7' && $reviewer['_tenant_ai_auth']==='api_key' && $reviewer['_tenant_ai_role']==='reviewer'
+        && $reviewer['_tenant_ai_role_source']==='override' && $reviewer['_tenant_ai_base_provider']==='openai','a reviewer override on xAI is accepted against an OpenAI base');
+    v2_check($supervisor['provider']==='google' && $supervisor['model']==='gemini-3-pro' && $supervisor['_tenant_ai_role']==='supervisor'
+        && $supervisor['_tenant_ai_role_source']==='override' && $supervisor['_tenant_ai_base_provider']==='openai','a Supervisor override on Gemini is accepted against an OpenAI base');
+    $hold=ai_staff_reserve_amount($reviewer,'Synthetic system','Synthetic question',$schema,8000);
+    $r=$roleCall($actor,'reviewer',$reviewer);$row=$last();
+    v2_check($r['ok'] && $row['purpose']==='reviewer' && $row['provider']==='xai' && (int)$row['ai_staff_id']===1 && (int)$row['reserve_micro_usd']===$hold['amount']
+        && (int)$row['cost_micro_usd']===260 && count($f['lab'])===1 && $f['lab'][0]['url']==='https://api.x.ai/v1/responses' && $f['lab'][0]['role']==='reviewer'
+        && $r['spend_hold']['estimate_reasons']===['xai_reasoning'],'the reviewer’s xAI call is held, sent to xAI as the reviewer and settled');
+    $hold=ai_staff_reserve_amount($supervisor,'Synthetic system','Synthetic question',$schema,4000);
+    $r=$roleCall($supervisorActor,'supervisor',$supervisor);$row=$last();
+    v2_check($r['ok'] && $row['purpose']==='supervisor' && $row['provider']==='google' && (int)$row['ai_staff_id']===3 && (int)$row['reserve_micro_usd']===$hold['amount']
+        && $row['settled_at']!==null && count($f['lab'])===2 && $f['lab'][1]['role']==='supervisor'
+        && str_ends_with($f['lab'][1]['url'],'/models/gemini-3-pro:generateContent') && $f['lab'][1]['body']['generationConfig']['maxOutputTokens']===4000,
+        'the Supervisor’s Gemini call is held at its own output limit, sent to Gemini as the Supervisor and settled');
+    $before=$rows();
+    $r=$roleCall($actor,'supervisor',$supervisor);
+    v2_check($r===['ok'=>false,'ai_staff_refusal'=>'ai_actor_role'] && $rows()===$before && count($f['lab'])===2,'the L1 technician cannot spend on the Supervisor’s model');
+
+    v2_use('v1',V2_RUNNER);$f['roles']=['reviewer'=>'claude_plan'];
+    $reviewer=ai_resolve_selection([],'reviewer');
+    v2_check($reviewer['provider']==='anthropic' && $reviewer['_tenant_ai_auth']==='subscription' && $reviewer['_tenant_ai_role_source']==='override'
+        && $reviewer['_tenant_ai_base_provider']==='openai' && !str_contains(json_encode($reviewer),V2_CONNECTION),'a reviewer override on a subscription is accepted and carries no connection reference');
+    $r=$roleCall($actor,'reviewer',$reviewer);$row=$last();
+    v2_check($r['ok'] && $r['auth']==='subscription' && $row['purpose']==='reviewer' && $row['provider']==='anthropic' && (int)$row['reserve_micro_usd']===0
+        && (int)$row['cost_micro_usd']===0 && $f['lab']===[] && count($f['runner'])===1 && $f['runner'][0]['request']['provider']==='anthropic'
+        && $f['runner'][0]['request']['connection']===V2_CONNECTION && $r['spend_hold']===['micro_usd'=>0,'estimate'=>false,'estimate_reasons'=>[]],
+        'the reviewer’s subscription turn goes to the runner, holds nothing and is recorded at no charge');
+    v2_use('v1');$f['roles']=['reviewer'=>'claude_plan'];
+    $r=ai_provider_complete('Synthetic system','Synthetic question',$schema,ai_resolve_selection([],'reviewer'));
+    v2_check($r['ok']===false && $r['reason']==='needs_setup' && $r['rejected_before_inference']===true && $f['lab']===[] && $f['runner']===[],
+        'with no runner configured the reviewer’s subscription needs setup and nothing is sent, not even on the base key');
+
+    // The same lab cannot review itself, whichever auth mode or answer version either side uses.
+    foreach([['xai','reviewer','xai_other'],['google','supervisor','estimated'],['subscription','reviewer','sol_key'],['v1','supervisor','luna_plan']] as [$baseAnswer,$role,$override]){
+        v2_use($baseAnswer,V2_RUNNER);$f['roles']=[$role=>$override];
+        $picked=ai_resolve_selection([],$role);
+        // A hand-built selection that claims the override is refused by the same signed check.
+        $answer=v2_answers()[$override];
+        $forged=['provider'=>$answer['provider'],'model'=>$answer['model'],'effort'=>$answer['effort'],'_tenant_ai_revision'=>$f['revision'],'_tenant_ai_status'=>'active',
+            '_tenant_ai_auth'=>$answer['auth'],'_tenant_ai_model_info'=>$answer['model_info'],'_tenant_ai_role'=>$role,'_tenant_ai_role_source'=>'override',
+            '_tenant_ai_base_provider'=>$answer['provider']];
+        $r=ai_provider_complete('Synthetic system','Synthetic question',$schema,$forged);
+        v2_check($picked['_tenant_ai_status']==='unavailable' && $picked['provider']==='' && !isset($picked['_tenant_ai_role']) && $r['ok']===false
+            && $r['rejected_before_inference']===true && $f['lab']===[] && $f['runner']===[],
+            'a '.$role.' override on the base lab ('.$baseAnswer.' with '.$override.') is refused and nothing is sent');
+    }
 });
 echo $checks." tenant AI version 2 host checks passed.\n";
