@@ -46,14 +46,49 @@ function ai_tenant_context(?int $tenantId = null, ?int $revision = null, string 
     } catch (Throwable) { return ['status'=>'unavailable']; }
 }
 
+/** This host's own subscription runner settings (`tenant_ai.runner` in the protected configuration, absent
+ * by default). The address and secret never come from an 8 West ID answer. The shared client checks the shape. */
+function ai_tenant_runner_config(): ?array
+{
+    $config = cfg('tenant_ai', []);
+    $runner = is_array($config) ? ($config['runner'] ?? null) : null;
+    return is_array($runner) ? $runner : null;
+}
+
+/** An active selection this host can dispatch. A subscription runs only through the runner configured here;
+ * without one it needs setup, and nothing falls back to another provider or a house key. */
+function ai_tenant_dispatch_ready(array $context): bool
+{
+    if (($context['status'] ?? '') !== 'active') return false;
+    return westy_tenant_ai_auth($context) !== 'subscription' || westy_tenant_ai_runner_config(ai_tenant_runner_config());
+}
+
+/** Display name of a central provider. The two original names are unchanged. */
+function ai_tenant_provider_label(string $provider): string
+{
+    $labels = ['openai'=>'OpenAI', 'anthropic'=>'Anthropic'];
+    return $labels[$provider] ?? (string)(westy_tenant_ai_providers()[$provider]['label'] ?? $provider);
+}
+
+/** The output allowance one tenant call sends: the configured ceiling, cut to the selected model's own limit
+ * when the signed answer states one (version 2). Reservations use the same number. */
+function ai_tenant_output_tokens(mixed $modelInfo = null): int
+{
+    $limit = 16000;
+    if (is_array($modelInfo) && is_int($modelInfo['max_output_tokens'] ?? null)) $limit = max(1, min($limit, $modelInfo['max_output_tokens']));
+    return min($limit, max(1024, (int)(ai_config()['max_tokens'] ?? 8000)));
+}
+
 /** Only the centrally selected model is offered to an external MSP. */
 function ai_provider_catalog(): array
 {
     $context = ai_tenant_context();
     if (($context['status'] ?? '') === 'internal_legacy') return ai_legacy_catalog();
     if (($context['status'] ?? '') !== 'active') return [];
-    return [$context['provider']=>['label'=>$context['provider']==='openai'?'OpenAI':'Anthropic',
-        'default_model'=>$context['model'], 'models'=>[['id'=>$context['model'],'label'=>$context['model'],
+    // A version 2 answer names its model; a version 1 answer shows the model id, as before.
+    $label = is_string($context['model_info']['label'] ?? null) ? $context['model_info']['label'] : $context['model'];
+    return [$context['provider']=>['label'=>ai_tenant_provider_label($context['provider']),
+        'default_model'=>$context['model'], 'models'=>[['id'=>$context['model'],'label'=>$label,
             'efforts'=>$context['effort']===''?[]:[$context['effort']]]]]];
 }
 
@@ -64,6 +99,10 @@ function ai_resolve_selection(array $in, ?string $role = null): array
     $selection = ($context['status'] ?? '') === 'internal_legacy' ? ai_legacy_selection($in)
         : ['provider'=>$context['provider']??'', 'model'=>$context['model']??'', 'effort'=>$context['effort']??''];
     $selection += ['_tenant_ai_revision'=>$context['revision']??null,'_tenant_ai_status'=>$context['status']??'unavailable'];
+    // A version 2 answer says how the model is reached and describes it. Neither is a credential.
+    if ($selection['_tenant_ai_status'] === 'active' && array_key_exists('auth', $context)) {
+        $selection += ['_tenant_ai_auth'=>$context['auth'], '_tenant_ai_model_info'=>$context['model_info']??null];
+    }
     if ($role !== null && $selection['_tenant_ai_status'] === 'active') {
         $selection += ['_tenant_ai_role'=>$role, '_tenant_ai_role_source'=>$context['role_source'],
             '_tenant_ai_base_provider'=>$context['base_provider']];
@@ -75,7 +114,7 @@ function ai_enabled(): bool
 {
     if (empty(ai_config()['enabled'])) return false;
     $context = ai_tenant_context();
-    return ($context['status']??'') === 'active'
+    return ai_tenant_dispatch_ready($context)
         || (($context['status']??'') === 'internal_legacy' && ai_legacy_enabled());
 }
 
@@ -84,7 +123,7 @@ function ai_tenant_readiness(int $tenantId): array
 {
     $context = empty(ai_config()['enabled']) ? ['status'=>'disabled'] : ai_tenant_context($tenantId);
     $public = westy_tenant_ai_public_status($context);
-    $public['ready'] = ($context['status']??'') === 'active'
+    $public['ready'] = ai_tenant_dispatch_ready($context)
         || (($context['status']??'') === 'internal_legacy' && ai_legacy_enabled());
     return $public;
 }
@@ -92,7 +131,7 @@ function ai_tenant_readiness(int $tenantId): array
 function ai_provider_ready(string $provider): bool
 {
     $context = ai_tenant_context();
-    return (($context['status']??'') === 'active' && ($context['provider']??'') === $provider)
+    return (ai_tenant_dispatch_ready($context) && ($context['provider']??'') === $provider)
         || (($context['status']??'') === 'internal_legacy' && ai_legacy_provider_ready($provider));
 }
 
@@ -513,31 +552,43 @@ function ai_provider_complete(string $system, string $user, array $schema, ?arra
         foreach ($expected as $field=>$value) {
             if ($value === null || ($context[$field]??null) !== $value) return ['ok'=>false,'error'=>'The AI selection changed. Start a new request.','rejected_before_inference'=>true];
         }
+        // API key or subscription is part of the selection. A version 1 answer is always an API key.
+        $auth = westy_tenant_ai_auth($context);
+        if ($auth !== ($sel['_tenant_ai_auth'] ?? 'api_key')) return ['ok'=>false,'error'=>'The AI selection changed. Start a new request.','rejected_before_inference'=>true];
         $result = westy_tenant_ai_complete($context,$system,
             [['role'=>'user','content'=>[['type'=>'text','text'=>$user]]]],
-            ['schema'=>$schema,'max_output_tokens'=>min(16000,max(1024,(int)(ai_config()['max_tokens']??8000)))]);
+            ['schema'=>$schema,'max_output_tokens'=>ai_tenant_output_tokens($context['model_info']??null),
+                'runner'=>ai_tenant_runner_config()]);
         $data = ($result['ok']??false) ? json_decode($result['text'],true) : null;
+        // A subscription turn costs 0 when its usage is known; unknown usage leaves both null.
         $receipt = ['usage'=>$result['usage']??null,'cost_micro_usd'=>$result['cost_micro_usd']??null,
-            'provider'=>$context['provider'],'model'=>$context['model'],'ai_revision'=>$context['revision']];
+            'provider'=>$context['provider'],'model'=>$context['model'],'ai_revision'=>$context['revision']]
+            + (array_key_exists('auth',$context) ? ['auth'=>$context['auth']] : []);
         if (($result['ok']??false) !== true && ($result['usage']??null) === null
             && in_array($result['reason']??null, ['needs_setup','credentials_refused','model_unavailable','quota_unavailable'], true)) {
             $receipt['rejected_before_inference'] = true;
         }
-        $result = is_array($data) ? ['ok'=>true,'data'=>$data]+$receipt
-            : ['ok'=>false,'error'=>'Your selected AI provider could not complete this request.']+$receipt;
+        if ($auth === 'subscription' && ($result['ok']??false) !== true && ($result['reason']??null) === 'needs_setup') {
+            // No subscription runner is configured on this host (or the reference is unusable). Nothing was sent.
+            $result = ['ok'=>false,'reason'=>'needs_setup','error'=>'Your MSP’s AI connection needs setup or changed. Your other tools still work.']+$receipt;
+        } else {
+            $result = is_array($data) ? ['ok'=>true,'data'=>$data]+$receipt
+                : ['ok'=>false,'error'=>'Your selected AI provider could not complete this request.']+$receipt;
+        }
     } else {
         $result = ai_legacy_complete($system,$user,$schema,$sel);
     }
     // A removal, suspension or selection change during inference cannot authorize an action.
     $fresh = ai_tenant_context($tenantId,$context['revision'],'status',$role);
-    $changed = ($fresh['status']??'') !== $state || ($fresh['revision']??null) !== $context['revision'];
+    $changed = ($fresh['status']??'') !== $state || ($fresh['revision']??null) !== $context['revision']
+        || ($state === 'active' && westy_tenant_ai_auth($fresh) !== westy_tenant_ai_auth($context));
     if ($role !== null) {
         foreach ($expected as $field=>$value) if (($fresh[$field]??null) !== $value) $changed = true;
     }
     if ($changed) {
         unset($result['data']);
         return ['ok'=>false,'error'=>'The AI connection changed while responding. Start a new request.']
-            + array_intersect_key($result,array_flip(['usage','cost_micro_usd','provider','model','ai_revision']));
+            + array_intersect_key($result,array_flip(['usage','cost_micro_usd','provider','model','ai_revision','auth']));
     }
     return $result;
 }
@@ -967,7 +1018,7 @@ function ai_assistant_resolve_decisions(?array $decisions, string $fingerprint, 
             // A concurrent central edit during the material comparison never
             // receives provenance for a different routing revision.
             $fresh = ai_tenant_context(null, $context['revision']);
-            foreach (['status','revision','provider','model','effort','catalog','credential_version'] as $key)
+            foreach (['status','revision','provider','auth','model','effort','catalog','credential_version'] as $key)
                 if (($fresh[$key] ?? null) !== ($context[$key] ?? null)) return $state;
         }
         $activation = ['source' => 'tenant_ai_activation', 'revision' => $context['revision']];

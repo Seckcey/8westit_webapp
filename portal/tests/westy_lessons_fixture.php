@@ -4,7 +4,7 @@ declare(strict_types=1);
 $s5ExtraFiles = ['automation_approval.php','automation_standing.php','self_healing.php','westy_lessons.php',
     'operator_language.php','westy_runbooks.php','westy_runbook_read.php','westy_untrusted.php','ai.php','westy_credentials.php',
     'help_catalog.php','help_page.php','help_westy.php','help_gap_questions.php',
-    'tenant_ai/tenant_ai_contract.php','tenant_ai/tenant_ai_client.php','tenant_ai/tenant_ai_provider.php'];
+    'tenant_ai/tenant_ai_contract.php','tenant_ai/tenant_ai_client.php','tenant_ai/tenant_ai_provider.php','tenant_ai/tenant_ai_runner.php'];
 require __DIR__.'/westy_case_log_fixture.php';
 require_once __DIR__.'/fixtures/ai_role_transports.php';
 s15_fixture_transports($s5Root.'/lib');

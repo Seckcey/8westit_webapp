@@ -14,12 +14,12 @@ function checkHash(file, expected) {
   assert.equal(createHash('sha256').update(bytes, 'latin1').digest('hex'), expected, file);
 }
 
-test('all three vendored files match the reviewed upstream LF bytes', t => {
+test('all four vendored files match the reviewed upstream LF bytes', t => {
   const manifest = JSON.parse(readFileSync(join(REPO_ROOT, 'docs/tenant-ai-vendor-manifest.json'), 'utf8'));
-  assert.equal(manifest.commit, "8db0946f705dd85f31cc5ecacde8a3c9000b2b9d");
+  assert.equal(manifest.commit, "59ceac181a7f2bdfdc12c9587e6b6d9df6c0a107");
   assert.deepEqual(manifest.files, manifest.upstream_files);
   assert.equal(Object.hasOwn(manifest, 'local_patch'), false);
-  assert.deepEqual(Object.keys(manifest.files).sort(), ['client', 'contract', 'provider'].map(
+  assert.deepEqual(Object.keys(manifest.files).sort(), ['client', 'contract', 'provider', 'runner'].map(
     name => 'portal/lib/tenant_ai/tenant_ai_' + name + '.php'));
   const scratch = mkdtempSync(join(tmpdir(), 'milepost-vendor-'));
   t.after(() => rmSync(scratch, { recursive: true, force: true }));
@@ -37,6 +37,11 @@ test('all three vendored files match the reviewed upstream LF bytes', t => {
 test('reviewed tenant catalog preserves signed routing and material approvals', () => {
   const output = execFileSync('php', ['portal/tests/tenant_ai_catalog_test.php'], { cwd: REPO_ROOT, encoding: 'utf8' });
   assert.match(output, /tenant_ai_catalog_test: \d+ checks passed/);
+});
+
+test('version 2 answers reach four labs or the subscription runner, and version 1 is unchanged', () => {
+  const output = execFileSync('php', ['portal/tests/tenant_ai_v2_test.php'], { cwd: REPO_ROOT, encoding: 'utf8' });
+  assert.match(output, /\d+ tenant AI version 2 host checks passed/);
 });
 
 test('only the pre-execution review, Supervisor and runbook review select a role', () => {

@@ -8,7 +8,7 @@ mkdir($lib.'/tenant_ai',0700,true);
 $files=['ai.php','ai_staff.php','tenancy.php','automation_approval.php','westy_credentials.php','endpoint_terminal_policy.php',
     'endpoint_terminal_alert.php','westy_autonomy.php','westy_workflow_policy.php','westy_probe_policy.php','westy_adaptive.php',
     'endpoint_shell_policy.php','westy_sponsor.php','westy_stop.php','westy_untrusted.php','tenant_ai/tenant_ai_contract.php',
-    'tenant_ai/tenant_ai_client.php','tenant_ai/tenant_ai_provider.php'];
+    'tenant_ai/tenant_ai_client.php','tenant_ai/tenant_ai_provider.php','tenant_ai/tenant_ai_runner.php'];
 register_shutdown_function(static function()use($lib,$files):void{
     foreach([...$files,'bootstrap.php','endpoint_terminal.php'] as $file)if(is_file($lib.'/'.$file))unlink($lib.'/'.$file);
     rmdir($lib.'/tenant_ai');rmdir($lib);

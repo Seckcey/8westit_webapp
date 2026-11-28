@@ -9,7 +9,7 @@ register_shutdown_function(static function()use($root):void{
     foreach($items as $item){if($item->isDir()&&!$item->isLink())rmdir($item->getPathname());else unlink($item->getPathname());}rmdir($root);
 });
 foreach(['bootstrap.php','tenancy.php','automation_approval.php','ai.php','westy_credentials.php','westy_workflow_policy.php',
-    'endpoint_shell_policy.php','endpoint_terminal_policy.php','westy_adaptive.php','tenant_ai/tenant_ai_client.php','tenant_ai/tenant_ai_provider.php','tenant_ai/tenant_ai_contract.php'] as $file)
+    'endpoint_shell_policy.php','endpoint_terminal_policy.php','westy_adaptive.php','tenant_ai/tenant_ai_client.php','tenant_ai/tenant_ai_provider.php','tenant_ai/tenant_ai_runner.php','tenant_ai/tenant_ai_contract.php'] as $file)
     if(!copy(__DIR__.'/../lib/'.$file,$root.'/portal/lib/'.$file))throw new RuntimeException('Fixture copy failed');
 copy(__DIR__.'/../resources/endpoint-shell-policy.json',$root.'/portal/resources/endpoint-shell-policy.json');
 file_put_contents($root.'/portal/config/config.php','<?php return '.var_export(['db'=>['host'=>'127.0.0.1','port'=>1,'name'=>'synthetic_unreachable','user'=>'synthetic_unreachable','pass'=>'','charset'=>'utf8mb4']],true).';');
