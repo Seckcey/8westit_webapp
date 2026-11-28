@@ -515,7 +515,21 @@ if ($mpGuide): ?>
       $facts[] = 'This approval covers the provider, the model, the instructions the assistant is given and the kinds of script it may write. If any of them changes, a new approval is needed. Keys and addresses are not part of it and are never shown here.';
       // Only a connection that says how its model is reached (an API key or a subscription) has this fact.
       if (isset($aMat['tenant_ai_auth'])) $facts[] = 'The model is reached with ' . ($aMat['tenant_ai_auth'] === 'subscription' ? 'a subscription' : 'an API key') . '. This approval covers that too: a switch between an API key and a subscription needs a new approval.';
-      if (!empty($ctx['model_review_required'])) $warn[] = 'The AI connection uses a model that has not been reviewed for this assistant. It is not approved automatically, and an approval given on another model does not carry over. Approve it here before the assistant can be used on this model.';
+      // Each AI staff role that has its own model: an approval given here covers these models too.
+      $aRoles = is_array($ctx['roles'] ?? null) ? $ctx['roles'] : [];
+      foreach ($aRoles as $aRole) {
+          if (!is_array($aRole)) continue;
+          $aModel = (string)($aRole['model'] ?? '');
+          $aLabel = ((string)($aRole['model_label'] ?? '')) !== '' ? (string)$aRole['model_label'] : $aModel;
+          $facts[] = 'The ' . (string)($aRole['role_label'] ?? '') . ' role uses its own model: ' . (string)($aRole['provider_label'] ?? '') . ', model ' . $aLabel
+                   . ($aLabel !== $aModel ? ' (' . $aModel . ')' : '') . ', reached with ' . (($aRole['auth'] ?? '') === 'subscription' ? 'a subscription' : 'an API key') . '.'
+                   . (($aRole['reviewed'] ?? null) === true ? '' : ' This model has not been reviewed for this assistant.');
+      }
+      if ($aRoles) $facts[] = 'This approval covers the role models listed here too. While a role has its own model, any change to the AI connection needs a new approval.';
+      if (!empty($ctx['roles_unavailable'])) $warn[] = 'One or more roles use their own model, but those models could not be read just now, so they are not listed here. Reload this page before you decide.';
+      // Why this version is approved without a decision, or why it cannot be: said once, by the review context.
+      $aWhy = is_string($ctx['explanation'] ?? null) ? trim($ctx['explanation']) : '';
+      if ($aWhy !== '') { if (!empty($ctx['review_holds'])) $warn[] = $aWhy; else $facts[] = $aWhy; }
       $after = 'The assistant still needs its own master switch, and it checks this approval every time it is asked something.';
       $tech[] = ['Instructions (first characters of their SHA-256)', substr(hash('sha256', (string)($aMat['system_prompt'] ?? '')), 0, 12) . '…'];
       $tech[] = ['Kinds of script', implode(', ', array_map('strval', (array)($aMat['script_types'] ?? [])))];

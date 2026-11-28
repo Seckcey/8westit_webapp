@@ -310,17 +310,49 @@ inbox_check(str_contains($c, 'It uses Example AI, model example-model-1. It is s
 inbox_check(preg_match('/<details class="mp-adv ap-tech"><summary>Technical details<\/summary>.*?<code>ai\.enabled<\/code>.*?<\/details>/s', $c) === 1 && !str_contains(preg_replace('/<details class="mp-adv ap-tech">.*?<\/details>/s', '', $c), 'ai.enabled'),
     'The setting name and the hash are inside "Technical details" only');
 $authFact = 'This approval covers that too: a switch between an API key and a subscription needs a new approval.';
-$modelWarn = 'The AI connection uses a model that has not been reviewed for this assistant. It is not approved automatically, and an approval given on another model does not carry over. Approve it here before the assistant can be used on this model.';
-inbox_check(!str_contains($c, $authFact) && !str_contains($c, 'has not been reviewed'), 'A connection that names no auth mode says nothing about one, and asks for no model review');
-/* A connection that says how its model is reached, on a model outside the reviewed catalog. */
+$rolesFact = 'This approval covers the role models listed here too. While a role has its own model, any change to the AI connection needs a new approval.';
+inbox_check(!str_contains($c, $authFact) && !str_contains($c, 'has not been reviewed') && !str_contains($c, 'uses its own model') && !str_contains($c, $rolesFact)
+    && !str_contains($c, 'could not be read'), 'A connection that names no auth mode and overrides no role says nothing about either, and asks for no model review');
+/* The review context says why a version is approved without a decision, or why it cannot be. The card shows that text
+   once: as a warning while something holds the approval, as a plain fact otherwise. Nothing when there is nothing to say. */
+$why = 'Synthetic reason <b>one</b> & "two".';
+$whyHtml = 'Synthetic reason &lt;b&gt;one&lt;/b&gt; &amp; &quot;two&quot;.';
 $unreviewed = $fx;
-$unreviewed['assistant'] = ['state' => 'stale', 'subject' => ['tenant_ai_auth' => 'subscription'], 'context' => ['model_review_required' => true]] + $fx['assistant'];
+$unreviewed['assistant'] = ['state' => 'stale', 'subject' => ['tenant_ai_auth' => 'subscription'],
+    'context' => ['model_review_required' => true, 'review_holds' => ['model'], 'explanation' => $why]] + $fx['assistant'];
 $c = $item($run(['focus' => 'assistant'], $unreviewed)['html'], 'assistant');
-inbox_check(str_contains($c, '<p class="ap-fact">The model is reached with a subscription. ' . $authFact . '</p>') && str_contains($c, '<p class="ap-warn">' . $modelWarn . '</p>'),
-    'The card says the approval covers the auth mode, and that this model needs an administrator’s approval because it has not been reviewed');
-$unreviewed['assistant'] = ['subject' => ['tenant_ai_auth' => 'api_key']] + $fx['assistant'];
+inbox_check(str_contains($c, '<p class="ap-fact">The model is reached with a subscription. ' . $authFact . '</p>') && str_contains($c, '<p class="ap-warn">' . $whyHtml . '</p>')
+    && !str_contains($c, '<p class="ap-fact">' . $whyHtml) && substr_count($c, 'Synthetic reason') === 1 && !str_contains($c, '<b>one</b>'),
+    'The card says the approval covers the auth mode, and shows once, escaped and as a warning, why this version needs an administrator’s approval');
+$unreviewed['assistant'] = ['subject' => ['tenant_ai_auth' => 'api_key'], 'context' => ['explanation' => $why]] + $fx['assistant'];
 $c = $item($run(['focus' => 'assistant'], $unreviewed)['html'], 'assistant');
-inbox_check(str_contains($c, 'The model is reached with an API key. ' . $authFact) && !str_contains($c, 'has not been reviewed'), 'A reviewed model on an API key names the auth mode and asks for no model review');
+inbox_check(str_contains($c, 'The model is reached with an API key. ' . $authFact) && str_contains($c, '<p class="ap-fact">' . $whyHtml . '</p>') && !str_contains($c, 'ap-warn'),
+    'With nothing holding the approval the same text is a plain fact, and a reviewed model on an API key asks for no model review');
+$unreviewed['assistant'] = ['context' => ['explanation' => '  ']] + $fx['assistant'];
+$c = $item($run(['focus' => 'assistant'], $unreviewed)['html'], 'assistant');
+inbox_check(!str_contains($c, '<p class="ap-fact"></p>') && !str_contains($c, '<p class="ap-fact">  </p>') && !str_contains($c, 'ap-warn'), 'An empty explanation adds no line');
+/* AI staff roles that have their own model: the card names each one, and marks a model that has not been reviewed. */
+$roleRows = [
+    ['role' => 'reviewer', 'role_label' => 'Reviewer', 'provider' => 'xai', 'provider_label' => 'Grok (xAI)', 'model' => 'grok-synthetic-fast',
+        'model_label' => 'Grok <Synthetic> Fast', 'auth' => 'api_key', 'reviewed' => false],
+    ['role' => 'supervisor', 'role_label' => 'Supervisor', 'provider' => 'anthropic', 'provider_label' => 'Anthropic', 'model' => 'claude-synthetic-1',
+        'model_label' => 'Claude Synthetic', 'auth' => 'subscription', 'reviewed' => true],
+    ['role' => 'scribe', 'role_label' => 'Scribe', 'provider' => 'openai', 'provider_label' => 'OpenAI', 'model' => 'gpt-synthetic', 'model_label' => 'gpt-synthetic',
+        'auth' => 'api_key', 'reviewed' => true],
+];
+$unreviewed['assistant'] = ['state' => 'unreviewed', 'context' => ['roles' => $roleRows, 'model_review_required' => true, 'review_holds' => ['role_model'], 'explanation' => $why]] + $fx['assistant'];
+$c = $item($run(['focus' => 'assistant'], $unreviewed)['html'], 'assistant');
+inbox_check(str_contains($c, '<p class="ap-fact">The Reviewer role uses its own model: Grok (xAI), model Grok &lt;Synthetic&gt; Fast (grok-synthetic-fast), reached with an API key. This model has not been reviewed for this assistant.</p>')
+    && str_contains($c, '<p class="ap-fact">The Supervisor role uses its own model: Anthropic, model Claude Synthetic (claude-synthetic-1), reached with a subscription.</p>')
+    && str_contains($c, '<p class="ap-fact">The Scribe role uses its own model: OpenAI, model gpt-synthetic, reached with an API key.</p>'),
+    'The card lists each role that has its own model with its lab, model and auth mode, escaped, and marks the one that has not been reviewed');
+inbox_check(substr_count($c, 'This model has not been reviewed for this assistant.') === 1 && str_contains($c, '<p class="ap-fact">' . $rolesFact . '</p>')
+    && str_contains($c, '<p class="ap-warn">' . $whyHtml . '</p>') && !str_contains($c, 'could not be read'),
+    'Only that role is marked; the card says the approval covers the role models, and why this version needs an approval');
+$unreviewed['assistant'] = ['state' => 'unreviewed', 'context' => ['roles_unavailable' => true]] + $fx['assistant'];
+$c = $item($run(['focus' => 'assistant'], $unreviewed)['html'], 'assistant');
+inbox_check(str_contains($c, '<p class="ap-warn">One or more roles use their own model, but those models could not be read just now, so they are not listed here. Reload this page before you decide.</p>')
+    && !str_contains($c, 'uses its own model:') && !str_contains($c, $rolesFact), 'When the role models cannot be read the card says so instead of listing none');
 $r = $run(['focus' => 'schedule-1']);
 inbox_check($tabOn($r['html']) === 'waiting' && str_contains($r['html'], '<article class="ap-card mp-focus" id="schedule-1">') && count($r['tokens']) === 4, '?focus= on a waiting item rings its card and mints nothing extra');
 $r = $run(['focus' => 'script-4', 'tab' => 'approved']);
