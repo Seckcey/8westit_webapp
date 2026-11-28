@@ -7,7 +7,7 @@ $lib=sys_get_temp_dir().'/milepost-ai-v2-'.bin2hex(random_bytes(8));
 mkdir($lib.'/tenant_ai',0700,true);
 $files=['ai.php','ai_staff.php','tenancy.php','automation_approval.php','westy_credentials.php','westy_autonomy.php',
     'westy_workflow_policy.php','westy_probe_policy.php','westy_sponsor.php','westy_stop.php','westy_untrusted.php',
-    'tenant_ai/tenant_ai_contract.php','tenant_ai/tenant_ai_client.php','tenant_ai/tenant_ai_provider.php','tenant_ai/tenant_ai_runner.php'];
+    'endpoint_terminal_policy.php','tenant_ai/tenant_ai_contract.php','tenant_ai/tenant_ai_client.php','tenant_ai/tenant_ai_provider.php','tenant_ai/tenant_ai_runner.php'];
 register_shutdown_function(static function()use($lib,$files):void{
     foreach([...$files,'bootstrap.php'] as $file)if(is_file($lib.'/'.$file))unlink($lib.'/'.$file);
     rmdir($lib.'/tenant_ai');rmdir($lib);
@@ -26,7 +26,7 @@ function db():PDO{return $GLOBALS['fixturePdo'];}
 function cfg(string $name,mixed $default=null):mixed{return $GLOBALS['CONFIG'][$name]??$default;}
 function westy_policy_read(PDO $p,bool $lock=false):array{return [];}
 function westy_queue_item_for_session(PDO $p,int $id):?array{return null;}
-require $lib.'/ai.php';require $lib.'/ai_staff.php';
+require $lib.'/ai.php';require $lib.'/ai_staff.php';require $lib.'/endpoint_terminal_policy.php';
 $checks=0;
 function v2_check(bool $ok,string $label):void{if(!$ok)throw new RuntimeException('FAIL '.$label);++$GLOBALS['checks'];echo "PASS $label\n";}
 
@@ -62,6 +62,8 @@ function v2_answers():array
         'luna_key'=>['version'=>2,'provider'=>'openai','auth'=>'api_key','model'=>'gpt-6-luna','effort'=>'low','model_info'=>v2_info()],
         'luna_plan'=>['version'=>2,'provider'=>'openai','auth'=>'subscription','model'=>'gpt-6-luna','effort'=>'low',
             'model_info'=>v2_info($subscription),'runner'=>['connection'=>V2_CONNECTION]],
+        'sonnet_key'=>['version'=>2,'provider'=>'anthropic','auth'=>'api_key','model'=>'claude-sonnet-5-5','effort'=>'high',
+            'model_info'=>v2_info(['label'=>'Claude Sonnet 5.5'])],
         'sonnet_plan'=>['version'=>2,'provider'=>'anthropic','auth'=>'subscription','model'=>'claude-sonnet-5-5','effort'=>'high',
             'model_info'=>v2_info($subscription),'runner'=>['connection'=>V2_CONNECTION]],
         // Models outside the catalog, with the prices 8 West ID can sign for an API key.
@@ -78,7 +80,11 @@ function v2_answers():array
 function v2_use(string $answer,?array $runner=null):void
 {
     // `roles` maps a role to the answer its override uses, in the order of WESTY_TENANT_AI_ROLES.
-    $GLOBALS['v2']=['answer'=>$answer,'revision'=>($GLOBALS['v2']['revision']??10)+1,'lab'=>[],'runner'=>[],'usage'=>true,'resolve'=>null,'roles'=>[]];
+    // `pinned` answers a base status request that names its expected revision (the re-check after a comparison).
+    // `role_down` is a role 8 West ID cannot answer for, and `role_revision` the revision its role answers carry.
+    // `requests` lists every request as [action, role].
+    $GLOBALS['v2']=['answer'=>$answer,'revision'=>($GLOBALS['v2']['revision']??10)+1,'lab'=>[],'runner'=>[],'usage'=>true,'resolve'=>null,'roles'=>[],
+        'pinned'=>null,'role_down'=>null,'role_revision'=>null,'requests'=>[],'data'=>['decision'=>'ordinary']];
     $GLOBALS['CONFIG']['tenant_ai']=['enabled'=>true,'service_secret'=>str_repeat('a',64)]+($runner===null?[]:['runner'=>$runner]);
     $GLOBALS['CONFIG']['ai']=['enabled'=>true,'max_tokens'=>8000,'rate_limit'=>20];
 }
@@ -92,11 +98,15 @@ function v2_id_http(array $headers,string $body):array
     // The request is the same for both answer versions.
     if($request['version']!==1)throw new LogicException('The request format must not change');
     $role=$request['role']??null;$override=$role!==null&&isset($f['roles'][$role]);
+    $f['requests'][]=[$request['action'],$role];
+    if($role!==null&&$role===$f['role_down'])return ['status'=>503,'body'=>'','signature'=>''];
     $name=$override?$f['roles'][$role]:($request['action']==='resolve'&&$f['resolve']!==null?$f['resolve']:$f['answer']);
+    if($role===null&&$request['action']==='status'&&$request['expected_revision']!==null&&$f['pinned']!==null)$name=$f['pinned'];
     $answer=v2_answers()[$name];$key=$answer['key']??null;$runner=$answer['runner']??null;unset($answer['key'],$answer['runner']);
     $reply=['version'=>$answer['version'],'app'=>'milepost','tenant_id'=>41,'tenant_slug'=>'synthetic','local_tenant_key'=>$request['local_tenant_key'],
         'status'=>'active','revision'=>$f['revision'],'credential_version'=>1,'role_overrides'=>array_keys($f['roles'])]+$answer;
     if($role!==null)$reply+=['role'=>$role,'role_source'=>$override?'override':'base','base_provider'=>v2_answers()[$f['answer']]['provider']];
+    if($role!==null&&$f['role_revision']!==null)$reply['revision']=$f['role_revision'];
     if($request['action']==='resolve'){
         if($runner!==null)$reply['runner']=$runner;
         else $reply['api_key']=$key??($answer['provider']==='anthropic'?'sk-ant-api-':'sk-').str_repeat('synthetic',4);
@@ -109,7 +119,7 @@ function v2_lab_http(array $selection,array $body,bool $countOnly=false):array
     $f=&$GLOBALS['v2'];
     [$url,$headers]=westy_tenant_ai_endpoint(westy_tenant_ai_route($selection),$selection['api_key']??null);
     $f['lab'][]=['provider'=>$selection['provider'],'url'=>$url,'auth_header'=>explode(':',$headers[1])[0],'body'=>$body,'role'=>$selection['role']??null];
-    $text=json_encode(['decision'=>'ordinary'],JSON_THROW_ON_ERROR);
+    $text=json_encode($f['data'],JSON_THROW_ON_ERROR);
     if($selection['provider']==='google'){
         $reply=['modelVersion'=>$selection['model'],'candidates'=>[['finishReason'=>'STOP','content'=>['role'=>'model','parts'=>[['text'=>$text]]]]],
             'usageMetadata'=>['promptTokenCount'=>100,'candidatesTokenCount'=>10,'totalTokenCount'=>110]];
@@ -126,7 +136,7 @@ function v2_runner_http(array $config,array $request):array
 {
     $f=&$GLOBALS['v2'];
     $f['runner'][]=['config'=>$config,'request'=>$request];
-    return ['status'=>200,'body'=>json_encode(['ok'=>true,'model'=>$request['model'],'text'=>json_encode(['decision'=>'ordinary']),
+    return ['status'=>200,'body'=>json_encode(['ok'=>true,'model'=>$request['model'],'text'=>json_encode($f['data']),
         'tool_calls'=>[],'usage'=>$f['usage']?['input'=>5200,'cached_input'=>0,'output'=>40]:null],JSON_THROW_ON_ERROR)];
 }
 
@@ -452,6 +462,14 @@ tenant_scope(1,static function()use($p,$schema):void{
         && !ai_assistant_prior_approval_same_behavior($history,array_replace($sol,['model'=>'gpt-9-unlisted'])+['tenant_ai_auth'=>'api_key'])
         && !ai_assistant_prior_approval_same_behavior($history,array_replace($sol,['provider'=>'google','model'=>'gemini-3-pro'])+['tenant_ai_auth'=>'api_key']),
         'it is not recognized for a subscription, nor for a version 2 model outside the catalog');
+    // The two oldest fingerprint shapes name no effort and no auth mode: both were approved on an API key.
+    $noEffort=$pinned;unset($noEffort['tenant_ai_effort']);
+    foreach(['a reviewed model'=>$noEffort,'a house model'=>$legacy] as $kind=>$old){
+        $history=[['id'=>9,'fingerprint'=>ai_assistant_fingerprint($old),'decision'=>'approved']];
+        v2_check(ai_assistant_prior_approval_same_behavior($history,$sol) && ai_assistant_prior_approval_same_behavior($history,$sol+['tenant_ai_auth'=>'api_key'])
+            && !ai_assistant_prior_approval_same_behavior($history,$sol+['tenant_ai_auth'=>'subscription']),
+            'an approval with no effort in its fingerprint, on '.$kind.', carries to an API key and never to a subscription');
+    }
     $history=[['id'=>8,'fingerprint'=>$byPlan,'decision'=>'approved']];
     v2_check(ai_assistant_prior_approval_same_behavior($history,$sol+['tenant_ai_auth'=>'subscription'])
         && !ai_assistant_prior_approval_same_behavior($history,$sol+['tenant_ai_auth'=>'api_key']) && !ai_assistant_prior_approval_same_behavior($history,$sol),
@@ -468,13 +486,25 @@ tenant_scope(1,static function()use($p,$schema):void{
         && ($s['ai_revision']!==null)===($source==='tenant_ai_activation') && ai_assistant_gate($s['state'])['ok']===($state==='approved');
     $review=static function(string $answer):array{v2_use($answer,V2_RUNNER);return ai_assistant_review_context();};
 
-    // With no approval history, activation alone approves only a reviewed model.
-    foreach(['v1','v1_sol','sol_key','luna_key','claude_plan'] as $answer)
+    // With no approval history, activation alone approves only a reviewed model reached with an API key.
+    foreach(['v1','v1_sol','sol_key','luna_key'] as $answer)
         v2_check($is($on($answer),'approved','tenant_ai_activation'),'with no history, activation approves the reviewed model of '.$answer);
-    v2_check(!array_key_exists('model_review_required',$review('sol_key')),'a reviewed model asks for no model review');
+    v2_check($f['requests']===array_fill(0,3,['status',null]),'with no role override that read makes three status requests, as before');
+    $context=$review('sol_key');
+    v2_check(!array_key_exists('model_review_required',$context) && !array_key_exists('review_holds',$context) && !array_key_exists('roles',$context)
+        && str_starts_with($context['explanation'],'Enabled by your MSP’s active AI connection.'),'a reviewed model asks for no model review, and its card says activation enabled it');
+    // A subscription is never approved by activation alone, even on a reviewed model.
+    foreach(['claude_plan','luna_plan','sonnet_plan'] as $answer){
+        $s=$on($answer);$context=$review($answer);
+        v2_check($is($s,'unreviewed','approval_history') && $context['effective_state']==='unreviewed' && $context['review_holds']===['subscription']
+            && !array_key_exists('model_review_required',$context) && str_contains($context['explanation'],'with a subscription, which is never approved automatically')
+            && str_contains(ai_assistant_gate($s['state'])['error'],'An administrator must approve'),
+            'with no history, a subscription on a reviewed model ('.$answer.') is not approved by activation: one approval by an administrator is needed');
+    }
     foreach(['unpriced','xai','google','subscription'] as $answer){
         $s=$on($answer);$context=$review($answer);
         v2_check($is($s,'unreviewed','approval_history') && $context['effective_state']==='unreviewed' && ($context['model_review_required']??null)===true
+            && $context['review_holds']===($answer==='subscription'?['model','subscription']:['model'])
             && str_contains($context['explanation'],'has not been reviewed') && str_contains(ai_assistant_gate($s['state'])['error'],'An administrator must approve'),
             'with no history, a model outside the catalog ('.$answer.') is not approved by activation and waits for an administrator');
     }
@@ -488,13 +518,15 @@ tenant_scope(1,static function()use($p,$schema):void{
         v2_check($is($on($answer),'approved','tenant_ai_activation'),'the approval carries to a reviewed model on a version 2 API key ('.$answer.')');
     foreach(['unpriced','google','xai'] as $answer){
         $s=$on($answer);$context=$review($answer);
-        v2_check($is($s,'stale','approval_history') && ($context['model_review_required']??null)===true && str_contains($context['explanation'],'does not carry over'),
+        v2_check($is($s,'stale','approval_history') && ($context['model_review_required']??null)===true && $context['review_holds']===['model']
+            && str_contains($context['explanation'],'an approval of any other configuration does not carry over to it'),
             'the approval does not carry to a model outside the catalog ('.$answer.'): an administrator reviews it');
     }
     foreach(['luna_plan','claude_plan'] as $answer){
         $s=$on($answer);
-        v2_check($is($s,'stale','approval_history') && !array_key_exists('model_review_required',$review($answer)),
-            'an approval made on an API key does not carry to a subscription, even on a reviewed model ('.$answer.')');
+        $context=$review($answer);
+        v2_check($is($s,'stale','approval_history') && !array_key_exists('model_review_required',$context) && !array_key_exists('review_holds',$context)
+            && $context['explanation']==='','an approval made on an API key does not carry to a subscription, even on a reviewed model ('.$answer.')');
     }
     v2_check($is($on('subscription'),'stale','approval_history'),'nor to a subscription model outside the catalog');
 
@@ -509,7 +541,7 @@ tenant_scope(1,static function()use($p,$schema):void{
     $p->exec('DELETE FROM automation_approval_decisions');
     $decide($on('claude_plan')['fingerprint']);
     v2_check($is($on('claude_plan'),'approved','approval_history') && $is($on('sonnet_plan'),'approved','tenant_ai_activation'),
-        'a subscription approval carries to another reviewed model on a subscription');
+        'one approval by an administrator covers a subscription, and it carries to another reviewed model on a subscription');
     v2_check($is($on('v1_opus'),'stale','approval_history') && $is($on('subscription'),'stale','approval_history'),
         'a subscription approval carries neither to the same model on an API key nor to a subscription model outside the catalog');
 
@@ -521,5 +553,157 @@ tenant_scope(1,static function()use($p,$schema):void{
     $decide($on('luna_key')['fingerprint'],'rejected');
     v2_check(!$is($on('sol_key'),'approved','tenant_ai_activation') && $on('sol_key')['state']==='stale' && $decisions()===2,
         'a later rejection is never carried forward as an approval, and no decision row was fabricated');
+
+    // ── A switch to a subscription while a carried approval is being compared ──
+    $p->exec('DELETE FROM automation_approval_decisions');
+    $decide($on('sol_key')['fingerprint']);
+    v2_use('luna_key',V2_RUNNER);
+    v2_check($is(ai_assistant_approval_state(),'approved','tenant_ai_activation') && $f['requests']===array_fill(0,5,['status',null]),
+        'an approval on a version 2 API key carries to another reviewed model on an API key, in five status requests as before');
+    $f['pinned']='luna_plan';
+    v2_check($is(ai_assistant_approval_state(),'stale','approval_history'),
+        'it does not carry when the re-check at the same revision finds that model on a subscription');
+
+    // ── Role overrides: what each overridden role runs is part of what activation and a carried approval cover ──
+    $p->exec('DELETE FROM automation_approval_decisions');
+    $with=static function(string $answer,array $roles):array{v2_use($answer,V2_RUNNER);$GLOBALS['v2']['roles']=$roles;return ai_assistant_approval_state();};
+    $card=static function(string $answer,array $roles):array{v2_use($answer,V2_RUNNER);$GLOBALS['v2']['roles']=$roles;return ai_assistant_review_context();};
+    $reads=static fn(array $roles):array=>[...array_fill(0,3,['status',null]),...array_map(static fn(string $role):array=>['status',$role],array_keys($roles))];
+    $names=static fn(array $roles):string=>implode(' and ',array_map(static fn(string $role,string $answer):string=>$role.' on '.$answer,array_keys($roles),$roles));
+    // As on origin/main: a role on a reviewed model, reached with an API key, leaves activation as it was.
+    foreach([['v1',['reviewer'=>'v1_opus']],['v1',['reviewer'=>'sonnet_key','supervisor'=>'v1_opus']],['luna_key',['supervisor'=>'sonnet_key']],
+        ['v1_opus',['reviewer'=>'sol_key','scribe'=>'luna_key','patch_planner'=>'v1_sol']]] as [$base,$roles]){
+        $s=$with($base,$roles);
+        v2_check($is($s,'approved','tenant_ai_activation') && $s['ai_revision']===$f['revision'] && $f['requests']===$reads($roles),
+            'with no history, activation still approves '.$base.' with '.$names($roles).', at one more status request for each overridden role');
+    }
+    $context=$card('v1',['reviewer'=>'sonnet_key','supervisor'=>'v1_opus']);
+    v2_check($context['effective_state']==='approved' && $context['source']==='tenant_ai_activation' && !array_key_exists('review_holds',$context)
+        && $context['roles']===[
+            ['role'=>'reviewer','role_label'=>'Reviewer','provider'=>'anthropic','provider_label'=>'Anthropic','model'=>'claude-sonnet-5-5',
+                'model_label'=>'Claude Sonnet 5.5','auth'=>'api_key','reviewed'=>true],
+            ['role'=>'supervisor','role_label'=>'Supervisor','provider'=>'anthropic','provider_label'=>'Anthropic','model'=>'claude-opus-5-5',
+                'model_label'=>'Claude Opus 5.5','auth'=>'api_key','reviewed'=>true]]
+        && $f['requests']===$reads(['reviewer'=>1,'supervisor'=>1]),
+        'the card lists each overridden role with its lab, model and auth mode, and reads each role once');
+
+    // With no history, one role on a model outside the catalog keeps the Assistant unreviewed and its gate closed.
+    foreach([['v1',['reviewer'=>'xai_other']],['luna_key',['reviewer'=>'xai']],['claude_plan',['reviewer'=>'google']],['v1',['supervisor'=>'google']],
+        ['v1',['dispatcher'=>'unpriced']],['sol_key',['reviewer'=>'sonnet_key','scribe'=>'estimated']]] as [$base,$roles]){
+        $s=$with($base,$roles);$context=$card($base,$roles);
+        v2_check($is($s,'unreviewed','approval_history') && $s['ai_revision']===null && $context['effective_state']==='unreviewed'
+            && $context['review_holds']===($base==='claude_plan'?['role_model','subscription']:['role_model']) && ($context['model_review_required']??null)===true
+            && str_contains($context['explanation'],'An AI staff role uses a model that has not been reviewed for the Assistant.')
+            && in_array(false,array_column($context['roles'],'reviewed'),true) && count($context['roles'])===count($roles),
+            'with no history, '.$base.' with '.$names($roles).' is not approved by activation: a role is on a model outside the catalog');
+    }
+    v2_check($context['roles'][1]===['role'=>'scribe','role_label'=>'Scribe','provider'=>'google','provider_label'=>'Gemini (Google)','model'=>'gemini-3-flash',
+        'model_label'=>'Synthetic model','auth'=>'api_key','reviewed'=>false] && $context['roles'][0]['reviewed']===true,
+        'the card marks only the role whose model has not been reviewed');
+    // A role on a subscription is never approved by activation alone, even on a reviewed model.
+    foreach([['v1',['reviewer'=>'claude_plan']],['luna_key',['supervisor'=>'sonnet_plan']]] as [$base,$roles]){
+        $s=$with($base,$roles);$context=$card($base,$roles);
+        v2_check($is($s,'unreviewed','approval_history') && $context['review_holds']===['subscription'] && !array_key_exists('model_review_required',$context)
+            && array_column($context['roles'],'auth')===['subscription'] && array_column($context['roles'],'reviewed')===[true],
+            'with no history, '.$base.' with '.$names($roles).' is not approved by activation: a role is on a subscription');
+    }
+    // A role that cannot be read fails closed: 8 West ID is down for it, answers at another revision, or refuses the override.
+    foreach([['role_down','reviewer'],['role_revision',999]] as [$fault,$value]){
+        v2_use('v1',V2_RUNNER);$f['roles']=['reviewer'=>'v1_opus'];$f[$fault]=$value;
+        $s=ai_assistant_approval_state();$context=ai_assistant_review_context();
+        v2_check($is($s,'unreviewed','approval_history') && $context['review_holds']===['roles_unavailable'] && ($context['roles_unavailable']??null)===true
+            && !array_key_exists('roles',$context) && str_contains($context['explanation'],'could not be read'),
+            'with no history, a role that cannot be read ('.$fault.') keeps the Assistant unreviewed');
+    }
+    v2_check($is($with('v1',['reviewer'=>'unpriced']),'unreviewed','approval_history'),'so does a reviewer override on the base lab, which the resolver refuses');
+    v2_check(ai_assistant_role_models(['status'=>'active','revision'=>5,'provider'=>'openai'])===[]
+        && ai_assistant_role_models(['status'=>'active','revision'=>5,'provider'=>'openai','role_overrides'=>['l1_tech']])===null
+        && ai_assistant_role_models(['status'=>'active','revision'=>5,'provider'=>'openai','role_overrides'=>['reviewer','reviewer']])===null
+        && ai_assistant_role_models(['status'=>'disabled','revision'=>5,'role_overrides'=>[]])===null
+        && ai_assistant_routing_holds(['status'=>'active'],null,false)===['roles_unavailable'],
+        'no override reads nothing; an unknown or repeated role, or an answer that is not active, has no role models');
+    v2_check($decisions()===0,'no decision row was fabricated for any role routing');
+
+    // An administrator approves the Assistant with a role on a model outside the catalog.
+    v2_use('v1',V2_RUNNER);$f['roles']=['reviewer'=>'xai_other'];
+    $roleFp=ai_assistant_approval_state()['fingerprint'];$decide($roleFp);$f['requests']=[];
+    $s=ai_assistant_approval_state();$made=$f['requests'];$context=ai_assistant_review_context();
+    v2_check($is($s,'approved','approval_history') && $s['fingerprint']===$roleFp && $made===[['status',null],['status',null]]
+        && $context['effective_state']==='approved' && !array_key_exists('review_holds',$context) && $context['explanation']===''
+        && $context['roles']===[['role'=>'reviewer','role_label'=>'Reviewer','provider'=>'xai','provider_label'=>'Grok (xAI)','model'=>'grok-4-7-fast',
+            'model_label'=>'Synthetic model','auth'=>'api_key','reviewed'=>false]],
+        'an administrator can approve the Assistant with a role on a model outside the catalog; reading that approval makes two status requests and reads no role');
+    $f['roles']=['reviewer'=>'xai'];++$f['revision'];
+    $s=ai_assistant_approval_state();$context=ai_assistant_review_context();
+    v2_check($is($s,'stale','approval_history') && $s['fingerprint']!==$roleFp && $context['review_holds']===['role_model'] && $context['roles'][0]['model']==='grok-4-7',
+        'that approval does not carry when the role’s model changes');
+    $f['roles']=['reviewer'=>'v1_opus'];++$f['revision'];
+    v2_check($is(ai_assistant_approval_state(),'stale','approval_history') && !array_key_exists('review_holds',ai_assistant_review_context()),
+        'nor when the role moves to a reviewed model: the routing revision is part of the approval, as on main');
+
+    // A carried approval is held the same way. 8 West ID never repeats a revision; the fixture does, to reach the comparison.
+    $p->exec('DELETE FROM automation_approval_decisions');
+    v2_use('v1',V2_RUNNER);$f['roles']=['reviewer'=>'v1_opus'];$revision=$f['revision'];
+    $decide(ai_assistant_approval_state()['fingerprint']);
+    v2_use('v1_sol',V2_RUNNER);$f['revision']=$revision;$f['roles']=['reviewer'=>'v1_opus'];
+    v2_check($is(ai_assistant_approval_state(),'approved','tenant_ai_activation'),
+        'at one routing revision an approval carries between two reviewed base models while the role is on a reviewed model');
+    foreach(['a model outside the catalog'=>'xai_other','a subscription'=>'claude_plan'] as $kind=>$answer){
+        $f['roles']=['reviewer'=>$answer];
+        v2_check($is(ai_assistant_approval_state(),'stale','approval_history'),'it does not carry while the role is on '.$kind);
+    }
+    $f['roles']=['reviewer'=>'v1_opus'];$f['role_down']='reviewer';
+    v2_check($is(ai_assistant_approval_state(),'stale','approval_history'),'nor while the role cannot be read');
+
+    // ── The terminal reviewer never reads the Assistant gate, so it checks the approval for a route that was not reviewed ──
+    $p->exec('DELETE FROM automation_approval_decisions');
+    $terminal=static function(?string &$audit=null):array{
+        return endpoint_terminal_review('Verify the synthetic result.',['tool'=>'observe','effect'=>'Synthetic observation'],[],reviewerAudit:$audit);
+    };
+    $verdict=['decision'=>'ordinary','reason'=>'Synthetic verification.'];
+    $held=static fn(array $r,?string $audit):bool=>$r['decision']==='approval' && $r['review_available']===false && $audit==='reviewer=unavailable'
+        && $GLOBALS['v2']['lab']===[] && $GLOBALS['v2']['runner']===[];
+    $ran=static fn(array $r):bool=>$r['decision']==='ordinary' && $r['review_available']===true;
+    v2_use('v1',V2_RUNNER);$f['roles']=['reviewer'=>'v1_opus'];$f['data']=$verdict;
+    $r=$terminal($audit);
+    v2_check($ran($r) && $audit==='reviewer=anthropic/claude-opus-5-5 family=independent' && count($f['lab'])===1
+        && $f['requests']===[['status','reviewer'],['resolve','reviewer'],['status','reviewer']],
+        'a reviewer on a reviewed model by API key reviews as on main, and the approval is never read');
+    foreach([['v1',['reviewer'=>'xai_other'],'reviewer=xai/grok-4-7-fast family=independent','lab','a model outside the catalog'],
+        ['v1',['reviewer'=>'claude_plan'],'reviewer=anthropic/claude-opus-5-5 family=independent','runner','a subscription'],
+        ['xai',[],'reviewer=xai/grok-4-7 family=same','lab','the base model, which is outside the catalog']] as [$base,$roles,$expected,$route,$kind]){
+        $p->exec('DELETE FROM automation_approval_decisions');
+        v2_use($base,V2_RUNNER);$f['roles']=$roles;$f['data']=$verdict;
+        $r=$terminal($audit);
+        v2_check($held($r,$audit) && $f['requests']===[['status','reviewer'],['status',null],['status',null]],
+            'with no approval in force the terminal reviewer on '.$kind.' does not review, and nothing is sent');
+        $fp=ai_assistant_approval_state()['fingerprint'];$decide($fp);$f['requests']=[];
+        $r=$terminal($audit);
+        v2_check($ran($r) && $audit===$expected && count($f[$route])===1 && $f[$route==='lab'?'runner':'lab']===[]
+            && $f['requests']===[['status','reviewer'],['status',null],['status',null],['resolve','reviewer'],['status','reviewer']],
+            'with an administrator’s approval in force it reviews on '.$kind);
+        $decide($fp,'rejected');$f['lab']=[];$f['runner']=[];
+        $r=$terminal($audit);
+        v2_check($held($r,$audit),'a later rejection ends that on '.$kind);
+        $decide($fp);
+        if($roles)++$f['revision'];else $f['answer']='xai_other';
+        $r=$terminal($audit);
+        v2_check($held($r,$audit),'so does a change to the configuration the approval was given on ('.$kind.')');
+    }
+    // Activation alone, or an approval that only carries, never clears a route that was not reviewed.
+    $p->exec('DELETE FROM automation_approval_decisions');
+    v2_use('v1',V2_RUNNER);
+    $unlisted=['provider'=>'xai','model'=>'grok-4-7-fast','_tenant_ai_status'=>'active','_tenant_ai_auth'=>'api_key'];
+    $byPlanRoute=['provider'=>'openai','model'=>'gpt-6-luna','_tenant_ai_status'=>'active','_tenant_ai_auth'=>'subscription'];
+    v2_check($is(ai_assistant_approval_state(),'approved','tenant_ai_activation') && !ai_assistant_selection_cleared($unlisted) && !ai_assistant_selection_cleared($byPlanRoute)
+        && !ai_assistant_selection_cleared(['_tenant_ai_auth'=>null]+$byPlanRoute),'activation alone clears neither a model outside the catalog nor a subscription');
+    $decide($on('v1_sol')['fingerprint']);v2_use('v1',V2_RUNNER);
+    v2_check($is(ai_assistant_approval_state(),'approved','tenant_ai_activation') && !ai_assistant_selection_cleared($unlisted),'nor does an approval that only carries');
+    $f['requests']=[];
+    v2_check(ai_assistant_selection_cleared(['provider'=>'openai','model'=>'gpt-6-luna','_tenant_ai_status'=>'active'])
+        && ai_assistant_selection_cleared(['provider'=>'anthropic','model'=>'claude-opus-5-5','_tenant_ai_status'=>'active','_tenant_ai_auth'=>'api_key'])
+        && ai_assistant_selection_cleared(['provider'=>'anthropic','model'=>'claude-opus-4-8','_tenant_ai_status'=>'internal_legacy'])
+        && ai_assistant_selection_cleared(['_tenant_ai_status'=>'unavailable']) && $f['requests']===[],
+        'a reviewed model on an API key, the house route and a selection that is not active are left to their callers, with no request');
 });
 echo $checks." tenant AI version 2 host checks passed.\n";

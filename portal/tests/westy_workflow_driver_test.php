@@ -116,6 +116,11 @@ function ai_resolve_selection(array $args,?string $role=null): array {
         '_tenant_ai_role_source'=>'override','_tenant_ai_base_provider'=>'openai'];
     return ['_tenant_ai_revision'=>42];
 }
+// ai.php is a stub here. The fixture's reviewer is a reviewed catalog model on an API key, which the real
+// check clears without reading the approval; tenant_ai_v2_test.php covers every other route.
+function ai_assistant_selection_cleared(array $selection,?PDO $pdo=null): bool {
+    return $selection['provider']==='anthropic' && $selection['model']==='claude-sonnet-5-5' && !isset($selection['_tenant_ai_auth']);
+}
 function ai_provider_complete(string $prompt, string $turn, array $schema, array $selection,?int $tenantId=null,?int $expectedRevision=null): array {
     if($tenantId!==7||$expectedRevision!==42)throw new RuntimeException('Driver must pin tenant and AI revision');
     global $fixture;
