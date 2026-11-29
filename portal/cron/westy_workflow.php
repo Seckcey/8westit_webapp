@@ -29,6 +29,7 @@ try {
         $queueLock = diag_lock($pdo, 'queue');
         if ($queueLock === null) return;
         try {
+        (static function () use ($pdo, $tid, &$startFailures, &$heldSessions): void {
         $queue=westy_queue_active($pdo);
         if ($queue) westy_queue_tick($pdo);
         // A queued case keeps its driver. A continuation checks its own current authority.
@@ -138,6 +139,13 @@ try {
                 fwrite(STDERR, 'Westy stopped session ' . $sid . '; operator review required.' . PHP_EOL);
             } finally { diag_unlock($pdo, $lock); }
         }
+        })();
+        // All normal case-work returns reach the notice while the queue lock is still held.
+        try {
+            require_once __DIR__ . '/../lib/ai_assistant_notice.php';
+            ai_assistant_notice_tick($pdo);
+        } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
+        catch (Throwable $e) { error_log('[milepost] assistant approval notice unavailable: ' . get_class($e)); }
         } finally { diag_unlock($pdo, $queueLock); }
     });
     // Recording delivery has its own pass, after real work, including terminal/held cases.

@@ -229,6 +229,10 @@ $families = [
 ];
 $computed = [
     // file => [expression => [why, the file it is read back from, a pattern whose captures are every action it can record, those actions]]
+    'lib/ai_assistant_notice.php' => [
+        'MP_ASSISTANT_NOTICE_ACTION' => ['the delivery result for a stale Assistant approval',
+            'lib/ai_assistant_notice.php', "~const MP_ASSISTANT_NOTICE_ACTION\\s*=\\s*'([a-z_]+)'\\s*;~", ['assistant_approval_notice']],
+    ],
     'lib/westy_admin_actions.php' => [
         "\$action['audit']" => ['the fixed settings registry supplies the audit action',
             'lib/westy_admin_actions.php', "~'westy_admin_[a-z_]+',\\s*'([a-z_]+)'\\]~",
