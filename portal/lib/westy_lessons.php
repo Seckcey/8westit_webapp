@@ -14,7 +14,7 @@ function westy_lesson_recallable(array $lesson): bool
 function westy_lessons_for_recall(PDO $pdo, int $tenantId, int $clientId, string $causeCode, int $limit = 3): array
 {
     $limit = min(3, max(0, $limit));
-    if ($limit === 0) return [];
+    if ($limit === 0 || str_starts_with($causeCode,'escalation:')) return [];
     try {
         // Filter before LIMIT. The length check keeps MySQL's space-padded ASCII collation an exact match.
         return tenant_query($pdo, "SELECT cause_code,fix_kind,fix_key,catalog_key,successes,didnt_work_count,
@@ -82,7 +82,7 @@ function westy_lessons_log(PDO $pdo, int $tenantId, array $case): array
     $actions = $outcomes = $summaries = [];
     $cause = 'unknown';
     foreach ($entries as $entry) {
-        if ($entry['cause_code'] !== 'unknown') $cause = $entry['cause_code'];
+        if ($entry['cause_code'] !== 'unknown' && !str_starts_with($entry['cause_code'],'escalation:')) $cause = $entry['cause_code'];
         if (count($summaries) < 6 && in_array($entry['kind'], ['hypothesis','probe','finding'], true)) {
             $summaries[] = $entry;
         }
@@ -97,7 +97,8 @@ function westy_lessons_log(PDO $pdo, int $tenantId, array $case): array
     $outcomes = array_intersect_key($outcomes, $actions);
     $healed = array_keys($outcomes, 'verify', true);
     $run = $healed ? end($healed) : (array_key_last($outcomes) ?? array_key_last($actions));
-    if ($run !== null && $actions[$run]['cause_code'] !== 'unknown') $cause = $actions[$run]['cause_code'];
+    if ($run !== null && $actions[$run]['cause_code'] !== 'unknown'
+        && !str_starts_with($actions[$run]['cause_code'],'escalation:')) $cause = $actions[$run]['cause_code'];
     return compact('actions','outcomes','summaries','cause','run');
 }
 

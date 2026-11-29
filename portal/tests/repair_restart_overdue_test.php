@@ -2,6 +2,7 @@
 /** Exercise real recipe authority, card matching and the catalog contract without an OS, provider or MySQL. */
 declare(strict_types=1);
 if (PHP_SAPI!=='cli') exit(2);
+require_once __DIR__.'/fixtures/tenant_context_memo.php';
 $root=sys_get_temp_dir().'/mp-restart-authority-'.bin2hex(random_bytes(8));
 mkdir($root,0700);
 register_shutdown_function(static function() use ($root):void {

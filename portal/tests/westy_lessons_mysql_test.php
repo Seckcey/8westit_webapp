@@ -81,6 +81,16 @@ function lesson_mark(PDO $p, int $tenant, string $id): mixed
 
 function lesson_checks(PDO $p, bool $sqlite): void
 {
+    tenant_scope(1,static function()use($p):void{
+        $w=s5_case($p,901);
+        westy_case_log_step($p,$w['id'],'finding:901','finding','Synthetic service finding.',['system'=>true,'recipe_rule'=>'svc_running:Spooler']);
+        mp_audit_write($p,1,null,(int)$w['agent_id'],'westy_session_closed','session='.$w['session_id'].' cause=escalation:stopped','',true);
+        westy_case_log_event($p,$w,westy_workflow_payload($w,'escalate','Synthetic handoff.'));
+        $rows=westy_case_log_rows($p,$w['id']);
+        s5_check(end($rows)['cause_code']==='escalation:stopped'
+            &&westy_lessons_log($p,1,['id'=>$w['id'],'log_sealed_seq'=>count($rows)])['cause']==='svc_running:Spooler',
+            'an escalation never replaces the observed problem cause for learning');
+    });
     $heal = [[1,'healed']];
     $mixed = [[2,'not_healed'],[1,'healed']];
     $a = lesson_case($p, 1, 1, 1, $mixed, ['probe' => true, 'summaries' => [

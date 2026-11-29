@@ -60,7 +60,8 @@ if (!@mkdir($root, 0700, true) || !@mkdir($root . '/portal/lib', 0700, true) || 
 echo "MP_TEMP_ROOT=$root\n";
 
 $portalDir = dirname(__DIR__);
-foreach (['bootstrap.php', 'tenancy.php', 'capabilities.php', 'westy_probe_policy.php', 'westy_diag.php','westy_capability_policy.php','computer_clock.php','ai_staff.php','westy_stop.php'] as $f) {
+foreach (['bootstrap.php', 'tenancy.php', 'capabilities.php', 'westy_probe_policy.php', 'westy_diag.php','westy_capability_policy.php','computer_clock.php','ai_staff.php','westy_stop.php',
+    'repair_execution.php','script_runs.php','westy_alert_queue.php','westy_queue_policy.php','westy_workflow_policy.php','endpoint_shell_policy.php'] as $f) {
     if (!@copy($portalDir . '/lib/' . $f, $root . '/portal/lib/' . $f)) { fwrite(STDERR, "copy failed: $f\n"); exit(2); }
 }
 $fixture = "<?php\nreturn " . var_export([
@@ -192,6 +193,8 @@ t('beyond the cap stays capped', westy_diag_cap_reached(9) === true);
 $pdo = new WdStubPdo(); $pdo->column = '8';
 t('probe count feeds the cap (denied/pending proposals count)',
     westy_diag_cap_reached(westy_diag_probe_count($pdo, 44)) === true && $pdo->norm() === 'SELECT COUNT(*) FROM westy_diag_probes WHERE session_id = ?');
+t('without a not-started receipt all eight proposals still count as attempts',
+    tenant_scope(1, static fn() => westy_diag_probe_count($pdo, 44, true)) === 8);
 
 /* ── The 8 KB excerpt (spec §7) ──────────────────────────────────────────────────────────────── */
 t('short output passes through untouched', westy_diag_excerpt('abc') === 'abc');
@@ -367,6 +370,9 @@ t('abort/error never store a report', $pdo->statements[0]->params[1] === null);
 $threw = false;
 try { westy_diag_session_close(new WdStubPdo(), 1, 5, 'active', null); } catch (InvalidArgumentException $e) { $threw = true; }
 t('close refuses a non-terminal status', $threw);
+$threw = false;
+try { westy_diag_session_close(new WdStubPdo(), 1, 5, 'error', null, 'invalid'); } catch (InvalidArgumentException $e) { $threw = $e->getMessage() === 'invalid_escalation_cause'; }
+t('a typed close rejects an unknown escalation cause', $threw);
 
 // The negative control: the seam must REFUSE a sessions statement that dropped its predicate.
 $threw = false;

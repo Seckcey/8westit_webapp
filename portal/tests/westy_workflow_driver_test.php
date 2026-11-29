@@ -29,6 +29,7 @@ file_put_contents($root.'/ai_staff.php','<?php');
 function ai_staff_session_scope(PDO $pdo,array $session,callable $fn):mixed{return $fn();}
 function ai_staff_roster_ensure(PDO $pdo,int $adminUserId):void{}
 function ai_staff_complete(PDO $pdo,string $purpose,string $system,string $user,array $schema,array $selection):array{
+    if($purpose==='planner'&&isset($GLOBALS['fixture']['planner_hold']))return ['ok'=>false,'ai_staff_refusal'=>$GLOBALS['fixture']['planner_hold']];
     if($purpose==='reviewer'){
         if(($selection['_tenant_ai_role']??null)!=='reviewer')throw new LogicException('Expected reviewer selection');
         return ['ok'=>true,'data'=>['decision'=>$GLOBALS['fixture']['review'],'reason'=>'Synthetic independent verdict']];
@@ -38,7 +39,7 @@ function ai_staff_complete(PDO $pdo,string $purpose,string $system,string $user,
 require_once __DIR__.'/westy_s1_fixture.php';
 // The decision now reads the ai_staff.enabled switch, as delivery always has. This fixture has no
 // application config, and an unreadable switch means stopped, so give it an empty readable one.
-if(!function_exists('cfg')){function cfg(string $key,mixed $default=null):mixed{return $default;}}
+if(!function_exists('cfg')){function cfg(string $key,mixed $default=null):mixed{return $key==='ai_staff'&&isset($GLOBALS['fixture']['staff_enabled'])?['enabled'=>$GLOBALS['fixture']['staff_enabled']]:$default;}}
 $s1SponsorPdo=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
 $s1SponsorPdo->exec("CREATE TABLE users(id INTEGER PRIMARY KEY,tenant_id INTEGER,role TEXT,is_active INTEGER);INSERT INTO users VALUES(9,7,'admin',1);
     CREATE TABLE westy_tenant_sponsors(tenant_id INTEGER PRIMARY KEY,user_id INTEGER,accepted_at TEXT,recorded_by INTEGER,audit_id INTEGER,revoked_at TEXT,revoked_by INTEGER,updated_at TEXT);
@@ -53,10 +54,12 @@ function mp_active_tenant_write(PDO $p,int $tid,callable $write):mixed{
     $p->beginTransaction();try{$value=$write();$p->commit();return $value;}catch(Throwable $e){$p->rollBack();throw $e;}
 }
 function mp_audit_write(PDO $p,?int $tid,?int $uid,?int $aid,string $action,string $detail='',?string $ip=null,bool $required=false):void{
+    if($action==='westy_gate_refused'){if(!$required)throw new LogicException('Gate audit must be durable');audit($uid,$aid,$action,$detail);return;}
     $p->prepare('INSERT INTO audit_log(action) VALUES(?)')->execute([$action]);
 }
 file_put_contents($root.'/westy_untrusted.php','<?php');
-foreach (['ai.php','tenancy.php','realtime.php','job_dispatch.php','westy_failure.php','westy_diag.php','westy_workflow.php', 'westy_repair.php','westy_alert_queue.php','westy_adaptive.php'] as $file) {
+copy(__DIR__.'/fixtures/tenant_context_memo.php',$root.'/tenancy.php');
+foreach (['ai.php','realtime.php','job_dispatch.php','westy_failure.php','westy_diag.php','westy_workflow.php', 'westy_repair.php','westy_alert_queue.php','westy_adaptive.php'] as $file) {
     file_put_contents($root . '/' . $file, '<?php');
 }
 foreach(['westy_workflow_policy.php','westy_probe_policy.php'] as $file)file_put_contents($root.'/'.$file,'<?php');
@@ -162,8 +165,9 @@ function westy_diag_session_get(PDO $pdo, int $tid, int $sid): ?array {
     global $fixture;
     return $fixture['session_exists'] ? ['id'=>$sid,'user_id'=>9,'tenant_id'=>$tid,'agent_id'=>$fixture['agent_id'],'status'=>$fixture['state']] : null;
 }
-function westy_diag_session_close(PDO $pdo, int $tid, int $sid, string $state, ?string $report): bool {
+function westy_diag_session_close(PDO $pdo, int $tid, int $sid, string $state, ?string $report,?string $cause=null): bool {
     global $fixture;
+    $fixture['trace'][]='close';$fixture['close_cause']=$cause;
     $fixture['closes'][]=compact('state','report'); $fixture['state']=$state; return true;
 }
 function mp_job_dispatch_rt(PDO $pdo, int $agentId, int $uid, string $type, string $script, array $args): array {
@@ -172,7 +176,9 @@ function mp_job_dispatch_rt(PDO $pdo, int $agentId, int $uid, string $type, stri
     return ['job_id'=>61,'path'=>'fixture'];
 }
 function westy_diag_probe_attach_job(PDO $pdo, int $probeId, int $jobId): bool { global $fixture; $fixture['links'][]=[$probeId,$jobId]; return true; }
-function audit(?int $uid, ?int $agentId, string $action, string $details): void {$GLOBALS['fixture']['audit'][]=$details;}
+function audit(?int $uid, ?int $agentId, string $action, string $details): void {
+    $GLOBALS['fixture']['audit'][]=$details;$GLOBALS['fixture']['trace'][]=$action;
+}
 require $root . '/westy_diag_driver.php';
 $passed=0;
 function driver_check(bool $ok, string $name): void {
@@ -269,4 +275,17 @@ foreach(['ordinary','refuse'] as $verdict){
     driver_check((bool)preg_grep('/independent_review='.$verdict.' sha256=[0-9a-f]{64} reviewer=anthropic\/claude-sonnet-5-5 family=independent$/',$actual['audit']),
         'S15 driver audit names the model for '.$verdict);
 }
+$refused=driver_run(['terminal'=>true,'review'=>'refuse']);
+driver_check($refused['close_cause']==='escalation:review_refused','an independent refusal records its own reason');
+foreach(['ai_cap_case'=>'ai_hold','role_stopped'=>'stopped'] as $reason=>$cause){
+    $held=driver_run(['terminal'=>true,'planner_hold'=>$reason]);
+    driver_check($held['state']==='error'&&$held['close_cause']==='escalation:'.$cause&&$held['dispatches']===[],
+        'planner refusal retains its specific cause for '.$reason);
+}
+$off=driver_run(['terminal'=>true,'staff_enabled'=>false]);
+driver_check($off['close_cause']==='escalation:stopped'&&$off['dispatches']===[]
+    &&array_search('westy_gate_refused',$off['trace'],true)!==false
+    &&array_search('westy_gate_refused',$off['trace'],true)<array_search('close',$off['trace'],true)
+    &&(bool)preg_grep('/^session=10 class=C0 level=off reason=stopped$/',$off['audit']),
+    'a stopped gate audits the actual session, class, level and reason before closing');
 echo "Westy workflow driver: $passed passed.\n";

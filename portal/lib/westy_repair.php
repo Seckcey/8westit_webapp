@@ -392,7 +392,7 @@ function westy_repair_dispatch_rollback(PDO $pdo,array $w,int $run): void
     if ($pdo->inTransaction()) throw new LogicException('Undo dispatch requires its own transaction');
     $sid=(int)$w['session_id']; $tid=tenant_require(); $aid=(int)$w['agent_id'];
     try {
-        ai_staff_defer_role_lock($pdo,static fn()=>ai_staff_job_scope($pdo,$sid,static fn()=>mp_active_tenant_write($pdo,$tid,
+        ai_tenant_context_memo_scope(static fn()=>ai_staff_defer_role_lock($pdo,static fn()=>ai_staff_job_scope($pdo,$sid,static fn()=>mp_active_tenant_write($pdo,$tid,
             static function() use ($pdo,$tid,$aid,$sid,$run,$w): void {
                 $s=westy_diag_session_get($pdo,$tid,$sid);
                 if (!$s) throw new AiStaffRefused('ai_actor_session');
@@ -417,7 +417,7 @@ function westy_repair_dispatch_rollback(PDO $pdo,array $w,int $run): void
                 ai_staff_record_after($pdo,static fn()=>westy_repair_event($pdo,$current,'rollback_dispatched','pending',$run,$job),
                     'Repair undo dispatch audit unavailable');
                 ai_staff_reservation_fence($pdo,$sid);
-            })));
+            }))));
     } catch (Throwable $e) {
         if (westy_stop_retryable_database_error($e) || automation_standing_transient_error($e)) throw $e;
         error_log('[milepost] Repair undo reservation unavailable ('.get_class($e).')');

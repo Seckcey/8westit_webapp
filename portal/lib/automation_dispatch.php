@@ -13,8 +13,9 @@ function automation_dispatch_candidate(int $aid, array $al, ?int $sessionId = nu
 {
     require_once __DIR__.'/ai_staff.php';
     $pdo=db();
-    return ai_staff_defer_role_lock($pdo,static fn()=>ai_staff_job_scope($pdo,$sessionId,
+    $reserve=static fn()=>ai_staff_defer_role_lock($pdo,static fn()=>ai_staff_job_scope($pdo,$sessionId,
         static fn()=>automation_dispatch_candidate_scoped($aid,$al,$sessionId,$preview)));
+    return $sessionId!==null&&ai_tenant_context_memo_scope()===null?ai_tenant_context_memo_scope($reserve):$reserve();
 }
 
 function automation_dispatch_candidate_scoped(int $aid, array $al, ?int $sessionId = null, bool $preview = false): array

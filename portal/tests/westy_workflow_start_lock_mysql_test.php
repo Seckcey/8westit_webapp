@@ -22,7 +22,8 @@ $fixtureRoot = sys_get_temp_dir() . '/mp-westy-lock-' . bin2hex(random_bytes(8))
 mkdir($fixtureRoot, 0700);
 copy(__DIR__ . '/../lib/westy_diag_driver.php', $fixtureRoot . '/westy_diag_driver.php');
 copy(__DIR__ . '/../lib/westy_diag_lock.php', $fixtureRoot . '/westy_diag_lock.php');
-foreach (['ai.php','tenancy.php','realtime.php','job_dispatch.php','westy_failure.php','westy_diag.php','westy_workflow.php', 'westy_repair.php','westy_alert_queue.php','endpoint_terminal_alert.php','westy_adaptive.php','westy_autonomy.php','westy_untrusted.php'] as $dependency) {
+copy(__DIR__.'/fixtures/tenant_context_memo.php',$fixtureRoot.'/tenancy.php');
+foreach (['ai.php','realtime.php','job_dispatch.php','westy_failure.php','westy_diag.php','westy_workflow.php', 'westy_repair.php','westy_alert_queue.php','endpoint_terminal_alert.php','westy_adaptive.php','westy_autonomy.php','westy_untrusted.php'] as $dependency) {
     file_put_contents($fixtureRoot . '/' . $dependency, '<?php');
 }
 $created = false;

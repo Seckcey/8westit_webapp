@@ -42,17 +42,15 @@ if(!defined('WESTY_REAL_TENANT_AI_TEST')){
     $ai=file_get_contents($root.'/lib/ai.php');
     if(str_contains($ai,'function ai_tenant_context(')){
         $ai=str_replace('function ai_tenant_context(', 'function fixture_unused_ai_tenant_context(', $ai);
-        $ai.="\nfunction ai_tenant_context(?int \$tenantId=null,?int \$revision=null,string \$action='status'):array{return ['status'=>'internal_legacy','revision'=>0];}\n";
+        $ai.="\nfunction ai_tenant_context(?int \$tenantId=null,?int \$revision=null,string \$action='status',?string \$role=null):array{return ['status'=>'internal_legacy','revision'=>0];}\n";
         file_put_contents($root.'/lib/ai.php',$ai);
     }
-    // S3 prices every unattended call from the tenant catalog and refuses a model it cannot price
-    // (H1). The fixture therefore selects a real catalog model; the answer still comes from the stub,
-    // because ai_legacy_complete() short-circuits on the configured provider before any network call.
-    if(str_contains($ai,'function ai_resolve_selection(')&&!str_contains($ai,'function fixture_unused_ai_resolve_selection(')){
-        $ai=str_replace('function ai_resolve_selection(', 'function fixture_unused_ai_resolve_selection(', $ai);
-        $ai.="\nfunction ai_resolve_selection(array \$in):array{return ['provider'=>'openai','model'=>'gpt-6-luna','effort'=>'low','_tenant_ai_revision'=>0,'_tenant_ai_status'=>'internal_legacy'];}\n";
-        file_put_contents($root.'/lib/ai.php',$ai);
-    }
+    // Pin a priced model only after ai_resolve_selection() reads the tenant's ID status.
+    // The cold HTTP fixture restores that lookup so preflight can populate the request memo.
+    $ai=str_replace('function ai_legacy_selection(', 'function fixture_unused_ai_legacy_selection(', $ai,$count);
+    if($count!==1)throw new LogicException('Expected one legacy catalog selector in the repair fixture.');
+    $ai.="\nfunction ai_legacy_selection(array \$in):array{return ['provider'=>'openai','model'=>'gpt-6-luna','effort'=>'low'];}\n";
+    file_put_contents($root.'/lib/ai.php',$ai);
 }
 function fixture_other_process(callable $hook):void
 {

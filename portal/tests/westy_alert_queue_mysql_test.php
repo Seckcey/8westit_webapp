@@ -1110,7 +1110,10 @@ try{
 
 // A finished native UNKNOWN is not completion and keeps its immutable evidence,
 // but after its recorded lease ends it can be handed to the same case's human.
-$makeUnknownQueue=static function(bool $parkedFirst=false)use($p):array{
+$firstLeaseFrame=static fn(string $action,string $fingerprint):array=>endpoint_terminal_progress(['action_id'=>$action,'fingerprint'=>$fingerprint,
+    'state'=>'running','sequence'=>0,'input_sequence'=>0,'exit_code'=>null,'stdout'=>'','stderr'=>'','duration_ms'=>0,'truncated'=>false]);
+// Omit withFirstFrame for settled historical UNKNOWN rows. An explicit value builds a running lease.
+$makeUnknownQueue=static function(bool $parkedFirst=false,?bool $withFirstFrame=null)use($p,$firstLeaseFrame):array{
     unset($GLOBALS['continuation_receiver'],$GLOBALS['queue_handoff_receiver'],$GLOBALS['queue_provider_reply']);
     $p->exec('DELETE FROM endpoint_shell_actions');$p->exec('DELETE FROM westy_automatic_queue_origins');$p->exec('DELETE FROM westy_automatic_intake');
     queue_reset();$policy=westy_policy_read($p);westy_policy_save($p,1,$policy['revision'],westy_policy_defaults());
@@ -1142,8 +1145,17 @@ $makeUnknownQueue=static function(bool $parkedFirst=false)use($p):array{
         VALUES(?,1,1,3,?,'synthetic','{}',?,?,'alert',?,?,?,'script','Synthetic original check','claimed',UTC_TIMESTAMP(),UTC_TIMESTAMP()+INTERVAL 3 MINUTE,UTC_TIMESTAMP(),?,?,?,1,?)")
         ->execute([$action,bin2hex(random_bytes(16)),bin2hex(random_bytes(16)),bin2hex(random_bytes(16)),substr(hash('sha256','staff-probe:'.$probe['id']),0,32),hash('sha256',$job.':'.$generation.':'.hash('sha256',$script)),hash('sha256',$script),$job,$generation,$sid,json_encode($meta,JSON_THROW_ON_ERROR)]);
     $p->beginTransaction();check(repair_execution_claim($p,$job,3,null,$action),'UNKNOWN fixture uses the actual native-bound execution claim');$p->commit();
-    $p->prepare("UPDATE jobs SET status='expired',picked_at=UTC_TIMESTAMP(),finished_at=UTC_TIMESTAMP() WHERE id=?")->execute([$job]);
-    $p->prepare("UPDATE endpoint_shell_actions SET state='unknown',started_at=UTC_TIMESTAMP(),terminal_dispatched_at=UTC_TIMESTAMP(),finished_at=UTC_TIMESTAMP(),expires_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE action_id=?")->execute([$action]);
+    if($withFirstFrame===null){
+        $p->prepare("UPDATE jobs SET status='expired',picked_at=UTC_TIMESTAMP(),finished_at=UTC_TIMESTAMP() WHERE id=?")->execute([$job]);
+        $p->prepare("UPDATE endpoint_shell_actions SET state='unknown',started_at=UTC_TIMESTAMP(),terminal_dispatched_at=UTC_TIMESTAMP(),finished_at=UTC_TIMESTAMP(),expires_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE action_id=?")->execute([$action]);
+    }else{
+        $wire=$withFirstFrame?json_encode($firstLeaseFrame($action,$meta['fingerprint']),JSON_THROW_ON_ERROR):null;
+        if($wire!==null)$meta['progress_sha256']=hash('sha256',$wire);
+        tenant_query($p,"UPDATE jobs j JOIN repair_executions r ON r.job_id=j.id AND r.agent_id=j.agent_id SET j.status='running',j.picked_at=UTC_TIMESTAMP()
+            WHERE r.tenant_id=? AND r.agent_id=? AND r.job_id=?",[1,3,$job]);
+        tenant_query($p,"UPDATE endpoint_shell_actions SET state='running',started_at=UTC_TIMESTAMP(),terminal_dispatched_at=UTC_TIMESTAMP(),
+            terminal_progress_json=?,terminal_json=? WHERE tenant_id=? AND agent_id=? AND action_id=?",[$wire,json_encode($meta,JSON_THROW_ON_ERROR),1,3,$action]);
+    }
     return [$q,$item,$job,$action,$parked];
 };
 $unknownReceiver=static function(array $item,array &$server)use($p):void{
@@ -1363,17 +1375,21 @@ try{
     check(count(array_filter($stopCases,static fn($state)=>$state==='needs_human'))===count($stopCases),
         'Stop still cancels and hands back other parked active devices while the UNKNOWN item remains held');
 
-    // Real terminal persistence, including late running progress and final UNKNOWN.
-    $persistUnknownProgress=static function(int $job,string $action,string $kind)use($p):void{
-        $p->exec("UPDATE jobs SET status='running',finished_at=NULL WHERE id=".$job);
-        $p->prepare("UPDATE endpoint_shell_actions SET state='running',finished_at=NULL WHERE action_id=?")->execute([$action]);
-        mp_active_tenant_write($p,1,static function()use($p,$action,$kind):void{
+    // Exercise terminal persistence when a frame arrives after the native lease expired.
+    $persistLateProgress=static function(int $job,string $action,string $kind)use($p,$firstLeaseFrame):void{
+        mp_active_tenant_write($p,1,static function()use($p,$action,$kind,$firstLeaseFrame):void{
+            tenant_query($p,"UPDATE endpoint_shell_actions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE tenant_id=? AND agent_id=? AND action_id=? AND state='running'",[1,3,$action]);
             $native=tenant_query($p,'SELECT * FROM endpoint_shell_actions WHERE tenant_id=? AND action_id=? FOR UPDATE',[1,$action])->fetch();
             $meta=endpoint_terminal_metadata($native);
+            if($kind==='late_first'){
+                check($native['terminal_progress_json']===null&&endpoint_terminal_exchange($p,$native,$firstLeaseFrame($action,$meta['fingerprint']))['state']==='cancelled',
+                    'a late first frame cannot start an expired staff action');
+                return;
+            }
             $progress=['action_id'=>$action,'fingerprint'=>$meta['fingerprint'],'state'=>str_contains($kind,'final')?'unknown':'running',
                 'sequence'=>1,'input_sequence'=>0,'exit_code'=>null,'stdout'=>'Synthetic partial native output','stderr'=>'Synthetic uncertainty',
                 'duration_ms'=>250,'truncated'=>false];
-            check(endpoint_terminal_exchange($p,$native,$progress)['state']==='unknown','canonical '.$kind.' persistence records a finished UNKNOWN without a fabricated exit');
+            check($native['terminal_progress_json']!==null&&endpoint_terminal_exchange($p,$native,$progress)['state']==='unknown','canonical '.$kind.' persistence records a finished UNKNOWN without a fabricated exit');
         });
         if(str_contains($kind,'retained')){
             $p->prepare("UPDATE jobs SET output='Synthetic retained partial job output' WHERE id=?")->execute([$job]);
@@ -1387,11 +1403,15 @@ try{
         if(str_contains($kind,'_error_marker'))$p->exec("UPDATE jobs SET status='error' WHERE id=".$job);
         if(str_contains($kind,'_done_marker'))$p->exec("UPDATE jobs SET status='done' WHERE id=".$job);
     };
+    [$q,$item,$job,$action]=$makeUnknownQueue(withFirstFrame:false);$persistLateProgress($job,$action,'late_first');
+    $lateFirst=endpoint_shell_alert_for_job($p,3,$job);
+    check($lateFirst['state']==='cancelled'&&$lateFirst['terminal_progress_json']===null&&$lateFirst['result_json']===null
+        &&repair_execution_not_started($p,3,$job),'a late first frame leaves the original job not_started with no invented progress or result');
     $progressCases=[];
     foreach(['partial','final_unknown','partial_retained','partial_pruned','final_unknown_pruned','final_unknown_error_marker','final_unknown_done_marker'] as $kind){
-        [$q,$item,$job,$action]=$makeUnknownQueue();$server=[];$unknownReceiver($item,$server);
+        [$q,$item,$job,$action]=$makeUnknownQueue(withFirstFrame:true);$server=[];$unknownReceiver($item,$server);
         $p->exec('UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE job_id='.$job);
-        $persistUnknownProgress($job,$action,$kind);$before=$unknownRows($job,$action);
+        $persistLateProgress($job,$action,$kind);$before=$unknownRows($job,$action);
         westy_queue_tick($p);westy_queue_tick($p);
         $progressCases[$kind]=['item'=>queue_item($q)['status'],'next_active'=>(int)$p->query("SELECT COUNT(*) FROM westy_diag_sessions WHERE agent_id=1 AND status='active'")->fetchColumn()];
         echo 'UNKNOWN_PROGRESS_REVIEW '.json_encode(['kind'=>$kind]+$progressCases[$kind])."\n";
@@ -1404,9 +1424,9 @@ try{
         'valid partial and final UNKNOWN history no longer retains the whole-tenant queue reservation');
 
     foreach(['frame_action','frame_fingerprint','frame_exit','frame_digest','result_digest','result_shape','metadata','repair_lease','native_lease','native_running','job_running'] as $bad){
-        [$q,$item,$job,$action]=$makeUnknownQueue();$server=[];$unknownReceiver($item,$server);
+        [$q,$item,$job,$action]=$makeUnknownQueue(withFirstFrame:true);$server=[];$unknownReceiver($item,$server);
         $p->exec('UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE job_id='.$job);
-        $persistUnknownProgress($job,$action,'final_unknown');
+        $persistLateProgress($job,$action,'final_unknown');
         $native=$unknownRows($job,$action)[2];$progress=json_decode($native['terminal_progress_json'],true);
         if($bad==='frame_action')$progress['action_id']=bin2hex(random_bytes(16));
         if($bad==='frame_fingerprint')$progress['fingerprint']=str_repeat('e',64);

@@ -451,10 +451,15 @@ function ai_supervisor_triggers(PDO $pdo,int $now,array $projected):array
         JOIN clients c ON c.id=g.client_id AND c.tenant_id=w.tenant_id AND c.suite_customer_id=w.customer_id
         WHERE w.tenant_id=? AND w.remote_state IN ('needs_human','human_owned') AND (
             EXISTS(SELECT 1 FROM endpoint_shell_actions sh JOIN westy_diag_sessions s ON s.id=sh.staff_session_id AND s.tenant_id=sh.tenant_id
+                JOIN ai_actions d ON d.tenant_id=sh.tenant_id AND d.agent_id=sh.agent_id AND d.client_id=sh.client_id
+                    AND d.job_id=sh.job_id AND d.phase='delivered' AND d.action='execution' AND d.action_class<>'C0'
                 WHERE sh.tenant_id=w.tenant_id AND sh.agent_id=w.agent_id AND sh.client_id=c.id AND s.agent_id=w.agent_id
                 AND (s.workflow_key=w.id OR s.id=w.session_id) AND sh.origin_channel='alert' AND sh.state='unknown')
             OR EXISTS(SELECT 1 FROM automation_runs ar JOIN automation_run_outcomes o ON o.automation_run_id=ar.id
-                WHERE ar.agent_id=w.agent_id AND ar.alert_id=w.alert_id AND o.outcome_state='no_fresh_evidence'))
+                JOIN ai_actions d ON d.agent_id=ar.agent_id AND d.job_id=ar.job_id
+                    AND d.phase='delivered' AND d.action='execution' AND d.action_class<>'C0'
+                WHERE d.tenant_id=w.tenant_id AND d.client_id=c.id AND ar.agent_id=w.agent_id
+                    AND ar.alert_id=w.alert_id AND o.outcome_state='no_fresh_evidence'))
         ) u WHERE COALESCE(u.escalated_at,u.created_at) BETWEEN ? AND ? ORDER BY COALESCE(u.escalated_at,u.created_at),u.id",
         [$tid,$day,$at])->fetchAll(PDO::FETCH_ASSOC);
     return array_merge(ai_supervisor_groups($recurrences,$used['case']??[],1,'case','demote'),

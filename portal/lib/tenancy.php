@@ -679,6 +679,16 @@ function tenant_unbind(): void
     MpTenantBinding::set(null);
 }
 
+/** Terminal and reservation entry points can open this scope before the optional AI library
+ * is loaded. ai.php owns the tenant/revision keys. Nothing survives the outermost callback. */
+function ai_tenant_context_memo_scope(?callable $run=null):mixed
+{
+    static $active=null;
+    if($run===null)return $active;
+    $previous=$active;$active=new ArrayObject();
+    try{return $run();}finally{$active=$previous;}
+}
+
 /** The bound tenant, or null. Read-only introspection for the seam, tests and audit. */
 function tenant_bound(): ?int
 {

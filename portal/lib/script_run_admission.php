@@ -443,12 +443,13 @@ function script_run_guard_waiting(PDO $pdo, int $agentId, bool $allow, array $sh
     require_once __DIR__ . '/repair_reconciliation.php';
     require_once __DIR__ . '/repair_execution.php';
     foreach ($priorJobs as $prior) if (in_array($prior['job_type'], ['powershell', 'cmd'], true)
-        && $prior['status'] === 'expired' && !repair_reconciliation_released($pdo, (int)$prior['id'], true)) return true;
+        && $prior['status'] === 'expired' && !repair_execution_not_started($pdo,$agentId,(int)$prior['id'])
+        && !repair_reconciliation_released($pdo, (int)$prior['id'], true)) return true;
     // Claim already holds all these jobs before any repair read. Cron takes neither lock.
     foreach ($priorJobs as $prior) {
         $r = tenant_query($pdo, 'SELECT * FROM repair_executions WHERE tenant_id=? AND agent_id=? AND job_id=?'
             . ($lock ? ' FOR UPDATE' : ''), [tenant_require(), $agentId, (int)$prior['id']])->fetch(PDO::FETCH_ASSOC);
-        if ($r && repair_execution_unsettled($r + ['status' => $prior['status'], 'exit_code' => $prior['exit_code']])) return true;
+        if ($r && repair_execution_unsettled($r + ['status' => $prior['status'], 'exit_code' => $prior['exit_code']],$pdo)) return true;
     }
     return false;
 }

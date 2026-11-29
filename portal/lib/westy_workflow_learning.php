@@ -363,6 +363,12 @@ function westy_case_prior_cases(PDO $pdo, ?array $scope, int $maxBytes): array
             SUM(CASE WHEN p.decision IN ('auto','approved') AND (j.id IS NULL OR j.status NOT IN ('done','error') OR j.exit_code IS NULL OR j.finished_at IS NULL) THEN 1 ELSE 0 END) AS uncertain
             FROM westy_diag_probes p LEFT JOIN jobs j ON j.id=p.job_id AND j.agent_id=? WHERE p.session_id=?");
         $summary->execute([(int)$case['agent_id'],(int)$case['id']]);$case['probe_summary']=$summary->fetch(PDO::FETCH_ASSOC);
+        if((int)$case['probe_summary']['uncertain']>0&&is_file(__DIR__.'/repair_execution.php')){
+            require_once __DIR__.'/repair_execution.php';
+            $unstarted=repair_execution_not_started_probes($pdo,(int)$case['id']);
+            $probes=array_values(array_filter($probes,static fn(array $p):bool=>!in_array((int)$p['id'],$unstarted,true)));
+            $case['probe_summary']['uncertain']-=count($unstarted);$case['probe_summary']['total']-=count($unstarted);
+        }
         $record=westy_case_project($case,$probes,westy_case_hardware($pdo,$case['bound_workflow']),
             ['match'=>$rule===null?'similar_staff_problem':'same_alert_rule','same_customer'=>true,
                 'same_device'=>(int)$case['agent_id']===(int)$scope['agent_id'],'similarity'=>round($score,3),

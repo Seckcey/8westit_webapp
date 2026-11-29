@@ -298,6 +298,31 @@ foreach(['lower','stop'] as $fault){
     check($p->query('SELECT delivered_at FROM repair_executions WHERE job_id='.$job)->fetchColumn()===null,'T23 no delivery after '.$fault);
 }
 
+foreach(['client','queue'] as $stop){
+    $resetS4();$q=$startS1();$body=westy_workflow_checks()['storage'];
+    $prepared=$prepare($q,$body);$s=$prepared[0];$job=$dispatch($prepared,$body);
+    tenant_query($p,'UPDATE endpoint_shell_actions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 SECOND WHERE tenant_id=? AND agent_id=? AND job_id=?',[1,3,$job]);
+    endpoint_shell_prune($p,1,20);
+    check(repair_execution_not_started($p,3,$job),'the original reservation settled before the '.$stop.' Stop');
+    if($stop==='client')s4m_post($p,fn()=>client_autonomy_stop($p,1));
+    else westy_queue_control($p,$q['id'],1,'admin','stop');
+    diag_poll_step($p,1,(int)$s['user_id'],westy_diag_session_get($p,1,(int)$s['id']),true);
+    check((int)tenant_query($p,'SELECT COUNT(*) FROM repair_executions WHERE tenant_id=? AND session_id=?',[1,$s['id']])->fetchColumn()===1
+        &&westy_diag_probe_count($p,(int)$s['id'])===1,'a committed '.$stop.' Stop prevents any retry reservation or approval card');
+}
+
+$resetS4();$enableUpdates();$q=$startS1();$ready=$prepare($q,$install,$stage);$s=$ready[0];$job=$dispatch($ready,$install);
+tenant_query($p,'UPDATE endpoint_shell_actions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 SECOND WHERE tenant_id=? AND agent_id=? AND job_id=?',[1,3,$job]);
+endpoint_shell_prune($p,1,20);check(repair_execution_not_started($p,3,$job),'catalog update settled before its retry cap changed');
+tenant_query($p,'UPDATE ai_staff_caps SET device_day_actions=0 WHERE tenant_id=?',[1]);
+unset($GLOBALS['queue_provider_hook']);$GLOBALS['queue_provider_reply']=$ordinary();
+diag_poll_step($p,1,(int)$s['user_id'],westy_diag_session_get($p,1,(int)$s['id']),true);
+check((int)tenant_query($p,'SELECT COUNT(*) FROM repair_executions WHERE tenant_id=? AND session_id=?',[1,$s['id']])->fetchColumn()===1
+    &&westy_diag_probe_count($p,(int)$s['id'])===1
+    &&(int)tenant_query($p,"SELECT COUNT(*) FROM westy_diag_sessions s JOIN audit_log l ON l.agent_id=s.agent_id AND l.tenant_id=s.tenant_id
+        WHERE s.tenant_id=? AND s.id=? AND l.action='westy_session_closed' AND l.detail=?",[1,$s['id'],'session='.$s['id'].' cause=escalation:ai_hold'])->fetchColumn()===1,
+    'new device cap rolls the complete retry reservation back and records a staff hold');
+
 // T24: exercise the approved path independently of the review hash. Session authorization never
 // reads that hash: only its update hold check can make these negatives pass.
 foreach(['pause_auto','stop_auto','pause_approved','expired'] as $case){

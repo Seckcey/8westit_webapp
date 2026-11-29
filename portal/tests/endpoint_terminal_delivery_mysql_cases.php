@@ -76,9 +76,20 @@ foreach([null,str_repeat('b',32)] as $wrong){
     check($http('terminal_stop',$bad)['status']===403,'stop requires the bound delivery owner');
 }
 check($deliverySnapshot($row)===$before,'losing start and Stop requests leave the original owner untouched');
+// Start checks the retained owner and the live workflow proof before checking the HTTP budget.
+touch($root.'/http-start-late');
+try{
+    $late=$http('terminal_start',$identity+['approved'=>false]);
+    check($late['status']===409&&($late['body']['reason']??null)==='terminal_start_late'&&$deliverySnapshot($row)===$before,
+        'a verified retained HTTP start at 3000 ms rolls back the original grant (HTTP '.$late['status'].', '.($late['body']['reason']??$late['body']['state']??'no response').')');
+}finally{unlink($root.'/http-start-late');}
 $reply=$http('terminal_start',$identity+['approved'=>false]);
 check($reply['status']===200&&$reply['body']['state']==='running'&&$reply['body']['delivery']===['version'=>1,'delivery_id'=>$identity['delivery_id']]+$identity,'authenticated start returns one matching binding acknowledgment');
 $started=$deliveryRow($row['action_id']);
+$startedMeta=endpoint_terminal_metadata($started);$boundWorkflow=westy_workflow_for_session($p,(int)$row['staff_session_id']);
+check(!isset(endpoint_terminal_metadata($row)['ownership'])&&$boundWorkflow!==null&&$startedMeta['start_ms']===125
+    &&($startedMeta['ownership']['workflow_id']??null)===$boundWorkflow['id']
+    &&$startedMeta['ownership']['remote_version']===(int)$boundWorkflow['remote_version'],'a retained claim without saved ownership acquires its own verified workflow/version inside the HTTP start budget');
 clearstatcache(true,$path); // The authenticated HTTP worker deleted the file.
 check($started['payload_id']===null&&$started['terminal_dispatched_at']!==null&&!is_file($path),'committed start clears SQL reference and retires volatile bytes');
 check($p->query('SELECT delivered_at FROM repair_executions WHERE job_id='.(int)$row['job_id'])->fetchColumn()!==null,'start delivers only the original job');

@@ -1,5 +1,15 @@
 <?php
 declare(strict_types=1);
+
+/** Local handoff reasons are distinct from a diagnosed problem or repair recipe. */
+function westy_workflow_escalation_valid(mixed $cause):bool
+{
+    return in_array($cause,['escalation:execution_unknown','escalation:start_unacknowledged','escalation:start_failed',
+        'escalation:review_refused','escalation:gate_refused','escalation:autonomy_off','escalation:ai_hold',
+        'escalation:not_verified','escalation:cleared_unverified','escalation:stopped'],true);
+}
+const WESTY_WORKFLOW_CLEARED_SUMMARY='The alert cleared on its own before Westy finished. No repair was made. Close the ticket if monitoring stays clear.';
+const WESTY_WORKFLOW_UNKNOWN_SUMMARY='A diagnostic command has an UNKNOWN outcome. Review the original command history before doing more work on this device. Do not replay the command.';
 require_once __DIR__.'/endpoint_shell_policy.php';
 
 /** Closed, reviewed diagnostics catalog. Generated PowerShell is never proof of safety. */
@@ -131,29 +141,36 @@ function westy_workflow_uuid_valid($value): bool
     return is_string($value) && preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/D', $value) === 1;
 }
 
+function westy_workflow_utc(mixed $value):?int
+{
+    if(!is_string($value)||preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D',$value)!==1)return null;
+    $date=DateTimeImmutable::createFromFormat('!Y-m-d H:i:s',$value,new DateTimeZone('UTC'));
+    return $date&&$date->format('Y-m-d H:i:s')===$value?$date->getTimestamp():null;
+}
+
+/** Shared monitoring evidence for the original alert. Only the repair path can add job proof. */
+function westy_workflow_monitoring(array $e,int $now):?array
+{
+    $resolved=westy_workflow_utc($e['resolved_at']??null);
+    $evaluated=westy_workflow_utc($e['last_eval_at']??null);
+    $started=westy_workflow_utc($e['started_at']??null);
+    if (($e['lineage_valid']??false)!==true||($e['alert_status'] ?? '') !== 'resolved' || ($e['breach_level'] ?? '') !== 'none'
+        || !isset($e['active_same_rule_count']) || (string)$e['active_same_rule_count'] !== '0'
+        || !in_array($e['metric_key'] ?? '', ['cpu', 'mem', 'disk_pct', 'disk_free_gb', 'svc_running', 'proc_running'], true)
+        ||$resolved===null||$evaluated===null||$started===null||$resolved<$started||$evaluated<$started
+        ||$resolved>$now||$evaluated>$now||$now-$evaluated>300||$now-$resolved>900)return null;
+    return [$started,$resolved,$evaluated];
+}
+
 /** A real zero-exit job PLUS fresh monitoring recovery; the AI report is never an input. */
 function westy_workflow_recovery(array $e, ?int $now = null): ?array
 {
-    $now ??= time();
-    $date = static function ($v): ?int {
-        if (!is_string($v) || preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D', $v) !== 1) return null;
-        $d = DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $v, new DateTimeZone('UTC'));
-        return $d && $d->format('Y-m-d H:i:s') === $v ? $d->getTimestamp() : null;
-    };
-    $job = $date($e['finished_at'] ?? null);
-    $resolved = $date($e['resolved_at'] ?? null);
-    $evaluated = $date($e['last_eval_at'] ?? null);
-    $started = $date($e['started_at'] ?? null);
-    if (($e['lineage_valid'] ?? false) !== true || ($e['job_status'] ?? '') !== 'done'
-        || !isset($e['exit_code']) || (string)$e['exit_code'] !== '0'
-        || ($e['alert_status'] ?? '') !== 'resolved' || ($e['breach_level'] ?? '') !== 'none'
-        || !isset($e['active_same_rule_count']) || (string)$e['active_same_rule_count'] !== '0'
-        || !in_array($e['metric_key'] ?? '', ['cpu', 'mem', 'disk_pct', 'disk_free_gb', 'svc_running', 'proc_running'], true)
-        || $job === null || $resolved === null || $evaluated === null || $started === null
-        || $job < $started || $resolved <= $job || $evaluated <= $job
-        || $resolved > $now || $evaluated > $now || $job > $now
-        || $now - $evaluated > 300 || $now - $resolved > 900 || $resolved - $job > 1800
-        || (int)($e['job_id'] ?? 0) < 1) return null;
+    $monitoring=westy_workflow_monitoring($e,$now??time());
+    $job=westy_workflow_utc($e['finished_at']??null);
+    if($monitoring===null||$job===null||($e['job_status']??'')!=='done'||!isset($e['exit_code'])
+        ||(string)$e['exit_code']!=='0'||(int)($e['job_id']??0)<1)return null;
+    [$started,$resolved,$evaluated]=$monitoring;
+    if($job<$started||$resolved<=$job||$evaluated<=$job||$resolved-$job>1800)return null;
     $proof = [
         'job_id' => (int)$e['job_id'], 'job_completed_at' => gmdate('Y-m-d\TH:i:s\Z', $job),
         'alert_resolved_at' => gmdate('Y-m-d\TH:i:s\Z', $resolved),

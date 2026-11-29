@@ -281,16 +281,22 @@ function westy_autonomy_decision(string $level,string $script,?array $policy,
 }
 
 /** Fresh policy and level at every decision, reservation, claim and start. */
-function westy_autonomy_gate(PDO $pdo,array $session,string $script,?array $saved,bool $terminal):string
+function westy_autonomy_gate(PDO $pdo,array $session,string $script,?array $saved,bool $terminal,?array &$refusal=null):string
 {
     try{
-        $effective=westy_autonomy_effective($pdo,$session,westy_autonomy_class($script,$saved['stage']??null));
-        if($effective['level']==='off')return 'refuse';
+        $refusal=null;$class=westy_autonomy_class($script,$saved['stage']??null);
+        $effective=westy_autonomy_effective($pdo,$session,$class);
+        if($effective['level']==='off'){
+            $refusal=['class'=>$class,'level'=>'off','reason'=>($effective['limits']['stop']??null)==='off'?'stopped':'autonomy_off'];
+            return 'refuse';
+        }
         $policy=westy_policy_read($pdo,$pdo->inTransaction());
-        return westy_autonomy_decision($effective['level'],$script,
+        $decision=westy_autonomy_decision($effective['level'],$script,
             $policy,westy_policy_allows($pdo,'automatic_diagnostics'),
             $saved['review']??($terminal?['decision'=>'approval','review_available'=>false]:null),$saved['stage']??null,
             !$terminal&&$policy===null&&westy_workflow_for_session($pdo,(int)$session['id'])===null);
+        if($decision==='refuse')$refusal=['class'=>$class,'level'=>$effective['level'],'reason'=>'gate_refused'];
+        return $decision;
     }catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;return 'prompt';}
 }
 

@@ -122,6 +122,92 @@ check($reason==='westy_stopped','T8b direct native reserve sees L1 Stop');
 check(denied(static fn()=>$system(3,'terminal_start',$identity($claim)+['approved'=>false])),'T8b actual native start refuses L1 Stop');
 check($p->query('SELECT delivered_at FROM repair_executions WHERE job_id='.$job)->fetchColumn()===null,'T8b no native delivery');
 
+foreach(['queued','claimed','lease','legacy_stop','frame'] as $phase){
+    $resetS3();$q=$startS1();[$job,$session]=$issueS1($q);$native=endpoint_shell_alert_for_job($p,3,$job);
+    if($phase!=='queued')$owner=$identity($system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal']);
+    if(in_array($phase,['lease','legacy_stop','frame'],true))$system(3,'terminal_start',$owner+['approved'=>false]);
+    if($phase==='frame')$system(3,'terminal_progress',$owner+['progress'=>$owner+['state'=>'running','sequence'=>0,'input_sequence'=>0,
+        'exit_code'=>null,'stdout'=>'','stderr'=>'','duration_ms'=>0,'truncated'=>false]]);
+    if($phase==='legacy_stop')$system(3,'terminal_stop',$owner);
+    else{
+        $deadline=$phase==='claimed'?'claimed_at':'expires_at';
+        tenant_query($p,"UPDATE endpoint_shell_actions SET $deadline=UTC_TIMESTAMP()-INTERVAL 21 SECOND WHERE tenant_id=? AND action_id=?",[1,$native['action_id']]);
+        endpoint_shell_prune($p,1,20);
+    }
+    $history=tenant_query($p,"SELECT phase,outcome FROM ai_actions WHERE tenant_id=? AND job_id=? AND action='execution' ORDER BY id",[1,$job])->fetchAll(PDO::FETCH_KEY_PAIR);
+    check(($history['settled']??null)===($phase==='frame'?'unknown':'not_started')&&!array_key_exists('refused',$history)
+        &&array_key_exists('delivered',$history)===in_array($phase,['lease','legacy_stop','frame'],true),'immutable delivery and truthful settlement for '.$phase);
+    check(endpoint_shell_alert_for_job($p,3,$job)['state']===($phase==='frame'?'unknown':'cancelled'),'native disposition for '.$phase);
+    check(repair_execution_not_started($p,3,$job)===($phase!=='frame'),'a bound settlement releases only actual no-start work for '.$phase);
+    if($phase==='frame'){
+        $sid=(int)$session['id'];$w=westy_workflow_for_session($p,$sid);
+        tenant_query($p,'UPDATE westy_diag_sessions SET created_at=UTC_TIMESTAMP()-INTERVAL 2 MINUTE WHERE tenant_id=? AND agent_id=? AND id=?',[1,3,$sid]);
+        tenant_query($p,'UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 SECOND WHERE tenant_id=? AND agent_id=? AND job_id=?',[1,3,$job]);
+        tenant_query($p,"UPDATE alerts a JOIN westy_alert_workflows w ON w.alert_id=a.id AND w.agent_id=a.agent_id
+            SET a.opened_at=UTC_TIMESTAMP()-INTERVAL 3 MINUTE,a.status='resolved',a.resolved_at=UTC_TIMESTAMP()-INTERVAL 20 SECOND
+            WHERE w.tenant_id=? AND w.session_id=? AND w.agent_id=?",[1,$sid,3]);
+        tenant_query($p,"INSERT INTO alert_state(agent_id,rule_key,breach_level,last_val,last_eval_at)
+            SELECT w.agent_id,a.rule_key,'none',10,UTC_TIMESTAMP()-INTERVAL 10 SECOND FROM westy_alert_workflows w
+            JOIN alerts a ON a.id=w.alert_id AND a.agent_id=w.agent_id WHERE w.tenant_id=? AND w.session_id=? AND w.agent_id=?",[1,$sid,3]);
+        $sent=[];
+        $GLOBALS['queue_handoff_receiver']=static function(string $body)use(&$sent):?array{
+            $q=json_decode($body,true,32,JSON_THROW_ON_ERROR);if($q['action']==='escalate')$sent[]=$q;return null;
+        };
+        $queueLock=diag_lock($p,'queue');check($queueLock!==null,'the UNKNOWN handoff obtains the ordinary queue mutex');
+        try{westy_queue_tick($p);}
+        finally{diag_unlock($p,$queueLock);unset($GLOBALS['queue_handoff_receiver']);}
+        $native=endpoint_shell_alert_for_job($p,3,$job);
+        $class=tenant_query($p,"SELECT action_class FROM ai_actions WHERE tenant_id=? AND agent_id=? AND job_id=? AND phase='delivered' AND action='execution'",[1,3,$job])->fetchColumn();
+        $closed=tenant_query($p,"SELECT COUNT(*) FROM westy_diag_sessions s JOIN audit_log l ON l.tenant_id=s.tenant_id AND l.agent_id=s.agent_id
+            WHERE s.tenant_id=? AND s.agent_id=? AND s.id=? AND l.action='westy_session_closed' AND l.detail=?",
+            [1,3,$sid,'session='.$sid.' cause=escalation:execution_unknown'])->fetchColumn();
+        check($class==='C0'&&$native['state']==='unknown'&&$native['terminal_progress_json']!==null&&westy_diag_session_get($p,1,$sid)['status']==='error'
+            &&(int)$closed===1&&queue_item($q)['reason']==='execution_unknown'&&count($sent)===1&&$sent[0]['workflow_key']===$w['id']
+            &&str_contains($sent[0]['summary'],'UNKNOWN')&&str_contains($sent[0]['summary'],(string)$job)
+            &&!str_contains($sent[0]['summary'],'Close the ticket')&&$sent[0]['job_id']===null,
+            'fresh monitoring after a framed C0 UNKNOWN keeps the detailed uncertain handoff and the original device evidence');
+    }
+    if(!in_array($phase,['claimed','lease','legacy_stop'],true))continue;
+    $sid=(int)$session['id'];$uid=(int)$session['user_id'];
+    if($phase==='lease'){
+        $GLOBALS['queue_provider_reply']=['ok'=>true,'data'=>['decision'=>'refuse','reason'=>'Synthetic review refusal.']];
+        $GLOBALS['queue_provider_hook']=static function():void{
+            $GLOBALS['queue_handoff_receiver']=static fn()=>['ok'=>false,'error'=>'handoff_http_503'];
+        };
+        try{$message=diag_poll_step($p,1,$uid,$session,true);}
+        finally{unset($GLOBALS['queue_handoff_receiver'],$GLOBALS['queue_provider_hook']);}
+        check($message==='Task authority changed during review. No command was sent.'&&westy_diag_session_get($p,1,$sid)['status']==='active',
+            'loss of ownership confirmation during retry review leaves the original case open');
+    }
+    $GLOBALS['queue_provider_reply']=['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'Fresh review of the exact synthetic check.']];
+    if($phase==='legacy_stop')$roleStop();
+    $retryChecks=[];
+    if($phase==='lease')$GLOBALS['queue_provider_hook']=static function()use($p,&$retryChecks):void{
+        // From the independent review through reservation, every ownership send sees this connection.
+        $GLOBALS['queue_handoff_receiver']=static function(string $body)use($p,&$retryChecks):?array{
+            $retryChecks[]=json_decode($body,true,32,JSON_THROW_ON_ERROR)['action'];
+            if($p->inTransaction())throw new LogicException('Retry made a Safeharbor send under the tenant lock');
+            return null;
+        };
+    };
+    try{if($phase==='claimed')westy_queue_tick($p);else diag_poll_step($p,1,$uid,$session,true);}
+    finally{unset($GLOBALS['queue_handoff_receiver'],$GLOBALS['queue_provider_hook']);}
+    if($phase==='lease')check($retryChecks===['status'],'retry freshly verifies ownership once after review and reuses it through the locked reservation');
+    $jobs=tenant_query($p,'SELECT r.job_id,j.payload FROM repair_executions r JOIN jobs j ON j.id=r.job_id AND j.agent_id=r.agent_id
+        WHERE r.tenant_id=? AND r.session_id=? ORDER BY r.generation',[1,$sid])->fetchAll(PDO::FETCH_KEY_PAIR);
+    if($phase==='legacy_stop'){check(count($jobs)===1,'a role Stop following no-start prevents the retry');continue;}
+    check(count($jobs)===2&&count(array_unique($jobs))===1,'one new reservation uses exactly the reviewed command after '.$phase);
+    $retryJob=(int)array_key_last($jobs);$retryNative=endpoint_shell_alert_for_job($p,3,$retryJob);
+    tenant_query($p,'UPDATE endpoint_shell_actions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 SECOND WHERE tenant_id=? AND action_id=?',[1,$retryNative['action_id']]);
+    endpoint_shell_prune($p,1,20);diag_poll_step($p,1,$uid,$session,true);
+    check(westy_diag_probe_count($p,$sid,true)===0,'two never-started deliveries consume zero probe attempts');
+    check(tenant_query($p,"SELECT COUNT(*) FROM westy_diag_sessions s JOIN audit_log l ON l.agent_id=s.agent_id AND l.tenant_id=s.tenant_id
+        WHERE s.tenant_id=? AND s.agent_id=? AND s.id=? AND l.action='westy_session_closed' AND l.detail=?",
+        [1,3,$sid,'session='.$sid.' cause=escalation:start_failed'])->fetchColumn()==1
+        &&westy_diag_session_get($p,1,$sid)['status']==='error','second silence closes the case once with start_failed');
+    $closed=westy_workflow_reconcile($p,westy_diag_session_get($p,1,$sid));
+    check($closed['remote_state']==='needs_human'&&$closed['pending_payload']===null,'second silence completes an escalation on the same ticket');
+}
 // T9 REQUIRED. All setup/approvals happen BEFORE the captured range. One automatic case creates
 // every stamped table: native read-only check, then the existing reviewed signatures recipe.
 $resetS3();

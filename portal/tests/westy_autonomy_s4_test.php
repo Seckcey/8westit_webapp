@@ -14,8 +14,9 @@ file_put_contents($root.'/lib/client_autonomy.php',str_replace('is_uploaded_file
 // Keep real approval material, reviewer, probe and native metadata readers. Replace only their
 // external configuration, tenant AI transport, desktop session and page dependencies.
 mkdir($root.'/lib/tenant_ai');
-foreach(['render','client_dashboard','bootstrap','tenancy','tenant_ai/tenant_ai_client','tenant_ai/tenant_ai_provider'] as $fixture)
+foreach(['render','client_dashboard','bootstrap','tenant_ai/tenant_ai_client','tenant_ai/tenant_ai_provider'] as $fixture)
     file_put_contents($root.'/lib/'.$fixture.'.php','<?php');
+copy(__DIR__.'/fixtures/tenant_context_memo.php',$root.'/lib/tenancy.php');
 file_put_contents($root.'/lib/desktop_sessions.php',"<?php require_once __DIR__.'/desktop_contract.php';");
 register_shutdown_function(static function()use($root):void{
     help_fixture_remove_vendored_catalog($root);
@@ -158,6 +159,11 @@ s4_check(westy_autonomy_effective($pdo,$session,'C4')['level']==='propose','T5 m
 $pdo->exec('ALTER TABLE client_autonomy_policies RENAME COLUMN broken_column TO level_c4');
 
 // T6: holds bind even an approved install, and a readable Stop survives a policy error.
+$control();$pdo->exec("UPDATE client_autonomy_policies SET level_c0='off' WHERE tenant_id=1 AND client_id=1");
+$catalogCheck=array_values(westy_workflow_checks())[0];
+s4_check(westy_autonomy_gate($pdo,$session,$catalogCheck,null,true,$refusal)==='refuse'
+    &&$refusal===['class'=>'C0','level'=>'off','reason'=>'autonomy_off'],'client class Off is distinguished from a Stop in the gate audit');
+$pdo->exec("UPDATE client_autonomy_policies SET level_c0='auto' WHERE tenant_id=1 AND client_id=1");
 $control();client_autonomy_stop($pdo,1);$failure='policy';
 s4_check(westy_autonomy_effective($pdo,$session,'C4')['level']==='off','T6 Stop wins over unavailable policy');$failure=null;
 client_autonomy_resume($pdo,1,2);

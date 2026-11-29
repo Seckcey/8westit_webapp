@@ -38,7 +38,7 @@ function s6_schema(PDO $p):void
         CREATE TABLE device_groups(id INT PRIMARY KEY,client_id INT);
         CREATE TABLE agent_auto_updates(id INT PRIMARY KEY,tenant_id INT,agent_id INT,created_at DATETIME);
         CREATE TABLE endpoint_shell_actions(action_id INT PRIMARY KEY,tenant_id INT,agent_id INT,client_id INT,
-            staff_session_id INT,origin_channel VARCHAR(16),state VARCHAR(24));
+            staff_session_id INT,origin_channel VARCHAR(16),state VARCHAR(24),job_id INT);
         CREATE TABLE tenant_settings(tenant_id INT PRIMARY KEY,alert_email_to JSON);
         INSERT INTO tenant_settings VALUES(2,'[\"other@example.invalid\"]');
         INSERT INTO clients(id,tenant_id,suite_customer_id) VALUES(2,2,'33333333-3333-4333-8333-333333333333');
@@ -303,10 +303,22 @@ function s6_cases(PDO $p,int $resolve,array $foreign):void
     $policy=$p->query('SELECT * FROM client_autonomy_policies WHERE client_id=1')->fetch();
     s5_check($policy['level_c1']==='propose' && $policy['level_c0']===westy_autonomy_defaults()['C0'] && $policy['updated_by']===null,
         'absent policy starts from defaults with only one class lower and no human author');
+    $escalations=[];
     foreach([21,22,23] as $n){
         $esc=s6_case($p,$n,$now-120,$n===22?'human_owned':'needs_human');
-        if($n===22)s6_outcome($p,$esc,122,'no_fresh_evidence',$now-120);
-        else s6_sql($p,"INSERT INTO endpoint_shell_actions VALUES(?,1,?,1,?,'alert','unknown')",[$n,$esc['agent_id'],$esc['session_id']]);
+        $job=1100+$n;
+        $unknownRun=$n===22?122:600+$n;
+        $nativeJob=$n===22?2600+$n:$job;
+        s6_outcome($p,$esc,$unknownRun,'no_fresh_evidence',$now-120);
+        s6_sql($p,"INSERT INTO endpoint_shell_actions VALUES(?,1,?,1,?,'alert','unknown',?)",[$n,$esc['agent_id'],$esc['session_id'],$nativeJob]);
+        s6_action($p,$esc,$point,'C0',$job);
+        s6_action($p,$esc,$point,'C0',$n===22?$nativeJob:1000+$unknownRun);
+        s6_action($p,$esc,$point,'C1',$job+5000);
+        $escalations[$n]=$esc;
+    }
+    s5_check($run()['actions']===[],'three read-only unknown jobs do not stop a client, even with other delivered C1 jobs on each device');
+    foreach($escalations as $n=>$esc){
+        s6_action($p,$esc,$point,'C1',1100+$n);
         $result=$run();
         s5_check(count($result['actions'])===($n===23?1:0),'distinct unknown escalation '.$n);
     }

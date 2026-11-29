@@ -72,8 +72,9 @@ function mp_job_insert(PDO $pdo, int $agentId, ?int $createdBy, string $jobType,
 {
     require_once __DIR__.'/ai_staff.php';
     $sid=$opts['execution']['session_id']??null;
-    return ai_staff_defer_role_lock($pdo,static fn()=>ai_staff_job_scope($pdo,$sid===null?null:(int)$sid,
+    $reserve=static fn()=>ai_staff_defer_role_lock($pdo,static fn()=>ai_staff_job_scope($pdo,$sid===null?null:(int)$sid,
         static fn()=>mp_job_insert_scoped($pdo,$agentId,$createdBy,$jobType,$payload,$opts)));
+    return $sid!==null&&ai_tenant_context_memo_scope()===null?ai_tenant_context_memo_scope($reserve):$reserve();
 }
 
 function mp_job_insert_scoped(PDO $pdo, int $agentId, ?int $createdBy, string $jobType, string $payload, array $opts = []): int

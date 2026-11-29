@@ -44,6 +44,11 @@ function endpoint_shell_receipt(array $row): array
 }
 function endpoint_shell_expire(PDO $pdo,array $row): array
 {
+    if(is_string($row['terminal_json']??null)&&!empty($row['job_id'])){
+        require_once __DIR__.'/endpoint_terminal_policy.php';
+        if(endpoint_terminal_pending_start_expired($row,time()))
+            return endpoint_shell_terminate($pdo,$row,'cancelled','terminal_start_unacknowledged',['outcome'=>'not started']);
+    }
     if(in_array($row['state'],['queued','claimed','running'],true)&&strtotime($row['expires_at'].' UTC')<=time()){
         $state=$row['state']==='running'?'unknown':'cancelled';
         $row=endpoint_shell_terminate($pdo,$row,$state,'shell_expired');
@@ -54,7 +59,8 @@ function endpoint_shell_terminate(PDO $pdo,array $row,string $state,string $even
 {
     if(!in_array($state,['cancelled','refused','unknown'],true))throw new LogicException('Invalid shell termination');
     if(!empty($row['job_id'])){
-        require_once __DIR__.'/endpoint_shell_alert.php';endpoint_shell_alert_settle($pdo,array_replace($row,['state'=>$state]));
+        require_once __DIR__.'/endpoint_shell_alert.php';
+        endpoint_shell_alert_settle($pdo,array_replace($row,['state'=>$state]),null,$event==='terminal_start_unacknowledged');
     }
     tenant_query($pdo,'UPDATE endpoint_shell_actions SET state=?,finished_at=UTC_TIMESTAMP(),payload_id=NULL WHERE tenant_id=? AND action_id=?',[$state,$row['tenant_id'],$row['action_id']]);
     try{desktop_transient_forget($row['payload_id']);}catch(Throwable){}
@@ -347,7 +353,13 @@ function endpoint_shell_prune(PDO $pdo,int $tenant,int $limit):void
 {
     if(tenant_require()!==$tenant||$limit<1||$limit>100)throw new DesktopRefused('tenant_mismatch');
     if(!endpoint_shell_installed($pdo))return;
-    $rows=tenant_query($pdo,"SELECT action_id,agent_id FROM endpoint_shell_actions WHERE tenant_id=? AND state IN ('queued','claimed','running') AND expires_at<=UTC_TIMESTAMP() ORDER BY expires_at LIMIT ".$limit,[$tenant])->fetchAll(PDO::FETCH_ASSOC);
+    require_once __DIR__.'/endpoint_terminal.php';
+    $terminal=endpoint_terminal_installed($pdo);
+    $claimed=$terminal?" OR (state='claimed' AND job_id IS NOT NULL AND origin_channel='alert' AND claimed_at<=UTC_TIMESTAMP()-INTERVAL 20 SECOND
+        AND terminal_dispatched_at IS NULL AND terminal_progress_json IS NULL AND JSON_UNQUOTE(JSON_EXTRACT(terminal_json,'$.authority_kind'))='staff'
+        AND JSON_UNQUOTE(JSON_EXTRACT(terminal_json,'$.execution_context'))='system')":'';
+    $rows=tenant_query($pdo,"SELECT action_id,agent_id FROM endpoint_shell_actions WHERE tenant_id=? AND state IN ('queued','claimed','running')
+        AND (expires_at<=UTC_TIMESTAMP()".$claimed.") ORDER BY expires_at,action_id LIMIT ".$limit,[$tenant])->fetchAll(PDO::FETCH_ASSOC);
     foreach($rows as $candidate)desktop_transaction($pdo,static function()use($pdo,$tenant,$candidate):void{
         // Cleanup grants no authority and also works for archived/reassigned devices.
         $q=$pdo->prepare('SELECT id FROM agents WHERE tenant_id=? AND id=? FOR UPDATE');$q->execute([$tenant,$candidate['agent_id']]);$q->fetchColumn();
@@ -355,8 +367,7 @@ function endpoint_shell_prune(PDO $pdo,int $tenant,int $limit):void
         if($row)endpoint_shell_expire($pdo,$row);
     });
     tenant_query($pdo,'UPDATE endpoint_shell_actions SET result_json=NULL WHERE tenant_id=? AND finished_at<UTC_TIMESTAMP()-INTERVAL 1 DAY AND result_json IS NOT NULL ORDER BY finished_at LIMIT '.$limit,[$tenant]);
-    require_once __DIR__.'/endpoint_terminal.php';
-    if(endpoint_terminal_installed($pdo)){
+    if($terminal){
         // Keep receipt sequence/exit/ownership evidence and unknown-device fences,
         // while applying the same one-day content lifetime to v2 output and stdin.
         tenant_query($pdo,"UPDATE endpoint_shell_actions SET

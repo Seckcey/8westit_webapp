@@ -33,16 +33,33 @@ function ai_tenant_context(?int $tenantId = null, ?int $revision = null, string 
             $scope = tenant_current();
         }
         if ($scope === null || $scope < 1 || ($tenantId !== null && $tenantId !== $scope)) return ['status'=>'unavailable'];
+        $memo=ai_tenant_context_memo_scope();
+        $key=json_encode([$scope,$action,$revision,$role],JSON_THROW_ON_ERROR);
+        if($action==='status'&&isset($memo['id_status'][$key]))return $memo['id_status'][$key];
+        // The terminal handler has finished its live reads. A missing answer cannot cause I/O
+        // while the device or a Stop is locked. The next request gets its own signed answers.
+        if(isset($memo['terminal_workflows']))return ['status'=>'unavailable'];
         $config = cfg('tenant_ai', []);
         $config = is_array($config) ? $config : [];
         if ($role !== null && ($config['internal_local_tenant_key'] ?? null) === (string)$scope) {
             // Only this local binding can receive a valid legacy response. Ask ID without a role
             // or key first; the signed answer, never the binding alone, selects legacy routing.
-            $base = westy_tenant_ai_resolve($config, 'milepost', (string)$scope, 'status', $revision);
+            $base = ai_tenant_context($scope,$revision);
             if (($base['status'] ?? '') !== 'active') return $base;
             $revision = $base['revision'];
         }
-        return westy_tenant_ai_resolve($config, 'milepost', (string)$scope, $action, $revision, null, $role);
+        $answer=westy_tenant_ai_resolve($config, 'milepost', (string)$scope, $action, $revision, null, $role);
+        if($memo!==null){
+            if(!in_array($answer['status']??null,['active','internal_legacy'],true)){
+                // A changed or unreadable revision also invalidates successful reads earlier in this scope.
+                unset($memo['id_status'],$memo['approval']);
+                $memo['failures']=($memo['failures']??0)+1;
+            }elseif($action==='status'){
+                $memo['id_status'][$key]=$answer;
+                $memo['id_status'][json_encode([$scope,'status',$answer['revision'],$role],JSON_THROW_ON_ERROR)]=$answer;
+            }
+        }
+        return $answer;
     } catch (Throwable) { return ['status'=>'unavailable']; }
 }
 
@@ -947,7 +964,7 @@ function ai_assistant_reviewed_route(mixed $provider, mixed $model, mixed $auth 
  * per overridden role, no key. A role whose read fails is read once more at once, with the same timeout,
  * before it counts as unreadable. Returns [] with no overrides, and null when any overridden role cannot
  * be read as an override of this base at this revision, so every caller fails closed.
- * A successful result is kept for the rest of this PHP process (ai_assistant_role_memo()), keyed by tenant,
+ * Outside an explicit terminal/reservation scope, a successful result is kept by ai_assistant_role_memo(), keyed by tenant,
  * routing revision, base provider and the overridden roles. The base answer is always read fresh and names
  * the revision, and 8 West ID never reuses a revision, so a later read at the same revision would find the
  * same role models. A failure is never kept: the next read asks 8 West ID again.
@@ -962,7 +979,8 @@ function ai_assistant_role_models(array $context): ?array
     $key = is_int($tenant) && $tenant > 0
         ? json_encode([$tenant, $context['revision'], $context['provider'] ?? null, array_values($overrides)]) : false;
     $memo = &ai_assistant_role_memo();
-    if (is_string($key) && array_key_exists($key, $memo)) return $memo[$key];
+    $useProcessMemo=ai_tenant_context_memo_scope()===null && is_string($key);
+    if ($useProcessMemo && array_key_exists($key, $memo)) return $memo[$key];
     $read = static function (string $role) use ($context): ?array {
         $answer = ai_tenant_context(null, $context['revision'], 'status', $role);
         if (($answer['status'] ?? null) !== 'active' || ($answer['revision'] ?? null) !== $context['revision']
@@ -983,7 +1001,7 @@ function ai_assistant_role_models(array $context): ?array
         if ($entry === null) return null;
         $models[$role] = $entry;
     }
-    if (is_string($key)) $memo[$key] = $models;
+    if ($useProcessMemo) $memo[$key] = $models;
     return $models;
 }
 
@@ -1202,8 +1220,8 @@ function ai_assistant_resolve_decisions(?array $decisions, string $fingerprint, 
         $routing['roles'] = ai_assistant_role_models($context);
         if (ai_assistant_routing_holds($context, $routing['roles'], $initial) !== []) return $state;
         if (!$initial) {
-            // A concurrent central edit during the material comparison never
-            // receives provenance for a different routing revision.
+            // A scoped request pins the signed answer for this revision. The next request
+            // reads ID again. Outside that scope this is a second signed revision check.
             $fresh = ai_tenant_context(null, $context['revision']);
             foreach (['status','revision','provider','auth','model','effort','catalog','credential_version'] as $key)
                 if (($fresh[$key] ?? null) !== ($context[$key] ?? null)) return $state;
@@ -1216,11 +1234,22 @@ function ai_assistant_resolve_decisions(?array $decisions, string $fingerprint, 
 /** Read-only current activation state; unavailable storage and explicit decisions fail closed. */
 function ai_assistant_approval_state(): array
 {
-    $fp = ai_assistant_fingerprint(ai_assistant_material(), true);
+    $memo=ai_tenant_context_memo_scope();
+    if($memo===null)$fp=ai_assistant_fingerprint(ai_assistant_material(),true);
     $decisions = automation_approval_decisions_for('assistant', MP_ASSISTANT_SUBJECT_ID);
+    if($memo!==null){
+        // A local decision can change independently of ID. Never reuse approval for different history.
+        $tenant=tenant_bound();
+        $key=$tenant!==null&&$decisions!==null?'approval:'.$tenant.':'.hash('sha256',serialize($decisions)):null;
+        if($key!==null&&isset($memo['approval'][$key]))return $memo['approval'][$key];
+        $failures=$memo['failures']??0;
+        $fp=ai_assistant_fingerprint(ai_assistant_material(),true);
+    }
     $state = ai_assistant_resolve_decisions($decisions, $fp, $activation);
-    return ['state' => $state, 'fingerprint' => $fp,
+    $result=['state' => $state, 'fingerprint' => $fp,
             'source' => $activation['source'] ?? 'approval_history', 'ai_revision' => $activation['revision'] ?? null];
+    if($memo!==null&&$key!==null&&$state!==MP_APPROVAL_STORAGE&&($memo['failures']??0)===$failures)$memo['approval'][$key]=$result;
+    return $result;
 }
 
 /**

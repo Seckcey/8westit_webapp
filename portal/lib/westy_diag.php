@@ -36,7 +36,7 @@
  *   'assistant_diag_abort' are NOT rate-counted: an approval, an execution, or the kill switch
  *   must never be blocked by budget. Details are bounded metadata — never message bodies.
  * - CAP COUNTS PROPOSALS. westy_diag_probe_count() counts every probe row, denied and pending
- *   included: a deny→repropose loop cannot burn unbounded provider calls (spec §4 hard cap 8).
+ *   included. The attempt budget excludes only native deliveries proved never to have started.
  *
  * MIGRATION NOTES (portal/db/migrations/2026-09-02_westy_diagnostics.sql, a parallel slice):
  * the §5 column list had no home for two things this driver must persist, so the migration
@@ -514,16 +514,27 @@ function westy_diag_session_set_open(PDO $pdo, int $tenantId, int $sessionId, st
  * report. Guarded: only an open session closes, once; a second close is a no-op false, never a
  * rewrite of the terminal record.
  */
-function westy_diag_session_close(PDO $pdo, int $tenantId, int $sessionId, string $status, ?string $report): bool
+function westy_diag_session_close(PDO $pdo, int $tenantId, int $sessionId, string $status, ?string $report,?string $cause=null): bool
 {
     if (!in_array($status, ['done', 'aborted', 'error'], true)) {
         throw new InvalidArgumentException('westy_diag_session_close: not a terminal status');
     }
-    $st = tenant_prepare($pdo,
-        "UPDATE westy_diag_sessions SET status = ?, report = ?, closed_at = NOW()
-          WHERE id = ? AND tenant_id = ? AND status IN ('active','awaiting_approval')", $tenantId);
-    $st->execute([$status, $status === 'done' ? $report : null, $sessionId, $tenantId]);
-    return $st->rowCount() === 1;
+    $close=static function()use($pdo,$tenantId,$sessionId,$status,$report):bool{
+        $st = tenant_prepare($pdo,
+            "UPDATE westy_diag_sessions SET status = ?, report = ?, closed_at = NOW()
+              WHERE id = ? AND tenant_id = ? AND status IN ('active','awaiting_approval')", $tenantId);
+        $st->execute([$status, $status === 'done' ? $report : null, $sessionId, $tenantId]);
+        return $st->rowCount() === 1;
+    };
+    if($cause===null)return $close();
+    require_once __DIR__.'/westy_workflow_policy.php';
+    if($status==='done'||!westy_workflow_escalation_valid($cause))throw new InvalidArgumentException('invalid_escalation_cause');
+    return mp_active_tenant_write($pdo,$tenantId,static function()use($pdo,$tenantId,$sessionId,$cause,$close):bool{
+        if(!$close())return false;
+        $agent=tenant_query($pdo,'SELECT agent_id FROM westy_diag_sessions WHERE tenant_id=? AND id=?',[$tenantId,$sessionId],$tenantId)->fetchColumn();
+        mp_audit_write($pdo,$tenantId,null,(int)$agent,'westy_session_closed','session='.$sessionId.' cause='.$cause,'',true);
+        return true;
+    });
 }
 
 /* ── Probe persistence (tenancy inherited through the session row — see the file header; the
@@ -574,11 +585,14 @@ function westy_diag_probes_for(PDO $pdo, int $sessionId): array
 }
 
 /** Proposals so far — the §4 cap input. Denied and pending rows COUNT (see the file header). */
-function westy_diag_probe_count(PDO $pdo, int $sessionId): int
+function westy_diag_probe_count(PDO $pdo, int $sessionId,bool $attemptsOnly=false): int
 {
     $st = $pdo->prepare('SELECT COUNT(*) FROM westy_diag_probes WHERE session_id = ?');
     $st->execute([$sessionId]);
-    return (int)$st->fetchColumn();
+    $total=(int)$st->fetchColumn();
+    if(!$attemptsOnly||$total===0)return $total;
+    require_once __DIR__.'/repair_execution.php';
+    return $total-count(repair_execution_not_started_probes($pdo,$sessionId));
 }
 
 /** The one probe awaiting a human decision, if any (at most one can exist by driver construction). */

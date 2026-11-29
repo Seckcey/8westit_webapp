@@ -35,7 +35,7 @@ check($fallbackHistory()===$fallbackBefore,'legacy staff native start preserves 
 $native('shell_finish',$request+['result'=>['state'=>'completed','stdout'=>'synthetic current result','stderr'=>'','exit_code'=>0,'duration_ms'=>10,'truncated'=>false]]);
 check($p->query('SELECT status FROM jobs WHERE id='.$fallbackJob)->fetchColumn()==='done','legacy staff result remains bound to its new original job');
 $p->exec(file_get_contents(__DIR__.'/../db/migrations/endpoint_terminal_v2.sql'));
-$system=static fn(int $agent,string $op,array $data=[]):array=>endpoint_terminal_agent($p,['tenant_id'=>1,'id'=>$agent],['contract'=>ENDPOINT_TERMINAL_CONTRACT,'operation'=>$op,'data'=>$data]);
+$system=static fn(int $agent,string $op,array $data=[],?callable $clock=null):array=>endpoint_terminal_agent($p,['tenant_id'=>1,'id'=>$agent],['contract'=>ENDPOINT_TERMINAL_CONTRACT,'operation'=>$op,'data'=>$data],clock:$clock);
 $resetV2=static function()use($p,$system):void{
     foreach($p->query('SELECT payload_id FROM endpoint_shell_actions')->fetchAll(PDO::FETCH_COLUMN) as $id)try{desktop_transient_forget($id);}catch(Throwable){}
     $p->exec('DELETE FROM endpoint_shell_actions');$p->exec('DELETE FROM endpoint_shell_preferences');queue_reset();alert_feed();
@@ -57,12 +57,31 @@ $propose=static function(string $script,string $decision='ordinary',?callable $d
         };
     };
 };
-$finish=static function(int $agent,array $claim,int $exit=0)use($system):void{
+$finish=static function(int $agent,array $claim,int $exit=0,?callable $clock=null)use($system):void{
     $identity=['action_id'=>json_decode($claim['payload_json'],true)['action_id'],'fingerprint'=>$claim['fingerprint']];
-    $system($agent,'terminal_start',$identity+['approved'=>false]);
+    $system($agent,'terminal_start',$identity+['approved'=>false],$clock);
     $system($agent,'terminal_progress',$identity+['progress'=>$identity+['state'=>'completed','sequence'=>1,'input_sequence'=>0,'exit_code'=>$exit,'stdout'=>'actual synthetic endpoint result','stderr'=>'','duration_ms'=>10,'truncated'=>false]]);
 };
 if(defined('WESTY_S0_TEST_BOOTSTRAP'))return;
+foreach(['queued','claimed','late_start'] as $pending){
+    $resetV2();queue_start_one();$propose(westy_workflow_checks()['storage']);westy_queue_tick($p);
+    $pendingRow=$p->query('SELECT * FROM endpoint_shell_actions ORDER BY created_at DESC LIMIT 1')->fetch();
+    if($pending!=='queued')$pendingClaim=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'];
+    $date=$pending==='queued'?'expires_at':'claimed_at';
+    tenant_query($p,"UPDATE endpoint_shell_actions SET $date=UTC_TIMESTAMP()-INTERVAL 21 SECOND WHERE tenant_id=? AND action_id=?",[1,$pendingRow['action_id']]);
+    if($pending==='late_start'){
+        $reply=endpoint_terminal_agent($p,['tenant_id'=>1,'id'=>3],['contract'=>ENDPOINT_TERMINAL_CONTRACT,'operation'=>'terminal_start',
+            'data'=>['action_id'=>$pendingRow['action_id'],'fingerprint'=>$pendingClaim['fingerprint'],'approved'=>false]],100.0,static fn():float=>103.0);
+        check($reply['state']==='cancelled'&&endpoint_shell_alert_for_job($p,3,(int)$pendingRow['job_id'])['state']==='cancelled',
+            'the late caller commits the not-started outcome without waiting for pruning');
+    }
+    endpoint_shell_prune($p,1,20);
+    $settled=endpoint_shell_alert_for_job($p,3,(int)$pendingRow['job_id']);
+    $receipt=tenant_query($p,'SELECT refused_at,delivered_at FROM repair_executions WHERE tenant_id=? AND job_id=?',[1,$pendingRow['job_id']])->fetch();
+    $events=tenant_query($p,"SELECT details_json FROM desktop_interactive_events WHERE tenant_id=? AND action_id=? AND event='terminal_start_unacknowledged'",[1,$pendingRow['action_id']])->fetchAll(PDO::FETCH_COLUMN);
+    check($settled['state']==='cancelled'&&$settled['terminal_dispatched_at']===null&&$receipt['refused_at']!==null&&$receipt['delivered_at']===null
+        &&count($events)===1&&(json_decode($events[0],true)['outcome']??null)==='not started',$pending.' silent staff command is settled once without execution delivery');
+}
 $resetV2();$q=queue_start_one();$propose(westy_workflow_checks()['storage']);westy_queue_tick($p);
 $job=(int)$p->query('SELECT id FROM jobs ORDER BY id DESC LIMIT 1')->fetchColumn();$row=endpoint_shell_alert_for_job($p,3,$job);
 check($job>0&&$row!==null&&$row['mode']==='script','exact catalog check creates one v2 action and original job');
@@ -73,7 +92,23 @@ $p->beginTransaction();check(!repair_execution_claim($p,$job,3),'generic deliver
 $claim=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'];
 check(!$claim['approval_required'],'ordinary staff action runs without Session 0 approval');
 check(!isset($system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal']),'lost staff claim response never redelivers');
-$finish(3,$claim);$actual=$p->query('SELECT * FROM jobs WHERE id='.$job)->fetch();
+$timeoutBefore=(int)$p->query('SELECT @@SESSION.innodb_lock_wait_timeout')->fetchColumn();
+$startInput=['contract'=>ENDPOINT_TERMINAL_CONTRACT,'operation'=>'terminal_start','data'=>[
+    'action_id'=>$row['action_id'],'fingerprint'=>$claim['fingerprint'],'approved'=>false]];
+try{endpoint_terminal_agent($p,['tenant_id'=>1,'id'=>3],$startInput,100.0,static fn():float=>103.0);throw new RuntimeException('late staff start accepted');}
+catch(DesktopRefused $late){check($late->getMessage()==='terminal_start_late','late staff start refuses at the agent entry point');}
+$ticks=0;$clock=static function()use(&$ticks):float{return ++$ticks===3?102.501:102.4;};
+try{endpoint_terminal_agent($p,['tenant_id'=>1,'id'=>3],$startInput,100.0,$clock);throw new RuntimeException('late commit accepted');}
+catch(DesktopRefused $late){check($late->reason==='terminal_start_late'&&$ticks===3,'a final ledger or lease write over budget rolls the entire start back');}
+$lateRow=endpoint_shell_alert_for_job($p,3,$job);
+check($lateRow['state']==='claimed'&&$lateRow['terminal_dispatched_at']===null
+    &&(int)$p->query('SELECT @@SESSION.innodb_lock_wait_timeout')->fetchColumn()===$timeoutBefore
+    &&(int)tenant_query($p,"SELECT COUNT(*) FROM desktop_interactive_events WHERE tenant_id=? AND action_id=? AND event='terminal_started'",[1,$row['action_id']])->fetchColumn()===0,
+    'late start leaves the claim and connection timeout intact, with no start event');
+$ticks=0;$slowClock=static function()use(&$ticks):float{return $ticks++===0?100.0:103.0;};
+$finish(3,$claim,clock:$slowClock);$actual=$p->query('SELECT * FROM jobs WHERE id='.$job)->fetch();
+check(is_int(endpoint_terminal_metadata(endpoint_shell_alert_for_job($p,3,$job))['start_ms']??null),'successful staff start retains its server duration');
+check(endpoint_terminal_metadata(endpoint_shell_alert_for_job($p,3,$job))['start_ms']===3000,'without an HTTP request start a slow staff delivery commits and records its full duration');
 check($actual['status']==='done'&&(int)$actual['exit_code']===0&&str_contains($actual['output'],'actual synthetic'),'v2 completion settles the original job from endpoint evidence');
 $GLOBALS['queue_provider_reply']=['ok'=>true,'data'=>['hypothesis'=>'','explanation'=>'','probe_script'=>null,'done'=>true,'report'=>'Changes completed. Fresh monitoring must verify recovery.']];westy_queue_tick($p);
 check(queue_item($q)['status']==='active','v2 command success and model report alone never close an alert');
@@ -167,6 +202,21 @@ copy(__DIR__.'/../public/api/endpoint_terminal.php',$root.'/public/api/endpoint_
 $cleanup=file_get_contents($root.'/lib/desktop_cleanup_readiness.php');
 $cleanup=str_replace('function desktop_cleanup_available():bool','function fixture_host_cleanup_available():bool',$cleanup);
 file_put_contents($root.'/lib/desktop_cleanup_readiness.php',$cleanup."\nfunction desktop_cleanup_available():bool{return true;}\n");
+// The parent fixture replaces the whole ID lookup. In the HTTP process use the real
+// tenant/revision memo and count only requests reaching the synthetic ID transport.
+$idFixture=file_get_contents($root.'/lib/ai.php');
+$idFixture=str_replace(['function ai_tenant_context(','function fixture_unused_ai_tenant_context(','westy_tenant_ai_resolve('],
+    ['function fixture_parent_ai_context(','function ai_tenant_context(','fixture_http_id_status('],$idFixture);
+$idFixture.=<<<'PHP'
+
+function fixture_http_id_status(array $config,string $app,string $tenant,string $action,?int $revision,?callable $transport,?string $role):array{
+    if(db()->inTransaction())throw new LogicException('Agent 8 West ID send inside a database transaction');
+    if($app!=='milepost'||$tenant!==(string)tenant_require()||$action!=='status')throw new RuntimeException('Unexpected ID request');
+    file_put_contents(__DIR__.'/../http-id-reads',($role??'base')."\n",FILE_APPEND|LOCK_EX);
+    return ['status'=>'internal_legacy','revision'=>0];
+}
+PHP;
+file_put_contents($root.'/lib/ai.php',$idFixture);
 // A fresh HTTP process cannot call the parent process's synthetic receiver.
 // Give that same external seam a file-backed response; keep receipt validation real.
 $workflow=file_get_contents($root.'/lib/westy_workflow.php');
@@ -174,16 +224,29 @@ $workflow=str_replace('return repair_test_receiver($body);','return fixture_http
 $workflow.=<<<'PHP'
 
 function fixture_http_workflow_receiver(string $body):array{
+    if(db()->inTransaction())throw new LogicException('Agent Safeharbor send inside a database transaction');
     $q=json_decode($body,true,32,JSON_THROW_ON_ERROR);
     $fixture=json_decode((string)file_get_contents(__DIR__.'/../http-workflow.json'),true,8,JSON_THROW_ON_ERROR);
     if($q['action']!=='status')return ['ok'=>false];
+    if(isset($fixture['error']))return ['ok'=>false,'error'=>$fixture['error']];
     return ['ok'=>true]+array_intersect_key($q,array_flip(['event_key','tenant_slug','customer_id','alert_key','workflow_key','action']))
-        +['receipt_id'=>null,'version'=>$q['expected_version'],'state'=>$fixture['state'],'ticket_id'=>10,'ticket_url'=>'https://safeharbor.8westit.com/ticket.php?id=10'];
+        +['receipt_id'=>null,'version'=>$q['expected_version']+($fixture['bump']??0),'state'=>$fixture['state'],'ticket_id'=>10,'ticket_url'=>'https://safeharbor.8westit.com/ticket.php?id=10'];
 }
 
 PHP;
 file_put_contents($root.'/lib/westy_workflow.php',$workflow);
 file_put_contents($root.'/http-workflow.json','{"state":"working"}');
+// The HTTP route supplies the real SAPI arrival time. Only elapsed Start time is synthetic.
+$terminal=file_get_contents($root.'/lib/endpoint_terminal.php');
+$terminal=str_replace('function endpoint_terminal_agent(', 'function fixture_timed_terminal_agent(', $terminal);
+$terminal.=<<<'PHP'
+
+function endpoint_terminal_agent(PDO $pdo,array $agent,array $input,?float $requestAt=null):array{
+    $now=$_SERVER['REQUEST_TIME_FLOAT']+(is_file(__DIR__.'/../http-start-late')?3.0:0.125);
+    return fixture_timed_terminal_agent($pdo,$agent,$input,$requestAt,static fn():float=>$now);
+}
+PHP;
+file_put_contents($root.'/lib/endpoint_terminal.php',$terminal);
 $socket=stream_socket_server('tcp://127.0.0.1:0',$errno,$error);
 if($socket===false)throw new RuntimeException('Could not reserve the synthetic HTTP port.');
 $address=stream_socket_get_name($socket,false);fclose($socket);
@@ -195,7 +258,8 @@ if(!is_resource($server))throw new RuntimeException('Could not start the synthet
 fclose($httpPipes[0]);
 $http=static function(string $operation,array $data,?string $credential=null)use($address,$token):array{
     $curl=curl_init('http://'.$address.'/api/endpoint_terminal.php');
-    curl_setopt_array($curl,[CURLOPT_POST=>true,CURLOPT_RETURNTRANSFER=>true,CURLOPT_CONNECTTIMEOUT=>1,CURLOPT_TIMEOUT=>5,
+    // This timeout catches a hung fixture server. The injected clock exercises the agent's deadline.
+    curl_setopt_array($curl,[CURLOPT_POST=>true,CURLOPT_RETURNTRANSFER=>true,CURLOPT_CONNECTTIMEOUT=>1,CURLOPT_TIMEOUT=>$operation==='terminal_start'?30:5,
         CURLOPT_HTTPHEADER=>['Content-Type: application/json','Authorization: Bearer '.($credential??$token)],
         CURLOPT_POSTFIELDS=>json_encode(['contract'=>ENDPOINT_TERMINAL_CONTRACT,'operation'=>$operation,'data'=>$data],JSON_THROW_ON_ERROR)]);
     $raw=curl_exec($curl);$status=(int)curl_getinfo($curl,CURLINFO_RESPONSE_CODE);$error=curl_error($curl);curl_close($curl);
@@ -216,13 +280,18 @@ try{
     check($http('terminal_poll',$pollInput,str_repeat('8',64))['status']===401,'cold HTTP route rejects a foreign agent credential');
     $q=queue_start_one();$propose(westy_workflow_checks()['storage']);westy_queue_tick($p);
     $row=$p->query('SELECT * FROM endpoint_shell_actions ORDER BY created_at DESC LIMIT 1')->fetch();$job=(int)$row['job_id'];
+    file_put_contents($root.'/http-id-reads','');
     $reply=$http('terminal_poll',$pollInput);
     check($reply['status']===200&&($reply['body']['state']??null)==='claimed','cold HTTP staff poll claims the queued command: '.json_encode($reply));
+    check(file($root.'/http-id-reads',FILE_IGNORE_NEW_LINES)===['base'],'one staff HTTP claim performs one base ID status read');
     $claim=$reply['body']['terminal'];$identity=['action_id'=>$row['action_id'],'fingerprint'=>$claim['fingerprint']];
     check($p->query('SELECT delivered_at FROM repair_executions WHERE job_id='.$job)->fetchColumn()===null,'HTTP claim is not execution delivery');
     check(!isset($http('terminal_poll',$pollInput)['body']['terminal']),'a separate HTTP request cannot replay a lost claim');
+    file_put_contents($root.'/http-id-reads','');
     $reply=$http('terminal_start',$identity+['approved'=>false]);
     check($reply['status']===200&&($reply['body']['state']??null)==='running','cold HTTP start revalidates and dispatches once');
+    check(endpoint_terminal_metadata(endpoint_shell_alert_for_job($p,3,$job))['start_ms']===125,'HTTP Start records elapsed time from the SAPI arrival');
+    check(file($root.'/http-id-reads',FILE_IGNORE_NEW_LINES)===['base'],'one staff HTTP start obtains a fresh base ID status exactly once');
     check($p->query('SELECT delivered_at FROM repair_executions WHERE job_id='.$job)->fetchColumn()!==null,'HTTP start records original execution delivery');
     check($http('terminal_start',$identity+['approved'=>false])['status']!==200,'duplicate HTTP start is refused');
     $progress=$identity+['state'=>'completed','sequence'=>1,'input_sequence'=>0,'exit_code'=>0,'stdout'=>'synthetic HTTP result','stderr'=>'','duration_ms'=>10,'truncated'=>false];
@@ -246,6 +315,92 @@ try{
         check($p->query('SELECT delivered_at FROM repair_executions WHERE job_id='.$job)->fetchColumn()===null
             &&$p->query('SELECT terminal_dispatched_at FROM endpoint_shell_actions WHERE job_id='.$job)->fetchColumn()===null,"cold HTTP $change preserves never-dispatched history");
     }
+    foreach(['start','progress'] as $takeover){
+        file_put_contents($root.'/http-workflow.json','{"state":"working"}');
+        $resetV2();queue_start_one();$propose(westy_workflow_checks()['storage']);westy_queue_tick($p);
+        $claim=$http('terminal_poll',$pollInput)['body']['terminal'];
+        $identity=['action_id'=>json_decode($claim['payload_json'],true)['action_id'],'fingerprint'=>$claim['fingerprint']];
+        $row=tenant_query($p,'SELECT * FROM endpoint_shell_actions WHERE tenant_id=? AND action_id=?',[1,$identity['action_id']])->fetch();
+        $ownership=endpoint_terminal_metadata($row)['ownership']??null;
+        check(is_array($ownership)&&$ownership['verified_unix']<=time()&&$ownership['verified_unix']>=time()-20,'real claim stores the fresh workflow ownership receipt');
+        if($takeover==='start'){
+            tenant_query($p,"UPDATE endpoint_shell_actions SET terminal_json=JSON_SET(terminal_json,'$.ownership.workflow_id',?) WHERE tenant_id=? AND action_id=?",[westy_workflow_uuid(),1,$row['action_id']]);
+            check($http('terminal_start',$identity+['approved'=>false])['status']!==200,'a live answer for a different ticket cannot replace the claimed workflow');
+            tenant_query($p,"UPDATE endpoint_shell_actions SET terminal_json=? WHERE tenant_id=? AND action_id=?",[$row['terminal_json'],1,$row['action_id']]);
+            // The HTTP process sees the old committed snapshot while this writer owns the row.
+            $p->beginTransaction();
+            try{
+                tenant_query($p,'UPDATE westy_alert_workflows SET remote_version=remote_version+1 WHERE tenant_id=? AND id=?',[1,$ownership['workflow_id']]);
+                check($http('terminal_start',$identity+['approved'=>false])['status']!==200,'a pending ownership write cannot race the live proof into Start');
+            }finally{$p->rollBack();}
+        }
+        if($takeover==='progress'){
+            check($http('terminal_start',$identity+['approved'=>false])['body']['state']==='running','pre-takeover start control');
+            $frame=$identity+['state'=>'running','sequence'=>0,'input_sequence'=>0,'exit_code'=>null,'stdout'=>'','stderr'=>'','duration_ms'=>0,'truncated'=>false];
+            check($http('terminal_progress',$identity+['progress'=>$frame])['body']['state']==='running','pre-takeover first frame control');
+            tenant_query($p,"UPDATE endpoint_shell_actions SET terminal_json=JSON_SET(terminal_json,'$.ownership.verified_unix',UNIX_TIMESTAMP()-20) WHERE tenant_id=? AND action_id=?",[1,$row['action_id']]);
+        }
+        file_put_contents($root.'/http-workflow.json','{"state":"human_owned","bump":1}');
+        if($takeover==='start'){
+            $refused=$http('terminal_start',$identity+['approved'=>false]);
+            check($refused['status']!==200&&endpoint_shell_alert_for_job($p,3,(int)$row['job_id'])['state']==='claimed','remote-only takeover immediately after claim refuses start');
+        }else{
+            $frame['sequence']=1;
+            check($http('terminal_progress',$identity+['progress'=>$frame])['body']['state']==='unknown','a takeover during execution revokes the next due progress lease');
+        }
+    }
+    file_put_contents($root.'/http-workflow.json','{"state":"working"}');
+    $resetV2();queue_start_one();$propose(westy_workflow_checks()['storage']);westy_queue_tick($p);
+    file_put_contents($root.'/http-workflow.json','{"error":"handoff_http_0"}');
+    check(!isset($http('terminal_poll',$pollInput)['body']['terminal']),'an ownership timeout leaves work for the next poll');
+    file_put_contents($root.'/http-workflow.json','{"state":"working"}');
+    $claim=$http('terminal_poll',$pollInput)['body']['terminal'];
+    $identity=['action_id'=>json_decode($claim['payload_json'],true)['action_id'],'fingerprint'=>$claim['fingerprint']];
+    file_put_contents($root.'/http-workflow.json','{"error":"handoff_http_0"}');
+    check($http('terminal_start',$identity+['approved'=>false])['status']!==200,'a failed Start refresh retains the claim');
+    file_put_contents($root.'/http-workflow.json','{"state":"working"}');
+    check($http('terminal_start',$identity+['approved'=>false])['body']['state']==='running','the same original grant can start after ownership is restored');
+    $frame=$identity+['state'=>'running','sequence'=>0,'input_sequence'=>0,'exit_code'=>null,'stdout'=>'','stderr'=>'','duration_ms'=>0,'truncated'=>false];
+    $http('terminal_progress',$identity+['progress'=>$frame]);
+    file_put_contents($root.'/http-workflow.json','{"error":"handoff_http_503"}');
+    foreach([25=>'running',60=>'unknown'] as $age=>$state){
+        tenant_query($p,"UPDATE endpoint_shell_actions SET terminal_json=JSON_SET(terminal_json,'$.ownership.verified_unix',UNIX_TIMESTAMP()-?) WHERE tenant_id=? AND action_id=?",[$age,1,$identity['action_id']]);
+        $frame['sequence']++;
+        check($http('terminal_progress',$identity+['progress'=>$frame])['body']['state']===$state,'a progress outage at age '.$age.' gives '.$state);
+    }
+    file_put_contents($root.'/http-workflow.json','{"state":"working"}');
+    $resetV2();queue_start_one();$propose(westy_workflow_checks()['storage']);westy_queue_tick($p);
+    $grant=$system(3,'terminal_poll',$pollInput)['terminal'];
+    $identity=['action_id'=>json_decode($grant['payload_json'],true)['action_id'],'fingerprint'=>$grant['fingerprint']];
+    check($system(3,'terminal_start',$identity+['approved'=>false])['state']==='running','clock-boundary fixture starts the reviewed staff action');
+    $frame=$identity+['state'=>'running','sequence'=>0,'input_sequence'=>0,'exit_code'=>null,'stdout'=>'','stderr'=>'','duration_ms'=>0,'truncated'=>false];
+    $data=$identity+['progress'=>$frame];$agent=['tenant_id'=>1,'id'=>3];
+    $row=tenant_query($p,'SELECT * FROM endpoint_shell_actions WHERE tenant_id=? AND agent_id=? AND action_id=?',[1,3,$identity['action_id']])->fetch();
+    $w=westy_workflow_for_session($p,(int)$row['staff_session_id']);$at=time()-120;$now=$at+19;
+    $clock=static function()use(&$now):int{return $now;};
+    tenant_query($p,"UPDATE endpoint_shell_actions SET terminal_json=JSON_SET(terminal_json,'$.ownership.verified_unix',CAST(? AS UNSIGNED)) WHERE tenant_id=? AND action_id=?",[$at,1,$identity['action_id']]);
+    $reply=ai_tenant_context_memo_scope(static function()use($p,$other,$w,$agent,$data,$clock,&$now):array{
+        $memo=ai_tenant_context_memo_scope();$memo['terminal_workflows']=endpoint_terminal_preflight($p,$agent,'terminal_progress',$data,$clock);
+        ++$now; // ID prefetch and the device transaction straddle age 20.
+        return desktop_transaction($p,static function()use($p,$other,$w,$data):array{
+            $device=desktop_agent($p,1,3);
+            // An independent cron connection commits its immutable status between the tenant lock and FOR SHARE.
+            westy_workflow_enqueue($other,$w,'status','Refresh the original ticket ownership.');
+            return endpoint_terminal_peer($p,$device,null,'terminal_progress',$data);
+        });
+    });
+    check($reply['state']==='running'&&endpoint_terminal_metadata(endpoint_shell_alert_for_job($p,3,(int)$row['job_id']))['ownership']['verified_unix']===$at,
+        'the original frame keeps its lease across the 19-to-20 clock tick and a concurrent cron status enqueue');
+    $pending=westy_workflow_deliver($p,(int)$w['session_id'],static fn()=>['ok'=>false,'error'=>'handoff_http_503']);
+    $GLOBALS['queue_handoff_receiver']=static fn()=>['ok'=>false,'error'=>'handoff_http_503'];
+    try{
+        foreach([59=>'running',60=>'unknown'] as $age=>$state){
+            $now=$at+$age;$data['progress']['sequence']++;
+            $reply=endpoint_terminal_agent($p,$agent,['contract'=>ENDPOINT_TERMINAL_CONTRACT,'operation'=>'terminal_progress','data'=>$data],ownershipClock:$clock);
+            check($reply['state']===$state&&$pending['pending_payload']!==null&&(int)$pending['attempts']===1&&westy_workflow_for_session($p,(int)$w['session_id'])===$pending,
+                'a cron-first outage gives '.$state.' at proof age '.$age.' and preserves its pending status');
+        }
+    }finally{unset($GLOBALS['queue_handoff_receiver']);}
     require __DIR__.'/endpoint_terminal_delivery_mysql_cases.php';
 }finally{
     proc_terminate($server);proc_close($server);
@@ -268,7 +423,10 @@ foreach(['missing','unset','allow','local','deny','claim_deny','start_deny','sto
     $oldAction=endpoint_shell_alert_for_job($p,3,$oldJob);
     $oldClaim=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'];
     $oldIdentity=['action_id'=>$oldAction['action_id'],'fingerprint'=>$oldClaim['fingerprint']];
-    $system(3,'terminal_start',$oldIdentity+['approved'=>false]);$system(3,'terminal_stop',$oldIdentity);
+    $system(3,'terminal_start',$oldIdentity+['approved'=>false]);
+    $system(3,'terminal_progress',$oldIdentity+['progress'=>$oldIdentity+['state'=>'running','sequence'=>0,'input_sequence'=>0,
+        'exit_code'=>null,'stdout'=>'','stderr'=>'','duration_ms'=>0,'truncated'=>false]]);
+    $system(3,'terminal_stop',$oldIdentity);
     $p->exec('UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 HOUR WHERE job_id='.$oldJob);
     $p->prepare('UPDATE endpoint_shell_actions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 HOUR WHERE action_id=?')->execute([$oldAction['action_id']]);
     for($tick=0;$tick<4;$tick++)westy_queue_tick($p);
@@ -405,6 +563,19 @@ foreach(['ask','review_approval','review_refuse','offline','stop_during_review',
     }
 }
 $resetV2();$setStaffGuard(null);$session=$freeform();$sid=(int)$session['id'];
+$script='Restart-Service -Name SyntheticService';$propose($script);
+diag_advance($p,1,1,$session,diag_load_agent($p,1,3),null);s0_fixture_approve_pending($p,$sid);
+$first=tenant_query($p,'SELECT action_id,job_id FROM endpoint_shell_actions WHERE tenant_id=? AND staff_session_id=?',[1,$sid])->fetch();
+tenant_query($p,'UPDATE endpoint_shell_actions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 SECOND WHERE tenant_id=? AND action_id=?',[1,$first['action_id']]);
+endpoint_shell_prune($p,1,20);
+unset($GLOBALS['queue_provider_hook']);
+$GLOBALS['queue_provider_reply']=['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'Fresh synthetic exact-command review.']];
+diag_poll_step($p,1,1,westy_diag_session_get($p,1,$sid));
+$retry=westy_diag_probe_pending($p,$sid);
+check($retry&&$retry['script']===$script&&$retry['job_id']===null
+    &&(int)tenant_query($p,'SELECT COUNT(*) FROM repair_executions WHERE tenant_id=? AND session_id=?',[1,$sid])->fetchColumn()===1,
+    'a free-form retry requires another exact command approval and cannot replay the first job');
+$resetV2();$setStaffGuard(null);$session=$freeform();$sid=(int)$session['id'];
 $propose('Restart-Service -Name SyntheticService');diag_advance($p,1,1,$session,diag_load_agent($p,1,3),null);s0_fixture_approve_pending($p,$sid);
 $claim=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'];
 $p->prepare('UPDATE westy_diag_sessions SET problem=? WHERE id=?')->execute(['Inspect SyntheticService only; do not restart it.',$sid]);
@@ -497,11 +668,31 @@ check($grant['lease_version']===1&&$grant['timeout_seconds']===3600&&$grant['exe
     'reviewed long staff stage reaches the existing renewable SYSTEM grant without a customer pairing');
 $identity=['action_id'=>$grant['action_id'],'fingerprint'=>$claim['fingerprint']];
 $system(3,'terminal_start',$identity+['approved'=>false]);
+$p->beginTransaction();
+try{
+    desktop_agent($p,1,3);
+    tenant_query($p,'UPDATE endpoint_shell_actions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 SECOND WHERE tenant_id=? AND action_id=?',[1,$identity['action_id']]);
+    $expired=endpoint_shell_expire($p,endpoint_shell_alert_for_job($p,3,(int)$job['job_id'],true));
+    check($expired['state']==='cancelled'&&$expired['terminal_progress_json']===null
+        &&(int)tenant_query($p,"SELECT COUNT(*) FROM desktop_interactive_events WHERE tenant_id=? AND action_id=? AND event='terminal_start_unacknowledged'",[1,$identity['action_id']])->fetchColumn()===1
+        &&(int)tenant_query($p,'SELECT COUNT(*) FROM repair_executions WHERE tenant_id=? AND agent_id=? AND job_id=? AND delivered_at IS NOT NULL',[1,3,$job['job_id']])->fetchColumn()===1,
+        'a reviewed mutating update with no frame settles as never started and retains the original delivery receipt');
+}finally{$p->rollBack();}
 $p->prepare("UPDATE endpoint_shell_actions SET started_at=UTC_TIMESTAMP()-INTERVAL 4 MINUTE,expires_at=UTC_TIMESTAMP()+INTERVAL 5 SECOND WHERE action_id=?")->execute([$identity['action_id']]);
 $progress=$identity+['state'=>'running','sequence'=>1,'input_sequence'=>0,'exit_code'=>null,'stdout'=>'synthetic install progress','stderr'=>'','duration_ms'=>240000,'truncated'=>false];
 check($system(3,'terminal_progress',$identity+['progress'=>$progress])['state']==='running'
     &&(int)$p->query("SELECT TIMESTAMPDIFF(SECOND,UTC_TIMESTAMP(),expires_at) FROM endpoint_shell_actions WHERE job_id=".(int)$job['job_id'])->fetchColumn()>20,
     'fresh native progress renews the same long staff execution beyond its admission lifetime');
+$p->beginTransaction();
+try{
+    desktop_agent($p,1,3);
+    tenant_query($p,'UPDATE endpoint_shell_actions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 SECOND WHERE tenant_id=? AND action_id=?',[1,$identity['action_id']]);
+    $running=endpoint_shell_alert_for_job($p,3,(int)$job['job_id'],true);
+    $expired=endpoint_shell_expire($p,$running);
+    check($expired['state']==='unknown'&&$expired['terminal_progress_json']!==null
+        &&(int)tenant_query($p,"SELECT COUNT(*) FROM desktop_interactive_events WHERE tenant_id=? AND action_id=? AND event='terminal_start_unacknowledged'",[1,$identity['action_id']])->fetchColumn()===0,
+        'lease expiry after recorded staff progress preserves UNKNOWN and the progress evidence');
+}finally{$p->rollBack();}
 $p->prepare('UPDATE westy_diag_probes SET terminal_review_json=? WHERE id=?')->execute([
     json_encode(array_replace($review,['stage'=>array_replace($stage,['timeout_seconds'=>300])]),JSON_THROW_ON_ERROR),$probe['id']]);
 $progress['sequence']=2;

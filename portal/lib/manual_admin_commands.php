@@ -48,7 +48,7 @@ function manual_admin_command_assert_idle(PDO $pdo,int $agentId,int $userId,?int
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $job){
         if($ownJob!==null&&(int)$job['id']===$ownJob)continue;
         if(in_array($job['status'],['queued','running'],true))throw new MpManualCommandRefused('execution_busy');
-        if(!$allow){
+        if(!$allow&&!repair_execution_not_started($pdo,$agentId,(int)$job['id'])){
             require_once __DIR__.'/repair_reconciliation.php';
             if(!repair_reconciliation_released($pdo,(int)$job['id']))throw new MpManualCommandRefused('execution_unresolved');
         }
@@ -60,7 +60,7 @@ function manual_admin_command_assert_idle(PDO $pdo,int $agentId,int $userId,?int
         AND (j.status NOT IN ('done','error') OR j.exit_code IS NULL) FOR UPDATE",[$tenant,$agentId])->fetchAll(PDO::FETCH_ASSOC);
     foreach($rows as $row){
         if($ownJob!==null&&(int)$row['job_id']===$ownJob)continue;
-        if(repair_execution_unsettled($row))throw new MpManualCommandRefused('execution_unresolved');
+        if(repair_execution_unsettled($row,$pdo))throw new MpManualCommandRefused('execution_unresolved');
     }
 }
 

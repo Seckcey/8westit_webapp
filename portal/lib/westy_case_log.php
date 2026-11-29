@@ -77,11 +77,16 @@ function westy_case_log_actor_key(mixed $key, ?string $expectedType = null): str
     return $key;
 }
 
+function westy_case_log_wire_cause(array $row):string
+{
+    return $row['kind']==='escalate'&&westy_workflow_escalation_valid($row['cause_code'])?'unknown':$row['cause_code'];
+}
+
 function westy_case_log_wire_entry(array $row): array
 {
     return ['seq'=>(int)$row['seq'],'occurred_at'=>westy_case_log_time($row['occurred_at']),
         'actor_key'=>westy_case_log_actor_key($row['actor_key']??null,$row['actor_type']??null),'kind'=>$row['kind'],'summary'=>$row['summary'],
-        'cause_code'=>$row['cause_code'],'evidence_sha256'=>$row['evidence_sha256']??null,
+        'cause_code'=>westy_case_log_wire_cause($row),'evidence_sha256'=>$row['evidence_sha256']??null,
         'milepost_ref'=>$row['milepost_ref']??null,'customer_visible'=>(bool)$row['customer_visible'],
         'entry_sha256'=>$row['entry_sha256']];
 }
@@ -92,7 +97,13 @@ function westy_case_log_verify(string $case,array $rows,?int $sealedSeq=null,?st
     try {
         foreach ($rows as $row) {
             if ((int)$row['seq']!==++$n) return false;
-            $prev=westy_case_log_hash($prev,$row);
+            $wireCause=westy_case_log_wire_cause($row);
+            $refs=isset($row['evidence_ref'])?json_decode($row['evidence_ref'],true,32,JSON_THROW_ON_ERROR):[];
+            if($wireCause!==$row['cause_code']||isset($refs['escalation_sha256'])){
+                if($wireCause===$row['cause_code']||!is_string($refs['escalation_sha256']??null)
+                    ||!hash_equals(westy_case_log_hash($prev,$row),$refs['escalation_sha256']))return false;
+            }
+            $prev=westy_case_log_hash($prev,array_replace($row,['cause_code'=>$wireCause]));
             if (!hash_equals($prev,(string)$row['entry_sha256'])) return false;
             if ($n===$sealedSeq) $atSeal=$prev;
         }
@@ -137,11 +148,16 @@ function westy_case_log_material(string $kind,string $summary,array $opts): arra
         throw new InvalidArgumentException('case_log_visibility');
     $templates=['claim'=>['detect','An alert came in for this computer and we started looking into it.'],
         'resolve'=>['verify','Monitoring confirmed the problem cleared.'],
-        'escalate'=>['escalate','This needs a technician. We passed it to the team.']];
+        'escalate'=>['escalate','This needs a technician. We passed it to the team.'],
+        'cleared_unverified'=>['escalate','The alert cleared on its own before we finished. No repair was needed.']];
     $template=$templates[$opts['template']??'']??null;
     $visible=$template!==null && $template[0]===$kind;
     $rule=$opts['recipe_rule']??'';
     $cause=is_string($rule) && isset(westy_repair_recipes()[$rule]) && preg_match('/^[A-Za-z][A-Za-z0-9_:.-]{0,63}$/D',$rule)?$rule:'unknown';
+    if($kind==='escalate'&&isset($opts['escalation_cause'])){
+        if(!westy_workflow_escalation_valid($opts['escalation_cause']))throw new InvalidArgumentException('case_log_escalation');
+        $cause=$opts['escalation_cause'];
+    }
     $sha=$opts['evidence_sha256']??null;
     if ($sha!==null && (!is_string($sha) || !preg_match('/^[a-f0-9]{64}$/D',$sha))) throw new InvalidArgumentException('case_log_evidence');
     return ['kind'=>$kind,'summary'=>westy_case_log_summary($visible?$template[1]:$summary),
@@ -293,11 +309,17 @@ function westy_case_log_step(PDO $pdo,string $caseId,string $stepKey,string $kin
         }
         $entry+=['seq'=>$seq,'occurred_at'=>westy_case_log_time($opts['occurred_at']??gmdate('Y-m-d H:i:s')),
             'milepost_ref'=>westy_case_log_ref($ids)];
-        $entry['entry_sha256']=westy_case_log_hash($tail['entry_sha256']??westy_case_log_genesis($caseId),$entry);
+        $previous=$tail['entry_sha256']??westy_case_log_genesis($caseId);
+        $wireCause=westy_case_log_wire_cause($entry);
+        // The v4 chain has a fixed preimage. Bind the private reason to that same predecessor
+        // in local append-only evidence while preserving the receiver's original entry and seal.
+        if($wireCause!==$entry['cause_code'])$ids['escalation_sha256']=westy_case_log_hash($previous,$entry);
+        $entry['entry_sha256']=westy_case_log_hash($previous,array_replace($entry,['cause_code'=>$wireCause]));
+        $entry['evidence_ref']=westy_case_log_json($ids);
         tenant_query($pdo,'INSERT INTO westy_case_log_entries (tenant_id,case_id,seq,step_key,occurred_at,actor_type,ai_staff_id,user_id,actor_key,kind,summary,cause_code,evidence_ref,milepost_ref,evidence_sha256,customer_visible,entry_sha256)
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',[$tid,$caseId,$seq,$stepKey,str_replace(['T','Z'],[' ',''],$entry['occurred_at']),
             $entry['actor_type'],$entry['ai_staff_id'],$entry['user_id'],$entry['actor_key'],$entry['kind'],$entry['summary'],
-            $entry['cause_code'],westy_case_log_json($ids),$entry['milepost_ref'],$entry['evidence_sha256'],(int)$entry['customer_visible'],$entry['entry_sha256']]);
+            $entry['cause_code'],$entry['evidence_ref'],$entry['milepost_ref'],$entry['evidence_sha256'],(int)$entry['customer_visible'],$entry['entry_sha256']]);
         return $entry;
     });
 }
@@ -308,6 +330,24 @@ function westy_case_log_event(PDO $pdo,array $w,array $request): void
     if ($kind===null || ($request['workflow_key']??null)!==$w['id']) return;
     $opts=['occurred_at'=>$request['occurred_at'],'template'=>$request['action'],
         'evidence_sha256'=>$request['evidence_sha256']??null,'evidence_ref'=>['job'=>isset($request['job_id'])?(int)$request['job_id']:null]];
+    if($kind==='escalate'&&$request['summary']===WESTY_WORKFLOW_CLEARED_SUMMARY){
+        // The durable v1 event freezes the server's disposition even if monitoring changes before a retry.
+        $opts['template']='cleared_unverified';$opts['escalation_cause']='escalation:cleared_unverified';
+    }elseif($kind==='escalate'&&$request['summary']===WESTY_WORKFLOW_UNKNOWN_SUMMARY){
+        $opts['escalation_cause']='escalation:execution_unknown';
+    }elseif($kind==='escalate'){
+        $sid=(int)$w['session_id'];$prefix='session='.$sid.' cause=';
+        $detail=tenant_query($pdo,"SELECT (SELECT CASE a.action WHEN 'assistant_diag_abort' THEN 'escalation:stopped'
+            WHEN 'westy_queue_unknown' THEN 'escalation:execution_unknown' ELSE a.detail END FROM audit_log a
+            WHERE a.tenant_id=s.tenant_id AND a.agent_id=s.agent_id AND (
+                (a.action='westy_session_closed' AND a.detail LIKE ?) OR (a.action='assistant_diag_abort' AND a.detail LIKE ?)
+                OR (a.action='westy_queue_unknown' AND a.detail LIKE ?)) ORDER BY a.id DESC LIMIT 1)
+            FROM westy_diag_sessions s WHERE s.tenant_id=? AND s.id=? AND s.agent_id=? AND s.workflow_key=?",
+            [$prefix.'%','session='.$sid.' cancelled_pending=%','% workflow='.$w['id'].' session='.$sid.' jobs=%',
+            tenant_require(),$sid,$w['agent_id'],$w['id']])->fetchColumn();
+        $cause=is_string($detail)&&str_starts_with($detail,$prefix)?substr($detail,strlen($prefix)):$detail;
+        $opts['escalation_cause']=westy_workflow_escalation_valid($cause)?$cause:'escalation:not_verified';
+    }
     westy_case_log_step($pdo,$w['id'],'event:'.$request['event_key'],$kind,(string)$request['summary'],$opts);
 }
 
@@ -378,8 +418,11 @@ function westy_case_log_sync(PDO $pdo,array $w): ?bool
         foreach ($probes as $p) {
             $probeKey='probe:'.$p['id'];
             if (!isset($logged[$probeKey]) && in_array($p['status']??'', ['done','error','expired'],true) && $p['finished_at']!==null) {
-                $actor=empty($p['ai_staff_id'])?['system'=>true]:['ai_staff_id'=>(int)$p['ai_staff_id']];
-                $steps[]=[$p['finished_at'],$probeKey,'probe','',$actor+['evidence_ref'=>['probe'=>(int)$p['id'],'job'=>(int)$p['job_id']]]];
+                if($p['status']==='expired')require_once __DIR__.'/repair_execution.php';
+                if($p['status']!=='expired'||!repair_execution_not_started($pdo,(int)$w['agent_id'],(int)$p['job_id'])){
+                    $actor=empty($p['ai_staff_id'])?['system'=>true]:['ai_staff_id'=>(int)$p['ai_staff_id']];
+                    $steps[]=[$p['finished_at'],$probeKey,'probe','',$actor+['evidence_ref'=>['probe'=>(int)$p['id'],'job'=>(int)$p['job_id']]]];
+                }
             }
             $decisionKey='decision:probe:'.$p['id'];
             if (!isset($logged[$decisionKey]) && !isset($byProbe[(int)$p['id']]) && in_array($p['decision'],['approved','denied'],true) && $p['decided_at']!==null) {
