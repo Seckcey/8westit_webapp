@@ -5,6 +5,11 @@ declare(strict_types=1);
 // Imports do not depend on these pins. Only standing approval uses them.
 const MP_SCRIPT_CATALOG_PINS = [
     'maint_clear_temp' => '0476e4d4d39b82d8da31a511476cc0e30e46d121638d2dbaae15089b86f9066f',
+    'maint_recycle_cleanup_d' => 'cf42f98421387393e31d6736cfc255b266936f277e0238dd332b73d0cfbe0c17',
+    'maint_recycle_cleanup_e' => '92e4c30f34a4ca91dbcdb30d4a95d0209f3810e8ee605575529a79c302701fce',
+    'maint_recycle_cleanup_f' => 'abf3429150bb9e2d96dba2b8a87ed50a27f6361fa962a8a6dc23fae017af3c69',
+    'maint_recycle_cleanup_g' => 'ae8fe11d0897eec2e29ef739e8740e073e19bd1bddc1e8c13f7b2e26181b5a52',
+    'maint_recycle_cleanup_h' => 'cf38bf365e09bffd25d88f92ae4aa90932a9b9c8908e0560db96a2a71e2bed7d',
     'maint_flush_dns' => 'a135edcb3390ff1b8ef5a45c784e9580bdc30c28fbffc0b1d80dceec43503785',
     'maint_empty_recycle_bin' => '32d438810289a18591b362b7776799f92d9d34efddd27ffbd58a146bb7d4a1d8',
     'maint_reset_wu_cache' => 'b8ff879fda5653e2781e3bc94954f7a03110baeef24e5522f4a35a6a12e87f24',

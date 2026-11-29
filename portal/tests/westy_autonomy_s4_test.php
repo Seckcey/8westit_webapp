@@ -368,6 +368,14 @@ foreach(westy_repair_recipes() as $recipe){
         &&preg_match('/\A[a-z][a-z0-9_]{1,63}\z/D',$recipe['service_code'])===1,'T10 recipe metadata');
 }
 $saved=client_autonomy_save_levels($pdo,1,0,$allAuto,'Synthetic owner choice');
+foreach (['D','E','F','G','H'] as $letter) {
+    $driveRecipe=westy_repair_recipe("disk_pct:$letter:");
+    $driveBody=mp_catalog_data_drive_cleanup_body($letter);
+    s4_check(westy_autonomy_effective($pdo,$session,'C1',$driveRecipe)['level']==='auto'
+        && westy_autonomy_class($driveBody)==='C4'
+        && westy_autonomy_decision('auto',$driveBody,$policy,true,$autoReview('refuse'))==='refuse',
+        'C1 requires the reviewed receipt; raw drive script retains normal review for '.$letter);
+}
 $recipe=westy_repair_recipe('svc_running:Spooler');$control('C1');$recipe['max_level']='propose';
 s4_check(westy_autonomy_effective($pdo,$session,'C1',$recipe)['level']==='propose','T10 recipe ceiling');
 

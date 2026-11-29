@@ -25,6 +25,15 @@ function Test-RecipeBody([string]$body) {
     if ($hex -ceq '3fdd63a22cd602faedfac974e5e502a05ecf5d3bdd3ef05af86e35d3e5f28ac7') { return $true }
     # Only this whole reviewed cleanup script may read the installer mutex and registry before its marker.
     if ($hex -ceq 'd16bfc9836051a9df03f99fd729737fb19dd2482dac6a183a46b39f4d5e466c0') { return $true }
+    # These five complete scripts use handle-relative NTFS reads for the binary Recycle Bin
+    # headers. Never admit interop or arbitrary file operations to the shared prefix rules.
+    if ($hex -cin @(
+        'cf42f98421387393e31d6736cfc255b266936f277e0238dd332b73d0cfbe0c17', # maint_recycle_cleanup_d
+        '92e4c30f34a4ca91dbcdb30d4a95d0209f3810e8ee605575529a79c302701fce', # maint_recycle_cleanup_e
+        'abf3429150bb9e2d96dba2b8a87ed50a27f6361fa962a8a6dc23fae017af3c69', # maint_recycle_cleanup_f
+        'ae8fe11d0897eec2e29ef739e8740e073e19bd1bddc1e8c13f7b2e26181b5a52', # maint_recycle_cleanup_g
+        'cf38bf365e09bffd25d88f92ae4aa90932a9b9c8908e0560db96a2a71e2bed7d' # maint_recycle_cleanup_h
+    )) { return $true }
     $lines = @($body -split '\r?\n')
     $position = [Array]::IndexOf($lines,$marker)
     if ($position -lt 0 -or [Array]::LastIndexOf($lines,$marker) -ne $position) { return $false }

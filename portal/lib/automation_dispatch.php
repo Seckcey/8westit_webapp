@@ -23,8 +23,9 @@ function automation_dispatch_candidate_scoped(int $aid, array $al, ?int $session
                 $pdo = $ctx['pdo'];
                 $a   = $ctx['subject'];                                       // locked current automation row
                 $id  = (int)$a['id'];
-                // These two catalog repairs need the case's C1 level, restart hours and capability checks.
-                if ($sessionId === null && mp_catalog_restart_service_name($ctx['script']['catalog_key'] ?? '') !== null)
+                // Service starts and data-drive cleanup require the case's C1 and capability checks.
+                if ($sessionId === null && (mp_catalog_restart_service_name($ctx['script']['catalog_key'] ?? '') !== null
+                    || mp_catalog_data_drive_letter($ctx['script']['catalog_key'] ?? '') !== null))
                     return ['ok'=>false,'reason'=>'safety_blocked'];
                 if ($sessionId !== null && !westy_repair_authority($pdo,$sessionId,$a,$ctx['script'],$preview,null)) return ['ok'=>false,'reason'=>'safety_blocked'];
                 if (empty($a['is_enabled']))       return ['ok' => false, 'reason' => 'skipped'];             // no longer enabled

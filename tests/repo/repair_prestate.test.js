@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const { execFileSync } = require('node:child_process');
 const read = path => fs.readFileSync(path, 'utf8').replace(/\r\n/g, '\n');
 const serviceCatalog = require('./repair_service_catalog');
+const dataDriveCatalog = require('./repair_data_drive_catalog');
 const cleanupCatalog = require('./repair_component_cleanup_catalog');
 const restartCatalog = require('./repair_restart_catalog');
 
@@ -11,19 +12,26 @@ test('R1/R2 every registered recipe has a read-only prefix and a static paramete
   const registry = read('portal/lib/repair_recipes.php').split('function westy_repair_recipe(')[0];
   const keys = [...new Set(Array.from(registry.matchAll(/'catalog_key'\s*=>\s*'(\w+)'/g), match => match[1]))];
   const services = serviceCatalog();
+  const drives = dataDriveCatalog();
   const restart = restartCatalog();
   const cleanup = cleanupCatalog();
   assert.match(registry, /foreach \(MP_RESTART_SERVICES as \$name=>\$entry\)/);
   keys.push(...services.map(entry => entry.key));
-  assert.deepEqual(keys.sort(), ['fix_component_cleanup_low_disk', 'fix_restart_audiosrv', 'fix_restart_overdue', 'fix_restart_spooler', 'fix_restart_wsearch', 'maint_clear_print_queue', 'maint_clear_temp', 'sec_defender_update_sigs']);
+  assert.match(registry, /foreach \(MP_DATA_DRIVE_LETTERS as \$letter\)/);
+  keys.push(...drives.map(entry => entry.key));
+  assert.deepEqual(keys.sort(), ['fix_component_cleanup_low_disk', 'fix_restart_audiosrv', 'fix_restart_overdue', 'fix_restart_spooler', 'fix_restart_wsearch', 'maint_clear_print_queue', 'maint_clear_temp',
+    'maint_recycle_cleanup_d', 'maint_recycle_cleanup_e', 'maint_recycle_cleanup_f', 'maint_recycle_cleanup_g', 'maint_recycle_cleanup_h', 'sec_defender_update_sigs']);
   const catalog = read('portal/lib/script_catalog.php');
   const cases = [];
   for (const key of keys) {
     const entry = catalog.split("'key' => '" + key + "'")[1]?.split("\n        ],")[0];
     const service = services.find(service => service.key === key);
-    const body = service?.body ?? restart[key] ?? cleanup[key] ?? /'body' => <<<'PS'\n([\s\S]+?)\nPS,/.exec(entry)?.[1];
+    const drive = drives.find(entry => entry.key === key);
+    const body = service?.body ?? drive?.body ?? restart[key] ?? cleanup[key] ?? /'body' => <<<'PS'\n([\s\S]+?)\nPS,/.exec(entry)?.[1];
     assert.ok(body, key);
     cases.push({label: key, body, expected: true});
+    if (drive) cases.push({label: key + ' / delete immediately before marker',
+      body: body.replace("\n'MP-PRESTATE-V1", "\n[IO.File]::Delete('x')\n'MP-PRESTATE-V1"), expected: false});
     // Exercised by the same parser as the catalog, with only the planted statement changed.
     for (const plant of ['Remove-Item x', 'Out-File x', 'Get-Date > x', 'Get-Process', '& $service',
       'iex "x"', 'whoami.exe', '[IO.File]::Delete("x")', '$env:Path = "x"', '$service.Status = "x"']) {
