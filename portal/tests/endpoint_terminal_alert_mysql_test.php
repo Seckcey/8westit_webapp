@@ -354,6 +354,38 @@ try{
         check($http('terminal_progress',$identity+['progress'=>$frame])['body']['state']===$state,'a progress outage at age '.$age.' gives '.$state);
     }
     file_put_contents($root.'/http-workflow.json','{"state":"working"}');
+    $resetV2();queue_start_one();$propose(westy_workflow_checks()['storage']);westy_queue_tick($p);
+    $grant=$system(3,'terminal_poll',$pollInput)['terminal'];
+    $identity=['action_id'=>json_decode($grant['payload_json'],true)['action_id'],'fingerprint'=>$grant['fingerprint']];
+    check($system(3,'terminal_start',$identity+['approved'=>false])['state']==='running','clock-boundary fixture starts the reviewed staff action');
+    $frame=$identity+['state'=>'running','sequence'=>0,'input_sequence'=>0,'exit_code'=>null,'stdout'=>'','stderr'=>'','duration_ms'=>0,'truncated'=>false];
+    $data=$identity+['progress'=>$frame];$agent=['tenant_id'=>1,'id'=>3];
+    $row=tenant_query($p,'SELECT * FROM endpoint_shell_actions WHERE tenant_id=? AND agent_id=? AND action_id=?',[1,3,$identity['action_id']])->fetch();
+    $w=westy_workflow_for_session($p,(int)$row['staff_session_id']);$at=time()-120;$now=$at+19;
+    $clock=static function()use(&$now):int{return $now;};
+    tenant_query($p,"UPDATE endpoint_shell_actions SET terminal_json=JSON_SET(terminal_json,'$.ownership.verified_unix',CAST(? AS UNSIGNED)) WHERE tenant_id=? AND action_id=?",[$at,1,$identity['action_id']]);
+    $reply=ai_tenant_context_memo_scope(static function()use($p,$other,$w,$agent,$data,$clock,&$now):array{
+        $memo=ai_tenant_context_memo_scope();$memo['terminal_workflows']=endpoint_terminal_preflight($p,$agent,'terminal_progress',$data,$clock);
+        ++$now; // ID prefetch and the device transaction straddle age 20.
+        return desktop_transaction($p,static function()use($p,$other,$w,$data):array{
+            $device=desktop_agent($p,1,3);
+            // An independent cron connection commits its immutable status between the tenant lock and FOR SHARE.
+            westy_workflow_enqueue($other,$w,'status','Refresh the original ticket ownership.');
+            return endpoint_terminal_peer($p,$device,null,'terminal_progress',$data);
+        });
+    });
+    check($reply['state']==='running'&&endpoint_terminal_metadata(endpoint_shell_alert_for_job($p,3,(int)$row['job_id']))['ownership']['verified_unix']===$at,
+        'the original frame keeps its lease across the 19-to-20 clock tick and a concurrent cron status enqueue');
+    $pending=westy_workflow_deliver($p,(int)$w['session_id'],static fn()=>['ok'=>false,'error'=>'handoff_http_503']);
+    $GLOBALS['queue_handoff_receiver']=static fn()=>['ok'=>false,'error'=>'handoff_http_503'];
+    try{
+        foreach([59=>'running',60=>'unknown'] as $age=>$state){
+            $now=$at+$age;$data['progress']['sequence']++;
+            $reply=endpoint_terminal_agent($p,$agent,['contract'=>ENDPOINT_TERMINAL_CONTRACT,'operation'=>'terminal_progress','data'=>$data],ownershipClock:$clock);
+            check($reply['state']===$state&&$pending['pending_payload']!==null&&(int)$pending['attempts']===1&&westy_workflow_for_session($p,(int)$w['session_id'])===$pending,
+                'a cron-first outage gives '.$state.' at proof age '.$age.' and preserves its pending status');
+        }
+    }finally{unset($GLOBALS['queue_handoff_receiver']);}
     require __DIR__.'/endpoint_terminal_delivery_mysql_cases.php';
 }finally{
     proc_terminate($server);proc_close($server);

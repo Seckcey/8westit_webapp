@@ -876,7 +876,7 @@ function westy_queue_unknown_handoff(PDO $pdo,array $item): bool
             if($current['remote_state']==='working'){
                 $unknownSummary='At '.gmdate('Y-m-d\TH:i:s\Z').', diagnostic job(s) '.implode(', ',$jobs)
                     .' were recorded as UNKNOWN by the native runtime, with no confirmed exit. Partial output and any UNKNOWN result remain in the original history. No completion or recovery is claimed. Review that history before more work on this device; do not replay these commands.';
-                westy_workflow_enqueue($pdo,$current,'escalate',westy_workflow_closed_summary($pdo,$current,$unknownSummary));
+                westy_workflow_enqueue($pdo,$current,'escalate',$unknownSummary);
             }
         }
         return true;

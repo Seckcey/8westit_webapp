@@ -51,7 +51,7 @@ function diag_poll_step_scoped(PDO $pdo, int $tid, int $uid, array $session, boo
     $notStarted=($job['status']??null)==='expired'&&repair_execution_not_started($pdo,$aid,(int)$exec['job_id']);
     if (!$notStarted&&!$adaptiveOwns&&westy_repair_step($pdo,$session)) return null;
     if (in_array($session['status'], ['done', 'aborted', 'error', 'awaiting_approval'], true)) return null;
-    if (!westy_workflow_can_work($pdo, $sid)) return 'Waiting for the ticket handoff or a technician. No new command was sent.';
+    if (!westy_workflow_can_work($pdo,$sid,$notStarted?'westy_workflow_send':null)) return 'Waiting for the ticket handoff or a technician. No new command was sent.';
     if ($exec) {
         if (!$job) {
             westy_diag_session_close($pdo, $tid, $sid, 'error', null);
@@ -214,7 +214,8 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
     // proposals retain their original review/route; this selects new turns only.
     $terminal=endpoint_terminal_alert_target($pdo,$agentRow);
     if($terminal&&!endpoint_terminal_alert_presence($pdo,$agentId))return 'The SYSTEM runtime is offline or unavailable. No command was sent; the saved session can continue when it reconnects.';
-    if ($workflow && !westy_workflow_can_work($pdo, $sid)) return 'Ticket handoff is pending or a technician has taken over. No new command was sent.';
+    $retrySender=$retry!==null?'westy_workflow_send':null;
+    if ($workflow && !westy_workflow_can_work($pdo,$sid,$retrySender)) return 'Ticket handoff is pending or a technician has taken over. No new command was sent.';
     $adaptive=$terminal&&$retry===null?westy_adaptive_plan($pdo,$session,$agentRow):null;
     if($retry!==null){
         try{$original=endpoint_terminal_alert_probe($pdo,$session,$retry);}
@@ -340,7 +341,7 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
         if (!in_array($class, ['read_only', 'mutating', 'unknown'], true)) $class = 'unknown';   // fail closed
         $seq   = $count + 1;
         // A provider request can take seconds. Recheck current ticket ownership after it returns.
-        if ($workflow && !westy_workflow_can_work($pdo, $sid)) {
+        if ($workflow && !westy_workflow_can_work($pdo,$sid,$retrySender)) {
             return 'Ticket ownership changed or could not be verified. The proposed command was not sent.';
         }
         if (!diag_session_still_active($pdo, $tid, $sid, $agentId)) {
@@ -352,7 +353,7 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
         $level = westy_autonomy_level($pdo, $session);
 
         if(!westy_policy_allows($pdo,'diagnostics'))return 'Computer checks were disabled while Westy was responding. No new command was sent.';
-        $terminalReview=null;
+        $terminalReview=null;$retryProof=null;
         if($terminal){
             if(!diag_rate_ok($uid))return 'Westy reached the assistant rate limit. The session will resume after the budget resets.';
             $evidence=array_slice(westy_diag_probes_for($pdo,$sid),-2);
@@ -363,8 +364,9 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
                 array_map(static fn(array $p):array=>['script_sha256'=>$p['script_sha256'],'result'=>mb_strcut($p['result_excerpt']??'',0,6000,'UTF-8')],$evidence),null,$stage,$reviewerAudit);
             audit($uid,$agentId,'assistant_diag','session='.$sid.' independent_review='.$terminalReview['review']['decision'].' sha256='.$terminalReview['review']['review_sha256'].' '.($reviewerAudit??'reviewer=unavailable'));
             $reviewSession=westy_diag_session_get($pdo,$tid,$sid);
+            // A retry obtains its live receipt here, before either a review disposition or a locked reservation.
             if(!$reviewSession||!diag_session_still_active($pdo,$tid,$sid,$agentId)||!westy_queue_session_can_dispatch($pdo,$sid)
-                ||($workflow&&!westy_workflow_can_work($pdo,$sid))||!diag_workflow_actor_allowed($pdo,$tid,$uid)
+                ||($workflow&&!westy_workflow_can_work($pdo,$sid,$retrySender,$retryProof))||!diag_workflow_actor_allowed($pdo,$tid,$uid)
                 ||!hash_equals($terminalReview['policy_sha256'],endpoint_terminal_alert_policy($pdo,$reviewSession)))return 'Task authority changed during review. No command was sent.';
             if($terminalReview['review']['decision']==='refuse'){
                 $reason=$terminalReview['review']['reason'];
@@ -429,7 +431,15 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
         };
         $stageTransaction=$retry===null&&$gate!=='prompt'&&($terminalReview['version']??null)===3&&!$pdo->inTransaction();
         try{
-            if($retry!==null)return ai_tenant_context_memo_scope(static fn()=>mp_active_tenant_write($pdo,$tid,$save));
+            if($retry!==null)return ai_tenant_context_memo_scope(static function()use($pdo,$tid,$sid,$workflow,$retryProof,$save):?string{
+                // The locked Stop/approval checks and the normal job reservation must all see the post-review version.
+                if($workflow&&($retryProof['workflow_id']??null)!==$workflow['id'])return 'Case authority changed before the retry.';
+                ai_assistant_approval_state();
+                $memo=ai_tenant_context_memo_scope();
+                $memo['terminal_workflows']=['pdo'=>$pdo,'tenant'=>$tid,'sessions'=>[$sid=>$workflow['id']??null],
+                    'proofs'=>$retryProof===null?[]:[$retryProof['workflow_id']=>['ownership'=>$retryProof,'remote_state'=>'working']]];
+                return mp_active_tenant_write($pdo,$tid,$save);
+            });
             if($stageTransaction)$pdo->beginTransaction();
             $message=$save();
             if($stageTransaction)$pdo->commit();

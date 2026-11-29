@@ -149,7 +149,7 @@ function westy_case_log_material(string $kind,string $summary,array $opts): arra
     $templates=['claim'=>['detect','An alert came in for this computer and we started looking into it.'],
         'resolve'=>['verify','Monitoring confirmed the problem cleared.'],
         'escalate'=>['escalate','This needs a technician. We passed it to the team.'],
-        'cleared_unverified'=>['escalate',WESTY_WORKFLOW_CLEARED_SUMMARY]];
+        'cleared_unverified'=>['escalate','The alert cleared on its own before we finished. No repair was needed.']];
     $template=$templates[$opts['template']??'']??null;
     $visible=$template!==null && $template[0]===$kind;
     $rule=$opts['recipe_rule']??'';
@@ -333,6 +333,8 @@ function westy_case_log_event(PDO $pdo,array $w,array $request): void
     if($kind==='escalate'&&$request['summary']===WESTY_WORKFLOW_CLEARED_SUMMARY){
         // The durable v1 event freezes the server's disposition even if monitoring changes before a retry.
         $opts['template']='cleared_unverified';$opts['escalation_cause']='escalation:cleared_unverified';
+    }elseif($kind==='escalate'&&$request['summary']===WESTY_WORKFLOW_UNKNOWN_SUMMARY){
+        $opts['escalation_cause']='escalation:execution_unknown';
     }elseif($kind==='escalate'){
         $sid=(int)$w['session_id'];$prefix='session='.$sid.' cause=';
         $detail=tenant_query($pdo,"SELECT (SELECT CASE a.action WHEN 'assistant_diag_abort' THEN 'escalation:stopped'

@@ -517,9 +517,9 @@ function endpoint_terminal_ownership(PDO $pdo,array $row,array &$meta):bool
 
 /** A plain candidate read grants no work. The device transaction verifies the workflow version,
  * every local Stop and the action owner, including for a retained delivery. */
-function endpoint_terminal_preflight(PDO $pdo,array $agent,string $op,array $data):array
+function endpoint_terminal_preflight(PDO $pdo,array $agent,string $op,array $data,?callable $clock=null):array
 {
-    $tid=tenant_require();$scope=['pdo'=>$pdo,'tenant'=>$tid,'sessions'=>[],'proofs'=>[]];
+    $tid=tenant_require();$scope=['pdo'=>$pdo,'tenant'=>$tid,'sessions'=>[],'proofs'=>[],'running_progress'=>$op==='terminal_progress'];
     if(!in_array($op,['terminal_poll','terminal_start','terminal_progress'],true)||!endpoint_terminal_installed($pdo))return $scope;
     if($op==='terminal_progress'&&($data['progress']['state']??null)!=='running')return $scope;
     $agent=desktop_agent($pdo,(int)$agent['tenant_id'],(int)$agent['id'],false);
@@ -552,6 +552,11 @@ function endpoint_terminal_preflight(PDO $pdo,array $agent,string $op,array $dat
     require_once __DIR__.'/westy_workflow.php';
     require_once __DIR__.'/westy_stop.php';
     $memo=ai_tenant_context_memo_scope();$memo['terminal_send_deadline']=hrtime(true)+1500000000;
+    $sender=static function(string $body)use($pdo,$memo):array{
+        if($pdo->inTransaction())throw new LogicException('Agent ownership send inside a transaction');
+        if(hrtime(true)>=$memo['terminal_send_deadline'])return ['ok'=>false,'error'=>'handoff_http_0'];
+        return westy_workflow_send($body);
+    };
     foreach($rows as $row){
         $sid=(int)$row['staff_session_id'];if(array_key_exists($sid,$scope['sessions']))continue;
         $meta=endpoint_terminal_metadata($row);
@@ -567,23 +572,9 @@ function endpoint_terminal_preflight(PDO $pdo,array $agent,string $op,array $dat
             if($saved!==null&&$saved['workflow_id']!==$w['id'])continue;
             // A takeover between Claim and Start can exist only at Safeharbor. Start always
             // checks live. Running progress can use its recent proof for the same workflow.
-            $progress=$op==='terminal_progress';
-            if($progress&&$saved!==null&&westy_workflow_ownership_matches($w,$saved,20,time())){
-                $scope['proofs'][$w['id']]=['ownership'=>$saved,'remote_state'=>'working','max_age'=>20];continue;
-            }
-            $outage=false;$proof=null;
-            $sender=static function(string $body)use($pdo,$memo,&$outage):array{
-                if($pdo->inTransaction())throw new LogicException('Agent ownership send inside a transaction');
-                if(hrtime(true)>=$memo['terminal_send_deadline']){$outage=true;return ['ok'=>false];}
-                $reply=westy_workflow_send($body);
-                $outage=($reply['ok']??false)!==true&&preg_match('/\Ahandoff_http_(?:0|408|429|5[0-9]{2})\z/D',(string)($reply['error']??''))===1;
-                return $reply;
-            };
-            try{$passed=westy_workflow_can_work($pdo,$sid,$sender,$proof);}
-            catch(RuntimeException $error){if(!$outage)throw $error;$passed=false;}
-            if($passed&&endpoint_terminal_ownership_valid($proof))$scope['proofs'][$w['id']]=['ownership'=>$proof,'remote_state'=>'working','max_age'=>20];
-            elseif($progress&&$outage&&$saved!==null&&westy_workflow_ownership_matches($w,$saved,60,time()))
-                $scope['proofs'][$w['id']]=['ownership'=>$saved,'remote_state'=>'working','max_age'=>60];
+            $proof=null;
+            if(westy_workflow_verify_agent($pdo,$w,$sender,$proof,$scope['running_progress']?$saved:null,$clock)&&endpoint_terminal_ownership_valid($proof))
+                $scope['proofs'][$w['id']]=['ownership'=>$proof,'remote_state'=>'working'];
         }catch(RuntimeException $error){if($error instanceof PDOException&&!westy_stop_retryable_database_error($error))throw $error;}
     }
     if($scope['proofs']||in_array(null,$scope['sessions'],true)){
@@ -595,7 +586,7 @@ function endpoint_terminal_preflight(PDO $pdo,array $agent,string $op,array $dat
     return $scope;
 }
 
-function endpoint_terminal_agent(PDO $pdo,array $authenticatedAgent,array $input,?float $requestAt=null,?callable $clock=null):array
+function endpoint_terminal_agent(PDO $pdo,array $authenticatedAgent,array $input,?float $requestAt=null,?callable $clock=null,?callable $ownershipClock=null):array
 {
     if(!desktop_keys($input,['contract','operation','data'])||$input['contract']!==ENDPOINT_TERMINAL_CONTRACT
         ||!is_string($input['operation'])||!is_array($input['data']))throw new DesktopRefused('invalid_request',400);
@@ -608,9 +599,9 @@ function endpoint_terminal_agent(PDO $pdo,array $authenticatedAgent,array $input
         if($oldWait>2)$pdo->exec('SET SESSION innodb_lock_wait_timeout=2');
     }
     try{
-        $reply=ai_tenant_context_memo_scope(static function()use($pdo,$authenticatedAgent,$input,&$retireAfterCommit,$startMs):array{
+        $reply=ai_tenant_context_memo_scope(static function()use($pdo,$authenticatedAgent,$input,&$retireAfterCommit,$startMs,$ownershipClock):array{
             $memo=ai_tenant_context_memo_scope();
-            $memo['terminal_workflows']=endpoint_terminal_preflight($pdo,$authenticatedAgent,$input['operation'],$input['data']);
+            $memo['terminal_workflows']=endpoint_terminal_preflight($pdo,$authenticatedAgent,$input['operation'],$input['data'],$ownershipClock);
             return desktop_transaction($pdo,static function()use($pdo,$authenticatedAgent,$input,&$retireAfterCommit,$startMs):array{
                 $agent=desktop_agent($pdo,(int)$authenticatedAgent['tenant_id'],(int)$authenticatedAgent['id']);
                 return endpoint_terminal_peer($pdo,$agent,null,$input['operation'],$input['data'],$retireAfterCommit,$startMs);

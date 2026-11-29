@@ -9,6 +9,7 @@ function westy_workflow_escalation_valid(mixed $cause):bool
         'escalation:not_verified','escalation:cleared_unverified','escalation:stopped'],true);
 }
 const WESTY_WORKFLOW_CLEARED_SUMMARY='The alert cleared on its own before Westy finished. No repair was made. Close the ticket if monitoring stays clear.';
+const WESTY_WORKFLOW_UNKNOWN_SUMMARY='A diagnostic command has an UNKNOWN outcome. Review the original command history before doing more work on this device. Do not replay the command.';
 require_once __DIR__.'/endpoint_shell_policy.php';
 
 /** Closed, reviewed diagnostics catalog. Generated PowerShell is never proof of safety. */
