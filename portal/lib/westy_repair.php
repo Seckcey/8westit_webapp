@@ -324,9 +324,13 @@ function westy_repair_fact_ledger(PDO $pdo,array $w,array $r,array $source,array
     }
 }
 
-function westy_repair_failure_note(?string $prestate,?string $reason,?string $rule=null): string
+function westy_repair_failure_note(?string $prestate,?string $reason,?string $rule=null,array $deliveredAttempt=[]): string
 {
     $sentence=westy_repair_rollback_reasons()[$reason??'']??'';
+    if ($rule === 'mem' || $reason === 'helper_restarts_itself') {
+        if ($prestate !== 'captured') $deliveredAttempt = [];
+        $sentence = $prestate === 'not_run' ? '' : westy_repair_memory_failure_sentence($deliveredAttempt);
+    }
     if ($rule === 'custom_restart_overdue_days:Windows' && $reason === 'restart_not_reversible')
         $sentence = 'A computer restart cannot be undone.';
     return match ($prestate) {
@@ -478,7 +482,8 @@ function westy_repair_record_facts(PDO $pdo,array $w,array $r,array $e,string $s
     $undoing=false;
     $terminal=false;
     $failureNote='';
-    $kept=ai_staff_record_after($pdo,static function() use ($pdo,$w,$r,$e,$state,$why,&$prestate,&$reason,&$undoing,&$terminal,&$failureNote): void {
+    $deliveredAttempt=[];
+    $kept=ai_staff_record_after($pdo,static function() use ($pdo,$w,$r,$e,$state,$why,&$prestate,&$reason,&$undoing,&$terminal,&$failureNote,&$deliveredAttempt): void {
         if (!westy_repair_prestate_columns($pdo)) return;
         $statuses=['done','error','expired'];
         if (isset($e['job_status']) && !in_array($e['job_status'],$statuses,true)) return;
@@ -534,6 +539,7 @@ function westy_repair_record_facts(PDO $pdo,array $w,array $r,array $e,string $s
             }
         }
         if ($state==='failed' && $lineage && $source['delivered_at']!==null) {
+            $deliveredAttempt=$r;
             $failureNote=westy_repair_service_failure_note($source['rule_key'],$r,$source['status'],$e['exit_code']??null);
             $failureNote.=westy_repair_data_drive_failure_note($source['rule_key'],$r,$source['status'],$e['exit_code']??null);
             if ($source['rule_key'] === 'custom_restart_overdue_days:Windows' && in_array($source['status'], ['done','error'], true)
@@ -551,7 +557,10 @@ function westy_repair_record_facts(PDO $pdo,array $w,array $r,array $e,string $s
         $prestate=$r['prestate_state']??null;
         if ($undoing) $reason='not_allowed_now';
     }
-    return ['undoing'=>$kept && $undoing,'note'=>$state==='failed' && $terminal?westy_repair_failure_note($prestate,$reason,$e['rule_key']??null).($kept?$failureNote:''):''];
+    $rule=$e['rule_key']??($reason==='helper_restarts_itself'?'mem':null);
+    $note=$state==='failed' && ($terminal || $rule==='mem')
+        ? westy_repair_failure_note($prestate,$reason,$rule,$kept?$deliveredAttempt:[]).($kept?$failureNote:'') : '';
+    return ['undoing'=>$kept && $undoing,'note'=>$note];
 }
 
 function westy_repair_evidence(PDO $pdo,array $w,array $r): array

@@ -710,11 +710,14 @@ try {
             $null = $worker.AddCommand($restartCommand).AddParameters(@{
                 Name='WSearch'; PassThru=$true; Confirm=$false; ErrorAction='Stop'; WarningAction='SilentlyContinue'
             })
-            $null = $worker.AddCommand('ForEach-Object').AddParameter('Process', {
+            # In Windows PowerShell 5.1, bind the fixed reader to the worker so its pipeline object
+            # stays in that runspace. The caller receives only the refreshed status string.
+            $statusReader = $worker.Runspace.SessionStateProxy.InvokeCommand.NewScriptBlock({
                 $_.WaitForStatus('Running', [TimeSpan]::FromSeconds(120))
                 $_.Refresh()
                 [string]$_.Status
-            })
+            }.ToString())
+            $null = $worker.AddCommand('ForEach-Object').AddParameter('Process', $statusReader)
             $deadline = New-TimeSpan -Seconds 120
             if (!(Test-WSearchProcess $live.Id)) { throw 'Service changed.' }
             $restartClock = [Diagnostics.Stopwatch]::StartNew()

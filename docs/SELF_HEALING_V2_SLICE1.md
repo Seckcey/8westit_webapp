@@ -53,7 +53,8 @@ The script records its prestate before acting and emits only fixed categories, c
 The fix uses the service-restart limits, including a 60-minute cooldown and three runs per day.
 Recovery requires 15 minutes of healthy memory readings against the original alert threshold, with
 at most two minutes between samples. A verified run contributes one `memory_helper_restart` service
-code to the case log. The Windows helper starts itself again, so the recipe has no undo job.
+code to the case log. The recipe has no undo job. The WMI and compatibility helpers start again by
+themselves. If the Search restart fails or the action is unknown, the technician must check Windows Search.
 
 The `2026-11-29_self_heal_device_wide_trigger.sql` migration updates the trigger checks on the policy
 and run-outcome tables. Each permits an empty instance only for the exact whole-computer `mem` or `cpu`

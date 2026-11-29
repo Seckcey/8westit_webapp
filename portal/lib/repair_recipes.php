@@ -164,6 +164,25 @@ function westy_repair_rollback_reasons(): array
     ];
 }
 
+/** Only a matching saved action can rule out a Windows Search restart on a failed memory fix. */
+function westy_repair_memory_failure_sentence(array $attempt): string
+{
+    $checkSearch = 'Windows Search may be stopped and must be checked.';
+    $json = $attempt['prestate_json'] ?? null;
+    $digest = $attempt['prestate_sha256'] ?? null;
+    if (($attempt['prestate_state'] ?? null) !== 'captured' || !is_string($json) || !is_string($digest)) return $checkSearch;
+    $parsed = westy_repair_prestate_parse(westy_repair_recipe('mem'), 'mem', 'MP-PRESTATE-V1 '.$json);
+    if ($parsed['state'] !== 'captured' || $parsed['json'] !== $json || !hash_equals($parsed['sha256'], $digest)) return $checkSearch;
+
+    $values = $parsed['values'];
+    if ($values['action'] === 'none' && $values['reason'] !== 'acted') return 'No memory helper was changed.';
+    if ($values['action'] === 'end_process' && $values['reason'] === 'acted'
+        && in_array($values['helper'], ['WmiPrvSE','CompatTelRunner'], true)) {
+        return westy_repair_rollback_reasons()['helper_restarts_itself'];
+    }
+    return $checkSearch;
+}
+
 /** Only verified facts for the two Automatic-only scripts can add these sentences to an escalation. */
 function westy_repair_service_failure_note(string $rule,array $attempt,string $jobStatus,mixed $exitCode): string
 {

@@ -99,7 +99,7 @@ function westy_queue_impact(string $kind, string $rule): string
         }
     }
     if ($kind === 'recipe') return match ($rule) {
-        'mem' => 'If a listed Windows helper uses at least 500 MB and 15% of installed memory, Westy ends that one helper or restarts Windows Search. Search or management queries may pause briefly. The helper starts again by itself.',
+        'mem' => 'If a listed Windows helper uses at least 500 MB and 15% of installed memory, Westy ends that one helper or restarts Windows Search. Search or management queries may pause briefly. The WMI and compatibility helpers start again by themselves. If the Windows Search restart fails, check the service.',
         'custom_component_cleanup_due:C:' => 'Runs Windows component store cleanup (DISM) on this computer. It can take 30 minutes or more and slow the computer while it runs. Older versions of updated Windows components are removed, so some installed updates can no longer be uninstalled. This cannot be undone.',
         'custom_restart_overdue_days:Windows' => 'Restarts the computer in five minutes. Open programs close. Unsaved work in a locked or disconnected session is lost. This cannot be undone.',
         'custom_print_jobs_stuck:Spooler' => 'Stops and restarts the Print Spooler. Every pending print job on this computer is discarded for every user. This cannot be undone. People must print again.',

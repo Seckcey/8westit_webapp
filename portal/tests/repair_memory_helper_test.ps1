@@ -20,6 +20,17 @@ foreach ($command in $commands) {
 foreach ($call in $ast.FindAll({param($n) $n -is [Management.Automation.Language.InvokeMemberExpressionAst]},$true)) {
     if ($call.Member.Value -eq 'AddScript' -or ($call.Member.Value -eq 'AddCommand' -and
         $call.Arguments[0].Extent.Text -cnotin '$restartCommand',"'ForEach-Object'")) { throw 'Unmocked worker command.' }
+    if ($call.Member.Value -eq 'AddParameter' -and $call.Arguments[0].Extent.Text -ceq "'Process'" -and
+        $call.Arguments[1] -is [Management.Automation.Language.ScriptBlockExpressionAst]) {
+        throw 'The status reader must not run a caller-bound script block in the worker.'
+    }
+    if ($call.Member.Value -eq 'NewScriptBlock') {
+        $sourceArgument = $call.Arguments[0]
+        if ($call.Expression.Extent.Text -cne '$worker.Runspace.SessionStateProxy.InvokeCommand' -or
+            $sourceArgument.Member.Value -cne 'ToString' -or $sourceArgument.Expression -isnot [Management.Automation.Language.ScriptBlockExpressionAst]) {
+            throw 'Only a literal status reader may be bound to the worker runspace.'
+        }
+    }
 }
 
 function Get-CimInstance($ClassName,$Property,$OperationTimeoutSec,$ErrorAction,$Filter) {

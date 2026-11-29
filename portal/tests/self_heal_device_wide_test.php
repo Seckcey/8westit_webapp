@@ -69,6 +69,29 @@ dw_check((westy_repair_prestate_kinds()['memory_helpers']??null)===[
     'reason'=>['type'=>'string','enum'=>['acted','below_threshold','not_workstation','service_unavailable']],
 ],'closed memory prestate: no names, no paths, no free text');
 
+$searchWarning='Windows Search may be stopped and must be checked.';
+$captureMemory=static function(string $helper,string $action,string $reason='acted'): array {
+    $json=json_encode(['total_bytes'=>4294967296,'top_category'=>'listed_helper','helper'=>$helper,
+        'helper_bytes'=>805306368,'action'=>$action,'reason'=>$reason],JSON_THROW_ON_ERROR);
+    return ['prestate_state'=>'captured','prestate_json'=>$json,'prestate_sha256'=>hash('sha256',$json)];
+};
+dw_check(westy_repair_memory_failure_sentence($captureMemory('SearchIndexer','restart_service'))===$searchWarning,
+    'a failed Search restart tells the technician to check the service');
+foreach (['WmiPrvSE','CompatTelRunner'] as $helper) {
+    dw_check(westy_repair_memory_failure_sentence($captureMemory($helper,'end_process'))
+        ==='Nothing was undone: the Windows helper starts again by itself.','the original process-helper note for '.$helper);
+}
+dw_check(westy_repair_memory_failure_sentence($captureMemory('SearchIndexer','none','service_unavailable'))
+    ==='No memory helper was changed.','a known refusal reports that no action ran');
+$processAttempt=$captureMemory('WmiPrvSE','end_process');
+$extra=$processAttempt['prestate_json']."\nUntrusted device text";
+foreach ([[],['prestate_state'=>'missing'],['prestate_state'=>'invalid']+$processAttempt,
+    ['prestate_sha256'=>str_repeat('0',64)]+$processAttempt,
+    ['prestate_json'=>$extra,'prestate_sha256'=>hash('sha256',$extra)]+$processAttempt,
+    $captureMemory('SearchIndexer','end_process'),$captureMemory('WmiPrvSE','end_process','below_threshold')] as $unknown) {
+    dw_check(westy_repair_memory_failure_sentence($unknown)===$searchWarning,'untrusted or inconsistent action gets the fixed Search warning');
+}
+
 // 5. The catalogue script.
 $entry=null; foreach (mp_builtin_script_catalog() as $e) if ($e['key']==='maint_memory_helper_restart') $entry=$e;
 dw_check($entry!==null,'catalogue carries maint_memory_helper_restart');

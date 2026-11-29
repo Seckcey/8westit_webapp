@@ -148,10 +148,35 @@ try {
     $p->exec("UPDATE agents SET os_name='Windows Server' WHERE tenant_id=1 AND id=1");
     check(!repair_execution_claim($p,$job,1),'changed server inventory blocks delivery');
 } finally { $p->rollBack(); }
+$json='{"total_bytes":4294967296,"top_category":"listed_helper","helper":"WmiPrvSE","helper_bytes":805306368,"action":"end_process","reason":"acted"}';
+$searchJson=str_replace(['WmiPrvSE','end_process'],['SearchIndexer','restart_service'],$json);
+foreach ([
+    ['MP-PRESTATE-V1 '.$searchJson, 'captured', 'Windows Search may be stopped and must be checked.'],
+    ['MP-PRESTATE-V1 '.$json, 'captured', 'Nothing was undone: the Windows helper starts again by itself.'],
+    ['Untrusted device text', 'missing', 'The computer did not report its state before the fix. Windows Search may be stopped and must be checked.'],
+] as [$output,$prestate,$expected]) {
+    $p->beginTransaction();
+    try {
+        check(repair_execution_claim($p,$job,1),'claim the memory fix before testing its failed handoff');
+        $p->prepare("UPDATE jobs SET status='error',picked_at=UTC_TIMESTAMP(),finished_at=UTC_TIMESTAMP(),exit_code=-2,output=? WHERE id=? AND agent_id=1")
+            ->execute([$output."\nUntrusted endpoint detail",$job]);
+        if ($output==='MP-PRESTATE-V1 '.$json) {
+            $r=$attempt();
+            westy_repair_record_facts($p,$workflow,$r,westy_repair_evidence($p,$workflow,$r),$r['state']);
+            check($attempt()['prestate_json']===$json,'process action already captured before the failed tick');
+        }
+        $result=westy_repair_reconcile($p,$workflow);
+        $row=$attempt();
+        $event=json_decode(westy_workflow_for_session($p,1)['pending_payload'],true,32,JSON_THROW_ON_ERROR);
+        check($result['state']==='failed' && $row['prestate_state']===$prestate && $row['rollback_state']==='none_declared'
+            && $row['rollback_job_id']===null && $jobs()===1 && $event['action']==='escalate'
+            && $event['summary']==='The repair did not produce verified sustained recovery. Frankie must review the saved attempt. '.$expected,
+            'failed memory repair sends the fixed action-specific technician note');
+    } finally { $p->rollBack(); $GLOBALS['remote']='working'; }
+}
 $p->beginTransaction();
 check(repair_execution_claim($p,$job,1),'the workstation claims its exact job');
 $p->commit();
-$json='{"total_bytes":4294967296,"top_category":"listed_helper","helper":"WmiPrvSE","helper_bytes":805306368,"action":"end_process","reason":"acted"}';
 repair_test_recovered_job($p,$workflow,$job,'mem',52,'MP-PRESTATE-V1 '.$json."\nThe memory helper action completed.");
 $services=static fn()=>array_values(array_filter($caseLines(),static fn($r)=>str_contains((string)$r['milepost_ref'],';service:')));
 check(!$dispatch(1,true)['ok'] && westy_case_log_sync($p,$workflow) && $services()===[],
