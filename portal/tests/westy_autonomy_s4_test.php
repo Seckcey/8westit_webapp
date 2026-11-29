@@ -14,8 +14,9 @@ file_put_contents($root.'/lib/client_autonomy.php',str_replace('is_uploaded_file
 // Keep real approval material, reviewer, probe and native metadata readers. Replace only their
 // external configuration, tenant AI transport, desktop session and page dependencies.
 mkdir($root.'/lib/tenant_ai');
-foreach(['render','client_dashboard','bootstrap','tenancy','tenant_ai/tenant_ai_client','tenant_ai/tenant_ai_provider'] as $fixture)
+foreach(['render','client_dashboard','bootstrap','tenant_ai/tenant_ai_client','tenant_ai/tenant_ai_provider'] as $fixture)
     file_put_contents($root.'/lib/'.$fixture.'.php','<?php');
+copy(__DIR__.'/fixtures/tenant_context_memo.php',$root.'/lib/tenancy.php');
 file_put_contents($root.'/lib/desktop_sessions.php',"<?php require_once __DIR__.'/desktop_contract.php';");
 register_shutdown_function(static function()use($root):void{
     help_fixture_remove_vendored_catalog($root);
@@ -37,8 +38,6 @@ function s4_throws(callable $fn,string $message):void{
 }
 function tenant_require():int{return $GLOBALS['tid'];}
 function tenant_bound():int{return tenant_require();}
-// This fixture supplies the tenancy seam and evaluates policy outside a terminal request.
-function ai_tenant_context_memo_scope(?callable $run=null):mixed{return $run===null?null:$run();}
 function westy_tenant_ai_resolve(array $config,string $app,string $localKey,string $action,?int $revision):array{
     return ['status'=>'active','provider'=>'openai','model'=>'fixture-model','effort'=>'low','revision'=>1];
 }

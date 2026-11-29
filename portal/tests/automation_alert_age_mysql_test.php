@@ -53,9 +53,11 @@ try {
     foreach (['lib', 'cron', 'config'] as $dir) { if (!mkdir($root . '/' . $dir, 0700, true)) throw new RuntimeException('Unable to create age fixture'); }
     copy(__DIR__ . '/../cron/automation_run.php', $root . '/cron/automation_run.php');
     foreach (['automation_alert_age.php', 'westy_automatic_queue.php','ai_staff.php','westy_stop.php','westy_routes.php'] as $file) copy(__DIR__ . '/../lib/' . $file, $root . '/lib/' . $file);
+    copy(__DIR__ . '/fixtures/tenant_context_memo.php', $root . '/lib/tenant_context_memo.php');
     $runtime = <<<'PHP'
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/tenant_context_memo.php';
 $CONFIG = require __DIR__.'/../config/config.php';
 function cfg(string $key, mixed $default=null): mixed {global $CONFIG;return $CONFIG[$key]??$default;}
 function db(): PDO {static $p;if(!$p){$d=cfg('db');$p=new PDO('mysql:host='.$d['host'].';port='.$d['port'].';dbname='.$d['name'].';charset=utf8mb4',$d['user'],$d['pass'],[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,PDO::ATTR_EMULATE_PREPARES=>false]);$p->exec("SET time_zone='+00:00'");}return $p;}

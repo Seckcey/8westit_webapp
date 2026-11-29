@@ -58,7 +58,8 @@ function mp_audit_write(PDO $p,?int $tid,?int $uid,?int $aid,string $action,stri
     $p->prepare('INSERT INTO audit_log(action) VALUES(?)')->execute([$action]);
 }
 file_put_contents($root.'/westy_untrusted.php','<?php');
-foreach (['ai.php','tenancy.php','realtime.php','job_dispatch.php','westy_failure.php','westy_diag.php','westy_workflow.php', 'westy_repair.php','westy_alert_queue.php','westy_adaptive.php'] as $file) {
+copy(__DIR__.'/fixtures/tenant_context_memo.php',$root.'/tenancy.php');
+foreach (['ai.php','realtime.php','job_dispatch.php','westy_failure.php','westy_diag.php','westy_workflow.php', 'westy_repair.php','westy_alert_queue.php','westy_adaptive.php'] as $file) {
     file_put_contents($root . '/' . $file, '<?php');
 }
 foreach(['westy_workflow_policy.php','westy_probe_policy.php'] as $file)file_put_contents($root.'/'.$file,'<?php');

@@ -7,14 +7,15 @@ $lib=sys_get_temp_dir().'/milepost-s15-'.bin2hex(random_bytes(8));
 mkdir($lib.'/tenant_ai',0700,true);
 $files=['ai.php','ai_staff.php','tenancy.php','automation_approval.php','westy_credentials.php','endpoint_terminal_policy.php',
     'endpoint_terminal_alert.php','westy_autonomy.php','westy_workflow_policy.php','westy_probe_policy.php','westy_adaptive.php',
-    'endpoint_shell_policy.php','westy_sponsor.php','westy_stop.php','westy_untrusted.php','tenant_ai/tenant_ai_contract.php',
+    'endpoint_shell_policy.php','westy_sponsor.php','westy_stop.php','repair_execution.php','script_runs.php','westy_untrusted.php','tenant_ai/tenant_ai_contract.php',
     'tenant_ai/tenant_ai_client.php','tenant_ai/tenant_ai_provider.php','tenant_ai/tenant_ai_runner.php'];
-register_shutdown_function(static function()use($lib,$files):void{
-    foreach([...$files,'bootstrap.php','endpoint_terminal.php'] as $file)if(is_file($lib.'/'.$file))unlink($lib.'/'.$file);
+$stubs=['bootstrap.php','endpoint_terminal.php','westy_alert_queue.php'];
+register_shutdown_function(static function()use($lib,$files,$stubs):void{
+    foreach([...$files,...$stubs] as $file)if(is_file($lib.'/'.$file))unlink($lib.'/'.$file);
     rmdir($lib.'/tenant_ai');rmdir($lib);
 });
 foreach($files as $file)copy(__DIR__.'/../lib/'.$file,$lib.'/'.$file);
-file_put_contents($lib.'/bootstrap.php','<?php');file_put_contents($lib.'/endpoint_terminal.php','<?php');
+foreach($stubs as $file)file_put_contents($lib.'/'.$file,'<?php');
 s15_fixture_transports($lib);
 function db():PDO{return $GLOBALS['fixturePdo'];}
 function cfg(string $name,mixed $default=null):mixed{return $GLOBALS['CONFIG'][$name]??$default;}

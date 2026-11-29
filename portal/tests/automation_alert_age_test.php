@@ -4,6 +4,7 @@ declare(strict_types=1);
 $ageConfig = [];
 function cfg(string $key, mixed $default = null): mixed { global $ageConfig; return $key === 'automation' ? $ageConfig : $default; }
 require_once __DIR__ . '/../lib/automation_alert_age.php';
+require_once __DIR__ . '/fixtures/tenant_context_memo.php';
 $checks = 0;
 function age_check(bool $ok, string $name): void { global $checks; if (!$ok) throw new RuntimeException($name); $checks++; }
 $now = strtotime('2026-11-16 12:00:00 UTC');
@@ -46,7 +47,6 @@ try {
         public function fetchColumn(): mixed { return $this->column; }
     }
     function tenant_require(): int { return 1; }
-    function ai_tenant_context_memo_scope(callable $run): mixed { return $run(); }
     function westy_policy_read(PDO $pdo, bool $lock = false): array { return ['revision' => 1, 'capabilities' => ['alert_automation' => true, 'diagnostics' => true, 'automatic_diagnostics' => true]]; }
     function westy_queue_enabled(): bool { return true; }
     function westy_queue_active(PDO $pdo): ?array { return null; }
@@ -71,13 +71,19 @@ try {
     }
     function westy_adaptive_intake_ready(PDO $pdo, array $agent): bool { return true; }
     function westy_queue_readiness(PDO $pdo, array $context, bool $live = false): array { return []; }
-    function mp_active_tenant_write(PDO $pdo, int $tenant, callable $fn): mixed { global $phase; $phase = 1; return $fn(); }
+    function mp_active_tenant_write(PDO $pdo, int $tenant, callable $fn): mixed {
+        global $phase;
+        age_check(ai_tenant_context_memo_scope() instanceof ArrayObject, 'the final intake transaction has a request memo');
+        $phase = 1;
+        return $fn();
+    }
     function westy_policy_allows(PDO $pdo, string $capability): bool { return true; }
     function westy_intake_update(PDO $pdo, int $revision, int $cursor, bool $stopped): void {}
     function westy_queue_start(PDO $pdo, int $user, array $ids, string $request, bool $automatic = false): array { global $selected; $selected = $ids; return ['id' => 1]; }
     function westy_workflow_uuid(): string { return 'synthetic-request'; }
     function westy_queue_event(PDO $pdo, array $queue, string $event, string $reason, int $user): void {}
     $result = westy_automatic_queue_start(new AgeTestPDO());
+    age_check(ai_tenant_context_memo_scope() === null, 'the intake memo is released after reservation');
     age_check($result === ['id' => 1] && $selected === [1], 'old selection and a candidate aged before final intake cannot start a queue');
     age_check(str_contains($candidateSql, 'al.opened_at>=?') && count($candidateParams) === 6, 'SQL filters age before the bounded candidate limit with a bound cutoff');
 } finally {
