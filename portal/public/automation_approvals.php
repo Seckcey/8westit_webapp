@@ -529,7 +529,10 @@ if ($mpGuide): ?>
                . ($aSnapshot && ($aMat['tenant_ai_effort'] ?? '') !== '' ? ' at ' . $aMat['tenant_ai_effort'] . ' effort' : '')
                . '. It is ' . (ai_enabled() ? 'switched on' : 'switched off') . '.';
       $facts[] = $aSnapshot
-          ? 'Changing the Assistant’s instructions or the kinds of script it may write needs a new approval. A reviewed model or effort can be covered by the existing approval on the same kind of connection. A subscription must stay with the same provider.'
+          ? 'This approval covers the provider, model and effort shown, the instructions the Assistant is given and the kinds of script it may write. '
+            . 'After you approve, a model or effort change stays covered when the new model and effort are both reviewed and the connection type stays the same. '
+            . 'A subscription must also stay with the same provider. Any other change to what this approval covers needs a new approval. '
+            . 'Keys and addresses are not part of it and are never shown here.'
           : 'This approval covers the provider, the model, the instructions the assistant is given and the kinds of script it may write. If any of them changes, a new approval is needed. Keys and addresses are not part of it and are never shown here.';
       // Only a connection that says how its model is reached (an API key or a subscription) has this fact.
       if (isset($aMat['tenant_ai_auth'])) $facts[] = 'The model is reached with ' . ($aMat['tenant_ai_auth'] === 'subscription' ? 'a subscription' : 'an API key') . '. This approval covers that too: a switch between an API key and a subscription needs a new approval.';

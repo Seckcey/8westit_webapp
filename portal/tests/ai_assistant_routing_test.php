@@ -73,7 +73,8 @@ function routing_expect(string $case, bool $carries, ?string $reason = null, ?st
         routing_check(in_array($reason, $routing['carry_holds'] ?? [], true), $case . ' reason ' . $reason);
         $card = ai_assistant_review_context();
         $phrase = match ($reason) {
-            'behavior' => 'instructions and script types', 'roles' => 'roles with their own model',
+            'behavior' => "The Assistant's instructions or the kinds of script it may write changed since the approval.",
+            'roles' => 'roles with their own model',
             'model' => 'model or effort setting', 'route' => 'between an API key and a subscription',
             'lab' => 'different model provider', 'roles_unavailable' => 'could not be read',
             'routing_changed' => 'changed while Milepost was checking',
@@ -99,15 +100,21 @@ $routingPolicy = [];
 if (!isset($routingPdo)) {
     // Only the MySQL locking suffix is translated. The transaction, FK and constraint failures are real.
     $routingPdo = new class('sqlite::memory:') extends PDO {
+        public int $transactionsStarted = 0;
+
         public function prepare(string $query, array $options = []): PDOStatement|false
         {
             if (!empty($GLOBALS['failRoutingRead']) && str_contains($query, 'SELECT r.routing_json')) {
                 throw new PDOException('Fixture snapshot read failure');
             }
+            if (!empty($GLOBALS['failRoutingDecisionCheck']) && str_contains($query, 'SELECT id, decision, fingerprint FROM automation_approval_decisions')) {
+                throw new PDOException('Fixture decision reread failure');
+            }
             return parent::prepare(str_replace(' FOR UPDATE', '', $query), $options);
         }
         public function beginTransaction(): bool
         {
+            ++$this->transactionsStarted;
             $arrived = $GLOBALS['beforeRoutingTransaction'] ?? null;
             unset($GLOBALS['beforeRoutingTransaction']);
             if ($arrived !== null) $arrived();
@@ -120,15 +127,16 @@ $p = $routingPdo;
 $p->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
 $p->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
 $mysql = $p->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
-$id = $mysql ? 'BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY' : 'INTEGER PRIMARY KEY';
-$p->exec("CREATE TABLE tenants (id INT UNSIGNED PRIMARY KEY);
-    CREATE TABLE automation_approval_decisions (id $id, tenant_id INT UNSIGNED NOT NULL,
-        subject_type VARCHAR(16), subject_id INT, fingerprint CHAR(64), decision VARCHAR(16), note TEXT,
-        decided_by INT, decided_at DATETIME DEFAULT CURRENT_TIMESTAMP);
-    CREATE INDEX idx_subject_tenant ON automation_approval_decisions (subject_type,subject_id,tenant_id,id);
-    CREATE TABLE audit_log (id $id, tenant_id INT, user_id INT, agent_id INT, action VARCHAR(64),
-        detail VARCHAR(512), ip VARCHAR(45), created_at DATETIME DEFAULT CURRENT_TIMESTAMP);
-    INSERT INTO tenants VALUES (21),(22)");
+if (!$mysql) {
+    $p->exec("CREATE TABLE tenants (id INT UNSIGNED PRIMARY KEY);
+        CREATE TABLE automation_approval_decisions (id INTEGER PRIMARY KEY, tenant_id INT UNSIGNED NOT NULL,
+            subject_type VARCHAR(16), subject_id INT, fingerprint CHAR(64), decision VARCHAR(16), note TEXT,
+            decided_by INT, decided_at DATETIME DEFAULT CURRENT_TIMESTAMP);
+        CREATE INDEX idx_subject_tenant ON automation_approval_decisions (subject_type,subject_id,tenant_id,id);
+        CREATE TABLE audit_log (id INTEGER PRIMARY KEY, tenant_id INT, user_id INT, agent_id INT, action VARCHAR(64),
+            detail VARCHAR(512), ip VARCHAR(45), created_at DATETIME DEFAULT CURRENT_TIMESTAMP);
+        INSERT INTO tenants VALUES (21),(22)");
+}
 routing_create_table($p);
 routing_create_table($p);
 s15_reset_ai();
@@ -423,7 +431,9 @@ tenant_scope(21, static function () use ($p, $mysql, $foreign): void {
         routing_check(!ai_assistant_selection_cleared(ai_resolve_selection([]), $p) && !ai_assistant_selection_cleared($unreviewed, $p),
             'legacy carry cannot clear a subscription or an unreviewed route');
     }
+    $transactionsBefore = $mysql ? null : $p->transactionsStarted;
     routing_check(!ai_assistant_routing_backfill($p) && ai_assistant_routing_read($p, $legacy) === null, 'stale approval is never backfilled');
+    if (!$mysql) routing_check($p->transactionsStarted === $transactionsBefore, 'stale pre-snapshot approval never begins a transaction');
     routing_configure($plan, []);
     $rejected = routing_decide('rejected');
     routing_check(!ai_assistant_routing_backfill($p) && ai_assistant_routing_read($p, $legacy) === null
@@ -452,19 +462,40 @@ tenant_scope(21, static function () use ($p, $mysql, $foreign): void {
         $GLOBALS['beforeRoutingTransaction'] = static fn() => $insertDecision->execute([$fp, 'rejected']);
         routing_check(!ai_assistant_routing_backfill($p) && routing_history()[0]['decision'] === 'rejected'
             && ai_assistant_routing_read($p, $old) === null, 'locked reread observes a newer rejection');
+        $old = $absentApproval($base, ['reviewer' => $opus]);
+        $GLOBALS['beforeRoutingTransaction'] = static fn() => routing_configure($base, ['reviewer' => $sonnet]);
+        routing_check(!ai_assistant_routing_backfill($p) && ai_assistant_routing_read($p, $old) === null,
+            'a fingerprint match before the transaction is checked again under the lock');
     }
     $reset();
-    // The legacy fallback is deliberately independent. Its known hash can cover a reviewed base model
-    // even if the signed answer names a new effort outside the frozen catalog. Only the new snapshot
-    // rule validates changed efforts, and only that rule could clear this subscription selection.
+    // The legacy rule recognizes this earlier model, so these cases distinguish an authoritative
+    // snapshot refusal from a missing or unreadable snapshot.
     routing_configure($plan, []);
-    routing_decide();
+    $id = routing_decide();
     routing_configure(['auth' => 'subscription', 'effort' => 'custom'] + $sonnet, []);
     $fp = routing_current();
-    routing_check(ai_assistant_routing_carry(routing_history(), $fp, ai_tenant_context(), $p, $why) === null && $why === ['model']
-        && ai_assistant_resolve_decisions(routing_history(), $fp, $provenance) === MP_APPROVAL_APPROVED
+    routing_check(ai_assistant_routing_carry(routing_history(), $fp, ai_tenant_context(), $p, $why) === null && $why === ['model'],
+        'the snapshot refuses the off-catalog effort with the model reason');
+    routing_expect('valid snapshot refuses an off-catalog effort even on a legacy-eligible subscription', false, 'model');
+    if (!$mysql) {
+        $GLOBALS['failRoutingRead'] = true;
+        routing_check(ai_assistant_resolve_decisions(routing_history(), $fp, $provenance) === MP_APPROVAL_APPROVED
+            && $provenance['source'] === 'tenant_ai_activation', 'snapshot read error preserves legacy gate behavior');
+        unset($GLOBALS['failRoutingRead']);
+        routing_configure(['auth' => 'subscription'] + $sonnet, []);
+        $GLOBALS['failRoutingDecisionCheck'] = true;
+        routing_expect('exception after loading a valid snapshot keeps the gate stale', false);
+        unset($GLOBALS['failRoutingDecisionCheck']);
+        routing_configure(['auth' => 'subscription', 'effort' => 'custom'] + $sonnet, []);
+    }
+    $bad = ai_assistant_routing_read($p, $id);
+    $bad['material']['model'] = 'different-model';
+    $update->execute([$json($bad), $id, 21]);
+    routing_expect('valid snapshot with material that does not match the approval prevents legacy carry', false, 'behavior');
+    $update->execute(['{}', $id, 21]);
+    routing_check(ai_assistant_resolve_decisions(routing_history(), routing_current(), $provenance) === MP_APPROVAL_APPROVED
         && $provenance['source'] === 'tenant_ai_activation' && !ai_assistant_selection_cleared(ai_resolve_selection([]), $p),
-        'snapshot effort refusal never acquires legacy clearance');
+        'invalid snapshot preserves legacy gate behavior without clearing the subscription');
     $id = $absentApproval($base, ['reviewer' => $opus]);
     $GLOBALS['routingChange'] = static fn(array $a, array $q): array => isset($q['role']) ? ['effort' => null] + $a : $a;
     routing_check(!ai_assistant_routing_backfill($p) && ai_assistant_routing_read($p, $id) === null, 'unreadable roles cannot be backfilled');

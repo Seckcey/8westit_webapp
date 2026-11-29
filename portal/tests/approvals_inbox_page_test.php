@@ -361,6 +361,13 @@ inbox_check(str_contains($c, 'at low effort') && str_contains($c, 'at high effor
     && str_contains($c, 'Carried from the administrator approval recorded on 2026-01-02.')
     && !str_contains($c, 'If any of them changes') && !str_contains($c, $rolesFact),
     'The snapshot card shows the reviewed efforts and the human approval without a conflicting change warning');
+$withSnapshots['assistant'] = ['state' => 'unreviewed', 'history' => [], 'context' => ['routing_snapshot_available' => true]] + $fx['assistant'];
+$c = $item($run(['focus' => 'assistant'], $withSnapshots)['html'], 'assistant');
+inbox_check(str_contains($c, 'This approval covers the provider, model and effort shown')
+    && str_contains($c, 'After you approve,') && str_contains($c, 'A subscription must also stay with the same provider.')
+    && str_contains($c, 'Keys and addresses are not part of it and are never shown here.')
+    && str_contains($c, 'Adding or removing a role override needs a new approval.'),
+    'Before the first approval the card describes its scope, future carry and the privacy of keys and addresses');
 $unreviewed['assistant'] = ['state' => 'unreviewed', 'context' => ['roles_unavailable' => true]] + $fx['assistant'];
 $c = $item($run(['focus' => 'assistant'], $unreviewed)['html'], 'assistant');
 inbox_check(str_contains($c, '<p class="ap-warn">One or more roles use their own model, but those models could not be read just now, so they are not listed here. Reload this page before you approve it.</p>')

@@ -160,12 +160,13 @@ function ai_assistant_routing_policy(?PDO $pdo = null): bool
     return function_exists('westy_policy_read') && westy_policy_read($pdo ?? db()) !== null;
 }
 
-/** Only a stored human approval can carry. Failure here always leaves the caller its original decision. */
+/** A valid snapshot decides the stale gate. Keep that fact even if a later check fails or throws. */
 function ai_assistant_routing_carry(array $decisions, string $fingerprint, array $context, ?PDO $pdo = null,
-    ?array &$why = null, ?array &$roles = null): ?int
+    ?array &$why = null, ?array &$roles = null, ?bool &$snapshotLoaded = null): ?int
 {
     $why = [];
     $roles = null;
+    $snapshotLoaded = false;
     try {
         if (($context['status'] ?? null) !== 'active' || !is_int($context['revision'] ?? null) || $context['revision'] < 1
             || !preg_match('/\A[0-9a-f]{64}\z/D', $fingerprint)
@@ -176,6 +177,7 @@ function ai_assistant_routing_carry(array $decisions, string $fingerprint, array
         $pdo ??= db();
         $snapshot = ai_assistant_routing_read($pdo, $id);
         if ($snapshot === null) return null;
+        $snapshotLoaded = true;
 
         $material = ai_assistant_role_material(ai_assistant_material(), $context);
         if (!array_key_exists('tenant_ai_effort', $material) || !hash_equals($fingerprint, ai_assistant_fingerprint($material))) {
@@ -224,11 +226,15 @@ function ai_assistant_routing_backfill(PDO $pdo): bool
         if ($pdo->inTransaction() || !ai_assistant_routing_table($pdo)) return false;
         // Most ticks have nothing to fill in. Read the newest decision including rejections before
         // taking a writer's range lock. This hint is never used to select the approval to write.
-        $hint = tenant_query($pdo, "SELECT d.decision, r.decision_id FROM automation_approval_decisions d
+        $hint = tenant_query($pdo, "SELECT d.decision, d.fingerprint, r.decision_id FROM automation_approval_decisions d
             LEFT JOIN assistant_approval_routing r ON r.decision_id=d.id AND r.tenant_id=d.tenant_id
             WHERE d.tenant_id=? AND d.subject_type='assistant' AND d.subject_id=? ORDER BY d.id DESC LIMIT 1",
             [$tenantId, MP_ASSISTANT_SUBJECT_ID])->fetch(PDO::FETCH_ASSOC);
-        if (($hint['decision'] ?? null) !== 'approved' || $hint['decision_id'] !== null || !$pdo->beginTransaction()) return false;
+        if (($hint['decision'] ?? null) !== 'approved' || $hint['decision_id'] !== null) return false;
+        $hintBase = ai_assistant_material();
+        if (!array_key_exists('tenant_ai_effort', $hintBase)
+            || !hash_equals($hint['fingerprint'], ai_assistant_fingerprint($hintBase, true))) return false;
+        if (!$pdo->beginTransaction()) return false;
         try {
             // First statement in the transaction. A concurrent human decision uses this same range lock.
             $approval = ai_assistant_routing_latest_approval(mp_lock_decisions($pdo, 'assistant', MP_ASSISTANT_SUBJECT_ID));

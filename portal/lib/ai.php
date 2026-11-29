@@ -1192,9 +1192,9 @@ function ai_assistant_prior_approval_same_behavior(array $decisions, array $mate
 }
 
 /**
- * An exact human decision takes precedence. With stale history, try the newest human approval's
- * routing snapshot first. A missing or ineligible snapshot leaves the existing activation and legacy
- * fingerprint rules in force. No path here writes an approval.
+ * An exact human decision takes precedence. With stale history, a valid routing snapshot on the
+ * newest human approval decides whether it carries. The legacy fingerprint rule runs only when
+ * no valid snapshot can be read. No path here writes an approval.
  * $routing receives the base answer and, once they were read, the role models this decision used.
  */
 function ai_assistant_resolve_decisions(?array $decisions, string $fingerprint, ?array &$activation = null, ?array &$routing = null, ?PDO $pdo = null): string
@@ -1210,7 +1210,7 @@ function ai_assistant_resolve_decisions(?array $decisions, string $fingerprint, 
         if (($context['status'] ?? '') !== 'active' || !is_int($context['revision'] ?? null) || $context['revision'] < 1) return $state;
         $routing = ['context' => $context];
         if (!$initial) {
-            $id = ai_assistant_routing_carry($decisions, $fingerprint, $context, $pdo, $why, $roles);
+            $id = ai_assistant_routing_carry($decisions, $fingerprint, $context, $pdo, $why, $roles, $snapshotLoaded);
             if ($id !== null) {
                 $routing['roles'] = $roles;
                 $activation = ['source' => 'approval_carry', 'revision' => $context['revision'], 'decision_id' => $id];
@@ -1218,6 +1218,7 @@ function ai_assistant_resolve_decisions(?array $decisions, string $fingerprint, 
             }
             if ($why) $routing['carry_holds'] = $why;
             if ($roles !== null || in_array('roles_unavailable', $why, true)) $routing['roles'] = $roles;
+            if ($snapshotLoaded) return $state;
         }
         // Activation and the legacy fingerprint-only carry cover only reviewed models. A version 2
         // answer (it carries model_info) can name any model its lab lists.
@@ -1326,7 +1327,7 @@ function ai_assistant_review_context(bool $forNotice = false, ?PDO $pdo = null):
         : 'This configuration is not approved automatically, and an approval of any other configuration does not carry over to it. An administrator must approve the Assistant on this exact configuration.';
     if (!$forNotice && $state === MP_APPROVAL_STALE && !empty($routing['carry_holds'])) {
         $sentences = [
-            'behavior' => 'The current instructions and script types could not be matched to the recorded approval.',
+            'behavior' => "The Assistant's instructions or the kinds of script it may write changed since the approval.",
             'roles' => 'The set of AI staff roles with their own model has changed.',
             'model' => 'A changed model or effort setting is outside the reviewed catalog.',
             'route' => 'A model moved between an API key and a subscription.',
