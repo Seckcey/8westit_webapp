@@ -37,6 +37,8 @@ function s4_throws(callable $fn,string $message):void{
 }
 function tenant_require():int{return $GLOBALS['tid'];}
 function tenant_bound():int{return tenant_require();}
+// This fixture supplies the tenancy seam and evaluates policy outside a terminal request.
+function ai_tenant_context_memo_scope(?callable $run=null):mixed{return $run===null?null:$run();}
 function westy_tenant_ai_resolve(array $config,string $app,string $localKey,string $action,?int $revision):array{
     return ['status'=>'active','provider'=>'openai','model'=>'fixture-model','effort'=>'low','revision'=>1];
 }
@@ -158,6 +160,11 @@ s4_check(westy_autonomy_effective($pdo,$session,'C4')['level']==='propose','T5 m
 $pdo->exec('ALTER TABLE client_autonomy_policies RENAME COLUMN broken_column TO level_c4');
 
 // T6: holds bind even an approved install, and a readable Stop survives a policy error.
+$control();$pdo->exec("UPDATE client_autonomy_policies SET level_c0='off' WHERE tenant_id=1 AND client_id=1");
+$catalogCheck=array_values(westy_workflow_checks())[0];
+s4_check(westy_autonomy_gate($pdo,$session,$catalogCheck,null,true,$refusal)==='refuse'
+    &&$refusal===['class'=>'C0','level'=>'off','reason'=>'autonomy_off'],'client class Off is distinguished from a Stop in the gate audit');
+$pdo->exec("UPDATE client_autonomy_policies SET level_c0='auto' WHERE tenant_id=1 AND client_id=1");
 $control();client_autonomy_stop($pdo,1);$failure='policy';
 s4_check(westy_autonomy_effective($pdo,$session,'C4')['level']==='off','T6 Stop wins over unavailable policy');$failure=null;
 client_autonomy_resume($pdo,1,2);

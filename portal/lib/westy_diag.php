@@ -514,16 +514,27 @@ function westy_diag_session_set_open(PDO $pdo, int $tenantId, int $sessionId, st
  * report. Guarded: only an open session closes, once; a second close is a no-op false, never a
  * rewrite of the terminal record.
  */
-function westy_diag_session_close(PDO $pdo, int $tenantId, int $sessionId, string $status, ?string $report): bool
+function westy_diag_session_close(PDO $pdo, int $tenantId, int $sessionId, string $status, ?string $report,?string $cause=null): bool
 {
     if (!in_array($status, ['done', 'aborted', 'error'], true)) {
         throw new InvalidArgumentException('westy_diag_session_close: not a terminal status');
     }
-    $st = tenant_prepare($pdo,
-        "UPDATE westy_diag_sessions SET status = ?, report = ?, closed_at = NOW()
-          WHERE id = ? AND tenant_id = ? AND status IN ('active','awaiting_approval')", $tenantId);
-    $st->execute([$status, $status === 'done' ? $report : null, $sessionId, $tenantId]);
-    return $st->rowCount() === 1;
+    $close=static function()use($pdo,$tenantId,$sessionId,$status,$report):bool{
+        $st = tenant_prepare($pdo,
+            "UPDATE westy_diag_sessions SET status = ?, report = ?, closed_at = NOW()
+              WHERE id = ? AND tenant_id = ? AND status IN ('active','awaiting_approval')", $tenantId);
+        $st->execute([$status, $status === 'done' ? $report : null, $sessionId, $tenantId]);
+        return $st->rowCount() === 1;
+    };
+    if($cause===null)return $close();
+    require_once __DIR__.'/westy_workflow_policy.php';
+    if($status==='done'||!westy_workflow_escalation_valid($cause))throw new InvalidArgumentException('invalid_escalation_cause');
+    return mp_active_tenant_write($pdo,$tenantId,static function()use($pdo,$tenantId,$sessionId,$cause,$close):bool{
+        if(!$close())return false;
+        $agent=tenant_query($pdo,'SELECT agent_id FROM westy_diag_sessions WHERE tenant_id=? AND id=?',[$tenantId,$sessionId],$tenantId)->fetchColumn();
+        mp_audit_write($pdo,$tenantId,null,(int)$agent,'westy_session_closed','session='.$sessionId.' cause='.$cause,'',true);
+        return true;
+    });
 }
 
 /* ── Probe persistence (tenancy inherited through the session row — see the file header; the

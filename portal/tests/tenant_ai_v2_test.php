@@ -492,6 +492,37 @@ tenant_scope(1,static function()use($p,$schema):void{
         && ($s['ai_revision']!==null)===($source==='tenant_ai_activation') && ai_assistant_gate($s['state'])['ok']===($state==='approved');
     $review=static function(string $answer):array{v2_use($answer,V2_RUNNER);return ai_assistant_review_context();};
 
+    v2_use('v1',V2_RUNNER);$f['roles']=['reviewer'=>'sonnet_key'];
+    foreach(['claim','start'] as $phase){
+        $f['requests']=[];
+        ai_tenant_context_memo_scope(static function()use(&$f,$is,$phase):void{
+            $base=ai_tenant_context();
+            $first=ai_assistant_approval_state();
+            v2_check($is($first,'approved','tenant_ai_activation')&&ai_assistant_approval_state()===$first
+                &&ai_tenant_context(2)['status']==='unavailable'
+                &&ai_tenant_context(null,$base['revision'])===$base
+                &&$f['requests']===[['status',null],['status','reviewer']],$phase.' scope reads one signed base and one override for its tenant');
+        });
+    }
+    $f['requests']=[];ai_tenant_context();ai_tenant_context();
+    v2_check($f['requests']===[['status',null],['status',null]],'status reads outside the transaction scope stay independent');
+    $f['requests']=[];$f['role_fail']=['reviewer'=>1];
+    try{ai_tenant_context_memo_scope(static function()use(&$f):void{
+        $revision=$f['revision'];
+        v2_check(ai_tenant_context(null,$revision,'status','reviewer')['status']==='unavailable'
+            &&ai_tenant_context(null,$revision,'status','reviewer')['status']==='active','a failed signed status can recover in the same scope');
+        foreach([1,2] as $i)ai_tenant_context(null,$revision,'resolve');
+        v2_check($f['requests']===[['status','reviewer'],['status','reviewer'],['resolve',null],['resolve',null]],'credential resolutions always use the transport');
+        throw new DomainException('fixture rollback');
+    });}catch(DomainException $e){if($e->getMessage()!=='fixture rollback')throw $e;}
+    ai_tenant_context(null,$f['revision'],'status','reviewer');
+    v2_check(count($f['requests'])===5,'rollback discards every status answer');
+    $p->beginTransaction();
+    try{ai_tenant_context_memo_scope(static function()use($decide):void{
+        $approval=ai_assistant_approval_state();$decide($approval['fingerprint'],'rejected');
+        v2_check(ai_assistant_approval_state()['state']==='rejected','a new local rejection takes effect inside the same scope');
+    });}finally{$p->rollBack();}
+
     // With no approval history, activation alone approves only a reviewed model reached with an API key.
     foreach(['v1','v1_sol','sol_key','luna_key'] as $answer)
         v2_check($is($on($answer),'approved','tenant_ai_activation'),'with no history, activation approves the reviewed model of '.$answer);

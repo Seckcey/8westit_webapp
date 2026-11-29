@@ -603,12 +603,12 @@ function westy_queue_approval_step(PDO $pdo, array $item): bool
     } else {
         // Decision and durable dispatch are one transaction. A crash cannot leave an approved,
         // unattached probe that a later worker mistakes for another command.
-        mp_active_tenant_write($pdo,tenant_require(),static function () use($pdo,$item,$sid,$a): void {
+        ai_tenant_context_memo_scope(static fn()=>mp_active_tenant_write($pdo,tenant_require(),static function () use($pdo,$item,$sid,$a): void {
             if (!westy_diag_probe_decide($pdo,(int)$a['subject_id'],$sid,'approved',$a['script_sha256'])) throw new WestyQueueRefused('approval_expired');
             westy_diag_session_set_open($pdo,tenant_require(),$sid,'active');
             $s=westy_diag_session_get($pdo,tenant_require(),$sid);
             mp_job_dispatch_rt($pdo,(int)$item['agent_id'],(int)$s['user_id'],'powershell',$a['script'],['execution'=>['kind'=>'westy','subject_id'=>(int)$a['subject_id'],'session_id'=>$sid,'probe_id'=>(int)$a['subject_id']]]);
-        });
+        }));
     }
     tenant_query($pdo,"UPDATE westy_alert_queues SET reason='working',updated_at=UTC_TIMESTAMP() WHERE tenant_id=? AND id=? AND status='running'",[tenant_require(),$item['queue_id']]);
     tenant_query($pdo,"UPDATE westy_alert_queue_items SET reason='working' WHERE tenant_id=? AND id=? AND status='active'",[tenant_require(),$item['id']]);
@@ -868,7 +868,7 @@ function westy_queue_unknown_handoff(PDO $pdo,array $item): bool
         $jobs=westy_queue_unknown_jobs($pdo,$i);if($jobs===null)return false;
         if($i['reason']!=='execution_unknown'){
             if(!$jobs||!in_array($current['remote_state'],['working','needs_human','human_owned','resolved'],true))return false;
-            westy_diag_session_close($pdo,$tid,$sid,$q['status']==='stopping'?'aborted':'error',null);
+            westy_diag_session_close($pdo,$tid,$sid,$q['status']==='stopping'?'aborted':'error',null,'escalation:execution_unknown');
             tenant_query($pdo,"UPDATE westy_alert_queue_items SET status='draining',reason='execution_unknown' WHERE tenant_id=? AND id=?",[$tid,$i['id']]);
             mp_audit_write($pdo,$tid,null,(int)$i['agent_id'],'westy_queue_unknown',
                 'queue='.$q['id'].' item='.$i['id'].' workflow='.$w['id'].' session='.$sid.' jobs='.implode(',',$jobs),'',true);
@@ -1009,7 +1009,7 @@ function westy_queue_tick_scoped(PDO $pdo): void
                     westy_queue_rotate_draining($pdo,$item);
                     return;
                 }
-                westy_diag_session_close($pdo,tenant_require(),$sid,'aborted',null);
+                westy_diag_session_close($pdo,tenant_require(),$sid,'aborted',null,'escalation:stopped');
                 $w=westy_workflow_reconcile($pdo,westy_diag_session_get($pdo,tenant_require(),$sid));
                 if ($w && $w['pending_payload']!==null && (int)$w['attempts']<10) return;
                 westy_queue_finish_item($pdo,$item,in_array($item['reason'],['skipping','skipped'],true)?'skipped':'needs_human',$item['reason']==='none'?'stopped':$item['reason']);
@@ -1084,7 +1084,7 @@ function westy_queue_tick_scoped(PDO $pdo): void
         $existing=tenant_query($pdo,'SELECT session_id FROM westy_alert_workflows WHERE tenant_id=? AND alert_id=?',[tenant_require(),$item['alert_id']])->fetchColumn();
         if ($existing!==false) throw new WestyQueueRefused('existing_session');
         if (!diag_rate_ok((int)$q['user_id'])) return;
-        mp_active_tenant_write($pdo,tenant_require(),static function () use($pdo,$q,$item,$ctx): void {
+        ai_tenant_context_memo_scope(static fn()=>mp_active_tenant_write($pdo,tenant_require(),static function () use($pdo,$q,$item,$ctx): void {
             $current=westy_queue_get($pdo,$q['id']);
             if (!$current || $current['status']!=='running' || $current['active_item_id']!==null
                 || (int)$current['active_tenant']!==tenant_require() || (int)$current['generation']!==(int)$q['generation']) return;
@@ -1100,7 +1100,7 @@ function westy_queue_tick_scoped(PDO $pdo): void
             westy_workflow_attach($pdo,$sid,$ctx['alert']);
             tenant_query($pdo,"UPDATE westy_alert_queue_items SET status='active',session_id=?,rule_sha256=?,started_at=UTC_TIMESTAMP(),reason='none' WHERE tenant_id=? AND id=?",[$sid,westy_queue_rule_hash($ctx),tenant_require(),$item['id']]);
             tenant_query($pdo,"UPDATE westy_alert_queues SET active_item_id=?,reason='none',updated_at=UTC_TIMESTAMP() WHERE tenant_id=? AND id=?",[$item['id'],tenant_require(),$q['id']]);
-        });
+        }));
     } catch (WestyQueueRefused $e) { westy_queue_finish_item($pdo,$item,'deferred',$e->reason); }
     finally { diag_unlock($pdo,$lock); }
 }

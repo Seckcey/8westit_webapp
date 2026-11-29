@@ -46,6 +46,7 @@ try {
         public function fetchColumn(): mixed { return $this->column; }
     }
     function tenant_require(): int { return 1; }
+    function ai_tenant_context_memo_scope(callable $run): mixed { return $run(); }
     function westy_policy_read(PDO $pdo, bool $lock = false): array { return ['revision' => 1, 'capabilities' => ['alert_automation' => true, 'diagnostics' => true, 'automatic_diagnostics' => true]]; }
     function westy_queue_enabled(): bool { return true; }
     function westy_queue_active(PDO $pdo): ?array { return null; }

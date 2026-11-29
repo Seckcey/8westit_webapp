@@ -145,7 +145,7 @@ function westy_automatic_queue_start_scoped(PDO $pdo): ?array
     }
     // Persist forward progress even when this page has no ready items. At the end
     // wrap once on the next tick, never in an unbounded loop inside a cron run.
-    return mp_active_tenant_write($pdo,tenant_require(),static function()use($pdo,$ids,$cursor,$state,$policy,$ai):?array{
+    return ai_tenant_context_memo_scope(static fn()=>mp_active_tenant_write($pdo,tenant_require(),static function()use($pdo,$ids,$cursor,$state,$policy,$ai):?array{
         if(!westy_policy_allows($pdo,'alert_automation')||!westy_policy_allows($pdo,'automatic_diagnostics'))throw new WestyQueueRefused('policy_restricted');
         $fresh=westy_intake_state($pdo,true);
         if($fresh['stopped']||$fresh['revision']!==$state['revision'])throw new WestyQueueRefused('policy_restricted');
@@ -189,5 +189,5 @@ function westy_automatic_queue_start_scoped(PDO $pdo): ?array
         // The queue's owner is the case owner. Who it is on behalf of is read when each row is written.
         $actor['case_owner_user_id']=$uid;
         return ai_staff_scope($pdo,$actor,$start);
-    });
+    }));
 }

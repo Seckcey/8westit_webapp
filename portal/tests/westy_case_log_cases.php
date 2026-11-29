@@ -322,6 +322,21 @@ function s5_cases(PDO $p):void
         s5_check(westy_case_log_tick($p,999,$tickSender)===5 && $sends===5,'M10 cron clamps delivery to five batches');
         s5_check(westy_case_log_tick($p,5,$tickSender)===2 && $sends===7,'M10 remaining terminal cases deliver on a later tick');
         s5_recovery_window($p);
+        $w=s5_case($p,911);
+        foreach(['execution_unknown','start_unacknowledged','start_failed','review_refused','gate_refused','autonomy_off','ai_hold','not_verified','stopped'] as $reason){
+            $cause='escalation:'.$reason;
+            mp_audit_write($p,1,null,(int)$w['agent_id'],'westy_session_closed','session=911 cause='.$cause,'',true);
+            $event=westy_workflow_payload($w,'escalate','Synthetic handoff.');
+            westy_case_log_event($p,$w,$event);
+            westy_case_log_event($p,$w,$event);
+            $rows=westy_case_log_rows($p,$w['id']);$entry=end($rows);
+            s5_check($entry['cause_code']===$cause&&westy_case_log_verify($w['id'],$rows),'local escalation survives replay: '.$reason);
+            $wire=array_map('westy_case_log_wire_entry',$rows);
+            s5_check(end($wire)['cause_code']==='unknown'&&!str_contains(westy_case_log_json($wire),'escalation:')
+                &&westy_case_log_verify($w['id'],$wire),'v4 retains its original verifiable wire representation: '.$reason);
+        }
+        $rows[count($rows)-1]['cause_code']='escalation:gate_refused';
+        s5_check(!westy_case_log_verify($w['id'],$rows),'changing a retained local reason invalidates its evidence');
         return $case;
     });
     tenant_scope(2,static function()use($p,$case):void {

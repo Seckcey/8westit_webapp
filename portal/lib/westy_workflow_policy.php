@@ -1,5 +1,13 @@
 <?php
 declare(strict_types=1);
+
+/** Local handoff reasons are distinct from a diagnosed problem or repair recipe. */
+function westy_workflow_escalation_valid(mixed $cause):bool
+{
+    return in_array($cause,['escalation:execution_unknown','escalation:start_unacknowledged','escalation:start_failed',
+        'escalation:review_refused','escalation:gate_refused','escalation:autonomy_off','escalation:ai_hold',
+        'escalation:not_verified','escalation:stopped'],true);
+}
 require_once __DIR__.'/endpoint_shell_policy.php';
 
 /** Closed, reviewed diagnostics catalog. Generated PowerShell is never proof of safety. */

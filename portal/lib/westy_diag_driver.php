@@ -255,7 +255,8 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
         }
         if (empty($r['ok'])) {
             if(isset($r['ai_staff_refusal'])){
-                westy_diag_session_close($pdo,$tid,$sid,'error',null);
+                $cause=in_array($r['ai_staff_refusal'],['role_stopped','staff_stopped'],true)?'escalation:stopped':'escalation:ai_hold';
+                westy_diag_session_close($pdo,$tid,$sid,'error',null,$cause);
                 audit($uid,$agentId,'ai_staff_hold','session='.$sid.' reason='.$r['ai_staff_refusal']);
                 return 'AI staff work is on hold ('.$r['ai_staff_refusal'].'). A technician must review this case.';
             }
@@ -331,18 +332,21 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
                 ||($workflow&&!westy_workflow_can_work($pdo,$sid))||!diag_workflow_actor_allowed($pdo,$tid,$uid)
                 ||!hash_equals($terminalReview['policy_sha256'],endpoint_terminal_alert_policy($pdo,$reviewSession)))return 'Task authority changed during review. No command was sent.';
             if($terminalReview['review']['decision']==='refuse'){
-                westy_diag_session_close($pdo,$tid,$sid,'error',null);
                 $reason=$terminalReview['review']['reason'];
                 if(in_array($reason,['ai_cap_case','ai_cap_client','ai_cap_tenant','ai_spend_unavailable','ai_rate_limit_required','role_stopped','staff_stopped'],true)){
                     audit($uid,$agentId,'ai_staff_hold','session='.$sid.' reviewer reason='.$reason);
+                    westy_diag_session_close($pdo,$tid,$sid,'error',null,in_array($reason,['role_stopped','staff_stopped'],true)?'escalation:stopped':'escalation:ai_hold');
                     return 'AI staff work is on hold ('.$reason.'). A technician must review this case.';
                 }
+                westy_diag_session_close($pdo,$tid,$sid,'error',null,'escalation:review_refused');
                 return 'The proposed command was refused by the independent review. A technician must review the task.';
             }
         }
-        $gate=westy_autonomy_gate($pdo,$session,(string)$t['probe_script'],$terminalReview,$terminal);
+        $gate=westy_autonomy_gate($pdo,$session,(string)$t['probe_script'],$terminalReview,$terminal,$refusal);
         if($gate==='refuse'){
-            westy_diag_session_close($pdo,$tid,$sid,'error',null);
+            mp_audit_write($pdo,$tid,$uid,$agentId,'westy_gate_refused','session='.$sid.' class='.$refusal['class']
+                .' level='.$refusal['level'].' reason='.$refusal['reason'],null,true);
+            westy_diag_session_close($pdo,$tid,$sid,'error',null,'escalation:'.$refusal['reason']);
             return 'The proposed command was refused. A technician must review the task.';
         }
         if ($gate === 'prompt') {

@@ -35,7 +35,7 @@ function s6_sqlite_fixture():PDO
         ALTER TABLE jobs ADD script_run_id INT; ALTER TABLE jobs ADD created_at TEXT; ALTER TABLE jobs ADD picked_at TEXT;
         CREATE TABLE sites(id INT PRIMARY KEY,client_id INT); CREATE TABLE device_groups(id INT PRIMARY KEY,client_id INT);
         CREATE TABLE agent_auto_updates(id INT PRIMARY KEY,tenant_id INT,agent_id INT,created_at TEXT);
-        CREATE TABLE endpoint_shell_actions(action_id INT PRIMARY KEY,tenant_id INT,agent_id INT,client_id INT,staff_session_id INT,origin_channel TEXT,state TEXT);
+        CREATE TABLE endpoint_shell_actions(action_id INT PRIMARY KEY,tenant_id INT,agent_id INT,client_id INT,staff_session_id INT,origin_channel TEXT,state TEXT,job_id INT);
         CREATE TABLE tenant_settings(tenant_id INT PRIMARY KEY,alert_email_to TEXT);
         INSERT INTO tenant_settings VALUES(2,'[\"other@example.invalid\"]');
         INSERT INTO clients(id,tenant_id,suite_customer_id) VALUES(2,2,'33333333-3333-4333-8333-333333333333');

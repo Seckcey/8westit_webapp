@@ -6,6 +6,28 @@ const ENDPOINT_TERMINAL_CONTRACT='westy-terminal-v2';
 const ENDPOINT_TERMINAL_RUNTIME='codex-exec-server-0.160.1-windows-x64';
 const ENDPOINT_TERMINAL_OUTPUT_LIMIT=65536;
 
+function endpoint_terminal_start_ms(float $requestAt,float $now):int
+{
+    $elapsed=max(0.0,$now-$requestAt);
+    if($elapsed>2.5)throw new DesktopRefused('terminal_start_late');
+    return (int)floor($elapsed*1000);
+}
+
+function endpoint_terminal_pending_start_expired(array $row,int $now):bool
+{
+    if(empty($row['job_id'])||$row['origin_channel']!=='alert'||!in_array($row['state'],['queued','claimed'],true)
+        ||$row['terminal_dispatched_at']!==null||$row['terminal_progress_json']!==null)return false;
+    $meta=json_decode($row['terminal_json'],true);
+    if(($meta['authority_kind']??null)!=='staff'||($meta['execution_context']??null)!=='system')return false;
+    // TerminalPeer.cs:228-236 requires the start reply. TerminalExecution.cs:60-62 requires a
+    // committed running progress reply before StartProcess at line 83.
+    $expiry=strtotime($row['expires_at'].' UTC');
+    if($expiry!==false&&$expiry<=$now)return true;
+    if($row['state']!=='claimed'||$row['claimed_at']===null)return false;
+    $claimed=strtotime($row['claimed_at'].' UTC');
+    return $claimed!==false&&$claimed+20<=$now;
+}
+
 function endpoint_terminal_keys(array $value,array $keys):bool
 {return count($value)===count($keys)&&array_diff(array_keys($value),$keys)===[];}
 /** Server-owned adaptive stage, retained with the exact command review. */
