@@ -460,6 +460,8 @@ $ddl = [
     "CREATE TABLE ai_supervisor_samples (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE ai_supervisor_actions (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE ai_supervisor_digests (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
+    // The rollback preflight reads the tenant stamp. The routing suite tests the full migration.
+    "CREATE TABLE assistant_approval_routing (decision_id BIGINT UNSIGNED PRIMARY KEY, tenant_id INT UNSIGNED NOT NULL) ENGINE=InnoDB",
     // The owner sweep needs only the tenant stamp. help_votes_mysql_test.php exercises the full migration.
     "CREATE TABLE help_article_votes (tenant_id INT UNSIGNED PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE help_gap_questions (tenant_id INT UNSIGNED PRIMARY KEY) ENGINE=InnoDB",
@@ -592,6 +594,14 @@ t('pool preflight SQL: a foreign help vote prevents house rollback',
     && $voteDecision['counts']['foreign_owner_rows'] === 1);
 $pdo->exec('DELETE FROM help_article_votes WHERE tenant_id = 2');
 t('pool preflight SQL: removing the foreign help vote restores the house baseline',
+    mp_pool_preflight_snapshot($pdo) === $houseSnapshot);
+$pdo->exec('INSERT INTO assistant_approval_routing (decision_id,tenant_id) VALUES (1,2)');
+$routingDecision = mp_pool_preflight_decide(mp_pool_preflight_snapshot($pdo), 'single');
+t('pool preflight SQL: a foreign Assistant approval snapshot prevents house rollback',
+    !$routingDecision['ok'] && $routingDecision['checks']['owner_table_set_complete']
+    && $routingDecision['counts']['foreign_owner_rows'] === 1);
+$pdo->exec('DELETE FROM assistant_approval_routing WHERE decision_id=1 AND tenant_id=2');
+t('pool preflight SQL: removing the foreign Assistant approval snapshot restores the house baseline',
     mp_pool_preflight_snapshot($pdo) === $houseSnapshot);
 foreach (['help_gap_questions','help_health_marks'] as $healthTable) {
     $pdo->exec("INSERT INTO $healthTable (tenant_id) VALUES (2)");

@@ -45,7 +45,7 @@ try {
  await mkdir(path.join(root,'lib'));await mkdir(path.join(root,'public'));await mkdir(shots,{recursive:true});
  await writeFile(path.join(root,'lib','fixture.php'),shell);
  for(const name of ['bootstrap','render','auth','tenancy','realtime','patch','westy_workflow','westy_alert_queue']) await writeFile(path.join(root,'lib',name+'.php'),"<?php require_once __DIR__.'/fixture.php';");
- for(const name of ['alert_ignore','work_queue','activity_events','operator_language','freshness','suite_preferences','bitdefender_provisioning','bitdefender_customers','bitdefender_customer_deployment','ai','westy_credentials','automation_approval']) await copyFile(path.join(portal,'lib',name+'.php'),path.join(root,'lib',name+'.php'));
+ for(const name of ['alert_ignore','work_queue','activity_events','operator_language','freshness','suite_preferences','bitdefender_provisioning','bitdefender_customers','bitdefender_customer_deployment','ai','ai_assistant_routing','westy_credentials','automation_approval']) await copyFile(path.join(portal,'lib',name+'.php'),path.join(root,'lib',name+'.php'));
  // Keep the page's real AI dependency chain; only bootstrap/auth/config remain synthetic.
  await cp(path.join(portal,'lib','tenant_ai'),path.join(root,'lib','tenant_ai'),{recursive:true});
  // The real route/response validators run; only the network boundary is replaced.
