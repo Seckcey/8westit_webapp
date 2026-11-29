@@ -2,7 +2,13 @@
 /** Execute the real driver against isolated provider/transport fixtures; no application config or network. */
 declare(strict_types=1);
 function westy_repair_step(PDO $pdo, array $session): bool { return false; }
-function westy_queue_item_for_session(PDO $pdo,int $sid): ?array { return null; }
+function westy_queue_item_for_session(PDO $pdo,int $sid): ?array {
+    return !empty($GLOBALS['fixture']['automatic_queue'])?['queue_id'=>'fixture','session_id'=>$sid,'status'=>'active','rule_key'=>'cpu']:null;
+}
+function westy_queue_is_automatic(PDO $pdo,string $id):bool{return $id==='fixture';}
+function westy_queue_get(PDO $pdo,string $id):array{return ['id'=>$id,'tenant_id'=>7,'user_id'=>9];}
+function westy_policy_installed(PDO $pdo):bool{return false;}
+function ai_staff_installed(PDO $pdo):bool{return false;}
 function westy_queue_session_can_dispatch(PDO $pdo,int $sid): bool { return true; }
 function westy_adaptive_has_stages(PDO $pdo,int $sid):bool{return false;} // Historical pre-v3 fixture.
 // Policy persistence/revocation is exercised by the real MySQL suite; this
@@ -21,6 +27,7 @@ require_once $root.'/endpoint_terminal_policy.php';
 copy(__DIR__ . '/../lib/westy_diag_driver.php', $root . '/westy_diag_driver.php');
 copy(__DIR__ . '/../lib/westy_diag_lock.php', $root . '/westy_diag_lock.php');
 copy(__DIR__.'/../lib/westy_autonomy.php',$root.'/westy_autonomy.php');
+copy(__DIR__.'/../lib/westy_routes.php',$root.'/westy_routes.php');
 copy(__DIR__.'/../lib/westy_sponsor.php',$root.'/westy_sponsor.php');
 copy(__DIR__.'/../lib/westy_stop.php',$root.'/westy_stop.php');
 // This historical fixture has no AI staff registry (its PDO is a stand-in), so the registry seams are
@@ -43,7 +50,10 @@ if(!function_exists('cfg')){function cfg(string $key,mixed $default=null):mixed{
 $s1SponsorPdo=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
 $s1SponsorPdo->exec("CREATE TABLE users(id INTEGER PRIMARY KEY,tenant_id INTEGER,role TEXT,is_active INTEGER);INSERT INTO users VALUES(9,7,'admin',1);
     CREATE TABLE westy_tenant_sponsors(tenant_id INTEGER PRIMARY KEY,user_id INTEGER,accepted_at TEXT,recorded_by INTEGER,audit_id INTEGER,revoked_at TEXT,revoked_by INTEGER,updated_at TEXT);
-    CREATE TABLE audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT,action TEXT);
+    CREATE TABLE audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT,tenant_id INTEGER,agent_id INTEGER,action TEXT,detail TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE agents(id INTEGER,tenant_id INTEGER,client_id INTEGER);INSERT INTO agents VALUES(71,7,NULL);
+    CREATE TABLE westy_alert_queues(id TEXT,tenant_id INTEGER,status TEXT);INSERT INTO westy_alert_queues VALUES('fixture',7,'running');
+    CREATE TABLE westy_automatic_intake(tenant_id INTEGER,stopped INTEGER);INSERT INTO westy_automatic_intake VALUES(7,0);
     CREATE TABLE westy_diag_sessions(id INTEGER,tenant_id INTEGER,agent_id INTEGER,user_id INTEGER,workflow_key TEXT);
     INSERT INTO westy_diag_sessions VALUES(10,7,71,9,'fixture');
     CREATE TABLE westy_alert_workflows(tenant_id INTEGER,session_id INTEGER)");
@@ -55,7 +65,7 @@ function mp_active_tenant_write(PDO $p,int $tid,callable $write):mixed{
 }
 function mp_audit_write(PDO $p,?int $tid,?int $uid,?int $aid,string $action,string $detail='',?string $ip=null,bool $required=false):void{
     if($action==='westy_gate_refused'){if(!$required)throw new LogicException('Gate audit must be durable');audit($uid,$aid,$action,$detail);return;}
-    $p->prepare('INSERT INTO audit_log(action) VALUES(?)')->execute([$action]);
+    $p->prepare('INSERT INTO audit_log(tenant_id,agent_id,action,detail) VALUES(?,?,?,?)')->execute([$tid,$aid,$action,$detail]);
 }
 file_put_contents($root.'/westy_untrusted.php','<?php');
 copy(__DIR__.'/fixtures/tenant_context_memo.php',$root.'/tenancy.php');
@@ -131,6 +141,7 @@ function ai_provider_complete(string $prompt, string $turn, array $schema, array
     $fixture['prompt'] = $prompt;
     $fixture['wire'] = $turn;
     if ($fixture['on_provider_response']) ($fixture['on_provider_response'])();
+    if(isset($fixture['provider_reply']))return $fixture['provider_reply'];
     return ['ok'=>true,'data'=>['hypothesis'=>$fixture['hypothesis']??'Synthetic investigation','explanation'=>'Synthetic expected impact and reversal',
         'probe_script'=>$fixture['script'],'done'=>$fixture['done'],'report'=>$fixture['done'] ? 'Synthetic report' : null]];
 }
@@ -151,7 +162,7 @@ function westy_diag_probes_for(PDO $pdo, int $sid): array { return $GLOBALS['fix
 function westy_diag_probe_count(PDO $pdo, int $sid): int { return 0; }
 function westy_diag_cap_reached(int $count): bool { return $count >= 8; }
 function westy_diag_schema(): array { return []; }
-function westy_diag_turn_normalize(mixed $data): array { return ['ok'=>true,'turn'=>$data]; }
+function westy_diag_turn_normalize(mixed $data): array { return $data===null?['ok'=>false,'error'=>'missing turn']:['ok'=>true,'turn'=>$data]; }
 function westy_diag_system_prompt(): string { throw new RuntimeException('Workflow must not use legacy diagnostic prompt.'); }
 function westy_diag_fresh_level(PDO $pdo, int $uid): string { global $fixture; return $fixture['level']; }
 function westy_diag_probe_gate(string $level, string $class): string { throw new RuntimeException('Workflow must not use legacy YOLO policy.'); }
@@ -195,10 +206,36 @@ function driver_run(array $overrides=[]): array {
         'terminal'=>false,'review'=>'ordinary','unattended'=>true,'evidence'=>[]], $overrides);
     $s1SponsorPdo->exec('UPDATE westy_diag_sessions SET workflow_key='.($fixture['unattended']?"'fixture'":'NULL'));
     s1_fixture_sponsor($s1SponsorPdo,9);
-    $fixture['error']=diag_advance(db(),7,9,['id'=>10,'user_id'=>9,'agent_id'=>71,'problem'=>'Synthetic alert'],['id'=>71],null);
+    $fixture['error']=diag_advance(!empty($fixture['automatic_queue'])?$s1SponsorPdo:db(),7,9,
+        ['id'=>10,'tenant_id'=>7,'user_id'=>9,'agent_id'=>71,'problem'=>'Synthetic alert'],['id'=>71],null);
     return $fixture;
 }
 $result=driver_run();
+function mp_westy_failure_scrub_detail(string $detail):string{return 'scrubbed fixture detail';}
+foreach([['ok'=>false,'error'=>'synthetic outage'],['ok'=>true,'data'=>null]] as $reply){
+    $attended=driver_run(['unattended'=>false,'terminal'=>true,'provider_reply'=>$reply]);
+    driver_check($attended['state']==='error' && $attended['close_cause']===null && $attended['provider_calls']===1
+        && !$attended['dispatches'],'attended provider and malformed failures still close immediately');
+}
+driver_check(westy_workflow_escalation_valid('escalation:provider_failed'),'provider failure is an allowed local escalation cause');
+$auto=['automatic_queue'=>true,'terminal'=>true,'done'=>true];
+foreach(['success','second_failure','repeat_provider','stop','unavailable'] as $retry){
+    $s1SponsorPdo->exec("DELETE FROM audit_log WHERE action='westy_infra_retry';UPDATE westy_automatic_intake SET stopped=0");
+    $bad=['provider_reply'=>['ok'=>false,'error'=>'synthetic outage']];
+    $first=driver_run($auto+$bad);
+    driver_check($first['state']==='active' && $first['provider_calls']===1 && $s1SponsorPdo->query("SELECT detail FROM audit_log WHERE action='westy_infra_retry'")->fetchColumn()==='session=10 kind=provider n=1',
+        'automatic planner failure records only a typed retry marker');
+    driver_check(driver_run($auto)['provider_calls']===0,'immediate poll waits before a second provider call');
+    $s1SponsorPdo->exec("UPDATE audit_log SET created_at=datetime('now','-61 seconds') WHERE action='westy_infra_retry'");
+    if($retry==='stop')$s1SponsorPdo->exec('UPDATE westy_automatic_intake SET stopped=1');
+    if($retry==='unavailable')$s1SponsorPdo->exec('ALTER TABLE westy_automatic_intake RENAME TO hidden_intake');
+    $reply=match($retry){'second_failure'=>['provider_reply'=>['ok'=>true,'data'=>null]],'repeat_provider'=>$bad,default=>[]};
+    try{$later=driver_run($auto+$reply);}
+    finally{if($retry==='unavailable')$s1SponsorPdo->exec('ALTER TABLE hidden_intake RENAME TO westy_automatic_intake');}
+    $expected=match($retry){'success'=>['done',1,null],'second_failure','repeat_provider'=>['error',1,'escalation:provider_failed'],
+        'stop'=>['aborted',0,'escalation:stopped'],'unavailable'=>['active',0,null]};
+    driver_check([$later['state'],$later['provider_calls'],$later['close_cause']??null]===$expected,'retry '.$retry.' goes through the real driver and locking Stop fence');
+}
 driver_check(count($result['dispatches'])===1 && $result['links']===[[51,61]],'reviewed exact check dispatches once and records its real job link');
 driver_check($result['dispatches'][0]['agentId']===71 && $result['dispatches'][0]['uid']===9,'execution preserves the selected computer and staff identity');
 driver_check($result['prompt']===WESTY_WORKFLOW_PROMPT && $result['ownership_checks']===2,'workflow prompt and pre/post-provider ownership checks are used');

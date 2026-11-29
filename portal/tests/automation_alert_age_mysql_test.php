@@ -34,9 +34,11 @@ try {
         'automations(id INT PRIMARY KEY,tenant_id INT,is_enabled INT,max_per_day INT)',
         'users(id INT PRIMARY KEY,tenant_id INT,is_active INT,role VARCHAR(10),westy_permission VARCHAR(10))',
         'westy_alert_workflows(id INT PRIMARY KEY,tenant_id INT,alert_id INT)',
-        'westy_alert_queue_items(id INT PRIMARY KEY,tenant_id INT,alert_id INT,status VARCHAR(20),reason VARCHAR(40),session_id INT)',
+        'westy_alert_queue_items(id INT PRIMARY KEY AUTO_INCREMENT,tenant_id INT,queue_id INT,alert_id INT,status VARCHAR(20),reason VARCHAR(40),session_id INT,
+            started_at DATETIME,finished_at DATETIME,agent_id INT,client_id INT,customer_id VARCHAR(40),rule_key VARCHAR(40))',
+        'westy_alert_queues(id INT PRIMARY KEY AUTO_INCREMENT,tenant_id INT,created_at DATETIME,status VARCHAR(20),reason VARCHAR(40),active_tenant INT)',
         'westy_automatic_queue_origins(tenant_id INT,queue_id INT,policy_revision INT,created_at DATETIME)',
-        'dispatched(tenant_id INT,alert_id INT)', 'intake(tenant_id INT,alert_id INT)',
+        'dispatched(tenant_id INT,alert_id INT)', 'intake(tenant_id INT,alert_id INT)', 'continued(tenant_id INT,detail TEXT)',
     ] as $table) $pdo->exec('CREATE TABLE ' . $table . ' ENGINE=InnoDB');
     $pdo->exec("INSERT INTO tenants VALUES(1,'active'),(2,'active'); INSERT INTO clients VALUES(1,1,'synthetic-one'),(2,2,'synthetic-two');
         INSERT INTO agents VALUES(1,1,1,0,0,0,'Windows 11',UTC_TIMESTAMP()),(2,2,2,0,0,0,'Windows 11',UTC_TIMESTAMP());
@@ -83,7 +85,21 @@ function westy_policy_allows(PDO $p,string $cap): bool {return true;}
 function westy_intake_update(PDO $p,int $revision,int $cursor,bool $stopped): void {}
 function westy_workflow_uuid(): string {return 'synthetic';}
 function westy_sponsor_active(PDO $p,bool $lock=false): ?array {return ['user_id'=>tenant_require()];}
-function westy_queue_start(PDO $p,int $uid,array $ids,string $request,bool $automatic=false): array {foreach($ids as $id)tenant_query($p,'INSERT INTO intake VALUES(?,?)',[tenant_require(),$id]);return ['id'=>tenant_require()];}
+function westy_queue_start(PDO $p,int $uid,array $ids,string $request,bool $automatic=false): array {
+    $tid=tenant_require();tenant_query($p,"INSERT INTO westy_alert_queues(tenant_id,created_at,status,reason) VALUES(?,UTC_TIMESTAMP(),'completed','complete')",[$tid]);
+    $qid=(int)$p->lastInsertId();
+    foreach($ids as $id){
+        tenant_query($p,'INSERT INTO intake VALUES(?,?)',[$tid,$id]);
+        $ctx=westy_queue_alert($p,$id);
+        tenant_query($p,"INSERT INTO westy_alert_queue_items(tenant_id,queue_id,alert_id,status,reason,finished_at,agent_id,client_id,customer_id,rule_key)
+            VALUES(?,?,?,'deferred','device_offline',UTC_TIMESTAMP(),?,?,?,?)",[$tid,$qid,$id,$ctx['agent']['id'],$ctx['agent']['client_id'],$ctx['alert']['suite_customer_id'],$ctx['alert']['rule_key']]);
+    }
+    return tenant_query($p,'SELECT id,created_at FROM westy_alert_queues WHERE tenant_id=? AND id=?',[$tid,$qid])->fetch();
+}
+function repair_execution_staff_assert_idle(PDO $p,int $agent,int $uid):void{if(!$p->inTransaction())throw new LogicException('expected protected admission');}
+function mp_audit_write(PDO $p,int $tenant,?int $uid,?int $agent,string $action,string $detail,string $ip,bool $required):void{
+    if($action==='westy_queue_continued'&&$required)tenant_query($p,'INSERT INTO continued VALUES(?,?)',[$tenant,$detail]);
+}
 function westy_queue_event(PDO $p,array $q,string $event,string $reason,int $uid): void {}
 PHP;
     file_put_contents($root . '/lib/runtime.php', $runtime);
@@ -95,7 +111,7 @@ PHP;
         $config['automation'] = ['enabled' => true];
         if ($minutes !== 360) $config['automation']['max_alert_age_min'] = $minutes;
         file_put_contents($root . '/config/config.php', '<?php return ' . var_export($config, true) . ';');
-        $pdo->exec('DELETE FROM dispatched; DELETE FROM intake; DELETE FROM westy_automatic_queue_origins');
+        $pdo->exec('DELETE FROM dispatched; DELETE FROM intake; DELETE FROM westy_automatic_queue_origins; DELETE FROM westy_alert_queue_items; DELETE FROM westy_alert_queues');
         aam_run($root . '/cron/automation_run.php');
         aam_run($root . '/queue.php');
         $dispatchIds = $pdo->query('SELECT alert_id FROM dispatched ORDER BY alert_id')->fetchAll(PDO::FETCH_COLUMN);
@@ -106,6 +122,18 @@ PHP;
         aam_check($intakeIds === $expectedIntake, 'actual automatic intake filters open/acked age before LIMIT without starving recent alerts');
         aam_check($pdo->query('SELECT * FROM alerts ORDER BY id')->fetchAll() === $before, 'skipped alerts and all alert history stay available to humans');
         aam_check((int)$pdo->query('SELECT COUNT(*) FROM dispatched d JOIN alerts al ON al.id=d.alert_id JOIN agents a ON a.id=al.agent_id WHERE d.tenant_id<>a.tenant_id')->fetchColumn() === 0, 'age policy preserves exact tenant ownership');
+        // The device previously deferred alert 4 while it was fresh. None of the other
+        // seven-hour alerts, including tenant two's matching low IDs, acquire its exception.
+        $pdo->exec("INSERT INTO westy_alert_queues(tenant_id,created_at,status,reason) VALUES(1,UTC_TIMESTAMP()-INTERVAL 7 HOUR,'completed','complete')");
+        $previous=(int)$pdo->lastInsertId();
+        $pdo->prepare('INSERT INTO westy_automatic_queue_origins VALUES(1,?,1,UTC_TIMESTAMP()-INTERVAL 7 HOUR)')->execute([$previous]);
+        $pdo->prepare("INSERT INTO westy_alert_queue_items(tenant_id,queue_id,alert_id,status,reason,finished_at,agent_id,client_id,customer_id,rule_key)
+            VALUES(1,?,4,'deferred','device_offline',UTC_TIMESTAMP()-INTERVAL 7 HOUR,1,1,'synthetic-one','cpu')")->execute([$previous]);
+        aam_run($root.'/queue.php');aam_run($root.'/queue.php');
+        aam_check((int)$pdo->query('SELECT COUNT(*) FROM intake WHERE tenant_id=1 AND alert_id=4')->fetchColumn()===1
+            && (int)$pdo->query("SELECT COUNT(*) FROM continued WHERE tenant_id=1 AND detail LIKE '% alert=4 % aged=1'")->fetchColumn()===1,
+            'one prior in-window queue permits exactly one late intake even after another offline defer');
+        $pdo->exec('DELETE FROM continued');
     }
 } finally {
     foreach (['lib', 'cron', 'config'] as $dir) {

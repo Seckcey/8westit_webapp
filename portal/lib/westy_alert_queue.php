@@ -642,15 +642,19 @@ function westy_queue_recipe_automatic(PDO $pdo,array $item,int $automationId,str
 }
 
 /** Existing recipe selection stays deterministic and keeps every original maintenance/approval gate. */
-function westy_queue_recipe_proposal(PDO $pdo, array $workflow, array $choices): bool
+function westy_queue_recipe_proposal(PDO $pdo, array $workflow, array $choices,bool $automaticOnly=false): bool
 {
     $i=westy_queue_item_for_session($pdo,(int)$workflow['session_id']);
-    if (!$i) return false;
+    if (!$i) {
+        if($automaticOnly)throw new WestyQueueRefused('policy_restricted');
+        return false;
+    }
     if (!$choices) return false;
     $a=mp_lock_row($pdo,'automations',(int)$choices[0]['automation_id']);
     $s=$a?mp_lock_row($pdo,'scripts',(int)$a['script_id']):null;
     if (!$s) throw new WestyQueueRefused('needs_human');
     if(westy_queue_recipe_automatic($pdo,$i,(int)$a['id'],$s['body']))return false;
+    if($automaticOnly)throw new WestyQueueRefused('policy_restricted');
     westy_queue_propose($pdo,$i,'recipe',(int)$a['id'],$s['body'],(string)($s['description']??'Review the exact repair and its expected interruption.'),mp_locked_fingerprint('automation',$a,$s));
     return true;
 }
@@ -968,18 +972,18 @@ function westy_queue_tick(PDO $pdo): void
     // No roster yet: tick unscoped. Each driver step refuses, so the item drains to needs_human
     // where a person can see it, instead of the queue sitting at running forever.
     if(!$actor){westy_queue_tick_scoped($pdo);return;}
-    // L1 is stopped but the queue is not stopping (the Stop could not be pressed for that person):
-    // hold the queue as it is. Nothing is planned, sent or marked attempted until Resume or a queue Stop.
-    if($actor['status']!=='active'&&$q['status']!=='stopping')return;
+    // If the person's role Stop could not stop the queue, only close a waiting provider retry.
+    $roleHeld=$actor['status']!=='active'&&$q['status']!=='stopping';
     $actor['case_owner_user_id']=(int)$q['user_id'];
-    ai_staff_scope($pdo,$actor,static fn()=>westy_queue_tick_scoped($pdo));
+    ai_staff_scope($pdo,$actor,static fn()=>westy_queue_tick_scoped($pdo,$roleHeld));
 }
 
-function westy_queue_tick_scoped(PDO $pdo): void
+function westy_queue_tick_scoped(PDO $pdo,bool $roleHeld=false): void
 {
     $q=westy_queue_active($pdo);
     if (!$q) return;
     $item=$q['active_item_id']?tenant_query($pdo,'SELECT * FROM westy_alert_queue_items WHERE tenant_id=? AND id=?',[tenant_require(),$q['active_item_id']])->fetch(PDO::FETCH_ASSOC):null;
+    if($roleHeld&&!$item)return;
     if(!$item){$item=westy_queue_select_parked($pdo,$q);$q=westy_queue_get($pdo,$q['id']);}
     if ($item) {
         $sid=(int)$item['session_id'];
@@ -987,9 +991,24 @@ function westy_queue_tick_scoped(PDO $pdo): void
         if ($lock===null) return;
         try {
             require_once __DIR__.'/westy_adaptive.php';
-            $adaptiveUnknown=westy_adaptive_unknown_continuation($pdo,$item);
-            if(!$adaptiveUnknown&&westy_queue_unknown_handoff($pdo,$item)){westy_queue_rotate_draining($pdo,$item);return;}
+            if(!$roleHeld){
+                $adaptiveUnknown=westy_adaptive_unknown_continuation($pdo,$item);
+                if(!$adaptiveUnknown&&westy_queue_unknown_handoff($pdo,$item)){westy_queue_rotate_draining($pdo,$item);return;}
+            }
             $stop=$q['status']==='stopping' || $item['status']==='draining' || !westy_queue_enabled();
+            $retryStatus=null;
+            if(!$stop&&$q['status']==='running'&&$item['status']==='active'&&westy_queue_is_automatic($pdo,$q['id'])){
+                $at=westy_diag_infra_retry_at($pdo,$sid,(int)$item['agent_id']);
+                if($at!==null&&!westy_diag_probe_executing($pdo,$sid)){
+                    $s=westy_diag_session_get($pdo,tenant_require(),$sid);
+                    if($s&&in_array($s['status'],['active','aborted'],true)){
+                        $retryStatus=westy_diag_infra_retry_status($pdo,$s,$at);
+                        if($retryStatus==='stop_unavailable')return;
+                    }
+                }
+            }
+            if($retryStatus!==null&&$retryStatus!=='backoff')$stop=true;
+            elseif($roleHeld)return;
             if (!$stop) {
                 try {
                     if(!westy_automatic_queue_permitted($pdo,$q['id']))throw new WestyQueueRefused('policy_restricted');
@@ -1043,6 +1062,7 @@ function westy_queue_tick_scoped(PDO $pdo): void
                 if($pending||$approval!==false)westy_queue_park($pdo,$item,'awaiting_approval');
                 return;
             }
+            if($retryStatus==='backoff')return;
             $agent=diag_load_agent($pdo,tenant_require(),(int)$item['agent_id']);
             if(westy_queue_is_automatic($pdo,$q['id'])&&westy_diag_probe_count($pdo,$sid)===0
                 &&(!$agent||!westy_adaptive_intake_ready($pdo,$agent))){

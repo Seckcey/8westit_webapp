@@ -106,6 +106,16 @@ function westy_automatic_queue_start(PDO $pdo): ?array
     catch(AiStaffRefused $e){return null;}
 }
 
+/** The protected pass takes a current read of every earlier admission's latest queue time. */
+function westy_automatic_deferred_age(PDO $pdo,array $alert,bool $lock=false):bool
+{
+    $latest=tenant_query($pdo,'SELECT q.created_at FROM westy_alert_queue_items i
+        JOIN westy_alert_queues q ON q.id=i.queue_id AND q.tenant_id=i.tenant_id
+        WHERE i.tenant_id=? AND i.alert_id=? ORDER BY q.created_at DESC LIMIT 1'.($lock?' FOR UPDATE':''),
+        [tenant_require(),$alert['id']])->fetchColumn();
+    return automation_alert_age_deferred_eligible($alert,$latest===false?null:$latest,time(),automation_max_alert_age_min());
+}
+
 function westy_automatic_queue_start_scoped(PDO $pdo): ?array
 {
     require_once __DIR__.'/westy_adaptive.php';
@@ -122,23 +132,35 @@ function westy_automatic_queue_start_scoped(PDO $pdo): ?array
     if(($ai['ready']??false)!==true)return null;
     // Windows PowerShell is the existing command driver. Linux inventory remains
     // readable; this worker must not invent a Linux shell execution capability.
-    $candidates=tenant_query($pdo,"SELECT al.id FROM alerts al JOIN agents a ON a.id=al.agent_id
+    $cutoff=automation_alert_age_cutoff();
+    $page=static fn(bool $behind,int $limit)=>tenant_query($pdo,"SELECT al.id FROM alerts al JOIN agents a ON a.id=al.agent_id
         JOIN clients c ON c.id=a.client_id AND c.tenant_id=a.tenant_id
-        WHERE a.tenant_id=? AND c.tenant_id=? AND al.id>? AND a.is_archived=0 AND a.isolated=0
+        WHERE a.tenant_id=? AND c.tenant_id=? AND al.id".($behind?'<=':'>')."? AND a.is_archived=0 AND a.isolated=0
         AND a.os_name LIKE '%Windows%' AND a.last_seen_at>=UTC_TIMESTAMP()-INTERVAL 5 MINUTE
         AND al.status IN ('open','acked') AND c.suite_customer_id IS NOT NULL
-        AND al.opened_at>=?
+        AND ((?=1 AND al.opened_at>=?) OR (al.opened_at<? AND EXISTS(
+            SELECT 1 FROM westy_alert_queue_items i JOIN westy_automatic_queue_origins o ON o.queue_id=i.queue_id AND o.tenant_id=i.tenant_id
+            WHERE i.tenant_id=a.tenant_id AND i.alert_id=al.id)
+            AND NOT EXISTS(SELECT 1 FROM westy_alert_queue_items i JOIN westy_alert_queues q ON q.id=i.queue_id AND q.tenant_id=i.tenant_id
+                WHERE i.tenant_id=a.tenant_id AND i.alert_id=al.id AND q.created_at>DATE_ADD(al.opened_at,INTERVAL ? MINUTE))))
         AND NOT EXISTS(SELECT 1 FROM westy_alert_workflows w WHERE w.tenant_id=? AND w.alert_id=al.id)
         AND NOT EXISTS(SELECT 1 FROM westy_alert_queue_items q WHERE q.tenant_id=? AND q.alert_id=al.id
             AND (q.status<>'deferred' OR q.reason NOT IN ('device_busy','device_offline') OR q.session_id IS NOT NULL))
-        ORDER BY al.id LIMIT 50",[tenant_require(),tenant_require(),$state['after_alert_id'],automation_alert_age_cutoff(),tenant_require(),tenant_require()])->fetchAll(PDO::FETCH_COLUMN);
+        ORDER BY al.id LIMIT ".$limit,[tenant_require(),tenant_require(),$state['after_alert_id'],(int)!$behind,
+            $cutoff,$cutoff,automation_max_alert_age_min(),tenant_require(),tenant_require()])->fetchAll(PDO::FETCH_COLUMN);
+    // Reserve room for both ranges even when either one is full. Inspect the first
+    // forward candidate before older continuations so the ordinary cursor always advances.
+    $older=$state['after_alert_id']>0?$page(true,20):[];
+    $forward=$page(false,50-count($older));
+    $candidates=array_merge(array_slice($forward,0,1),$older,array_slice($forward,1));
     $ids=[];
     $cursor=0;
     $budget=null;
     foreach($candidates as $id){
-        $cursor=(int)$id;
+        if((int)$id>$state['after_alert_id'])$cursor=(int)$id;
         $context=westy_queue_alert($pdo,(int)$id);
-        if(!$context||!automation_alert_age_eligible($context['alert'])||!westy_adaptive_intake_ready($pdo,$context['agent'])||!westy_automatic_rule_supported((string)$context['alert']['rule_key'])
+        if(!$context||(!automation_alert_age_eligible($context['alert'])&&!westy_automatic_deferred_age($pdo,$context['alert']))
+            ||!westy_adaptive_intake_ready($pdo,$context['agent'])||!westy_automatic_rule_supported((string)$context['alert']['rule_key'])
             ||westy_queue_readiness($pdo,$context,true)!==[]
             ||!westy_automatic_route_admit($pdo,$context,null,$budget))continue;
         $ids[]=(int)$id;if(count($ids)>=20)break;
@@ -159,12 +181,15 @@ function westy_automatic_queue_start_scoped(PDO $pdo): ?array
         $ready=[];$predecessors=[];$budget=null;
         foreach($ids as $id){
             $context=westy_queue_alert($pdo,$id);
-            if(!$context||!automation_alert_age_eligible($context['alert'])||!westy_adaptive_intake_ready($pdo,$context['agent'])
+            if(!$context||!westy_adaptive_intake_ready($pdo,$context['agent'])
                 ||!westy_automatic_rule_supported((string)$context['alert']['rule_key'])||westy_queue_readiness($pdo,$context)!==[])continue;
             $previous=westy_automatic_queue_predecessor($pdo,$context,$uid);
-            if($previous===false||!westy_automatic_route_admit($pdo,$context,$previous>0,$budget))continue;
+            if($previous===false)continue;
+            if(!automation_alert_age_eligible($context['alert'])
+                &&(!$previous||!westy_automatic_deferred_age($pdo,$context['alert'],true)))continue;
+            if(!westy_automatic_route_admit($pdo,$context,$previous>0,$budget))continue;
             $ready[]=$id;
-            if($previous>0)$predecessors[$id]=$previous;
+            if($previous>0)$predecessors[$id]=['id'=>$previous,'opened_at'=>$context['alert']['opened_at']];
         }
         westy_intake_update($pdo,$state['revision'],$cursor,false);
         if(!$ready){if(!ai_staff_intake_allowed($pdo,true))throw new AiStaffRefused('role_stopped');return null;}
@@ -173,10 +198,11 @@ function westy_automatic_queue_start_scoped(PDO $pdo): ?array
         tenant_query($pdo,'INSERT INTO westy_automatic_queue_origins(tenant_id,queue_id,policy_revision,created_at) VALUES(?,?,?,?)',[tenant_require(),$queue['id'],$policy['revision'],gmdate('Y-m-d H:i:s')]);
         westy_queue_event($pdo,$queue,'automatic_started',$mode,$uid);
         foreach($predecessors as $alertId=>$previous){
+            $aged=!automation_alert_age_eligible($previous,automation_alert_utc_timestamp($queue['created_at']));
             $next=tenant_query($pdo,'SELECT id FROM westy_alert_queue_items WHERE tenant_id=? AND queue_id=? AND alert_id=?',
                 [tenant_require(),$queue['id'],$alertId])->fetchColumn();
             mp_audit_write($pdo,tenant_require(),$uid,null,'westy_queue_continued',
-                'queue='.$queue['id'].' alert='.$alertId.' previous_item='.$previous.' item='.(int)$next,'',true);
+                'queue='.$queue['id'].' alert='.$alertId.' previous_item='.$previous['id'].' item='.(int)$next.($aged?' aged=1':''),'',true);
         }
         if(ai_staff_current())ai_staff_action($pdo,ai_staff_current(),'recorded','automatic_queue_start',['detail'=>['queue_id'=>$queue['id'],'mode'=>$mode]]);
         // Last locks: all queue/item/user writes precede the member/caps recheck.

@@ -81,6 +81,48 @@ $archive($p,4500,'agent_update_stalled');$alert(4500,'agent_update_stalled');
 $alert(4501,'eventlog_error_count:New');$alert(4502,'cpu');
 check($tick()===[4502],'zero disables both new and continued diagnosis cases');
 
+// The first queue was created during the original six-hour window. Its deferred item
+// and the old alert are behind the scan cursor when the device comes back.
+$reset();
+$agedRule='agent_update_stalled';
+$archive($p,4600,$agedRule,1,7200);$alert(4600,$agedRule,3,25200);
+$alert(4601,$agedRule,3,25200); // no history
+foreach([4602,4603,4604,4605] as $id){$archive($p,$id,$agedRule,1,7200,$id!==4602);$alert($id,$agedRule,3,25200);}
+$priorSid=westy_diag_session_create($p,1,1,3,'Prior attempted session','auto');
+$p->prepare('UPDATE westy_alert_queue_items SET session_id=? WHERE alert_id=4603')->execute([$priorSid]);
+westy_diag_session_close($p,1,$priorSid,'aborted',null);
+$p->exec("UPDATE westy_alert_queue_items SET reason='policy_restricted' WHERE alert_id=4604");
+$blockedSid=westy_diag_session_create($p,1,1,3,'Historical case','auto');
+mp_active_tenant_write($p,1,static fn()=>westy_workflow_attach($p,$blockedSid,westy_workflow_alert($p,4605)));
+westy_diag_session_close($p,1,$blockedSid,'aborted',null);
+$state=westy_intake_state($p);
+westy_intake_update($p,$state['revision'],4999,true);
+check($tick()===[],'intake Stop excludes over-age continuations');
+$state=westy_intake_state($p);
+westy_intake_update($p,$state['revision'],4999,false);
+$GLOBALS['CONFIG']['ai_staff']=['caps'=>['diagnose_only_device_rule_day'=>0]];
+check($tick()===[],'a zero quota also excludes the over-age continuation');
+unset($GLOBALS['CONFIG']['ai_staff']);
+$state=westy_intake_state($p);
+westy_intake_update($p,$state['revision'],4999,false);
+$archive($p,49999,$agedRule);$alert(49999,$agedRule);
+check(westy_automatic_route_counts($p)['devices'][3][$agedRule]>=1 && $tick()===[49999,4600],
+    'full positive quota allows both the fresh continuation and the sole eligible overdue continuation behind the cursor');
+check((int)$p->query("SELECT COUNT(*) FROM audit_log WHERE tenant_id=1 AND action='westy_queue_continued' AND detail LIKE '% alert=4600 % aged=1'")->fetchColumn()===1,'late admission recorded once');
+check((int)$p->query("SELECT COUNT(*) FROM audit_log WHERE tenant_id=1 AND action='westy_queue_continued' AND detail LIKE '% alert=49999 %' AND detail NOT LIKE '% aged=1'")->fetchColumn()===1,'fresh continuation keeps its original audit detail');
+$p->exec("UPDATE westy_alert_queue_items SET status='deferred',reason='device_busy',finished_at=UTC_TIMESTAMP() WHERE alert_id=4600 AND status='pending'");
+$p->exec("UPDATE westy_alert_queues SET status='completed',reason='complete',active_tenant=NULL WHERE active_tenant=1");
+$p->exec("UPDATE alerts SET status='resolved' WHERE id=49999");
+check($tick()===[] && (int)$p->query('SELECT COUNT(*) FROM westy_alert_queue_items WHERE alert_id=4600')->fetchColumn()===2,'repeated never-started defer cannot spend a second late admission');
+
+$reset();
+$archive($p,4700,'cpu',1,7200);$alert(4700,'cpu',3,25200);
+for($id=4800;$id<4855;$id++)$alert($id,'cpu');
+$state=westy_intake_state($p);westy_intake_update($p,$state['revision'],4750,false);
+$page=$tick();
+check(count($page)===20 && in_array(4700,$page,true) && in_array(4800,$page,true)
+    && westy_intake_state($p)['after_alert_id']>4750,'even a full forward page admits an overdue predecessor behind the cursor and advances the fresh scan');
+
 $reset();
 for($i=0;$i<4;$i++)$archive($p,5000+$i,'eventlog_error_count:Prior'.$i);
 $alert(5100,'agent_update_stalled');$alert(5101,'cpu');
