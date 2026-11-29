@@ -29,13 +29,46 @@ const MP_ASSISTANT_NOTICE_MAX_RECIPIENTS = 40;
  */
 function ai_assistant_notice_due(string $state, ?array $decisions, string $contextStatus, bool $aiEnabled): bool
 {
-    throw new LogicException('ai_assistant_notice_due is not built yet.');
+    if (!$aiEnabled || !in_array($contextStatus, ['active', 'internal_legacy'], true) || $state !== MP_APPROVAL_STALE
+        || $decisions === null || $decisions === [] || !array_is_list($decisions)) return false;
+
+    $ids = [];
+    $latestId = '0';
+    $latestDecision = null;
+    foreach ($decisions as $row) {
+        if (!is_array($row)) return false;
+        $id = $row['id'] ?? null;
+        $fingerprint = $row['fingerprint'] ?? null;
+        $decision = $row['decision'] ?? null;
+        if (!(is_int($id) || is_string($id)) || !ctype_digit((string)$id)
+            || !is_string($fingerprint) || strlen($fingerprint) !== 64 || !ctype_xdigit($fingerprint)
+            || !in_array($decision, ['approved', 'rejected'], true)) return false;
+
+        // PDO can return an unsigned ID as a string. Compare the digits without narrowing to a PHP int.
+        $id = ltrim((string)$id, '0');
+        if ($id === '' || isset($ids[$id])) return false;
+        $ids[$id] = true;
+        if (strnatcmp($id, $latestId) > 0) {
+            $latestId = $id;
+            $latestDecision = $decision;
+        }
+    }
+    return $latestDecision === 'approved';
 }
 
 /** PURE: the one-way 16-hex reference a notice row carries in place of the fingerprint. '' for a malformed fingerprint. */
 function ai_assistant_notice_ref(string $fingerprint): string
 {
-    throw new LogicException('ai_assistant_notice_ref is not built yet.');
+    if (strlen($fingerprint) !== 64 || !ctype_xdigit($fingerprint)) return '';
+    return substr(hash('sha256', MP_ASSISTANT_NOTICE_ACTION . "\0" . strtolower($fingerprint)), 0, 16);
+}
+
+/** Only a complete notice detail for this reference is a delivery receipt. */
+function ai_assistant_notice_result(mixed $detail, string $ref): ?string
+{
+    if (!is_string($detail) || !preg_match('/\Aref=([0-9a-fA-F]{16}) result=(sent|no_recipients|failed) recipients=[0-9]+\z/', $detail, $match)
+        || strtolower($match[1]) !== $ref) return null;
+    return $match[2];
 }
 
 /**
@@ -44,7 +77,20 @@ function ai_assistant_notice_ref(string $fingerprint): string
  */
 function ai_assistant_notice_plan(array $rows, string $ref, int $now): string
 {
-    throw new LogicException('ai_assistant_notice_plan is not built yet.');
+    if (strlen($ref) !== 16 || !ctype_xdigit($ref)) return 'skip';
+    $ref = strtolower($ref);
+    $after = gmdate('Y-m-d H:i:s', $now - MP_ASSISTANT_NOTICE_LOOKBACK_S);
+    $through = gmdate('Y-m-d H:i:s', $now);
+    $failed = 0;
+    foreach ($rows as $row) {
+        if (!is_array($row)) continue;
+        $at = $row['created_at'] ?? null;
+        if (!is_string($at) || $at <= $after || $at > $through) continue;
+        $result = ai_assistant_notice_result($row['detail'] ?? null, $ref);
+        if ($result === null) continue;
+        if ($result !== 'failed' || ++$failed >= MP_ASSISTANT_NOTICE_MAX_FAILED) return 'skip';
+    }
+    return 'send';
 }
 
 /**
@@ -53,13 +99,98 @@ function ai_assistant_notice_plan(array $rows, string $ref, int $now): string
  */
 function ai_assistant_notice_message(array $review, string $baseUrl): array
 {
-    throw new LogicException('ai_assistant_notice_message is not built yet.');
+    // Model labels come from ID. Keep display text on one line and omit anything resembling a
+    // locator, provider key, fingerprint or opaque runner reference, even in a display field.
+    $text = static function (mixed $value): ?string {
+        if (!is_string($value)) return null;
+        $line = trim(preg_replace('/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/u', ' ', $value) ?? '');
+        if ($line === '' || preg_match('~[/\\\\@]|\bunix:|\b(?:sk-|xai-|AIza)[^\s]{16,}|[A-Za-z0-9_-]{32,}~i', $line)) return null;
+        return $line;
+    };
+    $route = static fn(mixed $auth): string => $auth === 'subscription' ? 'subscription' : 'API key';
+    $subject = $review['subject'] ?? [];
+    $provider = $text($subject['provider'] ?? '');
+    // Version 1 always used an API key. Internal legacy material has no tenant routing or public auth mode.
+    $baseRoute = isset($subject['tenant_ai_auth']) || isset($subject['tenant_ai_effort'])
+        ? $route($subject['tenant_ai_auth'] ?? 'api_key') : 'local connection';
+    $lines = [
+        'The Script assistant configuration has changed since its last approval.',
+        'AI staff will start no new unattended work until an administrator approves the current configuration.',
+        '',
+        'Assistant — ' . ($provider === null ? 'provider unavailable' : ai_tenant_provider_label($provider))
+            . ', ' . ($text($subject['model'] ?? '') ?? 'model unavailable')
+            . ' (' . $baseRoute . ')',
+    ];
+    if (!empty($review['roles_unavailable'])) {
+        $lines[] = 'The models used by the overridden AI staff roles could not be read.';
+    } else {
+        foreach ($review['roles'] ?? [] as $role) {
+            if (!is_array($role)) continue;
+            $label = $text($role['model_label'] ?? null) ?? $text($role['model'] ?? null) ?? 'model unavailable';
+            $lines[] = ($text($role['role_label'] ?? null) ?? 'AI staff role') . ' — '
+                . ($text($role['provider_label'] ?? null) ?? 'provider unavailable') . ', ' . $label
+                . ' (' . $route($role['auth'] ?? 'api_key') . ')';
+        }
+    }
+    $why = $text($review['explanation'] ?? '');
+    if ($why !== null) $lines[] = $why;
+
+    $page = 'automation_approvals.php';
+    if (preg_match('~\Ahttps://(?:[A-Za-z0-9.-]+|\[[A-Fa-f0-9:.]+\])(?::[0-9]+)?/?\z~', $baseUrl)
+        && filter_var($baseUrl, FILTER_VALIDATE_URL) !== false && !preg_match('/[a-f0-9]{64}/i', $baseUrl)) {
+        $page = rtrim($baseUrl, '/') . '/' . $page;
+    }
+    $lines[] = '';
+    $lines[] = 'Review the current configuration in Automation Approvals.';
+    $lines[] = $page;
+    return ['Review your Milepost Script assistant approval', implode("\n", $lines) . "\n"];
 }
 
 /** This tenant's alert recipients plus its active administrators' addresses: valid, unique, at most 40. */
 function ai_assistant_notice_recipients(PDO $pdo, int $tenantId): array
 {
-    throw new LogicException('ai_assistant_notice_recipients is not built yet.');
+    if (tenant_require() !== $tenantId) throw new TenantNotScoped('Assistant notice recipients must belong to the current MSP.');
+    $alerts = mp_alert_recipients($pdo, $tenantId)['email_to'];
+    $admins = tenant_query($pdo, "SELECT email FROM users WHERE tenant_id = ? AND is_active = 1 AND role = 'admin' ORDER BY id",
+        [$tenantId]);
+    $admins->setFetchMode(PDO::FETCH_COLUMN, 0);
+    $to = [];
+    foreach ([$alerts, $admins] as $source) {
+        foreach ($source as $address) {
+            if (!is_string($address) || preg_match('/[\x00-\x1f\x7f]/', $address)) continue;
+            $address = trim($address);
+            if (!filter_var($address, FILTER_VALIDATE_EMAIL)) continue;
+            $to[strtolower($address)] ??= $address;
+            if (count($to) === MP_ASSISTANT_NOTICE_MAX_RECIPIENTS) return array_values($to);
+        }
+    }
+    return array_values($to);
+}
+
+/** audit_log is outside tenant_prepare's scoped table list. The bound tenant and UTC range lead its index. */
+function ai_assistant_notice_audit_plan(PDO $pdo, string $ref, int $now): string
+{
+    $tenantId = tenant_require();
+    $read = $pdo->prepare('SELECT id, detail, created_at FROM audit_log
+        WHERE tenant_id = ? AND created_at > ? AND created_at <= ? AND action = ? AND detail LIKE ?
+          AND (? IS NULL OR (created_at, id) < (?, ?))
+        ORDER BY created_at DESC, id DESC LIMIT 64');
+    $after = gmdate('Y-m-d H:i:s', $now - MP_ASSISTANT_NOTICE_LOOKBACK_S);
+    $through = gmdate('Y-m-d H:i:s', $now);
+    $beforeId = null;
+    $failures = [];
+    do {
+        $read->execute([$tenantId, $after, $through, MP_ASSISTANT_NOTICE_ACTION, 'ref=' . $ref . ' %', $beforeId, $through, $beforeId]);
+        $page = $read->fetchAll(PDO::FETCH_ASSOC);
+        $rows = array_merge($failures, $page);
+        $plan = ai_assistant_notice_plan($rows, $ref, $now);
+        if ($plan === 'skip' || count($page) < 64) return $plan;
+        // Even a page full of malformed details cannot hide an earlier receipt. At most two failures carry forward.
+        $failures = array_filter($rows, static fn(array $row): bool => ai_assistant_notice_result($row['detail'], $ref) === 'failed');
+        $last = end($page);
+        $through = $last['created_at'];
+        $beforeId = $last['id'];
+    } while (true);
 }
 
 /**
@@ -69,5 +200,52 @@ function ai_assistant_notice_recipients(PDO $pdo, int $tenantId): array
  */
 function ai_assistant_notice_tick(PDO $pdo, ?callable $mail = null, ?int $now = null): string
 {
-    throw new LogicException('ai_assistant_notice_tick is not built yet.');
+    try {
+        $tenantId = tenant_require();
+        if ($pdo->inTransaction()) return 'unavailable';
+        $enabled = ai_enabled();
+        if (!$enabled) return 'not_due';
+        $status = ai_tenant_context()['status'];
+        if (!in_array($status, ['active', 'internal_legacy'], true)) return 'not_due';
+        $material = ai_assistant_material();
+        // ID can go offline between reads. Even the empty selection has a hash, but it names no configuration.
+        if ($material['provider'] === '') return 'not_due';
+        $fingerprint = ai_assistant_fingerprint($material, true);
+        $decisions = automation_approval_decisions_for('assistant', MP_ASSISTANT_SUBJECT_ID, $pdo);
+        $state = ai_assistant_resolve_decisions($decisions, $fingerprint);
+        if (!ai_assistant_notice_due($state, $decisions, $status, $enabled)) return 'not_due';
+
+        $ref = ai_assistant_notice_ref($fingerprint);
+        if (ai_assistant_notice_audit_plan($pdo, $ref, $now ?? time()) === 'skip') return 'skipped';
+        $to = ai_assistant_notice_recipients($pdo, $tenantId);
+        $result = 'no_recipients';
+        if ($to !== []) {
+            // The card re-reads the gate and history. An approval, rejection, ID outage or new configuration
+            // during the audit/recipient lookup cancels this delivery.
+            $enabled = ai_enabled();
+            if (!$enabled) return 'not_due';
+            $status = ai_tenant_context()['status'];
+            $review = ai_assistant_review_context();
+            if (!hash_equals($fingerprint, $review['fingerprint'])
+                || !ai_assistant_notice_due($review['subject_state'], $review['history'], $status, $enabled)) return 'not_due';
+            [$subject, $body] = ai_assistant_notice_message($review, (string)cfg('base_url', ''));
+            if ($pdo->inTransaction()) return 'unavailable';
+            $error = null;
+            try {
+                $result = ($mail ?? 'mailer_send')($to, $subject, $body, $error) === true ? 'sent' : 'failed';
+            } catch (TenantScopeMissing|TenantNotScoped $e) {
+                throw $e;
+            } catch (Throwable) {
+                $result = 'failed';
+            }
+        }
+        mp_audit_write($pdo, $tenantId, null, null, MP_ASSISTANT_NOTICE_ACTION,
+            'ref=' . $ref . ' result=' . $result . ' recipients=' . count($to), '', true);
+        return $result;
+    } catch (TenantScopeMissing|TenantNotScoped $e) {
+        throw $e;
+    } catch (Throwable $e) {
+        error_log('[milepost] assistant approval notice unavailable: ' . get_class($e));
+        return 'unavailable';
+    }
 }

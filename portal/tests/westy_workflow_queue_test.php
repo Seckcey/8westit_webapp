@@ -24,6 +24,19 @@ try {
     foreach (['tenancy.php','script_runs.php','westy_workflow.php','westy_workflow_continuation.php','westy_repair_continuation.php','endpoint_shell_policy.php','westy_workflow_policy.php','westy_workflow_learning.php','westy_queue_policy.php','westy_alert_queue.php','westy_capability_policy.php','westy_automatic_queue.php','automation_alert_age.php','westy_hardware.php','westy_hardware_contract.php','ai_staff.php','westy_stop.php'] as $file) copy(__DIR__.'/../lib/'.$file,$temp.'/lib/'.$file);
     copy(__DIR__.'/../cron/westy_workflow.php',$temp.'/cron/westy_workflow.php');
     queue_check(hash_file('sha256',$temp.'/cron/westy_workflow.php')===hash_file('sha256',__DIR__.'/../cron/westy_workflow.php'),'cron source runs byte-for-byte');
+    $source = file_get_contents($temp.'/cron/westy_workflow.php');
+    $locked = strpos($source, 'if ($queueLock === null) return;');
+    $notice = strpos($source, 'ai_assistant_notice_tick($pdo)');
+    $queueStart = strpos($source, 'westy_queue_active($pdo)');
+    queue_check($locked !== false && $notice !== false && $queueStart !== false && $locked < $notice && $notice < $queueStart,
+        'the approval notice runs after obtaining the queue lock and before queue processing');
+    file_put_contents($temp.'/lib/ai_assistant_notice.php', <<<'PHP'
+<?php
+function ai_assistant_notice_tick(PDO $pdo): string {
+    $pdo->exec("INSERT INTO queue_events(kind,scope) SELECT 'notice',scope FROM active_locks WHERE scope='queue'");
+    return 'not_due';
+}
+PHP);
     file_put_contents($temp.'/lib/bootstrap.php', <<<'PHP'
 <?php
 declare(strict_types=1);
@@ -120,6 +133,8 @@ INSERT INTO westy_alert_workflows(id,tenant_id,agent_id,alert_id,session_id,tena
 VALUES('11111111-1111-4111-8111-111111111111',1,4,41,1,'fixture','33333333-3333-4333-8333-333333333333','working','{\"frozen\":\"poisoned-request\"}','2000-01-01 00:00:00'),
 ('22222222-2222-4222-8222-222222222222',1,5,42,2,'fixture','33333333-3333-4333-8333-333333333333','working',NULL,'2000-01-02 00:00:00');");
     $first=queue_php($temp.'/cron/westy_workflow.php');
+    queue_check((int)$pdo->query("SELECT COUNT(*) FROM queue_events WHERE kind='notice' AND scope='queue'")->fetchColumn()===1,
+        'one notice tick observes the held queue lock');
     queue_check($first['code']===1,'a contained poisoned row remains observable through exit one');
     queue_check(str_contains($first['out'],'tenants=1 failed=0 start_failed=0 held=1'),'held count does not become a failed tenant or skip the rest');
     queue_check(trim($first['err'])==='Westy stopped session 1; operator review required.','fixed error message reveals no underlying exception data');
@@ -202,7 +217,7 @@ PHP);
     $resolved=realpath($temp); $parent=realpath(sys_get_temp_dir());
     if (!$resolved || !$parent || !str_starts_with($resolved,$parent.DIRECTORY_SEPARATOR) || !str_starts_with(basename($resolved),'mp-westy-queue-')) throw new RuntimeException('Fixture cleanup scope changed');
     foreach (['bootstrap.php','tenancy.php','script_runs.php','westy_workflow.php','westy_workflow_continuation.php','westy_repair_continuation.php','endpoint_shell_policy.php','westy_workflow_policy.php','westy_workflow_learning.php','westy_queue_policy.php','westy_alert_queue.php','westy_diag_driver.php','westy_capability_policy.php','westy_automatic_queue.php','automation_alert_age.php','westy_hardware.php','westy_hardware_contract.php','ai_staff.php','westy_stop.php'] as $file) @unlink($temp.'/lib/'.$file);
-    foreach (['westy_case_log.php', 'repair_recipes.php', 'script_catalog.php'] as $file) @unlink($temp.'/lib/'.$file);
+    foreach (['westy_case_log.php', 'repair_recipes.php', 'script_catalog.php', 'ai_assistant_notice.php'] as $file) @unlink($temp.'/lib/'.$file);
     foreach (['queue.sqlite','queue.sqlite-journal','queue.sqlite-wal','queue.sqlite-shm','held-probe.php','hook.log'] as $file) @unlink($temp.'/'.$file);
     @unlink($temp.'/cron/westy_workflow.php'); @rmdir($temp.'/lib'); @rmdir($temp.'/cron'); @rmdir($temp);
 }

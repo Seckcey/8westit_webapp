@@ -29,6 +29,11 @@ try {
         $queueLock = diag_lock($pdo, 'queue');
         if ($queueLock === null) return;
         try {
+        try {
+            require_once __DIR__ . '/../lib/ai_assistant_notice.php';
+            ai_assistant_notice_tick($pdo);
+        } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
+        catch (Throwable $e) { error_log('[milepost] assistant approval notice unavailable: ' . get_class($e)); }
         $queue=westy_queue_active($pdo);
         if ($queue) westy_queue_tick($pdo);
         // A queued case keeps its driver. A continuation checks its own current authority.
