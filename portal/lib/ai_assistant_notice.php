@@ -19,7 +19,7 @@ require_once __DIR__ . '/mailer.php';
 const MP_ASSISTANT_NOTICE_ACTION = 'assistant_approval_notice';
 /** One notice per configuration inside this window; a configuration still blocked after it gets one reminder. */
 const MP_ASSISTANT_NOTICE_LOOKBACK_S = 604800;
-/** Failed deliveries of one configuration inside the window before the notice gives up. */
+/** Delivery attempts per configuration inside the window, including attempts with an unknown outcome. */
 const MP_ASSISTANT_NOTICE_MAX_FAILED = 3;
 const MP_ASSISTANT_NOTICE_MAX_RECIPIENTS = 40;
 
@@ -41,7 +41,7 @@ function ai_assistant_notice_due(string $state, ?array $decisions, string $conte
         $fingerprint = $row['fingerprint'] ?? null;
         $decision = $row['decision'] ?? null;
         if (!(is_int($id) || is_string($id)) || !ctype_digit((string)$id)
-            || !is_string($fingerprint) || strlen($fingerprint) !== 64 || !ctype_xdigit($fingerprint)
+            || !is_string($fingerprint) || !preg_match('/\A[0-9a-f]{64}\z/D', $fingerprint)
             || !in_array($decision, ['approved', 'rejected'], true)) return false;
 
         // PDO can return an unsigned ID as a string. Compare the digits without narrowing to a PHP int.
@@ -59,36 +59,47 @@ function ai_assistant_notice_due(string $state, ?array $decisions, string $conte
 /** PURE: the one-way 16-hex reference a notice row carries in place of the fingerprint. '' for a malformed fingerprint. */
 function ai_assistant_notice_ref(string $fingerprint): string
 {
-    if (strlen($fingerprint) !== 64 || !ctype_xdigit($fingerprint)) return '';
-    return substr(hash('sha256', MP_ASSISTANT_NOTICE_ACTION . "\0" . strtolower($fingerprint)), 0, 16);
+    if (!preg_match('/\A[0-9a-f]{64}\z/D', $fingerprint)) return '';
+    return substr(hash('sha256', MP_ASSISTANT_NOTICE_ACTION . "\0" . $fingerprint), 0, 16);
 }
 
 /** Only a complete notice detail for this reference is a delivery receipt. */
-function ai_assistant_notice_result(mixed $detail, string $ref): ?string
+function ai_assistant_notice_result(mixed $detail, string $ref, ?string &$attemptId = null): ?string
 {
-    if (!is_string($detail) || !preg_match('/\Aref=([0-9a-fA-F]{16}) result=(sent|no_recipients|failed) recipients=[0-9]+\z/', $detail, $match)
-        || strtolower($match[1]) !== $ref) return null;
+    $attemptId = null;
+    if (!is_string($detail) || !preg_match('/\Aref=([0-9a-fA-F]{16}) result=(attempt|sent|no_recipients|failed) recipients=[0-9]+(?: attempt_id=([1-9][0-9]*))?\z/D', $detail, $match)
+        || strtolower($match[1]) !== $ref || (isset($match[3]) && $match[2] !== 'failed')) return null;
+    $attemptId = $match[3] ?? null;
     return $match[2];
 }
 
 /**
  * PURE: 'send' or 'skip', from this tenant's notice rows inside the lookback window.
- * @param list<array{detail:string,created_at:string}> $rows audit rows of MP_ASSISTANT_NOTICE_ACTION (UTC datetimes)
+ * @param list<array{id?:int|string,detail:string,created_at:string}> $rows audit rows of MP_ASSISTANT_NOTICE_ACTION (UTC datetimes)
  */
 function ai_assistant_notice_plan(array $rows, string $ref, int $now): string
+{
+    $attempts = [];
+    return ai_assistant_notice_page_plan($rows, $ref, $now, $attempts);
+}
+
+/** Carry only charged attempts across pages. Legacy failure receipts each count as one attempt. */
+function ai_assistant_notice_page_plan(array $rows, string $ref, int $now, array &$attempts): string
 {
     if (strlen($ref) !== 16 || !ctype_xdigit($ref)) return 'skip';
     $ref = strtolower($ref);
     $after = gmdate('Y-m-d H:i:s', $now - MP_ASSISTANT_NOTICE_LOOKBACK_S);
-    $through = gmdate('Y-m-d H:i:s', $now);
-    $failed = 0;
     foreach ($rows as $row) {
         if (!is_array($row)) continue;
         $at = $row['created_at'] ?? null;
-        if (!is_string($at) || $at <= $after || $at > $through) continue;
-        $result = ai_assistant_notice_result($row['detail'] ?? null, $ref);
+        if (!is_string($at) || $at <= $after) continue;
+        $result = ai_assistant_notice_result($row['detail'] ?? null, $ref, $attemptId);
         if ($result === null) continue;
-        if ($result !== 'failed' || ++$failed >= MP_ASSISTANT_NOTICE_MAX_FAILED) return 'skip';
+        if ($result === 'sent' || $result === 'no_recipients') return 'skip';
+        $id = $attemptId ?? $row['id'] ?? null;
+        if (is_string($id) || is_int($id)) $attempts['id=' . $id] = true;
+        else $attempts[] = true;
+        if (count($attempts) >= MP_ASSISTANT_NOTICE_MAX_FAILED) return 'skip';
     }
     return 'send';
 }
@@ -143,6 +154,7 @@ function ai_assistant_notice_message(array $review, string $baseUrl): array
     $lines[] = '';
     $lines[] = 'Review the current configuration in Automation Approvals.';
     $lines[] = $page;
+    $lines[] = 'Only an administrator can approve this configuration. This email carries no credentials.';
     return ['Review your Milepost Script assistant approval', implode("\n", $lines) . "\n"];
 }
 
@@ -172,25 +184,58 @@ function ai_assistant_notice_audit_plan(PDO $pdo, string $ref, int $now): string
 {
     $tenantId = tenant_require();
     $read = $pdo->prepare('SELECT id, detail, created_at FROM audit_log
-        WHERE tenant_id = ? AND created_at > ? AND created_at <= ? AND action = ? AND detail LIKE ?
+        WHERE tenant_id = ? AND created_at > ? AND action = ? AND detail LIKE ?
           AND (? IS NULL OR (created_at, id) < (?, ?))
         ORDER BY created_at DESC, id DESC LIMIT 64');
     $after = gmdate('Y-m-d H:i:s', $now - MP_ASSISTANT_NOTICE_LOOKBACK_S);
-    $through = gmdate('Y-m-d H:i:s', $now);
+    $beforeAt = null;
     $beforeId = null;
-    $failures = [];
+    $attempts = [];
     do {
-        $read->execute([$tenantId, $after, $through, MP_ASSISTANT_NOTICE_ACTION, 'ref=' . $ref . ' %', $beforeId, $through, $beforeId]);
+        $read->execute([$tenantId, $after, MP_ASSISTANT_NOTICE_ACTION, 'ref=' . $ref . ' %', $beforeAt, $beforeAt, $beforeId]);
         $page = $read->fetchAll(PDO::FETCH_ASSOC);
-        $rows = array_merge($failures, $page);
-        $plan = ai_assistant_notice_plan($rows, $ref, $now);
+        $plan = ai_assistant_notice_page_plan($page, $ref, $now, $attempts);
         if ($plan === 'skip' || count($page) < 64) return $plan;
-        // Even a page full of malformed details cannot hide an earlier receipt. At most two failures carry forward.
-        $failures = array_filter($rows, static fn(array $row): bool => ai_assistant_notice_result($row['detail'], $ref) === 'failed');
         $last = end($page);
-        $through = $last['created_at'];
+        $beforeAt = $last['created_at'];
         $beforeId = $last['id'];
     } while (true);
+}
+
+/** Commit the reservation under the cron's tenant queue lock before handing mail to the transport. */
+function ai_assistant_notice_reserve(PDO $pdo, string $ref, int $recipients): string
+{
+    $tenantId = tenant_require();
+    if (!$pdo->beginTransaction()) throw new RuntimeException('Notice reservation unavailable.');
+    try {
+        mp_audit_write($pdo, $tenantId, null, null, MP_ASSISTANT_NOTICE_ACTION,
+            'ref=' . $ref . ' result=attempt recipients=' . $recipients, '', true);
+        $id = $pdo->lastInsertId();
+        if (!is_string($id) || !preg_match('/\A[1-9][0-9]*\z/D', $id)) throw new RuntimeException('Notice attempt ID unavailable.');
+        if (!$pdo->commit()) throw new RuntimeException('Notice reservation unavailable.');
+        return $id;
+    } finally {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+    }
+}
+
+/** Mail transports can echo an address, URL or server-supplied text. Keep the operation and protocol status. */
+function ai_assistant_notice_mail_error(?string $err): string
+{
+    [$operation, $reply] = array_pad(explode(': ', substr((string)$err, 0, 200), 2), 2, '');
+    if (str_starts_with($operation, 'RCPT TO <')) $operation = 'RCPT TO rejected';
+    if (preg_match('/\AGraph (?:token request|sendMail) (?:failed|rejected \(HTTP [0-9]{3}\))\z/D', $operation)) return $operation;
+    if (!in_array($operation, ['no recipients', 'php mail() returned false', 'connect failed', 'bad greeting',
+        'EHLO rejected', 'STARTTLS rejected', 'TLS negotiation failed', 'EHLO after STARTTLS rejected',
+        'AUTH LOGIN rejected', 'AUTH user rejected', 'AUTH failed', 'MAIL FROM rejected', 'RCPT TO rejected',
+        'DATA rejected', 'message rejected'], true)) return 'unspecified mailer failure';
+    if ($operation === 'connect failed' && preg_match('/\(([0-9]{1,6})\)\z/D', $reply, $match)) {
+        return $operation . ' (' . $match[1] . ')';
+    }
+    if (preg_match('/\A([245][0-9]{2}(?:[ -][245]\.[0-9]{1,3}\.[0-9]{1,3})?)\b/', $reply, $match)) {
+        return $operation . ': ' . $match[1];
+    }
+    return $operation;
 }
 
 /**
@@ -205,7 +250,7 @@ function ai_assistant_notice_tick(PDO $pdo, ?callable $mail = null, ?int $now = 
         if ($pdo->inTransaction()) return 'unavailable';
         $enabled = ai_enabled();
         if (!$enabled) return 'not_due';
-        $status = ai_tenant_context()['status'];
+        $status = ai_tenant_context()['status'] ?? '';
         if (!in_array($status, ['active', 'internal_legacy'], true)) return 'not_due';
         $material = ai_assistant_material();
         // ID can go offline between reads. Even the empty selection has a hash, but it names no configuration.
@@ -219,28 +264,36 @@ function ai_assistant_notice_tick(PDO $pdo, ?callable $mail = null, ?int $now = 
         if (ai_assistant_notice_audit_plan($pdo, $ref, $now ?? time()) === 'skip') return 'skipped';
         $to = ai_assistant_notice_recipients($pdo, $tenantId);
         $result = 'no_recipients';
+        $attemptLink = '';
         if ($to !== []) {
             // The card re-reads the gate and history. An approval, rejection, ID outage or new configuration
             // during the audit/recipient lookup cancels this delivery.
             $enabled = ai_enabled();
             if (!$enabled) return 'not_due';
-            $status = ai_tenant_context()['status'];
+            $status = ai_tenant_context()['status'] ?? '';
             $review = ai_assistant_review_context();
             if (!hash_equals($fingerprint, $review['fingerprint'])
                 || !ai_assistant_notice_due($review['subject_state'], $review['history'], $status, $enabled)) return 'not_due';
             [$subject, $body] = ai_assistant_notice_message($review, (string)cfg('base_url', ''));
             if ($pdo->inTransaction()) return 'unavailable';
+            $attemptId = ai_assistant_notice_reserve($pdo, $ref, count($to));
             $error = null;
             try {
                 $result = ($mail ?? 'mailer_send')($to, $subject, $body, $error) === true ? 'sent' : 'failed';
+                if ($result === 'failed') $error = ai_assistant_notice_mail_error($error);
             } catch (TenantScopeMissing|TenantNotScoped $e) {
                 throw $e;
-            } catch (Throwable) {
+            } catch (Throwable $e) {
                 $result = 'failed';
+                $error = get_debug_type($e);
+            }
+            if ($result === 'failed') {
+                error_log('[milepost] assistant approval notice not sent: ' . substr((string)$error, 0, 200));
+                $attemptLink = ' attempt_id=' . $attemptId;
             }
         }
         mp_audit_write($pdo, $tenantId, null, null, MP_ASSISTANT_NOTICE_ACTION,
-            'ref=' . $ref . ' result=' . $result . ' recipients=' . count($to), '', true);
+            'ref=' . $ref . ' result=' . $result . ' recipients=' . count($to) . $attemptLink, '', true);
         return $result;
     } catch (TenantScopeMissing|TenantNotScoped $e) {
         throw $e;

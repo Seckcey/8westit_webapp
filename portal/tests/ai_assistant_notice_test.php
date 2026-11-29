@@ -50,7 +50,8 @@ foreach ([MP_APPROVAL_APPROVED, MP_APPROVAL_UNREVIEWED, MP_APPROVAL_REJECTED, MP
 }
 foreach ([null, [], [2 => $approved], [$approved, ['id' => '11'] + $rejected], [$approved, null],
     [$approved, ['id' => '010'] + $rejected], [$approved, ['decision' => 'unknown'] + $rejected],
-    [$approved, ['fingerprint' => []] + $rejected], [$approved, ['fingerprint' => $fingerprint . "\n"] + $rejected]] as $bad) {
+    [$approved, ['fingerprint' => []] + $rejected], [$approved, ['fingerprint' => $fingerprint . "\n"] + $rejected],
+    [['fingerprint' => strtoupper($fingerprint)] + $approved]] as $bad) {
     notice_check(!ai_assistant_notice_due(MP_APPROVAL_STALE, $bad, 'active', true), 'ineligible or malformed history');
 }
 foreach ([0, '000', -2, 1.5, true, null, '+2', '1e2', []] as $badId) {
@@ -63,9 +64,8 @@ notice_check(ai_assistant_notice_due(MP_APPROVAL_STALE, [
 $ref = ai_assistant_notice_ref($fingerprint);
 $other = ai_assistant_notice_ref($rejected['fingerprint']);
 notice_check(preg_match('/\A[0-9a-f]{16}\z/', $ref) === 1 && !str_contains($fingerprint, $ref), 'short opaque reference');
-notice_check(ai_assistant_notice_ref($fingerprint) === $ref && ai_assistant_notice_ref(strtoupper($fingerprint)) === $ref
-    && $other !== $ref, 'stable reference for the same digest only');
-foreach (['', substr($fingerprint, 1), $fingerprint . "\n", str_repeat('z', 64)] as $bad) {
+notice_check(ai_assistant_notice_ref($fingerprint) === $ref && $other !== $ref, 'stable reference for the same digest only');
+foreach (['', substr($fingerprint, 1), $fingerprint . "\n", str_repeat('z', 64), strtoupper($fingerprint)] as $bad) {
     notice_check(ai_assistant_notice_ref($bad) === '', 'invalid fingerprint');
 }
 
@@ -73,14 +73,21 @@ $now = 1750000000;
 $row = static fn(string $detail, int $at): array => ['detail' => $detail, 'created_at' => gmdate('Y-m-d H:i:s', $at)];
 $sent = "ref=$ref result=sent recipients=2";
 $failed = $row("ref=$ref result=failed recipients=2", $now);
+$attempt = static fn(int $id): array => ['id' => $id] + $row("ref=$ref result=attempt recipients=2", $now);
+$outcome = $row("ref=$ref result=failed recipients=2 attempt_id=14", $now);
 foreach ([
     ['send', []], ['skip', [$row($sent, $now)]], ['skip', [$row("ref=$ref result=no_recipients recipients=0", $now)]],
     ['send', [$row("ref=$other result=sent recipients=1", $now)]],
     ['send', [$row($sent, $now - MP_ASSISTANT_NOTICE_LOOKBACK_S)]],
     ['skip', [$row($sent, $now - MP_ASSISTANT_NOTICE_LOOKBACK_S + 1)]],
+    ['skip', [$row($sent, $now + 300)]],
     ['send', [$failed, $failed]], ['skip', [$failed, $failed, $failed]],
+    ['send', [$failed, $outcome, $attempt(14)]], ['skip', [$failed, $failed, $attempt(14)]],
+    ['skip', [$attempt(16), $outcome, $attempt(14), $attempt(10)]], ['skip', [$failed, $failed, $outcome]],
     ['send', [$row("prefix $sent", $now), $row($sent . "\n", $now), $row("ref=a$ref result=sent recipients=1", $now),
-        $row("ref=$ref result=sent recipients=1x", $now), $row($sent, $now + 1), [], ['detail' => []]]],
+        $row("ref=$ref result=sent recipients=1x", $now), $row("$sent attempt_id=14", $now), [], ['detail' => []]]],
+    ['send', [$failed, $failed, $row("ref=$ref result=failed recipients=2 attempt_id=14\n", $now),
+        $row("ref=$ref result=failed recipients=2 attempt_id=0", $now)]],
 ] as [$expected, $rows]) {
     notice_check(ai_assistant_notice_plan($rows, $ref, $now) === $expected, 'seven-day delivery plan ' . $expected);
 }
@@ -98,6 +105,8 @@ $review = [
     'api_key' => 'private fixture key', 'runner' => ['connection' => 'private fixture reference'], 'credential_version' => 'private version',
 ];
 [$subject, $body] = ai_assistant_notice_message($review, 'https://portal.example.invalid:8443/');
+notice_check(str_ends_with($body, "Only an administrator can approve this configuration. This email carries no credentials.\n"),
+    'the closing line explains who can approve and that the message carries no credentials');
 foreach (['base-model', 'Reviewer', 'Review Model', 'Supervisor', 'Supervisor Model', 'Anthropic', 'subscription', 'API key',
     $review['explanation'], 'https://portal.example.invalid:8443/automation_approvals.php'] as $expected) {
     notice_check(str_contains($body, $expected), 'expected public fact ' . $expected);
@@ -143,7 +152,11 @@ class NoticeFixtureStatement extends PDOStatement
         return $ok;
     }
 }
-$noticePdo ??= new PDO('sqlite::memory:');
+if (!isset($noticePdo)) {
+    $dsn = 'sqlite:file:mp-notice-' . bin2hex(random_bytes(8)) . '?mode=memory&cache=shared';
+    $noticePdo = new PDO($dsn);
+    $noticeReader = new PDO($dsn);
+}
 $p = $noticePdo;
 $p->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
 $p->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
@@ -167,7 +180,7 @@ $settings->execute([21, '["alert@example.invalid","bad"]']);
 $settings->execute([22, '["other-alert@example.invalid"]']);
 $record = $p->prepare("INSERT INTO automation_approval_decisions (tenant_id,subject_type,subject_id,fingerprint,decision,note)
     VALUES (?,'assistant',?,?,?,'private decision note')");
-$audit = static fn(): array => $p->query('SELECT tenant_id,user_id,agent_id,action,detail FROM audit_log ORDER BY id')->fetchAll();
+$audit = static fn(): array => $p->query('SELECT id,tenant_id,user_id,agent_id,action,detail FROM audit_log ORDER BY id')->fetchAll();
 $decisions = static fn(): array => $p->query('SELECT * FROM automation_approval_decisions ORDER BY id')->fetchAll();
 $messages = [];
 $mail = static function (array $to, string $subject, string $body, ?string &$error) use (&$messages): bool {
@@ -194,7 +207,8 @@ $s15_ai['change_reply'] = static function (array $answer) use (&$model): array {
     return $answer;
 };
 
-tenant_scope(21, static function () use ($p, $audit, $decisions, $record, $tick, $current, $clock, &$model, &$messages, &$noticeReads): void {
+tenant_scope(21, static function () use ($p, $noticeReader, $mysql, $audit, $decisions, $record, $tick, $current, $clock,
+    &$model, &$messages, &$noticeReads): void {
     $initial = $current();
     $record->execute([21, MP_ASSISTANT_SUBJECT_ID, $initial, 'approved']);
     $before = $decisions();
@@ -208,11 +222,15 @@ tenant_scope(21, static function () use ($p, $audit, $decisions, $record, $tick,
     notice_check($tick() === 'not_due' && !$messages && !$noticeReads && !$audit(), 'ID unavailable is quiet');
     $GLOBALS['s15_ai']['status'] = 'active';
     $normalReply = $GLOBALS['s15_ai']['change_reply'];
-    $reads = 0;
-    $GLOBALS['s15_ai']['change_reply'] = static function (array $answer) use ($normalReply, &$reads): array {
-        // The switch and base status reads succeed. ID drops the next response used to build the fingerprint.
-        return ++$reads === 3 ? [] : $normalReply($answer);
+    $dropReply = static function (int $at) use ($normalReply): void {
+        $reads = 0;
+        $GLOBALS['s15_ai']['change_reply'] = static function (array $answer) use ($normalReply, &$reads, $at): array {
+            return ++$reads === $at ? [] : $normalReply($answer);
+        };
     };
+    $dropReply(2);
+    notice_check($tick() === 'not_due' && !$noticeReads && !$audit(), 'a missing ID status before the audit read is quiet');
+    $dropReply(3);
     notice_check($tick() === 'not_due' && !$noticeReads && !$audit(), 'an unreadable material snapshot never reaches the audit lookup');
     $GLOBALS['s15_ai']['change_reply'] = $normalReply;
     $p->beginTransaction();
@@ -228,8 +246,12 @@ tenant_scope(21, static function () use ($p, $audit, $decisions, $record, $tick,
     notice_check(str_contains($body, $model) && str_contains($body, 'has not been reviewed')
         && !str_contains($subject . $body, $fp) && !str_contains($body, 'private decision note'), 'actual card supplies safe model and reason');
     $rows = $audit();
-    notice_check(count($rows) === 3 && (int)$rows[2]['tenant_id'] === 21 && $rows[2]['user_id'] === null && $rows[2]['agent_id'] === null
-        && $rows[2]['action'] === MP_ASSISTANT_NOTICE_ACTION && $rows[2]['detail'] === $expected, 'exact tenant system audit');
+    notice_check(count($rows) === 4 && $rows[2]['detail'] === str_replace('result=sent', 'result=attempt', $expected)
+        && $rows[3]['detail'] === $expected, 'one attempt and one confirmed delivery');
+    foreach (array_slice($rows, 2) as $receipt) {
+        notice_check((int)$receipt['tenant_id'] === 21 && $receipt['user_id'] === null && $receipt['agent_id'] === null
+            && $receipt['action'] === MP_ASSISTANT_NOTICE_ACTION, 'exact tenant system audit');
+    }
     notice_check($tick() === 'skipped' && count($messages) === 1 && $audit() === $rows, 'next tick skips');
     // Unrelated and malformed rows must not push a valid receipt past a query limit.
     for ($i = 0; $i < 140; ++$i) {
@@ -253,21 +275,50 @@ tenant_scope(21, static function () use ($p, $audit, $decisions, $record, $tick,
 
     $attempts = 0;
     $ref = ai_assistant_notice_ref($current());
-    $fail = static function () use (&$attempts): bool { ++$attempts; return false; };
-    for ($i = 0; $i < 3; ++$i) {
-        notice_check($tick($fail) === 'failed', 'false mail return is a failed attempt');
+    $fail = static function (array $to, string $subject, string $body, ?string &$err) use (&$attempts): bool {
+        $err = [
+            "RCPT TO <private@example.invalid> rejected: 550 5.1.1 private endpoint\r\n" . str_repeat('private', 50),
+            "Graph sendMail rejected (HTTP 403): private provider reply\nprivate note",
+            'connect failed: private server (10060)',
+        ][$attempts++];
+        return false;
+    };
+    $log = $GLOBALS['root'] . '/notice-error.log';
+    $priorLog = ini_set('error_log', $log);
+    try {
+        for ($i = 0; $i < 3; ++$i) {
+            notice_check($tick($fail) === 'failed', 'false mail return is a failed attempt');
+        }
+        notice_check($tick($fail) === 'skipped' && $attempts === 3, 'three failed sends exhaust the retry window');
+        $rows = array_slice($audit(), -6);
+        for ($i = 0; $i < 6; $i += 2) {
+            notice_check($rows[$i]['detail'] === "ref=$ref result=attempt recipients=2"
+                && $rows[$i + 1]['detail'] === "ref=$ref result=failed recipients=2 attempt_id=" . $rows[$i]['id'],
+                'each failed send has a terminal receipt linked to its attempt');
+        }
+        $model = 'delivery-errors';
+        notice_check($tick(static fn() => throw new RuntimeException('private mailer error')) === 'failed'
+            && $tick(static fn() => 1) === 'failed', 'thrown and non-boolean mail outcomes are failures');
+        $expectedFailure = 'ref=' . ai_assistant_notice_ref($current()) . ' result=failed recipients=2';
+        $rows = array_slice($audit(), -4);
+        notice_check($rows[1]['detail'] === $expectedFailure . ' attempt_id=' . $rows[0]['id']
+            && $rows[3]['detail'] === $expectedFailure . ' attempt_id=' . $rows[2]['id'], 'mail exceptions never enter audit');
+        $lines = file($log, FILE_IGNORE_NEW_LINES);
+        notice_check(count($lines) === 5 && !str_contains(implode("\n", $lines), 'private'), 'one safe diagnostic per failed mail call');
+        foreach (['RCPT TO rejected: 550 5.1.1', 'Graph sendMail rejected (HTTP 403)', 'connect failed (10060)',
+            'RuntimeException', 'unspecified mailer failure'] as $i => $reason) {
+            notice_check(str_ends_with($lines[$i], '[milepost] assistant approval notice not sent: ' . $reason),
+                'mailer diagnostic preserves the operation or status');
+        }
+    } finally {
+        ini_set('error_log', $priorLog);
+        if (is_file($log)) unlink($log);
     }
-    notice_check($tick($fail) === 'skipped' && $attempts === 3 && array_column(array_slice($audit(), -3), 'detail')
-        === array_fill(0, 3, "ref=$ref result=failed recipients=2"), 'three failures exhaust the retry window');
-    $model = 'delivery-errors';
-    notice_check($tick(static fn() => throw new RuntimeException('private mailer error')) === 'failed'
-        && $tick(static fn() => 1) === 'failed', 'thrown and non-boolean mail outcomes are failures');
-    $expectedFailure = 'ref=' . ai_assistant_notice_ref($current()) . ' result=failed recipients=2';
-    notice_check(array_column(array_slice($audit(), -2), 'detail') === [$expectedFailure, $expectedFailure], 'mail exceptions never enter audit');
     try {
         $tick(static fn() => throw new TenantNotScoped('fixture tenancy refusal'));
         notice_check(false, 'mailer tenancy refusal must propagate');
     } catch (TenantNotScoped) {}
+    $model = 'before-race';
     $beforeRace = $audit();
     $GLOBALS['afterNoticeRead'] = static function () use (&$model): void { $model = 'changed-during-tick'; };
     notice_check($tick() === 'not_due' && count($messages) === 3 && $audit() === $beforeRace, 'changed fingerprint cancels delivery');
@@ -279,6 +330,9 @@ tenant_scope(21, static function () use ($p, $audit, $decisions, $record, $tick,
     $GLOBALS['afterNoticeRead'] = static function (): void { $GLOBALS['s15_ai']['status'] = 'unavailable'; };
     notice_check($tick() === 'not_due' && count($messages) === 3 && $audit() === $beforeRace, 'ID outage during lookup cancels delivery');
     $GLOBALS['s15_ai']['status'] = 'active';
+    $GLOBALS['afterNoticeRead'] = static fn() => $dropReply(2);
+    notice_check($tick() === 'not_due' && count($messages) === 3 && $audit() === $beforeRace, 'a missing ID status at recheck cancels delivery');
+    $GLOBALS['s15_ai']['change_reply'] = $normalReply;
     $GLOBALS['afterNoticeRead'] = static fn() => $p->beginTransaction();
     try {
         notice_check($tick() === 'unavailable' && $p->inTransaction() && count($messages) === 3 && $audit() === $beforeRace,
@@ -287,7 +341,6 @@ tenant_scope(21, static function () use ($p, $audit, $decisions, $record, $tick,
         if ($p->inTransaction()) $p->rollBack();
     }
     $GLOBALS['afterNoticeRead'] = static fn() => throw new RuntimeException('private storage exception');
-    $log = $GLOBALS['root'] . '/notice-error.log';
     $priorLog = ini_set('error_log', $log);
     try {
         notice_check($tick() === 'unavailable' && count($messages) === 3 && $audit() === $beforeRace, 'ordinary lookup error is contained');
@@ -299,10 +352,72 @@ tenant_scope(21, static function () use ($p, $audit, $decisions, $record, $tick,
         if (is_file($log)) unlink($log);
     }
 
+    $model = 'database-clock-ahead';
+    $foreign->execute([21, MP_ASSISTANT_NOTICE_ACTION, 'ref=' . ai_assistant_notice_ref($current()) . ' result=sent recipients=2',
+        gmdate('Y-m-d H:i:s', $clock + 300)]);
+    $rows = $audit();
+    notice_check($tick() === 'skipped' && $audit() === $rows && count($messages) === 3, 'a future database receipt dedupes the tick');
+
+    $model = 'paged-attempt-budget';
+    $ref = ai_assistant_notice_ref($current());
+    $oldFailure = "ref=$ref result=failed recipients=2";
+    $foreign->execute([21, MP_ASSISTANT_NOTICE_ACTION, "ref=$ref result=attempt recipients=2", $at]);
+    $id = $p->lastInsertId();
+    $foreign->execute([21, MP_ASSISTANT_NOTICE_ACTION, $oldFailure, $at]);
+    for ($i = 0; $i < 64; ++$i) $foreign->execute([21, MP_ASSISTANT_NOTICE_ACTION, $oldFailure . ' junk', $at]);
+    $foreign->execute([21, MP_ASSISTANT_NOTICE_ACTION, $oldFailure . ' attempt_id=' . $id, $at]);
+    notice_check(ai_assistant_notice_audit_plan($p, $ref, $clock) === 'send', 'a failure and its attempt on different pages count once');
+    $foreign->execute([21, MP_ASSISTANT_NOTICE_ACTION, $oldFailure, $at]);
+    notice_check(ai_assistant_notice_audit_plan($p, $ref, $clock) === 'skip', 'legacy failures and new attempts share the window');
+
+    $model = 'audit-write-fault';
+    $ref = ai_assistant_notice_ref($current());
+    $beforeWrites = $audit();
+    $sendCalls = 0;
+    $durable = [];
+    $committed = $noticeReader->prepare('SELECT COUNT(*) FROM audit_log WHERE tenant_id=? AND action=? AND detail=?');
+    $observeSend = static function () use ($p, $committed, $ref, &$sendCalls, &$durable): bool {
+        ++$sendCalls;
+        $committed->execute([21, MP_ASSISTANT_NOTICE_ACTION, "ref=$ref result=attempt recipients=2"]);
+        $durable[] = !$p->inTransaction() && (int)$committed->fetchColumn() === $sendCalls;
+        $committed->closeCursor();
+        return true;
+    };
+    $priorLog = ini_set('error_log', $log);
+    try {
+        foreach (['attempt', 'sent'] as $fault) {
+            $match = "NEW.detail LIKE '% result=$fault %'";
+            $p->exec('CREATE TRIGGER notice_write_fault BEFORE INSERT ON audit_log FOR EACH ROW ' .
+                ($mysql ? "BEGIN IF $match THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture write fault'; END IF; END"
+                    : "WHEN $match BEGIN SELECT RAISE(ABORT,'fixture write fault'); END"));
+            try {
+                if ($fault === 'attempt') {
+                    notice_check($tick($observeSend) === 'unavailable' && $sendCalls === 0 && $audit() === $beforeWrites
+                        && !$p->inTransaction(), 'failed reservation leaves no receipt, open transaction or mail call');
+                } else {
+                    for ($i = 0; $i < 10; ++$i) {
+                        notice_check(ai_assistant_notice_tick($p, $observeSend, $clock + 60 * $i)
+                            === ($i < MP_ASSISTANT_NOTICE_MAX_FAILED ? 'unavailable' : 'skipped'),
+                            'persistent post-send write failure on tick ' . ($i + 1));
+                    }
+                    notice_check($sendCalls === MP_ASSISTANT_NOTICE_MAX_FAILED && $durable === array_fill(0, $sendCalls, true)
+                        && count($audit()) === count($beforeWrites) + $sendCalls, 'only three sends, each preceded by a committed attempt');
+                }
+            } finally {
+                $p->exec('DROP TRIGGER notice_write_fault');
+            }
+        }
+    } finally {
+        ini_set('error_log', $priorLog);
+        if (is_file($log)) unlink($log);
+    }
+
     $model = 'no-recipients-model';
     $p->exec("UPDATE users SET is_active=0 WHERE tenant_id=21; UPDATE tenant_settings SET alert_email_to='[]' WHERE tenant_id=21");
     $before = $decisions();
-    notice_check($tick() === 'no_recipients' && $tick() === 'skipped' && count($messages) === 3, 'empty audience records once');
+    $rowCount = count($audit());
+    notice_check($tick() === 'no_recipients' && $tick() === 'skipped' && count($messages) === 3
+        && count($audit()) === $rowCount + 1, 'empty audience records once');
     $rows = $audit();
     notice_check(end($rows)['detail'] === 'ref=' . ai_assistant_notice_ref($current()) . ' result=no_recipients recipients=0'
         && $decisions() === $before, 'no-recipient receipt leaves decisions intact');
@@ -332,7 +447,7 @@ $explain = $p->prepare(($mysql ? 'EXPLAIN ' : 'EXPLAIN QUERY PLAN ') . $sql);
 $explain->execute($params);
 $paths = $explain->fetchAll();
 notice_check($mysql ? str_contains((string)$paths[0]['possible_keys'], 'idx_audit_tenant_created')
-    : str_contains($paths[0]['detail'], 'idx_audit_tenant_created (tenant_id=? AND created_at>? AND created_at<?)'),
+    : str_contains($paths[0]['detail'], 'idx_audit_tenant_created (tenant_id=? AND created_at>?)'),
     'tenant and UTC range can use the audit index');
 if ($mysql) echo 'MySQL audit read access type ' . $paths[0]['type'] . ', selected index ' . ($paths[0]['key'] ?? '(none)') . ".\n";
 echo "Assistant notice: $checks checks passed.\n";

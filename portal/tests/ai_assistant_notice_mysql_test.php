@@ -9,13 +9,16 @@ if (PHP_SAPI !== 'cli' || !in_array($host, ['127.0.0.1', 'localhost'], true)
     exit(2);
 }
 $port = (int)(getenv('MILEPOST_TEST_DB_PORT') ?: 3306);
-$noticePdo = new PDO("mysql:host=$host;port=$port;charset=utf8mb4", getenv('MILEPOST_TEST_DB_USER'),
+$connect = static fn(): PDO => new PDO("mysql:host=$host;port=$port;charset=utf8mb4", getenv('MILEPOST_TEST_DB_USER'),
     getenv('MILEPOST_TEST_DB_PASS') ?: '', [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false]);
+$noticePdo = $connect();
 $schema = 'milepost_notice_test_' . bin2hex(random_bytes(6));
 $noticePdo->exec("CREATE DATABASE `$schema` CHARACTER SET utf8mb4");
 try {
     $noticePdo->exec("USE `$schema`");
     $noticePdo->exec("SET time_zone = '+00:00'");
+    $noticeReader = $connect();
+    $noticeReader->exec("USE `$schema`");
     require __DIR__ . '/ai_assistant_notice_test.php';
 } finally {
     $noticePdo->exec("DROP DATABASE `$schema`");

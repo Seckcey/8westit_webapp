@@ -27,13 +27,16 @@ try {
     $source = file_get_contents($temp.'/cron/westy_workflow.php');
     $locked = strpos($source, 'if ($queueLock === null) return;');
     $notice = strpos($source, 'ai_assistant_notice_tick($pdo)');
-    $queueStart = strpos($source, 'westy_queue_active($pdo)');
-    queue_check($locked !== false && $notice !== false && $queueStart !== false && $locked < $notice && $notice < $queueStart,
-        'the approval notice runs after obtaining the queue lock and before queue processing');
+    $queueTick = strpos($source, 'westy_queue_tick($pdo)');
+    $unlock = strpos($source, 'diag_unlock($pdo, $queueLock)');
+    queue_check($locked !== false && $queueTick !== false && $notice !== false && $unlock !== false
+        && $locked < $queueTick && $queueTick < $notice && $notice < $unlock, 'notice follows queue processing under the lock');
     file_put_contents($temp.'/lib/ai_assistant_notice.php', <<<'PHP'
 <?php
 function ai_assistant_notice_tick(PDO $pdo): string {
     $pdo->exec("INSERT INTO queue_events(kind,scope) SELECT 'notice',scope FROM active_locks WHERE scope='queue'");
+    if (($GLOBALS['argv'][1] ?? '') === 'notice-error') throw new RuntimeException('private notice error');
+    if (($GLOBALS['argv'][1] ?? '') === 'notice-tenancy') throw new TenantNotScoped('private tenancy error');
     return 'not_due';
 }
 PHP);
@@ -77,7 +80,13 @@ require_once __DIR__.'/westy_alert_queue.php';
 function westy_repair_recurrences(PDO $pdo): void {}
 function westy_repair_fact_sweep(PDO $pdo): void {}
 function westy_repair_rollback_outcomes(PDO $pdo): void {}
-function ai_enabled(): bool { return true; }
+function ai_enabled(): bool {
+    $mode = $GLOBALS['argv'][1] ?? '';
+    if (!in_array($mode, ['early-return','case-error','notice-error','notice-tenancy'], true)) return true;
+    db()->exec("INSERT INTO queue_events(kind,scope) VALUES('case','gate')");
+    if ($mode === 'case-error') throw new LogicException('private case error');
+    return false;
+}
 function ai_assistant_approval_state(): array { return ['state'=>'approved']; }
 function ai_assistant_gate(string $state): array { return ['ok'=>$state==='approved']; }
 function diag_lock(PDO $pdo,string $scope): ?string {
@@ -146,7 +155,7 @@ VALUES('11111111-1111-4111-8111-111111111111',1,4,41,1,'fixture','33333333-3333-
     queue_check($pdo->query('SELECT status FROM westy_diag_sessions WHERE id=2')->fetchColumn()==='awaiting_approval','healthy row progresses only to human approval');
     queue_check($pdo->query('SELECT updated_at FROM westy_alert_workflows WHERE session_id=2')->fetchColumn()!=='2000-01-02 00:00:00','second row reconciliation and queue rotation complete');
     queue_check((int)$pdo->query('SELECT COUNT(*) FROM active_locks')->fetchColumn()===0,'finally releases failed and healthy session locks');
-    queue_check($pdo->query("SELECT kind||':'||scope FROM queue_events WHERE kind IN ('lock','unlock') ORDER BY id")->fetchAll(PDO::FETCH_COLUMN)===['lock:queue','lock:session:1','unlock:session:1','lock:session:2','unlock:session:2','unlock:queue'],'failure releases its lock before next session');
+    queue_check($pdo->query("SELECT kind||':'||scope FROM queue_events WHERE kind IN ('lock','unlock','notice') ORDER BY id")->fetchAll(PDO::FETCH_COLUMN)===['lock:queue','lock:session:1','unlock:session:1','lock:session:2','unlock:session:2','notice:queue','unlock:queue'],'case locks release in order before the notice and queue unlock');
     queue_check((int)$pdo->query("SELECT COUNT(*) FROM queue_events WHERE kind='close'")->fetchColumn()===0,'unknown ownership does not automatically close either session');
 
     // Execute the actual held-delivery gate with a recording transport. It must never be called.
@@ -173,6 +182,21 @@ PHP);
     queue_check((int)$pdo->query("SELECT COUNT(*) FROM queue_events WHERE kind='lock' AND scope='session:1'")->fetchColumn()===1,'held row never re-enters bounded session queue');
     queue_check((int)$pdo->query('SELECT COUNT(*) FROM active_locks')->fetchColumn()===0,'all locks released after second invocation');
     queue_check((int)$pdo->query("SELECT COUNT(*) FROM queue_events WHERE kind='close'")->fetchColumn()===0,'no automatic close while ownership remains unknown');
+
+    foreach (['early-return', 'case-error', 'notice-error', 'notice-tenancy'] as $mode) {
+        $last = (int)$pdo->query('SELECT MAX(id) FROM queue_events')->fetchColumn();
+        $run = queue_php($temp.'/cron/westy_workflow.php', $mode);
+        $events = $pdo->prepare("SELECT kind||':'||scope FROM queue_events WHERE id>? ORDER BY id");
+        $events->execute([$last]);
+        $order = ['lock:queue', 'case:gate'];
+        if ($mode !== 'case-error') $order[] = 'notice:queue';
+        $order[] = 'unlock:queue';
+        $failed = in_array($mode, ['case-error','notice-tenancy'], true) ? 1 : 0;
+        queue_check($events->fetchAll(PDO::FETCH_COLUMN) === $order && $run['code'] === $failed
+            && str_contains($run['out'], "tenants=1 failed=$failed start_failed=0 held=0"), "$mode preserves the case result and lock order");
+        queue_check(trim($run['err']) === ($mode === 'notice-error' ? '[milepost] assistant approval notice unavailable: RuntimeException' : ''),
+            "$mode logs only the guarded notice exception class");
+    }
 
     // The earlier runs cover a pre-S5 fixture. Now let the real work-log hook classify a synthetic 1213.
     foreach (['westy_case_log.php', 'repair_recipes.php', 'script_catalog.php'] as $file) copy(__DIR__.'/../lib/'.$file, $temp.'/lib/'.$file);
