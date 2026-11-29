@@ -125,6 +125,21 @@ SERVICE_PS;
     return strtr($template, ["\r\n"=>"\n", '__SERVICE__'=>$name, '__LABEL__'=>$label]);
 }
 
+/** The complete list of non-system drive letters whose old Recycle Bin items Westy may remove. */
+const MP_DATA_DRIVE_LETTERS = ['D','E','F','G','H'];
+
+/** The drive letter for a `maint_recycle_cleanup_<letter>` catalog key, or null for any other key. */
+function mp_catalog_data_drive_letter(string $key): ?string
+{
+    throw new LogicException('Scaffold: mp_catalog_data_drive_letter is not built yet.');
+}
+
+/** The one reviewed cleanup script for a listed drive letter. Throws for any other letter. */
+function mp_catalog_data_drive_cleanup_body(string $letter): string
+{
+    throw new LogicException('Scaffold: mp_catalog_data_drive_cleanup_body is not built yet.');
+}
+
 /**
  * The built-in catalog. Each entry: key (stable identifier), category, name (unique, ≤160, prefixed),
  * language ('powershell'|'cmd'), risk_level ('low'|'medium'|'high' — declared honestly; the 4A.5 safety
