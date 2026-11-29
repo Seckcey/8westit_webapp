@@ -60,6 +60,8 @@ function westy_autonomy_tenant_limits(PDO $pdo,string $class):array
 {
     $lock=$pdo->inTransaction();
     $limits=['sponsor'=>westy_sponsor_active($pdo,$lock)!==null?'auto':(westy_autonomy_defaults()[$class]??'propose')];
+    // client_autonomy.php loads nothing else that defines it (the 2026-11-29 release removed the indirect load).
+    if(!function_exists('westy_policy_read'))require_once __DIR__.'/westy_capability_policy.php';
     $policy=westy_policy_read($pdo,$lock);
     $capability=match($class){'C0'=>'automatic_diagnostics','C2-updates'=>'automatic_updates',default=>null};
     // Before policy storage existed, only automatic diagnostics were on (see westy_policy_allows).
