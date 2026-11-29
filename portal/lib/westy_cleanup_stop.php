@@ -1,7 +1,8 @@
 <?php
 /** An explicit device cleanup Stop, never a consequence of a hardware finding. Default: Allow. */
 declare(strict_types=1);
-const MP_CLEANUP_CATALOG_KEYS=['maint_clear_temp','maint_empty_recycle_bin','maint_reset_wu_cache','maint_component_cleanup','fix_component_cleanup_low_disk','maint_clear_browser_caches','maint_milepost_disposable_staging_cleanup'];
+const MP_CLEANUP_CATALOG_KEYS=['maint_clear_temp','maint_empty_recycle_bin','maint_reset_wu_cache','maint_component_cleanup','fix_component_cleanup_low_disk','maint_clear_browser_caches','maint_milepost_disposable_staging_cleanup',
+    'maint_recycle_cleanup_d','maint_recycle_cleanup_e','maint_recycle_cleanup_f','maint_recycle_cleanup_g','maint_recycle_cleanup_h'];
 // Historical identity for Stop only. A catalog update can replace the saved body while an
 // older job still exists. Native receipts can retain any of the three textarea line endings.
 const MP_CLEANUP_PRE_S12_TEMP_HASHES = [
@@ -40,8 +41,9 @@ function mp_cleanup_payload_stopped(PDO $pdo,int $agentId,string $payload): bool
     foreach(mp_builtin_script_catalog() as $script)if(in_array($script['key'],MP_CLEANUP_CATALOG_KEYS,true)
         &&hash_equals(hash('sha256',str_replace(["\r\n","\r"],"\n",$script['body'])),hash('sha256',$normalized)))return true;
     // Retained old imported catalog versions remain known cleanup after a later library revision.
-    return tenant_query($pdo,"SELECT id FROM scripts WHERE tenant_id=? AND HEX(REPLACE(REPLACE(body,?,?),?,?))=HEX(?) AND catalog_key IN ('maint_clear_temp','maint_empty_recycle_bin','maint_reset_wu_cache','maint_component_cleanup','fix_component_cleanup_low_disk','maint_clear_browser_caches','maint_milepost_disposable_staging_cleanup') LIMIT 1",
-        [tenant_require(),"\r\n","\n","\r","\n",$normalized])->fetchColumn()!==false;
+    $placeholders=implode(',',array_fill(0,count(MP_CLEANUP_CATALOG_KEYS),'?'));
+    return tenant_query($pdo,"SELECT id FROM scripts WHERE tenant_id=? AND HEX(REPLACE(REPLACE(body,?,?),?,?))=HEX(?) AND catalog_key IN ($placeholders) LIMIT 1",
+        [tenant_require(),"\r\n","\n","\r","\n",$normalized,...MP_CLEANUP_CATALOG_KEYS])->fetchColumn()!==false;
 }
 
 /** Native tasks retain the original command digest separately from their opaque wire JSON. */
@@ -56,7 +58,8 @@ function mp_cleanup_script_hash_stopped(PDO $pdo,int $agentId,string $sha): bool
         return false;
     };
     foreach(mp_builtin_script_catalog() as $script)if(in_array($script['key'],MP_CLEANUP_CATALOG_KEYS,true)&&$matches($script['body']))return true;
-    $q=tenant_query($pdo,"SELECT body FROM scripts WHERE tenant_id=? AND catalog_key IN ('maint_clear_temp','maint_empty_recycle_bin','maint_reset_wu_cache','maint_component_cleanup','fix_component_cleanup_low_disk','maint_clear_browser_caches','maint_milepost_disposable_staging_cleanup')",[tenant_require()]);
+    $placeholders=implode(',',array_fill(0,count(MP_CLEANUP_CATALOG_KEYS),'?'));
+    $q=tenant_query($pdo,"SELECT body FROM scripts WHERE tenant_id=? AND catalog_key IN ($placeholders)",[tenant_require(),...MP_CLEANUP_CATALOG_KEYS]);
     while($body=$q->fetchColumn())if($matches($body))return true;
     return false;
 }

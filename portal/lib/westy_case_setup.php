@@ -327,6 +327,7 @@ final class WestyCaseSetup
         // These are the same recipe-specific capability keys checked at repair reservation and delivery.
         $key = $recipe['catalog_key'];
         if (($key === 'maint_clear_temp' && !westy_policy_allows($pdo, 'temporary_cleanup'))
+            || (mp_catalog_data_drive_letter($key) !== null && !westy_policy_allows($pdo, 'temporary_cleanup'))
             || (in_array($key, ['fix_restart_spooler','maint_clear_print_queue'], true) && !westy_policy_allows($pdo, 'print_repair'))
             || ((mp_catalog_restart_service_name($key) !== null || $key === 'sec_defender_update_sigs' || $key === 'maint_memory_helper_restart') && !westy_policy_allows($pdo, 'low_risk_actions'))) {
             throw new WestySettingsRefused('policy_restricted','The current Westy policy does not allow this repair.');

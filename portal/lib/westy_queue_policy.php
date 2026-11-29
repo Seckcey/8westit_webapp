@@ -87,6 +87,11 @@ function westy_queue_impact(string $kind, string $rule): string
 {
     if ($kind === 'recipe') {
         require_once __DIR__.'/script_catalog.php';
+        foreach (MP_DATA_DRIVE_LETTERS as $letter) {
+            if ($rule === "disk_pct:$letter:" || $rule === "disk_free_gb:$letter:") {
+                return 'Permanently removes Recycle Bin items that were deleted more than 30 days ago on this drive. They cannot be restored.';
+            }
+        }
         foreach (MP_RESTART_SERVICES as $name=>$entry) {
             if ($rule === 'svc_running:'.$name) {
                 return 'Starts the '.$entry['label'].' service if it has stopped and is set to start automatically, and restarts it only if it does not come up. It never changes how the service starts and never stops another service. There is no automatic rollback. If '.$entry['symptom'].' does not recover, a technician must inspect the service.';

@@ -89,6 +89,14 @@ function westy_repair_authority(PDO $pdo, int $sid, array $automation, array $sc
         if (!mp_catalog_component_cleanup($rule, (string)$script['body']) || $automation['match_rule'] !== $rule
             || !$contract['ok'] || $contract['mode'] !== 'v2' || !westy_policy_allows($pdo, 'component_cleanup')) return false;
     }
+    $drive = mp_catalog_data_drive_letter($recipe['catalog_key']);
+    if ($drive !== null) {
+        $contract = mp_catalog_self_heal_contract($automation, $script);
+        if (!$contract['ok'] || $contract['mode'] !== 'v2' || $automation['match_rule'] !== $al['rule_key']
+            || $al['instance'] !== $drive.':' || $al['rule_key'] !== $al['metric_key'].':'.$al['instance']
+            || !mp_catalog_data_drive_cleanup($al['rule_key'], (string)$script['body'])
+            || !westy_policy_allows($pdo, 'temporary_cleanup')) return false;
+    }
     if(westy_policy_read($pdo)!==null){
         if(!$recipe)return false;
         // Only the current WindowsTemp-only catalog body/profile can enter the
@@ -527,6 +535,7 @@ function westy_repair_record_facts(PDO $pdo,array $w,array $r,array $e,string $s
         }
         if ($state==='failed' && $lineage && $source['delivered_at']!==null) {
             $failureNote=westy_repair_service_failure_note($source['rule_key'],$r,$source['status'],$e['exit_code']??null);
+            $failureNote.=westy_repair_data_drive_failure_note($source['rule_key'],$r,$source['status'],$e['exit_code']??null);
             if ($source['rule_key'] === 'custom_restart_overdue_days:Windows' && in_array($source['status'], ['done','error'], true)
                 && (string)($e['exit_code'] ?? '') === '1') {
                 $failureNote = ' Windows did not confirm scheduling the restart. Check whether a restart is still pending, someone is using the computer, or Windows is installing software.';
@@ -604,7 +613,8 @@ function westy_repair_reconcile(PDO $pdo, array $w): ?array
             if ($e['lineage_valid'] && $e['alert_status']==='resolved' && $e['job_status']==='done'
                 && ((westy_repair_recipe($e['rule_key'])['value_kind']??null)==='service'
                     || ($job && (mp_catalog_window_restart($e['rule_key'], $job['payload'])
-                        || mp_catalog_memory_helper($e['rule_key'], $job['payload']))))
+                        || mp_catalog_memory_helper($e['rule_key'], $job['payload'])
+                        || mp_catalog_data_drive_cleanup($e['rule_key'], $job['payload']))))
                 && westy_queue_item_for_session($pdo,(int)$w['session_id'])!==null) {
                 $serviceObservationRun=(int)$r['automation_run_id'];
             }

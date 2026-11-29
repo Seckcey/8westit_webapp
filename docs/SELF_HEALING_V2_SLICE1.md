@@ -25,9 +25,9 @@ zero as proof that the problem was fixed. It adds:
 - a seven-state outcome lifecycle; and
 - a passive verifier that converges outcomes even when the dispatch master switch is off.
 
-The built-in library contains 56 scripts. Nine repairs have v2 profiles for low-disk temp cleanup,
+The built-in library contains 61 scripts. Fourteen have v2 profiles for low-disk temp cleanup,
 Print Spooler recovery, Defender signature update, print queue clear, Windows Audio, Windows Search,
-overdue computer restart, component cleanup and Windows helper memory recovery.
+overdue computer restart, component cleanup, Windows helper memory recovery and Recycle Bin cleanup on drives D: through H:.
 BITS and Windows Update repair scripts remain available for manual, diagnosis-led use, but an idle stopped
 state alone is normal for those Manual/Trigger Start services and is not a self-healing signal. The catalog also
 includes one undo for a failed Spooler repair. There are 46 further entries for manual or scheduled use.
@@ -94,8 +94,27 @@ successful service repair after its alert resolves. Westy checks the current cas
 job again. Ordinary monitoring must show Running for the full window with no gap over two minutes.
 A verified Spooler repair resolves the case without escalating it. When the run used an approval
 card, that card must still be current. Its 15-minute lifetime can expire while Westy waits for the
-full recovery window. A resolved alert still blocks new device work. Disk cleanup and Defender
+full recovery window. A resolved alert still blocks new device work. C: temporary-file cleanup and Defender
 still fail their queue authority check after alert resolution.
+
+## Recycle Bin cleanup on data drives
+
+Each drive from D through H has one reviewed C1 recipe for its exact percentage-used and free-GB
+alerts. A case can set up a client-scoped v2 fix under the medium built-in scripts policy. It creates
+the fix off and enables it in a separate step at client level Auto. The case, its exact script and
+the temporary-cleanup permission are checked at dispatch and delivery. A device cleanup Stop blocks
+the recipe. At Propose, a technician receives a card describing the permanent removal.
+
+The workstation records drive capacity and the count and total header size of eligible pairs before
+cleanup. It requires a fixed NTFS data drive and at least 1 GB of items deleted more than 30 days
+ago. It preserves unpaired, malformed and young items, and leaves link targets untouched. The
+result reports removed and skipped pairs and the measured change in free space. There is no undo.
+Constrained Language Mode stops the repair before any files change, and Windows PowerShell versions older than 5.1 are unsupported.
+
+The profile allows one run per day with a 24-hour cooldown. Two failures in 24 hours open the
+circuit. The tenant cap is ten runs per hour and the last device reading must be within five
+minutes. Verification uses 15 minutes of healthy samples from the original drive and metric,
+with gaps of at most two minutes. Westy can verify the exact delivered job after its alert resolves.
 
 ## Current material and its execution effect
 

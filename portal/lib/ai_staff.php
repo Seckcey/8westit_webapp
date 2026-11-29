@@ -564,6 +564,12 @@ function ai_staff_execution_recipe(PDO $pdo,array $r,mixed $payload):?array
     if ($script['catalog_key'] === 'maint_memory_helper_restart') {
         return mp_catalog_memory_helper((string)$script['match_rule'], $payload) ? westy_repair_recipe('mem') : null;
     }
+    if (mp_catalog_data_drive_letter($script['catalog_key'] ?? '') !== null) {
+        // Percentage and free-GB alerts share the same bytes. Preserve the exact rule on the receipt.
+        $rule = (string)$script['match_rule'];
+        $recipe = westy_repair_recipe($rule);
+        return ($recipe['catalog_key'] ?? null) === $script['catalog_key'] && mp_catalog_data_drive_cleanup($rule,$payload) ? $recipe : null;
+    }
     foreach(westy_repair_recipes() as $recipe)if($recipe['catalog_key']===$script['catalog_key']){
         foreach(mp_builtin_script_catalog() as $entry)
             if($entry['key']===$recipe['catalog_key']&&hash_equals($entry['body'],$payload))return $recipe;

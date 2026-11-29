@@ -16,7 +16,7 @@ foreach(westy_repair_recipes() as $rule=>$recipe){
     foreach([null,NAN,INF,-1] as $bad) rr_check(!westy_repair_sample_healthy($recipe,'none',$bad),'missing or impossible value refused');
     rr_check(!westy_repair_sample_healthy($recipe,'critical',1),'breaching value refused');
 }
-rr_check(westy_repair_recipe('disk_pct:D:')===null && westy_repair_recipe('svc_running:BITS')===null,'unsupported symptom cannot select recipe');
+rr_check(westy_repair_recipe('disk_pct:I:')===null && westy_repair_recipe('svc_running:BITS')===null,'unsupported symptom cannot select recipe');
 $disk=westy_repair_recipe('disk_pct:C:'); $free=westy_repair_recipe('disk_free_gb:C:'); $defender=westy_repair_recipe('av_signature_age_days:Microsoft Defender Antivirus');
 $memory=westy_repair_recipe('mem');
 rr_check($memory['action_class']==='C1' && $memory['value_kind']==='mem_pct'

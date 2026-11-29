@@ -24,8 +24,9 @@ function automation_dispatch_candidate_scoped(int $aid, array $al, ?int $session
                 $pdo = $ctx['pdo'];
                 $a   = $ctx['subject'];                                       // locked current automation row
                 $id  = (int)$a['id'];
-                // These two catalog repairs need the case's C1 level, restart hours and capability checks.
-                if ($sessionId === null && mp_catalog_restart_service_name($ctx['script']['catalog_key'] ?? '') !== null)
+                // Service starts and data-drive cleanup require the case's C1 and capability checks.
+                if ($sessionId === null && (mp_catalog_restart_service_name($ctx['script']['catalog_key'] ?? '') !== null
+                    || mp_catalog_data_drive_letter($ctx['script']['catalog_key'] ?? '') !== null))
                     return ['ok'=>false,'reason'=>'safety_blocked'];
                 if ($sessionId === null && ($ctx['script']['catalog_key'] ?? '') === 'maint_memory_helper_restart')
                     return ['ok'=>false,'reason'=>'safety_blocked'];

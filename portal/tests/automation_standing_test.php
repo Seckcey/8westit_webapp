@@ -23,6 +23,11 @@ foreach ($catalog as $key => $entry) wa_check(mp_catalog_pin_ok($entry), 'body p
 
 $medium = ['tenant_id' => 1, 'enabled' => 1, 'max_risk' => 'medium', 'revision' => 6];
 $low = ['max_risk' => 'low'] + $medium;
+foreach (['d','e','f','g','h'] as $letter) {
+    $drive = standing_test_script($catalog['maint_recycle_cleanup_'.$letter]);
+    wa_check(automation_standing_covers_script($drive, $medium, $catalog)
+        && !automation_standing_covers_script($drive, $low, $catalog), 'medium policy required for drive '.$letter);
+}
 $off = ['enabled' => 0] + $medium;
 $entry = $catalog['fix_restart_spooler'];
 $script = standing_test_script($entry);
