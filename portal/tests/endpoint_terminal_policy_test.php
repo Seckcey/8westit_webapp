@@ -9,6 +9,7 @@ function terminal_reject(callable $run,string $name):void{try{$run();}catch(Inva
 terminal_check(endpoint_terminal_start_ms(100.0,102.5)===2500,'staff start records integer milliseconds through the deadline');
 try{endpoint_terminal_start_ms(100.0,102.5001);throw new RuntimeException('late start accepted');}
 catch(DesktopRefused $late){terminal_check($late->getMessage()==='terminal_start_late','a sub-millisecond overrun refuses a staff start');}
+terminal_check(endpoint_terminal_start_ms(100.0,103.0,false)===3000,'an in-process start can record three seconds without an HTTP deadline');
 $staff=['job_id'=>41,'origin_channel'=>'alert','state'=>'claimed','claimed_at'=>'2026-11-29 00:00:00','expires_at'=>'2026-11-29 00:03:00',
     'terminal_progress_json'=>null,'terminal_dispatched_at'=>null,'terminal_json'=>'{"authority_kind":"staff","execution_context":"system"}'];
 $at=strtotime('2026-11-29 00:00:00 UTC');

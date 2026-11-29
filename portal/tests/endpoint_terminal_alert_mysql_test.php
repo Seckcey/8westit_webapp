@@ -35,7 +35,7 @@ check($fallbackHistory()===$fallbackBefore,'legacy staff native start preserves 
 $native('shell_finish',$request+['result'=>['state'=>'completed','stdout'=>'synthetic current result','stderr'=>'','exit_code'=>0,'duration_ms'=>10,'truncated'=>false]]);
 check($p->query('SELECT status FROM jobs WHERE id='.$fallbackJob)->fetchColumn()==='done','legacy staff result remains bound to its new original job');
 $p->exec(file_get_contents(__DIR__.'/../db/migrations/endpoint_terminal_v2.sql'));
-$system=static fn(int $agent,string $op,array $data=[]):array=>endpoint_terminal_agent($p,['tenant_id'=>1,'id'=>$agent],['contract'=>ENDPOINT_TERMINAL_CONTRACT,'operation'=>$op,'data'=>$data]);
+$system=static fn(int $agent,string $op,array $data=[],?callable $clock=null):array=>endpoint_terminal_agent($p,['tenant_id'=>1,'id'=>$agent],['contract'=>ENDPOINT_TERMINAL_CONTRACT,'operation'=>$op,'data'=>$data],clock:$clock);
 $resetV2=static function()use($p,$system):void{
     foreach($p->query('SELECT payload_id FROM endpoint_shell_actions')->fetchAll(PDO::FETCH_COLUMN) as $id)try{desktop_transient_forget($id);}catch(Throwable){}
     $p->exec('DELETE FROM endpoint_shell_actions');$p->exec('DELETE FROM endpoint_shell_preferences');queue_reset();alert_feed();
@@ -57,9 +57,9 @@ $propose=static function(string $script,string $decision='ordinary',?callable $d
         };
     };
 };
-$finish=static function(int $agent,array $claim,int $exit=0)use($system):void{
+$finish=static function(int $agent,array $claim,int $exit=0,?callable $clock=null)use($system):void{
     $identity=['action_id'=>json_decode($claim['payload_json'],true)['action_id'],'fingerprint'=>$claim['fingerprint']];
-    $system($agent,'terminal_start',$identity+['approved'=>false]);
+    $system($agent,'terminal_start',$identity+['approved'=>false],$clock);
     $system($agent,'terminal_progress',$identity+['progress'=>$identity+['state'=>'completed','sequence'=>1,'input_sequence'=>0,'exit_code'=>$exit,'stdout'=>'actual synthetic endpoint result','stderr'=>'','duration_ms'=>10,'truncated'=>false]]);
 };
 if(defined('WESTY_S0_TEST_BOOTSTRAP'))return;
@@ -71,7 +71,7 @@ foreach(['queued','claimed','late_start'] as $pending){
     tenant_query($p,"UPDATE endpoint_shell_actions SET $date=UTC_TIMESTAMP()-INTERVAL 21 SECOND WHERE tenant_id=? AND action_id=?",[1,$pendingRow['action_id']]);
     if($pending==='late_start'){
         $reply=endpoint_terminal_agent($p,['tenant_id'=>1,'id'=>3],['contract'=>ENDPOINT_TERMINAL_CONTRACT,'operation'=>'terminal_start',
-            'data'=>['action_id'=>$pendingRow['action_id'],'fingerprint'=>$pendingClaim['fingerprint'],'approved'=>false]],microtime(true)-3);
+            'data'=>['action_id'=>$pendingRow['action_id'],'fingerprint'=>$pendingClaim['fingerprint'],'approved'=>false]],100.0,static fn():float=>103.0);
         check($reply['state']==='cancelled'&&endpoint_shell_alert_for_job($p,3,(int)$pendingRow['job_id'])['state']==='cancelled',
             'the late caller commits the not-started outcome without waiting for pruning');
     }
@@ -95,7 +95,7 @@ check(!isset($system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tt
 $timeoutBefore=(int)$p->query('SELECT @@SESSION.innodb_lock_wait_timeout')->fetchColumn();
 $startInput=['contract'=>ENDPOINT_TERMINAL_CONTRACT,'operation'=>'terminal_start','data'=>[
     'action_id'=>$row['action_id'],'fingerprint'=>$claim['fingerprint'],'approved'=>false]];
-try{endpoint_terminal_agent($p,['tenant_id'=>1,'id'=>3],$startInput,microtime(true)-3);throw new RuntimeException('late staff start accepted');}
+try{endpoint_terminal_agent($p,['tenant_id'=>1,'id'=>3],$startInput,100.0,static fn():float=>103.0);throw new RuntimeException('late staff start accepted');}
 catch(DesktopRefused $late){check($late->getMessage()==='terminal_start_late','late staff start refuses at the agent entry point');}
 $ticks=0;$clock=static function()use(&$ticks):float{return ++$ticks===3?102.501:102.4;};
 try{endpoint_terminal_agent($p,['tenant_id'=>1,'id'=>3],$startInput,100.0,$clock);throw new RuntimeException('late commit accepted');}
@@ -105,8 +105,10 @@ check($lateRow['state']==='claimed'&&$lateRow['terminal_dispatched_at']===null
     &&(int)$p->query('SELECT @@SESSION.innodb_lock_wait_timeout')->fetchColumn()===$timeoutBefore
     &&(int)tenant_query($p,"SELECT COUNT(*) FROM desktop_interactive_events WHERE tenant_id=? AND action_id=? AND event='terminal_started'",[1,$row['action_id']])->fetchColumn()===0,
     'late start leaves the claim and connection timeout intact, with no start event');
-$finish(3,$claim);$actual=$p->query('SELECT * FROM jobs WHERE id='.$job)->fetch();
+$ticks=0;$slowClock=static function()use(&$ticks):float{return $ticks++===0?100.0:103.0;};
+$finish(3,$claim,clock:$slowClock);$actual=$p->query('SELECT * FROM jobs WHERE id='.$job)->fetch();
 check(is_int(endpoint_terminal_metadata(endpoint_shell_alert_for_job($p,3,$job))['start_ms']??null),'successful staff start retains its server duration');
+check(endpoint_terminal_metadata(endpoint_shell_alert_for_job($p,3,$job))['start_ms']===3000,'without an HTTP request start a slow staff delivery commits and records its full duration');
 check($actual['status']==='done'&&(int)$actual['exit_code']===0&&str_contains($actual['output'],'actual synthetic'),'v2 completion settles the original job from endpoint evidence');
 $GLOBALS['queue_provider_reply']=['ok'=>true,'data'=>['hypothesis'=>'','explanation'=>'','probe_script'=>null,'done'=>true,'report'=>'Changes completed. Fresh monitoring must verify recovery.']];westy_queue_tick($p);
 check(queue_item($q)['status']==='active','v2 command success and model report alone never close an alert');
@@ -234,6 +236,17 @@ function fixture_http_workflow_receiver(string $body):array{
 PHP;
 file_put_contents($root.'/lib/westy_workflow.php',$workflow);
 file_put_contents($root.'/http-workflow.json','{"state":"working"}');
+// The HTTP route supplies the real SAPI arrival time. Only elapsed Start time is synthetic.
+$terminal=file_get_contents($root.'/lib/endpoint_terminal.php');
+$terminal=str_replace('function endpoint_terminal_agent(', 'function fixture_timed_terminal_agent(', $terminal);
+$terminal.=<<<'PHP'
+
+function endpoint_terminal_agent(PDO $pdo,array $agent,array $input,?float $requestAt=null):array{
+    $now=$_SERVER['REQUEST_TIME_FLOAT']+(is_file(__DIR__.'/../http-start-late')?3.0:0.125);
+    return fixture_timed_terminal_agent($pdo,$agent,$input,$requestAt,static fn():float=>$now);
+}
+PHP;
+file_put_contents($root.'/lib/endpoint_terminal.php',$terminal);
 $socket=stream_socket_server('tcp://127.0.0.1:0',$errno,$error);
 if($socket===false)throw new RuntimeException('Could not reserve the synthetic HTTP port.');
 $address=stream_socket_get_name($socket,false);fclose($socket);
@@ -245,7 +258,8 @@ if(!is_resource($server))throw new RuntimeException('Could not start the synthet
 fclose($httpPipes[0]);
 $http=static function(string $operation,array $data,?string $credential=null)use($address,$token):array{
     $curl=curl_init('http://'.$address.'/api/endpoint_terminal.php');
-    curl_setopt_array($curl,[CURLOPT_POST=>true,CURLOPT_RETURNTRANSFER=>true,CURLOPT_CONNECTTIMEOUT=>1,CURLOPT_TIMEOUT=>5,
+    // This timeout catches a hung fixture server. The injected clock exercises the agent's deadline.
+    curl_setopt_array($curl,[CURLOPT_POST=>true,CURLOPT_RETURNTRANSFER=>true,CURLOPT_CONNECTTIMEOUT=>1,CURLOPT_TIMEOUT=>$operation==='terminal_start'?30:5,
         CURLOPT_HTTPHEADER=>['Content-Type: application/json','Authorization: Bearer '.($credential??$token)],
         CURLOPT_POSTFIELDS=>json_encode(['contract'=>ENDPOINT_TERMINAL_CONTRACT,'operation'=>$operation,'data'=>$data],JSON_THROW_ON_ERROR)]);
     $raw=curl_exec($curl);$status=(int)curl_getinfo($curl,CURLINFO_RESPONSE_CODE);$error=curl_error($curl);curl_close($curl);
@@ -276,6 +290,7 @@ try{
     file_put_contents($root.'/http-id-reads','');
     $reply=$http('terminal_start',$identity+['approved'=>false]);
     check($reply['status']===200&&($reply['body']['state']??null)==='running','cold HTTP start revalidates and dispatches once');
+    check(endpoint_terminal_metadata(endpoint_shell_alert_for_job($p,3,$job))['start_ms']===125,'HTTP Start records elapsed time from the SAPI arrival');
     check(file($root.'/http-id-reads',FILE_IGNORE_NEW_LINES)===['base'],'one staff HTTP start obtains a fresh base ID status exactly once');
     check($p->query('SELECT delivered_at FROM repair_executions WHERE job_id='.$job)->fetchColumn()!==null,'HTTP start records original execution delivery');
     check($http('terminal_start',$identity+['approved'=>false])['status']!==200,'duplicate HTTP start is refused');

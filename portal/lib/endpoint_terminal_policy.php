@@ -6,10 +6,10 @@ const ENDPOINT_TERMINAL_CONTRACT='westy-terminal-v2';
 const ENDPOINT_TERMINAL_RUNTIME='codex-exec-server-0.160.1-windows-x64';
 const ENDPOINT_TERMINAL_OUTPUT_LIMIT=65536;
 
-function endpoint_terminal_start_ms(float $requestAt,float $now):int
+function endpoint_terminal_start_ms(float $startedAt,float $now,bool $enforceDeadline=true):int
 {
-    $elapsed=max(0.0,$now-$requestAt);
-    if($elapsed>2.5)throw new DesktopRefused('terminal_start_late');
+    $elapsed=max(0.0,$now-$startedAt);
+    if($enforceDeadline&&$elapsed>2.5)throw new DesktopRefused('terminal_start_late');
     return (int)floor($elapsed*1000);
 }
 

@@ -590,9 +590,13 @@ function endpoint_terminal_agent(PDO $pdo,array $authenticatedAgent,array $input
 {
     if(!desktop_keys($input,['contract','operation','data'])||$input['contract']!==ENDPOINT_TERMINAL_CONTRACT
         ||!is_string($input['operation'])||!is_array($input['data']))throw new DesktopRefused('invalid_request',400);
-    $clock??=static fn():float=>microtime(true);
-    $requestAt??=PHP_SAPI==='cli'?$clock():($_SERVER['REQUEST_TIME_FLOAT']??$clock());
-    $startMs=static fn():int=>endpoint_terminal_start_ms($requestAt,$clock());
+    $startMs=null;
+    if($input['operation']==='terminal_start'){
+        $clock??=static fn():float=>microtime(true);
+        // Only the HTTP entry point has the agent's request arrival. Internal callers still record duration.
+        $startedAt=$requestAt??$clock();
+        $startMs=static fn():int=>endpoint_terminal_start_ms($startedAt,$clock(),$requestAt!==null);
+    }
     $retireAfterCommit=[];$oldWait=null;
     if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'){
         $oldWait=(int)$pdo->query('SELECT @@SESSION.innodb_lock_wait_timeout')->fetchColumn();
