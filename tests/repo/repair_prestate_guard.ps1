@@ -28,11 +28,11 @@ function Test-RecipeBody([string]$body) {
     # These five complete scripts use handle-relative NTFS reads for the binary Recycle Bin
     # headers. Never admit interop or arbitrary file operations to the shared prefix rules.
     if ($hex -cin @(
-        'cf42f98421387393e31d6736cfc255b266936f277e0238dd332b73d0cfbe0c17', # maint_recycle_cleanup_d
-        '92e4c30f34a4ca91dbcdb30d4a95d0209f3810e8ee605575529a79c302701fce', # maint_recycle_cleanup_e
-        'abf3429150bb9e2d96dba2b8a87ed50a27f6361fa962a8a6dc23fae017af3c69', # maint_recycle_cleanup_f
-        'ae8fe11d0897eec2e29ef739e8740e073e19bd1bddc1e8c13f7b2e26181b5a52', # maint_recycle_cleanup_g
-        'cf38bf365e09bffd25d88f92ae4aa90932a9b9c8908e0560db96a2a71e2bed7d' # maint_recycle_cleanup_h
+        'eeb8b6ddccbaf5d1f4d772c5b7cfd5cbf720a55defd031a481eb275bb017815f', # maint_recycle_cleanup_d
+        '1c4e589d170f8ea0d640e8483ae5c2f5adb8cbadcb1ef85241f1ba7528b6ed80', # maint_recycle_cleanup_e
+        '1ccd7257244f7551f9e048773c6f9a63136d009631a41e05d8f81709b1873d28', # maint_recycle_cleanup_f
+        '47b89b69a1b9b644cc457587a09e60495ef9b9ab56662c91a3bc863e784b582e', # maint_recycle_cleanup_g
+        '7628202c5de498616810585df4cb564b384b8c685300fe337fe3ba6df8cb9bb8' # maint_recycle_cleanup_h
     )) { return $true }
     $lines = @($body -split '\r?\n')
     $position = [Array]::IndexOf($lines,$marker)

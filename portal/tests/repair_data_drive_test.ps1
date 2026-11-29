@@ -50,6 +50,23 @@ function Get-CimInstance($ClassName,$Filter,$Property,$OperationTimeoutSec,$Erro
         FileSystem=$(if ($mode -eq 'fat') {'FAT32'} else {'NTFS'}); FreeSpace=$free; Size=$diskSize}
 }
 function Get-Date {
+    if ($mode -eq 'incoming' -and [IO.File]::Exists($arrivals[0].Source) -and [IO.Directory]::GetFiles($sharedTree).Count -eq 1) {
+        # One real child is gone and the next child is about to be removed with the SID still open.
+        foreach ($arrival in $arrivals) {
+            [IO.File]::Move($arrival.Source,$arrival.Target)
+            [IO.File]::WriteAllText($arrival.Created,'created during cleanup')
+        }
+        # The exclusive open on $I pins its ancestors for this pair, independent of directory sharing.
+        foreach ($ancestor in $userFolder,$bin) {
+            try { [IO.Directory]::Move($ancestor,(Join-Path $outside 'moved-while-removing')) }
+            catch {
+                if (($_.Exception.GetBaseException().HResult -band 65535) -notin 5,32) { throw }
+                $pinnedAncestors.Value++
+                continue
+            }
+            throw 'NTFS allowed an ancestor of the open candidate to move.'
+        }
+    }
     if ($mode -eq 'deadline' -and (!([IO.File]::Exists((Join-Path $userFolder '$Ione'))) -or !([IO.File]::Exists((Join-Path $userFolder '$Itwo'))))) {
         return $clock.AddSeconds(210)
     }
@@ -100,7 +117,12 @@ function Reset-Bin {
     if ([IO.Directory]::Exists($bin) -or [IO.File]::Exists($bin)) { Remove-FixtureEntry $bin }
     New-Folder $userFolder
 }
-function Test-Result([string]$label,[int]$items,[long]$bytes,[string]$outcome,[string[]]$removed=@(),[int]$skipped=0) {
+function Move-ScannedFolder {
+    [IO.Directory]::Move($originalParent,$relocatedParent)
+    New-Folder $userFolder
+    New-Pair 'same'
+}
+function Test-Result([string]$label,[int]$items,[long]$bytes,[string]$outcome,[string[]]$removed=@(),[int]$skipped=0,[string[]]$added=@()) {
     $before = @(Get-Tree $fixture | Sort-Object)
     $diskReads = [ref]0
     $lines = @( & $scriptFile 2>&1 | ForEach-Object {
@@ -117,6 +139,7 @@ function Test-Result([string]$label,[int]$items,[long]$bytes,[string]$outcome,[s
             [IO.Directory]::Move($link,$data)
             [IO.Directory]::Move($hold,$link)
         }
+        if ($mode -eq 'relocateBin' -and $_.StartsWith('MP-PRESTATE-V1 ')) { Move-ScannedFolder }
         $_
     })
     $code = $LASTEXITCODE
@@ -128,6 +151,7 @@ function Test-Result([string]$label,[int]$items,[long]$bytes,[string]$outcome,[s
     }
     $removedRelative = @($removed | ForEach-Object { $_.Substring($fixture.Length+1) })
     $wantTree = @($before | Where-Object { $_ -cnotin $removedRelative })
+    if ($added.Count) { $wantTree = @($wantTree + @($added | ForEach-Object { $_.Substring($fixture.Length+1) }) | Sort-Object) }
     if (($wantTree -join '|') -cne ($after -join '|') -or [IO.File]::ReadAllText((Join-Path $outside 'keep.txt')) -cne 'outside contents') {
         throw "Unexpected surviving files in $label."
     }
@@ -167,8 +191,8 @@ try {
     if ($PrefixOnly) {
         $prefix = [regex]::Match($body,"(?ms)\A.*?^'MP-PRESTATE-V1 [^\r\n]+").Value
         if (!$prefix) { throw 'Missing pre-state marker.' }
-        # The normal suffix releases the root handle. Release it here when running just the prefix.
-        [IO.File]::WriteAllText($scriptFile, $prefix + [char]10 + '$binHandle.Dispose()' + [char]10 + 'exit 0')
+        # The normal suffix releases both directory handles. Do the same for the isolated prefix.
+        [IO.File]::WriteAllText($scriptFile, $prefix + [char]10 + '$binHandle.Dispose(); $driveHandle.Dispose()' + [char]10 + 'exit 0')
         Reset-Bin; New-Pair 'old'
         Test-Result 'exact executable prefix' 1 1GB prefix
         return
@@ -184,6 +208,68 @@ try {
     New-Canary $readOnly; [IO.File]::SetAttributes($readOnly,[IO.FileAttributes]::ReadOnly)
     $gone = @((Join-Path $userFolder '$Iold'),(Join-Path $userFolder '$Rold'),(Join-Path $otherUser '$Itree'),$tree,$nested,$readOnly)
     Test-Result 'old file and nested folder, both SID formats' 2 2GB success $gone
+
+    Reset-Bin; New-Pair 'busy' -Tree
+    $sharedTree = Join-Path $userFolder '$Rbusy'
+    $first = Join-Path $sharedTree 'first'; $second = Join-Path $sharedTree 'second'
+    New-Canary $first; New-Canary $second
+    $arrivals = foreach ($directory in $userFolder,$bin) {
+        $sourceFile = Join-Path $outside ([IO.Path]::GetFileName($directory)+'-incoming')
+        New-Canary $sourceFile
+        [pscustomobject]@{Source=$sourceFile; Target=(Join-Path $directory 'incoming'); Created=(Join-Path $directory 'created')}
+    }
+    $pinnedAncestors = [ref]0
+    $mode = 'incoming'
+    $gone = @($sharedTree,$first,$second,(Join-Path $userFolder '$Ibusy')) + $arrivals.Source
+    Test-Result 'rename into and create in both shared directories during removal' 1 1GB success $gone 0 ($arrivals.Target + $arrivals.Created)
+    if ($pinnedAncestors.Value -ne 2) { throw 'Both ancestor renames must have been checked during removal.' }
+    foreach ($arrival in $arrivals) {
+        if ([IO.File]::ReadAllText($arrival.Target) -cne 'outside contents' -or [IO.File]::ReadAllText($arrival.Created) -cne 'created during cleanup') { throw 'Incoming contents changed.' }
+    }
+    $mode = 'normal'
+
+    # Hold an independent listing/write/delete handle in the test process and share all three rights.
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+public static class RecycleDirectoryFixture {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    public static extern SafeFileHandle CreateFileW(string path, uint access, uint share,
+        IntPtr security, uint disposition, uint flags, IntPtr template);
+}
+'@
+    foreach ($watched in $userFolder,$bin) {
+        Reset-Bin; New-Pair 'watched'
+        $watch = [RecycleDirectoryFixture]::CreateFileW($watched,0x10003,7,[IntPtr]::Zero,3,0x02200000,[IntPtr]::Zero)
+        if ($watch.IsInvalid) { throw [ComponentModel.Win32Exception]::new([Runtime.InteropServices.Marshal]::GetLastWin32Error()) }
+        try {
+            Test-Result 'another application holds this directory for the whole cleanup' 1 1GB success @((Join-Path $userFolder '$Iwatched'),(Join-Path $userFolder '$Rwatched'))
+        } finally { $watch.Dispose() }
+    }
+
+    foreach ($mode in 'relocateBin','relocateSid') {
+        Reset-Bin; New-Pair 'same'
+        $relocatedParent = Join-Path $outside $mode
+        $added = @($relocatedParent)
+        $breakpoint = $null
+        if ($mode -eq 'relocateBin') {
+            $originalParent = $bin
+            $relocatedSid = Join-Path $relocatedParent ([IO.Path]::GetFileName($userFolder))
+            $added += $relocatedSid
+        } else {
+            $originalParent = $userFolder
+            $relocatedSid = $relocatedParent
+            # Move the actual open SID after its first ID check, just before the metadata open.
+            $line = @(Select-String -LiteralPath $scriptFile -SimpleMatch '$info = Open-Entry $folder $pair.Info.Name 0x10001')
+            if ($line.Count -ne 1) { throw 'Cannot locate the candidate metadata open.' }
+            $breakpoint = Set-PSBreakpoint -Script $scriptFile -Line $line[0].LineNumber -Action { Move-ScannedFolder }
+        }
+        $added += (Join-Path $relocatedSid '$Isame'),(Join-Path $relocatedSid '$Rsame')
+        try { Test-Result $mode 1 1GB locked -added $added }
+        finally { if ($breakpoint) { Remove-PSBreakpoint -Breakpoint $breakpoint } }
+    }
+    $mode = 'normal'
 
     foreach ($linkKind in 'Junction','HardLink') {
         Reset-Bin; New-Pair 'links' -Tree

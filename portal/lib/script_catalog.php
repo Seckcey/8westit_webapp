@@ -160,6 +160,7 @@ $started = (Get-Date).ToUniversalTime()
 $cutoff = $started.AddHours(-720).ToFileTimeUtc()
 $drive = '__DRIVE__:'
 $root = '__DRIVE__:\$RECYCLE.BIN'
+$binName = [IO.Path]::GetFileName($root)
 
 function Read-Disk {
     $disk = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='__DRIVE__:'" -OperationTimeoutSec 8 -ErrorAction Stop
@@ -169,9 +170,8 @@ function Read-Disk {
     $disk
 }
 
-# NTFS opens each single name relative to its already-open parent. Inspection, enumeration and
-# unlinking use those handles. No directory in use can be renamed (no delete sharing), and
-# FILE_OPEN_REPARSE_POINT opens the link itself. A path check followed by Delete(path) cannot do this.
+# Below the drive root, NTFS opens each single name relative to its parent handle and opens
+# reparse points themselves. Only the candidate metadata and removal targets deny write/delete sharing.
 # Bind these file and volume APIs in memory. Windows PowerShell's Add-Type compiler writes temp files.
 function Get-FileApi {
     $assemblyName = [Reflection.AssemblyName]::new('RecycleFileApi')
@@ -195,15 +195,19 @@ function Get-FileApi {
     }
     $type.CreateType()
 }
-function Open-Entry($parent,[string]$name,[int]$access,[switch]$AllowMissing) {
+function Open-Entry($parent,[string]$name,[int]$access,[switch]$AllowMissing,[switch]$SharedFolder) {
     $word = [IntPtr]::Size
     $attributes = [IntPtr[]]::new(6) # OBJECT_ATTRIBUTES, pointer-aligned on both architectures.
     $attributes[0] = [IntPtr](6*$word)
     if ($null -ne $parent) {
         if (!$name -or $name -in '.','..' -or $name.IndexOfAny([char[]]'\/:') -ge 0 -or $name.Contains([char]0)) { throw 'Invalid child name.' }
         $attributes[1] = $parent.DangerousGetHandle()
-    } elseif ($name -ceq ('\DosDevices\'+$root)) {
-        $attributes[3] = [IntPtr]64 # The system Recycle Bin name is case insensitive.
+        if ($parent -eq $driveHandle) {
+            if ($name -cne $binName) { throw 'Invalid Recycle Bin name.' }
+            $attributes[3] = [IntPtr]64 # Only the fixed Recycle Bin name is opened case-insensitively.
+        }
+    } elseif ($name -ceq ('\DosDevices\'+$drive+'\')) {
+        $attributes[3] = [IntPtr]64
     } else { throw 'Invalid root.' }
     $chars = [Runtime.InteropServices.Marshal]::StringToHGlobalUni($name)
     $unicode = [Runtime.InteropServices.Marshal]::AllocHGlobal(2*$word)
@@ -213,8 +217,9 @@ function Open-Entry($parent,[string]$name,[int]$access,[switch]$AllowMissing) {
         [Runtime.InteropServices.Marshal]::WriteIntPtr($unicode,$word,$chars)
         $attributes[2] = $unicode
         $raw = [IntPtr]::Zero
-        # SYNCHRONIZE, READ_ATTRIBUTES; share read only; open reparse point, backup intent, synchronous.
-        $status = $api::NtOpenFile([ref]$raw,(0x100080 -bor $access),$attributes,$ioStatus,1,0x204020)
+        # Give readers of the bin and SID directories normal read/write/delete sharing.
+        $sharing = if ($SharedFolder) { 7 } else { 1 }
+        $status = $api::NtOpenFile([ref]$raw,(0x100080 -bor $access),$attributes,$ioStatus,$sharing,0x204020)
         if ($AllowMissing -and $status -in -1073741772,-1073741809) { return $null }
         if ($status -ne 0) { throw 'Entry could not be opened.' }
         [Microsoft.Win32.SafeHandles.SafeFileHandle]::new($raw,$true)
@@ -234,6 +239,18 @@ function Test-Directory($handle) {
 }
 function Test-Identity($handle,[long]$id) {
     [BitConverter]::ToInt64((Read-Info $handle 6 8),0) -eq $id
+}
+function Confirm-PairParent($sid) {
+    # The opened $I denies delete sharing. NTFS prevents moving its ancestors while it is open.
+    # Reopen both names from the drive root because a shared parent could have moved before the $I open.
+    $currentBin = Open-Entry $driveHandle $binName 1 -SharedFolder
+    try {
+        if (!(Test-Directory $currentBin) -or !(Test-Identity $currentBin $binId)) { throw 'Recycle Bin changed.' }
+        $currentSid = Open-Entry $currentBin $sid.Name 1 -SharedFolder
+        try {
+            if (!(Test-Directory $currentSid) -or !(Test-Identity $currentSid $sid.Id)) { throw 'User folder changed.' }
+        } finally { $currentSid.Dispose() }
+    } finally { $currentBin.Dispose() }
 }
 function Read-Children($directory) {
     # FILE_ID_BOTH_DIR_INFORMATION supplies actual names (including locked files) and NTFS file IDs.
@@ -278,7 +295,7 @@ function Find-Pairs($binHandle) {
         try {
             if ([Security.Principal.SecurityIdentifier]::new($sid.Name).Value -cne $sid.Name) { continue }
         } catch { continue }
-        try { $folder = Open-Entry $binHandle $sid.Name 1 } catch { continue }
+        try { $folder = Open-Entry $binHandle $sid.Name 1 -SharedFolder } catch { continue }
         try {
             if (!(Test-Directory $folder) -or !(Test-Identity $folder $sid.Id)) { continue }
             $entries = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
@@ -292,6 +309,7 @@ function Find-Pairs($binHandle) {
                     $info = Open-Entry $folder $entry.Name 1
                     try {
                         if (!(Test-Identity $info $entry.Id)) { continue }
+                        Confirm-PairParent $sid
                         $header = Read-Header $info
                     } finally { $info.Dispose() }
                 } catch { continue }
@@ -302,6 +320,7 @@ function Find-Pairs($binHandle) {
         } finally { $folder.Dispose() }
     }
 }
+$driveHandle = $null
 $binHandle = $null
 try {
     if (!$env:SystemDrive -or $env:SystemDrive -eq $drive) { throw 'System drive.' }
@@ -311,8 +330,11 @@ try {
     $api = Get-FileApi
     $zero = [IntPtr]::Zero
     $ioStatus = [IntPtr[]]::new(2)
-    $binHandle = Open-Entry $null ('\DosDevices\'+$root) 1
+    $driveHandle = Open-Entry $null ('\DosDevices\'+$drive+'\') 0 -SharedFolder
+    if (!(Test-Directory $driveHandle)) { throw 'Invalid drive root.' }
+    $binHandle = Open-Entry $driveHandle $binName 1 -SharedFolder
     if (!(Test-Directory $binHandle)) { throw 'Invalid Recycle Bin.' }
+    $binId = [BitConverter]::ToInt64((Read-Info $binHandle 6 8),0)
     $pairs = @(Find-Pairs $binHandle)
     $bytes = 0L
     foreach ($pair in $pairs) {
@@ -323,6 +345,7 @@ try {
         candidate_items=$pairs.Count; candidate_bytes=$bytes; workstation=($product -eq 1)}
 } catch {
     if ($null -ne $binHandle) { $binHandle.Dispose() }
+    if ($null -ne $driveHandle) { $driveHandle.Dispose() }
     'The drive or its Recycle Bin could not be checked. Nothing was changed.'
     exit 1
 }
@@ -364,12 +387,13 @@ try {
     foreach ($pair in $pairs) {
         if (Test-Deadline) { break }
         try {
-            $folder = Open-Entry $binHandle $pair.Sid.Name 1
+            $folder = Open-Entry $binHandle $pair.Sid.Name 1 -SharedFolder
             try {
                 if (!(Test-Directory $folder) -or !(Test-Identity $folder $pair.Sid.Id)) { continue }
                 $info = Open-Entry $folder $pair.Info.Name 0x10001
                 try {
                     if (!(Test-Identity $info $pair.Info.Id)) { continue }
+                    Confirm-PairParent $pair.Sid
                     $current = Read-Header $info
                     if ($null -eq $current -or $current.Size -ne $pair.Header.Size -or $current.Deleted -ne $pair.Header.Deleted -or
                         $current.Written -ne $pair.Header.Written -or $current.Version -ne $pair.Header.Version) { continue }
@@ -392,7 +416,7 @@ try {
             try { $freeAfter = Read-VolumeFree $binHandle } catch { } # Keep the last measured value.
         }
     }
-} finally { $binHandle.Dispose() }
+} finally { $binHandle.Dispose(); $driveHandle.Dispose() }
 if (!$removed) { 'No Recycle Bin item on drive __DRIVE__: could be removed.'; exit 1 }
 'Old Recycle Bin items removed from drive __DRIVE__:.'
 'Items removed: {0}' -f $removed

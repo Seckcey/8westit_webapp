@@ -79,6 +79,7 @@ The workstation records drive capacity and the count and total header size of el
 cleanup. It requires a fixed NTFS data drive and at least 1 GB of items deleted more than 30 days
 ago. It preserves unpaired, malformed and young items, and leaves link targets untouched. The
 result reports removed and skipped pairs and the measured change in free space. There is no undo.
+Constrained Language Mode stops the repair before any files change, and Windows PowerShell versions older than 5.1 are unsupported.
 
 The profile allows one run per day with a 24-hour cooldown. Two failures in 24 hours open the
 circuit. The tenant cap is ten runs per hour and the last device reading must be within five

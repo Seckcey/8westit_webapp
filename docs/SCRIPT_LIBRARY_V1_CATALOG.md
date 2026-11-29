@@ -81,6 +81,7 @@ type and dependent services alone. Both use the Spooler profile's limits.
 D through H. It checks a fixed NTFS data drive on a workstation. Both the recorded deletion time
 and the metadata file must be older than 30 days. Cleanup starts at 1 GB of eligible items, takes
 each item from its original Recycle Bin folder and leaves link targets alone. Removal is permanent.
+Windows PowerShell versions before 5.1 are unsupported, and Constrained Language Mode stops the script before it changes any files.
 
 The high-risk **Maintenance — Clear print queue**
 (`maint_clear_print_queue`) permanently discards everyone's pending jobs on that computer. People must print
