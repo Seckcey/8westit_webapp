@@ -88,6 +88,7 @@ jobs:
           php portal/tests/help_drift_test.php
           php portal/tests/immutable_delivery_test.php
           php portal/tests/sql_file_test.php
+          php portal/tests/westy_autonomy_requires_test.php
           php portal/tests/cron_heartbeat_test.php
           php portal/tests/automation_alert_age_test.php
           php portal/tests/bitdefender_deploy_test.php
