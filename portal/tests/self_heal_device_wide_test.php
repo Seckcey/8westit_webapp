@@ -199,7 +199,7 @@ dw_check(!self_healing_v2_profile_bind(7,$entry,' mem ',$probe)['ok'],'only the 
 if (in_array('--parse-prestates',$argv,true)) {
     $count=0;
     $rule=$argv[2]??'mem';
-    $expected=['mem'=>34,'cpu'=>51];
+    $expected=['mem'=>34,'cpu'=>54];
     dw_check(isset($expected[$rule]),'known PowerShell fixture');
     while (($line=fgets(STDIN))!==false) {
         $parsed=westy_repair_prestate_parse(westy_repair_recipe($rule),$rule,$line);

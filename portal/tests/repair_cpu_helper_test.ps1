@@ -88,6 +88,24 @@ function Stop-Process($InputObject,[switch]$Force,[switch]$Confirm,$ErrorAction)
 function Restart-Service { throw 'Service action outside its worker.' }
 $workerFixtures={
     $fixture=$env:MP_CPU_TEST_SERVICE | ConvertFrom-Json
+    if ($fixture.workerDeadline) {
+        $testClock=[pscustomobject]@{Elapsed=[timespan]::Zero}
+        $testClock | Add-Member ScriptMethod Start { [Console]::Error.WriteLine('clock_started') }
+        function New-Object($TypeName) {
+            if ($TypeName -cne 'Diagnostics.Stopwatch') { throw 'Unexpected worker clock.' }
+            return $testClock
+        }
+        function Start-Sleep($Milliseconds) {
+            if ($Milliseconds -ne 250) { throw 'Unexpected polling interval.' }
+            $seconds=switch ($testClock.Elapsed.TotalSeconds) {
+                0 { 149 }
+                149 { 150 }
+                default { throw 'Worker continued polling beyond 150 seconds.' }
+            }
+            $testClock.Elapsed=[timespan]::FromSeconds($seconds)
+            [Console]::Error.WriteLine('elapsed_'+$seconds)
+        }
+    }
     function Get-CimInstance($ClassName,$Filter,$Property,$OperationTimeoutSec,$ErrorAction) {
         if ($ClassName -cne 'Win32_Service' -or $Filter -cne 'Name=''WSearch''') { throw 'Unexpected query.' }
         [Console]::Error.WriteLine('service_read')
@@ -99,11 +117,15 @@ $workerFixtures={
         if ($fixture.cleanupFailure -eq 'kill') { [void][Console]::ReadLine() }
         elseif ($fixture.timeout -eq 'restart') { [Threading.Thread]::Sleep(30000) }
         if ($fixture.failure) { throw 'Private service error.' }
+        if ($fixture.pipeLoad) {
+            [Console]::Error.WriteLine('private stderr '+('e'*262144))
+            if ($fixture.pipeLoad -eq 'both') { [Console]::Out.WriteLine('private stdout '+('o'*262144)) }
+        }
         $controller=[pscustomobject]@{Status='StartPending';Refreshes=0}
         $controller | Add-Member ScriptMethod Refresh {
             if ($fixture.timeout -eq 'status') { [Threading.Thread]::Sleep(30000) }
             $this.Refreshes++
-            if ($this.Refreshes -eq 2) { $this.Status='Running' }
+            if (!$fixture.workerDeadline -and $this.Refreshes -eq 2) { $this.Status='Running' }
         }
         $controller
     }
@@ -142,11 +164,31 @@ function New-FixtureWorker {
                 owner=if ($f.ContainsKey('laterPid')) { $f.laterPid } else { $f.owner }
                 mode=if ($f.laterMode) { $f.laterMode } else { $f.mode }
                 timeout=$f.timeout;failure=$f.restartError;cleanupFailure=$f.cleanupFailure
+                workerDeadline=$f.workerDeadline;pipeLoad=$f.pipeLoad
             } | ConvertTo-Json -Compress
         }
         $ok=$this.Native.Start()
-        $this.StandardOutput=$this.Native.StandardOutput
+        $reader=[pscustomobject]@{Native=$this.Native.StandardOutput}
+        $reader | Add-Member ScriptMethod ReadToEndAsync {
+            $f.stdoutTask=$this.Native.ReadToEndAsync()
+            return $f.stdoutTask
+        }
+        $this.StandardOutput=$reader
         return $ok
+    }
+    $proxy | Add-Member ScriptMethod BeginErrorReadLine {
+        # Observe the native async drain without competing with it for the pipe.
+        $f.stderrId='cpu-helper-'+[guid]::NewGuid().ToString('N')
+        Register-ObjectEvent -InputObject $this.Native -EventName ErrorDataReceived -SourceIdentifier $f.stderrId
+        $this.Native.BeginErrorReadLine()
+    }
+    $proxy | Add-Member ScriptMethod NextErrorLine {
+        $record=Wait-Event -SourceIdentifier $f.stderrId -Timeout 10
+        if (!$record) { throw 'No worker stderr event arrived.' }
+        $line=$record.SourceEventArgs.Data
+        Remove-Event -EventIdentifier $record.EventIdentifier
+        if ($null -eq $line) { $f.stderrClosed=$true } else { $f.workerEvents.Add($line) }
+        return $line
     }
     $proxy | Add-Member ScriptMethod WaitForExit {
         param($milliseconds)
@@ -156,20 +198,12 @@ function New-FixtureWorker {
             return $done
         }
         if ($milliseconds -ne 120000) { throw 'Wrong restart deadline.' }
-        if ($f.literalWorker) {
-            if (!$this.Native.WaitForExit(20000)) { return $false }
-            $output=$this.Native.StandardOutput.ReadToEnd()
-            $f.literalChanged=$this.Native.ExitCode -eq 0 -and $output -ceq ('changed'+[Environment]::NewLine) -and
-                $this.Native.StandardError.ReadToEnd() -ceq ''
-            $this.StandardOutput=[IO.StringReader]::new($output)
-            return $true
-        }
+        if (!$f.stdoutTask -or !$f.stderrId) { throw 'Worker must drain both pipes before waiting.' }
+        if ($f.literalWorker -or $f.workerDeadline) { return $this.Native.WaitForExit(20000) }
         if ($f.timeout) {
             # Start the synthetic deadline when the worker has entered its uninterruptible operation.
             foreach ($event in 'service_read','restart_service WSearch') {
-                $reading=$this.Native.StandardError.ReadLineAsync()
-                if (!$reading.Wait(10000) -or $reading.Result -cne $event) { throw 'Worker did not reach its blocked restart.' }
-                $f.workerEvents.Add($event)
+                if ($this.NextErrorLine() -cne $event) { throw 'Worker did not reach its blocked restart.' }
             }
             return $this.Native.WaitForExit(150)
         }
@@ -189,11 +223,16 @@ function New-FixtureWorker {
         $this.Native.Kill()
     }
     $proxy | Add-Member ScriptMethod Dispose {
-        if (!$this.Native.HasExited) { throw 'Restart worker is still running.' }
-        foreach ($line in ($this.Native.StandardError.ReadToEnd() -split '\r?\n')) {
-            if ($line -cin 'service_read','restart_service WSearch') { $f.workerEvents.Add($line) }
+        try {
+            if (!$this.Native.HasExited) { throw 'Restart worker is still running.' }
+            if (!$f.stderrId -or !$f.stdoutTask) { throw 'Missing worker pipe drain.' }
+            while (!$f.stderrClosed) { [void]$this.NextErrorLine() }
+            $f.childExit=$this.Native.ExitCode
+            $f.childOutput=$f.stdoutTask.Result
+        } finally {
+            if ($f.stderrId) { Unregister-Event -SourceIdentifier $f.stderrId }
+            $this.Native.Dispose()
         }
-        $this.Native.Dispose()
         $f.removals++
         if ($f.cleanupFailure -eq 'dispose') { $f.injected='dispose'; throw 'Cleanup disposal failed.' }
     }
@@ -234,7 +273,8 @@ function Check-Run($pairs,$category,$helper,$pct,$action,$reason,$expectedAction
         $_
     })
     foreach ($event in $f.workerEvents) {
-        if ($event -ceq 'service_read') { $f.serviceReads++ } else { $f.actions.Add($event) }
+        if ($event -ceq 'service_read') { $f.serviceReads++ }
+        elseif ($event -ceq 'restart_service WSearch') { $f.actions.Add($event) }
     }
     $expectedReads=if ($f.product -eq 1) { 'Win32_OperatingSystem,Win32_ComputerSystem' } else { 'Win32_OperatingSystem' }
     if ($LASTEXITCODE -ne $exitCode -or ($f.actions -join '|') -cne $expectedAction -or
@@ -255,12 +295,22 @@ function Check-Run($pairs,$category,$helper,$pct,$action,$reason,$expectedAction
     $expectedServiceReads=if ($f.literalWorker) { 1 } else { 2 }
     if ($f.worker -and ($f.serviceReads -ne $expectedServiceReads -or $f.removals -ne 1 -or $f.stops -ne [int][bool]$f.timeout)) { throw 'Restart worker leaked or omitted its ownership check.' }
     if ($f.cleanupFailure -and $f.injected -cne $f.cleanupFailure) { throw 'The requested cleanup failure did not occur.' }
-    if ($f.literalWorker -and !$f.literalChanged) { throw 'The literal worker did not return exactly changed.' }
+    if ($f.literalWorker -and ($f.childExit -ne 0 -or $f.workerEvents.Count -ne 0 -or
+        $f.childOutput -cne ('changed'+[Environment]::NewLine))) { throw 'The literal worker did not return exactly changed.' }
+    if ($f.workerDeadline -and ($f.childExit -ne 1 -or $f.childOutput -cne '' -or
+        ($f.workerEvents -join ',') -cne 'service_read,clock_started,restart_service WSearch,elapsed_149,elapsed_150')) {
+        throw 'The constantly pending service must make exactly one restart and the worker must exit silently at 150 seconds.'
+    }
+    if ($f.pipeLoad) {
+        $stdout=if ($f.pipeLoad -eq 'both') { 'private stdout '+('o'*262144)+[Environment]::NewLine } else { '' }
+        if ($f.childExit -ne 0 -or $f.workerEvents -cnotcontains ('private stderr '+('e'*262144)) -or
+            $f.childOutput -cne ($stdout+'running'+[Environment]::NewLine)) { throw 'Missing worker pipe-pressure evidence.' }
+    }
     $expectedCount=if ($f.product -eq 1) { $f.logical } else { 1 }
     $expected=[ordered]@{logical_processors=$expectedCount;top_category=$category;helper=$helper;helper_cpu_pct=$pct;action=$action;reason=$reason}
     $sentence=if ($action -eq 'none') { 'No CPU helper was changed.' }
         elseif ($f.timeout) { 'Windows Search could not be confirmed running within the time limit.' }
-        elseif ($f.restartError) { 'The CPU helper action could not be completed.' }
+        elseif ($f.restartError -or $f.workerDeadline -or $f.pipeLoad -eq 'both') { 'The CPU helper action could not be completed.' }
         elseif ($exitCode -eq 1) { 'The helper changed. No CPU helper was changed.' }
         else { 'The CPU helper action completed.' }
     if ($lines.Count -ne 2 -or $lines[0] -cne ('MP-PRESTATE-V1 ' + ($expected | ConvertTo-Json -Compress)) -or $lines[1] -cne $sentence) {
@@ -325,6 +375,9 @@ try {
         Check-Run @($search) listed_helper SearchIndexer 40 restart_service acted '' 1 ($option+@{targetId=13})
     }
     Check-Run @($search,$wmi) listed_helper SearchIndexer 40 restart_service acted 'restart_service WSearch' 0 @{targetId=13;mode='Manual'}
+    Check-Run @($search) listed_helper SearchIndexer 40 restart_service acted 'restart_service WSearch' 1 @{targetId=13;workerDeadline=$true}
+    Check-Run @($search) listed_helper SearchIndexer 40 restart_service acted 'restart_service WSearch' 0 @{targetId=13;pipeLoad='stderr'}
+    Check-Run @($search) listed_helper SearchIndexer 40 restart_service acted 'restart_service WSearch' 1 @{targetId=13;pipeLoad='both'}
     foreach ($blocked in 'restart','status') {
         Check-Run @($search) listed_helper SearchIndexer 40 restart_service acted 'restart_service WSearch' 1 @{targetId=13;timeout=$blocked}
     }

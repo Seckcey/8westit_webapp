@@ -853,12 +853,15 @@ function Invoke-WSearchHelper([int]$processId, [bool]$restart) {
             $service.StartMode -notin 'Auto','Manual','Boot','System' -or $service.ProcessId -ne $processId) { return 'changed' }
     } catch { return 'changed' }
     if (!$restart) { return 'ready' }
-    $controller = Restart-Service -Name WSearch -PassThru -Confirm:$false -ErrorAction Stop -WarningAction SilentlyContinue
-    do {
-        $controller.Refresh()
-        if ($controller.Status -eq 'Running') { return 'running' }
+    $timer = New-Object Diagnostics.Stopwatch
+    $timer.Start()
+    $search = Restart-Service -Name WSearch -PassThru -Confirm:$false -ErrorAction Stop -WarningAction SilentlyContinue
+    while ($timer.Elapsed.TotalSeconds -lt 150) {
+        $search.Refresh()
+        if ($search.Status -eq 'Running') { return 'running' }
         Start-Sleep -Milliseconds 250
-    } while ($true)
+    }
+    exit 1
 }
 
 try {
@@ -906,7 +909,6 @@ try {
     if ($prestate.action -ceq 'end_process') {
         Stop-Process -InputObject $held -Force -Confirm:$false -ErrorAction Stop
     } else {
-        # Own the worker so a blocked restart can time out.
         $restartBody = (Get-Command -Name Invoke-WSearchHelper -CommandType Function).Definition
         $worker = New-Object -TypeName System.Diagnostics.Process
         $launched = $false
@@ -918,18 +920,19 @@ try {
             $info.CreateNoWindow = $true
             $info.RedirectStandardOutput = $true
             $info.RedirectStandardError = $true
-            $launched = $worker.Start()
-            if (!$launched) { throw 'Worker unavailable.' }
+            if (!($launched = $worker.Start())) { throw 'Worker unavailable.' }
+            $worker.BeginErrorReadLine()
+            $read = $worker.StandardOutput.ReadToEndAsync()
             if (!$worker.WaitForExit(120000)) {
                 'Windows Search could not be confirmed running within the time limit.'
                 exit 1
             }
-            $result = $worker.StandardOutput.ReadToEnd().Trim()
-            if ($worker.ExitCode -eq 0 -and $result -ceq 'changed') {
+            $result = if ($worker.ExitCode -eq 0) { $read.Result.Trim() }
+            if ($result -ceq 'changed') {
                 'The helper changed. No CPU helper was changed.'
                 exit 1
             }
-            if ($worker.ExitCode -ne 0 -or $result -cne 'running') { throw 'Restart failed.' }
+            if ($result -cne 'running') { throw 'Restart failed.' }
         } finally {
             try {
                 if ($launched -and !$worker.HasExited) {

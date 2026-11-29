@@ -82,7 +82,8 @@ two-sample inventory takes more than a minute, the script discards the partial m
 The busiest listed helper must use at least 25% of total CPU. After recording the prestate, the
 script checks the held process identity and a fresh five-second sample. It can end that one WMI or
 compatibility process, or restart `WSearch` if the running, enabled service still owns the Search
-process. On a restart timeout, it ends its own worker and reports that Windows Search needs checking.
+process. After 120 seconds the parent ends a timed-out worker and reports that Windows Search
+needs checking. If the parent exits first, the worker stops polling at its own 150-second deadline.
 The technician receives fixed categories, counts and sentences. The recipe declares no rollback.
 
 The fix allows three runs per day with a 60-minute cooldown. Closing the alert alone produces no
