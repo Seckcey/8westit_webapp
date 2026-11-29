@@ -103,7 +103,7 @@ function westy_automatic_queue_start(PDO $pdo): ?array
     require_once __DIR__.'/ai_staff.php';
     if(!ai_staff_intake_allowed($pdo))return null;
     try{return westy_automatic_queue_start_scoped($pdo);}
-    catch(AiStaffRefused $e){return null;}
+    catch(AiStaffRefused|WestyQueueRefused $e){return null;}
 }
 
 /** The protected pass takes a current read of every earlier admission's latest queue time. */

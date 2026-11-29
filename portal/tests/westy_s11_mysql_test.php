@@ -33,16 +33,17 @@ $alert=static function(int $id,string $rule,int $agent=3,int $age=10)use($p):voi
         VALUES(?,?,?,?,?,'warning','open',?,'Synthetic incident')")
         ->execute([$id,$agent,$rule,$metric,$instance,gmdate('Y-m-d H:i:s',time()-$age)]);
 };
-$tick=static function()use($p):array{
+$startQueue=static function()use($p):?array{
     $mutex=diag_lock($p,'queue');
     if($mutex===null)throw new RuntimeException('Synthetic queue mutex unavailable');
-    try{
-        $queue=westy_automatic_queue_start($p);
-        if(!$queue)return [];
-        $items=$p->prepare('SELECT alert_id FROM westy_alert_queue_items WHERE tenant_id=1 AND queue_id=? ORDER BY position');
-        $items->execute([$queue['id']]);
-        return array_map('intval',$items->fetchAll(PDO::FETCH_COLUMN));
-    }finally{diag_unlock($p,$mutex);}
+    try{return westy_automatic_queue_start($p);}finally{diag_unlock($p,$mutex);}
+};
+$tick=static function()use($p,$startQueue):array{
+    $queue=$startQueue();
+    if($queue===null)return [];
+    $items=$p->prepare('SELECT alert_id FROM westy_alert_queue_items WHERE tenant_id=1 AND queue_id=? ORDER BY position');
+    $items->execute([$queue['id']]);
+    return array_map('intval',$items->fetchAll(PDO::FETCH_COLUMN));
 };
 // Mint historical, finished items only. The real intake makes all new decisions and queues.
 $archive=static function(PDO $conn,int $id,string $rule,int $client=1,int $age=60,bool $automatic=true)use($customer):void{
@@ -107,9 +108,17 @@ $state=westy_intake_state($p);
 westy_intake_update($p,$state['revision'],4999,false);
 // Closing a diagnostic does not deliver its pending ticket claim. The only eligible
 // alert is overdue and must wait for that unrelated handoff before it can start a queue.
-$refusal=null;
-try{$tick();}catch(WestyQueueRefused $e){$refusal=$e->reason;}
-check($refusal==='existing_session' && westy_queue_active($p)===null,'the pending claim still fences automatic queue start');
+$intakeRows=static fn()=>[westy_intake_state($p),
+    tenant_query($p,'SELECT * FROM westy_alert_queues WHERE tenant_id=? ORDER BY id',[1])->fetchAll(),
+    tenant_query($p,'SELECT * FROM westy_alert_queue_items WHERE tenant_id=? ORDER BY id',[1])->fetchAll(),
+    tenant_query($p,'SELECT * FROM westy_automatic_queue_origins WHERE tenant_id=? ORDER BY queue_id',[1])->fetchAll(),
+    tenant_query($p,"SELECT id FROM ai_actions WHERE tenant_id=? AND action='automatic_queue_start' ORDER BY id",[1])->fetchAll(PDO::FETCH_COLUMN),
+    $p->query("SELECT id FROM audit_log WHERE tenant_id=1 AND action IN ('westy_queue','westy_queue_continued') ORDER BY id")->fetchAll(PDO::FETCH_COLUMN)];
+$claim=westy_workflow_for_session($p,$blockedSid);
+check(json_decode($claim['pending_payload'],true,flags:JSON_THROW_ON_ERROR)['action']==='claim','the closed diagnostic still has its pending ticket claim');
+$before=$intakeRows();
+check($startQueue()===null && !$p->inTransaction() && westy_queue_active($p)===null && $intakeRows()===$before
+    && westy_workflow_for_session($p,$blockedSid)===$claim,'the pending claim refuses intake without advancing the cursor, creating work or auditing a start');
 $historical=westy_workflow_reconcile($p,westy_diag_session_get($p,1,$blockedSid));
 check($historical['remote_state']==='needs_human' && $historical['pending_payload']===null,'historical ticket handoff has finished before quota admission');
 $archive($p,49999,$agedRule);$alert(49999,$agedRule);
