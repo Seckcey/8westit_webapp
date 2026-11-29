@@ -81,6 +81,30 @@ foreach ($r as $key=>$value) {
 }
 $p=new S5Sqlite('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
 s5_fixture($p);s5_cases($p);
+$memoryDb=new S5Sqlite('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
+s5_fixture($memoryDb);
+$memoryDb->exec('ALTER TABLE westy_repair_attempts ADD state TEXT; ALTER TABLE westy_repair_attempts ADD verified_at DATETIME');
+tenant_scope(1,static function()use($memoryDb):void {
+    foreach ([1=>'verified',2=>'failed'] as $id=>$final) {
+        $w=s5_case($memoryDb,$id);
+        $memoryDb->prepare("UPDATE alerts SET rule_key='mem' WHERE id=?")->execute([$id]);
+        $memoryDb->prepare('INSERT INTO automation_runs VALUES(?,NULL,1,?)')->execute([$id,$id]);
+        $memoryDb->prepare("INSERT INTO westy_repair_attempts VALUES(?,1,?,?,'2026-11-17 11:02:00',NULL,'observing',NULL)")
+            ->execute([$w['id'],$id,str_repeat('a',64)]);
+        $memoryDb->prepare("INSERT INTO automation_run_outcomes VALUES(?,'healed','alert_resolved','2026-11-17 11:05:00','2026-11-17 11:05:00')")
+            ->execute([$id]);
+        $rows=static fn()=>westy_case_log_rows($memoryDb,$w['id']);
+        s5_check(westy_case_log_sync($memoryDb,$w) && array_column($rows(),'step_key')===['repair_attempt:'.$id],
+            'first clear memory reading cannot issue a service code');
+        $memoryDb->prepare('UPDATE westy_repair_attempts SET state=?,verified_at=? WHERE automation_run_id=?')
+            ->execute([$final,$final==='verified'?'2026-11-17 11:20:00':null,$id]);
+        s5_check(westy_case_log_sync($memoryDb,$w) && westy_case_log_sync($memoryDb,$w),'memory billing producer replays');
+        $history=$rows();
+        $expected="alert:$id;outcome:$id".($final==='verified'?';service:memory_helper_restart':'');
+        s5_check(count($history)===2 && $history[1]['milepost_ref']===$expected && $history[1]['kind']===($final==='verified'?'verify':'finding')
+            && westy_case_log_verify($w['id'],$history),'only sustained memory recovery receives one hash-bound billing reference');
+    }
+});
 $partial=new S5Sqlite('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
 s5_fixture($partial);
 $partial->exec('ALTER TABLE westy_alert_workflows RENAME COLUMN log_sealed_seq TO unavailable_seal');

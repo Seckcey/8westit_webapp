@@ -34,6 +34,10 @@ function westy_repair_recipes(): array
             'action_class'=>'C2', 'max_level'=>'auto', 'prestate_probe'=>'component_cleanup', 'rollback'=>null,
             'rollback_reason'=>'removed_components_not_restorable', 'service_code'=>'component_cleanup', 'cause_code'=>'system_drive_low',
             'max_gap_seconds'=>4500, 'restart'=>false, 'value_kind'=>'component_cleanup_due'],
+        'mem' => ['catalog_key'=>'maint_memory_helper_restart', 'title'=>'Windows helper memory recovery',
+            'action_class'=>'C1', 'max_level'=>'auto', 'prestate_probe'=>'memory_helpers', 'rollback'=>null,
+            'rollback_reason'=>'helper_restarts_itself', 'service_code'=>'memory_helper_restart', 'cause_code'=>'memory_helper_runaway',
+            'max_gap_seconds'=>120, 'restart'=>false, 'value_kind'=>'mem_pct'],
     ];
     foreach (MP_RESTART_SERVICES as $name=>$entry) {
         $recipes['svc_running:'.$name]=['catalog_key'=>$entry['catalog_key'], 'title'=>$entry['label'].' recovery',
@@ -91,6 +95,14 @@ function westy_repair_prestate_kinds(): array
             'free_bytes'=>$size, 'size_bytes'=>$size, 'candidate_bytes'=>$size,
             'restart_pending'=>['type'=>'boolean'], 'servicing_busy'=>['type'=>'boolean'],
         ],
+        'memory_helpers'=>[
+            'total_bytes'=>$size,
+            'top_category'=>['type'=>'string','enum'=>['listed_helper','windows_component','ordinary_program','none']],
+            'helper'=>['type'=>'string','enum'=>['WmiPrvSE','SearchIndexer','CompatTelRunner','none']],
+            'helper_bytes'=>$size,
+            'action'=>['type'=>'string','enum'=>['end_process','restart_service','none']],
+            'reason'=>['type'=>'string','enum'=>['acted','below_threshold','not_workstation','service_unavailable']],
+        ],
     ];
 }
 
@@ -118,6 +130,7 @@ function westy_repair_rollback_reasons(): array
         'deleted_files_not_restorable'=>'Nothing was undone: deleted temporary files cannot be restored.',
         'deleted_print_jobs_not_restorable'=>'Nothing was undone: deleted print jobs cannot be restored.',
         'removed_components_not_restorable'=>'Removed Windows component versions cannot be restored.',
+        'helper_restarts_itself'=>'Nothing was undone: the Windows helper starts again by itself.',
         'rollback_lowers_protection'=>'Nothing was undone: going back to older Defender signatures would lower protection.',
         'restart_not_reversible'=>'Nothing was undone: starting or restarting a service has no undo.',
         'service_not_running_before'=>'Nothing was undone: the service was not running before the fix.',
@@ -260,6 +273,11 @@ function westy_repair_recipe_enabled(array $recipe,?PDO $pdo=null,bool $strict=f
 /** The existing config and capability ceiling, before the optional per-key restriction. */
 function westy_repair_recipe_config_allows(array $recipe, ?PDO $pdo): bool
 {
+    if ($recipe['catalog_key'] === 'maint_memory_helper_restart') {
+        if (!$pdo || !self_healing_v2_device_wide_ready($pdo)) return false;
+        require_once __DIR__.'/automation_standing.php';
+        if (automation_standing_ceiling(automation_standing_read($pdo, $pdo->inTransaction())) !== 'medium') return false;
+    }
     if($pdo!==null&&westy_policy_read($pdo)!==null){
         $configured=cfg('westy_repairs',[])['recipes']??[];
         if(!is_array($configured))return false;
@@ -270,11 +288,11 @@ function westy_repair_recipe_config_allows(array $recipe, ?PDO $pdo): bool
             'fix_restart_overdue'=>westy_policy_allows($pdo,'computer_restart'),
             'fix_component_cleanup_low_disk'=>westy_policy_allows($pdo,'component_cleanup'),
             'maint_clear_temp'=>westy_policy_allows($pdo,'temporary_cleanup'),
-            'sec_defender_update_sigs'=>westy_policy_allows($pdo,'low_risk_actions'),
+            'sec_defender_update_sigs','maint_memory_helper_restart'=>westy_policy_allows($pdo,'low_risk_actions'),
             default=>false,
         };
     }
-    if (in_array($recipe['catalog_key'], ['fix_restart_overdue','fix_component_cleanup_low_disk'], true)) return false;
+    if (in_array($recipe['catalog_key'], ['fix_restart_overdue','fix_component_cleanup_low_disk','maint_memory_helper_restart'], true)) return false;
     return $recipe['catalog_key'] === 'fix_restart_spooler'
         || (cfg('westy_repairs', [])['recipes'][$recipe['catalog_key']] ?? false) === true;
 }
@@ -341,7 +359,7 @@ function westy_repair_sample_healthy(array $recipe, string $level, mixed $value)
         'service' => $v === 1.0,
         'stuck_jobs' => $v === 0.0,
         'restart_overdue_days', 'component_cleanup_due' => $v === 0.0 && (!is_string($value) || preg_match('/\A0(?:\.0+)?\z/D', $value) === 1),
-        'disk_pct' => $v >= 0 && $v <= 100,
+        'disk_pct', 'mem_pct' => $v >= 0 && $v <= 100,
         'disk_free_gb' => $v >= 0,
         // This ceiling remains even if someone relaxes the alert threshold during observation.
         'signature_age' => $v >= 0 && $v <= 7,

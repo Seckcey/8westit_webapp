@@ -501,7 +501,8 @@ function westy_queue_service_observation_matches(PDO $pdo,array $item,array $r,a
 {
     $sid=(int)$r['session_id'];
     $recipe=westy_repair_recipe($item['rule_key']);
-    if (($recipe['value_kind'] ?? null) !== 'service' && !mp_catalog_window_restart($item['rule_key'], $job['payload'])) return false;
+    $memory = mp_catalog_memory_helper($item['rule_key'], $job['payload']);
+    if (($recipe['value_kind'] ?? null) !== 'service' && !mp_catalog_window_restart($item['rule_key'], $job['payload']) && !$memory) return false;
 
     $w=westy_workflow_for_session($pdo,$sid);
     if (!$w || $w['remote_state'] !== 'working' || $w['pending_payload'] !== null
@@ -509,15 +510,18 @@ function westy_queue_service_observation_matches(PDO $pdo,array $item,array $r,a
         || (int)$w['agent_id'] !== (int)$agent['id'] || (int)$w['agent_id'] !== (int)$item['agent_id']) return false;
     $attempt=westy_repair_current_attempt($pdo,$w,true);
     if (!$attempt || (int)$attempt['automation_run_id'] !== $run || !in_array($attempt['state'],['dispatched','observing'],true)) return false;
+    $identity = $memory
+        ? "BINARY a.metric_key='mem' AND LENGTH(COALESCE(a.instance,''))=0 AND LENGTH(o.trigger_instance)=0"
+        : "BINARY o.trigger_instance=BINARY a.instance AND BINARY a.rule_key=BINARY CONCAT(a.metric_key,':',a.instance)";
     $fix=tenant_query($pdo,"SELECT j.payload,ex.script_sha256 FROM automation_runs ar
         JOIN jobs j ON j.id=ar.job_id AND j.agent_id=ar.agent_id
         JOIN repair_executions ex ON ex.job_id=j.id AND ex.agent_id=j.agent_id AND ex.subject_id=ar.automation_id
         JOIN alerts a ON a.id=ar.alert_id AND a.agent_id=ar.agent_id
         JOIN automation_run_outcomes o ON o.automation_run_id=ar.id AND BINARY o.trigger_rule_key=BINARY a.rule_key
-          AND BINARY o.trigger_metric_key=BINARY a.metric_key AND BINARY o.trigger_instance=BINARY a.instance
+          AND BINARY o.trigger_metric_key=BINARY a.metric_key
         WHERE ex.tenant_id=? AND ex.session_id=? AND ex.generation=? AND ex.owner_kind='automation'
           AND ar.id=? AND ar.alert_id=? AND ar.agent_id=? AND j.id=? AND BINARY a.rule_key=? AND a.status='resolved'
-          AND BINARY a.rule_key=BINARY CONCAT(a.metric_key,':',a.instance)
+          AND ($identity)
           AND ex.delivered_at IS NOT NULL AND ex.refused_at IS NULL AND j.finished_at>=ex.delivered_at
           AND j.finished_at<=UTC_TIMESTAMP() AND j.job_type='powershell' AND j.status='done' AND j.exit_code=0 FOR UPDATE",
         [tenant_require(),$sid,$r['generation'],$run,$w['alert_id'],$w['agent_id'],$job['id'],$item['rule_key']])->fetch(PDO::FETCH_ASSOC);

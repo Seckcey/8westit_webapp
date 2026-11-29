@@ -15,7 +15,7 @@ test('R1/R2 every registered recipe has a read-only prefix and a static paramete
   const cleanup = cleanupCatalog();
   assert.match(registry, /foreach \(MP_RESTART_SERVICES as \$name=>\$entry\)/);
   keys.push(...services.map(entry => entry.key));
-  assert.deepEqual(keys.sort(), ['fix_component_cleanup_low_disk', 'fix_restart_audiosrv', 'fix_restart_overdue', 'fix_restart_spooler', 'fix_restart_wsearch', 'maint_clear_print_queue', 'maint_clear_temp', 'sec_defender_update_sigs']);
+  assert.deepEqual(keys.sort(), ['fix_component_cleanup_low_disk', 'fix_restart_audiosrv', 'fix_restart_overdue', 'fix_restart_spooler', 'fix_restart_wsearch', 'maint_clear_print_queue', 'maint_clear_temp', 'maint_memory_helper_restart', 'sec_defender_update_sigs']);
   const catalog = read('portal/lib/script_catalog.php');
   const cases = [];
   for (const key of keys) {
@@ -24,6 +24,13 @@ test('R1/R2 every registered recipe has a read-only prefix and a static paramete
     const body = service?.body ?? restart[key] ?? cleanup[key] ?? /'body' => <<<'PS'\n([\s\S]+?)\nPS,/.exec(entry)?.[1];
     assert.ok(body, key);
     cases.push({label: key, body, expected: true});
+    if (key === 'maint_memory_helper_restart') {
+      for (const [label, candidate] of [
+        ['early stop', body.replace("'MP-PRESTATE-V1", "Stop-Process -Id 1\n'MP-PRESTATE-V1")],
+        ['different service', body.replace('Restart-Service -Name WSearch', 'Restart-Service -Name Spooler')],
+        ['different process', body.replace('Stop-Process -InputObject $live', 'Stop-Process -Id 1')],
+      ]) cases.push({label: key + ' / ' + label, body: candidate, expected: false});
+    }
     // Exercised by the same parser as the catalog, with only the planted statement changed.
     for (const plant of ['Remove-Item x', 'Out-File x', 'Get-Date > x', 'Get-Process', '& $service',
       'iex "x"', 'whoami.exe', '[IO.File]::Delete("x")', '$env:Path = "x"', '$service.Status = "x"']) {

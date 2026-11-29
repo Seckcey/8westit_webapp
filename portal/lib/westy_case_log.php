@@ -452,12 +452,21 @@ function westy_case_log_sync(PDO $pdo,array $w): ?bool
                 $actor+['recipe_rule'=>$r['rule_key'],'evidence_ref'=>$refs,'evidence_sha256'=>$r['script_sha256']]];
             if ($newOutcome) {
                 $healed=$r['outcome_state']==='healed';
+                $outcomeAt=$r['terminal_at'];
+                if ($healed && $r['rule_key']==='mem') {
+                    // Memory can fall back below its threshold before the sustained observation window ends.
+                    $attempt=tenant_query($pdo,'SELECT state,verified_at FROM westy_repair_attempts
+                        WHERE tenant_id=? AND workflow_id=? AND automation_run_id=?',[$tid,$w['id'],$r['automation_run_id']])->fetch(PDO::FETCH_ASSOC);
+                    if (!$attempt || ($attempt['verified_at']===null && $attempt['state']!=='failed')) continue;
+                    $healed=$attempt['verified_at']!==null;
+                    $outcomeAt=$attempt['verified_at']??$outcomeAt;
+                }
                 $refs['outcome']=(int)$r['automation_run_id'];
                 if ($healed) {
                     $service=westy_repair_recipe($r['rule_key']??'')['service_code']??null;
                     if (westy_case_log_service_valid($service)) $refs['service']=$service;
                 }
-                $steps[]=[$r['terminal_at'],$outcomeKey,$healed?'verify':'finding',
+                $steps[]=[$outcomeAt,$outcomeKey,$healed?'verify':'finding',
                     $healed?'Monitoring recorded recovery after the repair.':'Repair monitoring did not record recovery.',
                     $actor+['recipe_rule'=>$r['rule_key'],'evidence_ref'=>$refs,
                     'evidence_sha256'=>hash('sha256',westy_case_log_json([(int)$r['automation_run_id'],$r['outcome_state'],$r['reason_code'],$r['terminal_at'],$r['evidence_observed_at']]))]];

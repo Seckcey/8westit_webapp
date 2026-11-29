@@ -374,6 +374,11 @@ foreach(westy_repair_recipes() as $recipe){
         &&preg_match('/\A[a-z][a-z0-9_]{1,63}\z/D',$recipe['service_code'])===1,'T10 recipe metadata');
 }
 $saved=client_autonomy_save_levels($pdo,1,0,$allAuto,'Synthetic owner choice');
+$memoryBody=array_column(mp_builtin_script_catalog(),'body','key')['maint_memory_helper_restart'];
+s4_check(westy_autonomy_effective($pdo,$session,'C1',westy_repair_recipe('mem'))['level']==='auto'
+    && westy_autonomy_class($memoryBody)==='C4'
+    && westy_autonomy_decision('auto',$memoryBody,$policy,true,$autoReview('refuse'))==='refuse',
+    'only a reviewed memory receipt can obtain C1 and a reviewer refusal still wins');
 $recipe=westy_repair_recipe('svc_running:Spooler');$control('C1');$recipe['max_level']='propose';
 s4_check(westy_autonomy_effective($pdo,$session,'C1',$recipe)['level']==='propose','T10 recipe ceiling');
 

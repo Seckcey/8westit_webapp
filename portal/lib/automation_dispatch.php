@@ -27,6 +27,8 @@ function automation_dispatch_candidate_scoped(int $aid, array $al, ?int $session
                 // These two catalog repairs need the case's C1 level, restart hours and capability checks.
                 if ($sessionId === null && mp_catalog_restart_service_name($ctx['script']['catalog_key'] ?? '') !== null)
                     return ['ok'=>false,'reason'=>'safety_blocked'];
+                if ($sessionId === null && ($ctx['script']['catalog_key'] ?? '') === 'maint_memory_helper_restart')
+                    return ['ok'=>false,'reason'=>'safety_blocked'];
                 if ($sessionId !== null && !westy_repair_authority($pdo,$sessionId,$a,$ctx['script'],$preview,null)) return ['ok'=>false,'reason'=>'safety_blocked'];
                 if (empty($a['is_enabled']))       return ['ok' => false, 'reason' => 'skipped'];             // no longer enabled
                 if (!automation_enabled())         return ['ok' => false, 'reason' => 'safety_blocked'];      // master gate flipped off

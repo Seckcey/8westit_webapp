@@ -21,7 +21,7 @@ publish/import/upgrade gates are live, while the Community shelf starts at zero 
 
 ## What this is
 
-A curated catalog of **51 common operational scripts** for the fleet, defined **in code**
+A curated catalog of **56 common operational scripts** for the fleet, defined **in code**
 (`portal/lib/script_catalog.php`) and imported into the database script library only by an explicit
 admin action on the new **`portal/public/script_catalog.php`** page (linked from the Scripts and fixes
 hub, admin-only). The repository is the catalog's source of truth — versioned and reviewable in PRs.
@@ -35,9 +35,9 @@ imported name's prefix, which groups the library list naturally):
 
 | Category | Prefix | Count | Character |
 |---|---|---|---|
-| Maintenance & cleanup | `Maintenance — ` | 11 | temp/caches/queues/update-cache hygiene |
-| Diagnostics & info | `Diagnostics — `, `Check — ` | 17 | **read-only** health/space/network/event/SMART/inventory reports and the scheduled print check |
-| Remediation & repair | `Repair — `, `Undo — ` | 15 | Spooler repair and undo, Windows Audio, Windows Search, network stack, SFC/DISM, WMI, BITS, search index, … |
+| Maintenance & cleanup | `Maintenance — ` | 12 | temp/caches/queues/update-cache hygiene and Windows helper memory recovery |
+| Diagnostics & info | `Diagnostics — `, `Check — ` | 19 | **read-only** health/space/network/event/SMART/inventory reports and the scheduled print check |
+| Remediation & repair | `Repair — `, `Undo — ` | 17 | Spooler repair and undo, Windows Audio, Windows Search, network stack, SFC/DISM, WMI, BITS, search index, … |
 | Security & compliance | `Security — ` | 8 | Defender, firewall, BitLocker, local-admin/stale-account audits |
 
 Every body is written for the agent's real execution context: **SYSTEM account, non-interactive**
@@ -69,9 +69,18 @@ The seven net-new entries are deliberately bounded:
 every 15 minutes to report the number of old jobs currently in Error or Deleting. It ignores paused,
 offline, out-of-paper and user-intervention jobs. Its single output is a count from 0 to 9999.
 
-Six canonical entries carry the optional strict `self_heal` profile. They clear temp files (only exact
-`disk_pct:C:` and `disk_free_gb:C:` triggers), restart Spooler, update Defender signatures, or clear a stuck
-print queue (only `custom_print_jobs_stuck:Spooler`), or start Windows Audio or Windows Search.
+Nine canonical entries carry the strict `self_heal` profile. They cover system temp cleanup
+(`disk_pct:C:` and `disk_free_gb:C:`), Print Spooler recovery, Defender signatures, stuck print jobs
+(`custom_print_jobs_stuck:Spooler`), Windows Audio, Windows Search, component cleanup, overdue computer
+restart and Windows helper memory recovery.
+
+**Maintenance — Windows helper memory recovery** (`maint_memory_helper_restart`) is a medium-risk fix for
+a whole-computer memory alert on a Windows workstation. The script compares the working set of each
+listed helper against installed physical memory. If the largest helper uses at least 500 MB and at
+least 15%, it ends that one WMI or compatibility helper, or restarts the running Windows Search service.
+The image name and full Windows path must both match. The report contains memory totals, fixed
+categories and the selected action. Search and management queries may pause briefly during recovery.
+
 **Repair — Start Windows Audio** (`fix_restart_audiosrv`) and **Repair — Start Windows Search**
 (`fix_restart_wsearch`) each name one service. Both are medium-risk PowerShell scripts. They act only
 on an Automatic service, try a restart only after a start fails to bring it up, and leave its startup
@@ -93,7 +102,7 @@ body, risk, review state, or self-heal profile drifted from that entry is not el
 The parameterless **Undo — Start Print Spooler** entry can run once after a failed Spooler repair when
 the tenant has imported and approved it and the session still has automatic authority. It has no
 self-heal profile. See the [repair and undo lifecycle](SELF_HEALING_V2_SLICE1.md#undo-after-a-failed-spooler-repair).
-The remaining 44 catalog entries, including
+The remaining 46 catalog entries, including
 the staging cleanup and all new diagnostics, remain manual/scheduled-library content only. Importing
 any entry still creates or updates an inert script row and does not create, approve, or enable an
 automation.

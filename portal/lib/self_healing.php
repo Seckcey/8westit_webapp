@@ -24,17 +24,31 @@ const MP_SELF_HEALING_V2_RUNNING_TTL_SECONDS = 900;
 /**
  * Whole-computer metrics whose alerts carry no instance (rule key == metric key). Only these may bind
  * a self-heal trigger with an empty instance, and only once migration
- * 2026-11-29_self_heal_device_wide_trigger.sql has installed ck_autov2policy_trigger_v2.
+ * 2026-11-29_self_heal_device_wide_trigger.sql has upgraded the policy and run-outcome checks.
  */
 const MP_SELF_HEAL_DEVICE_WIDE_METRICS = ['mem', 'cpu'];
 
 /**
- * True only when this database carries ck_autov2policy_trigger_v2 (information_schema, current schema).
- * Missing view, other driver, or missing constraint: false (fail closed). Only a true answer is cached, per PDO connection.
+ * Both the policy and snapshot constraints must be enforced in the current schema.
+ * Any missing metadata returns false. A successful result is cached on this PDO connection.
  */
 function self_healing_v2_device_wide_ready(PDO $pdo): bool
 {
-    throw new LogicException('Not built yet: self_healing_v2_device_wide_ready');
+    static $ready;
+    $ready ??= new WeakMap();
+    if (isset($ready[$pdo])) return true;
+    try {
+        if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'mysql') return false;
+        $count = $pdo->query("SELECT COUNT(*) FROM information_schema.CHECK_CONSTRAINTS c
+            JOIN information_schema.TABLE_CONSTRAINTS t USING (CONSTRAINT_SCHEMA, CONSTRAINT_NAME)
+            WHERE c.CONSTRAINT_SCHEMA=DATABASE() AND t.CONSTRAINT_TYPE='CHECK' AND t.ENFORCED='YES'
+              AND ((t.TABLE_NAME='automation_v2_policies' AND c.CONSTRAINT_NAME='ck_autov2policy_trigger_v2')
+                OR (t.TABLE_NAME='automation_run_outcomes' AND c.CONSTRAINT_NAME='ck_autorunoutcome_snapshot_v2'))")->fetchColumn();
+        if ((int)$count !== 2) return false;
+    } catch (Throwable $e) {
+        return false;
+    }
+    return $ready[$pdo] = true;
 }
 
 /** @return list<string> */
@@ -116,23 +130,42 @@ function self_healing_v2_nonnegative_int($value): ?int
     return is_int($value) && $value >= 0 ? $value : null;
 }
 
-function self_healing_v2_nullable_instance($value): ?string
+function self_healing_v2_device_wide_trigger(mixed $rule, mixed $metric, mixed $instance): bool
 {
+    return ($instance === '' || $instance === null) && $rule === $metric
+        && in_array($metric, MP_SELF_HEAL_DEVICE_WIDE_METRICS, true);
+}
+
+function self_healing_v2_nullable_instance($value, $rule = null, $metric = null): ?string
+{
+    if (self_healing_v2_device_wide_trigger($rule, $metric, $value)) return '';
     if ($value === null) return null;
     if (!is_string($value)) return null;
     $value = trim($value);
     return $value === '' ? null : $value;
 }
 
+/** The rule and metric already agree on both rows. A bare device-wide key requires two empty instances. */
+function self_healing_v2_snapshot_instances_match($rule, $metric, $stored, $observed): bool
+{
+    if ($rule === $metric && in_array($metric, MP_SELF_HEAL_DEVICE_WIDE_METRICS, true)) {
+        return self_healing_v2_device_wide_trigger($rule, $metric, $stored)
+            && self_healing_v2_device_wide_trigger($rule, $metric, $observed);
+    }
+    return self_healing_v2_nullable_instance($stored) === self_healing_v2_nullable_instance($observed);
+}
+
 /** Normalize representation only; unsafe values remain invalid and are never silently clamped. */
 function self_healing_v2_policy_normalize(array $input, ?int $automationId = null): array
 {
-    $instance = self_healing_v2_nullable_instance($input['match_instance'] ?? null);
+    $instance = array_key_exists('match_instance', $input)
+        ? self_healing_v2_nullable_instance($input['match_instance'], $input['match_rule_key'] ?? null, $input['match_metric_key'] ?? null)
+        : null;
     return [
         'automation_id' => $automationId ?? self_healing_v2_positive_int($input['automation_id'] ?? 0),
         'match_rule_key' => is_string($input['match_rule_key'] ?? null) ? trim($input['match_rule_key']) : '',
         'match_metric_key' => is_string($input['match_metric_key'] ?? null) ? trim($input['match_metric_key']) : '',
-        // NULL is retained only so validation can reject it; Slice 1 requires an exact instance.
+        // A literal empty string identifies a whole-computer trigger. Null is invalid.
         'match_instance' => $instance,
         'verification_timeout_min' => self_healing_v2_positive_int($input['verification_timeout_min'] ?? 0),
         'circuit_failure_limit' => self_healing_v2_positive_int($input['circuit_failure_limit'] ?? 0),
@@ -149,7 +182,7 @@ function self_healing_v2_policy_validate(array $input, ?int $automationId = null
     $rule = $p['match_rule_key'];
     $metric = $p['match_metric_key'];
     $instance = $p['match_instance'];
-    $expectedRule = $metric . ':' . (string)$instance;
+    $expectedRule = $instance === '' ? $metric : $metric . ':' . (string)$instance;
 
     $ok = $p['automation_id'] > 0
         && $rule !== '' && strlen($rule) <= 80 && !preg_match('/[\x00-\x1f\x7f]/', $rule)
@@ -171,9 +204,10 @@ function self_healing_v2_policy_validate(array $input, ?int $automationId = null
  *
  * @return array{ok:bool,reason_code:string,policy:array}
  */
-function self_healing_v2_profile_bind(int $automationId, array $profile, string $ruleKey): array
+function self_healing_v2_profile_bind(int $automationId, array $profile, string $ruleKey, ?PDO $pdo = null): array
 {
     if (isset($profile['self_heal']) && is_array($profile['self_heal'])) $profile = $profile['self_heal'];
+    $requested = $ruleKey;
     $ruleKey = trim($ruleKey);
     $found = null;
     foreach (($profile['triggers'] ?? []) as $trigger) {
@@ -182,8 +216,18 @@ function self_healing_v2_profile_bind(int $automationId, array $profile, string 
         if ($found !== null) return ['ok' => false, 'reason_code' => 'trigger_invalid', 'policy' => []];
         $found = $trigger;
     }
-    if ($automationId <= 0 || $found === null) {
+    if ($automationId <= 0 || $found === null || !array_key_exists('instance', $found)) {
         return ['ok' => false, 'reason_code' => 'trigger_invalid', 'policy' => []];
+    }
+    if (self_healing_v2_device_wide_trigger($found['rule_key'], $found['metric_key'] ?? null, $found['instance'])) {
+        if ($found['instance'] !== '' || $requested !== $ruleKey) return ['ok'=>false, 'reason_code'=>'trigger_invalid', 'policy'=>[]];
+        try {
+            $pdo ??= function_exists('db') ? db() : null;
+            $ready = $pdo !== null && self_healing_v2_device_wide_ready($pdo);
+        } catch (Throwable $e) {
+            $ready = false;
+        }
+        if (!$ready) return ['ok'=>false, 'reason_code'=>'device_wide_unavailable', 'policy'=>[]];
     }
 
     return self_healing_v2_policy_validate([
@@ -207,7 +251,8 @@ function self_healing_v2_trigger_matches(array $automation, array $alert, callab
     $valid = self_healing_v2_policy_validate($policy, (int)($automation['id'] ?? 0));
     if (!$valid['ok']) return false;
     $p = $valid['policy'];
-    $instance = self_healing_v2_nullable_instance($alert['instance'] ?? null);
+    if (!array_key_exists('instance', $alert)) return false;
+    $instance = self_healing_v2_nullable_instance($alert['instance'], $alert['rule_key'] ?? null, $alert['metric_key'] ?? null);
     if (!is_string($alert['rule_key'] ?? null) || !hash_equals($p['match_rule_key'], (string)$alert['rule_key'])) return false;
     if (!is_string($alert['metric_key'] ?? null) || !hash_equals($p['match_metric_key'], (string)$alert['metric_key'])) return false;
     if ($instance !== $p['match_instance']) return false;
@@ -727,8 +772,8 @@ function self_healing_v2_claim_context_lock(PDO $pdo, int $jobId, int $agentId):
         && is_string($row['alert_metric_key'] ?? null)
         && hash_equals((string)($row['trigger_rule_key'] ?? ''), (string)$row['alert_rule_key'])
         && hash_equals((string)($row['trigger_metric_key'] ?? ''), (string)$row['alert_metric_key'])
-        && self_healing_v2_nullable_instance($row['trigger_instance'] ?? null)
-            === self_healing_v2_nullable_instance($row['alert_instance'] ?? null);
+        && self_healing_v2_snapshot_instances_match($row['trigger_rule_key'], $row['trigger_metric_key'],
+            $row['trigger_instance'], $row['alert_instance']);
     $severityMatches = in_array($matchSeverity, ['any', 'warning', 'critical'], true)
         && in_array($alertSeverity, ['info', 'warning', 'critical'], true)
         && ($matchSeverity === 'any' || hash_equals($matchSeverity, $alertSeverity));
@@ -771,7 +816,7 @@ function self_healing_v2_claim_context_lock(PDO $pdo, int $jobId, int $agentId):
         'approval_fingerprint' => (string)($row['approval_fingerprint'] ?? ''),
         'trigger_rule_key' => (string)($row['trigger_rule_key'] ?? ''),
         'trigger_metric_key' => (string)($row['trigger_metric_key'] ?? ''),
-        'trigger_instance' => self_healing_v2_nullable_instance($row['trigger_instance'] ?? null),
+        'trigger_instance' => self_healing_v2_nullable_instance($row['trigger_instance'], $row['trigger_rule_key'], $row['trigger_metric_key']),
         'verification_timeout_min' => self_healing_v2_positive_int($row['verification_timeout_min'] ?? 0),
     ];
 }
@@ -855,13 +900,18 @@ function self_healing_v2_policy_attach_many(PDO $pdo, array $automations): array
     return $out;
 }
 
-/** Existing transaction + bound tenant required; the automation owner row is locked first. */
-function self_healing_v2_policy_save(PDO $pdo, int $automationId, array $policy): bool
+/** The caller owns the transaction. A missing database capability is returned in $storageReason. */
+function self_healing_v2_policy_save(PDO $pdo, int $automationId, array $policy, ?string &$storageReason = null): bool
 {
+    $storageReason = null;
     self_healing_v2_require_transaction($pdo);
     $valid = self_healing_v2_policy_validate($policy, $automationId);
     if ($automationId <= 0 || !$valid['ok']) return false;
     $p = $valid['policy'];
+    if ($p['match_instance'] === '' && !self_healing_v2_device_wide_ready($pdo)) {
+        $storageReason = 'device_wide_unavailable';
+        return false;
+    }
     $tid = tenant_require();
     $owner = tenant_query(
         $pdo,
@@ -932,7 +982,7 @@ function self_healing_v2_outcome_reserve(PDO $pdo, int $automationRunId, array $
     $valid = self_healing_v2_policy_validate($row, (int)$row['automation_id']);
     if (!$valid['ok']) return false;
     $p = $valid['policy'];
-    $actualInstance = self_healing_v2_nullable_instance($row['instance'] ?? null);
+    $actualInstance = self_healing_v2_nullable_instance($row['instance'], $row['rule_key'], $row['metric_key']);
     $matchSeverity = (string)($row['match_severity'] ?? '');
     $alertSeverity = (string)($row['severity'] ?? '');
     if (!in_array($matchSeverity, ['any', 'warning', 'critical'], true)
@@ -945,7 +995,7 @@ function self_healing_v2_outcome_reserve(PDO $pdo, int $automationRunId, array $
         if (array_key_exists($provided, $snapshot) && !hash_equals((string)$snapshot[$provided], (string)$row[$actual])) return false;
     }
     if (array_key_exists('trigger_instance', $snapshot)
-        && self_healing_v2_nullable_instance($snapshot['trigger_instance']) !== $actualInstance) return false;
+        && self_healing_v2_nullable_instance($snapshot['trigger_instance'], $row['rule_key'], $row['metric_key']) !== $actualInstance) return false;
     if (array_key_exists('verification_timeout_min', $snapshot)
         && self_healing_v2_positive_int($snapshot['verification_timeout_min']) !== $p['verification_timeout_min']) return false;
 
@@ -953,7 +1003,7 @@ function self_healing_v2_outcome_reserve(PDO $pdo, int $automationRunId, array $
         return hash_equals((string)$row['existing_fingerprint'], $fingerprint)
             && hash_equals((string)$row['existing_rule_key'], (string)$row['rule_key'])
             && hash_equals((string)$row['existing_metric_key'], (string)$row['metric_key'])
-            && self_healing_v2_nullable_instance($row['existing_instance']) === $actualInstance
+            && self_healing_v2_nullable_instance($row['existing_instance'], $row['existing_rule_key'], $row['existing_metric_key']) === $actualInstance
             && (int)$row['existing_timeout'] === $p['verification_timeout_min'];
     }
 
@@ -964,7 +1014,7 @@ function self_healing_v2_outcome_reserve(PDO $pdo, int $automationRunId, array $
              trigger_instance, verification_timeout_min, outcome_state, reason_code,
              job_terminal_at, verification_due_at, evidence_observed_at, terminal_at,
              created_at, updated_at)
-         SELECT ar.id, ?, al.rule_key, al.metric_key, al.instance, ?,
+         SELECT ar.id, ?, al.rule_key, al.metric_key, COALESCE(al.instance, ''), ?,
                 'dispatched', 'none', NULL, NULL, NULL, NULL, UTC_TIMESTAMP(), UTC_TIMESTAMP()
            FROM automation_runs ar
            JOIN automations a ON a.id = ar.automation_id
@@ -1427,7 +1477,8 @@ function self_healing_v2_outcome_reconcile_one(PDO $pdo, int $automationRunId, ?
         $lineage = !empty($row['confirmed_alert_id'])
             && hash_equals((string)$row['trigger_rule_key'], (string)$row['alert_rule_key'])
             && hash_equals((string)$row['trigger_metric_key'], (string)$row['alert_metric_key'])
-            && self_healing_v2_nullable_instance($row['trigger_instance']) === self_healing_v2_nullable_instance($row['alert_instance']);
+            && self_healing_v2_snapshot_instances_match($row['trigger_rule_key'], $row['trigger_metric_key'],
+                $row['trigger_instance'], $row['alert_instance']);
         $next = self_healing_v2_outcome_reconcile($row, [
             'lineage_valid' => $lineage,
             'alert_present' => !empty($row['confirmed_alert_id']),

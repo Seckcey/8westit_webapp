@@ -25,11 +25,38 @@ zero as proof that the problem was fixed. It adds:
 - a seven-state outcome lifecycle; and
 - a passive verifier that converges outcomes even when the dispatch master switch is off.
 
-The built-in library contains 51 scripts. Six synchronous repairs have v2 profiles for low-disk temp
-cleanup, Print Spooler recovery, Defender signature update, print queue clear, Windows Audio and Windows Search.
+The built-in library contains 56 scripts. Nine repairs have v2 profiles for low-disk temp cleanup,
+Print Spooler recovery, Defender signature update, print queue clear, Windows Audio, Windows Search,
+overdue computer restart, component cleanup and Windows helper memory recovery.
 BITS and Windows Update repair scripts remain available for manual, diagnosis-led use, but an idle stopped
 state alone is normal for those Manual/Trigger Start services and is not a self-healing signal. The catalog also
-includes one undo for a failed Spooler repair. There are 44 further entries for manual or scheduled use.
+includes one undo for a failed Spooler repair. There are 46 further entries for manual or scheduled use.
+
+## Windows helper memory recovery
+
+The `mem` alert identifies the entire computer and carries an empty instance. A C1 Auto case can set up
+this fix when low-risk actions are allowed and the built-in scripts policy covers medium risk. Setup
+imports the pinned script, creates a client-scoped automation Off, then checks approval before enabling
+it. Inventory excludes known servers. On the computer, Windows must report a workstation before the
+script reads memory or processes.
+
+The script chooses the largest listed helper by working set. It can end one `WmiPrvSE.exe` in the
+Windows `System32\wbem` or `SysWOW64\wbem` directory, end one `CompatTelRunner.exe` in `System32`,
+or restart `WSearch` for `SearchIndexer.exe` in `System32`. Both the image name and full path must
+match, and that one process must use at least 500 MB and at least 15% of installed memory. Windows
+Search must already be running with a readable, enabled startup type. A refusal leaves the case for
+a technician. The script records its prestate before acting and emits only fixed categories and byte counts.
+
+The fix uses the service-restart limits, including a 60-minute cooldown and three runs per day.
+Recovery requires 15 minutes of healthy memory readings against the original alert threshold, with
+at most two minutes between samples. A verified run contributes one `memory_helper_restart` service
+code to the case log. The Windows helper starts itself again, so the recipe has no undo job.
+
+The `2026-11-29_self_heal_device_wide_trigger.sql` migration updates the trigger checks on the policy
+and run-outcome tables. Each permits an empty instance only for the exact whole-computer `mem` or `cpu`
+identity. The catalog supplies a memory recipe only. Until both checks are installed and enforced,
+an eligible memory case records the reason and hands the ticket to a technician. The migration copies each table in turn and can
+resume after an interruption. Allow space for the run history and a period when writes to it must wait.
 
 ## Allowlisted service start (Windows Audio, Windows Search)
 

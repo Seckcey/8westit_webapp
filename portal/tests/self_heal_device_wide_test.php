@@ -7,6 +7,10 @@ require_once __DIR__.'/../lib/script_catalog.php';
 require_once __DIR__.'/../lib/self_healing.php';
 $settings=[]; $n=0;
 function cfg($key,$default=[]){global $settings;return $settings[$key]??$default;}
+function tenant_require(): int { return 1; }
+function tenant_query(PDO $pdo,string $sql,array $params): PDOStatement {
+    throw new LogicException('A refused synthetic save must never reach a tenant table');
+}
 function dw_check(bool $ok,string $message):void{global $n;if(!$ok)throw new RuntimeException($message);$n++;}
 
 $limits=['cooldown_min'=>30,'max_per_day'=>3,'verification_timeout_min'=>10,'circuit_failure_limit'=>3,
@@ -70,4 +74,56 @@ foreach (['WmiPrvSE.exe','SearchIndexer.exe','CompatTelRunner.exe','WSearch'] as
 foreach (['Set-Service','-StartupType','Remove-Item','Stop-Computer','Restart-Computer'] as $never)
     dw_check(!str_contains((string)$entry['body'],$never),'script never uses '.$never);
 
+foreach ([' ', "\t", 0, false, []] as $badInstance) {
+    dw_check(!self_healing_v2_policy_validate(['match_instance'=>$badInstance] + $policy('mem','mem',''),7)['ok'],
+        'malformed instance never normalizes to a device-wide policy');
+    dw_check(!self_healing_v2_trigger_matches($auto,['rule_key'=>'mem','metric_key'=>'mem','instance'=>$badInstance],$yes),
+        'malformed alert instance never matches');
+}
+dw_check(!self_healing_v2_trigger_matches($auto,['rule_key'=>'mem','metric_key'=>'mem'],$yes),'missing identity is refused');
+$sqlite = new PDO('sqlite::memory:');
+dw_check(!self_healing_v2_device_wide_ready($sqlite),'unknown driver is refused');
+$sqlite->beginTransaction();
+$saveReason=null;
+dw_check(!self_healing_v2_policy_save($sqlite,7,$policy('mem','mem',''),$saveReason), 'absent migration refuses save');
+dw_check($saveReason==='device_wide_unavailable','a direct save reports the missing storage capability');
+$sqlite->rollBack();
+dw_check(self_healing_v2_profile_bind(7,$entry,'mem',$sqlite)['reason_code']==='device_wide_unavailable','absent migration refuses binding');
+
+// Exercise the actual metadata query and per-connection cache without a MySQL server.
+$metadata = static function (): PDO {
+    $pdo = new class('sqlite::memory:') extends PDO {
+        public function getAttribute(int $attribute): mixed {
+            return $attribute===PDO::ATTR_DRIVER_NAME ? 'mysql' : parent::getAttribute($attribute);
+        }
+    };
+    $pdo->sqliteCreateFunction('DATABASE',static fn()=>'fixture');
+    $pdo->exec("ATTACH DATABASE ':memory:' AS information_schema");
+    return $pdo;
+};
+$probe=$metadata();
+dw_check(!self_healing_v2_device_wide_ready($probe),'unavailable metadata view fails closed');
+$probe->exec("CREATE TABLE information_schema.CHECK_CONSTRAINTS(CONSTRAINT_SCHEMA,CONSTRAINT_NAME);
+    CREATE TABLE information_schema.TABLE_CONSTRAINTS(CONSTRAINT_SCHEMA,CONSTRAINT_NAME,TABLE_NAME,CONSTRAINT_TYPE,ENFORCED);
+    INSERT INTO information_schema.CHECK_CONSTRAINTS VALUES('fixture','ck_autov2policy_trigger_v2'),('fixture','ck_autorunoutcome_snapshot_v2');
+    INSERT INTO information_schema.TABLE_CONSTRAINTS VALUES('fixture','ck_autov2policy_trigger_v2','automation_v2_policies','CHECK','YES'),
+        ('fixture','ck_autorunoutcome_snapshot_v2','automation_run_outcomes','CHECK','NO'),
+        ('other','ck_autorunoutcome_snapshot_v2','automation_run_outcomes','CHECK','YES')");
+dw_check(!self_healing_v2_device_wide_ready($probe),'partially installed, disabled or foreign checks never grant readiness');
+$probe->exec("UPDATE information_schema.TABLE_CONSTRAINTS SET ENFORCED='YES' WHERE CONSTRAINT_SCHEMA='fixture'");
+dw_check(self_healing_v2_profile_bind(7,$entry,'mem',$probe)['ok'],'a refused connection retries successfully');
+$probe->exec('DELETE FROM information_schema.TABLE_CONSTRAINTS');
+dw_check(self_healing_v2_device_wide_ready($probe) && !self_healing_v2_device_wide_ready($metadata()),
+    'only a positive result on the same connection is cached');
+dw_check(!self_healing_v2_profile_bind(7,$entry,' mem ',$probe)['ok'],'only the literal device-wide rule can bind');
+
+if (in_array('--parse-prestates',$argv,true)) {
+    $count=0;
+    while (($line=fgets(STDIN))!==false) {
+        $parsed=westy_repair_prestate_parse(westy_repair_recipe('mem'),'mem',$line);
+        dw_check($parsed['state']==='captured','the PHP parser accepts each exact PowerShell prestate');
+        ++$count;
+    }
+    dw_check($count===25,'received all synthetic PowerShell results');
+}
 echo "self_heal_device_wide_test: $n checks passed\n";

@@ -17,6 +17,17 @@ function westy_repair_window_open(?int $now=null): bool
     return $hour<7 || $hour>=19;
 }
 
+/** Inventory can exclude a known server before setup. ProductType is rechecked on the computer. */
+function westy_repair_memory_target(PDO $pdo, array $alert): bool
+{
+    if (($alert['rule_key'] ?? null) !== 'mem' || !array_key_exists('instance', $alert)
+        || !self_healing_v2_device_wide_trigger($alert['rule_key'], $alert['metric_key'] ?? null, $alert['instance'])) return false;
+    $q = $pdo->prepare('SELECT os_name FROM agents WHERE tenant_id=? AND id=? AND is_archived=0');
+    $q->execute([tenant_require(), (int)$alert['agent_id']]);
+    $os = $q->fetchColumn();
+    return $os !== false && !mp_os_name_is_server((string)$os);
+}
+
 /** Resolve an exact reviewed recipe and its immutable script only on the server. */
 function westy_repair_authority(PDO $pdo, int $sid, array $automation, array $script, bool $proposal=false, ?int $jobId=null, ?int $printDeliveryAt=null): bool
 {
@@ -40,6 +51,11 @@ function westy_repair_authority(PDO $pdo, int $sid, array $automation, array $sc
         || (int)$al['agent_id']!==(int)$s['agent_id']) return false;
     $recipe=westy_repair_recipe((string)$al['rule_key']);
     if(!$recipe)return false;
+    if ($recipe['catalog_key'] === 'maint_memory_helper_restart') {
+        $contract = mp_catalog_self_heal_contract($automation, $script, $pdo);
+        if (!$contract['ok'] || $contract['mode'] !== 'v2' || !westy_repair_memory_target($pdo, $al)
+            || !mp_catalog_memory_helper($automation['match_rule'], (string)$script['body'])) return false;
+    }
     $service=mp_catalog_restart_service_name($recipe['catalog_key']);
     if ($service!==null) {
         $contract=mp_catalog_self_heal_contract($automation,$script);
@@ -80,7 +96,7 @@ function westy_repair_authority(PDO $pdo, int $sid, array $automation, array $sc
         if($recipe['catalog_key']==='maint_clear_temp'
             &&(!westy_policy_allows($pdo,'temporary_cleanup')||!westy_repair_cleanup_material($automation,$script)))return false;
         if(in_array($recipe['catalog_key'],['fix_restart_spooler','maint_clear_print_queue'],true)&&!westy_policy_allows($pdo,'print_repair'))return false;
-        if(($service!==null || $recipe['catalog_key']==='sec_defender_update_sigs')&&!westy_policy_allows($pdo,'low_risk_actions'))return false;
+        if(($service!==null || $recipe['catalog_key']==='sec_defender_update_sigs' || $recipe['catalog_key']==='maint_memory_helper_restart')&&!westy_policy_allows($pdo,'low_risk_actions'))return false;
         // Per-action approval is supplied by the durable queue, never a legacy
         // standing approval on an unattended session without a queue.
         if(!westy_queue_item_for_session($pdo,$sid))return false;
@@ -161,6 +177,7 @@ function westy_repair_choices(PDO $pdo, array $w, bool $recordRefusals = true): 
     $al=westy_workflow_alert($pdo,(int)$w['alert_id']);
     $recipe=$al ? westy_repair_recipe((string)$al['rule_key']) : null;
     if (!$recipe || !westy_repair_recipe_enabled($recipe,$pdo)) return [];
+    if ($recipe['catalog_key'] === 'maint_memory_helper_restart' && !westy_repair_memory_target($pdo, $al)) return [];
     $rows=tenant_query($pdo,"SELECT a.id FROM automations a JOIN scripts s ON s.id=a.script_id AND s.tenant_id=a.tenant_id
         WHERE a.tenant_id=? AND a.is_enabled=1 AND s.catalog_key=? ORDER BY a.id",[tenant_require(),$recipe['catalog_key']])->fetchAll(PDO::FETCH_COLUMN);
     $choices=[];
@@ -586,7 +603,8 @@ function westy_repair_reconcile(PDO $pdo, array $w): ?array
             $serviceObservationRun=null;
             if ($e['lineage_valid'] && $e['alert_status']==='resolved' && $e['job_status']==='done'
                 && ((westy_repair_recipe($e['rule_key'])['value_kind']??null)==='service'
-                    || ($job && mp_catalog_window_restart($e['rule_key'], $job['payload'])))
+                    || ($job && (mp_catalog_window_restart($e['rule_key'], $job['payload'])
+                        || mp_catalog_memory_helper($e['rule_key'], $job['payload']))))
                 && westy_queue_item_for_session($pdo,(int)$w['session_id'])!==null) {
                 $serviceObservationRun=(int)$r['automation_run_id'];
             }

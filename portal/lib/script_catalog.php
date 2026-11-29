@@ -21,8 +21,8 @@
  * The `scripts` table has no category column, so the category lives in the entry (for the import UI)
  * and in the imported name's prefix ("Maintenance — …"), which also groups the library list naturally.
  *
- * All pure helpers below are deterministic and exhaustively testable without a database; only
- * mp_catalog_import() touches a PDO, and it takes the PDO as a parameter for the same reason.
+ * Catalog validation is database-free. Import writes through the supplied PDO. Binding a whole-computer
+ * self-heal profile also checks that the current database supports its empty instance.
  *
  * PHASE 7 / T-1. `scripts` is a tenant-scoped table, so mp_catalog_import()'s four statements go
  * through the tenancy seam (tenant_prepare(), lib/tenancy.php). This file still requires NOTHING —
@@ -48,6 +48,14 @@ function mp_catalog_component_cleanup(string $rule, string $body): bool
     if ($rule !== 'custom_component_cleanup_due:C:') return false;
     static $reviewed;
     $reviewed ??= array_column(mp_builtin_script_catalog(), 'body', 'key')['fix_component_cleanup_low_disk'];
+    return hash_equals($reviewed, $body);
+}
+
+function mp_catalog_memory_helper(string $rule, string $body): bool
+{
+    if ($rule !== 'mem') return false;
+    static $reviewed;
+    $reviewed ??= array_column(mp_builtin_script_catalog(), 'body', 'key')['maint_memory_helper_restart'];
     return hash_equals($reviewed, $body);
 }
 
@@ -267,6 +275,111 @@ foreach ($file in Get-ChildItem -LiteralPath $root -Force -File) {
 "System temp cleanup complete. Subfolders and user profiles were not changed."
 "Space reclaimed : {0:N1} MB" -f ($freed / 1MB)
 "Files skipped (in use/locked): $failed"
+exit 0
+PS,
+        ],
+        [
+            'key' => 'maint_memory_helper_restart', 'category' => 'maintenance',
+            'name' => 'Maintenance — Windows helper memory recovery',
+            'language' => 'powershell', 'risk_level' => 'medium',
+            'description' => 'On a Windows workstation, checks the largest listed Windows helper. If it uses at least 500 MB and 15% of installed memory, ends one WMI or compatibility helper, or restarts the running Windows Search service. Reports memory totals without application names or paths.',
+            'self_heal' => [
+                'triggers'=>[['rule_key'=>'mem','metric_key'=>'mem','instance'=>'']],
+                'cooldown_min'=>60, 'max_per_day'=>3, 'verification_timeout_min'=>15,
+                'circuit_failure_limit'=>3, 'circuit_window_min'=>360, 'tenant_hourly_cap'=>10, 'eligible_seen_within_min'=>5,
+            ],
+            'body' => <<<'PS'
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$WarningPreference = 'SilentlyContinue'
+try {
+    $os = Get-CimInstance -ClassName Win32_OperatingSystem -Property ProductType -OperationTimeoutSec 10
+    $prestate = [ordered]@{total_bytes=0L; top_category='none'; helper='none'; helper_bytes=0L; action='none'; reason='not_workstation'}
+    if ($os.ProductType -eq 1) {
+        foreach ($module in (Get-CimInstance -ClassName Win32_PhysicalMemory -Property Capacity -OperationTimeoutSec 15)) {
+            if ([long]$module.Capacity -le 0) { throw 'Invalid memory reading.' }
+            $prestate.total_bytes += [long]$module.Capacity
+        }
+        if ($prestate.total_bytes -le 0 -or $prestate.total_bytes -gt 9007199254740992L) { throw 'Invalid memory total.' }
+        $root = $env:SystemRoot.TrimEnd('\')
+        if ($root -notmatch '^[A-Za-z]:\\') { throw 'Windows directory unavailable.' }
+        $cmp = [StringComparer]::OrdinalIgnoreCase
+        $images = [Collections.Generic.Dictionary[string,string]]::new($cmp)
+        $images.Add("$root\System32\wbem\WmiPrvSE.exe", 'WmiPrvSE')
+        $images.Add("$root\SysWOW64\wbem\WmiPrvSE.exe", 'WmiPrvSE')
+        $images.Add("$root\System32\SearchIndexer.exe", 'SearchIndexer')
+        $images.Add("$root\System32\CompatTelRunner.exe", 'CompatTelRunner')
+        $largest = -1L
+        $target = $null
+        $prestate.reason = 'below_threshold'
+        foreach ($process in (Get-Process -ErrorAction Stop)) {
+            try { $bytes = [long]$process.WorkingSet64 } catch { continue }
+            if ($bytes -lt 0 -or $bytes -gt 9007199254740992L) { throw 'Invalid working set.' }
+            try { $path = [string]$process.MainModule.FileName } catch { $path = '' }
+            $category = 'ordinary_program'
+            if ($path.StartsWith("$root\", [StringComparison]::OrdinalIgnoreCase)) { $category = 'windows_component' }
+            if ($images.ContainsKey($path) -and $cmp.Equals($images[$path], $process.ProcessName)) {
+                $category = 'listed_helper'
+                if (!$target -or $bytes -gt $prestate.helper_bytes -or ($bytes -eq $prestate.helper_bytes -and $process.Id -lt $target.Id)) {
+                    $target = $process
+                    $targetPath = $path
+                    # Keep the measured process handle alive while checking the remaining processes.
+                    $started = $null
+                    try {
+                        if ($target.Handle.ToInt64() -ne 0) { $started = $target.StartTime }
+                    } catch { $started = $null }
+                    $prestate.helper = $images[$path]
+                    $prestate.helper_bytes = $bytes
+                }
+            } elseif ($process.ProcessName -in 'WmiPrvSE','SearchIndexer','CompatTelRunner') {
+                $category = 'ordinary_program'
+            }
+            if ($bytes -gt $largest -or ($bytes -eq $largest -and $process.Id -lt $topId)) {
+                $largest = $bytes
+                $topId = $process.Id
+                $prestate.top_category = $category
+            }
+        }
+        if ($prestate.helper_bytes -ge 500MB -and $prestate.helper_bytes * 100L -ge $prestate.total_bytes * 15L) {
+            $prestate.reason = 'acted'
+            if ($prestate.helper -ceq 'SearchIndexer') {
+                try { $service = Get-Service -Name WSearch -ErrorAction Stop } catch { $service = $null }
+                if ($service.Name -ceq 'WSearch' -and $service.Status -eq 'Running' -and $service.StartType -in 'Automatic','Manual','Boot','System') {
+                    $prestate.action = 'restart_service'
+                } else { $prestate.reason = 'service_unavailable' }
+            } else { $prestate.action = 'end_process' }
+        }
+    }
+} catch {
+    'Memory use could not be measured. No memory helper was changed.'
+    exit 1
+}
+'MP-PRESTATE-V1 {0}' -f ($prestate | ConvertTo-Json -Compress -ErrorAction Stop)
+if ($prestate.action -ceq 'none') {
+    'No memory helper was changed.'
+    exit 1
+}
+try {
+    # Hold the live process handle through the action so a recycled PID cannot select another program.
+    $live = Get-Process -Id $target.Id -ErrorAction Stop
+    if (!$started -or $live.Id -ne $target.Id -or $live.Handle.ToInt64() -eq 0 -or $live.HasExited -or $live.StartTime -ne $started -or
+        !$cmp.Equals($live.ProcessName, $prestate.helper) -or
+        !$cmp.Equals($live.MainModule.FileName, $targetPath) -or $live.WorkingSet64 -lt 500MB -or
+        $live.WorkingSet64 * 100L -lt $prestate.total_bytes * 15L) { throw 'Helper changed.' }
+    if ($prestate.action -ceq 'end_process') {
+        Stop-Process -InputObject $live -Force -Confirm:$false -ErrorAction Stop
+    } else {
+        $service = Get-Service -Name WSearch -ErrorAction Stop
+        if ($service.Name -cne 'WSearch' -or $service.Status -ne 'Running' -or $service.StartType -notin 'Automatic','Manual','Boot','System') {
+            throw 'Service changed.'
+        }
+        Restart-Service -Name WSearch -Confirm:$false -ErrorAction Stop -WarningAction SilentlyContinue
+    }
+} catch {
+    'The memory helper action could not be completed.'
+    exit 1
+}
+'The memory helper action completed.'
 exit 0
 PS,
         ],
@@ -1548,6 +1661,12 @@ function mp_catalog_self_heal_profile_validate(array $profile): array
             $rule = $trigger['rule_key'];
             $metric = $trigger['metric_key'];
             $instance = $trigger['instance'];
+            // The isolated historical catalog can still validate its instanced profiles.
+            $deviceWide = false;
+            if ($instance === '' && is_file(__DIR__ . '/self_healing.php')) {
+                require_once __DIR__ . '/self_healing.php';
+                $deviceWide = self_healing_v2_device_wide_trigger($rule, $metric, $instance);
+            }
             if (!is_string($rule) || $rule === '' || strlen($rule) > 80
                 || preg_match('/[\x00-\x1f\x7f]/', $rule)) {
                 $problems[] = "$where rule_key must be 1-80 printable characters";
@@ -1555,11 +1674,11 @@ function mp_catalog_self_heal_profile_validate(array $profile): array
             if (!is_string($metric) || !preg_match('/^[a-z][a-z0-9_.-]{0,39}$/D', $metric)) {
                 $problems[] = "$where metric_key is invalid";
             }
-            if (!is_string($instance) || $instance === '' || strlen($instance) > 64
+            if (!is_string($instance) || ($instance === '' && !$deviceWide) || strlen($instance) > 64
                 || preg_match('/[\x00-\x1f\x7f]/', $instance)) {
                 $problems[] = "$where instance must be 1-64 printable characters";
             }
-            if (is_string($rule) && is_string($metric) && is_string($instance)
+            if (!$deviceWide && is_string($rule) && is_string($metric) && is_string($instance)
                 && !hash_equals($metric . ':' . $instance, $rule)) {
                 $problems[] = "$where rule_key must exactly equal metric_key:instance";
             }
@@ -1664,12 +1783,12 @@ function mp_catalog_self_heal_profile_for_script(array $script): ?array
 }
 
 /**
- * PURE canonical v2 contract shared by save/approval/enable/dispatch presentation. It binds the stored
- * policy and legacy base limits to the exact current catalogue body and profile. No database access.
+ * Bind the stored policy and base limits to the exact current catalogue body and profile.
+ * A whole-computer binding additionally checks its connection's schema.
  *
  * @return array{ok:bool,mode:string,reason:string,policy:?array,profile:?array}
  */
-function mp_catalog_self_heal_contract(array $automation, array $script): array
+function mp_catalog_self_heal_contract(array $automation, array $script, ?PDO $pdo = null): array
 {
     $policy = $automation['v2_policy'] ?? null;
     if ($policy === null) {
@@ -1687,8 +1806,10 @@ function mp_catalog_self_heal_contract(array $automation, array $script): array
     $bound = self_healing_v2_profile_bind(
         (int)($automation['id'] ?? 0),
         $profile,
-        (string)($policy['match_rule_key'] ?? '')
+        (string)($policy['match_rule_key'] ?? ''),
+        $pdo
     );
+    if (($bound['reason_code'] ?? '') === 'device_wide_unavailable') return ['reason'=>'device_wide_unavailable'] + $fail;
     if (empty($bound['ok']) || !is_array($bound['policy'] ?? null)) return $fail;
     $approved = $bound['policy'];
     foreach (['automation_id', 'match_rule_key', 'match_metric_key', 'match_instance',

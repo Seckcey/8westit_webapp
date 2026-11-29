@@ -17,6 +17,13 @@ foreach(westy_repair_recipes() as $rule=>$recipe){
 }
 rr_check(westy_repair_recipe('disk_pct:D:')===null && westy_repair_recipe('svc_running:BITS')===null,'unsupported symptom cannot select recipe');
 $disk=westy_repair_recipe('disk_pct:C:'); $free=westy_repair_recipe('disk_free_gb:C:'); $defender=westy_repair_recipe('av_signature_age_days:Microsoft Defender Antivirus');
+$memory=westy_repair_recipe('mem');
+rr_check($memory['action_class']==='C1' && $memory['value_kind']==='mem_pct'
+    && $memory['service_code']==='memory_helper_restart' && $memory['rollback']===null, 'whole-computer memory recipe');
+rr_check(westy_repair_sample_healthy($memory,'none',100) && !westy_repair_sample_healthy($memory,'none',101)
+    && !westy_repair_original_threshold_clear($memory,98,'gt',97), 'valid memory percentage below the original incident threshold');
+$settings['westy_repairs']['recipes']['maint_memory_helper_restart']=true;
+rr_check(!westy_repair_recipe_enabled($memory), 'legacy settings cannot grant a memory repair');
 rr_check(!westy_repair_sample_healthy($disk,'none',101),'invalid percentage refused');
 rr_check(!westy_repair_sample_healthy($defender,'none',8),'relaxed Defender policy cannot certify old signatures');
 rr_check(!westy_repair_original_threshold_clear($disk,96,'gt',95),'relaxed disk policy cannot erase original threshold');

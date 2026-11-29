@@ -25,6 +25,8 @@ function Test-RecipeBody([string]$body) {
     if ($hex -ceq '3fdd63a22cd602faedfac974e5e502a05ecf5d3bdd3ef05af86e35d3e5f28ac7') { return $true }
     # Only this whole reviewed cleanup script may read the installer mutex and registry before its marker.
     if ($hex -ceq 'd16bfc9836051a9df03f99fd729737fb19dd2482dac6a183a46b39f4d5e466c0') { return $true }
+    # Only this entire reviewed memory script may inspect process images and hold a live helper handle.
+    if ($hex -ceq '119cfb7e8f7755541b635bc1ad903ba6983f4f6ab1d7e07be6a25c09e5d4afc7') { return $true }
     $lines = @($body -split '\r?\n')
     $position = [Array]::IndexOf($lines,$marker)
     if ($position -lt 0 -or [Array]::LastIndexOf($lines,$marker) -ne $position) { return $false }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 // Imports do not depend on these pins. Only standing approval uses them.
 const MP_SCRIPT_CATALOG_PINS = [
     'maint_clear_temp' => '0476e4d4d39b82d8da31a511476cc0e30e46d121638d2dbaae15089b86f9066f',
+    'maint_memory_helper_restart' => '119cfb7e8f7755541b635bc1ad903ba6983f4f6ab1d7e07be6a25c09e5d4afc7',
     'maint_flush_dns' => 'a135edcb3390ff1b8ef5a45c784e9580bdc30c28fbffc0b1d80dceec43503785',
     'maint_empty_recycle_bin' => '32d438810289a18591b362b7776799f92d9d34efddd27ffbd58a146bb7d4a1d8',
     'maint_reset_wu_cache' => 'b8ff879fda5653e2781e3bc94954f7a03110baeef24e5522f4a35a6a12e87f24',

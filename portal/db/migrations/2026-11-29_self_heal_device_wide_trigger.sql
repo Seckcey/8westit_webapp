@@ -5,21 +5,24 @@
 --   the old rule for every row and adds one exception: an empty instance, only when the rule key
 --   equals the metric key and is 'mem' or 'cpu'. No row is added or changed.
 --
--- Order: run before or after deploying the code. The code checks for ck_autov2policy_trigger_v2
--- and refuses memory and CPU recipes until it exists, so those cases keep going to a person.
+-- Dispatch also writes the exact trigger to automation_run_outcomes. Replace its snapshot
+-- CHECK first. Code requires both enforced checks before binding a whole-computer policy.
 --
--- Cost: the table is copied (ALGORITHM=COPY). MySQL 8.0 will not change a CHECK in place, or
--- instantly, on a table with enforced CHECK constraints (error 1845). Writes to automation
--- policies wait while it is copied; the table holds one small row per self-heal automation.
+-- Apply before or after the code. ALGORITHM=COPY blocks writes to each table during its copy.
+-- Allow space and time for the run history as well as the smaller policy table.
 --
--- Safe to run again: nothing happens once ck_autov2policy_trigger_v2 exists. Any other state of
--- the two constraints stops the run instead of guessing.
+-- Each ALTER commits independently. Rerunning resumes a partial migration. Both tables must
+-- have exactly one of their old or new checks before the first ALTER.
 --
--- Undo (only while no policy has an empty instance):
+-- Undo only while no policy or run outcome has an empty instance:
 --   ALTER TABLE automation_v2_policies DROP CHECK ck_autov2policy_trigger_v2,
 --     ADD CONSTRAINT ck_autov2policy_trigger CHECK (CHAR_LENGTH(match_rule_key) BETWEEN 1 AND 80
 --     AND CHAR_LENGTH(match_metric_key) BETWEEN 1 AND 40 AND CHAR_LENGTH(match_instance) BETWEEN 1 AND 64),
 --     ALGORITHM=COPY;
+--   ALTER TABLE automation_run_outcomes DROP CHECK ck_autorunoutcome_snapshot_v2,
+--     ADD CONSTRAINT ck_autorunoutcome_snapshot CHECK (CHAR_LENGTH(trigger_rule_key) BETWEEN 1 AND 80
+--     AND CHAR_LENGTH(trigger_metric_key) BETWEEN 1 AND 40 AND CHAR_LENGTH(trigger_instance) BETWEEN 1 AND 64
+--     AND verification_timeout_min BETWEEN 1 AND 1440), ALGORITHM=COPY;
 SET NAMES utf8mb4;
 SET time_zone = '+00:00';
 
@@ -29,15 +32,40 @@ CREATE PROCEDURE mp_self_heal_device_wide_trigger()
 BEGIN
     DECLARE has_old INT DEFAULT 0;
     DECLARE has_new INT DEFAULT 0;
+    DECLARE old_snapshot INT DEFAULT 0;
+    DECLARE new_snapshot INT DEFAULT 0;
     SELECT COUNT(*) INTO has_old FROM information_schema.TABLE_CONSTRAINTS
         WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME='automation_v2_policies'
         AND CONSTRAINT_NAME='ck_autov2policy_trigger' AND CONSTRAINT_TYPE='CHECK';
     SELECT COUNT(*) INTO has_new FROM information_schema.TABLE_CONSTRAINTS
         WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME='automation_v2_policies'
         AND CONSTRAINT_NAME='ck_autov2policy_trigger_v2' AND CONSTRAINT_TYPE='CHECK';
-    IF has_new = 1 AND has_old = 0 THEN
-        DO 0;
-    ELSEIF has_new = 0 AND has_old = 1 THEN
+    IF has_old + has_new <> 1 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Unexpected automation_v2_policies trigger constraints';
+    END IF;
+    SELECT COUNT(*) INTO old_snapshot FROM information_schema.TABLE_CONSTRAINTS
+        WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME='automation_run_outcomes'
+        AND CONSTRAINT_NAME='ck_autorunoutcome_snapshot' AND CONSTRAINT_TYPE='CHECK';
+    SELECT COUNT(*) INTO new_snapshot FROM information_schema.TABLE_CONSTRAINTS
+        WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME='automation_run_outcomes'
+        AND CONSTRAINT_NAME='ck_autorunoutcome_snapshot_v2' AND CONSTRAINT_TYPE='CHECK';
+    IF old_snapshot + new_snapshot <> 1 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Unexpected automation_run_outcomes snapshot constraints';
+    END IF;
+    IF old_snapshot = 1 THEN
+        ALTER TABLE automation_run_outcomes
+            DROP CHECK ck_autorunoutcome_snapshot,
+            ADD CONSTRAINT ck_autorunoutcome_snapshot_v2 CHECK (
+                CHAR_LENGTH(trigger_rule_key) BETWEEN 1 AND 80
+                AND CHAR_LENGTH(trigger_metric_key) BETWEEN 1 AND 40
+                AND (CHAR_LENGTH(trigger_instance) BETWEEN 1 AND 64
+                    OR (CHAR_LENGTH(trigger_instance) = 0 AND BINARY trigger_rule_key = BINARY trigger_metric_key
+                        AND BINARY trigger_rule_key IN ('mem', 'cpu')))
+                AND verification_timeout_min BETWEEN 1 AND 1440
+            ),
+            ALGORITHM=COPY;
+    END IF;
+    IF has_old = 1 THEN
         ALTER TABLE automation_v2_policies
             DROP CHECK ck_autov2policy_trigger,
             ADD CONSTRAINT ck_autov2policy_trigger_v2 CHECK (
@@ -45,13 +73,11 @@ BEGIN
                 AND CHAR_LENGTH(match_metric_key) BETWEEN 1 AND 40
                 AND (
                     CHAR_LENGTH(match_instance) BETWEEN 1 AND 64
-                    OR (match_instance = '' AND match_rule_key = match_metric_key
-                        AND match_rule_key IN ('mem', 'cpu'))
+                    OR (CHAR_LENGTH(match_instance) = 0 AND BINARY match_rule_key = BINARY match_metric_key
+                        AND BINARY match_rule_key IN ('mem', 'cpu'))
                 )
             ),
             ALGORITHM=COPY;
-    ELSE
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Unexpected automation_v2_policies trigger constraints';
     END IF;
 END$$
 DELIMITER ;
