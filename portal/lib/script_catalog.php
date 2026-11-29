@@ -125,6 +125,309 @@ SERVICE_PS;
     return strtr($template, ["\r\n"=>"\n", '__SERVICE__'=>$name, '__LABEL__'=>$label]);
 }
 
+/** The complete list of non-system drive letters whose old Recycle Bin items Westy may remove. */
+const MP_DATA_DRIVE_LETTERS = ['D','E','F','G','H'];
+
+/** The drive letter for a `maint_recycle_cleanup_<letter>` catalog key, or null for any other key. */
+function mp_catalog_data_drive_letter(string $key): ?string
+{
+    foreach (MP_DATA_DRIVE_LETTERS as $letter) {
+        if ($key === 'maint_recycle_cleanup_'.strtolower($letter)) return $letter;
+    }
+    return null;
+}
+
+/** Exact alert and body for observation of a completed data-drive cleanup. */
+function mp_catalog_data_drive_cleanup(string $rule, string $body): bool
+{
+    foreach (MP_DATA_DRIVE_LETTERS as $letter) {
+        if ($rule === "disk_pct:$letter:" || $rule === "disk_free_gb:$letter:") {
+            return hash_equals(mp_catalog_data_drive_cleanup_body($letter), $body);
+        }
+    }
+    return false;
+}
+
+/** The one reviewed cleanup script for a listed drive letter. Throws for any other letter. */
+function mp_catalog_data_drive_cleanup_body(string $letter): string
+{
+    if (!in_array($letter, MP_DATA_DRIVE_LETTERS, true)) throw new InvalidArgumentException('Unlisted cleanup drive.');
+    $template = <<<'DATA_DRIVE_PS'
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$timer = [Diagnostics.Stopwatch]::StartNew()
+$started = (Get-Date).ToUniversalTime()
+$cutoff = $started.AddHours(-720).ToFileTimeUtc()
+$drive = '__DRIVE__:'
+$root = '__DRIVE__:\$RECYCLE.BIN'
+$binName = [IO.Path]::GetFileName($root)
+
+function Read-Disk {
+    $disk = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='__DRIVE__:'" -OperationTimeoutSec 8 -ErrorAction Stop
+    if ($null -eq $disk -or $disk.DeviceID -ne $drive -or $disk.DriveType -ne 3 -or $disk.FileSystem -ne 'NTFS' -or
+        $null -eq $disk.FreeSpace -or $null -eq $disk.Size -or $disk.FreeSpace -lt 0 -or
+        $disk.FreeSpace -gt $disk.Size -or $disk.Size -gt 9007199254740992L) { throw 'Invalid drive reading.' }
+    $disk
+}
+
+# Below the drive root, NTFS opens each single name relative to its parent handle and opens
+# reparse points themselves. Only the candidate metadata and removal targets deny write/delete sharing.
+# Bind these file and volume APIs in memory. Windows PowerShell's Add-Type compiler writes temp files.
+function Get-FileApi {
+    $assemblyName = [Reflection.AssemblyName]::new('RecycleFileApi')
+    $assembly = [AppDomain]::CurrentDomain.DefineDynamicAssembly($assemblyName,'Run')
+    $module = $assembly.DefineDynamicModule('Files')
+    $type = $module.DefineType('RecycleFiles','Public,Abstract,Sealed')
+    $ptr = [IntPtr]
+    $handleType = [Microsoft.Win32.SafeHandles.SafeFileHandle]
+    $io = [IntPtr[]]
+    $calls = [ordered]@{
+        NtOpenFile = @($ptr.MakeByRefType(),[uint32],$io,$io,[uint32],[uint32])
+        NtQueryInformationFile = @($handleType,$io,[byte[]],[uint32],[int])
+        NtQueryVolumeInformationFile = @($handleType,$io,[byte[]],[uint32],[int])
+        NtQueryDirectoryFile = @($handleType,$ptr,$ptr,$ptr,$io,[byte[]],[uint32],[int],[byte],$ptr,[byte])
+        NtReadFile = @($handleType,$ptr,$ptr,$ptr,$io,[byte[]],[uint32],$ptr,$ptr)
+        NtSetInformationFile = @($handleType,$io,[byte[]],[uint32],[int])
+    }
+    foreach ($name in $calls.Keys) {
+        $method = $type.DefinePInvokeMethod($name,'ntdll.dll','Public,Static,PinvokeImpl','Standard',[int],[type[]]$calls[$name],'Winapi','None')
+        $method.SetImplementationFlags('PreserveSig')
+    }
+    $type.CreateType()
+}
+function Open-Entry($parent,[string]$name,[int]$access,[switch]$AllowMissing,[switch]$SharedFolder) {
+    $word = [IntPtr]::Size
+    $attributes = [IntPtr[]]::new(6) # OBJECT_ATTRIBUTES, pointer-aligned on both architectures.
+    $attributes[0] = [IntPtr](6*$word)
+    if ($null -ne $parent) {
+        if (!$name -or $name -in '.','..' -or $name.IndexOfAny([char[]]'\/:') -ge 0 -or $name.Contains([char]0)) { throw 'Invalid child name.' }
+        $attributes[1] = $parent.DangerousGetHandle()
+        if ($parent -eq $driveHandle) {
+            if ($name -cne $binName) { throw 'Invalid Recycle Bin name.' }
+            $attributes[3] = [IntPtr]64 # Only the fixed Recycle Bin name is opened case-insensitively.
+        }
+    } elseif ($name -ceq ('\DosDevices\'+$drive+'\')) {
+        $attributes[3] = [IntPtr]64
+    } else { throw 'Invalid root.' }
+    $chars = [Runtime.InteropServices.Marshal]::StringToHGlobalUni($name)
+    $unicode = [Runtime.InteropServices.Marshal]::AllocHGlobal(2*$word)
+    try {
+        [Runtime.InteropServices.Marshal]::WriteInt16($unicode,0,[int16]($name.Length*2))
+        [Runtime.InteropServices.Marshal]::WriteInt16($unicode,2,[int16]($name.Length*2+2))
+        [Runtime.InteropServices.Marshal]::WriteIntPtr($unicode,$word,$chars)
+        $attributes[2] = $unicode
+        $raw = [IntPtr]::Zero
+        # Give readers of the bin and SID directories normal read/write/delete sharing.
+        $sharing = if ($SharedFolder) { 7 } else { 1 }
+        $status = $api::NtOpenFile([ref]$raw,(0x100080 -bor $access),$attributes,$ioStatus,$sharing,0x204020)
+        if ($AllowMissing -and $status -in -1073741772,-1073741809) { return $null }
+        if ($status -ne 0) { throw 'Entry could not be opened.' }
+        [Microsoft.Win32.SafeHandles.SafeFileHandle]::new($raw,$true)
+    } finally {
+        [Runtime.InteropServices.Marshal]::FreeHGlobal($unicode)
+        [Runtime.InteropServices.Marshal]::FreeHGlobal($chars)
+    }
+}
+function Read-Info($handle,[int]$kind,[int]$length) {
+    $buffer = [byte[]]::new($length)
+    if ($api::NtQueryInformationFile($handle,$ioStatus,$buffer,$length,$kind) -ne 0) { throw 'Entry could not be checked.' }
+    return ,$buffer
+}
+function Test-Directory($handle) {
+    $basic = Read-Info $handle 4 40
+    ([BitConverter]::ToInt32($basic,32) -band 1040) -eq 16
+}
+function Test-Identity($handle,[long]$id) {
+    [BitConverter]::ToInt64((Read-Info $handle 6 8),0) -eq $id
+}
+function Confirm-PairParent($sid) {
+    # The opened $I denies delete sharing. NTFS prevents moving its ancestors while it is open.
+    # Reopen both names from the drive root because a shared parent could have moved before the $I open.
+    $currentBin = Open-Entry $driveHandle $binName 1 -SharedFolder
+    try {
+        if (!(Test-Directory $currentBin) -or !(Test-Identity $currentBin $binId)) { throw 'Recycle Bin changed.' }
+        $currentSid = Open-Entry $currentBin $sid.Name 1 -SharedFolder
+        try {
+            if (!(Test-Directory $currentSid) -or !(Test-Identity $currentSid $sid.Id)) { throw 'User folder changed.' }
+        } finally { $currentSid.Dispose() }
+    } finally { $currentBin.Dispose() }
+}
+function Read-Children($directory) {
+    # FILE_ID_BOTH_DIR_INFORMATION supplies actual names (including locked files) and NTFS file IDs.
+    $buffer = [byte[]]::new(32768)
+    $first = 1
+    while ($true) {
+        if ($timer.Elapsed.TotalSeconds -ge 240) { throw 'Time limit.' }
+        $status = $api::NtQueryDirectoryFile($directory,$zero,$zero,$zero,$ioStatus,$buffer,$buffer.Length,37,0,$zero,$first)
+        if ($status -eq -2147483642) { break } # STATUS_NO_MORE_FILES
+        if ($status -ne 0) { throw 'Directory could not be checked.' }
+        $first = 0
+        $at = 0
+        do {
+            $next = [BitConverter]::ToInt32($buffer,$at)
+            $length = [BitConverter]::ToInt32($buffer,$at+60)
+            $name = [Text.Encoding]::Unicode.GetString($buffer,$at+104,$length)
+            if ($name -cnotin '.','..') {
+                [pscustomobject]@{Name=$name; Id=[BitConverter]::ToInt64($buffer,$at+96); Attributes=[BitConverter]::ToInt32($buffer,$at+56)}
+            }
+            $at += $next
+        } while ($next -gt 0)
+    }
+}
+function Read-Header($handle) {
+    $basic = Read-Info $handle 4 40
+    $standard = Read-Info $handle 5 24
+    $written = [BitConverter]::ToInt64($basic,16)
+    $length = [BitConverter]::ToInt64($standard,8)
+    if (([BitConverter]::ToInt32($basic,32) -band 1040) -or $written -ge $cutoff -or $length -lt 24 -or $length -gt 1048 -or
+        [BitConverter]::ToInt32($standard,16) -ne 1) { return }
+    $header = [byte[]]::new(24)
+    if ($api::NtReadFile($handle,$zero,$zero,$zero,$ioStatus,$header,24,$zero,$zero) -ne 0 -or $ioStatus[1].ToInt64() -ne 24) { return }
+    $version = [BitConverter]::ToInt64($header,0)
+    $size = [BitConverter]::ToInt64($header,8)
+    $deleted = [BitConverter]::ToInt64($header,16)
+    if ($version -notin 1,2 -or $size -lt 0 -or $deleted -lt 0 -or $deleted -ge $cutoff) { return }
+    [pscustomobject]@{Size=$size; Deleted=$deleted; Written=$written; Version=$version}
+}
+function Find-Pairs($binHandle) {
+    foreach ($sid in (Read-Children $binHandle)) {
+        if (($sid.Attributes -band 1040) -ne 16 -or $sid.Name -cnotmatch '\AS-1-(?:5-21|12-1)(?:-[0-9]{1,10}){4}\z') { continue }
+        try {
+            if ([Security.Principal.SecurityIdentifier]::new($sid.Name).Value -cne $sid.Name) { continue }
+        } catch { continue }
+        try { $folder = Open-Entry $binHandle $sid.Name 1 -SharedFolder } catch { continue }
+        try {
+            if (!(Test-Directory $folder) -or !(Test-Identity $folder $sid.Id)) { continue }
+            $entries = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+            foreach ($entry in (Read-Children $folder)) { $entries[$entry.Name] = $entry }
+            foreach ($entry in $entries.Values) {
+                if ($timer.Elapsed.TotalSeconds -ge 240) { throw 'Time limit.' }
+                if (($entry.Attributes -band 1040) -or !$entry.Name.StartsWith('$I',[StringComparison]::Ordinal) -or $entry.Name.Length -le 2) { continue }
+                $dataName = '$R'+$entry.Name.Substring(2)
+                if (!$entries.ContainsKey($dataName)) { continue }
+                try {
+                    $info = Open-Entry $folder $entry.Name 1
+                    try {
+                        if (!(Test-Identity $info $entry.Id)) { continue }
+                        Confirm-PairParent $sid
+                        $header = Read-Header $info
+                    } finally { $info.Dispose() }
+                } catch { continue }
+                if ($null -ne $header) {
+                    [pscustomobject]@{Sid=$sid; Info=$entry; Data=$entries[$dataName]; Header=$header}
+                }
+            }
+        } finally { $folder.Dispose() }
+    }
+}
+$driveHandle = $null
+$binHandle = $null
+try {
+    if (!$env:SystemDrive -or $env:SystemDrive -eq $drive) { throw 'System drive.' }
+    $disk = Read-Disk
+    $product = (Get-CimInstance Win32_OperatingSystem -Property ProductType -OperationTimeoutSec 8 -ErrorAction Stop).ProductType
+    if ($product -notin 1,2,3) { throw 'Unknown computer type.' }
+    $api = Get-FileApi
+    $zero = [IntPtr]::Zero
+    $ioStatus = [IntPtr[]]::new(2)
+    $driveHandle = Open-Entry $null ('\DosDevices\'+$drive+'\') 0 -SharedFolder
+    if (!(Test-Directory $driveHandle)) { throw 'Invalid drive root.' }
+    $binHandle = Open-Entry $driveHandle $binName 1 -SharedFolder
+    if (!(Test-Directory $binHandle)) { throw 'Invalid Recycle Bin.' }
+    $binId = [BitConverter]::ToInt64((Read-Info $binHandle 6 8),0)
+    $pairs = @(Find-Pairs $binHandle)
+    $bytes = 0L
+    foreach ($pair in $pairs) {
+        if ($pair.Header.Size -gt 9007199254740992L - $bytes) { throw 'Unrepresentable total.' }
+        $bytes += $pair.Header.Size
+    }
+    $prestate = [ordered]@{drive=$drive; free_bytes=[long]$disk.FreeSpace; size_bytes=[long]$disk.Size
+        candidate_items=$pairs.Count; candidate_bytes=$bytes; workstation=($product -eq 1)}
+} catch {
+    if ($null -ne $binHandle) { $binHandle.Dispose() }
+    if ($null -ne $driveHandle) { $driveHandle.Dispose() }
+    'The drive or its Recycle Bin could not be checked. Nothing was changed.'
+    exit 1
+}
+'MP-PRESTATE-V1 {0}' -f ($prestate | ConvertTo-Json -Compress -ErrorAction Stop)
+
+function Test-Deadline {
+    $timer.Elapsed.TotalSeconds -ge 210 -or (Get-Date).ToUniversalTime() -ge $started.AddSeconds(210)
+}
+function Read-VolumeFree($handle) {
+    # FILE_FS_FULL_SIZE_INFORMATION reports actual free allocation units on this open volume.
+    $buffer = [byte[]]::new(32)
+    if ($api::NtQueryVolumeInformationFile($handle,$ioStatus,$buffer,32,7) -ne 0) { throw 'Volume could not be measured.' }
+    [BitConverter]::ToInt64($buffer,16) * [long][BitConverter]::ToUInt32($buffer,24) * [BitConverter]::ToUInt32($buffer,28)
+}
+function Remove-OpenedEntry($handle) {
+    # Standard disposition marks the opened name for deletion when the handle closes.
+    if ($api::NtSetInformationFile($handle,$ioStatus,[byte[]]@(1),1,13) -eq 0) { return }
+    # Newer NTFS can unlink a read-only name without clearing attributes on its other hard links.
+    if (!([BitConverter]::ToInt32((Read-Info $handle 4 40),32) -band 1)) { throw 'Entry could not be removed.' }
+    $flags = [BitConverter]::GetBytes([int]0x13)
+    if ($api::NtSetInformationFile($handle,$ioStatus,$flags,4,64) -ne 0) { throw 'Entry could not be removed.' }
+}
+function Remove-DataEntry($parent,$entry) {
+    if (Test-Deadline) { throw 'Time limit.' }
+    $handle = Open-Entry $parent $entry.Name 0x10001 # DELETE and list directory
+    try {
+        if (!(Test-Identity $handle $entry.Id)) { throw 'Entry changed.' }
+        if (Test-Directory $handle) {
+            foreach ($child in (Read-Children $handle)) { Remove-DataEntry $handle $child }
+        }
+        Remove-OpenedEntry $handle
+    } finally { $handle.Dispose() }
+}
+try {
+    if (!$prestate.workstation) { 'This computer is a server. Nothing was changed.'; exit 1 }
+    if ($bytes -lt 1GB) { 'Recycle Bin items older than 30 days on drive __DRIVE__: total less than 1 GB. Nothing was changed.'; exit 1 }
+    $removed = 0
+    $freeAfter = $null
+    foreach ($pair in $pairs) {
+        if (Test-Deadline) { break }
+        try {
+            $folder = Open-Entry $binHandle $pair.Sid.Name 1 -SharedFolder
+            try {
+                if (!(Test-Directory $folder) -or !(Test-Identity $folder $pair.Sid.Id)) { continue }
+                $info = Open-Entry $folder $pair.Info.Name 0x10001
+                try {
+                    if (!(Test-Identity $info $pair.Info.Id)) { continue }
+                    Confirm-PairParent $pair.Sid
+                    $current = Read-Header $info
+                    if ($null -eq $current -or $current.Size -ne $pair.Header.Size -or $current.Deleted -ne $pair.Header.Deleted -or
+                        $current.Written -ne $pair.Header.Written -or $current.Version -ne $pair.Header.Version) { continue }
+                    Remove-DataEntry $folder $pair.Data
+                    $remaining = Open-Entry $folder $pair.Data.Name 0 -AllowMissing
+                    if ($null -ne $remaining) { $remaining.Dispose(); continue }
+                    # Keep a real post-removal reading even if the final disk query becomes unavailable.
+                    try { $freeAfter = Read-VolumeFree $binHandle } catch {
+                        if ($null -eq $freeAfter) { $freeAfter = [IO.DriveInfo]::new($drive).TotalFreeSpace }
+                    }
+                    Remove-OpenedEntry $info
+                } finally { $info.Dispose() }
+                $remaining = Open-Entry $folder $pair.Info.Name 0 -AllowMissing
+                if ($null -eq $remaining) { $removed++ } else { $remaining.Dispose() }
+            } finally { $folder.Dispose() }
+        } catch { continue }
+    }
+    if ($removed) {
+        try { $freeAfter = [long](Read-Disk).FreeSpace } catch {
+            try { $freeAfter = Read-VolumeFree $binHandle } catch { } # Keep the last measured value.
+        }
+    }
+} finally { $binHandle.Dispose(); $driveHandle.Dispose() }
+if (!$removed) { 'No Recycle Bin item on drive __DRIVE__: could be removed.'; exit 1 }
+'Old Recycle Bin items removed from drive __DRIVE__:.'
+'Items removed: {0}' -f $removed
+'Items skipped (in use, locked or out of time): {0}' -f ($pairs.Count-$removed)
+$mb = [Math]::Max(0L,$freeAfter-$prestate.free_bytes)/1MB
+'Space reclaimed: {0} MB' -f $mb.ToString('F1',[Globalization.CultureInfo]::InvariantCulture)
+exit 0
+DATA_DRIVE_PS;
+    return strtr($template, ["\r\n"=>"\n", '__DRIVE__'=>$letter]);
+}
+
 /**
  * The built-in catalog. Each entry: key (stable identifier), category, name (unique, ≤160, prefixed),
  * language ('powershell'|'cmd'), risk_level ('low'|'medium'|'high' — declared honestly; the 4A.5 safety
@@ -196,6 +499,22 @@ PS;
                 'circuit_failure_limit'=>3, 'circuit_window_min'=>360, 'tenant_hourly_cap'=>10, 'eligible_seen_within_min'=>5,
             ],
             'body'=>mp_catalog_service_restart_body($name,$label),
+        ];
+    }
+    $driveRepairs = [];
+    foreach (MP_DATA_DRIVE_LETTERS as $letter) {
+        $driveRepairs[] = [
+            'key'=>'maint_recycle_cleanup_'.strtolower($letter), 'category'=>'maintenance',
+            'name'=>"Maintenance — Clear old Recycle Bin items on drive $letter:",
+            'language'=>'powershell', 'risk_level'=>'medium',
+            'description'=>"Permanently removes Recycle Bin items older than 30 days on drive $letter: when they total at least 1 GB. Runs only on a workstation with a fixed NTFS data drive. Never follows links.",
+            'self_heal'=>[
+                'triggers'=>[['rule_key'=>"disk_pct:$letter:", 'metric_key'=>'disk_pct', 'instance'=>"$letter:"],
+                    ['rule_key'=>"disk_free_gb:$letter:", 'metric_key'=>'disk_free_gb', 'instance'=>"$letter:"]],
+                'cooldown_min'=>1440, 'max_per_day'=>1, 'verification_timeout_min'=>15,
+                'circuit_failure_limit'=>2, 'circuit_window_min'=>1440, 'tenant_hourly_cap'=>10, 'eligible_seen_within_min'=>5,
+            ],
+            'body'=>mp_catalog_data_drive_cleanup_body($letter),
         ];
     }
     return [
@@ -270,6 +589,7 @@ foreach ($file in Get-ChildItem -LiteralPath $root -Force -File) {
 exit 0
 PS,
         ],
+        ...$driveRepairs,
         [
             'key' => 'maint_flush_dns', 'category' => 'maintenance',
             'name' => 'Maintenance — Flush DNS cache',

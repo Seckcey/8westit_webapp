@@ -34,11 +34,26 @@ $metadata = [
     'svc_running:WSearch'=>['service_state','restart_not_reversible','service_stopped'],
 ];
 $kinds = westy_repair_prestate_kinds();
+foreach (['D','E','F','G','H'] as $letter) {
+    foreach (['disk_pct','disk_free_gb'] as $metric) {
+        $metadata[$metric.':'.$letter.':']=['data_drive_recycle','recycled_items_not_restorable','data_drive_low_space'];
+    }
+}
 $reasons = westy_repair_rollback_reasons();
 ps_check($reasons['restart_not_reversible']==='Nothing was undone: starting or restarting a service has no undo.','fixed no-undo sentence');
+$driveRule='disk_pct:D:';
+$serverJson='{"drive":"D:","free_bytes":2,"size_bytes":9,"candidate_items":0,"candidate_bytes":0,"workstation":false}';
+$captured=['prestate_state'=>'captured','prestate_json'=>$serverJson,'prestate_sha256'=>hash('sha256',$serverJson)];
+ps_check(westy_repair_data_drive_failure_note($driveRule,$captured,'error',1)===' This computer is a server. Nothing was changed.','server takes precedence over a small bin');
+foreach ([['prestate_state'=>'missing'],['prestate_sha256'=>str_repeat('0',64)],['prestate_json'=>$serverJson."\nextra"]] as $damage) {
+    ps_check(westy_repair_data_drive_failure_note($driveRule,$damage+$captured,'error',1)==='','no data-drive advice from damaged facts');
+}
+ps_check(westy_repair_data_drive_failure_note('disk_pct:E:',$captured,'error',1)===''
+    && westy_repair_data_drive_failure_note($driveRule,$captured,'done',0)===''
+    && westy_repair_data_drive_failure_note($driveRule,$captured,'expired',1)==='','only an exact run and refusal can explain unchanged files');
 ps_check(array_keys(westy_repair_recipes()) === array_keys($metadata), 'R6 exact rule keys');
-ps_check(array_keys($kinds) === ['service_state','system_temp_space','defender_signatures','print_queue','restart_pending','component_cleanup'], 'R6 closed kinds');
-ps_check(array_keys($reasons) === ['deleted_files_not_restorable','deleted_print_jobs_not_restorable','removed_components_not_restorable','rollback_lowers_protection','restart_not_reversible','service_not_running_before',
+ps_check(array_keys($kinds) === ['service_state','system_temp_space','defender_signatures','print_queue','restart_pending','component_cleanup','data_drive_recycle'], 'R6 closed kinds');
+ps_check(array_keys($reasons) === ['deleted_files_not_restorable','deleted_print_jobs_not_restorable','removed_components_not_restorable','recycled_items_not_restorable','rollback_lowers_protection','restart_not_reversible','service_not_running_before',
     'service_running_after','lineage_changed','prestate_not_recorded','undo_not_approved','not_allowed_now','not_started_in_time',
     'undo_done','undo_failed','undo_expired','undo_no_result'], 'R6 closed reasons');
 foreach ($metadata as $rule=>[$kind,$reason,$cause]) {
@@ -206,8 +221,8 @@ function tenant_query(PDO $pdo, string $sql, array $params): PDOStatement
 }
 $pdo = new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
 $pdo->exec('CREATE TABLE scripts(id INT,tenant_id INT,catalog_key TEXT,body TEXT);
-    CREATE TABLE jobs(id INT,agent_id INT,payload TEXT); CREATE TABLE automations(id INT,tenant_id INT,script_id INT);
-    INSERT INTO automations VALUES(1,1,1); INSERT INTO jobs VALUES(1,1,NULL)');
+    CREATE TABLE jobs(id INT,agent_id INT,payload TEXT); CREATE TABLE automations(id INT,tenant_id INT,script_id INT,match_rule TEXT);
+    INSERT INTO automations VALUES(1,1,1,NULL); INSERT INTO jobs VALUES(1,1,NULL)');
 $entryByKey = array_column(mp_builtin_script_catalog(),null,'key');
 $oldBodies = [
     'fix_restart_spooler'=>['$service = Get-Service','a8cebb84edc0801e613dbf0c37503530032faf1664d123d1acd534089ca75e78'],
@@ -216,6 +231,22 @@ $oldBodies = [
     'maint_clear_print_queue'=>['$ErrorActionPreference','7e67705e78a9b1c0f27960f4146df758f86c14b5e6a2910832f97681b8753964'],
 ];
 $receipt = ['subject_id'=>1,'agent_id'=>1,'job_id'=>1,'owner_kind'=>'automation'];
+foreach (['D','E','F','G','H'] as $letter) {
+    $key='maint_recycle_cleanup_'.strtolower($letter);
+    $body=$entryByKey[$key]['body'];
+    $pdo->exec('DELETE FROM scripts');
+    $pdo->prepare('INSERT INTO scripts VALUES(1,1,?,?)')->execute([$key,$body]);
+    $pdo->prepare('UPDATE jobs SET payload=? WHERE id=1')->execute([$body]);
+    foreach (['disk_pct','disk_free_gb'] as $metric) {
+        $rule="$metric:$letter:";
+        $pdo->prepare('UPDATE automations SET match_rule=? WHERE id=1')->execute([$rule]);
+        ps_check(ai_staff_execution_recipe($pdo,$receipt,$body)===westy_repair_recipe($rule)
+            && ai_staff_execution_class($pdo,$receipt)==='C1','both metrics retain their exact recipe '.$rule);
+        ps_check(westy_queue_impact('recipe',$rule)==='Permanently removes Recycle Bin items that were deleted more than 30 days ago on this drive. They cannot be restored.','exact impact '.$rule);
+    }
+    $pdo->exec("UPDATE automations SET match_rule='disk_pct:I:' WHERE id=1");
+    ps_check(ai_staff_execution_class($pdo,$receipt)==='C4','other drive cannot borrow C1');
+}
 foreach (MP_RESTART_SERVICES as $name=>$entry) {
     $body=$entryByKey[$entry['catalog_key']]['body'];
     $other=$name==='Audiosrv'?'fix_restart_wsearch':'fix_restart_audiosrv';

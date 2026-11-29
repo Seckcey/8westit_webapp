@@ -21,11 +21,10 @@ publish/import/upgrade gates are live, while the Community shelf starts at zero 
 
 ## What this is
 
-A curated catalog of **51 common operational scripts** for the fleet, defined **in code**
-(`portal/lib/script_catalog.php`) and imported into the database script library only by an explicit
-admin action on the new **`portal/public/script_catalog.php`** page (linked from the Scripts and fixes
-hub, admin-only). The repository is the catalog's source of truth — versioned and reviewable in PRs.
-Each explicit import creates or updates a copy owned by the importing tenant and records the built-in
+The catalog defines **60 common operational scripts** in `portal/lib/script_catalog.php`.
+Administrators can import them from the catalog page in Scripts and fixes
+(`portal/public/script_catalog.php`). Westy can also import the reviewed script for an eligible
+repair during case setup. Each import creates or updates a copy owned by the importing tenant and records the built-in
 entry's stable key, its exact source revision, and when that revision was imported. This foundation does
 **not** let one tenant publish to another, and adds no Community browser, publication workflow, or
 cross-tenant script read.
@@ -35,9 +34,9 @@ imported name's prefix, which groups the library list naturally):
 
 | Category | Prefix | Count | Character |
 |---|---|---|---|
-| Maintenance & cleanup | `Maintenance — ` | 11 | temp/caches/queues/update-cache hygiene |
-| Diagnostics & info | `Diagnostics — `, `Check — ` | 17 | **read-only** health/space/network/event/SMART/inventory reports and the scheduled print check |
-| Remediation & repair | `Repair — `, `Undo — ` | 15 | Spooler repair and undo, Windows Audio, Windows Search, network stack, SFC/DISM, WMI, BITS, search index, … |
+| Maintenance & cleanup | `Maintenance — ` | 16 | temp, caches, queues and per-drive Recycle Bin cleanup |
+| Diagnostics & info | `Diagnostics — `, `Check — ` | 19 | **read-only** health/space/network/event/SMART/inventory reports and scheduled checks |
+| Remediation & repair | `Repair — `, `Undo — ` | 17 | Spooler repair and undo, Windows Audio, Windows Search, network stack, SFC/DISM, WMI, BITS, search index, … |
 | Security & compliance | `Security — ` | 8 | Defender, firewall, BitLocker, local-admin/stale-account audits |
 
 Every body is written for the agent's real execution context: **SYSTEM account, non-interactive**
@@ -69,13 +68,21 @@ The seven net-new entries are deliberately bounded:
 every 15 minutes to report the number of old jobs currently in Error or Deleting. It ignores paused,
 offline, out-of-paper and user-intervention jobs. Its single output is a count from 0 to 9999.
 
-Six canonical entries carry the optional strict `self_heal` profile. They clear temp files (only exact
+Thirteen canonical entries carry the optional strict `self_heal` profile. They include per-drive
+Recycle Bin cleanup, component cleanup and overdue restart. The other profiles clear temp files (only exact
 `disk_pct:C:` and `disk_free_gb:C:` triggers), restart Spooler, update Defender signatures, or clear a stuck
 print queue (only `custom_print_jobs_stuck:Spooler`), or start Windows Audio or Windows Search.
 **Repair — Start Windows Audio** (`fix_restart_audiosrv`) and **Repair — Start Windows Search**
 (`fix_restart_wsearch`) each name one service. Both are medium-risk PowerShell scripts. They act only
 on an Automatic service, try a restart only after a start fails to bring it up, and leave its startup
 type and dependent services alone. Both use the Spooler profile's limits.
+
+**Maintenance — Clear old Recycle Bin items on drive X:** has one medium-risk script per letter from
+D through H. It checks a fixed NTFS data drive on a workstation. Both the recorded deletion time
+and the metadata file must be older than 30 days. Cleanup starts at 1 GB of eligible items, takes
+each item from its original Recycle Bin folder and leaves link targets alone. Removal is permanent.
+Windows PowerShell versions before 5.1 are unsupported, and Constrained Language Mode stops the script before it changes any files.
+
 The high-risk **Maintenance — Clear print queue**
 (`maint_clear_print_queue`) permanently discards everyone's pending jobs on that computer. People must print
 again. See the [print queue clear setup and verification limits](SELF_HEALING_V2_SLICE1.md#print-queue-clear).
@@ -93,8 +100,7 @@ body, risk, review state, or self-heal profile drifted from that entry is not el
 The parameterless **Undo — Start Print Spooler** entry can run once after a failed Spooler repair when
 the tenant has imported and approved it and the session still has automatic authority. It has no
 self-heal profile. See the [repair and undo lifecycle](SELF_HEALING_V2_SLICE1.md#undo-after-a-failed-spooler-repair).
-The remaining 44 catalog entries, including
-the staging cleanup and all new diagnostics, remain manual/scheduled-library content only. Importing
+Catalog entries without a repair profile include the staging cleanup and the diagnostic scripts. Importing
 any entry still creates or updates an inert script row and does not create, approve, or enable an
 automation.
 
@@ -144,9 +150,9 @@ An imported script is inert library content:
 
 ## Tests
 
-- `portal/tests/script_catalog_test.php` covers the 51-entry/category counts, the seven original Slice 1
-  keys, six strict profiles, exact trigger identities, canonical-row fail-closed lookup, and
-  staging/reparse/InstallerCache protections; plus prefixes, PS5.1/non-interactive bounds,
+- `portal/tests/script_catalog_test.php` covers the 60-entry catalog and its category counts, the seven original Slice 1
+  keys, thirteen strict profiles, exact trigger identities, canonical-row fail-closed lookup,
+  staging/reparse/InstallerCache protections, prefixes, PS5.1/non-interactive bounds,
   fingerprint/status/plan semantics, and the full import path against a throwaway in-memory SQLite
   (create/update/idempotence, NULL-shared copy-on-import, atomic rollback, provenance, AI-conflict
   refusal, full-catalog end-to-end). Skips the DB section only when

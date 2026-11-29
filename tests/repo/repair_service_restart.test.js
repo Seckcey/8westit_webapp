@@ -25,7 +25,7 @@ test('the two service identities and rendered Git bytes are closed', () => {
   }
 });
 
-test('three service repairs and the exact overdue restart may observe their resolved alert, with no observation grant at dispatch', () => {
+test('three service repairs, the overdue restart and exact data-drive cleanups can observe a resolved alert, with no observation grant at dispatch', () => {
   const registry = read('portal/lib/repair_recipes.php').split('function westy_repair_recipe(')[0];
   const literals = [...registry.matchAll(/'([^']+)'\s*=>\s*\[([^[\]]*)\]/g)]
     .filter(([, , fields]) => /'value_kind'\s*=>\s*'service'/.test(fields)).map(m => m[1]);
@@ -39,10 +39,12 @@ test('three service repairs and the exact overdue restart may observe their reso
   assert.ok(repair.replace(/\s+/g, ' ').includes(
     "if ($e['lineage_valid'] && $e['alert_status']==='resolved' && $e['job_status']==='done' "
     + "&& ((westy_repair_recipe($e['rule_key'])['value_kind']??null)==='service' "
-    + "|| ($job && mp_catalog_window_restart($e['rule_key'], $job['payload']))) "
+    + "|| ($job && (mp_catalog_window_restart($e['rule_key'], $job['payload']) "
+    + "|| mp_catalog_data_drive_cleanup($e['rule_key'], $job['payload'])))) "
     + "&& westy_queue_item_for_session($pdo,(int)$w['session_id'])!==null)"));
   const queue = read('portal/lib/westy_alert_queue.php');
-  assert.ok(queue.includes("if (($recipe['value_kind'] ?? null) !== 'service' && !mp_catalog_window_restart($item['rule_key'], $job['payload'])) return false;"));
+  assert.ok(queue.replace(/\r\n/g, '\n').includes("if (($recipe['value_kind'] ?? null) !== 'service' && !mp_catalog_window_restart($item['rule_key'], $job['payload'])\n"
+    + "        && !mp_catalog_data_drive_cleanup($item['rule_key'], $job['payload'])) return false;"));
   const catalog = read('portal/lib/script_catalog.php');
   const windowRule = catalog.split('function mp_catalog_window_restart(')[1].split('\n}')[0];
   assert.ok(windowRule.includes("if ($rule !== 'custom_restart_overdue_days:Windows') return false;"));
@@ -55,7 +57,7 @@ test('three service repairs and the exact overdue restart may observe their reso
   assert.match(repair, /\$service=mp_catalog_restart_service_name\(\$recipe\['catalog_key'\]\);/);
   assert.match(repair, /if\(\(\$service!==null \|\| \$recipe\['catalog_key'\]==='sec_defender_update_sigs'\)&&!westy_policy_allows\(\$pdo,'low_risk_actions'\)\)return false/);
   const dispatch = read('portal/lib/automation_dispatch.php');
-  assert.match(dispatch, /if \(\$sessionId === null && mp_catalog_restart_service_name\(\$ctx\['script'\]\['catalog_key'\] \?\? ''\) !== null\)\s*return \['ok'=>false,'reason'=>'safety_blocked'\];/);
+  assert.match(dispatch, /if \(\$sessionId === null && \(mp_catalog_restart_service_name\(\$ctx\['script'\]\['catalog_key'\] \?\? ''\) !== null\s*\|\| mp_catalog_data_drive_letter\(\$ctx\['script'\]\['catalog_key'\] \?\? ''\) !== null\)\)\s*return \['ok'=>false,'reason'=>'safety_blocked'\];/);
 });
 
 test('whole Windows service bodies accept only exact commands and literal targets', () => {

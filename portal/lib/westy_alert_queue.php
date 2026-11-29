@@ -501,7 +501,8 @@ function westy_queue_service_observation_matches(PDO $pdo,array $item,array $r,a
 {
     $sid=(int)$r['session_id'];
     $recipe=westy_repair_recipe($item['rule_key']);
-    if (($recipe['value_kind'] ?? null) !== 'service' && !mp_catalog_window_restart($item['rule_key'], $job['payload'])) return false;
+    if (($recipe['value_kind'] ?? null) !== 'service' && !mp_catalog_window_restart($item['rule_key'], $job['payload'])
+        && !mp_catalog_data_drive_cleanup($item['rule_key'], $job['payload'])) return false;
 
     $w=westy_workflow_for_session($pdo,$sid);
     if (!$w || $w['remote_state'] !== 'working' || $w['pending_payload'] !== null

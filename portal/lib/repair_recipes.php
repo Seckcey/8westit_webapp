@@ -41,6 +41,17 @@ function westy_repair_recipes(): array
             'rollback_reason'=>'restart_not_reversible', 'service_code'=>'service_restart', 'cause_code'=>'service_stopped',
             'max_gap_seconds'=>120, 'restart'=>true, 'value_kind'=>'service'];
     }
+    foreach (MP_DATA_DRIVE_LETTERS as $letter) {
+        $key = 'maint_recycle_cleanup_'.strtolower($letter);
+        foreach (['disk_pct','disk_free_gb'] as $metric) {
+            $recipes[$metric.':'.$letter.':'] = [
+                'catalog_key'=>$key, 'title'=>"Old Recycle Bin cleanup on drive $letter:",
+                'action_class'=>'C1', 'max_level'=>'auto', 'prestate_probe'=>'data_drive_recycle', 'rollback'=>null,
+                'rollback_reason'=>'recycled_items_not_restorable', 'service_code'=>'data_drive_recycle_cleanup', 'cause_code'=>'data_drive_low_space',
+                'max_gap_seconds'=>120, 'restart'=>false, 'value_kind'=>$metric,
+            ];
+        }
+    }
     return $recipes;
 }
 
@@ -91,6 +102,11 @@ function westy_repair_prestate_kinds(): array
             'free_bytes'=>$size, 'size_bytes'=>$size, 'candidate_bytes'=>$size,
             'restart_pending'=>['type'=>'boolean'], 'servicing_busy'=>['type'=>'boolean'],
         ],
+        'data_drive_recycle'=>[
+            'drive'=>['type'=>'string', 'pattern'=>'/\A[D-H]:\z/', 'rule_instance'=>true],
+            'free_bytes'=>$size, 'size_bytes'=>$size, 'candidate_items'=>$size, 'candidate_bytes'=>$size,
+            'workstation'=>['type'=>'boolean'],
+        ],
     ];
 }
 
@@ -118,6 +134,7 @@ function westy_repair_rollback_reasons(): array
         'deleted_files_not_restorable'=>'Nothing was undone: deleted temporary files cannot be restored.',
         'deleted_print_jobs_not_restorable'=>'Nothing was undone: deleted print jobs cannot be restored.',
         'removed_components_not_restorable'=>'Removed Windows component versions cannot be restored.',
+        'recycled_items_not_restorable'=>'Nothing was undone: Recycle Bin items that were removed cannot be restored.',
         'rollback_lowers_protection'=>'Nothing was undone: going back to older Defender signatures would lower protection.',
         'restart_not_reversible'=>'Nothing was undone: starting or restarting a service has no undo.',
         'service_not_running_before'=>'Nothing was undone: the service was not running before the fix.',
@@ -150,6 +167,22 @@ function westy_repair_service_failure_note(string $rule,array $attempt,string $j
     $parsed=westy_repair_prestate_parse($recipe,$rule,'MP-PRESTATE-V1 '.$attempt['prestate_json']);
     return $parsed['state']==='captured' && hash_equals($parsed['sha256'],$attempt['prestate_sha256'])
         && $parsed['values']['start_type']!=='Automatic' ? ' '.$sentences['nonautomatic'] : '';
+}
+
+/** Only a delivered exit 1 with a matching, previously captured measurement explains these refusals. */
+function westy_repair_data_drive_failure_note(string $rule, array $attempt, string $status, mixed $exitCode): string
+{
+    $recipe = westy_repair_recipe($rule);
+    $letter = mp_catalog_data_drive_letter($recipe['catalog_key'] ?? '');
+    if ($letter === null || !in_array($status, ['done','error'], true) || (string)$exitCode !== '1'
+        || ($attempt['prestate_state'] ?? null) !== 'captured' || !is_string($attempt['prestate_json'] ?? null)
+        || !is_string($attempt['prestate_sha256'] ?? null)) return '';
+    $parsed = westy_repair_prestate_parse($recipe, $rule, 'MP-PRESTATE-V1 '.$attempt['prestate_json']);
+    if ($parsed['state'] !== 'captured' || $parsed['json'] !== $attempt['prestate_json']
+        || !hash_equals($parsed['sha256'], $attempt['prestate_sha256'])) return '';
+    if (!$parsed['values']['workstation']) return ' This computer is a server. Nothing was changed.';
+    return $parsed['values']['candidate_bytes'] < 1073741824
+        ? " Recycle Bin items older than 30 days on drive $letter: total less than 1 GB. Nothing was changed." : '';
 }
 
 /** Decide only for a terminal fix. An eligible decision selects a catalog key, never command text. */
@@ -206,8 +239,10 @@ function westy_repair_prestate_parse(array $recipe, string $ruleKey, ?string $ou
 
     $kind = $recipe['prestate_probe'] ?? null;
     $fields = is_string($kind) ? (westy_repair_prestate_kinds()[$kind] ?? null) : null;
+    $registered = westy_repair_recipe($ruleKey);
     if ($fields === null || strlen($line) > 2048
-        || (westy_repair_recipe($ruleKey)['prestate_probe'] ?? null) !== $kind) return $invalid;
+        || ($registered['prestate_probe'] ?? null) !== $kind
+        || ($kind === 'data_drive_recycle' && ($recipe['catalog_key'] ?? null) !== $registered['catalog_key'])) return $invalid;
     $json = substr($line, strlen($marker));
     try {
         $reported = json_decode($json, true, 2, JSON_THROW_ON_ERROR);
@@ -230,7 +265,7 @@ function westy_repair_prestate_parse(array $recipe, string $ruleKey, ?string $ou
         if (!$accepted) return $invalid;
         $values[$key] = $value;
     }
-    if (in_array($kind, ['system_temp_space','component_cleanup'], true) && $values['free_bytes'] > $values['size_bytes']) return $invalid;
+    if (in_array($kind, ['system_temp_space','component_cleanup','data_drive_recycle'], true) && $values['free_bytes'] > $values['size_bytes']) return $invalid;
     // One comparison rejects extra, repeated or reordered keys, whitespace and escaped spellings.
     $canonical = json_encode($values, JSON_THROW_ON_ERROR);
     if ($canonical !== $json) return $invalid;
@@ -265,6 +300,7 @@ function westy_repair_recipe_config_allows(array $recipe, ?PDO $pdo): bool
         if(!is_array($configured))return false;
         if(array_key_exists($recipe['catalog_key'],$configured)&&$configured[$recipe['catalog_key']]!==true)return false;
         if(mp_catalog_restart_service_name($recipe['catalog_key'])!==null)return westy_policy_allows($pdo,'low_risk_actions');
+        if(mp_catalog_data_drive_letter($recipe['catalog_key'])!==null)return westy_policy_allows($pdo,'temporary_cleanup');
         return match($recipe['catalog_key']){
             'fix_restart_spooler','maint_clear_print_queue'=>westy_policy_allows($pdo,'print_repair'),
             'fix_restart_overdue'=>westy_policy_allows($pdo,'computer_restart'),
