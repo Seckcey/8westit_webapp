@@ -43,9 +43,12 @@ script reads memory or processes.
 The script chooses the largest listed helper by working set. It can end one `WmiPrvSE.exe` in the
 Windows `System32\wbem` or `SysWOW64\wbem` directory, end one `CompatTelRunner.exe` in `System32`,
 or restart `WSearch` for `SearchIndexer.exe` in `System32`. Both the image name and full path must
-match, and that one process must use at least 500 MB and at least 15% of installed memory. Windows
-Search must already be running with a readable, enabled startup type. A refusal leaves the case for
-a technician. The script records its prestate before acting and emits only fixed categories and byte counts.
+match, and that one process must use at least 500 MB and at least 15% of installed memory. If Windows
+cannot report the memory module capacities, the script uses the computer's reported total physical
+memory. If both measurements fail, it stops. Windows Search must be running with an enabled startup
+type and must report the selected process as its own. The script waits up to two minutes for the
+restart and confirmation that Search is running. A refusal leaves the case for a technician.
+The script records its prestate before acting and emits only fixed categories, counts and sentences.
 
 The fix uses the service-restart limits, including a 60-minute cooldown and three runs per day.
 Recovery requires 15 minutes of healthy memory readings against the original alert threshold, with

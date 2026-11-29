@@ -296,9 +296,15 @@ try {
     $os = Get-CimInstance -ClassName Win32_OperatingSystem -Property ProductType -OperationTimeoutSec 10
     $prestate = [ordered]@{total_bytes=0L; top_category='none'; helper='none'; helper_bytes=0L; action='none'; reason='not_workstation'}
     if ($os.ProductType -eq 1) {
-        foreach ($module in (Get-CimInstance -ClassName Win32_PhysicalMemory -Property Capacity -OperationTimeoutSec 15)) {
-            if ([long]$module.Capacity -le 0) { throw 'Invalid memory reading.' }
-            $prestate.total_bytes += [long]$module.Capacity
+        try {
+            foreach ($module in (Get-CimInstance -ClassName Win32_PhysicalMemory -Property Capacity -OperationTimeoutSec 15)) {
+                if ([long]$module.Capacity -le 0) { throw 'Invalid memory reading.' }
+                $prestate.total_bytes += [long]$module.Capacity
+            }
+        } catch { $prestate.total_bytes = 0L }
+        if ($prestate.total_bytes -le 0 -or $prestate.total_bytes -gt 9007199254740992L) {
+            $computer = Get-CimInstance -ClassName Win32_ComputerSystem -Property TotalPhysicalMemory -OperationTimeoutSec 10
+            $prestate.total_bytes = [long]$computer.TotalPhysicalMemory
         }
         if ($prestate.total_bytes -le 0 -or $prestate.total_bytes -gt 9007199254740992L) { throw 'Invalid memory total.' }
         $root = $env:SystemRoot.TrimEnd('\')
@@ -343,8 +349,14 @@ try {
         if ($prestate.helper_bytes -ge 500MB -and $prestate.helper_bytes * 100L -ge $prestate.total_bytes * 15L) {
             $prestate.reason = 'acted'
             if ($prestate.helper -ceq 'SearchIndexer') {
-                try { $service = Get-Service -Name WSearch -ErrorAction Stop } catch { $service = $null }
-                if ($service.Name -ceq 'WSearch' -and $service.Status -eq 'Running' -and $service.StartType -in 'Automatic','Manual','Boot','System') {
+                function Test-WSearchProcess([int]$processId) {
+                    try {
+                        $service = Get-CimInstance -ClassName Win32_Service -Filter "Name='WSearch'" -Property Name,State,StartMode,ProcessId -OperationTimeoutSec 10
+                        return $service.Name -ceq 'WSearch' -and $service.State -eq 'Running' -and
+                            $service.StartMode -in 'Auto','Manual','Boot','System' -and $processId -gt 0 -and $service.ProcessId -eq $processId
+                    } catch { return $false }
+                }
+                if (Test-WSearchProcess $target.Id) {
                     $prestate.action = 'restart_service'
                 } else { $prestate.reason = 'service_unavailable' }
             } else { $prestate.action = 'end_process' }
@@ -369,11 +381,39 @@ try {
     if ($prestate.action -ceq 'end_process') {
         Stop-Process -InputObject $live -Force -Confirm:$false -ErrorAction Stop
     } else {
-        $service = Get-Service -Name WSearch -ErrorAction Stop
-        if ($service.Name -cne 'WSearch' -or $service.Status -ne 'Running' -or $service.StartType -notin 'Automatic','Manual','Boot','System') {
-            throw 'Service changed.'
+        # Restart-Service itself can block. Run the one cmdlet and its status check in this process under one deadline.
+        $restartCommand = Get-Command -Name Microsoft.PowerShell.Management\Restart-Service -CommandType Cmdlet -ErrorAction Stop
+        $worker = [PowerShell]::Create()
+        $pending = $null
+        $confirmed = $false
+        try {
+            $null = $worker.AddCommand($restartCommand).AddParameters(@{
+                Name='WSearch'; PassThru=$true; Confirm=$false; ErrorAction='Stop'; WarningAction='SilentlyContinue'
+            })
+            $null = $worker.AddCommand('ForEach-Object').AddParameter('Process', {
+                $_.WaitForStatus('Running', [TimeSpan]::FromSeconds(120))
+                $_.Refresh()
+                [string]$_.Status
+            })
+            $deadline = New-TimeSpan -Seconds 120
+            if (!(Test-WSearchProcess $live.Id)) { throw 'Service changed.' }
+            $restartClock = [Diagnostics.Stopwatch]::StartNew()
+            $pending = $worker.BeginInvoke()
+            $remaining = $deadline - $restartClock.Elapsed
+            if ($remaining -gt [TimeSpan]::Zero -and $pending.AsyncWaitHandle.WaitOne($remaining)) {
+                $result = $worker.EndInvoke($pending)
+                $confirmed = !$worker.HadErrors -and $result.Count -eq 1 -and [string]$result[0] -ceq 'Running'
+            } else {
+                $null = $worker.BeginStop($null, $null)
+            }
+        } finally {
+            # Disposing a still-running cmdlet can wait again. The agent owns this one-shot PowerShell host.
+            if (!$pending -or $pending.IsCompleted) { $worker.Dispose() }
         }
-        Restart-Service -Name WSearch -Confirm:$false -ErrorAction Stop -WarningAction SilentlyContinue
+        if (!$confirmed) {
+            'Windows Search could not be confirmed running within the time limit.'
+            exit 1
+        }
     }
 } catch {
     'The memory helper action could not be completed.'

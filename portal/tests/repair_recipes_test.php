@@ -2,11 +2,12 @@
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') exit(2);
 require_once __DIR__.'/../lib/repair_recipes.php';
-require_once __DIR__.'/../lib/script_catalog.php';
-require_once __DIR__.'/../lib/self_healing.php';
 $settings=[]; $n=0;
 function cfg($key,$default=[]){global $settings;return $settings[$key]??$default;}
 function rr_check(bool $ok,string $message):void{global $n;if(!$ok)throw new RuntimeException($message);$n++;}
+rr_check(westy_repair_recipe_enabled(westy_repair_recipe('mem'),new PDO('sqlite::memory:'))===false,
+    'loading only repair_recipes refuses memory recovery without its migration');
+require_once __DIR__.'/../lib/self_healing.php'; // The remaining tests also bind v2 profiles directly.
 foreach(westy_repair_recipes() as $rule=>$recipe){
     rr_check(westy_repair_recipe($rule)===$recipe,'exact rule lookup');
     rr_check(is_string($recipe['service_code']??null) && preg_match('/\A[a-z][a-z0-9_]{0,63}\z/D',$recipe['service_code'])===1,

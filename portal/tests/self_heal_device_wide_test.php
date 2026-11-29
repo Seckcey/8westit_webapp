@@ -9,6 +9,12 @@ $settings=[]; $n=0;
 function cfg($key,$default=[]){global $settings;return $settings[$key]??$default;}
 function tenant_require(): int { return 1; }
 function tenant_query(PDO $pdo,string $sql,array $params): PDOStatement {
+    if ($pdo === ($GLOBALS['standingProbe'] ?? null) && str_contains($sql,'FROM automation_standing_policy')) {
+        $GLOBALS['standingReads'][] = $sql;
+        $statement = $pdo->prepare($sql);
+        $statement->execute($params);
+        return $statement;
+    }
     throw new LogicException('A refused synthetic save must never reach a tenant table');
 }
 function dw_check(bool $ok,string $message):void{global $n;if(!$ok)throw new RuntimeException($message);$n++;}
@@ -111,7 +117,19 @@ $probe->exec("CREATE TABLE information_schema.CHECK_CONSTRAINTS(CONSTRAINT_SCHEM
         ('other','ck_autorunoutcome_snapshot_v2','automation_run_outcomes','CHECK','YES')");
 dw_check(!self_healing_v2_device_wide_ready($probe),'partially installed, disabled or foreign checks never grant readiness');
 $probe->exec("UPDATE information_schema.TABLE_CONSTRAINTS SET ENFORCED='YES' WHERE CONSTRAINT_SCHEMA='fixture'");
+$probe->exec("INSERT INTO information_schema.CHECK_CONSTRAINTS VALUES('fixture','ck_autorunoutcome_snapshot');
+    INSERT INTO information_schema.TABLE_CONSTRAINTS VALUES('fixture','ck_autorunoutcome_snapshot','automation_run_outcomes','CHECK','YES')");
+dw_check(!self_healing_v2_device_wide_ready($probe),'a remaining old snapshot check still blocks device-wide inserts');
+$probe->exec("DELETE FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_NAME='ck_autorunoutcome_snapshot'");
 dw_check(self_healing_v2_profile_bind(7,$entry,'mem',$probe)['ok'],'a refused connection retries successfully');
+$standingProbe=$probe;
+$standingReads=[];
+$probe->exec('CREATE TABLE automation_standing_policy(tenant_id,enabled,max_risk,revision,set_by_user_id,set_at)');
+$probe->beginTransaction();
+dw_check(!westy_repair_recipe_enabled(westy_repair_recipe('mem'),$probe),'empty standing policy still refuses memory recovery');
+dw_check(count($standingReads)===1 && stripos($standingReads[0],'FOR SHARE')===false && stripos($standingReads[0],'FOR UPDATE')===false,
+    'checking memory eligibility inside a transaction reads standing approval without a row lock');
+$probe->rollBack();
 $probe->exec('DELETE FROM information_schema.TABLE_CONSTRAINTS');
 dw_check(self_healing_v2_device_wide_ready($probe) && !self_healing_v2_device_wide_ready($metadata()),
     'only a positive result on the same connection is cached');
@@ -124,6 +142,6 @@ if (in_array('--parse-prestates',$argv,true)) {
         dw_check($parsed['state']==='captured','the PHP parser accepts each exact PowerShell prestate');
         ++$count;
     }
-    dw_check($count===25,'received all synthetic PowerShell results');
+    dw_check($count===34,'received all synthetic PowerShell results');
 }
 echo "self_heal_device_wide_test: $n checks passed\n";

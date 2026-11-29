@@ -78,7 +78,8 @@ restart and Windows helper memory recovery.
 a whole-computer memory alert on a Windows workstation. The script compares the working set of each
 listed helper against installed physical memory. If the largest helper uses at least 500 MB and at
 least 15%, it ends that one WMI or compatibility helper, or restarts the running Windows Search service.
-The image name and full Windows path must both match. The report contains memory totals, fixed
+The image name and full Windows path must both match. Windows Search must own the selected process.
+The script gives the restart and its running-state check two minutes. The report contains memory totals, fixed
 categories and the selected action. Search and management queries may pause briefly during recovery.
 
 **Repair — Start Windows Audio** (`fix_restart_audiosrv`) and **Repair — Start Windows Search**

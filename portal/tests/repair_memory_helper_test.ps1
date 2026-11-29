@@ -11,16 +11,36 @@ $ast = [Management.Automation.Language.Parser]::ParseInput($body,[ref]$tokens,[r
 $commands = $ast.FindAll({param($n) $n -is [Management.Automation.Language.CommandAst]},$true)
 if ($errors.Count) { throw 'Invalid PowerShell.' }
 foreach ($command in $commands) {
-    if ($command.GetCommandName() -cnotin 'Get-CimInstance','Get-Process','Get-Service','Restart-Service','Stop-Process','ConvertTo-Json') {
+    if ($command.GetCommandName() -cnotin 'Get-CimInstance','Get-Process','Stop-Process','ConvertTo-Json',
+        'Test-WSearchProcess','Get-Command','New-TimeSpan') {
         throw 'Unreviewed command in synthetic test.'
     }
 }
+# A worker may invoke only the intercepted restart command and the fixed status reader.
+foreach ($call in $ast.FindAll({param($n) $n -is [Management.Automation.Language.InvokeMemberExpressionAst]},$true)) {
+    if ($call.Member.Value -eq 'AddScript' -or ($call.Member.Value -eq 'AddCommand' -and
+        $call.Arguments[0].Extent.Text -cnotin '$restartCommand',"'ForEach-Object'")) { throw 'Unmocked worker command.' }
+}
 
-function Get-CimInstance($ClassName,$Property,$OperationTimeoutSec,$ErrorAction) {
+function Get-CimInstance($ClassName,$Property,$OperationTimeoutSec,$ErrorAction,$Filter) {
     $reads.Add($ClassName)
     switch ($ClassName) {
         'Win32_OperatingSystem' { [pscustomobject]@{ProductType=$case.product} }
-        'Win32_PhysicalMemory' { foreach ($bytes in $case.modules) { [pscustomobject]@{Capacity=$bytes} } }
+        'Win32_PhysicalMemory' {
+            if ($case.moduleError) { throw 'Private CIM detail.' }
+            foreach ($bytes in $case.modules) { [pscustomobject]@{Capacity=$bytes} }
+        }
+        'Win32_ComputerSystem' { [pscustomobject]@{TotalPhysicalMemory=$case.systemBytes} }
+        'Win32_Service' {
+            if ($Filter -cne "Name='WSearch'") { throw 'Unexpected service filter.' }
+            $case.serviceReads++
+            if ($case.status -eq 'unreadable') { throw 'Private service detail.' }
+            if ($case.status -eq 'missing') { return }
+            $pidValue=if ($case.serviceReads -eq 2 -and $case.ContainsKey('laterPid')) { $case.laterPid } else { $case.servicePid }
+            $mode=if ($case.serviceReads -eq 2 -and $case.laterStartType) { $case.laterStartType } else { $case.startType }
+            if ($mode -eq 'Automatic') { $mode='Auto' }
+            [pscustomobject]@{Name='WSearch';State=$case.status;StartMode=$mode;ProcessId=$pidValue}
+        }
         default { throw 'Unexpected CIM class.' }
     }
 }
@@ -30,35 +50,54 @@ function Get-Process($Id,$ErrorAction) {
     if ($case.replacement) { return $case.replacement }
     return $case.processes | Where-Object Id -eq $Id
 }
-function Get-Service($Name,$ErrorAction) {
-    if ($Name -cne 'WSearch') { throw 'Unexpected service read.' }
-    $reads.Add('service')
-    $case.serviceReads++
-    if ($case.status -eq 'unreadable') { throw 'Private service detail.' }
-    if ($case.status -eq 'missing') { return }
-    if ($case.serviceReads -eq 2 -and $case.laterStartType) {
-        return [pscustomobject]@{Name=$Name;Status=$case.status;StartType=$case.laterStartType}
-    }
-    [pscustomobject]@{Name=$Name;Status=$case.status;StartType=$case.startType}
-}
 function Stop-Process($InputObject,[switch]$Force,[switch]$Confirm,$ErrorAction) {
     $actions.Add("end_process $($InputObject.Id)")
     if ($case.failure) { throw 'Private failure detail.' }
 }
-function Restart-Service($Name,[switch]$Confirm,$ErrorAction,$WarningAction) {
-    $actions.Add("restart_service $Name")
-    if ($case.failure) { throw 'Private failure detail.' }
+function Get-Command($Name,$CommandType,$ErrorAction) {
+    if ($Name -cne 'Microsoft.PowerShell.Management\Restart-Service' -or $CommandType -cne 'Cmdlet') { throw 'Unexpected command lookup.' }
+    Microsoft.PowerShell.Core\Get-Command -Name Restart-Service -CommandType Function
+}
+function New-TimeSpan($Seconds) {
+    if ($Seconds -ne 120) { throw 'Unexpected restart deadline.' }
+    if ($case.stall) { return [TimeSpan]::FromMilliseconds(1000) }
+    [TimeSpan]::FromSeconds($Seconds)
+}
+function Restart-Service {
+    [CmdletBinding(SupportsShouldProcess)]
+    param($Name,[switch]$PassThru,[switch]$Force)
+    # The exact same fixture is visible to the script and its in-process PowerShell worker.
+    $fixture=[AppDomain]::CurrentDomain.GetData('MilepostMemoryRestartFixture')
+    $fixture.actions.Add("restart_service $Name")
+    if ($Force -or $Name -cne 'WSearch' -or $fixture.failure) { throw 'Unexpected restart or private failure detail.' }
+    if ($fixture.stall -eq 'restart') { Start-Sleep -Seconds 10 }
+    if ($PassThru) {
+        $controller=[pscustomobject]@{Status='StartPending';Fixture=$fixture}
+        $controller | Add-Member ScriptMethod WaitForStatus {
+            param($status,$timeout)
+            if ($status -cne 'Running' -or $timeout.TotalSeconds -ne 120) { throw 'Wrong target state or deadline.' }
+            if ($this.Fixture.stall -eq 'status') { Start-Sleep -Seconds 10 }
+            if (!$this.Fixture.neverRunning) { $this.Status='Running' }
+        }
+        $controller | Add-Member ScriptMethod Refresh {}
+        $controller
+    }
 }
 function New-Reading($id,$name,$path,$bytes) {
     [pscustomobject]@{Id=$id;ProcessName=$name;MainModule=[pscustomobject]@{FileName=$path};WorkingSet64=[long]$bytes
         StartTime=[datetime]'2026-01-01';Handle=[IntPtr]1;HasExited=$false}
 }
 function Check-Run($processes,$total,$category,$helper,$helperBytes,$action,$reason,$wantAction,$code,
-                   $product=1,$status='Running',$startType='Automatic',$replacement=$null,$laterStartType=$null,[switch]$Failure) {
+                   $product=1,$status='Running',$startType='Automatic',$replacement=$null,$laterStartType=$null,[switch]$Failure,
+                   [hashtable]$fixture=@{}) {
     $case=@{processes=$processes;modules=@(($total/2),($total/2));product=$product;status=$status
-        startType=$startType;serviceReads=0;laterStartType=$laterStartType;replacement=$replacement;failure=$Failure}
+        startType=$startType;serviceReads=0;servicePid=13;laterStartType=$laterStartType;replacement=$replacement;failure=$Failure}
+    foreach ($key in $fixture.Keys) { $case[$key]=$fixture[$key] }
     $actions=[Collections.Generic.List[string]]::new()
     $reads=[Collections.Generic.List[string]]::new()
+    $case.actions=$actions
+    [AppDomain]::CurrentDomain.SetData('MilepostMemoryRestartFixture',$case)
+    $clock=[Diagnostics.Stopwatch]::StartNew()
     $lines=@(& $file | ForEach-Object {
         if ($_ -like 'MP-PRESTATE-V1 *' -and $actions.Count) { throw 'Changed the computer before emitting pre-state.' }
         $_
@@ -67,9 +106,18 @@ function Check-Run($processes,$total,$category,$helper,$helperBytes,$action,$rea
         throw "Workstation gate or exit status for $helper/$reason ($LASTEXITCODE)."
     }
     if (($actions -join '|') -cne $wantAction) { throw "Incorrect actions for $helper/$reason ($actions)." }
+    if ($reads.Contains('Win32_ComputerSystem') -ne $case.ContainsKey('systemBytes')) { throw 'Unexpected RAM fallback behavior.' }
+    if ($reason -ceq 'measurement_failed') {
+        if ($reads.Contains('process') -or $lines.Count -ne 1 -or $lines[0] -cne 'Memory use could not be measured. No memory helper was changed.') {
+            throw 'Unexpected measurement failure output.'
+        }
+        return
+    }
+    if ($case.stall -and $clock.Elapsed.TotalSeconds -gt 6) { throw 'The synthetic deadline did not bound the wait.' }
     $expected=[ordered]@{total_bytes=if($product -eq 1){$total}else{0};top_category=$category;helper=$helper
         helper_bytes=$helperBytes;action=$action;reason=$reason}
     $sentence=if ($action -ceq 'none') { 'No memory helper was changed.' }
+        elseif ($case.stall -or $case.neverRunning) { 'Windows Search could not be confirmed running within the time limit.' }
         elseif ($code -eq 0) { 'The memory helper action completed.' } else { 'The memory helper action could not be completed.' }
     if ($lines.Count -ne 2 -or $lines[0] -cne ('MP-PRESTATE-V1 ' + ($expected | ConvertTo-Json -Compress)) -or $lines[1] -cne $sentence) {
         throw "Unexpected output for $helper/$reason ($lines)."
@@ -113,6 +161,17 @@ try {
     Check-Run @($search,$wmi) 2GB listed_helper SearchIndexer 700MB none service_unavailable '' 1 -startType Disabled
     Check-Run @($search,$wmi) 2GB listed_helper SearchIndexer 700MB none service_unavailable '' 1 -startType $null
     Check-Run @($search,$wmi) 2GB listed_helper SearchIndexer 700MB restart_service acted '' 1 -laterStartType Disabled
+    Check-Run @($search,$wmi) 2GB listed_helper SearchIndexer 700MB none service_unavailable '' 1 -fixture @{servicePid=14}
+    Check-Run @($search) 2GB listed_helper SearchIndexer 700MB none service_unavailable '' 1 -fixture @{servicePid=0}
+    Check-Run @($search,$wmi) 2GB listed_helper SearchIndexer 700MB restart_service acted '' 1 -fixture @{laterPid=27}
+    foreach ($stall in 'restart','status') {
+        Check-Run @($search) 2GB listed_helper SearchIndexer 700MB restart_service acted 'restart_service WSearch' 1 -fixture @{stall=$stall}
+    }
+    Check-Run @($search) 2GB listed_helper SearchIndexer 700MB restart_service acted 'restart_service WSearch' 1 -fixture @{neverRunning=$true}
+    Check-Run @($wmi) 2GB listed_helper WmiPrvSE 600MB end_process acted 'end_process 11' 0 -fixture @{modules=@();systemBytes=2GB}
+    Check-Run @($wmi) 8GB listed_helper WmiPrvSE 600MB none below_threshold '' 1 -fixture @{moduleError=$true;systemBytes=8GB}
+    Check-Run @($wmi) 2GB listed_helper WmiPrvSE 600MB end_process acted 'end_process 11' 0 -fixture @{modules=@(1GB,0);systemBytes=2GB}
+    Check-Run @($wmi) 0 none none 0 none measurement_failed '' 1 -fixture @{modules=@();systemBytes=$null}
     Check-Run @($wmi) 2GB listed_helper WmiPrvSE 600MB end_process acted 'end_process 11' 1 -Failure
     # A PID recycled between measurement and execution must never reach Stop-Process.
     $impostor=New-Reading 11 'WmiPrvSE' 'Q:\Private\WmiPrvSE.exe' 600MB
@@ -126,6 +185,7 @@ try {
     $shrank=New-Reading 11 'WmiPrvSE' $wmi.MainModule.FileName 400MB
     Check-Run @($wmi,$wow) 2GB listed_helper WmiPrvSE 600MB end_process acted '' 1 -replacement $shrank
 } finally {
+    [AppDomain]::CurrentDomain.SetData('MilepostMemoryRestartFixture',$null)
     $env:SystemRoot=$savedRoot
     if ([IO.File]::Exists($file)) { [IO.File]::Delete($file) }
 }

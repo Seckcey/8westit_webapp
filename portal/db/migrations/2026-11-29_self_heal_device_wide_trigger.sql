@@ -59,8 +59,8 @@ BEGIN
                 CHAR_LENGTH(trigger_rule_key) BETWEEN 1 AND 80
                 AND CHAR_LENGTH(trigger_metric_key) BETWEEN 1 AND 40
                 AND (CHAR_LENGTH(trigger_instance) BETWEEN 1 AND 64
-                    OR (CHAR_LENGTH(trigger_instance) = 0 AND BINARY trigger_rule_key = BINARY trigger_metric_key
-                        AND BINARY trigger_rule_key IN ('mem', 'cpu')))
+                    OR (CHAR_LENGTH(trigger_instance) = 0 AND CAST(trigger_rule_key AS BINARY) = CAST(trigger_metric_key AS BINARY)
+                        AND CAST(trigger_rule_key AS BINARY) IN ('mem', 'cpu')))
                 AND verification_timeout_min BETWEEN 1 AND 1440
             ),
             ALGORITHM=COPY;
@@ -73,8 +73,8 @@ BEGIN
                 AND CHAR_LENGTH(match_metric_key) BETWEEN 1 AND 40
                 AND (
                     CHAR_LENGTH(match_instance) BETWEEN 1 AND 64
-                    OR (CHAR_LENGTH(match_instance) = 0 AND BINARY match_rule_key = BINARY match_metric_key
-                        AND BINARY match_rule_key IN ('mem', 'cpu'))
+                    OR (CHAR_LENGTH(match_instance) = 0 AND CAST(match_rule_key AS BINARY) = CAST(match_metric_key AS BINARY)
+                        AND CAST(match_rule_key AS BINARY) IN ('mem', 'cpu'))
                 )
             ),
             ALGORITHM=COPY;

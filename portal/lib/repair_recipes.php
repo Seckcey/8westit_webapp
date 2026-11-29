@@ -274,9 +274,11 @@ function westy_repair_recipe_enabled(array $recipe,?PDO $pdo=null,bool $strict=f
 function westy_repair_recipe_config_allows(array $recipe, ?PDO $pdo): bool
 {
     if ($recipe['catalog_key'] === 'maint_memory_helper_restart') {
-        if (!$pdo || !self_healing_v2_device_wide_ready($pdo)) return false;
+        if (!$pdo) return false;
+        require_once __DIR__.'/self_healing.php';
+        if (!self_healing_v2_device_wide_ready($pdo)) return false;
         require_once __DIR__.'/automation_standing.php';
-        if (automation_standing_ceiling(automation_standing_read($pdo, $pdo->inTransaction())) !== 'medium') return false;
+        if (automation_standing_ceiling(automation_standing_read($pdo)) !== 'medium') return false;
     }
     if($pdo!==null&&westy_policy_read($pdo)!==null){
         $configured=cfg('westy_repairs',[])['recipes']??[];

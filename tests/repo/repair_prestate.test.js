@@ -7,7 +7,7 @@ const serviceCatalog = require('./repair_service_catalog');
 const cleanupCatalog = require('./repair_component_cleanup_catalog');
 const restartCatalog = require('./repair_restart_catalog');
 
-test('R1/R2 every registered recipe has a read-only prefix and a static parameterless body', () => {
+test('R1/R2 every parameterless recipe passes its prefix checks or matches its reviewed body pin', () => {
   const registry = read('portal/lib/repair_recipes.php').split('function westy_repair_recipe(')[0];
   const keys = [...new Set(Array.from(registry.matchAll(/'catalog_key'\s*=>\s*'(\w+)'/g), match => match[1]))];
   const services = serviceCatalog();
@@ -25,11 +25,16 @@ test('R1/R2 every registered recipe has a read-only prefix and a static paramete
     assert.ok(body, key);
     cases.push({label: key, body, expected: true});
     if (key === 'maint_memory_helper_restart') {
+      // These edits exercise the complete-body pin. The Windows fixture runs the actual actions.
       for (const [label, candidate] of [
         ['early stop', body.replace("'MP-PRESTATE-V1", "Stop-Process -Id 1\n'MP-PRESTATE-V1")],
-        ['different service', body.replace('Restart-Service -Name WSearch', 'Restart-Service -Name Spooler')],
+        ['different service', body.replace("Name='WSearch'; PassThru", "Name='Spooler'; PassThru")],
         ['different process', body.replace('Stop-Process -InputObject $live', 'Stop-Process -Id 1')],
-      ]) cases.push({label: key + ' / ' + label, body: candidate, expected: false});
+        ['comment only', body + '\n# reviewed-body pin fixture'],
+      ]) {
+        assert.notEqual(candidate, body, 'expected a changed body for ' + label);
+        cases.push({label: key + ' / hash pin rejects edit: ' + label, body: candidate, expected: false});
+      }
     }
     // Exercised by the same parser as the catalog, with only the planted statement changed.
     for (const plant of ['Remove-Item x', 'Out-File x', 'Get-Date > x', 'Get-Process', '& $service',

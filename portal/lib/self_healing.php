@@ -39,12 +39,13 @@ function self_healing_v2_device_wide_ready(PDO $pdo): bool
     if (isset($ready[$pdo])) return true;
     try {
         if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'mysql') return false;
-        $count = $pdo->query("SELECT COUNT(*) FROM information_schema.CHECK_CONSTRAINTS c
+        $checks = $pdo->query("SELECT c.CONSTRAINT_NAME, t.ENFORCED FROM information_schema.CHECK_CONSTRAINTS c
             JOIN information_schema.TABLE_CONSTRAINTS t USING (CONSTRAINT_SCHEMA, CONSTRAINT_NAME)
-            WHERE c.CONSTRAINT_SCHEMA=DATABASE() AND t.CONSTRAINT_TYPE='CHECK' AND t.ENFORCED='YES'
-              AND ((t.TABLE_NAME='automation_v2_policies' AND c.CONSTRAINT_NAME='ck_autov2policy_trigger_v2')
-                OR (t.TABLE_NAME='automation_run_outcomes' AND c.CONSTRAINT_NAME='ck_autorunoutcome_snapshot_v2'))")->fetchColumn();
-        if ((int)$count !== 2) return false;
+            WHERE c.CONSTRAINT_SCHEMA=DATABASE() AND t.CONSTRAINT_TYPE='CHECK'
+              AND ((t.TABLE_NAME='automation_v2_policies' AND c.CONSTRAINT_NAME IN ('ck_autov2policy_trigger','ck_autov2policy_trigger_v2'))
+                OR (t.TABLE_NAME='automation_run_outcomes' AND c.CONSTRAINT_NAME IN ('ck_autorunoutcome_snapshot','ck_autorunoutcome_snapshot_v2')))
+            ORDER BY c.CONSTRAINT_NAME")->fetchAll(PDO::FETCH_KEY_PAIR);
+        if ($checks !== ['ck_autorunoutcome_snapshot_v2'=>'YES','ck_autov2policy_trigger_v2'=>'YES']) return false;
     } catch (Throwable $e) {
         return false;
     }
