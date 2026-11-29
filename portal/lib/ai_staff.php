@@ -561,6 +561,9 @@ function ai_staff_execution_recipe(PDO $pdo,array $r,mixed $payload):?array
     $script=tenant_query($pdo,'SELECT a.match_rule,s.catalog_key,s.body FROM automations a JOIN scripts s ON s.id=a.script_id AND s.tenant_id=a.tenant_id
         WHERE a.tenant_id=? AND s.tenant_id=? AND a.id=?',[tenant_require(),tenant_require(),$r['subject_id']??0])->fetch(PDO::FETCH_ASSOC);
     if(!$script||!hash_equals($script['body'],$payload))return null;
+    if ($script['catalog_key'] === 'maint_memory_helper_restart') {
+        return mp_catalog_memory_helper((string)$script['match_rule'], $payload) ? westy_repair_recipe('mem') : null;
+    }
     if (mp_catalog_data_drive_letter($script['catalog_key'] ?? '') !== null) {
         // Percentage and free-GB alerts share the same bytes. Preserve the exact rule on the receipt.
         $rule = (string)$script['match_rule'];

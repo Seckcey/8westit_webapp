@@ -374,6 +374,11 @@ foreach(westy_repair_recipes() as $recipe){
         &&preg_match('/\A[a-z][a-z0-9_]{1,63}\z/D',$recipe['service_code'])===1,'T10 recipe metadata');
 }
 $saved=client_autonomy_save_levels($pdo,1,0,$allAuto,'Synthetic owner choice');
+$memoryBody=array_column(mp_builtin_script_catalog(),'body','key')['maint_memory_helper_restart'];
+s4_check(westy_autonomy_effective($pdo,$session,'C1',westy_repair_recipe('mem'))['level']==='auto'
+    && westy_autonomy_class($memoryBody)==='C4'
+    && westy_autonomy_decision('auto',$memoryBody,$policy,true,$autoReview('refuse'))==='refuse',
+    'only a reviewed memory receipt can obtain C1 and a reviewer refusal still wins');
 foreach (['D','E','F','G','H'] as $letter) {
     $driveRecipe=westy_repair_recipe("disk_pct:$letter:");
     $driveBody=mp_catalog_data_drive_cleanup_body($letter);

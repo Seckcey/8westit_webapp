@@ -25,7 +25,7 @@ test('the two service identities and rendered Git bytes are closed', () => {
   }
 });
 
-test('three service repairs, the overdue restart and exact data-drive cleanups can observe a resolved alert, with no observation grant at dispatch', () => {
+test('only the three service repairs and exact overdue, memory and data-drive repairs may observe a resolved alert after delivery', () => {
   const registry = read('portal/lib/repair_recipes.php').split('function westy_repair_recipe(')[0];
   const literals = [...registry.matchAll(/'([^']+)'\s*=>\s*\[([^[\]]*)\]/g)]
     .filter(([, , fields]) => /'value_kind'\s*=>\s*'service'/.test(fields)).map(m => m[1]);
@@ -40,24 +40,31 @@ test('three service repairs, the overdue restart and exact data-drive cleanups c
     "if ($e['lineage_valid'] && $e['alert_status']==='resolved' && $e['job_status']==='done' "
     + "&& ((westy_repair_recipe($e['rule_key'])['value_kind']??null)==='service' "
     + "|| ($job && (mp_catalog_window_restart($e['rule_key'], $job['payload']) "
+    + "|| mp_catalog_memory_helper($e['rule_key'], $job['payload']) "
     + "|| mp_catalog_data_drive_cleanup($e['rule_key'], $job['payload'])))) "
     + "&& westy_queue_item_for_session($pdo,(int)$w['session_id'])!==null)"));
   const queue = read('portal/lib/westy_alert_queue.php');
-  assert.ok(queue.replace(/\r\n/g, '\n').includes("if (($recipe['value_kind'] ?? null) !== 'service' && !mp_catalog_window_restart($item['rule_key'], $job['payload'])\n"
-    + "        && !mp_catalog_data_drive_cleanup($item['rule_key'], $job['payload'])) return false;"));
+  assert.ok(queue.includes("$memory = mp_catalog_memory_helper($item['rule_key'], $job['payload']);"));
+  assert.ok(queue.replace(/\s+/g, ' ').includes(
+    "if (($recipe['value_kind'] ?? null) !== 'service' && !mp_catalog_window_restart($item['rule_key'], $job['payload']) "
+    + "&& !$memory && !mp_catalog_data_drive_cleanup($item['rule_key'], $job['payload'])) return false;"));
   const catalog = read('portal/lib/script_catalog.php');
   const windowRule = catalog.split('function mp_catalog_window_restart(')[1].split('\n}')[0];
   assert.ok(windowRule.includes("if ($rule !== 'custom_restart_overdue_days:Windows') return false;"));
   assert.ok(windowRule.includes("['fix_restart_overdue']") && windowRule.includes('return hash_equals($reviewed, $body);'));
+  const memoryRule = catalog.split('function mp_catalog_memory_helper(')[1].split('\n}')[0];
+  assert.ok(memoryRule.includes("if ($rule !== 'mem') return false;")
+    && memoryRule.includes("['maint_memory_helper_restart']") && memoryRule.includes('return hash_equals($reviewed, $body);'));
   assert.ok(read('portal/lib/repair_recipes.php').includes("'fix_restart_overdue'=>westy_policy_allows($pdo,'computer_restart')"));
   assert.ok(repair.includes("!westy_policy_allows($pdo, 'computer_restart')"));
   // Removing either independent capability check has to fail even though the other still refuses.
   assert.match(read('portal/lib/repair_recipes.php').split('function westy_repair_recipe_enabled(')[1],
     /if\(mp_catalog_restart_service_name\(\$recipe\['catalog_key'\]\)!==null\)return westy_policy_allows\(\$pdo,'low_risk_actions'\)/);
   assert.match(repair, /\$service=mp_catalog_restart_service_name\(\$recipe\['catalog_key'\]\);/);
-  assert.match(repair, /if\(\(\$service!==null \|\| \$recipe\['catalog_key'\]==='sec_defender_update_sigs'\)&&!westy_policy_allows\(\$pdo,'low_risk_actions'\)\)return false/);
+  assert.match(repair, /if\(\(\$service!==null \|\| \$recipe\['catalog_key'\]==='sec_defender_update_sigs' \|\| \$recipe\['catalog_key'\]==='maint_memory_helper_restart'\)&&!westy_policy_allows\(\$pdo,'low_risk_actions'\)\)return false/);
   const dispatch = read('portal/lib/automation_dispatch.php');
   assert.match(dispatch, /if \(\$sessionId === null && \(mp_catalog_restart_service_name\(\$ctx\['script'\]\['catalog_key'\] \?\? ''\) !== null\s*\|\| mp_catalog_data_drive_letter\(\$ctx\['script'\]\['catalog_key'\] \?\? ''\) !== null\)\)\s*return \['ok'=>false,'reason'=>'safety_blocked'\];/);
+  assert.match(dispatch, /if \(\$sessionId === null && \(\$ctx\['script'\]\['catalog_key'\] \?\? ''\) === 'maint_memory_helper_restart'\)\s*return \['ok'=>false,'reason'=>'safety_blocked'\];/);
 });
 
 test('whole Windows service bodies accept only exact commands and literal targets', () => {

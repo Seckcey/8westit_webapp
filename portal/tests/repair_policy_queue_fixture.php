@@ -40,7 +40,7 @@ function repair_test_recovered_job(PDO $p,array $w,int $job,string $rule,float $
     $run=(int)westy_repair_current_attempt($p,$w)['automation_run_id'];
     $profile=mp_catalog_self_heal_profile(westy_repair_recipe($rule)['catalog_key']);
     $window=$profile['verification_timeout_min']*60;
-    [$metric,$instance]=explode(':',$rule,2);
+    [$metric,$instance]=array_pad(explode(':',$rule,2),2,'');
     $cadence=$metric==='av_signature_age_days'?900:60;
     $now=time();
     $firstSample=$now-$window;

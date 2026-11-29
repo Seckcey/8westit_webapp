@@ -30,6 +30,7 @@ $metadata = [
     $queue=>['print_queue','deleted_print_jobs_not_restorable','print_jobs_stuck'],
     $restart=>['restart_pending','restart_not_reversible','restart_overdue'],
     $cleanup=>['component_cleanup','removed_components_not_restorable','system_drive_low'],
+    'mem'=>['memory_helpers','helper_restarts_itself','memory_helper_runaway'],
     'svc_running:Audiosrv'=>['service_state','restart_not_reversible','service_stopped'],
     'svc_running:WSearch'=>['service_state','restart_not_reversible','service_stopped'],
 ];
@@ -52,8 +53,8 @@ ps_check(westy_repair_data_drive_failure_note('disk_pct:E:',$captured,'error',1)
     && westy_repair_data_drive_failure_note($driveRule,$captured,'done',0)===''
     && westy_repair_data_drive_failure_note($driveRule,$captured,'expired',1)==='','only an exact run and refusal can explain unchanged files');
 ps_check(array_keys(westy_repair_recipes()) === array_keys($metadata), 'R6 exact rule keys');
-ps_check(array_keys($kinds) === ['service_state','system_temp_space','defender_signatures','print_queue','restart_pending','component_cleanup','data_drive_recycle'], 'R6 closed kinds');
-ps_check(array_keys($reasons) === ['deleted_files_not_restorable','deleted_print_jobs_not_restorable','removed_components_not_restorable','recycled_items_not_restorable','rollback_lowers_protection','restart_not_reversible','service_not_running_before',
+ps_check(array_keys($kinds) === ['service_state','system_temp_space','defender_signatures','print_queue','restart_pending','component_cleanup','memory_helpers','data_drive_recycle'], 'R6 closed kinds');
+ps_check(array_keys($reasons) === ['deleted_files_not_restorable','deleted_print_jobs_not_restorable','removed_components_not_restorable','helper_restarts_itself','recycled_items_not_restorable','rollback_lowers_protection','restart_not_reversible','service_not_running_before',
     'service_running_after','lineage_changed','prestate_not_recorded','undo_not_approved','not_allowed_now','not_started_in_time',
     'undo_done','undo_failed','undo_expired','undo_no_result'], 'R6 closed reasons');
 foreach ($metadata as $rule=>[$kind,$reason,$cause]) {
@@ -74,6 +75,7 @@ foreach ($kinds as $kind=>$fields) foreach ($fields as $name=>$field) {
 
 // The Defender row is the real never-updated reading: 4294967295 days. The fix must still run then.
 $valid = [
+    'mem'=>['total_bytes'=>4294967296,'top_category'=>'listed_helper','helper'=>'WmiPrvSE','helper_bytes'=>805306368,'action'=>'end_process','reason'=>'acted'],
     $cleanup=>['kind'=>'component_cleanup','free_bytes'=>0,'size_bytes'=>9007199254740992,'candidate_bytes'=>9007199254740992,'restart_pending'=>false,'servicing_busy'=>true],
     $restart=>['kind'=>'restart_pending','cbs_pending'=>true,'wu_pending'=>false,'uptime_days'=>9999,'active_sessions'=>0,'installer_busy'=>false],
     $spooler=>['name'=>'Spooler','status'=>'Stopped','start_type'=>'Automatic'],
@@ -231,6 +233,14 @@ $oldBodies = [
     'maint_clear_print_queue'=>['$ErrorActionPreference','7e67705e78a9b1c0f27960f4146df758f86c14b5e6a2910832f97681b8753964'],
 ];
 $receipt = ['subject_id'=>1,'agent_id'=>1,'job_id'=>1,'owner_kind'=>'automation'];
+$memoryBody = $entryByKey['maint_memory_helper_restart']['body'];
+$pdo->prepare('INSERT INTO scripts VALUES(1,1,?,?)')->execute(['maint_memory_helper_restart',$memoryBody]);
+$pdo->prepare('UPDATE jobs SET payload=? WHERE id=1')->execute([$memoryBody]);
+foreach (['cpu','mem:x','mem'] as $rule) {
+    $pdo->prepare('UPDATE automations SET match_rule=? WHERE id=1')->execute([$rule]);
+    ps_check(ai_staff_execution_class($pdo,$receipt) === ($rule==='mem' ? 'C1' : 'C4'), 'exact memory receipt '.$rule);
+}
+ps_check(ai_staff_execution_recipe($pdo,$receipt,$memoryBody.' ') === null, 'modified memory body is ineligible');
 foreach (['D','E','F','G','H'] as $letter) {
     $key='maint_recycle_cleanup_'.strtolower($letter);
     $body=$entryByKey[$key]['body'];

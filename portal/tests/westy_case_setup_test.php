@@ -247,6 +247,29 @@ $setRule = static function (string $rule) use ($p): void {
     $p->prepare('UPDATE alerts SET rule_key=?')->execute([$rule]);
     $p->prepare('UPDATE westy_alert_queue_items SET rule_key=?')->execute([$rule]);
 };
+$reset();
+$setRule('mem');
+$p->exec("UPDATE alerts SET metric_key='mem',instance=''");
+$p->exec('UPDATE westy_automatic_intake SET stopped=1');
+wa_check(!$tick() && $session()['status'] === 'active' && !$lines(), 'an intake Stop takes precedence over memory handoff');
+$p->exec('UPDATE westy_automatic_intake SET stopped=0');
+$p->exec("INSERT INTO westy_diag_probes(id,session_id,seq,decision,job_id) VALUES(811,21,1,'auto',812)");
+wa_check(!$tick() && $session()['status'] === 'active' && !$lines(), 'handoff waits for an executing probe');
+$p->exec('DELETE FROM westy_diag_probes WHERE id=811');
+wa_check($step() && $session()['status'] === 'error' && $session()['closed_at'] !== null,
+    'a memory case without the migration stops automatic work for technician handoff');
+wa_check(!$tick() && !$ledger() && count($lines()) === 1
+    && str_contains($lines()[0]['summary'],'A technician must review this alert.')
+    && (int)$p->query("SELECT COUNT(*) FROM audit_log WHERE action='westy_session_closed'
+        AND detail='session=21 cause=escalation:gate_refused'")->fetchColumn() === 1,
+    'the gate refusal records the reason once and writes no settings');
+$ticket = westy_workflow_reconcile($p, $session(), static function (string $body): array {
+    $receipt = setup_ticket_reply($body);
+    if ($receipt['action'] === 'escalate') $receipt['state'] = 'needs_human';
+    return $receipt;
+});
+wa_check($ticket['remote_state'] === 'needs_human' && $ticket['pending_payload'] === null,
+    'the ordinary ticket workflow receives the technician handoff');
 foreach (['off','propose'] as $level) {
     $reset();
     $p->prepare('UPDATE client_autonomy_policies SET level_c1=? WHERE client_id=10')->execute([$level]);

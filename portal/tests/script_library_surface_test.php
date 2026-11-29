@@ -403,7 +403,7 @@ $realCatalog = mp_builtin_script_catalog();
 $realList = mp_script_library_builtin_list($realCatalog);
 slt('the complete approved Built-in catalog projects without dropping or exposing any body',
     $realList['ok'] === true && count($realList['items']) === count($realCatalog)
-    && count($realCatalog) === 60
+    && count($realCatalog) === 61
     && count(array_filter($realList['items'], static fn (array $item): bool => array_key_exists('body', $item))) === 0);
 
 /* 5. Static and runtime proof that this helper surface has no operational side effects. */

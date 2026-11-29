@@ -119,6 +119,6 @@ test('setup enforces all three C1 capability predicates and excludes both opt-in
   for (const src of [a.replaceAll('$service!==null', 'mp_catalog_restart_service_name($key)!==null'), s]) {
     assert.match(src, /\$key==='maint_clear_temp'&&\(?\!westy_policy_allows\(\$pdo,'temporary_cleanup'\)/);
     assert.match(src, /in_array\(\$key,\['fix_restart_spooler','maint_clear_print_queue'\],true\)&&!westy_policy_allows\(\$pdo,'print_repair'\)/);
-    assert.match(src, /\(mp_catalog_restart_service_name\(\$key\)!==null\|\|\$key==='sec_defender_update_sigs'\)&&!westy_policy_allows\(\$pdo,'low_risk_actions'\)/);
+    assert.match(src, /\(mp_catalog_restart_service_name\(\$key\)!==null\|\|\$key==='sec_defender_update_sigs'\|\|\$key==='maint_memory_helper_restart'\)&&!westy_policy_allows\(\$pdo,'low_risk_actions'\)/);
   }
 });

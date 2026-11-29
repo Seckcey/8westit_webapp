@@ -284,7 +284,7 @@ final class WestyCaseSetup
     private static function refusalNote(WestySettingsRefused $error): string
     {
         return match ($error->reason) {
-            'sponsor_missing','settings_cap','client_cap','queue_changed','recipe_unavailable','policy_restricted',
+            'sponsor_missing','settings_cap','client_cap','queue_changed','recipe_unavailable','device_wide_unavailable','policy_restricted',
             'client_authority','notify_only','target_changed','scope_changed','target_missing','target_ambiguous',
             'suggest_only','invalid_arguments','catalog_conflict','writer_refused','prior_rejection','standing_required',
             'approval_blocked','missing_reference','stale','malformed' => $error->getMessage(),
@@ -311,7 +311,16 @@ final class WestyCaseSetup
         }
         $alert = westy_workflow_alert($pdo, (int)$case['alert_id']);
         $recipe = westy_repair_recipe($case['rule_key']);
-        if (!$alert || !westy_workflow_allowed($alert, $pdo) || !$recipe || $recipe['action_class'] !== 'C1'
+        $allowed = $alert && westy_workflow_allowed($alert, $pdo);
+        if ($case['rule_key'] === 'mem' && $allowed) {
+            if (!westy_repair_memory_target($pdo, $alert)) {
+                throw new WestySettingsRefused('recipe_unavailable','This fix requires a workstation with a whole-computer memory alert.');
+            }
+            if (!self_healing_v2_device_wide_ready($pdo)) {
+                throw new WestySettingsRefused('device_wide_unavailable','Whole-computer repair storage is unavailable. A technician must review this alert.');
+            }
+        }
+        if (!$allowed || !$recipe || $recipe['action_class'] !== 'C1'
             || !westy_repair_recipe_enabled($recipe, $pdo, strict: true)) {
             throw new WestySettingsRefused('recipe_unavailable','This built-in fix is unavailable for this case.');
         }
@@ -320,7 +329,7 @@ final class WestyCaseSetup
         if (($key === 'maint_clear_temp' && !westy_policy_allows($pdo, 'temporary_cleanup'))
             || (mp_catalog_data_drive_letter($key) !== null && !westy_policy_allows($pdo, 'temporary_cleanup'))
             || (in_array($key, ['fix_restart_spooler','maint_clear_print_queue'], true) && !westy_policy_allows($pdo, 'print_repair'))
-            || ((mp_catalog_restart_service_name($key) !== null || $key === 'sec_defender_update_sigs') && !westy_policy_allows($pdo, 'low_risk_actions'))) {
+            || ((mp_catalog_restart_service_name($key) !== null || $key === 'sec_defender_update_sigs' || $key === 'maint_memory_helper_restart') && !westy_policy_allows($pdo, 'low_risk_actions'))) {
             throw new WestySettingsRefused('policy_restricted','The current Westy policy does not allow this repair.');
         }
         $effective = westy_autonomy_effective($pdo, $case, 'C1', $recipe);
@@ -408,6 +417,7 @@ final class WestyCaseSetup
 
             return mp_active_tenant_write($pdo, tenant_require(), static function () use ($pdo,$case,$plan,$step,$action,$discovered,$monitor): bool {
                 $note = null;
+                $handoff = false;
                 try { $member = self::staff($pdo, $case); }
                 catch (WestySettingsRefused $e) { $note = self::refusalNote($e); }
                 $current = self::current($pdo, (int)$case['id'], $case['workflow_key'], $monitor, true);
@@ -418,7 +428,12 @@ final class WestyCaseSetup
                 if (self::marked($pdo, $current, $step, $taken, true)) return false;
                 if ($note === null) {
                     try { [$actor,$effective] = self::authority($pdo, $current, $step, $member); }
-                    catch (WestySettingsRefused $e) { $note = self::refusalNote($e); }
+                    catch (WestySettingsRefused $e) {
+                        $note = self::refusalNote($e);
+                        $handoff = $e->reason === 'device_wide_unavailable';
+                        if ($handoff && (!westy_queue_session_can_dispatch($pdo, (int)$current['id'])
+                            || westy_diag_probe_executing($pdo, (int)$current['id']))) return false;
+                    }
                 }
                 if ($note === null) {
                     // The queue rule hash can lock assignments. Take the monitor policy before
@@ -440,6 +455,13 @@ final class WestyCaseSetup
                 if ((int)$tail >= 500) return false; // Entry 501 belongs to the log-full notice.
                 if ($note !== null) {
                     self::line($pdo, $current, $step, $note, true);
+                    if ($handoff) {
+                        // The ordinary workflow hands a closed, unverified session to its technician.
+                        if (!westy_diag_session_close($pdo, tenant_require(), (int)$current['id'], 'error', null, 'escalation:gate_refused')) {
+                            throw new RuntimeException('Memory case handoff could not be recorded');
+                        }
+                        return true;
+                    }
                     return false;
                 }
                 // On a refusal the only committed write is the suggestion. Keep the case locked

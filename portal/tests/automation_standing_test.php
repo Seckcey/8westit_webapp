@@ -42,6 +42,11 @@ wa_check(automation_standing_covers_script(standing_test_script($catalog['diag_s
 wa_check(automation_standing_covers_script(standing_test_script($catalog['fix_component_cleanup_low_disk']), $medium, $catalog)
     && !automation_standing_covers_script(standing_test_script($catalog['fix_component_cleanup_low_disk']), $low, $catalog), 'medium standing policy covers the pinned fix');
 wa_check(!automation_standing_covers_script(standing_test_script($catalog['fix_restart_overdue']), $medium, $catalog), 'computer restart requires independent approval');
+$memoryScript=standing_test_script($catalog['maint_memory_helper_restart']);
+wa_check(automation_standing_covers_script($memoryScript,$medium,$catalog)
+    && !automation_standing_covers_script($memoryScript,$low,$catalog)
+    && !automation_standing_covers_script(['body'=>$memoryScript['body'].' '] + $memoryScript,$medium,$catalog),
+    'memory requires the current exact built-in and medium standing coverage');
 foreach ([
     'edited body' => ['body' => $script['body'] . "\n# fixture"],
     'wrong risk on row' => ['risk_level' => 'low'],
@@ -77,6 +82,21 @@ foreach ([
     wa_check(!automation_standing_covers_script($copy, $medium, [$candidate['key'] => $candidate]), "$label excluded from policy");
 }
 $fingerprint = automation_approval_script_fingerprint($script);
+$historical=['id'=>12,'script_id'=>7,'name'=>'Sample fix','match_rule'=>'svc_running:Spooler','match_severity'=>'any',
+    'scope_type'=>'client','scope_id'=>1,'cooldown_min'=>60,'max_per_day'=>3];
+wa_check(automation_approval_automation_fingerprint($historical,$fingerprint)==='9c774676bb33448c94af7f729efbd17d148b4064a1f9e012b5392cc05323a9b1',
+    'legacy automation approval bytes');
+$historical['v2_policy']=self_healing_v2_profile_bind(12,$entry['self_heal'],'svc_running:Spooler')['policy'];
+wa_check(automation_approval_automation_fingerprint($historical,$fingerprint)==='8b0aee4b473ae0fac0d1b205a094a5736ab3610d21984b1f32450ccc77d7b350',
+    'instanced automation approval bytes');
+$whole=$historical;
+$whole['match_rule']='mem';
+$whole['v2_policy']=array_replace($historical['v2_policy'],['match_rule_key'=>'mem','match_metric_key'=>'mem','match_instance'=>'']);
+$wholeFp=automation_approval_automation_fingerprint($whole,$fingerprint);
+$whole['v2_policy']['match_instance']=null;
+wa_check(strlen($wholeFp)===64 && automation_approval_automation_fingerprint($whole,$fingerprint)===$wholeFp
+    && self_healing_v2_policy_validate($whole['v2_policy'])['policy']['match_instance']==='',
+    'device-wide approvals canonically fingerprint the literal empty instance');
 $restored = ['version' => 8] + $script;
 wa_check(automation_standing_covers_script($restored, $medium, $catalog), 'an exact copy at a later local version is covered');
 wa_check(!automation_standing_covers_script(['body' => $script['body'] . ' '] + $restored, $medium, $catalog), 'one changed byte in the same later version excludes it');

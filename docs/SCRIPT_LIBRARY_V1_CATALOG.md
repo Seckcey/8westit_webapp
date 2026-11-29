@@ -21,7 +21,7 @@ publish/import/upgrade gates are live, while the Community shelf starts at zero 
 
 ## What this is
 
-The catalog defines **60 common operational scripts** in `portal/lib/script_catalog.php`.
+The catalog defines **61 common operational scripts** in `portal/lib/script_catalog.php`.
 Administrators can import them from the catalog page in Scripts and fixes
 (`portal/public/script_catalog.php`). Westy can also import the reviewed script for an eligible
 repair during case setup. Each import creates or updates a copy owned by the importing tenant and records the built-in
@@ -34,7 +34,7 @@ imported name's prefix, which groups the library list naturally):
 
 | Category | Prefix | Count | Character |
 |---|---|---|---|
-| Maintenance & cleanup | `Maintenance — ` | 16 | temp, caches, queues and per-drive Recycle Bin cleanup |
+| Maintenance & cleanup | `Maintenance — ` | 17 | temp, caches, queues, per-drive Recycle Bin cleanup and Windows helper memory recovery |
 | Diagnostics & info | `Diagnostics — `, `Check — ` | 19 | **read-only** health/space/network/event/SMART/inventory reports and scheduled checks |
 | Remediation & repair | `Repair — `, `Undo — ` | 17 | Spooler repair and undo, Windows Audio, Windows Search, network stack, SFC/DISM, WMI, BITS, search index, … |
 | Security & compliance | `Security — ` | 8 | Defender, firewall, BitLocker, local-admin/stale-account audits |
@@ -68,10 +68,21 @@ The seven net-new entries are deliberately bounded:
 every 15 minutes to report the number of old jobs currently in Error or Deleting. It ignores paused,
 offline, out-of-paper and user-intervention jobs. Its single output is a count from 0 to 9999.
 
-Thirteen canonical entries carry the optional strict `self_heal` profile. They include per-drive
-Recycle Bin cleanup, component cleanup and overdue restart. The other profiles clear temp files (only exact
-`disk_pct:C:` and `disk_free_gb:C:` triggers), restart Spooler, update Defender signatures, or clear a stuck
-print queue (only `custom_print_jobs_stuck:Spooler`), or start Windows Audio or Windows Search.
+Fourteen canonical entries carry the strict `self_heal` profile. They cover Recycle Bin cleanup on drives D: through H:, system temp cleanup
+(`disk_pct:C:` and `disk_free_gb:C:`), Print Spooler recovery, Defender signatures, stuck print jobs
+(`custom_print_jobs_stuck:Spooler`), Windows Audio, Windows Search, component cleanup, overdue computer
+restart and Windows helper memory recovery.
+
+**Maintenance — Windows helper memory recovery** (`maint_memory_helper_restart`) is a medium-risk fix for
+a whole-computer memory alert on a Windows workstation. The script compares the working set of each
+listed helper against installed physical memory. If the largest helper uses at least 500 MB and at
+least 15%, it ends that one WMI or compatibility helper, or restarts the running Windows Search service.
+The image name and full Windows path must both match. Windows Search must own the selected process.
+The script waits up to 120 seconds for the restart and confirmation that Windows Search is running.
+If `Restart-Service` hangs, the Windows agent's five-minute PowerShell job timeout is the outer limit.
+The report contains memory totals, fixed categories and the selected action. Search and management
+queries may pause briefly during recovery.
+
 **Repair — Start Windows Audio** (`fix_restart_audiosrv`) and **Repair — Start Windows Search**
 (`fix_restart_wsearch`) each name one service. Both are medium-risk PowerShell scripts. They act only
 on an Automatic service, try a restart only after a start fails to bring it up, and leave its startup
@@ -150,8 +161,8 @@ An imported script is inert library content:
 
 ## Tests
 
-- `portal/tests/script_catalog_test.php` covers the 60-entry catalog and its category counts, the seven original Slice 1
-  keys, thirteen strict profiles, exact trigger identities, canonical-row fail-closed lookup,
+- `portal/tests/script_catalog_test.php` covers the 61-entry catalog and its category counts, the seven original Slice 1
+  keys, fourteen strict profiles, exact trigger identities, canonical-row fail-closed lookup,
   staging/reparse/InstallerCache protections, prefixes, PS5.1/non-interactive bounds,
   fingerprint/status/plan semantics, and the full import path against a throwaway in-memory SQLite
   (create/update/idempotence, NULL-shared copy-on-import, atomic rollback, provenance, AI-conflict
