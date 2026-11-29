@@ -247,7 +247,11 @@ function New-Reading($id,$name,$path,$cpu,$start=[datetime]'2026-01-01') {
 function New-Pair($id,$name,$path,$delta) {
     @{a=(New-Reading $id $name $path 100); b=(New-Reading $id $name $path (100+$delta))}
 }
-function Check-Run($pairs,$category,$helper,$pct,$action,$reason,$expectedAction,$exitCode,[hashtable]$options=@{}) {
+function New-Load($id,$pct) {
+    # CPU seconds over the fixture's ten seconds and four logical processors.
+    New-Pair $id 'PrivateApp' 'Q:\Private\App.exe' ($pct * 0.4)
+}
+function Check-Run($pairs,$category,$helper,$pct,$total,$action,$reason,$expectedAction,$exitCode,[hashtable]$options=@{}) {
     $f=@{logical=4;product=1;longSeconds=10;shortSeconds=5;service='Running';mode='Auto';owner=13;
         scans=0;lookups=0;serviceReads=0;stops=0;removals=0;statusWaits=0;marker=$false;
         reads=[Collections.Generic.List[string]]::new();actions=[Collections.Generic.List[string]]::new();sleeps=[Collections.Generic.List[int]]::new()
@@ -290,6 +294,9 @@ function Check-Run($pairs,$category,$helper,$pct,$action,$reason,$expectedAction
     }
     if ($f.product -ne 1 -and ($f.reads.Count -ne 1 -or $f.sleeps.Count)) { throw 'Server attempted to measure CPU.' }
     if ($f.product -eq 1 -and ($f.scans -ne 2 -or $f.sleeps[0] -ne 10)) { throw 'Missing ten-second process sample.' }
+    if ($reason -eq 'not_main_cause' -and (($f.sleeps -join ',') -ne '10' -or $f.lookups -or $f.serviceReads -or $f.worker)) {
+        throw 'A helper that is not the main cause must stop before the target or service recheck.'
+    }
     if ($expectedAction -and ($f.sleeps -join ',') -ne '10,5') { throw 'Action without five-second recheck.' }
     # A native child reads CIM directly. Only the parent's service read passes through the fixture.
     $expectedServiceReads=if ($f.literalWorker) { 1 } else { 2 }
@@ -307,7 +314,7 @@ function Check-Run($pairs,$category,$helper,$pct,$action,$reason,$expectedAction
             $f.childOutput -cne ($stdout+'running'+[Environment]::NewLine)) { throw 'Missing worker pipe-pressure evidence.' }
     }
     $expectedCount=if ($f.product -eq 1) { $f.logical } else { 1 }
-    $expected=[ordered]@{logical_processors=$expectedCount;top_category=$category;helper=$helper;helper_cpu_pct=$pct;action=$action;reason=$reason}
+    $expected=[ordered]@{logical_processors=$expectedCount;total_cpu_pct=$total;top_category=$category;helper=$helper;helper_cpu_pct=$pct;action=$action;reason=$reason}
     $sentence=if ($action -eq 'none') { 'No CPU helper was changed.' }
         elseif ($f.timeout) { 'Windows Search could not be confirmed running within the time limit.' }
         elseif ($f.restartError -or $f.workerDeadline -or $f.pipeLoad -eq 'both') { 'The CPU helper action could not be completed.' }
@@ -317,6 +324,12 @@ function Check-Run($pairs,$category,$helper,$pct,$action,$reason,$expectedAction
         throw "Unexpected output for $helper/$reason. Got $lines"
     }
     if ($EmitPrestate) { $lines[0] }
+}
+
+function Check-SkippedSample($first,$second,$busyApps) {
+    # The same incomplete pair contributes zero both in isolation and on a busy workstation.
+    Check-Run @() none none 0 0 none below_threshold '' 1 @{first=$first;second=$second}
+    Check-Run @() ordinary_program none 0 75 none below_threshold '' 1 @{first=$first+$busyApps.a;second=$second+$busyApps.b}
 }
 
 $file=Join-Path $PSScriptRoot ('cpu-helper-fixture-' + [guid]::NewGuid().ToString('N') + '.ps1')
@@ -330,61 +343,90 @@ try {
     $search=New-Pair 13 'SearchIndexer' "$sys\SearchIndexer.exe" 16
     $compat=New-Pair 14 'CompatTelRunner' "$sys\CompatTelRunner.exe" 10
     $user=New-Pair 15 'PrivateApp' 'Q:\Private\App.exe' 20
+    $load20=New-Load 21 20
+    $load15=New-Load 22 15
+    $background=@($load20,$load15,(New-Load 23 15))
+    $busyApps=@((New-Load 31 40),(New-Load 32 35))
+    $busyWmi=@($wmi)+$background
+    $busySearch=@($search,$load20,$load15)
+    $searchAndWmi=@($search,$wmi,$load20)
     foreach ($path in 'Q:\Private\WmiPrvSE.exe',"$sys\WmiPrvSE.exe",$null) {
-        Check-Run @((New-Pair 11 'WmiPrvSE' $path 20)) ordinary_program none 0 none below_threshold '' 1
+        Check-Run @((New-Pair 11 'WmiPrvSE' $path 20),$load20,$load15) ordinary_program none 0 85 none below_threshold '' 1
     }
-    Check-Run @((New-Pair 4 'System' $null 20)) windows_component none 0 none below_threshold '' 1
-    Check-Run @((New-Pair 17 'Other' "$sys\WmiPrvSE.exe" 20)) windows_component none 0 none below_threshold '' 1
-    Check-Run @((New-Pair 0 'Idle' $null 40)) none none 0 none below_threshold '' 1
-    Check-Run @((New-Pair 11 'WmiPrvSE' $wmi.a.MainModule.FileName 9.99)) listed_helper WmiPrvSE 24 none below_threshold '' 1
-    Check-Run @($compat,$wmi,$user) ordinary_program WmiPrvSE 25 end_process acted 'end_process 11' 0
+    Check-Run @((New-Pair 4 'System' $null 20),$load20,$load15) windows_component none 0 85 none below_threshold '' 1
+    Check-Run @((New-Pair 17 'Other' "$sys\WmiPrvSE.exe" 20),$load20,$load15) windows_component none 0 85 none below_threshold '' 1
+    $idle=New-Pair 0 'Idle' $null 40
+    Check-Run @($idle) none none 0 0 none below_threshold '' 1
+    Check-Run (@($idle)+$busyApps) ordinary_program none 0 75 none below_threshold '' 1
+    $low=New-Pair 11 'WmiPrvSE' $wmi.a.MainModule.FileName 9.99
+    Check-Run (@($low,(New-Load 24 1))+$background) listed_helper WmiPrvSE 24 75 none below_threshold '' 1
+    Check-Run @($compat,$wmi,$user) ordinary_program WmiPrvSE 25 100 none not_main_cause '' 1
     $busier=New-Pair 14 'CompatTelRunner' "$sys\CompatTelRunner.exe" 10.2
-    Check-Run @($wmi,$busier) listed_helper CompatTelRunner 25 end_process acted 'end_process 14' 0 @{targetId=14}
-    Check-Run @($wmi,$wow) listed_helper WmiPrvSE 30 end_process acted 'end_process 12' 0 @{targetId=12}
-    Check-Run @($compat) listed_helper CompatTelRunner 25 end_process acted 'end_process 14' 0 @{targetId=14}
-    Check-Run @($wmi) listed_helper WmiPrvSE 20 none below_threshold '' 1 @{longSeconds=12.5}
-    Check-Run @($wmi) listed_helper WmiPrvSE 0 none below_threshold '' 1 @{logical=65536}
-    Check-Run @($wmi) listed_helper WmiPrvSE 100 end_process acted 'end_process 11' 0 @{logical=1}
-    Check-Run @($wmi) none none 0 none measurement_timeout '' 1 @{longSeconds=61}
-    Check-Run @($wmi) none none 0 none below_threshold '' 1 @{second=@()}
-    Check-Run @($wmi) none none 0 none below_threshold '' 1 @{first=@()}
+    Check-Run @($wmi,$busier,$load20,$load15) listed_helper CompatTelRunner 25 85 none not_main_cause '' 1
+    Check-Run @($wmi,(New-Pair 14 'CompatTelRunner' $compat.a.MainModule.FileName 10.4),$load20,$load15) listed_helper CompatTelRunner 26 86 end_process acted 'end_process 14' 0 @{targetId=14}
+    Check-Run $busyWmi listed_helper WmiPrvSE 25 75 end_process acted 'end_process 11' 0
+    Check-Run @($wmi,$wow,$load20) listed_helper WmiPrvSE 30 75 end_process acted 'end_process 12' 0 @{targetId=12}
+    Check-Run (@($compat)+$background) listed_helper CompatTelRunner 25 75 end_process acted 'end_process 14' 0 @{targetId=14}
+    Check-Run @($compat) listed_helper CompatTelRunner 25 25 none not_main_cause '' 1
+
+    Check-Run @($wow,(New-Load 24 31),$load20) ordinary_program WmiPrvSE 30 81 none not_main_cause '' 1
+    Check-Run @($wow,(New-Pair 4 'System' $null 12),$load20) windows_component WmiPrvSE 30 80 none not_main_cause '' 1
+    Check-Run @((New-Pair 12 'WmiPrvSE' $wow.a.MainModule.FileName 12.2),(New-Load 24 30),$load20) listed_helper WmiPrvSE 30 80 none not_main_cause '' 1
+    $load22=New-Load 24 22
+    $unreadable=New-Load 26 50
+    $unreadable.b.TotalProcessorTime=$null
+    Check-Run @($wow,$load22,(New-Load 25 22),$idle,$unreadable) listed_helper WmiPrvSE 30 74 none not_main_cause '' 1
+    Check-Run @($wow,$load22,(New-Load 25 23),$idle,$unreadable) listed_helper WmiPrvSE 30 75 end_process acted 'end_process 12' 0 @{targetId=12}
+    # Two 22.5% processes add 45% before rounding. Neither ties the helper.
+    Check-Run @($wow,(New-Load 24 22.5),(New-Load 25 22.5)) listed_helper WmiPrvSE 30 75 end_process acted 'end_process 12' 0 @{targetId=12}
+    Check-Run @($wow,(New-Load 24 29),(New-Load 25 28),$load20) listed_helper WmiPrvSE 30 100 end_process acted 'end_process 12' 0 @{targetId=12}
+    Check-Run @($search,$user) ordinary_program SearchIndexer 40 90 none not_main_cause '' 1 @{service='missing'}
+
+    Check-Run ($busyWmi+@(New-Load 24 20)) listed_helper WmiPrvSE 20 76 none below_threshold '' 1 @{longSeconds=12.5}
+    Check-Run @($wmi) listed_helper WmiPrvSE 0 0 none below_threshold '' 1 @{logical=65536}
+    $largeHost=@($wmi,(New-Pair 31 'App' $null (0.40*10*65536)),(New-Pair 32 'App' $null (0.35*10*65536)))
+    Check-Run $largeHost ordinary_program WmiPrvSE 0 75 none below_threshold '' 1 @{logical=65536}
+    Check-Run @($wmi) listed_helper WmiPrvSE 100 100 end_process acted 'end_process 11' 0 @{logical=1}
+    Check-Run $busyWmi none none 0 0 none measurement_timeout '' 1 @{longSeconds=61}
+    Check-SkippedSample @($wmi.a) @() $busyApps
+    Check-SkippedSample @() @($wmi.b) $busyApps
     $regressed=$wmi.b.psobject.Copy(); $regressed.TotalProcessorTime=[timespan]::Zero
-    Check-Run @($wmi) none none 0 none below_threshold '' 1 @{second=@($regressed)}
+    Check-SkippedSample @($wmi.a) @($regressed) $busyApps
     foreach ($field in 'StartTime','TotalProcessorTime') {
         $bad=$wmi.b.psobject.Copy(); $bad.$field=$null
-        Check-Run @($wmi) none none 0 none below_threshold '' 1 @{second=@($bad)}
+        Check-SkippedSample @($wmi.a) @($bad) $busyApps
     }
     $new=$wmi.b.psobject.Copy(); $new.StartTime=$new.StartTime.AddSeconds(1)
-    Check-Run @($wmi) none none 0 none below_threshold '' 1 @{second=@($new)}
+    Check-SkippedSample @($wmi.a) @($new) $busyApps
     $unheld=$wmi.a.psobject.Copy(); $unheld.Handle=[IntPtr](-1)
-    Check-Run @($wmi) listed_helper WmiPrvSE 25 end_process acted '' 1 @{first=@($unheld)}
+    Check-Run $busyWmi listed_helper WmiPrvSE 25 75 end_process acted '' 1 @{first=@($unheld)+$background.a}
     foreach ($change in @{Id=27},@{StartTime=$new.StartTime},@{Handle=[IntPtr]::Zero},@{HasExited=$true},
                         @{ProcessName='Other'},@{MainModule=$user.a.MainModule},@{TotalProcessorTime=$null}) {
-        Check-Run @($wmi) listed_helper WmiPrvSE 25 end_process acted '' 1 @{change=$change}
+        Check-Run $busyWmi listed_helper WmiPrvSE 25 75 end_process acted '' 1 @{change=$change}
     }
     foreach ($option in @{loseHandle=$true},@{exited=$true},@{freshDelta=4.99},@{shortSeconds=6}) {
-        Check-Run @($wmi) listed_helper WmiPrvSE 25 end_process acted '' 1 $option
+        Check-Run $busyWmi listed_helper WmiPrvSE 25 75 end_process acted '' 1 $option
     }
-    foreach ($invalid in $null,65537) { Check-Run @($wmi) none none 0 none not_workstation '' 1 @{product=3;logical=$invalid} }
-    foreach ($type in 2,3) { Check-Run @($wmi) none none 0 none not_workstation '' 1 @{product=$type} }
-    foreach ($invalid in 0,-1,65537,$null,1.5) { Check-Run @($wmi) none none 0 none measurement_failed '' 1 @{logical=$invalid} }
+    foreach ($invalid in $null,65537) { Check-Run $busyWmi none none 0 0 none not_workstation '' 1 @{product=3;logical=$invalid} }
+    foreach ($type in 2,3) { Check-Run $busyWmi none none 0 0 none not_workstation '' 1 @{product=$type} }
+    foreach ($invalid in 0,-1,65537,$null,1.5) { Check-Run $busyWmi none none 0 0 none measurement_failed '' 1 @{logical=$invalid} }
     foreach ($option in @{service='Stopped'},@{service='missing'},@{service='unreadable'},@{mode='Disabled'},@{owner=12}) {
-        Check-Run @($search,$wmi) listed_helper SearchIndexer 40 none service_unavailable '' 1 $option
+        Check-Run $searchAndWmi listed_helper SearchIndexer 40 85 none service_unavailable '' 1 $option
     }
     foreach ($option in @{laterPid=27},@{laterMode='Disabled'}) {
-        Check-Run @($search) listed_helper SearchIndexer 40 restart_service acted '' 1 ($option+@{targetId=13})
+        Check-Run $busySearch listed_helper SearchIndexer 40 75 restart_service acted '' 1 ($option+@{targetId=13})
     }
-    Check-Run @($search,$wmi) listed_helper SearchIndexer 40 restart_service acted 'restart_service WSearch' 0 @{targetId=13;mode='Manual'}
-    Check-Run @($search) listed_helper SearchIndexer 40 restart_service acted 'restart_service WSearch' 1 @{targetId=13;workerDeadline=$true}
-    Check-Run @($search) listed_helper SearchIndexer 40 restart_service acted 'restart_service WSearch' 0 @{targetId=13;pipeLoad='stderr'}
-    Check-Run @($search) listed_helper SearchIndexer 40 restart_service acted 'restart_service WSearch' 1 @{targetId=13;pipeLoad='both'}
+    Check-Run $searchAndWmi listed_helper SearchIndexer 40 85 restart_service acted 'restart_service WSearch' 0 @{targetId=13;mode='Manual'}
+    Check-Run $busySearch listed_helper SearchIndexer 40 75 restart_service acted 'restart_service WSearch' 1 @{targetId=13;workerDeadline=$true}
+    Check-Run $busySearch listed_helper SearchIndexer 40 75 restart_service acted 'restart_service WSearch' 0 @{targetId=13;pipeLoad='stderr'}
+    Check-Run $busySearch listed_helper SearchIndexer 40 75 restart_service acted 'restart_service WSearch' 1 @{targetId=13;pipeLoad='both'}
     foreach ($blocked in 'restart','status') {
-        Check-Run @($search) listed_helper SearchIndexer 40 restart_service acted 'restart_service WSearch' 1 @{targetId=13;timeout=$blocked}
+        Check-Run $busySearch listed_helper SearchIndexer 40 75 restart_service acted 'restart_service WSearch' 1 @{targetId=13;timeout=$blocked}
     }
     foreach ($fault in 'kill','wait','dispose') {
-        Check-Run @($search) listed_helper SearchIndexer 40 restart_service acted 'restart_service WSearch' 1 @{targetId=13;timeout='restart';cleanupFailure=$fault}
+        Check-Run $busySearch listed_helper SearchIndexer 40 75 restart_service acted 'restart_service WSearch' 1 @{targetId=13;timeout='restart';cleanupFailure=$fault}
     }
-    Check-Run @($search) listed_helper SearchIndexer 40 restart_service acted 'restart_service WSearch' 1 @{targetId=13;restartError=$true}
+    Check-Run $busySearch listed_helper SearchIndexer 40 75 restart_service acted 'restart_service WSearch' 1 @{targetId=13;restartError=$true}
     $probe=$workerFunction.Body.EndBlock.Statements[0]
     $reads=$probe.FindAll({param($n) $n -is [Management.Automation.Language.CommandAst]},$true)
     if ($probe -isnot [Management.Automation.Language.TryStatementAst] -or $reads.Count -ne 1 -or
@@ -393,7 +435,7 @@ try {
     }
     # This PowerShell host owns its PID until the child exits. WSearch cannot own that PID.
     $hostPair=New-Pair $PID 'SearchIndexer' "$sys\SearchIndexer.exe" 16
-    Check-Run @($hostPair) listed_helper SearchIndexer 40 restart_service acted '' 1 @{targetId=$PID;owner=$PID;literalWorker=$true}
+    Check-Run @($hostPair,(New-Load ($PID+1) 20),(New-Load ($PID+2) 15)) listed_helper SearchIndexer 40 75 restart_service acted '' 1 @{targetId=$PID;owner=$PID;literalWorker=$true}
 } finally {
     $env:SystemRoot=$savedRoot
     if ([IO.File]::Exists($file)) { [IO.File]::Delete($file) }

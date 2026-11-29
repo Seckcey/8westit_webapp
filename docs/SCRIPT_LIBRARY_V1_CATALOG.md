@@ -85,14 +85,16 @@ queries may pause briefly during recovery.
 
 **Maintenance — Windows helper CPU recovery** (`maint_cpu_helper_restart`) is a medium-risk fix for
 a workstation's whole-computer `cpu` alert. It measures each process's CPU time over 10 seconds
-across all logical processors. It selects the busiest single listed helper using its image name and
-exact Windows path. That process must account for at least 25% of total CPU both in the first window
-and on a fresh five-second check. The script can end one WMI or compatibility helper process or
-restart the running Windows Search service that owns the selected SearchIndexer process.
+across all logical processors. The measured processes together must use at least 75% of total CPU.
+A listed helper, identified by its image name and exact Windows path, must use at least 25%
+and beat every other measured process after each share is rounded down to a whole percentage.
+If it still uses at least 25% on a five-second check of that helper alone, the script can end
+that WMI or compatibility helper process or restart the running Windows Search service that
+owns the selected SearchIndexer process.
 Search or management queries may pause briefly. The parent waits up to 120 seconds. The worker
 also has its own 150-second limit for confirming that Windows Search is running.
-The recorded prestate contains the processor count, busiest process category, listed helper, integer
-CPU share, planned action and reason. [Case setup and verification](SELF_HEALING_V2_SLICE1.md#windows-helper-cpu-recovery)
+The recorded prestate contains the processor count, total measured CPU use, busiest process category,
+listed helper, its CPU share, planned action and reason. [Case setup and verification](SELF_HEALING_V2_SLICE1.md#windows-helper-cpu-recovery)
 
 **Repair — Start Windows Audio** (`fix_restart_audiosrv`) and **Repair — Start Windows Search**
 (`fix_restart_wsearch`) each name one service. Both are medium-risk PowerShell scripts. They act only

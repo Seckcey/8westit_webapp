@@ -77,7 +77,7 @@ foreach ($kinds as $kind=>$fields) foreach ($fields as $name=>$field) {
 // The Defender row is the real never-updated reading: 4294967295 days. The fix must still run then.
 $valid = [
     'mem'=>['total_bytes'=>4294967296,'top_category'=>'listed_helper','helper'=>'WmiPrvSE','helper_bytes'=>805306368,'action'=>'end_process','reason'=>'acted'],
-    'cpu'=>['logical_processors'=>65536,'top_category'=>'listed_helper','helper'=>'WmiPrvSE','helper_cpu_pct'=>25,'action'=>'end_process','reason'=>'acted'],
+    'cpu'=>['logical_processors'=>65536,'total_cpu_pct'=>75,'top_category'=>'listed_helper','helper'=>'WmiPrvSE','helper_cpu_pct'=>25,'action'=>'end_process','reason'=>'acted'],
     $cleanup=>['kind'=>'component_cleanup','free_bytes'=>0,'size_bytes'=>9007199254740992,'candidate_bytes'=>9007199254740992,'restart_pending'=>false,'servicing_busy'=>true],
     $restart=>['kind'=>'restart_pending','cbs_pending'=>true,'wu_pending'=>false,'uptime_days'=>9999,'active_sessions'=>0,'installer_busy'=>false],
     $spooler=>['name'=>'Spooler','status'=>'Stopped','start_type'=>'Automatic'],
@@ -132,9 +132,15 @@ foreach ($valid as $rule=>$values) {
     }
 }
 $line = $prefix.json_encode($valid[$spooler],JSON_THROW_ON_ERROR);
-foreach ([['logical_processors',0],['logical_processors',65537],['helper_cpu_pct',101],['helper','private.exe']] as [$field,$v]) {
+foreach ([['logical_processors',0],['logical_processors',65537],['total_cpu_pct',101],['helper_cpu_pct',101],['helper','private.exe']] as [$field,$v]) {
     $expect('cpu',$prefix.json_encode(array_replace($valid['cpu'],[$field=>$v])),'invalid');
 }
+$refusal=['action'=>'none','reason'=>'not_main_cause'];
+$cpuRefusal=array_replace($valid['cpu'],['total_cpu_pct'=>74],$refusal);
+$expect('cpu',$prefix.json_encode($cpuRefusal),'captured');
+$expect('cpu',$prefix.json_encode(array_diff_key($cpuRefusal,['total_cpu_pct'=>0])),'invalid');
+$expect('mem',$prefix.json_encode(array_replace($valid['mem'],$refusal)),'invalid');
+$expect('mem',$prefix.json_encode($valid['mem']+['total_cpu_pct'=>75]),'invalid');
 $expect('cpu',$prefix.json_encode($valid['mem']),'invalid');
 $expect('mem',$prefix.json_encode($valid['cpu']),'invalid');
 $mismatch = westy_repair_prestate_parse(westy_repair_recipe($spooler),'svc_running:Other',$line);
@@ -260,7 +266,7 @@ foreach ([
     ps_check(ai_staff_execution_recipe($pdo,$receipt,$body)===($eligible?westy_repair_recipe('cpu'):null)
         && ai_staff_execution_class($pdo,$receipt)===($eligible?'C1':'C4'), 'CPU receipt binds rule, key and exact payload');
 }
-ps_check(westy_queue_impact('recipe','cpu')==='If a listed Windows helper uses at least 25% of total CPU over 10 seconds and still does on recheck, Westy ends that one helper or restarts Windows Search. Search or management queries may pause briefly. The WMI and compatibility helpers start again by themselves. If the Windows Search restart fails, check the service.',
+ps_check(westy_queue_impact('recipe','cpu')==='Westy acts only if measured processes together use at least 75% of total CPU over 10 seconds. One listed Windows helper must use at least 25% and more than every other process after each share is rounded down to a whole percent. If that helper still uses at least 25% on a five-second recheck, Westy ends it or restarts Windows Search. Search or management queries may pause briefly. The WMI and compatibility helpers start again by themselves. If the Windows Search restart fails, check the service.',
     'CPU queue explains the selection and its consequences');
 foreach (['D','E','F','G','H'] as $letter) {
     $key='maint_recycle_cleanup_'.strtolower($letter);

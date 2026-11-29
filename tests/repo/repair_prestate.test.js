@@ -50,6 +50,8 @@ test('R1/R2 every parameterless recipe passes its prefix checks or matches its r
         ['Restart-Service -Name WSearch', 'Restart-Service -Name Spooler'],
         ['Stop-Process -InputObject $held', 'Stop-Process -Id $targetId'],
         ['$freshShare -lt 25', '$freshShare -lt 24'],
+        ['$prestate.total_cpu_pct -ge 75', '$prestate.total_cpu_pct -ge 74'],
+        ['$first.Values.Percent -ge $prestate.helper_cpu_pct', '$first.Values.Percent -gt $prestate.helper_cpu_pct'],
         ['$worker.Kill()', '$held.Kill()'],
         ['$worker.WaitForExit(120000)', '$worker.WaitForExit()'],
       ]) {

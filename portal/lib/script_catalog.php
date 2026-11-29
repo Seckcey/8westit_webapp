@@ -753,7 +753,7 @@ PS,
             'key' => 'maint_cpu_helper_restart', 'category' => 'maintenance',
             'name' => 'Maintenance — Windows helper CPU recovery',
             'language' => 'powershell', 'risk_level' => 'medium',
-            'description' => 'Measures process CPU use on a Windows workstation for 10 seconds. If one listed helper uses at least 25% of total CPU and still does on recheck, ends that WMI or compatibility helper or restarts its Windows Search service. Reports only fixed categories and counts.',
+            'description' => 'Measures CPU use on a Windows workstation for 10 seconds. Measured processes together must use at least 75% of total CPU. One listed helper must use at least 25% and lead every other process when shares are rounded down to whole percentages. If it still uses at least 25% on a five-second recheck, the script ends that WMI or compatibility process or restarts its Windows Search service. The report contains only fixed categories and counts.',
             'self_heal' => [
                 'triggers'=>[['rule_key'=>'cpu','metric_key'=>'cpu','instance'=>'']],
                 'cooldown_min'=>60, 'max_per_day'=>3, 'verification_timeout_min'=>15,
@@ -791,60 +791,66 @@ function Get-LiveCpuSample {
     } catch { }
 }
 function Measure-HelperCpu {
-    $root = $env:SystemRoot.TrimEnd('\')
-    if ($root -notmatch '^[A-Za-z]:\\') { throw 'Windows directory unavailable.' }
-    $images = [Collections.Generic.Dictionary[string,string]]::new($cmp)
-    $images.Add("$root\System32\wbem\WmiPrvSE.exe", 'WmiPrvSE')
-    $images.Add("$root\SysWOW64\wbem\WmiPrvSE.exe", 'WmiPrvSE')
-    $images.Add("$root\System32\SearchIndexer.exe", 'SearchIndexer')
-    $images.Add("$root\System32\CompatTelRunner.exe", 'CompatTelRunner')
-    $first = @{}
-    foreach ($process in (Get-Process)) {
-        if ($process.Id -le 0) { continue }
-        $sample = Read-CpuSample $process
-        if (!$sample) { continue }
-        $first[$process.Id] = $sample
-        try { $name = [string]$process.ProcessName } catch { continue }
-        if ($name -notin $images.Values) { continue }
-        try { $path = [string]$process.MainModule.FileName } catch { $path = '' }
-        if ($images.ContainsKey($path) -and $cmp.Equals($images[$path], $name)) {
-            $sample.Held = $process
-            $sample.Path = $path
-            try { $sample.Handle = $process.Handle.ToInt64() } catch { $sample.Handle = 0 }
-        }
+  $root = $env:SystemRoot.TrimEnd('\')
+  if ($root -notmatch '^[A-Za-z]:\\') { throw 'Windows directory unavailable.' }
+  $images = [hashtable]::new(@{
+    "$root\System32\wbem\WmiPrvSE.exe" = 'WmiPrvSE'
+    "$root\SysWOW64\wbem\WmiPrvSE.exe" = 'WmiPrvSE'
+    "$root\System32\SearchIndexer.exe" = 'SearchIndexer'
+    "$root\System32\CompatTelRunner.exe" = 'CompatTelRunner'
+  }, $cmp)
+  $first = @{}
+  foreach ($process in (Get-Process)) {
+    if ($process.Id -le 0) { continue }
+    $sample = Read-CpuSample $process
+    if (!$sample) { continue }
+    $first[$process.Id] = $sample
+    try {
+      $name = $process.ProcessName
+      if ($name -notin $images.Values) { continue }
+      $path = [string]$process.MainModule.FileName
+      if (!$cmp.Equals($images[$path], $name)) { continue }
+      $sample.Held = $process
+      $sample.Path = $path
+      $sample.Handle = $process.Handle.ToInt64()
+    } catch { $sample.Handle = 0 }
+  }
+  Start-Sleep -Seconds 10
+  $total = 0.0
+  $topShare = $helperShare = -1.0
+  $prestate.reason = 'below_threshold'
+  foreach ($process in (Get-Process)) {
+    $id = $process.Id
+    $before = $first[$id]
+    if (!$before) { continue }
+    $share = Get-CpuShare $before (Read-CpuSample $process)
+    if ($null -eq $share) { continue }
+    $total += $share
+    $before.Percent = [int][Math]::Floor([Math]::Min(100.0, $share))
+    try { $path = [string]$process.MainModule.FileName } catch { $path = '' }
+    try { $name = [string]$process.ProcessName } catch { $name = '' }
+    $category = 'ordinary_program'
+    if ($before.Held -and $cmp.Equals($before.Path, $path) -and $cmp.Equals($images[$path], $name)) {
+      $category = 'listed_helper'
+      if ($share -gt $helperShare -or ($share -eq $helperShare -and $id -lt $selected.Held.Id)) {
+        $helperShare = $share
+        $selected = $before
+        $prestate.helper = $images[$path]
+        $prestate.helper_cpu_pct = $before.Percent
+      }
+    } elseif ($id -eq 4 -or ($name -notin $images.Values -and
+        $path.StartsWith("$root\", [StringComparison]::OrdinalIgnoreCase))) { $category = 'windows_component' }
+    if ($share -gt $topShare -or ($share -eq $topShare -and $id -lt $topId)) {
+      $topShare = $share
+      $topId = $id
+      $prestate.top_category = $category
     }
-    Start-Sleep -Seconds 10
-    $selected = $null
-    $topShare = -1.0
-    $helperShare = -1.0
-    $prestate.reason = 'below_threshold'
-    foreach ($process in (Get-Process)) {
-        $id = $process.Id
-        $before = $first[$id]
-        if (!$before) { continue }
-        $share = Get-CpuShare $before (Read-CpuSample $process)
-        if ($null -eq $share) { continue }
-        try { $path = [string]$process.MainModule.FileName } catch { $path = '' }
-        try { $name = [string]$process.ProcessName } catch { $name = '' }
-        $category = 'ordinary_program'
-        if ($before.Held -and $cmp.Equals($before.Path, $path) -and $cmp.Equals($images[$path], $name)) {
-            $category = 'listed_helper'
-            if ($share -gt $helperShare -or ($share -eq $helperShare -and $id -lt $selected.Held.Id)) {
-                $helperShare = $share
-                $selected = $before
-                $prestate.helper = $images[$path]
-                $prestate.helper_cpu_pct = [int][Math]::Floor([Math]::Min(100.0, $share))
-            }
-        } elseif ($id -eq 4 -or ($name -notin $images.Values -and
-            $path.StartsWith("$root\", [StringComparison]::OrdinalIgnoreCase))) { $category = 'windows_component' }
-        if ($share -gt $topShare -or ($share -eq $topShare -and $id -lt $topId)) {
-            $topShare = $share
-            $topId = $id
-            $prestate.top_category = $category
-        }
-    }
-    if ($clock.Elapsed.TotalSeconds -gt 60) { throw 'Process sampling timed out.' }
-    return $selected
+  }
+  if ($clock.Elapsed.TotalSeconds -gt 60) { throw 'Process sampling timed out.' }
+  $prestate.total_cpu_pct = [int][Math]::Floor([Math]::Min(100.0, $total))
+  if ($prestate.helper_cpu_pct -lt 25) { return }
+  $prestate.reason = 'not_main_cause'
+  if ($prestate.total_cpu_pct -ge 75 -and @($first.Values.Percent -ge $prestate.helper_cpu_pct).Count -eq 1) { return $selected }
 }
 function Invoke-WSearchHelper([int]$processId, [bool]$restart) {
     try {
@@ -866,7 +872,7 @@ function Invoke-WSearchHelper([int]$processId, [bool]$restart) {
 
 try {
     $os = Get-CimInstance -ClassName Win32_OperatingSystem -Property ProductType -OperationTimeoutSec 10
-    $prestate = [ordered]@{logical_processors=1; top_category='none'; helper='none'; helper_cpu_pct=0; action='none'; reason='not_workstation'}
+    $prestate = [ordered]@{logical_processors=1; total_cpu_pct=0; top_category='none'; helper='none'; helper_cpu_pct=0; action='none'; reason='not_workstation'}
     if ($os.ProductType -eq 1) {
         $computer = Get-CimInstance -ClassName Win32_ComputerSystem -Property NumberOfLogicalProcessors -OperationTimeoutSec 10
         $count = $computer.NumberOfLogicalProcessors
@@ -877,7 +883,7 @@ try {
         $clock = New-Object -TypeName System.Diagnostics.Stopwatch
         $clock.Start()
         $selected = Measure-HelperCpu
-        if ($prestate.helper_cpu_pct -ge 25) {
+        if ($selected) {
             $held = $selected.Held
             $targetId = $held.Id
             $prestate.reason = 'acted'

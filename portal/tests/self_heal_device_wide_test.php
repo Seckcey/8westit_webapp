@@ -78,12 +78,13 @@ dw_check((westy_repair_prestate_kinds()['memory_helpers']??null)===[
 ],'closed memory prestate: no names, no paths, no free text');
 dw_check((westy_repair_prestate_kinds()['cpu_helpers']??null)===[
     'logical_processors'=>['type'=>'integer','min'=>1,'max'=>65536],
+    'total_cpu_pct'=>['type'=>'integer','min'=>0,'max'=>100],
     'top_category'=>['type'=>'string','enum'=>['listed_helper','windows_component','ordinary_program','none']],
     'helper'=>['type'=>'string','enum'=>['WmiPrvSE','SearchIndexer','CompatTelRunner','none']],
     'helper_cpu_pct'=>['type'=>'integer','min'=>0,'max'=>100],
     'action'=>['type'=>'string','enum'=>['end_process','restart_service','none']],
-    'reason'=>['type'=>'string','enum'=>['acted','below_threshold','not_workstation','service_unavailable']],
-],'closed CPU prestate with a valid denominator and bounded integer share');
+    'reason'=>['type'=>'string','enum'=>['acted','below_threshold','not_workstation','service_unavailable','not_main_cause']],
+],'closed CPU prestate with a valid denominator and bounded total and helper shares');
 
 $searchWarning='Windows Search may be stopped and must be checked.';
 $captureMemory=static function(string $helper,string $action,string $reason='acted'): array {
@@ -109,7 +110,7 @@ foreach ([[],['prestate_state'=>'missing'],['prestate_state'=>'invalid']+$proces
 }
 
 $cpuAttempt=static function(string $helper,string $action,string $reason='acted'):array {
-    $json=json_encode(['logical_processors'=>4,'top_category'=>'listed_helper','helper'=>$helper,
+    $json=json_encode(['logical_processors'=>4,'total_cpu_pct'=>75,'top_category'=>'listed_helper','helper'=>$helper,
         'helper_cpu_pct'=>25,'action'=>$action,'reason'=>$reason],JSON_THROW_ON_ERROR);
     return ['prestate_state'=>'captured','prestate_json'=>$json,'prestate_sha256'=>hash('sha256',$json)];
 };
@@ -119,6 +120,15 @@ foreach (['WmiPrvSE','CompatTelRunner'] as $helper) {
 }
 dw_check(westy_repair_helper_failure_sentence('cpu',$cpuAttempt('SearchIndexer','none','service_unavailable'))
     ==='No CPU helper was changed.','a CPU refusal describes only the CPU action');
+$noCause=$cpuAttempt('WmiPrvSE','none','not_main_cause');
+dw_check(westy_repair_helper_failure_sentence('cpu',$noCause)==='No CPU helper was changed.','a helper tied for first gets only the fixed failure note');
+$cpuValues=json_decode($noCause['prestate_json'],true,8,JSON_THROW_ON_ERROR);
+$memValues=json_decode($captureMemory('WmiPrvSE','none','below_threshold')['prestate_json'],true,8,JSON_THROW_ON_ERROR);
+foreach ([['cpu',$cpuValues,'captured'],['cpu',array_diff_key($cpuValues,['total_cpu_pct'=>0]),'invalid'],
+    ['mem',array_replace($memValues,['reason'=>'not_main_cause']),'invalid'],['mem',$memValues+['total_cpu_pct'=>75],'invalid']] as [$rule,$values,$state]) {
+    $parsed=westy_repair_prestate_parse(westy_repair_recipe($rule),$rule,'MP-PRESTATE-V1 '.json_encode($values,JSON_THROW_ON_ERROR));
+    dw_check($parsed['state']===$state,'only CPU accepts a measured total and the main-cause refusal');
+}
 foreach ([[], $processAttempt, $cpuAttempt('SearchIndexer','restart_service'), $cpuAttempt('SearchIndexer','end_process'),
     ['prestate_sha256'=>str_repeat('a',64)]+$cpuAttempt('WmiPrvSE','end_process')] as $unknown) {
     dw_check(westy_repair_helper_failure_sentence('cpu',$unknown)===$searchWarning,'untrusted or Search CPU action must be checked');
@@ -199,13 +209,16 @@ dw_check(!self_healing_v2_profile_bind(7,$entry,' mem ',$probe)['ok'],'only the 
 if (in_array('--parse-prestates',$argv,true)) {
     $count=0;
     $rule=$argv[2]??'mem';
-    $expected=['mem'=>34,'cpu'=>54];
+    $expected=['mem'=>34,'cpu'=>73];
     dw_check(isset($expected[$rule]),'known PowerShell fixture');
+    $sawMainCauseRefusal=false;
     while (($line=fgets(STDIN))!==false) {
         $parsed=westy_repair_prestate_parse(westy_repair_recipe($rule),$rule,$line);
         dw_check($parsed['state']==='captured','the PHP parser accepts each exact PowerShell prestate');
+        if ($rule==='cpu' && $parsed['values']['reason']==='not_main_cause') $sawMainCauseRefusal=true;
         ++$count;
     }
     dw_check($count===$expected[$rule],'received all synthetic PowerShell results for '.$rule);
+    if ($rule==='cpu') dw_check($sawMainCauseRefusal,'received a main-cause refusal from the shipped CPU script');
 }
 echo "self_heal_device_wide_test: $n checks passed\n";

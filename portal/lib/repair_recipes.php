@@ -89,6 +89,7 @@ function westy_repair_prestate_kinds(): array
     $helper = ['type'=>'string','enum'=>['WmiPrvSE','SearchIndexer','CompatTelRunner','none']];
     $action = ['type'=>'string','enum'=>['end_process','restart_service','none']];
     $reason = ['type'=>'string','enum'=>['acted','below_threshold','not_workstation','service_unavailable']];
+    $percent = ['type'=>'integer','min'=>0,'max'=>100];
     $serviceStatus = ['type'=>'string', 'enum'=>['Stopped','StartPending','StopPending','Running','ContinuePending','PausePending','Paused']];
     return [
         'service_state'=>[
@@ -122,9 +123,10 @@ function westy_repair_prestate_kinds(): array
         ],
         'cpu_helpers'=>[
             'logical_processors'=>['type'=>'integer','min'=>1,'max'=>65536],
+            'total_cpu_pct'=>$percent,
             'top_category'=>$category, 'helper'=>$helper,
-            'helper_cpu_pct'=>['type'=>'integer','min'=>0,'max'=>100],
-            'action'=>$action, 'reason'=>$reason,
+            'helper_cpu_pct'=>$percent,
+            'action'=>$action, 'reason'=>['type'=>'string','enum'=>[...$reason['enum'],'not_main_cause']],
         ],
         'data_drive_recycle'=>[
             'drive'=>['type'=>'string', 'pattern'=>'/\A[D-H]:\z/', 'rule_instance'=>true],
@@ -181,9 +183,10 @@ function westy_repair_memory_failure_sentence(array $attempt): string
     return westy_repair_helper_failure_sentence('mem', $attempt);
 }
 
-/** Only a matching saved action from this recipe can rule out a Windows Search restart. */
-function westy_repair_helper_failure_sentence(?string $rule, array $attempt): string
+/** Only a matching saved action can rule out a Search restart or identify a refusal in the case log. */
+function westy_repair_helper_failure_sentence(?string $rule, array $attempt, ?string &$refusalReason=null): string
 {
+    $refusalReason = null;
     $checkSearch = 'Windows Search may be stopped and must be checked.';
     $json = $attempt['prestate_json'] ?? null;
     $digest = $attempt['prestate_sha256'] ?? null;
@@ -194,6 +197,7 @@ function westy_repair_helper_failure_sentence(?string $rule, array $attempt): st
 
     $values = $parsed['values'];
     if ($values['action'] === 'none' && $values['reason'] !== 'acted') {
+        $refusalReason = $values['reason'];
         return $rule === 'cpu' ? 'No CPU helper was changed.' : 'No memory helper was changed.';
     }
     if ($values['action'] === 'end_process' && $values['reason'] === 'acted'

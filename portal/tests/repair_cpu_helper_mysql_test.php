@@ -126,10 +126,11 @@ try {
     $p->exec("UPDATE agents SET os_name='Windows Server' WHERE tenant_id=1 AND id=1");
     check(!repair_execution_claim($p,$job,1),'workstation gate rechecked at delivery');
 } finally { $p->rollBack(); }
-$json='{"logical_processors":4,"top_category":"listed_helper","helper":"WmiPrvSE","helper_cpu_pct":28,"action":"end_process","reason":"acted"}';
+$json='{"logical_processors":4,"total_cpu_pct":80,"top_category":"listed_helper","helper":"WmiPrvSE","helper_cpu_pct":28,"action":"end_process","reason":"acted"}';
 $searchJson=str_replace(['WmiPrvSE','end_process'],['SearchIndexer','restart_service'],$json);
+$noCause='{"logical_processors":4,"total_cpu_pct":74,"top_category":"listed_helper","helper":"WmiPrvSE","helper_cpu_pct":30,"action":"none","reason":"not_main_cause"}';
 foreach ([[$json,'Nothing was undone: the Windows helper starts again by itself.'],
-    [$searchJson,'Windows Search may be stopped and must be checked.']] as [$facts,$note]) {
+    [$searchJson,'Windows Search may be stopped and must be checked.'],[$noCause,'No CPU helper was changed.']] as [$facts,$note]) {
     $p->beginTransaction();
     try {
         check(repair_execution_claim($p,$job,1),'failure belongs to a delivered CPU job');
@@ -140,6 +141,13 @@ foreach ([[$json,'Nothing was undone: the Windows helper starts again by itself.
         check($result['state']==='failed' && $attempt()['prestate_json']===$facts && $attempt()['rollback_job_id']===null
             && $event['action']==='escalate' && $event['summary']==='The repair did not produce verified sustained recovery. Frankie must review the saved attempt. '.$note
             && $jobs()===1,'CPU escalation uses the verified action and keeps the device output private');
+        if ($facts===$noCause) {
+            check(westy_case_log_sync($p,$workflow) && westy_case_log_sync($p,$workflow),'refusal case log syncs twice');
+            $findings=array_values(array_filter($lines(),static fn($row)=>$row['kind']==='finding' && $row['summary']===$note));
+            check(count($findings)===1 && $findings[0]['evidence_sha256']===hash('sha256',$facts)
+                && !array_filter($lines(),static fn($row)=>str_contains((string)$row['milepost_ref'],';service:')),
+                'the refusal records the fixed sentence once and bills nothing');
+        }
     } finally { $p->rollBack(); $GLOBALS['remote']='working'; }
 }
 $p->beginTransaction();

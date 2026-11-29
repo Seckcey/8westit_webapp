@@ -445,9 +445,21 @@ function westy_case_log_sync(PDO $pdo,array $w): ?bool
             $attemptKey='repair_attempt:'.$r['automation_run_id'];
             $outcomeKey='outcome:'.$r['automation_run_id'];
             $newOutcome=!isset($logged[$outcomeKey]) && $r['terminal_at']!==null && in_array($r['outcome_state'],['healed','not_healed','no_fresh_evidence','failed'],true);
-            if (isset($logged[$attemptKey]) && !$newOutcome) continue;
+            $refusalKey='cpu_refusal:'.$r['automation_run_id'];
+            $refusalReason=null;
+            if ($r['rule_key']==='cpu' && !isset($logged[$refusalKey])) {
+                // Capture of the delivered prestate can finish after the monitoring outcome was logged.
+                $failed=tenant_query($pdo,"SELECT * FROM westy_repair_attempts WHERE tenant_id=? AND workflow_id=? AND automation_run_id=? AND state='failed'",
+                    [$tid,$w['id'],$r['automation_run_id']])->fetch(PDO::FETCH_ASSOC);
+                if ($failed) $refusalSentence=westy_repair_helper_failure_sentence('cpu',$failed,$refusalReason);
+            }
+            if (isset($logged[$attemptKey]) && !$newOutcome && $refusalReason!=='not_main_cause') continue;
             $actor=empty($r['ai_staff_id'])?['system'=>true]:['ai_staff_id'=>(int)$r['ai_staff_id']];
             $refs=['job'=>empty($r['job_id'])?null:(int)$r['job_id'],'repair_execution'=>empty($r['generation'])?null:(int)$r['generation']];
+            if ($refusalReason==='not_main_cause') {
+                $steps[]=[gmdate('Y-m-d H:i:s'),$refusalKey,'finding',$refusalSentence,
+                    $actor+['recipe_rule'=>'cpu','evidence_ref'=>$refs,'evidence_sha256'=>$failed['prestate_sha256']]];
+            }
             if (!isset($logged[$attemptKey])) $steps[]=[$r['created_at'],$attemptKey,'action','Reviewed repair attempt recorded.',
                 $actor+['recipe_rule'=>$r['rule_key'],'evidence_ref'=>$refs,'evidence_sha256'=>$r['script_sha256']]];
             if ($newOutcome) {

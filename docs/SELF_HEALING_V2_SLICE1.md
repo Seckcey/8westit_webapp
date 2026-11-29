@@ -69,20 +69,29 @@ existing whole-computer migration, the low-risk actions capability and medium-ri
 The case imports `maint_cpu_helper_restart`, creates the client fix Off and enables it in a separate
 audited step. Reservation and delivery recheck authority and workstation eligibility.
 
-The script checks Windows product type first. A server reports `not_workstation` and uses `1` as
-the placeholder for `logical_processors`. A workstation queries its processor count and stops
-with a measurement failure if the count is invalid. It measures CPU time for processes with the
-same PID and start time in two samples taken 10 seconds apart. It divides each process's CPU time by the
-actual elapsed time and the number of logical processors. The eligible images are `WmiPrvSE.exe`
+The script checks Windows product type first. A server reports `not_workstation`, with
+`total_cpu_pct` set to `0` and `logical_processors` set to the placeholder `1`. A workstation
+queries its processor count and stops with a measurement failure if the count is invalid.
+It measures CPU time for processes with the same PID and start time in two samples taken 10 seconds
+apart. It divides each process's CPU time by the actual elapsed time and the number of logical
+processors. The eligible images are `WmiPrvSE.exe`
 under `System32\wbem` or `SysWOW64\wbem`,
 and `SearchIndexer.exe` or `CompatTelRunner.exe` under `System32`, all beneath the Windows directory.
 An unreadable path or a same-named program elsewhere is classified as an ordinary program. If the
 two-sample inventory takes more than a minute, the script discards the partial measurement.
 
-The busiest listed helper must use at least 25% of total CPU. After recording the prestate, the
-script checks the held process identity and a fresh five-second sample. It can end that one WMI or
-compatibility process, or restart `WSearch` if the running, enabled service still owns the Search
-process. After 120 seconds the parent ends a timed-out worker and reports that Windows Search
+Over the 10 seconds, all measured processes together must use at least 75% of total CPU. The
+script skips Idle and processes without two usable readings. It adds the remaining shares before
+rounding down and caps the recorded total at 100%. One listed helper must use at least 25% and
+beat every other measured process after their shares are rounded down to whole percentages.
+If a helper reaches 25% but ties, trails another process, or the total is below 75%, the script
+records `not_main_cause` and exits with “No CPU helper was changed.” The technician sees the same
+sentence in the case log. If no listed helper reaches 25%, the reason is `below_threshold`.
+
+After recording the planned action, the script checks the held process identity and measures
+that helper alone for five more seconds. It must still use at least 25%. The script can end that
+one WMI or compatibility process, or restart `WSearch` if the running, enabled service still owns
+the Search process. After 120 seconds the parent ends a timed-out worker and reports that Windows Search
 needs checking. If the parent exits first, the worker stops polling at its own 150-second deadline.
 The technician receives fixed categories, counts and sentences. The recipe declares no rollback.
 
