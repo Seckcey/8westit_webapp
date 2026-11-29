@@ -6,8 +6,8 @@
  *   php portal/tests/phase4a8_assistant_approval_test.php
  *
  * DB-free, web-server-free, and ISOLATED FROM THE CHECKOUT. It builds a unique private portal tree beneath
- * the OS temporary directory, copies the ACTUAL current bootstrap.php + automation_approval.php + ai.php
- * into it, and writes a test-only config.php INSIDE that private tree pointing at an UNREACHABLE database.
+ * the OS temporary directory, copies ai.php and its dependencies, installs the signed in-process ID
+ * transport, and writes a test-only config.php inside that tree pointing at an unreachable database.
  * It never creates, modifies, requires, reads, or deletes the checkout's real portal/config/config.php.
  *
  * The assistant fingerprint canon, the PURE activation gate, and decision resolution are proven with
@@ -18,6 +18,7 @@
 declare(strict_types=1);
 
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
+require_once __DIR__ . '/fixtures/ai_role_transports.php';
 
 $tmpParent = realpath(sys_get_temp_dir());
 if ($tmpParent === false || $tmpParent === '') { fwrite(STDERR, "no usable temp dir\n"); exit(2); }
@@ -47,16 +48,18 @@ $hermetic_rmtree = static function (string $dir) use ($tmpParent, $FIXTURE_PREFI
 register_shutdown_function(static function () use ($hermetic_rmtree, $root): void { $hermetic_rmtree($root); });
 
 if (!@mkdir($root, 0700, true)
-    || !@mkdir($root . '/portal/lib', 0700, true)
+    || !@mkdir($root . '/portal/lib/tenant_ai', 0700, true)
     || !@mkdir($root . '/portal/config', 0700, true)) {
     fwrite(STDERR, "could not create the private fixture tree\n"); exit(2);
 }
 echo "MP_TEMP_ROOT=$root\n";   // the repo guard asserts this path no longer exists after the process exits.
 
 $portalDir = dirname(__DIR__);
-foreach (['bootstrap.php', 'tenancy.php', 'automation_approval.php', 'ai.php'] as $f) {
+foreach (['bootstrap.php', 'tenancy.php', 'automation_approval.php', 'ai.php', 'ai_assistant_routing.php', 'westy_credentials.php',
+    'tenant_ai/tenant_ai_contract.php', 'tenant_ai/tenant_ai_client.php', 'tenant_ai/tenant_ai_provider.php', 'tenant_ai/tenant_ai_runner.php'] as $f) {
     if (!@copy($portalDir . '/lib/' . $f, $root . '/portal/lib/' . $f)) { fwrite(STDERR, "copy failed: $f\n"); exit(2); }
 }
+s15_fixture_transports($root . '/portal/lib');
 
 /* Unreachable DB placeholder — never a credential (127.0.0.1:1 refuses instantly; obvious fakes; empty pass). */
 $php = "<?php\nreturn " . var_export([
@@ -77,7 +80,11 @@ function t(string $name, bool $cond): void
 }
 
 /* ── 1. The material revision contains ONLY non-secret fields. ─────────────────────────────────────── */
-$mat = ai_assistant_material();
+// Only the signed internal house route uses the built-in provider and model defaults.
+s15_reset_ai();
+$s15_ai['status'] = 'internal_legacy';
+$CONFIG['tenant_ai'] += ['internal_tenant_id' => 41, 'internal_local_tenant_key' => '1'];
+$mat = tenant_scope(1, 'ai_assistant_material');
 t('material is exactly provider/model/system_prompt/diag_prompt/script_types',
     array_keys($mat) === ['provider', 'model', 'system_prompt', 'diag_prompt', 'script_types']);
 t('material binds the phase-6.3 diagnostics prompt (spec §6: edits stale the approval)',

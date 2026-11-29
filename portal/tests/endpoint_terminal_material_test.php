@@ -13,6 +13,7 @@ foreach(['bootstrap.php','tenancy.php','automation_approval.php','ai.php','westy
     'tenant_ai/tenant_ai_client.php','tenant_ai/tenant_ai_provider.php','tenant_ai/tenant_ai_runner.php','tenant_ai/tenant_ai_contract.php'] as $file)
     if(!copy(__DIR__.'/../lib/'.$file,$root.'/portal/lib/'.$file))throw new RuntimeException('Fixture copy failed');
 copy(__DIR__.'/../resources/endpoint-shell-policy.json',$root.'/portal/resources/endpoint-shell-policy.json');
+if (!copy(__DIR__.'/../lib/ai_assistant_routing.php', $root.'/portal/lib/ai_assistant_routing.php')) throw new RuntimeException('Fixture copy failed');
 file_put_contents($root.'/portal/config/config.php','<?php return '.var_export(['db'=>['host'=>'127.0.0.1','port'=>1,'name'=>'synthetic_unreachable','user'=>'synthetic_unreachable','pass'=>'','charset'=>'utf8mb4']],true).';');
 define('WESTY_DIAG_SYSTEM_PROMPT','Synthetic unchanged base diagnostics material.');
 require $root.'/portal/lib/ai.php';
