@@ -21,6 +21,21 @@ require_once __DIR__ . '/script_runs.php';
 const MP_SELF_HEALING_V2_POLICY_KEY = 'v2_policy';
 const MP_SELF_HEALING_V2_CLAIM_TTL_SECONDS = 300;
 const MP_SELF_HEALING_V2_RUNNING_TTL_SECONDS = 900;
+/**
+ * Whole-computer metrics whose alerts carry no instance (rule key == metric key). Only these may bind
+ * a self-heal trigger with an empty instance, and only once migration
+ * 2026-11-29_self_heal_device_wide_trigger.sql has installed ck_autov2policy_trigger_v2.
+ */
+const MP_SELF_HEAL_DEVICE_WIDE_METRICS = ['mem', 'cpu'];
+
+/**
+ * True only when this database carries ck_autov2policy_trigger_v2 (information_schema, current schema).
+ * Missing view, other driver, or missing constraint: false (fail closed). Only a true answer is cached, per PDO connection.
+ */
+function self_healing_v2_device_wide_ready(PDO $pdo): bool
+{
+    throw new LogicException('Not built yet: self_healing_v2_device_wide_ready');
+}
 
 /** @return list<string> */
 function self_healing_v2_states(): array
