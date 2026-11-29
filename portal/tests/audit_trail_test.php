@@ -232,6 +232,8 @@ $computed = [
     'lib/ai_assistant_notice.php' => [
         'MP_ASSISTANT_NOTICE_ACTION' => ['the delivery result for a stale Assistant approval',
             'lib/ai_assistant_notice.php', "~const MP_ASSISTANT_NOTICE_ACTION\\s*=\\s*'([a-z_]+)'\\s*;~", ['assistant_approval_notice']],
+        'MP_ASSISTANT_CARRIED_ACTION' => ['the human decision covering a changed Assistant configuration',
+            'lib/ai_assistant_notice.php', "~const MP_ASSISTANT_CARRIED_ACTION\\s*=\\s*'([a-z_]+)'\\s*;~", ['assistant_approval_carried']],
     ],
     'lib/westy_admin_actions.php' => [
         "\$action['audit']" => ['the fixed settings registry supplies the audit action',

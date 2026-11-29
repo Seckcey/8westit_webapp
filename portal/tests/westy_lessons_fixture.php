@@ -2,7 +2,7 @@
 /** Disposable S5 case, lesson and runbook tables shared by the SQLite and MySQL suites. */
 declare(strict_types=1);
 $s5ExtraFiles = ['automation_approval.php','automation_standing.php','self_healing.php','westy_lessons.php',
-    'operator_language.php','westy_runbooks.php','westy_runbook_read.php','westy_untrusted.php','ai.php','westy_credentials.php',
+    'operator_language.php','westy_runbooks.php','westy_runbook_read.php','westy_untrusted.php','ai.php','ai_assistant_routing.php','westy_credentials.php',
     'help_catalog.php','help_page.php','help_westy.php','help_gap_questions.php',
     'tenant_ai/tenant_ai_contract.php','tenant_ai/tenant_ai_client.php','tenant_ai/tenant_ai_provider.php','tenant_ai/tenant_ai_runner.php'];
 require __DIR__.'/westy_case_log_fixture.php';
