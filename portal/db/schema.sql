@@ -431,3 +431,36 @@ CREATE TABLE IF NOT EXISTS script_run_targets (
   CONSTRAINT fk_script_run_targets_run_id FOREIGN KEY (run_id, tenant_id)
     REFERENCES script_runs(id, tenant_id) ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Parent of the Assistant routing snapshot on a fresh import. Historical migrations
+-- extend this base definition with the Assistant subject and its tenant.
+CREATE TABLE IF NOT EXISTS automation_approval_decisions (
+  id           BIGINT UNSIGNED                       NOT NULL AUTO_INCREMENT,
+  subject_type ENUM('script','schedule','automation') NOT NULL,
+  subject_id   INT UNSIGNED                          NOT NULL,
+  fingerprint  CHAR(64)                              NOT NULL,   -- lowercase SHA-256 of the exact current material revision
+  decision     ENUM('approved','rejected')           NOT NULL,
+  note         VARCHAR(500)                          NOT NULL DEFAULT '',  -- bounded operator note; NEVER a script body/payload/secret
+  decided_by   INT UNSIGNED                          NULL,       -- users.id of the deciding admin (nullable; SET NULL if the user is removed)
+  decided_at   DATETIME                              NOT NULL DEFAULT CURRENT_TIMESTAMP,  -- UTC (db() pins the session to +00:00)
+  PRIMARY KEY (id),
+  /* newest decision for the EXACT current fingerprint: WHERE subject_type=? AND subject_id=? AND fingerprint=? ORDER BY id DESC LIMIT 1 */
+  KEY idx_aad_subject_fp (subject_type, subject_id, fingerprint, id),
+  /* full append-only decision history for a subject: WHERE subject_type=? AND subject_id=? ORDER BY id DESC */
+  KEY idx_aad_subject_hist (subject_type, subject_id, id),
+  CONSTRAINT fk_aad_decided_by FOREIGN KEY (decided_by) REFERENCES users(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- One bounded routing snapshot per human Assistant approval.
+CREATE TABLE IF NOT EXISTS assistant_approval_routing (
+  decision_id  BIGINT UNSIGNED NOT NULL,
+  tenant_id    INT UNSIGNED NOT NULL,
+  routing_json TEXT NOT NULL,
+  created_at   DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (decision_id),
+  KEY idx_assistant_approval_routing_tenant_id (tenant_id),
+  CONSTRAINT fk_assistant_approval_routing_decision_id FOREIGN KEY (decision_id)
+    REFERENCES automation_approval_decisions(id) ON DELETE RESTRICT,
+  CONSTRAINT fk_assistant_approval_routing_tenant_id FOREIGN KEY (tenant_id)
+    REFERENCES tenants(id) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

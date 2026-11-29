@@ -7,7 +7,7 @@ require_once __DIR__ . '/fixtures/ai_role_transports.php';
 $root = sys_get_temp_dir() . '/mp-assistant-notice-' . bin2hex(random_bytes(8));
 mkdir($root . '/lib/tenant_ai', 0700, true);
 mkdir($root . '/config', 0700, true);
-$files = ['ai_assistant_notice.php', 'ai.php', 'tenancy.php', 'automation_approval.php', 'westy_credentials.php',
+$files = ['ai_assistant_notice.php', 'ai.php', 'ai_assistant_routing.php', 'tenancy.php', 'automation_approval.php', 'westy_credentials.php',
     'mailer.php', 'tenant_ai/tenant_ai_contract.php', 'tenant_ai/tenant_ai_client.php',
     'tenant_ai/tenant_ai_provider.php', 'tenant_ai/tenant_ai_runner.php'];
 register_shutdown_function(static function () use ($root, $files): void {

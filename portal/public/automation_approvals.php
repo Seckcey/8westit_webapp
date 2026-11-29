@@ -522,10 +522,15 @@ if ($mpGuide): ?>
       $aMat = is_array($ctx['subject'] ?? null) ? $ctx['subject'] : [];
       $aCat = ai_provider_catalog();
       $aProv = (string)($aMat['provider'] ?? '');
+      $aSnapshot = !empty($ctx['routing_snapshot_available']);
       $name = 'Script assistant';
       $facts[] = 'It uses ' . ((string)($aCat[$aProv]['label'] ?? $aProv) !== '' ? (string)($aCat[$aProv]['label'] ?? $aProv) : 'no provider yet')
-               . (((string)($aMat['model'] ?? '')) !== '' ? ', model ' . (string)$aMat['model'] : '') . '. It is ' . (ai_enabled() ? 'switched on' : 'switched off') . '.';
-      $facts[] = 'This approval covers the provider, the model, the instructions the assistant is given and the kinds of script it may write. If any of them changes, a new approval is needed. Keys and addresses are not part of it and are never shown here.';
+               . (((string)($aMat['model'] ?? '')) !== '' ? ', model ' . (string)$aMat['model'] : '')
+               . ($aSnapshot && ($aMat['tenant_ai_effort'] ?? '') !== '' ? ' at ' . $aMat['tenant_ai_effort'] . ' effort' : '')
+               . '. It is ' . (ai_enabled() ? 'switched on' : 'switched off') . '.';
+      $facts[] = $aSnapshot
+          ? 'Changing the Assistant’s instructions or the kinds of script it may write needs a new approval. A reviewed model or effort can be covered by the existing approval on the same kind of connection. A subscription must stay with the same provider.'
+          : 'This approval covers the provider, the model, the instructions the assistant is given and the kinds of script it may write. If any of them changes, a new approval is needed. Keys and addresses are not part of it and are never shown here.';
       // Only a connection that says how its model is reached (an API key or a subscription) has this fact.
       if (isset($aMat['tenant_ai_auth'])) $facts[] = 'The model is reached with ' . ($aMat['tenant_ai_auth'] === 'subscription' ? 'a subscription' : 'an API key') . '. This approval covers that too: a switch between an API key and a subscription needs a new approval.';
       // Each AI staff role that has its own model: an approval given here covers these models too.
@@ -535,10 +540,12 @@ if ($mpGuide): ?>
           $aModel = (string)($aRole['model'] ?? '');
           $aLabel = ((string)($aRole['model_label'] ?? '')) !== '' ? (string)$aRole['model_label'] : $aModel;
           $facts[] = 'The ' . (string)($aRole['role_label'] ?? '') . ' role uses its own model: ' . (string)($aRole['provider_label'] ?? '') . ', model ' . $aLabel
-                   . ($aLabel !== $aModel ? ' (' . $aModel . ')' : '') . ', reached with ' . (($aRole['auth'] ?? '') === 'subscription' ? 'a subscription' : 'an API key') . '.'
+                   . ($aLabel !== $aModel ? ' (' . $aModel . ')' : '') . ($aSnapshot && ($aRole['effort'] ?? '') !== '' ? ' at ' . $aRole['effort'] . ' effort' : '')
+                   . ', reached with ' . (($aRole['auth'] ?? '') === 'subscription' ? 'a subscription' : 'an API key') . '.'
                    . (($aRole['reviewed'] ?? null) === true ? '' : ' This model has not been reviewed for this assistant.');
       }
-      if ($aRoles) $facts[] = 'This approval covers the role models listed here too. While a role has its own model, any change to the AI connection needs a new approval.';
+      if ($aRoles || $aSnapshot) $facts[] = $aSnapshot ? 'Adding or removing a role override needs a new approval.'
+          : 'This approval covers the role models listed here too. While a role has its own model, any change to the AI connection needs a new approval.';
       if (!empty($ctx['roles_unavailable'])) $warn[] = 'One or more roles use their own model, but those models could not be read just now, so they are not listed here. Reload this page before you approve it.';
       // Why this version is approved without a decision, or why it cannot be: said once, by the review context.
       $aWhy = is_string($ctx['explanation'] ?? null) ? trim($ctx['explanation']) : '';

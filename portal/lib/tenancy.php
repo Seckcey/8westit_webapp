@@ -148,6 +148,7 @@ function tenant_scoped_tables(): array
         'android_policy_revisions',
         'android_security_alerts',
         'automation_approval_decisions',
+        'assistant_approval_routing',
         'automation_standing_policy',
         'automation_standing_policy_history',
         'automations',

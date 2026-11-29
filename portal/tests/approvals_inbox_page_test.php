@@ -350,6 +350,17 @@ inbox_check(str_contains($c, '<p class="ap-fact">The Reviewer role uses its own 
 inbox_check(substr_count($c, 'This model has not been reviewed for this assistant.') === 1 && str_contains($c, '<p class="ap-fact">' . $rolesFact . '</p>')
     && str_contains($c, '<p class="ap-warn">' . $whyHtml . '</p>') && !str_contains($c, 'could not be read'),
     'Only that role is marked; the card says the approval covers the role models, and why this version needs an approval');
+$withSnapshots = $fx;
+$roleRows[0]['effort'] = 'high';
+$withSnapshots['assistant'] = ['subject' => ['tenant_ai_effort' => 'low'], 'context' => [
+    'routing_snapshot_available' => true, 'roles' => $roleRows, 'source' => 'approval_carry',
+    'explanation' => 'Carried from the administrator approval recorded on 2026-01-02.']] + $fx['assistant'];
+$c = $item($run(['focus' => 'assistant'], $withSnapshots)['html'], 'assistant');
+inbox_check(str_contains($c, 'at low effort') && str_contains($c, 'at high effort')
+    && str_contains($c, 'Adding or removing a role override needs a new approval.')
+    && str_contains($c, 'Carried from the administrator approval recorded on 2026-01-02.')
+    && !str_contains($c, 'If any of them changes') && !str_contains($c, $rolesFact),
+    'The snapshot card shows the reviewed efforts and the human approval without a conflicting change warning');
 $unreviewed['assistant'] = ['state' => 'unreviewed', 'context' => ['roles_unavailable' => true]] + $fx['assistant'];
 $c = $item($run(['focus' => 'assistant'], $unreviewed)['html'], 'assistant');
 inbox_check(str_contains($c, '<p class="ap-warn">One or more roles use their own model, but those models could not be read just now, so they are not listed here. Reload this page before you approve it.</p>')

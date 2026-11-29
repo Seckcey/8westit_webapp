@@ -21,6 +21,7 @@ require_once __DIR__ . '/tenancy.php';               // Phase 7 / T-1: the scopi
 require_once __DIR__ . '/automation_approval.php';   // Phase 4A.8 — the assistant's activation is approval-bound
 require_once __DIR__ . '/tenant_ai/tenant_ai_client.php';
 require_once __DIR__ . '/tenant_ai/tenant_ai_provider.php';
+require_once __DIR__ . '/ai_assistant_routing.php';
 
 /** Every paid call resolves the authenticated/bound MSP, never an input tenant ID. */
 function ai_tenant_context(?int $tenantId = null, ?int $revision = null, string $action = 'status', ?string $role = null): array
@@ -968,7 +969,7 @@ function ai_assistant_reviewed_route(mixed $provider, mixed $model, mixed $auth 
  * routing revision, base provider and the overridden roles. The base answer is always read fresh and names
  * the revision, and 8 West ID never reuses a revision, so a later read at the same revision would find the
  * same role models. A failure is never kept: the next read asks 8 West ID again.
- * @return array<string,array{provider:string,model:string,auth:string,label:string,reviewed:bool}>|null
+ * @return array<string,array{provider:string,model:string,auth:string,effort:string,label:string,reviewed:bool}>|null
  */
 function ai_assistant_role_models(array $context): ?array
 {
@@ -986,11 +987,12 @@ function ai_assistant_role_models(array $context): ?array
         if (($answer['status'] ?? null) !== 'active' || ($answer['revision'] ?? null) !== $context['revision']
             || ($answer['role'] ?? null) !== $role || ($answer['role_source'] ?? null) !== 'override'
             || ($answer['base_provider'] ?? null) !== ($context['provider'] ?? null)
-            || !is_string($answer['provider'] ?? null) || !is_string($answer['model'] ?? null)) return null;
+            || !is_string($answer['provider'] ?? null) || !is_string($answer['model'] ?? null)
+            || !is_string($answer['effort'] ?? null)) return null;
         $auth = westy_tenant_ai_auth($answer);
         if (!in_array($auth, WESTY_TENANT_AI_AUTH_MODES, true)) return null;
         $label = $answer['model_info']['label'] ?? (westy_tenant_ai_catalog()[$answer['provider']]['models'][$answer['model']]['label'] ?? null);
-        return ['provider' => $answer['provider'], 'model' => $answer['model'], 'auth' => $auth,
+        return ['provider' => $answer['provider'], 'model' => $answer['model'], 'auth' => $auth, 'effort' => $answer['effort'],
             'label' => is_string($label) && $label !== '' ? $label : $answer['model'],
             'reviewed' => ai_assistant_reviewed_model($answer['provider'], $answer['model'])];
     };
@@ -1013,8 +1015,8 @@ function &ai_assistant_role_memo(): array
 }
 
 /**
- * PURE: why this routing gets no approval without an administrator's own decision on its exact
- * configuration. [] means central activation (with no history) or a carried approval may cover it.
+ * PURE: holds for initial central activation and the legacy fingerprint-only carry. The snapshot
+ * rule checks the base and every role separately against the human decision.
  *   model             the base model is outside the reviewed catalog;
  *   roles_unavailable the model of an overridden role could not be read;
  *   role_model        an overridden role runs a model outside the reviewed catalog;
@@ -1047,11 +1049,9 @@ function ai_assistant_routing_holds(array $context, ?array $roles, bool $initial
 /**
  * For the callers that never read the Assistant gate (Supervisor sampling, the runbook reviewer and the
  * terminal reviewer). A reviewed model on an API key, the only route they could reach before version 2,
- * runs as it always did. Any other route (a model outside the reviewed catalog, or a subscription) runs only
- * while an administrator's own approval of the Assistant's exact current configuration is in force: the
- * newest recorded decision on the current fingerprint. Activation alone and a carried approval never cover
- * such a route, so neither is consulted here. A selection that is not active keeps the caller's own
- * handling. Two resolver status requests and one read of the decisions; fails closed.
+ * runs as it always did. Any other route needs either the human decision on the exact current fingerprint
+ * or the human snapshot covering this specific base/role selection. A selection that is not active keeps
+ * the caller's own handling.
  */
 function ai_assistant_selection_cleared(array $selection, ?PDO $pdo = null): bool
 {
@@ -1059,10 +1059,22 @@ function ai_assistant_selection_cleared(array $selection, ?PDO $pdo = null): boo
     if (ai_assistant_reviewed_route($selection['provider'] ?? null, $selection['model'] ?? null,
         array_key_exists('_tenant_ai_auth', $selection) ? $selection['_tenant_ai_auth'] : 'api_key')) return true;
     try {
-        $fingerprint = ai_assistant_fingerprint(ai_assistant_material(), true);
+        $base = ai_assistant_material();
+        $context = array_key_exists('tenant_ai_effort', $base) ? ai_tenant_context() : null;
+        $fingerprint = ai_assistant_fingerprint(ai_assistant_role_material($base, $context));
         if (preg_match('/\A[0-9a-f]{64}\z/D', $fingerprint) !== 1) return false;
-        return automation_approval_resolve(automation_approval_decisions_for('assistant', MP_ASSISTANT_SUBJECT_ID, $pdo), $fingerprint)
-            === MP_APPROVAL_APPROVED;
+        $decisions = automation_approval_decisions_for('assistant', MP_ASSISTANT_SUBJECT_ID, $pdo);
+        $state = automation_approval_resolve($decisions, $fingerprint);
+        if ($state !== MP_APPROVAL_STALE) return $state === MP_APPROVAL_APPROVED;
+        if (($context['status'] ?? null) !== 'active' || !ai_assistant_routing_policy($pdo)
+            || ai_assistant_routing_carry($decisions, $fingerprint, $context, $pdo, $why, $roles) === null) return false;
+        $role = $selection['_tenant_ai_role'] ?? 'l1_tech';
+        if (!westy_tenant_ai_role($role)) return false;
+        $slot = $roles[$role] ?? $context;
+        return ($selection['_tenant_ai_revision'] ?? $context['revision']) === $context['revision']
+            && ($selection['provider'] ?? null) === $slot['provider'] && ($selection['model'] ?? null) === $slot['model']
+            && ($selection['effort'] ?? null) === $slot['effort']
+            && (array_key_exists('_tenant_ai_auth', $selection) ? $selection['_tenant_ai_auth'] : 'api_key') === westy_tenant_ai_auth($slot);
     } catch (Throwable) { return false; }
 }
 
@@ -1180,18 +1192,12 @@ function ai_assistant_prior_approval_same_behavior(array $decisions, array $mate
 }
 
 /**
- * Explicit central activation supplies initial basic approval with no history, or
- * carries forward a proven positive review across only a known model/effort change.
- * Current and latest historical denials, malformed/unreadable history and changed
- * non-provider behavior retain their gate. No approval/audit rows are fabricated.
- * Neither path approves a version 2 answer whose model is outside the reviewed catalog,
- * and neither carries an approval across a switch between an API key and a subscription.
- * The same holds for every overridden AI staff role: one role on a model outside the reviewed catalog,
- * one role on a subscription, or one role that cannot be read, keeps the plain state on both paths. A
- * subscription base is never approved by activation alone. See ai_assistant_routing_holds().
+ * An exact human decision takes precedence. With stale history, try the newest human approval's
+ * routing snapshot first. A missing or ineligible snapshot leaves the existing activation and legacy
+ * fingerprint rules in force. No path here writes an approval.
  * $routing receives the base answer and, once they were read, the role models this decision used.
  */
-function ai_assistant_resolve_decisions(?array $decisions, string $fingerprint, ?array &$activation = null, ?array &$routing = null): string
+function ai_assistant_resolve_decisions(?array $decisions, string $fingerprint, ?array &$activation = null, ?array &$routing = null, ?PDO $pdo = null): string
 {
     $activation = null; $routing = null;
     $state = automation_approval_resolve($decisions, $fingerprint);
@@ -1199,15 +1205,22 @@ function ai_assistant_resolve_decisions(?array $decisions, string $fingerprint, 
     if (!$initial && ($state !== MP_APPROVAL_STALE || !is_array($decisions))) return $state;
     if (preg_match('/^[0-9a-f]{64}$/D', $fingerprint) !== 1) return MP_APPROVAL_MALFORMED;
     try {
-        $policyFile = __DIR__ . '/westy_capability_policy.php';
-        if (!function_exists('westy_policy_read') && is_file($policyFile)) require_once $policyFile;
-        if (!function_exists('westy_policy_read') || westy_policy_read(db()) === null) return $state;
+        if (!ai_assistant_routing_policy($pdo)) return $state;
         $context = ai_tenant_context();
         if (($context['status'] ?? '') !== 'active' || !is_int($context['revision'] ?? null) || $context['revision'] < 1) return $state;
         $routing = ['context' => $context];
-        // A version 2 answer (it carries model_info) can name any model its lab lists. Central activation
-        // approves, and an earlier approval carries to, only a model in the reviewed catalog. Any other
-        // model keeps its plain state until an administrator approves the Assistant on that model.
+        if (!$initial) {
+            $id = ai_assistant_routing_carry($decisions, $fingerprint, $context, $pdo, $why, $roles);
+            if ($id !== null) {
+                $routing['roles'] = $roles;
+                $activation = ['source' => 'approval_carry', 'revision' => $context['revision'], 'decision_id' => $id];
+                return MP_APPROVAL_APPROVED;
+            }
+            if ($why) $routing['carry_holds'] = $why;
+            if ($roles !== null || in_array('roles_unavailable', $why, true)) $routing['roles'] = $roles;
+        }
+        // Activation and the legacy fingerprint-only carry cover only reviewed models. A version 2
+        // answer (it carries model_info) can name any model its lab lists.
         // The base answer alone decides these two, before any role is read.
         if (ai_assistant_routing_holds($context, [], $initial) !== []) return $state;
         if (!$initial) {
@@ -1223,8 +1236,7 @@ function ai_assistant_resolve_decisions(?array $decisions, string $fingerprint, 
             // A scoped request pins the signed answer for this revision. The next request
             // reads ID again. Outside that scope this is a second signed revision check.
             $fresh = ai_tenant_context(null, $context['revision']);
-            foreach (['status','revision','provider','auth','model','effort','catalog','credential_version'] as $key)
-                if (($fresh[$key] ?? null) !== ($context[$key] ?? null)) return $state;
+            if (!ai_assistant_routing_unchanged($context, $fresh)) return $state;
         }
         $activation = ['source' => 'tenant_ai_activation', 'revision' => $context['revision']];
         return MP_APPROVAL_APPROVED;
@@ -1257,21 +1269,27 @@ function ai_assistant_approval_state(): array
  * automation_approval_review_context() so the page's token/badge/history/decision UI works unchanged.
  * 'subject' is the non-secret material revision (provider/model/system_prompt/script_types — never a key
  * or endpoint); 'history' is the append-only assistant decision list, or null when storage is unavailable.
+ * The notice uses its original hold wording. Only the Approvals card presents snapshot-specific facts.
  */
-function ai_assistant_review_context(): array
+function ai_assistant_review_context(bool $forNotice = false, ?PDO $pdo = null): array
 {
     $base     = ai_assistant_material();
     // Only a tenant connection has routing to compose; anything else keeps the base material as it is.
     $status   = array_key_exists('tenant_ai_effort', $base) ? ai_tenant_context() : null;
     $material = ai_assistant_role_material($base, $status);
     $fp       = ai_assistant_fingerprint($material);
-    $dec      = automation_approval_decisions_for('assistant', MP_ASSISTANT_SUBJECT_ID);
-    $state    = ai_assistant_resolve_decisions($dec, $fp, $activation, $routing);
+    $dec      = automation_approval_decisions_for('assistant', MP_ASSISTANT_SUBJECT_ID, $pdo);
+    $state    = ai_assistant_resolve_decisions($dec, $fp, $activation, $routing, $pdo);
 
     // What the overridden AI staff roles run. An administrator approving here approves these too (the
     // fingerprint binds the routing revision), so the card names each one. Never a key or a connection.
     $extra = []; $roles = [];
     $routed = is_array($status) && ($status['status'] ?? null) === 'active';
+    if ($routed && !$forNotice) {
+        try {
+            if (($activation['source'] ?? null) === 'approval_carry' || ai_assistant_routing_table($pdo ?? db())) $extra['routing_snapshot_available'] = true;
+        } catch (Throwable) { /* An unreadable schema cannot promise a snapshot on the card. */ }
+    }
     if ($routed && !empty($status['role_overrides'])) {
         $roles = is_array($routing) && array_key_exists('roles', $routing) && ($routing['context']['revision'] ?? null) === $status['revision']
             ? $routing['roles'] : ai_assistant_role_models($status);
@@ -1279,7 +1297,8 @@ function ai_assistant_review_context(): array
         else foreach ($roles as $role => $entry) {
             $extra['roles'][] = ['role' => $role, 'role_label' => ai_assistant_role_label($role),
                 'provider' => $entry['provider'], 'provider_label' => ai_tenant_provider_label($entry['provider']),
-                'model' => $entry['model'], 'model_label' => $entry['label'], 'auth' => $entry['auth'], 'reviewed' => $entry['reviewed']];
+                'model' => $entry['model'], 'model_label' => $entry['label'], 'auth' => $entry['auth'], 'reviewed' => $entry['reviewed']]
+                + (isset($extra['routing_snapshot_available']) ? ['effort' => $entry['effort']] : []);
         }
     }
     // Why neither activation nor an earlier approval covers this configuration, when that is the case.
@@ -1292,26 +1311,53 @@ function ai_assistant_review_context(): array
     if (in_array('roles_unavailable', $holds, true)) $why[] = 'The models used by AI staff roles could not be read, so they could not be checked.';
     if (in_array('subscription', $holds, true)) {
         // Name what is on the subscription: the connection itself (only ever held with no history), or a role.
-        if ($initial && westy_tenant_ai_auth($status) !== 'api_key') $why[] = 'Your MSP’s AI connection reaches a model with a subscription, which is never approved automatically.';
+        $subscription = isset($extra['routing_snapshot_available']) ? ' with a subscription, which needs an administrator’s approval.'
+            : ' with a subscription, which is never approved automatically.';
+        if ($initial && westy_tenant_ai_auth($status) !== 'api_key') $why[] = 'Your MSP’s AI connection reaches a model' . $subscription;
         $planRoles = [];
         foreach (is_array($roles) ? $roles : [] as $role => $entry) if (($entry['auth'] ?? null) !== 'api_key') $planRoles[] = ai_assistant_role_label($role);
         if ($planRoles) {
             $lastRole = array_pop($planRoles);
             $why[] = 'The ' . ($planRoles ? implode(', ', $planRoles) . ' and ' . $lastRole . ' roles reach their models' : $lastRole . ' role reaches its model')
-                . ' with a subscription, which is never approved automatically.';
+                . $subscription;
         }
     }
-    if ($why) $why[] = $holds === ['subscription'] ? 'An administrator must approve the Assistant on this configuration once.'
+    if ($why) $why[] = $holds === ['subscription'] || isset($extra['routing_snapshot_available']) ? 'An administrator must approve the Assistant on this configuration once.'
         : 'This configuration is not approved automatically, and an approval of any other configuration does not carry over to it. An administrator must approve the Assistant on this exact configuration.';
+    if (!$forNotice && $state === MP_APPROVAL_STALE && !empty($routing['carry_holds'])) {
+        $sentences = [
+            'behavior' => 'The current instructions and script types could not be matched to the recorded approval.',
+            'roles' => 'The set of AI staff roles with their own model has changed.',
+            'model' => 'A changed model or effort setting is outside the reviewed catalog.',
+            'route' => 'A model moved between an API key and a subscription.',
+            'lab' => 'A subscription moved to a different model provider.',
+            'roles_unavailable' => 'The model and effort for an overridden AI staff role could not be read.',
+            'routing_changed' => 'The AI configuration changed while Milepost was checking the approval.',
+            'decision_changed' => 'An administrator recorded a different decision while Milepost was checking the approval.',
+        ];
+        $why = [];
+        foreach ($routing['carry_holds'] as $reason) $why[] = $sentences[$reason];
+        $why[] = 'An administrator must review the current configuration.';
+        $holds = array_values(array_unique(array_merge($holds, $routing['carry_holds'])));
+    }
     if ($holds) $extra['review_holds'] = $holds;
     if (array_intersect(['model', 'role_model'], $holds)) $extra['model_review_required'] = true;
+    $explanation = $activation ? 'Enabled by your MSP’s active AI connection. Your Westy restrictions and action approval requirements still apply.'
+        : implode(' ', $why);
+    if (($activation['source'] ?? null) === 'approval_carry') {
+        $when = '';
+        foreach ($dec as $row) {
+            if ((int)$row['id'] === $activation['decision_id'] && preg_match('/\A(\d{4}-\d{2}-\d{2})\b/',
+                (string)($row['decided_at'] ?? ''), $date)) $when = ' recorded on ' . $date[1];
+        }
+        $explanation = 'Carried from the administrator approval' . $when . '. Every changed model or effort is a reviewed choice on the same kind of connection.';
+    }
     return ['ok' => ($fp !== ''), 'kind' => 'assistant', 'id' => MP_ASSISTANT_SUBJECT_ID,
             'subject' => $material, 'script' => null, 'fingerprint' => $fp,
             'subject_state' => $state, 'script_state' => '', 'effective_state' => $state, 'history' => $dec,
             'source' => $activation['source'] ?? 'approval_history', 'ai_revision' => $activation['revision'] ?? null,
             // Shown on the card. Empty when the card's own "approved / changed" line already says it all.
-            'explanation' => $activation ? 'Enabled by your MSP’s active AI connection. Your Westy restrictions and action approval requirements still apply.'
-                : implode(' ', $why)]
+            'explanation' => $explanation]
         + $extra;
 }
 
@@ -1326,7 +1372,8 @@ function ai_assistant_role_label(string $role): string
  * APPEND an assistant decision (approve/reject) TRANSACTIONALLY, mirroring automation_approval_record():
  * one transaction range-locks the assistant decision rows, computes the fingerprint from the CURRENT
  * material (config/code — there is no subject row to lock), refuses unless it equals the reviewed-revision
- * $expectedFp, inserts the append-only decision, reads it back and confirms every field, recomputes the
+ * $expectedFp, inserts the append-only decision, reads it back and confirms every field, writes the
+ * approved central routing from those same reads when snapshot storage is installed, recomputes the
  * fingerprint and confirms it is unchanged, confirms the insert is the newest decision for that
  * fingerprint, and commits only after all confirmation succeeds. Any failure rolls back with a generic safe
  * error. Approving never turns anything on — `ai.enabled` stays a separate operational switch, and the
@@ -1351,7 +1398,8 @@ function ai_assistant_record_decision(string $decision, string $note, ?int $uid,
         // (the same composition as ai_assistant_fingerprint($material, true)).
         $base   = ai_assistant_material();
         $status = array_key_exists('tenant_ai_effort', $base) ? ai_tenant_context() : null;
-        $fp = ai_assistant_fingerprint(ai_assistant_role_material($base, $status));
+        $material = ai_assistant_role_material($base, $status);
+        $fp = ai_assistant_fingerprint($material);
         if (!preg_match('/^[0-9a-f]{64}$/', $fp)) { $pdo->rollBack(); return ['ok' => false, 'error' => 'The Assistant could not be validated, so no decision was recorded.']; }
         if (!hash_equals($fp, $expectedFp)) {
             $pdo->rollBack();
@@ -1359,8 +1407,9 @@ function ai_assistant_record_decision(string $decision, string $note, ?int $uid,
         }
         // An approval covers what every overridden AI staff role runs, so it is never recorded while one of
         // those models cannot be read: it could cover a model nobody was shown. A rejection is always allowed.
-        if ($decision === 'approved' && is_array($status) && ($status['status'] ?? null) === 'active'
-            && !empty($status['role_overrides']) && ai_assistant_role_models($status) === null) {
+        $roles = $decision === 'approved' && ($status['status'] ?? null) === 'active' && !empty($status['role_overrides'])
+            ? ai_assistant_role_models($status) : [];
+        if ($roles === null) {
             $pdo->rollBack();
             return ['ok' => false, 'error' => 'The models used by AI staff roles could not be read just now, so the Assistant was not approved. Reload the Automation Approvals page and try again.'];
         }
@@ -1379,6 +1428,11 @@ function ai_assistant_record_decision(string $decision, string $note, ?int $uid,
             || !hash_equals($fp, (string)$row['fingerprint']) || (string)$row['decision'] !== $decision
             || (int)($row['decided_by'] ?? 0) !== (int)($uid ?? 0)) {
             $pdo->rollBack(); return ['ok' => false, 'error' => 'The decision could not be confirmed and was not recorded as applied.'];
+        }
+        if ($decision === 'approved' && array_key_exists('tenant_ai_effort', $material) && ai_assistant_routing_table($pdo)) {
+            $snapshot = ai_assistant_routing_snapshot($material, $roles);
+            if ($snapshot === null) throw new UnexpectedValueException('Invalid Assistant routing snapshot.');
+            ai_assistant_routing_write($pdo, $newId, $snapshot);
         }
         // Recompute the fingerprint and confirm it is unchanged.
         if (!hash_equals($fp, ai_assistant_fingerprint(ai_assistant_material(), true))) { $pdo->rollBack(); return ['ok' => false, 'error' => 'The configuration changed while recording; no decision was applied.']; }
