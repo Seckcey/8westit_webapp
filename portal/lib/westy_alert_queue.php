@@ -972,18 +972,18 @@ function westy_queue_tick(PDO $pdo): void
     // No roster yet: tick unscoped. Each driver step refuses, so the item drains to needs_human
     // where a person can see it, instead of the queue sitting at running forever.
     if(!$actor){westy_queue_tick_scoped($pdo);return;}
-    // If the person's role Stop could not stop the queue, only close a waiting provider retry.
-    $roleHeld=$actor['status']!=='active'&&$q['status']!=='stopping';
+    // L1 is stopped but the queue is not stopping (the Stop could not be pressed for that person):
+    // hold the queue as it is. Nothing is planned, sent or marked attempted until Resume or a queue Stop.
+    if($actor['status']!=='active'&&$q['status']!=='stopping')return;
     $actor['case_owner_user_id']=(int)$q['user_id'];
-    ai_staff_scope($pdo,$actor,static fn()=>westy_queue_tick_scoped($pdo,$roleHeld));
+    ai_staff_scope($pdo,$actor,static fn()=>westy_queue_tick_scoped($pdo));
 }
 
-function westy_queue_tick_scoped(PDO $pdo,bool $roleHeld=false): void
+function westy_queue_tick_scoped(PDO $pdo): void
 {
     $q=westy_queue_active($pdo);
     if (!$q) return;
     $item=$q['active_item_id']?tenant_query($pdo,'SELECT * FROM westy_alert_queue_items WHERE tenant_id=? AND id=?',[tenant_require(),$q['active_item_id']])->fetch(PDO::FETCH_ASSOC):null;
-    if($roleHeld&&!$item)return;
     if(!$item){$item=westy_queue_select_parked($pdo,$q);$q=westy_queue_get($pdo,$q['id']);}
     if ($item) {
         $sid=(int)$item['session_id'];
@@ -991,24 +991,9 @@ function westy_queue_tick_scoped(PDO $pdo,bool $roleHeld=false): void
         if ($lock===null) return;
         try {
             require_once __DIR__.'/westy_adaptive.php';
-            if(!$roleHeld){
-                $adaptiveUnknown=westy_adaptive_unknown_continuation($pdo,$item);
-                if(!$adaptiveUnknown&&westy_queue_unknown_handoff($pdo,$item)){westy_queue_rotate_draining($pdo,$item);return;}
-            }
+            $adaptiveUnknown=westy_adaptive_unknown_continuation($pdo,$item);
+            if(!$adaptiveUnknown&&westy_queue_unknown_handoff($pdo,$item)){westy_queue_rotate_draining($pdo,$item);return;}
             $stop=$q['status']==='stopping' || $item['status']==='draining' || !westy_queue_enabled();
-            $retryStatus=null;
-            if(!$stop&&$q['status']==='running'&&$item['status']==='active'&&westy_queue_is_automatic($pdo,$q['id'])){
-                $at=westy_diag_infra_retry_at($pdo,$sid,(int)$item['agent_id']);
-                if($at!==null&&!westy_diag_probe_executing($pdo,$sid)){
-                    $s=westy_diag_session_get($pdo,tenant_require(),$sid);
-                    if($s&&in_array($s['status'],['active','aborted'],true)){
-                        $retryStatus=westy_diag_infra_retry_status($pdo,$s,$at);
-                        if($retryStatus==='stop_unavailable')return;
-                    }
-                }
-            }
-            if($retryStatus!==null&&$retryStatus!=='backoff')$stop=true;
-            elseif($roleHeld)return;
             if (!$stop) {
                 try {
                     if(!westy_automatic_queue_permitted($pdo,$q['id']))throw new WestyQueueRefused('policy_restricted');
@@ -1062,7 +1047,6 @@ function westy_queue_tick_scoped(PDO $pdo,bool $roleHeld=false): void
                 if($pending||$approval!==false)westy_queue_park($pdo,$item,'awaiting_approval');
                 return;
             }
-            if($retryStatus==='backoff')return;
             $agent=diag_load_agent($pdo,tenant_require(),(int)$item['agent_id']);
             if(westy_queue_is_automatic($pdo,$q['id'])&&westy_diag_probe_count($pdo,$sid)===0
                 &&(!$agent||!westy_adaptive_intake_ready($pdo,$agent))){

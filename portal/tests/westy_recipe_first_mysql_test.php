@@ -68,6 +68,22 @@ $audits=static function(array $s,string $action)use($p):array{
     $q->execute([$s['tenant_id'],$s['agent_id'],$action,'session='.$s['id'].' %']);return $q->fetchAll(PDO::FETCH_COLUMN);
 };
 $prefix=static fn(array $s,array $w):string=>'session='.$s['id'].' workflow='.$w['id'].' automation=1 phase=';
+final class RecipeTestStatement extends PDOStatement {
+    protected function __construct(private Closure $before){}
+    public function execute(?array $params=null):bool{
+        ($this->before)($this->queryString);
+        return parent::execute($params);
+    }
+}
+$observe=static function(Closure $before,Closure $run)use($p):mixed{
+    $p->setAttribute(PDO::ATTR_STATEMENT_CLASS,[RecipeTestStatement::class,[$before]]);
+    try{return $run();}finally{$p->setAttribute(PDO::ATTR_STATEMENT_CLASS,[PDOStatement::class]);}
+};
+$fenceFailure=static function(string $sql,string $fault,int &$hit):void{
+    if(!str_contains($sql,'SELECT status FROM westy_alert_queues WHERE tenant_id=? AND id=? FOR UPDATE'))return;
+    ++$hit;$e=new PDOException('Synthetic locked Stop read failure');
+    $e->errorInfo=$fault==='lock_wait'?['HY000',1205,'lock timeout']:['HY000',1105,'unavailable'];throw $e;
+};
 $report=['ok'=>true,'data'=>['hypothesis'=>'','explanation'=>'','probe_script'=>null,'done'=>true,'report'=>'Synthetic assessment needs follow-up.']];
 $cards=static fn(array $q):int=>(int)tenant_query($p,"SELECT COUNT(*) FROM westy_queue_approvals WHERE tenant_id=? AND item_id=? AND kind='recipe' AND status='pending'",[1,queue_item($q)['id']])->fetchColumn();
 foreach(['completion','idle','replacement'] as $case){
@@ -103,6 +119,11 @@ foreach(['completion','idle','replacement'] as $case){
         && endpoint_terminal_alert_presence($p,1) && westy_repair_current_attempt($p,$w)['state']==='observing'
         && (int)$p->query('SELECT COUNT(*) FROM westy_repair_attempts')->fetchColumn()===1
         && !$GLOBALS['queue_provider_requests'],'first reconcile observes the same completed repair on the 1.27.0 device');
+    if($case==='completion'){
+        $outcome=null;
+        check(westy_repair_step($p,$s,['automation_id'=>1],true,$outcome) && $outcome==='existing_attempt'
+            && (int)$p->query('SELECT COUNT(*) FROM automation_runs')->fetchColumn()===1,'reconciling the existing attempt reports its actual outcome');
+    }
 }
 foreach([true,false] as $automatic){
     [$q,$s,$w]=$begin($automatic,'propose');$GLOBALS['queue_provider_reply']=$report;westy_queue_tick($p);
@@ -120,6 +141,36 @@ mp_active_tenant_write($p,1,static fn()=>mp_audit_write($p,1,1,1,'westy_recipe_f
 $GLOBALS['queue_provider_reply']=$report;westy_queue_tick($p);
 check($audits($s,'westy_recipe_first')===[$marker.'intent'] && count($GLOBALS['queue_provider_requests'])===1
     && !$cards($q) && !westy_repair_current_attempt($p,$w),'crash after intent consumes the turn, even without an outcome');
+[$q,$s,$w]=$begin();$marker=$prefix($s,$w);
+$exec=westy_diag_probe_executing($p,(int)$s['id']);$job=westy_diag_job_for_probe($p,(int)$exec['job_id'],1);
+check(westy_diag_probe_store_result($p,(int)$exec['id'],westy_diag_excerpt($job['output']))
+    && westy_queue_recipe_automatic($p,queue_item($q),1,$recipe['body']),'stored assessment and eligible automatic recipe before reservation');
+$reserve=static fn()=>westy_repair_first($p,$s,$w,queue_item($q),['automation_id'=>1]);
+foreach(['unavailable','lock_wait'] as $fault){
+    $hit=0;
+    $wait=$observe(static function($sql)use($fenceFailure,$fault,&$hit){$fenceFailure($sql,$fault,$hit);},$reserve);
+    check($hit===1 && $wait && !$p->inTransaction() && !$audits($s,'westy_recipe_first') && !westy_repair_current_attempt($p,$w),
+        'a failed Stop read defers the recipe without consuming its turn: '.$fault);
+}
+// Give the losing worker an older snapshot before either worker takes its tenant lock.
+$p->exec('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+$won=false;$sessionLocked=false;
+$wait=$observe(static function(string $sql)use($p,$other,$s,$marker,&$won,&$sessionLocked){
+    if(!$won && $sql==='SELECT status FROM tenants WHERE id = ? FOR UPDATE'){
+        $won=true;
+        check($p->inTransaction() && !tenant_query($p,'SELECT id FROM audit_log WHERE tenant_id=? AND agent_id=? AND detail=?',
+            [1,1,$marker.'intent'])->fetchColumn(),'losing transaction already sees the empty intent snapshot');
+        mp_active_tenant_write($other,1,static fn()=>mp_audit_write($other,1,(int)$s['user_id'],1,'westy_recipe_first',$marker.'intent','',true));
+    }
+    if(str_contains($sql,"status='active' AND workflow_key=? FOR UPDATE"))$sessionLocked=true;
+    if(str_contains($sql,"l.action='westy_recipe_first'"))check($sessionLocked,'loser locks the session before checking its intent');
+},$reserve);
+check($won && !$wait && $audits($s,'westy_recipe_first')===[$marker.'intent'] && !westy_repair_current_attempt($p,$w) && !$cards($q),
+    'an intent committed on the other connection after this snapshot prevents a second turn');
+westy_diag_session_close($p,1,(int)$s['id'],'aborted',null);
+$outcome=null;
+check(!westy_repair_step($p,westy_diag_session_get($p,1,(int)$s['id']),['automation_id'=>1],true,$outcome)
+    && $outcome==='refused:session_closed','a closed session reports the reason for the early return');
 [$q,$s,$w]=$begin();
 // A competing permission change commits with the intent and invalidates the next guarded selection.
 $p->exec("CREATE TRIGGER recipe_policy_race AFTER INSERT ON audit_log FOR EACH ROW BEGIN
@@ -130,6 +181,13 @@ check(count($rows)===2 && str_starts_with($rows[1],$prefix($s,$w).'outcome outco
 $p->exec("UPDATE client_autonomy_policies SET level_c1='auto' WHERE tenant_id=1 AND client_id=1");
 $GLOBALS['queue_provider_reply']=$report;westy_queue_tick($p);
 check($audits($s,'westy_recipe_first')===$rows && count($GLOBALS['queue_provider_requests'])===1,'later restoration never creates a second decision');
+[$q,$s,$w]=$begin();
+$p->exec("CREATE TRIGGER recipe_stop_after_intent AFTER INSERT ON audit_log FOR EACH ROW BEGIN
+    IF NEW.action='westy_recipe_first' AND NEW.detail LIKE '% phase=intent' THEN UPDATE westy_automatic_intake SET stopped=1 WHERE tenant_id=NEW.tenant_id; END IF; END");
+try{westy_queue_tick($p);}finally{$p->exec('DROP TRIGGER recipe_stop_after_intent');}
+$marker=$prefix($s,$w);
+check($audits($s,'westy_recipe_first')===[$marker.'intent',$marker.'outcome outcome=refused:cannot_dispatch']
+    && !westy_repair_current_attempt($p,$w),'an intake Stop after intent records the dispatch refusal');
 [$q,$s,$w]=$begin();$p->exec("CREATE TRIGGER recipe_reservation_loss BEFORE INSERT ON automation_runs FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Synthetic lost reservation'");
 try{westy_queue_tick($p);}finally{$p->exec('DROP TRIGGER recipe_reservation_loss');}
 $marker=$prefix($s,$w);$rows=$audits($s,'westy_recipe_first');
@@ -160,6 +218,25 @@ foreach(['intake','queue','role','client','takeover'] as $kind){
     [$q,$s,$w]=$begin();$stop($kind,$q);westy_queue_tick($p);
     check(!$audits($s,'westy_recipe_first') && !$cards($q) && !westy_repair_current_attempt($p,$w),'no recipe after '.$kind);
 }
+foreach([[true,false],[true,true],[false,true]] as [$automatic,$matching]){
+    [$q,$s,$w]=$begin($automatic,matching:$matching);$propose(westy_workflow_checks()['storage']);
+    if(!$matching){$stop('client',$q);westy_queue_tick($p);}
+    else{
+        // The candidate passed preview. The client stops before the recipe's locked decision.
+        $stopped=false;
+        $observe(static function(string $sql)use($other,&$stopped){
+            if(!$stopped && str_contains($sql,"status='active' AND workflow_key=? FOR UPDATE")){
+                $other->exec('UPDATE client_autonomy_policies SET stopped_at=UTC_TIMESTAMP() WHERE tenant_id=1 AND client_id=1');
+                $stopped=true;
+            }
+        },static fn()=>westy_queue_tick($p));
+        check($stopped,'client Stop landed after the matching recipe passed preview');
+    }
+    check(westy_diag_session_get($p,1,(int)$s['id'])['status']==='error'
+        && $audits($s,'westy_session_closed')===['session='.$s['id'].' cause=escalation:stopped']
+        && !$audits($s,'westy_recipe_first') && !$cards($q) && (int)$p->query('SELECT COUNT(*) FROM automation_runs')->fetchColumn()===0,
+        'adaptive driver closes on client Stop in the assessment tick, matching recipe='.(int)$matching.' automatic='.(int)$automatic);
+}
 
 $ageRetry=static function(array $s)use($p):void{
     $p->prepare("UPDATE audit_log SET created_at=UTC_TIMESTAMP()-INTERVAL 61 SECOND WHERE tenant_id=? AND agent_id=? AND action='westy_infra_retry' AND detail LIKE ?")
@@ -187,13 +264,61 @@ check(count($audits($s,'westy_infra_retry'))===1 && $audits($s,'westy_session_cl
 $escalations=0;$GLOBALS['queue_handoff_receiver']=static function(string $raw)use(&$escalations){if(json_decode($raw,true)['action']==='escalate')++$escalations;return null;};
 try{westy_queue_tick($p);westy_queue_tick($p);}finally{unset($GLOBALS['queue_handoff_receiver']);}
 check($escalations===1 && westy_workflow_for_session($p,(int)$s['id'])['remote_state']==='needs_human','one ticket escalation for both failures');
-foreach(['intake','queue','role','client'] as $kind){
-    [$q,$s,$w]=$failed();$ageRetry($s);$stop($kind,$q);westy_queue_tick($p);
+foreach(['intake','queue','client'] as $kind){
+    [$q,$s,$w]=$failed();$ageRetry($s);$stop($kind,$q);$retryReads=0;
+    $observe(static function(string $sql)use(&$retryReads){
+        if(str_contains($sql,"l.action='westy_infra_retry'"))++$retryReads;
+    },static fn()=>westy_queue_tick($p));
     check(count($GLOBALS['queue_provider_requests'])===1 && westy_diag_probe_count($p,(int)$s['id'])===1
         && $audits($s,'westy_session_closed')===['session='.$s['id'].' cause=escalation:stopped']
         && westy_diag_session_get($p,1,(int)$s['id'])['status']==='aborted'
-        && queue_item($q)['status']==='needs_human','retry closes and hands off after '.$kind.' Stop before another provider call');
+        && ($kind==='client'? $retryReads>0 : $retryReads===0),'retry closes after '.$kind.' Stop before another provider call');
+    if($kind==='queue')check(queue_item($q)['status']==='needs_human','queue Stop drains the case in its own tick');
+    westy_queue_tick($p);
+    check(queue_item($q)['status']==='needs_human' && westy_workflow_for_session($p,(int)$s['id'])['remote_state']==='needs_human' && count($GLOBALS['queue_provider_requests'])===1,
+        $kind.' Stop hands off the closed case');
 }
+[$q,$s,$w]=$failed();$ageRetry($s);$stop('role',$q);
+$snapshot=static fn()=>[westy_queue_get($p,$q['id']),queue_item($q),westy_diag_session_get($p,1,(int)$s['id']),
+    westy_workflow_for_session($p,(int)$s['id']),westy_diag_probes_for($p,(int)$s['id']),$audits($s,'westy_infra_retry')];
+$held=$snapshot();$handoffs=0;
+$GLOBALS['queue_handoff_receiver']=static function()use(&$handoffs){++$handoffs;return null;};
+try{westy_queue_tick($p);westy_queue_tick($p);}finally{unset($GLOBALS['queue_handoff_receiver']);}
+check($snapshot()===$held && !$handoffs && count($GLOBALS['queue_provider_requests'])===1 && !$audits($s,'westy_session_closed'),
+    'L1 role Stop holds the entire waiting case across ticks without a provider call or ticket handoff');
+s3_fixture_post($p,1,['action'=>'ai_staff_resume','ai_staff_id'=>ai_staff_member($p,'l1_tech')['id']]);
+$system(1,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false]);
+$propose(westy_workflow_checks()['storage']);westy_queue_tick($p);
+check(count($GLOBALS['queue_provider_requests'])===3 && westy_diag_probe_count($p,(int)$s['id'])===2
+    && count($audits($s,'westy_infra_retry'))===1 && !$audits($s,'westy_session_closed'),'Resume runs the due retry with its independent review');
+
+// These Stops commit after the tick's own admission check and before the retry's locking fence.
+foreach(['intake','role'] as $kind){
+    [$q,$s,$w]=$failed();$ageRetry($s);$stopped=false;
+    $other->exec("UPDATE users SET role='tech' WHERE id=2");
+    $observe(static function(string $sql)use($other,$kind,&$stopped){
+        if($stopped||!str_contains($sql,"l.action='westy_infra_retry'"))return;
+        $stopped=true;
+        fixture_other_process(static function()use($other,$kind){
+            if($kind==='role')s3_fixture_post($other,2,['action'=>'ai_staff_stop','ai_staff_id'=>ai_staff_member($other,'l1_tech')['id']]);
+            else{$state=westy_intake_state($other);westy_intake_update($other,$state['revision'],$state['after_alert_id'],true);}
+        });
+    },static fn()=>westy_queue_tick($p));
+    $closed=$kind==='intake';
+    check($stopped && count($GLOBALS['queue_provider_requests'])===1 && westy_diag_probe_count($p,(int)$s['id'])===1
+        && $audits($s,'westy_session_closed')===($closed?['session='.$s['id'].' cause=escalation:stopped']:[])
+        && westy_diag_session_get($p,1,(int)$s['id'])['status']===($closed?'aborted':'active'),
+        'driver honors a newly committed '.$kind.' Stop before the retry planner');
+}
+[$q,$s,$w]=$failed();$ageRetry($s);$stop('client',$q);
+$p->exec("UPDATE endpoint_shell_presence SET last_seen_at=UTC_TIMESTAMP()-INTERVAL 30 SECOND WHERE tenant_id=1 AND agent_id=1");
+westy_queue_tick($p);
+check(queue_item($q)['reason']==='terminal_offline' && westy_queue_get($p,$q['id'])['active_item_id']===null
+    && westy_diag_session_get($p,1,(int)$s['id'])['status']==='active' && count($GLOBALS['queue_provider_requests'])===1,
+    'the ordinary offline path parks a waiting retry before the driver can see a client Stop');
+$system(1,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false]);westy_queue_tick($p);
+check($audits($s,'westy_session_closed')===['session='.$s['id'].' cause=escalation:stopped'] && count($GLOBALS['queue_provider_requests'])===1
+    && westy_diag_probe_count($p,(int)$s['id'])===1,'reconnection reaches the client Stop before any retry call or command');
 [$q,$s,$w]=$failed();$ageRetry($s);$propose(westy_workflow_checks()['storage']);
 $GLOBALS['queue_provider_hook']=static fn()=>$stop('client',$q);
 westy_queue_tick($p);westy_queue_tick($p);
@@ -201,20 +326,9 @@ check(count($GLOBALS['queue_provider_requests'])===2 && westy_diag_probe_count($
     && $audits($s,'westy_session_closed')===['session='.$s['id'].' cause=escalation:stopped'],
     'Stop during the retry planner prevents the separate reviewer call and command');
 [$q,$s,$w]=$failed();$ageRetry($s);$held=queue_item($q);
-final class RecipeRetryFenceFault extends PDOStatement {
-    protected function __construct(private Closure $fault){}
-    public function execute(?array $params=null):bool{
-        if(str_contains($this->queryString,'SELECT status FROM westy_alert_queues WHERE tenant_id=? AND id=? FOR UPDATE'))($this->fault)();
-        return parent::execute($params);
-    }
-}
 foreach(['unavailable','lock_wait'] as $fault){
     $hit=0;
-    $p->setAttribute(PDO::ATTR_STATEMENT_CLASS,[RecipeRetryFenceFault::class,[static function()use($fault,&$hit){
-        ++$hit;$e=new PDOException('Synthetic locked Stop read failure');
-        $e->errorInfo=$fault==='lock_wait'?['HY000',1205,'lock timeout']:['HY000',1105,'unavailable'];throw $e;
-    }]]);
-    try{westy_queue_tick($p);}finally{$p->setAttribute(PDO::ATTR_STATEMENT_CLASS,[PDOStatement::class]);}
+    $observe(static function($sql)use($fenceFailure,$fault,&$hit){$fenceFailure($sql,$fault,$hit);},static fn()=>westy_queue_tick($p));
     check($hit===1 && count($GLOBALS['queue_provider_requests'])===1 && queue_item($q)===$held && !$audits($s,'westy_session_closed')
         && westy_diag_session_get($p,1,(int)$s['id'])['status']==='active','locking Stop read '.$fault.' defers without changing the case');
 }

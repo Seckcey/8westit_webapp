@@ -36,10 +36,10 @@ file_put_contents($root.'/ai_staff.php','<?php');
 function ai_staff_session_scope(PDO $pdo,array $session,callable $fn):mixed{return $fn();}
 function ai_staff_roster_ensure(PDO $pdo,int $adminUserId):void{}
 function ai_staff_complete(PDO $pdo,string $purpose,string $system,string $user,array $schema,array $selection):array{
-    if($purpose==='planner'&&isset($GLOBALS['fixture']['planner_hold']))return ['ok'=>false,'ai_staff_refusal'=>$GLOBALS['fixture']['planner_hold']];
+    if(isset($GLOBALS['fixture'][$purpose.'_hold']))return ['ok'=>false,'ai_staff_refusal'=>$GLOBALS['fixture'][$purpose.'_hold']];
     if($purpose==='reviewer'){
         if(($selection['_tenant_ai_role']??null)!=='reviewer')throw new LogicException('Expected reviewer selection');
-        return ['ok'=>true,'data'=>['decision'=>$GLOBALS['fixture']['review'],'reason'=>'Synthetic independent verdict']];
+        return ['ok'=>true,'data'=>['decision'=>$GLOBALS['fixture']['review'],'reason'=>$GLOBALS['fixture']['review_reason']??'Synthetic independent verdict']];
     }
     return ai_provider_complete($system,$user,$schema,$selection,tenant_require(),$selection['_tenant_ai_revision']??null);
 }
@@ -219,7 +219,7 @@ foreach([['ok'=>false,'error'=>'synthetic outage'],['ok'=>true,'data'=>null]] as
 }
 driver_check(westy_workflow_escalation_valid('escalation:provider_failed'),'provider failure is an allowed local escalation cause');
 $auto=['automatic_queue'=>true,'terminal'=>true,'done'=>true];
-foreach(['success','second_failure','repeat_provider','stop','unavailable'] as $retry){
+foreach(['success','second_failure','repeat_provider','stop','unavailable','planner_hold','reviewer_hold','reviewer_refusal'] as $retry){
     $s1SponsorPdo->exec("DELETE FROM audit_log WHERE action='westy_infra_retry';UPDATE westy_automatic_intake SET stopped=0");
     $bad=['provider_reply'=>['ok'=>false,'error'=>'synthetic outage']];
     $first=driver_run($auto+$bad);
@@ -229,12 +229,17 @@ foreach(['success','second_failure','repeat_provider','stop','unavailable'] as $
     $s1SponsorPdo->exec("UPDATE audit_log SET created_at=datetime('now','-61 seconds') WHERE action='westy_infra_retry'");
     if($retry==='stop')$s1SponsorPdo->exec('UPDATE westy_automatic_intake SET stopped=1');
     if($retry==='unavailable')$s1SponsorPdo->exec('ALTER TABLE westy_automatic_intake RENAME TO hidden_intake');
-    $reply=match($retry){'second_failure'=>['provider_reply'=>['ok'=>true,'data'=>null]],'repeat_provider'=>$bad,default=>[]};
-    try{$later=driver_run($auto+$reply);}
+    $reply=match($retry){'second_failure'=>['provider_reply'=>['ok'=>true,'data'=>null]],'repeat_provider'=>$bad,
+        'planner_hold'=>['planner_hold'=>'role_stopped'],
+        'reviewer_hold'=>['done'=>false,'role_review'=>true,'reviewer_hold'=>'role_stopped'],
+        'reviewer_refusal'=>['done'=>false,'role_review'=>true,'review'=>'refuse','review_reason'=>'role_stopped'],default=>[]};
+    try{$later=driver_run($reply+$auto);}
     finally{if($retry==='unavailable')$s1SponsorPdo->exec('ALTER TABLE hidden_intake RENAME TO westy_automatic_intake');}
     $expected=match($retry){'success'=>['done',1,null],'second_failure','repeat_provider'=>['error',1,'escalation:provider_failed'],
-        'stop'=>['aborted',0,'escalation:stopped'],'unavailable'=>['active',0,null]};
-    driver_check([$later['state'],$later['provider_calls'],$later['close_cause']??null]===$expected,'retry '.$retry.' goes through the real driver and locking Stop fence');
+        'stop'=>['aborted',0,'escalation:stopped'],'unavailable','planner_hold'=>['active',0,null],
+        'reviewer_hold'=>['active',1,null],'reviewer_refusal'=>['error',1,'escalation:stopped']};
+    driver_check([$later['state'],$later['provider_calls'],$later['close_cause']??null]===$expected && !$later['dispatches'],
+        'retry '.$retry.' goes through the real driver and locking Stop fence');
 }
 driver_check(count($result['dispatches'])===1 && $result['links']===[[51,61]],'reviewed exact check dispatches once and records its real job link');
 driver_check($result['dispatches'][0]['agentId']===71 && $result['dispatches'][0]['uid']===9,'execution preserves the selected computer and staff identity');

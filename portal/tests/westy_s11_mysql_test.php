@@ -105,6 +105,13 @@ check($tick()===[],'a zero quota also excludes the over-age continuation');
 unset($GLOBALS['CONFIG']['ai_staff']);
 $state=westy_intake_state($p);
 westy_intake_update($p,$state['revision'],4999,false);
+// Closing a diagnostic does not deliver its pending ticket claim. The only eligible
+// alert is overdue and must wait for that unrelated handoff before it can start a queue.
+$refusal=null;
+try{$tick();}catch(WestyQueueRefused $e){$refusal=$e->reason;}
+check($refusal==='existing_session' && westy_queue_active($p)===null,'the pending claim still fences automatic queue start');
+$historical=westy_workflow_reconcile($p,westy_diag_session_get($p,1,$blockedSid));
+check($historical['remote_state']==='needs_human' && $historical['pending_payload']===null,'historical ticket handoff has finished before quota admission');
 $archive($p,49999,$agedRule);$alert(49999,$agedRule);
 check(westy_automatic_route_counts($p)['devices'][3][$agedRule]>=1 && $tick()===[49999,4600],
     'full positive quota allows both the fresh continuation and the sole eligible overdue continuation behind the cursor');

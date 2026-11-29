@@ -210,14 +210,14 @@ function westy_diag_infra_retry_at(PDO $pdo,int $sid,int $aid):?string
     return $at===false?null:(string)$at;
 }
 
-/** Fence even during backoff. A stopped retry can close immediately without asking the provider. */
+/** Fence even during backoff. An L1 role Stop holds the case for Resume. */
 function westy_diag_infra_retry_status(PDO $pdo,array $s,string $at):?string
 {
     $tid=tenant_require();
     try{
         $stop=mp_active_tenant_write($pdo,$tid,static function()use($pdo,$tid,$s):?string{
             $stop=westy_stop_fence($pdo,$s);
-            if($stop!==null&&$stop!=='stop_unavailable')westy_diag_session_close($pdo,$tid,(int)$s['id'],'aborted',null,'escalation:stopped');
+            if($stop!==null&&!in_array($stop,['stop_unavailable','role_stopped'],true))westy_diag_session_close($pdo,$tid,(int)$s['id'],'aborted',null,'escalation:stopped');
             return $stop;
         });
     }catch(PDOException $e){if(!westy_stop_retryable_database_error($e))throw $e;$stop='stop_unavailable';}
@@ -231,6 +231,7 @@ function westy_diag_infra_retry_wait(PDO $pdo,array $s,string $at):?string
     return match(westy_diag_infra_retry_status($pdo,$s,$at)){
         null=>null,'backoff'=>'Waiting one minute before retrying the provider.',
         'stop_unavailable'=>'Waiting to verify the Stop controls before retrying.',
+        'role_stopped'=>'Waiting for the L1 role to resume before retrying.',
         default=>'The case was stopped before Westy retried.',
     };
 }
@@ -345,6 +346,7 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
         }
         if (empty($r['ok'])) {
             if(isset($r['ai_staff_refusal'])){
+                if($retryAt!==null&&$r['ai_staff_refusal']==='role_stopped')return westy_diag_infra_retry_wait($pdo,$session,$retryAt);
                 $cause=in_array($r['ai_staff_refusal'],['role_stopped','staff_stopped'],true)?'escalation:stopped':'escalation:ai_hold';
                 westy_diag_session_close($pdo,$tid,$sid,'error',null,$cause);
                 audit($uid,$agentId,'ai_staff_hold','session='.$sid.' reason='.$r['ai_staff_refusal']);
@@ -424,6 +426,9 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
             if($retryAt!==null&&($wait=westy_diag_infra_retry_wait($pdo,$session,$retryAt))!==null)return $wait;
             $terminalReview=endpoint_terminal_alert_review($pdo,$session,(string)$t['probe_script'],(string)$t['explanation'],
                 array_map(static fn(array $p):array=>['script_sha256'=>$p['script_sha256'],'result'=>mb_strcut($p['result_excerpt']??'',0,6000,'UTF-8')],$evidence),null,$stage,$reviewerAudit);
+            // A role Stop at spend reservation means the reviewer was never called. A real verdict still applies.
+            if($retryAt!==null&&($terminalReview['review']['review_available']??null)===false&&$terminalReview['review']['reason']==='role_stopped')
+                return westy_diag_infra_retry_wait($pdo,$session,$retryAt);
             audit($uid,$agentId,'assistant_diag','session='.$sid.' independent_review='.$terminalReview['review']['decision'].' sha256='.$terminalReview['review']['review_sha256'].' '.($reviewerAudit??'reviewer=unavailable'));
             $reviewSession=westy_diag_session_get($pdo,$tid,$sid);
             // A retry obtains its live receipt here, before either a review disposition or a locked reservation.
