@@ -116,9 +116,12 @@ test('setup enforces all three C1 capability predicates and excludes both opt-in
   assert.match(phpFunction(setup, 'recipe'), /return \(\$recipe\['action_class'\] \?\? null\) === 'C1' && !westy_route_diagnose_only\(\$rule\) \? \$recipe : null;/);
   assert.match(s, /\|\|!\$recipe\|\|\$recipe\['action_class'\]!=='C1'\|\|!westy_repair_recipe_enabled\([^;{}]*\)\)\{thrownewWestySettingsRefused\('recipe_unavailable',/);
   assert.match(a, /\$service=mp_catalog_restart_service_name\(\$key\)/);
-  for (const src of [a.replaceAll('$service!==null', 'mp_catalog_restart_service_name($key)!==null'), s]) {
+  assert.ok(a.includes("$deviceWide=isset(MP_DEVICE_WIDE_HELPERS[$al['rule_key']]);"));
+  const repairPredicates = a.replaceAll('$service!==null', 'mp_catalog_restart_service_name($key)!==null')
+    .replace('||$deviceWide)', '||in_array($key,MP_DEVICE_WIDE_HELPERS,true))');
+  for (const src of [repairPredicates,s]) {
     assert.match(src, /\$key==='maint_clear_temp'&&\(?\!westy_policy_allows\(\$pdo,'temporary_cleanup'\)/);
     assert.match(src, /in_array\(\$key,\['fix_restart_spooler','maint_clear_print_queue'\],true\)&&!westy_policy_allows\(\$pdo,'print_repair'\)/);
-    assert.match(src, /\(mp_catalog_restart_service_name\(\$key\)!==null\|\|\$key==='sec_defender_update_sigs'\|\|\$key==='maint_memory_helper_restart'\)&&!westy_policy_allows\(\$pdo,'low_risk_actions'\)/);
+    assert.match(src, /\(mp_catalog_restart_service_name\(\$key\)!==null\|\|\$key==='sec_defender_update_sigs'\|\|in_array\(\$key,MP_DEVICE_WIDE_HELPERS,true\)\)&&!westy_policy_allows\(\$pdo,'low_risk_actions'\)/);
   }
 });

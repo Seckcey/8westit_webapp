@@ -453,8 +453,8 @@ function westy_case_log_sync(PDO $pdo,array $w): ?bool
             if ($newOutcome) {
                 $healed=$r['outcome_state']==='healed';
                 $outcomeAt=$r['terminal_at'];
-                if ($healed && $r['rule_key']==='mem') {
-                    // Memory can fall back below its threshold before the sustained observation window ends.
+                if ($healed && isset(MP_DEVICE_WIDE_HELPERS[$r['rule_key']])) {
+                    // A whole-computer alert can clear before its sustained observation window ends.
                     $attempt=tenant_query($pdo,'SELECT state,verified_at FROM westy_repair_attempts
                         WHERE tenant_id=? AND workflow_id=? AND automation_run_id=?',[$tid,$w['id'],$r['automation_run_id']])->fetch(PDO::FETCH_ASSOC);
                     if (!$attempt || ($attempt['verified_at']===null && $attempt['state']!=='failed')) continue;

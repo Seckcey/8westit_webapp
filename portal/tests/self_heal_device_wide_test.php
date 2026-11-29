@@ -1,5 +1,5 @@
 <?php
-/** Memory helper recipe and whole-computer (no instance) self-heal triggers. Pure: no database. */
+/** Memory and CPU helper recipes and whole-computer self-heal triggers. No external database. */
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') exit(2);
 require_once __DIR__.'/../lib/repair_recipes.php';
@@ -51,13 +51,21 @@ dw_check(self_healing_v2_trigger_matches($auto,['rule_key'=>'mem','metric_key'=>
 dw_check(self_healing_v2_trigger_matches($auto,['rule_key'=>'mem','metric_key'=>'mem','instance'=>null],$yes),'null instance is empty');
 dw_check(!self_healing_v2_trigger_matches($auto,['rule_key'=>'cpu','metric_key'=>'cpu','instance'=>''],$yes),'cpu alert never matches mem policy');
 dw_check(!self_healing_v2_trigger_matches($auto,['rule_key'=>'mem:x','metric_key'=>'mem','instance'=>'x'],$yes),'instanced alert never matches device-wide policy');
+$cpuAuto=[MP_SELF_HEALING_V2_POLICY_KEY=>$policy('cpu','cpu',''),'id'=>7];
+dw_check(self_healing_v2_trigger_matches($cpuAuto,['rule_key'=>'cpu','metric_key'=>'cpu','instance'=>''],$yes)
+    && !self_healing_v2_trigger_matches($cpuAuto,['rule_key'=>'mem','metric_key'=>'mem','instance'=>''],$yes)
+    && !self_healing_v2_trigger_matches($cpuAuto,['rule_key'=>'cpu','metric_key'=>'mem','instance'=>''],$yes),
+    'only the matching whole-computer alert can bind the CPU policy');
 
 // 4. The memory recipe contract.
 dw_check(westy_repair_recipe('mem')===['catalog_key'=>'maint_memory_helper_restart','title'=>'Windows helper memory recovery',
     'action_class'=>'C1','max_level'=>'auto','prestate_probe'=>'memory_helpers','rollback'=>null,'rollback_reason'=>'helper_restarts_itself',
     'service_code'=>'memory_helper_restart','cause_code'=>'memory_helper_runaway','max_gap_seconds'=>120,'restart'=>false,'value_kind'=>'mem_pct'],
     'exact memory recipe contract');
-dw_check(westy_repair_recipe('cpu')===null,'no CPU recipe in this release');
+dw_check(westy_repair_recipe('cpu')===['catalog_key'=>'maint_cpu_helper_restart','title'=>'Windows helper CPU recovery',
+    'action_class'=>'C1','max_level'=>'auto','prestate_probe'=>'cpu_helpers','rollback'=>null,'rollback_reason'=>'helper_restarts_itself',
+    'service_code'=>'cpu_helper_restart','cause_code'=>'cpu_helper_runaway','max_gap_seconds'=>120,'restart'=>false,'value_kind'=>'cpu_pct'],
+    'exact CPU recipe contract');
 dw_check((westy_repair_rollback_reasons()['helper_restarts_itself']??null)==='Nothing was undone: the Windows helper starts again by itself.','fixed sentence');
 $size=['type'=>'integer','min'=>0,'max'=>9007199254740992];
 dw_check((westy_repair_prestate_kinds()['memory_helpers']??null)===[
@@ -68,6 +76,14 @@ dw_check((westy_repair_prestate_kinds()['memory_helpers']??null)===[
     'action'=>['type'=>'string','enum'=>['end_process','restart_service','none']],
     'reason'=>['type'=>'string','enum'=>['acted','below_threshold','not_workstation','service_unavailable']],
 ],'closed memory prestate: no names, no paths, no free text');
+dw_check((westy_repair_prestate_kinds()['cpu_helpers']??null)===[
+    'logical_processors'=>['type'=>'integer','min'=>1,'max'=>65536],
+    'top_category'=>['type'=>'string','enum'=>['listed_helper','windows_component','ordinary_program','none']],
+    'helper'=>['type'=>'string','enum'=>['WmiPrvSE','SearchIndexer','CompatTelRunner','none']],
+    'helper_cpu_pct'=>['type'=>'integer','min'=>0,'max'=>100],
+    'action'=>['type'=>'string','enum'=>['end_process','restart_service','none']],
+    'reason'=>['type'=>'string','enum'=>['acted','below_threshold','not_workstation','service_unavailable']],
+],'closed CPU prestate with a valid denominator and bounded integer share');
 
 $searchWarning='Windows Search may be stopped and must be checked.';
 $captureMemory=static function(string $helper,string $action,string $reason='acted'): array {
@@ -92,7 +108,22 @@ foreach ([[],['prestate_state'=>'missing'],['prestate_state'=>'invalid']+$proces
     dw_check(westy_repair_memory_failure_sentence($unknown)===$searchWarning,'untrusted or inconsistent action gets the fixed Search warning');
 }
 
-// 5. The catalogue script.
+$cpuAttempt=static function(string $helper,string $action,string $reason='acted'):array {
+    $json=json_encode(['logical_processors'=>4,'top_category'=>'listed_helper','helper'=>$helper,
+        'helper_cpu_pct'=>25,'action'=>$action,'reason'=>$reason],JSON_THROW_ON_ERROR);
+    return ['prestate_state'=>'captured','prestate_json'=>$json,'prestate_sha256'=>hash('sha256',$json)];
+};
+foreach (['WmiPrvSE','CompatTelRunner'] as $helper) {
+    dw_check(westy_repair_helper_failure_sentence('cpu',$cpuAttempt($helper,'end_process'))===
+        'Nothing was undone: the Windows helper starts again by itself.','verified CPU process-helper failure');
+}
+dw_check(westy_repair_helper_failure_sentence('cpu',$cpuAttempt('SearchIndexer','none','service_unavailable'))
+    ==='No CPU helper was changed.','a CPU refusal describes only the CPU action');
+foreach ([[], $processAttempt, $cpuAttempt('SearchIndexer','restart_service'), $cpuAttempt('SearchIndexer','end_process'),
+    ['prestate_sha256'=>str_repeat('a',64)]+$cpuAttempt('WmiPrvSE','end_process')] as $unknown) {
+    dw_check(westy_repair_helper_failure_sentence('cpu',$unknown)===$searchWarning,'untrusted or Search CPU action must be checked');
+}
+// 5. The catalogue scripts.
 $entry=null; foreach (mp_builtin_script_catalog() as $e) if ($e['key']==='maint_memory_helper_restart') $entry=$e;
 dw_check($entry!==null,'catalogue carries maint_memory_helper_restart');
 dw_check(($entry['risk_level']??null)==='medium','memory helper restart is medium risk');
@@ -152,6 +183,13 @@ $probe->beginTransaction();
 dw_check(!westy_repair_recipe_enabled(westy_repair_recipe('mem'),$probe),'empty standing policy still refuses memory recovery');
 dw_check(count($standingReads)===1 && stripos($standingReads[0],'FOR SHARE')===false && stripos($standingReads[0],'FOR UPDATE')===false,
     'checking memory eligibility inside a transaction reads standing approval without a row lock');
+$cpuEntry=array_column(mp_builtin_script_catalog(),null,'key')['maint_cpu_helper_restart'];
+dw_check(self_healing_v2_profile_bind(7,$cpuEntry,'cpu',$probe)['ok']
+    && !self_healing_v2_profile_bind(7,$cpuEntry,'mem',$probe)['ok'] && !self_healing_v2_profile_bind(7,$entry,'cpu',$probe)['ok'],
+    'each reviewed profile binds only its own bare rule');
+dw_check(!westy_repair_recipe_enabled(westy_repair_recipe('cpu'),$probe) && count($standingReads)===2
+    && stripos($standingReads[1],'FOR SHARE')===false && stripos($standingReads[1],'FOR UPDATE')===false,
+    'CPU eligibility also requires standing coverage through the lock-free read');
 $probe->rollBack();
 $probe->exec('DELETE FROM information_schema.TABLE_CONSTRAINTS');
 dw_check(self_healing_v2_device_wide_ready($probe) && !self_healing_v2_device_wide_ready($metadata()),
@@ -160,11 +198,14 @@ dw_check(!self_healing_v2_profile_bind(7,$entry,' mem ',$probe)['ok'],'only the 
 
 if (in_array('--parse-prestates',$argv,true)) {
     $count=0;
+    $rule=$argv[2]??'mem';
+    $expected=['mem'=>34,'cpu'=>45];
+    dw_check(isset($expected[$rule]),'known PowerShell fixture');
     while (($line=fgets(STDIN))!==false) {
-        $parsed=westy_repair_prestate_parse(westy_repair_recipe('mem'),'mem',$line);
+        $parsed=westy_repair_prestate_parse(westy_repair_recipe($rule),$rule,$line);
         dw_check($parsed['state']==='captured','the PHP parser accepts each exact PowerShell prestate');
         ++$count;
     }
-    dw_check($count===34,'received all synthetic PowerShell results');
+    dw_check($count===$expected[$rule],'received all synthetic PowerShell results for '.$rule);
 }
 echo "self_heal_device_wide_test: $n checks passed\n";

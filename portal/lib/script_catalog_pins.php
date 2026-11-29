@@ -11,6 +11,7 @@ const MP_SCRIPT_CATALOG_PINS = [
     'maint_recycle_cleanup_g' => '47b89b69a1b9b644cc457587a09e60495ef9b9ab56662c91a3bc863e784b582e',
     'maint_recycle_cleanup_h' => '7628202c5de498616810585df4cb564b384b8c685300fe337fe3ba6df8cb9bb8',
     'maint_memory_helper_restart' => 'd165e3817dd2daf1dcc8abb7382e6451b7769f219ea489a9e3eb24f3acdf9249',
+    'maint_cpu_helper_restart' => '4c5b27e7791e7530fe94a6c8584807939f946cc63785f13b159f51b6709494b6',
     'maint_flush_dns' => 'a135edcb3390ff1b8ef5a45c784e9580bdc30c28fbffc0b1d80dceec43503785',
     'maint_empty_recycle_bin' => '32d438810289a18591b362b7776799f92d9d34efddd27ffbd58a146bb7d4a1d8',
     'maint_reset_wu_cache' => 'b8ff879fda5653e2781e3bc94954f7a03110baeef24e5522f4a35a6a12e87f24',

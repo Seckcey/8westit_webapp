@@ -20,7 +20,7 @@ test('R1/R2 every parameterless recipe passes its prefix checks or matches its r
   assert.match(registry, /foreach \(MP_DATA_DRIVE_LETTERS as \$letter\)/);
   keys.push(...drives.map(entry => entry.key));
   assert.deepEqual(keys.sort(), ['fix_component_cleanup_low_disk', 'fix_restart_audiosrv', 'fix_restart_overdue', 'fix_restart_spooler', 'fix_restart_wsearch', 'maint_clear_print_queue', 'maint_clear_temp',
-    'maint_memory_helper_restart', 'maint_recycle_cleanup_d', 'maint_recycle_cleanup_e', 'maint_recycle_cleanup_f', 'maint_recycle_cleanup_g', 'maint_recycle_cleanup_h', 'sec_defender_update_sigs']);
+    'maint_cpu_helper_restart', 'maint_memory_helper_restart', 'maint_recycle_cleanup_d', 'maint_recycle_cleanup_e', 'maint_recycle_cleanup_f', 'maint_recycle_cleanup_g', 'maint_recycle_cleanup_h', 'sec_defender_update_sigs']);
   const catalog = read('portal/lib/script_catalog.php');
   const cases = [];
   for (const key of keys) {
@@ -44,6 +44,21 @@ test('R1/R2 every parameterless recipe passes its prefix checks or matches its r
     }
     if (drive) cases.push({label: key + ' / delete immediately before marker',
       body: body.replace("\n'MP-PRESTATE-V1", "\n[IO.File]::Delete('x')\n'MP-PRESTATE-V1"), expected: false});
+    if (key === 'maint_cpu_helper_restart') {
+      for (const [original, replacement] of [
+        ["'MP-PRESTATE-V1", "Stop-Process -Id 1\n'MP-PRESTATE-V1"],
+        ['Restart-Service -Name WSearch', 'Restart-Service -Name Spooler'],
+        ['Stop-Process -InputObject $held', 'Stop-Process -Id $targetId'],
+        ['$freshShare -lt 25', '$freshShare -lt 24'],
+        ['$worker.Kill()', '$held.Kill()'],
+        ['$worker.WaitForExit(120000)', '$worker.WaitForExit()'],
+      ]) {
+        const candidate = body.replace(original, replacement);
+        assert.notEqual(candidate, body, original);
+        cases.push({label: key + ' / ' + replacement, body: candidate, expected: false});
+      }
+      cases.push({label: key + ' / comment only', body: body + '\n# changed', expected: false});
+    }
     // Exercised by the same parser as the catalog, with only the planted statement changed.
     for (const plant of ['Remove-Item x', 'Out-File x', 'Get-Date > x', 'Get-Process', '& $service',
       'iex "x"', 'whoami.exe', '[IO.File]::Delete("x")', '$env:Path = "x"', '$service.Status = "x"']) {

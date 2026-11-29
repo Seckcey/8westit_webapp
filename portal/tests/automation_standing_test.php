@@ -47,6 +47,12 @@ wa_check(automation_standing_covers_script($memoryScript,$medium,$catalog)
     && !automation_standing_covers_script($memoryScript,$low,$catalog)
     && !automation_standing_covers_script(['body'=>$memoryScript['body'].' '] + $memoryScript,$medium,$catalog),
     'memory requires the current exact built-in and medium standing coverage');
+$cpuScript=standing_test_script($catalog['maint_cpu_helper_restart']);
+wa_check(automation_standing_covers_script($cpuScript,$medium,$catalog)
+    && !automation_standing_covers_script($cpuScript,$low,$catalog)
+    && !automation_standing_covers_script(['body'=>$cpuScript['body'].' '] + $cpuScript,$medium,$catalog)
+    && !automation_standing_covers_script(['body'=>$memoryScript['body']] + $cpuScript,$medium,$catalog),
+    'only the separately pinned CPU helper qualifies at medium');
 foreach ([
     'edited body' => ['body' => $script['body'] . "\n# fixture"],
     'wrong risk on row' => ['risk_level' => 'low'],
@@ -97,6 +103,12 @@ $whole['v2_policy']['match_instance']=null;
 wa_check(strlen($wholeFp)===64 && automation_approval_automation_fingerprint($whole,$fingerprint)===$wholeFp
     && self_healing_v2_policy_validate($whole['v2_policy'])['policy']['match_instance']==='',
     'device-wide approvals canonically fingerprint the literal empty instance');
+$whole['match_rule']='cpu';
+$whole['v2_policy']=array_replace($whole['v2_policy'],['match_rule_key'=>'cpu','match_metric_key'=>'cpu','match_instance'=>'']);
+$cpuFp=automation_approval_automation_fingerprint($whole,$fingerprint);
+$whole['v2_policy']['match_instance']=null;
+wa_check(strlen($cpuFp)===64 && $cpuFp!==$wholeFp && automation_approval_automation_fingerprint($whole,$fingerprint)===$cpuFp,
+    'CPU and memory approvals retain distinct fingerprints for the same canonical empty instance');
 $restored = ['version' => 8] + $script;
 wa_check(automation_standing_covers_script($restored, $medium, $catalog), 'an exact copy at a later local version is covered');
 wa_check(!automation_standing_covers_script(['body' => $script['body'] . ' '] + $restored, $medium, $catalog), 'one changed byte in the same later version excludes it');

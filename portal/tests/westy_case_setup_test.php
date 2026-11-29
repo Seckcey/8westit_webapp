@@ -270,6 +270,21 @@ $ticket = westy_workflow_reconcile($p, $session(), static function (string $body
 });
 wa_check($ticket['remote_state'] === 'needs_human' && $ticket['pending_payload'] === null,
     'the ordinary ticket workflow receives the technician handoff');
+$reset();
+$setRule('cpu');
+$p->exec("UPDATE alerts SET metric_key='mem',instance=''");
+wa_check(!$tick() && !$ledger() && $session()['status']==='active'
+    && $lines()[0]['summary']==='This fix requires a workstation with a whole-computer CPU alert.',
+    'a CPU case cannot use a memory metric');
+$reset();
+$setRule('cpu');
+$p->exec("UPDATE alerts SET metric_key='cpu',instance=''");
+$p->exec('UPDATE westy_automatic_intake SET stopped=1');
+wa_check(!$tick() && $session()['status']==='active' && !$lines(),'intake Stop precedes CPU setup');
+$p->exec('UPDATE westy_automatic_intake SET stopped=0');
+wa_check($step() && $session()['status']==='error' && !$tick() && !$ledger() && count($lines())===1
+    && str_contains($lines()[0]['summary'],'A technician must review this alert.'),
+    'missing storage hands off a CPU case once without settings changes');
 foreach (['off','propose'] as $level) {
     $reset();
     $p->prepare('UPDATE client_autonomy_policies SET level_c1=? WHERE client_id=10')->execute([$level]);

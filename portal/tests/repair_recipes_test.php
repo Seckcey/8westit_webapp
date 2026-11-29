@@ -25,6 +25,16 @@ rr_check(westy_repair_sample_healthy($memory,'none',100) && !westy_repair_sample
     && !westy_repair_original_threshold_clear($memory,98,'gt',97), 'valid memory percentage below the original incident threshold');
 $settings['westy_repairs']['recipes']['maint_memory_helper_restart']=true;
 rr_check(!westy_repair_recipe_enabled($memory), 'legacy settings cannot grant a memory repair');
+$cpu=westy_repair_recipe('cpu');
+rr_check($cpu!==null && $cpu['value_kind']==='cpu_pct' && $cpu['service_code']==='cpu_helper_restart','whole-computer CPU recipe');
+rr_check(westy_repair_sample_healthy($cpu,'none',0) && westy_repair_sample_healthy($cpu,'none',100)
+    && !westy_repair_sample_healthy($cpu,'none',-1) && !westy_repair_sample_healthy($cpu,'none',101)
+    && !westy_repair_sample_healthy($cpu,'warning',91), 'only physically valid clear CPU readings verify');
+rr_check(westy_repair_original_threshold_clear($cpu,97,'gt',97) && !westy_repair_original_threshold_clear($cpu,97.1,'gt',97)
+    && !westy_repair_original_threshold_clear($cpu,97,'gte',97),'CPU verification honors the incident comparison at equality');
+$settings['westy_repairs']['recipes']['maint_cpu_helper_restart']=true;
+rr_check(!westy_repair_recipe_enabled($cpu) && !westy_repair_recipe_enabled($cpu,new PDO('sqlite::memory:')),
+    'neither legacy settings nor missing whole-computer storage grant a CPU repair');
 rr_check(!westy_repair_sample_healthy($disk,'none',101),'invalid percentage refused');
 rr_check(!westy_repair_sample_healthy($defender,'none',8),'relaxed Defender policy cannot certify old signatures');
 rr_check(!westy_repair_original_threshold_clear($disk,96,'gt',95),'relaxed disk policy cannot erase original threshold');

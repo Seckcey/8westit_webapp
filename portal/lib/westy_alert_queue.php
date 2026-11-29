@@ -501,9 +501,9 @@ function westy_queue_service_observation_matches(PDO $pdo,array $item,array $r,a
 {
     $sid=(int)$r['session_id'];
     $recipe=westy_repair_recipe($item['rule_key']);
-    $memory = mp_catalog_memory_helper($item['rule_key'], $job['payload']);
+    $deviceWide = mp_catalog_device_wide_helper($item['rule_key'], $job['payload']);
     if (($recipe['value_kind'] ?? null) !== 'service' && !mp_catalog_window_restart($item['rule_key'], $job['payload'])
-        && !$memory && !mp_catalog_data_drive_cleanup($item['rule_key'], $job['payload'])) return false;
+        && !$deviceWide && !mp_catalog_data_drive_cleanup($item['rule_key'], $job['payload'])) return false;
 
     $w=westy_workflow_for_session($pdo,$sid);
     if (!$w || $w['remote_state'] !== 'working' || $w['pending_payload'] !== null
@@ -511,8 +511,8 @@ function westy_queue_service_observation_matches(PDO $pdo,array $item,array $r,a
         || (int)$w['agent_id'] !== (int)$agent['id'] || (int)$w['agent_id'] !== (int)$item['agent_id']) return false;
     $attempt=westy_repair_current_attempt($pdo,$w,true);
     if (!$attempt || (int)$attempt['automation_run_id'] !== $run || !in_array($attempt['state'],['dispatched','observing'],true)) return false;
-    $identity = $memory
-        ? "BINARY a.metric_key='mem' AND LENGTH(COALESCE(a.instance,''))=0 AND LENGTH(o.trigger_instance)=0"
+    $identity = $deviceWide
+        ? "BINARY a.metric_key=BINARY a.rule_key AND LENGTH(COALESCE(a.instance,''))=0 AND LENGTH(o.trigger_instance)=0"
         : "BINARY o.trigger_instance=BINARY a.instance AND BINARY a.rule_key=BINARY CONCAT(a.metric_key,':',a.instance)";
     $fix=tenant_query($pdo,"SELECT j.payload,ex.script_sha256 FROM automation_runs ar
         JOIN jobs j ON j.id=ar.job_id AND j.agent_id=ar.agent_id

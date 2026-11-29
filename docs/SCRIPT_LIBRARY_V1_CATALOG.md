@@ -21,7 +21,7 @@ publish/import/upgrade gates are live, while the Community shelf starts at zero 
 
 ## What this is
 
-The catalog defines **61 common operational scripts** in `portal/lib/script_catalog.php`.
+The catalog defines **62 common operational scripts** in `portal/lib/script_catalog.php`.
 Administrators can import them from the catalog page in Scripts and fixes
 (`portal/public/script_catalog.php`). Westy can also import the reviewed script for an eligible
 repair during case setup. Each import creates or updates a copy owned by the importing tenant and records the built-in
@@ -34,7 +34,7 @@ imported name's prefix, which groups the library list naturally):
 
 | Category | Prefix | Count | Character |
 |---|---|---|---|
-| Maintenance & cleanup | `Maintenance — ` | 17 | temp, caches, queues, per-drive Recycle Bin cleanup and Windows helper memory recovery |
+| Maintenance & cleanup | `Maintenance — ` | 18 | temp, caches, queues, per-drive Recycle Bin cleanup and Windows helper memory and CPU recovery |
 | Diagnostics & info | `Diagnostics — `, `Check — ` | 19 | **read-only** health/space/network/event/SMART/inventory reports and scheduled checks |
 | Remediation & repair | `Repair — `, `Undo — ` | 17 | Spooler repair and undo, Windows Audio, Windows Search, network stack, SFC/DISM, WMI, BITS, search index, … |
 | Security & compliance | `Security — ` | 8 | Defender, firewall, BitLocker, local-admin/stale-account audits |
@@ -68,10 +68,10 @@ The seven net-new entries are deliberately bounded:
 every 15 minutes to report the number of old jobs currently in Error or Deleting. It ignores paused,
 offline, out-of-paper and user-intervention jobs. Its single output is a count from 0 to 9999.
 
-Fourteen canonical entries carry the strict `self_heal` profile. They cover Recycle Bin cleanup on drives D: through H:, system temp cleanup
+Fifteen canonical entries carry the strict `self_heal` profile. They cover Recycle Bin cleanup on drives D: through H:, system temp cleanup
 (`disk_pct:C:` and `disk_free_gb:C:`), Print Spooler recovery, Defender signatures, stuck print jobs
 (`custom_print_jobs_stuck:Spooler`), Windows Audio, Windows Search, component cleanup, overdue computer
-restart and Windows helper memory recovery.
+restart and Windows helper memory and CPU recovery.
 
 **Maintenance — Windows helper memory recovery** (`maint_memory_helper_restart`) is a medium-risk fix for
 a whole-computer memory alert on a Windows workstation. The script compares the working set of each
@@ -82,6 +82,16 @@ The script waits up to 120 seconds for the restart and confirmation that Windows
 If `Restart-Service` hangs, the Windows agent's five-minute PowerShell job timeout is the outer limit.
 The report contains memory totals, fixed categories and the selected action. Search and management
 queries may pause briefly during recovery.
+
+**Maintenance — Windows helper CPU recovery** (`maint_cpu_helper_restart`) is a medium-risk fix for
+a workstation's whole-computer `cpu` alert. It measures each process's CPU time over 10 seconds
+across all logical processors. It selects the busiest single listed helper using its image name and
+exact Windows path. That process must account for at least 25% of total CPU both in the first window
+and on a fresh five-second check. The script can end one WMI or compatibility helper process or
+restart the running Windows Search service that owns the selected SearchIndexer process.
+Search or management queries may pause briefly. The restart worker has a 120-second deadline.
+The recorded prestate contains the processor count, busiest process category, listed helper, integer
+CPU share, planned action and reason. [Case setup and verification](SELF_HEALING_V2_SLICE1.md#windows-helper-cpu-recovery)
 
 **Repair — Start Windows Audio** (`fix_restart_audiosrv`) and **Repair — Start Windows Search**
 (`fix_restart_wsearch`) each name one service. Both are medium-risk PowerShell scripts. They act only
@@ -161,8 +171,8 @@ An imported script is inert library content:
 
 ## Tests
 
-- `portal/tests/script_catalog_test.php` covers the 61-entry catalog and its category counts, the seven original Slice 1
-  keys, fourteen strict profiles, exact trigger identities, canonical-row fail-closed lookup,
+- `portal/tests/script_catalog_test.php` covers the 62-entry catalog and its category counts, the seven original Slice 1
+  keys, fifteen strict profiles, exact trigger identities, canonical-row fail-closed lookup,
   staging/reparse/InstallerCache protections, prefixes, PS5.1/non-interactive bounds,
   fingerprint/status/plan semantics, and the full import path against a throwaway in-memory SQLite
   (create/update/idempotence, NULL-shared copy-on-import, atomic rollback, provenance, AI-conflict

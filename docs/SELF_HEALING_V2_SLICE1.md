@@ -25,9 +25,9 @@ zero as proof that the problem was fixed. It adds:
 - a seven-state outcome lifecycle; and
 - a passive verifier that converges outcomes even when the dispatch master switch is off.
 
-The built-in library contains 61 scripts. Fourteen have v2 profiles for low-disk temp cleanup,
+The built-in library contains 62 scripts. Fifteen have v2 profiles for low-disk temp cleanup,
 Print Spooler recovery, Defender signature update, print queue clear, Windows Audio, Windows Search,
-overdue computer restart, component cleanup, Windows helper memory recovery and Recycle Bin cleanup on drives D: through H:.
+overdue computer restart, component cleanup, Windows helper memory and CPU recovery and Recycle Bin cleanup on drives D: through H:.
 BITS and Windows Update repair scripts remain available for manual, diagnosis-led use, but an idle stopped
 state alone is normal for those Manual/Trigger Start services and is not a self-healing signal. The catalog also
 includes one undo for a failed Spooler repair. There are 46 further entries for manual or scheduled use.
@@ -58,9 +58,37 @@ themselves. If the Search restart fails or the action is unknown, the technician
 
 The `2026-11-29_self_heal_device_wide_trigger.sql` migration updates the trigger checks on the policy
 and run-outcome tables. Each permits an empty instance only for the exact whole-computer `mem` or `cpu`
-identity. The catalog supplies a memory recipe only. Until both checks are installed and enforced,
-an eligible memory case records the reason and hands the ticket to a technician. The migration copies each table in turn and can
+identity. The two metrics have separate recipes and approval fingerprints. Until both checks are installed and enforced,
+an eligible case for either metric records the reason and hands the ticket to a technician. The migration copies each table in turn and can
 resume after an interruption. Allow space for the run history and a period when writes to it must wait.
+
+## Windows helper CPU recovery
+
+An eligible `cpu` alert on an Auto client's workstation can open a C1 repair. Setup requires the
+existing whole-computer migration, the low-risk actions capability and medium-risk standing coverage.
+The case imports `maint_cpu_helper_restart`, creates the client fix Off and enables it in a separate
+audited step. Reservation and delivery recheck authority and workstation eligibility.
+
+The script checks Windows product type first and reads the logical processor count. A server reports
+`not_workstation` without sampling processes. An invalid processor count ends the run with a measurement
+failure. On a workstation, the script measures CPU time for processes present under the same PID
+and start time in two samples taken 10 seconds apart. It divides each process's CPU time by the
+actual elapsed time and the number of logical processors. The eligible images are `WmiPrvSE.exe`
+under `System32\wbem` or `SysWOW64\wbem`,
+and `SearchIndexer.exe` or `CompatTelRunner.exe` under `System32`, all beneath the Windows directory.
+An unreadable path or a same-named program elsewhere is classified as an ordinary program. If the
+two-sample inventory takes more than a minute, the script discards the partial measurement.
+
+The busiest listed helper must use at least 25% of total CPU. After recording the prestate, the
+script checks the held process identity and a fresh five-second sample. It can end that one WMI or
+compatibility process, or restart `WSearch` if the running, enabled service still owns the Search
+process. On a restart timeout, it ends its own worker and reports that Windows Search needs checking.
+The technician receives fixed categories, counts and sentences. The recipe declares no rollback.
+
+The fix allows three runs per day with a 60-minute cooldown. Closing the alert alone produces no
+billing line. Recovery needs 15 minutes of healthy CPU readings that also clear the original alert
+threshold, with gaps of at most 120 seconds. A verified healed run records `service:cpu_helper_restart`
+once in the case log, including when the log is synced again.
 
 ## Allowlisted service start (Windows Audio, Windows Search)
 
