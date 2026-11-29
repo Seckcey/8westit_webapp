@@ -157,6 +157,8 @@ $resetS1();$caps=westy_policy_read($p);$caps['capabilities']['automatic_updates'
 $q=$startS1();$stage=westy_adaptive_stage('install_updates',3600,'Synthetic scan',[['id'=>'12345678-1234-1234-1234-123456789abc','revision'=>1,'type'=>'Driver']]);
 [$job]=$issueS1($q,true,$stage);$claim=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'];$request=$identity($claim);
 $system(3,'terminal_start',$request+['approved'=>false]);
+$firstFrame=$request+['state'=>'running','sequence'=>0,'input_sequence'=>0,'exit_code'=>null,'stdout'=>'','stderr'=>'','duration_ms'=>0,'truncated'=>false];
+check($system(3,'terminal_progress',$request+['progress'=>$firstFrame])['state']==='running','T4 install receives its execution lease before the queue Stop');
 if($deferredCancel)$p->exec("CREATE TRIGGER s1_late_cancel_failure BEFORE UPDATE ON jobs FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Synthetic delayed cancellation'");
 westy_queue_control($p,$q['id'],1,'admin','stop');
 check(endpoint_shell_alert_for_job($p,3,$job)['state']===($deferredCancel?'running':'unknown')&&queue_item($q)['status']==='draining','T4 running install held for human review despite delayed cancellation');

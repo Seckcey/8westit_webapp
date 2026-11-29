@@ -256,7 +256,24 @@ foreach(['failed','unknown'] as $prerequisiteOutcome){
 }
 
 // Direct staff alert workflows use the same driver/receipt/ticket with automatic queues off.
-foreach(['explicit_unknown','native_expiry'] as $receiptKind){
+$expireInstallLeases=static function(int $job)use($p):void{
+    tenant_query($p,'UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 HOUR WHERE tenant_id=? AND agent_id=? AND job_id=?',[1,3,$job]);
+    tenant_query($p,'UPDATE endpoint_shell_actions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 HOUR WHERE tenant_id=? AND agent_id=? AND job_id=?',[1,3,$job]);
+};
+$settleSilentInstall=static function(int $job)use($p):void{
+    desktop_transaction($p,static function()use($p,$job):void{
+        desktop_agent($p,1,3);$row=endpoint_shell_alert_for_job($p,3,$job,true);
+        check($row['state']==='running'&&$row['terminal_progress_json']===null,'install lease lapses after Start and before the first frame');
+        endpoint_shell_expire($p,$row);
+    });
+    $row=endpoint_shell_alert_for_job($p,3,$job);
+    $events=tenant_query($p,"SELECT details_json FROM desktop_interactive_events WHERE tenant_id=? AND agent_id=? AND action_id=? AND event='terminal_start_unacknowledged'",
+        [1,3,$row['action_id']])->fetchAll(PDO::FETCH_COLUMN);
+    check($row['state']==='cancelled'&&$row['result_json']===null&&$row['terminal_progress_json']===null&&count($events)===1
+        &&json_decode($events[0],true,16,JSON_THROW_ON_ERROR)['outcome']==='not started'&&repair_execution_not_started($p,3,$job),
+        'zero-frame install settles once as not_started and retains empty result and progress');
+};
+foreach(['explicit_unknown','native_expiry','retry_expiry'] as $receiptKind){
     $resetV2();$setStaffGuard(null);$messages=[];
     $policy=westy_policy_defaults();$policy['automatic_updates']=true;westy_policy_save($p,1,1,$policy);
     $GLOBALS['CONFIG']['ai']['rate_limit']=1000000;$GLOBALS['CONFIG']['westy_queue']['enabled']=false;
@@ -276,23 +293,60 @@ foreach(['explicit_unknown','native_expiry'] as $receiptKind){
     $adaptiveComplete($next('assess'),$adaptiveFacts('assess',true));
     $claim=$next('install_updates');$grant=json_decode($claim['payload_json'],true);$identity=['action_id'=>$grant['action_id'],'fingerprint'=>$claim['fingerprint']];
     $system(3,'terminal_start',$identity+['approved'=>false]);
-    $installJob=(int)$p->query('SELECT id FROM jobs ORDER BY id DESC LIMIT 1')->fetchColumn();
+    $installJob=(int)tenant_query($p,'SELECT job_id FROM endpoint_shell_actions WHERE tenant_id=? AND agent_id=? AND staff_session_id=? AND action_id=?',
+        [1,3,$sid,$identity['action_id']])->fetchColumn();
+    $retained=static fn():array=>[
+        tenant_query($p,'SELECT j.* FROM repair_executions r JOIN jobs j ON j.id=r.job_id AND j.agent_id=r.agent_id
+            WHERE r.tenant_id=? AND r.agent_id=? AND r.job_id=?',[1,3,$installJob])->fetch(),
+        tenant_query($p,'SELECT * FROM repair_executions WHERE tenant_id=? AND agent_id=? AND job_id=?',[1,3,$installJob])->fetch(),
+        endpoint_shell_alert_for_job($p,3,$installJob)];
     if($receiptKind==='explicit_unknown')$system(3,'terminal_progress',$identity+['progress'=>$identity+['state'=>'unknown','sequence'=>1,'input_sequence'=>0,
         'exit_code'=>null,'stdout'=>'Synthetic update lost contact; outcome unknown.','stderr'=>'','duration_ms'=>20,'truncated'=>false]]);
-    $p->exec('UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 HOUR WHERE job_id='.$installJob);
-    $p->exec('UPDATE endpoint_shell_actions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 HOUR WHERE job_id='.$installJob);
-    if($receiptKind==='native_expiry')desktop_transaction($p,static function()use($p,$installJob):void{
-        endpoint_shell_expire($p,endpoint_shell_alert_for_job($p,3,$installJob,true));
-    });
+    $expireInstallLeases($installJob);
+    if($receiptKind!=='explicit_unknown'){
+        // TerminalExecution.cs:58-62,83 requires the first frame's running reply before PowerShell starts.
+        $settleSilentInstall($installJob);$settledInstall=$retained();
+        $retry=$next('install_updates');$retryGrant=json_decode($retry['payload_json'],true,32,JSON_THROW_ON_ERROR);
+        $installs=static fn():array=>tenant_query($p,"SELECT a.action_id,p.job_id,p.terminal_review_json FROM endpoint_shell_actions a
+            JOIN westy_diag_probes p ON p.session_id=a.staff_session_id AND p.job_id=a.job_id AND p.script_sha256=a.script_sha256
+            WHERE a.tenant_id=? AND a.agent_id=? AND a.staff_session_id=? AND JSON_UNQUOTE(JSON_EXTRACT(p.terminal_review_json,'$.stage.name'))='install_updates'
+            ORDER BY p.seq",[1,3,$sid])->fetchAll(PDO::FETCH_ASSOC);
+        $attempts=$installs();
+        check(count($attempts)===2&&$attempts[0]['action_id']===$identity['action_id']&&(int)$attempts[0]['job_id']===$installJob
+            &&$attempts[1]['action_id']===$retryGrant['action_id']&&$retryGrant['action_id']!==$identity['action_id']&&(int)$attempts[1]['job_id']!==$installJob
+            &&$grant['command']===$retryGrant['command']&&westy_adaptive_saved_stage($attempts[0])!==null
+            &&westy_adaptive_saved_stage($attempts[0])===westy_adaptive_saved_stage($attempts[1]),
+            'the direct driver reserves the same reviewed install and command with a fresh action and job');
+        $retryJob=(int)$attempts[1]['job_id'];$owner=['action_id'=>$retryGrant['action_id'],'fingerprint'=>$retry['fingerprint']];
+        check($system(3,'terminal_start',$owner+['approved'=>false])['state']==='running','the replacement install receives its own Start acknowledgement');
+        if($receiptKind==='retry_expiry'){
+            $expireInstallLeases($retryJob);$settleSilentInstall($retryJob);$poll();$poll();
+            $closed=tenant_query($p,"SELECT COUNT(*) FROM westy_diag_sessions s JOIN audit_log l ON l.tenant_id=s.tenant_id AND l.agent_id=s.agent_id
+                WHERE s.tenant_id=? AND s.agent_id=? AND s.id=? AND l.action='westy_session_closed' AND l.detail=?",
+                [1,3,$sid,'session='.$sid.' cause=escalation:start_failed'])->fetchColumn();
+            check((int)$closed===1&&westy_diag_session_get($p,1,$sid)['status']==='error'&&westy_workflow_for_session($p,$sid)['remote_state']==='needs_human'
+                &&westy_diag_probe_count($p,$sid)===3&&count($installs())===2&&$retained()===$settledInstall,
+                'a second zero-frame install escalates the same ticket with escalation:start_failed and dispatches no third install');
+            unset($GLOBALS['queue_handoff_receiver']);continue;
+        }
+        $frame=$owner+['state'=>'running','sequence'=>0,'input_sequence'=>0,'exit_code'=>null,'stdout'=>'','stderr'=>'','duration_ms'=>0,'truncated'=>false];
+        check($system(3,'terminal_progress',$owner+['progress'=>$frame])['state']==='running','the retry records a first frame before executing');
+        $result=['schema'=>1,'stage'=>'install_updates','observed_at'=>gmdate('c'),'state'=>'complete','reboot_pending'=>false,
+            'results'=>[$adaptiveDriver+['state'=>'installed','download_code'=>2,'install_code'=>2,'hresult'=>0,'reboot_required'=>false]]];
+        $frame=array_replace($frame,['state'=>'completed','sequence'=>1,'exit_code'=>0,'stdout'=>json_encode($result,JSON_THROW_ON_ERROR),'duration_ms'=>20]);
+        $completed=$system(3,'terminal_progress',$owner+['progress'=>$frame]);$retryRow=endpoint_shell_alert_for_job($p,3,$retryJob);
+        check($completed['state']==='completed'&&$retryRow['state']==='completed'&&json_decode($retryRow['result_json'],true,16,JSON_THROW_ON_ERROR)['stdout']===$frame['stdout'],
+            'the acknowledged install retry records its own final result');
+    }
     $adaptiveComplete($next('recheck_updates'),$adaptiveFacts('recheck_updates',true));
     foreach([['Restart-Service -Name SyntheticService','SyntheticService repair completed.'],
         [$s0ServiceCheck,'SyntheticService=Running; fresh original symptom check.']] as [$script,$output]){
         $propose($script);$poll();if(str_starts_with($script,'Restart-Service'))s0_fixture_approve_pending($p,$sid);$finishLearning($system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'],$output);
     }
     $p->exec("UPDATE westy_diag_sessions SET created_at=UTC_TIMESTAMP()-INTERVAL 2 MINUTE WHERE id=$sid");
-    $p->exec("UPDATE jobs SET finished_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE id IN (SELECT job_id FROM westy_diag_probes WHERE session_id=$sid)");
-    $retained=static fn():array=>[$p->query('SELECT * FROM jobs WHERE id='.$installJob)->fetch(),$p->query('SELECT * FROM repair_executions WHERE job_id='.$installJob)->fetch(),
-        $p->query('SELECT * FROM endpoint_shell_actions WHERE job_id='.$installJob)->fetch()];$before=$retained();
+    tenant_query($p,'UPDATE jobs j JOIN westy_diag_probes p ON p.job_id=j.id JOIN westy_diag_sessions s ON s.id=p.session_id AND s.agent_id=j.agent_id
+        SET j.finished_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE s.tenant_id=? AND s.id=? AND j.id<>?',[1,$sid,$receiptKind==='native_expiry'?$installJob:0]);
+    $before=$retained();
     check($receiptKind!=='native_expiry'||($before[2]['result_json']===null&&$before[2]['terminal_progress_json']===null),'native expiry control has no invented final result or progress frame');
     $GLOBALS['queue_provider_reply']=['ok'=>true,'data'=>['hypothesis'=>'','explanation'=>'','probe_script'=>null,'done'=>true,
         'report'=>'Original service repair verified. Update installation remains unresolved: '.$receiptKind]];$poll();
@@ -306,6 +360,8 @@ foreach(['explicit_unknown','native_expiry'] as $receiptKind){
     check(count(array_filter($messages,static fn(array $m):bool=>$m['action']==='resolve'&&str_contains($m['summary'],'unresolved')))===1,
         'direct staff '.$receiptKind.' resolution keeps the update uncertainty visible');
     check($retained()===$before,'direct staff recovery retains every '.$receiptKind.' update history byte');
+    if($receiptKind==='native_expiry')check($before===$settledInstall&&count($installs())===2,
+        'recheck and recovery preserve the expired install byte-for-byte and never replay the acknowledged update');
     unset($GLOBALS['queue_handoff_receiver']);
 }
 
