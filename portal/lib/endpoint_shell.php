@@ -44,7 +44,7 @@ function endpoint_shell_receipt(array $row): array
 }
 function endpoint_shell_expire(PDO $pdo,array $row): array
 {
-    if(is_string($row['terminal_json']??null)&&!empty($row['job_id'])&&in_array($row['state'],['queued','claimed'],true)){
+    if(is_string($row['terminal_json']??null)&&!empty($row['job_id'])){
         require_once __DIR__.'/endpoint_terminal_policy.php';
         if(endpoint_terminal_pending_start_expired($row,time()))
             return endpoint_shell_terminate($pdo,$row,'cancelled','terminal_start_unacknowledged',['outcome'=>'not started']);
@@ -59,7 +59,8 @@ function endpoint_shell_terminate(PDO $pdo,array $row,string $state,string $even
 {
     if(!in_array($state,['cancelled','refused','unknown'],true))throw new LogicException('Invalid shell termination');
     if(!empty($row['job_id'])){
-        require_once __DIR__.'/endpoint_shell_alert.php';endpoint_shell_alert_settle($pdo,array_replace($row,['state'=>$state]));
+        require_once __DIR__.'/endpoint_shell_alert.php';
+        endpoint_shell_alert_settle($pdo,array_replace($row,['state'=>$state]),null,$event==='terminal_start_unacknowledged');
     }
     tenant_query($pdo,'UPDATE endpoint_shell_actions SET state=?,finished_at=UTC_TIMESTAMP(),payload_id=NULL WHERE tenant_id=? AND action_id=?',[$state,$row['tenant_id'],$row['action_id']]);
     try{desktop_transient_forget($row['payload_id']);}catch(Throwable){}

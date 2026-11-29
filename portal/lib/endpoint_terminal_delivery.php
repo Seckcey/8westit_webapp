@@ -141,6 +141,7 @@ function endpoint_terminal_delivery_allocate(PDO $pdo,array $agent,string $id,bo
     foreach($rows as $row){
         $row=endpoint_shell_expire($pdo,$row);$meta=endpoint_terminal_metadata($row);
         if($row['state']!=='queued'||isset($meta['delivery']))continue;
+        if(!endpoint_terminal_ownership($pdo,$row,$meta))continue;
         try{endpoint_terminal_authority($pdo,$row);}
         catch(DesktopRefused|CustomerPortalRefused){endpoint_shell_terminate($pdo,$row,'refused','terminal_authority_lost');continue;}
         require_once __DIR__.'/westy_cleanup_stop.php';
@@ -183,6 +184,7 @@ function endpoint_terminal_delivery_retained(PDO $pdo,array $row,string $id):arr
     $reply=static fn(array $value):array=>endpoint_terminal_delivery_reply($value,$row,$id);
     if($row['state']!=='claimed'||$row['terminal_dispatched_at']!==null)
         return $reply(['ok'=>true,'state'=>$row['state']]);
+    if(!endpoint_terminal_ownership($pdo,$row,$meta))return $reply(['ok'=>true,'state'=>'idle']);
     try{endpoint_terminal_authority($pdo,$row);}
     catch(DesktopRefused|CustomerPortalRefused){
         endpoint_shell_terminate($pdo,$row,'refused','terminal_authority_lost');

@@ -122,6 +122,43 @@ check($reason==='westy_stopped','T8b direct native reserve sees L1 Stop');
 check(denied(static fn()=>$system(3,'terminal_start',$identity($claim)+['approved'=>false])),'T8b actual native start refuses L1 Stop');
 check($p->query('SELECT delivered_at FROM repair_executions WHERE job_id='.$job)->fetchColumn()===null,'T8b no native delivery');
 
+foreach(['queued','claimed','lease','legacy_stop','frame'] as $phase){
+    $resetS3();$q=$startS1();[$job,$session]=$issueS1($q);$native=endpoint_shell_alert_for_job($p,3,$job);
+    if($phase!=='queued')$owner=$identity($system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal']);
+    if(in_array($phase,['lease','legacy_stop','frame'],true))$system(3,'terminal_start',$owner+['approved'=>false]);
+    if($phase==='frame')$system(3,'terminal_progress',$owner+['progress'=>$owner+['state'=>'running','sequence'=>0,'input_sequence'=>0,
+        'exit_code'=>null,'stdout'=>'','stderr'=>'','duration_ms'=>0,'truncated'=>false]]);
+    if($phase==='legacy_stop')$system(3,'terminal_stop',$owner);
+    else{
+        $deadline=$phase==='claimed'?'claimed_at':'expires_at';
+        tenant_query($p,"UPDATE endpoint_shell_actions SET $deadline=UTC_TIMESTAMP()-INTERVAL 21 SECOND WHERE tenant_id=? AND action_id=?",[1,$native['action_id']]);
+        endpoint_shell_prune($p,1,20);
+    }
+    $history=tenant_query($p,"SELECT phase,outcome FROM ai_actions WHERE tenant_id=? AND job_id=? AND action='execution' ORDER BY id",[1,$job])->fetchAll(PDO::FETCH_KEY_PAIR);
+    check(($history['settled']??null)===($phase==='frame'?'unknown':'not_started')&&!array_key_exists('refused',$history)
+        &&array_key_exists('delivered',$history)===in_array($phase,['lease','legacy_stop','frame'],true),'immutable delivery and truthful settlement for '.$phase);
+    check(endpoint_shell_alert_for_job($p,3,$job)['state']===($phase==='frame'?'unknown':'cancelled'),'native disposition for '.$phase);
+    check(repair_execution_not_started($p,3,$job)===($phase!=='frame'),'a bound settlement releases only actual no-start work for '.$phase);
+    if(!in_array($phase,['claimed','lease','legacy_stop'],true))continue;
+    $sid=(int)$session['id'];$uid=(int)$session['user_id'];
+    $GLOBALS['queue_provider_reply']=['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'Fresh review of the exact synthetic check.']];
+    if($phase==='legacy_stop')$roleStop();
+    if($phase==='claimed')westy_queue_tick($p);else diag_poll_step($p,1,$uid,$session,true);
+    $jobs=tenant_query($p,'SELECT r.job_id,j.payload FROM repair_executions r JOIN jobs j ON j.id=r.job_id AND j.agent_id=r.agent_id
+        WHERE r.tenant_id=? AND r.session_id=? ORDER BY r.generation',[1,$sid])->fetchAll(PDO::FETCH_KEY_PAIR);
+    if($phase==='legacy_stop'){check(count($jobs)===1,'a role Stop following no-start prevents the retry');continue;}
+    check(count($jobs)===2&&count(array_unique($jobs))===1,'one new reservation uses exactly the reviewed command after '.$phase);
+    $retryJob=(int)array_key_last($jobs);$retryNative=endpoint_shell_alert_for_job($p,3,$retryJob);
+    tenant_query($p,'UPDATE endpoint_shell_actions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 SECOND WHERE tenant_id=? AND action_id=?',[1,$retryNative['action_id']]);
+    endpoint_shell_prune($p,1,20);diag_poll_step($p,1,$uid,$session,true);
+    check(westy_diag_probe_count($p,$sid,true)===0,'two never-started deliveries consume zero probe attempts');
+    check(tenant_query($p,"SELECT COUNT(*) FROM westy_diag_sessions s JOIN audit_log l ON l.agent_id=s.agent_id AND l.tenant_id=s.tenant_id
+        WHERE s.tenant_id=? AND s.agent_id=? AND s.id=? AND l.action='westy_session_closed' AND l.detail=?",
+        [1,3,$sid,'session='.$sid.' cause=escalation:start_failed'])->fetchColumn()==1
+        &&westy_diag_session_get($p,1,$sid)['status']==='error','second silence closes the case once with start_failed');
+    $closed=westy_workflow_reconcile($p,westy_diag_session_get($p,1,$sid));
+    check($closed['remote_state']==='needs_human'&&$closed['pending_payload']===null,'second silence completes an escalation on the same ticket');
+}
 // T9 REQUIRED. All setup/approvals happen BEFORE the captured range. One automatic case creates
 // every stamped table: native read-only check, then the existing reviewed signatures recipe.
 $resetS3();

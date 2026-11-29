@@ -13,14 +13,20 @@ function endpoint_terminal_start_ms(float $requestAt,float $now):int
     return (int)floor($elapsed*1000);
 }
 
+/** TerminalPeer.cs:228-236 requires the Start acknowledgement. TerminalExecution.cs:58-62,83
+ * requires a running reply to the initial progress frame before launching PowerShell. */
+function endpoint_terminal_no_start_frame(array $row):bool
+{
+    if(empty($row['job_id'])||($row['origin_channel']??null)!=='alert'||!is_string($row['terminal_json']??null)
+        ||!array_key_exists('terminal_progress_json',$row)||$row['terminal_progress_json']!==null)return false;
+    $meta=json_decode($row['terminal_json'],true);
+    return ($meta['authority_kind']??null)==='staff'&&($meta['execution_context']??null)==='system';
+}
+
 function endpoint_terminal_pending_start_expired(array $row,int $now):bool
 {
-    if(empty($row['job_id'])||$row['origin_channel']!=='alert'||!in_array($row['state'],['queued','claimed'],true)
-        ||$row['terminal_dispatched_at']!==null||$row['terminal_progress_json']!==null)return false;
-    $meta=json_decode($row['terminal_json'],true);
-    if(($meta['authority_kind']??null)!=='staff'||($meta['execution_context']??null)!=='system')return false;
-    // TerminalPeer.cs:228-236 requires the start reply. TerminalExecution.cs:60-62 requires a
-    // committed running progress reply before StartProcess at line 83.
+    if(!in_array($row['state'],['queued','claimed','running'],true)||!endpoint_terminal_no_start_frame($row)
+        ||($row['state']==='running')!==($row['terminal_dispatched_at']!==null))return false;
     $expiry=strtotime($row['expires_at'].' UTC');
     if($expiry!==false&&$expiry<=$now)return true;
     if($row['state']!=='claimed'||$row['claimed_at']===null)return false;
@@ -30,6 +36,12 @@ function endpoint_terminal_pending_start_expired(array $row,int $now):bool
 
 function endpoint_terminal_keys(array $value,array $keys):bool
 {return count($value)===count($keys)&&array_diff(array_keys($value),$keys)===[];}
+function endpoint_terminal_ownership_valid(mixed $proof):bool
+{
+    return is_array($proof)&&endpoint_terminal_keys($proof,['workflow_id','remote_version','verified_unix'])
+        &&is_string($proof['workflow_id'])&&preg_match('/\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/D',$proof['workflow_id'])===1
+        &&is_int($proof['remote_version'])&&$proof['remote_version']>0&&is_int($proof['verified_unix'])&&$proof['verified_unix']>0;
+}
 /** Server-owned adaptive stage, retained with the exact command review. */
 function endpoint_terminal_staff_stage(mixed $stage):bool
 {

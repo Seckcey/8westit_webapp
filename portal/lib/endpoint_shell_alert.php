@@ -146,7 +146,7 @@ function endpoint_shell_alert_start_scoped(PDO $pdo,array $row):void
     if($q->rowCount()!==1)throw new DesktopRefused('staff_authority_changed');
 }
 /** No synthetic success or reroute on Stop, offline, expiry, decline or ambiguous delivery. */
-function endpoint_shell_alert_settle(PDO $pdo,array $row,?array $result=null):void
+function endpoint_shell_alert_settle(PDO $pdo,array $row,?array $result=null,bool $notStarted=false):void
 {
     require_once __DIR__.'/ai_staff.php';
     if(empty($row['job_id']))return;
@@ -160,8 +160,10 @@ function endpoint_shell_alert_settle(PDO $pdo,array $row,?array $result=null):vo
         return;
     }
     if($r['delivered_at']===null){
-        if($r['refused_at']===null)ai_staff_record_after($pdo,static fn()=>ai_staff_execution_event($pdo,$r,'refused',$row['state']));
+        if(!$notStarted&&$r['refused_at']===null)ai_staff_record_after($pdo,static fn()=>ai_staff_execution_event($pdo,$r,'refused',$row['state']));
         tenant_query($pdo,'UPDATE repair_executions SET refused_at=COALESCE(refused_at,UTC_TIMESTAMP()) WHERE tenant_id=? AND generation=?',[$row['tenant_id'],$row['execution_generation']]);
-    }else ai_staff_record_after($pdo,static fn()=>ai_staff_settle_job($pdo,(int)$row['job_id'],(int)$row['agent_id'],$row['state']));
+    }
+    if($notStarted||$r['delivered_at']!==null)
+        ai_staff_record_after($pdo,static fn()=>ai_staff_settle_job($pdo,(int)$row['job_id'],(int)$row['agent_id'],$notStarted?'not_started':$row['state']));
     $pdo->prepare(script_runs_legacy_sql($pdo, "UPDATE jobs SET status='expired',finished_at=UTC_TIMESTAMP() WHERE id=? AND agent_id=? AND status IN ('queued','running') AND exit_code IS NULL/*script_run_legacy*/"))->execute([$row['job_id'],$row['agent_id']]);
 }

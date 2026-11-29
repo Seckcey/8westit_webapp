@@ -35,7 +35,10 @@ function ai_tenant_context(?int $tenantId = null, ?int $revision = null, string 
         if ($scope === null || $scope < 1 || ($tenantId !== null && $tenantId !== $scope)) return ['status'=>'unavailable'];
         $memo=ai_tenant_context_memo_scope();
         $key=json_encode([$scope,$action,$revision,$role],JSON_THROW_ON_ERROR);
-        if($action==='status'&&isset($memo[$key]))return $memo[$key];
+        if($action==='status'&&isset($memo['id_status'][$key]))return $memo['id_status'][$key];
+        // The terminal handler has finished its live reads. A missing answer cannot cause I/O
+        // while the device or a Stop is locked. The next request gets its own signed answers.
+        if(isset($memo['terminal_workflows']))return ['status'=>'unavailable'];
         $config = cfg('tenant_ai', []);
         $config = is_array($config) ? $config : [];
         if ($role !== null && ($config['internal_local_tenant_key'] ?? null) === (string)$scope) {
@@ -49,10 +52,11 @@ function ai_tenant_context(?int $tenantId = null, ?int $revision = null, string 
         if($memo!==null){
             if(!in_array($answer['status']??null,['active','internal_legacy'],true)){
                 // A changed or unreadable revision also invalidates successful reads earlier in this scope.
-                $memo->exchangeArray(['failures'=>($memo['failures']??0)+1]);
+                unset($memo['id_status'],$memo['approval']);
+                $memo['failures']=($memo['failures']??0)+1;
             }elseif($action==='status'){
-                $memo[$key]=$answer;
-                $memo[json_encode([$scope,'status',$answer['revision'],$role],JSON_THROW_ON_ERROR)]=$answer;
+                $memo['id_status'][$key]=$answer;
+                $memo['id_status'][json_encode([$scope,'status',$answer['revision'],$role],JSON_THROW_ON_ERROR)]=$answer;
             }
         }
         return $answer;
@@ -1237,14 +1241,14 @@ function ai_assistant_approval_state(): array
         // A local decision can change independently of ID. Never reuse approval for different history.
         $tenant=tenant_bound();
         $key=$tenant!==null&&$decisions!==null?'approval:'.$tenant.':'.hash('sha256',serialize($decisions)):null;
-        if($key!==null&&isset($memo[$key]))return $memo[$key];
+        if($key!==null&&isset($memo['approval'][$key]))return $memo['approval'][$key];
         $failures=$memo['failures']??0;
         $fp=ai_assistant_fingerprint(ai_assistant_material(),true);
     }
     $state = ai_assistant_resolve_decisions($decisions, $fp, $activation);
     $result=['state' => $state, 'fingerprint' => $fp,
             'source' => $activation['source'] ?? 'approval_history', 'ai_revision' => $activation['revision'] ?? null];
-    if($memo!==null&&$key!==null&&$state!==MP_APPROVAL_STORAGE&&($memo['failures']??0)===$failures)$memo[$key]=$result;
+    if($memo!==null&&$key!==null&&$state!==MP_APPROVAL_STORAGE&&($memo['failures']??0)===$failures)$memo['approval'][$key]=$result;
     return $result;
 }
 

@@ -148,7 +148,8 @@ function westy_case_log_material(string $kind,string $summary,array $opts): arra
         throw new InvalidArgumentException('case_log_visibility');
     $templates=['claim'=>['detect','An alert came in for this computer and we started looking into it.'],
         'resolve'=>['verify','Monitoring confirmed the problem cleared.'],
-        'escalate'=>['escalate','This needs a technician. We passed it to the team.']];
+        'escalate'=>['escalate','This needs a technician. We passed it to the team.'],
+        'cleared_unverified'=>['escalate',WESTY_WORKFLOW_CLEARED_SUMMARY]];
     $template=$templates[$opts['template']??'']??null;
     $visible=$template!==null && $template[0]===$kind;
     $rule=$opts['recipe_rule']??'';
@@ -329,7 +330,10 @@ function westy_case_log_event(PDO $pdo,array $w,array $request): void
     if ($kind===null || ($request['workflow_key']??null)!==$w['id']) return;
     $opts=['occurred_at'=>$request['occurred_at'],'template'=>$request['action'],
         'evidence_sha256'=>$request['evidence_sha256']??null,'evidence_ref'=>['job'=>isset($request['job_id'])?(int)$request['job_id']:null]];
-    if($kind==='escalate'){
+    if($kind==='escalate'&&$request['summary']===WESTY_WORKFLOW_CLEARED_SUMMARY){
+        // The durable v1 event freezes the server's disposition even if monitoring changes before a retry.
+        $opts['template']='cleared_unverified';$opts['escalation_cause']='escalation:cleared_unverified';
+    }elseif($kind==='escalate'){
         $sid=(int)$w['session_id'];$prefix='session='.$sid.' cause=';
         $detail=tenant_query($pdo,"SELECT (SELECT CASE a.action WHEN 'assistant_diag_abort' THEN 'escalation:stopped'
             WHEN 'westy_queue_unknown' THEN 'escalation:execution_unknown' ELSE a.detail END FROM audit_log a
@@ -412,8 +416,11 @@ function westy_case_log_sync(PDO $pdo,array $w): ?bool
         foreach ($probes as $p) {
             $probeKey='probe:'.$p['id'];
             if (!isset($logged[$probeKey]) && in_array($p['status']??'', ['done','error','expired'],true) && $p['finished_at']!==null) {
-                $actor=empty($p['ai_staff_id'])?['system'=>true]:['ai_staff_id'=>(int)$p['ai_staff_id']];
-                $steps[]=[$p['finished_at'],$probeKey,'probe','',$actor+['evidence_ref'=>['probe'=>(int)$p['id'],'job'=>(int)$p['job_id']]]];
+                if($p['status']==='expired')require_once __DIR__.'/repair_execution.php';
+                if($p['status']!=='expired'||!repair_execution_not_started($pdo,(int)$w['agent_id'],(int)$p['job_id'])){
+                    $actor=empty($p['ai_staff_id'])?['system'=>true]:['ai_staff_id'=>(int)$p['ai_staff_id']];
+                    $steps[]=[$p['finished_at'],$probeKey,'probe','',$actor+['evidence_ref'=>['probe'=>(int)$p['id'],'job'=>(int)$p['job_id']]]];
+                }
             }
             $decisionKey='decision:probe:'.$p['id'];
             if (!isset($logged[$decisionKey]) && !isset($byProbe[(int)$p['id']]) && in_array($p['decision'],['approved','denied'],true) && $p['decided_at']!==null) {

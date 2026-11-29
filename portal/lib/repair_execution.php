@@ -36,11 +36,55 @@ function repair_execution_required(PDO $pdo, ?int $agentId = null): bool
     return tenant_device_has_execution_fence($pdo,$agentId);
 }
 
-/** A real agent result is the release evidence. Expiry, timeout and worker death are not. */
-function repair_execution_unsettled(array $row): bool
+/** A native zero-frame settlement identifies its original tenant, device, job and generation.
+ * The append-only AI ledger survives normal pruning of desktop history. Older installations
+ * can use the original, independently recorded terminal event for the same native receipt. */
+function repair_execution_not_started(PDO $pdo,int $agent,int $job):bool
+{
+    require_once __DIR__.'/westy_stop.php';
+    $tid=tenant_require();
+    try{
+        $r=tenant_query($pdo,"SELECT r.* FROM repair_executions r JOIN jobs j ON j.id=r.job_id AND j.agent_id=r.agent_id
+            WHERE r.tenant_id=? AND r.agent_id=? AND r.job_id=?
+            AND j.status='expired' AND j.exit_code IS NULL",[$tid,$agent,$job])->fetch(PDO::FETCH_ASSOC);
+        if(!$r||($r['owner_kind']??null)!=='westy'||!str_starts_with((string)($r['owner_token']??''),'native:'))return false;
+        if(!empty($r['ai_staff_id'])){
+            try{
+                $settled=tenant_query($pdo,"SELECT outcome FROM ai_actions WHERE tenant_id=? AND agent_id=? AND session_id=? AND job_id=?
+                    AND execution_generation=? AND script_sha256=? AND action='execution' AND phase='settled' ORDER BY id DESC LIMIT 1",
+                    [$tid,$agent,$r['session_id'],$job,$r['generation'],$r['script_sha256']])->fetchColumn();
+                if($settled!==false)return $settled==='not_started';
+            }catch(PDOException $error){if(!westy_stop_missing_table($pdo,$error))throw $error;}
+        }
+        $event=tenant_query($pdo,"SELECT e.details_json FROM endpoint_shell_actions a JOIN desktop_interactive_events e
+            ON e.tenant_id=a.tenant_id AND e.agent_id=a.agent_id AND e.action_id=a.action_id AND e.event='terminal_start_unacknowledged'
+            WHERE a.tenant_id=? AND a.agent_id=? AND a.job_id=? AND a.execution_generation=? AND a.staff_session_id=?
+            AND a.state='cancelled' AND a.origin_channel='alert' AND a.script_sha256=? LIMIT 1",
+            [$tid,$agent,$job,$r['generation'],$r['session_id'],$r['script_sha256']])->fetchColumn();
+        $detail=$event===false?null:json_decode($event,true);
+        return ($detail['outcome']??null)==='not started'&&($detail['state']??null)==='cancelled'
+            &&($detail['job_id']??null)===$job&&($detail['generation']??null)===(string)$r['generation'];
+    }catch(PDOException $error){if(!westy_stop_missing_table($pdo,$error))throw $error;return false;}
+}
+
+/** A real agent result or a conclusive no-start settlement releases the device. */
+function repair_execution_unsettled(array $row,?PDO $pdo=null): bool
 {
     if (!empty($row['refused_at']) && empty($row['delivered_at'])) return false;
+    if($pdo!==null&&($row['status']??null)==='expired'&&($row['owner_kind']??null)==='westy'
+        &&repair_execution_not_started($pdo,(int)$row['agent_id'],(int)$row['job_id']))return false;
     return !in_array($row['status'] ?? '', ['done','error'], true) || $row['exit_code'] === null;
+}
+
+/** Probe ids, rather than script hashes: two separately requested identical checks are distinct. */
+function repair_execution_not_started_probes(PDO $pdo,int $sid):array
+{
+    $rows=tenant_query($pdo,"SELECT p.id,p.job_id,s.agent_id FROM westy_diag_sessions s JOIN westy_diag_probes p ON p.session_id=s.id
+        JOIN jobs j ON j.agent_id=s.agent_id AND j.id=p.job_id WHERE s.tenant_id=? AND s.id=? AND j.status='expired'
+        AND j.exit_code IS NULL AND p.decision IN ('auto','approved')",[tenant_require(),$sid])->fetchAll(PDO::FETCH_ASSOC);
+    $ids=[];
+    foreach($rows as $p)if(repair_execution_not_started($pdo,(int)$p['agent_id'],(int)$p['job_id']))$ids[]=(int)$p['id'];
+    return $ids;
 }
 
 /** Scheduled jobs have no personal guard actor. Under the tenant lock, fence current work only. */
@@ -50,12 +94,13 @@ function repair_execution_schedule_busy(PDO $pdo, int $agentId): bool
     if (tenant_device_has_foreign_live_execution($pdo, $agentId)) return true;
 
     $tenantId = tenant_require();
-    $repair = tenant_query($pdo, "SELECT 1 FROM repair_executions r
+    $repair = tenant_query($pdo, "SELECT r.job_id,j.status FROM repair_executions r
         JOIN jobs j ON j.id=r.job_id AND j.agent_id=r.agent_id
         WHERE r.tenant_id=? AND r.agent_id=? AND r.expires_at>UTC_TIMESTAMP()
           AND (r.refused_at IS NULL OR r.delivered_at IS NOT NULL)
-          AND (j.status NOT IN ('done','error') OR j.exit_code IS NULL) LIMIT 1 FOR UPDATE", [$tenantId, $agentId]);
-    if ($repair->fetchColumn() !== false) return true;
+          AND (j.status NOT IN ('done','error') OR j.exit_code IS NULL) FOR UPDATE", [$tenantId, $agentId]);
+    foreach($repair->fetchAll(PDO::FETCH_ASSOC) as $r)
+        if($r['status']!=='expired'||!repair_execution_not_started($pdo,$agentId,(int)$r['job_id']))return true;
 
     require_once __DIR__ . '/endpoint_shell.php';
     if (endpoint_shell_installed($pdo)) {
@@ -105,7 +150,7 @@ function repair_execution_assert_idle(PDO $pdo, int $agentId, bool $retireExpire
     foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) {
         if ($shellJob!==null && (int)$r['job_id']===$shellJob) continue;
         if (!$retireExpired && (int)$r['safely_retireable']===1) { $retireable[(int)$r['job_id']]=true; continue; }
-        if (repair_execution_unsettled($r)) throw new RuntimeException('Device execution requires reconciliation');
+        if (repair_execution_unsettled($r,$pdo)) throw new RuntimeException('Device execution requires reconciliation');
     }
     // Pre-activation jobs are equally real. A timed-out delivered job still blocks new work.
     $q = $pdo->prepare("SELECT id,status FROM jobs WHERE agent_id=? AND job_type IN ('powershell','cmd')
@@ -115,6 +160,7 @@ function repair_execution_assert_idle(PDO $pdo, int $agentId, bool $retireExpire
     foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $legacy) {
         if ($shellJob!==null && (int)$legacy['id']===$shellJob) continue;
         if (!$retireExpired && $legacy['status']==='queued' && isset($retireable[(int)$legacy['id']])) continue;
+        if($legacy['status']==='expired'&&repair_execution_not_started($pdo,$agentId,(int)$legacy['id']))continue;
         if ($legacy['status']!=='expired' || !repair_reconciliation_released($pdo,(int)$legacy['id'])) {
             throw new RuntimeException('Earlier device execution is unresolved');
         }
@@ -183,7 +229,7 @@ function repair_execution_staff_assert_idle(PDO $pdo,int $agentId,int $userId,?i
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $job){
         if($ownJob!==null&&(int)$job['id']===$ownJob)continue;
         if($job['status']!=='expired')throw new RepairExecutionStaffRefused('Device execution is active');
-        if(!$allow){
+        if(!$allow&&!repair_execution_not_started($pdo,$agentId,(int)$job['id'])){
             require_once __DIR__.'/repair_reconciliation.php';
             if(!repair_reconciliation_released($pdo,(int)$job['id']))throw new RepairExecutionStaffRefused('Execution guard Deny requires reconciliation');
         }
@@ -194,7 +240,7 @@ function repair_execution_staff_assert_idle(PDO $pdo,int $agentId,int $userId,?i
         AND (j.status NOT IN ('done','error') OR j.exit_code IS NULL) FOR UPDATE",[$tid,$agentId])->fetchAll(PDO::FETCH_ASSOC);
     foreach($rows as $row){
         if($ownJob!==null&&(int)$row['job_id']===$ownJob)continue;
-        if(!repair_execution_unsettled($row))continue;
+        if(!repair_execution_unsettled($row,$pdo))continue;
         if($row['expires_at']>gmdate('Y-m-d H:i:s'))throw new RepairExecutionStaffRefused('Device execution lease is active');
         if(!$allow)throw new RepairExecutionStaffRefused('Execution guard Deny requires reconciliation');
     }

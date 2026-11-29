@@ -337,6 +337,14 @@ function s5_cases(PDO $p):void
         }
         $rows[count($rows)-1]['cause_code']='escalation:gate_refused';
         s5_check(!westy_case_log_verify($w['id'],$rows),'changing a retained local reason invalidates its evidence');
+        $cleared='The alert cleared on its own before Westy finished. No repair was made. Close the ticket if monitoring stays clear.';
+        $w=s5_case($p,912);westy_workflow_enqueue($p,$w,'escalate',$cleared);
+        $request=json_decode(westy_case_log_case($p,$w['id'])['pending_payload'],true,32,JSON_THROW_ON_ERROR);
+        westy_case_log_event($p,$w,$request);
+        $rows=westy_case_log_rows($p,$w['id']);$entry=end($rows);
+        s5_check($request['action']==='escalate'&&$request['summary']===$cleared&&$request['job_id']===null
+            &&$request['evidence_sha256']===null&&$entry['cause_code']==='escalation:cleared_unverified'&&$entry['summary']===$cleared
+            &&westy_case_log_verify($w['id'],$rows)&&westy_case_log_wire_cause($entry)==='unknown','a cleared alert has a local cause and exact handoff text without repair or QA proof');
         return $case;
     });
     tenant_scope(2,static function()use($p,$case):void {

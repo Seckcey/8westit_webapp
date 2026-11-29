@@ -113,11 +113,12 @@ function westy_queue_assert_no_sessions(PDO $pdo): void
         $r=tenant_query($pdo,'SELECT workflow_id FROM westy_repair_attempts WHERE tenant_id=? AND workflow_id=? LIMIT 1',[tenant_require(),$w['id']]);
         if ($p->fetchColumn()!==false || $r->fetchColumn()!==false) throw new WestyQueueRefused('device_busy');
     }
-    $q = tenant_query($pdo, "SELECT DISTINCT s.id FROM westy_diag_sessions s JOIN westy_diag_probes p ON p.session_id=s.id
+    $q = tenant_query($pdo, "SELECT s.id,s.agent_id,j.id AS job_id,j.status FROM westy_diag_sessions s JOIN westy_diag_probes p ON p.session_id=s.id
         JOIN jobs j ON j.id=p.job_id WHERE s.tenant_id=? AND
         (j.status IN ('queued','running') OR (j.picked_at IS NOT NULL AND j.exit_code IS NULL))", [tenant_require()]);
-    foreach($q->fetchAll(PDO::FETCH_COLUMN) as $sid){
-        $item=westy_queue_item_for_session($pdo,(int)$sid);
+    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $prior){
+        if($prior['status']==='expired'&&repair_execution_not_started($pdo,(int)$prior['agent_id'],(int)$prior['job_id']))continue;
+        $item=westy_queue_item_for_session($pdo,(int)$prior['id']);
         // A confirmed UNKNOWN handoff releases only the tenant's scheduling slot.
         // The unchanged execution records still fence this device at admission.
         if(!$item||!westy_queue_unknown_completed($pdo,$item))throw new WestyQueueRefused('device_busy');
@@ -729,7 +730,7 @@ function westy_queue_unsettled(PDO $pdo, array $item, bool $cancelUnsent = false
                 if($r['refused_at']===null)ai_staff_execution_event($pdo,$r,'refused','queue_stopped');
                 tenant_query($pdo,'UPDATE repair_executions SET refused_at=UTC_TIMESTAMP() WHERE tenant_id=? AND generation=? AND delivered_at IS NULL',[tenant_require(),$r['generation']]);
                 $pdo->prepare(script_runs_legacy_sql($pdo, "UPDATE jobs SET status='expired',finished_at=UTC_TIMESTAMP() WHERE id=? AND status='queued'/*script_run_legacy*/"))->execute([$r['job_id']]);
-            } elseif (repair_execution_unsettled($r)) $unsettled=true;
+            } elseif (repair_execution_unsettled($r,$pdo)) $unsettled=true;
         }
         return $unsettled;
     });
@@ -788,7 +789,7 @@ function westy_queue_unknown_jobs(PDO $pdo,array $item): ?array
     $unknown=[];$covered=[];$now=gmdate('Y-m-d H:i:s');
     foreach($rows as $r){
         if((int)$r['job_agent']!==$aid)return null;
-        if(!repair_execution_unsettled($r)){$covered[]=(int)$r['job_id'];continue;}
+        if(!repair_execution_unsettled($r,$pdo)){$covered[]=(int)$r['job_id'];continue;}
         if($r['expires_at']>$now)return null;
         if((int)$r['session_id']!==$sid)continue; // Old history on this device keeps its own fence.
         if((int)$r['job_agent']!==$aid||(int)$r['client_id']!==(int)$item['client_id']||$r['customer_id']!==$item['customer_id']
@@ -873,8 +874,9 @@ function westy_queue_unknown_handoff(PDO $pdo,array $item): bool
             mp_audit_write($pdo,$tid,null,(int)$i['agent_id'],'westy_queue_unknown',
                 'queue='.$q['id'].' item='.$i['id'].' workflow='.$w['id'].' session='.$sid.' jobs='.implode(',',$jobs),'',true);
             if($current['remote_state']==='working'){
-                westy_workflow_enqueue($pdo,$current,'escalate','At '.gmdate('Y-m-d\TH:i:s\Z').', diagnostic job(s) '.implode(', ',$jobs)
-                    .' were recorded as UNKNOWN by the native runtime, with no confirmed exit. Partial output and any UNKNOWN result remain in the original history. No completion or recovery is claimed. Review that history before more work on this device; do not replay these commands.');
+                $unknownSummary='At '.gmdate('Y-m-d\TH:i:s\Z').', diagnostic job(s) '.implode(', ',$jobs)
+                    .' were recorded as UNKNOWN by the native runtime, with no confirmed exit. Partial output and any UNKNOWN result remain in the original history. No completion or recovery is claimed. Review that history before more work on this device; do not replay these commands.';
+                westy_workflow_enqueue($pdo,$current,'escalate',westy_workflow_closed_summary($pdo,$current,$unknownSummary));
             }
         }
         return true;

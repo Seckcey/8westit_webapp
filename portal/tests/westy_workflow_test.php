@@ -119,6 +119,91 @@ tenant_scope(1,static function () use ($pdo,$customer): void {
     $pdo->exec('UPDATE westy_alert_workflows SET next_attempt_at=NULL');
     $w=westy_workflow_deliver($pdo,10,static fn(string $body):array=>$receipt);
     wf_check($w['pending_payload']===null && $w['remote_state']==='working' && (int)$w['remote_version']===1,'verified receipt completes claim');
+    ai_tenant_context_memo_scope(static function()use($pdo,$w,$receipt):void{
+        $reads=0;$state='working';$version=1;
+        $sender=static function(string $body)use($pdo,$receipt,&$reads,&$state,&$version):array{
+            if($pdo->inTransaction())throw new LogicException('Live check held a database transaction');
+            $reads++;$request=json_decode($body,true,32,JSON_THROW_ON_ERROR);
+            return array_replace($receipt,['action'=>'status','event_key'=>$request['event_key'],'receipt_id'=>null,'state'=>$state,'version'=>$version]);
+        };
+        $proof=null;
+        wf_check(westy_workflow_can_work($pdo,10,$sender,$proof)&&$reads===1&&$proof['workflow_id']===$w['id']
+            &&$proof['remote_version']===1&&$proof['verified_unix']<=time(),'an unlocked live status receipt binds the workflow and its version');
+        $scope=ai_tenant_context_memo_scope();
+        $scope['terminal_send_deadline']=hrtime(true)+1500000000;
+        wf_check(westy_workflow_send_budget()>0&&westy_workflow_send_budget()<=1500,'agent transport is bounded to the remaining poll budget');
+        $scope['terminal_workflows']=['tenant'=>1,'pdo'=>$pdo,'sessions'=>[10=>$w['id']],'proofs'=>[$w['id']=>['ownership'=>$proof,'remote_state'=>'working','max_age'=>20]]];
+        $pdo->beginTransaction();
+        try{
+            wf_check(westy_workflow_can_work($pdo,10)&&$reads===1,'the locked check accepts only the bound proof and does not send');
+            $pdo->exec('UPDATE westy_alert_workflows SET remote_version=2');
+            wf_check(!westy_workflow_can_work($pdo,10),'a version change between preflight and the device lock invalidates the grant');
+            $pdo->exec("UPDATE westy_alert_workflows SET remote_version=1,pending_payload='{}'");
+            wf_check(!westy_workflow_can_work($pdo,10),'a new pending delivery invalidates a verified grant');
+        }finally{$pdo->rollBack();unset($scope['terminal_workflows']);}
+        $state='human_owned';$version=2;
+        wf_check(!westy_workflow_can_work($pdo,10,$sender,$proof)&&westy_workflow_for_session($pdo,10)['remote_state']==='human_owned','a live takeover is stored and refused');
+        $pdo->exec("UPDATE westy_alert_workflows SET remote_version=1,remote_state='working'");
+        $pdo->beginTransaction();
+        try{
+            westy_workflow_enqueue($pdo,$w,'status','Check ticket ownership.');
+            $pending=westy_workflow_for_session($pdo,10);
+            $pdo->commit();
+            $outage=static fn(string $wire):array=>['ok'=>false,'error'=>'handoff_http_0'];
+            wf_check(!westy_workflow_can_work($pdo,10,$outage,$proof),'unavailable pending ownership refresh refuses the poll');
+            $saved=westy_workflow_for_session($pdo,10);
+            wf_check($saved===$pending&&(int)$saved['attempts']===0&&$saved['next_attempt_at']<=gmdate('Y-m-d H:i:s'),
+                'a short agent timeout preserves the frozen outbox and leaves the next poll eligible');
+        }finally{
+            if($pdo->inTransaction())$pdo->rollBack();
+            $pdo->exec('UPDATE westy_alert_workflows SET pending_payload=NULL,attempts=0,next_attempt_at=NULL');
+        }
+    });
+    wf_check(westy_workflow_send_budget()===12000,'cron transport retains its own timeout after the agent scope ends');
+    // A handoff for an alert that cleared needs independent monitoring, including prior sessions of this case.
+    $pdo->beginTransaction();
+    try{
+        $pdo->exec("ALTER TABLE alerts ADD COLUMN metric_key TEXT; ALTER TABLE alerts ADD COLUMN resolved_at TEXT;
+            ALTER TABLE westy_diag_sessions ADD COLUMN created_at TEXT; ALTER TABLE westy_diag_sessions ADD COLUMN closed_at TEXT;
+            ALTER TABLE westy_diag_sessions ADD COLUMN status TEXT;
+            CREATE TABLE alert_state(agent_id INTEGER,rule_key TEXT,last_eval_at TEXT,breach_level TEXT);
+            CREATE TABLE ai_actions(tenant_id INTEGER,agent_id INTEGER,session_id INTEGER,job_id INTEGER,phase TEXT,action TEXT,action_class TEXT);
+            CREATE TABLE repair_executions(tenant_id INTEGER,agent_id INTEGER,session_id INTEGER,job_id INTEGER,delivered_at TEXT);
+            CREATE TABLE audit_log(id INTEGER PRIMARY KEY,tenant_id INTEGER,agent_id INTEGER,action TEXT,detail TEXT);
+            UPDATE alerts SET status='resolved',resolved_at=datetime('now','-1 minute'),metric_key='disk_pct' WHERE id=6;
+            UPDATE westy_diag_sessions SET status='error',created_at=datetime('now','-5 minutes'),closed_at=CURRENT_TIMESTAMP WHERE id=10;
+            INSERT INTO alert_state VALUES(4,'disk',CURRENT_TIMESTAMP,'none');
+            INSERT INTO ai_actions VALUES(1,4,10,100,'delivered','execution','C0'),(2,4,10,101,'delivered','execution','C1'),
+                (1,4,10,102,'reserved','execution','C1')");
+        $cleared='The alert cleared on its own before Westy finished. No repair was made. Close the ticket if monitoring stays clear.';
+        $ordinary='Westy stopped troubleshooting. A technician must review the saved command history and continue the ticket.';
+        wf_check(westy_workflow_closed_summary($pdo,$w)===$cleared,'a freshly cleared C0-only case gives the exact unverified handoff');
+        $pdo->exec("INSERT INTO audit_log VALUES(17,1,4,'westy_session_closed','session=10 cause=escalation:execution_unknown')");
+        wf_check(westy_workflow_closed_summary($pdo,$w,'Preserve unknown history.')===$cleared,'a read-only UNKNOWN retains its receipt while a non-Stop handoff reports fresh monitoring');
+        $pdo->exec("UPDATE westy_diag_sessions SET status='aborted' WHERE id=10");
+        wf_check(westy_workflow_closed_summary($pdo,$w,'Preserve unknown history.')==='Preserve unknown history.','a queue stopped while a check was uncertain retains the UNKNOWN handoff');
+        $pdo->exec("DELETE FROM audit_log WHERE id=17; UPDATE westy_diag_sessions SET status='error' WHERE id=10");
+        $sent=[];
+        $transport=static function(string $body)use(&$sent,$receipt):array{
+            $q=json_decode($body,true,32,JSON_THROW_ON_ERROR);$sent[]=$q;$status=$q['action']==='status';
+            return array_replace($receipt,['action'=>$q['action'],'event_key'=>$q['event_key'],'receipt_id'=>$status?null:$q['event_key'],
+                'version'=>$q['expected_version']+($status?0:1),'state'=>$status?'working':'needs_human']);
+        };
+        $final=westy_workflow_reconcile($pdo,['id'=>10,'status'=>'error'],$transport);
+        wf_check(array_column($sent,'action')===['status','escalate']&&$sent[1]['summary']===$cleared&&$sent[1]['job_id']===null
+            &&$sent[1]['verification_method']===null&&$final['remote_state']==='needs_human','real reconciliation sends only ownership and an unverified technician handoff');
+        $pdo->exec("UPDATE westy_diag_sessions SET status='aborted' WHERE id=10");
+        wf_check(westy_workflow_closed_summary($pdo,$w)===$cleared,'an aborted session without a Stop may report monitoring recovery');
+        $pdo->exec("INSERT INTO westy_diag_sessions(id,tenant_id,workflow_key,agent_id) SELECT 11,tenant_id,workflow_key,agent_id FROM westy_diag_sessions WHERE id=10;
+            INSERT INTO ai_actions VALUES(1,4,11,103,'delivered','execution','C1')");
+        wf_check(westy_workflow_closed_summary($pdo,$w)===$ordinary,'a delivered change in a prior case session keeps the ordinary escalation');
+        $pdo->exec("DELETE FROM ai_actions WHERE session_id=11; UPDATE alerts SET status='open' WHERE id=6");
+        wf_check(westy_workflow_closed_summary($pdo,$w)===$ordinary,'an open original alert keeps the ordinary escalation');
+        $pdo->exec("UPDATE alerts SET status='resolved' WHERE id=6; UPDATE alert_state SET last_eval_at=datetime('now','-301 seconds')");
+        wf_check(westy_workflow_closed_summary($pdo,$w)===$ordinary,'stale monitoring cannot assert the alert cleared');
+        $pdo->exec("UPDATE alert_state SET last_eval_at=CURRENT_TIMESTAMP; INSERT INTO audit_log VALUES(1,1,4,'assistant_diag_abort','session=10 cancelled_pending=0')");
+        wf_check(westy_workflow_closed_summary($pdo,$w)===$ordinary,'an operator Stop retains the ordinary escalation');
+    }finally{$pdo->rollBack();}
     global $CONFIG;
     foreach ([[],['4'],[0],null] as $ids) {
         $CONFIG['westy_workflow']['agent_ids']=$ids;

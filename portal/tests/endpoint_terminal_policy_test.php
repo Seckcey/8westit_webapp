@@ -12,6 +12,10 @@ catch(DesktopRefused $late){terminal_check($late->getMessage()==='terminal_start
 $staff=['job_id'=>41,'origin_channel'=>'alert','state'=>'claimed','claimed_at'=>'2026-11-29 00:00:00','expires_at'=>'2026-11-29 00:03:00',
     'terminal_progress_json'=>null,'terminal_dispatched_at'=>null,'terminal_json'=>'{"authority_kind":"staff","execution_context":"system"}'];
 $at=strtotime('2026-11-29 00:00:00 UTC');
+$proof=['workflow_id'=>'00000000-0000-4000-8000-000000000001','remote_version'=>4,'verified_unix'=>$at];
+terminal_check(endpoint_terminal_ownership_valid($proof),'strict server ownership receipt accepted');
+foreach([['remote_version'=>'4'],['verified_unix'=>false],['workflow_id'=>'foreign'],['extra'=>true]] as $bad)
+    terminal_check(!endpoint_terminal_ownership_valid(array_replace($proof,$bad)),'partial, coerced or expanded ownership refused');
 terminal_check(!endpoint_terminal_pending_start_expired($staff,$at+19)&&endpoint_terminal_pending_start_expired($staff,$at+20),'a staff claim expires exactly twenty seconds after claim');
 terminal_check(!endpoint_terminal_pending_start_expired(array_replace($staff,['state'=>'queued']),$at+20)
     &&endpoint_terminal_pending_start_expired(array_replace($staff,['state'=>'queued']),$at+180),'an unclaimed staff ticket uses its delivery expiry');
@@ -19,6 +23,12 @@ foreach([['job_id'=>null],['origin_channel'=>'portal'],['terminal_dispatched_at'
     ['terminal_json'=>'{"authority_kind":"customer","execution_context":"system"}'],['terminal_json'=>'{"authority_kind":"staff","execution_context":"user"}']] as $other){
     terminal_check(!endpoint_terminal_pending_start_expired(array_replace($staff,$other),$at+181),'only undelivered native SYSTEM staff jobs use the shortened claim deadline');
 }
+$running=array_replace($staff,['state'=>'running','terminal_dispatched_at'=>'2026-11-29 00:00:01']);
+terminal_check(!endpoint_terminal_pending_start_expired($running,$at+179)&&endpoint_terminal_pending_start_expired($running,$at+180),
+    'a running staff job without a frame settles only once the lease expires');
+terminal_check(endpoint_terminal_no_start_frame($running),'a legacy agent Stop before the first frame proves no process started');
+foreach([['terminal_progress_json'=>'{}'],['job_id'=>null],['terminal_json'=>'{"authority_kind":"customer","execution_context":"system"}']] as $other)
+    terminal_check(!endpoint_terminal_no_start_frame(array_replace($running,$other)),'a recorded frame or a different authority cannot prove a staff job never started');
 $command=['command'=>'Get-ChildItem -LiteralPath $env:TEMP','working_directory'=>null,'execution_context'=>'user','tty'=>false,'timeout_seconds'=>300,'effect'=>'Inspect the requested temporary directory.'];
 terminal_check(endpoint_terminal_command($command)===$command,'general command accepted without a catalog entry');
 terminal_reject(fn()=>endpoint_terminal_command($command+['approved'=>true]),'model cannot add its own approval');

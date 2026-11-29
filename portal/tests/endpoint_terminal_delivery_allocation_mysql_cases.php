@@ -58,7 +58,20 @@ try{
     check($http('terminal_stop',$identity)['body']['state']==='stopped','the scoped delivery owner can stop an active attempt');
     $before=$deliverySnapshot($row);
     $retry=$http('terminal_poll',array_replace($poll,['delivery_attempt'=>2]))['body'];
-    check($retry['state']==='unknown'&&!isset($retry['terminal'])&&$deliverySnapshot($row)===$before,'scoped retry preserves uncertain history after Stop without replay');
+    // TerminalExecution.cs:58-62,83 requires a running reply to the first frame before starting PowerShell.
+    check($retry['state']==='cancelled'&&!isset($retry['terminal'])&&$deliverySnapshot($row)===$before
+        &&tenant_query($p,"SELECT COUNT(*) FROM desktop_interactive_events WHERE tenant_id=? AND action_id=? AND event='terminal_start_unacknowledged'",
+            [1,$row['action_id']])->fetchColumn()==1,'scoped retry preserves the zero-frame Stop settlement without replay');
+
+    [$row]=$deliveryQueued();$poll=$newDeliveryPoll();$claim=$http('terminal_poll',$poll)['body'];
+    $identity=['action_id'=>$row['action_id'],'fingerprint'=>$claim['delivery']['fingerprint']];
+    $owner=$identity+['delivery_id'=>$poll['delivery_id']];
+    $http('terminal_start',$owner+['approved'=>false]);
+    $frame=$identity+['state'=>'running','sequence'=>0,'input_sequence'=>0,'exit_code'=>null,'stdout'=>'','stderr'=>'','duration_ms'=>0,'truncated'=>false];
+    check($http('terminal_progress',$owner+['progress'=>$frame])['body']['state']==='running','the first frame obtains the execution lease');
+    $http('terminal_stop',$owner);$before=$deliverySnapshot($row);
+    $retry=$http('terminal_poll',array_replace($poll,['delivery_attempt'=>2]))['body'];
+    check($retry['state']==='unknown'&&!isset($retry['terminal'])&&$deliverySnapshot($row)===$before,'scoped retry preserves uncertain history after a recorded frame and Stop without replay');
 
     foreach(['commit','rollback'] as $outcome){
         [$row]=$deliveryQueued();$poll=$newDeliveryPoll();

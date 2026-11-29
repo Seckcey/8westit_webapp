@@ -254,4 +254,39 @@ tenant_scope(1, static function () use ($db): void {
         && westy_case_log_verify($w['id'], westy_case_log_rows($db, $w['id']), 2, $saved['log_sha256']),
         'M11 retry of the frozen v1 event advances once and seals the recovered log');
 });
+// An expired delivery releases the device only on conclusive, bound native evidence.
+$db=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+$db->exec("CREATE TABLE jobs AS SELECT 41 AS id,7 AS agent_id,'expired' AS status,CAST(NULL AS INTEGER) AS exit_code;
+    CREATE TABLE repair_executions(tenant_id INTEGER,agent_id INTEGER,job_id INTEGER,session_id INTEGER,generation INTEGER,
+        script_sha256 TEXT,owner_kind TEXT,owner_token TEXT,ai_staff_id INTEGER);
+    CREATE TABLE westy_diag_sessions(id INTEGER,tenant_id INTEGER,agent_id INTEGER);
+    CREATE TABLE westy_diag_probes(id INTEGER,session_id INTEGER,job_id INTEGER,decision TEXT);
+    CREATE TABLE endpoint_shell_actions(tenant_id INTEGER,agent_id INTEGER,job_id INTEGER,execution_generation INTEGER,staff_session_id INTEGER,
+        state TEXT,origin_channel TEXT,script_sha256 TEXT,action_id TEXT);
+    CREATE TABLE desktop_interactive_events(tenant_id INTEGER,agent_id INTEGER,action_id TEXT,event TEXT,details_json TEXT);
+    CREATE TABLE ai_actions(id INTEGER,tenant_id INTEGER,agent_id INTEGER,session_id INTEGER,job_id INTEGER,execution_generation INTEGER,
+        script_sha256 TEXT,action TEXT,phase TEXT,outcome TEXT);
+    INSERT INTO repair_executions VALUES(1,7,41,3,11,'sha','westy','native:fixture',1);
+    INSERT INTO westy_diag_sessions VALUES(3,1,7);
+    INSERT INTO westy_diag_probes VALUES(9,3,41,'auto');
+    INSERT INTO endpoint_shell_actions VALUES(1,7,41,11,3,'cancelled','alert','sha','action');
+    INSERT INTO ai_actions VALUES(1,1,7,3,41,11,'sha','execution','delivered','delivered')");
+tenant_scope(1,static function()use($db):void{
+    s5_check(!repair_execution_not_started($db,7,41),'delivery alone never releases an uncertain execution');
+    $event=$db->prepare("INSERT INTO desktop_interactive_events VALUES(1,7,'action','terminal_start_unacknowledged',?)");
+    $event->execute([json_encode(['outcome'=>'not started','state'=>'cancelled','job_id'=>41,'generation'=>'11'])]);
+    s5_check(repair_execution_not_started_probes($db,3)===[9]&&!repair_execution_not_started($db,8,41),'native event releases exactly its device, generation and probe');
+    $db->exec("INSERT INTO ai_actions VALUES(2,1,7,3,41,11,'sha','execution','settled','unknown')");
+    s5_check(!repair_execution_not_started($db,7,41),'settled UNKNOWN takes precedence over a stray no-start event');
+    $db->exec("DELETE FROM desktop_interactive_events; UPDATE ai_actions SET outcome='not_started' WHERE id=2");
+    s5_check(repair_execution_not_started($db,7,41),'durable staff settlement remains authoritative after event pruning');
+    $db->exec("UPDATE ai_actions SET execution_generation=12 WHERE id=2");
+    s5_check(!repair_execution_not_started($db,7,41),'a different generation cannot release the device');
+    $db->exec('DROP TABLE ai_actions');
+    $event->execute([json_encode(['outcome'=>'not started','state'=>'cancelled','job_id'=>41,'generation'=>'11'])]);
+    s5_check(repair_execution_not_started($db,7,41),'a deployment without the optional ledger still requires the exact native settlement');
+});
+tenant_scope(2,static function()use($db):void{
+    s5_check(!repair_execution_not_started($db,7,41)&&repair_execution_not_started_probes($db,3)===[],'another tenant cannot consume settled history');
+});
 echo $s5Checks." S5 pure/storage checks passed\n";

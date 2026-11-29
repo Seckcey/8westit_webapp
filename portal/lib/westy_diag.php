@@ -36,7 +36,7 @@
  *   'assistant_diag_abort' are NOT rate-counted: an approval, an execution, or the kill switch
  *   must never be blocked by budget. Details are bounded metadata — never message bodies.
  * - CAP COUNTS PROPOSALS. westy_diag_probe_count() counts every probe row, denied and pending
- *   included: a deny→repropose loop cannot burn unbounded provider calls (spec §4 hard cap 8).
+ *   included. The attempt budget excludes only native deliveries proved never to have started.
  *
  * MIGRATION NOTES (portal/db/migrations/2026-09-02_westy_diagnostics.sql, a parallel slice):
  * the §5 column list had no home for two things this driver must persist, so the migration
@@ -585,11 +585,14 @@ function westy_diag_probes_for(PDO $pdo, int $sessionId): array
 }
 
 /** Proposals so far — the §4 cap input. Denied and pending rows COUNT (see the file header). */
-function westy_diag_probe_count(PDO $pdo, int $sessionId): int
+function westy_diag_probe_count(PDO $pdo, int $sessionId,bool $attemptsOnly=false): int
 {
     $st = $pdo->prepare('SELECT COUNT(*) FROM westy_diag_probes WHERE session_id = ?');
     $st->execute([$sessionId]);
-    return (int)$st->fetchColumn();
+    $total=(int)$st->fetchColumn();
+    if(!$attemptsOnly||$total===0)return $total;
+    require_once __DIR__.'/repair_execution.php';
+    return $total-count(repair_execution_not_started_probes($pdo,$sessionId));
 }
 
 /** The one probe awaiting a human decision, if any (at most one can exist by driver construction). */

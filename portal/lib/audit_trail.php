@@ -443,6 +443,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'westy_queue_unknown'   => 'Could not confirm what happened to a step in its alert queue',
     'westy_gate_refused'    => 'Refused a proposed command under the current autonomy policy',
     'westy_session_closed'  => 'Recorded why an AI troubleshooting session closed',
+    'westy_start_retry'     => 'Requested a retry after the computer did not start a command',
     'westy_runbook_action'  => 'Changed a runbook’s availability',
     'westy_workflow_start'  => 'Started a repair from an approved policy',
     'westy_workflow_retire' => 'Retired a repair',

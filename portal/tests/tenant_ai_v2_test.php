@@ -517,6 +517,16 @@ tenant_scope(1,static function()use($p,$schema):void{
     });}catch(DomainException $e){if($e->getMessage()!=='fixture rollback')throw $e;}
     ai_tenant_context(null,$f['revision'],'status','reviewer');
     v2_check(count($f['requests'])===5,'rollback discards every status answer');
+    $f['requests']=[];$f['role_fail']=['reviewer'=>1];
+    ai_tenant_context_memo_scope(static function()use(&$f):void{
+        $memo=ai_tenant_context_memo_scope();$memo['terminal_send_deadline']=123;
+        ai_tenant_context(null,$f['revision'],'status','reviewer');
+        v2_check(($memo['terminal_send_deadline']??null)===123,'an ID failure preserves the terminal ownership transport budget');
+        $base=ai_tenant_context();$before=$f['requests'];
+        $memo['terminal_workflows']=['sessions'=>[],'proofs'=>[]];
+        v2_check(ai_tenant_context()===$base&&ai_tenant_context(null,$f['revision'],'status','reviewer')['status']==='unavailable'
+            &&$f['requests']===$before&&isset($memo['terminal_workflows']),'device transaction reads prefetched status and never calls ID on a missing role');
+    });
     $p->beginTransaction();
     try{ai_tenant_context_memo_scope(static function()use($decide):void{
         $approval=ai_assistant_approval_state();$decide($approval['fingerprint'],'rejected');

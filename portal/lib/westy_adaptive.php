@@ -147,6 +147,7 @@ function westy_adaptive_stage(string $name,int $timeout,string $evidence,array $
 function westy_adaptive_history(PDO $pdo,array $session):array
 {
     if((int)$session['tenant_id']!==tenant_require())return [];
+    require_once __DIR__.'/repair_execution.php';
     $q=tenant_prepare($pdo,'SELECT p.id,p.seq,p.script_sha256,p.terminal_review_json,p.decision,p.job_id,
         j.status AS job_status,j.exit_code,j.created_at AS job_created_at,j.finished_at,j.output,a.terminal_progress_json,a.result_json
         FROM westy_diag_sessions s JOIN westy_diag_probes p ON p.session_id=s.id
@@ -160,7 +161,9 @@ function westy_adaptive_history(PDO $pdo,array $session):array
             AND a.tenant_id=s.tenant_id AND a.agent_id=s.agent_id AND a.execution_generation=r.generation
             AND a.script_sha256=p.script_sha256 AND r.script_sha256=p.script_sha256
         WHERE s.tenant_id=? AND s.id=? AND s.agent_id=? ORDER BY p.seq,p.id');
-    $q->execute([tenant_require(),$session['id'],$session['agent_id']]);return $q->fetchAll(PDO::FETCH_ASSOC);
+    $q->execute([tenant_require(),$session['id'],$session['agent_id']]);$history=$q->fetchAll(PDO::FETCH_ASSOC);
+    return array_values(array_filter($history,static fn(array $r):bool=>$r['job_status']!=='expired'
+        ||!repair_execution_not_started($pdo,(int)$session['agent_id'],(int)$r['job_id'])));
 }
 
 function westy_adaptive_saved_stage(array $row):?array
