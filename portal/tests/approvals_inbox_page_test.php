@@ -118,12 +118,14 @@ file_put_contents($root . '/lib/ai.php', <<<'PHP'
 const MP_ASSISTANT_SUBJECT_ID = 1;
 function ai_assistant_review_context(): array {
     $a = $GLOBALS['fx']['assistant'];
-    return ['ok' => true, 'kind' => 'assistant', 'id' => 1, 'subject' => ['provider' => 'example', 'model' => 'example-model-1', 'system_prompt' => 'synthetic', 'script_types' => ['powershell', 'bash']],
-            'script' => null, 'fingerprint' => (string)$a['fp'], 'subject_state' => (string)$a['state'], 'script_state' => '', 'effective_state' => (string)$a['state'], 'history' => $a['history'] ?? []];
+    return ['ok' => true, 'kind' => 'assistant', 'id' => 1, 'subject' => ['provider' => 'example', 'model' => 'example-model-1', 'system_prompt' => 'synthetic', 'script_types' => ['powershell', 'bash']] + ($a['subject'] ?? []),
+            'script' => null, 'fingerprint' => (string)$a['fp'], 'subject_state' => (string)$a['state'], 'script_state' => '', 'effective_state' => (string)$a['state'], 'history' => $a['history'] ?? []]
+        + ($a['context'] ?? []);
 }
 function ai_provider_catalog(): array { return ['example' => ['label' => 'Example AI']]; }
 function ai_enabled(): bool { return false; }
-function ai_assistant_record_decision(...$args): array { throw new LogicException('This test never posts a decision'); }
+// Only the assistant's POST reaches the recorder in this test; it records what it was asked and changes nothing.
+function ai_assistant_record_decision(...$args): array { $GLOBALS['recorded'][] = $args; return ['ok' => true, 'state' => $args[0], 'effective_state' => $args[0]]; }
 PHP);
 file_put_contents($root . '/lib/guide.php', <<<'PHP'
 <?php
@@ -139,10 +141,10 @@ $GLOBALS['fx'] = $input['fx']; $GLOBALS['context_calls'] = []; $GLOBALS['title']
 foreach (['script', 'schedule', 'automation'] as $k) {   // JSON turns integer keys into strings and back
     $GLOBALS['fx'][$k] = array_combine(array_map('intval', array_keys($GLOBALS['fx'][$k])), array_values($GLOBALS['fx'][$k])) ?: [];
 }
-$_GET = $input['get']; $_POST = $input['post'] ?? []; $_SERVER['REQUEST_METHOD'] = $_POST ? 'POST' : 'GET'; $_SESSION = [];
+$_GET = $input['get']; $_POST = $input['post'] ?? []; $_SERVER['REQUEST_METHOD'] = $_POST ? 'POST' : 'GET'; $_SESSION = $input['session'] ?? [];
 register_shutdown_function(static function (): void {
     echo "\n__TEST_STATE__" . json_encode(['title' => $GLOBALS['title'], 'tokens' => $_SESSION['mp_review_tokens'] ?? [], 'context_calls' => $GLOBALS['context_calls'],
-        'save' => $GLOBALS['save'] ?? null]);
+        'save' => $GLOBALS['save'] ?? null, 'flash' => $_SESSION['mp_flash'] ?? null, 'recorded' => $GLOBALS['recorded'] ?? []]);
 });
 require __DIR__ . '/public/automation_approvals.php';
 PHP);
@@ -174,8 +176,8 @@ $fx = [
     ],
 ];
 /** @param array<string,mixed> $get */
-$run = static function (array $get = [], ?array $fixture = null, array $post = []) use ($root, $fx): array {
-    $arg = json_encode(['get' => $get, 'fx' => $fixture ?? $fx, 'post' => $post], JSON_THROW_ON_ERROR);
+$run = static function (array $get = [], ?array $fixture = null, array $post = [], array $session = []) use ($root, $fx): array {
+    $arg = json_encode(['get' => $get, 'fx' => $fixture ?? $fx, 'post' => $post, 'session' => $session], JSON_THROW_ON_ERROR);
     $pipes = [];
     $proc = proc_open([PHP_BINARY, $root . '/run.php'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
     if (!is_resource($proc)) throw new RuntimeException('Child process unavailable');
@@ -308,6 +310,70 @@ $c = $item($h, 'assistant');
 inbox_check(str_contains($c, 'It uses Example AI, model example-model-1. It is switched off.') && str_contains($c, 'To withdraw this approval, reject this version below. Approving it again changes nothing.'), 'It says what it uses, and how to withdraw an approval');
 inbox_check(preg_match('/<details class="mp-adv ap-tech"><summary>Technical details<\/summary>.*?<code>ai\.enabled<\/code>.*?<\/details>/s', $c) === 1 && !str_contains(preg_replace('/<details class="mp-adv ap-tech">.*?<\/details>/s', '', $c), 'ai.enabled'),
     'The setting name and the hash are inside "Technical details" only');
+$authFact = 'This approval covers that too: a switch between an API key and a subscription needs a new approval.';
+$rolesFact = 'This approval covers the role models listed here too. While a role has its own model, any change to the AI connection needs a new approval.';
+inbox_check(!str_contains($c, $authFact) && !str_contains($c, 'has not been reviewed') && !str_contains($c, 'uses its own model') && !str_contains($c, $rolesFact)
+    && !str_contains($c, 'could not be read'), 'A connection that names no auth mode and overrides no role says nothing about either, and asks for no model review');
+/* The review context says why a version is approved without a decision, or why it cannot be. The card shows that text
+   once: as a warning while something holds the approval, as a plain fact otherwise. Nothing when there is nothing to say. */
+$why = 'Synthetic reason <b>one</b> & "two".';
+$whyHtml = 'Synthetic reason &lt;b&gt;one&lt;/b&gt; &amp; &quot;two&quot;.';
+$unreviewed = $fx;
+$unreviewed['assistant'] = ['state' => 'stale', 'subject' => ['tenant_ai_auth' => 'subscription'],
+    'context' => ['model_review_required' => true, 'review_holds' => ['model'], 'explanation' => $why]] + $fx['assistant'];
+$c = $item($run(['focus' => 'assistant'], $unreviewed)['html'], 'assistant');
+inbox_check(str_contains($c, '<p class="ap-fact">The model is reached with a subscription. ' . $authFact . '</p>') && str_contains($c, '<p class="ap-warn">' . $whyHtml . '</p>')
+    && !str_contains($c, '<p class="ap-fact">' . $whyHtml) && substr_count($c, 'Synthetic reason') === 1 && !str_contains($c, '<b>one</b>'),
+    'The card says the approval covers the auth mode, and shows once, escaped and as a warning, why this version needs an administrator’s approval');
+$unreviewed['assistant'] = ['subject' => ['tenant_ai_auth' => 'api_key'], 'context' => ['explanation' => $why]] + $fx['assistant'];
+$c = $item($run(['focus' => 'assistant'], $unreviewed)['html'], 'assistant');
+inbox_check(str_contains($c, 'The model is reached with an API key. ' . $authFact) && str_contains($c, '<p class="ap-fact">' . $whyHtml . '</p>') && !str_contains($c, 'ap-warn'),
+    'With nothing holding the approval the same text is a plain fact, and a reviewed model on an API key asks for no model review');
+$unreviewed['assistant'] = ['context' => ['explanation' => '  ']] + $fx['assistant'];
+$c = $item($run(['focus' => 'assistant'], $unreviewed)['html'], 'assistant');
+inbox_check(!str_contains($c, '<p class="ap-fact"></p>') && !str_contains($c, '<p class="ap-fact">  </p>') && !str_contains($c, 'ap-warn'), 'An empty explanation adds no line');
+/* AI staff roles that have their own model: the card names each one, and marks a model that has not been reviewed. */
+$roleRows = [
+    ['role' => 'reviewer', 'role_label' => 'Reviewer', 'provider' => 'xai', 'provider_label' => 'Grok (xAI)', 'model' => 'grok-synthetic-fast',
+        'model_label' => 'Grok <Synthetic> Fast', 'auth' => 'api_key', 'reviewed' => false],
+    ['role' => 'supervisor', 'role_label' => 'Supervisor', 'provider' => 'anthropic', 'provider_label' => 'Anthropic', 'model' => 'claude-synthetic-1',
+        'model_label' => 'Claude Synthetic', 'auth' => 'subscription', 'reviewed' => true],
+    ['role' => 'scribe', 'role_label' => 'Scribe', 'provider' => 'openai', 'provider_label' => 'OpenAI', 'model' => 'gpt-synthetic', 'model_label' => 'gpt-synthetic',
+        'auth' => 'api_key', 'reviewed' => true],
+];
+$unreviewed['assistant'] = ['state' => 'unreviewed', 'context' => ['roles' => $roleRows, 'model_review_required' => true, 'review_holds' => ['role_model'], 'explanation' => $why]] + $fx['assistant'];
+$c = $item($run(['focus' => 'assistant'], $unreviewed)['html'], 'assistant');
+inbox_check(str_contains($c, '<p class="ap-fact">The Reviewer role uses its own model: Grok (xAI), model Grok &lt;Synthetic&gt; Fast (grok-synthetic-fast), reached with an API key. This model has not been reviewed for this assistant.</p>')
+    && str_contains($c, '<p class="ap-fact">The Supervisor role uses its own model: Anthropic, model Claude Synthetic (claude-synthetic-1), reached with a subscription.</p>')
+    && str_contains($c, '<p class="ap-fact">The Scribe role uses its own model: OpenAI, model gpt-synthetic, reached with an API key.</p>'),
+    'The card lists each role that has its own model with its lab, model and auth mode, escaped, and marks the one that has not been reviewed');
+inbox_check(substr_count($c, 'This model has not been reviewed for this assistant.') === 1 && str_contains($c, '<p class="ap-fact">' . $rolesFact . '</p>')
+    && str_contains($c, '<p class="ap-warn">' . $whyHtml . '</p>') && !str_contains($c, 'could not be read'),
+    'Only that role is marked; the card says the approval covers the role models, and why this version needs an approval');
+$unreviewed['assistant'] = ['state' => 'unreviewed', 'context' => ['roles_unavailable' => true]] + $fx['assistant'];
+$c = $item($run(['focus' => 'assistant'], $unreviewed)['html'], 'assistant');
+inbox_check(str_contains($c, '<p class="ap-warn">One or more roles use their own model, but those models could not be read just now, so they are not listed here. Reload this page before you approve it.</p>')
+    && !str_contains($c, 'uses its own model:') && !str_contains($c, $rolesFact), 'When the role models cannot be read the card says so instead of listing none');
+$r = $run(['focus' => 'assistant'], $unreviewed);
+$mine = array_values(array_filter($forms($r['html']), static fn (array $x): bool => $x['type'] === 'assistant'));
+$c = $item($r['html'], 'assistant');
+inbox_check(array_column($mine, 'action') === ['reject'] && !str_contains($c, 'Approve this version') && !str_contains($c, 'value="approve"')
+    && str_contains($c, '<p class="ap-note">This set-up cannot be approved until the models used by AI staff roles can be read. Reload this page to approve it.</p>')
+    && ($r['tokens'][$mine[0]['token']]['reject_only'] ?? null) === true,
+    'While the role models cannot be read the card offers only a rejection, and its token is marked reject-only');
+$plainToken = array_values(array_filter($forms($run(['focus' => 'assistant'], ['assistant' => ['state' => 'unreviewed'] + $fx['assistant']] + $fx)['html']), static fn (array $x): bool => $x['type'] === 'assistant'));
+inbox_check(array_column($plainToken, 'action') === ['approve', 'reject'], 'With the role models read the assistant card still offers Approve and Reject');
+/* The POST refuses an approval made with a reject-only token, and still records a rejection with one. */
+$tokenMeta = static fn (array $extra): array => ['tok-1' => ['t' => 'assistant', 'id' => 1, 'fp' => $fp('assistant'), 'uid' => 7, 'exp' => time() + 600] + $extra];
+$decidePost = static fn (string $action): array => ['action' => $action, 'subject_type' => 'assistant', 'subject_id' => '1', 'note' => 'Synthetic reason', 'review_token' => 'tok-1'];
+$r = $run([], null, $decidePost('approve'), ['mp_review_tokens' => $tokenMeta(['reject_only' => true])]);
+inbox_check($r['recorded'] === [] && ($r['flash'][0] ?? '') === 'err' && str_contains((string)($r['flash'][1] ?? ''), 'cannot be approved from that page') && $r['tokens'] === [],
+    'An approval with a reject-only token records nothing, says why, and uses up the token');
+$r = $run([], null, $decidePost('reject'), ['mp_review_tokens' => $tokenMeta(['reject_only' => true])]);
+inbox_check(count($r['recorded']) === 1 && $r['recorded'][0][0] === 'rejected' && $r['recorded'][0][3] === $fp('assistant') && ($r['flash'][0] ?? '') === 'ok',
+    'A rejection with a reject-only token is recorded for the reviewed fingerprint');
+$r = $run([], null, $decidePost('approve'), ['mp_review_tokens' => $tokenMeta([])]);
+inbox_check(count($r['recorded']) === 1 && $r['recorded'][0][0] === 'approved' && ($r['flash'][0] ?? '') === 'ok', 'An approval with an ordinary token reaches the recorder');
 $r = $run(['focus' => 'schedule-1']);
 inbox_check($tabOn($r['html']) === 'waiting' && str_contains($r['html'], '<article class="ap-card mp-focus" id="schedule-1">') && count($r['tokens']) === 4, '?focus= on a waiting item rings its card and mints nothing extra');
 $r = $run(['focus' => 'script-4', 'tab' => 'approved']);

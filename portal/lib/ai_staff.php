@@ -306,10 +306,37 @@ function ai_staff_spend_check(array $caps,array $totals,int $reserve=0,bool $msp
 function ai_staff_reserve_amount(array $selection,string $system,string $user,array $schema,int $output):array
 {
     require_once __DIR__.'/tenant_ai/tenant_ai_contract.php';
+    $input=strlen($system)+strlen($user)+strlen(json_encode($schema,JSON_THROW_ON_ERROR))+1024;
+    if(array_key_exists('_tenant_ai_model_info',$selection)){
+        // A version 2 selection brings its own limits and rates in the signed answer. Only a subscription has
+        // no per-token charge and holds 0. An API key is billed per token, so it needs a signed input and
+        // output rate above zero: with no rates (the shared hold would fall back to the highest reviewed
+        // rates, which a dearer model exceeds while its real cost stays unknown) or a zero rate there is no
+        // honest worst case, and unattended work does not call the model.
+        $auth=$selection['_tenant_ai_auth']??null;$info=$selection['_tenant_ai_model_info'];
+        $signed=['provider'=>$selection['provider']??null,'auth'=>$auth,'model'=>$selection['model']??null,
+            'effort'=>$selection['effort']??null,'model_info'=>$info];
+        try{
+            if($auth!=='subscription'){
+                // The rule lives in ai.php, which built this selection. Without it nothing is priced.
+                if(!function_exists('ai_tenant_api_key_priced')||!ai_tenant_api_key_priced($info))throw new AiStaffRefused('ai_spend_unavailable');
+                // The shared hold prices input at the dearest of the plain and cache-write rates. A cached
+                // read is input too, so a signed cached rate above those is held as well.
+                if(is_int($info['rates']['cached_input']??null))
+                    $signed['model_info']['rates']['input']=max($info['rates']['input'],$info['rates']['cached_input']);
+            }
+            $hold=westy_tenant_ai_reservation($signed,$input,$output);
+        }catch(Throwable){throw new AiStaffRefused('ai_spend_unavailable');}
+        // `estimate` stays true for a price 8 West ID signed as an estimate (`estimated_rates`) and for xAI
+        // reasoning its output limit may not cover (`xai_reasoning`): both hold a signed, published rate.
+        if(in_array('unknown_rates',$hold['estimate_reasons'],true)||($hold['micro_usd']===0)!==($auth==='subscription'))
+            throw new AiStaffRefused('ai_spend_unavailable');
+        return ['amount'=>$hold['micro_usd'],'no_charge'=>$auth==='subscription',
+            'estimate'=>$hold['estimate'],'estimate_reasons'=>$hold['estimate_reasons']];
+    }
     $entry=westy_tenant_ai_catalog()[$selection['provider']??'']['models'][$selection['model']??'']??null;
     // A model the catalog cannot price has no honest worst case, so unattended work does not call it.
     if(!$entry)throw new AiStaffRefused('ai_spend_unavailable');
-    $input=strlen($system)+strlen($user)+strlen(json_encode($schema,JSON_THROW_ON_ERROR))+1024;
     if($input>$entry['max_input_tokens']||$output<1||$output>$entry['max_output_tokens'])throw new AiStaffRefused('ai_spend_unavailable');
     $rate=max($entry['rates']['input'],$entry['rates']['cache_write'],$entry['rates']['cache_write_1h']);
     return ['amount'=>(int)ceil(($input*$rate+$output*$entry['rates']['output'])/1000000)];
@@ -319,7 +346,12 @@ function ai_staff_reserve_amount(array $selection,string $system,string $user,ar
 function ai_staff_spend_reserve(PDO $pdo,array $actor,array $selection,string $purpose,array $reserve):int
 {
     if($pdo->inTransaction())throw new AiStaffRefused('ai_spend_unavailable');
-    if(!in_array($purpose,['planner','reviewer','supervisor'],true)||(int)($reserve['amount']??0)<1
+    // Only a signed version 2 subscription holds zero, and it holds nothing else. An API key always holds an amount.
+    $amount=$reserve['amount']??null;
+    $noCharge=($reserve['no_charge']??null)===true&&array_key_exists('_tenant_ai_model_info',$selection)
+        &&($selection['_tenant_ai_auth']??null)==='subscription';
+    if(!in_array($purpose,['planner','reviewer','supervisor'],true)||!is_int($amount)||$amount<0
+        ||($amount===0)!==$noCharge||(($reserve['no_charge']??null)===true)!==$noCharge
         ||(int)$actor['tenant_id']!==tenant_require())throw new AiStaffRefused('ai_spend_unavailable');
     if(!ai_staff_enabled($pdo))throw new AiStaffRefused('staff_stopped');
     if((int)(ai_config()['rate_limit']??20)<=0)throw new AiStaffRefused('ai_rate_limit_required');
@@ -369,14 +401,28 @@ function ai_staff_spend_reserve(PDO $pdo,array $actor,array $selection,string $p
     }
 }
 
-function ai_staff_spend_settle(PDO $pdo,int $id,array $receipt):void
+function ai_staff_spend_settle(PDO $pdo,int $id,array $receipt,array $selection=[]):void
 {
     if($pdo->inTransaction())throw new AiStaffRefused('ai_spend_unavailable');
     if(!is_int($receipt['cost_micro_usd']??null)||$receipt['cost_micro_usd']<0||!is_array($receipt['usage']??null))return;
     require_once __DIR__.'/tenant_ai/tenant_ai_contract.php';
-    $entry=westy_tenant_ai_catalog()[$receipt['provider']??'']['models'][$receipt['model']??'']??null;
-    if(!$entry)return;
-    $cost=westy_tenant_ai_cost(['provider'=>$receipt['provider'],'model'=>$receipt['model'],'effort'=>$entry['default_effort']],$receipt['usage']);
+    if(array_key_exists('_tenant_ai_model_info',$selection)){
+        // Version 2: the cost is checked against the rates of the selection that was reserved. A subscription
+        // turn with known usage is 0. A receipt for another provider, model or auth mode keeps the hold.
+        if(($receipt['provider']??null)!==($selection['provider']??null)||($receipt['model']??null)!==($selection['model']??null)
+            ||($receipt['auth']??'api_key')!==($selection['_tenant_ai_auth']??null))return;
+        // An API key with no signed price above zero is never settled, least of all at 0.
+        if($selection['_tenant_ai_auth']!=='subscription'&&(!function_exists('ai_tenant_api_key_priced')
+            ||!ai_tenant_api_key_priced($selection['_tenant_ai_model_info'])))return;
+        try{
+            $cost=westy_tenant_ai_cost(['provider'=>$selection['provider'],'auth'=>$selection['_tenant_ai_auth'],'model'=>$selection['model'],
+                'effort'=>$selection['effort']??null,'model_info'=>$selection['_tenant_ai_model_info']],$receipt['usage']);
+        }catch(Throwable){return;}
+    }else{
+        $entry=westy_tenant_ai_catalog()[$receipt['provider']??'']['models'][$receipt['model']??'']??null;
+        if(!$entry)return;
+        $cost=westy_tenant_ai_cost(['provider'=>$receipt['provider'],'model'=>$receipt['model'],'effort'=>$entry['default_effort']],$receipt['usage']);
+    }
     if($cost===null||$cost!==$receipt['cost_micro_usd'])return;
     // Use the actual known cost only after a usable, matching provider receipt.
     tenant_query($pdo,'UPDATE ai_spend_ledger SET cost_micro_usd=?,usage_json=?,settled_at=?
@@ -415,6 +461,9 @@ function ai_staff_complete(PDO $pdo,string $purpose,string $system,string $user,
         // The same ceiling ai_provider_complete() sends: clamped for a tenant connection, as configured otherwise.
         $configured=(int)(ai_config()['max_tokens']??8000);
         $output=($selection['_tenant_ai_status']??'')==='internal_legacy'?$configured:min(16000,max(1024,$configured));
+        // A version 2 model may allow less output; ai_tenant_output_tokens() cuts the call the same way.
+        $info=$selection['_tenant_ai_model_info']??null;
+        if(is_array($info)&&is_int($info['max_output_tokens']??null))$output=max(1,min($output,$info['max_output_tokens']));
         if($output<1)throw new AiStaffRefused('ai_spend_unavailable');
         $bound=ai_staff_reserve_amount($selection,$system,$user,$schema,$output);
         $id=ai_staff_spend_reserve($pdo,$actor,$selection,$purpose,$bound);
@@ -425,11 +474,15 @@ function ai_staff_complete(PDO $pdo,string $purpose,string $system,string $user,
     $receipt=$provider($system,$user,$schema);
     try{
         if(($receipt['ok']??null)===false&&($receipt['rejected_before_inference']??null)===true&&!isset($receipt['usage']))ai_staff_spend_release($pdo,$id);
-        else ai_staff_spend_settle($pdo,$id,$receipt);
+        else ai_staff_spend_settle($pdo,$id,$receipt,$selection);
     }catch(Throwable $e){
         if(westy_stop_retryable_database_error($e))throw $e;
         return ['ok'=>false,'ai_staff_refusal'=>'ai_spend_unavailable','provider_attempted'=>true];
     }
+    // Version 2 only: whether the hold was a bound or an estimate, and why, travels with the receipt.
+    // The ledger records the amount alone; it has no column for this.
+    if(array_key_exists('estimate',$bound))$receipt['spend_hold']=['micro_usd'=>$bound['amount'],
+        'estimate'=>$bound['estimate'],'estimate_reasons'=>$bound['estimate_reasons']];
     return $receipt;
 }
 

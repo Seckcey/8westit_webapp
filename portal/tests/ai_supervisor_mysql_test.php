@@ -511,6 +511,28 @@ function s15_sample_cases(PDO $p,int $resolve):void
     $w=$make();$planner($w);$f['data']=['finding'=>'consistent','reason'=>'Observed'];$run($w);
     s5_check($sample($w)['finding']==='consistent' && count($f['calls'])===2
         && (int)$p->query("SELECT COUNT(*) FROM audit_log WHERE action='ai_staff_supervisor_sample'")->fetchColumn()===1,'S15 consistent is recorded without an alert');
+    // A Supervisor override can name a model outside the reviewed catalog (a version 2 answer). Sampling never reads the
+    // Assistant gate, so it runs on such a model only while an administrator's approval of the Assistant is in force.
+    $unlisted=['version'=>2,'provider'=>'anthropic','auth'=>'api_key','model'=>'claude-synthetic-9','effort'=>'low','model_info'=>[
+        'label'=>'Synthetic model','efforts'=>['low','high'],'default_effort'=>'low','max_input_tokens'=>200000,'max_output_tokens'=>16000,
+        'capabilities'=>['text','structured','tools'],'rates'=>['input'=>2000000,'cached_input'=>500000,'cache_write'=>0,'cache_write_1h'=>0,'output'=>6000000],
+        'rates_basis'=>'provider']];
+    $f['change_reply']=static fn(array $reply,array $request):array=>isset($request['role'])?array_replace(array_diff_key($reply,['catalog'=>1]),$unlisted):$reply;
+    $calls=count($f['calls']);$w=$make();$planner($w);$run($w);
+    s5_check($sample($w)['finding']==='sample_unavailable' && $sample($w)['reason_code']==='model_not_approved' && $sample($w)['model']==='claude-synthetic-9'
+        && count($f['calls'])===$calls && s6_qa($p,$w)['verdict']==='passed','S15 a Supervisor model outside the reviewed catalog is not sampled while no approval is in force');
+    $p->exec('CREATE TABLE IF NOT EXISTS automation_approval_decisions(id INT PRIMARY KEY,tenant_id INT,subject_type VARCHAR(20),subject_id INT,
+        fingerprint CHAR(64),decision VARCHAR(16),note TEXT,decided_by INT,decided_at DATETIME)');
+    $assistant=ai_assistant_fingerprint(ai_assistant_material(),true);
+    s6_sql($p,"INSERT INTO automation_approval_decisions(id,tenant_id,subject_type,subject_id,fingerprint,decision) VALUES(1,2,'assistant',1,?,'approved')",[$assistant]);
+    $w=$make();$planner($w);$run($w);
+    s5_check($sample($w)['reason_code']==='model_not_approved' && count($f['calls'])===$calls,'S15 another MSP’s approval is not an approval in force');
+    s6_sql($p,"INSERT INTO automation_approval_decisions(id,tenant_id,subject_type,subject_id,fingerprint,decision) VALUES(2,1,'assistant',1,?,'approved')",[$assistant]);
+    $w=$make();$planner($w);$run($w);
+    s5_check($sample($w)['finding']==='consistent' && $sample($w)['reason_code']==='model_finding' && $sample($w)['model']==='claude-synthetic-9'
+        && count($f['calls'])===$calls+1 && end($f['calls'])['model']==='claude-synthetic-9','S15 with an administrator’s approval in force that model is sampled');
+    unset($f['change_reply']);
+    $p->exec('DELETE FROM automation_approval_decisions');
     $w=$make();$planner($w);$f['http']=429;$run($w);$f['http']=200;
     s5_check($sample($w)['finding']==='sample_unavailable' && $sample($w)['reason_code']==='provider_unavailable' && s6_qa($p,$w)['verdict']==='passed','S15 provider refusal cannot change billing QA');
     foreach([['finding'=>'other','reason'=>'x'],['finding'=>'consistent','reason'=>str_repeat('x',1601)],

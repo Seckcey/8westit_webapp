@@ -229,6 +229,10 @@ function endpoint_terminal_review(string $authorizedTask,array $proposal,array $
                 if($source==='override' && westy_tenant_ai_family($selection['provider'])===westy_tenant_ai_family($selection['_tenant_ai_base_provider']))
                     throw new RuntimeException('reviewer_same_family');
                 $family=$source==='override'?'independent':'same';
+                // The review itself never reads the Assistant gate. A reviewer on a model outside the reviewed
+                // catalog, or on a subscription, reviews only while an administrator's approval of the Assistant's
+                // current configuration is in force. Otherwise there is no review, and nothing runs unattended on it.
+                if(!ai_assistant_selection_cleared($selection))throw new RuntimeException('reviewer_unavailable');
             }elseif($status==='internal_legacy')$family='legacy';
             require_once __DIR__.'/ai_staff.php';
             $provider=static fn(string $system,string $user,array $shape):array=>ai_staff_complete(db(),'reviewer',$system,$user,$shape,$selection);

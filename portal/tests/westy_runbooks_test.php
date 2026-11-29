@@ -139,6 +139,39 @@ function runbook_checks(PDO $p, PDO $peer): void
     $p->exec('UPDATE ai_staff_caps SET client_month_micro_usd=0 WHERE tenant_id=31');
     lesson_sql($p,"INSERT INTO ai_spend_ledger(tenant_id,case_key,purpose,provider) VALUES (32,?,'planner','anthropic'),(31,?,'reviewer','anthropic'),
         (31,?,'planner','anthropic')",[$sourceCase,$sourceCase,strtoupper($sourceCase)]);
+    // A reviewer override can name a model outside the reviewed catalog (a version 2 answer). The runbook
+    // reviewer never reads the Assistant gate, so it reviews on such a model only while an administrator's
+    // approval of the Assistant's current configuration is in force.
+    $ageReview(24); $draft();
+    $before = $row();
+    $unlisted = ['version'=>2,'provider'=>'anthropic','auth'=>'api_key','model'=>'claude-synthetic-9','effort'=>'low','model_info'=>[
+        'label'=>'Synthetic model','efforts'=>['low','high'],'default_effort'=>'low','max_input_tokens'=>200000,'max_output_tokens'=>16000,
+        'capabilities'=>['text','structured','tools'],'rates'=>['input'=>2000000,'cached_input'=>500000,'cache_write'=>0,'cache_write_1h'=>0,'output'=>6000000],
+        'rates_basis'=>'provider']];
+    $stub['change_reply'] = static fn(array $reply, array $request): array => isset($request['role'])
+        ? array_replace(array_diff_key($reply,['catalog'=>1]),$unlisted) : $reply;
+    $picked = tenant_scope(31, static fn() => ai_resolve_selection([],'reviewer'));
+    s5_check($picked['model']==='claude-synthetic-9' && $picked['_tenant_ai_role_source']==='override' && $picked['_tenant_ai_auth']==='api_key'
+        && $review()['needs_reviewer']===1 && $row()['status']==='needs_reviewer' && !$stub['calls'],
+        'a reviewer on a model outside the reviewed catalog waits for a reviewer and makes no call while no approval is in force');
+    $assistant = tenant_scope(31, static fn() => ai_assistant_fingerprint(ai_assistant_material(), true));
+    lesson_sql($p,"INSERT INTO automation_approval_decisions(id,tenant_id,subject_type,subject_id,fingerprint,decision)
+        VALUES (900,32,'assistant',1,?,'approved'),(901,31,'assistant',1,?,'rejected')",[$assistant,$assistant]);
+    $ageReview(24); $draft();
+    s5_check($review()['needs_reviewer']===1 && !$stub['calls'], 'another tenant’s approval, or a rejection, is not an approval in force');
+    lesson_sql($p,"INSERT INTO automation_approval_decisions(id,tenant_id,subject_type,subject_id,fingerprint,decision)
+        VALUES (902,31,'assistant',1,?,'approved')",[$assistant]);
+    $ageReview(24); $draft(); $review();
+    s5_check(count($stub['calls'])===1 && $stub['calls'][0]['model']==='claude-synthetic-9' && $row()['status']==='approved'
+        && $row()['approved_by']==='anthropic:claude-synthetic-9', 'with an administrator’s approval in force that reviewer reviews on its model');
+    // Put the draft, the ledger and the fixture back: the cases below review on the reviewed catalog model.
+    unset($stub['change_reply']);
+    $stub['calls'] = [];
+    lesson_sql($p,'DELETE FROM automation_approval_decisions WHERE id IN (900,901,902)');
+    lesson_sql($p,"DELETE FROM ai_spend_ledger WHERE tenant_id=31 AND purpose='reviewer' AND ai_staff_id=31");
+    lesson_sql($p,'UPDATE westy_runbooks SET status=?,reason_code=?,approved_by=?,approved_at=?,review_attempts=?,title=?,body=?,updated_at=? WHERE id=?',
+        [$before['status'],$before['reason_code'],$before['approved_by'],$before['approved_at'],$before['review_attempts'],$before['title'],$before['body'],
+            $before['updated_at'],$base['id']]);
     $ageReview(24); $draft();
     $observed = [];
     $stub['during_call'] = static function ($selection,$request) use ($p,$peer,$base,&$observed) {
