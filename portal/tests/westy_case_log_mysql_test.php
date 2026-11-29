@@ -168,7 +168,9 @@ try {
             echo "SKIP M11 log deadlock: InnoDB deadlock detection is disabled\n";
             return;
         }
-        $cases = [s5_case($p, 900)['id'], s5_case($p, 901)['id']];
+        // s5_case pads the session ID into the case key, so the next two IDs sort above every seeded case.
+        $lastId = (int)tenant_query($p, 'SELECT MAX(session_id) FROM westy_alert_workflows WHERE tenant_id=?', [tenant_require()])->fetchColumn();
+        $cases = [s5_case($p, $lastId + 1)['id'], s5_case($p, $lastId + 2)['id']];
         $tail = tenant_query($p, 'SELECT COUNT(*) FROM westy_case_log_entries WHERE tenant_id=? AND case_id>=?', [1,$cases[0]]);
         s5_check((int)$tail->fetchColumn() === 0, 'M11 both new keys share the upper index gap');
         $a = $s5Root.'/caller-a.ready';
