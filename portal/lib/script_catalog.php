@@ -51,12 +51,15 @@ function mp_catalog_component_cleanup(string $rule, string $body): bool
     return hash_equals($reviewed, $body);
 }
 
-function mp_catalog_memory_helper(string $rule, string $body): bool
+/** Whole-computer alert rules and their only eligible helper scripts. */
+const MP_DEVICE_WIDE_HELPERS = ['mem'=>'maint_memory_helper_restart', 'cpu'=>'maint_cpu_helper_restart'];
+
+function mp_catalog_device_wide_helper(string $rule, string $body): bool
 {
-    if ($rule !== 'mem') return false;
-    static $reviewed;
-    $reviewed ??= array_column(mp_builtin_script_catalog(), 'body', 'key')['maint_memory_helper_restart'];
-    return hash_equals($reviewed, $body);
+    if (!isset(MP_DEVICE_WIDE_HELPERS[$rule])) return false;
+    static $reviewed = [];
+    $reviewed[$rule] ??= array_column(mp_builtin_script_catalog(), 'body', 'key')[MP_DEVICE_WIDE_HELPERS[$rule]];
+    return hash_equals($reviewed[$rule], $body);
 }
 
 /** Category keys → display labels, in display order. */
@@ -743,6 +746,213 @@ try {
     exit 1
 }
 'The memory helper action completed.'
+exit 0
+PS,
+        ],
+        [
+            'key' => 'maint_cpu_helper_restart', 'category' => 'maintenance',
+            'name' => 'Maintenance — Windows helper CPU recovery',
+            'language' => 'powershell', 'risk_level' => 'medium',
+            'description' => 'Measures CPU use on a Windows workstation for 10 seconds. Measured processes together must use at least 75% of total CPU. One listed helper must use at least 25% and lead every other process when shares are rounded down to whole percentages. If it still uses at least 25% on a five-second recheck, the script ends that WMI or compatibility process or restarts its Windows Search service. The report contains only fixed categories and counts.',
+            'self_heal' => [
+                'triggers'=>[['rule_key'=>'cpu','metric_key'=>'cpu','instance'=>'']],
+                'cooldown_min'=>60, 'max_per_day'=>3, 'verification_timeout_min'=>15,
+                'circuit_failure_limit'=>3, 'circuit_window_min'=>360, 'tenant_hourly_cap'=>10, 'eligible_seen_within_min'=>5,
+            ],
+            'body' => <<<'PS'
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$WarningPreference = 'SilentlyContinue'
+
+function Read-CpuSample($process) {
+    if ($clock.Elapsed.TotalSeconds -gt 60) { throw 'Process sampling timed out.' }
+    try {
+        $started = $process.StartTime
+        $cpu = $process.TotalProcessorTime
+        if ($started -is [datetime] -and $cpu -is [timespan] -and $cpu.Ticks -ge 0) {
+            return @{Started=$started; Cpu=$cpu.Ticks; At=$clock.Elapsed.Ticks}
+        }
+    } catch { }
+}
+function Get-CpuShare($before, $after) {
+    if (!$before -or !$after -or $before.Started -ne $after.Started -or
+        $after.At -le $before.At -or $after.Cpu -lt $before.Cpu) { return $null }
+    return 100.0 * ($after.Cpu - $before.Cpu) / (($after.At - $before.At) * [double]$processors)
+}
+function Get-LiveCpuSample {
+    try {
+        $live = Get-Process -Id $targetId
+        if ($held.Id -ne $targetId -or $selected.Handle -in 0,-1 -or $held.Handle.ToInt64() -ne $selected.Handle -or
+            $held.HasExited -ne $false -or $held.StartTime -ne $selected.Started -or
+            $live.Id -ne $targetId -or $live.Handle.ToInt64() -in 0,-1 -or $live.HasExited -ne $false -or
+            !$cmp.Equals($live.ProcessName, $prestate.helper) -or !$cmp.Equals($live.MainModule.FileName, $selected.Path)) { return }
+        $sample = Read-CpuSample $live
+        if ($sample -and $sample.Started -eq $selected.Started) { return $sample }
+    } catch { }
+}
+function Measure-HelperCpu {
+  $root = $env:SystemRoot.TrimEnd('\')
+  if ($root -notmatch '^[A-Za-z]:\\') { throw 'Windows directory unavailable.' }
+  $images = [hashtable]::new(@{
+    "$root\System32\wbem\WmiPrvSE.exe" = 'WmiPrvSE'
+    "$root\SysWOW64\wbem\WmiPrvSE.exe" = 'WmiPrvSE'
+    "$root\System32\SearchIndexer.exe" = 'SearchIndexer'
+    "$root\System32\CompatTelRunner.exe" = 'CompatTelRunner'
+  }, $cmp)
+  $first = @{}
+  foreach ($process in (Get-Process)) {
+    if ($process.Id -le 0) { continue }
+    $sample = Read-CpuSample $process
+    if (!$sample) { continue }
+    $first[$process.Id] = $sample
+    try {
+      $name = $process.ProcessName
+      if ($name -notin $images.Values) { continue }
+      $path = [string]$process.MainModule.FileName
+      if (!$cmp.Equals($images[$path], $name)) { continue }
+      $sample.Held = $process
+      $sample.Path = $path
+      $sample.Handle = $process.Handle.ToInt64()
+    } catch { $sample.Handle = 0 }
+  }
+  Start-Sleep -Seconds 10
+  $total = 0.0
+  $topShare = $helperShare = -1.0
+  $prestate.reason = 'below_threshold'
+  foreach ($process in (Get-Process)) {
+    $id = $process.Id
+    $before = $first[$id]
+    if (!$before) { continue }
+    $share = Get-CpuShare $before (Read-CpuSample $process)
+    if ($null -eq $share) { continue }
+    $total += $share
+    $before.Percent = [int][Math]::Floor([Math]::Min(100.0, $share))
+    try { $path = [string]$process.MainModule.FileName } catch { $path = '' }
+    try { $name = [string]$process.ProcessName } catch { $name = '' }
+    $category = 'ordinary_program'
+    if ($before.Held -and $cmp.Equals($before.Path, $path) -and $cmp.Equals($images[$path], $name)) {
+      $category = 'listed_helper'
+      if ($share -gt $helperShare -or ($share -eq $helperShare -and $id -lt $selected.Held.Id)) {
+        $helperShare = $share
+        $selected = $before
+        $prestate.helper = $images[$path]
+        $prestate.helper_cpu_pct = $before.Percent
+      }
+    } elseif ($id -eq 4 -or ($name -notin $images.Values -and
+        $path.StartsWith("$root\", [StringComparison]::OrdinalIgnoreCase))) { $category = 'windows_component' }
+    if ($share -gt $topShare -or ($share -eq $topShare -and $id -lt $topId)) {
+      $topShare = $share
+      $topId = $id
+      $prestate.top_category = $category
+    }
+  }
+  if ($clock.Elapsed.TotalSeconds -gt 60) { throw 'Process sampling timed out.' }
+  $prestate.total_cpu_pct = [int][Math]::Floor([Math]::Min(100.0, $total))
+  if ($prestate.helper_cpu_pct -lt 25) { return }
+  $prestate.reason = 'not_main_cause'
+  if ($prestate.total_cpu_pct -ge 75 -and @($first.Values.Percent -ge $prestate.helper_cpu_pct).Count -eq 1) { return $selected }
+}
+function Invoke-WSearchHelper([int]$processId, [bool]$restart) {
+    try {
+        $service = Get-CimInstance -ClassName Win32_Service -Filter 'Name=''WSearch''' -Property Name,State,StartMode,ProcessId -OperationTimeoutSec 10 -ErrorAction Stop
+        if ($processId -le 0 -or $service.Name -cne 'WSearch' -or $service.State -ne 'Running' -or
+            $service.StartMode -notin 'Auto','Manual','Boot','System' -or $service.ProcessId -ne $processId) { return 'changed' }
+    } catch { return 'changed' }
+    if (!$restart) { return 'ready' }
+    $timer = New-Object Diagnostics.Stopwatch
+    $timer.Start()
+    $search = Restart-Service -Name WSearch -PassThru -Confirm:$false -ErrorAction Stop -WarningAction SilentlyContinue
+    while ($timer.Elapsed.TotalSeconds -lt 150) {
+        $search.Refresh()
+        if ($search.Status -eq 'Running') { return 'running' }
+        Start-Sleep -Milliseconds 250
+    }
+    exit 1
+}
+
+try {
+    $os = Get-CimInstance -ClassName Win32_OperatingSystem -Property ProductType -OperationTimeoutSec 10
+    $prestate = [ordered]@{logical_processors=1; total_cpu_pct=0; top_category='none'; helper='none'; helper_cpu_pct=0; action='none'; reason='not_workstation'}
+    if ($os.ProductType -eq 1) {
+        $computer = Get-CimInstance -ClassName Win32_ComputerSystem -Property NumberOfLogicalProcessors -OperationTimeoutSec 10
+        $count = $computer.NumberOfLogicalProcessors
+        if ([string]$count -notmatch '\A[0-9]{1,5}\z' -or [int]$count -lt 1 -or [int]$count -gt 65536) { throw 'Invalid CPU count.' }
+        $processors = [int]$count
+        $prestate.logical_processors = $processors
+        $cmp = [StringComparer]::OrdinalIgnoreCase
+        $clock = New-Object -TypeName System.Diagnostics.Stopwatch
+        $clock.Start()
+        $selected = Measure-HelperCpu
+        if ($selected) {
+            $held = $selected.Held
+            $targetId = $held.Id
+            $prestate.reason = 'acted'
+            if ($prestate.helper -cne 'SearchIndexer') { $prestate.action = 'end_process' }
+            elseif ((Invoke-WSearchHelper $targetId $false) -ceq 'ready') { $prestate.action = 'restart_service' }
+            else { $prestate.reason = 'service_unavailable' }
+        }
+    }
+} catch {
+    'CPU use could not be measured. No CPU helper was changed.'
+    exit 1
+}
+'MP-PRESTATE-V1 {0}' -f ($prestate | ConvertTo-Json -Compress -ErrorAction Stop)
+if ($prestate.action -ceq 'none') {
+    'No CPU helper was changed.'
+    exit 1
+}
+try {
+    $clock.Restart()
+    $before = Get-LiveCpuSample
+    if ($before) {
+        Start-Sleep -Seconds 5
+        $freshShare = Get-CpuShare $before (Get-LiveCpuSample)
+    }
+    if (!$before -or $null -eq $freshShare -or $freshShare -lt 25) {
+        'The helper changed. No CPU helper was changed.'
+        exit 1
+    }
+    if ($prestate.action -ceq 'end_process') {
+        Stop-Process -InputObject $held -Force -Confirm:$false -ErrorAction Stop
+    } else {
+        $restartBody = (Get-Command -Name Invoke-WSearchHelper -CommandType Function).Definition
+        $worker = New-Object -TypeName System.Diagnostics.Process
+        $launched = $false
+        try {
+            $info = $worker.StartInfo
+            $info.FileName = [IO.Path]::Combine($PSHOME, 'powershell.exe')
+            $info.Arguments = '-NoProfile -NonInteractive -Command "& {' + $restartBody + '} ' + [int]$targetId + ' $true"'
+            $info.UseShellExecute = $false
+            $info.CreateNoWindow = $true
+            $info.RedirectStandardOutput = $true
+            $info.RedirectStandardError = $true
+            if (!($launched = $worker.Start())) { throw 'Worker unavailable.' }
+            $worker.BeginErrorReadLine()
+            $read = $worker.StandardOutput.ReadToEndAsync()
+            if (!$worker.WaitForExit(120000)) {
+                'Windows Search could not be confirmed running within the time limit.'
+                exit 1
+            }
+            $result = if ($worker.ExitCode -eq 0) { $read.Result.Trim() }
+            if ($result -ceq 'changed') {
+                'The helper changed. No CPU helper was changed.'
+                exit 1
+            }
+            if ($result -cne 'running') { throw 'Restart failed.' }
+        } finally {
+            try {
+                if ($launched -and !$worker.HasExited) {
+                    try { $worker.Kill() } finally { [void]$worker.WaitForExit(5000) }
+                }
+            } catch { }
+            try { $worker.Dispose() } catch { }
+        }
+    }
+} catch {
+    'The CPU helper action could not be completed.'
+    exit 1
+}
+'The CPU helper action completed.'
 exit 0
 PS,
         ],

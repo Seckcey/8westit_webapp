@@ -38,6 +38,10 @@ function westy_repair_recipes(): array
             'action_class'=>'C1', 'max_level'=>'auto', 'prestate_probe'=>'memory_helpers', 'rollback'=>null,
             'rollback_reason'=>'helper_restarts_itself', 'service_code'=>'memory_helper_restart', 'cause_code'=>'memory_helper_runaway',
             'max_gap_seconds'=>120, 'restart'=>false, 'value_kind'=>'mem_pct'],
+        'cpu' => ['catalog_key'=>'maint_cpu_helper_restart', 'title'=>'Windows helper CPU recovery',
+            'action_class'=>'C1', 'max_level'=>'auto', 'prestate_probe'=>'cpu_helpers', 'rollback'=>null,
+            'rollback_reason'=>'helper_restarts_itself', 'service_code'=>'cpu_helper_restart', 'cause_code'=>'cpu_helper_runaway',
+            'max_gap_seconds'=>120, 'restart'=>false, 'value_kind'=>'cpu_pct'],
     ];
     foreach (MP_RESTART_SERVICES as $name=>$entry) {
         $recipes['svc_running:'.$name]=['catalog_key'=>$entry['catalog_key'], 'title'=>$entry['label'].' recovery',
@@ -81,6 +85,11 @@ function westy_repair_prestate_kinds(): array
     $size = ['type'=>'integer', 'min'=>0, 'max'=>9007199254740992];
     $version = ['type'=>'string', 'pattern'=>'/\A[0-9.]{1,32}\z/'];
     $serviceName = ['type'=>'string', 'rule_instance'=>true];
+    $category = ['type'=>'string','enum'=>['listed_helper','windows_component','ordinary_program','none']];
+    $helper = ['type'=>'string','enum'=>['WmiPrvSE','SearchIndexer','CompatTelRunner','none']];
+    $action = ['type'=>'string','enum'=>['end_process','restart_service','none']];
+    $reason = ['type'=>'string','enum'=>['acted','below_threshold','not_workstation','service_unavailable']];
+    $percent = ['type'=>'integer','min'=>0,'max'=>100];
     $serviceStatus = ['type'=>'string', 'enum'=>['Stopped','StartPending','StopPending','Running','ContinuePending','PausePending','Paused']];
     return [
         'service_state'=>[
@@ -108,11 +117,16 @@ function westy_repair_prestate_kinds(): array
         ],
         'memory_helpers'=>[
             'total_bytes'=>$size,
-            'top_category'=>['type'=>'string','enum'=>['listed_helper','windows_component','ordinary_program','none']],
-            'helper'=>['type'=>'string','enum'=>['WmiPrvSE','SearchIndexer','CompatTelRunner','none']],
+            'top_category'=>$category, 'helper'=>$helper,
             'helper_bytes'=>$size,
-            'action'=>['type'=>'string','enum'=>['end_process','restart_service','none']],
-            'reason'=>['type'=>'string','enum'=>['acted','below_threshold','not_workstation','service_unavailable']],
+            'action'=>$action, 'reason'=>$reason,
+        ],
+        'cpu_helpers'=>[
+            'logical_processors'=>['type'=>'integer','min'=>1,'max'=>65536],
+            'total_cpu_pct'=>$percent,
+            'top_category'=>$category, 'helper'=>$helper,
+            'helper_cpu_pct'=>$percent,
+            'action'=>$action, 'reason'=>['type'=>'string','enum'=>[...$reason['enum'],'not_main_cause']],
         ],
         'data_drive_recycle'=>[
             'drive'=>['type'=>'string', 'pattern'=>'/\A[D-H]:\z/', 'rule_instance'=>true],
@@ -164,18 +178,28 @@ function westy_repair_rollback_reasons(): array
     ];
 }
 
-/** Only a matching saved action can rule out a Windows Search restart on a failed memory fix. */
 function westy_repair_memory_failure_sentence(array $attempt): string
 {
+    return westy_repair_helper_failure_sentence('mem', $attempt);
+}
+
+/** Only a matching saved action can rule out a Search restart or identify a refusal in the case log. */
+function westy_repair_helper_failure_sentence(?string $rule, array $attempt, ?string &$refusalReason=null): string
+{
+    $refusalReason = null;
     $checkSearch = 'Windows Search may be stopped and must be checked.';
     $json = $attempt['prestate_json'] ?? null;
     $digest = $attempt['prestate_sha256'] ?? null;
-    if (($attempt['prestate_state'] ?? null) !== 'captured' || !is_string($json) || !is_string($digest)) return $checkSearch;
-    $parsed = westy_repair_prestate_parse(westy_repair_recipe('mem'), 'mem', 'MP-PRESTATE-V1 '.$json);
+    if (!isset(MP_DEVICE_WIDE_HELPERS[$rule]) || ($attempt['prestate_state'] ?? null) !== 'captured'
+        || !is_string($json) || !is_string($digest)) return $checkSearch;
+    $parsed = westy_repair_prestate_parse(westy_repair_recipe($rule), $rule, 'MP-PRESTATE-V1 '.$json);
     if ($parsed['state'] !== 'captured' || $parsed['json'] !== $json || !hash_equals($parsed['sha256'], $digest)) return $checkSearch;
 
     $values = $parsed['values'];
-    if ($values['action'] === 'none' && $values['reason'] !== 'acted') return 'No memory helper was changed.';
+    if ($values['action'] === 'none' && $values['reason'] !== 'acted') {
+        $refusalReason = $values['reason'];
+        return $rule === 'cpu' ? 'No CPU helper was changed.' : 'No memory helper was changed.';
+    }
     if ($values['action'] === 'end_process' && $values['reason'] === 'acted'
         && in_array($values['helper'], ['WmiPrvSE','CompatTelRunner'], true)) {
         return westy_repair_rollback_reasons()['helper_restarts_itself'];
@@ -327,7 +351,8 @@ function westy_repair_recipe_enabled(array $recipe,?PDO $pdo=null,bool $strict=f
 /** The existing config and capability ceiling, before the optional per-key restriction. */
 function westy_repair_recipe_config_allows(array $recipe, ?PDO $pdo): bool
 {
-    if ($recipe['catalog_key'] === 'maint_memory_helper_restart') {
+    $deviceWide = in_array($recipe['catalog_key'], MP_DEVICE_WIDE_HELPERS, true);
+    if ($deviceWide) {
         if (!$pdo) return false;
         require_once __DIR__.'/self_healing.php';
         if (!self_healing_v2_device_wide_ready($pdo)) return false;
@@ -340,16 +365,17 @@ function westy_repair_recipe_config_allows(array $recipe, ?PDO $pdo): bool
         if(array_key_exists($recipe['catalog_key'],$configured)&&$configured[$recipe['catalog_key']]!==true)return false;
         if(mp_catalog_restart_service_name($recipe['catalog_key'])!==null)return westy_policy_allows($pdo,'low_risk_actions');
         if(mp_catalog_data_drive_letter($recipe['catalog_key'])!==null)return westy_policy_allows($pdo,'temporary_cleanup');
+        if ($deviceWide) return westy_policy_allows($pdo,'low_risk_actions');
         return match($recipe['catalog_key']){
             'fix_restart_spooler','maint_clear_print_queue'=>westy_policy_allows($pdo,'print_repair'),
             'fix_restart_overdue'=>westy_policy_allows($pdo,'computer_restart'),
             'fix_component_cleanup_low_disk'=>westy_policy_allows($pdo,'component_cleanup'),
             'maint_clear_temp'=>westy_policy_allows($pdo,'temporary_cleanup'),
-            'sec_defender_update_sigs','maint_memory_helper_restart'=>westy_policy_allows($pdo,'low_risk_actions'),
+            'sec_defender_update_sigs'=>westy_policy_allows($pdo,'low_risk_actions'),
             default=>false,
         };
     }
-    if (in_array($recipe['catalog_key'], ['fix_restart_overdue','fix_component_cleanup_low_disk','maint_memory_helper_restart'], true)) return false;
+    if ($deviceWide || in_array($recipe['catalog_key'], ['fix_restart_overdue','fix_component_cleanup_low_disk'], true)) return false;
     return $recipe['catalog_key'] === 'fix_restart_spooler'
         || (cfg('westy_repairs', [])['recipes'][$recipe['catalog_key']] ?? false) === true;
 }
@@ -416,7 +442,7 @@ function westy_repair_sample_healthy(array $recipe, string $level, mixed $value)
         'service' => $v === 1.0,
         'stuck_jobs' => $v === 0.0,
         'restart_overdue_days', 'component_cleanup_due' => $v === 0.0 && (!is_string($value) || preg_match('/\A0(?:\.0+)?\z/D', $value) === 1),
-        'disk_pct', 'mem_pct' => $v >= 0 && $v <= 100,
+        'disk_pct', 'mem_pct', 'cpu_pct' => $v >= 0 && $v <= 100,
         'disk_free_gb' => $v >= 0,
         // This ceiling remains even if someone relaxes the alert threshold during observation.
         'signature_age' => $v >= 0 && $v <= 7,

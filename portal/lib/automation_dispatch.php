@@ -28,7 +28,7 @@ function automation_dispatch_candidate_scoped(int $aid, array $al, ?int $session
                 if ($sessionId === null && (mp_catalog_restart_service_name($ctx['script']['catalog_key'] ?? '') !== null
                     || mp_catalog_data_drive_letter($ctx['script']['catalog_key'] ?? '') !== null))
                     return ['ok'=>false,'reason'=>'safety_blocked'];
-                if ($sessionId === null && ($ctx['script']['catalog_key'] ?? '') === 'maint_memory_helper_restart')
+                if ($sessionId === null && in_array($ctx['script']['catalog_key'] ?? '', MP_DEVICE_WIDE_HELPERS, true))
                     return ['ok'=>false,'reason'=>'safety_blocked'];
                 if ($sessionId !== null && !westy_repair_authority($pdo,$sessionId,$a,$ctx['script'],$preview,null)) return ['ok'=>false,'reason'=>'safety_blocked'];
                 if (empty($a['is_enabled']))       return ['ok' => false, 'reason' => 'skipped'];             // no longer enabled

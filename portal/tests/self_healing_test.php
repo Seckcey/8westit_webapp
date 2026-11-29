@@ -537,6 +537,19 @@ foreach ([['','',true],['',null,true],[' ',' ',false],['x','x',false],['','x',fa
     t('claim DB: bare memory requires two empty instances '.json_encode([$stored,$observed]),
         self_healing_v2_claim_context_lock($memoryDb,91,9)['lineage_valid'] === $expected);
 }
+$cpuClaimRow = array_replace($managedDbRow, ['trigger_rule_key'=>'cpu','trigger_metric_key'=>'cpu','trigger_instance'=>'',
+    'alert_rule_key'=>'cpu','alert_metric_key'=>'cpu','alert_instance'=>'']);
+foreach ([
+    'whole computer' => [[], true],
+    'legacy null alert instance' => [['alert_instance'=>null], true],
+    'memory alert' => [['alert_rule_key'=>'mem','alert_metric_key'=>'mem'], false],
+    'different metric' => [['alert_metric_key'=>'mem'], false],
+    'named alert instance' => [['alert_instance'=>'Processor0'], false],
+    'named snapshot instance' => [['trigger_instance'=>'Processor0'], false],
+] as $label => [$changes,$expected]) {
+    $cpuDb = new SelfHealingV2FakePdo([['rows'=>[array_replace($cpuClaimRow,$changes)]]]);
+    t('claim DB: CPU delivery checks '.$label, self_healing_v2_claim_context_lock($cpuDb,91,9)['lineage_valid'] === $expected);
+}
 $retargetedAlert = $managedDbRow; $retargetedAlert['alert_metric_key'] = 'disk_free_gb';
 $fake = new SelfHealingV2FakePdo([['rows' => [$retargetedAlert]]]);
 $retargetedClaim = self_healing_v2_claim_context_lock($fake, 91, 9);

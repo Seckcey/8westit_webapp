@@ -312,9 +312,10 @@ final class WestyCaseSetup
         $alert = westy_workflow_alert($pdo, (int)$case['alert_id']);
         $recipe = westy_repair_recipe($case['rule_key']);
         $allowed = $alert && westy_workflow_allowed($alert, $pdo);
-        if ($case['rule_key'] === 'mem' && $allowed) {
-            if (!westy_repair_memory_target($pdo, $alert)) {
-                throw new WestySettingsRefused('recipe_unavailable','This fix requires a workstation with a whole-computer memory alert.');
+        if (isset(MP_DEVICE_WIDE_HELPERS[$case['rule_key']]) && $allowed) {
+            if (!westy_repair_helper_target($pdo, $alert, $case['rule_key'])) {
+                $metric = $case['rule_key'] === 'cpu' ? 'CPU' : 'memory';
+                throw new WestySettingsRefused('recipe_unavailable',"This fix requires a workstation with a whole-computer $metric alert.");
             }
             if (!self_healing_v2_device_wide_ready($pdo)) {
                 throw new WestySettingsRefused('device_wide_unavailable','Whole-computer repair storage is unavailable. A technician must review this alert.');
@@ -329,7 +330,7 @@ final class WestyCaseSetup
         if (($key === 'maint_clear_temp' && !westy_policy_allows($pdo, 'temporary_cleanup'))
             || (mp_catalog_data_drive_letter($key) !== null && !westy_policy_allows($pdo, 'temporary_cleanup'))
             || (in_array($key, ['fix_restart_spooler','maint_clear_print_queue'], true) && !westy_policy_allows($pdo, 'print_repair'))
-            || ((mp_catalog_restart_service_name($key) !== null || $key === 'sec_defender_update_sigs' || $key === 'maint_memory_helper_restart') && !westy_policy_allows($pdo, 'low_risk_actions'))) {
+            || ((mp_catalog_restart_service_name($key) !== null || $key === 'sec_defender_update_sigs' || in_array($key, MP_DEVICE_WIDE_HELPERS, true)) && !westy_policy_allows($pdo, 'low_risk_actions'))) {
             throw new WestySettingsRefused('policy_restricted','The current Westy policy does not allow this repair.');
         }
         $effective = westy_autonomy_effective($pdo, $case, 'C1', $recipe);
@@ -458,7 +459,7 @@ final class WestyCaseSetup
                     if ($handoff) {
                         // The ordinary workflow hands a closed, unverified session to its technician.
                         if (!westy_diag_session_close($pdo, tenant_require(), (int)$current['id'], 'error', null, 'escalation:gate_refused')) {
-                            throw new RuntimeException('Memory case handoff could not be recorded');
+                            throw new RuntimeException($current['rule_key']==='cpu' ? 'CPU case handoff could not be recorded' : 'Memory case handoff could not be recorded');
                         }
                         return true;
                     }
