@@ -863,13 +863,13 @@ function Invoke-WSearchHelper([int]$processId, [bool]$restart) {
 
 try {
     $os = Get-CimInstance -ClassName Win32_OperatingSystem -Property ProductType -OperationTimeoutSec 10
-    $workstation = $os.ProductType -eq 1
-    $computer = Get-CimInstance -ClassName Win32_ComputerSystem -Property NumberOfLogicalProcessors -OperationTimeoutSec 10
-    $count = $computer.NumberOfLogicalProcessors
-    if ([string]$count -notmatch '\A[0-9]{1,5}\z' -or [int]$count -lt 1 -or [int]$count -gt 65536) { throw 'Invalid CPU count.' }
-    $processors = [int]$count
-    $prestate = [ordered]@{logical_processors=$processors; top_category='none'; helper='none'; helper_cpu_pct=0; action='none'; reason='not_workstation'}
-    if ($workstation) {
+    $prestate = [ordered]@{logical_processors=1; top_category='none'; helper='none'; helper_cpu_pct=0; action='none'; reason='not_workstation'}
+    if ($os.ProductType -eq 1) {
+        $computer = Get-CimInstance -ClassName Win32_ComputerSystem -Property NumberOfLogicalProcessors -OperationTimeoutSec 10
+        $count = $computer.NumberOfLogicalProcessors
+        if ([string]$count -notmatch '\A[0-9]{1,5}\z' -or [int]$count -lt 1 -or [int]$count -gt 65536) { throw 'Invalid CPU count.' }
+        $processors = [int]$count
+        $prestate.logical_processors = $processors
         $cmp = [StringComparer]::OrdinalIgnoreCase
         $clock = New-Object -TypeName System.Diagnostics.Stopwatch
         $clock.Start()
@@ -933,10 +933,10 @@ try {
         } finally {
             try {
                 if ($launched -and !$worker.HasExited) {
-                    $worker.Kill()
-                    if (!$worker.WaitForExit(5000)) { throw 'Worker did not exit.' }
+                    try { $worker.Kill() } finally { [void]$worker.WaitForExit(5000) }
                 }
-            } finally { $worker.Dispose() }
+            } catch { }
+            try { $worker.Dispose() } catch { }
         }
     }
 } catch {

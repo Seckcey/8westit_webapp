@@ -69,10 +69,10 @@ existing whole-computer migration, the low-risk actions capability and medium-ri
 The case imports `maint_cpu_helper_restart`, creates the client fix Off and enables it in a separate
 audited step. Reservation and delivery recheck authority and workstation eligibility.
 
-The script checks Windows product type first and reads the logical processor count. A server reports
-`not_workstation` without sampling processes. An invalid processor count ends the run with a measurement
-failure. On a workstation, the script measures CPU time for processes present under the same PID
-and start time in two samples taken 10 seconds apart. It divides each process's CPU time by the
+The script checks Windows product type first. A server reports `not_workstation` and uses `1` as
+the placeholder for `logical_processors`. A workstation queries its processor count and stops
+with a measurement failure if the count is invalid. It measures CPU time for processes with the
+same PID and start time in two samples taken 10 seconds apart. It divides each process's CPU time by the
 actual elapsed time and the number of logical processors. The eligible images are `WmiPrvSE.exe`
 under `System32\wbem` or `SysWOW64\wbem`,
 and `SearchIndexer.exe` or `CompatTelRunner.exe` under `System32`, all beneath the Windows directory.

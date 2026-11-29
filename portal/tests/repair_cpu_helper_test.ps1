@@ -1,5 +1,5 @@
 param([switch]$EmitPrestate)
-# Run the shipped script unchanged. The fixture owns the clock, both process lists, service and job.
+# Run the shipped script with synthetic measurements and service actions. One child uses the real read-only PID mismatch.
 $ErrorActionPreference = 'Stop'
 $catalog = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../lib/script_catalog.php')) -replace '\r\n', [char]10
 $match = [regex]::Match($catalog, "(?s)'key' => 'maint_cpu_helper_restart'.*?'body' => <<<'PS'\n(?<body>.*?)\nPS,")
@@ -84,7 +84,7 @@ function Stop-Process($InputObject,[switch]$Force,[switch]$Confirm,$ErrorAction)
     }
     $f.actions.Add("end_process $($InputObject.Id)")
 }
-# Inside the real child, the shipped function resolves both service commands to these fixtures.
+# Child service actions use these fixtures. The literal-worker case uses a PID the real service cannot own.
 function Restart-Service { throw 'Service action outside its worker.' }
 $workerFixtures={
     $fixture=$env:MP_CPU_TEST_SERVICE | ConvertFrom-Json
@@ -96,7 +96,8 @@ $workerFixtures={
     function Restart-Service($Name,[switch]$PassThru,[switch]$Force,[switch]$Confirm,$ErrorAction,$WarningAction) {
         if ($Name -cne 'WSearch' -or $Force -or $Confirm -or !$PassThru) { throw 'Wrong service action.' }
         [Console]::Error.WriteLine('restart_service WSearch')
-        if ($fixture.timeout -eq 'restart') { [Threading.Thread]::Sleep(30000) }
+        if ($fixture.cleanupFailure -eq 'kill') { [void][Console]::ReadLine() }
+        elseif ($fixture.timeout -eq 'restart') { [Threading.Thread]::Sleep(30000) }
         if ($fixture.failure) { throw 'Private service error.' }
         $controller=[pscustomobject]@{Status='StartPending';Refreshes=0}
         $controller | Add-Member ScriptMethod Refresh {
@@ -109,9 +110,13 @@ $workerFixtures={
 }
 function Get-Command($Name,$CommandType,$ErrorAction) {
     if ($Name -cne 'Invoke-WSearchHelper' -or $CommandType -cne 'Function') { throw 'Unexpected worker source.' }
-    $literal=(Microsoft.PowerShell.Core\Get-Command -Name Invoke-WSearchHelper -CommandType Function).Definition
+    $command=Microsoft.PowerShell.Core\Get-Command -Name Invoke-WSearchHelper -CommandType Function
+    if ($f.literalWorker) {
+        $f.definition=$command.Definition
+        return $command
+    }
     $definition=@('param([int]$id,[bool]$restart)',$workerFixtures.ToString(),'function Invoke-ShippedWorker {',
-        $literal,'}','Invoke-ShippedWorker $id $restart') -join [Environment]::NewLine
+        $command.Definition,'}','Invoke-ShippedWorker $id $restart') -join [Environment]::NewLine
     $f.definition=$definition
     [pscustomobject]@{Definition=$definition}
 }
@@ -126,22 +131,39 @@ function New-FixtureWorker {
             $s.UseShellExecute -or !$s.CreateNoWindow -or !$s.RedirectStandardOutput -or !$s.RedirectStandardError) {
             throw 'Unexpected child invocation.'
         }
-        # On Linux the PHP CI step runs this same fixture under pwsh.
-        $s.FileName=[Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+        # The Windows job runs the shipped powershell.exe. The PHP CI job supplies pwsh on Linux.
+        if ($PSVersionTable.PSEdition -ne 'Desktop') { $s.FileName=[Diagnostics.Process]::GetCurrentProcess().MainModule.FileName }
         $s.EnvironmentVariables['TERM']='dumb'
-        $s.EnvironmentVariables['MP_CPU_TEST_SERVICE']=@{
-            owner=if ($f.ContainsKey('laterPid')) { $f.laterPid } else { $f.owner }
-            mode=if ($f.laterMode) { $f.laterMode } else { $f.mode }
-            timeout=$f.timeout;failure=$f.restartError
-        } | ConvertTo-Json -Compress
+        if ($f.literalWorker) {
+            if ($f.expectedHeld.Id -ne $PID) { throw 'The literal worker may query only the test host PID.' }
+        } else {
+            if ($f.cleanupFailure -eq 'kill') { $s.RedirectStandardInput=$true }
+            $s.EnvironmentVariables['MP_CPU_TEST_SERVICE']=@{
+                owner=if ($f.ContainsKey('laterPid')) { $f.laterPid } else { $f.owner }
+                mode=if ($f.laterMode) { $f.laterMode } else { $f.mode }
+                timeout=$f.timeout;failure=$f.restartError;cleanupFailure=$f.cleanupFailure
+            } | ConvertTo-Json -Compress
+        }
         $ok=$this.Native.Start()
         $this.StandardOutput=$this.Native.StandardOutput
         return $ok
     }
     $proxy | Add-Member ScriptMethod WaitForExit {
         param($milliseconds)
-        if ($milliseconds -eq 5000) { return $this.Native.WaitForExit(5000) }
+        if ($milliseconds -eq 5000) {
+            $done=$this.Native.WaitForExit(5000)
+            if ($done -and $f.cleanupFailure -eq 'wait') { $f.injected='wait'; throw 'Cleanup wait failed.' }
+            return $done
+        }
         if ($milliseconds -ne 120000) { throw 'Wrong restart deadline.' }
+        if ($f.literalWorker) {
+            if (!$this.Native.WaitForExit(20000)) { return $false }
+            $output=$this.Native.StandardOutput.ReadToEnd()
+            $f.literalChanged=$this.Native.ExitCode -eq 0 -and $output -ceq ('changed'+[Environment]::NewLine) -and
+                $this.Native.StandardError.ReadToEnd() -ceq ''
+            $this.StandardOutput=[IO.StringReader]::new($output)
+            return $true
+        }
         if ($f.timeout) {
             # Start the synthetic deadline when the worker has entered its uninterruptible operation.
             foreach ($event in 'service_read','restart_service WSearch') {
@@ -155,7 +177,17 @@ function New-FixtureWorker {
     }
     $proxy | Add-Member ScriptProperty HasExited { $this.Native.HasExited }
     $proxy | Add-Member ScriptProperty ExitCode { $this.Native.ExitCode }
-    $proxy | Add-Member ScriptMethod Kill { $f.stops++; $this.Native.Kill() }
+    $proxy | Add-Member ScriptMethod Kill {
+        $f.stops++
+        if ($f.cleanupFailure -eq 'kill') {
+            # Release the child after HasExited returned false and reproduce Kill on an exited worker.
+            $this.Native.StandardInput.Close()
+            if (!$this.Native.WaitForExit(10000)) { $this.Native.Kill(); throw 'Race fixture did not exit.' }
+            $f.injected='kill'
+            throw [InvalidOperationException]::new('Worker already exited.')
+        }
+        $this.Native.Kill()
+    }
     $proxy | Add-Member ScriptMethod Dispose {
         if (!$this.Native.HasExited) { throw 'Restart worker is still running.' }
         foreach ($line in ($this.Native.StandardError.ReadToEnd() -split '\r?\n')) {
@@ -163,6 +195,7 @@ function New-FixtureWorker {
         }
         $this.Native.Dispose()
         $f.removals++
+        if ($f.cleanupFailure -eq 'dispose') { $f.injected='dispose'; throw 'Cleanup disposal failed.' }
     }
     $f.worker=$proxy
     $proxy
@@ -203,8 +236,9 @@ function Check-Run($pairs,$category,$helper,$pct,$action,$reason,$expectedAction
     foreach ($event in $f.workerEvents) {
         if ($event -ceq 'service_read') { $f.serviceReads++ } else { $f.actions.Add($event) }
     }
+    $expectedReads=if ($f.product -eq 1) { 'Win32_OperatingSystem,Win32_ComputerSystem' } else { 'Win32_OperatingSystem' }
     if ($LASTEXITCODE -ne $exitCode -or ($f.actions -join '|') -cne $expectedAction -or
-        ($f.reads | Select-Object -First 2) -join ',' -cne 'Win32_OperatingSystem,Win32_ComputerSystem') {
+        ($f.reads | Select-Object -First 2) -join ',' -cne $expectedReads) {
         throw "Unexpected reads, actions or exit for $helper/$reason. Exit $LASTEXITCODE, actions $($f.actions), output $lines"
     }
     if ($reason -in 'measurement_failed','measurement_timeout') {
@@ -214,11 +248,16 @@ function Check-Run($pairs,$category,$helper,$pct,$action,$reason,$expectedAction
         }
         return
     }
-    if ($f.product -ne 1 -and $f.reads.Count -ne 2) { throw 'Server accessed processes or services.' }
+    if ($f.product -ne 1 -and ($f.reads.Count -ne 1 -or $f.sleeps.Count)) { throw 'Server attempted to measure CPU.' }
     if ($f.product -eq 1 -and ($f.scans -ne 2 -or $f.sleeps[0] -ne 10)) { throw 'Missing ten-second process sample.' }
     if ($expectedAction -and ($f.sleeps -join ',') -ne '10,5') { throw 'Action without five-second recheck.' }
-    if ($f.worker -and ($f.serviceReads -ne 2 -or $f.removals -ne 1 -or $f.stops -ne [int][bool]$f.timeout)) { throw 'Restart worker leaked or omitted its ownership check.' }
-    $expected=[ordered]@{logical_processors=$f.logical;top_category=$category;helper=$helper;helper_cpu_pct=$pct;action=$action;reason=$reason}
+    # A native child reads CIM directly. Only the parent's service read passes through the fixture.
+    $expectedServiceReads=if ($f.literalWorker) { 1 } else { 2 }
+    if ($f.worker -and ($f.serviceReads -ne $expectedServiceReads -or $f.removals -ne 1 -or $f.stops -ne [int][bool]$f.timeout)) { throw 'Restart worker leaked or omitted its ownership check.' }
+    if ($f.cleanupFailure -and $f.injected -cne $f.cleanupFailure) { throw 'The requested cleanup failure did not occur.' }
+    if ($f.literalWorker -and !$f.literalChanged) { throw 'The literal worker did not return exactly changed.' }
+    $expectedCount=if ($f.product -eq 1) { $f.logical } else { 1 }
+    $expected=[ordered]@{logical_processors=$expectedCount;top_category=$category;helper=$helper;helper_cpu_pct=$pct;action=$action;reason=$reason}
     $sentence=if ($action -eq 'none') { 'No CPU helper was changed.' }
         elseif ($f.timeout) { 'Windows Search could not be confirmed running within the time limit.' }
         elseif ($f.restartError) { 'The CPU helper action could not be completed.' }
@@ -276,6 +315,7 @@ try {
     foreach ($option in @{loseHandle=$true},@{exited=$true},@{freshDelta=4.99},@{shortSeconds=6}) {
         Check-Run @($wmi) listed_helper WmiPrvSE 25 end_process acted '' 1 $option
     }
+    foreach ($invalid in $null,65537) { Check-Run @($wmi) none none 0 none not_workstation '' 1 @{product=3;logical=$invalid} }
     foreach ($type in 2,3) { Check-Run @($wmi) none none 0 none not_workstation '' 1 @{product=$type} }
     foreach ($invalid in 0,-1,65537,$null,1.5) { Check-Run @($wmi) none none 0 none measurement_failed '' 1 @{logical=$invalid} }
     foreach ($option in @{service='Stopped'},@{service='missing'},@{service='unreadable'},@{mode='Disabled'},@{owner=12}) {
@@ -288,7 +328,19 @@ try {
     foreach ($blocked in 'restart','status') {
         Check-Run @($search) listed_helper SearchIndexer 40 restart_service acted 'restart_service WSearch' 1 @{targetId=13;timeout=$blocked}
     }
+    foreach ($fault in 'kill','wait','dispose') {
+        Check-Run @($search) listed_helper SearchIndexer 40 restart_service acted 'restart_service WSearch' 1 @{targetId=13;timeout='restart';cleanupFailure=$fault}
+    }
     Check-Run @($search) listed_helper SearchIndexer 40 restart_service acted 'restart_service WSearch' 1 @{targetId=13;restartError=$true}
+    $probe=$workerFunction.Body.EndBlock.Statements[0]
+    $reads=$probe.FindAll({param($n) $n -is [Management.Automation.Language.CommandAst]},$true)
+    if ($probe -isnot [Management.Automation.Language.TryStatementAst] -or $reads.Count -ne 1 -or
+        $reads[0].GetCommandName() -cne 'Get-CimInstance' -or !$probe.Extent.Text.Contains('$service.ProcessId -ne $processId) { return ''changed'' }')) {
+        throw 'The literal worker requires a read-only service ownership check before any action.'
+    }
+    # This PowerShell host owns its PID until the child exits. WSearch cannot own that PID.
+    $hostPair=New-Pair $PID 'SearchIndexer' "$sys\SearchIndexer.exe" 16
+    Check-Run @($hostPair) listed_helper SearchIndexer 40 restart_service acted '' 1 @{targetId=$PID;owner=$PID;literalWorker=$true}
 } finally {
     $env:SystemRoot=$savedRoot
     if ([IO.File]::Exists($file)) { [IO.File]::Delete($file) }
