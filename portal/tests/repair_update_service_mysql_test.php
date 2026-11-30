@@ -4,13 +4,13 @@ declare(strict_types=1);
 if (PHP_SAPI!=='cli' || getenv('CI')!=='true' || getenv('MILEPOST_TEST_DB_ALLOW_DROP')!=='YES'
     || !in_array(getenv('MILEPOST_TEST_DB_HOST'),['localhost','127.0.0.1'],true)) exit(2);
 if ($argc===1) {
-    foreach (['wuauserv','BITS'] as $service) foreach (['verified','rollback','repeat'] as $mode) {
+    foreach (['wuauserv','BITS'] as $service) foreach (['verified','rollback','cleared_rollback','repeat'] as $mode) {
         $child=proc_open([PHP_BINARY,__FILE__,$service,$mode],[STDIN,STDOUT,STDERR],$pipes);
         if (!is_resource($child) || proc_close($child)!==0) exit(1);
     }
     exit(0);
 }
-if ($argc!==3 || !in_array($argv[1],['BITS','wuauserv'],true) || !in_array($argv[2],['verified','rollback','repeat'],true)) exit(2);
+if ($argc!==3 || !in_array($argv[1],['BITS','wuauserv'],true) || !in_array($argv[2],['verified','rollback','cleared_rollback','repeat'],true)) exit(2);
 define('WESTY_QUEUE_TEST_BOOTSTRAP',true);
 define('WESTY_S4_TEST_BOOTSTRAP',true);
 $argv[]='--standing';
@@ -132,7 +132,8 @@ try {
 } finally { $p->rollBack(); $GLOBALS['remote']='working'; }
 $writeFix($acted);
 $now=time();
-$finish=$now-($mode==='rollback'?2100:10);
+$rollback=in_array($mode,['rollback','cleared_rollback'],true);
+$finish=$now-($rollback?2100:10);
 $at=static fn(int $offset):string=>gmdate('Y-m-d H:i:s',$finish+$offset);
 $p->prepare('UPDATE alerts SET opened_at=? WHERE agent_id=1 AND id=1')->execute([$at(-180)]);
 $p->prepare('UPDATE westy_diag_sessions SET created_at=? WHERE tenant_id=1 AND id=1')->execute([$at(-120)]);
@@ -149,14 +150,31 @@ $p->prepare('UPDATE repair_executions SET created_at=?,delivered_at=?,expires_at
     ->execute([$at(-60),$at(-30),$at(240),$job]);
 $p->prepare('UPDATE jobs SET created_at=?,queued_at=?,picked_at=?,finished_at=? WHERE id=? AND agent_id=1')
     ->execute([$at(-60),$at(-60),$at(-30),$at(0),$job]);
-if ($mode==='rollback') {
-    check(westy_repair_reconcile($p,$w)['state']==='undoing','unverified change selects its original startup state');
-    westy_repair_dispatch_rollback($p,$w,$run);
+if ($rollback) {
+    if ($mode==='cleared_rollback') {
+        $p->prepare("UPDATE alerts a JOIN agents ag ON ag.id=a.agent_id SET a.status='resolved',a.resolved_at=?
+            WHERE ag.tenant_id=? AND a.agent_id=? AND a.id=?")->execute([$at(5),1,1,1]);
+        $p->prepare("INSERT INTO alert_state(agent_id,rule_key,breach_level,last_val,last_eval_at)
+            SELECT id,?,'none',1,? FROM agents WHERE tenant_id=? AND id=?")->execute([$rule,$at(10),1,1]);
+        repair_observation_record($p,1,$rule,'none',1,$at(10));
+        check(!westy_queue_session_can_dispatch($p,1) && westy_queue_session_can_dispatch($p,1,true,true),
+            'the cleared alert permits only the existing undo allowance');
+    }
+    $settled=westy_repair_reconcile($p,$w);
+    $pendingUndo=westy_repair_current_attempt($p,$w);
+    check($settled['state']==='undoing' && $pendingUndo['state']==='undoing' && $pendingUndo['rollback_state']==='pending'
+        && $pendingUndo['rollback_job_id']===null,'unverified change selects its original startup state');
+    if ($mode==='cleared_rollback') {
+        diag_poll_step($p,1,1,$session(),true);
+        diag_poll_step($p,1,1,$session(),true);
+    } else westy_repair_dispatch_rollback($p,$w,$run);
     $attempt=westy_repair_current_attempt($p,$w);
     $undo=(int)$attempt['rollback_job_id'];
     $receipt=tenant_query($p,'SELECT ex.*,j.payload FROM repair_executions ex JOIN jobs j ON j.id=ex.job_id AND j.agent_id=ex.agent_id
         WHERE ex.tenant_id=? AND ex.job_id=?',[1,$undo])->fetch();
-    check($undo>0 && $receipt['owner_kind']==='rollback' && (int)$receipt['subject_id']===$run && $receipt['payload']===$undoScript['body'],'one bound undo for this service');
+    check($undo>0 && $receipt['owner_kind']==='rollback' && (int)$receipt['subject_id']===$run && $receipt['payload']===$undoScript['body']
+        && (int)tenant_query($p,"SELECT COUNT(*) FROM repair_executions WHERE tenant_id=? AND agent_id=? AND session_id=? AND owner_kind='rollback' AND subject_id=?",
+            [1,1,1,$run])->fetchColumn()===1,'one bound undo for this service');
     $p->beginTransaction();
     check(repair_execution_claim($p,$undo,1),'real rollback receipt delivers');
     $p->prepare("UPDATE jobs SET status='done',exit_code=0,picked_at=UTC_TIMESTAMP(),finished_at=UTC_TIMESTAMP(),output='The startup setting was restored to Disabled.' WHERE agent_id=1 AND id=?")->execute([$undo]);
@@ -170,6 +188,8 @@ if ($mode==='rollback') {
         && !in_array('verify',array_column($lines(),'kind'),true),'undo restores Disabled, hands to a person and adds no charge');
     check(str_contains(implode(' ',array_column($lines(),'summary')),'The startup setting was restored to Disabled.')
         && !str_contains(json_encode($lines()),'Private endpoint output'),'case history includes only the reviewed rollback sentence');
+    if ($mode==='cleared_rollback') check(str_contains($notice['summary'],'The undo ran and restored the service startup setting to Disabled.')
+        && westy_workflow_deliver($p,1)['remote_state']==='needs_human','the ticket receives the actual undo outcome after the alert cleared');
     exit(0);
 }
 $p->prepare("UPDATE alerts SET status='resolved',resolved_at=? WHERE id=1 AND agent_id=1")->execute([gmdate('Y-m-d H:i:s',$now-1)]);
@@ -206,6 +226,28 @@ check($proof['action']==='resolve' && $proof['verification_method']==='agent_job
     && $proof['job_id']===$job && $attempt['prestate_sha256']===hash('sha256',json_encode($acted))
     && $bills()[0]['evidence_sha256']===hash('sha256',westy_case_log_json([$run,$attempt['script_sha256'],$attempt['prestate_sha256'],
         $attempt['last_evidence_at'],$attempt['verified_at']])),'the billing evidence binds the original script, applied change and fresh monitoring');
+// The same otherwise billable diagnostic and later idle stop exercise both ordinary paths.
+foreach (array_merge(['Fixture_Control'],array_keys(MP_UPDATE_SERVICES)) as $service) {
+    $p->beginTransaction();
+    try {
+        $testRule='svc_running:'.$service;
+        $p->prepare('UPDATE alerts a JOIN agents ag ON ag.id=a.agent_id SET a.rule_key=?,a.instance=?
+            WHERE ag.tenant_id=? AND a.agent_id=? AND a.id=?')->execute([$testRule,$service,1,1,1]);
+        $p->prepare('UPDATE alert_state st JOIN agents ag ON ag.id=st.agent_id SET st.rule_key=?
+            WHERE ag.tenant_id=? AND st.agent_id=? AND st.rule_key=?')->execute([$testRule,1,1,$rule]);
+        $p->prepare('UPDATE westy_repair_attempts SET verified_at=? WHERE tenant_id=? AND workflow_id=? AND automation_run_id=?')
+            ->execute([gmdate('Y-m-d H:i:s',$now-1),1,$w['id'],$run]);
+        $p->prepare('UPDATE repair_observations o JOIN repair_executions ex ON ex.generation=o.generation SET o.healthy=0
+            WHERE ex.tenant_id=? AND ex.agent_id=? AND ex.job_id=? AND o.observed_at=?')->execute([1,1,$job,gmdate('Y-m-d H:i:s',$now)]);
+        $generic=westy_workflow_evidence($p,$w);
+        $recurring=array_column(westy_repair_recurrence_candidates($p),'id');
+        if ($service==='Fixture_Control') {
+            check(($generic['job_id']??0)===$checkJob && in_array($w['id'],$recurring,true),'ordinary service control reaches both paths');
+        } else {
+            check($generic===null && !in_array($w['id'],$recurring,true),"$testRule cannot use ordinary resolution or enter the recurrence sweep");
+        }
+    } finally { $p->rollBack(); }
+}
 $p->prepare("UPDATE alert_state SET breach_level='critical',last_val=0 WHERE agent_id=1 AND rule_key=?")->execute([$rule]);
 check(westy_repair_reconcile($p,$w)['state']==='verified','later idle stop is not a recurrence');
 check(westy_case_recent_repair($p,1,$rule) && westy_case_recent_repair($p,1,$rule,'another-workflow') && !westy_case_recent_repair($p,1,$rule,$w['id'])

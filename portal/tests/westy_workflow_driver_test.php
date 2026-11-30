@@ -1,7 +1,11 @@
 <?php
 /** Execute the real driver against isolated provider/transport fixtures; no application config or network. */
 declare(strict_types=1);
-function westy_repair_step(PDO $pdo, array $session): bool { return false; }
+function westy_repair_current_attempt(PDO $pdo,array $workflow):?array { return $GLOBALS['fixture']['attempt']??null; }
+function westy_repair_step(PDO $pdo, array $session): bool {
+    $GLOBALS['fixture']['repair_calls']=($GLOBALS['fixture']['repair_calls']??0)+1;
+    return isset($GLOBALS['fixture']['attempt']);
+}
 function westy_queue_item_for_session(PDO $pdo,int $sid): ?array {
     return !empty($GLOBALS['fixture']['automatic_queue'])?['queue_id'=>'fixture','session_id'=>$sid,'status'=>'active','rule_key'=>'cpu']:null;
 }
@@ -9,7 +13,9 @@ function westy_queue_is_automatic(PDO $pdo,string $id):bool{return $id==='fixtur
 function westy_queue_get(PDO $pdo,string $id):array{return ['id'=>$id,'tenant_id'=>7,'user_id'=>9];}
 function westy_policy_installed(PDO $pdo):bool{return false;}
 function ai_staff_installed(PDO $pdo):bool{return false;}
-function westy_queue_session_can_dispatch(PDO $pdo,int $sid): bool { return true; }
+function westy_queue_session_can_dispatch(PDO $pdo,int $sid,bool $selected=true,bool $undo=false): bool {
+    return $undo || empty($GLOBALS['fixture']['alert_cleared']);
+}
 function westy_adaptive_has_stages(PDO $pdo,int $sid):bool{return false;} // Historical pre-v3 fixture.
 // Policy persistence/revocation is exercised by the real MySQL suite; this
 // transport/provider fixture models the pre-policy permission boundary.
@@ -221,6 +227,11 @@ function driver_run(array $overrides=[]): array {
     return $fixture;
 }
 $result=driver_run();
+foreach (['wuauserv','BITS'] as $name) {
+    $undo=driver_run(['alert_rule'=>'svc_running:'.$name,'alert_cleared'=>true,'attempt'=>['state'=>'undoing','rollback_state'=>'pending']]);
+    driver_check(($undo['repair_calls']??0)===1 && $undo['provider_calls']===0 && $undo['dispatches']===[],
+        "a pending $name undo goes to the repair controller after the alert clears");
+}
 function mp_westy_failure_scrub_detail(string $detail):string{return 'scrubbed fixture detail';}
 foreach([['ok'=>false,'error'=>'synthetic outage'],['ok'=>true,'data'=>null]] as $reply){
     $attended=driver_run(['unattended'=>false,'terminal'=>true,'provider_reply'=>$reply]);

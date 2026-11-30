@@ -1,8 +1,6 @@
 # Execute the pinned catalog bytes with synthetic Windows services, CIM, registry and COM.
+param([string]$TimeoutService, [string]$TimeoutState)
 $ErrorActionPreference = 'Stop'
-$render = & node (Join-Path $PSScriptRoot '../../tests/repo/repair_update_service_catalog.js')
-if ($LASTEXITCODE -ne 0) { throw 'Update service catalog unavailable.' }
-$catalog = $render | ConvertFrom-Json
 function Get-Service($Name) {
     if ($Name -cne $expectedName -or $mode -eq 'missing') { throw 'Private service detail' }
     $result=[pscustomobject]@{Name=$Name;Status=$f.status;StartType=$f.startType}
@@ -41,7 +39,18 @@ function Get-WmiObject($Class,$Namespace,[switch]$List) {
 }
 function Set-Service($Name,$StartupType) {
     if ($Name -cne $expectedName) { throw 'Wrong mutation target' }
+    if ($TimeoutState -and $StartupType -eq 'Manual') {
+        # The parent must actually receive the pre-state on stdout before this simulated mutation.
+        $gate=[Threading.EventWaitHandle]::OpenExisting([IO.Path]::GetFileName($TimeoutState))
+        try {
+            if (!$gate.WaitOne(10000)) { throw 'Pre-state was not received before the startup change' }
+            $trace.Add('prestate')
+        } finally { $gate.Dispose() }
+    }
     $trace.Add($StartupType); $f.startType=$StartupType
+    if ($TimeoutState -and $StartupType -eq 'Disabled') {
+        [IO.File]::WriteAllText($TimeoutState,(@{trace=$trace;f=$f} | ConvertTo-Json -Depth 3))
+    }
     if ($mode -eq 'setFailsAfter' -and $StartupType -eq 'Manual') { throw 'Private error after setting change' }
 }
 function Start-Service($Name) {
@@ -64,7 +73,7 @@ function New-Object($ComObject) {
         $searcher | Add-Member ScriptMethod GetTotalHistoryCount {
             $trace.Add('interface')
             $f.interfacePid=$PID
-            if ($mode -eq 'interfaceTimeout') { Microsoft.PowerShell.Utility\Start-Sleep -Seconds 90 }
+            if ($mode -eq 'interfaceTimeout') { [Threading.Thread]::Sleep(90000) }
             if ($mode -in 'interfaceFails','runningInterfaceFails','racedStart') { throw 'Private COM detail' }
             return 0
         }
@@ -76,16 +85,60 @@ function Get-BitsTransfer([switch]$AllUsers) {
     if (!$AllUsers -or $expectedName -cne 'BITS') { throw 'Wrong BITS read' }
     $trace.Add('interface')
     $f.interfacePid=$PID
-    if ($mode -eq 'interfaceTimeout') { Microsoft.PowerShell.Utility\Start-Sleep -Seconds 90 }
+    if ($mode -eq 'interfaceTimeout') { [Threading.Thread]::Sleep(90000) }
     if ($mode -in 'interfaceFails','runningInterfaceFails','racedStart') { throw 'Private job detail' }
     'Private job detail'
 }
-$file=Join-Path $PSScriptRoot ('.wu-fixture-'+[guid]::NewGuid()+'.ps1')
 $key='wu-fixture-'+[guid]::NewGuid()
 # Inject only the two OS APIs. Completion, cancellation and timing use the real runspace.
 $interfaceMocks='$sample=[AppDomain]::CurrentDomain.GetData("'+$key+'"); $mode=$sample.mode; $trace=$sample.trace; $f=$sample.f; $expectedName=$sample.name'
 $interfaceMocks += [Environment]::NewLine+'function New-Object {'+(Get-Item Function:New-Object).Definition+'}'+[Environment]::NewLine
 $interfaceMocks += 'function Get-BitsTransfer {'+(Get-Item Function:Get-BitsTransfer).Definition+'}'+[Environment]::NewLine
+if ($TimeoutService) {
+    $expectedName=$TimeoutService; $mode='interfaceTimeout'
+    $trace=[Collections.Generic.List[string]]::new(); $f=@{status='Stopped';startType='Disabled';wait=0}
+    [AppDomain]::CurrentDomain.SetData($key,@{mode=$mode;trace=$trace;f=$f;name=$expectedName})
+    # Supply only the OS APIs when the pinned body submits its query to the real runspace.
+    $null=Set-PSBreakpoint -Variable query -Mode Read -Action { $null=$runner.AddScript($interfaceMocks).AddStatement() }
+    return
+}
+$render = & node (Join-Path $PSScriptRoot '../../tests/repo/repair_update_service_catalog.js')
+if ($LASTEXITCODE -ne 0) { throw 'Update service catalog unavailable.' }
+$catalog = $render | ConvertFrom-Json
+$file=Join-Path $PSScriptRoot ('.wu-fixture-'+[guid]::NewGuid()+'.ps1')
+$stateFile=$file+'.json'
+function Invoke-BlockedInterfaceFixture($body,$name,$clock) {
+    $setup=". '$($PSCommandPath.Replace("'","''"))' -TimeoutService '$name' -TimeoutState '$($stateFile.Replace("'","''"))'"
+    # JobRunner's host, switches, UTF-16LE payload and redirected pipes. The pinned body runs at top level.
+    $payload='$ProgressPreference="SilentlyContinue"'+[Environment]::NewLine+$setup+[Environment]::NewLine+$body
+    $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($payload))
+    $psi=[Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'powershell.exe'),"-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $encoded")
+    $psi.UseShellExecute=$false; $psi.CreateNoWindow=$true; $psi.RedirectStandardOutput=$true; $psi.RedirectStandardError=$true
+    $gate=[Threading.EventWaitHandle]::new($false,[Threading.EventResetMode]::ManualReset,[IO.Path]::GetFileName($stateFile))
+    $process=$null
+    try {
+        $process=[Diagnostics.Process]::Start($psi)
+        $stderr=$process.StandardError.ReadToEndAsync()
+        $first=$process.StandardOutput.ReadLineAsync()
+        if (!$first.Wait(10000) -or $first.Result -notlike 'MP-PRESTATE-V1 *') { throw "$name job did not publish its pre-state" }
+        $null=$gate.Set()
+        $stdout=$process.StandardOutput.ReadToEndAsync()
+        if (!$process.WaitForExit([Math]::Max(1,37000-[int]$clock.ElapsedMilliseconds))) { throw "$name job still running 37 seconds after launch" }
+        $lines=@($first.Result)+@($stdout.Result -split '\r?\n' | Where-Object { $_ -ne '' })
+        if ($stderr.Result -ne '' -or $lines.Count -ne 2 -or $lines[1] -cne 'The repair failed. The startup setting was restored to Disabled.') {
+            throw "$name timeout lost its failure output: [$lines] [$($stderr.Result)]"
+        }
+        $saved=[IO.File]::ReadAllText($stateFile) | ConvertFrom-Json
+        Remove-Item -LiteralPath $stateFile
+        return @{code=$process.ExitCode;pid=$process.Id;lines=$lines;trace=$saved.trace;f=$saved.f}
+    } finally {
+        if ($null -ne $process) {
+            if (!$process.HasExited) { $process.Kill(); $process.WaitForExit() }
+            $process.Dispose()
+        }
+        $gate.Dispose()
+    }
+}
 try {
     foreach ($expectedName in 'wuauserv','BITS') {
         foreach ($op in 'diag','fix','undo') {
@@ -112,11 +165,18 @@ try {
                 $start=$f.startType; $status=$f.status
                 [AppDomain]::CurrentDomain.SetData($key,@{mode=$mode;trace=$trace;f=$f;name=$expectedName})
                 $clock=[Diagnostics.Stopwatch]::StartNew()
-                $lines=@(& $file | ForEach-Object {
-                    if ($_ -like 'MP-PRESTATE-V1 *') { $trace.Add('prestate') }
-                    $_
-                })
-                $code=$LASTEXITCODE
+                $expectedPid=$PID
+                if ($op -eq 'fix' -and $mode -eq 'interfaceTimeout') {
+                    $result=Invoke-BlockedInterfaceFixture $body $expectedName $clock
+                    $expectedPid=$result.pid; $code=$result.code; $lines=$result.lines; $trace=$result.trace; $f=$result.f
+                    Write-Output ("{0} blocked interface: process exit {1} after {2:F1}s" -f $expectedName,$code,$clock.Elapsed.TotalSeconds)
+                } else {
+                    $lines=@(& $file | ForEach-Object {
+                        if ($_ -like 'MP-PRESTATE-V1 *') { $trace.Add('prestate') }
+                        $_
+                    })
+                    $code=$LASTEXITCODE
+                }
                 if ($lines -match 'Private') { throw 'Leaked free text' }
                 if ($op -eq 'undo') {
                     if ($mode -ne 'missing' -and ($code -ne 0 -or $f.startType -cne 'Disabled' -or $f.status -ceq 'Running')) { throw 'Undo failed' }
@@ -149,8 +209,8 @@ try {
                     }
                 }
                 if ($op -eq 'fix') {
-                    if ($trace.Contains('interface') -and $f.interfacePid -ne $PID) { throw 'Interface ran outside the repair process' }
-                    if ($mode -eq 'interfaceTimeout' -and ($clock.Elapsed.TotalSeconds -lt 30 -or $clock.Elapsed.TotalSeconds -gt 45)) { throw 'Interface exceeded its time limit' }
+                    if ($trace.Contains('interface') -and $f.interfacePid -ne $expectedPid) { throw 'Interface ran outside the repair process' }
+                    if ($mode -eq 'interfaceTimeout' -and ($clock.Elapsed.TotalSeconds -lt 30 -or $clock.Elapsed.TotalSeconds -gt 37)) { throw 'Interface exceeded its time limit' }
                     if ($mode -in 'interfaceFails','interfaceTimeout' -and ($f.status -ne 'Stopped' -or $f.startType -ne 'Disabled')) { throw 'Original stopped state was not restored' }
                     if ($mode -in 'runningInterfaceFails','racedStart' -and ($f.status -ne 'Running' -or $f.startType -ne 'Disabled')) { throw 'Stopped a service started outside this run' }
                 }
@@ -161,5 +221,8 @@ try {
             }
         }
     }
-} finally { [AppDomain]::CurrentDomain.SetData($key,$null); if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file } }
+} finally {
+    [AppDomain]::CurrentDomain.SetData($key,$null)
+    foreach ($path in $file,$stateFile) { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path } }
+}
 'Windows Update service fixtures passed.'

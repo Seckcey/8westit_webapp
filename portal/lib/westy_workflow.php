@@ -625,7 +625,9 @@ function westy_workflow_evidence(PDO $pdo, array $w): ?array
         ORDER BY p.seq DESC LIMIT 1");
     $s->execute(array_merge([(int)$w['alert_id'], (int)$w['session_id'], $tid],$prerequisites));
     $e = $s->fetch(PDO::FETCH_ASSOC);
-    if (!$e || in_array($e['source_rule'],['svc_running:wuauserv','svc_running:BITS'],true)) return null;
+    if (!$e) return null;
+    require_once __DIR__.'/script_catalog.php';
+    if (in_array($e['source_rule'],mp_catalog_update_service_rules(),true)) return null;
     if(function_exists('westy_adaptive_recovery_ready')){
         $session=westy_diag_session_get($pdo,$tid,(int)$w['session_id']);
         if(!$session||!westy_adaptive_recovery_ready($pdo,$session))return null;

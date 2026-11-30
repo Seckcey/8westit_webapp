@@ -869,20 +869,29 @@ function westy_repair_rollback_outcomes(PDO $pdo): void
     }));
 }
 
-/** Passive recurrence reconciliation continues after the case is closed; it never queues device work. */
-function westy_repair_recurrences(PDO $pdo): void
+/** Exclude on-demand services before the batch limit so their idle stops cannot crowd out other repairs. */
+function westy_repair_recurrence_candidates(PDO $pdo): array
 {
-    if (!repair_execution_required($pdo)) return;
-    $rows=tenant_query($pdo,"SELECT DISTINCT w.* FROM westy_repair_attempts r
+    if (!repair_execution_required($pdo)) return [];
+    $rules=mp_catalog_update_service_rules();
+    $marks=implode(',',array_fill(0,count($rules),'?'));
+    $exclude=$rules?" AND (a.id IS NULL OR BINARY a.rule_key NOT IN ($marks))":'';
+    $tid=tenant_require();
+    return tenant_query($pdo,"SELECT DISTINCT w.* FROM westy_repair_attempts r
         JOIN westy_alert_workflows w ON w.id=r.workflow_id AND w.tenant_id=r.tenant_id
         JOIN automation_runs ar ON ar.id=r.automation_run_id
         JOIN repair_executions ex ON ex.job_id=ar.job_id AND ex.tenant_id=r.tenant_id
         JOIN repair_observations o ON o.generation=ex.generation AND o.observed_at>r.verified_at AND o.healthy=0
         LEFT JOIN alerts a ON a.id=w.alert_id AND a.agent_id=w.agent_id
-        WHERE r.tenant_id=? AND w.tenant_id=? AND ex.tenant_id=? AND (a.id IS NULL OR BINARY a.rule_key NOT IN ('svc_running:wuauserv','svc_running:BITS'))
+        WHERE r.tenant_id=? AND w.tenant_id=? AND ex.tenant_id=?".$exclude."
           AND r.state='verified' ORDER BY w.updated_at LIMIT 50",
-        [tenant_require(),tenant_require(),tenant_require()])->fetchAll(PDO::FETCH_ASSOC);
-    foreach($rows as $w) westy_repair_reconcile($pdo,$w);
+        [$tid,$tid,$tid,...$rules])->fetchAll(PDO::FETCH_ASSOC);
+}
+
+/** Passive recurrence reconciliation continues after the case is closed; it never queues device work. */
+function westy_repair_recurrences(PDO $pdo): void
+{
+    foreach(westy_repair_recurrence_candidates($pdo) as $w) westy_repair_reconcile($pdo,$w);
 }
 
 /** Historical outcomes can inform a suggestion, never an approval or execution gate. */

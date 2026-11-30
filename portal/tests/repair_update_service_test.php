@@ -82,20 +82,6 @@ foreach (['wuauserv','BITS'] as $name) {
         wu_expect(westy_repair_prestate_parse($recipe,$rule,'MP-PRESTATE-V1 '.json_encode(array_replace($pre,[$field=>$bad])))['state']==='invalid','Closed fix '.$field);
     }
 }
-// Receipts can arrive after a catalog update. Retired bytes never become a generic output or execution path.
-foreach ([
-    'wuauserv'=>['90eca71a9535c672a87b6f372f72af8d2897ac768f0586d9e051e980774e3268','e721cee265c274268cb6f1e13a7cbf9ebb1f33a99b580f71671537d6756aef81'],
-    'BITS'=>['562dbfd9cf076315a875737de0d53a20f71a0692a17bd60f636d310198080395','3028033206235de03eb1961cebe7e57591c927e7410d7322b7311dc32a3a029f'],
-] as $name=>[$oldCheck,$oldFix]) {
-    $state=['name'=>$name,'status'=>'Stopped','start_type'=>'Disabled','workstation'=>true,'policy_managed'=>false];
-    foreach ([[$oldCheck,'MP-CHECK-V1 ',$state],[$oldFix,'MP-PRESTATE-V1 ',$state+['action'=>'restore_start_type','reason'=>'disabled']]] as [$digest,$marker,$values]) {
-        $line=$marker.json_encode($values);
-        wu_expect(westy_update_service_output($digest,$line."\nprivate endpoint detail")===$line
-            && westy_update_service_output($digest,'private endpoint detail')==='','late receipts retain typed evidence and discard free text');
-    }
-    wu_expect(!mp_catalog_update_service_owner_allowed($oldFix,'operator',1) && !mp_catalog_update_service_owner_allowed($oldFix,'automation',null)
-        && !in_array($oldFix,MP_SCRIPT_CATALOG_PINS,true),'retired fixes keep case-only restrictions and cannot satisfy a current pin');
-}
 foreach ($bodies as $scripts) {
     foreach (['fix'=>'automation','undo'=>'rollback'] as $operation=>$owner) {
         $digest=hash('sha256',$scripts[$operation]);
@@ -110,6 +96,8 @@ foreach ($bodies as $scripts) {
 require_once __DIR__.'/../lib/westy_case_verdict.php';
 wu_expect(westy_case_verdict_sentence('gate_refused')==='The service check found a healthy state, but the case could not be closed. A technician must review the case.',
     'a refused closure does not misreport a healthy reading');
+wu_expect(westy_case_verdict_sentence('check_too_old')==='The service was available when checked, but the result is over an hour old. A technician must review the current state.',
+    'the stale healthy check has its own accurate handoff');
 wu_expect(westy_case_verdict_checks() === [
     'svc_running:wuauserv'=>['check'=>'diag_update_service_wuauserv','kind'=>'update_service'],
     'svc_running:BITS'=>['check'=>'diag_update_service_bits','kind'=>'update_service'],
@@ -135,6 +123,7 @@ foreach (['wuauserv','BITS'] as $name) {
 foreach ([[],['state'=>'invalid'],['state'=>'missing'],['state'=>'captured','values'=>[]]] as $bad)
     wu_expect(westy_case_verdict('svc_running:BITS',$bad)===['verdict'=>'person','reason'=>'unreadable'],'Missing or invalid check');
 require_once __DIR__.'/../lib/westy_workflow_policy.php';
+wu_expect(westy_workflow_escalation_valid('escalation:check_too_old'),'the stale check has a durable local escalation cause');
 require_once __DIR__.'/../lib/self_healing.php';
 $now=1700000000;
 $at=static fn(int $offset)=>gmdate('Y-m-d H:i:s',$now+$offset);

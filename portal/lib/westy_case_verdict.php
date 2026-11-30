@@ -160,8 +160,13 @@ function westy_case_close_no_action(PDO $pdo,array $session,array $workflow,stri
         }
         $summary=westy_case_verdict_sentence($reasonCode);
         $finished=westy_workflow_utc($evidence['job_finished_at']);
-        if ($finished===null || $finished<max(time()-3600,westy_workflow_utc($w['created_at'])??PHP_INT_MAX) || $finished>time()) {
+        $now=time();
+        if ($finished===null || $finished<(westy_workflow_utc($w['created_at'])??PHP_INT_MAX) || $finished>$now) {
             westy_case_escalate_check($pdo,$s,$w,'unreadable');
+            return true;
+        }
+        if ($finished<$now-3600) {
+            westy_case_escalate_check($pdo,$s,$w,'check_too_old');
             return true;
         }
         $proof=['verification_method'=>'agent_read_only_check','job_id'=>$evidence['job_id'],
@@ -191,6 +196,7 @@ function westy_case_verdict_sentence(string $reason): string
         'policy_managed'=>'The service is disabled on a managed computer. A technician must check the intended policy.',
         'not_workstation'=>'This service repair is for workstations. A technician must review this computer.',
         'seen_repeated'=>'This alert keeps firing on a healthy service. A technician should review the watched-services list.',
+        'check_too_old'=>'The service was available when checked, but the result is over an hour old. A technician must review the current state.',
         'repair_unavailable'=>'The service needs a repair. A technician must review the available fix and permissions.',
         'repair_repeated'=>'Something on this computer keeps disabling the service. A technician must investigate.',
         'disabled'=>'The service is disabled on an unmanaged workstation.',

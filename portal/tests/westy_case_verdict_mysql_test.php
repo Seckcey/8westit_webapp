@@ -9,7 +9,7 @@ require __DIR__.'/westy_s1_mysql_test.php';
 require_once $root.'/lib/westy_case_verdict.php';
 mp_test_execute_sql_file($p,mp_test_migration('2026-11-21_recipe_prestate.sql'));
 check(westy_case_log_available($p),'the queue connection can write the required case finding');
-foreach (['wuauserv','BITS'] as $name) foreach (['healthy','refusal','repeat_three','repeat_four','cleared','managed','invalid','server','reported_server','failed','expired','unknown','final_unknown','repair','review_refused'] as $scenario) {
+foreach (['wuauserv','BITS'] as $name) foreach (['healthy','refusal','repeat_three','repeat_four','cleared','stale','managed','invalid','server','reported_server','failed','expired','unknown','final_unknown','repair','review_refused'] as $scenario) {
     unset($GLOBALS['queue_handoff_receiver']);
     $resetS1();
     $rule='svc_running:'.$name;
@@ -81,11 +81,37 @@ foreach (['wuauserv','BITS'] as $name) foreach (['healthy','refusal','repeat_thr
         $p->commit();
         check($expired['state']===($unknown?'unknown':'cancelled'),'real expiry preserves the distinction between a missing start and unknown completion');
     } else $system(3,'terminal_progress',$id+['progress'=>$frame]);
+    if ($scenario==='stale') {
+        // The check really finished within this case and after delivery, over an hour before this tick.
+        tenant_query($p,"UPDATE westy_alert_workflows w
+            JOIN westy_diag_sessions s ON s.tenant_id=w.tenant_id AND s.id=w.session_id AND s.workflow_key=w.id AND s.agent_id=w.agent_id
+            JOIN repair_executions ex ON ex.tenant_id=w.tenant_id AND ex.session_id=s.id AND ex.agent_id=s.agent_id
+            JOIN jobs j ON j.id=ex.job_id AND j.agent_id=s.agent_id JOIN alerts a ON a.id=w.alert_id AND a.agent_id=w.agent_id
+            SET a.opened_at=UTC_TIMESTAMP()-INTERVAL 65 MINUTE,w.created_at=UTC_TIMESTAMP()-INTERVAL 64 MINUTE,
+                s.created_at=UTC_TIMESTAMP()-INTERVAL 64 MINUTE,ex.created_at=UTC_TIMESTAMP()-INTERVAL 63 MINUTE,
+                ex.delivered_at=UTC_TIMESTAMP()-INTERVAL 62 MINUTE,ex.expires_at=UTC_TIMESTAMP()-INTERVAL 57 MINUTE,
+                j.created_at=UTC_TIMESTAMP()-INTERVAL 63 MINUTE,j.queued_at=UTC_TIMESTAMP()-INTERVAL 63 MINUTE,
+                j.picked_at=UTC_TIMESTAMP()-INTERVAL 62 MINUTE,j.finished_at=UTC_TIMESTAMP()-INTERVAL 61 MINUTE
+            WHERE w.tenant_id=? AND w.session_id=? AND w.agent_id=? AND j.id=?",[1,$sid,3,$probe['job_id']]);
+    }
     $nativeResult=tenant_query($p,'SELECT terminal_progress_json,result_json FROM endpoint_shell_actions WHERE tenant_id=? AND agent_id=? AND job_id=?',
         [1,3,$probe['job_id']])->fetch();
     $stored=$p->prepare('SELECT j.output FROM jobs j JOIN agents a ON a.id=j.agent_id WHERE a.tenant_id=? AND a.id=? AND j.id=?');
     $stored->execute([1,3,$probe['job_id']]);
-    check($nativeResult && !str_contains(json_encode($nativeResult),'Private endpoint output') && !str_contains((string)$stored->fetchColumn(),'Private endpoint output'),
+    $jobOutput=$stored->fetchColumn();
+    $expectClose=in_array($scenario,['healthy','repeat_three','refusal'],true);
+    if (!$unknown && !in_array($scenario,['failed','expired','invalid'],true)) {
+        $w=$workflow(); $record=westy_case_check_record($p,$w,$rule);
+        check($record && !$record['pending'] && $record['parsed']['state']==='captured' && $record['parsed']['json']===$bytes
+            && $record['evidence']['job_id']===(int)$probe['job_id'] && $jobOutput==='MP-CHECK-V1 '.$bytes."\n",
+            "$name/$scenario captured the exact closed line from this case's completed job");
+        if ($expectClose || $scenario==='stale') {
+            check($w['remote_state']==='working' && $w['pending_payload']===null && $session()['status']==='active' && queue_item($q)['status']==='active'
+                && westy_case_verdict($rule,$record['parsed'])===['verdict'=>'seen_no_action','reason'=>'healthy_idle'],
+                "$name/$scenario has a settled healthy check, an active case and an empty outbox before the verdict");
+        }
+    }
+    check($nativeResult && !str_contains(json_encode($nativeResult),'Private endpoint output') && !str_contains((string)$jobOutput,'Private endpoint output'),
         'only closed output survives native ingestion');
     if ($unknown) {
         $native=endpoint_shell_alert_for_job($p,3,(int)$probe['job_id']);
@@ -150,8 +176,19 @@ foreach (['wuauserv','BITS'] as $name) foreach (['healthy','refusal','repeat_thr
     }
     if ($scenario==='healthy') {
         $w=$workflow(); $s=$session(); $record=westy_case_check_record($p,$w,$rule);
+        $sameOpenCase=static fn():bool=>$session()===$s && $workflow()===$w && queue_item($q)['status']==='active';
+        $p->beginTransaction();
+        try {
+            $accepted=westy_case_close_no_action($p,$s,$w,'healthy_idle',$record['evidence']);
+            $payload=$workflow()['pending_payload'];
+            check($accepted && $session()['status']==='done' && queue_item($q)['status']==='seen'
+                && is_string($payload) && json_decode($payload,true,32,JSON_THROW_ON_ERROR)['action']==='close_no_action',
+                'the original evidence closes this case before any negative control');
+        } finally { $p->rollBack(); }
+        check($sameOpenCase(),'rollback restores the same open case for each refusal');
         foreach (['job_id'=>2147483647,'check_sha256'=>str_repeat('a',64),'job_finished_at'=>'2000-01-01 00:00:00'] as $key=>$forged)
-            check(!westy_case_close_no_action($p,$s,$w,'healthy_idle',array_replace($record['evidence'],[$key=>$forged])),'no caller-supplied '.$key.' can close the case');
+            check(!westy_case_close_no_action($p,$s,$w,'healthy_idle',array_replace($record['evidence'],[$key=>$forged])) && $sameOpenCase(),
+                'no caller-supplied '.$key.' can close the case');
         tenant_unbind();
         tenant_bind(2);
         try {
@@ -160,11 +197,14 @@ foreach (['wuauserv','BITS'] as $name) foreach (['healthy','refusal','repeat_thr
             tenant_unbind();
             tenant_bind(1);
         }
+        check($sameOpenCase(),'the other tenant refusal preserves the original open case');
         $p->beginTransaction();
         try {
-            $p->prepare("DELETE FROM audit_log WHERE tenant_id=? AND agent_id=? AND action='westy_case_check' AND detail=?")
-                ->execute([1,3,'session='.$sid.' probe='.$probe['id'].' check='.MP_UPDATE_SERVICES[$name]['check']]);
-            check(!westy_case_close_no_action($p,$s,$w,'healthy_idle',$record['evidence']),'even an identical model-proposed script cannot close the ticket');
+            $delete=$p->prepare("DELETE FROM audit_log WHERE tenant_id=? AND agent_id=? AND action='westy_case_check' AND detail=?");
+            $delete->execute([1,3,'session='.$sid.' probe='.$probe['id'].' check='.MP_UPDATE_SERVICES[$name]['check']]);
+            check($delete->rowCount()===1,'only the audit marker for the passing check was removed');
+            check(!westy_case_close_no_action($p,$s,$w,'healthy_idle',$record['evidence']) && $sameOpenCase(),
+                'even an identical model-proposed script cannot close the ticket');
         } finally { $p->rollBack(); }
     }
     if (in_array($scenario,['healthy','managed','failed','expired'],true)) {
@@ -174,13 +214,6 @@ foreach (['wuauserv','BITS'] as $name) foreach (['healthy','refusal','repeat_thr
     if ($priorRetry) {
         mp_audit_write($p,1,1,3,'westy_infra_retry','session='.$sid.' kind=provider n=1','',true);
         check(westy_diag_infra_retry_at($p,$sid,3)!==null,'a fresh retry from an earlier planner turn is present');
-    }
-    $expectClose=in_array($scenario,['healthy','repeat_three','refusal'],true);
-    if ($expectClose) {
-        $w=$workflow(); $record=westy_case_check_record($p,$w,$rule);
-        check($w['remote_state']==='working' && $w['pending_payload']===null && $session()['status']==='active' && queue_item($q)['status']==='active'
-            && $record && !$record['pending'] && westy_case_verdict($rule,$record['parsed'])===['verdict'=>'seen_no_action','reason'=>'healthy_idle'],
-            "$name/$scenario has a settled healthy check, an active case and an empty outbox before the verdict");
     }
     westy_queue_tick($p);
     if ($expectClose) {
@@ -206,9 +239,9 @@ foreach (['wuauserv','BITS'] as $name) foreach (['healthy','refusal','repeat_thr
     check($workflow()['pending_payload']===null && $workflow()['remote_state']===($closed?'closed_no_action':'needs_human')
         && count(array_keys($events,'escalate',true))===($closed?0:1)
         && count(array_keys($events,'close_no_action',true))===(in_array($scenario,['healthy','repeat_three','refusal'],true)?1:0),'terminal handoff, no retry loop '.$scenario);
-    if ($scenario==='repeat_four' || $scenario==='cleared') {
-        $cause=$scenario==='repeat_four'?'seen_repeated':'cleared_unverified';
-        $expected=$scenario==='repeat_four'?westy_case_verdict_sentence('seen_repeated'):WESTY_WORKFLOW_CLEARED_SUMMARY;
+    if (in_array($scenario,['repeat_four','cleared','stale'],true)) {
+        $cause=match($scenario){'repeat_four'=>'seen_repeated','cleared'=>'cleared_unverified','stale'=>'check_too_old'};
+        $expected=$scenario==='cleared'?WESTY_WORKFLOW_CLEARED_SUMMARY:westy_case_verdict_sentence($cause);
         $audit=$p->prepare("SELECT COUNT(*) FROM audit_log WHERE tenant_id=? AND agent_id=? AND action='westy_session_closed' AND detail=?");
         $audit->execute([1,3,'session='.$sid.' cause=escalation:'.$cause]);
         check($handoffs===[$expected] && (int)$audit->fetchColumn()===1,

@@ -142,11 +142,10 @@ const MP_UPDATE_SERVICES = [
     'BITS'=>['label'=>'Background Intelligent Transfer','check'=>'diag_update_service_bits','fix'=>'fix_update_service_bits','undo'=>'undo_update_service_bits'],
 ];
 
-// Superseded check/fix bytes still classify late receipts. Standing approval only uses the current catalog pins.
-const MP_UPDATE_SERVICE_RETIRED_DIGESTS = [
-    'wuauserv'=>['check'=>'90eca71a9535c672a87b6f372f72af8d2897ac768f0586d9e051e980774e3268','fix'=>'e721cee265c274268cb6f1e13a7cbf9ebb1f33a99b580f71671537d6756aef81'],
-    'BITS'=>['check'=>'562dbfd9cf076315a875737de0d53a20f71a0692a17bd60f636d310198080395','fix'=>'3028033206235de03eb1961cebe7e57591c927e7410d7322b7311dc32a3a029f'],
-];
+function mp_catalog_update_service_rules(): array
+{
+    return array_map(static fn(string $name):string=>'svc_running:'.$name,array_keys(MP_UPDATE_SERVICES));
+}
 
 function mp_catalog_update_service(string $rule, string $body): bool
 {
@@ -162,8 +161,7 @@ function mp_catalog_update_service_owner_allowed(string $digest,string $owner,?i
     if ($required===null) {
         require_once __DIR__.'/script_catalog_pins.php';
         $required=[];
-        foreach (MP_UPDATE_SERVICES as $name=>$entry) {
-            $required[MP_UPDATE_SERVICE_RETIRED_DIGESTS[$name]['fix']]='automation';
+        foreach (MP_UPDATE_SERVICES as $entry) {
             $required[MP_SCRIPT_CATALOG_PINS[$entry['fix']]]='automation';
             $required[MP_SCRIPT_CATALOG_PINS[$entry['undo']]]='rollback';
         }
@@ -222,6 +220,7 @@ $prestate.reason = $reason
 'MP-PRESTATE-V1 {0}' -f ($prestate | ConvertTo-Json -Compress -ErrorAction Stop)
 if ($prestate.action -ceq 'none') { 'The service does not qualify for this repair. Nothing was changed.'; exit 1 }
 $startedHere = $false
+$interfaceTimedOut = $false
 try {
   Set-Service -Name __SERVICE__ -StartupType Manual
   try {
@@ -247,13 +246,13 @@ try {
     $null = $runner.AddScript($query.ToString())
     $async = $runner.BeginInvoke()
     if (!$async.AsyncWaitHandle.WaitOne(30000)) {
-      $null = $runner.BeginStop($null,$null)
+      $interfaceTimedOut = $true
       throw 'Interface timed out'
     }
     $answer = $runner.EndInvoke($async)
     if ($runner.HadErrors -or $answer.Count -ne 1 -or $answer[0] -isnot [bool] -or !$answer[0]) { throw 'Interface unavailable' }
   } finally {
-    if ($null -eq $async -or $async.IsCompleted) { $runner.Dispose() }
+    if (!$interfaceTimedOut) { $runner.Dispose() }
   }
   'The service reached Running and its local interface answered.'
   exit 0
@@ -266,9 +265,16 @@ try {
     Set-Service -Name __SERVICE__ -StartupType Disabled
     'The repair failed. The startup setting was restored to Disabled.'
   } catch { 'The repair failed and restoring Disabled could not be confirmed.' }
+  if ($interfaceTimedOut) {
+    # Ordinary PowerShell shutdown waits for a blocked COM/native call in the other runspace.
+    [Console]::Out.Flush()
+    [Console]::Error.Flush()
+    [Environment]::Exit(1)
+  }
   exit 1
 }
 PS;
+    // The undo has only its baked service name. It also stops a service that was running before the fix.
     $undo = <<<'PS'
 $ErrorActionPreference = 'Stop'
 $WarningPreference = 'SilentlyContinue'

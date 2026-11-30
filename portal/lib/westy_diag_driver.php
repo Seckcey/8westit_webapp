@@ -275,6 +275,11 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
         require_once __DIR__.'/westy_case_verdict.php';
         $rule=westy_case_check_rule($pdo,$workflow);
     }
+    // A recorded undo has its own ownership, Stop and cleared-alert checks at reservation and delivery.
+    if ($rule!==null && (westy_repair_current_attempt($pdo,$workflow)['state']??null)==='undoing') {
+        westy_repair_step($pdo,$session);
+        return null;
+    }
     // A registered check owns its case through disposition. Only a planner turn can consume a provider retry.
     $item=westy_queue_item_for_session($pdo,$sid);
     $canRetryProvider=$rule===null && $item!==null && westy_queue_is_automatic($pdo,$item['queue_id']);
