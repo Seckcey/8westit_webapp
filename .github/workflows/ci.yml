@@ -60,6 +60,15 @@ jobs:
       - name: Exercise component cleanup with synthetic disk and servicing readings
         shell: powershell
         run: ./portal/tests/repair_component_cleanup_test.ps1
+      - name: Exercise memory recovery with synthetic processes and services
+        shell: powershell
+        run: ./portal/tests/repair_memory_helper_test.ps1
+      - name: Exercise CPU recovery with synthetic process samples and services
+        shell: powershell
+        run: ./portal/tests/repair_cpu_helper_test.ps1
+      - name: Exercise the data-drive Recycle Bin cleanup on a temporary drive
+        shell: powershell
+        run: ./portal/tests/repair_data_drive_test.ps1
       - name: Exercise the scheduled print check with synthetic jobs
         shell: powershell
         run: ./portal/tests/repair_print_check_test.ps1
@@ -88,6 +97,7 @@ jobs:
           php portal/tests/help_drift_test.php
           php portal/tests/immutable_delivery_test.php
           php portal/tests/sql_file_test.php
+          php portal/tests/westy_autonomy_requires_test.php
           php portal/tests/cron_heartbeat_test.php
           php portal/tests/automation_alert_age_test.php
           php portal/tests/bitdefender_deploy_test.php
@@ -125,6 +135,7 @@ jobs:
           php portal/tests/computer_setup_test.php
           php portal/tests/customer_monitoring_test.php
           php portal/tests/repair_recipes_test.php
+          php portal/tests/repair_data_drive_test.php
           php portal/tests/repair_restart_overdue_test.php
           php portal/tests/patch_restart_gate_test.php
           php portal/tests/maintenance_window_purpose_test.php
@@ -203,11 +214,14 @@ jobs:
           php portal/tests/westy_s11_test.php
           php portal/tests/westy_autonomy_s4_test.php
           php portal/tests/repair_prestate_test.php
+          pwsh -NoProfile -File portal/tests/repair_memory_helper_test.ps1 -EmitPrestate | php portal/tests/self_heal_device_wide_test.php --parse-prestates
+          pwsh -NoProfile -File portal/tests/repair_cpu_helper_test.ps1 -EmitPrestate | php portal/tests/self_heal_device_wide_test.php --parse-prestates cpu
           php portal/tests/repair_rollback_test.php
           php portal/tests/ai_staff_test.php
           php portal/tests/ai_role_models_test.php
           php portal/tests/tenant_ai_v2_test.php
           php portal/tests/ai_assistant_notice_test.php
+          php portal/tests/ai_assistant_routing_test.php
           php portal/tests/ai_supervisor_test.php
           php portal/tests/ai_supervisor_mysql_test.php --sqlite
           php portal/tests/westy_lessons_mysql_test.php --sqlite
@@ -297,7 +311,7 @@ jobs:
   mysql:
     name: MySQL tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       DB_PASS: milepost-ci-throwaway
       MILEPOST_TEST_DB_HOST: 127.0.0.1
@@ -427,6 +441,10 @@ jobs:
           php portal/tests/maintenance_window_purpose_mysql_test.php
           php portal/tests/repair_component_cleanup_mysql_test.php
           php portal/tests/repair_service_restart_mysql_test.php
+          php portal/tests/self_heal_device_wide_migration_mysql_test.php
+          php portal/tests/repair_memory_helper_mysql_test.php
+          php portal/tests/repair_cpu_helper_mysql_test.php
+          php portal/tests/repair_data_drive_mysql_test.php
           php portal/tests/repair_print_queue_mysql_test.php
           php portal/tests/repair_print_queue_mysql_test.php --auto
           php portal/tests/repair_print_queue_mysql_test.php --card-verify
@@ -464,6 +482,7 @@ jobs:
           php portal/tests/westy_case_log_mysql_test.php
           php portal/tests/ai_supervisor_mysql_test.php
           php portal/tests/ai_assistant_notice_mysql_test.php
+          php portal/tests/ai_assistant_routing_mysql_test.php
           php portal/tests/westy_lessons_mysql_test.php
           php portal/tests/westy_case_log_reset_mysql_test.php
           php portal/tests/westy_case_log_failure_mysql_test.php

@@ -415,6 +415,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'license_delete'        => 'Deleted a software license',
     // Westy
     'assistant_approval_notice' => 'Recorded the outcome of an Assistant approval notice',
+    'assistant_approval_carried' => 'Carried an administrator’s Assistant approval to a changed configuration',
     'assistant_chat'        => 'Asked Westy',
     'assistant_diag_start'  => 'Started a Westy diagnosis',
     'assistant_diag_abort'  => 'Stopped a Westy diagnosis',

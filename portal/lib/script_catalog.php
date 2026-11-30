@@ -21,8 +21,8 @@
  * The `scripts` table has no category column, so the category lives in the entry (for the import UI)
  * and in the imported name's prefix ("Maintenance — …"), which also groups the library list naturally.
  *
- * All pure helpers below are deterministic and exhaustively testable without a database; only
- * mp_catalog_import() touches a PDO, and it takes the PDO as a parameter for the same reason.
+ * Catalog validation is database-free. Import writes through the supplied PDO. Binding a whole-computer
+ * self-heal profile also checks that the current database supports its empty instance.
  *
  * PHASE 7 / T-1. `scripts` is a tenant-scoped table, so mp_catalog_import()'s four statements go
  * through the tenancy seam (tenant_prepare(), lib/tenancy.php). This file still requires NOTHING —
@@ -49,6 +49,17 @@ function mp_catalog_component_cleanup(string $rule, string $body): bool
     static $reviewed;
     $reviewed ??= array_column(mp_builtin_script_catalog(), 'body', 'key')['fix_component_cleanup_low_disk'];
     return hash_equals($reviewed, $body);
+}
+
+/** Whole-computer alert rules and their only eligible helper scripts. */
+const MP_DEVICE_WIDE_HELPERS = ['mem'=>'maint_memory_helper_restart', 'cpu'=>'maint_cpu_helper_restart'];
+
+function mp_catalog_device_wide_helper(string $rule, string $body): bool
+{
+    if (!isset(MP_DEVICE_WIDE_HELPERS[$rule])) return false;
+    static $reviewed = [];
+    $reviewed[$rule] ??= array_column(mp_builtin_script_catalog(), 'body', 'key')[MP_DEVICE_WIDE_HELPERS[$rule]];
+    return hash_equals($reviewed[$rule], $body);
 }
 
 /** Category keys → display labels, in display order. */
@@ -125,6 +136,309 @@ SERVICE_PS;
     return strtr($template, ["\r\n"=>"\n", '__SERVICE__'=>$name, '__LABEL__'=>$label]);
 }
 
+/** The complete list of non-system drive letters whose old Recycle Bin items Westy may remove. */
+const MP_DATA_DRIVE_LETTERS = ['D','E','F','G','H'];
+
+/** The drive letter for a `maint_recycle_cleanup_<letter>` catalog key, or null for any other key. */
+function mp_catalog_data_drive_letter(string $key): ?string
+{
+    foreach (MP_DATA_DRIVE_LETTERS as $letter) {
+        if ($key === 'maint_recycle_cleanup_'.strtolower($letter)) return $letter;
+    }
+    return null;
+}
+
+/** Exact alert and body for observation of a completed data-drive cleanup. */
+function mp_catalog_data_drive_cleanup(string $rule, string $body): bool
+{
+    foreach (MP_DATA_DRIVE_LETTERS as $letter) {
+        if ($rule === "disk_pct:$letter:" || $rule === "disk_free_gb:$letter:") {
+            return hash_equals(mp_catalog_data_drive_cleanup_body($letter), $body);
+        }
+    }
+    return false;
+}
+
+/** The one reviewed cleanup script for a listed drive letter. Throws for any other letter. */
+function mp_catalog_data_drive_cleanup_body(string $letter): string
+{
+    if (!in_array($letter, MP_DATA_DRIVE_LETTERS, true)) throw new InvalidArgumentException('Unlisted cleanup drive.');
+    $template = <<<'DATA_DRIVE_PS'
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$timer = [Diagnostics.Stopwatch]::StartNew()
+$started = (Get-Date).ToUniversalTime()
+$cutoff = $started.AddHours(-720).ToFileTimeUtc()
+$drive = '__DRIVE__:'
+$root = '__DRIVE__:\$RECYCLE.BIN'
+$binName = [IO.Path]::GetFileName($root)
+
+function Read-Disk {
+    $disk = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='__DRIVE__:'" -OperationTimeoutSec 8 -ErrorAction Stop
+    if ($null -eq $disk -or $disk.DeviceID -ne $drive -or $disk.DriveType -ne 3 -or $disk.FileSystem -ne 'NTFS' -or
+        $null -eq $disk.FreeSpace -or $null -eq $disk.Size -or $disk.FreeSpace -lt 0 -or
+        $disk.FreeSpace -gt $disk.Size -or $disk.Size -gt 9007199254740992L) { throw 'Invalid drive reading.' }
+    $disk
+}
+
+# Below the drive root, NTFS opens each single name relative to its parent handle and opens
+# reparse points themselves. Only the candidate metadata and removal targets deny write/delete sharing.
+# Bind these file and volume APIs in memory. Windows PowerShell's Add-Type compiler writes temp files.
+function Get-FileApi {
+    $assemblyName = [Reflection.AssemblyName]::new('RecycleFileApi')
+    $assembly = [AppDomain]::CurrentDomain.DefineDynamicAssembly($assemblyName,'Run')
+    $module = $assembly.DefineDynamicModule('Files')
+    $type = $module.DefineType('RecycleFiles','Public,Abstract,Sealed')
+    $ptr = [IntPtr]
+    $handleType = [Microsoft.Win32.SafeHandles.SafeFileHandle]
+    $io = [IntPtr[]]
+    $calls = [ordered]@{
+        NtOpenFile = @($ptr.MakeByRefType(),[uint32],$io,$io,[uint32],[uint32])
+        NtQueryInformationFile = @($handleType,$io,[byte[]],[uint32],[int])
+        NtQueryVolumeInformationFile = @($handleType,$io,[byte[]],[uint32],[int])
+        NtQueryDirectoryFile = @($handleType,$ptr,$ptr,$ptr,$io,[byte[]],[uint32],[int],[byte],$ptr,[byte])
+        NtReadFile = @($handleType,$ptr,$ptr,$ptr,$io,[byte[]],[uint32],$ptr,$ptr)
+        NtSetInformationFile = @($handleType,$io,[byte[]],[uint32],[int])
+    }
+    foreach ($name in $calls.Keys) {
+        $method = $type.DefinePInvokeMethod($name,'ntdll.dll','Public,Static,PinvokeImpl','Standard',[int],[type[]]$calls[$name],'Winapi','None')
+        $method.SetImplementationFlags('PreserveSig')
+    }
+    $type.CreateType()
+}
+function Open-Entry($parent,[string]$name,[int]$access,[switch]$AllowMissing,[switch]$SharedFolder) {
+    $word = [IntPtr]::Size
+    $attributes = [IntPtr[]]::new(6) # OBJECT_ATTRIBUTES, pointer-aligned on both architectures.
+    $attributes[0] = [IntPtr](6*$word)
+    if ($null -ne $parent) {
+        if (!$name -or $name -in '.','..' -or $name.IndexOfAny([char[]]'\/:') -ge 0 -or $name.Contains([char]0)) { throw 'Invalid child name.' }
+        $attributes[1] = $parent.DangerousGetHandle()
+        if ($parent -eq $driveHandle) {
+            if ($name -cne $binName) { throw 'Invalid Recycle Bin name.' }
+            $attributes[3] = [IntPtr]64 # Only the fixed Recycle Bin name is opened case-insensitively.
+        }
+    } elseif ($name -ceq ('\DosDevices\'+$drive+'\')) {
+        $attributes[3] = [IntPtr]64
+    } else { throw 'Invalid root.' }
+    $chars = [Runtime.InteropServices.Marshal]::StringToHGlobalUni($name)
+    $unicode = [Runtime.InteropServices.Marshal]::AllocHGlobal(2*$word)
+    try {
+        [Runtime.InteropServices.Marshal]::WriteInt16($unicode,0,[int16]($name.Length*2))
+        [Runtime.InteropServices.Marshal]::WriteInt16($unicode,2,[int16]($name.Length*2+2))
+        [Runtime.InteropServices.Marshal]::WriteIntPtr($unicode,$word,$chars)
+        $attributes[2] = $unicode
+        $raw = [IntPtr]::Zero
+        # Give readers of the bin and SID directories normal read/write/delete sharing.
+        $sharing = if ($SharedFolder) { 7 } else { 1 }
+        $status = $api::NtOpenFile([ref]$raw,(0x100080 -bor $access),$attributes,$ioStatus,$sharing,0x204020)
+        if ($AllowMissing -and $status -in -1073741772,-1073741809) { return $null }
+        if ($status -ne 0) { throw 'Entry could not be opened.' }
+        [Microsoft.Win32.SafeHandles.SafeFileHandle]::new($raw,$true)
+    } finally {
+        [Runtime.InteropServices.Marshal]::FreeHGlobal($unicode)
+        [Runtime.InteropServices.Marshal]::FreeHGlobal($chars)
+    }
+}
+function Read-Info($handle,[int]$kind,[int]$length) {
+    $buffer = [byte[]]::new($length)
+    if ($api::NtQueryInformationFile($handle,$ioStatus,$buffer,$length,$kind) -ne 0) { throw 'Entry could not be checked.' }
+    return ,$buffer
+}
+function Test-Directory($handle) {
+    $basic = Read-Info $handle 4 40
+    ([BitConverter]::ToInt32($basic,32) -band 1040) -eq 16
+}
+function Test-Identity($handle,[long]$id) {
+    [BitConverter]::ToInt64((Read-Info $handle 6 8),0) -eq $id
+}
+function Confirm-PairParent($sid) {
+    # The opened $I denies delete sharing. NTFS prevents moving its ancestors while it is open.
+    # Reopen both names from the drive root because a shared parent could have moved before the $I open.
+    $currentBin = Open-Entry $driveHandle $binName 1 -SharedFolder
+    try {
+        if (!(Test-Directory $currentBin) -or !(Test-Identity $currentBin $binId)) { throw 'Recycle Bin changed.' }
+        $currentSid = Open-Entry $currentBin $sid.Name 1 -SharedFolder
+        try {
+            if (!(Test-Directory $currentSid) -or !(Test-Identity $currentSid $sid.Id)) { throw 'User folder changed.' }
+        } finally { $currentSid.Dispose() }
+    } finally { $currentBin.Dispose() }
+}
+function Read-Children($directory) {
+    # FILE_ID_BOTH_DIR_INFORMATION supplies actual names (including locked files) and NTFS file IDs.
+    $buffer = [byte[]]::new(32768)
+    $first = 1
+    while ($true) {
+        if ($timer.Elapsed.TotalSeconds -ge 240) { throw 'Time limit.' }
+        $status = $api::NtQueryDirectoryFile($directory,$zero,$zero,$zero,$ioStatus,$buffer,$buffer.Length,37,0,$zero,$first)
+        if ($status -eq -2147483642) { break } # STATUS_NO_MORE_FILES
+        if ($status -ne 0) { throw 'Directory could not be checked.' }
+        $first = 0
+        $at = 0
+        do {
+            $next = [BitConverter]::ToInt32($buffer,$at)
+            $length = [BitConverter]::ToInt32($buffer,$at+60)
+            $name = [Text.Encoding]::Unicode.GetString($buffer,$at+104,$length)
+            if ($name -cnotin '.','..') {
+                [pscustomobject]@{Name=$name; Id=[BitConverter]::ToInt64($buffer,$at+96); Attributes=[BitConverter]::ToInt32($buffer,$at+56)}
+            }
+            $at += $next
+        } while ($next -gt 0)
+    }
+}
+function Read-Header($handle) {
+    $basic = Read-Info $handle 4 40
+    $standard = Read-Info $handle 5 24
+    $written = [BitConverter]::ToInt64($basic,16)
+    $length = [BitConverter]::ToInt64($standard,8)
+    if (([BitConverter]::ToInt32($basic,32) -band 1040) -or $written -ge $cutoff -or $length -lt 24 -or $length -gt 1048 -or
+        [BitConverter]::ToInt32($standard,16) -ne 1) { return }
+    $header = [byte[]]::new(24)
+    if ($api::NtReadFile($handle,$zero,$zero,$zero,$ioStatus,$header,24,$zero,$zero) -ne 0 -or $ioStatus[1].ToInt64() -ne 24) { return }
+    $version = [BitConverter]::ToInt64($header,0)
+    $size = [BitConverter]::ToInt64($header,8)
+    $deleted = [BitConverter]::ToInt64($header,16)
+    if ($version -notin 1,2 -or $size -lt 0 -or $deleted -lt 0 -or $deleted -ge $cutoff) { return }
+    [pscustomobject]@{Size=$size; Deleted=$deleted; Written=$written; Version=$version}
+}
+function Find-Pairs($binHandle) {
+    foreach ($sid in (Read-Children $binHandle)) {
+        if (($sid.Attributes -band 1040) -ne 16 -or $sid.Name -cnotmatch '\AS-1-(?:5-21|12-1)(?:-[0-9]{1,10}){4}\z') { continue }
+        try {
+            if ([Security.Principal.SecurityIdentifier]::new($sid.Name).Value -cne $sid.Name) { continue }
+        } catch { continue }
+        try { $folder = Open-Entry $binHandle $sid.Name 1 -SharedFolder } catch { continue }
+        try {
+            if (!(Test-Directory $folder) -or !(Test-Identity $folder $sid.Id)) { continue }
+            $entries = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+            foreach ($entry in (Read-Children $folder)) { $entries[$entry.Name] = $entry }
+            foreach ($entry in $entries.Values) {
+                if ($timer.Elapsed.TotalSeconds -ge 240) { throw 'Time limit.' }
+                if (($entry.Attributes -band 1040) -or !$entry.Name.StartsWith('$I',[StringComparison]::Ordinal) -or $entry.Name.Length -le 2) { continue }
+                $dataName = '$R'+$entry.Name.Substring(2)
+                if (!$entries.ContainsKey($dataName)) { continue }
+                try {
+                    $info = Open-Entry $folder $entry.Name 1
+                    try {
+                        if (!(Test-Identity $info $entry.Id)) { continue }
+                        Confirm-PairParent $sid
+                        $header = Read-Header $info
+                    } finally { $info.Dispose() }
+                } catch { continue }
+                if ($null -ne $header) {
+                    [pscustomobject]@{Sid=$sid; Info=$entry; Data=$entries[$dataName]; Header=$header}
+                }
+            }
+        } finally { $folder.Dispose() }
+    }
+}
+$driveHandle = $null
+$binHandle = $null
+try {
+    if (!$env:SystemDrive -or $env:SystemDrive -eq $drive) { throw 'System drive.' }
+    $disk = Read-Disk
+    $product = (Get-CimInstance Win32_OperatingSystem -Property ProductType -OperationTimeoutSec 8 -ErrorAction Stop).ProductType
+    if ($product -notin 1,2,3) { throw 'Unknown computer type.' }
+    $api = Get-FileApi
+    $zero = [IntPtr]::Zero
+    $ioStatus = [IntPtr[]]::new(2)
+    $driveHandle = Open-Entry $null ('\DosDevices\'+$drive+'\') 0 -SharedFolder
+    if (!(Test-Directory $driveHandle)) { throw 'Invalid drive root.' }
+    $binHandle = Open-Entry $driveHandle $binName 1 -SharedFolder
+    if (!(Test-Directory $binHandle)) { throw 'Invalid Recycle Bin.' }
+    $binId = [BitConverter]::ToInt64((Read-Info $binHandle 6 8),0)
+    $pairs = @(Find-Pairs $binHandle)
+    $bytes = 0L
+    foreach ($pair in $pairs) {
+        if ($pair.Header.Size -gt 9007199254740992L - $bytes) { throw 'Unrepresentable total.' }
+        $bytes += $pair.Header.Size
+    }
+    $prestate = [ordered]@{drive=$drive; free_bytes=[long]$disk.FreeSpace; size_bytes=[long]$disk.Size
+        candidate_items=$pairs.Count; candidate_bytes=$bytes; workstation=($product -eq 1)}
+} catch {
+    if ($null -ne $binHandle) { $binHandle.Dispose() }
+    if ($null -ne $driveHandle) { $driveHandle.Dispose() }
+    'The drive or its Recycle Bin could not be checked. Nothing was changed.'
+    exit 1
+}
+'MP-PRESTATE-V1 {0}' -f ($prestate | ConvertTo-Json -Compress -ErrorAction Stop)
+
+function Test-Deadline {
+    $timer.Elapsed.TotalSeconds -ge 210 -or (Get-Date).ToUniversalTime() -ge $started.AddSeconds(210)
+}
+function Read-VolumeFree($handle) {
+    # FILE_FS_FULL_SIZE_INFORMATION reports actual free allocation units on this open volume.
+    $buffer = [byte[]]::new(32)
+    if ($api::NtQueryVolumeInformationFile($handle,$ioStatus,$buffer,32,7) -ne 0) { throw 'Volume could not be measured.' }
+    [BitConverter]::ToInt64($buffer,16) * [long][BitConverter]::ToUInt32($buffer,24) * [BitConverter]::ToUInt32($buffer,28)
+}
+function Remove-OpenedEntry($handle) {
+    # Standard disposition marks the opened name for deletion when the handle closes.
+    if ($api::NtSetInformationFile($handle,$ioStatus,[byte[]]@(1),1,13) -eq 0) { return }
+    # Newer NTFS can unlink a read-only name without clearing attributes on its other hard links.
+    if (!([BitConverter]::ToInt32((Read-Info $handle 4 40),32) -band 1)) { throw 'Entry could not be removed.' }
+    $flags = [BitConverter]::GetBytes([int]0x13)
+    if ($api::NtSetInformationFile($handle,$ioStatus,$flags,4,64) -ne 0) { throw 'Entry could not be removed.' }
+}
+function Remove-DataEntry($parent,$entry) {
+    if (Test-Deadline) { throw 'Time limit.' }
+    $handle = Open-Entry $parent $entry.Name 0x10001 # DELETE and list directory
+    try {
+        if (!(Test-Identity $handle $entry.Id)) { throw 'Entry changed.' }
+        if (Test-Directory $handle) {
+            foreach ($child in (Read-Children $handle)) { Remove-DataEntry $handle $child }
+        }
+        Remove-OpenedEntry $handle
+    } finally { $handle.Dispose() }
+}
+try {
+    if (!$prestate.workstation) { 'This computer is a server. Nothing was changed.'; exit 1 }
+    if ($bytes -lt 1GB) { 'Recycle Bin items older than 30 days on drive __DRIVE__: total less than 1 GB. Nothing was changed.'; exit 1 }
+    $removed = 0
+    $freeAfter = $null
+    foreach ($pair in $pairs) {
+        if (Test-Deadline) { break }
+        try {
+            $folder = Open-Entry $binHandle $pair.Sid.Name 1 -SharedFolder
+            try {
+                if (!(Test-Directory $folder) -or !(Test-Identity $folder $pair.Sid.Id)) { continue }
+                $info = Open-Entry $folder $pair.Info.Name 0x10001
+                try {
+                    if (!(Test-Identity $info $pair.Info.Id)) { continue }
+                    Confirm-PairParent $pair.Sid
+                    $current = Read-Header $info
+                    if ($null -eq $current -or $current.Size -ne $pair.Header.Size -or $current.Deleted -ne $pair.Header.Deleted -or
+                        $current.Written -ne $pair.Header.Written -or $current.Version -ne $pair.Header.Version) { continue }
+                    Remove-DataEntry $folder $pair.Data
+                    $remaining = Open-Entry $folder $pair.Data.Name 0 -AllowMissing
+                    if ($null -ne $remaining) { $remaining.Dispose(); continue }
+                    # Keep a real post-removal reading even if the final disk query becomes unavailable.
+                    try { $freeAfter = Read-VolumeFree $binHandle } catch {
+                        if ($null -eq $freeAfter) { $freeAfter = [IO.DriveInfo]::new($drive).TotalFreeSpace }
+                    }
+                    Remove-OpenedEntry $info
+                } finally { $info.Dispose() }
+                $remaining = Open-Entry $folder $pair.Info.Name 0 -AllowMissing
+                if ($null -eq $remaining) { $removed++ } else { $remaining.Dispose() }
+            } finally { $folder.Dispose() }
+        } catch { continue }
+    }
+    if ($removed) {
+        try { $freeAfter = [long](Read-Disk).FreeSpace } catch {
+            try { $freeAfter = Read-VolumeFree $binHandle } catch { } # Keep the last measured value.
+        }
+    }
+} finally { $binHandle.Dispose(); $driveHandle.Dispose() }
+if (!$removed) { 'No Recycle Bin item on drive __DRIVE__: could be removed.'; exit 1 }
+'Old Recycle Bin items removed from drive __DRIVE__:.'
+'Items removed: {0}' -f $removed
+'Items skipped (in use, locked or out of time): {0}' -f ($pairs.Count-$removed)
+$mb = [Math]::Max(0L,$freeAfter-$prestate.free_bytes)/1MB
+'Space reclaimed: {0} MB' -f $mb.ToString('F1',[Globalization.CultureInfo]::InvariantCulture)
+exit 0
+DATA_DRIVE_PS;
+    return strtr($template, ["\r\n"=>"\n", '__DRIVE__'=>$letter]);
+}
+
 /**
  * The built-in catalog. Each entry: key (stable identifier), category, name (unique, ≤160, prefixed),
  * language ('powershell'|'cmd'), risk_level ('low'|'medium'|'high' — declared honestly; the 4A.5 safety
@@ -198,6 +512,22 @@ PS;
             'body'=>mp_catalog_service_restart_body($name,$label),
         ];
     }
+    $driveRepairs = [];
+    foreach (MP_DATA_DRIVE_LETTERS as $letter) {
+        $driveRepairs[] = [
+            'key'=>'maint_recycle_cleanup_'.strtolower($letter), 'category'=>'maintenance',
+            'name'=>"Maintenance — Clear old Recycle Bin items on drive $letter:",
+            'language'=>'powershell', 'risk_level'=>'medium',
+            'description'=>"Permanently removes Recycle Bin items older than 30 days on drive $letter: when they total at least 1 GB. Runs only on a workstation with a fixed NTFS data drive. Never follows links.",
+            'self_heal'=>[
+                'triggers'=>[['rule_key'=>"disk_pct:$letter:", 'metric_key'=>'disk_pct', 'instance'=>"$letter:"],
+                    ['rule_key'=>"disk_free_gb:$letter:", 'metric_key'=>'disk_free_gb', 'instance'=>"$letter:"]],
+                'cooldown_min'=>1440, 'max_per_day'=>1, 'verification_timeout_min'=>15,
+                'circuit_failure_limit'=>2, 'circuit_window_min'=>1440, 'tenant_hourly_cap'=>10, 'eligible_seen_within_min'=>5,
+            ],
+            'body'=>mp_catalog_data_drive_cleanup_body($letter),
+        ];
+    }
     return [
 
         /* ══ Maintenance & cleanup ══════════════════════════════════════════════════════════════ */
@@ -267,6 +597,362 @@ foreach ($file in Get-ChildItem -LiteralPath $root -Force -File) {
 "System temp cleanup complete. Subfolders and user profiles were not changed."
 "Space reclaimed : {0:N1} MB" -f ($freed / 1MB)
 "Files skipped (in use/locked): $failed"
+exit 0
+PS,
+        ],
+        ...$driveRepairs,
+        [
+            'key' => 'maint_memory_helper_restart', 'category' => 'maintenance',
+            'name' => 'Maintenance — Windows helper memory recovery',
+            'language' => 'powershell', 'risk_level' => 'medium',
+            'description' => 'On a Windows workstation, checks the largest listed Windows helper. If it uses at least 500 MB and 15% of installed memory, ends one WMI or compatibility helper, or restarts the running Windows Search service. Reports memory totals without application names or paths.',
+            'self_heal' => [
+                'triggers'=>[['rule_key'=>'mem','metric_key'=>'mem','instance'=>'']],
+                'cooldown_min'=>60, 'max_per_day'=>3, 'verification_timeout_min'=>15,
+                'circuit_failure_limit'=>3, 'circuit_window_min'=>360, 'tenant_hourly_cap'=>10, 'eligible_seen_within_min'=>5,
+            ],
+            'body' => <<<'PS'
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$WarningPreference = 'SilentlyContinue'
+try {
+    $os = Get-CimInstance -ClassName Win32_OperatingSystem -Property ProductType -OperationTimeoutSec 10
+    $prestate = [ordered]@{total_bytes=0L; top_category='none'; helper='none'; helper_bytes=0L; action='none'; reason='not_workstation'}
+    if ($os.ProductType -eq 1) {
+        try {
+            foreach ($module in (Get-CimInstance -ClassName Win32_PhysicalMemory -Property Capacity -OperationTimeoutSec 15)) {
+                if ([long]$module.Capacity -le 0) { throw 'Invalid memory reading.' }
+                $prestate.total_bytes += [long]$module.Capacity
+            }
+        } catch { $prestate.total_bytes = 0L }
+        if ($prestate.total_bytes -le 0 -or $prestate.total_bytes -gt 9007199254740992L) {
+            $computer = Get-CimInstance -ClassName Win32_ComputerSystem -Property TotalPhysicalMemory -OperationTimeoutSec 10
+            $prestate.total_bytes = [long]$computer.TotalPhysicalMemory
+        }
+        if ($prestate.total_bytes -le 0 -or $prestate.total_bytes -gt 9007199254740992L) { throw 'Invalid memory total.' }
+        $root = $env:SystemRoot.TrimEnd('\')
+        if ($root -notmatch '^[A-Za-z]:\\') { throw 'Windows directory unavailable.' }
+        $cmp = [StringComparer]::OrdinalIgnoreCase
+        $images = [Collections.Generic.Dictionary[string,string]]::new($cmp)
+        $images.Add("$root\System32\wbem\WmiPrvSE.exe", 'WmiPrvSE')
+        $images.Add("$root\SysWOW64\wbem\WmiPrvSE.exe", 'WmiPrvSE')
+        $images.Add("$root\System32\SearchIndexer.exe", 'SearchIndexer')
+        $images.Add("$root\System32\CompatTelRunner.exe", 'CompatTelRunner')
+        $largest = -1L
+        $target = $null
+        $prestate.reason = 'below_threshold'
+        foreach ($process in (Get-Process -ErrorAction Stop)) {
+            try { $bytes = [long]$process.WorkingSet64 } catch { continue }
+            if ($bytes -lt 0 -or $bytes -gt 9007199254740992L) { throw 'Invalid working set.' }
+            try { $path = [string]$process.MainModule.FileName } catch { $path = '' }
+            $category = 'ordinary_program'
+            if ($path.StartsWith("$root\", [StringComparison]::OrdinalIgnoreCase)) { $category = 'windows_component' }
+            if ($images.ContainsKey($path) -and $cmp.Equals($images[$path], $process.ProcessName)) {
+                $category = 'listed_helper'
+                if (!$target -or $bytes -gt $prestate.helper_bytes -or ($bytes -eq $prestate.helper_bytes -and $process.Id -lt $target.Id)) {
+                    $target = $process
+                    $targetPath = $path
+                    # Keep the measured process handle alive while checking the remaining processes.
+                    $started = $null
+                    try {
+                        if ($target.Handle.ToInt64() -ne 0) { $started = $target.StartTime }
+                    } catch { $started = $null }
+                    $prestate.helper = $images[$path]
+                    $prestate.helper_bytes = $bytes
+                }
+            } elseif ($process.ProcessName -in 'WmiPrvSE','SearchIndexer','CompatTelRunner') {
+                $category = 'ordinary_program'
+            }
+            if ($bytes -gt $largest -or ($bytes -eq $largest -and $process.Id -lt $topId)) {
+                $largest = $bytes
+                $topId = $process.Id
+                $prestate.top_category = $category
+            }
+        }
+        if ($prestate.helper_bytes -ge 500MB -and $prestate.helper_bytes * 100L -ge $prestate.total_bytes * 15L) {
+            $prestate.reason = 'acted'
+            if ($prestate.helper -ceq 'SearchIndexer') {
+                function Test-WSearchProcess([int]$processId) {
+                    try {
+                        $service = Get-CimInstance -ClassName Win32_Service -Filter "Name='WSearch'" -Property Name,State,StartMode,ProcessId -OperationTimeoutSec 10
+                        return $service.Name -ceq 'WSearch' -and $service.State -eq 'Running' -and
+                            $service.StartMode -in 'Auto','Manual','Boot','System' -and $processId -gt 0 -and $service.ProcessId -eq $processId
+                    } catch { return $false }
+                }
+                if (Test-WSearchProcess $target.Id) {
+                    $prestate.action = 'restart_service'
+                } else { $prestate.reason = 'service_unavailable' }
+            } else { $prestate.action = 'end_process' }
+        }
+    }
+} catch {
+    'Memory use could not be measured. No memory helper was changed.'
+    exit 1
+}
+'MP-PRESTATE-V1 {0}' -f ($prestate | ConvertTo-Json -Compress -ErrorAction Stop)
+if ($prestate.action -ceq 'none') {
+    'No memory helper was changed.'
+    exit 1
+}
+try {
+    # Hold the live process handle through the action so a recycled PID cannot select another program.
+    $live = Get-Process -Id $target.Id -ErrorAction Stop
+    if (!$started -or $live.Id -ne $target.Id -or $live.Handle.ToInt64() -eq 0 -or $live.HasExited -or $live.StartTime -ne $started -or
+        !$cmp.Equals($live.ProcessName, $prestate.helper) -or
+        !$cmp.Equals($live.MainModule.FileName, $targetPath) -or $live.WorkingSet64 -lt 500MB -or
+        $live.WorkingSet64 * 100L -lt $prestate.total_bytes * 15L) { throw 'Helper changed.' }
+    if ($prestate.action -ceq 'end_process') {
+        Stop-Process -InputObject $live -Force -Confirm:$false -ErrorAction Stop
+    } else {
+        # Restart-Service itself can block. Run the one cmdlet and its status check in this process under one deadline.
+        $restartCommand = Get-Command -Name Microsoft.PowerShell.Management\Restart-Service -CommandType Cmdlet -ErrorAction Stop
+        $worker = [PowerShell]::Create()
+        $pending = $null
+        $confirmed = $false
+        try {
+            $null = $worker.AddCommand($restartCommand).AddParameters(@{
+                Name='WSearch'; PassThru=$true; Confirm=$false; ErrorAction='Stop'; WarningAction='SilentlyContinue'
+            })
+            # In Windows PowerShell 5.1, bind the fixed reader to the worker so its pipeline object
+            # stays in that runspace. The caller receives only the refreshed status string.
+            $statusReader = $worker.Runspace.SessionStateProxy.InvokeCommand.NewScriptBlock({
+                $_.WaitForStatus('Running', [TimeSpan]::FromSeconds(120))
+                $_.Refresh()
+                [string]$_.Status
+            }.ToString())
+            $null = $worker.AddCommand('ForEach-Object').AddParameter('Process', $statusReader)
+            $deadline = New-TimeSpan -Seconds 120
+            if (!(Test-WSearchProcess $live.Id)) { throw 'Service changed.' }
+            $restartClock = [Diagnostics.Stopwatch]::StartNew()
+            $pending = $worker.BeginInvoke()
+            $remaining = $deadline - $restartClock.Elapsed
+            if ($remaining -gt [TimeSpan]::Zero -and $pending.AsyncWaitHandle.WaitOne($remaining)) {
+                $result = $worker.EndInvoke($pending)
+                $confirmed = !$worker.HadErrors -and $result.Count -eq 1 -and [string]$result[0] -ceq 'Running'
+            } else {
+                $null = $worker.BeginStop($null, $null)
+            }
+        } finally {
+            # Disposing a still-running cmdlet can wait again. The agent owns this one-shot PowerShell host.
+            if (!$pending -or $pending.IsCompleted) { $worker.Dispose() }
+        }
+        if (!$confirmed) {
+            'Windows Search could not be confirmed running within the time limit.'
+            exit 1
+        }
+    }
+} catch {
+    'The memory helper action could not be completed.'
+    exit 1
+}
+'The memory helper action completed.'
+exit 0
+PS,
+        ],
+        [
+            'key' => 'maint_cpu_helper_restart', 'category' => 'maintenance',
+            'name' => 'Maintenance — Windows helper CPU recovery',
+            'language' => 'powershell', 'risk_level' => 'medium',
+            'description' => 'Measures CPU use on a Windows workstation for 10 seconds. Measured processes together must use at least 75% of total CPU. One listed helper must use at least 25% and lead every other process when shares are rounded down to whole percentages. If it still uses at least 25% on a five-second recheck, the script ends that WMI or compatibility process or restarts its Windows Search service. The report contains only fixed categories and counts.',
+            'self_heal' => [
+                'triggers'=>[['rule_key'=>'cpu','metric_key'=>'cpu','instance'=>'']],
+                'cooldown_min'=>60, 'max_per_day'=>3, 'verification_timeout_min'=>15,
+                'circuit_failure_limit'=>3, 'circuit_window_min'=>360, 'tenant_hourly_cap'=>10, 'eligible_seen_within_min'=>5,
+            ],
+            'body' => <<<'PS'
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$WarningPreference = 'SilentlyContinue'
+
+function Read-CpuSample($process) {
+    if ($clock.Elapsed.TotalSeconds -gt 60) { throw 'Process sampling timed out.' }
+    try {
+        $started = $process.StartTime
+        $cpu = $process.TotalProcessorTime
+        if ($started -is [datetime] -and $cpu -is [timespan] -and $cpu.Ticks -ge 0) {
+            return @{Started=$started; Cpu=$cpu.Ticks; At=$clock.Elapsed.Ticks}
+        }
+    } catch { }
+}
+function Get-CpuShare($before, $after) {
+    if (!$before -or !$after -or $before.Started -ne $after.Started -or
+        $after.At -le $before.At -or $after.Cpu -lt $before.Cpu) { return $null }
+    return 100.0 * ($after.Cpu - $before.Cpu) / (($after.At - $before.At) * [double]$processors)
+}
+function Get-LiveCpuSample {
+    try {
+        $live = Get-Process -Id $targetId
+        if ($held.Id -ne $targetId -or $selected.Handle -in 0,-1 -or $held.Handle.ToInt64() -ne $selected.Handle -or
+            $held.HasExited -ne $false -or $held.StartTime -ne $selected.Started -or
+            $live.Id -ne $targetId -or $live.Handle.ToInt64() -in 0,-1 -or $live.HasExited -ne $false -or
+            !$cmp.Equals($live.ProcessName, $prestate.helper) -or !$cmp.Equals($live.MainModule.FileName, $selected.Path)) { return }
+        $sample = Read-CpuSample $live
+        if ($sample -and $sample.Started -eq $selected.Started) { return $sample }
+    } catch { }
+}
+function Measure-HelperCpu {
+  $root = $env:SystemRoot.TrimEnd('\')
+  if ($root -notmatch '^[A-Za-z]:\\') { throw 'Windows directory unavailable.' }
+  $images = [hashtable]::new(@{
+    "$root\System32\wbem\WmiPrvSE.exe" = 'WmiPrvSE'
+    "$root\SysWOW64\wbem\WmiPrvSE.exe" = 'WmiPrvSE'
+    "$root\System32\SearchIndexer.exe" = 'SearchIndexer'
+    "$root\System32\CompatTelRunner.exe" = 'CompatTelRunner'
+  }, $cmp)
+  $first = @{}
+  foreach ($process in (Get-Process)) {
+    if ($process.Id -le 0) { continue }
+    $sample = Read-CpuSample $process
+    if (!$sample) { continue }
+    $first[$process.Id] = $sample
+    try {
+      $name = $process.ProcessName
+      if ($name -notin $images.Values) { continue }
+      $path = [string]$process.MainModule.FileName
+      if (!$cmp.Equals($images[$path], $name)) { continue }
+      $sample.Held = $process
+      $sample.Path = $path
+      $sample.Handle = $process.Handle.ToInt64()
+    } catch { $sample.Handle = 0 }
+  }
+  Start-Sleep -Seconds 10
+  $total = 0.0
+  $topShare = $helperShare = -1.0
+  $prestate.reason = 'below_threshold'
+  foreach ($process in (Get-Process)) {
+    $id = $process.Id
+    $before = $first[$id]
+    if (!$before) { continue }
+    $share = Get-CpuShare $before (Read-CpuSample $process)
+    if ($null -eq $share) { continue }
+    $total += $share
+    $before.Percent = [int][Math]::Floor([Math]::Min(100.0, $share))
+    try { $path = [string]$process.MainModule.FileName } catch { $path = '' }
+    try { $name = [string]$process.ProcessName } catch { $name = '' }
+    $category = 'ordinary_program'
+    if ($before.Held -and $cmp.Equals($before.Path, $path) -and $cmp.Equals($images[$path], $name)) {
+      $category = 'listed_helper'
+      if ($share -gt $helperShare -or ($share -eq $helperShare -and $id -lt $selected.Held.Id)) {
+        $helperShare = $share
+        $selected = $before
+        $prestate.helper = $images[$path]
+        $prestate.helper_cpu_pct = $before.Percent
+      }
+    } elseif ($id -eq 4 -or ($name -notin $images.Values -and
+        $path.StartsWith("$root\", [StringComparison]::OrdinalIgnoreCase))) { $category = 'windows_component' }
+    if ($share -gt $topShare -or ($share -eq $topShare -and $id -lt $topId)) {
+      $topShare = $share
+      $topId = $id
+      $prestate.top_category = $category
+    }
+  }
+  if ($clock.Elapsed.TotalSeconds -gt 60) { throw 'Process sampling timed out.' }
+  $prestate.total_cpu_pct = [int][Math]::Floor([Math]::Min(100.0, $total))
+  if ($prestate.helper_cpu_pct -lt 25) { return }
+  $prestate.reason = 'not_main_cause'
+  if ($prestate.total_cpu_pct -ge 75 -and @($first.Values.Percent -ge $prestate.helper_cpu_pct).Count -eq 1) { return $selected }
+}
+function Invoke-WSearchHelper([int]$processId, [bool]$restart) {
+    try {
+        $service = Get-CimInstance -ClassName Win32_Service -Filter 'Name=''WSearch''' -Property Name,State,StartMode,ProcessId -OperationTimeoutSec 10 -ErrorAction Stop
+        if ($processId -le 0 -or $service.Name -cne 'WSearch' -or $service.State -ne 'Running' -or
+            $service.StartMode -notin 'Auto','Manual','Boot','System' -or $service.ProcessId -ne $processId) { return 'changed' }
+    } catch { return 'changed' }
+    if (!$restart) { return 'ready' }
+    $timer = New-Object Diagnostics.Stopwatch
+    $timer.Start()
+    $search = Restart-Service -Name WSearch -PassThru -Confirm:$false -ErrorAction Stop -WarningAction SilentlyContinue
+    while ($timer.Elapsed.TotalSeconds -lt 150) {
+        $search.Refresh()
+        if ($search.Status -eq 'Running') { return 'running' }
+        Start-Sleep -Milliseconds 250
+    }
+    exit 1
+}
+
+try {
+    $os = Get-CimInstance -ClassName Win32_OperatingSystem -Property ProductType -OperationTimeoutSec 10
+    $prestate = [ordered]@{logical_processors=1; total_cpu_pct=0; top_category='none'; helper='none'; helper_cpu_pct=0; action='none'; reason='not_workstation'}
+    if ($os.ProductType -eq 1) {
+        $computer = Get-CimInstance -ClassName Win32_ComputerSystem -Property NumberOfLogicalProcessors -OperationTimeoutSec 10
+        $count = $computer.NumberOfLogicalProcessors
+        if ([string]$count -notmatch '\A[0-9]{1,5}\z' -or [int]$count -lt 1 -or [int]$count -gt 65536) { throw 'Invalid CPU count.' }
+        $processors = [int]$count
+        $prestate.logical_processors = $processors
+        $cmp = [StringComparer]::OrdinalIgnoreCase
+        $clock = New-Object -TypeName System.Diagnostics.Stopwatch
+        $clock.Start()
+        $selected = Measure-HelperCpu
+        if ($selected) {
+            $held = $selected.Held
+            $targetId = $held.Id
+            $prestate.reason = 'acted'
+            if ($prestate.helper -cne 'SearchIndexer') { $prestate.action = 'end_process' }
+            elseif ((Invoke-WSearchHelper $targetId $false) -ceq 'ready') { $prestate.action = 'restart_service' }
+            else { $prestate.reason = 'service_unavailable' }
+        }
+    }
+} catch {
+    'CPU use could not be measured. No CPU helper was changed.'
+    exit 1
+}
+'MP-PRESTATE-V1 {0}' -f ($prestate | ConvertTo-Json -Compress -ErrorAction Stop)
+if ($prestate.action -ceq 'none') {
+    'No CPU helper was changed.'
+    exit 1
+}
+try {
+    $clock.Restart()
+    $before = Get-LiveCpuSample
+    if ($before) {
+        Start-Sleep -Seconds 5
+        $freshShare = Get-CpuShare $before (Get-LiveCpuSample)
+    }
+    if (!$before -or $null -eq $freshShare -or $freshShare -lt 25) {
+        'The helper changed. No CPU helper was changed.'
+        exit 1
+    }
+    if ($prestate.action -ceq 'end_process') {
+        Stop-Process -InputObject $held -Force -Confirm:$false -ErrorAction Stop
+    } else {
+        $restartBody = (Get-Command -Name Invoke-WSearchHelper -CommandType Function).Definition
+        $worker = New-Object -TypeName System.Diagnostics.Process
+        $launched = $false
+        try {
+            $info = $worker.StartInfo
+            $info.FileName = [IO.Path]::Combine($PSHOME, 'powershell.exe')
+            $info.Arguments = '-NoProfile -NonInteractive -Command "& {' + $restartBody + '} ' + [int]$targetId + ' $true"'
+            $info.UseShellExecute = $false
+            $info.CreateNoWindow = $true
+            $info.RedirectStandardOutput = $true
+            $info.RedirectStandardError = $true
+            if (!($launched = $worker.Start())) { throw 'Worker unavailable.' }
+            $worker.BeginErrorReadLine()
+            $read = $worker.StandardOutput.ReadToEndAsync()
+            if (!$worker.WaitForExit(120000)) {
+                'Windows Search could not be confirmed running within the time limit.'
+                exit 1
+            }
+            $result = if ($worker.ExitCode -eq 0) { $read.Result.Trim() }
+            if ($result -ceq 'changed') {
+                'The helper changed. No CPU helper was changed.'
+                exit 1
+            }
+            if ($result -cne 'running') { throw 'Restart failed.' }
+        } finally {
+            try {
+                if ($launched -and !$worker.HasExited) {
+                    try { $worker.Kill() } finally { [void]$worker.WaitForExit(5000) }
+                }
+            } catch { }
+            try { $worker.Dispose() } catch { }
+        }
+    }
+} catch {
+    'The CPU helper action could not be completed.'
+    exit 1
+}
+'The CPU helper action completed.'
 exit 0
 PS,
         ],
@@ -1548,6 +2234,12 @@ function mp_catalog_self_heal_profile_validate(array $profile): array
             $rule = $trigger['rule_key'];
             $metric = $trigger['metric_key'];
             $instance = $trigger['instance'];
+            // The isolated historical catalog can still validate its instanced profiles.
+            $deviceWide = false;
+            if ($instance === '' && is_file(__DIR__ . '/self_healing.php')) {
+                require_once __DIR__ . '/self_healing.php';
+                $deviceWide = self_healing_v2_device_wide_trigger($rule, $metric, $instance);
+            }
             if (!is_string($rule) || $rule === '' || strlen($rule) > 80
                 || preg_match('/[\x00-\x1f\x7f]/', $rule)) {
                 $problems[] = "$where rule_key must be 1-80 printable characters";
@@ -1555,11 +2247,11 @@ function mp_catalog_self_heal_profile_validate(array $profile): array
             if (!is_string($metric) || !preg_match('/^[a-z][a-z0-9_.-]{0,39}$/D', $metric)) {
                 $problems[] = "$where metric_key is invalid";
             }
-            if (!is_string($instance) || $instance === '' || strlen($instance) > 64
+            if (!is_string($instance) || ($instance === '' && !$deviceWide) || strlen($instance) > 64
                 || preg_match('/[\x00-\x1f\x7f]/', $instance)) {
                 $problems[] = "$where instance must be 1-64 printable characters";
             }
-            if (is_string($rule) && is_string($metric) && is_string($instance)
+            if (!$deviceWide && is_string($rule) && is_string($metric) && is_string($instance)
                 && !hash_equals($metric . ':' . $instance, $rule)) {
                 $problems[] = "$where rule_key must exactly equal metric_key:instance";
             }
@@ -1664,12 +2356,12 @@ function mp_catalog_self_heal_profile_for_script(array $script): ?array
 }
 
 /**
- * PURE canonical v2 contract shared by save/approval/enable/dispatch presentation. It binds the stored
- * policy and legacy base limits to the exact current catalogue body and profile. No database access.
+ * Bind the stored policy and base limits to the exact current catalogue body and profile.
+ * A whole-computer binding additionally checks its connection's schema.
  *
  * @return array{ok:bool,mode:string,reason:string,policy:?array,profile:?array}
  */
-function mp_catalog_self_heal_contract(array $automation, array $script): array
+function mp_catalog_self_heal_contract(array $automation, array $script, ?PDO $pdo = null): array
 {
     $policy = $automation['v2_policy'] ?? null;
     if ($policy === null) {
@@ -1687,8 +2379,10 @@ function mp_catalog_self_heal_contract(array $automation, array $script): array
     $bound = self_healing_v2_profile_bind(
         (int)($automation['id'] ?? 0),
         $profile,
-        (string)($policy['match_rule_key'] ?? '')
+        (string)($policy['match_rule_key'] ?? ''),
+        $pdo
     );
+    if (($bound['reason_code'] ?? '') === 'device_wide_unavailable') return ['reason'=>'device_wide_unavailable'] + $fail;
     if (empty($bound['ok']) || !is_array($bound['policy'] ?? null)) return $fail;
     $approved = $bound['policy'];
     foreach (['automation_id', 'match_rule_key', 'match_metric_key', 'match_instance',

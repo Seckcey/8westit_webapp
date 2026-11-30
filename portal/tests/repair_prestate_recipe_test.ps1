@@ -130,4 +130,5 @@ foreach ($key in $expected.Keys) {
         }
     }
 }
-'PASS all six pre-state prefixes under Windows PowerShell 5.1'
+& (Join-Path $PSScriptRoot 'repair_data_drive_test.ps1') -PrefixOnly
+'PASS service, print, Defender, temp and data-drive pre-state prefixes under Windows PowerShell 5.1'

@@ -81,6 +81,75 @@ foreach ($r as $key=>$value) {
 }
 $p=new S5Sqlite('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
 s5_fixture($p);s5_cases($p);
+$memoryDb=new S5Sqlite('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
+s5_fixture($memoryDb);
+$memoryDb->exec('ALTER TABLE westy_repair_attempts ADD state TEXT; ALTER TABLE westy_repair_attempts ADD verified_at DATETIME');
+tenant_scope(1,static function()use($memoryDb):void {
+    foreach ([1=>'verified',2=>'failed'] as $id=>$final) {
+        $w=s5_case($memoryDb,$id);
+        $memoryDb->prepare("UPDATE alerts SET rule_key='mem' WHERE id=?")->execute([$id]);
+        $memoryDb->prepare('INSERT INTO automation_runs VALUES(?,NULL,1,?)')->execute([$id,$id]);
+        $memoryDb->prepare("INSERT INTO westy_repair_attempts VALUES(?,1,?,?,'2026-11-17 11:02:00',NULL,'observing',NULL)")
+            ->execute([$w['id'],$id,str_repeat('a',64)]);
+        $memoryDb->prepare("INSERT INTO automation_run_outcomes VALUES(?,'healed','alert_resolved','2026-11-17 11:05:00','2026-11-17 11:05:00')")
+            ->execute([$id]);
+        $rows=static fn()=>westy_case_log_rows($memoryDb,$w['id']);
+        s5_check(westy_case_log_sync($memoryDb,$w) && array_column($rows(),'step_key')===['repair_attempt:'.$id],
+            'first clear memory reading cannot issue a service code');
+        $memoryDb->prepare('UPDATE westy_repair_attempts SET state=?,verified_at=? WHERE automation_run_id=?')
+            ->execute([$final,$final==='verified'?'2026-11-17 11:20:00':null,$id]);
+        s5_check(westy_case_log_sync($memoryDb,$w) && westy_case_log_sync($memoryDb,$w),'memory billing producer replays');
+        $history=$rows();
+        $expected="alert:$id;outcome:$id".($final==='verified'?';service:memory_helper_restart':'');
+        s5_check(count($history)===2 && $history[1]['milepost_ref']===$expected && $history[1]['kind']===($final==='verified'?'verify':'finding')
+            && westy_case_log_verify($w['id'],$history),'only sustained memory recovery receives one hash-bound billing reference');
+    }
+});
+tenant_scope(1,static function()use($memoryDb):void {
+    foreach ([3=>'verified',4=>'failed'] as $id=>$final) {
+        $w=s5_case($memoryDb,$id);
+        $memoryDb->prepare("UPDATE alerts SET rule_key='cpu',status='resolved' WHERE id=?")->execute([$id]);
+        $memoryDb->prepare('INSERT INTO automation_runs VALUES(?,NULL,1,?)')->execute([$id,$id]);
+        $memoryDb->prepare("INSERT INTO westy_repair_attempts VALUES(?,1,?,?,'2026-11-17 11:02:00',NULL,'observing',NULL)")
+            ->execute([$w['id'],$id,str_repeat('b',64)]);
+        $memoryDb->prepare("INSERT INTO automation_run_outcomes VALUES(?,'healed','alert_resolved','2026-11-17 11:05:00','2026-11-17 11:05:00')")->execute([$id]);
+        $rows=static fn()=>westy_case_log_rows($memoryDb,$w['id']);
+        s5_check(westy_case_log_sync($memoryDb,$w) && array_column($rows(),'step_key')===['repair_attempt:'.$id],
+            'a resolved CPU alert alone cannot bill');
+        $memoryDb->prepare('UPDATE westy_repair_attempts SET state=?,verified_at=? WHERE automation_run_id=?')
+            ->execute([$final,$final==='verified'?'2026-11-17 11:20:00':null,$id]);
+        s5_check(westy_case_log_sync($memoryDb,$w) && westy_case_log_sync($memoryDb,$w),'CPU billing producer replays');
+        $history=$rows();
+        $expected="alert:$id;outcome:$id".($final==='verified'?';service:cpu_helper_restart':'');
+        s5_check(count($history)===2 && $history[1]['milepost_ref']===$expected && $history[1]['kind']===($final==='verified'?'verify':'finding')
+            && westy_case_log_verify($w['id'],$history),'only sustained CPU recovery bills the locked service code once');
+    }
+});
+$memoryDb->exec('ALTER TABLE westy_repair_attempts ADD prestate_state TEXT; ALTER TABLE westy_repair_attempts ADD prestate_json TEXT;
+    ALTER TABLE westy_repair_attempts ADD prestate_sha256 TEXT');
+tenant_scope(1,static function()use($memoryDb):void {
+    $json='{"logical_processors":4,"total_cpu_pct":74,"top_category":"listed_helper","helper":"WmiPrvSE","helper_cpu_pct":30,"action":"none","reason":"not_main_cause"}';
+    $digest=hash('sha256',$json);
+    $memoryDb->prepare("UPDATE westy_repair_attempts SET prestate_state='captured',prestate_json=?,prestate_sha256=? WHERE automation_run_id IN (2,4)")
+        ->execute([$json,str_repeat('0',64)]);
+    $workflow=$memoryDb->prepare('SELECT * FROM westy_alert_workflows WHERE tenant_id=1 AND alert_id=?');
+    foreach ([2=>'mem',4=>'cpu'] as $id=>$rule) {
+        $workflow->execute([$id]); $w=$workflow->fetch(PDO::FETCH_ASSOC);
+        $rows=static fn()=>westy_case_log_rows($memoryDb,$w['id']);
+        s5_check(westy_case_log_sync($memoryDb,$w) && count($rows())===2,'a mismatched prestate hash cannot add a refusal');
+        $memoryDb->prepare('UPDATE westy_repair_attempts SET prestate_sha256=? WHERE tenant_id=1 AND automation_run_id=?')->execute([$digest,$id]);
+        s5_check(westy_case_log_sync($memoryDb,$w) && westy_case_log_sync($memoryDb,$w),'refusal sync replays after the monitoring finding');
+        $history=$rows();
+        if ($rule==='mem') {
+            s5_check(count($history)===2,'CPU refusal facts cannot describe a memory case');
+        } else {
+            s5_check(count($history)===3 && $history[2]['kind']==='finding' && $history[2]['summary']==='No CPU helper was changed.'
+                && $history[2]['evidence_sha256']===$digest && !(int)$history[2]['customer_visible']
+                && !str_contains($history[2]['milepost_ref'],';service:') && westy_case_log_verify($w['id'],$history),
+                'one private, unbilled case finding carries only the fixed CPU refusal sentence');
+        }
+    }
+});
 $partial=new S5Sqlite('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
 s5_fixture($partial);
 $partial->exec('ALTER TABLE westy_alert_workflows RENAME COLUMN log_sealed_seq TO unavailable_seal');

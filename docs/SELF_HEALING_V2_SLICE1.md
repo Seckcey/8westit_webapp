@@ -25,11 +25,80 @@ zero as proof that the problem was fixed. It adds:
 - a seven-state outcome lifecycle; and
 - a passive verifier that converges outcomes even when the dispatch master switch is off.
 
-The built-in library contains 51 scripts. Six synchronous repairs have v2 profiles for low-disk temp
-cleanup, Print Spooler recovery, Defender signature update, print queue clear, Windows Audio and Windows Search.
+The built-in library contains 62 scripts. Fifteen have v2 profiles for low-disk temp cleanup,
+Print Spooler recovery, Defender signature update, print queue clear, Windows Audio, Windows Search,
+overdue computer restart, component cleanup, Windows helper memory and CPU recovery and Recycle Bin cleanup on drives D: through H:.
 BITS and Windows Update repair scripts remain available for manual, diagnosis-led use, but an idle stopped
 state alone is normal for those Manual/Trigger Start services and is not a self-healing signal. The catalog also
-includes one undo for a failed Spooler repair. There are 44 further entries for manual or scheduled use.
+includes one undo for a failed Spooler repair. There are 46 further entries for manual or scheduled use.
+
+## Windows helper memory recovery
+
+The `mem` alert identifies the entire computer and carries an empty instance. A C1 Auto case can set up
+this fix when low-risk actions are allowed and the built-in scripts policy covers medium risk. Setup
+imports the pinned script, creates a client-scoped automation Off, then checks approval before enabling
+it. Inventory excludes known servers. On the computer, Windows must report a workstation before the
+script reads memory or processes.
+
+The script chooses the largest listed helper by working set. It can end one `WmiPrvSE.exe` in the
+Windows `System32\wbem` or `SysWOW64\wbem` directory, end one `CompatTelRunner.exe` in `System32`,
+or restart `WSearch` for `SearchIndexer.exe` in `System32`. Both the image name and full path must
+match, and that one process must use at least 500 MB and at least 15% of installed memory. If Windows
+cannot report the memory module capacities, the script uses the computer's reported total physical
+memory. If both measurements fail, it stops. Windows Search must be running with an enabled startup
+type and must report the selected process as its own. The script waits up to two minutes for the
+restart and confirmation that Search is running. A refusal leaves the case for a technician.
+The script records its prestate before acting and emits only fixed categories, counts and sentences.
+
+The fix uses the service-restart limits, including a 60-minute cooldown and three runs per day.
+Recovery requires 15 minutes of healthy memory readings against the original alert threshold, with
+at most two minutes between samples. A verified run contributes one `memory_helper_restart` service
+code to the case log. The recipe has no undo job. The WMI and compatibility helpers start again by
+themselves. If the Search restart fails or the action is unknown, the technician must check Windows Search.
+
+The `2026-11-29_self_heal_device_wide_trigger.sql` migration updates the trigger checks on the policy
+and run-outcome tables. Each permits an empty instance only for the exact whole-computer `mem` or `cpu`
+identity. The two metrics have separate recipes and approval fingerprints. Until both checks are installed and enforced,
+an eligible case for either metric records the reason and hands the ticket to a technician. The migration copies each table in turn and can
+resume after an interruption. Allow space for the run history and a period when writes to it must wait.
+
+## Windows helper CPU recovery
+
+An eligible `cpu` alert on an Auto client's workstation can open a C1 repair. Setup requires the
+existing whole-computer migration, the low-risk actions capability and medium-risk standing coverage.
+The case imports `maint_cpu_helper_restart`, creates the client fix Off and enables it in a separate
+audited step. Reservation and delivery recheck authority and workstation eligibility.
+
+The script checks Windows product type first. A server reports `not_workstation`, with
+`total_cpu_pct` set to `0` and `logical_processors` set to the placeholder `1`. A workstation
+queries its processor count and stops with a measurement failure if the count is invalid.
+It measures CPU time for processes with the same PID and start time in two samples taken 10 seconds
+apart. It divides each process's CPU time by the actual elapsed time and the number of logical
+processors. The eligible images are `WmiPrvSE.exe`
+under `System32\wbem` or `SysWOW64\wbem`,
+and `SearchIndexer.exe` or `CompatTelRunner.exe` under `System32`, all beneath the Windows directory.
+An unreadable path or a same-named program elsewhere is classified as an ordinary program. If the
+two-sample inventory takes more than a minute, the script discards the partial measurement.
+
+Over the 10 seconds, all measured processes together must use at least 75% of total CPU. The
+script skips Idle and processes without two usable readings. It adds the remaining shares before
+rounding down and caps the recorded total at 100%. One listed helper must use at least 25% and
+beat every other measured process after their shares are rounded down to whole percentages.
+If a helper reaches 25% but ties, trails another process, or the total is below 75%, the script
+records `not_main_cause` and exits with “No CPU helper was changed.” The technician sees the same
+sentence in the case log. If no listed helper reaches 25%, the reason is `below_threshold`.
+
+After recording the planned action, the script checks the held process identity and measures
+that helper alone for five more seconds. It must still use at least 25%. The script can end that
+one WMI or compatibility process, or restart `WSearch` if the running, enabled service still owns
+the Search process. After 120 seconds the parent ends a timed-out worker and reports that Windows Search
+needs checking. If the parent exits first, the worker stops polling at its own 150-second deadline.
+The technician receives fixed categories, counts and sentences. The recipe declares no rollback.
+
+The fix allows three runs per day with a 60-minute cooldown. Closing the alert alone produces no
+billing line. Recovery needs 15 minutes of healthy CPU readings that also clear the original alert
+threshold, with gaps of at most 120 seconds. A verified healed run records `service:cpu_helper_restart`
+once in the case log, including when the log is synced again.
 
 ## Allowlisted service start (Windows Audio, Windows Search)
 
@@ -64,8 +133,27 @@ successful service repair after its alert resolves. Westy checks the current cas
 job again. Ordinary monitoring must show Running for the full window with no gap over two minutes.
 A verified Spooler repair resolves the case without escalating it. When the run used an approval
 card, that card must still be current. Its 15-minute lifetime can expire while Westy waits for the
-full recovery window. A resolved alert still blocks new device work. Disk cleanup and Defender
+full recovery window. A resolved alert still blocks new device work. C: temporary-file cleanup and Defender
 still fail their queue authority check after alert resolution.
+
+## Recycle Bin cleanup on data drives
+
+Each drive from D through H has one reviewed C1 recipe for its exact percentage-used and free-GB
+alerts. A case can set up a client-scoped v2 fix under the medium built-in scripts policy. It creates
+the fix off and enables it in a separate step at client level Auto. The case, its exact script and
+the temporary-cleanup permission are checked at dispatch and delivery. A device cleanup Stop blocks
+the recipe. At Propose, a technician receives a card describing the permanent removal.
+
+The workstation records drive capacity and the count and total header size of eligible pairs before
+cleanup. It requires a fixed NTFS data drive and at least 1 GB of items deleted more than 30 days
+ago. It preserves unpaired, malformed and young items, and leaves link targets untouched. The
+result reports removed and skipped pairs and the measured change in free space. There is no undo.
+Constrained Language Mode stops the repair before any files change, and Windows PowerShell versions older than 5.1 are unsupported.
+
+The profile allows one run per day with a 24-hour cooldown. Two failures in 24 hours open the
+circuit. The tenant cap is ten runs per hour and the last device reading must be within five
+minutes. Verification uses 15 minutes of healthy samples from the original drive and metric,
+with gaps of at most two minutes. Westy can verify the exact delivered job after its alert resolves.
 
 ## Current material and its execution effect
 

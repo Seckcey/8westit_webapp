@@ -530,6 +530,26 @@ t('claim DB: current agent reassigned to another tenant is managed invalid', $fo
     && $foreignAgentClaim['outcome_lineage_valid'] && !$foreignAgentClaim['lineage_valid']
     && !$foreignAgentClaim['agent_tenant_owned']
     && self_healing_v2_claim_decision($foreignAgentClaim, $claimGates, $now)['reason_code'] === 'claim_tenant_mismatch');
+foreach ([['','',true],['',null,true],[' ',' ',false],['x','x',false],['','x',false]] as [$stored,$observed,$expected]) {
+    $memoryRow = array_replace($managedDbRow, ['trigger_rule_key'=>'mem','trigger_metric_key'=>'mem','trigger_instance'=>$stored,
+        'alert_rule_key'=>'mem','alert_metric_key'=>'mem','alert_instance'=>$observed]);
+    $memoryDb = new SelfHealingV2FakePdo([['rows'=>[$memoryRow]]]);
+    t('claim DB: bare memory requires two empty instances '.json_encode([$stored,$observed]),
+        self_healing_v2_claim_context_lock($memoryDb,91,9)['lineage_valid'] === $expected);
+}
+$cpuClaimRow = array_replace($managedDbRow, ['trigger_rule_key'=>'cpu','trigger_metric_key'=>'cpu','trigger_instance'=>'',
+    'alert_rule_key'=>'cpu','alert_metric_key'=>'cpu','alert_instance'=>'']);
+foreach ([
+    'whole computer' => [[], true],
+    'legacy null alert instance' => [['alert_instance'=>null], true],
+    'memory alert' => [['alert_rule_key'=>'mem','alert_metric_key'=>'mem'], false],
+    'different metric' => [['alert_metric_key'=>'mem'], false],
+    'named alert instance' => [['alert_instance'=>'Processor0'], false],
+    'named snapshot instance' => [['trigger_instance'=>'Processor0'], false],
+] as $label => [$changes,$expected]) {
+    $cpuDb = new SelfHealingV2FakePdo([['rows'=>[array_replace($cpuClaimRow,$changes)]]]);
+    t('claim DB: CPU delivery checks '.$label, self_healing_v2_claim_context_lock($cpuDb,91,9)['lineage_valid'] === $expected);
+}
 $retargetedAlert = $managedDbRow; $retargetedAlert['alert_metric_key'] = 'disk_free_gb';
 $fake = new SelfHealingV2FakePdo([['rows' => [$retargetedAlert]]]);
 $retargetedClaim = self_healing_v2_claim_context_lock($fake, 91, 9);

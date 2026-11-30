@@ -374,6 +374,24 @@ foreach(westy_repair_recipes() as $recipe){
         &&preg_match('/\A[a-z][a-z0-9_]{1,63}\z/D',$recipe['service_code'])===1,'T10 recipe metadata');
 }
 $saved=client_autonomy_save_levels($pdo,1,0,$allAuto,'Synthetic owner choice');
+$memoryBody=array_column(mp_builtin_script_catalog(),'body','key')['maint_memory_helper_restart'];
+s4_check(westy_autonomy_effective($pdo,$session,'C1',westy_repair_recipe('mem'))['level']==='auto'
+    && westy_autonomy_class($memoryBody)==='C4'
+    && westy_autonomy_decision('auto',$memoryBody,$policy,true,$autoReview('refuse'))==='refuse',
+    'only a reviewed memory receipt can obtain C1 and a reviewer refusal still wins');
+$cpuBody=array_column(mp_builtin_script_catalog(),'body','key')['maint_cpu_helper_restart'];
+s4_check(westy_autonomy_effective($pdo,$session,'C1',westy_repair_recipe('cpu'))['level']==='auto'
+    && westy_autonomy_class($cpuBody)==='C4' && westy_probe_classify($cpuBody)['class']==='mutating'
+    && westy_autonomy_decision('auto',$cpuBody,$policy,true,$autoReview('refuse'))==='refuse',
+    'CPU requires the exact C1 receipt and respects reviewer refusal');
+foreach (['D','E','F','G','H'] as $letter) {
+    $driveRecipe=westy_repair_recipe("disk_pct:$letter:");
+    $driveBody=mp_catalog_data_drive_cleanup_body($letter);
+    s4_check(westy_autonomy_effective($pdo,$session,'C1',$driveRecipe)['level']==='auto'
+        && westy_autonomy_class($driveBody)==='C4'
+        && westy_autonomy_decision('auto',$driveBody,$policy,true,$autoReview('refuse'))==='refuse',
+        'C1 requires the reviewed receipt; raw drive script retains normal review for '.$letter);
+}
 $recipe=westy_repair_recipe('svc_running:Spooler');$control('C1');$recipe['max_level']='propose';
 s4_check(westy_autonomy_effective($pdo,$session,'C1',$recipe)['level']==='propose','T10 recipe ceiling');
 

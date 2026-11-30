@@ -4,9 +4,8 @@
  *
  * The Assistant runs only while an administrator's approval covers its exact current configuration
  * (lib/ai.php, ai_assistant_gate). A model change in 8 West ID, or a release that edits a bound prompt,
- * makes that approval stale and the unattended worker then starts nothing. This file only NOTICES that and
- * emails the people who can fix it. It approves nothing, writes no decision row and changes no setting:
- * every hold in ai_assistant_routing_holds() and the gate itself are untouched.
+ * can make that approval stale. The cron emails the people who can review a blocked configuration. It also
+ * records when a human approval carries and can capture the routing for a still-current human approval.
  *
  * No secret, fingerprint, endpoint, connection reference or prompt text ever enters the email or the audit row.
  */
@@ -17,6 +16,7 @@ require_once __DIR__ . '/mailer.php';
 
 /** audit_log.action of a notice row. */
 const MP_ASSISTANT_NOTICE_ACTION = 'assistant_approval_notice';
+const MP_ASSISTANT_CARRIED_ACTION = 'assistant_approval_carried';
 /** One notice per configuration inside this window; a configuration still blocked after it gets one reminder. */
 const MP_ASSISTANT_NOTICE_LOOKBACK_S = 604800;
 /** Delivery attempts per configuration inside the window, including attempts with an unknown outcome. */
@@ -202,6 +202,20 @@ function ai_assistant_notice_audit_plan(PDO $pdo, string $ref, int $now): string
     } while (true);
 }
 
+/** The cron holds the tenant queue lock across this lookup and write, as it does for notice delivery. */
+function ai_assistant_notice_carried(PDO $pdo, string $ref, int $decisionId, int $now): void
+{
+    $tenantId = tenant_require();
+    $read = $pdo->prepare('SELECT detail FROM audit_log WHERE tenant_id=? AND created_at>? AND action=? AND detail LIKE ?
+        ORDER BY created_at DESC, id DESC');
+    $read->execute([$tenantId, gmdate('Y-m-d H:i:s', $now - MP_ASSISTANT_NOTICE_LOOKBACK_S),
+        MP_ASSISTANT_CARRIED_ACTION, 'ref=' . $ref . ' decision=%']);
+    while (($detail = $read->fetchColumn()) !== false) {
+        if (preg_match('/\Aref=([0-9a-f]{16}) decision=[1-9][0-9]*\z/D', $detail, $match) && $match[1] === $ref) return;
+    }
+    mp_audit_write($pdo, $tenantId, null, null, MP_ASSISTANT_CARRIED_ACTION, 'ref=' . $ref . ' decision=' . $decisionId, '', true);
+}
+
 /** Commit the reservation under the cron's tenant queue lock before handing mail to the transport. */
 function ai_assistant_notice_reserve(PDO $pdo, string $ref, int $recipients): string
 {
@@ -248,6 +262,7 @@ function ai_assistant_notice_tick(PDO $pdo, ?callable $mail = null, ?int $now = 
     try {
         $tenantId = tenant_require();
         if ($pdo->inTransaction()) return 'unavailable';
+        ai_assistant_routing_backfill($pdo);
         $enabled = ai_enabled();
         if (!$enabled) return 'not_due';
         $status = ai_tenant_context()['status'] ?? '';
@@ -257,7 +272,11 @@ function ai_assistant_notice_tick(PDO $pdo, ?callable $mail = null, ?int $now = 
         if ($material['provider'] === '') return 'not_due';
         $fingerprint = ai_assistant_fingerprint($material, true);
         $decisions = automation_approval_decisions_for('assistant', MP_ASSISTANT_SUBJECT_ID, $pdo);
-        $state = ai_assistant_resolve_decisions($decisions, $fingerprint);
+        $state = ai_assistant_resolve_decisions($decisions, $fingerprint, $activation, $routing, $pdo);
+        if ($state === MP_APPROVAL_APPROVED && ($activation['source'] ?? null) === 'approval_carry') {
+            ai_assistant_notice_carried($pdo, ai_assistant_notice_ref($fingerprint), $activation['decision_id'], $now ?? time());
+            return 'not_due';
+        }
         if (!ai_assistant_notice_due($state, $decisions, $status, $enabled)) return 'not_due';
 
         $ref = ai_assistant_notice_ref($fingerprint);
@@ -271,7 +290,7 @@ function ai_assistant_notice_tick(PDO $pdo, ?callable $mail = null, ?int $now = 
             $enabled = ai_enabled();
             if (!$enabled) return 'not_due';
             $status = ai_tenant_context()['status'] ?? '';
-            $review = ai_assistant_review_context();
+            $review = ai_assistant_review_context(forNotice: true, pdo: $pdo);
             if (!hash_equals($fingerprint, $review['fingerprint'])
                 || !ai_assistant_notice_due($review['subject_state'], $review['history'], $status, $enabled)) return 'not_due';
             [$subject, $body] = ai_assistant_notice_message($review, (string)cfg('base_url', ''));

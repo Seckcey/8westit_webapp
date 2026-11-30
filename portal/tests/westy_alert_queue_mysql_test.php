@@ -385,7 +385,8 @@ westy_queue_tick($p); westy_queue_tick($p); westy_queue_tick($p);
 $items=westy_queue_snapshot($p,westy_queue_get($p,$q['id']))['items'];
 check(array_column($items,'status')===['deferred','deferred','active','pending'],'mixed offline/setup/E: selection advances in exact selected order');
 check($items[0]['reason']==='device_offline' && $items[1]['reason']==='client_not_enabled','honest per-item reasons survive browser departure');
-check(westy_repair_recipe('disk_free_gb:E:')===null,'E: never selects C: cleanup or a different symptom repair');
+check(westy_repair_recipe('disk_free_gb:E:')['catalog_key']==='maint_recycle_cleanup_e' && westy_repair_recipe('disk_free_gb:I:')===null,
+    'E: selects only its own Recycle Bin cleanup and an unlisted drive never selects a repair');
 check(repair_execution_required($p,3),'queue claim fences a non-pilot device without widening global scope');
 check(denied(static fn()=>westy_queue_assert_start_free(db())),'active batch blocks single-alert/policy admission');
 

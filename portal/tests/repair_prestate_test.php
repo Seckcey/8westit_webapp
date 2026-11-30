@@ -30,15 +30,32 @@ $metadata = [
     $queue=>['print_queue','deleted_print_jobs_not_restorable','print_jobs_stuck'],
     $restart=>['restart_pending','restart_not_reversible','restart_overdue'],
     $cleanup=>['component_cleanup','removed_components_not_restorable','system_drive_low'],
+    'mem'=>['memory_helpers','helper_restarts_itself','memory_helper_runaway'],
+    'cpu'=>['cpu_helpers','helper_restarts_itself','cpu_helper_runaway'],
     'svc_running:Audiosrv'=>['service_state','restart_not_reversible','service_stopped'],
     'svc_running:WSearch'=>['service_state','restart_not_reversible','service_stopped'],
 ];
 $kinds = westy_repair_prestate_kinds();
+foreach (['D','E','F','G','H'] as $letter) {
+    foreach (['disk_pct','disk_free_gb'] as $metric) {
+        $metadata[$metric.':'.$letter.':']=['data_drive_recycle','recycled_items_not_restorable','data_drive_low_space'];
+    }
+}
 $reasons = westy_repair_rollback_reasons();
 ps_check($reasons['restart_not_reversible']==='Nothing was undone: starting or restarting a service has no undo.','fixed no-undo sentence');
+$driveRule='disk_pct:D:';
+$serverJson='{"drive":"D:","free_bytes":2,"size_bytes":9,"candidate_items":0,"candidate_bytes":0,"workstation":false}';
+$captured=['prestate_state'=>'captured','prestate_json'=>$serverJson,'prestate_sha256'=>hash('sha256',$serverJson)];
+ps_check(westy_repair_data_drive_failure_note($driveRule,$captured,'error',1)===' This computer is a server. Nothing was changed.','server takes precedence over a small bin');
+foreach ([['prestate_state'=>'missing'],['prestate_sha256'=>str_repeat('0',64)],['prestate_json'=>$serverJson."\nextra"]] as $damage) {
+    ps_check(westy_repair_data_drive_failure_note($driveRule,$damage+$captured,'error',1)==='','no data-drive advice from damaged facts');
+}
+ps_check(westy_repair_data_drive_failure_note('disk_pct:E:',$captured,'error',1)===''
+    && westy_repair_data_drive_failure_note($driveRule,$captured,'done',0)===''
+    && westy_repair_data_drive_failure_note($driveRule,$captured,'expired',1)==='','only an exact run and refusal can explain unchanged files');
 ps_check(array_keys(westy_repair_recipes()) === array_keys($metadata), 'R6 exact rule keys');
-ps_check(array_keys($kinds) === ['service_state','system_temp_space','defender_signatures','print_queue','restart_pending','component_cleanup'], 'R6 closed kinds');
-ps_check(array_keys($reasons) === ['deleted_files_not_restorable','deleted_print_jobs_not_restorable','removed_components_not_restorable','rollback_lowers_protection','restart_not_reversible','service_not_running_before',
+ps_check(array_keys($kinds) === ['service_state','system_temp_space','defender_signatures','print_queue','restart_pending','component_cleanup','memory_helpers','cpu_helpers','data_drive_recycle'], 'R6 closed kinds');
+ps_check(array_keys($reasons) === ['deleted_files_not_restorable','deleted_print_jobs_not_restorable','removed_components_not_restorable','helper_restarts_itself','recycled_items_not_restorable','rollback_lowers_protection','restart_not_reversible','service_not_running_before',
     'service_running_after','lineage_changed','prestate_not_recorded','undo_not_approved','not_allowed_now','not_started_in_time',
     'undo_done','undo_failed','undo_expired','undo_no_result'], 'R6 closed reasons');
 foreach ($metadata as $rule=>[$kind,$reason,$cause]) {
@@ -59,6 +76,8 @@ foreach ($kinds as $kind=>$fields) foreach ($fields as $name=>$field) {
 
 // The Defender row is the real never-updated reading: 4294967295 days. The fix must still run then.
 $valid = [
+    'mem'=>['total_bytes'=>4294967296,'top_category'=>'listed_helper','helper'=>'WmiPrvSE','helper_bytes'=>805306368,'action'=>'end_process','reason'=>'acted'],
+    'cpu'=>['logical_processors'=>65536,'total_cpu_pct'=>75,'top_category'=>'listed_helper','helper'=>'WmiPrvSE','helper_cpu_pct'=>25,'action'=>'end_process','reason'=>'acted'],
     $cleanup=>['kind'=>'component_cleanup','free_bytes'=>0,'size_bytes'=>9007199254740992,'candidate_bytes'=>9007199254740992,'restart_pending'=>false,'servicing_busy'=>true],
     $restart=>['kind'=>'restart_pending','cbs_pending'=>true,'wu_pending'=>false,'uptime_days'=>9999,'active_sessions'=>0,'installer_busy'=>false],
     $spooler=>['name'=>'Spooler','status'=>'Stopped','start_type'=>'Automatic'],
@@ -113,6 +132,17 @@ foreach ($valid as $rule=>$values) {
     }
 }
 $line = $prefix.json_encode($valid[$spooler],JSON_THROW_ON_ERROR);
+foreach ([['logical_processors',0],['logical_processors',65537],['total_cpu_pct',101],['helper_cpu_pct',101],['helper','private.exe']] as [$field,$v]) {
+    $expect('cpu',$prefix.json_encode(array_replace($valid['cpu'],[$field=>$v])),'invalid');
+}
+$refusal=['action'=>'none','reason'=>'not_main_cause'];
+$cpuRefusal=array_replace($valid['cpu'],['total_cpu_pct'=>74],$refusal);
+$expect('cpu',$prefix.json_encode($cpuRefusal),'captured');
+$expect('cpu',$prefix.json_encode(array_diff_key($cpuRefusal,['total_cpu_pct'=>0])),'invalid');
+$expect('mem',$prefix.json_encode(array_replace($valid['mem'],$refusal)),'invalid');
+$expect('mem',$prefix.json_encode($valid['mem']+['total_cpu_pct'=>75]),'invalid');
+$expect('cpu',$prefix.json_encode($valid['mem']),'invalid');
+$expect('mem',$prefix.json_encode($valid['cpu']),'invalid');
 $mismatch = westy_repair_prestate_parse(westy_repair_recipe($spooler),'svc_running:Other',$line);
 ps_check($mismatch === ['state'=>'invalid','values'=>null,'json'=>null,'sha256'=>null],'R5 unsupported instance cannot supply its own service name');
 foreach ([null,[],'unknown'] as $kind)
@@ -206,8 +236,8 @@ function tenant_query(PDO $pdo, string $sql, array $params): PDOStatement
 }
 $pdo = new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
 $pdo->exec('CREATE TABLE scripts(id INT,tenant_id INT,catalog_key TEXT,body TEXT);
-    CREATE TABLE jobs(id INT,agent_id INT,payload TEXT); CREATE TABLE automations(id INT,tenant_id INT,script_id INT);
-    INSERT INTO automations VALUES(1,1,1); INSERT INTO jobs VALUES(1,1,NULL)');
+    CREATE TABLE jobs(id INT,agent_id INT,payload TEXT); CREATE TABLE automations(id INT,tenant_id INT,script_id INT,match_rule TEXT);
+    INSERT INTO automations VALUES(1,1,1,NULL); INSERT INTO jobs VALUES(1,1,NULL)');
 $entryByKey = array_column(mp_builtin_script_catalog(),null,'key');
 $oldBodies = [
     'fix_restart_spooler'=>['$service = Get-Service','a8cebb84edc0801e613dbf0c37503530032faf1664d123d1acd534089ca75e78'],
@@ -216,6 +246,44 @@ $oldBodies = [
     'maint_clear_print_queue'=>['$ErrorActionPreference','7e67705e78a9b1c0f27960f4146df758f86c14b5e6a2910832f97681b8753964'],
 ];
 $receipt = ['subject_id'=>1,'agent_id'=>1,'job_id'=>1,'owner_kind'=>'automation'];
+$memoryBody = $entryByKey['maint_memory_helper_restart']['body'];
+$pdo->prepare('INSERT INTO scripts VALUES(1,1,?,?)')->execute(['maint_memory_helper_restart',$memoryBody]);
+$pdo->prepare('UPDATE jobs SET payload=? WHERE id=1')->execute([$memoryBody]);
+foreach (['cpu','mem:x','mem'] as $rule) {
+    $pdo->prepare('UPDATE automations SET match_rule=? WHERE id=1')->execute([$rule]);
+    ps_check(ai_staff_execution_class($pdo,$receipt) === ($rule==='mem' ? 'C1' : 'C4'), 'exact memory receipt '.$rule);
+}
+ps_check(ai_staff_execution_recipe($pdo,$receipt,$memoryBody.' ') === null, 'modified memory body is ineligible');
+$cpuKey='maint_cpu_helper_restart';
+$cpuBody=$entryByKey[$cpuKey]['body'];
+foreach ([
+    [$cpuKey,'cpu',$cpuBody,true], [$cpuKey,'mem',$cpuBody,false], [$cpuKey,'cpu:x',$cpuBody,false],
+    [$cpuKey,'cpu',$cpuBody.' ',false], [$cpuKey,'mem',$memoryBody,false], ['maint_memory_helper_restart','cpu',$cpuBody,false],
+] as [$key,$rule,$body,$eligible]) {
+    $pdo->prepare('UPDATE scripts SET catalog_key=?,body=? WHERE id=1')->execute([$key,$body]);
+    $pdo->prepare('UPDATE jobs SET payload=? WHERE id=1')->execute([$body]);
+    $pdo->prepare('UPDATE automations SET match_rule=? WHERE id=1')->execute([$rule]);
+    ps_check(ai_staff_execution_recipe($pdo,$receipt,$body)===($eligible?westy_repair_recipe('cpu'):null)
+        && ai_staff_execution_class($pdo,$receipt)===($eligible?'C1':'C4'), 'CPU receipt binds rule, key and exact payload');
+}
+ps_check(westy_queue_impact('recipe','cpu')==='Westy acts only if measured processes together use at least 75% of total CPU over 10 seconds. One listed Windows helper must use at least 25% and more than every other process after each share is rounded down to a whole percent. If that helper still uses at least 25% on a five-second recheck, Westy ends it or restarts Windows Search. Search or management queries may pause briefly. The WMI and compatibility helpers start again by themselves. If the Windows Search restart fails, check the service.',
+    'CPU queue explains the selection and its consequences');
+foreach (['D','E','F','G','H'] as $letter) {
+    $key='maint_recycle_cleanup_'.strtolower($letter);
+    $body=$entryByKey[$key]['body'];
+    $pdo->exec('DELETE FROM scripts');
+    $pdo->prepare('INSERT INTO scripts VALUES(1,1,?,?)')->execute([$key,$body]);
+    $pdo->prepare('UPDATE jobs SET payload=? WHERE id=1')->execute([$body]);
+    foreach (['disk_pct','disk_free_gb'] as $metric) {
+        $rule="$metric:$letter:";
+        $pdo->prepare('UPDATE automations SET match_rule=? WHERE id=1')->execute([$rule]);
+        ps_check(ai_staff_execution_recipe($pdo,$receipt,$body)===westy_repair_recipe($rule)
+            && ai_staff_execution_class($pdo,$receipt)==='C1','both metrics retain their exact recipe '.$rule);
+        ps_check(westy_queue_impact('recipe',$rule)==='Permanently removes Recycle Bin items that were deleted more than 30 days ago on this drive. They cannot be restored.','exact impact '.$rule);
+    }
+    $pdo->exec("UPDATE automations SET match_rule='disk_pct:I:' WHERE id=1");
+    ps_check(ai_staff_execution_class($pdo,$receipt)==='C4','other drive cannot borrow C1');
+}
 foreach (MP_RESTART_SERVICES as $name=>$entry) {
     $body=$entryByKey[$entry['catalog_key']]['body'];
     $other=$name==='Audiosrv'?'fix_restart_wsearch':'fix_restart_audiosrv';

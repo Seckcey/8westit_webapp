@@ -349,6 +349,9 @@ function automation_v2_save_locked(PDO $pdo, array $input, ?int $uid): array
     }
     $cooldown = (int)$profile['cooldown_min'];
     $maxPerDay = (int)$profile['max_per_day'];
+    if (in_array($rule, MP_SELF_HEAL_DEVICE_WIDE_METRICS, true) && !self_healing_v2_device_wide_ready($pdo)) {
+        return ['ok'=>false, 'error'=>'Apply the whole-computer self-healing migration before saving this fix.'];
+    }
 
     if ($id > 0) {
         tenant_query($pdo,
