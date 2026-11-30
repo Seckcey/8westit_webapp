@@ -29,6 +29,27 @@ foreach (['Spooler','Audiosrv','WSearch'] as $name) {
 $line=static fn(array $values):string=>'MP-CHECK-V1 '.json_encode($values,JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION);
 $parse=static fn(array $values):array=>westy_case_check_parse($kind,$rule,$line($values));
 $context=['opened_at'=>'2026-11-30 10:00:00','job_finished_at'=>'2026-11-30 10:50:00','open_rules'=>[]];
+if (($argv[1]??null)==='--parse-checks') {
+    // Each line comes directly from the pinned body in the Windows fixture, including its failures.
+    $reasons=['unlisted','recovered','unlisted','unlisted','unlisted','recovered',
+        'unreadable','unreadable','unreadable','unreadable','not_workstation'];
+    foreach ($reasons as $i=>$reason) {
+        $raw=fgets(STDIN);
+        event_expect($raw!==false,'missing Windows fixture output '.($i+1));
+        $bytes=rtrim($raw,"\r\n");
+        $parsed=westy_case_check_parse($kind,$rule,$bytes);
+        if ($reason==='unreadable') {
+            event_expect($parsed['state']==='missing' && $bytes==='The System event log or service state could not be checked.',
+                'failed Windows read has only its fixed sentence');
+        } else {
+            event_expect($parsed['state']==='captured' && 'MP-CHECK-V1 '.$parsed['json']===$bytes,'Windows output round trip '.($i+1));
+        }
+        event_expect(westy_case_verdict($rule,$parsed,$context)['reason']===$reason,'verdict for Windows output '.($i+1));
+    }
+    event_expect(fgets(STDIN)===false,'unexpected Windows fixture output');
+    echo "All 11 Windows check outputs passed the server parser and verdict.\n";
+    return;
+}
 $test=static function(array $values,array $changes,string $verdict,string $reason)use($parse,$v,$context,$rule):void {
     $parsed=$parse(array_replace($v,$values));
     event_expect($parsed['state']==='captured','valid closed line');
@@ -65,6 +86,8 @@ foreach (['Automatic','Manual','Disabled','Missing'] as $start) foreach (['Runni
             array_replace($context,$ctx))['verdict']!=='repair','an event-log check cannot select repair');
 $digest=MP_SCRIPT_CATALOG_PINS[$key];
 $failure='The System event log or service state could not be checked.';
+event_expect(westy_case_verdict_sentence('unreadable',$kind)===$failure.' A technician must review this computer.',
+    'unreadable event-log handoff tells the technician what to review');
 event_expect(westy_update_service_output($digest,$line($v)."\nPrivate path",$failure."\nPrivate event") === $line($v)."\n".$failure
     && westy_update_service_output($digest,'MP-CHECK-V1 {"text":"private"}')==='MP-CHECK-V1 {}'
     && westy_update_service_output($digest,'Private detail')==='', 'only canonical output and fixed sentences survive');

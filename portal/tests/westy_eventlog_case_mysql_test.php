@@ -12,19 +12,36 @@ $sql=static function(PDO $pdo,string $query,array $params):PDOStatement {
     $stmt->execute($params);
     return $stmt;
 };
+$expectLockRetry=static function(array $q,string $reason)use($p,$other,$sql):void {
+    $item=queue_item($q);
+    $sid=(int)$item['session_id'];
+    $session=westy_diag_session_get($p,1,$sid);
+    $workflow=westy_workflow_for_session($p,$sid);
+    check($item['status']==='active' && $session['status']==='active' && $workflow['remote_state']==='working'
+        && $workflow['pending_payload']===null,'case is ready to hand off: '.$reason);
+    $other->beginTransaction();
+    try {
+        check($sql($other,'SELECT id FROM westy_alert_workflows WHERE tenant_id=? AND id=? FOR UPDATE',
+            [1,$workflow['id']])->fetchColumn()===$workflow['id'],'competing delivery holds the workflow row');
+        westy_case_escalate_check($p,$session,$workflow,$reason);
+    } finally { $other->rollBack(); }
+    check(queue_item($q)===$item && westy_diag_session_get($p,1,$sid)===$session && westy_workflow_for_session($p,$sid)===$workflow,
+        'contended handoff leaves session, queue and outbox untouched: '.$reason);
+};
 $kind='eventlog_services';
 $body=mp_catalog_eventlog_body();
 foreach (['application','server','recovered','deferred','acked','down','other_agent','other_tenant','resolved',
     'unlisted','boundary','stale','invalid','failed','reported_server','changed','third','fourth','old_receiver','model',
     'caption_removed','became_server','manual'] as $scenario) {
     unset($GLOBALS['queue_handoff_receiver']);
+    // resetS1 polls this agent. Restore the scenario's caption before that first native request.
+    $sql($p,'UPDATE agents SET os_name=? WHERE tenant_id=? AND id=?',[$scenario==='server'?'Windows Server 2022':'Windows 11',1,3]);
     $resetS1();
     $log=in_array($scenario,['application','model'],true)?'Application':'System';
     $rule='eventlog_error_count:'.$log;
     $sql($p,"UPDATE alerts a JOIN agents ag ON ag.id=a.agent_id SET a.rule_key=?,a.metric_key='eventlog_error_count',
         a.instance=?,a.opened_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE ag.tenant_id=? AND a.agent_id=? AND a.id=?",
         [$rule,$log,1,3,100]);
-    $sql($p,'UPDATE agents SET os_name=? WHERE tenant_id=? AND id=?',[$scenario==='server'?'Windows Server 2022':'Windows 11',1,3]);
     $stopped=in_array($scenario,['deferred','acked','down','other_agent','other_tenant','resolved'],true);
     $v=['log'=>'System','window_minutes'=>60,'errors'=>$scenario==='unlisted'?2:1,'listed'=>1,'workstation'=>$scenario!=='reported_server'];
     foreach (['Spooler','Audiosrv','WSearch'] as $name) {
@@ -73,6 +90,12 @@ foreach (['application','server','recovered','deferred','acked','down','other_ag
             $record=westy_case_check_record($p,$workflow(),$rule);
             check((int)$probe['job_id']!==$manual && $record['pending'] && $record['parsed']['state']==='missing'
                 && $record['evidence']['job_id']===(int)$probe['job_id'],'completed manual job cannot supply evidence for the pending case probe');
+            $p->beginTransaction();
+            try {
+                $sql($p,'UPDATE westy_diag_probes p JOIN westy_diag_sessions s ON s.id=p.session_id SET p.seq=2
+                    WHERE s.tenant_id=? AND s.agent_id=? AND s.id=? AND p.id=?',[1,3,$sid,$probe['id']]);
+                check(westy_case_check_record($p,$workflow(),$rule)['owned']===false,'a stamped check outside sequence one is ineligible');
+            } finally { $p->rollBack(); }
         }
         if (in_array($scenario,['caption_removed','became_server'],true))
             $sql($p,'UPDATE agents SET os_name=? WHERE tenant_id=? AND id=?',[$scenario==='caption_removed'?'':'Windows Server 2022',1,3]);
@@ -127,6 +150,7 @@ foreach (['application','server','recovered','deferred','acked','down','other_ag
                     ['system'=>true,'evidence_sha256'=>hash('sha256','historical '.$n)])!==null,'historical finding');
             }
         }
+        if ($scenario==='down') $expectLockRetry($q,'service_down');
         if ($scenario==='changed') {
             $w=$workflow(); $record=westy_case_check_record($p,$w,$rule);
             check(westy_case_verdict($rule,$record['parsed'],$record['context'])['reason']==='deferred','initial eligible verdict');
@@ -193,5 +217,25 @@ foreach (['application','server','recovered','deferred','acked','down','other_ag
         && !(int)$sql($p,'SELECT COUNT(*) FROM automation_runs ar JOIN agents ag ON ag.id=ar.agent_id
             WHERE ag.tenant_id=? AND ar.agent_id=? AND ar.alert_id=?',[1,3,100])->fetchColumn(),'no charge, repair or raw event '.$scenario);
 }
+unset($GLOBALS['queue_handoff_receiver']);
+// Exercise the shipped update-service handoff under the same lock, then retry through its normal queue tick.
+$sql($p,'UPDATE agents SET os_name=? WHERE tenant_id=? AND id=?',['Windows Server 2022',1,3]);
+$resetS1();
+$sql($p,"UPDATE alerts a JOIN agents ag ON ag.id=a.agent_id SET a.rule_key='svc_running:BITS',a.metric_key='svc_running',a.instance='BITS'
+    WHERE ag.tenant_id=? AND a.agent_id=? AND a.id=?",[1,3,100]);
+$q=$startS1();
+$sid=(int)queue_item($q)['session_id'];
+$sql($p,'DELETE FROM endpoint_shell_presence WHERE tenant_id=? AND agent_id=?',[1,3]);
+$expectLockRetry($q,'not_workstation');
+$handoffs=[];
+$GLOBALS['queue_handoff_receiver']=static function(string $body)use(&$handoffs):?array {
+    $request=json_decode($body,true,32,JSON_THROW_ON_ERROR);
+    if ($request['action']==='escalate') $handoffs[]=$request['summary'];
+    return null;
+};
+westy_queue_tick($p);
+westy_workflow_reconcile($p,westy_diag_session_get($p,1,$sid));
+check($handoffs===[westy_case_verdict_sentence('not_workstation')] && westy_workflow_for_session($p,$sid)['remote_state']==='needs_human',
+    'update-service retry delivers its original technician sentence exactly once');
 unset($GLOBALS['queue_handoff_receiver']);
 echo "System event-log cases passed.\n";

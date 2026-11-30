@@ -144,9 +144,19 @@ srm_check($manualJob && $manualJob['payload']===$manualBody,'approved manual lib
 $response=sru_http([],['method'=>'GET','get'=>['id'=>$manualId]]);
 srm_check($response['status']===200 && $response['body']['rows'][0]['label']==='Sent, waiting for result','results page shows acknowledged delivery');
 script_run_receive($p,srm_row('agents',1),(int)$manualJob['id'],'done',0,'');
-$response=sru_http(['action'=>'run_script','script_id'=>'3','tab'=>'scripts','csrf'=>'synthetic-csrf'],['route'=>'agent.php','get'=>['id'=>1]]);
-srm_check($response['status']===302 && $response['flash']===['ok','Script queued — it runs on the next agent check-in.'],
-    'the device Run saved script form redirects back with its normal confirmation');
+$runFromDevice=static function(string $expectedBody)use($p):void {
+    $response=sru_http(['action'=>'run_script','script_id'=>'3','tab'=>'scripts','csrf'=>'synthetic-csrf'],['route'=>'agent.php','get'=>['id'=>1]]);
+    srm_check($response['status']===302 && $response['flash']===['ok','Script queued — it runs on the next agent check-in.'],
+        'the device Run saved script form redirects back with its normal confirmation');
+    $jobs=tenant_query($p,"SELECT j.payload,j.delivered_via,j.script_run_id,r.owner_kind,r.session_id
+        FROM repair_executions r JOIN jobs j ON j.id=r.job_id AND j.agent_id=r.agent_id
+        WHERE r.tenant_id=? AND r.agent_id=? AND j.created_by=? AND j.status='queued'",[1,1,7])->fetchAll(PDO::FETCH_ASSOC);
+    srm_check($jobs===[['payload'=>$expectedBody,'delivered_via'=>'poll','script_run_id'=>null,'owner_kind'=>'operator','session_id'=>null]],
+        'device form queues exactly one ordinary operator job with the saved bytes');
+};
+$runFromDevice($manualBody);
+sru_reset();
+$runFromDevice(sra_script()['body']);
 sru_reset();$review=sru_prepare();$post=['action'=>'create','csrf'=>'synthetic-csrf','request_key'=>$review['key'],'request_hash'=>$review['hash']];
 foreach([['uid'=>8,'status'=>403],['bad_csrf'=>true,'status'=>403],['forged'=>true,'status'=>409]]as$case){
     $request=$post;if(isset($case['bad_csrf']))$request['csrf']='wrong';if(isset($case['forged']))$request['body']='Write-Output arbitrary';

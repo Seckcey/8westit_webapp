@@ -5,6 +5,8 @@ if (!in_array($helperRule??null,['cpu','mem'],true)) exit(2);
 define('WESTY_S3_TEST_BOOTSTRAP',true);
 define('WESTY_S4_TEST_BOOTSTRAP',true);
 define('WESTY_CASE_LOG_TEST_BOOTSTRAP',true);
+// Use the same signed admin standing-policy setup as the CPU and memory suites' other cases.
+$argv[]='--standing';
 require __DIR__.'/westy_s1_mysql_test.php';
 $p->exec('ALTER TABLE clients ADD UNIQUE KEY fixture_client(tenant_id,id)');
 foreach (['2026-11-19_client_autonomy.sql','2026-11-21_recipe_prestate.sql','2026-11-29_self_heal_device_wide_trigger.sql'] as $migration)
@@ -22,6 +24,7 @@ $sql("UPDATE automations SET match_rule=?,scope_type='client',scope_id=1,cooldow
 $policy=self_healing_v2_profile_bind(1,$entry,$helperRule,$p);
 $p->beginTransaction(); check($policy['ok'] && self_healing_v2_policy_save($p,1,$policy['policy']),'save exact helper profile'); $p->commit();
 approve('script',1); approve('automation',1);
+check(automation_standing_ceiling(automation_standing_read($p))==='medium','whole-computer helpers have medium standing approval');
 $base=$helperRule==='cpu'
     ? ['logical_processors'=>4,'total_cpu_pct'=>74,'top_category'=>'listed_helper','helper'=>'WmiPrvSE','helper_cpu_pct'=>30]
     : ['total_bytes'=>4294967296,'top_category'=>'listed_helper','helper'=>'WmiPrvSE','helper_bytes'=>1000];
@@ -52,10 +55,14 @@ foreach (['automatic','card','stop','done_one','timeout','launcher','expired','a
     $sql("UPDATE alerts a JOIN agents ag ON ag.id=a.agent_id SET a.rule_key=?,a.metric_key=?,a.instance='',
         a.compare_op='gt',a.threshold=97 WHERE ag.tenant_id=? AND a.agent_id=? AND a.id=?",[$helperRule,$helperRule,1,1,1]);
     $poll();
+    check(westy_adaptive_intake_ready($p,diag_load_agent($p,1,1)),'SYSTEM runtime is present before helper intake');
     if ($case==='card') { $q=westy_queue_start($p,1,[1],westy_workflow_uuid()); westy_queue_tick($p); }
     else $q=$startS1();
-    $sid=(int)queue_item($q)['session_id']; $session=static fn()=>westy_diag_session_get($p,1,$sid);
+    $item=queue_item($q); $sid=(int)$item['session_id']; $session=static fn()=>westy_diag_session_get($p,1,$sid);
     $workflow=static fn()=>westy_workflow_for_session($p,$sid);
+    check($sid>0 && (int)$item['alert_id']===1 && $item['rule_key']===$helperRule && (int)$session()['agent_id']===1
+        && westy_autonomy_effective($p,$session(),'C1',westy_repair_recipe($helperRule))['level']===($case==='card'?'propose':'auto'),
+        'case owns the intended helper alert and client permission: '.$case);
     $GLOBALS['queue_provider_reply']=$ordinary(); westy_queue_tick($p);
     $driver=['id'=>'12345678-1234-1234-1234-123456789abc','revision'=>2,'type'=>'Driver'];
     $updates=$case==='card'?[]:[$driver];
@@ -66,7 +73,11 @@ foreach (['automatic','card','stop','done_one','timeout','launcher','expired','a
     $system(1,'terminal_start',$id+['approved'=>false]);
     $system(1,'terminal_progress',$id+['progress'=>$id+['state'=>'completed','sequence'=>1,'input_sequence'=>0,'exit_code'=>0,
         'stdout'=>json_encode($facts,JSON_THROW_ON_ERROR),'stderr'=>'','duration_ms'=>10,'truncated'=>false]]);
+    $history=westy_adaptive_history($p,$session(),true);
+    check(count($history)===1 && westy_adaptive_saved_stage($history[0])['name']==='assess' && $history[0]['job_status']==='done'
+        && westy_queue_recipe_automatic($p,$item,1,$entry['body'])===($case!=='card'),'original assessment and exact recipe policy: '.$case);
     westy_queue_tick($p);
+    check(westy_adaptive_recipe_ready(westy_adaptive_history($p,$session(),true)),'server stored the completed assessment before the helper: '.$case);
     if ($case==='card') {
         $card=$sql("SELECT id,script_sha256 FROM westy_queue_approvals WHERE tenant_id=? AND session_id=? AND kind='recipe' AND status='pending'",[1,$sid])->fetch();
         check($card && $card['script_sha256']===hash('sha256',$entry['body']),'staff sees the exact helper card');

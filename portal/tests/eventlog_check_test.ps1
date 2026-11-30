@@ -1,3 +1,4 @@
+param([switch]$EmitChecks)
 # Exercise the exact pinned check on Windows PowerShell without touching the host log or services.
 $ErrorActionPreference = 'Stop'
 $body = (& node (Join-Path $PSScriptRoot '../../tests/repo/eventlog_check.test.js') --body) -join "`n"
@@ -58,6 +59,7 @@ try {
         $exit=$LASTEXITCODE
         if ($mode -in 'over','readFailure','serviceFailure','duplicateDisplay') {
             if ($exit -ne 1 -or $out.Count -ne 1 -or $out[0] -cne 'The System event log or service state could not be checked.') { throw "$mode failure output" }
+            if ($EmitChecks) { $out[0] }
             continue
         }
         $want=[ordered]@{log='System';window_minutes=60;errors=$events.Count;listed=($counts[0]+$counts[1]+$counts[2]);workstation=($mode -ne 'server')}
@@ -68,6 +70,7 @@ try {
             $want[$n+'_start_type']=if ($missing) {'Missing'} else {'Manual'}
         }
         if ($exit -ne 0 -or $out.Count -ne 1 -or $out[0] -cne ('MP-CHECK-V1 '+($want | ConvertTo-Json -Compress))) { throw "$mode closed output" }
+        if ($EmitChecks) { $out[0] }
     }
 } finally { if (Test-Path -LiteralPath $fixture) { Remove-Item -LiteralPath $fixture } }
-'Event-log check fixtures passed.'
+if (!$EmitChecks) { 'Event-log check fixtures passed.' }

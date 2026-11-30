@@ -120,7 +120,8 @@ function westy_case_check_record(PDO $pdo, array $workflow, string $rule): ?arra
     $check = westy_case_verdict_checks()[$rule] ?? null;
     $tid = tenant_require();
     if (!$check || (int)$workflow['tenant_id'] !== $tid) return null;
-    $row = tenant_query($pdo,"SELECT p.id,p.seq,p.decision,p.script_sha256,j.id AS job_id,j.status,
+    $sequence=$check['kind']==='eventlog_services'?'p.seq,':'';
+    $row = tenant_query($pdo,"SELECT p.id,{$sequence}p.decision,p.script_sha256,j.id AS job_id,j.status,
             j.finished_at,j.exit_code,j.output,ex.generation,ex.delivered_at,ex.refused_at,ex.expires_at,
             w.created_at AS case_created_at,s.created_at AS session_created_at,al.rule_key,al.metric_key,al.instance
         FROM westy_alert_workflows w JOIN westy_diag_sessions s ON s.tenant_id=w.tenant_id AND s.id=w.session_id AND s.workflow_key=w.id AND s.agent_id=w.agent_id
@@ -190,7 +191,12 @@ function westy_case_escalate_check(PDO $pdo,array $session,array $workflow,strin
     if ((int)$session['tenant_id']!==$tid || (int)$workflow['tenant_id']!==$tid) return;
     mp_active_tenant_write($pdo,$tid,static function()use($pdo,$tid,$session,$workflow,$reason,$summary):void{
         $sid=(int)$session['id'];
-        $w=westy_workflow_for_session($pdo,$sid,true);
+        try { $w=westy_workflow_for_session($pdo,$sid,true); }
+        catch (PDOException $e) {
+            // A competing delivery holds the workflow. Leave this handoff for the next tick.
+            if ((int)($e->errorInfo[1]??0)===3572) return;
+            throw $e;
+        }
         $s=westy_diag_session_get($pdo,$tid,$sid);
         if (!$s || !$w || $w['id']!==$workflow['id'] || $w['remote_state']!=='working' || $w['pending_payload']!==null
             || $s['status']!=='active' || $s['workflow_key']!==$w['id'] || (int)$s['agent_id']!==(int)$w['agent_id']
@@ -291,7 +297,7 @@ function westy_case_verdict_sentence(string $reason,string $kind='update_service
         'seen_repeated'=>'This computer keeps logging the same service failures. A technician must investigate.',
         'check_too_old'=>'The event-log check is over an hour old. A technician must review the current state.',
         'gate_refused'=>'The event-log check finished, but the case could not be closed. A technician must review the case.',
-        'unreadable'=>'The System event log or service state could not be checked.',
+        'unreadable'=>'The System event log or service state could not be checked. A technician must review this computer.',
         default=>throw new InvalidArgumentException('Unknown event-log check reason'),
     };
     return match ($reason) {

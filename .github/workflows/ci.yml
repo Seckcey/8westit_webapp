@@ -69,9 +69,9 @@ jobs:
       - name: Exercise both update services with synthetic service and policy state
         shell: powershell
         run: ./portal/tests/repair_update_service_test.ps1
-      - name: Check System event-log counts with synthetic events and services
+      - name: Parse the pinned System event-log check output with the server
         shell: powershell
-        run: ./portal/tests/eventlog_check_test.ps1
+        run: ./portal/tests/eventlog_check_test.ps1 -EmitChecks | php portal/tests/westy_eventlog_verdict_test.php --parse-checks
       - name: Exercise the data-drive Recycle Bin cleanup on a temporary drive
         shell: powershell
         run: ./portal/tests/repair_data_drive_test.ps1
