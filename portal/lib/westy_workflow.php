@@ -381,9 +381,10 @@ function westy_workflow_send(string $body): array
     curl_close($ch);
     $request=json_decode($body,true);
     $v2=($request['schema_version']??null)>=2;
+    $closeValidationError=($request['action']??'')==='close_no_action' && $code===422;
     $data = is_string($response) && strlen($response) <= 32768
-        ? ($v2?westy_continuation_json($response):json_decode($response, true)) : null;
-    if (($request['action'] ?? '') === 'close_no_action' && $code === 422
+        ? (($v2 || $closeValidationError) ? westy_continuation_json($response) : json_decode($response, true)) : null;
+    if ($closeValidationError && is_array($data) && count($data)===2
         && ($data['ok'] ?? null) === false && ($data['error'] ?? null) === 'invalid_action')
         return ['ok'=>false,'error'=>'close_no_action_refused'];
     // Preserve only this fixed authoritative refusal for the CLI retirement operation.

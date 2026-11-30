@@ -121,22 +121,31 @@ $seenDevice=co_device();co_case($seenDevice,925,'closed_no_action');
 co_ownership_fixture(['state'=>'closed_no_action','ticket_status'=>'resolved']);
 require_once $root.'/lib/desktop_control_v2.php';
 require_once $root.'/lib/desktop_execution_guard.php';
-$reads=0;
-mp_active_tenant_write($p,1,static function()use($p,$seenDevice,$scope,&$reads):void{
-    foreach ([1,2] as $version) {
-        desktop_execution_clear($p,['tenant_id'=>1,'agent_id'=>$seenDevice['id'],'client_id'=>1,'control_version'=>$version,'actor_scope_json'=>json_encode($scope)],
-            ['kind'=>'click'],static function(string $body)use(&$reads):array{++$reads;return mp_co_ownership_send($body);});
-    }
-});
-check($reads===2,'both desktop control versions clear fresh seen-close ownership with the execution guard enabled');
 $seenProposal=co_repair_proposal($seenDevice);
-co_ownership_fixture(['state'=>'closed_no_action','ticket_status'=>'in_progress']);
 $seenApproval=['reference'=>$seenProposal['reference'],'approval_fingerprint'=>$seenProposal['approval_fingerprint']];
-try { mp_co_approve($p,$config,$scope,$seenApproval,time()); $reason=null; }
-catch (CustomerPortalRefused $e) { $reason=$e->reason; }
-check($reason==='support_status_unavailable','a contradictory seen workflow and open ticket cannot authorize repair');
-co_ownership_fixture(['state'=>'closed_no_action','ticket_status'=>'resolved']);
+$reads=0;
+foreach (['open'=>'support_busy','in_progress'=>'support_busy','waiting'=>'support_busy','resolved'=>null] as $ticketStatus=>$expected) {
+    co_ownership_fixture(['state'=>'closed_no_action','ticket_status'=>$ticketStatus]);
+    tenant_bind(1);
+    mp_active_tenant_write($p,1,static function()use($p,$seenDevice,$scope,$ticketStatus,$expected,&$reads):void{
+        foreach ([1,2] as $version) {
+            $reason=null;
+            try {
+                desktop_execution_clear($p,['tenant_id'=>1,'agent_id'=>$seenDevice['id'],'client_id'=>1,'control_version'=>$version,'actor_scope_json'=>json_encode($scope)],
+                    ['kind'=>'click'],static function(string $body)use(&$reads):array{++$reads;return mp_co_ownership_send($body);});
+            } catch (DesktopRefused $e) { $reason=$e->reason; }
+            check($reason===$expected,"desktop v$version checks seen-close ownership for a $ticketStatus ticket");
+        }
+    });
+    if ($expected!==null) {
+        try { mp_co_approve($p,$config,$scope,$seenApproval,time()); $reason=null; }
+        catch (CustomerPortalRefused $e) { $reason=$e->reason; }
+        check($reason===$expected,"a reopened $ticketStatus ticket reserves the computer at repair approval");
+    }
+}
+check($reads===8,'both desktop control versions read fresh seen-close ownership for every ticket status');
 $seenApproved=mp_co_approve($p,$config,$scope,$seenApproval,time());
+tenant_bind(1);
 $seenRow=mp_co_get($p,$s,$seenApproved['reference']);
 check((co_poll($seenDevice['token'])['job']['id']??null)===$seenRow['job_id'],'customer operation passes enqueue and delivery after a seen close');
 $p->prepare('UPDATE customer_device_operations SET created_at=created_at-INTERVAL 2 HOUR,expires_at=expires_at-INTERVAL 2 HOUR

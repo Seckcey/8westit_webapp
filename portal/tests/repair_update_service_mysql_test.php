@@ -210,6 +210,13 @@ $p->prepare("UPDATE alert_state SET breach_level='critical',last_val=0 WHERE age
 check(westy_repair_reconcile($p,$w)['state']==='verified','later idle stop is not a recurrence');
 check(westy_case_recent_repair($p,1,$rule) && westy_case_recent_repair($p,1,$rule,'another-workflow') && !westy_case_recent_repair($p,1,$rule,$w['id'])
     && !westy_case_recent_repair($p,1,'svc_running:'.($name==='BITS'?'wuauserv':'BITS'),'another-workflow'),'paid repeat is per case, device and exact service');
-tenant_scope(2,static function()use($p,$w,$rule){check(!westy_case_recent_repair($p,1,$rule,'another-workflow')
-    && westy_case_check_record($p,$w,$rule)===null,'tenant isolation for paid proof and prior repair');});
+tenant_unbind();
+tenant_bind(2);
+try {
+    check(!westy_case_recent_repair($p,1,$rule,'another-workflow') && westy_case_check_record($p,$w,$rule)===null,
+        'tenant isolation for paid proof and prior repair');
+} finally {
+    tenant_unbind();
+    tenant_bind(1);
+}
 echo "Paid update service proof passed for $name.\n";

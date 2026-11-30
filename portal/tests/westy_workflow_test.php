@@ -153,8 +153,22 @@ tenant_scope(1,static function () use ($pdo,$customer): void {
     wf_check($w['pending_payload']===null && $w['remote_state']==='working' && (int)$w['remote_version']===1,'verified receipt completes claim');
     $pdo->exec("CREATE TABLE westy_alert_queue_items(tenant_id INTEGER,session_id INTEGER,agent_id INTEGER,status TEXT,reason TEXT);
         INSERT INTO westy_alert_queue_items VALUES(1,10,4,'seen','seen')");
-    foreach ([[422,'invalid_action'],[400,'invalid_action'],[422,'ticket_not_in_progress'],[409,'version_conflict'],[409,'human_owns_ticket'],
-        [409,'workflow_not_found'],[401,'unauthorized'],[403,'forbidden'],[200,'close_no_action_refused']] as [$http,$error]) {
+    $invalidAction='{"ok":false,"error":"invalid_action"}';
+    foreach ([
+        [422,$invalidAction,true],
+        [422,'{"ok":false,"error":"invalid_action","detail":"extra"}',false],
+        [422,'{"ok":true,"ok":false,"error":"invalid_action"}',false],
+        [422,'{"error":"invalid_action"}',false],
+        [422,'{"ok":"false","error":"invalid_action"}',false],
+        [400,$invalidAction,false],
+        [422,'{"ok":false,"error":"ticket_not_in_progress"}',false],
+        [409,'{"ok":false,"error":"version_conflict"}',false],
+        [409,'{"ok":false,"error":"human_owns_ticket"}',false],
+        [409,'{"ok":false,"error":"workflow_not_found"}',false],
+        [401,'{"ok":false,"error":"unauthorized"}',false],
+        [403,'{"ok":false,"error":"forbidden"}',false],
+        [200,'{"ok":false,"error":"close_no_action_refused"}',false],
+    ] as [$http,$wire,$shouldEscalate]) {
         $pdo->beginTransaction();
         try {
             westy_workflow_enqueue($pdo,$w,'close_no_action',$summary,array_replace($facts,['job_completed_at'=>gmdate('Y-m-d\TH:i:s\Z')]));
@@ -162,16 +176,17 @@ tenant_scope(1,static function () use ($pdo,$customer): void {
             $retry=westy_workflow_deliver($pdo,10,static fn()=>['ok'=>false,'error'=>'handoff_http_503']);
             wf_check($retry['pending_payload']===$pending && (int)$retry['attempts']===1,'transport failure preserves the exact close event');
             $pdo->exec('UPDATE westy_alert_workflows SET next_attempt_at=NULL');
-            $GLOBALS['wf_http']=[$http,json_encode(['ok'=>false,'error'=>$error])];
+            $GLOBALS['wf_http']=[$http,$wire];
             $fallback=westy_workflow_deliver($pdo,10);
-            if ($http!==422 || $error!=='invalid_action') {
-                $resolve=json_encode(array_replace(json_decode($pending,true),['action'=>'resolve']));
-                $expectedError=$http===409 && $error==='workflow_not_found'?'workflow_not_found':'handoff_http_'.$http;
+            $resolve=json_encode(array_replace(json_decode($pending,true),['action'=>'resolve']));
+            if (!$shouldEscalate) {
+                $expectedError=$http===409 && json_decode($wire,true)['error']==='workflow_not_found'?'workflow_not_found':'handoff_http_'.$http;
                 wf_check(westy_workflow_send($pending)===['ok'=>false,'error'=>$expectedError]
                     && westy_workflow_send($pending)===westy_workflow_send($resolve) && $fallback['pending_payload']===$pending
-                    && (int)$fallback['attempts']===2 && $fallback['last_error']==='handoff_retry_pending','same mapping and frozen event as resolve for '.$http.' '.$error);
+                    && (int)$fallback['attempts']===2 && $fallback['last_error']==='handoff_retry_pending','same mapping and frozen event as resolve for '.$http.' '.$wire);
                 continue;
             }
+            wf_check(westy_workflow_send($resolve)===['ok'=>false,'error'=>'handoff_http_422'],'unknown-action fallback is exclusive to close_no_action');
             $hand=json_decode($fallback['pending_payload'],true);
             wf_check($hand['action']==='escalate' && $hand['job_id']===null && $hand['evidence_sha256']===null
                 && (int)$fallback['attempts']===0 && $hand['event_key']!==json_decode($pending,true)['event_key'],'refusal replaces the event once');

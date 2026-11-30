@@ -111,16 +111,28 @@ foreach (['wuauserv','BITS'] as $name) foreach (['healthy','refusal','repeat_thr
         $record=westy_case_check_record($p,$workflow(),$rule);
         check(westy_case_verdict($rule,$record['parsed'])===['verdict'=>'repair','reason'=>'disabled'],'paid path starts only with a captured repair verdict');
         $w=$workflow();
-        tenant_scope(2,static function()use($p,$w,$rule){check(westy_case_check_record($p,$w,$rule)===null,'other tenant cannot see check or produce a close');});
+        tenant_unbind();
+        tenant_bind(2);
+        try {
+            check(westy_case_check_record($p,$w,$rule)===null,'other tenant cannot see check or produce a close');
+        } finally {
+            tenant_unbind();
+            tenant_bind(1);
+        }
         continue;
     }
     if ($scenario==='healthy') {
         $w=$workflow(); $s=$session(); $record=westy_case_check_record($p,$w,$rule);
         foreach (['job_id'=>2147483647,'check_sha256'=>str_repeat('a',64),'job_finished_at'=>'2000-01-01 00:00:00'] as $key=>$forged)
             check(!westy_case_close_no_action($p,$s,$w,'healthy_idle',array_replace($record['evidence'],[$key=>$forged])),'no caller-supplied '.$key.' can close the case');
-        tenant_scope(2,static function()use($p,$s,$w,$record){
+        tenant_unbind();
+        tenant_bind(2);
+        try {
             check(!westy_case_close_no_action($p,$s,$w,'healthy_idle',$record['evidence']),'another tenant cannot close the case');
-        });
+        } finally {
+            tenant_unbind();
+            tenant_bind(1);
+        }
         $p->beginTransaction();
         try {
             $p->prepare("DELETE FROM audit_log WHERE tenant_id=? AND agent_id=? AND action='westy_case_check' AND detail=?")
