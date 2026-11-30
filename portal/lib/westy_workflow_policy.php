@@ -5,7 +5,7 @@ declare(strict_types=1);
 function westy_workflow_escalation_valid(mixed $cause):bool
 {
     return in_array($cause,['escalation:execution_unknown','escalation:start_unacknowledged','escalation:start_failed',
-        'escalation:review_refused','escalation:gate_refused','escalation:autonomy_off','escalation:ai_hold',
+        'escalation:review_refused','escalation:gate_refused','escalation:autonomy_off','escalation:ai_hold','escalation:provider_failed',
         'escalation:not_verified','escalation:cleared_unverified','escalation:stopped'],true);
 }
 const WESTY_WORKFLOW_CLEARED_SUMMARY='The alert cleared on its own before Westy finished. No repair was made. Close the ticket if monitoring stays clear.';

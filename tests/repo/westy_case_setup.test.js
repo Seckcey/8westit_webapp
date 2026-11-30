@@ -48,7 +48,7 @@ test('only empty repair choices and a committed verification call case setup; bo
   ].sort());
   assert.match(repair, /\$choices=westy_repair_choices\(\$pdo,\$w\);\s*if \(!\$choices\) \{\s*require_once __DIR__\.'\/westy_case_setup.php';\s*return westy_case_setup_before_repair\(\$pdo, \$session, \$w\);\s*\}/);
   const poll = phpFunction(read(driverFile),'diag_poll_step_scoped');
-  assert.match(poll, /if \(\$adaptiveOwns && \$workflow && \$queueItem[\s\S]*?if \(!westy_repair_choices\(\$pdo, \$workflow, recordRefusals: false\)\) \{\s*require_once [^;]+;\s*if \(westy_case_setup_before_repair\(\$pdo, \$session, \$workflow\)\) return null;/);
+  assert.match(poll, /if \(\$adaptiveOwns && \$workflow && \$queueItem[\s\S]*?\$choices=westy_repair_choices\(\$pdo, \$workflow, recordRefusals: false\);\s*if \(!\$exec && !\$choices\) \{\s*require_once [^;]+;\s*if \(westy_case_setup_before_repair\(\$pdo, \$session, \$workflow\)\) return null;/);
   assert.match(setup, /function westy_case_setup_before_repair\(PDO \$pdo, array \$session, array \$workflow\)/);
   assert.match(phpFunction(setup,'westy_case_setup_before_repair'), /WestyCaseSetup::run\(\$pdo, \$session, \$workflow\)/);
   assert.match(phpFunction(setup,'westy_case_setup_after_repair'), /function westy_case_setup_after_repair\(PDO \$pdo, array \$workflow\)[\s\S]+WestyCaseSetup::run\(\$pdo, null, \$workflow\)/);

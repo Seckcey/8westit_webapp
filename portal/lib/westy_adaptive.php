@@ -144,11 +144,11 @@ function westy_adaptive_stage(string $name,int $timeout,string $evidence,array $
 }
 
 /** Only the same owned case's native ledger may supply stage facts. */
-function westy_adaptive_history(PDO $pdo,array $session):array
+function westy_adaptive_history(PDO $pdo,array $session,bool $includeNotStarted=false):array
 {
     if((int)$session['tenant_id']!==tenant_require())return [];
     require_once __DIR__.'/repair_execution.php';
-    $q=tenant_prepare($pdo,'SELECT p.id,p.seq,p.script_sha256,p.terminal_review_json,p.decision,p.job_id,
+    $q=tenant_prepare($pdo,'SELECT p.id,p.seq,p.script_sha256,p.terminal_review_json,p.decision,p.job_id,'.($includeNotStarted?'p.result_excerpt,':'').'
         j.status AS job_status,j.exit_code,j.created_at AS job_created_at,j.finished_at,j.output,a.terminal_progress_json,a.result_json
         FROM westy_diag_sessions s JOIN westy_diag_probes p ON p.session_id=s.id
         JOIN agents ag ON ag.id=s.agent_id AND ag.tenant_id=s.tenant_id AND ag.is_archived=0
@@ -162,8 +162,25 @@ function westy_adaptive_history(PDO $pdo,array $session):array
             AND a.script_sha256=p.script_sha256 AND r.script_sha256=p.script_sha256
         WHERE s.tenant_id=? AND s.id=? AND s.agent_id=? ORDER BY p.seq,p.id');
     $q->execute([tenant_require(),$session['id'],$session['agent_id']]);$history=$q->fetchAll(PDO::FETCH_ASSOC);
+    if($includeNotStarted)return $history;
     return array_values(array_filter($history,static fn(array $r):bool=>$r['job_status']!=='expired'
         ||!repair_execution_not_started($pdo,(int)$session['agent_id'],(int)$r['job_id'])));
+}
+
+/** A settled zero-frame assessment may precede the one that actually ran. */
+function westy_adaptive_recipe_ready(array $history):bool
+{
+    foreach($history as $row){
+        if((westy_adaptive_saved_stage($row)['name']??null)!=='assess'||$row['result_excerpt']===null
+            ||!in_array($row['decision'],['auto','approved'],true)
+            ||!in_array($row['job_status'],['done','error','expired'],true))return false;
+    }
+    $last=end($history);
+    if(!$last)return false;
+    if($last['job_status']!=='expired')return true;
+    // Expiry alone cannot prove a start. The joined native action records actual agent frames.
+    $progress=json_decode($last['terminal_progress_json']??'null',true);
+    return in_array($progress['state']??null,['running','completed'],true);
 }
 
 function westy_adaptive_saved_stage(array $row):?array

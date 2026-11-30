@@ -198,32 +198,82 @@ function westy_repair_choices(PDO $pdo, array $w, bool $recordRefusals = true): 
     return $choices;
 }
 
+/** Commit intent before the independent guarded dispatcher starts its own transaction. */
+function westy_repair_first(PDO $pdo,array $s,array $w,array $item,array $choice):bool
+{
+    $tid=tenant_require();$sid=(int)$s['id'];$aid=(int)$s['agent_id'];$uid=(int)$s['user_id'];
+    $automatic=westy_queue_is_automatic($pdo,$item['queue_id']);
+    $id=(int)$choice['automation_id'];
+    $detail='session='.$sid.' workflow='.$w['id'].' automation='.$id;
+    if($pdo->inTransaction())throw new LogicException('Recipe intent needs its own transaction');
+    try{
+        $decision=mp_active_tenant_write($pdo,$tid,static function()use($pdo,$s,$w,$item,$automatic,$id,$tid,$sid,$aid,$uid,$detail):string{
+            $active=tenant_query($pdo,"SELECT id FROM westy_diag_sessions WHERE tenant_id=? AND agent_id=? AND id=? AND status='active' AND workflow_key=? FOR UPDATE",
+                [$tid,$aid,$sid,$w['id']])->fetchColumn();
+            if(!$active)return 'wait';
+            // The winner may have committed after our repeatable-read snapshot began.
+            $intent=tenant_query($pdo,"SELECT l.id FROM westy_diag_sessions s JOIN audit_log l ON l.tenant_id=s.tenant_id AND l.agent_id=s.agent_id
+                WHERE s.tenant_id=? AND s.id=? AND s.agent_id=? AND l.action='westy_recipe_first' AND l.detail LIKE ? LIMIT 1 FOR UPDATE",
+                [$tid,$sid,$aid,'session='.$sid.' workflow=% automation=% phase=intent'])->fetchColumn();
+            if($intent!==false)return 'adaptive';
+            if(!westy_adaptive_recipe_ready(westy_adaptive_history($pdo,$s,true)))return 'wait';
+            if($automatic){
+                $body=tenant_query($pdo,'SELECT s.body FROM automations a JOIN scripts s ON s.id=a.script_id AND s.tenant_id=a.tenant_id
+                    WHERE a.tenant_id=? AND a.id=? AND a.is_enabled=1',[$tid,$id])->fetchColumn();
+                if($body===false||!westy_queue_recipe_automatic($pdo,$item,$id,$body))return 'adaptive';
+            }
+            $stop=westy_stop_fence($pdo,$s);
+            if($stop!==null)return $stop==='stop_unavailable'?'wait':'adaptive';
+            mp_audit_write($pdo,$tid,$uid,$aid,'westy_recipe_first',$detail.' phase=intent','',true);
+            return 'reserved';
+        });
+    }catch(PDOException $e){if(!westy_stop_retryable_database_error($e))throw $e;return true;}
+    if($decision!=='reserved')return $decision==='wait';
+    $outcome='not_dispatched';
+    try{westy_repair_step($pdo,$s,$choice,$automatic,$outcome);}
+    catch(WestyQueueRefused $e){$outcome='refused:'.$e->reason;}
+    try{mp_audit_write($pdo,$tid,$uid,$aid,'westy_recipe_first',$detail.' phase=outcome outcome='.$outcome,'',true);}
+    catch(Throwable){error_log('[milepost] Recipe outcome audit unavailable for session '.$sid);}
+    return true;
+}
+
 /** One attempt per original case or explicit continuation key. Uncertain sends reuse that attempt. */
-function westy_repair_step(PDO $pdo, array $session): bool
+function westy_repair_step(PDO $pdo, array $session,?array $firstChoice=null,bool $automaticOnly=false,?string &$outcome=null): bool
 {
     $enabled=westy_repair_enabled();
     if (!$enabled && (empty($session['workflow_key']) || !westy_repair_prestate_columns($pdo))) return false;
     $w=westy_workflow_for_session($pdo,(int)$session['id']);
     $old=$w?westy_repair_current_attempt($pdo,$w):null;
     if (($old['state']??null)==='undoing') {
+        $outcome='existing_attempt';
         if ($enabled && $old['rollback_state']==='pending') westy_repair_dispatch_rollback($pdo,$w,(int)$old['automation_run_id']);
         else westy_repair_reconcile($pdo,$w);
         return true;
     }
     if (!$enabled) return false;
-    if (!westy_queue_session_can_dispatch($pdo,(int)$session['id'])) return true;
+    if (!westy_queue_session_can_dispatch($pdo,(int)$session['id'])) { $outcome='refused:cannot_dispatch'; return true; }
     if (!$w) return false;
-    if ($old) { westy_repair_reconcile($pdo,$w); return true; }
-    if ($session['status']!=='active') return false;
-    $choices=westy_repair_choices($pdo,$w);
-    if (!$choices) {
-        require_once __DIR__.'/westy_case_setup.php';
-        return westy_case_setup_before_repair($pdo, $session, $w);
+    if ($old) { westy_repair_reconcile($pdo,$w); $outcome='existing_attempt'; return true; }
+    if ($session['status']!=='active') { $outcome='refused:session_closed'; return false; }
+    if($firstChoice!==null){
+        $al=westy_workflow_alert($pdo,(int)$w['alert_id']);
+        if(!$al||!westy_queue_item_for_session($pdo,(int)$session['id']))return true;
+        $preview=automation_dispatch_candidate($firstChoice['automation_id'],$al,(int)$session['id'],true);
+        if(empty($preview['ok'])){$outcome='refused:'.($preview['reason']??'safety_blocked');return true;}
+        $choices=[$firstChoice];
+    }else{
+        $choices=westy_repair_choices($pdo,$w);
+        if (!$choices) {
+            require_once __DIR__.'/westy_case_setup.php';
+            return westy_case_setup_before_repair($pdo, $session, $w);
+        }
     }
-    if (westy_queue_recipe_proposal($pdo,$w,$choices)) return true;
+    if (westy_queue_recipe_proposal($pdo,$w,$choices,$automaticOnly)) {$outcome='proposed';return true;}
     // Deterministic controller selection: the language model cannot supply code or parameters.
     $al=westy_workflow_alert($pdo,(int)$w['alert_id']);
+    if($firstChoice!==null&&!$al)return true;
     $r=automation_dispatch_candidate($choices[0]['automation_id'],$al,(int)$session['id']);
+    $outcome=empty($r['ok'])?'refused:'.($r['reason']??'safety_blocked'):'dispatched';
     if (empty($r['ok'])) westy_repair_event($pdo,$w,'refused',(string)($r['reason']??'safety_blocked'));
     return true;
 }
