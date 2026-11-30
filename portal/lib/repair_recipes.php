@@ -149,12 +149,21 @@ function westy_repair_prestate_kinds(): array
 
 function westy_case_check_kinds(): array
 {
-    return ['update_service'=>[
+    $service=[
         'name'=>['type'=>'string','rule_instance'=>true],
         'status'=>['type'=>'string','enum'=>['Stopped','StartPending','StopPending','Running','ContinuePending','PausePending','Paused']],
         'start_type'=>['type'=>'string','enum'=>['Automatic','Manual','Disabled','Boot','System']],
         'workstation'=>['type'=>'boolean'],'policy_managed'=>['type'=>'boolean'],
-    ]];
+    ];
+    $count=['type'=>'integer','min'=>0,'max'=>500];
+    $eventlog=['log'=>['type'=>'string','enum'=>['System'],'rule_instance'=>true],
+        'window_minutes'=>['type'=>'integer','min'=>60,'max'=>60],'errors'=>$count,'listed'=>$count,'workstation'=>['type'=>'boolean']];
+    foreach (MP_EVENTLOG_SERVICES as $name) {
+        $eventlog[$name.'_events']=$count;
+        $eventlog[$name.'_status']=['type'=>'string','enum'=>[...$service['status']['enum'],'Missing']];
+        $eventlog[$name.'_start_type']=['type'=>'string','enum'=>[...$service['start_type']['enum'],'Missing']];
+    }
+    return ['update_service'=>$service,'eventlog_services'=>$eventlog];
 }
 
 function westy_repair_rollbacks(): array
@@ -209,6 +218,52 @@ function westy_repair_rollback_reasons(): array
 function westy_repair_memory_failure_sentence(array $attempt): string
 {
     return westy_repair_helper_failure_sentence('mem', $attempt);
+}
+
+/** Only a delivered helper's stored refusal can return its own adaptive case to diagnosis. */
+function westy_repair_no_action(PDO $pdo,array $workflow,?array $attempt=null): ?string
+{
+    if ((int)($workflow['tenant_id']??0)!==tenant_require()) return null;
+    $attempt??=westy_repair_current_attempt($pdo,$workflow);
+    if (($attempt['state']??null)!=='failed' || ($attempt['prestate_state']??null)!=='captured'
+        || ($attempt['rollback_state']??null)!=='none_declared' || ($attempt['rollback_job_id']??null)!==null) return null;
+    $row=tenant_query($pdo,"SELECT r.prestate_state,r.prestate_json,r.prestate_sha256,j.payload,
+            a.rule_key,ag.id,ag.os_name,ag.agent_version
+        FROM westy_repair_attempts r JOIN westy_alert_workflows w ON w.id=r.workflow_id AND w.tenant_id=r.tenant_id
+        JOIN westy_diag_sessions s ON s.id=w.session_id AND s.workflow_key=w.id AND s.tenant_id=w.tenant_id AND s.agent_id=w.agent_id
+        JOIN agents ag ON ag.id=s.agent_id AND ag.tenant_id=s.tenant_id AND ag.is_archived=0
+        JOIN clients c ON c.id=ag.client_id AND c.tenant_id=ag.tenant_id AND c.suite_customer_id=w.customer_id
+        JOIN automation_runs ar ON ar.id=r.automation_run_id AND ar.alert_id=w.alert_id AND ar.agent_id=ag.id
+        JOIN alerts a ON a.id=ar.alert_id AND a.agent_id=ag.id AND a.metric_key=a.rule_key AND COALESCE(a.instance,'')=''
+        JOIN automation_run_outcomes o ON o.automation_run_id=ar.id AND o.trigger_rule_key=a.rule_key
+            AND o.trigger_metric_key=a.metric_key AND o.trigger_instance=''
+        JOIN jobs j ON j.id=ar.job_id AND j.agent_id=ag.id AND j.job_type='powershell'
+        JOIN repair_executions ex ON ex.job_id=j.id AND ex.agent_id=ag.id AND ex.tenant_id=r.tenant_id
+            AND ex.client_id=c.id AND ex.customer_id=w.customer_id AND ex.session_id=s.id AND ex.subject_id=ar.automation_id
+            AND ex.owner_kind='automation' AND ex.refused_at IS NULL AND j.finished_at>=ex.delivered_at
+            AND r.script_sha256=ex.script_sha256 AND SHA2(j.payload,256)=r.script_sha256
+        WHERE r.tenant_id=? AND w.id=? AND w.session_id=? AND w.agent_id=? AND w.alert_id=? AND r.automation_run_id=?
+            AND r.state='failed' AND r.reason='execution_not_successful' AND r.verified_at IS NULL AND r.prestate_state='captured' AND r.rollback_state='none_declared'
+            AND r.rollback_job_id IS NULL AND j.status='done' AND j.exit_code<>0 AND a.rule_key IN ('cpu','mem')",
+        [tenant_require(),$workflow['id'],$workflow['session_id'],$workflow['agent_id'],$workflow['alert_id'],$attempt['automation_run_id']])->fetch(PDO::FETCH_ASSOC);
+    if (!$row || !mp_catalog_device_wide_helper($row['rule_key'],$row['payload'])) return null;
+    westy_repair_helper_failure_sentence($row['rule_key'],$row,$reason);
+    if (!in_array($reason,['below_threshold','not_main_cause'],true)
+        || version_compare((string)$row['agent_version'],'1.26.9','<')) return null;
+    if (!function_exists('endpoint_terminal_alert_target')) require_once __DIR__.'/endpoint_terminal_alert.php';
+    if (!endpoint_terminal_alert_target($pdo,$row)) return null;
+    if (!function_exists('westy_adaptive_history')) require_once __DIR__.'/westy_adaptive.php';
+    $session=['tenant_id'=>tenant_require(),'id'=>$workflow['session_id'],'agent_id'=>$workflow['agent_id']];
+    return westy_adaptive_eligible($row,westy_adaptive_history($pdo,$session))?$reason:null;
+}
+
+function westy_repair_no_action_sentence(string $reason): string
+{
+    return match ($reason) {
+        'below_threshold'=>'The reviewed fix checked the computer and changed nothing: the helper was below its threshold.',
+        'not_main_cause'=>'The reviewed fix checked the computer and changed nothing: the helper was not the main cause.',
+        default=>throw new InvalidArgumentException('Unknown helper refusal'),
+    };
 }
 
 /** Only a matching saved action can rule out a Search restart or identify a refusal in the case log. */
@@ -353,32 +408,30 @@ function westy_repair_prestate_parse(array $recipe, string $ruleKey, ?string $ou
 function westy_update_service_output(string $digest,string $stdout,string $stderr=''): ?string
 {
     require_once __DIR__.'/script_catalog_pins.php';
-    static $sentences=[];
-    foreach (MP_UPDATE_SERVICES as $name=>$entry) {
-        foreach (['check','fix','undo'] as $operation) {
-            if (!hash_equals(MP_SCRIPT_CATALOG_PINS[$entry[$operation]],$digest)) continue;
-            $rule='svc_running:'.$name;
-            $lines=[];
-            if ($operation!=='undo') {
-                $check=$operation==='check';
-                $parsed=$check?westy_case_check_parse('update_service',$rule,$stdout)
-                    :westy_repair_prestate_parse(westy_repair_recipe($rule),$rule,$stdout);
-                if ($parsed['state']!=='missing') $lines[]=($check?'MP-CHECK-V1 ':'MP-PRESTATE-V1 ').($parsed['json']??'{}');
-            }
-            if (!isset($sentences[$digest])) {
-                // A bare, single-quoted sentence is output. Assignments, throw and interpolated text are excluded.
-                preg_match_all("/(?:^|[;{])\\h*'([^'\\r\\n]+\\.)'\\h*(?=;|}|$)/m",mp_catalog_update_service_body($name,$operation),$matches);
-                $sentences[$digest]=array_fill_keys($matches[1],true);
-            }
-            foreach ([$stdout,$stderr] as $stream) {
-                foreach (preg_split('/\\r\\n|\\n|\\r/',$stream) as $line) {
-                    if (isset($sentences[$digest][$line]) && !in_array($line,$lines,true)) $lines[]=$line;
-                }
-            }
-            return implode("\n",$lines);
-        }
+    static $scripts=null,$sentences=[];
+    if ($scripts===null) {
+        $scripts=[];
+        foreach (westy_case_verdict_checks(null) as $rule=>$entry)
+            $scripts[MP_SCRIPT_CATALOG_PINS[$entry['check']]]=[$rule,'check',$entry['check'],$entry['kind']];
+        foreach (MP_UPDATE_SERVICES as $name=>$entry) foreach (['fix','undo'] as $op)
+            $scripts[MP_SCRIPT_CATALOG_PINS[$entry[$op]]]=['svc_running:'.$name,$op,$name,null];
     }
-    return null;
+    if (!isset($scripts[$digest])) return null;
+    [$rule,$op,$key,$kind]=$scripts[$digest];
+    $lines=[];
+    if ($op!=='undo') {
+        $parsed=$op==='check'?westy_case_check_parse($kind,$rule,$stdout):westy_repair_prestate_parse(westy_repair_recipe($rule),$rule,$stdout);
+        if ($parsed['state']!=='missing') $lines[]=($op==='check'?'MP-CHECK-V1 ':'MP-PRESTATE-V1 ').($parsed['json']??'{}');
+    }
+    if (!isset($sentences[$digest])) {
+        $body=$op==='check'?mp_catalog_case_check_bodies()[$key]:mp_catalog_update_service_body($key,$op);
+        // Only complete, bare literal sentences are output statements in the pinned bodies.
+        preg_match_all("/(?:^|[;{])\\h*'([^'\\r\\n]+\\.)'\\h*(?=;|}|$)/m",$body,$matches);
+        $sentences[$digest]=array_fill_keys($matches[1],true);
+    }
+    foreach ([$stdout,$stderr] as $stream) foreach (preg_split('/\r\n|\n|\r/',$stream) as $line)
+        if (isset($sentences[$digest][$line]) && !in_array($line,$lines,true)) $lines[]=$line;
+    return implode("\n",$lines);
 }
 
 function westy_update_service_job_output(PDO $pdo,int $agent,int $job,string $stdout): string
@@ -392,9 +445,7 @@ function westy_update_service_job_output(PDO $pdo,int $agent,int $job,string $st
 
 function westy_case_check_parse(string $kind, string $ruleKey, ?string $output): array
 {
-    $recipe = westy_repair_recipe($ruleKey);
-    $fields = $kind === 'update_service' && ($recipe['prestate_probe'] ?? null) === 'update_service_repair'
-        ? westy_case_check_kinds()[$kind] : null;
+    $fields = (westy_case_verdict_checks(null)[$ruleKey]['kind'] ?? null) === $kind ? westy_case_check_kinds()[$kind] : null;
     return westy_case_parse_line('MP-CHECK-V1 ', $kind, $fields, $ruleKey, $output);
 }
 

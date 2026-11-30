@@ -40,6 +40,7 @@ function diag_poll_step_scoped(PDO $pdo, int $tid, int $uid, array $session, boo
     if($agent&&westy_adaptive_has_stages($pdo,$sid)&&!westy_adaptive_eligible($agent,[]))
         return 'This saved update-first case needs its supported SYSTEM runtime to continue. Its original commands remain in history.';
     $adaptiveOwns=false;
+    $noAction=null;
     if($agent&&version_compare((string)($agent['agent_version']??'0'),'1.26.9','>=')
         &&endpoint_terminal_alert_target($pdo,$agent)){
         $history=westy_adaptive_history($pdo,$session);
@@ -47,16 +48,22 @@ function diag_poll_step_scoped(PDO $pdo, int $tid, int $uid, array $session, boo
         $oldRepair=$workflow?westy_repair_current_attempt($pdo,$workflow):null;
         $selectedRecipe=tenant_prepare($pdo,"SELECT a.id FROM westy_queue_approvals a JOIN westy_alert_queue_items i ON i.id=a.item_id AND i.tenant_id=a.tenant_id WHERE a.tenant_id=? AND i.tenant_id=? AND i.session_id=? AND a.kind='recipe' LIMIT 1");
         $selectedRecipe->execute([$tid,$tid,$sid]);
-        $adaptiveOwns=westy_adaptive_eligible($agent,$history)&&!$oldRepair&&!$selectedRecipe->fetchColumn();
+        if (($oldRepair['state']??null)==='failed') $noAction=westy_repair_no_action($pdo,$workflow,$oldRepair);
+        $adaptiveOwns=$noAction!==null || (!$oldRepair && !$selectedRecipe->fetchColumn() && westy_adaptive_eligible($agent,$history));
     }
     $queueItem=westy_queue_item_for_session($pdo,$sid);
     if($queueItem&&westy_queue_is_automatic($pdo,$queueItem['queue_id'])&&westy_diag_probe_count($pdo,$sid)===0
         &&(!$agent||!westy_adaptive_intake_ready($pdo,$agent)))return 'The supported SYSTEM runtime is unavailable. This automatic case will wait without using the legacy repair path.';
-    // Existing selected/recorded automations keep their original reconciliation.
+    if ($noAction!==null && mp_active_tenant_write($pdo,$tid,static fn()=>westy_stop_fence($pdo,$session))!==null)
+        return 'The case is stopped. No new command was sent.';
+    // A delivered helper that changed nothing leaves the case with its existing adaptive driver.
     // A new adaptive case has one first path: fresh OS/update assessment.
     $exec=$session['status']==='active'?westy_diag_probe_executing($pdo,$sid):null;
     $job=$exec?westy_diag_job_for_probe($pdo,(int)$exec['job_id'],$aid):null;
     $notStarted=($job['status']??null)==='expired'&&repair_execution_not_started($pdo,$aid,(int)$exec['job_id']);
+    if ($notStarted && isset($linked['alert_id']) && str_contains($exec['script'],'MP-CHECK-V1 ')
+        && hash_equals(mp_catalog_eventlog_body(),$exec['script']) && westy_case_eventlog_probe_owned($pdo,$aid,$sid,(int)$exec['id']))
+        $notStarted=false;
     if (!$notStarted&&!$adaptiveOwns&&westy_repair_step($pdo,$session)) return null;
     if (in_array($session['status'], ['done', 'aborted', 'error', 'awaiting_approval'], true)) return null;
     if (!westy_workflow_can_work($pdo,$sid,$notStarted?'westy_workflow_send':null)) return 'Waiting for the ticket handoff or a technician. No new command was sent.';
@@ -105,7 +112,7 @@ function diag_poll_step_scoped(PDO $pdo, int $tid, int $uid, array $session, boo
             return 'A command handoff was interrupted. A technician must review the device history before retrying.';
         }
     }
-    if ($adaptiveOwns && $workflow && $queueItem && $session['status'] === 'active' && westy_repair_enabled()
+    if ($adaptiveOwns && $workflow && $queueItem && $noAction===null && $session['status'] === 'active' && westy_repair_enabled()
         && westy_queue_session_can_dispatch($pdo, $sid)) {
         $ready=westy_adaptive_recipe_ready(westy_adaptive_history($pdo,$session,true));
         if(!$exec||$ready){
@@ -273,7 +280,7 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
     $rule=null;
     if (isset($workflow['alert_id'])) {
         require_once __DIR__.'/westy_case_verdict.php';
-        $rule=westy_case_check_rule($pdo,$workflow);
+        $rule=westy_case_check_rule($pdo,$workflow,$record);
     }
     // A recorded undo has its own ownership, Stop and cleared-alert checks at reservation and delivery.
     if ($rule!==null && (westy_repair_current_attempt($pdo,$workflow)['state']??null)==='undoing') {
@@ -291,7 +298,7 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
         if ($rule!==null && $session['status']==='active' && !mp_os_name_is_server((string)$agentRow['os_name'])
             && westy_queue_session_can_dispatch($pdo,$sid,true,true)) {
             $record=westy_case_check_record($pdo,$workflow,$rule);
-            if ($record && !$record['pending'] && ($verdict=westy_case_verdict($rule,$record['parsed']))['verdict']==='seen_no_action'
+            if ($record && !$record['pending'] && ($verdict=westy_case_verdict($rule,$record['parsed'],$record['context']))['verdict']==='seen_no_action'
                 && westy_workflow_can_work($pdo,$sid)
                 && westy_case_close_no_action($pdo,$session,$workflow,$verdict['reason'],$record['evidence'])) return null;
         }
@@ -310,18 +317,19 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
     if ($rule!==null) {
         if ($session['status']!=='active') return null;
         if (westy_repair_current_attempt($pdo,$workflow)!==null) { westy_repair_step($pdo,$session); return null; }
-        $record=westy_case_check_record($pdo,$workflow,$rule);
+        $record??=westy_case_check_record($pdo,$workflow,$rule);
+        $entry=westy_case_verdict_checks(null)[$rule];
         if ($knownServer) $reason='not_workstation';
         elseif ($record!==null) {
             if ($record['pending']) return null;
             $parsed=$record['parsed'];
-            $verdict=westy_case_verdict($rule,$parsed);
-            $excerpt=$parsed['state']==='captured'?'MP-CHECK-V1 '.$parsed['json']:westy_case_verdict_sentence('unreadable');
+            $verdict=westy_case_verdict($rule,$parsed,$record['context']);
+            $excerpt=$parsed['state']==='captured'?'MP-CHECK-V1 '.$parsed['json']:westy_case_verdict_sentence('unreadable',$entry['kind']);
             if ($record['sentences']!=='') $excerpt.="\n".$record['sentences'];
             westy_diag_probe_store_result($pdo,$record['probe_id'],$excerpt);
             if ($verdict['verdict']==='seen_no_action') {
-                if (westy_case_close_no_action($pdo,$session,$workflow,$verdict['reason'],$record['evidence'])) return null;
-                $reason='gate_refused';
+                westy_case_finish_seen($pdo,$session,$workflow,$verdict['reason'],$record['evidence']);
+                return null;
             } elseif ($verdict['verdict']==='repair' && !westy_case_recent_repair($pdo,$agentId,$rule)) {
                 if (westy_repair_step($pdo,$session)) return null;
                 $reason='repair_unavailable';
@@ -329,18 +337,24 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
         } elseif (!$terminal || !repair_execution_required($pdo,$agentId) || $retry!==null || westy_diag_probe_count($pdo,$sid)!==0) {
             $reason='unreadable';
         } else {
-            $name=substr($rule,strlen('svc_running:'));
-            $check=MP_UPDATE_SERVICES[$name]['check'];
-            $adaptive=['turn'=>['done'=>false,'report'=>null,'hypothesis'=>'Check the current service state and startup policy.',
-                'explanation'=>'Read the service state, startup type, workstation type and management policy.',
-                'probe_script'=>mp_catalog_update_service_body($name,'check')]];
+            $check=$entry['check'];
+            $eventlog=$entry['kind']==='eventlog_services';
+            $adaptive=['turn'=>['done'=>false,'report'=>null,'hypothesis'=>$eventlog?'Check whether the System errors are explained by known service failures.':'Check the current service state and startup policy.',
+                'explanation'=>$eventlog?'Count recent System errors and read the current service states.':'Read the service state, startup type, workstation type and management policy.',
+                'probe_script'=>mp_catalog_case_check_bodies()[$check]]];
         }
         if (isset($reason)) {
             westy_case_escalate_check($pdo,$session,$workflow,$reason);
             return null;
         }
     }
-    if ($check===null) $adaptive=$terminal&&$retry===null?westy_adaptive_plan($pdo,$session,$agentRow):null;
+    if ($check===null) {
+        $adaptive=$terminal&&$retry===null?westy_adaptive_plan($pdo,$session,$agentRow):null;
+        if ($adaptive!==null && $workflow && ($saved=westy_repair_current_attempt($pdo,$workflow))
+            && ($reason=westy_repair_no_action($pdo,$workflow,$saved))!==null) {
+            $adaptive=westy_adaptive_after_helper($adaptive,westy_repair_no_action_sentence($reason));
+        }
+    }
     if($retry!==null){
         try{$original=endpoint_terminal_alert_probe($pdo,$session,$retry);}
         catch(DesktopRefused){$original=null;}
@@ -433,6 +447,10 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
             return 'Westy returned something unusable — the session was closed rather than guess. Start a new one.';
         }
         $t = $norm['turn'];
+        if ($check===null && str_contains((string)$t['probe_script'],'MP-CHECK-V1 ') && hash_equals(mp_catalog_eventlog_body(),(string)$t['probe_script'])) {
+            westy_diag_session_close($pdo,$tid,$sid,'error',null,'escalation:gate_refused');
+            return 'Only the server may select this check for its System event-log case.';
+        }
 
         if (!empty($t['done'])) {
             if($workflow&&is_file(__DIR__.'/westy_hardware.php')){

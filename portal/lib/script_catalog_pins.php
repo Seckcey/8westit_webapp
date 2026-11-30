@@ -4,6 +4,7 @@ declare(strict_types=1);
 // Review a catalog body change and its literal SHA-256 here in the same commit.
 // Imports do not depend on these pins. Only standing approval uses them.
 const MP_SCRIPT_CATALOG_PINS = [
+    'diag_eventlog_system_services' => '307d55ebb4fa2e990f2b9ecf68bff3bfb7cfa1ca4f22a63b773888cdd91074a4',
     'diag_update_service_wuauserv' => '8bc5a6f834b869305750d4e64a3ccbe48496f6ea3325c074ec438fd35fbec020',
     'fix_update_service_wuauserv' => 'b80fefe0e27867f9c15459e9bb377781a04f0476268fe270538614a5dcb82319',
     'undo_update_service_wuauserv' => 'c274c1db603d4c511f4208444668a64520ab120337a8c9984b15a7b960a5c9d5',

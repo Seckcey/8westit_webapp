@@ -29,6 +29,18 @@ Safeharbor keeps the workflow in `closed_no_action` if staff reopen its ticket. 
 
 The shared `westy_case_close_no_action` entry point checks the case, reason and evidence before writing the finding and ticket event together. This disposition creates no repair charge or repair QA. Four previous seen closures for the same computer and exact rule within seven days send the next healthy case to a technician. A receiver that returns HTTP 422 with exactly `{"ok":false,"error":"invalid_action"}` gets one escalation. A transport failure retries the original event with its existing key.
 
+### System event-log cases
+
+For `eventlog_error_count:System`, Westy sends one reviewed read-only check to an eligible Windows workstation. It counts Critical and Error events in the last hour and returns only counts and service states. Every error must be a Service Control Manager event 7000, 7001, 7031 or 7034 naming Print Spooler, Windows Audio or Windows Search.
+
+Westy can close the case without a charge when each affected service is running or has an open or acknowledged alert on the same computer. The service alert handles its own repair. A service that is still down without its own alert goes to a technician. The fourth qualifying System case on that computer in seven days also goes to a technician. A server, an unreadable check, a check outside the first 50 minutes of the alert, or an unexplained error follows ordinary diagnose-only assessment. Application log alerts follow that assessment directly.
+
+### CPU and memory checks that changed nothing
+
+In an adaptive case on a supported Windows device, a reviewed CPU or memory helper can find that the helper was below its threshold or was not the main cause. Westy checks the delivered job, its nonzero exit code on a `done` receipt, the saved pre-state and its hash, and the absence of an undo. It records one finding for that run and returns the reason to the planner. This also applies after a staff member approves the recipe from a card.
+
+The attempt stays failed. It counts toward the cooldown, daily cap and circuit breaker. Diagnosis continues on the same case under its existing Stop and approval settings. The case can resolve on later independent monitoring and diagnostic evidence. The helper contributes no charge and gets no second attempt. Other helper failures follow the usual technician handoff.
+
 ### AI staff identity and caps (S3)
 
 The **AI Staff** section in Westy settings gives unattended work an L1 Technician

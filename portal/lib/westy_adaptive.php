@@ -162,6 +162,13 @@ function westy_adaptive_history(PDO $pdo,array $session,bool $includeNotStarted=
             AND a.script_sha256=p.script_sha256 AND r.script_sha256=p.script_sha256
         WHERE s.tenant_id=? AND s.id=? AND s.agent_id=? ORDER BY p.seq,p.id');
     $q->execute([tenant_require(),$session['id'],$session['agent_id']]);$history=$q->fetchAll(PDO::FETCH_ASSOC);
+    if ($history && (int)$history[0]['seq']===1) {
+        require_once __DIR__.'/script_catalog_pins.php';
+        if ($history[0]['script_sha256']===MP_SCRIPT_CATALOG_PINS['diag_eventlog_system_services']) {
+            require_once __DIR__.'/westy_case_verdict.php';
+            if (westy_case_eventlog_probe_owned($pdo,(int)$session['agent_id'],(int)$session['id'],(int)$history[0]['id'])) array_shift($history);
+        }
+    }
     if($includeNotStarted)return $history;
     return array_values(array_filter($history,static fn(array $r):bool=>$r['job_status']!=='expired'
         ||!repair_execution_not_started($pdo,(int)$session['agent_id'],(int)$r['job_id'])));
@@ -364,6 +371,17 @@ function westy_adaptive_without_install(array $plan):array
     return ['context'=>$plan['context']??'','opportunities'=>$plan['opportunities']??[],'instructions'=>[
         'The current scan lists '.count($plan['stage']['updates']).' applicable Windows or driver update(s), but automatic update installation is turned off for this workspace. '
         .'Do not install updates and do not start any updater. Continue with the original symptom, and name the pending updates in your report as a recommendation for staff.']];
+}
+
+/** The helper ran after the assessment. Its receipt returns the next decision to the planner. */
+function westy_adaptive_after_helper(array $plan,string $finding): array
+{
+    if (($plan['stage']['name']??null)==='install_updates' && ($plan['reasoning_count']??0)===0) {
+        unset($plan['stage'],$plan['turn']);
+        $plan['instructions'][]='The update inventory predates the reviewed helper. Check current applicability before installing updates.';
+    }
+    $plan['instructions'][]=$finding;
+    return $plan;
 }
 
 function westy_adaptive_plan(PDO $pdo,array $session,array $agent):?array

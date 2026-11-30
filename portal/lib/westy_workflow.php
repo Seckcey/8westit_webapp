@@ -608,6 +608,16 @@ function westy_workflow_evidence(PDO $pdo, array $w): ?array
     }
     if(function_exists('repair_execution_not_started_probes'))
         $prerequisites=array_unique(array_merge($prerequisites,repair_execution_not_started_probes($pdo,(int)$w['session_id'])));
+    $checkProbe=null;
+    if ((westy_workflow_alert($pdo,(int)$w['alert_id'])['rule_key']??null)==='eventlog_error_count:System') {
+        require_once __DIR__.'/westy_case_verdict.php';
+        $record=westy_case_check_record($pdo,$w,'eventlog_error_count:System');
+        if (!empty($record['owned'])) {
+            // The preliminary check is neither recovery evidence nor a failed diagnostic on the ordinary path.
+            $checkProbe=$record['probe_id'];
+            $prerequisites[]=$checkProbe;
+        }
+    }
     $prerequisiteFilter=$prerequisites?' AND p2.id NOT IN ('.implode(',',array_fill(0,count($prerequisites),'?')).')':'';
     $s = tenant_prepare($pdo, "SELECT j.id AS job_id,j.status AS job_status,j.exit_code,j.finished_at,
         a.status AS alert_status,a.resolved_at,a.metric_key,a.rule_key AS source_rule,a.id AS alert_id,a.agent_id,
@@ -618,12 +628,12 @@ function westy_workflow_evidence(PDO $pdo, array $w): ?array
         JOIN agents ag ON ag.id=s.agent_id AND ag.tenant_id=s.tenant_id AND ag.is_archived=0
         JOIN alerts a ON a.id=? AND a.agent_id=s.agent_id
         JOIN alert_state st ON st.agent_id=a.agent_id AND st.rule_key=a.rule_key
-        WHERE s.id=? AND s.tenant_id=? AND p.decision IN ('auto','approved') AND j.status='done' AND j.exit_code=0 AND j.finished_at<a.resolved_at
+        WHERE s.id=? AND s.tenant_id=?".($checkProbe===null?'':' AND p.id<>?')." AND p.decision IN ('auto','approved') AND j.status='done' AND j.exit_code=0 AND j.finished_at<a.resolved_at
         AND NOT EXISTS (SELECT 1 FROM westy_diag_probes p2 LEFT JOIN jobs j2 ON j2.id=p2.job_id AND j2.agent_id=s.agent_id
             WHERE p2.session_id=s.id AND p2.decision IN ('auto','approved')
             AND (j2.id IS NULL OR j2.status<>'done' OR j2.exit_code IS NULL OR j2.exit_code<>0)".$prerequisiteFilter.")
         ORDER BY p.seq DESC LIMIT 1");
-    $s->execute(array_merge([(int)$w['alert_id'], (int)$w['session_id'], $tid],$prerequisites));
+    $s->execute(array_merge([(int)$w['alert_id'], (int)$w['session_id'], $tid],$checkProbe===null?[]:[$checkProbe],$prerequisites));
     $e = $s->fetch(PDO::FETCH_ASSOC);
     if (!$e) return null;
     require_once __DIR__.'/script_catalog.php';
@@ -708,7 +718,7 @@ function westy_workflow_reconcile(PDO $pdo, array $session,?callable $sender=nul
     if (function_exists('repair_execution_required') && repair_execution_required($pdo)) {
         require_once __DIR__.'/westy_repair.php';
         $repair=westy_repair_reconcile($pdo,$w);
-        if ($repair !== null) return westy_workflow_deliver($pdo,$sid,$sender);
+        if ($repair !== null && !isset($repair['no_action'])) return westy_workflow_deliver($pdo,$sid,$sender);
     }
     if ($state === 'done') {
         $proof = westy_workflow_evidence($pdo, $w);

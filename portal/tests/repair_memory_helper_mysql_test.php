@@ -3,7 +3,7 @@
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli' || getenv('CI') !== 'true' || getenv('MILEPOST_TEST_DB_ALLOW_DROP') !== 'YES'
     || !in_array(getenv('MILEPOST_TEST_DB_HOST'), ['127.0.0.1','localhost'], true)) exit(2);
-$scenarios = ['absent','server','rejected','verified'];
+$scenarios = ['absent','server','rejected','verified','adaptive'];
 if ($argc === 1) {
     foreach ($scenarios as $scenario) {
         $child = proc_open([PHP_BINARY,__FILE__,$scenario],[STDIN,STDOUT,STDERR],$pipes);
@@ -13,6 +13,7 @@ if ($argc === 1) {
 }
 if ($argc !== 2 || !in_array($argv[1],$scenarios,true)) exit(2);
 $scenario=$argv[1];
+if ($scenario==='adaptive') { $helperRule='mem'; require __DIR__.'/repair_helper_no_action_mysql_fixture.php'; return; }
 define('WESTY_QUEUE_TEST_BOOTSTRAP',true);
 define('WESTY_S4_TEST_BOOTSTRAP',true);
 $argv[]='--standing';

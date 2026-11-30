@@ -25,7 +25,7 @@ zero as proof that the problem was fixed. It adds:
 - a seven-state outcome lifecycle; and
 - a passive verifier that converges outcomes even when the dispatch master switch is off.
 
-The built-in library contains 68 scripts. Seventeen have v2 profiles for low-disk temp cleanup,
+The built-in library contains 69 scripts. Seventeen have v2 profiles for low-disk temp cleanup,
 Print Spooler recovery, Defender signature update, print queue clear, Windows Audio, Windows Search,
 overdue computer restart, component cleanup, Windows helper memory and CPU recovery, Recycle Bin cleanup on drives D: through H:, and disabled Windows Update and BITS services. Three undo scripts cover Spooler and the two update services.
 
@@ -90,8 +90,10 @@ script skips Idle and processes without two usable readings. It adds the remaini
 rounding down and caps the recorded total at 100%. One listed helper must use at least 25% and
 beat every other measured process after their shares are rounded down to whole percentages.
 If a helper reaches 25% but ties, trails another process, or the total is below 75%, the script
-records `not_main_cause` and exits with “No CPU helper was changed.” The technician sees the same
-sentence in the case log. If no listed helper reaches 25%, the reason is `below_threshold`.
+records `not_main_cause` and exits with “No CPU helper was changed.” If no listed helper reaches 25%, the reason is `below_threshold`.
+An eligible adaptive case resumes diagnosis when the server verifies either no-action reason against the
+delivered job and the captured pre-state. The case log records which condition the helper found. The
+attempt remains failed and counts toward the existing repair limits.
 
 After recording the planned action, the script checks the held process identity and measures
 that helper alone for five more seconds. It must still use at least 25%. The script can end that
