@@ -76,7 +76,7 @@ try{
     check(westy_automatic_queue_start($p)===null&&westy_intake_state($p)['after_alert_id']===249,'first bounded page advances through fifty unsupported alerts');
     check(westy_automatic_queue_start($p)===null&&westy_intake_state($p)['after_alert_id']===299,'second bounded page advances through unsupported and unadmitted alerts');
     $GLOBALS['queue_presence_hook']=static function()use($p):void{$state=westy_intake_state($p);westy_intake_update($p,$state['revision'],$state['after_alert_id'],true,1);};
-    check(denied(static fn()=>westy_automatic_queue_start(db())),'Stop during the bounded readiness scan defeats queue creation');
+    check(westy_automatic_queue_start($p)===null&&!$p->inTransaction(),'Stop during the bounded readiness scan refuses queue creation and ends the intake transaction');
     $raced=westy_intake_state($p);
     check($raced['stopped']&&$raced['after_alert_id']===299&&westy_queue_active($p)===null,'Stop race preserves its cursor and creates no queue');
     westy_intake_resume($p,1,$raced['revision']);
@@ -429,9 +429,7 @@ try{
             if($race==='tenant')$other->exec('UPDATE agents SET tenant_id=2 WHERE id=3');
             if($race==='sponsor')$other->exec('UPDATE users SET is_active=0 WHERE tenant_id=1');
         };
-        $result=null;
-        try{$result=$scanContinuation();}catch(WestyQueueRefused){}
-        check($result===null&&$history($previous)===$before
+        check($scanContinuation()===null&&$history($previous)===$before
             &&(int)$p->query('SELECT COUNT(*) FROM westy_alert_queue_items')->fetchColumn()===1,
             $race.' during presence scan defeats stale continuation');
     }

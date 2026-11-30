@@ -33,16 +33,17 @@ $alert=static function(int $id,string $rule,int $agent=3,int $age=10)use($p):voi
         VALUES(?,?,?,?,?,'warning','open',?,'Synthetic incident')")
         ->execute([$id,$agent,$rule,$metric,$instance,gmdate('Y-m-d H:i:s',time()-$age)]);
 };
-$tick=static function()use($p):array{
+$startQueue=static function()use($p):?array{
     $mutex=diag_lock($p,'queue');
     if($mutex===null)throw new RuntimeException('Synthetic queue mutex unavailable');
-    try{
-        $queue=westy_automatic_queue_start($p);
-        if(!$queue)return [];
-        $items=$p->prepare('SELECT alert_id FROM westy_alert_queue_items WHERE tenant_id=1 AND queue_id=? ORDER BY position');
-        $items->execute([$queue['id']]);
-        return array_map('intval',$items->fetchAll(PDO::FETCH_COLUMN));
-    }finally{diag_unlock($p,$mutex);}
+    try{return westy_automatic_queue_start($p);}finally{diag_unlock($p,$mutex);}
+};
+$tick=static function()use($p,$startQueue):array{
+    $queue=$startQueue();
+    if($queue===null)return [];
+    $items=$p->prepare('SELECT alert_id FROM westy_alert_queue_items WHERE tenant_id=1 AND queue_id=? ORDER BY position');
+    $items->execute([$queue['id']]);
+    return array_map('intval',$items->fetchAll(PDO::FETCH_COLUMN));
 };
 // Mint historical, finished items only. The real intake makes all new decisions and queues.
 $archive=static function(PDO $conn,int $id,string $rule,int $client=1,int $age=60,bool $automatic=true)use($customer):void{
@@ -80,6 +81,63 @@ $GLOBALS['CONFIG']['ai_staff']=['caps'=>['diagnose_only_device_rule_day'=>0]];
 $archive($p,4500,'agent_update_stalled');$alert(4500,'agent_update_stalled');
 $alert(4501,'eventlog_error_count:New');$alert(4502,'cpu');
 check($tick()===[4502],'zero disables both new and continued diagnosis cases');
+
+// The first queue was created during the original six-hour window. Its deferred item
+// and the old alert are behind the scan cursor when the device comes back.
+$reset();
+$agedRule='agent_update_stalled';
+$archive($p,4600,$agedRule,1,7200);$alert(4600,$agedRule,3,25200);
+$alert(4601,$agedRule,3,25200); // no history
+foreach([4602,4603,4604,4605] as $id){$archive($p,$id,$agedRule,1,7200,$id!==4602);$alert($id,$agedRule,3,25200);}
+$priorSid=westy_diag_session_create($p,1,1,3,'Prior attempted session','auto');
+$p->prepare('UPDATE westy_alert_queue_items SET session_id=? WHERE alert_id=4603')->execute([$priorSid]);
+westy_diag_session_close($p,1,$priorSid,'aborted',null);
+$p->exec("UPDATE westy_alert_queue_items SET reason='policy_restricted' WHERE alert_id=4604");
+$blockedSid=westy_diag_session_create($p,1,1,3,'Historical case','auto');
+mp_active_tenant_write($p,1,static fn()=>westy_workflow_attach($p,$blockedSid,westy_workflow_alert($p,4605)));
+westy_diag_session_close($p,1,$blockedSid,'aborted',null);
+$state=westy_intake_state($p);
+westy_intake_update($p,$state['revision'],4999,true);
+check($tick()===[],'intake Stop excludes over-age continuations');
+$state=westy_intake_state($p);
+westy_intake_update($p,$state['revision'],4999,false);
+$GLOBALS['CONFIG']['ai_staff']=['caps'=>['diagnose_only_device_rule_day'=>0]];
+check($tick()===[],'a zero quota also excludes the over-age continuation');
+unset($GLOBALS['CONFIG']['ai_staff']);
+$state=westy_intake_state($p);
+westy_intake_update($p,$state['revision'],4999,false);
+// Closing a diagnostic does not deliver its pending ticket claim. The only eligible
+// alert is overdue and must wait for that unrelated handoff before it can start a queue.
+$intakeRows=static fn()=>[westy_intake_state($p),
+    tenant_query($p,'SELECT * FROM westy_alert_queues WHERE tenant_id=? ORDER BY id',[1])->fetchAll(),
+    tenant_query($p,'SELECT * FROM westy_alert_queue_items WHERE tenant_id=? ORDER BY id',[1])->fetchAll(),
+    tenant_query($p,'SELECT * FROM westy_automatic_queue_origins WHERE tenant_id=? ORDER BY queue_id',[1])->fetchAll(),
+    tenant_query($p,"SELECT id FROM ai_actions WHERE tenant_id=? AND action='automatic_queue_start' ORDER BY id",[1])->fetchAll(PDO::FETCH_COLUMN),
+    $p->query("SELECT id FROM audit_log WHERE tenant_id=1 AND action IN ('westy_queue','westy_queue_continued') ORDER BY id")->fetchAll(PDO::FETCH_COLUMN)];
+$claim=westy_workflow_for_session($p,$blockedSid);
+check(json_decode($claim['pending_payload'],true,flags:JSON_THROW_ON_ERROR)['action']==='claim','the closed diagnostic still has its pending ticket claim');
+$before=$intakeRows();
+check($startQueue()===null && !$p->inTransaction() && westy_queue_active($p)===null && $intakeRows()===$before
+    && westy_workflow_for_session($p,$blockedSid)===$claim,'the pending claim refuses intake without advancing the cursor, creating work or auditing a start');
+$historical=westy_workflow_reconcile($p,westy_diag_session_get($p,1,$blockedSid));
+check($historical['remote_state']==='needs_human' && $historical['pending_payload']===null,'historical ticket handoff has finished before quota admission');
+$archive($p,49999,$agedRule);$alert(49999,$agedRule);
+check(westy_automatic_route_counts($p)['devices'][3][$agedRule]>=1 && $tick()===[49999,4600],
+    'full positive quota allows both the fresh continuation and the sole eligible overdue continuation behind the cursor');
+check((int)$p->query("SELECT COUNT(*) FROM audit_log WHERE tenant_id=1 AND action='westy_queue_continued' AND detail LIKE '% alert=4600 % aged=1'")->fetchColumn()===1,'late admission recorded once');
+check((int)$p->query("SELECT COUNT(*) FROM audit_log WHERE tenant_id=1 AND action='westy_queue_continued' AND detail LIKE '% alert=49999 %' AND detail NOT LIKE '% aged=1'")->fetchColumn()===1,'fresh continuation keeps its original audit detail');
+$p->exec("UPDATE westy_alert_queue_items SET status='deferred',reason='device_busy',finished_at=UTC_TIMESTAMP() WHERE alert_id=4600 AND status='pending'");
+$p->exec("UPDATE westy_alert_queues SET status='completed',reason='complete',active_tenant=NULL WHERE active_tenant=1");
+$p->exec("UPDATE alerts SET status='resolved' WHERE id=49999");
+check($tick()===[] && (int)$p->query('SELECT COUNT(*) FROM westy_alert_queue_items WHERE alert_id=4600')->fetchColumn()===2,'repeated never-started defer cannot spend a second late admission');
+
+$reset();
+$archive($p,4700,'cpu',1,7200);$alert(4700,'cpu',3,25200);
+for($id=4800;$id<4855;$id++)$alert($id,'cpu');
+$state=westy_intake_state($p);westy_intake_update($p,$state['revision'],4750,false);
+$page=$tick();
+check(count($page)===20 && in_array(4700,$page,true) && in_array(4800,$page,true)
+    && westy_intake_state($p)['after_alert_id']>4750,'even a full forward page admits an overdue predecessor behind the cursor and advances the fresh scan');
 
 $reset();
 for($i=0;$i<4;$i++)$archive($p,5000+$i,'eventlog_error_count:Prior'.$i);

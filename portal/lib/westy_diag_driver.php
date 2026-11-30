@@ -104,18 +104,23 @@ function diag_poll_step_scoped(PDO $pdo, int $tid, int $uid, array $session, boo
             westy_diag_session_close($pdo, $tid, $sid, 'error', null);
             return 'A command handoff was interrupted. A technician must review the device history before retrying.';
         }
-        // An idle adaptive case can prepare a fix for later alerts. Only a saved step spends this tick.
-        if ($adaptiveOwns && $workflow && $queueItem && $session['status'] === 'active' && westy_repair_enabled()
-            && westy_queue_session_can_dispatch($pdo, $sid)) {
-            try {
-                if (!westy_repair_choices($pdo, $workflow, recordRefusals: false)) {
+    }
+    if ($adaptiveOwns && $workflow && $queueItem && $session['status'] === 'active' && westy_repair_enabled()
+        && westy_queue_session_can_dispatch($pdo, $sid)) {
+        $ready=westy_adaptive_recipe_ready(westy_adaptive_history($pdo,$session,true));
+        if(!$exec||$ready){
+            try{
+                $choices=westy_repair_choices($pdo, $workflow, recordRefusals: false);
+                if (!$exec && !$choices) {
                     require_once __DIR__.'/westy_case_setup.php';
                     if (westy_case_setup_before_repair($pdo, $session, $workflow)) return null;
                 }
             } catch (PDOException $e) {
                 if (westy_stop_retryable_database_error($e) || automation_standing_transient_error($e)) throw $e;
                 // An unreadable fix list cannot justify setup. Continue the adaptive turn.
+                $choices=[];
             }
+            if($ready&&$choices&&westy_repair_first($pdo,$session,$workflow,$queueItem,$choices[0]))return null;
         }
     }
     $agent = diag_load_agent($pdo, $tid, $aid);
@@ -204,6 +209,56 @@ function diag_session_still_active(PDO $pdo, int $tid, int $sid, int $agentId): 
     return diag_session_matches_state($pdo, $tid, $sid, $agentId, 'active');
 }
 
+/** The audit belongs to this session and device. Exact detail also distinguishes adjacent session IDs. */
+function westy_diag_infra_retry_at(PDO $pdo,int $sid,int $aid):?string
+{
+    $at=tenant_query($pdo,"SELECT l.created_at FROM westy_diag_sessions s JOIN audit_log l ON l.tenant_id=s.tenant_id AND l.agent_id=s.agent_id
+        WHERE s.tenant_id=? AND s.agent_id=? AND s.id=? AND l.action='westy_infra_retry' AND l.detail IN (?,?) LIMIT 1",
+        [tenant_require(),$aid,$sid,'session='.$sid.' kind=provider n=1','session='.$sid.' kind=malformed n=1'])->fetchColumn();
+    return $at===false?null:(string)$at;
+}
+
+/** Fence even during backoff. An L1 role Stop holds the case for Resume. */
+function westy_diag_infra_retry_status(PDO $pdo,array $s,string $at):?string
+{
+    $tid=tenant_require();
+    try{
+        $stop=mp_active_tenant_write($pdo,$tid,static function()use($pdo,$tid,$s):?string{
+            $stop=westy_stop_fence($pdo,$s);
+            if($stop!==null&&!in_array($stop,['stop_unavailable','role_stopped'],true))westy_diag_session_close($pdo,$tid,(int)$s['id'],'aborted',null,'escalation:stopped');
+            return $stop;
+        });
+    }catch(PDOException $e){if(!westy_stop_retryable_database_error($e))throw $e;$stop='stop_unavailable';}
+    if($stop!==null)return $stop;
+    $stamp=strtotime($at.' UTC');
+    return $stamp===false||time()-$stamp<60?'backoff':null;
+}
+
+function westy_diag_infra_retry_wait(PDO $pdo,array $s,string $at):?string
+{
+    return match(westy_diag_infra_retry_status($pdo,$s,$at)){
+        null=>null,'backoff'=>'Waiting one minute before retrying the provider.',
+        'stop_unavailable'=>'Waiting to verify the Stop controls before retrying.',
+        'role_stopped'=>'Waiting for the L1 role to resume before retrying.',
+        default=>'The case was stopped before Westy retried.',
+    };
+}
+
+function westy_diag_provider_failure(PDO $pdo,array $s,int $uid,bool $automatic,string $kind):?string
+{
+    $tid=tenant_require();$sid=(int)$s['id'];$aid=(int)$s['agent_id'];
+    if(!$automatic){westy_diag_session_close($pdo,$tid,$sid,'error',null);return null;}
+    return mp_active_tenant_write($pdo,$tid,static function()use($pdo,$tid,$sid,$aid,$uid,$kind):?string{
+        if(!diag_session_still_active($pdo,$tid,$sid,$aid))return null;
+        if(westy_diag_infra_retry_at($pdo,$sid,$aid)!==null){
+            westy_diag_session_close($pdo,$tid,$sid,'error',null,'escalation:provider_failed');
+            return null;
+        }
+        mp_audit_write($pdo,$tid,$uid,$aid,'westy_infra_retry','session='.$sid.' kind='.$kind.' n=1','',true);
+        return 'Westy will retry this case after one minute.';
+    });
+}
+
 function diag_advance(PDO $pdo, int $tid, int $uid, array $session, array $agentRow, ?string $note): ?string
 {
     require_once __DIR__.'/ai_staff.php';
@@ -212,20 +267,25 @@ function diag_advance(PDO $pdo, int $tid, int $uid, array $session, array $agent
 
 function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array $agentRow, ?string $note,?array $retry=null): ?string
 {
-    if(!westy_policy_allows($pdo,'diagnostics'))return 'Computer checks are disabled in your Westy settings. No new command was sent.';
     $sid     = (int)$session['id'];
     $agentId = (int)$session['agent_id'];
-    if (!westy_queue_session_can_dispatch($pdo,$sid)) return 'The alert queue is paused, reserved, or needs a technician. No new command was sent.';
     $workflow = westy_workflow_for_session($pdo, $sid);
-    // A staff-started diagnostic needs the same native review and execution
-    // path whether or not it originated from an alert ticket. Saved pending
-    // proposals retain their original review/route; this selects new turns only.
-    $terminal=endpoint_terminal_alert_target($pdo,$agentRow);
     $rule=null;
     if (isset($workflow['alert_id'])) {
         require_once __DIR__.'/westy_case_verdict.php';
         $rule=westy_case_check_rule($pdo,$workflow);
     }
+    // A registered check owns its case through disposition. Only a planner turn can consume a provider retry.
+    $item=westy_queue_item_for_session($pdo,$sid);
+    $canRetryProvider=$rule===null && $item!==null && westy_queue_is_automatic($pdo,$item['queue_id']);
+    $retryAt=$canRetryProvider?westy_diag_infra_retry_at($pdo,$sid,$agentId):null;
+    if($retryAt!==null&&($wait=westy_diag_infra_retry_wait($pdo,$session,$retryAt))!==null)return $wait;
+    if(!westy_policy_allows($pdo,'diagnostics'))return 'Computer checks are disabled in your Westy settings. No new command was sent.';
+    if (!westy_queue_session_can_dispatch($pdo,$sid)) return 'The alert queue is paused, reserved, or needs a technician. No new command was sent.';
+    // A staff-started diagnostic needs the same native review and execution
+    // path whether or not it originated from an alert ticket. Saved pending
+    // proposals retain their original review/route; this selects new turns only.
+    $terminal=endpoint_terminal_alert_target($pdo,$agentRow);
     $knownServer=$rule!==null && mp_os_name_is_server((string)$agentRow['os_name']);
     if (!$knownServer && $terminal && !endpoint_terminal_alert_presence($pdo,$agentId)
         && ($rule===null || !westy_case_check_can_finish_offline($pdo,$workflow,$rule))) return 'The SYSTEM runtime is offline or unavailable. No command was sent; the saved session can continue when it reconnects.';
@@ -326,6 +386,7 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
                 array_map(static fn(array $case):array=>['id'=>$case['case_id'],'sha256'=>$case['case_sha256']],$cases),JSON_THROW_ON_ERROR));
             $prompt=$terminal?WESTY_TERMINAL_ALERT_PROMPT:($workflow?WESTY_WORKFLOW_PROMPT:westy_diag_system_prompt());
             if($adaptive)$prompt.="\n".WESTY_ADAPTIVE_PROMPT;
+            if($retryAt!==null&&($wait=westy_diag_infra_retry_wait($pdo,$session,$retryAt))!==null)return $wait;
             $r = ai_staff_complete($pdo,'planner',$prompt,$turn,westy_diag_schema(),$aiSelection);
         }
         if (!westy_queue_session_can_dispatch($pdo,$sid)) return 'The queue stopped or changed while Westy was responding. No command was sent.';
@@ -334,6 +395,7 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
         }
         if (empty($r['ok'])) {
             if(isset($r['ai_staff_refusal'])){
+                if($retryAt!==null&&$r['ai_staff_refusal']==='role_stopped')return westy_diag_infra_retry_wait($pdo,$session,$retryAt);
                 $cause=in_array($r['ai_staff_refusal'],['role_stopped','staff_stopped'],true)?'escalation:stopped':'escalation:ai_hold';
                 westy_diag_session_close($pdo,$tid,$sid,'error',null,$cause);
                 audit($uid,$agentId,'ai_staff_hold','session='.$sid.' reason='.$r['ai_staff_refusal']);
@@ -342,14 +404,16 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
             // The provider-authored reason is operator evidence only (scrubbed, length-bounded);
             // the browser gets the same generic sentence chat uses.
             $why = mp_westy_failure_scrub_detail(trim((string)($r['error'] ?? '')) !== '' ? (string)$r['error'] : 'Provider call failed.');
-            westy_diag_session_close($pdo, $tid, $sid, 'error', null);
+            $wait=westy_diag_provider_failure($pdo,$session,$uid,$canRetryProvider,'provider');
             audit($uid, $agentId, 'assistant_diag', 'session=' . $sid . ' error: ' . mb_substr($why, 0, 300));
+            if($wait!==null)return $wait;
             return 'Westy is unavailable right now — the session was closed. Start a new one in a minute.';
         }
         $norm = westy_diag_turn_normalize($r['data'] ?? null);
         if (empty($norm['ok'])) {
-            westy_diag_session_close($pdo, $tid, $sid, 'error', null);
+            $wait=westy_diag_provider_failure($pdo,$session,$uid,$canRetryProvider,'malformed');
             audit($uid, $agentId, 'assistant_diag', 'session=' . $sid . ' error: malformed turn (' . mb_substr((string)$norm['error'], 0, 200) . ')');
+            if($wait!==null)return $wait;
             return 'Westy returned something unusable — the session was closed rather than guess. Start a new one.';
         }
         $t = $norm['turn'];
@@ -415,8 +479,12 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
             $stage=$adaptive['stage']??null;
             if($check===null&&$retry===null&&$adaptive!==null&&$stage===null)$stage=westy_adaptive_stage($class==='read_only'?'diagnose':'repair',60,
                 json_encode(array_map(static fn(array $p):array=>['id'=>$p['id'],'result'=>$p['result_excerpt']],$evidence),JSON_THROW_ON_ERROR));
+            if($retryAt!==null&&($wait=westy_diag_infra_retry_wait($pdo,$session,$retryAt))!==null)return $wait;
             $terminalReview=endpoint_terminal_alert_review($pdo,$session,(string)$t['probe_script'],(string)$t['explanation'],
                 array_map(static fn(array $p):array=>['script_sha256'=>$p['script_sha256'],'result'=>mb_strcut($p['result_excerpt']??'',0,6000,'UTF-8')],$evidence),null,$stage,$reviewerAudit);
+            // A role Stop at spend reservation means the reviewer was never called. A real verdict still applies.
+            if($retryAt!==null&&($terminalReview['review']['review_available']??null)===false&&$terminalReview['review']['reason']==='role_stopped')
+                return westy_diag_infra_retry_wait($pdo,$session,$retryAt);
             audit($uid,$agentId,'assistant_diag','session='.$sid.' independent_review='.$terminalReview['review']['decision'].' sha256='.$terminalReview['review']['review_sha256'].' '.($reviewerAudit??'reviewer=unavailable'));
             $reviewSession=westy_diag_session_get($pdo,$tid,$sid);
             // A retry obtains its live receipt here, before either a review disposition or a locked reservation.

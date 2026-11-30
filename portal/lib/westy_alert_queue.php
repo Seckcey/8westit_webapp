@@ -647,15 +647,19 @@ function westy_queue_recipe_automatic(PDO $pdo,array $item,int $automationId,str
 }
 
 /** Existing recipe selection stays deterministic and keeps every original maintenance/approval gate. */
-function westy_queue_recipe_proposal(PDO $pdo, array $workflow, array $choices): bool
+function westy_queue_recipe_proposal(PDO $pdo, array $workflow, array $choices,bool $automaticOnly=false): bool
 {
     $i=westy_queue_item_for_session($pdo,(int)$workflow['session_id']);
-    if (!$i) return false;
+    if (!$i) {
+        if($automaticOnly)throw new WestyQueueRefused('policy_restricted');
+        return false;
+    }
     if (!$choices) return false;
     $a=mp_lock_row($pdo,'automations',(int)$choices[0]['automation_id']);
     $s=$a?mp_lock_row($pdo,'scripts',(int)$a['script_id']):null;
     if (!$s) throw new WestyQueueRefused('needs_human');
     if(westy_queue_recipe_automatic($pdo,$i,(int)$a['id'],$s['body']))return false;
+    if($automaticOnly)throw new WestyQueueRefused('policy_restricted');
     westy_queue_propose($pdo,$i,'recipe',(int)$a['id'],$s['body'],(string)($s['description']??'Review the exact repair and its expected interruption.'),mp_locked_fingerprint('automation',$a,$s));
     return true;
 }

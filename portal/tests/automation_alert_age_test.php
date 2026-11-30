@@ -14,6 +14,13 @@ age_check(automation_alert_age_cutoff($now) === '2026-11-16 06:00:00', 'cutoff r
 age_check(automation_alert_age_eligible(['opened_at' => '2026-11-16 06:00:00'], $now), 'exact cutoff is eligible');
 age_check(!automation_alert_age_eligible(['opened_at' => '2026-11-16 05:59:59'], $now), 'one second older is skipped');
 age_check(automation_alert_age_eligible(['opened_at' => '2026-11-16 11:59:59'], $now), 'recent alert is eligible');
+$aged = ['opened_at' => '2026-11-16 05:00:00'];
+age_check(automation_alert_age_deferred_eligible($aged, '2026-11-16 10:59:59', $now, 360), 'never-started predecessor before expiry permits a late admission');
+age_check(automation_alert_age_deferred_eligible($aged, '2026-11-16 11:00:00', $now, 360), 'a queue created exactly at expiry was still fresh');
+age_check(!automation_alert_age_deferred_eligible($aged, '2026-11-16 11:00:01', $now, 360), 'a prior over-age queue spends the single late admission');
+age_check(!automation_alert_age_deferred_eligible($aged, null, $now, 360), 'an old alert without queue history cannot enter');
+age_check(!automation_alert_age_deferred_eligible(['opened_at'=>'invalid'], '2026-11-16 11:00:00', $now, 360), 'invalid alert dates cannot gain an exemption');
+age_check(!automation_alert_age_deferred_eligible($aged, '2026-11-16 05:30:01', $now, 30), 'the configured shorter window governs prior admissions');
 foreach (['', 'not a date', '2026-02-30 12:00:00', '2026-11-16 12:00:00 private', null] as $invalid) {
     age_check(!automation_alert_age_eligible(['opened_at' => $invalid], $now), 'unmeasurable age is not autonomously selected');
 }
@@ -85,7 +92,9 @@ try {
     $result = westy_automatic_queue_start(new AgeTestPDO());
     age_check(ai_tenant_context_memo_scope() === null, 'the intake memo is released after reservation');
     age_check($result === ['id' => 1] && $selected === [1], 'old selection and a candidate aged before final intake cannot start a queue');
-    age_check(str_contains($candidateSql, 'al.opened_at>=?') && count($candidateParams) === 6, 'SQL filters age before the bounded candidate limit with a bound cutoff');
+    age_check(str_contains($candidateSql, 'al.opened_at>=?') && str_contains($candidateSql,'LIMIT 50')
+        && $candidateParams === [1,1,0,1,$candidateParams[4],$candidateParams[4],360,1,1]
+        && abs(strtotime($candidateParams[4].' UTC')-(time()-21600))<=2, 'both bounded SQL age branches bind the same UTC cutoff and cursor');
 } finally {
     foreach (['westy_automatic_queue.php', 'automation_alert_age.php', 'westy_adaptive.php','ai_staff.php','westy_stop.php','westy_routes.php'] as $file) { if (is_file($root . '/' . $file)) unlink($root . '/' . $file); }
     rmdir($root);

@@ -22,6 +22,16 @@ $row=static function(int $id,string $name,array $data,array $updates=[])use(&$ro
         'result_json'=>json_encode(['state'=>'completed','exit_code'=>0,'stdout'=>$stdout,'stderr'=>'','truncated'=>false]),'terminal_progress_json'=>null];
 };
 $first=westy_adaptive_reduce([]);
+$ran=$row(2,'assess',$facts)+['result_excerpt'=>'incomplete assessment'];
+$unsent=array_replace($ran,['id'=>1,'seq'=>1,'job_status'=>'expired','result_excerpt'=>'Not started.','result_json'=>null]);
+adaptive_check(westy_adaptive_recipe_ready([$ran]) && westy_adaptive_recipe_ready([$unsent,$ran]),'completed assessment, including its completed replacement, opens the recipe turn');
+adaptive_check(westy_adaptive_recipe_ready([array_replace($ran,['job_status'=>'expired','result_json'=>null,
+    'terminal_progress_json'=>json_encode(['state'=>'running','sequence'=>1])])]),'an expired assessment with an actual agent progress frame ran');
+foreach([[],[$unsent],[$ran,array_replace($ran,['job_status'=>'running','result_excerpt'=>null])],
+    [array_replace($unsent,['result_excerpt'=>null]),$ran],[array_replace($ran,['terminal_review_json'=>null]),$ran],
+    [$ran,$row(3,'diagnose',$facts)+['result_excerpt'=>'later stage']]] as $ineligible){
+    adaptive_check(!westy_adaptive_recipe_ready($ineligible),'only settled assess history ending in an assessment that ran can take the turn');
+}
 adaptive_check($first['stage']['name']==='assess'&&str_contains($first['turn']['probe_script'],'Microsoft.Update.Session'),'new case measures OS and full update applicability first');
 adaptive_check($first['stage']['timeout_seconds']===300,'scan receives a real scan timeout');
 adaptive_check(!isset(westy_adaptive_reduce([$row(1,'assess',$facts)])['turn']),'fresh empty scan proceeds to original-symptom diagnosis');

@@ -17,6 +17,13 @@ foreach (['wuauserv','BITS'] as $name) foreach (['healthy','refusal','repeat','m
     if ($scenario==='server') tenant_query($p,'DELETE FROM endpoint_shell_presence WHERE tenant_id=? AND agent_id=?',[1,3]);
     $session=static fn()=>westy_diag_session_get($p,1,$sid);
     $workflow=static fn()=>westy_workflow_for_session($p,$sid);
+    $priorRetry=in_array($scenario,['healthy','managed'],true);
+    if ($priorRetry) {
+        $GLOBALS['CONFIG']['westy_repairs']['enabled']=true;
+        $outcome=null;
+        check(!westy_repair_step($p,$session(),['automation_id'=>1],true,$outcome) && $outcome==='refused:safety_blocked',
+            'a preselected recipe cannot preview, propose or dispatch before the service check');
+    }
     $events=[];
     $GLOBALS['queue_handoff_receiver']=static function(string $body)use(&$events,$scenario):?array{
         $r=json_decode($body,true,32,JSON_THROW_ON_ERROR);
@@ -104,6 +111,10 @@ foreach (['wuauserv','BITS'] as $name) foreach (['healthy','refusal','repeat','m
         tenant_query($p,'DELETE FROM endpoint_shell_presence WHERE tenant_id=? AND agent_id=?',[1,3]);
         check(!endpoint_terminal_alert_presence($p,3),'the native terminal disconnected after its last receipt');
     }
+    if ($priorRetry) {
+        mp_audit_write($p,1,1,3,'westy_infra_retry','session='.$sid.' kind=provider n=1','',true);
+        check(westy_diag_infra_retry_at($p,$sid,3)!==null,'a fresh retry from an earlier planner turn is present');
+    }
     westy_queue_tick($p);
     if (in_array($scenario,['healthy','refusal'],true)) {
         $pending=json_decode($workflow()['pending_payload'],true,32,JSON_THROW_ON_ERROR);
@@ -125,6 +136,13 @@ foreach (['wuauserv','BITS'] as $name) foreach (['healthy','refusal','repeat','m
     if ($scenario==='repeat') check(in_array(westy_case_verdict_sentence('seen_repeated'),array_column(westy_case_log_rows($p,$workflow()['id']),'summary'),true)
         || (int)$p->query("SELECT COUNT(*) FROM audit_log WHERE action='westy_session_closed' AND detail LIKE '% cause=escalation:seen_repeated'")->fetchColumn()===1,'fifth case uses the repeat disposition');
     $rows=westy_case_log_rows($p,$workflow()['id']);
+    diag_poll_step($p,1,1,$session(),true);
+    $actions=tenant_query($p,"SELECT action,COUNT(*) FROM audit_log WHERE tenant_id=? AND agent_id=?
+        AND detail LIKE ? AND action IN ('westy_recipe_first','westy_infra_retry') GROUP BY action",
+        [1,3,'session='.$sid.' %'])->fetchAll(PDO::FETCH_KEY_PAIR);
+    check(!isset($actions['westy_recipe_first']) && (int)($actions['westy_infra_retry']??0)===($priorRetry?1:0)
+        && count($GLOBALS['queue_provider_requests'])===1 && westy_diag_probe_count($p,$sid)===1,
+        'the verdict finishes without a recipe-first intent, planner turn, second probe or new retry');
     check(!in_array('verify',array_column($rows,'kind'),true) && !str_contains(json_encode($rows),'service:')
         && !str_contains(json_encode($rows),'Private endpoint output') && !westy_repair_current_attempt($p,$workflow())
         && !(int)$p->query('SELECT COUNT(*) FROM automation_runs WHERE alert_id=100')->fetchColumn(),'typed evidence and no charge or fix usage');
