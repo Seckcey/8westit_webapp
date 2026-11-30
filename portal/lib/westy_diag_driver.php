@@ -318,7 +318,7 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
         if ($session['status']!=='active') return null;
         if (westy_repair_current_attempt($pdo,$workflow)!==null) { westy_repair_step($pdo,$session); return null; }
         $record??=westy_case_check_record($pdo,$workflow,$rule);
-        $entry=westy_case_verdict_checks(null)[$rule];
+        $entry=westy_case_verdict_checks()[$rule];
         if ($knownServer) $reason='not_workstation';
         elseif ($record!==null) {
             if ($record['pending']) return null;
@@ -448,8 +448,10 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
         }
         $t = $norm['turn'];
         if ($check===null && str_contains((string)$t['probe_script'],'MP-CHECK-V1 ') && hash_equals(mp_catalog_eventlog_body(),(string)$t['probe_script'])) {
-            westy_diag_session_close($pdo,$tid,$sid,'error',null,'escalation:gate_refused');
-            return 'Only the server may select this check for its System event-log case.';
+            $message='The proposed command was refused. A technician must review the task.';
+            if ($workflow) westy_case_escalate_check($pdo,$session,$workflow,'gate_refused',$message);
+            else westy_diag_session_close($pdo,$tid,$sid,'error',null,'escalation:gate_refused');
+            return $message;
         }
 
         if (!empty($t['done'])) {

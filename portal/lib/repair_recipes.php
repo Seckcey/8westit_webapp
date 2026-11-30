@@ -227,7 +227,24 @@ function westy_repair_no_action(PDO $pdo,array $workflow,?array $attempt=null): 
     $attempt??=westy_repair_current_attempt($pdo,$workflow);
     if (($attempt['state']??null)!=='failed' || ($attempt['prestate_state']??null)!=='captured'
         || ($attempt['rollback_state']??null)!=='none_declared' || ($attempt['rollback_job_id']??null)!==null) return null;
+    return westy_repair_helper_refusal_receipt($pdo,$workflow,$attempt,false);
+}
+
+/** A terminal outcome may wait only while this delivered refusal can still become a verified no-action finding. */
+function westy_repair_no_action_pending(PDO $pdo,array $workflow,array $attempt): bool
+{
+    return (int)$workflow['tenant_id']===tenant_require() && in_array($attempt['state'],['dispatched','observing'],true)
+        && westy_repair_helper_refusal_receipt($pdo,$workflow,$attempt,true)!==null;
+}
+
+function westy_repair_helper_refusal_receipt(PDO $pdo,array $workflow,array $attempt,bool $pending): ?string
+{
+    $phase=$pending
+        ? "r.state IN ('dispatched','observing') AND (r.rollback_state IS NULL OR r.rollback_state='none_declared')
+            AND (r.prestate_state IS NULL OR r.prestate_state='captured') AND s.status='active' AND w.remote_state='working'"
+        : "r.state='failed' AND r.reason='execution_not_successful' AND r.prestate_state='captured' AND r.rollback_state='none_declared'";
     $row=tenant_query($pdo,"SELECT r.prestate_state,r.prestate_json,r.prestate_sha256,j.payload,
+            CASE WHEN r.prestate_state IS NULL THEN j.output END AS pending_output,
             a.rule_key,ag.id,ag.os_name,ag.agent_version
         FROM westy_repair_attempts r JOIN westy_alert_workflows w ON w.id=r.workflow_id AND w.tenant_id=r.tenant_id
         JOIN westy_diag_sessions s ON s.id=w.session_id AND s.workflow_key=w.id AND s.tenant_id=w.tenant_id AND s.agent_id=w.agent_id
@@ -243,10 +260,17 @@ function westy_repair_no_action(PDO $pdo,array $workflow,?array $attempt=null): 
             AND ex.owner_kind='automation' AND ex.refused_at IS NULL AND j.finished_at>=ex.delivered_at
             AND r.script_sha256=ex.script_sha256 AND SHA2(j.payload,256)=r.script_sha256
         WHERE r.tenant_id=? AND w.id=? AND w.session_id=? AND w.agent_id=? AND w.alert_id=? AND r.automation_run_id=?
-            AND r.state='failed' AND r.reason='execution_not_successful' AND r.verified_at IS NULL AND r.prestate_state='captured' AND r.rollback_state='none_declared'
-            AND r.rollback_job_id IS NULL AND j.status='done' AND j.exit_code<>0 AND a.rule_key IN ('cpu','mem')",
+            AND $phase AND r.verified_at IS NULL AND r.rollback_job_id IS NULL
+            AND j.status IN ('done','error') AND j.exit_code=1 AND a.rule_key IN ('cpu','mem')",
         [tenant_require(),$workflow['id'],$workflow['session_id'],$workflow['agent_id'],$workflow['alert_id'],$attempt['automation_run_id']])->fetch(PDO::FETCH_ASSOC);
     if (!$row || !mp_catalog_device_wide_helper($row['rule_key'],$row['payload'])) return null;
+    if ($pending && $row['prestate_state']===null) {
+        // Preview the same parser as fact capture. Only persisted, hash-checked facts authorize hand-back.
+        $facts=westy_repair_prestate_parse(westy_repair_recipe($row['rule_key']),$row['rule_key'],$row['pending_output']);
+        $row['prestate_state']=$facts['state'];
+        $row['prestate_json']=$facts['json'];
+        $row['prestate_sha256']=$facts['sha256'];
+    }
     westy_repair_helper_failure_sentence($row['rule_key'],$row,$reason);
     if (!in_array($reason,['below_threshold','not_main_cause'],true)
         || version_compare((string)$row['agent_version'],'1.26.9','<')) return null;
@@ -411,7 +435,8 @@ function westy_update_service_output(string $digest,string $stdout,string $stder
     static $scripts=null,$sentences=[];
     if ($scripts===null) {
         $scripts=[];
-        foreach (westy_case_verdict_checks(null) as $rule=>$entry)
+        require_once __DIR__.'/westy_case_verdict.php';
+        foreach (westy_case_verdict_checks() as $rule=>$entry)
             $scripts[MP_SCRIPT_CATALOG_PINS[$entry['check']]]=[$rule,'check',$entry['check'],$entry['kind']];
         foreach (MP_UPDATE_SERVICES as $name=>$entry) foreach (['fix','undo'] as $op)
             $scripts[MP_SCRIPT_CATALOG_PINS[$entry[$op]]]=['svc_running:'.$name,$op,$name,null];
@@ -445,7 +470,8 @@ function westy_update_service_job_output(PDO $pdo,int $agent,int $job,string $st
 
 function westy_case_check_parse(string $kind, string $ruleKey, ?string $output): array
 {
-    $fields = (westy_case_verdict_checks(null)[$ruleKey]['kind'] ?? null) === $kind ? westy_case_check_kinds()[$kind] : null;
+    require_once __DIR__.'/westy_case_verdict.php';
+    $fields = isset(westy_case_verdict_checks($kind)[$ruleKey]) ? westy_case_check_kinds()[$kind] : null;
     return westy_case_parse_line('MP-CHECK-V1 ', $kind, $fields, $ruleKey, $output);
 }
 

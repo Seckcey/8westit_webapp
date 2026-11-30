@@ -144,15 +144,6 @@ const MP_UPDATE_SERVICES = [
 
 const MP_EVENTLOG_SERVICES = ['Spooler','Audiosrv','WSearch'];
 
-/** A null kind selects every reviewed check. The original no-argument view lists the two update services. */
-function westy_case_verdict_checks(?string $kind='update_service'): array
-{
-    $checks=[];
-    foreach (MP_UPDATE_SERVICES as $name=>$entry) $checks['svc_running:'.$name]=['check'=>$entry['check'],'kind'=>'update_service'];
-    $checks['eventlog_error_count:System']=['check'=>'diag_eventlog_system_services','kind'=>'eventlog_services'];
-    return $kind===null ? $checks : array_filter($checks,static fn(array $entry):bool=>$entry['kind']===$kind);
-}
-
 function mp_catalog_eventlog_body(): string
 {
     $body = <<<'EVENTLOG_PS'
@@ -220,8 +211,9 @@ function mp_catalog_case_check_bodies(): array
 {
     static $bodies=null;
     if ($bodies===null) {
+        require_once __DIR__.'/westy_case_verdict.php';
         $catalog=array_column(mp_builtin_script_catalog(),'body','key');
-        $bodies=array_intersect_key($catalog,array_flip(array_column(westy_case_verdict_checks(null),'check')));
+        $bodies=array_intersect_key($catalog,array_flip(array_column(westy_case_verdict_checks(),'check')));
     }
     return $bodies;
 }
@@ -245,6 +237,7 @@ function mp_catalog_update_service_owner_allowed(string $digest,string $owner,?i
             $required[MP_SCRIPT_CATALOG_PINS[$entry['undo']]]='rollback';
         }
     }
+    if ($digest===MP_SCRIPT_CATALOG_PINS['diag_eventlog_system_services'] && $owner==='operator') return !$sessionId;
     return !isset($required[$digest]) || ($required[$digest]===$owner && $sessionId>0);
 }
 

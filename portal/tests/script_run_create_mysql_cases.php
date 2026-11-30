@@ -106,21 +106,21 @@ foreach(['second_edit','source_revision','source_audit']as$change){
 
 // The real API controller, real login/CSRF and real services; only the HTTP envelope is simulated.
 copy(__DIR__.'/../public/api/script_runs.php',$root.'/public/api/script_runs.php');
-foreach(['script_run_export.php','script_run_output.php']as$route)copy(__DIR__.'/../public/'.$route,$root.'/public/'.$route);
+foreach(['script_run_export.php','script_run_output.php','agent.php']as$route)copy(__DIR__.'/../public/'.$route,$root.'/public/'.$route);
 mkdir($root.'/ui-sessions',0700);
 file_put_contents($root.'/ui-controller.php', <<<'PHP'
 <?php
 $env=json_decode(base64_decode($argv[1]),true,512,JSON_THROW_ON_ERROR);
 $route=$env['route']??'api/script_runs.php';
-if(!in_array($route,['api/script_runs.php','script_run_export.php','script_run_output.php'],true))exit(2);
+if(!in_array($route,['api/script_runs.php','script_run_export.php','script_run_output.php','agent.php'],true))exit(2);
 $_SERVER=['REQUEST_METHOD'=>$env['method']??'POST','HTTPS'=>'on','HTTP_HOST'=>'test.local','REQUEST_URI'=>'/'.$route,'SCRIPT_NAME'=>'/'.$route,
  'REMOTE_ADDR'=>'127.0.0.1','HTTP_ACCEPT'=>'application/json'];
 $_POST=$env['post']??[];$_GET=$env['get']??[];
 session_save_path(__DIR__.'/ui-sessions');session_name('EIGHTWEST_RMM');session_id('ui'.bin2hex(random_bytes(10)));session_start();
 $_SESSION=['uid'=>$env['uid']??7,'auth_origin'=>'local','csrf'=>'synthetic-csrf','script_run_reviews'=>$env['reviews']??[]];
 ob_start();register_shutdown_function(static function(){
- $body=ob_get_clean();$status=http_response_code()?:200;session_destroy();
- echo json_encode(['status'=>$status,'body'=>json_decode($body,true),'text'=>json_decode($body,true)===null?$body:'']);
+ $body=ob_get_clean();$status=http_response_code()?:200;$flash=$_SESSION['mp_flash']??null;session_destroy();
+ echo json_encode(['status'=>$status,'body'=>json_decode($body,true),'text'=>json_decode($body,true)===null?$body:'','flash'=>$flash]);
 });
 require __DIR__.'/public/'.$route;
 PHP);
@@ -129,6 +129,24 @@ function sru_http(array $post,array $extra=[]):array {
     srm_finish_worker($worker);$response=json_decode($worker['out'],true);
     srm_worker_check(is_array($response),'UI controller returns envelope',$worker);return $response;
 }
+// The Fix library's normal reviewed run form and results endpoint, with the exact event-log body.
+sru_reset();
+$manualBody=mp_catalog_eventlog_body();
+$p->prepare('UPDATE scripts SET name=?,body=? WHERE tenant_id=? AND id=?')->execute(['Diagnostics — Check System service errors',$manualBody,1,3]);
+sra_approve();
+$review=sru_prepare([1]);
+$response=sru_http(['action'=>'create','csrf'=>'synthetic-csrf','request_key'=>$review['key'],'request_hash'=>$review['hash']],
+    ['reviews'=>[$review['key']=>$review]]);
+$manualId=(int)tenant_query($p,'SELECT id FROM script_runs WHERE tenant_id=? AND request_key=?',[1,$review['key']])->fetchColumn();
+srm_check($response['status']===200 && $response['body']===['ok'=>true,'url'=>'script_run.php?id='.$manualId],'library form opens the results page');
+$manualJob=sra_claim(1);
+srm_check($manualJob && $manualJob['payload']===$manualBody,'approved manual library job delivers exact read-only check');
+$response=sru_http([],['method'=>'GET','get'=>['id'=>$manualId]]);
+srm_check($response['status']===200 && $response['body']['rows'][0]['label']==='Sent, waiting for result','results page shows acknowledged delivery');
+script_run_receive($p,srm_row('agents',1),(int)$manualJob['id'],'done',0,'');
+$response=sru_http(['action'=>'run_script','script_id'=>'3','tab'=>'scripts','csrf'=>'synthetic-csrf'],['route'=>'agent.php','get'=>['id'=>1]]);
+srm_check($response['status']===302 && $response['flash']===['ok','Script queued — it runs on the next agent check-in.'],
+    'the device Run saved script form redirects back with its normal confirmation');
 sru_reset();$review=sru_prepare();$post=['action'=>'create','csrf'=>'synthetic-csrf','request_key'=>$review['key'],'request_hash'=>$review['hash']];
 foreach([['uid'=>8,'status'=>403],['bad_csrf'=>true,'status'=>403],['forged'=>true,'status'=>409]]as$case){
     $request=$post;if(isset($case['bad_csrf']))$request['csrf']='wrong';if(isset($case['forged']))$request['body']='Write-Output arbitrary';
@@ -177,7 +195,7 @@ $response=sru_http([],['route'=>'script_run_export.php','method'=>'GET','get'=>[
 $p->exec('DROP TRIGGER synthetic_ui_export_fail');
 srm_check($response['status']===503&&!str_contains($response['text'],'=2+2')&&srm_events($id,'exported')===1,'failed export audit releases no CSV');
 $foreign=srm_tenant(2,static fn()=>sra_seed(1,src_other()));
-foreach(['script_run_export.php','script_run_output.php']as$route){
+foreach(['script_run_export.php','script_run_output.php','agent.php']as$route){
     $response=sru_http([],['route'=>$route,'method'=>'GET','get'=>['id'=>(string)$foreign,'computer'=>'1','download'=>'1']]);
     srm_check($response['status']===404&&!str_contains($response['text'],'synthetic output'),'foreign download is 404');
     $response=sru_http([],['uid'=>8,'route'=>$route,'method'=>'GET','get'=>['id'=>(string)$id,'computer'=>'1','download'=>'1']]);

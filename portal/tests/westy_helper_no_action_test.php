@@ -19,8 +19,8 @@ $p=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTIO
 $p->sqliteCreateFunction('SHA2',static fn($text,$bits)=>hash('sha256',$text),2);
 $p->exec("CREATE TABLE agents(id,tenant_id,client_id,agent_version,os_name,is_archived);
     CREATE TABLE clients(id,tenant_id,suite_customer_id);
-    CREATE TABLE westy_alert_workflows(id,tenant_id,session_id,agent_id,alert_id,customer_id);
-    CREATE TABLE westy_diag_sessions(id,tenant_id,workflow_key,agent_id);
+    CREATE TABLE westy_alert_workflows(id,tenant_id,session_id,agent_id,alert_id,customer_id,remote_state);
+    CREATE TABLE westy_diag_sessions(id,tenant_id,workflow_key,agent_id,status);
     CREATE TABLE westy_repair_attempts(workflow_id,tenant_id,automation_run_id,state,prestate_state,prestate_json,prestate_sha256,
         rollback_state,rollback_job_id,script_sha256,verified_at,reason);
     CREATE TABLE automation_runs(id,automation_id,agent_id,alert_id,job_id);
@@ -29,8 +29,8 @@ $p->exec("CREATE TABLE agents(id,tenant_id,client_id,agent_version,os_name,is_ar
     CREATE TABLE repair_executions(job_id,session_id,agent_id,tenant_id,client_id,customer_id,subject_id,owner_kind,script_sha256,delivered_at,refused_at);
     INSERT INTO agents VALUES('8','1','6','1.26.9','Windows 11',0);
     INSERT INTO clients VALUES('6','1','client');
-    INSERT INTO westy_diag_sessions VALUES('11','1','case','8');
-    INSERT INTO westy_alert_workflows VALUES('case','1','11','8','3','client');
+    INSERT INTO westy_diag_sessions VALUES('11','1','case','8','active');
+    INSERT INTO westy_alert_workflows VALUES('case','1','11','8','3','client','working');
     INSERT INTO automation_runs VALUES('2','7','8','3','4');
     INSERT INTO automation_run_outcomes VALUES('2','cpu','cpu','');
     INSERT INTO alerts VALUES('3','8','cpu','cpu','');");
@@ -39,14 +39,17 @@ $digest=hash('sha256',$entry['body']);
 $v=['logical_processors'=>4,'total_cpu_pct'=>74,'top_category'=>'listed_helper','helper'=>'WmiPrvSE','helper_cpu_pct'=>30,'action'=>'none','reason'=>'not_main_cause'];
 $json=json_encode($v,JSON_THROW_ON_ERROR);
 $p->prepare("CREATE TABLE jobs AS SELECT '4' AS id,'8' AS agent_id,'powershell' AS job_type,? AS payload,
-    'done' AS status,1 AS exit_code,'2026-11-30 11:01:00' AS finished_at")->execute([$entry['body']]);
+    ? AS output,'error' AS status,1 AS exit_code,'2026-11-30 11:01:00' AS finished_at")->execute([$entry['body'],'MP-PRESTATE-V1 '.$json]);
 $p->prepare("INSERT INTO repair_executions VALUES('4','11','8','1','6','client','7','automation',?,'2026-11-30 11:00:00',NULL)")->execute([$digest]);
 $p->prepare("INSERT INTO westy_repair_attempts VALUES('case','1','2','failed','captured',?,?,'none_declared',NULL,?,NULL,'execution_not_successful')")
     ->execute([$json,hash('sha256',$json),$digest]);
 $w=['id'=>'case','tenant_id'=>1,'session_id'=>11,'agent_id'=>8,'alert_id'=>3,'customer_id'=>'client'];
 $systemTarget=true; $adaptiveHistory=['assess'];
-noop_expect(westy_repair_no_action($p,$w)==='not_main_cause','valid delivered no-op');
-foreach (["UPDATE westy_repair_attempts SET reason='authority_or_ownership_changed'","UPDATE jobs SET status='error'","UPDATE jobs SET exit_code=0","UPDATE jobs SET finished_at=NULL","UPDATE jobs SET payload='changed'",
+noop_expect(westy_repair_no_action($p,$w)==='not_main_cause','real agent error/1 refusal');
+$p->beginTransaction(); $p->exec("UPDATE jobs SET status='done'");
+noop_expect(westy_repair_no_action($p,$w)==='not_main_cause','done/1 also records the refusal');
+$p->rollBack();
+foreach (["UPDATE westy_repair_attempts SET reason='authority_or_ownership_changed'","UPDATE jobs SET status='expired'","UPDATE jobs SET exit_code=-2","UPDATE jobs SET exit_code=-3","UPDATE jobs SET exit_code=2","UPDATE jobs SET status='done',exit_code=2","UPDATE jobs SET exit_code=NULL","UPDATE jobs SET exit_code=0","UPDATE jobs SET finished_at=NULL","UPDATE jobs SET payload='changed'",
     "UPDATE westy_repair_attempts SET prestate_state='missing'","UPDATE westy_repair_attempts SET prestate_sha256='wrong'",
     "UPDATE westy_repair_attempts SET state='observing'","UPDATE westy_repair_attempts SET rollback_state='pending'",
     "UPDATE westy_repair_attempts SET rollback_job_id=9","UPDATE repair_executions SET session_id='99'",
@@ -55,6 +58,17 @@ foreach (["UPDATE westy_repair_attempts SET reason='authority_or_ownership_chang
     noop_expect(westy_repair_no_action($p,$w)===null,$change);
     $p->rollBack();
 }
+$p->beginTransaction();
+$p->exec("UPDATE westy_repair_attempts SET state='dispatched',reason=NULL,prestate_state=NULL,prestate_json=NULL,prestate_sha256=NULL,rollback_state=NULL");
+$pending=static fn()=>westy_repair_no_action_pending($p,$w,westy_repair_current_attempt($p,$w));
+noop_expect($pending() && westy_repair_no_action($p,$w)===null,'only the outcome entry may wait for this receipt to be reconciled');
+foreach (["UPDATE jobs SET status='expired'","UPDATE jobs SET exit_code=-2","UPDATE jobs SET output='unreadable'",
+    "UPDATE repair_executions SET delivered_at=NULL","UPDATE westy_diag_sessions SET status='aborted'",
+    "UPDATE westy_repair_attempts SET prestate_state='captured',prestate_json='{}',prestate_sha256='wrong'"] as $change) {
+    $p->exec('SAVEPOINT before_change'); $p->exec($change);
+    noop_expect(!$pending(),'ordinary terminal outcome must be logged immediately: '.$change); $p->exec('ROLLBACK TO before_change');
+}
+$p->rollBack();
 foreach (['below_threshold','not_workstation','service_unavailable','acted'] as $reason) {
     $bytes=json_encode(array_replace($v,['reason'=>$reason]),JSON_THROW_ON_ERROR);
     $p->prepare('UPDATE westy_repair_attempts SET prestate_json=?,prestate_sha256=?')->execute([$bytes,hash('sha256',$bytes)]);

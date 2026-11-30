@@ -29,8 +29,19 @@ $reason=$helperRule==='cpu'?'not_main_cause':'below_threshold';
 $sentence=$helperRule==='cpu'?'The reviewed fix checked the computer and changed nothing: the helper was not the main cause.'
     :'The reviewed fix checked the computer and changed nothing: the helper was below its threshold.';
 $poll=static fn()=>$system(1,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false]);
-foreach (['automatic','card','stop','not_workstation','service_unavailable','measurement_failed','hash_mismatch','legacy'] as $case) {
+final class HelperReconcileStatement extends PDOStatement {
+    public static array $writes=[];
+    public function execute(?array $params=null):bool {
+        if (preg_match('/^\s*(INSERT|UPDATE|DELETE|REPLACE)\b/i',$this->queryString)) self::$writes[]=$this->queryString;
+        return parent::execute($params);
+    }
+}
+foreach (['automatic','card','stop','done_one','timeout','launcher','expired','acted','not_workstation','service_unavailable',
+    'measurement_failed','hash_mismatch','legacy'] as $case) {
     $resetS1(); $GLOBALS['CONFIG']['westy_repairs']['enabled']=true;
+    $cap=westy_policy_read($p);
+    $cap['capabilities']['automatic_updates']=$case==='done_one';
+    westy_policy_save($p,1,$cap['revision'],$cap['capabilities']);
     $sql("UPDATE ai_staff_members SET status='active',stopped_by=NULL,stopped_at=NULL WHERE tenant_id=?",[1]);
     $sql('UPDATE client_autonomy_policies SET level_c1=?,stopped_at=NULL WHERE tenant_id=? AND client_id=?',
         [$case==='card'?'propose':'auto',1,1]);
@@ -46,13 +57,14 @@ foreach (['automatic','card','stop','not_workstation','service_unavailable','mea
     $sid=(int)queue_item($q)['session_id']; $session=static fn()=>westy_diag_session_get($p,1,$sid);
     $workflow=static fn()=>westy_workflow_for_session($p,$sid);
     $GLOBALS['queue_provider_reply']=$ordinary(); westy_queue_tick($p);
-    $update=['id'=>'12345678-1234-1234-1234-123456789abc','revision'=>2,'type'=>'Driver'];
+    $driver=['id'=>'12345678-1234-1234-1234-123456789abc','revision'=>2,'type'=>'Driver'];
+    $updates=$case==='card'?[]:[$driver];
     $facts=['schema'=>1,'stage'=>'assess','observed_at'=>gmdate('c'),'os'=>['name'=>'Windows 11 Pro','build'=>26200,'product_type'=>1],
         'hardware'=>['memory_bytes'=>17179869184,'system_disk_bytes'=>512000000000,'disks'=>[]],'reboot_pending'=>false,
-        'update_scan'=>['state'=>'complete','installer_busy'=>false,'total'=>1,'remaining'=>0,'updates'=>[$update]]];
+        'update_scan'=>['state'=>'complete','installer_busy'=>false,'total'=>count($updates),'remaining'=>0,'updates'=>$updates]];
     $id=$identity($poll()['terminal']);
     $system(1,'terminal_start',$id+['approved'=>false]);
-    $system(1,'terminal_progress',$id+['progress'=>['state'=>'completed','sequence'=>1,'input_sequence'=>0,'exit_code'=>0,
+    $system(1,'terminal_progress',$id+['progress'=>$id+['state'=>'completed','sequence'=>1,'input_sequence'=>0,'exit_code'=>0,
         'stdout'=>json_encode($facts,JSON_THROW_ON_ERROR),'stderr'=>'','duration_ms'=>10,'truncated'=>false]]);
     westy_queue_tick($p);
     if ($case==='card') {
@@ -68,10 +80,31 @@ foreach (['automatic','card','stop','not_workstation','service_unavailable','mea
     $job=(int)$sql('SELECT ar.job_id FROM automation_runs ar JOIN agents ag ON ag.id=ar.agent_id
         WHERE ag.tenant_id=? AND ar.id=? AND ar.agent_id=?',[1,$run,1])->fetchColumn();
     $p->beginTransaction(); check(repair_execution_claim($p,$job,1),'delivered approved helper'); $p->commit();
-    $prestate=json_encode($base+['action'=>'none','reason'=>in_array($case,['not_workstation','service_unavailable'],true)?$case:$reason],JSON_THROW_ON_ERROR);
-    $sql("UPDATE jobs j JOIN agents ag ON ag.id=j.agent_id SET j.status='done',j.exit_code=1,j.picked_at=UTC_TIMESTAMP(),
+    $status=match($case){'done_one','acted'=>'done','expired'=>'expired',default=>'error'};
+    $exit=match($case){'timeout'=>-2,'launcher'=>-3,'acted'=>0,default=>1};
+    $measured=$base;
+    if ($case==='acted') {
+        if ($helperRule==='cpu') $measured['total_cpu_pct']=82;
+        else $measured['helper_bytes']=1073741824;
+    }
+    $prestate=json_encode($measured+['action'=>$case==='acted'?'end_process':'none',
+        'reason'=>match($case){'acted'=>'acted','not_workstation','service_unavailable'=>$case,default=>$reason}],JSON_THROW_ON_ERROR);
+    $sql("UPDATE jobs j JOIN agents ag ON ag.id=j.agent_id SET j.status=?,j.exit_code=?,j.picked_at=UTC_TIMESTAMP(),
         j.finished_at=UTC_TIMESTAMP(),j.output=? WHERE ag.tenant_id=? AND j.agent_id=? AND j.id=?",
-        [$case==='measurement_failed'?'The measurement failed.':'MP-PRESTATE-V1 '.$prestate,1,1,$job]);
+        [$status,$exit,$case==='measurement_failed'?'The measurement failed.':'MP-PRESTATE-V1 '.$prestate,1,1,$job]);
+    $completion=self_healing_v2_job_completion_update($p,$job,1);
+    if ($case==='acted') {
+        check($completion['state']==='job_done' && self_healing_v2_outcome_reconcile_one($p,$run)['state']==='verification_pending',
+            'delivered helper acted and is awaiting fresh monitoring');
+        $finished=(int)$sql('SELECT UNIX_TIMESTAMP(j.finished_at) FROM jobs j JOIN agents a ON a.id=j.agent_id
+            WHERE a.tenant_id=? AND j.agent_id=? AND j.id=?',[1,1,$job])->fetchColumn();
+        $sql("INSERT INTO alert_state(agent_id,rule_key,breach_level,last_val,last_eval_at)
+            SELECT id,?,'critical',99,? FROM agents WHERE tenant_id=? AND id=?
+            ON DUPLICATE KEY UPDATE breach_level='critical',last_val=99,last_eval_at=?",
+            [$helperRule,gmdate('Y-m-d H:i:s',$finished+1),1,1,gmdate('Y-m-d H:i:s',$finished+1)]);
+        $monitor=self_healing_v2_outcome_reconcile_one($p,$run,$finished+$profile['verification_timeout_min']*60);
+        check($monitor['state']==='not_healed' && $monitor['reason_code']==='alert_still_open','original symptom remained in breach through the deadline');
+    }
     if ($case==='legacy') $sql("UPDATE agents SET agent_version='1.24.0' WHERE tenant_id=? AND id=?",[1,1]);
     if ($case==='hash_mismatch') {
         $p->beginTransaction();
@@ -81,16 +114,47 @@ foreach (['automatic','card','stop','not_workstation','service_unavailable','mea
         $sql('UPDATE westy_repair_attempts SET prestate_sha256=? WHERE tenant_id=? AND workflow_id=? AND automation_run_id=?',
             [str_repeat('0',64),1,$w['id'],$run]);
     }
+    self_healing_v2_outcome_reconcile_one($p,$run);
+    $outcomes=static fn()=>array_values(array_filter(westy_case_log_rows($p,$w['id']),static fn($r)=>$r['step_key']==='outcome:'.$run));
+    check(westy_case_log_sync($p,$w),'sync before repair reconciliation');
+    $eligible=in_array($case,['automatic','card','stop','done_one'],true);
+    if ($eligible) check(!$outcomes(),'an eligible refusal awaits its checked pre-state');
+    else check(count($outcomes())===1 && $outcomes()[0]['summary']==='Repair monitoring did not record recovery.',
+        'ordinary terminal outcome logged before repair reconcile: '.$case);
     $GLOBALS['queue_provider_requests']=[];
     $result=westy_repair_reconcile($p,$w);
     $pending=json_decode($workflow()['pending_payload']??'null',true,32,JSON_THROW_ON_ERROR);
     check($result['state']==='failed' && $attempt()['rollback_state']==='none_declared' && $attempt()['rollback_job_id']===null,
         'accounted as a failed helper with no undo: '.$case);
-    if (!in_array($case,['automatic','card','stop'],true)) {
+    if (!$eligible) {
+        $note=match($case) {
+            'acted'=>'Nothing was undone: the Windows helper starts again by itself.',
+            'measurement_failed'=>'The computer did not report its state before the fix. Windows Search may be stopped and must be checked.',
+            'hash_mismatch'=>'Windows Search may be stopped and must be checked.',
+            default=>$helperRule==='cpu'?'No CPU helper was changed.':'No memory helper was changed.',
+        };
         check($session()['status']==='error' && $pending['action']==='escalate' && empty($result['no_action'])
+            && $pending['summary']==='The repair did not produce verified sustained recovery. Frankie must review the saved attempt. '.$note
             && !$GLOBALS['queue_provider_requests'],'ordinary escalation: '.$case);
+        check(westy_case_log_sync($p,$w) && count($outcomes())===1,'one ordinary outcome after reconciliation');
+        $actions=[];
+        $GLOBALS['queue_handoff_receiver']=static function(string $body)use(&$actions):?array {
+            $actions[]=json_decode($body,true,32,JSON_THROW_ON_ERROR)['action']; return null;
+        };
+        westy_workflow_deliver($p,$sid); westy_workflow_deliver($p,$sid);
+        unset($GLOBALS['queue_handoff_receiver']);
+        check(count(array_keys($actions,'escalate',true))===1,'one ordinary escalation: '.$case);
         continue;
     }
+    $outcome=$sql('SELECT o.outcome_state,o.reason_code FROM automation_run_outcomes o JOIN automation_runs ar ON ar.id=o.automation_run_id
+        JOIN agents a ON a.id=ar.agent_id WHERE a.tenant_id=? AND ar.agent_id=? AND ar.id=?',[1,1,$run])->fetch(PDO::FETCH_ASSOC);
+    check($outcome===['outcome_state'=>'failed','reason_code'=>'job_error'] && $attempt()['reason']==='execution_not_successful'
+        && $attempt()['prestate_state']==='captured' && $attempt()['prestate_json']===$prestate,'error/1 and done/1 preserve the same stored facts');
+    $p->setAttribute(PDO::ATTR_STATEMENT_CLASS,[HelperReconcileStatement::class]);
+    try {
+        HelperReconcileStatement::$writes=[];
+        check(westy_repair_reconcile($p,$w)===$result && !HelperReconcileStatement::$writes,'repeat reconcile returns the receipt without writing');
+    } finally { $p->setAttribute(PDO::ATTR_STATEMENT_CLASS,[PDOStatement::class]); }
     check($session()['status']==='active' && $pending===null && $result['no_action']===$reason,'eligible no-op returns the live case');
     check(westy_case_log_sync($p,$w) && westy_case_log_sync($p,$w),'idempotent case history');
     $rows=static fn()=>westy_case_log_rows($p,$w['id']);
@@ -106,6 +170,18 @@ foreach (['automatic','card','stop','not_workstation','service_unavailable','mea
     $intentCount=static fn()=>(int)$sql("SELECT COUNT(*) FROM audit_log WHERE tenant_id=? AND agent_id=? AND action='westy_recipe_first' AND detail=?",
         [1,1,'session='.$sid.' workflow='.$w['id'].' automation=1 phase=intent'])->fetchColumn();
     check($intentCount()===1,'one intent for the selected helper');
+    if ($case==='done_one') {
+        $ordinaryPlan=westy_adaptive_plan($p,$session(),diag_load_agent($p,1,1));
+        check($ordinaryPlan['stage']['name']==='install_updates' && $ordinaryPlan['stage']['updates']===[$driver],
+            'ordinary plan selects the exact pending driver');
+        $poll(); $GLOBALS['queue_provider_reply']=$ordinary(); westy_queue_tick($p);
+        $history=westy_adaptive_history($p,$session());
+        $nextStage=westy_adaptive_saved_stage(end($history));
+        check($nextStage!==null && endpoint_terminal_staff_stage_hash($nextStage)===endpoint_terminal_staff_stage_hash($ordinaryPlan['stage'])
+            && $runs()===1 && $intentCount()===1 && $noBill(),
+            'hand-back preserves the ordinary update stage and adds no recipe or charge');
+        continue;
+    }
     if ($case==='stop') {
         westy_queue_control($p,$q['id'],1,'admin','stop'); westy_queue_tick($p);
         check(!$GLOBALS['queue_provider_requests'] && westy_diag_probe_count($p,$sid)===1 && $runs()===1,'Stop holds the hand-back');

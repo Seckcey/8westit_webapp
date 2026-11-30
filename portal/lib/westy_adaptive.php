@@ -162,11 +162,14 @@ function westy_adaptive_history(PDO $pdo,array $session,bool $includeNotStarted=
             AND a.script_sha256=p.script_sha256 AND r.script_sha256=p.script_sha256
         WHERE s.tenant_id=? AND s.id=? AND s.agent_id=? ORDER BY p.seq,p.id');
     $q->execute([tenant_require(),$session['id'],$session['agent_id']]);$history=$q->fetchAll(PDO::FETCH_ASSOC);
-    if ($history && (int)$history[0]['seq']===1) {
-        require_once __DIR__.'/script_catalog_pins.php';
-        if ($history[0]['script_sha256']===MP_SCRIPT_CATALOG_PINS['diag_eventlog_system_services']) {
+    if ($history && (int)$history[0]['seq']===1 && westy_adaptive_saved_stage($history[0])===null) {
+        $probe=(int)$history[0]['id'];
+        $marker=tenant_prepare($pdo,'SELECT p.id FROM westy_diag_sessions s JOIN westy_diag_probes p ON p.session_id=s.id
+            WHERE s.tenant_id=? AND s.id=? AND s.agent_id=? AND p.seq=1 AND p.id=? AND INSTR(p.script,?)>0');
+        $marker->execute([tenant_require(),$session['id'],$session['agent_id'],$probe,'MP-CHECK-V1 ']);
+        if ($marker->fetchColumn()!==false) {
             require_once __DIR__.'/westy_case_verdict.php';
-            if (westy_case_eventlog_probe_owned($pdo,(int)$session['agent_id'],(int)$session['id'],(int)$history[0]['id'])) array_shift($history);
+            if (westy_case_eventlog_probe_owned($pdo,(int)$session['agent_id'],(int)$session['id'],$probe)) array_shift($history);
         }
     }
     if($includeNotStarted)return $history;
@@ -376,10 +379,6 @@ function westy_adaptive_without_install(array $plan):array
 /** The helper ran after the assessment. Its receipt returns the next decision to the planner. */
 function westy_adaptive_after_helper(array $plan,string $finding): array
 {
-    if (($plan['stage']['name']??null)==='install_updates' && ($plan['reasoning_count']??0)===0) {
-        unset($plan['stage'],$plan['turn']);
-        $plan['instructions'][]='The update inventory predates the reviewed helper. Check current applicability before installing updates.';
-    }
     $plan['instructions'][]=$finding;
     return $plan;
 }

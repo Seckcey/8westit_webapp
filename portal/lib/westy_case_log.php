@@ -485,10 +485,12 @@ function westy_case_log_sync(PDO $pdo,array $w): ?bool
                         $sentence=westy_repair_helper_failure_sentence('cpu',$helperAttempt,$refusalReason);
                         if ($refusalReason==='not_main_cause') $refusalSentence=$sentence;
                     }
-                } elseif (!$helperAttempt || $helperAttempt['verified_at']===null) {
-                    // Reconcile decides whether this run needs a no-action finding or an ordinary outcome.
+                } elseif ($newOutcome && $helperAttempt && $r['outcome_state']==='failed'
+                    && westy_repair_no_action_pending($pdo,$w,$helperAttempt)) {
                     $newOutcome=false;
                 }
+                if ($r['outcome_state']==='healed' && (!$helperAttempt || ($helperAttempt['verified_at']===null && $helperAttempt['state']!=='failed')))
+                    $newOutcome=false;
             }
             if (isset($logged[$attemptKey]) && !$newOutcome && $refusalSentence===null) continue;
             $actor=empty($r['ai_staff_id'])?['system'=>true]:['ai_staff_id'=>(int)$r['ai_staff_id']];
@@ -503,7 +505,7 @@ function westy_case_log_sync(PDO $pdo,array $w): ?bool
                 $healed=$r['outcome_state']==='healed';
                 $outcomeAt=$r['terminal_at'];
                 if ($healed && $helperAttempt) {
-                    $healed=$helperAttempt['state']!=='failed' && $helperAttempt['verified_at']!==null;
+                    $healed=$helperAttempt['verified_at']!==null;
                     if ($healed) $outcomeAt=$helperAttempt['verified_at'];
                 }
                 if ($updateAttempt) {

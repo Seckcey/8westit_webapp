@@ -46,7 +46,7 @@ Operations that exceed that window (SFC, DISM, Defender scans, component cleanup
 external downloads. Risk levels are declared honestly per entry (`low`/`medium`/`high`); the Phase
 4A.5 safety audit independently re-derives signals from each body and deliberately over-flags.
 
-The case-only diagnostic `diag_eventlog_system_services` counts Critical and Error entries in the workstation System log for the previous hour. It returns aggregate counts and fixed service states for Print Spooler, Windows Audio and Windows Search. Westy selects it only for a System event-count case.
+The read-only diagnostic `diag_eventlog_system_services` counts Critical and Error entries in the workstation System log for the previous hour. It returns aggregate counts and fixed service states for Print Spooler, Windows Audio and Windows Search. Staff can run it manually. Westy selects it only for a System event-count case and accepts only the first probe issued and audited by that case as closure evidence.
 
 ## Slice 1 additions and self-heal eligibility
 

@@ -694,6 +694,10 @@ function westy_repair_reconcile(PDO $pdo, array $w, ?callable $clock=null): ?arr
         $r=westy_repair_current_attempt($pdo,$w,true);
         if (!$r) return null;
         $previousState = $r['state'];
+        if ($r['state']==='failed' && ($reason=westy_repair_no_action($pdo,$w,$r))!==null) {
+            return ['state'=>$r['state'],'reason'=>$r['reason'],'healthy_since'=>$r['healthy_since'],
+                'last_evidence_at'=>$r['last_evidence_at'],'verified_at'=>$r['verified_at'],'no_action'=>$reason];
+        }
         if ($r['state']==='undoing') {
             $current=tenant_query($pdo,'SELECT * FROM westy_alert_workflows WHERE tenant_id=? AND id=? AND session_id=? FOR UPDATE',
                 [tenant_require(),$w['id'],$w['session_id']])->fetch(PDO::FETCH_ASSOC);

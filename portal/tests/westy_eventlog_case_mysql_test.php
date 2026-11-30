@@ -15,7 +15,8 @@ $sql=static function(PDO $pdo,string $query,array $params):PDOStatement {
 $kind='eventlog_services';
 $body=mp_catalog_eventlog_body();
 foreach (['application','server','recovered','deferred','acked','down','other_agent','other_tenant','resolved',
-    'unlisted','stale','invalid','failed','reported_server','changed','fourth','old_receiver','model'] as $scenario) {
+    'unlisted','boundary','stale','invalid','failed','reported_server','changed','third','fourth','old_receiver','model',
+    'caption_removed','became_server','manual'] as $scenario) {
     unset($GLOBALS['queue_handoff_receiver']);
     $resetS1();
     $log=in_array($scenario,['application','model'],true)?'Application':'System';
@@ -24,13 +25,31 @@ foreach (['application','server','recovered','deferred','acked','down','other_ag
         a.instance=?,a.opened_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE ag.tenant_id=? AND a.agent_id=? AND a.id=?",
         [$rule,$log,1,3,100]);
     $sql($p,'UPDATE agents SET os_name=? WHERE tenant_id=? AND id=?',[$scenario==='server'?'Windows Server 2022':'Windows 11',1,3]);
+    $stopped=in_array($scenario,['deferred','acked','down','other_agent','other_tenant','resolved'],true);
+    $v=['log'=>'System','window_minutes'=>60,'errors'=>$scenario==='unlisted'?2:1,'listed'=>1,'workstation'=>$scenario!=='reported_server'];
+    foreach (['Spooler','Audiosrv','WSearch'] as $name) {
+        $v[$name.'_events']=(int)($name==='Spooler');
+        $v[$name.'_status']=$stopped && $name==='Spooler'?'Stopped':'Running';
+        $v[$name.'_start_type']='Automatic';
+    }
+    $out=$scenario==='invalid'?'MP-CHECK-V1 {}':'MP-CHECK-V1 '.json_encode($v,JSON_THROW_ON_ERROR);
+    if ($scenario==='manual') {
+        // Run the saved script through the same entry point as the device's Run script form.
+        $sql($p,"UPDATE scripts SET body=?,name=?,language='powershell',platform='powershell' WHERE tenant_id=? AND id=?",
+            [$body,'Diagnostics — Check System service errors',1,1]);
+        $manual=script_run_on_agent(1,3,1);
+        check($manual>0 && $claimClassic($manual),'authorized manual run queues and delivers');
+        $sql($p,"UPDATE jobs j JOIN agents a ON a.id=j.agent_id SET j.status='done',j.exit_code=0,j.finished_at=UTC_TIMESTAMP(),
+            j.output=? WHERE a.tenant_id=? AND j.agent_id=? AND j.id=?",[$out,1,3,$manual]);
+    }
     $q=$startS1(); $sid=(int)queue_item($q)['session_id'];
     $session=static fn()=>westy_diag_session_get($p,1,$sid);
     $workflow=static fn()=>westy_workflow_for_session($p,$sid);
     $related=static function(int $id,int $agent,int $tenant,string $status='open')use($p,$sql):void {
-        $sql($p,"INSERT INTO alerts(id,agent_id,rule_key,metric_key,instance,severity,status,opened_at,resolved_at)
+        $insert=$sql($p,"INSERT INTO alerts(id,agent_id,rule_key,metric_key,instance,severity,status,opened_at,resolved_at)
             SELECT ?,id,'svc_running:Spooler','svc_running','Spooler','critical',?,UTC_TIMESTAMP(),IF(?='resolved',UTC_TIMESTAMP(),NULL)
             FROM agents WHERE tenant_id=? AND id=?",[$id,$status,$status,$tenant,$agent]);
+        check($insert->rowCount()===1,'service alert exists on the specified tenant and agent');
     };
     $actions=[];
     $GLOBALS['queue_handoff_receiver']=static function(string $body)use(&$actions,$scenario):?array {
@@ -39,6 +58,7 @@ foreach (['application','server','recovered','deferred','acked','down','other_ag
         if ($r['action']==='close_no_action' && $scenario==='old_receiver') return ['ok'=>false,'error'=>'close_no_action_refused'];
         return null;
     };
+    if ($scenario==='manual') check(westy_case_check_record($p,$workflow(),$rule)===null,'manual job supplies no case evidence');
     $GLOBALS['queue_provider_reply']=$ordinary();
     westy_queue_tick($p);
     $probes=westy_diag_probes_for($p,$sid);
@@ -49,27 +69,54 @@ foreach (['application','server','recovered','deferred','acked','down','other_ag
     } else {
         $probe=$probes[0];
         check($probe['script']===$body && westy_case_check_record($p,$workflow(),$rule)['owned'],'pinned and audited first probe');
-        $claim=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'];
-        $id=$identity($claim);
-        $system(3,'terminal_start',$id+['approved'=>false]);
-        $stopped=in_array($scenario,['deferred','acked','down','other_agent','other_tenant','resolved'],true);
-        $v=['log'=>'System','window_minutes'=>60,'errors'=>$scenario==='unlisted'?2:1,'listed'=>1,'workstation'=>$scenario!=='reported_server'];
-        foreach (['Spooler','Audiosrv','WSearch'] as $name) {
-            $v[$name.'_events']=(int)($name==='Spooler');
-            $v[$name.'_status']=$stopped && $name==='Spooler'?'Stopped':'Running';
-            $v[$name.'_start_type']='Automatic';
+        if ($scenario==='manual') {
+            $record=westy_case_check_record($p,$workflow(),$rule);
+            check((int)$probe['job_id']!==$manual && $record['pending'] && $record['parsed']['state']==='missing'
+                && $record['evidence']['job_id']===(int)$probe['job_id'],'completed manual job cannot supply evidence for the pending case probe');
         }
-        $out=$scenario==='invalid'?'MP-CHECK-V1 {}':'MP-CHECK-V1 '.json_encode($v,JSON_THROW_ON_ERROR);
-        $system(3,'terminal_progress',$id+['progress'=>['state'=>'completed','sequence'=>1,'input_sequence'=>0,
+        if (in_array($scenario,['caption_removed','became_server'],true))
+            $sql($p,'UPDATE agents SET os_name=? WHERE tenant_id=? AND id=?',[$scenario==='caption_removed'?'':'Windows Server 2022',1,3]);
+        set_error_handler(static function(int $level,string $message):never { throw new ErrorException($message,0,$level); },E_WARNING);
+        try {
+            if (in_array($scenario,['caption_removed','became_server'],true)) {
+                $receipt=$sql($p,'SELECT * FROM repair_executions WHERE tenant_id=? AND agent_id=? AND job_id=?',[1,3,$probe['job_id']])->fetch(PDO::FETCH_ASSOC);
+                $job=$sql($p,'SELECT j.* FROM jobs j JOIN agents a ON a.id=j.agent_id WHERE a.tenant_id=? AND a.id=? AND j.id=?',
+                    [1,3,$probe['job_id']])->fetch(PDO::FETCH_ASSOC);
+                $p->beginTransaction();
+                try {
+                    check(!repair_execution_authorized($p,$receipt,$job,['id'=>3,'client_id'=>1]),
+                        'the claim projection without os_name rechecks the stored caption: '.$scenario);
+                } finally { $p->rollBack(); }
+                if ($scenario==='caption_removed') {
+                    $reason=null;
+                    try { $system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false]); }
+                    catch (DesktopRefused $e) { $reason=$e->reason; }
+                    check($reason==='device_unavailable','the native peer refuses an absent Windows caption');
+                } else {
+                    $poll=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false]);
+                    check($poll['state']==='idle' && !isset($poll['terminal']),'server receives no check bytes');
+                }
+                check($sql($p,'SELECT delivered_at FROM repair_executions WHERE tenant_id=? AND agent_id=? AND job_id=?',
+                    [1,3,$probe['job_id']])->fetchColumn()===null,'no delivered receipt after workstation caption changed: '.$scenario);
+                continue;
+            }
+            $poll=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false]);
+            $id=$identity($poll['terminal']);
+            $system(3,'terminal_start',$id+['approved'=>false]);
+        } finally { restore_error_handler(); }
+        $system(3,'terminal_progress',$id+['progress'=>$id+['state'=>'completed','sequence'=>1,'input_sequence'=>0,
             'exit_code'=>$scenario==='failed'?1:0,'stdout'=>$out."\nPrivate event path",'stderr'=>'Private event text',
             'duration_ms'=>10,'truncated'=>false]]);
         if (in_array($scenario,['deferred','acked','resolved','other_agent','other_tenant','changed'],true))
             $related(401,match($scenario){'other_agent'=>1,'other_tenant'=>2,default=>3},$scenario==='other_tenant'?2:1,
                 match($scenario){'acked'=>'acked','resolved'=>'resolved',default=>'open'});
-        if ($scenario==='stale') $sql($p,"UPDATE alerts a JOIN agents ag ON ag.id=a.agent_id SET a.opened_at=UTC_TIMESTAMP()-INTERVAL 51 MINUTE
-            WHERE ag.tenant_id=? AND a.id=? AND a.agent_id=?",[1,100,3]);
-        if ($scenario==='fourth') {
-            for ($n=1;$n<=3;$n++) {
+        if (in_array($scenario,['boundary','stale'],true))
+            $sql($p,'UPDATE alerts a JOIN agents ag ON ag.id=a.agent_id JOIN jobs j ON j.agent_id=ag.id AND j.id=?
+                SET a.opened_at=TIMESTAMPADD(SECOND,?,j.finished_at) WHERE ag.tenant_id=? AND a.id=? AND a.agent_id=?',
+                [$probe['job_id'],$scenario==='boundary'?-3000:-3001,1,100,3]);
+        if (in_array($scenario,['third','fourth'],true)) {
+            $previous=$scenario==='third'?2:3;
+            for ($n=1;$n<=$previous;$n++) {
                 $sql($p,"INSERT INTO alerts(id,agent_id,rule_key,metric_key,instance,severity,status,opened_at)
                     SELECT ?,id,?,'eventlog_error_count','System','critical','open',UTC_TIMESTAMP() FROM agents WHERE tenant_id=? AND id=?",[410+$n,$rule,1,3]);
                 $old=westy_diag_session_create($p,1,1,3,'Prior System check','auto');
@@ -92,7 +139,7 @@ foreach (['application','server','recovered','deferred','acked','down','other_ag
     }
     $w=$workflow(); $s=$session(); $item=queue_item($q);
     $pending=json_decode($w['pending_payload']??'null',true,32,JSON_THROW_ON_ERROR);
-    $close=in_array($scenario,['recovered','deferred','acked','old_receiver'],true);
+    $close=in_array($scenario,['recovered','deferred','acked','old_receiver','third','boundary','manual'],true);
     $person=in_array($scenario,['down','other_agent','other_tenant','resolved','changed','fourth'],true);
     $rows=westy_case_log_rows($p,$w['id']);
     $closed=$sql($p,"SELECT detail FROM audit_log WHERE tenant_id=? AND agent_id=? AND action='westy_session_closed' AND detail LIKE ?",
@@ -132,6 +179,11 @@ foreach (['application','server','recovered','deferred','acked','down','other_ag
                 && !westy_case_eventlog_probe_owned($p,3,$sid,(int)$probes[0]['id'])
                 && $sql($p,"SELECT 1 FROM audit_log WHERE tenant_id=? AND agent_id=? AND action='westy_session_closed' AND detail=?",
                     [1,3,'session='.$sid.' cause=escalation:gate_refused'])->fetchColumn()!==false,'copied check refused before a device reservation');
+            $handoff=json_decode($workflow()['pending_payload']??'null',true,32,JSON_THROW_ON_ERROR);
+            check($handoff['action']==='escalate' && $handoff['summary']==='The proposed command was refused. A technician must review the task.',
+                'the refusal and fixed handoff are recorded in the same turn');
+            westy_queue_tick($p); westy_queue_tick($p);
+            check(count(array_keys($actions,'escalate',true))===1 && queue_item($q)['status']==='needs_human','one copied-proposal handoff');
         }
     }
     check(westy_case_log_sync($p,$workflow()),'case history sync');

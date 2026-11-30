@@ -532,9 +532,12 @@ function repair_execution_check_authority(PDO $pdo,array $r,array $job,array $ag
     $standingUse = null;
     require_once __DIR__.'/script_catalog.php';
     if (!mp_catalog_update_service_owner_allowed((string)$r['script_sha256'],(string)$r['owner_kind'],(int)($r['session_id']??0))) return false;
-    if ($r['script_sha256']===MP_SCRIPT_CATALOG_PINS['diag_eventlog_system_services']) {
+    if ($r['owner_kind']==='westy' && $r['script_sha256']===MP_SCRIPT_CATALOG_PINS['diag_eventlog_system_services']) {
         require_once __DIR__.'/westy_case_verdict.php';
-        if (mp_os_name_is_server((string)$agent['os_name'])
+        $captionQuery=$pdo->prepare('SELECT os_name FROM agents WHERE tenant_id=? AND id=? AND is_archived=0 FOR UPDATE');
+        $captionQuery->execute([tenant_require(),$agent['id']]);
+        $caption=$captionQuery->fetchColumn();
+        if (!is_string($caption) || trim($caption)==='' || mp_os_name_is_server($caption)
             || !westy_case_eventlog_probe_owned($pdo,(int)$agent['id'],(int)$r['session_id'],(int)$r['subject_id'])) return false;
     }
     if (script_runs_job_is_linked($pdo, (int)($job['id'] ?? 0), (int)$agent['id'])) {

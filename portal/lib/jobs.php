@@ -252,7 +252,10 @@ function mp_job_insert_scoped(PDO $pdo, int $agentId, ?int $createdBy, string $j
         // A schedule admitted during the wait needs an item-bound receipt even in a limited device rollout.
         $coordinateExecution = $linkedRun || in_array($jobType, ['powershell','cmd'], true)
             && ($customerExecution || $caseAgent !== null || repair_execution_required($pdo,$agentId));
-        if ($jobType==='powershell' && str_contains($payload,'MP-CHECK-V1 ')) {
+        $manualOperator=$createdBy!==null && $createdBy>0 && !$customerExecution && $sessionless
+            && ($execution['kind']??'operator')==='operator' && ($opts['status']??'queued')==='queued'
+            && ($opts['delivered_via']??'poll')==='poll';
+        if (!$manualOperator && $jobType==='powershell' && str_contains($payload,'MP-CHECK-V1 ')) {
             require_once __DIR__.'/script_catalog_pins.php';
             if (hash_equals(MP_SCRIPT_CATALOG_PINS['diag_eventlog_system_services'],hash('sha256',$payload))) {
                 require_once __DIR__.'/westy_case_verdict.php';

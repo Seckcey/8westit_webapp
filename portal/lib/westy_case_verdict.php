@@ -3,6 +3,18 @@
 declare(strict_types=1);
 require_once __DIR__.'/repair_recipes.php';
 
+// Repeated System errors warrant earlier review. An on-demand update service can repeatedly stop while healthy.
+const WESTY_EVENTLOG_HANDOFF_OCCURRENCE = 4;
+const WESTY_UPDATE_SERVICE_HANDOFF_OCCURRENCE = 5;
+
+function westy_case_verdict_checks(?string $kind=null): array
+{
+    $checks=[];
+    foreach (MP_UPDATE_SERVICES as $name=>$entry) $checks['svc_running:'.$name]=['check'=>$entry['check'],'kind'=>'update_service'];
+    $checks['eventlog_error_count:System']=['check'=>'diag_eventlog_system_services','kind'=>'eventlog_services'];
+    return $kind===null ? $checks : array_filter($checks,static fn(array $entry):bool=>$entry['kind']===$kind);
+}
+
 function westy_case_verdict_context(PDO $pdo,array $workflow,string $rule): array
 {
     if ($rule!=='eventlog_error_count:System' || (int)$workflow['tenant_id']!==tenant_require()) return [];
@@ -25,7 +37,7 @@ function westy_case_verdict_context(PDO $pdo,array $workflow,string $rule): arra
 
 function westy_case_verdict(string $ruleKey, array $parsed, array $context=[]): array
 {
-    $check = westy_case_verdict_checks(null)[$ruleKey] ?? null;
+    $check = westy_case_verdict_checks()[$ruleKey] ?? null;
     $eventlog=($check['kind']??null)==='eventlog_services';
     $unknown = ['verdict'=>$eventlog?'continue':'person','reason'=>'unreadable'];
     if (!$check || ($parsed['state'] ?? null) !== 'captured' || !is_string($parsed['json'] ?? null)) return $unknown;
@@ -75,14 +87,14 @@ function westy_case_check_rule(PDO $pdo, array $workflow, ?array &$record=null):
         $q=$pdo->prepare('SELECT id,os_name,agent_version FROM agents WHERE tenant_id=? AND id=? AND is_archived=0');
         $q->execute([tenant_require(),$workflow['agent_id']]);
         $agent=$q->fetch(PDO::FETCH_ASSOC);
-        if (!$agent || mp_os_name_is_server((string)$agent['os_name'])) return null;
+        if (!$agent || trim((string)$agent['os_name'])==='' || mp_os_name_is_server((string)$agent['os_name'])) return null;
         $record=westy_case_check_record($pdo,$workflow,$rule);
         if ($record!==null) {
             if (!$record['owned'] || westy_diag_probe_count($pdo,(int)$workflow['session_id'])>1
                 || (!$record['pending'] && westy_case_verdict($rule,$record['parsed'],$record['context'])['verdict']==='continue')) return null;
         } elseif (!endpoint_terminal_alert_target($pdo,$agent) || !repair_execution_required($pdo,(int)$agent['id'])) return null;
     }
-    return isset(westy_case_verdict_checks(null)[$rule]) ? $rule : null;
+    return isset(westy_case_verdict_checks()[$rule]) ? $rule : null;
 }
 
 /** Only the first probe stamped by the case driver may use this catalog identity. */
@@ -105,10 +117,10 @@ function westy_case_eventlog_probe_owned(PDO $pdo,int $agent,int $sid,int $probe
  */
 function westy_case_check_record(PDO $pdo, array $workflow, string $rule): ?array
 {
-    $check = westy_case_verdict_checks(null)[$rule] ?? null;
+    $check = westy_case_verdict_checks()[$rule] ?? null;
     $tid = tenant_require();
     if (!$check || (int)$workflow['tenant_id'] !== $tid) return null;
-    $row = tenant_query($pdo,"SELECT p.id,p.decision,p.script_sha256,j.id AS job_id,j.status,
+    $row = tenant_query($pdo,"SELECT p.id,p.seq,p.decision,p.script_sha256,j.id AS job_id,j.status,
             j.finished_at,j.exit_code,j.output,ex.generation,ex.delivered_at,ex.refused_at,ex.expires_at,
             w.created_at AS case_created_at,s.created_at AS session_created_at,al.rule_key,al.metric_key,al.instance
         FROM westy_alert_workflows w JOIN westy_diag_sessions s ON s.tenant_id=w.tenant_id AND s.id=w.session_id AND s.workflow_key=w.id AND s.agent_id=w.agent_id
@@ -128,7 +140,7 @@ function westy_case_check_record(PDO $pdo, array $workflow, string $rule): ?arra
     $digest=MP_SCRIPT_CATALOG_PINS[$key];
     $marker=$pdo->prepare("SELECT id FROM audit_log WHERE tenant_id=? AND agent_id=? AND action='westy_case_check' AND detail=? LIMIT 1");
     $marker->execute([$tid,$workflow['agent_id'],'session='.$workflow['session_id'].' probe='.$row['id'].' check='.$key]);
-    $owned = $row['rule_key'] === $rule && $row['metric_key'].':'.$row['instance'] === $rule
+    $owned = ($check['kind']!=='eventlog_services' || (int)$row['seq']===1) && $row['rule_key'] === $rule && $row['metric_key'].':'.$row['instance'] === $rule
         && hash_equals($digest,$row['script_sha256'])
         && $marker->fetchColumn() !== false;
     $now=gmdate('Y-m-d H:i:s');
@@ -172,21 +184,24 @@ function westy_case_recent_repair(PDO $pdo,int $agentId,string $rule,string $exc
          gmdate('Y-m-d H:i:s',time()-604800),gmdate('Y-m-d H:i:s')])->fetchColumn() !== false;
 }
 
-function westy_case_escalate_check(PDO $pdo,array $session,array $workflow,string $reason): void
+function westy_case_escalate_check(PDO $pdo,array $session,array $workflow,string $reason,?string $summary=null): void
 {
     $tid=tenant_require();
     if ((int)$session['tenant_id']!==$tid || (int)$workflow['tenant_id']!==$tid) return;
-    mp_active_tenant_write($pdo,$tid,static function()use($pdo,$tid,$session,$workflow,$reason):void{
+    mp_active_tenant_write($pdo,$tid,static function()use($pdo,$tid,$session,$workflow,$reason,$summary):void{
         $sid=(int)$session['id'];
-        $w=westy_workflow_for_session($pdo,$sid);
+        $w=westy_workflow_for_session($pdo,$sid,true);
         $s=westy_diag_session_get($pdo,$tid,$sid);
         if (!$s || !$w || $w['id']!==$workflow['id'] || $w['remote_state']!=='working' || $w['pending_payload']!==null
             || $s['status']!=='active' || $s['workflow_key']!==$w['id'] || (int)$s['agent_id']!==(int)$w['agent_id']
             || westy_stop_fence($pdo,$s)!==null || !westy_queue_session_can_dispatch($pdo,$sid)
             || !westy_workflow_delivery_binding($pdo,$w)) return;
         if (westy_diag_session_close($pdo,$tid,$sid,'error',null,'escalation:'.$reason)) {
-            $rule=westy_workflow_alert($pdo,(int)$w['alert_id'])['rule_key']??'';
-            westy_workflow_enqueue($pdo,$w,'escalate',westy_case_verdict_sentence($reason,westy_case_verdict_checks(null)[$rule]['kind']??'update_service'));
+            if ($summary===null) {
+                $rule=westy_workflow_alert($pdo,(int)$w['alert_id'])['rule_key']??'';
+                $summary=westy_case_verdict_sentence($reason,westy_case_verdict_checks()[$rule]['kind']??'update_service');
+            }
+            if (!westy_workflow_enqueue($pdo,$w,'escalate',$summary)) throw new RuntimeException('Check handoff changed');
         }
     });
 }
@@ -225,8 +240,9 @@ function westy_case_close_no_action(PDO $pdo,array $session,array $workflow,stri
             AND (w.remote_state='closed_no_action' OR (w.remote_state='working' AND JSON_UNQUOTE(JSON_EXTRACT(w.pending_payload,'$.action'))='close_no_action'))
             AND e.kind='finding' AND e.step_key='close:seen_no_action'
             AND e.occurred_at BETWEEN ? AND ?",[$tid,$w['agent_id'],$rule,gmdate('Y-m-d H:i:s',time()-604800),gmdate('Y-m-d H:i:s')])->fetchColumn();
-        $kind=westy_case_verdict_checks(null)[$rule]['kind'];
-        if ((int)$seen>=($kind==='eventlog_services'?3:4)) {
+        $kind=westy_case_verdict_checks()[$rule]['kind'];
+        $limit=$kind==='eventlog_services'?WESTY_EVENTLOG_HANDOFF_OCCURRENCE:WESTY_UPDATE_SERVICE_HANDOFF_OCCURRENCE;
+        if ((int)$seen+1 >= $limit) {
             westy_case_escalate_check($pdo,$s,$w,'seen_repeated');
             return true;
         }

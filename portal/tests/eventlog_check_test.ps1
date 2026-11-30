@@ -19,7 +19,8 @@ function Get-Service {
             [Exception]::new('Private missing service'), 'NoServiceFoundForGivenName',
             [Management.Automation.ErrorCategory]::ObjectNotFound, $null))
     }
-    [pscustomobject]@{Name=$Name;DisplayName="$prefix $Name";Status='Running';StartType='Manual'}
+    $displayName=if ($mode -eq 'duplicateDisplay' -and $Name -ceq 'Audiosrv') {"$prefix Spooler"} else {"$prefix $Name"}
+    [pscustomobject]@{Name=$Name;DisplayName=$displayName;Status='Running';StartType='Manual'}
 }
 function Get-WinEvent {
     [CmdletBinding()]param($FilterHashtable,$MaxEvents)
@@ -41,7 +42,7 @@ function New-Record($id,$name,$provider='Service Control Manager') {
 $fixture = Join-Path $PSScriptRoot ('.eventlog-'+[guid]::NewGuid()+'.ps1')
 try {
     [IO.File]::WriteAllText($fixture,$body)
-    foreach ($mode in 'empty','listed','mixed','mismatch','missing','limit','over','readFailure','serviceFailure','server') {
+    foreach ($mode in 'empty','listed','mixed','mismatch','missing','limit','over','readFailure','serviceFailure','duplicateDisplay','server') {
         $events = @(New-Record 7000 "$prefix Spooler"; New-Record 7001 "$prefix Audiosrv"
             New-Record 7031 "$prefix WSearch"; New-Record 7034 "$prefix Spooler")
         $counts = @(2,1,1)
@@ -55,7 +56,7 @@ try {
         }
         $out=@(& $fixture 2>&1)
         $exit=$LASTEXITCODE
-        if ($mode -in 'over','readFailure','serviceFailure') {
+        if ($mode -in 'over','readFailure','serviceFailure','duplicateDisplay') {
             if ($exit -ne 1 -or $out.Count -ne 1 -or $out[0] -cne 'The System event log or service state could not be checked.') { throw "$mode failure output" }
             continue
         }

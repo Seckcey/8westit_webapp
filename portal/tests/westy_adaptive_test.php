@@ -40,9 +40,9 @@ $install=westy_adaptive_reduce([$row(1,'assess',$pending)]);
 adaptive_check($install['stage']['updates']===[$driver]&&$install['stage']['timeout_seconds']===3600,'no-KB driver selected by exact update identity and revision');
 adaptive_check(str_contains($install['turn']['probe_script'],'RevisionNumber=')&&!str_contains($install['turn']['probe_script'],'KBArticleIDs'),'installation never substitutes a KB match for driver identity');
 $finding='The reviewed fix checked the computer and changed nothing: the helper was below its threshold.';
-$afterHelper=westy_adaptive_after_helper($install,$finding);
-adaptive_check(!isset($afterHelper['stage']) && !isset($afterHelper['turn']) && $afterHelper['context']===$install['context']
-    && in_array($finding,$afterHelper['instructions'],true),'a verified helper returns the existing scan facts to the planner before another device action');
+$expected=$install;
+$expected['instructions'][]=$finding;
+adaptive_check(westy_adaptive_after_helper($install,$finding)===$expected,'hand-back preserves the entire install plan and adds only the server instruction');
 $later=westy_adaptive_after_helper($install+['reasoning_count'=>1],$finding);
 adaptive_check($later['stage']===$install['stage'] && $later['turn']===$install['turn'],'a later fresh assessment retains ordinary update selection after diagnosis resumed');
 $waiting=['context'=>'','waiting'=>'An update is already running.'];

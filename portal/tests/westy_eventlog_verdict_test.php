@@ -14,8 +14,10 @@ $key='diag_eventlog_system_services';
 $entry=array_column(mp_builtin_script_catalog(),null,'key')[$key];
 event_expect($entry['category']==='diagnostics' && $entry['risk_level']==='low' && !isset($entry['self_heal'])
     && hash_equals(MP_SCRIPT_CATALOG_PINS[$key],hash('sha256',$entry['body'])), 'read-only pinned check');
-event_expect((westy_case_verdict_checks(null)[$rule]??null)===['check'=>$key,'kind'=>$kind]
-    && !isset(westy_case_verdict_checks(null)['eventlog_error_count:Application'])
+event_expect((westy_case_verdict_checks()[$rule]??null)===['check'=>$key,'kind'=>$kind]
+    && westy_case_verdict_checks($kind)===[$rule=>['check'=>$key,'kind'=>$kind]]
+    && array_keys(westy_case_verdict_checks('update_service'))===['svc_running:wuauserv','svc_running:BITS']
+    && !isset(westy_case_verdict_checks()['eventlog_error_count:Application'])
     && westy_repair_recipe($rule)===null, 'one exact check and no event-log recipe');
 $v=['log'=>'System','window_minutes'=>60,'errors'=>1,'listed'=>1,'workstation'=>true];
 foreach (['Spooler','Audiosrv','WSearch'] as $name) {
@@ -70,5 +72,5 @@ event_expect(westy_autonomy_identity($entry['body'])===['key'=>'check:'.$key,'sc
     && westy_autonomy_class($entry['body'])==='C0','reviewed C0 check');
 foreach (['westy','operator','schedule','automation','rollback'] as $owner)
     event_expect(mp_catalog_update_service_owner_allowed($digest,$owner,12)===($owner==='westy')
-        && !mp_catalog_update_service_owner_allowed($digest,$owner,null),'case-only authority');
+        && mp_catalog_update_service_owner_allowed($digest,$owner,null)===($owner==='operator'),'only a human operator or an owned case probe can run the check');
 echo "Event-log parsing, verdicts and output boundaries passed.\n";

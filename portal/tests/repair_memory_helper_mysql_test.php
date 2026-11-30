@@ -194,3 +194,8 @@ check(count($billed)===1 && $billed[0]['kind']==='verify' && $billed[0]['step_ke
     && str_ends_with($billed[0]['milepost_ref'],';service:memory_helper_restart')
     && json_decode($billed[0]['evidence_ref'],true,32,JSON_THROW_ON_ERROR)['service']==='memory_helper_restart'
     && westy_case_log_verify($workflow['id'],$caseLines()) && $jobs()===1,'one hash-chained billing reference for the verified run');
+$reopen=$p->prepare("UPDATE alerts a JOIN agents ag ON ag.id=a.agent_id SET a.status='open',a.resolved_at=NULL
+    WHERE ag.tenant_id=? AND ag.id=? AND a.id=?");
+$reopen->execute([1,$workflow['agent_id'],$workflow['alert_id']]);
+check(westy_repair_reconcile($p,$workflow)['state']==='recurrence' && westy_case_log_sync($p,$workflow)
+    && $services()===$billed && $jobs()===1,'recurrence retains the original verified outcome exactly once');
