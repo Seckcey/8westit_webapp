@@ -3,11 +3,13 @@
 declare(strict_types=1);
 define('WESTY_S3_TEST_BOOTSTRAP',true);
 define('WESTY_S4_TEST_BOOTSTRAP',true);
+// The native bootstrap delivers real workflow events on this same PDO.
+define('WESTY_CASE_LOG_TEST_BOOTSTRAP',true);
 require __DIR__.'/westy_s1_mysql_test.php';
 require_once $root.'/lib/westy_case_verdict.php';
-mp_test_execute_sql_file($p,mp_test_migration('2026-11-20_westy_case_log.sql'));
 mp_test_execute_sql_file($p,mp_test_migration('2026-11-21_recipe_prestate.sql'));
-foreach (['wuauserv','BITS'] as $name) foreach (['healthy','refusal','repeat_three','repeat_four','cleared','managed','invalid','server','reported_server','failed','expired','unknown','repair','review_refused'] as $scenario) {
+check(westy_case_log_available($p),'the queue connection can write the required case finding');
+foreach (['wuauserv','BITS'] as $name) foreach (['healthy','refusal','repeat_three','repeat_four','cleared','managed','invalid','server','reported_server','failed','expired','unknown','final_unknown','repair','review_refused'] as $scenario) {
     unset($GLOBALS['queue_handoff_receiver']);
     $resetS1();
     $rule='svc_running:'.$name;
@@ -66,14 +68,18 @@ foreach (['wuauserv','BITS'] as $name) foreach (['healthy','refusal','repeat_thr
             SELECT ag.id,?,'none',1,UTC_TIMESTAMP() FROM agents ag WHERE ag.tenant_id=? AND ag.id=?
             ON DUPLICATE KEY UPDATE breach_level='none',last_val=1,last_eval_at=UTC_TIMESTAMP()")->execute([$rule,1,3]);
     }
-    if (in_array($scenario,['expired','unknown'],true)) {
-        if ($scenario==='unknown') $system(3,'terminal_progress',$id+['progress'=>array_replace($frame,['state'=>'running','exit_code'=>null])]);
+    $unknown=in_array($scenario,['unknown','final_unknown'],true);
+    if ($scenario==='expired' || $unknown) {
+        if ($unknown) {
+            $progress=array_replace($frame,['state'=>$scenario==='unknown'?'running':'unknown','exit_code'=>null]);
+            $system(3,'terminal_progress',$id+['progress'=>$progress]);
+        }
         $p->beginTransaction();
         desktop_agent($p,1,3);
         tenant_query($p,'UPDATE endpoint_shell_actions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 SECOND WHERE tenant_id=? AND action_id=?',[1,$id['action_id']]);
         $expired=endpoint_shell_expire($p,endpoint_shell_alert_for_job($p,3,(int)$probe['job_id'],true));
         $p->commit();
-        check($expired['state']===($scenario==='unknown'?'unknown':'cancelled'),'real expiry preserves the distinction between a missing start and unknown completion');
+        check($expired['state']===($unknown?'unknown':'cancelled'),'real expiry preserves the distinction between a missing start and unknown completion');
     } else $system(3,'terminal_progress',$id+['progress'=>$frame]);
     $nativeResult=tenant_query($p,'SELECT terminal_progress_json,result_json FROM endpoint_shell_actions WHERE tenant_id=? AND agent_id=? AND job_id=?',
         [1,3,$probe['job_id']])->fetch();
@@ -81,6 +87,27 @@ foreach (['wuauserv','BITS'] as $name) foreach (['healthy','refusal','repeat_thr
     $stored->execute([1,3,$probe['job_id']]);
     check($nativeResult && !str_contains(json_encode($nativeResult),'Private endpoint output') && !str_contains((string)$stored->fetchColumn(),'Private endpoint output'),
         'only closed output survives native ingestion');
+    if ($unknown) {
+        $native=endpoint_shell_alert_for_job($p,3,(int)$probe['job_id']);
+        $saved=endpoint_terminal_progress(json_decode($native['terminal_progress_json'],true,16,JSON_THROW_ON_ERROR));
+        $receiptHash=hash('sha256',json_encode(endpoint_terminal_progress($progress),JSON_THROW_ON_ERROR));
+        $meta=endpoint_terminal_metadata($native);
+        check($saved['stdout']==='MP-CHECK-V1 '.$bytes && $meta['progress_sha256']===$receiptHash
+            && $native['result_hash']===($scenario==='final_unknown'?$receiptHash:null)
+            && westy_queue_unknown_evidence($native),'the retained UNKNOWN frame and the original receipt both verify');
+        $changed=array_replace($native,['terminal_progress_json'=>json_encode(array_replace($saved,['duration_ms'=>11]))]);
+        $meta['progress_sha256']=str_repeat('a',64);
+        check(!westy_queue_unknown_evidence($changed) && !westy_queue_unknown_evidence(array_replace($native,['terminal_json'=>json_encode($meta)]))
+            && !westy_queue_unknown_evidence(array_replace($native,['script_sha256'=>MP_SCRIPT_CATALOG_PINS[MP_UPDATE_SERVICES[$name]['fix']]]))
+            && !westy_queue_unknown_evidence(array_replace($native,['script_sha256'=>null])),
+            'changing the saved frame, its original receipt or the pinned script invalidates UNKNOWN evidence');
+        westy_queue_tick($p);
+        check($session()['status']==='active' && queue_item($q)['status']==='active' && $handoffs===[],
+            'an expired native action still holds its case while the separate execution lease is live');
+        check(tenant_query($p,'UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 SECOND
+            WHERE tenant_id=? AND session_id=? AND agent_id=? AND job_id=? AND expires_at>UTC_TIMESTAMP() AND delivered_at IS NOT NULL AND refused_at IS NULL',
+            [1,$sid,3,$probe['job_id']])->rowCount()===1,'the original delivered execution lease now expires');
+    }
     if ($scenario==='failed') {
         foreach (['terminal_progress_json','result_json'] as $column) {
             $native=json_decode($nativeResult[$column],true,32,JSON_THROW_ON_ERROR);
@@ -148,14 +175,27 @@ foreach (['wuauserv','BITS'] as $name) foreach (['healthy','refusal','repeat_thr
         mp_audit_write($p,1,1,3,'westy_infra_retry','session='.$sid.' kind=provider n=1','',true);
         check(westy_diag_infra_retry_at($p,$sid,3)!==null,'a fresh retry from an earlier planner turn is present');
     }
+    $expectClose=in_array($scenario,['healthy','repeat_three','refusal'],true);
+    if ($expectClose) {
+        $w=$workflow(); $record=westy_case_check_record($p,$w,$rule);
+        check($w['remote_state']==='working' && $w['pending_payload']===null && $session()['status']==='active' && queue_item($q)['status']==='active'
+            && $record && !$record['pending'] && westy_case_verdict($rule,$record['parsed'])===['verdict'=>'seen_no_action','reason'=>'healthy_idle'],
+            "$name/$scenario has a settled healthy check, an active case and an empty outbox before the verdict");
+    }
     westy_queue_tick($p);
-    if (in_array($scenario,['healthy','repeat_three','refusal'],true)) {
-        $pending=json_decode($workflow()['pending_payload'],true,32,JSON_THROW_ON_ERROR);
-        check($session()['status']==='done' && queue_item($q)['status']==='seen' && $pending['action']==='close_no_action'
+    if ($expectClose) {
+        $w=$workflow(); $item=queue_item($q); $s=$session();
+        check(is_string($w['pending_payload']) && !in_array('close_no_action',$events,true),
+            "$name/$scenario must enqueue the close before delivery (session {$s['status']}, item {$item['status']}/{$item['reason']}, remote {$w['remote_state']})");
+        $pending=json_decode($w['pending_payload'],true,32,JSON_THROW_ON_ERROR);
+        check($s['status']==='done' && $item['status']==='seen' && $pending['action']==='close_no_action'
             && $pending['job_id']===(int)$probe['job_id'] && $pending['alert_resolved_at']===null
-            && $pending['evidence_sha256']===hash('sha256',json_encode([$workflow()['id'],1,3,$rule,'MP-CHECK-V1 '.$bytes,
-                westy_case_check_record($p,$workflow(),$rule)['evidence']],JSON_THROW_ON_ERROR))
+            && $pending['evidence_sha256']===hash('sha256',json_encode([$w['id'],1,3,$rule,'MP-CHECK-V1 '.$bytes,
+                westy_case_check_record($p,$w,$rule)['evidence']],JSON_THROW_ON_ERROR))
             && (int)$p->query("SELECT COUNT(*) FROM alerts WHERE id=100 AND status='open'")->fetchColumn()===1,'seen close is atomic and preserves alert');
+        $findings=array_column(westy_case_log_rows($p,$w['id']),null,'step_key');
+        check(($findings['close:seen_no_action']['kind']??null)==='finding' && $findings['close:seen_no_action']['evidence_sha256']===$pending['evidence_sha256'],
+            'the committed finding and the frozen ticket event bind the same evidence');
         $p->prepare('UPDATE westy_diag_sessions SET closed_at=UTC_TIMESTAMP()-INTERVAL 31 MINUTE WHERE tenant_id=1 AND id=?')->execute([$sid]);
         westy_workflow_seen_outbox($p);
         westy_workflow_seen_outbox($p);
@@ -175,6 +215,8 @@ foreach (['wuauserv','BITS'] as $name) foreach (['healthy','refusal','repeat_thr
             'one exact handoff and one matching audited disposition for '.$scenario);
     }
     $rows=westy_case_log_rows($p,$workflow()['id']);
+    if ($unknown) check(queue_item($q)['reason']==='execution_unknown' && count($handoffs)===1 && str_contains($handoffs[0],'UNKNOWN'),
+        'the expired execution goes to a person exactly once with its original UNKNOWN outcome');
     if ($scenario==='failed') check(str_contains(implode(' ',array_column($rows,'summary')),'The service or workstation state could not be read.'),
         'the failed read keeps the script sentence in case history');
     diag_poll_step($p,1,1,$session(),true);

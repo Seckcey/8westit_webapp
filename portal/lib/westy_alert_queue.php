@@ -757,12 +757,21 @@ function westy_queue_unknown_evidence(array $native): bool
         $progress=endpoint_terminal_progress(json_decode($native['terminal_progress_json'],true,16,JSON_THROW_ON_ERROR));
         if($progress['action_id']!==$native['action_id']||!hash_equals($meta['fingerprint'],$progress['fingerprint'])
             ||$progress['exit_code']!==null||!in_array($progress['state'],['running','unknown'],true))return false;
-        $hash=hash('sha256',json_encode($progress,JSON_THROW_ON_ERROR));
+        $retained=json_encode($progress,JSON_THROW_ON_ERROR);
+        $hash=hash('sha256',$retained);
         $recorded=$meta['progress_sha256']??$hash;
         $pruned=($meta['content_expired']??false)===true;
         // Normal retention removes output, preserving the original frame digest.
         // Its absence is never treated as an empty result or a completed process.
-        if($pruned?($progress['stdout']!==''||$progress['stderr']!==''):!hash_equals($recorded,$hash))return false;
+        if ($pruned) {
+            if ($progress['stdout']!=='' || $progress['stderr']!=='') return false;
+        } elseif (isset($meta['filtered_progress_sha256'])) {
+            require_once __DIR__.'/repair_recipes.php';
+            // Only catalog bodies whose output is filtered may use this receipt.
+            $scriptHash=$native['script_sha256']??null;
+            if (!is_string($scriptHash) || westy_update_service_output($scriptHash,'')===null
+                || !hash_equals($meta['filtered_progress_sha256'],endpoint_terminal_filtered_progress_hash($scriptHash,$recorded,$retained))) return false;
+        } elseif (!hash_equals($recorded,$hash)) return false;
         if($progress['state']==='running')return $native['result_hash']===null&&$native['result_json']===null;
         if(!is_string($native['result_hash'])||!hash_equals($recorded,$native['result_hash']))return false;
         if($native['result_json']===null)return $pruned;
