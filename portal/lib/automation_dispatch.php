@@ -28,6 +28,8 @@ function automation_dispatch_candidate_scoped(int $aid, array $al, ?int $session
                 if ($sessionId === null && (mp_catalog_restart_service_name($ctx['script']['catalog_key'] ?? '') !== null
                     || mp_catalog_data_drive_letter($ctx['script']['catalog_key'] ?? '') !== null))
                     return ['ok'=>false,'reason'=>'safety_blocked'];
+                if (!mp_catalog_update_service_owner_allowed(hash('sha256',$ctx['script']['body']),'automation',$sessionId))
+                    return ['ok'=>false,'reason'=>'safety_blocked'];
                 if ($sessionId === null && in_array($ctx['script']['catalog_key'] ?? '', MP_DEVICE_WIDE_HELPERS, true))
                     return ['ok'=>false,'reason'=>'safety_blocked'];
                 if ($sessionId !== null && !westy_repair_authority($pdo,$sessionId,$a,$ctx['script'],$preview,null)) return ['ok'=>false,'reason'=>'safety_blocked'];

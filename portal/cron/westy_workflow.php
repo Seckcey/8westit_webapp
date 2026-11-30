@@ -30,6 +30,7 @@ try {
         if ($queueLock === null) return;
         try {
         (static function () use ($pdo, $tid, &$startFailures, &$heldSessions): void {
+        westy_workflow_seen_outbox($pdo);
         $queue=westy_queue_active($pdo);
         if ($queue) westy_queue_tick($pdo);
         // A queued case keeps its driver. A continuation checks its own current authority.

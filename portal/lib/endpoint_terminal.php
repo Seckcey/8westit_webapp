@@ -31,7 +31,7 @@ function endpoint_terminal_installed(PDO $pdo):bool
 function endpoint_terminal_metadata(array $row):array
 {
     $meta=json_decode((string)($row['terminal_json']??'null'),true,16,JSON_THROW_ON_ERROR);
-    $optional=is_array($meta)?array_intersect_key($meta,array_flip(['content_expired','progress_sha256','refusal_reason','recovery','lease_version','timeout_seconds','delivery','server_identity','start_ms','ownership'])):[];
+    $optional=is_array($meta)?array_intersect_key($meta,array_flip(['content_expired','progress_sha256','filtered_progress_sha256','refusal_reason','recovery','lease_version','timeout_seconds','delivery','server_identity','start_ms','ownership'])):[];
     if(!is_array($meta)||!endpoint_terminal_keys(array_diff_key($meta,$optional),['version','runtime','execution_context','tty','fingerprint','review','authority_kind'])
         ||(array_key_exists('content_expired',$optional)&&!is_bool($optional['content_expired']))
         ||(array_key_exists('start_ms',$optional)&&(!is_int($optional['start_ms'])||$optional['start_ms']<0))
@@ -47,6 +47,8 @@ function endpoint_terminal_metadata(array $row):array
             ||!preg_match('/\A(?:check:[a-z0-9_]{1,64}|plan:[a-f0-9]{64})\z/D',$optional['server_identity'])))
         ||(array_key_exists('refusal_reason',$optional)&&$optional['refusal_reason']!=='connection_expiring')
         ||(array_key_exists('progress_sha256',$optional)&&(!is_string($optional['progress_sha256'])||!preg_match('/\A[a-f0-9]{64}\z/D',$optional['progress_sha256'])))
+        ||(array_key_exists('filtered_progress_sha256',$optional)&&(($meta['authority_kind']??null)!=='staff'||!isset($optional['progress_sha256'])
+            ||!is_string($optional['filtered_progress_sha256'])||!preg_match('/\A[a-f0-9]{64}\z/D',$optional['filtered_progress_sha256'])))
         ||$meta['version']!==2||$meta['runtime']!==ENDPOINT_TERMINAL_RUNTIME||!is_bool($meta['tty'])
         ||!in_array($meta['execution_context'],['user','system'],true)||!is_string($meta['fingerprint'])||!preg_match('/\A[a-f0-9]{64}\z/D',$meta['fingerprint'])
         ||!in_array($meta['authority_kind'],['customer','staff'],true)
@@ -360,6 +362,13 @@ function endpoint_terminal_start_scoped(PDO $pdo,array $row,bool $approved,bool 
     endpoint_shell_event($pdo,$row,'terminal_started',['fingerprint'=>$meta['fingerprint'],'execution_context'=>$meta['execution_context']]);
     return ['ok'=>true,'state'=>'running'];
 }
+
+/** Bind the retained frame to the exact script and its original replay receipt. */
+function endpoint_terminal_filtered_progress_hash(string $scriptHash,string $receiptHash,string $retainedJson):string
+{
+    return hash('sha256',$scriptHash."\n".$receiptHash."\n".$retainedJson);
+}
+
 function endpoint_terminal_exchange(PDO $pdo,array $row,mixed $input):array
 {
     try{$progress=endpoint_terminal_progress($input);}catch(InvalidArgumentException){throw new DesktopRefused('invalid_result',400);}
@@ -389,9 +398,22 @@ function endpoint_terminal_exchange(PDO $pdo,array $row,mixed $input):array
         &&!hash_equals($meta['progress_sha256']??hash('sha256',json_encode($old,JSON_THROW_ON_ERROR)),hash('sha256',$wire)))throw new DesktopRefused('terminal_progress_changed');
     $control=$row['terminal_control_json']===null?null:json_decode($row['terminal_control_json'],true,16,JSON_THROW_ON_ERROR);
     if($progress['input_sequence']>($control['sequence']??0)||($old!==null&&$progress['input_sequence']<$old['input_sequence']))throw new DesktopRefused('terminal_input_owner');
+    require_once __DIR__.'/repair_recipes.php';
+    $typed=westy_update_service_output($row['script_sha256'],$progress['stdout']);
+    if ($typed!==null) {
+        $progress['stdout']=$typed;
+        $progress['stderr']=westy_update_service_output($row['script_sha256'],'',$progress['stderr']);
+    }
     $expired=endpoint_terminal_content_expired($row,$meta);$stored=$progress;
     $owned=$progress['state']!=='running'||$row['state']!=='running'||endpoint_terminal_ownership($pdo,$row,$meta);
     $meta['progress_sha256']=hash('sha256',$wire);
+    unset($meta['filtered_progress_sha256']);
+    if ($typed!==null && $meta['authority_kind']==='staff' && $progress['state']!=='completed') {
+        $retained=json_encode($progress,JSON_THROW_ON_ERROR);
+        if ($retained!==$wire) {
+            $meta['filtered_progress_sha256']=endpoint_terminal_filtered_progress_hash($row['script_sha256'],$meta['progress_sha256'],$retained);
+        }
+    }
     if($expired){$meta['content_expired']=true;$stored['stdout']='';$stored['stderr']='';if($control!==null)$control['chars']='';}
     $row['terminal_progress_json']=json_encode($stored,JSON_THROW_ON_ERROR);$row['terminal_json']=json_encode($meta,JSON_THROW_ON_ERROR);
     tenant_query($pdo,'UPDATE endpoint_shell_actions SET terminal_progress_json=?,terminal_json=?,terminal_control_json=? WHERE tenant_id=? AND action_id=?',

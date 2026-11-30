@@ -25,12 +25,17 @@ zero as proof that the problem was fixed. It adds:
 - a seven-state outcome lifecycle; and
 - a passive verifier that converges outcomes even when the dispatch master switch is off.
 
-The built-in library contains 62 scripts. Fifteen have v2 profiles for low-disk temp cleanup,
+The built-in library contains 68 scripts. Seventeen have v2 profiles for low-disk temp cleanup,
 Print Spooler recovery, Defender signature update, print queue clear, Windows Audio, Windows Search,
-overdue computer restart, component cleanup, Windows helper memory and CPU recovery and Recycle Bin cleanup on drives D: through H:.
-BITS and Windows Update repair scripts remain available for manual, diagnosis-led use, but an idle stopped
-state alone is normal for those Manual/Trigger Start services and is not a self-healing signal. The catalog also
-includes one undo for a failed Spooler repair. There are 46 further entries for manual or scheduled use.
+overdue computer restart, component cleanup, Windows helper memory and CPU recovery, Recycle Bin cleanup on drives D: through H:, and disabled Windows Update and BITS services. Three undo scripts cover Spooler and the two update services.
+
+## Windows Update and Background Intelligent Transfer services
+
+For `svc_running:wuauserv` and `svc_running:BITS`, Westy requests an independently reviewed, read-only check of the named service. A workstation with Manual or Automatic startup and a Running or Stopped service can close its case without a repair. A known server, missing service or unreadable service state goes to a technician. Domain membership or any Windows Update, AU or MDM update policy value protects a Disabled setting. Unreadable management information receives the same protection.
+
+Only a Disabled service on an unmanaged workstation qualifies for the C1 fix. Auto setup imports the reviewed material and creates the exact client automation Off. A separate audited step can enable it. The script records the original state before setting the one service to Manual, starting it and checking its local interface. Windows Update reads its local history count. BITS enumerates local transfer jobs. A failed start or interface check triggers restoration to Disabled.
+
+The `windows_update_repair` service reference requires a delivered zero-exit fix, the captured Disabled pre-state showing the change, and a fresh Running sample after the fix with the original alert resolved. The first qualifying sample establishes recovery. A later idle stop is normal. An unverified change goes through the existing approval-bound undo and technician handoff. Another verified repair on that computer and service within seven days prevents a second dispatch.
 
 ## Windows helper memory recovery
 

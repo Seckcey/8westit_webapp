@@ -16,7 +16,7 @@ check((int)$p->query('SELECT (SELECT COUNT(*) FROM westy_alert_queues)+(SELECT C
 check(westy_queue_installed($p),'actual additive queue schema is detected');
 mp_test_execute_sql_file($p,mp_test_migration('2026-11-17_westy_tenant_sponsors.sql'));
 s1_fixture_sponsor($p);
-if (defined('WESTY_CASE_LOG_RESET_TEST') || defined('WESTY_CASE_LOG_FAILURE_TEST')) {
+if (defined('WESTY_CASE_LOG_TEST_BOOTSTRAP') || defined('WESTY_CASE_LOG_RESET_TEST') || defined('WESTY_CASE_LOG_FAILURE_TEST')) {
     mp_test_execute_sql_file($p,mp_test_migration('2026-11-20_westy_case_log.sql'));
     if (defined('WESTY_CASE_LOG_FAILURE_TEST')) $p->exec("CREATE TRIGGER s5_log_failure BEFORE INSERT ON westy_case_log_entries FOR EACH ROW BEGIN SET @s5_insert_attempts=COALESCE(@s5_insert_attempts,0)+1; SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic log unavailable'; END");
 }

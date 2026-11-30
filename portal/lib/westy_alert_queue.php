@@ -96,7 +96,7 @@ function westy_queue_unknown_completed(PDO $pdo,array $item):bool
         &&$w['customer_id']===$item['customer_id']&&$w['pending_payload']===null
         &&(int)$w['attempts']===0&&$w['last_error']===null&&(int)$w['remote_version']>0&&(int)$w['ticket_id']>0
         &&$w['ticket_url']==='https://safeharbor.8westit.com/ticket.php?id='.$w['ticket_id']
-        &&in_array($w['remote_state'],['needs_human','human_owned','resolved'],true);
+        &&in_array($w['remote_state'],['needs_human','human_owned','resolved','closed_no_action'],true);
 }
 
 /** Call while holding the tenant queue driver lock. A report alone does not settle a session. */
@@ -503,7 +503,7 @@ function westy_queue_service_observation_matches(PDO $pdo,array $item,array $r,a
     $recipe=westy_repair_recipe($item['rule_key']);
     $deviceWide = mp_catalog_device_wide_helper($item['rule_key'], $job['payload']);
     if (($recipe['value_kind'] ?? null) !== 'service' && !mp_catalog_window_restart($item['rule_key'], $job['payload'])
-        && !$deviceWide && !mp_catalog_data_drive_cleanup($item['rule_key'], $job['payload'])) return false;
+        && !mp_catalog_update_service($item['rule_key'], $job['payload']) && !$deviceWide && !mp_catalog_data_drive_cleanup($item['rule_key'], $job['payload'])) return false;
 
     $w=westy_workflow_for_session($pdo,$sid);
     if (!$w || $w['remote_state'] !== 'working' || $w['pending_payload'] !== null
@@ -757,12 +757,21 @@ function westy_queue_unknown_evidence(array $native): bool
         $progress=endpoint_terminal_progress(json_decode($native['terminal_progress_json'],true,16,JSON_THROW_ON_ERROR));
         if($progress['action_id']!==$native['action_id']||!hash_equals($meta['fingerprint'],$progress['fingerprint'])
             ||$progress['exit_code']!==null||!in_array($progress['state'],['running','unknown'],true))return false;
-        $hash=hash('sha256',json_encode($progress,JSON_THROW_ON_ERROR));
+        $retained=json_encode($progress,JSON_THROW_ON_ERROR);
+        $hash=hash('sha256',$retained);
         $recorded=$meta['progress_sha256']??$hash;
         $pruned=($meta['content_expired']??false)===true;
         // Normal retention removes output, preserving the original frame digest.
         // Its absence is never treated as an empty result or a completed process.
-        if($pruned?($progress['stdout']!==''||$progress['stderr']!==''):!hash_equals($recorded,$hash))return false;
+        if ($pruned) {
+            if ($progress['stdout']!=='' || $progress['stderr']!=='') return false;
+        } elseif (isset($meta['filtered_progress_sha256'])) {
+            require_once __DIR__.'/repair_recipes.php';
+            // Only catalog bodies whose output is filtered may use this receipt.
+            $scriptHash=$native['script_sha256']??null;
+            if (!is_string($scriptHash) || westy_update_service_output($scriptHash,'')===null
+                || !hash_equals($meta['filtered_progress_sha256'],endpoint_terminal_filtered_progress_hash($scriptHash,$recorded,$retained))) return false;
+        } elseif (!hash_equals($recorded,$hash)) return false;
         if($progress['state']==='running')return $native['result_hash']===null&&$native['result_json']===null;
         if(!is_string($native['result_hash'])||!hash_equals($recorded,$native['result_hash']))return false;
         if($native['result_json']===null)return $pruned;
@@ -877,7 +886,7 @@ function westy_queue_unknown_handoff(PDO $pdo,array $item): bool
             ||(int)$current['remote_version']!==(int)$w['remote_version']||$current['pending_payload']!==null)return false;
         $jobs=westy_queue_unknown_jobs($pdo,$i);if($jobs===null)return false;
         if($i['reason']!=='execution_unknown'){
-            if(!$jobs||!in_array($current['remote_state'],['working','needs_human','human_owned','resolved'],true))return false;
+            if(!$jobs||!in_array($current['remote_state'],['working','needs_human','human_owned','resolved','closed_no_action'],true))return false;
             westy_diag_session_close($pdo,$tid,$sid,$q['status']==='stopping'?'aborted':'error',null,'escalation:execution_unknown');
             tenant_query($pdo,"UPDATE westy_alert_queue_items SET status='draining',reason='execution_unknown' WHERE tenant_id=? AND id=?",[$tid,$i['id']]);
             mp_audit_write($pdo,$tid,null,(int)$i['agent_id'],'westy_queue_unknown',
@@ -892,14 +901,14 @@ function westy_queue_unknown_handoff(PDO $pdo,array $item): bool
     });
     if(!$ready)return true;
     $w=westy_workflow_deliver($pdo,$sid);
-    if(!$w||$w['pending_payload']!==null||!in_array($w['remote_state'],['needs_human','human_owned','resolved'],true))return true;
+    if(!$w||$w['pending_payload']!==null||!in_array($w['remote_state'],['needs_human','human_owned','resolved','closed_no_action'],true))return true;
     mp_active_tenant_write($pdo,$tid,static function()use($pdo,$candidate,$w,$sid,$tid):void{
         $q=westy_queue_get($pdo,$candidate['item']['queue_id']);$i=westy_queue_item_for_session($pdo,$sid);
         $current=westy_workflow_for_session($pdo,$sid);
         if(!$q||!$i||(int)$q['active_item_id']!==(int)$i['id']||$i['status']!=='draining'||$i['reason']!=='execution_unknown'
             ||!$current||$current['id']!==$w['id']||(int)$current['ticket_id']!==(int)$w['ticket_id']
             ||(int)$current['remote_version']!==(int)$w['remote_version']||$current['pending_payload']!==null
-            ||!in_array($current['remote_state'],['needs_human','human_owned','resolved'],true)||westy_queue_unknown_jobs($pdo,$i)===null)return;
+            ||!in_array($current['remote_state'],['needs_human','human_owned','resolved','closed_no_action'],true)||westy_queue_unknown_jobs($pdo,$i)===null)return;
         westy_queue_finish_item($pdo,$i,'needs_human','execution_unknown');
     });
     return true;
@@ -1030,6 +1039,9 @@ function westy_queue_tick_scoped(PDO $pdo): void
             $s=westy_diag_session_get($pdo,tenant_require(),$sid);
             $w=westy_workflow_reconcile($pdo,$s);
             if (!$adaptiveUnknown&&westy_queue_unsettled($pdo,$item)) return;
+            if ($w && $w['pending_payload']===null && $w['remote_state']==='closed_no_action') {
+                westy_queue_finish_item($pdo,$item,'seen','seen'); return;
+            }
             if ($w && $w['pending_payload']===null && $w['remote_state']==='resolved') {
                 westy_queue_finish_item($pdo,$item,'verified','verified'); return;
             }
@@ -1053,11 +1065,18 @@ function westy_queue_tick_scoped(PDO $pdo): void
                 return;
             }
             $agent=diag_load_agent($pdo,tenant_require(),(int)$item['agent_id']);
+            $terminalOffline=$agent && endpoint_terminal_alert_target($pdo,$agent) && !endpoint_terminal_alert_presence($pdo,(int)$item['agent_id']);
+            require_once __DIR__.'/westy_case_verdict.php';
+            if ($agent && $w && isset(westy_case_verdict_checks()[$item['rule_key']])
+                && (mp_os_name_is_server((string)$agent['os_name']) || ($terminalOffline && westy_case_check_can_finish_offline($pdo,$w,$item['rule_key'])))) {
+                diag_poll_step($pdo,tenant_require(),(int)$q['user_id'],$s,true);
+                return;
+            }
             if(westy_queue_is_automatic($pdo,$q['id'])&&westy_diag_probe_count($pdo,$sid)===0
                 &&(!$agent||!westy_adaptive_intake_ready($pdo,$agent))){
                 westy_queue_park($pdo,$item,'terminal_offline');return;
             }
-            if($agent&&endpoint_terminal_alert_target($pdo,$agent)&&!endpoint_terminal_alert_presence($pdo,(int)$item['agent_id'])){
+            if ($terminalOffline) {
                 westy_queue_park($pdo,$item,'terminal_offline');return;
             }
             diag_poll_step($pdo,tenant_require(),(int)$q['user_id'],$s,true);

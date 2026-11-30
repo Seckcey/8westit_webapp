@@ -1,7 +1,11 @@
 <?php
 /** Execute the real driver against isolated provider/transport fixtures; no application config or network. */
 declare(strict_types=1);
-function westy_repair_step(PDO $pdo, array $session): bool { return false; }
+function westy_repair_current_attempt(PDO $pdo,array $workflow):?array { return $GLOBALS['fixture']['attempt']??null; }
+function westy_repair_step(PDO $pdo, array $session): bool {
+    $GLOBALS['fixture']['repair_calls']=($GLOBALS['fixture']['repair_calls']??0)+1;
+    return isset($GLOBALS['fixture']['attempt']);
+}
 function westy_queue_item_for_session(PDO $pdo,int $sid): ?array {
     return !empty($GLOBALS['fixture']['automatic_queue'])?['queue_id'=>'fixture','session_id'=>$sid,'status'=>'active','rule_key'=>'cpu']:null;
 }
@@ -9,7 +13,9 @@ function westy_queue_is_automatic(PDO $pdo,string $id):bool{return $id==='fixtur
 function westy_queue_get(PDO $pdo,string $id):array{return ['id'=>$id,'tenant_id'=>7,'user_id'=>9];}
 function westy_policy_installed(PDO $pdo):bool{return false;}
 function ai_staff_installed(PDO $pdo):bool{return false;}
-function westy_queue_session_can_dispatch(PDO $pdo,int $sid): bool { return true; }
+function westy_queue_session_can_dispatch(PDO $pdo,int $sid,bool $selected=true,bool $undo=false): bool {
+    return $undo || empty($GLOBALS['fixture']['alert_cleared']);
+}
 function westy_adaptive_has_stages(PDO $pdo,int $sid):bool{return false;} // Historical pre-v3 fixture.
 // Policy persistence/revocation is exercised by the real MySQL suite; this
 // transport/provider fixture models the pre-policy permission boundary.
@@ -30,6 +36,8 @@ copy(__DIR__.'/../lib/westy_autonomy.php',$root.'/westy_autonomy.php');
 copy(__DIR__.'/../lib/westy_routes.php',$root.'/westy_routes.php');
 copy(__DIR__.'/../lib/westy_sponsor.php',$root.'/westy_sponsor.php');
 copy(__DIR__.'/../lib/westy_stop.php',$root.'/westy_stop.php');
+foreach (['westy_case_verdict.php','repair_recipes.php','script_catalog.php'] as $file) copy(__DIR__.'/../lib/'.$file,$root.'/'.$file);
+require_once __DIR__.'/../lib/capabilities.php';
 // This historical fixture has no AI staff registry (its PDO is a stand-in), so the registry seams are
 // the not-installed no-ops. The real registry runs in ai_staff_test.php and ai_staff_mysql_test.php.
 file_put_contents($root.'/ai_staff.php','<?php');
@@ -145,7 +153,15 @@ function ai_provider_complete(string $prompt, string $turn, array $schema, array
     return ['ok'=>true,'data'=>['hypothesis'=>$fixture['hypothesis']??'Synthetic investigation','explanation'=>'Synthetic expected impact and reversal',
         'probe_script'=>$fixture['script'],'done'=>$fixture['done'],'report'=>$fixture['done'] ? 'Synthetic report' : null]];
 }
-function westy_workflow_for_session(PDO $pdo, int $sid): ?array { return ($GLOBALS['fixture']['unattended']??true)?['id'=>'synthetic-workflow']:null; }
+function westy_workflow_for_session(PDO $pdo, int $sid): ?array {
+    if (!($GLOBALS['fixture']['unattended']??true)) return null;
+    $workflow=['id'=>'synthetic-workflow'];
+    if (isset($GLOBALS['fixture']['alert_rule'])) $workflow+=['alert_id'=>101,'tenant_id'=>7];
+    return $workflow;
+}
+function westy_workflow_alert(PDO $pdo,int $id): ?array {
+    return $id===101 ? ['rule_key'=>$GLOBALS['fixture']['alert_rule']] : null;
+}
 function westy_case_recall(PDO $pdo, array $session): array { return ['cases'=>[],'context'=>'Synthetic historical outcomes (not permission)']; }
 function westy_workflow_can_work(PDO $pdo, int $sid): bool {
     global $fixture;
@@ -207,10 +223,15 @@ function driver_run(array $overrides=[]): array {
     $s1SponsorPdo->exec('UPDATE westy_diag_sessions SET workflow_key='.($fixture['unattended']?"'fixture'":'NULL'));
     s1_fixture_sponsor($s1SponsorPdo,9);
     $fixture['error']=diag_advance(!empty($fixture['automatic_queue'])?$s1SponsorPdo:db(),7,9,
-        ['id'=>10,'tenant_id'=>7,'user_id'=>9,'agent_id'=>71,'problem'=>'Synthetic alert'],['id'=>71],null);
+        ['id'=>10,'tenant_id'=>7,'user_id'=>9,'agent_id'=>71,'status'=>$fixture['state'],'problem'=>'Synthetic alert'],['id'=>71,'os_name'=>'Windows 11'],null);
     return $fixture;
 }
 $result=driver_run();
+foreach (['wuauserv','BITS'] as $name) {
+    $undo=driver_run(['alert_rule'=>'svc_running:'.$name,'alert_cleared'=>true,'attempt'=>['state'=>'undoing','rollback_state'=>'pending']]);
+    driver_check(($undo['repair_calls']??0)===1 && $undo['provider_calls']===0 && $undo['dispatches']===[],
+        "a pending $name undo goes to the repair controller after the alert clears");
+}
 function mp_westy_failure_scrub_detail(string $detail):string{return 'scrubbed fixture detail';}
 foreach([['ok'=>false,'error'=>'synthetic outage'],['ok'=>true,'data'=>null]] as $reply){
     $attended=driver_run(['unattended'=>false,'terminal'=>true,'provider_reply'=>$reply]);
@@ -219,6 +240,14 @@ foreach([['ok'=>false,'error'=>'synthetic outage'],['ok'=>true,'data'=>null]] as
 }
 driver_check(westy_workflow_escalation_valid('escalation:provider_failed'),'provider failure is an allowed local escalation cause');
 $auto=['automatic_queue'=>true,'terminal'=>true,'done'=>true];
+$s1SponsorPdo->prepare('INSERT INTO audit_log(tenant_id,agent_id,action,detail) VALUES(?,?,?,?)')
+    ->execute([7,71,'westy_infra_retry','session=10 kind=provider n=1']);
+foreach (['svc_running:wuauserv'=>'done','svc_running:BITS'=>'error'] as $rule=>$state) {
+    $ended=driver_run($auto+['alert_rule'=>$rule,'state'=>$state]);
+    driver_check($ended['error']===null && $ended['state']===$state && $ended['provider_calls']===0
+        && !$ended['proposals'] && !$ended['dispatches'] && !$ended['closes'],
+        'a completed service disposition ignores a fresh provider retry for '.$rule);
+}
 foreach(['success','second_failure','repeat_provider','stop','unavailable','planner_hold','reviewer_hold','reviewer_refusal'] as $retry){
     $s1SponsorPdo->exec("DELETE FROM audit_log WHERE action='westy_infra_retry';UPDATE westy_automatic_intake SET stopped=0");
     $bad=['provider_reply'=>['ok'=>false,'error'=>'synthetic outage']];

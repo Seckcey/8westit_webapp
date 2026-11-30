@@ -28,6 +28,20 @@ function westy_repair_helper_target(PDO $pdo, array $alert, string $rule): bool
     return $os !== false && !mp_os_name_is_server((string)$os);
 }
 
+/** Recheck the computer and the independently issued probe at setup, reservation and delivery. */
+function westy_repair_update_target(PDO $pdo,array $workflow,string $rule): bool
+{
+    require_once __DIR__.'/westy_case_verdict.php';
+    if (!westy_policy_allows($pdo,'low_risk_actions')) return false;
+    $os=$pdo->prepare('SELECT os_name FROM agents WHERE tenant_id=? AND id=? AND is_archived=0');
+    $os->execute([tenant_require(),$workflow['agent_id']]);
+    $caption=$os->fetchColumn();
+    if ($caption===false || mp_os_name_is_server((string)$caption)) return false;
+    $record=westy_case_check_record($pdo,$workflow,$rule);
+    return $record!==null && westy_case_verdict($rule,$record['parsed'])['verdict']==='repair'
+        && !westy_case_recent_repair($pdo,(int)$workflow['agent_id'],$rule);
+}
+
 /** Resolve an exact reviewed recipe and its immutable script only on the server. */
 function westy_repair_authority(PDO $pdo, int $sid, array $automation, array $script, bool $proposal=false, ?int $jobId=null, ?int $printDeliveryAt=null): bool
 {
@@ -51,6 +65,12 @@ function westy_repair_authority(PDO $pdo, int $sid, array $automation, array $sc
         || (int)$al['agent_id']!==(int)$s['agent_id']) return false;
     $recipe=westy_repair_recipe((string)$al['rule_key']);
     if(!$recipe)return false;
+    if ($recipe['value_kind']==='service_startable') {
+        $contract=mp_catalog_self_heal_contract($automation,$script);
+        if (!$contract['ok'] || $contract['mode']!=='v2' || $automation['match_rule']!==$al['rule_key']
+            || !mp_catalog_update_service($al['rule_key'],(string)$script['body'])
+            || !westy_repair_update_target($pdo,$w,$al['rule_key'])) return false;
+    }
     $deviceWide = isset(MP_DEVICE_WIDE_HELPERS[$al['rule_key']]);
     if ($deviceWide) {
         $contract = mp_catalog_self_heal_contract($automation, $script, $pdo);
@@ -255,8 +275,13 @@ function westy_repair_step(PDO $pdo, array $session,?array $firstChoice=null,boo
     if (!$w) return false;
     if ($old) { westy_repair_reconcile($pdo,$w); $outcome='existing_attempt'; return true; }
     if ($session['status']!=='active') { $outcome='refused:session_closed'; return false; }
+    $al=westy_workflow_alert($pdo,(int)$w['alert_id']);
+    $rule=$al['rule_key']??'';
+    if ((westy_repair_recipe($rule)['value_kind']??null)==='service_startable' && !westy_repair_update_target($pdo,$w,$rule)) {
+        $outcome='refused:safety_blocked';
+        return false;
+    }
     if($firstChoice!==null){
-        $al=westy_workflow_alert($pdo,(int)$w['alert_id']);
         if(!$al||!westy_queue_item_for_session($pdo,(int)$session['id']))return true;
         $preview=automation_dispatch_candidate($firstChoice['automation_id'],$al,(int)$session['id'],true);
         if(empty($preview['ok'])){$outcome='refused:'.($preview['reason']??'safety_blocked');return true;}
@@ -281,6 +306,8 @@ function westy_repair_step(PDO $pdo, array $session,?array $firstChoice=null,boo
 /** Monitoring samples must span the complete window with no gap exceeding the recipe's limit. */
 function westy_repair_recovery(array $r, array $e, int $now): array
 {
+    if ((westy_repair_recipe($e['rule_key']??'')['value_kind']??null)==='service_startable')
+        return westy_update_service_recovery($r,$e,$now);
     $out=['state'=>$r['state'],'reason'=>$r['reason'],'healthy_since'=>$r['healthy_since'],'last_evidence_at'=>$r['last_evidence_at'],'verified_at'=>$r['verified_at']];
     if (in_array($r['state'],['failed','recurrence','undoing'],true)) return $out;
     if (($e['lineage_valid']??false)!==true) { $out['state']='failed'; $out['reason']='lineage_changed'; return $out; }
@@ -458,7 +485,8 @@ function westy_repair_poll_rollback(PDO $pdo,array $w,array $r): array
     if (in_array($job['status'],['done','error'],true)) {
         if ($job['delivered_at']===null) return westy_repair_finish_rollback($pdo,$w,$r,'unavailable','lineage_changed');
         $success=$job['status']==='done' && (string)$job['exit_code']==='0';
-        return westy_repair_finish_rollback($pdo,$w,$r,$success?'done':'failed',$success?'undo_done':'undo_failed');
+        $restoredStartup=$success && (westy_repair_recipe(westy_workflow_alert($pdo,(int)$w['alert_id'])['rule_key']??'')['value_kind']??null)==='service_startable';
+        return westy_repair_finish_rollback($pdo,$w,$r,$success?'done':'failed',$success?($restoredStartup?'startup_restored':'undo_done'):'undo_failed');
     }
     if ((int)$job['timed_out']===1)
         return westy_repair_finish_rollback($pdo,$w,$r,'unavailable',$handed?'undo_no_result':'not_started_in_time');
@@ -519,7 +547,10 @@ function westy_repair_dispatch_rollback(PDO $pdo,array $w,int $run): void
 function westy_repair_escalate(PDO $pdo,array $w,string $note): void
 {
     if ($w['remote_state']!=='working' || $w['pending_payload']!==null) return;
-    westy_workflow_enqueue($pdo,$w,'escalate','The repair did not produce verified sustained recovery. Frankie must review the saved attempt.'.$note);
+    $recipe=westy_repair_recipe(westy_workflow_alert($pdo,(int)$w['alert_id'])['rule_key']??'');
+    $summary=($recipe['value_kind']??null)==='service_startable'?'The service repair was not verified. A technician must review the saved attempt.'
+        :'The repair did not produce verified sustained recovery. Frankie must review the saved attempt.';
+    westy_workflow_enqueue($pdo,$w,'escalate',$summary.$note);
 }
 
 /** Each first decision and its records share a savepoint under the attempt lock.
@@ -636,11 +667,26 @@ function westy_repair_evidence(PDO $pdo,array $w,array $r): array
     return $e;
 }
 
-function westy_repair_reconcile(PDO $pdo, array $w): ?array
+function westy_repair_resolution(array $r,array $next,array $e,bool $startable): array
 {
+    $proof=['job_id'=>(int)$e['job_id'],'job_completed_at'=>gmdate('Y-m-d\TH:i:s\Z',strtotime($e['finished_at'].' UTC')),
+        'alert_resolved_at'=>gmdate('Y-m-d\TH:i:s\Z',strtotime($e['resolved_at'].' UTC')),'verification_method'=>'agent_job_and_alert_recovery'];
+    // Older recipes keep their existing proof. The startup repair also attests its captured change.
+    $recoveryAttempt=array_diff_key($r,array_flip(['prestate_state','prestate_json','prestate_sha256','rollback_state','rollback_reason','rollback_job_id']));
+    if ($startable) $recoveryAttempt['prestate_sha256']=$r['prestate_sha256'];
+    $proof['evidence_sha256']=hash('sha256',json_encode([$recoveryAttempt,$next,$e],JSON_THROW_ON_ERROR));
+    $title=westy_repair_recipe((string)$e['rule_key'])['title'];
+    $summary=$startable?$title.' completed. The service reached Running, its local interface answered, and monitoring confirmed the alert cleared.'
+        :$title.' completed. Fresh monitoring of the original symptom remained healthy for the full recovery window.';
+    return [$summary,$proof];
+}
+
+function westy_repair_reconcile(PDO $pdo, array $w, ?callable $clock=null): ?array
+{
+    $clock??='time';
     $callerTransaction = $pdo->inTransaction();
     $previousState = null;
-    $result = mp_active_tenant_write($pdo,tenant_require(),static function(PDO $pdo) use($w,&$previousState): ?array {
+    $result = mp_active_tenant_write($pdo,tenant_require(),static function(PDO $pdo) use($w,&$previousState,$clock): ?array {
         $r=westy_repair_current_attempt($pdo,$w,true);
         if (!$r) return null;
         $previousState = $r['state'];
@@ -654,7 +700,25 @@ function westy_repair_reconcile(PDO $pdo, array $w): ?array
         $sampleQuery=$pdo->prepare('SELECT observed_at,healthy FROM repair_observations WHERE generation=? AND observed_at>? ORDER BY observed_at');
         $sampleQuery->execute([$e['generation']??0,$r['verified_at']??($e['finished_at']??gmdate('Y-m-d H:i:s'))]);
         $e['samples']=$sampleQuery->fetchAll(PDO::FETCH_ASSOC);
-        $next=westy_repair_recovery($r,$e,time());
+        $startable=(westy_repair_recipe($e['rule_key']??'')['value_kind']??null)==='service_startable';
+        if ($startable) {
+            $alert=westy_workflow_alert($pdo,(int)$w['alert_id']);
+            $s=westy_diag_session_get($pdo,tenant_require(),(int)$w['session_id']);
+            $e+=['started_at'=>$s['created_at']??null,'tenant_id'=>tenant_require(),'agent_id'=>$w['agent_id'],
+                'alert_id'=>$w['alert_id'],'script_sha256'=>$r['script_sha256'],'metric_key'=>$alert['metric_key']??null];
+            if ($r['prestate_state']===null && in_array($e['job_status'],['done','error','expired'],true)) {
+                westy_repair_record_facts($pdo,$w,$r,$e,'observing');
+                $r=westy_repair_current_attempt($pdo,$w,true);
+            }
+        }
+        $next=westy_repair_recovery($r,$e,$clock());
+        if ($startable && $next['state']==='verified' && $r['state']!=='verified') {
+            // Authority refreshes may deliver a pending handoff. Leave its frozen event for its own driver.
+            $owner=tenant_query($pdo,'SELECT remote_state,pending_payload FROM westy_alert_workflows
+                WHERE tenant_id=? AND id=? AND session_id=? AND agent_id=? FOR UPDATE',
+                [tenant_require(),$w['id'],$w['session_id'],$w['agent_id']])->fetch(PDO::FETCH_ASSOC);
+            if (!$owner || $owner['remote_state']!=='working' || $owner['pending_payload']!==null) return array_intersect_key($r,$next);
+        }
         if (!in_array($r['state'],['verified','recurrence','failed'],true)) {
             $receipt=tenant_query($pdo,'SELECT * FROM repair_executions WHERE job_id=? AND tenant_id=? FOR UPDATE',[$e['job_id']??0,tenant_require()])->fetch(PDO::FETCH_ASSOC);
             $agentQuery=$pdo->prepare('SELECT * FROM agents WHERE id=? AND tenant_id=? AND is_archived=0 FOR UPDATE');
@@ -673,6 +737,7 @@ function westy_repair_reconcile(PDO $pdo, array $w): ?array
             if ($e['lineage_valid'] && $e['alert_status']==='resolved' && $e['job_status']==='done'
                 && ((westy_repair_recipe($e['rule_key'])['value_kind']??null)==='service'
                     || ($job && (mp_catalog_window_restart($e['rule_key'], $job['payload'])
+                        || mp_catalog_update_service($e['rule_key'], $job['payload'])
                         || mp_catalog_device_wide_helper($e['rule_key'], $job['payload'])
                         || mp_catalog_data_drive_cleanup($e['rule_key'], $job['payload']))))
                 && westy_queue_item_for_session($pdo,(int)$w['session_id'])!==null) {
@@ -684,27 +749,46 @@ function westy_repair_reconcile(PDO $pdo, array $w): ?array
             }
         }
         $w=westy_workflow_for_session($pdo,(int)$w['session_id']);
-        tenant_query($pdo,'UPDATE westy_repair_attempts SET state=?,reason=?,healthy_since=?,last_evidence_at=?,verified_at=? WHERE workflow_id=? AND tenant_id=? AND automation_run_id=?',
-            [$next['state'],$next['reason'],$next['healthy_since'],$next['last_evidence_at'],$next['verified_at'],$w['id'],tenant_require(),$r['automation_run_id']]);
+        $resolve=null;
+        if ($startable && $next['state']==='verified' && $r['state']!=='verified') {
+            // A live ownership check can outlast monitoring freshness. Recheck before freezing the proof.
+            $next=westy_repair_recovery($r,$e,$clock());
+            if ($next['state']!=='verified') return array_intersect_key($r,$next);
+            [$summary,$proof]=westy_repair_resolution($r,$next,$e,true);
+            $resolve=westy_workflow_payload($w,'resolve',$summary,$proof);
+            $body=json_encode($resolve,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
+            // One InnoDB statement guards the version and empty outbox and changes both rows, even inside a caller's transaction.
+            $saved=tenant_query($pdo,"UPDATE westy_repair_attempts r JOIN westy_alert_workflows w ON w.tenant_id=r.tenant_id AND w.id=r.workflow_id
+                SET r.state='verified',r.reason=?,r.healthy_since=?,r.last_evidence_at=?,r.verified_at=?,
+                    w.pending_payload=?,w.attempts=0,w.next_attempt_at=UTC_TIMESTAMP(),w.updated_at=UTC_TIMESTAMP()
+                WHERE r.tenant_id=? AND r.workflow_id=? AND r.automation_run_id=? AND r.state=? AND r.verified_at IS NULL
+                    AND w.session_id=? AND w.agent_id=? AND w.remote_version=? AND w.remote_state='working' AND w.pending_payload IS NULL",
+                [$next['reason'],$next['healthy_since'],$next['last_evidence_at'],$next['verified_at'],$body,tenant_require(),$w['id'],
+                    $r['automation_run_id'],$r['state'],$w['session_id'],$w['agent_id'],$resolve['expected_version']]);
+            if ($saved->rowCount()===0) return array_intersect_key($r,$next);
+        } else {
+            tenant_query($pdo,'UPDATE westy_repair_attempts SET state=?,reason=?,healthy_since=?,last_evidence_at=?,verified_at=? WHERE workflow_id=? AND tenant_id=? AND automation_run_id=?',
+                [$next['state'],$next['reason'],$next['healthy_since'],$next['last_evidence_at'],$next['verified_at'],$w['id'],tenant_require(),$r['automation_run_id']]);
+        }
         $facts=westy_repair_record_facts($pdo,$w,$r,$e,$next['state'],(string)$next['reason']);
         if ($facts['undoing']) $next['state']='undoing';
         $escalationNote=$facts['note'];
         if (in_array($next['state'],['verified','failed','recurrence'],true)) {
             westy_diag_session_close($pdo,tenant_require(),(int)$w['session_id'],
                 $next['state']==='verified'?'done':'error',
-                $next['state']==='verified'?'Approved repair completed with sustained monitoring of the original symptom.':null);
+                $next['state']==='verified'?($startable?'The service started, its local interface answered, and monitoring confirmed recovery.':'Approved repair completed with sustained monitoring of the original symptom.'):null);
         }
         // rollback_pending already records entry to undoing in the decision savepoint.
         if ($next['state']!==$r['state'] && $next['state']!=='undoing') westy_repair_event($pdo,$w,$next['state'],$next['reason']);
-        if (in_array($next['state'],['verified','failed','recurrence'],true) && $w['remote_state']==='working' && $w['pending_payload']===null) {
+        if ($resolve!==null) {
+            westy_workflow_log($pdo,'sync',$w);
+            westy_workflow_log($pdo,'event',$w,$resolve);
+        } elseif (in_array($next['state'],['verified','failed','recurrence'],true) && $w['remote_state']==='working' && $w['pending_payload']===null) {
             if ($next['state']==='verified') {
-                $proof=['job_id'=>(int)$e['job_id'],'job_completed_at'=>gmdate('Y-m-d\TH:i:s\Z',strtotime($e['finished_at'].' UTC')),
-                    'alert_resolved_at'=>gmdate('Y-m-d\TH:i:s\Z',strtotime($e['resolved_at'].' UTC')),'verification_method'=>'agent_job_and_alert_recovery'];
-                // The proof covers the same material whether or not the pre-state columns are installed.
-                $recoveryAttempt=array_diff_key($r,array_flip(['prestate_state','prestate_json','prestate_sha256','rollback_state','rollback_reason','rollback_job_id']));
-                $proof['evidence_sha256']=hash('sha256',json_encode([$recoveryAttempt,$next,$e],JSON_THROW_ON_ERROR));
-                $title=westy_repair_recipe((string)$e['rule_key'])['title'];
-                westy_workflow_enqueue($pdo,$w,'resolve',$title.' completed. Fresh monitoring of the original symptom remained healthy for the full recovery window.',$proof);
+                if (!$startable) {
+                    [$summary,$proof]=westy_repair_resolution($r,$next,$e,false);
+                    westy_workflow_enqueue($pdo,$w,'resolve',$summary,$proof);
+                }
             } else {
                 require_once __DIR__.'/westy_hardware.php';
                 if (!empty($r['rollback_job_id']) || !mp_hw_session_conclusion($pdo,['id'=>(int)$w['session_id']]))
@@ -785,18 +869,29 @@ function westy_repair_rollback_outcomes(PDO $pdo): void
     }));
 }
 
-/** Passive recurrence reconciliation continues after the case is closed; it never queues device work. */
-function westy_repair_recurrences(PDO $pdo): void
+/** Exclude on-demand services before the batch limit so their idle stops cannot crowd out other repairs. */
+function westy_repair_recurrence_candidates(PDO $pdo): array
 {
-    if (!repair_execution_required($pdo)) return;
-    $rows=tenant_query($pdo,"SELECT DISTINCT w.* FROM westy_repair_attempts r
+    if (!repair_execution_required($pdo)) return [];
+    $rules=mp_catalog_update_service_rules();
+    $marks=implode(',',array_fill(0,count($rules),'?'));
+    $exclude=$rules?" AND (a.id IS NULL OR BINARY a.rule_key NOT IN ($marks))":'';
+    $tid=tenant_require();
+    return tenant_query($pdo,"SELECT DISTINCT w.* FROM westy_repair_attempts r
         JOIN westy_alert_workflows w ON w.id=r.workflow_id AND w.tenant_id=r.tenant_id
         JOIN automation_runs ar ON ar.id=r.automation_run_id
         JOIN repair_executions ex ON ex.job_id=ar.job_id AND ex.tenant_id=r.tenant_id
         JOIN repair_observations o ON o.generation=ex.generation AND o.observed_at>r.verified_at AND o.healthy=0
-        WHERE r.tenant_id=? AND w.tenant_id=? AND ex.tenant_id=? AND r.state='verified' ORDER BY w.updated_at LIMIT 50",
-        [tenant_require(),tenant_require(),tenant_require()])->fetchAll(PDO::FETCH_ASSOC);
-    foreach($rows as $w) westy_repair_reconcile($pdo,$w);
+        LEFT JOIN alerts a ON a.id=w.alert_id AND a.agent_id=w.agent_id
+        WHERE r.tenant_id=? AND w.tenant_id=? AND ex.tenant_id=?".$exclude."
+          AND r.state='verified' ORDER BY w.updated_at LIMIT 50",
+        [$tid,$tid,$tid,...$rules])->fetchAll(PDO::FETCH_ASSOC);
+}
+
+/** Passive recurrence reconciliation continues after the case is closed; it never queues device work. */
+function westy_repair_recurrences(PDO $pdo): void
+{
+    foreach(westy_repair_recurrence_candidates($pdo) as $w) westy_repair_reconcile($pdo,$w);
 }
 
 /** Historical outcomes can inform a suggestion, never an approval or execution gate. */

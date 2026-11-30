@@ -229,6 +229,13 @@ function westy_autonomy_identity(string $script,?array $stage=null):?array
         }
         return hash_equals($built,$script)?['key'=>'adaptive:'.$name,'script'=>$built,'class'=>$class]:null;
     }
+    if (str_contains($script,'MP-CHECK-V1 ')) {
+        require_once __DIR__.'/script_catalog.php';
+        foreach (MP_UPDATE_SERVICES as $name=>$entry) {
+            $built=mp_catalog_update_service_body($name,'check');
+            if (hash_equals($built,$script)) return ['key'=>'check:'.$entry['check'],'script'=>$built,'class'=>'read_only'];
+        }
+    }
     foreach(westy_workflow_checks() as $key=>$built)
         if(hash_equals($built,$script))return ['key'=>'check:'.$key,'script'=>$built,'class'=>'read_only'];
     $plan=endpoint_shell_script_plan($script);

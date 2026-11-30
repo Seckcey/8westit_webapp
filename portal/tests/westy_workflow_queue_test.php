@@ -130,6 +130,7 @@ CREATE TABLE agents(id INTEGER PRIMARY KEY,tenant_id INTEGER,client_id INTEGER,i
 CREATE TABLE alerts(id INTEGER PRIMARY KEY,agent_id INTEGER,status TEXT);
 CREATE TABLE westy_diag_sessions(id INTEGER PRIMARY KEY,tenant_id INTEGER,user_id INTEGER,agent_id INTEGER,workflow_key TEXT,status TEXT,created_at TEXT,closed_at TEXT,polls INTEGER DEFAULT 0);
 CREATE TABLE westy_alert_workflows(id TEXT PRIMARY KEY,tenant_id INTEGER,agent_id INTEGER,alert_id INTEGER,session_id INTEGER,tenant_slug TEXT,customer_id TEXT,remote_state TEXT,remote_version INTEGER DEFAULT 1,pending_payload TEXT,attempts INTEGER DEFAULT 0,last_error TEXT,next_attempt_at TEXT,updated_at TEXT,ticket_id INTEGER,ticket_url TEXT);
+CREATE TABLE audit_log(id INTEGER PRIMARY KEY,tenant_id INTEGER,agent_id INTEGER,action TEXT,detail TEXT);
 CREATE TABLE active_locks(scope TEXT PRIMARY KEY);
 CREATE TABLE queue_events(id INTEGER PRIMARY KEY,kind TEXT,scope TEXT);
 INSERT INTO tenants VALUES(1,'fixture','active');

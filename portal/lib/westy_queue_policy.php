@@ -39,6 +39,7 @@ function westy_queue_reason(string $code): string
         'skipping' => 'Skipping after already delivered work finishes.',
         'stopped' => 'Stopped. No further alerts will start.',
         'skipped' => 'Skipped by a support technician.',
+        'seen' => 'The read-only check finished. No repair was needed.',
         'verified' => 'Fresh monitoring verified recovery of the original alert.',
         'needs_human' => 'A technician needs to continue this item. The saved evidence is available.',
         'execution_unknown' => 'A command outcome was unknown. A technician needs to review this case and the saved command history.',
@@ -91,6 +92,9 @@ function westy_queue_impact(string $kind, string $rule): string
             if ($rule === "disk_pct:$letter:" || $rule === "disk_free_gb:$letter:") {
                 return 'Permanently removes Recycle Bin items that were deleted more than 30 days ago on this drive. They cannot be restored.';
             }
+        }
+        foreach (MP_UPDATE_SERVICES as $name=>$entry) {
+            if ($rule==='svc_running:'.$name) return 'Sets the disabled '.$entry['label'].' service to Manual, starts it, and checks its local interface. If recovery cannot be verified, the reviewed undo restores Disabled.';
         }
         foreach (MP_RESTART_SERVICES as $name=>$entry) {
             if ($rule === 'svc_running:'.$name) {

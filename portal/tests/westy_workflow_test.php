@@ -20,6 +20,11 @@ register_shutdown_function(static function () use ($tmp,$fixtureLibs): void {
 /* The pure policy was loaded above; copy has identical declarations and is marked included. */
 unlink($tmp.'/lib/westy_workflow_policy.php'); file_put_contents($tmp.'/lib/westy_workflow_policy.php','<?php');
 file_put_contents($tmp.'/lib/endpoint_shell_policy.php','<?php'); // Already loaded with the pure policy above.
+// Replace only the fixed HTTPS exchange in the isolated copy. Exercise send's actual HTTP mapping and deliver's outbox.
+$transport=file_get_contents($tmp.'/lib/westy_workflow.php');
+$start=strpos($transport,'    $c = westy_workflow_config();',strpos($transport,'function westy_workflow_send(string $body)'));
+$end=strpos($transport,'    curl_close($ch);',$start)+strlen('    curl_close($ch);');
+file_put_contents($tmp.'/lib/westy_workflow.php',substr_replace($transport,'    [$code,$response]=$GLOBALS["wf_http"];',$start,$end-$start));
 require $tmp.'/lib/westy_workflow.php';
 // The compatibility entry point uses the same resolver as delivery. These are attended checks.
 function westy_diag_fresh_level(PDO $pdo,int $uid):string{return $GLOBALS['wf_level'];}
@@ -112,6 +117,31 @@ tenant_scope(1,static function () use ($pdo,$customer): void {
     foreach (['tenant_slug'=>'other','customer_id'=>westy_workflow_uuid(),'event_key'=>westy_workflow_uuid(),'alert_key'=>'alert:7','version'=>2,'ticket_url'=>'https://example.com/ticket.php?id=30'] as $key=>$value) {
         wf_check(!westy_workflow_receipt_valid($request,array_replace($receipt,[$key=>$value])),'wrong receipt rejected: '.$key);
     }
+    $base = array_replace($w,['remote_state'=>'working','created_at'=>gmdate('Y-m-d H:i:s',time()-600)]);
+    $summary = 'The service is available on demand. No repair was needed.';
+    $facts = ['job_id'=>7,'job_completed_at'=>gmdate('Y-m-d\TH:i:s\Z',time()-30),
+        'verification_method'=>'agent_read_only_check','evidence_sha256'=>hash('sha256','fixture check')];
+    $close=westy_workflow_payload($base,'close_no_action',$summary,$facts);
+    wf_check(array_keys($close)===array_keys($request) && $close['alert_resolved_at']===null && $close['assignee_id']===null
+        && $close['summary']===$summary && $close['verification_method']==='agent_read_only_check','no-action exact v1 shape');
+    $closed=array_replace($receipt,['action'=>'close_no_action','state'=>'closed_no_action','event_key'=>$close['event_key'],'receipt_id'=>$close['event_key']]);
+    wf_check(westy_workflow_receipt_valid($close,$closed) && !westy_workflow_receipt_valid($close,array_replace($closed,['state'=>'resolved'])),
+        'only the new terminal receipt closes a read-only case');
+    $read=westy_workflow_payload($base,'status','Reading current ownership.');
+    wf_check(westy_workflow_receipt_valid($read,array_replace($closed,['action'=>'status','event_key'=>$read['event_key'],'receipt_id'=>null])),
+        'a read-only status observation can report a finished seen workflow');
+    foreach (['status','claim','resolve','escalate','progress'] as $action) {
+        $other=array_replace($closed,['action'=>$action,'receipt_id'=>$action==='status'?null:$close['event_key']]);
+        wf_check(!westy_workflow_receipt_valid(array_replace($close,['action'=>$action]),$other),'closed_no_action is exclusive');
+    }
+    foreach ([['job_id'=>0],['job_id'=>'7'],['job_completed_at'=>gmdate('Y-m-d\TH:i:s\Z',time()+90)],
+        ['job_completed_at'=>gmdate('Y-m-d\TH:i:s\Z',time()-601)],['job_completed_at'=>'2026-02-31T12:00:00Z'],
+        ['verification_method'=>'agent_job_and_alert_recovery'],['alert_resolved_at'=>$close['occurred_at']],['evidence_sha256'=>str_repeat('A',64)]] as $bad) {
+        $refused=false;
+        try { westy_workflow_payload($base,'close_no_action',$summary,array_replace($facts,$bad)); }
+        catch(InvalidArgumentException){$refused=true;}
+        wf_check($refused,'invalid no-action evidence refused');
+    }
     $bodies=[];
     $fail=static function(string $body) use (&$bodies): array {$bodies[]=$body;return ['ok'=>false];};
     westy_workflow_deliver($pdo,10,$fail);
@@ -121,6 +151,55 @@ tenant_scope(1,static function () use ($pdo,$customer): void {
     $pdo->exec('UPDATE westy_alert_workflows SET next_attempt_at=NULL');
     $w=westy_workflow_deliver($pdo,10,static fn(string $body):array=>$receipt);
     wf_check($w['pending_payload']===null && $w['remote_state']==='working' && (int)$w['remote_version']===1,'verified receipt completes claim');
+    $pdo->exec("CREATE TABLE westy_alert_queue_items(tenant_id INTEGER,session_id INTEGER,agent_id INTEGER,status TEXT,reason TEXT);
+        INSERT INTO westy_alert_queue_items VALUES(1,10,4,'seen','seen')");
+    $invalidAction='{"ok":false,"error":"invalid_action"}';
+    foreach ([
+        [422,$invalidAction,true],
+        [422,'{"ok":false,"error":"invalid_action","detail":"extra"}',false],
+        [422,'{"ok":true,"ok":false,"error":"invalid_action"}',false],
+        [422,'{"error":"invalid_action"}',false],
+        [422,'{"ok":"false","error":"invalid_action"}',false],
+        [400,$invalidAction,false],
+        [422,'{"ok":false,"error":"ticket_not_in_progress"}',false],
+        [409,'{"ok":false,"error":"version_conflict"}',false],
+        [409,'{"ok":false,"error":"human_owns_ticket"}',false],
+        [409,'{"ok":false,"error":"workflow_not_found"}',false],
+        [401,'{"ok":false,"error":"unauthorized"}',false],
+        [403,'{"ok":false,"error":"forbidden"}',false],
+        [200,'{"ok":false,"error":"close_no_action_refused"}',false],
+    ] as [$http,$wire,$shouldEscalate]) {
+        $pdo->beginTransaction();
+        try {
+            westy_workflow_enqueue($pdo,$w,'close_no_action',$summary,array_replace($facts,['job_completed_at'=>gmdate('Y-m-d\TH:i:s\Z')]));
+            $pending=westy_workflow_for_session($pdo,10)['pending_payload'];
+            $retry=westy_workflow_deliver($pdo,10,static fn()=>['ok'=>false,'error'=>'handoff_http_503']);
+            wf_check($retry['pending_payload']===$pending && (int)$retry['attempts']===1,'transport failure preserves the exact close event');
+            $pdo->exec('UPDATE westy_alert_workflows SET next_attempt_at=NULL');
+            $GLOBALS['wf_http']=[$http,$wire];
+            $fallback=westy_workflow_deliver($pdo,10);
+            $resolve=json_encode(array_replace(json_decode($pending,true),['action'=>'resolve']));
+            if (!$shouldEscalate) {
+                $expectedError=$http===409 && json_decode($wire,true)['error']==='workflow_not_found'?'workflow_not_found':'handoff_http_'.$http;
+                wf_check(westy_workflow_send($pending)===['ok'=>false,'error'=>$expectedError]
+                    && westy_workflow_send($pending)===westy_workflow_send($resolve) && $fallback['pending_payload']===$pending
+                    && (int)$fallback['attempts']===2 && $fallback['last_error']==='handoff_retry_pending','same mapping and frozen event as resolve for '.$http.' '.$wire);
+                continue;
+            }
+            wf_check(westy_workflow_send($resolve)===['ok'=>false,'error'=>'handoff_http_422'],'unknown-action fallback is exclusive to close_no_action');
+            $hand=json_decode($fallback['pending_payload'],true);
+            wf_check($hand['action']==='escalate' && $hand['job_id']===null && $hand['evidence_sha256']===null
+                && (int)$fallback['attempts']===0 && $hand['event_key']!==json_decode($pending,true)['event_key'],'refusal replaces the event once');
+            $sent=0;
+            $receive=static function(string $body)use(&$sent,$receipt,$hand):array{
+                $sent++;
+                return array_replace($receipt,['event_key'=>$hand['event_key'],'receipt_id'=>$hand['event_key'],'action'=>'escalate','state'=>'needs_human','version'=>2]);
+            };
+            westy_workflow_deliver($pdo,10,$receive);
+            $settled=westy_workflow_deliver($pdo,10,$receive);
+            wf_check($sent===1 && $settled['pending_payload']===null && $settled['remote_state']==='needs_human','refused close converges without a loop');
+        } finally { $pdo->rollBack(); }
+    }
     ai_tenant_context_memo_scope(static function()use($pdo,$w,$receipt):void{
         $reads=0;$state='working';$version=1;
         $sender=static function(string $body)use($pdo,$receipt,&$reads,&$state,&$version):array{
@@ -372,7 +451,7 @@ wf_check(!westy_continuation_status_valid($statusRequest,$bad,88),'different per
 $bad=$status;$bad['binding']['client_id']=92;$bad['ticket']['client_id']=92;
 wf_check(westy_continuation_status_valid($statusRequest,$bad,88)&&!westy_continuation_owned($intent,$bad),'changed internally matching remote binding cannot override the accepted association');
 foreach(array_keys($status) as $key){$bad=$status;unset($bad[$key]);wf_check(!westy_continuation_status_valid($statusRequest,$bad,88),'status requires field '.$key);}
-foreach(['working','needs_human','human_owned','resolved'] as $state){
+foreach(['working','needs_human','human_owned','resolved','closed_no_action'] as $state){
     $later=$status;$later['version']=6;$later['state']=$state;
     if($state!=='working')$later['ticket']['assignee_id']=7;
     wf_check(westy_continuation_status_valid($statusRequest,$later,88),'original receipt survives later state '.$state);

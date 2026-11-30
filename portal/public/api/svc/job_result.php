@@ -68,7 +68,9 @@ $stmt = db()->prepare(
 require_once __DIR__.'/../../../lib/endpoint_shell_alert.php';
 try {
     endpoint_shell_background_result(db(),$agentId,$jobId,
-        static function()use($stmt,$status,$exit,$output,$jobId,$agentId):bool{
+        static function()use($stmt,$status,$exit,&$output,$jobId,$agentId):bool{
+            require_once __DIR__.'/../../../lib/repair_recipes.php';
+            $output=westy_update_service_job_output(db(),$agentId,$jobId,$output);
             $ok=$stmt->execute([$status,$exit,$output,$jobId,$agentId]);
             if($stmt->rowCount()>0)audit(null,$agentId,'job_result_rt',"job=$jobId status=$status exit=$exit");
             return $ok;

@@ -124,8 +124,8 @@ function srm_seed(int $count=2, int $sent=1, int $age=0, array $overrides=[]): a
         $slot=$delivered?gmdate('Y-m-d H:i:s',strtotime($picked.' UTC')+360):null;
         $job=null;
         if($delivered) {
-            $q=$p->prepare("INSERT INTO jobs(agent_id,created_by,job_type,payload,status,picked_at,script_run_id) VALUES(?,?,'powershell','Write-Output fixture','running',?,?)");
-            $q->execute([$agentId,$run['created_by'],$picked,$rid]); $job=(int)$p->lastInsertId(); $jobs[]=$job;
+            $q=$p->prepare("INSERT INTO jobs(agent_id,created_by,job_type,payload,status,picked_at,script_run_id) VALUES(?,?,'powershell',?,'running',?,?)");
+            $q->execute([$agentId,$run['created_by'],$run['script_body'],$picked,$rid]); $job=(int)$p->lastInsertId(); $jobs[]=$job;
             $q=$p->prepare("INSERT INTO repair_executions(tenant_id,agent_id,client_id,job_id,owner_token,owner_kind,subject_id,script_sha256,expires_at,delivered_at) VALUES(?,?,?,?,?,'operator',?,?,?,?)");
             $q->execute([$run['tenant_id'],$agentId,$agent['client_id'],$job,bin2hex(random_bytes(32)),$run['created_by'],
                 $run['script_sha256'],gmdate('Y-m-d H:i:s',strtotime($picked.' UTC')+300),$picked]);
@@ -319,6 +319,22 @@ $before=srm_row('script_runs',$run);$jobBefore=srm_row('jobs',$jobs[0]);$targets
 script_run_receive($p,srm_row('agents',1),$jobs[0],'done',0,'Synthetic result');
 srm_check(srm_row('script_runs',$run)===$before && srm_row('jobs',$jobs[0])===$jobBefore
     && srm_targets($run)===$targetsBefore && srm_events($run,'result')===1, 'duplicate is a no-write success');
+// A saved read-only service check retains closed evidence and still distinguishes different wire replies.
+require_once $root.'/lib/script_catalog.php';
+$catalog = array_column(mp_builtin_script_catalog(), null, 'key');
+foreach (['wuauserv','BITS'] as $name) {
+    $body = $catalog['diag_update_service_'.strtolower($name)]['body'];
+    [$checkRun,$checkJobs] = srm_seed(1,1,0,['script_body'=>$body,'script_sha256'=>hash('sha256',$body)]);
+    $line = 'MP-CHECK-V1 '.json_encode(['name'=>$name,'status'=>'Stopped','start_type'=>'Manual','workstation'=>true,'policy_managed'=>false]);
+    $wire = $line."\nprivate output";
+    $report = static fn(string $bytes):array=>script_run_receive($p,srm_row('agents',1),$checkJobs[0],'done',0,$bytes);
+    srm_check($report($wire)===['ok'=>true] && srm_row('jobs',$checkJobs[0])['output']===$line,
+        'saved check discards endpoint text for '.$name);
+    srm_check($report($wire)===['ok'=>true] && ($report($wire.' changed')['conflict']??false)
+        && srm_events($checkRun,'result')===1 && srm_events($checkRun,'result_conflict')===1,
+        'exact duplicate, conflict and first typed receipt for '.$name);
+}
+
 // The committed target digest, not mutable delivery storage, resolves a lost-response retry.
 $p->prepare('DELETE FROM repair_executions WHERE job_id=?')->execute([$jobs[0]]);
 $p->prepare("UPDATE jobs SET picked_at='2000-01-01 00:00:00' WHERE id=?")->execute([$jobs[0]]);
