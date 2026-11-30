@@ -225,6 +225,11 @@ $sql($p,"UPDATE alerts a JOIN agents ag ON ag.id=a.agent_id SET a.rule_key='svc_
     WHERE ag.tenant_id=? AND a.agent_id=? AND a.id=?",[1,3,100]);
 $q=$startS1();
 $sid=(int)queue_item($q)['session_id'];
+$start=westy_workflow_for_session($p,$sid);
+check(queue_item($q)['rule_key']==='svc_running:BITS' && $start['remote_state']==='unclaimed'
+    && json_decode($start['pending_payload'],true,32,JSON_THROW_ON_ERROR)['action']==='claim',
+    'BITS intake queued the initial ticket claim');
+westy_workflow_deliver($p,$sid);
 $sql($p,'DELETE FROM endpoint_shell_presence WHERE tenant_id=? AND agent_id=?',[1,3]);
 $expectLockRetry($q,'not_workstation');
 $handoffs=[];
@@ -234,8 +239,14 @@ $GLOBALS['queue_handoff_receiver']=static function(string $body)use(&$handoffs):
     return null;
 };
 westy_queue_tick($p);
+$pending=json_decode(westy_workflow_for_session($p,$sid)['pending_payload'],true,32,JSON_THROW_ON_ERROR);
+check(westy_diag_session_get($p,1,$sid)['status']==='error' && westy_diag_probe_count($p,$sid)===0
+    && $pending['action']==='escalate' && $pending['summary']===westy_case_verdict_sentence('not_workstation'),
+    'the next BITS tick queues the workstation handoff without issuing a probe');
 westy_workflow_reconcile($p,westy_diag_session_get($p,1,$sid));
+westy_queue_tick($p);
 check($handoffs===[westy_case_verdict_sentence('not_workstation')] && westy_workflow_for_session($p,$sid)['remote_state']==='needs_human',
     'update-service retry delivers its original technician sentence exactly once');
+check(queue_item($q)['status']==='needs_human','the queue finishes the BITS handoff');
 unset($GLOBALS['queue_handoff_receiver']);
 echo "System event-log cases passed.\n";

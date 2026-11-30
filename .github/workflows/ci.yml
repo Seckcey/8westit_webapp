@@ -71,7 +71,13 @@ jobs:
         run: ./portal/tests/repair_update_service_test.ps1
       - name: Parse the pinned System event-log check output with the server
         shell: powershell
-        run: ./portal/tests/eventlog_check_test.ps1 -EmitChecks | php portal/tests/westy_eventlog_verdict_test.php --parse-checks
+        run: |
+          $lines = @(./portal/tests/eventlog_check_test.ps1 -EmitChecks)
+          $bytes = [Text.UTF8Encoding]::new($false, $true).GetBytes(($lines -join "`n") + "`n")
+          $digest = (Get-FileHash -InputStream ([IO.MemoryStream]::new($bytes)) -Algorithm SHA256).Hash.ToLowerInvariant()
+          $path = Join-Path $env:RUNNER_TEMP 'eventlog-checks.txt'
+          [IO.File]::WriteAllBytes($path, $bytes)
+          php portal/tests/westy_eventlog_verdict_test.php --parse-checks $path $digest
       - name: Exercise the data-drive Recycle Bin cleanup on a temporary drive
         shell: powershell
         run: ./portal/tests/repair_data_drive_test.ps1

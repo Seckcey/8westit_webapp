@@ -58,7 +58,8 @@ try {
         $out=@(& $fixture 2>&1)
         $exit=$LASTEXITCODE
         if ($mode -in 'over','readFailure','serviceFailure','duplicateDisplay') {
-            if ($exit -ne 1 -or $out.Count -ne 1 -or $out[0] -cne 'The System event log or service state could not be checked.') { throw "$mode failure output" }
+            if ($exit -ne 1 -or $out.Count -ne 1 -or
+                ![string]::Equals($out[0], 'The System event log or service state could not be checked.', [StringComparison]::Ordinal)) { throw "$mode failure output" }
             if ($EmitChecks) { $out[0] }
             continue
         }
@@ -69,7 +70,8 @@ try {
             $want[$n+'_status']=if ($missing) {'Missing'} else {'Running'}
             $want[$n+'_start_type']=if ($missing) {'Missing'} else {'Manual'}
         }
-        if ($exit -ne 0 -or $out.Count -ne 1 -or $out[0] -cne ('MP-CHECK-V1 '+($want | ConvertTo-Json -Compress))) { throw "$mode closed output" }
+        $expected='MP-CHECK-V1 '+($want | ConvertTo-Json -Compress)
+        if ($exit -ne 0 -or $out.Count -ne 1 -or ![string]::Equals($out[0], $expected, [StringComparison]::Ordinal)) { throw "$mode closed output" }
         if ($EmitChecks) { $out[0] }
     }
 } finally { if (Test-Path -LiteralPath $fixture) { Remove-Item -LiteralPath $fixture } }

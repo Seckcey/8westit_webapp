@@ -30,13 +30,15 @@ $line=static fn(array $values):string=>'MP-CHECK-V1 '.json_encode($values,JSON_T
 $parse=static fn(array $values):array=>westy_case_check_parse($kind,$rule,$line($values));
 $context=['opened_at'=>'2026-11-30 10:00:00','job_finished_at'=>'2026-11-30 10:50:00','open_rules'=>[]];
 if (($argv[1]??null)==='--parse-checks') {
-    // Each line comes directly from the pinned body in the Windows fixture, including its failures.
+    event_expect($argc===4,'expected a Windows fixture file and its SHA-256');
+    $payload=file_get_contents($argv[2]);
+    event_expect($payload!==false && hash_equals($argv[3],hash('sha256',$payload)),'Windows fixture bytes changed in transit');
+    $lines=explode("\n",$payload);
     $reasons=['unlisted','recovered','unlisted','unlisted','unlisted','recovered',
         'unreadable','unreadable','unreadable','unreadable','not_workstation'];
+    event_expect(array_pop($lines)==='' && count($lines)===count($reasons),'expected exactly eleven LF-terminated Windows results');
     foreach ($reasons as $i=>$reason) {
-        $raw=fgets(STDIN);
-        event_expect($raw!==false,'missing Windows fixture output '.($i+1));
-        $bytes=rtrim($raw,"\r\n");
+        $bytes=$lines[$i];
         $parsed=westy_case_check_parse($kind,$rule,$bytes);
         if ($reason==='unreadable') {
             event_expect($parsed['state']==='missing' && $bytes==='The System event log or service state could not be checked.',
@@ -46,7 +48,6 @@ if (($argv[1]??null)==='--parse-checks') {
         }
         event_expect(westy_case_verdict($rule,$parsed,$context)['reason']===$reason,'verdict for Windows output '.($i+1));
     }
-    event_expect(fgets(STDIN)===false,'unexpected Windows fixture output');
     echo "All 11 Windows check outputs passed the server parser and verdict.\n";
     return;
 }

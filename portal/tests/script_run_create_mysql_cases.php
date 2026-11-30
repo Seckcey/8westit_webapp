@@ -112,15 +112,15 @@ file_put_contents($root.'/ui-controller.php', <<<'PHP'
 <?php
 $env=json_decode(base64_decode($argv[1]),true,512,JSON_THROW_ON_ERROR);
 $route=$env['route']??'api/script_runs.php';
-if(!in_array($route,['api/script_runs.php','script_run_export.php','script_run_output.php','agent.php'],true))exit(2);
+if(!in_array($route,['api/script_runs.php','script_run_export.php','script_run_output.php'],true))exit(2);
 $_SERVER=['REQUEST_METHOD'=>$env['method']??'POST','HTTPS'=>'on','HTTP_HOST'=>'test.local','REQUEST_URI'=>'/'.$route,'SCRIPT_NAME'=>'/'.$route,
  'REMOTE_ADDR'=>'127.0.0.1','HTTP_ACCEPT'=>'application/json'];
 $_POST=$env['post']??[];$_GET=$env['get']??[];
 session_save_path(__DIR__.'/ui-sessions');session_name('EIGHTWEST_RMM');session_id('ui'.bin2hex(random_bytes(10)));session_start();
 $_SESSION=['uid'=>$env['uid']??7,'auth_origin'=>'local','csrf'=>'synthetic-csrf','script_run_reviews'=>$env['reviews']??[]];
 ob_start();register_shutdown_function(static function(){
- $body=ob_get_clean();$status=http_response_code()?:200;$flash=$_SESSION['mp_flash']??null;session_destroy();
- echo json_encode(['status'=>$status,'body'=>json_decode($body,true),'text'=>json_decode($body,true)===null?$body:'','flash'=>$flash]);
+ $body=ob_get_clean();$status=http_response_code()?:200;session_destroy();
+ echo json_encode(['status'=>$status,'body'=>json_decode($body,true),'text'=>json_decode($body,true)===null?$body:'']);
 });
 require __DIR__.'/public/'.$route;
 PHP);
@@ -144,19 +144,51 @@ srm_check($manualJob && $manualJob['payload']===$manualBody,'approved manual lib
 $response=sru_http([],['method'=>'GET','get'=>['id'=>$manualId]]);
 srm_check($response['status']===200 && $response['body']['rows'][0]['label']==='Sent, waiting for result','results page shows acknowledged delivery');
 script_run_receive($p,srm_row('agents',1),(int)$manualJob['id'],'done',0,'');
-$runFromDevice=static function(string $expectedBody)use($p):void {
-    $response=sru_http(['action'=>'run_script','script_id'=>'3','tab'=>'scripts','csrf'=>'synthetic-csrf'],['route'=>'agent.php','get'=>['id'=>1]]);
-    srm_check($response['status']===302 && $response['flash']===['ok','Script queued — it runs on the next agent check-in.'],
-        'the device Run saved script form redirects back with its normal confirmation');
-    $jobs=tenant_query($p,"SELECT j.payload,j.delivered_via,j.script_run_id,r.owner_kind,r.session_id
-        FROM repair_executions r JOIN jobs j ON j.id=r.job_id AND j.agent_id=r.agent_id
-        WHERE r.tenant_id=? AND r.agent_id=? AND j.created_by=? AND j.status='queued'",[1,1,7])->fetchAll(PDO::FETCH_ASSOC);
-    srm_check($jobs===[['payload'=>$expectedBody,'delivered_via'=>'poll','script_run_id'=>null,'owner_kind'=>'operator','session_id'=>null]],
-        'device form queues exactly one ordinary operator job with the saved bytes');
-};
-$runFromDevice($manualBody);
-sru_reset();
-$runFromDevice(sra_script()['body']);
+// PHP CLI discards Location headers. Exercise this form on the loopback HTTP SAPI with a real session.
+function sru_device_post(string $origin,int $userId,int $agentId):array {
+    global $root;
+    $cookie=bin2hex(random_bytes(16)); $csrf=bin2hex(random_bytes(16));
+    $sessionFile=$root.'/ui-sessions/sess_'.$cookie;
+    file_put_contents($sessionFile,serialize(['uid'=>$userId,'auth_origin'=>'local','csrf'=>$csrf]));
+    $context=stream_context_create(['http'=>['method'=>'POST','follow_location'=>0,'ignore_errors'=>true,'timeout'=>10,
+        'header'=>['Content-Type: application/x-www-form-urlencoded','Cookie: EIGHTWEST_RMM='.$cookie],
+        'content'=>http_build_query(['action'=>'run_script','script_id'=>'3','tab'=>'scripts','csrf'=>$csrf])]]);
+    $body=file_get_contents($origin.'/agent.php?id='.$agentId,false,$context);
+    srm_check($body!==false && isset($http_response_header[0]),'device form returned an HTTP response');
+    $session=unserialize(file_get_contents($sessionFile),['allowed_classes'=>false]);
+    return [$http_response_header,$session['mp_flash']??null];
+}
+$deviceServer=proc_open([PHP_BINARY,'-d','session.save_handler=files','-d','session.serialize_handler=php_serialize',
+    '-d','session.save_path='.$root.'/ui-sessions','-S','127.0.0.1:0','-t',$root.'/public'],
+    [0=>['pipe','r'],1=>['file',$root.'/device-http.stdout','a'],2=>['pipe','w']],$devicePipes);
+srm_check(is_resource($deviceServer),'device HTTP fixture started');
+fclose($devicePipes[0]);
+try {
+    srm_check(preg_match('~\((http://127\.0\.0\.1:[0-9]+)\) started~',(string)fgets($devicePipes[2]),$listen)===1,
+        'device HTTP fixture is listening on its assigned port');
+    $origin=$listen[1];
+    [$foreignHeaders]=sru_device_post($origin,7,13);
+    srm_check(preg_match('~^HTTP/\S+ 404\b~',$foreignHeaders[0])===1,'device form hides a computer in another tenant');
+    [$techHeaders,$flash]=sru_device_post($origin,8,1);
+    srm_check(preg_match('~^HTTP/\S+ 302\b~',$techHeaders[0])===1 && $flash===['err','Only admins can run scripts.'],
+        'device form refuses a technician without admin permission');
+    foreach ([$manualBody,'Write-Output fixture'] as $index=>$expectedBody) {
+        if ($index===1) sru_reset();
+        [$headers,$flash]=sru_device_post($origin,7,1);
+        srm_check(preg_match('~^HTTP/\S+ 302\b~',$headers[0])===1 && in_array('Location: agent.php?id=1&tab=scripts',$headers,true)
+            && $flash===['ok','Script queued — it runs on the next agent check-in.'],
+            'the device Run saved script form redirects back with its normal confirmation');
+        $operatorJobs=tenant_query($p,"SELECT j.payload,j.delivered_via,j.script_run_id,r.owner_kind,r.session_id,j.created_by
+            FROM repair_executions r JOIN jobs j ON j.id=r.job_id AND j.agent_id=r.agent_id
+            WHERE r.tenant_id=? AND r.agent_id=? AND j.status='queued'",[1,1])->fetchAll(PDO::FETCH_ASSOC);
+        srm_check(count($operatorJobs)===1 && (int)$operatorJobs[0]['created_by']===7
+            && $operatorJobs[0]['payload']===$expectedBody && $operatorJobs[0]['delivered_via']==='poll' && $operatorJobs[0]['script_run_id']===null
+            && $operatorJobs[0]['owner_kind']==='operator' && $operatorJobs[0]['session_id']===null,
+            'device form queues exactly one ordinary operator job with the saved bytes');
+    }
+} finally {
+    proc_terminate($deviceServer); fclose($devicePipes[2]); proc_close($deviceServer);
+}
 sru_reset();$review=sru_prepare();$post=['action'=>'create','csrf'=>'synthetic-csrf','request_key'=>$review['key'],'request_hash'=>$review['hash']];
 foreach([['uid'=>8,'status'=>403],['bad_csrf'=>true,'status'=>403],['forged'=>true,'status'=>409]]as$case){
     $request=$post;if(isset($case['bad_csrf']))$request['csrf']='wrong';if(isset($case['forged']))$request['body']='Write-Output arbitrary';
@@ -205,7 +237,7 @@ $response=sru_http([],['route'=>'script_run_export.php','method'=>'GET','get'=>[
 $p->exec('DROP TRIGGER synthetic_ui_export_fail');
 srm_check($response['status']===503&&!str_contains($response['text'],'=2+2')&&srm_events($id,'exported')===1,'failed export audit releases no CSV');
 $foreign=srm_tenant(2,static fn()=>sra_seed(1,src_other()));
-foreach(['script_run_export.php','script_run_output.php','agent.php']as$route){
+foreach(['script_run_export.php','script_run_output.php']as$route){
     $response=sru_http([],['route'=>$route,'method'=>'GET','get'=>['id'=>(string)$foreign,'computer'=>'1','download'=>'1']]);
     srm_check($response['status']===404&&!str_contains($response['text'],'synthetic output'),'foreign download is 404');
     $response=sru_http([],['uid'=>8,'route'=>$route,'method'=>'GET','get'=>['id'=>(string)$id,'computer'=>'1','download'=>'1']]);
