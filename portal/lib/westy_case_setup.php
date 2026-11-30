@@ -73,9 +73,9 @@ final class WestyCaseSetup
             }
             return $plan + ['args'=>['automation'=>(int)$own['id']]];
         }
-        if ($facts['status'] !== 'up_to_date') {
+        if ($facts['status'] !== 'up_to_date' || ($facts['rollback_status']??'up_to_date')!=='up_to_date') {
             // The same locked import executor used by chat names the conflicting row and refuses it.
-            return ['step'=>WestySetupStep::Import,'args'=>['keys'=>[$key]]];
+            return ['step'=>WestySetupStep::Import,'args'=>['keys'=>$recipe['value_kind']==='service_startable'?[$key,$recipe['rollback']]:[$key]]];
         }
         if ($facts['covered']) return null;
         $plan = ['step'=>WestySetupStep::Create];
@@ -219,14 +219,17 @@ final class WestyCaseSetup
             $plan = self::plan($rule, ['monitor_policy'=>self::monitorPolicy($pdo, (int)$case['client_id'], $lock)]);
         } else {
             $tid = tenant_require();
-            $entry = array_column(mp_builtin_script_catalog(), null, 'key')[$recipe['catalog_key']];
+            $catalog = array_column(mp_builtin_script_catalog(), null, 'key');
+            $entry = $catalog[$recipe['catalog_key']];
+            $undo = $recipe['value_kind']==='service_startable'?$catalog[$recipe['rollback']]:null;
             // A page edit may hold the parent or script before checking another row (including
             // the creator FK). With the case's authority already locked, never queue behind it.
             $suffix = $lock && $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE NOWAIT' : '';
             $own = $created ? tenant_query($pdo, 'SELECT id,script_id,scope_type,scope_id,is_enabled,match_rule FROM automations
                 WHERE tenant_id=? AND id=?'.$suffix, [$tid,$created['automation_id']])->fetch(PDO::FETCH_ASSOC) : null;
-            $scripts = tenant_query($pdo, 'SELECT * FROM scripts WHERE tenant_id=? AND (catalog_key=? OR name=?)'.$suffix,
-                [$tid,$entry['key'],$entry['name']]);
+            $scripts = $undo ? tenant_query($pdo,'SELECT * FROM scripts WHERE tenant_id=? AND (catalog_key IN (?,?) OR name IN (?,?))'.$suffix,
+                [$tid,$entry['key'],$undo['key'],$entry['name'],$undo['name']]) : tenant_query($pdo,
+                'SELECT * FROM scripts WHERE tenant_id=? AND (catalog_key=? OR name=?)'.$suffix,[$tid,$entry['key'],$entry['name']]);
             $index = mp_catalog_owned_rows_index($scripts, $tid);
             $library = mp_catalog_entry_resolution($entry, $index['by_key'], $index['by_name']);
             $script = (int)($library['row']['id'] ?? 0);
@@ -244,8 +247,9 @@ final class WestyCaseSetup
                     [$tid,self::name($recipe, $case['client_name'])])->fetchColumn() !== false;
             }
             $plan = self::plan($rule, ['created'=>$created,'own_fix'=>$own,'status'=>$library['status'],
-                'client_id'=>$client,'client_name'=>$case['client_name'],'script_id'=>$script,'covered'=>$covered,'name_taken'=>$nameTaken]);
-            if ($plan && !mp_catalog_pin_ok($entry)) {
+                'client_id'=>$client,'client_name'=>$case['client_name'],'script_id'=>$script,'covered'=>$covered,'name_taken'=>$nameTaken,
+                'rollback_status'=>$undo?mp_catalog_entry_resolution($undo,$index['by_key'],$index['by_name'])['status']:null]);
+            if ($plan && (!mp_catalog_pin_ok($entry) || ($undo && !mp_catalog_pin_ok($undo)))) {
                 $plan = ['step'=>$plan['step'],'note'=>'The built-in script could not be verified. Review it in Fix library.'];
             }
         }
@@ -312,6 +316,11 @@ final class WestyCaseSetup
         $alert = westy_workflow_alert($pdo, (int)$case['alert_id']);
         $recipe = westy_repair_recipe($case['rule_key']);
         $allowed = $alert && westy_workflow_allowed($alert, $pdo);
+        if (($recipe['value_kind']??null)==='service_startable') {
+            $workflow=westy_workflow_for_session($pdo,$sid);
+            if (!$workflow || !westy_repair_update_target($pdo,$workflow,$case['rule_key']))
+                throw new WestySettingsRefused('recipe_unavailable','This service fix requires a reviewed check on an eligible workstation.');
+        }
         if (isset(MP_DEVICE_WIDE_HELPERS[$case['rule_key']]) && $allowed) {
             if (!westy_repair_helper_target($pdo, $alert, $case['rule_key'])) {
                 $metric = $case['rule_key'] === 'cpu' ? 'CPU' : 'memory';

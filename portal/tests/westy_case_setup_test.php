@@ -3,7 +3,7 @@
 declare(strict_types=1);
 require __DIR__.'/westy_admin_actions_sqlite_fixture.php';
 [$p,$root] = wa_sqlite_settings_fixture();
-foreach (['westy_case_setup','westy_case_log','westy_workflow','westy_workflow_policy','westy_workflow_learning',
+foreach (['westy_case_setup','westy_case_verdict','westy_case_log','westy_workflow','westy_workflow_policy','westy_workflow_learning',
     'westy_queue_policy','westy_workflow_continuation','westy_repair_continuation','westy_adaptive','westy_autonomy',
     'westy_probe_policy','westy_sponsor','westy_routes','westy_alert_queue','westy_repair','repair_execution',
     'repair_observation','automation_dispatch','endpoint_terminal_policy','alerts','capabilities',
@@ -156,6 +156,13 @@ foreach ([...array_keys(westy_admin_actions()),'unknown','sec_x','scope global']
 wa_check(!$ledger() && !$lines(), 'caller-supplied keys spend nothing');
 $facts = ['status'=>'up_to_date','created'=>null,'own_fix'=>null,'client_name'=>str_repeat('é',190),
     'client_id'=>10,'script_id'=>5,'covered'=>false,'name_taken'=>false,'action'=>'automation_disable','scope_type'=>'global'];
+foreach (['wuauserv','BITS'] as $serviceName) {
+    $updateRule='svc_running:'.$serviceName;
+    $pair=MP_UPDATE_SERVICES[$serviceName];
+    $missingUndo=WestyCaseSetup::plan($updateRule,$facts+['rollback_status'=>'absent']);
+    wa_check($missingUndo===['step'=>WestySetupStep::Import,'args'=>['keys'=>[$pair['fix'],$pair['undo']]]],
+        'a previously imported fix with a missing undo completes the same reviewed pair');
+}
 $planned = WestyCaseSetup::plan(SETUP_RULE,$facts)['args'];
 wa_check($planned === ['name'=>mb_substr('Westy: Windows Audio recovery ('.$facts['client_name'].')',0,160),
     'automation_mode'=>'v2','match_rule'=>SETUP_RULE,'scope_type'=>'client','scope'=>10,'script'=>5]

@@ -372,7 +372,9 @@ if ($method === 'POST') {
     require_once __DIR__.'/../../lib/endpoint_shell_alert.php';
     try {
         endpoint_shell_background_result($pdo,(int)$agent['id'],$jobId,
-            static function()use($stmt,$status,$exit,$output,$jobId,$agent):bool{
+            static function()use($pdo,$stmt,$status,$exit,&$output,$jobId,$agent):bool{
+                require_once __DIR__.'/../../lib/repair_recipes.php';
+                $output=westy_update_service_job_output($pdo,(int)$agent['id'],$jobId,$output);
                 $ok=$stmt->execute([$status,$exit,$output,$jobId,$agent['id']]);
                 if($stmt->rowCount()>0)audit(null,(int)$agent['id'],'job_result',"job=$jobId status=$status exit=$exit");
                 return $ok;

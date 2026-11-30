@@ -34,6 +34,11 @@ const { screens } = require('./_helpers');
 
 const PAGE = read('portal/public/westy_diag.php');
 const JS = read('portal/public/assets/js/westy_diag.js');
+
+test('the service-check receipt has its own finished session message and clears approvals', () => {
+  assert.match(JS, /closed_no_action: 'The read-only check found that the service is available on demand\. Safeharbor closed the ticket without a repair charge\.'/);
+  assert.match(JS, /w\.state === 'closed_no_action'[^)]*\)\s*\{\s*approvalSlot\.textContent = '';/);
+});
 const ACCOUNT = read('portal/public/account.php');
 const CSS = read('portal/public/assets/css/app.css');
 

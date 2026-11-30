@@ -252,6 +252,14 @@ function mp_job_insert_scoped(PDO $pdo, int $agentId, ?int $createdBy, string $j
         // A schedule admitted during the wait needs an item-bound receipt even in a limited device rollout.
         $coordinateExecution = $linkedRun || in_array($jobType, ['powershell','cmd'], true)
             && ($customerExecution || $caseAgent !== null || repair_execution_required($pdo,$agentId));
+        if ($jobType==='powershell' && str_contains($payload,'-StartupType Disabled')) {
+            require_once __DIR__.'/script_catalog.php';
+            $caseDelivery=$coordinateExecution && !$linkedRun && !$customerExecution && $createdBy===null
+                && ($opts['status']??'queued')==='queued' && ($opts['delivered_via']??'poll')==='poll';
+            $owner=$caseDelivery?($execution['kind']??'operator'):'operator';
+            if (!mp_catalog_update_service_owner_allowed(hash('sha256',$payload),$owner,(int)($execution['session_id']??0)))
+                throw new RuntimeException('This service change requires its approved case and polling receipt.');
+        }
         // This reviewed body can also be selected in the ordinary script library. Its per-case
         // authority must still run there. The marker is only a fast path before byte comparison.
         if ($jobType === 'powershell' && str_contains($payload, "kind='restart_pending'")) {

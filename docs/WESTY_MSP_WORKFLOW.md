@@ -21,6 +21,12 @@ browser confirmation. An already-sent command may finish after Stop; its history
 remains. Existing pending proposals keep their original route and decision.
 Completed commands alone do not establish recovery of the reported problem.
 
+### Read-only closure for an on-demand Windows service
+
+A reviewed check can finish a case while its alert remains open. A healthy Windows Update or BITS service may be stopped between requests. Westy records a finding and closes the local session as `done` with audit cause `closed:seen_no_action`. The alert queue shows `seen`. The signed version-1 `close_no_action` event identifies the check job, its completion time and the evidence digest. Its verification method is `agent_read_only_check` and its alert resolution time is null. Safeharbor acknowledges `closed_no_action` as a terminal state.
+
+The shared `westy_case_close_no_action` entry point checks the case, reason and evidence before writing the finding and ticket event together. This disposition creates no repair charge or repair QA. Four previous seen closures for the same computer and exact rule within seven days send the next healthy case to a technician. A receiver that definitively refuses the new action gets one escalation. A transport failure retries the original event with its existing key.
+
 ### AI staff identity and caps (S3)
 
 The **AI Staff** section in Westy settings gives unattended work an L1 Technician

@@ -23,9 +23,12 @@ function script_run_can_execute(array $user, int $tenantId): bool
         && ($user['role'] ?? '') === 'admin';
 }
 
-function script_run_result_output(string $output): string
+function script_run_result_output(string $output, ?string $scriptSha256 = null): string
 {
-    return strlen($output) > 1_000_000 ? substr($output, 0, 1_000_000) . "\n...[truncated]" : $output;
+    $output = strlen($output) > 1_000_000 ? substr($output, 0, 1_000_000) . "\n...[truncated]" : $output;
+    if ($scriptSha256 === null) return $output;
+    require_once __DIR__ . '/repair_recipes.php';
+    return westy_update_service_output($scriptSha256, $output) ?? $output;
 }
 
 /** Length-delimited output preserves NULL versus zero and arbitrary output bytes. */
@@ -192,7 +195,8 @@ function script_run_store_target(PDO $pdo, array $target): void
     if ($write->rowCount() !== 1) throw new ScriptRunRefused('Target changed before evidence persistence');
 }
 
-function script_run_fold_result(PDO $pdo, array $run, array &$target, array $job, string $now, ?int $receiptAgent = null): void
+function script_run_fold_result(PDO $pdo, array $run, array &$target, array $job, string $now, ?int $receiptAgent = null,
+    ?string $receiptDigest = null): void
 {
     $late = in_array($target['state'], ['unknown', 'unavailable'], true) || $run['closed_at'] !== null
         || ($target['slot_expires_at'] !== null && $target['slot_expires_at'] <= $now);
@@ -202,7 +206,7 @@ function script_run_fold_result(PDO $pdo, array $run, array &$target, array $job
     $target['exit_code'] = $job['exit_code'] === null ? null : (int)$job['exit_code'];
     $target['slot_expires_at'] = null;
     $target['result_received_at'] = $now;
-    $target['result_sha256'] = script_run_result_digest($job['status'], $target['exit_code'], (string)$job['output']);
+    $target['result_sha256'] = $receiptDigest ?? script_run_result_digest($job['status'], $target['exit_code'], (string)$job['output']);
     $target['finished_at'] = $now;
     script_run_store_target($pdo, $target);
     script_run_audit($pdo, null, $receiptAgent, $late ? 'late_result' : 'result',
@@ -387,7 +391,11 @@ function script_run_receive(PDO $pdo, array $authenticatedAgent, int $jobId, str
         // An already persisted terminal result is first evidence even if its summary was lost.
         $conflict = in_array($job['status'], ['done', 'error'], true)
             && !hash_equals(script_run_result_digest($job['status'], $job['exit_code'] === null ? null : (int)$job['exit_code'], (string)$job['output']), $digest);
+        $receiptDigest = null;
         if (!in_array($job['status'], ['done', 'error'], true)) {
+            // Keep exact wire identity for retries while storing only the reviewed service evidence.
+            $receiptDigest = $digest;
+            $output = script_run_result_output($output, $run['script_sha256']);
             $write = $pdo->prepare("UPDATE jobs SET status=?, exit_code=?, output=?, finished_at=UTC_TIMESTAMP()
                 WHERE id=? AND agent_id=? AND script_run_id=? AND delivered_via='poll'
                   AND picked_at=? AND status IN ('running','expired')");
@@ -395,7 +403,7 @@ function script_run_receive(PDO $pdo, array $authenticatedAgent, int $jobId, str
             if ($write->rowCount() !== 1) throw new ScriptRunRefused('Delivery changed before result persistence');
             $job['status'] = $status; $job['exit_code'] = $exit; $job['output'] = $output;
         }
-        script_run_fold_result($pdo, $run, $target, $job, $now, $agentId);
+        script_run_fold_result($pdo, $run, $target, $job, $now, $agentId, $receiptDigest);
         unset($target);
         $jobs[$jobId] = $job;
         script_run_fold_due($pdo, $run, $targets, $jobs, $repairs, $tenant, $now);

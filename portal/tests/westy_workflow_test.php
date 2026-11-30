@@ -112,6 +112,28 @@ tenant_scope(1,static function () use ($pdo,$customer): void {
     foreach (['tenant_slug'=>'other','customer_id'=>westy_workflow_uuid(),'event_key'=>westy_workflow_uuid(),'alert_key'=>'alert:7','version'=>2,'ticket_url'=>'https://example.com/ticket.php?id=30'] as $key=>$value) {
         wf_check(!westy_workflow_receipt_valid($request,array_replace($receipt,[$key=>$value])),'wrong receipt rejected: '.$key);
     }
+    $base = array_replace($w,['remote_state'=>'working','created_at'=>gmdate('Y-m-d H:i:s',time()-600)]);
+    $summary = 'The service is available on demand. No repair was needed.';
+    $facts = ['job_id'=>7,'job_completed_at'=>gmdate('Y-m-d\TH:i:s\Z',time()-30),
+        'verification_method'=>'agent_read_only_check','evidence_sha256'=>hash('sha256','fixture check')];
+    $close=westy_workflow_payload($base,'close_no_action',$summary,$facts);
+    wf_check(array_keys($close)===array_keys($request) && $close['alert_resolved_at']===null && $close['assignee_id']===null
+        && $close['summary']===$summary && $close['verification_method']==='agent_read_only_check','no-action exact v1 shape');
+    $closed=array_replace($receipt,['action'=>'close_no_action','state'=>'closed_no_action','event_key'=>$close['event_key'],'receipt_id'=>$close['event_key']]);
+    wf_check(westy_workflow_receipt_valid($close,$closed) && !westy_workflow_receipt_valid($close,array_replace($closed,['state'=>'resolved'])),
+        'only the new terminal receipt closes a read-only case');
+    foreach (['status','claim','resolve','escalate','progress'] as $action) {
+        $other=array_replace($closed,['action'=>$action,'receipt_id'=>$action==='status'?null:$close['event_key']]);
+        wf_check(!westy_workflow_receipt_valid(array_replace($close,['action'=>$action]),$other),'closed_no_action is exclusive');
+    }
+    foreach ([['job_id'=>0],['job_id'=>'7'],['job_completed_at'=>gmdate('Y-m-d\TH:i:s\Z',time()+90)],
+        ['job_completed_at'=>gmdate('Y-m-d\TH:i:s\Z',time()-601)],['job_completed_at'=>'2026-02-31T12:00:00Z'],
+        ['verification_method'=>'agent_job_and_alert_recovery'],['alert_resolved_at'=>$close['occurred_at']],['evidence_sha256'=>str_repeat('A',64)]] as $bad) {
+        $refused=false;
+        try { westy_workflow_payload($base,'close_no_action',$summary,array_replace($facts,$bad)); }
+        catch(InvalidArgumentException){$refused=true;}
+        wf_check($refused,'invalid no-action evidence refused');
+    }
     $bodies=[];
     $fail=static function(string $body) use (&$bodies): array {$bodies[]=$body;return ['ok'=>false];};
     westy_workflow_deliver($pdo,10,$fail);
@@ -121,6 +143,30 @@ tenant_scope(1,static function () use ($pdo,$customer): void {
     $pdo->exec('UPDATE westy_alert_workflows SET next_attempt_at=NULL');
     $w=westy_workflow_deliver($pdo,10,static fn(string $body):array=>$receipt);
     wf_check($w['pending_payload']===null && $w['remote_state']==='working' && (int)$w['remote_version']===1,'verified receipt completes claim');
+    $pdo->exec("CREATE TABLE westy_alert_queue_items(tenant_id INTEGER,session_id INTEGER,agent_id INTEGER,status TEXT,reason TEXT);
+        INSERT INTO westy_alert_queue_items VALUES(1,10,4,'seen','seen')");
+    foreach (['invalid_action','ticket_not_in_progress'] as $definitiveError) {
+        $pdo->beginTransaction();
+        try {
+            westy_workflow_enqueue($pdo,$w,'close_no_action',$summary,array_replace($facts,['job_completed_at'=>gmdate('Y-m-d\TH:i:s\Z')]));
+            $pending=westy_workflow_for_session($pdo,10)['pending_payload'];
+            $retry=westy_workflow_deliver($pdo,10,static fn()=>['ok'=>false,'error'=>'handoff_http_503']);
+            wf_check($retry['pending_payload']===$pending && (int)$retry['attempts']===1,'transport failure preserves the exact close event');
+            $pdo->exec('UPDATE westy_alert_workflows SET next_attempt_at=NULL');
+            $fallback=westy_workflow_deliver($pdo,10,static fn()=>['ok'=>false,'error'=>$definitiveError]);
+            $hand=json_decode($fallback['pending_payload'],true);
+            wf_check($hand['action']==='escalate' && $hand['job_id']===null && $hand['evidence_sha256']===null
+                && (int)$fallback['attempts']===0 && $hand['event_key']!==json_decode($pending,true)['event_key'],'refusal replaces the event once');
+            $sent=0;
+            $receive=static function(string $body)use(&$sent,$receipt,$hand):array{
+                $sent++;
+                return array_replace($receipt,['event_key'=>$hand['event_key'],'receipt_id'=>$hand['event_key'],'action'=>'escalate','state'=>'needs_human','version'=>2]);
+            };
+            westy_workflow_deliver($pdo,10,$receive);
+            $settled=westy_workflow_deliver($pdo,10,$receive);
+            wf_check($sent===1 && $settled['pending_payload']===null && $settled['remote_state']==='needs_human','refused close converges without a loop');
+        } finally { $pdo->rollBack(); }
+    }
     ai_tenant_context_memo_scope(static function()use($pdo,$w,$receipt):void{
         $reads=0;$state='working';$version=1;
         $sender=static function(string $body)use($pdo,$receipt,&$reads,&$state,&$version):array{

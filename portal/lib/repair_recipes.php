@@ -60,6 +60,13 @@ function westy_repair_recipes(): array
             ];
         }
     }
+    foreach (MP_UPDATE_SERVICES as $name=>$entry) {
+        $recipes['svc_running:'.$name] = ['catalog_key'=>$entry['fix'],
+            'title'=>$name === 'BITS' ? 'Background transfer service repair' : 'Windows Update service repair',
+            'action_class'=>'C1','max_level'=>'auto','prestate_probe'=>'update_service_repair','rollback'=>$entry['undo'],
+            'service_code'=>'windows_update_repair','cause_code'=>'update_service_disabled','max_gap_seconds'=>120,
+            'restart'=>false,'value_kind'=>'service_startable'];
+    }
     return $recipes;
 }
 
@@ -133,15 +140,34 @@ function westy_repair_prestate_kinds(): array
             'free_bytes'=>$size, 'size_bytes'=>$size, 'candidate_items'=>$size, 'candidate_bytes'=>$size,
             'workstation'=>['type'=>'boolean'],
         ],
+        'update_service_repair'=>westy_case_check_kinds()['update_service'] + [
+            'action'=>['type'=>'string','enum'=>['restore_start_type','none']],
+            'reason'=>['type'=>'string','enum'=>['disabled','healthy','policy_managed','not_workstation','unsupported_state']],
+        ],
     ];
+}
+
+function westy_case_check_kinds(): array
+{
+    return ['update_service'=>[
+        'name'=>['type'=>'string','rule_instance'=>true],
+        'status'=>['type'=>'string','enum'=>['Stopped','StartPending','StopPending','Running','ContinuePending','PausePending','Paused']],
+        'start_type'=>['type'=>'string','enum'=>['Automatic','Manual','Disabled','Boot','System']],
+        'workstation'=>['type'=>'boolean'],'policy_managed'=>['type'=>'boolean'],
+    ]];
 }
 
 function westy_repair_rollbacks(): array
 {
-    return [
+    $rollbacks=[
         'undo_start_spooler'=>['prestate_probe'=>'service_state',
             'when'=>['status'=>['Running'],'start_type'=>['Automatic','Manual']]],
     ];
+    foreach (MP_UPDATE_SERVICES as $name=>$entry) {
+        $rollbacks[$entry['undo']]=['prestate_probe'=>'update_service_repair','when'=>['name'=>[$name],
+            'start_type'=>['Disabled'],'workstation'=>[true],'policy_managed'=>[false],'action'=>['restore_start_type'],'reason'=>['disabled']]];
+    }
+    return $rollbacks;
 }
 
 function westy_repair_rollback_catalog(array $recipe): ?array
@@ -175,6 +201,8 @@ function westy_repair_rollback_reasons(): array
         'undo_failed'=>'The undo ran and did not succeed. Check the service by hand.',
         'undo_expired'=>'The undo was not delivered to the computer. Check the service by hand.',
         'undo_no_result'=>'The undo was handed to the computer and reported no result. Check the service by hand.',
+        'startup_unchanged'=>'The service did not qualify for a startup change. Nothing was undone.',
+        'startup_restored'=>'The undo ran and restored the service startup setting to Disabled.',
     ];
 }
 
@@ -257,10 +285,41 @@ function westy_repair_rollback_decision(array $recipe,string $rule,array $attemp
         return ['state'=>'unavailable','reason'=>'prestate_not_recorded'];
     foreach ($undo['when'] as $field=>$allowed) {
         if (!in_array($parsed['values'][$field]??null,$allowed,true))
-            return ['state'=>'not_applicable','reason'=>'service_not_running_before'];
+            return ['state'=>'not_applicable','reason'=>$recipe['value_kind']==='service_startable'?'startup_unchanged':'service_not_running_before'];
     }
-    if (is_numeric($afterValue) && (float)$afterValue===1.0) return ['state'=>'not_needed','reason'=>'service_running_after'];
+    if ($recipe['value_kind']!=='service_startable' && is_numeric($afterValue) && (float)$afterValue===1.0) return ['state'=>'not_needed','reason'=>'service_running_after'];
     return ['state'=>'pending','reason'=>null];
+}
+
+/** On-demand services can stop normally after the first proved recovery. */
+function westy_update_service_recovery(array $r,array $e,int $now): array
+{
+    $out=array_intersect_key($r,array_flip(['state','reason','healthy_since','last_evidence_at','verified_at']));
+    if (in_array($r['state'],['verified','failed','undoing','recurrence'],true)) return $out;
+    $failed=static fn(string $reason)=>array_replace($out,['state'=>'failed','reason'=>$reason]);
+    $rule=$e['rule_key']??'';
+    $recipe=westy_repair_recipe($rule);
+    if (($recipe['value_kind']??null)!=='service_startable' || ($e['lineage_valid']??false)!==true) return $failed('lineage_changed');
+    if (in_array($e['job_status']??'', ['expired','error'],true) || in_array($e['outcome_state']??'',self_healing_v2_failure_states(),true)) return $failed('execution_not_successful');
+    if (($e['job_status']??null)!=='done') return $out;
+    if ((string)($e['exit_code']??'')!=='0') return $failed('execution_not_successful');
+    // The same closed, hash-bound conditions that make an undo eligible prove the fix actually acted.
+    if (westy_repair_rollback_decision($recipe,$rule,$r,false,true,null)['state']!=='pending') return $failed('prestate_not_recorded');
+    $finish=westy_workflow_utc($e['finished_at']??null);
+    $window=(int)($e['verification_timeout_min']??0)*60;
+    if ($finish===null || $window<60) return $failed('lineage_changed');
+    $deadline=$finish+2*$window+$recipe['max_gap_seconds'];
+    $sample=westy_workflow_utc($e['last_eval_at']??null);
+    $samples=$e['samples']??[];
+    $last=$samples?end($samples):null;
+    if (($e['metric_key']??null)==='svc_running' && $sample!==null && $sample<=$deadline && $now-$sample<=$recipe['max_gap_seconds']
+        && $last!==null && $last['observed_at']===$e['last_eval_at'] && (string)$last['healthy']==='1'
+        && westy_repair_sample_healthy($recipe,(string)($e['breach_level']??''),$e['last_val']??null)
+        && westy_workflow_recovery($e,$now)!==null) {
+        return array_replace($out,['state'=>'verified','reason'=>'service_startable','healthy_since'=>$e['last_eval_at'],
+            'last_evidence_at'=>$e['last_eval_at'],'verified_at'=>gmdate('Y-m-d H:i:s',$now)]);
+    }
+    return $now>$deadline?$failed('recovery_not_verified'):array_replace($out,['state'=>'observing']);
 }
 
 /** The latest sample of this rule must be strictly after the fix and already observed. */
@@ -282,9 +341,54 @@ function westy_repair_after_value(array $e,int $now): mixed
  */
 function westy_repair_prestate_parse(array $recipe, string $ruleKey, ?string $output): array
 {
+    $kind = $recipe['prestate_probe'] ?? null;
+    $registered = westy_repair_recipe($ruleKey);
+    $fields = is_string($kind) && ($registered['prestate_probe'] ?? null) === $kind
+        && (!in_array($kind,['data_drive_recycle','update_service_repair'],true) || ($recipe['catalog_key'] ?? null) === $registered['catalog_key'])
+        ? (westy_repair_prestate_kinds()[$kind] ?? null) : null;
+    return westy_case_parse_line('MP-PRESTATE-V1 ', $kind, $fields, $ruleKey, $output);
+}
+
+/** Only these catalog jobs discard free-form stdout/stderr. An unrelated job keeps its normal output. */
+function westy_update_service_output(string $digest,string $stdout): ?string
+{
+    require_once __DIR__.'/script_catalog_pins.php';
+    foreach (MP_UPDATE_SERVICES as $name=>$entry) {
+        $rule='svc_running:'.$name;
+        if (hash_equals(MP_SCRIPT_CATALOG_PINS[$entry['check']],$digest)) {
+            $p=westy_case_check_parse('update_service',$rule,$stdout);
+            return $p['state']==='missing'?'':'MP-CHECK-V1 '.($p['json']??'{}');
+        }
+        if (hash_equals(MP_SCRIPT_CATALOG_PINS[$entry['fix']],$digest)) {
+            $p=westy_repair_prestate_parse(westy_repair_recipe($rule),$rule,$stdout);
+            return $p['state']==='missing'?'':'MP-PRESTATE-V1 '.($p['json']??'{}');
+        }
+        if (hash_equals(MP_SCRIPT_CATALOG_PINS[$entry['undo']],$digest)) return '';
+    }
+    return null;
+}
+
+function westy_update_service_job_output(PDO $pdo,int $agent,int $job,string $stdout): string
+{
+    $q=$pdo->prepare('SELECT SHA2(j.payload,256) FROM jobs j JOIN agents a ON a.id=j.agent_id
+        WHERE a.tenant_id=? AND a.id=? AND j.id=? AND j.job_type=?');
+    $q->execute([tenant_require(),$agent,$job,'powershell']);
+    $digest=$q->fetchColumn();
+    return is_string($digest)?(westy_update_service_output($digest,$stdout)??$stdout):$stdout;
+}
+
+function westy_case_check_parse(string $kind, string $ruleKey, ?string $output): array
+{
+    $recipe = westy_repair_recipe($ruleKey);
+    $fields = $kind === 'update_service' && ($recipe['prestate_probe'] ?? null) === 'update_service_repair'
+        ? westy_case_check_kinds()[$kind] : null;
+    return westy_case_parse_line('MP-CHECK-V1 ', $kind, $fields, $ruleKey, $output);
+}
+
+function westy_case_parse_line(string $marker, mixed $kind, ?array $fields, string $ruleKey, ?string $output): array
+{
     $none = ['values'=>null, 'json'=>null, 'sha256'=>null];
     $invalid = ['state'=>'invalid'] + $none;
-    $marker = 'MP-PRESTATE-V1 ';
     $output = (string)$output;
     if (str_starts_with($output, "\xEF\xBB\xBF")) $output = substr($output, 3);
     $start = strspn($output, "\r\n");
@@ -293,12 +397,7 @@ function westy_repair_prestate_parse(array $recipe, string $ruleKey, ?string $ou
     if (str_ends_with($line, "\r")) $line = substr($line, 0, -1);
     if (!str_starts_with($line, $marker)) return ['state'=>'missing'] + $none;
 
-    $kind = $recipe['prestate_probe'] ?? null;
-    $fields = is_string($kind) ? (westy_repair_prestate_kinds()[$kind] ?? null) : null;
-    $registered = westy_repair_recipe($ruleKey);
-    if ($fields === null || strlen($line) > 2048
-        || ($registered['prestate_probe'] ?? null) !== $kind
-        || ($kind === 'data_drive_recycle' && ($recipe['catalog_key'] ?? null) !== $registered['catalog_key'])) return $invalid;
+    if ($fields === null || strlen($line) > 2048) return $invalid;
     $json = substr($line, strlen($marker));
     try {
         $reported = json_decode($json, true, 2, JSON_THROW_ON_ERROR);
@@ -365,6 +464,7 @@ function westy_repair_recipe_config_allows(array $recipe, ?PDO $pdo): bool
         if(array_key_exists($recipe['catalog_key'],$configured)&&$configured[$recipe['catalog_key']]!==true)return false;
         if(mp_catalog_restart_service_name($recipe['catalog_key'])!==null)return westy_policy_allows($pdo,'low_risk_actions');
         if(mp_catalog_data_drive_letter($recipe['catalog_key'])!==null)return westy_policy_allows($pdo,'temporary_cleanup');
+        if ($recipe['value_kind']==='service_startable') return westy_policy_allows($pdo,'low_risk_actions');
         if ($deviceWide) return westy_policy_allows($pdo,'low_risk_actions');
         return match($recipe['catalog_key']){
             'fix_restart_spooler','maint_clear_print_queue'=>westy_policy_allows($pdo,'print_repair'),
@@ -375,6 +475,7 @@ function westy_repair_recipe_config_allows(array $recipe, ?PDO $pdo): bool
             default=>false,
         };
     }
+    if ($recipe['value_kind']==='service_startable') return false;
     if ($deviceWide || in_array($recipe['catalog_key'], ['fix_restart_overdue','fix_component_cleanup_low_disk'], true)) return false;
     return $recipe['catalog_key'] === 'fix_restart_spooler'
         || (cfg('westy_repairs', [])['recipes'][$recipe['catalog_key']] ?? false) === true;
@@ -439,7 +540,7 @@ function westy_repair_sample_healthy(array $recipe, string $level, mixed $value)
     if ($level !== 'none' || !is_numeric($value) || !is_finite((float)$value)) return false;
     $v = (float)$value;
     return match ($recipe['value_kind']) {
-        'service' => $v === 1.0,
+        'service','service_startable' => $v === 1.0,
         'stuck_jobs' => $v === 0.0,
         'restart_overdue_days', 'component_cleanup_due' => $v === 0.0 && (!is_string($value) || preg_match('/\A0(?:\.0+)?\z/D', $value) === 1),
         'disk_pct', 'mem_pct', 'cpu_pct' => $v >= 0 && $v <= 100,
@@ -453,7 +554,7 @@ function westy_repair_sample_healthy(array $recipe, string $level, mixed $value)
 /** Relaxing a policy during recovery cannot erase the original incident's numeric boundary. */
 function westy_repair_original_threshold_clear(array $recipe, mixed $value, mixed $op, mixed $threshold): bool
 {
-    if ($recipe['value_kind'] === 'service') return true; // exact running=1 is checked independently
+    if (in_array($recipe['value_kind'],['service','service_startable'],true)) return true; // exact running=1 is checked independently
     if (!is_numeric($value) || !is_numeric($threshold) || !is_finite((float)$threshold)) return false;
     return match ($op) {
         'gt' => (float)$value <= (float)$threshold,

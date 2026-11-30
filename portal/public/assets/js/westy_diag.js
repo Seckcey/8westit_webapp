@@ -254,6 +254,7 @@
               : 'Westy owns the Safeharbor ticket.',
           needs_human: 'A technician needs to continue this ticket. Westy sends no new commands; a command already sent may finish.',
           human_owned: 'A technician took over this ticket. Westy sends no new commands; a command already sent may finish.',
+          closed_no_action: 'The read-only check found that the service is available on demand. Safeharbor closed the ticket without a repair charge.',
           resolved: 'Monitoring verified recovery and Safeharbor closed the ticket. Review approved time and billing in Coastmark.'
         };
         workflowStatus.appendChild(el('p', 'alert alert-info', w.needs_operator
@@ -265,7 +266,7 @@
           ticketLink.href = w.ticket_url;
           workflowStatus.appendChild(ticketLink);
         }
-        if (w.state === 'needs_human' || w.state === 'human_owned' || w.state === 'resolved' || w.needs_operator) {
+        if (w.state === 'needs_human' || w.state === 'human_owned' || w.state === 'resolved' || w.state === 'closed_no_action' || w.needs_operator) {
           approvalSlot.textContent = '';
         }
       }

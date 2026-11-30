@@ -271,13 +271,26 @@ function westy_workflow_escalation_assignee(string $tenantSlug): ?int
 /** Freeze a single outstanding operation; a retry sends the same UUID, body and expected version. */
 function westy_workflow_payload(array $w, string $action, string $summary, array $proof = []): array
 {
-    if (!in_array($action, ['claim', 'progress', 'escalate', 'resolve', 'status'], true)) throw new InvalidArgumentException('Invalid workflow action');
+    if (!in_array($action, ['claim', 'progress', 'escalate', 'resolve', 'status','close_no_action'], true)) throw new InvalidArgumentException('Invalid workflow action');
+    $now = time();
+    if ($action === 'close_no_action') {
+        $stamp = $proof['job_completed_at'] ?? null;
+        $finished = is_string($stamp) && preg_match('/\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\z/', $stamp)
+            ? westy_workflow_utc(str_replace(['T','Z'],[' ',''],$stamp)) : null;
+        $started = westy_workflow_utc($w['created_at'] ?? null);
+        if (($w['remote_state'] ?? null) !== 'working' || $summary === '' || ($proof['verification_method'] ?? null) !== 'agent_read_only_check'
+            || !is_int($proof['job_id'] ?? null) || $proof['job_id'] < 1 || ($proof['alert_resolved_at'] ?? null) !== null
+            || !is_string($proof['evidence_sha256'] ?? null) || !preg_match('/\A[0-9a-f]{64}\z/',$proof['evidence_sha256'])
+            || $finished === null || $started === null || $finished < max($started,$now-3600) || $finished > $now) {
+            throw new InvalidArgumentException('Invalid read-only check evidence');
+        }
+    }
     return [
         'schema_version' => 1, 'event_key' => westy_workflow_uuid(), 'workflow_key' => $w['id'],
         'tenant_slug' => $w['tenant_slug'], 'customer_id' => $w['customer_id'],
         'alert_key' => 'alert:' . (int)$w['alert_id'], 'action' => $action,
         'expected_version' => (int)$w['remote_version'], 'summary' => mb_substr($summary, 0, 2000),
-        'occurred_at' => gmdate('Y-m-d\TH:i:s\Z'),
+        'occurred_at' => gmdate('Y-m-d\TH:i:s\Z', $now),
         'evidence_sha256' => $proof['evidence_sha256'] ?? null,
         'verification_method' => $proof['verification_method'] ?? null,
         'job_id' => $proof['job_id'] ?? null,
@@ -366,14 +379,18 @@ function westy_workflow_send(string $body): array
     $response = curl_exec($ch);
     $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
     curl_close($ch);
-    $v2=(json_decode($body,true)['schema_version']??null)>=2;
+    $request=json_decode($body,true);
+    $v2=($request['schema_version']??null)>=2;
     $data = is_string($response) && strlen($response) <= 32768
         ? ($v2?westy_continuation_json($response):json_decode($response, true)) : null;
+    if (($request['action'] ?? '') === 'close_no_action' && $code >= 400 && $code < 500
+        && !in_array($code,[408,425,429],true) && ($data['ok'] ?? null) === false && is_string($data['error'] ?? null))
+        return ['ok'=>false,'error'=>'close_no_action_refused'];
     // Preserve only this fixed authoritative refusal for the CLI retirement operation.
     if ($code===409 && is_array($data) && ($data['ok']??null)===false && ($data['error']??null)==='workflow_not_found') {
         return ['ok'=>false,'error'=>'workflow_not_found'];
     }
-    if($code===409&&(json_decode($body,true)['schema_version']??null)===3&&is_array($data)&&count($data)===2&&($data['ok']??null)===false
+    if($code===409&&($request['schema_version']??null)===3&&is_array($data)&&count($data)===2&&($data['ok']??null)===false
         &&in_array($data['error']??null,['version_conflict','hardware_finding_not_found'],true))return ['ok'=>false,'error'=>$data['error']];
     return $code >= 200 && $code < 300 && is_array($data) ? $data : ['ok' => false, 'error' => 'handoff_http_' . $code];
 }
@@ -381,7 +398,7 @@ function westy_workflow_send(string $body): array
 function westy_workflow_receipt_valid(array $request, array $r): bool
 {
     $states = ['claim' => ['working'], 'progress' => ['working'], 'escalate' => ['needs_human'],
-        'resolve' => ['resolved'], 'status' => ['working','needs_human','resolved','human_owned']];
+        'resolve' => ['resolved'], 'close_no_action'=>['closed_no_action'], 'status' => ['working','needs_human','resolved','human_owned']];
     return ($r['ok'] ?? false) === true
         && ($r['event_key'] ?? '') === $request['event_key']
         && ($r['tenant_slug'] ?? '') === $request['tenant_slug']
@@ -439,6 +456,15 @@ function westy_workflow_deliver(PDO $pdo, int $sid, ?callable $sender = null): ?
             $s = tenant_prepare($pdo, 'UPDATE westy_alert_workflows SET remote_version=?,remote_state=?,ticket_id=?,ticket_url=?,pending_payload=NULL,attempts=0,last_error=NULL,updated_at=? WHERE id=? AND tenant_id=?');
             $s->execute([$r['version'], $r['state'], $r['ticket_id'], $r['ticket_url'], gmdate('Y-m-d H:i:s'), $w['id'], $tid]);
             westy_workflow_log($pdo,'received',$w,$r);
+        } elseif ($request['action'] === 'close_no_action' && ($r['ok'] ?? null) === false
+            && is_string($r['error']??null) && preg_match('/\A[a-z][a-z0-9_]{0,79}\z/D',$r['error'])
+            && $r['error']!=='integration_not_configured' && !str_starts_with($r['error'],'handoff_http_')) {
+            // Atomically replace the refused event. A lost reply to this handoff retries the same escalation UUID.
+            tenant_query($pdo,'UPDATE westy_alert_workflows SET pending_payload=NULL WHERE tenant_id=? AND id=? AND pending_payload=?',
+                [$tid,$w['id'],$w['pending_payload']]);
+            westy_workflow_enqueue($pdo,$w,'escalate','The ticket system declined the read-only closure. A technician must review the service alert.');
+            tenant_query($pdo,"UPDATE westy_alert_queue_items SET status='needs_human',reason='needs_human'
+                WHERE tenant_id=? AND session_id=? AND agent_id=? AND status='seen'",[$tid,$sid,$w['agent_id']]);
         } else {
             $attempt = (int)$w['attempts'] + 1;
             $s = tenant_prepare($pdo, 'UPDATE westy_alert_workflows SET attempts=?,next_attempt_at=?,last_error=?,updated_at=? WHERE id=? AND tenant_id=?');
@@ -581,7 +607,7 @@ function westy_workflow_evidence(PDO $pdo, array $w): ?array
         $prerequisites=array_unique(array_merge($prerequisites,repair_execution_not_started_probes($pdo,(int)$w['session_id'])));
     $prerequisiteFilter=$prerequisites?' AND p2.id NOT IN ('.implode(',',array_fill(0,count($prerequisites),'?')).')':'';
     $s = tenant_prepare($pdo, "SELECT j.id AS job_id,j.status AS job_status,j.exit_code,j.finished_at,
-        a.status AS alert_status,a.resolved_at,a.metric_key,a.id AS alert_id,a.agent_id,
+        a.status AS alert_status,a.resolved_at,a.metric_key,a.rule_key AS source_rule,a.id AS alert_id,a.agent_id,
         s.created_at AS started_at,s.tenant_id,p.script_sha256,st.last_eval_at,st.breach_level,
         (SELECT COUNT(*) FROM alerts a2 WHERE a2.agent_id=a.agent_id AND a2.rule_key=a.rule_key AND a2.status IN ('open','acked')) AS active_same_rule_count
         FROM westy_diag_sessions s JOIN westy_diag_probes p ON p.session_id=s.id
@@ -596,7 +622,7 @@ function westy_workflow_evidence(PDO $pdo, array $w): ?array
         ORDER BY p.seq DESC LIMIT 1");
     $s->execute(array_merge([(int)$w['alert_id'], (int)$w['session_id'], $tid],$prerequisites));
     $e = $s->fetch(PDO::FETCH_ASSOC);
-    if (!$e) return null;
+    if (!$e || in_array($e['source_rule'],['svc_running:wuauserv','svc_running:BITS'],true)) return null;
     if(function_exists('westy_adaptive_recovery_ready')){
         $session=westy_diag_session_get($pdo,$tid,(int)$w['session_id']);
         if(!$session||!westy_adaptive_recovery_ready($pdo,$session))return null;
@@ -660,6 +686,9 @@ function westy_workflow_reconcile(PDO $pdo, array $session,?callable $sender=nul
     }
     if ($w['pending_payload'] !== null) $w = westy_workflow_deliver($pdo, $sid,$sender);
     if (!$w || $w['pending_payload'] !== null || $w['remote_state'] !== 'working') return $w;
+    if ($session['status']==='done' && function_exists('westy_case_log_available') && westy_case_log_available($pdo)
+        && tenant_query($pdo,"SELECT seq FROM westy_case_log_entries WHERE tenant_id=? AND case_id=? AND step_key=? AND kind=?",
+            [tenant_require(),$w['id'],'close:seen_no_action','finding'])->fetchColumn()!==false) return $w;
     // Refresh ownership even while waiting for approval or recovery so takeover is visible promptly.
     $continuation=westy_continuation_current($pdo,$w);
     if($continuation!==null){
@@ -689,6 +718,20 @@ function westy_workflow_reconcile(PDO $pdo, array $session,?callable $sender=nul
         westy_workflow_enqueue($pdo, $w, 'escalate', westy_workflow_closed_summary($pdo,$w));
     }
     return westy_workflow_deliver($pdo, $sid,$sender);
+}
+
+/** Finished queue items release the device immediately. Drain their due ticket events independently. */
+function westy_workflow_seen_outbox(PDO $pdo): void
+{
+    if (!westy_workflow_enabled() || !westy_workflow_available($pdo)) return;
+    $tid=tenant_require();
+    $rows=tenant_query($pdo,"SELECT w.session_id FROM westy_alert_workflows w JOIN westy_diag_sessions s
+        ON s.tenant_id=w.tenant_id AND s.agent_id=w.agent_id AND s.id=w.session_id AND s.workflow_key=w.id
+        WHERE w.tenant_id=? AND s.status='done' AND w.remote_state='working' AND w.pending_payload IS NOT NULL
+        AND w.attempts<10 AND w.next_attempt_at<=? AND EXISTS (SELECT 1 FROM audit_log l WHERE l.tenant_id=s.tenant_id
+        AND l.agent_id=s.agent_id AND l.action='westy_session_closed' AND l.detail=CONCAT('session=',s.id,' cause=closed:seen_no_action'))
+        ORDER BY w.next_attempt_at,w.id LIMIT 5",[$tid,gmdate('Y-m-d H:i:s')]);
+    foreach ($rows->fetchAll(PDO::FETCH_COLUMN) as $sid) westy_workflow_deliver($pdo,(int)$sid);
 }
 
 function westy_workflow_public(?array $w): ?array

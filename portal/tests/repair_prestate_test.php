@@ -41,6 +41,7 @@ foreach (['D','E','F','G','H'] as $letter) {
         $metadata[$metric.':'.$letter.':']=['data_drive_recycle','recycled_items_not_restorable','data_drive_low_space'];
     }
 }
+foreach (['wuauserv','BITS'] as $name) $metadata['svc_running:'.$name]=['update_service_repair',null,'update_service_disabled'];
 $reasons = westy_repair_rollback_reasons();
 ps_check($reasons['restart_not_reversible']==='Nothing was undone: starting or restarting a service has no undo.','fixed no-undo sentence');
 $driveRule='disk_pct:D:';
@@ -54,14 +55,14 @@ ps_check(westy_repair_data_drive_failure_note('disk_pct:E:',$captured,'error',1)
     && westy_repair_data_drive_failure_note($driveRule,$captured,'done',0)===''
     && westy_repair_data_drive_failure_note($driveRule,$captured,'expired',1)==='','only an exact run and refusal can explain unchanged files');
 ps_check(array_keys(westy_repair_recipes()) === array_keys($metadata), 'R6 exact rule keys');
-ps_check(array_keys($kinds) === ['service_state','system_temp_space','defender_signatures','print_queue','restart_pending','component_cleanup','memory_helpers','cpu_helpers','data_drive_recycle'], 'R6 closed kinds');
+ps_check(array_keys($kinds) === ['service_state','system_temp_space','defender_signatures','print_queue','restart_pending','component_cleanup','memory_helpers','cpu_helpers','data_drive_recycle','update_service_repair'], 'R6 closed kinds');
 ps_check(array_keys($reasons) === ['deleted_files_not_restorable','deleted_print_jobs_not_restorable','removed_components_not_restorable','helper_restarts_itself','recycled_items_not_restorable','rollback_lowers_protection','restart_not_reversible','service_not_running_before',
     'service_running_after','lineage_changed','prestate_not_recorded','undo_not_approved','not_allowed_now','not_started_in_time',
-    'undo_done','undo_failed','undo_expired','undo_no_result'], 'R6 closed reasons');
+    'undo_done','undo_failed','undo_expired','undo_no_result','startup_unchanged','startup_restored'], 'R6 closed reasons');
 foreach ($metadata as $rule=>[$kind,$reason,$cause]) {
     $recipe = westy_repair_recipe($rule);
     ps_check($recipe['prestate_probe'] === $kind && $recipe['cause_code'] === $cause
-        && ($reason===null ? $recipe['rollback']==='undo_start_spooler' && !isset($recipe['rollback_reason'])
+        && ($reason===null ? $recipe['rollback']===($kind==='update_service_repair'?'undo_update_service_'.strtolower(substr($rule,12)):'undo_start_spooler') && !isset($recipe['rollback_reason'])
             : $recipe['rollback']===null && $recipe['rollback_reason']===$reason && ($rule===$cleanup
                 ? $reasons[$reason]==='Removed Windows component versions cannot be restored.' : str_starts_with($reasons[$reason],'Nothing was undone: '))),
         'R6 declared facts for '.$rule);
@@ -87,7 +88,7 @@ $valid = [
 ];
 $serviceRules=array_keys(array_filter(westy_repair_recipes(),static fn(array $r):bool=>$r['value_kind']==='service'));
 ps_check($serviceRules===[$spooler,'svc_running:Audiosrv','svc_running:WSearch'],'D13 exact service observation set');
-foreach (['BITS','wuauserv','audiosrv','Audiosrv ','AudioEndpointBuilder'] as $excluded)
+foreach (['bits','Wuauserv','audiosrv','Audiosrv ','AudioEndpointBuilder'] as $excluded)
     ps_check(westy_repair_recipe('svc_running:'.$excluded)===null,'no repair for '.json_encode($excluded));
 ps_check(!in_array('fix_reset_search_index',array_column(westy_repair_recipes(),'catalog_key'),true),'manual index reset cannot be selected');
 foreach (MP_RESTART_SERVICES as $name=>$entry) {

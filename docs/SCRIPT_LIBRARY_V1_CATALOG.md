@@ -21,7 +21,7 @@ publish/import/upgrade gates are live, while the Community shelf starts at zero 
 
 ## What this is
 
-The catalog defines **62 common operational scripts** in `portal/lib/script_catalog.php`.
+The catalog defines **68 common operational scripts** in `portal/lib/script_catalog.php`.
 Administrators can import them from the catalog page in Scripts and fixes
 (`portal/public/script_catalog.php`). Westy can also import the reviewed script for an eligible
 repair during case setup. Each import creates or updates a copy owned by the importing tenant and records the built-in
@@ -35,8 +35,8 @@ imported name's prefix, which groups the library list naturally):
 | Category | Prefix | Count | Character |
 |---|---|---|---|
 | Maintenance & cleanup | `Maintenance — ` | 18 | temp, caches, queues, per-drive Recycle Bin cleanup and Windows helper memory and CPU recovery |
-| Diagnostics & info | `Diagnostics — `, `Check — ` | 19 | **read-only** health/space/network/event/SMART/inventory reports and scheduled checks |
-| Remediation & repair | `Repair — `, `Undo — ` | 17 | Spooler repair and undo, Windows Audio, Windows Search, network stack, SFC/DISM, WMI, BITS, search index, … |
+| Diagnostics & info | `Diagnostics — `, `Check — ` | 21 | **read-only** health/space/network/event/SMART/inventory reports and scheduled checks |
+| Remediation & repair | `Repair — `, `Undo — ` | 21 | Windows Update and BITS startup repair and undo, Spooler repair and undo, Windows Audio, Windows Search, network stack, SFC/DISM, WMI, BITS, search index, … |
 | Security & compliance | `Security — ` | 8 | Defender, firewall, BitLocker, local-admin/stale-account audits |
 
 Every body is written for the agent's real execution context: **SYSTEM account, non-interactive**
@@ -68,10 +68,10 @@ The seven net-new entries are deliberately bounded:
 every 15 minutes to report the number of old jobs currently in Error or Deleting. It ignores paused,
 offline, out-of-paper and user-intervention jobs. Its single output is a count from 0 to 9999.
 
-Fifteen canonical entries carry the strict `self_heal` profile. They cover Recycle Bin cleanup on drives D: through H:, system temp cleanup
+Seventeen canonical entries carry the strict `self_heal` profile. They cover Recycle Bin cleanup on drives D: through H:, system temp cleanup
 (`disk_pct:C:` and `disk_free_gb:C:`), Print Spooler recovery, Defender signatures, stuck print jobs
 (`custom_print_jobs_stuck:Spooler`), Windows Audio, Windows Search, component cleanup, overdue computer
-restart and Windows helper memory and CPU recovery.
+restart, disabled Windows Update and BITS services, and Windows helper memory and CPU recovery.
 
 **Maintenance — Windows helper memory recovery** (`maint_memory_helper_restart`) is a medium-risk fix for
 a whole-computer memory alert on a Windows workstation. The script compares the working set of each
@@ -110,8 +110,16 @@ Windows PowerShell versions before 5.1 are unsupported, and Constrained Language
 The high-risk **Maintenance — Clear print queue**
 (`maint_clear_print_queue`) permanently discards everyone's pending jobs on that computer. People must print
 again. See the [print queue clear setup and verification limits](SELF_HEALING_V2_SLICE1.md#print-queue-clear).
-The BITS and Windows Update
-repairs deliberately carry no `self_heal` profile. Each profile supplies exact
+The original manual `fix_ensure_bits_running` and `fix_ensure_wuauserv_running` retain their manual-only status. The case recipes use six separate catalog entries.
+
+| Service | Read-only check | Case fix | Guarded undo |
+|---|---|---|---|
+| Windows Update | `diag_update_service_wuauserv` | `fix_update_service_wuauserv` | `undo_update_service_wuauserv` |
+| Background Intelligent Transfer | `diag_update_service_bits` | `fix_update_service_bits` | `undo_update_service_bits` |
+
+Each fix has one exact service trigger, a 60-minute cooldown and a limit of three per day. Its service check and undo have no automation profile. The fix uses the workstation, management-policy and recovery requirements documented in [Windows Update and Background Intelligent Transfer services](SELF_HEALING_V2_SLICE1.md#windows-update-and-background-intelligent-transfer-services).
+
+Each profile supplies exact
 `rule_key`/`metric_key`/`instance` identity plus cooldown,
 daily cap, verification timeout, circuit-breaker, tenant hourly cap, and evidence-freshness limits.
 Defender uses a 390-minute verification window, the print queue clear uses 60 minutes, and the
@@ -174,8 +182,8 @@ An imported script is inert library content:
 
 ## Tests
 
-- `portal/tests/script_catalog_test.php` covers the 62-entry catalog and its category counts, the seven original Slice 1
-  keys, fifteen strict profiles, exact trigger identities, canonical-row fail-closed lookup,
+- `portal/tests/script_catalog_test.php` covers the 68-entry catalog and its category counts, the seven original Slice 1
+  keys, seventeen strict profiles, exact trigger identities, canonical-row fail-closed lookup,
   staging/reparse/InstallerCache protections, prefixes, PS5.1/non-interactive bounds,
   fingerprint/status/plan semantics, and the full import path against a throwaway in-memory SQLite
   (create/update/idempotence, NULL-shared copy-on-import, atomic rollback, provenance, AI-conflict

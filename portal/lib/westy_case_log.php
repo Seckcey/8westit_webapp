@@ -445,6 +445,13 @@ function westy_case_log_sync(PDO $pdo,array $w): ?bool
             $attemptKey='repair_attempt:'.$r['automation_run_id'];
             $outcomeKey='outcome:'.$r['automation_run_id'];
             $newOutcome=!isset($logged[$outcomeKey]) && $r['terminal_at']!==null && in_array($r['outcome_state'],['healed','not_healed','no_fresh_evidence','failed'],true);
+            $updateAttempt=null;
+            if ((westy_repair_recipe($r['rule_key'])['value_kind']??null)==='service_startable') {
+                $updateAttempt=tenant_query($pdo,'SELECT state,verified_at,last_evidence_at,prestate_sha256 FROM westy_repair_attempts
+                    WHERE tenant_id=? AND workflow_id=? AND automation_run_id=?',[$tid,$w['id'],$r['automation_run_id']])->fetch(PDO::FETCH_ASSOC);
+                $newOutcome=!isset($logged[$outcomeKey]) && $updateAttempt && (($updateAttempt['state']==='verified' && $updateAttempt['verified_at']!==null)
+                    || ($updateAttempt['state']==='failed' && $r['terminal_at']!==null));
+            }
             $refusalKey='cpu_refusal:'.$r['automation_run_id'];
             $refusalReason=null;
             if ($r['rule_key']==='cpu' && !isset($logged[$refusalKey])) {
@@ -473,28 +480,39 @@ function westy_case_log_sync(PDO $pdo,array $w): ?bool
                     $healed=$attempt['verified_at']!==null;
                     $outcomeAt=$attempt['verified_at']??$outcomeAt;
                 }
+                if ($updateAttempt) {
+                    $healed=$updateAttempt['state']==='verified' && $updateAttempt['verified_at']!==null;
+                    $outcomeAt=$updateAttempt['verified_at']??$outcomeAt;
+                }
                 $refs['outcome']=(int)$r['automation_run_id'];
                 if ($healed) {
                     $service=westy_repair_recipe($r['rule_key']??'')['service_code']??null;
                     if (westy_case_log_service_valid($service)) $refs['service']=$service;
                 }
+                $material=$updateAttempt && $healed
+                    ? [(int)$r['automation_run_id'],$r['script_sha256'],$updateAttempt['prestate_sha256'],$updateAttempt['last_evidence_at'],$updateAttempt['verified_at']]
+                    : [(int)$r['automation_run_id'],$r['outcome_state'],$r['reason_code'],$r['terminal_at'],$r['evidence_observed_at']];
                 $steps[]=[$outcomeAt,$outcomeKey,$healed?'verify':'finding',
                     $healed?'Monitoring recorded recovery after the repair.':'Repair monitoring did not record recovery.',
                     $actor+['recipe_rule'=>$r['rule_key'],'evidence_ref'=>$refs,
-                    'evidence_sha256'=>hash('sha256',westy_case_log_json([(int)$r['automation_run_id'],$r['outcome_state'],$r['reason_code'],$r['terminal_at'],$r['evidence_observed_at']]))]];
+                    'evidence_sha256'=>hash('sha256',westy_case_log_json($material))]];
             }
         }
         usort($steps,static fn(array $a,array $b):int=>[$a[0],$a[1]]<=>[$b[0],$b[1]]);
         foreach ($steps as [$at,$key,$kind,$summary,$opts]) {
             if (isset($logged[$key])) continue;
             if ($kind==='probe' && count($logged)<500) {
-                $probe=tenant_query($pdo,'SELECT p.hypothesis,p.result_excerpt,j.output FROM westy_diag_sessions s
+                $probe=tenant_query($pdo,'SELECT p.hypothesis,p.result_excerpt,j.output,al.rule_key FROM westy_diag_sessions s
                     JOIN agents ag ON ag.id=s.agent_id AND ag.tenant_id=s.tenant_id
                     JOIN westy_diag_probes p ON p.session_id=s.id JOIN jobs j ON j.id=p.job_id AND j.agent_id=s.agent_id
+                    LEFT JOIN alerts al ON al.agent_id=s.agent_id AND al.id=?
                     WHERE s.tenant_id=? AND s.workflow_key=? AND s.agent_id=? AND p.id=? AND j.id=?',
-                    [$tid,$w['id'],$w['agent_id'],$opts['evidence_ref']['probe'],$opts['evidence_ref']['job']])->fetch(PDO::FETCH_ASSOC);
+                    [$w['alert_id'],$tid,$w['id'],$w['agent_id'],$opts['evidence_ref']['probe'],$opts['evidence_ref']['job']])->fetch(PDO::FETCH_ASSOC);
                 if (!$probe) return false;
-                $summary=$probe['hypothesis'].' '.($probe['result_excerpt']??$probe['output']);
+                if ((westy_repair_recipe($probe['rule_key']??'')['value_kind']??null)==='service_startable') {
+                    $parsed=westy_case_check_parse('update_service',$probe['rule_key'],$probe['output']);
+                    $summary=$parsed['state']==='captured'?'Reviewed service check. '.$parsed['json']:'The service check returned no usable evidence.';
+                } else $summary=$probe['hypothesis'].' '.($probe['result_excerpt']??$probe['output']);
                 $opts['evidence_sha256']=hash('sha256',(string)$probe['output']);
             }
             $entry=westy_case_log_step($pdo,$w['id'],$key,$kind,$summary,$opts+['occurred_at'=>$at],fromSync:true);
@@ -521,7 +539,7 @@ function westy_case_log_seal(PDO $pdo,array $w): ?bool
 {
     return westy_case_log_atomic($pdo,'seal',static function()use($pdo,$w):bool {
         $w=westy_case_log_case($pdo,(string)$w['id'],true);
-        if (!$w || !in_array($w['remote_state'],['resolved','needs_human','human_owned'],true)) return false;
+        if (!$w || !in_array($w['remote_state'],['resolved','needs_human','human_owned','closed_no_action'],true)) return false;
         if (westy_case_log_sync($pdo,$w)!==true) return false;
         $rows=westy_case_log_rows($pdo,$w['id']);
         if (!westy_case_log_verify($w['id'],$rows,isset($w['log_sealed_seq'])?(int)$w['log_sealed_seq']:null,$w['log_sha256'])) throw new RuntimeException('case_log_chain');
@@ -567,7 +585,7 @@ function westy_case_log_recovery_cases(PDO $pdo): array
 {
     $tid=tenant_require();
     return tenant_query($pdo,"SELECT w.* FROM westy_alert_workflows w WHERE w.tenant_id=? AND w.updated_at>=?
-            AND w.remote_state IN ('resolved','needs_human','human_owned') AND (
+            AND w.remote_state IN ('resolved','needs_human','human_owned','closed_no_action') AND (
             w.log_sealed_seq IS NULL
             OR EXISTS (SELECT 1 FROM westy_case_log_entries e WHERE e.tenant_id=? AND e.case_id=w.id AND e.seq>w.log_sealed_seq)
             OR NOT EXISTS (SELECT 1 FROM westy_case_log_entries e WHERE e.tenant_id=? AND e.case_id=w.id AND e.seq=w.log_sealed_seq

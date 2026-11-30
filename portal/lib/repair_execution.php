@@ -530,6 +530,8 @@ function repair_execution_authorized(PDO $pdo, array $r, array $job, array $agen
 function repair_execution_check_authority(PDO $pdo,array $r,array $job,array $agent,?int $reservationRun,?int $printDeliveryAt,?int $serviceObservationRun,?array &$standingUse=null): bool
 {
     $standingUse = null;
+    require_once __DIR__.'/script_catalog.php';
+    if (!mp_catalog_update_service_owner_allowed((string)$r['script_sha256'],(string)$r['owner_kind'],(int)($r['session_id']??0))) return false;
     if (script_runs_job_is_linked($pdo, (int)($job['id'] ?? 0), (int)$agent['id'])) {
         if ($serviceObservationRun !== null) return false;
         if (!class_exists('ScriptRunAdmission', false) || ScriptRunAdmission::current($pdo) === null) return false;

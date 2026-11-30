@@ -389,6 +389,9 @@ function endpoint_terminal_exchange(PDO $pdo,array $row,mixed $input):array
         &&!hash_equals($meta['progress_sha256']??hash('sha256',json_encode($old,JSON_THROW_ON_ERROR)),hash('sha256',$wire)))throw new DesktopRefused('terminal_progress_changed');
     $control=$row['terminal_control_json']===null?null:json_decode($row['terminal_control_json'],true,16,JSON_THROW_ON_ERROR);
     if($progress['input_sequence']>($control['sequence']??0)||($old!==null&&$progress['input_sequence']<$old['input_sequence']))throw new DesktopRefused('terminal_input_owner');
+    require_once __DIR__.'/repair_recipes.php';
+    $typed=westy_update_service_output($row['script_sha256'],$progress['stdout']);
+    if ($typed!==null) { $progress['stdout']=$typed; $progress['stderr']=''; }
     $expired=endpoint_terminal_content_expired($row,$meta);$stored=$progress;
     $owned=$progress['state']!=='running'||$row['state']!=='running'||endpoint_terminal_ownership($pdo,$row,$meta);
     $meta['progress_sha256']=hash('sha256',$wire);

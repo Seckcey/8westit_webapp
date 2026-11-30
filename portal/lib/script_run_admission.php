@@ -162,6 +162,8 @@ function script_run_catalog(PDO $pdo, array $run, ?bool $shared = null): array
 function script_run_catalog_reason(array $run, ?array $script, array $decisions): string
 {
     if (!$script) return 'script_withdrawn';
+    require_once __DIR__.'/script_catalog.php';
+    if (!mp_catalog_update_service_owner_allowed((string)$run['script_sha256'],'operator',null)) return 'script_withdrawn';
     $state = automation_approval_script_state($script, $decisions);
     if ($state === MP_APPROVAL_REJECTED) return 'script_withdrawn';
     if (automation_approval_ai_blocked($script) || $state !== MP_APPROVAL_APPROVED) return 'script_review_required';

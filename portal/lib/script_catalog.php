@@ -136,6 +136,139 @@ SERVICE_PS;
     return strtr($template, ["\r\n"=>"\n", '__SERVICE__'=>$name, '__LABEL__'=>$label]);
 }
 
+/** The rule instance, including case, selects all three pinned bodies. */
+const MP_UPDATE_SERVICES = [
+    'wuauserv'=>['label'=>'Windows Update','check'=>'diag_update_service_wuauserv','fix'=>'fix_update_service_wuauserv','undo'=>'undo_update_service_wuauserv'],
+    'BITS'=>['label'=>'Background Intelligent Transfer','check'=>'diag_update_service_bits','fix'=>'fix_update_service_bits','undo'=>'undo_update_service_bits'],
+];
+
+function mp_catalog_update_service(string $rule, string $body): bool
+{
+    $name=substr($rule,strlen('svc_running:'));
+    return isset(MP_UPDATE_SERVICES[$name]) && $rule==='svc_running:'.$name
+        && hash_equals(mp_catalog_update_service_body($name,'fix'),$body);
+}
+
+/** The two repair bodies belong to a case automation. Only its rollback receipt can deliver the matching undo. */
+function mp_catalog_update_service_owner_allowed(string $digest,string $owner,?int $sessionId): bool
+{
+    static $required=null;
+    if ($required===null) {
+        require_once __DIR__.'/script_catalog_pins.php';
+        $required=[];
+        foreach (MP_UPDATE_SERVICES as $entry) {
+            $required[MP_SCRIPT_CATALOG_PINS[$entry['fix']]]='automation';
+            $required[MP_SCRIPT_CATALOG_PINS[$entry['undo']]]='rollback';
+        }
+    }
+    return !isset($required[$digest]) || ($required[$digest]===$owner && $sessionId>0);
+}
+
+function mp_catalog_update_service_body(string $name, string $operation): string
+{
+    if (!isset(MP_UPDATE_SERVICES[$name]) || !preg_match('/\A[A-Za-z]{1,32}\z/', $name)
+        || !in_array($operation, ['check','fix','undo'], true)) throw new InvalidArgumentException('Unknown update service script');
+    $read = <<<'PS'
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$WarningPreference = 'SilentlyContinue'
+try {
+  $service = Get-Service -Name __SERVICE__
+  $status = [string]$service.Status
+  $startType = [string]$service.StartType
+  $product = (Get-CimInstance -ClassName Win32_OperatingSystem -Property ProductType -OperationTimeoutSec 5).ProductType
+  if ($service.Name -cne '__SERVICE__' -or $product -notin 1,2,3 -or
+      $status -cnotin 'Stopped','StartPending','StopPending','Running','ContinuePending','PausePending','Paused' -or
+      $startType -cnotin 'Automatic','Manual','Disabled','Boot','System') { throw 'Unknown state' }
+} catch {
+  'The service or workstation state could not be read.'
+  exit 1
+}
+try {
+  $joined = (Get-CimInstance -ClassName Win32_ComputerSystem -Property PartOfDomain -OperationTimeoutSec 5).PartOfDomain
+  $managed = $joined -isnot [bool] -or $joined
+  foreach ($path in 'SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate','SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU','SOFTWARE\Microsoft\PolicyManager\current\device\Update') {
+    if ($managed) { break }
+    $result = Invoke-CimMethod -Namespace root/default -ClassName StdRegProv -MethodName EnumValues -Arguments @{hDefKey=[uint32]2147483650;sSubKeyName=$path} -OperationTimeoutSec 5
+    $managed = $result.ReturnValue -isnot [uint32] -or $result.ReturnValue -notin 0,2,3 -or
+      ($result.ReturnValue -eq 0 -and ($null -eq $result.PSObject.Properties['sNames'] -or $result.sNames.Count -gt 0))
+  }
+} catch { $managed = $true }
+$prestate = [ordered]@{name='__SERVICE__';status=$status;start_type=$startType;workstation=($product -eq 1);policy_managed=[bool]$managed}
+PS;
+    $fix = <<<'PS'
+$reason = if (!$prestate.workstation) { 'not_workstation' }
+  elseif ($startType -ceq 'Disabled') { if ($managed) { 'policy_managed' } else { 'disabled' } }
+  elseif ($startType -cin 'Automatic','Manual' -and $status -cin 'Running','Stopped') { 'healthy' }
+  else { 'unsupported_state' }
+$prestate.action = if ($reason -ceq 'disabled') { 'restore_start_type' } else { 'none' }
+$prestate.reason = $reason
+'MP-PRESTATE-V1 {0}' -f ($prestate | ConvertTo-Json -Compress -ErrorAction Stop)
+if ($prestate.action -ceq 'none') { 'The service does not qualify for this repair. Nothing was changed.'; exit 1 }
+try {
+  Set-Service -Name __SERVICE__ -StartupType Manual
+  try { $service.Start() } catch {
+    $failure = $_.Exception.GetBaseException()
+    if ($failure -isnot [ComponentModel.Win32Exception] -or $failure.NativeErrorCode -ne 1056) { throw }
+  }
+  for ($second = 0; $second -le 30; $second++) {
+    if ((Get-Service -Name __SERVICE__).Status -eq 'Running') { break }
+    if ($second -eq 30) { throw 'Start timed out' }
+    Start-Sleep -Seconds 1
+  }
+  $query = {
+    $ErrorActionPreference = 'Stop'
+    try {
+      __INTERFACE__
+      exit 0
+    } catch { exit 1 }
+  }
+  $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($query.ToString()))
+  $child = Start-Process -FilePath "$PSHOME\powershell.exe" -ArgumentList @('-NoProfile','-NonInteractive','-EncodedCommand',$encoded) -WindowStyle Hidden -PassThru
+  try {
+    if (!$child.WaitForExit(30000)) { $child.Kill(); throw 'Interface timed out' }
+    if ($child.ExitCode -ne 0) { throw 'Interface unavailable' }
+  } finally { $child.Dispose() }
+  'The service reached Running and its local interface answered.'
+  exit 0
+} catch {
+  try {
+    Set-Service -Name __SERVICE__ -StartupType Disabled
+    'The repair failed. The startup setting was restored to Disabled.'
+  } catch { 'The repair failed and restoring Disabled could not be confirmed.' }
+  exit 1
+}
+PS;
+    $undo = <<<'PS'
+$ErrorActionPreference = 'Stop'
+$WarningPreference = 'SilentlyContinue'
+try {
+  $service = Get-Service -Name __SERVICE__
+  if ($service.Name -cne '__SERVICE__') { throw 'Unknown service' }
+  if ($service.Status -eq 'Running') { Stop-Service -Name __SERVICE__ }
+  Set-Service -Name __SERVICE__ -StartupType Disabled
+  'The startup setting was restored to Disabled.'
+  exit 0
+} catch { 'The service rollback could not be confirmed.'; exit 1 }
+PS;
+    $check = <<<'PS'
+'MP-CHECK-V1 {0}' -f ($prestate | ConvertTo-Json -Compress -ErrorAction Stop)
+exit 0
+PS;
+    $bits = <<<'PS'
+$null = Get-BitsTransfer -AllUsers -ErrorAction Stop
+PS;
+    $update = <<<'PS'
+$count = (New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher().GetTotalHistoryCount()
+  if ($null -eq $count -or $count -lt 0) { throw 'History unavailable' }
+PS;
+    $body = match ($operation) {
+        'check'=>$read."\n".$check, 'fix'=>$read."\n".$fix, 'undo'=>$undo,
+    };
+    return strtr(str_replace("\r\n","\n",$body), ['__SERVICE__'=>$name,
+        '__INTERFACE__'=>str_replace("\r\n","\n",$name==='BITS'?$bits:$update)]);
+}
+
 /** The complete list of non-system drive letters whose old Recycle Bin items Westy may remove. */
 const MP_DATA_DRIVE_LETTERS = ['D','E','F','G','H'];
 
@@ -511,6 +644,25 @@ PS;
             ],
             'body'=>mp_catalog_service_restart_body($name,$label),
         ];
+    }
+    $updateScripts = [];
+    foreach (MP_UPDATE_SERVICES as $name=>$service) {
+        $label = $service['label'];
+        foreach (['check','fix','undo'] as $operation) {
+            [$category,$title,$risk,$description] = match ($operation) {
+                'check'=>['diagnostics','Diagnostics — Check '.$label,'low','Reads the service state, workstation type and presence of update management policy.'],
+                'fix'=>['remediation','Repair — Restore '.$label,'medium','Restores a disabled service to Manual on an unmanaged workstation and checks its local interface.'],
+                'undo'=>['remediation','Repair — Undo '.$label.' startup repair','medium','Stops the service if running and restores the original Disabled startup setting.'],
+            };
+            $entry = ['key'=>$service[$operation],'category'=>$category,'name'=>$title,'language'=>'powershell',
+                'risk_level'=>$risk,'description'=>$description,'body'=>mp_catalog_update_service_body($name,$operation)];
+            if ($operation === 'fix') $entry['self_heal'] = [
+                'triggers'=>[['rule_key'=>'svc_running:'.$name,'metric_key'=>'svc_running','instance'=>$name]],
+                'cooldown_min'=>60,'max_per_day'=>3,'verification_timeout_min'=>15,'circuit_failure_limit'=>3,
+                'circuit_window_min'=>360,'tenant_hourly_cap'=>10,'eligible_seen_within_min'=>5,
+            ];
+            $updateScripts[] = $entry;
+        }
     }
     $driveRepairs = [];
     foreach (MP_DATA_DRIVE_LETTERS as $letter) {
@@ -1663,12 +1815,13 @@ try {
 PS,
         ],
         ...$serviceRepairs,
+        ...$updateScripts,
         [
             'key' => 'fix_ensure_bits_running', 'category' => 'remediation',
             'name' => 'Repair — Ensure BITS service is running',
             'language' => 'powershell', 'risk_level' => 'low',
             'description' => 'Manual repair for a diagnosed transfer failure: starts BITS only when it is stopped, waits up to 30 seconds for Running, and makes no startup-type or transfer-queue changes. A stopped Manual BITS service while idle is normal and is not a self-healing signal.',
-            // Deliberately no self_heal profile: BITS is Manual and normally returns to Stopped
+            // The case-only Disabled repair is a separate script. BITS normally returns to Stopped
             // between transfers, so svc_running=0 cannot distinguish healthy idle from a failure.
             'body' => <<<'PS'
 $ErrorActionPreference = 'Stop'
@@ -1692,7 +1845,7 @@ PS,
             'name' => 'Repair — Ensure Windows Update service is running',
             'language' => 'powershell', 'risk_level' => 'low',
             'description' => 'Manual repair for diagnosed Windows Update work that cannot start: starts Windows Update only when it is stopped, waits up to 30 seconds for Running, and makes no startup-type, cache, or update changes. A stopped Manual/Trigger Start service while idle is normal and is not a self-healing signal.',
-            // Deliberately no self_heal profile: Windows Update is Manual/Trigger Start and normally
+            // The case-only Disabled repair is separate. Windows Update is Manual/Trigger Start and normally
             // stops while idle, so an always-running rule creates an alert/repair feedback loop.
             'body' => <<<'PS'
 $ErrorActionPreference = 'Stop'

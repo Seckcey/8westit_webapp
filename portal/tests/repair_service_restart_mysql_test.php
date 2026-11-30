@@ -121,8 +121,8 @@ if ($newService) {
     approve('script',$bits); approve('automation',$bits);
     $setAlert('svc_running','BITS',1);
     $p->exec("UPDATE westy_alert_queue_items SET rule_key='svc_running:BITS' WHERE id=1");
-    check(westy_repair_recipe('svc_running:BITS')===null && !westy_repair_step($p,$session()) && $jobs()===0 && !$cards(),
-        'an approved matching BITS automation gives Westy no recipe');
+    check(westy_repair_recipe('svc_running:BITS')['catalog_key']==='fix_update_service_bits' && westy_repair_choices($p,$w)===[] && !westy_repair_step($p,$session()) && $jobs()===0 && !$cards(),
+        'the old manual BITS automation cannot substitute for the reviewed repair and check');
     $setAlert($metric,$instance,1);
     $p->prepare('UPDATE westy_alert_queue_items SET rule_key=? WHERE id=1')->execute([$rule]);
     check($authority() && count(westy_repair_choices($p,$w))===1,'restored exact service has a real eligible choice');

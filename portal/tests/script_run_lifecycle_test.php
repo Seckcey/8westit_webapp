@@ -26,6 +26,14 @@ srl_check($truncated === str_repeat('x', 1_000_000) . "\n...[truncated]", 'bound
 srl_check(script_run_result_output($truncated) === $truncated, 'truncation is idempotent across API and service');
 srl_check(script_run_result_digest('done', 0, $long) === script_run_result_digest('done', 0, $truncated), 'same persisted output deduplicates');
 
+require_once __DIR__.'/../lib/script_catalog_pins.php';
+$checkLine = 'MP-CHECK-V1 {"name":"BITS","status":"Stopped","start_type":"Manual","workstation":true,"policy_managed":false}';
+$wire = $checkLine."\nprivate output";
+srl_check(script_run_result_output($wire, MP_SCRIPT_CATALOG_PINS['diag_update_service_bits']) === $checkLine,
+    'saved check retains only canonical service evidence');
+srl_check(script_run_result_output($wire, hash('sha256', 'ordinary script')) === $wire,
+    'unrelated saved script keeps its original output');
+
 $run = ['id'=>1,'tenant_id'=>1,'creator_snapshot_json'=>'{"id":7}', 'script_language'=>'powershell',
     'script_sha256'=>hash('sha256','Write-Output fixture'),'review_epoch'=>2];
 $target = ['run_id'=>1,'tenant_id'=>1,'agent_id'=>11,'job_id'=>31,'state'=>'sent',

@@ -13,8 +13,10 @@ function undo_check(bool $ok,string $label): void
 }
 $checks=0;
 $registry=westy_repair_rollbacks();
-undo_check($registry===['undo_start_spooler'=>['prestate_probe'=>'service_state',
-    'when'=>['status'=>['Running'],'start_type'=>['Automatic','Manual']]]],'one reviewed condition');
+$expected=['undo_start_spooler'=>['prestate_probe'=>'service_state','when'=>['status'=>['Running'],'start_type'=>['Automatic','Manual']]]];
+foreach (['wuauserv','BITS'] as $name) $expected['undo_update_service_'.strtolower($name)]=['prestate_probe'=>'update_service_repair',
+    'when'=>['name'=>[$name],'start_type'=>['Disabled'],'workstation'=>[true],'policy_managed'=>[false],'action'=>['restore_start_type'],'reason'=>['disabled']]];
+undo_check($registry===$expected,'three exact reviewed undo conditions');
 $reasons=westy_repair_rollback_reasons();
 foreach (westy_repair_recipes() as $recipe) {
     if ($recipe['rollback']===null) {
