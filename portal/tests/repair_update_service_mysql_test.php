@@ -114,7 +114,8 @@ $lines=static fn()=>westy_case_log_rows($p,$w['id']);
 $bills=static fn()=>array_values(array_filter($lines(),static fn($l)=>str_ends_with((string)$l['milepost_ref'],';service:windows_update_repair')));
 $writeFix=static function(array $pre,int $exit=0)use($p,$job) {
     $p->prepare("UPDATE jobs SET status=?,picked_at=UTC_TIMESTAMP(),finished_at=UTC_TIMESTAMP(),exit_code=?,output=? WHERE id=? AND agent_id=1")
-        ->execute([$exit?'error':'done',$exit,'MP-PRESTATE-V1 '.json_encode($pre),$job]);
+        ->execute([$exit?'error':'done',$exit,'MP-PRESTATE-V1 '.json_encode($pre)."\n".($exit
+            ?'The service does not qualify for this repair. Nothing was changed.':'The service reached Running and its local interface answered.')."\nPrivate endpoint output",$job]);
 };
 $acted=$values+['action'=>'restore_start_type','reason'=>'disabled'];
 $p->beginTransaction();
@@ -123,7 +124,11 @@ try {
     $failed=westy_repair_reconcile($p,$w);
     check($failed['state']==='failed' && westy_case_log_sync($p,$w) && !$bills(),'between-check state change escalates without a charge');
     $notice=json_decode(westy_workflow_for_session($p,1)['pending_payload'],true);
-    check(!in_array('verify',array_column($lines(),'kind'),true) && $notice['action']==='escalate','no verify for an unperformed change');
+    check(westy_repair_step($p,$session()),'the driver revisits the settled attempt');
+    $unchanged=westy_repair_current_attempt($p,$w);
+    check($unchanged['rollback_state']==='not_applicable' && $unchanged['rollback_reason']==='startup_unchanged' && $unchanged['rollback_job_id']===null
+        && (int)tenant_query($p,"SELECT COUNT(*) FROM repair_executions WHERE tenant_id=? AND owner_kind='rollback' AND subject_id=?",[1,$run])->fetchColumn()===0
+        && !in_array('verify',array_column($lines(),'kind'),true) && !$bills() && $notice['action']==='escalate','no undo, verify or charge for an unperformed change');
 } finally { $p->rollBack(); $GLOBALS['remote']='working'; }
 $writeFix($acted);
 $now=time();
@@ -154,7 +159,7 @@ if ($mode==='rollback') {
     check($undo>0 && $receipt['owner_kind']==='rollback' && (int)$receipt['subject_id']===$run && $receipt['payload']===$undoScript['body'],'one bound undo for this service');
     $p->beginTransaction();
     check(repair_execution_claim($p,$undo,1),'real rollback receipt delivers');
-    $p->prepare("UPDATE jobs SET status='done',exit_code=0,picked_at=UTC_TIMESTAMP(),finished_at=UTC_TIMESTAMP() WHERE agent_id=1 AND id=?")->execute([$undo]);
+    $p->prepare("UPDATE jobs SET status='done',exit_code=0,picked_at=UTC_TIMESTAMP(),finished_at=UTC_TIMESTAMP(),output='The startup setting was restored to Disabled.' WHERE agent_id=1 AND id=?")->execute([$undo]);
     ai_staff_settle_job($p,$undo,1,'done');
     $p->commit();
     westy_repair_reconcile($p,$w);
@@ -163,6 +168,8 @@ if ($mode==='rollback') {
     check($attempt['state']==='failed' && $attempt['rollback_state']==='done' && $attempt['rollback_reason']==='startup_restored'
         && $session()['status']==='error' && $notice['action']==='escalate' && westy_case_log_sync($p,$w) && !$bills()
         && !in_array('verify',array_column($lines(),'kind'),true),'undo restores Disabled, hands to a person and adds no charge');
+    check(str_contains(implode(' ',array_column($lines(),'summary')),'The startup setting was restored to Disabled.')
+        && !str_contains(json_encode($lines()),'Private endpoint output'),'case history includes only the reviewed rollback sentence');
     exit(0);
 }
 $p->prepare("UPDATE alerts SET status='resolved',resolved_at=? WHERE id=1 AND agent_id=1")->execute([gmdate('Y-m-d H:i:s',$now-1)]);
@@ -171,8 +178,28 @@ $p->prepare("INSERT INTO alert_state(agent_id,rule_key,breach_level,last_val,las
 repair_observation_record($p,1,$rule,'none',1,gmdate('Y-m-d H:i:s',$now));
 for ($i=0;$i<3;$i++) self_healing_v2_outcome_reconcile_one($p,$run);
 check(westy_case_log_sync($p,$w) && !$bills(),'v2 outcome alone cannot produce a charge');
+$p->beginTransaction();
+try {
+    westy_workflow_enqueue($p,$w,'progress','A prior handoff is still pending.');
+    $pending=westy_workflow_for_session($p,1)['pending_payload'];
+    $deferred=westy_repair_reconcile($p,$w);
+    check($deferred['state']!=='verified' && westy_repair_current_attempt($p,$w)['verified_at']===null && westy_case_log_sync($p,$w)
+        && !in_array('verify',array_column($lines(),'kind'),true) && !$bills() && westy_workflow_for_session($p,1)['pending_payload']===$pending,
+        'a competing outbox event prevents local verification and billing even with fresh recovery proof');
+} finally { $p->rollBack(); }
+$p->beginTransaction();
+try {
+    $reads=0;
+    $clock=static function()use($now,&$reads):int{return ++$reads===1?$now:$now+301;};
+    $deferred=westy_repair_reconcile($p,$w,$clock);
+    check($reads===2 && $deferred['state']!=='verified' && westy_repair_current_attempt($p,$w)['verified_at']===null
+        && westy_case_log_sync($p,$w) && !in_array('verify',array_column($lines(),'kind'),true) && !$bills()
+        && westy_workflow_for_session($p,1)['pending_payload']===null,'proof expiring during the ownership check leaves both verification and resolve unwritten');
+} finally { $p->rollBack(); }
 check(westy_repair_reconcile($p,$w)['state']==='verified','first fresh recovery verifies without a sustained window');
 check(westy_case_log_sync($p,$w) && westy_case_log_sync($p,$w) && count($bills())===1,'exactly one billable verification');
+check(str_contains(implode(' ',array_column($lines(),'summary')),'The service reached Running and its local interface answered.')
+    && !str_contains(json_encode($lines()),'Private endpoint output'),'case history includes only the reviewed repair sentence');
 $attempt=westy_repair_current_attempt($p,$w);
 $proof=json_decode(westy_workflow_for_session($p,1)['pending_payload'],true);
 check($proof['action']==='resolve' && $proof['verification_method']==='agent_job_and_alert_recovery'

@@ -349,21 +349,36 @@ function westy_repair_prestate_parse(array $recipe, string $ruleKey, ?string $ou
     return westy_case_parse_line('MP-PRESTATE-V1 ', $kind, $fields, $ruleKey, $output);
 }
 
-/** Only these catalog jobs discard free-form stdout/stderr. An unrelated job keeps its normal output. */
-function westy_update_service_output(string $digest,string $stdout): ?string
+/** Keep the typed first stdout line and complete, literal output statements from the matching reviewed body. */
+function westy_update_service_output(string $digest,string $stdout,string $stderr=''): ?string
 {
     require_once __DIR__.'/script_catalog_pins.php';
+    static $sentences=[];
     foreach (MP_UPDATE_SERVICES as $name=>$entry) {
-        $rule='svc_running:'.$name;
-        if (hash_equals(MP_SCRIPT_CATALOG_PINS[$entry['check']],$digest)) {
-            $p=westy_case_check_parse('update_service',$rule,$stdout);
-            return $p['state']==='missing'?'':'MP-CHECK-V1 '.($p['json']??'{}');
+        foreach (['check','fix','undo'] as $operation) {
+            $retired=(MP_UPDATE_SERVICE_RETIRED_DIGESTS[$name][$operation]??null)===$digest;
+            if (!$retired && !hash_equals(MP_SCRIPT_CATALOG_PINS[$entry[$operation]],$digest)) continue;
+            $rule='svc_running:'.$name;
+            $lines=[];
+            if ($operation!=='undo') {
+                $check=$operation==='check';
+                $parsed=$check?westy_case_check_parse('update_service',$rule,$stdout)
+                    :westy_repair_prestate_parse(westy_repair_recipe($rule),$rule,$stdout);
+                if ($parsed['state']!=='missing') $lines[]=($check?'MP-CHECK-V1 ':'MP-PRESTATE-V1 ').($parsed['json']??'{}');
+            }
+            if ($retired) return implode("\n",$lines);
+            if (!isset($sentences[$digest])) {
+                // A bare, single-quoted sentence is output. Assignments, throw and interpolated text are excluded.
+                preg_match_all("/(?:^|[;{])\\h*'([^'\\r\\n]+\\.)'\\h*(?=;|}|$)/m",mp_catalog_update_service_body($name,$operation),$matches);
+                $sentences[$digest]=array_fill_keys($matches[1],true);
+            }
+            foreach ([$stdout,$stderr] as $stream) {
+                foreach (preg_split('/\\r\\n|\\n|\\r/',$stream) as $line) {
+                    if (isset($sentences[$digest][$line]) && !in_array($line,$lines,true)) $lines[]=$line;
+                }
+            }
+            return implode("\n",$lines);
         }
-        if (hash_equals(MP_SCRIPT_CATALOG_PINS[$entry['fix']],$digest)) {
-            $p=westy_repair_prestate_parse(westy_repair_recipe($rule),$rule,$stdout);
-            return $p['state']==='missing'?'':'MP-PRESTATE-V1 '.($p['json']??'{}');
-        }
-        if (hash_equals(MP_SCRIPT_CATALOG_PINS[$entry['undo']],$digest)) return '';
     }
     return null;
 }

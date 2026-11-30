@@ -117,6 +117,30 @@ check(mp_co_approve($p,$config,$scope,$approval,time())['state']==='queued','exp
 co_ownership_fixture(['state'=>'human_owned']);
 check((co_poll($held['token'])['job']??null)===null,'new human takeover between approval and polling refuses actual repair delivery');
 check($p->query("SELECT * FROM westy_alert_workflows WHERE id='".$history['id']."'")->fetch()===$history,'status authorization never reconciles or rewrites historical case ownership');
+$seenDevice=co_device();co_case($seenDevice,925,'closed_no_action');
+co_ownership_fixture(['state'=>'closed_no_action','ticket_status'=>'resolved']);
+require_once $root.'/lib/desktop_control_v2.php';
+require_once $root.'/lib/desktop_execution_guard.php';
+$reads=0;
+mp_active_tenant_write($p,1,static function()use($p,$seenDevice,$scope,&$reads):void{
+    foreach ([1,2] as $version) {
+        desktop_execution_clear($p,['tenant_id'=>1,'agent_id'=>$seenDevice['id'],'client_id'=>1,'control_version'=>$version,'actor_scope_json'=>json_encode($scope)],
+            ['kind'=>'click'],static function(string $body)use(&$reads):array{++$reads;return mp_co_ownership_send($body);});
+    }
+});
+check($reads===2,'both desktop control versions clear fresh seen-close ownership with the execution guard enabled');
+$seenProposal=co_repair_proposal($seenDevice);
+co_ownership_fixture(['state'=>'closed_no_action','ticket_status'=>'in_progress']);
+$seenApproval=['reference'=>$seenProposal['reference'],'approval_fingerprint'=>$seenProposal['approval_fingerprint']];
+try { mp_co_approve($p,$config,$scope,$seenApproval,time()); $reason=null; }
+catch (CustomerPortalRefused $e) { $reason=$e->reason; }
+check($reason==='support_status_unavailable','a contradictory seen workflow and open ticket cannot authorize repair');
+co_ownership_fixture(['state'=>'closed_no_action','ticket_status'=>'resolved']);
+$seenApproved=mp_co_approve($p,$config,$scope,$seenApproval,time());
+$seenRow=mp_co_get($p,$s,$seenApproved['reference']);
+check((co_poll($seenDevice['token'])['job']['id']??null)===$seenRow['job_id'],'customer operation passes enqueue and delivery after a seen close');
+$p->prepare('UPDATE customer_device_operations SET created_at=created_at-INTERVAL 2 HOUR,expires_at=expires_at-INTERVAL 2 HOUR
+    WHERE tenant_id=? AND agent_id=?')->execute([1,$seenDevice['id']]);
 $clear=co_device();$clearHistory=[];
 for($case=0;$case<11;$case++)$clearHistory[]=co_case($clear,930+$case);
 $proposal=co_repair_proposal($clear);co_ownership_fixture();

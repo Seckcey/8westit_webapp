@@ -339,7 +339,7 @@ function mp_hw_refresh_status(PDO $pdo,string $id,?callable $sender=null): array
             if($f['receipt_json']===null&&$d&&$d['state']==='refused'&&$d['last_error']==='version_conflict'&&(int)$f['attempts']<10){
                 $read=westy_workflow_payload($w,'status','Reading current ownership after a confirmed unaccepted hardware event.');
                 $current=mp_hw_send_safely($sender,json_encode($read,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES));
-                if(westy_workflow_receipt_valid($read,$current)&&(int)$current['ticket_id']===(int)$w['ticket_id']&&$current['state']!=='resolved'){
+                if(westy_workflow_receipt_valid($read,$current)&&(int)$current['ticket_id']===(int)$w['ticket_id']&&!in_array($current['state'],['resolved','closed_no_action'],true)){
                     $q=json_decode($d['payload'],true,16,JSON_THROW_ON_ERROR);
                     // Only transport identity/version/time change. Every finding fact remains identical.
                     $q['event_key']=westy_workflow_uuid();$q['expected_version']=$current['version'];$q['occurred_at']=gmdate('Y-m-d\TH:i:s\Z');
@@ -371,7 +371,7 @@ function mp_hw_deliver(PDO $pdo,string $finding,?callable $sender=null): array
         if(!hash_equals($f['device_binding_key'],mp_hw_binding($w,$a)))throw new RuntimeException('finding_binding_changed');
         $read=westy_workflow_payload($w,'status','Reading current ownership before handing off hardware evidence.');
         $current=mp_hw_send_safely($sender,json_encode($read,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES));
-        if(!westy_workflow_receipt_valid($read,$current)||(int)$current['ticket_id']!==(int)$w['ticket_id']||$current['state']==='resolved'){
+        if(!westy_workflow_receipt_valid($read,$current)||(int)$current['ticket_id']!==(int)$w['ticket_id']||in_array($current['state'],['resolved','closed_no_action'],true)){
             $attempt=(int)$f['attempts']+1;
             tenant_query($pdo,'UPDATE westy_hardware_findings SET attempts=?,delivery_state=?,next_attempt_at=?,last_error=? WHERE tenant_id=? AND finding_key=?',
                 [$attempt,$attempt>=10?'needs_operator':'prepared',gmdate('Y-m-d H:i:s',time()+min(900,60*$attempt)),'current_ticket_unavailable',tenant_require(),$finding]);return mp_hw_finding($pdo,$finding);
@@ -417,7 +417,7 @@ function mp_hw_status_valid(array $s,array $r,array $original,int $ticket): bool
     if(!mp_hw_keys($r,['schema_version','ok','action','event_key','workflow_key','tenant_slug','customer_id','alert_key','ticket_id','finding_key','outcome','version','state','ticket','notice','original_receipt'])
         ||$r['schema_version']!==3||$r['ok']!==true||$r['action']!=='hardware_status'||$r['ticket_id']!==$ticket
         ||$r['outcome']!=='needs_hardware_upgrade'||!is_int($r['version'])||$r['version']<1
-        ||!in_array($r['state'],['working','needs_human','human_owned','resolved'],true)||!is_array($r['original_receipt'])
+        ||!in_array($r['state'],['working','needs_human','human_owned','resolved','closed_no_action'],true)||!is_array($r['original_receipt'])
         ||!is_array($r['ticket'])||!mp_hw_keys($r['ticket'],['status','assignee_id','client_id'])
         ||!in_array($r['ticket']['status'],['open','in_progress','waiting','resolved'],true)||!is_int($r['ticket']['client_id'])||$r['ticket']['client_id']<1
         ||($r['ticket']['assignee_id']!==null&&(!is_int($r['ticket']['assignee_id'])||$r['ticket']['assignee_id']<1))

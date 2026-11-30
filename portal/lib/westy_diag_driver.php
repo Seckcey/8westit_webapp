@@ -281,7 +281,17 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
     $retryAt=$canRetryProvider?westy_diag_infra_retry_at($pdo,$sid,$agentId):null;
     if($retryAt!==null&&($wait=westy_diag_infra_retry_wait($pdo,$session,$retryAt))!==null)return $wait;
     if(!westy_policy_allows($pdo,'diagnostics'))return 'Computer checks are disabled in your Westy settings. No new command was sent.';
-    if (!westy_queue_session_can_dispatch($pdo,$sid)) return 'The alert queue is paused, reserved, or needs a technician. No new command was sent.';
+    if (!westy_queue_session_can_dispatch($pdo,$sid)) {
+        // A cleared alert can settle an already delivered healthy check. This branch never dispatches work.
+        if ($rule!==null && $session['status']==='active' && !mp_os_name_is_server((string)$agentRow['os_name'])
+            && westy_queue_session_can_dispatch($pdo,$sid,true,true)) {
+            $record=westy_case_check_record($pdo,$workflow,$rule);
+            if ($record && !$record['pending'] && ($verdict=westy_case_verdict($rule,$record['parsed']))['verdict']==='seen_no_action'
+                && westy_workflow_can_work($pdo,$sid)
+                && westy_case_close_no_action($pdo,$session,$workflow,$verdict['reason'],$record['evidence'])) return null;
+        }
+        return 'The alert queue is paused, reserved, or needs a technician. No new command was sent.';
+    }
     // A staff-started diagnostic needs the same native review and execution
     // path whether or not it originated from an alert ticket. Saved pending
     // proposals retain their original review/route; this selects new turns only.
@@ -302,10 +312,11 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
             $parsed=$record['parsed'];
             $verdict=westy_case_verdict($rule,$parsed);
             $excerpt=$parsed['state']==='captured'?'MP-CHECK-V1 '.$parsed['json']:westy_case_verdict_sentence('unreadable');
+            if ($record['sentences']!=='') $excerpt.="\n".$record['sentences'];
             westy_diag_probe_store_result($pdo,$record['probe_id'],$excerpt);
             if ($verdict['verdict']==='seen_no_action') {
                 if (westy_case_close_no_action($pdo,$session,$workflow,$verdict['reason'],$record['evidence'])) return null;
-                $reason='unreadable';
+                $reason='gate_refused';
             } elseif ($verdict['verdict']==='repair' && !westy_case_recent_repair($pdo,$agentId,$rule)) {
                 if (westy_repair_step($pdo,$session)) return null;
                 $reason='repair_unavailable';

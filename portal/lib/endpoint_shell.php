@@ -332,7 +332,11 @@ function endpoint_shell_finish(PDO $pdo,array $row,mixed $result): array
     }
     require_once __DIR__.'/repair_recipes.php';
     $typed=westy_update_service_output($row['script_sha256'],$result['stdout']);
-    if ($typed!==null) { $result['stdout']=$typed; $result['stderr']=''; $wire=json_encode($result,JSON_THROW_ON_ERROR); }
+    if ($typed!==null) {
+        $result['stdout']=$typed;
+        $result['stderr']=westy_update_service_output($row['script_sha256'],'',$result['stderr']);
+        $wire=json_encode($result,JSON_THROW_ON_ERROR);
+    }
     // A queue Stop holds unknown work for review even if cancellation has not reached this device.
     require_once __DIR__.'/westy_stop.php';
     $stopped=westy_stop_native_marked($pdo,$row);

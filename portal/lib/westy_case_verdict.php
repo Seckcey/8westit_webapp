@@ -75,7 +75,8 @@ function westy_case_check_record(PDO $pdo, array $workflow, string $rule): ?arra
         && $row['finished_at']>=max($row['delivered_at'],$row['case_created_at'],$row['session_created_at'])
         && $row['status'] === 'done' && (string)$row['exit_code'] === '0'
         ? westy_case_check_parse($check['kind'],$rule,$row['output']) : $missing;
-    return ['probe_id'=>(int)$row['id'],'pending'=>$pending,'parsed'=>$parsed,'evidence'=>[
+    return ['probe_id'=>(int)$row['id'],'pending'=>$pending,'parsed'=>$parsed,
+        'sentences'=>$owned?westy_update_service_output($digest,'',(string)$row['output']):'','evidence'=>[
         'job_id'=>(int)$row['job_id'],'job_finished_at'=>$row['finished_at'],'check_sha256'=>$parsed['sha256']]];
 }
 
@@ -132,15 +133,22 @@ function westy_case_close_no_action(PDO $pdo,array $session,array $workflow,stri
             [$tid,$workflow['id'],$sid,$session['agent_id']])->fetch(PDO::FETCH_ASSOC);
         if (!$w || $w['remote_state']!=='working' || $w['pending_payload']!==null || !westy_workflow_delivery_binding($pdo,$w)) return false;
         $s=tenant_query($pdo,'SELECT * FROM westy_diag_sessions WHERE tenant_id=? AND id=? AND agent_id=? FOR UPDATE',[$tid,$sid,$w['agent_id']])->fetch(PDO::FETCH_ASSOC);
-        if (!$s || $s['status']!=='active' || $s['workflow_key']!==$w['id'] || westy_stop_fence($pdo,$s)!==null
-            || !westy_queue_session_can_dispatch($pdo,$sid)) return false;
+        if (!$s || $s['status']!=='active' || $s['workflow_key']!==$w['id'] || westy_stop_fence($pdo,$s)!==null) return false;
         $alert=westy_workflow_alert($pdo,(int)$w['alert_id']);
+        if (!$alert || (int)$alert['agent_id']!==(int)$w['agent_id']) return false;
+        $cleared=$alert['status']==='resolved' && $alert['resolved_at']!==null;
+        if (!westy_queue_session_can_dispatch($pdo,$sid,true,$cleared)) return false;
         $rule=$alert['rule_key'];
         $record=westy_case_check_record($pdo,$w,$rule);
         if (!$record || $record['evidence']!==$evidence || westy_case_verdict($rule,$record['parsed'])!==['verdict'=>'seen_no_action','reason'=>$reasonCode]
-            || !in_array($alert['status'],['open','acked'],true) || $alert['resolved_at']!==null
+            || (!$cleared && (!in_array($alert['status'],['open','acked'],true) || $alert['resolved_at']!==null))
             || tenant_query($pdo,"SELECT id FROM westy_diag_sessions WHERE tenant_id=? AND workflow_key=? AND id<>? LIMIT 1",[$tid,$w['id'],$sid])->fetchColumn()!==false
             || westy_diag_probe_count($pdo,$sid)!==1 || westy_repair_current_attempt($pdo,$w)!==null) return false;
+        if ($cleared) {
+            if (!westy_diag_session_close($pdo,$tid,$sid,'error',null,'escalation:cleared_unverified')) return false;
+            if (!westy_workflow_enqueue($pdo,$w,'escalate',WESTY_WORKFLOW_CLEARED_SUMMARY)) throw new RuntimeException('Cleared alert handoff changed');
+            return true;
+        }
         $seen=tenant_query($pdo,"SELECT COUNT(*) FROM westy_case_log_entries e JOIN westy_alert_workflows w ON w.tenant_id=e.tenant_id AND w.id=e.case_id
             JOIN alerts a ON a.id=w.alert_id AND a.agent_id=w.agent_id WHERE e.tenant_id=? AND w.agent_id=? AND BINARY a.rule_key=BINARY ?
             AND (w.remote_state='closed_no_action' OR (w.remote_state='working' AND JSON_UNQUOTE(JSON_EXTRACT(w.pending_payload,'$.action'))='close_no_action'))
@@ -179,6 +187,7 @@ function westy_case_verdict_sentence(string $reason): string
 {
     return match ($reason) {
         'healthy_idle'=>'The service is available on demand. No repair was needed.',
+        'gate_refused'=>'The service check found a healthy state, but the case could not be closed. A technician must review the case.',
         'policy_managed'=>'The service is disabled on a managed computer. A technician must check the intended policy.',
         'not_workstation'=>'This service repair is for workstations. A technician must review this computer.',
         'seen_repeated'=>'This alert keeps firing on a healthy service. A technician should review the watched-services list.',

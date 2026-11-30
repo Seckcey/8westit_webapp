@@ -61,9 +61,40 @@ foreach (['wuauserv','BITS'] as $name) {
         wu_expect($parse('svc_running:bits',$marker.$bytes)['state'] === 'invalid'
             && $parse($rule,'noise'."\n".$marker.$bytes)['state'] === 'missing', 'Bound rule and first line');
     }
+    $sentences=[
+        'diag'=>['The service or workstation state could not be read.'],
+        'fix'=>['The service or workstation state could not be read.','The service does not qualify for this repair. Nothing was changed.',
+            'The service reached Running and its local interface answered.','The repair failed. The startup setting was restored to Disabled.',
+            'The repair failed and restoring Disabled could not be confirmed.','The service stop could not be confirmed.'],
+        'undo'=>['The startup setting was restored to Disabled.','The service rollback could not be confirmed.'],
+    ];
+    foreach ($sentences as $op=>$allowed) {
+        $digest=hash('sha256',$bodies[$name][$op]);
+        foreach ($allowed as $sentence) {
+            wu_expect(westy_update_service_output($digest,"foreign line\n".$sentence."\n".$sentence.' ') === $sentence
+                && westy_update_service_output($digest,'','foreign line'."\n".$sentence) === $sentence,
+                'Keep only the exact '.$op.' sentence in either stream: '.$sentence);
+        }
+    }
+    wu_expect(westy_update_service_output(hash('sha256',$bodies[$name]['fix']),'MP-PRESTATE-V1 '.json_encode($pre)."\nforeign line\n".$sentences['fix'][2])
+        === 'MP-PRESTATE-V1 '.json_encode($pre)."\n".$sentences['fix'][2], 'Keep fixed sentence alongside the original proof');
     foreach (['action'=>'untrusted','reason'=>'untrusted'] as $field=>$bad) {
         wu_expect(westy_repair_prestate_parse($recipe,$rule,'MP-PRESTATE-V1 '.json_encode(array_replace($pre,[$field=>$bad])))['state']==='invalid','Closed fix '.$field);
     }
+}
+// Receipts can arrive after a catalog update. Retired bytes never become a generic output or execution path.
+foreach ([
+    'wuauserv'=>['90eca71a9535c672a87b6f372f72af8d2897ac768f0586d9e051e980774e3268','e721cee265c274268cb6f1e13a7cbf9ebb1f33a99b580f71671537d6756aef81'],
+    'BITS'=>['562dbfd9cf076315a875737de0d53a20f71a0692a17bd60f636d310198080395','3028033206235de03eb1961cebe7e57591c927e7410d7322b7311dc32a3a029f'],
+] as $name=>[$oldCheck,$oldFix]) {
+    $state=['name'=>$name,'status'=>'Stopped','start_type'=>'Disabled','workstation'=>true,'policy_managed'=>false];
+    foreach ([[$oldCheck,'MP-CHECK-V1 ',$state],[$oldFix,'MP-PRESTATE-V1 ',$state+['action'=>'restore_start_type','reason'=>'disabled']]] as [$digest,$marker,$values]) {
+        $line=$marker.json_encode($values);
+        wu_expect(westy_update_service_output($digest,$line."\nprivate endpoint detail")===$line
+            && westy_update_service_output($digest,'private endpoint detail')==='','late receipts retain typed evidence and discard free text');
+    }
+    wu_expect(!mp_catalog_update_service_owner_allowed($oldFix,'operator',1) && !mp_catalog_update_service_owner_allowed($oldFix,'automation',null)
+        && !in_array($oldFix,MP_SCRIPT_CATALOG_PINS,true),'retired fixes keep case-only restrictions and cannot satisfy a current pin');
 }
 foreach ($bodies as $scripts) {
     foreach (['fix'=>'automation','undo'=>'rollback'] as $operation=>$owner) {
@@ -77,6 +108,8 @@ foreach ($bodies as $scripts) {
         && mp_catalog_update_service_owner_allowed(hash('sha256','unrelated command'),'operator',null),'other script surfaces retain their authority');
 }
 require_once __DIR__.'/../lib/westy_case_verdict.php';
+wu_expect(westy_case_verdict_sentence('gate_refused')==='The service check found a healthy state, but the case could not be closed. A technician must review the case.',
+    'a refused closure does not misreport a healthy reading');
 wu_expect(westy_case_verdict_checks() === [
     'svc_running:wuauserv'=>['check'=>'diag_update_service_wuauserv','kind'=>'update_service'],
     'svc_running:BITS'=>['check'=>'diag_update_service_bits','kind'=>'update_service'],

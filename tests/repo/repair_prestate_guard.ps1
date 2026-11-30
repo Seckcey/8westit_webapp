@@ -28,7 +28,7 @@ function Test-RecipeBody([string]$body) {
     # This pin recognizes the exact memory script. Its process and service behavior is tested on Windows.
     if ($hex -ceq 'd165e3817dd2daf1dcc8abb7382e6451b7769f219ea489a9e3eb24f3acdf9249') { return $true }
     # Only the two complete update-service fixes may inspect registry policy and change that service.
-    if ($hex -cin 'e721cee265c274268cb6f1e13a7cbf9ebb1f33a99b580f71671537d6756aef81','3028033206235de03eb1961cebe7e57591c927e7410d7322b7311dc32a3a029f') { return $true }
+    if ($hex -cin '8fa189339eb12a8039e3387bb2fb33545a2a422f00672a8fb6d946f587c29181','6b18cc83fc08705191abd072961e430d905f75b45fba7ba16e99e7f669ebfadc') { return $true }
     # CPU has its own complete-body pin, including the two samples and the disposable Search worker.
     if ($hex -ceq '14592d60b3b372ff5bc0ac9071987758363b719d40767aa987311e75a8af94d5') { return $true }
     # These five complete scripts use handle-relative NTFS reads for the binary Recycle Bin

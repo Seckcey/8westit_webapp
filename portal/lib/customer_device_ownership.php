@@ -49,7 +49,8 @@ function mp_co_ownership_clear(array $workflows,?callable $sender=null): void
             ||$state['workflow_key']!==$expected['workflow_key']||$state['customer_id']!==$expected['customer_id']
             ||$state['alert_key']!==$expected['alert_key']||$state['ticket_id']!==$expected['ticket_id']
             ||!is_int($state['version'])||$state['version']<$expected['expected_version']
-            ||!in_array($state['state'],['working','needs_human','human_owned','resolved'],true)
+            ||!in_array($state['state'],['working','needs_human','human_owned','resolved','closed_no_action'],true)
+            ||($state['state']==='closed_no_action' && $state['ticket_status']!=='resolved')
             ||!in_array($state['ticket_status'],['open','in_progress','waiting','resolved'],true))throw new CustomerPortalRefused('support_status_unavailable',409);
         if($state['ticket_status']!=='resolved'&&in_array($state['state'],['human_owned','working'],true))throw new CustomerPortalRefused('support_busy',409);
     }

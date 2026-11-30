@@ -142,6 +142,12 @@ const MP_UPDATE_SERVICES = [
     'BITS'=>['label'=>'Background Intelligent Transfer','check'=>'diag_update_service_bits','fix'=>'fix_update_service_bits','undo'=>'undo_update_service_bits'],
 ];
 
+// Superseded check/fix bytes still classify late receipts. Standing approval only uses the current catalog pins.
+const MP_UPDATE_SERVICE_RETIRED_DIGESTS = [
+    'wuauserv'=>['check'=>'90eca71a9535c672a87b6f372f72af8d2897ac768f0586d9e051e980774e3268','fix'=>'e721cee265c274268cb6f1e13a7cbf9ebb1f33a99b580f71671537d6756aef81'],
+    'BITS'=>['check'=>'562dbfd9cf076315a875737de0d53a20f71a0692a17bd60f636d310198080395','fix'=>'3028033206235de03eb1961cebe7e57591c927e7410d7322b7311dc32a3a029f'],
+];
+
 function mp_catalog_update_service(string $rule, string $body): bool
 {
     $name=substr($rule,strlen('svc_running:'));
@@ -156,7 +162,8 @@ function mp_catalog_update_service_owner_allowed(string $digest,string $owner,?i
     if ($required===null) {
         require_once __DIR__.'/script_catalog_pins.php';
         $required=[];
-        foreach (MP_UPDATE_SERVICES as $entry) {
+        foreach (MP_UPDATE_SERVICES as $name=>$entry) {
+            $required[MP_UPDATE_SERVICE_RETIRED_DIGESTS[$name]['fix']]='automation';
             $required[MP_SCRIPT_CATALOG_PINS[$entry['fix']]]='automation';
             $required[MP_SCRIPT_CATALOG_PINS[$entry['undo']]]='rollback';
         }
@@ -189,7 +196,16 @@ try {
   $managed = $joined -isnot [bool] -or $joined
   foreach ($path in 'SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate','SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU','SOFTWARE\Microsoft\PolicyManager\current\device\Update') {
     if ($managed) { break }
-    $result = Invoke-CimMethod -Namespace root/default -ClassName StdRegProv -MethodName EnumValues -Arguments @{hDefKey=[uint32]2147483650;sSubKeyName=$path} -OperationTimeoutSec 5
+    $registry = Get-WmiObject -Namespace root/default -List -Class StdRegProv -ErrorAction Stop
+    $options = [System.Management.InvokeMethodOptions]::new()
+    $architecture = if ([Environment]::Is64BitOperatingSystem) { 64 } else { 32 }
+    $options.Context.Add('__ProviderArchitecture',$architecture)
+    $options.Context.Add('__RequiredArchitecture',$true)
+    $options.Timeout = [TimeSpan]::FromSeconds(5)
+    $arguments = $registry.GetMethodParameters('EnumValues')
+    $arguments.hDefKey = [uint32]2147483650
+    $arguments.sSubKeyName = $path
+    $result = $registry.InvokeMethod('EnumValues',$arguments,$options)
     $managed = $result.ReturnValue -isnot [uint32] -or $result.ReturnValue -notin 0,2,3 -or
       ($result.ReturnValue -eq 0 -and ($null -eq $result.PSObject.Properties['sNames'] -or $result.sNames.Count -gt 0))
   }
@@ -205,9 +221,13 @@ $prestate.action = if ($reason -ceq 'disabled') { 'restore_start_type' } else { 
 $prestate.reason = $reason
 'MP-PRESTATE-V1 {0}' -f ($prestate | ConvertTo-Json -Compress -ErrorAction Stop)
 if ($prestate.action -ceq 'none') { 'The service does not qualify for this repair. Nothing was changed.'; exit 1 }
+$startedHere = $false
 try {
   Set-Service -Name __SERVICE__ -StartupType Manual
-  try { $service.Start() } catch {
+  try {
+    $service.Start()
+    $startedHere = $status -ceq 'Stopped'
+  } catch {
     $failure = $_.Exception.GetBaseException()
     if ($failure -isnot [ComponentModel.Win32Exception] -or $failure.NativeErrorCode -ne 1056) { throw }
   }
@@ -218,20 +238,30 @@ try {
   }
   $query = {
     $ErrorActionPreference = 'Stop'
-    try {
-      __INTERFACE__
-      exit 0
-    } catch { exit 1 }
+    __INTERFACE__
+    $true
   }
-  $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($query.ToString()))
-  $child = Start-Process -FilePath "$PSHOME\powershell.exe" -ArgumentList @('-NoProfile','-NonInteractive','-EncodedCommand',$encoded) -WindowStyle Hidden -PassThru
+  $runner = [PowerShell]::Create()
+  $async = $null
   try {
-    if (!$child.WaitForExit(30000)) { $child.Kill(); throw 'Interface timed out' }
-    if ($child.ExitCode -ne 0) { throw 'Interface unavailable' }
-  } finally { $child.Dispose() }
+    $null = $runner.AddScript($query.ToString())
+    $async = $runner.BeginInvoke()
+    if (!$async.AsyncWaitHandle.WaitOne(30000)) {
+      $null = $runner.BeginStop($null,$null)
+      throw 'Interface timed out'
+    }
+    $answer = $runner.EndInvoke($async)
+    if ($runner.HadErrors -or $answer.Count -ne 1 -or $answer[0] -isnot [bool] -or !$answer[0]) { throw 'Interface unavailable' }
+  } finally {
+    if ($null -eq $async -or $async.IsCompleted) { $runner.Dispose() }
+  }
   'The service reached Running and its local interface answered.'
   exit 0
 } catch {
+  if ($startedHere) {
+    try { if ((Get-Service -Name __SERVICE__).Status -ne 'Stopped') { Stop-Service -Name __SERVICE__ -ErrorAction Stop } }
+    catch { 'The service stop could not be confirmed.' }
+  }
   try {
     Set-Service -Name __SERVICE__ -StartupType Disabled
     'The repair failed. The startup setting was restored to Disabled.'

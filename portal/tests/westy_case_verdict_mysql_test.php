@@ -7,7 +7,7 @@ require __DIR__.'/westy_s1_mysql_test.php';
 require_once $root.'/lib/westy_case_verdict.php';
 mp_test_execute_sql_file($p,mp_test_migration('2026-11-20_westy_case_log.sql'));
 mp_test_execute_sql_file($p,mp_test_migration('2026-11-21_recipe_prestate.sql'));
-foreach (['wuauserv','BITS'] as $name) foreach (['healthy','refusal','repeat','managed','invalid','server','reported_server','failed','expired','unknown','repair','review_refused'] as $scenario) {
+foreach (['wuauserv','BITS'] as $name) foreach (['healthy','refusal','repeat_three','repeat_four','cleared','managed','invalid','server','reported_server','failed','expired','unknown','repair','review_refused'] as $scenario) {
     unset($GLOBALS['queue_handoff_receiver']);
     $resetS1();
     $rule='svc_running:'.$name;
@@ -24,12 +24,13 @@ foreach (['wuauserv','BITS'] as $name) foreach (['healthy','refusal','repeat','m
         check(!westy_repair_step($p,$session(),['automation_id'=>1],true,$outcome) && $outcome==='refused:safety_blocked',
             'a preselected recipe cannot preview, propose or dispatch before the service check');
     }
-    $events=[];
-    $GLOBALS['queue_handoff_receiver']=static function(string $body)use(&$events,$scenario):?array{
+    $events=[]; $handoffs=[];
+    $GLOBALS['queue_handoff_receiver']=static function(string $body)use(&$events,&$handoffs,$scenario):?array{
         $r=json_decode($body,true,32,JSON_THROW_ON_ERROR);
         $events[]=$r['action'];
+        if ($r['action']==='escalate') $handoffs[]=$r['summary'];
         if ($r['action']==='close_no_action') {
-            if ($scenario==='refusal') return ['ok'=>false,'error'=>'invalid_action'];
+            if ($scenario==='refusal') return ['ok'=>false,'error'=>'close_no_action_refused'];
             return ['ok'=>true]+array_intersect_key($r,array_flip(['event_key','tenant_slug','customer_id','alert_key','workflow_key','action']))
                 +['receipt_id'=>$r['event_key'],'version'=>$r['expected_version']+1,'state'=>'closed_no_action','ticket_id'=>10,
                     'ticket_url'=>'https://safeharbor.8westit.com/ticket.php?id=10'];
@@ -57,7 +58,14 @@ foreach (['wuauserv','BITS'] as $name) foreach (['healthy','refusal','repeat','m
     $bytes=json_encode($values,JSON_THROW_ON_ERROR);
     $output=$scenario==='invalid'?'Private endpoint output':'MP-CHECK-V1 '.$bytes."\nPrivate endpoint output";
     $frame=$id+['state'=>'completed','sequence'=>1,'input_sequence'=>0,'exit_code'=>$scenario==='failed'?1:0,
-        'stdout'=>$output,'stderr'=>'','duration_ms'=>10,'truncated'=>false];
+        'stdout'=>$output,'stderr'=>$scenario==='failed'?"The service or workstation state could not be read.\nPrivate endpoint output":'','duration_ms'=>10,'truncated'=>false];
+    if ($scenario==='cleared') {
+        $p->prepare("UPDATE alerts a JOIN agents ag ON ag.id=a.agent_id SET a.status='resolved',a.resolved_at=UTC_TIMESTAMP()
+            WHERE ag.tenant_id=? AND a.agent_id=? AND a.id=?")->execute([1,3,100]);
+        $p->prepare("INSERT INTO alert_state(agent_id,rule_key,breach_level,last_val,last_eval_at)
+            SELECT ag.id,?,'none',1,UTC_TIMESTAMP() FROM agents ag WHERE ag.tenant_id=? AND ag.id=?
+            ON DUPLICATE KEY UPDATE breach_level='none',last_val=1,last_eval_at=UTC_TIMESTAMP()")->execute([$rule,1,3]);
+    }
     if (in_array($scenario,['expired','unknown'],true)) {
         if ($scenario==='unknown') $system(3,'terminal_progress',$id+['progress'=>array_replace($frame,['state'=>'running','exit_code'=>null])]);
         $p->beginTransaction();
@@ -73,8 +81,21 @@ foreach (['wuauserv','BITS'] as $name) foreach (['healthy','refusal','repeat','m
     $stored->execute([1,3,$probe['job_id']]);
     check($nativeResult && !str_contains(json_encode($nativeResult),'Private endpoint output') && !str_contains((string)$stored->fetchColumn(),'Private endpoint output'),
         'only closed output survives native ingestion');
-    if ($scenario==='repeat') {
-        for ($n=1;$n<=4;$n++) {
+    if ($scenario==='failed') {
+        foreach (['terminal_progress_json','result_json'] as $column) {
+            $native=json_decode($nativeResult[$column],true,32,JSON_THROW_ON_ERROR);
+            check($native['stderr']==='The service or workstation state could not be read.' && $native['stdout']==='MP-CHECK-V1 '.$bytes,
+                'native receipt preserves exact fixed stderr separately from typed stdout');
+        }
+        $system(3,'terminal_progress',$id+['progress'=>$frame]);
+        $changed=array_replace($frame,['stderr'=>$frame['stderr']."\nDifferent foreign content"]);
+        try { $system(3,'terminal_progress',$id+['progress'=>$changed]); $error=null; }
+        catch (DesktopRefused $e) { $error=$e->reason; }
+        check($error==='result_already_recorded','retry comparison covers original bytes even when different foreign lines are discarded');
+    }
+    if (in_array($scenario,['repeat_three','repeat_four'],true)) {
+        $priorCount=$scenario==='repeat_three'?3:4;
+        for ($n=1;$n<=$priorCount;$n++) {
             $p->prepare("INSERT INTO alerts(id,agent_id,rule_key,metric_key,instance,severity,status,opened_at)
                 VALUES(?,3,?,'svc_running',?,'critical','open',UTC_TIMESTAMP())")->execute([400+$n,$rule,$name]);
             $priorSid=westy_diag_session_create($p,1,1,3,'Historical service check','auto');
@@ -116,7 +137,7 @@ foreach (['wuauserv','BITS'] as $name) foreach (['healthy','refusal','repeat','m
         check(westy_diag_infra_retry_at($p,$sid,3)!==null,'a fresh retry from an earlier planner turn is present');
     }
     westy_queue_tick($p);
-    if (in_array($scenario,['healthy','refusal'],true)) {
+    if (in_array($scenario,['healthy','repeat_three','refusal'],true)) {
         $pending=json_decode($workflow()['pending_payload'],true,32,JSON_THROW_ON_ERROR);
         check($session()['status']==='done' && queue_item($q)['status']==='seen' && $pending['action']==='close_no_action'
             && $pending['job_id']===(int)$probe['job_id'] && $pending['alert_resolved_at']===null
@@ -129,17 +150,26 @@ foreach (['wuauserv','BITS'] as $name) foreach (['healthy','refusal','repeat','m
         check($workflow()['pending_payload']===null,'cron drains finished queue items, including the older receiver fallback');
     }
     for ($i=0;$i<3;$i++) westy_workflow_reconcile($p,$session());
-    $closed=$scenario==='healthy';
+    $closed=in_array($scenario,['healthy','repeat_three'],true);
     check($workflow()['pending_payload']===null && $workflow()['remote_state']===($closed?'closed_no_action':'needs_human')
         && count(array_keys($events,'escalate',true))===($closed?0:1)
-        && count(array_keys($events,'close_no_action',true))===(in_array($scenario,['healthy','refusal'],true)?1:0),'terminal handoff, no retry loop '.$scenario);
-    if ($scenario==='repeat') check(in_array(westy_case_verdict_sentence('seen_repeated'),array_column(westy_case_log_rows($p,$workflow()['id']),'summary'),true)
-        || (int)$p->query("SELECT COUNT(*) FROM audit_log WHERE action='westy_session_closed' AND detail LIKE '% cause=escalation:seen_repeated'")->fetchColumn()===1,'fifth case uses the repeat disposition');
+        && count(array_keys($events,'close_no_action',true))===(in_array($scenario,['healthy','repeat_three','refusal'],true)?1:0),'terminal handoff, no retry loop '.$scenario);
+    if ($scenario==='repeat_four' || $scenario==='cleared') {
+        $cause=$scenario==='repeat_four'?'seen_repeated':'cleared_unverified';
+        $expected=$scenario==='repeat_four'?westy_case_verdict_sentence('seen_repeated'):WESTY_WORKFLOW_CLEARED_SUMMARY;
+        $audit=$p->prepare("SELECT COUNT(*) FROM audit_log WHERE tenant_id=? AND agent_id=? AND action='westy_session_closed' AND detail=?");
+        $audit->execute([1,3,'session='.$sid.' cause=escalation:'.$cause]);
+        check($handoffs===[$expected] && (int)$audit->fetchColumn()===1,
+            'one exact handoff and one matching audited disposition for '.$scenario);
+    }
     $rows=westy_case_log_rows($p,$workflow()['id']);
+    if ($scenario==='failed') check(str_contains(implode(' ',array_column($rows,'summary')),'The service or workstation state could not be read.'),
+        'the failed read keeps the script sentence in case history');
     diag_poll_step($p,1,1,$session(),true);
-    $actions=tenant_query($p,"SELECT action,COUNT(*) FROM audit_log WHERE tenant_id=? AND agent_id=?
-        AND detail LIKE ? AND action IN ('westy_recipe_first','westy_infra_retry') GROUP BY action",
-        [1,3,'session='.$sid.' %'])->fetchAll(PDO::FETCH_KEY_PAIR);
+    $activity=$p->prepare("SELECT action,COUNT(*) FROM audit_log WHERE tenant_id=? AND agent_id=?
+        AND detail LIKE ? AND action IN ('westy_recipe_first','westy_infra_retry') GROUP BY action");
+    $activity->execute([1,3,'session='.$sid.' %']);
+    $actions=$activity->fetchAll(PDO::FETCH_KEY_PAIR);
     check(!isset($actions['westy_recipe_first']) && (int)($actions['westy_infra_retry']??0)===($priorRetry?1:0)
         && count($GLOBALS['queue_provider_requests'])===1 && westy_diag_probe_count($p,$sid)===1,
         'the verdict finishes without a recipe-first intent, planner turn, second probe or new retry');

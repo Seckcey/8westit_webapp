@@ -300,16 +300,16 @@ function westy_workflow_payload(array $w, string $action, string $summary, array
     ];
 }
 
-function westy_workflow_enqueue(PDO $pdo, array $w, string $action, string $summary, array $proof = []): void
+function westy_workflow_enqueue(PDO $pdo, array $w, string $action, string $summary, array $proof = []): bool
 {
     $body = json_encode(westy_workflow_payload($w, $action, $summary, $proof), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
     $s = tenant_prepare($pdo, 'UPDATE westy_alert_workflows SET pending_payload=?, attempts=0, next_attempt_at=?, updated_at=? WHERE id=? AND tenant_id=? AND pending_payload IS NULL');
     $now = gmdate('Y-m-d H:i:s');
     $s->execute([$body, $now, $now, $w['id'], tenant_require()]);
-    if ($s->rowCount()===1) {
-        westy_workflow_log($pdo,'sync',$w);
-        westy_workflow_log($pdo,'event',$w,json_decode($body,true,32,JSON_THROW_ON_ERROR));
-    }
+    if ($s->rowCount()!==1) return false;
+    westy_workflow_log($pdo,'sync',$w);
+    westy_workflow_log($pdo,'event',$w,json_decode($body,true,32,JSON_THROW_ON_ERROR));
+    return true;
 }
 
 /** Optional recording can fail independently only while the workflow's own transaction is intact. */
@@ -383,8 +383,8 @@ function westy_workflow_send(string $body): array
     $v2=($request['schema_version']??null)>=2;
     $data = is_string($response) && strlen($response) <= 32768
         ? ($v2?westy_continuation_json($response):json_decode($response, true)) : null;
-    if (($request['action'] ?? '') === 'close_no_action' && $code >= 400 && $code < 500
-        && !in_array($code,[408,425,429],true) && ($data['ok'] ?? null) === false && is_string($data['error'] ?? null))
+    if (($request['action'] ?? '') === 'close_no_action' && $code === 422
+        && ($data['ok'] ?? null) === false && ($data['error'] ?? null) === 'invalid_action')
         return ['ok'=>false,'error'=>'close_no_action_refused'];
     // Preserve only this fixed authoritative refusal for the CLI retirement operation.
     if ($code===409 && is_array($data) && ($data['ok']??null)===false && ($data['error']??null)==='workflow_not_found') {
@@ -392,13 +392,13 @@ function westy_workflow_send(string $body): array
     }
     if($code===409&&($request['schema_version']??null)===3&&is_array($data)&&count($data)===2&&($data['ok']??null)===false
         &&in_array($data['error']??null,['version_conflict','hardware_finding_not_found'],true))return ['ok'=>false,'error'=>$data['error']];
-    return $code >= 200 && $code < 300 && is_array($data) ? $data : ['ok' => false, 'error' => 'handoff_http_' . $code];
+    return $code >= 200 && $code < 300 && is_array($data) && ($data['error']??null)!=='close_no_action_refused' ? $data : ['ok' => false, 'error' => 'handoff_http_' . $code];
 }
 
 function westy_workflow_receipt_valid(array $request, array $r): bool
 {
     $states = ['claim' => ['working'], 'progress' => ['working'], 'escalate' => ['needs_human'],
-        'resolve' => ['resolved'], 'close_no_action'=>['closed_no_action'], 'status' => ['working','needs_human','resolved','human_owned']];
+        'resolve' => ['resolved'], 'close_no_action'=>['closed_no_action'], 'status' => ['working','needs_human','resolved','human_owned','closed_no_action']];
     return ($r['ok'] ?? false) === true
         && ($r['event_key'] ?? '') === $request['event_key']
         && ($r['tenant_slug'] ?? '') === $request['tenant_slug']
@@ -412,6 +412,9 @@ function westy_workflow_receipt_valid(array $request, array $r): bool
         && ($request['action'] === 'status' || $r['version'] === (int)$request['expected_version'] + 1)
         && is_int($r['ticket_id'] ?? null) && $r['ticket_id'] > 0
         && in_array($r['state'] ?? '', $states[$request['action']] ?? [], true)
+        // A status observation carries no job or proof and acknowledges no mutation.
+        && ($request['action']!=='status' || (($request['job_id']??null)===null && ($request['verification_method']??null)===null
+            && ($request['evidence_sha256']??null)===null && ($request['job_completed_at']??null)===null && ($request['alert_resolved_at']??null)===null))
         && is_string($r['ticket_url'] ?? null)
         && $r['ticket_url'] === 'https://safeharbor.8westit.com/ticket.php?id=' . $r['ticket_id'];
 }
@@ -457,8 +460,7 @@ function westy_workflow_deliver(PDO $pdo, int $sid, ?callable $sender = null): ?
             $s->execute([$r['version'], $r['state'], $r['ticket_id'], $r['ticket_url'], gmdate('Y-m-d H:i:s'), $w['id'], $tid]);
             westy_workflow_log($pdo,'received',$w,$r);
         } elseif ($request['action'] === 'close_no_action' && ($r['ok'] ?? null) === false
-            && is_string($r['error']??null) && preg_match('/\A[a-z][a-z0-9_]{0,79}\z/D',$r['error'])
-            && $r['error']!=='integration_not_configured' && !str_starts_with($r['error'],'handoff_http_')) {
+            && ($r['error']??null)==='close_no_action_refused') {
             // Atomically replace the refused event. A lost reply to this handoff retries the same escalation UUID.
             tenant_query($pdo,'UPDATE westy_alert_workflows SET pending_payload=NULL WHERE tenant_id=? AND id=? AND pending_payload=?',
                 [$tid,$w['id'],$w['pending_payload']]);

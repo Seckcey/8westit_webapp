@@ -447,8 +447,26 @@ function westy_case_log_sync(PDO $pdo,array $w): ?bool
             $newOutcome=!isset($logged[$outcomeKey]) && $r['terminal_at']!==null && in_array($r['outcome_state'],['healed','not_healed','no_fresh_evidence','failed'],true);
             $updateAttempt=null;
             if ((westy_repair_recipe($r['rule_key'])['value_kind']??null)==='service_startable') {
-                $updateAttempt=tenant_query($pdo,'SELECT state,verified_at,last_evidence_at,prestate_sha256 FROM westy_repair_attempts
-                    WHERE tenant_id=? AND workflow_id=? AND automation_run_id=?',[$tid,$w['id'],$r['automation_run_id']])->fetch(PDO::FETCH_ASSOC);
+                $updateAttempt=tenant_query($pdo,'SELECT r.state,r.verified_at,r.last_evidence_at,r.prestate_sha256,r.rollback_job_id,ar.automation_id
+                    FROM westy_repair_attempts r JOIN automation_runs ar ON ar.id=r.automation_run_id
+                    WHERE r.tenant_id=? AND r.workflow_id=? AND ar.agent_id=? AND r.automation_run_id=?',[$tid,$w['id'],$w['agent_id'],$r['automation_run_id']])->fetch(PDO::FETCH_ASSOC);
+                if (!$updateAttempt) continue;
+                // Keep the reviewed script's own words in staff history even when monitoring has no outcome yet.
+                foreach (['fix'=>$r['job_id'],'undo'=>$updateAttempt['rollback_job_id']??null] as $operation=>$jobId) {
+                    $key='service_output:'.$operation.':'.$r['automation_run_id'];
+                    if (!$jobId || isset($logged[$key])) continue;
+                    $job=tenant_query($pdo,"SELECT j.output,j.finished_at,ex.script_sha256 FROM repair_executions ex
+                        JOIN jobs j ON j.id=ex.job_id AND j.agent_id=ex.agent_id AND SHA2(j.payload,256)=ex.script_sha256
+                        WHERE ex.tenant_id=? AND ex.agent_id=? AND ex.session_id=? AND ex.subject_id=? AND ex.owner_kind=? AND ex.job_id=?
+                        AND ex.delivered_at IS NOT NULL AND ex.refused_at IS NULL AND j.status IN ('done','error') AND j.finished_at IS NOT NULL",
+                        [$tid,$w['agent_id'],$w['session_id'],$operation==='fix'?$updateAttempt['automation_id']:$r['automation_run_id'],
+                            $operation==='fix'?'automation':'rollback',$jobId])->fetch(PDO::FETCH_ASSOC);
+                    $name=substr($r['rule_key'],strlen('svc_running:'));
+                    if (!$job || !hash_equals(hash('sha256',mp_catalog_update_service_body($name,$operation)),$job['script_sha256'])) continue;
+                    $sentences=westy_update_service_output($job['script_sha256'],'',(string)$job['output']);
+                    if ($sentences!=='') $steps[]=[$job['finished_at'],$key,$operation==='undo'?'rollback':'finding',$sentences,
+                        ['system'=>true,'recipe_rule'=>$r['rule_key'],'evidence_ref'=>['job'=>(int)$jobId],'evidence_sha256'=>hash('sha256',$sentences)]];
+                }
                 $newOutcome=!isset($logged[$outcomeKey]) && $updateAttempt && (($updateAttempt['state']==='verified' && $updateAttempt['verified_at']!==null)
                     || ($updateAttempt['state']==='failed' && $r['terminal_at']!==null));
             }
@@ -512,6 +530,15 @@ function westy_case_log_sync(PDO $pdo,array $w): ?bool
                 if ((westy_repair_recipe($probe['rule_key']??'')['value_kind']??null)==='service_startable') {
                     $parsed=westy_case_check_parse('update_service',$probe['rule_key'],$probe['output']);
                     $summary=$parsed['state']==='captured'?'Reviewed service check. '.$parsed['json']:'The service check returned no usable evidence.';
+                    $name=substr($probe['rule_key'],strlen('svc_running:'));
+                    $digest=tenant_query($pdo,'SELECT p.script_sha256 FROM westy_diag_sessions s JOIN westy_diag_probes p ON p.session_id=s.id
+                        JOIN jobs j ON j.id=p.job_id AND j.agent_id=s.agent_id AND SHA2(j.payload,256)=p.script_sha256
+                        WHERE s.tenant_id=? AND s.workflow_key=? AND s.agent_id=? AND p.id=? AND j.id=?',
+                        [$tid,$w['id'],$w['agent_id'],$opts['evidence_ref']['probe'],$opts['evidence_ref']['job']])->fetchColumn();
+                    if (is_string($digest) && hash_equals(hash('sha256',mp_catalog_update_service_body($name,'check')),$digest)) {
+                        $sentences=westy_update_service_output($digest,'',(string)$probe['output']);
+                        if ($sentences!=='') $summary.=' '.$sentences;
+                    }
                 } else $summary=$probe['hypothesis'].' '.($probe['result_excerpt']??$probe['output']);
                 $opts['evidence_sha256']=hash('sha256',(string)$probe['output']);
             }
