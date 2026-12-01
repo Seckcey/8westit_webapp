@@ -20,6 +20,7 @@ require_once __DIR__ . '/../lib/freshness.php';
 require_once __DIR__ . '/../lib/alert_ignore.php';
 require_once __DIR__ . '/../lib/westy_workflow.php';
 require_once __DIR__ . '/../lib/westy_alert_queue.php';
+require_once __DIR__ . '/../lib/westy_intake_notice.php';
 require_once __DIR__ . '/../lib/ai.php';
 
 enforce_https();
@@ -67,11 +68,21 @@ if (in_array($user['role'] ?? '', ['admin','tech'],true)) {
         if($automaticStatus==='enabled'&&(!function_exists('ai_tenant_readiness')||(ai_tenant_readiness(tenant_require())['ready']??false)!==true))$automaticStatus='waiting for AI setup';
         $queueReady = westy_queue_enabled() && westy_queue_installed(db());
         $activeQueue = westy_queue_installed(db()) ? westy_queue_active(db()) : null;
+        $clientByAlert=array_column($alerts,'client_id','id');
+        $clientReasons=[];
         if ($queueReady) foreach ($items as $item) {
             if ($item['kind'] !== 'alert') continue;
-            $context = westy_workflow_alert(db(), (int)$item['alert_id']);
-            $queueReadiness[(int)$item['alert_id']] = $context
-                ? westy_workflow_current_readiness(db(),$context) : ['device_unavailable'];
+            $alertId=(int)$item['alert_id'];
+            $alert=westy_workflow_alert(db(),$alertId);
+            $queueReadiness[$alertId]=$alert?westy_workflow_current_readiness(db(),$alert):['device_unavailable'];
+            $clientId=(int)($clientByAlert[$alertId]??0);
+            if($alert&&$clientId>0){
+                try{
+                    $clientReasons[$clientId]??=westy_queue_client_paused(db(),$clientId)?['client_stopped']:[];
+                }catch(TenantScopeMissing|TenantNotScoped $e){throw $e;}
+                catch(PDOException){$clientReasons[$clientId]=['storage_unavailable'];}
+                $queueReadiness[$alertId]=array_merge($queueReadiness[$alertId],$clientReasons[$clientId]);
+            }
         }
     } catch (WestyQueueRefused $e) { $queueNotice = $e->getMessage(); }
 }
@@ -141,6 +152,7 @@ layout_header('Needs attention', $user);
 </div>
 <?php if (is_array($notice) && ($notice['tenant_id'] ?? null) === tenant_require()): ?><p class="alert alert-ok" role="status"><?= e($notice['message']) ?></p><?php endif; ?>
 <?php if ($queueNotice !== ''): ?><p class="alert" role="status"><?= e($queueNotice) ?></p><?php endif; ?>
+<?php westy_render_intake_notices(db(),$user); ?>
 <?php if ($automaticStatus !== null): ?>
 <div class="attention-callout" role="status">
   <div class="attention-callout-copy"><b>Automatic alert investigation is <?= e($automaticStatus) ?>.</b>
