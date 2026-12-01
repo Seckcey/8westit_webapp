@@ -19,6 +19,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/bootstrap.php';
 require_once __DIR__ . '/../lib/installer_delivery.php';
+require_once __DIR__ . '/../lib/installer_funnel.php';
 require_once __DIR__ . '/../lib/customer_portal.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // T-4: the enrollment-key resolvers
 require_once __DIR__ . '/../lib/setup_link_page.php';   // what a person sees when the link cannot be used
@@ -78,9 +79,19 @@ if ($deliveryCfg['mode'] === 'immutable') {
     // The generated .cmd carries only the ticket + non-secret portal URL (never the key/path/token-in-URL).
     $cmd = id_render_bootstrap_cmd((string)file_get_contents($ps1Path), $baseUrl, $ticket);
 
-    // Audit records the client + variant only — never the key or the ticket.
-    audit(null, null, 'agent_download_immutable',
-        'client=' . (string)($dep['client_name'] ?? '') . ' variant=' . id_variant_for_row($dep));
+    try {
+        $owner = mp_enroll_tenant_gate($dep);
+        $attempt = mp_if_attempt($subkey,$ticket);
+        $detail = mp_if_detail('agent_download_immutable',$attempt ?? [],(string)($dep['client_name'] ?? ''),['variant'=>id_variant_for_row($dep)]);
+        mp_if_defer(static function () use ($owner,$detail): void {
+            $write = static fn() => audit(null, null, 'agent_download_immutable', $detail);
+            if ($owner['ok'] && $owner['tenant_id'] > 0 && mp_audit_has_tenant_column()) {
+                tenant_scope($owner['tenant_id'], $write);
+            } else {
+                $write();
+            }
+        });
+    } catch (Throwable) { /* Audit storage is independent of download availability. */ }
 
     $fname = id_bootstrap_filename((string)($dep['client_name'] ?? 'Client'));
     foreach (id_no_store_headers() as $h) { header($h); }

@@ -44,6 +44,7 @@ function buildFixture() {
   const copy = (from, to) => fs.copyFileSync(path.join(REPO_ROOT, 'portal', from), path.join(root, to));
   copy('public/download.php', 'public/download.php');
   copy('lib/installer_delivery.php', 'lib/installer_delivery.php');
+  copy('lib/installer_funnel.php', 'lib/installer_funnel.php');
   copy('lib/setup_link_page.php', 'lib/setup_link_page.php');
   copy('lib/asset_version.php', 'lib/asset_version.php');
   copy('resources/immutable_installer_bootstrap.ps1', 'resources/immutable_installer_bootstrap.ps1');
@@ -88,7 +89,12 @@ function cfg(string $key, $default = null) {
 }
 function enforce_https(): void {}
 function db(): ?PDO { return null; }
-function audit(...$args): void { file_put_contents(APP_ROOT . '/audit.log', implode(' | ', array_map('strval', array_slice($args, 2))) . "\\n", FILE_APPEND); }
+function mp_audit_has_tenant_column(): bool { return fixture_break() !== 'tenant_column'; }
+function audit(...$args): void {
+    if (fixture_break() === 'audit') throw new RuntimeException('fixture audit unavailable');
+    $scope = $GLOBALS['fixture_tenant'] ?? 'unscoped';
+    file_put_contents(APP_ROOT . '/audit.log', $scope . ' | ' . implode(' | ', array_map('strval', array_slice($args, 2))) . "\\n", FILE_APPEND);
+}
 if (fixture_break() === 'ps1') { @rename(APP_ROOT . '/resources/immutable_installer_bootstrap.ps1', APP_ROOT . '/resources/away.ps1'); }
 elseif (is_file(APP_ROOT . '/resources/away.ps1')) { @rename(APP_ROOT . '/resources/away.ps1', APP_ROOT . '/resources/immutable_installer_bootstrap.ps1'); }
 if (fixture_break() === 'template') { @rename(APP_ROOT . '/installers/agent-template-full.msi', APP_ROOT . '/installers/away.msi'); }
@@ -106,6 +112,14 @@ function fixture_rows(): array {
         'key_value' => str_repeat(dechex($id), 64)];
     return [1 => $row(1), 2 => $row(2, ['is_active' => 0]), 3 => $row(3, ['expires_at' => '2020-01-01 00:00:00']),
         4 => $row(4, ['guard_blocked' => true]), 5 => $row(5, ['bundle_rustdesk' => 0])];
+}
+function mp_enroll_tenant_gate(?array $row): array {
+    $ok = $row !== null && fixture_break() !== 'owner';
+    return ['ok' => $ok, 'tenant_id' => $ok ? 1 : null];
+}
+function tenant_scope(int $tenant, callable $run) {
+    $GLOBALS['fixture_tenant'] = $tenant;
+    try { return $run(); } finally { unset($GLOBALS['fixture_tenant']); }
 }
 function tenant_resolve_by(string $kind, $value): ?array {
     $rows = fixture_rows();
@@ -200,7 +214,24 @@ test('the page behind a setup link: one page for every link that cannot be used,
   assert.match(cmd.cache, /no-store/);
   assert.ok(!cmd.body.includes('<!doctype') && !cmd.body.includes('<html') && cmd.body.length > 200, 'a script, not a page');
   assert.ok(!cmd.body.includes('1'.repeat(64)), 'with no enrollment key in it');
+  // The single-worker fixture serves its next request after the download's deferred audit finishes.
+  await token(1);
   assert.match(fs.readFileSync(path.join(root, 'audit.log'), 'utf8'), /agent_download_immutable \| client=Harbor Dental variant=full/);
+  assert.match(fs.readFileSync(path.join(root, 'audit.log'), 'utf8'), / variant=full dl=[a-f0-9]{16}$/m);
+  const auditLog = () => fs.readFileSync(path.join(root, 'audit.log'), 'utf8');
+  assert.match(auditLog(), /^1 \| agent_download_immutable /m);
+  for (const missing of ['owner', 'tenant_column']) {
+    const before = auditLog();
+    const download = await ask('?t=' + good, { 'X-Fixture-Break': missing });
+    assert.strictEqual(download.status, 200);
+    assert.strictEqual(download.type, 'application/octet-stream');
+    await token(1);
+    assert.match(auditLog().slice(before.length), /^unscoped \| agent_download_immutable \| client=Harbor Dental variant=full dl=[a-f0-9]{16}\n$/, missing);
+  }
+  const noAudit = await ask('?t=' + good, { 'X-Fixture-Break': 'audit' });
+  assert.strictEqual(noAudit.status, 200);
+  assert.strictEqual(noAudit.type, 'application/octet-stream');
+  assert.ok(noAudit.body.startsWith('@setlocal'));
 
   // ── The older key path (legacy delivery) ───────────────────────────────────────────────────────
   const legacy = { 'X-Fixture-Mode': 'legacy' };

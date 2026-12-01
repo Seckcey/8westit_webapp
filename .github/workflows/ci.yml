@@ -108,6 +108,7 @@ jobs:
           php portal/tests/westy_help_health_test.php
           php portal/tests/help_drift_test.php
           php portal/tests/immutable_delivery_test.php
+          php portal/tests/installer_funnel_test.php
           php portal/tests/sql_file_test.php
           php portal/tests/westy_autonomy_requires_test.php
           php portal/tests/cron_heartbeat_test.php
@@ -407,6 +408,7 @@ jobs:
           php portal/tests/customer_portal_mysql_test.php
           php portal/tests/customer_device_access_mysql_test.php
           php portal/tests/installer_enrollment_mysql_test.php
+          php portal/tests/installer_funnel_mysql_test.php
           # Exercise customer authority against the actual pre-feature rollback runtime.
           git cat-file -e d72fd0a8ca4bed8868e7ac6c11f075b9b2da944f^{commit}
           legacy_root="$(mktemp -d)"

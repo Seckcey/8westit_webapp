@@ -80,6 +80,7 @@ function mp_screens(): array
 
         // Offered by search only.
         ['deploy.php', 'search', 'clients.php', 'Add computer', 'all', '', 'add a computer install setup link deploy'],
+        ['install_report.php', 'search', 'deploy.php', 'Install results', 'staff', '', 'windows installation attempts download failures exit code setup results'],
         ['enroll-keys.php', 'search', 'clients.php', 'Enrollment keys', 'admin', '', 'install keys agents'],
         ['script_library.php', 'search', 'automation.php', 'Fix library', 'admin', '', 'script library shared scripts'],
 

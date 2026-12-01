@@ -162,6 +162,16 @@ function id_make_install_ticket(string $subkey, int $rowId, int $ttl, int $now, 
  */
 function id_verify_install_ticket(string $subkey, string $token, int $now): ?int
 {
+    $d = id_install_ticket_claims($subkey, $token);
+    if ($d === null) return null;
+    if ($now >= $d['exp']) return null;                         // expiry is exclusive
+    if ($d['iat'] > $now + ID_CLOCK_SKEW) return null;
+    return $d['kid'];
+}
+
+/** Authentic install claims without the clock checks. Does not authorize delivery or enrollment. */
+function id_install_ticket_claims(string $subkey, string $token): ?array
+{
     $d = id_open_payload($subkey, $token);
     if ($d === null) return null;
     if (!id_keys_exact($d, ['v', 'purpose', 'kid', 'iat', 'exp', 'nonce'])) return null;
@@ -174,9 +184,7 @@ function id_verify_install_ticket(string $subkey, string $token, int $now): ?int
     if ($nb === null || strlen($nb) !== ID_NONCE_BYTES) return null;
     $life = $d['exp'] - $d['iat'];
     if ($life <= 0 || $life > ID_TTL_MAX) return null;         // excessive or non-positive lifetime
-    if ($now >= $d['exp']) return null;                         // expired (exclusive boundary: exp is not valid)
-    if ($d['iat'] > $now + ID_CLOCK_SKEW) return null;          // future-issued beyond skew
-    return $d['kid'];
+    return ['kid'=>$d['kid'], 'iat'=>$d['iat'], 'exp'=>$d['exp'], 'nonce'=>$nb];
 }
 
 /* ── Authorization header extraction ──────────────────────────────────────────────────────────── */

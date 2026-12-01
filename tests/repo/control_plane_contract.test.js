@@ -744,6 +744,7 @@ test('auth mechanisms stay contained to their trees, and nothing new is silently
         'installer_manifest.php', 'installer_artifact.php', 'api/enroll.php',
         // Customer-only read-only ownership/evidence POST, scoped by install ticket and live grant.
         'installer_enrollment.php',
+        'installer_stage.php',
         // Slice 7.1b (reviewed): macOS one-liner — share token + install ticket, behind the
         // DEFAULT-OFF mac_agent.enabled switch; pinned by tests/repo/mac_install.test.js.
         'mac-install.php',

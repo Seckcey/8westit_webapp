@@ -35,6 +35,7 @@ $Script:LAST_CACHE_PREP_STAGE = 'not_started'
 $Script:LAST_INSTALLER_EXIT_CODE = 1
 $Script:LAST_RESULT_LOG = $null
 $Script:LAST_HTTP_STATUS = 0
+$Script:InstallClock = $null
 
 function Test-MpIsAdministrator {
     $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
@@ -65,8 +66,48 @@ function Get-MpAuthHeaders([string]$Ticket) {
 }
 
 # --- Network seams (mocked by Pester) ---------------------------------------------------------------
+function Get-MpInstallerTlsProtocols([Net.SecurityProtocolType]$Current) {
+    $tls12 = [Net.SecurityProtocolType]::Tls12
+    if ([int]$Current -ne 0 -and ($Current -band $tls12) -eq 0) { return ($Current -bor $tls12) }
+    return $Current
+}
+
+function Send-MpStageBeacon {
+    param($PortalBaseUrl, $Ticket, $Stage, $Status, $ExitCode, $Detail, $DurationMs, $Bytes, $HttpStatus, $OsBuild, $SecurityProducts)
+    try {
+        $ProgressPreference = 'SilentlyContinue'
+        $body = @{v=1;stage=$Stage;status=$Status;exit_code=[long]$ExitCode}
+        if ($null -ne $Script:InstallClock) { $body.elapsed_ms = [Math]::Min(86400000L,$Script:InstallClock.ElapsedMilliseconds) }
+        if ($null -ne $Detail) { $body.detail = $Detail }
+        if ($null -ne $DurationMs) { $body.duration_ms = [Math]::Min(86400000L,[long]$DurationMs) }
+        if ($null -ne $Bytes -and $Bytes -le 2000000000) { $body.bytes = [long]$Bytes }
+        if ($null -ne $HttpStatus) { $body.http_status = [int]$HttpStatus }
+        if ($null -ne $OsBuild) { $body.os_build = [int]$OsBuild }
+        if ($PSBoundParameters.ContainsKey('SecurityProducts')) {
+            $body.av = @(foreach ($name in @($SecurityProducts | Select-Object -First 8)) {
+                if ($name -is [string]) { $name.Substring(0,[Math]::Min(64,$name.Length)) }
+            })
+        }
+        $encoded = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $body -Compress))
+        while ($encoded.Length -gt 2048 -and $body.ContainsKey('av') -and $body.av.Count -gt 0) {
+            $body.av = @($body.av | Select-Object -First ($body.av.Count - 1))
+            $encoded = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $body -Compress))
+        }
+        $request = @{Uri=($PortalBaseUrl.TrimEnd('/')+'/installer_stage.php'); Headers=(Get-MpAuthHeaders $Ticket)
+            ContentType='application/json; charset=utf-8'; Body=$encoded}
+        $null = Invoke-RestMethod -Method Post @request -MaximumRedirection 0 -TimeoutSec 5 -ErrorAction Stop -WarningAction SilentlyContinue -Verbose:$false -Debug:$false
+    } catch { }
+}
+
+# The caller's result and output also survive a failing transport adapter.
+function Write-MpStageProgress {
+    param([hashtable]$Connection, [string]$Stage, [string]$Status, [long]$ExitCode=0, [hashtable]$Measurements=@{})
+    try { $null = Send-MpStageBeacon @Connection -Stage $Stage -Status $Status -ExitCode $ExitCode @Measurements } catch { }
+}
+
 function Invoke-MpManifestRequest {
     param([Parameter(Mandatory)][string]$Url, [Parameter(Mandatory)][string]$Ticket)
+    $ProgressPreference = 'SilentlyContinue'
     # No redirects, no credentials in the URL, Authorization header only.
     try {
         return Invoke-RestMethod -Method Get -Uri $Url -Headers (Get-MpAuthHeaders $Ticket) `
@@ -86,6 +127,7 @@ function Invoke-MpManifestRequest {
 
 function Invoke-MpArtifactDownload {
     param([Parameter(Mandatory)][string]$Url, [Parameter(Mandatory)][string]$Ticket, [Parameter(Mandatory)][string]$OutFile)
+    $ProgressPreference = 'SilentlyContinue'
     Invoke-WebRequest -Method Get -Uri $Url -Headers (Get-MpAuthHeaders $Ticket) `
         -MaximumRedirection 0 -OutFile $OutFile -UseBasicParsing -TimeoutSec 600 -ErrorAction Stop
 }
@@ -130,6 +172,7 @@ function Get-MpCustomerLocalIdentity {
 function Invoke-MpEnrollmentCheck {
     param([string]$PortalBaseUrl, [string]$Ticket, [hashtable]$Identity,
         [ValidateSet('preflight','verify')][string]$Phase, [string]$Proof = '')
+    $ProgressPreference = 'SilentlyContinue'
     $body = @{ phase = $Phase; agent_uid = $Identity.agent_uid; auth_token = $Identity.auth_token; proof = $Proof } | ConvertTo-Json -Compress
     try {
         $response = Invoke-RestMethod -Method Post -Uri ($PortalBaseUrl.TrimEnd('/') + '/installer_enrollment.php') `
@@ -765,8 +808,7 @@ function Publish-MpVerifiedInstaller {
     Move-MpFileNoReplace -Source $fullStaging -Destination $final
     Assert-MpRegularPath -Path $final -ExpectedType File
     Assert-MpProtectedAcl -Path $final -ExpectedType File
-    if ((Get-MpFileLength -Path $final) -ne $Bytes -or
-        (Get-MpFileSha256 -Path $final) -ne $Sha256) {
+    if ((Get-MpFileLength -Path $final) -ne $Bytes) {
         throw 'Installer cache promotion verification failed.'
     }
     $null = Assert-MpInstallerCacheChain -CacheRoot $paths.Cache
@@ -868,7 +910,7 @@ function Invoke-MpInstaller {
     )
     if ($EnrollKey -notmatch '^[a-f0-9]{64}$') { throw 'Enrollment property has an invalid shape.' }
     $null = Assert-MpHttpsUrl $PortalUrl
-    $properties = 'ENROLLKEY=' + $EnrollKey + ' PORTAL=' + $PortalUrl + ' REBOOT=ReallySuppress'
+    $properties = 'ENROLLKEY=' + $EnrollKey + ' PORTAL=' + $PortalUrl + ' REBOOT=ReallySuppress MSIFASTINSTALL=7'
     return Invoke-MpNativeInstaller -MsiPath $MsiPath -PropertyValues $properties
 }
 
@@ -1077,7 +1119,7 @@ function Assert-MpPackageSeal {
 }
 
 function Assert-MpPackageFiles {
-    param([string]$Directory, $Manifest)
+    param([string]$Directory, $Manifest, [switch]$DuringPromotion)
     Assert-MpRegularPath -Path $Directory -ExpectedType Directory
     Assert-MpProtectedAcl -Path $Directory -ExpectedType Directory
     $core = [pscustomobject]@{ filename='download.msi'; bytes=$Manifest.bytes; sha256=$Manifest.sha256 }
@@ -1085,7 +1127,8 @@ function Assert-MpPackageFiles {
         $path = Join-Path $Directory $a.filename
         Assert-MpRegularPath -Path $path -ExpectedType File
         Assert-MpProtectedAcl -Path $path -ExpectedType File
-        if ((Get-MpFileLength -Path $path) -ne $a.bytes -or (Get-MpFileSha256 -Path $path) -cne $a.sha256) { throw 'Package media changed.' }
+        if ((Get-MpFileLength -Path $path) -ne $a.bytes -or
+            (-not $DuringPromotion -and (Get-MpFileSha256 -Path $path) -cne $a.sha256)) { throw 'Package media changed.' }
     }
     $msi = Join-Path $Directory 'download.msi'
     if (-not (Test-MpSignaturePolicy -Signature (Get-MpAuthenticode -Path $msi) -Authenticode $Manifest.authenticode)) { throw 'Package signature changed.' }
@@ -1097,12 +1140,12 @@ function Publish-MpVerifiedPackage {
     $paths = Assert-MpInstallerCacheChain -CacheRoot $CacheRoot
     if ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($StagingDirectory)) -ine $paths.Cache -or
         [IO.Path]::GetFileName($StagingDirectory) -cnotmatch '^\.staging-[a-f0-9]{32}$') { throw 'Invalid package staging path.' }
-    Assert-MpPackageFiles -Directory $StagingDirectory -Manifest $Manifest
+    Assert-MpPackageFiles -Directory $StagingDirectory -Manifest $Manifest -DuringPromotion
     $suffix = Get-MpRandomInstallerCacheSuffix
     if ($suffix -cnotmatch '^[a-f0-9]{32}$') { throw 'Invalid package cache suffix.' }
     $destination = Join-Path $CacheRoot ('milepost-package-' + $Manifest.package.catalog_sha256 + '-' + $suffix)
     [IO.Directory]::Move($StagingDirectory, $destination) # atomic, fails on collision; no source replacement
-    Assert-MpPackageFiles -Directory $destination -Manifest $Manifest
+    Assert-MpPackageFiles -Directory $destination -Manifest $Manifest -DuringPromotion
     return Join-Path $destination 'download.msi'
 }
 
@@ -1144,6 +1187,8 @@ function Invoke-MilepostImmutableInstall {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$PortalBaseUrl, [Parameter(Mandatory)][string]$Ticket)
 
+    $Script:InstallClock = [Diagnostics.Stopwatch]::StartNew()
+    $ProgressPreference = 'SilentlyContinue'
     $Script:LAST_INSTALL_STAGE = 'administrator_check'
     $Script:LAST_CACHE_PREP_STAGE = 'not_started'
     $Script:LAST_INSTALLER_EXIT_CODE = 1
@@ -1159,6 +1204,7 @@ function Invoke-MilepostImmutableInstall {
     if (-not (Test-MpTicketShape $Ticket)) { throw 'Install ticket is malformed.' }
 
     $base = ($PortalBaseUrl.TrimEnd('/'))
+    $beacon = @{PortalBaseUrl=$base; Ticket=$Ticket}
     $manifestUrl = $base + $Script:MANIFEST_PATH
     $work = $null
     $cachedMsi = $null
@@ -1170,9 +1216,13 @@ function Invoke-MilepostImmutableInstall {
     $initialIdentity = $null
 
     try {
-        # Protected storage is established before the first network request. The result file has a
-        # fixed, supportable path but records only allow-listed stage/status/exit-code fields.
         $Script:LAST_INSTALL_STAGE = $stage
+        try {
+            $protocols = [Net.ServicePointManager]::SecurityProtocol
+            $withTls12 = Get-MpInstallerTlsProtocols $protocols
+            if ($withTls12 -ne $protocols) { [Net.ServicePointManager]::SecurityProtocol = $withTls12 }
+        } catch { } # If the host fixes its protocol policy, use its existing negotiation.
+        Write-MpStageProgress $beacon bootstrap_start started -Measurements @{OsBuild=[Environment]::OSVersion.Version.Build}
         $cacheRoot = Initialize-MpInstallerCache
         $resultLog = Initialize-MpInstallerResultLog -CacheRoot $cacheRoot
         $Script:LAST_RESULT_LOG = $resultLog
@@ -1188,6 +1238,7 @@ function Invoke-MilepostImmutableInstall {
         Write-MpInstallerResult -Path $resultLog -Stage $stage -Status completed -ExitCode 0
 
         $stage = 'manifest_request'
+        Write-MpStageProgress $beacon security_preflight completed -Measurements @{SecurityProducts=$securityProducts}
         $Script:LAST_INSTALL_STAGE = $stage
         Write-MpInstallerResult -Path $resultLog -Stage $stage -Status started -ExitCode 0
         Write-Host 'Milepost: requesting installation manifest...'
@@ -1224,7 +1275,10 @@ function Invoke-MilepostImmutableInstall {
         $Script:LAST_INSTALL_STAGE = $stage
         Write-MpInstallerResult -Path $resultLog -Stage $stage -Status started -ExitCode 0
         Write-Host 'Milepost: downloading the signed installer...'
+        $modular = $manifest.PSObject.Properties.Name -contains 'package' -and $manifest.package.layout -ceq 'modular'
+        $downloadClock = [Diagnostics.Stopwatch]::StartNew()
         $null = Invoke-MpArtifactDownload -Url ([string]$manifest.artifact_url) -Ticket $Ticket -OutFile $downloadedMsi
+        $downloadClock.Stop()
         # Customer setup retains the ticket only in this process for scope/evidence checks.
         $env:MP_TICKET = ''
         Write-MpInstallerResult -Path $resultLog -Stage $stage -Status completed -ExitCode 0
@@ -1236,6 +1290,10 @@ function Invoke-MilepostImmutableInstall {
         $stage = 'artifact_size'
         $len = Get-MpFileLength -Path $downloadedMsi
         if ($len -ne [int64]$manifest.bytes) { throw 'Downloaded installer size does not match the manifest.' }
+        $downloadBytes = [long]$len
+        if (-not $modular) {
+            Write-MpStageProgress $beacon artifact_download completed -Measurements @{Bytes=$downloadBytes; DurationMs=$downloadClock.ElapsedMilliseconds}
+        }
         $stage = 'artifact_hash'
         $sha = Get-MpFileSha256 -Path $downloadedMsi
         if ($sha -ne ([string]$manifest.sha256).ToLowerInvariant()) { throw 'Downloaded installer SHA-256 does not match the manifest.' }
@@ -1253,17 +1311,23 @@ function Invoke-MilepostImmutableInstall {
         $stage = 'artifact_verification'
         Write-MpInstallerResult -Path $resultLog -Stage $stage -Status completed -ExitCode 0
 
-        $modular = $manifest.PSObject.Properties.Name -contains 'package' -and $manifest.package.layout -ceq 'modular'
         if ($modular) {
             Assert-MpPackageSeal -MsiPath $downloadedMsi -Package $manifest.package
             Set-MpInstallerFileAcl -Path $downloadedMsi
             foreach ($payload in $manifest.package.payloads) {
                 $stage = 'artifact_download'
                 $payloadPath = Join-Path $work $payload.filename
+                $downloadClock.Start()
                 $null = Invoke-MpArtifactDownload -Url $payload.url -Ticket $Ticket -OutFile $payloadPath
+                $downloadClock.Stop()
                 Set-MpInstallerFileAcl -Path $payloadPath
                 $stage = 'artifact_size'
-                if ((Get-MpFileLength -Path $payloadPath) -ne $payload.bytes) { throw 'Module download size mismatch.' }
+                $payloadBytes = Get-MpFileLength -Path $payloadPath
+                if ($payloadBytes -ne $payload.bytes) { throw 'Module download size mismatch.' }
+                $downloadBytes += $payloadBytes
+                if ($payload.module -ceq $manifest.package.payloads[-1].module) {
+                    Write-MpStageProgress $beacon artifact_download completed -Measurements @{Bytes=$downloadBytes; DurationMs=$downloadClock.ElapsedMilliseconds}
+                }
                 $stage = 'artifact_hash'
                 if ((Get-MpFileSha256 -Path $payloadPath) -cne $payload.sha256) { throw 'Module download hash mismatch.' }
             }
@@ -1293,6 +1357,7 @@ function Invoke-MilepostImmutableInstall {
         $Script:LAST_INSTALL_STAGE = $stage
         Write-MpInstallerResult -Path $resultLog -Stage $stage -Status started -ExitCode 0
         Write-Host 'Milepost: installing the agent...'
+        Write-MpStageProgress $beacon installer_launch started
         # This is intentionally adjacent to the Windows Installer API call: re-read every protected
         # ancestor plus the file ACL, size, hash, and signing policy after cache promotion.
         if ($modular) {
@@ -1302,7 +1367,9 @@ function Invoke-MilepostImmutableInstall {
             Assert-MpCachedInstallerReady -MsiPath $cachedMsi -CacheRoot $cacheRoot -Sha256 $sha `
                 -Bytes $len -Authenticode $manifest.authenticode
         }
+        $installClock = [Diagnostics.Stopwatch]::StartNew()
         $code = Invoke-MpInstaller -MsiPath $cachedMsi -EnrollKey ([string]$manifest.enrollment_key) -PortalUrl ([string]$manifest.portal_url)
+        $installClock.Stop()
         $manifest.enrollment_key = $null
         $failureCode = [int]$code
         $Script:LAST_INSTALLER_EXIT_CODE = [int]$code
@@ -1318,6 +1385,7 @@ function Invoke-MilepostImmutableInstall {
 
         $completeStatus = 'completed'
         if ($code -eq 3010) { $completeStatus = 'restart_required' }
+        Write-MpStageProgress $beacon installer_launch $completeStatus $code @{DurationMs=$installClock.ElapsedMilliseconds}
         if ($customerVerification) {
             $stage = 'enrollment_verification'
             $Script:LAST_INSTALL_STAGE = $stage
@@ -1334,6 +1402,7 @@ function Invoke-MilepostImmutableInstall {
         $stage = 'complete'
         $Script:LAST_INSTALL_STAGE = $stage
         Write-MpInstallerResult -Path $resultLog -Stage $stage -Status $completeStatus -ExitCode ([int]$code)
+        Write-MpStageProgress $beacon complete $completeStatus $code
         return [int]$code
     }
     catch {
@@ -1349,6 +1418,7 @@ function Invoke-MilepostImmutableInstall {
         throw $failure
     }
     finally {
+        $beacon.Clear()
         $Ticket = $null; $env:MP_TICKET = ''; $ownership = $null; $initialIdentity = $null; $currentIdentity = $null
         # Remove only unverified/transient staging. The exact verified MSI remains in the ACL-restricted,
         # protected cache so Windows Installer repair/reconfiguration has a stable source later.
@@ -1431,20 +1501,34 @@ function Get-MpProtectedCacheProcessExitCode {
     }
 }
 
-# Run the main flow only when executed directly (dot-sourcing, e.g. by Pester, just defines functions).
+# Use the wrapper's final process code for the failure report as well as the caller.
+function Complete-MpInstallFailure {
+    param($PortalBaseUrl, $Ticket)
+    $exitCode = [int]$Script:LAST_INSTALLER_EXIT_CODE
+    $stage = $Script:LAST_INSTALL_STAGE
+    if ([string]::IsNullOrWhiteSpace([string]$Script:LAST_RESULT_LOG)) {
+        if ($stage -eq 'protected_cache') {
+            $exitCode = [int](Get-MpProtectedCacheProcessExitCode -Stage $Script:LAST_CACHE_PREP_STAGE)
+        } else {
+            $exitCode = [int](Get-MpPrecacheProcessExitCode -Stage $stage)
+        }
+    }
+    if ($stage -notin @('administrator_check','input_validation')) {
+        $data = @{}
+        if ($stage -eq 'protected_cache') { $data.Detail = $Script:LAST_CACHE_PREP_STAGE }
+        if ($stage -eq 'manifest_request' -and $Script:LAST_HTTP_STATUS -gt 0) { $data.HttpStatus = $Script:LAST_HTTP_STATUS }
+        Write-MpStageProgress @{PortalBaseUrl=$PortalBaseUrl;Ticket=$Ticket} $stage failed $exitCode $data
+    }
+    return $exitCode
+}
+
+# Dot-sourcing only defines the seams.
 if ($MyInvocation.InvocationName -ne '.') {
     $exitCode = 1
     try {
         $exitCode = [int](Invoke-MilepostImmutableInstall -PortalBaseUrl $PortalBaseUrl -Ticket $Ticket)
     } catch {
-        $exitCode = [int]$Script:LAST_INSTALLER_EXIT_CODE
-        if ([string]::IsNullOrWhiteSpace([string]$Script:LAST_RESULT_LOG)) {
-            if ($Script:LAST_INSTALL_STAGE -eq 'protected_cache') {
-                $exitCode = [int](Get-MpProtectedCacheProcessExitCode -Stage $Script:LAST_CACHE_PREP_STAGE)
-            } else {
-                $exitCode = [int](Get-MpPrecacheProcessExitCode -Stage $Script:LAST_INSTALL_STAGE)
-            }
-        }
+        $exitCode = Complete-MpInstallFailure -PortalBaseUrl $PortalBaseUrl -Ticket $Ticket
         Write-Host ('Milepost: ' + (Get-MpSafeFailureGuidance -Stage $Script:LAST_INSTALL_STAGE)) -ForegroundColor Red
         Write-Host ('Milepost: failure stage=' + $Script:LAST_INSTALL_STAGE + ' exit code=' + $exitCode + '.') -ForegroundColor Red
         if ($Script:LAST_INSTALL_STAGE -eq 'protected_cache') {
@@ -1455,6 +1539,6 @@ if ($MyInvocation.InvocationName -ne '.') {
         } else {
             Write-Host 'Milepost: no result log was written because protected storage was not established.' -ForegroundColor Yellow
         }
-    }
+    } finally { $Ticket = $null }
     exit $exitCode
 }

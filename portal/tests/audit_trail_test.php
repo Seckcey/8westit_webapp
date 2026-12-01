@@ -244,6 +244,11 @@ $computed = [
         "\$spec['audit_action']" => ['what the computer reported about its network isolation (mp_isolation_event_alert())',
             'lib/isolation.php', "~'audit_action'\\s*=>\\s*'([a-z_]+)'~", ['host_isolation_self_lift', 'host_isolation_lift_external']],
     ],
+    'lib/installer_funnel.php' => [
+        '$action' => ['mp_if_record accepts only the listed setup events',
+            'lib/installer_funnel.php', "~(?:const MP_IF_FUNNEL_ACTIONS\\s*=\\s*\\[|\\G(?!\\A)\\s*,)\\s*'([^']+)'~",
+            ['installer_manifest', 'installer_artifact', 'installer_enrollment_check', 'installer_stage']],
+    ],
     'public/assistant_action.php' => [
         '$act' => ['the script assistant\'s two requests, chosen by the form\'s action',
             'public/assistant_action.php', "~\\\$act\\s*=\\s*\\\$action\\s*===\\s*'generate'\\s*\\?\\s*'([a-z_]+)'\\s*:\\s*'([a-z_]+)'\\s*;~", ['ai_generate', 'ai_analyze']],

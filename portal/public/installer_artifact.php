@@ -13,12 +13,20 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/auth.php';
 require_once __DIR__ . '/../lib/installer_delivery.php';
+require_once __DIR__ . '/../lib/installer_funnel.php';
 require_once __DIR__ . '/../lib/windows_package.php';
 require_once __DIR__ . '/../lib/customer_portal.php';
 enforce_https();
 
+$ticket = id_extract_install_ticket($_SERVER);
+$secret = cfg('app_secret','');
+$subkey = id_app_secret_ok($secret) ? id_derive_subkey($secret) : null;
+$attempt = $subkey === null ? null : mp_if_attempt($subkey,$ticket);
+$module = in_array($_GET['module'] ?? null,['execution','remote'],true) ? $_GET['module'] : 'core';
+
 /** Generic failure; no body detail, no path/signing disclosure, no ticket/key leakage. */
-$fail = static function (int $code = 401): void {
+$fail = static function (int $code = 401) use ($attempt, &$module): void {
+    mp_if_after_response($attempt,'installer_artifact',['result'=>'refused','module'=>$module,'bytes'=>0,'sent'=>0,'aborted'=>0]);
     foreach (id_no_store_headers() as $h) { header($h); }
     http_response_code($code);
     exit('');
@@ -26,15 +34,13 @@ $fail = static function (int $code = 401): void {
 
 $deliveryCfg = id_delivery_config(cfg('installer_delivery'));
 if ($deliveryCfg['mode'] !== 'immutable') { $fail(); }
-if (!id_app_secret_ok(cfg('app_secret', ''))) { $fail(); }   // fail closed on an empty/weak/sample secret
+if ($subkey === null) { $fail(); }
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') { $fail(405); }
 
 // Same Authorization contract as the manifest endpoint — header only.
-$ticket = id_extract_install_ticket($_SERVER);
 if ($ticket === null) { $fail(); }
 
-$subkey = id_derive_subkey((string)cfg('app_secret', ''));
 $rowId  = id_verify_install_ticket($subkey, $ticket, time());
 if ($rowId === null) { $fail(); }
 
@@ -69,7 +75,13 @@ try {
         header('Content-Type: application/octet-stream');
         header('Content-Disposition: attachment; filename="' . $artifact['filename'] . '"');
         header('Content-Length: ' . $artifact['bytes']);
-        fpassthru($handle); fclose($handle); exit;
+        ignore_user_abort(true);
+        $sent = fpassthru($handle);
+        $aborted = connection_aborted();
+        fclose($handle);
+        mp_if_after_response($attempt,'installer_artifact',['result'=>$sent === false ? 'refused' : 'ok',
+            'module'=>$module,'bytes'=>(int)$artifact['bytes'],'sent'=>(int)$sent,'aborted'=>$aborted]);
+        exit;
     }
     mp_wp_require($_GET === []);
 } catch (Throwable $e) {
@@ -97,4 +109,8 @@ foreach (id_no_store_headers() as $h) { header($h); }
 header('Content-Type: application/x-msi');
 header('Content-Disposition: attachment; filename="' . id_installer_filename($variant) . '"');
 header('Content-Length: ' . (int)$record['sizeBytes']);
-readfile($path);
+ignore_user_abort(true);
+$sent = readfile($path);
+$aborted = connection_aborted();
+mp_if_after_response($attempt,'installer_artifact',['result'=>$sent === false ? 'refused' : 'ok',
+    'module'=>'core','bytes'=>(int)$record['sizeBytes'],'sent'=>(int)$sent,'aborted'=>$aborted]);

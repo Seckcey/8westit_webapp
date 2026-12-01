@@ -271,7 +271,7 @@ Describe 'Windows Installer API invocation (no secret-bearing process command li
         $code | Should -Be 0
         $script:capturedMsiPath | Should -Be $msi
         $script:capturedProperties | Should -Be ('ENROLLKEY=' + $script:Key +
-            ' PORTAL=' + $script:Portal + ' REBOOT=ReallySuppress')
+            ' PORTAL=' + $script:Portal + ' REBOOT=ReallySuppress MSIFASTINSTALL=7')
         Should -Invoke Invoke-MpNativeInstaller -Times 1 -Exactly
     }
     It 'returns the installer exit code verbatim' {
@@ -1244,6 +1244,7 @@ Describe 'Customer verification transport' {
 
 Describe 'End-to-end install flow (all seams mocked)' {
     BeforeEach {
+        Mock Send-MpStageBeacon { }
         Mock Assert-MpAdministrator { }
         Mock Assert-MpRegularPath { }
         Mock Assert-MpInstallerCacheChain { return $script:CachePaths }
@@ -1264,6 +1265,42 @@ Describe 'End-to-end install flow (all seams mocked)' {
         Mock Get-MpCustomerLocalIdentity { @{agent_uid='';auth_token=''} }
         Mock Invoke-MpEnrollmentCheck { [pscustomobject]@{state='fresh';proof='synthetic-proof'} }
         Mock Wait-MpCustomerEnrollment { 'connected_new' }
+    }
+
+    It 'leaves the installer result intact when the entire telemetry seam throws' {
+        Mock Send-MpStageBeacon { throw 'synthetic telemetry outage' }
+        Invoke-MilepostImmutableInstall -PortalBaseUrl $script:Portal -Ticket $script:Ticket | Should -Be 0
+        Should -Invoke Invoke-MpInstaller -Times 1 -Exactly
+    }
+
+    It 'reports the same final exit code and stage as the direct-run trailer for <Failure>' -ForEach @(
+        @{Failure='cache';Stage='protected_cache';Code=213;Step='not_started';Http=0},
+        @{Failure='cache ACL';Stage='protected_cache';Code=224;Step='programdata_acl';Http=0},
+        @{Failure='manifest';Stage='manifest_request';Code=1;Step=$null;Http=401},
+        @{Failure='hash';Stage='artifact_hash';Code=1;Step=$null;Http=0},
+        @{Failure='MSI';Stage='installer_launch';Code=1603;Step=$null;Http=0}
+    ) {
+        $script:reportedFailure = $null
+        Mock Send-MpStageBeacon {
+            if ($Status -eq 'failed') { $script:reportedFailure = @($Stage,[int64]$ExitCode,[string]$Detail,[int]$HttpStatus) }
+        }
+        switch ($Failure) {
+            'cache' { Mock Initialize-MpInstallerCache { throw 'cache' } }
+            'cache ACL' { Mock Initialize-MpInstallerCache { $script:LAST_CACHE_PREP_STAGE='programdata_acl'; throw 'cache' } }
+            'manifest' { Mock Invoke-MpManifestRequest { $script:LAST_HTTP_STATUS=401; throw 'refused' } }
+            'hash' { Mock Get-MpFileSha256 { 'e'*64 } }
+            'MSI' { Mock Invoke-MpInstaller { 1603 } }
+        }
+        { Invoke-MilepostImmutableInstall -PortalBaseUrl $script:Portal -Ticket $script:Ticket } | Should -Throw
+        Complete-MpInstallFailure -PortalBaseUrl $script:Portal -Ticket $script:Ticket | Should -Be $Code
+        ($script:reportedFailure -join '|') | Should -Be (@($Stage,$Code,[string]$Step,$Http) -join '|')
+    }
+
+    It 'sends nothing during administrator or input rejection' -ForEach @(@{Admin=$false;Code=211},@{Admin=$true;Code=212}) {
+        if (-not $Admin) { Mock Assert-MpAdministrator { throw 'administrator approval required' } }
+        { Invoke-MilepostImmutableInstall -PortalBaseUrl $script:Portal -Ticket 'invalid' } | Should -Throw
+        Complete-MpInstallFailure -PortalBaseUrl $script:Portal -Ticket 'invalid' | Should -Be $Code
+        Should -Invoke Send-MpStageBeacon -Times 0 -Exactly
     }
 
     It 'fetches only the selected cabinets before one transactional install and retains all repair media' {
@@ -1529,6 +1566,81 @@ Describe 'End-to-end install flow (all seams mocked)' {
         $out = Invoke-MilepostImmutableInstall -PortalBaseUrl $script:Portal -Ticket $script:Ticket *>&1 | Out-String
         $out | Should -Not -Match ([regex]::Escape($script:Key))
         $out | Should -Not -Match ([regex]::Escape($script:Ticket))
+    }
+}
+
+Describe 'Install funnel transport and file checks' {
+    It 'uses a bounded header-only POST and absorbs transport errors without output' {
+        $script:InstallClock = [Diagnostics.Stopwatch]::StartNew()
+        $script:beaconBody = $null
+        Mock Invoke-RestMethod {
+            $script:beaconBody = [Text.Encoding]::UTF8.GetString($Body) | ConvertFrom-Json
+            throw 'synthetic network failure'
+        }
+        $output = @(Send-MpStageBeacon -PortalBaseUrl $script:Portal -Ticket $script:Ticket -Stage security_preflight -Status completed -ExitCode 0 -SecurityProducts @('Test product') *>&1)
+        $output.Count | Should -Be 0
+        Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
+            $Method -eq 'Post' -and $Uri -eq ($script:Portal+'/installer_stage.php') -and $MaximumRedirection -eq 0 -and
+            $TimeoutSec -eq 5 -and $Headers.Authorization -eq ('Milepost-Install '+$script:Ticket)
+        }
+        $script:beaconBody.av[0] | Should -Be 'Test product'
+        $script:beaconBody.elapsed_ms | Should -BeGreaterOrEqual 0
+        ($script:beaconBody | ConvertTo-Json) | Should -Not -Match ([regex]::Escape($script:Ticket))
+    }
+
+    It 'preserves SystemDefault and existing TLS flags' {
+        $tls = [Net.SecurityProtocolType]::Tls12
+        $older = [Net.SecurityProtocolType]::Tls
+        [int](Get-MpInstallerTlsProtocols 0) | Should -Be 0
+        (Get-MpInstallerTlsProtocols $older) | Should -Be ($older -bor $tls)
+        (Get-MpInstallerTlsProtocols ($older -bor $tls)) | Should -Be ($older -bor $tls)
+    }
+
+    It 'reports six ordered stages and hashes each file twice for <Layout>' -ForEach @(
+        @{Layout='embedded';Count=1},@{Layout='lite';Count=2},@{Layout='full';Count=3}
+    ) {
+        $script:funnelCache = [IO.Directory]::CreateDirectory((Join-Path $TestDrive ([guid]::NewGuid().ToString('N')))).FullName
+        $script:funnelStages = [Collections.Generic.List[string]]::new()
+        $script:downloadBytes = 0
+        $script:downloadPreference = ''
+        $script:fixtureManifest = New-Manifest
+        if ($Layout -ne 'embedded') {
+            $script:fixtureManifest = New-PackageManifest
+            if ($Layout -eq 'full') {
+                $m=$script:fixtureManifest; $m.variant='full'; $m.package.variant='full'
+                $m.artifact_url = Get-MpPackageUrl $script:Portal $m.package core
+                $m.package.payloads[0].url = Get-MpPackageUrl $script:Portal $m.package execution
+                $m.package.payloads += [pscustomobject]@{module='remote';filename='milepost-remote.cab';bytes=2048;sha256=$script:Sha;url=(Get-MpPackageUrl $script:Portal $m.package remote)}
+            }
+        }
+        Mock Assert-MpAdministrator { }
+        Mock Send-MpStageBeacon {
+            $script:funnelStages.Add("$Stage/$Status")
+            if ($Stage -eq 'artifact_download') { $script:downloadBytes=$Bytes }
+        }
+        Mock Initialize-MpInstallerCache { $script:funnelCache }
+        Mock Initialize-MpInstallerResultLog { Join-Path $script:funnelCache 'result.log' }
+        Mock Write-MpInstallerResult { }
+        Mock Get-MpSecurityProductNames { @() }
+        Mock Invoke-MpManifestRequest { $script:fixtureManifest }
+        Mock New-MpProtectedInstallerDirectory { [void][IO.Directory]::CreateDirectory($Path) }
+        Mock Assert-MpInstallerCacheChain { @{Cache=$script:funnelCache} }
+        Mock Assert-MpRegularPath { }
+        Mock Assert-MpProtectedAcl { }
+        Mock Set-MpInstallerFileAcl { }
+        Mock Invoke-MpArtifactDownload { $script:downloadPreference=$ProgressPreference }
+        Mock Get-MpFileLength { 2048 }
+        Mock Get-MpFileSha256 { $script:Sha }
+        Mock Get-MpAuthenticode { [pscustomobject]@{Status='Valid';SignerCertificate=[pscustomobject]@{Subject='CN=8 West IT, LLC';Thumbprint=('C'*40)}} }
+        Mock Assert-MpPackageSeal { }
+        Mock Move-MpFileNoReplace { }
+        Mock Invoke-MpInstaller { 0 }
+        Mock Remove-MpPath { }
+        Invoke-MilepostImmutableInstall -PortalBaseUrl $script:Portal -Ticket $script:Ticket | Should -Be 0
+        ($script:funnelStages -join ' ') | Should -Be 'bootstrap_start/started security_preflight/completed artifact_download/completed installer_launch/started installer_launch/completed complete/completed'
+        $script:downloadBytes | Should -Be (2048*$Count)
+        $script:downloadPreference | Should -Be 'SilentlyContinue'
+        Should -Invoke Get-MpFileSha256 -Times (2*$Count) -Exactly
     }
 }
 

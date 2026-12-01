@@ -576,6 +576,50 @@ foreach ($audit as [$uid, $host, $action, $detail, $ago]) {
     put($pdo, 'audit_log', ['tenant_id' => 1, 'user_id' => $uid, 'agent_id' => $host === null ? null : $agentIds[$host], 'action' => $action, 'detail' => $detail, 'ip' => $uid === null ? '' : '198.51.100.24', 'created_at' => at($ago)]);
 }
 
+// Install results. Each download has its own ID, and its computer and server events share that ID.
+require_once __DIR__.'/../lib/installer_funnel.php';
+$stage = static function (int $ms, string $name, string $status, int $exit = 0, array $extra = []): array {
+    $body = ['v'=>1, 'stage'=>$name, 'status'=>$status, 'exit_code'=>$exit, 'elapsed_ms'=>$ms] + $extra;
+    return [$ms, 'installer_stage', mp_if_parse_stage(json_encode($body, JSON_THROW_ON_ERROR))];
+};
+$instructions = [1200, 'installer_manifest', ['result'=>'ok', 'reason'=>'ok', 'layout'=>'embedded', 'variant'=>'full']];
+$filesReady = [$instructions,
+    [4000, 'installer_artifact', ['result'=>'ok', 'module'=>'core', 'bytes'=>5200000, 'sent'=>5200000, 'aborted'=>0]],
+    $stage(4200, 'artifact_download', 'completed', 0, ['duration_ms'=>2600, 'bytes'=>5200000]),
+    $stage(5000, 'installer_launch', 'started')];
+// Client, seconds since download, seconds before the computer starts, Windows build, then its timeline.
+$installs = [
+    [$clients[10][0], 1800, 15, 26100, [$stage(800, 'security_preflight', 'completed', 0, ['av'=>['Microsoft Defender']]),
+        ...$filesReady, $stage(51000, 'installer_launch', 'completed'), $stage(52000, 'complete', 'completed')]],
+    [$clients[40][0], 3600, 10, 19045, [$stage(800, 'protected_cache', 'failed', 224, ['detail'=>'programdata_acl'])]],
+    [$clients[20][0], 6*3600, 5*3600, 26100, [
+        [1000, 'installer_manifest', ['result'=>'refused', 'reason'=>'ticket_expired', 'layout'=>'embedded', 'variant'=>'full']],
+        $stage(1200, 'manifest_request', 'failed', 1, ['http_status'=>401])]],
+    [$clients[30][0], 86400, 30, 22631, [...$filesReady, $stage(172000, 'installer_launch', 'failed', 1603)]],
+    [$clients[10][0], 90000, 12, 19045, [$stage(800, 'security_preflight', 'completed'), $instructions,
+        [2000, 'installer_artifact', ['result'=>'ok', 'module'=>'core', 'bytes'=>5200000, 'sent'=>320000, 'aborted'=>1]]]],
+    [$clients[40][0], 93000, 5, 26100, [...$filesReady, $stage(50000, 'installer_launch', 'restart_required', 3010),
+        $stage(52000, 'complete', 'restart_required', 3010)]],
+    ['Bayside Accounting Group and North Harbor Community Financial Services Cooperative', 2*86400, 0, null, []],
+    [$clients[30][0], 3*86400, 20, 22631, [...$filesReady, $stage(51000, 'installer_launch', 'completed'),
+        $stage(172000, 'complete', 'pending')]],
+];
+foreach ($installs as $index=>[$client,$ago,$delay,$build,$events]) {
+    $attempt = ['dl'=>sprintf('%016x',$index+1)];
+    $timeline = [[0, 'agent_download_immutable', ['variant'=>'full']]];
+    if ($build !== null) {
+        array_unshift($events, $stage(0, 'bootstrap_start', 'started', 0, ['os_build'=>$build]));
+        foreach ($events as [$ms,$action,$fields]) $timeline[] = [$delay + intdiv($ms,1000), $action, $fields];
+    }
+    foreach ($timeline as [$seconds,$action,$fields]) {
+        $detail = mp_if_detail($action,$attempt,$client,$fields);
+        if ($detail === null) throw new RuntimeException('Invalid install gallery event: '.$action);
+        put($pdo, 'audit_log', ['tenant_id'=>1, 'action'=>$action, 'detail'=>$detail, 'created_at'=>at($ago-$seconds)]);
+    }
+}
+put($pdo, 'audit_log', ['tenant_id'=>1, 'agent_id'=>$agentIds['CRD-FRONT-02'], 'action'=>'enroll',
+    'detail'=>'host=CRD-FRONT-02', 'created_at'=>at(1800-15-52)]);
+
 // ───────────────────────── connected: UniFi ─────────────────────────
 if ($dataset === 'connected') {
     // The encrypted-key columns hold a marker, not a key: the screens never open them, and only a

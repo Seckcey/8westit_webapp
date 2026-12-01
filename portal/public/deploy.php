@@ -430,7 +430,7 @@ layout_header('Add a computer', $user, true, $newReady, '', $statusChecking ? 's
             <?php if ($linuxEnabled): ?><div data-mp-tour="deploy-linux"><label>Linux install command</label><div class="copy-row"><code id="linux-cmd"><?= e($linuxOneLiner($newKeyId)) ?></code><button type="button" class="btn-sm btn-ghost" data-copy="linux-cmd">Copy</button></div>
               <p class="muted small">Milepost for Linux 0.2 supports Debian/Ubuntu-style systemd computers on amd64 or arm64, with health reports, system checks and approved computer actions.</p></div><?php endif; ?>
             <?php if ($macEnabled || $linuxEnabled): ?><p class="muted small">A computer administrator must run the first upgrade from an older agent locally. Computer actions also require the approved customer scope, local policy and operator permissions.</p><?php endif; ?>
-            <p class="muted small">Downloads and installation failures before first contact are visible only on the computer. Refresh an expired installer from this link. Receipts follow the audit retention period.</p>
+            <p class="muted small">See downloads and reported Windows setup progress in <a href="install_report.php">Install results</a>. Refresh an expired installer from this link. Receipts follow the audit retention period.</p>
           </div>
         </details>
       </section>
