@@ -89,7 +89,7 @@ function Stop-ProductService {
 }
 function Msi([string[]]$arguments) {
     $process = Start-Process -FilePath "$env:SystemRoot\System32\msiexec.exe" -ArgumentList $arguments -Wait -PassThru -WindowStyle Hidden
-    if ($process.ExitCode -ne 0) { throw "Installer returned $($process.ExitCode)." }
+    if ($process.ExitCode -ne 0) { throw "Expected MSI $($arguments[0]) exit 0 without a restart. Observed $($process.ExitCode)." }
 }
 function Save-ServiceLog {
     $snapshot = Join-Path $root 'agent-log.pending'
@@ -149,13 +149,51 @@ function Test-BlockedFallback([string]$phase) {
     Stop-ProductService
 }
 function Assert-Canary {
-    if (@([IO.Directory]::GetFileSystemEntries($canary)).Count -ne 1 -or [IO.File]::ReadAllText((Join-Path $canary 'keep.txt')) -cne 'canary') {
-        throw 'The external canary directory or its original file changed.'
+    $entries = @(Get-ChildItem -LiteralPath $canary -Force -ErrorAction Stop)
+    $file = Join-Path $canary 'keep.txt'
+    $intact = [IO.File]::Exists($file) -and [IO.File]::ReadAllText($file) -ceq 'canary'
+    $observedId = if ([IO.File]::Exists($file)) { Get-ModuleFileIdentity $file } else { '<missing>' }
+    if ($entries.Count -ne 1 -or !$intact -or $observedId -ine $canaryId) {
+        throw "Expected the original external canary file (ID $canaryId). Observed $($entries.Count) entries, ID=$observedId, contents matched=$intact."
     }
+}
+function Assert-NoPendingCanaryRemoval([string]$LinkPath) {
+    $sessionManager = Get-Item -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager'
+    try {
+        foreach ($name in @('PendingFileRenameOperations','PendingFileRenameOperations2')) {
+            foreach ($entry in $sessionManager.GetValue($name)) {
+                $path = ([string]$entry -replace '^!?(?:\\\?\?\\|\\\\\?\\)', '').TrimEnd('\')
+                if ($path -ieq $canary -or $path.StartsWith($canary + '\', [StringComparison]::OrdinalIgnoreCase) -or
+                    ($LinkPath -and $path.StartsWith($LinkPath + '\', [StringComparison]::OrdinalIgnoreCase))) {
+                    throw "Expected no deferred operation on the external canary. Observed $name entry for $path."
+                }
+            }
+        }
+    } finally { $sessionManager.Close() }
+}
+function Install-ProductFixture {
+    Msi @('/i',('"{0}"' -f $msi),'/qn','/norestart',"PORTAL=https://127.0.0.1:$port",('ENROLLKEY=' + $fixtureEnrollment))
+    $script:installed = $true
+}
+function Assert-UninstalledTree([string]$LinkPath) {
+    $remaining = @(Get-ModuleFixtureTree $install)
+    if (!$remaining.Count) { return 0 }
+    if (!$LinkPath) { throw "Expected no installation tree after a plain uninstall. Observed $($remaining.Count) entries." }
+    # WiX 5.0.2 skips a junction before writing its removal rows. Only the
+    # original link and its two otherwise empty ancestors may survive.
+    if (Compare-Object @($install,$store,$LinkPath) @($remaining.FullName)) {
+        throw "Expected only the junction and its ancestors. Observed [$($remaining.FullName -join ', ')]."
+    }
+    $entry = Get-Item -Force -LiteralPath $LinkPath
+    if ($entry.LinkType -ne 'Junction' -or @($entry.Target) -notcontains $canary) {
+        throw "Expected the original junction to $canary. Observed link type=$($entry.LinkType), target=[$($entry.Target)]."
+    }
+    return $remaining.Count
 }
 $portal = $null; $cert = $null; $installed = $false; $firewall = $false; $subscription = $false
 $msi = Join-Path $root 'bundled.msi'
 $build = Join-Path $root 'build'
+$fixtureEnrollment = [guid]::NewGuid().ToString('N')
 $port = 0
 try {
     Initialize-ModuleFileDiagnostics
@@ -203,8 +241,7 @@ try {
     New-NetFirewallRule -Name $rule -DisplayName $rule -Direction Outbound -Action Block -Program $agentExe `
         -RemoteAddress @('0.0.0.0-127.0.0.0','127.0.0.2-255.255.255.255','::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff') -Profile Any | Out-Null
     $firewall = $true
-    Msi @('/i',('"{0}"' -f $msi),'/qn','/norestart',"PORTAL=https://127.0.0.1:$port",('ENROLLKEY=' + [guid]::NewGuid().ToString('N')))
-    $installed = $true
+    Install-ProductFixture
     Wait-Proof 'both adopted modules and the verified service peer' { (Ready bundled) -and @(Events bundled | Where-Object kind -eq terminal_poll).Count }
     if (@(Events bundled | Where-Object kind -eq module).Count) { throw 'Bundled adoption contacted the module endpoint.' }
     Same-File $executionStore $executionBundle; Same-File $cuaStore $cuaBundle
@@ -302,6 +339,7 @@ try {
     [void][IO.Directory]::CreateDirectory($store)
     Set-FixtureOwner $store $admins
     [IO.File]::WriteAllText((Join-Path $canary 'keep.txt'),'canary')
+    $canaryId = Get-ModuleFileIdentity (Join-Path $canary 'keep.txt')
     foreach ($directory in @($moduleDir,$cuaModuleDir)) { New-Item -ItemType Junction -Path $directory -Target $canary | Out-Null }
     Test-BlockedFallback 'junction'
     Assert-Canary
@@ -318,18 +356,53 @@ try {
         if (@([IO.Directory]::GetFileSystemEntries($directory)).Count) { throw 'Service wrote beneath an unprotected directory.' }
     }
     Assert-Canary
-    # Keep a real junction in the tree during uninstall to test WiX's removal as well.
-    New-Item -ItemType Junction -Path (Join-Path $store 'uninstall-link') -Target $canary | Out-Null
-    Save-ServiceLog
-    Msi @('/x',('"{0}"' -f $msi),'/qn','/norestart'); $installed = $false
-    if (Test-Path -LiteralPath $install) { throw 'Uninstall left the installation tree.' }
-    Assert-Canary
+    Remove-FixtureEntry $store # Discard step 4's deliberately altered ACLs before repopulating.
+    $ordinaryDirs = @($store, $moduleDir, (Split-Path $executionStore), $cuaModuleDir, (Split-Path $cuaStore))
+    foreach ($case in @('plain','junction')) {
+        $phase = "uninstall-$case"
+        $uninstallLog = Join-Path $root "$phase.log"
+        $link = $null
+        try {
+            Set-Phase $phase
+            if ($case -eq 'plain') {
+                Start-Service EightWestAgent
+            } else {
+                # Independent installation of exactly the same package against the same loopback portal.
+                Install-ProductFixture
+            }
+            Wait-Proof "two ready modules for $phase" { Ready $phase }
+            Stop-ProductService
+            Same-File $executionStore $executionBundle
+            Same-File $cuaStore $cuaBundle
+            if ($case -eq 'junction') {
+                $link = Join-Path $store 'uninstall-link'
+                New-Item -ItemType Junction -Path $link -Target $canary | Out-Null
+            }
+            Save-ServiceLog
+            Msi @('/x',('"{0}"' -f $msi),'/qn','/norestart','/l*v!',('"{0}"' -f $uninstallLog))
+            $installed = $false
+            Assert-Canary
+            Assert-NoPendingCanaryRemoval $link
+            Assert-ModuleRemovalPlan $uninstallLog $ordinaryDirs $link
+            $count = Assert-UninstalledTree $link
+            Write-Host "PASS $phase | MSI exit 0 | remaining entries=$count | outside canary intact with no pending removal."
+        } catch {
+            [Console]::Error.WriteLine("FAILED $phase | $($_.Exception.Message)")
+            Write-ModuleMsiEvidence $install $uninstallLog @($fixtureEnrollment)
+            try { Assert-Canary; Assert-NoPendingCanaryRemoval $link; [Console]::Error.WriteLine('Outside canary intact with no pending removal.') }
+            catch { [Console]::Error.WriteLine("Outside canary check failed: $($_.Exception.Message)") }
+            throw
+        } finally {
+            # Only the selected evidence is published. The raw per-case log stays private.
+            if ([IO.File]::Exists($uninstallLog)) { [IO.File]::Delete($uninstallLog) }
+        }
+    }
 }
 finally {
     try {
         if ($subscription) { Unregister-Event -SourceIdentifier $eventId }
         try {
-            if (!(Test-Path -LiteralPath (Join-Path $evidence 'agent.log')) -and (Test-Path -LiteralPath (Join-Path $state 'agent.log'))) { Save-ServiceLog }
+            if (Test-Path -LiteralPath (Join-Path $state 'agent.log')) { Save-ServiceLog }
         }
         finally { if ($installed) { Msi @('/x',('"{0}"' -f $msi),'/qn','/norestart') } }
     }
