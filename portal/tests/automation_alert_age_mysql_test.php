@@ -54,7 +54,7 @@ try {
     $before = $pdo->query('SELECT * FROM alerts ORDER BY id')->fetchAll();
     foreach (['lib', 'cron', 'config'] as $dir) { if (!mkdir($root . '/' . $dir, 0700, true)) throw new RuntimeException('Unable to create age fixture'); }
     copy(__DIR__ . '/../cron/automation_run.php', $root . '/cron/automation_run.php');
-    foreach (['automation_alert_age.php', 'westy_automatic_queue.php','ai_staff.php','westy_stop.php','westy_routes.php'] as $file) copy(__DIR__ . '/../lib/' . $file, $root . '/lib/' . $file);
+    foreach (['automation_alert_age.php', 'westy_automatic_queue.php','ai_staff.php','westy_stop.php','westy_routes.php','westy_queue_policy.php'] as $file) copy(__DIR__ . '/../lib/' . $file, $root . '/lib/' . $file);
     copy(__DIR__ . '/fixtures/tenant_context_memo.php', $root . '/lib/tenant_context_memo.php');
     $runtime = <<<'PHP'
 <?php

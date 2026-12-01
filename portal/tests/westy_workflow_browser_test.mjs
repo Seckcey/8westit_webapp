@@ -297,9 +297,13 @@ try {
   await mkdir(path.join(fixtureRoot,'hub','public'),{recursive:true});
   await copyPageHelp(PORTAL, path.join(fixtureRoot, 'hub'));
   await writeFile(path.join(fixtureRoot,'hub','lib','render.php'),hubPhpShell);
+  for (const file of ['bootstrap.php','tenancy.php']) {
+    await writeFile(path.join(fixtureRoot,'hub','lib',file),"<?php require_once __DIR__.'/render.php';");
+  }
   await writeFile(path.join(fixtureRoot,'hub','lib','native_management.php'),"<?php function mp_native_job_visibility_sql(): string { return '1=1'; }");
   for (const file of ['westy_hub.php','westy_runbook_queue.php','activity_events.php','westy_feedback.php','westy_feedback_render.php',
-    'westy_help_health.php','westy_help_health_render.php',
+    'westy_help_health.php','westy_help_health_render.php','westy_intake_notice.php','westy_stop.php','westy_workflow.php',
+    'westy_workflow_policy.php','westy_workflow_learning.php','endpoint_shell_policy.php','westy_capability_policy.php','westy_workflow_continuation.php','westy_repair_continuation.php',
     'westy_opportunities_render.php','westy_adaptive.php','endpoint_terminal_policy.php','westy_alert_queue.php','westy_queue_policy.php','script_runs.php']) {
     await writeFile(path.join(fixtureRoot,'hub','lib',file),await readFile(path.join(PORTAL,'lib',file)));
   }

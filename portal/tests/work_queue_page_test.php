@@ -111,8 +111,11 @@ function westy_queue_active(PDO $p): ?array { return ($GLOBALS['test_westy'] ?? 
 function westy_queue_client_paused(PDO $p,int $id):bool{return $GLOBALS['test_westy']==='intake'&&$id===1;}
 function westy_queue_reason(string $reason): string { return match($reason){'device_offline'=>'This computer is offline, so Westy will wait.',
     'client_stopped'=>"Westy is paused for this client. An administrator can resume it on the client's Autonomy page.",default=>$reason}; }
-function westy_intake_block(PDO $p,?int $now=null):?array{return $GLOBALS['test_westy']==='intake'
-    ?['reason'=>'device_busy','kind'=>'stuck','since'=>'2026-11-30 19:22:16','session_id'=>94,'job_id'=>30964,'alarm'=>true]:null;}
+function westy_intake_block(PDO $p,?int $now=null):?array{
+    if($GLOBALS['test_westy']==='blocker_unavailable')throw new PDOException('Synthetic unavailable blocker');
+    return $GLOBALS['test_westy']==='intake'
+        ?['reason'=>'device_busy','kind'=>'stuck','since'=>'2026-11-30 19:22:16','session_id'=>94,'job_id'=>30964,'alarm'=>true]:null;
+}
 PHP);
 file_put_contents($root . '/lib/ai.php', "<?php\nfunction ai_tenant_readiness(int \$tenantId): array { return ['ready' => true]; }\n");
 file_put_contents($root . '/run.php', <<<'PHP'
@@ -173,13 +176,28 @@ $tech = ['tenant_id' => 1, 'role' => 'tech'];
 $pausedSql=$sql."CREATE TABLE users(id INTEGER PRIMARY KEY,tenant_id INTEGER,full_name TEXT,username TEXT);
     CREATE TABLE client_autonomy_policies(tenant_id INTEGER,client_id INTEGER,stopped_at TEXT,stopped_by INTEGER);
     UPDATE clients SET name='Harbor <Clinic>' WHERE tenant_id=1 AND id=1;
-    INSERT INTO client_autonomy_policies VALUES(1,1,'2026-11-20 00:00:00',NULL),(2,2,'2026-11-20 00:00:00',NULL);";
+    INSERT INTO client_autonomy_policies VALUES(1,1,'2026-11-20 00:00:00',NULL),(1,3,'2026-11-21 00:00:00',NULL),(2,2,'2026-11-20 00:00:00',NULL);";
+$pauseOnly=$run($tech,$pausedSql,$alerts,[],'blocker_unavailable')['html'];
+queue_check(str_contains($pauseOnly,'paused for 2 clients')&&!str_contains($pauseOnly,'session 94'),
+    'a failed blocker read leaves the paused-client notice visible');
+$brokenPauses=str_replace('full_name TEXT','unavailable_name TEXT',$pausedSql);
+$blockOnly=$run($tech,$brokenPauses,$alerts,[],'intake')['html'];
+queue_check(str_contains($blockOnly,'session 94')&&!str_contains($blockOnly,'paused for 2 clients'),
+    'a failed pause read leaves the blocking-case notice visible');
 foreach([false,true] as $overview){
     $page=$overview?'Westy Overview':'Needs attention';
     $html=$run($tech,$pausedSql,$alerts,[],'intake',[],[],$overview)['html'];
     queue_check(str_contains($html,'session 94')&&str_contains($html,'no confirmed result')&&str_contains($html,'westy_diag.php?session=94'),"$page renders the blocking case");
     queue_check(str_contains($html,'Harbor &lt;Clinic&gt;')&&str_contains($html,'the AI Supervisor')&&str_contains($html,'client_autonomy.php?id=1')
         &&!str_contains($html,'Harbor <Clinic>')&&!str_contains($html,'client_autonomy.php?id=2'),"$page escapes the paused name and links only its workspace");
+    $doc=new DOMDocument();
+    $doc->loadHTML($html,LIBXML_NONET|LIBXML_NOERROR|LIBXML_NOWARNING);
+    $links=new DOMXPath($doc);
+    queue_check($links->query('//div[@role="status"]/p[contains(.,"paused for 2 clients")]/following-sibling::*[contains(concat(" ",@class," ")," row-actions ")]/a')->length===2,
+        "$page displays both autonomy links together on a separate row");
+    $viewer=$run(['tenant_id'=>1,'role'=>'viewer'],$pausedSql,$alerts,[],'intake',[],[],$overview);
+    queue_check(!str_contains($viewer['html'],'session 94')&&!str_contains($viewer['html'],'client_autonomy.php?id=1')
+        &&(!$overview||$viewer['status']===403),"$page keeps intake notices within the admin and tech roles");
     if(!$overview)queue_check(str_contains($html,'Westy is paused for this client.'),'staff selection shows the client Stop sentence');
 }
 

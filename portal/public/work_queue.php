@@ -152,7 +152,7 @@ layout_header('Needs attention', $user);
 </div>
 <?php if (is_array($notice) && ($notice['tenant_id'] ?? null) === tenant_require()): ?><p class="alert alert-ok" role="status"><?= e($notice['message']) ?></p><?php endif; ?>
 <?php if ($queueNotice !== ''): ?><p class="alert" role="status"><?= e($queueNotice) ?></p><?php endif; ?>
-<?php if(in_array($user['role']??'',['admin','tech'],true))westy_render_intake_notices(db()); ?>
+<?php westy_render_intake_notices(db(),$user); ?>
 <?php if ($automaticStatus !== null): ?>
 <div class="attention-callout" role="status">
   <div class="attention-callout-copy"><b>Automatic alert investigation is <?= e($automaticStatus) ?>.</b>

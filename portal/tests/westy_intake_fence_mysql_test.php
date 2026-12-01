@@ -239,6 +239,17 @@ try{
     }
     $audit=static fn(string $action)=>intake_sql($p,'SELECT detail FROM audit_log WHERE tenant_id=? AND action=? ORDER BY id',[1,$action])->fetchAll(PDO::FETCH_COLUMN);
     check($audit('westy_intake_refused')===['reason=device_busy'],'repeated refusals produce one reason-only audit');
+    $other->exec('SET SESSION innodb_lock_wait_timeout=1');
+    $p->beginTransaction();$other->beginTransaction();
+    try{
+        westy_intake_audit_once($p,'westy_intake_refused','reason=storage_unavailable');
+        check(in_array('reason=storage_unavailable',$audit('westy_intake_refused'),true),'new reason recorded inside the tenant write');
+        intake_sql($other,'INSERT INTO audit_log(tenant_id,action,detail) VALUES(?,?,?)',[1,'westy_queue','reason=none']);
+        check($other->inTransaction(),'unrelated audit writer can insert while the deduplication transaction stays open');
+    }finally{
+        $other->rollBack();$p->rollBack();
+        $other->exec('SET SESSION innodb_lock_wait_timeout=DEFAULT');
+    }
     intake_sql($p,"UPDATE audit_log SET created_at=UTC_TIMESTAMP()-INTERVAL 25 HOUR WHERE tenant_id=? AND action='westy_intake_refused'",[1]);
     westy_automatic_queue_start($p,$refusal);
     check(count($audit('westy_intake_refused'))===2,'the same refusal is recorded again after 24 hours');

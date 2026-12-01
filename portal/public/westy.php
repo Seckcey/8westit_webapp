@@ -114,7 +114,7 @@ layout_header('Westy',$user);
     'actions' => function (): void { ?><a class="btn-sm btn-ghost" href="work_queue.php">Needs attention</a><?php },
 ]); ?>
 <?= mp_tabs('Westy', mp_tab_family('westy', $user, [], ['queue' => $queueOpen]), 'westy.php') ?>
-<?php westy_render_intake_notices($pdo); ?>
+<?php westy_render_intake_notices($pdo,$user); ?>
 <?php if ($selected): ?>
 <section class="card" aria-labelledby="westy-selected">
   <h3 id="westy-selected"><?= e($name($selected)) ?></h3>

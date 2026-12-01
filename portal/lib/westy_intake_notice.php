@@ -37,14 +37,17 @@ function westy_intake_paused_label(array $client):string
 
 function westy_intake_notices(PDO $pdo,?int $now=null):array
 {
+    $notices=[];
     try{
-        $notices=[];
         $block=westy_intake_block($pdo,$now);
         if($block['alarm']??false){
             $notices[]=['level'=>'warn','text'=>'Westy has not been able to start new alert cases since '.$block['since'].' UTC. '
                 .westy_intake_block_sentence($block).' Review the case history and its ticket.',
                 'links'=>[['Open case history','westy_diag.php?session='.(int)$block['session_id']]]];
         }
+    }catch(TenantScopeMissing|TenantNotScoped $e){throw $e;}
+    catch(Throwable){/* Client pauses can still be shown if case history is unavailable. */}
+    try{
         $clients=westy_intake_paused_clients($pdo,true);
         if($clients){
             $total=(int)$clients[0]['total'];
@@ -57,16 +60,22 @@ function westy_intake_notices(PDO $pdo,?int $now=null):array
             $notices[]=['level'=>'warn','text'=>'Westy is paused for '.$total.($total===1?' client: ':' clients: ')
                 .implode(', ',$labels).($more>0?' and '.$more.' more':'').'.','links'=>$links];
         }
-        return $notices;
     }catch(TenantScopeMissing|TenantNotScoped $e){throw $e;}
-    catch(Throwable){return [];}
+    catch(Throwable){/* Keep any blocking-case notice already read. */}
+    return $notices;
 }
 
-function westy_render_intake_notices(PDO $pdo):void
+function westy_render_intake_notices(PDO $pdo,array $user):void
 {
+    if(!in_array($user['role']??'',['admin','tech'],true))return;
     foreach(westy_intake_notices($pdo) as $notice){ ?>
-        <div class="alert alert-warning" role="status"><?= e($notice['text']) ?>
-        <?php foreach($notice['links'] as [$label,$href]): ?><a href="<?= e($href) ?>"><?= e($label) ?></a> <?php endforeach; ?>
+        <div class="alert alert-warning" role="status">
+            <p><?= e($notice['text']) ?></p>
+            <div class="row-actions">
+                <?php foreach($notice['links'] as [$label,$href]): ?>
+                    <a class="btn-sm btn-ghost" href="<?= e($href) ?>"><?= e($label) ?></a>
+                <?php endforeach; ?>
+            </div>
         </div>
     <?php }
 }

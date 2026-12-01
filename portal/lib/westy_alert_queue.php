@@ -169,8 +169,10 @@ function westy_queue_session_blocker(PDO $pdo): ?array
         FROM westy_diag_sessions s JOIN westy_diag_probes p ON p.session_id=s.id
         JOIN jobs j ON j.id=p.job_id WHERE s.tenant_id=? AND
         (j.status IN ('queued','running') OR (j.picked_at IS NOT NULL AND j.exit_code IS NULL))", [tenant_require()]);
-    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $prior){
-        require_once __DIR__.'/repair_execution.php';
+    $priors=$q->fetchAll(PDO::FETCH_ASSOC);
+    if(!$priors)return null;
+    require_once __DIR__.'/repair_execution.php';
+    foreach($priors as $prior){
         if($prior['status']==='expired'&&repair_execution_not_started($pdo,(int)$prior['agent_id'],(int)$prior['job_id']))continue;
         $item=westy_queue_item_for_session($pdo,(int)$prior['id']);
         // A confirmed UNKNOWN handoff releases only the tenant's scheduling slot.

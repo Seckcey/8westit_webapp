@@ -14,7 +14,8 @@ function queue_check(bool $ok, string $label): void
 $app = sys_get_temp_dir().'/mp-runbook-queue-'.bin2hex(random_bytes(8));
 mkdir($app);
 $otherPanels = ['westy_hub','westy_opportunities_render','westy_feedback','westy_feedback_render','westy_help_health','westy_help_health_render',
-    'native_management','activity_events','westy_alert_queue'];
+    'native_management','activity_events','westy_alert_queue','westy_workflow'];
+$routeFiles=['public/westy.php','public/api/westy_runbook_action.php','lib/westy_runbook_queue.php','lib/westy_intake_notice.php','lib/westy_stop.php'];
 try {
     help_fixture_install($app, $app.'/catalog', <<<'PHP'
 function db(): PDO {
@@ -26,7 +27,7 @@ function audit(?int $user, ?int $agent, string $action, string $detail): void {
 }
 PHP);
     foreach ($otherPanels as $file) file_put_contents($app.'/lib/'.$file.'.php', '<?php');
-    foreach (['public/westy.php','public/api/westy_runbook_action.php','lib/westy_runbook_queue.php'] as $file) {
+    foreach ($routeFiles as $file) {
         copy(dirname(__DIR__).'/'.$file, $app.'/'.$file);
     }
     // CLI does not retain response headers. Record Location and carry the synthetic session across the redirect.
@@ -58,6 +59,7 @@ function mp_westy_hub_jobs(): array { return []; }
 function mp_feedback_query(): array { return []; }
 function mp_westy_hub_waiting(): ?array { return null; }
 function mp_westy_hub_queue_open(): ?string { return null; }
+function westy_intake_block(PDO $pdo,?int $now=null): ?array { return null; }
 function layout_header(): void { echo '<main>'; }
 function mp_page_head(): void {}
 function mp_tab_family(): array { return []; }
@@ -181,7 +183,7 @@ PHP);
 } finally {
     $seed = $pdo = null;
     foreach ($otherPanels as $file) @unlink($app.'/lib/'.$file.'.php');
-    foreach (['public/westy.php','public/api/westy_runbook_action.php','lib/westy_runbook_queue.php','queue.sqlite'] as $file) @unlink($app.'/'.$file);
+    foreach ([...$routeFiles,'queue.sqlite'] as $file) @unlink($app.'/'.$file);
     help_fixture_cleanup($app);
     rmdir($app);
 }

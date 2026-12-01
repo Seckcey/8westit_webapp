@@ -2,6 +2,7 @@
 /** Bounded automatic intake uses the same durable queue, approvals and Stop controls as staff. */
 declare(strict_types=1);
 require_once __DIR__.'/automation_alert_age.php';
+require_once __DIR__.'/westy_queue_policy.php';
 
 function westy_automatic_rule_supported(string $rule): bool
 {
@@ -101,10 +102,13 @@ function westy_intake_audit_once(PDO $pdo,string $action,string $detail):void
     $tid=tenant_require();
     try{
         mp_active_tenant_write($pdo,$tid,static function()use($pdo,$tid,$action,$detail):void{
-            $seen=$pdo->prepare('SELECT id FROM audit_log WHERE tenant_id=? AND created_at>=? AND action=? AND detail=? LIMIT 1'
-                .westy_queue_lock_suffix($pdo));
+            $seen=$pdo->prepare('SELECT id FROM audit_log WHERE tenant_id=? AND created_at>=? AND action=? AND detail=? LIMIT 1');
             $seen->execute([$tid,gmdate('Y-m-d H:i:s',time()-86400),$action,$detail]);
-            if($seen->fetchColumn()===false)mp_audit_write($pdo,$tid,null,null,$action,$detail,'',true);
+            if($seen->fetchColumn()!==false)return;
+            match($action){
+                'westy_intake_refused'=>mp_audit_write($pdo,$tid,null,null,'westy_intake_refused',$detail,'',true),
+                'westy_intake_blocked'=>mp_audit_write($pdo,$tid,null,null,'westy_intake_blocked',$detail,'',true),
+            };
         });
     }catch(TenantScopeMissing|TenantNotScoped $e){throw $e;}
     catch(Throwable){error_log('[milepost] westy_intake_audit_unavailable');}
@@ -193,10 +197,14 @@ function westy_automatic_queue_start_scoped(PDO $pdo): ?array
     $ids=[];
     $cursor=0;
     $budget=null;
+    $pausedClients=[];
     foreach($candidates as $id){
         if((int)$id>$state['after_alert_id'])$cursor=(int)$id;
         $context=westy_queue_alert($pdo,(int)$id);
-        if(!$context||westy_queue_client_paused($pdo,(int)$context['agent']['client_id'])
+        if(!$context)continue;
+        $clientId=(int)$context['agent']['client_id'];
+        $pausedClients[$clientId]??=westy_queue_client_paused($pdo,$clientId);
+        if($pausedClients[$clientId]
             ||(!automation_alert_age_eligible($context['alert'])&&!westy_automatic_deferred_age($pdo,$context['alert']))
             ||!westy_adaptive_intake_ready($pdo,$context['agent'])||!westy_automatic_rule_supported((string)$context['alert']['rule_key'])
             ||westy_queue_readiness($pdo,$context,true)!==[]
