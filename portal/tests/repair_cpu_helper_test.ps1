@@ -142,6 +142,45 @@ function Get-Command($Name,$CommandType,$ErrorAction) {
     $f.definition=$definition
     [pscustomobject]@{Definition=$definition}
 }
+
+# Register-ObjectEvent dispatches each notification on a separate work item. The native
+# reader calls its handler in stream order, including the final null, so enqueue there.
+if (-not ('CpuHelperStderrObserver' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Threading;
+
+public sealed class CpuHelperStderrObserver : IDisposable {
+    private readonly Process worker;
+    private readonly Queue<string> lines = new Queue<string>();
+
+    public CpuHelperStderrObserver(Process worker) {
+        this.worker = worker;
+        worker.ErrorDataReceived += Record;
+    }
+
+    private void Record(object sender, DataReceivedEventArgs args) {
+        lock (lines) {
+            lines.Enqueue(args.Data);
+            Monitor.Pulse(lines);
+        }
+    }
+
+    public string NextLine(int milliseconds) {
+        lock (lines) {
+            if (lines.Count == 0) Monitor.Wait(lines, milliseconds);
+            if (lines.Count == 0) throw new TimeoutException("No worker stderr event arrived.");
+            return lines.Dequeue();
+        }
+    }
+
+    public void Dispose() { worker.ErrorDataReceived -= Record; }
+}
+'@
+}
+
 function New-FixtureWorker {
     if (!$f.marker -or $f.worker -or $f.serviceReads -ne 1) { throw 'Worker before prestate or service selection.' }
     $native=[Diagnostics.Process]::new()
@@ -177,16 +216,12 @@ function New-FixtureWorker {
         return $ok
     }
     $proxy | Add-Member ScriptMethod BeginErrorReadLine {
-        # Observe the native async drain without competing with it for the pipe.
-        $f.stderrId='cpu-helper-'+[guid]::NewGuid().ToString('N')
-        Register-ObjectEvent -InputObject $this.Native -EventName ErrorDataReceived -SourceIdentifier $f.stderrId
-        $this.Native.BeginErrorReadLine()
+        $observer=[CpuHelperStderrObserver]::new($this.Native)
+        try { $this.Native.BeginErrorReadLine() } catch { $observer.Dispose(); throw }
+        $f.stderrObserver=$observer
     }
     $proxy | Add-Member ScriptMethod NextErrorLine {
-        $record=Wait-Event -SourceIdentifier $f.stderrId -Timeout 10
-        if (!$record) { throw 'No worker stderr event arrived.' }
-        $line=$record.SourceEventArgs.Data
-        Remove-Event -EventIdentifier $record.EventIdentifier
+        $line=$f.stderrObserver.NextLine(10000)
         if ($null -eq $line) { $f.stderrClosed=$true } else { $f.workerEvents.Add($line) }
         return $line
     }
@@ -198,7 +233,7 @@ function New-FixtureWorker {
             return $done
         }
         if ($milliseconds -ne 120000) { throw 'Wrong restart deadline.' }
-        if (!$f.stdoutTask -or !$f.stderrId) { throw 'Worker must drain both pipes before waiting.' }
+        if (!$f.stdoutTask -or !$f.stderrObserver) { throw 'Worker must drain both pipes before waiting.' }
         if ($f.literalWorker -or $f.workerDeadline) { return $this.Native.WaitForExit(20000) }
         if ($f.timeout) {
             # Start the synthetic deadline when the worker has entered its uninterruptible operation.
@@ -225,12 +260,12 @@ function New-FixtureWorker {
     $proxy | Add-Member ScriptMethod Dispose {
         try {
             if (!$this.Native.HasExited) { throw 'Restart worker is still running.' }
-            if (!$f.stderrId -or !$f.stdoutTask) { throw 'Missing worker pipe drain.' }
+            if (!$f.stderrObserver -or !$f.stdoutTask) { throw 'Missing worker pipe drain.' }
             while (!$f.stderrClosed) { [void]$this.NextErrorLine() }
             $f.childExit=$this.Native.ExitCode
             $f.childOutput=$f.stdoutTask.Result
         } finally {
-            if ($f.stderrId) { Unregister-Event -SourceIdentifier $f.stderrId }
+            if ($f.stderrObserver) { $f.stderrObserver.Dispose() }
             $this.Native.Dispose()
         }
         $f.removals++
