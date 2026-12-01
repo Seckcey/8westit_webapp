@@ -251,6 +251,18 @@ function New-Load($id,$pct) {
     # CPU seconds over the fixture's ten seconds and four logical processors.
     New-Pair $id 'PrivateApp' 'Q:\Private\App.exe' ($pct * 0.4)
 }
+function Format-WorkerResult($f) {
+    $exitCode=if ($null -eq $f.childExit) { '<unavailable>' } else { $f.childExit }
+    $stdout='stdoutLength=<unavailable>'
+    if ($null -ne $f.childOutput) {
+        $stdout="stdoutLength=$($f.childOutput.Length)"
+        if ($f.childOutput.Length -lt 200) { $stdout+=" stdout=$(ConvertTo-Json -InputObject $f.childOutput -Compress)" }
+    }
+    @(
+        "childExit=$exitCode $stdout stderrLines=$($f.workerEvents.Count)"
+        foreach ($line in $f.workerEvents) { $line.Substring(0,[Math]::Min(300,$line.Length)) }
+    ) -join [Environment]::NewLine
+}
 function Check-Run($pairs,$category,$helper,$pct,$total,$action,$reason,$expectedAction,$exitCode,[hashtable]$options=@{}) {
     $f=@{logical=4;product=1;longSeconds=10;shortSeconds=5;service='Running';mode='Auto';owner=13;
         scans=0;lookups=0;serviceReads=0;stops=0;removals=0;statusWaits=0;marker=$false;
@@ -300,18 +312,24 @@ function Check-Run($pairs,$category,$helper,$pct,$total,$action,$reason,$expecte
     if ($expectedAction -and ($f.sleeps -join ',') -ne '10,5') { throw 'Action without five-second recheck.' }
     # A native child reads CIM directly. Only the parent's service read passes through the fixture.
     $expectedServiceReads=if ($f.literalWorker) { 1 } else { 2 }
-    if ($f.worker -and ($f.serviceReads -ne $expectedServiceReads -or $f.removals -ne 1 -or $f.stops -ne [int][bool]$f.timeout)) { throw 'Restart worker leaked or omitted its ownership check.' }
+    if ($f.worker -and ($f.serviceReads -ne $expectedServiceReads -or $f.removals -ne 1 -or $f.stops -ne [int][bool]$f.timeout)) {
+        throw "Restart worker leaked or omitted its ownership check. $(Format-WorkerResult $f)"
+    }
     if ($f.cleanupFailure -and $f.injected -cne $f.cleanupFailure) { throw 'The requested cleanup failure did not occur.' }
     if ($f.literalWorker -and ($f.childExit -ne 0 -or $f.workerEvents.Count -ne 0 -or
-        $f.childOutput -cne ('changed'+[Environment]::NewLine))) { throw 'The literal worker did not return exactly changed.' }
+        $f.childOutput -cne ('changed'+[Environment]::NewLine))) {
+        throw "The literal worker did not return exactly changed. $(Format-WorkerResult $f)"
+    }
     if ($f.workerDeadline -and ($f.childExit -ne 1 -or $f.childOutput -cne '' -or
         ($f.workerEvents -join ',') -cne 'service_read,clock_started,restart_service WSearch,elapsed_149,elapsed_150')) {
-        throw 'The constantly pending service must make exactly one restart and the worker must exit silently at 150 seconds.'
+        throw "The constantly pending service must make exactly one restart and the worker must exit silently at 150 seconds. $(Format-WorkerResult $f)"
     }
     if ($f.pipeLoad) {
         $stdout=if ($f.pipeLoad -eq 'both') { 'private stdout '+('o'*262144)+[Environment]::NewLine } else { '' }
         if ($f.childExit -ne 0 -or $f.workerEvents -cnotcontains ('private stderr '+('e'*262144)) -or
-            $f.childOutput -cne ($stdout+'running'+[Environment]::NewLine)) { throw 'Missing worker pipe-pressure evidence.' }
+            $f.childOutput -cne ($stdout+'running'+[Environment]::NewLine)) {
+            throw "Missing worker pipe-pressure evidence. $(Format-WorkerResult $f)"
+        }
     }
     $expectedCount=if ($f.product -eq 1) { $f.logical } else { 1 }
     $expected=[ordered]@{logical_processors=$expectedCount;total_cpu_pct=$total;top_category=$category;helper=$helper;helper_cpu_pct=$pct;action=$action;reason=$reason}
