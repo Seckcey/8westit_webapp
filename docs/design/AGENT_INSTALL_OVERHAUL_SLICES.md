@@ -23,7 +23,7 @@ fix this file in the same PR.
 | Slice | Ships | Changes | Depends on | Review |
 |---|---|---|---|---|
 | **S1** Funnel telemetry + bootstrap quick fixes | Portal deploy | Audit rows for manifest, artifact, enrollment check; stage beacon; funnel view; four bootstrap fixes | none | Normal |
-| **S2** Module fetcher | Agent N (bundled) + portal | Agent fetches `execution` and `computer_use` modules; module folder; heartbeat module state; portal module manifest endpoint; terminal and Companion resolve runtimes from the module folder first | S1 live | **Highest** |
+| **S2** Module fetcher | Agent N (bundled) + portal | Agent fetches `execution` and `computer_use` modules; module folder; heartbeat module state; portal module download endpoint; terminal and Companion resolve runtimes from the module folder first; agent N accepts the v2 `core` update directive | S1 live | **Highest** |
 | **S3** Core MSI | Agent N+1 build (not released) | `core` layout in WiX, build, catalog and signing workflow; size gate; upgrade tests N to N+1 | S2 merged | High |
 | **S4** Portal serving + update path | Portal deploy | Catalog schema v2; capability-gated update directive; drift check | S3 merged | High |
 | **S5** Direct MSI delivery | Portal + agent N+1 | Link serves the MSI; file-name token; token exchange; `ENROLLTOKEN`; deploy page; agent reports into the S1 funnel | S3 merged | **Highest** |
@@ -37,7 +37,7 @@ Side items and where they land:
 | Item | Slice |
 |---|---|
 | Refused enrollment for a deleted or archived key: the server answers a definitive "stop" and counts it instead of writing one audit row per attempt; agents that understand "stop" back off for days (Frank, 2026-12-01) | S6 (it changes `enroll.php`'s failure throttle, so it is not in S1) |
-| `endpoint_terminal.php` polled every 2 s per device | S2 (it touches the agent's terminal runtime resolution; if the fix is not small, its own slice S2b) |
+| `endpoint_terminal.php` polled every 2 s per device | **S2b**, its own slice after S2: slowing the poll changes the 15-second presence rule the portal uses for "terminal available", so it is not a small fix |
 | LAN deploy uses WMI (ASR blocks it) | S5 adds the `msiexec ENROLLTOKEN` path; S7 switches LAN deploy to it |
 | `SharpSnmpLib.dll` not signed by us | S3 |
 | Prune old `.bak` MSIs | coordinator, at the S7 release |
@@ -90,30 +90,25 @@ or later read `milepost.windows-packages.v2`:
   their own, so a Codex or Cua update is not an agent release.
 - The update directive is capability-gated (3.5).
 
-### 3.3 Module manifest (S2)
+### 3.3 Modules (S2)
 
-`GET /api/agent_modules.php`, authenticated with the agent token like every agent call. Response:
-
-```json
-{ "schema": "milepost.agent-modules.v1",
-  "modules": [ { "name": "execution", "version": "0.160.1", "filename": "codex.exe",
-                 "bytes": 326875440, "sha256": "<64 hex>", "url": "https://<portal>/api/agent_module.php?name=execution&sha256=<64 hex>" } ] }
-```
+Detail: [S2 spec](AGENT_INSTALL_S2_MODULES.md).
 
 - Module names are a closed set compiled into the agent: `execution` (Codex) and `computer_use`
   (Cua). RustDesk ships inside the MSI and is not a module.
-- The server supplies version, size and hash. The agent supplies what the server cannot change: a
-  compiled-in **publisher pin per module name** (Authenticode chain valid by `WinVerifyTrust`,
-  subject equal to the pinned publisher), a compiled-in **minimum version** per module, and the rule
-  that a module is never replaced by a lower version. A compromised portal can therefore make an
-  agent run only a genuine, publisher-signed, not-older build of the named runtime.
-- Module files are fixed-length immutable downloads served with `Range` support so the agent can
-  resume. The URL carries no secret; the agent token goes in the header.
-- Module folder: `<install dir>\modules\<name>\<version>\`, under Program Files so it inherits
-  "SYSTEM and Administrators write, Users read and execute". The agent downloads to a staging name
-  in the same folder, verifies size, SHA-256 and publisher, then renames. Nothing is ever executed
-  from staging. Runtime resolution order for the terminal and the Companion: module folder first,
-  the bundled Program Files copy second.
+- **Trust is the size and SHA-256 compiled into the signed agent and Companion**, the rule the
+  runtimes already follow today. The server never tells an agent what to run; it serves bytes the
+  agent asks for by hash: `GET /api/agent_module.php?name=<name>&sha256=<64 hex>` with the agent
+  token, `Range` supported so a download can resume. There is no manifest endpoint and no
+  server-supplied hash to trust, so a compromised portal can waste bandwidth and nothing more, and
+  there is no downgrade. The cost, accepted: a runtime update is still an agent release, but an
+  agent release whose runtime pins did not change downloads only the core MSI.
+- Module store: `<install dir>\modules\<name>\<version>\<file>` under Program Files (writable by
+  SYSTEM and Administrators only, executable by users, allowed by default AppLocker rules). The
+  agent downloads to `<file>.part`, verifies, then renames. Runtime resolution for the terminal and
+  the Companion: module store first, the bundled Program Files copy second; the existing
+  verify-under-lock check still decides whether a file may run.
+- A real uninstall removes the store; a major upgrade does not.
 
 ### 3.4 Heartbeat module state (S2)
 
@@ -124,12 +119,12 @@ The agent adds to its heartbeat body:
 "remote":  { "state": "ready", "error": "" }
 ```
 
-- `state`: `absent`, `downloading`, `verifying`, `ready`, `failed`, `blocked` (publisher or hash
-  refused). `error` is a slug from a fixed list, never free text.
+- `state`: `absent`, `adopting`, `downloading`, `verifying`, `ready`, `failed`, `blocked` (the
+  module folder is not protected). `error` is a slug from a fixed list, never free text.
 - Capability `modules_v1` in the agent's capabilities tells the server the agent has the fetcher.
 - The portal shows "Preparing Westy" or "Preparing remote support" instead of a failure while a
-  state is not `ready`. Storing the state needs a column or table: **a migration, which needs
-  Frank's go through the coordinator before S2 is built.**
+  state is not `ready`. Storing the state is one additive migration, `agents.modules_json TEXT NULL`
+  (approved through the coordinator, 2026-12-01: additive only).
 
 ### 3.5 Update directive (S4)
 
@@ -139,8 +134,10 @@ The agent adds to its heartbeat body:
 | 1.26.19 up to N-1 | N from the v1 catalog (bundled) |
 | N or later with `modules_v1` | N+1 from the v2 catalog (core) |
 
-An agent on N is offered N+1 only after it has reported both modules `ready` from the module
-folder, so Westy and the terminal never lose their runtime during the upgrade.
+The v2 directive lists the runtime pins of the build it offers (`package.modules`). Agent N
+prefetches those into its module store and applies the update only when they are all present and
+verified, so Westy and the terminal never lose their runtime during the upgrade. The prefetched
+files are data until the new agent verifies them against its own compiled-in pins.
 
 ### 3.6 File-name token and token exchange (S5)
 
@@ -166,11 +163,11 @@ Each spec carries the full threat list with the test that covers each line. The 
 bend:
 
 **S2 (SYSTEM runs downloaded executables)**
-1. Trust comes from the publisher's signature and the agent's compiled-in pins, not from the server.
+1. Trust comes from the size and SHA-256 compiled into the signed agent, never from the server.
 2. Verify in staging, promote by rename, execute only from the promoted path. The module folder is
    never user-writable; the agent checks the folder's ACL and refuses a module whose folder or file
    is a reparse point or is writable by a non-admin.
-3. No downgrade below the compiled-in minimum or below the installed version.
+3. One agent build accepts exactly one build of each runtime, so there is no downgrade.
 4. A refused module is `blocked`, reported in the heartbeat, retried with back-off, and never
    stops the service.
 5. Download is resumable, size-capped by the manifest, and rate-limited by back-off on failure.
@@ -191,7 +188,9 @@ bend:
    upgrade the agent adopts the bundled runtimes into the module folder (copy, verify, pin) or
    fetches them, switches the terminal and the Companion to the module folder, and reports
    `modules_v1`. Rollback is the current package.
-2. Canary (8WV-FRANKIE), then fleet, each with Frank's rollout approval.
+2. **N is not rolled out until S3 and S4 are merged and the N to N+1 upgrade test passes in CI**,
+   so the update contract N carries is proven against a real core MSI before any device depends on
+   it. Then canary (8WV-FRANKIE), then fleet, each with Frank's rollout approval.
 3. **N+1** (S3, S4, S5): core-only MSI. Offered only per 3.5. The major upgrade removes the bundled
    runtime files from Program Files; the module folder is not an MSI component, so it stays.
 4. New installs after N+1: MSI download, one UAC prompt, enroll by token exchange, RustDesk from
@@ -202,7 +201,7 @@ bend:
 
 | Gate | Slice | Who |
 |---|---|---|
-| Migration for heartbeat module state | S2 | Frank, through the coordinator |
+| Migration for heartbeat module state | S2 | **Approved** through the coordinator (2026-12-01), additive only; up and down SQL in the S2 spec, tested on the lab against the production schema shape |
 | Rollout of agent N and of N+1 (named clients or all) | S7 | Frank |
 | Pin on the signing-profile EKU plus subject instead of per-release thumbprints | S7 | **Approved** (Frank, 2026-12-01); thumbprints stay as a fallback for one release |
 | AV false-positive submissions for each new signed MSI and EXE | S3 onward | **Approved**; coordinator and Frank submit, the slice report lists the files |
