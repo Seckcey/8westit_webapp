@@ -71,7 +71,7 @@ if ($action === 'rollout_create') {
     $rawWindow = $_POST['window_id'] ?? '';
     if ($rawWindow !== '' && (!is_scalar($rawWindow) || !ctype_digit((string)$rawWindow))) json_err('scope or maintenance window not found', 404);
     $windowId = $rawWindow === '' ? null : (int)$rawWindow;
-    $known = ['canary', 'early', 'broad'];
+    $known = ['canary', 'early', 'broad', 'server'];
     $rings = [];
     foreach (explode(',', (string)($_POST['ring_order'] ?? '')) as $r) {
         $r = strtolower(trim($r));
@@ -253,13 +253,18 @@ if ($action === 'schedule_toggle') {
 if ($action === 'schedule_delete') {
     $id = (int)($_POST['id'] ?? 0);
     if ($id <= 0) json_err('id required', 400);
-    $activeTenantWrite(static function (PDO $transactionPdo) use ($id, $uid): void {
+    $deleted = $activeTenantWrite(static function (PDO $transactionPdo) use ($id, $uid): bool {
         $tenantId = tenant_require();
+        $default = tenant_query($transactionPdo,
+            'SELECT is_default FROM patch_rollout_schedules WHERE id=? AND tenant_id=? FOR UPDATE', [$id, $tenantId])->fetchColumn();
+        if ((int)$default === 1) return false;
         tenant_prepare($transactionPdo,
             'DELETE FROM patch_rollout_schedules WHERE id=? AND tenant_id=?', $tenantId)
             ->execute([$id, $tenantId]);
         audit($uid, null, 'patch_schedule_delete', "schedule#$id");
+        return true;
     });
+    if (!$deleted) json_err('Turn the standard schedule off instead.', 409);
     json_out(['ok' => true]);
 }
 
@@ -361,7 +366,7 @@ if ($action === 'prule_save') {
     $scopeId = $scopeType === 'global' ? null : (int)($_POST['scope_id'] ?? 0);
     $validateScope($scopeType, $scopeId);
 
-    $ring = in_array(($_POST['ring'] ?? 'broad'), ['canary', 'early', 'broad', 'exclude'], true) ? (string)$_POST['ring'] : 'broad';
+    $ring = in_array(($_POST['ring'] ?? ''), ['canary', 'early', 'broad', 'server', 'exclude'], true) ? (string)$_POST['ring'] : 'broad';
     $auto = [];
     $validClasses = ['SecurityUpdates', 'CriticalUpdates', 'UpdateRollups', 'Updates', 'Drivers', 'FeaturePacks'];
     foreach ((array)($_POST['auto_approve'] ?? []) as $a) {

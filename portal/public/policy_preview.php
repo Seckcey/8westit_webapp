@@ -15,6 +15,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/policy.php';
+require_once __DIR__ . '/../lib/patch.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 
 enforce_https();
@@ -86,7 +87,7 @@ function pv_value_plain(string $path, string|int|float|bool|null $leaf): string
     if (preg_match('/(_min|interval_minutes)$/', $path) === 1) return $text . ' minutes';
     if ($path === 'max_blast_radius') return $text . ' at a time';
     if ($path === 'patch_settings.ring') {
-        return ['canary' => 'Test computers', 'early' => 'Early group', 'broad' => 'Everyone', 'exclude' => 'Skip'][$text] ?? $text;
+        return ['canary' => 'Test computers', 'early' => 'Early group', 'broad' => 'Everyone', 'server' => 'Servers', 'exclude' => 'Skip'][$text] ?? $text;
     }
     if ($path === 'patch_settings.reboot.policy') {
         return ['if_required' => 'Only if needed', 'never' => 'Never', 'force' => 'Any time'][$text] ?? $text;
@@ -135,6 +136,7 @@ function pv_scope_label(string $scope, ?int $sid, array $names): string
 {
     switch ($scope) {
         case 'default': return 'Milepost default';
+        case 'server_os': return 'Windows Server';
         case 'global':  return 'All computers';
         case 'client':  return 'Client' . (isset($names['client'][$sid]) ? ' — ' . $names['client'][$sid] : ($sid !== null ? " #$sid" : ''));
         case 'site':    return 'Site' . (isset($names['site'][$sid]) ? ' — ' . $names['site'][$sid] : ($sid !== null ? " #$sid" : ''));
@@ -150,7 +152,7 @@ function pv_scope_label(string $scope, ?int $sid, array $names): string
 $agent = null;
 if ($agentId > 0) {
     // Ownership, not existence — through the seam via `clients`, so T-2 scopes it unedited.
-    $chk = tenant_prepare(db(), 'SELECT a.id, a.display_name, a.hostname FROM agents a JOIN clients c ON c.id = a.client_id AND c.tenant_id = ? WHERE a.id = ? AND a.is_archived = 0');
+    $chk = tenant_prepare(db(), 'SELECT a.id, a.display_name, a.hostname, a.os_name FROM agents a JOIN clients c ON c.id = a.client_id AND c.tenant_id = ? WHERE a.tenant_id=c.tenant_id AND a.id = ? AND a.is_archived = 0');
     $chk->execute([tenant_require(), $agentId]);
     $agent = $chk->fetch() ?: null;
     if (!$agent) http_response_code(404);
@@ -238,6 +240,14 @@ catch (Throwable $e) { /* pre-migration DB — ids only */ }
 
 $SERVER_ONLY = ['thresholds', 'patch_settings'];
 $leaves = policy_flatten_leaves($effective);
+if (patch_is_server_os($agent)) {
+    $configured = $leaves['patch_settings.ring'] ?? null;
+    $ring = patch_ring_for(is_string($configured) ? $configured : 'broad', is_string($configured), true);
+    if ($ring !== $configured) {
+        $leaves['patch_settings.ring'] = $ring;
+        $sources['patch_settings.ring'] = ['scope'=>'server_os', 'scope_id'=>null, 'overridden'=>$configured !== null];
+    }
+}
 $deviceLabel = $agent['display_name'] ?: $agent['hostname'] ?: ('#' . (int)$agent['id']);
 ?>
 <a class="back-link" href="agent.php?id=<?= (int)$agentId ?>">&larr; <?= e($deviceLabel) ?></a>

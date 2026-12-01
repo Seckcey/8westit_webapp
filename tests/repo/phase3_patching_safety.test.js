@@ -106,16 +106,52 @@ test('periodic scan cadence persists and controlled restart is bounded', () => {
   assert.match(CRON, /post-restart patch scan failed/);
 });
 
-test('recurring templates are default-off, idempotent, tenant-scoped, and expand to ordinary runs', () => {
+test('only a person-started rollout can select the server stage', () => {
+  const manual = ACTION.slice(ACTION.indexOf("if ($action === 'rollout_create')"), ACTION.indexOf("if ($action === 'rollout_status')"));
+  const recurring = ACTION.slice(ACTION.indexOf("if ($action === 'schedule_create')"), ACTION.indexOf("if ($action === 'schedule_toggle')"));
+  assert.match(manual, /\$known = \['canary', 'early', 'broad', 'server'\]/);
+  assert.match(recurring, /\$known = \['canary', 'early', 'broad'\]/);
+  assert.match(recurring, /in_array\(\$ring, \$known, true\).*\$rings\[\] = \$ring/);
+  assert.doesNotMatch(recurring, /'server'/);
+  const rule = ACTION.slice(ACTION.indexOf("if ($action === 'prule_save')"));
+  assert.match(rule, /in_array\(\(\$_POST\['ring'\] \?\? ''\), \['canary', 'early', 'broad', 'server', 'exclude'\], true\)/);
+  assert.match(UI, /value="server">Servers: monthly, an admin starts it</);
+  const preview = readN('portal/public/policy_preview.php');
+  assert.match(preview, /'server' => 'Servers'/);
+  assert.match(preview, /patch_is_server_os\(\$agent\)[\s\S]*?patch_ring_for\(/, 'the preview must also apply the OS override');
+});
+
+test('client update holds precede new installs and restarts on the target computer', () => {
+  const target = CRON.slice(CRON.indexOf('function patch_target_step('), CRON.indexOf('function rollout_install_failed('));
+  const pending = target.slice(target.indexOf("if ($state === 'pending')"), target.indexOf("if ($state === 'installing')"));
+  assert.match(pending, /if \(\$clientBlocked\(\(int\)\$t\['client_id'\]\)\) return;[\s\S]*mp_job_insert\(/);
+  assert.match(target, /if \(\$needBoot && \(int\)\$t\['reboot_job_id'\] === 0\) \{\s*[^]*?if \(\$clientBlocked\(\(int\)\$t\['client_id'\]\)\) return;[\s\S]*patch_restart_mint\(/);
+});
+
+test('each new scheduled run replaces only its own running predecessors and keeps workstation rings', () => {
+  const expand = SCHEDULE.slice(SCHEDULE.indexOf('function patch_schedule_expand('));
+  assert.match(expand, /\['canary', 'early', 'broad'\]/);
+  assert.match(expand, /WHERE tenant_id=\? AND schedule_id=\? AND status='running'[^"]*FOR UPDATE/);
+  assert.ok(expand.indexOf("'patch_rollout_superseded'") >= 0
+    && expand.indexOf("'patch_rollout_superseded'") < expand.indexOf('INSERT INTO patch_rollouts'));
+});
+
+test('a pending target waits for either open install track before minting a job', () => {
+  const pending = CRON.slice(CRON.indexOf("if ($state === 'pending')"), CRON.indexOf("if ($state === 'installing')"));
+  assert.match(pending, /job_type IN \('patch_install','winget_install'\)[\s\S]*status IN \('queued','running'\)[\s\S]*return;[\s\S]*mp_job_insert\(/);
+});
+
+test('staff-created templates start off and enabled schedules expand once per tenant and slot', () => {
   assert.match(MIGRATION, /CREATE TABLE IF NOT EXISTS patch_rollout_schedules/);
   assert.match(MIGRATION, /is_enabled\s+TINYINT\(1\) NOT NULL DEFAULT 0/);
   assert.match(MIGRATION, /enabled_at\s+DATETIME NULL/);
   assert.match(MIGRATION, /UNIQUE KEY uq_prollout_schedule_slot \(schedule_id, scheduled_for\)/);
   assert.match(SCHEDULE, /function patch_schedule_due_slot\(array \$schedule, int \$nowTs\): \?string/);
   assert.match(CRON, /SELECT \* FROM patch_rollout_schedules[\s\S]*FOR UPDATE/);
-  assert.match(CRON, /INSERT INTO patch_rollouts[\s\S]*'running'/);
+  assert.match(CRON, /SELECT \* FROM patch_rollout_schedules[^']*FOR UPDATE[\s\S]*?patch_schedule_expand\(\$transactionPdo, \$schedule, \$nowTs\)/);
+  assert.match(SCHEDULE, /INSERT INTO patch_rollouts[\s\S]*'running'/);
   assert.match(ACTION, /VALUES \(\?,\?,\?,\?,\?,\?,\?,\?,\?,\?,\?,\?,0,\?\)/,
-    'new recurring templates are forced off at insert');
+    'a staff-created recurring template starts off at insert');
   assert.match(ACTION, /enabled_at=CASE WHEN \?=1 THEN UTC_TIMESTAMP\(\) ELSE NULL END/,
     'enabling a schedule establishes a boundary so an old slot cannot run immediately');
   assert.match(DATA, /'schedules'=> \$schedules/);

@@ -75,29 +75,7 @@ $tenantRun = mp_run_active_tenants($pdo, function () use ($pdo, $now, $nowTs, $l
                         $lock->execute([(int)$candidateSchedule['id'], $tenantId]);
                         $schedule = $lock->fetch();
                         if (!is_array($schedule)) return;
-                        $slot = patch_schedule_due_slot($schedule, $nowTs);
-                        if ($slot === null) return;
-
-                        $name = mb_substr((string)$schedule['name'] . ' — ' . substr($slot, 0, 10), 0, 128);
-                        $insert = tenant_prepare($transactionPdo,
-                            "INSERT INTO patch_rollouts
-                               (tenant_id,schedule_id,scheduled_for,name,scope_type,scope_id,window_id,ring_order,current_ring,status,advance_after_min,max_failure_pct,created_by)
-                             VALUES (?,?,?,?,?,?,?,?,?,'running',?,?,?)",
-                            $tenantId
-                        );
-                        $insert->execute([
-                            $tenantId, (int)$schedule['id'], $slot, $name,
-                            (string)$schedule['scope_type'], $schedule['scope_id'], $schedule['window_id'],
-                            (string)$schedule['ring_order'], '', (int)$schedule['advance_after_min'],
-                            (float)$schedule['max_failure_pct'], $schedule['created_by'],
-                        ]);
-                        $claim = tenant_prepare($transactionPdo,
-                            'UPDATE patch_rollout_schedules SET last_run_at=? WHERE id=? AND tenant_id=?',
-                            $tenantId
-                        );
-                        $claim->execute([$slot, (int)$schedule['id'], $tenantId]);
-                        if ($claim->rowCount() !== 1) throw new RuntimeException('schedule claim failed');
-                        audit(null, null, 'patch_schedule_run', 'schedule#' . (int)$schedule['id'] . ' rollout#' . (int)$transactionPdo->lastInsertId());
+                        patch_schedule_expand($transactionPdo, $schedule, $nowTs);
                     }
                 );
             } catch (TenantLifecycleInvalid $e) { throw $e; }
@@ -170,8 +148,11 @@ function patch_rollout_tick(PDO $pdo, array $ro, string $now, int $nowTs, callab
         throw new TenantLifecycleInvalid('patch rollout tick requires an active-tenant transaction');
     }
     $roId  = (int)$ro['id'];
+    $recurring = isset($ro['schedule_id']);
     $rings = json_decode((string)$ro['ring_order'], true);
     if (!is_array($rings) || !$rings) { $line("rollout $roId: no ring_order"); return; }
+    $ro['is_default'] = $recurring && (bool)tenant_query($pdo,
+        'SELECT is_default FROM patch_rollout_schedules WHERE tenant_id=? AND id=?', [tenant_require(), $ro['schedule_id']])->fetchColumn();
 
     // Initialize the current ring on first run.
     $ring = (string)$ro['current_ring'];
@@ -193,31 +174,40 @@ function patch_rollout_tick(PDO $pdo, array $ro, string $now, int $nowTs, callab
         }
     }
 
-    // 2) Step every target in the current ring.
-    $ts = $pdo->prepare('SELECT * FROM patch_rollout_targets WHERE rollout_id=? AND ring=? FOR UPDATE');
-    $ts->execute([$roId, $ring]);
+    // 2) Only reached rings have targets. Recurring runs keep stepping unfinished computers after promotion.
+    $ts = tenant_query($pdo, "SELECT t.*, a.client_id FROM patch_rollout_targets t
+        JOIN patch_rollouts r ON r.id=t.rollout_id JOIN agents a ON a.id=t.agent_id AND a.tenant_id=r.tenant_id
+        WHERE r.tenant_id=? AND r.id=? AND (t.ring=? OR (? AND t.state IN ('pending','installing','installed')))
+        FOR UPDATE", [tenant_require(), $roId, $ring, (int)$recurring]);
+    $blocks = [];
+    $clientBlocked = static function (int $clientId) use ($pdo, $nowTs, &$blocks): bool {
+        return $blocks[$clientId] ??= patch_client_block_reason($pdo, $clientId, $nowTs) !== null;
+    };
     foreach ($ts->fetchAll() as $t) {
-        try { patch_target_step($pdo, $ro, $t, $nowTs, $failedInstallAgents); }
+        try { patch_target_step($pdo, $ro, $t, $nowTs, $failedInstallAgents, $clientBlocked); }
         catch (Throwable $e) { if ($tenantFailures < 9999) $tenantFailures++; }
     }
 
     // 3) Ring completion → auto-halt on failures, else advance after bake.
-    $by = ['pending' => 0, 'installing' => 0, 'installed' => 0, 'verified' => 0, 'failed' => 0];
-    $cs = $pdo->prepare('SELECT state, COUNT(*) c FROM patch_rollout_targets WHERE rollout_id=? AND ring=? GROUP BY state');
-    $cs->execute([$roId, $ring]);
-    foreach ($cs as $r) $by[$r['state']] = (int)$r['c'];
-    $total   = array_sum($by);
-    $done    = $by['verified'] + $by['failed'];
-    $failPct = $total > 0 ? ($by['failed'] / $total * 100) : 0.0;
-
-    if ($total > 0 && $failPct >= (float)$ro['max_failure_pct']) {
-        tenant_query($pdo, "UPDATE patch_rollouts SET status='halted' WHERE id=? AND tenant_id=? AND status='running'", [$roId, tenant_require()]);
-        $line("rollout $roId ring '$ring' HALTED: failures {$failPct}% >= {$ro['max_failure_pct']}%");
-        return;
+    $cs = tenant_query($pdo, 'SELECT t.ring,t.state,COUNT(*) c FROM patch_rollout_targets t JOIN patch_rollouts r ON r.id=t.rollout_id
+        WHERE r.tenant_id=? AND r.id=? AND (t.ring=? OR ?) GROUP BY t.ring,t.state', [tenant_require(), $roId, $ring, (int)$recurring]);
+    $byRing = [];
+    foreach ($cs as $r) $byRing[$r['ring']][$r['state']] = (int)$r['c'];
+    $unfinished = 0;
+    foreach ($byRing as $stage => $states) {
+        // A late failure in a recurring run still counts against its own ring's failure limit.
+        $failPct = ($states['failed'] ?? 0) / array_sum($states) * 100;
+        if ($failPct >= (float)$ro['max_failure_pct']) {
+            tenant_query($pdo, "UPDATE patch_rollouts SET status='halted' WHERE id=? AND tenant_id=? AND status='running'", [$roId, tenant_require()]);
+            $line("rollout $roId ring '$stage' HALTED: failures {$failPct}% >= {$ro['max_failure_pct']}%");
+            return;
+        }
+        $unfinished += ($states['pending'] ?? 0) + ($states['installing'] ?? 0) + ($states['installed'] ?? 0);
     }
+    $by = ($byRing[$ring] ?? []) + ['verified'=>0, 'failed'=>0];
+    $total = array_sum($by);
     $baked    = !empty($ro['ring_started_at']) && ($nowTs - strtotime($ro['ring_started_at'] . ' UTC')) >= ((int)$ro['advance_after_min'] * 60);
-    $complete = ($total === 0) || ($done === $total);
-    if ($complete && ($total === 0 || $baked)) {
+    if (patch_ring_may_advance($recurring, (int)$ro['advance_after_min'], $baked, $by)) {
         $idx = array_search($ring, $rings, true);
         if ($idx !== false && $idx + 1 < count($rings)) {
             // Health gate (DEFAULT OFF — absent config leaves promotion decisions unchanged):
@@ -254,22 +244,32 @@ function patch_rollout_tick(PDO $pdo, array $ro, string $now, int $nowTs, callab
             tenant_query($pdo, "UPDATE patch_rollouts SET current_ring=?, ring_started_at=? WHERE id=? AND tenant_id=? AND status='running'", [$next, $now, $roId, tenant_require()]);
             $line("rollout $roId: ring '$ring' done ({$by['verified']} ok / {$by['failed']} failed) → advance to '$next'");
         } else {
+            // A recurring run finishes only after every enrolled ring has settled.
+            if ($recurring && $unfinished > 0) return;
             tenant_query($pdo, "UPDATE patch_rollouts SET status='completed' WHERE id=? AND tenant_id=? AND status='running'", [$roId, tenant_require()]);
             $line("rollout $roId COMPLETED (last ring '$ring')");
         }
     }
 }
 
-function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$failedInstallAgents): void
+function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$failedInstallAgents, callable $clientBlocked): void
 {
     $aid   = (int)$t['agent_id'];
     $tid   = (int)$t['id'];
     $state = (string)$t['state'];
 
     if ($state === 'pending') {
+        // A client hold leaves the computer pending before either install track can start.
+        if ($clientBlocked((int)$t['client_id'])) return;
         if (!rollout_online($pdo, $aid, $nowTs)) return;
-        $kbs  = array_slice(patch_auto_approve_kbs($aid), 0, 100);   // WU track
-        $apps = array_slice(winget_auto_upgrade_ids($aid), 0, 100);  // winget track (opt-in per policy)
+        // An open install for this computer must finish before another rollout can start either track.
+        $open = $pdo->prepare("SELECT j.id FROM jobs j JOIN agents a ON a.id=j.agent_id WHERE a.tenant_id=? AND a.id=?
+            AND j.job_type IN ('patch_install','winget_install') AND j.status IN ('queued','running') LIMIT 1 FOR UPDATE");
+        $open->execute([tenant_require(), $aid]);
+        if ($open->fetchColumn() !== false) return;
+        // Standard schedules install only the approved security and critical Windows updates.
+        $kbs  = array_slice(patch_auto_approve_kbs($aid, $ro['is_default']), 0, 100);
+        $apps = $ro['is_default'] ? [] : array_slice(winget_auto_upgrade_ids($aid), 0, 100);
         if (!$kbs && !$apps) {   // nothing auto-approvable pending → this device is already compliant
             $pdo->prepare("UPDATE patch_rollout_targets SET state='verified' WHERE id=? AND state='pending'")->execute([$tid]);
             return;
@@ -348,7 +348,7 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
                 }
                 return;   // keep waiting (bounded by the 6h-after-completion check above)
             }
-            if (array_intersect($kbList, patch_auto_approve_kbs($aid))) {
+            if (array_intersect($kbList, patch_auto_approve_kbs($aid, $ro['is_default']))) {
                 rollout_install_failed($pdo, $t, 'updates still pending after install', $failedInstallAgents);
                 return;
             }
@@ -379,6 +379,8 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
         $status   = patch_status($aid);
         $needBoot = $status && (int)$status['reboot_pending'] === 1 && in_array($policy, ['if_required', 'force'], true);
         if ($needBoot && (int)$t['reboot_job_id'] === 0) {
+            // A hold prevents a new restart while results of a restart already sent still get collected.
+            if ($clientBlocked((int)$t['client_id'])) return;
             if (rollout_online($pdo, $aid, $nowTs)) {
                 $installDone = max((int)($wu['done'] ?? 0), (int)($app['done'] ?? 0));
                 patch_restart_mint($pdo, (int)$ro['id'], $tid, $aid, $policy, $installDone, $graceMin, $prompt, $nowTs);

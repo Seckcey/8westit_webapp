@@ -12,6 +12,7 @@ declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 
 require_once dirname(__DIR__) . '/lib/patch_health_gate.php';
+require_once dirname(__DIR__) . '/lib/patch_schedule.php';
 
 $PASS = 0; $FAIL = 0;
 function t(string $name, bool $cond): void
@@ -96,7 +97,7 @@ function tenant_prepare(PDO $pdo, string $sql): PDOStatement { return $pdo->prep
 function tenant_query(PDO $pdo, string $sql, array $bind): PDOStatement { $st=$pdo->prepare($sql); $st->execute($bind); return $st; }
 function cfg(string $key, mixed $default): mixed { return $GLOBALS['testConfig']; }
 function patch_ring_agents(array $ro, string $ring): array { return []; }
-function patch_target_step(PDO $pdo, array $ro, array $target, int $now): void { /* already verified fixture */ }
+function patch_target_step(PDO $pdo, array $ro, array $target, int $now): void { $GLOBALS['stepped'][] = (int)$target['agent_id']; }
 function mp_feature_config_scope(mixed $cfg): array { return []; }
 function mp_feature_scoped_clients(PDO $pdo, array $scope, int $tenant): ?array { return null; }
 class HealthFixturePDO extends PDO {
@@ -107,6 +108,8 @@ $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
 $pdo->exec('CREATE TABLE audit_log (id INTEGER PRIMARY KEY, tenant_id INTEGER, user_id INTEGER, agent_id INTEGER, action TEXT, detail TEXT, ip TEXT)');
 $pdo->exec('CREATE TABLE patch_rollouts (id INTEGER PRIMARY KEY, tenant_id INTEGER, status TEXT, current_ring TEXT, ring_started_at TEXT)');
 $pdo->exec('CREATE TABLE patch_rollout_targets (id INTEGER PRIMARY KEY, rollout_id INTEGER, agent_id INTEGER, ring TEXT, state TEXT)');
+$pdo->exec('CREATE TABLE agents (id INTEGER PRIMARY KEY, tenant_id INTEGER, client_id INTEGER)');
+$pdo->exec('INSERT INTO agents VALUES (99,1,1)');
 $pdo->exec('CREATE TABLE alerts (agent_id INTEGER, severity TEXT, status TEXT)');
 $pdo->exec("INSERT INTO patch_rollouts VALUES (42,1,'running','canary','2026-10-01 00:00:00')");
 $pdo->exec("INSERT INTO patch_rollout_targets VALUES (1,42,99,'canary','verified')");
@@ -157,6 +160,22 @@ $pdo->exec("UPDATE patch_rollout_targets SET state='verified'");
 $pdo->exec("UPDATE alerts SET status='closed'");
 $pdo->beginTransaction(); patch_rollout_tick($pdo,$ro,$now,$nowTs,$line,$failures); $pdo->commit();
 t('F: audit outage does not add a promotion guard', $pdo->query('SELECT current_ring FROM patch_rollouts')->fetchColumn() === 'early');
+
+// The only target belongs to the previous ring. An empty final ring must still account for it.
+$pdo->exec('CREATE TABLE patch_rollout_schedules (id INTEGER PRIMARY KEY, tenant_id INTEGER, is_default INTEGER)');
+$pdo->exec('INSERT INTO patch_rollout_schedules VALUES (7,1,1)');
+$ro['current_ring'] = 'early';
+$ro['schedule_id'] = 7;
+$ro['advance_after_min'] = 1440;
+$pdo->exec("UPDATE patch_rollout_targets SET state='installed'");
+$stepped = [];
+$pdo->beginTransaction(); patch_rollout_tick($pdo,$ro,$now,$nowTs,$line,$failures); $pdo->commit();
+t('G: recurring tick steps an earlier restart-waiting computer and keeps the last ring open',
+    $stepped === [99] && $pdo->query('SELECT status FROM patch_rollouts')->fetchColumn() === 'running');
+$pdo->exec("UPDATE patch_rollout_targets SET state='failed'");
+$pdo->beginTransaction(); patch_rollout_tick($pdo,$ro,$now,$nowTs,$line,$failures); $pdo->commit();
+t('G: a late failure still halts the recurring plan at the failure limit of its original ring',
+    $pdo->query('SELECT status FROM patch_rollouts')->fetchColumn() === 'halted');
 
 echo "\n";
 if ($FAIL > 0) { echo "PHASE 3.2 HEALTH-GATE TESTS FAILED: $FAIL of " . ($PASS + $FAIL) . " failed.\n"; exit(1); }

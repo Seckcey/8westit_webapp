@@ -1,5 +1,5 @@
 <?php
-/** Draft monthly client update plans during the first seven UTC days. Runs daily. */
+/** Check standard schedules daily and draft monthly plans during the first seven UTC days. */
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(403); exit(1); }
 require_once __DIR__.'/../lib/cron_heartbeat.php';
@@ -13,8 +13,17 @@ try {
         $lock = diag_lock($pdo, 'patch_planner');
         if ($lock === null) return;
         try {
+            $scheduleFailure = null;
+            try {
+                $created = patch_default_schedules_ensure($pdo, $now);
+                printf("Tenant %d: %d standard update schedules created.\n", tenant_require(), $created);
+            } catch (Throwable $e) {
+                $scheduleFailure = $e;
+                fprintf(STDERR, "Standard update schedules could not be checked for tenant %d.\n", tenant_require());
+            }
             $drafts = patch_planner_run($pdo, $now);
             printf("Tenant %d: %d update plans drafted.\n", tenant_require(), $drafts);
+            if ($scheduleFailure !== null) throw $scheduleFailure;
         } finally { diag_unlock($pdo, $lock); }
     });
     $status = (int)$result['exit_code'];

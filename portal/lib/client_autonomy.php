@@ -191,6 +191,16 @@ function client_autonomy_resume(PDO $pdo,int $client,int $revision):array
         return $next;
     });
 }
+function client_updates_blocked(array $policy, int $nowTs): ?string
+{
+    if (isset($policy['stopped_at'])) return 'client_stopped';
+    if (isset($policy['updates_stopped_at'])) return 'updates_stopped';
+    $pauseEnd = $policy['updates_paused_until'] ?? null;
+    if (($pauseEnd === null && isset($policy['updates_paused_at']))
+        || ($pauseEnd !== null && $pauseEnd > gmdate('Y-m-d H:i:s', $nowTs))) return 'updates_paused';
+    return null;
+}
+
 function client_updates_stop(PDO $pdo,int $client):array
 {
     return client_autonomy_write($pdo,$client,false,static function(array $actor,array $old)use($pdo):array{

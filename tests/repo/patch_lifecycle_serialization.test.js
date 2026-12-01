@@ -53,7 +53,7 @@ test('rollout and target transitions cannot overwrite lifecycle terminal states'
     'every rollout-state write must still require running');
   assert.match(TICK, /SELECT agent_id FROM patch_rollout_targets WHERE rollout_id=\? FOR UPDATE/,
     'target enrollment must lock the existing target set');
-  assert.match(TICK, /SELECT \* FROM patch_rollout_targets WHERE rollout_id=\? AND ring=\? FOR UPDATE/,
+  assert.match(TICK, /SELECT t\.\*, a\.client_id FROM patch_rollout_targets t\s+JOIN patch_rollouts r ON r\.id=t\.rollout_id JOIN agents a ON a\.id=t\.agent_id AND a\.tenant_id=r\.tenant_id\s+WHERE r\.tenant_id=\? AND r\.id=\? AND \(t\.ring=\? OR \(\? AND t\.state IN \('pending','installing','installed'\)\)\)\s+FOR UPDATE[^;]+\(int\)\$recurring/,
     'target stepping must use current locked rows, not the initial snapshot');
 
   assert.equal((TARGET.match(/UPDATE patch_rollout_targets/g) || []).length, 12,

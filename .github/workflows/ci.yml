@@ -453,6 +453,7 @@ jobs:
           php portal/tests/patch_restart_gate_mysql_test.php
           php portal/tests/patch_rollout_install_mysql_test.php
           php portal/tests/patch_planner_mysql_test.php
+          php portal/tests/patch_default_schedule_mysql_test.php
           php portal/tests/maintenance_window_purpose_mysql_test.php
           php portal/tests/repair_component_cleanup_mysql_test.php
           php portal/tests/repair_service_restart_mysql_test.php
