@@ -101,6 +101,7 @@ wu_expect(westy_case_verdict_sentence('check_too_old')==='The service was availa
 wu_expect(westy_case_verdict_checks() === [
     'svc_running:wuauserv'=>['check'=>'diag_update_service_wuauserv','kind'=>'update_service'],
     'svc_running:BITS'=>['check'=>'diag_update_service_bits','kind'=>'update_service'],
+    'eventlog_error_count:System'=>['check'=>'diag_eventlog_system_services','kind'=>'eventlog_services'],
 ], 'Fixed read-only checks');
 foreach (['wuauserv','BITS'] as $name) {
     $rule='svc_running:'.$name;

@@ -142,9 +142,80 @@ const MP_UPDATE_SERVICES = [
     'BITS'=>['label'=>'Background Intelligent Transfer','check'=>'diag_update_service_bits','fix'=>'fix_update_service_bits','undo'=>'undo_update_service_bits'],
 ];
 
+const MP_EVENTLOG_SERVICES = ['Spooler','Audiosrv','WSearch'];
+
+function mp_catalog_eventlog_body(): string
+{
+    $body = <<<'EVENTLOG_PS'
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$WarningPreference = 'SilentlyContinue'
+try {
+  $names = __SERVICES__
+  $product = (Get-CimInstance -ClassName Win32_OperatingSystem -Property ProductType -OperationTimeoutSec 5).ProductType
+  if ($product -notin 1,2,3) { throw 'Unknown computer type' }
+  $facts = [ordered]@{log='System';window_minutes=60;errors=0;listed=0;workstation=($product -eq 1)}
+  $display = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+  foreach ($name in $names) {
+    $service = try { Get-Service -Name $name -ErrorAction Stop } catch {
+      if ($_.FullyQualifiedErrorId.Split(',')[0] -cne 'NoServiceFoundForGivenName') { throw }
+      $null
+    }
+    $status = 'Missing'
+    $start = 'Missing'
+    if ($null -ne $service) {
+      $status = [string]$service.Status
+      $start = [string]$service.StartType
+      if ($service.Name -cne $name -or [string]::IsNullOrEmpty($service.DisplayName) -or
+          $status -cnotin 'Stopped','StartPending','StopPending','Running','ContinuePending','PausePending','Paused' -or
+          $start -cnotin 'Automatic','Manual','Disabled','Boot','System') { throw 'Unknown service state' }
+      $display.Add($service.DisplayName,$name)
+    }
+    $facts[$name+'_events'] = 0
+    $facts[$name+'_status'] = $status
+    $facts[$name+'_start_type'] = $start
+  }
+  $end = Get-Date
+  $filter = @{LogName='System';Level=1,2;StartTime=$end.AddMinutes(-60);EndTime=$end}
+  $events = @(try { Get-WinEvent -FilterHashtable $filter -MaxEvents 501 -ErrorAction Stop } catch {
+    if ($_.FullyQualifiedErrorId.Split(',')[0] -cne 'NoMatchingEventsFound') { throw }
+  })
+  if ($events.Count -gt 500) { throw 'Event limit exceeded' }
+  $facts.errors = $events.Count
+  foreach ($record in $events) {
+    if ($record.ProviderName -cne 'Service Control Manager' -or $record.Id -notin 7000,7001,7031,7034) { continue }
+    $properties = $record.Properties
+    if ($properties.Count -eq 0) { continue }
+    $first = $properties[0].Value
+    if ($first -is [string] -and $display.ContainsKey($first)) {
+      $facts[$display[$first]+'_events']++
+      $facts.listed++
+    }
+  }
+  'MP-CHECK-V1 {0}' -f ($facts | ConvertTo-Json -Compress -ErrorAction Stop)
+} catch {
+  'The System event log or service state could not be checked.'
+  exit 1
+}
+exit 0
+EVENTLOG_PS;
+    return strtr($body, ["\r\n"=>"\n",'__SERVICES__'=>"'".implode("','",MP_EVENTLOG_SERVICES)."'"]);
+}
+
 function mp_catalog_update_service_rules(): array
 {
     return array_map(static fn(string $name):string=>'svc_running:'.$name,array_keys(MP_UPDATE_SERVICES));
+}
+
+function mp_catalog_case_check_bodies(): array
+{
+    static $bodies=null;
+    if ($bodies===null) {
+        require_once __DIR__.'/westy_case_verdict.php';
+        $catalog=array_column(mp_builtin_script_catalog(),'body','key');
+        $bodies=array_intersect_key($catalog,array_flip(array_column(westy_case_verdict_checks(),'check')));
+    }
+    return $bodies;
 }
 
 function mp_catalog_update_service(string $rule, string $body): bool
@@ -160,12 +231,13 @@ function mp_catalog_update_service_owner_allowed(string $digest,string $owner,?i
     static $required=null;
     if ($required===null) {
         require_once __DIR__.'/script_catalog_pins.php';
-        $required=[];
+        $required=[MP_SCRIPT_CATALOG_PINS['diag_eventlog_system_services']=>'westy'];
         foreach (MP_UPDATE_SERVICES as $entry) {
             $required[MP_SCRIPT_CATALOG_PINS[$entry['fix']]]='automation';
             $required[MP_SCRIPT_CATALOG_PINS[$entry['undo']]]='rollback';
         }
     }
+    if ($digest===MP_SCRIPT_CATALOG_PINS['diag_eventlog_system_services'] && $owner==='operator') return !$sessionId;
     return !isset($required[$digest]) || ($required[$digest]===$owner && $sessionId>0);
 }
 
@@ -1852,6 +1924,12 @@ PS,
         ],
         ...$serviceRepairs,
         ...$updateScripts,
+        [
+            'key'=>'diag_eventlog_system_services','category'=>'diagnostics','name'=>'Diagnostics — Check System service errors',
+            'language'=>'powershell','risk_level'=>'low',
+            'description'=>'Counts recent critical and error events and checks the current state of the listed Windows services.',
+            'body'=>mp_catalog_eventlog_body(),
+        ],
         [
             'key' => 'fix_ensure_bits_running', 'category' => 'remediation',
             'name' => 'Repair — Ensure BITS service is running',

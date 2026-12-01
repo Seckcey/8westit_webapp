@@ -20,7 +20,7 @@ $p->exec('CREATE TABLE endpoint_shell_presence(tenant_id INT UNSIGNED NOT NULL) 
 $p->exec('CREATE TABLE endpoint_shell_preferences(tenant_id INT UNSIGNED NOT NULL,client_id INT UNSIGNED NOT NULL,
     subject VARCHAR(64) NOT NULL,tool_restrictions_json JSON NULL,PRIMARY KEY(tenant_id,client_id,subject)) ENGINE=InnoDB');
 $p->exec('CREATE TABLE endpoint_shell_actions(tenant_id INT UNSIGNED NOT NULL,agent_id INT UNSIGNED NOT NULL,
-    action_id VARCHAR(64) NOT NULL,state VARCHAR(24) NOT NULL,mode VARCHAR(24) NOT NULL,PRIMARY KEY(tenant_id,action_id),
+    action_id VARCHAR(64) NOT NULL,state VARCHAR(24) NOT NULL,mode VARCHAR(24) NOT NULL,created_at DATETIME NOT NULL,PRIMARY KEY(tenant_id,action_id),
     KEY idx_sra_action_agent(tenant_id,agent_id)) ENGINE=InnoDB');
 
 function sra_switch(bool $enabled): void
@@ -136,7 +136,8 @@ foreach (script_run_busy_types() as $type) foreach (['queued','running'] as $sta
     sra_empty($run,'busy leaves no linked job or reservation '.$type.'/'.$status);
 }
 sra_reset();sra_approve();$run=sra_seed();
-$p->exec("INSERT INTO endpoint_shell_actions VALUES(1,1,'synthetic-native','running','shell')");
+$p->exec("INSERT INTO endpoint_shell_actions(tenant_id,agent_id,action_id,state,mode,created_at)
+    VALUES(1,1,'synthetic-native','running','shell',UTC_TIMESTAMP())");
 srm_check(sra_claim()===null && srm_targets($run)[0]['reason_code']==='computer_busy','active native shell prevents delivery');
 sra_empty($run,'native busy does not mint');
 

@@ -231,10 +231,8 @@ function westy_autonomy_identity(string $script,?array $stage=null):?array
     }
     if (str_contains($script,'MP-CHECK-V1 ')) {
         require_once __DIR__.'/script_catalog.php';
-        foreach (MP_UPDATE_SERVICES as $name=>$entry) {
-            $built=mp_catalog_update_service_body($name,'check');
-            if (hash_equals($built,$script)) return ['key'=>'check:'.$entry['check'],'script'=>$built,'class'=>'read_only'];
-        }
+        foreach (mp_catalog_case_check_bodies() as $key=>$built)
+            if (hash_equals($built,$script)) return ['key'=>'check:'.$key,'script'=>$built,'class'=>'read_only'];
     }
     foreach(westy_workflow_checks() as $key=>$built)
         if(hash_equals($built,$script))return ['key'=>'check:'.$key,'script'=>$built,'class'=>'read_only'];

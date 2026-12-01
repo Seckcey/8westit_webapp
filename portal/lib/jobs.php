@@ -252,6 +252,19 @@ function mp_job_insert_scoped(PDO $pdo, int $agentId, ?int $createdBy, string $j
         // A schedule admitted during the wait needs an item-bound receipt even in a limited device rollout.
         $coordinateExecution = $linkedRun || in_array($jobType, ['powershell','cmd'], true)
             && ($customerExecution || $caseAgent !== null || repair_execution_required($pdo,$agentId));
+        $manualOperator=$createdBy!==null && $createdBy>0 && !$customerExecution && $sessionless
+            && ($execution['kind']??'operator')==='operator' && ($opts['status']??'queued')==='queued'
+            && ($opts['delivered_via']??'poll')==='poll';
+        if (!$manualOperator && $jobType==='powershell' && str_contains($payload,'MP-CHECK-V1 ')) {
+            require_once __DIR__.'/script_catalog_pins.php';
+            if (hash_equals(MP_SCRIPT_CATALOG_PINS['diag_eventlog_system_services'],hash('sha256',$payload))) {
+                require_once __DIR__.'/westy_case_verdict.php';
+                if (!$coordinateExecution || $linkedRun || $customerExecution || ($execution['kind']??null)!=='westy'
+                    || ($opts['status']??'queued')!=='queued' || ($opts['delivered_via']??'poll')!=='poll'
+                    || !westy_case_eventlog_probe_owned($pdo,$agentId,(int)($execution['session_id']??0),(int)($execution['subject_id']??0)))
+                    throw new RuntimeException('The System event-log check requires its server-selected case probe.');
+            }
+        }
         if ($jobType==='powershell' && str_contains($payload,'-StartupType Disabled')) {
             require_once __DIR__.'/script_catalog.php';
             $caseDelivery=$coordinateExecution && !$linkedRun && !$customerExecution && $createdBy===null

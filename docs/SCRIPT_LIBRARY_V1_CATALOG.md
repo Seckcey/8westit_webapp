@@ -21,7 +21,7 @@ publish/import/upgrade gates are live, while the Community shelf starts at zero 
 
 ## What this is
 
-The catalog defines **68 common operational scripts** in `portal/lib/script_catalog.php`.
+The catalog defines **69 common operational scripts** in `portal/lib/script_catalog.php`.
 Administrators can import them from the catalog page in Scripts and fixes
 (`portal/public/script_catalog.php`). Westy can also import the reviewed script for an eligible
 repair during case setup. Each import creates or updates a copy owned by the importing tenant and records the built-in
@@ -35,7 +35,7 @@ imported name's prefix, which groups the library list naturally):
 | Category | Prefix | Count | Character |
 |---|---|---|---|
 | Maintenance & cleanup | `Maintenance — ` | 18 | temp, caches, queues, per-drive Recycle Bin cleanup and Windows helper memory and CPU recovery |
-| Diagnostics & info | `Diagnostics — `, `Check — ` | 21 | **read-only** health/space/network/event/SMART/inventory reports and scheduled checks |
+| Diagnostics & info | `Diagnostics — `, `Check — ` | 22 | **read-only** health/space/network/event/SMART/inventory reports and scheduled checks |
 | Remediation & repair | `Repair — `, `Undo — ` | 21 | Windows Update and BITS startup repair and undo, Spooler repair and undo, Windows Audio, Windows Search, network stack, SFC/DISM, WMI, BITS, search index, … |
 | Security & compliance | `Security — ` | 8 | Defender, firewall, BitLocker, local-admin/stale-account audits |
 
@@ -45,6 +45,8 @@ Operations that exceed that window (SFC, DISM, Defender scans, component cleanup
 **detached** and report "started" with where results land. No PS7-only syntax, no prompts, no
 external downloads. Risk levels are declared honestly per entry (`low`/`medium`/`high`); the Phase
 4A.5 safety audit independently re-derives signals from each body and deliberately over-flags.
+
+The read-only diagnostic `diag_eventlog_system_services` counts Critical and Error entries in the workstation System log for the previous hour. It returns aggregate counts and fixed service states for Print Spooler, Windows Audio and Windows Search. Staff can run it manually. Westy selects it only for a System event-count case and accepts only the first probe issued and audited by that case as closure evidence.
 
 ## Slice 1 additions and self-heal eligibility
 
@@ -182,7 +184,7 @@ An imported script is inert library content:
 
 ## Tests
 
-- `portal/tests/script_catalog_test.php` covers the 68-entry catalog and its category counts, the seven original Slice 1
+- `portal/tests/script_catalog_test.php` covers the 69-entry catalog and its category counts, the seven original Slice 1
   keys, seventeen strict profiles, exact trigger identities, canonical-row fail-closed lookup,
   staging/reparse/InstallerCache protections, prefixes, PS5.1/non-interactive bounds,
   fingerprint/status/plan semantics, and the full import path against a throwaway in-memory SQLite

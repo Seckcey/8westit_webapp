@@ -3,7 +3,7 @@
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli' || getenv('CI') !== 'true' || getenv('MILEPOST_TEST_DB_ALLOW_DROP') !== 'YES'
     || !in_array(getenv('MILEPOST_TEST_DB_HOST'), ['127.0.0.1','localhost'], true)) exit(2);
-$scenarios=['absent','server','rejected','memory_fix','verified'];
+$scenarios=['absent','server','rejected','memory_fix','verified','adaptive'];
 if ($argc===1) {
     foreach ($scenarios as $scenario) {
         $child=proc_open([PHP_BINARY,__FILE__,$scenario],[STDIN,STDOUT,STDERR],$pipes);
@@ -13,6 +13,7 @@ if ($argc===1) {
 }
 if ($argc!==2 || !in_array($argv[1],$scenarios,true)) exit(2);
 $scenario=$argv[1];
+if ($scenario==='adaptive') { $helperRule='cpu'; require __DIR__.'/repair_helper_no_action_mysql_fixture.php'; return; }
 define('WESTY_QUEUE_TEST_BOOTSTRAP',true);
 define('WESTY_S4_TEST_BOOTSTRAP',true);
 $argv[]='--standing';
@@ -173,3 +174,8 @@ check(count($billed)===1 && $billed[0]['kind']==='verify' && $billed[0]['step_ke
     && str_ends_with($billed[0]['milepost_ref'],';service:cpu_helper_restart')
     && json_decode($billed[0]['evidence_ref'],true,32,JSON_THROW_ON_ERROR)['service']==='cpu_helper_restart'
     && westy_case_log_verify($workflow['id'],$lines()) && $jobs()===1,'exactly one verified, hash-bound CPU billing line');
+$reopen=$p->prepare("UPDATE alerts a JOIN agents ag ON ag.id=a.agent_id SET a.status='open',a.resolved_at=NULL
+    WHERE ag.tenant_id=? AND ag.id=? AND a.id=?");
+$reopen->execute([1,$workflow['agent_id'],$workflow['alert_id']]);
+check(westy_repair_reconcile($p,$workflow)['state']==='recurrence' && westy_case_log_sync($p,$workflow)
+    && $bills()===$billed && $jobs()===1,'recurrence retains the original verified outcome exactly once');

@@ -69,6 +69,15 @@ jobs:
       - name: Exercise both update services with synthetic service and policy state
         shell: powershell
         run: ./portal/tests/repair_update_service_test.ps1
+      - name: Parse the pinned System event-log check output with the server
+        shell: powershell
+        run: |
+          $lines = @(./portal/tests/eventlog_check_test.ps1 -EmitChecks)
+          $bytes = [Text.UTF8Encoding]::new($false, $true).GetBytes(($lines -join "`n") + "`n")
+          $digest = (Get-FileHash -InputStream ([IO.MemoryStream]::new($bytes)) -Algorithm SHA256).Hash.ToLowerInvariant()
+          $path = Join-Path $env:RUNNER_TEMP 'eventlog-checks.txt'
+          [IO.File]::WriteAllBytes($path, $bytes)
+          php portal/tests/westy_eventlog_verdict_test.php --parse-checks $path $digest
       - name: Exercise the data-drive Recycle Bin cleanup on a temporary drive
         shell: powershell
         run: ./portal/tests/repair_data_drive_test.ps1
@@ -218,6 +227,8 @@ jobs:
           php portal/tests/westy_autonomy_s4_test.php
           php portal/tests/repair_prestate_test.php
           php portal/tests/repair_update_service_test.php
+          php portal/tests/westy_eventlog_verdict_test.php
+          php portal/tests/westy_helper_no_action_test.php
           pwsh -NoProfile -File portal/tests/repair_memory_helper_test.ps1 -EmitPrestate | php portal/tests/self_heal_device_wide_test.php --parse-prestates
           pwsh -NoProfile -File portal/tests/repair_cpu_helper_test.ps1 -EmitPrestate | php portal/tests/self_heal_device_wide_test.php --parse-prestates cpu
           php portal/tests/repair_rollback_test.php
@@ -425,7 +436,7 @@ jobs:
           sudo install -d -m 0700 /run/8west-westy-test
           # Each independent synthetic process gets an empty, genuine no-swap tmpfs.
           trap 'if mountpoint -q /run/8west-westy-test; then sudo umount /run/8west-westy-test; fi' EXIT
-          for desktop_suite in customer_access_desktop_mysql_test customer_staff_access_mysql_test desktop_simple_signin_mysql_test endpoint_shell_mysql_test endpoint_shell_alert_mysql_test endpoint_terminal_mysql_test desktop_control_v2_mysql_test endpoint_terminal_alert_mysql_test westy_autonomy_mysql_test westy_s1_mysql_test westy_case_verdict_mysql_test ai_staff_mysql_test westy_recipe_first_mysql_test westy_autonomy_s4_mysql_test desktop_connection_mysql_test; do
+          for desktop_suite in customer_access_desktop_mysql_test customer_staff_access_mysql_test desktop_simple_signin_mysql_test endpoint_shell_mysql_test endpoint_shell_alert_mysql_test endpoint_terminal_mysql_test desktop_control_v2_mysql_test endpoint_terminal_alert_mysql_test westy_autonomy_mysql_test westy_s1_mysql_test westy_case_verdict_mysql_test westy_eventlog_case_mysql_test repair_memory_helper_mysql_test repair_cpu_helper_mysql_test ai_staff_mysql_test westy_recipe_first_mysql_test westy_autonomy_s4_mysql_test desktop_connection_mysql_test; do
             sudo mount -t tmpfs -o rw,nosuid,nodev,noexec,noswap,mode=0700,size=16m tmpfs /run/8west-westy-test
             sudo chown "$(id -u):$(id -g)" /run/8west-westy-test
             php "portal/tests/${desktop_suite}.php"
@@ -446,8 +457,6 @@ jobs:
           php portal/tests/repair_component_cleanup_mysql_test.php
           php portal/tests/repair_service_restart_mysql_test.php
           php portal/tests/self_heal_device_wide_migration_mysql_test.php
-          php portal/tests/repair_memory_helper_mysql_test.php
-          php portal/tests/repair_cpu_helper_mysql_test.php
           php portal/tests/repair_update_service_mysql_test.php
           php portal/tests/repair_data_drive_mysql_test.php
           php portal/tests/repair_print_queue_mysql_test.php

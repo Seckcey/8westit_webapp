@@ -1068,7 +1068,8 @@ function westy_queue_tick_scoped(PDO $pdo): void
             $terminalOffline=$agent && endpoint_terminal_alert_target($pdo,$agent) && !endpoint_terminal_alert_presence($pdo,(int)$item['agent_id']);
             require_once __DIR__.'/westy_case_verdict.php';
             if ($agent && $w && isset(westy_case_verdict_checks()[$item['rule_key']])
-                && (mp_os_name_is_server((string)$agent['os_name']) || ($terminalOffline && westy_case_check_can_finish_offline($pdo,$w,$item['rule_key'])))) {
+                && ((mp_os_name_is_server((string)$agent['os_name']) && in_array($item['rule_key'],mp_catalog_update_service_rules(),true))
+                    || ($terminalOffline && westy_case_check_can_finish_offline($pdo,$w,$item['rule_key'])))) {
                 diag_poll_step($pdo,tenant_require(),(int)$q['user_id'],$s,true);
                 return;
             }

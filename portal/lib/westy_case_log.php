@@ -470,33 +470,43 @@ function westy_case_log_sync(PDO $pdo,array $w): ?bool
                 $newOutcome=!isset($logged[$outcomeKey]) && $updateAttempt && (($updateAttempt['state']==='verified' && $updateAttempt['verified_at']!==null)
                     || ($updateAttempt['state']==='failed' && $r['terminal_at']!==null));
             }
-            $refusalKey='cpu_refusal:'.$r['automation_run_id'];
-            $refusalReason=null;
-            if ($r['rule_key']==='cpu' && !isset($logged[$refusalKey])) {
-                // Capture of the delivered prestate can finish after the monitoring outcome was logged.
-                $failed=tenant_query($pdo,"SELECT * FROM westy_repair_attempts WHERE tenant_id=? AND workflow_id=? AND automation_run_id=? AND state='failed'",
+            $refusalKey=$r['rule_key'].'_refusal:'.$r['automation_run_id'];
+            $refusalSentence=null;
+            $helperAttempt=null;
+            if (isset(MP_DEVICE_WIDE_HELPERS[$r['rule_key']])) {
+                $helperAttempt=tenant_query($pdo,'SELECT * FROM westy_repair_attempts WHERE tenant_id=? AND workflow_id=? AND automation_run_id=?',
                     [$tid,$w['id'],$r['automation_run_id']])->fetch(PDO::FETCH_ASSOC);
-                if ($failed) $refusalSentence=westy_repair_helper_failure_sentence('cpu',$failed,$refusalReason);
+                if ($helperAttempt && $helperAttempt['state']==='failed') {
+                    $noAction=westy_repair_no_action($pdo,$w,$helperAttempt);
+                    if ($noAction!==null) {
+                        $newOutcome=false;
+                        if (!isset($logged[$refusalKey])) $refusalSentence=westy_repair_no_action_sentence($noAction);
+                    } elseif ($r['rule_key']==='cpu' && !isset($logged[$refusalKey])) {
+                        $sentence=westy_repair_helper_failure_sentence('cpu',$helperAttempt,$refusalReason);
+                        if ($refusalReason==='not_main_cause') $refusalSentence=$sentence;
+                    }
+                } elseif ($newOutcome && $helperAttempt && $r['outcome_state']==='failed'
+                    && westy_repair_no_action_pending($pdo,$w,$helperAttempt)) {
+                    $newOutcome=false;
+                }
+                if ($r['outcome_state']==='healed' && (!$helperAttempt || ($helperAttempt['verified_at']===null && $helperAttempt['state']!=='failed')))
+                    $newOutcome=false;
             }
-            if (isset($logged[$attemptKey]) && !$newOutcome && $refusalReason!=='not_main_cause') continue;
+            if (isset($logged[$attemptKey]) && !$newOutcome && $refusalSentence===null) continue;
             $actor=empty($r['ai_staff_id'])?['system'=>true]:['ai_staff_id'=>(int)$r['ai_staff_id']];
             $refs=['job'=>empty($r['job_id'])?null:(int)$r['job_id'],'repair_execution'=>empty($r['generation'])?null:(int)$r['generation']];
-            if ($refusalReason==='not_main_cause') {
+            if ($refusalSentence!==null) {
                 $steps[]=[gmdate('Y-m-d H:i:s'),$refusalKey,'finding',$refusalSentence,
-                    $actor+['recipe_rule'=>'cpu','evidence_ref'=>$refs,'evidence_sha256'=>$failed['prestate_sha256']]];
+                    $actor+['recipe_rule'=>$r['rule_key'],'evidence_ref'=>$refs,'evidence_sha256'=>$helperAttempt['prestate_sha256']]];
             }
             if (!isset($logged[$attemptKey])) $steps[]=[$r['created_at'],$attemptKey,'action','Reviewed repair attempt recorded.',
                 $actor+['recipe_rule'=>$r['rule_key'],'evidence_ref'=>$refs,'evidence_sha256'=>$r['script_sha256']]];
             if ($newOutcome) {
                 $healed=$r['outcome_state']==='healed';
                 $outcomeAt=$r['terminal_at'];
-                if ($healed && isset(MP_DEVICE_WIDE_HELPERS[$r['rule_key']])) {
-                    // A whole-computer alert can clear before its sustained observation window ends.
-                    $attempt=tenant_query($pdo,'SELECT state,verified_at FROM westy_repair_attempts
-                        WHERE tenant_id=? AND workflow_id=? AND automation_run_id=?',[$tid,$w['id'],$r['automation_run_id']])->fetch(PDO::FETCH_ASSOC);
-                    if (!$attempt || ($attempt['verified_at']===null && $attempt['state']!=='failed')) continue;
-                    $healed=$attempt['verified_at']!==null;
-                    $outcomeAt=$attempt['verified_at']??$outcomeAt;
+                if ($healed && $helperAttempt) {
+                    $healed=$helperAttempt['verified_at']!==null;
+                    if ($healed) $outcomeAt=$helperAttempt['verified_at'];
                 }
                 if ($updateAttempt) {
                     $healed=$updateAttempt['state']==='verified' && $updateAttempt['verified_at']!==null;
@@ -527,6 +537,7 @@ function westy_case_log_sync(PDO $pdo,array $w): ?bool
                     WHERE s.tenant_id=? AND s.workflow_key=? AND s.agent_id=? AND p.id=? AND j.id=?',
                     [$w['alert_id'],$tid,$w['id'],$w['agent_id'],$opts['evidence_ref']['probe'],$opts['evidence_ref']['job']])->fetch(PDO::FETCH_ASSOC);
                 if (!$probe) return false;
+                $summary=$probe['hypothesis'].' '.($probe['result_excerpt']??$probe['output']);
                 if ((westy_repair_recipe($probe['rule_key']??'')['value_kind']??null)==='service_startable') {
                     $parsed=westy_case_check_parse('update_service',$probe['rule_key'],$probe['output']);
                     $summary=$parsed['state']==='captured'?'Reviewed service check. '.$parsed['json']:'The service check returned no usable evidence.';
@@ -539,7 +550,13 @@ function westy_case_log_sync(PDO $pdo,array $w): ?bool
                         $sentences=westy_update_service_output($digest,'',(string)$probe['output']);
                         if ($sentences!=='') $summary.=' '.$sentences;
                     }
-                } else $summary=$probe['hypothesis'].' '.($probe['result_excerpt']??$probe['output']);
+                } elseif ($probe['rule_key']==='eventlog_error_count:System') {
+                    require_once __DIR__.'/westy_case_verdict.php';
+                    if (westy_case_eventlog_probe_owned($pdo,(int)$w['agent_id'],(int)$w['session_id'],$opts['evidence_ref']['probe'])) {
+                        $parsed=westy_case_check_parse('eventlog_services',$probe['rule_key'],$probe['output']);
+                        $summary=$parsed['state']==='captured'?'MP-CHECK-V1 '.$parsed['json']:westy_case_verdict_sentence('unreadable','eventlog_services');
+                    }
+                }
                 $opts['evidence_sha256']=hash('sha256',(string)$probe['output']);
             }
             $entry=westy_case_log_step($pdo,$w['id'],$key,$kind,$summary,$opts+['occurred_at'=>$at],fromSync:true);
