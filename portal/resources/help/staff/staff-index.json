@@ -1,7 +1,7 @@
 {
   "format": "8west-help-index-v1",
   "index": "staff",
-  "version": "0.3.0",
+  "version": "0.4.4",
   "articles": [
     {
       "id": "mp-find-computer",
@@ -165,11 +165,13 @@
         "Another computer",
         "Many computers",
         "Copy setup link",
-        "Computers connected with this link"
+        "Computers connected with this link",
+        "Install results"
       ],
       "related": [
         "mp-setup-links",
-        "mp-clients"
+        "mp-clients",
+        "mp-install-results"
       ],
       "anchor": "add-computer",
       "audience_label": "Technician or Administrator",
@@ -177,8 +179,8 @@
       "order": 30,
       "legacy_guide": false,
       "last_verified": {
-        "date": "2026-11-23",
-        "commit": "e7b5adedfd25c0cbdd13fc10403d571682f8ebe4"
+        "date": "2026-12-01",
+        "commit": "fc6ec8d24f7db62aef1a5c8584a143168bcd1c4c"
       },
       "body": {
         "format": "blocks",
@@ -203,13 +205,83 @@
           },
           {
             "type": "paragraph",
-            "text": "**If you need help.** If you don’t see **macOS** or **Linux**, 8 West IT may need to turn it on. If a Windows installer is over four hours old, download a fresh copy from the active link. If setup shows an error, give the message to 8 West IT support."
+            "text": "**If you need help.** If you don’t see **macOS** or **Linux**, 8 West IT may need to turn it on. If a Windows installer is over four hours old, download a fresh copy from the active link. If a Windows setup shows an error or stops, the result also shows on **Install results**. Give the message or stage to 8 West IT support."
           }
         ]
       },
       "approval": {
         "approved_by": "opus-5.5",
-        "verdict": "Every step, role gate and switch rule checked against Milepost e7b5aded; all ui_labels verbatim; glossary words; server switches point to 8 West IT."
+        "verdict": "Rechecked against Milepost fc6ec8d2: steps unchanged; new Install results pointer and ui_label verbatim from deploy.php and install_report.php."
+      }
+    },
+    {
+      "id": "mp-install-results",
+      "app": "milepost",
+      "audience": [
+        "technician",
+        "msp_admin"
+      ],
+      "title": "Check Windows install results",
+      "summary": "See how far Windows agent installs got each day, spot failures by stage, and find out which computers came online.",
+      "keywords": [
+        "downloads",
+        "attempts",
+        "failed",
+        "exit code",
+        "security software",
+        "setup"
+      ],
+      "ui_labels": [
+        "Install results",
+        "Time period",
+        "Show failed attempts only",
+        "By day",
+        "Where it stopped",
+        "Downloaded, not started"
+      ],
+      "related": [
+        "mp-add-computer",
+        "mp-setup-links"
+      ],
+      "anchor": "install-results",
+      "audience_label": "Technician or Administrator",
+      "application": "Milepost",
+      "order": 35,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-12-01",
+        "commit": "fc6ec8d24f7db62aef1a5c8584a143168bcd1c4c"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Use **Install results** to see how far Windows installs got and where any attempt stopped. Both a technician and an administrator can open this page. Only an administrator can reopen another person’s setup link from **Setup links** or turn a link back on if you need a fresh download."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Use Milepost search to open **Install results**. You can also open it from **Add a computer** on the **Connect computer** step by expanding **Technical details** and choosing **Install results**.",
+              "Choose a **Time period** of **Last 7 days**, **Last 14 days**, **Last 30 days**, or **Last 90 days**. Tick **Show failed attempts only** if you only want failures, then choose **Apply**.",
+              "Check the totals at the top and read a day’s row under **By day**. Each row shows the day’s **Downloads**, how many **Started**, how many **Got instructions**, how many reached **Installer downloaded** (confirmed every file arrived), how many **Installed**, how many **Failed**, and how many **New Windows computers** came online.",
+              "Scroll to **Attempts** to inspect recent runs, up to the latest 100 matching attempts. Read **Client**, **Result**, **Where it stopped**, **Exit code**, **Total time**, **Download speed**, **Security software**, and **Windows build**.",
+              "If **Result** says **Downloaded, not started**, the installer never got far enough to report back. Someone did not open it, declined the Windows prompt, or security software stopped it before it ran. If it says **Stopped**, setup started but ended before sending a final result."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** You see the totals for your chosen period, a **By day** row for each day with activity (newest first), and each matching attempt’s outcome (**Installed**, **Installed, restart needed**, **Installed, check-in not confirmed**, **Failed**, **Stopped**, or **Downloaded, not started**). If no Windows installer has been downloaded in that period, Milepost tells you results will appear after the next download."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If an install fails at a stage, try a fresh download from an active setup link. A technician can reuse the link they just made or make a new link; only an administrator can reopen an earlier link under **Setup links** or turn a link back on. If the fresh download fails again, send the stage shown under **Where it stopped** and any **Exit code** to 8 West IT support."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Checked against Milepost fc6ec8d2: page access, filters, columns, results, empty state and Technical details link; ui_labels verbatim; no retired words."
       }
     },
     {
