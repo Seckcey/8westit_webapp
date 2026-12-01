@@ -139,6 +139,16 @@ foreach (['America/Los_Angeles'=>['2026-01-01','2026-01-02 07:59:59','2026-01-02
 }
 $sparse = mp_if_summarize([$midnightRows[0]],['2026-01-05 10:00:00'],false);
 check(array_keys($sparse['days'])===['2026-01-05','2026-01-01'] && mp_if_summarize([],[],false)['days']===[],'no zero days between activities or in an empty report');
+
+$yearBoundary = new DateTimeImmutable('2027-01-01 00:30:00 UTC');
+$losAngeles = $yearBoundary->setTimezone(new DateTimeZone('America/Los_Angeles'));
+$tokyo = $yearBoundary->setTimezone(new DateTimeZone('Asia/Tokyo'));
+$yearDays = mp_if_summarize([], ['2026-12-01 12:00:00', '2027-01-01 00:00:00'], false, $tokyo->getTimezone())['days'];
+check(array_keys($yearDays) === ['2027-01-01', '2026-12-01'], 'days stay keyed and ordered by ISO date across New Year');
+check(mp_if_day_label('2026-12-01', $losAngeles) === 'Tue, Dec 1', 'omit the current local year in Los Angeles');
+check(mp_if_day_label('2026-12-01', $tokyo) === 'Tue, Dec 1, 2026', 'include the prior year once Tokyo reaches January');
+check(mp_if_day_label('2027-01-01', $tokyo) === 'Fri, Jan 1', 'omit the new local year in Tokyo');
+
 foreach ([800=>'0.8 s',2600=>'2.6 s',52000=>'52 s',60000=>'1 min',172000=>'2 min 52 s'] as $ms=>$words) {
     check(mp_if_duration($ms)===$words && mp_if_duration($ms,true)==='at least '.$words,'elapsed time and stopped lower bound: '.$words);
 }

@@ -19,8 +19,8 @@ $preferences = is_array($_SESSION['suite_preferences'] ?? null) ? $_SESSION['sui
 $zone = mp_display_time_zone($preferences);
 $clock24 = ($preferences['time_format'] ?? 'locale') === '24h'
     || (($preferences['time_format'] ?? 'locale') === 'locale' && ($preferences['locale'] ?? '') === 'en-GB');
-$now = time();
-try { $report = mp_if_report(db(),$tenant,$days,$failed,new DateTimeZone($zone)); }
+$now = new DateTimeImmutable('now', new DateTimeZone($zone));
+try { $report = mp_if_report(db(),$tenant,$days,$failed,$now->getTimezone()); }
 catch (PDOException) { $report = null; http_response_code(503); }
 layout_header('Install results',$user);
 ?>
@@ -46,7 +46,8 @@ layout_header('Install results',$user);
       <?php $columns = ['downloads'=>'Downloads','started'=>'Started','instructions'=>'Got instructions','downloaded'=>'Installer downloaded',
           'installed'=>'Installed','failed'=>'Failed','windows'=>'New Windows computers']; ?>
       <th scope="col">Day</th><?php foreach ($columns as $label): ?><th scope="col"><?= e($label) ?></th><?php endforeach; ?>
-    </tr></thead><tbody><?php foreach ($report['days'] as $day=>$counts): ?><tr><th scope="row"><?= e($day) ?></th>
+    </tr></thead><tbody><?php foreach ($report['days'] as $day=>$counts): ?><tr>
+      <th scope="row"><time datetime="<?= e($day) ?>"><?= e(mp_if_day_label($day, $now)) ?></time></th>
       <?php foreach ($columns as $key=>$label): ?><td><?= e((string)$counts[$key]) ?></td><?php endforeach; ?>
     </tr><?php endforeach; ?></tbody></table>
     <p class="muted small">“Installer downloaded” counts attempts where the computer confirmed it received every file.</p>
@@ -58,7 +59,7 @@ layout_header('Install results',$user);
       <?php foreach (['Downloaded at','Client','Result','Where it stopped','Exit code','Total time','Download speed','Security software','Windows build'] as $label): ?>
         <th scope="col"><?= e($label) ?></th><?php endforeach; ?>
     </tr></thead><tbody><?php foreach ($report['attempts'] as $a): ?>
-      <?php $when = mp_audit_when($a['download'] ?? '',$zone,$now,$clock24); ?>
+      <?php $when = mp_audit_when($a['download'] ?? '',$zone,$now->getTimestamp(),$clock24); ?>
       <tr>
         <td data-label="Downloaded at"><?php if ($when['iso'] !== ''): ?><time datetime="<?= e($when['iso']) ?>" title="<?= e($when['utc']) ?> UTC"><?= e($when['label']) ?></time><?php else: ?><?= e($when['label']) ?><?php endif; ?></td>
         <td data-label="Client"><?= e($a['client']) ?></td><td data-label="Result"><?= e($a['result']) ?></td>

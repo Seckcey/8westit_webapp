@@ -67,7 +67,8 @@ test('gallery finished setup must show the disabled setup page with no creation 
 test('gallery keeps affected screenshots and fails unexpected renders after writing evidence', () => {
   const source = fs.readFileSync(path.join(REPO_ROOT, 'portal/tests/screens_gallery.mjs'), 'utf8');
   const skipped = source.slice(source.indexOf('const SKIP ='), source.indexOf('const NEEDS ='));
-  for (const route of ['network_map_edit.php','network_topology.php','setup.php','setup_status.php']) assert.ok(!skipped.includes(route), route);
+  for (const route of ['network_map_edit.php','network_topology.php','setup.php','setup_status.php','install_report.php']) assert.ok(!skipped.includes(route), route);
+  assert.ok(/'installer_stage\.php':\s*'[^']+'/.test(skipped), 'the POST-only installer stage endpoint needs a gallery skip reason');
   assert.match(source, /state: 'add-client-more-options', query: 'add=1&onboarding=1', sso: 'house-admin'/);
   assert.match(source, /'network_topology\.php': \[\{ state: 'default', query: 'id=30' \}\]/);
   assert.match(source, /entry\.expected_refusal = await galleryRouteContracts/);

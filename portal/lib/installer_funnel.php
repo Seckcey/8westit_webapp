@@ -277,6 +277,13 @@ function mp_if_local_day(string $utc, DateTimeZone $zone): string
     return (new DateTimeImmutable($utc.' UTC'))->setTimezone($zone)->format('Y-m-d');
 }
 
+function mp_if_day_label(string $day, DateTimeImmutable $localNow): string
+{
+    $date = new DateTimeImmutable($day, $localNow->getTimezone());
+    $format = $date->format('Y') === $localNow->format('Y') ? 'D, M j' : 'D, M j, Y';
+    return $date->format($format);
+}
+
 /** Fold the chronological events for one download. Count each milestone once per local day. */
 function mp_if_add_attempt(array &$report, array $events, bool $failedOnly, DateTimeZone $zone): void
 {
