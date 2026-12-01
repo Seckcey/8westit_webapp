@@ -7,6 +7,7 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Runtime.InteropServices;
+using System.Security.Authentication;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
@@ -20,7 +21,7 @@ namespace EightWest.Agent
         private static readonly HttpClient Client = new HttpClient(new HttpClientHandler
         {
             AllowAutoRedirect = false, AutomaticDecompression = DecompressionMethods.None, UseCookies = false,
-            SslProtocols = System.Security.Authentication.SslProtocols.Tls12
+            SslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13
         }) { Timeout = TimeSpan.FromSeconds(120) };
         internal readonly int Status;
         internal readonly long Length;
@@ -89,7 +90,8 @@ namespace EightWest.Agent
             this.compiled = compiled ?? (pin => ModulePins.Current.Any(own => own.Name == pin.Name && own.SameContent(pin)));
         }
 
-        internal void Ensure(ModulePin pin, Func<long, ModuleResponse> request, Action<string, int> progress, Func<bool> stopped)
+        internal bool Ensure(ModulePin pin, Func<long, ModuleResponse> request, Action<string, int> progress, Func<bool> stopped,
+            bool allowDownload = true)
         {
             string path = pin.StorePath(store.Install), part = path + ".part";
             try
@@ -103,7 +105,7 @@ namespace EightWest.Agent
                             using (var existing = ModuleImage.OpenVerified(path, pin.Size, pin.Sha256))
                             {
                                 bool quarantined = IsQuarantined(existing.Stream);
-                                if (compiled(pin) != quarantined) return;
+                                if (compiled(pin) != quarantined) return true;
                             }
                             // Activation of inert prefetched data needs a fresh write-denying
                             // verification. Never change execute access through a hard link.
@@ -115,20 +117,20 @@ namespace EightWest.Agent
                                     var acl = existing.GetAccessControl(); acl.RemoveAccessRuleSpecific(NoExecute);
                                     existing.SetAccessControl(acl);
                                 }
-                                return;
+                                return true;
                             }
                         }
                         catch (InvalidDataException error)
                         {
                             store.RemoveEntry(path);
-                            throw new ModuleFailure(error.Message);
+                            throw new ModuleFailure(error);
                         }
                         store.RemoveEntry(path);
                     }
                     var bundled = pin.BundledPath(store.Install);
                     if (compiled(pin) && File.Exists(bundled))
                     {
-                        progress("adopting", 0);
+                        if (allowDownload) progress("adopting", 0);
                         ModuleImage source = null;
                         try
                         {
@@ -152,17 +154,18 @@ namespace EightWest.Agent
                                     }
                                     catch { store.RemoveEntry(path); throw; }
                                     if (File.Exists(part)) store.RemoveEntry(part);
-                                    return;
+                                    return true;
                                 }
                                 RequireSpace(pin.Size);
                                 if (File.Exists(part)) store.RemoveEntry(part);
                                 using (store.Open(pin, false))
                                 using (var output = NewPart(part))
                                     WriteAndPromote(pin, output, source.Stream.Read, path, progress, stopped, false);
-                                return;
+                                return true;
                             }
                         }
                     }
+                    if (!allowDownload) return false;
                     long offset = File.Exists(part) ? new FileInfo(part).Length : 0;
                     if (offset >= pin.Size) throw new ModuleFailure("range");
                     RequireSpace(pin.Size - offset);
@@ -196,6 +199,7 @@ namespace EightWest.Agent
                             if (offset == 0) output.SetLength(0);
                             output.Position = offset;
                             WriteAndPromote(pin, output, response.Read, path, progress, stopped, true);
+                            return true;
                         }
                     }
                 }
@@ -258,7 +262,7 @@ namespace EightWest.Agent
             progress("verifying", 100);
             output.Flush(true);
             try { ModuleImage.VerifyStream(output, pin.Size, pin.Sha256); }
-            catch (InvalidDataException e) { throw new ModuleFailure(e.Message); }
+            catch (InvalidDataException e) { throw network ? new ModuleFailure(e.Message) : new ModuleFailure(e); }
             using (store.Open(pin, false))
             {
                 RenameHeld(output.SafeFileHandle, path);

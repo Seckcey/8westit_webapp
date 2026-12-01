@@ -37,7 +37,6 @@ namespace EightWest.Agent
         private readonly ModuleTransfer transfer;
         private readonly Func<ModulePin, long, ModuleResponse> request;
         private readonly Func<bool> rustBusy;
-        private readonly Func<EventWaitHandle> listen;
         private readonly Func<DateTime> now;
         private readonly WaitHandle stop;
         private readonly AutoResetEvent wake = new AutoResetEvent(false);
@@ -54,11 +53,10 @@ namespace EightWest.Agent
         internal static object[] Absent() => ModulePins.Current.Select(p => ModuleStatus.For(p).Wire()).ToArray();
 
         internal ModuleFetcher(AgentState state, ModuleStore store, Func<ModulePin, long, ModuleResponse> request,
-            Func<bool> rustBusy, WaitHandle stop, Func<DateTime> now = null, Func<EventWaitHandle> listen = null)
+            Func<bool> rustBusy, WaitHandle stop, Func<DateTime> now = null)
         {
             this.state = state; this.store = store; this.request = request; this.rustBusy = rustBusy;
             this.stop = stop; this.now = now ?? (() => DateTime.UtcNow); transfer = new ModuleTransfer(store);
-            this.listen = listen ?? ModuleStore.ListenForRejection;
             pending = RestorePending(state.PendingModules);
             foreach (var pin in Wanted())
             {
@@ -168,7 +166,7 @@ namespace EightWest.Agent
                 if (blocked && r.State == "blocked" && r.Error == error.Message && r.NextTicks == 0) return false;
                 r.State = blocked ? "blocked" : "failed"; r.Error = error.Message; r.Percent = 0;
                 if (blocked) r.NextTicks = 0;
-                else
+                else if (!error.LocalDamage)
                 {
                     bool slow = error.Message == "size_mismatch" || error.Message == "hash_mismatch";
                     if (slow) r.IntegrityFailures = Math.Min(r.IntegrityFailures, 29) + 1;
@@ -192,31 +190,20 @@ namespace EightWest.Agent
         }
         private void Run()
         {
-            EventWaitHandle companion = null;
             try
             {
                 ModulePin[] initial; int initialRevision;
                 lock (gate) { initial = Wanted(); initialRevision = generation; }
                 try { Cleanup(initial); cleanedGeneration = initialRevision; } catch { /* Recheck each protected store before use. */ }
                 finally { cleaned.TrySetResult(true); }
-                companion = listen();
                 bool due = false;
-                var nextHint = DateTime.MinValue;
                 while (!Stopped())
                 {
                     try
                     {
                         DateTime? first; lock (gate) first = healthy;
                         if (!due && first.HasValue) due = StartDue(first.Value, now(), !rustBusy());
-                        if (due)
-                        {
-                            if (companion != null && now() >= nextHint && companion.WaitOne(0))
-                            {
-                                lock (gate) rejected = true;
-                                nextHint = now().AddMinutes(1);
-                            }
-                            Cycle();
-                        }
+                        if (due) Cycle();
                         Persist();
                     }
                     catch { RecordWorkerFailure(); }
@@ -227,7 +214,6 @@ namespace EightWest.Agent
             finally
             {
                 cleaned.TrySetResult(true);
-                companion?.Dispose();
                 lock (gate) { foreach (var lease in leases.Values) lease.Dispose(); leases.Clear(); }
             }
         }
@@ -256,11 +242,13 @@ namespace EightWest.Agent
                 try
                 {
                     if (drop && pin == ModulePins.Execution) RecheckRejected(pin);
-                    bool delayed;
+                    bool delayed, integrityDelay;
                     lock (gate)
                     {
                         if (generation != revision) return;
-                        delayed = rows.First(r => r.Matches(pin)).NextTicks > now().Ticks;
+                        var row = rows.First(r => r.Matches(pin));
+                        delayed = row.NextTicks > now().Ticks;
+                        integrityDelay = row.Error == "hash_mismatch" || row.Error == "size_mismatch";
                     }
                     if (delayed)
                     {
@@ -269,13 +257,14 @@ namespace EightWest.Agent
                         try { using (store.Open(pin, false)) { } }
                         catch (FileNotFoundException) { }
                         catch (DirectoryNotFoundException) { }
-                        continue;
+                        if (!integrityDelay || !(File.Exists(pin.StorePath(store.Install)) ||
+                            (ModulePins.Current.Contains(pin) && File.Exists(pin.BundledPath(store.Install))))) continue;
                     }
                     bool held; lock (gate) held = leases.ContainsKey(Id(pin));
                     if (!held)
                     {
-                        transfer.Ensure(pin, off => request(pin, off), (phase, pct) => Progress(pin, phase, pct),
-                            () => Stopped() || Volatile.Read(ref generation) != revision);
+                        if (!transfer.Ensure(pin, off => request(pin, off), (phase, pct) => Progress(pin, phase, pct),
+                            () => Stopped() || Volatile.Read(ref generation) != revision, allowDownload: !delayed)) continue;
                     }
                     using (store.Open(pin, false))
                     {
@@ -315,7 +304,7 @@ namespace EightWest.Agent
                 catch (InvalidDataException error)
                 {
                     store.RemoveEntry(path);
-                    throw new ModuleFailure(error.Message);
+                    throw new ModuleFailure(error);
                 }
             }
         }

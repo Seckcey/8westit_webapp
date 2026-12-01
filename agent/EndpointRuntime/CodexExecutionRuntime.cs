@@ -274,12 +274,29 @@ namespace EightWest.Endpoint
     internal sealed class EndpointRuntimeProcess : IDisposable
     {
         private Process process;
+        private readonly object imageGate = new object();
+        private IDisposable retainedImage;
         public StreamWriter StandardInput { get; private set; }
         public StreamReader StandardOutput { get; private set; }
         public StreamReader StandardError { get; private set; }
         public bool HasExited => process.HasExited;
+        internal int Id => process.Id;
         public void Kill() => process.Kill();
-        public bool WaitForExit(int milliseconds) => process.WaitForExit(milliseconds);
+        public bool WaitForExit(int milliseconds)
+        {
+            if (!process.WaitForExit(milliseconds)) return false;
+            ReleaseImage();
+            return true;
+        }
+
+        private void ReleaseImage()
+        {
+            lock (imageGate)
+            {
+                retainedImage?.Dispose();
+                retainedImage = null;
+            }
+        }
 
         internal void RetainUntilExit(IDisposable lease)
         {
@@ -289,14 +306,15 @@ namespace EightWest.Endpoint
             try
             {
                 _ = observer.Handle;
+                lock (imageGate) retainedImage = lease;
                 observer.Exited += (sender, args) =>
                 {
-                    try { lease.Dispose(); }
+                    try { ReleaseImage(); }
                     finally { observer.Dispose(); }
                 };
                 observer.EnableRaisingEvents = true;
             }
-            catch { observer.Dispose(); throw; }
+            catch { lock (imageGate) retainedImage = null; observer.Dispose(); throw; }
         }
 
         public static EndpointRuntimeProcess Start(ProcessStartInfo start, EndpointProcessJob job)

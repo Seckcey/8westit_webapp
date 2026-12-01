@@ -123,7 +123,32 @@ namespace EightWest.Agent.Tests
                 check(store.Resolve(pin, bundle) == bundle, "partial files cannot be selected");
                 File.Move(leaf + ".part", leaf);
                 check(store.Resolve(pin, bundle) == leaf, "resolver selects only the final store name");
-                File.Delete(leaf); File.Delete(bundle); bundleDir.Delete();
+                string neighbor = Path.Combine(Path.GetDirectoryName(leaf), "unexpected.txt");
+                File.WriteAllText(neighbor, "inert sibling");
+                try
+                {
+                    Expect("store_content", () => store.CheckLaunch(pin, leaf), check);
+                    check(store.Resolve(pin, bundle) == bundle, "an unsafe store with a final file resolves to the bundled runtime");
+                    store.CheckLaunch(pin, bundle);
+                }
+                finally { File.Delete(neighbor); }
+                var deny = new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.WorldSid, null),
+                    FileSystemRights.ExecuteFile, AccessControlType.Deny);
+                var fileAcl = File.GetAccessControl(leaf);
+                fileAcl.AddAccessRule(deny); File.SetAccessControl(leaf, fileAcl);
+                check(store.Resolve(pin, bundle) == bundle, "an execute-denied store file resolves to the bundled runtime");
+                Expect("store_acl", () => store.CheckLaunch(pin, leaf), check);
+                File.Delete(leaf);
+                SetUsersModify(bundleDir, true);
+                try
+                {
+                    Expect("store_acl", () => store.CheckBundled(pin), check);
+                    check(store.Resolve(pin, bundle) == bundle, "a bundle that cannot be adopted is still selected without a store file");
+                    store.CheckLaunch(pin, bundle);
+                    check(true, "the bundled launch leaves image verification to the runtime lock");
+                }
+                finally { SetUsersModify(bundleDir, false); }
+                File.Delete(bundle); bundleDir.Delete();
                 string stray = Path.Combine(Path.GetDirectoryName(leaf), "version.dll");
                 File.WriteAllText(stray, "inert text");
                 Expect("store_content", () => { using (store.Open(pin, false)) { } }, check);
@@ -203,7 +228,38 @@ namespace EightWest.Agent.Tests
             {
                 using (var stop = new ManualResetEvent(false))
                 {
+                    var own = ModulePins.Execution;
+                    var damaged = own.StorePath(store.Install);
+                    foreach (bool reportFromPeer in new[] { true, false })
+                    {
+                        using (store.Open(own, true)) File.WriteAllText(damaged, "damaged local cache");
+                        var local = new AgentState();
+                        int requests = 0;
+                        var repair = new ModuleFetcher(local, store, (p,n) => {
+                            if (p == own) requests++;
+                            throw new ModuleFailure("not_published");
+                        }, () => false, stop, () => clock);
+                        if (reportFromPeer) repair.BadImage(damaged);
+                        repair.Cycle();
+                        var failed = local.ModuleStates.Single(r => r.Name == own.Name);
+                        check(!File.Exists(damaged) && failed.Error == "size_mismatch" && failed.IntegrityFailures == 0
+                            && failed.NextTicks <= clock.Ticks, "discarding a damaged store file leaves local recovery due immediately");
+                        repair.Cycle();
+                        check(requests == 1, "the next cycle can repair a damaged store without advancing the clock");
+                    }
                     int calls = 0;
+                    var badDownload = new AgentState();
+                    var online = new ModuleFetcher(badDownload, store, (p,n) =>
+                        new ModuleResponse(200, 1, null, null, null, new MemoryStream(new byte[1])),
+                        () => false, stop, () => clock);
+                    online.Cycle();
+                    var afterRestart = new ModuleFetcher(AgentState.Load(), store, (p,n) => {
+                        calls++; throw new ModuleFailure("network");
+                    }, () => false, stop, () => clock);
+                    afterRestart.Cycle();
+                    check(calls == 0 && badDownload.ModuleStates.All(r => r.Error == "size_mismatch"
+                        && r.NextTicks == clock.AddHours(1).Ticks && r.IntegrityFailures == 1),
+                        "an invalid download length retains its one-hour network deadline across restart");
                     ModuleResponse Request(ModulePin p, long offset) { calls++; throw new InvalidOperationException("inert failure"); }
                     var state = new AgentState();
                     var fetcher = new ModuleFetcher(state, store, Request, () => false, stop, () => clock);
@@ -245,7 +301,7 @@ namespace EightWest.Agent.Tests
                     var next = Plan("7.8.9");
                     var replacement = Plan("7.8.10");
                     var active = new ModuleFetcher(AgentState.Load(), store, (p,n) =>
-                        new ModuleResponse(200, data.Length, null, null, null, new MemoryStream(data)), () => false, stop, () => clock, () => null);
+                        new ModuleResponse(200, data.Length, null, null, null, new MemoryStream(data)), () => false, stop, () => clock);
                     active.SetPending(next);
                     active.Start();
                     try
@@ -419,10 +475,13 @@ namespace EightWest.Agent.Tests
                 }
                 finally { SetUsersModify(dir, false); Reset(); }
                 var bundled = pin.BundledPath(store.Install);
+                check(!xfer.Ensure(pin, off => throw new Exception("backoff made a request"), (s,p) => { },
+                    () => false, allowDownload: false), "no local image during download backoff leaves the transfer waiting");
                 Directory.CreateDirectory(Path.GetDirectoryName(bundled)); File.WriteAllBytes(bundled, content);
                 try
                 {
-                    Fetch(offset => throw new Exception("adoption made a request"));
+                    check(xfer.Ensure(pin, off => throw new Exception("adoption made a request"), (s,p) => { },
+                        () => false, allowDownload: false), "a verified bundle can be adopted during download backoff");
                     using (var a = File.OpenRead(bundled)) using (var b = File.OpenRead(path))
                         check(ModuleImage.SameFile(a.SafeFileHandle, b.SafeFileHandle), "adoption uses the verified hard link");
                     Reset();

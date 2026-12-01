@@ -45,13 +45,22 @@ jobs:
           wix extension add -g WixToolset.Util.wixext/5.0.2
           if ($LASTEXITCODE) { throw 'WiX extension installation failed.' }
           ./agent/installer/tests/Invoke-ModuleFetcherProductTest.ps1
-      - name: Save module evidence
+      - name: Print the redacted module evidence
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: windows-module-product
-          path: ${{ runner.temp }}/milepost-module-evidence/
-          if-no-files-found: warn
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'milepost-module-evidence'
+          Write-Host '::group::Redacted heartbeat ledger and controlled service log'
+          try {
+            $ledger = Join-Path $dir 'events.jsonl'
+            if (Test-Path -LiteralPath $ledger) {
+              Get-Content -LiteralPath $ledger | Where-Object { $_ -match '^\{"kind":\s*"heartbeat",' } | ForEach-Object { Write-Host "heartbeat | $_" }
+            } else { Write-Host 'No heartbeat ledger was recorded.' }
+            $log = Join-Path $dir 'agent.log'
+            if (Test-Path -LiteralPath $log) {
+              Get-Content -LiteralPath $log -Tail 300 | ForEach-Object { Write-Host "service | $_" }
+            } else { Write-Host 'No verified service log was available.' }
+          } finally { Write-Host '::endgroup::' }
   agent-windows:
     name: Windows agent build + assertion harness
     runs-on: windows-2022

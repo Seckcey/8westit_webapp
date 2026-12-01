@@ -24,3 +24,15 @@ for (const [prefix, manifest] of [['Execution', 'EndpointRuntime'], ['ComputerUs
 test('a failed first heartbeat cannot start the module fetcher', () => {
   assert.match(read('EightWestAgent/Worker.cs'), /var pending = RunCoreHeartbeatPhase\(\);\s*QueueRustDeskProvisioningIfDue\(\);\s*if \(_coreHealthy\) _modules\?\.CoreHealthy/);
 });
+
+test('module HTTPS permits exactly TLS 1.2 and 1.3', () => {
+  const assignment = read('EightWestAgent/ModuleTransfer.cs').match(/SslProtocols\s*=\s*([^}\n]+(?:\n\s*\|[^}\n]+)?)/);
+  assert.ok(assignment);
+  assert.deepEqual(assignment[1].trim().split(/\s*\|\s*/).map(name => name.split('.').pop()).sort(), ['Tls12', 'Tls13']);
+});
+
+test('module rejection stays within the service process', () => {
+  for (const file of ['EndpointRuntime/ModuleStore.cs', 'EightWestAgent/ModuleFetcher.cs', 'WestyDesktop/CompanionContext.cs'])
+    assert.ok(!/ListenForRejection|ReportExecutionRejection|ExecutionModule\.Recheck/.test(read(file)), file);
+  assert.ok(read('EightWestAgent/Worker.cs').includes('_endpointTerminal.RejectedImage = _modules.BadImage'));
+});

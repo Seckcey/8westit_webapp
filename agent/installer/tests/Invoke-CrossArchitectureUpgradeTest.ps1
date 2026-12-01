@@ -202,16 +202,18 @@ function Invoke-MsiInstall {
     param(
         [Parameter(Mandatory)][string]$Path,
         [string]$EnrollKey = '',
-        [string]$Portal = ''
+        [string]$Portal = '',
+        [switch]$RequireNoRestart
     )
     $arguments = '/i "' + $Path + '" /qn /norestart'
     if (-not [string]::IsNullOrEmpty($EnrollKey)) { $arguments += ' ENROLLKEY=' + $EnrollKey }
     if (-not [string]::IsNullOrEmpty($Portal)) { $arguments += ' PORTAL=' + $Portal }
     $process = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') `
         -ArgumentList $arguments -Wait -PassThru -WindowStyle Hidden
-    if ($process.ExitCode -notin @(0, 3010)) {
+    if ($process.ExitCode -notin @(0, 3010) -or ($RequireNoRestart -and $process.ExitCode -ne 0)) {
         throw "Windows Installer install failed with exit code $($process.ExitCode)."
     }
+    if ($RequireNoRestart) { Write-Host 'Major upgrade installer exit code 0 (no restart required).' }
 }
 
 function Invoke-MsiInstallExpectingFailure {
@@ -462,6 +464,7 @@ if (-not $AllowLocal -and $env:GITHUB_ACTIONS -ne 'true') {
 
 $repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..\..')).Path
 $productWxs = Join-Path $repoRoot 'agent\installer\Product.wxs'
+. (Join-Path $PSScriptRoot 'ModuleFileEvidence.ps1')
 $legacyWxs = Join-Path $PSScriptRoot 'Legacy1210X86.wxs'
 $legacyProject = Join-Path $PSScriptRoot 'LegacyServiceFixture.csproj'
 $rollbackSeam = Join-Path $PSScriptRoot 'New-ForcedRollbackProduct.ps1'
@@ -1121,24 +1124,67 @@ try {
     $null = Wait-EightWestServiceRunning
     Assert-InstalledPayload -Path $newExe -Source (Join-Path $agentBin 'EightWestAgent.exe') -ExpectedVersion $msiVersion
     & $verifyIdentity
-    $pin = Get-Content -Raw -LiteralPath (Join-Path $repoRoot 'agent/EndpointRuntime/runtime.json') | ConvertFrom-Json
-    $storeVersion = Join-Path $newInstallDir ('modules\execution\' + $pin.release)
-    [void][IO.Directory]::CreateDirectory($storeVersion)
-    $receipt = Join-Path $storeVersion ($pin.filename + '.part')
-    [IO.File]::WriteAllText($receipt, 'persist across nested uninstall')
+    # The replacement fixture omits exactly the two executable components. This
+    # forces Windows Installer to remove their old names even with identical pins.
+    $replacementWxs = Join-Path $testRoot 'Product.WithoutModuleExecutables.wxs'
+    $source = [xml](Get-Content -Raw -LiteralPath $productWxs)
+    $ns = [Xml.XmlNamespaceManager]::new($source.NameTable)
+    $ns.AddNamespace('w', $source.DocumentElement.NamespaceURI)
+    foreach ($componentId in @('cmpCodexRuntime','cmpCuaRuntime')) {
+        $components = $source.SelectNodes("//w:Component[@Id='$componentId']", $ns)
+        if ($components.Count -ne 1) { throw "Expected exactly one $componentId component in the replacement source." }
+        [void]$components[0].ParentNode.RemoveChild($components[0])
+    }
+    $source.Save($replacementWxs)
     $replacement = Join-Path $packageDir 's2-major-replacement.msi'
-    & $wix.Source build -arch x64 $productWxs -ext WixToolset.Util.wixext -d BundleRustDesk=1 `
-        -d "AgentVersion=$msiVersion" -d "WestyBin=$westyBin" -d "RuntimeBin=$runtimeBin" -d "CuaBin=$cuaBin" -b $newBind -o $replacement
+    # The earlier retained-source repair intentionally deleted new-bind.
+    $replacementBind = [IO.Directory]::CreateDirectory((Join-Path $testRoot 'replacement-bind')).FullName
+    foreach ($name in @('EightWestAgent.exe','SharpSnmpLib.dll')) {
+        Copy-Item -LiteralPath (Join-Path $agentBin $name) -Destination $replacementBind
+    }
+    Copy-Item -LiteralPath $legacyExe -Destination (Join-Path $replacementBind 'rustdesk-setup.exe')
+    & $wix.Source build -arch x64 $replacementWxs -ext WixToolset.Util.wixext -d BundleRustDesk=1 `
+        -d "AgentVersion=$msiVersion" -d "WestyBin=$westyBin" -d "RuntimeBin=$runtimeBin" -d "CuaBin=$cuaBin" -b $replacementBind -o $replacement
     if ($LASTEXITCODE) { throw 'Replacement N MSI build failed.' }
     $replacementCode = Get-MsiProperty -Path $replacement -Name 'ProductCode'
     if ($replacementCode -eq $newProductCode) { throw 'Replacement is not a major upgrade.' }
-    Invoke-MsiInstall -Path $replacement
-    $null = Wait-EightWestServiceRunning
-    if ([IO.File]::ReadAllText($receipt) -cne 'persist across nested uninstall') { throw 'Major upgrade removed the module store.' }
-    & $verifyIdentity
+    $links = @()
+    $leases = @()
+    try {
+        foreach ($module in @(
+            @{ Name='execution'; Manifest='EndpointRuntime'; Bundle='Runtime' },
+            @{ Name='computer_use'; Manifest='CuaRuntime'; Bundle='Cua' }
+        )) {
+            $pin = Get-Content -Raw -LiteralPath (Join-Path $repoRoot "agent/$($module.Manifest)/runtime.json") | ConvertFrom-Json
+            $directory = Join-Path $newInstallDir "modules\$($module.Name)\$($pin.release)"
+            [void][IO.Directory]::CreateDirectory($directory)
+            $stored = Join-Path $directory $pin.filename
+            $bundled = Join-Path $newInstallDir "$($module.Bundle)\$($pin.filename)"
+            if (!(Test-Path -LiteralPath $stored)) { New-Item -ItemType HardLink -Path $stored -Target $bundled | Out-Null }
+            $id = Get-ModuleFileIdentity $bundled
+            if ((Get-ModuleFileIdentity $stored) -ine $id) { throw "Expected a populated hard-linked $($module.Name) store before upgrade." }
+            $links += @{ Stored=$stored; Bundled=$bundled; Id=$id; Pin=$pin }
+            # Hold the same read-only sharing mode as the service, including while
+            # SCM stops the old service and MSI removes its bundled components.
+            $leases += [IO.File]::Open($stored, 'Open', 'Read', 'Read')
+        }
+        $receipt = $links[0].Stored + '.part'
+        [IO.File]::WriteAllText($receipt, 'persist across nested uninstall')
+        Invoke-MsiInstall -Path $replacement -RequireNoRestart
+        $null = Wait-EightWestServiceRunning
+        if ([IO.File]::ReadAllText($receipt) -cne 'persist across nested uninstall') { throw 'Major upgrade removed the partial in the module store.' }
+        foreach ($link in $links) {
+            if ((Test-Path -LiteralPath $link.Bundled) -or (Get-ModuleFileIdentity $link.Stored) -ine $link.Id -or
+                (Get-Item -LiteralPath $link.Stored).Length -ne $link.Pin.size -or
+                (Get-FileHash -LiteralPath $link.Stored -Algorithm SHA256).Hash.ToLowerInvariant() -cne $link.Pin.sha256) {
+                throw 'MSI did not remove the old bundled name and preserve the verified hard-linked store file.'
+            }
+        }
+        & $verifyIdentity
+    } finally { foreach ($lease in $leases) { $lease.Dispose() } }
     Invoke-MsiProductAction -Action Uninstall -ProductCode $replacementCode
     if (Test-Path -LiteralPath $newInstallDir) { throw 'Standalone N uninstall left a populated store or install tree.' }
-    Write-Host 'PASS: bundled 1.27.0 rollback and upgrade preserve identity; nested removal retains the store and uninstall removes it.'
+    Write-Host 'PASS: 1.27.0 rollback and upgrade preserved identity. MSI removed the old bundled names without a restart, preserved both verified file IDs, and removed the store on uninstall.'
 }
 finally {
     foreach ($productCode in @($replacementCode, $s2PredecessorCode, $newProductCode, $rollbackProductCode, $legacyProductCode, $predecessorProductCode) | Where-Object {

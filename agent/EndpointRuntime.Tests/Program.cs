@@ -831,11 +831,23 @@ internal static class Program
         }
         if (args.Length == 2 && args[0] == "--module-image")
         {
+            var pin = ModulePins.Execution;
+            var store = new ModuleStore(Directory.GetParent(Path.GetDirectoryName(TerminalPeer.InstalledRuntime)).FullName);
+            var expected = Path.GetFullPath(args[1]);
+            string selected = null;
             var home = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "milepost-image-" + Guid.NewGuid().ToString("N")));
             try
             {
-                using (var runtime = await CodexExecutionRuntime.Start(args[1], home.FullName, CancellationToken.None))
-                    Check(Guid.TryParse(runtime.SessionId, out _), "store image returned the pinned executor identity");
+                using (var peer = new TerminalPeer(() => selected = store.Resolve(pin, TerminalPeer.InstalledRuntime), home.FullName,
+                    (operation, body, cancel) => Task.FromResult(new TerminalReply { State = operation == "terminal_poll" ? "idle" : "unexpected" }),
+                    checkLaunch: path => store.CheckLaunch(pin, path)))
+                {
+                    Check(await peer.RunOnce(null, null, CancellationToken.None) == "idle"
+                        && string.Equals(selected, expected, StringComparison.OrdinalIgnoreCase), "terminal peer verified and polled with the expected image");
+                    store.CheckLaunch(pin, selected);
+                    using (var runtime = await CodexExecutionRuntime.Start(selected, home.FullName, CancellationToken.None))
+                        Check(Guid.TryParse(runtime.SessionId, out _), "pinned executor initialized from " + selected);
+                }
             }
             finally
             {

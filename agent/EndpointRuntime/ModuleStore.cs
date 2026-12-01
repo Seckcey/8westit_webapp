@@ -4,7 +4,6 @@ using System.IO;
 using System.Linq;
 using System.Security.AccessControl;
 using System.Security.Principal;
-using System.Threading;
 using Microsoft.Win32.SafeHandles;
 
 namespace EightWest.Endpoint
@@ -12,8 +11,10 @@ namespace EightWest.Endpoint
     internal sealed class ModuleFailure : IOException
     {
         internal readonly int RetryAfter;
+        internal readonly bool LocalDamage;
         internal ModuleFailure(string slug, int retryAfter = 0) : base(slug) { RetryAfter = retryAfter; }
         internal ModuleFailure(string slug, Exception cause) : base(slug, cause) { }
+        internal ModuleFailure(InvalidDataException localDamage) : base(localDamage.Message, localDamage) { LocalDamage = true; }
     }
 
     internal sealed class ModuleDirectories : IDisposable
@@ -28,7 +29,6 @@ namespace EightWest.Endpoint
 
     internal sealed class ModuleStore
     {
-        private const string RecheckEvent = @"Global\8WestIT.Milepost.ExecutionModule.Recheck";
         internal readonly string Install, Root;
         private readonly string vendor, fixtureOwner;
         private const uint Mutation = (uint)(FileSystemRights.Write | FileSystemRights.Delete |
@@ -44,39 +44,6 @@ namespace EightWest.Endpoint
         internal static bool MachineOwner(string sid) => string.Equals(sid, "S-1-5-18", StringComparison.OrdinalIgnoreCase)
             || string.Equals(sid, "S-1-5-32-544", StringComparison.OrdinalIgnoreCase)
             || string.Equals(sid, "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464", StringComparison.OrdinalIgnoreCase);
-        // This one-bit local hint carries no path, data, identity or command. The
-        // service independently verifies the fixed file before taking any action.
-        internal static EventWaitHandle ListenForRejection()
-        {
-            EventWaitHandle signal = null;
-            try
-            {
-                var security = new EventWaitHandleSecurity();
-                foreach (var principal in new[] { WellKnownSidType.LocalSystemSid, WellKnownSidType.BuiltinAdministratorsSid })
-                    security.AddAccessRule(new EventWaitHandleAccessRule(new SecurityIdentifier(principal, null),
-                        EventWaitHandleRights.FullControl, AccessControlType.Allow));
-                security.AddAccessRule(new EventWaitHandleAccessRule(new SecurityIdentifier(WellKnownSidType.InteractiveSid, null),
-                    EventWaitHandleRights.Modify, AccessControlType.Allow));
-                signal = new EventWaitHandle(false, EventResetMode.AutoReset, RecheckEvent, out _, security);
-                if (MachineOwner(signal.GetAccessControl().GetOwner(typeof(SecurityIdentifier)).Value)) return signal;
-            }
-            catch (UnauthorizedAccessException) { }
-            catch (IOException) { }
-            catch (WaitHandleCannotBeOpenedException) { }
-            signal?.Dispose();
-            return null;
-        }
-        internal void ReportExecutionRejection(string path)
-        {
-            if (!string.Equals(path, ModulePins.Execution.StorePath(Install), StringComparison.OrdinalIgnoreCase)) return;
-            try
-            {
-                using (var signal = EventWaitHandle.OpenExisting(RecheckEvent, EventWaitHandleRights.Modify)) signal.Set();
-            }
-            catch (WaitHandleCannotBeOpenedException) { }
-            catch (UnauthorizedAccessException) { }
-            catch (IOException) { }
-        }
         private bool Trusted(SecurityIdentifier sid) => sid != null && (MachineOwner(sid.Value) || sid.Value == fixtureOwner);
         private void CheckSecurity(FileSystemSecurity acl)
         {
@@ -161,12 +128,14 @@ namespace EightWest.Endpoint
         internal string Resolve(ModulePin own, string bundled)
         {
             var path = own.StorePath(Install);
-            if (File.Exists(path))
+            try
             {
-                using (Open(own, false))
-                    if (!IsQuarantined(File.GetAccessControl(path, AccessControlSections.Access))) return path;
+                if (File.Exists(path)) { CheckLaunch(own, path); return path; }
             }
-            if (File.Exists(bundled)) CheckLaunch(own, bundled);
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            catch (System.Security.SecurityException) { }
+            // The runtime lock handles the bundled image, including the existing missing-file path.
             return bundled;
         }
         internal static bool IsQuarantined(FileSecurity acl) =>
@@ -175,7 +144,7 @@ namespace EightWest.Endpoint
                 && (r.FileSystemRights & FileSystemRights.ExecuteFile) != 0);
         internal void CheckLaunch(ModulePin pin, string path)
         {
-            if (string.Equals(path, pin.BundledPath(Install), StringComparison.OrdinalIgnoreCase)) { CheckBundled(pin); return; }
+            if (string.Equals(path, pin.BundledPath(Install), StringComparison.OrdinalIgnoreCase)) return;
             if (!string.Equals(path, pin.StorePath(Install), StringComparison.OrdinalIgnoreCase)) throw new ModuleFailure("store_acl");
             using (Open(pin, false))
                 if (IsQuarantined(File.GetAccessControl(path, AccessControlSections.Access))) throw new ModuleFailure("store_acl");
@@ -183,8 +152,13 @@ namespace EightWest.Endpoint
         internal void CheckBundled(ModulePin pin)
         {
             var path = pin.BundledPath(Install);
-            using (HoldPath(Path.GetDirectoryName(path), false))
-                CheckSecurity(File.GetAccessControl(path, AccessControlSections.Access | AccessControlSections.Owner));
+            try
+            {
+                using (HoldPath(Path.GetDirectoryName(path), false))
+                    CheckSecurity(File.GetAccessControl(path, AccessControlSections.Access | AccessControlSections.Owner));
+            }
+            catch (UnauthorizedAccessException e) { throw new ModuleFailure("store_acl", e); }
+            catch (System.Security.SecurityException e) { throw new ModuleFailure("store_acl", e); }
         }
 
         // Only fixed pin paths and direct children enumerated beneath held directories enter here.

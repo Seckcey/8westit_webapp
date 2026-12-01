@@ -22,17 +22,29 @@ internal static class CuaMcpCases
         var install = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "8 West IT", "Agent");
         var store = new ModuleStore(install);
         var pin = ModulePins.ComputerUse;
-        if (!string.Equals(Path.GetFullPath(expected), pin.StorePath(install), StringComparison.OrdinalIgnoreCase)
-            || store.Resolve(pin, pin.BundledPath(install)) != pin.StorePath(install)) return 1;
+        var info = CuaMcpClient.StartInfo(store);
+        Check(string.Equals(info.FileName, Path.GetFullPath(expected), StringComparison.OrdinalIgnoreCase),
+            "Cua resolved the expected installed image");
+        var bundleDir = Path.Combine(install, pin.BundledDirectory);
+        Check(info.WorkingDirectory == (Directory.Exists(bundleDir) ? bundleDir : install), "Cua uses the expected installed working folder");
         using (var client = CuaMcpClient.Start(new DesktopGrant(), store))
+        using (var running = Process.GetProcessById(client.ProcessId))
         using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
         {
+            Console.WriteLine("Cua probe root PID " + client.ProcessId);
+            _ = running.Handle;
+            Check(string.Equals(running.MainModule.FileName, Path.GetFullPath(expected), StringComparison.OrdinalIgnoreCase),
+                "the live driver process uses the resolved installed image");
             // Only negotiate MCP and read the tool catalog. This test never opens
             // a desktop session and never invokes a driver tool.
             await client.DiscoverTools(deadline.Token);
             try { using (File.Open(expected, FileMode.Open, FileAccess.Write, FileShare.ReadWrite)) { } return 1; }
-            catch (IOException error) when ((error.HResult & 0xffff) == 32) { return 0; }
+            catch (IOException error) when ((error.HResult & 0xffff) == 32) { }
+            client.Dispose();
+            Check(running.WaitForExit(0), "the observed driver PID has exited when its client returns from disposal");
         }
+        Console.WriteLine("PASS Cua MCP discovery, image lock and driver exit: " + expected + " (cwd " + info.WorkingDirectory + ")");
+        return 0;
     }
     private sealed class SignalOnDispose : IDisposable
     {
@@ -40,14 +52,23 @@ internal static class CuaMcpCases
         internal SignalOnDispose(ManualResetEventSlim signal) { this.signal = signal; }
         public void Dispose() => signal.Set();
     }
+    private sealed class HeldRelease : IDisposable
+    {
+        private readonly FileStream image;
+        internal readonly ManualResetEventSlim Entered = new ManualResetEventSlim();
+        internal readonly ManualResetEventSlim Finish = new ManualResetEventSlim();
+        internal HeldRelease(FileStream image) { this.image = image; }
+        public void Dispose() { Entered.Set(); Finish.Wait(); image.Dispose(); }
+    }
     private static void Check(bool value, string label) { assertions++; if (!value) throw new Exception(label); }
     private static CuaCommand Command(string name, string value = "") => new CuaCommand {
         permissions = new CuaPermissions { browser = true, desktop = true, launch = true },
         method = "tools/call", params_json = Json.Serialize(new { name, arguments = new { session = "foreign", value } }) };
-    private static CuaMcpClient Start(out EndpointRuntimeProcess child)
+    private static CuaMcpClient Start(out EndpointRuntimeProcess child, string image = null)
     {
-        child = EndpointRuntimeProcess.StartRoot(new ProcessStartInfo(Assembly.GetExecutingAssembly().Location, "--fake-cua") {
-            WorkingDirectory = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location)
+        image = image ?? Assembly.GetExecutingAssembly().Location;
+        child = EndpointRuntimeProcess.StartRoot(new ProcessStartInfo(image, "--fake-cua") {
+            WorkingDirectory = Path.GetDirectoryName(image)
         });
         return CuaMcpClient.ForTest(child, "owned-fixture");
     }
@@ -56,6 +77,16 @@ internal static class CuaMcpCases
         // Reproduce .NET Framework's redirected-stdin preamble on hosted UTF-8
         // consoles. Production must not change this process-global setting.
         Console.InputEncoding = new UTF8Encoding(true);
+        var fixture = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "milepost-cua-cwd-" + Guid.NewGuid().ToString("N")));
+        try
+        {
+            var store = new ModuleStore(fixture.FullName);
+            Check(CuaMcpClient.StartInfo(store).WorkingDirectory == fixture.FullName, "Cua uses the install folder when its bundled folder is missing");
+            var bundle = fixture.CreateSubdirectory(ModulePins.ComputerUse.BundledDirectory);
+            try { Check(CuaMcpClient.StartInfo(store).WorkingDirectory == bundle.FullName, "Cua keeps its bundled working folder when present"); }
+            finally { bundle.Delete(); }
+        }
+        finally { fixture.Delete(); }
         var native = new CuaPermissions { browser = false, desktop = true, launch = true };
         CuaMcpClient.EnforcePreferences("click", new Dictionary<string, object> { ["pid"] = Process.GetCurrentProcess().Id }, native);
         Check(true, "browser Deny preserves an exact native process target");
@@ -68,6 +99,24 @@ internal static class CuaMcpCases
         }
         CuaMcpClient.EnforcePreferences("get_browser_state", new Dictionary<string, object>(), new CuaPermissions { browser = true, desktop = false });
         Check(true, "desktop Deny preserves browser-only observation");
+        var image = Path.Combine(Path.GetTempPath(), "milepost-cua-exit-" + Guid.NewGuid().ToString("N") + ".exe");
+        File.Copy(Assembly.GetExecutingAssembly().Location, image);
+        using (var disposingClient = Start(out var disposingChild, image))
+        using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
+        {
+            await disposingClient.DiscoverTools(deadline.Token);
+            var held = new HeldRelease(File.OpenRead(image));
+            disposingChild.RetainUntilExit(held);
+            var disposal = Task.Run(() => disposingClient.Dispose());
+            try
+            {
+                Check(held.Entered.Wait(5000), "disposing the client ends its owned driver");
+                Check(!disposal.Wait(100), "client disposal waits until the exited driver's image lease is released");
+            }
+            finally { held.Finish.Set(); await disposal; }
+        }
+        File.Delete(image);
+        Check(!File.Exists(image), "the probe image can be deleted on the first attempt after client disposal");
         using (var client = Start(out var child))
         {
             var released = new System.Threading.ManualResetEventSlim();

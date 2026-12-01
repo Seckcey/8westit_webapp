@@ -32,9 +32,11 @@ namespace EightWest.Desktop
         private long sequence;
         private int inFlight;
         private int aborted;
+        private bool disposed;
         private Task<bool> ending;
         private readonly object lifecycle = new object();
         internal bool Alive { get { try { return !stopped.IsCancellationRequested && !process.HasExited; } catch (InvalidOperationException) { return false; } } }
+        internal int ProcessId => process.Id;
         internal static string InstalledPath => Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "Cua", "cua-driver.exe"));
 
         internal static void VerifyBinary(string path)
@@ -53,18 +55,25 @@ namespace EightWest.Desktop
             var install = Directory.GetParent(Path.GetDirectoryName(InstalledPath)).FullName;
             return Start(grant, new ModuleStore(install));
         }
-        internal static CuaMcpClient Start(DesktopGrant grant, ModuleStore store)
+        internal static ProcessStartInfo StartInfo(ModuleStore store)
         {
             var bundled = ModulePins.ComputerUse.BundledPath(store.Install);
             var path = store.Resolve(ModulePins.ComputerUse, bundled);
             // StartRoot owns hidden-process flags and byte-exact stdio pipes.
+            var bundleDirectory = Path.GetDirectoryName(bundled);
             var info = new ProcessStartInfo(path, "mcp --direct --grant existing-profile") {
-                WorkingDirectory = Path.GetDirectoryName(bundled)
+                WorkingDirectory = Directory.Exists(bundleDirectory) ? bundleDirectory : store.Install
             };
             // Keep existing upstream managed/user policy. The explicit direct
             // flag isolates process ownership; the unqualified envelope extension
             // is excluded because Westy uses the standard MCP wire contract.
             info.EnvironmentVariables.Remove("CUA_DRIVER_MCP_ENVELOPES");
+            return info;
+        }
+        internal static CuaMcpClient Start(DesktopGrant grant, ModuleStore store)
+        {
+            var info = StartInfo(store);
+            var path = info.FileName;
             IDisposable lease = LockBinary(path);
             EndpointRuntimeProcess child = null;
             try
@@ -250,6 +259,19 @@ namespace EightWest.Desktop
             try { await Task.Run(() => process.WaitForExit(1000)).ConfigureAwait(false); } catch { }
             Abort(); return clean;
         }
-        public void Dispose() { Abort(); process.Dispose(); }
+        public void Dispose()
+        {
+            lock (lifecycle)
+            {
+                if (disposed) return;
+                disposed = true;
+                try
+                {
+                    Abort();
+                    if (!process.WaitForExit(5000)) throw new IOException("cua_driver_exit_timeout");
+                }
+                finally { process.Dispose(); }
+            }
+        }
     }
 }
