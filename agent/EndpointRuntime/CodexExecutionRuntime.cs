@@ -19,9 +19,9 @@ namespace EightWest.Endpoint
     // No method accepts a model/provider key, Codex login, plugin or remote endpoint.
     public sealed class CodexExecutionRuntime : IDisposable
     {
-        public const string Release = "0.160.1";
-        public const string ExecutableSha256 = "9e7c59c05cc1ce5677b1f94e835b2ac038ca3be14504e78d558eacdb0ea3f55d";
-        public const string BuildIdentity = "sha256:07de09877567c1c1e3a1dd490a32530d4d34e3366dad44a0223650aa439e9605";
+        public const string Release = ModulePins.ExecutionVersion;
+        public const string ExecutableSha256 = ModulePins.ExecutionSha256;
+        public const string BuildIdentity = ModulePins.ExecutionBuildIdentity;
         // The pinned executor releases ConPTY ownership through this API. Older
         // Windows keeps the output pipe alive after exit, so TTY cannot truthfully
         // reach Closed there. Pipes and file RPCs do not require this capability.
@@ -244,40 +244,7 @@ namespace EightWest.Endpoint
         // The held handles prevent image writes/replacement and parent redirection.
         // Presence can reuse this lease without repeatedly hashing the large runtime.
         public static IDisposable LockVerifiedImage(string path)
-        {
-            var lease = new ImageLease();
-            try
-            {
-            path = Path.GetFullPath(path);
-            var directories = new Stack<string>();
-            for (var directory = Directory.GetParent(path); directory != null; directory = directory.Parent) directories.Push(directory.FullName);
-            while (directories.Count > 0)
-            {
-                var directory = directories.Pop();
-                var handle = CreateFile(directory, 0, 3, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
-                if (handle.IsInvalid) { handle.Dispose(); throw new IOException("runtime_directory_unavailable"); }
-                lease.Handles.Add(handle);
-                if (!GetFileInformationByHandle(handle, out var info) || (info.Attributes & 0x400) != 0) throw new IOException("runtime_reparse_path");
-            }
-            var image = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-            lease.Handles.Add(image);
-            if (!GetFileInformationByHandle(image.SafeFileHandle, out var fileInfo) || (fileInfo.Attributes & 0x400) != 0) throw new IOException("runtime_reparse_image");
-            using (var hash = SHA256.Create())
-                if (BitConverter.ToString(hash.ComputeHash(image)).Replace("-", "").ToLowerInvariant() != ExecutableSha256)
-                    throw new InvalidOperationException("runtime_digest_mismatch");
-            return lease;
-            }
-            catch { lease.Dispose(); throw; }
-        }
-        private sealed class ImageLease : IDisposable
-        {
-            internal readonly List<IDisposable> Handles = new List<IDisposable>();
-            public void Dispose()
-            {
-                foreach (var handle in Handles.AsEnumerable().Reverse()) handle.Dispose();
-                Handles.Clear();
-            }
-        }
+            => ModuleImage.OpenVerified(path, null, ExecutableSha256, codex: true);
         private static Dictionary<string, object> Object(Dictionary<string, object> value, string key)
         { return value.TryGetValue(key, out var child) && child is Dictionary<string, object> result ? result : throw new InvalidOperationException("runtime_protocol"); }
         private static string Text(Dictionary<string, object> value, string key)
@@ -298,10 +265,7 @@ namespace EightWest.Endpoint
                 process?.Dispose();
             }
         }
-        [StructLayout(LayoutKind.Sequential)] private struct FileInformation
-        { public uint Attributes; public System.Runtime.InteropServices.ComTypes.FILETIME Creation, Access, Write; public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow; }
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern SafeFileHandle CreateFile(string path, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
-        [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileInformation information);
+
     }
 
     // .NET Framework Process.Start eagerly emits Console.InputEncoding's preamble
@@ -316,6 +280,24 @@ namespace EightWest.Endpoint
         public bool HasExited => process.HasExited;
         public void Kill() => process.Kill();
         public bool WaitForExit(int milliseconds) => process.WaitForExit(milliseconds);
+
+        internal void RetainUntilExit(IDisposable lease)
+        {
+            // The observer owns a separate process handle. Closing stdin or disposing the
+            // stdio wrapper cannot release an image that is still running.
+            var observer = Process.GetProcessById(process.Id);
+            try
+            {
+                _ = observer.Handle;
+                observer.Exited += (sender, args) =>
+                {
+                    try { lease.Dispose(); }
+                    finally { observer.Dispose(); }
+                };
+                observer.EnableRaisingEvents = true;
+            }
+            catch { observer.Dispose(); throw; }
+        }
 
         public static EndpointRuntimeProcess Start(ProcessStartInfo start, EndpointProcessJob job)
         {

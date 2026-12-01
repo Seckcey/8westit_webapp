@@ -51,7 +51,7 @@ namespace EightWest.Agent
                     return v.Major + "." + v.Minor + "." + (v.Build < 0 ? 0 : v.Build);
             }
             catch { /* fall through to the literal */ }
-            return "1.27.0";
+            return "1.28.0";
         }
 
         private readonly ManualResetEvent _stop = new ManualResetEvent(false);
@@ -160,6 +160,7 @@ namespace EightWest.Agent
         private Dictionary<string, object> _pendingUpdate;
         private DesktopPairingBroker _desktopPairing;
         private EndpointTerminalWorker _endpointTerminal;
+        private ModuleFetcher _modules;
 
         public void Start()
         {
@@ -168,6 +169,7 @@ namespace EightWest.Agent
 
         public void Stop()
         {
+            _modules?.Stop();
             try { _endpointTerminal?.Dispose(); } catch { }
             try { _desktopPairing?.Dispose(); } catch { }
             try { _stop.Set(); }
@@ -319,9 +321,20 @@ namespace EightWest.Agent
 
                     try
                     {
+                        _modules?.Stop();
+                        var modules = new ModuleFetcher(_state, new EightWest.Endpoint.ModuleStore(AppDomain.CurrentDomain.BaseDirectory),
+                            (pin, offset) => ModuleResponse.Request(_cfg.PortalUrl, _state.AuthToken, pin, offset),
+                            () => { lock (_rustManagerGate) return _rustSetupBusy; }, _stop);
+                        _state.ActiveModuleFetcher = _modules = modules;
+                        modules.Start();
+                    }
+                    catch { _state.ActiveModuleFetcher = _modules = null; }
+                    try
+                    {
                         _endpointTerminal?.Dispose();
                         _endpointTerminal = new EndpointTerminalWorker(() => _api);
-                        _endpointTerminal.Start();
+                        if (_modules != null) _endpointTerminal.RejectedImage = _modules.BadImage;
+                        _endpointTerminal.Start(_modules?.StartupCleanup);
                     }
                     catch { _endpointTerminal = null; }
 
@@ -817,6 +830,8 @@ namespace EightWest.Agent
                 try
                 {
                     var pending = RunCoreHeartbeatPhase();
+                    QueueRustDeskProvisioningIfDue();
+                    if (_coreHealthy) _modules?.CoreHealthy(RuntimeUtcNow());
                     portalContact = true;
                     if (pending > 0) DrainJobs();
 
@@ -878,9 +893,6 @@ namespace EightWest.Agent
                     // on the collector background thread and remains independently lease-fenced.
                     if (_snmpCollectorEnabled) SnmpCollector.MaybeStart();
 
-                    // Install + configure RustDesk in the background with persisted bounded
-                    // backoff until it is ready (first run validates + silently installs it).
-                    QueueRustDeskProvisioningIfDue();
                 }
                 catch (ApiException aex) when (aex.StatusCode == 401)
                 {
@@ -992,6 +1004,7 @@ namespace EightWest.Agent
             // The portal advertises the "update" directive on heartbeat too. Overwrite each
             // cycle (null when absent), so a no-update heartbeat clears any prior directive.
             _pendingUpdate = resp.ContainsKey("update") ? resp["update"] as Dictionary<string, object> : null;
+            if (!WindowsPackageUpdate.Core(_pendingUpdate)) _modules?.SetPending(Array.Empty<EightWest.Endpoint.ModulePin>());
 
             // Phase 3: a "patch" directive present => patch management is enabled; the agent runs
             // Windows Update scans on its own timer. Absent (feature off / old portal) => no scans.
@@ -1223,6 +1236,7 @@ namespace EightWest.Agent
             "sensor_rw_canary",
             "sensor_usb_storage",
             "bitdefender_install",
+            "modules_v1",
         };
 
         /// <summary>terminal_v2_capable always requests bootstrap key delivery. terminal_v2 is
@@ -1263,6 +1277,7 @@ namespace EightWest.Agent
                 ["rustdesk_status"] = rustFields["rustdesk_status"],
                 // The key label and capability must describe the same heartbeat-state snapshot.
                 ["capabilities"] = BuildAdvertisedCapabilities(terminalCredentials),
+                ["modules"] = _modules?.Heartbeat() ?? ModuleFetcher.Absent(),
                 ["terminal_key_id"] = TerminalManager.TerminalKeyId(terminalCredentials.KeyHex),
                 // Phase 6.1c (D5, ruled Option B): the MEASURED isolation state — the badge reads
                 // this, never job history. Always sent by capable agents; the portal writes it

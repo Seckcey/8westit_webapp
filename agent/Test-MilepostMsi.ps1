@@ -187,6 +187,24 @@ function Test-MilepostMsi {
             'InstallInitialize','CloseCompanionBeforeMaintenance','InstallExecute','RemoveExistingProducts',
             'ProcessComponents','StopServices','DeleteServices','RemoveFiles','InstallFiles','InstallFinalize')
         $previousSequence = -1
+        $uninstallOnly = 'REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE'
+        $propertyAction = 'SetMpModuleStorePath'
+        $removeAction = 'Wix4RemoveFoldersEx_X64'
+        if (-not $sequenceByName.ContainsKey($propertyAction) -or -not $sequenceByName.ContainsKey($removeAction) -or
+            $sequenceByName[$propertyAction].Values[1] -cne $uninstallOnly -or
+            [int]$sequenceByName[$propertyAction].Values[2] -ge [int]$sequenceByName[$removeAction].Values[2] -or
+            [int]$sequenceByName[$removeAction].Values[2] -ge [int]$sequenceByName['CostInitialize'].Values[2]) {
+            throw 'REFUSED: fixed module store removal must be prepared only for uninstall, before costing.'
+        }
+        $setter = @(Get-MpMsiRows -Database $database -Query "SELECT ``Type``,``Source``,``Target`` FROM ``CustomAction`` WHERE ``Action``='SetMpModuleStorePath'")
+        if ($setter.Count -ne 1 -or [int]$setter[0].Values[0] -ne 51 -or $setter[0].Values[1] -cne 'MpModuleStorePath' -or
+            $setter[0].Values[2] -cne '[ProgramFiles64Folder]8 West IT\Agent\modules\') {
+            throw 'REFUSED: module removal needs the private property and exact Program Files path.'
+        }
+        $removals = @(Get-MpMsiRows -Database $database -Query 'SELECT * FROM `Wix4RemoveFolderEx`')
+        if ($removals.Count -ne 1 -or $removals[0].Values[1] -cne 'cmpAgentExe' -or
+            $removals[0].Values[2] -cne 'MpModuleStorePath' -or [int]$removals[0].Values[3] -ne 2 -or
+            $removals[0].Values[4] -cne $uninstallOnly) { throw 'REFUSED: expected exactly one uninstall-only module store row.' }
         foreach ($action in $orderedActions) {
             if (-not $sequenceByName.ContainsKey($action)) { throw "REFUSED: missing lifecycle sequence action $action." }
             $number = [int]$sequenceByName[$action].Values[2]

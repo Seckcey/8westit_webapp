@@ -17,6 +17,29 @@ internal static class CuaMcpCases
 {
     private static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 4000000 };
     private static int assertions;
+    internal static async Task<int> CheckInstalledImage(string expected)
+    {
+        var install = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "8 West IT", "Agent");
+        var store = new ModuleStore(install);
+        var pin = ModulePins.ComputerUse;
+        if (!string.Equals(Path.GetFullPath(expected), pin.StorePath(install), StringComparison.OrdinalIgnoreCase)
+            || store.Resolve(pin, pin.BundledPath(install)) != pin.StorePath(install)) return 1;
+        using (var client = CuaMcpClient.Start(new DesktopGrant(), store))
+        using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
+        {
+            // Only negotiate MCP and read the tool catalog. This test never opens
+            // a desktop session and never invokes a driver tool.
+            await client.DiscoverTools(deadline.Token);
+            try { using (File.Open(expected, FileMode.Open, FileAccess.Write, FileShare.ReadWrite)) { } return 1; }
+            catch (IOException error) when ((error.HResult & 0xffff) == 32) { return 0; }
+        }
+    }
+    private sealed class SignalOnDispose : IDisposable
+    {
+        private readonly ManualResetEventSlim signal;
+        internal SignalOnDispose(ManualResetEventSlim signal) { this.signal = signal; }
+        public void Dispose() => signal.Set();
+    }
     private static void Check(bool value, string label) { assertions++; if (!value) throw new Exception(label); }
     private static CuaCommand Command(string name, string value = "") => new CuaCommand {
         permissions = new CuaPermissions { browser = true, desktop = true, launch = true },
@@ -47,6 +70,9 @@ internal static class CuaMcpCases
         Check(true, "desktop Deny preserves browser-only observation");
         using (var client = Start(out var child))
         {
+            var released = new System.Threading.ManualResetEventSlim();
+            child.RetainUntilExit(new SignalOnDispose(released));
+            Check(!released.IsSet, "image lease is retained while the child is running");
             await client.Initialize(CancellationToken.None);
             var unicode = "Exact café — 漢字 🚀\nsecond line";
             var reply = (Dictionary<string, object>)await client.Call(Command("echo", unicode), CancellationToken.None);
@@ -61,6 +87,8 @@ internal static class CuaMcpCases
             var simultaneous = await Task.WhenAll(Enumerable.Range(0, 3).Select(i => client.Call(Command("echo", i.ToString()), CancellationToken.None)));
             Check(simultaneous.Select(r => ((Dictionary<string, object>)((Dictionary<string, object>)r)["structuredContent"])["value"]).Cast<string>().SequenceEqual(new[] { "0", "1", "2" }), "one outstanding MCP request correlates each response");
             Check(await client.End() && child.HasExited, "normal completion acknowledges end_session and closes owned process");
+            Check(released.Wait(5000), "exiting the owned process releases its image lease");
+            released.Dispose();
         }
         using (var client = Start(out var child))
         {

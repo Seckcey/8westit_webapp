@@ -40,6 +40,9 @@ namespace EightWest.Agent
         /// all exceptions. Call once per heartbeat cycle from Worker.MainLoop.
         /// </summary>
         public static void MaybeUpdate(Dictionary<string, object> directive, Config cfg, AgentState state)
+            => MaybeUpdate(directive, cfg, state, state?.ActiveModuleFetcher);
+
+        internal static void MaybeUpdate(Dictionary<string, object> directive, Config cfg, AgentState state, ModuleFetcher modules)
         {
             try
             {
@@ -93,6 +96,21 @@ namespace EightWest.Agent
                     return;
                 }
 
+                EightWest.Endpoint.ModulePin[] pendingModules = null;
+                if (WindowsPackageUpdate.Core(directive))
+                {
+                    try { pendingModules = WindowsPackageUpdate.CoreModules(directive, cfg.PortalUrl); }
+                    catch
+                    {
+                        modules?.SetPending(Array.Empty<EightWest.Endpoint.ModulePin>());
+                        state.RecordVerifyFailure(target);
+                        return;
+                    }
+                    if (modules == null) return;
+                    modules.SetPending(pendingModules);
+                    if (!modules.Ready(pendingModules)) return;
+                }
+                else modules?.SetPending(Array.Empty<EightWest.Endpoint.ModulePin>());
                 // (f) Never mid-job: non-blocking try-acquire of the shared exec gate. If a
                 // poll/RT job holds it, skip this cycle — never block a long job.
                 if (!JobRunner.ExecGate.Wait(0))
@@ -115,6 +133,7 @@ namespace EightWest.Agent
                             Log.Warn("Updater: package download or verification failed; preserving installed files and backing off.");
                             return;
                         }
+                        if (pendingModules != null && !modules.Ready(pendingModules)) return;
                         state.ResetVerifyFailure();
                         LaunchVerifiedInstaller(packageMsi, target, state);
                     }

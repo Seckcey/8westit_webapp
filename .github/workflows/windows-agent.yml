@@ -26,6 +26,32 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  module-product:
+    name: Installed Windows module fetcher
+    runs-on: windows-2022
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
+        with:
+          dotnet-version: 8.0.x
+      - name: Install WiX and exercise the installed service against loopback HTTPS
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          if ($LASTEXITCODE) { throw 'WiX installation failed.' }
+          wix extension add -g WixToolset.Util.wixext/5.0.2
+          if ($LASTEXITCODE) { throw 'WiX extension installation failed.' }
+          ./agent/installer/tests/Invoke-ModuleFetcherProductTest.ps1
+      - name: Save module evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-module-product
+          path: ${{ runner.temp }}/milepost-module-evidence/
+          if-no-files-found: warn
   agent-windows:
     name: Windows agent build + assertion harness
     runs-on: windows-2022

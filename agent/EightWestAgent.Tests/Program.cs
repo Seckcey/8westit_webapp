@@ -297,6 +297,15 @@ namespace EightWest.Agent.Tests
 
         private static int RunAll(string[] args)
         {
+            if (args.Length == 0 || (args.Length == 1 && args[0] == "--modules-only"))
+            {
+                ModuleTests.Run(Assert);
+                if (args.Length != 0)
+                {
+                    Console.WriteLine(SummaryLine(_passed, _failed, _skipped));
+                    return _failed == 0 ? 0 : 1;
+                }
+            }
             if (args.Length == 1 && args[0] == "--lan-deploy-lows-only")
             {
                 LanDeployLowTests.Run(Assert);
@@ -3057,11 +3066,11 @@ namespace EightWest.Agent.Tests
             if (discoveryV2Arguments[3] is SnmpCollector.Credential parsedDiscoveryV2Credential)
                 parsedDiscoveryV2Credential.Clear();
 
-            Assert(Worker.Version == "1.27.0", "the agent reports candidate version 1.27.0 (realtime hello v2 and one-time token rotation)");
+            Assert(Worker.Version == "1.28.0", "the agent reports candidate version 1.28.0 (module fetcher)");
 
             Console.WriteLine("== Phase 6 R3: advertised capability set (compile-time constant, version-pinned) ==");
             var caps = Worker.AdvertisedCapabilities;
-            Assert(caps.Length == 25, "exactly 25 capabilities advertised: the signed network install and the terminal v2 bootstrap both ship");
+            Assert(caps.Length == 26, "exactly 26 capabilities advertised including the module fetcher");
             Assert(caps.Contains("lan_agent_install"), "the signed network install is advertised (portal lan_deploy requirement)");
             Assert(caps.Distinct().Count() == caps.Length, "no duplicate capability keys");
             Assert(caps.All(c => c == c.ToLowerInvariant() && c.Length > 0

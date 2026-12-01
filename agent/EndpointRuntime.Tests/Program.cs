@@ -822,6 +822,29 @@ internal static class Program
 
     private static async Task Run(string[] args)
     {
+        if (args.Length == 2 && args[0] == "--reject-older-module")
+        {
+            try { using (CodexExecutionRuntime.LockVerifiedImage(args[1])) { } }
+            catch (InvalidOperationException error) when (error.Message == "runtime_digest_mismatch")
+            { Check(true, "genuine older image rejected by the compiled execution pin"); return; }
+            throw new Exception("the older runtime was accepted");
+        }
+        if (args.Length == 2 && args[0] == "--module-image")
+        {
+            var home = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "milepost-image-" + Guid.NewGuid().ToString("N")));
+            try
+            {
+                using (var runtime = await CodexExecutionRuntime.Start(args[1], home.FullName, CancellationToken.None))
+                    Check(Guid.TryParse(runtime.SessionId, out _), "store image returned the pinned executor identity");
+            }
+            finally
+            {
+                if (home.Parent.FullName != new DirectoryInfo(Path.GetTempPath()).FullName.TrimEnd(Path.DirectorySeparatorChar))
+                    throw new InvalidOperationException("unexpected runtime test directory");
+                if ((home.Attributes & FileAttributes.ReparsePoint) == 0) home.Delete(true);
+            }
+            return;
+        }
         if (args.Length == 1 && args[0] == "--junction-selftest")
         {
             JunctionSelfTest();
@@ -834,6 +857,26 @@ internal static class Program
             return;
         }
         await TerminalDeliveryTests.RunPure(Check);
+        if (args.Length == 0 || args[0] == "--diagnostics-only" || File.Exists(args[0]))
+        {
+            var file = Path.Combine(Environment.CurrentDirectory, "milepost-pause-" + Guid.NewGuid().ToString("N") + ".dat");
+            File.WriteAllText(file, "inert wrong image");
+            try
+            {
+                long tick = 0; int reports = 0;
+                using (var peer = new TerminalPeer(() => file, null, null, rejected: p => reports++, monotonic: () => tick))
+                {
+                    await peer.RunOnce(null, null, CancellationToken.None);
+                    tick += 59 * Stopwatch.Frequency;
+                    await peer.RunOnce(null, null, CancellationToken.None);
+                    Check(reports == 1, "bad image reported once and suppressed for 59 seconds");
+                    tick += Stopwatch.Frequency;
+                    await peer.RunOnce(null, null, CancellationToken.None);
+                    Check(reports == 2, "bad image reevaluated at 60 seconds");
+                }
+            }
+            finally { File.Delete(file); }
+        }
         if (args.Length == 1 && args[0] == "--delivery-only")
         {
             Console.WriteLine(checks + " delivery lifecycle assertions passed (no runtime, receipt or filesystem mutation).");
@@ -842,7 +885,7 @@ internal static class Program
         if (args.Length == 1 && args[0] == "--diagnostics-only")
         {
             await DiagnosticInitializationChecks(Path.GetTempPath());
-            Console.WriteLine(checks + " diagnostic initialization assertions passed (no runtime process or filesystem fixture).");
+            Console.WriteLine(checks + " diagnostic initialization and module retry assertions passed.");
             return;
         }
         if (args.Length == 3 && args[1] == "--storage-system")

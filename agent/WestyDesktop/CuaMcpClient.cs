@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -18,8 +17,8 @@ namespace EightWest.Desktop
     { internal CuaPreferenceRefusal() : base("tool_restriction") { } }
     internal sealed class CuaMcpClient : IDisposable
     {
-        internal const string BinarySha256 = "77f5cac754b42b6a8bae126414fc8f7487432ace93466967965188e24e9e53fb";
-        internal const long BinarySize = 35312976;
+        internal const string BinarySha256 = ModulePins.ComputerUseSha256;
+        internal const long BinarySize = ModulePins.ComputerUseSize;
         internal const int MaxResponse = 3800000;
         private readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = MaxResponse, RecursionLimit = 64 };
         private readonly SemaphoreSlim serial = new SemaphoreSlim(1, 1);
@@ -40,11 +39,9 @@ namespace EightWest.Desktop
 
         internal static void VerifyBinary(string path)
         {
-            using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
-            using (var sha = SHA256.Create())
-                if (file.Length != BinarySize || BitConverter.ToString(sha.ComputeHash(file)).Replace("-", "").ToLowerInvariant() != BinarySha256)
-                    throw new InvalidOperationException("cua_runtime_invalid");
+            using (LockBinary(path)) { }
         }
+        internal static IDisposable LockBinary(string path) => ModuleImage.OpenVerified(path, BinarySize, BinarySha256);
 
         private CuaMcpClient(EndpointRuntimeProcess process, string session)
         {
@@ -53,16 +50,40 @@ namespace EightWest.Desktop
         }
         internal static CuaMcpClient Start(DesktopGrant grant)
         {
-            VerifyBinary(InstalledPath);
+            var install = Directory.GetParent(Path.GetDirectoryName(InstalledPath)).FullName;
+            return Start(grant, new ModuleStore(install));
+        }
+        internal static CuaMcpClient Start(DesktopGrant grant, ModuleStore store)
+        {
+            var bundled = ModulePins.ComputerUse.BundledPath(store.Install);
+            var path = store.Resolve(ModulePins.ComputerUse, bundled);
             // StartRoot owns hidden-process flags and byte-exact stdio pipes.
-            var info = new ProcessStartInfo(InstalledPath, "mcp --direct --grant existing-profile") {
-                WorkingDirectory = Path.GetDirectoryName(InstalledPath)
+            var info = new ProcessStartInfo(path, "mcp --direct --grant existing-profile") {
+                WorkingDirectory = Path.GetDirectoryName(bundled)
             };
             // Keep existing upstream managed/user policy. The explicit direct
             // flag isolates process ownership; the unqualified envelope extension
             // is excluded because Westy uses the standard MCP wire contract.
             info.EnvironmentVariables.Remove("CUA_DRIVER_MCP_ENVELOPES");
-            var child = EndpointRuntimeProcess.StartRoot(info);
+            IDisposable lease = LockBinary(path);
+            EndpointRuntimeProcess child = null;
+            try
+            {
+                store.CheckLaunch(ModulePins.ComputerUse, path);
+                child = EndpointRuntimeProcess.StartRoot(info);
+                child.RetainUntilExit(lease);
+                lease = null;
+            }
+            catch
+            {
+                if (child != null)
+                {
+                    try { if (!child.HasExited) child.Kill(); }
+                    finally { child.WaitForExit(-1); child.Dispose(); }
+                }
+                throw;
+            }
+            finally { lease?.Dispose(); }
             var client = new CuaMcpClient(child, "westy-" + grant.task_id + "-" + grant.epoch);
             // Drain diagnostics without persisting screen content or typed text.
             _ = Task.Run(async () => { var buffer = new char[2048]; try { while (await child.StandardError.ReadAsync(buffer, 0, buffer.Length).ConfigureAwait(false) != 0) { } } catch (Exception) { } });
@@ -71,7 +92,7 @@ namespace EightWest.Desktop
 
         // A stream-backed entry point keeps lifecycle/wire tests off the desktop.
         internal static CuaMcpClient ForTest(EndpointRuntimeProcess child, string session) => new CuaMcpClient(child, session);
-        internal async Task Initialize(CancellationToken cancellation)
+        internal async Task DiscoverTools(CancellationToken cancellation)
         {
             var reply = await Request("initialize", new { protocolVersion = "2025-06-18", capabilities = new { },
                 clientInfo = new { name = "Westy Companion", version = "1" } }, cancellation).ConfigureAwait(false);
@@ -84,6 +105,10 @@ namespace EightWest.Desktop
                 if (tool.TryGetValue("name", out var name) && name is string && tool.TryGetValue("inputSchema", out var schema)
                     && schema is IDictionary<string, object> input && input.TryGetValue("properties", out var properties)
                     && properties is IDictionary<string, object> props && props.ContainsKey("session")) sessionTools.Add((string)name);
+        }
+        internal async Task Initialize(CancellationToken cancellation)
+        {
+            await DiscoverTools(cancellation).ConfigureAwait(false);
             var started = await Request("tools/call", new { name = "start_session", arguments = new { session } }, cancellation).ConfigureAwait(false);
             if (IsError(started)) throw new IOException("cua_session_unavailable");
         }

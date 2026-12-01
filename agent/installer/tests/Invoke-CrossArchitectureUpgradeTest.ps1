@@ -529,6 +529,8 @@ $legacyProductCode = ''
 $newProductCode = ''
 $rollbackProductCode = ''
 $predecessorProductCode = ''
+$s2PredecessorCode = ''
+$replacementCode = ''
 $cachedMsi = ''
 $firewallRuleName = 'MilepostHotfixUpgradeProof-' + [guid]::NewGuid().ToString('N')
 $firewallRuleCreated = $false
@@ -1075,9 +1077,71 @@ try {
     }
     Write-Host "PASS: installed pinned-source 1.26.3/0.1.0 upgraded to $agentVersion/$currentCompanionVersion with one product/service and exact payload hashes."
     Write-Host 'PASS: executed predecessor upgrade preserved synthetic configuration and identity; unsigned CI rebuild only, not signed-artifact acceptance.'
+
+    # Build the actual bundled 1.27.0 source. Its product deliberately has no
+    # RemoveFolderEx row, so separately exercise N's own nested removal below.
+    Invoke-MsiProductAction -Action Uninstall -ProductCode $newProductCode
+    if (Test-Path -LiteralPath $newInstallDir) { throw 'N uninstall left its installation tree.' }
+    $s2base = 'fc6ec8d24f7db62aef1a5c8584a143168bcd1c4c'
+    $s2archive = Join-Path $testRoot 's2-predecessor.zip'
+    $s2source = Join-Path $testRoot 's2-predecessor'
+    git -C $repoRoot archive --format=zip ('--output=' + $s2archive) $s2base -- agent portal/resources/endpoint-shell-policy.json
+    if ($LASTEXITCODE) { throw 'Bundled 1.27.0 source unavailable.' }
+    Expand-Archive -LiteralPath $s2archive -DestinationPath $s2source
+    foreach ($project in @('EightWestAgent','WestyDesktop')) {
+        dotnet build (Join-Path $s2source "agent/$project/$project.csproj") -c Release --nologo
+        if ($LASTEXITCODE) { throw "1.27.0 $project build failed." }
+    }
+    $s2bin = Join-Path $s2source 'agent/EightWestAgent/bin/Release/net48'
+    $s2westy = Join-Path $s2source 'agent/WestyDesktop/bin/Release/net48'
+    Copy-Item -LiteralPath $legacyExe -Destination (Join-Path $s2bin 'rustdesk-setup.exe')
+    $s2previous = Join-Path $packageDir 's2-predecessor.msi'
+    & $wix.Source build -arch x64 (Join-Path $s2source 'agent/installer/Product.wxs') -ext WixToolset.Util.wixext `
+        -d BundleRustDesk=1 -d "WestyBin=$s2westy" -d "RuntimeBin=$runtimeBin" -d "CuaBin=$cuaBin" -b $s2bin -o $s2previous
+    if ($LASTEXITCODE) { throw '1.27.0 MSI build failed.' }
+    $s2PredecessorCode = Get-MsiProperty -Path $s2previous -Name 'ProductCode'
+    Set-RegistryStrings -View ([Microsoft.Win32.RegistryView]::Registry64) -Values $predecessorConfig
+    Invoke-MsiInstall -Path $s2previous
+    $null = Wait-EightWestServiceRunning
+    $verifyIdentity = {
+        Assert-OneAutomaticRunningService -ExpectedExe $newExe
+        $saved = Read-AgentStateJson -Path $statePath
+        if ($saved.AgentUid -cne $fakeAgentUid -or $saved.AuthToken -cne $fakeAuthToken) { throw 'S2 changed enrollment identity.' }
+        foreach ($pair in $expectedCanonicalConfig) {
+            if ((Get-RegistryString -View ([Microsoft.Win32.RegistryView]::Registry64) -Name $pair[0]) -cne $pair[1]) {
+                throw 'S2 changed the canonical device configuration.'
+            }
+        }
+    }
+    Invoke-MsiInstallExpectingFailure -Path $rollbackMsi -LogPath (Join-Path $testRoot 's2-rollback.log') -SensitiveValues @($fakeEnrollKey,$fakeAuthToken)
+    $null = Wait-EightWestServiceRunning
+    Assert-InstalledPayload -Path $newExe -Source (Join-Path $s2bin 'EightWestAgent.exe') -ExpectedVersion '1.27.0.0'
+    & $verifyIdentity
+    Invoke-MsiInstall -Path $cachedMsi
+    $null = Wait-EightWestServiceRunning
+    Assert-InstalledPayload -Path $newExe -Source (Join-Path $agentBin 'EightWestAgent.exe') -ExpectedVersion $msiVersion
+    & $verifyIdentity
+    $pin = Get-Content -Raw -LiteralPath (Join-Path $repoRoot 'agent/EndpointRuntime/runtime.json') | ConvertFrom-Json
+    $storeVersion = Join-Path $newInstallDir ('modules\execution\' + $pin.release)
+    [void][IO.Directory]::CreateDirectory($storeVersion)
+    $receipt = Join-Path $storeVersion ($pin.filename + '.part')
+    [IO.File]::WriteAllText($receipt, 'persist across nested uninstall')
+    $replacement = Join-Path $packageDir 's2-major-replacement.msi'
+    & $wix.Source build -arch x64 $productWxs -ext WixToolset.Util.wixext -d BundleRustDesk=1 `
+        -d "AgentVersion=$msiVersion" -d "WestyBin=$westyBin" -d "RuntimeBin=$runtimeBin" -d "CuaBin=$cuaBin" -b $newBind -o $replacement
+    if ($LASTEXITCODE) { throw 'Replacement N MSI build failed.' }
+    $replacementCode = Get-MsiProperty -Path $replacement -Name 'ProductCode'
+    if ($replacementCode -eq $newProductCode) { throw 'Replacement is not a major upgrade.' }
+    Invoke-MsiInstall -Path $replacement
+    $null = Wait-EightWestServiceRunning
+    if ([IO.File]::ReadAllText($receipt) -cne 'persist across nested uninstall') { throw 'Major upgrade removed the module store.' }
+    & $verifyIdentity
+    Invoke-MsiProductAction -Action Uninstall -ProductCode $replacementCode
+    if (Test-Path -LiteralPath $newInstallDir) { throw 'Standalone N uninstall left a populated store or install tree.' }
+    Write-Host 'PASS: bundled 1.27.0 rollback and upgrade preserve identity; nested removal retains the store and uninstall removes it.'
 }
 finally {
-    foreach ($productCode in @($newProductCode, $rollbackProductCode, $legacyProductCode, $predecessorProductCode) | Where-Object {
+    foreach ($productCode in @($replacementCode, $s2PredecessorCode, $newProductCode, $rollbackProductCode, $legacyProductCode, $predecessorProductCode) | Where-Object {
         -not [string]::IsNullOrWhiteSpace($_)
     } | Select-Object -Unique) {
         try {

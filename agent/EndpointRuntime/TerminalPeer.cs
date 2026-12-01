@@ -97,7 +97,14 @@ namespace EightWest.Endpoint
     public sealed partial class TerminalPeer : IDisposable
     {
         public static string InstalledRuntime => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "8 West IT", "Agent", "Runtime", "codex.exe");
-        private readonly string executable, storage;
+        private string executable;
+        private readonly string storage;
+        private readonly Func<string> resolve;
+        private readonly Action<string> rejected;
+        private readonly Action<string> checkLaunch;
+        private string badPath;
+        private readonly Func<long> monotonic = Stopwatch.GetTimestamp;
+        private long badAt;
         private readonly Func<string, object, CancellationToken, Task<TerminalReply>> send;
         private readonly Action<TerminalDiagnostic> diagnostic;
         private readonly Dictionary<string, CancellationTokenSource> active = new Dictionary<string, CancellationTokenSource>(StringComparer.Ordinal);
@@ -113,6 +120,14 @@ namespace EightWest.Endpoint
         public TerminalPeer(string executable, string storage, Func<string, object, CancellationToken, Task<TerminalReply>> send,
             Action<TerminalDiagnostic> diagnostic)
         { this.executable = executable; this.storage = storage; this.send = send; this.diagnostic = diagnostic; }
+        internal TerminalPeer(Func<string> resolve, string storage, Func<string, object, CancellationToken, Task<TerminalReply>> send,
+            Action<TerminalDiagnostic> diagnostic = null, Func<string, object, CancellationToken, Task<TerminalReply>> delivery = null,
+            Action<string> rejected = null, Action<string> checkLaunch = null, Func<long> monotonic = null)
+            : this((string)null, storage, send, diagnostic)
+        {
+            this.resolve = resolve; this.rejected = rejected; deliverySend = delivery; this.checkLaunch = checkLaunch;
+            if (monotonic != null) this.monotonic = monotonic;
+        }
         public void Stop()
         {
             lock (lifecycle) { stopGeneration++; CancelPendingDeliveries(); foreach (var cancellation in active.Values.ToArray()) cancellation.Cancel(); }
@@ -152,7 +167,19 @@ namespace EightWest.Endpoint
                 generation = stopGeneration;
                 if (image == null)
                 {
-                    try { image = CodexExecutionRuntime.LockVerifiedImage(executable); }
+                    try
+                    {
+                        if (resolve != null) executable = resolve();
+                        if (badPath != null && badPath == executable && monotonic() - badAt < 60L * Stopwatch.Frequency) return "unsupported";
+                        image = CodexExecutionRuntime.LockVerifiedImage(executable);
+                        badPath = null;
+                    }
+                    catch (InvalidOperationException error) when (error.Message == "runtime_digest_mismatch")
+                    {
+                        badPath = executable; badAt = monotonic();
+                        rejected?.Invoke(executable);
+                        return "unsupported";
+                    }
                     catch (Exception error) when (error is IOException || error is UnauthorizedAccessException || error is InvalidOperationException)
                     { return "unsupported"; }
                 }
@@ -233,7 +260,11 @@ namespace EightWest.Endpoint
                 trace?.Record(TerminalStage.StartAccepted, TerminalOutcome.Succeeded);
                 changed?.Invoke(grant, "running");
                 var home = storageLease.RuntimeDirectory;
-                Func<Task<TerminalProgress>> execute = () => new TerminalExecution(executable, home, trace).Execute(grant, async (progress, token) =>
+                Func<Task<TerminalProgress>> execute = () => new TerminalExecution(executable, home, trace, (path, dir, ct) =>
+                {
+                    checkLaunch?.Invoke(path);
+                    return CodexExecutionRuntime.Start(path, dir, ct);
+                }).Execute(grant, async (progress, token) =>
                 {
                     var reply = await SendClaimProgress(grant, deliveryId, progress, token);
                     return new TerminalControl { state = reply.State, input = reply.Input };

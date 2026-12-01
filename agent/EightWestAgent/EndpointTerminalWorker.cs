@@ -20,19 +20,26 @@ namespace EightWest.Agent
         public EndpointTerminalWorker(Func<ApiClient> api)
         {
             this.api = api;
-            peer = new TerminalPeer(TerminalPeer.InstalledRuntime,
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".westy-terminal"), Send, RecordDiagnostic, SendDelivery);
+            var store = new ModuleStore(AppDomain.CurrentDomain.BaseDirectory);
+            peer = new TerminalPeer(() => store.Resolve(ModulePins.Execution, ModulePins.Execution.BundledPath(store.Install)),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".westy-terminal"), Send, RecordDiagnostic, SendDelivery,
+                path => RejectedImage?.Invoke(path), path => store.CheckLaunch(ModulePins.Execution, path));
         }
+        internal Action<string> RejectedImage { private get; set; }
         internal static void RecordDiagnostic(TerminalDiagnostic diagnostic)
         {
             try { if (diagnostic != null) RuntimeDiagnostics.Phase("terminal_v2", diagnostic.ToLogDetail()); }
             catch { /* A diagnostic sink cannot change execution or service liveness. */ }
         }
-        public void Start()
+        public void Start(Task startupCleanup = null)
         {
             using (var identity = WindowsIdentity.GetCurrent())
                 if (!identity.IsSystem) throw new InvalidOperationException("terminal_requires_system_service");
-            loop = Task.Run(Run);
+            loop = Task.Run(async () =>
+            {
+                if (startupCleanup != null) await startupCleanup.ConfigureAwait(false);
+                if (!shutdown.IsCancellationRequested) await Run().ConfigureAwait(false);
+            });
         }
         private Task Run() => EndpointTerminalScheduler.Run(
             token => peer.RunOnce(null, null, token), 2000, shutdown.Token);

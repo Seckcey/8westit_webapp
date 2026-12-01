@@ -2,6 +2,8 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using EightWest.Endpoint;
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
@@ -38,6 +40,46 @@ namespace EightWest.Agent
         }
         private static bool Digest(string value) => Regex.IsMatch(value, "\\A[a-f0-9]{64}\\z");
         private static void Require(bool condition) { if (!condition) throw new InvalidDataException("package_verification"); }
+        private static void Exact(Dictionary<string,object> value, params string[] keys)
+            => Require(value != null && value.Count == keys.Length && keys.All(value.ContainsKey));
+        internal static bool Core(Dictionary<string,object> directive) =>
+            directive != null && directive.TryGetValue("package", out var package) && package is Dictionary<string,object> p
+            && p.TryGetValue("schema", out var schema) && schema as string == "milepost.windows-packages.v2";
+        internal static ModulePin[] CoreModules(Dictionary<string,object> directive, string portal)
+        {
+            Validate(directive, portal);
+            Require(Core(directive));
+            return ReadModules(List(Object(directive, "package"), "modules"));
+        }
+        private static ModulePin[] ReadModules(IList modules)
+        {
+            Require(modules.Count == ModulePins.Current.Count);
+            var result = new List<ModulePin>();
+            foreach (var entry in modules)
+            {
+                var m = entry as Dictionary<string,object>;
+                Exact(m, "name", "version", "bytes", "sha256");
+                var pin = ModulePins.FromDirective(Text(m,"name"), Text(m,"version"), Size(m,"bytes"), Text(m,"sha256"));
+                Require(!result.Any(other => other.Name == pin.Name));
+                result.Add(pin);
+            }
+            return ModulePins.Current.Select(own => result.Single(pin => own.Name == pin.Name)).ToArray();
+        }
+        private static readonly string[] CoreHashes = { "agent_exe_sha256", "companion_exe_sha256", "source_inventory_sha256" };
+        private static void CheckCoreFeatures(Dictionary<string,object> f)
+        {
+            Exact(f, "included", CoreHashes[0], CoreHashes[1], CoreHashes[2]);
+            Require(List(f,"included").Cast<object>().SequenceEqual(new object[] { "agent", "companion", "remote" }));
+            foreach (var field in CoreHashes) Require(Digest(Text(f, field)));
+        }
+        private static void CheckAuthenticodePolicy(Dictionary<string,object> directive)
+        {
+            var auth = Object(directive,"authenticode");
+            Require(auth.TryGetValue("required", out var required) && required is bool && (bool)required
+                && !string.IsNullOrWhiteSpace(Text(auth,"expected_publisher")));
+            var thumbs = List(auth,"allowed_thumbprints"); Require(thumbs.Count > 0);
+            foreach (var thumb in thumbs) Require(thumb is string s && Regex.IsMatch(s,"\\A[A-F0-9]{40}\\z"));
+        }
         private static string Url(string portal, Dictionary<string, object> p, string module)
         { return portal.TrimEnd('/') + "/api/agent_update.php?catalog=" + Text(p,"catalog_sha256") + "&layout=" + Text(p,"layout") + "&variant=" + Text(p,"variant") + "&module=" + module; }
 
@@ -51,6 +93,20 @@ namespace EightWest.Agent
             Require(Uri.TryCreate(portal, UriKind.Absolute, out var origin) && origin.Scheme == "https"
                 && origin.UserInfo == "" && origin.Query == "" && origin.Fragment == "");
             var p = Object(directive,"package");
+            if (Core(directive))
+            {
+                Exact(p, "schema", "layout", "variant", "catalog_sha256", "source_commit", "features", "versions", "bytes", "modules", "payloads");
+                Require(Text(p,"layout") == "core" && Text(p,"variant") == "core" && Text(directive,"variant") == "core"
+                    && Digest(Text(p,"catalog_sha256")) && Digest(Text(directive,"sha256"))
+                    && Regex.IsMatch(Text(p,"source_commit"), @"\A[a-f0-9]{40}\z")
+                    && Text(directive,"url") == Url(portal,p,"core") && Size(p,"bytes") < 30000000 && List(p,"payloads").Count == 0);
+                var v = Object(p,"versions"); Exact(v,"agent","msi","companion");
+                foreach (var field in new[] { "agent", "companion" }) Require(Regex.IsMatch(Text(v,field), @"\A[0-9]+\.[0-9]+\.[0-9]+\z"));
+                Require(Text(v,"agent") == Text(directive,"target_version") && Text(v,"msi") == Text(v,"agent") + ".0"
+                    && Version.Parse(Text(v,"agent")) >= new Version(1,26,19));
+                CheckCoreFeatures(Object(p,"features")); ReadModules(List(p,"modules")); CheckAuthenticodePolicy(directive);
+                return;
+            }
             Require(Text(p,"schema") == "milepost.windows-packages.v1" && Digest(Text(p,"catalog_sha256"))
                 && Regex.IsMatch(Text(p,"source_commit"), "\\A[a-f0-9]{40}\\z") && Digest(Text(directive,"sha256")));
             var layout = Text(p,"layout"); var variant = Text(p,"variant");
@@ -64,11 +120,7 @@ namespace EightWest.Agent
             var features = Object(p,"features"); var included = List(features,"included");
             Require(included.Count == 3 && Equals(included[0],"agent") && Equals(included[1],"westy") && Equals(included[2],"execution"));
             foreach (var name in FeatureHashes) Require(Digest(Text(features,name)));
-            var auth = Object(directive,"authenticode");
-            Require(auth.TryGetValue("required", out var required) && required is bool && (bool)required
-                && !string.IsNullOrWhiteSpace(Text(auth,"expected_publisher")));
-            var thumbs = List(auth,"allowed_thumbprints"); Require(thumbs.Count > 0);
-            foreach (var thumb in thumbs) Require(thumb is string s && Regex.IsMatch(s,"\\A[A-F0-9]{40}\\z"));
+            CheckAuthenticodePolicy(directive);
             var payloads = List(p,"payloads"); var count = layout == "embedded" ? 0 : variant == "full" ? 2 : 1;
             Require(payloads.Count == count);
             for (var i=0; i<count; i++) {
@@ -179,8 +231,33 @@ namespace EightWest.Agent
             using (var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read))
             using (var hash=SHA256.Create()) Require(input.Length==size && BitConverter.ToString(hash.ComputeHash(input)).Replace("-","").ToLowerInvariant()==expected);
         }
+        internal static void VerifyCoreSeal(Dictionary<string,object> p, Func<string,string> property)
+        {
+            var json = new JavaScriptSerializer { MaxJsonLength = 65536 };
+            Require(property("MP_PACKAGE_SOURCE") == Text(p,"source_commit") && property("MP_PACKAGE_LAYOUT") == "core-v2");
+            var versions = json.Deserialize<Dictionary<string,object>>(property("MP_PACKAGE_VERSIONS"));
+            Exact(versions,"agent","msi","companion");
+            Require(property("ProductVersion") == Text(versions,"msi"));
+            foreach (var key in versions.Keys) Require(Text(versions,key) == Text(Object(p,"versions"),key));
+            var features = json.Deserialize<Dictionary<string,object>>(property("MP_PACKAGE_FEATURES"));
+            CheckCoreFeatures(features);
+            foreach (var key in CoreHashes) Require(Text(features,key) == Text(Object(p,"features"),key));
+            var payloads = json.DeserializeObject(property("MP_PACKAGE_PAYLOADS")) as IList;
+            Require(payloads != null && payloads.Count == 0);
+            var modules = json.DeserializeObject(property("MP_PACKAGE_MODULES")) as IList;
+            Require(modules != null);
+            var actual = ReadModules(modules);
+            var expected = ReadModules(List(p,"modules"));
+            for (int i = 0; i < actual.Length; i++)
+                Require(actual[i].Version == expected[i].Version && actual[i].SameContent(expected[i]));
+        }
         private static void VerifySeal(string msi, Dictionary<string,object> p)
         {
+            if (Text(p,"schema") == "milepost.windows-packages.v2")
+            {
+                VerifyCoreSeal(p, name => Property(msi,name));
+                return;
+            }
             Require(Property(msi,"MP_PACKAGE_SOURCE")==Text(p,"source_commit"));
             var json=new JavaScriptSerializer { MaxJsonLength=65536 };
             var versions=json.Deserialize<Dictionary<string,object>>(Property(msi,"MP_PACKAGE_VERSIONS"));

@@ -25,6 +25,8 @@ internal static class Program
     {
         if (args.Length == 1 && args[0] == "--fake-cua") return CuaMcpCases.Fake();
         if (args.Length == 1 && args[0] == "--cua") return CuaMcpCases.Run().GetAwaiter().GetResult();
+        if (args.Length == 2 && args[0] == "--module-image")
+            return CuaMcpCases.CheckInstalledImage(args[1]).GetAwaiter().GetResult();
         // A second copy of this test executable exercises real cross-process
         // Windows events. It never instantiates the companion, broker or agent.
         int updateChildCode;

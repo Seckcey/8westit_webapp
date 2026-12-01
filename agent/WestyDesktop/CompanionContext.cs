@@ -68,8 +68,11 @@ namespace EightWest.Desktop
 
         public CompanionContext(CompanionInstance instance, bool show)
         {
-            terminal = new TerminalPeer(TerminalPeer.InstalledRuntime,
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".westy-terminal"), SendTerminal);
+            var install = Directory.GetParent(Path.GetDirectoryName(CuaMcpClient.InstalledPath)).FullName;
+            var store = new ModuleStore(install);
+            terminal = new TerminalPeer(() => store.Resolve(ModulePins.Execution, ModulePins.Execution.BundledPath(install)),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".westy-terminal"), SendTerminal,
+                rejected: store.ReportExecutionRejection, checkLaunch: path => store.CheckLaunch(ModulePins.Execution, path));
             bar = new ControlBar(() => Stop("native_stop"));
             tray = new NotifyIcon { Icon = chat.Icon, Text = "Westy Companion", Visible = true };
             var menu = new ContextMenuStrip();

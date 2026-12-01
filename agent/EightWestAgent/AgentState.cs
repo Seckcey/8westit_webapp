@@ -866,5 +866,13 @@ namespace EightWest.Agent
         {
             try { Save(); } catch { /* persistence is best-effort; never crash the loop */ }
         }
+
+        public ModuleStatus[] ModuleStates { get; set; } = Array.Empty<ModuleStatus>();
+        internal ModuleFetcher ActiveModuleFetcher { get; set; }
+        public ModuleStatus[] PendingModules { get; set; } = Array.Empty<ModuleStatus>();
+        internal void SaveModules(ModuleStatus[] current, ModuleStatus[] pending)
+        {
+            lock (FileGate) { ModuleStates = current; PendingModules = pending; Save(); }
+        }
     }
 }
