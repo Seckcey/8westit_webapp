@@ -377,6 +377,12 @@ before the PR is handed over.
    never the store.
 7. **The product check uploads nothing** (a repository guard forbids uploads from the Windows
    workflow). It prints the redacted heartbeat ledger and the end of the service log to the job log.
+8. **Uninstall and a planted link (measured in round 3).** WiX's `RemoveFolderEx` removes every
+   ordinary folder and file of the store and skips a junction without scheduling it or anything
+   beneath it. So a normal uninstall leaves no `8 West IT\Agent` tree, and an uninstall on a
+   computer where an administrator planted a link inside `modules\` leaves that link and the
+   empty folders above it, and touches nothing outside. That residue is accepted: following or
+   deleting a foreign link during uninstall is the worse failure.
 
 ## 5. Threats
 
@@ -396,7 +402,7 @@ before the PR is handed over.
 | 12 | Module downloads starve the portal (PHP workers) | The limits of 4.7; chunked streaming | Lock test: the fifth and a second-per-agent request get `503` with `Retry-After`; a finished request frees its place |
 | 13 | Fetcher failure takes the device offline | Fetcher isolated from heartbeat, jobs, RustDesk, updater; every exception caught | A fetcher that throws in every step leaves a healthy heartbeat cycle |
 | 14 | SYSTEM starts a program from a path a user controls | The store and the bundled folders are under Program Files and checked; the runtime is started by full path; the working folder is never the store; the Companion (a user process) never writes the store; a Companion copied elsewhere still accepts only the pinned hash | Launch path assertions in the runtime tests; the store check tests of rows 3 and 4 |
-| 15 | Cleanup or uninstall deletes outside the store | Cleanup never follows a reparse point and asserts containment; the uninstall path is a fixed Program Files path, not a registry value | A junction inside `modules\` pointing at a canary folder: the junction goes, the canary stays |
+| 15 | Cleanup or uninstall deletes outside the store | Cleanup never follows a reparse point and asserts containment; the uninstall path is a fixed Program Files path, not a registry value | A junction inside `modules\` pointing at a canary folder. Service cleanup: the junction goes, the canary stays. Uninstall: the junction and the empty folders above it are left, nothing is followed, the canary stays |
 | 16 | Uninstall leaves 360 MB and an orphaned tree; upgrade wipes modules | Removal on a real uninstall only (4.9, decision 1) | Uninstall leaves no install tree; a major upgrade keeps the store |
 | 17 | Endpoint serves a file outside the modules root | Validated parts, regular-file and containment checks, generic 404 | Symlink and traversal fixtures |
 | 18 | Heartbeat field abused to store junk | Closed-set sanitizer, bounded size | Oversized, duplicate and unknown values dropped |
