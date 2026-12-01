@@ -179,6 +179,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | Endpoint | Class | Purpose |
 |---|---|---|
 | `api/agent_update.php` | agent | Self-update check/download directives. |
+| `api/agent_module.php` | agent | GET a published Westy tool by name and SHA-256. Supports one open-ended byte range. Four downloads can run at once, one per computer. A busy download returns 503 with a 120-second retry interval. |
 | `api/desktop_pair.php` | agent | Pair a verified ordinary-user companion through the agent's local identity broker. Rechecks Windows device eligibility and policy; returns a short-lived native capability, never the agent credential. |
 | `api/desktop_native.php` | desktop-native-capability | Bounded native consent, observation, action claim/result and Stop channel. Hashed capability resolves the exact Windows session; server rechecks current authority and task/epoch. One-use observations stay in private transient memory. See [desktop contract](../WESTY_DESKTOP_CONTRACT_V1.md). |
 | `api/heartbeat.php` | agent | Heartbeat + directives. |

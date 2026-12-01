@@ -109,6 +109,8 @@ $emptyOrCode = array_filter(MP_AUDIT_ACTION_LABELS, static fn(string $words, str
 t('F5: every listed code is a storable code with real words', $emptyOrCode === []);
 $jargon = array_filter(MP_AUDIT_ACTION_LABELS, static fn(string $words): bool => preg_match('/\b(endpoint|device|agent|tenant|deploy(ment)?|enroll(ed|ment)?)\b/i', $words) === 1);
 t('F6: the words are the product\'s: computer, workspace, setup', $jargon === []);
+t('F6: a module fetch records the start of a Westy tools download',
+    mp_audit_action_label('agent_module_fetch') === 'Started downloading Westy tools');
 t('F7: no label can carry markup', array_filter(MP_AUDIT_ACTION_LABELS, static fn(string $words): bool => strpbrk($words, '<>&"') !== false) === []);
 
 $opts = mp_audit_action_options(['login', 'zzz_unknown', 'deploy_create', 'login'], null);
@@ -133,6 +135,7 @@ t('H4: a reported result is never credited to Westy by guess', mp_audit_actor_la
 t('H5: everything else with no person is Milepost', mp_audit_actor_label(null, 'system', 'enroll') === 'Milepost'
     && mp_audit_actor_label(null, 'system', 'sso_deny') === 'Milepost' && mp_audit_actor_label(null, 'system', '') === 'Milepost'
     && mp_audit_actor_label(null, 'system', 'assistant_chat') === 'Milepost' && mp_audit_actor_label(null, 'system', 'xwesty_') === 'Milepost');
+t('H5: the computer requested the Westy tools download', mp_audit_actor_label(null, 'system', 'agent_module_fetch') === 'The computer');
 t('H6: each who-and-what reads as a sentence', 'The computer ' . lcfirst(mp_audit_action_label('job_result')) === 'The computer reported a command\'s result'
     && 'Westy ' . lcfirst(mp_audit_action_label('westy_repair')) === 'Westy recorded a step of a repair'
     && 'The computer ' . lcfirst(mp_audit_action_label('agent_update')) === 'The computer asked for its Milepost update');

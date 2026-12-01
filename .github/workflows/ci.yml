@@ -128,6 +128,7 @@ jobs:
           php portal/tests/customer_benefit_request_notify_test.php
           php portal/tests/bitdefender_workspace_store_test.php
           php portal/tests/capabilities_test.php
+          php portal/tests/agent_modules_test.php
           php portal/tests/inventory_test.php
           php portal/tests/linux_installer_test.php
           php portal/tests/macos_health_test.php
@@ -409,6 +410,7 @@ jobs:
           php portal/tests/customer_device_access_mysql_test.php
           php portal/tests/installer_enrollment_mysql_test.php
           php portal/tests/installer_funnel_mysql_test.php
+          php portal/tests/agent_modules_mysql_test.php
           # Exercise customer authority against the actual pre-feature rollback runtime.
           git cat-file -e d72fd0a8ca4bed8868e7ac6c11f075b9b2da944f^{commit}
           legacy_root="$(mktemp -d)"
