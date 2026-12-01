@@ -348,6 +348,36 @@ before the PR is handed over.
    contract list, and the MSI checks for the new removal. Every other guard must pass unchanged;
    a guard that fails for another reason is reported, not edited.
 
+### 4.10 Decisions made during the build
+
+1. **The bundled copy keeps today's rules.** A launch from `Runtime\codex.exe` or
+   `Cua\cua-driver.exe` needs what 1.27.0 needs (the verified-image lock; for Cua the lock is now
+   held until the process exits). The store check gates the store only: writing, adoption,
+   `ready`, and launching from the store. When the store fails its check the resolver falls back to
+   the bundled copy, so on N a computer with an unusual owner or ACL on the Milepost folder keeps
+   Westy and the terminal and reports `blocked`. That report is how such computers are found and
+   fixed before N+1, where there is no bundled copy to fall back to.
+2. **Prefetched files and `.part` files cannot be executed.** They carry a deny-execute entry for
+   Everyone from before their first byte. A build removes that entry only from a file that matches
+   its own compiled-in pin, after verifying it again with writers excluded. A file adopted by hard
+   link never gets the entry (its permissions are shared with the bundled file). So bytes a server
+   chose can sit in Program Files without ever being runnable, and the resolver skips a store file
+   that still carries the entry.
+3. **The service holds every ready module open** (writers and deletion refused) for as long as it
+   runs, so a store file cannot change under a running service. There is no cross-process signal
+   from the Companion; a file that is wrong at service start is found by the service itself.
+4. **The launch check for the store is repeated at every start of a runtime**, not only when the
+   peer takes its lease, because the verified executable is not the only file its folder could hold.
+5. **Contract details for S3 and S4:** a v2 directive carries top-level `variant: "core"`; the MSI
+   seal carries the module list in the property `MP_PACKAGE_MODULES` (JSON, same shape as
+   `package.modules`); `New-PrivateAcceptanceReceipt.ps1` has a closed list of MSI tables that
+   does not know `Wix4RemoveFolderEx`, so S3 must extend that list for the next private-acceptance
+   candidate.
+6. **Cua's working folder** is the bundled `Cua` folder when it exists, else the install folder;
+   never the store.
+7. **The product check uploads nothing** (a repository guard forbids uploads from the Windows
+   workflow). It prints the redacted heartbeat ledger and the end of the service log to the job log.
+
 ## 5. Threats
 
 | # | Threat | Closed by | Test |
@@ -434,7 +464,7 @@ heartbeat body), and proves, in order:
    canary untouched.
 5. **Uninstall.** Uninstall N: no `8 West IT\Agent` tree is left.
 
-The job uploads the service log and the recorded heartbeats as artifacts. It never contacts
+The job prints the redacted heartbeat ledger and the end of the service log to its own log. It never contacts
 production and uses no secrets.
 
 ## 8. Release notes for the coordinator
