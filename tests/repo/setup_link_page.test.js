@@ -44,6 +44,7 @@ function buildFixture() {
   const copy = (from, to) => fs.copyFileSync(path.join(REPO_ROOT, 'portal', from), path.join(root, to));
   copy('public/download.php', 'public/download.php');
   copy('lib/installer_delivery.php', 'lib/installer_delivery.php');
+  copy('lib/installer_funnel.php', 'lib/installer_funnel.php');
   copy('lib/setup_link_page.php', 'lib/setup_link_page.php');
   copy('lib/asset_version.php', 'lib/asset_version.php');
   copy('resources/immutable_installer_bootstrap.ps1', 'resources/immutable_installer_bootstrap.ps1');
@@ -88,7 +89,11 @@ function cfg(string $key, $default = null) {
 }
 function enforce_https(): void {}
 function db(): ?PDO { return null; }
-function audit(...$args): void { file_put_contents(APP_ROOT . '/audit.log', implode(' | ', array_map('strval', array_slice($args, 2))) . "\\n", FILE_APPEND); }
+function mp_audit_has_tenant_column(): bool { return true; }
+function audit(...$args): void {
+    if (fixture_break() === 'audit') throw new RuntimeException('fixture audit unavailable');
+    file_put_contents(APP_ROOT . '/audit.log', implode(' | ', array_map('strval', array_slice($args, 2))) . "\\n", FILE_APPEND);
+}
 if (fixture_break() === 'ps1') { @rename(APP_ROOT . '/resources/immutable_installer_bootstrap.ps1', APP_ROOT . '/resources/away.ps1'); }
 elseif (is_file(APP_ROOT . '/resources/away.ps1')) { @rename(APP_ROOT . '/resources/away.ps1', APP_ROOT . '/resources/immutable_installer_bootstrap.ps1'); }
 if (fixture_break() === 'template') { @rename(APP_ROOT . '/installers/agent-template-full.msi', APP_ROOT . '/installers/away.msi'); }
@@ -107,6 +112,8 @@ function fixture_rows(): array {
     return [1 => $row(1), 2 => $row(2, ['is_active' => 0]), 3 => $row(3, ['expires_at' => '2020-01-01 00:00:00']),
         4 => $row(4, ['guard_blocked' => true]), 5 => $row(5, ['bundle_rustdesk' => 0])];
 }
+function mp_enroll_tenant_gate(?array $row): array { return ['ok'=>$row !== null, 'tenant_id'=>1]; }
+function tenant_scope(int $tenant, callable $run) { return $run(); }
 function tenant_resolve_by(string $kind, $value): ?array {
     $rows = fixture_rows();
     if ($kind === 'enrollment_key_id') return $rows[(int)$value] ?? null;
@@ -200,7 +207,14 @@ test('the page behind a setup link: one page for every link that cannot be used,
   assert.match(cmd.cache, /no-store/);
   assert.ok(!cmd.body.includes('<!doctype') && !cmd.body.includes('<html') && cmd.body.length > 200, 'a script, not a page');
   assert.ok(!cmd.body.includes('1'.repeat(64)), 'with no enrollment key in it');
+  // The single-worker fixture serves its next request after the download's deferred audit finishes.
+  await token(1);
   assert.match(fs.readFileSync(path.join(root, 'audit.log'), 'utf8'), /agent_download_immutable \| client=Harbor Dental variant=full/);
+  assert.match(fs.readFileSync(path.join(root, 'audit.log'), 'utf8'), / variant=full dl=[a-f0-9]{16}$/m);
+  const noAudit = await ask('?t=' + good, { 'X-Fixture-Break': 'audit' });
+  assert.strictEqual(noAudit.status, 200);
+  assert.strictEqual(noAudit.type, 'application/octet-stream');
+  assert.ok(noAudit.body.startsWith('@setlocal'));
 
   // ── The older key path (legacy delivery) ───────────────────────────────────────────────────────
   const legacy = { 'X-Fixture-Mode': 'legacy' };

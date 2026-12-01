@@ -220,14 +220,15 @@ foreach ($expect as $screen => $item) {
 t('C: the lit item comes from the one list of screens (lib/screens.php): up a chain of parents to the nearest rail item',
     mp_screen_rail_item('agent.php') === 'clients.php' && mp_screen_rail_item('native_device.php') === 'clients.php'
     && mp_screen_rail_item('unifi_network.php') === 'clients.php' && mp_screen_rail_item('script_library_withdraw.php') === 'automation.php'
-    && mp_screen_rail_item('deploy.php') === 'clients.php' && mp_screen_rail_item('alerts.php') === 'alerts.php');
+    && mp_screen_rail_item('deploy.php') === 'clients.php' && mp_screen_rail_item('install_report.php') === 'clients.php'
+    && mp_screen_rail_item('alerts.php') === 'alerts.php');
 t('C: a page the list does not know lights itself (nothing), as the rail always did',
     mp_screen_rail_item('nonsense.php') === 'nonsense.php' && mp_screen_rail_item('') === '');
 $searchOnly = static fn(?array $u): array => array_map(static fn(array $s): string => $s['file'], mp_screens_search_only($u));
-t('C: search\'s own pages are Add computer for everyone, and Enrollment keys and Fix library for administrators',
-    $searchOnly($admin) === ['deploy.php', 'enroll-keys.php', 'script_library.php'] && $searchOnly($house) === $searchOnly($admin)
-    && $searchOnly($tech) === ['deploy.php'] && $searchOnly($viewer) === ['deploy.php']
-    && mp_screen_search_page(array_values(mp_screens_search_only($admin))[2]) === ['label' => 'Fix library', 'href' => 'script_library.php', 'keys' => 'script library shared scripts']);
+t('C: search offers Install results to staff and retains the role and order of every other page',
+    $searchOnly($admin) === ['deploy.php', 'install_report.php', 'enroll-keys.php', 'script_library.php'] && $searchOnly($house) === $searchOnly($admin)
+    && $searchOnly($tech) === ['deploy.php', 'install_report.php'] && $searchOnly($viewer) === ['deploy.php']
+    && mp_screen_search_page(array_values(mp_screens_search_only($admin))[3]) === ['label' => 'Fix library', 'href' => 'script_library.php', 'keys' => 'script library shared scripts']);
 
 /* ── 4. Groups: closed by default, open while the current page is inside, and marked so. ───────── */
 t('D: on Home both groups are closed',

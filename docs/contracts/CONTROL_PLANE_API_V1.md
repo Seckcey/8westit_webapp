@@ -59,6 +59,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | `clients.php` | session-page | Client management. |
 | `computers.php` | session-page | Read-only tenant fleet directory with current check-ins, measured isolation badges, and links through the existing governed remote/details action renderer. Retains the fleet polling view previously at index.php. |
 | `deploy.php` | session-page | Guided client/system/computer setup. Creating or toggling a setup link remains session-authenticated, tenant-scoped and CSRF-protected; GET resume exposes only an owned active unexpired link, using the sensitive-response policy. |
+| `install_report.php` | session-page | GET-only install results for the signed-in staff member's tenant, with daily Windows setup counts and the latest 100 matching attempts. |
 | `index.php` | session-page | Read-only staff Home: tenant-scoped current work, client connection facts and resumable setup links. No commands or enrollment are triggered by viewing Home. |
 | `noc.php` | session-page | Health board: fleet KPIs, per-client health, fleet performance graph (read-only). |
 | `network.php` | session-page | LAN discovery fleet page: discovered nodes by client/network, on-demand scan + Wake-on-LAN queueing (gated by `lan_discovery.enabled`). |
@@ -244,6 +245,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | `installer_manifest.php` | public-special | Immutable-delivery manifest via short-lived install ticket (Phase 1D, DEFAULT-OFF mode). |
 | `installer_enrollment.php` | public-special | Read-only POST with a header-only install ticket, current customer grant/issuer/binding, and exact existing device credential when present. Preflight checks ownership; verification requires a signed preflight proof and fresh check-in. Generic errors; no assignment or identity mutations. |
 | `installer_artifact.php` | public-special | Immutable-delivery verbatim artifact stream via install ticket (Phase 1D). |
+| `installer_stage.php` | public-special | HTTPS POST with an Authorization-header install ticket and bounded JSON stage fields. Records anonymous attempt progress in the enrollment client's tenant. The seven-day reporting grace grants no delivery or enrollment authority. |
 | `mac-install.php` | public-special | macOS installer one-liner (Slice 7.1b): share-token → bash script; binary/key only via short-lived install ticket. Behind DEFAULT-OFF `mac_agent.enabled` (404 while off). |
 | `linux-install.php` | public-special | Linux L1 package/key delivery: signed share token opens a short-lived install ticket; package and enrollment key are fetched separately, never in URLs or process arguments. Behind literal-true, DEFAULT-OFF `linux_agent.enabled` (404 while off), with architecture-specific SHA-256 and Debian metadata verification. |
 | `api/enroll.php` | public-special | Agent enrollment: enrollment key → per-device credential. |
