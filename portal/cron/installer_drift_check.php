@@ -40,20 +40,22 @@ if (is_file(__DIR__ . '/../lib/cron_heartbeat.php')) {
 
 require_once __DIR__ . '/../lib/bootstrap.php';
 require_once __DIR__ . '/../lib/installer_delivery.php';
+require_once __DIR__ . '/../lib/agent_modules.php';
 
 $stamp = gmdate('Y-m-d H:i:s') . 'Z';
 
-// Dormant unless immutable delivery is the serving mode — in legacy mode there is no evidence file
-// to be out of step with, and inventing a failure there would be noise.
+// Published Westy tools are independent of the MSI delivery mode.
+$moduleRoot = APP_ROOT . '/installers/modules';
+$moduleFindings = mp_agent_module_drift($moduleRoot);
 $rawDelivery = cfg('installer_delivery', []);
 $cfg = id_delivery_config($rawDelivery);
-if (($cfg['mode'] ?? '') !== 'immutable') {
-    echo "[$stamp] installer drift: delivery mode is not 'immutable' — nothing to check.\n";
-    $mpHeartbeat?->finish(0); exit(0);
-}
-
 $au = cfg('agent_update', []);
-if (is_array($rawDelivery) && array_key_exists('package_catalog_sha256', $rawDelivery)) {
+$okMessage = 'OK — every selected installer and module matches its pinned release evidence and required signing policy.';
+if (($cfg['mode'] ?? '') !== 'immutable') {
+    $findings = [];
+    $okMessage = is_dir($moduleRoot) ? 'OK — published Westy tools match their SHA-256 folders.'
+        : "delivery mode is not 'immutable' — nothing to check.";
+} elseif (is_array($rawDelivery) && array_key_exists('package_catalog_sha256', $rawDelivery)) {
     require_once __DIR__ . '/../lib/windows_package.php';
     $findings = mp_wp_drift_findings(APP_ROOT, $rawDelivery, is_array($au) ? $au : []);
 } else {
@@ -83,22 +85,27 @@ $findings = array_merge(
 );
 }
 
-if ($findings === []) {
-    echo "[$stamp] installer drift: OK — every selected installer and module matches its pinned release evidence and required signing policy.\n";
+if ($findings === [] && $moduleFindings === []) {
+    echo "[$stamp] installer drift: $okMessage\n";
     $mpHeartbeat?->finish(0); exit(0);
 }
 
 $lines = [];
-foreach ($findings as $f) {
+foreach (array_merge($findings, $moduleFindings) as $f) {
     $lines[] = '  [' . $f['kind'] . '] ' . $f['variant'] . ': ' . $f['detail'];
 }
-$msg = "installer drift DETECTED (" . count($findings) . "):\n" . implode("\n", $lines);
+$msg = "installer drift DETECTED (" . count($lines) . "):\n" . implode("\n", $lines);
 
 echo "[$stamp] $msg\n";
-echo "[$stamp] Agent installation may fail during manifest retrieval or Windows artifact verification.\n";
-echo "[$stamp] Do NOT regenerate the evidence against whatever is on disk — that blesses an\n";
-echo "[$stamp] unverified artifact. Re-run the signing pipeline so the MSIs and the evidence are\n";
-echo "[$stamp] produced together, or restore the matching .bak-<version> artifacts.\n";
-echo "[$stamp] For signing-policy drift, verify the signed release and update its publisher/certificate pins together with the artifacts.\n";
+if ($findings !== []) {
+    echo "[$stamp] Agent installation may fail during manifest retrieval or Windows artifact verification.\n";
+    echo "[$stamp] Do NOT regenerate the evidence against whatever is on disk — that blesses an\n";
+    echo "[$stamp] unverified artifact. Re-run the signing pipeline so the MSIs and the evidence are\n";
+    echo "[$stamp] produced together, or restore the matching .bak-<version> artifacts.\n";
+    echo "[$stamp] For signing-policy drift, verify the signed release and update its publisher/certificate pins together with the artifacts.\n";
+}
+if ($moduleFindings !== []) {
+    echo "[$stamp] Restore the affected Westy tool from the signed release artifact in its matching SHA-256 folder.\n";
+}
 error_log('[milepost] ' . str_replace("\n", ' | ', $msg));
 $mpHeartbeat?->finish(1); exit(1);

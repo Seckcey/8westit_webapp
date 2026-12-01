@@ -30,6 +30,7 @@ require_once __DIR__ . '/../../lib/lan.php';
 require_once __DIR__ . '/../../lib/policy.php';   // effective policy → monitor_services directive
 require_once __DIR__ . '/../../lib/script_runs.php';
 require_once __DIR__ . '/../../lib/capabilities.php';   // R3: capability advertise sanitize/store
+require_once __DIR__ . '/../../lib/agent_modules.php';
 require_once __DIR__ . '/../../lib/terminal_grant.php'; // user shell: terminal key delivery + capability check
 require_once __DIR__ . '/../../lib/rt_hello.php';       // the server-only token-rotation marker
 require_once __DIR__ . '/../../lib/rustdesk.php';       // Windows v3 status-omission fail-closed floor
@@ -59,6 +60,8 @@ if (tenant_mode() === 'pool') {
 // Placed before any early return so every scoped read below this line is in scope.
 tenant_bind(tenant_of_agent($agent));
 $in = read_json_body();
+$modulesJson = array_key_exists('modules', $in)
+    ? json_encode(mp_agent_modules_sanitize($in['modules']), JSON_THROW_ON_ERROR) : null;
 
 $lastUser = mb_substr(trim((string)($in['last_user'] ?? '')), 0, 128);
 $localIp  = mb_substr(trim((string)($in['local_ip'] ?? '')), 0, 45);
@@ -178,7 +181,7 @@ try {
         $heartbeatTenantId,
         static function (PDO $transactionPdo) use (
             $agent, $heartbeatTenantId, $lastUser, $publicIp, $localIp, $ver,
-            $rdId, $rdPass, $rdVer, $rdStatus, $iso, $isoEvent, $macManagedCredential,
+            $rdId, $rdPass, $rdVer, $rdStatus, $iso, $isoEvent, $macManagedCredential, $modulesJson,
             &$macStoredCredential, &$termKeyToSend, &$rotated, &$capJson
         ): void {
             // The same locked ownership read supplies the prior stored credential (Mac 0.6.0 rotation audit)
@@ -207,39 +210,46 @@ try {
             // count and the SNMP health snapshot below work from, never the one computed before the lock.
             $capJson = mp_heartbeat_caps_under_lock($capJson, is_string($lockedCaps) ? $lockedCaps : null, $ver);
 
-            try {
-                $stmt = $transactionPdo->prepare(
-                    'UPDATE agents SET last_seen_at = NOW(), last_user = ?, public_ip = ?, local_ip = ?,
-                        agent_version = ?,
-                        rustdesk_id   = CASE WHEN ? <> \'\' THEN ? ELSE rustdesk_id   END,
-                        rustdesk_pass = CASE WHEN ? <> \'\' THEN ? ELSE rustdesk_pass END,
-                        rustdesk_version     = CASE WHEN ? <> \'\' THEN ? ELSE rustdesk_version END,
-                        rustdesk_status_json = CASE WHEN ? <> \'\' THEN ? ELSE rustdesk_status_json END,
-                        capabilities_json    = CASE WHEN ? <> \'\' THEN ? ELSE capabilities_json    END,
-                        isolated             = CASE WHEN ? IS NOT NULL THEN ? ELSE isolated         END
-                     WHERE id = ? AND tenant_id = ? AND is_archived = 0'
-                );
-                $stmt->execute([
-                    $lastUser, $publicIp, $localIp, $ver, $rdId, $rdId, $rdPass, $rdPass,
-                    $rdVer, $rdVer, $rdStatus, $rdStatus, $capJson, $capJson, $iso, $iso,
-                    (int)$agent['id'], $heartbeatTenantId,
-                ]);
-            } catch (PDOException $e) {
-                // Pre-migration tolerance: if 2026-07-09_rustdesk_reliability.sql hasn't been imported
-                // yet (SQLSTATE 42S22, unknown column), fall back to the legacy column set so a
-                // deploy-order slip never 500s the whole fleet's heartbeats. Anything else rethrows.
-                if (($e->errorInfo[0] ?? ($e->getCode() ?: '')) !== '42S22') throw $e;
-                $stmt = $transactionPdo->prepare(
-                    'UPDATE agents SET last_seen_at = NOW(), last_user = ?, public_ip = ?, local_ip = ?,
-                        agent_version = ?,
-                        rustdesk_id   = CASE WHEN ? <> \'\' THEN ? ELSE rustdesk_id   END,
-                        rustdesk_pass = CASE WHEN ? <> \'\' THEN ? ELSE rustdesk_pass END
-                     WHERE id = ? AND tenant_id = ? AND is_archived = 0'
-                );
-                $stmt->execute([
-                    $lastUser, $publicIp, $localIp, $ver, $rdId, $rdId, $rdPass, $rdPass,
-                    (int)$agent['id'], $heartbeatTenantId,
-                ]);
+            // Try the added column only for a reported list. During the migration window,
+            // retry the same full heartbeat without that column before using the older fallback.
+            $moduleVariants = $modulesJson === null ? [[]] : [[$modulesJson], []];
+            foreach ($moduleVariants as $moduleValues) {
+                try {
+                    $stmt = $transactionPdo->prepare(
+                        'UPDATE agents SET last_seen_at = NOW(), last_user = ?, public_ip = ?, local_ip = ?,
+                            agent_version = ?,
+                            rustdesk_id   = CASE WHEN ? <> \'\' THEN ? ELSE rustdesk_id   END,
+                            rustdesk_pass = CASE WHEN ? <> \'\' THEN ? ELSE rustdesk_pass END,
+                            rustdesk_version     = CASE WHEN ? <> \'\' THEN ? ELSE rustdesk_version END,
+                            rustdesk_status_json = CASE WHEN ? <> \'\' THEN ? ELSE rustdesk_status_json END,
+                            capabilities_json    = CASE WHEN ? <> \'\' THEN ? ELSE capabilities_json    END,
+                            isolated             = CASE WHEN ? IS NOT NULL THEN ? ELSE isolated         END'
+                        . ($moduleValues === [] ? '' : ', modules_json = ?') . '
+                         WHERE id = ? AND tenant_id = ? AND is_archived = 0'
+                    );
+                    $stmt->execute([
+                        $lastUser, $publicIp, $localIp, $ver, $rdId, $rdId, $rdPass, $rdPass,
+                        $rdVer, $rdVer, $rdStatus, $rdStatus, $capJson, $capJson, $iso, $iso, ...$moduleValues,
+                        (int)$agent['id'], $heartbeatTenantId,
+                    ]);
+                    break;
+                } catch (PDOException $e) {
+                    // Pre-migration tolerance: only an unknown column (SQLSTATE 42S22) may
+                    // drop a field set. Older RustDesk schemas still use the original update.
+                    if (($e->errorInfo[0] ?? $e->getCode()) !== '42S22') throw $e;
+                    if ($moduleValues !== []) continue;
+                    $stmt = $transactionPdo->prepare(
+                        'UPDATE agents SET last_seen_at = NOW(), last_user = ?, public_ip = ?, local_ip = ?,
+                            agent_version = ?,
+                            rustdesk_id   = CASE WHEN ? <> \'\' THEN ? ELSE rustdesk_id   END,
+                            rustdesk_pass = CASE WHEN ? <> \'\' THEN ? ELSE rustdesk_pass END
+                         WHERE id = ? AND tenant_id = ? AND is_archived = 0'
+                    );
+                    $stmt->execute([
+                        $lastUser, $publicIp, $localIp, $ver, $rdId, $rdId, $rdPass, $rdPass,
+                        (int)$agent['id'], $heartbeatTenantId,
+                    ]);
+                }
             }
 
             if ($macManagedCredential) {

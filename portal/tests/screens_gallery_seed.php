@@ -255,6 +255,17 @@ foreach ($fleet as $i => [$cid, $site, $host, $display, $osKey, $state, $user, $
     $caps = $platform === 'windows' ? $winCaps : ($platform === 'macos' ? $macCaps : $linuxCaps);
     $version = $platform === 'windows' ? '1.25.2' : ($platform === 'macos' ? '0.6.0' : '0.2.1');
     if ($i % 9 === 4 && $platform === 'windows') $version = '1.24.0';
+    $moduleReports = null;
+    if (in_array($host, ['CRD-FRONT-01', 'CRD-OFFICE-MGR'], true)) {
+        $version = '1.28.0';
+        $caps[] = 'modules_v1';
+        $gettingReady = $host === 'CRD-FRONT-01';
+        $moduleReports = [
+            ['name' => 'execution', 'version' => '0.160.1', 'state' => $gettingReady ? 'downloading' : 'blocked',
+                'error' => $gettingReady ? '' : 'store_acl', 'pct' => $gettingReady ? 40 : 0],
+            ['name' => 'computer_use', 'version' => '0.34.0', 'state' => 'ready', 'error' => '', 'pct' => 100],
+        ];
+    }
     $seen = match ($state) {
         'offline_days' => at(86400 * (2 + $i % 9) + 3600 * ($i % 7)),
         'never' => null,
@@ -279,6 +290,7 @@ foreach ($fleet as $i => [$cid, $site, $host, $display, $osKey, $state, $user, $
         'enrolled_at' => $enrolled, 'last_seen_at' => $seen, 'heartbeat_secs' => 60, 'is_archived' => 0,
         'presence' => $seen !== null && $state !== 'offline_days' ? 'online' : 'offline', 'rt_supported' => $platform === 'windows' ? 1 : 0,
         'rt_last_connect_at' => $seen, 'capabilities_json' => $state === 'never' ? null : $caps, 'isolated' => 0, 'update_held' => 0,
+        'modules_json' => $moduleReports,
     ]);
     $agentIds[$host] = $id;
     if ($seen !== null && $state !== 'offline_days') {

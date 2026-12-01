@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
+require_once __DIR__ . '/../lib/agent_modules.php';
 require_once __DIR__ . '/../lib/realtime.php';
 require_once __DIR__ . '/../lib/jobs.php';
 require_once __DIR__ . '/../lib/job_dispatch.php';
@@ -940,9 +941,13 @@ $render_rd_repair = function () use ($csrf): void {
 };
 
 $render_system = function () use ($au, $online, $agent, $id, $curVer, $auEnabled, $globalTarget, $updatePending, $devTarget, $canPushUpdate, $csrf, $clients, $isAdmin, $rdVer, $rdStatus, $rdProv, $rdCredentialCurrent, $rdFailed, $rdDegraded, $rdRepairRequired, $rdWarnings, $rdTarget, $canRdUpdate, $rdRepairAgentOk, $rdRepairBlockedCopy, $rdUpdStatus, $rdUpdDetail, $render_rd_repair, $isWindows, $hasRemoteSurface, $agentPlatform, $remoteDecision): void {
+$westyTools = mp_agent_modules_view($isWindows, $agent['modules_json'] ?? null);
 ?>
   <section class="card cp-start">
     <h3>Computer details</h3>
+    <?php if ($westyTools !== null && $westyTools['blocked']): ?>
+      <div class="alert alert-warning"><?= e($westyTools['banner']) ?></div>
+    <?php endif; ?>
     <?php if ($hasRemoteSurface && $rdFailed): ?>
       <div class="alert alert-warning" id="remote-repair">Remote-access setup is
         <b><?= $rdRepairRequired ? 'waiting for administrator repair' : ($rdDegraded ? 'degraded and retrying' : 'failed') ?></b> on this computer —
@@ -1023,6 +1028,9 @@ $render_system = function () use ($au, $online, $agent, $id, $curVer, $auEnabled
             <?php endif; ?>
           <?php endif; ?>
         </dd>
+        <?php if ($westyTools !== null): ?>
+          <dt>Westy tools</dt><dd><?= e($westyTools['text']) ?></dd>
+        <?php endif; ?>
         <?php if ($hasRemoteSurface): // Read-only remote-in status exists for Windows and macOS ?>
         <dt>Remote-access ID</dt><dd><?= trim((string)($agent['rustdesk_id'] ?? '')) === ''
             ? 'not reported'
