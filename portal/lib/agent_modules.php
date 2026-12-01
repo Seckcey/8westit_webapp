@@ -17,7 +17,6 @@ function mp_agent_modules_sanitize(mixed $input): array
 {
     if (!is_array($input) || !array_is_list($input)) return [];
     $rows = [];
-    $maxBytes = 65535; // Capacity of agents.modules_json (MySQL TEXT), including the JSON envelope.
     foreach (array_slice($input, 0, 4) as $entry) {
         if (!is_array($entry) || count($entry) !== 5) continue;
         $name = $entry['name'] ?? null;
@@ -26,12 +25,11 @@ function mp_agent_modules_sanitize(mixed $input): array
         $error = $entry['error'] ?? null;
         $pct = $entry['pct'] ?? null;
         if (!is_string($name) || !isset(MP_AGENT_MODULE_FILES[$name]) || isset($rows[$name])
-            || !is_string($version) || strlen($version) > $maxBytes || !preg_match('/\A[0-9]+\.[0-9]+\.[0-9]+\z/', $version)
+            || !is_string($version) || strlen($version) > 32 || !preg_match('/\A[0-9]+\.[0-9]+\.[0-9]+\z/', $version)
             || !in_array($state, ['absent', 'adopting', 'downloading', 'verifying', 'ready', 'failed', 'blocked'], true)
             || !is_string($error) || !isset(MP_AGENT_MODULE_ERRORS[$error])
             || !is_int($pct) || $pct < 0 || $pct > 100) continue;
         $rows[$name] = compact('name', 'version', 'state', 'error', 'pct');
-        if (strlen(json_encode(array_values($rows), JSON_THROW_ON_ERROR)) > $maxBytes) unset($rows[$name]);
     }
     return array_values($rows);
 }
@@ -43,7 +41,8 @@ function mp_agent_modules_view(bool $windows, ?string $stored): ?array
     $rows = mp_agent_modules_sanitize(json_decode($stored, true));
     $states = array_column($rows, 'state');
     if (in_array('blocked', $states, true)) {
-        return ['text' => 'Blocked: the Milepost folder on this computer is not protected. Westy tools stay off until that is fixed.', 'blocked' => true];
+        $text = 'Blocked: the Milepost folder on this computer is not protected.';
+        return ['text' => $text, 'blocked' => true, 'banner' => $text . ' Westy tools stay off until that is fixed.'];
     }
     $failed = array_search('failed', $states, true);
     if ($failed !== false) {

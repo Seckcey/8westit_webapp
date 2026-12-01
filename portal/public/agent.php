@@ -946,7 +946,7 @@ $westyTools = mp_agent_modules_view($isWindows, $agent['modules_json'] ?? null);
   <section class="card cp-start">
     <h3>Computer details</h3>
     <?php if ($westyTools !== null && $westyTools['blocked']): ?>
-      <div class="alert alert-warning"><?= e($westyTools['text']) ?></div>
+      <div class="alert alert-warning"><?= e($westyTools['banner']) ?></div>
     <?php endif; ?>
     <?php if ($hasRemoteSurface && $rdFailed): ?>
       <div class="alert alert-warning" id="remote-repair">Remote-access setup is

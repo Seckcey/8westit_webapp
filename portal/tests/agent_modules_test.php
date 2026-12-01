@@ -18,11 +18,10 @@ $bad = [
 foreach ($bad as $change) {
     module_check(mp_agent_modules_sanitize([array_replace($ready, $change), $other]) === [$other], 'invalid entry leaked or hid its neighbor');
 }
-$atLimit = array_replace($ready, ['version' => '1.2.3']);
-$free = 65535 - strlen(json_encode([$atLimit], JSON_THROW_ON_ERROR));
-$atLimit['version'] .= str_repeat('0', $free);
-module_check(mp_agent_modules_sanitize([$atLimit, $other]) === [$atLimit], 'valid version fills TEXT exactly, without overflowing the heartbeat');
-module_check(mp_agent_modules_sanitize([array_replace($atLimit, ['version' => $atLimit['version'] . '0']), $other]) === [$other], 'oversized report leaves space for the next valid tool');
+$atLimit = array_replace($ready, ['version' => str_repeat('9', 28) . '.0.1']);
+module_check(mp_agent_modules_sanitize([$atLimit, $other]) === [$atLimit, $other], 'a 32-character version is accepted');
+$tooLong = array_replace($atLimit, ['version' => $atLimit['version'] . '0']);
+module_check(mp_agent_modules_sanitize([$tooLong, $other]) === [$other], 'a 33-character version drops only its own entry');
 module_check(mp_agent_modules_sanitize([['name' => 'execution'], $ready, $ready, $other]) === [$ready, $other], 'unique complete reports');
 module_check(mp_agent_modules_sanitize([$ready, $ready, $ready, $ready, $other]) === [$ready], 'only the first four entries are considered');
 foreach ([null, 'ready', $ready, ['x' => $ready], [false, 1, null]] as $badRoot) {
@@ -48,9 +47,10 @@ foreach ($reasons as $error => $words) {
 }
 $blocked = array_replace($ready, ['state' => 'blocked', 'error' => 'store_acl']);
 module_check($view([$failed, $blocked]) === [
-    'text' => 'Blocked: the Milepost folder on this computer is not protected. Westy tools stay off until that is fixed.',
+    'text' => 'Blocked: the Milepost folder on this computer is not protected.',
     'blocked' => true,
-], 'blocked wins and supplies the warning banner');
+    'banner' => 'Blocked: the Milepost folder on this computer is not protected. Westy tools stay off until that is fixed.',
+], 'blocked wins, with a short row and the full warning banner');
 
 $bytes = "\0synthetic\r\nmodule\xff";
 $hash = hash('sha256', $bytes);
@@ -103,7 +103,13 @@ try {
     module_check(count(mp_agent_module_drift($root)) === 2, 'each changed file is reported');
     [$exit, $output] = $cron();
     module_check($exit === 1 && str_contains($output, 'installer drift DETECTED (2)') && str_contains($output, 'codex.exe')
-        && str_contains(file_get_contents($tmp . '/cron.log'), 'another.bin'), 'real command reports the mismatches on stdout and in the log');
+        && str_contains($output, 'another.bin'), 'real command reports both mismatches on stdout');
+    $log = @file_get_contents($tmp . '/cron.log');
+    if ($log === false && PHP_OS_FAMILY === 'Windows') {
+        echo "SKIP drift error-log assertion (cron.log unavailable on Windows)\n";
+    } else {
+        module_check($log !== false && str_contains($log, 'another.bin'), 'real command reports the mismatch in the error log');
+    }
     unlink($folder . '/another.bin');
     unlink($file);
     file_put_contents($tmp . '/outside', 'outside');

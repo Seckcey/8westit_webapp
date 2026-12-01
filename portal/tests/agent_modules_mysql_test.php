@@ -20,6 +20,7 @@ foreach ($sources as $source) {
         if (preg_match('/\A(?:CREATE TABLE IF NOT EXISTS (?:agents|sites|device_groups)|ALTER TABLE agents)\b/i', $ddl)) $p->exec($ddl);
     }
 }
+mp_test_execute_sql_file($p, mp_test_migration('2026-07-06_phase5_workspace_timeline_index.sql'));
 $p->exec('CREATE TABLE jobs(id INT PRIMARY KEY, agent_id INT NOT NULL, job_type VARCHAR(32), status VARCHAR(20)) ENGINE=InnoDB');
 $tokens = [];
 $insert = $p->prepare('INSERT INTO agents(id,tenant_id,client_id,agent_uid,auth_token_hash,hostname,os_name,agent_version)
@@ -127,6 +128,22 @@ function module_finish_response(array $paused, string $data): void
     cp_check(str_starts_with($parts[0], 'HTTP/') && str_contains($parts[0], ' 200 OK') && ($parts[1] ?? null) === $data,
         'released HTTP client received the exact entire file');
 }
+function module_held_locks(string $root): array
+{
+    $held = [];
+    foreach (new FilesystemIterator($root . '/locks') as $marker) {
+        $file = $marker->openFile('r+');
+        if ($file->flock(LOCK_EX | LOCK_NB, $wouldBlock)) {
+            $file->flock(LOCK_UN);
+        } elseif ($wouldBlock) {
+            $held[] = $marker->getFilename();
+        } else {
+            throw new RuntimeException('Could not probe ' . $marker->getFilename());
+        }
+    }
+    sort($held);
+    return $held;
+}
 
 $servers = [];
 $paused = [];
@@ -172,7 +189,7 @@ try {
     cp_check($stored() === '[]', 'explicit empty report clears the previous state');
 
     $get = static fn(string $route, int $id = 1, ?string $range = null) => module_request($address, $route, $tokens[$id], $range);
-    $audits = static fn() => $p->query("SELECT tenant_id,agent_id,detail FROM audit_log WHERE action='agent_module_fetch' ORDER BY id")->fetchAll();
+    $audits = static fn() => $p->query("SELECT id,tenant_id,agent_id,detail,created_at FROM audit_log WHERE action='agent_module_fetch' ORDER BY id")->fetchAll();
     [$status, $body, $headers] = $get($url, 1, 'bytes=7-');
     cp_check($status === 206 && $body === substr($data, 7) && $headers['content-length'] === (string)(strlen($data) - 7)
         && $headers['content-range'] === 'bytes 7-' . (strlen($data) - 1) . '/' . strlen($data) && $audits() === [], 'byte-exact resume without an audit start');
@@ -185,6 +202,17 @@ try {
     $rows = $audits();
     cp_check(count($rows) === 1 && (int)$rows[0]['tenant_id'] === 2 && (int)$rows[0]['agent_id'] === 1
         && $rows[0]['detail'] === 'name=execution sha256=' . $hash, 'one tenant-stamped start for this agent, name and hash');
+    $ageStart = $p->prepare('UPDATE audit_log SET created_at = UTC_TIMESTAMP() - INTERVAL ? HOUR WHERE id = ?');
+    $ageStart->execute([23, $rows[0]['id']]);
+    $recent = $audits();
+    cp_check($get($url, 1, 'bytes=0-')[0] === 206 && $audits() === $recent, 'a byte-zero retry at 23 hours keeps the original audit time');
+    $ageStart->execute([25, $rows[0]['id']]);
+    $expired = $audits();
+    cp_check($get($url, 1, 'bytes=7-')[0] === 206 && $audits() === $expired, 'a resume after 25 hours still writes no start');
+    cp_check($get($url)[0] === 200 && count($audits()) === 2, 'a full start after 25 hours writes a second row');
+    $renewedWindow = $audits();
+    cp_check($renewedWindow[0] === $expired[0] && $get($url, 1, 'bytes=0-')[0] === 206 && $audits() === $renewedWindow,
+        'the old row is retained and the new row suppresses the next byte-zero retry');
     [$status, , $headers] = $get($url, 1, 'bytes=' . strlen($data) . '-');
     cp_check($status === 416 && $headers['content-range'] === 'bytes */' . strlen($data) && $get($url, 1, 'bytes=0-3')[0] === 416, 'invalid ranges');
     $otherHash = str_repeat('a', 64);
@@ -210,21 +238,33 @@ try {
     cp_check($status === 503 && $headers['retry-after'] === '120', 'unavailable volatile directory');
     rename($root . '/offline-locks', $root . '/locks');
 
+    // Agent 1 has never started this module. Deduplication cannot mask an audit written on refusal.
+    $secondDir = $moduleRoot . '/computer_use/' . $hash;
+    mkdir($secondDir, 0700, true);
+    file_put_contents($secondDir . '/cua-driver.exe', $data);
+    $secondUrl = str_replace('execution', 'computer_use', $url);
+    $checkBusy = static function (string $route, int $id, int $active) use ($root, $audits, $get): void {
+        $rowsBefore = $audits();
+        $heldBefore = module_held_locks($root);
+        [$status, , $headers] = $get($route, $id);
+        cp_check($status === 503 && $headers['retry-after'] === '120', "device $id refused with $active downloads in progress");
+        cp_check($audits() === $rowsBefore, "refusal for device $id writes no audit row");
+        cp_check(count($heldBefore) === 2 * $active && module_held_locks($root) === $heldBefore,
+            "refusal for device $id leaves exactly the original agent and global locks held");
+    };
     // One loopback server per deliberately slow request, plus the independent refusal/probe server.
     for ($id = 1; $id <= 4; $id++) {
         $slowAddresses[$id] = module_server($root, $servers);
         $paused[$id] = module_paused_response($root, $slowAddresses[$id], $url, $tokens[$id]);
         if ($id === 1) {
-            [$status, , $headers] = $get($url, 1);
-            cp_check($status === 503 && $headers['retry-after'] === '120', 'same device limited while global places are free');
+            $checkBusy($secondUrl, 1, 1);
             $p->beginTransaction();
             $p->query('SELECT id FROM tenants WHERE id=2 FOR UPDATE NOWAIT')->fetch();
             $p->query('SELECT id FROM agents WHERE id=1 FOR UPDATE NOWAIT')->fetch();
             $p->rollBack();
         }
     }
-    [$status, , $headers] = $get($url, 5);
-    cp_check($status === 503 && $headers['retry-after'] === '120', 'fifth device limited');
+    $checkBusy($url, 5, 4);
     module_finish_response($paused[2], $data);
     unset($paused[2]);
     cp_check($get($url, 5)[1] === $data, 'a fifth device reuses the finished request slot with three streams still open');
@@ -237,16 +277,13 @@ try {
     unset($paused[4]);
     cp_check($get($url, 4)[1] === $data, 'the kernel freed both places after the worker died');
     foreach ($paused as $id => $response) { module_finish_response($response, $data); unset($paused[$id]); }
-    cp_check($get($url, 1)[1] === $data && count($audits()) === 5, 'per-device places released and starts deduplicated independently');
-    $secondDir = $moduleRoot . '/computer_use/' . $hash;
-    mkdir($secondDir, 0700, true);
-    file_put_contents($secondDir . '/cua-driver.exe', $data);
+    cp_check($get($url, 1)[1] === $data && count($audits()) === 6, 'per-device places released, with five current starts and one expired start');
     $newData = 'second synthetic release';
     $newHash = hash('sha256', $newData);
     mkdir(dirname($publishDir) . '/' . $newHash, 0700);
     file_put_contents(dirname($publishDir) . '/' . $newHash . '/codex.exe', $newData);
-    cp_check($get(str_replace('execution', 'computer_use', $url))[1] === $data
-        && $get(str_replace($hash, $newHash, $url))[1] === $newData && count($audits()) === 7, 'distinct module names and hashes each have a start');
+    cp_check($get($secondUrl)[1] === $data
+        && $get(str_replace($hash, $newHash, $url))[1] === $newData && count($audits()) === 8, 'distinct module names and hashes each have a start');
     $renewed = bin2hex(random_bytes(32));
     $p->prepare('UPDATE agents SET auth_token_hash=? WHERE id=5 AND tenant_id=1')->execute([hash('sha256', $renewed)]);
     cp_check(array_slice($get($url, 5), 0, 2) === $unauthorized

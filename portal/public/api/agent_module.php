@@ -44,7 +44,9 @@ try {
             if ($current->fetchColumn() === false) return false;
             if ($start === 0) {
                 $detail = 'name=' . $query['name'] . ' sha256=' . $query['sha256'];
-                $seen = $pdo->prepare("SELECT 1 FROM audit_log WHERE tenant_id = ? AND agent_id = ? AND action = 'agent_module_fetch' AND detail = ? LIMIT 1");
+                $seen = $pdo->prepare("SELECT 1 FROM audit_log WHERE tenant_id = ? AND agent_id = ?
+                    AND created_at > UTC_TIMESTAMP() - INTERVAL 24 HOUR
+                    AND action = 'agent_module_fetch' AND detail = ? LIMIT 1");
                 $seen->execute([$tenantId, $agentId, $detail]);
                 if ($seen->fetchColumn() === false) {
                     mp_audit_write($pdo, $tenantId, null, $agentId, 'agent_module_fetch', $detail, client_ip(), true);
