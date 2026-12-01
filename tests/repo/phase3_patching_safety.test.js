@@ -138,6 +138,8 @@ test('each new scheduled run replaces only its own running predecessors and keep
 
 test('a pending target waits for either open install track before minting a job', () => {
   const pending = CRON.slice(CRON.indexOf("if ($state === 'pending')"), CRON.indexOf("if ($state === 'installing')"));
+  assert.match(pending, /SELECT j\.id FROM jobs j JOIN agents a ON a\.id=j\.agent_id WHERE a\.tenant_id=\? AND a\.id=\?\s+AND j\.job_type IN \('patch_install','winget_install'\) AND j\.status IN \('queued','running'\) LIMIT 1"\)/,
+    'checking for an open install must leave the job and computer available for delivery');
   assert.match(pending, /job_type IN \('patch_install','winget_install'\)[\s\S]*status IN \('queued','running'\)[\s\S]*return;[\s\S]*mp_job_insert\(/);
 });
 

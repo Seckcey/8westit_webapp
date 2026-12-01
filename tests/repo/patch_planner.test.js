@@ -47,14 +47,10 @@ test('the standard schedule marker is additive and deletion is refused on the se
     const sql = read('portal/db/migrations/2026-12-01_patch_schedule_is_default.sql');
     assert.match(sql, /ALTER TABLE patch_rollout_schedules\s+ADD COLUMN is_default TINYINT\(1\) NOT NULL DEFAULT 0, ALGORITHM=INSTANT;/);
     assert.match(sql, /SIGNAL SQLSTATE '45000'/);
-    const create = (source, table) => source.match(new RegExp('CREATE TABLE IF NOT EXISTS ' + table + ' \\([\\s\\S]*?\\) ENGINE=InnoDB[^;]*;'))?.[0];
-    const schema = read('portal/db/schema.sql');
-    const schedules = create(schema, 'patch_rollout_schedules');
-    assert.ok(schedules, 'fresh schema includes the recurring table');
-    const marker = /^  is_default\s+TINYINT\(1\) NOT NULL DEFAULT 0,\n/m;
-    assert.match(schedules, marker);
-    assert.equal(schedules.replace(marker, ''), create(read('portal/db/migrations/2026-08-12_phase3_recurring_patch_plans.sql'), 'patch_rollout_schedules'));
-    assert.equal(create(schema, 'maintenance_windows'), create(read('portal/db/migrations/2026-07-01_phase2_maint_webhook.sql'), 'maintenance_windows'));
+    assert.match(read('portal/db/migrations/2026-08-12_phase3_recurring_patch_plans.sql'), /CREATE TABLE IF NOT EXISTS patch_rollout_schedules \(/);
+    assert.match(read('portal/db/migrations/2026-07-01_phase2_maint_webhook.sql'), /CREATE TABLE IF NOT EXISTS maintenance_windows \(/);
+    assert.doesNotMatch(read('portal/db/schema.sql'), /CREATE TABLE (?:IF NOT EXISTS )?(?:patch_rollout_schedules|maintenance_windows)\b/i,
+        'the historical migrations own both table definitions');
     const action = read('portal/public/patches_action.php');
     assert.match(action, /schedule_delete'[\s\S]*SELECT is_default FROM patch_rollout_schedules WHERE id=\? AND tenant_id=\? FOR UPDATE[\s\S]*Turn the standard schedule off instead\.', 409/);
     assert.match(read('portal/public/patches_data.php'), /'is_default'\s*=>\s*\(int\)\$schedule\['is_default'\]/);

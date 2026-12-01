@@ -101,7 +101,9 @@ function patch_target_step(PDO $pdo, array $ro, array $target, int $now): void {
 function mp_feature_config_scope(mixed $cfg): array { return []; }
 function mp_feature_scoped_clients(PDO $pdo, array $scope, int $tenant): ?array { return null; }
 class HealthFixturePDO extends PDO {
-    public function prepare(string $query, array $options = []): PDOStatement|false { return parent::prepare(str_replace(' FOR UPDATE', '', $query), $options); }
+    public function prepare(string $query, array $options = []): PDOStatement|false {
+        return parent::prepare(str_replace([' FOR UPDATE OF t', ' FOR UPDATE'], '', $query), $options);
+    }
 }
 $pdo = new HealthFixturePDO('sqlite::memory:');
 $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);

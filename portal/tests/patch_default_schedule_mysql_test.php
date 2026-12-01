@@ -128,7 +128,19 @@ require __DIR__.'/fixture_user.php';
 require __DIR__.'/lib/patch.php';
 $GLOBALS['CONFIG']['patch'] = ['enabled'=>true];
 $GLOBALS['CONFIG']['winget'] = ['enabled'=>true];
-if ($argv[1] === 'tick') { require __DIR__.'/cron/patch_rollout.php'; return; }
+if (in_array($argv[1], ['tick','hold_tick'], true)) {
+    $hold = $argv[1] === 'hold_tick';
+    if ($hold) db()->beginTransaction();
+    require __DIR__.'/cron/patch_rollout.php';
+    if ($hold) {
+        if (!db()->inTransaction()) throw new LogicException('The tick released the probe transaction');
+        echo "Tick locks held\n";
+        fflush(STDOUT);
+        fgets(STDIN); // The parent closes this pipe after probing the locks.
+        db()->rollBack();
+    }
+    return;
+}
 tenant_bind(1);
 $GLOBALS['s1_fixture_user'] = ['id'=>1,'role'=>'admin','tenant_id'=>1];
 $_SERVER['REQUEST_METHOD'] = 'POST';
@@ -140,12 +152,24 @@ register_shutdown_function(static function (): void {
 });
 require __DIR__.'/public/patches_action.php';
 PHP);
-$run = static function (string $arg) use ($root): string {
-    $proc = proc_open([PHP_BINARY, $root.'/patch_request.php', $arg], [STDIN,['pipe','w'],STDERR], $pipes);
+$run = static function (string $arg, ?callable $whileLocked = null) use ($root): string {
+    $input = $whileLocked === null ? STDIN : ['pipe','r'];
+    $proc = proc_open([PHP_BINARY, $root.'/patch_request.php', $arg], [$input,['pipe','w'],STDERR], $pipes);
     if (!is_resource($proc)) throw new RuntimeException('Patch fixture request unavailable');
-    $body = stream_get_contents($pipes[1]);
-    fclose($pipes[1]);
-    if (proc_close($proc) !== 0) throw new RuntimeException('Patch fixture request failed: '.$body);
+    try {
+        if ($whileLocked !== null) {
+            try {
+                while (($line = fgets($pipes[1])) !== false && trim($line) !== 'Tick locks held') {}
+                if ($line === false) throw new RuntimeException('The tick exited before its locks could be checked');
+                $whileLocked();
+            } finally { fclose($pipes[0]); }
+        }
+        $body = stream_get_contents($pipes[1]);
+    } finally {
+        fclose($pipes[1]);
+        $exit = proc_close($proc);
+    }
+    if ($exit !== 0) throw new RuntimeException('Patch fixture request failed: '.$body);
     return $body;
 };
 $post = static fn(array $fields): array => json_decode($run(json_encode($fields, JSON_THROW_ON_ERROR)), true, 512, JSON_THROW_ON_ERROR);
@@ -269,6 +293,27 @@ check($enrolled($workstations) === [1] && $enrolled($monthly) === [],
 check($jobs(1) === ['patch_install'] && $target($workstations,1)['state'] === 'pending', 'the replacement waits for the superseded run’s queued install');
 check($enrolled($weekly) === [30,32] && $target($weekly,30)['state'] === 'pending' && $jobs(30) === [],
     'client pause prevents a new install even for an online canary with a security update');
+
+// Enrollment already committed. Keep the next real tick's locks while another connection writes.
+$targetLock = $other->prepare('SELECT t.id FROM patch_rollout_targets t JOIN patch_rollouts r ON r.id=t.rollout_id
+    WHERE r.tenant_id=? AND t.rollout_id=? AND t.agent_id=? FOR UPDATE OF t SKIP LOCKED');
+$run('hold_tick', static function () use ($other, $targetLock, $weekly, $oldJob): void {
+    $other->beginTransaction();
+    try {
+        $targetLock->execute([1,$weekly,30]);
+        check($targetLock->fetchColumn() === false, 'the competing connection skips the locked rollout target');
+        $heartbeat = $other->prepare('UPDATE agents SET last_seen_at=last_seen_at + INTERVAL 1 SECOND WHERE tenant_id=? AND id=?');
+        $heartbeat->execute([1,30]);
+        check($heartbeat->rowCount() === 1, 'an enrolled computer can heartbeat while the tick holds its target locks');
+        $claim = $other->prepare("UPDATE jobs j JOIN agents a ON a.id=j.agent_id SET j.status='running'
+            WHERE a.tenant_id=? AND j.agent_id=? AND j.id=? AND j.status='queued'");
+        $claim->execute([1,1,$oldJob]);
+        check($claim->rowCount() === 1, 'the open install can be claimed while the pending target waits');
+    } finally { $other->rollBack(); }
+});
+$targetLock->execute([1,$weekly,30]);
+check((int)$targetLock->fetchColumn() > 0, 'the target lock releases with the tick transaction');
+
 $finish($oldJob);
 $q('UPDATE client_autonomy_policies SET updates_paused_at=NULL WHERE tenant_id=1 AND client_id=3');
 $bake($weekly);

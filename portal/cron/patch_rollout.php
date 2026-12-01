@@ -175,10 +175,11 @@ function patch_rollout_tick(PDO $pdo, array $ro, string $now, int $nowTs, callab
     }
 
     // 2) Only reached rings have targets. Recurring runs keep stepping unfinished computers after promotion.
+    // Lock only the targets so an enrolled computer can report a heartbeat during the tick.
     $ts = tenant_query($pdo, "SELECT t.*, a.client_id FROM patch_rollout_targets t
         JOIN patch_rollouts r ON r.id=t.rollout_id JOIN agents a ON a.id=t.agent_id AND a.tenant_id=r.tenant_id
         WHERE r.tenant_id=? AND r.id=? AND (t.ring=? OR (? AND t.state IN ('pending','installing','installed')))
-        FOR UPDATE", [tenant_require(), $roId, $ring, (int)$recurring]);
+        FOR UPDATE OF t", [tenant_require(), $roId, $ring, (int)$recurring]);
     $blocks = [];
     $clientBlocked = static function (int $clientId) use ($pdo, $nowTs, &$blocks): bool {
         return $blocks[$clientId] ??= patch_client_block_reason($pdo, $clientId, $nowTs) !== null;
@@ -262,9 +263,9 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
         // A client hold leaves the computer pending before either install track can start.
         if ($clientBlocked((int)$t['client_id'])) return;
         if (!rollout_online($pdo, $aid, $nowTs)) return;
-        // An open install for this computer must finish before another rollout can start either track.
+        // Wait for an open install without blocking the worker that claims or finishes it.
         $open = $pdo->prepare("SELECT j.id FROM jobs j JOIN agents a ON a.id=j.agent_id WHERE a.tenant_id=? AND a.id=?
-            AND j.job_type IN ('patch_install','winget_install') AND j.status IN ('queued','running') LIMIT 1 FOR UPDATE");
+            AND j.job_type IN ('patch_install','winget_install') AND j.status IN ('queued','running') LIMIT 1");
         $open->execute([tenant_require(), $aid]);
         if ($open->fetchColumn() !== false) return;
         // Standard schedules install only the approved security and critical Windows updates.
