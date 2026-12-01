@@ -82,14 +82,15 @@ if ($deliveryCfg['mode'] === 'immutable') {
     try {
         $owner = mp_enroll_tenant_gate($dep);
         $attempt = mp_if_attempt($subkey,$ticket);
-        if ($owner['ok'] && $attempt !== null) {
-            $detail = 'client=' . (string)$dep['client_name'] . ' variant=' . id_variant_for_row($dep) . ' dl=' . $attempt['dl'];
-            mp_if_defer(static function () use ($owner,$detail): void {
-                if (mp_audit_has_tenant_column()) {
-                    tenant_scope($owner['tenant_id'], static fn() => audit(null, null, 'agent_download_immutable', $detail));
-                }
-            });
-        }
+        $detail = mp_if_detail('agent_download_immutable',$attempt ?? [],(string)($dep['client_name'] ?? ''),['variant'=>id_variant_for_row($dep)]);
+        mp_if_defer(static function () use ($owner,$detail): void {
+            $write = static fn() => audit(null, null, 'agent_download_immutable', $detail);
+            if ($owner['ok'] && $owner['tenant_id'] > 0 && mp_audit_has_tenant_column()) {
+                tenant_scope($owner['tenant_id'], $write);
+            } else {
+                $write();
+            }
+        });
     } catch (Throwable) { /* Audit storage is independent of download availability. */ }
 
     $fname = id_bootstrap_filename((string)($dep['client_name'] ?? 'Client'));

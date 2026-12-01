@@ -89,10 +89,11 @@ function cfg(string $key, $default = null) {
 }
 function enforce_https(): void {}
 function db(): ?PDO { return null; }
-function mp_audit_has_tenant_column(): bool { return true; }
+function mp_audit_has_tenant_column(): bool { return fixture_break() !== 'tenant_column'; }
 function audit(...$args): void {
     if (fixture_break() === 'audit') throw new RuntimeException('fixture audit unavailable');
-    file_put_contents(APP_ROOT . '/audit.log', implode(' | ', array_map('strval', array_slice($args, 2))) . "\\n", FILE_APPEND);
+    $scope = $GLOBALS['fixture_tenant'] ?? 'unscoped';
+    file_put_contents(APP_ROOT . '/audit.log', $scope . ' | ' . implode(' | ', array_map('strval', array_slice($args, 2))) . "\\n", FILE_APPEND);
 }
 if (fixture_break() === 'ps1') { @rename(APP_ROOT . '/resources/immutable_installer_bootstrap.ps1', APP_ROOT . '/resources/away.ps1'); }
 elseif (is_file(APP_ROOT . '/resources/away.ps1')) { @rename(APP_ROOT . '/resources/away.ps1', APP_ROOT . '/resources/immutable_installer_bootstrap.ps1'); }
@@ -112,8 +113,14 @@ function fixture_rows(): array {
     return [1 => $row(1), 2 => $row(2, ['is_active' => 0]), 3 => $row(3, ['expires_at' => '2020-01-01 00:00:00']),
         4 => $row(4, ['guard_blocked' => true]), 5 => $row(5, ['bundle_rustdesk' => 0])];
 }
-function mp_enroll_tenant_gate(?array $row): array { return ['ok'=>$row !== null, 'tenant_id'=>1]; }
-function tenant_scope(int $tenant, callable $run) { return $run(); }
+function mp_enroll_tenant_gate(?array $row): array {
+    $ok = $row !== null && fixture_break() !== 'owner';
+    return ['ok' => $ok, 'tenant_id' => $ok ? 1 : null];
+}
+function tenant_scope(int $tenant, callable $run) {
+    $GLOBALS['fixture_tenant'] = $tenant;
+    try { return $run(); } finally { unset($GLOBALS['fixture_tenant']); }
+}
 function tenant_resolve_by(string $kind, $value): ?array {
     $rows = fixture_rows();
     if ($kind === 'enrollment_key_id') return $rows[(int)$value] ?? null;
@@ -211,6 +218,16 @@ test('the page behind a setup link: one page for every link that cannot be used,
   await token(1);
   assert.match(fs.readFileSync(path.join(root, 'audit.log'), 'utf8'), /agent_download_immutable \| client=Harbor Dental variant=full/);
   assert.match(fs.readFileSync(path.join(root, 'audit.log'), 'utf8'), / variant=full dl=[a-f0-9]{16}$/m);
+  const auditLog = () => fs.readFileSync(path.join(root, 'audit.log'), 'utf8');
+  assert.match(auditLog(), /^1 \| agent_download_immutable /m);
+  for (const missing of ['owner', 'tenant_column']) {
+    const before = auditLog();
+    const download = await ask('?t=' + good, { 'X-Fixture-Break': missing });
+    assert.strictEqual(download.status, 200);
+    assert.strictEqual(download.type, 'application/octet-stream');
+    await token(1);
+    assert.match(auditLog().slice(before.length), /^unscoped \| agent_download_immutable \| client=Harbor Dental variant=full dl=[a-f0-9]{16}\n$/, missing);
+  }
   const noAudit = await ask('?t=' + good, { 'X-Fixture-Break': 'audit' });
   assert.strictEqual(noAudit.status, 200);
   assert.strictEqual(noAudit.type, 'application/octet-stream');

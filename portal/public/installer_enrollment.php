@@ -21,7 +21,8 @@ try{
     $keyId=$ticket===null?null:id_verify_install_ticket($subkey,$ticket,time());
     // Even a refused authentic ticket may label its phase, never its proof or device identity.
     $body=$attempt===null?false:file_get_contents('php://input',false,null,0,4097);
-    if(is_string($body) && (json_decode($body,true,8)['phase'] ?? null)==='verify')$phase='verify';
+    $decoded = is_string($body) ? json_decode($body,true,8) : null;
+    if (is_array($decoded) && ($decoded['phase'] ?? null) === 'verify') $phase = 'verify';
     if($keyId===null)throw new CustomerPortalRefused('unavailable',401);
     if(!is_string($body))throw new CustomerPortalRefused('unavailable',400);
     $result=mp_ie_check(db(),$keyId,mp_ie_request($body),time());

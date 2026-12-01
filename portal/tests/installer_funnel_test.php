@@ -68,6 +68,11 @@ check(mp_if_detail('installer_stage',$attempt,'A & B',$stage) === "dl=$id src=bo
 check(mp_if_detail('installer_manifest',$attempt,'A',['result'=>'ok','reason'=>'ok','layout'=>'embedded','variant'=>'lite']) === "dl=$id result=ok reason=ok layout=embedded variant=lite client=A",'manifest fields');
 check(mp_if_detail('installer_artifact',$attempt,'A',['result'=>'ok','module'=>'core','bytes'=>42,'sent'=>42,'aborted'=>0]) === "dl=$id result=ok module=core bytes=42 sent=42 aborted=0 client=A",'stream fields');
 check(mp_if_detail('installer_enrollment_check',$attempt,'A',['phase'=>'verify','result'=>'unavailable']) === "dl=$id phase=verify result=unavailable client=A",'enrollment fields');
+check(mp_if_detail('agent_download_immutable',$attempt,'A',['variant'=>'full']) === "client=A variant=full dl=$id",'correlated legacy download detail');
+check(mp_if_detail('agent_download_immutable',[],'A',['variant'=>'lite']) === 'client=A variant=lite','original download detail when the attempt is unknown');
+check(mp_if_detail('agent_download_immutable',['dl'=>'bad'],'A',['variant'=>'full'])===null
+    && mp_if_detail('agent_download_immutable',$attempt,'A',['variant'=>'bad'])===null,'gallery and delivery reject malformed download details');
+check(mp_if_record($attempt,['tenant'=>1,'client'=>'A'],'agent_download_immutable',['variant'=>'full'])===400,'legacy download is never written or capped as a new funnel event');
 check(mp_if_detail('installer_manifest',$attempt,'A',['result'=>'refused','reason'=>'raw reason','layout'=>'embedded','variant'=>'lite']) === null,'no unclassified reason can enter storage');
 foreach (['7'=>7,'14'=>14,'30'=>30,'90'=>90,'07'=>14,'90bad'=>14,''=>14] as $input=>$days)
     check(mp_if_days((string)$input)===$days,'exact day selection');
@@ -86,7 +91,7 @@ foreach ([['stage'=>'security_preflight','av'=>['Microsoft Defender']],['stage'=
     ['stage'=>'complete','elapsed_ms'=>3500]] as $event) {
     $add('installer_stage',mp_if_detail('installer_stage',$attempt,$client,$parse($event+['status'=>'completed'])));
 }
-$report = mp_if_summarize($events,['2026-01-01'=>0,'2026-01-02'=>2],false);
+$report = mp_if_summarize($events,['2026-01-02 00:01:00','2026-01-02 00:02:00'],false);
 $view = $report['attempts'][0];
 check($report['downloads']===1 && $report['started']===1 && $report['finished']===1,'period counts independent of day');
 check($report['days']['2026-01-01']['downloads']===1 && $report['days']['2026-01-02']['instructions']===1
@@ -102,4 +107,46 @@ foreach (['failed'=>'Failed','restart_required'=>'Installed, restart needed','pe
 check(mp_if_summarize(array_slice($events,0,1),[],false)['attempts'][0]['result']==='Downloaded, not started','only download observed');
 check(mp_if_summarize(array_slice($events,0,2),[],false)['attempts'][0]['result']==='Stopped','started without final beacon');
 check(mp_if_summarize([$events[2]],[],false)['started']===1,'authentic older CMD request is start evidence');
+
+$at = static fn(string $action, string $detail, string $utc): array => ['action'=>$action,'detail'=>$detail,'created_at'=>$utc];
+$manifest = static fn(string $reason): array => $at('installer_manifest',mp_if_detail('installer_manifest',$attempt,$client,
+    ['result'=>$reason==='ok'?'ok':'refused','reason'=>$reason,'layout'=>'embedded','variant'=>'full']),'2026-01-02 00:00:00');
+$failure = $at('installer_stage',mp_if_detail('installer_stage',$attempt,$client,
+    $parse(['stage'=>'manifest_request','status'=>'failed','http_status'=>401,'exit_code'=>1])),'2026-01-02 00:00:01');
+$where = static fn(array $rows): string => mp_if_where(mp_if_summarize($rows, [], false)['attempts'][0]);
+foreach (['ticket_expired'=>'The downloaded installer was more than four hours old',
+    'key_inactive'=>'The setup link was turned off or had expired', 'customer_guard'=>'Client enrollment was not available',
+    'catalog'=>'The installer files on the server did not pass their check (tell 8 West IT)',
+    'evidence'=>'The installer files on the server did not pass their check (tell 8 West IT)'] as $reason=>$words) {
+    check($where([$manifest('other'),$manifest($reason),$failure])===$words,'latest refusal explains the failure without an HTTP code: '.$reason);
+    check($where([$manifest($reason)])===$words,'server refusal alone explains where setup stopped: '.$reason);
+}
+check($where([$failure,$manifest('ticket_expired')])==='The downloaded installer was more than four hours old','deferred server reason joins the failure beacon');
+check($where([$manifest('key_inactive'),$manifest('other'),$failure])==='Requesting instructions (HTTP 401)','unclassified refusal keeps the HTTP fallback');
+check($where([$manifest('ticket_expired'),$manifest('ok'),$failure])==='Requesting instructions (HTTP 401)','a successful retry clears an earlier refusal');
+check($where([$manifest('ticket_expired'),$events[1],$failure])==='Requesting instructions (HTTP 401)','a fresh bootstrap run clears an earlier refusal');
+
+$midnightRows = [
+    $at('agent_download_immutable',$events[0]['detail'],'2026-01-01 23:59:59'),
+    $at('installer_stage',$events[1]['detail'],'2026-01-02 00:00:01'),
+];
+foreach (['America/Los_Angeles'=>['2026-01-01','2026-01-02 07:59:59','2026-01-02 08:00:00','2026-01-02'],
+    'Asia/Tokyo'=>['2026-01-02','2026-01-01 14:59:59','2026-01-01 15:00:00','2026-01-01']] as $zone=>[$day,$before,$after,$otherDay]) {
+    $local = mp_if_summarize($midnightRows,[$before,$after,$after],false,new DateTimeZone($zone));
+    check($local['days'][$day]['downloads']===1 && $local['days'][$day]['started']===1,'both sides of UTC midnight share the local event day in '.$zone);
+    check($local['days']['2026-01-01']['windows']===1 && $local['days']['2026-01-02']['windows']===2,'new computers use local midnight in '.$zone);
+    check(array_keys($local['days'])===['2026-01-02','2026-01-01'] && $local['days'][$otherDay]['started']===0,'only active dates in descending order, including computer-only days in '.$zone);
+}
+$sparse = mp_if_summarize([$midnightRows[0]],['2026-01-05 10:00:00'],false);
+check(array_keys($sparse['days'])===['2026-01-05','2026-01-01'] && mp_if_summarize([],[],false)['days']===[],'no zero days between activities or in an empty report');
+foreach ([800=>'0.8 s',2600=>'2.6 s',52000=>'52 s',60000=>'1 min',172000=>'2 min 52 s'] as $ms=>$words) {
+    check(mp_if_duration($ms)===$words && mp_if_duration($ms,true)==='at least '.$words,'elapsed time and stopped lower bound: '.$words);
+}
+check(mp_if_duration(null,true)==='—' && mp_if_windows_build(null)==='—','missing measurements stay empty');
+foreach ([19045=>'Windows 10 (19045)',21999=>'Windows 10 (21999)',22000=>'Windows 11 (22000)',26100=>'Windows 11 (26100)'] as $build=>$words)
+    check(mp_if_windows_build($build)===$words,'Windows name at build '.$build);
+$stream = static fn(int $sent,int $aborted): array => $at('installer_artifact',mp_if_detail('installer_artifact',$attempt,$client,
+    ['result'=>'ok','module'=>'core','bytes'=>5200000,'sent'=>$sent,'aborted'=>$aborted]),'2026-01-02 00:00:00');
+check($where([$stream(5200000,0)])==='The server sent an installer file (5.2 MB)','completed server transfer uses decimal megabytes');
+check($where([$stream(1000,1)])==='The download was cut off before it finished','interrupted transfer explains the last step');
 echo "PASS install funnel: $checks checks\n";

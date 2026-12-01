@@ -20,4 +20,5 @@ $fields = is_string($body) ? mp_if_parse_stage($body) : null;
 if ($fields === null) json_out(['ok'=>false],400);
 $status = mp_if_record($attempt,$owner,'installer_stage',$fields);
 if ($status !== 204) json_out(['ok'=>false],$status);
+security_headers();
 http_response_code(204);

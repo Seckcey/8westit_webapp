@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/installer_delivery.php';
 
 const MP_IF_GRACE_SECS = 604800;
+const MP_IF_FUNNEL_ACTIONS = ['installer_manifest','installer_artifact','installer_enrollment_check','installer_stage'];
 const MP_IF_STAGES = [
     'bootstrap_start'=>'Starting setup', 'protected_cache'=>'Preparing protected storage',
     'security_preflight'=>'Checking security software', 'manifest_request'=>'Requesting instructions',
@@ -100,7 +101,13 @@ function mp_if_parse_stage(string $body): ?array
 /** Internal callers supply classified fields. Reject a bad value even if a future caller skips the parser. */
 function mp_if_detail(string $action, array $attempt, string $client, array $fields): ?string
 {
-    if (!preg_match('/^[a-f0-9]{16}$/D',$attempt['dl'] ?? '')) return null;
+    $dl = $attempt['dl'] ?? null;
+    if ($dl !== null && (!is_string($dl) || !preg_match('/^[a-f0-9]{16}$/D',$dl))) return null;
+    if ($action === 'agent_download_immutable') {
+        if (!in_array($fields['variant'] ?? null, ['lite','full'], true)) return null;
+        return 'client='.$client.' variant='.$fields['variant'].($dl === null ? '' : ' dl='.$dl);
+    }
+    if ($dl === null) return null;
     $enums = match ($action) {
         'installer_manifest'=>['result'=>['ok','refused'],'reason'=>['ok','ticket_expired','key_inactive','customer_guard','catalog','evidence','other'],
             'layout'=>['embedded','modular'],'variant'=>['lite','full']],
@@ -125,7 +132,7 @@ function mp_if_detail(string $action, array $attempt, string $client, array $fie
             || ($fields['http'] > 0 && $fields['http'] < 100)) return null;
         $order = ['src','stage','status','exit','detail','ms','dur','bytes','http','os','av'];
     }
-    $parts = ['dl='.$attempt['dl']];
+    $parts = ['dl='.$dl];
     foreach ($order as $key) $parts[] = $key.'='.$fields[$key];
     $parts[] = 'client='.$client;
     return implode(' ',$parts);
@@ -145,6 +152,7 @@ function mp_if_owner(array $attempt): ?array
 /** Serialize the count and insert for this attempt only. Delivery never takes an enrollment lock. */
 function mp_if_record(array $attempt, array $owner, string $action, array $fields): int
 {
+    if (!in_array($action, MP_IF_FUNNEL_ACTIONS, true)) return 400;
     try {
         if ($action === 'installer_manifest') $fields['variant'] ??= $owner['variant'];
         $detail = mp_if_detail($action,$attempt,$owner['client'],$fields);
@@ -156,9 +164,9 @@ function mp_if_record(array $attempt, array $owner, string $action, array $field
         $locked = (int)$acquire->fetchColumn() === 1;
         try {
             $count = $pdo->prepare("SELECT COUNT(*) FROM audit_log WHERE tenant_id = ?
-                AND created_at >= UTC_TIMESTAMP() - INTERVAL 7 DAY AND detail LIKE ?
+                AND created_at >= UTC_TIMESTAMP() - INTERVAL 7 DAY AND created_at >= ? AND detail LIKE ?
                 AND action IN ('installer_manifest','installer_artifact','installer_enrollment_check','installer_stage')");
-            $count->execute([$owner['tenant'],'dl='.$attempt['dl'].' %']);
+            $count->execute([$owner['tenant'],gmdate('Y-m-d H:i:s',$attempt['iat'] - ID_CLOCK_SKEW),'dl='.$attempt['dl'].' %']);
             if ((int)$count->fetchColumn() >= 60) return 429;
             if ($locked) mp_audit_write($pdo,$owner['tenant'],null,null,$action,$detail,null,true);
         } finally {
@@ -218,19 +226,70 @@ const MP_IF_SERVER_STEPS = [
     'installer_artifact'=>'Requested an installer file', 'installer_enrollment_check'=>'Checked enrollment',
 ];
 
-/** Fold the chronological events for one download. A repeat event counts only once on its UTC day. */
-function mp_if_add_attempt(array &$report, array $events, bool $failedOnly): void
+function mp_if_where(array $run): string
+{
+    if (in_array($run['stage'], ['installer_manifest', 'manifest_request'], true)) {
+        $reason = match ($run['manifest_reason']) {
+            'ticket_expired' => 'The downloaded installer was more than four hours old',
+            'key_inactive' => 'The setup link was turned off or had expired',
+            'customer_guard' => 'Client enrollment was not available',
+            'catalog', 'evidence' => 'The installer files on the server did not pass their check (tell 8 West IT)',
+            default => null,
+        };
+        if ($reason !== null) return $reason;
+    }
+    $words = $run['stream'] ?? MP_IF_STAGES[$run['stage']] ?? MP_IF_SERVER_STEPS[$run['stage']] ?? '—';
+    if (isset(MP_IF_CACHE_STEPS[$run['detail']])) $words .= ' ('.MP_IF_CACHE_STEPS[$run['detail']].')';
+    if ($run['http']) $words .= ' (HTTP '.$run['http'].')';
+    return $words;
+}
+
+function mp_if_duration(?int $ms, bool $atLeast = false): string
+{
+    if ($ms === null) return '—';
+    $seconds = (int)round($ms / 1000);
+    if ($ms < 10000) {
+        $words = rtrim(rtrim(number_format($ms / 1000, 1), '0'), '.').' s';
+    } elseif ($seconds < 60) {
+        $words = $seconds.' s';
+    } else {
+        $words = intdiv($seconds, 60).' min';
+        if ($seconds % 60) $words .= ' '.($seconds % 60).' s';
+    }
+    return ($atLeast ? 'at least ' : '').$words;
+}
+
+function mp_if_windows_build(?int $build): string
+{
+    if (!$build) return '—';
+    return ($build >= 22000 ? 'Windows 11' : 'Windows 10').' ('.$build.')';
+}
+
+function mp_if_sent_size(int $bytes): string
+{
+    if ($bytes >= 1000000) return number_format($bytes / 1000000, 1).' MB';
+    if ($bytes >= 1000) return number_format($bytes / 1000, 1).' kB';
+    return $bytes.($bytes === 1 ? ' byte' : ' bytes');
+}
+
+function mp_if_local_day(string $utc, DateTimeZone $zone): string
+{
+    return (new DateTimeImmutable($utc.' UTC'))->setTimezone($zone)->format('Y-m-d');
+}
+
+/** Fold the chronological events for one download. Count each milestone once per local day. */
+function mp_if_add_attempt(array &$report, array $events, bool $failedOnly, DateTimeZone $zone): void
 {
     if (!$events) return;
     $run = ['download'=>null,'client'=>$events[0]['client'],'result'=>'Downloaded, not started','stage'=>'download','stream'=>null,
-        'detail'=>'-','http'=>0,'exit'=>null,'ms'=>null,'speed'=>null,'av'=>'-','os'=>null];
+        'manifest_reason'=>null,'detail'=>'-','http'=>0,'exit'=>null,'ms'=>null,'speed'=>null,'av'=>'-','os'=>null];
     $days = [];
     $startDay = null;
     $explicitStart = false;
     $finished = false;
     $terminal = false;
     foreach ($events as $e) {
-        $day = substr($e['time'],0,10);
+        $day = mp_if_local_day($e['time'], $zone);
         if ($e['action'] === 'agent_download_immutable') {
             $days[$day]['downloads'] = true;
             $run['download'] ??= $e['time'];
@@ -239,15 +298,18 @@ function mp_if_add_attempt(array &$report, array $events, bool $failedOnly): voi
         $startDay ??= $day; // Also covers a pre-deploy CMD which can only produce server events.
         if (!$terminal) $run['result'] = 'Stopped';
         if ($e['action'] !== 'installer_stage') {
+            if ($e['action'] === 'installer_manifest') {
+                $run['manifest_reason'] = ($e['result'] ?? '') === 'refused' ? ($e['reason'] ?? 'other') : null;
+                if (($e['result'] ?? '') === 'ok') $days[$day]['instructions'] = true;
+            }
             if (!$terminal) {
                 $run['stage'] = $e['action'];
                 $run['stream'] = null;
                 if ($e['action'] === 'installer_artifact' && ($e['result'] ?? '') === 'ok') {
-                    $run['stream'] = (int)($e['aborted'] ?? 0) ? 'Server detected a disconnect'
-                        : 'Server streamed '.number_format((int)($e['sent'] ?? 0)).' bytes';
+                    $run['stream'] = (int)($e['aborted'] ?? 0) ? 'The download was cut off before it finished'
+                        : 'The server sent an installer file ('.mp_if_sent_size((int)($e['sent'] ?? 0)).')';
                 }
             }
-            if ($e['action'] === 'installer_manifest' && ($e['result'] ?? '') === 'ok') $days[$day]['instructions'] = true;
             continue;
         }
         $stage = $e['stage'] ?? '';
@@ -257,7 +319,8 @@ function mp_if_add_attempt(array &$report, array $events, bool $failedOnly): voi
             $explicitStart = true;
             $days[$day]['started'] = true;
             $terminal = false;
-            $run = array_replace($run,['result'=>'Stopped','exit'=>null,'ms'=>null,'speed'=>null,'av'=>'-','os'=>null,'detail'=>'-','http'=>0]);
+            $run = array_replace($run,['result'=>'Stopped','exit'=>null,'ms'=>null,'speed'=>null,'av'=>'-','os'=>null,
+                'manifest_reason'=>null,'detail'=>'-','http'=>0]);
         }
         if (!$terminal || $status === 'failed' || $stage === 'complete') {
             $run['stage'] = $stage;
@@ -302,54 +365,51 @@ function mp_if_add_attempt(array &$report, array $events, bool $failedOnly): voi
 }
 
 /** Rows arrive grouped by download, newest attempt first. Only one attempt's events need buffering. */
-function mp_if_summarize(iterable $rows, array $windows, bool $failedOnly): array
+function mp_if_summarize(iterable $rows, array $windows, bool $failedOnly, DateTimeZone $zone = new DateTimeZone('UTC')): array
 {
     $report = ['downloads'=>0,'started'=>0,'finished'=>0,'days'=>[],'attempts'=>[]];
-    foreach ($windows as $day=>$n) $report['days'][$day] = array_replace(MP_IF_DAY,['windows'=>(int)$n]);
+    foreach ($windows as $utc) {
+        $day = mp_if_local_day($utc, $zone);
+        $report['days'][$day] ??= MP_IF_DAY;
+        ++$report['days'][$day]['windows'];
+    }
     $current = null;
     $group = [];
     foreach ($rows as $row) {
         $event = mp_if_event($row);
         if ($event === null) continue;
         if ($current !== $event['dl']) {
-            mp_if_add_attempt($report,$group,$failedOnly);
+            mp_if_add_attempt($report,$group,$failedOnly,$zone);
             $current = $event['dl'];
             $group = [];
         }
         $group[] = ['action'=>$row['action'],'time'=>$row['created_at']]+$event;
     }
-    mp_if_add_attempt($report,$group,$failedOnly);
+    mp_if_add_attempt($report,$group,$failedOnly,$zone);
     krsort($report['days'],SORT_STRING);
     return $report;
 }
 
-function mp_if_report(PDO $pdo, int $tenant, int $days, bool $failedOnly): array
+function mp_if_report(PDO $pdo, int $tenant, int $days, bool $failedOnly, DateTimeZone $zone = new DateTimeZone('UTC')): array
 {
     $days = mp_if_days((string)$days);
-    $today = new DateTimeImmutable('today',new DateTimeZone('UTC'));
-    $from = $today->modify('-'.($days-1).' days')->format('Y-m-d');
-    $until = $today->modify('+1 day')->format('Y-m-d');
+    $today = new DateTimeImmutable('today', $zone);
+    $utc = new DateTimeZone('UTC');
+    $from = $today->modify('-'.($days-1).' days')->setTimezone($utc)->format('Y-m-d H:i:s');
+    $until = $today->modify('+1 day')->setTimezone($utc)->format('Y-m-d H:i:s');
     $bind = [$tenant,$from,$until];
-    $enroll = $pdo->prepare("SELECT DATE(a.created_at) AS day, COUNT(*) AS computers FROM audit_log a
+    $enroll = $pdo->prepare("SELECT a.created_at FROM audit_log a
         JOIN agents g ON g.id=a.agent_id AND g.tenant_id=a.tenant_id WHERE a.tenant_id = ?
-        AND a.created_at >= ? AND a.created_at < ? AND a.action='enroll' AND g.os_name LIKE '%Windows%' GROUP BY DATE(a.created_at)");
+        AND a.created_at >= ? AND a.created_at < ? AND a.action='enroll' AND g.os_name LIKE '%Windows%'");
     $enroll->execute($bind);
-    $windows = $enroll->fetchAll(PDO::FETCH_KEY_PAIR);
-    for ($offset=0;$offset<$days;++$offset) $windows[$today->modify("-$offset days")->format('Y-m-d')] ??= 0;
-    $buffered = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' && $pdo->getAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY);
-    if ($buffered) $pdo->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY,false);
-    try {
-        $stmt = $pdo->prepare("WITH events AS (
-            SELECT id,created_at,action,detail,CASE WHEN action='agent_download_immutable' THEN SUBSTR(detail,-16)
-                ELSE SUBSTR(detail,4,16) END AS attempt_id
-            FROM audit_log WHERE tenant_id = ? AND created_at >= ? AND created_at < ?
-            AND action IN ('agent_download_immutable','installer_manifest','installer_artifact','installer_enrollment_check','installer_stage')
-        ) SELECT id,created_at,action,detail FROM events
-          ORDER BY MAX(created_at) OVER (PARTITION BY attempt_id) DESC, MAX(id) OVER (PARTITION BY attempt_id) DESC, created_at,id");
-        $stmt->execute($bind);
-        return mp_if_summarize($stmt,$windows,$failedOnly);
-    } finally {
-        if (isset($stmt)) $stmt->closeCursor();
-        if ($buffered) $pdo->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY,true);
-    }
+    $windows = $enroll->fetchAll(PDO::FETCH_COLUMN);
+    $stmt = $pdo->prepare("WITH events AS (
+        SELECT id,created_at,action,detail,CASE WHEN action='agent_download_immutable' THEN SUBSTR(detail,-16)
+            ELSE SUBSTR(detail,4,16) END AS attempt_id
+        FROM audit_log WHERE tenant_id = ? AND created_at >= ? AND created_at < ?
+        AND action IN ('agent_download_immutable','installer_manifest','installer_artifact','installer_enrollment_check','installer_stage')
+    ) SELECT id,created_at,action,detail FROM events
+      ORDER BY MAX(created_at) OVER (PARTITION BY attempt_id) DESC, MAX(id) OVER (PARTITION BY attempt_id) DESC, created_at,id");
+    $stmt->execute($bind);
+    return mp_if_summarize($stmt,$windows,$failedOnly,$zone);
 }

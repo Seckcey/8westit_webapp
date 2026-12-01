@@ -37,7 +37,8 @@ $p->exec('CREATE TABLE users(id INT PRIMARY KEY,tenant_id INT,is_active INT,role
 $p->exec("INSERT INTO users VALUES(7,1,1,'tech','test-tech','Test technician')");
 mkdir($root.'/sessions',0700);
 $sessionId = bin2hex(random_bytes(16));
-file_put_contents($root.'/sessions/sess_'.$sessionId,'uid|i:7;auth_origin|s:5:"local";');
+file_put_contents($root.'/sessions/sess_'.$sessionId,'uid|i:7;auth_origin|s:5:"local";suite_preferences|'
+    .serialize(['time_zone'=>'Asia/Tokyo','time_format'=>'24h']));
 file_put_contents($root.'/public/ready.txt','ready');
 $staffCookie = 'EIGHTWEST_RMM='.$sessionId;
 $listener = stream_socket_server('tcp://127.0.0.1:0',$errno,$errstr);
@@ -94,6 +95,11 @@ try {
     $artifact = static fn(string $t) => $request('installer_artifact.php',$t);
     [$code,$empty,$headers] = $beacon($ticket,$stage);
     cp_check($code===204 && $empty==='' && str_contains(strtolower(implode(' ',$headers)),'no-store'),'accepted empty no-store beacon');
+    [, , $errorHeaders] = $request('installer_stage.php',$ticket);
+    foreach (['X-Content-Type-Options', 'X-Frame-Options', 'Referrer-Policy', 'Content-Security-Policy'] as $name) {
+        $matches = array_filter($errorHeaders, static fn($line) => stripos($line, $name.':') === 0);
+        cp_check(count($matches) === 1 && in_array(reset($matches), $headers, true), '204 carries the same '.$name.' as a JSON refusal');
+    }
     $products = ['Private test product','Microsoft Defender'];
     $beacon($ticket,['v'=>1,'stage'=>'security_preflight','status'=>'completed','exit_code'=>0,'av'=>$products]);
     cp_check($manifest($ticket)[0]===200 && $artifact($ticket)[1]===$media,'old and current bootstrap URLs retain exact media');
@@ -186,6 +192,11 @@ try {
     cp_check($code===200,'enrollment check accepted');
     $verify=array_replace($preflight,['phase'=>'verify','proof'=>json_decode($json,true,16,JSON_THROW_ON_ERROR)['proof']]);
     cp_check($request('installer_enrollment.php',$customerTicket,'POST',$verify)[0]===200,'verification check accepted');
+    foreach (['string'=>'"x"', 'number'=>'5', 'boolean'=>'true', 'list'=>'[1]', 'empty'=>'',
+        '4097 bytes'=>str_pad(json_encode($preflight),4097)] as $kind=>$body) {
+        $response = $request('installer_enrollment.php', $customerTicket, 'POST', $body);
+        cp_check(array_slice($response,0,2) === [400,'{"ok":false,"reason":"unavailable"}'], 'original enrollment status and JSON for '.$kind);
+    }
     cp_check($request('installer_enrollment.php',$customerTicket,'POST',array_replace($preflight,['agent_uid'=>$uuid(99),'auth_token'=>str_repeat('a',64)]))[0]===409,'existing identity');
     cp_feed($root,[]);
     cp_check($manifest($customerTicket)[0]===401,'customer guard refusal');
@@ -207,6 +218,22 @@ try {
     $p->prepare('UPDATE audit_log SET created_at=UTC_TIMESTAMP()-INTERVAL 8 DAY WHERE tenant_id=? AND detail LIKE ?')
         ->execute([1,'dl='.mp_if_attempt($subkey,$capped)['dl'].' %']);
     cp_check($beacon($capped,$stage)[0]===204,'cap window rolls');
+    $capAttempt = mp_if_attempt($subkey,$capped);
+    $capPrefix = 'dl='.$capAttempt['dl'].' %';
+    $dateCapRows = $p->prepare('UPDATE audit_log SET created_at=? WHERE tenant_id=? AND detail LIKE ?');
+    $firstPossible = $capAttempt['iat'] - ID_CLOCK_SKEW;
+    $dateCapRows->execute([gmdate('Y-m-d H:i:s',$firstPossible),1,$capPrefix]);
+    cp_check($beacon($capped,$stage)[0]===429,'rows at issuance minus clock skew count toward the cap');
+    $dateCapRows->execute([gmdate('Y-m-d H:i:s',$firstPossible-1),1,$capPrefix]);
+    cp_check($beacon($capped,$stage)[0]===204,'rows a second before the earliest possible event do not count');
+    // This authentic ticket was issued before the seven-day cutoff and still falls within reporting grace.
+    $older = id_make_install_ticket($subkey,$kid,14400,time()-MP_IF_GRACE_SECS-7200);
+    $olderDetail = mp_if_detail('installer_stage',mp_if_attempt($subkey,$older),'alpha',mp_if_parse_stage(json_encode($stage)));
+    $outsideWindow = $p->prepare("INSERT INTO audit_log (tenant_id,action,detail,created_at)
+        SELECT tenant_id,'installer_stage',?,UTC_TIMESTAMP()-INTERVAL 7 DAY-INTERVAL 1 HOUR
+        FROM audit_log WHERE tenant_id=? AND detail LIKE ? LIMIT 60");
+    $outsideWindow->execute([$olderDetail,1,$capPrefix]);
+    cp_check($outsideWindow->rowCount()===60 && $beacon($older,$stage)[0]===204,'seven days limits the count even when the ticket is older');
     $orphan=id_make_install_ticket($subkey,888888,60,time());
     $count=count($rows());
     cp_check($beacon($orphan,$stage)[0]===401 && $manifest($orphan)[0]===401 && count($rows())===$count,'deleted key writes nothing');
@@ -241,12 +268,42 @@ try {
     }
     [$code,$page]=$request('install_report.php',null,'GET',null,$staffCookie);
     cp_check($code===200 && str_contains($page,'1.00 MB/s') && str_contains($page,'2.6 s') && !str_contains($page,'gamma'),'authenticated page speed, time and isolation');
+    $downloadedAt = $p->prepare("SELECT created_at FROM audit_log WHERE tenant_id=1 AND action='agent_download_immutable' AND detail=?");
+    $downloadedAt->execute([$download['detail']]);
+    $utc = $downloadedAt->fetchColumn();
+    $tokyo = (new DateTimeImmutable($utc.' UTC'))->setTimezone(new DateTimeZone('Asia/Tokyo'));
+    cp_check(preg_match('~<time datetime="[^"]+" title="'.preg_quote($utc,'~').' UTC">[^<]*'.preg_quote($tokyo->format('H:i'),'~').'</time>~',$page)===1,
+        'download time uses the signed-in reader’s clock and zone, with UTC in the title');
+    cp_check(str_contains($page,'data-phone="stack"') && str_contains($page,'data-label="Result"')
+        && str_contains($page,'data-label="Where it stopped"') && str_contains($page,'data-label="Exit code">0</td>'),'stacked attempts retain result, reason and zero exit');
     foreach (['Installed','Installed, restart needed','Installed, check-in not confirmed','Failed','Stopped','Downloaded, not started'] as $label)
         cp_check(str_contains($page,'>'.htmlspecialchars($label,ENT_QUOTES).'</td>'),'rendered '.$label);
     [$code,$failedPage]=$request('install_report.php?days=7&show=failed',null,'GET',null,$staffCookie);
     cp_check($code===200 && !str_contains($failedPage,'>Installed</td>') && str_contains($failedPage,'HTTP 401')
         && str_contains($failedPage,'Checking ProgramData permissions') && str_contains($failedPage,'>1603</td>'),'failed filter and failure details');
+    cp_check(str_contains($failedPage,'The downloaded installer was more than four hours old'),'failed page explains the expired download');
     cp_check($request('install_report.php',null,'POST',null,$staffCookie)[0]===405,'authenticated report is GET only');
+    // A staff-issued share still delivers on the old path when the extra audit attribution is unavailable.
+    $checkDownloadAudit = static function (int $rowId, string $client, bool $hasTenantColumn) use ($p,$request,$subkey): void {
+        $lastId = (int)$p->query('SELECT MAX(id) FROM audit_log')->fetchColumn();
+        [$code,$cmd] = $request('download.php?t='.rawurlencode(id_make_share_token($subkey,$rowId)));
+        cp_check($code===200 && preg_match('~^::MP_TICKET_B64:([A-Za-z0-9+/=]+)\r?$~m',$cmd,$m)===1,'download remains usable without audit attribution');
+        $dl = mp_if_attempt($subkey,base64_decode($m[1],true))['dl'];
+        cp_check($request('ready.txt')[0]===200,'deferred fallback audit finished');
+        $read = $p->prepare('SELECT * FROM audit_log WHERE id>? ORDER BY id');
+        $read->execute([$lastId]);
+        $rows = $read->fetchAll(PDO::FETCH_ASSOC);
+        cp_check(count($rows)===1 && $rows[0]['action']==='agent_download_immutable'
+            && $rows[0]['detail']==="client=$client variant=full dl=$dl",'exact legacy audit with the matching download ID');
+        cp_check(array_key_exists('tenant_id',$rows[0])===$hasTenantColumn && ($rows[0]['tenant_id'] ?? null)===null,
+            'fallback retains legacy tenant attribution');
+    };
+    $p->exec("UPDATE tenants SET status='suspended' WHERE id=2");
+    try { $checkDownloadAudit($foreignId,'gamma',true); }
+    finally { $p->exec("UPDATE tenants SET status='active' WHERE id=2"); }
+    $p->exec('ALTER TABLE audit_log RENAME COLUMN tenant_id TO legacy_tenant_id');
+    try { $checkDownloadAudit($kid,'alpha',false); }
+    finally { $p->exec('ALTER TABLE audit_log RENAME COLUMN legacy_tenant_id TO tenant_id'); }
     // Compare exact responses on the same endpoint with audit writes made impossible.
     $beforeManifest = $manifest($ticket); $beforeArtifact = $artifact($ticket);
     $beforeVerify = $request('installer_enrollment.php',$customerTicket,'POST',$verify);
