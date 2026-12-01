@@ -92,6 +92,7 @@ foreach([14=>false,15=>true,23=>true] as $hour=>$due)
 $empty=['cases'=>[],'verdicts'=>[],'waiting'=>[],'holds'=>[],'changes'=>[],'roles'=>[],
     'cleared'=>0,'not_applicable'=>0,'spend'=>['day_cost'=>0,'today_cost'=>0,'month_cost'=>0],'delivered'=>0];
 $text=ai_supervisor_digest_text($empty,false,24,$now);
+s5_check(str_contains($text,"Clients paused now: 0\n")&&str_contains($text,"Alert intake: running\n"),'digest reports clear intake and zero current pauses');
 s5_check(str_starts_with($text,'Cases opened: 0') && str_contains($text,'Supervisor: off') && str_contains($text,'Cleared for billing: 0')
     && str_contains($text,'Cases without AI resolution proof: 0') && substr_count($text,'not configured')===7
     && str_contains($text,'Runbook Reviewer — not configured'),'empty digest counts, roles and disabled state');
@@ -100,7 +101,13 @@ $busy['not_applicable']=3;$busy['roles']=['supervisor'=>'active'];$busy['verdict
 for($i=1;$i<=21;$i++)$busy['holds'][]=['case_id'=>'case-'.$i,'ticket_id'=>$i,'reason_code'=>'log_mismatch','state'=>'held','total'=>21];
 $busy['changes'][]=['kind'=>'demote','client_id'=>1,'name'=>'Synthetic client','action_class'=>'C1',
     'detail'=>json_encode(['from'=>'auto','to'=>'auto_notify']),'total'=>1];
+$busy['intake']=['reason'=>'device_busy','session_id'=>94,'job_id'=>30964,'kind'=>'stuck','since'=>$opened,'alarm'=>true];
+for($i=1;$i<=22;$i++)$busy['paused'][]=['name'=>'Paused client '.$i,'since'=>$opened,'by'=>$i===22?'Example Admin':'the AI Supervisor'];
 $text=ai_supervisor_digest_text($busy,true,24,$now);
+s5_check(str_contains($text,"Clients paused now: 22\n")&&str_contains($text,"\nPaused clients\n")
+    &&str_contains($text,'Paused client 22 (paused by Example Admin on '.$opened.' UTC)')
+    &&str_contains($text,'Alert intake: blocked since '.$opened.' UTC')&&str_contains($text,'no confirmed result')
+    &&!str_contains($text,'device_busy'),'all current pauses and the plain-language intake reason reach the digest');
 s5_check(str_contains($text,'Held: 21') && substr_count($text,'log_mismatch')===20 && !str_contains($text,'case-21')
     && str_contains($text,'Cleared for billing: 7') && str_contains($text,'6 Zero charge') && str_contains($text,'own_patch')
     && str_contains($text,'Cases without AI resolution proof: 3')

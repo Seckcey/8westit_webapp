@@ -146,7 +146,7 @@ VALUES('11111111-1111-4111-8111-111111111111',1,4,41,1,'fixture','33333333-3333-
     queue_check((int)$pdo->query("SELECT COUNT(*) FROM queue_events WHERE kind='notice' AND scope='queue'")->fetchColumn()===1,
         'one notice tick observes the held queue lock');
     queue_check($first['code']===1,'a contained poisoned row remains observable through exit one');
-    queue_check(str_contains($first['out'],'tenants=1 failed=0 start_failed=0 held=1'),'held count does not become a failed tenant or skip the rest');
+    queue_check(str_contains($first['out'],'tenants=1 failed=0 start_failed=0 held=1 intake_refused=0 intake_blocked=0'),'held count does not become a failed tenant or skip the rest');
     queue_check(trim($first['err'])==='Westy stopped session 1; operator review required.','fixed error message reveals no underlying exception data');
     $held=$pdo->query('SELECT * FROM westy_alert_workflows WHERE session_id=1')->fetch();
     queue_check((int)$held['attempts']===10 && $held['last_error']==='workflow_needs_operator','real hold is durable');
@@ -178,7 +178,7 @@ PHP);
 
     $second=queue_php($temp.'/cron/westy_workflow.php');
     queue_check($second['code']===0 && $second['err']==='','next worker invocation remains healthy');
-    queue_check(str_contains($second['out'],'tenants=1 failed=0 start_failed=0 held=0'),'already-held row is skipped rather than repeatedly reported');
+    queue_check(str_contains($second['out'],'tenants=1 failed=0 start_failed=0 held=0 intake_refused=0 intake_blocked=0'),'already-held row is skipped rather than repeatedly reported');
     queue_check((int)$pdo->query('SELECT polls FROM westy_diag_sessions WHERE id=2')->fetchColumn()===2,'healthy row continues on subsequent invocation');
     queue_check((int)$pdo->query("SELECT COUNT(*) FROM queue_events WHERE kind='lock' AND scope='session:1'")->fetchColumn()===1,'held row never re-enters bounded session queue');
     queue_check((int)$pdo->query('SELECT COUNT(*) FROM active_locks')->fetchColumn()===0,'all locks released after second invocation');
@@ -194,7 +194,7 @@ PHP);
         $order[] = 'unlock:queue';
         $failed = in_array($mode, ['case-error','notice-tenancy'], true) ? 1 : 0;
         queue_check($events->fetchAll(PDO::FETCH_COLUMN) === $order && $run['code'] === $failed
-            && str_contains($run['out'], "tenants=1 failed=$failed start_failed=0 held=0"), "$mode preserves the case result and lock order");
+            && str_contains($run['out'], "tenants=1 failed=$failed start_failed=0 held=0 intake_refused=0 intake_blocked=0"), "$mode preserves the case result and lock order");
         queue_check(trim($run['err']) === ($mode === 'notice-error' ? '[milepost] assistant approval notice unavailable: RuntimeException' : ''),
             "$mode logs only the guarded notice exception class");
     }
@@ -204,7 +204,7 @@ PHP);
     $pdo->exec('UPDATE westy_diag_sessions SET agent_id=4 WHERE id=1');
     $readWorkflow = static fn(PDO $db) => $db->query('SELECT * FROM westy_alert_workflows WHERE session_id=1')->fetch();
     $cron = $temp.'/cron/westy_workflow.php';
-    $summary = "Westy workflow: tenants=1 failed=0 start_failed=0 held=0\n";
+    $summary = "Westy workflow: tenants=1 failed=0 start_failed=0 held=0 intake_refused=0 intake_blocked=0\n";
     foreach (['rolled-back', 'still-open', 'workflow'] as $fault) {
         $pdo->exec("UPDATE westy_alert_workflows SET attempts=3,last_error=NULL,pending_payload=NULL,next_attempt_at=NULL,
             updated_at='2000-01-01 00:00:00' WHERE session_id=1");
@@ -212,7 +212,7 @@ PHP);
         $peerPolls = (int)$pdo->query('SELECT polls FROM westy_diag_sessions WHERE id=2')->fetchColumn();
         $run = queue_php($cron, $fault);
         if ($fault === 'workflow') {
-            queue_check($run['code'] === 1 && $run['out'] === "Westy workflow: tenants=1 failed=0 start_failed=0 held=1\n"
+            queue_check($run['code'] === 1 && $run['out'] === "Westy workflow: tenants=1 failed=0 start_failed=0 held=1 intake_refused=0 intake_blocked=0\n"
                 && $run['err'] === 'Westy stopped session 1; operator review required.'.PHP_EOL, 'ordinary reconcile deadlock reports the operator hold');
             $held = $readWorkflow($pdo);
             queue_check((int)$held['attempts'] === 10 && $held['last_error'] === 'workflow_needs_operator', 'ordinary reconcile deadlock still writes the durable hold');

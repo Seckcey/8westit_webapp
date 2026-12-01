@@ -95,15 +95,45 @@ function westy_automatic_queue_predecessor(PDO $pdo,array $context,int $userId):
     return (int)$last;
 }
 
+/** Serialize the rolling 24-hour check and insert, using the tenant's existing write lock. */
+function westy_intake_audit_once(PDO $pdo,string $action,string $detail):void
+{
+    $tid=tenant_require();
+    try{
+        mp_active_tenant_write($pdo,$tid,static function()use($pdo,$tid,$action,$detail):void{
+            $seen=$pdo->prepare('SELECT id FROM audit_log WHERE tenant_id=? AND created_at>=? AND action=? AND detail=? LIMIT 1'
+                .westy_queue_lock_suffix($pdo));
+            $seen->execute([$tid,gmdate('Y-m-d H:i:s',time()-86400),$action,$detail]);
+            if($seen->fetchColumn()===false)mp_audit_write($pdo,$tid,null,null,$action,$detail,'',true);
+        });
+    }catch(TenantScopeMissing|TenantNotScoped $e){throw $e;}
+    catch(Throwable){error_log('[milepost] westy_intake_audit_unavailable');}
+}
+
 /** Caller owns the shared queue mutex. Continuations receive fresh identities;
  * existing sessions, human decisions and actual execution fences are never reset.
  */
-function westy_automatic_queue_start(PDO $pdo): ?array
+function westy_automatic_queue_start(PDO $pdo,?array &$refusal=null): ?array
 {
     require_once __DIR__.'/ai_staff.php';
-    if(!ai_staff_intake_allowed($pdo))return null;
-    try{return westy_automatic_queue_start_scoped($pdo);}
-    catch(AiStaffRefused|WestyQueueRefused $e){return null;}
+    $refusal=null;
+    try{
+        if(!ai_staff_intake_allowed($pdo))return null;
+        return westy_automatic_queue_start_scoped($pdo);
+    }catch(AiStaffRefused|WestyQueueRefused $e){
+        // AiStaffRefused stores its code in the message. Only known codes may leave this boundary.
+        if($e instanceof WestyQueueRefused)$reason=westy_queue_reason($e->reason)!==westy_queue_reason('')?$e->reason:'queue_refused';
+        else $reason=match($e->getMessage()){
+            'role_stopped','staff_stopped','ai_actor_role','ai_actor_session','ai_actor_tenant','ai_actor_changed',
+            'ai_spend_unavailable','ai_rate_limit_required','ai_cap_case','ai_cap_client','ai_cap_tenant',
+            'ai_job_type','settings_class_unavailable'=>$e->getMessage(),
+            default=>'staff_refused',
+        };
+        $refusal=['reason'=>$reason,'class'=>$e::class];
+        error_log('[milepost] westy_intake_refused tenant='.tenant_require().' reason='.$reason.' class='.$refusal['class']);
+        westy_intake_audit_once($pdo,'westy_intake_refused','reason='.$reason);
+        return null;
+    }
 }
 
 /** The protected pass takes a current read of every earlier admission's latest queue time. */
@@ -116,12 +146,8 @@ function westy_automatic_deferred_age(PDO $pdo,array $alert,bool $lock=false):bo
     return automation_alert_age_deferred_eligible($alert,$latest===false?null:$latest,time(),automation_max_alert_age_min());
 }
 
-function westy_automatic_queue_start_scoped(PDO $pdo): ?array
+function westy_automatic_intake_state(PDO $pdo,?array $policy):?array
 {
-    require_once __DIR__.'/westy_adaptive.php';
-    // The cron normally has this loaded through the driver; intake must not depend on that.
-    if(!function_exists('westy_sponsor_active'))require_once __DIR__.'/westy_sponsor.php';
-    $policy=westy_policy_read($pdo);
     if($policy===null||!$policy['capabilities']['alert_automation']||!$policy['capabilities']['diagnostics']
         ||!$policy['capabilities']['automatic_diagnostics']||!westy_queue_enabled()||westy_queue_active($pdo))return null;
     $state=westy_intake_state($pdo);
@@ -129,7 +155,18 @@ function westy_automatic_queue_start_scoped(PDO $pdo): ?array
     // The resolver owns signed tenant binding and setup state. No legacy global
     // credential fallback may create tickets for an unconfigured external MSP.
     $ai=function_exists('ai_tenant_readiness')?ai_tenant_readiness(tenant_require()):['ready'=>false];
-    if(($ai['ready']??false)!==true)return null;
+    return ($ai['ready']??false)===true?['state'=>$state,'ai'=>$ai]:null;
+}
+
+function westy_automatic_queue_start_scoped(PDO $pdo): ?array
+{
+    require_once __DIR__.'/westy_adaptive.php';
+    // The cron normally has this loaded through the driver; intake must not depend on that.
+    if(!function_exists('westy_sponsor_active'))require_once __DIR__.'/westy_sponsor.php';
+    $policy=westy_policy_read($pdo);
+    $intake=westy_automatic_intake_state($pdo,$policy);
+    if($intake===null)return null;
+    ['state'=>$state,'ai'=>$ai]=$intake;
     // Windows PowerShell is the existing command driver. Linux inventory remains
     // readable; this worker must not invent a Linux shell execution capability.
     $cutoff=automation_alert_age_cutoff();
@@ -159,7 +196,8 @@ function westy_automatic_queue_start_scoped(PDO $pdo): ?array
     foreach($candidates as $id){
         if((int)$id>$state['after_alert_id'])$cursor=(int)$id;
         $context=westy_queue_alert($pdo,(int)$id);
-        if(!$context||(!automation_alert_age_eligible($context['alert'])&&!westy_automatic_deferred_age($pdo,$context['alert']))
+        if(!$context||westy_queue_client_paused($pdo,(int)$context['agent']['client_id'])
+            ||(!automation_alert_age_eligible($context['alert'])&&!westy_automatic_deferred_age($pdo,$context['alert']))
             ||!westy_adaptive_intake_ready($pdo,$context['agent'])||!westy_automatic_rule_supported((string)$context['alert']['rule_key'])
             ||westy_queue_readiness($pdo,$context,true)!==[]
             ||!westy_automatic_route_admit($pdo,$context,null,$budget))continue;
@@ -181,7 +219,8 @@ function westy_automatic_queue_start_scoped(PDO $pdo): ?array
         $ready=[];$predecessors=[];$budget=null;
         foreach($ids as $id){
             $context=westy_queue_alert($pdo,$id);
-            if(!$context||!westy_adaptive_intake_ready($pdo,$context['agent'])
+            if(!$context||westy_queue_client_paused($pdo,(int)$context['agent']['client_id'],true)
+                ||!westy_adaptive_intake_ready($pdo,$context['agent'])
                 ||!westy_automatic_rule_supported((string)$context['alert']['rule_key'])||westy_queue_readiness($pdo,$context)!==[])continue;
             $previous=westy_automatic_queue_predecessor($pdo,$context,$uid);
             if($previous===false)continue;

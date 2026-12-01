@@ -16,15 +16,40 @@ function queue_check(bool $ok, string $why): void { global $count; if (!$ok) thr
 $root = sys_get_temp_dir() . '/mp-work-queue-page-' . bin2hex(random_bytes(8));
 mkdir($root . '/public', 0700, true); mkdir($root . '/lib', 0700);
 copy(__DIR__ . '/../public/work_queue.php', $root . '/public/work_queue.php');
-foreach (['work_queue', 'operator_language', 'activity_events', 'alert_ignore', 'freshness', 'suite_preferences'] as $lib) copy(__DIR__ . "/../lib/$lib.php", $root . "/lib/$lib.php");
+copy(__DIR__ . '/../public/westy.php', $root . '/public/westy.php');
+foreach (['work_queue', 'operator_language', 'activity_events', 'alert_ignore', 'freshness', 'suite_preferences','westy_intake_notice','westy_stop'] as $lib) copy(__DIR__ . "/../lib/$lib.php", $root . "/lib/$lib.php");
 $written = ['public/work_queue.php', 'lib/work_queue.php', 'lib/operator_language.php', 'lib/activity_events.php', 'lib/alert_ignore.php', 'lib/freshness.php', 'lib/suite_preferences.php',
-    'lib/render.php', 'lib/tenancy.php', 'lib/realtime.php', 'lib/patch.php', 'lib/westy_workflow.php', 'lib/westy_alert_queue.php', 'lib/ai.php', 'run.php'];
+    'lib/render.php', 'lib/tenancy.php', 'lib/realtime.php', 'lib/patch.php', 'lib/westy_workflow.php', 'lib/westy_alert_queue.php', 'lib/ai.php', 'run.php',
+    'public/westy.php','lib/westy_intake_notice.php','lib/westy_stop.php','lib/westy_hub.php'];
+foreach(['westy_runbook_queue','westy_opportunities_render','westy_feedback','westy_feedback_render','westy_help_health','westy_help_health_render','native_management'] as $edge){
+    $written[]='lib/'.$edge.'.php';
+    file_put_contents($root.'/lib/'.$edge.'.php',"<?php\n");
+}
+file_put_contents($root.'/lib/westy_hub.php',<<<'PHP'
+<?php
+function mp_westy_hub_devices(){return [];}
+function mp_westy_hub_alerts(){return [];}
+function mp_westy_hub_sessions(){return [];}
+function mp_westy_hub_jobs(){return [];}
+function mp_westy_hub_opportunities(){return [];}
+function mp_westy_hub_waiting(){return null;}
+function mp_westy_hub_queue_open(){return null;}
+function mp_feedback_query(){return [];}
+function mp_feedback_render(){}
+function mp_westy_runbook_queue_render(){}
+function mp_westy_opportunities_render(){}
+function mp_page_head(){}
+function mp_tab_family(){return [];}
+function mp_tabs(){return '';}
+PHP);
 register_shutdown_function(static function () use ($root, $written): void {
     foreach ($written as $file) @unlink($root . '/' . $file);
     @rmdir($root . '/public'); @rmdir($root . '/lib'); @rmdir($root);
 });
 file_put_contents($root . '/lib/render.php', <<<'PHP'
 <?php
+require_once __DIR__.'/tenancy.php';
+require_once __DIR__.'/alert_ignore.php';
 const MP_ASSET_VER = 'synthetic';
 function enforce_https(): void {}
 function require_login(): array { return $GLOBALS['test_user']; }
@@ -83,7 +108,11 @@ function westy_intake_state(PDO $p): array { return ['stopped' => false]; }
 function westy_queue_enabled(): bool { return !empty($GLOBALS['test_westy']); }
 function westy_queue_installed(PDO $p): bool { return !empty($GLOBALS['test_westy']); }
 function westy_queue_active(PDO $p): ?array { return ($GLOBALS['test_westy'] ?? false) === 'running' ? ['id' => 'synthetic-queue', 'status' => 'running'] : null; }
-function westy_queue_reason(string $reason): string { return $reason === 'device_offline' ? 'This computer is offline, so Westy will wait.' : $reason; }
+function westy_queue_client_paused(PDO $p,int $id):bool{return $GLOBALS['test_westy']==='intake'&&$id===1;}
+function westy_queue_reason(string $reason): string { return match($reason){'device_offline'=>'This computer is offline, so Westy will wait.',
+    'client_stopped'=>"Westy is paused for this client. An administrator can resume it on the client's Autonomy page.",default=>$reason}; }
+function westy_intake_block(PDO $p,?int $now=null):?array{return $GLOBALS['test_westy']==='intake'
+    ?['reason'=>'device_busy','kind'=>'stuck','since'=>'2026-11-30 19:22:16','session_id'=>94,'job_id'=>30964,'alarm'=>true]:null;}
 PHP);
 file_put_contents($root . '/lib/ai.php', "<?php\nfunction ai_tenant_readiness(int \$tenantId): array { return ['ready' => true]; }\n");
 file_put_contents($root . '/run.php', <<<'PHP'
@@ -95,10 +124,10 @@ $GLOBALS['test_patch'] = null; $GLOBALS['test_network'] = $input['network'];
 if (is_array($input['patch'])) { $GLOBALS['test_patch'] = []; foreach ($input['patch'] as $id => $row) $GLOBALS['test_patch'][(int)$id] = $row; }
 $_SESSION = []; $_GET = $input['get']; $_SERVER['REQUEST_METHOD'] = 'GET';
 register_shutdown_function(static function (): void { echo "\n__TEST_STATE__" . json_encode(['status' => http_response_code() ?: 200]); });
-require __DIR__ . '/public/work_queue.php';
+require __DIR__ . ($input['overview']?'/public/westy.php':'/public/work_queue.php');
 PHP);
-$run = static function (array $user, string $sql, array $alerts, ?array $patch = [], bool|string $westy = false, array $get = [], array $network = []) use ($root): array {
-    $input = json_encode(compact('user', 'sql', 'alerts', 'patch', 'westy', 'get', 'network'), JSON_THROW_ON_ERROR);
+$run = static function (array $user, string $sql, array $alerts, ?array $patch = [], bool|string $westy = false, array $get = [], array $network = [],bool $overview=false) use ($root): array {
+    $input = json_encode(compact('user', 'sql', 'alerts', 'patch', 'westy', 'get', 'network','overview'), JSON_THROW_ON_ERROR);
     $pipes = [];
     $proc = proc_open([PHP_BINARY, $root . '/run.php'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
     if (!is_resource($proc)) throw new RuntimeException('Child process unavailable');
@@ -140,6 +169,19 @@ $alerts = [
 ];
 $patch = [14 => ['pending_count' => 3, 'critical_count' => 0, 'reboot_pending' => 0, 'last_scan_at' => $ago(3600)]];
 $tech = ['tenant_id' => 1, 'role' => 'tech'];
+
+$pausedSql=$sql."CREATE TABLE users(id INTEGER PRIMARY KEY,tenant_id INTEGER,full_name TEXT,username TEXT);
+    CREATE TABLE client_autonomy_policies(tenant_id INTEGER,client_id INTEGER,stopped_at TEXT,stopped_by INTEGER);
+    UPDATE clients SET name='Harbor <Clinic>' WHERE tenant_id=1 AND id=1;
+    INSERT INTO client_autonomy_policies VALUES(1,1,'2026-11-20 00:00:00',NULL),(2,2,'2026-11-20 00:00:00',NULL);";
+foreach([false,true] as $overview){
+    $page=$overview?'Westy Overview':'Needs attention';
+    $html=$run($tech,$pausedSql,$alerts,[],'intake',[],[],$overview)['html'];
+    queue_check(str_contains($html,'session 94')&&str_contains($html,'no confirmed result')&&str_contains($html,'westy_diag.php?session=94'),"$page renders the blocking case");
+    queue_check(str_contains($html,'Harbor &lt;Clinic&gt;')&&str_contains($html,'the AI Supervisor')&&str_contains($html,'client_autonomy.php?id=1')
+        &&!str_contains($html,'Harbor <Clinic>')&&!str_contains($html,'client_autonomy.php?id=2'),"$page escapes the paused name and links only its workspace");
+    if(!$overview)queue_check(str_contains($html,'Westy is paused for this client.'),'staff selection shows the client Stop sentence');
+}
 
 // ── Checks ──
 // A technician in workspace 1, Westy queue not set up: five things, most urgent first.

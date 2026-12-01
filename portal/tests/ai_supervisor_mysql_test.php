@@ -368,6 +368,21 @@ function s6_lost_retry_cases(PDO $p,int $now):void
 function s6_digest_cases(PDO $p,int $now):void
 {
     $now+=5*3600;
+    $p->exec("ALTER TABLE users ADD full_name VARCHAR(100) DEFAULT ''; ALTER TABLE users ADD username VARCHAR(100) DEFAULT 'fixture-admin'");
+    $old=ai_supervisor_at($now-9*86400);
+    s6_sql($p,'UPDATE client_autonomy_policies SET stopped_at=?,stopped_by=NULL WHERE tenant_id=1 AND client_id=1',[$old]);
+    $current=ai_supervisor_digest_data($p,24,$now);
+    s5_check($current['paused']===[['name'=>'Synthetic client','since'=>$old,'by'=>'the AI Supervisor']],
+        'nine-day Supervisor Stop appears in current pauses with its name, date and actor');
+    s6_sql($p,"UPDATE users SET full_name='Example Administrator' WHERE tenant_id=1 AND id=1");
+    s6_sql($p,'UPDATE client_autonomy_policies SET stopped_by=1 WHERE tenant_id=1 AND client_id=1');
+    s5_check(ai_supervisor_digest_data($p,24,$now)['paused'][0]['by']==='Example Administrator','digest identifies the staff member who paused the client');
+    // Status is current even when the only earlier case has been open beyond the ordinary window.
+    s6_sql($p,"INSERT INTO westy_diag_sessions(id,tenant_id,user_id,agent_id,status,created_at) VALUES(99901,1,1,1,'active',?)",[$old]);
+    $block=ai_supervisor_digest_data($p,24,$now)['intake'];
+    s5_check($block!==null&&$block['alarm']&&$block['kind']==='live'&&$block['since']===$old&&$block['session_id']===99901,
+        'digest reads the open case and its alarm time from the scheduling slot');
+    s6_sql($p,'DELETE FROM westy_diag_sessions WHERE tenant_id=1 AND id=99901');
     foreach([[1,$now-16*3600,200000,170000],[1,$now-60,50000,null],[1,$now-5*86400,1000000,800000],
         [2,$now-60,7000000,7000000]] as [$tenant,$at,$reservation,$cost]){
         s6_sql($p,"INSERT INTO ai_spend_ledger(tenant_id,ai_staff_id,session_id,case_key,agent_id,purpose,provider,model,
@@ -405,6 +420,12 @@ function s6_digest_cases(PDO $p,int $now):void
     s5_check(ai_supervisor_run($p,false,$now+3*86400,$fallback)['digest']==='sent','tenant 1 with an empty digest list uses its alert recipients');
     unset($GLOBALS['CONFIG']['alerts']['email_to']);
     s5_check(ai_supervisor_run($p,false,$now+4*86400,$fail)['digest']==='no_recipients' && $calls===3,'missing recipients recorded');
+    $p->exec('ALTER TABLE client_autonomy_policies RENAME TO s6_hidden_autonomy');
+    try{
+        $cfg=array_replace(ai_supervisor_config(),['digest_hour_utc'=>0,'digest_recipients'=>['staff@example.invalid']]);
+        $sent=ai_supervisor_digest($p,$cfg,false,false,$now+5*86400,static fn($to,$subject,$body)=>str_contains($body,"Clients paused now: 0\n"));
+        s5_check($sent['digest']==='sent','a pre-S4 installation still sends its digest');
+    }finally{$p->exec('ALTER TABLE s6_hidden_autonomy RENAME TO client_autonomy_policies');}
 }
 function s6_suite(PDO $p):void
 {
@@ -425,6 +446,7 @@ function s6_suite(PDO $p):void
         }
         $p->exec("INSERT INTO ai_staff_members VALUES(4,2,'supervisor','stopped','ai-staff:other:supervisor:1')");
         s5_check(ai_supervisor_digest_data($p,24,$now)['holds']===[],'staff holds appear only in the case tenant');
+        s5_check(ai_supervisor_digest_data($p,24,$now)['paused']===[],'another tenant cannot see the paused client');
         $recipients=[];
         $result=ai_supervisor_run($p,false,$now,static function($to,$subject,$body)use(&$recipients):bool{
             $recipients=$to;return str_contains($body,'Supervisor: off') && !str_contains($body,'qa_charge_already_dispatched');

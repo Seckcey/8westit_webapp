@@ -6,6 +6,7 @@ require_once __DIR__.'/westy_case_log.php';
 require_once __DIR__.'/client_autonomy.php';
 require_once __DIR__.'/mailer.php';
 require_once __DIR__.'/isolation.php';
+require_once __DIR__.'/westy_intake_notice.php';
 
 const AI_SUPERVISOR_SAMPLE_PERCENT = 10;
 const AI_SUPERVISOR_L1_STAMP_SQL = "SELECT 1 FROM ai_staff_members m
@@ -616,6 +617,12 @@ function ai_supervisor_digest_data(PDO $pdo,int $hours,?int $now=null):array
     $data['delivered']=(int)tenant_query($pdo,"SELECT COUNT(*) FROM ai_actions WHERE tenant_id=? AND phase='delivered'
         AND action_class<>'C0' AND created_at>? AND created_at<=?",[$tid,$day,$at])->fetchColumn();
     $data['roles']=tenant_query($pdo,'SELECT role_key,status FROM ai_staff_members WHERE tenant_id=? ORDER BY role_key',[$tid])->fetchAll(PDO::FETCH_KEY_PAIR);
+    try{$data['paused']=westy_intake_paused_clients($pdo);}
+    catch(TenantScopeMissing|TenantNotScoped $e){throw $e;}
+    catch(Throwable){$data['paused']=[];$data['paused_unavailable']=true;}
+    try{$data['intake']=westy_intake_block($pdo,$now);}
+    catch(TenantScopeMissing|TenantNotScoped $e){throw $e;}
+    catch(Throwable){$data['intake']=null;$data['intake_unavailable']=true;}
     return $data;
 }
 
@@ -662,6 +669,11 @@ function ai_supervisor_digest_text(array $data,bool $active,int $hours,?int $now
         $verdicts[$r['verdict']]+=(int)$r['total'];
         $lists['verdicts'][]=$r['total'].' '.$labels[$r['verdict']].' — '.ai_supervisor_reason_text($r['reason_code']);
     }
+    $paused=$data['paused']??[];
+    $intake=$data['intake']??null;
+    $intakeStatus='running';
+    if(!empty($data['intake_unavailable']))$intakeStatus='status unavailable';
+    elseif($intake['alarm']??false)$intakeStatus='blocked since '.$intake['since'].' UTC. '.westy_intake_block_sentence($intake);
     $lines=[
         'Cases opened: '.$counts['opened'].'   Resolved: '.$counts['resolved'].'   Escalated: '.$counts['escalated'],
         'Passed: '.$verdicts['passed'].'   Zero charge: '.$verdicts['fault_zero'].'   Voided: '.$verdicts['void'],
@@ -669,6 +681,8 @@ function ai_supervisor_digest_text(array $data,bool $active,int $hours,?int $now
         'Waiting for '.$hours.' hours: '.$counts['waiting'].'   Held: '.$counts['held'].'   Refused: '.$counts['refused'],
         'Cases without AI resolution proof: '.$data['not_applicable'],
         'Client levels lowered: '.$counts['demote'].'   Clients stopped: '.$counts['stop'],
+        'Clients paused now: '.(empty($data['paused_unavailable'])?count($paused):'status unavailable'),
+        'Alert intake: '.$intakeStatus,
         'AI spend (including reservations with unknown cost): $'.number_format($data['spend']['day_cost']/1e6,2)
             .' in 24 hours, $'.number_format($data['spend']['today_cost']/1e6,2).' today UTC, $'
             .number_format($data['spend']['month_cost']/1e6,2).' this UTC month.',
@@ -681,6 +695,14 @@ function ai_supervisor_digest_text(array $data,bool $active,int $hours,?int $now
         if(empty($lists[$kind]))continue;
         $lines[]=''; $lines[]=$title;
         foreach(array_slice($lists[$kind],0,20) as $line)$lines[]='  '.$line;
+    }
+    if($paused){
+        $lines[]=''; $lines[]='Paused clients';
+        foreach($paused as $client){
+            $client['name']=westy_case_log_summary($client['name']);
+            $client['by']=westy_case_log_summary($client['by']);
+            $lines[]='  '.westy_intake_paused_label($client);
+        }
     }
     if(!empty($data['samples'])){
         $lines[]=''; $lines[]='Second AI check asks a person to look';

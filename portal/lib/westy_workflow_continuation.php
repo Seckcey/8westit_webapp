@@ -296,6 +296,7 @@ function westy_continuation_ready(PDO $pdo,array $w,array $history,?int $intakeR
     westy_queue_assert_start_free($pdo);westy_queue_assert_no_sessions($pdo);
     westy_queue_assert_sponsor($pdo,(int)$history['session']['user_id']);
     $context=westy_queue_alert($pdo,(int)$w['alert_id']);
+    if($context&&westy_queue_client_paused($pdo,(int)$context['agent']['client_id'],true))throw new WestyQueueRefused('client_stopped');
     if(!$context||(int)$context['agent']['id']!==(int)$w['agent_id']||(int)$context['agent']['client_id']!==$history['client_id']
         ||$context['alert']['suite_customer_id']!==$w['customer_id']||$context['alert']['tenant_slug']!==$w['tenant_slug']
         ||$context['alert']['rule_key']!==$history['rule_key']||westy_queue_readiness($pdo,$context)!==[]
