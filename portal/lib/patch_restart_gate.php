@@ -96,13 +96,14 @@ function patch_restart_mint(PDO $pdo, int $rolloutId, int $targetId, int $agentI
 /** Read-only rollout progress. Use each waiting computer's own scope and warning, as the writers do. */
 function patch_restart_waiting_count(PDO $pdo, array $rollout, array $windows, int $now): int
 {
+    // Recurring runs may have restart-waiting computers in any enrolled ring.
     $targets = tenant_query($pdo, "SELECT a.id, a.client_id, a.site_id, a.group_id, j.payload
         FROM patch_rollout_targets t JOIN patch_rollouts r ON r.id=t.rollout_id
         JOIN agents a ON a.id=t.agent_id AND a.tenant_id=r.tenant_id AND a.is_archived=0
         JOIN agent_patch_status s ON s.agent_id=a.id AND s.reboot_pending=1
         LEFT JOIN jobs j ON j.id=t.reboot_job_id AND j.agent_id=a.id
-        WHERE r.tenant_id=? AND r.id=? AND t.ring=r.current_ring AND t.state='installed'
-          AND (t.reboot_job_id IS NULL OR t.reboot_job_id=0 OR j.status='queued')", [tenant_require(), $rollout['id']]);
+        WHERE r.tenant_id=? AND r.id=? AND (t.ring=r.current_ring OR ?) AND t.state='installed'
+          AND (t.reboot_job_id IS NULL OR t.reboot_job_id=0 OR j.status='queued')", [tenant_require(), $rollout['id'], (int)isset($rollout['schedule_id'])]);
     $waiting = 0;
     foreach ($targets->fetchAll(PDO::FETCH_ASSOC) as $agent) {
         if ($agent['payload'] === null) {

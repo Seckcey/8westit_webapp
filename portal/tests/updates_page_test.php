@@ -286,7 +286,7 @@ updates_check(str_contains($patchLib, "if (patch_settings_for_agent(\$aid)['ring
     'A plan stage reaches only computers set to exactly that stage, and Everyone is the stage a computer has by default');
 $said = [
     'staged' => ['Test computers, then Everyone', 'Computers set to Early group are not updated by this plan.'],
-    'full'   => ['Test computers, then Early group, then Everyone', 'so the plan reaches every computer except those set to Skip.'],
+    'full'   => ['Test computers, then Early group, then Everyone', 'Computers set to Servers or Skip are left out.'],
     'all'    => ['The Everyone stage only', 'Computers set to Test computers or Early group are not updated by this plan.'],
 ];
 foreach ($said as $value => [$name, $leftOut]) {
@@ -297,8 +297,10 @@ updates_check(str_contains($ph, 'A plan runs the stages you include, starting wi
     && str_contains($ph, 'In each stage, Windows updates install as soon as each computer is online.')
     && str_contains($ph, 'App upgrades and restarts wait for a maintenance window.'), 'The plan explains which stages run and when each kind of update starts');
 updates_check(!str_contains($form, 'Everyone at once') && !str_contains($form, 'Every computer in the plan is offered') && !str_contains($form, 'Everyone else follows') && !str_contains($form, 'all remaining computers')
-    && str_contains($form, "A plan updates only the computers whose stage is one of the stages ticked here. A computer's stage is Everyone unless an update rule sets another."),
+    && str_contains($form, 'A plan updates only the computers whose stage is one of the stages ticked here. Workstations start in Everyone. Windows Server computers use Servers unless set to Skip.'),
     'No choice or note promises computers that its stages do not reach');
+updates_check(str_contains($ph, 'Windows Server computers use <b>Servers</b> and wait for an admin to start their plan.'),
+    'The update rules explain when a Windows Server computer gets updates');
 updates_check(str_contains($form, 'class="ro-ring" value="canary" checked') && !str_contains($form, 'class="ro-ring" value="early" checked') && str_contains($form, 'class="ro-ring" value="broad" checked'),
     'The stages ticked when the form opens are the ones it has always opened with');
 $techHtml = $run('tech')['html'];
