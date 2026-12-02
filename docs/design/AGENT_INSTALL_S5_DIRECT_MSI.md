@@ -197,13 +197,18 @@ returning `['handle','bytes','sha256','filename']` for the verified, open MSI (t
   `Content-Type: application/octet-stream`, the no-store header set (it includes
   `Referrer-Policy: no-referrer` and `nosniff`), and the audit row
   `agent_download_immutable client=<name> variant=core`. The token is only in that response header,
-  never in a URL. At most 6 MSI downloads at once portal-wide; beyond that 429 with `Retry-After`,
-  decided before the file is opened.
+  never in a URL. At most 6 MSI downloads at once portal-wide and at most 2 for one setup link, so
+  one link cannot take every slot; beyond either limit 429 with `Retry-After`, decided before the
+  file is opened. The bytes are sent the way `api/agent_module.php` sends them: output buffers
+  closed, compression off, fixed chunks, stop when the client is gone.
 - **Key present, `download.php?t=<share token>&f=cmd`:** today's `.cmd`, unchanged (v1).
+- **Key present in legacy mode:** the link is still a share-token link and serves the MSI. A
+  published core package never falls through to the old byte-patched download. The `.cmd` needs
+  immutable mode, as it does today.
 - **`deploy.php`:** with the key present and the catalog loading cleanly: the MSI button first, the
   two mass-deploy lines, "Do not remove the code at the end of the file name", and the `.cmd` under
-  "Other options". If the catalog does not load: today's page plus one line for the technician that
-  the MSI download is unavailable. The token is shown as escaped text only, never in a link.
+  "Other options". If the catalog does not load: today's page plus one line on the Windows view
+  that the MSI download is unavailable, and every link on the page asks for the `.cmd`. The token is shown as escaped text only, never in a link.
 - `installer_manifest.php`, `installer_artifact.php` and the bootstrap script are not changed: the
   `.cmd` keeps installing 1.28.0 from v1.
 
@@ -258,7 +263,7 @@ A = agent unit test, W = fresh-Windows runner, G = repository guard.
 | 21 | Direct use of the seam | the constant is defined only by `enroll_exchange.php` | G: `MP_ENROLL_EXCHANGE_INPUT` is defined in exactly one file; H: `enroll.php` called directly ignores an `enroll_token` field |
 | 22 | Secret rotation | every token dies with `app_secret` | P: a token minted under one secret fails under another |
 | 23 | Rollback to 1.28.0 with a token in the slot | the old agent sends it as a key, gets 400, stays online on its bearer and cannot rotate until upgraded | stated limit; A: `IsRealKey` accepts only the exact token form |
-| 24 | Download used to tie up the portal | share token, row and customer guard before any catalog work; 6 downloads at once, 429 beyond | P: the 7th concurrent download is 429 before the file is opened; a bad share token never reaches the catalog |
+| 24 | Download used to tie up the portal | share token, row and customer guard before any catalog work; 6 downloads at once and 2 per setup link, 429 beyond; the slot is released when the client goes away | P: the 7th concurrent download and the 3rd for one link are 429 before the file is opened; another link still downloads while one link holds its 2; a bad share token never reaches the catalog |
 | 25 | Broken core publication | any helper failure is the generic refusal; never another package, never the `.cmd` | P: with the key present, each helper throwing gives the generic failure; with the key absent the response equals today's |
 | 26 | Header injection through the customer name | the name part is `[A-Za-z0-9-]` only, 40 characters at most | P: names with quotes, CR, LF, slashes and non-ASCII give a safe file name |
 
