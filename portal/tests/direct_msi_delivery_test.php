@@ -1,0 +1,244 @@
+<?php
+/** S5 rows 16, 19 and 24–26. Synthetic HTTP, a private lock directory, and no database. */
+declare(strict_types=1);
+if (PHP_SAPI !== 'cli') exit(2);
+require __DIR__.'/../lib/installer_delivery.php';
+require __DIR__.'/../lib/agent_modules.php';
+require __DIR__.'/../lib/desktop_hold.php';
+
+function s5_check(bool $ok, string $name): void {
+    if (!$ok) throw new RuntimeException($name);
+    echo "ok $name\n";
+}
+function s5_get(string $address, string $path, string $publication, string $mode = 'immutable'): array {
+    $context = stream_context_create(['http'=>['ignore_errors'=>true, 'follow_location'=>0, 'timeout'=>8,
+        'header'=>"X-Test-Publication: $publication\r\nX-Test-Mode: $mode\r\n"]]);
+    $body = file_get_contents('http://'.$address.'/'.$path, false, $context);
+    if ($body === false || !preg_match('~^HTTP/\S+ (\d+)~', $http_response_header[0] ?? '', $match)) {
+        throw new RuntimeException('No fixture HTTP response');
+    }
+    $headers = [];
+    foreach (array_slice($http_response_header, 1) as $line) {
+        [$name, $value] = explode(':', $line, 2);
+        if (strtolower($name) !== 'date') $headers[strtolower($name)] = trim($value);
+    }
+    return ['status'=>(int)$match[1], 'headers'=>$headers, 'body'=>$body];
+}
+
+// A full source checkout can also serve the exact pre-S5 endpoints from 284162e3. An exported
+// test tree can pass the original public/ directory via --reference-dir. The v1 renderer and
+// the explicit .cmd path below are independent parity checks and always run.
+function s5_reference(string $page, string $blob): ?string {
+    $dir = getopt('', ['reference-dir:'])['reference-dir'] ?? null;
+    if ($dir !== null) {
+        $source = file_get_contents($dir.'/'.$page);
+        if ($source === false) throw new RuntimeException('Missing reference page');
+        $source = str_replace("\r\n", "\n", $source);
+        if (sha1('blob '.strlen($source)."\0".$source) !== $blob) throw new RuntimeException('Unexpected reference page version');
+        return $source;
+    }
+    $git = @proc_open(['git','cat-file','blob',$blob], [1=>['pipe','w'],2=>['pipe','w']], $pipes, dirname(__DIR__, 2));
+    if (!is_resource($git)) return null;
+    $source = stream_get_contents($pipes[1]); fclose($pipes[1]);
+    stream_get_contents($pipes[2]); fclose($pipes[2]);
+    return proc_close($git) === 0 ? $source : null;
+}
+
+$root = sys_get_temp_dir().'/mp-s5-download-'.bin2hex(random_bytes(8));
+$directories = ['lib','public','resources','resources/views','locks','installers'];
+$files = $holds = [];
+$server = $socket = null;
+$put = static function (string $file, string $contents) use ($root, &$files): void {
+    $files[] = $root.'/'.$file;
+    if (file_put_contents($root.'/'.$file, str_replace("\r\n", "\n", $contents)) === false) throw new RuntimeException($file);
+};
+try {
+    foreach ($directories as $dir) mkdir($root.'/'.$dir, 0700, true);
+    foreach (['public/download.php','public/deploy.php','lib/installer_delivery.php','lib/installer_funnel.php',
+        'lib/setup_link_page.php','lib/asset_version.php','lib/agent_modules.php','lib/desktop_hold.php',
+        'lib/customer_portal.php','lib/enrollment_evidence.php','lib/computer_setup.php','lib/linux_installer.php',
+        'resources/views/setup_not_showing.php'] as $file) $put($file, file_get_contents(__DIR__.'/../'.$file));
+    $put('lib/bootstrap.php', file_get_contents(__DIR__.'/fixtures/direct_msi_portal.php'));
+    $put('lib/render.php', "<?php require_once __DIR__.'/bootstrap.php'; require_once __DIR__.'/asset_version.php';");
+    foreach (['help_page','managed_customer','onboarding','tenancy','desktop_transient','suite_revocation',
+        'suite_managed_provider','customer_access','computer_clock','customer_device_access'] as $name) $put('lib/'.$name.'.php', '<?php');
+    $put('lib/windows_package_impl.php', file_get_contents(__DIR__.'/../lib/windows_package.php'));
+    $put('lib/windows_package_fixture.php', file_get_contents(__DIR__.'/fixtures/direct_msi_package.php'));
+    $put('lib/windows_package.php', "<?php require_once __DIR__.'/windows_package_impl.php'; require_once __DIR__.'/windows_package_fixture.php';");
+    $script = "# Synthetic bootstrap bytes\n";
+    $put('resources/immutable_installer_bootstrap.ps1', $script);
+    $put('public/decoy.msi', 'These are not the bytes in the verified descriptor.');
+    $put('installers/agent-template-full.msi', 'fixture '.str_pad('8WESTIT-ENROLLKEY-PLACEHOLDER-', 64, '0').' end');
+    $put('events', '');
+    $referencePages = [];
+    foreach (['deploy.php'=>'efa9818feba5ba8844da68a6ebe2b8adb952f37b', 'download.php'=>'89eb3c7b5da049636059edd9e2dcc503ba855b14'] as $page=>$blob) {
+        $source = s5_reference($page, $blob);
+        if ($source !== null) {
+            $put('public/before-'.$page, $source);
+            $referencePages[$page] = true;
+        }
+    }
+    if (count($referencePages) < 2) echo "Pre-S5 reference pages unavailable for ".implode(', ', array_diff(['deploy.php','download.php'],array_keys($referencePages))).". Supply --reference-dir for those historical comparisons.\n";
+    $listener = stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
+    if (!$listener) throw new RuntimeException('No loopback listener');
+    $address = stream_socket_get_name($listener, false);
+    fclose($listener);
+    $files[] = $root.'/server.log';
+    $server = proc_open([PHP_BINARY,'-d','display_errors=0','-S',$address,'-t',$root.'/public'],
+        [0=>['pipe','r'],1=>['file',$root.'/server.log','a'],2=>['file',$root.'/server.log','a']], $pipes, $root);
+    if (!is_resource($server)) throw new RuntimeException('Could not start test server');
+    fclose($pipes[0]);
+    for ($i = 0; $i < 100; $i++) {
+        $probe = @stream_socket_client('tcp://'.$address, $errno, $errstr, 0.1);
+        if ($probe) { fclose($probe); break; }
+        usleep(20000);
+    }
+    $events = static function () use ($root): array {
+        $lines = file($root.'/events', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+        return array_map(static fn($line) => json_decode($line, true, flags: JSON_THROW_ON_ERROR), $lines);
+    };
+    $ask = static function (string $path, string $publication = 'valid', string $mode = 'immutable') use ($root, $address): array {
+        file_put_contents($root.'/events', '');
+        return s5_get($address, $path, $publication, $mode);
+    };
+    $secret = str_repeat('s5-test/', 8);
+    $subkey = id_derive_subkey($secret);
+    $share = id_make_share_token($subkey, 71);
+    $url = 'download.php?t='.$share;
+    $token = mp_et_make($secret, 71);
+    $client = "A\"c\r\n/mé\\<Lab> ".str_repeat('Z', 45);
+    $filename = mp_et_filename($secret, 71, $client);
+
+    $failure = $ask('download.php', 'absent');
+    s5_check($failure['status'] === 404 && str_contains($failure['body'], 'This setup link has stopped working.'), 'existing generic refusal');
+    foreach (['missing'=>'download.php', 'bad'=>'download.php?t=bad', 'array'=>'download.php?t%5B%5D=bad', 'MSI token as share'=>'download.php?t='.$token,
+        'customer guard'=>'download.php?t='.id_make_share_token($subkey, 72),
+        'off'=>'download.php?t='.id_make_share_token($subkey, 73), 'expired'=>'download.php?t='.id_make_share_token($subkey, 74),
+        'missing row'=>'download.php?t='.id_make_share_token($subkey, 75)] as $case=>$path) {
+        $reply = $ask($path);
+        $trace = $events();
+        $checks = match ($case) { 'customer guard'=>['resolve','customer guard'], 'off','expired','missing row'=>['resolve'], default=>[] };
+        s5_check($reply === $failure && $trace === $checks, 'row 24 '.$case.' stops before catalog work');
+    }
+    foreach (['f=', 'f=msi','f=CMD','f%5B%5D=cmd'] as $selector) {
+        s5_check($ask($url.'&'.$selector) === $failure && $events() === ['resolve','customer guard'], 'row 25 unsupported selector '.$selector);
+    }
+    foreach (['load-error','open-error','null-pin'] as $case) {
+        $reply = $ask($url, $case);
+        $trace = $events();
+        $expected = ['resolve','customer guard','slot directory','package include','load'];
+        if ($case === 'open-error') $expected[] = 'open';
+        s5_check($reply === $failure && $trace === $expected, 'row 25 '.$case.' returns only the generic refusal');
+    }
+
+    // Compare every byte against the unchanged v1 renderer using the one ticket in this response.
+    $verifyCmd = static function (array $response) use ($script, $subkey, $client): void {
+        $body = $response['body'];
+        preg_match('/^::MP_TICKET_B64:([A-Za-z0-9+\/=]+)\r?$/m', $body, $m);
+        $ticket = base64_decode($m[1] ?? '', true);
+        $claims = is_string($ticket) ? id_install_ticket_claims($subkey, $ticket) : null;
+        s5_check($response['status'] === 200 && ($claims['kid'] ?? null) === 71 && $claims['exp'] - $claims['iat'] === 14400
+            && $response['headers']['content-disposition'] === 'attachment; filename="'.id_bootstrap_filename($client).'"'
+            && $response['headers']['content-length'] === (string)strlen($body)
+            && $body === id_render_bootstrap_cmd($script, 'https://portal.example.test', $ticket), 'row 25 complete v1 response with its own verified ticket');
+    };
+    $old = $ask($url, 'absent');
+    $verifyCmd($old);
+    s5_check(!in_array('slot directory',$events(),true) && !in_array('package include',$events(),true), 'row 25 absent pin bypasses the MSI path');
+    foreach ([[$url.'&f=cmd','open-error'],[$url.'&f=unknown','absent']] as [$path,$mode]) {
+        $cmd = $ask($path,$mode);
+        $verifyCmd($cmd);
+        s5_check($cmd['headers'] === $old['headers'] && !in_array('package include',$events(),true)
+            && !in_array('slot directory',$events(),true), 'row 25 explicit v1 and absent-pin headers match');
+    }
+    if (isset($referencePages['download.php'])) {
+        $before = $ask('before-'.$url, 'absent');
+        $verifyCmd($before);
+        s5_check($before['headers'] === $old['headers'], 'row 25 pre-S5 download response matches, ticket nonce aside');
+    }
+    $oldKey = hash('sha256', 'synthetic legacy credential');
+    $legacyUrl = 'download.php?k='.$oldKey;
+    $legacyMsi = $ask($legacyUrl,'absent','legacy');
+    s5_check($legacyMsi['status'] === 200 && $legacyMsi['body'] === 'fixture '.$oldKey.' end'
+        && $legacyMsi['headers']['content-type'] === 'application/x-msi' && !in_array('package include',$events(),true),
+        'row 25 absent pin preserves original legacy MSI bytes and media type');
+    if (isset($referencePages['download.php'])) {
+        s5_check($legacyMsi === $ask('before-'.$legacyUrl,'absent','legacy'), 'row 25 pre-S5 legacy download matches byte for byte');
+    }
+
+    $prefix = $root.'/locks/installer-core-slot';
+    for ($i = 0; $i < 6; $i++) {
+        $slot = mp_agent_module_slot($prefix, 6);
+        if ($slot === null) throw new RuntimeException('Could not fill six slots');
+        $holds[] = $slot[1];
+    }
+    $busy = $ask($url);
+    s5_check($busy['status'] === 429 && $busy['headers']['retry-after'] === '120' && $busy['body'] === ''
+        && $events() === ['resolve','customer guard','slot directory'], 'row 24 seventh download is 429 before catalog or artifact I/O');
+    fclose(array_pop($holds));
+    $msi = $ask($url);
+    s5_check($msi['status'] === 200 && $msi['body'] === "core\0fixture\r\n"
+        && $msi['headers']['content-length'] === (string)strlen($msi['body'])
+        && $msi['headers']['content-type'] === 'application/octet-stream', 'row 16 streams only the verified descriptor and exact length');
+    foreach (id_no_store_headers() as $line) {
+        [$name,$value] = explode(': ', $line, 2);
+        s5_check(($msi['headers'][strtolower($name)] ?? null) === $value, 'row 16 '.$name);
+    }
+    $trace = $events();
+    s5_check(in_array('handle closed',$trace,true) && in_array('audit 8 agent_download_immutable client='.$client.' variant=core',$trace,true),
+        'row 24 successful transfer closes its handle and records the tenant download');
+    s5_check($msi['headers']['content-disposition'] === 'attachment; filename="'.$filename.'"'
+        && preg_match('/\AMilepost-[A-Za-z0-9-]{1,40}-'.preg_quote($token,'/').'\.msi\z/D', $filename) === 1
+        && !str_contains(implode("\n",$trace),$token), 'row 26 quotes, CR/LF, slashes and non-ASCII cannot inject a header');
+    s5_check($ask($url,'valid','legacy')['body'] === $msi['body'], 'row 25 a present core pin cannot fall through to byte-patching');
+
+    // Keep five markers held. The sixth belongs to this response until its client drops the socket.
+    $socket = stream_socket_client('tcp://'.$address, $errno, $errstr, 5);
+    stream_set_timeout($socket, 5);
+    fwrite($socket, "GET /$url HTTP/1.1\r\nHost: $address\r\nX-Test-Publication: disconnect\r\nConnection: close\r\n\r\n");
+    $first = fgets($socket);
+    while (($line = fgets($socket)) !== false && rtrim($line, "\r\n") !== '') {}
+    s5_check(str_contains((string)$first, ' 200 ') && mp_agent_module_slot($prefix, 6) === null, 'row 24 sixth slot stays locked during transfer');
+    fclose($socket); $socket = null;
+    for ($i = 0; $i < 100 && ($freed = mp_agent_module_slot($prefix, 6)) === null; ++$i) usleep(20000);
+    s5_check($freed !== null, 'row 24 disconnect releases the transfer slot');
+    fclose($freed[1]);
+
+    $deploy = 'deploy.php?resume=71';
+    $legacy = $ask($deploy,'absent');
+    s5_check($legacy['status'] === 200 && str_contains($legacy['body'], 'data-setup-download>Download installer</a>')
+        && !str_contains($legacy['body'],$token) && $events() === [], 'row 25 absent pin renders the original technician page without catalog work');
+    if (isset($referencePages['deploy.php'])) {
+        s5_check($legacy === $ask('before-'.$deploy,'absent'), 'row 25 absent-pin technician page is byte-identical to pre-S5');
+        s5_check($ask($deploy,'absent','legacy') === $ask('before-'.$deploy,'absent','legacy'), 'row 25 absent-pin legacy technician page is byte-identical to pre-S5');
+    }
+    $broken = $ask($deploy,'load-error');
+    $notice = '        <p class="setup-quiet" role="status">The MSI download is unavailable. You can still use the .cmd installer.</p>'."\n";
+    s5_check($broken['status'] === 200 && substr_count($broken['body'],$notice) === 1
+        && str_contains($broken['body'],htmlspecialchars('https://portal.example.test/'.$url.'&f=cmd', ENT_QUOTES))
+        && str_replace([$notice,'&amp;f=cmd'],'',$broken['body']) === $legacy['body'],
+        'row 25 catalog failure leaves the old page, one notice and working .cmd links');
+    $page = $ask($deploy);
+    $body = $page['body'];
+    s5_check($page['status'] === 200 && $events() === ['package include','load']
+        && str_contains($body, htmlspecialchars('msiexec /i "'.$filename.'" /qn', ENT_QUOTES))
+        && str_contains($body, htmlspecialchars('msiexec /i "Milepost.msi" /qn ENROLLTOKEN='.$token, ENT_QUOTES))
+        && str_contains($body,'Do not remove the code at the end of the file name.'), 'rows 16/19 mass-deploy commands are escaped text');
+    $primary = strpos($body, 'data-setup-download>Download MSI installer</a>');
+    $other = strpos($body,'>Other options</summary>');
+    $cmdLink = strpos($body, '&amp;f=cmd">Download the .cmd installer</a>');
+    s5_check($primary !== false && $other > $primary && $cmdLink > $other, 'row 25 MSI is primary and the .cmd is under Other options');
+    preg_match_all('/\s[\w:-]+\s*=\s*(["\'])(.*?)\1/s', $body, $attributes);
+    s5_check(substr_count($body,$token) === 2 && !str_contains(html_entity_decode(implode("\n",$attributes[2]), ENT_QUOTES),$token),
+        'row 16 neither the token nor the filename enters an HTML attribute');
+    s5_check($ask('deploy.php?resume=72')['status'] === 200 && !in_array('load',$events(),true), 'row 24 unopened technician link cannot reach the catalog');
+    echo "PASS S5 direct MSI delivery and deploy page\n";
+} finally {
+    if (is_resource($socket)) fclose($socket);
+    if (is_resource($server)) { proc_terminate($server); proc_close($server); }
+    foreach ($holds as $handle) if (is_resource($handle)) fclose($handle);
+    foreach (glob($root.'/locks/installer-core-slot-*') ?: [] as $file) unlink($file);
+    foreach (array_reverse($files) as $file) if (is_file($file)) unlink($file);
+    foreach (array_reverse($directories) as $dir) if (is_dir($root.'/'.$dir)) rmdir($root.'/'.$dir);
+    if (is_dir($root)) rmdir($root);
+}

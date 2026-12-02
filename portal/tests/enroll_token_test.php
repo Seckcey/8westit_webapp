@@ -1,7 +1,7 @@
 <?php
 /** S5 token and closed exchange-input contract. No configuration, database or server. */
 declare(strict_types=1);
-require_once __DIR__.'/../lib/enroll_token.php';
+require_once __DIR__.'/../lib/enroll_exchange.php';
 
 function et_check(bool $ok, string $name): void
 {

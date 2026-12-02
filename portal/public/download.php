@@ -9,10 +9,9 @@
  *
  * IMMUTABLE mode (Phase 1D, config installer_delivery.mode = 'immutable'):
  *   GET /download.php?t=<deployment-share-token>
- *   The link carries a signed SHARE token (never the raw key). We recheck the deployment row,
- *   issue a short-lived install TICKET, and hand out a no-store .cmd bootstrap that fetches the
- *   manifest and the EXACT, UNMODIFIED MSI over ticket-authenticated endpoints. No MSI byte is
- *   changed. The enrollment key never appears in the URL or the generated .cmd.
+ *   The link carries a signed share token. After the deployment checks it serves the published
+ *   core MSI under its enrollment file name, or the v1 ticket-based .cmd when requested.
+ *   Without a core publication the same link serves the v1 .cmd.
  *
  * No login required either way: the token/key in the link authorizes the download.
  */
@@ -38,9 +37,11 @@ function slugify(string $s): string
     return trim($s, '-') ?: 'Client';
 }
 
-$deliveryCfg = id_delivery_config(cfg('installer_delivery'));
+$deliverySettings = cfg('installer_delivery');
+$hasCore = is_array($deliverySettings) && array_key_exists('core_catalog_sha256', $deliverySettings);
+$deliveryCfg = id_delivery_config($deliverySettings);
 
-if ($deliveryCfg['mode'] === 'immutable') {
+if ($hasCore || $deliveryCfg['mode'] === 'immutable') {
     /* ========================= IMMUTABLE ENROLLMENT DELIVERY (Phase 1D) =========================
      * Accept ONLY the signed deployment-share token. Never byte-patch an MSI on this path. Failures
      * are generic and never reveal whether a given deployment exists. */
@@ -59,6 +60,7 @@ if ($deliveryCfg['mode'] === 'immutable') {
     }
 
     $subkey = id_derive_subkey((string)cfg('app_secret', ''));
+    if ($hasCore && !is_string($_GET['t'] ?? '')) { $genericFail(); }
     $rowId  = id_verify_share_token($subkey, (string)($_GET['t'] ?? ''));
     if ($rowId === null) { $genericFail(); }
 
@@ -67,6 +69,61 @@ if ($deliveryCfg['mode'] === 'immutable') {
     $dep = tenant_resolve_by('enrollment_key_id', $rowId);
     if (!id_row_is_valid($dep, time())) { $genericFail(); }
     if (!mp_cp_enrollment_guard(db(), $dep, time())) { $genericFail(); }
+
+    $auditDownload = static function (?string $ticket, string $variant) use ($dep, $subkey): void {
+        try {
+            $owner = mp_enroll_tenant_gate($dep);
+            $attempt = mp_if_attempt($subkey, $ticket);
+            $detail = mp_if_detail('agent_download_immutable', $attempt ?? [], (string)($dep['client_name'] ?? ''), ['variant'=>$variant]);
+            mp_if_defer(static function () use ($owner, $detail): void {
+                $write = static fn() => audit(null, null, 'agent_download_immutable', $detail);
+                if ($owner['ok'] && $owner['tenant_id'] > 0 && mp_audit_has_tenant_column()) {
+                    tenant_scope($owner['tenant_id'], $write);
+                } else {
+                    $write();
+                }
+            });
+        } catch (Throwable) { /* Audit storage is independent of download availability. */ }
+    };
+
+    if ($hasCore && array_key_exists('f', $_GET) && $_GET['f'] !== 'cmd') { $genericFail(); }
+    if ($hasCore && !array_key_exists('f', $_GET)) {
+        require_once __DIR__ . '/../lib/agent_modules.php';
+        require_once __DIR__ . '/../lib/desktop_hold.php';
+        try {
+            $slot = mp_agent_module_slot(desktop_transient_directory() . '/installer-core-slot', 6);
+        } catch (Throwable) { $genericFail(); }
+        if ($slot === null) {
+            foreach (id_no_store_headers() as $h) { header($h); }
+            http_response_code(429);
+            header('Retry-After: 120');
+            exit;
+        }
+        $handle = null;
+        $release = static function () use ($slot, &$handle): void {
+            if (is_resource($handle)) fclose($handle);
+            if (is_resource($slot[1])) fclose($slot[1]);
+        };
+        // PHP can terminate during output on a client disconnect, before control returns from fpassthru.
+        register_shutdown_function($release);
+        try {
+            require_once __DIR__ . '/../lib/windows_package.php';
+            $catalog = mp_wp2_load(APP_ROOT, $deliverySettings);
+            $core = mp_wp2_open_core(APP_ROOT, $catalog);
+            $handle = $core['handle'];
+            $fname = mp_et_filename((string)cfg('app_secret', ''), $rowId, (string)($dep['client_name'] ?? ''));
+            if ($fname === null) { $genericFail(); }
+        } catch (Throwable) { $genericFail(); }
+        $auditDownload(null, 'core');
+        foreach (id_no_store_headers() as $h) { header($h); }
+        header('Content-Type: application/octet-stream');
+        header('Content-Disposition: attachment; filename="' . $fname . '"');
+        header('Content-Length: ' . $core['bytes']);
+        ignore_user_abort(false);
+        fpassthru($handle);
+        $release();
+        exit;
+    }
 
     // Issue a fresh bounded install ticket ONLY after all deployment checks pass. The Windows
     // bootstrap may be transferred to another laptop, so retain the four-hour transfer floor even
@@ -79,19 +136,7 @@ if ($deliveryCfg['mode'] === 'immutable') {
     // The generated .cmd carries only the ticket + non-secret portal URL (never the key/path/token-in-URL).
     $cmd = id_render_bootstrap_cmd((string)file_get_contents($ps1Path), $baseUrl, $ticket);
 
-    try {
-        $owner = mp_enroll_tenant_gate($dep);
-        $attempt = mp_if_attempt($subkey,$ticket);
-        $detail = mp_if_detail('agent_download_immutable',$attempt ?? [],(string)($dep['client_name'] ?? ''),['variant'=>id_variant_for_row($dep)]);
-        mp_if_defer(static function () use ($owner,$detail): void {
-            $write = static fn() => audit(null, null, 'agent_download_immutable', $detail);
-            if ($owner['ok'] && $owner['tenant_id'] > 0 && mp_audit_has_tenant_column()) {
-                tenant_scope($owner['tenant_id'], $write);
-            } else {
-                $write();
-            }
-        });
-    } catch (Throwable) { /* Audit storage is independent of download availability. */ }
+    $auditDownload($ticket, id_variant_for_row($dep));
 
     $fname = id_bootstrap_filename((string)($dep['client_name'] ?? 'Client'));
     foreach (id_no_store_headers() as $h) { header($h); }

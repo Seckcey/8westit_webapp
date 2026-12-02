@@ -1,5 +1,6 @@
 using System;
 using System.ComponentModel;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32;
@@ -7,32 +8,28 @@ using Microsoft.Win32.SafeHandles;
 
 namespace EightWest.Agent
 {
-    // Writes become visible together at Commit. Disposing an uncommitted key discards them.
     internal interface IInstallIntakeKey : IDisposable
     {
         string Read(string name);
         void Write(string name, object value);
-        void Commit();
     }
 
     internal static class InstallIntake
     {
         internal enum Source { None, Property, FileName, ExpandShortPath }
 
-        internal static (Source Origin, string Token) Decide(string property, string path, string slot, string lastGood)
+        internal static (Source Origin, string Token) Decide(string property, string path)
         {
             var token = EnrollToken.Parse(property?.Trim());
             if (token != null) return (Source.Property, token);
-            if (EnrollKeyGuard.IsRealKey(slot) && !string.Equals(slot, lastGood, StringComparison.OrdinalIgnoreCase))
-                return (Source.None, null);
             token = EnrollToken.FromFileName(path);
             if (token != null) return (Source.FileName, token);
             return (path?.IndexOf('~') >= 0 ? Source.ExpandShortPath : Source.None, null);
         }
 
-        internal static string Apply(string lastGood) => Apply(lastGood, RegistryIntakeKey.Open, ExpandPath);
+        internal static string Apply() => Apply(RegistryIntakeKey.Open, ExpandPath);
 
-        internal static string Apply(string lastGood, Func<IInstallIntakeKey> open, Func<string, string> expandPath)
+        internal static string Apply(Func<IInstallIntakeKey> open, Func<string, string> expandPath)
         {
             try
             {
@@ -41,18 +38,21 @@ namespace EightWest.Agent
                     var property = key.Read("EnrollToken");
                     var path = key.Read("InstallSource");
                     var slot = key.Read(EnrollKeyGuard.ValueName);
-                    var instruction = Decide(property, path, slot, lastGood);
+                    var instruction = Decide(property, path);
                     if (instruction.Origin == Source.ExpandShortPath)
                     {
                         var token = EnrollToken.FromFileName(expandPath(path));
                         instruction = (token == null ? Source.None : Source.FileName, token);
                     }
-                    if (instruction.Token != null && !string.Equals(slot, instruction.Token, StringComparison.Ordinal))
-                        key.Write(EnrollKeyGuard.ValueName, instruction.Token);
-                    key.Write("EnrollToken", "");
+                    if (instruction.Token != null)
+                    {
+                        if (!string.Equals(slot, instruction.Token, StringComparison.Ordinal))
+                            key.Write(EnrollKeyGuard.ValueName, instruction.Token);
+                        key.Write("InstallReported", 0);
+                    }
+                    // A retry must never mistake a lower-priority file name for a new instruction.
                     key.Write("InstallSource", "");
-                    if (instruction.Token != null) key.Write("InstallReported", 0);
-                    key.Commit();
+                    key.Write("EnrollToken", "");
                     return instruction.Origin == Source.Property ? "from the property"
                         : instruction.Origin == Source.FileName ? "from the file name" : "none";
                 }
@@ -73,28 +73,15 @@ namespace EightWest.Agent
 
         private sealed class RegistryIntakeKey : IInstallIntakeKey
         {
-            private readonly SafeFileHandle transaction;
             private readonly RegistryKey key;
 
-            private RegistryIntakeKey(SafeFileHandle transaction, RegistryKey key)
-            {
-                this.transaction = transaction;
-                this.key = key;
-            }
+            private RegistryIntakeKey(RegistryKey key) { this.key = key; }
 
             internal static IInstallIntakeKey Open()
             {
-                var transaction = CreateTransaction(IntPtr.Zero, IntPtr.Zero, 0, 0, 0, 0, IntPtr.Zero);
-                try
-                {
-                    if (transaction.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
-                    const int querySet64 = 0x0001 | 0x0002 | 0x0100;
-                    int error = RegOpenKeyTransactedW(new IntPtr((int)RegistryHive.LocalMachine), AgentRegistryAcl.KeyPath,
-                        0, querySet64, out var handle, transaction, IntPtr.Zero);
-                    if (error != 0) throw new Win32Exception(error);
-                    return new RegistryIntakeKey(transaction, RegistryKey.FromHandle(handle, RegistryView.Registry64));
-                }
-                catch { transaction.Dispose(); throw; }
+                using (var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+                    return new RegistryIntakeKey(machine.OpenSubKey(AgentRegistryAcl.KeyPath, writable: true)
+                        ?? throw new IOException("Agent registry key unavailable."));
             }
 
             public string Read(string name)
@@ -104,10 +91,12 @@ namespace EightWest.Agent
                 int error = RegQueryValueExW(key.Handle, name, IntPtr.Zero, out var kind, null, ref size);
                 if (error == 2) return null; // ERROR_FILE_NOT_FOUND
                 if (error != 0) throw new Win32Exception(error);
-                if (kind != (uint)RegistryValueKind.String) return null;
+                if (kind != (uint)RegistryValueKind.String) throw new InvalidDataException();
                 var bytes = new byte[size];
                 error = RegQueryValueExW(key.Handle, name, IntPtr.Zero, out kind, bytes, ref size);
+                if (error == 2) return null;
                 if (error != 0) throw new Win32Exception(error);
+                if (kind != (uint)RegistryValueKind.String || size > bytes.Length || size % 2 != 0) throw new InvalidDataException();
                 var value = Encoding.Unicode.GetString(bytes, 0, checked((int)size));
                 return value.EndsWith("\0", StringComparison.Ordinal) ? value.Substring(0, value.Length - 1) : value;
             }
@@ -115,21 +104,8 @@ namespace EightWest.Agent
             public void Write(string name, object value) =>
                 key.SetValue(name, value, value is int ? RegistryValueKind.DWord : RegistryValueKind.String);
 
-            public void Commit()
-            {
-                if (!CommitTransaction(transaction)) throw new Win32Exception(Marshal.GetLastWin32Error());
-            }
+            public void Dispose() => key.Dispose();
 
-            public void Dispose() { key.Dispose(); transaction.Dispose(); }
-
-            [DllImport("KtmW32.dll", SetLastError = true)]
-            private static extern SafeFileHandle CreateTransaction(IntPtr attributes, IntPtr unitOfWork, uint options,
-                uint isolationLevel, uint isolationFlags, uint timeout, IntPtr description);
-            [DllImport("KtmW32.dll", SetLastError = true)]
-            private static extern bool CommitTransaction(SafeFileHandle transaction);
-            [DllImport("advapi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
-            private static extern int RegOpenKeyTransactedW(IntPtr hive, string path, uint options, int access,
-                out SafeRegistryHandle key, SafeFileHandle transaction, IntPtr extendedParameter);
             [DllImport("advapi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
             private static extern int RegQueryValueExW(SafeRegistryHandle key, string name, IntPtr reserved, out uint type,
                 [Out] byte[] data, ref uint size);

@@ -2,7 +2,7 @@
 /** POST a direct-MSI enrollment instruction and the same device fields as enroll.php. */
 declare(strict_types=1);
 require_once __DIR__.'/../../lib/auth.php';
-require_once __DIR__.'/../../lib/enroll_token.php';
+require_once __DIR__.'/../../lib/enroll_exchange.php';
 require_once __DIR__.'/../../lib/installer_funnel.php';
 enforce_https();
 foreach (id_no_store_headers() as $header) header($header);

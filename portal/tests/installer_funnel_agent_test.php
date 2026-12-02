@@ -1,7 +1,6 @@
 <?php
 /** Real stage route before body parsing or database I/O, plus the direct-MSI report grammar. */
 declare(strict_types=1);
-require_once __DIR__.'/../lib/enroll_token.php';
 require_once __DIR__.'/../lib/installer_funnel.php';
 
 function stage_check(bool $ok, string $name): void { if (!$ok) throw new RuntimeException($name); }
@@ -14,7 +13,7 @@ $root = sys_get_temp_dir().'/mp-s5-stage-'.bin2hex(random_bytes(8));
 mkdir($root.'/lib', 0700, true);
 mkdir($root.'/public', 0700);
 try {
-    foreach (['installer_delivery','installer_funnel','enroll_token'] as $lib) copy(__DIR__.'/../lib/'.$lib.'.php', $root.'/lib/'.$lib.'.php');
+    foreach (['installer_delivery','installer_funnel'] as $lib) copy(__DIR__.'/../lib/'.$lib.'.php', $root.'/lib/'.$lib.'.php');
     copy(__DIR__.'/../public/installer_stage.php', $root.'/public/installer_stage.php');
     file_put_contents($root.'/lib/auth.php', <<<'PHP'
 <?php

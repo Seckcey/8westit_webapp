@@ -17,7 +17,9 @@ $baseUrl = rtrim((string)cfg('base_url', ''), '/');
 
 // Deployment link builder. In immutable mode the link carries a signed SHARE token derived from the
 // row id (NEVER the raw enrollment key); in legacy mode it carries the key as before.
-$immutableDelivery = id_mode_is_immutable(cfg('installer_delivery'));
+$deliverySettings = cfg('installer_delivery');
+$hasCore = is_array($deliverySettings) && array_key_exists('core_catalog_sha256', $deliverySettings);
+$immutableDelivery = $hasCore || id_mode_is_immutable($deliverySettings);
 $deployShareSubkey = $immutableDelivery ? id_derive_subkey((string)cfg('app_secret', '')) : '';
 $deployLink = static function (int $rowId, string $keyValue) use ($baseUrl, $immutableDelivery, $deployShareSubkey): string {
     if ($immutableDelivery) {
@@ -196,6 +198,19 @@ if ($newKeyId > 0) {
 }
 if ($reopenRefused) $flash = ['err', 'Setup links are reopened by an administrator. Choose a client to make a new link for the computer you are adding.'];
 $newUrl = $newReady ? $deployLink($newKeyId, $newKey) : '';
+$coreFilename = null;
+if ($hasCore && $newReady) {
+    $cmdUrl = $newUrl . '&f=cmd';
+    try {
+        require_once __DIR__ . '/../lib/windows_package.php';
+        if (mp_wp2_load(APP_ROOT, $deliverySettings) !== null) {
+            $secret = (string)cfg('app_secret', '');
+            $coreFilename = mp_et_filename($secret, $newKeyId, (string)$readyRow['client_name']);
+            $enrollToken = mp_et_make($secret, $newKeyId);
+        }
+    } catch (Throwable) { /* Keep the existing .cmd setup page available. */ }
+    if ($coreFilename === null) $newUrl = $cmdUrl;
+}
 
 $clients = tenant_query(db(), 'SELECT id, tenant_id, name, notes FROM clients WHERE tenant_id = ? ORDER BY name', [tenant_require()])->fetchAll();
 $clients = array_values(array_filter($clients, static fn(array $client): bool => !mp_house_reclaim_client_row_reserved($client)));
@@ -336,13 +351,28 @@ layout_header('Add a computer', $user, true, $newReady, '', $statusChecking ? 's
             </ol>
             <p class="setup-quiet setup-many-note">One link is enough: every computer added with it goes under <?= e($selectedClient['name']) ?>.
               <?= $linkEndsAt !== false ? 'The link stops working on ' . e(gmdate('j M Y', $linkEndsAt)) . ' (UTC).' : 'The link keeps working until an administrator turns it off.' ?>
-              Each downloaded installer must be run within four hours.</p>
+              <?php if ($coreFilename === null): ?>Each downloaded installer must be run within four hours.<?php endif; ?></p>
+<?php if ($coreFilename !== null): ?>
+            <p><?= e('For a silent install, use the downloaded file name.') ?></p>
+            <pre><code><?= e('msiexec /i "' . $coreFilename . '" /qn') ?></code></pre>
+            <p><?= e('If your deployment tool renames the file to Milepost.msi, pass the code with ENROLLTOKEN. The code can appear in process listings and deployment logs.') ?></p>
+            <pre><code><?= e('msiexec /i "Milepost.msi" /qn ENROLLTOKEN=' . $enrollToken) ?></code></pre>
+<?php endif; ?>
           </div>
         </div>
         <div class="setup-actions" data-mp-tour="deploy-windows">
-          <a class="btn-primary" href="<?= e($url) ?>" data-setup-download>Download installer</a>
+          <a class="btn-primary" href="<?= e($url) ?>" data-setup-download><?= e(
+              $coreFilename === null ? 'Download installer' : 'Download MSI installer'
+          ) ?></a>
           <button type="button" class="btn-ghost" data-copy="dl-url">Copy setup link</button>
         </div>
+<?php if ($coreFilename !== null): ?>
+        <p class="setup-quiet"><?= e('Do not remove the code at the end of the file name.') ?></p>
+        <details class="setup-details"><summary><?= e('Other options') ?></summary><div class="setup-details-content">
+          <a class="btn-ghost" href="<?= e($cmdUrl) ?>"><?= e('Download the .cmd installer') ?></a>
+          <p><?= e('Run the .cmd installer within four hours of downloading it.') ?></p>
+        </div></details>
+<?php endif; ?>
         <?php else: ?>
         <div class="setup-install-body">
           <ol class="setup-instructions">
@@ -354,6 +384,9 @@ layout_header('Add a computer', $user, true, $newReady, '', $statusChecking ? 's
         </div>
         <div class="setup-actions"><button type="button" class="btn-primary" data-copy="<?= $system === 'mac' ? 'mac-cmd' : 'linux-cmd' ?>">Copy install command</button></div>
         <?php endif; ?>
+<?php if ($hasCore && $coreFilename === null): ?>
+        <p class="setup-quiet" role="status"><?= e('The MSI download is unavailable. You can still use the .cmd installer.') ?></p>
+<?php endif; ?>
 
         <?php /* The install screen is also the waiting screen. It says only what Milepost knows: which
                  computers have reached it through this link, and when this page last looked. */ ?>
@@ -409,28 +442,38 @@ layout_header('Add a computer', $user, true, $newReady, '', $statusChecking ? 's
         <details class="setup-details setup-not-showing">
           <summary>It didn’t show up?</summary>
           <div class="setup-details-content">
+<?php if ($coreFilename !== null && $system === 'windows'): ?>
+            <p><?= e('Check that the file name still contains the code and the setup link is active. If the code is missing, download the MSI again.') ?></p>
+            <p><?= e('The computer must be able to reach ' . $portalHost . ' to enroll.') ?></p>
+<?php else: ?>
             <?php $notShowingSystem = $system; $notShowingHost = $portalHost; $notShowingFresh = $stepUrl() . '#setup-status';
                   $notShowingWhere = 'this page';   // the installer is on this very page
                   require __DIR__ . '/../resources/views/setup_not_showing.php'; ?>
+<?php endif; ?>
           </div>
         </details>
         <details class="setup-details">
           <summary>Technical details</summary>
           <div class="setup-details-content">
             <label>Windows setup link</label><div class="copy-row"><code id="dl-url"><?= e($url) ?></code><button type="button" class="btn-sm btn-ghost" data-copy="dl-url">Copy</button></div>
-            <?php if ($immutableDelivery): ?>
+            <?php if ($coreFilename !== null): ?>
+            <p class="muted small"><?= e('Double-click the downloaded MSI and choose Yes when Windows asks. The MSI can enroll computers while the setup link is active.') ?></p>
+            <?php elseif ($immutableDelivery): ?>
             <p class="muted small">Download the <code>.cmd</code> installer and double-click it. It automatically asks for administrator approval; click <strong>Yes</strong> to install. Windows may ask for an administrator's credentials if the client uses a standard account. Milepost then verifies the installer and adds the computer under the selected client.</p>
             <p class="muted small">Keep the installer windows open until Milepost reports completion. If installation fails, the error stays visible and gives the location of a local result log for support.</p>
             <?php else: ?>
             <p class="muted small">Open the downloaded <code>.msi</code> file and follow the installer prompts.</p>
             <?php endif; ?>
+<?php if ($coreFilename === null): ?>
             <p class="muted small">Run a downloaded Windows installer within four hours. If it expires, download a fresh copy from the same active link.</p>
+<?php endif; ?>
             <?php if ($macEnabled): ?><div data-mp-tour="deploy-mac"><label>macOS install command</label><div class="copy-row"><code id="mac-cmd"><?= e($macOneLiner($newKeyId)) ?></code><button type="button" class="btn-sm btn-ghost" data-copy="mac-cmd">Copy</button></div>
               <p class="muted small">Milepost for Mac 0.5 adds health reports, system checks and approved computer actions. Screen control needs its own setup and macOS permissions.</p></div><?php endif; ?>
             <?php if ($linuxEnabled): ?><div data-mp-tour="deploy-linux"><label>Linux install command</label><div class="copy-row"><code id="linux-cmd"><?= e($linuxOneLiner($newKeyId)) ?></code><button type="button" class="btn-sm btn-ghost" data-copy="linux-cmd">Copy</button></div>
               <p class="muted small">Milepost for Linux 0.2 supports Debian/Ubuntu-style systemd computers on amd64 or arm64, with health reports, system checks and approved computer actions.</p></div><?php endif; ?>
             <?php if ($macEnabled || $linuxEnabled): ?><p class="muted small">A computer administrator must run the first upgrade from an older agent locally. Computer actions also require the approved customer scope, local policy and operator permissions.</p><?php endif; ?>
-            <p class="muted small">See downloads and reported Windows setup progress in <a href="install_report.php">Install results</a>. Refresh an expired installer from this link. Receipts follow the audit retention period.</p>
+            <p class="muted small">See downloads and reported Windows setup progress in <a href="install_report.php">Install results</a>. <?php
+                if ($coreFilename === null): ?>Refresh an expired installer from this link. <?php endif; ?>Receipts follow the audit retention period.</p>
           </div>
         </details>
       </section>
@@ -485,7 +528,7 @@ layout_header('Add a computer', $user, true, $newReady, '', $statusChecking ? 's
       <details><summary class="btn-ghost">Need help with this step?</summary><div class="setup-help-copy">
         <?php if ($step === 1): ?><p>A client is a business you support. Choose its name, then continue. If it is missing, an admin can add it with <strong>Add client</strong>.</p>
         <?php elseif ($step === 2): ?><p>Choose the system on the computer you are adding. Most office PCs use Windows. The optional details can stay as they are.</p>
-        <?php else: ?><p>Keep this page open while you install. If Windows asks whether to let the installer make changes, approve it only on the computer you intend to manage.</p><p>If the computer does not appear: look at that computer first. If the installer shows an error, read it there; it names a log file you can send to us. If the installer was downloaded more than four hours ago, download a fresh one from this page. You can return to this same setup link later.</p><?php endif; ?>
+        <?php elseif ($coreFilename !== null && $system === 'windows'): ?><p><?= e('Keep this page open while you install. If the computer does not appear, check that it is online and that its setup link is active.') ?></p><?php else: ?><p>Keep this page open while you install. If Windows asks whether to let the installer make changes, approve it only on the computer you intend to manage.</p><p>If the computer does not appear: look at that computer first. If the installer shows an error, read it there; it names a log file you can send to us. If the installer was downloaded more than four hours ago, download a fresh one from this page. You can return to this same setup link later.</p><?php endif; ?>
       </div></details>
     </aside>
   </div>

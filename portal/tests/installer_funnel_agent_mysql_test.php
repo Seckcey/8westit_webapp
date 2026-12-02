@@ -4,7 +4,6 @@ declare(strict_types=1);
 define('MP_INSTALLER_ENROLLMENT_TEST_BOOTSTRAP', true);
 require __DIR__.'/customer_portal_mysql_test.php';
 require_once $root.'/lib/bootstrap.php';
-require_once $root.'/lib/enroll_token.php';
 require_once $root.'/lib/installer_funnel.php';
 
 $addKey = $p->prepare('INSERT INTO enrollment_keys(id,client_id,key_value) VALUES(?,?,?)');

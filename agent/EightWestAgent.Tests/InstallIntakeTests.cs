@@ -6,11 +6,11 @@ namespace EightWest.Agent.Tests
 {
     internal static class InstallIntakeTests
     {
-        // The fake has the same commit boundary as the transacted 64-bit key.
+        // Each registry write is visible immediately, including when the next operation fails.
         private sealed class FakeKey : IInstallIntakeKey
         {
             internal readonly Dictionary<string, object> Values;
-            private readonly Dictionary<string, object> staged;
+            internal readonly List<string> Writes = new List<string>();
             internal string FailAt;
 
             internal FakeKey(string property, string path, string credential)
@@ -18,7 +18,6 @@ namespace EightWest.Agent.Tests
                 Values = new Dictionary<string, object> {
                     ["EnrollToken"] = property, ["InstallSource"] = path, ["EnrollKey"] = credential, ["InstallReported"] = 31
                 };
-                staged = new Dictionary<string, object>(Values);
             }
 
             private void Check(string operation)
@@ -26,12 +25,13 @@ namespace EightWest.Agent.Tests
                 if (FailAt == operation) throw new IOException("private file name or value");
             }
 
-            public string Read(string name) { Check("read " + name); return staged[name] as string; }
-            public void Write(string name, object value) { Check("write " + name); staged[name] = value; }
-            public void Commit()
+            public string Read(string name) { Check("read " + name); return Values[name] as string; }
+            public void Write(string name, object value)
             {
-                Check("commit");
-                foreach (var pair in staged) Values[pair.Key] = pair.Value;
+                Check("write " + name);
+                Values[name] = value;
+                Writes.Add(name);
+                Check("after " + name);
             }
             public void Dispose() { }
         }
@@ -61,36 +61,65 @@ namespace EightWest.Agent.Tests
             check(EnrollKeyGuard.Decide(EnrollKeyGuard.Placeholder, token) == EnrollKeyGuard.Action.RestoreRegistry
                 && EnrollKeyGuard.Decide(other, token) == EnrollKeyGuard.Action.SaveLastGood, "row 23 token survives the existing restore/save decisions");
 
-            void Intake(string property, string path, string slot, string lastGood, string expected, string reason,
+            void Intake(string property, string path, string slot, string expected, string reason,
                         string expanded = null, int expectedExpansions = 0)
             {
                 var registry = new FakeKey(property, path, slot);
                 int expansions = 0;
-                var summary = InstallIntake.Apply(lastGood, () => registry, p => { ++expansions; return expanded; });
+                var summary = InstallIntake.Apply(() => registry, p => { ++expansions; return expanded; });
                 check(summary == reason && (string)registry.Values["EnrollKey"] == expected && expansions == expectedExpansions,
                     "row 18 install instruction precedence and expansion: " + reason);
                 check((string)registry.Values["EnrollToken"] == "" && (string)registry.Values["InstallSource"] == ""
                     && (int)registry.Values["InstallReported"] == (reason == "none" ? 31 : 0), "row 15 one-shot cleanup and stage marker");
             }
-            Intake(" " + other.ToUpperInvariant() + " ", source, key, null, other, "from the property");
-            Intake("bad", source, EnrollKeyGuard.Placeholder, key, token, "from the file name");
-            Intake("", source, key, other, key, "none");
-            Intake("", source, key.ToUpperInvariant(), key, token, "from the file name");
-            Intake("", source, other, token, other, "none");
-            Intake(token, source, token, token, token, "from the property");
-            Intake(null, @"C:\Cache\update.msi", key, key, key, "none");
-            Intake(null, @"C:\DOWNLO~1\MILEPO~1.MSI", "", null, token, "from the file name", source, 1);
-            Intake(null, @"C:\DOWNLO~1\MILEPO~1.MSI", null, null, null, "none", null, 1);
-            Intake(null, @"C:\DOWNLO~1\MILEPO~1.MSI", key, null, key, "none");
-            foreach (var failure in new[] { "read EnrollKey", "read InstallSource", "read EnrollToken", "write EnrollKey",
-                "write EnrollToken", "write InstallSource", "write InstallReported", "commit" })
+            Intake(" " + other.ToUpperInvariant() + " ", source, key, other, "from the property");
+            Intake("bad", source, EnrollKeyGuard.Placeholder, token, "from the file name");
+            Intake("", source, key, token, "from the file name");
+            Intake("", source, key.ToUpperInvariant(), token, "from the file name");
+            Intake("", source, other, token, "from the file name");
+            Intake(token, source, token, token, "from the property");
+            Intake(null, @"C:\Cache\update.msi", key, key, "none");
+            Intake(null, @"C:\DOWNLO~1\MILEPO~1.MSI", "", token, "from the file name", source, 1);
+            Intake(null, @"C:\DOWNLO~1\MILEPO~1.MSI", null, null, "none", null, 1);
+            Intake(null, @"C:\DOWNLO~1\MILEPO~1.MSI", key, token, "from the file name", source, 1);
+            Intake(null, @"C:\Cache\update.msi", other, other, "none");
+
+            // Row 15. Exercise each read, each write and both sides of every write boundary.
+            void RetryEveryStep(string property, string path, string slot, string expected, string expectedWrites)
             {
-                var registry = new FakeKey(other, source, key) { FailAt = failure };
-                var result = InstallIntake.Apply(key, () => registry, p => null);
-                check(result == "failed:IOException" && (string)registry.Values["EnrollKey"] == key
-                    && (string)registry.Values["EnrollToken"] == other && (string)registry.Values["InstallSource"] == source
-                    && (int)registry.Values["InstallReported"] == 31, "row 15 failure leaves every value intact and reports only the exception type");
+                var reference = new FakeKey(property, path, slot);
+                string Expand(string p) => p != null && p.Contains("~") ? source : null;
+                InstallIntake.Apply(() => reference, Expand);
+                check(string.Join(",", reference.Writes) == expectedWrites && (string)reference.Values["EnrollKey"] == expected,
+                    "row 15 ordered plain writes for an uninterrupted run");
+                var failures = new List<string> { "read EnrollToken", "read InstallSource", "read EnrollKey" };
+                foreach (var name in expectedWrites.Split(',')) failures.AddRange(new[] { "write " + name, "after " + name });
+                foreach (var failure in failures)
+                {
+                    var registry = new FakeKey(property, path, slot) { FailAt = failure };
+                    var summary = InstallIntake.Apply(() => registry, Expand);
+                    check(summary == "failed:IOException", "row 15 reports only the exception type at " + failure);
+                    if (failure.StartsWith("read "))
+                        check(registry.Writes.Count == 0, "row 15 read failure before any write at " + failure);
+                    var remainingPath = (string)registry.Values["InstallSource"];
+                    check((string)registry.Values["EnrollKey"] == expected || (string)registry.Values["EnrollToken"] == expected
+                        || EnrollToken.FromFileName(remainingPath) == expected || EnrollToken.FromFileName(Expand(remainingPath)) == expected,
+                        "row 15 selected instruction survives interruption at " + failure);
+                    registry.FailAt = null;
+                    var retry = InstallIntake.Apply(() => registry, Expand);
+                    check(!retry.StartsWith("failed:") && (string)registry.Values["EnrollKey"] == expected
+                        && (string)registry.Values["EnrollToken"] == "" && (string)registry.Values["InstallSource"] == ""
+                        && Equals(registry.Values["InstallReported"], reference.Values["InstallReported"]),
+                        "row 15 retry converges at " + failure);
+                }
             }
+            const string allWrites = "EnrollKey,InstallReported,InstallSource,EnrollToken";
+            RetryEveryStep(other, "renamed.msi", null, other, allWrites); // first enrollment, only the property carries the token
+            RetryEveryStep(other, source, key, other, allWrites); // competing property and file-name tokens
+            RetryEveryStep("", source, key, token, allWrites);
+            RetryEveryStep("", @"C:\DOWNLO~1\MILEPO~1.MSI", key, token, allWrites);
+            RetryEveryStep(other, source, other, other, "InstallReported,InstallSource,EnrollToken");
+            RetryEveryStep("bad", "renamed.msi", key, key, "InstallSource,EnrollToken");
         }
     }
 }

@@ -3,7 +3,6 @@
 declare(strict_types=1);
 require_once __DIR__.'/../lib/auth.php';
 require_once __DIR__.'/../lib/installer_funnel.php';
-require_once __DIR__.'/../lib/enroll_token.php';
 foreach (id_no_store_headers() as $header) header($header);
 enforce_https();
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
