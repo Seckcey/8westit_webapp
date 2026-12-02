@@ -522,13 +522,15 @@ namespace EightWest.Agent.Tests
             var digest = new string('a', 64);
             var modules = pins.Select(pin => new Dictionary<string, object> { ["name"] = pin.Name,
                 ["version"] = pin.Version, ["bytes"] = pin.Size, ["sha256"] = pin.Sha256 }).ToArray();
-            var versions = new Dictionary<string, object> { ["agent"] = "1.29.0", ["msi"] = "1.29.0.0", ["companion"] = "0.1.23" };
+            var current = Version.Parse(Worker.Version);
+            var future = new Version(current.Major, current.Minor + 1, 0).ToString();
+            var versions = new Dictionary<string, object> { ["agent"] = future, ["msi"] = future + ".0", ["companion"] = "0.1.23" };
             var features = new Dictionary<string, object> { ["included"] = new[] { "agent", "companion", "remote" },
                 ["agent_exe_sha256"] = digest, ["companion_exe_sha256"] = digest, ["source_inventory_sha256"] = digest };
             var p = new Dictionary<string, object> { ["schema"] = "milepost.windows-packages.v2", ["layout"] = "core",
                 ["variant"] = "core", ["catalog_sha256"] = digest, ["source_commit"] = new string('b', 40),
                 ["features"] = features, ["versions"] = versions, ["bytes"] = 29000000, ["modules"] = modules, ["payloads"] = new object[0] };
-            return new Dictionary<string, object> { ["package"] = p, ["target_version"] = "1.29.0", ["variant"] = "core",
+            return new Dictionary<string, object> { ["package"] = p, ["target_version"] = future, ["variant"] = "core",
                 ["url"] = portal + "/api/agent_update.php?catalog=" + digest + "&layout=core&variant=core&module=core",
                 ["authenticode"] = new Dictionary<string, object> { ["required"] = true, ["expected_publisher"] = "fixture",
                     ["allowed_thumbprints"] = new[] { new string('A', 40) } }, ["sha256"] = digest };
@@ -546,7 +548,7 @@ namespace EightWest.Agent.Tests
             bool Valid() => WindowsPackageUpdate.IsValid(d, portal);
             check(Valid(), "exact v2 core directive is accepted");
             var json = new System.Web.Script.Serialization.JavaScriptSerializer();
-            var seal = new Dictionary<string,string> { ["MP_PACKAGE_LAYOUT"] = "core-v2", ["ProductVersion"] = "1.29.0.0",
+            var seal = new Dictionary<string,string> { ["MP_PACKAGE_LAYOUT"] = "core-v2", ["ProductVersion"] = (string)versions["msi"],
                 ["MP_PACKAGE_SOURCE"] = (string)p["source_commit"], ["MP_PACKAGE_VERSIONS"] = json.Serialize(versions),
                 ["MP_PACKAGE_FEATURES"] = json.Serialize(features), ["MP_PACKAGE_MODULES"] = json.Serialize(modules), ["MP_PACKAGE_PAYLOADS"] = "[]" };
             WindowsPackageUpdate.VerifyCoreSeal(p, k => seal[k]);

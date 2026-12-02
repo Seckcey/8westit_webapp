@@ -16,6 +16,7 @@ function Refuses([scriptblock]$Body) {
 }
 function Policy {
     $p = Get-Content (Join-Path $PSScriptRoot 'private-acceptance-allowlist.json') -Raw | ConvertFrom-Json
+    $p.variant='core'; $p.agentVersion='1.29.0'; $p.msiVersion='1.29.0.0'; $p.companionVersion='0.1.22'
     $p.signingAuthorized = $true
     $p.executionApproval = [pscustomobject]@{approvedBy='synthetic reviewer';approvedAtUtc='2026-10-04T00:00:00Z';reference='synthetic exact review'}
     $p.backendReadyReceipt = [pscustomobject]@{kind='westy-private-backend-readiness';verifiedBy='codex:local:01a12151-7a43-7c02-893a-9f87ccbb8705';
@@ -34,7 +35,9 @@ Check 'committed policy has a supported authorization lifecycle state' {
     $p=Get-Content (Join-Path $PSScriptRoot 'private-acceptance-allowlist.json') -Raw | ConvertFrom-Json
     if ($p.signingAuthorized -isnot [bool]) { throw 'Authorization must be a boolean.' }
     $c=Context
-    if (!$p.signingAuthorized) {
+    if ($p.variant -cne 'core') {
+        Refuses { Assert-PrivateAcceptancePolicy $p @c }
+    } elseif (!$p.signingAuthorized) {
         foreach ($field in @('executionApproval','backendReadyReceipt','expiresAtUtc')) {
             if ($null -ne $p.$field) { throw 'Disabled authorization must clear its execution fields.' }
         }
@@ -448,9 +451,9 @@ function RuntimeProof {
     return [pscustomobject]@{sha256='9e7c59c05cc1ce5677b1f94e835b2ac038ca3be14504e78d558eacdb0ea3f55d';bytes=326875440;signatureStatus='Valid';publisher='OpenAI OpCo, LLC';
         licenseSha256='d17f227e4df5da1600391338865ce0f3055211760a36688f816941d58232d8dc';noticeSha256='9d71575ecfd9a843fc1677b0efb08053c6ba9fd686a0de1a6f5382fd3c220915';licenseBytes=10926;noticeBytes=242}
 }
-Check 'exact upstream artifact and notice proof passes trusted main' { Assert-PrivateRuntimeProof (RuntimeProof) }
-foreach ($case in @(@('sha256',('a'*64)),@('bytes',326875441),@('signatureStatus','UnknownError'),@('publisher','Other'),@('licenseSha256',('b'*64)),@('noticeSha256',('b'*64)))) {
-    Check "upstream proof rejects changed $($case[0])" { $p=RuntimeProof; $p.($case[0])=$case[1]; Refuses { Assert-PrivateRuntimeProof $p } }
+Check 'exact upstream artifact and notice proof passes trusted main' { Assert-PrivateNoticeProof (RuntimeProof) }
+foreach ($case in @(@('licenseBytes',1),@('noticeBytes',1),@('licenseSha256',('b'*64)),@('noticeSha256',('b'*64)))) {
+    Check "upstream proof rejects changed $($case[0])" { $p=RuntimeProof; $p.($case[0])=$case[1]; Refuses { Assert-PrivateNoticeProof $p } }
 }
 Check 'exact reviewed icon and mascot pins pass' { Assert-PrivateIconPins '453899ae368467c6576144ce9c5693e307d95769ce127877a0f3faa0214c5fff' '5aa937b51bf74a8b468f951cc813423377a80f821c02837fab1ab2d43681a422' }
 Check 'changed icon refused' { Refuses { Assert-PrivateIconPins ('a'*64) '5aa937b51bf74a8b468f951cc813423377a80f821c02837fab1ab2d43681a422' } }

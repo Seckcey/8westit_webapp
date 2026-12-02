@@ -265,6 +265,18 @@ namespace EightWest.Agent.Tests
             };
         }
 
+        private static bool HealthyRustDeskSurvivesNewBundle()
+        {
+            var manager = new RustDeskManager("relay.invalid", "fixture")
+            {
+                BundledInstallerPathOverrideForTests = typeof(Program).Assembly.Location,
+                InstalledProbeForTests = () => true,
+                ServiceProbeForTests = () => new RustDeskServiceStatus { Discovered = true, Running = true, State = "running" },
+                InstallerProcessRunner = (path, arguments, timeout) => throw new InvalidOperationException("A10: installer was invoked"),
+            };
+            return manager.EnsureInstalled() && manager.LastInstallResult.OutcomeCode == "already_installed_running";
+        }
+
         private static int Main(string[] args)
         {
             InstallCrashGuard();
@@ -281,6 +293,26 @@ namespace EightWest.Agent.Tests
             }
             try
             {
+                if (args.Length == 1 && args[0] == "--core-healthy-rustdesk")
+                {
+                    bool healthy = HealthyRustDeskSurvivesNewBundle();
+                    Console.WriteLine("A10 healthy RustDesk preserved: " + healthy);
+                    return healthy ? 0 : 1;
+                }
+                if (args.Length == 2 && args[0] == "--core-terminal-unavailable")
+                {
+                    var pin = EightWest.Endpoint.ModulePins.Execution;
+                    var store = new EightWest.Endpoint.ModuleStore(args[1]);
+                    using (var peer = new EightWest.Endpoint.TerminalPeer(
+                        () => store.Resolve(pin, pin.BundledPath(store.Install)), Path.GetTempPath(),
+                        (op, body, cancel) => throw new InvalidOperationException("A5: an unavailable runtime polled"),
+                        checkLaunch: path => store.HoldLaunch(pin, path)))
+                    {
+                        var result = peer.RunOnce(null, null, CancellationToken.None).GetAwaiter().GetResult();
+                        Console.WriteLine("A5 terminal state: " + result);
+                        return result == "unsupported" ? 0 : 1;
+                    }
+                }
                 if (args.Length == 2 && args[0] == "--lan-prompt-handles-child")
                     return LanDeployLowTests.PromptChild(args[1]);
                 if (args.Length == 1 && args[0] == "--crash-selftest-run")
@@ -3066,7 +3098,7 @@ namespace EightWest.Agent.Tests
             if (discoveryV2Arguments[3] is SnmpCollector.Credential parsedDiscoveryV2Credential)
                 parsedDiscoveryV2Credential.Clear();
 
-            Assert(Worker.Version == "1.28.0", "the agent reports candidate version 1.28.0 (module fetcher)");
+            Assert(Worker.Version == "1.29.0", "the agent reports candidate version 1.29.0 (module fetcher)");
 
             Console.WriteLine("== Phase 6 R3: advertised capability set (compile-time constant, version-pinned) ==");
             var caps = Worker.AdvertisedCapabilities;
@@ -4090,6 +4122,9 @@ namespace EightWest.Agent.Tests
                        && incompleteInstall.LastInstallResult.Success
                        && incompleteInstall.LastInstallResult.OutcomeCode == "installed_running",
                     "executable-present/service-missing is repaired through the pinned trusted installer and verified Running");
+
+                Assert(HealthyRustDeskSurvivesNewBundle(),
+                    "A10: a healthy Lite installation keeps its running RustDesk when the core bundle appears");
 
                 var stoppedRecovered = false;
                 var stoppedInstallerCalls = 0;

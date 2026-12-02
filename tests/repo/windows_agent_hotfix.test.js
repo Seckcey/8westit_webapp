@@ -33,8 +33,12 @@ const CI = read('.github/workflows/ci.yml');
 
 test('every Milepost MSI build path explicitly selects WiX v5 x64 and validates its artifact', () => {
   assert.match(BUILD_AGENT, /wix build -arch x64/);
-  assert.match(BUILD_TEMPLATES, /wix build -arch x64[\s\S]*wix build -arch x64/,
-    'both full and lite template branches must select x64');
+  assert.equal((BUILD_TEMPLATES.match(/^\s*wix build -arch x64/gm) || []).length, 1,
+    'the sole core build must select x64');
+  assert.doesNotMatch(BUILD_TEMPLATES, /\$(?:Variant|PackageLayout)\b|Fetch-Runtime\.ps1/i);
+  assert.match(PRODUCT, /<Property Id="MP_PACKAGE_LAYOUT" Value="core-v2"/);
+  assert.match(PRODUCT, /<Property Id="MSIFASTINSTALL" Value="7"/);
+  assert.doesNotMatch(PRODUCT, /BundleRustDesk|ModularPackage|Id="cmp(?:Codex|Cua)Runtime"/);
   assert.match(READINESS, /wix build -arch x64/);
   for (const source of [BUILD_AGENT, BUILD_TEMPLATES, READINESS]) {
     assert.match(source, /Test-MilepostMsi\.ps1/,
@@ -52,7 +56,7 @@ test('the product is a true x64 major upgrade with protected enrollment logging'
   assert.match(PRODUCT, /Property Id="ENROLLKEY" Secure="yes" Hidden="yes"/);
   assert.match(PRODUCT, /RegistrySearch[^>]+Bitness="always64"/);
   assert.match(PRODUCT, /RegistrySearch[^>]+Bitness="always32"/);
-  assert.match(PRODUCT, /<Version>1\.28\.0<\/Version>|AgentVersion = "1\.28\.0\.0"/);
+  assert.match(PRODUCT, /<Version>1\.29\.0<\/Version>|AgentVersion = "1\.29\.0\.0"/);
 });
 
 test('artifact proof inspects MSI metadata, component flags, install root, and WiX helper architecture', () => {

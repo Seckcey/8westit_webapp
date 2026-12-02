@@ -212,6 +212,14 @@ function Get-ManifestSigningDecision {
   $signBefore  = (($e.PSObject.Properties.Name -contains 'signBeforePackaging') -and [bool]$e.signBeforePackaging)
   $signAfter   = (($e.PSObject.Properties.Name -contains 'signAfterPackaging') -and [bool]$e.signAfterPackaging)
 
+  if ($e.PSObject.Properties['retired'] -and $e.retired) {
+    return [pscustomobject]@{ Allowed = $false; LogicalName = $name; CanonicalPath = $canonical
+      Reason = "artifact '$name' is retired from signing" }
+  }
+  if ([IO.Path]::GetFileName($canonical) -ieq 'SharpSnmpLib.dll') {
+    return [pscustomobject]@{ Allowed = $false; LogicalName = $name; CanonicalPath = $canonical
+      Reason = 'SharpSnmpLib.dll must retain its upstream publisher signature' }
+  }
   if ($party -ne 'first-party') {
     return [pscustomobject]@{ Allowed = $false; LogicalName = $name; CanonicalPath = $canonical
       Reason = "third-party artifact '$name' must never be re-signed by 8 West IT" }

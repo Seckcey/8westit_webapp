@@ -118,7 +118,26 @@ test('the real manifest classifies the known artifacts with no violations', () =
   const rd = m.artifacts.find((a) => a.logicalName === 'rustdesk-bundled-installer');
   assert.ok(rd && rd.party === 'third-party' && rd.neverResign === true && !rd.signBeforePackaging && !rd.signAfterPackaging,
     'RustDesk must be third-party, neverResign, never marked for 8 West signing');
-  for (const role of ['installer-lite-msi', 'installer-full-msi']) {
+  const manager = read('agent/EightWestAgent/RustDeskManager.cs');
+  assert.equal(rd.downloadUrl, manager.match(/DefaultInstallerUrl\s*=\s*"([^"]+)"/)[1]);
+  assert.equal(rd.pinnedSha256, manager.match(/DefaultInstallerSha256\s*=\s*"([0-9A-F]{64})"/)[1]);
+  const snmp = m.artifacts.find((a) => a.logicalName === 'sharp-snmp-library');
+  assert.ok(snmp && snmp.party === 'third-party' && snmp.neverResign && snmp.timestampMandatory);
+  assert.equal(snmp.expectedPublisher, 'CN=Yang Li, O=Yang Li, L=Toronto, S=Ontario, C=CA');
+  const installers = m.artifacts.filter((a) => a.type === 'msi');
+  assert.deepEqual(installers.filter((a) => !a.retired).map((a) => a.logicalName), ['installer-core-msi']);
+  const retired = installers.filter((a) => a.retired === true);
+  assert.deepEqual(retired.map((a) => a.logicalName).sort(), ['installer-full-msi', 'installer-lite-msi']);
+  for (const entry of retired) {
+    const variant = entry.logicalName.split('-')[1];
+    assert.equal(entry.pathTemplate, `agent/dist/templates/agent-template-${variant}.msi`);
+    assert.equal(entry.party, 'first-party');
+    assert.equal(entry.signAfterPackaging, true);
+    assert.equal(entry.requiredForRelease, false);
+  }
+  const copy = m.artifacts.find((a) => a.logicalName === 'installer-core-msi-versioned');
+  assert.ok(copy && copy.redistributableUnchanged && !copy.signAfterPackaging && !copy.signBeforePackaging);
+  for (const role of ['installer-core-msi']) {
     const msi = m.artifacts.find((a) => a.logicalName === role);
     assert.ok(msi && msi.signAfterPackaging === true && msi.signBeforePackaging === false, `${role} must be signed AFTER packaging`);
   }

@@ -1,14 +1,16 @@
 # Milepost agent — Authenticode signing (Phase 1C readiness)
 
-This directory is the signing pipeline. **Historical scope:** Phase 1C originally delivered readiness only.
-**Current posture:** production signing has been live since 2026-07-19 through the manual
-Artifact Signing workflow, while ordinary CI still uses only a disposable self-signed certificate. CI test
-signing creates **no public trust** and is not production signing. The historical wider-rollout gate
-was **OPEN client-by-client only** under Frankie's 2026-08-10 ruling. For the release below, Frankie
-has explicitly approved the whole-fleet rollout; a successful signing run alone never authorizes
-rollout or establishes installed acceptance.
+The manual signing workflow builds Agent 1.29.0, MSI 1.29.0.0 and Westy Companion 0.1.22 as one x64 package. Run `./agent/build-templates.ps1` from a clean release checkout. It writes `agent-template-core.msi`, a versioned byte-for-byte copy, and the `milepost.windows-packages.v2` catalog under `agent/dist/packages/<source commit>/`. The catalog archive holds the MSI in its `core/` subdirectory.
 
-## Next normal release: 1.27.0 / Companion 0.1.21
+The MSI contains the service, RustDesk 1.4.8, Companion, its WebView2 dependencies and the four upstream license and notice files. The two module entries in its seal identify the pinned executables that the enrolled service can retrieve. The build checks the SharpSnmpLib and RustDesk publishers. Readiness inventories the PE files in both MSI tables and checks their signatures, including WebView2. The MSI must be smaller than 30,000,000 bytes. The manual production lane checks the signed bytes, timestamp, publisher and catalog before it writes release evidence.
+
+Earlier agents use the 1.28.0 bridge from `bc82f05d`. The portal uses the retired Lite and Full manifest records to serve the signed 1.28.0 media until S4. Production signing rejects both records. The signing manifest's rollout gate is closed.
+
+Pull-request upgrade tests rebuild 1.28.0 from that revision. To test the released modular Lite media, dispatch **Windows agent** with signing run `46853180799` and the prefilled artifact, MSI path and SHA-256. Both upgrade jobs verify the signed predecessor and its adjacent execution cabinet before installing it.
+
+When regenerating the private candidate allowlist, update the version pins in `Test-PrivateAcceptanceCandidate.ps1` together. They currently require Agent 1.29.0, MSI 1.29.0.0 and Companion 0.1.22.
+
+## Historical release instructions for 1.27.0 and Companion 0.1.21
 
 The [SYSTEM delivery release record](../../docs/WESTY_NATIVE_DELIVERY_RELEASE.md)
 allocates Agent 1.27.0 / MSI 1.27.0.0 / Companion 0.1.21 for the integrated native
@@ -29,7 +31,7 @@ Historical private allowlists and receipts below are not the admission path.
 ## Historical 1.26.20 source preparation
 
 The [Cua release handoff](../../docs/WESTY_CUA_INTEGRATION.md)
-records allocated Agent 1.26.20 / MSI 1.26.20.0 / Companion 0.1.16, current
+records allocated Agent 1.26.20 / MSI 1.26.20.0 / Companion 0.1.16, its historical
 Lite/Full payload inventory and the remaining native/signing checklist. Use the
 normal `sign-release.yml` path established by the
 published 1.26.19 release.
@@ -139,7 +141,7 @@ execution window. Frankie then reported failed browser and Notepad acceptance.
 
 - **Digest evidence (M1).** The signature digest is PARSED from `signtool verify /v` output (`Hash of file (<alg>)` / `Digest Algorithm: <alg>`) and normalized to uppercase. It is **never defaulted**: an absent digest, SHA-1, or any non-SHA256 value **fails** verification. The value recorded in the receipt is the value actually parsed.
 - **Certificate store + `/sm` (M2).** The provider selects a certificate by exact thumbprint and **retains the store it was found in.** A `LocalMachine\My` certificate is signed with `/sm` (signtool searches `CurrentUser` by default); a `CurrentUser\My` certificate is signed without it.
-- **Manifest enforcement (M3).** In `Production`, every artifact is matched — by its **canonical path**, never a caller-supplied role — against the committed manifest **before** any certificate lookup. Only a first-party entry marked for a signing phase may be signed. Third-party artifacts (RustDesk), `neverResign` entries, versioned copies, unknown/unclassified paths, ambiguous matches, and out-of-repo / traversal paths are all rejected.
+- **Manifest enforcement (M3).** In `Production`, every artifact is matched — by its **canonical path**, never a caller-supplied role — against the committed manifest **before** any certificate lookup. Only an active first-party entry marked for a signing phase may be signed. Retired entries, third-party artifacts (RustDesk), `neverResign` entries, versioned copies, unknown/unclassified paths, ambiguous matches, and out-of-repo / traversal paths are all rejected.
 - **Truthful receipts (M4).** `Production` requires `-ReceiptPath`; the receipt's timestamp is the **actual parsed TSA time** from verification (never `Get-Date`), and a required-but-unparseable timestamp **fails closed**.
 
 Full design: [`docs/PHASE_1C_AUTHENTICODE_READINESS.md`](../../docs/PHASE_1C_AUTHENTICODE_READINESS.md).
@@ -170,9 +172,9 @@ Requirements and the historical client-by-client ruling (see the release-specifi
 
 This `signing-manifest.json` is **policy/classification only** — it lists filenames, party, and signing
 policy, but has **no release-specific size or SHA-256**. Immutable enrollment delivery (Phase 1D) uses it
-only to *authorize* a variant's filename as a first-party installer. The runtime trust anchor is a
+to authorize the core filename as a first-party installer. The runtime trust anchor is a
 **separate release artifact evidence record** (`immutable-artifact-evidence.json`, generated by the
-signing/release process) that carries per-variant filename + byte size + SHA-256 + signature evidence; the
+signing/release process) that carries the core filename, byte size, SHA-256 and signature evidence; the
 delivery endpoints verify the actual installer against that record and stream it **byte-for-byte unchanged**.
 `Test-AuthenticodeReadiness.ps1` emits + validates that evidence record's exact schema in CI. Production
 delivers through the **immutable** mode with signed artifacts; `legacy` remains the code-default rollback.
@@ -199,10 +201,10 @@ the signed MSI**. RustDesk is third-party/vendor-signed and is **never** re-sign
 ./agent/signing/Test-AuthenticodeReadiness.ps1
 
 # Dogfood templates (unsigned — current default, unchanged):
-./agent/build-templates.ps1                      # Variant Both, SigningMode None
+./agent/build-templates.ps1                      # Core MSI, SigningMode None
 
 # Validate the signing pipeline with your own in-store cert (Test signing; not for the portal path):
-./agent/build-templates.ps1 -Variant Lite -SigningMode Test -CertificateThumbprint <40-hex>
+./agent/build-templates.ps1 -SigningMode Test -CertificateThumbprint <40-hex>
 
 # Plan a production command without signing:
 ./agent/signing/Invoke-MilepostAuthenticode.ps1 -Mode Plan -Provider ArtifactSigning `
@@ -529,15 +531,10 @@ of that authority. Never enable it merely to exercise CI.
 The preflight job has only read access. The signing job revalidates the receipt,
 live main head and candidate before requesting the unchanged environment's OIDC
 identity, again before building, and before retaining output. The shared
-`milepost-release-signing` mutex serializes both lanes. The existing builder uses
-**Full only**, Production/ArtifactSigning, and the exact candidate commit. Both
-native peers must have valid timestamped signatures and the same actual certificate.
-The full MSI is read/extracted without running Windows Installer, and every payload
-must equal its build input. Trusted main independently measures the actual pinned
-OpenAI executable signature/digest/size and LICENSE/NOTICE hashes, as well as the
-reviewed icon inputs and pinned PE/MSI inspection. Vendor files are not re-signed.
+`milepost-release-signing` mutex serializes both lanes. The builder uses Production/ArtifactSigning and the exact reviewed candidate. Both native peers require valid timestamped signatures from the same certificate.
+Trusted main reads the closed table and stream inventories, verifies the single cabinet, compares all twelve packaged files to their build inputs, and checks the four notices and the reviewed icon inputs.
 
-One seven-day Actions artifact contains the verified full MSI, exact native payload,
+One seven-day Actions artifact contains the verified core MSI, native executables,
 signature receipts, full/native source archives and private provenance receipt. Repository-private
 access is not a cryptographic device lock. It supplies no release, tag, target, pin,
 server transfer, installation, trust change or reboot. The agreed release and

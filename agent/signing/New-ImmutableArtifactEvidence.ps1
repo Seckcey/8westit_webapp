@@ -2,8 +2,8 @@
   New-ImmutableArtifactEvidence.ps1 - emits the Phase 1D immutable-artifact-evidence JSON for SIGNED
   installer templates.
 
-  The portal's immutable delivery (portal/lib/installer_delivery.php) validates each record with
-  id_validate_evidence_record(): variant in {lite,full}; filename exactly agent-template-<variant>.msi;
+  The portal's immutable delivery (portal/lib/installer_delivery.php) accepts lite/full today.
+  From S4 it accepts this writer's core record: filename exactly agent-template-core.msi;
   positive integer sizeBytes; lowercase 64-hex sha256; and a signature object carrying string
   status/signerSubject/thumbprint/digestAlgorithm plus a timestamp key (string or null). This script
   mirrors those rules FAIL-CLOSED so a malformed record can never be produced, and refuses any template
@@ -15,16 +15,16 @@
 param(
   [Parameter(Mandatory = $true)] [string]$TemplatesDir,
   [Parameter(Mandatory = $true)] [string]$OutPath,
-  [string[]]$Variants = @('lite', 'full'),
+  [string[]]$Variants = @('core'),
   [string]$BuildCommitSha = ''
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+if ($Variants.Count -ne 1 -or $Variants[0] -cne 'core') { throw 'Evidence requires exactly one core variant.' }
 $records = @()
 foreach ($v in $Variants) {
-  if (@('lite', 'full') -notcontains $v) { throw "Unknown variant '$v' (only lite/full exist)." }
   $file = Join-Path $TemplatesDir "agent-template-$v.msi"
   if (-not (Test-Path $file)) { throw "Missing template for evidence: $file" }
 

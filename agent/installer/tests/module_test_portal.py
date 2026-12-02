@@ -2,8 +2,10 @@
 import http.server
 import json
 import pathlib
+import re
 import secrets
 import socket
+import shutil
 import ssl
 import struct
 import sys
@@ -13,15 +15,21 @@ import urllib.parse
 
 root, execution, computer_use = map(pathlib.Path, sys.argv[1:4])
 pins = {"execution": (execution, sys.argv[4]), "computer_use": (computer_use, sys.argv[5])}
-bearer = secrets.token_hex(32)
+seeded_token = root / "fixture-bearer"
+bearer = seeded_token.read_text(encoding="ascii") if seeded_token.is_file() else secrets.token_hex(32)
+expected_uid = (root / "fixture-uid").read_text(encoding="ascii") if seeded_token.is_file() else None
+if expected_uid is None:
+    (root / "msi-bearer").write_text(bearer, encoding="ascii")
+issued_tokens = [bearer]
+renewals = {}
 enrollment = None
-lock = threading.Lock()
+lock = threading.RLock()
 cut = False
 
 
-def record(kind, **facts):
+def record(kind, mode=None, **facts):
     with lock, (root / "evidence" / "events.jsonl").open("a", encoding="utf-8") as log:
-        log.write(json.dumps(dict(kind=kind, at=time.time(), phase=phase(), **facts)) + "\n")
+        log.write(json.dumps(dict(kind=kind, at=time.time(), phase=mode if mode is not None else phase(), **facts)) + "\n")
 
 
 def phase():
@@ -44,24 +52,45 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return self.headers.get("Authorization") == "Bearer " + bearer
 
     def do_POST(self):
-        global enrollment
+        global enrollment, bearer
         size = int(self.headers.get("Content-Length", 0))
         if not 0 <= size <= 1024 * 1024:
             return self.reply(413, {})
         body = json.loads(self.rfile.read(size) or b"{}")
         path = urllib.parse.urlsplit(self.path).path
-        if path == "/fixture/check-evidence":
+        if path in ("/fixture/check-evidence", "/fixture/check-deadline"):
             # Report a boolean only. Do not let an accidental log entry become an artifact.
-            log = root / "agent-log.pending"
+            log = root / ("agent-log-deadline.pending" if path == "/fixture/check-deadline" else "agent-log.pending")
             if not log.is_file():
                 return self.reply(200, {"clean": False})
             data = log.read_bytes()
-            clean = all(value.encode() not in data and value.encode("utf-16-le") not in data
-                        for value in (bearer, enrollment) if value)
+            with lock:
+                clean = all(value.encode() not in data and value.encode("utf-16-le") not in data
+                            for value in (*issued_tokens, enrollment) if value)
             return self.reply(200, {"clean": clean})
         if path == "/api/enroll.php":
-            enrollment = body.get("enrollment_key")
-            return self.reply(200, {"ok": True, "token": bearer, "heartbeat_secs": 60})
+            with lock:
+                enrollment = body.get("enrollment_key")
+                version = body.get("agent_version")
+                authenticated = self.authorized()
+                mode = phase()
+                legacy = expected_uid is not None
+                uid_matches = legacy and body.get("agent_uid") == expected_uid
+                record("enroll", mode=mode, version=version if isinstance(version, str) and re.fullmatch(r"[0-9]{1,8}(?:\.[0-9]{1,8}){2}", version) else "unreported",
+                       authenticated=authenticated, **({"uid_matches": uid_matches} if legacy else {}))
+                if legacy and mode in ("x86-core", "legacy-core"):
+                    if not authenticated or not uid_matches:
+                        return self.reply(403, {})
+                    if mode in renewals:
+                        return self.reply(409, {})
+                    bearer = secrets.token_hex(32)
+                    renewals[mode] = bearer
+                    issued_tokens.append(bearer)
+                    # Private comparator for the on-disk state. Only booleans go in the ledger.
+                    pending = root / (mode + ".pending-token")
+                    pending.write_text(bearer, encoding="ascii")
+                    pending.replace(root / (mode + ".issued-token"))
+                return self.reply(200, {"ok": True, "token": bearer, "heartbeat_secs": 10})
         if not self.authorized():
             return self.reply(401, {})
         if path == "/api/heartbeat.php":
@@ -69,9 +98,28 @@ class Handler(http.server.BaseHTTPRequestHandler):
             # explicitly safe diagnostic fields may publish their values.
             safe = {key: value if key in ("modules", "capabilities", "agent_version") else "[redacted]"
                     for key, value in body.items()}
-            record("heartbeat", modules=body.get("modules", []), capabilities=body.get("capabilities", []),
-                   version=body.get("agent_version"), body=safe)
-            return self.reply(200, {"ok": True, "pending_jobs": 0})
+            status = body.get("rustdesk_status") or {}
+            response = {"ok": True, "pending_jobs": 0, "agent_id": 73,
+                        "rustdesk": {"relay_host": "127.0.0.1", "relay_key": "local-fixture"}}
+            with lock:
+                # A renewal may have replaced the bearer since the first authorization check.
+                if not self.authorized():
+                    return self.reply(401, {})
+                mode = phase()
+                legacy_facts = ({"agent_id": response["agent_id"], "renewed_bearer": renewals.get(mode) == bearer}
+                                if expected_uid is not None else {})
+                record("heartbeat", mode=mode, modules=body.get("modules", []), capabilities=body.get("capabilities", []),
+                       version=body.get("agent_version"), body=safe, rust_installed=status.get("installed") is True,
+                       rust_id=status.get("id_present") is True, rust_state=status.get("provision_status"), **legacy_facts)
+            if seeded_token.is_file():
+                # The historical upgrade fixture owns its pre-existing relay configuration.
+                del response["rustdesk"]
+            directive = root / "directive.json"
+            if (directive.is_file() and "modules_v1" in body.get("capabilities", [])
+                    and body.get("agent_version") == "1.28.0"):
+                response["update"] = json.loads(directive.read_bytes())
+                record("offer")
+            return self.reply(200, response)
         if path == "/api/endpoint_terminal.php":
             operation = body.get("operation")
             if operation == "terminal_delivery_capabilities":
@@ -84,6 +132,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         global cut
         uri = urllib.parse.urlsplit(self.path)
+        if uri.path == "/api/agent_update.php" and self.authorized():
+            directive = json.loads((root / "directive.json").read_bytes())
+            if self.path != urllib.parse.urlsplit(directive["url"]).path + "?" + urllib.parse.urlsplit(directive["url"]).query:
+                return self.reply(404, {})
+            package = root / "update.msi"
+            record("package")
+            self.send_response(200)
+            self.send_header("Content-Length", str(package.stat().st_size))
+            self.end_headers()
+            with package.open("rb") as source:
+                shutil.copyfileobj(source, self.wfile)
+            return
         if uri.path != "/api/agent_module.php" or not self.authorized():
             return self.reply(404, {})
         query = urllib.parse.parse_qs(uri.query)
