@@ -82,13 +82,18 @@ dl=<16 hex> ... client=<client name>
 `milepost.windows-packages.v1` stays published, byte for byte, for agents older than N. Agents on N
 or later read `milepost.windows-packages.v2`:
 
-- `packages[]` has one layout, `core`, and no variant. `features.included` is
-  `["agent", "remote", "companion"]`. `payloads` is always empty (no external cabinets).
-- Size gate: the core MSI is under 30,000,000 bytes, checked by the build and the catalog
-  validator. The agent's own hard limit is 60,000,000 bytes (S6, coordinator 2026-12-02), so a
-  later release can grow without first replacing the updater that has to install it.
-- Runtimes are no longer part of a package. They are listed in the module manifest (3.3), pinned on
-  their own, so a Codex or Cua update is not an agent release.
+- `packages` has one entry, `core`, and no variant level. `features.included` is exactly
+  `["agent", "companion", "remote"]` (the order agent N checks). `payloads` is always empty (no
+  external cabinets). The file is `agent-template-core.msi`.
+- Size gate: the core MSI is under 30,000,000 bytes, checked by the build, the MSI validator, the
+  release interlock and agent N. From S6 on the agent's own hard limit is 60,000,000 bytes
+  (coordinator, 2026-12-02), so a later release can grow without first replacing the updater that
+  has to install it; the build and release gates stay at 30,000,000.
+- Runtimes are not in the package. The catalog and the MSI seal (`MP_PACKAGE_MODULES`) list the
+  build's two runtime pins, so agent N can bring them into its store before it applies the update.
+- The exact catalog, the seal and the catalog-to-directive mapping are in the
+  [S3 spec](AGENT_INSTALL_S3_CORE_MSI.md), section 3. `main` builds only this package from S3 on;
+  N's v1 packages are built from bc82f05d.
 - The update directive is capability-gated (3.5).
 
 ### 3.3 Modules (S2)

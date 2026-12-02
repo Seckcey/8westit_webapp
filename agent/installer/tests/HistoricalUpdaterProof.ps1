@@ -78,11 +78,13 @@ function Assert-OldReceiptUnchanged($First, [string]$When) {
     }
 }
 function Test-OldUpdater {
-    Phase old_update
+    Phase old_modules
     $since = Get-Date
     if (@(ReceiptFiles $versionB).Count) { throw "P0 found a receipt for $versionB before installing 1.28.0." }
     Install-Fixture 'N.msi'
-    Wait-For 'the 1.28.0 heartbeat and its own v1 package download' {
+    Wait-CoreModules old_modules '1.28.0'
+    Phase old_update
+    Wait-For 'the 1.28.0 heartbeat and its own core package download' {
         (Beat old_update '1.28.0') -and @(Events old_update download | Where-Object authorized).Count -eq 1
     }
     Wait-For 'B running, a receipt for B and the old task gone or finished' {

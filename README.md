@@ -64,7 +64,7 @@ tests. The platform checks have their own workflows and run when their files cha
 GitHub will not merge a pull request while one of the five CI jobs is red.
 
 The Windows workflow includes an **Authenticode readiness** job that signs and verifies the agent and
-a Lite MSI with a **disposable self-signed certificate** (no production certificate, nothing
+the core MSI with a **disposable self-signed certificate** (no production certificate, nothing
 published), checks that byte-patching a signed MSI breaks its signature, and runs the immutable
 installer bootstrap tests.
 

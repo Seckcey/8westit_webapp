@@ -523,11 +523,11 @@ namespace EightWest.Agent.Tests
         internal static Dictionary<string,object> CoreDirective(IEnumerable<ModulePin> pins)
         {
             const string portal = "https://localhost";
-            var running = Version.Parse(Worker.Version);
-            var future = new Version(running.Major, running.Minor + 1, 0).ToString();
             var digest = new string('a', 64);
             var modules = pins.Select(pin => new Dictionary<string, object> { ["name"] = pin.Name,
                 ["version"] = pin.Version, ["bytes"] = pin.Size, ["sha256"] = pin.Sha256 }).ToArray();
+            var current = Version.Parse(Worker.Version);
+            var future = new Version(current.Major, current.Minor + 1, 0).ToString();
             var versions = new Dictionary<string, object> { ["agent"] = future, ["msi"] = future + ".0", ["companion"] = "0.1.23" };
             var features = new Dictionary<string, object> { ["included"] = new[] { "agent", "companion", "remote" },
                 ["agent_exe_sha256"] = digest, ["companion_exe_sha256"] = digest, ["source_inventory_sha256"] = digest };

@@ -48,6 +48,8 @@ function Remove-ForeignUpdateTask {
 }
 function Test-NewUpdater($oldReceipt) {
     $priorDirs = @(Dirs | ForEach-Object FullName)
+    $stage = if ($oldReceipt) { 'old_update' } else { 'baseline' }
+    Wait-CoreModules $stage $versionB
     try { Start-ForeignUpdateTask }
     catch {
         Fail-Proof P1 $_.Exception.Message
@@ -127,7 +129,7 @@ function Test-NewUpdater($oldReceipt) {
 
 function Test-EnrollmentStop {
     Phase stop
-    Install-Fixture 'baseline.msi'
+    Install-Fixture 'baseline/agent-template-core.msi'
     Wait-For 'a refused enrollment' { @(Events stop enroll).Count -gt 0 }
     Start-Sleep -Seconds 360
     $rows = @(Events stop enroll)
@@ -152,6 +154,7 @@ function Test-EnrollmentStop {
 
 function Test-RefusedPackages {
     $from = Get-Date
+    Wait-CoreModules rekey $versionB
     $failures = 0
     foreach ($stage in 'legacy','other','unsigned') {
         Phase $stage
@@ -199,9 +202,10 @@ function Test-SelfHeal {
 }
 
 function Test-Rollback {
-    Phase rollback
     $rollbackSince = Get-Date
-    Install-Fixture 'baseline.msi'
+    Install-Baseline
+    Wait-CoreModules baseline $versionB
+    Phase rollback
     Wait-For 'rollback installer launch' { (Lookup $update) -or @(TaskEvents $rollbackSince $update @(100)).Count } 420
     Wait-For 'rollback receipt and source removal' {
         $code = Receipt $versionC

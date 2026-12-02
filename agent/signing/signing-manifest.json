@@ -67,6 +67,20 @@
       "notes": "Ordinary-user asInvoker desktop companion. Sign with the same certificate as the service; the named-pipe peers verify both installed files. Microsoft WebView2 dependencies remain unchanged vendor files and must not be re-signed."
     },
     {
+      "logicalName": "sharp-snmp-library",
+      "pathTemplate": "agent/EightWestAgent/bin/{Configuration}/net48/SharpSnmpLib.dll",
+      "type": "dll",
+      "producer": "Yang Li",
+      "party": "third-party",
+      "signBeforePackaging": false,
+      "signAfterPackaging": false,
+      "requiredForRelease": true,
+      "neverResign": true,
+      "expectedPublisher": "CN=Yang Li, O=Yang Li, L=Toronto, S=Ontario, C=CA",
+      "timestampMandatory": true,
+      "redistributableUnchanged": true
+    },
+    {
       "logicalName": "westy-webview-core",
       "pathTemplate": "agent/WestyDesktop/bin/{Configuration}/net48/Microsoft.Web.WebView2.Core.dll",
       "type": "dll",
@@ -110,16 +124,33 @@
       "party": "first-party",
       "signBeforePackaging": false,
       "signAfterPackaging": true,
-      "requiredForRelease": true,
+      "requiredForRelease": false,
+      "retired": true,
       "expectedVerificationPolicy": "signtool verify /pa /all /v",
       "expectedPublisher": "8 West Ventures, LLC",
       "timestampMandatory": true,
       "redistributableUnchanged": false,
-      "notes": "Lite template: the agent downloads RustDesk on first run (nothing bundled). Signed only after WiX packaging is complete."
+      "notes": "Retired from the build. The portal uses this record to serve the signed 1.28.0 Lite MSI until S4."
     },
     {
       "logicalName": "installer-full-msi",
       "pathTemplate": "agent/dist/templates/agent-template-full.msi",
+      "type": "msi",
+      "producer": "8 West IT (WiX 5.0.2)",
+      "party": "first-party",
+      "signBeforePackaging": false,
+      "signAfterPackaging": true,
+      "requiredForRelease": false,
+      "retired": true,
+      "expectedVerificationPolicy": "signtool verify /pa /all /v",
+      "expectedPublisher": "8 West Ventures, LLC",
+      "timestampMandatory": true,
+      "redistributableUnchanged": false,
+      "notes": "Retired from the build. The portal uses this record to serve the signed 1.28.0 Full MSI until S4."
+    },
+    {
+      "logicalName": "installer-core-msi",
+      "pathTemplate": "agent/dist/templates/agent-template-core.msi",
       "type": "msi",
       "producer": "8 West IT (WiX 5.0.2)",
       "party": "first-party",
@@ -130,13 +161,13 @@
       "expectedPublisher": "8 West Ventures, LLC",
       "timestampMandatory": true,
       "redistributableUnchanged": false,
-      "notes": "Full template: bundles the vendor-signed RustDesk installer (see rustdesk-bundled-installer). The MSI is signed by 8 West IT; the RustDesk payload inside keeps its own vendor signature and is NOT re-signed."
+      "notes": "Core template: bundles the vendor-signed RustDesk installer (see rustdesk-bundled-installer). The MSI is signed by 8 West IT; the RustDesk payload inside keeps its own vendor signature and is NOT re-signed."
     },
     {
-      "logicalName": "installer-lite-msi-versioned",
-      "pathTemplate": "agent/dist/templates/agent-template-lite-v{Version}.msi",
+      "logicalName": "installer-core-msi-versioned",
+      "pathTemplate": "agent/dist/templates/agent-template-core-v{Version}.msi",
       "type": "msi-versioned-copy",
-      "producer": "8 West IT (copy of the signed lite MSI)",
+      "producer": "8 West IT (copy of the signed core MSI)",
       "party": "first-party",
       "signBeforePackaging": false,
       "signAfterPackaging": false,
@@ -145,22 +176,7 @@
       "expectedPublisher": "8 West Ventures, LLC",
       "timestampMandatory": true,
       "redistributableUnchanged": true,
-      "notes": "A byte-for-byte copy made AFTER signing, so it carries the same embedded, valid signature. It is never re-signed and never mutated. Reference/archive only."
-    },
-    {
-      "logicalName": "installer-full-msi-versioned",
-      "pathTemplate": "agent/dist/templates/agent-template-full-v{Version}.msi",
-      "type": "msi-versioned-copy",
-      "producer": "8 West IT (copy of the signed full MSI)",
-      "party": "first-party",
-      "signBeforePackaging": false,
-      "signAfterPackaging": false,
-      "requiredForRelease": false,
-      "expectedVerificationPolicy": "signtool verify /pa /all /v",
-      "expectedPublisher": "8 West Ventures, LLC",
-      "timestampMandatory": true,
-      "redistributableUnchanged": true,
-      "notes": "Copy of the signed full MSI. Carries the embedded signature; never re-signed or mutated."
+      "notes": "Copy of the signed core MSI. Carries the embedded signature; never re-signed or mutated."
     },
     {
       "logicalName": "rustdesk-bundled-installer",
@@ -170,15 +186,16 @@
       "party": "third-party",
       "signBeforePackaging": false,
       "signAfterPackaging": false,
-      "requiredForRelease": false,
+      "requiredForRelease": true,
       "neverResign": true,
       "expectedVerificationPolicy": "retain vendor signature; verified by pinned SHA-256, not re-signed by 8 West IT",
       "expectedPublisher": "RustDesk (vendor)",
+      "downloadUrl": "https://github.com/rustdesk/rustdesk/releases/download/1.4.8/rustdesk-1.4.8-x86_64.exe",
       "pinnedSha256": "F0053229FA2A2459C8B86F326C3E7423018A72F010F9758DC21BE171B112D1B2",
       "pinnedVersion": "1.4.8",
       "timestampMandatory": false,
       "redistributableUnchanged": true,
-      "notes": "Third-party. 8 West IT must NEVER re-sign it — doing so would strip the vendor's signature and misrepresent authorship. Integrity is guaranteed by the existing pinned SHA-256 gate in build-templates.ps1 (kept in place). The full MSI that bundles it is signed by 8 West IT as a container; the RustDesk payload keeps its own signature."
+      "notes": "Third-party. 8 West IT must NEVER re-sign it — doing so would strip the vendor's signature and misrepresent authorship. Integrity is guaranteed by the existing pinned SHA-256 gate in build-templates.ps1 (kept in place). The core MSI that bundles it is signed by 8 West IT as a container; the RustDesk payload keeps its own signature."
     },
     {
       "logicalName": "cua-driver-exe",
@@ -188,11 +205,11 @@
       "party": "third-party",
       "signBeforePackaging": false,
       "signAfterPackaging": false,
-      "requiredForRelease": true,
+      "requiredForRelease": false,
       "neverResign": true,
       "redistributableUnchanged": true,
       "expectedPublisher": "Cua AI, Inc.",
-      "notes": "Unmodified MIT-licensed Windows x64 direct MCP runtime, SHA-256 pinned in agent/CuaRuntime/runtime.json. Ships CUA-LICENSE.txt and CUA-NOTICE.txt. No privileged helper or separate installer."
+      "notes": "On-demand module. The MSI contains the upstream notices."
     }
   ],
   "failWhen": [

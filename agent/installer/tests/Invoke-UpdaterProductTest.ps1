@@ -98,7 +98,7 @@ try {
     $firewall = $true
     function Install-Baseline {
         Phase baseline
-        Install-Fixture 'baseline.msi'
+        Install-Fixture 'baseline/agent-template-core.msi'
         Wait-For 'installed B sending authenticated heartbeats' { (Beat baseline $versionB) -and (IsRunning) }
     }
     switch ($Group) {

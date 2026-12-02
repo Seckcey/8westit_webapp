@@ -384,10 +384,10 @@ const MUST_IGNORE = [
   // Real line from DEPLOYMENT.md:153 — a lowercase, digit-free, word-only doc placeholder.
   ["lowercase kebab doc placeholder", "    'pass' => 'your-db-password',"],
   ["angle-bracket prose placeholder", "'app_secret' => '<64 random hex chars>',   // see below"],
-  // Real line from agent/installer/Product.wxs:57 — a WiX condition comparing ENROLLKEY to the
+  // Real line from agent/installer/Product.wxs:152 — a WiX condition comparing ENROLLKEY to the
   // $(EnrollDefault) preprocessor constant (whose value is itself a PLACEHOLDER string). A
   // reference is a variable NAME, not key material — same class as ${VAR} and %VAR% above.
-  ["WiX preprocessor reference", "                 Condition='EXISTINGENROLLKEY AND ENROLLKEY = \"$(EnrollDefault)\"' />"],
+  ["WiX preprocessor reference", "                 Condition='EXISTINGENROLLKEY64 AND ENROLLKEY = \"$(EnrollDefault)\"' />"],
 ];
 
 test('the secret guard actually catches the real config.php credential shapes (guard self-test)', () => {

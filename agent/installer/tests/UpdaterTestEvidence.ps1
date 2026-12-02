@@ -130,6 +130,11 @@ function Observed {
 }
 function Dirs { if ([IO.Directory]::Exists($cache)) { Get-ChildItem -LiteralPath $cache -Directory } }
 function Beat([string]$Stage, [string]$Version) { @(Events $Stage heartbeat | Where-Object version -ceq $Version).Count -gt 0 }
+function Wait-CoreModules([string]$Stage, [string]$Version) {
+    Wait-For "version $Version to report both pinned modules ready" {
+        @(Events $Stage heartbeat | Where-Object { $_.version -ceq $Version -and $_.modules_ready }).Count -gt 0
+    } 600
+}
 function IsRunning {
     $service = Get-Service EightWestAgent -ErrorAction SilentlyContinue
     return $service -and $service.Status -eq 'Running'

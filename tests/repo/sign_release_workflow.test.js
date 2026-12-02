@@ -197,8 +197,8 @@ test('release version is explicit, strict x.y.z, and checked against source + bu
     "Resolve-Path 'agent/EightWestAgent/bin/Release/net48/EightWestAgent.exe'",
     '[Reflection.AssemblyName]::GetAssemblyName($exe).Version',
     'New-Object -ComObject WindowsInstaller.Installer',
-    'agent/dist/templates/agent-template-lite.msi',
-    'agent/dist/templates/agent-template-full.msi',
+    'agent/dist/templates/agent-template-core.msi',
+    'agent/dist/templates/agent-template-core-v$expected.msi',
     './agent/Test-MilepostMsi.ps1 -MsiPath $msi -ExpectedVersion $expectedMsi',
     "Property='ProductVersion'",
     'VERSION ARTIFACT OK',
@@ -230,58 +230,35 @@ test('release version is explicit, strict x.y.z, and checked against source + bu
     },
   ]);
 
-  // The customer catalog must describe all four actual archived packages. A
-  // green canonical-template check alone cannot establish their release identity.
+  const catalog = fs.readFileSync(path.join(REPO_ROOT, 'agent/signing/Test-CorePackageCatalog.ps1'), 'utf8');
   for (const marker of [
-    '. ./portal/resources/immutable_installer_bootstrap.ps1',
-    '$packageRoot = "agent/dist/packages/$env:EXPECTED_SHA"',
-    '$catalog.source_clean -isnot [bool]',
-    '$catalog.source_commit -cne $env:EXPECTED_SHA',
-    '(& git rev-parse HEAD).Trim() -cne $env:EXPECTED_SHA',
-    'git status --porcelain --untracked-files=normal',
-    "$catalog.schema -cne 'milepost.windows-packages.v1'",
-    "-cne 'embedded,modular'", "-cne 'full,lite'",
-    "foreach ($layout in @('embedded', 'modular'))",
-    "foreach ($variant in @('lite', 'full'))",
-    '$catalog.versions.agent -cne $expected', '$catalog.versions.msi -cne $expectedMsi',
-    '$catalog.versions.companion -cne $companionVersion',
-    '$companionVersion -cne [string]$companionProject.Project.PropertyGroup.Version',
-    '$catalog.versions.executor -cne $runtime.release',
-    '(Get-Item -LiteralPath $runtimePath).Length -ne $runtime.size',
-    '(Get-FileHash -LiteralPath $runtimePath -Algorithm SHA256).Hash.ToLowerInvariant() -cne $runtime.sha256',
-    "$catalog.features.included -join ','", "-cne 'agent,westy,execution'",
-    '$catalog.features.agent_exe_sha256', '$catalog.features.companion_exe_sha256',
-    '$catalog.features.executor_sha256 -cne $runtime.sha256',
-    'git ls-files agent portal/lib portal/public portal/resources',
-    '$hasher.ComputeHash([Text.Encoding]::UTF8.GetBytes($sourceInventory))',
-    '$modules = @(if ($layout -eq \'modular\') { \'execution\'; if ($variant -eq \'full\') { \'remote\' } })',
-    '$package.payloads.Count -ne $modules.Count', '$package.payloads[$i].module -cne $modules[$i]',
-    '$package.payloads[$i].filename -cne "milepost-$($modules[$i]).cab"',
-    'foreach ($artifact in (@($package) + @($package.payloads)))',
-    '(Get-Item -LiteralPath $file).Length -ne $artifact.bytes',
-    '(Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -cne $artifact.sha256',
-    '$signature = Get-AuthenticodeSignature -LiteralPath $msi',
+    './agent/signing/Test-CorePackageCatalog.ps1 -Catalog $catalog -MsiPath $msi',
+    'git rev-parse HEAD', 'git status --porcelain --untracked-files=normal',
+    "(Get-MpPackageSourceHash (Get-Location).Path)", 'Get-AuthenticodeSignature -LiteralPath $msi',
     "[string]$signature.Status -cne 'Valid'", '$null -eq $signature.TimeStamperCertificate',
     '$signature.SignerCertificate.Subject.IndexOf($publisher, [StringComparison]::OrdinalIgnoreCase) -lt 0',
     '$package.signature.thumbprint -cne $signature.SignerCertificate.Thumbprint',
     "$package.signature.digestAlgorithm -cne 'SHA256'", "$package.signature.timestamp -cne 'rfc3161'",
-    'Assert-MpPackageSeal -MsiPath $msi -Package $package',
-    '(Get-FileHash -LiteralPath "agent/dist/templates/agent-template-$variant.msi" -Algorithm SHA256).Hash.ToLowerInvariant() -cne $package.sha256',
-  ]) {
-    assert.ok(artifactExecutable.includes(marker), `archived-package interlock must execute ${marker}`);
+    '(Get-FileHash -LiteralPath $msi).Hash.ToLowerInvariant() -cne $package.sha256',
+  ]) assert.ok(artifactExecutable.includes(marker), 'release must execute ' + marker);
+  for (const marker of [
+    "$Catalog.schema -cne 'milepost.windows-packages.v2'", '$Catalog.source_clean -isnot [bool]', '$Catalog.source_commit -cne $ExpectedCommit',
+    "Assert-Fields $Catalog.packages @('core')", '$package.payloads.Count -ne 0', '$package.bytes -ge 30000000',
+    '(Get-Item -LiteralPath $MsiPath).Length -ne $package.bytes', '(Get-FileHash -LiteralPath $MsiPath).Hash.ToLowerInvariant() -cne $package.sha256',
+    '$Catalog.versions.agent -cne $ExpectedVersion', '$Catalog.versions.msi -cne "$ExpectedVersion.0"',
+    '$companionVersion -cne [string]$companionProject.Project.PropertyGroup.Version', 'Test-MpCoreIncludedFeatures $Catalog.features.included',
+    '$Catalog.features.agent_exe_sha256 -cne (Get-FileHash $AgentExe)', '$Catalog.features.companion_exe_sha256 -cne (Get-FileHash $CompanionExe)',
+    '$Catalog.features.source_inventory_sha256 -cne $InventoryHash', '$pins = @(Get-MpCoreModules)', '$m.bytes -ne $pin.bytes',
+    '$m.sha256 -cne $pin.sha256', '$m.version -cne $pin.version', '$m.name -cne $pin.name',
+    'Test-MilepostMsi -Path $MsiPath -Version $ExpectedVersion', '$result.Seal.MP_PACKAGE_SOURCE -cne $Catalog.source_commit',
+    '$versions.$key -cne $Catalog.versions.$key', '$features.$key -cne $Catalog.features.$key',
+  ]) assert.ok(compactExecutablePs(catalog).includes(marker), 'core interlock must execute ' + marker);
+  const core = compactExecutablePs(read('agent/installer/CorePackage.ps1'));
+  for (const fieldCheck of ["$expected = @('agent','companion','remote')", '$Value -isnot [array]',
+    '$Value.Count -ne $expected.Count', '$Value[$i] -isnot [string]', '$Value[$i] -cne $expected[$i]']) {
+    assert.ok(core.includes(fieldCheck), 'feature order and JSON element types must be checked: ' + fieldCheck);
   }
-  assertRefusalContract(artifacts, [
-    {
-      label: 'unchanged source inventory', condition: '$catalog.features.source_inventory_sha256 -cne $inventoryHash',
-      refusal: "'REFUSED: package source inventory changed.'",
-    },
-    {
-      label: 'actual modular core size', condition: "$layout -eq 'modular' -and $package.bytes -ge 25000000",
-      refusal: "'REFUSED: modular core is not below 25 MB.'",
-    },
-  ]);
-  assert.ok(!/Invoke-MpImmutableInstall|Assert-MpAdministrator|Start-Process/.test(artifacts),
-    'package inspection imports the bootstrap as a library and must not start enrollment, elevation or installation');
+  assert.ok(!/Invoke-MpImmutableInstall|Assert-MpAdministrator|Start-Process/.test(artifacts + catalog));
 
   assert.ok(WF.indexOf('Fail-closed version interlock (source declarations)') > WF.indexOf('Checkout the approved commit'),
     'source version checks must run after exact-SHA checkout');
@@ -326,8 +303,8 @@ test('every executable action use is exactly once and pinned to its reviewed imm
 });
 
 test('it signs through the existing pipeline, in the required order, with an independent verify', () => {
-  assert.ok(/build-templates\.ps1 -Variant Both -PackageLayout Both -SigningMode Production -Provider ArtifactSigning/.test(WF),
-    'signing must build both layouts and variants through the existing Production/ArtifactSigning order');
+  assert.ok(/build-templates\.ps1 -SigningMode Production -Provider ArtifactSigning/.test(WF),
+    'signing must build the single core package through the existing Production/ArtifactSigning order');
   assert.ok(/-ReceiptDir/.test(WF), 'receipts are mandatory');
   assert.ok(/Invoke-MilepostAuthenticode\.ps1 -Mode Verify/.test(WF), 'an independent verify pass must run');
   assert.ok(/New-ImmutableArtifactEvidence\.ps1/.test(WF), 'the Phase 1D evidence emitter must run');
@@ -338,26 +315,30 @@ test('it signs through the existing pipeline, in the required order, with an ind
     'artifacts must upload as workflow artifacts, failing when missing');
   const build = compactExecutablePs(stepRunScript(WF,
     'Build + sign (exe BEFORE packaging, MSIs AFTER; fail-closed pipeline)'));
-  assert.ok(build.includes('Copy-Item -LiteralPath "agent/dist/packages/$env:EXPECTED_SHA/embedded/$variant/agent-template-$variant.msi"'),
-    'canonical legacy artifacts must be byte-preserving copies of the complete embedded pair');
-  assert.ok(build.indexOf('Copy-Item') > build.indexOf('./agent/build-templates.ps1'),
-    'embedded aliases must be copied only after signing, before retained version/evidence checks');
+  const checked = compactExecutablePs(stepRunScript(WF, 'Fail-closed version interlock (built EXE + signed MSIs)'));
+  assert.ok(checked.includes('./agent/signing/Test-CorePackageCatalog.ps1') &&
+    checked.includes('(Get-FileHash -LiteralPath $msi).Hash.ToLowerInvariant() -cne $package.sha256') &&
+    checked.includes('agent/dist/templates/agent-template-core-v$expected.msi') &&
+    build.includes('./agent/build-templates.ps1') && WF.indexOf('name: Fail-closed version interlock (built EXE') > WF.indexOf('name: Build + sign'),
+    'both template names must match the independently validated archived, signed core bytes');
   const verify = compactExecutablePs(stepRunScript(WF,
     'Independent verify pass (signtool verify /pa /all /v on every artifact)'));
-  for (const marker of ["foreach ($layout in @('embedded', 'modular'))", "foreach ($variant in @('lite', 'full'))",
-    'agent/dist/packages/$env:EXPECTED_SHA/$layout/$variant/agent-template-$variant.msi',
-    'agent/EightWestAgent/bin/Release/net48/EightWestAgent.exe',
-    'agent/WestyDesktop/bin/Release/net48/WestyDesktop.exe', '$archivedMsis']) {
-    assert.ok(verify.includes(marker), `independent signature verification must cover ${marker}`);
+  for (const marker of ['agent/dist/packages/$env:EXPECTED_SHA/core/agent-template-core.msi',
+    'agent/dist/templates/agent-template-core.msi', 'agent/dist/templates/agent-template-core-v$env:EXPECTED_VERSION.msi',
+    'agent/EightWestAgent/bin/Release/net48/EightWestAgent.exe', 'agent/WestyDesktop/bin/Release/net48/WestyDesktop.exe']) {
+    assert.ok(verify.includes(marker), 'independent signature verification must cover ' + marker);
   }
-  assert.ok(/^\s+agent\/dist\/packages\/\$\{\{ inputs\.expected_sha \}\}\/$/m.test(WF),
-    'upload must retain the complete exact-source package directory, including catalog and cabinets');
+  for (const path of ['agent/dist/packages/EXPECTED_SHA/', 'agent/dist/templates/agent-template-core.msi',
+    'agent/dist/templates/agent-template-core-vEXPECTED_VERSION.msi', 'agent/dist/templates/immutable-artifact-evidence.json', 'agent/dist/receipts/']) {
+    const upload = WF.slice(WF.indexOf('uses: actions/upload-artifact@')).replaceAll('${{ inputs.expected_sha }}', 'EXPECTED_SHA').replaceAll('${{ inputs.expected_version }}', 'EXPECTED_VERSION');
+    assert.ok(upload.split(/\r?\n/).some(line => line.trim() === path), 'upload must retain ' + path);
+  }
   const summary = compactExecutablePs(stepRunScript(WF, 'Release summary (log markers + digests)'));
-  for (const marker of ['windows-package-catalog.json', 'milepost-execution.cab', 'milepost-remote.cab',
+  for (const marker of ['windows-package-catalog.json', 'core/agent-template-core.msi', 'agent-template-core-v$env:EXPECTED_VERSION.msi',
     '$packageFiles', 'bytes={1}', 'sha256={2}']) {
-    assert.ok(summary.includes(marker), `release summary must identify ${marker}`);
+    assert.ok(summary.includes(marker), 'release summary must identify ' + marker);
   }
-  assert.ok(!summary.includes('every artifact signed'), 'catalog and cabinets must not be described as individually signed');
+  assert.ok(!summary.includes('every artifact signed'), 'only the signed binaries may be described as individually signed');
 });
 
 test('no production-server or deploy surface exists in the signing workflow', () => {

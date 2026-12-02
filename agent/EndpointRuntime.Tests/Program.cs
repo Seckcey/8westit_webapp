@@ -853,7 +853,61 @@ internal static class Program
             {
                 if (home.Parent.FullName != new DirectoryInfo(Path.GetTempPath()).FullName.TrimEnd(Path.DirectorySeparatorChar))
                     throw new InvalidOperationException("unexpected runtime test directory");
-                if ((home.Attributes & FileAttributes.ReparsePoint) == 0) home.Delete(true);
+                var cleanup = Stopwatch.StartNew();
+                while ((File.GetAttributes(home.FullName) & FileAttributes.ReparsePoint) == 0)
+                {
+                    try { home.Delete(true); break; }
+                    catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
+                    {
+                        if (cleanup.Elapsed < TimeSpan.FromSeconds(10)) { await Task.Delay(200); continue; }
+                        try { ReportHolders(home); }
+                        catch (Exception diagnostic) { Console.Error.WriteLine("Holder query failed: " + diagnostic.Message); }
+                        throw;
+                    }
+                }
+
+                // Query the directory itself (a process can hold it as its working directory)
+                // and anything left after partial deletion, without following reparse points.
+                void ReportHolders(FileSystemInfo entry)
+                {
+                    [System.Runtime.InteropServices.DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = System.Runtime.InteropServices.CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+                    static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string path, uint access, uint share,
+                        IntPtr security, uint creation, uint flags, IntPtr template);
+                    [System.Runtime.InteropServices.DllImport("ntdll.dll", EntryPoint = "NtQueryInformationFile", ExactSpelling = true)]
+                    static extern int NtQueryInformationFile(Microsoft.Win32.SafeHandles.SafeFileHandle file,
+                        [System.Runtime.InteropServices.Out] IntPtr[] ioStatus, [System.Runtime.InteropServices.Out] IntPtr[] buffer,
+                        int bytes, int informationClass);
+
+                    using (var handle = CreateFileW(entry.FullName, 0x80, 7, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero))
+                    {
+                        if (handle.IsInvalid)
+                            Console.Error.WriteLine("Cannot inspect " + entry.FullName + ", Win32 " + System.Runtime.InteropServices.Marshal.GetLastWin32Error());
+                        else
+                        {
+                            // FILE_PROCESS_IDS_USING_FILE_INFORMATION starts with a count, then pointer-aligned PIDs.
+                            var pids = new IntPtr[64];
+                            int status;
+                            while ((status = NtQueryInformationFile(handle, new IntPtr[2], pids, pids.Length * IntPtr.Size, 47)) != 0
+                                && pids.Length < 65536 && (status == unchecked((int)0xC0000004)
+                                    || status == unchecked((int)0x80000005) || status == unchecked((int)0xC0000023)))
+                                Array.Resize(ref pids, checked(pids.Length * 2));
+                            if (status != 0) Console.Error.WriteLine($"Holder query for {entry.FullName}: NTSTATUS 0x{status:X8}");
+                            else
+                            {
+                                Console.Error.WriteLine($"Holder query for {entry.FullName}: {pids[0]} process IDs.");
+                                for (int i = 1; i <= pids[0].ToInt32(); i++)
+                                {
+                                    try { using (var holder = Process.GetProcessById(pids[i].ToInt32())) Console.Error.WriteLine($"  PID {holder.Id} {holder.ProcessName}"); }
+                                    catch (ArgumentException) { Console.Error.WriteLine($"  PID {pids[i]} exited"); }
+                                    catch (InvalidOperationException) { Console.Error.WriteLine($"  PID {pids[i]} exited"); }
+                                    catch (System.ComponentModel.Win32Exception e) { Console.Error.WriteLine($"  PID {pids[i]} name unavailable: {e.Message}"); }
+                                }
+                            }
+                        }
+                    }
+                    if (entry is DirectoryInfo dir && (dir.Attributes & FileAttributes.ReparsePoint) == 0)
+                        foreach (var child in dir.GetFileSystemInfos()) ReportHolders(child);
+                }
             }
             return;
         }

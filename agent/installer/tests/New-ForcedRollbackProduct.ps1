@@ -50,5 +50,9 @@ $outputDirectory = Split-Path -Parent $outputPath
 if (-not (Test-Path -LiteralPath $outputDirectory -PathType Container)) {
     New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
 }
+# The derived source resides in a temporary folder. Resolve the original upstream notice paths before moving it.
+foreach ($file in $document.SelectNodes('//w:File[@Source]', $manager)) {
+    $file.SetAttribute('Source', $file.GetAttribute('Source').Replace('$(sys.SOURCEFILEDIR)', ((Split-Path $inputPath) + '\')))
+}
 $document.Save($outputPath)
 Write-Host "Created CI-only forced-rollback Product source: $outputPath"

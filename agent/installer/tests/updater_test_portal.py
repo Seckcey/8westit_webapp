@@ -5,18 +5,22 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import secrets
+import shutil
 import ssl
 import sys
 import threading
 import time
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 root = Path(sys.argv[1])
 token = os.environ.get("MP_UPDATER_FIXTURE_TOKEN") or secrets.token_hex(32)
 lock = threading.Lock()
 refused_fingerprint = None
 assets = json.loads((root / "media.json").read_text(encoding="utf-8-sig"))
+module_files = assets.pop("module_files", {})
+pins = {p["name"]: p for p in assets["baseline"]["directive"]["package"]["modules"]} if assets else {}
 
 
 def phase():
@@ -86,31 +90,62 @@ class Portal(http.server.BaseHTTPRequestHandler):
             return self.reply(401, {})
         if path == "/api/heartbeat.php":
             version = body.get("agent_version")
-            record(stage, "heartbeat", version=version)
+            ready = {(m.get("name"), m.get("version")) for m in body.get("modules") or [] if m.get("state") == "ready"}
+            record(stage, "heartbeat", version=version,
+                   modules_ready=bool(pins) and all((name, pin["version"]) in ready for name, pin in pins.items()))
             result = {"ok": True, "pending_jobs": 0}
             name = asset_for(stage)
             if name and (stage != "old_update" or version == "1.28.0"):
                 media = assets[name]
-                package = media["package"]
-                url = ("https://127.0.0.1:" + str(self.server.server_port) + "/api/agent_update.php?catalog="
-                       + package["catalog_sha256"] + "&layout=embedded&variant=lite&module=core")
-                offer = dict(target_version=media["target"], sha256=media["sha256"], url=url, variant="lite")
+                offer = dict(media["directive"])
+                offer["url"] = f"https://127.0.0.1:{self.server.server_port}" + offer["url"]
                 if stage == "legacy":
                     offer["target_version"] = media["legacy_target"]
-                else:
-                    offer.update(package=package, authenticode=media["authenticode"])
+                    del offer["package"], offer["authenticode"]
                 result["update"] = offer
             return self.reply(200, result)
         return self.reply(200, {"ok": True, "state": "idle", "jobs": []})
 
+    def serve_module(self, query):
+        name = query.get("name", [""])[0]
+        if (self.headers.get("Authorization") != "Bearer " + token or name not in pins
+                or query != {"name": [name], "sha256": [pins[name]["sha256"]]}):
+            return self.reply(404, {})
+        path = Path(module_files[name])
+        size = path.stat().st_size
+        header = self.headers.get("Range")
+        offset = 0
+        if header is not None:
+            match = re.fullmatch(r"bytes=([0-9]{1,19})-", header)
+            if not match:
+                return self.reply(416, {})
+            offset = int(match[1])
+            if offset >= size:
+                return self.reply(416, {})
+        record(self.stage, "module", name=name, offset=offset)
+        self.send_response(206 if header else 200)
+        if header:
+            self.send_header("Content-Range", f"bytes {offset}-{size-1}/{size}")
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(size - offset))
+        self.end_headers()
+        with path.open("rb") as source:
+            source.seek(offset)
+            shutil.copyfileobj(source, self.wfile, 256 * 1024)
+
     def do_GET(self):
         stage = self.stage
-        if urlsplit(self.path).path != "/api/agent_update.php":
+        uri = urlsplit(self.path)
+        if uri.path == "/api/agent_module.php":
+            return self.serve_module(parse_qs(uri.query, keep_blank_values=True))
+        if uri.path != "/api/agent_update.php":
             return self.reply(404, {})
         name = asset_for(stage)
         record(stage, "download", authorized=self.headers.get("Authorization") == "Bearer " + token)
         if self.headers.get("Authorization") != "Bearer " + token or name is None:
             return self.reply(403, {})
+        if self.path != assets[name]["directive"]["url"]:
+            return self.reply(404, {})
         path = root / assets[name]["file"]
         size = path.stat().st_size
         self.send_response(200)

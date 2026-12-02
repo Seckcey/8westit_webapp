@@ -79,7 +79,7 @@ test('preflight has no signing identity and sign job repeats main-controlled adm
   assert.equal((executable.match(/ref: 6ff48db4f5baf8e2a2baadb01e78bc820c490f52/g) || []).length, 2);
   assert.doesNotMatch(executable, /ref:.*inputs\.candidate/);
   assert.match(sign, /Revalidate immediately before OIDC[\s\S]*Test-PrivateAcceptanceCandidate[\s\S]*uses: azure\/login/);
-  assert.match(sign, /Revalidate and build[\s\S]*Test-PrivateAcceptanceCandidate[\s\S]*build-templates\.ps1 -Variant Full -SigningMode Production/);
+  assert.match(sign, /Revalidate and build[\s\S]*Test-PrivateAcceptanceCandidate[\s\S]*build-templates\.ps1 -SigningMode Production/);
   assert.equal((executable.match(/persist-credentials: false/g) || []).length, 4);
 });
 
@@ -101,26 +101,25 @@ test('artifact output follows independent source, signature and extraction verif
 test('real policy helpers reject hostile source, authorization and signature cases without side effects', () => {
   const shell = process.platform === 'win32' ? 'powershell.exe' : 'pwsh';
   const output = execFileSync(shell, ['-NoProfile', '-File', path.join(REPO_ROOT, 'agent/signing/PrivateAcceptancePolicy.Tests.ps1')], psOptions);
-  assert.match(output, /246 private acceptance policy checks passed/);
+  assert.match(output, /244 private acceptance policy checks passed/);
 });
 
-test('MSI proof validates exact embedded cabinets before comparing eleven installed file bytes', () => {
+test('MSI proof validates exact embedded cabinets before comparing twelve installed file bytes', () => {
   assert.match(receipt, /OpenDatabase\(\$Msi, 0\)/);
   assert.match(receipt, /Get-PrivateMsiPayload \$msi \$payload \$sevenZip \$extract/);
   assert.match(receipt, /Get-PrivatePackagedProof \$payload \$extracted/);
-  assert.match(receipt, /\$SevenZip x \$Msi 'cab1\.cab' 'cab2\.cab' 'cab3\.cab'/);
+  assert.match(receipt, /\$SevenZip x \$Msi 'core\.cab'/);
   assert.match(receipt, /Assert-PrivateArchiveFiles \$inner \$expected \$true[\s\S]*\$SevenZip x \$cabPath/);
   assert.match(receipt, /StringComparer\]::Ordinal/);
   assert.match(receipt, /Spanning cabinet refused/);
   assert.doesNotMatch(receipt, /\$SevenZip x \$Msi "-o\$extract"/i);
   const shell = process.platform === 'win32' ? 'powershell.exe' : 'pwsh';
   const output = execFileSync(shell, ['-NoProfile', '-File', path.join(REPO_ROOT, 'agent/signing/PrivateAcceptancePayload.Tests.ps1')], psOptions);
-  assert.match(output, /47 private acceptance payload checks passed/);
+  assert.match(output, /48 private acceptance payload checks passed/);
 });
 
 test('trusted main independently pins actual runtime notices and icon inputs', () => {
   for (const pin of [
-    '9e7c59c05cc1ce5677b1f94e835b2ac038ca3be14504e78d558eacdb0ea3f55d',
     'd17f227e4df5da1600391338865ce0f3055211760a36688f816941d58232d8dc',
     '9d71575ecfd9a843fc1677b0efb08053c6ba9fd686a0de1a6f5382fd3c220915',
     'aa5e89edcbbd01fc3fb188a527d8bdc0da5812305cab220c84348c14ea427288',
@@ -128,8 +127,8 @@ test('trusted main independently pins actual runtime notices and icon inputs', (
     '453899ae368467c6576144ce9c5693e307d95769ce127877a0f3faa0214c5fff',
     '5aa937b51bf74a8b468f951cc813423377a80f821c02837fab1ab2d43681a422',
   ]) assert.ok(receipt.includes(pin), pin);
-  assert.match(receipt, /Get-AuthenticodeSignature -LiteralPath \$Executable/);
-  assert.match(receipt, /Get-PrivateRuntimeProof \$payload.CodexRuntimeExe \$payload.CodexRuntimeLicense \$payload.CodexRuntimeNotice/);
+  assert.doesNotMatch(receipt, /CodexRuntimeExe|CuaRuntimeExe/);
+  assert.match(receipt, /Get-PrivateNoticeProof \$payload.CodexRuntimeLicense \$payload.CodexRuntimeNotice/);
   assert.match(receipt, /Test-WestyIcon.ps1/);
   assert.match(checker, /'rev-list','--reverse','--topo-order','--parents'/);
   assert.match(checker, /'diff','--raw','--no-abbrev','--no-renames'/);

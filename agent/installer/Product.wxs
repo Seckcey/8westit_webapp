@@ -31,19 +31,13 @@
        builds, every auto-update installed a BRAND-NEW product (new ProductCode, same version —
        the former MajorUpgrade removed only strictly OLDER versions) and Add/Remove Programs stacked entries
        (7 on FRANKIE_DESKTOP). Stamping the real version makes the next update a true major
-       upgrade that sweeps stale entries. Modular media additionally permits replacement of this
+       upgrade that sweeps stale entries. A reinstall also permits replacement of this
        SAME version. MSI compares only the first three components; future code releases must advance
        one of those, never only the fourth. This setting does not establish source identity. -->
   <?ifndef AgentVersion ?>
-  <?define AgentVersion = "1.28.0.0" ?>
+  <?define AgentVersion = "1.29.0.0" ?>
   <?endif?>
 
-  <?ifndef RuntimeBin ?>
-  <?define RuntimeBin = "$(sys.SOURCEFILEDIR)..\EndpointRuntime\bin\pinned" ?>
-  <?endif?>
-  <?ifndef CuaBin ?>
-  <?define CuaBin = "$(sys.SOURCEFILEDIR)..\CuaRuntime\bin\pinned" ?>
-  <?endif?>
   <?ifndef WestyBin ?>
   <?define WestyBin = "$(sys.SOURCEFILEDIR)..\WestyDesktop\bin\Release\net48" ?>
   <?endif?>
@@ -67,24 +61,14 @@
          Companion exit and before component changes, so any later x64 failure
          rolls the removal back instead of leaving the endpoint without Milepost. The x64 file
          keypaths move to Program Files, so the replacement components deliberately use new GUIDs. -->
-    <!-- Embedded and modular media can share a release version. A customer reinstall must remove
+    <!-- A rebuilt package can share a release version. A customer reinstall must remove
          that same-version product inside this transaction, not register a second Agent instance.
          The automatic updater still accepts strictly newer versions only. -->
     <MajorUpgrade Schedule="afterInstallExecute" AllowSameVersionUpgrades="yes"
                   DowngradeErrorMessage="A newer version of the Milepost Agent is already installed." />
-    <!-- Modular delivery changes media only: the installed features, component identities,
-         upgrade transaction and configuration preservation remain identical. -->
-    <?ifdef ModularPackage ?>
-    <Media Id="1" Cabinet="core.cab" EmbedCab="yes" />
-    <Media Id="2" Cabinet="milepost-execution.cab" EmbedCab="no" />
-    <?ifdef BundleRustDesk ?>
-    <Media Id="3" Cabinet="milepost-remote.cab" EmbedCab="no" />
-    <?endif?>
-    <Property Id="MP_PACKAGE_LAYOUT" Value="modular-v1" />
-    <?else?>
-    <MediaTemplate EmbedCab="yes" />
-    <Property Id="MP_PACKAGE_LAYOUT" Value="embedded" />
-    <?endif?>
+    <Media Id="1" Cabinet="core.cab" EmbedCab="yes" CompressionLevel="high" />
+    <Property Id="MP_PACKAGE_LAYOUT" Value="core-v2" />
+    <Property Id="MSIFASTINSTALL" Value="7" />
     <Launch Condition="VersionNT64" Message="Milepost Agent 1.21.1 and later require 64-bit Windows." />
 
     <!-- Supplied on the msiexec command line (or baked in by the build script). -->
@@ -268,53 +252,30 @@
         </RegistryKey>
       </Component>
 
-      <!-- Bundled RustDesk client (only when built with -d BundleRustDesk=1).
-           The agent runs it silently on first start, so the install is
-           self-contained. The "lite" template omits it (agent downloads on
-           first run). Both variants retain Agent, Westy and the included execution runtime. -->
-      <?ifdef BundleRustDesk ?>
       <Component Id="cmpRustDeskSetup" Guid="97CE959D-5121-47A0-9E0B-C3D380960FB8" Bitness="always64">
-        <?ifdef ModularPackage ?>
-        <File Id="RustDeskSetup" Source="rustdesk-setup.exe" KeyPath="yes" DiskId="3" />
-        <?else?>
         <File Id="RustDeskSetup" Source="rustdesk-setup.exe" KeyPath="yes" />
-        <?endif?>
       </Component>
-      <?endif?>
 
     </ComponentGroup>
     <!-- The Run entry is launched by Explorer with the signed-in user's token.
          No service/UIAccess/custom-action launch is permitted. Closing Westy does
          not stop the independent SYSTEM agent. Existing WebView2 runtime required. -->
-    <!-- Both ordinary-user and SYSTEM tools use these identical unmodified,
-         hash-pinned upstream bytes. The MSI never signs or launches the runtime. -->
+    <!-- Ship upstream notices alongside the installed agent. -->
     <ComponentGroup Id="EndpointRuntimeComponents" Directory="RUNTIMEFOLDER">
-      <?ifdef ModularPackage ?>
-      <?define ExecutionDisk = "2" ?>
-      <?else?>
-      <?define ExecutionDisk = "1" ?>
-      <?endif?>
-      <Component Id="cmpCodexRuntime" Guid="*" Bitness="always64">
-        <File Id="CodexRuntimeExe" Source="$(var.RuntimeBin)\codex.exe" KeyPath="yes" DiskId="$(var.ExecutionDisk)" />
-      </Component>
       <Component Id="cmpCodexLicense" Guid="*" Bitness="always64">
-        <File Id="CodexRuntimeLicense" Source="$(var.RuntimeBin)\LICENSE" KeyPath="yes" DiskId="$(var.ExecutionDisk)" />
+        <File Id="CodexRuntimeLicense" Source="$(sys.SOURCEFILEDIR)..\EndpointRuntime\upstream\LICENSE" KeyPath="yes" />
       </Component>
       <Component Id="cmpCodexNotice" Guid="*" Bitness="always64">
-        <File Id="CodexRuntimeNotice" Source="$(var.RuntimeBin)\NOTICE" KeyPath="yes" DiskId="$(var.ExecutionDisk)" />
+        <File Id="CodexRuntimeNotice" Source="$(sys.SOURCEFILEDIR)..\EndpointRuntime\upstream\NOTICE" KeyPath="yes" />
       </Component>
     </ComponentGroup>
-    <!-- A private child of the ordinary-user Companion; MSI never executes it.
-         Keep the original Cua signature. No SDK/UIAccess helper is installed. -->
+    <!-- Preserve the Cua notices at their original installed paths. -->
     <ComponentGroup Id="CuaRuntimeComponents" Directory="CUAFOLDER">
-      <Component Id="cmpCuaRuntime" Guid="*" Bitness="always64">
-        <File Id="CuaRuntimeExe" Source="$(var.CuaBin)\cua-driver.exe" KeyPath="yes" DiskId="$(var.ExecutionDisk)" />
-      </Component>
       <Component Id="cmpCuaLicense" Guid="*" Bitness="always64">
-        <File Id="CuaRuntimeLicense" Source="$(var.CuaBin)\CUA-LICENSE.txt" KeyPath="yes" DiskId="$(var.ExecutionDisk)" />
+        <File Id="CuaRuntimeLicense" Source="$(sys.SOURCEFILEDIR)..\CuaRuntime\upstream\CUA-LICENSE.txt" KeyPath="yes" />
       </Component>
       <Component Id="cmpCuaNotice" Guid="*" Bitness="always64">
-        <File Id="CuaRuntimeNotice" Source="$(var.CuaBin)\CUA-NOTICE.txt" KeyPath="yes" DiskId="$(var.ExecutionDisk)" />
+        <File Id="CuaRuntimeNotice" Source="$(sys.SOURCEFILEDIR)..\CuaRuntime\upstream\CUA-NOTICE.txt" KeyPath="yes" />
       </Component>
     </ComponentGroup>
     <ComponentGroup Id="WestyComponents" Directory="WESTYFOLDER">

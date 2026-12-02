@@ -18,30 +18,23 @@ function Sign-Fixture([string]$Path, $Certificate) {
     }
 }
 
-function Set-TestSeal([string]$Path, $Properties) {
-    if ((Get-AuthenticodeSignature -LiteralPath $Path).SignerCertificate) { throw 'Seal must precede signing.' }
-    $installer = New-Object -ComObject WindowsInstaller.Installer
-    $db = $null
-    try {
-        $db = $installer.OpenDatabase($Path, 1)
-        foreach ($entry in $Properties.GetEnumerator()) {
-            $view = $db.OpenView('INSERT INTO `Property` (`Property`, `Value`) VALUES (?, ?)')
-            $record = $installer.CreateRecord(2)
-            try {
-                $record.StringData(1) = $entry.Key
-                $record.StringData(2) = $entry.Value
-                $null = $view.Execute($record)
-            } finally {
-                $view.Close()
-                [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($record)
-                [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($view)
-            }
-        }
-        $db.Commit()
-    } finally {
-        if ($db) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($db) }
-        [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($installer)
+function New-UpdaterCoreDirective([IO.FileInfo]$File, $Seal, [string]$Source, $ClaimedSigner) {
+    $signature = Get-AuthenticodeSignature -LiteralPath $File.FullName
+    $leaf = $signature.SignerCertificate
+    $signing = [ordered]@{ status=[string]$signature.Status; signerSubject=''; thumbprint=''; digestAlgorithm=''; timestamp=$null }
+    if ($leaf) {
+        $signing.signerSubject = $leaf.Subject
+        $signing.thumbprint = $leaf.Thumbprint
+        $signing.digestAlgorithm = 'SHA256'
     }
+    $entry = [ordered]@{ filename=$File.Name; bytes=$File.Length; sha256=FileHash $File.FullName; payloads=@(); signature=$signing }
+    # These version overrides are for the runner only.
+    $catalog = [ordered]@{ schema='milepost.windows-packages.v2'; source_commit=$Source; source_clean=$false
+        versions=$Seal.versions; features=$Seal.features; modules=$Seal.modules; packages=@{core=$entry} }
+    $catalogPath = Join-Path $File.DirectoryName 'windows-package-catalog.json'
+    [IO.File]::WriteAllText($catalogPath, ($catalog | ConvertTo-Json -Depth 9), [Text.UTF8Encoding]::new($false))
+    # The loopback server adds its origin once Windows assigns its port.
+    New-CoreTestDirective $catalogPath '' $ClaimedSigner.Subject $ClaimedSigner.Thumbprint
 }
 
 function Build-HistoricalAgent([string]$Revision, [string]$Label, [string]$Expected) {
@@ -93,13 +86,20 @@ function Build-UpdaterMedia {
         [IO.File]::WriteAllText((Join-Path $root 'media.json'), '{}')
         return
     }
+    . (Join-Path $repo 'agent/installer/CorePackage.ps1')
+    . (Join-Path $PSScriptRoot 'Invoke-CoreUpgradeScenario.ps1')
+    . (Join-Path $repo 'agent/Invoke-MilepostHttpsDownload.ps1')
     $product = Join-Path $repo 'agent/installer/Product.wxs'
     $rollback = Join-Path $root 'Rollback.wxs'
     if ($Group -eq 'rollback') {
         & (Join-Path $PSScriptRoot 'New-ForcedRollbackProduct.ps1') -InputWxs $product -OutputWxs $rollback
     }
     $deps = Build-MsiDependencies (Join-Path $repo 'agent') 'S6'
-    $execution = $deps.Execution; $cua = $deps.Cua; $westy = $deps.Westy; $companion = $deps.Companion
+    $manifest = Get-Content -Raw (Join-Path $repo 'agent/signing/signing-manifest.json') | ConvertFrom-Json
+    $rustDesk = $manifest.artifacts | Where-Object logicalName -eq 'rustdesk-bundled-installer'
+    $setup = Join-Path $root 'rustdesk-setup.exe'
+    $null = Invoke-MilepostHttpsDownload -Url $rustDesk.downloadUrl -OutFile $setup
+    $null = & (Join-Path $repo 'agent/Test-RustDeskInstaller.ps1') -Path $setup -ExpectedSha256 $rustDesk.pinnedSha256
     $project = Join-Path $repo 'agent/EightWestAgent/EightWestAgent.csproj'
     foreach ($pair in @(@('B',$versionB), @('C',$versionC))) {
         $output = Join-Path $root $pair[0]
@@ -109,12 +109,13 @@ function Build-UpdaterMedia {
         $actual = [Reflection.AssemblyName]::GetAssemblyName($exe).Version.ToString(3)
         if ($actual -cne $pair[1]) { throw "Built $actual, expected $($pair[1])." }
         Sign-Fixture $exe $goodSigner
+        Assert-MpSharpSnmpPublisher (Join-Path $output 'SharpSnmpLib.dll')
     }
 
     $source = (git -C $repo rev-parse HEAD).Trim()
     if ($source -cnotmatch '^[0-9a-f]{40}$') { throw 'Missing source commit.' }
-    $runtimeInfo = Get-Content -Raw (Join-Path $repo 'agent/EndpointRuntime/runtime.json') | ConvertFrom-Json
-    $media = @{}
+    $inventoryHash = Get-MpPackageSourceHash $repo
+    $media = @{ module_files=@{ execution=$deps.Execution; computer_use=$deps.Cua } }
     $kinds = @('baseline')
     if ($Group -in 'chain','direct','refusals') { $kinds += 'good' }
     if ($Group -eq 'rollback') { $kinds += 'rollback' }
@@ -122,33 +123,31 @@ function Build-UpdaterMedia {
         $version = if ($kind -eq 'baseline') { $versionB } else { $versionC }
         $bin = Join-Path $root $(if ($kind -eq 'baseline') { 'B' } else { 'C' })
         $wxs = if ($kind -eq 'rollback') { $rollback } else { $product }
-        $msi = Join-Path $root "$kind.msi"
-        & wix build -arch x64 $wxs -ext WixToolset.Util.wixext -d "AgentVersion=$version.0" -d "RuntimeBin=$(Split-Path $execution)" `
-            -d "CuaBin=$(Split-Path $cua)" -d "WestyBin=$westy" -b $bin -intermediateFolder (Join-Path $root "wix-$kind") -o $msi
+        $directory = [IO.Directory]::CreateDirectory((Join-Path $root $kind))
+        $msi = Join-Path $directory.FullName 'agent-template-core.msi'
+        & wix build -arch x64 $wxs -ext WixToolset.Util.wixext -d "AgentVersion=$version.0" -d "WestyBin=$($deps.Westy)" `
+            -b $bin -b $root -intermediateFolder (Join-Path $root "wix-$kind") -o $msi
         if ($LASTEXITCODE) { throw "WiX build for $kind returned $LASTEXITCODE." }
+        $seal = Set-MpCoreSeal $msi (Join-Path $bin 'EightWestAgent.exe') $deps.Companion $source $inventoryHash
         & (Join-Path $repo 'agent/Test-MilepostMsi.ps1') -MsiPath $msi -ExpectedVersion "$version.0"
-        $features = [ordered]@{ included=@('agent','westy','execution'); agent_exe_sha256=FileHash (Join-Path $bin 'EightWestAgent.exe')
-            companion_exe_sha256=FileHash $companion; executor_sha256=FileHash $execution; source_inventory_sha256=FileHash $wxs }
-        $versions = [ordered]@{ agent=$version; msi="$version.0"; companion=[Reflection.AssemblyName]::GetAssemblyName($companion).Version.ToString(3)
-            executor=$runtimeInfo.release }
-        Set-TestSeal $msi @{ MP_PACKAGE_SOURCE=$source; MP_PACKAGE_FEATURES=($features | ConvertTo-Json -Compress)
-            MP_PACKAGE_VERSIONS=($versions | ConvertTo-Json -Compress); MP_PACKAGE_PAYLOADS='[]' }
         $signatureTrials = $kind -eq 'good' -and $Group -eq 'refusals'
         if ($signatureTrials) {
-            foreach ($variant in 'unsigned','other') { Copy-Item -LiteralPath $msi -Destination (Join-Path $root "$variant.msi") }
-            Sign-Fixture (Join-Path $root 'other.msi') $otherSigner
-            if ((Get-AuthenticodeSignature -LiteralPath (Join-Path $root 'unsigned.msi')).Status -ne 'NotSigned') { throw 'Unsigned fixture has a signature.' }
+            foreach ($variant in 'unsigned','other') {
+                $copy = [IO.Directory]::CreateDirectory((Join-Path $root $variant))
+                Copy-Item -LiteralPath $msi -Destination $copy.FullName
+            }
+            Sign-Fixture (Join-Path $root 'other/agent-template-core.msi') $otherSigner
+            if ((Get-AuthenticodeSignature -LiteralPath (Join-Path $root 'unsigned/agent-template-core.msi')).Status -ne 'NotSigned') { throw 'Unsigned fixture has a signature.' }
         }
         Sign-Fixture $msi $goodSigner
+        & (Join-Path $repo 'agent/Test-MilepostMsi.ps1') -MsiPath $msi -ExpectedVersion "$version.0"
         $variants = if ($signatureTrials) { 'good','unsigned','other' } else { $kind }
         foreach ($variant in $variants) {
-            $file = Get-Item -LiteralPath (Join-Path $root "$variant.msi")
-            $hash = FileHash $file.FullName
+            $relative = "$variant/agent-template-core.msi"
+            $file = Get-Item -LiteralPath (Join-Path $root $relative)
             $claimed = if ($variant -eq 'other') { $otherSigner } else { $goodSigner }
-            $media[$variant] = @{ file=$file.Name; sha256=$hash; target=$version; legacy_target=$legacyVersion
-                authenticode=@{ required=$true; expected_publisher=$claimed.Subject; allowed_thumbprints=@($claimed.Thumbprint) }
-                package=@{ schema='milepost.windows-packages.v1'; layout='embedded'; variant='lite'; source_commit=$source
-                    catalog_sha256=$hash; bytes=$file.Length; features=$features; versions=$versions; payloads=@() } }
+            $media[$variant] = @{ file=$relative; legacy_target=$legacyVersion
+                directive=(New-UpdaterCoreDirective $file $seal $source $claimed) }
         }
     }
     [IO.File]::WriteAllText((Join-Path $root 'media.json'), ($media | ConvertTo-Json -Depth 9 -Compress))
