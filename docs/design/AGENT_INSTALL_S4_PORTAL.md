@@ -267,7 +267,12 @@ this spec's section 7 kept current.
 3. Later, for the N+1 rollout (Frank's approval): place the v2 catalog and the signed core MSI as
    in 3.2, set `installer_delivery.core_catalog_sha256`, run the drift check, read the module
    section of the report for `blocked` rows, then set `agent_update.core_target_version`.
-4. Stop: remove `agent_update.core_target_version` (core offers stop on the next check-in), or
+4. **Release rule: no runtime pin change yet.** The portal withholds the directive while a job
+   is running (decision 6), and 1.28.0 and 1.29.0 drop their prefetch plan when a check-in carries
+   no directive. That is harmless only while the offered package has the same runtime pins as the
+   agent that receives it. Do not publish a core package with a changed Codex or Cua pin until
+   the agent keeps its plan and files for a grace period when the directive is missing.
+5. Stop: remove `agent_update.core_target_version` (core offers stop on the next check-in), or
    `agent_update.enabled => false` for everything. Code rollback: `deploy.sh --rollback`.
 
 ## 8. Left alone on purpose, and open points
