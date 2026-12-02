@@ -72,10 +72,10 @@ function core_test_expect_unavailable(string $fact, callable $read): void
     throw new RuntimeException("$fact expected RuntimeException('Windows package verification unavailable.'), observed $observed");
 }
 
-function core_test_publish_v1(string $root): string
+function core_test_publish_v1(string $root, string $version = '1.28.1'): string
 {
     $c = ['schema' => 'milepost.windows-packages.v1', 'source_commit' => str_repeat('a', 40), 'source_clean' => true,
-        'versions' => ['agent' => '1.28.1', 'msi' => '1.28.1.0', 'executor' => '1.0.0', 'companion' => '1.0.0'],
+        'versions' => ['agent' => $version, 'msi' => $version . '.0', 'executor' => '1.0.0', 'companion' => '1.0.0'],
         'features' => ['included' => ['agent', 'westy', 'execution'], 'agent_exe_sha256' => str_repeat('1', 64),
             'companion_exe_sha256' => str_repeat('2', 64), 'executor_sha256' => str_repeat('3', 64),
             'source_inventory_sha256' => str_repeat('4', 64)], 'packages' => []];

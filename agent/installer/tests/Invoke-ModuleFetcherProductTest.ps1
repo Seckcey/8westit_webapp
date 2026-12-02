@@ -218,7 +218,18 @@ function Save-ServiceLog([switch]$OnDeadline) {
     Copy-Item -LiteralPath (Join-Path $state 'agent.log') -Destination $snapshot -Force
     try {
         if (!$port) { throw "${Scenario}: service log verification has no portal port." }
-        if (!(Invoke-RestMethod -Method Post -Uri "https://127.0.0.1:$port/fixture/check-$name" -Body '{}' -ContentType 'application/json' -TimeoutSec 5).clean) { throw "${Scenario}: portal returned clean=False for the service log snapshot." }
+        $uri = "https://127.0.0.1:$port/fixture/check-$name"
+        for ($attempt = 1; $attempt -le 5; $attempt++) {
+            try {
+                $reply = Invoke-RestMethod -Method Post -Uri $uri -Body '{}' -ContentType 'application/json' -TimeoutSec 5 -ErrorAction Stop
+                break
+            } catch {
+                Write-Warning "${Scenario}: check-$name attempt $attempt of 5 failed: $($_.Exception.Message)"
+                if ($attempt -eq 5) { throw }
+                Start-Sleep -Seconds 1
+            }
+        }
+        if (!$reply.clean) { throw "${Scenario}: portal returned clean=False for the service log snapshot." }
         Copy-Item -LiteralPath $snapshot -Destination (Join-Path $evidence 'agent.log') -Force
     }
     finally { [IO.File]::Delete($snapshot) }

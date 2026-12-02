@@ -22,7 +22,7 @@ $insert = $p->prepare('INSERT INTO agents (id,tenant_id,client_id,agent_uid,auth
     VALUES (?,?,?,?,?,?,?,?,?)');
 $tokens = [];
 foreach ([[1,1,10,'Windows 11',0], [2,2,20,'Windows 11',0], [3,2,20,'Windows 11',0],
-          [4,1,10,'Windows 11',1], [5,1,10,'macOS',0]] as [$id,$tenant,$client,$os,$archived]) {
+          [4,1,10,'Windows 11',0], [5,1,10,'macOS',0]] as [$id,$tenant,$client,$os,$archived]) {
     $tokens[$id] = bin2hex(random_bytes(32));
     $insert->execute([$id,$tenant,$client,$uuid(100 + $id),hash('sha256', $tokens[$id]),"Computer-$id",$os,'1.27.0',$archived]);
 }
@@ -131,16 +131,44 @@ try {
         $url.'&layout=wrong&variant=wrong', $prefix.'catalog='.$corePin.'&module=core&variant=wrong'] as $path) {
         $deny($path,$tokens[1],'stale v1 or invalid core selector');
     }
-    $older = $beat(2,['agent_version'=>'1.27.9','capabilities'=>['modules_v1'],'modules'=>[$module]]);
-    cp_check(($older['package']['schema'] ?? null) === 'milepost.windows-packages.v1' && $older['target_version'] === '1.28.1', 'B4 older device gets v1');
-    $oldUrl = substr($older['url'], strlen($config['base_url']));
+    $v1Devices = [2 => ['agent_version' => '1.27.9'] + $modern, 4 => ['capabilities' => ['powershell_jobs']] + $modern];
+    unset($config['installer_delivery']['core_catalog_sha256'], $config['agent_update']['core_target_version']); $save();
+    $v1Offers = [];
+    foreach ($v1Devices as $id => $payload) {
+        $offer = $beat($id, $payload);
+        cp_check(($offer['package']['schema'] ?? null) === 'milepost.windows-packages.v1' && $offer['target_version'] === '1.28.1',
+            "B4 agent $id without core keys expected pinned v1 1.28.1, observed " . core_short_pins(json_encode($offer)));
+        $v1Offers[$id] = $offer;
+    }
+    $config['installer_delivery']['core_catalog_sha256'] = $corePin;
+    $config['agent_update']['core_target_version'] = '1.30.0'; $save();
+    foreach ($v1Devices as $id => $payload) {
+        $offer = $beat($id, $payload);
+        cp_check($offer === $v1Offers[$id], "B4 agent $id with core keys expected " . core_short_pins(json_encode($v1Offers[$id]))
+            . ', observed ' . core_short_pins(json_encode($offer)));
+    }
+    $oldUrl = substr($v1Offers[2]['url'], strlen($config['base_url']));
     $deny($oldUrl,$tokens[1],'core computer requesting the actual v1 catalog URL');
     $expectResponse($oldUrl, $tokens[2], 200, 'v1-modular-lite', 'older computer downloading v1');
     $config['installer_delivery']['core_catalog_sha256'] = $v1Pin; $save();
     $expectResponse($oldUrl, $tokens[2], 200, 'v1-modular-lite', 'v1 download when the core pin points at v1');
     $config['installer_delivery']['core_catalog_sha256'] = $corePin; $save();
     $deny($url,$tokens[2],'another tenant device on v1');
-    $deny($url,$tokens[4],'archived token');
+    $active = $beat(4, $modern);
+    cp_check($active === $directive, 'agent 4 before archive expected the working core offer, observed ' . core_short_pins(json_encode($active)));
+    $expectResponse($url, $tokens[4], 200, "core\0MSI\xff", 'agent 4 core download before archive');
+    $served = $audits();
+    cp_check(array_slice($served, 0, -1) === $rows && (int)($served[count($rows)]['agent_id'] ?? 0) === 4,
+        'expected only the additional agent 4 download audit, observed ' . json_encode($served));
+    $rows = $served;
+    $p->exec('UPDATE agents SET is_archived=1 WHERE tenant_id=1 AND id=4');
+    $deny($url,$tokens[4],'same core download after agent 4 archive');
+    [$status, $body] = core_http($address, '/api/heartbeat.php', $tokens[4], $modern);
+    $archived = json_decode($body, true);
+    cp_check($status === 401 && $archived === ['ok' => false, 'error' => 'Unauthorized'],
+        'archived agent 4 heartbeat expected HTTP 401 Unauthorized without a directive, observed '
+        . core_http_observed('/api/heartbeat.php', $status, strlen($body)) . ', error=' . json_encode($archived['error'] ?? null)
+        . ', update present=' . (is_array($archived) && array_key_exists('update', $archived) ? 'yes' : 'no'));
     $change = static function (string $action, int $revision) use ($p): void {
         tenant_scope(1, static fn() => agent_update_change($p,1,71,(string)$revision,$action));
     };
@@ -181,7 +209,19 @@ try {
     $badModules = [array_replace($module,['state'=>'blocked','error'=>'store_acl']),
         array_replace($module,['name'=>'computer_use','state'=>'failed','error'=>'hash_mismatch'])];
     $beat(3,array_replace($modern,['modules'=>$badModules]));
-    $priorAudit = $p->query('SELECT COUNT(*) FROM audit_log')->fetchColumn();
+    $tableDigests = static function () use ($p): array {
+        $sums = [];
+        foreach (['agents', 'audit_log', 'jobs'] as $table) {
+            $records = $p->query("SELECT * FROM $table ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
+            $sums[$table] = hash('sha256', serialize($records));
+        }
+        return $sums;
+    };
+    $checkUnchanged = static function (array $before, string $fact) use ($tableDigests): void {
+        $after = $tableDigests();
+        cp_check($before === $after, "$fact expected table SHA-256s " . json_encode($before) . ', observed ' . json_encode($after));
+    };
+    $beforeReport = $tableDigests();
     $result = $report();
     cp_check($result['settings']['core_pin_prefix'] === substr($corePin,0,12) && $result['settings']['v1_pin_prefix'] === substr($v1Pin,0,12)
         && $result['settings']['mode'] === 'canary', 'both truncated pins, effective mode');
@@ -199,17 +239,25 @@ try {
         && !str_contains($plain,$corePin) && !str_contains($plain,$v1Pin) && !str_contains($plain,$tokens[1])
         && !str_contains(json_encode($result['offers']),'Computer-'), 'plain and JSON disclose names only in module exceptions');
     $expectResponse('/report.php', $tokens[1], 404, '', 'report web request refused before bootstrap');
+    $checkUnchanged($beforeReport, 'report with an active selection and a running job');
     $p->exec("UPDATE agents SET agent_version='1.30.0' WHERE tenant_id=1 AND id=1");
-    $report();
-    cp_check($selection() === '1.30.0' && $p->query('SELECT COUNT(*) FROM audit_log')->fetchColumn() === $priorAudit, 'report takes no selection and writes no audit');
+    $selected = $selection();
+    cp_check($selected === '1.30.0', 'expected a reached selection before the report, observed ' . json_encode($selected));
+    $beforeReport = $tableDigests();
+    $reached = $report()['offers'][0] ?? [];
+    cp_check(($reached['agent_id'] ?? null) === 1 && ($reached['reason'] ?? null) === 'no_newer',
+        'report expected no_newer for agent 1 at its selected release, observed ' . json_encode($reached));
+    $checkUnchanged($beforeReport, 'report with a reached selection');
     cp_check($beat(1,['agent_version'=>'1.30.0'] + $modern) === null && $selection() === '', 'heartbeat consumes reached core target');
 
     $config['agent_update']['fleet_wide'] = true; $save();
     $result = $report();
     cp_check($result['offers'][2]['reason'] === 'modules_blocked', 'operator sees blocked on automatic core track');
-    $drift = static function (?string $kind) use ($root): string {
+    $drift = static function (?string $kind, string $fact = 'drift') use ($root): string {
         [$exit,$out] = core_cron($root,'installer_drift_check');
-        cp_check($exit === ($kind === null ? 0 : 1) && ($kind === null || str_contains($out,'['.$kind.']')), 'drift ' . ($kind ?? 'healthy') . ', observed ' . $out);
+        $expectedExit = $kind === null ? 0 : 1;
+        cp_check($exit === $expectedExit && ($kind === null || str_contains($out,'['.$kind.']')),
+            "$fact expected exit $expectedExit and " . ($kind ?? 'healthy publication') . ", observed exit $exit, output " . $out);
         return $out;
     };
     $drift(null);
@@ -220,6 +268,27 @@ try {
     $msi = "$root/installers/packages/{$catalog['source_commit']}/core/agent-template-core.msi";
     $original = file_get_contents($msi); unlink($msi); $drift('core_media');
     core_test_put($msi,str_repeat('x',strlen($original))); $drift('core_media'); core_test_put($msi,$original);
+    try {
+        foreach ([29999999 => null, 30000000 => 'core_size'] as $size => $kind) {
+            $handle = fopen($msi, 'wb');
+            if ($handle === false) throw new RuntimeException("Opening the $size-byte drift fixture returned false");
+            try {
+                if (!ftruncate($handle, $size)) throw new RuntimeException("Resizing the drift fixture to $size bytes returned false");
+            } finally { fclose($handle); }
+            $sizedCatalog = $catalog;
+            $sizedCatalog['packages']['core']['bytes'] = $size;
+            $sizedCatalog['packages']['core']['sha256'] = hash_file('sha256', $msi);
+            $config['installer_delivery']['core_catalog_sha256'] = core_test_pin($root, $sizedCatalog); $save();
+            $out = $drift($kind, "drift cron at $size bytes");
+            preg_match_all('/^  \[([a-z_]+)\]/m', $out, $matches);
+            $expectedKinds = $kind === null ? [] : [$kind];
+            cp_check($matches[1] === $expectedKinds, "drift cron at $size bytes expected " . json_encode($expectedKinds)
+                . ', observed ' . json_encode($matches[1]));
+        }
+    } finally {
+        core_test_put($msi, $original);
+        $config['installer_delivery']['core_catalog_sha256'] = core_test_pin($root, $catalog); $save();
+    }
     $path = "$root/installers/modules/computer_use/{$catalog['modules'][1]['sha256']}/cua-driver.exe";
     $original = file_get_contents($path); unlink($path); $drift('core_module');
     core_test_put($path,$original.'x'); $drift('core_module');
@@ -231,26 +300,55 @@ try {
     $catalogFile = $installers . '/windows-package-catalog-v2.json';
     $delivery = $config['installer_delivery'];
     $pinnedCatalog = mp_wp2_load($root, $delivery);
+    $links = [];
     foreach ([$msi, dirname($msi), dirname(dirname($msi)), $installers.'/packages', $path, dirname($path),
         dirname(dirname($path)), $installers.'/modules', $catalogFile, $installers] as $entry) {
+        $links[] = [$entry, null];
+    }
+    // Use the same known-good bytes in a separate tree inside the private test directory.
+    $outside = $root . '/outside-publication';
+    foreach ([$msi, $path, $catalogFile] as $entry) {
+        $copy = $outside . substr($entry, strlen($installers));
+        core_test_put($copy, file_get_contents($entry));
+        $links[] = [$entry, $copy];
+    }
+    $links[] = [dirname($msi), $outside . substr(dirname($msi), strlen($installers))];
+    foreach ($links as [$entry, $externalTarget]) {
         $saved = $entry . '-fixture-original';
+        $part = $entry === $installers ? 'installers root' : core_short_pins(substr($entry, strlen($installers) + 1));
+        $fact = ($externalTarget === null ? 'sibling link ' : 'outside link ') . $part;
         if (!rename($entry,$saved)) throw new RuntimeException('Staging ' . basename($entry) . ' for a link test returned false');
         try {
-            if (!symlink($saved,$entry)) throw new RuntimeException('Creating link for ' . basename($entry) . ' returned false');
+            if (!symlink($externalTarget ?? $saved, $entry)) throw new RuntimeException("Creating $fact returned false");
+            if ($externalTarget !== null) {
+                clearstatcache(true);
+                $suffix = is_dir($saved) ? '/agent-template-core.msi' : '';
+                $resolved = realpath($entry . $suffix);
+                $expectedHash = hash_file('sha256', $saved . $suffix);
+                $actualHash = $resolved === false ? false : hash_file('sha256', $resolved);
+                cp_check($resolved !== false && str_starts_with($resolved, realpath($outside) . DIRECTORY_SEPARATOR)
+                    && is_string($expectedHash) && $actualHash === $expectedHash,
+                    "$fact fixture expected the original SHA-256 outside installers, observed path=" . core_short_pins(json_encode($resolved))
+                    . ', digest match=' . ($actualHash === $expectedHash ? 'yes' : 'no'));
+            }
             $offer = $beat(1,$modern);
             if ($entry === $installers) {
                 cp_check($offer === $directive, 'linked installers root expected the original core directive, observed ' . core_short_pins(json_encode($offer)));
                 $expectResponse($url, $tokens[1], 200, "core\0MSI\xff", 'download through linked installers root');
             } else {
-                $part = core_short_pins(substr($entry, strlen($installers) + 1));
-                cp_check($offer === null, "linked $part expected no directive, observed " . core_short_pins(json_encode($offer)));
-                $deny($url,$tokens[1],'linked ' . $part);
-                if ($entry === $msi) core_test_expect_unavailable('S5 linked core MSI', static fn() => mp_wp2_open_core($root, $pinnedCatalog));
-                if ($entry === $catalogFile) core_test_expect_unavailable('S5 linked pinned catalog', static fn() => mp_wp2_load($root, $delivery));
+                cp_check($offer === null, "$fact expected no directive, observed " . core_short_pins(json_encode($offer)));
+                $deny($url,$tokens[1],$fact);
+                if ($entry === $msi || $entry === dirname($msi)) {
+                    core_test_expect_unavailable($fact, static fn() => mp_wp2_open_core($root, $pinnedCatalog));
+                } elseif ($entry === $catalogFile) {
+                    core_test_expect_unavailable($fact, static fn() => mp_wp2_load($root, $delivery));
+                } elseif ($entry === $path) {
+                    core_test_expect_unavailable($fact, static fn() => mp_wp_core_module_check($root, $pinnedCatalog['modules'][1], false));
+                }
             }
         } finally { if (is_link($entry)) unlink($entry); rename($saved,$entry); }
         $restored = $beat(1,$modern);
-        cp_check($restored === $directive, 'restored ' . core_short_pins(basename($entry)) . ' expected original core directive, observed ' . core_short_pins(json_encode($restored)));
+        cp_check($restored === $directive, "restored $fact expected original core directive, observed " . core_short_pins(json_encode($restored)));
     }
     unset($config['installer_delivery']['core_catalog_sha256'], $config['agent_update']['core_target_version']); $save();
     // A single staged script must see the same live offers even when this portal predates module reporting.
@@ -294,10 +392,16 @@ try {
     unset($config['installer_delivery']['package_catalog_sha256']);
     core_test_put($root . '/installers/agent-template-lite.msi','known template');
     $config['agent_update']['expected_sha256']['lite'] = str_repeat('a',64); $save();
-    $count = $p->query('SELECT COUNT(*) FROM audit_log')->fetchColumn();
-    cp_check($report()['offers'][1]['target'] === null && $p->query('SELECT COUNT(*) FROM audit_log')->fetchColumn() === $count,
-        'legacy missing/mismatched template pin cannot cause a report audit');
+    $beforeReport = $tableDigests();
+    $mismatched = $report()['offers'][1] ?? [];
+    cp_check(($mismatched['agent_id'] ?? null) === 2 && array_key_exists('target', $mismatched) && $mismatched['target'] === null,
+        'legacy pin mismatch expected no target for agent 2, observed ' . json_encode($mismatched));
+    $checkUnchanged($beforeReport, 'report with a mismatched single-MSI pin');
     $config['agent_update']['expected_sha256']['lite'] = hash('sha256','known template'); $save();
-    cp_check($report()['offers'][1]['target'] === $beat(2,['agent_version'=>'1.27.9'])['target_version'], 'read-only template projection agrees with heartbeat');
+    $projected = $report()['offers'][1]['target'] ?? null;
+    $advertised = $beat(2, ['agent_version' => '1.27.9'])['target_version'] ?? null;
+    $observed = 'report=' . json_encode($projected) . ', heartbeat=' . json_encode($advertised);
+    cp_check($projected !== null && $advertised !== null, 'pinned single MSI expected two non-null targets, observed ' . $observed);
+    cp_check($projected === '1.28.1' && $projected === $advertised, 'pinned single MSI expected matching 1.28.1 targets, observed ' . $observed);
 } finally { proc_terminate($server); proc_close($server); }
 echo "PASS core offer, download, report and drift ($checks checks)\n";
