@@ -78,7 +78,8 @@ A file is accepted when **all** of these hold:
    - **identity**: subject CN and O each equal the constants exactly (parsed from the distinguished
      name, ordinal comparison, no substring search), the leaf carries the identity EKU, and the leaf
      chains to the pinned root;
-   - **release thumbprint** (fallback, to be removed one release after S7): subject CN and O equal
+   - **release thumbprint** (fallback for one release only, Frank 2026-12-01: it is removed in the
+     S7 cleanup, one release after the first release that carries S6): subject CN and O equal
      the constants, the leaf chains to the pinned root, and the leaf thumbprint is in the
      directive's `allowed_thumbprints`;
    - **same signer**: the leaf thumbprint equals the thumbprint of the certificate that signed the
@@ -128,9 +129,14 @@ returns at once. One background session at a time does the work:
   today, 45 minutes for the whole package, size capped by the directive as today, and at least
   twice the package size plus 200 MB free on the volume before starting. A stopping service cancels
   the download.
-- Every failure before launch deletes that attempt's directory and counts as a verification
-  failure (the existing escalating back-off), except "a job is running" and "restarts are held",
-  which change nothing.
+- Every end before launch (a failed download or check, a withdrawn or changed directive, a Ready
+  package that expired, a launch that was refused) deletes that attempt's directory and feeds one
+  escalating back-off that does **not** depend on the target version, so alternating targets
+  cannot keep downloads running. Three things change nothing: "a job is running", "restarts are
+  held", and a download cancelled because the service is stopping.
+- The agent accepts a core MSI under 60,000,000 bytes (coordinator, 2026-12-02; it was 30,000,000
+  in agent 1.28.0, which is why the build and catalog gates stay at 30,000,000 for the first core
+  release). The modular limit of 25,000,000 does not change.
 - The existing guards stay: local switch, version increase only, URL on the portal host, 6-hour
   back-off per launched target, escalating verify back-off, never throws into the main loop.
 
@@ -142,7 +148,8 @@ reference. It accepts only the two task names `EightWestAgentUpdate` and `EightW
 - `static bool TryRegisterAndRun(string name, string xml, out string error)`: registers the
   definition in the root folder (create or replace, SYSTEM service account, security descriptor
   that lets only SYSTEM and Administrators read, run or change it), then runs it. Refuses when a
-  task of that name is currently running.
+  task of that name is currently running. It waits at most 2 minutes for Task Scheduler to
+  confirm the start; a task still queued then is stopped and deleted and the launch has failed.
 - `static TaskInfo Query(string name)`: exists, running, last result, last run time (UTC).
 - `static string ReadDefinition(string name)`; `static bool TryDelete(string name)` (never while running).
 
@@ -167,7 +174,11 @@ driving its own replacement was never proven.)
 
 - The installer's exit code comes from the task's last result once the task has finished and its
   last run is not older than the recorded attempt. The agent writes the existing receipt
-  (`CompanionUpdateResult`, same file name and format) itself, then deletes the task.
+  (`CompanionUpdateResult`, same file name and format) itself, then deletes the task. The receipt
+  is optional evidence: when it cannot be written the exit code still decides the outcome, an
+  existing receipt is never rewritten, and no receipt is written for an update this agent did not
+  launch. Nothing in this bookkeeping may stop later updates: an unreadable record is cleared, and
+  "waiting for the task" never lasts more than 24 hours. A finished self-heal task is removed too.
 - State (new `AgentState` fields): the directory of the launched attempt and the directory that is
   the current repair source.
 - After a finished attempt: running version at or above the target means success: the launched
@@ -227,7 +238,10 @@ Applies only to refusals of an ordinary enrollment (not a proven token rotation,
 today's code and rows exactly).
 
 1. **Count.** Every refusal updates the row (insert or update in one statement) and removes rows not
-   seen for 90 days, at most 100 per call, only when a row is inserted.
+   seen for 90 days, at most 100 per call, only when a row is inserted. The table never holds more
+   than 20,000 rows: past that, a computer without a row gets today's behaviour (audit row, 403).
+   The limit and the park answer apply only after the key was refused, so a valid key always
+   enrolls on its next request, whatever the counts say, and its row is deleted.
 2. **Audit once a day.** The existing audit row, with its text unchanged, is written when the row is
    new, when the reason changed, or when the last one is older than 24 hours. Otherwise no row.
 3. **The per-address limit keeps its meaning.** A refusal that writes no audit row adds one to the
@@ -241,8 +255,9 @@ today's code and rows exactly).
    Windows` or `Windows`, the reason is `bad_key` or `expired_key`, the row has at least 20 refusals
    and was first seen at least 24 hours ago, parking is on and not disabled for the row: the answer
    is HTTP 200 `{"ok":true,"token":"","heartbeat_secs":259200}` and nothing else (no agent row is
-   read or written, no token is made). One audit row `enroll`, `parked host=<hostname>`, when
-   parking starts or resumes after 24 hours. Safety valve: more than 30 park answers for a row in 24
+   read or written, no token is made). One audit row `enroll`, `rejected parked host=<hostname>`,
+   when parking starts or resumes after 24 hours; the `rejected` prefix is what makes every reader
+   of the audit log treat it as a refusal, never as a computer that was set up. Safety valve: more than 30 park answers for a row in 24
    hours sets `park_disabled`, and that row gets the plain 403 from then on.
    Switch: `cfg('enroll_refusals')['park_old_agents']`, default on; no `config.php` change is needed.
 6. **Success clears.** A successful enrollment deletes the row for that `agent_uid`.
@@ -313,7 +328,14 @@ Modelled on `Invoke-ModuleFetcherProductTest.ps1`: the real MSI installed, the r
 loopback HTTPS portal. Two builds of the same source with different versions (lower A, higher B),
 A's executables and both MSIs signed with one disposable certificate trusted on the runner.
 
-- **P1 update.** The portal offers B with the download throttled to last at least 3 minutes. Proof:
+- **P0 old updater into the new agent.** Agent 1.28.0 rebuilt from bc82f05d updates itself to the S6
+  build B through its own (old) updater. Proof: the service is B and heartbeating, exactly one
+  receipt for B holding 0, the old task gone or finished, no second receipt written by B.
+- **P8 the real 1.24.0 agent and the park answer.** Agent 1.24.0 built from a357b0e9~1 runs against
+  a portal that answers enrollment with the park body and heartbeats with 401. Proof: enroll,
+  heartbeat, enroll, then no request for 5 minutes; still running; `agent_uid` unchanged; a normal
+  enrollment answer after a restart enrolls it.
+- **P1 update.** The portal offers C to B with the download throttled to last at least 3 minutes. Proof:
   heartbeats keep their interval through the download (no gap over two intervals); the registered
   task read back through the API has the section 3.4 definition; the service comes back reporting
   B; no `.cmd` or `.xml` file was ever created under `ProgramData\8WestIT` (file-system watcher for
@@ -373,8 +395,13 @@ fewer requests. One agent release, one portal deploy, no migration.
 
 ## 10. Release notes for the coordinator
 
-- Order: portal first (code works before the migration), then `deploy.sh --migrate` for
-  `2026-12-02_enroll_refusals.sql`. The agent part ships with the next agent release (S3's bump).
+- Order: portal first (code works before the migration), then
+  `bash deploy/deploy.sh --migrate portal/db/migrations/2026-12-02_enroll_refusals.sql` (approved by
+  the coordinator, 2026-12-02; additive, one new table). The agent part ships with the next agent
+  release (S3's bump to 1.29.0), which is signed only after S3 and S6 are both merged.
+- Slice contract 3.2 changes: the agent-side core MSI limit is 60,000,000 bytes from 1.29.0. No
+  portal check holds the 30,000,000 number today; S4 adds the core layout to the catalog and should
+  keep its own gate at 30,000,000 until no 1.28.0 agent is left.
 - Before any S6 agent is rolled out: production must have a package catalog configured
   (`installer_delivery.package_catalog_sha256`), because S6 agents ignore a directive without
   `package`; and each signed release MSI must be checked against the compiled-in policy with the
@@ -388,5 +415,5 @@ fewer requests. One agent release, one portal deploy, no migration.
 - Counting starts with the new table, so the archived laptop (1.24.0) is parked about 24 hours
   after the migration. Expect its requests to fall from about 360 a day to 2 every 3 days.
 - Help articles: staff article on enrollment keys (a computer with a deleted, turned-off or expired
-  key stops asking; reinstall with a current installer, or restart the agent service after turning
-  the key back on). The AV exclusions page (S7) should name the two task names. Nothing for customers.
+  key stops asking and checks back every 3 days; reinstalling with a current installer reconnects
+  it at once, and turning the same key back on reconnects it at its next check). The AV exclusions page (S7) should name the two task names. Nothing for customers.
