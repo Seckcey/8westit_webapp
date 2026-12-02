@@ -249,7 +249,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | `installer_stage.php` | public-special | HTTPS POST with an Authorization-header install ticket and bounded JSON stage fields. Records anonymous attempt progress in the enrollment client's tenant. The seven-day reporting grace grants no delivery or enrollment authority. |
 | `mac-install.php` | public-special | macOS installer one-liner (Slice 7.1b): share-token → bash script; binary/key only via short-lived install ticket. Behind DEFAULT-OFF `mac_agent.enabled` (404 while off). |
 | `linux-install.php` | public-special | Linux L1 package/key delivery: signed share token opens a short-lived install ticket; package and enrollment key are fetched separately, never in URLs or process arguments. Behind literal-true, DEFAULT-OFF `linux_agent.enabled` (404 while off), with architecture-specific SHA-256 and Debian metadata verification. |
-| `api/enroll.php` | public-special | Agent enrollment: enrollment key → per-device credential. |
+| `api/enroll.php` | public-special | An accepted enrollment key issues a per-device credential. Ordinary refusals are counted in the platform table `enroll_refusals`. A bad or expired key can return 410 with a three-day retry interval for a stop-aware caller, or a three-day heartbeat with an empty token for an eligible legacy Windows caller. |
 
 ## Cross-cutting invariants (guarded)
 

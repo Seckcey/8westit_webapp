@@ -13,15 +13,15 @@ require_once __DIR__ . '/../../lib/auth.php';
 require_once __DIR__ . '/../../lib/realtime.php';
 require_once __DIR__ . '/../../lib/update.php';
 require_once __DIR__ . '/../../lib/enrollment_evidence.php';
+require_once __DIR__ . '/../../lib/enroll_refusals.php';
 require_once __DIR__ . '/../../lib/customer_portal.php';
 require_once __DIR__ . '/../../lib/rt_hello.php';   // the token-rotation marker (hello v2)
 enforce_https();
 
 // Brute-force backstop: enrollment keys are 256-bit (unguessable), but failure floods still
-// cost DB work and log noise — throttle repeated REJECTED attempts per source IP. Counted from
-// the audit log (no new table); fail-OPEN on a DB hiccup so a logging problem never blocks
-// fleet enrollment.
-const ENROLL_FAIL_WINDOW_SECS = 600;
+// cost DB work and log noise. Count rejected attempts per source IP only after refusing an
+// enrollment. An accepted key must work even from an address with a full refusal window.
+const ENROLL_FAIL_WINDOW_SECS = MP_ENROLL_BURST_SECS;
 const ENROLL_FAIL_MAX = 10;
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_err('POST required', 405);
@@ -57,8 +57,7 @@ try {
 /**
  * Refuse this enrollment. A refused ROTATION is recorded on the computer (its page then shows why)
  * and does not count toward the per-address limit below, so computers that can never rotate cannot
- * block new enrollments from their site. Every other refusal is recorded and counted exactly as
- * before.
+ * block new enrollments from their site. This is also the pre-migration fallback for an ordinary refusal.
  *
  * A computer whose rotation keeps being refused is slowed down here, and only here: past
  * MP_ROTATION_REFUSED_BURST_MAX refusals in the window the answer is 429 and no further row is
@@ -83,20 +82,46 @@ $refuse = static function (string $reason, string $enrollDetail, string $message
 };
 
 if ($rotation === null) {
-    // Throttle repeated failures from this source BEFORE doing the lookup (see constants above).
-    // A proven rotation is not held to this limit and does not add to it.
-    try {
-        $f = db()->prepare(
-            "SELECT COUNT(*) FROM audit_log
-              WHERE action = 'enroll' AND detail LIKE 'rejected%' AND ip = ?
-                AND created_at > (NOW() - INTERVAL " . ENROLL_FAIL_WINDOW_SECS . " SECOND)"
-        );
-        $f->execute([client_ip()]);
-        if ((int)$f->fetchColumn() >= ENROLL_FAIL_MAX) {
-            audit(null, null, 'enroll', 'rejected throttled host=' . $hostname);
-            json_err('Too many attempts', 429);
+    // Install the ordinary handler now. It runs only at one of the refusal sites below.
+    $legacyRefuse = $refuse;
+    $refuse = static function (string $reason, string $enrollDetail, string $message) use ($legacyRefuse, $uid, $key, $in): void {
+        $bearer = bearer_token();
+        $hostname = mp_enroll_refusal_field((string)($in['hostname'] ?? ''), 128, $key, $bearer);
+        $detail = strstr($enrollDetail, ' host=', true) . ' host=' . $hostname;
+        $ip = client_ip();
+        $now = time();
+        $countAudited = static function () use ($ip): int {
+            $f = db()->prepare("SELECT COUNT(*) FROM audit_log
+                WHERE action = 'enroll' AND detail LIKE 'rejected%' AND ip = ?
+                  AND created_at > (NOW() - INTERVAL " . ENROLL_FAIL_WINDOW_SECS . " SECOND)");
+            $f->execute([$ip]);
+            return (int)$f->fetchColumn();
+        };
+        try {
+            mp_enroll_lock_refusal_address(db(), $ip);
+            $status = mp_enroll_record_refusal(db(), $now, [
+                'agent_uid' => $uid, 'reason' => $reason, 'hostname' => $hostname, 'last_ip' => $ip,
+                'os_name' => mp_enroll_refusal_field((string)($in['os_name'] ?? ''), 128, $key, $bearer),
+                'agent_version' => mp_enroll_refusal_field((string)($in['agent_version'] ?? ''), 32, $key, $bearer),
+                'public_key_refusal' => in_array($message, ['Enrollment key not recognized', 'Enrollment key has expired'], true),
+                'enroll_stop' => $in['enroll_stop'] ?? null,
+            ], $detail, (cfg('enroll_refusals', [])['park_old_agents'] ?? true) === true, ENROLL_FAIL_MAX, $countAudited);
+        } catch (Throwable $e) {
+            // A missing table, failed write or failed prune leaves the old audit-only limit in force.
+            try { $limited = $countAudited() >= ENROLL_FAIL_MAX; } catch (Throwable) { $limited = false; }
+            if (!$limited) $legacyRefuse($reason, $detail, $message);
+            $status = 429;
         }
-    } catch (PDOException $e) { /* fail-open: an audit-read hiccup must never block enrollment */ }
+        if ($status === 429) {
+            try {
+                audit(null, null, 'enroll', 'rejected throttled host=' . $hostname);
+                json_err('Too many attempts', 429);
+            } catch (Throwable) { $legacyRefuse($reason, $detail, $message); }
+        }
+        if ($status === 200) json_out(['ok' => true, 'token' => '', 'heartbeat_secs' => MP_ENROLL_WAIT_SECS]);
+        if ($status === 410) header('Retry-After: ' . MP_ENROLL_WAIT_SECS);
+        json_err($message, $status);
+    };
 }
 
 // Validate the enrollment key through the registered T-4 resolver: ONE pinned statement that
@@ -115,7 +140,7 @@ if (!empty($ek['expires_at']) && strtotime($ek['expires_at'] . ' UTC') < time())
 // its fleet. The audit row names the real reason; the installer is told only "not accepted".
 $gate = mp_enroll_tenant_gate($ek);
 if (!$gate['ok']) {
-    $refuse((string)$gate['reason'], 'rejected ' . $gate['reason'] . ' key#' . (int)$ek['id'] . ' host=' . $hostname,
+    $refuse((string)$gate['reason'], 'rejected ' . $gate['reason'] . ' host=' . $hostname,
         'Enrollment key not accepted');
 }
 $tenantId = (int)$gate['tenant_id'];
@@ -257,6 +282,11 @@ try {
 } catch (Throwable $e) {
     if ($pdo->inTransaction()) $pdo->rollBack();
     json_err('Enrollment unavailable', 503);
+}
+
+if ($rotation === null) {
+    // Only a committed enrollment clears the history. Optional storage cannot roll credentials back.
+    try { mp_enroll_clear_refusal($pdo, $uid); } catch (Throwable) { }
 }
 
 $rd = cfg('rustdesk', []);
