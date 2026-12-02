@@ -416,21 +416,25 @@ namespace EightWest.Agent.Tests
                 () => false, stop, () => clock);
             var directive = CoreDirective(plan);
             var cfg = new Config { PortalUrl = "https://localhost" };
-            int preparations = 0;
-            void Apply() => Updater.MaybeUpdate(directive, cfg, state, restarted, () =>
+            state.ActiveModuleFetcher = restarted;
+            var real = new Updater.Operations(cfg, state);
+            var fake = new UpdateSessionTests.Fake { Ready = real.ModulesReady, MayPrepare = real.Allowed, Fail = true };
+            fake.Release.Set();
+            state.ActiveUpdateSession = new UpdateSession(fake);
+            void Apply()
             {
-                preparations++;
-                throw new IOException("stop before installer I/O");
-            });
+                Updater.MaybeUpdate(directive, cfg, state);
+                if (!SpinWait.SpinUntil(() => state.ActiveUpdateSession.Quiet, 5000)) throw new TimeoutException();
+            }
             restarted.Start();
             try
             {
                 Apply();
-                check(preparations == 0, "the updater refuses a matching v2 directive until this run verifies the files");
+                check(fake.Downloads == 0, "the updater refuses a matching v2 directive until this run verifies the files");
                 restarted.CoreHealthy(clock);
                 check(SpinWait.SpinUntil(() => restarted.Ready(plan), 10000), "the updater's freshly validated directive permits verification");
                 Apply();
-                check(preparations == 1, "the same directive reaches package preparation after both modules verify");
+                check(fake.Downloads == 1, "the same directive reaches package preparation after both modules verify");
             }
             finally
             {
@@ -516,7 +520,7 @@ namespace EightWest.Agent.Tests
                 "readmitting an earlier plan after restart preserves a still-future retry without another request");
         }
 
-        private static Dictionary<string,object> CoreDirective(IEnumerable<ModulePin> pins)
+        internal static Dictionary<string,object> CoreDirective(IEnumerable<ModulePin> pins)
         {
             const string portal = "https://localhost";
             var digest = new string('a', 64);

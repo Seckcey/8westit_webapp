@@ -285,6 +285,14 @@ namespace EightWest.Agent.Tests
                     return LanDeployLowTests.PromptChild(args[1]);
                 if (args.Length == 1 && args[0] == "--crash-selftest-run")
                     throw new InvalidOperationException("crash guard self-test (inside the run)");
+                if (args.Length > 0 && args[0] == "signer-check")
+                {
+                    if (args.Length != 2) return 2;
+                    Log.SinkForTests = (level, message) => Console.Error.WriteLine(message);
+                    try { Console.WriteLine(PackageSignerPolicy.VerifyFile(args[1], Array.Empty<string>())); return 0; }
+                    catch (InvalidDataException ex) { Console.Error.WriteLine(ex.Message); return 1; }
+                    catch (Exception ex) { Console.Error.WriteLine("Signer check failed. " + ex.GetType().Name); return 1; }
+                }
                 return RunAll(args);
             }
             catch (Exception ex)
@@ -297,6 +305,32 @@ namespace EightWest.Agent.Tests
 
         private static int RunAll(string[] args)
         {
+            if (args.Length == 0 || (args.Length == 1 && args[0] == "--s6-only"))
+            {
+                var oldSink = Log.SinkForTests;
+                var oldStorage = AgentState.StorageDirectoryOverrideForTests;
+                var scratch = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "milepost-s6-" + Guid.NewGuid().ToString("N")));
+                AgentState.StorageDirectoryOverrideForTests = scratch.FullName;
+                Log.SinkForTests = (level, message) => { };
+                try
+                {
+                    SignerTests.Run(Assert);
+                    UpdateSessionTests.Run(Assert);
+                    CacheAndRetryTests.Run(Assert);
+                    if (args.Length != 0) UpdateTaskTests.Run(Assert);
+                }
+                finally
+                {
+                    Log.SinkForTests = oldSink;
+                    AgentState.StorageDirectoryOverrideForTests = oldStorage;
+                    scratch.Delete(true);
+                }
+                if (args.Length != 0)
+                {
+                    Console.WriteLine(SummaryLine(_passed, _failed, _skipped));
+                    return _failed == 0 ? 0 : 1;
+                }
+            }
             if (args.Length == 0 || (args.Length == 1 && args[0] == "--modules-only"))
             {
                 ModuleTests.Run(Assert);
@@ -1125,22 +1159,7 @@ namespace EightWest.Agent.Tests
             // Half 1 — the task DEFINITION. schtasks command-line flags CANNOT set the power
             // conditions, and Windows defaults DisallowStartIfOnBatteries to TRUE: that is exactly
             // why the 1.13.0 upgrade sat 'Queued' forever on a laptop on battery (F6, 2026-08-05).
-            var taskXml = Updater.BuildUpgradeTaskXml(@"C:\ProgramData\8WestIT\Agent\update\run-update.cmd");
-            Assert(taskXml.Contains("<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>"),
-                "the task must be allowed to START on battery — THE F6 defect");
-            Assert(taskXml.Contains("<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>"),
-                "unplugging mid-install must not abort the upgrade");
-            Assert(taskXml.Contains("<RunOnlyIfIdle>false</RunOnlyIfIdle>"),
-                "a machine in use must still upgrade");
-            Assert(taskXml.Contains("<RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>"),
-                "the MSI is already on disk — no network condition may gate the install");
-            Assert(taskXml.Contains("<UserId>S-1-5-18</UserId>") && taskXml.Contains("<RunLevel>HighestAvailable</RunLevel>"),
-                "still LOCAL SYSTEM at highest privileges (the anti-brick decoupling is unchanged)");
-            Assert(taskXml.Contains(@"C:\ProgramData\8WestIT\Agent\update\run-update.cmd"),
-                "the command path rides the definition");
-            var xmlEsc = Updater.BuildUpgradeTaskXml(@"C:\tmp\a&b.cmd");
-            Assert(xmlEsc.Contains("a&amp;b.cmd") && !xmlEsc.Contains("a&b.cmd"),
-                "the command path is XML-escaped (a path with & must not corrupt the definition)");
+            UpdateTaskTests.Run(Assert);
 
             // Half 2 — a launched update that never takes effect must become VISIBLE.
             var f6T0 = new DateTime(2026, 8, 5, 12, 0, 0, DateTimeKind.Utc);

@@ -65,6 +65,8 @@ namespace EightWest.Agent
         /// <summary>The last real enrollment key seen in the registry (EnrollKeyGuard). Kept here, in the
         /// machine-only state file, so an installer placeholder can be undone. Never logged.</summary>
         public string LastGoodEnrollKey { get; set; } = "";
+        public string EnrollStopUntilUtc { get; set; } = "";
+        public string EnrollStopFingerprint { get; set; } = "";
         public string RustDeskPassword { get; set; } = "";
 
         /// <summary>
@@ -121,6 +123,9 @@ namespace EightWest.Agent
         /// </summary>
         public string LastUpdateAttemptVersion { get; set; } = "";
         public string LastUpdateAttemptAtUtc { get; set; } = "";
+        public string LaunchedUpdateDirectory { get; set; } = "";
+        public string RepairSourceDirectory { get; set; } = "";
+        internal UpdateSession ActiveUpdateSession { get; set; }
 
         /// <summary>
         /// Download/verification-failure backoff (distinct from a launched-attempt backoff).
@@ -670,12 +675,49 @@ namespace EightWest.Agent
         /// </summary>
         public void RecordUpdateAttempt(string version)
         {
+            try { RecordUpdateAttempt(version, ""); } catch { }
+        }
+
+        internal void RecordUpdateAttempt(string version, string directory)
+        {
+            lock (FileGate)
             lock (_updateLock)
             {
+                var oldVersion = LastUpdateAttemptVersion;
+                var oldTime = LastUpdateAttemptAtUtc;
+                var oldDirectory = LaunchedUpdateDirectory;
                 LastUpdateAttemptVersion = version ?? "";
-                LastUpdateAttemptAtUtc = DateTime.UtcNow.ToString("o");
+                // Task Scheduler reports its last start to the second.
+                var now = DateTime.UtcNow;
+                LastUpdateAttemptAtUtc = now.AddTicks(-(now.Ticks % TimeSpan.TicksPerSecond)).ToString("o");
+                LaunchedUpdateDirectory = directory;
+                try { Save(); }
+                catch
+                {
+                    LastUpdateAttemptVersion = oldVersion;
+                    LastUpdateAttemptAtUtc = oldTime;
+                    LaunchedUpdateDirectory = oldDirectory;
+                    throw;
+                }
             }
-            SafeSave();
+        }
+
+        internal void FinishUpdate(bool promoted)
+        {
+            lock (FileGate)
+            {
+                var directory = LaunchedUpdateDirectory;
+                var oldSource = RepairSourceDirectory;
+                if (promoted) RepairSourceDirectory = directory;
+                LaunchedUpdateDirectory = "";
+                try { Save(); }
+                catch
+                {
+                    LaunchedUpdateDirectory = directory;
+                    RepairSourceDirectory = oldSource;
+                    throw;
+                }
+            }
         }
 
         /// <summary>

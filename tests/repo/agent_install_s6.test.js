@@ -1,0 +1,36 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { REPO_ROOT } = require('./_helpers');
+const root = path.join(REPO_ROOT, 'agent/EightWestAgent');
+const read = name => fs.readFileSync(path.join(root, name), 'utf8');
+
+test('S6 installs packages only through the compiled signer policy', () => {
+  const policy = read('PackageSignerPolicy.cs');
+  for (const [name, value] of Object.entries({
+    CommonName: '8 West Ventures, LLC', Organization: '8 West Ventures, LLC',
+    IdentityEku: '1.3.6.1.4.1.311.97.54029777.674671753.350979685.720445093',
+    RootThumbprint: 'F40042E2E5F7E8EF8189FED15519AECE42C3BFA2'
+  })) assert.ok(policy.includes(`const string ${name} = "${value}";`), name);
+  const media = read('WindowsPackageUpdate.cs');
+  assert.match(media, /VerifySignature\([^)]*\)\s*=>\s*PackageSignerPolicy\.VerifyFile\(/);
+  assert.equal((media.match(/"expected_publisher"/g) || []).length, 1);
+  assert.match(media, /IsNullOrWhiteSpace\(Text\(auth,"expected_publisher"\)\)/);
+  assert.doesNotMatch(media, /WinVerifyTrust|CreateFromSignedFile|SignerRoute/);
+  const callers = fs.readdirSync(root, { recursive: true }).filter(name => name.endsWith('.cs')
+    && !/^(bin|obj)[\\/]/.test(name) && name !== 'PackageSignerPolicy.cs' && /PackageSignerPolicy\./.test(read(name)));
+  assert.deepEqual(callers, ['WindowsPackageUpdate.cs']);
+  assert.equal((media.match(/PackageSignerPolicy\./g) || []).length, 1);
+});
+
+test('S6 updater and restart run fixed actions without a shell', () => {
+  for (const name of fs.readdirSync(root, { recursive: true })) {
+    if (!name.endsWith('.cs') || /^(bin|obj)[\\/]/.test(name)) continue;
+    assert.doesNotMatch(read(name), /schtasks|DownloadVerifyAndLaunch/i, name);
+  }
+  for (const name of ['Updater.cs', 'SelfHeal.cs', 'SystemTask.cs', 'WindowsPackageUpdate.cs']) {
+    assert.doesNotMatch(read(name), /cmd\.exe|\.cmd\b/i, name);
+  }
+});

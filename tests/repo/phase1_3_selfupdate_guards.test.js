@@ -54,7 +54,7 @@ test('Updater routes both decisions through the pure guards (no re-inlined weake
   assert.ok(!/rejecting non-pinned host/.test(UPDATER), 'the inline host-pin check must be replaced by the guard');
   // SHA-256 verify + the launched/verify backoff records stay in the download path (unchanged).
   assert.match(UPDATER, /RecordVerifyFailure\(target\)/, 'verify-failure backoff must remain');
-  assert.match(UPDATER, /state\.RecordUpdateAttempt\(target\)/, 'launched-attempt backoff must remain');
+  assert.match(UPDATER, /state\.RecordUpdateAttempt\(offer\.Target, directory\)/, 'launched-attempt backoff must remain');
 });
 
 test('the assertion harness exercises the guards and the backoff reads', () => {

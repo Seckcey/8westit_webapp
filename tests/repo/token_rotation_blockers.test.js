@@ -109,7 +109,11 @@ test('a token the portal has replaced is never put back, and nothing restarts th
   const loop = stripCs(WORKER.slice(loopAt, loopAt + 6000));
   assert.match(loop, /bool portalContact = false;\s*_state\.RetryPendingTokenSave\(\);\s*try/, 'the save is retried every cycle, whether or not the portal answers');
   assert.match(loop, /bool restartsHeld = RestartsHeld\(_state\.HasPendingTokenSave\(\)\);/, 'the loop knows when a token is only in memory');
-  assert.match(loop, /if \(!restartsHeld\) Updater\.MaybeUpdate\(_pendingUpdate, _cfg, _state\);/, 'no self-update then');
+  // S6 passes the hold through every answered cycle, including a withdrawn offer.
+  assert.match(loop, /portalContact = true;\s*PublishUpdate\(_pendingUpdate\);/);
+  assert.match(WORKER, /var held = RestartsHeld\(_state\.HasPendingTokenSave\(\)\);[\s\S]{0,120}Updater\.MaybeUpdate\(directive, _cfg, _state, held\);/);
+  const session = read('agent/EightWestAgent/UpdateSession.cs');
+  assert.match(stripCs(session), /if \(ops\.RestartsHeld\(\) \|\| !CurrentForLaunch\(offer, seen\)\) return;\s*ops\.Record\(/);
   assert.match(loop, /if \(!restartsHeld && \(DateTime\.UtcNow - _lastSelfHealCheck\)\.TotalMinutes >= 5\)\s*\{\s*_lastSelfHealCheck = DateTime\.UtcNow;\s*SelfHeal\.CheckStaleBinary\(_state\);/,
     'and no self-restart');
   assert.equal((stripCs(WORKER).match(/Updater\.MaybeUpdate\(/g) || []).length, 1, 'that is the only place the agent updates itself');
