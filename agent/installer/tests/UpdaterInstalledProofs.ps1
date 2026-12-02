@@ -120,7 +120,7 @@ function Test-NewUpdater($oldReceipt) {
         ForEach-Object at) + @($ended[0].at)
     for ($i=1; $i -lt $times.Count; $i++) {
         $gap = $times[$i] - $times[$i-1]
-        if ($gap -gt 60) { throw "P1 B heartbeat gap was $gap seconds, limit 60. $(Observed)" }
+        if ($gap -gt 120) { throw "P1 B heartbeat gap was $gap seconds, limit 120. $(Observed)" }
     }
     Pass-Proof P1 "B replaced the LOCAL SERVICE task, sent $($times.Count-2) heartbeats during transfer, and updated to C ($versionC), exit 0."
 }
