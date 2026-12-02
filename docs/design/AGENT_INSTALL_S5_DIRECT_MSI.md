@@ -76,19 +76,25 @@ state, the stop fingerprint and the retry rules use it as an opaque string.
 Reads `EnrollToken`, `InstallSource` and `EnrollKey` from the 64-bit key, then:
 
 1. `EnrollToken` holds a well-formed token: that is the instruction.
-2. Otherwise, a token found in the base name of `InstallSource` is the instruction, **unless**
-   `EnrollKey` holds a real credential that differs from the state's last-good credential (an
-   explicit `ENROLLKEY=` in the same install wins over the file name). If the name has no token and
-   the path contains `~`, expand it with `GetLongPathName` once and look again.
+2. Otherwise, a token found in the base name of `InstallSource` is the instruction. If the name has
+   no token and the path contains `~`, expand it with `GetLongPathName` once and look again.
 3. Otherwise there is no instruction.
 
-If the instruction differs from `EnrollKey`, write it to `EnrollKey`. Then always set `EnrollToken`
-and `InstallSource` to empty, and reset the "stages reported" marker of 4.4 when an instruction was
-taken. The last install instruction wins, exactly as an explicit `ENROLLKEY=` does today. An
-upgrade by the updater carries no token (cache path, no property), so it is no instruction.
+There is no exception for a key already in the slot. A key the portal has stopped accepting stays
+in the slot across upgrades, and running a current named installer must replace it. A file-name
+token therefore also wins over `ENROLLKEY=` given in the same command; `ENROLLTOKEN=` is the way
+to override a file name.
+
+Writes are plain registry writes in this order, so a failure part-way is finished by the next
+start and can never lose the token: `EnrollKey` (when the instruction differs from it), then
+`InstallReported` = 0 (when an instruction was taken), then `EnrollToken` and `InstallSource` to
+empty. No registry transaction: first enrollment must not depend on the transaction manager. A
+read that fails for any reason other than "value not found" stops intake before any write. The
+last install instruction wins, exactly as an explicit `ENROLLKEY=` does today. An upgrade by the
+updater carries no token (cache path, no property), so it is no instruction.
 
 Intake never logs a value, a token or a path. It logs one of: none, from the property, from the
-file name. A failure to read or write the registry is logged by exception type and changes nothing.
+file name. A failure to read or write the registry is logged by exception type only.
 
 ### 4.3 No token and no key
 
@@ -113,12 +119,15 @@ Each stage is sent once per instruction (a bit mask in the registry value `Insta
 
 ## 5. Portal
 
-### 5.1 `portal/lib/enroll_token.php` (new; all token logic lives here)
+### 5.1 Token functions (in `portal/lib/installer_delivery.php`, as repo rule 6 requires)
 
-`mp_et_subkey`, `mp_et_make`, `mp_et_verify` (returns the key row id or null), `mp_et_filename`,
-`mp_et_from_authorization` (scheme `Milepost-Enroll-Token`), `mp_et_redact`, `mp_et_attempt` and
-`mp_et_exchange_input`. Pure except the last, which reads one row by id through the registered
-resolver `enrollment_key_id`. No other file mints, parses or verifies a token.
+`mp_et_subkey`, `mp_et_form_id`, `mp_et_make`, `mp_et_verify` (returns the key row id or null),
+`mp_et_filename`, `mp_et_from_authorization` (scheme `Milepost-Enroll-Token`), `mp_et_redact` and
+`mp_et_attempt`. All pure. No other file mints, parses or verifies a token.
+
+`mp_et_exchange_input` builds the closed input of 5.2. It reads one row by id through the
+registered resolver `enrollment_key_id`, so it lives in `portal/lib/enroll_exchange.php` (new),
+which is the only new caller of that resolver.
 
 ### 5.2 `POST /api/enroll_exchange.php` (new)
 
@@ -132,8 +141,11 @@ The exchange **is** `enroll.php`. It never has its own copy of a check.
    `enroll_stop`, each with the token (and anything of the token's form) replaced by `[redacted]`.
    Any `enrollment_key` the caller sent is dropped.
 4. Set `enrollment_key` in that input: the row's `key_value` when the MAC verifies and the row
-   exists; otherwise `HMAC-SHA256(K, "unrecognized:" + token)` in hex, which no stored key can equal.
-5. Hand the input to `enroll.php` and let it run. One seam line in `enroll.php`:
+   exists; otherwise `HMAC-SHA256(K, "unrecognized:" + token)` in hex, a value nobody can predict or
+   plant as a stored key.
+5. Hand the input to `enroll.php` and let it run. Until the seam exists the endpoint ends in a
+   fixed 400 and never includes `enroll.php`: without the seam `enroll.php` would read the raw body
+   again, dropped fields included. The seam line and the include land in one change. The seam:
    `$in = defined('MP_ENROLL_EXCHANGE_INPUT') ? MP_ENROLL_EXCHANGE_INPUT : read_json_body();`
    A constant cannot come from a request and cannot change after it is set.
 
@@ -155,6 +167,8 @@ the HTTP status. It is subject to the caps in 5.3.
 - Rows use `src=agent`. `src=msi` is dropped from the contract: the MSI has no custom action and
   cannot report. Stages `agent_start`, `enroll_exchange`, `rustdesk_install`, `module_fetch` are
   added; `detail` gains the closed list in 4.4.
+- Rows on this path carry `kid=<key row id>` right after `dl=`, so the per-key cap is exact even
+  when two keys share a prefix. The key id is not a secret (receipt rows already hold it).
 - Attempt id for this path, still 16 hex and never a credential:
   first 6 hex of `HMAC(K, "funnel:key:v1:" + id)` then first 10 hex of
   `HMAC(K, "funnel:device:v1:" + id + ":" + lowercase agent_uid)`. One id per computer and key.
@@ -166,36 +180,53 @@ the HTTP status. It is subject to the caps in 5.3.
   unchanged. Known limit: a download and the computer that later ran it are not joined on this path
   (the file name has no per-download part); downloads are counted per customer and day as today.
 
-### 5.4 Download and deploy page (after S4 is merged; files S4 owns)
+### 5.4 Download and deploy page (S5 owns these files now)
 
-- `download.php?t=<share token>`: same checks as today (`id_verify_share_token`, row valid, customer
-  guard), then serves the catalog's signed core MSI with
-  `Content-Disposition: attachment; filename="<name from 5.1>"`, `Content-Length`, the no-store
-  header set (which includes `Referrer-Policy: no-referrer` and `nosniff`), and the audit row
-  `agent_download_immutable client=<name> variant=core`. The token is only in the response header,
-  never in a URL. At most 6 MSI downloads at once portal-wide; beyond that 429 with `Retry-After`.
-- `download.php?t=<share token>&f=cmd` serves today's `.cmd`, unchanged.
-- `deploy.php`: the MSI button first; the two mass-deploy lines; "Do not remove the code at the end
-  of the file name"; the `.cmd` under "Other options". The token appears on this signed-in page only
-  as text built with `textContent`, never in a link.
+S4 publishes the core package beside v1 with `installer_delivery.core_catalog_sha256`. S4 provides,
+in `portal/lib/windows_package.php` (S5 calls them and never edits that file):
+`mp_wp2_load(string $appRoot, array $deliveryCfg): ?array` (null only when the key is absent; throws
+when it is present and anything is wrong) and `mp_wp2_open_core(string $appRoot, array $catalog)`
+returning `['handle','bytes','sha256','filename']` for the verified, open MSI (throws on any failure).
+
+- **Key absent:** `download.php` and `deploy.php` behave exactly as today. The new code is not
+  entered: the key's presence is tested before anything else.
+- **Key present, `download.php?t=<share token>`:** same checks as today (`id_verify_share_token`,
+  row valid, customer guard). Then load the catalog and open the core MSI. Any throw gives today's
+  generic failure page and **never** another package or the `.cmd`. On success: the bytes from the
+  verified handle, `Content-Disposition: attachment; filename="<5.1 name>"`, `Content-Length`,
+  `Content-Type: application/octet-stream`, the no-store header set (it includes
+  `Referrer-Policy: no-referrer` and `nosniff`), and the audit row
+  `agent_download_immutable client=<name> variant=core`. The token is only in that response header,
+  never in a URL. At most 6 MSI downloads at once portal-wide; beyond that 429 with `Retry-After`,
+  decided before the file is opened.
+- **Key present, `download.php?t=<share token>&f=cmd`:** today's `.cmd`, unchanged (v1).
+- **`deploy.php`:** with the key present and the catalog loading cleanly: the MSI button first, the
+  two mass-deploy lines, "Do not remove the code at the end of the file name", and the `.cmd` under
+  "Other options". If the catalog does not load: today's page plus one line for the technician that
+  the MSI download is unavailable. The token is shown as escaped text only, never in a link.
+- `installer_manifest.php`, `installer_artifact.php` and the bootstrap script are not changed: the
+  `.cmd` keeps installing 1.28.0 from v1.
 
 ## 6. Build order and file ownership
 
 | Round | When | Files |
 |---|---|---|
-| A | now, from `origin/main` 284162e3 | `portal/lib/enroll_token.php`, `portal/public/api/enroll_exchange.php`, `installer_funnel.php`, `installer_stage.php`, their tests; `EnrollToken.cs`, `InstallIntake.cs`, `EnrollKeyGuard.cs`, their tests; `Product.wxs` and the three MSI pin files; `tests/repo/agent_install_s5.test.js` |
-| B | after S4 and S6 are merged, rebased | the `enroll.php` seam line; `Worker.cs` (intake call, endpoint choice, funnel calls); `InstallFunnel.cs`; `download.php`, `deploy.php`; the fresh-Windows product test and its workflow job; the HTTP and MySQL exchange tests end to end |
+| A (done) | from `origin/main` 284162e3 | token functions, exchange input and endpoint (held at 400), stage beacon and report, `EnrollToken.cs`, `InstallIntake.cs`, `EnrollKeyGuard.cs`, MSI rows and pins, guards |
+| A2 | now | review fixes; token functions into `installer_delivery.php`; `download.php` and `deploy.php` against S4's helper contract (tests use stand-ins for the two helpers) |
+| B | after S4 and S6 are merged, rebased | the `enroll.php` seam line and the include; `Worker.cs` (intake call, endpoint choice, funnel calls); `InstallFunnel.cs`; the fresh-Windows product test and its workflow job; the HTTP and MySQL exchange tests end to end; the download against S4's real helpers and a real catalog |
 
-Two closed guard lists need an entry in round A: `tests/repo/tenancy_resolvers.test.js`
-(`enroll_token.php` calls the `enrollment_key_id` resolver) and
+Two closed guard lists need an entry: `tests/repo/tenancy_resolvers.test.js`
+(`portal/lib/enroll_exchange.php` calls the `enrollment_key_id` resolver) and
 `tests/repo/control_plane_contract.test.js` (the public endpoint list gains `enroll_exchange.php`).
 `docs/contracts/CONTROL_PLANE_API_V1.md` and the slice design (3.1: `src=msi` dropped, attempt id
 for this path; 3.6: the credential slot) are edited in round B, because S6 edits both files.
 
-Round A must not touch any file S4 or S6 owns: `download.php`, `installer_delivery.php`,
-`installer_manifest.php`, `windows_package.php`, `update.php`, `agent_update.php`, the bootstrap,
-`enroll.php`, `enroll_refusals.php`, `Updater.cs`, `Worker.cs`, `ApiClient.cs`, `AgentState.cs`,
-`EnrollmentRetry.cs`, `ModuleFetcher.cs`, `windows-agent.yml`.
+Off limits until S4 merges: `windows_package.php`, `update.php`, `update_policy.php`,
+`agent_update.php`, `agent.php`, `agent_modules.php`, `installer_drift_check.php`,
+`cron/agent_update_report.php` and the `agent/installer/tests` files S4 edits. Off limits until S6
+merges: `enroll.php`, `enroll_refusals.php`, `Updater.cs`, `Worker.cs`, `ApiClient.cs`,
+`AgentState.cs`, `EnrollmentRetry.cs`, `ModuleFetcher.cs`. In `windows-agent.yml` and
+`config.sample.php` S5 adds its own separate block only.
 
 ## 7. Threat list
 
@@ -218,15 +249,18 @@ A = agent unit test, W = fresh-Windows runner, G = repository guard.
 | 12 | Beacon abuse | MAC and a valid key before any write; caps per attempt and per key; rows land only in the key's own tenant | P+M: bad MAC is 401 with no query; the 61st row for an attempt and the 2,001st for a key are refused; another key's cap is unaffected |
 | 13 | Raw key exposure | the key value never leaves the server and is never in the MSI, registry or request | G: `enroll_exchange.php` never echoes the input; W: the installed registry, the MSI log and the captured request contain no 64-hex key |
 | 14 | Token in the MSI log | `ENROLLTOKEN` is hidden; the file-name copy is an accepted, bounded path | W: a verbose log of an install with `ENROLLTOKEN=` does not contain the token |
-| 15 | Token in the registry | protected key; `EnrollToken` and `InstallSource` are emptied at first start; the credential slot is readable only by SYSTEM and Administrators. Windows Installer's own source list keeps the file name: accepted and stated | W: after first start both values are empty and a standard user cannot read the key; A: intake empties both on every path |
+| 15 | Token in the registry | protected key; `EnrollToken` and `InstallSource` are emptied at first start, after the slot is written; the credential slot is readable only by SYSTEM and Administrators. Windows Installer's own source list keeps the file name: accepted and stated | W: after first start both values are empty and a standard user cannot read the key; A: intake empties both on every path, and a failure at any step is finished by a second run without losing the token |
 | 16 | Token in referrer, URL or access log | the token is only in a response header, a POST body or an `Authorization` header; pages send `Referrer-Policy: no-referrer` | G: no token-bearing value is placed in a URL or query string; H: the exchange refuses GET; the download response carries the no-store header set |
 | 17 | Token in audit rows or refusal rows | rows hold the attempt id and key id only; device text fields are redacted before they reach `enroll.php` | M: a hostname and OS name that contain the token are stored as `[redacted]` in `audit_log` and `enroll_refusals` |
-| 18 | Renamed or tokenless file | no credential, no enrollment, a clear local log line; nothing is sent | A: names with no token, a broken token, two tokens (last wins), `(1)` and `- Copy` suffixes, upper case, a short `~1` path; W: a tokenless install stays unenrolled and sends no exchange |
+| 18 | Renamed or tokenless file | no credential, no enrollment, a clear local log line; nothing is sent | A: a named installer replaces a stopped key left in the slot; names with no token, a broken token, two tokens (last wins), `(1)` and `- Copy` suffixes, upper case, a short `~1` path; W: a tokenless install stays unenrolled and sends no exchange |
 | 19 | `ENROLLTOKEN` on the command line | hidden in the MSI log; visible to process listings and deployment tools: accepted, and the help text says to prefer the named file | W: test 14; docs |
 | 20 | Body smuggling into `enroll.php` | closed input, caller's `enrollment_key` dropped, size cap, object only | P: extra fields are gone; a body with both a token and a key uses the token's row; an array body and a 4097-byte body are refused |
 | 21 | Direct use of the seam | the constant is defined only by `enroll_exchange.php` | G: `MP_ENROLL_EXCHANGE_INPUT` is defined in exactly one file; H: `enroll.php` called directly ignores an `enroll_token` field |
 | 22 | Secret rotation | every token dies with `app_secret` | P: a token minted under one secret fails under another |
 | 23 | Rollback to 1.28.0 with a token in the slot | the old agent sends it as a key, gets 400, stays online on its bearer and cannot rotate until upgraded | stated limit; A: `IsRealKey` accepts only the exact token form |
+| 24 | Download used to tie up the portal | share token, row and customer guard before any catalog work; 6 downloads at once, 429 beyond | P: the 7th concurrent download is 429 before the file is opened; a bad share token never reaches the catalog |
+| 25 | Broken core publication | any helper failure is the generic refusal; never another package, never the `.cmd` | P: with the key present, each helper throwing gives the generic failure; with the key absent the response equals today's |
+| 26 | Header injection through the customer name | the name part is `[A-Za-z0-9-]` only, 40 characters at most | P: names with quotes, CR, LF, slashes and non-ASCII give a safe file name |
 
 Accepted and bounded, per the slice design: the token is in the file name, the Downloads folder,
 browser history, the MSI log's path lines and Windows Installer's source list. The bounds are that
@@ -247,13 +281,10 @@ guard is unchanged.
 
 1. **The seam line in `enroll.php`** lands in round B after S6. Until then the exchange is proven
    only below the HTTP layer.
-2. **Repo rule 6** says install-token logic lives only in `installer_delivery.php`. The file-name
-   token gets its own file. Proposed wording: tickets and share tokens in `installer_delivery.php`,
-   the MSI file-name token in `enroll_token.php`.
-3. **No download-to-computer join** in the funnel for the MSI path. A per-download tag in the file
+2. **No download-to-computer join** in the funnel for the MSI path. A per-download tag in the file
    name would give it; left out to keep the name and the token simple.
-4. **Rollback limit** in row 23.
-5. **Windows Installer's source list** keeps the file name readable by local users (row 15).
+3. **Rollback limit** in row 23.
+4. **Windows Installer's source list** keeps the file name readable by local users (row 15).
 
 ## 10. Help articles that change
 
