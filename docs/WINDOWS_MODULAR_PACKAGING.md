@@ -4,6 +4,15 @@ This source change separates large Windows installer media while preserving the 
 Westy Companion and included execution runtime. It does not publish a release or change fleet
 selection, enrollment ownership, paid entitlements, customer identity, or runtime control policy.
 
+> **From agent 1.29.0 this describes the past.** The build now makes one package, the core MSI
+> (`agent-template-core.msi`: agent, Westy Companion and the RustDesk installer). The Lite/Full
+> variants, the embedded/modular layouts, the external cabinets and the `-Variant` and
+> `-PackageLayout` parameters are gone, and the Codex and Cua runtimes are fetched by the enrolled
+> agent as modules. The current contract is in
+> [the S3 core MSI design](design/AGENT_INSTALL_S3_CORE_MSI.md) and
+> [the install overhaul slices](design/AGENT_INSTALL_OVERHAUL_SLICES.md). The rest of this page is
+> kept for the 1.26 to 1.28 packages that are still installed in the field.
+
 **Current published checkpoint (October 11, 2026 Pacific):** the
 normal 1.26.21 release was published at 17:14:07 Pacific with frozen native source `ede94f2`,
 Agent 1.26.21 / Companion 0.1.17, normal signing `38183099769`, catalog `0ef6610…` and
