@@ -2,9 +2,10 @@
 function Read-FixtureIdentity {
     $saved = Get-Content -Raw -LiteralPath "$state/state.json" | ConvertFrom-Json
     $key = (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\8WestIT\Agent').EnrollKey
-    if (!$saved.AgentUid -or !$saved.AuthToken -or $saved.TerminalAgentId -ne 73 -or $key -cne $fixtureEnrollment) {
-        throw "${Scenario}: device UID present=$([bool]$saved.AgentUid), token present=$([bool]$saved.AuthToken), terminal ID=$($saved.TerminalAgentId) (expected 73), enrollment key matches=$($key -ceq $fixtureEnrollment)."
-    }
+    if (!$saved.AgentUid) { throw "${Scenario}: persisted device UID present=False." }
+    if (!$saved.AuthToken) { throw "${Scenario}: persisted token present=False." }
+    if ($saved.TerminalAgentId -ne 73) { throw "${Scenario}: terminal ID=$($saved.TerminalAgentId), expected 73." }
+    if ($key -cne $fixtureEnrollment) { throw "${Scenario}: registry enrollment key matches fixture=False." }
     @($saved.AgentUid,$saved.AuthToken,$saved.TerminalAgentId,$key)
 }
 function Assert-FixtureIdentity([object[]]$Before) {
@@ -14,23 +15,18 @@ function Assert-FixtureIdentity([object[]]$Before) {
         if ($current[$index] -cne $Before[$index]) { throw "$Scenario changed $($fields[$index])." }
     }
 }
-function Get-FixtureMsiProperty([string]$Path,[ValidateSet('ProductCode','ProductVersion','MP_PACKAGE_PAYLOADS')][string]$Name) {
-    $Path = Resolve-FixtureFile $Path "$Scenario MSI property $Name"
-    $installer = New-Object -ComObject WindowsInstaller.Installer
-    $db = $installer.OpenDatabase($Path,0)
-    try { Get-MpMsiScalar $db "SELECT ``Value`` FROM ``Property`` WHERE ``Property``='$Name'" }
-    finally { foreach ($o in $db,$installer) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($o) } }
-}
 function Get-VerifiedPredecessor([string]$Path,[string]$ExpectedSha256) {
     $Path = Resolve-FixtureFile $Path "$Scenario signed predecessor"
     $digest = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
     if ($digest -ine $ExpectedSha256) { throw "${Scenario}: predecessor [$Path] SHA-256 [$digest], expected [$ExpectedSha256]." }
     $sig = Get-AuthenticodeSignature -LiteralPath $Path
-    if ($sig.Status -ne 'Valid' -or !$sig.SignerCertificate) { throw "${Scenario}: predecessor [$Path] signature status [$($sig.Status)]: $($sig.StatusMessage)." }
+    if ($sig.Status -ne 'Valid') { throw "${Scenario}: predecessor [$Path] signature status [$($sig.Status)]: $($sig.StatusMessage)." }
+    if (!$sig.SignerCertificate) { throw "${Scenario}: predecessor [$Path] signer certificate present=False." }
     $manifest = Get-Content -Raw -LiteralPath (Join-Path $repo 'agent/signing/signing-manifest.json') | ConvertFrom-Json
     $publisher = $manifest.signingPolicy.firstPartyPublisherSubjectContains
     $subject = $sig.SignerCertificate.Subject
-    if (!$publisher -or $subject.IndexOf($publisher,[StringComparison]::OrdinalIgnoreCase) -lt 0) {
+    if (!$publisher) { throw "${Scenario}: predecessor publisher pin is empty in the signing manifest." }
+    if ($subject.IndexOf($publisher,[StringComparison]::OrdinalIgnoreCase) -lt 0) {
         throw "${Scenario}: predecessor [$Path] signer [$subject], expected publisher [$publisher]."
     }
     $version = Get-FixtureMsiProperty $Path ProductVersion
@@ -42,9 +38,8 @@ function Get-VerifiedPredecessor([string]$Path,[string]$ExpectedSha256) {
         $cabPath = Resolve-FixtureFile (Join-Path (Split-Path $Path) $cab.filename) "$Scenario predecessor cabinet"
         $cabHash = (Get-FileHash -LiteralPath $cabPath -Algorithm SHA256).Hash
         $cabBytes = (Get-Item -LiteralPath $cabPath).Length
-        if ($cabHash -ine $cab.sha256 -or $cabBytes -ne $cab.bytes) {
-            throw "${Scenario}: cabinet [$cabPath] SHA-256 [$cabHash], bytes [$cabBytes]; signed MSI expects [$($cab.sha256)], [$($cab.bytes)]."
-        }
+        if ($cabHash -ine $cab.sha256) { throw "${Scenario}: cabinet [$cabPath] SHA-256 [$cabHash], expected [$($cab.sha256)]." }
+        if ($cabBytes -ne $cab.bytes) { throw "${Scenario}: cabinet [$cabPath] bytes=$cabBytes, expected $($cab.bytes)." }
     }
     Write-Host "${Scenario}: verified predecessor [$Path], version $version, signer [$subject], SHA-256 $digest."
     $Path
@@ -79,6 +74,7 @@ function Get-PredecessorReceiptListing {
     $entries -join ', '
 }
 function Get-PredecessorInstallerExit([string]$CatalogHash) {
+    Set-FixtureStep "observe N launch msiexec for catalog $CatalogHash"
     # Observe N's own msiexec client. The Windows Installer service and other installers use different arguments.
     $prefix = Join-Path $cache ("milepost-package-$CatalogHash-")
     $command = '\s/i\s+"' + [regex]::Escape($prefix) + '[0-9a-f]{32}\\download\.msi"\s+/qn\s+/norestart(?:\s|$)'
@@ -90,6 +86,7 @@ function Get-PredecessorInstallerExit([string]$CatalogHash) {
             $client = [Diagnostics.Process]::GetProcessById($candidate.ProcessId)
             try {
                 $null = $client.Handle
+                Set-FixtureStep "wait for N msiexec PID $($client.Id) to exit"
                 if (!$client.WaitForExit(720000)) { throw "A7: N's msiexec PID $($client.Id) for catalog [$CatalogHash] still ran after 720 seconds." }
                 $exitCode = $client.get_ExitCode()
                 Write-Host "A7: N's msiexec PID $($client.Id) for catalog [$CatalogHash] exited $exitCode."
@@ -120,7 +117,8 @@ function Assert-PredecessorInstallerResult($ClientExit) {
         Write-Host "A7: N logged unavailable receipt storage; its exact msiexec client exited $ClientExit."
         return
     }
-    if ($files.Count -ne 1 -or $files[0].Name -cne $name) { throw "A7: expected the one finalized receipt [$name]; found [$(@($files | ForEach-Object Name) -join ', ')]." }
+    if ($files.Count -ne 1) { throw "A7: finalized receipt count=$($files.Count), expected one [$name]; found [$(@($files | ForEach-Object Name) -join ', ')]." }
+    if ($files[0].Name -cne $name) { throw "A7: finalized receipt [$($files[0].Name)], expected [$name]." }
     if ($files[0].Length -gt 32) { throw "A7: [$name] is $($files[0].Length) bytes, above N's 32-byte receipt limit." }
     $raw = [IO.File]::ReadAllText($receipt)
     if ($raw.Length -eq 0) {
@@ -130,9 +128,8 @@ function Assert-PredecessorInstallerResult($ClientExit) {
     } else {
         $value = $raw.Trim()
         $code = 0
-        if ($value.Length -gt 12 -or $value -cnotmatch '\A-?[0-9]+\z' -or ![int]::TryParse($value,[ref]$code) -or $code -ne $ClientExit) {
-            throw "A7: [$name] records [$raw], observed client exit $ClientExit."
-        }
+        if ($value.Length -gt 12 -or $value -cnotmatch '\A-?[0-9]+\z' -or ![int]::TryParse($value,[ref]$code)) { throw "A7: [$name] has invalid decimal exit text [$raw]." }
+        if ($code -ne $ClientExit) { throw "A7: [$name] records [$raw], observed client exit $ClientExit." }
         Write-Host "A7: [$name] records exit $code and matches the installer process."
     }
 }
@@ -167,35 +164,65 @@ function Initialize-ManualTerminal([Diagnostics.Process]$Runtime,[string]$Expect
     } until ($reply.PSObject.Properties['id'])
     if ([string]$reply.id -cne '1') { throw "initialize reply id [$($reply.id)], expected [1]; reply=[$replyText]" }
     $session = [guid]::Empty
-    if (!$reply.PSObject.Properties['result'] -or $reply.result.environmentInfo.providerId -cne $ExpectedProvider -or
-        $reply.result.environmentInfo.platformOs -cne 'windows' -or !([guid]::TryParse($reply.result.sessionId,[ref]$session))) {
-        throw "initialize returned an unexpected runtime identity or session; reply=[$replyText]"
-    }
+    if (!$reply.PSObject.Properties['result']) { throw "initialize reply has no result: [$replyText]" }
+    if ($reply.result.environmentInfo.providerId -cne $ExpectedProvider) { throw "initialize provider [$($reply.result.environmentInfo.providerId)], expected [$ExpectedProvider]" }
+    if ($reply.result.environmentInfo.platformOs -cne 'windows') { throw "initialize platform [$($reply.result.environmentInfo.platformOs)], expected [windows]" }
+    if (!([guid]::TryParse($reply.result.sessionId,[ref]$session))) { throw "initialize session [$($reply.result.sessionId)] is not a GUID" }
     $runtime.StandardInput.WriteLine('{"method":"initialized","params":{}}')
     $runtime.StandardInput.Flush()
     $replyText
 }
+function Start-InstalledTestCompanion([string]$ExpectedPath) {
+    $buildDir = Join-Path $root 'companion-launcher'
+    & "$PSScriptRoot/Invoke-CompanionUpdateCloseTest.ps1" -AgentExe $agentExe -OutputDirectory $buildDir -BuildLauncherOnly | Out-Host
+    # Run the close test's fixed launcher in its normal SYSTEM context. Stage only the
+    # compiled helper under Program Files; the runner's writable build directory is never executed by the task.
+    $taskName = 'Milepost-A9-' + $ScenarioRun.ToString('N')
+    $stage = (New-Item -ItemType Directory -Path (Join-Path $env:ProgramFiles $taskName)).FullName
+    $registered = $false
+    try {
+        $helper = Join-Path $stage 'MaintenanceFixture.exe'
+        Copy-Item -LiteralPath "$buildDir/bin/Release/net48/MaintenanceFixture.exe" -Destination $helper
+        $action = New-ScheduledTaskAction -Execute $helper -Argument '--launch-installed'
+        Register-ScheduledTask -TaskName $taskName -Action $action -User SYSTEM -RunLevel Highest -ErrorAction Stop | Out-Null
+        $registered = $true
+        Start-ScheduledTask -TaskName $taskName
+        $receipt = Join-Path $stage 'installed.txt'
+        $errorPath = Join-Path $stage 'launch-error.txt'
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        while (![IO.File]::Exists($receipt)) {
+            if ([IO.File]::Exists($errorPath)) { throw "A9 Manual: Explorer launcher failed: $([IO.File]::ReadAllText($errorPath))" }
+            if ($timer.Elapsed.TotalSeconds -gt 30) {
+                throw "A9 Manual: no Companion launch receipt after 30s; task state=$((Get-ScheduledTask -TaskName $taskName).State), result=$((Get-ScheduledTaskInfo -TaskName $taskName).LastTaskResult)."
+            }
+            Start-Sleep -Milliseconds 100
+        }
+        $childId,$creation,$session = [IO.File]::ReadAllLines($receipt)
+        $child = [Diagnostics.Process]::GetProcessById([int]$childId)
+        $null = $child.Handle
+        if ($child.StartTime.ToUniversalTime().ToFileTimeUtc() -ne [long]$creation -or $child.Path -ine $ExpectedPath -or $child.SessionId -ne [int]$session) {
+            try { throw "A9 Manual: launcher reported PID $childId creation $creation session $session [$ExpectedPath]; observed creation $($child.StartTime.ToUniversalTime().ToFileTimeUtc()) session $($child.SessionId) [$($child.Path)]." }
+            finally { $child.Dispose() }
+        }
+        $child
+    } finally {
+        if ($registered) {
+            # The receipt is written just before process exit. Wait for the executable to be released.
+            $finish = [Diagnostics.Stopwatch]::StartNew()
+            while ((Get-ScheduledTask -TaskName $taskName).State -eq 'Running' -and $finish.Elapsed.TotalSeconds -lt 10) { Start-Sleep -Milliseconds 100 }
+            Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
+        }
+        foreach ($name in 'installed.txt','installed.pending','launch-error.txt','MaintenanceFixture.exe') { [IO.File]::Delete((Join-Path $stage $name)) }
+        [IO.Directory]::Delete($stage)
+    }
+}
 function Invoke-LiveManualUpgrade {
+    Set-FixtureStep 'start and initialize the live Companion and store runtime'
     $runtime = $companion = $stderrRead = $failure = $null
     $replyText = '<no reply>'
-    $user = 'mp' + [guid]::NewGuid().ToString('N').Substring(0,12)
-    $userCreated = $false
-    $password = ConvertTo-SecureString ([guid]::NewGuid().ToString('N') + 'aA1!') -AsPlainText -Force
     try {
-        # Westy exits quietly under the elevated runner. Use the Users-only launch from Test-ServicePeer.ps1.
-        $null = New-LocalUser -Name $user -Password $password -AccountNeverExpires
-        $userCreated = $true
-        Add-LocalGroupMember -SID 'S-1-5-32-545' -Member (Get-LocalUser -Name $user)
         $companionPath = Resolve-FixtureFile (Join-Path $install 'Westy/WestyDesktop.exe') 'A9 installed Companion'
-        $start = [Diagnostics.ProcessStartInfo]::new($companionPath,'--background')
-        $start.UseShellExecute = $false
-        $start.WorkingDirectory = Split-Path $companionPath
-        $start.UserName = $user
-        $start.Domain = $env:COMPUTERNAME
-        $start.Password = $password
-        $start.LoadUserProfile = $true
-        $start.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
-        $companion = [Diagnostics.Process]::Start($start)
+        $companion = Start-InstalledTestCompanion $companionPath
 
         # Match the terminal's exec-server transport and handshake (CodexExecutionRuntime.Start).
         $image = Resolve-FixtureFile $executionStore 'A9 execution store image'
@@ -207,10 +234,23 @@ function Invoke-LiveManualUpgrade {
         if (!$companion.WaitForInputIdle(10000)) { throw 'installed Companion did not enter its message loop within 10 seconds' }
         if ($runtime.HasExited) { throw 'store runtime exited before the upgrade' }
         if ($companion.HasExited) { throw 'installed Companion exited before msiexec started' }
-        Write-Host "A9: initialized [$image] PID $($runtime.Id); installed Companion [$companionPath] PID $($companion.Id) running."
-        Msi /i $coreMsi
+        if ($runtime.Path -ine $image) { throw "terminal PID $($runtime.Id) image [$($runtime.Path)], expected store path [$image]" }
+        Write-Host "A9: initialized [$image] PID $($runtime.Id); installed Companion [$companionPath] PID $($companion.Id) running in Explorer session $($companion.SessionId)."
+        $manualLog = Join-Path $root 'manual-upgrade.log'
+        $started = [datetime]::UtcNow
+        Msi /i $coreMsi -LogPath $manualLog
+        if (!$companion.HasExited) { throw "installer returned 0 with Companion PID $($companion.Id) still running" }
+        $closed = $companion.ExitTime.ToUniversalTime()
+        if ($closed -lt $started) { throw "Companion PID $($companion.Id) exited at $($closed.ToString('o')), before upgrade at $($started.ToString('o'))" }
+        $closeAction = Select-String -LiteralPath $manualLog -Pattern '^Action ended .*: CloseCompanionBefore(?:Cost|Maintenance)\. Return value 1\.\s*$' | Select-Object -First 1
+        if (!$closeAction) { throw "Companion PID $($companion.Id) exited but successful installer close-action records=0" }
+        Write-Host "A9: installer returned 0; Companion PID $($companion.Id) exited at $($closed.ToString('o')), exit=$($companion.ExitCode); $($closeAction.Line)"
     } catch {
         $failure = "$($_.Exception.Message); runtime=$(Get-ManualProcessStatus $runtime); Companion=$(Get-ManualProcessStatus $companion); reply=[$replyText]"
+        if ($runtime -and !$runtime.HasExited) {
+            Write-ModuleFileUsers $executionStore
+            Write-ModuleFileUsers $executionBundle
+        }
     } finally {
         try {
             if ($runtime) {
@@ -221,14 +261,9 @@ function Invoke-LiveManualUpgrade {
                 $runtime.Dispose()
             }
         } finally {
-            try {
-                if ($companion) {
-                    if (!$companion.HasExited) { $companion.Kill(); $companion.WaitForExit() }
-                    $companion.Dispose()
-                }
-            } finally {
-                if ($userCreated) { Remove-LocalUser -Name $user }
-                $password.Dispose()
+            if ($companion) {
+                if (!$companion.HasExited) { $companion.Kill(); $companion.WaitForExit() }
+                $companion.Dispose()
             }
         }
     }
@@ -237,11 +272,40 @@ function Invoke-LiveManualUpgrade {
         throw "A9 Manual: $failure; runtime stderr tail=[$tail]"
     }
 }
+function Assert-UpgradeImageBytes([string]$File,$Pin) {
+    $file = Resolve-FixtureFile $File "$Scenario pinned image"
+    $bytes = (Get-Item -LiteralPath $file).Length
+    if ($bytes -ne $Pin.size) { throw "$Scenario [$file] bytes=$bytes, expected $($Pin.size)." }
+    $digest = (Get-FileHash -LiteralPath $file).Hash
+    if ($digest -ine $Pin.sha256) { throw "$Scenario [$file] SHA-256 [$digest], expected [$($Pin.sha256)]." }
+}
 function Invoke-CoreUpgradeScenario {
     param([string]$PredecessorMsi,[string]$PredecessorSha256)
+    Set-FixtureStep 'prepare the 1.28.0 predecessor'
     . "$repo/agent/Test-MilepostMsi.ps1" -MsiPath $coreMsi
     if ($PredecessorMsi) {
         $n = Get-VerifiedPredecessor $PredecessorMsi $PredecessorSha256
+        if ($Scenario -eq 'Updater') {
+            $media = @(Get-FixtureMsiProperty $n MP_PACKAGE_PAYLOADS | ConvertFrom-Json)
+            $cabs = @($media | ForEach-Object { $_.filename })
+            if ($cabs.Count -eq 1 -and $cabs[0] -ceq 'milepost-execution.cab') {
+                Set-FixtureStep 'prepare existing RustDesk on the signed modular Lite computer'
+                $manifest = Get-Content -Raw "$repo/agent/signing/signing-manifest.json" | ConvertFrom-Json
+                $pin = $manifest.artifacts | Where-Object logicalName -eq 'rustdesk-bundled-installer'
+                $setup = & "$repo/agent/Test-RustDeskInstaller.ps1" -Path "$repo/agent/installer/rustdesk-setup.exe" -ExpectedSha256 $pin.pinnedSha256
+                $start = [Diagnostics.ProcessStartInfo]::new($setup.Path, '--silent-install')
+                $start.UseShellExecute = $false
+                $start.CreateNoWindow = $true
+                $process = [Diagnostics.Process]::Start($start)
+                try {
+                    if (!$process.WaitForExit(180000)) { throw 'A7 signed Lite: RustDesk pre-install was still running after 180s.' }
+                    if ($process.ExitCode) { throw "A7 signed Lite: RustDesk pre-install returned $($process.ExitCode), expected 0." }
+                } finally { $process.Dispose() }
+                Wait-Proof 'signed Lite baseline has the real RustDesk executable and running service' {
+                    [IO.File]::Exists($rdInstalled) -and (Get-Service RustDesk -ErrorAction SilentlyContinue | Where-Object Status -eq Running)
+                } 60 -Observation { "exe exists=$([IO.File]::Exists($rdInstalled)), service=[$(Get-Service RustDesk -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Status)]." }
+            }
+        }
     } else {
         $rebuilt = & "$PSScriptRoot/New-BundledPredecessor.ps1" -Directory "$root/N" -RustDesk "$repo/agent/installer/rustdesk-setup.exe" -ExecutionCache (Split-Path $executionSource) -CuaCache (Split-Path $cuaSource) -Lite:($Scenario -eq 'Lite')
         $n = Resolve-FixtureFile $rebuilt "$Scenario rebuilt predecessor"
@@ -252,12 +316,15 @@ function Invoke-CoreUpgradeScenario {
         }
     }
     $script:cleanupPackages = @((Get-FixtureMsiProperty $n ProductCode),(Get-FixtureMsiProperty $coreMsi ProductCode))
+    [IO.File]::WriteAllLines((Join-Path $root 'products.txt'), [string[]]$cleanupPackages)
     $msi = $n
     Set-Phase 'predecessor'
     Install-ProductFixture
     # Cleanup must use the registered code after an agent-owned or partially completed upgrade.
     $script:installed = $false
-    Wait-Proof "$Scenario N adopted both modules" { (Ready predecessor) -and @(Events predecessor | Where-Object kind -eq terminal_poll).Count }
+    Wait-Proof "$Scenario N adopted both modules and polled the terminal" { (Ready predecessor) -and @(Events predecessor | Where-Object kind -eq terminal_poll).Count } -Observation {
+        "modules ready=$(Ready predecessor), terminal polls=$(@(Events predecessor | Where-Object kind -eq terminal_poll).Count)."
+    }
     Same-File $executionStore $executionBundle
     Same-File $cuaStore $cuaBundle
     $before = @(Read-FixtureIdentity)
@@ -266,6 +333,7 @@ function Invoke-CoreUpgradeScenario {
     if ($Scenario -ceq 'Lite' -and (Test-Path "$install/rustdesk-setup.exe")) { throw 'A10: Lite unexpectedly contains RustDesk setup.' }
     Set-Phase 'upgrade'
     if ($Scenario -in 'Updater','BadSeal') {
+        Set-FixtureStep 'stage and publish the offered core directive'
         $delivery = Join-Path $root 'update.msi'
         Copy-Item -LiteralPath $coreMsi -Destination $delivery
         $delivery = Resolve-FixtureFile $delivery "$Scenario package delivery"
@@ -301,8 +369,11 @@ function Invoke-CoreUpgradeScenario {
             $afterFailure = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()/1000
             Wait-Proof 'A8 two subsequent healthy N heartbeats' { @(Events upgrade | Where-Object { $_.kind -ceq 'heartbeat' -and $_.version -ceq '1.28.0' -and $_.at -gt $afterFailure }).Count -ge 2 }
             $saved = Get-Content -Raw "$state/state.json" | ConvertFrom-Json
-            if ($saved.LastUpdateAttemptVersion -ceq $coreVersion -or (Get-Service EightWestAgent).Status -ne 'Running' -or
-                ((Get-Item $agentExe).VersionInfo.ProductVersion -split '\+')[0] -cne '1.28.0') { throw 'A8: installer launched or N lost health after refusal.' }
+            if ($saved.LastUpdateAttemptVersion -ceq $coreVersion) { throw "A8 BadSeal: refused version [$coreVersion] recorded as an install attempt." }
+            $status = (Get-Service EightWestAgent).Status
+            if ($status -ne 'Running') { throw "A8 BadSeal: service status [$status], expected Running." }
+            $version = ((Get-Item $agentExe).VersionInfo.ProductVersion -split '\+')[0]
+            if ($version -cne '1.28.0') { throw "A8 BadSeal: installed version [$version], expected 1.28.0." }
             return
         }
     } elseif ($Scenario -ceq 'Rollback') {
@@ -314,14 +385,17 @@ function Invoke-CoreUpgradeScenario {
         $rollback = Resolve-FixtureFile $rollback 'A11 forced rollback MSI'
         $null = Set-MpCoreSeal $rollback "$bin/EightWestAgent.exe" "$westy/WestyDesktop.exe"
         $log = Join-Path $root 'rollback.log'
-        $failed = Start-Process msiexec.exe -ArgumentList @('/i',('"'+$rollback+'"'),'/qn','/norestart','/li',('"'+$log+'"')) -WindowStyle Hidden -Wait -PassThru
-        if ($failed.ExitCode -ne 1603 -or !(Select-String $log -Pattern 'Action start .*ForceRollbackAfterRemove' -Quiet)) { throw "A11: expected post-removal failure 1603, observed $($failed.ExitCode)." }
+        Msi /i $rollback -LogPath $log -ExpectedExit 1603
+        if (!(Select-String -LiteralPath $log -Pattern '^Action start .*: ForceRollbackAfterRemove\.\s*$' -Quiet)) {
+            throw "A11 Rollback: installer exited 1603 but ForceRollbackAfterRemove start count=0. $(Get-ModuleMsiFailureExcerpt $log @($fixtureEnrollment))"
+        }
         Wait-Proof 'A11 restored N is heartbeating with both modules ready' { Ready upgrade '1.28.0' }
         foreach ($pair in @(@($executionBundle,$executionPin),@($cuaBundle,$cuaPin))) {
-            if ((Get-Item $pair[0]).Length -ne $pair[1].size -or (Get-FileHash $pair[0]).Hash -ine $pair[1].sha256) { throw 'A11: restored bundled image differs.' }
+            Assert-UpgradeImageBytes $pair[0] $pair[1]
         }
         Assert-FixtureIdentity $before
-        if ((Get-Service EightWestAgent).Status -ne 'Running') { throw 'A11: N lost identity or service.' }
+        $status = (Get-Service EightWestAgent).Status
+        if ($status -ne 'Running') { throw "A11 Rollback: restored N service status [$status], expected Running." }
         Test-InstalledRuntimes $executionStore $cuaStore
         return
     } elseif ($Scenario -ceq 'Manual') {
@@ -344,10 +418,13 @@ function Invoke-CoreUpgradeScenario {
     $serviceStatus = (Get-Service EightWestAgent).Status
     $enrolls = @(Events '' | Where-Object kind -eq enroll).Count
     $requests = @(Events '' | Where-Object kind -eq module).Count
-    if ($installedVersion -cne $coreVersion -or $serviceStatus -ne 'Running' -or $enrolls -ne 1 -or $requests) {
-        throw "${Scenario}: version=$installedVersion (expected $coreVersion), service=$serviceStatus (expected Running), enrollments=$enrolls (expected 1), module requests=$requests (expected 0)."
+    if ($installedVersion -cne $coreVersion) { throw "${Scenario}: installed version [$installedVersion], expected [$coreVersion]." }
+    if ($serviceStatus -ne 'Running') { throw "${Scenario}: service status [$serviceStatus], expected Running." }
+    if ($enrolls -ne 1) { throw "${Scenario}: enrollments=$enrolls, expected one." }
+    if ($requests) { throw "${Scenario}: module requests=$requests, expected zero." }
+    foreach ($file in $executionBundle,$cuaBundle) {
+        if (Test-Path -LiteralPath $file) { throw "$Scenario retained old bundled executable [$file]." }
     }
-    if ((Test-Path $executionBundle) -or (Test-Path $cuaBundle)) { throw "$Scenario retained an old bundled executable." }
     foreach ($path in 'Runtime/LICENSE','Runtime/NOTICE','Cua/CUA-LICENSE.txt','Cua/CUA-NOTICE.txt','rustdesk-setup.exe') {
         if (!(Test-Path -LiteralPath "$install/$path" -PathType Leaf)) { throw "$Scenario missing $path." }
     }
@@ -358,7 +435,9 @@ function Invoke-CoreUpgradeScenario {
     $index=0
     foreach ($pair in @(@($executionStore,$executionPin),@($cuaStore,$cuaPin))) {
         $file,$pin=$pair
-        if ((Get-ModuleFileIdentity $file) -ine $ids[$index] -or (Get-Item $file).Length -ne $pin.size -or (Get-FileHash $file).Hash -ine $pin.sha256) { throw "$Scenario $($pin.filename) identity, size or digest changed." }
+        $fileId = Get-ModuleFileIdentity $file
+        if ($fileId -ine $ids[$index]) { throw "$Scenario [$file] NTFS ID [$fileId], expected [$($ids[$index])]." }
+        Assert-UpgradeImageBytes $file $pin
         $acl=Get-Acl $file
         Write-Host "$Scenario $($pin.filename) owner=$($acl.Owner) SDDL=$($acl.Sddl) file-id=$($ids[$index])"
         $index++

@@ -111,6 +111,12 @@ jobs:
           wix extension add -g WixToolset.Util.wixext/5.0.2
           if ($LASTEXITCODE) { throw 'WiX extension installation failed.' }
           ./agent/installer/tests/Invoke-ModuleFetcherProductTest.ps1 -Scenario $env:CORE_SCENARIO
+      - name: Print failed core scenario evidence
+        if: failure()
+        shell: pwsh
+        env:
+          CORE_SCENARIO: ${{ matrix.scenario }}
+        run: ./agent/installer/tests/Show-ModuleScenarioEvidence.ps1 -Scenario $env:CORE_SCENARIO
   agent-windows:
     name: Windows agent build + assertion harness
     runs-on: windows-2022
@@ -366,3 +372,9 @@ jobs:
           wix extension add -g WixToolset.Util.wixext/5.0.2
           if ($LASTEXITCODE) { throw "WiX extension installation exited $LASTEXITCODE." }
           ./agent/installer/tests/Invoke-ModuleFetcherProductTest.ps1 -Scenario $env:UPGRADE_SCENARIO -PredecessorMsi $file -PredecessorSha256 $env:MSI_SHA256
+      - name: Print failed signed predecessor evidence
+        if: failure()
+        shell: pwsh
+        env:
+          UPGRADE_SCENARIO: ${{ matrix.scenario }}
+        run: ./agent/installer/tests/Show-ModuleScenarioEvidence.ps1 -Scenario $env:UPGRADE_SCENARIO

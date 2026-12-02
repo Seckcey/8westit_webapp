@@ -4,6 +4,15 @@ function Resolve-FixtureFile([string]$Path, [string]$Purpose) {
     (Get-Item -LiteralPath $Path -ErrorAction Stop).FullName
 }
 
+function Get-FixtureMsiProperty([string]$Path,[ValidateSet('ProductCode','ProductVersion','MP_PACKAGE_PAYLOADS')][string]$Name) {
+    $Path = Resolve-FixtureFile $Path "$Scenario MSI property $Name"
+    . "$PSScriptRoot/../../Test-MilepostMsi.ps1" -MsiPath $Path
+    $installer = New-Object -ComObject WindowsInstaller.Installer
+    $db = $installer.OpenDatabase($Path,0)
+    try { Get-MpMsiScalar $db "SELECT ``Value`` FROM ``Property`` WHERE ``Property``='$Name'" }
+    finally { foreach ($o in $db,$installer) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($o) } }
+}
+
 function Get-ModuleFileIdentity([string]$Path) {
     $result = (& fsutil file queryfileid $Path | Out-String).Trim()
     if ($LASTEXITCODE -ne 0 -or $result -notmatch '0x[0-9a-fA-F]+') {
@@ -140,6 +149,48 @@ function Assert-ModuleUninstallOrder([string]$LogPath, [string]$InstallDir) {
     }
 }
 
+function Protect-ModuleMsiLine([string]$Line, [string[]]$SensitiveValues) {
+    foreach ($value in $SensitiveValues) {
+        if ($value) { $Line = [regex]::Replace($Line, [regex]::Escape($value), '[redacted]', 'IgnoreCase') }
+    }
+    # Property dumps and custom-action data are never useful context for an exit code.
+    if ($Line -match '(?i)Property\([CS]\):|Command Line:|CustomActionData|ENROLLKEY|AUTH_TOKEN|AuthToken|Authorization:|Password' -or
+        ($Line -match 'PROPERTY CHANGE:' -and $Line -notmatch 'PROPERTY CHANGE: (?:Adding|Modifying) (?:_?MpModuleStorePath(?:_\d+)?|ReplacedInUseFiles|MsiSystemRebootPending) property\.')) {
+        return '[property or credential-bearing line withheld]'
+    }
+    # The loopback portal generates a 64-hex bearer even if the service failed before saving state.
+    $Line -replace '(?i)(?<![a-f0-9])[a-f0-9]{64}(?![a-f0-9])', '[redacted]'
+}
+
+function Get-ModuleMsiFailureExcerpt([string]$LogPath, [string[]]$SensitiveValues) {
+    if (![IO.File]::Exists($LogPath)) { return 'No private MSI log was created.' }
+    $failures = @(Select-String -LiteralPath $LogPath -Pattern '^Action ended .*?: [\w.]+\. Return value 3\.\s*$' -Context 4,2 | Select-Object -First 4)
+    if (!$failures.Count) { return 'MSI log has no action with Return value 3.' }
+    $excerpt = foreach ($failure in $failures) {
+        "MSI failure at line $($failure.LineNumber):"
+        foreach ($line in @($failure.Context.PreContext) + $failure.Line + @($failure.Context.PostContext)) {
+            Protect-ModuleMsiLine $line $SensitiveValues
+        }
+    }
+    $excerpt -join [Environment]::NewLine
+}
+
+function Invoke-FixtureMsiProcess([string[]]$Arguments, [string]$LogPath, [int[]]$ExpectedExit,
+                                  [string]$Operation, [string]$InstallDir, [string[]]$SensitiveValues) {
+    $argumentsWithLog = $Arguments + @('/l*v!', ('"{0}"' -f $LogPath))
+    $process = Start-Process (Join-Path $env:SystemRoot 'System32\msiexec.exe') -ArgumentList $argumentsWithLog -Wait -PassThru -WindowStyle Hidden
+    try { $code = $process.ExitCode } finally { $process.Dispose() }
+    if ($code -ne 0 -or $code -notin $ExpectedExit) {
+        $excerpt = Get-ModuleMsiFailureExcerpt $LogPath $SensitiveValues
+        $message = "$Operation returned $code, expected $($ExpectedExit -join ' or '). $excerpt"
+        if ($code -notin $ExpectedExit) {
+            Write-ModuleMsiEvidence $InstallDir $LogPath $SensitiveValues
+            throw $message
+        }
+        Write-Host $message
+    }
+}
+
 function Write-ModuleMsiEvidence([string]$InstallDir, [string]$LogPath, [string[]]$SensitiveValues = @()) {
     try {
         $tree = @(Get-ModuleFixtureTree $InstallDir)
@@ -163,10 +214,7 @@ function Write-ModuleMsiEvidence([string]$InstallDir, [string]$LogPath, [string[
                 $line -match '^MSI .*?: PROPERTY CHANGE: (?:Adding|Modifying) (?:_?MpModuleStorePath(?:_\d+)?|ReplacedInUseFiles|MsiSystemRebootPending) property\.' -or
                 $line -match '^MSI .*?: Executing op: (?:FileRemove|FolderRemove|SetTargetFolder)\(' -or
                 $line -match '^MSI .*?: (?:MainEngineThread is returning \d+|RESTART MANAGER: (?:Detected that application|Session (?:opened|closed)))') {
-                foreach ($value in $SensitiveValues) {
-                    if ($value) { $line = $line.Replace($value, '[redacted]') }
-                }
-                [Console]::Error.WriteLine($line)
+                [Console]::Error.WriteLine((Protect-ModuleMsiLine $line $SensitiveValues))
             }
         }
     } catch { [Console]::Error.WriteLine("Could not read the MSI evidence: $($_.Exception.Message)") }

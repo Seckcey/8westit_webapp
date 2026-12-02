@@ -207,16 +207,12 @@ function Invoke-MsiInstall {
         [switch]$RequireNoRestart
     )
     $Path = Resolve-FixtureFile $Path 'A12 install'
-    $arguments = '/i "' + $Path + '" /qn /norestart'
-    if (-not [string]::IsNullOrEmpty($EnrollKey)) { $arguments += ' ENROLLKEY=' + $EnrollKey }
-    if (-not [string]::IsNullOrEmpty($Portal)) { $arguments += ' PORTAL=' + $Portal }
-    if ($LogPath) { $arguments += ' /l*v! "' + $LogPath + '"' }
-    $process = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') `
-        -ArgumentList $arguments -Wait -PassThru -WindowStyle Hidden
+    $arguments = @('/i',('"{0}"' -f $Path),'/qn','/norestart')
+    if ($EnrollKey) { $arguments += 'ENROLLKEY=' + $EnrollKey }
+    if ($Portal) { $arguments += 'PORTAL=' + $Portal }
+    if (!$LogPath) { $LogPath = Join-Path $testRoot ("install-" + [guid]::NewGuid() + ".log") }
     $allowed = if ($RequireNoRestart) { @(0) } else { @(0, 3010) }
-    if ($process.ExitCode -notin $allowed) {
-        throw "A12: expected installer exit $($allowed -join ' or ') for [$Path]. Observed $($process.ExitCode)."
-    }
+    Invoke-FixtureMsiProcess $arguments $LogPath $allowed "A12 $(Get-Content -LiteralPath "$testRoot/mode") install [$Path]" $newInstallDir @($fakeEnrollKey,$fakeAuthToken)
     if ($RequireNoRestart) { Write-Host 'Major upgrade installer exit code 0 (no restart required).' }
 }
 
@@ -226,14 +222,15 @@ function Invoke-MsiInstallExpectingFailure {
         [Parameter(Mandatory)][string]$LogPath,
         [string[]]$SensitiveValues = @()
     )
-    # Status + error logging is sufficient to prove ordering and the expected
-    # 1603 without asking Windows Installer to emit verbose property/action data.
-    # Legacy 1.21.0 registry values can contain enrollment material, so /l*v is
-    # deliberately forbidden for this diagnostic proof.
+    # Include verbose diagnostics, but do not request the final property dump or action data
+    # for this separate legacy confidentiality proof. The raw-log secret check below still applies.
     $Path = Resolve-FixtureFile $Path 'A12 forced rollback'
-    $arguments = '/i "' + $Path + '" /qn /norestart /l!ie "' + $LogPath + '"'
+    $arguments = '/i "' + $Path + '" /qn /norestart /l!iev "' + $LogPath + '"'
     $process = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') `
         -ArgumentList $arguments -Wait -PassThru -WindowStyle Hidden
+    $phase = Get-Content -LiteralPath "$testRoot/mode"
+    $excerpt = Get-ModuleMsiFailureExcerpt $LogPath $SensitiveValues
+    Write-Host "A12 $phase forced rollback exit=$($process.ExitCode): $excerpt"
     if (-not (Test-Path -LiteralPath $LogPath -PathType Leaf)) {
         if ($process.ExitCode -ne 1603) {
             throw "Forced-rollback MSI returned $($process.ExitCode); expected transactional failure 1603."
@@ -293,18 +290,10 @@ function Invoke-MsiProductAction {
         [switch]$RequireNoRestart,
         [switch]$Cleanup
     )
-    $arguments = if ($Action -eq 'Repair') {
-        '/fvomus ' + $ProductCode + ' /qn /norestart'
-    } else {
-        '/x ' + $ProductCode + ' /qn /norestart'
-    }
-    if ($LogPath) { $arguments += ' /l*v! "' + $LogPath + '"' }
-    $process = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') `
-        -ArgumentList $arguments -Wait -PassThru -WindowStyle Hidden
+    $switch = if ($Action -eq 'Repair') { '/fvomus' } else { '/x' }
+    if (!$LogPath) { $LogPath = Join-Path $testRoot ("maintenance-" + [guid]::NewGuid() + ".log") }
     $allowed = if ($Cleanup) { @(0, 1605, 3010) } elseif ($RequireNoRestart) { @(0) } else { @(0, 3010) }
-    if ($process.ExitCode -notin $allowed) {
-        throw "Expected MSI $Action exit $($allowed -join ' or ') for $ProductCode. Observed $($process.ExitCode)."
-    }
+    Invoke-FixtureMsiProcess @($switch,$ProductCode,'/qn','/norestart') $LogPath $allowed "A12 $Action [$ProductCode]" $newInstallDir @($fakeEnrollKey,$fakeAuthToken)
 }
 
 function Invoke-WithModuleLeases([string[]]$Paths, [string]$HolderExe, [scriptblock]$Upgrade, [scriptblock]$Verify) {
@@ -479,35 +468,70 @@ function Remove-ExactOwnedTree {
     Remove-Item -LiteralPath $full -Recurse -Force
 }
 
+function Read-LegacyEvents([string]$Phase) {
+    Get-Content -LiteralPath "$testRoot/evidence/events.jsonl" -ErrorAction SilentlyContinue |
+        Where-Object { $_.TrimEnd().EndsWith('}') } | ForEach-Object { $_ | ConvertFrom-Json } |
+        Where-Object phase -ceq $Phase
+}
+function Format-LegacyEnrollments([object[]]$Records) {
+    $enrolls = @($Records | Where-Object kind -eq enroll)
+    $who = @($enrolls | ForEach-Object { "version=$($_.version) at=$($_.at) authenticated=$($_.authenticated)" })
+    "enrollments=$($enrolls.Count) [$($who -join ', ')]"
+}
+function Wait-LegacyPredecessor([string]$Phase,[string]$Version,[double]$Since) {
+    $deadline = [DateTime]::UtcNow.AddMinutes(3)
+    do {
+        $saved = $null
+        if ([IO.File]::Exists($statePath)) {
+            try { $saved = Read-AgentStateJson $statePath } catch { Write-Verbose 'Predecessor state is not readable yet.' }
+        }
+        $tokenMatches = $null -ne $saved -and $saved.PSObject.Properties['AuthToken'] -and $saved.AuthToken -ceq $fakeAuthToken
+        $uidMatches = $null -ne $saved -and $saved.PSObject.Properties['AgentUid'] -and $saved.AgentUid -ceq $fakeAgentUid
+        $records = @(Read-LegacyEvents $Phase)
+        # The portal records heartbeats only after validating its actual bearer.
+        $beats = @($records | Where-Object { $_.kind -ceq 'heartbeat' -and $_.version -ceq $Version -and $_.at -ge $Since })
+        if ($tokenMatches -and $uidMatches -and $beats.Count) {
+            Write-Host "A12 $Phase predecessor: persisted token and UID match, authenticated $Version heartbeat at=$($beats[-1].at); $(Format-LegacyEnrollments $records)."
+            return
+        }
+        Start-Sleep -Seconds 1
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw "A12 $Phase predecessor: persisted token matches=$tokenMatches, UID matches=$uidMatches, authenticated $Version heartbeats since $Since=$($beats.Count); $(Format-LegacyEnrollments $records)."
+}
+function Assert-NoLegacyBundles([string]$Phase) {
+    foreach ($name in 'Runtime/codex.exe','Cua/cua-driver.exe') {
+        $path = Join-Path $newInstallDir $name
+        if (Test-Path -LiteralPath $path) { throw "A12 $Phase bundled name [$path] exists; expected absent." }
+    }
+}
 function Assert-LegacyCoreFetch([string]$Phase) {
     $deadline = [DateTime]::UtcNow.AddMinutes(10)
     do {
-        $records = @(Get-Content -LiteralPath "$testRoot/evidence/events.jsonl" -ErrorAction SilentlyContinue |
-            Where-Object { $_.TrimEnd().EndsWith('}') } | ForEach-Object { $_ | ConvertFrom-Json } |
-            Where-Object phase -ceq $Phase)
+        $records = @(Read-LegacyEvents $Phase)
+        if (@($records | Where-Object kind -ceq enroll).Count) {
+            throw "A12 $Phase expected zero enrollment requests during upgrade; $(Format-LegacyEnrollments $records)."
+        }
         $beats = @($records | Where-Object { $_.kind -ceq 'heartbeat' -and $_.version -ceq $agentVersion })
         $complete = $true
-        foreach ($name in 'execution','computer_use') {
+        $observations = foreach ($name in 'execution','computer_use') {
             $request = @($records | Where-Object { $_.kind -ceq 'module' -and $_.name -ceq $name })
-            if (!$request.Count) { $complete = $false; continue }
+            if (!$request.Count) { $complete = $false; "$name requests=0"; continue }
             $before = @($beats | Where-Object { $_.at -le $request[0].at } | ForEach-Object { $_.modules } |
                 Where-Object { $_.name -ceq $name -and $_.state -in 'absent','pending','fetching','downloading','verifying' })
             $after = @($beats | Where-Object { $_.at -gt $request[0].at } | ForEach-Object { $_.modules } |
                 Where-Object { $_.name -ceq $name -and $_.state -ceq 'ready' -and $_.pct -eq 100 })
             if (!$before.Count -or !$after.Count) { $complete = $false }
+            "$name requests=$($request.Count) not-ready before=$($before.Count) ready after=$($after.Count)"
         }
         if ($complete) {
-            if (@($records | Where-Object kind -ceq enroll).Count -or
-                (Test-Path "$newInstallDir/Runtime/codex.exe") -or (Test-Path "$newInstallDir/Cua/cua-driver.exe")) {
-                throw "A12 $Phase lost enrollment or retained a bundled runtime name."
-            }
+            Assert-NoLegacyBundles $Phase
             Assert-OneAutomaticRunningService -ExpectedExe $newExe
             Write-Host "A12 $Phase passed: both not-ready reports, authenticated requests, ready reports and running service."
             return
         }
         Start-Sleep -Seconds 2
     } while ([DateTime]::UtcNow -lt $deadline)
-    throw "A12 $Phase failed to observe both non-ready reports, pinned downloads and final ready heartbeats."
+    throw "A12 $Phase timed out: $agentVersion heartbeats=$($beats.Count); $($observations -join ', '); $(Format-LegacyEnrollments $records)."
 }
 
 function Assert-EffectiveOutboundProgramBlock {
@@ -903,6 +927,10 @@ try {
     # Supply neither identity property on the x64 install. The production MSI
     # writes its defaults first; service startup must replace only those defaults
     # from legacy config.json. The loopback result is asserted before PASS.
+    # The x86 SCM fixture has no network code. Its pre-upgrade identity is the seeded state.
+    $x86Identity = Read-AgentStateJson $statePath
+    if ($x86Identity.AuthToken -cne $fakeAuthToken) { throw 'A12 x86 predecessor persisted token matches=False.' }
+    if ($x86Identity.AgentUid -cne $fakeAgentUid) { throw 'A12 x86 predecessor persisted device UID matches=False.' }
     [IO.File]::WriteAllText("$testRoot/mode",'x86-core')
     Invoke-MsiInstall -Path $cachedMsi
     $null = Wait-EightWestServiceRunning
@@ -1117,6 +1145,7 @@ try {
     foreach ($pair in $expectedCanonicalConfig) { $predecessorConfig[$pair[0]] = $pair[1] }
     Set-RegistryStrings -View ([Microsoft.Win32.RegistryView]::Registry64) -Values $predecessorConfig
     Assert-EffectiveOutboundProgramBlock -RuleName $firewallRuleName -Program $newExe
+    [IO.File]::WriteAllText("$testRoot/mode",'legacy-predecessor')
     Invoke-MsiInstall -Path $predecessorMsi -EnrollKey $fakeEnrollKey -Portal $fixturePortal
     $null = Wait-EightWestServiceRunning
     Assert-OneAutomaticRunningService -ExpectedExe $newExe
@@ -1145,11 +1174,10 @@ try {
         (Get-RegistryString -View ([Microsoft.Win32.RegistryView]::Registry64) -Name 'InstallCommitVersion') -cne '1.26.3') {
         throw 'Forced upgrade failure did not restore the 1.26.3 registration and commit marker.'
     }
-    if ((Test-Path -LiteralPath (Join-Path $newInstallDir 'Runtime\codex.exe')) -or (Test-Path -LiteralPath (Join-Path $newInstallDir 'Cua\cua-driver.exe'))) {
-        throw 'Forced rollback left the candidate execution runtime installed with the predecessor.'
-    }
+    Assert-NoLegacyBundles 'legacy rollback'
     Write-Host 'PASS: forced post-removal failure restored the installed 1.26.3 agent and 0.1.0 companion byte-for-byte.'
 
+    Wait-LegacyPredecessor 'legacy-predecessor' $predecessorAgentVersion ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()/1000)
     [IO.File]::WriteAllText("$testRoot/mode",'legacy-core')
     Invoke-MsiInstall -Path $cachedMsi
     $null = Wait-EightWestServiceRunning
@@ -1184,21 +1212,35 @@ try {
         }
     }
     $upgradedIdentity = Read-AgentStateJson -Path $statePath
-    if ($upgradedIdentity.AgentUid -cne $fakeAgentUid -or $upgradedIdentity.AuthToken -cne $fakeAuthToken -or
-        $upgradedIdentity.RustDeskRelayHost -cne 'relay.invalid' -or
-        $upgradedIdentity.RustDeskRelayKey -cne ('ci-' + 'public-key') -or 42 -notin @($upgradedIdentity.SeenJobIds)) {
-        throw 'The predecessor upgrade changed synthetic ProgramData identity.'
+    foreach ($field in 'AgentUid','AuthToken','RustDeskRelayHost','RustDeskRelayKey') {
+        if ($upgradedIdentity.$field -cne $state[$field]) { throw "A12 legacy-core preserved $field=False." }
     }
+    if (42 -notin @($upgradedIdentity.SeenJobIds)) { throw 'A12 legacy-core preserved seen-job 42=False.' }
     Write-Host "PASS: installed pinned-source 1.26.3/0.1.0 upgraded to $agentVersion/$currentCompanionVersion with one product/service and exact payload hashes."
     Write-Host 'PASS: executed predecessor upgrade preserved synthetic configuration and identity; unsigned CI rebuild only, not signed-artifact acceptance.'
 
-    if ((Test-Path "$newInstallDir/Runtime/codex.exe") -or (Test-Path "$newInstallDir/Cua/cua-driver.exe")) {
-        throw 'A12: a bundled runtime name survived the 1.26.3 upgrade.'
-    }
+    Assert-NoLegacyBundles 'legacy-core'
     Assert-LegacyCoreFetch 'legacy-core'
     Invoke-MsiProductAction -Action Uninstall -ProductCode $newProductCode -RequireNoRestart
     if (Test-Path $newInstallDir) { throw 'A12: core uninstall left the install tree.' }
 
+}
+catch {
+    $originalFailure = $_
+    try {
+        $phase = Get-Content -LiteralPath "$testRoot/mode"
+        Write-Host "A12 $phase failure: $($originalFailure.Exception.Message); $(Format-LegacyEnrollments @(Read-LegacyEvents $phase))."
+        $snapshot = Join-Path $testRoot 'agent-log.pending'
+        if ($fixtureProcess -and !$fixtureProcess.HasExited -and [IO.File]::Exists("$stateDir/agent.log")) {
+            Copy-Item -LiteralPath "$stateDir/agent.log" -Destination $snapshot -Force
+            $clean = (Invoke-RestMethod -Method Post -Uri "$fixturePortal/fixture/check-evidence" -Body '{}' -ContentType 'application/json').clean
+            if ($clean -and !(Select-String -LiteralPath $snapshot -SimpleMatch -Pattern $fakeEnrollKey,$fakeAuthToken -Quiet)) {
+                Select-String -LiteralPath $snapshot -Pattern 'enroll|rotat|renew|401|heartbeat' | Select-Object -Last 35 |
+                    ForEach-Object { Write-Host "A12 service | $($_.Line)" }
+            } else { Write-Host 'A12 service log withheld: fixture credential check failed.' }
+        }
+    } catch { Write-Warning "A12 diagnostics unavailable: $($_.Exception.Message)" }
+    throw $originalFailure
 }
 finally {
     if ($fixtureProcess -and !$fixtureProcess.HasExited) { $fixtureProcess.Kill(); $fixtureProcess.WaitForExit() }

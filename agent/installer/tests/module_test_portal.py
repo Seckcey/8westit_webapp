@@ -2,6 +2,7 @@
 import http.server
 import json
 import pathlib
+import re
 import secrets
 import socket
 import shutil
@@ -52,9 +53,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.reply(413, {})
         body = json.loads(self.rfile.read(size) or b"{}")
         path = urllib.parse.urlsplit(self.path).path
-        if path == "/fixture/check-evidence":
+        if path in ("/fixture/check-evidence", "/fixture/check-deadline"):
             # Report a boolean only. Do not let an accidental log entry become an artifact.
-            log = root / "agent-log.pending"
+            log = root / ("agent-log-deadline.pending" if path == "/fixture/check-deadline" else "agent-log.pending")
             if not log.is_file():
                 return self.reply(200, {"clean": False})
             data = log.read_bytes()
@@ -63,7 +64,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.reply(200, {"clean": clean})
         if path == "/api/enroll.php":
             enrollment = body.get("enrollment_key")
-            record("enroll")
+            version = body.get("agent_version")
+            record("enroll", version=version if isinstance(version, str) and re.fullmatch(r"[0-9]{1,8}(?:\.[0-9]{1,8}){2}", version) else "unreported",
+                   authenticated=self.authorized())
             return self.reply(200, {"ok": True, "token": bearer, "heartbeat_secs": 10})
         if not self.authorized():
             return self.reply(401, {})
