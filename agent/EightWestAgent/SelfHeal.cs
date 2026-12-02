@@ -15,7 +15,7 @@ namespace EightWest.Agent
     /// looping in its 6 h update backoff until a human restarted the service.)
     ///
     /// <see cref="CheckStaleBinary"/> compares the RUNNING assembly version (<see cref="Worker.Version"/>,
-    /// derived from the loaded assembly) against the ProductVersion of the on-disk service exe
+    /// derived from the loaded assembly) against the assembly version of the on-disk service exe
     /// (this process's ImagePath). When on-disk is strictly newer, it requests a one-shot SYSTEM
     /// service restart (net stop/start via a Scheduled Task, decoupled from this process) so SCM
     /// relaunches the new binary. A restart preserves identity/token (state.json) and the
@@ -89,10 +89,10 @@ namespace EightWest.Agent
                         finally { Interlocked.Exchange(ref restartPending, 0); }
                     });
             }
-            catch (Exception ex)
+            catch (Exception)
             {
                 // NEVER throw — self-heal is best-effort; the main loop must keep running.
-                Log.Warn("SelfHeal: " + ex.Message);
+                Log.Warn("Self-heal could not check the installed agent version.");
             }
         }
 
@@ -122,17 +122,12 @@ namespace EightWest.Agent
         }
 
         /// <summary>
-        /// The on-disk exe's version, from its ProductVersion (falling back to FileVersion),
-        /// numeric prefix only so a "1.1.9+&lt;gitsha&gt;" informational-version suffix compares
-        /// cleanly against the numeric running version.
+        /// Read the assembly metadata at the service path. Windows can return the running
+        /// image's cached version resource even after another executable replaces that file.
         /// </summary>
-        private static Version OnDiskVersion(string exePath)
+        internal static Version OnDiskVersion(string exePath)
         {
-            try
-            {
-                var fvi = FileVersionInfo.GetVersionInfo(exePath);
-                return ParseVersionPrefix(fvi.ProductVersion) ?? ParseVersionPrefix(fvi.FileVersion);
-            }
+            try { return AssemblyName.GetAssemblyName(exePath).Version; }
             catch { return null; }
         }
 

@@ -24,7 +24,7 @@ namespace EightWest.Agent
                 if (state.ActiveUpdateSession == null) state.ActiveUpdateSession = new UpdateSession(new Operations(cfg, state));
                 state.ActiveUpdateSession.Answer(Offer(directive, cfg), restartsHeld);
             }
-            catch (Exception ex) { Log.Warn("The agent could not read the update offer. " + ex.GetType().Name); }
+            catch { Log.Warn("The agent could not read the update offer."); }
         }
 
         internal static UpdateOffer Offer(Dictionary<string,object> directive, Config cfg)
@@ -64,12 +64,13 @@ namespace EightWest.Agent
 
             public void Maintain(string current)
             {
-                previousPending = Reconcile(state);
+                previousPending = Reconcile(state, DateTime.UtcNow);
                 var day = DateTime.UtcNow.Date;
                 if (day < nextSweep) return;
                 nextSweep = day.AddDays(1);
-                try { PackageCache.Daily(state, current); }
-                catch (Exception ex) { Log.Warn("The installer cache could not be checked. " + ex.GetType().Name); }
+                try { PackageCache.Daily(state, current, previousPending); }
+                catch (UpdateFailure failure) { Log.Warn(failure.Message); }
+                catch { Log.Warn("The installer cache could not be checked. The agent will retry at the next daily check."); }
             }
 
             public bool Allowed(UpdateOffer offer)
@@ -81,7 +82,7 @@ namespace EightWest.Agent
                     return false;
                 }
                 if (previousPending || state.ShouldSkipUpdateForBackoff(target, BackoffWindow)
-                    || state.ShouldSkipUpdateForVerifyBackoff(target, VerifyBackoffBase, BackoffWindow)) return false;
+                    || state.ShouldSkipUpdateForVerifyBackoff(VerifyBackoffBase, BackoffWindow)) return false;
                 try
                 {
                     if (offer.Invalid) throw new InvalidDataException();
@@ -93,7 +94,8 @@ namespace EightWest.Agent
                 catch (Exception)
                 {
                     state.ActiveModuleFetcher?.SetPending(Array.Empty<ModulePin>());
-                    state.RecordVerifyFailure(target);
+                    Log.Warn("The update offer has invalid package details.");
+                    state.RecordVerifyFailure();
                     return false;
                 }
             }
@@ -114,29 +116,24 @@ namespace EightWest.Agent
             public void Record(UpdateOffer offer, string directory)
             {
                 state.RecordUpdateAttempt(offer.Target, directory);
-                state.ResetVerifyFailure();
             }
             public bool RunTask(string msi)
             {
                 if (SystemTask.TryRegisterAndRun(SystemTask.Update, BuildUpgradeTaskXml(msi), out var error))
-                { Log.Info("The installer task started."); return true; }
-                Log.Warn("The installer task could not start. " + error);
-                // Keep a submitted or uncertain task's source. A known failure to register
-                // has no consumer. The recorded launch wait applies in both cases.
-                var info = SystemTask.Query(SystemTask.Update);
-                bool ours = info.Exists && !info.Running && MatchesTask(msi);
-                if (!info.Running && (!ours || info.LastRunUtc < AttemptTime(state)))
                 {
-                    return ours && !SystemTask.TryDelete(SystemTask.Update);
+                    state.ResetVerifyFailure();
+                    Log.Info("The installer task started.");
+                    return true;
                 }
-                return true;
+                Log.Warn("The installer task did not start. " + error);
+                return false;
             }
             public void CleanUnstarted(string directory)
             {
-                Delete(directory);
-                state.FinishUpdate(false);
+                try { Delete(directory); }
+                finally { state.FinishUpdate(false); }
             }
-            public void Failed(string target) => state.RecordVerifyFailure(target);
+            public void Failed() => state.RecordVerifyFailure();
             public void Delete(string directory) => PackageCache.DeleteAttempt(directory);
         }
 
@@ -146,51 +143,84 @@ namespace EightWest.Agent
             return SystemTask.Definition("msiexec.exe", "/i \"" + msi + "\" /qn /norestart");
         }
 
-        private static DateTime AttemptTime(AgentState state) => DateTime.ParseExact(state.LastUpdateAttemptAtUtc, "o",
-            CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
-
-        private static bool MatchesTask(string msi)
+        private static bool MatchesTask(string msi, string definition)
         {
             var xml = new XmlDocument { XmlResolver = null };
-            xml.LoadXml(SystemTask.ReadDefinition(SystemTask.Update));
-            var actions = xml.GetElementsByTagName("Actions", "http://schemas.microsoft.com/windows/2004/02/mit/task");
-            var exec = actions.Count == 1 && actions[0].ChildNodes.Count == 1 ? actions[0].FirstChild as XmlElement : null;
-            return exec?.LocalName == "Exec" && string.Equals(exec["Command"]?.InnerText,
+            xml.LoadXml(definition);
+            var ns = new XmlNamespaceManager(xml.NameTable);
+            ns.AddNamespace("t", "http://schemas.microsoft.com/windows/2004/02/mit/task");
+            var actions = xml.SelectNodes("/t:Task/t:Actions/*", ns);
+            var exec = actions.Count == 1 ? actions[0].SelectSingleNode("self::t:Exec", ns) : null;
+            return exec != null && string.Equals(exec.SelectSingleNode("t:Command", ns)?.InnerText,
                 Path.Combine(Environment.SystemDirectory, "msiexec.exe"), StringComparison.OrdinalIgnoreCase)
-                && exec["Arguments"]?.InnerText == "/i \"" + msi + "\" /qn /norestart";
+                && exec.SelectSingleNode("t:Arguments", ns)?.InnerText == "/i \"" + msi + "\" /qn /norestart";
         }
 
         internal static bool HasFinishedResult(TaskInfo info, bool matches, DateTime attempted) =>
-            matches && info.Exists && !info.Running && info.LastRunUtc >= attempted && info.LastResult != 0x41303;
+            matches && info.Exists && info.Idle && info.HasRunSince(attempted);
 
-        private static bool Reconcile(AgentState state)
+        internal static bool Reconcile(AgentState state, DateTime now, Func<string, TaskInfo> query = null,
+            Func<string, string, int, bool> write = null, Func<string, bool> deleteTask = null, Action<string> deleteMedia = null)
         {
-            var dir = state.LaunchedUpdateDirectory;
+            var dir = state?.LaunchedUpdateDirectory;
             if (string.IsNullOrEmpty(dir)) return false;
-            var msi = Path.Combine(dir, "download.msi");
-            PackageCache.RequireMediaPath(msi);
-            var info = SystemTask.Query(SystemTask.Update);
-            if (info.Running) return true;
-            var target = state.LastUpdateAttemptVersion;
-            var when = AttemptTime(state);
-            var receipt = CompanionUpdateResult.ReadLatest(target, state.LastUpdateAttemptAtUtc);
-            var ours = info.Exists && MatchesTask(msi);
-            if (HasFinishedResult(info, ours, when))
+            try
             {
-                if (!CompanionUpdateResult.Write(target, state.LastUpdateAttemptAtUtc, info.LastResult)) return true;
-                receipt = CompanionUpdateResult.Parse(info.LastResult.ToString(CultureInfo.InvariantCulture));
-                if (!SystemTask.TryDelete(SystemTask.Update)) return true;
+                string target = state.LastUpdateAttemptVersion, stamp = state.LastUpdateAttemptAtUtc;
+                var msi = Path.Combine(dir, "download.msi");
+                PackageCache.RequireMediaPath(msi);
+                if (!Version.TryParse(target, out var version) || !DateTime.TryParseExact(stamp, "o",
+                    CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var when) || when.Kind != DateTimeKind.Utc || when > now)
+                    throw new InvalidDataException();
+                bool withinDay = now - when < TimeSpan.FromDays(1);
+                TaskInfo task;
+                try { task = (query ?? SystemTask.Query)(SystemTask.Update); }
+                catch
+                {
+                    if (withinDay) return true;
+                    Log.Warn("Task Scheduler could not report the installer result within 24 hours.");
+                    state.ClearUnusableUpdate();
+                    return false;
+                }
+                bool ours = task.Exists && MatchesTask(msi, task.Definition);
+                if (ours && (task.State == SchedulerState.Queued || task.State == SchedulerState.Running))
+                {
+                    if (withinDay) return true;
+                    Log.Warn("The installer task has no result after 24 hours.");
+                }
+                if (!HasFinishedResult(task, ours, when))
+                {
+                    Log.Warn("The update record has no matching finished installer. Clearing the record.");
+                    state.ClearUnusableUpdate();
+                    return false;
+                }
+                int code = task.LastResult;
+                try
+                {
+                    if (!(write ?? CompanionUpdateResult.Write)(target, stamp, code))
+                        Log.Info("The installer receipt already exists or could not be saved. Installer exit code " + code + ".");
+                }
+                catch { Log.Warn("The installer receipt could not be saved. Installer exit code " + code + "."); }
+                bool promoted = Version.Parse(Worker.Version) >= version;
+                try { state.FinishUpdate(promoted); }
+                catch
+                {
+                    Log.Warn("The installer outcome could not be saved. The agent will check the finished task again.");
+                    return false;
+                }
+                state.ResetVerifyFailure();
+                if (!promoted && code != 0 && code != 3010)
+                {
+                    try { (deleteMedia ?? PackageCache.DeleteAttempt)(dir); }
+                    catch { Log.Warn("The failed installer files could not be removed. The cache will be checked again."); }
+                }
+                if (!(deleteTask ?? SystemTask.TryDelete)(SystemTask.Update)) Log.Warn("The finished installer task could not be removed.");
             }
-            if (receipt.Code.HasValue && Version.TryParse(target, out var version) && Version.Parse(Worker.Version) >= version)
-                state.FinishUpdate(true);
-            else if (receipt.State == CompanionUpdateResult.Status.Failed)
+            catch
             {
-                PackageCache.DeleteAttempt(dir);
-                state.FinishUpdate(false);
+                Log.Warn("The installer record could not be read or finished. Clearing it without removing any package files.");
+                state.ClearUnusableUpdate();
             }
-            else if (DateTime.UtcNow - when >= TimeSpan.FromDays(1))
-                state.FinishUpdate(false); // The daily sweep still preserves the installed source.
-            // An idle task cannot consume another package. The launch wait still belongs to its target.
             return false;
         }
 

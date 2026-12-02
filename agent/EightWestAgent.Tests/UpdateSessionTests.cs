@@ -19,6 +19,7 @@ namespace EightWest.Agent.Tests
             internal int Downloads;
             public void Maintain(string current) { }
             internal Func<UpdateOffer, bool> MayPrepare = o => true;
+            internal Action OnFailure;
             internal bool LocalEnabled = true;
             public bool Enabled() => LocalEnabled;
             public bool Allowed(UpdateOffer o) => MayPrepare(o);
@@ -48,7 +49,7 @@ namespace EightWest.Agent.Tests
             public void Record(UpdateOffer o, string d) { Events.Add(Locked ? "record" : "unlocked"); }
             public bool RunTask(string m) { Events.Add(Locked ? "run" : "unlocked"); return !RefuseTask; }
             public void CleanUnstarted(string path) { Events.Add(Locked ? "delete while held" : "remove unstarted " + path); }
-            public void Failed(string target) { Events.Add("failed"); }
+            public void Failed() { Events.Add("failed"); OnFailure?.Invoke(); }
             public void Delete(string d) { Events.Add("delete " + d); }
         }
 
@@ -65,7 +66,7 @@ namespace EightWest.Agent.Tests
                 refused.Release.Set();
                 refusedSession.Answer(offer, false);
                 check(SpinWait.SpinUntil(() => refusedSession.Quiet, 5000) && refused.Events.SequenceEqual(new[] {
-                    "gate", "verify", "record", "run", "leave", "remove unstarted attempt" }), "H2 known task refusal releases media before cleanup and retains the launch attempt");
+                    "gate", "verify", "record", "run", "leave", "failed", "remove unstarted attempt" }), "H2 task refusal releases media, backs off and cleans the attempt");
             }
             finally { refusedSession.Stop(); }
             foreach (var scenario in new[] { "repeat during verify", "withdraw at launch check", "new signer list during verify" })
@@ -94,8 +95,8 @@ namespace EightWest.Agent.Tests
                     bool quiet = SpinWait.SpinUntil(() => session.Quiet, 1500);
                     session.Stop();
                     if (scenario == "new signer list during verify")
-                        check(quiet && fake.Events.Count(x => x == "verify") == 2 && !fake.Events.Contains("record")
-                            && !fake.Events.Contains("run") && fake.Events.Contains("delete attempt"), "H2 " + scenario);
+                        check(quiet && fake.Events.Count(x => x == "verify") == 1 && !fake.Events.Contains("record")
+                            && !fake.Events.Contains("run") && fake.Events.Contains("failed") && fake.Events.Contains("delete attempt"), "H2 " + scenario);
                     else check(scenario == "repeat during verify"
                         ? quiet && fake.Events.Contains("run") && fake.Downloads == 1
                         : !fake.Events.Contains("record") && !fake.Events.Contains("run") && fake.Events.Contains("delete attempt"), "H2 " + scenario);
@@ -150,11 +151,46 @@ namespace EightWest.Agent.Tests
                         if (scenario == "expired") { clock = clock.AddDays(1); session.Answer(offer, false); }
                     }
                     Idle();
-                    check(fake.Events.Contains("delete attempt") && fake.Events.Contains("failed") && !fake.Events.Contains("run")
-                        && fake.Downloads == 1, "H2 " + scenario + " cleans and backs off");
+                    check(fake.Events.Contains("delete attempt") && fake.Events.Count(e => e == "failed") == (scenario == "stop" ? 0 : 1)
+                        && !fake.Events.Contains("run") && fake.Downloads == 1, "H2 " + scenario + " cleans and records the expected failures");
                 }
                 finally { fake.Release.Set(); session.Stop(); }
             }
+            var retry = new AgentState();
+            var policy = new Updater.Operations(cfg, retry);
+            var alternating = new Fake { Fail = true, MayPrepare = policy.Allowed, OnFailure = policy.Failed };
+            var alternatingSession = new UpdateSession(alternating);
+            try
+            {
+                alternating.Release.Set();
+                var next = ModuleTests.CoreDirective(ModulePins.Current);
+                var versions = (Dictionary<string,object>)((Dictionary<string,object>)next["package"])["versions"];
+                var later = Version.Parse(offer.Target);
+                var other = new Version(later.Major, later.Minor, 1).ToString();
+                next["target_version"] = versions["agent"] = other;
+                versions["msi"] = other + ".0";
+                foreach (var item in new[] { directive, next, directive, next })
+                {
+                    alternatingSession.Answer(Updater.Offer(item, cfg), false);
+                    if (!SpinWait.SpinUntil(() => alternatingSession.Quiet, 5000)) throw new TimeoutException("Alternating offers");
+                }
+                check(alternating.Downloads == 1 && AgentState.Load().VerifyFailCount == 1,
+                    "H2 alternating A, B, A, B downloads only once during the persisted retry window");
+            }
+            finally { alternatingSession.Stop(); }
+
+            var statePath = Path.Combine(AgentState.StorageDirectoryOverrideForTests, "state.json");
+            File.WriteAllText(statePath, new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(
+                new { LastVerifyFailVersion = offer.Target, LastVerifyFailAtUtc = DateTime.UtcNow.ToString("o"), VerifyFailCount = 2 }));
+            var migrated = AgentState.Load();
+            check(migrated.VerifyFailCount == 2 && migrated.ShouldSkipUpdateForVerifyBackoff(TimeSpan.FromMinutes(5), TimeSpan.FromHours(6)),
+                "H2 the last count and time from a version-keyed state file still apply");
+            migrated.RecordVerifyFailure();
+            check(AgentState.Load().VerifyFailCount == 3 && !File.ReadAllText(statePath).Contains("LastVerifyFailVersion"),
+                "H2 the next failed preparation extends the saved wait without a target field");
+            migrated.LastVerifyFailAtUtc = DateTime.UtcNow.AddDays(2).ToString("o");
+            check(!migrated.ShouldSkipUpdateForVerifyBackoff(TimeSpan.FromMinutes(5), TimeSpan.FromHours(6)),
+                "H2 a future failure timestamp cannot park every target after a clock correction");
         }
     }
 }

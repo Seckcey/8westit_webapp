@@ -100,17 +100,18 @@ namespace EightWest.Agent
             }
         }
 
-        internal static void Daily(AgentState state, string current)
+        internal static void Daily(AgentState state, string current, bool awaitingInstaller)
         {
+            RemoveFinishedTask(SystemTask.Heal);
+            RemoveFinishedTask(SystemTask.Update);
             var now = DateTime.UtcNow;
             string source = InstallSource();
             if (source == null) return;
             if (Directory.Exists(WindowsPackageUpdate.CacheRoot))
             {
                 WindowsPackageUpdate.CheckCache();
-                var task = SystemTask.Query(SystemTask.Update);
                 Sweep(WindowsPackageUpdate.CacheRoot, source, state.RepairSourceDirectory, current,
-                    state.LaunchedUpdateDirectory, task.Running, now);
+                    state.LaunchedUpdateDirectory, awaitingInstaller, now);
             }
             var common = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
             var vendor = Path.Combine(common, "8WestIT");
@@ -122,23 +123,43 @@ namespace EightWest.Agent
                 foreach (var path in new[] { vendor, agent, old }) WindowsPackageUpdate.CheckDirectory(path, false);
                 SweepOldFiles(old, now);
             }
-            foreach (var name in new[] { SystemTask.Update, SystemTask.Heal })
-            {
-                var task = SystemTask.Query(name);
-                if (!task.Exists || task.Running || task.LastRunUtc.Year < 2000) continue;
-                if (IsOldTask(SystemTask.ReadDefinition(name))) SystemTask.TryDelete(name);
-            }
         }
 
-        internal static bool IsOldTask(string definition)
+        internal static void RemoveFinishedTask(string name, Func<string, TaskInfo> query = null, Func<string, bool> remove = null)
+        {
+            try
+            {
+                var task = (query ?? SystemTask.Query)(name);
+                if (!task.Exists || !task.Idle || task.LastRunUtc.Year < 2000 || task.LastResult == 0x41303) return;
+                if (IsOldTask(task.Definition) || (name == SystemTask.Heal && IsSelfHeal(task.Definition)))
+                    (remove ?? SystemTask.TryDelete)(name);
+            }
+            catch { Log.Warn("Task Scheduler could not check the finished service task."); }
+        }
+
+        private static XmlNodeList Actions(string definition)
         {
             var xml = new XmlDocument { XmlResolver = null };
             xml.LoadXml(definition);
             var ns = new XmlNamespaceManager(xml.NameTable);
             ns.AddNamespace("t", "http://schemas.microsoft.com/windows/2004/02/mit/task");
-            var actions = xml.SelectNodes("/t:Task/t:Actions/*", ns);
-            var command = actions.Count == 1 && actions[0].LocalName == "Exec" ? actions[0].SelectSingleNode("t:Command", ns)?.InnerText : null;
+            return xml.SelectNodes("/t:Task/t:Actions/*", ns);
+        }
+
+        internal static bool IsOldTask(string definition)
+        {
+            var actions = Actions(definition);
+            var command = actions.Count == 1 && actions[0].LocalName == "Exec" ? actions[0]["Command"]?.InnerText : null;
             return string.Equals(Path.GetFileName(command), "cmd.exe", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool IsSelfHeal(string definition)
+        {
+            var actions = Actions(definition);
+            bool Matches(XmlNode action, string argument) => action.LocalName == "Exec" &&
+                string.Equals(action["Command"]?.InnerText, Path.Combine(Environment.SystemDirectory, "net.exe"), StringComparison.OrdinalIgnoreCase) &&
+                action["Arguments"]?.InnerText == argument + " " + Program.ServiceName;
+            return actions.Count == 2 && Matches(actions[0], "stop") && Matches(actions[1], "start");
         }
 
         // Multiple products or a source we cannot resolve leave the whole cache intact.

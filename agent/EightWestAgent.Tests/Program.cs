@@ -283,6 +283,8 @@ namespace EightWest.Agent.Tests
             {
                 if (args.Length == 2 && args[0] == "--lan-prompt-handles-child")
                     return LanDeployLowTests.PromptChild(args[1]);
+                if (args.Length == 1 && args[0] == "--replaced-service-image")
+                    return UpdateRecoveryTests.ReplacedImageChild();
                 if (args.Length == 1 && args[0] == "--crash-selftest-run")
                     throw new InvalidOperationException("crash guard self-test (inside the run)");
                 if (args.Length > 0 && args[0] == "signer-check")
@@ -290,8 +292,8 @@ namespace EightWest.Agent.Tests
                     if (args.Length != 2) return 2;
                     Log.SinkForTests = (level, message) => Console.Error.WriteLine(message);
                     try { Console.WriteLine(PackageSignerPolicy.VerifyFile(args[1], Array.Empty<string>())); return 0; }
-                    catch (InvalidDataException ex) { Console.Error.WriteLine(ex.Message); return 1; }
-                    catch (Exception ex) { Console.Error.WriteLine("Signer check failed. " + ex.GetType().Name); return 1; }
+                    catch (UpdateFailure ex) { Console.Error.WriteLine(ex.Message); return 1; }
+                    catch { Console.Error.WriteLine("Windows could not read the file or its signature."); return 1; }
                 }
                 return RunAll(args);
             }
@@ -316,6 +318,7 @@ namespace EightWest.Agent.Tests
                 {
                     SignerTests.Run(Assert);
                     UpdateSessionTests.Run(Assert);
+                    UpdateRecoveryTests.Run(Assert);
                     CacheAndRetryTests.Run(Assert);
                     if (args.Length != 0) UpdateTaskTests.Run(Assert);
                 }
@@ -884,19 +887,17 @@ namespace EightWest.Agent.Tests
             Assert(!backoff.ShouldSkipUpdateForBackoff("1.7.0", TimeSpan.FromHours(6)),
                 "an unparseable attempt timestamp does not block (fail open to retry)");
 
-            var verify = new AgentState { LastVerifyFailVersion = "1.7.0", VerifyFailCount = 1, LastVerifyFailAtUtc = DateTime.UtcNow.ToString("o") };
-            Assert(verify.ShouldSkipUpdateForVerifyBackoff("1.7.0", TimeSpan.FromMinutes(5), TimeSpan.FromHours(6)),
-                "a fresh verify failure suppresses the same target (base window)");
-            Assert(!verify.ShouldSkipUpdateForVerifyBackoff("1.7.1", TimeSpan.FromMinutes(5), TimeSpan.FromHours(6)),
-                "a different target still gets a free try despite a prior failure");
+            var verify = new AgentState { VerifyFailCount = 1, LastVerifyFailAtUtc = DateTime.UtcNow.ToString("o") };
+            Assert(verify.ShouldSkipUpdateForVerifyBackoff(TimeSpan.FromMinutes(5), TimeSpan.FromHours(6)),
+                "a fresh verify failure suppresses every target for the base window");
             verify.LastVerifyFailAtUtc = DateTime.UtcNow.AddMinutes(-6).ToString("o");
-            Assert(!verify.ShouldSkipUpdateForVerifyBackoff("1.7.0", TimeSpan.FromMinutes(5), TimeSpan.FromHours(6)),
+            Assert(!verify.ShouldSkipUpdateForVerifyBackoff(TimeSpan.FromMinutes(5), TimeSpan.FromHours(6)),
                 "after the base window with one failure the target retries");
             verify.VerifyFailCount = 3;
             verify.LastVerifyFailAtUtc = DateTime.UtcNow.AddMinutes(-6).ToString("o");
-            Assert(verify.ShouldSkipUpdateForVerifyBackoff("1.7.0", TimeSpan.FromMinutes(5), TimeSpan.FromHours(6)),
+            Assert(verify.ShouldSkipUpdateForVerifyBackoff(TimeSpan.FromMinutes(5), TimeSpan.FromHours(6)),
                 "the window ESCALATES with consecutive failures (3 fails still suppresses at 6 min)");
-            Assert(!new AgentState().ShouldSkipUpdateForVerifyBackoff("1.7.0", TimeSpan.FromMinutes(5), TimeSpan.FromHours(6)),
+            Assert(!new AgentState().ShouldSkipUpdateForVerifyBackoff(TimeSpan.FromMinutes(5), TimeSpan.FromHours(6)),
                 "no prior verify failure means no suppression");
 
             Console.WriteLine("== Self-heal marker (at-most-once restart per on-disk version) ==");

@@ -128,14 +128,9 @@ namespace EightWest.Agent
         internal UpdateSession ActiveUpdateSession { get; set; }
 
         /// <summary>
-        /// Download/verification-failure backoff (distinct from a launched-attempt backoff).
-        /// A SHA-256 mismatch or truncated download does NOT mean the target build is bad —
-        /// it can be a transient bad byte, an intercepting proxy/AV, or a corrupt template.
-        /// We back off the SAME target on a SHORT escalating window (see ShouldSkipUpdateForVerifyBackoff)
-        /// keyed on consecutive failures, so a persistent mismatch can never re-download the
-        /// full MSI every heartbeat, while a one-off bad byte still retries quickly.
+        /// Consecutive failed preparations share a retry window across all offered versions.
+        /// Older state files already contain the count and timestamp.
         /// </summary>
-        public string LastVerifyFailVersion { get; set; } = "";
         public string LastVerifyFailAtUtc { get; set; } = "";
         public int VerifyFailCount { get; set; } = 0;
 
@@ -720,6 +715,16 @@ namespace EightWest.Agent
             }
         }
 
+        internal void ClearUnusableUpdate()
+        {
+            lock (FileGate)
+            {
+                LaunchedUpdateDirectory = "";
+                try { Save(); }
+                catch { Log.Warn("The cleared installer record could not be saved."); }
+            }
+        }
+
         /// <summary>
         /// True when the SAME target version was last attempted within
         /// <paramref name="window"/> — used to skip retrying a failing update too soon.
@@ -734,40 +739,32 @@ namespace EightWest.Agent
                 if (!DateTime.TryParse(LastUpdateAttemptAtUtc, null,
                         System.Globalization.DateTimeStyles.RoundtripKind, out var t))
                     return false;
-                return (DateTime.UtcNow - t) < window;
+                var age = DateTime.UtcNow - t.ToUniversalTime();
+                return age >= TimeSpan.Zero && age < window;
             }
         }
 
         /// <summary>
-        /// Record a download/verification FAILURE for <paramref name="version"/> (SHA-256
-        /// mismatch or truncated download). Increments the consecutive-failure counter when
-        /// the target is unchanged, else resets it to 1. Persists. This is what bounds the
-        /// "re-download every 60s forever" loop on a persistent mismatch.
+        /// Extend the wait after an offer ends before its installer starts.
         /// </summary>
-        public void RecordVerifyFailure(string version)
+        public void RecordVerifyFailure()
         {
             lock (_updateLock)
             {
-                if (string.Equals(LastVerifyFailVersion, version, StringComparison.OrdinalIgnoreCase))
-                    VerifyFailCount = VerifyFailCount < int.MaxValue ? VerifyFailCount + 1 : VerifyFailCount;
-                else
-                    VerifyFailCount = 1;
-                LastVerifyFailVersion = version ?? "";
+                if (VerifyFailCount < int.MaxValue) VerifyFailCount++;
                 LastVerifyFailAtUtc = DateTime.UtcNow.ToString("o");
             }
             SafeSave();
         }
 
         /// <summary>
-        /// Reset the verification-failure backoff (e.g. once a download verifies cleanly), so a
-        /// later transient failure starts a fresh quick-retry cycle.
+        /// A confirmed installer start ends the run of failed preparations.
         /// </summary>
         public void ResetVerifyFailure()
         {
             lock (_updateLock)
             {
-                if (VerifyFailCount == 0 && LastVerifyFailVersion.Length == 0) return;
-                LastVerifyFailVersion = "";
+                if (VerifyFailCount == 0) return;
                 LastVerifyFailAtUtc = "";
                 VerifyFailCount = 0;
             }
@@ -775,19 +772,13 @@ namespace EightWest.Agent
         }
 
         /// <summary>
-        /// True when the SAME target recently FAILED verification and we are still inside its
-        /// escalating backoff window. The window grows with the consecutive-failure count
-        /// (capped) so a one-off bad byte retries within ~<paramref name="baseWindow"/> while a
-        /// persistent mismatch quickly backs off to <paramref name="maxWindow"/> — never a
-        /// per-heartbeat re-download. A different target → false (fresh target gets a free try).
+        /// Wait longer for each consecutive failure, up to the maximum.
         /// </summary>
-        public bool ShouldSkipUpdateForVerifyBackoff(string target, TimeSpan baseWindow, TimeSpan maxWindow)
+        public bool ShouldSkipUpdateForVerifyBackoff(TimeSpan baseWindow, TimeSpan maxWindow)
         {
             lock (_updateLock)
             {
                 if (VerifyFailCount <= 0) return false;
-                if (!string.Equals(LastVerifyFailVersion, target, StringComparison.OrdinalIgnoreCase))
-                    return false;
                 if (!DateTime.TryParse(LastVerifyFailAtUtc, null,
                         System.Globalization.DateTimeStyles.RoundtripKind, out var t))
                     return false;
@@ -796,7 +787,8 @@ namespace EightWest.Agent
                 double mult = Math.Pow(2, Math.Min(VerifyFailCount - 1, 10));
                 var ticks = (long)Math.Min(baseWindow.Ticks * mult, (double)maxWindow.Ticks);
                 var window = TimeSpan.FromTicks(ticks);
-                return (DateTime.UtcNow - t) < window;
+                var age = DateTime.UtcNow - t.ToUniversalTime();
+                return age >= TimeSpan.Zero && age < window;
             }
         }
 

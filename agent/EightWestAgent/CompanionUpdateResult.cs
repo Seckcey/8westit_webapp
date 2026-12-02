@@ -40,7 +40,6 @@ namespace EightWest.Agent
         }
         internal static bool Write(string target, string attemptedAt, int code)
         {
-            string pending = null;
             try
             {
                 var name = Name(target, attemptedAt);
@@ -49,8 +48,17 @@ namespace EightWest.Agent
                 if (string.IsNullOrEmpty(common) || HasReparseAncestor(common)) return false;
                 foreach (var directory in new[] { Path.Combine(common, "8WestIT"), Path.Combine(common, "8WestIT", "Agent"), Root })
                     if (!CreateOrVerify(directory)) return false;
-                var path = Path.Combine(Root, name);
-                if (File.Exists(path)) return ReadLatest(target, attemptedAt).Code == code;
+                return WriteOnce(Path.Combine(Root, name), code, TrustedFile);
+            }
+            catch { return false; }
+        }
+
+        internal static bool WriteOnce(string path, int code, Func<string, bool> trustedFile)
+        {
+            string pending = null;
+            try
+            {
+                if (File.Exists(path)) return false;
                 pending = path + "." + Guid.NewGuid().ToString("N") + ".pending";
                 using (var stream = new FileStream(pending, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 {
@@ -58,7 +66,7 @@ namespace EightWest.Agent
                     stream.Write(bytes, 0, bytes.Length);
                     stream.Flush(true);
                 }
-                if (!TrustedFile(pending)) return false;
+                if (!trustedFile(pending)) return false;
                 File.Move(pending, path);
                 return true;
             }

@@ -13,12 +13,12 @@ namespace EightWest.Agent.Tests
             check(SystemTask.KnownName("EightWestAgentUpdate") && SystemTask.KnownName("EightWestAgentSelfHeal")
                 && !SystemTask.KnownName(null) && !SystemTask.KnownName("other") && !SystemTask.KnownName(@"\EightWestAgentUpdate"), "H3 only the two task names");
             var when = DateTime.UtcNow;
-            var info = new TaskInfo { Exists = true, LastRunUtc = when, LastResult = 1603 };
+            var info = new TaskInfo { Exists = true, State = SchedulerState.Ready, LastRunUtc = when, LastResult = 1603 };
             check(Updater.HasFinishedResult(info, true, when) && !Updater.HasFinishedResult(info, false, when)
                 && !Updater.HasFinishedResult(info, true, when.AddTicks(1)), "H3 receipt needs the matching definition and a fresh run");
-            info.Running = true;
+            info.State = SchedulerState.Running;
             check(!Updater.HasFinishedResult(info, true, when), "H3 running task has no exit receipt");
-            info.Running = false; info.LastResult = 0x41303;
+            info.State = SchedulerState.Ready; info.LastResult = 0x41303;
             check(!Updater.HasFinishedResult(info, true, when), "H3 never-run task has no exit receipt");
             foreach (bool update in new[] { true, false })
             {

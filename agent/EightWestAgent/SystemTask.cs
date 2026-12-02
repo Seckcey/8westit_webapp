@@ -8,11 +8,17 @@ using System.Threading;
 
 namespace EightWest.Agent
 {
+    internal enum SchedulerState { Unknown, Disabled, Queued, Ready, Running }
+
     internal sealed class TaskInfo
     {
-        internal bool Exists, Running;
+        internal bool Exists;
+        internal SchedulerState State;
+        internal string Definition;
         internal int LastResult;
         internal DateTime LastRunUtc;
+        internal bool Idle => State == SchedulerState.Disabled || State == SchedulerState.Ready;
+        internal bool HasRunSince(DateTime when) => LastRunUtc >= when && LastResult != 0x41303;
     }
 
     internal static class SystemTask
@@ -74,11 +80,24 @@ namespace EightWest.Agent
             catch (Exception ex) when (ex.GetBaseException().HResult == unchecked((int)0x80070002)) { return null; }
         }
 
-        // Queued tasks can still consume their media. Treat an unknown state as busy too.
+        private static SchedulerState State(object task) => (SchedulerState)(int)Get(task, "State");
+
         private static bool Busy(object task)
         {
-            int state = (int)Get(task, "State");
-            return state != 1 && state != 3;
+            var state = State(task);
+            return state != SchedulerState.Disabled && state != SchedulerState.Ready;
+        }
+
+        private static TaskInfo Read(object task, bool includeHistory = false)
+        {
+            var info = new TaskInfo { Exists = true, State = State(task) };
+            if (includeHistory || info.Idle)
+            {
+                info.LastRunUtc = ((DateTime)Get(task, "LastRunTime")).ToUniversalTime();
+                info.LastResult = (int)Get(task, "LastTaskResult");
+                if (info.Idle) info.State = State(task);
+            }
+            return info;
         }
 
         internal static TaskInfo Query(string name) => InFolder<TaskInfo>(name, folder =>
@@ -87,9 +106,9 @@ namespace EightWest.Agent
             try
             {
                 if (task == null) return new TaskInfo();
-                DateTime lastRun = (DateTime)Get(task, "LastRunTime");
-                return new TaskInfo { Exists = true, Running = Busy(task), LastResult = (int)Get(task, "LastTaskResult"),
-                    LastRunUtc = lastRun.ToUniversalTime() };
+                var info = Read(task, includeHistory: true);
+                info.Definition = (string)Get(task, "Xml");
+                return info;
             }
             finally { Release(task); }
         });
@@ -121,67 +140,84 @@ namespace EightWest.Agent
             catch { return false; }
         }
 
-        private static void WaitForStart(object task, object instance, DateTime submitted)
+        internal static bool WaitForStart(DateTime submitted, Func<TaskInfo> read, Action stop, Action delete,
+            Func<TimeSpan> elapsed, Action<TimeSpan> wait)
         {
-            var timer = Stopwatch.StartNew();
-            bool warned = false;
-            while (true)
+            var limit = TimeSpan.FromMinutes(2);
+            var floor = submitted.AddTicks(-(submitted.Ticks % TimeSpan.TicksPerSecond));
+            TaskInfo Observe()
             {
-                int state;
-                try
-                {
-                    state = instance == null ? (int)Get(task, "State") : (int)Get(instance, "State");
-                    if (state == 4) return;
-                    if (state == 1 || state == 3)
-                    {
-                        var last = ((DateTime)Get(task, "LastRunTime")).ToUniversalTime();
-                        var floor = submitted.AddTicks(-(submitted.Ticks % TimeSpan.TicksPerSecond));
-                        if (last >= floor && (int)Get(task, "LastTaskResult") != 0x41303) return;
-                        throw new InvalidOperationException("The task did not start.");
-                    }
-                }
+                try { return read(); }
                 catch (Exception ex) when (ex is COMException || ex is TargetInvocationException)
-                {
-                    // The instance can disappear as it finishes. Read the registered task next.
-                    instance = null;
-                }
-                if (!warned && timer.Elapsed >= TimeSpan.FromSeconds(30))
-                {
-                    Log.Warn("Task Scheduler has not confirmed a start. The agent is keeping the verified files open.");
-                    warned = true;
-                }
-                Thread.Sleep(warned ? 1000 : 50);
+                { return null; }
             }
+            bool Started(TaskInfo info) => info != null && (info.State == SchedulerState.Running || (info.Idle && info.HasRunSince(floor)));
+            while (elapsed() < limit)
+            {
+                if (Started(Observe())) return true;
+                var left = limit - elapsed();
+                if (left > TimeSpan.Zero) wait(left < TimeSpan.FromMilliseconds(200) ? left : TimeSpan.FromMilliseconds(200));
+            }
+            var final = Observe();
+            // A queued instance can start while the deadline expires.
+            if (final?.State == SchedulerState.Queued) final = Observe();
+            if (Started(final)) return true;
+            if (final?.State == SchedulerState.Queued)
+            {
+                try { stop(); }
+                catch (Exception ex) when (ex is COMException || ex is TargetInvocationException) { }
+                final = Observe();
+                // Scheduler can report its own cancellation after stopping a queued instance.
+                // That status alone does not show that the installer ran.
+                if (Started(final) && (final.State == SchedulerState.Running || final.LastResult != 0x41306)) return true;
+            }
+            if (final != null && (final.Idle || final.State == SchedulerState.Queued)) delete();
+            return false;
         }
 
         internal static bool TryRegisterAndRun(string name, string xml, out string error)
         {
+            string refusal = null;
             try
             {
-                InFolder<bool>(name, folder =>
+                bool started = InFolder<bool>(name, folder =>
                 {
                     var previous = Find(folder, name);
-                    try { if (previous != null && Busy(previous)) throw new InvalidOperationException("The task is already active."); }
+                    try
+                    {
+                        if (previous != null)
+                        {
+                            if (Busy(previous))
+                            {
+                                refusal = "The previous task is still active.";
+                                return false;
+                            }
+                            // A fresh registration cannot report the previous installer's exit code.
+                            Call(folder, "DeleteTask", name, 0);
+                        }
+                    }
                     finally { Release(previous); }
-                    var task = Call(folder, "RegisterTask", name, xml, 6, "SYSTEM", null, 5, SecurityDescriptor);
+                    var task = Call(folder, "RegisterTask", name, xml, 2, "SYSTEM", null, 5, SecurityDescriptor);
                     object instance = null;
                     try
                     {
                         var submitted = DateTime.UtcNow;
+                        var timer = Stopwatch.StartNew();
                         try { instance = Call(task, "Run", (object)null); }
                         catch (Exception ex) when (ex is COMException || ex is TargetInvocationException)
                         {
                             // A lost reply can still leave a live instance. Wait on the registered task.
+                            refusal = "Task Scheduler returned error " + ex.GetBaseException().HResult + " when asked to start.";
                         }
-                        WaitForStart(task, instance, submitted);
-                        return true;
+                        return WaitForStart(submitted, () => Read(task), () => Call(task, "Stop", 0),
+                            () => Call(folder, "DeleteTask", name, 0), () => timer.Elapsed, Thread.Sleep);
                     }
                     finally { Release(instance); Release(task); }
                 });
-                error = null;
-                return true;
+                error = started ? null : refusal ?? "Task Scheduler did not confirm a start within two minutes.";
+                return started;
             }
-            catch (Exception ex) { error = ex.GetType().Name + " (" + ex.HResult + ")"; return false; }
+            catch (Exception ex) { error = "Task Scheduler returned error " + ex.GetBaseException().HResult + "."; return false; }
         }
     }
 }

@@ -57,7 +57,7 @@ namespace EightWest.Agent
         void Record(UpdateOffer offer, string directory);
         bool RunTask(string msi);
         void CleanUnstarted(string directory);
-        void Failed(string target);
+        void Failed();
         void Delete(string directory);
     }
 
@@ -175,15 +175,22 @@ namespace EightWest.Agent
                 }
                 try
                 {
-                    if (active != null && (activeRevision != seen || (msi != null && now() - readyAt >= TimeSpan.FromDays(1))))
+                    bool expired = msi != null && now() - readyAt >= TimeSpan.FromDays(1);
+                    if (active != null && (activeRevision != seen || !active.SameInputs(offer) || expired))
                     {
+                        Log.Info(expired ? "The prepared update expired after 24 hours." : UpdateFailure.Cancelled);
                         Discard();
                         if (activeRevision == seen) continue;
                     }
                     if (stopping) continue;
                     ops.Maintain(directory);
                     if (!received || offer == null) continue;
-                    if (!ops.Enabled()) { Discard(); continue; }
+                    if (!ops.Enabled())
+                    {
+                        if (active != null) Log.Info("The update was cancelled because automatic updates were turned off.");
+                        Discard();
+                        continue;
+                    }
                     if (!ops.Allowed(offer)) { Discard(false); continue; }
                     if (active == null)
                     {
@@ -219,10 +226,10 @@ namespace EightWest.Agent
                     try
                     {
                         if (ops.RestartsHeld()) continue;
-                        if (!ops.ModulesReady(offer)) throw new InvalidOperationException("The required modules changed.");
+                        if (!ops.ModulesReady(offer)) throw new UpdateFailure("The required modules changed.");
                         ops.Verify(offer, msi, () =>
                         {
-                            if (!ops.Enabled()) throw new InvalidOperationException("Automatic updates were turned off.");
+                            if (!ops.Enabled()) throw new UpdateFailure("Automatic updates were turned off.");
                             if (ops.RestartsHeld() || !CurrentForLaunch(offer, seen)) return;
                             // The latest verified offer is admitted here. Record it before submitting the task.
                             ops.Record(offer, directory);
@@ -236,12 +243,18 @@ namespace EightWest.Agent
                         });
                     }
                     finally { ops.Leave(); }
-                    if (unstarted != null) ops.CleanUnstarted(unstarted);
+                    if (unstarted != null)
+                    {
+                        try { ops.Failed(); }
+                        finally { ops.CleanUnstarted(unstarted); }
+                    }
                 }
                 catch (Exception ex)
                 {
-                    Log.Warn("The update could not finish. " + ex.GetType().Name);
-                    try { Discard(); } catch (Exception cleanup) { Log.Warn("Update cleanup failed. " + cleanup.GetType().Name); }
+                    bool cancelled;
+                    lock (sync) cancelled = stopped || revision != seen;
+                    Log.Warn(cancelled ? UpdateFailure.Cancelled : UpdateFailure.Explain(ex));
+                    try { Discard(); } catch { Log.Warn("The agent could not remove the unfinished update files."); }
                 }
             }
         }
@@ -249,12 +262,16 @@ namespace EightWest.Agent
         private void Discard(bool recordFailure = true)
         {
             if (active == null) return;
-            lock (sync) { expiry?.Dispose(); expiry = null; }
-            var target = active.Target;
+            lock (sync)
+            {
+                expiry?.Dispose();
+                expiry = null;
+                recordFailure &= !stopped;
+            }
             var path = directory;
             active = null;
             msi = directory = null;
-            try { if (recordFailure) ops.Failed(target); }
+            try { if (recordFailure) ops.Failed(); }
             finally { if (path != null) ops.Delete(path); }
         }
     }

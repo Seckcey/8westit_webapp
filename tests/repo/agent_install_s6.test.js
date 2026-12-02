@@ -7,6 +7,29 @@ const { REPO_ROOT } = require('./_helpers');
 const root = path.join(REPO_ROOT, 'agent/EightWestAgent');
 const read = name => fs.readFileSync(path.join(root, name), 'utf8');
 
+test('S6 cache lookup uses the installer UpgradeCode', () => {
+  const product = fs.readFileSync(path.join(REPO_ROOT, 'agent/installer/Product.wxs'), 'utf8');
+  const guid = /<Package\b[^>]*\bUpgradeCode\s*=\s*"\{?([\da-f-]{36})\}?"/i.exec(product);
+  assert.ok(guid, 'WiX package UpgradeCode');
+  const constant = /const string UpgradeCode = "\{([\da-f-]{36})\}"/i.exec(read('PackageCache.cs'));
+  assert.ok(constant, 'Windows Installer cache lookup UpgradeCode');
+  assert.equal(constant[1].toUpperCase(), guid[1].toUpperCase());
+});
+
+test('S7 removes the temporary S6 release thumbprint route one release later', () => {
+  const policy = read('PackageSignerPolicy.cs');
+  assert.match(policy, /\/\/ S7 removes this fallback one release after the first release carrying S6\.\s+if \(directiveThumbprints[^\n]+\n\s*return SignerRoute\.ReleaseThumbprint;/);
+  assert.equal((policy.match(/return SignerRoute\.ReleaseThumbprint;/g) || []).length, 1);
+});
+
+test('a 401 publishes an update only after enrollment answers', () => {
+  const worker = read('Worker.cs');
+  const handler = /catch \(ApiException aex\) when \(aex\.StatusCode == 401\)\s*\{([\s\S]*?)\n\s*catch \(Exception/.exec(worker);
+  assert.ok(handler);
+  assert.doesNotMatch(handler[1], /PublishUpdate\(null\)/);
+  assert.match(handler[1], /if \(portalContact\)\s*\{\s*PublishUpdate\(_pendingUpdate\)/);
+});
+
 test('S6 installs packages only through the compiled signer policy', () => {
   const policy = read('PackageSignerPolicy.cs');
   for (const [name, value] of Object.entries({

@@ -29,6 +29,8 @@ def record(stage, kind, **facts):
 
 
 def asset_for(stage):
+    if stage == "old_update":
+        return "baseline"
     if stage in ("interrupt", "upgrade", "legacy"):
         return "good"
     if stage in ("other", "unsigned", "rollback"):
@@ -40,8 +42,19 @@ class Portal(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def parse_request(self):
+        if not super().parse_request():
+            return False
+        self.stage = phase()
+        if self.stage == "park":
+            # Count every request, including unknown paths, methods and rejected heartbeats.
+            op = {("POST", "/api/enroll.php"): "enroll", ("POST", "/api/heartbeat.php"): "heartbeat"}.get(
+                (self.command, urlsplit(self.path).path), "other")
+            record(self.stage, "request", op=op)
+        return True
+
     def reply(self, status, body, **headers):
-        data = json.dumps(body).encode()
+        data = json.dumps(body, separators=(",", ":")).encode()
         self.send_response(status)
         for name, value in headers.items():
             self.send_header(name, value)
@@ -56,31 +69,33 @@ class Portal(http.server.BaseHTTPRequestHandler):
         if not 0 < size <= 2**20:
             return self.reply(413, {})
         body = json.loads(self.rfile.read(size))
-        stage = phase()
+        stage = self.stage
         path = urlsplit(self.path).path
         if path == "/api/enroll.php":
             key_hash = hashlib.sha256(body.get("enrollment_key", "").encode()).digest()
             changed = refused_fingerprint is not None and key_hash != refused_fingerprint
-            record(stage, "enroll", aware=body.get("enroll_stop") == 1, changed=changed)
+            record(stage, "enroll", aware=body.get("enroll_stop") == 1, changed=changed,
+                   uid=body.get("agent_uid"), version=body.get("agent_version"))
+            if stage == "park":
+                return self.reply(200, {"ok": True, "token": "", "heartbeat_secs": 259200})
             if stage == "stop":
                 refused_fingerprint = key_hash
                 return self.reply(410, {}, **{"Retry-After": "259200"})
             return self.reply(200, {"ok": True, "token": token, "heartbeat_secs": 30})
-        if self.headers.get("Authorization") != "Bearer " + token:
+        if stage == "park" or self.headers.get("Authorization") != "Bearer " + token:
             return self.reply(401, {})
         if path == "/api/heartbeat.php":
             version = body.get("agent_version")
             record(stage, "heartbeat", version=version)
             result = {"ok": True, "pending_jobs": 0}
             name = asset_for(stage)
-            if name:
+            if name and (stage != "old_update" or version == "1.28.0"):
                 media = assets[name]
                 package = media["package"]
                 url = ("https://127.0.0.1:" + str(self.server.server_port) + "/api/agent_update.php?catalog="
                        + package["catalog_sha256"] + "&layout=embedded&variant=lite&module=core")
                 offer = dict(target_version=media["target"], sha256=media["sha256"], url=url, variant="lite")
                 if stage == "legacy":
-                    # A distinct target gives this negative case a clean retry window.
                     offer["target_version"] = media["legacy_target"]
                 else:
                     offer.update(package=package, authenticode=media["authenticode"])
@@ -89,7 +104,7 @@ class Portal(http.server.BaseHTTPRequestHandler):
         return self.reply(200, {"ok": True, "state": "idle", "jobs": []})
 
     def do_GET(self):
-        stage = phase()
+        stage = self.stage
         if urlsplit(self.path).path != "/api/agent_update.php":
             return self.reply(404, {})
         name = asset_for(stage)

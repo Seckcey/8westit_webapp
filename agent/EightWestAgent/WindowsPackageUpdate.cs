@@ -40,6 +40,7 @@ namespace EightWest.Agent
         }
         private static bool Digest(string value) => Regex.IsMatch(value, "\\A[a-f0-9]{64}\\z");
         private static void Require(bool condition) { if (!condition) throw new InvalidDataException("package_verification"); }
+        private static void Require(bool condition, string reason) { if (!condition) throw new UpdateFailure(reason); }
         private static void Exact(Dictionary<string,object> value, params string[] keys)
             => Require(value != null && value.Count == keys.Length && keys.All(value.ContainsKey));
         internal static bool Core(Dictionary<string,object> directive) =>
@@ -99,7 +100,7 @@ namespace EightWest.Agent
                 Require(Text(p,"layout") == "core" && Text(p,"variant") == "core" && Text(directive,"variant") == "core"
                     && Digest(Text(p,"catalog_sha256")) && Digest(Text(directive,"sha256"))
                     && Regex.IsMatch(Text(p,"source_commit"), @"\A[a-f0-9]{40}\z")
-                    && Text(directive,"url") == Url(portal,p,"core") && Size(p,"bytes") < 30000000 && List(p,"payloads").Count == 0);
+                    && Text(directive,"url") == Url(portal,p,"core") && Size(p,"bytes") < 60000000 && List(p,"payloads").Count == 0);
                 var v = Object(p,"versions"); Exact(v,"agent","msi","companion");
                 foreach (var field in new[] { "agent", "companion" }) Require(Regex.IsMatch(Text(v,field), @"\A[0-9]+\.[0-9]+\.[0-9]+\z"));
                 Require(Text(v,"agent") == Text(directive,"target_version") && Text(v,"msi") == Text(v,"agent") + ".0"
@@ -163,7 +164,7 @@ namespace EightWest.Agent
                     // Exists follows the target and can miss a broken reparse point. Inspect the
                     // entry itself before changing its parent's inheritable security descriptor.
                     var attributes = File.GetAttributes(root);
-                    Require((attributes & FileAttributes.Directory) != 0 && (attributes & FileAttributes.ReparsePoint) == 0);
+                    Require((attributes & FileAttributes.Directory) != 0 && (attributes & FileAttributes.ReparsePoint) == 0, UpdateFailure.Cache);
                     CheckDirectory(root,false);
                 } catch (FileNotFoundException) { }
                 catch (DirectoryNotFoundException) { }
@@ -173,7 +174,8 @@ namespace EightWest.Agent
             EnsureDirectory(root);
             var payloads = List(p, "payloads").Cast<Dictionary<string,object>>().ToArray();
             var total = checked(Size(p, "bytes") + payloads.Sum(a => Size(a, "bytes")));
-            Require(new DriveInfo(Path.GetPathRoot(root)).AvailableFreeSpace >= checked(2 * total + 200L * 1024 * 1024));
+            Require(new DriveInfo(Path.GetPathRoot(root)).AvailableFreeSpace >= checked(2 * total + 200L * 1024 * 1024),
+                "There is not enough disk space for the update.");
             var directory = Path.Combine(root, "milepost-package-" + Text(p, "catalog_sha256") + "-" + Guid.NewGuid().ToString("N"));
             if (Directory.Exists(directory) || File.Exists(directory)) throw new IOException("Package directory already exists.");
             Directory.CreateDirectory(directory, NewAcl());
@@ -199,7 +201,7 @@ namespace EightWest.Agent
             try
             {
                 var file = ModuleImage.Inspect(handle);
-                Require((file.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0 && file.Links == 1);
+                Require((file.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0 && file.Links == 1, UpdateFailure.Cache);
                 return new FileStream(handle, FileAccess.Read);
             }
             catch { handle.Dispose(); throw; }
@@ -245,10 +247,10 @@ namespace EightWest.Agent
         }
         internal static void CheckDirectory(string path, bool sharedParent)
         {
-            var d = new DirectoryInfo(path); Require(d.Exists && (d.Attributes & FileAttributes.ReparsePoint) == 0);
-            for (var ancestor=d.Parent; ancestor!=null; ancestor=ancestor.Parent) Require((ancestor.Attributes & FileAttributes.ReparsePoint) == 0);
+            var d = new DirectoryInfo(path); Require(d.Exists && (d.Attributes & FileAttributes.ReparsePoint) == 0, UpdateFailure.Cache);
+            for (var ancestor=d.Parent; ancestor!=null; ancestor=ancestor.Parent) Require((ancestor.Attributes & FileAttributes.ReparsePoint) == 0, UpdateFailure.Cache);
             var acl = d.GetAccessControl(); var owner = (SecurityIdentifier)acl.GetOwner(typeof(SecurityIdentifier));
-            Require(owner.Equals(SystemSid) || owner.Equals(AdminSid));
+            Require(owner.Equals(SystemSid) || owner.Equals(AdminSid), UpdateFailure.Cache);
             long mutation = (long)(FileSystemRights.Delete | FileSystemRights.DeleteSubdirectoriesAndFiles | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership) | 0x10000000;
             if (!sharedParent) mutation |= (long)FileSystemRights.Write | 0x40000000;
             foreach (FileSystemAccessRule rule in acl.GetAccessRules(true,true,typeof(SecurityIdentifier))) {
@@ -257,7 +259,7 @@ namespace EightWest.Agent
                 if (sid.Equals(SystemSid) || sid.Equals(AdminSid) || sid.Equals(CreatorSid)) continue;
                 bool applies = (rule.PropagationFlags & PropagationFlags.InheritOnly) == 0;
                 bool propagates = rule.InheritanceFlags != InheritanceFlags.None;
-                Require(!(applies || propagates) || ((long)rule.FileSystemRights & mutation) == 0);
+                Require(!(applies || propagates) || ((long)rule.FileSystemRights & mutation) == 0, UpdateFailure.Cache);
             }
         }
         private static void Download(string url, string bearer, string path, long expectedSize, string digest, CancellationToken stop)
@@ -270,24 +272,35 @@ namespace EightWest.Agent
             stop.ThrowIfCancellationRequested();
             using (stop.Register(request.Abort))
             using (var response=(HttpWebResponse)request.GetResponse()) {
-                Require(response.StatusCode == HttpStatusCode.OK && (response.ContentLength < 0 || response.ContentLength == expectedSize));
+                Require(response.StatusCode == HttpStatusCode.OK, "The portal refused the package download.");
+                Require(response.ContentLength < 0 || response.ContentLength == expectedSize, UpdateFailure.Bytes);
                 using (var input=response.GetResponseStream())
-                using (var output=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None)) {
-                    Require(input!=null); var buffer=new byte[65536]; long total=0; int read;
-                    while ((read=input.Read(buffer,0,buffer.Length))>0) {
-                        stop.ThrowIfCancellationRequested();
-                        total+=read; Require(total<=expectedSize); output.Write(buffer,0,read);
-                    }
-                    Require(total==expectedSize);
-                }
+                using (var output=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                    CopyDownload(input, output, expectedSize, stop);
             }
             VerifyBytes(path,expectedSize,digest);
         }
+
+        internal static void CopyDownload(Stream input, Stream output, long expectedSize, CancellationToken stop)
+        {
+            Require(input != null, "The portal returned an empty download.");
+            var buffer = new byte[65536];
+            long total = 0;
+            int read;
+            while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                stop.ThrowIfCancellationRequested();
+                total += read;
+                Require(total <= expectedSize, UpdateFailure.Bytes);
+                output.Write(buffer, 0, read);
+            }
+            Require(total == expectedSize, UpdateFailure.Bytes);
+        }
         private static void VerifyBytes(string path, long size, string expected)
         {
-            Require((File.GetAttributes(path) & FileAttributes.ReparsePoint)==0);
+            Require((File.GetAttributes(path) & FileAttributes.ReparsePoint)==0, UpdateFailure.Cache);
             using (var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read))
-            using (var hash=SHA256.Create()) Require(input.Length==size && BitConverter.ToString(hash.ComputeHash(input)).Replace("-","").ToLowerInvariant()==expected);
+            using (var hash=SHA256.Create()) Require(input.Length==size && BitConverter.ToString(hash.ComputeHash(input)).Replace("-","").ToLowerInvariant()==expected, UpdateFailure.Bytes);
         }
         internal static void VerifyCoreSeal(Dictionary<string,object> p, Func<string,string> property)
         {
@@ -310,6 +323,11 @@ namespace EightWest.Agent
                 Require(actual[i].Version == expected[i].Version && actual[i].SameContent(expected[i]));
         }
         private static void VerifySeal(string msi, Dictionary<string,object> p)
+        {
+            try { CheckSeal(msi, p); }
+            catch (Exception) { throw new UpdateFailure("The package seal differs from the update offer or could not be read."); }
+        }
+        private static void CheckSeal(string msi, Dictionary<string,object> p)
         {
             if (Text(p,"schema") == "milepost.windows-packages.v2")
             {

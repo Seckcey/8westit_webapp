@@ -288,6 +288,7 @@ namespace EightWest.Agent
                     // OLDER than the file on disk. Detect that and self-restart once so SCM loads
                     // the new binary. Cheap, best-effort, and clears its marker on the healthy path.
                     RuntimeDiagnostics.Phase("self_heal_check_started");
+                    System.Threading.Tasks.Task.Run(() => PackageCache.RemoveFinishedTask(SystemTask.Heal));
                     SelfHeal.CheckStaleBinary(_state);
 
                     if (string.IsNullOrEmpty(_cfg.PortalUrl))
@@ -981,7 +982,6 @@ namespace EightWest.Agent
                 catch (ApiException aex) when (aex.StatusCode == 401)
                 {
                     MarkFirstHeartbeatFailure(aex);
-                    PublishUpdate(null);
                     Log.Warn("Token rejected (401). Re-enrolling.");
                     _state.AuthToken = "";
                     portalContact = Enroll() || ScheduleRetry(recovering: true);

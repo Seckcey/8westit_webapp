@@ -34,6 +34,7 @@ namespace EightWest.Agent
                 if (leaf.Extensions.OfType<X509EnhancedKeyUsageExtension>()
                     .Any(ext => ext.EnhancedKeyUsages.Cast<System.Security.Cryptography.Oid>().Any(oid => oid.Value == IdentityEku)))
                     return SignerRoute.Identity;
+                // S7 removes this fallback one release after the first release carrying S6.
                 if (directiveThumbprints != null && directiveThumbprints.Contains(leaf.Thumbprint, StringComparer.OrdinalIgnoreCase))
                     return SignerRoute.ReleaseThumbprint;
             }
@@ -44,24 +45,33 @@ namespace EightWest.Agent
         internal static SignerRoute VerifyFile(string path, IEnumerable<string> directiveThumbprints) =>
             WithVerifiedSigner(path, (leaf, extra) =>
             {
-                using (var chain = new X509Chain())
+                using (var root = ChainRoot(leaf, extra))
                 {
-                    chain.ChainPolicy.ExtraStore.AddRange(extra);
-                    chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
-                    chain.ChainPolicy.VerificationFlags = X509VerificationFlags.IgnoreNotTimeValid |
-                        X509VerificationFlags.IgnoreEndRevocationUnknown | X509VerificationFlags.IgnoreCertificateAuthorityRevocationUnknown |
-                        X509VerificationFlags.IgnoreRootRevocationUnknown;
-                    bool built = chain.Build(leaf);
-                    const X509ChainStatusFlags allowed = X509ChainStatusFlags.NotTimeValid |
-                        X509ChainStatusFlags.RevocationStatusUnknown | X509ChainStatusFlags.OfflineRevocation;
-                    var clean = built && chain.ChainElements.Count > 0 && chain.ChainStatus.All(s => (s.Status & ~allowed) == 0);
-                    var root = clean ? chain.ChainElements[chain.ChainElements.Count - 1].Certificate : null;
                     var route = Decide(leaf, root, directiveThumbprints, AgentSigner.Value);
-                    if (route == SignerRoute.None) throw new InvalidDataException("The package signer is not accepted.");
-                    Log.Info(route + " " + leaf.Thumbprint);
+                    if (route == SignerRoute.None) throw new UpdateFailure("The package signer is not accepted.");
+                    string reason = route == SignerRoute.Identity ? "the verified 8 West identity" :
+                        route == SignerRoute.ReleaseThumbprint ? "the approved release thumbprint" : "the running agent's signer";
+                    Log.Info("Accepted the package signer using " + reason + " (" + route + "). Certificate " + leaf.Thumbprint + ".");
                     return route;
                 }
             });
+
+        internal static X509Certificate2 ChainRoot(X509Certificate2 leaf, X509Certificate2Collection extra)
+        {
+            using (var chain = new X509Chain())
+            {
+                chain.ChainPolicy.ExtraStore.AddRange(extra);
+                chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+                chain.ChainPolicy.VerificationFlags = X509VerificationFlags.IgnoreNotTimeValid |
+                    X509VerificationFlags.IgnoreEndRevocationUnknown | X509VerificationFlags.IgnoreCertificateAuthorityRevocationUnknown |
+                    X509VerificationFlags.IgnoreRootRevocationUnknown;
+                const X509ChainStatusFlags allowed = X509ChainStatusFlags.NotTimeValid |
+                    X509ChainStatusFlags.RevocationStatusUnknown | X509ChainStatusFlags.OfflineRevocation;
+                if (!chain.Build(leaf) || chain.ChainElements.Count == 0 || chain.ChainStatus.Any(s => (s.Status & ~allowed) != 0))
+                    return null;
+                return new X509Certificate2(chain.ChainElements[chain.ChainElements.Count - 1].Certificate);
+            }
+        }
 
         // Decode each attribute of the distinguished name, including multi-valued RDNs.
         private static bool HasSubject(X509Certificate2 cert)
@@ -113,16 +123,16 @@ namespace EightWest.Agent
                 try
                 {
                     if (WinVerifyTrust(new IntPtr(-1), ref action, ref data) != 0)
-                        throw new InvalidDataException("Windows could not verify the file signature.");
+                        throw new UpdateFailure("Windows could not verify the file signature.");
                     var provider = WTHelperProvDataFromStateData(data.State);
                     var signer = provider == IntPtr.Zero ? IntPtr.Zero : WTHelperGetProvSignerFromChain(provider, 0, false, 0);
-                    if (signer == IntPtr.Zero) throw new InvalidDataException("The verified signer is missing.");
+                    if (signer == IntPtr.Zero) throw new UpdateFailure("Windows did not identify the package signer.");
                     var count = Marshal.PtrToStructure<SignerHeader>(signer).CertificateCount;
-                    if (count == 0 || count > 128) throw new InvalidDataException("Invalid signer chain.");
+                    if (count == 0 || count > 128) throw new UpdateFailure("Windows reported an invalid signer chain.");
                     for (uint i = 0; i < count; i++)
                     {
                         var item = WTHelperGetProvCertFromChain(signer, i);
-                        if (item == IntPtr.Zero) throw new InvalidDataException("Missing signer certificate.");
+                        if (item == IntPtr.Zero) throw new UpdateFailure("Windows did not supply a signer certificate.");
                         var context = Marshal.PtrToStructure<ProviderCertificate>(item).Context;
                         certs.Add(new X509Certificate2(context));
                     }

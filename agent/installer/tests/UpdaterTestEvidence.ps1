@@ -25,37 +25,74 @@ function Events([string]$Stage, [string]$Kind) {
         while ($null -ne ($line = $reader.ReadLine())) {
             if (!$line.EndsWith('}')) { continue }
             $entry = $line | ConvertFrom-Json
-            if ($entry.phase -ceq $Stage -and $entry.kind -ceq $Kind) { $entry }
+            if ($entry.phase -ceq $Stage -and (!$Kind -or $entry.kind -ceq $Kind)) { $entry }
         }
     } finally { $reader.Dispose() }
 }
 function Wait-For([string]$Description, [scriptblock]$Check, [int]$Seconds = 180) {
     $timer = [Diagnostics.Stopwatch]::StartNew()
     do {
-        if ($watch.Failure) { throw $watch.Failure }
+        if ($watch -and $watch.Failure) { throw $watch.Failure }
         if (& $Check) { return }
         Start-Sleep -Milliseconds 400
     } while ($timer.Elapsed.TotalSeconds -lt $Seconds)
-    throw "Timed out waiting for $Description."
+    throw "Timed out after $Seconds seconds waiting for $Description. $(Observed)"
 }
 function State { if ([IO.File]::Exists($statePath)) { Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json } }
+function Field($Object, [string]$Name) { if ($Object -and $Object.PSObject.Properties[$Name]) { $Object.$Name } }
+function Observed {
+    $stage = [IO.File]::ReadAllText((Join-Path $root 'phase'))
+    $rows = @(Events $stage)
+    $counts = @($rows | Group-Object kind | ForEach-Object { "$($_.Name)=$($_.Count)" })
+    $beats = @($rows | Where-Object kind -eq heartbeat | ForEach-Object version | Select-Object -Unique)
+    $s = State
+    $service = Get-Service EightWestAgent -ErrorAction SilentlyContinue
+    $running = if ($service) { $service.Status } else { 'absent' }
+    $task = Lookup $update
+    $lastTask = if ($task) { "$($task.State)/$($task.LastTaskResult)" } else { 'absent' }
+    $restartTask = Lookup $heal
+    $lastRestart = if ($restartTask) { "$($restartTask.State)/$($restartTask.LastTaskResult)" } else { 'absent' }
+    $onDisk = if ([IO.File]::Exists($exe)) { [Reflection.AssemblyName]::GetAssemblyName($exe).Version.ToString(3) } else { 'absent' }
+    $knownMessages = @()
+    $serviceLog = Join-Path $vendor 'Agent/agent.log'
+    if ([IO.File]::Exists($serviceLog)) {
+        # Extract only known phrases and numbers. A service log can also contain enrollments and URLs.
+        $pattern = 'Task Scheduler returned error -?\d+|SelfHeal: on-disk binary [\d.]+ is NEWER than the running process [\d.]+|SelfHeal: already requested a self-restart for [\d.]+|SelfHeal: an update was launched recently|Self-heal requested a service restart|Updates and self-restart are on hold|The package signer is not accepted|Windows could not verify the file signature|The package size or hash differs|The package seal differs|The installer cache folder or file is not protected|The installer task did not start'
+        $knownMessages = @(Get-Content -LiteralPath $serviceLog -Tail 150 | Select-String -Pattern $pattern -AllMatches |
+            ForEach-Object { $_.Matches | ForEach-Object Value } | Select-Object -Last 5)
+    }
+    $receipts = @(ReceiptFiles '*' | ForEach-Object { "$($_.Name)=$(ReceiptCode $_)" })
+    "Phase=$stage service=$running image=$onDisk events=[$($counts -join ', ')] heartbeat versions=[$($beats -join ', ')] target=$(Field $s LastUpdateAttemptVersion) verify failures=$(Field $s VerifyFailCount) cache directories=$(@(Dirs).Count) update=$lastTask self-heal=$lastRestart receipts=[$($receipts -join ', ')] agent=[$($knownMessages -join ', ')]"
+}
 function Dirs { if ([IO.Directory]::Exists($cache)) { Get-ChildItem -LiteralPath $cache -Directory } }
 function Beat([string]$Stage, [string]$Version) { @(Events $Stage heartbeat | Where-Object version -ceq $Version).Count -gt 0 }
-function IsRunning { (Get-Service EightWestAgent).Status -eq 'Running' }
+function IsRunning {
+    $service = Get-Service EightWestAgent -ErrorAction SilentlyContinue
+    return $service -and $service.Status -eq 'Running'
+}
+function ReceiptFiles([string]$Target) {
+    $dir = Join-Path $vendor 'Agent/UpdateResults'
+    if ([IO.Directory]::Exists($dir)) { Get-ChildItem -LiteralPath $dir -File -Filter "msi-$Target-*.exit" }
+}
+function ReceiptCode($File) {
+    $value = [IO.File]::ReadAllText($File.FullName).Trim()
+    if ($value -cmatch '^-?[0-9]{1,10}$') { return [long]$value }
+    return 'invalid'
+}
 function Receipt([string]$Target) {
-    $s = State
-    if (!$s -or $s.LastUpdateAttemptVersion -cne $Target) { return }
-    $stamp = $s.LastUpdateAttemptAtUtc
-    $when = if ($stamp -is [datetime]) { $stamp.ToUniversalTime().Ticks } else { [datetimeoffset]::Parse($stamp).UtcTicks }
-    $file = Join-Path $vendor "Agent/UpdateResults/msi-$Target-$when.exit"
-    if ([IO.File]::Exists($file)) { return [int]([IO.File]::ReadAllText($file).Trim()) }
+    $files = @(ReceiptFiles $Target)
+    if ($files.Count -eq 1) { ReceiptCode $files[0] }
+}
+function ZeroReceipt([string]$Target) {
+    $files = @(ReceiptFiles $Target)
+    if ($files.Count -eq 1 -and [IO.File]::ReadAllText($files[0].FullName).Trim() -ceq '0') { return $files[0] }
 }
 function Msi([string[]]$Arguments) {
     $p = Start-Process msiexec.exe -ArgumentList $Arguments -WindowStyle Hidden -Wait -PassThru
     if ($p.ExitCode -ne 0) { throw "Fixture installation or removal returned $($p.ExitCode)." }
 }
-function Install-A {
-    Msi @('/i',('"{0}"' -f (Join-Path $root 'baseline.msi')),'/qn','/norestart',"PORTAL=https://127.0.0.1:$port","ENROLLKEY=$enrollment")
+function Install-Fixture([string]$Media) {
+    Msi @('/i',('"{0}"' -f (Join-Path $root $Media)),'/qn','/norestart',"PORTAL=https://127.0.0.1:$port","ENROLLKEY=$enrollment")
     $script:installed = $true
 }
 function Remove-Product {
@@ -63,7 +100,7 @@ function Remove-Product {
     $installer = New-Object -ComObject WindowsInstaller.Installer
     try { $products = @($installer.RelatedProducts('{7B3F2A14-9C6E-4D2B-AE51-8F0C2D6A1E90}')) }
     finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($installer) }
-    if ($products.Count -ne 1 -or $products[0] -notmatch '^\{[A-Fa-f0-9-]{36}\}$') { throw 'Unexpected installed product count.' }
+    if ($products.Count -ne 1 -or $products[0] -notmatch '^\{[A-Fa-f0-9-]{36}\}$') { throw "Expected one installed fixture product, found [$($products -join ', ')]." }
     Msi @('/x',$products[0],'/qn','/norestart')
     $script:installed = $false
     if (Get-Service EightWestAgent -ErrorAction SilentlyContinue) { throw 'The fixture service still exists.' }
@@ -82,24 +119,37 @@ function Assert-Task($Task, [string[]]$Commands, [string[]]$Arguments) {
     $ns = [Xml.XmlNamespaceManager]::new($xml.NameTable)
     $ns.AddNamespace('t','http://schemas.microsoft.com/windows/2004/02/mit/task')
     $actions = $xml.SelectNodes('/t:Task/t:Actions/*',$ns)
-    if ($actions.Count -ne $Commands.Count -or $xml.SelectSingleNode('/t:Task/t:Triggers/*',$ns)) { throw 'Unexpected action or trigger.' }
+    if ($actions.Count -ne $Commands.Count -or $xml.SelectSingleNode('/t:Task/t:Triggers/*',$ns)) { throw "Unexpected task actions ($($actions.Count)) or triggers ($($Task.Definition.Triggers.Count))." }
     for ($i=0; $i -lt $actions.Count; $i++) {
         if ($actions[$i].LocalName -cne 'Exec' -or $actions[$i].Command -ine (Join-Path ([Environment]::SystemDirectory) $Commands[$i]) -or
-            $actions[$i].Arguments -cne $Arguments[$i]) { throw 'Registered action does not match the expected command and arguments.' }
+            $actions[$i].Arguments -cne $Arguments[$i]) { throw "Action $i was $($actions[$i].LocalName) $($actions[$i].Command) $($actions[$i].Arguments)." }
     }
     $p = $xml.Task.Principals.Principal
     $settings = $Task.Definition.Settings
     if ($p.UserId -notin 'S-1-5-18','SYSTEM' -or $p.RunLevel -ne 'HighestAvailable' -or $settings.ExecutionTimeLimit -ne 'PT1H' -or
-        !$settings.AllowDemandStart) { throw 'The task principal, demand setting or runtime limit changed.' }
+        !$settings.AllowDemandStart) { throw "Task principal=$($p.UserId), level=$($p.RunLevel), limit=$($settings.ExecutionTimeLimit), demand=$($settings.AllowDemandStart)." }
     foreach ($k in 'DisallowStartIfOnBatteries','StopIfGoingOnBatteries','RunOnlyIfIdle','RunOnlyIfNetworkAvailable') {
         if ($settings.$k) { throw "Task condition $k is on." }
     }
-    $sd = [Security.AccessControl.RawSecurityDescriptor]::new($Task.GetSecurityDescriptor(4))
-    $ids = @($sd.DiscretionaryAcl | ForEach-Object {
-        if ($_.AceType -ne 'AccessAllowed') { throw 'Unexpected task access rule.' }
-        $_.SecurityIdentifier.Value
-    } | Sort-Object -Unique)
-    if ($ids.Count -ne 2 -or 'S-1-5-18' -notin $ids -or 'S-1-5-32-544' -notin $ids) { throw 'Unexpected task access.' }
+    $sddl = $Task.GetSecurityDescriptor(7)
+    $sd = [Security.AccessControl.RawSecurityDescriptor]::new($sddl)
+    $allowed = @('S-1-5-18','S-1-5-32-544')
+    if ($sd.Owner.Value -notin $allowed -or $null -eq $sd.DiscretionaryAcl -or
+        !($sd.ControlFlags -band [Security.AccessControl.ControlFlags]::DiscretionaryAclProtected)) { throw "Unexpected owner or DACL in $sddl." }
+    $rights = @{}
+    foreach ($ace in $sd.DiscretionaryAcl) {
+        $id = $ace.SecurityIdentifier.Value
+        if ($ace.AceType -ne 'AccessAllowed' -or $id -notin $allowed -or $ace.IsInherited -or
+            ($ace.AceFlags -band [Security.AccessControl.AceFlags]::InheritOnly)) { throw "Unexpected ACE in $sddl." }
+        $rights[$id] = ([long]$rights[$id] -bor $ace.AccessMask)
+    }
+    foreach ($id in $allowed) {
+        # Scheduler may expand generic all to the file full-control mask in its stored descriptor.
+        if (!(($rights[$id] -band 0x10000000) -or (($rights[$id] -band 0x1f01ff) -eq 0x1f01ff))) {
+            throw "Missing full task access for $id in $sddl."
+        }
+    }
+    Write-Host "Registered $($Task.Name) access: $sddl"
 }
 Add-Type -TypeDefinition @'
 using System;
