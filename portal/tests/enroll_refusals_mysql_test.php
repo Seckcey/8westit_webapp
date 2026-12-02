@@ -289,6 +289,11 @@ try {
     $tracked = static fn(): int => (int)$p->query('SELECT COUNT(*) FROM enroll_refusals')->fetchColumn();
     $ip = '192.0.2.41';
     cp_check($capped(910, $ip) === 410 && $capped(911, $ip) === 410 && $tracked() === 2, 'M3 fill both refusal slots');
+    // The preliminary count can be nine and the transaction can see ten, even at capacity.
+    $arrival = array_replace($req, ['agent_uid' => $uuid(912), 'last_ip' => $ip]);
+    $countAtAdmission = static fn(): int => $p->inTransaction() ? 10 : 9;
+    cp_check(mp_enroll_record_refusal($p, time(), $arrival, $badAudit, true, 10, $countAtAdmission, 2) === 429
+        && $row($uuid(912)) === null && $audits() === [$badAudit, $badAudit], 'M3 the count inside the transaction decides admission');
     for ($i = 0; $i < 8; ++$i) cp_check($capped(910, $ip) === 410, 'M3 tracked UID retains stop and counters at capacity');
     cp_check((int)$row($uuid(910))['burst_count'] === 8 && count($audits()) === 2, 'M3 full combined window with only two audits');
     for ($i = 0; $i < 8; ++$i) cp_check($capped(912, $ip) === 403, 'M3 untracked stop-aware caller gets legacy 403 at capacity');
@@ -331,6 +336,27 @@ PHP;
     }
     cp_check($exit === 0 && $childError === '' && $answer === '403' && $tracked() === 2 && $row($uuid(915)) === null
         && $audits() === [$badAudit, $badAudit, $badAudit], 'M3 waiting writer gets an audited 403 at capacity, actual status ' . $answer);
+
+    $reset();
+    for ($i = 0; $i < 10; ++$i) mp_audit_write($p, null, null, null, 'enroll', $badAudit, '127.0.0.1');
+    $held = mp_enroll_lock_new_refusal($p, $uid);
+    cp_check($held !== null, 'M3 fixture connection holds the first-sighting lock during both HTTP requests');
+    try {
+        $startNs = hrtime(true);
+        $reply = $post($stopFlag);
+        $elapsed = (hrtime(true) - $startNs) / 1e9;
+        $check($reply === $limit && $elapsed < 2 && $row($uid) === null,
+            sprintf('M3 ten audited refusals return 429 before the insert-lock timeout (%.3fs)', $elapsed));
+
+        $startNs = hrtime(true);
+        $reply = $post($stopFlag, null, '127.0.0.2');
+        $elapsed = (hrtime(true) - $startNs) / 1e9;
+        $check($reply === $error(403, $badMessage) && $elapsed >= 1.9 && $row($uid) === null
+            && $audits() === array_merge(array_fill(0, 10, $badAudit), ['rejected throttled host=Synthetic computer', $badAudit]),
+            sprintf('M3 under-limit first sighting waits two seconds and gets the legacy audited 403 (%.3fs)', $elapsed));
+    } finally {
+        $p->prepare('SELECT RELEASE_LOCK(?)')->execute([$held]);
+    }
 
     // Remaining HTTP cases run against the same isolated schema and deployed endpoint copy.
     require __DIR__ . '/enroll_refusals_http_cases.php';

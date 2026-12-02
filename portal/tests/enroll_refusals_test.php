@@ -71,11 +71,17 @@ refusal_check(!$decide(['last_audited_at' => $utc(-86400)], [], false)['audit']
     && $decide(['last_audited_at' => $utc(-86401)], [], false)['audit'], 'audit strictly older than one day');
 refusal_check($decide([], ['reason' => 'expired_key'], false)['audit'], 'audit changed reason');
 // A later park without an audit contributes to the address window.
-$burst = ['burst_started_at' => $utc(-599), 'burst_count' => 4, 'parked_at' => $utc(-120)];
+$burst = ['burst_started_at' => $utc(-599), 'burst_count' => 4, 'parked_at' => $utc(-120), 'last_audited_at' => $utc(-120)];
 refusal_check($decide($burst)['row']['burst_count'] === 5, 'reuse live burst');
 refusal_check($decide($burst, ['reason' => 'expired_key'])['row']['burst_count'] === 4, 'audited refusal counted once');
 refusal_check($decide(array_replace($burst, ['burst_started_at' => $utc(-600)]))['row']['burst_count'] === 1, 'expired burst');
-refusal_check($decide($burst, ['last_ip' => '192.0.2.18'])['row']['burst_count'] === 1, 'new address starts a fresh burst');
+$move = $decide($burst, ['last_ip' => '192.0.2.18']);
+refusal_check($move['audit'] && !$move['audit_park'] && $move['row']['last_audited_at'] === $utc(0)
+    && $move['row']['burst_count'] === 0 && $move['row']['burst_started_at'] === null,
+    'a change of address is counted once by its ordinary rejection audit');
+$moveAndPark = $decide([], ['last_ip' => '192.0.2.18']);
+refusal_check($moveAndPark['status'] === 200 && $moveAndPark['audit'] && !$moveAndPark['audit_park'],
+    'a move that starts parking keeps the ordinary rejection audit');
 $both = $decide(array_replace($burst, ['parked_at' => $utc(-86400), 'last_audited_at' => $utc(-86401)]),
     ['reason' => 'expired_key']);
 refusal_check($both['status'] === 200 && $both['audit_park'] && !$both['audit']
