@@ -1,8 +1,1794 @@
 {
   "format": "8west-help-index-v1",
   "index": "customer",
-  "version": "0.3.0",
+  "version": "0.4.4",
   "articles": [
+    {
+      "id": "cm-invoices",
+      "app": "coastmark",
+      "audience": [
+        "owner_admin",
+        "employee"
+      ],
+      "title": "Find an invoice and send an overdue reminder",
+      "summary": "Look up a client or invoice, check what is overdue, and see who will get a reminder before you send it.",
+      "keywords": [
+        "balance due",
+        "past due",
+        "late payment",
+        "billing email",
+        "invoice number"
+      ],
+      "ui_labels": [
+        "Invoice number or client",
+        "Send reminder",
+        "Overdue",
+        "Send reminder to",
+        "Will not be sent",
+        "Last reminder"
+      ],
+      "related": [],
+      "anchor": "invoices",
+      "audience_label": "For owners and their team",
+      "application": "area:invoices",
+      "order": 400,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "afa7cd5707a25afe8b889a09e76b9e9592f881ff"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Use **Invoices** to find a bill you sent or a draft you still need to finish. You need access to view invoices. Only an owner or someone who can manage **Invoices** can send reminders."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open **Invoices**. Enter a name or number in **Invoice number or client**. Choose **Drafts**, **To send**, **Unpaid**, or **Overdue** to narrow the list. Choose **All** to see every status.",
+              "For one overdue invoice, choose **Send reminder** on its row. Check **To**, **Subject** and **Message** on the invoice page, then choose **Send reminder** there.",
+              "For a group instead, stay on **Overdue** and tick each invoice you want to include. Choose **Send reminder to** followed by the number selected.",
+              "Check the client, balance and email for each row. Rows marked **Will not be sent** are skipped. Choose the **Send** button showing the number of reminders, or choose **Cancel** to go back."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** After you send, the page lists the outcome. Check **Last reminder** before following up again."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If an invoice is missing, clear the search and check **All**. If the reminder is skipped, read the reason beside that invoice. Ask the person who manages billing or 8 West IT if you still need help."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step, Area and job-pack limit checked against Coastmark afa7cd5; all ui_labels verbatim; switched features point to the administrator or 8 West IT."
+      }
+    },
+    {
+      "id": "cm-new-invoice",
+      "app": "coastmark",
+      "audience": [
+        "owner_admin",
+        "employee"
+      ],
+      "title": "Create a draft invoice",
+      "summary": "Choose the client, enter what you sold, and check the total before you decide how to use the draft.",
+      "keywords": [
+        "bill a client",
+        "line items",
+        "payment terms",
+        "sales tax",
+        "repeat billing",
+        "discount"
+      ],
+      "ui_labels": [
+        "Client",
+        "Add line",
+        "Unit price ($)",
+        "Discount",
+        "Dollar amount",
+        "Percentage",
+        "Discount amount ($)",
+        "Discount percentage (%)",
+        "Create draft invoice",
+        "Review and send",
+        "Save & create recurring"
+      ],
+      "related": [],
+      "anchor": "new-invoice",
+      "audience_label": "For owners and their team",
+      "application": "area:invoices",
+      "order": 410,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "f7b2531534278d83db412ad304907facf84acf33"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Have the client, the items you sold and their prices ready. Only an owner or someone who can manage **Invoices** can make a draft."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open **Invoices** and choose **New invoice**. Under **Client**, pick the person or business to bill. Check **Issued on**, **Payment terms** and **Due on**.",
+              "Under **Line items**, select a **Product** or use **Custom line** and enter a **Description**. Check **Quantity** and **Unit price ($)**. Choose **Add line** for each extra item. Check **Sales tax**.",
+              "To give a **Discount**, choose **Dollar amount** or **Percentage** and fill in **Discount amount ($)** or **Discount percentage (%)**. You can set it only on a draft. The discount comes off before tax and must leave at least one cent of the subtotal. Check the **Discount** row and **Total**.",
+              "Choose **Create draft invoice** to save it. To see the email before you send it, choose **Review and send** instead. This saves the draft and opens its invoice page.",
+              "To use the same lines on a schedule, choose **Save & create recurring** if offered. You also need to manage **Recurring invoices**. Check the dates on the schedule and choose **Save schedule** if you want to start it."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** The draft has an invoice number and stays unsent until someone approves and sends it. The customer then sees any discount on the online invoice, in the PDF and in the invoice email. A recurring schedule has its own save step."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If the draft will not save, check the client, dates and each line. If the total looks wrong, check the quantity, price and tax before sending. Ask the person who manages invoices or 8 West IT for help."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Discount steps and labels, the before-tax rule and the $0.01 minimum checked against Coastmark f7b2531 invoice-create, invoice-review and InvoiceDiscount."
+      }
+    },
+    {
+      "id": "cm-invoice-page",
+      "app": "coastmark",
+      "audience": [
+        "owner_admin",
+        "employee"
+      ],
+      "title": "Approve, send or correct an invoice",
+      "summary": "Review the invoice, choose when to send it, and use the actions available for its current status.",
+      "keywords": [
+        "post a draft",
+        "send email",
+        "credit memo",
+        "void invoice",
+        "delete draft",
+        "card checkout"
+      ],
+      "ui_labels": [
+        "Discount",
+        "Approve only",
+        "Approve and send",
+        "Send invoice",
+        "Credit memo",
+        "Void invoice",
+        "Delete draft"
+      ],
+      "related": [],
+      "anchor": "invoice-page",
+      "audience_label": "For owners and their team",
+      "application": "area:invoices",
+      "order": 420,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "f7b2531534278d83db412ad304907facf84acf33"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Open the invoice for the right client. Only an owner or someone who can manage **Invoices** can approve, email, credit, void or delete it. The choices depend on its status."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "From **Invoices**, open the invoice. Check the lines, **Total** and **Amount due**. If you gave a discount, check the **Discount** row above **Tax**. Resolve any open **Draft checks** before you approve.",
+              "To record the amount owed and send later, choose **Approve**, or **More** then **Approve only** if that is what you see. To do both together, choose **Approve and send**, check **To**, **Subject** and **Message**, then choose **Approve and send** in the email form.",
+              "For an approved invoice ready to send, choose **Send invoice**, check the email and choose **Send email**. If you can also manage **Payments received**, **More** can offer **Stripe Checkout** on an open invoice when Stripe is set up.",
+              "To reduce the amount still owed, choose **More**, then **Credit memo**. Enter the amount and reason and choose **Record credit**.",
+              "To reverse an eligible, fully unpaid invoice, choose **Void invoice** under **More**, enter the **Reason** and confirm with **Void and reverse invoice**. To remove an eligible draft, choose **Delete draft** under **More**. Check the invoice number and give a reason if asked before confirming."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** **History** shows approval and sending as separate events. A credit lowers the balance. A void keeps the original invoice in your records, and deleting a draft removes it."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If an action is missing, check the invoice status and ask the person who manages billing about your access. If you don't see **Stripe Checkout** on an eligible invoice, ask your administrator or 8 West IT to turn it on."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Discount steps and labels, the before-tax rule and the $0.01 minimum checked against Coastmark f7b2531 invoice-create, invoice-review and InvoiceDiscount."
+      }
+    },
+    {
+      "id": "cm-record-payment",
+      "app": "coastmark",
+      "audience": [
+        "owner_admin",
+        "employee"
+      ],
+      "title": "Record a check, bank transfer or cash payment",
+      "summary": "Apply money you have received to the right invoice, including a payment for part of the balance.",
+      "keywords": [
+        "manual payment",
+        "check number",
+        "bank reference",
+        "partial payment",
+        "date received"
+      ],
+      "ui_labels": [
+        "Choose an open invoice",
+        "Amount ($)",
+        "Date received",
+        "Reference",
+        "Record payment"
+      ],
+      "related": [],
+      "anchor": "record-payment",
+      "audience_label": "For owners and their team",
+      "application": "area:payments",
+      "order": 430,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "afa7cd5707a25afe8b889a09e76b9e9592f881ff"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Use this when money has already arrived. Have the date, amount and invoice ready. Only an owner or someone who can manage **Payments received** can record it."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open **Payments received** and choose **Record payment**. Under **Invoice**, choose the open invoice for this client. You can also choose **Record payment** on an eligible invoice page if you can view **Invoices**.",
+              "Check the balance. **Amount ($)** starts with the amount still owed. For a part payment, replace it with the amount you received.",
+              "Set **Date received** to the day the money came in. **Reference** is optional. Use it for a check number or bank reference. Check the invoice and amount, then choose **Record payment**."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** Coastmark records the payment and reduces the invoice balance. A part payment leaves the rest due."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If the invoice is missing, check that it is approved and still has a balance. If Coastmark refuses the date, read the message about the invoice date or closed month. Ask the person who manages payments or 8 West IT before entering it again."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step, Area and job-pack limit checked against Coastmark afa7cd5; all ui_labels verbatim; switched features point to the administrator or 8 West IT."
+      }
+    },
+    {
+      "id": "cm-payments-received",
+      "app": "coastmark",
+      "audience": [
+        "owner_admin",
+        "employee"
+      ],
+      "title": "Find a payment or its receipt",
+      "summary": "Search by client, invoice or reference to check when a payment arrived and how it was paid.",
+      "keywords": [
+        "money received",
+        "payment history",
+        "check number",
+        "proof of payment",
+        "bank reference"
+      ],
+      "ui_labels": [
+        "Payments received",
+        "Client, invoice or reference",
+        "Received",
+        "Method",
+        "Receipt"
+      ],
+      "related": [],
+      "anchor": "payments-received",
+      "audience_label": "For owners and their team",
+      "application": "area:payments",
+      "order": 440,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "afa7cd5707a25afe8b889a09e76b9e9592f881ff"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Open **Payments received** when you need to check a payment that is already on the books. You need access to view payments. Have the client name, invoice number or payment reference handy."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "In **Payments received**, type a name, number or reference in **Client, invoice or reference**.",
+              "Find the row and compare **Received**, **Invoice**, **Method** and **Amount**. If **Status** appears, check it for a refund or other change.",
+              "If the row offers **Receipt**, choose it to open proof of payment. Receipt links need access to manage **Clients** and a receipt available for that payment."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** The row shows when and how the money was received. Opening a receipt does not record another payment."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If the search comes up empty, clear it and try the invoice number. If a receipt is missing, ask the person who manages billing or 8 West IT to check the payment."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step, Area and job-pack limit checked against Coastmark afa7cd5; all ui_labels verbatim; switched features point to the administrator or 8 West IT."
+      }
+    },
+    {
+      "id": "cm-clients",
+      "app": "coastmark",
+      "audience": [
+        "owner_admin",
+        "employee"
+      ],
+      "title": "Add a client or update their billing details",
+      "summary": "Find a client, save their billing email, and check where to change details shared with Milepost.",
+      "keywords": [
+        "billing contact",
+        "legal name",
+        "accounting details",
+        "shared directory",
+        "Milepost client"
+      ],
+      "ui_labels": [
+        "New client",
+        "Name or billing email",
+        "Billing email",
+        "Save accounting details",
+        "Clients from Milepost",
+        "Check Milepost again"
+      ],
+      "related": [],
+      "anchor": "clients",
+      "audience_label": "For owners and their team",
+      "application": "area:clients",
+      "order": 450,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "afa7cd5707a25afe8b889a09e76b9e9592f881ff"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Use **Clients** to look up the business you bill. To add a client or change their accounting details, you must be an owner or someone who can manage **Clients**."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open **Clients** and search **Name or billing email**. For an existing client, open **More** on their row and choose **Edit**. For a new local client, choose **New client**.",
+              "Enter the **Display name**, check the **Legal name** used for billing, and enter the **Billing email**. Choose **Save accounting details**.",
+              "For a shared client, look under **Clients from Milepost** if it is shown. Choose **Check Milepost again** for the latest list. Use **Add to Coastmark** if the active shared client needs a billing record. Change the shared name or active status in Milepost."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** A new local client opens on their client page. Coastmark keeps the accounting details. Milepost supplies the shared name and status."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If Coastmark reports a conflict, ask your administrator or 8 West IT to check the shared link before adding another client."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step, Area and job-pack limit checked against Coastmark afa7cd5; all ui_labels verbatim; switched features point to the administrator or 8 West IT."
+      }
+    },
+    {
+      "id": "cm-products",
+      "app": "coastmark",
+      "audience": [
+        "owner_admin",
+        "employee"
+      ],
+      "title": "Save a product or service for billing",
+      "summary": "Choose flat or hourly pricing and save the unit price to reuse the item on invoices and estimates.",
+      "keywords": [
+        "catalog item",
+        "hourly rate",
+        "flat rate",
+        "unit price",
+        "SKU"
+      ],
+      "ui_labels": [
+        "New product",
+        "Pricing type",
+        "Flat rate",
+        "Per hour",
+        "Unit price ($)",
+        "Save product"
+      ],
+      "related": [],
+      "anchor": "products",
+      "audience_label": "For owners and their team",
+      "application": "area:products",
+      "order": 460,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "afa7cd5707a25afe8b889a09e76b9e9592f881ff"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Use **Products** to keep the names and prices you bill often. Only an owner or someone who can manage **Products** can add or edit an item."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open **Products**. Use **Name, SKU or description** to check for the item first. If it exists, choose **Edit** on its row. Otherwise choose **New product**.",
+              "Enter a **Name**. Under **Pricing type**, choose **Per hour** for time or **Flat rate** for a fixed item. In **Unit price ($)** enter the price for one hour or one item.",
+              "Check the tax choice and leave **Active** checked if you want to use the item. Choose **Save product**."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** Your item appears in the list with its pricing, price and status. An active product is available to pick when making an invoice."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If the item is hard to find, clear the search and check its **Status**. Ask the person who manages products or 8 West IT if you need to change it."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step, Area and job-pack limit checked against Coastmark afa7cd5; all ui_labels verbatim; switched features point to the administrator or 8 West IT."
+      }
+    },
+    {
+      "id": "cm-estimates",
+      "app": "coastmark",
+      "audience": [
+        "owner_admin",
+        "employee"
+      ],
+      "title": "Create an estimate and turn it into an invoice",
+      "summary": "Quote the work, check the estimate email, and carry the lines into a draft invoice when the client agrees.",
+      "keywords": [
+        "quote",
+        "accepted work",
+        "valid until",
+        "send estimate",
+        "bill from quote"
+      ],
+      "ui_labels": [
+        "New estimate",
+        "Valid until",
+        "Add line",
+        "Save estimate",
+        "Send email",
+        "Convert to invoice"
+      ],
+      "related": [],
+      "anchor": "estimates",
+      "audience_label": "For owners and their team",
+      "application": "area:estimates",
+      "order": 470,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "afa7cd5707a25afe8b889a09e76b9e9592f881ff"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Have the client, the work and the price ready. An owner or someone who can manage **Estimates** can create and send a quote. Turning it into an invoice also needs access to manage **Invoices**."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open **Estimates** and choose **New estimate**. Pick the **Client** and check **Issued on** and **Valid until**.",
+              "Under **Lines**, pick a **Product or service** or enter a **Custom line**. Check **Description**, **Qty** and **Unit price**, then choose **Add line**. When the lines are right, choose **Save estimate**.",
+              "On the estimate's row, choose **Send**. Review **To**, **Subject** and **Message**, then choose **Send email**.",
+              "When the client agrees and you are ready to bill, choose **Convert to invoice** on that estimate. Check the lines and due date on the new draft."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** Coastmark opens the draft invoice. The estimate row then offers **Open invoice** so you can find it again."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If a draft will not save, check that you added a line. If conversion fails, check the estimate status. A declined or expired estimate cannot be converted. Ask the person who manages billing or 8 West IT for help."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step, Area and job-pack limit checked against Coastmark afa7cd5; all ui_labels verbatim; switched features point to the administrator or 8 West IT."
+      }
+    },
+    {
+      "id": "cm-recurring",
+      "app": "coastmark",
+      "audience": [
+        "owner_admin",
+        "employee"
+      ],
+      "title": "Set up or find a recurring invoice schedule",
+      "summary": "Choose when the same invoice lines repeat, whether they stay in draft, and where archived schedules go.",
+      "keywords": [
+        "repeat billing",
+        "fixed services",
+        "first run",
+        "automatic email",
+        "paused schedule",
+        "archive"
+      ],
+      "ui_labels": [
+        "New schedule",
+        "First run",
+        "Auto-approve when generated",
+        "Save schedule",
+        "View archived schedules",
+        "Restore paused"
+      ],
+      "related": [],
+      "anchor": "recurring",
+      "audience_label": "For owners and their team",
+      "application": "area:recurring",
+      "order": 480,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "afa7cd5707a25afe8b889a09e76b9e9592f881ff"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Use **Recurring invoices** when the client gets the same lines each time. An owner or someone who can manage this area can create, pause or restore a schedule."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open **Recurring invoices**. Choose **New schedule** and enter a **Name** and **Client**. Pick the **Frequency** and **First run** date.",
+              "In **Recurring line items**, check the **Description**, **Quantity** and **Unit price ($)**. Use **Add line** for another item.",
+              "Leave **Auto-approve when generated** and **Auto-send email after approval** clear if you want drafts to review yourself. Check the dates and lines, then choose **Save schedule**.",
+              "Find the schedule under **Current schedules**. To see one taken off that list, choose **View archived schedules**. If you need it back, **Restore paused** returns it to the current list. Use **Resume** under **More** when you want it to run again."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** A current schedule shows its status and next date. Archiving stops new invoices from that schedule and keeps the invoices it already made."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If a bill you expected is missing, check the **Next** date and **Status**, then look under **View archived schedules**. Ask the person who manages recurring invoices or 8 West IT for help."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step, Area and job-pack limit checked against Coastmark afa7cd5; all ui_labels verbatim; switched features point to the administrator or 8 West IT."
+      }
+    },
+    {
+      "id": "cm-monthly-billing",
+      "app": "coastmark",
+      "audience": [
+        "owner_admin",
+        "employee"
+      ],
+      "title": "Run and review monthly agreement billing",
+      "summary": "Prepare the current month’s agreement invoices and compare each draft with the amount you expected.",
+      "keywords": [
+        "agreement charges",
+        "monthly run",
+        "draft checks",
+        "billing difference",
+        "open exceptions"
+      ],
+      "ui_labels": [
+        "Monthly billing run",
+        "Run",
+        "Open exceptions",
+        "Draft checks",
+        "Variance",
+        "Resolve"
+      ],
+      "related": [],
+      "anchor": "monthly-billing",
+      "audience_label": "For owners and their team",
+      "application": "area:invoices",
+      "order": 490,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "afa7cd5707a25afe8b889a09e76b9e9592f881ff"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Use **Monthly billing run** for work billed under agreements. Know the month you want to bill. Only an owner or someone who can manage **Invoices** can start the run or approve a draft."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open **Monthly billing run**. If a run is already shown for this month, check its status and **Open exceptions** first. To start an available run, choose **Run** followed by the month and the word **billing**.",
+              "Under **Draft checks**, compare **Expected**, **Draft** and **Variance** for each client. Choose **Review** or **Resolve** on the row to open that invoice and read its checks.",
+              "On the invoice page, open the line's **Details** to see why it needs attention. Once the checks are clear and the amount is right, choose **Approve** to record that invoice."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** The run shows how many drafts it prepared and how many checks remain. Starting the run prepares drafts. Approval records the amount owed on each invoice."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If **Needs attention** or **Stopped before finishing** appears, check the month and the run details before retrying. Ask the person who manages billing or 8 West IT to check a difference you cannot explain."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step, Area and job-pack limit checked against Coastmark afa7cd5; all ui_labels verbatim; switched features point to the administrator or 8 West IT."
+      }
+    },
+    {
+      "id": "cm-spending",
+      "app": "coastmark",
+      "audience": [
+        "owner_admin",
+        "employee"
+      ],
+      "title": "Enter an unpaid bill and keep its receipt",
+      "summary": "Save a bill for money you owe, attach a receipt, and find the contractor worksheet if you are an owner.",
+      "keywords": [
+        "vendor bill",
+        "business expense",
+        "receipt photo",
+        "contractor payments",
+        "unpaid purchase"
+      ],
+      "ui_labels": [
+        "New bill",
+        "Bills",
+        "Save bill",
+        "Receipt inbox",
+        "Upload to inbox",
+        "Contractor review"
+      ],
+      "related": [],
+      "anchor": "spending",
+      "audience_label": "For owners and their team",
+      "application": "area:expenses",
+      "order": 500,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "afa7cd5707a25afe8b889a09e76b9e9592f881ff"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Use **Spending** for a bill your business still owes. Have the vendor name, date and amount. An owner or someone who can manage **Spending** can save bills and upload receipts."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open **Spending** and choose **New bill**. Enter **Vendor name**, **Incurred on**, **Description** and **Amount ($)**. Check **Due on** and choose **Save bill**.",
+              "Under **Bills**, check the draft. When you want the amount recorded in your books, choose **Record bill** on its row and confirm.",
+              "For a receipt you want to attach later, choose **Receipt inbox**. Pick a file under **Receipt photo or PDF** and choose **Upload to inbox**. To link it to an existing bill, choose that bill under **Attach to...** and select **Attach**.",
+              "Only a business owner can open **Contractor review**. Choose **Payment year** there to see contractor payments for that year."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** The bill starts as a draft. Recording it adds the amount you owe to your books. An uploaded receipt can be opened from the inbox."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If the bill was already paid, check with the person who manages spending before entering it as unpaid. If you cannot find a receipt, check the bill and the inbox or ask 8 West IT."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step, Area and job-pack limit checked against Coastmark afa7cd5; all ui_labels verbatim; switched features point to the administrator or 8 West IT."
+      }
+    },
+    {
+      "id": "cm-banking",
+      "app": "coastmark",
+      "audience": [
+        "owner_admin",
+        "employee"
+      ],
+      "title": "Add a bank account and review its activity",
+      "summary": "Link your bank or add an account by hand, choose how you use it, and check the money going in and out.",
+      "keywords": [
+        "bank feed",
+        "personal money",
+        "starting balance",
+        "manual account",
+        "pending transactions",
+        "repair connection",
+        "transaction history"
+      ],
+      "ui_labels": [
+        "Link bank",
+        "Add an account by hand",
+        "Institution",
+        "Account name",
+        "Save",
+        "Business",
+        "Personal",
+        "Set up this account with Westy",
+        "Confirm starting point",
+        "Starting balance not independently confirmed",
+        "Show its activity",
+        "Sync transactions",
+        "Bank activity",
+        "Open",
+        "Review",
+        "Review bank line",
+        "Added by hand",
+        "Needs repair",
+        "Repair connection"
+      ],
+      "related": [],
+      "anchor": "banking",
+      "audience_label": "For owners and their team",
+      "application": "area:banking",
+      "order": 510,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-30",
+        "commit": "31ea746d78d8efd061121a92fa693c0af08aeeb2"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** View access to **Banking** lets you read bank activity. An owner or someone who can manage Banking can add, link, sync or repair an account and choose how it is used."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "In **Banking**, choose **Link bank** and follow your bank's prompts. Or choose **Add an account by hand**, enter the **Institution** and **Account name**, then choose **Save**.",
+              "Under **Accounts**, choose **Business** or **Personal**. Personal accounts stay out of the business check. For business purchases you paid for yourself, go to **To review**.",
+              "For a business bank account or card, choose **Set up this account with Westy**. You need to manage **Reconcile**, **Banking** and **Accounting** to save setup. Each gets its own book account so its balance stays separate. The feed may fill in the start date and balance. Check both against your bank's website or statement for that day. Say where you checked, tick the box if shown, then choose **Confirm starting point**. An unchecked feed balance shows as **Starting balance not independently confirmed** on the report.",
+              "Choose **Show its activity** to select an account. For a linked account, choose **Sync transactions**. Under **Bank activity**, choose **Open** or **Review** on a line. **Review bank line** shows its date, description and amount."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** A manual account shows **Added by hand** and uses statements. After a linked account syncs, **Bank activity** shows any lines your bank sent for that account."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** A new link normally asks for a year of activity. Older lines can arrive later, and some banks send less history. Use a statement for dates before the feed starts."
+          },
+          {
+            "type": "paragraph",
+            "text": "A feed check usually opens three days after the period ends because the bank can still change a line. Only posted lines count. If a line in that period is pending, wait for it to post and sync again. Then you can match it or pick a category."
+          },
+          {
+            "type": "paragraph",
+            "text": "If the account shows **Needs repair**, select it and choose **Repair connection**. Follow the bank's prompts, then choose **Sync transactions**. If you don't see **Link bank**, ask your administrator or 8 West IT to turn it on."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "fable-5.2",
+        "verdict": "Steps, access and limits checked against Coastmark 31ea746 (bank feed, Approve all, merchant groups, December rule); all ui_labels verbatim."
+      }
+    },
+    {
+      "id": "cm-reports",
+      "app": "coastmark",
+      "audience": [
+        "owner_admin",
+        "employee",
+        "viewer"
+      ],
+      "title": "Read a financial report or download it",
+      "summary": "Choose the right date and report, download a trial balance, or get the monthly files for your accountant.",
+      "keywords": [
+        "profit and loss",
+        "balance sheet",
+        "who owes you",
+        "what you owe",
+        "sales tax",
+        "trial balance",
+        "CSV"
+      ],
+      "ui_labels": [
+        "Profit and loss",
+        "Who owes you",
+        "Last month",
+        "Trial balance",
+        "Download CSV",
+        "Download for your accountant (ZIP)"
+      ],
+      "related": [],
+      "anchor": "reports",
+      "audience_label": "For anyone who can view reports",
+      "application": "area:reports",
+      "order": 520,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "afa7cd5707a25afe8b889a09e76b9e9592f881ff"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** You can open **Reports** with view access, including on a read-only job pack. Pick the month you want and decide whether you need one report or a full set of files."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open **Reports**. Use **Month**, **This month** or **Last month** to pick a period. Choose **Profit and loss** for income and costs, **Balance sheet** for what you own and owe, or **Sales tax** to see the tax figures.",
+              "For unpaid invoices or bills, choose **Who owes you** or **What you owe**. Both show amounts as of today. Use **Reports** above the report to go back.",
+              "For a list of account balances, choose **Trial balance**, check the month and choose **Download CSV**. For the full month's files, return to **Reports**. Only an owner or someone who can manage **Reports** can choose **Download for your accountant (ZIP)**."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** A report shows the date or period it covers. The CSV contains the trial balance, and the ZIP contains the monthly package."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If a figure looks wrong, check the report name and date first. If you need the ZIP and only have view access, ask the person who manages reports or 8 West IT."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step, Area and job-pack limit checked against Coastmark afa7cd5; all ui_labels verbatim; switched features point to the administrator or 8 West IT."
+      }
+    },
+    {
+      "id": "cm-close-month",
+      "app": "coastmark",
+      "audience": [
+        "owner_admin",
+        "employee"
+      ],
+      "title": "Check the books and close a month",
+      "summary": "Work through the month-end checklist and bank statements before closing the period to new entries.",
+      "keywords": [
+        "month end",
+        "close books",
+        "open item",
+        "statement balance",
+        "closed period"
+      ],
+      "ui_labels": [
+        "Close the month",
+        "Before you close",
+        "Open Banking",
+        "Statement opening balance",
+        "Compare balances",
+        "Save statement reconciliation"
+      ],
+      "related": [],
+      "anchor": "close-month",
+      "audience_label": "For owners and their team",
+      "application": "area:monthly-review",
+      "order": 530,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "afa7cd5707a25afe8b889a09e76b9e9592f881ff"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Have the statements for a month that has ended. You need to view **Close the month**, **Banking**, **Accounting**, **Invoices** and **Spending**. To close the month, an owner or someone who can manage **Close the month**, **Banking** and **Accounting** must finish the checks."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open **Close the month** and choose the **Month**. Under **Before you close**, read each open item. Follow its link, such as **Open Banking**, or ask the person who can fix that item.",
+              "For the manual statement check, open **Reconcile by entering balances yourself**. Pick the **Business account**, enter **Statement opening balance** and **Statement closing balance** from the statement, and choose **Compare balances**.",
+              "When the amounts agree, check the statement confirmation and choose **Save statement reconciliation** if you manage the month, banking and accounting. Repeat for each business account that needs a statement.",
+              "When the checklist reads **Everything is done**, choose **Close** with the month and year. Read the confirmation and choose **Close** with the month name."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** The page says the month is closed. Coastmark blocks new entries dated in that month."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If you cannot close, check the first open item and make sure the month has ended. Ask the owner or 8 West IT about a balance that does not match the statement."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step, Area and job-pack limit checked against Coastmark afa7cd5; all ui_labels verbatim; switched features point to the administrator or 8 West IT."
+      }
+    },
+    {
+      "id": "cm-reconcile",
+      "app": "coastmark",
+      "audience": [
+        "owner_admin"
+      ],
+      "title": "Reconcile your books with a bank feed or statement",
+      "summary": "Check a business bank account or card, approve matches, answer questions and verify the balances.",
+      "keywords": [
+        "opening balance",
+        "exact matches",
+        "merchant",
+        "missing transaction",
+        "CSV export",
+        "balance difference",
+        "year-end",
+        "reconciliation report"
+      ],
+      "ui_labels": [
+        "Reconcile",
+        "Continue",
+        "Confirm starting point",
+        "Record the starting balance",
+        "Check this account against",
+        "Its bank feed",
+        "Statements",
+        "Repair in Banking",
+        "Check again",
+        "Upload statement",
+        "Read CSV with these settings",
+        "Open original",
+        "Save reviewed details",
+        "Confirm statement and let Westy investigate",
+        "Show the list",
+        "Approve all",
+        "Approve these",
+        "Show the lines",
+        "What is it?",
+        "Last time",
+        "Ask Westy to suggest",
+        "Look at them one by one",
+        "Record these",
+        "Record the first",
+        "Recorded, but not yet at the bank",
+        "Prepare this decision",
+        "Refresh from bank",
+        "Use the balance I typed",
+        "Upload the statement instead",
+        "Show the proof",
+        "Verify",
+        "Verify all",
+        "Review completed reconciliation",
+        "Verify and save reconciliation",
+        "Period reconciled against the bank feed",
+        "Statement reconciled",
+        "Download report",
+        "Close the month",
+        "Upload December's statement",
+        "Later",
+        "Try again"
+      ],
+      "related": [],
+      "anchor": "reconcile",
+      "audience_label": "For owners and people given access to Reconcile",
+      "application": "area:reconcile",
+      "order": 540,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-30",
+        "commit": "31ea746d78d8efd061121a92fa693c0af08aeeb2"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Check your books against a linked bank or card feed. Use a statement for a manual account, older dates or the bank's own record. You must be an owner or manage **Reconcile**, **Banking** and **Accounting**."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "On **Home**, click **Reconcile** to start or resume. Westy checks each active account. Click **Continue** when asked.",
+              "Choose **Business** or **Personal**. Westy skips personal accounts. Check the start date and balance against that day's bank record. Say where you checked, tick the box if shown, then click **Confirm starting point**. If offered, **Record the starting balance** adds it once, dated the day before the start.",
+              "For a linked account, **Check this account against** offers **Its bank feed** or **Statements**. For a broken link, use **Repair in Banking**. Once pending lines post, click **Check again**. Finish any open upload if asked.",
+              "Pick a PDF or CSV, then **Upload statement**. For CSV, check the settings and click **Read CSV with these settings**. Use **Open original** to check the account, dates, balances and each line. Click **Save reviewed details**, tick the box, then **Confirm statement and let Westy investigate**.",
+              "In **Show the list**, each exact match has one book entry for the full amount. To link them, you must click **Approve all** or **Approve these**.",
+              "Westy groups unknown feed lines by merchant and by money in or out. Click **Show the lines** and answer **What is it?** once per group. For money out, pick a purchase or personal use. For money in, pick a refund, interest or personal use. You need to manage **Spending** for purchases or refunds and **To review** for personal answers.",
+              "For a purchase, check the seller, category and account. **Last time** can reuse the category and account last approved for that seller. With AI on, try **Ask Westy to suggest**. Edit as needed. If answers differ, use **Look at them one by one**. Otherwise check the total and click **Record these** or **Record the first** to record every listed line, usually up to 50.",
+              "Pick the entries for an unclear match. On a feed check, mark an uncashed check **Recorded, but not yet at the bank**. Click **Prepare this decision**, review and approve. If a bank line changes, use **Refresh from bank**.",
+              "If the feed lacks a closing balance or does not add up, refresh it. Or type the bank's balance for the period's last day and click **Use the balance I typed**. It must equal the opening balance plus the lines. **Upload the statement instead** can replace a verified feed check if the dates match exactly. Nothing is recorded twice. Fix missing or doubled entries, then **Check again**.",
+              "When all lines are explained and balances agree, click **Show the proof**, then **Verify**. Use **Verify all** for several accounts. Outside Home, choose **Review completed reconciliation**, then **Verify and save reconciliation**."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** The period shows **Period reconciled against the bank feed** or **Statement reconciled**. Choose **Download report**. On it, **bank feed** means your books agree with posted bank lines. A statement gives stronger proof from the bank's own lines and balances. A verified feed counts toward **Close the month**. For December, verify each business account's statement covering December 31. Choose **Upload December's statement** or **Later**."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If a group changes or a line fails, Westy records no lines from that click, shows the list again and gives any failed line its own question. With AI off, you can match, use **Last time**, pick categories, record groups, check balances and verify. You can read CSVs or type lines. If you don't see **Ask Westy to suggest**, ask your administrator or 8 West IT to turn it on. If paused, use **Try again** if shown."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "fable-5.2",
+        "verdict": "Steps, access and limits checked against Coastmark 31ea746 (bank feed, Approve all, merchant groups, December rule); all ui_labels verbatim."
+      }
+    },
+    {
+      "id": "cm-online-payments",
+      "app": "coastmark",
+      "audience": [
+        "owner_admin"
+      ],
+      "title": "Set up online invoice payments with Stripe",
+      "summary": "Start or finish Stripe verification and check when your business can accept card payments on invoices.",
+      "keywords": [
+        "card checkout",
+        "bank details",
+        "merchant account",
+        "verification",
+        "payouts"
+      ],
+      "ui_labels": [
+        "Start secure setup",
+        "Continue secure setup",
+        "Requirements",
+        "Refresh Stripe status",
+        "Connected and ready"
+      ],
+      "related": [],
+      "anchor": "online-payments",
+      "audience_label": "For owners and billing administrators",
+      "application": "area:stripe",
+      "order": 550,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "afa7cd5707a25afe8b889a09e76b9e9592f881ff"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Your business needs Stripe Connect turned on to accept online payments. To start or update setup, you must be an owner or someone who can manage **Online payments**. Have the business and bank details Stripe asks for ready."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open **Online payments**. Under **Connect this workspace to Stripe**, choose **Start secure setup**. If you already started, use **Continue secure setup** under **Finish Stripe verification**.",
+              "Complete the requested details with Stripe and return to **Online payments**. If setup is still open, check **Requirements**, **Card payments** and **Payouts** to see what needs attention.",
+              "Once connected, choose **Refresh Stripe status** to check again. Look for **Connected and ready** before offering card payments to clients."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** Coastmark shows the status Stripe reported. When card payments are ready, the page shows **Payments active**."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If you don't see **Start secure setup** and the page says card payments are off, ask your administrator or 8 West IT to turn it on. While Stripe checks your details, someone who manages **Payments received** can record a check, cash or bank transfer there."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step, Area and job-pack limit checked against Coastmark afa7cd5; all ui_labels verbatim; switched features point to the administrator or 8 West IT."
+      }
+    },
+    {
+      "id": "cm-team",
+      "app": "coastmark",
+      "audience": [
+        "owner_admin"
+      ],
+      "title": "Invite a teammate and choose their access",
+      "summary": "Invite a person through 8 West ID or add a Microsoft sign-in, then set their job pack in Coastmark.",
+      "keywords": [
+        "staff invitation",
+        "job pack",
+        "work email",
+        "Microsoft sign-in",
+        "member permissions"
+      ],
+      "ui_labels": [
+        "Invite a teammate",
+        "Add someone by work email",
+        "Starting access",
+        "Manage access",
+        "Job pack",
+        "Save access"
+      ],
+      "related": [],
+      "anchor": "team",
+      "audience_label": "For owners and team administrators",
+      "application": "area:team",
+      "order": 560,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "afa7cd5707a25afe8b889a09e76b9e9592f881ff"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** These steps are for an owner or a team administrator. To change someone's Coastmark access, you must be able to manage **Team**. Inviting through 8 West ID also needs permission there."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open **Team**. Under **Add a teammate**, choose **Invite a teammate** if offered. Complete the invitation in 8 West ID. After the person signs in, you can choose what they can do in Coastmark.",
+              "For someone who signs in with Microsoft, use **They sign in with Microsoft instead** if the form is closed. Under **Add someone by work email**, enter their **Name** and **Email**, choose their **Starting access**, and select **Add member**. Tell the person you added them. This path sends no invitation email.",
+              "Under **Members**, find the active teammate and choose **Manage access**. Pick a **Job pack**, such as **Office manager** for front-office billing or **Read-only** for someone who only needs to look. Check each area they can open or change, then choose **Save access**."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** The member's **Access** shows the saved job pack or custom settings. Only an owner can give or remove ownership."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If **Invite a teammate** is missing, ask the person who manages your 8 West ID account to invite them. If **Manage access** is missing, check that the row is for another active member who is not an owner. Your Coastmark owner or 8 West IT can help."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step, Area and job-pack limit checked against Coastmark afa7cd5; all ui_labels verbatim; switched features point to the administrator or 8 West IT."
+      }
+    },
+    {
+      "id": "cm-settings",
+      "app": "coastmark",
+      "audience": [
+        "owner_admin"
+      ],
+      "title": "Update company settings or reopen setup",
+      "summary": "Change business details or the default sales tax rate, and return to a completed setup walkthrough.",
+      "keywords": [
+        "business name",
+        "billing address",
+        "default tax rate",
+        "company details",
+        "setup walkthrough"
+      ],
+      "ui_labels": [
+        "Business details",
+        "Business name",
+        "Save business details",
+        "Default rate (%)",
+        "Continue setup",
+        "Reopen setup"
+      ],
+      "related": [],
+      "anchor": "settings",
+      "audience_label": "For owners and billing administrators",
+      "application": "area:settings",
+      "order": 570,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "afa7cd5707a25afe8b889a09e76b9e9592f881ff"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Use **Settings** to change details for the business. Only an owner or someone who can manage **Settings** can save these changes or reopen setup."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open **Settings**. On the **Company & financial settings** page, choose **Business details**. Check **Business name**, **Legal name (optional)**, address and phone. Choose **Save** in that section.",
+              "Choose **Sales tax** to check the rate used for new estimates. Enter the **Default rate (%)** and choose **Save** in that section.",
+              "Under **Setup**, choose **Continue setup** if it is in progress. If it is complete, choose **Review setup** to look through it, or **Reopen setup** to start a fresh review from the first step."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** Each section confirms its own save. Reopening setup starts your review with the saved business details. The business keeps its completed setup status."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If the form has no **Save** button, ask the person who manages settings to check your access. If a change was not saved, read the message in that section or ask 8 West IT."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step, Area and job-pack limit checked against Coastmark afa7cd5; all ui_labels verbatim; switched features point to the administrator or 8 West IT."
+      }
+    },
+    {
+      "id": "cm-to-review",
+      "app": "coastmark",
+      "audience": [
+        "owner_admin",
+        "employee"
+      ],
+      "title": "Add a receipt and review Westy’s suggestions",
+      "summary": "Upload a receipt, check any suggested details against the original, and review what would be saved.",
+      "keywords": [
+        "receipt photo",
+        "upload PDF",
+        "spending draft",
+        "bookkeeping",
+        "prepared work"
+      ],
+      "ui_labels": [
+        "Add a receipt",
+        "Upload receipt",
+        "Open original receipt",
+        "Ask Westy to suggest details",
+        "Prepare for approval",
+        "Prepared work"
+      ],
+      "related": [],
+      "anchor": "to-review",
+      "audience_label": "For owners and their team",
+      "application": "area:review",
+      "order": 580,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-23",
+        "commit": "afa7cd5707a25afe8b889a09e76b9e9592f881ff"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Have a clear receipt in JPEG, PNG, WebP or PDF format, up to 4 MB. An owner or someone who can manage **To review** and **Spending** can upload it. Suggestions need Westy turned on for the business."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "If **To review** is available, open it. Under **Add a receipt**, choose the file. On an empty queue, choose **Add a receipt** to upload it. In the **Receipts** tab, the upload button reads **Upload receipt**.",
+              "The new receipt opens for review. Choose **Open original receipt** to check it. If Westy is available, choose **Ask Westy to suggest details**. This sends the receipt to your business's AI provider to read.",
+              "Under **What should happen next?**, choose **Create a draft from this receipt**. Compare **Paid to**, **Purchase date** and the amount with the original. When the details are right, choose **Prepare for approval**.",
+              "Open the item in **Prepared work**. Choose **Edit details** to correct it or **Dismiss** to leave it out. When you want to save the spending draft as shown, choose **Approve this action**."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** The receipt is available for review. A prepared action waits for a decision. If you approve a spending draft, it still needs to be recorded in **Spending** before it changes the books."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If you don't see **To review** or **Ask Westy to suggest details**, ask your administrator or 8 West IT to turn it on. If Westy cannot read the file, check the size and enter the details from the original."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Every step, Area and job-pack limit checked against Coastmark afa7cd5; all ui_labels verbatim; switched features point to the administrator or 8 West IT."
+      }
+    },
+    {
+      "id": "cm-setup-profile",
+      "app": "coastmark",
+      "audience": [
+        "owner_admin"
+      ],
+      "title": "Setup: Welcome — your business",
+      "summary": "See which business details appear on invoices and where you can update them after setup.",
+      "keywords": [
+        "company name",
+        "legal name",
+        "mailing address",
+        "invoice details"
+      ],
+      "ui_labels": [
+        "Business name",
+        "Legal name (optional)",
+        "Phone (optional)",
+        "Address line 1",
+        "Address line 2",
+        "City",
+        "State / region",
+        "Postal code",
+        "Country",
+        "Continue",
+        "Finish later"
+      ],
+      "related": [],
+      "anchor": "setup-profile",
+      "audience_label": "For owners and billing administrators",
+      "application": "area:settings",
+      "order": 590,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-28",
+        "commit": "19c24d4a3d007c091422aa8d423a762167ad171c"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "If you can manage settings, use this step to set the name and mailing address on your invoices."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Enter the name customers know in **Business name**. Fill in **Legal name (optional)** and **Phone (optional)** if needed.",
+              "Type your street address in **Address line 1**. Choose a matching suggestion if one appears. Use **Address line 2** for a suite or unit.",
+              "Check or fill in **City**, **State / region**, **Postal code** and **Country**. Use the two-letter code for your country.",
+              "Choose **Continue** to save your details. To pause before saving this step, choose **Finish later**."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**What appears on invoices?**"
+          },
+          {
+            "type": "paragraph",
+            "text": "Your business name and mailing address appear on customer documents. The legal name is optional and is useful when it differs from the name customers know."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Can I change this later?**"
+          },
+          {
+            "type": "paragraph",
+            "text": "Yes. You can update workspace identity and tax defaults later from Settings."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Steps and labels checked against the Coastmark 19c24d4 setup wizard view; Q&A unchanged."
+      }
+    },
+    {
+      "id": "cm-setup-tax-template",
+      "app": "coastmark",
+      "audience": [
+        "owner_admin"
+      ],
+      "title": "Setup: Industry & sales tax",
+      "summary": "Choose a template for the work you bill and set a starting sales tax rate.",
+      "keywords": [
+        "business type",
+        "default rate",
+        "tax exempt",
+        "service catalog"
+      ],
+      "ui_labels": [
+        "Industry template",
+        "Default sales tax %",
+        "Continue"
+      ],
+      "related": [],
+      "anchor": "setup-tax-template",
+      "audience_label": "For owners and billing administrators",
+      "application": "area:settings",
+      "order": 600,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-28",
+        "commit": "19c24d4a3d007c091422aa8d423a762167ad171c"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "You need permission to manage settings to set the default tax rate for new invoices."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Under **Industry template**, choose the type of business that best fits the work you bill for.",
+              "In **Default sales tax %**, enter the percentage to use on new invoices. Enter 0 if you do not charge sales tax.",
+              "Choose **Continue** to save both choices."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Which template should I choose?**"
+          },
+          {
+            "type": "paragraph",
+            "text": "Choose Managed IT / MSP for recurring technology services, Professional services for consulting or project work, Service + light product when you sell labor and materials, or General small business when none fits."
+          },
+          {
+            "type": "paragraph",
+            "text": "**What if I do not charge sales tax?**"
+          },
+          {
+            "type": "paragraph",
+            "text": "Enter 0. You can still change tax on individual invoice lines later."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Steps and labels checked against the Coastmark 19c24d4 setup wizard view; Q&A unchanged."
+      }
+    },
+    {
+      "id": "cm-setup-first-client",
+      "app": "coastmark",
+      "audience": [
+        "owner_admin"
+      ],
+      "title": "Setup: Your first client",
+      "summary": "Choose the billing email for your first client and find where to add the next one.",
+      "keywords": [
+        "billing email",
+        "invoice contact",
+        "customer record",
+        "payment links"
+      ],
+      "ui_labels": [
+        "Already in Coastmark",
+        "Use existing &amp; continue",
+        "Client name",
+        "Legal name (optional)",
+        "Billing email",
+        "Save client &amp; continue"
+      ],
+      "related": [],
+      "anchor": "setup-first-client",
+      "audience_label": "For owners and billing administrators",
+      "application": "area:settings",
+      "order": 610,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-28",
+        "commit": "19c24d4a3d007c091422aa8d423a762167ad171c"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "To add your first billing contact here, you need permission to manage settings and clients."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "If you see **Already in Coastmark**, review the client list and choose **Use existing & continue** to move on.",
+              "If you see the form, enter the name you use for this client in **Client name**. Fill in **Legal name (optional)** if the client uses a different legal name.",
+              "Enter the address that should receive invoices in **Billing email**. Choose **Save client & continue**."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Which email should I use?**"
+          },
+          {
+            "type": "paragraph",
+            "text": "Use the address that should receive invoices and payment links. You can change it on the client record later."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Can I add more clients later?**"
+          },
+          {
+            "type": "paragraph",
+            "text": "Yes. This step adds only the first client; the Clients page manages the rest."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Steps and labels checked against the Coastmark 19c24d4 setup wizard view; Q&A unchanged."
+      }
+    },
+    {
+      "id": "cm-setup-first-product",
+      "app": "coastmark",
+      "audience": [
+        "owner_admin"
+      ],
+      "title": "Setup: What you sell",
+      "summary": "Choose between hourly and flat pricing and learn what to enter for one unit.",
+      "keywords": [
+        "service catalog",
+        "product price",
+        "hourly rate",
+        "flat rate",
+        "unit price"
+      ],
+      "ui_labels": [
+        "Your current catalog",
+        "Use catalog &amp; continue",
+        "Product / service name",
+        "Pricing",
+        "Per hour",
+        "Flat rate",
+        "Unit price ($)",
+        "Taxable by default",
+        "Save product &amp; continue"
+      ],
+      "related": [],
+      "anchor": "setup-first-product",
+      "audience_label": "For owners and billing administrators",
+      "application": "area:settings",
+      "order": 620,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-28",
+        "commit": "19c24d4a3d007c091422aa8d423a762167ad171c"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "To add an item you sell, you need permission to manage settings and products."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "If you see **Your current catalog**, review the items and choose **Use catalog & continue** to move on.",
+              "If you see the form, check or change **Product / service name**. Under **Pricing**, choose **Per hour** for time or **Flat rate** for a fixed price.",
+              "In **Unit price ($)**, enter the price for one hour or one item. Check **Taxable by default** if you usually charge tax on it, or clear the box if you do not.",
+              "Choose **Save product & continue**."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Hourly or flat rate?**"
+          },
+          {
+            "type": "paragraph",
+            "text": "Choose hourly when quantity represents time. Choose flat rate for a fixed service, project, retainer, or product."
+          },
+          {
+            "type": "paragraph",
+            "text": "**What does unit price mean?**"
+          },
+          {
+            "type": "paragraph",
+            "text": "It is the amount charged for one hour or one item. Enter dollars here; Coastmark stores the resulting amount as integer cents."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Steps and labels checked against the Coastmark 19c24d4 setup wizard view; Q&A unchanged."
+      }
+    },
+    {
+      "id": "cm-setup-first-invoice",
+      "app": "coastmark",
+      "audience": [
+        "owner_admin"
+      ],
+      "title": "Setup: Invoices & getting paid",
+      "summary": "Find out whether you need to send an invoice during setup and when it appears in the books.",
+      "keywords": [
+        "draft invoice",
+        "approval",
+        "payment posting",
+        "invoice builder"
+      ],
+      "ui_labels": [
+        "To",
+        "For",
+        "Total",
+        "Due",
+        "Sales tax",
+        "Send it now",
+        "I'll do this later",
+        "Open invoice builder",
+        "Continue"
+      ],
+      "related": [],
+      "anchor": "setup-first-invoice",
+      "audience_label": "For owners and billing administrators",
+      "application": "area:settings",
+      "order": 630,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-28",
+        "commit": "19c24d4a3d007c091422aa8d423a762167ad171c"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "If you can manage settings and invoices, you can review a first invoice here or leave it for later."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "If you see a preview, check the client under **To**, the item under **For**, the **Total** and the **Due** date. Check **Sales tax** if it appears.",
+              "From the preview, choose **Send it now** to create a draft and open it for review. You approve and send it from the invoice page. To skip making the draft, choose **I'll do this later**.",
+              "If you see **Open invoice builder**, choose it to start an invoice, or choose **Continue** to move on without making one."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Do I need to send an invoice now?**"
+          },
+          {
+            "type": "paragraph",
+            "text": "No. This step explains the workflow. You can open the invoice builder for a closer look or continue without creating anything."
+          },
+          {
+            "type": "paragraph",
+            "text": "**When does accounting post?**"
+          },
+          {
+            "type": "paragraph",
+            "text": "Approving an invoice posts Accounts Receivable and revenue. A successful Stripe webhook records the payment and clears Accounts Receivable."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Steps and labels checked against the Coastmark 19c24d4 setup wizard view; Q&A unchanged."
+      }
+    },
+    {
+      "id": "cm-setup-banking",
+      "app": "coastmark",
+      "audience": [
+        "owner_admin"
+      ],
+      "title": "Setup: Banking basics",
+      "summary": "Find out what the operating account is for and whether you need a bank connection to finish setup.",
+      "keywords": [
+        "manual account",
+        "operating cash",
+        "Plaid",
+        "bank feed"
+      ],
+      "ui_labels": [
+        "Active bank accounts",
+        "Use existing &amp; continue",
+        "Account nickname",
+        "Institution (optional)",
+        "Save account &amp; continue"
+      ],
+      "related": [],
+      "anchor": "setup-banking",
+      "audience_label": "For owners and billing administrators",
+      "application": "area:settings",
+      "order": 640,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-28",
+        "commit": "19c24d4a3d007c091422aa8d423a762167ad171c"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "To add a manual account here, you need permission to manage settings and banking."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "If you see **Active bank accounts**, review the list and choose **Use existing & continue** to move on.",
+              "If you see the form, enter a name you will recognize in **Account nickname**. You can add the bank's name in **Institution (optional)**.",
+              "Choose **Save account & continue**. You can finish setup with this manual account."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Do I need Plaid now?**"
+          },
+          {
+            "type": "paragraph",
+            "text": "No. A manual operating-cash account is enough to finish setup. Link a real bank later from Banking after Plaid Production is enabled."
+          },
+          {
+            "type": "paragraph",
+            "text": "**What is this account for?**"
+          },
+          {
+            "type": "paragraph",
+            "text": "It represents the operating bank account used to receive customer money and pay business expenses."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Steps and labels checked against the Coastmark 19c24d4 setup wizard view; Q&A unchanged."
+      }
+    },
+    {
+      "id": "cm-setup-finish",
+      "app": "coastmark",
+      "audience": [
+        "owner_admin"
+      ],
+      "title": "Setup: You are ready",
+      "summary": "Find the next steps for reviewing and sending your first invoice once setup is complete.",
+      "keywords": [
+        "after setup",
+        "dashboard",
+        "draft invoice",
+        "review totals"
+      ],
+      "ui_labels": [
+        "You are ready to run Coastmark",
+        "Back",
+        "Go to dashboard",
+        "Settings",
+        "Common questions"
+      ],
+      "related": [],
+      "anchor": "setup-finish",
+      "audience_label": "For owners and billing administrators",
+      "application": "area:settings",
+      "order": 650,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-11-28",
+        "commit": "19c24d4a3d007c091422aa8d423a762167ad171c"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "steps",
+            "items": [
+              "At **You are ready to run Coastmark**, choose **Back** if you want to check the previous step.",
+              "Choose **Go to dashboard** to finish setup. You can reopen the tour later from **Settings**."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**What should I do next?**"
+          },
+          {
+            "type": "paragraph",
+            "text": "Open the dashboard, create a draft invoice, approve it only after reviewing the totals, then send it when mail and Stripe are configured."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.5",
+        "verdict": "Steps and labels checked against the Coastmark 19c24d4 setup wizard view; Q&A unchanged."
+      }
+    },
     {
       "id": "co-connect",
       "app": "companion",

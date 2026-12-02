@@ -23,13 +23,14 @@ try {
     $pdo = db();
     $startFailures = 0;
     $heldSessions = 0;
-    $result = mp_run_active_tenants($pdo, static function () use ($pdo, &$startFailures, &$heldSessions): void {
+    $intakeRefused = $intakeBlocked = $intakeReadFailures = 0;
+    $result = mp_run_active_tenants($pdo, static function () use ($pdo, &$startFailures, &$heldSessions, &$intakeRefused, &$intakeBlocked, &$intakeReadFailures): void {
         $tid = tenant_require();
         mp_hw_tick($pdo);
         $queueLock = diag_lock($pdo, 'queue');
         if ($queueLock === null) return;
         try {
-        (static function () use ($pdo, $tid, &$startFailures, &$heldSessions): void {
+        (static function () use ($pdo, $tid, &$startFailures, &$heldSessions, &$intakeRefused, &$intakeBlocked, &$intakeReadFailures): void {
         westy_workflow_seen_outbox($pdo);
         $queue=westy_queue_active($pdo);
         if ($queue) westy_queue_tick($pdo);
@@ -49,7 +50,32 @@ try {
         /* Installed policies use current admission and supported rules. Before migration,
          * only the existing explicit pilot configuration may start unattended sessions. */
         $tenantPolicy=westy_policy_read($pdo);
-        if($tenantPolicy!==null&&westy_automatic_queue_start($pdo)!==null)return;
+        if($tenantPolicy!==null){
+            // Read before trying a candidate: a broken fence must leave the rest of the tenant's work runnable.
+            $block=null;
+            $readFailed=false;
+            try{
+                if(ai_staff_intake_allowed($pdo)&&westy_automatic_intake_state($pdo,$tenantPolicy)!==null){
+                    $block=westy_intake_block($pdo);
+                }
+            }catch(TenantScopeMissing|TenantNotScoped $e){throw $e;}
+            catch(Throwable){
+                $readFailed=true;
+                ++$intakeReadFailures;
+                fwrite(STDERR,'Westy alert intake: tenant='.$tid.' reason=blocker_read_failed'.PHP_EOL);
+            }
+            if(!$readFailed && westy_automatic_queue_start($pdo,$refusal)!==null)return;
+            if(($refusal??null)!==null)++$intakeRefused;
+            // An operator may have pressed Stop while candidates were being checked.
+            if(($block['alarm']??false)&&ai_staff_intake_allowed($pdo)
+                &&westy_automatic_intake_state($pdo,westy_policy_read($pdo))!==null){
+                ++$intakeBlocked;
+                $detail='reason='.$block['reason'].' kind='.$block['kind'].' session='.$block['session_id']
+                    .' job='.($block['job_id']??'none');
+                fwrite(STDERR,'Westy alert intake blocked: tenant='.$tid.' '.$detail.' since='.$block['since'].PHP_EOL);
+                westy_intake_audit_once($pdo,'westy_intake_blocked',$detail);
+            }
+        }
         $policies = $tenantPolicy===null ? ($cfg['auto_start'] ?? []) : [];
         if (is_array($policies)) foreach ($policies as $policy) {
             if (!is_array($policy) || ($policy['enabled'] ?? false) !== true || (int)($policy['tenant_id'] ?? 0) !== $tid) continue;
@@ -157,9 +183,12 @@ try {
             if ($logBatches<5) $logBatches+=(int)westy_workflow_log($pdo,'tick',5-$logBatches);
         });
     } catch (Throwable $logError) { error_log('[milepost] case_log_cron_unavailable'); }
+    if($intakeReadFailures>0)fwrite(STDERR,'Westy alert intake: failed_reads='.$intakeReadFailures.PHP_EOL);
     fwrite(STDOUT, 'Westy workflow: tenants=' . $result['attempted'] . ' failed=' . $result['failed']
-        . ' start_failed=' . $startFailures . ' held=' . $heldSessions . "\n");
-    $mpHeartbeat?->finish($startFailures > 0 || $heldSessions > 0 ? 1 : $result['exit_code']); exit($startFailures > 0 || $heldSessions > 0 ? 1 : $result['exit_code']);
+        . ' start_failed=' . $startFailures . ' held=' . $heldSessions
+        . ' intake_refused=' . $intakeRefused . ' intake_blocked=' . $intakeBlocked . "\n");
+    $exitCode=$startFailures>0||$heldSessions>0||$intakeBlocked>0?1:$result['exit_code'];
+    $mpHeartbeat?->finish($exitCode); exit($exitCode);
 } catch (Throwable $e) {
     fwrite(STDERR, "Westy workflow stopped: prerequisites or delivery need operator review.\n");
     $mpHeartbeat?->finish(1); exit(1);

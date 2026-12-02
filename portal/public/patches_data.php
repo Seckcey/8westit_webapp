@@ -128,6 +128,7 @@ foreach (patch_rollout_schedules_list() as $schedule) {
         'dow'               => $schedule['dow'] !== null ? (int)$schedule['dow'] : null,
         'dom'               => $schedule['dom'] !== null ? (int)$schedule['dom'] : null,
         'is_enabled'        => (int)$schedule['is_enabled'],
+        'is_default'        => (int)$schedule['is_default'],
         'last_run_at'       => $schedule['last_run_at'],
         'window'            => $schedule['window_id'] !== null ? ($wmap[(int)$schedule['window_id']] ?? ('#' . $schedule['window_id'])) : null,
         'ring_order'        => json_decode((string)$schedule['ring_order'], true) ?: [],

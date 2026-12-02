@@ -1663,7 +1663,7 @@ PHP
         $cronOut=stream_get_contents($pipes[1]);$cronError=stream_get_contents($pipes[2]);fclose($pipes[1]);fclose($pipes[2]);$cronExit=proc_close($process);
     }finally{diag_unlock($p,$cronQueueLock);}
     if (defined('WESTY_CASE_LOG_FAILURE_TEST')) {
-        $summary = "Westy workflow: tenants=2 failed=0 start_failed=0 held=0\n";
+        $summary = "Westy workflow: tenants=2 failed=0 start_failed=0 held=0 intake_refused=0 intake_blocked=0\n";
         $logLines = '/\A(?:\[milepost\] case_log_(?:step|sync|seal|gap_receipt|schema|rollback|deliver|tick|hook|cron)_unavailable\r?\n)+\z/';
         check($cronExit === 0 && $cronOut === $summary && preg_match($logLines, $cronError) === 1,
             'actual cron completes the same work during the injected log outage: '.$cronOut.$cronError);

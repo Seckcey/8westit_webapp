@@ -324,13 +324,31 @@ function patch_compliance_report_or_null(): ?array
 function patch_default_settings(): array
 {
     return [
-        'ring'         => 'broad',                                 // canary|early|broad|exclude
+        'ring'         => 'broad',                                 // canary|early|broad|server|exclude
         'auto_approve' => ['SecurityUpdates', 'CriticalUpdates'],  // WU classifications that auto-install
         'reboot'       => ['policy' => 'if_required', 'grace_min' => 60, 'prompt_user' => true],
         // Third-party app (winget) auto-upgrade in a rollout — opt-in, default OFF. include: 'all' or
         // a list of package Ids; exclude: package Ids to never auto-upgrade.
         'winget'       => ['auto_upgrade' => false, 'include' => 'all', 'exclude' => []],
     ];
+}
+
+function patch_is_server_os(array $agentRow): bool
+{
+    return mp_agent_platform($agentRow) === 'windows' && stripos((string)($agentRow['os_name'] ?? ''), 'Server') !== false;
+}
+
+function patch_ring_for(string $policyRing, bool $explicit, bool $isServer): string
+{
+    if ($isServer && !($explicit && $policyRing === 'exclude')) return 'server';
+    return $policyRing;
+}
+
+function patch_client_block_reason(PDO $pdo, int $clientId, int $nowTs): ?string
+{
+    require_once __DIR__.'/client_autonomy.php';
+    $policy = westy_client_policy_row($pdo, $clientId ?: null, false);
+    return $policy['row'] === null ? null : client_updates_blocked($policy['row'], $nowTs);
 }
 
 /**
@@ -344,15 +362,21 @@ function patch_settings_for_agent(int $agentId): array
     $ck = tenant_effective() . ':' . $agentId;
     if (array_key_exists($ck, $cache)) return $cache[$ck];
     $s = patch_default_settings();
+    $explicit = false;
     try {
         $eff = effective_policy_for_agent($agentId)['effective'];
         $ps  = (isset($eff['patch_settings']) && is_array($eff['patch_settings'])) ? $eff['patch_settings'] : [];
-        if (isset($ps['ring']) && is_string($ps['ring']))            $s['ring']         = $ps['ring'];
+        $explicit = isset($ps['ring']) && is_string($ps['ring']);
+        if ($explicit) $s['ring'] = $ps['ring'];
         if (isset($ps['auto_approve']) && is_array($ps['auto_approve'])) $s['auto_approve'] = array_values($ps['auto_approve']);
         if (isset($ps['reboot']) && is_array($ps['reboot']))         $s['reboot']       = array_replace($s['reboot'], $ps['reboot']);
         if (isset($ps['winget']) && is_array($ps['winget']))         $s['winget']       = array_replace($s['winget'], $ps['winget']);
     } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "default rings"
     catch (Throwable $e) { /* pre-migration / no policy tables */ }
+    // The installed schema derives platform from os_name. An OS read failure must not put a server in broad.
+    $agent = db()->prepare('SELECT os_name FROM agents WHERE tenant_id=? AND id=?');
+    $agent->execute([tenant_require(), $agentId]);
+    $s['ring'] = patch_ring_for($s['ring'], $explicit, patch_is_server_os($agent->fetch(PDO::FETCH_ASSOC) ?: []));
     return $cache[$ck] = $s;
 }
 
@@ -417,26 +441,37 @@ function patch_allows_overdue_restart(PDO $pdo, int $agentId): bool
  * KBs from an agent's latest scan whose classification/severity matches its auto_approve list.
  * The rollout cron uses this to decide what to auto-install (Security/Critical by default).
  */
-function patch_auto_approve_kbs(int $agentId): array
+function patch_auto_approve_kbs(int $agentId, bool $standard = false): array
 {
     $st = patch_status($agentId);
     if (!$st) return [];
     $pending = json_decode((string)($st['pending_json'] ?? '[]'), true);
     if (!is_array($pending)) return [];
+    return patch_approved_scan_kbs($pending, patch_settings_for_agent($agentId)['auto_approve'], $standard);
+}
+
+function patch_approved_scan_kbs(array $pending, array $configuredClasses, bool $standard): array
+{
     // normalize the configured classifications for space-insensitive substring matching
     $classes = [];
-    foreach (patch_settings_for_agent($agentId)['auto_approve'] as $c) {
+    foreach ($configuredClasses as $c) {
         $c = strtolower(str_replace(' ', '', (string)$c));
         if ($c !== '') $classes[] = $c;
     }
+    if ($standard) $classes = array_intersect($classes, ['securityupdates', 'criticalupdates']);
     $kbs = [];
     foreach ($pending as $u) {
         if (!is_array($u)) continue;
         $kb = strtoupper(trim((string)($u['kb'] ?? '')));
         if (!preg_match('/^KB[0-9]{4,10}$/', $kb)) continue;
         $cls = strtolower(str_replace(' ', '', (string)($u['classification'] ?? '')));
-        $match = (strtolower((string)($u['severity'] ?? '')) === 'critical');
-        foreach ($classes as $c) { if (strpos($cls, $c) !== false) { $match = true; break; } }
+        if ($standard) {
+            // Windows reports comma-separated product and classification names. Only a whole approved class qualifies.
+            $match = (bool)array_intersect(explode(',', $cls), $classes);
+        } else {
+            $match = (strtolower((string)($u['severity'] ?? '')) === 'critical');
+            foreach ($classes as $c) { if (strpos($cls, $c) !== false) { $match = true; break; } }
+        }
         if ($match && !in_array($kb, $kbs, true)) $kbs[] = $kb;
     }
     return $kbs;
@@ -567,22 +602,25 @@ function patch_rollout_get(int $id): ?array
  */
 function patch_ring_agents(array $rollout, string $ring): array
 {
+    $recurring = isset($rollout['schedule_id']);
+    if ($recurring && !in_array($ring, ['canary', 'early', 'broad'], true)) return [];
     $type = (string)$rollout['scope_type'];
     $sid  = $rollout['scope_id'] !== null ? (int)$rollout['scope_id'] : null;
     $tid  = tenant_require();
     if ($type === 'global') {
-        $st = db()->prepare('SELECT id FROM agents WHERE is_archived=0 AND tenant_id = ?');
+        $st = db()->prepare('SELECT id,os_name FROM agents WHERE is_archived=0 AND tenant_id = ?');
         $st->execute([$tid]);
         $rows = $st->fetchAll();
     } else {
         $col = ['client' => 'client_id', 'site' => 'site_id', 'group' => 'group_id', 'device' => 'id'][$type] ?? null;
         if ($col === null || $sid === null) return [];
-        $st = db()->prepare("SELECT id FROM agents WHERE is_archived=0 AND tenant_id = ? AND $col = ?");
+        $st = db()->prepare("SELECT id,os_name FROM agents WHERE is_archived=0 AND tenant_id = ? AND $col = ?");
         $st->execute([$tid, $sid]);
         $rows = $st->fetchAll();
     }
     $out = [];
     foreach ($rows as $r) {
+        if ($recurring && mp_agent_platform($r) !== 'windows') continue;
         $aid = (int)$r['id'];
         if (patch_settings_for_agent($aid)['ring'] === $ring) $out[] = $aid;
     }

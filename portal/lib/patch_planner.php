@@ -15,9 +15,22 @@ function patch_planner_due(int $nowTs): bool
     return (int)gmdate('j', $nowTs) <= 7;
 }
 
-function patch_planner_ring_order(array $occupied): array
+function patch_planner_ring_order(array $occupied, bool $coveredBySchedule = false): array
 {
-    return array_values(array_intersect(['canary', 'early', 'broad'], $occupied));
+    $order = $coveredBySchedule ? ['server'] : ['canary', 'early', 'broad', 'server'];
+    return array_values(array_intersect($order, $occupied));
+}
+
+/** Occupied Windows rings, including exclude so the planner can distinguish an empty Windows fleet. */
+function patch_planner_windows_rings(PDO $pdo, int $clientId): array
+{
+    $agents = $pdo->prepare('SELECT id,os_name FROM agents WHERE tenant_id=? AND client_id=? AND is_archived=0');
+    $agents->execute([tenant_require(), $clientId]);
+    $occupied = [];
+    foreach ($agents as $agent) {
+        if (mp_agent_platform($agent) === 'windows') $occupied[patch_settings_for_agent((int)$agent['id'])['ring']] = true;
+    }
+    return array_keys($occupied);
 }
 
 /** Only enabled windows belonging to this client are candidates. */
@@ -70,13 +83,8 @@ function patch_planner_draft(PDO $pdo, int $clientId, int $nowTs): ?int
         ai_staff_sponsor_now($pdo);
         $member = ai_staff_member($pdo, 'patch_planner', true);
         if (!$member || $member['status'] !== 'active') return $skip('planner_inactive');
-        if ($policy['stopped_at'] !== null) return $skip('client_stopped');
-        if ($policy['updates_stopped_at'] !== null) return $skip('updates_stopped');
-        $pauseEnd = $policy['updates_paused_until'];
-        if (($pauseEnd === null && $policy['updates_paused_at'] !== null)
-            || ($pauseEnd !== null && $pauseEnd > gmdate('Y-m-d H:i:s', $nowTs))) {
-            return $skip('updates_paused');
-        }
+        $blocked = client_updates_blocked($policy, $nowTs);
+        if ($blocked !== null) return $skip($blocked);
         if (!patch_enabled()) return $skip('patch_disabled');
         $staffId = (int)$member['id'];
         if ($staffId < 1 || $staffId > 4294967295) throw new OverflowException('Planner id does not fit the rollout stamp.');
@@ -84,20 +92,12 @@ function patch_planner_draft(PDO $pdo, int $clientId, int $nowTs): ?int
             AND scope_type='client' AND scope_id=? AND planned_for=?", [$tenant, $staffId, $clientId, $month]);
         if ($exists->fetchColumn() !== false) return $skip('already_drafted');
 
-        $agents = $pdo->prepare('SELECT id,os_name FROM agents WHERE tenant_id=? AND client_id=? AND is_archived=0');
-        $agents->execute([$tenant, $clientId]);
-        $windowsAgents = [];
-        foreach ($agents as $agent) {
-            if (mp_agent_platform($agent) === 'windows') $windowsAgents[] = (int)$agent['id'];
-        }
-        if (!$windowsAgents) return $skip('no_windows_computers');
-        $scope = ['scope_type'=>'client', 'scope_id'=>$clientId];
-        $occupied = [];
-        foreach (['canary', 'early', 'broad'] as $ring) {
-            if (array_intersect($windowsAgents, patch_ring_agents($scope, $ring))) $occupied[] = $ring;
-        }
-        $rings = patch_planner_ring_order($occupied);
-        if (!$rings) return $skip('no_eligible_ring');
+        $occupied = patch_planner_windows_rings($pdo, $clientId);
+        if (!$occupied) return $skip('no_windows_computers');
+        $covered = (bool)tenant_query($pdo, "SELECT 1 FROM patch_rollout_schedules WHERE tenant_id=? AND is_enabled=1
+            AND (scope_type='global' OR (scope_type='client' AND scope_id=?)) LIMIT 1", [$tenant, $clientId])->fetchColumn();
+        $rings = patch_planner_ring_order($occupied, $covered);
+        if (!$rings) return $skip($covered ? 'covered_by_schedule' : 'no_eligible_ring');
 
         $windows = tenant_query($pdo, "SELECT id FROM maintenance_windows WHERE tenant_id=? AND scope_type='client'
             AND scope_id=? AND is_enabled=1 ORDER BY id LIMIT 2 FOR UPDATE", [$tenant, $clientId])->fetchAll(PDO::FETCH_COLUMN);
@@ -146,4 +146,56 @@ function patch_planner_run(PDO $pdo, int $nowTs): int
     }
     if ($errors > 0) throw new RuntimeException('Update Planner could not finish every client.');
     return $drafts;
+}
+
+/** Install one standard schedule per eligible client, preserving every existing client schedule. */
+function patch_default_schedules_ensure(PDO $pdo, int $nowTs): int
+{
+    if (!patch_enabled()) return 0;
+    $tenant = tenant_require();
+    try {
+        tenant_query($pdo, 'SELECT is_default FROM patch_rollout_schedules WHERE tenant_id=? LIMIT 0', [$tenant]);
+    } catch (PDOException $e) {
+        if (in_array($e->getCode(), ['42S02','42S22'], true)) return 0;
+        throw $e;
+    }
+    $clients = tenant_query($pdo, 'SELECT id FROM clients WHERE tenant_id=? ORDER BY id', [$tenant])->fetchAll(PDO::FETCH_COLUMN);
+    $spec = patch_default_schedule_spec();
+    $created = 0;
+    $errors = 0;
+    foreach ($clients as $id) {
+        $clientId = (int)$id;
+        try {
+            $created += mp_active_tenant_write($pdo, $tenant, static function () use ($pdo, $tenant, $clientId, $nowTs, $spec): int {
+                $policy = client_autonomy_locked_row($pdo, $clientId);
+                if (in_array(client_updates_blocked($policy, $nowTs), ['client_stopped','updates_stopped'], true)) return 0;
+
+                // Even a disabled local schedule records an administrator's choice for this client.
+                $existing = tenant_query($pdo, "SELECT 1 FROM patch_rollout_schedules s
+                    LEFT JOIN sites site ON s.scope_type='site' AND site.id=s.scope_id
+                    LEFT JOIN device_groups g ON s.scope_type='group' AND g.id=s.scope_id
+                    LEFT JOIN agents a ON s.scope_type='device' AND a.id=s.scope_id AND a.tenant_id=s.tenant_id
+                    WHERE s.tenant_id=? AND ((s.scope_type='global' AND s.is_enabled=1) OR (s.scope_type='client' AND s.scope_id=?)
+                        OR site.client_id=? OR g.client_id=? OR a.client_id=?) LIMIT 1", [$tenant, $clientId, $clientId, $clientId, $clientId]);
+                if ($existing->fetchColumn() !== false) return 0;
+                if (!array_intersect($spec['ring_order'], patch_planner_windows_rings($pdo, $clientId))) return 0;
+
+                tenant_query($pdo, 'INSERT INTO patch_rollout_schedules
+                    (tenant_id,name,scope_type,scope_id,window_id,ring_order,recurrence,dow,dom,at_time,advance_after_min,max_failure_pct,
+                     is_enabled,enabled_at,is_default,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                    [$tenant, $spec['name'], $spec['scope_type'], $clientId, $spec['window_id'], json_encode($spec['ring_order'], JSON_THROW_ON_ERROR),
+                     $spec['recurrence'], $spec['dow'], $spec['dom'], $spec['at_time'], $spec['advance_after_min'], $spec['max_failure_pct'],
+                     $spec['is_enabled'], gmdate('Y-m-d H:i:s', $nowTs), $spec['is_default'], $spec['created_by']]);
+                $scheduleId = (int)$pdo->lastInsertId();
+                mp_audit_write($pdo, $tenant, null, null, 'patch_schedule_default_create', "schedule#$scheduleId client#$clientId", '', true);
+                return 1;
+            });
+        } catch (TenantLifecycleInvalid $e) { throw $e; }
+        catch (Throwable $e) {
+            ++$errors;
+            error_log(sprintf('Standard update schedule check failed for client %d in MSP %d (%s).', $clientId, $tenant, $e::class));
+        }
+    }
+    if ($errors > 0) throw new RuntimeException('Standard update schedules could not be checked for every client.');
+    return $created;
 }

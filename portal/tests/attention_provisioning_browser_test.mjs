@@ -36,6 +36,7 @@ function westy_queue_enabled():bool{return false;}
 function westy_queue_installed(PDO $pdo):bool{return false;}
 // This attention/provisioning fixture has no installed Westy policy or queue schema.
 function westy_policy_read(PDO $pdo):?array{return null;}
+function westy_intake_block(PDO $pdo,?int $now=null):?array{return null;}
 function alerts_list(...$args):array{return alert_ignore_attach(db(),1,db()->query('SELECT a.*,g.tenant_id,g.client_id FROM alerts a JOIN agents g ON g.id=a.agent_id')->fetchAll());}
 function layout_header(string $title,array $user):void{echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'.e($title).'</title><link rel="stylesheet" href="assets/css/app.css"><link rel="stylesheet" href="assets/css/experience.css"></head><body class="experience-shell"><main class="container">';}
 function layout_footer():void{echo '</main></body></html>';}
@@ -45,7 +46,7 @@ try {
  await mkdir(path.join(root,'lib'));await mkdir(path.join(root,'public'));await mkdir(shots,{recursive:true});
  await writeFile(path.join(root,'lib','fixture.php'),shell);
  for(const name of ['bootstrap','render','auth','tenancy','realtime','patch','westy_workflow','westy_alert_queue']) await writeFile(path.join(root,'lib',name+'.php'),"<?php require_once __DIR__.'/fixture.php';");
- for(const name of ['alert_ignore','work_queue','activity_events','operator_language','freshness','suite_preferences','bitdefender_provisioning','bitdefender_customers','bitdefender_customer_deployment','ai','ai_assistant_routing','westy_credentials','automation_approval']) await copyFile(path.join(portal,'lib',name+'.php'),path.join(root,'lib',name+'.php'));
+ for(const name of ['alert_ignore','work_queue','activity_events','operator_language','freshness','suite_preferences','westy_intake_notice','westy_stop','bitdefender_provisioning','bitdefender_customers','bitdefender_customer_deployment','ai','ai_assistant_routing','westy_credentials','automation_approval']) await copyFile(path.join(portal,'lib',name+'.php'),path.join(root,'lib',name+'.php'));
  // Keep the page's real AI dependency chain; only bootstrap/auth/config remain synthetic.
  await cp(path.join(portal,'lib','tenant_ai'),path.join(root,'lib','tenant_ai'),{recursive:true});
  // The real route/response validators run; only the network boundary is replaced.

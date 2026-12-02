@@ -358,7 +358,7 @@ layout_header('Updates', $user);
       <?php /* A stage reaches only the computers whose own stage is exactly that one (patch_ring_agents). Each
                choice therefore names the stages it runs and says which computers it leaves out. */ ?>
       <label class="chk upd-preset"><input type="radio" name="ro-preset" class="ro-preset" value="staged" checked> <span>Test computers, then Everyone<small>Computers set to Test computers go first. Computers set to Everyone follow once those look healthy. Computers set to Early group are not updated by this plan.</small></span></label>
-      <label class="chk upd-preset"><input type="radio" name="ro-preset" class="ro-preset" value="full"> <span>Test computers, then Early group, then Everyone<small>All three stages in turn, so the plan reaches every computer except those set to Skip.</small></span></label>
+      <label class="chk upd-preset"><input type="radio" name="ro-preset" class="ro-preset" value="full"> <span>Test computers, then Early group, then Everyone<small>All three stages in turn. Computers set to Servers or Skip are left out.</small></span></label>
       <label class="chk upd-preset"><input type="radio" name="ro-preset" class="ro-preset" value="all"> <span>The Everyone stage only<small>One stage, with no test first. Computers set to Test computers or Early group are not updated by this plan.</small></span></label>
       <p class="muted small upd-safety-line">Unless you change it: wait 1 day between stages, and stop if more than 20% of computers fail.</p>
       <details class="upd-safety">
@@ -367,10 +367,11 @@ layout_header('Updates', $user);
           <label class="chk"><input type="checkbox" class="ro-ring" value="canary" checked> Test computers</label>
           <label class="chk"><input type="checkbox" class="ro-ring" value="early"> Early group</label>
           <label class="chk"><input type="checkbox" class="ro-ring" value="broad" checked> Everyone</label>
+          <label class="chk" id="ro-server-wrap"><input type="checkbox" class="ro-ring" value="server" id="ro-server"> Servers</label>
           <label>Wait this long between stages<select id="ro-advance"><option value="60">1 hour</option><option value="240">4 hours</option><option value="1440" selected>1 day</option><option value="4320">3 days</option></select></label>
           <label>Stop the plan if more than this share of computers fail (%)<input type="number" id="ro-maxfail" class="upd-narrow" value="20" step="1"></label>
         </div>
-        <p class="muted small">A plan updates only the computers whose stage is one of the stages ticked here. A computer's stage is Everyone unless an update rule sets another.</p>
+        <p class="muted small">A plan updates only the computers whose stage is one of the stages ticked here. Workstations start in Everyone. Windows Server computers use Servers unless set to Skip.</p>
       </details>
     </div>
     <div class="rule-editor-actions">
@@ -390,7 +391,7 @@ layout_header('Updates', $user);
     <?php if ($isAdmin): ?><button type="button" class="btn-sm btn-ghost" id="pr-add">Add rule</button><?php endif; ?>
   </div>
   <p class="muted small">Set which stage each computer is in, which kinds of updates install automatically, and how restarts are handled.
-     A rule for one computer beats a rule for its group, site or client. Without a rule, a computer is in stage <b>Everyone</b>, installs <b>Security and Critical</b> updates automatically, and restarts <b>only if needed, during a maintenance window</b>.</p>
+     A rule for one computer beats a rule for its group, site or client. Without a rule, workstations use <b>Everyone</b>. Windows Server computers use <b>Servers</b> and wait for an admin to start their plan. Computers in a plan install <b>Security and Critical</b> updates and restart <b>only if needed, during a maintenance window</b>.</p>
   <div id="pr-list"><div class="upd-skel-rows" aria-hidden="true"><span class="mp-skel"></span><span class="mp-skel"></span><span class="mp-skel"></span></div></div>
 
   <?php if ($isAdmin): ?>
@@ -402,7 +403,7 @@ layout_header('Updates', $user);
         <select id="pr-scope-type"><option value="global">All computers</option><option value="client">Client</option><option value="site">Site</option><option value="group">Group</option><option value="device">Computer</option></select>
       </label>
       <label id="pr-target-wrap" hidden>Target<select id="pr-scope-id"></select></label>
-      <label>Stage<select id="pr-ring"><option value="canary">Test computers</option><option value="early">Early group</option><option value="broad">Everyone</option><option value="exclude">Skip</option></select></label>
+      <label>Stage<select id="pr-ring"><option value="canary">Test computers</option><option value="early">Early group</option><option value="broad">Everyone</option><option value="server">Servers: monthly, an admin starts it</option><option value="exclude">Skip</option></select></label>
       <label class="chk"><input type="checkbox" id="pr-enabled" checked> Enabled</label>
     </div>
     <div class="rule-editor-row">
@@ -494,7 +495,7 @@ layout_header('Updates', $user);
 
   const RO_STATUS_TAG = { running: 'tag-sev-info', paused: 'tag-st-acked', halted: 'tag-sev-critical', completed: 'tag-st-resolved', draft: 'tag-st-acked' };
   // Display-only labels — the underlying stage/reboot/classification values sent to the server are unchanged.
-  const STAGE = { canary: 'Test computers', early: 'Early group', broad: 'Everyone', exclude: 'Skip' };
+  const STAGE = { canary: 'Test computers', early: 'Early group', broad: 'Everyone', server: 'Servers', exclude: 'Skip' };
   // a stage Milepost has no name for is shown by its own name and marked, so it never reads as a built-in one
   const stageLbl = (s) => STAGE[s] || (s ? String(s).charAt(0).toUpperCase() + String(s).slice(1).replace(/_/g, ' ') + ' (custom stage)' : '—');
   const REBOOT = { if_required: 'Restart only if needed', never: 'Never restart', force: 'Restart in a maintenance window' };
@@ -526,7 +527,9 @@ layout_header('Updates', $user);
         name.appendChild(el('div', 'muted small', ro.status === 'draft'
           ? 'Drafted by the Update Planner. Review it and press Start when ready.' : 'Drafted by the Update Planner.'));
         const rings = ro.ring_order || [];
-        if (ro.status === 'draft' && rings.length && !rings.includes('canary')) {
+        if (ro.status === 'draft' && rings.length === 1 && rings[0] === 'server') {
+          name.appendChild(el('div', 'muted small', 'This plan updates servers only.'));
+        } else if (ro.status === 'draft' && rings.length && !rings.includes('canary')) {
           const first = rings.length === 1 ? 'All computers in this plan update in the first stage.'
             : 'This plan updates ' + rings.map(stageLbl).join(', then ') + '.';
           name.appendChild(el('div', 'muted small', 'No test computer is set for this client. ' + first));
@@ -609,7 +612,9 @@ layout_header('Updates', $user);
     th.appendChild(hr); tb.appendChild(th); const body = el('tbody');
     for (const s of data.schedules) {
       const tr = el('tr');
-      tr.appendChild(el('td', null, s.name)); tr.appendChild(el('td', 'muted', s.scope_label));
+      const name = tr.appendChild(el('td', null, s.name + ' '));
+      if (s.is_default) name.appendChild(el('span', 'tag', 'Standard'));
+      tr.appendChild(el('td', 'muted', s.scope_label));
       const cadence = s.recurrence === 'daily' ? `Every day at ${s.at_time} UTC`
         : s.recurrence === 'weekly' ? `Every week on ${DOW[s.dow] || 'an unknown day'} at ${s.at_time} UTC`
         : `Every month on day ${s.dom} at ${s.at_time} UTC`;
@@ -623,7 +628,7 @@ layout_header('Updates', $user);
       if (ADMIN) {
         act.appendChild(btn(s.is_enabled ? 'Turn off' : 'Turn on', s.is_enabled ? 'btn-sm btn-ghost' : 'btn-sm btn-primary',
           () => post({ action: 'schedule_toggle', id: s.id, enabled: s.is_enabled ? 0 : 1 }).then(load)));
-        act.appendChild(btn('Delete', 'btn-sm btn-danger', () => ask({ title: 'Delete this recurring plan?', body: 'Existing run history stays.', ok: 'Delete plan', danger: true }, () => post({ action: 'schedule_delete', id: s.id }).then(load))));
+        if (!s.is_default) act.appendChild(btn('Delete', 'btn-sm btn-danger', () => ask({ title: 'Delete this recurring plan?', body: 'Existing run history stays.', ok: 'Delete plan', danger: true }, () => post({ action: 'schedule_delete', id: s.id }).then(load))));
       }
       tr.appendChild(actTd); body.appendChild(tr);
     }
@@ -635,7 +640,7 @@ layout_header('Updates', $user);
     if (!data.rules.length) {
       const em = el('div', 'mp-empty');
       em.appendChild(el('b', null, 'No update rules of your own yet.'));
-      em.appendChild(el('span', 'muted small', ' Every computer is in stage Everyone and installs Security and Critical updates automatically.'));
+      em.appendChild(el('span', 'muted small', ' Workstations use Everyone. Windows Server computers use Servers and wait for an admin to start their plan.'));
       w.appendChild(em); return;
     }
     const tb = el('table', 'grid mini upd-stack upd-t-rules'), th = el('thead'), htr = el('tr');
@@ -712,6 +717,11 @@ layout_header('Updates', $user);
   }
   function updateRoRecurrence() {
     const rec = $('ro-recurrence').value;
+    $('ro-server-wrap').hidden = rec !== 'once';
+    if (rec !== 'once' && $('ro-server').checked) {
+      $('ro-server').checked = false;
+      $('ro-server').dispatchEvent(new Event('change'));
+    }
     $('ro-at-wrap').hidden = rec === 'once';
     $('ro-dow-wrap').hidden = rec !== 'weekly';
     $('ro-dom-wrap').hidden = rec !== 'monthly';
@@ -848,6 +858,7 @@ layout_header('Updates', $user);
       e.preventDefault();
       const rings = Array.from(document.querySelectorAll('.ro-ring')).filter(c => c.checked).map(c => c.value);
       const recurrence = $('ro-recurrence').value;
+      if (recurrence !== 'once' && !rings.length) { $('ro-msg').textContent = 'Choose at least one stage.'; return; }
       const p = { action: recurrence === 'once' ? 'rollout_create' : 'schedule_create', name: $('ro-name').value, scope_type: $('ro-scope-type').value, window_id: $('ro-window').value, ring_order: rings.join(','), advance_after_min: $('ro-advance').value, max_failure_pct: $('ro-maxfail').value };
       if (recurrence !== 'once') { p.recurrence = recurrence; p.at_time = $('ro-at').value; p.dow = $('ro-dow').value; p.dom = $('ro-dom').value; }
       if (p.scope_type !== 'global') p.scope_id = $('ro-scope-id').value || '';

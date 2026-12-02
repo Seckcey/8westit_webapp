@@ -38,15 +38,19 @@ $root = sys_get_temp_dir() . '/mp-age-intake-' . bin2hex(random_bytes(8));
 if (!mkdir($root, 0700)) throw new RuntimeException('Unable to create intake fixture');
 try {
     copy(__DIR__ . '/../lib/westy_automatic_queue.php', $root . '/westy_automatic_queue.php');
-    foreach(['ai_staff.php','westy_stop.php','westy_routes.php'] as $file)copy(__DIR__.'/../lib/'.$file,$root.'/'.$file);
+    foreach(['ai_staff.php','westy_stop.php','westy_routes.php','westy_queue_policy.php'] as $file)copy(__DIR__.'/../lib/'.$file,$root.'/'.$file);
     // The actual age helper is already loaded above; do not redeclare it through a second path.
     file_put_contents($root . '/automation_alert_age.php', '<?php');
     file_put_contents($root . '/westy_adaptive.php', '<?php');
     require $root . '/westy_automatic_queue.php';
-    $phase = 0; $selected = []; $candidateSql = ''; $candidateParams = [];
+    $phase = 0; $selected = []; $candidateSql = ''; $candidateParams = []; $pauseReads = [];
     final class AgeTestPDO extends PDO {
         public function __construct() {}
         public function inTransaction(): bool { return true; }
+        public function getAttribute(int $attribute): mixed {
+            if ($attribute !== PDO::ATTR_DRIVER_NAME) throw new LogicException('Unexpected fixture attribute');
+            return 'mysql';
+        }
     }
     final class AgeTestRows {
         public function __construct(private array $rows = [], private mixed $column = false) {}
@@ -63,8 +67,12 @@ try {
     // S1: the automatic queue's owner is the named sponsor, never a personal preference.
     function westy_sponsor_active(PDO $pdo, bool $lock = false): ?array { return ['user_id' => 1]; }
     function tenant_query(PDO $pdo, string $sql, array $params = []): AgeTestRows {
-        global $candidateSql, $candidateParams;
+        global $candidateSql, $candidateParams, $phase, $pauseReads;
         if(str_contains($sql,'FROM ai_staff_members')){$e=new PDOException('Pre-S3 fixture');$e->errorInfo=['42S02',1146,'absent'];throw $e;}
+        if (str_contains($sql,'FROM client_autonomy_policies')) {
+            $pauseReads[]=[$phase,$params,str_ends_with($sql,' FOR UPDATE')];
+            $e=new PDOException('Pre-S4 fixture'); $e->errorInfo=['42S02',1146,'absent']; throw $e;
+        }
         if (str_contains($sql, 'SELECT id,westy_permission')) return new AgeTestRows([['id' => 1, 'westy_permission' => 'auto']]);
         if (str_contains($sql, 'SELECT al.id FROM alerts')) { $candidateSql = $sql; $candidateParams = $params; return new AgeTestRows([1, 2, 3]); }
         if (preg_match('/\b(?:UPDATE|DELETE)\s+alerts\b/i', $sql)) throw new RuntimeException('Intake must leave alerts untouched');
@@ -92,11 +100,13 @@ try {
     $result = westy_automatic_queue_start(new AgeTestPDO());
     age_check(ai_tenant_context_memo_scope() === null, 'the intake memo is released after reservation');
     age_check($result === ['id' => 1] && $selected === [1], 'old selection and a candidate aged before final intake cannot start a queue');
+    age_check($pauseReads === [[0,[1,1],false],[1,[1,1],true],[1,[1,1],true]],
+        'one preview read per client and a fresh locked read for each candidate in the admission transaction');
     age_check(str_contains($candidateSql, 'al.opened_at>=?') && str_contains($candidateSql,'LIMIT 50')
         && $candidateParams === [1,1,0,1,$candidateParams[4],$candidateParams[4],360,1,1]
         && abs(strtotime($candidateParams[4].' UTC')-(time()-21600))<=2, 'both bounded SQL age branches bind the same UTC cutoff and cursor');
 } finally {
-    foreach (['westy_automatic_queue.php', 'automation_alert_age.php', 'westy_adaptive.php','ai_staff.php','westy_stop.php','westy_routes.php'] as $file) { if (is_file($root . '/' . $file)) unlink($root . '/' . $file); }
+    foreach (['westy_automatic_queue.php', 'automation_alert_age.php', 'westy_adaptive.php','ai_staff.php','westy_stop.php','westy_routes.php','westy_queue_policy.php'] as $file) { if (is_file($root . '/' . $file)) unlink($root . '/' . $file); }
     rmdir($root);
 }
 echo "AUTOMATION ALERT AGE TESTS PASSED: $checks checks\n";

@@ -39,6 +39,7 @@ class El {
   set length(n) { this.options.length = n; }
   appendChild(c) { this.children.push(c); if (c.tag === 'option') this.options.push(c); return c; }
   addEventListener(type, fn) { (this.handlers[type] = this.handlers[type] || []).push(fn); }
+  dispatchEvent(event) { for (const fn of this.handlers[event.type] || []) fn(event); }
   async fire(type, ev = {}) { for (const fn of this.handlers[type] || []) await fn({ preventDefault() {}, target: this, ...ev }); }
   setAttribute(k, v) { this.attrs[k] = String(v); }
   getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }
@@ -53,7 +54,7 @@ class El {
 
 const EVERYONE = ['upd-load-error', 'upd-load-error-title', 'upd-load-error-text', 'upd-retry', 'ro-list', 'ro-schedule-list', 'pr-list', 'deploy-plans'];
 const ADMIN_ONLY = ['ro-add', 'ro-editor', 'ro-msg', 'ro-name', 'ro-scope-type', 'ro-target-wrap', 'ro-scope-id', 'ro-window', 'ro-window-warn', 'ro-recurrence',
-  'ro-at', 'ro-at-wrap', 'ro-at-local', 'ro-dow', 'ro-dow-wrap', 'ro-dom', 'ro-dom-wrap', 'ro-advance', 'ro-maxfail', 'ro-cancel',
+  'ro-at', 'ro-at-wrap', 'ro-at-local', 'ro-dow', 'ro-dow-wrap', 'ro-dom', 'ro-dom-wrap', 'ro-server', 'ro-server-wrap', 'ro-advance', 'ro-maxfail', 'ro-cancel',
   'pr-add', 'pr-editor', 'pr-msg', 'pr-policy-id', 'pr-name', 'pr-scope-type', 'pr-target-wrap', 'pr-scope-id', 'pr-ring', 'pr-enabled', 'pr-reboot',
   'pr-grace', 'pr-prompt', 'pr-winget', 'pr-cancel'];
 
@@ -77,6 +78,7 @@ function open({ admin = true, replies = [GOOD()] } = {}) {
   const docHandlers = [];
   let timer = null;
   const rings = [Object.assign(new El('input'), { checked: true, value: 'canary' }), Object.assign(new El('input'), { checked: true, value: 'broad' })];
+  if (admin) rings.push(Object.assign(els.get('ro-server'), { value: 'server' }));
   // The page's three parts and their row of tabs, opening on Status as the server draws it without ?tab=.
   const parts = ['status', 'plans', 'rules'].map((name) => Object.assign(new El('div'), { attrs: { 'data-tab-panel': name }, hidden: name !== 'status' }));
   const tabs = ['status', 'plans', 'rules'].map((name) => Object.assign(new El('a'), { attrs: name === 'status' ? { 'data-tab': name, 'aria-current': 'page' } : { 'data-tab': name } }));
@@ -99,7 +101,7 @@ function open({ admin = true, replies = [GOOD()] } = {}) {
       return { ok: true, status: 200, json: async () => reply };
     },
     setInterval: (fn) => { timer = fn; return 1; },
-    URLSearchParams, URL, Date, console,
+    URLSearchParams, URL, Date, Event, console,
     confirm: () => { throw new Error('nothing in these tests should ask for confirmation'); },
     alert: () => { throw new Error('nothing in these tests should raise an alert'); },
   };
@@ -195,6 +197,36 @@ test('running plans show the restart window wait and clear it on refresh', async
 });
 
 const ROW = { 'data-upd-plan': '12', 'data-upd-plan-name': 'Harbor Dental' };
+
+test('switching a one-time plan to weekly removes Servers from the stages it submits', async () => {
+  const p = open();
+  await p.settle();
+  await p.click(ROW);
+  assert.equal(p.$('ro-server-wrap').hidden, false);
+  p.$('ro-server').checked = true;
+  p.$('ro-recurrence').value = 'weekly';
+  await p.$('ro-recurrence').fire('change');
+  assert.equal(p.$('ro-server-wrap').hidden, true);
+  assert.equal(p.$('ro-server').checked, false);
+  await p.$('ro-editor').fire('submit');
+  assert.equal(p.posts()[0].body.get('action'), 'schedule_create');
+  assert.equal(p.posts()[0].body.get('ring_order'), 'canary,broad');
+});
+
+test('a standard schedule shows its tag, UTC time and toggle while custom schedules retain Delete', async () => {
+  const data = GOOD();
+  const standard = { id: 1, name: 'Standard weekly updates', is_default: 1, is_enabled: 1, recurrence: 'weekly', dow: 3, at_time: '18:00' };
+  data.schedules = [standard, { ...standard, id: 2, is_default: 0, name: 'Custom schedule' }];
+  const p = open({ replies: [data] });
+  await p.settle();
+  const table = p.$('ro-schedule-list').children.find(n => n.tag === 'table');
+  const [first, second] = table.children.find(n => n.tag === 'tbody').children;
+  assert.equal(first.children[0].children[0].textContent, 'Standard');
+  assert.match(first.textContent, /Wednesday at 18:00 UTC/);
+  assert.match(first.textContent, /Turn off/);
+  assert.doesNotMatch(first.textContent, /Delete/);
+  assert.match(second.textContent, /Delete/);
+});
 
 test('the plan editor explains the wait only when the selected scope has no enabled window', async () => {
   const data = GOOD();

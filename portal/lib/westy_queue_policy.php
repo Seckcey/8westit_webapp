@@ -5,6 +5,8 @@ declare(strict_types=1);
 const WESTY_QUEUE_LIMIT = 50;
 const WESTY_QUEUE_APPROVAL_SECONDS = 900;
 const WESTY_QUEUE_ITEM_SECONDS = 7200;
+const WESTY_QUEUE_STUCK_ALARM_SECONDS = 15 * 60;
+const WESTY_QUEUE_LIVE_ALARM_SECONDS = 180 * 60;
 
 function westy_queue_reason(string $code): string
 {
@@ -18,6 +20,7 @@ function westy_queue_reason(string $code): string
         'tenant_not_enabled' => 'Westy is not enabled for this support team.',
         'identity_missing' => 'This client needs a verified permanent identity.',
         'client_not_enabled' => 'This client is not in the approved Westy scope.',
+        'client_stopped' => "Westy is paused for this client. An administrator can resume it on the client's Autonomy page.",
         'device_not_enabled' => 'This computer is not in the approved Westy scope.',
         'device_unavailable' => 'This computer is no longer available to this support team.',
         'device_offline' => 'This computer is offline or live command connectivity is unavailable. Retry when it reconnects.',
@@ -47,6 +50,12 @@ function westy_queue_reason(string $code): string
         'handoff_pending' => 'Waiting for Safeharbor to confirm ticket ownership or the final handoff.',
         'complete' => 'Queue finished. Review any deferred items or technician handoffs below.',
     ][$code] ?? 'Westy stopped safely. A technician needs to review this item.';
+}
+
+function westy_queue_client_paused(PDO $pdo,int $clientId,bool $lock=false):bool
+{
+    require_once __DIR__.'/westy_stop.php';
+    return (westy_client_policy_row($pdo,$clientId,$lock)['row']['stopped_at']??null)!==null;
 }
 
 /** Individual reasons replace the old combined missing-identity banner. */

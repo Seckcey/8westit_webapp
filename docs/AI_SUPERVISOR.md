@@ -85,10 +85,12 @@ Install this line in the system crontab after checking the preview. The source m
 
 ## Update Planner
 
-Apply `portal/db/migrations/2026-11-24_patch_planner.sql` after the AI staff and client autonomy migrations. Install the following daily line in the UTC system crontab. Create the log with mode `0640` and write access for `eightwest-milepost`, preserving an existing log.
+Apply `portal/db/migrations/2026-11-24_patch_planner.sql` after the AI staff and client autonomy migrations. For standard weekly updates, apply `portal/db/migrations/2026-12-01_patch_schedule_is_default.sql` before deploying the updated code.
+
+Install the following daily line in the UTC system crontab. Create the log with mode `0640` and write access for `eightwest-milepost`, preserving an existing log.
 
 ```cron
 17 3 * * * eightwest-milepost /usr/bin/php /srv/8west/apps/milepost/current/cron/patch_planner.php >> /srv/8west/logs/milepost/patch_planner.log 2>&1
 ```
 
-On days 1 through 7 UTC, the Update Planner drafts one monthly plan per eligible client. An administrator reviews it under **Updates > Update plans** and presses **Start**. A failed installation with updates still pending opens a case for diagnosis and handoff when the alert and case intake rules allow it.
+The daily log reports how many standard schedules were created and how many monthly plans were drafted for each MSP. On days 1 through 7 UTC, the Update Planner drafts one monthly plan per eligible client. An administrator reviews it under **Updates > Update plans** and presses **Start**. A failed installation with updates still pending opens a case for diagnosis and handoff when the alert and case intake rules allow it.

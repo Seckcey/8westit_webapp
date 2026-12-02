@@ -457,6 +457,7 @@ jobs:
           php portal/tests/patch_restart_gate_mysql_test.php
           php portal/tests/patch_rollout_install_mysql_test.php
           php portal/tests/patch_planner_mysql_test.php
+          php portal/tests/patch_default_schedule_mysql_test.php
           php portal/tests/maintenance_window_purpose_mysql_test.php
           php portal/tests/repair_component_cleanup_mysql_test.php
           php portal/tests/repair_service_restart_mysql_test.php
@@ -473,6 +474,7 @@ jobs:
           php portal/tests/repair_rollback_mysql_test.php --policy-queue
           php portal/tests/repair_rollback_mysql_test.php --policy-queue --card-approved
           php portal/tests/westy_alert_queue_mysql_test.php
+          php portal/tests/westy_intake_fence_mysql_test.php
           php portal/tests/westy_capability_policy_mysql_test.php
           php portal/tests/westy_s11_mysql_test.php
           php portal/tests/westy_repair_continuation_mysql_test.php
