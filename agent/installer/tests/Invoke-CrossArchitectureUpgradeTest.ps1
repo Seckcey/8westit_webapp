@@ -305,9 +305,49 @@ function Invoke-MsiProductAction {
     }
 }
 
-function Invoke-WithModuleLeases([string[]]$Paths, [string]$HolderExe, [scriptblock]$Action) {
-    # Restart Manager can close a process holding files being replaced. Keep the
-    # reporting PowerShell process out of that set; losing the holder still fails the test.
+function Assert-MsiClosedLeaseHolder([string]$LogPath, [int]$HolderId, [int]$HolderSessionId) {
+    if (![IO.File]::Exists($LogPath)) { throw "Expected the replacement MSI log for fixture PID $HolderId. Observed no log at $LogPath." }
+    # The replacement and its nested uninstall can share this log. Follow each
+    # MSI engine's RM sessions. A single session can log from different threads.
+    $sessions = @{}
+    $record = '^MSI \((?<side>[cs])\) \((?<process>[0-9a-f]{2}):[0-9a-f]{2}\) \[\d{2}:\d{2}:\d{2}:\d{3}\]: RESTART MANAGER: (?<message>.+)$'
+    $fileInUse = "^Detected that application with id $HolderId, friendly name .* of type \S+ and status (?<status>\d+) holds file\[s\] in use\.$"
+    $sawHolder = $false
+    foreach ($entry in (Select-String -LiteralPath $LogPath -Pattern $record -ErrorAction Stop)) {
+        $line = $entry.Line
+        $fields = $entry.Matches[0].Groups
+        $engine = $fields['side'].Value + ':' + $fields['process'].Value
+        $message = $fields['message'].Value
+        if ($message -eq 'Session opened.') {
+            if (!$sessions.ContainsKey($engine)) { $sessions[$engine] = [Collections.Stack]::new() }
+            $sessions[$engine].Push(@{ Opened = $line; Holder = $null })
+            continue
+        }
+        $stack = $sessions[$engine]
+        if ($null -eq $stack -or $stack.Count -eq 0) { continue }
+        $session = $stack.Peek()
+        if ($message -eq 'Session closed.') {
+            [void]$stack.Pop()
+        } elseif ($message -match $fileInUse) {
+            # A group shutdown covers a running PID only if RM did not mask its shutdown.
+            $status = [int]$Matches.status
+            $session.Holder = if (($status -band 1) -and !($status -band 0x40)) { $line }
+            $sawHolder = $true
+        } elseif ($message -like 'Failed*' -or $message -like 'Did not detect any app*') {
+            $session.Holder = $null
+        } elseif ($session.Holder -and ($message -eq 'Successfully shut down all applications that held files in use.' -or
+            ($HolderSessionId -eq 0 -and $message -eq "Successfully shut down all applications in the service's session that held files in use."))) {
+            Write-Host $session.Opened
+            Write-Host $session.Holder
+            Write-Host $line
+            return
+        }
+    }
+    throw "Expected Restart Manager to identify fixture PID $HolderId and confirm its shutdown in the same replacement MSI session. Observed PID detection=$sawHolder, no matching shutdown for Windows session $HolderSessionId."
+}
+
+function Invoke-WithModuleLeases([string[]]$Paths, [string]$HolderExe, [string]$UpgradeLog, [scriptblock]$Upgrade, [scriptblock]$Verify) {
+    # Only the native fixture holds these two leases. PowerShell observes its original process handle.
     $info = [Diagnostics.ProcessStartInfo]::new($HolderExe, ('--hold-module-leases "{0}" "{1}"' -f $Paths[0],$Paths[1]))
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
@@ -319,20 +359,32 @@ function Invoke-WithModuleLeases([string[]]$Paths, [string]$HolderExe, [scriptbl
         if (!$ready.Wait(30000) -or $ready.Result -cne 'held' -or $holder.HasExited) {
             throw "Expected fixture PID $($holder.Id) to acquire both leases. Observed ready=$($ready.Status), exited=$($holder.HasExited)."
         }
-        Write-Host "Both share-read leases acquired by fixture PID $($holder.Id)."
-        & $Action
-        if ($holder.HasExited) {
-            throw "Expected uninterrupted leases through the upgrade. Observed fixture PID $($holder.Id) exited $($holder.ExitCode) before release."
+        $holderSessionId = $holder.SessionId
+        Write-Host "Both share-read leases acquired by fixture PID $($holder.Id) in Windows session $holderSessionId."
+        & $Upgrade
+        # An exit during file hashing or service verification cannot be attributed to MSI.
+        $exitedDuringUpgrade = $holder.HasExited
+        & $Verify
+        if ($exitedDuringUpgrade) {
+            if ($holder.ExitCode -ne -1073741510) {
+                throw "Expected Restart Manager shutdown with 0xC000013A. Observed fixture PID $($holder.Id) exit $($holder.ExitCode) before release."
+            }
+            Assert-MsiClosedLeaseHolder -LogPath $UpgradeLog -HolderId $holder.Id -HolderSessionId $holderSessionId
+            Write-Host "Holder outcome: Windows Installer Restart Manager closed fixture PID $($holder.Id) with exit -1073741510 (0xC000013A)."
+        } else {
+            if ($holder.HasExited) {
+                throw "Expected fixture PID $($holder.Id) to release on request. Observed exit $($holder.ExitCode) after MSI returned and before release."
+            }
+            $command = [Text.Encoding]::ASCII.GetBytes("release" + [char]10)
+            $pipe = $holder.StandardInput.BaseStream
+            $pipe.Write($command, 0, $command.Length)
+            $pipe.Flush()
+            if (!$holder.WaitForExit(10000)) { throw "Expected fixture PID $($holder.Id) to exit after release. Observed still running." }
+            if ($holder.ExitCode -ne 0) {
+                throw "Expected fixture PID $($holder.Id) to acknowledge release with exit 0. Observed $($holder.ExitCode)."
+            }
+            Write-Host "Holder outcome: fixture PID $($holder.Id) released both leases on request and exited 0."
         }
-        $command = [Text.Encoding]::ASCII.GetBytes("release" + [char]10)
-        $pipe = $holder.StandardInput.BaseStream
-        $pipe.Write($command, 0, $command.Length)
-        $pipe.Flush()
-        if (!$holder.WaitForExit(10000)) { throw "Expected fixture PID $($holder.Id) to exit after release. Observed still running." }
-        if ($holder.ExitCode -ne 0) {
-            throw "Expected fixture PID $($holder.Id) to acknowledge release with exit 0. Observed $($holder.ExitCode)."
-        }
-        Write-Host "Fixture PID $($holder.Id) released both leases and exited 0."
     } catch {
         [Console]::Error.WriteLine("S2 lease test | $($_.Exception.Message) | fixture PID $($holder.Id), exited=$($holder.HasExited)")
         try {
@@ -1238,13 +1290,14 @@ try {
         if ($actualId -ine $id) { throw "Expected $stored to share file ID $id. Observed $actualId." }
         $links += @{ Stored=$stored; Bundled=$bundled; Id=$id; Pin=$pin }
     }
-    $s2Expected = 'replacement exit 0, uninterrupted leases, both old names gone, verified store and identity preserved'
+    $s2Expected = 'replacement exit 0, both old names gone, verified store and identity preserved, and requested fixture release or MSI-confirmed Restart Manager shutdown'
     $s2Log = Join-Path $testRoot 's2-leased-upgrade.log'
     Write-Host "Starting S2 replacement: expected $s2Expected."
-    Invoke-WithModuleLeases -Paths @($links[0].Stored,$links[1].Stored) -HolderExe $legacyExe -Action {
-        $receipt = $links[0].Stored + '.part'
+    $receipt = $links[0].Stored + '.part'
+    Invoke-WithModuleLeases -Paths @($links[0].Stored,$links[1].Stored) -HolderExe $legacyExe -UpgradeLog $s2Log -Upgrade {
         [IO.File]::WriteAllText($receipt, 'persist across nested uninstall')
         Invoke-MsiInstall -Path $replacement -RequireNoRestart -LogPath $s2Log
+    } -Verify {
         $null = Wait-EightWestServiceRunning
         if (![IO.File]::Exists($receipt)) { throw "Expected the store partial $receipt after replacement. Observed missing file." }
         if ([IO.File]::ReadAllText($receipt) -cne 'persist across nested uninstall') { throw "Expected the original store partial at $receipt. Observed changed content." }
@@ -1261,7 +1314,7 @@ try {
             Write-Host "PASS: $($link.Pin.filename) | old name absent | original store ID $actualId | $length bytes | SHA-256 matched."
         }
         & $verifyIdentity
-        Write-Host 'PASS: replacement preserved synthetic identity and configuration with both fixture leases held.'
+        Write-Host 'PASS: replacement preserved synthetic identity and configuration.'
     }
     Write-Host "PASS: $s2Expected."
     $s2Expected = 'standalone uninstall exit 0 and complete removal of the ordinary populated installation tree'
@@ -1275,6 +1328,7 @@ try {
         if (![IO.File]::Exists($sibling) -or [IO.File]::ReadAllText($sibling) -cne 'other vendor product') {
             throw "Expected the unrelated vendor file at $sibling to survive. Observed missing or changed contents."
         }
+        Write-Host 'PASS: standalone uninstall returned 0, removed the installation tree and preserved the unrelated vendor file and its contents.'
     } finally {
         [IO.File]::Delete($sibling)
         if (!$vendorWasPresent -and [IO.Directory]::Exists($newVendorDir) -and ![IO.Directory]::GetFileSystemEntries($newVendorDir).Length) {
