@@ -33,7 +33,13 @@ function Read-Tables([string]$Path, [bool]$IsPredecessor) {
     } finally { foreach ($o in $db,$installer) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($o) } }
 }
 $expected = @(Read-Tables $Predecessor $true)
+foreach ($row in @(
+    @('regEnrollToken','2','SOFTWARE\8WestIT\Agent','EnrollToken','[ENROLLTOKEN]','cmpRegConfig'),
+    @('regInstallSource','2','SOFTWARE\8WestIT\Agent','InstallSource','[OriginalDatabase]','cmpRegConfig')
+)) {
+    $expected += "Registry $(ConvertTo-Json -InputObject $row -Compress)"
+}
 $actual = @(Read-Tables $Core $false)
 $diff = @(Compare-Object -CaseSensitive $expected $actual)
 if ($diff.Count) { throw "A2: unexpected MSI table differences: $($diff | Out-String)" }
-Write-Host "A2 passed: $($actual.Count) rows across six tables; only the two N runtime components were removed."
+Write-Host "A2 passed: $($actual.Count) rows across six tables, with two runtime components removed and two intake values added."

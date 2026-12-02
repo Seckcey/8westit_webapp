@@ -1,0 +1,65 @@
+<?php
+/** Row 12. Real registered resolver, advisory lock, count and tenant-scoped audit writer. */
+declare(strict_types=1);
+define('MP_INSTALLER_ENROLLMENT_TEST_BOOTSTRAP', true);
+require __DIR__.'/customer_portal_mysql_test.php';
+require_once $root.'/lib/bootstrap.php';
+require_once $root.'/lib/enroll_token.php';
+require_once $root.'/lib/installer_funnel.php';
+
+$addKey = $p->prepare('INSERT INTO enrollment_keys(id,client_id,key_value) VALUES(?,?,?)');
+$newKey = static function (int $client, ?int $id = null) use ($addKey, $p): int {
+    $addKey->execute([$id, $client, bin2hex(random_bytes(32))]);
+    return $id ?? (int)$p->lastInsertId();
+};
+// These two real row ids share the prefix 8d3174 under the existing synthetic fixture secret.
+$one = $newKey(10, 1705); $another = $newKey(11, 1858); $otherTenant = $newKey(20);
+$attemptFor = static fn(int $kid, int $device) => ['src'=>'agent','kid'=>$kid,
+    'dl'=>mp_et_attempt($config['app_secret'], $kid, $uuid($device))];
+$fields = mp_if_parse_stage(json_encode(['v'=>1, 'stage'=>'agent_start', 'status'=>'completed', 'exit_code'=>0, 'agent_uid'=>$uuid(1)]), 'agent');
+$record = static function (array $attempt) use ($fields): int {
+    $owner = mp_if_owner($attempt, true);
+    return $owner === null ? 401 : mp_if_record($attempt, $owner, 'installer_stage', $fields);
+};
+$first = $attemptFor($one, 1);
+$seed = $p->prepare("INSERT INTO audit_log(tenant_id,action,detail,created_at) VALUES(?,'installer_stage',?,?)");
+$seedFor = static function (array $attempt, int $tenant, int $n, string $when) use ($seed, $fields): void {
+    $detail = mp_if_detail('installer_stage', $attempt, 'Seed', $fields);
+    for ($i = 0; $i < $n; ++$i) $seed->execute([$tenant,$detail,$when]);
+};
+$now = gmdate('Y-m-d H:i:s');
+$seedFor($first, 1, 1, gmdate('Y-m-d H:i:s', time() - 8 * 86400));
+$seedFor($first, 1, 59, $now);
+cp_check($record($first) === 204 && $record($first) === 429, 'row 12 60th accepted and 61st refused, outside seven days ignored');
+// Fill other devices' daily rows; the last two calls exercise the real count-and-write boundary.
+$p->beginTransaction();
+for ($i = 0; $i < 1939; $i++) $seedFor($attemptFor($one, 2 + intdiv($i, 59)), 1, 1, $now);
+$p->commit();
+$fresh = $attemptFor($one, 1000);
+$seedFor($fresh, 1, 3, gmdate('Y-m-d H:i:s', time() - 2 * 86400));
+cp_check($record($fresh) === 204 && $record($attemptFor($one, 1001)) === 429, 'row 12 2000th accepted and 2001st refused within 24 hours');
+$colliding = $attemptFor($another, 1);
+cp_check(substr($first['dl'], 0, 6) === substr($colliding['dl'], 0, 6) && $record($colliding) === 204
+    && $record($attemptFor($otherTenant, 1)) === 204, 'row 12 colliding key prefixes and other tenants have independent caps');
+$check = $p->prepare('SELECT tenant_id,detail FROM audit_log WHERE detail LIKE ?');
+$check->execute(['dl='.$attemptFor($otherTenant, 1)['dl'].' %']);
+$written = $check->fetchAll();
+cp_check(count($written) === 1 && (int)$written[0]['tenant_id'] === 2 && str_ends_with($written[0]['detail'], ' client=gamma'), 'row 12 write belongs to the resolved customer');
+$off = $newKey(10);
+$p->prepare('UPDATE enrollment_keys SET is_active=0 WHERE id=?')->execute([$off]);
+$invalid = $attemptFor($off, 7);
+cp_check($record($invalid) === 401, 'row 12 disabled key cannot emit a beacon');
+$p->prepare('UPDATE enrollment_keys SET is_active=1, expires_at=UTC_TIMESTAMP()-INTERVAL 1 DAY WHERE id=?')->execute([$off]);
+cp_check($record($invalid) === 401, 'row 12 expired key cannot emit a beacon');
+$p->exec("UPDATE tenants SET status='suspended' WHERE id=2");
+cp_check($record($attemptFor($otherTenant, 3)) === 401, 'row 12 suspended tenant cannot emit a beacon');
+$owner = mp_if_owner($invalid);
+$owner['key_valid'] = false;
+$refusal = ['phase'=>'exchange', 'result'=>'refused'];
+for ($i = 1; $i <= 20; ++$i) {
+    cp_check(mp_if_record($attemptFor($off, $i), $owner, 'installer_enrollment_check', $refusal) === 204, 'row 12 invalid-key refusal under cap');
+}
+cp_check(mp_if_record($attemptFor($off, 30), $owner, 'installer_enrollment_check', $refusal) === 429, 'row 12 21st invalid-key refusal suppressed');
+$check->execute(['dl='.substr($invalid['dl'],0,6).'__________ kid='.$off.' %']);
+cp_check(count($check->fetchAll()) === 20, 'row 12 invalid beacon and over-budget refusal wrote no audit row');
+echo "PASS S5 MySQL agent funnel caps and tenant ownership\n";

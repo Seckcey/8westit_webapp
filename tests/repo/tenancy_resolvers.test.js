@@ -86,6 +86,7 @@ const RESOLVER_CALLERS = new Set([
   // Read-only customer setup verification; only the existing verified-ticket key-id resolver.
   'portal/lib/installer_enrollment.php',
   'portal/lib/installer_funnel.php',
+  'portal/lib/enroll_token.php',
   'portal/public/installer_manifest.php',
   // Audited original-suite-bearer callback: resolve one subject before its tenant is known.
   'portal/lib/westy_feedback.php',

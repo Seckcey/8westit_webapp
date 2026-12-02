@@ -75,6 +75,7 @@
     <!-- Hidden is load-bearing: Secure passes the property to the elevated server but does not,
          by itself, keep a verbose MSI log from recording the enrollment key. -->
     <Property Id="ENROLLKEY" Secure="yes" Hidden="yes" Value="$(EnrollDefault)" />
+    <Property Id="ENROLLTOKEN" Secure="yes" Hidden="yes" />
     <Property Id="PORTAL" Secure="yes" Value="https://support.8westit.com" />
     <!-- Nonsecret migration provenance. Set to 1 only when AppSearch found no prior portal and
          the incoming package is using its built-in default. Runtime may then replace that
@@ -244,6 +245,8 @@
           <PermissionEx Id="pxAgentRegistryKey" Sddl="D:PAI(A;CI;KA;;;SY)(A;CI;KA;;;BA)" />
           <RegistryValue Type="string" Name="PortalUrl" Value="[PORTAL]" KeyPath="yes" />
           <RegistryValue Type="string" Name="EnrollKey" Value="[ENROLLKEY]" />
+          <RegistryValue Id="regEnrollToken" Type="string" Name="EnrollToken" Value="[ENROLLTOKEN]" />
+          <RegistryValue Id="regInstallSource" Type="string" Name="InstallSource" Value="[OriginalDatabase]" />
           <RegistryValue Type="string" Name="PortalDefaultedForLegacyFile"
                          Value="[PORTALDEFAULTEDFORLEGACYFILE]" />
           <!-- MSI ownership makes this value uninstall-clean. "pending" is deliberately not a

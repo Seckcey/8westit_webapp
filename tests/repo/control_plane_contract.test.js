@@ -741,7 +741,7 @@ test('auth mechanisms stay contained to their trees, and nothing new is silently
     // And the closed list is CLOSED: a public-special row must be one of the known mechanisms below.
     if (map.get(endpoint) === 'public-special') {
       const KNOWN = ['login.php', 'logout.php', 'setup.php', 'download.php',
-        'installer_manifest.php', 'installer_artifact.php', 'api/enroll.php',
+        'installer_manifest.php', 'installer_artifact.php', 'api/enroll.php', 'api/enroll_exchange.php',
         // Customer-only read-only ownership/evidence POST, scoped by install ticket and live grant.
         'installer_enrollment.php',
         'installer_stage.php',
