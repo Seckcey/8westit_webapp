@@ -1,8 +1,8 @@
 <#
-  build-agent.ps1 — compiles the 8 West IT RMM Agent and packages the MSI.
+  build-agent.ps1 - compiles the 8 West IT RMM Agent and packages the MSI.
 
   Prerequisites (install once on this Windows machine):
-    Just run  setup-build-tools.bat  once — it installs .NET SDK 8 + WiX 5 for you.
+    Just run  setup-build-tools.bat  once - it installs .NET SDK 8 + WiX 5 for you.
     (Manual equivalent: winget install Microsoft.DotNet.SDK.8 ;
      dotnet tool install --global wix --version 5.0.2 ;
      wix extension add -g WixToolset.Util.wixext/5.0.2)
@@ -70,13 +70,13 @@ New-Item -ItemType Directory -Force -Path $distDir | Out-Null
 
 # Bundle the RustDesk client so every install is self-contained (cached after first download).
 # STALE-CACHE GUARD: if the cached exe's version doesn't match the version in $RustDeskUrl,
-# delete and re-download — otherwise a URL bump silently keeps bundling the old build.
+# delete and re-download - otherwise a URL bump silently keeps bundling the old build.
 $rdLocal = Join-Path $root "installer\rustdesk-setup.exe"
 $rdUrlVer = ([regex]::Match($RustDeskUrl, '/download/([0-9][0-9.]*)/')).Groups[1].Value
 if ((Test-Path $rdLocal) -and $rdUrlVer -ne "") {
   $haveVer = (Get-Item $rdLocal).VersionInfo.ProductVersion
   if ($haveVer -ne $rdUrlVer) {
-    Write-Host "==> Cached RustDesk is $haveVer but URL pins $rdUrlVer — re-downloading" -ForegroundColor Yellow
+    Write-Host "==> Cached RustDesk is $haveVer but URL pins $rdUrlVer - re-downloading" -ForegroundColor Yellow
     Remove-Item $rdLocal -Force
   }
 }
@@ -97,20 +97,13 @@ Write-Host ("==> Bundling RustDesk {0}: {1} MB  SHA-256 {2} (verified)" -f `
   [math]::Round((Get-Item $rdLocal).Length/1MB,1), $rdValidation.Sha256) -ForegroundColor Gray
 
 Write-Host "==> Packaging MSI" -ForegroundColor Cyan
-$runtimeExe = & (Join-Path $root 'EndpointRuntime/Fetch-Runtime.ps1')
-$runtimeBin = Split-Path -Parent $runtimeExe
-$cuaExe = & (Join-Path $root 'CuaRuntime/Fetch-Runtime.ps1')
-$cuaBin = Split-Path -Parent $cuaExe
+. (Join-Path $root 'installer/CorePackage.ps1')
+Assert-MpSharpSnmpPublisher (Join-Path $binDir 'SharpSnmpLib.dll')
 $msi = Join-Path $distDir "EightWestAgent.msi"
+wix build -arch x64 $wxs -ext WixToolset.Util.wixext "-d" "AgentVersion=$msiVer" "-d" "WestyBin=$westyBin" -b $binDir -b "$root\installer" -o $msi
+if ($LASTEXITCODE -ne 0) { throw "wix build failed (exit $LASTEXITCODE) - see the WiX error above." }
 
-# wix build: -arch x64 is load-bearing. ProgramFiles64Folder/component bitness in Product.wxs do NOT
-# change WiX's default package architecture by themselves. -b adds bind paths so <File Source="...">
-# resolves (agent exe + bundled installer).
-# -d BundleRustDesk=1 includes the bundled client (direct builds are always self-contained).
-wix build -arch x64 $wxs -ext WixToolset.Util.wixext -d BundleRustDesk=1 `
-  "-d" "AgentVersion=$msiVer" "-d" "WestyBin=$westyBin" "-d" "RuntimeBin=$runtimeBin" "-d" "CuaBin=$cuaBin" -b "$binDir" -b "$root\installer" -o $msi
-if ($LASTEXITCODE -ne 0) { throw "wix build failed (exit $LASTEXITCODE) — see the WiX error above." }
-
+$null = Set-MpCoreSeal -MsiPath $msi -AgentExe $agentExe -CompanionExe (Join-Path $westyBin 'WestyDesktop.exe')
 & $validator -MsiPath $msi -ExpectedVersion $msiVer
 if ($LASTEXITCODE -ne 0) { throw "MSI architecture/package validation failed." }
 
@@ -120,7 +113,7 @@ if ($EnrollKey -ne "") {
   $bat = Join-Path $distDir "install.bat"
 @"
 @echo off
-REM 8 West IT RMM Agent — silent install (run as Administrator)
+REM 8 West IT RMM Agent - silent install (run as Administrator)
 msiexec /i "%~dp0EightWestAgent.msi" ENROLLKEY=$EnrollKey PORTAL=$PortalUrl /qn /norestart
 echo Done. The agent will check in within ~1 minute.
 "@ | Set-Content -Encoding ASCII $bat

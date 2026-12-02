@@ -13,6 +13,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'installer/CorePackage.ps1')
 
 function Get-MpMsiRows {
     param(
@@ -95,27 +96,21 @@ function Write-MpMsiStream {
 }
 
 function Test-MpCompanionHelperBytes {
-    param($Database, [string]$MsiPath)
-    $sequence = [int](Get-MpMsiScalar -Database $Database -Query "SELECT ``Sequence`` FROM ``File`` WHERE ``File``='EightWestAgentExe'")
-    $media = @(Get-MpMsiRows -Database $Database -Query 'SELECT `LastSequence`,`Cabinet` FROM `Media` ORDER BY `DiskId`')
-    $cabinet = $null
-    foreach ($row in $media) { if ([int]$row.Values[0] -ge $sequence) { $cabinet = [string]$row.Values[1]; break } }
-    if ([string]::IsNullOrEmpty($cabinet) -or $cabinet -notmatch '^#?[A-Za-z0-9_.-]+\.cab$') { throw 'REFUSED: Agent cabinet selection is invalid.' }
+    param($Database, $Features)
     $taskRoot = Join-Path ([IO.Path]::GetTempPath()) ('MilepostHelperProof-' + [Guid]::NewGuid().ToString('N'))
     $null = New-Item -ItemType Directory -Path $taskRoot
+    $companion = Join-Path $taskRoot 'WestyDesktopExe'
     $helper = Join-Path $taskRoot 'helper.exe'
     $cab = Join-Path $taskRoot 'payload.cab'
     $agent = Join-Path $taskRoot 'EightWestAgentExe'
     try {
         Write-MpMsiStream -Database $Database -Query "SELECT ``Data`` FROM ``Binary`` WHERE ``Name``='CompanionUpdateHelper'" -Destination $helper
-        if ($cabinet.StartsWith('#')) {
-            $stream = $cabinet.Substring(1)
-            Write-MpMsiStream -Database $Database -Query "SELECT ``Data`` FROM ``_Streams`` WHERE ``Name``='$stream'" -Destination $cab
-        } else {
-            Copy-Item -LiteralPath (Join-Path (Split-Path -Parent $MsiPath) $cabinet) -Destination $cab
-        }
+        Write-MpMsiStream -Database $Database -Query "SELECT ``Data`` FROM ``_Streams`` WHERE ``Name``='core.cab'" -Destination $cab
         & (Join-Path $env:SystemRoot 'System32\expand.exe') '-F:EightWestAgentExe' $cab $taskRoot | Out-Null
         if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $agent -PathType Leaf)) { throw 'REFUSED: cannot extract exact Agent cabinet member for helper provenance.' }
+        & (Join-Path $env:SystemRoot 'System32\expand.exe') '-F:WestyDesktopExe' $cab $taskRoot | Out-Null
+        if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $agent).Hash.ToLowerInvariant() -cne $Features.agent_exe_sha256 -or
+            (Get-FileHash -LiteralPath $companion).Hash.ToLowerInvariant() -cne $Features.companion_exe_sha256) { throw 'REFUSED: packaged executable hashes differ from the core seal.' }
         if ((Get-FileHash -LiteralPath $helper -Algorithm SHA256).Hash -cne (Get-FileHash -LiteralPath $agent -Algorithm SHA256).Hash) {
             throw 'REFUSED: lifecycle Binary helper differs from the packaged Agent executable.'
         }
@@ -123,7 +118,7 @@ function Test-MpCompanionHelperBytes {
     finally {
         # Three exact proof files; never install the MSI or recursively remove a
         # computed folder. Unexpected contents remain visible as a failure.
-        foreach ($file in @($helper,$cab,$agent)) { if (Test-Path -LiteralPath $file -PathType Leaf) { Remove-Item -LiteralPath $file } }
+        foreach ($file in @($helper,$cab,$agent,$companion)) { if (Test-Path -LiteralPath $file -PathType Leaf) { Remove-Item -LiteralPath $file } }
         [IO.Directory]::Delete($taskRoot, $false)
     }
 }
@@ -162,7 +157,7 @@ function Test-MilepostMsi {
             }
         }
 
-        # A same-release embedded/modular transition is a major upgrade, inside the transaction.
+        # A same-version repair or change of product code uses the existing major-upgrade rules, inside the transaction.
         # MSI ignores the fourth version component. Reject lower first-three versions as before.
         $upgrade = @(Get-MpMsiRows -Database $database -Query 'SELECT `VersionMin`,`VersionMax`,`Attributes`,`ActionProperty` FROM `Upgrade`')
         $replace = @($upgrade | Where-Object { $_.Values[3] -ceq 'WIX_UPGRADE_DETECTED' })
@@ -265,23 +260,24 @@ function Test-MilepostMsi {
         foreach ($row in $westyComponents) {
             if (([int]$row.Values[1] -band 256) -eq 0) { throw 'REFUSED: a Westy component is not 64-bit.' }
         }
-        $westyFiles = [ordered]@{
+        $coreFiles = [ordered]@{
+            cmpAgentExe = @('EightWestAgentExe','EightWestAgent.exe')
+            cmpRustDeskSetup = @('RustDeskSetup','rustdesk-setup.exe')
+            cmpSharpSnmpLib = @('SharpSnmpLibDll','SharpSnmpLib.dll')
             cmpWestyDesktop = @('WestyDesktopExe', 'WestyDesktop.exe')
             cmpWestyConfig = @('WestyDesktopConfig', 'WestyDesktop.exe.config')
             cmpWestyWebViewCore = @('WestyWebViewCore', 'Microsoft.Web.WebView2.Core.dll')
             cmpWestyWebViewForms = @('WestyWebViewForms', 'Microsoft.Web.WebView2.WinForms.dll')
             cmpWestyWebViewLoader = @('WestyWebViewLoader', 'WebView2Loader.dll')
-            cmpCodexRuntime = @('CodexRuntimeExe', 'codex.exe')
             cmpCodexLicense = @('CodexRuntimeLicense', 'LICENSE')
             cmpCodexNotice = @('CodexRuntimeNotice', 'NOTICE')
-            cmpCuaRuntime = @('CuaRuntimeExe', 'cua-driver.exe')
             cmpCuaLicense = @('CuaRuntimeLicense', 'CUA-LICENSE.txt')
             cmpCuaNotice = @('CuaRuntimeNotice', 'CUA-NOTICE.txt')
         }
         if ($parents['RUNTIMEFOLDER'] -cne 'INSTALLFOLDER') { throw 'REFUSED: execution runtime must use the protected agent directory.' }
         $runtimeComponents = @(Get-MpMsiRows -Database $database -Query "SELECT ``Component``,``Attributes`` FROM ``Component`` WHERE ``Directory_``='RUNTIMEFOLDER'")
-        if ($runtimeComponents.Count -ne 3) { throw 'REFUSED: incomplete pinned execution runtime or license files.' }
-        if (Compare-Object @($runtimeComponents | ForEach-Object { $_.Values[0] } | Sort-Object) @('cmpCodexLicense','cmpCodexNotice','cmpCodexRuntime')) {
+        if ($runtimeComponents.Count -ne 2) { throw 'REFUSED: incomplete pinned execution runtime or license files.' }
+        if (Compare-Object @($runtimeComponents | ForEach-Object { $_.Values[0] } | Sort-Object) @('cmpCodexLicense','cmpCodexNotice')) {
             throw 'REFUSED: unexpected execution runtime components.'
         }
         $runtimeDirectory = Get-MpMsiScalar -Database $database -Query "SELECT ``DefaultDir`` FROM ``Directory`` WHERE ``Directory``='RUNTIMEFOLDER'"
@@ -289,16 +285,12 @@ function Test-MilepostMsi {
         foreach ($row in $runtimeComponents) {
             if (([int]$row.Values[1] -band 256) -eq 0) { throw 'REFUSED: runtime component is not x64.' }
         }
-        $runtimeSize = Get-MpMsiScalar -Database $database -Query "SELECT ``FileSize`` FROM ``File`` WHERE ``File``='CodexRuntimeExe'"
-        if ($runtimeSize -cne '326875440') { throw 'REFUSED: bundled execution runtime has an unexpected size.' }
         if ($parents['CUAFOLDER'] -cne 'INSTALLFOLDER') { throw 'REFUSED: Cua must use the protected agent directory.' }
         $cuaComponents = @(Get-MpMsiRows -Database $database -Query "SELECT ``Component``,``Attributes`` FROM ``Component`` WHERE ``Directory_``='CUAFOLDER'")
-        if ($cuaComponents.Count -ne 3 -or (Compare-Object @($cuaComponents | ForEach-Object { $_.Values[0] } | Sort-Object) @('cmpCuaLicense','cmpCuaNotice','cmpCuaRuntime'))) { throw 'REFUSED: Cua payload or license inventory changed.' }
+        if ($cuaComponents.Count -ne 2 -or (Compare-Object @($cuaComponents | ForEach-Object { $_.Values[0] } | Sort-Object) @('cmpCuaLicense','cmpCuaNotice'))) { throw 'REFUSED: Cua payload or license inventory changed.' }
         $cuaDirectory = Get-MpMsiScalar -Database $database -Query "SELECT ``DefaultDir`` FROM ``Directory`` WHERE ``Directory``='CUAFOLDER'"
         if (($cuaDirectory -split '\|')[-1] -cne 'Cua') { throw 'REFUSED: Cua folder name changed.' }
         foreach ($row in $cuaComponents) { if (([int]$row.Values[1] -band 256) -eq 0) { throw 'REFUSED: Cua component is not x64.' } }
-        $cuaSize = Get-MpMsiScalar -Database $database -Query "SELECT ``FileSize`` FROM ``File`` WHERE ``File``='CuaRuntimeExe'"
-        if ($cuaSize -cne '35312976') { throw 'REFUSED: bundled Cua runtime has an unexpected size.' }
         # Component count alone does not prove that the installable feature owns
         # each file. Check the real keypaths, conditions and feature membership.
         $feature = @(Get-MpMsiRows -Database $database `
@@ -306,8 +298,28 @@ function Test-MilepostMsi {
         if ($feature.Count -ne 1 -or $feature[0].Values[0] -ne '1' -or $feature[0].Values[1] -ne '0') {
             throw 'REFUSED: the Agent and Westy feature must be selected for a local default install.'
         }
-        foreach ($component in $westyFiles.Keys) {
-            $expected = $westyFiles[$component]
+        $fileRows = @(Get-MpMsiRows $database 'SELECT `File`,`FileName` FROM `File`')
+        $allComponents = @(Get-MpMsiRows $database 'SELECT `Component`,`Directory_` FROM `Component`')
+        $expectedComponents = @($coreFiles.Keys) + 'cmpRegConfig'
+        if ($fileRows.Count -ne 12 -or $allComponents.Count -ne 13 -or
+            (Compare-Object -CaseSensitive $expectedComponents @($allComponents | ForEach-Object { $_.Values[0] }))) {
+            throw 'REFUSED: core requires exactly 12 files and the 13 specified components.'
+        }
+        foreach ($row in $allComponents) {
+            $expectedDirectory = switch -Regex ($row.Values[0]) {
+                '^cmpWesty' { 'WESTYFOLDER' }
+                '^cmpCodex' { 'RUNTIMEFOLDER' }
+                '^cmpCua'   { 'CUAFOLDER' }
+                default     { 'INSTALLFOLDER' }
+            }
+            if ($row.Values[1] -cne $expectedDirectory) { throw "REFUSED: wrong directory for $($row.Values[0])." }
+        }
+        if (@(Get-MpMsiRows $database 'SELECT `Feature` FROM `Feature`').Count -ne 1 -or
+            (Get-MpMsiScalar $database "SELECT ``Feature_`` FROM ``FeatureComponents`` WHERE ``Component_``='cmpRegConfig'") -cne 'MainFeature') {
+            throw 'REFUSED: core must have one feature containing the registry configuration.'
+        }
+        foreach ($component in $coreFiles.Keys) {
+            $expected = $coreFiles[$component]
             $file = @(Get-MpMsiRows -Database $database `
                 -Query "SELECT ``File``,``FileName`` FROM ``File`` WHERE ``Component_``='$component'")
             $member = @(Get-MpMsiRows -Database $database `
@@ -318,7 +330,7 @@ function Test-MilepostMsi {
                 ($file[0].Values[1] -split '\|')[-1] -cne $expected[1] -or
                 $member.Count -ne 1 -or $member[0].Values[0] -cne 'MainFeature' -or
                 $keypath.Count -ne 1 -or $keypath[0].Values[0] -ne '' -or $keypath[0].Values[1] -cne $expected[0]) {
-                throw "REFUSED: Westy payload $component must have its exact file, unconditional keypath and MainFeature membership."
+                throw "REFUSED: Core payload $component must have its exact file, unconditional keypath and MainFeature membership."
             }
         }
         $run = @(Get-MpMsiRows -Database $database `
@@ -357,38 +369,43 @@ function Test-MilepostMsi {
             throw 'REFUSED: MSI does not contain the expected x64 WiX service-config action.'
         }
 
-        # Detached media retains exactly the same installed components. Verify the real Media/File
-        # mapping plus pre-sign hashes, not just the source XML or the small MSI's size.
-        $layoutRows = @(Get-MpMsiRows -Database $database -Query "SELECT ``Value`` FROM ``Property`` WHERE ``Property``='MP_PACKAGE_LAYOUT'")
-        $layout = if ($layoutRows.Count -eq 1) { $layoutRows[0].Values[0] } else { 'embedded' }
-        if ($layout -eq 'modular-v1') {
-            if ((Get-Item -LiteralPath $resolved).Length -ge 25000000) { throw 'REFUSED: modular starter exceeds 25,000,000 bytes.' }
-            $sealed = @(ConvertFrom-Json -InputObject (Get-MpMsiScalar -Database $database -Query "SELECT ``Value`` FROM ``Property`` WHERE ``Property``='MP_PACKAGE_PAYLOADS'"))
-            $media = @(Get-MpMsiRows -Database $database -Query 'SELECT `DiskId`,`LastSequence`,`Cabinet` FROM `Media` ORDER BY `DiskId`')
-            if ($media.Count -ne ($sealed.Count + 1) -or $media[0].Values[2] -cne '#core.cab' -or $sealed.Count -lt 1 -or $sealed.Count -gt 2) { throw 'REFUSED: unexpected modular media.' }
-            for ($i=0; $i -lt $sealed.Count; $i++) {
-                $p = $sealed[$i]; $name = if ($i -eq 0) { 'execution' } else { 'remote' }
-                if ($p.module -cne $name -or $p.filename -cne ('milepost-' + $name + '.cab') -or $media[$i+1].Values[2] -cne $p.filename) { throw 'REFUSED: module cabinet selection changed.' }
-                $cab = Join-Path (Split-Path -Parent $resolved) $p.filename
-                if ((Get-Item -LiteralPath $cab).Length -ne $p.bytes -or (Get-FileHash -LiteralPath $cab -Algorithm SHA256).Hash.ToLowerInvariant() -cne $p.sha256) { throw 'REFUSED: cabinet does not match its sealed hash.' }
-            }
-            $executionFirst = [int]$media[0].Values[1]; $executionLast = [int]$media[1].Values[1]
-            foreach ($id in @('CodexRuntimeExe','CodexRuntimeLicense','CodexRuntimeNotice','CuaRuntimeExe','CuaRuntimeLicense','CuaRuntimeNotice')) {
-                $seq = [int](Get-MpMsiScalar -Database $database -Query "SELECT ``Sequence`` FROM ``File`` WHERE ``File``='$id'")
-                if ($seq -le $executionFirst -or $seq -gt $executionLast) { throw 'REFUSED: execution file is not in its selected cabinet.' }
-            }
-            foreach ($id in @('EightWestAgentExe','WestyDesktopExe')) {
-                if ([int](Get-MpMsiScalar -Database $database -Query "SELECT ``Sequence`` FROM ``File`` WHERE ``File``='$id'") -gt $executionFirst) { throw 'REFUSED: Agent and Westy must remain in the starter.' }
-            }
-        } elseif ($layout -ne 'embedded') { throw 'REFUSED: unknown package layout.' }
-
-        Test-MpCompanionHelperBytes -Database $database -MsiPath $resolved
+        $media = @(Get-MpMsiRows $database 'SELECT `DiskId`,`LastSequence`,`Cabinet` FROM `Media`')
+        if ($media.Count -ne 1 -or ($media[0].Values -join '|') -cne '1|12|#core.cab') { throw 'REFUSED: expected one embedded core cabinet.' }
+        $length = (Get-Item -LiteralPath $resolved).Length
+        if ($length -ge 30000000) { throw "REFUSED: core MSI is $length bytes, limit is under 30,000,000." }
+        $seal = @{}
+        foreach ($name in 'MP_PACKAGE_SOURCE','MP_PACKAGE_LAYOUT','MP_PACKAGE_FEATURES','MP_PACKAGE_VERSIONS','MP_PACKAGE_MODULES','MP_PACKAGE_PAYLOADS','MSIFASTINSTALL') {
+            $seal[$name] = Get-MpMsiScalar $database "SELECT ``Value`` FROM ``Property`` WHERE ``Property``='$name'"
+        }
+        if ($seal.MP_PACKAGE_LAYOUT -cne 'core-v2' -or $seal.MSIFASTINSTALL -cne '7' -or $seal.MP_PACKAGE_SOURCE -cnotmatch '\A[a-f0-9]{40}\z') { throw 'REFUSED: core layout, source or fast-install property.' }
+        if ($seal.MP_PACKAGE_PAYLOADS -notmatch '\A\s*\[\s*\]\s*\z') { throw 'REFUSED: core payloads must be an empty array.' }
+        $modules = (ConvertFrom-Json ('{"pins":' + $seal.MP_PACKAGE_MODULES + '}')).pins
+        $pins = @(Get-MpCoreModules)
+        if ($modules -isnot [array] -or $modules.Count -ne 2) { throw 'REFUSED: core needs both module pins.' }
+        for ($i=0; $i -lt $pins.Count; $i++) {
+            $m = $modules[$i]; $pin = $pins[$i]
+            if ((Compare-Object -CaseSensitive @($pin.Keys) @($m.PSObject.Properties.Name)) -or
+                $m.name -cne $pin.name -or $m.version -cne $pin.version -or $m.sha256 -cne $pin.sha256 -or
+                ($m.bytes -isnot [int] -and $m.bytes -isnot [long]) -or $m.bytes -ne $pin.bytes) { throw "REFUSED: module pin differs for $($pin.name)." }
+        }
+        $versions = ConvertFrom-Json $seal.MP_PACKAGE_VERSIONS
+        $features = ConvertFrom-Json $seal.MP_PACKAGE_FEATURES
+        if ((Compare-Object -CaseSensitive @('agent','msi','companion') @($versions.PSObject.Properties.Name)) -or
+            $versions.agent -cnotmatch '\A\d+\.\d+\.\d+\z' -or $versions.companion -cnotmatch '\A\d+\.\d+\.\d+\z' -or
+            $versions.msi -cne $productVersion -or $versions.msi -cne ($versions.agent + '.0')) { throw 'REFUSED: core version seal.' }
+        if ((Compare-Object -CaseSensitive @('included','agent_exe_sha256','companion_exe_sha256','source_inventory_sha256') @($features.PSObject.Properties.Name)) -or
+            !(Test-MpCoreIncludedFeatures $features.included)) { throw 'REFUSED: core feature seal.' }
+        foreach ($field in 'agent_exe_sha256','companion_exe_sha256','source_inventory_sha256') {
+            if ($features.$field -isnot [string] -or $features.$field -cnotmatch '\A[a-f0-9]{64}\z') { throw "REFUSED: invalid sealed $field." }
+        }
+        Test-MpCompanionHelperBytes -Database $database -Features $features
         return [pscustomobject]@{
             Path = $resolved
             Architecture = 'x64'
             Template = $template
             ProductVersion = $productVersion
             InstallRoot = 'ProgramFiles64Folder'
+            Seal = $seal
             ComponentsChecked = $components.Count
         }
     }

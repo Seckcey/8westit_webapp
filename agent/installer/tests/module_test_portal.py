@@ -4,6 +4,7 @@ import json
 import pathlib
 import secrets
 import socket
+import shutil
 import ssl
 import struct
 import sys
@@ -13,7 +14,8 @@ import urllib.parse
 
 root, execution, computer_use = map(pathlib.Path, sys.argv[1:4])
 pins = {"execution": (execution, sys.argv[4]), "computer_use": (computer_use, sys.argv[5])}
-bearer = secrets.token_hex(32)
+seeded_token = root / "fixture-bearer"
+bearer = seeded_token.read_text(encoding="ascii") if seeded_token.is_file() else secrets.token_hex(32)
 enrollment = None
 lock = threading.Lock()
 cut = False
@@ -61,7 +63,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.reply(200, {"clean": clean})
         if path == "/api/enroll.php":
             enrollment = body.get("enrollment_key")
-            return self.reply(200, {"ok": True, "token": bearer, "heartbeat_secs": 60})
+            record("enroll")
+            return self.reply(200, {"ok": True, "token": bearer, "heartbeat_secs": 10})
         if not self.authorized():
             return self.reply(401, {})
         if path == "/api/heartbeat.php":
@@ -69,9 +72,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
             # explicitly safe diagnostic fields may publish their values.
             safe = {key: value if key in ("modules", "capabilities", "agent_version") else "[redacted]"
                     for key, value in body.items()}
+            status = body.get("rustdesk_status") or {}
             record("heartbeat", modules=body.get("modules", []), capabilities=body.get("capabilities", []),
-                   version=body.get("agent_version"), body=safe)
-            return self.reply(200, {"ok": True, "pending_jobs": 0})
+                   version=body.get("agent_version"), body=safe, rust_installed=status.get("installed") is True,
+                   rust_id=status.get("id_present") is True, rust_state=status.get("provision_status"))
+            response = {"ok": True, "pending_jobs": 0, "agent_id": 73,
+                        "rustdesk": {"relay_host": "127.0.0.1", "relay_key": "local-fixture"}}
+            if seeded_token.is_file():
+                # The historical upgrade fixture owns its pre-existing relay configuration.
+                del response["rustdesk"]
+            directive = root / "directive.json"
+            if (directive.is_file() and "modules_v1" in body.get("capabilities", [])
+                    and body.get("agent_version") == "1.28.0"):
+                response["update"] = json.loads(directive.read_bytes())
+                record("offer")
+            return self.reply(200, response)
         if path == "/api/endpoint_terminal.php":
             operation = body.get("operation")
             if operation == "terminal_delivery_capabilities":
@@ -84,6 +99,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         global cut
         uri = urllib.parse.urlsplit(self.path)
+        if uri.path == "/api/agent_update.php" and self.authorized():
+            directive = json.loads((root / "directive.json").read_bytes())
+            if self.path != urllib.parse.urlsplit(directive["url"]).path + "?" + urllib.parse.urlsplit(directive["url"]).query:
+                return self.reply(404, {})
+            package = root / "update.msi"
+            record("package")
+            self.send_response(200)
+            self.send_header("Content-Length", str(package.stat().st_size))
+            self.end_headers()
+            with package.open("rb") as source:
+                shutil.copyfileobj(source, self.wfile)
+            return
         if uri.path != "/api/agent_module.php" or not self.authorized():
             return self.reply(404, {})
         query = urllib.parse.parse_qs(uri.query)

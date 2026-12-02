@@ -114,10 +114,10 @@ function Assert-PrivateAcceptanceScope($Policy, [string]$CandidateSha) {
         if ($Policy.$field -isnot [string]) { throw 'Scope fields must be scalar strings.' }
     }
     if ($Policy.schemaVersion -ne 2 -or $Policy.kind -cne 'milepost-private-acceptance-authorization' -or
-        $Policy.targetComputer -cne '8WV-FRANKIE' -or $Policy.variant -cne 'Full' -or
+        $Policy.targetComputer -cne '8WV-FRANKIE' -or $Policy.variant -cne 'core' -or
         $Policy.baseCommit -cne 'd749cd03674e7a13982296f28c5155f323fd67e4' -or
         $Policy.candidateCommit -cne '6ff48db4f5baf8e2a2baadb01e78bc820c490f52' -or $CandidateSha -cne $Policy.candidateCommit -or
-        $Policy.agentVersion -cne '1.26.18' -or $Policy.msiVersion -cne '1.26.18.0' -or $Policy.companionVersion -cne '0.1.14' -or
+        $Policy.agentVersion -cne '1.29.0' -or $Policy.msiVersion -cne '1.29.0.0' -or $Policy.companionVersion -cne '0.1.22' -or
         $Policy.nativeSourceArchiveSha256 -cne '68f3326e9f56915ed38e6610c83e3a257eaa82cff3c519e40bcfdf280f060435') { throw 'Candidate is outside the single reviewed acceptance scope.' }
     Assert-PrivateSourceInventory $Policy.milepost 'milepost'
     Assert-PrivateSourceInventory $Policy.safeharbor 'safeharbor'

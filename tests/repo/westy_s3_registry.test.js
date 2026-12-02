@@ -65,8 +65,8 @@ test('S3 T24/T29 migration is additive, append-only, and never fabricates human 
   assert.match(migration, /m.id,'created',NULL/);
   assert.match(migration, /r.role_key,':1'\),NULL/);
   for (const [file, hash] of Object.entries({
-    // Agent 1.28.0 moved only the version pin and capability count. An agent release is the only expected reason to move this digest.
-    'tests/repo/phase6_1c_isolation.test.js': '40db93a59d06a28d48d75d007e6975d3b4925b840b10043e9090ab5e36c57fbb',
+    // Agent 1.29.0 moved only the version pin. An agent release is the only expected reason to move this digest.
+    'tests/repo/phase6_1c_isolation.test.js': '704d22977b6991d3773ae957b1fa19ab5de9fcc1b486d0354f490d87a6f0a6dc',
     'tests/repo/phase6_1c_jobs_enum.test.js': 'cd5ade135e7104a376ccce636d6d89aed90ed1a3e6690fc6a96a090ad385f672',
     'tests/repo/westy_s0_fence.test.js': 'e896b040c757c320c9f174e26d82340b87391840c08022eb19238b8ff64e4a24',
     'tests/repo/westy_s1_fence.test.js': '070c6dd25108563b5ab7969da05d9b7638177139fa141ad908ac18a21ec78135',

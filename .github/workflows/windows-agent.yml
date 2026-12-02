@@ -61,6 +61,36 @@ jobs:
               Get-Content -LiteralPath $log -Tail 300 | ForEach-Object { Write-Host "service | $_" }
             } else { Write-Host 'No verified service log was available.' }
           } finally { Write-Host '::endgroup::' }
+  core-product:
+    name: Core MSI (${{ matrix.scenario }} on ${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022]
+        scenario: [Fresh, Resume, Updater, BadSeal, Manual, Lite, Rollback]
+        include:
+          - os: windows-latest
+            scenario: Fresh
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 44
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
+        with:
+          dotnet-version: 8.0.x
+      - name: Build and run the installed product scenario
+        shell: pwsh
+        env:
+          CORE_SCENARIO: ${{ matrix.scenario }}
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          if ($LASTEXITCODE) { throw 'WiX installation failed.' }
+          wix extension add -g WixToolset.Util.wixext/5.0.2
+          if ($LASTEXITCODE) { throw 'WiX extension installation failed.' }
+          ./agent/installer/tests/Invoke-ModuleFetcherProductTest.ps1 -Scenario $env:CORE_SCENARIO
   agent-windows:
     name: Windows agent build + assertion harness
     runs-on: windows-2022
@@ -255,6 +285,12 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           ./agent/installer/tests/Invoke-CrossArchitectureUpgradeTest.ps1
+      - name: Make Pester 5 available to the PowerShell 7 core-model proof
+        shell: pwsh
+        run: |
+          if (!(Get-Module -ListAvailable Pester | Where-Object Version -eq ([version]'5.8.0'))) {
+            Install-Module Pester -RequiredVersion 5.8.0 -Force -SkipPublisherCheck -Scope CurrentUser -ErrorAction Stop
+          }
       - name: Run Authenticode readiness (ephemeral self-signed, no production signing)
         shell: pwsh
         run: |

@@ -3,7 +3,7 @@
   certificate. This is the ONLY signing operation Phase 1C runs in CI.
 
   It proves the pipeline works WITHOUT a production certificate: build the real Release EightWestAgent.exe,
-  sign + verify it, build the Lite MSI, confirm the signed exe is the one packaged, sign + verify the MSI,
+  sign + verify it, build the core MSI, confirm the signed exe is the one packaged, sign + verify the MSI,
   write a credential-free receipt, then prove that byte-patching the enrollment placeholder into a copy of
   the signed MSI BREAKS Authenticode verification while the original still verifies.
 
@@ -34,6 +34,7 @@ $instDir    = Join-Path $agentDir 'installer'
 
 $work       = Join-Path ([System.IO.Path]::GetTempPath()) ("mp-authenticode-readiness-" + [guid]::NewGuid().ToString('N'))
 $cert       = $null
+$downloadedRustDesk = $false
 $rootAdded  = $false
 $myAdded    = $false
 
@@ -100,10 +101,17 @@ try {
   & dotnet build (Join-Path $agentDir 'WestyDesktop\WestyDesktop.csproj') -c $Configuration --nologo
   if ($LASTEXITCODE -ne 0) { throw 'Westy companion build failed' }
   $westyExe = Join-Path $westyBin 'WestyDesktop.exe'
-  $runtimeExe = & (Join-Path $agentDir 'EndpointRuntime/Fetch-Runtime.ps1')
-  $runtimeBin = Split-Path -Parent $runtimeExe
-  $cuaExe = & (Join-Path $agentDir 'CuaRuntime/Fetch-Runtime.ps1')
-  $cuaBin = Split-Path -Parent $cuaExe
+  . (Join-Path $instDir 'CorePackage.ps1')
+  Assert-MpSharpSnmpPublisher (Join-Path $binDir 'SharpSnmpLib.dll')
+  $rd = Join-Path $instDir 'rustdesk-setup.exe'
+  $manifestObj = Get-Content (Join-Path $signingDir 'signing-manifest.json') -Raw | ConvertFrom-Json
+  $rdEntry = $manifestObj.artifacts | Where-Object logicalName -eq 'rustdesk-bundled-installer'
+  $downloadedRustDesk = !(Test-Path -LiteralPath $rd)
+  if ($downloadedRustDesk) {
+    . (Join-Path $agentDir 'Invoke-MilepostHttpsDownload.ps1')
+    $null = Invoke-MilepostHttpsDownload -Url 'https://github.com/rustdesk/rustdesk/releases/download/1.4.8/rustdesk-1.4.8-x86_64.exe' -OutFile $rd
+  }
+  $null = & (Join-Path $agentDir 'Test-RustDeskInstaller.ps1') -Path $rd -ExpectedSha256 $rdEntry.pinnedSha256
 
   # 4. Sign + verify the actual service executable (BEFORE packaging).
   Step 'Signing + verifying EightWestAgent.exe'
@@ -115,19 +123,20 @@ try {
   $signedWestyHash = (Get-FileHash $westyExe -Algorithm SHA256).Hash
   Ok "exe signed + verified (SHA-256 $signedExeHash)"
 
-  # 5. Build the Lite MSI ONLY (no RustDesk download) from the bin dir containing the SIGNED exe.
-  Step 'Building Lite MSI (packages the signed exe)'
-  $liteMsi = Join-Path $work 'agent-template-lite.msi'
-  & wix build -arch x64 $wxs -ext WixToolset.Util.wixext "-d" "EnrollDefault=$placeholder" "-d" "WestyBin=$westyBin" "-d" "RuntimeBin=$runtimeBin" "-d" "CuaBin=$cuaBin" -b "$binDir" -b "$instDir" -o $liteMsi
-  if ($LASTEXITCODE -ne 0) { throw "wix build (lite) failed (exit $LASTEXITCODE)" }
-  if (-not (Test-Path $liteMsi)) { throw 'lite MSI not produced' }
-  & (Join-Path $agentDir 'Test-MilepostMsi.ps1') -MsiPath $liteMsi
-  if ($LASTEXITCODE -ne 0) { throw 'lite MSI architecture/package validation failed' }
+  # 5. Build the core MSI with the pinned RustDesk installer from the bin dir containing the SIGNED exe.
+  Step 'Building core MSI (packages the signed exe)'
+  $coreMsi = Join-Path $work 'agent-template-core.msi'
+  & wix build -arch x64 $wxs -ext WixToolset.Util.wixext "-d" "EnrollDefault=$placeholder" "-d" "WestyBin=$westyBin" -b "$binDir" -b "$instDir" -o $coreMsi
+  if ($LASTEXITCODE -ne 0) { throw "wix build (core) failed (exit $LASTEXITCODE)" }
+  if (-not (Test-Path $coreMsi)) { throw 'core MSI not produced' }
+  $null = Set-MpCoreSeal -MsiPath $coreMsi -AgentExe $exe -CompanionExe $westyExe
+  & (Join-Path $agentDir 'Test-MilepostMsi.ps1') -MsiPath $coreMsi
+  if ($LASTEXITCODE -ne 0) { throw 'core MSI architecture/package validation failed' }
 
   # 6. Confirm the exe packaged in the MSI IS the signed one (admin-extract, compare SHA-256).
   Step 'Confirming the packaged executable is the signed executable'
   $extract = Join-Path $work 'extract'
-  & msiexec /a "$liteMsi" /qn TARGETDIR="$extract" | Out-Null
+  & msiexec /a "$coreMsi" /qn TARGETDIR="$extract" | Out-Null
   $packagedExe = Get-ChildItem $extract -Recurse -Filter 'EightWestAgent.exe' | Select-Object -First 1
   if (-not $packagedExe) { throw 'could not find EightWestAgent.exe inside the MSI' }
   $packagedHash = (Get-FileHash $packagedExe.FullName -Algorithm SHA256).Hash
@@ -137,40 +146,42 @@ try {
   if (-not $packagedWesty -or (Get-FileHash $packagedWesty.FullName -Algorithm SHA256).Hash -ne $signedWestyHash) {
     throw 'Packaged Westy companion does not match its signed executable'
   }
-  $packagedRuntime = @(Get-ChildItem $extract -Recurse -Filter 'codex.exe')
-  if ($packagedRuntime.Count -ne 1 -or (Get-FileHash $packagedRuntime[0].FullName -Algorithm SHA256).Hash -cne
-      (Get-FileHash $runtimeExe -Algorithm SHA256).Hash) { throw 'Packaged execution runtime differs from pinned upstream bytes.' }
-  $null = & (Join-Path $agentDir 'EndpointRuntime/Test-Runtime.ps1') -Path $packagedRuntime[0].FullName
-  foreach ($notice in @('LICENSE','NOTICE')) {
-    if ((Get-FileHash (Join-Path $packagedRuntime[0].DirectoryName $notice)).Hash -cne
-        (Get-FileHash (Join-Path $runtimeBin $notice)).Hash) { throw 'Packaged upstream notice differs.' }
+  foreach ($set in @(@('Runtime','EndpointRuntime','LICENSE','NOTICE'),@('Cua','CuaRuntime','CUA-LICENSE.txt','CUA-NOTICE.txt'))) {
+    foreach ($notice in $set[2..3]) {
+      $files = @(Get-ChildItem -LiteralPath $extract -Recurse -Filter $notice | Where-Object { $_.Directory.Name -ceq $set[0] })
+      if ($files.Count -ne 1 -or (Get-FileHash $files[0].FullName).Hash -cne (Get-FileHash "$agentDir/$($set[1])/upstream/$notice").Hash) { throw "Core notice differs: $notice." }
+    }
   }
-  $packagedCua = @(Get-ChildItem $extract -Recurse -Filter 'cua-driver.exe')
-  if ($packagedCua.Count -ne 1) { throw 'Packaged Cua runtime is missing or duplicated.' }
-  $null = & (Join-Path $agentDir 'CuaRuntime/Test-Runtime.ps1') -Path $packagedCua[0].FullName
-  foreach ($notice in @('CUA-LICENSE.txt','CUA-NOTICE.txt')) {
-    if ((Get-FileHash (Join-Path $packagedCua[0].DirectoryName $notice)).Hash -cne
-        (Get-FileHash (Join-Path $cuaBin $notice)).Hash) { throw 'Packaged Cua notice differs.' }
-  }
-  & (Join-Path $agentDir 'installer/tests/Test-WestyIcon.ps1') -MsiPath $liteMsi -ExePath $westyExe
+  & "$signingDir/Test-CorePeInventory.ps1" -Path $coreMsi
+  $unsigned = Join-Path $work 'unsigned-control.msi'
+  Copy-Item -LiteralPath $coreMsi -Destination $unsigned
+  & (Join-Path $agentDir 'installer/tests/Test-WestyIcon.ps1') -MsiPath $coreMsi -ExePath $westyExe
 
-  # 7. Sign + verify the Lite MSI and write a receipt.
-  Step 'Signing + verifying the Lite MSI, writing a receipt'
+  # 7. Sign + verify the core MSI and write a receipt.
+  Step 'Signing + verifying the core MSI, writing a receipt'
   $receipt = Join-Path $work 'signing-receipt.json'
   $commit = (& git -C $repoRoot rev-parse HEAD 2>$null); if (-not $commit) { $commit = '0000000' }
-  & $invoke -Mode Test -Provider CertificateStore -CertificateThumbprint $tp -Artifact $liteMsi -ReceiptPath $receipt -BuildCommitSha $commit
+  & $invoke -Mode Test -Provider CertificateStore -CertificateThumbprint $tp -Artifact $coreMsi -ReceiptPath $receipt -BuildCommitSha $commit
   if ($LASTEXITCODE -ne 0) { throw 'MSI signing/verification failed' }
+
+  # Exercise the trusted private-acceptance reader on the test-signed package and two independent database mutations.
+  Import-Module Pester -MinimumVersion 5.0 -ErrorAction Stop
+  $suite = New-PesterContainer -Path "$signingDir/CorePrivateModel.Tests.ps1" -Data @{
+    SignedMsi=$coreMsi; UnsignedMsi=$unsigned; RepoRoot=$repoRoot; Thumbprint=$tp
+  }
+  $result = Invoke-Pester -Container $suite -PassThru -Output Detailed
+  if ($result.FailedCount -or $result.PassedCount -ne 3) { throw 'A14: the three real-package Pester cases did not pass.' }
 
   # 8. Confirm both signatures verify. Pass the two artifacts as ONE array (comma), otherwise the second
   #    bare value spills onto the next positional parameter (-Provider) and fails ValidateSet.
-  $null = & $invoke -Mode Verify -Artifact $exe, $westyExe, $liteMsi 2>&1 | Out-String
+  $null = & $invoke -Mode Verify -Artifact $exe, $westyExe, $coreMsi 2>&1 | Out-String
   Ok 'exe + MSI both verify'
 
   # 8b. Assert the ACTUAL digest evidence is SHA256, parsed from REAL signtool output by the SAME parser the
   #     signing tool uses (Get-SignatureDigest). This proves the parser recognizes real SignTool output -
   #     not a hard-coded default.
   $signtool = Resolve-SignToolPath
-  foreach ($art in @($exe, $liteMsi)) {
+  foreach ($art in @($exe, $coreMsi)) {
     $raw = & $signtool verify /pa /all /v $art 2>&1 | Out-String
     $parsed = Get-SignatureDigest $raw
     if ($parsed -ne 'SHA256') { throw "digest evidence for $art parsed as '$parsed', expected SHA256" }
@@ -182,21 +193,21 @@ try {
   #     manifest authorizes the classification (first-party installer filename); the evidence file carries
   #     the release-specific size/SHA/signature that runtime delivery verifies against. This is additive,
   #     does NOT weaken any Phase 1C rule, is ephemeral (temp dir, cleaned up), and carries no secret.
-  #     Only the Lite MSI is built here (no RustDesk); the Full record would be emitted identically.
+  #     Only the core MSI produces an evidence record.
   Step 'Emitting + validating the immutable-delivery artifact evidence (portal schema, manifest-anchored)'
   $manifestObj = Get-Content (Join-Path $signingDir 'signing-manifest.json') -Raw | ConvertFrom-Json
-  $liteEntry = $manifestObj.artifacts | Where-Object {
-    $_.party -eq 'first-party' -and $_.type -eq 'msi' -and (Split-Path -Leaf $_.pathTemplate) -eq 'agent-template-lite.msi'
+  $coreEntry = $manifestObj.artifacts | Where-Object {
+    $_.party -eq 'first-party' -and $_.type -eq 'msi' -and (Split-Path -Leaf $_.pathTemplate) -eq 'agent-template-core.msi'
   } | Select-Object -First 1
-  if (-not $liteEntry) { throw 'signing manifest has no first-party agent-template-lite.msi installer entry' }
+  if (-not $coreEntry) { throw 'signing manifest has no first-party agent-template-core.msi installer entry' }
 
-  $sig = Get-AuthenticodeSignature -LiteralPath $liteMsi
+  $sig = Get-AuthenticodeSignature -LiteralPath $coreMsi
   $tsStatus = 'none'
   $record = [ordered]@{
-    variant   = 'lite'
-    filename  = Split-Path -Leaf $liteMsi
-    sizeBytes = [int]((Get-Item -LiteralPath $liteMsi).Length)
-    sha256    = ((Get-FileHash -LiteralPath $liteMsi -Algorithm SHA256).Hash.ToLowerInvariant())
+    variant   = 'core'
+    filename  = Split-Path -Leaf $coreMsi
+    sizeBytes = [int]((Get-Item -LiteralPath $coreMsi).Length)
+    sha256    = ((Get-FileHash -LiteralPath $coreMsi -Algorithm SHA256).Hash.ToLowerInvariant())
     signature = [ordered]@{
       status          = [string]$sig.Status
       signerSubject   = [string]$sig.SignerCertificate.Subject
@@ -212,7 +223,7 @@ try {
     artifacts      = @($record)
   }
   # Validate the exact rules the portal enforces (id_validate_evidence_record / id_read_artifact_evidence).
-  if ($record.filename -ne (Split-Path -Leaf $liteEntry.pathTemplate)) { throw 'evidence filename does not match the manifest entry' }
+  if ($record.filename -ne (Split-Path -Leaf $coreEntry.pathTemplate)) { throw 'evidence filename does not match the manifest entry' }
   if ($record.sizeBytes -le 0) { throw 'evidence size is not positive' }
   if ($record.sha256 -notmatch '^[a-f0-9]{64}$') { throw 'evidence SHA-256 is malformed' }
   if ($record.signature.thumbprint -notmatch '^[0-9A-Fa-f]{40}$') { throw 'evidence signer thumbprint is malformed' }
@@ -240,7 +251,7 @@ try {
   # 10. MUTATION PROOF: byte-patch the enrollment placeholder into a disposable copy; verification MUST fail.
   Step 'Proving that byte-patching the signed MSI invalidates the signature'
   $mutated = Join-Path $work 'mutated.msi'
-  Copy-Item $liteMsi $mutated -Force
+  Copy-Item $coreMsi $mutated -Force
   $enc = [System.Text.Encoding]::GetEncoding(28591) # latin1, byte-safe
   $text = [System.IO.File]::ReadAllText($mutated, $enc)
   $pos = $text.IndexOf($placeholder)
@@ -254,7 +265,7 @@ try {
   Ok 'byte-patched MSI FAILS verification (as required)'
 
   # 11. The ORIGINAL signed MSI still verifies.
-  & $invoke -Mode Verify -Artifact $liteMsi | Out-Null
+  & $invoke -Mode Verify -Artifact $coreMsi | Out-Null
   if ($LASTEXITCODE -ne 0) { throw 'original signed MSI no longer verifies' }
   Ok 'original signed MSI still verifies'
 
@@ -262,6 +273,7 @@ try {
   Write-Host "==> AUTHENTICODE READINESS PASSED (self-signed test cert; NOT production signing; nothing uploaded)." -ForegroundColor Green
 }
 finally {
+  if ($downloadedRustDesk -and (Test-Path -LiteralPath $rd)) { Remove-Item -LiteralPath $rd -Force }
   # Cleanup runs even on failure. Store removal uses the X509Store API throughout - Remove-Item on a
   # Cert:\...\Root path triggers an interactive UI prompt and fails/hangs non-interactively, and the
   # LocalMachine stores are handled the same way for consistency.

@@ -118,7 +118,13 @@ test('the real manifest classifies the known artifacts with no violations', () =
   const rd = m.artifacts.find((a) => a.logicalName === 'rustdesk-bundled-installer');
   assert.ok(rd && rd.party === 'third-party' && rd.neverResign === true && !rd.signBeforePackaging && !rd.signAfterPackaging,
     'RustDesk must be third-party, neverResign, never marked for 8 West signing');
-  for (const role of ['installer-lite-msi', 'installer-full-msi']) {
+  const snmp = m.artifacts.find((a) => a.logicalName === 'sharp-snmp-library');
+  assert.ok(snmp && snmp.party === 'third-party' && snmp.neverResign && snmp.timestampMandatory);
+  assert.equal(snmp.expectedPublisher, 'CN=Yang Li, O=Yang Li, L=Toronto, S=Ontario, C=CA');
+  assert.deepEqual(m.artifacts.filter((a) => a.type === 'msi').map((a) => a.logicalName), ['installer-core-msi']);
+  const copy = m.artifacts.find((a) => a.logicalName === 'installer-core-msi-versioned');
+  assert.ok(copy && copy.redistributableUnchanged && !copy.signAfterPackaging && !copy.signBeforePackaging);
+  for (const role of ['installer-core-msi']) {
     const msi = m.artifacts.find((a) => a.logicalName === role);
     assert.ok(msi && msi.signAfterPackaging === true && msi.signBeforePackaging === false, `${role} must be signed AFTER packaging`);
   }

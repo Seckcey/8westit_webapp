@@ -7,37 +7,42 @@ $ErrorActionPreference='Stop'
 $script:Count=0
 function Check([string]$Name,[scriptblock]$Body) { & $Body; $script:Count++; Write-Host ('PASS '+$Name) }
 function Refuses([scriptblock]$Body) { $refused=$false;try {& $Body | Out-Null}catch{$refused=$true};if(!$refused){throw 'Expected refusal did not occur.'} }
-$order=@('EightWestAgentExe','SharpSnmpLibDll','RustDeskSetup','CodexRuntimeLicense','CodexRuntimeNotice','CodexRuntimeExe',
-    'WestyWebViewCore','WestyWebViewForms','WestyWebViewLoader','WestyDesktopExe','WestyDesktopConfig')
-$names=@('EightWestAgent.exe','SharpSnmpLib.dll','rustdesk-setup.exe','LICENSE','NOTICE','codex.exe',
+$order=@('EightWestAgentExe','SharpSnmpLibDll','RustDeskSetup','CuaRuntimeLicense','CuaRuntimeNotice',
+        'CodexRuntimeLicense','CodexRuntimeNotice','WestyWebViewCore','WestyWebViewForms','WestyWebViewLoader','WestyDesktopExe','WestyDesktopConfig')
+$names=@('EightWestAgent.exe','SharpSnmpLib.dll','rustdesk-setup.exe','CUA-LICENSE.txt','CUA-NOTICE.txt','LICENSE','NOTICE',
     'Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll','WestyDesktop.exe','WestyDesktop.exe.config')
-$build=@{};for($i=0;$i -lt 11;$i++){$build[$order[$i]]=[pscustomobject]@{Name=$names[$i];Length=(100+$i)}}
+$build=@{};for($i=0;$i -lt 12;$i++){$build[$order[$i]]=[pscustomobject]@{Name=$names[$i];Length=(100+$i)}}
 function Model {
     [pscustomobject]@{
         WordCount='2'
-        Media=@([pscustomobject]@{Values=@('1','5','#cab1.cab','','')},[pscustomobject]@{Values=@('2','6','#cab2.cab','','')},[pscustomobject]@{Values=@('3','11','#cab3.cab','','')})
-        Files=@(for($i=0;$i -lt 11;$i++){[pscustomobject]@{Values=@($order[$i],$names[$i],(100+$i).ToString(),($i+1).ToString(),'512')}})
-        Streams=@(@('cab1.cab','cab2.cab','cab3.cab','Icon.WestyDesktop.exe','Binary.Wix4UtilCA_X64',([string][char]5+'SummaryInformation')) | ForEach-Object {[pscustomobject]@{Values=@($_)}})
+        Tables=@('Property','Upgrade','LaunchCondition','Media','RegLocator','AppSearch','Signature','CustomAction','Binary','Feature','Icon',
+        'Directory','File','CreateFolder','Wix4RemoveFolderEx','RemoveFile','Wix4ServiceConfig','ServiceInstall','ServiceControl','Component',
+        'MsiLockPermissionsEx','Registry','Shortcut','FeatureComponents','AdminUISequence','AdminExecuteSequence','AdvtExecuteSequence',
+        'InstallUISequence','InstallExecuteSequence','MsiFileHash','_Validation')
+        Media=@([pscustomobject]@{Values=@('1','12','#core.cab','','')})
+        Files=@(for($i=0;$i -lt 12;$i++){[pscustomobject]@{Values=@($order[$i],$names[$i],(100+$i).ToString(),($i+1).ToString(),'512')}})
+        Streams=@(@('core.cab','Binary.CompanionUpdateHelper','Icon.WestyDesktop.exe','Binary.Wix4UtilCA_X64',([string][char]5+'SummaryInformation')) | ForEach-Object {[pscustomobject]@{Values=@($_)}})
     }
 }
-Check 'actual frozen three-cabinet table layout accepts exact unsigned structure' { Assert-PrivateMsiModel (Model) $build }
+Check 'actual frozen one-cabinet table layout accepts exact unsigned structure' { Assert-PrivateMsiModel (Model) $build }
 Check 'known paired Windows Installer signature metadata accepts without becoming payload' {
     $m=Model;$m.Streams+=@([pscustomobject]@{Values=@([string][char]5+'DigitalSignature')},[pscustomobject]@{Values=@([string][char]5+'MsiDigitalSignatureEx')})
     Assert-PrivateMsiModel $m $build
 }
-foreach($case in @('extra_media','missing_media','external_cab','traversal_cab','duplicate_cab','changed_boundary','duplicate_disk','source','volume','uncompressed','extra_file','missing_file','duplicate_file','case','filename','size','sequence','attributes','extra_stream','missing_stream','half_signature','fake_signature','control_file_id','control_filename','control_sequence')) {
+foreach($case in @('extra_table','extra_media','missing_media','external_cab','traversal_cab','duplicate_cab','changed_boundary','duplicate_disk','source','volume','uncompressed','extra_file','missing_file','duplicate_file','case','filename','size','sequence','attributes','extra_stream','missing_stream','half_signature','fake_signature','control_file_id','control_filename','control_sequence')) {
     Check ('MSI model refuses '+$case) {
         $m=Model
         switch($case){
-            extra_media {$m.Media+=@($m.Media[0])} missing_media {$m.Media=@($m.Media[0..1])}
+            extra_table {$m.Tables+='Unexpected'}
+            extra_media {$m.Media+=@($m.Media[0])} missing_media {$m.Media=@()}
             external_cab {$m.Media[0].Values[2]='cab1.cab'} traversal_cab {$m.Media[0].Values[2]='#../cab1.cab'}
-            duplicate_cab {$m.Media[1].Values[2]='#cab1.cab'} changed_boundary {$m.Media[0].Values[1]='6'}
-            duplicate_disk {$m.Media[1].Values[0]='1'} source {$m.Media[0].Values[4]='External'} volume {$m.Media[0].Values[3]='Disk'}
+            duplicate_cab {$m.Media+=@($m.Media[0])} changed_boundary {$m.Media[0].Values[1]='6'}
+            duplicate_disk {$m.Media[0].Values[0]='2'} source {$m.Media[0].Values[4]='External'} volume {$m.Media[0].Values[3]='Disk'}
             uncompressed {$m.WordCount='0'} extra_file {$m.Files+=@($m.Files[0])} missing_file {$m.Files=@($m.Files[0..9])}
             duplicate_file {$m.Files[1].Values[0]=$m.Files[0].Values[0]} case {$m.Files[0].Values[0]='eightwestagentexe'}
             filename {$m.Files[0].Values[1]='Other.exe'} size {$m.Files[0].Values[2]='101'} sequence {$m.Files[0].Values[3]='2'}
             attributes {$m.Files[0].Values[4]='8192'} extra_stream {$m.Streams+=@([pscustomobject]@{Values=@('extra.cab')})}
-            missing_stream {$m.Streams=@($m.Streams[0..4])}
+            missing_stream {$m.Streams=@($m.Streams[0..3])}
             half_signature {$m.Streams+=@([pscustomobject]@{Values=@([string][char]5+'DigitalSignature')})}
             fake_signature {$m.Streams+=@([pscustomobject]@{Values=@('DigitalSignature')},[pscustomobject]@{Values=@('MsiDigitalSignatureEx')})}
             control_file_id {$m.Files[0].Values[0]=[string][char]5+$m.Files[0].Values[0]}
@@ -80,14 +85,14 @@ $null=New-Item -ItemType Directory -Path $fixture
 $source=Join-Path $fixture 'source';$output=Join-Path $fixture 'output'
 $null=New-Item -ItemType Directory -Path $source;$null=New-Item -ItemType Directory -Path $output
 $payload=@{};$sizes=@{}
-for($i=0;$i -lt 11;$i++){
+for($i=0;$i -lt 12;$i++){
     $path=Join-Path $source $names[$i];$bytes=[Text.Encoding]::UTF8.GetBytes('synthetic-'+$i)
     [IO.File]::WriteAllBytes($path,$bytes);[IO.File]::WriteAllBytes((Join-Path $output $order[$i]),$bytes)
     $payload[$order[$i]]=$path;$sizes[$order[$i]]=$bytes.Length
 }
-Check 'actual regular synthetic files produce eleven independently measured hash proofs' {
+Check 'actual regular synthetic files produce twelve independently measured hash proofs' {
     $files=@(Assert-PrivateExtractedFiles $output $sizes)
-    if(@(Get-PrivatePackagedProof $payload $files).Count -ne 11){throw 'Proof count'}
+    if(@(Get-PrivatePackagedProof $payload $files).Count -ne 12){throw 'Proof count'}
 }
 Check 'same-length mutated packaged bytes refuse actual production hash helper' {
     $path=Join-Path $output $order[0];$bytes=[IO.File]::ReadAllBytes($path);$changed=$bytes.Clone();$changed[0]=0
@@ -124,15 +129,16 @@ if ($MsiPath -or $FrozenCandidateRoot) {
         WestyWebViewCore='agent/WestyDesktop/bin/Release/net48/Microsoft.Web.WebView2.Core.dll'
         WestyWebViewForms='agent/WestyDesktop/bin/Release/net48/Microsoft.Web.WebView2.WinForms.dll'
         WestyWebViewLoader='agent/WestyDesktop/bin/Release/net48/runtimes/win-x64/native/WebView2Loader.dll'
-        CodexRuntimeExe='agent/EndpointRuntime/bin/pinned/codex.exe'
-        CodexRuntimeLicense='agent/EndpointRuntime/bin/pinned/LICENSE'
-        CodexRuntimeNotice='agent/EndpointRuntime/bin/pinned/NOTICE'
+        CuaRuntimeLicense='agent/CuaRuntime/upstream/CUA-LICENSE.txt'
+        CuaRuntimeNotice='agent/CuaRuntime/upstream/CUA-NOTICE.txt'
+        CodexRuntimeLicense='agent/EndpointRuntime/upstream/LICENSE'
+        CodexRuntimeNotice='agent/EndpointRuntime/upstream/NOTICE'
     }
     foreach($key in @($actual.Keys)){$actual[$key]=Join-Path $FrozenCandidateRoot $actual[$key]}
-    Check 'actual retained frozen MSI exact cabinets and eleven packaged hashes match existing build' {
+    Check 'actual retained frozen MSI exact cabinets and twelve packaged hashes match existing build' {
         $files=@(Get-PrivateMsiPayload $MsiPath $actual (Join-Path $env:ProgramFiles '7-Zip/7z.exe') (Join-Path $fixture 'actual'))
         $proof=@(Get-PrivatePackagedProof $actual $files)
-        if($proof.Count -ne 11){throw 'Actual proof count'}
+        if($proof.Count -ne 12){throw 'Actual proof count'}
         $proof | ConvertTo-Json -Compress | Write-Host
     }
 }

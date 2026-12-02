@@ -148,10 +148,9 @@ try {
     $westyBin = Join-Path $repoRoot 'agent\WestyDesktop\bin\Release\net48'
     & dotnet build (Join-Path $repoRoot 'agent\WestyDesktop\WestyDesktop.csproj') -c Release --nologo
     if ($LASTEXITCODE -ne 0) { throw 'Westy companion build failed.' }
-    $runtimeExe = & (Join-Path $repoRoot 'agent/EndpointRuntime/Fetch-Runtime.ps1')
-    $runtimeBin = Split-Path -Parent $runtimeExe
-    $cuaExe = & (Join-Path $repoRoot 'agent/CuaRuntime/Fetch-Runtime.ps1')
-    $cuaBin = Split-Path -Parent $cuaExe
+    . (Join-Path $repoRoot 'agent/installer/CorePackage.ps1')
+    $runtimeBin = Join-Path $repoRoot 'agent/EndpointRuntime/upstream'
+    $cuaBin = Join-Path $repoRoot 'agent/CuaRuntime/upstream'
 
     foreach ($name in @('EightWestAgent.exe', 'SharpSnmpLib.dll')) {
         $source = Join-Path $agentBin $name
@@ -165,9 +164,10 @@ try {
         -Destination (Join-Path $bindDir 'rustdesk-setup.exe')
 
     & $wix.Source build -arch x64 $productWxs -ext WixToolset.Util.wixext `
-        -d BundleRustDesk=1 '-d' "AgentVersion=$msiVersion" '-d' "WestyBin=$westyBin" '-d' "RuntimeBin=$runtimeBin" "-d" "CuaBin=$cuaBin" -b $bindDir -o $x64Msi
+        '-d' "AgentVersion=$msiVersion" '-d' "WestyBin=$westyBin" -b $bindDir -o $x64Msi
     if ($LASTEXITCODE -ne 0) { throw "Production x64 MSI build failed with exit code $LASTEXITCODE." }
 
+    $null = Set-MpCoreSeal -MsiPath $x64Msi -AgentExe (Join-Path $bindDir 'EightWestAgent.exe') -CompanionExe (Join-Path $westyBin 'WestyDesktop.exe')
     & $validator -MsiPath $x64Msi -ExpectedVersion $msiVersion
     if ($LASTEXITCODE -ne 0) { throw "The actual x64 MSI validator exited $LASTEXITCODE." }
     & (Join-Path $PSScriptRoot 'Test-WestyIcon.ps1') -MsiPath $x64Msi `
@@ -175,33 +175,31 @@ try {
     $extracted = Join-Path $testRoot 'extracted-runtime'
     & $wix.Source msi decompile $x64Msi -x $extracted -o (Join-Path $testRoot 'payload.wxs')
     if ($LASTEXITCODE -ne 0) { throw 'Read-only MSI extraction failed.' }
-    foreach ($entry in @{CodexRuntimeExe='codex.exe';CodexRuntimeLicense='LICENSE';CodexRuntimeNotice='NOTICE'}.GetEnumerator()) {
+    foreach ($entry in @{CodexRuntimeLicense='LICENSE';CodexRuntimeNotice='NOTICE'}.GetEnumerator()) {
         $packaged = @(Get-ChildItem -LiteralPath $extracted -Recurse -File | Where-Object { $_.Name -ceq $entry.Key -or $_.Name -ceq $entry.Value })
         if ($packaged.Count -ne 1 -or (Get-FileHash $packaged[0].FullName -Algorithm SHA256).Hash -cne
             (Get-FileHash (Join-Path $runtimeBin $entry.Value) -Algorithm SHA256).Hash) { throw 'Extracted runtime or notice differs from pinned input.' }
-        if ($entry.Key -ceq 'CodexRuntimeExe') { $null = & (Join-Path $repoRoot 'agent/EndpointRuntime/Test-Runtime.ps1') -Path $packaged[0].FullName }
     }
 
-    foreach ($entry in @{CuaRuntimeExe='cua-driver.exe';CuaRuntimeLicense='CUA-LICENSE.txt';CuaRuntimeNotice='CUA-NOTICE.txt'}.GetEnumerator()) {
+    foreach ($entry in @{CuaRuntimeLicense='CUA-LICENSE.txt';CuaRuntimeNotice='CUA-NOTICE.txt'}.GetEnumerator()) {
         $packaged = @(Get-ChildItem -LiteralPath $extracted -Recurse -File | Where-Object { $_.Name -ceq $entry.Key -or $_.Name -ceq $entry.Value })
         if ($packaged.Count -ne 1 -or (Get-FileHash $packaged[0].FullName -Algorithm SHA256).Hash -cne
             (Get-FileHash (Join-Path $cuaBin $entry.Value) -Algorithm SHA256).Hash) { throw 'Extracted Cua binary/license differs from pinned input.' }
-        if ($entry.Key -ceq 'CuaRuntimeExe') { $null = & (Join-Path $repoRoot 'agent/CuaRuntime/Test-Runtime.ps1') -Path $packaged[0].FullName }
     }
 
     # Mutate only test-owned copies of the compiled MSI. Each used to be possible
     # despite the old component-count check. These tests never install a package.
     $mutations = @(
         @("DELETE FROM ``FeatureComponents`` WHERE ``Component_``='cmpWestyDesktop'", 'exact file, unconditional keypath'),
-        @("DELETE FROM ``File`` WHERE ``File``='WestyWebViewLoader'", 'exact file, unconditional keypath'),
+        @("DELETE FROM ``File`` WHERE ``File``='WestyWebViewLoader'", 'exactly 12 files'),
         @("UPDATE ``Component`` SET ``Condition``='0' WHERE ``Component``='cmpWestyDesktop'", 'exact file, unconditional keypath'),
         @("UPDATE ``Feature`` SET ``Level``=0 WHERE ``Feature``='MainFeature'", 'selected for a local default install'),
         @("UPDATE ``Shortcut`` SET ``Arguments``='--background' WHERE ``Shortcut``='WestyStartMenu'", 'Start menu shortcut'),
         @("DELETE FROM ``Registry`` WHERE ``Name``='8WestWesty'", 'ordinary Explorer Run entry'),
-        @("DELETE FROM ``FeatureComponents`` WHERE ``Component_``='cmpCuaRuntime'", 'exact file, unconditional keypath'),
-        @("UPDATE ``File`` SET ``FileSize``=1 WHERE ``File``='CuaRuntimeExe'", 'unexpected size'),
-        @("DELETE FROM ``FeatureComponents`` WHERE ``Component_``='cmpCodexRuntime'", 'exact file, unconditional keypath'),
-        @("UPDATE ``File`` SET ``FileSize``=1 WHERE ``File``='CodexRuntimeExe'", 'unexpected size'),
+        @("DELETE FROM ``FeatureComponents`` WHERE ``Component_``='cmpCuaLicense'", 'exact file, unconditional keypath'),
+        @("UPDATE ``File`` SET ``FileName``='cua-driver.exe' WHERE ``File``='CuaRuntimeNotice'", 'exact file'),
+        @("DELETE FROM ``FeatureComponents`` WHERE ``Component_``='cmpCodexLicense'", 'exact file, unconditional keypath'),
+        @("UPDATE ``File`` SET ``FileName``='codex.exe' WHERE ``File``='CodexRuntimeNotice'", 'exact file'),
         @("UPDATE ``Directory`` SET ``DefaultDir``='Elsewhere' WHERE ``Directory``='RUNTIMEFOLDER'", 'folder name changed')
     )
     for ($mutationIndex = 0; $mutationIndex -lt $mutations.Count; $mutationIndex++) {
@@ -273,7 +271,7 @@ try {
     # post-build validator below remains a separate negative control over a real
     # Intel MSI reconstructed from the field package.
     $guardOutput = (& $wix.Source build -arch x86 $productWxs -ext WixToolset.Util.wixext `
-        -d BundleRustDesk=1 '-d' "AgentVersion=$msiVersion" '-d' "WestyBin=$westyBin" -b $bindDir -o $guardedX86Msi 2>&1 |
+        '-d' "AgentVersion=$msiVersion" '-d' "WestyBin=$westyBin" -b $bindDir -o $guardedX86Msi 2>&1 |
         Out-String)
     $guardExit = $LASTEXITCODE
     if ($guardExit -eq 0 -or (Test-Path -LiteralPath $guardedX86Msi)) {
@@ -313,9 +311,10 @@ try {
         throw 'The CI rollback seam modified production Product.wxs.'
     }
     & $wix.Source build -arch x64 $rollbackWxs `
-        -ext WixToolset.Util.wixext -d BundleRustDesk=1 '-d' "AgentVersion=$msiVersion" `
-        '-d' "WestyBin=$westyBin" '-d' "RuntimeBin=$runtimeBin" "-d" "CuaBin=$cuaBin" -b $bindDir -o $rollbackMsi
+        -ext WixToolset.Util.wixext '-d' "AgentVersion=$msiVersion" `
+        '-d' "WestyBin=$westyBin" -b $bindDir -o $rollbackMsi
     if ($LASTEXITCODE -ne 0) { throw "Rollback-probe MSI build failed with exit code $LASTEXITCODE." }
+    $null = Set-MpCoreSeal -MsiPath $rollbackMsi -AgentExe (Join-Path $bindDir 'EightWestAgent.exe') -CompanionExe (Join-Path $westyBin 'WestyDesktop.exe')
     & $validator -MsiPath $rollbackMsi -ExpectedVersion $msiVersion
 
     $removeSequence = [int](Get-MsiScalar -Path $rollbackMsi -Query `
