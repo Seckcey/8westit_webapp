@@ -7,12 +7,11 @@
 param(
     [Parameter(Mandatory)][string]$AgentExe,
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [switch]$CompileOnly,
-    [switch]$BuildLauncherOnly
+    [switch]$CompileOnly
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-if (-not ($CompileOnly -or $BuildLauncherOnly) -and ($env:GITHUB_ACTIONS -ne 'true' -or
+if (-not $CompileOnly -and ($env:GITHUB_ACTIONS -ne 'true' -or
     $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows')) {
     throw 'Runtime installation is restricted to disposable GitHub-hosted Windows runners.'
 }
@@ -62,9 +61,7 @@ internal static class MaintenanceFixture
         {
             if (args.Length == 1 && args[0] == "--preflight")
             { using (var shell = Shell()) Console.WriteLine("ordinary Explorer available: session " + shell.User.Session); return 0; }
-            if (args.Length == 1 && args[0] == "--launch-installed")
-                return Launch("installed", AppDomain.CurrentDomain.BaseDirectory);
-            if (args.Length == 3 && args[0] == "--launch" && args[1] != "installed") return Launch(args[1], args[2]);
+            if (args.Length == 3 && args[0] == "--launch") return Launch(args[1], args[2]);
             if (args.Length == 3 && args[0] == "--fixture")
             {
                 Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
@@ -75,13 +72,7 @@ internal static class MaintenanceFixture
             { ServiceBase.Run(new InertService(args[1])); return 0; }
             return 2;
         }
-        catch (Exception error)
-        {
-            Console.Error.WriteLine(error.Message);
-            if (args.Length == 1 && args[0] == "--launch-installed")
-                File.WriteAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "launch-error.txt"), error.Message);
-            return 3;
-        }
+        catch (Exception error) { Console.Error.WriteLine(error.Message); return 3; }
     }
     private static CompanionUpdateSession.Target Shell()
     {
@@ -114,25 +105,12 @@ internal static class MaintenanceFixture
                     throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "fixture exact Explorer token");
                 var startup = new StartupInfo { cb = Marshal.SizeOf(typeof(StartupInfo)), desktop = @"winsta0\default" };
                 ProcessInformation child;
-                var arguments = mode == "installed" ? "--background" : "--fixture " + mode + " \"" + root + "\"";
-                var command = new StringBuilder("\"" + exe + "\" " + arguments);
+                var command = new StringBuilder("\"" + exe + "\" --fixture " + mode + " \"" + root + "\"");
                 if (!CreateProcessAsUser(primary, exe, command, IntPtr.Zero, IntPtr.Zero, false, 0x08000000,
                     IntPtr.Zero, Path.GetDirectoryName(exe), ref startup, out child))
                     throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "fixture ordinary-user launch");
                 CompanionUpdateSession.CloseHandle(child.thread);
                 CompanionUpdateSession.CloseHandle(child.process);
-                if (mode == "installed")
-                {
-                    using (var target = CompanionUpdateSession.Target.Open((int)child.pid))
-                    {
-                        if (!target.User.Same(shell.User) || !String.Equals(target.Path, exe, StringComparison.OrdinalIgnoreCase))
-                            throw new Exception("Installed Companion path or identity differs from the retained Explorer.");
-                        File.WriteAllLines(Path.Combine(root, "installed.pending"), new[] {
-                            target.Pid.ToString(), target.Creation.ToString(), target.User.Session.ToString() });
-                        File.Move(Path.Combine(root, "installed.pending"), Path.Combine(root, "installed.txt"));
-                    }
-                    return 0;
-                }
                 var watch = Stopwatch.StartNew();
                 while (watch.ElapsedMilliseconds < 8000 && !File.Exists(Path.Combine(root, "ready.txt"))) Thread.Sleep(50);
                 if (!File.Exists(Path.Combine(root, "ready.txt"))) throw new Exception("Fixture failed to become ready.");
@@ -234,7 +212,6 @@ $fixtureProject = Join-Path $outputPath 'MaintenanceFixture.csproj'
 "@)
 & dotnet build $fixtureProject -c Release --nologo
 if ($LASTEXITCODE -ne 0) { throw 'Maintenance fixture compilation failed.' }
-if ($BuildLauncherOnly) { return }
 if (-not $CompileOnly) {
     if (Test-Path -LiteralPath (Join-Path $env:ProgramFiles '8 West IT/Agent')) { throw 'Refusing an existing Agent installation.' }
     if (Get-Service -Name EightWestAgent -ErrorAction SilentlyContinue) { throw 'Refusing an existing Agent service.' }

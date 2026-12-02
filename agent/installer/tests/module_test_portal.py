@@ -17,14 +17,19 @@ root, execution, computer_use = map(pathlib.Path, sys.argv[1:4])
 pins = {"execution": (execution, sys.argv[4]), "computer_use": (computer_use, sys.argv[5])}
 seeded_token = root / "fixture-bearer"
 bearer = seeded_token.read_text(encoding="ascii") if seeded_token.is_file() else secrets.token_hex(32)
+expected_uid = (root / "fixture-uid").read_text(encoding="ascii") if seeded_token.is_file() else None
+if expected_uid is None:
+    (root / "msi-bearer").write_text(bearer, encoding="ascii")
+issued_tokens = [bearer]
+renewals = {}
 enrollment = None
-lock = threading.Lock()
+lock = threading.RLock()
 cut = False
 
 
-def record(kind, **facts):
+def record(kind, mode=None, **facts):
     with lock, (root / "evidence" / "events.jsonl").open("a", encoding="utf-8") as log:
-        log.write(json.dumps(dict(kind=kind, at=time.time(), phase=phase(), **facts)) + "\n")
+        log.write(json.dumps(dict(kind=kind, at=time.time(), phase=mode if mode is not None else phase(), **facts)) + "\n")
 
 
 def phase():
@@ -47,7 +52,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return self.headers.get("Authorization") == "Bearer " + bearer
 
     def do_POST(self):
-        global enrollment
+        global enrollment, bearer
         size = int(self.headers.get("Content-Length", 0))
         if not 0 <= size <= 1024 * 1024:
             return self.reply(413, {})
@@ -59,15 +64,33 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not log.is_file():
                 return self.reply(200, {"clean": False})
             data = log.read_bytes()
-            clean = all(value.encode() not in data and value.encode("utf-16-le") not in data
-                        for value in (bearer, enrollment) if value)
+            with lock:
+                clean = all(value.encode() not in data and value.encode("utf-16-le") not in data
+                            for value in (*issued_tokens, enrollment) if value)
             return self.reply(200, {"clean": clean})
         if path == "/api/enroll.php":
-            enrollment = body.get("enrollment_key")
-            version = body.get("agent_version")
-            record("enroll", version=version if isinstance(version, str) and re.fullmatch(r"[0-9]{1,8}(?:\.[0-9]{1,8}){2}", version) else "unreported",
-                   authenticated=self.authorized())
-            return self.reply(200, {"ok": True, "token": bearer, "heartbeat_secs": 10})
+            with lock:
+                enrollment = body.get("enrollment_key")
+                version = body.get("agent_version")
+                authenticated = self.authorized()
+                mode = phase()
+                legacy = expected_uid is not None
+                uid_matches = legacy and body.get("agent_uid") == expected_uid
+                record("enroll", mode=mode, version=version if isinstance(version, str) and re.fullmatch(r"[0-9]{1,8}(?:\.[0-9]{1,8}){2}", version) else "unreported",
+                       authenticated=authenticated, **({"uid_matches": uid_matches} if legacy else {}))
+                if legacy and mode in ("x86-core", "legacy-core"):
+                    if not authenticated or not uid_matches:
+                        return self.reply(403, {})
+                    if mode in renewals:
+                        return self.reply(409, {})
+                    bearer = secrets.token_hex(32)
+                    renewals[mode] = bearer
+                    issued_tokens.append(bearer)
+                    # Private comparator for the on-disk state. Only booleans go in the ledger.
+                    pending = root / (mode + ".pending-token")
+                    pending.write_text(bearer, encoding="ascii")
+                    pending.replace(root / (mode + ".issued-token"))
+                return self.reply(200, {"ok": True, "token": bearer, "heartbeat_secs": 10})
         if not self.authorized():
             return self.reply(401, {})
         if path == "/api/heartbeat.php":
@@ -76,11 +99,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
             safe = {key: value if key in ("modules", "capabilities", "agent_version") else "[redacted]"
                     for key, value in body.items()}
             status = body.get("rustdesk_status") or {}
-            record("heartbeat", modules=body.get("modules", []), capabilities=body.get("capabilities", []),
-                   version=body.get("agent_version"), body=safe, rust_installed=status.get("installed") is True,
-                   rust_id=status.get("id_present") is True, rust_state=status.get("provision_status"))
             response = {"ok": True, "pending_jobs": 0, "agent_id": 73,
                         "rustdesk": {"relay_host": "127.0.0.1", "relay_key": "local-fixture"}}
+            with lock:
+                # A renewal may have replaced the bearer since the first authorization check.
+                if not self.authorized():
+                    return self.reply(401, {})
+                mode = phase()
+                legacy_facts = ({"agent_id": response["agent_id"], "renewed_bearer": renewals.get(mode) == bearer}
+                                if expected_uid is not None else {})
+                record("heartbeat", mode=mode, modules=body.get("modules", []), capabilities=body.get("capabilities", []),
+                       version=body.get("agent_version"), body=safe, rust_installed=status.get("installed") is True,
+                       rust_id=status.get("id_present") is True, rust_state=status.get("provision_status"), **legacy_facts)
             if seeded_token.is_file():
                 # The historical upgrade fixture owns its pre-existing relay configuration.
                 del response["rustdesk"]

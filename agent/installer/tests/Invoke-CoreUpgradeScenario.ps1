@@ -172,99 +172,35 @@ function Initialize-ManualTerminal([Diagnostics.Process]$Runtime,[string]$Expect
     $runtime.StandardInput.Flush()
     $replyText
 }
-function Start-InstalledTestCompanion([string]$ExpectedPath) {
-    $buildDir = Join-Path $root 'companion-launcher'
-    & "$PSScriptRoot/Invoke-CompanionUpdateCloseTest.ps1" -AgentExe $agentExe -OutputDirectory $buildDir -BuildLauncherOnly | Out-Host
-    # Run the close test's fixed launcher in its normal SYSTEM context. Stage only the
-    # compiled helper under Program Files; the runner's writable build directory is never executed by the task.
-    $taskName = 'Milepost-A9-' + $ScenarioRun.ToString('N')
-    $stage = (New-Item -ItemType Directory -Path (Join-Path $env:ProgramFiles $taskName)).FullName
-    $registered = $false
-    try {
-        $helper = Join-Path $stage 'MaintenanceFixture.exe'
-        Copy-Item -LiteralPath "$buildDir/bin/Release/net48/MaintenanceFixture.exe" -Destination $helper
-        $action = New-ScheduledTaskAction -Execute $helper -Argument '--launch-installed'
-        Register-ScheduledTask -TaskName $taskName -Action $action -User SYSTEM -RunLevel Highest -ErrorAction Stop | Out-Null
-        $registered = $true
-        Start-ScheduledTask -TaskName $taskName
-        $receipt = Join-Path $stage 'installed.txt'
-        $errorPath = Join-Path $stage 'launch-error.txt'
-        $timer = [Diagnostics.Stopwatch]::StartNew()
-        while (![IO.File]::Exists($receipt)) {
-            if ([IO.File]::Exists($errorPath)) { throw "A9 Manual: Explorer launcher failed: $([IO.File]::ReadAllText($errorPath))" }
-            if ($timer.Elapsed.TotalSeconds -gt 30) {
-                throw "A9 Manual: no Companion launch receipt after 30s; task state=$((Get-ScheduledTask -TaskName $taskName).State), result=$((Get-ScheduledTaskInfo -TaskName $taskName).LastTaskResult)."
-            }
-            Start-Sleep -Milliseconds 100
-        }
-        $childId,$creation,$session = [IO.File]::ReadAllLines($receipt)
-        $child = [Diagnostics.Process]::GetProcessById([int]$childId)
-        $null = $child.Handle
-        if ($child.StartTime.ToUniversalTime().ToFileTimeUtc() -ne [long]$creation -or $child.Path -ine $ExpectedPath -or $child.SessionId -ne [int]$session) {
-            try { throw "A9 Manual: launcher reported PID $childId creation $creation session $session [$ExpectedPath]; observed creation $($child.StartTime.ToUniversalTime().ToFileTimeUtc()) session $($child.SessionId) [$($child.Path)]." }
-            finally { $child.Dispose() }
-        }
-        $child
-    } finally {
-        if ($registered) {
-            # The receipt is written just before process exit. Wait for the executable to be released.
-            $finish = [Diagnostics.Stopwatch]::StartNew()
-            while ((Get-ScheduledTask -TaskName $taskName).State -eq 'Running' -and $finish.Elapsed.TotalSeconds -lt 10) { Start-Sleep -Milliseconds 100 }
-            Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
-        }
-        foreach ($name in 'installed.txt','installed.pending','launch-error.txt','MaintenanceFixture.exe') { [IO.File]::Delete((Join-Path $stage $name)) }
-        [IO.Directory]::Delete($stage)
-    }
-}
 function Invoke-LiveManualUpgrade {
-    Set-FixtureStep 'start and initialize the live Companion and store runtime'
-    $runtime = $companion = $stderrRead = $failure = $null
+    Set-FixtureStep 'initialize the live terminal runtime from the store'
+    $runtime = $stderrRead = $failure = $null
     $replyText = '<no reply>'
     try {
-        $companionPath = Resolve-FixtureFile (Join-Path $install 'Westy/WestyDesktop.exe') 'A9 installed Companion'
-        $companion = Start-InstalledTestCompanion $companionPath
-
         # Match the terminal's exec-server transport and handshake (CodexExecutionRuntime.Start).
         $image = Resolve-FixtureFile $executionStore 'A9 execution store image'
         $terminalHome = [IO.Directory]::CreateDirectory((Join-Path $root 'terminal-home')).FullName
         $runtime = Start-ManualTerminal $image $terminalHome
         $stderrRead = $runtime.StandardError.ReadToEndAsync()
         $replyText = Initialize-ManualTerminal $runtime $executionPin.provider_id
-        if ($companion.HasExited) { throw 'installed Companion exited before the upgrade' }
-        if (!$companion.WaitForInputIdle(10000)) { throw 'installed Companion did not enter its message loop within 10 seconds' }
-        if ($runtime.HasExited) { throw 'store runtime exited before the upgrade' }
-        if ($companion.HasExited) { throw 'installed Companion exited before msiexec started' }
+        if ($runtime.HasExited) { throw 'store runtime exited after initialization, before the upgrade' }
         if ($runtime.Path -ine $image) { throw "terminal PID $($runtime.Id) image [$($runtime.Path)], expected store path [$image]" }
-        Write-Host "A9: initialized [$image] PID $($runtime.Id); installed Companion [$companionPath] PID $($companion.Id) running in Explorer session $($companion.SessionId)."
-        $manualLog = Join-Path $root 'manual-upgrade.log'
-        $started = [datetime]::UtcNow
-        Msi /i $coreMsi -LogPath $manualLog
-        if (!$companion.HasExited) { throw "installer returned 0 with Companion PID $($companion.Id) still running" }
-        $closed = $companion.ExitTime.ToUniversalTime()
-        if ($closed -lt $started) { throw "Companion PID $($companion.Id) exited at $($closed.ToString('o')), before upgrade at $($started.ToString('o'))" }
-        $closeAction = Select-String -LiteralPath $manualLog -Pattern '^Action ended .*: CloseCompanionBefore(?:Cost|Maintenance)\. Return value 1\.\s*$' | Select-Object -First 1
-        if (!$closeAction) { throw "Companion PID $($companion.Id) exited but successful installer close-action records=0" }
-        Write-Host "A9: installer returned 0; Companion PID $($companion.Id) exited at $($closed.ToString('o')), exit=$($companion.ExitCode); $($closeAction.Line)"
+        Write-Host "A9 Manual initialized the store runtime [$image], PID $($runtime.Id)."
+        Msi /i $coreMsi -LogPath (Join-Path $root 'manual-upgrade.log') -LiveRuntime $runtime
     } catch {
-        $failure = "$($_.Exception.Message); runtime=$(Get-ManualProcessStatus $runtime); Companion=$(Get-ManualProcessStatus $companion); reply=[$replyText]"
+        $failure = "$($_.Exception.Message); runtime=$(Get-ManualProcessStatus $runtime); reply=[$replyText]"
         if ($runtime -and !$runtime.HasExited) {
             Write-ModuleFileUsers $executionStore
             Write-ModuleFileUsers $executionBundle
         }
     } finally {
-        try {
-            if ($runtime) {
+        if ($runtime) {
+            try {
                 if (!$runtime.HasExited) {
                     $runtime.StandardInput.Close()
                     if (!$runtime.WaitForExit(5000)) { $runtime.Kill(); $runtime.WaitForExit() }
                 }
-                $runtime.Dispose()
-            }
-        } finally {
-            if ($companion) {
-                if (!$companion.HasExited) { $companion.Kill(); $companion.WaitForExit() }
-                $companion.Dispose()
-            }
+            } finally { $runtime.Dispose() }
         }
     }
     if ($failure) {
@@ -387,7 +323,7 @@ function Invoke-CoreUpgradeScenario {
         $log = Join-Path $root 'rollback.log'
         Msi /i $rollback -LogPath $log -ExpectedExit 1603
         if (!(Select-String -LiteralPath $log -Pattern '^Action start .*: ForceRollbackAfterRemove\.\s*$' -Quiet)) {
-            throw "A11 Rollback: installer exited 1603 but ForceRollbackAfterRemove start count=0. $(Get-ModuleMsiFailureExcerpt $log @($fixtureEnrollment))"
+            throw "A11 Rollback: installer exited 1603 but ForceRollbackAfterRemove start count=0. $(Get-ModuleMsiFailureExcerpt $log (Get-FixtureMsiSecrets))"
         }
         Wait-Proof 'A11 restored N is heartbeating with both modules ready' { Ready upgrade '1.28.0' }
         foreach ($pair in @(@($executionBundle,$executionPin),@($cuaBundle,$cuaPin))) {
@@ -444,5 +380,6 @@ function Invoke-CoreUpgradeScenario {
     }
     Test-InstalledRuntimes $executionStore $cuaStore
     if ($Scenario -ceq 'Updater') { Assert-PredecessorInstallerResult $clientExit }
-    Write-Host "$Scenario passed: core $coreVersion, one enrollment, same token and NTFS identities, both store runtimes verified."
+    $proof = if ($Scenario -ceq 'Manual') { 'A9 Manual terminal portion' } else { $Scenario }
+    Write-Host "$proof passed: core $coreVersion, one enrollment, same token and NTFS identities, both store runtimes verified."
 }

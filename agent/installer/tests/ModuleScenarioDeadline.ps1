@@ -74,7 +74,8 @@ function Invoke-FixtureWithDeadline([string]$Entry, [guid]$RunId, [datetime]$Dea
                     Write-Host "$([datetime]::UtcNow.ToString('o')) $Scenario FINISH [product test] exit $($child.ExitCode)"
                     throw "$Scenario fixture process exited $($child.ExitCode); see its phase and failure above."
                 }
-                Write-Host "$([datetime]::UtcNow.ToString('o')) $Scenario FINISH [product test] passed"
+                $proof = if ($Scenario -eq 'Manual') { 'hosted terminal portion' } else { 'product test' }
+                Write-Host "$([datetime]::UtcNow.ToString('o')) $Scenario FINISH [$proof] passed"
                 return
             }
         }

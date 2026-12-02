@@ -26,6 +26,7 @@ $runtimeDir = Join-Path $install 'Runtime'
 $cuaDir = Join-Path $install 'Cua'
 . (Join-Path $PSScriptRoot 'ModuleFileEvidence.ps1')
 . (Join-Path $PSScriptRoot 'ModuleScenarioDeadline.ps1')
+if ($Scenario -eq 'Fresh') { . (Join-Path $PSScriptRoot 'FreshRustDeskTrust.ps1') }
 $canary = Join-Path $root 'canary'
 $agentExe = Join-Path $install 'EightWestAgent.exe'
 $rule = 'MilepostModuleProof-' + $ScenarioRun.ToString('N')
@@ -190,8 +191,13 @@ function Stop-ProductService {
         Write-Host "Fixture service PID $($process.Id) stopped and exited."
     } finally { $process.Dispose() }
 }
+function Get-FixtureMsiSecrets {
+    # Persisted privately for the separate deadline-cleanup process as well.
+    [IO.File]::ReadAllText((Join-Path $root 'msi-enrollment'))
+    [IO.File]::ReadAllText((Join-Path $root 'msi-bearer'))
+}
 function Msi([ValidateSet('/i','/x')][string]$Action, [string]$Package, [string[]]$Options = @(),
-             [string]$LogPath, [int]$ExpectedExit = 0) {
+             [string]$LogPath, [int]$ExpectedExit = 0, [Diagnostics.Process]$LiveRuntime) {
     # Cleanup can uninstall by registered product code even after the updater changes products.
     if ($Action -ne '/x' -or $Package -notmatch '^\{[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\}$') {
         $Package = Resolve-FixtureFile $Package "$Scenario msiexec $Action"
@@ -203,7 +209,7 @@ function Msi([ValidateSet('/i','/x')][string]$Action, [string]$Package, [string[
         [IO.File]::AppendAllText((Join-Path $root 'products.txt'), "$code`r`n")
     }
     Set-FixtureStep "msiexec $Action [$Package]"
-    Invoke-FixtureMsiProcess $arguments $LogPath @($ExpectedExit) "$Scenario msiexec $Action [$Package]" $install @($fixtureEnrollment)
+    Invoke-FixtureMsiProcess $arguments $LogPath @($ExpectedExit) "$Scenario msiexec $Action [$Package]" $install (Get-FixtureMsiSecrets) -LiveRuntime $LiveRuntime
 }
 function Save-ServiceLog([switch]$OnDeadline) {
     $name = if ($OnDeadline) { 'deadline' } else { 'evidence' }
@@ -222,7 +228,7 @@ function Test-InstalledRuntimes([string]$executionPath,[string]$cuaPath) {
     & (Join-Path $repo 'agent/EndpointRuntime/Test-Runtime.ps1') -Path $executionPath | Out-Null
     & (Join-Path $repo 'agent/CuaRuntime/Test-Runtime.ps1') -Path $cuaPath | Out-Null
     & (Join-Path $build 'bin/EndpointRuntime.Tests/release/EndpointRuntime.Tests.exe') --module-image $executionPath
-    if ($LASTEXITCODE) { throw 'The selected executor failed its real initialization.' }
+    if ($LASTEXITCODE) { throw "$Scenario execution probe for [$executionPath] exited $LASTEXITCODE. See its initialization and cleanup output above." }
     $begin = [DateTime]::UtcNow
     $probe = @(& (Join-Path $build 'bin/WestyDesktop.Windows.Tests/release/WestyDesktop.Windows.Tests.exe') --module-image $cuaPath)
     $code = $LASTEXITCODE
@@ -335,6 +341,9 @@ $script:fixtureStep = ''
 $ownerMarker = Join-Path $root 'fixture-owned'
 if ($ScenarioRun -eq [guid]::Empty) {
     if ($RecoverCleanup) { throw 'A cleanup run requires its fixture ID.' }
+    if ($Scenario -eq 'Manual') {
+        Write-Host 'A9 Companion is not proven on hosted runners because there is no signed-in ordinary Explorer desktop.'
+    }
     # Protection has its own 65-minute job. All other product jobs have 44 minutes.
     $minutes = if ($Scenario -eq 'Protection') { 53 } else { 32 }
     Invoke-FixtureWithDeadline $PSCommandPath ([guid]::NewGuid()) ((Get-FixtureJobStart).AddMinutes($minutes))
@@ -346,6 +355,7 @@ if ($RecoverCleanup) {
     Assert-CleanFixture
     foreach ($dir in @($root,$evidence,$canary,(Join-Path $root 'evidence'))) { [void][IO.Directory]::CreateDirectory($dir) }
     [IO.File]::WriteAllText($ownerMarker, "$Scenario $ScenarioRun")
+    [IO.File]::WriteAllText((Join-Path $root 'msi-enrollment'),$fixtureEnrollment)
 }
 try {
     if ($RecoverCleanup) {
@@ -429,6 +439,11 @@ try {
         ('"{0}"' -f $cuaSource),$executionPin.sha256,$cuaPin.sha256) -WindowStyle Hidden -PassThru
     Wait-Proof 'local TLS portal' { Test-Path -LiteralPath (Join-Path $root 'port') } 30
     $port = [int][IO.File]::ReadAllText((Join-Path $root 'port'))
+    if ($Scenario -eq 'Fresh') {
+        Set-FixtureStep 'verify the bundled RustDesk signature in the offline SYSTEM context'
+        try { Initialize-FreshRustDeskTrust $coreMsi }
+        catch { throw "Fresh fixture precondition: $($_.Exception.Message)" }
+    }
     New-NetFirewallRule -Name $rule -DisplayName $rule -Direction Outbound -Action Block -Program $agentExe `
         -RemoteAddress @('0.0.0.0-127.0.0.0','127.0.0.2-255.255.255.255','::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff') -Profile Any | Out-Null
     $firewall = $true
@@ -622,7 +637,7 @@ try {
             Write-Host "PASS $phase | MSI exit 0 | remaining entries=$count | outside canary intact with no pending removal."
         } catch {
             [Console]::Error.WriteLine("FAILED $phase | $($_.Exception.Message)")
-            Write-ModuleMsiEvidence $install $uninstallLog @($fixtureEnrollment)
+            Write-ModuleMsiEvidence $install $uninstallLog (Get-FixtureMsiSecrets)
             try { Assert-Canary; Assert-NoPendingCanaryRemoval $link; [Console]::Error.WriteLine('Outside canary intact with no pending removal.') }
             catch { [Console]::Error.WriteLine("Outside canary check failed: $($_.Exception.Message)") }
             throw
@@ -655,6 +670,7 @@ finally {
         }
     }
     finally {
+        if ($Scenario -eq 'Fresh') { Remove-FreshRustDeskTrust }
         if ($portal -and !$portal.HasExited) { $portal.Kill(); $portal.WaitForExit() }
         if (Test-Path -LiteralPath $eventsFile) { Copy-Item -LiteralPath $eventsFile -Destination $evidence }
         [IO.File]::Delete((Join-Path $root 'private.pem'))
@@ -668,7 +684,7 @@ finally {
         if ([IO.File]::Exists($vendorCanary) -and [IO.File]::ReadAllText($vendorCanary) -ceq 'other product') { [IO.File]::Delete($vendorCanary) }
         if ([IO.Directory]::Exists($vendorDir) -and ![IO.Directory]::GetFileSystemEntries($vendorDir).Length) { [IO.Directory]::Delete($vendorDir) }
         if (Test-Path $rdInstalled) {
-            $rdCleanup = Start-Process $rdInstalled -ArgumentList '--uninstall' -PassThru -WindowStyle Hidden
+            $null = Start-Process $rdInstalled -ArgumentList '--uninstall' -PassThru -WindowStyle Hidden
             Wait-Proof 'fixture RustDesk removal' { !(Get-Service RustDesk -ErrorAction SilentlyContinue) -and !(Test-Path $rdInstalled) } 120 -Observation {
                 "RustDesk service present=$([bool](Get-Service RustDesk -ErrorAction SilentlyContinue)), installed image [$rdInstalled] exists=$([IO.File]::Exists($rdInstalled))."
             }
@@ -678,12 +694,6 @@ finally {
         if (Get-ScheduledTask -TaskName $rootTask -TaskPath '\' -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName $rootTask -TaskPath '\' -Confirm:$false }
         foreach ($key in 'HKLM:\SOFTWARE\8WestIT\Agent','HKLM:\SOFTWARE\WOW6432Node\8WestIT\Agent') {
             if (Test-Path -LiteralPath $key) { Remove-Item -LiteralPath $key -Recurse -Force }
-        }
-        if ($RecoverCleanup -and $Scenario -eq 'Manual') {
-            $manualTask = 'Milepost-A9-' + $ScenarioRun.ToString('N')
-            if (Get-ScheduledTask -TaskName $manualTask -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName $manualTask -Confirm:$false }
-            $manualStage = Join-Path $env:ProgramFiles $manualTask
-            Remove-FixtureEntry $manualStage @($manualStage)
         }
         $owned = @($install,$state,$cache,$root)
         foreach ($path in $owned) { Remove-FixtureEntry $path $owned }
