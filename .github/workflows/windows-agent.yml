@@ -101,6 +101,13 @@ jobs:
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
         with:
           dotnet-version: 8.0.x
+      - name: Check runner PHP and the portal core resolver
+        if: matrix.scenario == 'Updater' || matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          . ./agent/installer/tests/Invoke-CoreUpgradeScenario.ps1
+          Invoke-CorePortalPhp -Arguments @('--version')
+          Invoke-CorePortalPhp -Arguments @('portal/tests/agent_update_core_test.php')
       - name: Build and run the installed product scenario
         shell: pwsh
         env:

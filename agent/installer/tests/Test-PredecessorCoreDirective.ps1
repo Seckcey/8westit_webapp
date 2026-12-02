@@ -1,17 +1,21 @@
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$CatalogPath,[Parameter(Mandatory)][string]$MsiPath,
-      [Parameter(Mandatory)][string]$PredecessorExe)
+      [Parameter(Mandatory)][string]$PredecessorExe, [Parameter(Mandatory)][string]$DirectivePath,
+      [Parameter(Mandatory)][string]$Portal)
 $ErrorActionPreference = 'Stop'
-. "$PSScriptRoot/Invoke-CoreUpgradeScenario.ps1"
 . "$PSScriptRoot/../../Test-MilepostMsi.ps1" -MsiPath $MsiPath
-$portal = 'https://127.0.0.1:18443'
-# Tests the historical metadata reader only. Signature trust and installation run in the installed A7 fixture.
-$directive = New-CoreTestDirective $CatalogPath $portal 'CN=Milepost Core Upgrade Fixture' ('A' * 40)
+$text = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $DirectivePath).Path)
+$directive = $text | ConvertFrom-Json
+$catalogHash = (Get-FileHash -LiteralPath $CatalogPath).Hash.ToLowerInvariant()
+$msiHash = (Get-FileHash -LiteralPath $MsiPath).Hash.ToLowerInvariant()
+if ($directive.package.catalog_sha256 -cne $catalogHash -or $directive.sha256 -cne $msiHash) {
+    throw "PHP offered catalog [$($directive.package.catalog_sha256)] MSI [$($directive.sha256)], expected [$catalogHash] [$msiHash]."
+}
 Add-Type -AssemblyName System.Web.Extensions
 $json = [Web.Script.Serialization.JavaScriptSerializer]::new()
-$wire = $json.DeserializeObject((ConvertTo-Json $directive -Depth 10))
+$wire = $json.DeserializeObject($text)
 $assembly = [Reflection.Assembly]::LoadFrom((Resolve-Path -LiteralPath $PredecessorExe).Path)
-if ($assembly.GetName().Version -ne [version]'1.28.0.0') { throw 'Expected the frozen 1.28.0 assembly.' }
+if ($assembly.GetName().Version -ne [version]'1.28.0.0') { throw "Expected frozen 1.28.0.0, observed [$($assembly.GetName().Version)]." }
 $type = $assembly.GetType('EightWest.Agent.WindowsPackageUpdate',$true)
 $flags = [Reflection.BindingFlags]'NonPublic,Static'
 $installer = New-Object -ComObject WindowsInstaller.Installer
@@ -22,7 +26,8 @@ try {
     $reader = [Func[string,string]]{ param($name) $properties[$name] }
     $parameters = [object[]]::new(2)
     $parameters[0] = $wire.PSObject.BaseObject; $parameters[1] = $portal
-    $null = $type.GetMethod('Validate',$flags).Invoke($null,$parameters)
+    try { $null = $type.GetMethod('Validate',$flags).Invoke($null,$parameters) }
+    catch { throw "Frozen Validate refused PHP target [$($directive.target_version)], bytes [$($directive.package.bytes)]: $($_.Exception.GetBaseException().Message)" }
     $parameters[0] = $wire['package'].PSObject.BaseObject; $parameters[1] = $reader
     $null = $type.GetMethod('VerifyCoreSeal',$flags).Invoke($null,$parameters)
     Write-Host 'Frozen 1.28.0 Validate and VerifyCoreSeal accepted the actual catalog directive and MSI properties.'

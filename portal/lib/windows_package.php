@@ -5,6 +5,10 @@ require_once __DIR__ . '/installer_delivery.php';
 
 const MP_WP_SCHEMA = 'milepost.windows-packages.v1';
 const MP_WP_CLIENT_VERSION = '1.26.19';
+const MP_WP_CORE_PREDECESSOR = '1.28.0';
+const MP_WP_CORE_CLIENT = '1.29.0';
+const MP_WP_CORE_PREDECESSOR_LIMIT = 30000000;
+const MP_WP_CORE_LIMIT = 60000000;
 
 function mp_wp_require(bool $ok): void
 {
@@ -184,4 +188,177 @@ function mp_wp_drift_findings(string $appRoot, array $raw, array $updates): arra
         }
     }
     return $findings;
+}
+
+/** Preserve JSON object/list identity. Decoding to assoc arrays would also accept {} as empty payloads. */
+function mp_wp_core_object(mixed $value, array $keys): array
+{
+    mp_wp_require($value instanceof stdClass && id_keys_exact(get_object_vars($value), $keys));
+    return get_object_vars($value);
+}
+
+function mp_wp_core_validate(mixed $value, array $raw): array
+{
+    $c = mp_wp_core_object($value, ['schema','source_commit','source_clean','versions','features','modules','packages']);
+    mp_wp_require($c['schema'] === 'milepost.windows-packages.v2' && $c['source_clean'] === true
+        && is_string($c['source_commit']) && preg_match('/^[a-f0-9]{40}$/D', $c['source_commit']) === 1);
+    $v = mp_wp_core_object($c['versions'], ['agent','msi','companion']);
+    foreach (['agent', 'companion'] as $name) {
+        mp_wp_require(is_string($v[$name]) && preg_match('/^[0-9]+\.[0-9]+\.[0-9]+$/D', $v[$name]) === 1);
+    }
+    // The frozen client also calls System.Version.Parse(agent), whose components are signed Int32s.
+    foreach (explode('.', $v['agent']) as $part) mp_wp_require((float)$part <= 2147483647);
+    mp_wp_require($v['msi'] === $v['agent'] . '.0' && version_compare($v['agent'], MP_WP_CORE_CLIENT, '>='));
+    $f = mp_wp_core_object($c['features'], ['included','agent_exe_sha256','companion_exe_sha256','source_inventory_sha256']);
+    mp_wp_require($f['included'] === ['agent','companion','remote'] && mp_wp_digest($f['agent_exe_sha256'])
+        && mp_wp_digest($f['companion_exe_sha256']) && mp_wp_digest($f['source_inventory_sha256']));
+
+    // FromDirective rejects a changed hash or length for either version compiled into N and N+1.
+    // Future numeric module versions use the signed release catalog and the client's prefetch check.
+    $predecessorPins = [
+        'execution' => ['0.160.1', 326875440, '9e7c59c05cc1ce5677b1f94e835b2ac038ca3be14504e78d558eacdb0ea3f55d'],
+        'computer_use' => ['0.34.0', 35312976, '77f5cac754b42b6a8bae126414fc8f7487432ace93466967965188e24e9e53fb'],
+    ];
+    mp_wp_require(is_array($c['modules']) && count($c['modules']) === 2);
+    $modules = [];
+    foreach ($predecessorPins as $name => [$version, $bytes, $sha]) {
+        $m = mp_wp_core_object($c['modules'][count($modules)], ['name','version','bytes','sha256']);
+        mp_wp_require($m['name'] === $name && is_string($m['version']) && strlen($m['version']) <= 32
+            && preg_match('/^[0-9]+\.[0-9]+\.[0-9]+$/D', $m['version']) === 1
+            && is_int($m['bytes']) && $m['bytes'] > 0 && $m['bytes'] <= 536870912 && mp_wp_digest($m['sha256'])
+            && ($m['version'] !== $version || ($m['bytes'] === $bytes && $m['sha256'] === $sha)));
+        $modules[] = $m;
+    }
+    $packages = mp_wp_core_object($c['packages'], ['core']);
+    $p = mp_wp_core_object($packages['core'], ['filename','bytes','sha256','payloads','signature']);
+    mp_wp_require($p['filename'] === 'agent-template-core.msi' && $p['payloads'] === []
+        && is_int($p['bytes']) && $p['bytes'] > 0 && $p['bytes'] < MP_WP_CORE_LIMIT && mp_wp_digest($p['sha256']));
+    $cfg = id_delivery_config($raw);
+    $s = $p['signature'];
+    mp_wp_require($cfg['require_authenticode'] && $cfg['allowed_thumbprints'] !== [] && trim($cfg['expected_publisher']) !== ''
+        && $s instanceof stdClass && ($s->status ?? null) === 'Valid' && ($s->digestAlgorithm ?? null) === 'SHA256'
+        && is_string($s->timestamp ?? null) && $s->timestamp !== '' && is_string($s->signerSubject ?? null)
+        && stripos($s->signerSubject, $cfg['expected_publisher']) !== false && is_string($s->thumbprint ?? null)
+        && in_array(strtoupper($s->thumbprint), $cfg['allowed_thumbprints'], true));
+    $p['signature'] = get_object_vars($s);
+    $c['versions'] = $v; $c['features'] = $f; $c['modules'] = $modules; $c['packages'] = ['core' => $p];
+    return $c;
+}
+
+/** Only called with fixed components or a validated catalog commit. Compare the named and opened regular file. */
+function mp_wp_core_file(string $appRoot, array $parts)
+{
+    $root = $appRoot . '/installers';
+    clearstatcache(true);
+    $path = realpath($root);
+    mp_wp_require($path !== false && !is_link($root) && is_dir($path));
+    foreach ($parts as $part) {
+        mp_wp_require(preg_match('/^[a-z0-9][a-z0-9.-]*$/D', $part) === 1);
+        $path .= DIRECTORY_SEPARATOR . $part;
+        mp_wp_require(!is_link($path));
+    }
+    mp_wp_require(is_file($path) && realpath($path) === $path);
+    $handle = @fopen($path, 'rb');
+    mp_wp_require(is_resource($handle));
+    try {
+        $opened = fstat($handle);
+        clearstatcache(true);
+        $named = @lstat($path);
+        mp_wp_require($opened !== false && $named !== false && ($opened['mode'] & 0170000) === 0100000
+            && ($named['mode'] & 0170000) === 0100000 && $named['dev'] === $opened['dev']
+            && $named['ino'] === $opened['ino'] && realpath($path) === $path);
+        return $handle;
+    } catch (Throwable $e) { fclose($handle); throw $e; }
+}
+
+function mp_wp_core_load(string $appRoot, array $raw): array
+{
+    $pin = $raw['core_catalog_sha256'] ?? null;
+    mp_wp_require(mp_wp_digest($pin));
+    $handle = mp_wp_core_file($appRoot, ['windows-package-catalog-v2.json']);
+    try { $bytes = stream_get_contents($handle, 131073); }
+    finally { fclose($handle); }
+    mp_wp_require(is_string($bytes) && strlen($bytes) <= 131072 && hash_equals($pin, hash('sha256', $bytes)));
+    return mp_wp_core_validate(json_decode($bytes, false, 32, JSON_THROW_ON_ERROR), $raw) + ['catalog_sha256' => $pin];
+}
+
+/** Verify and rewind the very descriptor that will be streamed. */
+function mp_wp_core_open(string $appRoot, string $commit, int $bytes, string $sha)
+{
+    mp_wp_require(preg_match('/^[a-f0-9]{40}$/D', $commit) === 1 && $bytes > 0 && $bytes < MP_WP_CORE_LIMIT && mp_wp_digest($sha));
+    $h = mp_wp_core_file($appRoot, ['packages', $commit, 'core', 'agent-template-core.msi']);
+    try {
+        mp_wp_require(fstat($h)['size'] === $bytes);
+        $hash = hash_init('sha256');
+        mp_wp_require(hash_update_stream($hash, $h) === $bytes && hash_equals($sha, hash_final($hash)) && rewind($h));
+        return $h;
+    } catch (Throwable $e) { fclose($h); throw $e; }
+}
+
+function mp_wp_core_module_check(string $appRoot, array $module, bool $hashFile): void
+{
+    require_once __DIR__ . '/agent_modules.php';
+    mp_wp_require(!is_link($appRoot . '/installers'));
+    $h = mp_agent_module_open($appRoot . '/installers/modules', $module['name'], $module['sha256']);
+    mp_wp_require(is_resource($h));
+    try {
+        mp_wp_require(fstat($h)['size'] === $module['bytes']);
+        if ($hashFile) {
+            $hash = hash_init('sha256');
+            mp_wp_require(hash_update_stream($hash, $h) === $module['bytes'] && hash_equals($module['sha256'], hash_final($hash)));
+        }
+    } finally { fclose($h); }
+}
+
+function mp_wp_core_directive(array $c, array $raw, string $base): array
+{
+    $p = $c['packages']['core'];
+    $policy = id_delivery_config($raw);
+    mp_wp_require(id_is_https_url($base) && strpbrk($base, "?#\\\r\n\t ") === false);
+    $wire = ['schema' => $c['schema'], 'catalog_sha256' => $c['catalog_sha256'], 'source_commit' => $c['source_commit'],
+        'layout' => 'core', 'variant' => 'core', 'versions' => $c['versions'], 'features' => $c['features'],
+        'bytes' => $p['bytes'], 'modules' => $c['modules'], 'payloads' => []];
+    return ['target_version' => $c['versions']['agent'], 'url' => mp_wp_url($base, '/api/agent_update.php', $wire, 'core'),
+        'sha256' => $p['sha256'], 'variant' => 'core', 'package' => $wire,
+        'authenticode' => ['required' => true, 'expected_publisher' => $policy['expected_publisher'],
+            'allowed_thumbprints' => $policy['allowed_thumbprints']]];
+}
+
+/** Check the raw query. PHP collapses duplicates and interprets array subscripts before populating $_GET. */
+function mp_wp_core_request_matches(string $query, string $pin): bool
+{
+    $expected = ['catalog' => $pin, 'layout' => 'core', 'variant' => 'core', 'module' => 'core'];
+    foreach (explode('&', $query, 5) as $part) {
+        $pair = explode('=', $part, 2);
+        if (count($pair) !== 2) return false;
+        [$key, $value] = array_map('urldecode', $pair);
+        if (!isset($expected[$key]) || $value !== $expected[$key]) return false;
+        unset($expected[$key]);
+    }
+    return $expected === [];
+}
+
+function mp_wp_core_drift_findings(string $appRoot, array $raw, array $au): array
+{
+    if (!array_key_exists('core_catalog_sha256', $raw)) return [];
+    try { $c = mp_wp_core_load($appRoot, $raw); }
+    catch (Throwable $e) {
+        return [['kind' => 'core_catalog', 'variant' => 'core', 'detail' => 'Pinned core catalog or signing policy is unavailable.']];
+    }
+    $findings = [];
+    $configured = $au['core_target_version'] ?? '';
+    $target = is_string($configured) ? trim($configured) : null;
+    if (!empty($au['enabled']) && $target !== '' && $target !== $c['versions']['agent']) {
+        $findings[] = ['kind' => 'core_target', 'variant' => 'core', 'detail' => 'Enabled core target differs from the catalog version.'];
+    }
+    $p = $c['packages']['core'];
+    if ($p['bytes'] >= MP_WP_CORE_PREDECESSOR_LIMIT) {
+        $findings[] = ['kind' => 'core_size', 'variant' => 'core', 'detail' => 'Core MSI is too large for agent 1.28.0.'];
+    }
+    try { fclose(mp_wp_core_open($appRoot, $c['source_commit'], $p['bytes'], $p['sha256'])); }
+    catch (Throwable $e) {
+        $findings[] = ['kind' => 'core_media', 'variant' => 'core', 'detail' => 'Core MSI is missing or differs from its pinned size or SHA-256.'];
+    }
+    require_once __DIR__ . '/agent_modules.php';
+    return array_merge($findings, mp_agent_module_catalog_drift($appRoot, $c['modules']));
 }

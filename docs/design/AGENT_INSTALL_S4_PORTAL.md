@@ -104,6 +104,12 @@ The shape in S3 spec 3.3. The portal requires, and refuses the catalog otherwise
 unchanged. The frozen 1.28.0 code is the judge; if this section and that code disagree, the code
 wins and this section is corrected.
 
+The frozen reader additionally parses the agent version as three nonnegative Int32 components.
+`ModulePins.FromDirective` requires a three-part numeric module version of at most 32 characters
+and at most 536,870,912 bytes per module. A module with the same version as a predecessor's
+compiled pin must have that pin's exact size and SHA-256. N and the S6 reader share both pins.
+An empty JSON object cannot stand in for an empty list.
+
 ### 3.5 Offer order for a core-track computer
 
 After the unchanged common gates (not held, Windows, `agent_update.enabled`):
@@ -250,8 +256,13 @@ this spec's section 7 kept current.
 
 ## 7. Release steps (for the coordinator)
 
-1. Deploy S4 with `deploy.sh` (no migration). Before and after, run
-   `php cron/agent_update_report.php` and compare the offer lines: no change.
+1. Leave both core keys absent. Before the first S4 deploy, stage the reviewed
+   `cron/agent_update_report.php` in a private directory with a sibling `lib` link to the
+   current portal's `lib`. Run it as the application reader and save the `offer ` lines.
+   Deploy S4 with `deploy.sh` (no migration), run `php cron/agent_update_report.php` from
+   the application root and compare its offer lines for the same stored device facts.
+   The lab can also compare `php portal/tests/agent_update_core_test.php --dump-matrix` with
+   the same command followed by the path to a clean 284162e3 checkout's `portal` directory.
 2. Publish the two module files (S2 layout) and check the drift cron is quiet.
 3. Later, for the N+1 rollout (Frank's approval): place the v2 catalog and the signed core MSI as
    in 3.2, set `installer_delivery.core_catalog_sha256`, run the drift check, read the module

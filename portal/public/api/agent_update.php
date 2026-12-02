@@ -30,6 +30,38 @@ enforce_https();
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') json_err('GET required', 405);
 
+$coreRequest = ($_GET['layout'] ?? null) === 'core' || ($_GET['variant'] ?? null) === 'core';
+// A pinned v2 request still gets the generic refusal when duplicate keys hide both core selectors.
+if (!$coreRequest && is_string($_GET['catalog'] ?? null) && preg_match('/\A[a-f0-9]{64}\z/', $_GET['catalog'])) {
+    $delivery = cfg('installer_delivery', []);
+    $coreRequest = $_GET['catalog'] === ($delivery['core_catalog_sha256'] ?? null)
+        && $_GET['catalog'] !== ($delivery['package_catalog_sha256'] ?? null);
+}
+if ($coreRequest) {
+    $handle = null;
+    try {
+        $agent = authenticate_agent();
+        if ($agent === null) json_err('Update unavailable', 404);
+        $directive = agent_update_resolve_current(db(), $agent);
+        if (($directive['variant'] ?? null) !== 'core') json_err('Update unavailable', 404);
+        $package = $directive['package'];
+        mp_wp_require(mp_wp_core_request_matches($_SERVER['QUERY_STRING'] ?? '', $package['catalog_sha256']));
+        $handle = mp_wp_core_open(APP_ROOT, $package['source_commit'], $package['bytes'], $directive['sha256']);
+        $fresh = agent_update_resolve_current(db(), $agent);
+        mp_wp_require($fresh === $directive);
+        mp_audit_write(db(), (int)$agent['tenant_id'], null, (int)$agent['id'], 'agent_update',
+            'variant=core version=' . $directive['target_version'], client_ip(), true);
+        header('Content-Type: application/octet-stream');
+        header('Cache-Control: no-store');
+        header('Content-Length: ' . $package['bytes']);
+        header('X-Content-Type-Options: nosniff');
+        fpassthru($handle); fclose($handle); exit;
+    } catch (Throwable $e) {
+        if (is_resource($handle)) fclose($handle);
+        json_err('Update unavailable', 404);
+    }
+}
+
 $agent = require_agent();
 
 // Variant: from ?variant=, validated against the known templates; default from config.

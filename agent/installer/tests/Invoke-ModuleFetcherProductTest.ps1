@@ -416,6 +416,7 @@ try {
             $trust = [Security.Cryptography.X509Certificates.X509Store]::new('Root','LocalMachine')
             try { $trust.Open('ReadWrite'); $trust.Add($signCert) } finally { $trust.Close() }
             if ($Scenario -ne 'BadSeal') { $signing = @{ SigningMode='Test'; CertificateThumbprint=$signCert.Thumbprint } }
+            if ($Scenario -eq 'Updater') { $signing.TimestampUrl = 'http://timestamp.acs.microsoft.com' }
         }
         & "$repo/agent/build-templates.ps1" @signing
         $coreMsi = Resolve-FixtureFile (Join-Path $repo 'agent/dist/templates/agent-template-core.msi') "$Scenario core MSI"
