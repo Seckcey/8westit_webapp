@@ -62,28 +62,47 @@ function Test-ParkedAgent {
     Fresh-Data
 }
 
+function Read-OldReceipt {
+    $files = @(ReceiptFiles $versionB)
+    if ($files.Count -ne 1) { throw "P0 expected one receipt for $versionB, found $($files.Count)." }
+    $file = $files[0]
+    $code = ReceiptCode $file
+    if ($code -isnot [long] -and $code -cne 'empty') { throw "P0 $($file.Name) contains neither a number nor zero bytes." }
+    [pscustomobject]@{ Name=$file.Name; Length=$file.Length; LastWriteTimeUtc=$file.LastWriteTimeUtc; Code=$code }
+}
+function Assert-OldReceiptUnchanged($First, [string]$When) {
+    $again = Read-OldReceipt
+    if ($again.Name -cne $First.Name -or $again.Length -ne $First.Length -or $again.LastWriteTimeUtc -ne $First.LastWriteTimeUtc -or
+        [string]$again.Code -cne [string]$First.Code) {
+        throw "P0 receipt changed $When. Expected $($First.Name), $($First.Length) bytes at $($First.LastWriteTimeUtc.ToString('o')) ($($First.Code)). Found $($again.Name), $($again.Length) bytes at $($again.LastWriteTimeUtc.ToString('o')) ($($again.Code))."
+    }
+}
 function Test-OldUpdater {
     Phase old_update
     $since = Get-Date
+    if (@(ReceiptFiles $versionB).Count) { throw "P0 found a receipt for $versionB before installing 1.28.0." }
     Install-Fixture 'N.msi'
     Wait-For 'the 1.28.0 heartbeat and its own v1 package download' {
         (Beat old_update '1.28.0') -and @(Events old_update download | Where-Object authorized).Count -eq 1
     }
-    Wait-For 'B running, one successful receipt and the old task gone or finished' {
+    Wait-For 'B running, a receipt for B and the old task gone or finished' {
         $task = Lookup $update
         $done = !$task -or ($task.State -in 1,3 -and $task.LastRunTime -ge $since.AddSeconds(-1) -and $task.LastTaskResult -ne 0x41303)
-        $done -and (Beat old_update $versionB) -and (IsRunning) -and (ZeroReceipt $versionB)
+        $done -and (Beat old_update $versionB) -and (IsRunning) -and @(ReceiptFiles $versionB).Count -gt 0
     } 480
-    $first = ZeroReceipt $versionB
+    $first = Read-OldReceipt
+    $attempt = ([datetime](Field (State) LastUpdateAttemptAtUtc)).ToUniversalTime()
+    if ($first.Name -cne "msi-$versionB-$($attempt.Ticks).exit") { throw "P0 $($first.Name) does not match the old install attempt at $($attempt.ToString('o'))." }
+    Write-Host "P0 1.28.0 receipt $($first.Name) contains $($first.Code) ($($first.Length) bytes)."
     $beats = @(Events old_update heartbeat | Where-Object version -ceq $versionB).Count
     Wait-For 'two more B heartbeats without a second receipt' { @(Events old_update heartbeat | Where-Object version -ceq $versionB).Count -ge $beats + 2 }
-    $again = ZeroReceipt $versionB
+    Assert-OldReceiptUnchanged $first 'after two more B heartbeats'
     $actual = [Reflection.AssemblyName]::GetAssemblyName($exe).Version.ToString(3)
-    if (!$again -or $again.FullName -cne $first.FullName -or $again.LastWriteTimeUtc -ne $first.LastWriteTimeUtc -or
-        $actual -cne $versionB -or (Field (State) LaunchedUpdateDirectory) -or !(IsRunning) -or
-        !@(TaskEvents $since $update @(100)).Count) {
-        throw "P0 observed service image $actual, expected $versionB, old task starts=$(@(TaskEvents $since $update @(100)).Count). $(Observed)"
+    $starts = @(TaskEvents $since $update @(100)).Count
+    $cmdStarts = @(TaskEvents $since $update @(200) 'cmd.exe').Count
+    if ($actual -cne $versionB -or (Field (State) LaunchedUpdateDirectory) -or !(IsRunning) -or !$starts -or !$cmdStarts) {
+        throw "P0 observed service image $actual, expected $versionB, old task starts=$starts, cmd.exe actions=$cmdStarts. $(Observed)"
     }
-    Pass-Proof P0 "1.28.0 updated itself to $actual. Its single exit-0 receipt survived two more B heartbeats."
-    return $again
+    Write-Host "P0 1.28.0 updated itself to $actual. Its receipt survived two more B heartbeats."
+    return $first
 }

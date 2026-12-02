@@ -93,7 +93,6 @@ function Build-UpdaterMedia {
         [IO.File]::WriteAllText((Join-Path $root 'media.json'), '{}')
         return
     }
-    if ($Group -eq 'chain') { Build-OldUpdaterMedia }
     $product = Join-Path $repo 'agent/installer/Product.wxs'
     $rollback = Join-Path $root 'Rollback.wxs'
     if ($Group -eq 'rollback') {

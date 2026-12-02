@@ -21,6 +21,7 @@ $rule = 'Milepost-Updater-' + [guid]::NewGuid().ToString('N')
 . (Join-Path $PSScriptRoot 'UpdaterInstalledProofs.ps1')
 $proofs = @{ park=@('P8'); chain=@('P0','P2','P1'); direct=@('P2','P1'); refusals=@('P6','P5'); selfheal=@('P7'); rollback=@('P4') }[$Group]
 $passed = @{}
+$failed = @{}
 $sinceProof = if (Test-Path -LiteralPath $root) { (Get-Item -LiteralPath $root).CreationTime } else { Get-Date }
 $folder = $null
 $update = 'EightWestAgentUpdate'
@@ -29,7 +30,9 @@ $proofLog = 'Microsoft-Windows-TaskScheduler/Operational'
 $enrollment = $null
 $replacementKey = $null
 $redactions = Join-Path $root 'fixture-redactions'
-$fixtureUser = $null
+$fixtureSid = 'S-1-5-19'
+$fixtureRegistrationAttempted = $false
+$fixtureInstance = $null
 $goodSigner = $null; $otherSigner = $null; $tls = $null; $portal = $null; $watch = $null
 $installed = $false; $firewall = $false; $parkMsiBuilt = $false
 if ($FailureEvidence) {
@@ -45,6 +48,8 @@ if ($FailureEvidence) {
     foreach ($id in $proofs) {
         $passFile = Join-Path $root "$id.pass"
         if ([IO.File]::Exists($passFile)) { $passed[$id] = [IO.File]::ReadAllText($passFile) }
+        $failFile = Join-Path $root "$id.fail"
+        if ([IO.File]::Exists($failFile)) { $failed[$id] = [IO.File]::ReadAllText($failFile) }
     }
     Show-ProofFailure 'Runner setup or the proof process did not finish.'
     return
@@ -99,7 +104,31 @@ try {
     switch ($Group) {
         'park' { Test-ParkedAgent }
         'chain' {
-            $oldReceipt = Test-OldUpdater
+            $oldReceipt = $null
+            try {
+                Build-OldUpdaterMedia
+                $oldReceipt = Test-OldUpdater
+            } catch {
+                Fail-Proof P0 $_.Exception.Message
+                Write-Host 'P0 failed. Installing B directly from its MSI so P2 and P1 can run.'
+                Phase baseline
+                if (Get-Service EightWestAgent -ErrorAction SilentlyContinue) { Stop-Service EightWestAgent }
+                $grace = [Diagnostics.Stopwatch]::StartNew()
+                Wait-For 'the old fixture task to finish before the direct install' {
+                    $t = Lookup $update
+                    if (!$t -or $t.State -in 1,3) { return $true }
+                    if ($t.State -eq 2 -or $grace.Elapsed.TotalSeconds -ge 60) {
+                        try { $null = $t.Stop(0) }
+                        catch {
+                            $remaining = Lookup $update
+                            if ($remaining -and $remaining.State -in 2,4) { throw }
+                        }
+                    }
+                    return $false
+                } 90
+                Fresh-Data -AllowAbsent
+                Install-Baseline
+            }
             $watch = [UpdaterFileWitness]::new($env:ProgramData, $vendor)
             Test-NewUpdater $oldReceipt
         }
@@ -125,6 +154,7 @@ try {
     }
     if ($watch -and $watch.Failure) { throw $watch.Failure }
     foreach ($id in $proofs) {
+        if ($failed.ContainsKey($id)) { throw "$id failed. $($failed[$id])" }
         if (!$passed.ContainsKey($id)) { throw "Proof $id did not record a result." }
     }
 }
@@ -134,17 +164,9 @@ catch {
 }
 finally {
     try {
-        Remove-Product
-        if ($fixtureUser) {
-            $t = Lookup $update
-            if ($t -and $t.Definition.Principal.UserId -in $fixtureUser.SID.Value, "$env:COMPUTERNAME\$($fixtureUser.Name)") {
-                Stop-ScheduledTask -TaskName $update -ErrorAction SilentlyContinue
-                Unregister-ScheduledTask -TaskName $update -Confirm:$false
-            }
-        }
+        try { Remove-ForeignUpdateTask } finally { Remove-Product }
     } catch { Show-ProofFailure $_.Exception.Message; throw (Protect-ProofText $_.Exception.Message) }
     finally {
-        if ($fixtureUser) { Remove-LocalUser -SID $fixtureUser.SID }
         if ($watch) { $watch.Dispose() }
         if ($portal -and !$portal.HasExited) { $portal.Kill(); $portal.WaitForExit() }
         if ($firewall -and !(Get-Service EightWestAgent -ErrorAction SilentlyContinue)) { Remove-NetFirewallRule -Name $rule }

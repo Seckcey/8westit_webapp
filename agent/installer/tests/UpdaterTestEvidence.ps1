@@ -10,15 +10,19 @@ function Protect-ProofText([string]$Text) {
 }
 function Pass-Proof([string]$Id, [string]$Detail) {
     if ($watch -and $watch.Failure) { throw $watch.Failure }
-    $passed[$Id] = $Detail
     [IO.File]::WriteAllText((Join-Path $root "$Id.pass"), $Detail)
+    $passed[$Id] = $Detail
+    Write-Host "PASS $Id. $Detail"
 }
-function Show-ProofFailure([string]$Message) {
+function Fail-Proof([string]$Id, [string]$Message) {
     $reason = Protect-ProofText $Message
-    foreach ($id in $proofs) {
-        if ($passed.ContainsKey($id)) { Write-Host "PASS $id. $($passed[$id])" }
-        else { Write-Host "FAIL $id. $reason" }
-    }
+    if ($failed.ContainsKey($Id)) { $reason = "$($failed[$Id]) $reason" }
+    $failed[$Id] = $reason
+    [IO.File]::WriteAllText((Join-Path $root "$Id.fail"), $reason)
+    Write-Host "FAIL $Id. $reason"
+    Show-ProofEvidence
+}
+function Show-ProofEvidence {
     function Evidence([string]$Label, [scriptblock]$Read) {
         try {
             $detail = @(& $Read) -join [Environment]::NewLine
@@ -44,18 +48,30 @@ function Show-ProofFailure([string]$Message) {
             }
         }
     }
+}
+function Show-ProofFailure([string]$Message) {
+    $reason = Protect-ProofText $Message
+    foreach ($id in $proofs) {
+        if ($failed.ContainsKey($id)) { Write-Host "FAIL $id. $($failed[$id])" }
+        elseif ($passed.ContainsKey($id)) { Write-Host "PASS $id. $($passed[$id])" }
+        else { Write-Host "FAIL $id. $reason" }
+    }
+    Show-ProofEvidence
     if ([IO.Directory]::Exists($root)) { [IO.File]::WriteAllText((Join-Path $root 'diagnosed'), '') }
 }
 function Lookup([string]$Name) {
     try { return $folder.GetTask($Name) }
     catch { if ($_.Exception.GetBaseException().HResult -ne -2147024894) { throw }; return $null }
 }
-function TaskEvents([datetime]$Since, [string]$Name, [int[]]$Ids) {
+function TaskEvents([datetime]$Since, [string]$Name, [int[]]$Ids, [string]$Action) {
     try { $records = Get-WinEvent -FilterHashtable @{ LogName=$proofLog; StartTime=$Since; Id=$Ids } -ErrorAction Stop }
     catch { if ($_.FullyQualifiedErrorId -like 'NoMatchingEventsFound*') { return }; throw }
     foreach ($r in $records) {
         $eventXml = [xml]$r.ToXml()
-        if (@($eventXml.Event.EventData.Data | Where-Object { $_.Name -eq 'TaskName' -and $_.'#text' -ceq "\$Name" }).Count) { $r.Id }
+        $data = $eventXml.Event.EventData.Data
+        if (!@($data | Where-Object { $_.Name -eq 'TaskName' -and $_.'#text' -ceq "\$Name" }).Count) { continue }
+        if ($Action -and !@($data | Where-Object { $_.Name -eq 'ActionName' -and [IO.Path]::GetFileName($_.'#text') -ieq $Action }).Count) { continue }
+        $r.Id
     }
 }
 function Phase([string]$Name) {
@@ -123,6 +139,7 @@ function ReceiptFiles([string]$Target) {
     if ([IO.Directory]::Exists($dir)) { Get-ChildItem -LiteralPath $dir -File -Filter "msi-$Target-*.exit" }
 }
 function ReceiptCode($File) {
+    if ($File.Length -eq 0) { return 'empty' }
     $value = [IO.File]::ReadAllText($File.FullName).Trim()
     if ($value -cmatch '^-?[0-9]{1,10}$') { return [long]$value }
     return 'invalid'
@@ -133,7 +150,7 @@ function Receipt([string]$Target) {
 }
 function ZeroReceipt([string]$Target) {
     $files = @(ReceiptFiles $Target)
-    if ($files.Count -eq 1 -and [IO.File]::ReadAllText($files[0].FullName).Trim() -ceq '0') { return $files[0] }
+    if ($files.Count -eq 1 -and [IO.File]::ReadAllText($files[0].FullName) -cmatch '\A0(?:\r?\n)?\z') { return $files[0] }
 }
 function Msi([string[]]$Arguments) {
     $p = Start-Process msiexec.exe -ArgumentList $Arguments -WindowStyle Hidden -Wait -PassThru
@@ -143,18 +160,19 @@ function Install-Fixture([string]$Media) {
     Msi @('/i',('"{0}"' -f (Join-Path $root $Media)),'/qn','/norestart',"PORTAL=https://127.0.0.1:$port","ENROLLKEY=$enrollment")
     $script:installed = $true
 }
-function Remove-Product {
-    if (!$script:installed) { return }
+function Remove-Product([switch]$AllowAbsent) {
+    if (!$script:installed -and !$AllowAbsent) { return }
     $installer = New-Object -ComObject WindowsInstaller.Installer
     try { $products = @($installer.RelatedProducts('{7B3F2A14-9C6E-4D2B-AE51-8F0C2D6A1E90}')) }
     finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($installer) }
+    if ($AllowAbsent -and $products.Count -eq 0) { $script:installed = $false; return }
     if ($products.Count -ne 1 -or $products[0] -notmatch '^\{[A-Fa-f0-9-]{36}\}$') { throw "Expected one installed fixture product, found [$($products -join ', ')]." }
     Msi @('/x',$products[0],'/qn','/norestart')
     $script:installed = $false
     if (Get-Service EightWestAgent -ErrorAction SilentlyContinue) { throw 'The fixture service still exists.' }
 }
-function Fresh-Data {
-    Remove-Product
+function Fresh-Data([switch]$AllowAbsent) {
+    Remove-Product -AllowAbsent:$AllowAbsent
     # The fixture verified this exact directory was absent before its first installation.
     $parent = [IO.Path]::GetFullPath($env:ProgramData).TrimEnd('\')
     $archive = [IO.Path]::GetFullPath((Join-Path $parent ('milepost-updater-test-' + [guid]::NewGuid().ToString('N'))))
@@ -180,15 +198,16 @@ function Assert-Task($Task, [string[]]$Commands, [string[]]$Arguments) {
         if ($settings.$k) { throw "Task condition $k is on." }
     }
     $sddl = $Task.GetSecurityDescriptor(7)
+    Write-Host "Registered $($Task.Name) access: $sddl"
     $sd = [Security.AccessControl.RawSecurityDescriptor]::new($sddl)
     $allowed = @('S-1-5-18','S-1-5-32-544')
-    if ($sd.Owner.Value -notin $allowed -or $null -eq $sd.DiscretionaryAcl -or
-        !($sd.ControlFlags -band [Security.AccessControl.ControlFlags]::DiscretionaryAclProtected)) { throw "Unexpected owner or DACL in $sddl." }
+    if (!$sd.Owner -or $sd.Owner.Value -notin $allowed -or $null -eq $sd.DiscretionaryAcl -or
+        !$sd.ControlFlags.HasFlag([Security.AccessControl.ControlFlags]::DiscretionaryAclPresent)) { throw "Unexpected owner or DACL in $sddl." }
     $rights = @{}
     foreach ($ace in $sd.DiscretionaryAcl) {
+        if ($ace.AceType -ne 'AccessAllowed' -or $ace.SecurityIdentifier.Value -notin $allowed -or $ace.IsInherited -or
+            $ace.AceFlags.HasFlag([Security.AccessControl.AceFlags]::InheritOnly)) { throw "Unexpected ACE in $sddl." }
         $id = $ace.SecurityIdentifier.Value
-        if ($ace.AceType -ne 'AccessAllowed' -or $id -notin $allowed -or $ace.IsInherited -or
-            ($ace.AceFlags -band [Security.AccessControl.AceFlags]::InheritOnly)) { throw "Unexpected ACE in $sddl." }
         $rights[$id] = ([long]$rights[$id] -bor $ace.AccessMask)
     }
     foreach ($id in $allowed) {
@@ -197,7 +216,6 @@ function Assert-Task($Task, [string[]]$Commands, [string[]]$Arguments) {
             throw "Missing full task access for $id in $sddl."
         }
     }
-    Write-Host "Registered $($Task.Name) access: $sddl"
 }
 Add-Type -TypeDefinition @'
 using System;

@@ -123,7 +123,10 @@ class Portal(http.server.BaseHTTPRequestHandler):
                 while chunk := stream.read(block):
                     self.wfile.write(chunk)
                     self.wfile.flush()
-                    if slow and stream.tell() < size:
+                    sent = stream.tell()
+                    if stage == "interrupt" and sent == len(chunk) and sent < size:
+                        record(stage, "partial", bytes=sent, total=size)
+                    if slow and sent < size:
                         time.sleep(1)
             record(stage, "download_end")
         except (OSError, ssl.SSLError):

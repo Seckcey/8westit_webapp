@@ -1,68 +1,113 @@
 # Installed-agent proofs run only through Invoke-UpdaterProductTest on a clean runner.
-function Start-StandardUserTask {
-    $password = ConvertTo-SecureString ([guid]::NewGuid().ToString('N') + '!Aa7') -AsPlainText -Force
-    $script:fixtureUser = New-LocalUser -Name ('mpu' + [guid]::NewGuid().ToString('N').Substring(0,12)) -Password $password
-    $account = "$env:COMPUTERNAME\$($fixtureUser.Name)"
-    if ($fixtureUser.SID.Value -notin @(Get-LocalGroupMember -SID 'S-1-5-32-545' | ForEach-Object { $_.SID.Value })) {
-        Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $fixtureUser
+function Invoke-FixtureStep([string]$Step, [scriptblock]$Operation) {
+    try { & $Operation }
+    catch { throw "P1 fixture could not $Step. $($_.Exception.Message)" }
+}
+function Get-TaskPrincipalSid($Task) {
+    $userId = $Task.Definition.Principal.UserId
+    if ($userId -like 'S-1-*') { return ([Security.Principal.SecurityIdentifier]::new($userId)).Value }
+    return ([Security.Principal.NTAccount]::new($userId)).Translate([Security.Principal.SecurityIdentifier]).Value
+}
+function Start-ForeignUpdateTask {
+    Invoke-FixtureStep 'check the previous update task' {
+        $prior = Lookup $update
+        if ($prior -and $prior.State -notin 1,3) { throw "The previous installer is in state $($prior.State)." }
     }
-    $admins = @(Get-LocalGroupMember -SID 'S-1-5-32-544' | ForEach-Object { $_.SID.Value })
-    if ($fixtureUser.SID.Value -in $admins) { throw 'The fixture user is an administrator.' }
-    $prior = Lookup $update
-    if ($prior -and $prior.State -notin 1,3) { throw 'The previous installer has not finished.' }
-    $principal = New-ScheduledTaskPrincipal -UserId $account -LogonType S4U -RunLevel Limited
-    $action = New-ScheduledTaskAction -Execute (Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell/v1.0/powershell.exe') -Argument '-NoProfile -NonInteractive -Command "Start-Sleep -Seconds 2700"'
-    $null = Register-ScheduledTask -TaskName $update -Action $action -Principal $principal -Force
-    Start-ScheduledTask -TaskName $update
-    Wait-For 'the standard user task running before the C offer' {
-        $t = Lookup $update
-        if (!$t -or $t.State -ne 4) { return $false }
-        $id = $t.Definition.Principal.UserId
-        if ($id -ne $fixtureUser.SID.Value -and ([Security.Principal.NTAccount]$id).Translate([Security.Principal.SecurityIdentifier]).Value -ne $fixtureUser.SID.Value) { return $false }
-        $instances = @($t.GetInstances(0) | ForEach-Object InstanceGuid)
-        if ($instances.Count -ne 1 -or !$instances[0]) { return $false }
-        $script:fixtureInstance = $instances[0]
-        return $true
-    } 30
+    $principal = Invoke-FixtureStep 'create the LOCAL SERVICE principal' {
+        New-ScheduledTaskPrincipal -UserId 'NT AUTHORITY\LOCAL SERVICE' -LogonType ServiceAccount
+    }
+    $action = Invoke-FixtureStep 'create the System32 sleep action' {
+        New-ScheduledTaskAction -Execute (Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell/v1.0/powershell.exe') -Argument '-NoProfile -NonInteractive -Command "Start-Sleep -Seconds 2700"'
+    }
+    $script:fixtureRegistrationAttempted = $true
+    Invoke-FixtureStep 'register the update task' { $null = Register-ScheduledTask -TaskName $update -Action $action -Principal $principal -Force }
+    Invoke-FixtureStep 'start the update task' { Start-ScheduledTask -TaskName $update }
+    Invoke-FixtureStep 'verify the running instance before the C offer' {
+        Wait-For 'a running LOCAL SERVICE update task' {
+            $t = Invoke-FixtureStep 'read the started update task' { Lookup $update }
+            if (!$t -or (Invoke-FixtureStep 'read the started task state' { $t.State }) -ne 4) { return $false }
+            $sid = Invoke-FixtureStep 'read the registered principal SID' { Get-TaskPrincipalSid $t }
+            if ($sid -ne $fixtureSid) { throw "Registered principal is $sid, expected LOCAL SERVICE ($fixtureSid)." }
+            $instances = @(Invoke-FixtureStep 'read the running instance IDs' { $t.GetInstances(0) | ForEach-Object { [guid]$_.InstanceGuid } })
+            if ($instances.Count -ne 1 -or $instances[0] -eq [guid]::Empty) { return $false }
+            $script:fixtureInstance = $instances[0]
+            return $true
+        } 30
+    }
+    Write-Host "P1 fixture is running before the C offer. Principal $fixtureSid, instance $fixtureInstance."
+}
+function Remove-ForeignUpdateTask {
+    if (!$fixtureRegistrationAttempted) { return }
+    $t = Invoke-FixtureStep 'look up the task for cleanup' { Lookup $update }
+    if (!$t) { return }
+    $sid = Invoke-FixtureStep 'check the principal before cleanup' { Get-TaskPrincipalSid $t }
+    if ($sid -ne $fixtureSid) { return }
+    $taskState = Invoke-FixtureStep 'read the task state before cleanup' { $t.State }
+    if ($taskState -in 2,4) { Invoke-FixtureStep 'stop the remaining LOCAL SERVICE task' { Stop-ScheduledTask -TaskName $update } }
+    Invoke-FixtureStep 'remove the remaining LOCAL SERVICE task' { Unregister-ScheduledTask -TaskName $update -Confirm:$false }
 }
 function Test-NewUpdater($oldReceipt) {
     $priorDirs = @(Dirs | ForEach-Object FullName)
-    Start-StandardUserTask
+    try { Start-ForeignUpdateTask }
+    catch {
+        Fail-Proof P1 $_.Exception.Message
+        try { Remove-ForeignUpdateTask } catch { Fail-Proof P1 $_.Exception.Message }
+    }
     Phase interrupt
     Wait-For 'partial C transfer by B' {
         $new = @(Dirs | Where-Object FullName -notin $priorDirs)
+        $sent = @(Events interrupt partial)
         $new.Count -eq 1 -and [IO.File]::Exists((Join-Path $new[0].FullName 'download.msi')) -and
-            (Get-Item -LiteralPath (Join-Path $new[0].FullName 'download.msi')).Length -gt 0
+            $sent.Count -eq 1 -and $sent[0].bytes -gt 0 -and $sent[0].bytes -lt $sent[0].total
     } 420
     $partial = @(Dirs | Where-Object FullName -notin $priorDirs)[0].FullName
     Stop-Service EightWestAgent
+    Wait-For 'the interrupted transfer to disconnect' { @(Events interrupt disconnected).Count -eq 1 } 30
+    if (@(Events interrupt download_end).Count) { throw "P2 the interrupted transfer finished before the stop. $(Observed)" }
     if ((Field (State) VerifyFailCount) -gt 0) { throw "P2 service stop recorded a failure. $(Observed)" }
     Phase upgrade
     Start-Service EightWestAgent
     Wait-For 'interrupted source removal' { !(Test-Path -LiteralPath $partial) } 90
     Wait-For 'complete slow transfer' { @(Events upgrade download_end).Count -eq 1 } 700
-    $definitionError = $null
     try {
         Wait-For 'registered upgrade definition and recorded source' {
             $src = Field (State) LaunchedUpdateDirectory
             $task = Lookup $update
             if (!$src -or !$task) { return $false }
-            $command = ([xml]$task.Xml).Task.Actions.Exec.Command
-            if ([IO.Path]::GetFileName($command) -ine 'msiexec.exe') { return $false }
+            try {
+                $definition = $task.Xml
+                if (!$definition) { return $false }
+                $command = ([xml]$definition).Task.Actions.Exec.Command
+                if ([IO.Path]::GetFileName($command) -ine 'msiexec.exe') { return $false }
+                Assert-Task $task @('msiexec.exe') @(('/i "{0}" /qn /norestart' -f (Join-Path $src 'download.msi')))
+            } catch {
+                # Scheduler can remove the old registration between lookup and reading its definition.
+                if ($_.Exception.GetBaseException().HResult -eq -2147024894) { return $false }
+                throw
+            }
             $script:upgradeSource = $src
-            Assert-Task $task @('msiexec.exe') @(('/i "{0}" /qn /norestart' -f (Join-Path $src 'download.msi')))
             return $true
         } 120
-    } catch { $definitionError = $_.Exception.Message }
+    } catch { Fail-Proof P1 $_.Exception.Message }
     Wait-For 'C sending an authenticated heartbeat after the interrupted transfer' { (Beat upgrade $versionC) -and (IsRunning) } 420
     Pass-Proof P2 'B removed the partial download and completed the retry into C.'
-    if ($definitionError) { throw $definitionError }
-    Wait-For 'one C exit-0 receipt, task cleanup and the retained repair source' {
-        (ZeroReceipt $versionC) -and !(Lookup $update) -and (Field (State) RepairSourceDirectory) -ieq $upgradeSource -and
-            [IO.File]::Exists((Join-Path $upgradeSource 'download.msi'))
-    } 120
-    if ($fixtureInstance -in @($scheduler.GetRunningTasks(1) | ForEach-Object InstanceGuid)) {
-        throw "P1 the standard user's original task instance still runs. $(Observed)"
+    try {
+        Wait-For 'one C exit-0 receipt and update task cleanup' { (ZeroReceipt $versionC) -and !(Lookup $update) } 120
+    } catch { Fail-Proof P1 $_.Exception.Message }
+    if ($oldReceipt) {
+        try {
+            Assert-OldReceiptUnchanged $oldReceipt 'after B updated to C'
+            Pass-Proof P0 "1.28.0 updated itself to B. Its single receipt ($($oldReceipt.Code)) survived two more B heartbeats and the update to C."
+        } catch { Fail-Proof P0 $_.Exception.Message }
+    }
+    if ($failed.ContainsKey('P1')) { return }
+    if ((Field (State) RepairSourceDirectory) -ine $upgradeSource -or ![IO.File]::Exists((Join-Path $upgradeSource 'download.msi'))) {
+        throw "P1 C did not retain $upgradeSource as its repair source. $(Observed)"
+    }
+    Invoke-FixtureStep 'confirm that B removed the original task instance' {
+        if ($fixtureInstance -in @($scheduler.GetRunningTasks(1) | ForEach-Object { [guid]$_.InstanceGuid })) {
+            throw "The LOCAL SERVICE instance $fixtureInstance is still running."
+        }
     }
     $began = @(Events upgrade download)
     $ended = @(Events upgrade download_end)
@@ -77,16 +122,7 @@ function Test-NewUpdater($oldReceipt) {
         $gap = $times[$i] - $times[$i-1]
         if ($gap -gt 60) { throw "P1 B heartbeat gap was $gap seconds, limit 60. $(Observed)" }
     }
-    Pass-Proof P1 "B replaced the standard user's task, sent $($times.Count-2) heartbeats during transfer, and updated to C ($versionC), exit 0."
-    if ($oldReceipt) {
-        $remainingReceipt = ZeroReceipt $versionB
-        if (!$remainingReceipt -or $remainingReceipt.FullName -cne $oldReceipt.FullName -or
-            $remainingReceipt.LastWriteTimeUtc -ne $oldReceipt.LastWriteTimeUtc) {
-            $passed.Remove('P0')
-            [IO.File]::Delete((Join-Path $root 'P0.pass'))
-            throw "P0 old receipt changed during B to C. $(Observed)"
-        }
-    }
+    Pass-Proof P1 "B replaced the LOCAL SERVICE task, sent $($times.Count-2) heartbeats during transfer, and updated to C ($versionC), exit 0."
 }
 
 function Test-EnrollmentStop {
@@ -149,9 +185,13 @@ function Test-SelfHeal {
         Assert-Task $task @('net.exe','net.exe') @('stop EightWestAgent','start EightWestAgent')
         return $true
     } 420
+    Wait-For 'self-heal actions finished' {
+        if (!@(TaskEvents $from $heal @(102)).Count) { return $false }
+        $task = Lookup $heal
+        !$task -or $task.State -in 1,3
+    }
     Wait-For 'version C after service restart' { (Beat selfheal $versionC) -and (IsRunning) }
     if (!@(TaskEvents $from $heal @(100)).Count) { throw "P7 self-heal starts=0. $(Observed)" }
-    Wait-For 'self-heal actions finished' { $task = Lookup $heal; !$task -or $task.State -in 1,3 }
     if (Lookup $heal) { Restart-Service EightWestAgent }
     Wait-For 'finished self-heal task removed on startup' { !(Lookup $heal) -and (IsRunning) }
     [IO.File]::Delete($oldImage)
