@@ -35,6 +35,58 @@ namespace EightWest.Agent.Tests
                 if (!safeTraversal) return;
                 var canary = parent.CreateSubdirectory("canary").FullName;
                 File.WriteAllText(Path.Combine(canary, "keep"), "ok");
+                var freshCache = Path.Combine(parent.CreateSubdirectory("fresh-parent").FullName, "InstallerCache");
+                int created = 0;
+                void OpenCleanCache() => WindowsPackageUpdate.PrepareCache(freshCache, (p,shared) => {}, p => {},
+                    p => { created++; Directory.CreateDirectory(p); });
+                OpenCleanCache();
+                File.WriteAllText(Path.Combine(freshCache, "existing"), "repair");
+                OpenCleanCache();
+                check(created == 1 && File.ReadAllText(Path.Combine(freshCache, "existing")) == "repair",
+                    "H4 creates a missing cache once and preserves a trusted existing cache");
+                foreach (var scenario in new[] { "user owner", "junction", "untrusted parent", "rename refused" })
+                {
+                    var vendor = parent.CreateSubdirectory("vendor-" + scenario);
+                    var cache = Path.Combine(vendor.FullName, "InstallerCache");
+                    if (scenario == "junction") LanDeployLowTests.Junction(cache, canary, links);
+                    else { Directory.CreateDirectory(cache); File.WriteAllText(Path.Combine(cache, "keep"), "original"); }
+                    int replacements = 0;
+                    var original = true;
+                    var userAcl = new System.Security.AccessControl.DirectorySecurity();
+                    userAcl.SetOwner(new System.Security.Principal.SecurityIdentifier("S-1-5-21-1-2-3-1001"));
+                    userAcl.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(
+                        new System.Security.Principal.SecurityIdentifier("S-1-5-18"), System.Security.AccessControl.FileSystemRights.FullControl,
+                        System.Security.AccessControl.AccessControlType.Allow));
+                    void CheckAcl(string path, bool shared)
+                    {
+                        if (path == vendor.FullName && scenario == "untrusted parent") WindowsPackageUpdate.CheckDirectoryAccess(userAcl, shared);
+                        if (path == cache && original)
+                        {
+                            if (scenario == "junction") throw new Exception("The junction was followed for its ACL");
+                            WindowsPackageUpdate.CheckDirectoryAccess(userAcl, shared);
+                        }
+                    }
+                    using (var pin = scenario == "rename refused" ? ModuleImage.OpenEntry(cache, true, 0x81, 1) : null)
+                    {
+                        bool failed = false;
+                        try
+                        {
+                            WindowsPackageUpdate.PrepareCache(cache, CheckAcl, p => {}, p => {
+                                original = false; replacements++; Directory.CreateDirectory(p);
+                            });
+                        }
+                        catch (UpdateFailure failure) when (failure.Message == UpdateFailure.Cache) { failed = true; }
+                        var moved = vendor.GetDirectories("InstallerCache.untrusted-*");
+                        bool recover = scenario == "user owner" || scenario == "junction";
+                        if (scenario == "junction" && moved.Length == 1) links.Add(moved[0].FullName);
+                        check(failed != recover && replacements == (recover ? 1 : 0) && moved.Length == (recover ? 1 : 0)
+                            && (!recover || System.Text.RegularExpressions.Regex.IsMatch(moved[0].Name, @"^InstallerCache\.untrusted-[0-9a-f]{32}$"))
+                            && (!recover || Directory.GetFileSystemEntries(cache).Length == 0)
+                            && (scenario != "user owner" || File.ReadAllText(Path.Combine(moved[0].FullName, "keep")) == "original")
+                            && File.ReadAllText(Path.Combine(canary, "keep")) == "ok",
+                            "H4 cache entry recovery: " + scenario + " (failed=" + failed + ", renamed=" + moved.Length + ", created=" + replacements + ")");
+                    }
+                }
                 LanDeployLowTests.Junction(Path.Combine(doomed, "link"), canary, links);
                 PackageCache.Sweep(root.FullName, null, repair, current, running, true, now);
                 check(Directory.Exists(doomed), "H4 unknown install source preserves cache");
@@ -158,6 +210,63 @@ namespace EightWest.Agent.Tests
                 "H5 real 410 persists only the fingerprint and jittered wait");
             type.GetMethod("Enroll",flags).Invoke(worker,null);
             check(calls == 1, "H5 410 prevents an immediate replay");
+
+            foreach (var token in new[] { null, "", "  ", "new-token" })
+            {
+                var probe = new Worker();
+                var identity = new AgentState { AgentUid = "existing-id", AuthToken = "working", LastGoodEnrollKey = "previous" };
+                type.GetField("_cfg",flags).SetValue(probe,new Config { EnrollKey = key, PortalUrl = "https://localhost" });
+                type.GetField("_state",flags).SetValue(probe,identity);
+                type.GetField("_api",flags).SetValue(probe,new ApiClient("https://localhost", "working"));
+                int posts = 0;
+                probe.SetRuntimeTestHooksForTests(new WorkerRuntimeTestHooks { PortalPost = (p,b,a) => {
+                    posts++;
+                    var answer = new Dictionary<string,object> { ["ok"] = true, ["heartbeat_secs"] = 259200 };
+                    if (token != null) answer["token"] = token;
+                    return answer;
+                } });
+                bool success = (bool)type.GetMethod("Enroll",flags).Invoke(probe,null);
+                int interval = (int)type.GetField("_heartbeatSecs",flags).GetValue(probe);
+                if (string.IsNullOrWhiteSpace(token))
+                {
+                    type.GetMethod("Enroll",flags).Invoke(probe,null);
+                    check(!success && posts == 1 && identity.AuthToken == "working" && identity.LastGoodEnrollKey == "previous"
+                        && interval == 60, "H5 missing or blank token preserves enrollment state and uses the ordinary retry");
+                }
+                else check(success && identity.AuthToken == token && interval == 3600, "H5 caps a successful enrollment heartbeat at one hour");
+            }
+            foreach (int status in new[] { 403, 410, 429, 503 })
+            {
+                var probe = new Worker();
+                var identity = new AgentState { AgentUid = "existing-id" };
+                var cfg = new Config { EnrollKey = key, PortalUrl = "https://localhost" };
+                var current = new Config { EnrollKey = key, PortalUrl = cfg.PortalUrl };
+                type.GetField("_cfg",flags).SetValue(probe,cfg);
+                type.GetField("_state",flags).SetValue(probe,identity);
+                type.GetField("_api",flags).SetValue(probe,new ApiClient(cfg.PortalUrl));
+                var elapsed = TimeSpan.Zero;
+                var wall = now;
+                var sent = new List<string>();
+                var reads = new List<TimeSpan>();
+                int waits = 0;
+                probe.SetRuntimeTestHooksForTests(new WorkerRuntimeTestHooks {
+                    UtcNow = () => wall, EnrollmentElapsed = () => elapsed,
+                    ReadEnrollmentConfig = () => { reads.Add(elapsed); return current; },
+                    WaitForEnrollment = delay => {
+                        elapsed += delay; wall = wall.AddMinutes(-10);
+                        if (++waits == 1) current.EnrollKey = key + "b";
+                        return waits > 2;
+                    },
+                    PortalPost = (p,b,a) => {
+                        sent.Add((string)((Dictionary<string,object>)b)["enrollment_key"]);
+                        return new Dictionary<string,object> { ["ok"] = true, ["token"] = "new" };
+                    }
+                });
+                for (int i = 0; i < 4; i++) type.GetMethod("SetEnrollmentWait",flags).Invoke(probe,new object[] { status, null });
+                check((bool)type.GetMethod("ScheduleRetry",flags).Invoke(probe,new object[] { false })
+                    && waits == 1 && elapsed == TimeSpan.FromMinutes(5) && sent.SequenceEqual(new[] { key + "b" })
+                    && reads.Count(t => t == elapsed) >= 2, "H5 correct key read during wait and immediately before POST despite a backwards clock: " + status);
+            }
         }
     }
 }

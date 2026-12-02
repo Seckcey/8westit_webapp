@@ -148,30 +148,8 @@ namespace EightWest.Agent
             Validate(directive, portal);
             stop.ThrowIfCancellationRequested();
             var p = Object(directive,"package");
-            var programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
-            CheckDirectory(programData, true);
-            var vendor = Path.Combine(programData,"8WestIT");
-            var root = Path.Combine(vendor,"InstallerCache");
-            // Match the existing bootstrap's bounded legacy-vendor handling. Older installs can
-            // legitimately grant child creation here; reject takeover before protecting this one
-            // ancestor. Preserve Agent state/logs and never adopt a writable repair-source cache.
-            if (Directory.Exists(vendor)) {
-                CheckDirectory(vendor,true);
-                // Inspect BEFORE changing the parent DACL: Windows may propagate that change to
-                // existing unprotected children and hide a prior unsafe inherited grant. Revoking
-                // an ACE would not revoke a handle acquired while that repair cache was writable.
-                try {
-                    // Exists follows the target and can miss a broken reparse point. Inspect the
-                    // entry itself before changing its parent's inheritable security descriptor.
-                    var attributes = File.GetAttributes(root);
-                    Require((attributes & FileAttributes.Directory) != 0 && (attributes & FileAttributes.ReparsePoint) == 0, UpdateFailure.Cache);
-                    CheckDirectory(root,false);
-                } catch (FileNotFoundException) { }
-                catch (DirectoryNotFoundException) { }
-                Directory.SetAccessControl(vendor,NewAcl());
-            } else Directory.CreateDirectory(vendor,NewAcl());
-            CheckDirectory(vendor,false);
-            EnsureDirectory(root);
+            var root = CacheRoot;
+            PrepareCache(root);
             var payloads = List(p, "payloads").Cast<Dictionary<string,object>>().ToArray();
             var total = checked(Size(p, "bytes") + payloads.Sum(a => Size(a, "bytes")));
             Require(new DriveInfo(Path.GetPathRoot(root)).AvailableFreeSpace >= checked(2 * total + 200L * 1024 * 1024),
@@ -194,6 +172,79 @@ namespace EightWest.Agent
             }
             return msi;
         }
+
+        internal static void PrepareCache(string root, Action<string, bool> check = null, Action<string> protectParent = null,
+            Action<string> create = null)
+        {
+            check = check ?? CheckDirectory;
+            create = create ?? (path => Directory.CreateDirectory(path, NewAcl()));
+            var vendor = Directory.GetParent(root);
+            try
+            {
+                check(vendor.Parent.FullName, true);
+                if (!vendor.Exists) create(vendor.FullName);
+                check(vendor.FullName, true);
+                // Check the original entry before changing permissions on a legacy parent.
+                bool replace = false;
+                bool missing = false;
+                try
+                {
+                    using (var entry = ModuleImage.OpenEntry(root, true, 0x81, 1))
+                    {
+                        var attributes = ModuleImage.Inspect(entry).Attributes;
+                        if ((attributes & FileAttributes.Directory) == 0) throw new IOException();
+                        if ((attributes & FileAttributes.ReparsePoint) != 0) replace = true;
+                        else
+                        {
+                            try { check(root, false); }
+                            catch (UpdateFailure) { replace = true; }
+                            catch (UnauthorizedAccessException) { replace = true; }
+                        }
+                    }
+                }
+                catch (FileNotFoundException) { missing = true; }
+                catch (DirectoryNotFoundException) { missing = true; }
+                catch (UnauthorizedAccessException) { replace = true; }
+                catch (IOException ex) when (ex.InnerException is System.ComponentModel.Win32Exception native && native.NativeErrorCode == 5)
+                { replace = true; }
+
+                try { check(vendor.FullName, false); }
+                catch (UpdateFailure)
+                {
+                    (protectParent ?? ProtectVendor)(vendor.FullName);
+                    check(vendor.FullName, false);
+                }
+                if (replace) Directory.Move(root, root + ".untrusted-" + Guid.NewGuid().ToString("N"));
+                if (replace || missing) create(root);
+                check(root, false);
+                if (replace) Log.Info("The unprotected installer cache was moved aside and a protected cache was created.");
+            }
+            catch (Exception) { throw new UpdateFailure(UpdateFailure.Cache); }
+        }
+
+        private static void ProtectVendor(string path)
+        {
+            // SetSecurityInfo on a MAXIMUM_ALLOWED handle changes this directory only.
+            using (var parent = ModuleImage.OpenEntry(path, true, 0x02000000, 1))
+            {
+                Require(PackageCache.MayEnter(ModuleImage.Inspect(parent).Attributes), UpdateFailure.Cache);
+                var original = ModuleImage.ReadSecurity(parent);
+                var bytes = new byte[original.BinaryLength];
+                original.GetBinaryForm(bytes, 0);
+                var current = new DirectorySecurity();
+                current.SetSecurityDescriptorBinaryForm(bytes);
+                CheckDirectoryAccess(current, true);
+                var descriptor = new RawSecurityDescriptor(NewAcl().GetSecurityDescriptorBinaryForm(), 0);
+                var dacl = new byte[descriptor.DiscretionaryAcl.BinaryLength];
+                descriptor.DiscretionaryAcl.GetBinaryForm(dacl, 0);
+                const uint protectedDacl = 0x80000004;
+                Require(SetSecurityInfo(parent, 1, protectedDacl, IntPtr.Zero, IntPtr.Zero, dacl, IntPtr.Zero) == 0, UpdateFailure.Cache);
+            }
+        }
+
+        [DllImport("advapi32.dll")]
+        private static extern uint SetSecurityInfo(Microsoft.Win32.SafeHandles.SafeFileHandle handle, int type, uint information,
+            IntPtr owner, IntPtr group, byte[] dacl, IntPtr sacl);
 
         internal static FileStream HoldFile(string path)
         {
@@ -240,17 +291,17 @@ namespace EightWest.Agent
                 InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));
             return acl;
         }
-        private static void EnsureDirectory(string path)
-        {
-            if (!Directory.Exists(path)) Directory.CreateDirectory(path,NewAcl());
-            CheckDirectory(path,false);
-        }
         internal static void CheckDirectory(string path, bool sharedParent)
         {
             var d = new DirectoryInfo(path); Require(d.Exists && (d.Attributes & FileAttributes.ReparsePoint) == 0, UpdateFailure.Cache);
             for (var ancestor=d.Parent; ancestor!=null; ancestor=ancestor.Parent) Require((ancestor.Attributes & FileAttributes.ReparsePoint) == 0, UpdateFailure.Cache);
-            var acl = d.GetAccessControl(); var owner = (SecurityIdentifier)acl.GetOwner(typeof(SecurityIdentifier));
-            Require(owner.Equals(SystemSid) || owner.Equals(AdminSid), UpdateFailure.Cache);
+            CheckDirectoryAccess(d.GetAccessControl(), sharedParent);
+        }
+        internal static void CheckDirectoryAccess(DirectorySecurity acl, bool sharedParent)
+        {
+            var owner = (SecurityIdentifier)acl.GetOwner(typeof(SecurityIdentifier));
+            Require(SystemSid.Equals(owner) || AdminSid.Equals(owner), UpdateFailure.Cache);
+            Require(new RawSecurityDescriptor(acl.GetSecurityDescriptorBinaryForm(), 0).DiscretionaryAcl != null, UpdateFailure.Cache);
             long mutation = (long)(FileSystemRights.Delete | FileSystemRights.DeleteSubdirectoriesAndFiles | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership) | 0x10000000;
             if (!sharedParent) mutation |= (long)FileSystemRights.Write | 0x40000000;
             foreach (FileSystemAccessRule rule in acl.GetAccessRules(true,true,typeof(SecurityIdentifier))) {

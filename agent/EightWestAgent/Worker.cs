@@ -24,6 +24,9 @@ namespace EightWest.Agent
         public Func<KeyValuePair<bool, string>> RustDeskSetup { get; set; }
         public Action RustDeskProvisioningFinished { get; set; }
         public Func<DateTime> UtcNow { get; set; }
+        internal Func<Config> ReadEnrollmentConfig { get; set; }
+        internal Func<TimeSpan> EnrollmentElapsed { get; set; }
+        internal Func<TimeSpan, bool> WaitForEnrollment { get; set; }
     }
 
     /// <summary>
@@ -429,7 +432,15 @@ namespace EightWest.Agent
                 });
         }
 
-        private DateTime _nextEnrollment, _nextKeyRead;
+        private const int MaximumHeartbeatSeconds = 3600;
+        private static int HeartbeatSeconds(double requested) => double.IsNaN(requested) ? 60 :
+            (int)Math.Min(MaximumHeartbeatSeconds, Math.Max(30, requested));
+        private static readonly TimeSpan KeyReadInterval = TimeSpan.FromMinutes(5);
+        private readonly System.Diagnostics.Stopwatch enrollmentClock = System.Diagnostics.Stopwatch.StartNew();
+        private TimeSpan _nextEnrollment, _nextKeyRead;
+        private string _enrollmentUid;
+        private TimeSpan EnrollmentElapsed => _runtimeTestHooks?.EnrollmentElapsed?.Invoke() ?? enrollmentClock.Elapsed;
+        private bool WaitForEnrollment(TimeSpan interval) => _runtimeTestHooks?.WaitForEnrollment?.Invoke(interval) ?? _stop.WaitOne(interval);
         private int _enrollFailures;
         private bool _lastWasRefusal;
 
@@ -442,33 +453,40 @@ namespace EightWest.Agent
                 if (remaining > TimeSpan.Zero) return remaining;
                 _state.EnrollStopUntilUtc = _state.EnrollStopFingerprint = "";
                 _state.TokenRotationNextAttemptUtc = "";
-                _nextEnrollment = DateTime.MinValue;
+                _nextEnrollment = TimeSpan.Zero;
                 SaveStateQuiet();
             }
-            return _nextEnrollment > now ? _nextEnrollment - now : TimeSpan.Zero;
+            var remainingRetry = _nextEnrollment - EnrollmentElapsed;
+            return remainingRetry > TimeSpan.Zero ? remainingRetry : TimeSpan.Zero;
         }
 
-        private void RefreshStoppedKey()
+        private void RefreshEnrollmentKey(bool force = false)
         {
-            if (string.IsNullOrEmpty(_state.EnrollStopUntilUtc) || RuntimeUtcNow() < _nextKeyRead) return;
-            _nextKeyRead = RuntimeUtcNow().AddMinutes(5);
-            var fresh = Config.Load();
-            if (string.Equals(fresh.PortalUrl, _cfg.PortalUrl, StringComparison.OrdinalIgnoreCase)) _cfg.EnrollKey = fresh.EnrollKey;
+            var elapsed = EnrollmentElapsed;
+            if (!force && elapsed < _nextKeyRead) return;
+            _nextKeyRead = elapsed + KeyReadInterval;
+            var fresh = _runtimeTestHooks == null ? Config.Load() : _runtimeTestHooks.ReadEnrollmentConfig?.Invoke() ?? _cfg;
+            if (!string.Equals(fresh.PortalUrl, _cfg.PortalUrl, StringComparison.OrdinalIgnoreCase) || fresh.EnrollKey == _cfg.EnrollKey) return;
+            _cfg.EnrollKey = fresh.EnrollKey;
+            _enrollFailures = 0;
+            _nextEnrollment = TimeSpan.Zero;
         }
 
         private bool ScheduleRetry(bool recovering = false)
         {
             while (!_stop.WaitOne(0))
             {
-                RefreshStoppedKey();
+                RefreshEnrollmentKey();
                 var delay = EnrollmentDelay();
                 if (delay <= TimeSpan.Zero)
                 {
                     if (Enroll()) return true;
                     continue;
                 }
-                var interval = TimeSpan.FromMinutes(recovering ? 1 : 5);
-                if (_stop.WaitOne(delay < interval ? delay : interval)) return false;
+                var interval = _nextKeyRead - EnrollmentElapsed;
+                if (recovering && interval > TimeSpan.FromMinutes(1)) interval = TimeSpan.FromMinutes(1);
+                if (interval <= TimeSpan.Zero) continue;
+                if (WaitForEnrollment(delay < interval ? delay : interval)) return false;
                 if (recovering)
                 {
                     try { IsolationMaintenance(false); }
@@ -480,15 +498,16 @@ namespace EightWest.Agent
 
         private bool WaitForHeartbeat()
         {
-            var until = RuntimeUtcNow().AddSeconds(Math.Max(30, _heartbeatSecs));
+            var until = EnrollmentElapsed + TimeSpan.FromSeconds(HeartbeatSeconds(_heartbeatSecs));
             while (true)
             {
-                var remaining = until - RuntimeUtcNow();
+                var remaining = until - EnrollmentElapsed;
                 if (remaining <= TimeSpan.Zero) return true;
-                if (string.IsNullOrEmpty(_state.EnrollStopUntilUtc)) return !_stop.WaitOne(remaining);
-                if (_stop.WaitOne(remaining < TimeSpan.FromMinutes(5) ? remaining : TimeSpan.FromMinutes(5))) return false;
-                RefreshStoppedKey();
+                if (_state.IsEnrolled && string.IsNullOrEmpty(_state.EnrollStopUntilUtc)) return !_stop.WaitOne(remaining);
+                RefreshEnrollmentKey();
                 if (EnrollmentDelay() == TimeSpan.Zero) return true;
+                var interval = _nextKeyRead - EnrollmentElapsed;
+                if (interval > TimeSpan.Zero && WaitForEnrollment(remaining < interval ? remaining : interval)) return false;
             }
         }
 
@@ -663,7 +682,11 @@ namespace EightWest.Agent
         /// </summary>
         private void RotateTokenForHelloV2(bool portalAsks)
         {
-            if (!string.IsNullOrEmpty(_state.EnrollStopUntilUtc) && EnrollmentDelay() > TimeSpan.Zero) return;
+            if (!string.IsNullOrEmpty(_state.EnrollStopUntilUtc))
+            {
+                RefreshEnrollmentKey();
+                if (EnrollmentDelay() > TimeSpan.Zero) return;
+            }
             bool rotated = !string.IsNullOrEmpty(_state.TokenRotatedForVersion);
             var now = DateTime.UtcNow;
             // The first time this installation considers rotating (straight after the upgrade), wait
@@ -679,6 +702,7 @@ namespace EightWest.Agent
                 return;
             }
             if (!RotationDue(rotated, portalAsks, now, NextRotationAttempt(_state.TokenRotationNextAttemptUtc, now))) return;
+            if (string.IsNullOrEmpty(_cfg.EnrollKey)) RefreshEnrollmentKey(force: true);
             if (string.IsNullOrEmpty(_cfg.EnrollKey))
             {
                 var wait = RotationDelay(0, _rotationJitter.NextDouble());
@@ -815,16 +839,21 @@ namespace EightWest.Agent
         {
             try
             {
+                RefreshEnrollmentKey(force: true);
                 if (EnrollmentDelay() > TimeSpan.Zero) return false;
                 RuntimeDiagnostics.Phase("enrollment_attempted");
-                if (string.IsNullOrEmpty(_state.AgentUid))
-                    _state.AgentUid = Guid.NewGuid().ToString();
+                var uid = _state.AgentUid;
+                if (string.IsNullOrEmpty(uid))
+                {
+                    if (_enrollmentUid == null) _enrollmentUid = Guid.NewGuid().ToString();
+                    uid = _enrollmentUid;
+                }
 
                 var body = new Dictionary<string, object>
                 {
                     ["enrollment_key"] = _cfg.EnrollKey,
                     ["enroll_stop"] = 1,
-                    ["agent_uid"] = _state.AgentUid,
+                    ["agent_uid"] = uid,
                     ["hostname"] = Environment.MachineName,
                     ["os_name"] = OsName(),
                     ["os_version"] = OsVersion(),
@@ -835,7 +864,7 @@ namespace EightWest.Agent
                 // recorded on this computer and does not count against its site's address. A
                 // first enrollment has no token and sends none.
                 var resp = PostPortal("/api/enroll.php", body, auth: !string.IsNullOrEmpty(_state.AuthToken));
-                if (!IsOk(resp))
+                if (!IsOk(resp) || !resp.TryGetValue("token", out var value) || !(value is string token) || string.IsNullOrWhiteSpace(token))
                 {
                     RuntimeDiagnostics.Phase("enrollment_failed", "reason=portal_rejected");
                     Log.Error("Enroll rejected by the portal.");
@@ -845,11 +874,12 @@ namespace EightWest.Agent
                 }
 
                 _enrollFailures = 0;
-                _nextEnrollment = DateTime.MinValue;
+                _nextEnrollment = TimeSpan.Zero;
+                _state.AgentUid = uid;
                 if (EnrollKeyGuard.IsRealKey(_cfg.EnrollKey)) _state.LastGoodEnrollKey = _cfg.EnrollKey;
-                _state.ApplyEnrollmentToken(Str(resp, "token"));
+                _state.ApplyEnrollmentToken(token);
                 _api.SetToken(_state.AuthToken);
-                _heartbeatSecs = (int)Num(resp, "heartbeat_secs", 60);
+                _heartbeatSecs = HeartbeatSeconds(Num(resp, "heartbeat_secs", 60));
 
                 // Phase 1: the portal may advertise the real-time WS endpoint here
                 // (old agents simply ignore the key). A registry/json RealtimeUrl
@@ -890,12 +920,13 @@ namespace EightWest.Agent
             _enrollFailures = _lastWasRefusal == refused ? Math.Min(30, _enrollFailures + 1) : 1;
             _lastWasRefusal = refused;
             var now = RuntimeUtcNow();
-            _nextEnrollment = now + EnrollmentRetry.Wait(status, _enrollFailures, header, _rotationJitter.NextDouble());
+            var wait = EnrollmentRetry.Wait(status, _enrollFailures, header, _rotationJitter.NextDouble());
+            _nextEnrollment = EnrollmentElapsed + wait;
             if (status != 410) return;
-            _state.EnrollStopUntilUtc = _nextEnrollment.ToString("o");
+            if (string.IsNullOrEmpty(_state.AgentUid)) _state.AgentUid = _enrollmentUid;
+            _state.EnrollStopUntilUtc = (now + wait).ToString("o");
             _state.EnrollStopFingerprint = EnrollmentRetry.Fingerprint(_cfg.EnrollKey);
             if (_state.LastGoodEnrollKey == _cfg.EnrollKey) _state.LastGoodEnrollKey = "";
-            _nextKeyRead = now.AddMinutes(5);
             SaveStateQuiet();
             Log.Warn("The portal no longer accepts this computer's enrollment key. It will ask again at "
                 + _state.EnrollStopUntilUtc + ". Reinstalling with a current installer reconnects it.");

@@ -51,7 +51,7 @@ function Test-ParkedAgent {
             @(Events unpark enroll | Where-Object uid -ceq $uid).Count -eq 1 -and (Field $s AgentUid) -ceq $uid -and
                 (Field $s AuthToken) -and (Park-ProcessId) -gt 0 -and (Beat unpark '1.24.0')
         }
-        Write-Host "PASS P8. Agent 1.24.0 ($($requests -join ', ')) kept its PID and UID for 300 seconds, then enrolled and sent an authenticated heartbeat."
+        Pass-Proof P8 "Agent 1.24.0 ($($requests -join ', ')) kept its PID and UID for 300 seconds, then enrolled and sent an authenticated heartbeat."
     } finally {
         if ($parkProcess -and !$parkProcess.HasExited) { $parkProcess.Kill(); $parkProcess.WaitForExit() }
         if ($consoleRule) {
@@ -84,6 +84,6 @@ function Test-OldUpdater {
         !@(TaskEvents $since $update @(100)).Count) {
         throw "P0 observed service image $actual, expected $versionB, old task starts=$(@(TaskEvents $since $update @(100)).Count). $(Observed)"
     }
-    Write-Host "PASS P0. 1.28.0 updated itself to $actual. Its single exit-0 receipt survived two more B heartbeats."
+    Pass-Proof P0 "1.28.0 updated itself to $actual. Its single exit-0 receipt survived two more B heartbeats."
     return $again
 }

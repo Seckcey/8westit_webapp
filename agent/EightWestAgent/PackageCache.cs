@@ -130,7 +130,7 @@ namespace EightWest.Agent
             try
             {
                 var task = (query ?? SystemTask.Query)(name);
-                if (!task.Exists || !task.Idle || task.LastRunUtc.Year < 2000 || task.LastResult == 0x41303) return;
+                if (!task.Exists || !task.Idle || !task.SystemPrincipal || task.LastRunUtc.Year < 2000 || task.LastResult == 0x41303) return;
                 if (IsOldTask(task.Definition) || (name == SystemTask.Heal && IsSelfHeal(task.Definition)))
                     (remove ?? SystemTask.TryDelete)(name);
             }

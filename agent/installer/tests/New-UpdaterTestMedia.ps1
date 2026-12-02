@@ -47,8 +47,8 @@ function Set-TestSeal([string]$Path, $Properties) {
 function Build-HistoricalAgent([string]$Revision, [string]$Label, [string]$Expected) {
     $archive = Join-Path $root "$Label.zip"
     $sourceDir = Join-Path $root "src-$Label"
-    & git -C $repo archive --format=zip -o $archive $Revision -- agent
-    if ($LASTEXITCODE) { throw "Cannot build $Expected. git archive $Revision -- agent returned $LASTEXITCODE." }
+    & git -C $repo archive --format=zip -o $archive $Revision
+    if ($LASTEXITCODE) { throw "Cannot build $Expected. git archive $Revision returned $LASTEXITCODE." }
     [IO.Compression.ZipFile]::ExtractToDirectory($archive, $sourceDir)
     $bin = Join-Path $root $Label
     & dotnet build (Join-Path $sourceDir 'agent/EightWestAgent/EightWestAgent.csproj') -c Release -o $bin --nologo
@@ -68,13 +68,15 @@ function Build-MsiDependencies([string]$AgentDir, [string]$Label) {
     return @{ Execution=$execution; Cua=$cua; Westy=$westy; Companion=$companion }
 }
 
-function Build-UpdaterMedia {
+function Build-ParkMedia {
     Build-HistoricalAgent 'a357b0e9~1' 'Park' '1.24.0'
     $parkProduct = Join-Path $root 'src-Park/agent/installer/Product.wxs'
     & wix build -arch x64 $parkProduct -ext WixToolset.Util.wixext -b (Join-Path $root 'Park') -intermediateFolder (Join-Path $root 'wix-Park') -o (Join-Path $root 'Park.msi')
     $script:parkMsiBuilt = $LASTEXITCODE -eq 0
     if (!$parkMsiBuilt) { Write-Host "P8 archived 1.24.0 MSI build returned $LASTEXITCODE. Testing its compiled console executable." }
+}
 
+function Build-OldUpdaterMedia {
     Build-HistoricalAgent 'bc82f05d' 'N' '1.28.0'
     $nRoot = Join-Path $root 'src-N/agent'
     $n = Build-MsiDependencies $nRoot 'N'
@@ -83,10 +85,20 @@ function Build-UpdaterMedia {
         -d "CuaBin=$(Split-Path $n.Cua)" -d "WestyBin=$($n.Westy)" -b (Join-Path $root 'N') -intermediateFolder (Join-Path $root 'wix-N') -o (Join-Path $root 'N.msi')
     if ($LASTEXITCODE) { throw "P0 1.28.0 MSI build from bc82f05d returned $LASTEXITCODE." }
     Sign-Fixture (Join-Path $root 'N.msi') $goodSigner
+}
 
+function Build-UpdaterMedia {
+    if ($Group -eq 'park') {
+        Build-ParkMedia
+        [IO.File]::WriteAllText((Join-Path $root 'media.json'), '{}')
+        return
+    }
+    if ($Group -eq 'chain') { Build-OldUpdaterMedia }
     $product = Join-Path $repo 'agent/installer/Product.wxs'
     $rollback = Join-Path $root 'Rollback.wxs'
-    & (Join-Path $PSScriptRoot 'New-ForcedRollbackProduct.ps1') -InputWxs $product -OutputWxs $rollback
+    if ($Group -eq 'rollback') {
+        & (Join-Path $PSScriptRoot 'New-ForcedRollbackProduct.ps1') -InputWxs $product -OutputWxs $rollback
+    }
     $deps = Build-MsiDependencies (Join-Path $repo 'agent') 'S6'
     $execution = $deps.Execution; $cua = $deps.Cua; $westy = $deps.Westy; $companion = $deps.Companion
     $project = Join-Path $repo 'agent/EightWestAgent/EightWestAgent.csproj'
@@ -104,7 +116,10 @@ function Build-UpdaterMedia {
     if ($source -cnotmatch '^[0-9a-f]{40}$') { throw 'Missing source commit.' }
     $runtimeInfo = Get-Content -Raw (Join-Path $repo 'agent/EndpointRuntime/runtime.json') | ConvertFrom-Json
     $media = @{}
-    foreach ($kind in 'baseline','good','rollback') {
+    $kinds = @('baseline')
+    if ($Group -in 'chain','direct','refusals') { $kinds += 'good' }
+    if ($Group -eq 'rollback') { $kinds += 'rollback' }
+    foreach ($kind in $kinds) {
         $version = if ($kind -eq 'baseline') { $versionB } else { $versionC }
         $bin = Join-Path $root $(if ($kind -eq 'baseline') { 'B' } else { 'C' })
         $wxs = if ($kind -eq 'rollback') { $rollback } else { $product }
@@ -119,13 +134,14 @@ function Build-UpdaterMedia {
             executor=$runtimeInfo.release }
         Set-TestSeal $msi @{ MP_PACKAGE_SOURCE=$source; MP_PACKAGE_FEATURES=($features | ConvertTo-Json -Compress)
             MP_PACKAGE_VERSIONS=($versions | ConvertTo-Json -Compress); MP_PACKAGE_PAYLOADS='[]' }
-        if ($kind -eq 'good') {
+        $signatureTrials = $kind -eq 'good' -and $Group -eq 'refusals'
+        if ($signatureTrials) {
             foreach ($variant in 'unsigned','other') { Copy-Item -LiteralPath $msi -Destination (Join-Path $root "$variant.msi") }
             Sign-Fixture (Join-Path $root 'other.msi') $otherSigner
             if ((Get-AuthenticodeSignature -LiteralPath (Join-Path $root 'unsigned.msi')).Status -ne 'NotSigned') { throw 'Unsigned fixture has a signature.' }
         }
         Sign-Fixture $msi $goodSigner
-        $variants = if ($kind -eq 'good') { 'good','unsigned','other' } else { $kind }
+        $variants = if ($signatureTrials) { 'good','unsigned','other' } else { $kind }
         foreach ($variant in $variants) {
             $file = Get-Item -LiteralPath (Join-Path $root "$variant.msi")
             $hash = FileHash $file.FullName

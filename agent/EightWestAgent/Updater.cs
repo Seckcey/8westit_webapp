@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Threading;
@@ -49,22 +50,29 @@ namespace EightWest.Agent
             private readonly AgentState state;
             private readonly Config cfg;
             private readonly Func<bool> enabled;
-            private readonly HashSet<string> missing = new HashSet<string>(StringComparer.Ordinal);
+            private readonly Func<string, TaskInfo> query;
+            private readonly Func<TimeSpan> elapsed;
+            private string lastMissingTarget;
+            private TimeSpan nextMissingLog;
             private DateTime nextSweep;
             private bool previousPending;
 
-            internal Operations(Config cfg, AgentState state, Func<bool> enabled = null)
+            internal Operations(Config cfg, AgentState state, Func<bool> enabled = null, Func<string, TaskInfo> query = null,
+                Func<TimeSpan> elapsed = null)
             {
                 this.cfg = cfg;
                 this.state = state;
                 this.enabled = enabled ?? (() => Config.Load().AutoUpdateEnabledFlag);
+                this.query = query;
+                var timer = Stopwatch.StartNew();
+                this.elapsed = elapsed ?? (() => timer.Elapsed);
             }
 
             public bool Enabled() => enabled();
 
             public void Maintain(string current)
             {
-                previousPending = Reconcile(state, DateTime.UtcNow);
+                previousPending = Reconcile(state, DateTime.UtcNow, query);
                 var day = DateTime.UtcNow.Date;
                 if (day < nextSweep) return;
                 nextSweep = day.AddDays(1);
@@ -78,7 +86,14 @@ namespace EightWest.Agent
                 var target = offer.Target;
                 if (offer.MissingPackage)
                 {
-                    if (missing.Add(target)) Log.Info("Update " + target + " has no package and was skipped.");
+                    var changed = lastMissingTarget != target;
+                    lastMissingTarget = target;
+                    var time = elapsed();
+                    if (changed && time >= nextMissingLog)
+                    {
+                        nextMissingLog = time + TimeSpan.FromHours(1);
+                        Log.Info("Update " + target + " has no package and was skipped.");
+                    }
                     return false;
                 }
                 if (previousPending || state.ShouldSkipUpdateForBackoff(target, BackoffWindow)
@@ -89,7 +104,6 @@ namespace EightWest.Agent
                     if (WindowsPackageUpdate.Core(offer.Directive))
                         offer.Modules = WindowsPackageUpdate.CoreModules(offer.Directive, cfg.PortalUrl);
                     else if (!WindowsPackageUpdate.IsValid(offer.Directive, cfg.PortalUrl)) throw new InvalidDataException();
-                    return true;
                 }
                 catch (Exception)
                 {
@@ -98,6 +112,12 @@ namespace EightWest.Agent
                     state.RecordVerifyFailure();
                     return false;
                 }
+                try
+                {
+                    var task = query != null ? query(SystemTask.Update) : SystemTask.Query(SystemTask.Update, _ => false);
+                    return !task.ActiveSystemTask;
+                }
+                catch { return true; } // Registration checks the name again before it can start an installer.
             }
 
             public bool ModulesReady(UpdateOffer offer)
@@ -117,16 +137,18 @@ namespace EightWest.Agent
             {
                 state.RecordUpdateAttempt(offer.Target, directory);
             }
-            public bool RunTask(string msi)
+            public TaskStart RunTask(string msi, Func<bool> expired)
             {
-                if (SystemTask.TryRegisterAndRun(SystemTask.Update, BuildUpgradeTaskXml(msi), out var error))
+                var result = SystemTask.TryRegisterAndRun(SystemTask.Update, BuildUpgradeTaskXml(msi), out var error, expired);
+                if (expired()) return TaskStart.Unknown;
+                if (result == TaskStart.Started)
                 {
                     state.ResetVerifyFailure();
                     Log.Info("The installer task started.");
-                    return true;
                 }
-                Log.Warn("The installer task did not start. " + error);
-                return false;
+                else if (result == TaskStart.Unknown) Log.Warn("The installer start is unknown. The agent kept the files and will check the task again. " + error);
+                else Log.Warn("The installer task did not start. " + error);
+                return result;
             }
             public void CleanUnstarted(string directory)
             {
@@ -170,11 +192,16 @@ namespace EightWest.Agent
                 var msi = Path.Combine(dir, "download.msi");
                 PackageCache.RequireMediaPath(msi);
                 if (!Version.TryParse(target, out var version) || !DateTime.TryParseExact(stamp, "o",
-                    CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var when) || when.Kind != DateTimeKind.Utc || when > now)
+                    CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var when) || when.Kind != DateTimeKind.Utc || when - now > TimeSpan.FromDays(1))
                     throw new InvalidDataException();
-                bool withinDay = now - when < TimeSpan.FromDays(1);
+                var start = state.UpdateWindowStart(when, now);
+                bool withinDay = now - start < TimeSpan.FromDays(1);
                 TaskInfo task;
-                try { task = (query ?? SystemTask.Query)(SystemTask.Update); }
+                try
+                {
+                    task = query != null ? query(SystemTask.Update) : SystemTask.Query(SystemTask.Update, xml => MatchesTask(msi, xml));
+                }
+                catch (XmlException) { throw; }
                 catch
                 {
                     if (withinDay) return true;
@@ -182,13 +209,15 @@ namespace EightWest.Agent
                     state.ClearUnusableUpdate();
                     return false;
                 }
-                bool ours = task.Exists && MatchesTask(msi, task.Definition);
+                bool ours = task.Exists && task.SystemPrincipal && MatchesTask(msi, task.Definition);
                 if (ours && (task.State == SchedulerState.Queued || task.State == SchedulerState.Running))
                 {
                     if (withinDay) return true;
                     Log.Warn("The installer task has no result after 24 hours.");
                 }
-                if (!HasFinishedResult(task, ours, when))
+                // A run of this exact, freshly registered package may also have the corrected clock.
+                var earliestRun = start < when ? start.AddDays(-1) : when;
+                if (!HasFinishedResult(task, ours, earliestRun))
                 {
                     Log.Warn("The update record has no matching finished installer. Clearing the record.");
                     state.ClearUnusableUpdate();
@@ -202,7 +231,7 @@ namespace EightWest.Agent
                 }
                 catch { Log.Warn("The installer receipt could not be saved. Installer exit code " + code + "."); }
                 bool promoted = Version.Parse(Worker.Version) >= version;
-                try { state.FinishUpdate(promoted); }
+                try { state.FinishUpdate(promoted, promoted ? (DateTime?)null : now); }
                 catch
                 {
                     Log.Warn("The installer outcome could not be saved. The agent will check the finished task again.");

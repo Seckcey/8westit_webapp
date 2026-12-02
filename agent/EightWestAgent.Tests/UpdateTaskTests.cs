@@ -45,6 +45,29 @@ namespace EightWest.Agent.Tests
                 try { Updater.BuildUpgradeTaskXml(invalid); check(false, "H3 refused path"); }
                 catch (ArgumentException) { check(true, "H3 refused path"); }
             }
+            foreach (var name in new[] { SystemTask.Heal, SystemTask.Update })
+            foreach (var state in new[] { SchedulerState.Queued, SchedulerState.Running, SchedulerState.Ready })
+            foreach (bool system in new[] { true, false })
+            {
+                var definition = Updater.BuildUpgradeTaskXml(msi).Replace("msiexec.exe", "cmd.exe");
+                var previous = new TaskInfo { Exists = true, State = state,
+                    Definition = system ? definition : definition.Replace("S-1-5-18", "S-1-5-21-1-2-3-1001") };
+                bool busy = state != SchedulerState.Ready;
+                var calls = new System.Collections.Generic.List<string>();
+                bool allowed = SystemTask.MakeRoom(name, previous, () => calls.Add("stop"), () => calls.Add("delete"), out var reason);
+                check(allowed == !(busy && system) && previous.ActiveSystemTask == (busy && system)
+                    && string.Join(",", calls) == (busy && system ? "" : busy ? "stop,delete" : "delete"),
+                    "H3 registration respects the principal and state: " + name + " " + state + " SYSTEM=" + system);
+                if (!system)
+                {
+                    check(!SystemTask.MakeRoom(name, previous, () => {}, () => throw new IOException(), out reason)
+                        && reason.Contains("could not be removed"), "H3 failed foreign task removal refuses registration");
+                    int deletes = 0;
+                    previous.LastRunUtc = when;
+                    PackageCache.RemoveFinishedTask(name, _ => previous, _ => { deletes++; return true; });
+                    check(deletes == 0, "H3 foreign history cannot count as a finished service task");
+                }
+            }
             var temp = Path.GetTempFileName();
             try
             {

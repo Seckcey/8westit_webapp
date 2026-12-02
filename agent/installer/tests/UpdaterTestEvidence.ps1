@@ -1,4 +1,51 @@
 # Helpers for the disposable runner only. The ledger contains versions, counts and timestamps.
+function Protect-ProofText([string]$Text) {
+    foreach ($value in @($enrollment, $replacementKey, $env:MP_UPDATER_FIXTURE_TOKEN)) {
+        if ($value) { $Text = $Text.Replace($value, '[redacted]') }
+    }
+    if ($FailureEvidence -and !$enrollment) { $Text = $Text -replace '(?i)(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])', '[redacted]' }
+    $Text = $Text -replace '(?i)("(?:[^"]*token|LastGoodEnrollKey|EnrollKey|enrollment_key|TerminalKey|RustDeskRelayKey)"\s*:\s*")[^"]*(")', '$1[redacted]$2'
+    $Text = $Text -replace '(?i)(Bearer\s+)[^\s",<>]+', '$1[redacted]'
+    return ($Text -replace '(?i)(https?://[^\s?"<>]+)\?[^\s"<>]+', '$1?[redacted]')
+}
+function Pass-Proof([string]$Id, [string]$Detail) {
+    if ($watch -and $watch.Failure) { throw $watch.Failure }
+    $passed[$Id] = $Detail
+    [IO.File]::WriteAllText((Join-Path $root "$Id.pass"), $Detail)
+}
+function Show-ProofFailure([string]$Message) {
+    $reason = Protect-ProofText $Message
+    foreach ($id in $proofs) {
+        if ($passed.ContainsKey($id)) { Write-Host "PASS $id. $($passed[$id])" }
+        else { Write-Host "FAIL $id. $reason" }
+    }
+    function Evidence([string]$Label, [scriptblock]$Read) {
+        try {
+            $detail = @(& $Read) -join [Environment]::NewLine
+            if (!$detail) { $detail = '(absent)' }
+        } catch { $detail = 'Unavailable. ' + $_.Exception.Message }
+        Write-Host (Protect-ProofText "$Label $detail")
+    }
+    Evidence 'Observed' { Observed }
+    Evidence 'Agent log (last 120 lines)' { Get-Content -LiteralPath (Join-Path $vendor 'Agent/agent.log') -Tail 120 -ErrorAction Stop }
+    Evidence 'State file' { [IO.File]::ReadAllText($statePath) }
+    foreach ($name in $update,$heal) {
+        Evidence "Task $name" {
+            $t = Lookup $name
+            if ($t) { "state=$($t.State) last result=$($t.LastTaskResult) last run=$($t.LastRunTime)"; $t.Xml }
+        }
+        Evidence "Operational events for $name since $($sinceProof.ToString('o'))" {
+            $query = @{ LogName=$proofLog; StartTime=$sinceProof }
+            try { $events = Get-WinEvent -FilterHashtable $query -Oldest -ErrorAction Stop }
+            catch { if ($_.FullyQualifiedErrorId -like 'NoMatchingEventsFound*') { return }; throw }
+            foreach ($e in $events) {
+                $raw = $e.ToXml()
+                if (([xml]$raw).SelectSingleNode("//*[local-name()='Data' and @Name='TaskName' and text()='\$name']")) { $raw }
+            }
+        }
+    }
+    if ([IO.Directory]::Exists($root)) { [IO.File]::WriteAllText((Join-Path $root 'diagnosed'), '') }
+}
 function Lookup([string]$Name) {
     try { return $folder.GetTask($Name) }
     catch { if ($_.Exception.GetBaseException().HResult -ne -2147024894) { throw }; return $null }
@@ -41,7 +88,8 @@ function Wait-For([string]$Description, [scriptblock]$Check, [int]$Seconds = 180
 function State { if ([IO.File]::Exists($statePath)) { Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json } }
 function Field($Object, [string]$Name) { if ($Object -and $Object.PSObject.Properties[$Name]) { $Object.$Name } }
 function Observed {
-    $stage = [IO.File]::ReadAllText((Join-Path $root 'phase'))
+    $phasePath = Join-Path $root 'phase'
+    $stage = if ([IO.File]::Exists($phasePath)) { [IO.File]::ReadAllText($phasePath) } else { 'setup' }
     $rows = @(Events $stage)
     $counts = @($rows | Group-Object kind | ForEach-Object { "$($_.Name)=$($_.Count)" })
     $beats = @($rows | Where-Object kind -eq heartbeat | ForEach-Object version | Select-Object -Unique)

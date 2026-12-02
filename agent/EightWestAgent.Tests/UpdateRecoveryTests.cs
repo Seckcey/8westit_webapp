@@ -5,6 +5,8 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace EightWest.Agent.Tests
 {
@@ -15,8 +17,8 @@ namespace EightWest.Agent.Tests
             var now = DateTime.UtcNow;
             var dir = Path.Combine(WindowsPackageUpdate.CacheRoot, "milepost-package-" + new string('a', 64) + "-" + new string('b', 32));
             var definition = Updater.BuildUpgradeTaskXml(Path.Combine(dir, "download.msi"));
-            foreach (var scenario in new[] { "receipt unavailable", "different receipt", "rollback", "requires restart", "no launch",
-                "old task", "bad definition", "wrong directory", "bad time", "future time", "bad target", "no task", "never ran",
+            foreach (var scenario in new[] { "receipt unavailable", "different receipt", "rollback", "requires restart", "zero without promotion", "no launch",
+                "old task", "foreign result", "foreign running", "clock back queued", "clock back finished", "bad definition", "wrong directory", "bad time", "future time", "bad target", "no task", "never ran",
                 "older run", "queued", "running", "unknown state", "expired running", "expired queued", "query error", "expired query error", "cannot delete task" })
             {
                 bool expired = scenario.StartsWith("expired");
@@ -33,7 +35,17 @@ namespace EightWest.Agent.Tests
                         info.Definition = definition.Replace(dir, state.LaunchedUpdateDirectory);
                         break;
                     case "bad time": state.LastUpdateAttemptAtUtc = "yesterday"; break;
-                    case "future time": state.LastUpdateAttemptAtUtc = now.AddDays(2).ToString("o"); break;
+                    case "future time": state.LastUpdateAttemptAtUtc = now.AddDays(1).AddTicks(1).ToString("o"); break;
+                    case "clock back queued": case "clock back finished":
+                        state.LastUpdateAttemptAtUtc = (scenario.EndsWith("queued") ? now.AddDays(1) : now.AddMinutes(5)).ToString("o");
+                        info.State = scenario.EndsWith("queued") ? SchedulerState.Queued : SchedulerState.Ready;
+                        info.LastRunUtc = now.AddSeconds(-3);
+                        state.Save();
+                        break;
+                    case "foreign result": case "foreign running":
+                        info.Definition = definition.Replace("S-1-5-18", "S-1-5-19");
+                        if (scenario.EndsWith("running")) info.State = SchedulerState.Running;
+                        break;
                     case "bad target": state.LastUpdateAttemptVersion = "unreadable"; break;
                     case "old task": info.Definition = definition.Replace("msiexec.exe", "cmd.exe"); break;
                     case "bad definition": info.Definition = "<unexpected"; break;
@@ -43,9 +55,9 @@ namespace EightWest.Agent.Tests
                     case "queued": case "expired queued": info.State = SchedulerState.Queued; break;
                     case "running": case "expired running": info.State = SchedulerState.Running; break;
                     case "unknown state": info.State = SchedulerState.Unknown; break;
-                    case "rollback": case "requires restart":
+                    case "rollback": case "requires restart": case "zero without promotion":
                         state.LastUpdateAttemptVersion = "99.9.9";
-                        info.LastResult = scenario == "rollback" ? 1603 : 3010;
+                        info.LastResult = scenario == "rollback" ? 1603 : scenario == "requires restart" ? 3010 : 0;
                         break;
                 }
                 var logs = new List<string>();
@@ -65,16 +77,24 @@ namespace EightWest.Agent.Tests
                     });
                 }
                 finally { Log.SinkForTests = sink; }
-                bool wait = scenario == "queued" || scenario == "running" || scenario == "query error";
+                bool wait = scenario == "queued" || scenario == "running" || scenario == "query error" || scenario == "clock back queued";
                 bool finished = scenario == "receipt unavailable" || scenario == "different receipt" || scenario == "rollback"
-                    || scenario == "requires restart" || scenario == "cannot delete task";
-                bool promoted = finished && scenario != "rollback" && scenario != "requires restart";
+                    || scenario == "requires restart" || scenario == "zero without promotion" || scenario == "cannot delete task" || scenario == "clock back finished";
+                bool promoted = finished && state.LastUpdateAttemptVersion == Worker.Version;
                 check(pending == wait && state.LaunchedUpdateDirectory == (wait ? dir : "") && writes == (finished ? 1 : 0)
                     && removed == (finished ? 1 : 0) && mediaRemoved == (scenario == "rollback" ? 1 : 0)
                     && state.RepairSourceDirectory == (promoted ? dir : "previous")
+                    && (promoted || !finished || AgentState.Load().ShouldSkipUpdateForBackoff("111.0.0", TimeSpan.FromHours(6)))
                     && (!(scenario == "no launch" || scenario == "wrong directory" || scenario == "bad time" || scenario == "bad target" || scenario == "future time") || queried == 0)
                     && (!(scenario == "wrong directory" || scenario.StartsWith("bad ") || scenario == "future time" || expired) || logs.Count > 0),
                     "H3 reconcile " + scenario + " (pending=" + pending + ", receipts=" + writes + ", task deletes=" + removed + ")");
+                if (scenario == "clock back queued")
+                {
+                    var reloaded = AgentState.Load();
+                    check(reloaded.LaunchedUpdateDirectory == dir && !Updater.Reconcile(reloaded, now.AddDays(1), _ => info)
+                        && reloaded.LaunchedUpdateDirectory == "",
+                        "H3 a backwards clock still bounds a pending record to 24 hours after first observation");
+                }
             }
             var receipt = Path.Combine(AgentState.StorageDirectoryOverrideForTests, "immutable.exit");
             check(CompanionUpdateResult.WriteOnce(receipt, 0, _ => true), "H3 first receipt is published");
@@ -99,6 +119,19 @@ namespace EightWest.Agent.Tests
             check(publications.Count(won => won) == 1 && new[] { "0\r\n", "1603\r\n" }.Contains(File.ReadAllText(receipt))
                 && Directory.GetFiles(storage, "immutable.exit*").Length == 1, "H3 concurrent writers publish one complete receipt");
             File.Delete(receipt);
+            var lockedState = new AgentState { LaunchedUpdateDirectory = dir };
+            var updateLock = typeof(AgentState).GetField("_updateLock", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(lockedState);
+            using (var entered = new ManualResetEventSlim())
+            {
+                Task clear;
+                lock (updateLock)
+                {
+                    clear = Task.Run(() => { entered.Set(); lockedState.ClearUnusableUpdate(); });
+                    check(entered.Wait(2000) && !clear.Wait(120) && lockedState.LaunchedUpdateDirectory == dir,
+                        "H3 clearing an invalid record waits for the update lock");
+                }
+                check(clear.Wait(2000) && AgentState.Load().LaunchedUpdateDirectory == "", "H3 the cleared record is saved after releasing the update lock");
+            }
             StartDeadline(check);
             CheckReplacedImage(check);
             foreach (int length in new[] { 65535, 65536, 65537 })
@@ -160,7 +193,7 @@ namespace EightWest.Agent.Tests
         {
             var submitted = DateTime.UtcNow;
             foreach (string scenario in new[] { "always queued", "cancelled in queue", "running at deadline", "running on recheck", "finished at deadline", "started before cancellation",
-                "stale run", "never ran", "query unavailable", "recovered query" })
+                "stale run", "never ran", "absent", "query unavailable", "recovered query", "stop refused", "stop still pending" })
             {
                 var elapsed = TimeSpan.Zero;
                 int stops = 0, deletes = 0, finalReads = 0;
@@ -168,6 +201,7 @@ namespace EightWest.Agent.Tests
                 TaskInfo Read()
                 {
                     if (scenario == "query unavailable" || (scenario == "recovered query" && elapsed < TimeSpan.FromMinutes(2))) throw new COMException();
+                    if (scenario == "absent") return new TaskInfo();
                     if (elapsed >= TimeSpan.FromMinutes(2))
                     {
                         finalReads++;
@@ -182,15 +216,20 @@ namespace EightWest.Agent.Tests
                     }
                     return info;
                 }
-                bool started = SystemTask.WaitForStart(submitted, Read, () => {
+                var result = SystemTask.WaitForStart(submitted, Read, () => {
                     stops++;
+                    if (scenario == "stop refused") throw new COMException();
+                    if (scenario == "stop still pending") return;
                     info.State = scenario == "started before cancellation" ? SchedulerState.Running : SchedulerState.Ready;
                     if (scenario == "cancelled in queue") { info.LastRunUtc = submitted; info.LastResult = 0x41306; }
                 }, () => deletes++, () => elapsed, delay => elapsed += delay);
                 bool expected = scenario == "running at deadline" || scenario == "running on recheck" || scenario == "finished at deadline"
                     || scenario == "started before cancellation" || scenario == "recovered query";
-                check(started == expected && elapsed == TimeSpan.FromMinutes(2) && (expected || scenario == "query unavailable" ? deletes == 0 : deletes == 1)
-                    && stops == (scenario == "always queued" || scenario == "cancelled in queue" || scenario == "started before cancellation" ? 1 : 0),
+                bool stillQueued = scenario == "stop refused" || scenario == "stop still pending";
+                var expectedResult = expected ? TaskStart.Started : scenario == "query unavailable" || stillQueued ? TaskStart.Unknown : TaskStart.NotStarted;
+                bool shouldDelete = expectedResult == TaskStart.NotStarted && scenario != "absent";
+                bool shouldStop = stillQueued || scenario == "always queued" || scenario == "cancelled in queue" || scenario == "started before cancellation";
+                check(result == expectedResult && elapsed == TimeSpan.FromMinutes(2) && deletes == (shouldDelete ? 1 : 0) && stops == (shouldStop ? 1 : 0),
                     "H3 Scheduler " + scenario + " (elapsed=" + elapsed + ", stopped=" + stops + ", deleted=" + deletes + ")");
             }
         }

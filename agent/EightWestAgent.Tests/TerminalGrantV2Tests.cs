@@ -331,7 +331,7 @@ namespace EightWest.Agent.Tests
             .GetField(field, BindingFlags.Instance | BindingFlags.NonPublic).GetValue(worker);
 
         private static Worker TestWorker(AgentState state,
-            Func<string, object, bool, Dictionary<string, object>> post, Func<DateTime> now = null)
+            Func<string, object, bool, Dictionary<string, object>> post, Func<DateTime> now = null, Func<TimeSpan> elapsed = null)
         {
             var worker = new Worker();
             foreach (var pair in new Dictionary<string, object>
@@ -342,7 +342,7 @@ namespace EightWest.Agent.Tests
             })
                 typeof(Worker).GetField(pair.Key, BindingFlags.Instance | BindingFlags.NonPublic)
                     .SetValue(worker, pair.Value);
-            worker.SetRuntimeTestHooksForTests(new WorkerRuntimeTestHooks { PortalPost = post, UtcNow = now });
+            worker.SetRuntimeTestHooksForTests(new WorkerRuntimeTestHooks { PortalPost = post, UtcNow = now, EnrollmentElapsed = elapsed });
             return worker;
         }
 
@@ -352,6 +352,7 @@ namespace EightWest.Agent.Tests
             var oldRoot = AgentState.StorageDirectoryOverrideForTests;
             AgentState.StorageDirectoryOverrideForTests = root;
             var clock = DateTime.UtcNow;
+            var elapsed = TimeSpan.Zero;
             var response = new Dictionary<string, object> { ["ok"] = false };
             var calls = 0;
             var state = new AgentState { AgentUid = "synthetic-agent", AuthToken = VBearer,
@@ -362,7 +363,7 @@ namespace EightWest.Agent.Tests
                     "re-enrollment exercises the real enrollment request path and presents the token it holds");
                 calls++;
                 return response;
-            }, () => clock);
+            }, () => clock, () => elapsed);
             try
             {
                 state.Save();
@@ -371,6 +372,7 @@ namespace EightWest.Agent.Tests
                     "rejected enrollment preserves the pinned identity and key");
                 check(!(bool)WorkerCall(worker, "Enroll") && calls == 1, "a refusal delays the next enrollment");
                 clock = clock.AddMinutes(2);
+                elapsed += TimeSpan.FromMinutes(2);
                 response = new Dictionary<string, object> { ["ok"] = true, ["token"] = "synthetic-new-bearer" };
                 var blocked = Path.Combine(root, "blocked");
                 File.WriteAllText(blocked, "synthetic directory blocker");

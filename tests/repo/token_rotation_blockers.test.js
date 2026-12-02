@@ -113,7 +113,7 @@ test('a token the portal has replaced is never put back, and nothing restarts th
   assert.match(loop, /portalContact = true;\s*PublishUpdate\(_pendingUpdate\);/);
   assert.match(WORKER, /var held = RestartsHeld\(_state\.HasPendingTokenSave\(\)\);[\s\S]{0,120}Updater\.MaybeUpdate\(directive, _cfg, _state, held\);/);
   const session = read('agent/EightWestAgent/UpdateSession.cs');
-  assert.match(stripCs(session), /if \(ops\.RestartsHeld\(\) \|\| !CurrentForLaunch\(offer, seen\)\) return;\s*ops\.Record\(/);
+  assert.match(stripCs(session), /if \(ops\.RestartsHeld\(\) \|\| !CurrentForLaunch\(offer, seen\) \|\| Expired\(\)\s*\|\| Interlocked\.CompareExchange\(ref admitted, 1, 0\) != 0\) return;\s*ops\.Record\(/);
   assert.match(loop, /if \(!restartsHeld && \(DateTime\.UtcNow - _lastSelfHealCheck\)\.TotalMinutes >= 5\)\s*\{\s*_lastSelfHealCheck = DateTime\.UtcNow;\s*SelfHeal\.CheckStaleBinary\(_state\);/,
     'and no self-restart');
   assert.equal((stripCs(WORKER).match(/Updater\.MaybeUpdate\(/g) || []).length, 1, 'that is the only place the agent updates itself');

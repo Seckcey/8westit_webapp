@@ -13,7 +13,7 @@ import time
 from urllib.parse import urlsplit
 
 root = Path(sys.argv[1])
-token = secrets.token_hex(32)
+token = os.environ.get("MP_UPDATER_FIXTURE_TOKEN") or secrets.token_hex(32)
 lock = threading.Lock()
 refused_fingerprint = None
 assets = json.loads((root / "media.json").read_text(encoding="utf-8-sig"))

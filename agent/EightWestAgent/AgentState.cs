@@ -124,6 +124,8 @@ namespace EightWest.Agent
         public string LastUpdateAttemptVersion { get; set; } = "";
         public string LastUpdateAttemptAtUtc { get; set; } = "";
         public string LaunchedUpdateDirectory { get; set; } = "";
+        public string LaunchedUpdateClockAtUtc { get; set; } = "";
+        public string LastFailedInstallAtUtc { get; set; } = "";
         public string RepairSourceDirectory { get; set; } = "";
         internal UpdateSession ActiveUpdateSession { get; set; }
 
@@ -681,35 +683,60 @@ namespace EightWest.Agent
                 var oldVersion = LastUpdateAttemptVersion;
                 var oldTime = LastUpdateAttemptAtUtc;
                 var oldDirectory = LaunchedUpdateDirectory;
+                var oldClock = LaunchedUpdateClockAtUtc;
                 LastUpdateAttemptVersion = version ?? "";
                 // Task Scheduler reports its last start to the second.
                 var now = DateTime.UtcNow;
                 LastUpdateAttemptAtUtc = now.AddTicks(-(now.Ticks % TimeSpan.TicksPerSecond)).ToString("o");
                 LaunchedUpdateDirectory = directory;
+                LaunchedUpdateClockAtUtc = "";
                 try { Save(); }
                 catch
                 {
                     LastUpdateAttemptVersion = oldVersion;
                     LastUpdateAttemptAtUtc = oldTime;
                     LaunchedUpdateDirectory = oldDirectory;
+                    LaunchedUpdateClockAtUtc = oldClock;
                     throw;
                 }
             }
         }
 
-        internal void FinishUpdate(bool promoted)
+        internal DateTime UpdateWindowStart(DateTime attempted, DateTime now)
         {
             lock (FileGate)
+            lock (_updateLock)
+            {
+                var start = attempted;
+                if (DateTime.TryParseExact(LaunchedUpdateClockAtUtc, "o", System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.RoundtripKind, out var adjusted) && adjusted.Kind == DateTimeKind.Utc && adjusted < start)
+                    start = adjusted;
+                if (start <= now) return start;
+                // Age the wait from the corrected clock. Keep the original stamp for the receipt.
+                LaunchedUpdateClockAtUtc = now.ToString("o");
+                SafeSave();
+                return now;
+            }
+        }
+
+        internal void FinishUpdate(bool promoted, DateTime? failedInstallAt = null)
+        {
+            lock (FileGate)
+            lock (_updateLock)
             {
                 var directory = LaunchedUpdateDirectory;
                 var oldSource = RepairSourceDirectory;
+                var oldClock = LaunchedUpdateClockAtUtc;
                 if (promoted) RepairSourceDirectory = directory;
+                if (failedInstallAt.HasValue) LastFailedInstallAtUtc = failedInstallAt.Value.ToString("o");
                 LaunchedUpdateDirectory = "";
+                LaunchedUpdateClockAtUtc = "";
                 try { Save(); }
                 catch
                 {
                     LaunchedUpdateDirectory = directory;
                     RepairSourceDirectory = oldSource;
+                    LaunchedUpdateClockAtUtc = oldClock;
                     throw;
                 }
             }
@@ -718,29 +745,35 @@ namespace EightWest.Agent
         internal void ClearUnusableUpdate()
         {
             lock (FileGate)
+            lock (_updateLock)
             {
                 LaunchedUpdateDirectory = "";
+                LaunchedUpdateClockAtUtc = "";
                 try { Save(); }
                 catch { Log.Warn("The cleared installer record could not be saved."); }
             }
         }
 
         /// <summary>
-        /// True when the SAME target version was last attempted within
-        /// <paramref name="window"/> — used to skip retrying a failing update too soon.
-        /// A different target, an unparseable timestamp, or an expired window → false.
+        /// A recent failed installation holds all targets. Other launches hold their own target.
         /// </summary>
         public bool ShouldSkipUpdateForBackoff(string target, TimeSpan window)
+            => ShouldSkipUpdateForBackoff(target, window, DateTime.UtcNow);
+
+        internal bool ShouldSkipUpdateForBackoff(string target, TimeSpan window, DateTime now)
         {
             lock (_updateLock)
             {
+                bool Recent(string stamp)
+                {
+                    if (!DateTime.TryParse(stamp, null, System.Globalization.DateTimeStyles.RoundtripKind, out var value)) return false;
+                    var age = now - value.ToUniversalTime();
+                    return age >= -TimeSpan.FromDays(1) && age < window;
+                }
+                if (Recent(LastFailedInstallAtUtc)) return true;
                 if (!string.Equals(LastUpdateAttemptVersion, target, StringComparison.OrdinalIgnoreCase))
                     return false;
-                if (!DateTime.TryParse(LastUpdateAttemptAtUtc, null,
-                        System.Globalization.DateTimeStyles.RoundtripKind, out var t))
-                    return false;
-                var age = DateTime.UtcNow - t.ToUniversalTime();
-                return age >= TimeSpan.Zero && age < window;
+                return Recent(LastUpdateAttemptAtUtc);
             }
         }
 

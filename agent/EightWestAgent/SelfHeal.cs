@@ -172,10 +172,12 @@ namespace EightWest.Agent
         private static void RequestServiceRestart(AgentState state, string onDiskStr)
         {
             if (state.HasPendingTokenSave()) return;
-            if (SystemTask.TryRegisterAndRun(SystemTask.Heal, BuildTaskXml(), out var error))
+            var result = SystemTask.TryRegisterAndRun(SystemTask.Heal, BuildTaskXml(), out var error);
+            if (result != TaskStart.NotStarted)
             {
                 state.RecordSelfHealRestart(onDiskStr);
-                Log.Info("Self-heal requested a service restart to load " + onDiskStr + ".");
+                if (result == TaskStart.Started) Log.Info("Self-heal requested a service restart to load " + onDiskStr + ".");
+                else Log.Warn("Task Scheduler could not confirm the requested self-heal restart. " + error);
             }
             else Log.Warn("Self-heal could not start the restart task. " + error);
         }

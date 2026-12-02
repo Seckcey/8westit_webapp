@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -55,7 +56,7 @@ namespace EightWest.Agent
         void Verify(UpdateOffer offer, string msi, Action install);
         bool RestartsHeld();
         void Record(UpdateOffer offer, string directory);
-        bool RunTask(string msi);
+        TaskStart RunTask(string msi, Func<bool> expired);
         void CleanUnstarted(string directory);
         void Failed();
         void Delete(string directory);
@@ -66,6 +67,7 @@ namespace EightWest.Agent
     {
         private readonly IUpdateOperations ops;
         private readonly Func<DateTime> now;
+        private readonly TimeSpan launchLimit;
         private readonly object sync = new object();
         private UpdateOffer latest;
         private long revision;
@@ -80,8 +82,12 @@ namespace EightWest.Agent
         private string directory, msi;
         private DateTime readyAt;
 
-        internal UpdateSession(IUpdateOperations ops, Func<DateTime> now = null)
-        { this.ops = ops; this.now = now ?? (() => DateTime.UtcNow); }
+        internal UpdateSession(IUpdateOperations ops, Func<DateTime> now = null, TimeSpan? launchLimit = null)
+        {
+            this.ops = ops;
+            this.now = now ?? (() => DateTime.UtcNow);
+            this.launchLimit = launchLimit ?? TimeSpan.FromMinutes(5);
+        }
 
         internal void Answer(UpdateOffer offer, bool restartsHeld)
         {
@@ -221,33 +227,7 @@ namespace EightWest.Agent
                     {
                         if (revision != seen || held || stopped) continue;
                     }
-                    if (!ops.Enter()) continue;
-                    string unstarted = null;
-                    try
-                    {
-                        if (ops.RestartsHeld()) continue;
-                        if (!ops.ModulesReady(offer)) throw new UpdateFailure("The required modules changed.");
-                        ops.Verify(offer, msi, () =>
-                        {
-                            if (!ops.Enabled()) throw new UpdateFailure("Automatic updates were turned off.");
-                            if (ops.RestartsHeld() || !CurrentForLaunch(offer, seen)) return;
-                            // The latest verified offer is admitted here. Record it before submitting the task.
-                            ops.Record(offer, directory);
-                            var media = msi;
-                            var source = directory;
-                            // From here the task might own the media, even if the scheduler loses its reply.
-                            lock (sync) { expiry?.Dispose(); expiry = null; }
-                            active = null;
-                            msi = directory = null;
-                            if (!ops.RunTask(media)) unstarted = source;
-                        });
-                    }
-                    finally { ops.Leave(); }
-                    if (unstarted != null)
-                    {
-                        try { ops.Failed(); }
-                        finally { ops.CleanUnstarted(unstarted); }
-                    }
+                    TryLaunch(offer, seen);
                 }
                 catch (Exception ex)
                 {
@@ -256,6 +236,79 @@ namespace EightWest.Agent
                     Log.Warn(cancelled ? UpdateFailure.Cancelled : UpdateFailure.Explain(ex));
                     try { Discard(); } catch { Log.Warn("The agent could not remove the unfinished update files."); }
                 }
+            }
+        }
+
+        private void TryLaunch(UpdateOffer offer, long seen)
+        {
+            var media = msi;
+            var source = directory;
+            var clock = Stopwatch.StartNew();
+            if (!ops.Enter()) return;
+            int deadlinePassed = 0;
+            bool Expired() => Volatile.Read(ref deadlinePassed) != 0 || clock.Elapsed >= launchLimit;
+            // Only the verified worker or the deadline can claim this attempt.
+            int admitted = 0;
+            TaskStart? Submit()
+            {
+                if (Expired() || ops.RestartsHeld()) return null;
+                if (!ops.ModulesReady(offer)) throw new UpdateFailure("The required modules changed.");
+                TaskStart? start = null;
+                bool recorded = false;
+                try
+                {
+                    ops.Verify(offer, media, () =>
+                    {
+                        if (!ops.Enabled()) throw new UpdateFailure("Automatic updates were turned off.");
+                        if (ops.RestartsHeld() || !CurrentForLaunch(offer, seen) || Expired()
+                            || Interlocked.CompareExchange(ref admitted, 1, 0) != 0) return;
+                        ops.Record(offer, source);
+                        recorded = true;
+                        start = Expired() ? TaskStart.Unknown : ops.RunTask(media, Expired);
+                    });
+                }
+                catch (Exception) when (recorded)
+                {
+                    Log.Warn("The installer start could not be confirmed. Its files were kept.");
+                    return TaskStart.Unknown;
+                }
+                return start;
+            }
+
+            TaskStart? result;
+            bool timedOutBeforeAdmission = false;
+            try
+            {
+                // The worker owns the file holds. A stalled Windows call cannot keep the job gate.
+                var submission = Task.Factory.StartNew(Submit, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                var remaining = launchLimit - clock.Elapsed;
+                bool completed;
+                try { completed = submission.Wait(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero); }
+                catch (AggregateException) { completed = true; } // GetResult below preserves the original exception.
+                if (completed && !Expired()) result = submission.GetAwaiter().GetResult();
+                else
+                {
+                    Volatile.Write(ref deadlinePassed, 1);
+                    timedOutBeforeAdmission = Interlocked.CompareExchange(ref admitted, 2, 0) == 0;
+                    result = TaskStart.Unknown;
+                    submission.ContinueWith(t => { var ignored = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
+                }
+            }
+            finally { ops.Leave(); }
+            if (!result.HasValue) return;
+            lock (sync) { expiry?.Dispose(); expiry = null; }
+            active = null;
+            msi = directory = null;
+            if (deadlinePassed != 0)
+            {
+                // Before admission no task could have received this path. Save only the target wait.
+                if (timedOutBeforeAdmission) ops.Record(offer, "");
+                Log.Warn("The installer start exceeded its time limit. Its files were kept.");
+            }
+            if (result == TaskStart.NotStarted)
+            {
+                try { ops.Failed(); }
+                finally { ops.CleanUnstarted(source); }
             }
         }
 

@@ -7,6 +7,18 @@ const { REPO_ROOT } = require('./_helpers');
 const root = path.join(REPO_ROOT, 'agent/EightWestAgent');
 const read = name => fs.readFileSync(path.join(root, name), 'utf8');
 
+test('installed updater groups have separate Windows runners and complete historical sources', () => {
+  const job = fs.readFileSync(path.join(REPO_ROOT, '.github/workflows/windows-agent.yml'), 'utf8').split('\n  installed-updater:')[1];
+  assert.match(job, /fail-fast: false/);
+  assert.match(job, /timeout-minutes: 44\b/);
+  const groups = /group: \[([^\]]+)\]/.exec(job);
+  assert.ok(groups);
+  assert.deepEqual(groups[1].split(',').map(s => s.trim()), ['park', 'chain', 'direct', 'refusals', 'selfheal', 'rollback']);
+  assert.match(job, /Invoke-UpdaterProductTest\.ps1 -Group/);
+  const media = fs.readFileSync(path.join(REPO_ROOT, 'agent/installer/tests/New-UpdaterTestMedia.ps1'), 'utf8');
+  assert.match(media, /git -C \$repo archive [^\n]+ \$Revision\s*\r?\n/);
+});
+
 test('S6 cache lookup uses the installer UpgradeCode', () => {
   const product = fs.readFileSync(path.join(REPO_ROOT, 'agent/installer/Product.wxs'), 'utf8');
   const guid = /<Package\b[^>]*\bUpgradeCode\s*=\s*"\{?([\da-f-]{36})\}?"/i.exec(product);
