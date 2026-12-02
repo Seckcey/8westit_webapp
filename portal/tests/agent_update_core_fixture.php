@@ -54,7 +54,22 @@ function core_test_policy(): array
 function core_test_row(): array
 {
     return ['os_name' => 'Windows 11', 'agent_version' => '1.28.0', 'update_held' => 0, 'target_version' => '',
-        'capabilities_json' => '["modules_v1"]', 'modules_json' => '[]'];
+        'capabilities_json' => '["modules_v1"]',
+        'modules_json' => '[{"name":"execution","version":"3.2.1","state":"ready","error":"","pct":100}]'];
+}
+
+/** Both S5 entry points expose the same exception for an unavailable publication. */
+function core_test_expect_unavailable(string $fact, callable $read): void
+{
+    try {
+        $value = $read();
+        if (is_resource($value['handle'] ?? null)) fclose($value['handle']);
+        $observed = 'returned ' . get_debug_type($value);
+    } catch (Throwable $e) {
+        if (get_class($e) === RuntimeException::class && $e->getMessage() === 'Windows package verification unavailable.') return;
+        $observed = get_class($e) . ' with message ' . $e->getMessage();
+    }
+    throw new RuntimeException("$fact expected RuntimeException('Windows package verification unavailable.'), observed $observed");
 }
 
 function core_test_publish_v1(string $root): string

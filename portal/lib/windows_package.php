@@ -245,13 +245,19 @@ function mp_wp_core_validate(mixed $value, array $raw): array
     return $c;
 }
 
+/** The operator can link installers to its publication volume. Walk its children from the resolved directory. */
+function mp_wp_core_installers_root(string $appRoot): string
+{
+    clearstatcache(true);
+    $root = realpath($appRoot . '/installers');
+    mp_wp_require($root !== false && is_dir($root));
+    return $root;
+}
+
 /** Only called with fixed components or a validated catalog commit. Compare the named and opened regular file. */
 function mp_wp_core_file(string $appRoot, array $parts)
 {
-    $root = $appRoot . '/installers';
-    clearstatcache(true);
-    $path = realpath($root);
-    mp_wp_require($path !== false && !is_link($root) && is_dir($path));
+    $path = mp_wp_core_installers_root($appRoot);
     foreach ($parts as $part) {
         mp_wp_require(preg_match('/^[a-z0-9][a-z0-9.-]*$/D', $part) === 1);
         $path .= DIRECTORY_SEPARATOR . $part;
@@ -298,8 +304,8 @@ function mp_wp_core_open(string $appRoot, string $commit, int $bytes, string $sh
 function mp_wp_core_module_check(string $appRoot, array $module, bool $hashFile): void
 {
     require_once __DIR__ . '/agent_modules.php';
-    mp_wp_require(!is_link($appRoot . '/installers'));
-    $h = mp_agent_module_open($appRoot . '/installers/modules', $module['name'], $module['sha256']);
+    $root = mp_wp_core_installers_root($appRoot);
+    $h = mp_agent_module_open($root . DIRECTORY_SEPARATOR . 'modules', $module['name'], $module['sha256']);
     mp_wp_require(is_resource($h));
     try {
         mp_wp_require(fstat($h)['size'] === $module['bytes']);
@@ -308,6 +314,33 @@ function mp_wp_core_module_check(string $appRoot, array $module, bool $hashFile)
             mp_wp_require(hash_update_stream($hash, $h) === $module['bytes'] && hash_equals($module['sha256'], hash_final($hash)));
         }
     } finally { fclose($h); }
+}
+
+/** Public v2 reader for the installer download. An absent pin means there is no core publication. */
+function mp_wp2_load(string $appRoot, array $deliveryCfg): ?array
+{
+    if (!array_key_exists('core_catalog_sha256', $deliveryCfg)) return null;
+    try {
+        return mp_wp_core_load($appRoot, $deliveryCfg);
+    } catch (Throwable $e) {
+        throw new RuntimeException('Windows package verification unavailable.');
+    }
+}
+
+/** Open the MSI described by the validated catalog. The caller owns the verified, rewound handle. */
+function mp_wp2_open_core(string $appRoot, array $catalog): array
+{
+    try {
+        $p = $catalog['packages']['core'] ?? null;
+        $commit = $catalog['source_commit'] ?? null;
+        mp_wp_require(($catalog['schema'] ?? null) === 'milepost.windows-packages.v2' && is_string($commit)
+            && is_array($p) && ($p['filename'] ?? null) === 'agent-template-core.msi'
+            && is_int($p['bytes'] ?? null) && mp_wp_digest($p['sha256'] ?? null));
+        $handle = mp_wp_core_open($appRoot, $commit, $p['bytes'], $p['sha256']);
+        return ['handle' => $handle, 'bytes' => $p['bytes'], 'sha256' => $p['sha256'], 'filename' => $p['filename']];
+    } catch (Throwable $e) {
+        throw new RuntimeException('Windows package verification unavailable.');
+    }
 }
 
 function mp_wp_core_directive(array $c, array $raw, string $base): array

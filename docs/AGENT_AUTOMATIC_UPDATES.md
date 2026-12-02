@@ -19,7 +19,7 @@ reported version reaches or exceeds it.
 
 The core target must be newer and match the signed release catalog. Publish the MSI and both
 module files before enabling offers. Agent 1.28.x needs an MSI strictly below 30,000,000 bytes.
-Agent 1.29.0 and later accept one strictly below 60,000,000 bytes. A missing module report,
+Agent 1.29.0 and later accept one strictly below 60,000,000 bytes. A missing or empty module report,
 a blocked folder, or a broken core publication withholds the update. A reported `failed` module
 appears in the operator report and can retry. The agent verifies the required module pins before
 installation. A running job defers both the offer and the download. Setup links still install
@@ -28,9 +28,32 @@ through v1, and an eligible installation can move to core on a later heartbeat.
 From the portal application root, run `php cron/agent_update_report.php` or
 `php cron/agent_update_report.php --json`. The report shows the two targets, rollout mode,
 catalog pin prefixes, per-device eligibility and module errors. The `gate` field explains a
-common refusal such as a hold. Its offer calculation omits running jobs so operators can compare
+common refusal such as a hold. A common gate leaves `reason=null`. The core decision supplies
+the reason when it runs. The offer calculation omits running jobs so operators can compare
 publication eligibility between checks. Read `blocked` computer rows before enabling a rollout.
 Run `php cron/installer_drift_check.php` to verify release bytes, including both module hashes.
+
+For the first S4 deployment, copy the reviewed `portal/cron/agent_update_report.php` to a private
+directory as `agent_update_report.php`. Run both captures as `eightwest-milepost` in that directory,
+with both core keys absent. Before deployment, load the live portal libraries explicitly.
+
+```sh
+umask 077
+/usr/bin/php ./agent_update_report.php --app-root=/srv/8west/apps/milepost/current > before.report &&
+    awk '/^offer /' before.report > before.offers
+```
+
+After deployment, run the installed copy and compare the offer lines.
+
+```sh
+umask 077
+/usr/bin/php /srv/8west/apps/milepost/current/cron/agent_update_report.php > after.report &&
+    awk '/^offer /' after.report > after.offers &&
+    diff -u before.offers after.offers
+```
+
+An older portal without module reporting prints one availability notice and still lists every
+offer. The comparison should be empty for devices whose stored facts stayed the same.
 
 Remove `agent_update.core_target_version` to stop core offers and restore the existing v1 decision
 on the next request. Clear `agent_update.enabled` to stop all Windows offers and new downloads.

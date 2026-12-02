@@ -116,7 +116,7 @@ After the unchanged common gates (not held, Windows, `agent_update.enabled`):
 
 1. canary mode: the computer's selection equals the core target, else nothing;
 2. the core target is strictly newer than the reported version, else nothing;
-3. the stored module report is a list with no `blocked` row, else nothing;
+3. the stored module report is a nonempty list with no `blocked` row, else nothing;
 4. the pinned catalog loads and validates, and its `versions.agent` equals the core target;
 5. `packages.core.bytes` is under 30,000,000 when the reported version is below 1.29.0, and under
    60,000,000 otherwise;
@@ -256,11 +256,26 @@ this spec's section 7 kept current.
 
 ## 7. Release steps (for the coordinator)
 
-1. Leave both core keys absent. Before the first S4 deploy, stage the reviewed
-   `cron/agent_update_report.php` in a private directory with a sibling `lib` link to the
-   current portal's `lib`. Run it as the application reader and save the `offer ` lines.
-   Deploy S4 with `deploy.sh` (no migration), run `php cron/agent_update_report.php` from
-   the application root and compare its offer lines for the same stored device facts.
+1. Leave both core keys absent. Copy the reviewed `portal/cron/agent_update_report.php` to a
+   private directory as `agent_update_report.php`. Run both captures as `eightwest-milepost`
+   from that directory. Before deploying, use the current portal libraries.
+
+   ```sh
+   umask 077
+   /usr/bin/php ./agent_update_report.php --app-root=/srv/8west/apps/milepost/current > before.report &&
+       awk '/^offer /' before.report > before.offers
+   ```
+
+   Deploy S4 with `deploy.sh` (no migration). Run the installed report and compare. Devices
+   with the same stored facts must have identical offer lines.
+
+   ```sh
+   umask 077
+   /usr/bin/php /srv/8west/apps/milepost/current/cron/agent_update_report.php > after.report &&
+       awk '/^offer /' after.report > after.offers &&
+       diff -u before.offers after.offers
+   ```
+
    The lab can also compare `php portal/tests/agent_update_core_test.php --dump-matrix` with
    the same command followed by the path to a clean 284162e3 checkout's `portal` directory.
 2. Publish the two module files (S2 layout) and check the drift cron is quiet.

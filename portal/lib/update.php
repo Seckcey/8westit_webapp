@@ -93,7 +93,7 @@ function agent_update_core_decision(array $agent, array $au): ?array
         if (!version_compare($target, $current, '>')) return ['directive' => null, 'reason' => 'no_newer'];
         $stored = $agent['modules_json'] ?? null;
         $report = is_string($stored) ? json_decode($stored) : null;
-        if (!is_array($report)) return ['directive' => null, 'reason' => 'modules_unreported'];
+        if (!is_array($report) || $report === []) return ['directive' => null, 'reason' => 'modules_unreported'];
         foreach ($report as $m) {
             if (!is_object($m) || !is_string($m->state ?? null)) return ['directive' => null, 'reason' => 'modules_unreported'];
             if ($m->state === 'blocked') return ['directive' => null, 'reason' => 'modules_blocked'];

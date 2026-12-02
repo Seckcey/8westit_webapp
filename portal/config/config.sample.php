@@ -82,7 +82,8 @@ return [
                                                          //   MSI is Authenticode-valid with an allowed signer
         'expected_publisher'         => '8 West Ventures, LLC', // required signer subject substring (when required; matches the issued Trusted Signing subject CN/O)
         'allowed_thumbprints'        => [],              // allowed 40-hex signer thumbprints (when required)
-        // 'core_catalog_sha256' => '',   // SHA-256 of the published windows-package-catalog-v2.json; omit until published
+        // 'core_catalog_sha256' => '',   // SHA-256 of installers/windows-package-catalog-v2.json
+        // Omit until the catalog and installers/packages/<source_commit>/core/agent-template-core.msi are published.
     ],
 
     // HARD KILL-SWITCH — DEFAULT OFF. While 'enabled' is false, the public macOS installer endpoint

@@ -14,7 +14,9 @@ $matrix = ['embedded' => ['agent_version' => '1.26.18'], 'modular' => ['agent_ve
     'held' => ['update_held' => 1], 'missing_policy' => ['update_held' => null], 'equal' => ['agent_version' => '1.28.1'],
     'newer' => ['agent_version' => '1.29.0'], 'linux' => ['os_name' => 'Linux']];
 $before = [];
-foreach ($matrix as $label => $overrides) $before[$label] = resolve_agent_update($overrides + $row);
+$matrixRow = $row;
+$matrixRow['modules_json'] = '[]'; // Keep the original ten v1 comparison inputs.
+foreach ($matrix as $label => $overrides) $before[$label] = resolve_agent_update($overrides + $matrixRow);
 if ($dump) { echo json_encode($before, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), "\n"; exit; }
 
 function same_core(mixed $expected, mixed $actual, string $label): void
@@ -30,7 +32,23 @@ foreach ([true, 1290, ['invalid']] as $badTarget) {
     same_core(null, resolve_agent_update($row), 'malformed configured target cannot fall back to v1');
 }
 $au['core_target_version'] = '1.30.0';
+$loadCore = static function () use ($root, &$policy): ?array { return mp_wp2_load($root, $policy); };
+same_core(null, $loadCore(), 'S5 absent core pin');
 $policy['core_catalog_sha256'] = $pin;
+$loaded = $loadCore();
+same_core($catalog + ['catalog_sha256' => $pin], $loaded, 'S5 validated catalog with its pin');
+$openCore = static fn() => mp_wp2_open_core($root, $loaded);
+$opened = $openCore();
+$handle = $opened['handle'] ?? null;
+same_core('resource (stream)', get_debug_type($handle), 'S5 verified core handle type');
+try {
+    unset($opened['handle']);
+    same_core(['bytes' => $catalog['packages']['core']['bytes'], 'sha256' => $catalog['packages']['core']['sha256'],
+        'filename' => 'agent-template-core.msi'], $opened, 'S5 descriptor metadata');
+    same_core(0, ftell($handle), 'S5 verified descriptor position before streaming');
+    $body = stream_get_contents($handle);
+    same_core(bin2hex("core\0MSI\xff"), is_string($body) ? bin2hex($body) : $body, 'S5 pinned bytes read from the returned handle (hex)');
+} finally { fclose($handle); }
 $decision = static fn(array $r) => agent_update_core_decision($r, $GLOBALS['CONFIG']['agent_update']);
 $assertGate = static function (string $reason, array $r) use ($decision): void {
     same_core(['directive' => null, 'reason' => $reason], $decision($r), $reason);
@@ -77,10 +95,14 @@ same_core($expected, resolve_agent_update(['target_version' => '1.30.0'] + $row)
 $au['fleet_wide'] = true;
 foreach (['1.30.0','1.31.0'] as $version) $assertGate('no_newer', ['agent_version' => $version] + $row);
 foreach ([null, '', '{', '{}', '{"0":{}}', 'null', 'false', '["bad row"]'] as $bad) $assertGate('modules_unreported', ['modules_json' => $bad] + $row);
+$empty = ['modules_json' => '[]'] + $row;
+same_core(['directive' => null, 'reason' => 'modules_unreported'], $decision($empty), 'empty module list on an eligible core device');
+same_core(null, resolve_agent_update($empty), 'empty module list with a valid v1 publication');
 $assertGate('modules_blocked', ['modules_json' => '[{"state":"ready"},{"state":"blocked"}]'] + $row);
 same_core($expected, resolve_agent_update(['modules_json' => '[{"state":"failed"}]'] + $row), 'failed is reported but allowed');
 foreach ([null, '', strtoupper($pin), str_repeat('0', 64)] as $bad) {
     $policy['core_catalog_sha256'] = $bad;
+    core_test_expect_unavailable('S5 present invalid core pin ' . json_encode($bad), $loadCore);
     $assertGate('package_unavailable', $row);
     same_core($before['older'], resolve_agent_update($matrix['older'] + $row), 'broken core leaves v1 available');
 }
@@ -89,8 +111,10 @@ $assertGate('package_unavailable', $row);
 $policy['core_catalog_sha256'] = $pin;
 $catalogPath = $root . '/installers/windows-package-catalog-v2.json';
 unlink($catalogPath); $assertGate('package_unavailable', $row);
+core_test_expect_unavailable('S5 missing pinned catalog file', $loadCore);
 foreach (['{', str_repeat(' ', 131073)] as $bytes) {
     core_test_put($catalogPath, $bytes); $policy['core_catalog_sha256'] = hash('sha256', $bytes);
+    core_test_expect_unavailable('S5 invalid pinned catalog of ' . strlen($bytes) . ' bytes', $loadCore);
     $assertGate('package_unavailable', $row);
 }
 $policy['core_catalog_sha256'] = core_test_pin($root, $catalog);
@@ -150,10 +174,13 @@ $pristine = file_get_contents($msi);
 foreach ([$msi, $module] as $path) {
     $original = file_get_contents($path);
     unlink($path); $assertGate('package_unavailable', $row);
+    if ($path === $msi) core_test_expect_unavailable('S5 missing core MSI', $openCore);
     core_test_put($path, $original . 'x'); $assertGate('package_unavailable', $row);
+    if ($path === $msi) core_test_expect_unavailable('S5 core MSI with an extra byte', $openCore);
     core_test_put($path, $original);
 }
 core_test_put($msi, str_repeat('x', strlen($pristine))); $assertGate('package_unavailable', $row);
+core_test_expect_unavailable('S5 core MSI of the pinned size with different content', $openCore);
 core_test_put($msi, $pristine);
 core_test_put($module, str_repeat('x', strlen('execution')));
 same_core($expected, resolve_agent_update($row), 'heartbeat checks module length only');
