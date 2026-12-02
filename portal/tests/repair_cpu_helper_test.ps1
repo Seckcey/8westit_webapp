@@ -142,6 +142,45 @@ function Get-Command($Name,$CommandType,$ErrorAction) {
     $f.definition=$definition
     [pscustomobject]@{Definition=$definition}
 }
+
+# Register-ObjectEvent dispatches each notification on a separate work item. The native
+# reader calls its handler in stream order, including the final null, so enqueue there.
+if (-not ('CpuHelperStderrObserver' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Threading;
+
+public sealed class CpuHelperStderrObserver : IDisposable {
+    private readonly Process worker;
+    private readonly Queue<string> lines = new Queue<string>();
+
+    public CpuHelperStderrObserver(Process worker) {
+        this.worker = worker;
+        worker.ErrorDataReceived += Record;
+    }
+
+    private void Record(object sender, DataReceivedEventArgs args) {
+        lock (lines) {
+            lines.Enqueue(args.Data);
+            Monitor.Pulse(lines);
+        }
+    }
+
+    public string NextLine(int milliseconds) {
+        lock (lines) {
+            if (lines.Count == 0) Monitor.Wait(lines, milliseconds);
+            if (lines.Count == 0) throw new TimeoutException("No worker stderr event arrived.");
+            return lines.Dequeue();
+        }
+    }
+
+    public void Dispose() { worker.ErrorDataReceived -= Record; }
+}
+'@
+}
+
 function New-FixtureWorker {
     if (!$f.marker -or $f.worker -or $f.serviceReads -ne 1) { throw 'Worker before prestate or service selection.' }
     $native=[Diagnostics.Process]::new()
@@ -177,16 +216,12 @@ function New-FixtureWorker {
         return $ok
     }
     $proxy | Add-Member ScriptMethod BeginErrorReadLine {
-        # Observe the native async drain without competing with it for the pipe.
-        $f.stderrId='cpu-helper-'+[guid]::NewGuid().ToString('N')
-        Register-ObjectEvent -InputObject $this.Native -EventName ErrorDataReceived -SourceIdentifier $f.stderrId
-        $this.Native.BeginErrorReadLine()
+        $observer=[CpuHelperStderrObserver]::new($this.Native)
+        try { $this.Native.BeginErrorReadLine() } catch { $observer.Dispose(); throw }
+        $f.stderrObserver=$observer
     }
     $proxy | Add-Member ScriptMethod NextErrorLine {
-        $record=Wait-Event -SourceIdentifier $f.stderrId -Timeout 10
-        if (!$record) { throw 'No worker stderr event arrived.' }
-        $line=$record.SourceEventArgs.Data
-        Remove-Event -EventIdentifier $record.EventIdentifier
+        $line=$f.stderrObserver.NextLine(10000)
         if ($null -eq $line) { $f.stderrClosed=$true } else { $f.workerEvents.Add($line) }
         return $line
     }
@@ -198,7 +233,7 @@ function New-FixtureWorker {
             return $done
         }
         if ($milliseconds -ne 120000) { throw 'Wrong restart deadline.' }
-        if (!$f.stdoutTask -or !$f.stderrId) { throw 'Worker must drain both pipes before waiting.' }
+        if (!$f.stdoutTask -or !$f.stderrObserver) { throw 'Worker must drain both pipes before waiting.' }
         if ($f.literalWorker -or $f.workerDeadline) { return $this.Native.WaitForExit(20000) }
         if ($f.timeout) {
             # Start the synthetic deadline when the worker has entered its uninterruptible operation.
@@ -225,12 +260,12 @@ function New-FixtureWorker {
     $proxy | Add-Member ScriptMethod Dispose {
         try {
             if (!$this.Native.HasExited) { throw 'Restart worker is still running.' }
-            if (!$f.stderrId -or !$f.stdoutTask) { throw 'Missing worker pipe drain.' }
+            if (!$f.stderrObserver -or !$f.stdoutTask) { throw 'Missing worker pipe drain.' }
             while (!$f.stderrClosed) { [void]$this.NextErrorLine() }
             $f.childExit=$this.Native.ExitCode
             $f.childOutput=$f.stdoutTask.Result
         } finally {
-            if ($f.stderrId) { Unregister-Event -SourceIdentifier $f.stderrId }
+            if ($f.stderrObserver) { $f.stderrObserver.Dispose() }
             $this.Native.Dispose()
         }
         $f.removals++
@@ -250,6 +285,18 @@ function New-Pair($id,$name,$path,$delta) {
 function New-Load($id,$pct) {
     # CPU seconds over the fixture's ten seconds and four logical processors.
     New-Pair $id 'PrivateApp' 'Q:\Private\App.exe' ($pct * 0.4)
+}
+function Format-WorkerResult($f) {
+    $exitCode=if ($null -eq $f.childExit) { '<unavailable>' } else { $f.childExit }
+    $stdout='stdoutLength=<unavailable>'
+    if ($null -ne $f.childOutput) {
+        $stdout="stdoutLength=$($f.childOutput.Length)"
+        if ($f.childOutput.Length -lt 200) { $stdout+=" stdout=$(ConvertTo-Json -InputObject $f.childOutput -Compress)" }
+    }
+    @(
+        "childExit=$exitCode $stdout stderrLines=$($f.workerEvents.Count)"
+        foreach ($line in $f.workerEvents) { $line.Substring(0,[Math]::Min(300,$line.Length)) }
+    ) -join [Environment]::NewLine
 }
 function Check-Run($pairs,$category,$helper,$pct,$total,$action,$reason,$expectedAction,$exitCode,[hashtable]$options=@{}) {
     $f=@{logical=4;product=1;longSeconds=10;shortSeconds=5;service='Running';mode='Auto';owner=13;
@@ -300,18 +347,24 @@ function Check-Run($pairs,$category,$helper,$pct,$total,$action,$reason,$expecte
     if ($expectedAction -and ($f.sleeps -join ',') -ne '10,5') { throw 'Action without five-second recheck.' }
     # A native child reads CIM directly. Only the parent's service read passes through the fixture.
     $expectedServiceReads=if ($f.literalWorker) { 1 } else { 2 }
-    if ($f.worker -and ($f.serviceReads -ne $expectedServiceReads -or $f.removals -ne 1 -or $f.stops -ne [int][bool]$f.timeout)) { throw 'Restart worker leaked or omitted its ownership check.' }
+    if ($f.worker -and ($f.serviceReads -ne $expectedServiceReads -or $f.removals -ne 1 -or $f.stops -ne [int][bool]$f.timeout)) {
+        throw "Restart worker leaked or omitted its ownership check. $(Format-WorkerResult $f)"
+    }
     if ($f.cleanupFailure -and $f.injected -cne $f.cleanupFailure) { throw 'The requested cleanup failure did not occur.' }
     if ($f.literalWorker -and ($f.childExit -ne 0 -or $f.workerEvents.Count -ne 0 -or
-        $f.childOutput -cne ('changed'+[Environment]::NewLine))) { throw 'The literal worker did not return exactly changed.' }
+        $f.childOutput -cne ('changed'+[Environment]::NewLine))) {
+        throw "The literal worker did not return exactly changed. $(Format-WorkerResult $f)"
+    }
     if ($f.workerDeadline -and ($f.childExit -ne 1 -or $f.childOutput -cne '' -or
         ($f.workerEvents -join ',') -cne 'service_read,clock_started,restart_service WSearch,elapsed_149,elapsed_150')) {
-        throw 'The constantly pending service must make exactly one restart and the worker must exit silently at 150 seconds.'
+        throw "The constantly pending service must make exactly one restart and the worker must exit silently at 150 seconds. $(Format-WorkerResult $f)"
     }
     if ($f.pipeLoad) {
         $stdout=if ($f.pipeLoad -eq 'both') { 'private stdout '+('o'*262144)+[Environment]::NewLine } else { '' }
         if ($f.childExit -ne 0 -or $f.workerEvents -cnotcontains ('private stderr '+('e'*262144)) -or
-            $f.childOutput -cne ($stdout+'running'+[Environment]::NewLine)) { throw 'Missing worker pipe-pressure evidence.' }
+            $f.childOutput -cne ($stdout+'running'+[Environment]::NewLine)) {
+            throw "Missing worker pipe-pressure evidence. $(Format-WorkerResult $f)"
+        }
     }
     $expectedCount=if ($f.product -eq 1) { $f.logical } else { 1 }
     $expected=[ordered]@{logical_processors=$expectedCount;total_cpu_pct=$total;top_category=$category;helper=$helper;helper_cpu_pct=$pct;action=$action;reason=$reason}
