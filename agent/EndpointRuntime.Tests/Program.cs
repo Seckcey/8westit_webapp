@@ -840,11 +840,11 @@ internal static class Program
             {
                 using (var peer = new TerminalPeer(() => selected = store.Resolve(pin, TerminalPeer.InstalledRuntime), home.FullName,
                     (operation, body, cancel) => Task.FromResult(new TerminalReply { State = operation == "terminal_poll" ? "idle" : "unexpected" }),
-                    checkLaunch: path => store.CheckLaunch(pin, path)))
+                    checkLaunch: path => store.HoldLaunch(pin, path)))
                 {
                     Check(await peer.RunOnce(null, null, CancellationToken.None) == "idle"
                         && string.Equals(selected, expected, StringComparison.OrdinalIgnoreCase), "terminal peer verified and polled with the expected image");
-                    store.CheckLaunch(pin, selected);
+                    using (store.HoldLaunch(pin, selected))
                     using (var runtime = await CodexExecutionRuntime.Start(selected, home.FullName, CancellationToken.None))
                         Check(Guid.TryParse(runtime.SessionId, out _), "pinned executor initialized from " + selected);
                 }

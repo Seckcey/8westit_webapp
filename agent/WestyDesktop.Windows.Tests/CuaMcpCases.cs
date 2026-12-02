@@ -4,6 +4,8 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -26,7 +28,8 @@ internal static class CuaMcpCases
         Check(string.Equals(info.FileName, Path.GetFullPath(expected), StringComparison.OrdinalIgnoreCase),
             "Cua resolved the expected installed image");
         var bundleDir = Path.Combine(install, pin.BundledDirectory);
-        Check(info.WorkingDirectory == (Directory.Exists(bundleDir) ? bundleDir : install), "Cua uses the expected installed working folder");
+        Check(info.WorkingDirectory == (string.Equals(expected, pin.BundledPath(install), StringComparison.OrdinalIgnoreCase) ? bundleDir : install),
+            "Cua uses the working folder for the expected installed image");
         using (var client = CuaMcpClient.Start(new DesktopGrant(), store))
         using (var running = Process.GetProcessById(client.ProcessId))
         using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
@@ -77,16 +80,27 @@ internal static class CuaMcpCases
         // Reproduce .NET Framework's redirected-stdin preamble on hosted UTF-8
         // consoles. Production must not change this process-global setting.
         Console.InputEncoding = new UTF8Encoding(true);
-        var fixture = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "milepost-cua-cwd-" + Guid.NewGuid().ToString("N")));
+        var owner = WindowsIdentity.GetCurrent().User;
+        var acl = new DirectorySecurity();
+        acl.SetAccessRuleProtection(true, false);
+        acl.AddAccessRule(new FileSystemAccessRule(owner, FileSystemRights.FullControl,
+            InheritanceFlags.ObjectInherit | InheritanceFlags.ContainerInherit, PropagationFlags.None, AccessControlType.Allow));
+        var vendor = Directory.CreateDirectory(Path.Combine(Environment.CurrentDirectory, "milepost-cua-cwd-" + Guid.NewGuid().ToString("N")), acl);
+        var fixture = vendor.CreateSubdirectory("Agent");
         try
         {
-            var store = new ModuleStore(fixture.FullName);
+            var store = new ModuleStore(fixture.FullName, owner.Value);
             Check(CuaMcpClient.StartInfo(store).WorkingDirectory == fixture.FullName, "Cua uses the install folder when its bundled folder is missing");
             var bundle = fixture.CreateSubdirectory(ModulePins.ComputerUse.BundledDirectory);
-            try { Check(CuaMcpClient.StartInfo(store).WorkingDirectory == bundle.FullName, "Cua keeps its bundled working folder when present"); }
-            finally { bundle.Delete(); }
+            Check(CuaMcpClient.StartInfo(store).WorkingDirectory == bundle.FullName, "Cua keeps its bundled working folder when present");
+            var pin = ModulePins.ComputerUse;
+            var stored = pin.StorePath(fixture.FullName);
+            using (store.Open(pin, true)) File.WriteAllText(stored, "inert path-selection fixture");
+            var fromStore = CuaMcpClient.StartInfo(store);
+            Check(fromStore.FileName == stored && fromStore.WorkingDirectory == fixture.FullName,
+                "store Cua uses the checked install folder even when the bundled directory exists");
         }
-        finally { fixture.Delete(); }
+        finally { vendor.Delete(true); }
         var native = new CuaPermissions { browser = false, desktop = true, launch = true };
         CuaMcpClient.EnforcePreferences("click", new Dictionary<string, object> { ["pid"] = Process.GetCurrentProcess().Id }, native);
         Check(true, "browser Deny preserves an exact native process target");

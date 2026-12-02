@@ -205,6 +205,11 @@ function Test-MilepostMsi {
         if ($removals.Count -ne 1 -or $removals[0].Values[1] -cne 'cmpAgentExe' -or
             $removals[0].Values[2] -cne 'MpModuleStorePath' -or [int]$removals[0].Values[3] -ne 2 -or
             $removals[0].Values[4] -cne $uninstallOnly) { throw 'REFUSED: expected exactly one uninstall-only module store row.' }
+        $emptyFolders = @(Get-MpMsiRows -Database $database -Query 'SELECT `Directory_` FROM `CreateFolder` WHERE `Component_`=''cmpAgentExe''')
+        if ($emptyFolders.Count -ne 2 -or (Compare-Object @('INSTALLFOLDER','CompanyDir') @($emptyFolders | ForEach-Object { $_.Values[0] })) -or
+            [int]$sequenceByName['RemoveFolders'].Values[2] -le [int]$sequenceByName['RemoveFiles'].Values[2]) {
+            throw 'REFUSED: expected empty install and vendor folder removal after file removal.'
+        }
         foreach ($action in $orderedActions) {
             if (-not $sequenceByName.ContainsKey($action)) { throw "REFUSED: missing lifecycle sequence action $action." }
             $number = [int]$sequenceByName[$action].Values[2]

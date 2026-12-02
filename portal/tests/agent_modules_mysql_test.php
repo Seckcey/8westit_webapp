@@ -3,6 +3,7 @@
 declare(strict_types=1);
 define('MP_INSTALLER_ENROLLMENT_TEST_BOOTSTRAP', true);
 require __DIR__ . '/customer_portal_mysql_test.php';
+require_once __DIR__ . '/../lib/agent_modules.php';
 
 // Use the shared disposable tenants, clients and audit trail, but build the actual predecessor
 // agents table, including its keys, from shipped DDL. The base already includes June 29's site
@@ -185,6 +186,12 @@ try {
         'validated reports stored only for the authenticated device');
     $beat($legacy);
     cp_check($stored() === $canonical, 'missing key preserves prior report byte-for-byte');
+    $beat(array_replace($modern, ['modules' => [array_replace($report, ['state' => 'blocked', 'error' => 'store_acl', 'pct' => 0])]]));
+    cp_check(mp_agent_modules_view(true, $stored()) === [
+        'text' => 'Blocked: the Milepost folder on this computer is not protected.',
+        'blocked' => true,
+        'banner' => 'The Milepost folder on this computer is not protected, so Westy tools cannot be kept up to date there. They may stop working after a future update until that is fixed.',
+    ], 'the stored blocked heartbeat explains the risk to future updates');
     $beat(array_replace($modern, ['modules' => []]));
     cp_check($stored() === '[]', 'explicit empty report clears the previous state');
 

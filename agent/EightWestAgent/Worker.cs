@@ -201,17 +201,15 @@ namespace EightWest.Agent
         public void ResetRuntimeTestHooksForTests() => _runtimeTestHooks = null;
 
         /// <summary>
-        /// Assertion-harness entry point for one real core/optional scheduling pass. It invokes
-        /// the same first-heartbeat and RustDesk queue helpers used by MainLoop, without waiting
-        /// for the service cadence or running unrelated inventory/patch work.
+        /// Assertion-harness entry point for the heartbeat and optional workers that MainLoop
+        /// schedules together, without waiting for the service cadence or running inventory.
         /// </summary>
         [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
         public void RunCoreAndRustDeskCycleForTests()
         {
             if (_runtimeTestHooks == null)
                 throw new InvalidOperationException("Runtime test hooks are not installed.");
-            RunCoreHeartbeatPhase();
-            QueueRustDeskProvisioningIfDue();
+            RunHeartbeatAndScheduleWorkers();
         }
 
         private void Run()
@@ -829,9 +827,7 @@ namespace EightWest.Agent
                 _state.RetryPendingTokenSave();
                 try
                 {
-                    var pending = RunCoreHeartbeatPhase();
-                    QueueRustDeskProvisioningIfDue();
-                    if (_coreHealthy) _modules?.CoreHealthy(RuntimeUtcNow());
+                    var pending = RunHeartbeatAndScheduleWorkers();
                     portalContact = true;
                     if (pending > 0) DrainJobs();
 
@@ -916,6 +912,14 @@ namespace EightWest.Agent
                 catch (Exception mex) { Log.Warn("Isolation maintenance error: " + mex.Message); }
             }
             Log.Info("Worker stopped.");
+        }
+
+        private int RunHeartbeatAndScheduleWorkers()
+        {
+            var pending = RunCoreHeartbeatPhase();
+            QueueRustDeskProvisioningIfDue();
+            if (_coreHealthy) _modules?.CoreHealthy(RuntimeUtcNow());
+            return pending;
         }
 
         private int RunCoreHeartbeatPhase()

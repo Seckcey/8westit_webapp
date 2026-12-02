@@ -244,7 +244,9 @@ namespace EightWest.Endpoint
         // The held handles prevent image writes/replacement and parent redirection.
         // Presence can reuse this lease without repeatedly hashing the large runtime.
         public static IDisposable LockVerifiedImage(string path)
-            => ModuleImage.OpenVerified(path, null, ExecutableSha256, codex: true);
+            => LockModuleImage(path, null);
+        internal static IDisposable LockModuleImage(string path, ModuleDirectories checkedDirectories)
+            => ModuleImage.OpenVerified(path, null, ExecutableSha256, codex: true, checkedDirectories: checkedDirectories);
         private static Dictionary<string, object> Object(Dictionary<string, object> value, string key)
         { return value.TryGetValue(key, out var child) && child is Dictionary<string, object> result ? result : throw new InvalidOperationException("runtime_protocol"); }
         private static string Text(Dictionary<string, object> value, string key)

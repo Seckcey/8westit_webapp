@@ -42,7 +42,8 @@ namespace EightWest.Agent
         public static void MaybeUpdate(Dictionary<string, object> directive, Config cfg, AgentState state)
             => MaybeUpdate(directive, cfg, state, state?.ActiveModuleFetcher);
 
-        internal static void MaybeUpdate(Dictionary<string, object> directive, Config cfg, AgentState state, ModuleFetcher modules)
+        internal static void MaybeUpdate(Dictionary<string, object> directive, Config cfg, AgentState state, ModuleFetcher modules,
+            Action onPreparingPackage = null)
         {
             try
             {
@@ -125,6 +126,7 @@ namespace EightWest.Agent
                         string packageMsi;
                         try
                         {
+                            onPreparingPackage?.Invoke();
                             packageMsi = WindowsPackageUpdate.Prepare(directive, cfg.PortalUrl, state.AuthToken);
                         }
                         catch (Exception)

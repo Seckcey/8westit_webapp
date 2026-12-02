@@ -115,6 +115,26 @@ function Assert-ModuleRemovalPlan([string]$LogPath, [string[]]$Directories, [str
     Write-Host "MSI planned removal in $($planned.Count) ordinary store directories and skipped $($skipped.Count) junction(s)."
 }
 
+function Assert-ModuleUninstallOrder([string]$LogPath, [string]$InstallDir) {
+    $vendor = Split-Path -Parent $InstallDir
+    $storeRoot = Join-Path $InstallDir 'modules'
+    $removed = @{}
+    $lineNumber = 0
+    foreach ($line in [IO.File]::ReadLines($LogPath)) {
+        $lineNumber++
+        if ($line -match '^MSI .*?: Executing op: FolderRemove\(Folder=([^,)]*)[,)]') {
+            $folder = $Matches[1].TrimEnd('\')
+            if ($folder -in @($storeRoot,$InstallDir,$vendor)) {
+                $removed[$folder] = $lineNumber
+                Write-Host "Uninstall script line $lineNumber | FolderRemove | $folder"
+            }
+        }
+    }
+    if (!$removed[$storeRoot] -or $removed[$InstallDir] -le $removed[$storeRoot] -or $removed[$vendor] -le $removed[$storeRoot]) {
+        throw "Expected store removal before both empty-parent removals. Observed script lines for modules=$($removed[$storeRoot]), Agent=$($removed[$InstallDir]), vendor=$($removed[$vendor])."
+    }
+}
+
 function Write-ModuleMsiEvidence([string]$InstallDir, [string]$LogPath, [string[]]$SensitiveValues = @()) {
     try {
         $tree = @(Get-ModuleFixtureTree $InstallDir)

@@ -212,6 +212,10 @@
       <!-- Service executable (resolved from the bind path passed via -b). -->
       <Component Id="cmpAgentExe" Guid="04F56291-9B30-40E3-8AFF-ECC2069758C3" Bitness="always64">
         <File Id="EightWestAgentExe" Source="EightWestAgent.exe" KeyPath="yes" />
+        <!-- RemoveFolders revisits these empty directories after RemoveFiles has
+             executed the store removal rows. Neither row enumerates children. -->
+        <CreateFolder Directory="INSTALLFOLDER" />
+        <CreateFolder Directory="CompanyDir" />
         <util:RemoveFolderEx Id="RemoveModuleStore" Property="MpModuleStorePath" On="uninstall"
                              Condition='REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' />
 

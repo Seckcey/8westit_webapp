@@ -177,6 +177,10 @@ function Install-ProductFixture {
 }
 function Assert-UninstalledTree([string]$LinkPath) {
     $remaining = @(Get-ModuleFixtureTree $install)
+    $vendor = Split-Path -Parent $install
+    if ((Test-Path -LiteralPath $vendor) -and !(Get-ChildItem -Force -LiteralPath $vendor | Select-Object -First 1)) {
+        throw "Expected the empty vendor folder to be removed. Observed $vendor."
+    }
     if (!$remaining.Count) { return 0 }
     if (!$LinkPath) { throw "Expected no installation tree after a plain uninstall. Observed $($remaining.Count) entries." }
     # WiX 5.0.2 skips a junction before writing its removal rows. Only the
@@ -384,6 +388,7 @@ try {
             Assert-Canary
             Assert-NoPendingCanaryRemoval $link
             Assert-ModuleRemovalPlan $uninstallLog $ordinaryDirs $link
+            Assert-ModuleUninstallOrder $uninstallLog $install
             $count = Assert-UninstalledTree $link
             Write-Host "PASS $phase | MSI exit 0 | remaining entries=$count | outside canary intact with no pending removal."
         } catch {

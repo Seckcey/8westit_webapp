@@ -49,7 +49,7 @@ $blocked = array_replace($ready, ['state' => 'blocked', 'error' => 'store_acl'])
 module_check($view([$failed, $blocked]) === [
     'text' => 'Blocked: the Milepost folder on this computer is not protected.',
     'blocked' => true,
-    'banner' => 'Blocked: the Milepost folder on this computer is not protected. Westy tools stay off until that is fixed.',
+    'banner' => 'The Milepost folder on this computer is not protected, so Westy tools cannot be kept up to date there. They may stop working after a future update until that is fixed.',
 ], 'blocked wins, with a short row and the full warning banner');
 
 $bytes = "\0synthetic\r\nmodule\xff";

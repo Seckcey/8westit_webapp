@@ -72,7 +72,7 @@ namespace EightWest.Desktop
             var store = new ModuleStore(install);
             terminal = new TerminalPeer(() => store.Resolve(ModulePins.Execution, ModulePins.Execution.BundledPath(install)),
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".westy-terminal"), SendTerminal,
-                checkLaunch: path => store.CheckLaunch(ModulePins.Execution, path));
+                checkLaunch: path => store.HoldLaunch(ModulePins.Execution, path));
             bar = new ControlBar(() => Stop("native_stop"));
             tray = new NotifyIcon { Icon = chat.Icon, Text = "Westy Companion", Visible = true };
             var menu = new ContextMenuStrip();

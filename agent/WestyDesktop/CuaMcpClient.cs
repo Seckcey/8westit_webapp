@@ -43,7 +43,8 @@ namespace EightWest.Desktop
         {
             using (LockBinary(path)) { }
         }
-        internal static IDisposable LockBinary(string path) => ModuleImage.OpenVerified(path, BinarySize, BinarySha256);
+        internal static IDisposable LockBinary(string path, ModuleDirectories checkedDirectories = null) =>
+            ModuleImage.OpenVerified(path, BinarySize, BinarySha256, checkedDirectories: checkedDirectories);
 
         private CuaMcpClient(EndpointRuntimeProcess process, string session)
         {
@@ -62,7 +63,8 @@ namespace EightWest.Desktop
             // StartRoot owns hidden-process flags and byte-exact stdio pipes.
             var bundleDirectory = Path.GetDirectoryName(bundled);
             var info = new ProcessStartInfo(path, "mcp --direct --grant existing-profile") {
-                WorkingDirectory = Directory.Exists(bundleDirectory) ? bundleDirectory : store.Install
+                WorkingDirectory = string.Equals(path, bundled, StringComparison.OrdinalIgnoreCase) && Directory.Exists(bundleDirectory)
+                    ? bundleDirectory : store.Install
             };
             // Keep existing upstream managed/user policy. The explicit direct
             // flag isolates process ownership; the unqualified envelope extension
@@ -74,11 +76,11 @@ namespace EightWest.Desktop
         {
             var info = StartInfo(store);
             var path = info.FileName;
-            IDisposable lease = LockBinary(path);
+            IDisposable lease = null;
             EndpointRuntimeProcess child = null;
             try
             {
-                store.CheckLaunch(ModulePins.ComputerUse, path);
+                lease = LockBinary(path, store.HoldLaunch(ModulePins.ComputerUse, path));
                 child = EndpointRuntimeProcess.StartRoot(info);
                 child.RetainUntilExit(lease);
                 lease = null;

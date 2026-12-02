@@ -44,8 +44,10 @@ namespace EightWest.Agent
         private readonly Random random = new Random();
         private readonly List<ModuleStatus> rows = new List<ModuleStatus>();
         private readonly Dictionary<string, ModuleImage> leases = new Dictionary<string, ModuleImage>();
-        private ModulePin[] pending;
-        private int generation;
+        private ModulePin[] pending = Array.Empty<ModulePin>();
+        private ModulePin[] lastPlan;
+        private long lastChangeTicks;
+        private int generation, persistedGeneration;
         private int cleanedGeneration = -1;
         private DateTime? healthy;
         private bool cancelled, rejected, dirty;
@@ -56,22 +58,27 @@ namespace EightWest.Agent
             Func<bool> rustBusy, WaitHandle stop, Func<DateTime> now = null)
         {
             this.state = state; this.store = store; this.request = request; this.rustBusy = rustBusy;
-            this.stop = stop; this.now = now ?? (() => DateTime.UtcNow); transfer = new ModuleTransfer(store);
-            pending = RestorePending(state.PendingModules);
-            foreach (var pin in Wanted())
+            this.stop = stop; this.now = now ?? (() => DateTime.UtcNow); transfer = new ModuleTransfer(store, now: this.now);
+            lastPlan = RestorePending(state.PendingModules);
+            var currentTime = this.now();
+            lastChangeTicks = Math.Max(0, Math.Min(state.LastModulePlanChangeTicks, currentTime.Ticks));
+            foreach (var saved in state.ModuleStates ?? Array.Empty<ModuleStatus>())
             {
-                var saved = state.ModuleStates?.FirstOrDefault(r => r != null && r.Matches(pin));
+                if (saved == null || !HasRetry(saved)) continue;
+                ModulePin pin;
+                try { pin = ModulePins.FromDirective(saved.Name, saved.Version, saved.Bytes, saved.Sha256); }
+                catch (InvalidDataException) { continue; }
+                if (rows.Any(r => r.Matches(pin))) continue;
                 var row = ModuleStatus.For(pin);
-                if (saved != null)
-                {
-                    row.Failures = Math.Max(0, saved.Failures); row.IntegrityFailures = Math.Max(0, saved.IntegrityFailures);
-                    row.NextTicks = Math.Min(saved.NextTicks, this.now().AddDays(1).Ticks);
-                    if (row.NextTicks > this.now().Ticks && RetryErrors.Contains(saved.Error))
-                    { row.State = "failed"; row.Error = saved.Error; }
-                }
+                row.Failures = Math.Max(0, saved.Failures); row.IntegrityFailures = Math.Max(0, saved.IntegrityFailures);
+                row.NextTicks = Math.Min(saved.NextTicks, currentTime.AddDays(1).Ticks);
+                if (row.NextTicks > currentTime.Ticks && RetryErrors.Contains(saved.Error))
+                { row.State = "failed"; row.Error = saved.Error; }
                 rows.Add(row);
             }
+            SelectRows();
         }
+        private static bool HasRetry(ModuleStatus row) => row.Failures > 0 || row.IntegrityFailures > 0 || row.NextTicks > 0;
         private static readonly string[] RetryErrors = { "network", "http", "io", "range", "disk_space", "not_published", "hash_mismatch", "size_mismatch", "busy" };
         private static ModulePin[] RestorePending(ModuleStatus[] saved)
         {
@@ -83,7 +90,17 @@ namespace EightWest.Agent
             }
             catch { return Array.Empty<ModulePin>(); }
         }
-        private ModulePin[] Wanted() => ModulePins.Current.Concat(pending.Where(p => !ModulePins.Current.Any(own => own.Name == p.Name && own.Version == p.Version))).ToArray();
+        private static bool IsOwn(ModulePin pin) => ModulePins.Current.Any(p => p.Name == pin.Name && p.Version == pin.Version && p.SameContent(pin));
+        private static ModulePin[] WithOwn(ModulePin[] plan) => ModulePins.Current.Concat(plan.Where(p => !IsOwn(p))).ToArray();
+        private ModulePin[] Wanted() => WithOwn(pending);
+        private void SelectRows()
+        {
+            var want = Wanted();
+            // An inactive failure still belongs to that exact name/version/size/digest.
+            // Ready proofs live only in leases and never return from disk.
+            rows.RemoveAll(row => !HasRetry(row) && !want.Any(row.Matches));
+            foreach (var pin in want) if (!rows.Any(row => row.Matches(pin))) rows.Add(ModuleStatus.For(pin));
+        }
         private static string Id(ModulePin pin) => pin.Name + "/" + pin.Version + "/" +
             pin.Size.ToString(CultureInfo.InvariantCulture) + "/" + pin.Sha256;
         internal void Start()
@@ -109,25 +126,28 @@ namespace EightWest.Agent
         {
             lock (gate)
             {
-                if (pending.Select(Id).SequenceEqual(plan.Select(Id))) return;
-                pending = (ModulePin[])plan.Clone(); generation++; dirty = true;
-                var want = Wanted();
-                rows.RemoveAll(row => !want.Any(row.Matches));
-                foreach (var pin in want) if (!rows.Any(r => r.Matches(pin))) rows.Add(ModuleStatus.For(pin));
+                bool same = lastPlan.Select(Id).SequenceEqual(plan.Select(Id));
+                bool costly = plan.Any(p => !IsOwn(p));
+                if (same && pending.Select(Id).SequenceEqual(plan.Select(Id))) return;
+                var ticks = now().Ticks;
+                if (costly && !same && lastChangeTicks != 0 && ticks - lastChangeTicks < TimeSpan.FromHours(6).Ticks) return;
+                if (costly && (!same || lastChangeTicks == 0)) lastChangeTicks = ticks;
+                lastPlan = pending = (ModulePin[])plan.Clone();
+                generation++; dirty = true;
+                SelectRows();
                 wake.Set();
             }
         }
         internal bool Ready(ModulePin[] plan)
         {
-            bool verified;
-            lock (gate)
-                verified = plan.Length == ModulePins.Current.Count && pending.Select(Id).SequenceEqual(plan.Select(Id))
-                    && plan.All(pin => leases.ContainsKey(Id(pin)) && rows.Any(r => r.Matches(pin) && r.State == "ready"));
-            if (!verified) return false;
+            bool Verified() => plan.Length == ModulePins.Current.Count && pending.Select(Id).SequenceEqual(plan.Select(Id))
+                && (generation == persistedGeneration || plan.All(IsOwn))
+                && plan.All(pin => leases.ContainsKey(Id(pin)) && rows.Any(r => r.Matches(pin) && r.State == "ready"));
+            lock (gate) if (!Verified()) return false;
             try
             {
                 foreach (var pin in plan) using (store.Open(pin, false)) { }
-                lock (gate) return pending.Select(Id).SequenceEqual(plan.Select(Id)) && plan.All(pin => leases.ContainsKey(Id(pin)));
+                lock (gate) return Verified();
             }
             catch (IOException) { return false; }
             catch (UnauthorizedAccessException) { return false; }
@@ -138,7 +158,8 @@ namespace EightWest.Agent
                 return ModulePins.Current.Select(own =>
                 {
                     var current = rows.First(r => r.Matches(own));
-                    var next = rows.FirstOrDefault(r => r.Name == own.Name && r.Version != own.Version);
+                    var candidate = pending.FirstOrDefault(p => p.Name == own.Name && p.Version != own.Version);
+                    var next = candidate == null ? null : rows.First(r => r.Matches(candidate));
                     return (next != null && current.State == "ready" && next.State != "ready" ? next : current).Wire();
                 }).ToArray();
         }
@@ -180,12 +201,19 @@ namespace EightWest.Agent
         private void Persist()
         {
             ModuleStatus[] current, next;
+            int revision;
+            long lastChange;
             lock (gate)
             {
                 if (!dirty) return;
-                current = rows.Select(r => r.Copy()).ToArray(); next = pending.Select(ModuleStatus.For).ToArray(); dirty = false;
+                current = rows.Select(r => r.Copy()).ToArray(); next = lastPlan.Select(ModuleStatus.For).ToArray();
+                lastChange = lastChangeTicks; revision = generation; dirty = false;
             }
-            try { state.SaveModules(current, next); }
+            try
+            {
+                state.SaveModules(current, next, lastChange);
+                lock (gate) persistedGeneration = revision;
+            }
             catch { lock (gate) dirty = true; }
         }
         private void Run()
@@ -193,7 +221,7 @@ namespace EightWest.Agent
             try
             {
                 ModulePin[] initial; int initialRevision;
-                lock (gate) { initial = Wanted(); initialRevision = generation; }
+                lock (gate) { initial = WithOwn(lastPlan); initialRevision = generation; }
                 try { Cleanup(initial); cleanedGeneration = initialRevision; } catch { /* Recheck each protected store before use. */ }
                 finally { cleaned.TrySetResult(true); }
                 bool due = false;
@@ -227,12 +255,15 @@ namespace EightWest.Agent
         }
         internal void Cycle()
         {
-            ModulePin[] want; int revision; bool drop;
-            lock (gate) { want = Wanted(); revision = generation; drop = rejected; rejected = false; }
+            ModulePin[] want, keep; int revision; bool drop;
+            lock (gate) { want = Wanted(); keep = WithOwn(lastPlan); revision = generation; drop = rejected; rejected = false; }
+            // Checkpoint on the fetch thread before spending bandwidth on a new
+            // plan. The updater and heartbeat never wait for this disk write.
+            Persist();
             if (cleanedGeneration != revision)
             {
                 lock (gate) foreach (var id in leases.Keys.Except(want.Select(Id)).ToArray()) DropLease(id);
-                try { Cleanup(want); cleanedGeneration = revision; }
+                try { Cleanup(keep); cleanedGeneration = revision; }
                 catch (IOException) { /* Retry pruning. Each module must still check its own ancestors. */ }
                 catch (UnauthorizedAccessException) { /* Leave the inaccessible tree intact. */ }
             }
@@ -246,6 +277,7 @@ namespace EightWest.Agent
                     lock (gate)
                     {
                         if (generation != revision) return;
+                        if (persistedGeneration != revision && !ModulePins.Current.Contains(pin)) continue;
                         var row = rows.First(r => r.Matches(pin));
                         delayed = row.NextTicks > now().Ticks;
                         integrityDelay = row.Error == "hash_mismatch" || row.Error == "size_mismatch";
@@ -266,17 +298,17 @@ namespace EightWest.Agent
                         if (!transfer.Ensure(pin, off => request(pin, off), (phase, pct) => Progress(pin, phase, pct),
                             () => Stopped() || Volatile.Read(ref generation) != revision, allowDownload: !delayed)) continue;
                     }
-                    using (store.Open(pin, false))
+                    ModuleImage lease = null;
+                    if (held) { using (store.Open(pin, false)) { } }
+                    else lease = ModuleImage.OpenVerified(pin.StorePath(store.Install), pin.Size, pin.Sha256,
+                        checkedDirectories: store.Open(pin, false));
+                    lock (gate)
                     {
-                        var lease = held ? null : ModuleImage.OpenVerified(pin.StorePath(store.Install), pin.Size, pin.Sha256);
-                        lock (gate)
-                        {
-                            if (generation != revision) { lease?.Dispose(); return; }
-                            if (lease != null) leases.Add(Id(pin), lease);
-                            var r = rows.First(row => row.Matches(pin));
-                            if (r.State != "ready" || r.Error != "") dirty = true;
-                            r.State = "ready"; r.Error = ""; r.Percent = 100; r.NextTicks = 0; r.Failures = r.IntegrityFailures = 0;
-                        }
+                        if (generation != revision) { lease?.Dispose(); return; }
+                        if (lease != null) leases.Add(Id(pin), lease);
+                        var r = rows.First(row => row.Matches(pin));
+                        if (r.State != "ready" || r.Error != "") dirty = true;
+                        r.State = "ready"; r.Error = ""; r.Percent = 100; r.NextTicks = 0; r.Failures = r.IntegrityFailures = 0;
                     }
                 }
                 catch (OperationCanceledException) { return; }

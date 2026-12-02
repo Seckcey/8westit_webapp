@@ -41,7 +41,7 @@ namespace EightWest.Endpoint
         internal static ModulePin FromDirective(string name, string version, long size, string sha256)
         {
             var own = name == Execution.Name ? Execution : name == ComputerUse.Name ? ComputerUse : null;
-            if (own == null || version == null || version.Length > 64 || !Regex.IsMatch(version, @"\A[0-9]+\.[0-9]+\.[0-9]+\z")
+            if (own == null || version == null || version.Length > 32 || !Regex.IsMatch(version, @"\A[0-9]+\.[0-9]+\.[0-9]+\z")
                 || size < 1 || size > 536870912 || sha256 == null || !Regex.IsMatch(sha256, @"\A[a-f0-9]{64}\z"))
                 throw new InvalidDataException("package_modules");
             if (version != own.Version) return new ModulePin(name, version, own.Filename, own.BundledDirectory, size, sha256);

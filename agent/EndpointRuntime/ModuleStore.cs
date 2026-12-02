@@ -45,9 +45,8 @@ namespace EightWest.Endpoint
             || string.Equals(sid, "S-1-5-32-544", StringComparison.OrdinalIgnoreCase)
             || string.Equals(sid, "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464", StringComparison.OrdinalIgnoreCase);
         private bool Trusted(SecurityIdentifier sid) => sid != null && (MachineOwner(sid.Value) || sid.Value == fixtureOwner);
-        private void CheckSecurity(FileSystemSecurity acl)
+        private void CheckSecurity(RawSecurityDescriptor raw)
         {
-            var raw = new RawSecurityDescriptor(acl.GetSecurityDescriptorBinaryForm(), 0);
             if (!Trusted(raw.Owner) || raw.DiscretionaryAcl == null) throw new ModuleFailure("store_acl");
             foreach (GenericAce ace in raw.DiscretionaryAcl)
             {
@@ -81,16 +80,16 @@ namespace EightWest.Endpoint
                     var path = components.Pop();
                     if (string.Equals(path, vendor, StringComparison.OrdinalIgnoreCase)) strict = true;
                     SafeFileHandle handle;
-                    try { handle = ModuleImage.HoldDirectory(path); }
+                    try { handle = ModuleImage.HoldDirectory(path, strict); }
                     catch (IOException e) when ((e is FileNotFoundException || e is DirectoryNotFoundException)
                         && create && (path == Root || Contains(path)))
                     {
                         // Only the immediate child of the held and trusted parent can be created.
                         Directory.CreateDirectory(path);
-                        handle = ModuleImage.HoldDirectory(path);
+                        handle = ModuleImage.HoldDirectory(path, strict);
                     }
                     held.Handles.Add(handle);
-                    if (strict) CheckSecurity(Directory.GetAccessControl(path, AccessControlSections.Access | AccessControlSections.Owner));
+                    if (strict) CheckSecurity(ModuleImage.ReadSecurity(handle));
                 }
                 return held;
             }
@@ -112,12 +111,12 @@ namespace EightWest.Endpoint
                     var attrs = File.GetAttributes(path);
                     if ((attrs & (FileAttributes.ReparsePoint | FileAttributes.Directory | FileAttributes.Device)) != 0)
                         throw new ModuleFailure(partial ? "range" : "store_acl");
-                    using (var file = ModuleImage.OpenEntry(path, false, 0, 7))
+                    using (var file = ModuleImage.OpenEntry(path, false, (uint)FileSystemRights.ReadPermissions, 7))
                     {
                         var info = ModuleImage.Inspect(file);
                         if ((info.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Directory | FileAttributes.Device)) != 0
                             || (partial && info.Links != 1)) throw new ModuleFailure(partial ? "range" : "store_acl");
-                        CheckSecurity(File.GetAccessControl(path, AccessControlSections.Access | AccessControlSections.Owner));
+                        CheckSecurity(ModuleImage.ReadSecurity(file));
                     }
                 }
                 return held;
@@ -130,7 +129,7 @@ namespace EightWest.Endpoint
             var path = own.StorePath(Install);
             try
             {
-                if (File.Exists(path)) { CheckLaunch(own, path); return path; }
+                if (File.Exists(path)) using (HoldLaunch(own, path)) return path;
             }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
@@ -138,27 +137,39 @@ namespace EightWest.Endpoint
             // The runtime lock handles the bundled image, including the existing missing-file path.
             return bundled;
         }
-        internal static bool IsQuarantined(FileSecurity acl) =>
-            acl.GetAccessRules(true, false, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>().Any(r =>
-                r.IdentityReference.Value == "S-1-1-0" && r.AccessControlType == AccessControlType.Deny
-                && (r.FileSystemRights & FileSystemRights.ExecuteFile) != 0);
-        internal void CheckLaunch(ModulePin pin, string path)
+        internal static bool IsQuarantined(FileSecurity acl) => IsQuarantined(new RawSecurityDescriptor(acl.GetSecurityDescriptorBinaryForm(), 0));
+        private static bool IsQuarantined(RawSecurityDescriptor acl) =>
+            acl.DiscretionaryAcl.OfType<QualifiedAce>().Any(rule => !rule.IsInherited &&
+                rule.SecurityIdentifier.Value == "S-1-1-0" && rule.AceQualifier == AceQualifier.AccessDenied &&
+                (rule.AccessMask & (int)FileSystemRights.ExecuteFile) != 0);
+        internal ModuleDirectories HoldLaunch(ModulePin pin, string path)
         {
-            if (string.Equals(path, pin.BundledPath(Install), StringComparison.OrdinalIgnoreCase)) return;
+            if (string.Equals(path, pin.BundledPath(Install), StringComparison.OrdinalIgnoreCase)) return null;
             if (!string.Equals(path, pin.StorePath(Install), StringComparison.OrdinalIgnoreCase)) throw new ModuleFailure("store_acl");
-            using (Open(pin, false))
-                if (IsQuarantined(File.GetAccessControl(path, AccessControlSections.Access))) throw new ModuleFailure("store_acl");
-        }
-        internal void CheckBundled(ModulePin pin)
-        {
-            var path = pin.BundledPath(Install);
+            var held = Open(pin, false);
             try
             {
-                using (HoldPath(Path.GetDirectoryName(path), false))
-                    CheckSecurity(File.GetAccessControl(path, AccessControlSections.Access | AccessControlSections.Owner));
+                var file = ModuleImage.OpenEntry(path, false, (uint)FileSystemRights.Read, (uint)FileShare.Read);
+                held.Handles.Add(file);
+                var acl = ModuleImage.ReadSecurity(file);
+                CheckSecurity(acl);
+                if ((ModuleImage.Inspect(file).Attributes & (FileAttributes.ReparsePoint | FileAttributes.Directory | FileAttributes.Device)) != 0 ||
+                    IsQuarantined(acl)) throw new ModuleFailure("store_acl");
+                return held;
             }
-            catch (UnauthorizedAccessException e) { throw new ModuleFailure("store_acl", e); }
-            catch (System.Security.SecurityException e) { throw new ModuleFailure("store_acl", e); }
+            catch { held.Dispose(); throw; }
+        }
+        internal ModuleDirectories HoldBundled(ModulePin pin)
+        {
+            var path = pin.BundledPath(Install);
+            var held = HoldPath(Path.GetDirectoryName(path), false);
+            try
+            {
+                using (var file = ModuleImage.OpenEntry(path, false, (uint)FileSystemRights.ReadPermissions, 7))
+                    CheckSecurity(ModuleImage.ReadSecurity(file));
+                return held;
+            }
+            catch (Exception e) { held.Dispose(); throw new ModuleFailure("store_acl", e); }
         }
 
         // Only fixed pin paths and direct children enumerated beneath held directories enter here.

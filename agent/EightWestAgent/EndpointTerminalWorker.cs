@@ -23,7 +23,7 @@ namespace EightWest.Agent
             var store = new ModuleStore(AppDomain.CurrentDomain.BaseDirectory);
             peer = new TerminalPeer(() => store.Resolve(ModulePins.Execution, ModulePins.Execution.BundledPath(store.Install)),
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".westy-terminal"), Send, RecordDiagnostic, SendDelivery,
-                path => RejectedImage?.Invoke(path), path => store.CheckLaunch(ModulePins.Execution, path));
+                path => RejectedImage?.Invoke(path), path => store.HoldLaunch(ModulePins.Execution, path));
         }
         internal Action<string> RejectedImage { private get; set; }
         internal static void RecordDiagnostic(TerminalDiagnostic diagnostic)

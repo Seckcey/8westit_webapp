@@ -42,7 +42,8 @@ function mp_agent_modules_view(bool $windows, ?string $stored): ?array
     $states = array_column($rows, 'state');
     if (in_array('blocked', $states, true)) {
         $text = 'Blocked: the Milepost folder on this computer is not protected.';
-        return ['text' => $text, 'blocked' => true, 'banner' => $text . ' Westy tools stay off until that is fixed.'];
+        return ['text' => $text, 'blocked' => true,
+            'banner' => 'The Milepost folder on this computer is not protected, so Westy tools cannot be kept up to date there. They may stop working after a future update until that is fixed.'];
     }
     $failed = array_search('failed', $states, true);
     if ($failed !== false) {

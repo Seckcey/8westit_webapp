@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
 using Microsoft.Win32.SafeHandles;
 
@@ -11,7 +12,8 @@ namespace EightWest.Endpoint
     // Keep the directory entries stable and open the leaf itself, never its reparse target.
     internal sealed class ModuleImage : IDisposable
     {
-        private readonly List<SafeFileHandle> directories = new List<SafeFileHandle>();
+        private readonly ModuleDirectories directories;
+        private ModuleImage(ModuleDirectories directories) { this.directories = directories; }
         internal FileStream Stream { get; private set; }
         internal static SafeFileHandle OpenEntry(string path, bool directory, uint access, uint share, uint disposition = 3)
         {
@@ -34,9 +36,11 @@ namespace EightWest.Endpoint
             return info;
         }
 
-        internal static SafeFileHandle HoldDirectory(string path)
+        internal static SafeFileHandle HoldDirectory(string path, bool protectStore = false)
         {
-            var handle = OpenEntry(path, true, 0, 3);
+            // LIST_DIRECTORY participates in delete sharing. READ_CONTROL lets the
+            // store check the owner and DACL of this same directory object.
+            var handle = OpenEntry(path, true, protectStore ? 0x00020081u : 0u, 3);
             try
             {
                 if ((Inspect(handle).Attributes & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != FileAttributes.Directory)
@@ -46,15 +50,30 @@ namespace EightWest.Endpoint
             catch { handle.Dispose(); throw; }
         }
 
-        internal static ModuleImage OpenVerified(string path, long? size, string sha256, bool codex = false)
+        internal static RawSecurityDescriptor ReadSecurity(SafeFileHandle handle)
         {
-            var image = new ModuleImage();
+            const uint ownerAndDacl = 5;
+            GetKernelObjectSecurity(handle, ownerAndDacl, null, 0, out var length);
+            if (length < 20 || length > 65536) throw new IOException("module_security_descriptor");
+            var bytes = new byte[length];
+            if (!GetKernelObjectSecurity(handle, ownerAndDacl, bytes, length, out _))
+                throw new IOException("module_security_descriptor", new Win32Exception(Marshal.GetLastWin32Error()));
+            return new RawSecurityDescriptor(bytes, 0);
+        }
+
+        internal static ModuleImage OpenVerified(string path, long? size, string sha256, bool codex = false,
+            ModuleDirectories checkedDirectories = null)
+        {
+            var image = new ModuleImage(checkedDirectories ?? new ModuleDirectories());
             try
             {
                 path = Path.GetFullPath(path);
-                var parents = new Stack<string>();
-                for (var parent = Directory.GetParent(path); parent != null; parent = parent.Parent) parents.Push(parent.FullName);
-                while (parents.Count != 0) image.directories.Add(HoldDirectory(parents.Pop()));
+                if (checkedDirectories == null)
+                {
+                    var parents = new Stack<string>();
+                    for (var parent = Directory.GetParent(path); parent != null; parent = parent.Parent) parents.Push(parent.FullName);
+                    while (parents.Count != 0) image.directories.Handles.Add(HoldDirectory(parents.Pop()));
+                }
                 var handle = OpenEntry(path, false, 0x80000000, 1);
                 try
                 {
@@ -93,8 +112,7 @@ namespace EightWest.Endpoint
         public void Dispose()
         {
             Stream?.Dispose();
-            for (int i = directories.Count - 1; i >= 0; i--) directories[i].Dispose();
-            directories.Clear();
+            directories.Dispose();
         }
         [StructLayout(LayoutKind.Sequential)]
         internal struct Information
@@ -107,5 +125,7 @@ namespace EightWest.Endpoint
         private static extern SafeFileHandle CreateFile(string path, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool GetFileInformationByHandle(SafeFileHandle file, out Information info);
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern bool GetKernelObjectSecurity(SafeFileHandle handle, uint information, [Out] byte[] descriptor, uint length, out uint needed);
     }
 }

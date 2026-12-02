@@ -101,7 +101,7 @@ namespace EightWest.Endpoint
         private readonly string storage;
         private readonly Func<string> resolve;
         private readonly Action<string> rejected;
-        private readonly Action<string> checkLaunch;
+        private readonly Func<string, ModuleDirectories> checkLaunch;
         private string badPath;
         private readonly Func<long> monotonic = Stopwatch.GetTimestamp;
         private long badAt;
@@ -122,7 +122,7 @@ namespace EightWest.Endpoint
         { this.executable = executable; this.storage = storage; this.send = send; this.diagnostic = diagnostic; }
         internal TerminalPeer(Func<string> resolve, string storage, Func<string, object, CancellationToken, Task<TerminalReply>> send,
             Action<TerminalDiagnostic> diagnostic = null, Func<string, object, CancellationToken, Task<TerminalReply>> delivery = null,
-            Action<string> rejected = null, Action<string> checkLaunch = null, Func<long> monotonic = null)
+            Action<string> rejected = null, Func<string, ModuleDirectories> checkLaunch = null, Func<long> monotonic = null)
             : this((string)null, storage, send, diagnostic)
         {
             this.resolve = resolve; this.rejected = rejected; deliverySend = delivery; this.checkLaunch = checkLaunch;
@@ -171,7 +171,7 @@ namespace EightWest.Endpoint
                     {
                         if (resolve != null) executable = resolve();
                         if (badPath != null && badPath == executable && monotonic() - badAt < 60L * Stopwatch.Frequency) return "unsupported";
-                        image = CodexExecutionRuntime.LockVerifiedImage(executable);
+                        image = CodexExecutionRuntime.LockModuleImage(executable, checkLaunch?.Invoke(executable));
                         badPath = null;
                     }
                     catch (InvalidOperationException error) when (error.Message == "runtime_digest_mismatch")
@@ -260,10 +260,9 @@ namespace EightWest.Endpoint
                 trace?.Record(TerminalStage.StartAccepted, TerminalOutcome.Succeeded);
                 changed?.Invoke(grant, "running");
                 var home = storageLease.RuntimeDirectory;
-                Func<Task<TerminalProgress>> execute = () => new TerminalExecution(executable, home, trace, (path, dir, ct) =>
+                Func<Task<TerminalProgress>> execute = () => new TerminalExecution(executable, home, trace, async (path, dir, ct) =>
                 {
-                    checkLaunch?.Invoke(path);
-                    return CodexExecutionRuntime.Start(path, dir, ct);
+                    using (checkLaunch?.Invoke(path)) return await CodexExecutionRuntime.Start(path, dir, ct);
                 }).Execute(grant, async (progress, token) =>
                 {
                     var reply = await SendClaimProgress(grant, deliveryId, progress, token);

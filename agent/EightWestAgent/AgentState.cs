@@ -870,9 +870,10 @@ namespace EightWest.Agent
         public ModuleStatus[] ModuleStates { get; set; } = Array.Empty<ModuleStatus>();
         internal ModuleFetcher ActiveModuleFetcher { get; set; }
         public ModuleStatus[] PendingModules { get; set; } = Array.Empty<ModuleStatus>();
-        internal void SaveModules(ModuleStatus[] current, ModuleStatus[] pending)
+        public long LastModulePlanChangeTicks { get; set; }
+        internal void SaveModules(ModuleStatus[] current, ModuleStatus[] pending, long lastChange)
         {
-            lock (FileGate) { ModuleStates = current; PendingModules = pending; Save(); }
+            lock (FileGate) { ModuleStates = current; PendingModules = pending; LastModulePlanChangeTicks = lastChange; Save(); }
         }
     }
 }

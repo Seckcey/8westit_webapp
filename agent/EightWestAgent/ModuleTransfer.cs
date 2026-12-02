@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
 using System.IO;
@@ -79,12 +80,16 @@ namespace EightWest.Agent
         private readonly Func<long> free;
         private readonly Func<string, string, bool> link;
         private readonly Func<ModulePin, bool> compiled;
+        private readonly Func<DateTime> now;
+        private readonly Dictionary<string, (ModulePin Pin, long Length, DateTime Written, DateTime Retry)> badBundles =
+            new Dictionary<string, (ModulePin, long, DateTime, DateTime)>(StringComparer.OrdinalIgnoreCase);
         private static readonly FileSystemAccessRule NoExecute = new FileSystemAccessRule(
             new SecurityIdentifier(WellKnownSidType.WorldSid, null), FileSystemRights.ExecuteFile, AccessControlType.Deny);
         internal ModuleTransfer(ModuleStore store, Func<long> free = null, Func<string, string, bool> link = null,
-            Func<ModulePin, bool> compiled = null)
+            Func<ModulePin, bool> compiled = null, Func<DateTime> now = null)
         {
             this.store = store;
+            this.now = now ?? (() => DateTime.UtcNow);
             this.free = free ?? (() => new DriveInfo(Path.GetPathRoot(store.Install)).AvailableFreeSpace);
             this.link = link ?? ((dest, source) => CreateHardLink(dest, source, IntPtr.Zero));
             this.compiled = compiled ?? (pin => ModulePins.Current.Any(own => own.Name == pin.Name && own.SameContent(pin)));
@@ -111,7 +116,7 @@ namespace EightWest.Agent
                             // verification. Never change execute access through a hard link.
                             if (compiled(pin))
                             {
-                                using (var existing = OpenWritable(path))
+                                using (var existing = OpenSingleLink(path, activate: true))
                                 {
                                     ModuleImage.VerifyStream(existing, pin.Size, pin.Sha256);
                                     var acl = existing.GetAccessControl(); acl.RemoveAccessRuleSpecific(NoExecute);
@@ -131,19 +136,14 @@ namespace EightWest.Agent
                     if (compiled(pin) && File.Exists(bundled))
                     {
                         if (allowDownload) progress("adopting", 0);
-                        ModuleImage source = null;
-                        try
-                        {
-                            store.CheckBundled(pin);
-                            source = ModuleImage.OpenVerified(bundled, pin.Size, pin.Sha256);
-                        }
-                        catch (InvalidDataException) { } // A trusted download can repair a damaged bundled image.
-                        using (source)
+                        using (store.HoldBundled(pin))
+                        using (var source = OpenBundled(pin, bundled))
                         {
                             if (source != null)
                             using (store.Open(pin, false))
                             {
-                                store.CheckBundled(pin);
+                                // Recheck the ACL after hashing, with the source and its directories still held.
+                                using (store.HoldBundled(pin)) { }
                                 if (link(path, bundled))
                                 {
                                     try
@@ -193,7 +193,7 @@ namespace EightWest.Agent
                         // The request may have waited for two minutes. Recheck the
                         // DACL and sibling entries before creating or truncating anything.
                         using (store.Open(pin, false))
-                        using (var output = File.Exists(part) ? OpenWritable(part) : NewPart(part))
+                        using (var output = File.Exists(part) ? OpenSingleLink(part, activate: false) : NewPart(part))
                         {
                             if (offset != 0 && output.Length != offset) throw new ModuleFailure("range");
                             if (offset == 0) output.SetLength(0);
@@ -210,6 +210,27 @@ namespace EightWest.Agent
             { store.RemoveEntry(part); throw new ModuleFailure("disk_space"); }
         }
 
+        private ModuleImage OpenBundled(ModulePin pin, string path)
+        {
+            var file = new FileInfo(path);
+            var length = file.Length;
+            var written = file.LastWriteTimeUtc;
+            var when = now();
+            if (badBundles.TryGetValue(path, out var bad) && bad.Pin.SameContent(pin) &&
+                bad.Length == length && bad.Written == written && when < bad.Retry) return null;
+            try
+            {
+                var verified = ModuleImage.OpenVerified(path, pin.Size, pin.Sha256);
+                badBundles.Remove(path);
+                return verified;
+            }
+            catch (InvalidDataException)
+            {
+                badBundles[path] = (pin, length, written, when.AddHours(1));
+                return null;
+            }
+        }
+
         private void RequireSpace(long bytes) { if (free() < bytes + 500L * 1024 * 1024) throw new ModuleFailure("disk_space"); }
         internal static int RetrySeconds(string header)
         {
@@ -218,25 +239,50 @@ namespace EightWest.Agent
                 return (int)Math.Max(60, Math.Min(900, (date - DateTimeOffset.UtcNow).TotalSeconds));
             return 120;
         }
-        private static FileStream NewPart(string path)
+        internal static FileStream NewPart(string path)
         {
-            // Inherit the verified directory ACL. We own this empty file exclusively for
-            // writing; WriteAndPromote sets the execute deny before the first content byte.
-            return new FileStream(path, FileMode.CreateNew, FileSystemRights.Read | FileSystemRights.Write |
-                FileSystemRights.Delete | FileSystemRights.ChangePermissions, FileShare.Read, 65536, FileOptions.None);
+            // Supplying just an explicit deny to CreateFile can replace the
+            // inherited ACL. Let Windows compute file inheritance (including
+            // CREATOR OWNER substitution) before publishing the new name.
+            var explicitAcl = new FileSecurity();
+            explicitAcl.AddAccessRule(NoExecute);
+            var parentPath = Path.GetDirectoryName(path);
+            using (var parent = ModuleImage.HoldDirectory(parentPath, true))
+            using (var creator = WindowsIdentity.GetCurrent())
+            {
+                var descriptor = ModuleImage.ReadSecurity(parent);
+                var bytes = new byte[descriptor.BinaryLength];
+                descriptor.GetBinaryForm(bytes, 0);
+                var mapping = new GenericMapping { Read = 0x120089, Write = 0x120116, Execute = 0x1200A0, All = 0x1F01FF };
+                if (!CreatePrivateObjectSecurityEx(bytes, explicitAcl.GetSecurityDescriptorBinaryForm(), out var inherited,
+                    IntPtr.Zero, false, 1, creator.Token, ref mapping))
+                    throw new IOException("module_create_permissions", new Win32Exception(Marshal.GetLastWin32Error()));
+                try
+                {
+                    var combined = new byte[GetSecurityDescriptorLength(inherited)];
+                    Marshal.Copy(inherited, combined, 0, combined.Length);
+                    var permissions = new FileSecurity();
+                    permissions.SetSecurityDescriptorBinaryForm(combined, AccessControlSections.Access);
+                    return new FileStream(path, FileMode.CreateNew, FileSystemRights.Read | FileSystemRights.Write |
+                        FileSystemRights.Delete | FileSystemRights.ChangePermissions, FileShare.Read, 65536, FileOptions.None, permissions);
+                }
+                finally { DestroyPrivateObjectSecurity(ref inherited); }
+            }
         }
         private static bool IsQuarantined(FileStream stream) => ModuleStore.IsQuarantined(stream.GetAccessControl());
-        private static FileStream OpenWritable(string path)
+        private static FileStream OpenSingleLink(string path, bool activate)
         {
-            // Read data, write data, DELETE for the atomic rename, READ_CONTROL and WRITE_DAC.
-            // Do not request GENERIC_EXECUTE; this handle must work on a quarantined file.
-            var handle = ModuleImage.OpenEntry(path, false, 0xC0050000, 1);
+            // WRITE_DAC is compatible with other readers. Only an unfinished
+            // transfer needs to write data and rename the file.
+            var rights = FileSystemRights.Read | FileSystemRights.ChangePermissions;
+            if (!activate) rights |= FileSystemRights.Write | FileSystemRights.Delete;
+            var handle = ModuleImage.OpenEntry(path, false, (uint)rights, (uint)FileShare.Read);
             try
             {
                 var info = ModuleImage.Inspect(handle);
                 if ((info.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Directory | FileAttributes.Device)) != 0 || info.Links != 1)
                     throw new ModuleFailure("range");
-                return new FileStream(handle, FileAccess.ReadWrite, 65536);
+                return new FileStream(handle, activate ? FileAccess.Read : FileAccess.ReadWrite, 65536);
             }
             catch { handle.Dispose(); throw; }
         }
@@ -285,6 +331,15 @@ namespace EightWest.Agent
             if (!SetFileInformationByHandle(file, 3, bytes, (uint)bytes.Length))
                 throw new IOException("module_promote", new Win32Exception(Marshal.GetLastWin32Error()));
         }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct GenericMapping { internal uint Read, Write, Execute, All; }
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern bool CreatePrivateObjectSecurityEx(byte[] parent, byte[] creator, out IntPtr descriptor,
+            IntPtr objectType, bool container, uint inheritance, IntPtr token, ref GenericMapping mapping);
+        [DllImport("advapi32.dll")]
+        private static extern uint GetSecurityDescriptorLength(IntPtr descriptor);
+        [DllImport("advapi32.dll")]
+        private static extern bool DestroyPrivateObjectSecurity(ref IntPtr descriptor);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern bool CreateHardLink(string link, string file, IntPtr security);
         [DllImport("kernel32.dll", SetLastError = true)]

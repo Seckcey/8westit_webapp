@@ -305,50 +305,48 @@ function Invoke-MsiProductAction {
     }
 }
 
-function Invoke-WithModuleLeases([string[]]$Paths, [string]$FixtureRoot, [scriptblock]$Action) {
+function Invoke-WithModuleLeases([string[]]$Paths, [string]$HolderExe, [scriptblock]$Action) {
     # Restart Manager can close a process holding files being replaced. Keep the
     # reporting PowerShell process out of that set; losing the holder still fails the test.
-    $releaseFile = Join-Path $FixtureRoot 'release-module-leases'
-    $job = Start-Job -ArgumentList $Paths,$releaseFile -ScriptBlock {
-        param($files,$release)
-        $ErrorActionPreference = 'Stop'
-        $leases = @()
-        try {
-            foreach ($file in $files) { $leases += [IO.File]::Open($file, 'Open', 'Read', 'Read') }
-            [int]$PID
-            while (![IO.File]::Exists($release)) { Start-Sleep -Milliseconds 100 }
-        } finally { foreach ($lease in $leases) { $lease.Dispose() } }
-        'released on request'
-    }
+    $info = [Diagnostics.ProcessStartInfo]::new($HolderExe, ('--hold-module-leases "{0}" "{1}"' -f $Paths[0],$Paths[1]))
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardInput = $true
+    $info.RedirectStandardOutput = $true
+    $holder = [Diagnostics.Process]::Start($info)
     try {
-        $child = $job.ChildJobs[0]
-        $deadline = [DateTime]::UtcNow.AddSeconds(30)
-        while ($job.State -eq 'Running' -and !$child.Output.Count -and [DateTime]::UtcNow -lt $deadline) {
-            Start-Sleep -Milliseconds 100
+        $ready = $holder.StandardOutput.ReadLineAsync()
+        if (!$ready.Wait(30000) -or $ready.Result -cne 'held' -or $holder.HasExited) {
+            throw "Expected fixture PID $($holder.Id) to acquire both leases. Observed ready=$($ready.Status), exited=$($holder.HasExited)."
         }
-        if ($job.State -ne 'Running' -or $child.Output.Count -ne 1 -or $child.Output[0] -isnot [int] -or $child.Output[0] -le 0) {
-            throw "Expected a live process holding both files. Observed state=$($job.State), result=[$($child.Output)], reason=[$($child.JobStateInfo.Reason)]."
-        }
-        Write-Host "Both share-read leases acquired by fixture PID $($child.Output[0])."
+        Write-Host "Both share-read leases acquired by fixture PID $($holder.Id)."
         & $Action
-        if ($job.State -ne 'Running') {
-            throw "Expected uninterrupted leases through the upgrade. Observed holder state=$($job.State), reason=[$($child.JobStateInfo.Reason)]."
+        if ($holder.HasExited) {
+            throw "Expected uninterrupted leases through the upgrade. Observed fixture PID $($holder.Id) exited $($holder.ExitCode) before release."
         }
-        [IO.File]::WriteAllText($releaseFile, 'release')
-        $null = Wait-Job $job -Timeout 10
-        if ($job.State -ne 'Completed' -or $child.Output.Count -ne 2 -or $child.Output[-1] -cne 'released on request') {
-            throw "Expected both leases to be released on request. Observed state=$($job.State), result=[$($child.Output)]."
+        $command = [Text.Encoding]::ASCII.GetBytes("release" + [char]10)
+        $pipe = $holder.StandardInput.BaseStream
+        $pipe.Write($command, 0, $command.Length)
+        $pipe.Flush()
+        if (!$holder.WaitForExit(10000)) { throw "Expected fixture PID $($holder.Id) to exit after release. Observed still running." }
+        if ($holder.ExitCode -ne 0) {
+            throw "Expected fixture PID $($holder.Id) to acknowledge release with exit 0. Observed $($holder.ExitCode)."
         }
+        Write-Host "Fixture PID $($holder.Id) released both leases and exited 0."
     } catch {
-        [Console]::Error.WriteLine("S2 lease test | $($_.Exception.Message) | holder state=$($job.State)")
+        [Console]::Error.WriteLine("S2 lease test | $($_.Exception.Message) | fixture PID $($holder.Id), exited=$($holder.HasExited)")
         try {
             Initialize-ModuleFileDiagnostics
             foreach ($file in $Paths) { Write-ModuleFileUsers $file }
         } catch { [Console]::Error.WriteLine("File-holder diagnostics unavailable: $($_.Exception.Message)") }
         throw
     } finally {
-        if ($job.State -notin @('Completed','Failed','Stopped')) { Stop-Job $job }
-        Remove-Job $job
+        try {
+            if (!$holder.HasExited) {
+                $holder.StandardInput.BaseStream.Close()
+                if (!$holder.WaitForExit(5000)) { $holder.Kill(); $holder.WaitForExit() }
+            }
+        } finally { $holder.Dispose() }
     }
 }
 
@@ -529,6 +527,8 @@ $programFiles = [Environment]::GetFolderPath([Environment+SpecialFolder]::Progra
 $programFilesX86 = [Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFilesX86)
 $oldInstallDir = Join-Path $programFilesX86 '8 West IT\Agent'
 $newInstallDir = Join-Path $programFiles '8 West IT\Agent'
+$newVendorDir = Split-Path -Parent $newInstallDir
+$vendorWasPresent = Test-Path -LiteralPath $newVendorDir
 $oldExe = Join-Path $oldInstallDir 'EightWestAgent.exe'
 $newExe = Join-Path $newInstallDir 'EightWestAgent.exe'
 $programDataRoot = Join-Path ([Environment]::GetFolderPath(
@@ -1241,7 +1241,7 @@ try {
     $s2Expected = 'replacement exit 0, uninterrupted leases, both old names gone, verified store and identity preserved'
     $s2Log = Join-Path $testRoot 's2-leased-upgrade.log'
     Write-Host "Starting S2 replacement: expected $s2Expected."
-    Invoke-WithModuleLeases -Paths @($links[0].Stored,$links[1].Stored) -FixtureRoot $testRoot -Action {
+    Invoke-WithModuleLeases -Paths @($links[0].Stored,$links[1].Stored) -HolderExe $legacyExe -Action {
         $receipt = $links[0].Stored + '.part'
         [IO.File]::WriteAllText($receipt, 'persist across nested uninstall')
         Invoke-MsiInstall -Path $replacement -RequireNoRestart -LogPath $s2Log
@@ -1258,14 +1258,29 @@ try {
                 throw ("Expected old bundle absent and {0} at ID {1}, size {2}, matching pin. Observed bundle present={3}, ID={4}, size={5}, pin matched={6}." -f
                     $link.Stored,$link.Id,$link.Pin.size,$oldName,$actualId,$length,$matchesPin)
             }
+            Write-Host "PASS: $($link.Pin.filename) | old name absent | original store ID $actualId | $length bytes | SHA-256 matched."
         }
         & $verifyIdentity
+        Write-Host 'PASS: replacement preserved synthetic identity and configuration with both fixture leases held.'
     }
     Write-Host "PASS: $s2Expected."
     $s2Expected = 'standalone uninstall exit 0 and complete removal of the ordinary populated installation tree'
     $s2Log = Join-Path $testRoot 's2-final-uninstall.log'
-    Invoke-MsiProductAction -Action Uninstall -ProductCode $replacementCode -RequireNoRestart -LogPath $s2Log
-    if (Test-Path -LiteralPath $newInstallDir) { throw "Expected no installation tree after standalone uninstall. Observed $newInstallDir." }
+    $sibling = Join-Path $newVendorDir ([guid]::NewGuid().ToString('N') + '.fixture')
+    [IO.File]::WriteAllText($sibling, 'other vendor product')
+    try {
+        Invoke-MsiProductAction -Action Uninstall -ProductCode $replacementCode -RequireNoRestart -LogPath $s2Log
+        Assert-ModuleUninstallOrder $s2Log $newInstallDir
+        if (Test-Path -LiteralPath $newInstallDir) { throw "Expected no installation tree after standalone uninstall. Observed $newInstallDir." }
+        if (![IO.File]::Exists($sibling) -or [IO.File]::ReadAllText($sibling) -cne 'other vendor product') {
+            throw "Expected the unrelated vendor file at $sibling to survive. Observed missing or changed contents."
+        }
+    } finally {
+        [IO.File]::Delete($sibling)
+        if (!$vendorWasPresent -and [IO.Directory]::Exists($newVendorDir) -and ![IO.Directory]::GetFileSystemEntries($newVendorDir).Length) {
+            [IO.Directory]::Delete($newVendorDir, $false)
+        }
+    }
     Write-Host 'PASS: 1.27.0 rollback and upgrade preserved identity. MSI removed the old bundled names without a restart, preserved both verified file IDs, and removed the store on uninstall.'
     $s2Expected = ''
 }
