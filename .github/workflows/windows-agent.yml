@@ -20,6 +20,26 @@ on:
       - portal/lib/customer_device_recipes.php
       - .github/workflows/windows-agent.yml
   workflow_dispatch:
+    inputs:
+      signing_run_id:
+        description: 'Signing run for an optional signed 1.28.0 upgrade test (46853180799 for bc82f05d)'
+        type: string
+        required: false
+      signing_artifact:
+        description: 'Artifact from that signing run'
+        type: string
+        required: false
+        default: milepost-signed-release-bc82f05dd94d3f5aa2814bf70a55d3de09a538a1
+      predecessor_file:
+        description: 'MSI path within the artifact, alongside its original cabinets'
+        type: string
+        required: false
+        default: dist/packages/bc82f05dd94d3f5aa2814bf70a55d3de09a538a1/modular/lite/agent-template-lite.msi
+      predecessor_sha256:
+        description: 'Expected SHA-256 of that signed MSI'
+        type: string
+        required: false
+        default: 14c35d9ee9d65fe19dddb692d38c169267280eed127850557b3c365d6aed7e00
 permissions:
   contents: read
 concurrency:
@@ -248,8 +268,10 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $rustDeskUrl = 'https://github.com/rustdesk/rustdesk/releases/download/1.4.8/rustdesk-1.4.8-x86_64.exe'
-          $rustDeskSha256 = 'F0053229FA2A2459C8B86F326C3E7423018A72F010F9758DC21BE171B112D1B2'
+          $manifest = Get-Content -LiteralPath agent/signing/signing-manifest.json -Raw | ConvertFrom-Json
+          $rustDesk = $manifest.artifacts | Where-Object logicalName -eq 'rustdesk-bundled-installer'
+          $rustDeskUrl = $rustDesk.downloadUrl
+          $rustDeskSha256 = $rustDesk.pinnedSha256
           if ([string]::IsNullOrWhiteSpace($env:RUNNER_TEMP)) { throw 'RUNNER_TEMP is unavailable.' }
           $runnerTemp = [IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')
           $downloadPath = [IO.Path]::GetFullPath((Join-Path $runnerTemp `
@@ -296,3 +318,51 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           ./agent/signing/Test-AuthenticodeReadiness.ps1
+  signed-predecessor:
+    name: Signed 1.28.0 to core (${{ matrix.scenario }})
+    if: github.event_name == 'workflow_dispatch' && inputs.signing_run_id != '' && inputs.signing_artifact != '' && inputs.predecessor_file != '' && inputs.predecessor_sha256 != ''
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [Updater, Manual]
+    runs-on: windows-2022
+    timeout-minutes: 44
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
+        with:
+          dotnet-version: 8.0.x
+      - name: Download signed predecessor media
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNING_RUN: ${{ inputs.signing_run_id }}
+          SIGNING_ARTIFACT: ${{ inputs.signing_artifact }}
+        run: |
+          if ($env:SIGNING_RUN -notmatch '\A[1-9][0-9]*\z') { throw "Invalid signing run ID [$env:SIGNING_RUN]." }
+          $media = Join-Path $env:RUNNER_TEMP 'signed-predecessor'
+          gh run download $env:SIGNING_RUN --repo $env:GITHUB_REPOSITORY --name $env:SIGNING_ARTIFACT --dir $media
+          if ($LASTEXITCODE) { throw "Signing run [$env:SIGNING_RUN], artifact [$env:SIGNING_ARTIFACT]: download exited $LASTEXITCODE." }
+      - name: Verify the supplied MSI and exercise its upgrade
+        shell: pwsh
+        env:
+          UPGRADE_SCENARIO: ${{ matrix.scenario }}
+          MSI_FILE: ${{ inputs.predecessor_file }}
+          MSI_SHA256: ${{ inputs.predecessor_sha256 }}
+        run: |
+          $media = (Get-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'signed-predecessor')).FullName
+          $file = [IO.Path]::GetFullPath([IO.Path]::Combine($media, $env:MSI_FILE))
+          if (!$file.StartsWith($media + '\',[StringComparison]::OrdinalIgnoreCase) -or [IO.Path]::GetExtension($file) -ine '.msi') {
+            throw "$env:UPGRADE_SCENARIO predecessor [$file] must be an MSI inside [$media]."
+          }
+          dotnet tool install --global wix --version 5.0.2
+          if ($LASTEXITCODE) { throw "WiX installation exited $LASTEXITCODE." }
+          wix extension add -g WixToolset.Util.wixext/5.0.2
+          if ($LASTEXITCODE) { throw "WiX extension installation exited $LASTEXITCODE." }
+          ./agent/installer/tests/Invoke-ModuleFetcherProductTest.ps1 -Scenario $env:UPGRADE_SCENARIO -PredecessorMsi $file -PredecessorSha256 $env:MSI_SHA256

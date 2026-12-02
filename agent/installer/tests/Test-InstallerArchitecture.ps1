@@ -208,7 +208,7 @@ try {
         $mutationInstaller = New-Object -ComObject WindowsInstaller.Installer
         $mutationDb = $null; $mutationView = $null
         try {
-            $mutationDb = $mutationInstaller.OpenDatabase($mutant, 1)
+            $mutationDb = $mutationInstaller.OpenDatabase((Resolve-Path -LiteralPath $mutant -ErrorAction Stop).Path, 1)
             $mutationView = $mutationDb.OpenView($mutations[$mutationIndex][0])
             $null = $mutationView.Execute(); $mutationDb.Commit()
         } finally {

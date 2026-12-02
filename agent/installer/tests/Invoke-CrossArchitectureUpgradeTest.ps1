@@ -166,7 +166,7 @@ function Get-MsiProperty {
     $record = $null
     try {
         $installer = New-Object -ComObject WindowsInstaller.Installer
-        $database = $installer.OpenDatabase((Resolve-Path -LiteralPath $Path).Path, 0)
+        $database = $installer.OpenDatabase((Resolve-FixtureFile $Path 'A12 MSI property'), 0)
         $query = "SELECT ``Value`` FROM ``Property`` WHERE ``Property``='$Name'"
         $view = $database.OpenView($query)
         $null = $view.Execute()
@@ -206,6 +206,7 @@ function Invoke-MsiInstall {
         [string]$LogPath,
         [switch]$RequireNoRestart
     )
+    $Path = Resolve-FixtureFile $Path 'A12 install'
     $arguments = '/i "' + $Path + '" /qn /norestart'
     if (-not [string]::IsNullOrEmpty($EnrollKey)) { $arguments += ' ENROLLKEY=' + $EnrollKey }
     if (-not [string]::IsNullOrEmpty($Portal)) { $arguments += ' PORTAL=' + $Portal }
@@ -214,7 +215,7 @@ function Invoke-MsiInstall {
         -ArgumentList $arguments -Wait -PassThru -WindowStyle Hidden
     $allowed = if ($RequireNoRestart) { @(0) } else { @(0, 3010) }
     if ($process.ExitCode -notin $allowed) {
-        throw "Expected installer exit $($allowed -join ' or ') for $(Split-Path -Leaf $Path). Observed $($process.ExitCode)."
+        throw "A12: expected installer exit $($allowed -join ' or ') for [$Path]. Observed $($process.ExitCode)."
     }
     if ($RequireNoRestart) { Write-Host 'Major upgrade installer exit code 0 (no restart required).' }
 }
@@ -229,6 +230,7 @@ function Invoke-MsiInstallExpectingFailure {
     # 1603 without asking Windows Installer to emit verbose property/action data.
     # Legacy 1.21.0 registry values can contain enrollment material, so /l*v is
     # deliberately forbidden for this diagnostic proof.
+    $Path = Resolve-FixtureFile $Path 'A12 forced rollback'
     $arguments = '/i "' + $Path + '" /qn /norestart /l!ie "' + $LogPath + '"'
     $process = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') `
         -ArgumentList $arguments -Wait -PassThru -WindowStyle Hidden

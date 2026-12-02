@@ -1,4 +1,9 @@
 # Read-only NTFS and Restart Manager evidence for the disposable installer fixtures.
+function Resolve-FixtureFile([string]$Path, [string]$Purpose) {
+    if (!(Test-Path -LiteralPath $Path -PathType Leaf)) { throw "${Purpose}: expected an existing file at [$Path]." }
+    (Get-Item -LiteralPath $Path -ErrorAction Stop).FullName
+}
+
 function Get-ModuleFileIdentity([string]$Path) {
     $result = (& fsutil file queryfileid $Path | Out-String).Trim()
     if ($LASTEXITCODE -ne 0 -or $result -notmatch '0x[0-9a-fA-F]+') {

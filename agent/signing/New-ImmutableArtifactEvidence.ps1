@@ -2,8 +2,8 @@
   New-ImmutableArtifactEvidence.ps1 - emits the Phase 1D immutable-artifact-evidence JSON for SIGNED
   installer templates.
 
-  The portal's immutable delivery (portal/lib/installer_delivery.php) validates each record with
-  id_validate_evidence_record(): variant core; filename exactly agent-template-<variant>.msi;
+  The portal's immutable delivery (portal/lib/installer_delivery.php) accepts lite/full today.
+  From S4 it accepts this writer's core record: filename exactly agent-template-core.msi;
   positive integer sizeBytes; lowercase 64-hex sha256; and a signature object carrying string
   status/signerSubject/thumbprint/digestAlgorithm plus a timestamp key (string or null). This script
   mirrors those rules FAIL-CLOSED so a malformed record can never be produced, and refuses any template

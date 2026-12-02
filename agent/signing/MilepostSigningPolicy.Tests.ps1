@@ -103,7 +103,12 @@ function Allowed($path) { (Get-ManifestSigningDecision -Manifest $manifest -Repo
 Check 'first-party EXE (pre-package) is ALLOWED'     { Allowed 'D:/repo/agent/EightWestAgent/bin/Release/net48/EightWestAgent.exe' }
 Check 'Westy companion EXE is ALLOWED'              { Allowed 'D:/repo/agent/WestyDesktop/bin/Release/net48/WestyDesktop.exe' }
 Check 'WebView2 vendor DLL is REJECTED'             { -not (Allowed 'D:/repo/agent/WestyDesktop/bin/Release/net48/Microsoft.Web.WebView2.Core.dll') }
-Check 'retired Lite MSI is REJECTED'                 { -not (Allowed 'D:/repo/agent/dist/templates/agent-template-lite.msi') }
+foreach ($variant in 'lite','full') {
+  $decision = Get-ManifestSigningDecision -Manifest $manifest -RepoRoot $root -ArtifactPath "agent/dist/templates/agent-template-$variant.msi"
+  Check "retired $variant MSI is refused as retired (observed: $($decision.Reason))" {
+    !$decision.Allowed -and $decision.LogicalName -ceq "installer-$variant-msi" -and $decision.Reason -match 'retired'
+  }
+}
 Check 'Core MSI (post-package) is ALLOWED'           { Allowed 'D:/repo/agent/dist/templates/agent-template-core.msi' }
 Check 'relative first-party EXE path is ALLOWED'     { Allowed 'agent/EightWestAgent/bin/Release/net48/EightWestAgent.exe' }
 Check 'RustDesk (third-party) is REJECTED'           { -not (Allowed 'D:/repo/agent/installer/rustdesk-setup.exe') }

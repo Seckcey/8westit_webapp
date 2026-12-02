@@ -109,7 +109,7 @@ try {
   $downloadedRustDesk = !(Test-Path -LiteralPath $rd)
   if ($downloadedRustDesk) {
     . (Join-Path $agentDir 'Invoke-MilepostHttpsDownload.ps1')
-    $null = Invoke-MilepostHttpsDownload -Url 'https://github.com/rustdesk/rustdesk/releases/download/1.4.8/rustdesk-1.4.8-x86_64.exe' -OutFile $rd
+    $null = Invoke-MilepostHttpsDownload -Url $rdEntry.downloadUrl -OutFile $rd
   }
   $null = & (Join-Path $agentDir 'Test-RustDeskInstaller.ps1') -Path $rd -ExpectedSha256 $rdEntry.pinnedSha256
 

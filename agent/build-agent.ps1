@@ -1,8 +1,8 @@
 <#
-  build-agent.ps1 - compiles the 8 West IT RMM Agent and packages the MSI.
+  build-agent.ps1 — compiles the 8 West IT RMM Agent and packages the MSI.
 
   Prerequisites (install once on this Windows machine):
-    Just run  setup-build-tools.bat  once - it installs .NET SDK 8 + WiX 5 for you.
+    Just run  setup-build-tools.bat  once — it installs .NET SDK 8 + WiX 5 for you.
     (Manual equivalent: winget install Microsoft.DotNet.SDK.8 ;
      dotnet tool install --global wix --version 5.0.2 ;
      wix extension add -g WixToolset.Util.wixext/5.0.2)
@@ -18,16 +18,20 @@ param(
   [string]$PortalUrl = "https://support.8westit.com",
   [string]$Configuration = "Release",
   # RustDesk client bundled into the MSI (downloaded once, then cached).
-  [string]$RustDeskUrl = "https://github.com/rustdesk/rustdesk/releases/download/1.4.8/rustdesk-1.4.8-x86_64.exe",
+  [string]$RustDeskUrl,
   # SHA-256 of that exact file (must match RustDeskManager.DefaultInstallerSha256).
   # Override BOTH together when bumping the pinned RustDesk version.
-  [string]$RustDeskSha256 = "F0053229FA2A2459C8B86F326C3E7423018A72F010F9758DC21BE171B112D1B2"
+  [string]$RustDeskSha256
 )
 
 $ErrorActionPreference = "Stop"
 # Make the WiX global tool findable even from a fresh shell / double-click.
 if (Test-Path "$env:USERPROFILE\.dotnet\tools") { $env:Path += ";$env:USERPROFILE\.dotnet\tools" }
 $root    = Split-Path -Parent $MyInvocation.MyCommand.Path
+$manifest = Get-Content -LiteralPath (Join-Path $root 'signing/signing-manifest.json') -Raw | ConvertFrom-Json
+$rustDeskPin = $manifest.artifacts | Where-Object logicalName -eq 'rustdesk-bundled-installer'
+if (!$PSBoundParameters.ContainsKey('RustDeskUrl')) { $RustDeskUrl = $rustDeskPin.downloadUrl }
+if (!$PSBoundParameters.ContainsKey('RustDeskSha256')) { $RustDeskSha256 = $rustDeskPin.pinnedSha256 }
 $proj    = Join-Path $root "EightWestAgent\EightWestAgent.csproj"
 $wxs     = Join-Path $root "installer\Product.wxs"
 $binDir  = Join-Path $root "EightWestAgent\bin\$Configuration\net48"
@@ -70,7 +74,7 @@ New-Item -ItemType Directory -Force -Path $distDir | Out-Null
 
 # Bundle the RustDesk client so every install is self-contained (cached after first download).
 # STALE-CACHE GUARD: if the cached exe's version doesn't match the version in $RustDeskUrl,
-# delete and re-download - otherwise a URL bump silently keeps bundling the old build.
+# delete and re-download — otherwise a URL bump silently keeps bundling the old build.
 $rdLocal = Join-Path $root "installer\rustdesk-setup.exe"
 $rdUrlVer = ([regex]::Match($RustDeskUrl, '/download/([0-9][0-9.]*)/')).Groups[1].Value
 if ((Test-Path $rdLocal) -and $rdUrlVer -ne "") {
@@ -113,7 +117,7 @@ if ($EnrollKey -ne "") {
   $bat = Join-Path $distDir "install.bat"
 @"
 @echo off
-REM 8 West IT RMM Agent - silent install (run as Administrator)
+REM 8 West IT RMM Agent — silent install (run as Administrator)
 msiexec /i "%~dp0EightWestAgent.msi" ENROLLKEY=$EnrollKey PORTAL=$PortalUrl /qn /norestart
 echo Done. The agent will check in within ~1 minute.
 "@ | Set-Content -Encoding ASCII $bat

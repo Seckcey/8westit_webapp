@@ -4,7 +4,11 @@ The manual signing workflow builds Agent 1.29.0, MSI 1.29.0.0 and Westy Companio
 
 The MSI contains the service, RustDesk 1.4.8, Companion, its WebView2 dependencies and the four upstream license and notice files. The two module entries in its seal identify the pinned executables that the enrolled service can retrieve. The build checks the SharpSnmpLib and RustDesk publishers. Readiness inventories the PE files in both MSI tables and checks their signatures, including WebView2. The MSI must be smaller than 30,000,000 bytes. The manual production lane checks the signed bytes, timestamp, publisher and catalog before it writes release evidence.
 
-Earlier agents use the 1.28.0 bridge from `bc82f05d`. Its historical packages are rebuilt from that revision. Serving core requires the portal's v2 delivery support. The signing manifest's rollout gate is closed.
+Earlier agents use the 1.28.0 bridge from `bc82f05d`. The portal uses the retired Lite and Full manifest records to serve the signed 1.28.0 media until S4. Production signing rejects both records. The signing manifest's rollout gate is closed.
+
+Pull-request upgrade tests rebuild 1.28.0 from that revision. To test the released modular Lite media, dispatch **Windows agent** with signing run `46853180799` and the prefilled artifact, MSI path and SHA-256. Both upgrade jobs verify the signed predecessor and its adjacent execution cabinet before installing it.
+
+When regenerating the private candidate allowlist, update the version pins in `Test-PrivateAcceptanceCandidate.ps1` together. They currently require Agent 1.29.0, MSI 1.29.0.0 and Companion 0.1.22.
 
 ## Historical release instructions for 1.27.0 and Companion 0.1.21
 
@@ -137,7 +141,7 @@ execution window. Frankie then reported failed browser and Notepad acceptance.
 
 - **Digest evidence (M1).** The signature digest is PARSED from `signtool verify /v` output (`Hash of file (<alg>)` / `Digest Algorithm: <alg>`) and normalized to uppercase. It is **never defaulted**: an absent digest, SHA-1, or any non-SHA256 value **fails** verification. The value recorded in the receipt is the value actually parsed.
 - **Certificate store + `/sm` (M2).** The provider selects a certificate by exact thumbprint and **retains the store it was found in.** A `LocalMachine\My` certificate is signed with `/sm` (signtool searches `CurrentUser` by default); a `CurrentUser\My` certificate is signed without it.
-- **Manifest enforcement (M3).** In `Production`, every artifact is matched — by its **canonical path**, never a caller-supplied role — against the committed manifest **before** any certificate lookup. Only a first-party entry marked for a signing phase may be signed. Third-party artifacts (RustDesk), `neverResign` entries, versioned copies, unknown/unclassified paths, ambiguous matches, and out-of-repo / traversal paths are all rejected.
+- **Manifest enforcement (M3).** In `Production`, every artifact is matched — by its **canonical path**, never a caller-supplied role — against the committed manifest **before** any certificate lookup. Only an active first-party entry marked for a signing phase may be signed. Retired entries, third-party artifacts (RustDesk), `neverResign` entries, versioned copies, unknown/unclassified paths, ambiguous matches, and out-of-repo / traversal paths are all rejected.
 - **Truthful receipts (M4).** `Production` requires `-ReceiptPath`; the receipt's timestamp is the **actual parsed TSA time** from verification (never `Get-Date`), and a required-but-unparseable timestamp **fails closed**.
 
 Full design: [`docs/PHASE_1C_AUTHENTICODE_READINESS.md`](../../docs/PHASE_1C_AUTHENTICODE_READINESS.md).

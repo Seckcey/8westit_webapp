@@ -1,9 +1,14 @@
 [CmdletBinding()]
-param([ValidateSet('Fresh','Protection','Resume','Updater','BadSeal','Manual','Lite','Rollback')][string]$Scenario='Protection')
+param([ValidateSet('Fresh','Protection','Resume','Updater','BadSeal','Manual','Lite','Rollback')][string]$Scenario='Protection',
+      [string]$PredecessorMsi, [string]$PredecessorSha256)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows' -or -not $env:RUNNER_TEMP) {
     throw 'This install/uninstall proof requires a disposable GitHub Windows runner.'
+}
+if ([bool]$PredecessorMsi -ne [bool]$PredecessorSha256 -or
+    ($PredecessorMsi -and ($Scenario -notin 'Updater','Manual' -or $PredecessorSha256 -notmatch '\A[0-9a-fA-F]{64}\z'))) {
+    throw "${Scenario}: a supplied predecessor requires both an MSI path and its 64-hex SHA-256 for Updater or Manual."
 }
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
 $root = Join-Path $env:RUNNER_TEMP ('milepost-module-' + [guid]::NewGuid().ToString('N'))
@@ -48,7 +53,11 @@ function Events([string]$phase) {
 function Wait-Proof([string]$what, [scriptblock]$predicate, [int]$seconds = 720) {
     $timer = [Diagnostics.Stopwatch]::StartNew()
     do { if (& $predicate) { return }; Start-Sleep -Seconds 2 } while ($timer.Elapsed.TotalSeconds -lt $seconds)
-    throw "Timed out waiting for $what."
+    $events = @(Events '')
+    $counts = @($events | Group-Object kind | ForEach-Object { "$($_.Name)=$($_.Count)" })
+    $last = $events | Where-Object kind -eq heartbeat | Select-Object -Last 1
+    $heartbeat = if ($last) { "phase=$($last.phase), version=$($last.version), modules=$(ConvertTo-Json -InputObject $last.modules -Compress)" } else { 'none' }
+    throw "${Scenario}: timed out after ${seconds}s waiting for [$what]. Events [$($counts -join ', ')], last heartbeat [$heartbeat]."
 }
 function Ready([string]$phase,[string]$version) {
     foreach ($beat in @(Events $phase | Where-Object kind -eq heartbeat)) {
@@ -93,9 +102,14 @@ function Stop-ProductService {
         Write-Host "Fixture service PID $($process.Id) stopped and exited."
     } finally { $process.Dispose() }
 }
-function Msi([string[]]$arguments) {
+function Msi([ValidateSet('/i','/x')][string]$Action, [string]$Package, [string[]]$Options = @()) {
+    # Cleanup can uninstall by registered product code even after the updater changes products.
+    if ($Action -ne '/x' -or $Package -notmatch '^\{[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\}$') {
+        $Package = Resolve-FixtureFile $Package "$Scenario msiexec $Action"
+    }
+    $arguments = @($Action,('"{0}"' -f $Package),'/qn','/norestart') + $Options
     $process = Start-Process -FilePath "$env:SystemRoot\System32\msiexec.exe" -ArgumentList $arguments -Wait -PassThru -WindowStyle Hidden
-    if ($process.ExitCode -ne 0) { throw "Expected MSI $($arguments[0]) exit 0 without a restart. Observed $($process.ExitCode)." }
+    if ($process.ExitCode -ne 0) { throw "${Scenario}: msiexec $Action [$Package] returned $($process.ExitCode), expected 0 without a restart." }
 }
 function Save-ServiceLog {
     $snapshot = Join-Path $root 'agent-log.pending'
@@ -183,7 +197,7 @@ function Assert-NoPendingCanaryRemoval([string]$LinkPath) {
     } finally { $sessionManager.Close() }
 }
 function Install-ProductFixture {
-    Msi @('/i',('"{0}"' -f $msi),'/qn','/norestart',"PORTAL=https://127.0.0.1:$port",('ENROLLKEY=' + $fixtureEnrollment))
+    Msi /i $msi @("PORTAL=https://127.0.0.1:$port",('ENROLLKEY=' + $fixtureEnrollment))
     $script:installed = $true
 }
 function Assert-UninstalledTree([string]$LinkPath) {
@@ -247,16 +261,16 @@ try {
         $null = Set-MpCoreSeal $msi "$bound/EightWestAgent.exe" "$build/bin/WestyDesktop/release/WestyDesktop.exe"
     } else {
         $signing = @{}
-        if ($Scenario -in 'Updater','BadSeal') {
+        if ($Scenario -in 'Updater','BadSeal' -or ($Scenario -eq 'Manual' -and $PredecessorMsi)) {
             $signCert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Milepost Core Upgrade Fixture' -CertStoreLocation Cert:\LocalMachine\My -KeyExportPolicy NonExportable -NotAfter (Get-Date).AddDays(1)
             $trust = [Security.Cryptography.X509Certificates.X509Store]::new('Root','LocalMachine')
             try { $trust.Open('ReadWrite'); $trust.Add($signCert) } finally { $trust.Close() }
-            if ($Scenario -eq 'Updater') { $signing = @{ SigningMode='Test'; CertificateThumbprint=$signCert.Thumbprint } }
+            if ($Scenario -ne 'BadSeal') { $signing = @{ SigningMode='Test'; CertificateThumbprint=$signCert.Thumbprint } }
         }
         & "$repo/agent/build-templates.ps1" @signing
-        $coreMsi = "$repo/agent/dist/templates/agent-template-core.msi"
-        $catalogPath = Join-Path $repo ("agent/dist/packages/" + (& git -C $repo rev-parse HEAD).Trim() + '/windows-package-catalog.json')
-        if ($Scenario -eq 'Fresh') { & "$repo/agent/signing/Test-CoreReleaseInterlock.ps1" -CatalogPath $catalogPath -MsiPath $coreMsi }
+        $coreMsi = Resolve-FixtureFile (Join-Path $repo 'agent/dist/templates/agent-template-core.msi') "$Scenario core MSI"
+        $catalogPath = Resolve-FixtureFile (Join-Path $repo ("agent/dist/packages/" + (& git -C $repo rev-parse HEAD).Trim() + '/windows-package-catalog.json')) "$Scenario core catalog"
+        if ($Scenario -in 'Fresh','Updater') { & "$repo/agent/signing/Test-CoreReleaseInterlock.ps1" -CatalogPath $catalogPath -MsiPath $coreMsi }
         $msi = $coreMsi
     }
     & "$repo/agent/Test-MilepostMsi.ps1" -MsiPath $msi -ExpectedVersion $coreVersion
@@ -279,7 +293,11 @@ try {
     $firewall = $true
     if ($upgradeScenario) {
         . "$PSScriptRoot/Invoke-CoreUpgradeScenario.ps1"
-        Invoke-CoreUpgradeScenario
+        try { Invoke-CoreUpgradeScenario -PredecessorMsi $PredecessorMsi -PredecessorSha256 $PredecessorSha256 }
+        catch {
+            if ($Scenario -ceq 'Updater') { throw "A7 Updater: $($_.Exception.Message) | UpdateResults: $(Get-PredecessorReceiptListing)" }
+            throw
+        }
         return
     }
     $rdEvent = 'MilepostRustDeskStart-' + [guid]::NewGuid().ToString('N')
@@ -292,13 +310,15 @@ try {
     Wait-Proof "first enrollment and heartbeat ($phase)" { @(Events $phase | Where-Object kind -eq heartbeat).Count }
     $firstBeat = @(Events $phase | Where-Object kind -eq heartbeat)[0]
     $enroll = @(Events $phase | Where-Object kind -eq enroll)
-    if ($enroll.Count -ne 1 -or $enroll[0].at -gt $firstBeat.at) { throw "A3 ${phase}: expected one enrollment before heartbeat." }
+    if ($enroll.Count -ne 1) { throw "A3 ${phase}: observed $($enroll.Count) enrollments, expected one." }
+    if ($enroll[0].at -gt $firstBeat.at) { throw "A3 ${phase}: enrollment at $($enroll[0].at) followed heartbeat at $($firstBeat.at)." }
     Write-Host ("{0}: msiexec {1:N2}s; first heartbeat {2:N2}s from install start" -f $phase,$installSeconds,($firstBeat.at - $begin.ToUnixTimeMilliseconds()/1000))
     if ($Scenario -ne 'Resume') {
         Wait-Proof "$phase two ready modules" { (Ready $phase) -and @(Events $phase | Where-Object kind -eq terminal_poll).Count }
         foreach ($name in 'execution','computer_use') {
             $request = @(Events $phase | Where-Object { $_.kind -ceq 'module' -and $_.name -ceq $name })
-            if (!$request.Count -or $request[0].at -le $firstBeat.at) { throw "A3 ${phase}: $name request did not follow the first heartbeat." }
+            if (!$request.Count) { throw "A3 ${phase}: no $name request after first heartbeat at $($firstBeat.at)." }
+            if ($request[0].at -le $firstBeat.at) { throw "A3 ${phase}: $name first requested at $($request[0].at), first heartbeat at $($firstBeat.at)." }
         }
         Test-InstalledRuntimes $executionStore $cuaStore
         if ($Scenario -eq 'Fresh') {
@@ -311,13 +331,14 @@ try {
             foreach ($event in @(Get-Event -SourceIdentifier $rdEvent)) {
                 $started = [DateTimeOffset]::new([datetime]::FromFileTimeUtc([long]$event.SourceEventArgs.NewEvent.TIME_CREATED))
                 $firstInstaller = [Math]::Min($firstInstaller,$started.ToUnixTimeMilliseconds()/1000)
-                if ($started.ToUnixTimeMilliseconds()/1000 -le $firstBeat.at) { throw 'A3: RustDesk started before the first heartbeat.' }
+                if ($started.ToUnixTimeMilliseconds()/1000 -le $firstBeat.at) { throw "A3 Fresh: RustDesk started at $firstInstaller, first heartbeat at $($firstBeat.at)." }
             }
-            if ($firstInstaller -ge $firstDownload -or !(Select-String -LiteralPath "$state/agent.log" -Pattern 'rustdesk_installer_validation_succeeded.*source=bundled' -Quiet)) {
-                throw 'A3: the trusted bundled setup was not observed between the first heartbeat and the first module request.'
+            $validated = Select-String -LiteralPath "$state/agent.log" -Pattern 'rustdesk_installer_validation_succeeded.*source=bundled' -Quiet
+            if ($firstInstaller -ge $firstDownload -or !$validated) {
+                throw "A3 Fresh: bundled installer validated=$validated, first heartbeat=$($firstBeat.at), first installer=$firstInstaller, first module request=$firstDownload."
             }
             [IO.File]::WriteAllText($vendorCanary,'other product')
-            Msi @('/x',('"{0}"' -f $msi),'/qn','/norestart')
+            Msi /x $msi
             $installed=$false
             if ((Test-Path $install) -or [IO.File]::ReadAllText($vendorCanary) -cne 'other product') { throw 'A6: uninstall damaged the sibling or left the agent tree.' }
             return
@@ -430,7 +451,7 @@ try {
                 New-Item -ItemType Junction -Path $link -Target $canary | Out-Null
             }
             Save-ServiceLog
-            Msi @('/x',('"{0}"' -f $msi),'/qn','/norestart','/l*v!',('"{0}"' -f $uninstallLog))
+            Msi /x $msi @('/l*v!',('"{0}"' -f $uninstallLog))
             $installed = $false
             Assert-Canary
             Assert-NoPendingCanaryRemoval $link
@@ -458,10 +479,10 @@ finally {
             if (Test-Path -LiteralPath (Join-Path $state 'agent.log')) { Save-ServiceLog }
         }
         finally {
-            if ($installed) { Msi @('/x',('"{0}"' -f $msi),'/qn','/norestart') }
+            if ($installed) { Msi /x $msi }
             foreach ($code in $cleanupPackages) {
                 $uninstall = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$code"
-                if (Test-Path -LiteralPath $uninstall) { Msi @('/x',$code,'/qn','/norestart') }
+                if (Test-Path -LiteralPath $uninstall) { Msi /x $code }
             }
         }
     }

@@ -29,9 +29,10 @@ $signer  = Join-Path $root "signing\Invoke-MilepostAuthenticode.ps1"
 $validator = Join-Path $root "Test-MilepostMsi.ps1"
 $rustDeskValidator = Join-Path $root "Test-RustDeskInstaller.ps1"
 $httpsDownloader = Join-Path $root "Invoke-MilepostHttpsDownload.ps1"
-$rdUrl   = "https://github.com/rustdesk/rustdesk/releases/download/1.4.8/rustdesk-1.4.8-x86_64.exe"
-# SHA-256 of the exact file above (must match RustDeskManager.DefaultInstallerSha256).
-$rdSha   = "F0053229FA2A2459C8B86F326C3E7423018A72F010F9758DC21BE171B112D1B2"
+$manifest = Get-Content -LiteralPath (Join-Path $root 'signing/signing-manifest.json') -Raw | ConvertFrom-Json
+$rustDeskPin = $manifest.artifacts | Where-Object logicalName -eq 'rustdesk-bundled-installer'
+$rdUrl = $rustDeskPin.downloadUrl
+$rdSha = $rustDeskPin.pinnedSha256
 . $httpsDownloader
 $null = Assert-MilepostHttpsDownloadUri -Url $rdUrl
 
@@ -157,6 +158,7 @@ if ($signing) {
   Invoke-MilepostSigner -ArtifactPath $msi -ReceiptName 'receipt-agent-template-core.json'
   & $signer -Mode Verify -Artifact $msi
   if ($LASTEXITCODE -ne 0) { throw 'Core MSI signature verification failed.' }
+  & $validator -MsiPath $msi -ExpectedVersion $msiVer
 }
 $file = Get-Item -LiteralPath $msi
 if ($file.Length -ge 30000000) { throw "Core MSI must be below 30,000,000 bytes (got $($file.Length))." }
