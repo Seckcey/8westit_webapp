@@ -117,6 +117,29 @@ $check((int)$row($knownUid)['refusal_count'] === 25 && $row($knownUid)['last_ip'
 $recovered = $validToken($post($known + ['enrollment_key' => $good], null, $addressB), $knownUid);
 $check($recovered !== $originalToken && $row($knownUid) === null, 'M2 real computer at B immediately receives a fresh committed token and clears the row');
 
+$reset();
+foreach ([$addressA, $addressA, $addressB, $addressB] as $sourceIp) {
+    $check($post([], null, $sourceIp) === $error(403, $badMessage), 'M3 a laptop that moves once gets its ordinary refusal');
+}
+$auditIps = $p->query("SELECT ip FROM audit_log WHERE action='enroll' ORDER BY id")->fetchAll(PDO::FETCH_COLUMN);
+$check($audits() === [$badAudit, $badAudit] && $auditIps === [$addressA, $addressB] && (int)$row($uid)['burst_count'] === 1,
+    'M3 only the first refusal at each address is audited for a laptop that moves once');
+$p->prepare('UPDATE enroll_refusals SET first_seen_at=UTC_TIMESTAMP()-INTERVAL 2 DAY, refusal_count=19 WHERE agent_uid=?')->execute([$uid]);
+$check($post([], null, $addressA) === $park && $audits() === [$badAudit, $badAudit, $badAudit]
+    && (int)$row($uid)['burst_count'] === 0, 'M4 a move that starts parking writes only the ordinary rejected audit');
+
+$reset();
+for ($attempt = 1; $attempt <= 10; ++$attempt) {
+    foreach ([$addressA, $addressB] as $sourceIp) {
+        $check($post([], null, $sourceIp) === $error(403, $badMessage), "M3 alternating UID, refusal $attempt at $sourceIp");
+    }
+}
+$check($audits() === array_fill(0, 20, $badAudit) && (int)$row($uid)['burst_count'] === 0,
+    'M3 each change of address is counted once through its ordinary audit');
+foreach ([$addressA, $addressB] as $sourceIp) {
+    $check($post([], null, $sourceIp) === $limit, "M3 alternating UID, eleventh refusal at $sourceIp is throttled");
+}
+
 // M5. Execute the actual down SQL and drive the old contract repeatedly, including its audit-only 429.
 $reset();
 $p->exec($downSql);

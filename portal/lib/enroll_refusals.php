@@ -12,6 +12,7 @@ function mp_enroll_refusal_decide(?array $previous, int $now, array $request, bo
     $at = gmdate('Y-m-d H:i:s', $now);
     $dayAgo = gmdate('Y-m-d H:i:s', $now - 86400);
     $reason = $request['reason'];
+    $addressChanged = $previous !== null && $previous['last_ip'] !== $request['last_ip'];
     $first = $previous['first_seen_at'] ?? $at;
     $count = (int)($previous['refusal_count'] ?? 0) + 1;
     $parked = $previous['parked_at'] ?? null;
@@ -37,20 +38,20 @@ function mp_enroll_refusal_decide(?array $previous, int $now, array $request, bo
                 $disabled = 1;
             } else {
                 $status = 200;
-                $auditPark = $parked === null || $parked <= $dayAgo;
+                $auditPark = !$addressChanged && ($parked === null || $parked <= $dayAgo);
                 $parked = $at;
                 ++$parkCount;
             }
         }
     }
-    // Either rejection audit counts this attempt in the address limit. When both are due,
-    // write the park detail once; the row still records the current refusal reason.
-    $audit = !$auditPark && ($previous === null || $previous['reason'] !== $reason
+    // A move needs a durable rejection against the new address, even when parking starts.
+    // At the same address a due park audit still counts the attempt once.
+    $audit = !$auditPark && ($previous === null || $addressChanged || $previous['reason'] !== $reason
         || $previous['last_audited_at'] === null || $previous['last_audited_at'] < $dayAgo);
     $audited = $audit || $auditPark;
     $burstStart = $previous['burst_started_at'] ?? null;
     $burstCount = (int)($previous['burst_count'] ?? 0);
-    if (($previous['last_ip'] ?? null) !== $request['last_ip'] || $burstStart === null
+    if ($addressChanged || $burstStart === null
         || $burstStart <= gmdate('Y-m-d H:i:s', $now - MP_ENROLL_BURST_SECS)) {
         $burstStart = null;
         $burstCount = 0;
@@ -137,6 +138,8 @@ function mp_enroll_record_refusal(PDO $pdo, int $now, array $request, string $de
 {
     if ($pdo->inTransaction()) throw new LogicException('ordinary refusal needs its own transaction');
     if ($rowCap < 1 || $rowCap > MP_ENROLL_REFUSAL_MAX_ROWS) throw new InvalidArgumentException('invalid refusal row cap');
+    // Skip the shared first-sighting lock for an already limited address. Recount after any wait.
+    if ($countAudited() >= $limit) return 429;
     $ip = $request['last_ip'];
     $uid = strtolower($request['agent_uid']);
     $insertLock = mp_enroll_lock_new_refusal($pdo, $uid);
