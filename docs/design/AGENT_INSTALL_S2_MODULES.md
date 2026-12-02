@@ -27,6 +27,13 @@ and Companion binaries.** That is the rule the runtimes already follow (`CodexEx
 - Cost, accepted: a runtime update is still an agent release, as it is today. What changes is that
   an agent release whose runtime pins did not change downloads nothing but the 26 MB core MSI.
 
+**This holds for modules, not for agent updates.** The update path is unchanged by S2 and still
+trusts the portal more than that: the legacy single-MSI path runs an MSI on a hash the portal
+supplies with no signature check, and the package path takes its expected signer from the
+directive it verifies. The independent review of S2 raised both. They are closed by the
+compiled-in signer pin (approved for S7; the lead recommends doing it in S6 with the updater
+rework), not by this slice.
+
 Authenticode is not added for the runtimes: with an exact hash pin it adds failure modes
 (revocation lookups from SYSTEM) and no protection.
 
@@ -233,7 +240,7 @@ accepts, next to today's v1 forms, exactly this:
 | `package.features` hashes | `agent_exe_sha256`, `companion_exe_sha256`, `source_inventory_sha256` |
 | `package.payloads` | empty |
 | `package.bytes` | under 30,000,000 |
-| `package.modules` | array of `{ name, version, bytes, sha256 }`: names from the closed set, each exactly once, version `^\d+\.\d+\.\d+$`, `bytes` from 1 to 536,870,912, `sha256` 64 lowercase hex |
+| `package.modules` | array of `{ name, version, bytes, sha256 }`: names from the closed set, each exactly once, version `^\d+\.\d+\.\d+$` of at most 32 characters, `bytes` from 1 to 536,870,912, `sha256` 64 lowercase hex |
 | `authenticode`, URL, `source_commit`, `target_version` | unchanged from v1 |
 | MSI seal | `MP_PACKAGE_LAYOUT = core-v2`; the sealed features, versions and modules equal the directive |
 
@@ -383,6 +390,15 @@ before the PR is handed over.
    computer where an administrator planted a link inside `modules\` leaves that link and the
    empty folders above it, and touches nothing outside. That residue is accepted: following or
    deleting a foreign link during uninstall is the worse failure.
+9. **Hardening from the independent review (round 4).** From the vendor folder down, every folder
+   of the store is held so that it cannot be renamed while in use, and its owner and permissions
+   are read through that held handle. A `.part` file is created with its deny-execute entry in
+   place. Activating a prefetched file needs only the right to change permissions, so a reader
+   cannot block it. A changed pending plan is taken up at most once every 6 hours, and a saved
+   plan does not download until the updater has accepted a directive in the current run. A
+   runtime started from the store uses the install folder as its working folder.
+10. **Empty folders after uninstall.** The install folder and the vendor folder are listed for
+    removal when empty, so that Windows Installer comes back to them after the store is gone.
 
 ## 5. Threats
 
