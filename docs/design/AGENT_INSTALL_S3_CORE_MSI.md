@@ -277,6 +277,14 @@ steadily (S2 review follow-up b). S5 adds its `OriginalDatabase` registry row to
 - Nothing in S3 is deployed: no portal change, no migration, no config key. The package cannot be
   served until S4 is live.
 - N+1 keeps N's runtime pins, so an upgraded computer downloads only the core MSI.
+- **Do not sign 1.29.0 until both S3 and S6 are merged** (coordinator, 2026-12-02). S6 raises the
+  size cap in the 1.29.0 validator; a 1.29.0 signed from S3 alone would carry the old cap.
+- **Size.** The core MSI measures about 29.2 MB (the RustDesk installer is 24.5 MB and does not
+  compress), not the 26 MB first estimated. Agent 1.28.0 refuses a core package of 30,000,000
+  bytes or more, so the build, the validator and the release interlock all hold the signed MSI
+  under that number, with about 0.8 MB to spare. From 1.29.0 the agent accepts up to S6's new
+  cap; the build and catalog gates stay at 30,000,000 for as long as 1.28.0 agents must be able
+  to upgrade, and the portal's own size checks (S4) must use the same numbers.
 - Before rolling out N+1, look for `blocked` module rows (S2 hand-over, item 6).
 - The next private-acceptance candidate needs its allowlist regenerated for the core MSI.
 - AV submissions for the release: `agent-template-core-v1.29.0.msi`, `EightWestAgent.exe`,
