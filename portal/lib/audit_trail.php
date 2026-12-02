@@ -297,6 +297,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'patch_schedule_run'    => 'Ran an update schedule',
     'patch_schedule_skip'   => 'Skipped a scheduled update run',
     'agent_update'          => 'Asked for its Milepost update',
+    'agent_module_fetch'    => 'Started downloading Westy tools',
     'agent_update_automatic' => 'Started an automatic Milepost update',
     'update_agent_version'  => 'Sent a Milepost update to a computer',
     'agent_update_pin'      => 'Held back a Milepost update file that did not match its approved copy',
@@ -519,7 +520,7 @@ const MP_AUDIT_ACTION_LABELS = [
 
 /** What a computer's own software reports about itself, with no person signed in. */
 const MP_AUDIT_COMPUTER_REPORTED = [
-    'job_result', 'job_result_rt', 'native_operation_result', 'agent_update',
+    'job_result', 'job_result_rt', 'native_operation_result', 'agent_update', 'agent_module_fetch',
     'rustdesk_id_change', 'remote_credential_rotated',
     'host_isolation_self_lift', 'host_isolation_lift_external',   // lib/isolation.php, from the computer's own report
 ];

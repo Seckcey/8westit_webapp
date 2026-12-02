@@ -190,11 +190,11 @@ function Assert-InstalledPayload {
         [Parameter(Mandatory)][string]$Source,
         [Parameter(Mandatory)][string]$ExpectedVersion
     )
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf) -or
-        [Diagnostics.FileVersionInfo]::GetVersionInfo($Path).FileVersion -cne $ExpectedVersion -or
-        (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -cne
-            (Get-FileHash -LiteralPath $Source -Algorithm SHA256).Hash) {
-        throw "Installed payload does not match the exact expected version $ExpectedVersion."
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "Expected installed $Path version $ExpectedVersion. Observed missing file." }
+    $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($Path).FileVersion
+    $sameBytes = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ceq (Get-FileHash -LiteralPath $Source -Algorithm SHA256).Hash
+    if ($version -cne $ExpectedVersion -or !$sameBytes) {
+        throw "Expected $Path version $ExpectedVersion with the source bytes. Observed version=$version, bytes matched=$sameBytes."
     }
 }
 
@@ -202,16 +202,21 @@ function Invoke-MsiInstall {
     param(
         [Parameter(Mandatory)][string]$Path,
         [string]$EnrollKey = '',
-        [string]$Portal = ''
+        [string]$Portal = '',
+        [string]$LogPath,
+        [switch]$RequireNoRestart
     )
     $arguments = '/i "' + $Path + '" /qn /norestart'
     if (-not [string]::IsNullOrEmpty($EnrollKey)) { $arguments += ' ENROLLKEY=' + $EnrollKey }
     if (-not [string]::IsNullOrEmpty($Portal)) { $arguments += ' PORTAL=' + $Portal }
+    if ($LogPath) { $arguments += ' /l*v! "' + $LogPath + '"' }
     $process = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') `
         -ArgumentList $arguments -Wait -PassThru -WindowStyle Hidden
-    if ($process.ExitCode -notin @(0, 3010)) {
-        throw "Windows Installer install failed with exit code $($process.ExitCode)."
+    $allowed = if ($RequireNoRestart) { @(0) } else { @(0, 3010) }
+    if ($process.ExitCode -notin $allowed) {
+        throw "Expected installer exit $($allowed -join ' or ') for $(Split-Path -Leaf $Path). Observed $($process.ExitCode)."
     }
+    if ($RequireNoRestart) { Write-Host 'Major upgrade installer exit code 0 (no restart required).' }
 }
 
 function Invoke-MsiInstallExpectingFailure {
@@ -273,7 +278,7 @@ function Invoke-MsiInstallExpectingFailure {
         if ($process.ExitCode -ne 1603) {
             throw "Forced-rollback MSI returned $($process.ExitCode); expected transactional failure 1603."
         }
-        throw 'MSI execution evidence does not show the forced failure after RemoveExistingProducts.'
+        throw "Expected RemoveExistingProducts before ForceRollbackAfterRemove. Observed log offsets $($removeStart.Index) (found=$($removeStart.Success)) and $($failureStart.Index) (found=$($failureStart.Success))."
     }
     Remove-Item -LiteralPath $LogPath -Force
 }
@@ -282,6 +287,8 @@ function Invoke-MsiProductAction {
     param(
         [Parameter(Mandatory)][ValidateSet('Repair', 'Uninstall')][string]$Action,
         [Parameter(Mandatory)][string]$ProductCode,
+        [string]$LogPath,
+        [switch]$RequireNoRestart,
         [switch]$Cleanup
     )
     $arguments = if ($Action -eq 'Repair') {
@@ -289,11 +296,61 @@ function Invoke-MsiProductAction {
     } else {
         '/x ' + $ProductCode + ' /qn /norestart'
     }
+    if ($LogPath) { $arguments += ' /l*v! "' + $LogPath + '"' }
     $process = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') `
         -ArgumentList $arguments -Wait -PassThru -WindowStyle Hidden
-    $allowed = if ($Cleanup) { @(0, 1605, 3010) } else { @(0, 3010) }
+    $allowed = if ($Cleanup) { @(0, 1605, 3010) } elseif ($RequireNoRestart) { @(0) } else { @(0, 3010) }
     if ($process.ExitCode -notin $allowed) {
-        throw "Windows Installer $Action failed with exit code $($process.ExitCode)."
+        throw "Expected MSI $Action exit $($allowed -join ' or ') for $ProductCode. Observed $($process.ExitCode)."
+    }
+}
+
+function Invoke-WithModuleLeases([string[]]$Paths, [string]$HolderExe, [scriptblock]$Upgrade, [scriptblock]$Verify) {
+    # Only the native fixture holds these two leases. PowerShell observes its original process handle.
+    $info = [Diagnostics.ProcessStartInfo]::new($HolderExe, ('--hold-module-leases "{0}" "{1}"' -f $Paths[0],$Paths[1]))
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardInput = $true
+    $info.RedirectStandardOutput = $true
+    $holder = [Diagnostics.Process]::Start($info)
+    try {
+        $ready = $holder.StandardOutput.ReadLineAsync()
+        if (!$ready.Wait(30000) -or $ready.Result -cne 'held' -or $holder.HasExited) {
+            throw "Expected fixture PID $($holder.Id) to acquire both leases. Observed ready=$($ready.Status), exited=$($holder.HasExited)."
+        }
+        Write-Host "Both share-read leases acquired by fixture PID $($holder.Id)."
+        & $Upgrade
+        & $Verify
+        if ($holder.HasExited) {
+            if ($holder.ExitCode -ne -1073741510) {
+                throw "Expected an external close with exit -1073741510 (0xC000013A). Observed fixture PID $($holder.Id) exit $($holder.ExitCode) before release."
+            }
+            Write-Host "Holder outcome: fixture PID $($holder.Id) was closed from outside during the upgrade with exit -1073741510 (0xC000013A)."
+        } else {
+            $command = [Text.Encoding]::ASCII.GetBytes("release" + [char]10)
+            $pipe = $holder.StandardInput.BaseStream
+            $pipe.Write($command, 0, $command.Length)
+            $pipe.Flush()
+            if (!$holder.WaitForExit(10000)) { throw "Expected fixture PID $($holder.Id) to exit after release. Observed still running." }
+            if ($holder.ExitCode -ne 0) {
+                throw "Expected fixture PID $($holder.Id) to acknowledge release with exit 0. Observed $($holder.ExitCode)."
+            }
+            Write-Host "Holder outcome: fixture PID $($holder.Id) released both leases on request and exited 0."
+        }
+    } catch {
+        [Console]::Error.WriteLine("S2 lease test | $($_.Exception.Message) | fixture PID $($holder.Id), exited=$($holder.HasExited)")
+        try {
+            Initialize-ModuleFileDiagnostics
+            foreach ($file in $Paths) { Write-ModuleFileUsers $file }
+        } catch { [Console]::Error.WriteLine("File-holder diagnostics unavailable: $($_.Exception.Message)") }
+        throw
+    } finally {
+        try {
+            if (!$holder.HasExited) {
+                $holder.StandardInput.BaseStream.Close()
+                if (!$holder.WaitForExit(5000)) { $holder.Kill(); $holder.WaitForExit() }
+            }
+        } finally { $holder.Dispose() }
     }
 }
 
@@ -310,7 +367,8 @@ function Wait-EightWestServiceRunning {
         if ($services.Count -eq 1 -and $services[0].State -eq 'Running') { return $services[0] }
         Start-Sleep -Seconds 1
     } while ([DateTime]::UtcNow -lt $deadline)
-    throw "EightWestAgent did not reach Running within $TimeoutSeconds seconds."
+    $observed = @($services | ForEach-Object { $_.State }) -join ', '
+    throw "Expected one Running EightWestAgent within $TimeoutSeconds seconds. Observed $($services.Count) service(s) [$observed]."
 }
 
 function Wait-LegacyInstallTreeRemoved {
@@ -347,11 +405,11 @@ function Assert-OneAutomaticRunningService {
     if ($services.Count -ne 1) { throw "Expected one EightWestAgent service; found $($services.Count)." }
     $service = $services[0]
     if ($service.StartMode -ne 'Auto' -or $service.State -ne 'Running') {
-        throw "EightWestAgent is not Automatic + Running."
+        throw "Expected EightWestAgent Automatic + Running. Observed $($service.StartMode) + $($service.State)."
     }
     $actualExe = ([string]$service.PathName).Trim().Trim('"')
     if (-not [string]::Equals($actualExe, $ExpectedExe, [StringComparison]::OrdinalIgnoreCase)) {
-        throw "EightWestAgent service path is not the expected canonical executable."
+        throw "Expected EightWestAgent at $ExpectedExe. Observed $actualExe."
     }
 }
 
@@ -462,6 +520,7 @@ if (-not $AllowLocal -and $env:GITHUB_ACTIONS -ne 'true') {
 
 $repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..\..')).Path
 $productWxs = Join-Path $repoRoot 'agent\installer\Product.wxs'
+. (Join-Path $PSScriptRoot 'ModuleFileEvidence.ps1')
 $legacyWxs = Join-Path $PSScriptRoot 'Legacy1210X86.wxs'
 $legacyProject = Join-Path $PSScriptRoot 'LegacyServiceFixture.csproj'
 $rollbackSeam = Join-Path $PSScriptRoot 'New-ForcedRollbackProduct.ps1'
@@ -472,6 +531,8 @@ $programFiles = [Environment]::GetFolderPath([Environment+SpecialFolder]::Progra
 $programFilesX86 = [Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFilesX86)
 $oldInstallDir = Join-Path $programFilesX86 '8 West IT\Agent'
 $newInstallDir = Join-Path $programFiles '8 West IT\Agent'
+$newVendorDir = Split-Path -Parent $newInstallDir
+$vendorWasPresent = Test-Path -LiteralPath $newVendorDir
 $oldExe = Join-Path $oldInstallDir 'EightWestAgent.exe'
 $newExe = Join-Path $newInstallDir 'EightWestAgent.exe'
 $programDataRoot = Join-Path ([Environment]::GetFolderPath(
@@ -529,6 +590,8 @@ $legacyProductCode = ''
 $newProductCode = ''
 $rollbackProductCode = ''
 $predecessorProductCode = ''
+$s2PredecessorCode = ''
+$replacementCode = ''
 $cachedMsi = ''
 $firewallRuleName = 'MilepostHotfixUpgradeProof-' + [guid]::NewGuid().ToString('N')
 $firewallRuleCreated = $false
@@ -537,6 +600,9 @@ $fakeAgentUid = 'ci-agent-' + [guid]::NewGuid().ToString('N')
 $fakeAuthToken = 'ci-token-' + [guid]::NewGuid().ToString('N')
 $legacyFileHashes = @{}
 $stateHash = ''
+$s2Expected = ''
+$s2Log = ''
+$s2FailurePrinted = $false
 
 $ownedTrees = @($oldInstallDir, $newInstallDir, $stateDir, $cacheDir,
     $testRoot, $legacyBind, $newBind, $packageDir)
@@ -1075,16 +1141,177 @@ try {
     }
     Write-Host "PASS: installed pinned-source 1.26.3/0.1.0 upgraded to $agentVersion/$currentCompanionVersion with one product/service and exact payload hashes."
     Write-Host 'PASS: executed predecessor upgrade preserved synthetic configuration and identity; unsigned CI rebuild only, not signed-artifact acceptance.'
+
+    # Build the actual bundled 1.27.0 source. Its product deliberately has no
+    # RemoveFolderEx row, so separately exercise N's own nested removal below.
+    $s2Expected = '1.28.0 standalone uninstall with no remaining installation tree'
+    $s2Log = Join-Path $testRoot 's2-first-uninstall.log'
+    Invoke-MsiProductAction -Action Uninstall -ProductCode $newProductCode -LogPath $s2Log -RequireNoRestart
+    if (Test-Path -LiteralPath $newInstallDir) { throw "Expected no tree after N uninstall. Observed $newInstallDir." }
+    Write-Host "PASS: $s2Expected."
+    $s2Log = ''
+    $s2Expected = 'archive and build of the pinned 1.27.0 source'
+    $s2base = 'fc6ec8d24f7db62aef1a5c8584a143168bcd1c4c'
+    $s2archive = Join-Path $testRoot 's2-predecessor.zip'
+    $s2source = Join-Path $testRoot 's2-predecessor'
+    git -C $repoRoot archive --format=zip ('--output=' + $s2archive) $s2base -- agent portal/resources/endpoint-shell-policy.json
+    if ($LASTEXITCODE) { throw "Expected git archive of $s2base to exit 0. Observed $LASTEXITCODE." }
+    Expand-Archive -LiteralPath $s2archive -DestinationPath $s2source
+    foreach ($project in @('EightWestAgent','WestyDesktop')) {
+        dotnet build (Join-Path $s2source "agent/$project/$project.csproj") -c Release --nologo
+        if ($LASTEXITCODE) { throw "Expected dotnet build of 1.27.0 $project to exit 0. Observed $LASTEXITCODE." }
+    }
+    $s2bin = Join-Path $s2source 'agent/EightWestAgent/bin/Release/net48'
+    $s2westy = Join-Path $s2source 'agent/WestyDesktop/bin/Release/net48'
+    Copy-Item -LiteralPath $legacyExe -Destination (Join-Path $s2bin 'rustdesk-setup.exe')
+    $s2previous = Join-Path $packageDir 's2-predecessor.msi'
+    & $wix.Source build -arch x64 (Join-Path $s2source 'agent/installer/Product.wxs') -ext WixToolset.Util.wixext `
+        -d BundleRustDesk=1 -d "WestyBin=$s2westy" -d "RuntimeBin=$runtimeBin" -d "CuaBin=$cuaBin" -b $s2bin -o $s2previous
+    if ($LASTEXITCODE) { throw "Expected WiX to build the 1.27.0 MSI with exit 0. Observed $LASTEXITCODE." }
+    $s2PredecessorCode = Get-MsiProperty -Path $s2previous -Name 'ProductCode'
+    $s2Expected = 'a running 1.27.0 predecessor with the synthetic identity and configuration'
+    Set-RegistryStrings -View ([Microsoft.Win32.RegistryView]::Registry64) -Values $predecessorConfig
+    Invoke-MsiInstall -Path $s2previous
+    $null = Wait-EightWestServiceRunning
+    $verifyIdentity = {
+        Assert-OneAutomaticRunningService -ExpectedExe $newExe
+        $saved = Read-AgentStateJson -Path $statePath
+        $uidMatches = $saved.AgentUid -ceq $fakeAgentUid
+        $credentialMatches = $saved.AuthToken -ceq $fakeAuthToken
+        if (!$uidMatches -or !$credentialMatches) {
+            throw "Expected both enrollment fields to match. Observed device match=$uidMatches, credential match=$credentialMatches."
+        }
+        foreach ($pair in $expectedCanonicalConfig) {
+            if ((Get-RegistryString -View ([Microsoft.Win32.RegistryView]::Registry64) -Name $pair[0]) -cne $pair[1]) {
+                throw "Expected preserved Registry64 field '$($pair[0])'. Observed value mismatch."
+            }
+        }
+    }
+    $s2Expected = 'forced failure 1603 after old-product removal and restoration of 1.27.0'
+    Invoke-MsiInstallExpectingFailure -Path $rollbackMsi -LogPath (Join-Path $testRoot 's2-rollback.log') -SensitiveValues @($fakeEnrollKey,$fakeAuthToken)
+    $null = Wait-EightWestServiceRunning
+    Assert-InstalledPayload -Path $newExe -Source (Join-Path $s2bin 'EightWestAgent.exe') -ExpectedVersion '1.27.0.0'
+    & $verifyIdentity
+    Write-Host "PASS: $s2Expected."
+    $s2Expected = 'an installed 1.28.0 with the predecessor identity and configuration'
+    Invoke-MsiInstall -Path $cachedMsi
+    $null = Wait-EightWestServiceRunning
+    Assert-InstalledPayload -Path $newExe -Source (Join-Path $agentBin 'EightWestAgent.exe') -ExpectedVersion $msiVersion
+    & $verifyIdentity
+    Write-Host "PASS: $s2Expected."
+    # The replacement fixture omits exactly the two executable components. This
+    # forces Windows Installer to remove their old names even with identical pins.
+    $s2Expected = 'a distinct major replacement omitting both bundled runtime executable components'
+    $replacementWxs = Join-Path $testRoot 'Product.WithoutModuleExecutables.wxs'
+    $source = [xml](Get-Content -Raw -LiteralPath $productWxs)
+    $ns = [Xml.XmlNamespaceManager]::new($source.NameTable)
+    $ns.AddNamespace('w', $source.DocumentElement.NamespaceURI)
+    foreach ($componentId in @('cmpCodexRuntime','cmpCuaRuntime')) {
+        $components = $source.SelectNodes("//w:Component[@Id='$componentId']", $ns)
+        if ($components.Count -ne 1) { throw "Expected one $componentId component. Observed $($components.Count)." }
+        [void]$components[0].ParentNode.RemoveChild($components[0])
+    }
+    $source.Save($replacementWxs)
+    $replacement = Join-Path $packageDir 's2-major-replacement.msi'
+    # The earlier retained-source repair intentionally deleted new-bind.
+    $replacementBind = [IO.Directory]::CreateDirectory((Join-Path $testRoot 'replacement-bind')).FullName
+    foreach ($name in @('EightWestAgent.exe','SharpSnmpLib.dll')) {
+        Copy-Item -LiteralPath (Join-Path $agentBin $name) -Destination $replacementBind
+    }
+    Copy-Item -LiteralPath $legacyExe -Destination (Join-Path $replacementBind 'rustdesk-setup.exe')
+    & $wix.Source build -arch x64 $replacementWxs -ext WixToolset.Util.wixext -d BundleRustDesk=1 `
+        -d "AgentVersion=$msiVersion" -d "WestyBin=$westyBin" -d "RuntimeBin=$runtimeBin" -d "CuaBin=$cuaBin" -b $replacementBind -o $replacement
+    if ($LASTEXITCODE) { throw "Expected WiX to build the replacement with exit 0. Observed $LASTEXITCODE." }
+    $replacementCode = Get-MsiProperty -Path $replacement -Name 'ProductCode'
+    if ($replacementCode -eq $newProductCode) { throw "Expected distinct ProductCodes. Both were $newProductCode." }
+    Write-Host "PASS: $s2Expected."
+    $s2Expected = 'both installed store files hard-linked to their respective bundles'
+    $links = @()
+    foreach ($module in @(
+        @{ Name='execution'; Manifest='EndpointRuntime'; Bundle='Runtime' },
+        @{ Name='computer_use'; Manifest='CuaRuntime'; Bundle='Cua' }
+    )) {
+        $pin = Get-Content -Raw -LiteralPath (Join-Path $repoRoot "agent/$($module.Manifest)/runtime.json") | ConvertFrom-Json
+        $directory = Join-Path $newInstallDir "modules\$($module.Name)\$($pin.release)"
+        [void][IO.Directory]::CreateDirectory($directory)
+        $stored = Join-Path $directory $pin.filename
+        $bundled = Join-Path $newInstallDir "$($module.Bundle)\$($pin.filename)"
+        if (!(Test-Path -LiteralPath $stored)) { New-Item -ItemType HardLink -Path $stored -Target $bundled | Out-Null }
+        $id = Get-ModuleFileIdentity $bundled
+        $actualId = Get-ModuleFileIdentity $stored
+        if ($actualId -ine $id) { throw "Expected $stored to share file ID $id. Observed $actualId." }
+        $links += @{ Stored=$stored; Bundled=$bundled; Id=$id; Pin=$pin }
+    }
+    $s2Expected = 'replacement exit 0, both old names gone, verified store and identity preserved, and fixture release on request with exit 0 or external close before release with exit -1073741510 (0xC000013A)'
+    $s2Log = Join-Path $testRoot 's2-leased-upgrade.log'
+    Write-Host "Starting S2 replacement: expected $s2Expected."
+    $receipt = $links[0].Stored + '.part'
+    Invoke-WithModuleLeases -Paths @($links[0].Stored,$links[1].Stored) -HolderExe $legacyExe -Upgrade {
+        [IO.File]::WriteAllText($receipt, 'persist across nested uninstall')
+        Invoke-MsiInstall -Path $replacement -RequireNoRestart -LogPath $s2Log
+    } -Verify {
+        $null = Wait-EightWestServiceRunning
+        if (![IO.File]::Exists($receipt)) { throw "Expected the store partial $receipt after replacement. Observed missing file." }
+        if ([IO.File]::ReadAllText($receipt) -cne 'persist across nested uninstall') { throw "Expected the original store partial at $receipt. Observed changed content." }
+        foreach ($link in $links) {
+            $oldName = Test-Path -LiteralPath $link.Bundled
+            if (![IO.File]::Exists($link.Stored)) { throw "Expected $($link.Stored) after replacement. Observed missing file, bundled name present=$oldName." }
+            $actualId = Get-ModuleFileIdentity $link.Stored
+            $length = (Get-Item -LiteralPath $link.Stored).Length
+            $matchesPin = (Get-FileHash -LiteralPath $link.Stored -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $link.Pin.sha256
+            if ($oldName -or $actualId -ine $link.Id -or $length -ne $link.Pin.size -or !$matchesPin) {
+                throw ("Expected old bundle absent and {0} at ID {1}, size {2}, matching pin. Observed bundle present={3}, ID={4}, size={5}, pin matched={6}." -f
+                    $link.Stored,$link.Id,$link.Pin.size,$oldName,$actualId,$length,$matchesPin)
+            }
+            Write-Host "PASS: $($link.Pin.filename) | old name absent | original store ID $actualId | $length bytes | SHA-256 matched."
+        }
+        & $verifyIdentity
+        Write-Host 'PASS: replacement preserved synthetic identity and configuration.'
+    }
+    Write-Host "PASS: $s2Expected."
+    $s2Expected = 'standalone uninstall exit 0 and complete removal of the ordinary populated installation tree'
+    $s2Log = Join-Path $testRoot 's2-final-uninstall.log'
+    $sibling = Join-Path $newVendorDir ([guid]::NewGuid().ToString('N') + '.fixture')
+    [IO.File]::WriteAllText($sibling, 'other vendor product')
+    try {
+        Invoke-MsiProductAction -Action Uninstall -ProductCode $replacementCode -RequireNoRestart -LogPath $s2Log
+        Assert-ModuleUninstallOrder $s2Log $newInstallDir
+        if (Test-Path -LiteralPath $newInstallDir) { throw "Expected no installation tree after standalone uninstall. Observed $newInstallDir." }
+        if (![IO.File]::Exists($sibling) -or [IO.File]::ReadAllText($sibling) -cne 'other vendor product') {
+            throw "Expected the unrelated vendor file at $sibling to survive. Observed missing or changed contents."
+        }
+        Write-Host 'PASS: standalone uninstall returned 0, removed the installation tree and preserved the unrelated vendor file and its contents.'
+    } finally {
+        [IO.File]::Delete($sibling)
+        if (!$vendorWasPresent -and [IO.Directory]::Exists($newVendorDir) -and ![IO.Directory]::GetFileSystemEntries($newVendorDir).Length) {
+            [IO.Directory]::Delete($newVendorDir, $false)
+        }
+    }
+    Write-Host 'PASS: 1.27.0 rollback and upgrade preserved identity. MSI removed the old bundled names without a restart, preserved both verified file IDs, and removed the store on uninstall.'
+    $s2Expected = ''
+}
+catch {
+    if ($s2Expected) {
+        [Console]::Error.WriteLine("S2 FAILED at line $($_.InvocationInfo.ScriptLineNumber) | expected $s2Expected | observed $($_.Exception.Message)")
+        $s2FailurePrinted = $true
+        Write-ModuleMsiEvidence $newInstallDir $s2Log @($fakeEnrollKey,$fakeAuthToken)
+    }
+    throw
 }
 finally {
-    foreach ($productCode in @($newProductCode, $rollbackProductCode, $legacyProductCode, $predecessorProductCode) | Where-Object {
+    if ($s2Expected -and !$s2FailurePrinted) {
+        # PowerShell can enter finally directly when its pipeline is interrupted.
+        [Console]::Error.WriteLine("S2 interrupted | expected $s2Expected | observed no completion or caught exception before cleanup.")
+        Write-ModuleMsiEvidence $newInstallDir $s2Log @($fakeEnrollKey,$fakeAuthToken)
+    }
+    foreach ($productCode in @($replacementCode, $s2PredecessorCode, $newProductCode, $rollbackProductCode, $legacyProductCode, $predecessorProductCode) | Where-Object {
         -not [string]::IsNullOrWhiteSpace($_)
     } | Select-Object -Unique) {
         try {
             Invoke-MsiProductAction -Action Uninstall -ProductCode $productCode -Cleanup
         }
         catch {
-            Write-Warning 'An exact fixture-product uninstall failed; continuing exact artifact cleanup.'
+            Write-Warning "Exact cleanup of product $productCode failed: $($_.Exception.Message)"
         }
     }
 

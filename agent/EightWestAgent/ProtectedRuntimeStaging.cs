@@ -161,9 +161,7 @@ namespace EightWest.Agent
 
         /// <summary>Pure: trusted principals permitted to own machine executable paths.</summary>
         public static bool IsTrustedMachineOwner(string sid)
-            => string.Equals(sid, LocalSystemSid, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(sid, AdministratorsSid, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(sid, TrustedInstallerSid, StringComparison.OrdinalIgnoreCase);
+            => EightWest.Endpoint.ModuleStore.MachineOwner(sid);
 
         /// <summary>
         /// Pure: conservative DACL policy. Normal untrusted create/read/write bits are allowed on

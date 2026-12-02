@@ -34,7 +34,9 @@ check(($reg['macos_rustdesk_remote_in']['min_version'] ?? null) === '0.3.0'
       'A3b Mac remote-in has its independent 0.3.0 capability contract');
 check($reg['lan_scan']['min_version'] === '1.7.0', 'A4 lan_scan min matches the heartbeat 1.7.0+ comment');
 $mins = array_filter(array_column($reg, 'min_version'));
-check(count($mins) === 32, 'A5 documented minimum versions include native management capabilities');
+check(count($mins) === 33, 'A5 documented minimum versions include the Windows Westy tools download');
+check(($reg['modules_v1']['platforms'] ?? null) === ['windows'] && ($reg['modules_v1']['min_version'] ?? null) === '1.28.0',
+      'A5j Westy tools downloads are recorded for Windows 1.28.0 and later');
 check(($reg['macos_rustdesk_managed_credential']['min_version'] ?? null) === '0.6.0'
       && ($reg['macos_rustdesk_attended']['min_version'] ?? null) === '0.6.0'
       && ($reg['macos_westy_companion']['min_version'] ?? null) === '0.6.0'

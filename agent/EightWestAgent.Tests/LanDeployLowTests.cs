@@ -282,7 +282,7 @@ namespace EightWest.Agent.Tests
             if (folder) { Directory.SetCreationTimeUtc(path, created); Directory.SetLastWriteTimeUtc(path, created); }
         }
 
-        private static void Junction(string link, string target, System.Collections.Generic.List<string> links)
+        internal static void Junction(string link, string target, System.Collections.Generic.List<string> links)
         {
             // Only task-created absolute fixture paths are passed to mklink; deletion stays in this process.
             var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("COMSPEC"), "/c mklink /J \"" + link + "\" \"" + target + "\"")

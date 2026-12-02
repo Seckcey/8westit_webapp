@@ -1,0 +1,169 @@
+# Read-only NTFS and Restart Manager evidence for the disposable installer fixtures.
+function Get-ModuleFileIdentity([string]$Path) {
+    $result = (& fsutil file queryfileid $Path | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or $result -notmatch '0x[0-9a-fA-F]+') {
+        throw "Expected an NTFS file ID for $Path. Observed fsutil exit $LASTEXITCODE, response [$result]."
+    }
+    [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($Path)) + $Matches[0]
+}
+
+function Initialize-ModuleFileDiagnostics {
+    if (-not ('MilepostModuleFileUsers' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class MilepostModuleFileUsers {
+    [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
+    private struct Owner {
+        public int Pid;
+        public System.Runtime.InteropServices.ComTypes.FILETIME Started;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst=256)] public string App;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst=64)] public string Service;
+        public int Type;
+        public uint Status, Session;
+        public int Restartable;
+    }
+    [DllImport("rstrtmgr.dll", CharSet=CharSet.Unicode)]
+    private static extern int RmStartSession(out uint session, int flags, StringBuilder key);
+    [DllImport("rstrtmgr.dll", CharSet=CharSet.Unicode)]
+    private static extern int RmRegisterResources(uint session, uint count,
+        [MarshalAs(UnmanagedType.LPArray, ArraySubType=UnmanagedType.LPWStr, SizeParamIndex=1)] string[] files,
+        uint apps, IntPtr appList, uint services, IntPtr serviceList);
+    [DllImport("rstrtmgr.dll")]
+    private static extern int RmGetList(uint session, out uint needed, ref uint count, [In, Out] Owner[] owners, out uint reasons);
+    [DllImport("rstrtmgr.dll")] private static extern int RmEndSession(uint session);
+
+    public static string[] Find(string path) {
+        uint session;
+        int rc = RmStartSession(out session, 0, new StringBuilder(33));
+        if (rc != 0) throw new Win32Exception(rc);
+        try {
+            rc = RmRegisterResources(session, 1, new[] { path }, 0, IntPtr.Zero, 0, IntPtr.Zero);
+            if (rc != 0) throw new Win32Exception(rc);
+            uint count = 0, needed, reasons;
+            Owner[] owners = null;
+            while ((rc = RmGetList(session, out needed, ref count, owners, out reasons)) == 234) {
+                count = needed;
+                owners = new Owner[count];
+            }
+            if (rc != 0) throw new Win32Exception(rc);
+            var result = new string[count];
+            for (int i = 0; i < count; i++)
+                result[i] = "PID " + owners[i].Pid + " app=" + owners[i].App + " service=" + owners[i].Service;
+            return result;
+        } finally { RmEndSession(session); }
+    }
+}
+'@
+    }
+}
+
+function Write-ModuleFileUsers([string]$Path) {
+    try {
+        $owners = @([MilepostModuleFileUsers]::Find($Path))
+        if ($owners.Count -eq 0) { Write-Host "Restart Manager found no current holder for $Path." }
+        foreach ($owner in $owners) { Write-Host "File holder for $Path | $owner" }
+    } catch { Write-Warning "Restart Manager could not identify file users: $($_.Exception.Message)" }
+    try {
+        Write-Host "Refused entry attributes | $([IO.File]::GetAttributes($Path))"
+        Get-CimInstance Win32_Process -Filter "Name='cua-driver.exe' OR Name='codex.exe' OR Name='EightWestAgent.exe' OR Name='WestyDesktop.exe'" |
+            ForEach-Object { Write-Host "Process snapshot | $($_.Name) PID $($_.ProcessId) parent $($_.ParentProcessId) image=$($_.ExecutablePath)" }
+    } catch { Write-Warning "Process snapshot unavailable: $($_.Exception.Message)" }
+}
+
+# Enumerate the remaining installation by name. A reparse point is itself an
+# entry in the evidence, and must never become a directory to inspect.
+function Get-ModuleFixtureTree([string]$Path) {
+    if (!(Test-Path -LiteralPath $Path)) { return }
+    $item = Get-Item -Force -LiteralPath $Path -ErrorAction Stop
+    $item
+    if ($item.PSIsContainer -and !($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        foreach ($child in [IO.Directory]::EnumerateFileSystemEntries($item.FullName)) {
+            Get-ModuleFixtureTree $child
+        }
+    }
+}
+
+function Assert-ModuleRemovalPlan([string]$LogPath, [string[]]$Directories, [string]$JunctionPath) {
+    # Each pair of temporary RemoveFile rows uses one numbered directory
+    # property. Check the entire set, including the case where no rows were made.
+    $planned = @()
+    $skipped = @()
+    $processed = $false
+    foreach ($line in [IO.File]::ReadAllLines($LogPath)) {
+        if ($line -match '^MSI .* PROPERTY CHANGE: \w+ _MpModuleStorePath_\d+ property\.') {
+            if ($line -notmatch "^MSI .* PROPERTY CHANGE: Adding _MpModuleStorePath_\d+ property\. Its value is '([^']+)'\.\s*$") {
+                throw 'Expected each MSI removal directory to be assigned once. Observed a changed or unrecognized directory property.'
+            }
+            $planned += $Matches[1].TrimEnd('\')
+        } elseif ($line -match '^WixRemoveFoldersEx:\s+Path is a junction; skipping: (.+)$') {
+            $skipped += $Matches[1].TrimEnd('\')
+        } elseif ($line -match '^WixRemoveFoldersEx:\s+True condition for row RemoveModuleStore:') {
+            $processed = $true
+        }
+    }
+    $expectedSkips = @()
+    if ($JunctionPath) { $expectedSkips += $JunctionPath }
+    if (!$processed -or (Compare-Object @($Directories) @($planned)) -or
+        (Compare-Object @($expectedSkips) @($skipped))) {
+        throw ("Expected removal directories [{0}] and skipped links [{1}]. Observed condition={2}, directories [{3}], skipped links [{4}]." -f
+            ($Directories -join ', '), ($expectedSkips -join ', '), $processed, ($planned -join ', '), ($skipped -join ', '))
+    }
+    Write-Host "MSI planned removal in $($planned.Count) ordinary store directories and skipped $($skipped.Count) junction(s)."
+}
+
+function Assert-ModuleUninstallOrder([string]$LogPath, [string]$InstallDir) {
+    $vendor = Split-Path -Parent $InstallDir
+    $storeRoot = Join-Path $InstallDir 'modules'
+    $removed = @{}
+    $lineNumber = 0
+    foreach ($line in [IO.File]::ReadLines($LogPath)) {
+        $lineNumber++
+        if ($line -match '^MSI .*?: Executing op: FolderRemove\(Folder=([^,)]*)[,)]') {
+            $folder = $Matches[1].TrimEnd('\')
+            if ($folder -in @($storeRoot,$InstallDir,$vendor)) {
+                $removed[$folder] = $lineNumber
+                Write-Host "Uninstall script line $lineNumber | FolderRemove | $folder"
+            }
+        }
+    }
+    if (!$removed[$storeRoot] -or $removed[$InstallDir] -le $removed[$storeRoot] -or $removed[$vendor] -le $removed[$storeRoot]) {
+        throw "Expected store removal before both empty-parent removals. Observed script lines for modules=$($removed[$storeRoot]), Agent=$($removed[$InstallDir]), vendor=$($removed[$vendor])."
+    }
+}
+
+function Write-ModuleMsiEvidence([string]$InstallDir, [string]$LogPath, [string[]]$SensitiveValues = @()) {
+    try {
+        $tree = @(Get-ModuleFixtureTree $InstallDir)
+        [Console]::Error.WriteLine("Remaining installation entries: $($tree.Count)")
+        foreach ($entry in $tree) { [Console]::Error.WriteLine("  $($entry.Attributes) | $($entry.FullName)") }
+    } catch { [Console]::Error.WriteLine("Could not inspect the remaining installation: $($_.Exception.Message)") }
+    if (!$LogPath -or ![IO.File]::Exists($LogPath)) {
+        [Console]::Error.WriteLine('No MSI log was created for this operation.')
+        return
+    }
+    # Full MSI logs can include enrollment properties. Publish only removal
+    # properties, WiX decisions, file operations and fixed lifecycle results.
+    $reader = $null
+    try {
+        $actions = 'SetMpModuleStorePath|Wix4RemoveFoldersEx_X64|CostInitialize|InstallValidate|RemoveExistingProducts|StopServices|RemoveFiles|RemoveFolders|InstallFinalize'
+        $stream = [IO.File]::Open($LogPath, 'Open', 'Read', 'ReadWrite, Delete')
+        $reader = [IO.StreamReader]::new($stream)
+        while ($null -ne ($line = $reader.ReadLine())) {
+            if ($line -match "^Action (?:start|ended) [\d:]+: (?:$actions)\.(?: Return value \d+\.)?\s*$" -or
+                $line -match '^WixRemoveFoldersEx:\s+(?:(?:True|False or invalid) condition for row RemoveModuleStore|Recursing path:|Path is a junction; skipping:|Search path not found:|Error 0x)' -or
+                $line -match '^MSI .*?: PROPERTY CHANGE: (?:Adding|Modifying) (?:_?MpModuleStorePath(?:_\d+)?|ReplacedInUseFiles|MsiSystemRebootPending) property\.' -or
+                $line -match '^MSI .*?: Executing op: (?:FileRemove|FolderRemove|SetTargetFolder)\(' -or
+                $line -match '^MSI .*?: (?:MainEngineThread is returning \d+|RESTART MANAGER: (?:Detected that application|Session (?:opened|closed)))') {
+                foreach ($value in $SensitiveValues) {
+                    if ($value) { $line = $line.Replace($value, '[redacted]') }
+                }
+                [Console]::Error.WriteLine($line)
+            }
+        }
+    } catch { [Console]::Error.WriteLine("Could not read the MSI evidence: $($_.Exception.Message)") }
+    finally { if ($reader) { $reader.Dispose() } }
+}

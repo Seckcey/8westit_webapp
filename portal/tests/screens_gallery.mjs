@@ -248,6 +248,8 @@ const SCREEN_STATES = {
     { state: 'updates-tab', query: 'id={agent.online_windows}&tab=software', roles: ['admin'] },
     { state: 'run-tab', query: 'id={agent.online_windows}&tab=actions' },
     { state: 'details-tab', query: 'id={agent.online_windows}&tab=details', roles: ['admin'] },
+    { state: 'westy-tools-getting-ready', query: 'id={agent.online_windows}&tab=details', click: '#ws-panel-details summary:text-is("Advanced computer details")', roles: ['admin'], views: ['desktop-light'] },
+    { state: 'westy-tools-blocked', query: 'id={agent.remote_ready}&tab=details', click: '#ws-panel-details summary:text-is("Advanced computer details")', roles: ['admin'], views: ['desktop-light'] },
     // The page's own confirmation dialog: an ordinary action, and one that cannot be undone
     { state: 'confirm-run-script', query: 'id={agent.online_windows}&tab=scripts', click: '#ws-panel-scripts form button', views: ['desktop-light'], roles: ['admin'] },
     { state: 'confirm-remove', query: 'id={agent.online_windows}&tab=details', openDetails: true, click: '#remove-computer form button', roles: ['admin'] },

@@ -6,6 +6,9 @@
     <Reference Include="System.Net.Http" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
     <Compile Include="../EndpointRuntime/CodexExecutionRuntime.cs" Link="CodexExecutionRuntime.cs" />
+    <Compile Include="../EndpointRuntime/ModulePins.cs" Link="ModulePins.cs" />
+    <Compile Include="../EndpointRuntime/ModuleImage.cs" Link="ModuleImage.cs" />
+    <Compile Include="../EndpointRuntime/ModuleStore.cs" Link="ModuleStore.cs" />
     <Compile Include="../EndpointRuntime/TerminalExecution.cs" Link="TerminalExecution.cs" />
     <Compile Include="../EndpointRuntime/TerminalPeer.cs" Link="TerminalPeer.cs" />
     <Compile Include="../EndpointRuntime/TerminalDelivery.cs" Link="TerminalDelivery.cs" />

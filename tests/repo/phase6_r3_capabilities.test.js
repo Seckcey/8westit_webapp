@@ -49,7 +49,7 @@ test('the hermetic capability suite passes', (t) => {
   assert.match(stdout, /PHASE 6 R3 CAPABILITY TESTS PASSED/, stdout);
 });
 
-test('the registry is the closed universe: 43 rows, one planned zero-support row, exactly 32 recorded minimums', () => {
+test('the registry is the closed universe: 44 rows, one planned zero-support row, exactly 33 recorded minimums', () => {
   const rows = LIB.match(/=> \['label' =>/g) || [];
   // 6.1b b1: count moved 14 -> 15 (sensor_rw_canary); b2 moved its min null -> 1.12.0.
   // 6.2b: count moved 15 -> 16 (sensor_usb_storage); min moved 5 -> 6 (1.15.0 recorded).
@@ -70,7 +70,8 @@ test('the registry is the closed universe: 43 rows, one planned zero-support row
   // release is allocated for it; lan_deploy jobs require it, so older builds never receive one.
   // terminal_v2_capable (42 -> 43), min 31 -> 32: the agent can hold a terminal key. It only asks the portal
   // to send one; the stored terminal_v2 (kept with the current key id) is what a v2 grant is minted on.
-  assert.equal(rows.length, 43, `registry must hold exactly 43 capability rows (found ${rows.length})`);
+  // S2 adds modules_v1 (43 -> 44), min 32 -> 33: 1.28.0 supports the module store.
+  assert.equal(rows.length, 44, `registry must hold exactly 44 capability rows (found ${rows.length})`);
   assert.match(LIB, /'sensor_script_signals' => \['label' => '[^']*\(6\.1, planned\)'/,
     'the planned Phase 6.1 sensor row must ship in the registry (the zero-support honesty proof)');
   assert.match(LIB, /'snmp_collector'\s+=> \['label' => '[^']*\(7\.3\)'[^\n]*'min_version' => '1\.17\.0'/,
@@ -89,7 +90,7 @@ test('the registry is the closed universe: 43 rows, one planned zero-support row
   assert.match(LIB, /'action_host_isolate' => \['label' => '[^']*\(6\.1c\)'/,
     'the 6.1c governed-isolation row must ship in the registry');
   const mins = LIB.match(/'min_version' => '[^']+'/g) || [];
-  assert.equal(mins.length, 32, `exactly the thirty-two code-documented minimums may be recorded (found ${mins.length})`);
+  assert.equal(mins.length, 33, `exactly the thirty-three code-documented minimums may be recorded (found ${mins.length})`);
   for (const key of ['macos_rustdesk_managed_credential', 'macos_rustdesk_attended', 'macos_westy_companion']) {
     assert.match(LIB, new RegExp(`'${key}' => \\[[^\\n]*'platforms' => \\['macos'\\][^\\n]*'min_version' => '0\\.6\\.0'`),
       `${key} is a Mac-only 0.6.0 capability`);
@@ -192,9 +193,9 @@ test('the Windows agent advertises a compile-time constant set and the harness p
   }
   assert.ok(!WORKER.includes('"sensor_script_signals"'),
     'the Windows agent must NOT advertise the planned 6.1 sensor before it exists');
-  assert.match(CSPROJ, /<Version>1\.27\.0<\/Version>/, 'the capability-advertising build is release candidate agent 1.27.0');
+  assert.match(CSPROJ, /<Version>1\.28\.0<\/Version>/, 'the capability-advertising build is release candidate agent 1.28.0');
   assert.match(HARNESS, /Worker\.AdvertisedCapabilities/, 'the harness must exercise the advertised set');
-  assert.match(HARNESS, /caps\.Length == 25/, 'the harness must pin the 25-key set (the prior 23 plus the signed network install and the terminal v2 bootstrap)');
+  assert.match(HARNESS, /caps\.Length == 26/, 'the harness must pin the 26-key set including modules_v1');
   assert.match(HARNESS, /caps\.Contains\("sensor_av_posture"\)/, 'the harness must pin the shipped 6.1a sensor');
   assert.match(HARNESS, /caps\.Contains\("action_host_isolate"\)/, 'the harness must pin the shipped 6.1c i2 capability');
   assert.match(HARNESS, /!caps\.Contains\("sensor_script_signals"\)/, 'the harness must pin the honesty exclusion');

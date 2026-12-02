@@ -35,7 +35,7 @@
        SAME version. MSI compares only the first three components; future code releases must advance
        one of those, never only the fourth. This setting does not establish source identity. -->
   <?ifndef AgentVersion ?>
-  <?define AgentVersion = "1.27.0.0" ?>
+  <?define AgentVersion = "1.28.0.0" ?>
   <?endif?>
 
   <?ifndef RuntimeBin ?>
@@ -150,6 +150,8 @@
     <CustomAction Id="CloseCompanionBeforeMaintenance" BinaryRef="CompanionUpdateHelper"
                   ExeCommand="--close-companion-for-update" Execute="deferred"
                   Impersonate="no" Return="check" />
+    <SetProperty Id="MpModuleStorePath" Value="[ProgramFiles64Folder]8 West IT\Agent\modules\"
+                 Before="Wix4RemoveFoldersEx_X64" Sequence="execute" Condition='REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' />
     <InstallExecuteSequence>
       <Custom Action="CloseCompanionBeforeCost" Sequence="790" Condition="NOT UPGRADINGPRODUCTCODE" />
       <!-- Deferred actions are queued. Flush only the lifecycle action here,
@@ -210,6 +212,12 @@
       <!-- Service executable (resolved from the bind path passed via -b). -->
       <Component Id="cmpAgentExe" Guid="04F56291-9B30-40E3-8AFF-ECC2069758C3" Bitness="always64">
         <File Id="EightWestAgentExe" Source="EightWestAgent.exe" KeyPath="yes" />
+        <!-- RemoveFolders revisits these empty directories after RemoveFiles has
+             executed the store removal rows. Neither row enumerates children. -->
+        <CreateFolder Directory="INSTALLFOLDER" />
+        <CreateFolder Directory="CompanyDir" />
+        <util:RemoveFolderEx Id="RemoveModuleStore" Property="MpModuleStorePath" On="uninstall"
+                             Condition='REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' />
 
         <ServiceInstall Id="svcInstall"
                         Name="EightWestAgent"

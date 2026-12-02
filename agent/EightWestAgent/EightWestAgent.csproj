@@ -11,13 +11,14 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>EightWestAgent</AssemblyName>
     <RootNamespace>EightWest.Agent</RootNamespace>
-    <Version>1.27.0</Version>
+    <Version>1.28.0</Version>
     <Company>8 West Ventures, LLC</Company>
     <Product>Milepost Agent</Product>
     <UseWindowsForms>false</UseWindowsForms>
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="EightWestAgent.Tests" />
     <Compile Include="../EndpointRuntime/*.cs" Link="EndpointRuntime/%(Filename)%(Extension)" />
     <Compile Include="../WestyDesktop/CompanionUpdateSignal.cs" Link="CompanionUpdateSignal.cs" />
     <Reference Include="System.ServiceProcess" />
