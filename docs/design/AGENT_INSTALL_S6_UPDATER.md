@@ -337,10 +337,11 @@ A's executables and both MSIs signed with one disposable certificate trusted on 
   enrollment answer after a restart enrolls it.
 - **P1 update.** The portal offers C to B with the download throttled to last at least 3 minutes. Proof:
   heartbeats keep their interval through the download (no gap over two intervals); the registered
-  task read back through the API has the section 3.4 definition; the service comes back reporting
-  B; no `.cmd` or `.xml` file was ever created under `ProgramData\8WestIT` (file-system watcher for
-  the whole step); the receipt holds exit 0; the task is gone; B's package directory remains and is
-  the recorded repair source.
+  task read back through the API has the section 3.4 definition, and its security descriptor
+  gives rights to SYSTEM and Administrators only; the service comes back reporting C; no `.cmd` or
+  `.xml` file was ever created under `ProgramData\8WestIT` (file-system watcher for the whole
+  step); the receipt for C holds exit 0; the task is gone; the directory C was installed from
+  remains and is the recorded repair source.
 - **P2 interrupted.** The service is stopped while a package is downloading. Proof: after start the
   attempt's directory is gone, and the update then completes.
 - **P4 rollback.** The portal offers a package built to fail and roll back (as

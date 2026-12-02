@@ -27,8 +27,8 @@ fix this file in the same PR.
 | **S3** Core MSI | Agent N+1 build (not released) | `core` layout in WiX, build, catalog and signing workflow; size gate; upgrade tests N to N+1 | S2 merged | High |
 | **S4** Portal serving + update path | Portal deploy | Catalog schema v2; capability-gated update directive; drift check | S3 merged | High |
 | **S5** Direct MSI delivery | Portal + agent N+1 | Link serves the MSI; file-name token; token exchange; `ENROLLTOKEN`; deploy page; agent reports into the S1 funnel | S3 merged | **Highest** |
-| **S6** Updater without scripts | Agent (N or N+1) | No `.cmd`, no `schtasks.exe`; long back-off for a refused key | S2 merged | High |
-| **S7** Rollout and cleanup | Releases | N to canary then fleet, then N+1; remove `.cmd`, modular cabs, legacy byte-patch; EKU pin; LAN deploy to `msiexec ENROLLTOKEN`; docs | all | Normal |
+| **S6** Updater without scripts | Agent N+1 (1.29.0, with S3) and a portal deploy | No `.cmd`, no `schtasks.exe`; compiled-in signer check (EKU plus subject plus root) on every package, pulled forward from S7; "stop" answer and counted refusals for a refused key; spec in [AGENT_INSTALL_S6_UPDATER.md](AGENT_INSTALL_S6_UPDATER.md) | S2 merged | **Highest** (security review by Fable and a second Astra read) |
+| **S7** Rollout and cleanup | Releases | N to canary then fleet, then N+1; remove `.cmd`, modular cabs, legacy byte-patch; remove the one-release thumbprint route that S6 left beside the EKU pin; LAN deploy to `msiexec ENROLLTOKEN`; docs | all | Normal |
 
 Order: S1, then S2, S3, S4 in sequence. S5 after S3. S6 any time after S2 (second Astra worktree).
 
@@ -84,8 +84,9 @@ or later read `milepost.windows-packages.v2`:
 
 - `packages[]` has one layout, `core`, and no variant. `features.included` is
   `["agent", "remote", "companion"]`. `payloads` is always empty (no external cabinets).
-- Size gate: the core MSI is under 30,000,000 bytes, checked by the build, the catalog validator
-  and the agent.
+- Size gate: the core MSI is under 30,000,000 bytes, checked by the build and the catalog
+  validator. The agent's own hard limit is 60,000,000 bytes (S6, coordinator 2026-12-02), so a
+  later release can grow without first replacing the updater that has to install it.
 - Runtimes are no longer part of a package. They are listed in the module manifest (3.3), pinned on
   their own, so a Codex or Cua update is not an agent release.
 - The update directive is capability-gated (3.5).
@@ -206,6 +207,6 @@ bend:
 |---|---|---|
 | Migration for heartbeat module state | S2 | **Approved** through the coordinator (2026-12-01), additive only; up and down SQL in the S2 spec, tested on the lab against the production schema shape |
 | Rollout of agent N and of N+1 (named clients or all) | S7 | Frank |
-| Pin on the signing-profile EKU plus subject instead of per-release thumbprints | S7 | **Approved** (Frank, 2026-12-01); thumbprints stay as a fallback for one release |
+| Pin on the signing-profile EKU plus subject instead of per-release thumbprints | S6 (pulled forward from S7 by the coordinator, 2026-12-02) | **Approved** (Frank, 2026-12-01); thumbprints stay as a fallback for one release and S7 removes that route |
 | AV false-positive submissions for each new signed MSI and EXE | S3 onward | **Approved**; coordinator and Frank submit, the slice report lists the files |
 | Any migration S5 turns out to need (none planned) | S5 | Frank, through the coordinator |
