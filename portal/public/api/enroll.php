@@ -140,7 +140,7 @@ if (!empty($ek['expires_at']) && strtotime($ek['expires_at'] . ' UTC') < time())
 // its fleet. The audit row names the real reason; the installer is told only "not accepted".
 $gate = mp_enroll_tenant_gate($ek);
 if (!$gate['ok']) {
-    $refuse((string)$gate['reason'], 'rejected ' . $gate['reason'] . ' host=' . $hostname,
+    $refuse((string)$gate['reason'], 'rejected ' . $gate['reason'] . ' key#' . (int)$ek['id'] . ' host=' . $hostname,
         'Enrollment key not accepted');
 }
 $tenantId = (int)$gate['tenant_id'];

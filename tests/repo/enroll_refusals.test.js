@@ -44,8 +44,12 @@ test('ordinary refusals and successful enrollment are the only owners of refusal
   assert.match(code.slice(code.indexOf('if (!$pdo->commit())')), /if \(\$rotation === null\) \{[\s\S]*?mp_enroll_clear_refusal\(\$pdo, \$uid\)/);
   assert.match(code, /'rejected bad key host=' \. \$hostname, 'Enrollment key not recognized'/);
   assert.match(code, /'rejected expired key host=' \. \$hostname, 'Enrollment key has expired'/);
+  assert.ok(code.includes("'rejected ' . $gate['reason'] . ' key#' . (int)$ek['id'] . ' host=' . $hostname"));
   assert.doesNotMatch(handler + read('portal/lib/enroll_refusals.php'), /error_log\(|random_bytes\(|(?:FROM|JOIN|UPDATE|INTO)\s+agents\b/i);
-  assert.match(read('docs/contracts/CONTROL_PLANE_API_V1.md'), /\| `api\/enroll\.php` \| public-special \|[^\n]*enroll_refusals/);
+  const contract = read('docs/contracts/CONTROL_PLANE_API_V1.md').split('\n').find(line => line.startsWith('| `api/enroll.php`'));
+  assert.match(contract, /public-special[^\n]*enroll_refusals/);
+  assert.match(contract, /three-day wait/);
+  assert.match(contract, /`410` with `Retry-After: 259200`/);
 });
 
 test('ordinary refusals return a wait only with committed bookkeeping and public key-error wording', () => {
@@ -56,6 +60,14 @@ test('ordinary refusals return a wait only with committed bookkeeping and public
   assert.match(endpoint, /if \(\$status === 410\) header\('Retry-After: ' \. MP_ENROLL_WAIT_SECS\);/);
   assert.match(lib, /const MP_ENROLL_WAIT_SECS = 259200;/);
   assert.match(lib, /if \(\$previous === false\) \{\s*\$prune = \$pdo->prepare\('DELETE FROM enroll_refusals WHERE last_seen_at < \? ORDER BY last_seen_at LIMIT 100'\);\s*\$prune->execute\(\[gmdate\('Y-m-d H:i:s', \$now - 90 \* 86400\)\]\)/);
-  assert.match(lib, /if \(!\$pdo->commit\(\)\) throw[^;]+;\s*return \$decision\['status'\];\s*\} catch \(Throwable \$e\) \{\s*if \(\$pdo->inTransaction\(\)\) \$pdo->rollBack\(\);\s*throw \$e;/);
+  assert.match(lib, /if \(!\$pdo->commit\(\)\) throw[^;]+;\s*return \$status;\s*\} catch \(Throwable \$e\) \{\s*if \(\$pdo->inTransaction\(\)\) \$pdo->rollBack\(\);\s*throw \$e;/);
   assert.match(endpoint, /if \(!\$limited\) \$legacyRefuse\(\$reason, \$detail, \$message\);/);
+});
+
+test('new refusal UIDs have a bounded capacity probe and parked audits carry the refusal prefix', () => {
+  const lib = read('portal/lib/enroll_refusals.php');
+  assert.match(lib, /MP_ENROLL_REFUSAL_MAX_ROWS = 20000;/);
+  assert.match(lib, /SELECT 1 FROM enroll_refusals LIMIT 1 OFFSET \?/);
+  assert.doesNotMatch(lib, /COUNT\s*\(\s*\*\s*\)\s+FROM enroll_refusals/i);
+  assert.ok(lib.includes("'rejected parked host=' . $request['hostname']"));
 });

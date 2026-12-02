@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 const MP_ENROLL_BURST_SECS = 600;
 const MP_ENROLL_WAIT_SECS = 259200;
+const MP_ENROLL_REFUSAL_MAX_ROWS = 20000;
 
 /** The new row and the actions for this refusal, using only the caller's UTC clock and prior row. */
 function mp_enroll_refusal_decide(?array $previous, int $now, array $request, bool $parkOldAgents): array
@@ -11,21 +12,6 @@ function mp_enroll_refusal_decide(?array $previous, int $now, array $request, bo
     $at = gmdate('Y-m-d H:i:s', $now);
     $dayAgo = gmdate('Y-m-d H:i:s', $now - 86400);
     $reason = $request['reason'];
-    $audit = $previous === null || $previous['reason'] !== $reason
-        || $previous['last_audited_at'] === null || $previous['last_audited_at'] < $dayAgo;
-
-    $burstStart = $previous['burst_started_at'] ?? null;
-    $burstCount = (int)($previous['burst_count'] ?? 0);
-    if (($previous['last_ip'] ?? null) !== $request['last_ip'] || $burstStart === null
-        || $burstStart <= gmdate('Y-m-d H:i:s', $now - MP_ENROLL_BURST_SECS)) {
-        $burstStart = null;
-        $burstCount = 0;
-    }
-    if (!$audit) {
-        $burstStart ??= $at;
-        ++$burstCount;
-    }
-
     $first = $previous['first_seen_at'] ?? $at;
     $count = (int)($previous['refusal_count'] ?? 0) + 1;
     $parked = $previous['parked_at'] ?? null;
@@ -57,11 +43,27 @@ function mp_enroll_refusal_decide(?array $previous, int $now, array $request, bo
             }
         }
     }
+    // Either rejection audit counts this attempt in the address limit. When both are due,
+    // write the park detail once; the row still records the current refusal reason.
+    $audit = !$auditPark && ($previous === null || $previous['reason'] !== $reason
+        || $previous['last_audited_at'] === null || $previous['last_audited_at'] < $dayAgo);
+    $audited = $audit || $auditPark;
+    $burstStart = $previous['burst_started_at'] ?? null;
+    $burstCount = (int)($previous['burst_count'] ?? 0);
+    if (($previous['last_ip'] ?? null) !== $request['last_ip'] || $burstStart === null
+        || $burstStart <= gmdate('Y-m-d H:i:s', $now - MP_ENROLL_BURST_SECS)) {
+        $burstStart = null;
+        $burstCount = 0;
+    }
+    if (!$audited) {
+        $burstStart ??= $at;
+        ++$burstCount;
+    }
     return ['status' => $status, 'audit' => $audit, 'audit_park' => $auditPark, 'row' => [
         'agent_uid' => strtolower($request['agent_uid']), 'reason' => $reason, 'hostname' => $request['hostname'],
         'os_name' => $request['os_name'], 'agent_version' => $request['agent_version'], 'last_ip' => $request['last_ip'],
         'first_seen_at' => $first, 'last_seen_at' => $at, 'refusal_count' => $count,
-        'last_audited_at' => $audit ? $at : $previous['last_audited_at'],
+        'last_audited_at' => $audited ? $at : $previous['last_audited_at'],
         'burst_started_at' => $burstStart, 'burst_count' => $burstCount, 'parked_at' => $parked,
         'park_window_started_at' => $parkStart, 'park_window_count' => $parkCount, 'park_disabled' => $disabled,
     ]];
@@ -92,8 +94,7 @@ function mp_enroll_refusal_save(PDO $pdo, array $row, bool $isNew): void
          park_window_started_at=VALUES(park_window_started_at), park_window_count=VALUES(park_window_count),
          park_disabled=VALUES(park_disabled)');
     $st->execute($row);
-    // READ COMMITTED need not gap-lock a missing UID. A first sighting from another IP may
-    // have won the insert. Roll back our stale decision and use the ordinary audit fallback.
+    // Never commit a first-sighting decision over a UID that another writer already inserted.
     if ($isNew && $st->rowCount() !== 1) throw new RuntimeException('concurrent first enrollment refusal');
 }
 
@@ -106,44 +107,89 @@ function mp_enroll_lock_refusal_address(PDO $pdo, string $ip): void
     if ((int)$lock->fetchColumn() !== 1) throw new RuntimeException('enrollment refusal lock unavailable');
 }
 
-/** Both counts are read in the refusal transaction. The caller also uses the audit read on its own before migration. */
-function mp_enroll_address_limited(PDO $pdo, string $ip, int $now, int $limit, callable $countAudited): bool
+/** Serialize first sightings across addresses. Take the lock before opening the transaction so the
+ * capacity probe sees the previous holder's commit and waiters hold no InnoDB gap locks. */
+function mp_enroll_lock_new_refusal(PDO $pdo, string $uid): ?string
+{
+    $name = $pdo->prepare("SELECT SHA2(CONCAT(DATABASE(), '/enroll-refusals-insert'), 256)
+        WHERE NOT EXISTS (SELECT 1 FROM enroll_refusals WHERE agent_uid = ?)");
+    $name->execute([$uid]);
+    $lockName = $name->fetchColumn();
+    if ($lockName === false) return null;
+    $lock = $pdo->prepare('SELECT GET_LOCK(?, 2)');
+    $lock->execute([$lockName]);
+    if ((int)$lock->fetchColumn() !== 1) throw new RuntimeException('enrollment refusal insert lock unavailable');
+    return $lockName;
+}
+
+/** Only refusals without an audit row contribute to this part of the address window. */
+function mp_enroll_address_burst_count(PDO $pdo, string $ip, int $now): int
 {
     $bursts = $pdo->prepare('SELECT COALESCE(SUM(burst_count), 0) FROM enroll_refusals
         WHERE last_ip = ? AND burst_started_at > ?');
     $bursts->execute([$ip, gmdate('Y-m-d H:i:s', $now - MP_ENROLL_BURST_SECS)]);
-    return (int)$bursts->fetchColumn() + $countAudited() >= $limit;
+    return (int)$bursts->fetchColumn();
 }
 
 /** The HTTP caller holds the address lock. A stop or park is usable only after the audit and row commit. */
 function mp_enroll_record_refusal(PDO $pdo, int $now, array $request, string $detail, bool $parkOldAgents,
-    int $limit, callable $countAudited): int
+    int $limit, callable $countAudited, int $rowCap = MP_ENROLL_REFUSAL_MAX_ROWS): int
 {
     if ($pdo->inTransaction()) throw new LogicException('ordinary refusal needs its own transaction');
+    if ($rowCap < 1 || $rowCap > MP_ENROLL_REFUSAL_MAX_ROWS) throw new InvalidArgumentException('invalid refusal row cap');
     $ip = $request['last_ip'];
-    if (!$pdo->beginTransaction()) throw new RuntimeException('enrollment refusal transaction unavailable');
+    $uid = strtolower($request['agent_uid']);
+    $insertLock = mp_enroll_lock_new_refusal($pdo, $uid);
     try {
-        if (mp_enroll_address_limited($pdo, $ip, $now, $limit, $countAudited)) {
+        if (!$pdo->beginTransaction()) throw new RuntimeException('enrollment refusal transaction unavailable');
+        $audited = $countAudited();
+        if ($audited >= $limit) {
             $pdo->rollBack();
             return 429;
         }
-
         $read = $pdo->prepare('SELECT * FROM enroll_refusals WHERE agent_uid = ? FOR UPDATE');
-        $read->execute([strtolower($request['agent_uid'])]);
+        $read->execute([$uid]);
         $previous = $read->fetch(PDO::FETCH_ASSOC);
-        $decision = mp_enroll_refusal_decide($previous ?: null, $now, $request, $parkOldAgents);
-        mp_enroll_refusal_save($pdo, $decision['row'], $previous === false);
-        if ($decision['audit']) mp_audit_write($pdo, null, null, null, 'enroll', $detail, $ip);
-        if ($decision['audit_park']) mp_audit_write($pdo, null, null, null, 'enroll', 'parked host=' . $request['hostname'], $ip);
+        $full = false;
+        if ($previous === false) {
+            // A success or prune could have removed a previously known UID. Use the legacy answer
+            // for this request instead of taking an insert lock while holding a row/gap lock.
+            if ($insertLock === null) throw new RuntimeException('enrollment refusal row disappeared');
+            $probe = $pdo->prepare('SELECT 1 FROM enroll_refusals LIMIT 1 OFFSET ?');
+            $probe->bindValue(1, $rowCap - 1, PDO::PARAM_INT);
+            $probe->execute();
+            $full = $probe->fetchColumn() !== false;
+        }
+        if ($full) {
+            mp_audit_write($pdo, null, null, null, 'enroll', $detail, $ip);
+            $status = 403;
+        } else {
+            if ($audited + mp_enroll_address_burst_count($pdo, $ip, $now) >= $limit) {
+                $pdo->rollBack();
+                return 429;
+            }
+            $decision = mp_enroll_refusal_decide($previous ?: null, $now, $request, $parkOldAgents);
+            mp_enroll_refusal_save($pdo, $decision['row'], $previous === false);
+            if ($decision['audit']) mp_audit_write($pdo, null, null, null, 'enroll', $detail, $ip);
+            if ($decision['audit_park']) mp_audit_write($pdo, null, null, null, 'enroll', 'rejected parked host=' . $request['hostname'], $ip);
+            $status = $decision['status'];
+        }
+        // A full table also gets a prune on a first sighting, freeing slots for later requests.
         if ($previous === false) {
             $prune = $pdo->prepare('DELETE FROM enroll_refusals WHERE last_seen_at < ? ORDER BY last_seen_at LIMIT 100');
             $prune->execute([gmdate('Y-m-d H:i:s', $now - 90 * 86400)]);
         }
         if (!$pdo->commit()) throw new RuntimeException('enrollment refusal commit failed');
-        return $decision['status'];
+        return $status;
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) $pdo->rollBack();
         throw $e;
+    } finally {
+        if ($insertLock !== null) {
+            // If the connection is lost after commit, MySQL releases the lock on disconnect.
+            // A release error must not replay an already committed audit through the fallback.
+            try { $pdo->prepare('SELECT RELEASE_LOCK(?)')->execute([$insertLock]); } catch (Throwable) { }
+        }
     }
 }
 

@@ -27,7 +27,8 @@ $decide = static fn(array $row = [], array $flags = [], bool $enabled = true) =>
 foreach (['Microsoft Windows NT 10.0', 'Windows 11'] as $os) {
     $d = $decide([], ['os_name' => $os]);
     refusal_check($d['status'] === 200 && $d['audit_park'] && !$d['audit']
-        && $d['row']['park_window_count'] === 1 && $d['row']['burst_count'] === 1, 'first park for ' . $os);
+        && $d['row']['park_window_count'] === 1 && $d['row']['burst_count'] === 0
+        && $d['row']['burst_started_at'] === null, 'first park is counted only by its audit for ' . $os);
 }
 foreach (['macOS', 'Linux', 'Darwin Windows', ''] as $os) {
     refusal_check($decide([], ['os_name' => $os])['status'] === 403, 'OS prefix ' . $os);
@@ -66,14 +67,20 @@ refusal_check($disabled['status'] === 403 && !$disabled['audit_park'] && $disabl
 refusal_check(mp_enroll_refusal_decide($disabled['row'], $now + 90000, $request, true)['status'] === 403, 'valve persists');
 $resume = $decide(['park_window_started_at' => $utc(-86400), 'park_window_count' => 30, 'parked_at' => $utc(-86400)]);
 refusal_check($resume['status'] === 200 && $resume['audit_park'] && $resume['row']['park_window_count'] === 1, 'resumed parking');
-refusal_check(!$decide(['last_audited_at' => $utc(-86400)])['audit']
-    && $decide(['last_audited_at' => $utc(-86401)])['audit'], 'audit strictly older than one day');
-refusal_check($decide([], ['reason' => 'expired_key'])['audit'], 'audit changed reason');
-$burst = ['burst_started_at' => $utc(-599), 'burst_count' => 4];
+refusal_check(!$decide(['last_audited_at' => $utc(-86400)], [], false)['audit']
+    && $decide(['last_audited_at' => $utc(-86401)], [], false)['audit'], 'audit strictly older than one day');
+refusal_check($decide([], ['reason' => 'expired_key'], false)['audit'], 'audit changed reason');
+// A later park without an audit contributes to the address window.
+$burst = ['burst_started_at' => $utc(-599), 'burst_count' => 4, 'parked_at' => $utc(-120)];
 refusal_check($decide($burst)['row']['burst_count'] === 5, 'reuse live burst');
 refusal_check($decide($burst, ['reason' => 'expired_key'])['row']['burst_count'] === 4, 'audited refusal counted once');
 refusal_check($decide(array_replace($burst, ['burst_started_at' => $utc(-600)]))['row']['burst_count'] === 1, 'expired burst');
 refusal_check($decide($burst, ['last_ip' => '192.0.2.18'])['row']['burst_count'] === 1, 'new address starts a fresh burst');
+$both = $decide(array_replace($burst, ['parked_at' => $utc(-86400), 'last_audited_at' => $utc(-86401)]),
+    ['reason' => 'expired_key']);
+refusal_check($both['status'] === 200 && $both['audit_park'] && !$both['audit']
+    && $both['row']['burst_count'] === 4 && $both['row']['last_audited_at'] === $utc(0),
+    'a resumed park and a due reason audit count one refusal and advance the audit clock');
 $rawKey = str_repeat('a', 64);
 $rawBearer = str_repeat('b', 48);
 refusal_check(mp_enroll_refusal_field(strtoupper($rawKey) . ' ' . $rawBearer, 32, $rawKey, $rawBearer)
