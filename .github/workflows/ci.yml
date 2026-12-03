@@ -388,6 +388,7 @@ jobs:
           php portal/tests/native_operations_mysql_test.php
           php portal/tests/agent_update_policy_mysql_test.php
           php portal/tests/agent_update_core_mysql_test.php
+          php portal/tests/install_cleanup_report_test.php
           php portal/tests/rt_hello_mysql_test.php
           php portal/tests/job_rt_claim_mysql_test.php
           php portal/tests/tenant_branding_mysql_test.php

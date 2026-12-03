@@ -46,15 +46,14 @@ function mp_computer_setup_may_open(bool $isAdmin, int $keyId, int $ownLinkId): 
 
 /**
  * Resume only an active, unexpired link owned by the current active organization.
- * Immutable delivery never reads the enrollment credential. Legacy mode explicitly opts in.
+ * Return only the fields used to show the setup link and its progress.
  */
-function mp_computer_setup_find(PDO $pdo, int $tenantId, int $keyId, bool $legacy = false): ?array
+function mp_computer_setup_find(PDO $pdo, int $tenantId, int $keyId): ?array
 {
     if ($tenantId < 1 || $keyId < 1) return null;
-    $keyField = $legacy ? ', k.key_value' : '';
     $statement = tenant_prepare($pdo,
         'SELECT k.id, k.client_id, k.site, k.created_at, k.use_count, k.expires_at,
-                c.name AS client_name, c.name, c.tenant_id, c.notes' . $keyField . '
+                c.name AS client_name, c.name, c.tenant_id, c.notes
            FROM enrollment_keys k
            JOIN clients c ON c.id = k.client_id
            JOIN tenants t ON t.id = c.tenant_id

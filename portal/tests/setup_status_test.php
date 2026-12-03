@@ -26,6 +26,7 @@ if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require_once __DIR__ . '/page_head_standin.php';
 
 require dirname(__DIR__) . '/lib/enrollment_evidence.php';   // for mp_enrollment_receipt_detail(): pure functions only
+require_once dirname(__DIR__) . '/lib/installer_delivery.php';
 
 $failed = 0; $passed = 0;
 function status_check(string $label, bool $ok): void {
@@ -53,8 +54,8 @@ function current_user(): ?array { return $GLOBALS['test_user']; }
 function require_login(): array { return $GLOBALS['test_user']; }
 function e(mixed $v): string { return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8'); }
 function cfg(string $key, mixed $default = null): mixed {
-    // legacy delivery: deploy.php's page then carries the key itself, so a leak into the status answer would show
-    $config = ['base_url' => 'https://milepost.example.test', 'app_secret' => str_repeat('s', 64)];
+    $config = ['base_url' => 'https://milepost.example.test', 'app_secret' => str_repeat('s', 64),
+        'installer_delivery' => ['mode' => 'immutable']];
     return $config[$key] ?? $default;
 }
 function db(): PDO {
@@ -267,7 +268,9 @@ status_check('every answer is one of four fixed texts', array_diff($bodies, [$ye
 status_check('no key, token, address, site, client or computer name in any answer',
     !preg_match('/made-up|download|http|token|Example|Their|site|MADE-UP|Reception|client|key/i', $all));
 $deployPage = $run('deploy.php', $admin, ['resume' => '301'])['body'];
-status_check('(the page itself does show the link, so the check above would catch a leak)', str_contains($deployPage, 'made-up-key-three-zero-one'));
+$share = id_make_share_token(id_derive_subkey(str_repeat('s', 64)), 301);
+status_check('(the page itself does show the link, so the check above would catch a leak)',
+    str_contains($deployPage, 'download.php?t=' . $share) && !str_contains($deployPage, 'made-up-key-three-zero-one') && !str_contains($all, $share));
 status_check('a link that has checked in, and an expired one, give the script nothing to ask',
     str_contains($deployPage, 'data-setup-check-url="setup_status.php?link=301"') === false   // link 301 has checked in by now: nothing to check
     && str_contains($run('deploy.php', $admin, ['resume' => '303'])['body'], 'data-setup-check') === false);

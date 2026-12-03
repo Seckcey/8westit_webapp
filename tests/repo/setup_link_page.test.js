@@ -122,6 +122,7 @@ function tenant_scope(int $tenant, callable $run) {
     try { return $run(); } finally { unset($GLOBALS['fixture_tenant']); }
 }
 function tenant_resolve_by(string $kind, $value): ?array {
+    file_put_contents(APP_ROOT . '/lookups.log', "lookup\\n", FILE_APPEND);
     $rows = fixture_rows();
     if ($kind === 'enrollment_key_id') return $rows[(int)$value] ?? null;
     foreach ($rows as $row) { if ($row['is_active'] === 1 && hash_equals($row['enroll_key'], (string)$value)) return $row; }   // active keys only, as the real one
@@ -233,38 +234,40 @@ test('the page behind a setup link: one page for every link that cannot be used,
   assert.strictEqual(noAudit.type, 'application/octet-stream');
   assert.ok(noAudit.body.startsWith('@setlocal'));
 
-  // ── The older key path (legacy delivery) ───────────────────────────────────────────────────────
+  // A working share link exercises the lookup observer before we check either refusal path.
   const legacy = { 'X-Fixture-Mode': 'legacy' };
   const key = (id) => String(id.toString(16)).repeat(64);
-  const legacyFailures = {
-    'no key': [400, await ask('', legacy)],
-    'a key of the wrong shape': [400, await ask('?k=not-a-key', legacy)],
-    'a key nobody has': [404, await ask('?k=' + 'e'.repeat(64), legacy)],
-    'a key that was switched off': [404, await ask('?k=' + key(2), legacy)],
-    'a key that has expired': [410, await ask('?k=' + key(3), legacy)],
-    'a key the customer guard refuses': [404, await ask('?k=' + key(4), legacy)],
-  };
-  for (const [what, [status, answer]] of Object.entries(legacyFailures)) {
-    assert.strictEqual(answer.status, status, `${what}: still ${status}`);
-    assert.strictEqual(answer.body, first.body, `${what}: the same page as every other link that cannot be used`);
-  }
-  const noTemplate = await ask('?k=' + key(1), { ...legacy, 'X-Fixture-Break': 'template' });
-  assert.strictEqual(noTemplate.status, 503);
-  const noPlaceholder = await ask('?k=' + key(5), legacy);
-  assert.strictEqual(noPlaceholder.status, 500);
-  for (const answer of [noTemplate, noPlaceholder]) {
-    assert.strictEqual(answer.body, notSetUp.base_url[1].body, 'a missing or unusable installer is the same "not available right now" page');
-  }
-  const later = serverLog();
-  assert.match(later, /download\.php: installers\/agent-template-full\.msi is missing \(upload it to \/installers\)/);
-  assert.match(later, /download\.php: agent-template-lite\.msi has no key placeholder \(rebuild and re-upload it\)/);
-  assert.ok(!later.includes(key(1)) && !later.includes(key(5)), 'the log never holds an enrollment key');
+  const lookupSize = () => fs.statSync(path.join(root, 'lookups.log'), { throwIfNoEntry: false })?.size ?? 0;
+  const beforeControl = lookupSize();
+  assert.strictEqual((await ask('?t=' + good)).status, 200);
+  await token(1);   // finish the control's deferred audit before measuring the logs
+  const afterControl = lookupSize();
+  assert.ok(afterControl > beforeControl, 'the valid share link caused a lookup');
 
-  const msi = await ask('?k=' + key(1), legacy);
-  assert.strictEqual(msi.status, 200);
-  assert.strictEqual(msi.type, 'application/x-msi');
-  assert.strictEqual(msi.disposition, 'attachment; filename="8West-Harbor-Dental-Agent.msi"');
-  assert.strictEqual(msi.body, 'MADE-UP-INSTALLER-BYTES ' + key(1) + ' END', 'the installer with this link\'s key in the placeholder, and nothing else changed');
+  const auditBeforeLegacy = auditLog();
+  const logBeforeLegacy = serverLog();
+  for (const query of ['', '?k=not-a-key', '?k=' + 'e'.repeat(64), '?k=' + key(2), '?k=' + key(3),
+    '?k=' + key(4), '?k=' + key(1), '?key=' + key(1), '?k=' + key(5), '?t=' + good]) {
+    const answer = await ask(query, legacy);
+    assert.strictEqual(answer.status, 503);
+    assert.strictEqual(answer.type, 'text/html; charset=utf-8');
+    assert.strictEqual(answer.disposition, '');
+    assert.strictEqual(answer.body, notSetUp.base_url[1].body);
+    assert.ok(!answer.body.includes('MADE-UP-INSTALLER-BYTES') && !answer.body.includes(key(1)) && !answer.body.includes(key(5)));
+  }
+  await token(1);   // the single worker has finished the last refusal before we read its logs
+  const legacyLog = serverLog().slice(logBeforeLegacy.length);
+  const lines = legacyLog.trimEnd().split(/\r?\n/).map(line => line.replace(/^\[[^\]]+\] (?=\[milepost setup link\])/, ''));
+  assert.deepStrictEqual(lines, Array(10).fill('[milepost setup link] Windows installer delivery requires installer_delivery.mode to be immutable.'));
+  assert.doesNotMatch(legacyLog, /agent-template|not-a-key|[a-f0-9]{64}/i);
+  assert.ok(!legacyLog.includes(good), 'the diagnostic never contains the share token');
+  assert.strictEqual(lookupSize(), afterControl);
+  assert.strictEqual(auditLog(), auditBeforeLegacy);
+
+  const keyOnly = await ask('?k=' + key(1));
+  assert.strictEqual(keyOnly.status, 404);
+  assert.strictEqual(keyOnly.body, first.body);
+  assert.strictEqual(lookupSize(), afterControl);
 });
 
 test('the Mac and Linux installer addresses: the same two sentences as plain text, and the installers as they were', async (t) => {
@@ -428,15 +431,15 @@ test('the page is presentation only, and download.php decides nothing new', () =
   // download.php no longer writes a sentence of its own, and its status codes are the ones it had
   assert.doesNotMatch(page, /exit\('|exit\("/, 'every failure goes through the one page');
   const calls = [...page.matchAll(/mp_setup_link_fail_page\((\d{3}), (true|false)/g)].map((m) => `${m[1]} ${m[2]}`);
-  assert.deepStrictEqual(calls, ['404 false', '500 true', '500 true', '503 true', '400 false', '404 false', '410 false', '404 false', '503 true', '500 true']);
+  assert.deepStrictEqual(calls, ['404 false', '500 true', '500 true', '503 true', '503 true']);
+  assert.ok(page.trimEnd().endsWith("mp_setup_link_fail_page(503, true, 'Windows installer delivery requires installer_delivery.mode to be immutable.');"));
   // a link's own failure never writes a reason anywhere; only the server's own faults are logged
   assert.doesNotMatch(page, /mp_setup_link_fail_page\(\d{3}, false, /);
   for (const logged of page.match(/mp_setup_link_fail_page\(\d{3}, true, [^;]*;/g) || []) {
     assert.doesNotMatch(logged, /\$key|\$ticket|\$subkey|\$_GET|\$dep\b|app_secret'\s*\)/, `no key, ticket or token in a log line: ${logged}`);
   }
-  // the two delivery paths and the one place bytes are patched are where they were
-  assert.ok(page.indexOf('IMMUTABLE ENROLLMENT DELIVERY') > 0 && page.indexOf('LEGACY BYTE-PATCH DELIVERY') > page.indexOf('IMMUTABLE ENROLLMENT DELIVERY'));
-  assert.strictEqual(page.split('substr_replace(').length - 1, 1);
-  assert.ok(page.indexOf('substr_replace(') > page.indexOf('LEGACY BYTE-PATCH DELIVERY'));
-  assert.ok(page.includes("audit(null, null, 'agent_download_immutable',") && page.includes("audit(null, null, 'agent_download', "));
+  assert.ok(page.includes('IMMUTABLE ENROLLMENT DELIVERY') && !page.includes('LEGACY BYTE-PATCH DELIVERY'));
+  assert.strictEqual(page.split('substr_replace(').length - 1, 0);
+  assert.ok(page.includes("audit(null, null, 'agent_download_immutable',") && !page.includes("'agent_download',"));
+  assert.doesNotMatch(page, /\$_GET\s*\[\s*['"](?:k|key)['"]\s*\]/);
 });

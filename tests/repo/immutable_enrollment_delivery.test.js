@@ -92,26 +92,20 @@ test('the bootstrap CMD is rendered without the enrollment key', () => {
   assert.ok(/\$ticket/i.test(params) && /portal/i.test(params), 'it must take the ticket and portal only');
 });
 
-test('the deployment link uses a share token (not the raw key) in immutable mode', () => {
+test('the deployment link uses a share token whenever Windows downloads are available', () => {
   const s = read(DEPLOY);
   assert.ok(/id_make_share_token/.test(s), 'deploy.php must build the immutable link from a share token');
-  // The only raw-key URL must sit AFTER the $immutableDelivery guard (i.e. inside the legacy branch).
-  const guard = s.indexOf('if ($immutableDelivery)');
-  const keyUrl = s.indexOf("download.php?k=");
-  assert.ok(guard > 0 && keyUrl > guard, 'the raw-key download URL must be confined to the legacy branch of the link builder');
-  assert.ok(s.indexOf("download.php?t=") > 0 && s.indexOf("download.php?t=") < keyUrl, 'the immutable link (token) must precede the legacy link');
+  assert.doesNotMatch(s, /download\.php\?(?:k|key)=/, 'the link builder must never emit a raw-key download URL');
+  assert.match(s, /'\/download\.php\?t='\s*\.\s*id_make_share_token\(/, 'the download URL must carry the signed share token');
 });
 
 test('the immutable download branch audits no key or ticket', () => {
   const s = read(DL);
-  const immStart = s.indexOf('IMMUTABLE ENROLLMENT DELIVERY');
-  const legacyStart = s.indexOf('LEGACY BYTE-PATCH DELIVERY');
-  assert.ok(immStart > 0 && legacyStart > immStart, 'download.php must have distinct immutable and legacy sections');
-  const region = s.slice(immStart, legacyStart);
-  // The immutable region must not reference the raw key variable ($subkey is fine), and its audit()
-  // must carry neither the ticket nor the key.
-  assert.ok(!/\$key\b/.test(region), 'immutable branch must not use a raw $key');
-  const auditMatch = region.match(/audit\([^;]*\)/);
+  assert.ok(s.includes('IMMUTABLE ENROLLMENT DELIVERY') && !s.includes('LEGACY BYTE-PATCH DELIVERY'),
+    'download.php must have only the immutable delivery section');
+  // The entire endpoint must be free of the raw key. Its audit must carry neither the ticket nor the key.
+  assert.ok(!/\$key\b/.test(s), 'immutable branch must not use a raw $key');
+  const auditMatch = s.match(/audit\([^;]*\)/);
   assert.ok(auditMatch, 'immutable branch must audit the download');
   assert.ok(!/\$ticket/.test(auditMatch[0]), 'the immutable audit detail must not include the ticket');
   assert.ok(/agent_download_immutable/.test(auditMatch[0]), 'the immutable audit action must be labelled');
@@ -139,14 +133,12 @@ test('the manifest 401 is diagnosable in the server log while staying generic on
   }
 });
 
-/* ── 5. Byte-patching is confined to the explicit legacy path ─────────────────────────────────── */
+/* ── 5. No delivery path patches MSI bytes ────────────────────────────────────────────────────── */
 
-test('substr_replace (byte-patching) exists only in the legacy branch of download.php', () => {
+test('download.php cannot patch an MSI in any mode', () => {
   const dl = read(DL);
-  const legacyMarker = dl.indexOf('LEGACY BYTE-PATCH DELIVERY');
-  const patch = dl.indexOf('substr_replace');
-  assert.ok(legacyMarker > 0, 'download.php must mark its legacy section');
-  assert.ok(patch > legacyMarker, 'substr_replace must appear only after the legacy-section marker');
+  assert.doesNotMatch(dl, /LEGACY BYTE-PATCH DELIVERY/, 'download.php must have no legacy section');
+  assert.doesNotMatch(dl, /substr_replace/, 'download.php must never byte-patch an MSI');
   // No other Phase 1D file may byte-patch an MSI.
   for (const f of [LIB, DEPLOY, MANIFEST_EP, ARTIFACT_EP, BOOT]) {
     assert.ok(!read(f).includes('substr_replace'), `${f} must not byte-patch (substr_replace)`);

@@ -2,18 +2,12 @@
 /**
  * Public agent download endpoint.
  *
- * LEGACY mode (default):
- *   GET /download.php?k=<enrollment-key>
- *   Serves a single MSI with this client's enrollment key byte-patched into a fixed-length
- *   placeholder. Simple, but it MUTATES the MSI, so it is incompatible with a signed MSI.
- *
- * IMMUTABLE mode (Phase 1D, config installer_delivery.mode = 'immutable'):
  *   GET /download.php?t=<deployment-share-token>
  *   The link carries a signed share token. After the deployment checks it serves the published
  *   core MSI under its enrollment file name, or the v1 ticket-based .cmd when requested.
  *   Without a core publication the same link serves the v1 .cmd.
  *
- * No login required either way: the token/key in the link authorizes the download.
+ * No login is required. The signed share token authorizes the download.
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/bootstrap.php';
@@ -23,19 +17,6 @@ require_once __DIR__ . '/../lib/customer_portal.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // T-4: the enrollment-key resolvers
 require_once __DIR__ . '/../lib/setup_link_page.php';   // what a person sees when the link cannot be used
 enforce_https();
-
-/** 64-char placeholder — MUST match $placeholder in agent/build-templates.ps1. (Legacy only.) */
-function enroll_placeholder(): string
-{
-    $base = '8WESTIT-ENROLLKEY-PLACEHOLDER-';
-    return $base . str_repeat('0', 64 - strlen($base));
-}
-
-function slugify(string $s): string
-{
-    $s = preg_replace('/[^A-Za-z0-9]+/', '-', $s);
-    return trim($s, '-') ?: 'Client';
-}
 
 $deliverySettings = cfg('installer_delivery');
 $hasCore = is_array($deliverySettings) && array_key_exists('core_catalog_sha256', $deliverySettings);
@@ -174,42 +155,4 @@ if ($hasCore || $deliveryCfg['mode'] === 'immutable') {
     exit;
 }
 
-/* ============================ LEGACY BYTE-PATCH DELIVERY (default) ============================
- * Byte-patching is confined to THIS explicit legacy branch. It is the unchanged production path and
- * the migration rollback. */
-$key = strtolower(trim((string)($_GET['k'] ?? $_GET['key'] ?? '')));
-if (!preg_match('/^[a-f0-9]{64}$/', $key)) {
-    mp_setup_link_fail_page(400, false);
-}
-
-// T-4: the registered resolver (active keys only, same match as always).
-$dep = tenant_resolve_by('enrollment_key', $key);
-
-if (!$dep) { mp_setup_link_fail_page(404, false); }
-if (!empty($dep['expires_at']) && strtotime($dep['expires_at'] . ' UTC') < time()) {
-    mp_setup_link_fail_page(410, false);
-}
-
-if (!mp_cp_enrollment_guard(db(), $dep, time())) { mp_setup_link_fail_page(404, false); }
-$variant  = ((int)($dep['bundle_rustdesk'] ?? 1) === 1) ? 'full' : 'lite';
-$template  = APP_ROOT . '/installers/agent-template-' . $variant . '.msi';
-if (!is_file($template)) {
-    mp_setup_link_fail_page(503, true, "download.php: installers/agent-template-$variant.msi is missing (upload it to /installers)");
-}
-
-$bytes = file_get_contents($template);
-$ph = enroll_placeholder();
-$pos = strpos($bytes, $ph);
-if ($pos === false) {
-    mp_setup_link_fail_page(500, true, "download.php: agent-template-$variant.msi has no key placeholder (rebuild and re-upload it)");
-}
-$bytes = substr_replace($bytes, $key, $pos, strlen($ph));
-
-audit(null, null, 'agent_download', 'client=' . ($dep['client_name'] ?? '') . ' variant=' . $variant);
-
-$fname = '8West-' . slugify((string)($dep['client_name'] ?? 'Client')) . '-Agent.msi';
-header('Content-Type: application/x-msi');
-header('Content-Disposition: attachment; filename="' . $fname . '"');
-header('Content-Length: ' . strlen($bytes));
-header('X-Content-Type-Options: nosniff');
-echo $bytes;
+mp_setup_link_fail_page(503, true, 'Windows installer delivery requires installer_delivery.mode to be immutable.');

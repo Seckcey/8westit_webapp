@@ -5,13 +5,15 @@ artifacts or enable its public delivery switch.
 
 Windows
 -------
-Place the two generic MSI templates in this directory:
+Keep the release-pinned MSI templates here for agents using the update path without a catalog pin:
 
   agent-template-full.msi   (~24 MB, RustDesk bundled)
   agent-template-lite.msi   (~1 MB, agent downloads RustDesk on first run)
 
-Build them on a Windows machine with agent\build-templates.ps1. Legacy delivery patches a client's
-key into a template; immutable delivery serves reviewed, unchanged bytes under the evidence contract.
+Windows setup links carry a signed share token. With installer_delivery.mode set to immutable, the
+link downloads a .cmd bootstrap that fetches the verified installer. A pinned core catalog makes
+the signed core MSI the primary download in either mode. Its bytes come from the published package.
+With legacy mode and no core catalog pin, the portal serves no Windows installer.
 
 macOS
 -----

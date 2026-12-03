@@ -177,13 +177,18 @@ try {
     $before = $ask('before-'.$url, 'absent');
     $verifyCmd($before);
     s5_check($before['headers'] === $old['headers'], 'row 25 pre-S5 download response matches, ticket nonce aside');
+    require_once __DIR__.'/../lib/setup_link_page.php';
     $oldKey = hash('sha256', 'synthetic legacy credential');
     $legacyUrl = 'download.php?k='.$oldKey;
-    $legacyMsi = $ask($legacyUrl,'absent','legacy');
-    s5_check($legacyMsi['status'] === 200 && $legacyMsi['body'] === 'fixture '.$oldKey.' end'
-        && $legacyMsi['headers']['content-type'] === 'application/x-msi' && !in_array('package include',$events(),true),
-        'row 25 absent pin preserves original legacy MSI bytes and media type');
-    s5_check($legacyMsi === $ask('before-'.$legacyUrl,'absent','legacy'), 'row 25 pre-S5 legacy download matches byte for byte');
+    $refused = $ask($legacyUrl,'absent','legacy');
+    s5_check($refused['status'] === 503 && $refused['headers']['content-type'] === 'text/html; charset=utf-8'
+        && !isset($refused['headers']['content-disposition']) && $refused['body'] === mp_setup_link_page(MP_SETUP_LINK_UNAVAILABLE)
+        && !str_contains($refused['body'],$oldKey) && !str_contains($refused['body'],'fixture ')
+        && array_intersect(['resolve','customer guard','package include'],$events()) === [],
+        'row 25 absent pin and legacy mode refuse the key before lookup or package work');
+    $beforeLegacy = $ask('before-'.$legacyUrl,'absent','legacy');
+    s5_check($beforeLegacy['status'] === 200 && $beforeLegacy['headers']['content-type'] === 'application/x-msi'
+        && $beforeLegacy['body'] === 'fixture '.$oldKey.' end', 'row 25 pre-S5 legacy download serves the fixture key and template');
 
     $prefix = $root.'/locks/installer-core-slot';
     $linkPrefix = $root.'/locks/installer-core-link-71';
@@ -259,7 +264,15 @@ try {
     s5_check($legacy['status'] === 200 && str_contains($legacy['body'], 'data-setup-download>Download installer</a>')
         && !str_contains($legacy['body'],$token) && $events() === [], 'row 25 absent pin renders the original technician page without catalog work');
     s5_check($legacy === $ask('before-'.$deploy,'absent'), 'row 25 absent-pin technician page is byte-identical to pre-S5');
-    s5_check($ask($deploy,'absent','legacy') === $ask('before-'.$deploy,'absent','legacy'), 'row 25 absent-pin legacy technician page is byte-identical to pre-S5');
+    $unconfigured = $ask($deploy,'absent','legacy');
+    s5_check($unconfigured['status'] === 200
+        && substr_count($unconfigured['body'],'Windows installer downloads are unavailable until this portal is set up.') === 1
+        && !str_contains($unconfigured['body'],'download.php?k=') && !str_contains($unconfigured['body'],'download.php?t=')
+        && !str_contains($unconfigured['body'],'data-setup-download') && !str_contains($unconfigured['body'],'data-copy="dl-url"')
+        && !str_contains($unconfigured['body'],'data-qr-text='), 'row 25 unconfigured technician page has one notice and no Windows link controls');
+    $beforeLegacyPage = $ask('before-'.$deploy,'absent','legacy');
+    s5_check($beforeLegacyPage['status'] === 200 && str_contains($beforeLegacyPage['body'],'download.php?k='),
+        'row 25 pre-S5 legacy technician page offers a key link');
     $broken = $ask($deploy,'wrong-pin');
     $notice = '        <p class="setup-quiet" role="status">The MSI download is unavailable. You can still use the .cmd installer.</p>'."\n";
     s5_check($broken['status'] === 200 && substr_count($broken['body'],$notice) === 1

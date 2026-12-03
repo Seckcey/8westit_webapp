@@ -29,7 +29,8 @@ fix this file in the same PR.
 | **S5** Direct MSI delivery | Portal + agent N+1 | Link serves the MSI; file-name token; token exchange; `ENROLLTOKEN`; deploy page; agent reports into the S1 funnel | S3 merged | **Highest** |
 | **S5b** Stored enrollment credential | Portal in round A and Windows agent 1.29.1 in round B | Record the accepted setup link and credential fingerprint. Refresh a stale code for a signed-in computer. Keep the previous credential until the exchange accepts the replacement. [S5b design](AGENT_INSTALL_S5B_CREDENTIAL_REFRESH.md) | S5. Round A and its migration precede the first core MSI rollout. Publish round B before removing the `.cmd`. Keep the signed 1.29.0 unpublished. | **Highest** |
 | **S6** Updater without scripts | Agent N+1 (1.29.0, with S3) and a portal deploy | No `.cmd`, no `schtasks.exe`; compiled-in signer check (EKU plus subject plus root) on every package, pulled forward from S7; "stop" answer and counted refusals for a refused key; spec in [AGENT_INSTALL_S6_UPDATER.md](AGENT_INSTALL_S6_UPDATER.md) | S2 merged | **Highest** (security review by Fable and a second Astra read) |
-| **S7** Rollout and cleanup | Releases | N to canary then fleet, then N+1; remove `.cmd`, modular cabs, legacy byte-patch; remove the one-release thumbprint route that S6 left beside the EKU pin; LAN deploy to `msiexec ENROLLTOKEN`; docs | all | Normal |
+| **S7a** Portal cleanup before rollout | Portal | Retire raw-key downloads and MSI patching. Report fleet version bands and download counts. [S7 split, §3](AGENT_INSTALL_S7_SPLIT.md#3-s7a-safe-before-any-rollout) | S5b round B merged. Verify immutable mode before deploying. | Normal |
+| **S7b** Cleanup after rollout | Portal and agent N+2 | Retire the .cmd and modular media after the core rollout. Update signer checks and LAN deployment in N+2, then retire the remaining v1 paths. [S7 split, §4](AGENT_INSTALL_S7_SPLIT.md#4-s7b-what-must-wait-and-for-exactly-what) | Fleet, publication, install and download gates for each step in §4 | Normal |
 
 Order: S1, then S2, S3, S4 in sequence. S5 after S3. S6 any time after S2 (second Astra worktree).
 
@@ -205,7 +206,7 @@ bend:
    runtime files from Program Files; the module folder is not an MSI component, so it stays.
 4. New installs after N+1: MSI download, one UAC prompt, enroll by token exchange, RustDesk from
    the bundled installer, modules in the background.
-5. S7 removes the `.cmd`, the modular cabinets and the legacy byte-patch mode once the fleet is on N+1.
+5. S7a removes the legacy byte-patch mode before the rollout. S7b removes the `.cmd` and the modular cabinets once the fleet is on N+1, under the conditions in the S7 split.
 
 ## 6. Gates that need a decision before the slice starts
 
