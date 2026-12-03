@@ -403,6 +403,9 @@ function mp_if_add_attempt(array &$report, array $events, bool $failedOnly, Date
             if ((int)($e['os'] ?? 0) > 0) $run['os'] = (int)$e['os'];
             // A deferred exchange may arrive after the agent's more detailed observation or a later stage.
             $rank = 2 * $position + ($server ? 0 : 1);
+            if ($server && $status === 'completed' && $run['stage'] === 'enroll_exchange' && $run['result'] === 'Failed') {
+                $rank = 2 * $position + 1; // A later server acceptance resolves that earlier failure.
+            }
             if ($rank < $agentRank) continue;
             $agentRank = $rank;
             $run['stage'] = $stage;

@@ -94,7 +94,7 @@ jobs:
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
-          fetch-depth: 1
+          fetch-depth: 0
       - name: Syntax check every PHP file (production runs PHP 8.3)
         run: |
           php -v | head -n 1
@@ -108,6 +108,7 @@ jobs:
           php portal/tests/westy_help_health_test.php
           php portal/tests/help_drift_test.php
           php portal/tests/immutable_delivery_test.php
+          php portal/tests/direct_msi_delivery_test.php
           php portal/tests/installer_funnel_test.php
           php portal/tests/sql_file_test.php
           php portal/tests/westy_autonomy_requires_test.php

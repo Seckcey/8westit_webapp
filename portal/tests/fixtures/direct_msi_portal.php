@@ -22,6 +22,7 @@ register_shutdown_function(static function (): void {
     }
 });
 function cfg(string $key, mixed $default = null): mixed {
+    if ($key === 'desktop_companion') { s5_event('real slot directory'); return ['volatile_directory'=>APP_ROOT.'/missing']; }
     $delivery = ['mode'=>$_SERVER['HTTP_X_TEST_MODE'] ?? 'immutable', 'require_authenticode'=>true,
         'expected_publisher'=>trim(file_get_contents(APP_ROOT.'/publisher')),
         'allowed_thumbprints'=>[trim(file_get_contents(APP_ROOT.'/thumbprint'))]];
@@ -77,7 +78,11 @@ function tenant_scope(int $id, callable $write): void { $GLOBALS['s5_tenant'] = 
 function audit($user, $agent, string $action, string $detail): void {
     s5_event('audit '.($GLOBALS['s5_tenant'] ?? 'legacy').' '.$action.' '.$detail);
 }
-function desktop_transient_directory(): string { s5_event('slot directory'); return APP_ROOT.'/locks'; }
+if (s5_publication() === 'slot-unavailable') {
+    require_once __DIR__.'/real-desktop-transient.php';
+} else {
+    function desktop_transient_directory(): string { s5_event('slot directory'); return APP_ROOT.'/locks'; }
+}
 function enforce_https(): void {}
 
 // Render a technician reopening the one link they made. The real page applies its own-link rule.

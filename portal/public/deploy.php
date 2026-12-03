@@ -201,17 +201,23 @@ $newUrl = $newReady ? $deployLink($newKeyId, $newKey) : '';
 $coreFilename = null;
 if ($hasCore && $newReady) {
     $cmdUrl = $newUrl . '&f=cmd';
+    require_once __DIR__ . '/../lib/setup_link_page.php';
+    $reason = 'Direct MSI slot directory unavailable.';
     try {
+        require_once __DIR__ . '/../lib/desktop_transient.php';
+        desktop_transient_directory();
+        $reason = 'Direct MSI catalog verification failed.';
         require_once __DIR__ . '/../lib/windows_package.php';
         $catalog = mp_wp2_load(APP_ROOT, $deliverySettings);
         if ($catalog !== null) {
+            $reason = 'Direct MSI core package verification failed.';
             $core = mp_wp2_open_core(APP_ROOT, $catalog);
             fclose($core['handle']);
             $secret = (string)cfg('app_secret', '');
             $coreFilename = mp_et_filename($secret, $newKeyId, (string)$readyRow['client_name']);
             $enrollToken = mp_et_make($secret, $newKeyId);
         }
-    } catch (Throwable) { /* Keep the existing .cmd setup page available. */ }
+    } catch (Throwable) { mp_setup_link_log($reason); }
     if ($coreFilename === null) $newUrl = $cmdUrl;
 }
 
@@ -358,8 +364,9 @@ layout_header('Add a computer', $user, true, $newReady, '', $statusChecking ? 's
 <?php if ($coreFilename !== null): ?>
             <p><?= e('For a silent install, use the downloaded file name.') ?></p>
             <pre><code><?= e('msiexec /i "' . $coreFilename . '" /qn') ?></code></pre>
-            <p><?= e('If your deployment tool renames the file to Milepost.msi, pass the code with ENROLLTOKEN. The code can appear in process listings and deployment logs.') ?></p>
+            <p><?= e('Prefer the downloaded file name. If your deployment tool renames it to Milepost.msi, pass the code with ENROLLTOKEN. The code can appear in process listings, deployment logs and a verbose Windows Installer log.') ?></p>
             <pre><code><?= e('msiexec /i "Milepost.msi" /qn ENROLLTOKEN=' . $enrollToken) ?></code></pre>
+            <p><?= e('Do not keep verbose logs of an ENROLLTOKEN install. If you shared a log, command line or file containing the code, turn the setup link off.') ?></p>
 <?php endif; ?>
           </div>
         </div>

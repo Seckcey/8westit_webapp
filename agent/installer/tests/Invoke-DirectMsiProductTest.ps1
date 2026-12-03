@@ -29,7 +29,7 @@ function Wait-Proof([string]$Reason, [scriptblock]$Check, [int]$Seconds = 90) {
     do {
         if ($portal -and $portal.HasExited) { throw 'Loopback HTTPS process exited.' }
         if ($phpServer -and $phpServer.HasExited) { throw 'Loopback PHP process exited.' }
-        if (& $Check) { return }
+        if (& $Check) { Write-Host "PASS observed $Reason."; return }
         Start-Sleep -Milliseconds 300
     } while ($watch.Elapsed.TotalSeconds -lt $Seconds)
     throw "Timed out waiting for $Reason."
@@ -60,72 +60,29 @@ function Events([string]$Phase) {
     $snapshot = $client.GetStringAsync("$origin/fixture/status").GetAwaiter().GetResult() | ConvertFrom-Json
     @($snapshot.events | Where-Object phase -ceq $Phase)
 }
-function Test-RegistryValues([Microsoft.Win32.RegistryKey]$Key) {
-    foreach ($name in $Key.GetValueNames()) {
-        $value = $Key.GetValue($name)
-        $text = if ($value -is [byte[]]) {
-            [Text.Encoding]::ASCII.GetString($value)
-            [Text.Encoding]::Unicode.GetString($value)
-        } else { @($value) }
-        if ($name -match '[0-9a-f]{64}' -or ($text -join ' ') -match '[0-9a-f]{64}') { throw 'Row 13 found a 64-hex value in the installed registry key.' }
-    }
-    foreach ($name in $Key.GetSubKeyNames()) {
-        $child = $Key.OpenSubKey($name)
-        try { Test-RegistryValues $child } finally { $child.Dispose() }
-    }
-}
+. "$PSScriptRoot/DirectMsiDiagnostics.ps1"
+
 function Assert-StandardUserCannotRead {
-    # A positive control and the actual logon SID distinguish access denial from a missing key or a broken probe.
-    $probe = @'
-$ErrorActionPreference = 'Stop'
-$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-$principal = New-Object Security.Principal.WindowsPrincipal($identity)
-if ($identity.User.Value -ne '__SID__' -or $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { exit 10 }
-$hive = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine','Registry64')
-if (!$hive.OpenSubKey('SOFTWARE\Microsoft\Windows NT\CurrentVersion')) { exit 11 }
-try {
-    $key = $hive.OpenSubKey('SOFTWARE\8WestIT\Agent')
-    if ($null -eq $key) { exit 12 }
-    $null = $key.GetValue('EnrollKey')
-    exit 13
-} catch {
-    $cause = $_.Exception.GetBaseException()
-    if ($cause -is [UnauthorizedAccessException] -or $cause -is [Security.SecurityException]) { exit 0 }
-    exit 14
-}
-'@
-    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($probe.Replace('__SID__',$user.SID.Value)))
-    $system = [Environment]::SystemDirectory
-    $process = Start-Process (Join-Path $system 'WindowsPowerShell\v1.0\powershell.exe') -Credential $ordinary -WorkingDirectory $system -WindowStyle Hidden -Wait -PassThru -ArgumentList @('-NoProfile','-NonInteractive','-EncodedCommand',$encoded)
-    if ($process.ExitCode -ne 0) { throw "Row 15 standard-user registry probe exit $($process.ExitCode)." }
-}
-function Assert-Log([string]$Path, [string]$Phase) {
-    $number = 0
-    $hexLine = 0
-    $reader = [IO.File]::OpenText($Path)
-    try {
-        while ($null -ne ($line = $reader.ReadLine())) {
-            $number++
-            if ($Phase -ceq 'property' -and $line.IndexOf($instruction,[StringComparison]::OrdinalIgnoreCase) -ge 0) {
-                $safeLine = [regex]::Replace($line,[regex]::Escape($instruction),'<ENROLLTOKEN>','IgnoreCase')
-                throw "Row 14 token in property-install verbose MSI log at line $number | $safeLine"
-            }
-            if (!$hexLine -and $line -match '[a-f0-9]{64}') { $hexLine = $number }
-        }
-    } finally { $reader.Dispose() }
-    if ($hexLine) { throw "Row 13 found a 64-hex value in the verbose MSI log at line $hexLine." }
+    [DirectMsiRegistryProbe]::Verify($userName, $password, $user.SID.Value)
+    Write-Host "PASS row 15 $($phase): fixture SID, non-administrator, readable HKLM control and access denied at the agent key."
 }
 function Assert-Events([string]$Phase) {
     $all = @(Events $Phase)
+    $wire = @($all | Where-Object event -ceq wire)
+    if ($wire.Count) {
+        throw (@($wire | ForEach-Object { "Row 13 $($_.reason) in captured $($_.section) at line $($_.line) | $($_.text)" }) -join [Environment]::NewLine)
+    }
     if ($Phase -ceq 'empty') {
         if ($all.Count) { throw 'Row 18 tokenless installation contacted an enrollment, heartbeat or stage endpoint.' }
+        Write-Host 'PASS empty requests: no fixture enrollment key, exchange, heartbeat or stage report.'
         return
     }
     $exchange = @($all | Where-Object event -ceq exchange)
     $beats = @($all | Where-Object event -ceq heartbeat)
     $reports = @($all | Where-Object event -ceq stage)
     if ($exchange.Count -ne 1 -or !$beats.Count -or @($all | Where-Object { !$_.valid -or $_.event -ceq 'key_enrollment' }).Count) {
-        throw "Row 13 $Phase requires one token-only exchange and an authenticated heartbeat."
+        $invalid = @($all | Where-Object { !$_.valid -or $_.event -ceq 'key_enrollment' } | ForEach-Object { "$($_.event)/$($_.stage)/$($_.status)" })
+        throw "Row 13 $Phase requires one token-only exchange and an authenticated heartbeat. Exchanges=$($exchange.Count), heartbeats=$($beats.Count), invalid receipts=[$($invalid -join ', ')]."
     }
     if (@($all | Where-Object uid -cne $exchange[0].uid).Count) { throw 'Install events named different devices.' }
     if (@($reports | Group-Object stage | Where-Object Count -ne 1).Count) { throw 'An install stage was sent more than once.' }
@@ -137,8 +94,76 @@ function Assert-Events([string]$Phase) {
     foreach ($stage in $required) {
         if ($stage -cnotin @($reports | ForEach-Object stage)) { throw "Missing $stage report in $Phase." }
     }
+    Write-Host "PASS $Phase requests: no fixture enrollment key, one token-only exchange, authenticated heartbeat, same device, required stages once ($($required -join ', '))."
 }
 
+function Assert-InstalledRegistry([string]$Phase) {
+    $key = Get-Item -LiteralPath $registry
+    $problems = [Collections.Generic.List[string]]::new()
+    try {
+        Test-RegistryValues $key $problems
+        $slot = $key.GetValue('EnrollKey', '<missing>')
+        if ($Phase -cne 'empty' -and $slot -cne $instruction) {
+            $problems.Add("Row 15 expected the fixture instruction in the protected slot | EnrollKey=$(Protect-FixtureLine $slot)")
+        }
+        foreach ($name in 'EnrollToken','InstallSource') {
+            $value = $key.GetValue($name, '<missing>')
+            if ($value -cne '') { $problems.Add("Row 15 expected an empty $name after intake | $name=$(Protect-FixtureLine $value)") }
+        }
+    } finally { $key.Close() }
+    if ($problems.Count) { throw ($problems -join [Environment]::NewLine) }
+    Write-Host "PASS $Phase installed registry: intake values cleared, credential slot checked, no fixture enrollment key or unknown digest."
+}
+
+function Add-TrialFailure([Management.Automation.ErrorRecord]$Record) {
+    $where = "$([IO.Path]::GetFileName($Record.InvocationInfo.ScriptName)) line $($Record.InvocationInfo.ScriptLineNumber)"
+    $sourceLine = Protect-FixtureLine ([string]$Record.InvocationInfo.Line).Trim()
+    $finding = "$phase | $where | $sourceLine | $(Protect-FixtureLine $Record.Exception.GetBaseException().Message)"
+    Write-Host $finding
+    $failures.Add($finding)
+}
+
+function Show-InstallObservations {
+    # Both observations follow the four acceptance trials and have a separate receiver phase.
+    $log = Join-Path $root 'key-observation.log'
+    $again = Join-Path $root 'same-version.log'
+    try {
+        [IO.File]::WriteAllText((Join-Path $root 'phase'),'observations',[Text.Encoding]::ASCII)
+        $neutral = Join-Path $root 'Milepost.msi'
+        Invoke-TestMsi @('/i',('"{0}"' -f $neutral),'/qn',"PORTAL=$origin","ENROLLKEY=$fixtureKey",'/l*v',('"{0}"' -f $log))
+        if (!(Select-String -LiteralPath $log -Pattern '^=== .*logging' -Quiet)) { throw 'No verbose Windows Installer log for the ENROLLKEY observation.' }
+        $hits = @(Select-String -LiteralPath $log -SimpleMatch $fixtureKey)
+        if ($hits.Count) {
+            $hit = $hits | Where-Object Line -match 'Executing op:\s*RegAddValue\(Name=EnrollKey,' | Select-Object -First 1
+            if (!$hit) { $hit = $hits | Where-Object Line -match 'Executing op:' | Select-Object -First 1 }
+            if (!$hit) { $hit = $hits[0] }
+            Write-Host "EXISTING ISSUE (not S5): ENROLLKEY in verbose log: yes, line $($hit.LineNumber), $(Protect-FixtureLine $hit.Line)"
+        } else { Write-Host 'EXISTING ISSUE (not S5): ENROLLKEY in verbose log: no' }
+        Invoke-TestMsi @('/i',('"{0}"' -f $saved),'/qn',"PORTAL=$origin",'/l*v',('"{0}"' -f $again))
+        $lines = [IO.File]::ReadAllLines($again)
+        if (!($lines -match '^=== .*logging')) { throw 'No verbose Windows Installer log for the same-version observation.' }
+        $writes = @{ EnrollToken=0; InstallSource=0 }
+        $namedSource = 'no write'
+        for ($index = 0; $index -lt $lines.Length; $index++) {
+            $line = $lines[$index]
+            if ($line -match 'Executing op:\s*RegAddValue\(Name=(EnrollToken|InstallSource),') {
+                $writes[$Matches[1]]++
+                if ($Matches[1] -ieq 'InstallSource') {
+                    $namedSource = if ($line.IndexOf($name,[StringComparison]::OrdinalIgnoreCase) -ge 0) { 'yes' } else { 'no' }
+                }
+            } elseif ($line -notmatch 'Component: cmpRegConfig;') { continue }
+            Write-Host "Same-version MSI at line $($index+1) | $(Protect-FixtureLine $line)"
+        }
+        Write-Host "REPORT ONLY same-version named MSI, same ProductCode, msiexec /i: EnrollToken writes=$($writes.EnrollToken), InstallSource writes=$($writes.InstallSource), downloaded name in last InstallSource=$namedSource, log lines=$($lines.Length)."
+    } catch {
+        Write-Host "REPORT ONLY observation incomplete at script line $($_.InvocationInfo.ScriptLineNumber) | $(Protect-FixtureLine $_.Exception.GetBaseException().Message)"
+    } finally {
+        try { Uninstall-Trial }
+        catch { Write-Host "REPORT ONLY observation cleanup at script line $($_.InvocationInfo.ScriptLineNumber) | $(Protect-FixtureLine $_.Exception.GetBaseException().Message)" }
+    }
+}
+
+& "$PSScriptRoot/Test-DirectMsiDiagnostics.ps1"
 foreach ($path in $root,$vendor,$install,$registry) {
     if (Test-Path -LiteralPath $path) { throw 'The direct MSI proof requires a fresh runner.' }
 }
@@ -169,6 +194,7 @@ try {
     $msi = Get-Item -LiteralPath $msiPath
     $catalog = "$repo/agent/dist/packages/$commit/windows-package-catalog.json"
     & "$repo/agent/signing/Test-CoreReleaseInterlock.ps1" -CatalogPath $catalog -MsiPath $msi.FullName
+    $publicDigests = Get-DirectMsiDigests $msi.FullName $catalog $repo
 
     $site = Join-Path $root 'publication'
     $tree = Join-Path $site 'installers'
@@ -182,6 +208,10 @@ try {
     . "$PSScriptRoot/Invoke-CoreUpgradeScenario.ps1"
     $setup = (Invoke-CorePortalPhp -Arguments @("$repo/portal/tests/fixtures/direct_msi_package.php",$site)) | ConvertFrom-Json
     $instruction = $setup.instruction
+    $fixtureKey = $setup.fixture_key
+    if ($fixtureKey -notmatch '\A[0-9a-f]{64}\z' -or !$instruction -or !$setup.share) { throw 'Missing synthetic fixture credential for disclosure checks.' }
+    [IO.File]::WriteAllText((Join-Path $root 'fixture-key'),$fixtureKey,[Text.Encoding]::ASCII)
+    [IO.File]::WriteAllText((Join-Path $root 'fixture-share'),$setup.share,[Text.Encoding]::ASCII)
     [IO.File]::WriteAllText((Join-Path $root 'instruction'),$instruction,[Text.Encoding]::ASCII)
     [IO.File]::WriteAllText((Join-Path $root 'phase'),'setup',[Text.Encoding]::ASCII)
     $php = & php -r 'echo PHP_BINARY;'
@@ -214,10 +244,15 @@ try {
     $signature = Get-AuthenticodeSignature -LiteralPath $saved
     if ((Get-FileHash -LiteralPath $saved).Hash -cne (Get-FileHash -LiteralPath $msi.FullName).Hash -or
         $signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -cne $signer.Thumbprint) { throw 'Saved bytes or Authenticode signer differ from the built core.' }
+    Write-Host 'PASS published MSI: HTTP 200, expected length and filename, matching SHA-256 and valid fixture signer.'
 
     $password = ConvertTo-SecureString ('aA1!' + [guid]::NewGuid().ToString('N')) -AsPlainText -Force
     $user = New-LocalUser -Name $userName -Password $password
-    $ordinary = [pscredential]::new("$env:COMPUTERNAME\$userName",$password)
+    $usersGroup = Get-LocalGroup -SID 'S-1-5-32-545'
+    if ($user.SID.Value -notin @(Get-LocalGroupMember -Group $usersGroup | ForEach-Object { $_.SID.Value })) {
+        Add-LocalGroupMember -Group $usersGroup -Member $user
+    }
+    Add-Type -Path (Join-Path $PSScriptRoot 'DirectMsiRegistryProbe.cs')
     New-NetFirewallRule -Name $rule -DisplayName $rule -Direction Outbound -Action Block -Program (Join-Path $install 'EightWestAgent.exe') -RemoteAddress @('0.0.0.0-127.0.0.0','127.0.0.2-255.255.255.255','::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff') -Profile Any | Out-Null
     $ownsFirewall = $true
     foreach ($phase in 'named','suffix','property','empty') {
@@ -261,27 +296,18 @@ try {
                     } 720
                 }
             }
-            $key = Get-Item -LiteralPath $registry
-            try {
-                if ($phase -cne 'empty' -and $key.GetValue('EnrollKey') -cne $instruction) { throw 'Row 15 protected credential slot differs.' }
-                if ($key.GetValue('EnrollToken') -cne '' -or $key.GetValue('InstallSource') -cne '') { throw 'Row 15 intake values were not cleared.' }
-                Test-RegistryValues $key
-            } finally { $key.Close() }
-            Assert-StandardUserCannotRead
-        } catch {
-            $failures.Add("$phase | $($_.Exception.Message.Replace($instruction,'<ENROLLTOKEN>'))")
-        } finally {
+        } catch { Add-TrialFailure $_ }
+        finally {
+            try { Assert-InstalledRegistry $phase } catch { Add-TrialFailure $_ }
+            try { Assert-StandardUserCannotRead } catch { Add-TrialFailure $_ }
             try { Assert-Log $log $phase }
-            catch {
-                $finding = "$phase | $($_.Exception.Message)"
-                Write-Host $finding
-                $failures.Add($finding)
-            }
+            catch { Add-TrialFailure $_ }
             Uninstall-Trial
         }
         try { Assert-Events $phase }
-        catch { $failures.Add("$phase | $($_.Exception.Message)") }
+        catch { Add-TrialFailure $_ }
     }
+    Show-InstallObservations
     if ($failures.Count) { throw ($failures -join [Environment]::NewLine) }
     Write-Host 'PASS direct MSI download, four installations, standard-user access and stage reports.'
 } finally {

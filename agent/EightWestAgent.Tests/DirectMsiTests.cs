@@ -2,8 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Sockets;
 using System.Reflection;
+using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
+using EightWest.Endpoint;
 
 namespace EightWest.Agent.Tests
 {
@@ -76,6 +81,7 @@ namespace EightWest.Agent.Tests
                     "row 18 empty install waits and logs the recovery instruction once per start");
                 TestReports(check, token);
                 TestWorkerReports(check, token);
+                TestSeparateConnection(check, token);
                 check(!logs.Any(l => l.Contains(token) || l.Contains(replacement)), "row 17 diagnostic lines exclude enrollment tokens");
             }
             finally
@@ -145,6 +151,9 @@ namespace EightWest.Agent.Tests
             typeof(Worker).GetField("_api",flags).SetValue(worker,new ApiClient(config.PortalUrl));
             var reports = new List<string>();
             int mask = 0, exchanges = 0, beats = 0;
+            bool usedThreadPool = true;
+            var update = new UpdateSessionTests.Fake();
+            state.ActiveUpdateSession = new UpdateSession(update);
             using (var sending = new ManualResetEventSlim())
             using (var release = new ManualResetEventSlim())
             {
@@ -156,6 +165,7 @@ namespace EightWest.Agent.Tests
                         return true;
                     },
                     InstallStagePost = (credential,body) => {
+                        usedThreadPool = Thread.CurrentThread.IsThreadPoolThread;
                         reports.Add((string)body["stage"]);
                         sending.Set();
                         release.Wait(TimeSpan.FromSeconds(8));
@@ -164,7 +174,8 @@ namespace EightWest.Agent.Tests
                     PortalPost = (path,body,auth) => {
                         if (path == "/api/enroll_exchange.php" && !auth) {
                             exchanges++;
-                            return new Dictionary<string,object> { ["ok"] = true, ["token"] = "device-bearer" };
+                            return new Dictionary<string,object> { ["ok"] = true, ["token"] = "device-bearer",
+                                ["update"] = ModuleTests.CoreDirective(ModulePins.Current) };
                         }
                         if (path == "/api/heartbeat.php" && auth && state.AuthToken == "device-bearer") {
                             beats++;
@@ -181,15 +192,55 @@ namespace EightWest.Agent.Tests
                     var contact = System.Threading.Tasks.Task.Run(() => {
                         var enrolled = (bool)typeof(Worker).GetMethod("Enroll",flags).Invoke(worker,null);
                         typeof(Worker).GetMethod("PushHeartbeatQuiet",flags).Invoke(worker,null);
+                        var offer = typeof(Worker).GetField("_pendingUpdate",flags).GetValue(worker);
+                        typeof(Worker).GetMethod("PublishUpdate",flags).Invoke(worker,new[] { offer });
                         return enrolled;
                     });
                     check(contact.Wait(5000) && contact.Result && exchanges == 1 && beats == 1 && !funnel.Pending.IsCompleted
                         && state.LastGoodEnrollKey == token, "worker enrolls and posts its authenticated heartbeat during a blocked report");
+                    check(update.Started.Wait(1500) && !funnel.Pending.IsCompleted, "worker checks the actual update offer while a stage POST is blocked");
+                    check(!usedThreadPool, "a blocked install stage does not occupy a thread-pool worker");
                 }
-                finally { release.Set(); }
+                finally { release.Set(); update.Release.Set(); state.ActiveUpdateSession.Stop(); }
                 check(funnel.Pending.Wait(2000) && reports.SequenceEqual(new[] { "agent_start", "enroll_exchange", "complete" })
                     && state.AuthToken == "device-bearer", "refused stage posts leave the worker enrolled and do not retry");
             }
+        }
+
+        private static void TestSeparateConnection(Action<bool,string> check, string token)
+        {
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            var origin = "http://127.0.0.1:" + ((IPEndPoint)listener.LocalEndpoint).Port;
+            var point = ServicePointManager.FindServicePoint(new Uri(origin));
+            point.ConnectionLimit = 1; // One socket per connection group. Hold the real stage socket open.
+            var api = new ApiClient(origin);
+            var funnel = new InstallFunnel(origin, token, Guid.NewGuid().ToString(), (t,b,r) => true, api.PostInstallStage);
+            try
+            {
+                var first = listener.AcceptTcpClientAsync();
+                funnel.Start();
+                if (!first.Wait(2500)) throw new TimeoutException("No stage connection");
+                using (var stage = first.Result)
+                {
+                    var other = listener.AcceptTcpClientAsync();
+                    var control = Task.Run(() => api.Get("/fixture/ordinary-api"));
+                    if (!other.Wait(2500)) throw new TimeoutException("Stage occupied the ordinary API connection group");
+                    using (var normal = other.Result)
+                    using (var stream = normal.GetStream())
+                    using (var reader = new StreamReader(stream, Encoding.ASCII, false, 1024, true))
+                    {
+                        stream.ReadTimeout = 2000;
+                        var request = reader.ReadLine();
+                        while (!string.IsNullOrEmpty(reader.ReadLine())) { }
+                        var reply = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
+                        stream.Write(reply, 0, reply.Length);
+                        check(request == "GET /fixture/ordinary-api HTTP/1.1" && control.Wait(1500) && !funnel.Pending.IsCompleted,
+                            "ordinary API completes on a separate socket while the real stage HTTP request is stalled");
+                    }
+                }
+            }
+            finally { listener.Stop(); funnel.Pending.Wait(6000); }
         }
     }
 }

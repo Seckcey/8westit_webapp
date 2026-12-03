@@ -105,22 +105,32 @@ if ($hasCore || $deliveryCfg['mode'] === 'immutable') {
             $directory = desktop_transient_directory();
             $linkSlot = mp_agent_module_slot($directory . '/installer-core-link-' . $rowId, 2);
             if ($linkSlot !== null) $portalSlot = mp_agent_module_slot($directory . '/installer-core-slot', 6);
-        } catch (Throwable) { $genericFail(); }
+        } catch (Throwable) {
+            mp_setup_link_log('Direct MSI slot directory unavailable.');
+            $genericFail();
+        }
         if ($portalSlot === null) {
             $release();
             foreach (id_no_store_headers() as $h) { header($h); }
             http_response_code(429);
             header('Retry-After: 120');
+            header('Content-Type: text/plain; charset=utf-8');
+            echo htmlspecialchars('The download is busy. Try again in two minutes.', ENT_QUOTES, 'UTF-8');
             exit;
         }
+        $reason = 'Direct MSI catalog verification failed.';
         try {
             require_once __DIR__ . '/../lib/windows_package.php';
             $catalog = mp_wp2_load(APP_ROOT, $deliverySettings);
+            $reason = 'Direct MSI core package verification failed.';
             $core = mp_wp2_open_core(APP_ROOT, $catalog);
             $handle = $core['handle'];
             $fname = mp_et_filename((string)cfg('app_secret', ''), $rowId, (string)($dep['client_name'] ?? ''));
             if ($fname === null) { $genericFail(); }
-        } catch (Throwable) { $genericFail(); }
+        } catch (Throwable) {
+            mp_setup_link_log($reason);
+            $genericFail();
+        }
         $auditDownload(null, 'core');
         set_time_limit(0);
         ignore_user_abort(false);

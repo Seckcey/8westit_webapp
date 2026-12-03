@@ -12,6 +12,8 @@ import threading
 
 root = pathlib.Path(sys.argv[1])
 instruction = (root / "instruction").read_text(encoding="ascii")
+fixture_key = (root / "fixture-key").read_bytes().lower()
+share = (root / "fixture-share").read_bytes()
 stages = {"agent_start", "enroll_exchange", "rustdesk_install", "module_fetch", "complete"}
 fields = {"agent_uid", "hostname", "os_name", "os_version", "agent_version", "enroll_stop", "enroll_token"}
 issued = {}
@@ -47,7 +49,52 @@ def receipt(phase, event, valid, uid="", stage="", status=200):
         target.write(json.dumps(row) + "\n")
 
 
+def wire_finding(phase, reason, section, number, line):
+    for value, label in [(fixture_key, b"<ENROLLKEY>"), (instruction.encode(), b"<ENROLLTOKEN>"), (share, b"<SHARE>")]:
+        line = re.sub(re.escape(value), label, line, flags=re.I)
+    line = re.sub(rb"(?i)(Bearer\s+)\S+", rb"\1<BEARER>", line)
+    line = re.sub(rb"[0-9a-fA-F]{64}", b"<64-HEX>", line)
+    with gate:
+        events.append(dict(phase=phase, event="wire", reason=reason, section=section, line=number,
+                           text=line.decode("ascii", errors="backslashreplace")))
+
+
+def inspect_request(phase, path, section, data):
+    """Check the original request before routing or JSON validation, including ignored endpoints."""
+    for number, line in enumerate(data.splitlines(), 1):
+        if fixture_key in line.lower():
+            wire_finding(phase, "fixture enrollment key", section, number, line)
+        elif path == "/api/enroll_exchange.php" and re.search(rb"[0-9a-fA-F]{64}", line):
+            wire_finding(phase, "unexpected 64-hex in exchange", section, number, line)
+
+
 class Portal(http.server.BaseHTTPRequestHandler):
+    def parse_request(self):
+        if not super().parse_request():
+            return False
+        self.phase = (root / "phase").read_text(encoding="ascii")
+        inspect_request(self.phase, self.path, "request line", self.raw_requestline)
+        headers = "".join(f"{name}: {value}\r\n" for name, value in self.headers.raw_items()).encode("latin-1")
+        inspect_request(self.phase, self.path, "headers", headers)
+        lengths = self.headers.get_all("Content-Length") or ["0"]
+        if (self.headers.get("Transfer-Encoding") or len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,10}", lengths[0])
+                or int(lengths[0]) > 1024 * 1024):
+            wire_finding(self.phase, "unsupported transfer encoding or content length", "request line", 1, self.raw_requestline.rstrip())
+            self.close_connection = True
+            self.reply(413, {})
+            return False
+        try:
+            self.body = self.rfile.read(int(lengths[0]))
+        except OSError:
+            self.body = b""
+        inspect_request(self.phase, self.path, "body", self.body)
+        if len(self.body) != int(lengths[0]):
+            wire_finding(self.phase, "incomplete request body", "request line", 1, self.raw_requestline.rstrip())
+            self.close_connection = True
+            self.reply(400, {})
+            return False
+        return True
+
     def setup(self):
         self.request.settimeout(10)
         self.request.do_handshake()
@@ -85,10 +132,7 @@ class Portal(http.server.BaseHTTPRequestHandler):
             source.close()
 
     def do_POST(self):
-        size = int(self.headers.get("Content-Length", 0))
-        if not 0 <= size <= 1024 * 1024:
-            return self.reply(413, {})
-        raw = self.rfile.read(size)
+        raw = self.body
         try:
             body = json.loads(raw)
             if not isinstance(body, dict):
@@ -98,7 +142,7 @@ class Portal(http.server.BaseHTTPRequestHandler):
         uid = body.get("agent_uid", "")
         uid = uid.lower() if isinstance(uid, str) and re.fullmatch(r"[0-9a-fA-F-]{36}", uid) else ""
         auth = self.headers.get_all("Authorization") or []
-        phase = (root / "phase").read_text(encoding="ascii")
+        phase = self.phase
         with gate:
             if self.path == "/api/enroll_exchange.php":
                 wire = self.raw_requestline + self.headers.as_bytes() + raw
@@ -132,10 +176,11 @@ class Portal(http.server.BaseHTTPRequestHandler):
         return self.reply(200, {"ok": True, "state": "idle", "jobs": []})
 
 
-server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Portal)
-tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-tls.minimum_version = ssl.TLSVersion.TLSv1_2
-tls.load_cert_chain(root / "tls.pem", root / "tls-key.pem")
-server.socket = tls.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
-(root / "port").write_text(str(server.server_port), encoding="ascii")
-server.serve_forever()
+if __name__ == "__main__":
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Portal)
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.minimum_version = ssl.TLSVersion.TLSv1_2
+    tls.load_cert_chain(root / "tls.pem", root / "tls-key.pem")
+    server.socket = tls.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
+    (root / "port").write_text(str(server.server_port), encoding="ascii")
+    server.serve_forever()

@@ -59,6 +59,13 @@ stage_check($report['started'] === 1 && $report['downloads'] === 0 && $report['a
     && str_contains(mp_if_where($report['attempts'][0]), MP_IF_AGENT_DETAILS['blocked']), 'furthest agent stage and reason survive a delayed exchange row');
 $report = mp_if_summarize([$exchange], [], true);
 stage_check($report['attempts'][0]['result'] === 'Failed' && $report['attempts'][0]['detail'] === 'refused', 'exchange-only refusal appears in failed attempts');
+$failedExchange = $row('installer_stage', $parse(array_replace($body, ['stage'=>'enroll_exchange','status'=>'failed','detail'=>'refused','http_status'=>403])));
+$serverOk = $row('installer_enrollment_check', ['phase'=>'exchange','result'=>'ok']);
+$report = mp_if_summarize([$failedExchange,$serverOk], [], false);
+stage_check($report['attempts'][0]['stage'] === 'enroll_exchange' && $report['attempts'][0]['result'] === 'Stopped'
+    && $report['attempts'][0]['detail'] === '-' && $report['attempts'][0]['http'] === 0
+    && mp_if_summarize([$failedExchange,$serverOk], [], true)['attempts'] === [],
+    'later server acceptance supersedes an earlier failed agent exchange when the completion report was lost');
 $complete = $body; unset($complete['detail']); $complete = array_replace($complete,['stage'=>'complete','status'=>'completed']);
 $report = mp_if_summarize([$row('installer_stage', $parse($complete)), $pending], [], false);
 stage_check($report['finished'] === 1 && $report['attempts'][0]['result'] === 'Installed', 'late stages cannot undo completion');

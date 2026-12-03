@@ -23,7 +23,7 @@ $body = PHP_SAPI === 'cli' && isset($GLOBALS['__MP_CLI_INPUT'])
 $input = mp_et_exchange_input($secret, is_string($body) ? $body : '', $matchedRow);
 if (isset($input['error'])) json_err($input['error'], $input['status']);
 define('MP_ENROLL_EXCHANGE_INPUT', $input);
-if ($matchedRow !== null) {
+if ($matchedRow !== null && bearer_token() === null) {
     mp_if_exchange_after_response($matchedRow, mp_et_attempt($secret, (int)$matchedRow['id'], (string)($input['agent_uid'] ?? '')));
 }
 

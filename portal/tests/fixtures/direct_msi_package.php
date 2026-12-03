@@ -10,11 +10,12 @@ function s5_fixture_portal(string $root): void
         if (!is_dir($root.'/'.$dir) && !mkdir($root.'/'.$dir, 0700, true)) throw new RuntimeException('Fixture directory unavailable');
     }
     foreach (['public/download.php','public/deploy.php','lib/installer_delivery.php','lib/installer_funnel.php',
-        'lib/windows_package.php','lib/setup_link_page.php','lib/asset_version.php','lib/agent_modules.php','lib/desktop_hold.php',
+        'lib/windows_package.php','lib/setup_link_page.php','lib/asset_version.php','lib/agent_modules.php','lib/desktop_hold.php','lib/desktop_contract.php',
         'lib/customer_portal.php','lib/enrollment_evidence.php','lib/computer_setup.php','lib/linux_installer.php',
         'resources/views/setup_not_showing.php'] as $file) {
         if (!copy($source.'/'.$file,$root.'/'.$file)) throw new RuntimeException('Fixture source unavailable');
     }
+    if (!copy($source.'/lib/desktop_transient.php', $root.'/lib/real-desktop-transient.php')) throw new RuntimeException('Missing real slot-directory helper');
     // Normalize the historical template on both sides. The .cmd renderers retain the checkout's own bytes.
     $deploy = $root.'/public/deploy.php';
     file_put_contents($deploy, str_replace("\r\n","\n",file_get_contents($deploy)));
@@ -33,5 +34,6 @@ if (realpath($argv[0]) === __FILE__) {
     require $argv[1].'/lib/bootstrap.php';
     require $argv[1].'/lib/installer_delivery.php';
     $secret = cfg('app_secret');
-    echo json_encode(['share'=>id_make_share_token(id_derive_subkey($secret),71),'instruction'=>mp_et_make($secret,71)], JSON_THROW_ON_ERROR);
+    echo json_encode(['share'=>id_make_share_token(id_derive_subkey($secret),71),'instruction'=>mp_et_make($secret,71),
+        'fixture_key'=>s5_row(71)['key_value']], JSON_THROW_ON_ERROR);
 }

@@ -11,6 +11,29 @@ $newKey = static function (int $client, ?int $id = null) use ($addKey, $p): int 
     $addKey->execute([$id, $client, bin2hex(random_bytes(32))]);
     return $id ?? (int)$p->lastInsertId();
 };
+// run_page finishes the real endpoint's shutdown callbacks before returning to the row count.
+mp_test_execute_sql_file($p, mp_test_migration('2026-12-02_enroll_refusals.sql'));
+copy(__DIR__.'/../public/api/enroll_exchange.php', $root.'/public/api/enroll_exchange.php');
+$installKey = $newKey(10);
+$exchange = static function (?string $bearer) use ($root,$installKey,$uuid,$config): array {
+    $request = base64_encode(json_encode(['method'=>'POST','auth'=>$bearer], JSON_THROW_ON_ERROR));
+    $process = proc_open([PHP_BINARY,__DIR__.'/run_page.php',$root.'/public/api/enroll_exchange.php',$request],
+        [0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']], $pipes);
+    fwrite($pipes[0], json_encode(['agent_uid'=>$uuid(8123),'hostname'=>'Funnel fixture','os_name'=>'Windows','os_version'=>'10','agent_version'=>'1.29.0',
+        'enroll_stop'=>1,'enroll_token'=>mp_et_make($config['app_secret'],$installKey)], JSON_THROW_ON_ERROR));
+    fclose($pipes[0]);
+    $wire = stream_get_contents($pipes[1]); fclose($pipes[1]);
+    $err = stream_get_contents($pipes[2]); fclose($pipes[2]);
+    cp_check(proc_close($process) === 0 && $err === '', 'fixture exchange completed without errors');
+    return json_decode($wire, true, flags: JSON_THROW_ON_ERROR);
+};
+$rows = static fn(): int => (int)$p->query("SELECT COUNT(*) FROM audit_log WHERE action='installer_enrollment_check' AND detail LIKE '% phase=exchange %'")->fetchColumn();
+$firstInstall = $exchange(null);
+cp_check(!empty($firstInstall['token']) && $rows() === 1, 'first install writes one exchange funnel row');
+$rotated = $exchange($firstInstall['token']);
+cp_check(!empty($rotated['token']) && $rotated['token'] !== $firstInstall['token'] && $rows() === 1, 'successful Bearer rotation adds no install attempt');
+$p->prepare('UPDATE enrollment_keys SET is_active=0 WHERE id=?')->execute([$installKey]);
+cp_check($exchange($rotated['token'])['ok'] === false && $rows() === 1, 'refused Bearer rotation adds no install attempt');
 // These two real row ids share the prefix 8d3174 under the existing synthetic fixture secret.
 $one = $newKey(10, 1705); $another = $newKey(11, 1858); $otherTenant = $newKey(20);
 $attemptFor = static fn(int $kid, int $device) => ['src'=>'agent','kid'=>$kid,

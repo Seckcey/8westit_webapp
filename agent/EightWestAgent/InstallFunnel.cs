@@ -6,7 +6,7 @@ using System.Threading.Tasks;
 
 namespace EightWest.Agent
 {
-    // One instruction, with ordered best-effort work on the thread pool. Only the background
+    // One instruction, with ordered best-effort sends on dedicated threads. Only the background
     // callbacks touch the registry and network. Claim before sending, including on a refused POST.
     internal sealed class InstallFunnel
     {
@@ -54,7 +54,7 @@ namespace EightWest.Agent
         {
             if (token == null || (queued & bit) != 0) return;
             queued |= bit;
-            try { pending = pending.ContinueWith(_ => { try { work(); } catch { } }, TaskScheduler.Default); }
+            try { pending = pending.ContinueWith(_ => { try { work(); } catch { } }, System.Threading.CancellationToken.None, TaskContinuationOptions.LongRunning, TaskScheduler.Default); }
             catch { /* Optional telemetry cannot affect the service. */ }
         }
         private static int Milliseconds(long ms) => (int)Math.Max(0, Math.Min(86400000L, ms));
