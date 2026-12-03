@@ -23,11 +23,12 @@ test('S5 core publication is checked before loading the package library on eithe
   assert.match(phpCode('portal/lib/enroll_exchange.php'), /tenant_resolve_by\('enrollment_key_id'/);
 });
 
-test('S5 row 24: authorization and six download slots precede core catalog and file I/O', () => {
+test('S5 row 24: the two per-link slots precede the six portal slots and verified streaming', () => {
   const code = phpCode('portal/public/download.php');
-  const steps = ['id_verify_share_token(', 'id_row_is_valid(', 'mp_cp_enrollment_guard(', 'mp_agent_module_slot(',
-    "header('Retry-After: 120')", 'register_shutdown_function($release)', '/windows_package.php',
-    'mp_wp2_load(', 'mp_wp2_open_core(', "['handle']", 'fpassthru($handle)'];
+  const steps = ['id_verify_share_token(', 'id_row_is_valid(', 'mp_cp_enrollment_guard(',
+    'register_shutdown_function($release)', 'mp_agent_module_slot(', 'mp_agent_module_slot(',
+    "header('Retry-After: 120')", '/windows_package.php', 'mp_wp2_load(', 'mp_wp2_open_core(',
+    "['handle']", 'set_time_limit(0)', 'ob_end_clean()', 'connection_aborted()', 'fread($handle', 'flush()'];
   let previous = -1;
   for (const step of steps) {
     const position = code.indexOf(step, previous + 1);
@@ -35,16 +36,18 @@ test('S5 row 24: authorization and six download slots precede core catalog and f
     previous = position;
   }
   assert.match(code, /mp_agent_module_slot\([^;]*,\s*6\)/);
+  assert.match(code, /mp_agent_module_slot\([^;]*\$rowId[^;]*,\s*2\)/);
   assert.match(code, /http_response_code\(429\)/);
   assert.match(code, /fclose\(\$handle\)/);
-  assert.match(code, /fclose\(\$slot\[1\]\)/);
+  assert.match(code, /fclose\(\$linkSlot\[1\]\)/);
+  assert.match(code, /fclose\(\$portalSlot\[1\]\)/);
 });
 
 test('S5 row 13: the exchange has only fixed refusal output and never emits a key or input', () => {
   const code = phpCode(exchange);
   assert.doesNotMatch(code, /\b(?:echo|print|printf|print_r|var_dump|json_out|error_log|audit)\b/i);
   for (const [,args] of code.matchAll(/\bjson_err\s*\(([^;]*)\);/g)) {
-    assert.match(args, /^(?:'(?:Invalid enrollment (?:key|token)|Enrollment unavailable|POST required)'(?:,\s*\d+)?|\$input\['error'\],\s*\$input\['status'\])$/);
+    assert.match(args, /^(?:'(?:Enrollment unavailable|POST required)'(?:,\s*\d+)?|\$input\['error'\],\s*\$input\['status'\])$/);
   }
   assert.match(code, /mp_et_exchange_input\(/);
   assert.doesNotMatch(code, /\$_(?:GET|POST|REQUEST|COOKIE)|->(?:prepare|query|exec)\(|mp_cp_enrollment_guard\(/);
@@ -86,10 +89,6 @@ test('S5 row 21: only the exchange endpoint defines the enrollment input constan
     definitions.push(...matches.map(() => rel));
   }
   assert.deepEqual(definitions, [exchange]);
-  // The public adapter may delegate only once the canonical endpoint consumes the closed input.
-  if (!/\$in\s*=\s*defined\('MP_ENROLL_EXCHANGE_INPUT'\)\s*\?\s*MP_ENROLL_EXCHANGE_INPUT\s*:\s*read_json_body\(\)/.test(phpCode('portal/public/api/enroll.php'))) {
-    const adapter = phpCode(exchange);
-    assert.doesNotMatch(adapter, /\b(?:require|include)(?:_once)?\b[^;]*['"][^'"]*\/enroll\.php['"]/i);
-    assert.match(adapter, /json_err\('Invalid enrollment key',\s*400\);\s*$/);
-  }
+  assert.match(phpCode('portal/public/api/enroll.php'), /\$in = defined\('MP_ENROLL_EXCHANGE_INPUT'\) \? MP_ENROLL_EXCHANGE_INPUT : read_json_body\(\);/);
+  assert.match(phpCode(exchange), /define\('MP_ENROLL_EXCHANGE_INPUT', \$input\);[\s\S]*require __DIR__\.'\/enroll\.php';\s*$/);
 });

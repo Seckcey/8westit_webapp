@@ -35,7 +35,7 @@ try {
     json_err('Enrollment unavailable', 503);
 }
 
-$in = read_json_body();
+$in = defined('MP_ENROLL_EXCHANGE_INPUT') ? MP_ENROLL_EXCHANGE_INPUT : read_json_body();
 $key      = trim((string)($in['enrollment_key'] ?? ''));
 $uid      = trim((string)($in['agent_uid'] ?? ''));
 $hostname = mb_substr(trim((string)($in['hostname'] ?? '')), 0, 128);

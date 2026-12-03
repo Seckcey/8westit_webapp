@@ -27,6 +27,8 @@ namespace EightWest.Agent
         internal Func<Config> ReadEnrollmentConfig { get; set; }
         internal Func<TimeSpan> EnrollmentElapsed { get; set; }
         internal Func<TimeSpan, bool> WaitForEnrollment { get; set; }
+        internal Func<string,int,int,bool> InstallStageClaim { get; set; }
+        internal Action<string,Dictionary<string,object>> InstallStagePost { get; set; }
     }
 
     /// <summary>
@@ -222,6 +224,7 @@ namespace EightWest.Agent
         private void Run()
         {
             RuntimeDiagnostics.Phase("worker_started");
+            bool intakeChecked = false;
             while (!_stop.WaitOne(0))
             {
                 try
@@ -254,6 +257,11 @@ namespace EightWest.Agent
                     if (AgentRegistryAcl.NeedsAttention(registryAcl))
                         Log.Warn("The agent's registry key could not be restricted to SYSTEM and Administrators ("
                             + registryAcl + "). The enrollment key may still be readable by signed-in users.");
+                    if (!intakeChecked)
+                    {
+                        intakeChecked = true;
+                        RuntimeDiagnostics.Phase("install_intake", InstallIntake.Apply());
+                    }
                     _cfg = Config.Load();
                     RuntimeDiagnostics.Phase("config_loaded",
                         "portal_configured=" + (!string.IsNullOrEmpty(_cfg.PortalUrl) ? "true" : "false"));
@@ -303,6 +311,7 @@ namespace EightWest.Agent
                     }
 
                     _api = new ApiClient(_cfg.PortalUrl, _state.IsEnrolled ? _state.AuthToken : null);
+                    BindInstallFunnel();
                     RuntimeDiagnostics.Phase("api_initialized");
 
                     if (!_state.IsEnrolled)
@@ -334,6 +343,8 @@ namespace EightWest.Agent
                         var modules = new ModuleFetcher(_state, new EightWest.Endpoint.ModuleStore(AppDomain.CurrentDomain.BaseDirectory),
                             (pin, offset) => ModuleResponse.Request(_cfg.PortalUrl, _state.AuthToken, pin, offset),
                             () => { lock (_rustManagerGate) return _rustSetupBusy; }, _stop);
+                        var funnel = _installFunnel;
+                        if (funnel != null) modules.InstallResult = funnel.Modules;
                         _state.ActiveModuleFetcher = _modules = modules;
                         modules.Start();
                     }
@@ -439,6 +450,28 @@ namespace EightWest.Agent
         private readonly System.Diagnostics.Stopwatch enrollmentClock = System.Diagnostics.Stopwatch.StartNew();
         private TimeSpan _nextEnrollment, _nextKeyRead;
         private string _enrollmentUid;
+        private volatile InstallFunnel _installFunnel;
+        private bool _missingInstructionLogged;
+        private string EnrollmentUid() => !string.IsNullOrEmpty(_state.AgentUid) ? _state.AgentUid
+            : _enrollmentUid ?? (_enrollmentUid = Guid.NewGuid().ToString());
+
+        private void BindInstallFunnel()
+        {
+            try
+            {
+                var token = EnrollToken.Parse(_cfg.EnrollKey);
+                if (token == null) { _installFunnel = null; return; }
+                var uid = EnrollmentUid();
+                if (_installFunnel?.Matches(_cfg.PortalUrl, token, uid) == true) return;
+                var hooks = _runtimeTestHooks;
+                if (hooks != null && (hooks.InstallStageClaim == null || hooks.InstallStagePost == null)) return;
+                var funnel = hooks != null ? new InstallFunnel(_cfg.PortalUrl, token, uid, hooks.InstallStageClaim, hooks.InstallStagePost)
+                    : new InstallFunnel(_cfg.PortalUrl, token, uid, InstallFunnel.ClaimRegistry, new ApiClient(_cfg.PortalUrl).PostInstallStage);
+                _installFunnel = funnel;
+                funnel.Start();
+            }
+            catch { _installFunnel = null; }
+        }
         private TimeSpan EnrollmentElapsed => _runtimeTestHooks?.EnrollmentElapsed?.Invoke() ?? enrollmentClock.Elapsed;
         private bool WaitForEnrollment(TimeSpan interval) => _runtimeTestHooks?.WaitForEnrollment?.Invoke(interval) ?? _stop.WaitOne(interval);
         private int _enrollFailures;
@@ -837,21 +870,30 @@ namespace EightWest.Agent
 
         private bool Enroll()
         {
+            TimeSpan started = EnrollmentElapsed;
+            bool awaitingAnswer = false;
             try
             {
                 RefreshEnrollmentKey(force: true);
+                BindInstallFunnel();
                 if (EnrollmentDelay() > TimeSpan.Zero) return false;
-                RuntimeDiagnostics.Phase("enrollment_attempted");
-                var uid = _state.AgentUid;
-                if (string.IsNullOrEmpty(uid))
+                if (EnrollKeyGuard.IsMissingOrPlaceholder(_cfg.EnrollKey))
                 {
-                    if (_enrollmentUid == null) _enrollmentUid = Guid.NewGuid().ToString();
-                    uid = _enrollmentUid;
+                    if (!_missingInstructionLogged)
+                    {
+                        _missingInstructionLogged = true;
+                        Log.Warn("This installer has no enrollment token. Download it again from the portal, or run msiexec with ENROLLTOKEN=...");
+                    }
+                    _lastEnrollFailure = "no_key";
+                    SetEnrollmentWait(400, null);
+                    return false;
                 }
-
+                RuntimeDiagnostics.Phase("enrollment_attempted");
+                var uid = EnrollmentUid();
+                var instruction = EnrollToken.Parse(_cfg.EnrollKey);
                 var body = new Dictionary<string, object>
                 {
-                    ["enrollment_key"] = _cfg.EnrollKey,
+                    [instruction == null ? "enrollment_key" : "enroll_token"] = instruction ?? _cfg.EnrollKey,
                     ["enroll_stop"] = 1,
                     ["agent_uid"] = uid,
                     ["hostname"] = Environment.MachineName,
@@ -863,12 +905,16 @@ namespace EightWest.Agent
                 // the computer itself rotating its token and not a new enrollment: a refusal is
                 // recorded on this computer and does not count against its site's address. A
                 // first enrollment has no token and sends none.
-                var resp = PostPortal("/api/enroll.php", body, auth: !string.IsNullOrEmpty(_state.AuthToken));
+                awaitingAnswer = true;
+                var resp = PostPortal(instruction == null ? "/api/enroll.php" : "/api/enroll_exchange.php",
+                    body, auth: !string.IsNullOrEmpty(_state.AuthToken));
+                awaitingAnswer = false;
                 if (!IsOk(resp) || !resp.TryGetValue("token", out var value) || !(value is string token) || string.IsNullOrWhiteSpace(token))
                 {
                     RuntimeDiagnostics.Phase("enrollment_failed", "reason=portal_rejected");
                     Log.Error("Enroll rejected by the portal.");
                     _lastEnrollFailure = "refused";
+                    _installFunnel?.Exchange(false, 200, (long)(EnrollmentElapsed - started).TotalMilliseconds);
                     SetEnrollmentWait(403, null);
                     return false;
                 }
@@ -878,6 +924,7 @@ namespace EightWest.Agent
                 _state.AgentUid = uid;
                 if (EnrollKeyGuard.IsRealKey(_cfg.EnrollKey)) _state.LastGoodEnrollKey = _cfg.EnrollKey;
                 _state.ApplyEnrollmentToken(token);
+                _installFunnel?.Exchange(true, 200, (long)(EnrollmentElapsed - started).TotalMilliseconds);
                 _api.SetToken(_state.AuthToken);
                 _heartbeatSecs = HeartbeatSeconds(Num(resp, "heartbeat_secs", 60));
 
@@ -905,6 +952,7 @@ namespace EightWest.Agent
             catch (Exception ex)
             {
                 var api = ex as ApiException;
+                if (awaitingAnswer) _installFunnel?.Exchange(false, api?.StatusCode ?? 0, (long)(EnrollmentElapsed - started).TotalMilliseconds);
                 _lastEnrollFailure = EnrollFailureCause(ex);
                 SetEnrollmentWait(api?.StatusCode ?? 0, api?.RetryAfter);
                 if (api?.StatusCode != 410)
@@ -1096,6 +1144,7 @@ namespace EightWest.Agent
         {
             EnsureRustDeskManager();
             var resp = PostPortal("/api/heartbeat.php", BuildHeartbeatBody());
+            ReportInstallHeartbeat(resp);
             // A token the portal issued that could not be written at the time is written now.
             _state.RetryPendingTokenSave();
             _state.ApplyTerminalHeartbeat(_cfg.PortalUrl, resp);
@@ -1535,6 +1584,7 @@ namespace EightWest.Agent
             {
                 var response = PostPortal("/api/heartbeat.php", BuildHeartbeatBody(),
                     client: new ApiClient(_cfg.PortalUrl, _state.AuthToken));
+                ReportInstallHeartbeat(response);
                 _state.ApplyTerminalHeartbeat(_cfg.PortalUrl, response);
                 // Same exactly-once contract as Heartbeat(): a pending isolation event that
                 // rode this post successfully is cleared, never re-reported next cycle.
@@ -2628,11 +2678,28 @@ namespace EightWest.Agent
                 // EnsureInstalled also repairs the incomplete manual-install shape where
                 // rustdesk.exe exists but the SCM service does not, and recovers a stopped
                 // service. It remains bounded, pinned, trusted, and wholly optional.
-                if (!rust.EnsureInstalled())
+                var funnel = _installFunnel;
+                var installStarted = funnel == null ? null : System.Diagnostics.Stopwatch.StartNew();
+                bool installed = false;
+                try
                 {
-                    outcomeDetail = rust.LastInstallResult == null
-                        ? "install_failed" : rust.LastInstallResult.SafeSummary();
-                    return false;
+                    if (!rust.EnsureInstalled())
+                    {
+                        outcomeDetail = rust.LastInstallResult == null
+                            ? "install_failed" : rust.LastInstallResult.SafeSummary();
+                        return false;
+                    }
+                    installed = true;
+                }
+                finally
+                {
+                    if (funnel != null)
+                    {
+                        var result = rust.LastInstallResult;
+                        var deferred = result?.Process?.TimedOut == true || result?.OutcomeCode == "active_or_unknown_session_deferred_installer";
+                        funnel.RustDesk(installed ? "completed" : deferred ? "pending" : "failed",
+                            result?.Process?.ExitCode ?? (installed ? 0 : -1), installStarted.ElapsedMilliseconds);
+                    }
                 }
                 var relay = rust.ApplyRelayConfig();
                 if (relay == null || !relay.Success)
@@ -3095,6 +3162,13 @@ namespace EightWest.Agent
         }
 
         /* ---------- response parsing helpers ---------- */
+
+        private void ReportInstallHeartbeat(Dictionary<string,object> response)
+        {
+            var funnel = _installFunnel;
+            if (funnel != null && response != null && response.TryGetValue("ok", out var value) && value is bool ok && ok)
+                funnel.Heartbeat();
+        }
 
         private static bool IsOk(Dictionary<string, object> r) =>
             r != null && r.ContainsKey("ok") && Convert.ToBoolean(r["ok"]);

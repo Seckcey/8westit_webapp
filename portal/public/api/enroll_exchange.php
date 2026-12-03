@@ -27,6 +27,4 @@ if ($matchedRow !== null) {
     mp_if_exchange_after_response($matchedRow, mp_et_attempt($secret, (int)$matchedRow['id'], (string)($input['agent_uid'] ?? '')));
 }
 
-// Round B replaces this refusal with the include when enroll.php consumes the closed constant.
-// The current reader opens php://input again, including any fields discarded above.
-json_err('Invalid enrollment key', 400);
+require __DIR__.'/enroll.php';

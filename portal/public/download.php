@@ -90,22 +90,29 @@ if ($hasCore || $deliveryCfg['mode'] === 'immutable') {
     if ($hasCore && !array_key_exists('f', $_GET)) {
         require_once __DIR__ . '/../lib/agent_modules.php';
         require_once __DIR__ . '/../lib/desktop_hold.php';
+        $linkSlot = $portalSlot = $handle = null;
+        $release = static function () use (&$linkSlot, &$portalSlot, &$handle): void {
+            if (is_resource($handle)) fclose($handle);
+            if (is_resource($portalSlot[1] ?? null)) fclose($portalSlot[1]);
+            if (is_resource($linkSlot[1] ?? null)) {
+                // desktop_hold_lock rechecks the inode after locking. Remove a per-link marker while we still own it.
+                @unlink($linkSlot[0]);
+                fclose($linkSlot[1]);
+            }
+        };
+        register_shutdown_function($release);
         try {
-            $slot = mp_agent_module_slot(desktop_transient_directory() . '/installer-core-slot', 6);
+            $directory = desktop_transient_directory();
+            $linkSlot = mp_agent_module_slot($directory . '/installer-core-link-' . $rowId, 2);
+            if ($linkSlot !== null) $portalSlot = mp_agent_module_slot($directory . '/installer-core-slot', 6);
         } catch (Throwable) { $genericFail(); }
-        if ($slot === null) {
+        if ($portalSlot === null) {
+            $release();
             foreach (id_no_store_headers() as $h) { header($h); }
             http_response_code(429);
             header('Retry-After: 120');
             exit;
         }
-        $handle = null;
-        $release = static function () use ($slot, &$handle): void {
-            if (is_resource($handle)) fclose($handle);
-            if (is_resource($slot[1])) fclose($slot[1]);
-        };
-        // PHP can terminate during output on a client disconnect, before control returns from fpassthru.
-        register_shutdown_function($release);
         try {
             require_once __DIR__ . '/../lib/windows_package.php';
             $catalog = mp_wp2_load(APP_ROOT, $deliverySettings);
@@ -115,12 +122,22 @@ if ($hasCore || $deliveryCfg['mode'] === 'immutable') {
             if ($fname === null) { $genericFail(); }
         } catch (Throwable) { $genericFail(); }
         $auditDownload(null, 'core');
+        set_time_limit(0);
+        ignore_user_abort(false);
+        ini_set('zlib.output_compression', '0');
+        while (ob_get_level() > 0 && ob_end_clean()) {}
         foreach (id_no_store_headers() as $h) { header($h); }
         header('Content-Type: application/octet-stream');
         header('Content-Disposition: attachment; filename="' . $fname . '"');
         header('Content-Length: ' . $core['bytes']);
-        ignore_user_abort(false);
-        fpassthru($handle);
+        $remaining = $core['bytes'];
+        while ($remaining > 0 && !connection_aborted()) {
+            $chunk = fread($handle, min(65536, $remaining));
+            if ($chunk === false || $chunk === '') break;
+            echo $chunk;
+            flush();
+            $remaining -= strlen($chunk);
+        }
         $release();
         exit;
     }

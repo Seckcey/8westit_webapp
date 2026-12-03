@@ -27,6 +27,19 @@ namespace EightWest.Agent
         public Dictionary<string, object> Post(string path, object body, bool auth = true)
             => Send("POST", path, body, auth);
 
+        internal void PostInstallStage(string token, Dictionary<string,object> body)
+        {
+            var request = CreateRequest("POST", "/installer_stage.php", false, 5000, true);
+            request.ConnectionGroupName = "MilepostInstallFunnel";
+            request.Headers["Authorization"] = "Milepost-Enroll-Token " + token;
+            using (var deadline = new System.Threading.Timer(_ => AbortQuiet(request), null, 5000, System.Threading.Timeout.Infinite))
+            {
+                WriteJson(request, body, null, null);
+                try { using (request.GetResponse()) { } }
+                catch (WebException ex) { ex.Response?.Close(); }
+            }
+        }
+
         /// <summary>
         /// Dedicated bounded POST used by the SNMP interface snapshot path. The generic API
         /// methods intentionally retain their existing fixed-timeout behavior. Here the complete
@@ -99,21 +112,7 @@ namespace EightWest.Agent
             Func<int> remainingMilliseconds = null)
         {
             RequireBudget(cancelled, remainingMilliseconds);
-            if (body != null)
-            {
-                req.ContentType = "application/json";
-                var serialized = _json.Serialize(body);
-                RequireBudget(cancelled, remainingMilliseconds);
-                var data = Encoding.UTF8.GetBytes(serialized);
-                RequireBudget(cancelled, remainingMilliseconds);
-                req.ContentLength = data.Length;
-                using (var s = req.GetRequestStream())
-                {
-                    RequireBudget(cancelled, remainingMilliseconds);
-                    s.Write(data, 0, data.Length);
-                    RequireBudget(cancelled, remainingMilliseconds);
-                }
-            }
+            if (body != null) WriteJson(req, body, cancelled, remainingMilliseconds);
 
             try
             {
@@ -239,6 +238,22 @@ namespace EightWest.Agent
         private static void AbortQuiet(HttpWebRequest request)
         {
             try { request?.Abort(); } catch { }
+        }
+
+        private void WriteJson(HttpWebRequest req, object body, Func<bool> cancelled, Func<int> remainingMilliseconds)
+        {
+            req.ContentType = "application/json";
+            var serialized = _json.Serialize(body);
+            RequireBudget(cancelled, remainingMilliseconds);
+            var data = Encoding.UTF8.GetBytes(serialized);
+            RequireBudget(cancelled, remainingMilliseconds);
+            req.ContentLength = data.Length;
+            using (var stream = req.GetRequestStream())
+            {
+                RequireBudget(cancelled, remainingMilliseconds);
+                stream.Write(data, 0, data.Length);
+                RequireBudget(cancelled, remainingMilliseconds);
+            }
         }
 
         private Dictionary<string, object> Parse(string s)

@@ -7,20 +7,40 @@ function s5_publication(): string { return $_SERVER['HTTP_X_TEST_PUBLICATION'] ?
 function s5_event(string $event): void {
     file_put_contents(APP_ROOT.'/events', json_encode($event, JSON_THROW_ON_ERROR)."\n", FILE_APPEND | LOCK_EX);
 }
+register_shutdown_function(static function (): void {
+    if (in_array(realpath(__DIR__.'/windows_package.php'), get_included_files(), true)) s5_event('package include');
+    foreach (headers_list() as $header) {
+        if (!preg_match('/^Content-Disposition: attachment; filename="Milepost-.*\.msi"$/i', $header)) continue;
+        // Run after production shutdown handlers, before PHP automatically closes this request's streams.
+        register_shutdown_function(static function (): void {
+            foreach (get_resources('stream') as $stream) {
+                $uri = stream_get_meta_data($stream)['uri'] ?? '';
+                if (basename($uri) === 'agent-template-core.msi') { s5_event('core handle still open'); return; }
+            }
+            s5_event('core handle closed');
+        });
+    }
+});
 function cfg(string $key, mixed $default = null): mixed {
-    $delivery = ['mode'=>$_SERVER['HTTP_X_TEST_MODE'] ?? 'immutable', 'require_authenticode'=>true];
+    $delivery = ['mode'=>$_SERVER['HTTP_X_TEST_MODE'] ?? 'immutable', 'require_authenticode'=>true,
+        'expected_publisher'=>trim(file_get_contents(APP_ROOT.'/publisher')),
+        'allowed_thumbprints'=>[trim(file_get_contents(APP_ROOT.'/thumbprint'))]];
     if (s5_publication() !== 'absent') {
-        $delivery['core_catalog_sha256'] = s5_publication() === 'null-pin' ? null : str_repeat('a', 64);
+        $delivery['core_catalog_sha256'] = match (s5_publication()) {
+            'null-pin' => null, 'wrong-pin' => str_repeat('0', 64), default => trim(file_get_contents(APP_ROOT.'/core-pin')),
+        };
     }
     $config = ['base_url'=>'https://portal.example.test', 'app_secret'=>str_repeat('s5-test/', 8),
-        'installer_delivery'=>$delivery];
+        'installer_delivery'=>$delivery, 'mac_agent'=>['enabled'=>true],
+        'linux_agent'=>['enabled'=>true, 'package_version'=>'1.0.0', 'sha256_amd64'=>str_repeat('b',64), 'sha256_arm64'=>str_repeat('c',64)]];
     return $config[$key] ?? $default;
 }
 function s5_client(): string { return "A\"c\r\n/mé\\<Lab> ".str_repeat('Z', 45); }
 function s5_row(int $id): ?array {
-    if (!in_array($id, [71,72,73,74], true)) return null;
+    if (!in_array($id, [71,72,73,74,76], true)) return null;
     return ['id'=>$id, 'is_active'=>$id !== 73, 'expires_at'=>$id === 74 ? '2001-01-01 00:00:00' : null,
-        'client_id'=>10, 'client_name'=>s5_client(), 'label'=>$id === 72 ? 'Customer portal one-time link' : 'Deployment',
+        'client_id'=>10, 'client_name'=>s5_client(), 'key_value'=>hash('sha256', 'synthetic legacy credential'),
+        'label'=>$id === 72 ? 'Customer portal one-time link' : 'Deployment',
         'client_tenant_id'=>8, 'tenant_status'=>'active', 'bundle_rustdesk'=>1, 'use_count'=>0];
 }
 

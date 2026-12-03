@@ -203,7 +203,10 @@ if ($hasCore && $newReady) {
     $cmdUrl = $newUrl . '&f=cmd';
     try {
         require_once __DIR__ . '/../lib/windows_package.php';
-        if (mp_wp2_load(APP_ROOT, $deliverySettings) !== null) {
+        $catalog = mp_wp2_load(APP_ROOT, $deliverySettings);
+        if ($catalog !== null) {
+            $core = mp_wp2_open_core(APP_ROOT, $catalog);
+            fclose($core['handle']);
             $secret = (string)cfg('app_secret', '');
             $coreFilename = mp_et_filename($secret, $newKeyId, (string)$readyRow['client_name']);
             $enrollToken = mp_et_make($secret, $newKeyId);
@@ -384,7 +387,7 @@ layout_header('Add a computer', $user, true, $newReady, '', $statusChecking ? 's
         </div>
         <div class="setup-actions"><button type="button" class="btn-primary" data-copy="<?= $system === 'mac' ? 'mac-cmd' : 'linux-cmd' ?>">Copy install command</button></div>
         <?php endif; ?>
-<?php if ($hasCore && $coreFilename === null): ?>
+<?php if ($system === 'windows' && $hasCore && $coreFilename === null): ?>
         <p class="setup-quiet" role="status"><?= e('The MSI download is unavailable. You can still use the .cmd installer.') ?></p>
 <?php endif; ?>
 
