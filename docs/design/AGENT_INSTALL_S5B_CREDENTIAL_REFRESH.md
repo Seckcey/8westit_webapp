@@ -72,7 +72,8 @@ record yet (section 5.3). No new endpoint, no new header, nothing in a URL.
 ## 4. Migration (additive; the portal works before and after)
 
 `portal/db/migrations/2026-12-03_agent_enroll_credential.sql`, and the same columns in
-`portal/db/schema.sql`:
+`portal/db/schema.sql` (**section 12.5 adds a sixth column, `enroll_cred_auth_hash`; the five below
+are the record of round A**):
 
 ```sql
 -- up
@@ -457,3 +458,83 @@ time: no offer and no audit; record exactly at the cutoff: none; one second earl
 the old secret after the cutoff is not offered after the change (the leak case, end to end);
 report states with and without a cutoff. H: the answer with a code carries the no-store headers
 and an answer without one carries exactly the headers it had.
+
+### 12.5 Ruling on F2 after round A2: a record belongs to one sign-in (Fable lead, 2026-12-02)
+
+**The finding is real.** `enroll.php` writes the new sign-in at line 241 inside the transaction that
+commits at line 279. The record is written afterwards (lines 292 to 298) and a failure is swallowed.
+When that write fails, the computer has a new sign-in and the record of an earlier one, with the
+earlier time. `script_run_reset_token` (`lib/script_run_controls.php:416`) also replaces a sign-in
+and writes no record. So two sentences above are wrong and are withdrawn:
+
+- 12.2: "`enroll_cred_at` is set by the portal on every accepted enrollment". It is set on every
+  accepted enrollment **whose record write succeeds**.
+- Row 8 and section 9: "the fingerprint then does not match and nothing is offered". That holds
+  only when the re-enrollment used another credential. A rotation, and a take-over with a code for
+  the same link, present the same code, so the old fingerprint still matches.
+
+What it allowed: a computer taken over during an exposure, whose record write failed, kept a
+record time from before the exposure. The report listed it as `needs refresh`, not `refresh held`,
+and it would have been handed the new code as soon as a usable cutoff covered that old time.
+
+**Ruling: the record names the sign-in it was written for, and counts only for that sign-in.**
+
+- One more column in the same migration (six in all, still additive, still nothing applied
+  anywhere but the lab): `enroll_cred_auth_hash CHAR(64) CHARACTER SET ascii NULL`, after
+  `enroll_cred_fp` in the `ALTER`, the manual down and `schema.sql`.
+- `mp_ec_record` sets it to the `$tokenHash` it already receives and already requires in its
+  `WHERE`. Its signature and the two `enroll.php` edits do not change. **Enrollment does not change
+  and gains no way to fail.**
+- A record is **bound** when `enroll_cred_auth_hash` equals the row's `auth_token_hash`. A record
+  that is not bound is treated exactly like no record:
+  - `mp_ec_state`: `off` (either `enroll_cred_kind` or `enroll_cred_auth_hash` is absent from the
+    row, or the presented value is malformed); then `unrecorded` (kind is NULL, **or the record is
+    not bound**; compared with `hash_equals`, and a row without a string `auth_token_hash` is not
+    bound); then `other`, `current`, `stale` as before.
+  - So an unbound record gets no offer and gets `rotate_token`, like a computer that has never
+    been recorded. One ordinary rotation with a code that still verifies writes a bound record
+    with the time of that rotation. If the secret has already changed, the computer is in the
+    state section 9 already describes for `not recorded`.
+  - 12.1 step 5 also reads `auth_token_hash` and `enroll_cred_auth_hash` under the lock; step 6
+    decides on that locked row (a `stale` state now implies bound); step 7 adds
+    `AND enroll_cred_auth_hash = ?` with the bearer hash, so the claim is still safe by itself.
+  - Report: an unbound record is `not recorded`, checked before `key`. Neither hash is printed.
+- **Why this is enough.** A record bound to sign-in H is written only by the enrollment that
+  issued H, after that enrollment committed. So its `enroll_cred_at` is never earlier than the
+  moment H was issued. An offer needs the current sign-in to be the bound one and the record time
+  to be earlier than the cutoff; therefore the sign-in that receives a code was issued before the
+  cutoff. This holds for every writer of `auth_token_hash`, today's and any added later, without
+  any of them knowing about the record.
+- **Rejected.** Writing the record inside the enrollment transaction: it must tolerate the missing
+  columns before the migration, and an error swallowed inside a transaction is not safe (a deadlock
+  error rolls the whole transaction back while the code carries on); enrollment would start to
+  depend on optional storage. Using the time of the `enrollment_receipt` audit row: it makes audit
+  retention part of a security decision and does not cover a sign-in replaced without an enrollment.
+- **Cost, accepted.** A computer whose record write failed is not refreshed until it has rotated
+  once. A round-B agent is asked to on every check-in, so this heals by itself while the code
+  verifies. An agent without round B stays `not recorded` until it is updated; the report shows it
+  before a planned change.
+
+Tests this adds (M unless marked): the record write fails on a re-enrollment with the **same code**
+(once as a rotation with the bearer, once as a take-over without it) of a computer recorded before
+the cutoff; after the secret change its check-in with the right fingerprint gets no code, no audit
+row, an unchanged `enroll_cred_offered_at` and `rotate_token`, and the report says `not recorded`;
+a sign-in replaced directly, then a check-in **with the new sign-in**: the same; two connections:
+the record is bound to another sign-in while the offer waits on the computer; P: `mp_ec_state` for
+bound, unbound, NULL and absent; G: six columns, and the claim statement carries the binding.
+
+### 12.6 Smaller rulings after round A2
+
+- **No lock for a computer its own row already rules out.** Before 12.1 step 2, the authenticated
+  row also refuses when its `enroll_cred_at` is NULL or not earlier than the cutoff, and when its
+  `enroll_cred_offered_at` is inside the last hour by `$now`. These only refuse; the locked rows
+  and the claim still decide every offer. Reason: during a leak review every held computer would
+  otherwise lock its link and customer rows on every check-in, and those are the rows a real
+  enrollment for that customer needs.
+- **Report:** a computer whose link's customer is a reserved one is `link off`, not
+  `needs refresh`; the offer refuses it (12.1 step 6) and the report must not promise a refresh.
+- **Accepted as built:** the link's expiry is judged at the time of the request, so a link that
+  expires during a lock wait can still be told its code; `enroll.php` refuses that code. The
+  no-store headers are proven by the repository guard only, because the CLI harness shows no wire
+  headers. The new columns sit after `auth_token_hash` in `schema.sql` and at the end of a
+  migrated table; nothing reads `agents` by position.
