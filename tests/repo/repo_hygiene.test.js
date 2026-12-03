@@ -222,7 +222,28 @@ function isText(rel) {
   return TEXT_EXT.has(ext) || !ext;
 }
 
+// Only the four supplied public certificates, with their exact contents, may use these paths.
+const signerFixtures = new Map(Object.entries({
+  'leaf-2026-11-15.pem': 'c8caff72f1fc14aff40e30a31f22c746e11a326e60702ab347e487eef3d5a7ee',
+  'intermediate-eoc-ca-03.pem': 'c54a2d79d8fbeb3d45363c479777cae364118eeb4e680e73663ac38b9abb6e0c',
+  'intermediate-pca-2021.pem': '73841bf1d081f69b12b59c772ecb71d8ef0a9d7cd57225bac990514b9a432e19',
+  'root-2020.pem': '9749b1f206faf93d02255757d354d23abc56ac3310c2a3f3d8d146f4c45d2d97',
+}).map(([name, hash]) => ['agent/EightWestAgent.Tests/fixtures/signer/' + name, hash]));
+
+function exactSignerFixture(rel, body) {
+  return signerFixtures.get(rel) === createHash('sha256').update(body.replace(/\r\n/g, '\n')).digest('hex');
+}
+
+test('only the supplied public signer fixtures get a PEM exception', () => {
+  for (const rel of signerFixtures.keys()) {
+    const body = fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
+    assert.deepEqual(prohibitedArtifactReasons(rel), []);
+    assert.ok(!exactSignerFixture(rel, body + 'extra') && !exactSignerFixture(rel + '.pem', body));
+  }
+});
+
 function prohibitedArtifactReasons(rel) {
+  if (signerFixtures.has(rel) && exactSignerFixture(rel, fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8'))) return [];
   if (NAME_ALLOWLIST.some((re) => re.test(rel))) return [];
   const lower = rel.toLowerCase();
   const ext = path.extname(lower);

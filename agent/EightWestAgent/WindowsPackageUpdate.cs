@@ -8,10 +8,10 @@ using System.Net;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
-using System.Security.Cryptography.X509Certificates;
 using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Web.Script.Serialization;
 
 namespace EightWest.Agent
@@ -40,6 +40,7 @@ namespace EightWest.Agent
         }
         private static bool Digest(string value) => Regex.IsMatch(value, "\\A[a-f0-9]{64}\\z");
         private static void Require(bool condition) { if (!condition) throw new InvalidDataException("package_verification"); }
+        private static void Require(bool condition, string reason) { if (!condition) throw new UpdateFailure(reason); }
         private static void Exact(Dictionary<string,object> value, params string[] keys)
             => Require(value != null && value.Count == keys.Length && keys.All(value.ContainsKey));
         internal static bool Core(Dictionary<string,object> directive) =>
@@ -99,7 +100,7 @@ namespace EightWest.Agent
                 Require(Text(p,"layout") == "core" && Text(p,"variant") == "core" && Text(directive,"variant") == "core"
                     && Digest(Text(p,"catalog_sha256")) && Digest(Text(directive,"sha256"))
                     && Regex.IsMatch(Text(p,"source_commit"), @"\A[a-f0-9]{40}\z")
-                    && Text(directive,"url") == Url(portal,p,"core") && Size(p,"bytes") < 30000000 && List(p,"payloads").Count == 0);
+                    && Text(directive,"url") == Url(portal,p,"core") && Size(p,"bytes") < 60000000 && List(p,"payloads").Count == 0);
                 var v = Object(p,"versions"); Exact(v,"agent","msi","companion");
                 foreach (var field in new[] { "agent", "companion" }) Require(Regex.IsMatch(Text(v,field), @"\A[0-9]+\.[0-9]+\.[0-9]+\z"));
                 Require(Text(v,"agent") == Text(directive,"target_version") && Text(v,"msi") == Text(v,"agent") + ".0"
@@ -131,51 +132,156 @@ namespace EightWest.Agent
             }
         }
 
-        /// <summary>All files are fetched and verified before msiexec can stop the old service.</summary>
-        public static string Prepare(Dictionary<string, object> directive, string portal, string bearer)
+        internal static string CacheRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "8WestIT", "InstallerCache");
+
+        internal static void CheckCache()
         {
-            Validate(directive,portal);
+            var root = new DirectoryInfo(CacheRoot);
+            CheckDirectory(root.Parent.Parent.FullName, true);
+            CheckDirectory(root.Parent.FullName, false);
+            CheckDirectory(root.FullName, false);
+        }
+
+        internal static string Prepare(Dictionary<string, object> directive, string portal, string bearer,
+            CancellationToken stop, Action<string> created)
+        {
+            Validate(directive, portal);
+            stop.ThrowIfCancellationRequested();
             var p = Object(directive,"package");
-            var programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
-            CheckDirectory(programData, true);
-            var vendor = Path.Combine(programData,"8WestIT");
-            var root = Path.Combine(vendor,"InstallerCache");
-            // Match the existing bootstrap's bounded legacy-vendor handling. Older installs can
-            // legitimately grant child creation here; reject takeover before protecting this one
-            // ancestor. Preserve Agent state/logs and never adopt a writable repair-source cache.
-            if (Directory.Exists(vendor)) {
-                CheckDirectory(vendor,true);
-                // Inspect BEFORE changing the parent DACL: Windows may propagate that change to
-                // existing unprotected children and hide a prior unsafe inherited grant. Revoking
-                // an ACE would not revoke a handle acquired while that repair cache was writable.
-                try {
-                    // Exists follows the target and can miss a broken reparse point. Inspect the
-                    // entry itself before changing its parent's inheritable security descriptor.
-                    var attributes = File.GetAttributes(root);
-                    Require((attributes & FileAttributes.Directory) != 0 && (attributes & FileAttributes.ReparsePoint) == 0);
-                    CheckDirectory(root,false);
-                } catch (FileNotFoundException) { }
-                catch (DirectoryNotFoundException) { }
-                Directory.SetAccessControl(vendor,NewAcl());
-            } else Directory.CreateDirectory(vendor,NewAcl());
-            CheckDirectory(vendor,false);
-            EnsureDirectory(root);
-            var directory = Path.Combine(root,"milepost-package-" + Text(p,"catalog_sha256") + "-" + Guid.NewGuid().ToString("N"));
-            if (Directory.Exists(directory) || File.Exists(directory)) throw new IOException("package_cache_collision");
-            Directory.CreateDirectory(directory, NewAcl()); CheckDirectory(directory,false);
-            // A failed attempt retains its confined files for diagnosis; never erase other installs'
-            // repair sources or retry an uncertain installer execution. Backoff remains with Updater.
-            var msi = Path.Combine(directory,"download.msi");
-            Download(Text(directive,"url"), bearer, msi, Size(p,"bytes"), Text(directive,"sha256"));
-            VerifySignature(msi,Object(directive,"authenticode"));
-            VerifySeal(msi,p);
-            foreach (Dictionary<string,object> a in List(p,"payloads"))
-                Download(Text(a,"url"), bearer, Path.Combine(directory,Text(a,"filename")),Size(a,"bytes"),Text(a,"sha256"));
-            CheckDirectory(programData,true); CheckDirectory(vendor,false); CheckDirectory(root,false); CheckDirectory(directory,false);
-            VerifyBytes(msi,Size(p,"bytes"),Text(directive,"sha256"));
-            VerifySignature(msi,Object(directive,"authenticode")); VerifySeal(msi,p);
-            foreach (Dictionary<string,object> a in List(p,"payloads")) VerifyBytes(Path.Combine(directory,Text(a,"filename")),Size(a,"bytes"),Text(a,"sha256"));
-            return msi; // directory remains the product's repair source
+            var root = CacheRoot;
+            PrepareCache(root);
+            var payloads = List(p, "payloads").Cast<Dictionary<string,object>>().ToArray();
+            var total = checked(Size(p, "bytes") + payloads.Sum(a => Size(a, "bytes")));
+            Require(new DriveInfo(Path.GetPathRoot(root)).AvailableFreeSpace >= checked(2 * total + 200L * 1024 * 1024),
+                "There is not enough disk space for the update.");
+            var directory = Path.Combine(root, "milepost-package-" + Text(p, "catalog_sha256") + "-" + Guid.NewGuid().ToString("N"));
+            if (Directory.Exists(directory) || File.Exists(directory)) throw new IOException("Package directory already exists.");
+            Directory.CreateDirectory(directory, NewAcl());
+            created(directory);
+            CheckDirectory(directory, false);
+            var msi = Path.Combine(directory, "download.msi");
+            using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop))
+            {
+                deadline.CancelAfter(TimeSpan.FromMinutes(45));
+                Download(Text(directive, "url"), bearer, msi, Size(p, "bytes"), Text(directive, "sha256"), deadline.Token);
+                VerifySignature(msi, Object(directive, "authenticode"));
+                VerifySeal(msi, p);
+                foreach (var a in payloads)
+                    Download(Text(a, "url"), bearer, Path.Combine(directory, Text(a, "filename")), Size(a, "bytes"), Text(a, "sha256"), deadline.Token);
+                deadline.Token.ThrowIfCancellationRequested();
+            }
+            return msi;
+        }
+
+        internal static void PrepareCache(string root, Action<string, bool> check = null, Action<string> protectParent = null,
+            Action<string> create = null)
+        {
+            check = check ?? CheckDirectory;
+            create = create ?? (path => Directory.CreateDirectory(path, NewAcl()));
+            var vendor = Directory.GetParent(root);
+            try
+            {
+                check(vendor.Parent.FullName, true);
+                if (!vendor.Exists) create(vendor.FullName);
+                check(vendor.FullName, true);
+                // Check the original entry before changing permissions on a legacy parent.
+                bool replace = false;
+                bool missing = false;
+                try
+                {
+                    using (var entry = ModuleImage.OpenEntry(root, true, 0x81, 1))
+                    {
+                        var attributes = ModuleImage.Inspect(entry).Attributes;
+                        if ((attributes & FileAttributes.Directory) == 0) throw new IOException();
+                        if ((attributes & FileAttributes.ReparsePoint) != 0) replace = true;
+                        else
+                        {
+                            try { check(root, false); }
+                            catch (UpdateFailure) { replace = true; }
+                            catch (UnauthorizedAccessException) { replace = true; }
+                        }
+                    }
+                }
+                catch (FileNotFoundException) { missing = true; }
+                catch (DirectoryNotFoundException) { missing = true; }
+                catch (UnauthorizedAccessException) { replace = true; }
+                catch (IOException ex) when (ex.InnerException is System.ComponentModel.Win32Exception native && native.NativeErrorCode == 5)
+                { replace = true; }
+
+                try { check(vendor.FullName, false); }
+                catch (UpdateFailure)
+                {
+                    (protectParent ?? ProtectVendor)(vendor.FullName);
+                    check(vendor.FullName, false);
+                }
+                if (replace) Directory.Move(root, root + ".untrusted-" + Guid.NewGuid().ToString("N"));
+                if (replace || missing) create(root);
+                check(root, false);
+                if (replace) Log.Info("The unprotected installer cache was moved aside and a protected cache was created.");
+            }
+            catch (Exception) { throw new UpdateFailure(UpdateFailure.Cache); }
+        }
+
+        private static void ProtectVendor(string path)
+        {
+            // SetSecurityInfo on a MAXIMUM_ALLOWED handle changes this directory only.
+            using (var parent = ModuleImage.OpenEntry(path, true, 0x02000000, 1))
+            {
+                Require(PackageCache.MayEnter(ModuleImage.Inspect(parent).Attributes), UpdateFailure.Cache);
+                var original = ModuleImage.ReadSecurity(parent);
+                var bytes = new byte[original.BinaryLength];
+                original.GetBinaryForm(bytes, 0);
+                var current = new DirectorySecurity();
+                current.SetSecurityDescriptorBinaryForm(bytes);
+                CheckDirectoryAccess(current, true);
+                var descriptor = new RawSecurityDescriptor(NewAcl().GetSecurityDescriptorBinaryForm(), 0);
+                var dacl = new byte[descriptor.DiscretionaryAcl.BinaryLength];
+                descriptor.DiscretionaryAcl.GetBinaryForm(dacl, 0);
+                const uint protectedDacl = 0x80000004;
+                Require(SetSecurityInfo(parent, 1, protectedDacl, IntPtr.Zero, IntPtr.Zero, dacl, IntPtr.Zero) == 0, UpdateFailure.Cache);
+            }
+        }
+
+        [DllImport("advapi32.dll")]
+        private static extern uint SetSecurityInfo(Microsoft.Win32.SafeHandles.SafeFileHandle handle, int type, uint information,
+            IntPtr owner, IntPtr group, byte[] dacl, IntPtr sacl);
+
+        internal static FileStream HoldFile(string path)
+        {
+            var handle = ModuleImage.OpenEntry(path, false, 0x80000000, 1);
+            try
+            {
+                var file = ModuleImage.Inspect(handle);
+                Require((file.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0 && file.Links == 1, UpdateFailure.Cache);
+                return new FileStream(handle, FileAccess.Read);
+            }
+            catch { handle.Dispose(); throw; }
+        }
+
+        internal static void WithVerifiedMedia(Dictionary<string, object> directive, string msi, Action launch)
+        {
+            PackageCache.RequireMediaPath(msi);
+            CheckCache();
+            CheckDirectory(Path.GetDirectoryName(msi), false);
+            var p = Object(directive, "package");
+            var files = new List<IDisposable>();
+            try
+            {
+                files.Add(ModuleImage.HoldDirectory(CacheRoot, true));
+                files.Add(ModuleImage.HoldDirectory(Path.GetDirectoryName(msi), true));
+                files.Add(HoldFile(msi));
+                VerifyBytes(msi, Size(p, "bytes"), Text(directive, "sha256"));
+                VerifySignature(msi, Object(directive, "authenticode"));
+                VerifySeal(msi, p);
+                foreach (Dictionary<string,object> a in List(p, "payloads"))
+                {
+                    var cab = Path.Combine(Path.GetDirectoryName(msi), Text(a, "filename"));
+                    files.Add(HoldFile(cab));
+                    VerifyBytes(cab, Size(a, "bytes"), Text(a, "sha256"));
+                }
+                launch();
+            }
+            finally { foreach (var file in files) file.Dispose(); }
         }
 
         private static DirectorySecurity NewAcl()
@@ -185,17 +291,17 @@ namespace EightWest.Agent
                 InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));
             return acl;
         }
-        private static void EnsureDirectory(string path)
+        internal static void CheckDirectory(string path, bool sharedParent)
         {
-            if (!Directory.Exists(path)) Directory.CreateDirectory(path,NewAcl());
-            CheckDirectory(path,false);
+            var d = new DirectoryInfo(path); Require(d.Exists && (d.Attributes & FileAttributes.ReparsePoint) == 0, UpdateFailure.Cache);
+            for (var ancestor=d.Parent; ancestor!=null; ancestor=ancestor.Parent) Require((ancestor.Attributes & FileAttributes.ReparsePoint) == 0, UpdateFailure.Cache);
+            CheckDirectoryAccess(d.GetAccessControl(), sharedParent);
         }
-        private static void CheckDirectory(string path, bool sharedParent)
+        internal static void CheckDirectoryAccess(DirectorySecurity acl, bool sharedParent)
         {
-            var d = new DirectoryInfo(path); Require(d.Exists && (d.Attributes & FileAttributes.ReparsePoint) == 0);
-            for (var ancestor=d.Parent; ancestor!=null; ancestor=ancestor.Parent) Require((ancestor.Attributes & FileAttributes.ReparsePoint) == 0);
-            var acl = d.GetAccessControl(); var owner = (SecurityIdentifier)acl.GetOwner(typeof(SecurityIdentifier));
-            Require(owner.Equals(SystemSid) || owner.Equals(AdminSid));
+            var owner = (SecurityIdentifier)acl.GetOwner(typeof(SecurityIdentifier));
+            Require(SystemSid.Equals(owner) || AdminSid.Equals(owner), UpdateFailure.Cache);
+            Require(new RawSecurityDescriptor(acl.GetSecurityDescriptorBinaryForm(), 0).DiscretionaryAcl != null, UpdateFailure.Cache);
             long mutation = (long)(FileSystemRights.Delete | FileSystemRights.DeleteSubdirectoriesAndFiles | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership) | 0x10000000;
             if (!sharedParent) mutation |= (long)FileSystemRights.Write | 0x40000000;
             foreach (FileSystemAccessRule rule in acl.GetAccessRules(true,true,typeof(SecurityIdentifier))) {
@@ -204,32 +310,48 @@ namespace EightWest.Agent
                 if (sid.Equals(SystemSid) || sid.Equals(AdminSid) || sid.Equals(CreatorSid)) continue;
                 bool applies = (rule.PropagationFlags & PropagationFlags.InheritOnly) == 0;
                 bool propagates = rule.InheritanceFlags != InheritanceFlags.None;
-                Require(!(applies || propagates) || ((long)rule.FileSystemRights & mutation) == 0);
+                Require(!(applies || propagates) || ((long)rule.FileSystemRights & mutation) == 0, UpdateFailure.Cache);
             }
         }
-        private static void Download(string url, string bearer, string path, long expectedSize, string digest)
+        private static void Download(string url, string bearer, string path, long expectedSize, string digest, CancellationToken stop)
         {
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
             var request = (HttpWebRequest)WebRequest.Create(url);
             request.Method="GET"; request.AllowAutoRedirect=false; request.Timeout=120000; request.ReadWriteTimeout=120000;
             request.UserAgent="EightWestAgent/" + Worker.Version;
             request.Headers["Authorization"]="Bearer " + bearer;
+            stop.ThrowIfCancellationRequested();
+            using (stop.Register(request.Abort))
             using (var response=(HttpWebResponse)request.GetResponse()) {
-                Require(response.StatusCode == HttpStatusCode.OK && (response.ContentLength < 0 || response.ContentLength == expectedSize));
+                Require(response.StatusCode == HttpStatusCode.OK, "The portal refused the package download.");
+                Require(response.ContentLength < 0 || response.ContentLength == expectedSize, UpdateFailure.Bytes);
                 using (var input=response.GetResponseStream())
-                using (var output=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None)) {
-                    Require(input!=null); var buffer=new byte[65536]; long total=0; int read;
-                    while ((read=input.Read(buffer,0,buffer.Length))>0) { total+=read; Require(total<=expectedSize); output.Write(buffer,0,read); }
-                    Require(total==expectedSize);
-                }
+                using (var output=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                    CopyDownload(input, output, expectedSize, stop);
             }
             VerifyBytes(path,expectedSize,digest);
         }
+
+        internal static void CopyDownload(Stream input, Stream output, long expectedSize, CancellationToken stop)
+        {
+            Require(input != null, "The portal returned an empty download.");
+            var buffer = new byte[65536];
+            long total = 0;
+            int read;
+            while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                stop.ThrowIfCancellationRequested();
+                total += read;
+                Require(total <= expectedSize, UpdateFailure.Bytes);
+                output.Write(buffer, 0, read);
+            }
+            Require(total == expectedSize, UpdateFailure.Bytes);
+        }
         private static void VerifyBytes(string path, long size, string expected)
         {
-            Require((File.GetAttributes(path) & FileAttributes.ReparsePoint)==0);
+            Require((File.GetAttributes(path) & FileAttributes.ReparsePoint)==0, UpdateFailure.Cache);
             using (var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read))
-            using (var hash=SHA256.Create()) Require(input.Length==size && BitConverter.ToString(hash.ComputeHash(input)).Replace("-","").ToLowerInvariant()==expected);
+            using (var hash=SHA256.Create()) Require(input.Length==size && BitConverter.ToString(hash.ComputeHash(input)).Replace("-","").ToLowerInvariant()==expected, UpdateFailure.Bytes);
         }
         internal static void VerifyCoreSeal(Dictionary<string,object> p, Func<string,string> property)
         {
@@ -252,6 +374,11 @@ namespace EightWest.Agent
                 Require(actual[i].Version == expected[i].Version && actual[i].SameContent(expected[i]));
         }
         private static void VerifySeal(string msi, Dictionary<string,object> p)
+        {
+            try { CheckSeal(msi, p); }
+            catch (Exception) { throw new UpdateFailure("The package seal differs from the update offer or could not be read."); }
+        }
+        private static void CheckSeal(string msi, Dictionary<string,object> p)
         {
             if (Text(p,"schema") == "milepost.windows-packages.v2")
             {
@@ -290,22 +417,7 @@ namespace EightWest.Agent
         [DllImport("msi.dll",CharSet=CharSet.Unicode,EntryPoint="MsiRecordGetStringW")] private static extern uint MsiRecordGetString(uint record,uint field,StringBuilder value,ref uint length);
         [DllImport("msi.dll")] private static extern uint MsiCloseHandle(uint handle);
 
-        private static void VerifySignature(string path,Dictionary<string,object> policy)
-        {
-            var file=new TrustFile { Size=(uint)Marshal.SizeOf(typeof(TrustFile)),Path=path };
-            var pointer=Marshal.AllocHGlobal(Marshal.SizeOf(typeof(TrustFile))); Marshal.StructureToPtr(file,pointer,false);
-            var data=new TrustData { Size=(uint)Marshal.SizeOf(typeof(TrustData)),UI=2,Revocation=1,Choice=1,File=pointer,StateAction=1,Flags=0x80 };
-            var action=new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
-            try { Require(WinVerifyTrust(new IntPtr(-1),ref action,ref data)==0); }
-            finally { data.StateAction=2; WinVerifyTrust(new IntPtr(-1),ref action,ref data); Marshal.DestroyStructure(pointer,typeof(TrustFile)); Marshal.FreeHGlobal(pointer); }
-            using (var cert=new X509Certificate2(X509Certificate.CreateFromSignedFile(path))) {
-                Require(cert.Subject.IndexOf(Text(policy,"expected_publisher"),StringComparison.OrdinalIgnoreCase)>=0);
-                bool allowed=false; foreach(string pin in List(policy,"allowed_thumbprints")) if(string.Equals(pin,cert.Thumbprint,StringComparison.OrdinalIgnoreCase))allowed=true;
-                Require(allowed); // release pins permit deliberate certificate rotation, not only the old agent leaf
-            }
-        }
-        [DllImport("wintrust.dll",CharSet=CharSet.Unicode,ExactSpelling=true)] private static extern int WinVerifyTrust(IntPtr window,ref Guid action,ref TrustData data);
-        [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)] private struct TrustFile { public uint Size; [MarshalAs(UnmanagedType.LPWStr)] public string Path; public IntPtr File,Subject; }
-        [StructLayout(LayoutKind.Sequential)] private struct TrustData { public uint Size; public IntPtr Policy,Sip; public uint UI,Revocation,Choice; public IntPtr File; public uint StateAction; public IntPtr State,Url; public uint Flags,Context; public IntPtr Signature; }
+        private static void VerifySignature(string path, Dictionary<string,object> policy)
+            => PackageSignerPolicy.VerifyFile(path, List(policy, "allowed_thumbprints").Cast<string>());
     }
 }

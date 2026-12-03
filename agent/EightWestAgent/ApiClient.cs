@@ -137,14 +137,11 @@ namespace EightWest.Agent
                 var resp = ex.Response as HttpWebResponse;
                 if (resp != null)
                 {
-                    using (var sr = new StreamReader(resp.GetResponseStream()))
+                    using (resp)
                     {
                         RequireBudget(cancelled, remainingMilliseconds);
-                        // Server-controlled bodies can reflect enrollment keys, bearer tokens,
-                        // URLs, or deployment tickets. Status is sufficient for all callers.
-                        sr.ReadToEnd();
-                        RequireBudget(cancelled, remainingMilliseconds);
-                        throw new ApiException((int)resp.StatusCode, "request_failed");
+                        throw new ApiException((int)resp.StatusCode, "request_failed",
+                            ApiException.ParseRetryAfter(resp.Headers["Retry-After"]));
                     }
                 }
                 throw new ApiException(0, RuntimeDiagnostics.DescribeException(ex));
@@ -254,6 +251,12 @@ namespace EightWest.Agent
     public class ApiException : Exception
     {
         public int StatusCode { get; }
-        public ApiException(int code, string message) : base($"HTTP {code}: {message}") { StatusCode = code; }
+        public int? RetryAfter { get; }
+        public ApiException(int code, string message, int? retryAfter = null) : base($"HTTP {code}: {message}")
+        { StatusCode = code; RetryAfter = retryAfter; }
+
+        internal static int? ParseRetryAfter(string value) =>
+            int.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var seconds)
+                && seconds <= 2592000 ? seconds : (int?)null;
     }
 }
