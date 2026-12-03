@@ -15,9 +15,10 @@ function endpoint_terminal_alert_target(PDO $pdo,array $agent):bool
 }
 function endpoint_terminal_alert_presence(PDO $pdo,int $agent):bool
 {
-    $session=substr(hash('sha256','terminal-service:'.tenant_require().':'.$agent),0,32);
-    return tenant_query($pdo,'SELECT session_id FROM endpoint_shell_presence WHERE tenant_id=? AND agent_id=? AND session_id=? AND policy_version=2 AND last_seen_at>UTC_TIMESTAMP()-INTERVAL 15 SECOND'.($pdo->inTransaction()?' FOR UPDATE':''),
-        [tenant_require(),$agent,$session])->fetchColumn()!==false;
+    $tenant=tenant_require();$session=endpoint_terminal_presence($tenant,$agent,null);
+    $seconds=endpoint_terminal_presence_seconds($tenant,$agent,$session);
+    return tenant_query($pdo,"SELECT session_id FROM endpoint_shell_presence WHERE tenant_id=? AND agent_id=? AND session_id=? AND policy_version=2 AND last_seen_at>UTC_TIMESTAMP()-INTERVAL {$seconds} SECOND".($pdo->inTransaction()?' FOR UPDATE':''),
+        [$tenant,$agent,$session])->fetchColumn()!==false;
 }
 function endpoint_terminal_alert_policy(PDO $pdo,array $session):string
 {

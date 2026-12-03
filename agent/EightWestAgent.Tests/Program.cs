@@ -390,6 +390,7 @@ namespace EightWest.Agent.Tests
             TerminalDeliveryApiTests.Run(Assert).GetAwaiter().GetResult();
             if (args.Length == 1 && args[0] == "--terminal-delivery-only") return _failed == 0 ? 0 : 1;
             TerminalScheduling().GetAwaiter().GetResult();
+            EndpointTerminalCadenceTests.Run(Assert).GetAwaiter().GetResult();
             TerminalDiagnosticProjection();
             if (args.Length == 1 && args[0] == "--terminal-diagnostics-only")
             {
