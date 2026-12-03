@@ -44,6 +44,53 @@ function Get-VerifiedPredecessor([string]$Path,[string]$ExpectedSha256) {
     Write-Host "${Scenario}: verified predecessor [$Path], version $version, signer [$subject], SHA-256 $digest."
     $Path
 }
+function Get-VerifiedSuccessor {
+    $msi = Join-Path $root 'signed-core.msi'
+    $catalogPath = Join-Path $root 'signed-catalog.json'
+    Copy-Item -LiteralPath (Resolve-FixtureFile $SuccessorMsi "$Scenario successor MSI") -Destination $msi
+    Copy-Item -LiteralPath (Resolve-FixtureFile $SuccessorCatalog "$Scenario successor catalog") -Destination $catalogPath
+    $digest = (Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash
+    $catalogDigest = (Get-FileHash -LiteralPath $catalogPath -Algorithm SHA256).Hash
+    if ($digest -ine $SuccessorSha256) { throw "${Scenario}: successor MSI SHA-256 [$digest], expected [$SuccessorSha256]." }
+    if ($catalogDigest -ine $SuccessorCatalogSha256) { throw "${Scenario}: successor catalog SHA-256 [$catalogDigest], expected [$SuccessorCatalogSha256]." }
+    $sig = Get-AuthenticodeSignature -LiteralPath $msi
+    if ($sig.Status -ne 'Valid') { throw "${Scenario}: successor signature [$($sig.Status)], expected [Valid]. $($sig.StatusMessage)" }
+    if (!$sig.SignerCertificate) { throw "${Scenario}: successor signer certificate missing, expected [$SuccessorThumbprint]." }
+    $manifest = Get-Content -Raw -LiteralPath (Join-Path $repo 'agent/signing/signing-manifest.json') | ConvertFrom-Json
+    $publisher = $manifest.signingPolicy.firstPartyPublisherSubjectContains
+    if ([string]::IsNullOrWhiteSpace($publisher)) { throw "${Scenario}: manifest publisher [$publisher], expected a nonempty publisher pin." }
+    $subject = $sig.SignerCertificate.Subject
+    if ($subject.IndexOf($publisher,[StringComparison]::OrdinalIgnoreCase) -lt 0) { throw "${Scenario}: successor signer [$subject], expected publisher [$publisher]." }
+    $thumbprint = $sig.SignerCertificate.Thumbprint
+    if ($thumbprint -cne $SuccessorThumbprint) { throw "${Scenario}: successor signer thumbprint [$thumbprint], expected [$SuccessorThumbprint]." }
+    $version = Get-FixtureMsiProperty $msi ProductVersion
+    if ($version -cne "$coreVersion.0") { throw "${Scenario}: successor ProductVersion [$version], expected [$coreVersion.0]." }
+
+    try { $catalog = Get-Content -Raw -LiteralPath $catalogPath | ConvertFrom-Json -ErrorAction Stop }
+    catch { throw "${Scenario}: successor catalog [$catalogPath] could not be parsed [$($_.Exception.Message)], expected valid JSON." }
+    $expected = [ordered]@{schema='milepost.windows-packages.v2'; source_clean=$true; source_commit=$SuccessorCommit
+        'versions.agent'=$coreVersion; 'packages.core.sha256'=$digest; 'packages.core.bytes'=(Get-Item -LiteralPath $msi).Length
+        'packages.core.signature.thumbprint'=$SuccessorThumbprint}
+    foreach ($field in $expected.Keys) {
+        $value = $catalog
+        foreach ($key in $field.Split('.')) {
+            if ($null -eq $value -or !$value.PSObject.Properties[$key]) { $value = $null; break }
+            $value = $value.$key
+        }
+        if ($value -is [int]) { $value = [long]$value }
+        if ($field -eq 'packages.core.sha256' -and $value -is [string]) { $value = $value.ToUpperInvariant() }
+        if (![object]::Equals($value, $expected[$field])) {
+            throw "${Scenario}: successor catalog $field [$(ConvertTo-Json -Compress -InputObject $value)], expected [$(ConvertTo-Json -Compress -InputObject $expected[$field])]."
+        }
+    }
+    git -C $repo merge-base --is-ancestor $SuccessorCommit HEAD
+    if ($LASTEXITCODE) { throw "${Scenario}: git merge-base exited $LASTEXITCODE, expected [$SuccessorCommit] to be an ancestor of HEAD (exit 0)." }
+    $changed = @(git -C $repo diff --no-renames --name-only $SuccessorCommit HEAD -- agent)
+    if ($LASTEXITCODE) { throw "${Scenario}: git diff for [$SuccessorCommit] to HEAD exited $LASTEXITCODE, expected 0." }
+    $productChanges = @($changed | Where-Object { $_ -cnotlike 'agent/installer/tests/*' -and $_ -cnotlike '*.md' })
+    if ($productChanges.Count) { throw "${Scenario}: agent changes since [$SuccessorCommit] outside installer tests and Markdown, expected none: $($productChanges -join ', ')." }
+    [pscustomobject]@{Msi=$msi; Catalog=$catalogPath; Sha256=$digest; Thumbprint=$thumbprint; Publisher=$publisher}
+}
 function New-CoreTestDirective([string]$CatalogPath,[string]$Portal,[string]$Publisher,[string]$Thumbprint) {
     $c = Get-Content -Raw -LiteralPath $CatalogPath | ConvertFrom-Json
     $catalogHash = (Get-FileHash -LiteralPath $CatalogPath).Hash.ToLowerInvariant()
@@ -56,19 +103,26 @@ function New-CoreTestDirective([string]$CatalogPath,[string]$Portal,[string]$Pub
         package=$package }
     $directive
 }
-function Invoke-CorePortalPhp([string[]]$Arguments) {
+function Invoke-CorePortalPhp([string[]]$Arguments,[switch]$ExpectRefusal) {
     $php = Get-Command php.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if (!$php) { throw "PHP is not on this Windows runner image ($env:ImageOS $env:ImageVersion)." }
     $binary = & $php.Source -r 'echo PHP_BINARY;'
     if ($LASTEXITCODE -or !$binary) { throw "PHP_BINARY probe returned [$binary], exit $LASTEXITCODE." }
     $extensions = Join-Path (Split-Path $binary) 'ext'
     # The hosted image supplies php_mbstring.dll. Use it independently of which ini was activated on this image.
+    if ($ExpectRefusal) {
+        $output = @(& $binary -n -d "extension_dir=$extensions" -d extension=mbstring @Arguments)
+        $exitCode = $LASTEXITCODE
+        if ($exitCode -eq 0 -or $output.Count) { throw "PHP predecessor-thumbprint control exited $exitCode with stdout [$($output -join ' ')], expected nonzero exit and no directive." }
+        Write-Host "PHP refused the successor catalog with the predecessor thumbprint (exit $exitCode)."
+        return
+    }
     & $binary -n -d "extension_dir=$extensions" -d extension=mbstring @Arguments
     if ($LASTEXITCODE) { throw "PHP $($Arguments[0]) exited $LASTEXITCODE." }
 }
 function New-PortalCoreDirectiveFile([string]$Portal) {
     $catalog = Get-Content -Raw -LiteralPath $catalogPath | ConvertFrom-Json
-    $commit = (& git -C $repo rev-parse HEAD).Trim()
+    $commit = if ($SuccessorMsi) { $SuccessorCommit } else { (& git -C $repo rev-parse HEAD).Trim() }
     if ($catalog.source_commit -cne $commit) { throw "Core catalog commit [$($catalog.source_commit)], expected [$commit]." }
     $tree = Join-Path $root 'portal-publication/installers'
     $packageDir = Join-Path $tree "packages/$commit/core"
@@ -82,9 +136,26 @@ function New-PortalCoreDirectiveFile([string]$Portal) {
         Copy-Item -LiteralPath $entry.Source -Destination (Join-Path $dir $entry.Pin.filename)
     }
     $pin = (Get-FileHash -LiteralPath $catalogPath).Hash.ToLowerInvariant()
-    $text = @(Invoke-CorePortalPhp -Arguments @("$repo/portal/tests/core_directive_cli.php", $tree, $Portal, '1.28.0',
-        $signCert.Subject, $signCert.Thumbprint, $pin)) -join [Environment]::NewLine
+    $arguments = @("$repo/portal/tests/core_directive_cli.php", $tree, $Portal, '1.28.0')
+    if ($SuccessorMsi) {
+        if ($predecessorThumbprint -ne $successor.Thumbprint) {
+            Invoke-CorePortalPhp -Arguments ($arguments + @($successor.Publisher,$predecessorThumbprint,$pin)) -ExpectRefusal
+        }
+        $arguments += @($successor.Publisher,$SuccessorThumbprint,$pin)
+    } else {
+        $arguments += @($signCert.Subject,$signCert.Thumbprint,$pin)
+    }
+    $text = @(Invoke-CorePortalPhp -Arguments $arguments) -join [Environment]::NewLine
     $wire = $text | ConvertFrom-Json
+    if ($SuccessorMsi) {
+        $allowed = $wire.authenticode.allowed_thumbprints
+        if ($allowed -isnot [array] -or $allowed.Count -ne 1 -or $allowed[0] -cne $SuccessorThumbprint) {
+            throw "PHP offered thumbprints [$($allowed -join ', ')], expected only [$SuccessorThumbprint]."
+        }
+        if ($wire.authenticode.expected_publisher -cne $successor.Publisher) {
+            throw "PHP offered publisher [$($wire.authenticode.expected_publisher)], expected [$($successor.Publisher)]."
+        }
+    }
     if ($wire.package.catalog_sha256 -cne $pin -or $wire.target_version -cne $coreVersion) {
         throw "PHP offered catalog [$($wire.package.catalog_sha256)] version [$($wire.target_version)], expected [$pin] [$coreVersion]."
     }
@@ -260,7 +331,7 @@ function Invoke-CoreUpgradeScenario {
         $phpDirectivePath = New-PortalCoreDirectiveFile $portalBase
     }
     if ($PredecessorMsi) {
-        $n = Get-VerifiedPredecessor $PredecessorMsi $PredecessorSha256
+        $n = if ($SuccessorMsi) { $verifiedPredecessor } else { Get-VerifiedPredecessor $PredecessorMsi $PredecessorSha256 }
         if ($Scenario -eq 'Updater') {
             $media = @(Get-FixtureMsiProperty $n MP_PACKAGE_PAYLOADS | ConvertFrom-Json)
             $cabs = @($media | ForEach-Object { $_.filename })
@@ -331,7 +402,10 @@ function Invoke-CoreUpgradeScenario {
             [IO.File]::WriteAllText($catalogPath,($c | ConvertTo-Json -Depth 8),[Text.UTF8Encoding]::new($false))
             $catalogPath = Resolve-FixtureFile $catalogPath "$Scenario mismatch catalog"
         }
-        if ((Get-AuthenticodeSignature $delivery).Status -ne 'Valid') { throw "$Scenario delivery did not verify with the test certificate." }
+        if ((Get-AuthenticodeSignature $delivery).Status -ne 'Valid') {
+            if ($SuccessorMsi) { throw "$Scenario delivery did not verify." }
+            throw "$Scenario delivery did not verify with the test certificate."
+        }
         $staged = Join-Path $root 'directive.pending'
         if ($Scenario -ceq 'Updater') {
             Copy-Item -LiteralPath $phpDirectivePath -Destination $staged
@@ -426,5 +500,6 @@ function Invoke-CoreUpgradeScenario {
     Test-InstalledRuntimes $executionStore $cuaStore
     if ($Scenario -ceq 'Updater') { Assert-PredecessorInstallerResult $clientExit }
     $proof = if ($Scenario -ceq 'Manual') { 'A9 Manual terminal portion' } else { $Scenario }
-    Write-Host "$proof passed: core $coreVersion, one enrollment, same token and NTFS identities, both store runtimes verified."
+    $mediaEvidence = if ($SuccessorMsi) { " Predecessor SHA-256 $PredecessorSha256 signer $predecessorThumbprint; successor SHA-256 $($successor.Sha256) signer $($successor.Thumbprint)." } else { '' }
+    Write-Host "$proof passed: core $coreVersion, one enrollment, same token and NTFS identities, both store runtimes verified.$mediaEvidence"
 }

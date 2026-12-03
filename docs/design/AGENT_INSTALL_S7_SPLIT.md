@@ -3,7 +3,7 @@
 Fable design lead, 2026-12-03. Read from `D:\projects\_worktrees\codex\agent-install-s5b-b`
 (4f7381ec plus round B in progress; agent line numbers may move a little when round B lands).
 Names: **N** = 1.28.0 (bundled, fetcher; signed, unpublished). **N+1** = 1.29.1 (core, round B;
-not signed yet). **N+2** = the first agent release after the rollout. Live: portal e359ee6c, 21
+signed 2026-12-03 from ba9a0a0f, run 47122593476, unpublished). **N+2** = the first agent release after the rollout. Live: portal e359ee6c, 21
 computers on 1.27.0 and older, `core_catalog_sha256` and `core_target_version` unset.
 
 ## 1. Answer in short
@@ -29,7 +29,7 @@ computers on 1.27.0 and older, `core_catalog_sha256` and `core_target_version` u
 | Thumbprint fallback in the agent (the "one-release route") | N+1, by Frank's decision of 2026-12-01 (identity pin first, thumbprint as the fallback for one release). It exists only from S6 on, so only N+1 carries it. | `agent/EightWestAgent/PackageSignerPolicy.cs:36-39` (comment: "S7 removes this fallback one release after the first release carrying S6"); not in bc82f05d |
 | Thumbprints in portal config | The `.cmd` signer check and both catalog loaders. | `installer_delivery.php:613-678`; `windows_package.php:48`, `:60`, `:238-242` |
 | `ENROLLKEY` on the command line | The `.cmd` puts the raw key on the `msiexec` command line. LAN deploy passes it as a WMI property (no command line). The MSI also uses the property inside itself to keep the stored key across an upgrade. | `immutable_installer_bootstrap.ps1:913`; `LanDeployer.cs:569`, `:41-43`; `agent/installer/Product.wxs:77`, `:92-112`, `:150-166`, `:247` |
-| LAN deploy over WMI | Off in production (`lan_deploy.enabled` false, capability has no minimum version, so no agent can be handed a job). Its code needs the ticket endpoints, the v1 embedded package and `ENROLLKEY`. | `portal/config/config.sample.php:611-613`; `portal/lib/capabilities.php:74`, `:295`; `LanDeployer.cs:27-28`, `:1028-1090` |
+| LAN deploy over WMI | **Corrected 2026-12-03 (read on production): ON** (`install_cleanup_report.php` prints `lan_deploy_enabled=yes`; the sample config's false is only the default). 0 jobs ever, 2 stored deploy accounts, 18 Windows rows advertise the capability. The null minimum version does not block a job: the check is the advertised capability. Its code needs the ticket endpoints, the v1 embedded package and `ENROLLKEY`. With LAN deploy on, the cleanup report correctly keeps `v1_removable` at `no` (`portal/cron/install_cleanup_report.php:138`). | `portal/config/config.sample.php:611-613`; `portal/lib/capabilities.php:74`, `:295`; `LanDeployer.cs:27-28`, `:1028-1090` |
 | Old updater files (`run-update.cmd`, task XML) on disk | Cleanup code in N+1 deletes what an older updater left. Keep it. | `agent/EightWestAgent/PackageCache.cs:81-84` |
 
 Build side: `agent/build-templates.ps1` already builds only the core MSI and the v2 catalog (line 2,
@@ -90,7 +90,7 @@ so N+2 is built without the fallback and N+1 verifies it with the fallback still
 |---|---|---|---|
 | B4 | Remove `SignerRoute.ReleaseThumbprint` and stop requiring a non-empty list in the directive | `signer-check` says Identity for every file of the signed 1.29.1 and of N+2. The portal keeps sending the list (B7). | Agent |
 | B5 | `ENROLLKEY` no longer accepted from the command line; the property stays inside the MSI to keep the stored key across upgrades | B1 done; B6 in the same build; the 1.28.0 and 1.29.1 to N+2 upgrade tests keep the stored key | Agent (WiX) |
-| B6 | LAN deploy: install with `msiexec /i … /qn ENROLLTOKEN=` instead of the WMI product install; the portal hands the job a token, not a ticket and manifest | Its own design first: how the command is started on the target without WMI (this is what ASR blocks) is not decided anywhere. New capability minimum = N+2. Turning `lan_deploy` on stays its own release. | Both |
+| B6 | LAN deploy: install with `msiexec /i … /qn ENROLLTOKEN=` instead of the WMI product install; the portal hands the job a token, not a ticket and manifest | Its own design first: how the command is started on the target without WMI (this is what ASR blocks) is not decided anywhere. New capability minimum = N+2. `lan_deploy` is already on in production (corrected 2026-12-03); it stays on and unchanged until then (Frank, 2026-12-03). | Both |
 
 Should any of this go into 1.29.1 so that we sign once? **No.** B4 would ship no fallback at all,
 which is not what Frank approved. B5 changes MSI tables in the release that must upgrade the whole
@@ -116,10 +116,12 @@ path once B8 is done, and needs the MSI run on it. The A2 report lists such comp
 Each numbered step needs the one before it. Frank decides steps 3 to 8 (named clients or all).
 
 1. **Round B merges; sign 1.29.1** from the exact main tip. Gates: `signer-check` all Identity;
-   Defender scan; signed core MSI under 30,000,000 bytes (expected 29.33 to 29.34 MB); the private
-   acceptance candidate pins moved to 1.29.1. The signed 1.29.0 is never published.
+   Defender scan; signed core MSI under 30,000,000 bytes (expected 29.33 to 29.34 MB).
+   The private acceptance lane is dormant (authorization file closed, last run 2026-10-10) and is not a gate.
+   The signed 1.29.0 is never published.
 2. **Proof before any computer changes.** Gates: the N to N+1 upgrade test green in CI with the
-   **signed 1.28.0 to the signed 1.29.1** (it passed to 1.29.0; it has to be seen once for 1.29.1);
+   **signed 1.28.0 to the signed 1.29.1** (`windows-agent.yml` job `signed-predecessor` with the successor inputs)
+   (it passed to 1.29.0; it has to be seen once for 1.29.1);
    one upgrade on a real signed-in PC with the Companion running; the module files published and
    compared with an existing published file's owner and modes; S5b round A live and migrated
    (done, e359ee6c) and the credential report run once.
@@ -148,8 +150,9 @@ same deploy as a config change of steps 3 to 7.
 - A1 changes what an unconfigured portal does (no installer instead of a patched one). Lab kits
   and browser tests that leaned on the legacy default have to set immutable mode or a core pin.
   The builder lists every such fixture; none may be weakened.
-- Step 6 fails silently if the 1.29.1 certificate thumbprint is missing from the list: N refuses
-  the package and reports an update failure. Check the offer line and the first canary log.
+- If `allowed_thumbprints` lacks the 1.29.1 thumbprint, the portal rejects the core catalog
+  (`portal/lib/windows_package.php:238-242`). Both the core update offer and the core setup link disappear.
+  Check the offer line and the first canary log.
 - Trusted Signing certificates are short-lived, so each signed release has its own thumbprint.
   The list must hold the one for 1.28.0 and the one for 1.29.1 until B7.
 - Computers below 1.26.19 take the embedded bridge to N first. If any exist, step 4 takes one

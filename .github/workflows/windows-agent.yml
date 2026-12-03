@@ -40,6 +40,36 @@ on:
         type: string
         required: false
         default: 14c35d9ee9d65fe19dddb692d38c169267280eed127850557b3c365d6aed7e00
+      successor_run_id:
+        description: 'Signing run for the optional signed core successor'
+        type: string
+        required: false
+        default: ''
+      successor_artifact:
+        description: 'Signed release artifact from the successor run'
+        type: string
+        required: false
+        default: ''
+      successor_commit:
+        description: 'Full source commit for the signed successor'
+        type: string
+        required: false
+        default: ''
+      successor_sha256:
+        description: 'SHA-256 of the signed core MSI'
+        type: string
+        required: false
+        default: ''
+      successor_catalog_sha256:
+        description: 'SHA-256 of the successor package catalog'
+        type: string
+        required: false
+        default: ''
+      successor_thumbprint:
+        description: 'Authenticode signer thumbprint of the core MSI'
+        type: string
+        required: false
+        default: ''
 permissions:
   contents: read
 concurrency:
@@ -332,11 +362,22 @@ jobs:
           $ErrorActionPreference = 'Stop'
           ./agent/signing/Test-AuthenticodeReadiness.ps1
   signed-predecessor:
-    name: Signed 1.28.0 to core (${{ matrix.scenario }})
-    if: github.event_name == 'workflow_dispatch' && inputs.signing_run_id != '' && inputs.signing_artifact != '' && inputs.predecessor_file != '' && inputs.predecessor_sha256 != ''
+    name: Signed 1.28.0 to ${{ inputs.successor_run_id != '' && 'signed successor' || 'core' }} (${{ matrix.scenario }})
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      ((inputs.signing_run_id != '' && inputs.signing_artifact != '' && inputs.predecessor_file != '' && inputs.predecessor_sha256 != '') ||
+       inputs.successor_run_id != '' || inputs.successor_artifact != '' || inputs.successor_commit != '' ||
+       inputs.successor_sha256 != '' || inputs.successor_catalog_sha256 != '' || inputs.successor_thumbprint != '')
     permissions:
       contents: read
       actions: read
+    env:
+      SUCCESSOR_RUN_ID: ${{ inputs.successor_run_id }}
+      SUCCESSOR_ARTIFACT: ${{ inputs.successor_artifact }}
+      SUCCESSOR_COMMIT: ${{ inputs.successor_commit }}
+      SUCCESSOR_SHA256: ${{ inputs.successor_sha256 }}
+      SUCCESSOR_CATALOG_SHA256: ${{ inputs.successor_catalog_sha256 }}
+      SUCCESSOR_THUMBPRINT: ${{ inputs.successor_thumbprint }}
     strategy:
       fail-fast: false
       matrix:
@@ -351,6 +392,23 @@ jobs:
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
         with:
           dotnet-version: 8.0.x
+      - name: Validate successor inputs
+        shell: pwsh
+        env:
+          HAS_PREDECESSOR: ${{ inputs.signing_run_id != '' && inputs.signing_artifact != '' && inputs.predecessor_file != '' && inputs.predecessor_sha256 != '' }}
+        run: |
+          $pins = @($env:SUCCESSOR_RUN_ID, $env:SUCCESSOR_ARTIFACT, $env:SUCCESSOR_COMMIT, $env:SUCCESSOR_SHA256,
+                    $env:SUCCESSOR_CATALOG_SHA256, $env:SUCCESSOR_THUMBPRINT | Where-Object { $_ })
+          if ($pins.Count -notin 0,6) { throw "Supplied $($pins.Count) of 6 successor inputs; supply all six together." }
+          if (!$pins.Count) { return }
+          if ($env:HAS_PREDECESSOR -ne 'true') { throw 'A signed successor requires all four predecessor inputs.' }
+          if ($env:SUCCESSOR_RUN_ID -cnotmatch '\A[1-9][0-9]*\z') { throw "Invalid successor signing run ID [$env:SUCCESSOR_RUN_ID]." }
+          if ($env:SUCCESSOR_COMMIT -cnotmatch '\A[a-f0-9]{40}\z') { throw "Invalid successor commit [$env:SUCCESSOR_COMMIT]." }
+          if ($env:SUCCESSOR_ARTIFACT -cne "milepost-signed-release-$env:SUCCESSOR_COMMIT") { throw "Unexpected successor artifact [$env:SUCCESSOR_ARTIFACT] for commit [$env:SUCCESSOR_COMMIT]." }
+          foreach ($hash in $env:SUCCESSOR_SHA256,$env:SUCCESSOR_CATALOG_SHA256) {
+            if ($hash -cnotmatch '\A[0-9a-fA-F]{64}\z') { throw "Invalid successor SHA-256 [$hash]." }
+          }
+          if ($env:SUCCESSOR_THUMBPRINT -cnotmatch '\A[A-F0-9]{40}\z') { throw "Invalid successor signer thumbprint [$env:SUCCESSOR_THUMBPRINT]." }
       - name: Download signed predecessor media
         shell: pwsh
         env:
@@ -362,6 +420,15 @@ jobs:
           $media = Join-Path $env:RUNNER_TEMP 'signed-predecessor'
           gh run download $env:SIGNING_RUN --repo $env:GITHUB_REPOSITORY --name $env:SIGNING_ARTIFACT --dir $media
           if ($LASTEXITCODE) { throw "Signing run [$env:SIGNING_RUN], artifact [$env:SIGNING_ARTIFACT]: download exited $LASTEXITCODE." }
+      - name: Download signed successor media
+        if: inputs.successor_run_id != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $media = Join-Path $env:RUNNER_TEMP 'signed-successor'
+          gh run download $env:SUCCESSOR_RUN_ID --repo $env:GITHUB_REPOSITORY --name $env:SUCCESSOR_ARTIFACT --dir $media
+          if ($LASTEXITCODE) { throw "Signing run [$env:SUCCESSOR_RUN_ID], artifact [$env:SUCCESSOR_ARTIFACT]: download exited $LASTEXITCODE." }
       - name: Verify the supplied MSI and exercise its upgrade
         shell: pwsh
         env:
@@ -378,7 +445,20 @@ jobs:
           if ($LASTEXITCODE) { throw "WiX installation exited $LASTEXITCODE." }
           wix extension add -g WixToolset.Util.wixext/5.0.2
           if ($LASTEXITCODE) { throw "WiX extension installation exited $LASTEXITCODE." }
-          ./agent/installer/tests/Invoke-ModuleFetcherProductTest.ps1 -Scenario $env:UPGRADE_SCENARIO -PredecessorMsi $file -PredecessorSha256 $env:MSI_SHA256
+          if ($env:SUCCESSOR_RUN_ID) {
+            $media = (Get-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'signed-successor')).FullName
+            $packages = Join-Path $media "dist/packages/$env:SUCCESSOR_COMMIT"
+            $msi = [IO.Path]::GetFullPath((Join-Path $packages 'core/agent-template-core.msi'))
+            $catalog = [IO.Path]::GetFullPath((Join-Path $packages 'windows-package-catalog.json'))
+            foreach ($path in $msi,$catalog) {
+              if (!$path.StartsWith($media + '\',[StringComparison]::OrdinalIgnoreCase)) { throw "Successor file [$path] must be inside [$media]." }
+            }
+            ./agent/installer/tests/Invoke-ModuleFetcherProductTest.ps1 -Scenario $env:UPGRADE_SCENARIO -PredecessorMsi $file -PredecessorSha256 $env:MSI_SHA256 `
+              -SuccessorMsi $msi -SuccessorSha256 $env:SUCCESSOR_SHA256 -SuccessorCatalog $catalog `
+              -SuccessorCatalogSha256 $env:SUCCESSOR_CATALOG_SHA256 -SuccessorThumbprint $env:SUCCESSOR_THUMBPRINT -SuccessorCommit $env:SUCCESSOR_COMMIT
+          } else {
+            ./agent/installer/tests/Invoke-ModuleFetcherProductTest.ps1 -Scenario $env:UPGRADE_SCENARIO -PredecessorMsi $file -PredecessorSha256 $env:MSI_SHA256
+          }
       - name: Print failed signed predecessor evidence
         if: failure()
         shell: pwsh
