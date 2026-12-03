@@ -24,10 +24,8 @@ $input = mp_et_exchange_input($secret, is_string($body) ? $body : '', $matchedRo
 if (isset($input['error'])) json_err($input['error'], $input['status']);
 define('MP_ENROLL_EXCHANGE_INPUT', $input);
 if ($matchedRow !== null) {
-    // enroll.php sets $rotation in this scope with mp_enroll_rotation_agent() before issuing a new bearer.
-    $rotation = null;
-    $dl = mp_et_attempt($secret, (int)$matchedRow['id'], (string)($input['agent_uid'] ?? ''));
-    mp_if_exchange_after_response($matchedRow, $dl, $rotation);
+    $dl = mp_et_attempt($secret, (int)$matchedRow['id'], trim((string)($input['agent_uid'] ?? '')));
+    mp_if_exchange_after_response($matchedRow, $dl);
 }
 
 require __DIR__.'/enroll.php';

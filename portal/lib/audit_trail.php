@@ -215,6 +215,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'token_rotation_revoked' => 'Marked a computer to renew its sign-in key',
     'data_folder_lock_failed' => 'A computer could not lock its Milepost data folder',
     'enrollment_receipt'    => 'Recorded which setup link a computer used',
+    'enroll_credential_offered' => 'Offered a computer a refreshed setup code',
     'agent_download'        => 'Downloaded the Windows installer',
     'agent_download_immutable' => 'Downloaded the Windows installer',
     'installer_manifest' => 'Recorded a request for setup instructions',

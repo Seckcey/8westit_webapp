@@ -27,6 +27,7 @@ fix this file in the same PR.
 | **S3** Core MSI | Agent N+1 build (not released) | `core` layout in WiX, build, catalog and signing workflow; size gate; upgrade tests N to N+1 | S2 merged | High |
 | **S4** Portal serving + update path | Portal deploy | Catalog schema v2; capability-gated update directive; drift check | S3 merged | High |
 | **S5** Direct MSI delivery | Portal + agent N+1 | Link serves the MSI; file-name token; token exchange; `ENROLLTOKEN`; deploy page; agent reports into the S1 funnel | S3 merged | **Highest** |
+| **S5b** Stored enrollment credential | Portal in round A and agent in round B | Record the accepted setup link and credential fingerprint. Refresh a stale code for a signed-in computer. Keep its previous credential until the exchange accepts the replacement. [S5b design](AGENT_INSTALL_S5B_CREDENTIAL_REFRESH.md) | S5. Round A and its migration precede the first core MSI rollout. Round B precedes removal of the `.cmd`. | **Highest** |
 | **S6** Updater without scripts | Agent N+1 (1.29.0, with S3) and a portal deploy | No `.cmd`, no `schtasks.exe`; compiled-in signer check (EKU plus subject plus root) on every package, pulled forward from S7; "stop" answer and counted refusals for a refused key; spec in [AGENT_INSTALL_S6_UPDATER.md](AGENT_INSTALL_S6_UPDATER.md) | S2 merged | **Highest** (security review by Fable and a second Astra read) |
 | **S7** Rollout and cleanup | Releases | N to canary then fleet, then N+1; remove `.cmd`, modular cabs, legacy byte-patch; remove the one-release thumbprint route that S6 left beside the EKU pin; LAN deploy to `msiexec ENROLLTOKEN`; docs | all | Normal |
 
@@ -215,3 +216,4 @@ bend:
 | Pin on the signing-profile EKU plus subject instead of per-release thumbprints | S6 (pulled forward from S7 by the coordinator, 2026-12-02) | **Approved** (Frank, 2026-12-01); thumbprints stay as a fallback for one release and S7 removes that route |
 | AV false-positive submissions for each new signed MSI and EXE | S3 onward | **Approved**; coordinator and Frank submit, the slice report lists the files |
 | Any migration S5 turns out to need (none planned) | S5 | Frank, through the coordinator |
+| Six nullable credential columns on `agents` | S5b round A | Frank approves the migration through the coordinator. Deploy the portal code first, apply the migration, and run the credential report before any core MSI reaches a computer, including 1.29.0. |

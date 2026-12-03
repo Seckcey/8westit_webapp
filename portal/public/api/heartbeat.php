@@ -356,6 +356,18 @@ if (mp_heartbeat_data_acl_failed($in['data_acl'] ?? null)) {
 // able to silence the request, or whoever caused the refusals could keep a revoked computer from
 // ever being asked again.
 if (mp_rotation_needed($ver !== '' ? $ver : (string)($agent['agent_version'] ?? ''), $rotated)) $resp['rotate_token'] = true;
+if (array_key_exists('enroll_refresh', $in)) {
+    try {
+        require_once __DIR__ . '/../../lib/enroll_credential.php';
+        $offer = mp_ec_offer(db(), $agent, $in['enroll_refresh'], cfg('app_secret', ''), time(),
+            cfg('enroll_refresh_recorded_before', null));
+        if ($offer['token'] !== null) {
+            foreach (id_no_store_headers() as $header) header($header);
+            $resp['enroll_refresh'] = ['token' => $offer['token']];
+        }
+        if ($offer['rotate']) $resp['rotate_token'] = true;
+    } catch (Throwable) { /* The rest of the heartbeat still succeeds. */ }
+}
 
 // Resolve from the committed current row under the same lock used by hold/resume.
 // Old clients ignore the unchanged directive format; current version prevents repeat offers.

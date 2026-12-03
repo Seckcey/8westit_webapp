@@ -33,4 +33,5 @@ westy_workflow|60|* * * * *|docs/WESTY_WORKFLOW_SCHEDULER.md; verified live 2026
 # customer_subject_access, managed_customer_operator, tenancy_pool_preflight, snmp_health_pilot,
 # snmp_pilot_provision, westy_retire_handoff, westy_reset_handoffs (operator/on-demand tools).
 # agent_update_report is an on-demand, read-only Windows update inventory.
+# enroll_credential_report is an on-demand, read-only inventory for enrollment secret changes.
 # cron_heartbeat_check is the independent 15-minute watchdog; it does not watch itself.

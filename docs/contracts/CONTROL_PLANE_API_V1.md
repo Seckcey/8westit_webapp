@@ -195,6 +195,24 @@ new endpoint file that is not added here — or that matches no known auth class
 | `api/snmp_report.php` | agent | Default-off, lease-bound reports. Discovery accepts bounded system identity. Health polling accepts only exact assigned-device reachable/failed results, optional `sysUpTime.0` ticks and response milliseconds, or one closed safe failure category. Interface report v2 accepts one complete 1–256-row saved-device snapshot over a fixed IF-MIB/IF-X-MIB vocabulary, including nullable Counter64 octets, nullable uint32 `ifCounterDiscontinuityTime`, and nullable Counter32 `ifInDiscards`, `ifInErrors`, `ifOutDiscards`, and `ifOutErrors`. Absent or changed discontinuity evidence cannot produce a current rate; a Counter32 regression is unavailable rather than a guessed wrap; failed reports contain no partial rows. LLDP polling accepts one complete 0–256-neighbor snapshot over a fixed IEEE LLDP-MIB vocabulary, including required local chassis identity, pre/post-stable uptime and remote-table change evidence, and exact local/remote identifier subtypes; changed/rebooted walks and failed/unsupported reports contain no partial rows. Every operation is token/generation fenced and tenant/client/site ownership is derived server-side. |
 | `api/winget_report.php` | agent | winget scan results. |
 
+On a bearer-authenticated heartbeat POST, a round-B agent with an MSI code in its credential slot
+can send `"enroll_refresh":"<fingerprint>"` while no replacement is pending. The fingerprint is 32
+lowercase hex characters. It is the first 16 bytes of SHA-256 over the ASCII label
+`milepost/enroll-credential/v1`, one zero byte, and the lowercase credential.
+
+Once the S5b offer path is released, the optional response field `"enroll_refresh":{"token":"<code>"}` carries the
+current code for the same active setup link after the portal secret changes. The request must
+match the last recorded code on this computer, that record must belong to the computer's current
+sign-in, and the link must belong to its customer and tenant.
+The stored enrollment time must be strictly earlier than `enroll_refresh_recorded_before`,
+a valid UTC time in `YYYY-MM-DD HH:MM:SS` format no later than now. A missing or unusable cutoff
+holds all code offers. Each computer can receive one audited offer per hour. An answer carrying
+a code sends `Cache-Control: no-store, private` and `Pragma: no-cache`. A valid request from a
+computer with no record after the migration, or whose record belongs to an earlier sign-in, can
+receive `"rotate_token":true` to record an ordinary enrollment regardless of the cutoff.
+Before the migration, the field has no effect. Agents 1.24.0 through 1.29.0 omit the field and
+receive their usual answers. The exchange must still accept the replacement code. [S5b wire contract](../design/AGENT_INSTALL_S5B_CREDENTIAL_REFRESH.md#3-wire-format)
+
 ### Service-signed endpoints (backend-only)
 
 | Endpoint | Class | Purpose |
