@@ -101,9 +101,10 @@ $oldCode = mp_et_make($oldSecret, $id);
 $oldFp = mp_ec_fingerprint($oldCode);
 $uid = $uuid(6100);
 [$keyBearer] = $admit('enroll', ['agent_uid' => $uid, 'enrollment_key' => strtoupper($key)]);
-$checkRecord = static function (string $uid, int $id, string $kind, string $fp) use ($agent): array {
+$checkRecord = static function (string $uid, int $id, string $kind, string $fp, ?string $boundHash = null) use ($agent): array {
     $row = $agent($uid);
     cp_check((int)$row['enroll_key_id'] === $id && $row['enroll_cred_kind'] === $kind && $row['enroll_cred_fp'] === $fp
+        && $row['enroll_cred_auth_hash'] === ($boundHash ?? $row['auth_token_hash'])
         && $row['enroll_cred_at'] !== null && $row['enroll_cred_offered_at'] === null, 'S5b row 8 exact post-commit record');
     return $row;
 };
@@ -119,13 +120,24 @@ cp_check($beat($bearer, ['enroll_refresh' => $oldFp]) === $base, 'S5b row 8 curr
 
 // Fail only the optional record write, leaving the real enrollment transaction and receipt alone.
 $lagUid = $uuid(6101);
-[$lagBearer] = $admit('enroll', ['agent_uid' => $lagUid, 'enrollment_key' => $key]);
+[$lagKeyBearer] = $admit('enroll', ['agent_uid' => $lagUid, 'enrollment_key' => $key]);
+$lagKeyHash = hash('sha256', $lagKeyBearer);
 $p->exec("CREATE TRIGGER fixture_record_lag BEFORE UPDATE ON agents FOR EACH ROW BEGIN
-    IF NOT (NEW.enroll_cred_fp <=> OLD.enroll_cred_fp) THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture record unavailable'; END IF; END");
+    IF NOT (NEW.enroll_cred_fp <=> OLD.enroll_cred_fp) OR NOT (NEW.enroll_cred_auth_hash <=> OLD.enroll_cred_auth_hash) THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture record unavailable'; END IF; END");
 try {
-    [$lagBearer] = $admit('enroll_exchange', ['agent_uid' => $lagUid, 'enroll_token' => $oldCode], $lagBearer);
-    $checkRecord($lagUid, $id, 'key', mp_ec_fingerprint($key));
-    cp_check($beat($lagBearer, ['enroll_refresh' => $oldFp]) === $beat($lagBearer, []), 'S5b row 8 committed enrollment survives a lagging record');
+    [$lagBearer, $lagReply] = $admit('enroll_exchange', ['agent_uid' => $lagUid, 'enroll_token' => $oldCode], $lagKeyBearer);
+    $checkRecord($lagUid, $id, 'key', mp_ec_fingerprint($key), $lagKeyHash);
+    $withoutLag = $beat($lagBearer, []);
+    $expectedLag = json_decode($withoutLag[1], true, 32, JSON_THROW_ON_ERROR);
+    $expectedLag['rotate_token'] = true;
+    [$lagStatus, $lagWire] = $beat($lagBearer, ['enroll_refresh' => $oldFp]);
+    $lagAnswer = json_decode($lagWire, true, 32, JSON_THROW_ON_ERROR);
+    ksort($lagAnswer);
+    ksort($expectedLag);
+    cp_check(str_replace($lagBearer, '<issued>', $lagReply) === $admissionBytes['enroll_exchange']
+        && !isset(json_decode($withoutLag[1], true, 32, JSON_THROW_ON_ERROR)['rotate_token'])
+        && $lagStatus === 200 && $lagAnswer === $expectedLag,
+        'S5b row 8 committed enrollment survives a lagging record');
 } finally {
     $p->exec('DROP TRIGGER fixture_record_lag');
 }
@@ -201,11 +213,13 @@ foreach ([30, 31] as $customer) {
 $reportStates = ['key','current','needs refresh','link off','link expired','link deleted','other customer','not recorded','foreign link','archived',
     'refresh held','key deleted','key off','key expired'];
 $expectedDetails = [];
+$reportHashes = [];
 foreach ($reportStates as $i => $state) {
     [$linkId, $value] = $newKey($state === 'foreign link' ? 10 : 30);
     $hostName = $state === 'needs refresh' ? $oldCode . "\n" . $key : 'Report ' . $i;
     $version = $state === 'needs refresh' ? $oldFp : '1.29.0';
     $hash = hash('sha256', random_bytes(32));
+    $reportHashes[] = $hash;
     $client = $state === 'other customer' ? 31 : 30;
     $p->prepare("INSERT INTO agents(tenant_id,client_id,agent_uid,auth_token_hash,hostname,agent_version,last_seen_at,is_archived)
         VALUES(3,?,?,?,?,?,'2026-12-01 01:02:03',?)")->execute([$client, $uuid(6200 + $i), $hash, $hostName, $version, (int)($state === 'archived')]);
@@ -227,7 +241,7 @@ foreach ($reportStates as $i => $state) {
     }
 }
 $wireReport = $runReport();
-foreach ([$key, $oldCode, $newCode, $oldFp, $newFp] as $sensitive) {
+foreach ([$key, $oldCode, $newCode, $oldFp, $newFp, ...$reportHashes] as $sensitive) {
     cp_check(stripos($wireReport, $sensitive) === false, 'S5b row 6 report excludes credentials and fingerprints even in computer text');
 }
 $details = $customers = [];
@@ -309,6 +323,7 @@ cp_check((int)$one('SELECT is_active FROM enrollment_keys WHERE id=?', $grantId)
     'S5b row 2 customer-portal exchange consumed the one-use link');
 $grantAgent = $agent($grantUid);
 $recordedAt((int)$grantAgent['id'], $oneSecondEarlier);
+$grantAgent = $agent($grantUid);
 $grantOffer = mp_ec_offer($p, $grantAgent, mp_ec_fingerprint($grantCode), $oldSecret, time(), $cutoff);
 cp_check($grantOffer === ['rotate' => false, 'token' => null] && $auditCount() === $before, 'S5b row 2 consumed link gets no offer or audit');
 
@@ -483,6 +498,7 @@ $races = [
     'computer moved to another customer' => ['agents', 'UPDATE agents SET client_id=11 WHERE id=?'],
     'computer archived' => ['agents', 'UPDATE agents SET is_archived=1 WHERE id=?'],
     'sign-in replaced directly' => ['agents', 'UPDATE agents SET auth_token_hash=SHA2(UUID(),256) WHERE id=?'],
+    'record bound to another sign-in' => ['agents', 'UPDATE agents SET enroll_cred_auth_hash=SHA2(UUID(),256) WHERE id=?'],
     'record replaced by code' => ['agents', null],
     'record replaced by key' => ['agents', null],
     'recorded link changed' => ['agents', 'UPDATE agents SET enroll_key_id=NULL WHERE id=?'],
@@ -538,9 +554,10 @@ foreach ($races as $name => $race) {
         if ($child !== null) $reply = json_decode(ec_finish($child)[1], true, 32, JSON_THROW_ON_ERROR);
     }
     $after = $agent($raceUid);
+    $raceLabel = ($name === 'record bound to another sign-in' ? 'S5b 12.5 ' : 'S5b 12.4 ') . $name;
     cp_check($reply === ['rotate' => false, 'token' => $control ? $expectedCode : null] && $deviceAudits($device) === (int)$control
         && ($control ? $after['enroll_cred_offered_at'] !== null : $after['enroll_cred_offered_at'] === $snapshot['enroll_cred_offered_at'])
-        && $after['client_id'] === $changed['client_id'] && $after['tenant_id'] === $changed['tenant_id'], 'S5b 12.4 ' . $name);
+        && $after['client_id'] === $changed['client_id'] && $after['tenant_id'] === $changed['tenant_id'], $raceLabel);
 }
 
 // Pause the real enrollment transaction after its bearer update. Only this fixture has the barrier table and trigger.
@@ -589,6 +606,226 @@ foreach (['other computer' => 'enroll_exchange', 'same computer by code' => 'enr
         'S5b 12.4 real enrollment and offer finish without deadlock for ' . $case);
 }
 $p->exec('DROP TRIGGER fixture_ec_exchange');
+
+// S5b 12.5. Same-code re-enrollment whose optional record write fails (rotation with bearer and take-over without).
+$config['app_secret'] = $oldSecret;
+unset($config['enroll_refresh_recorded_before']);
+$saveConfig();
+[$sameLinkId] = $newKey(10);
+$sameOldCode = mp_et_make($oldSecret, $sameLinkId);
+$sameOldFp = mp_ec_fingerprint($sameOldCode);
+$sameNewCode = mp_et_make($newSecret, $sameLinkId);
+$sameNewFp = mp_ec_fingerprint($sameNewCode);
+$sameCases = [];
+foreach (['rotation' => true, 'take-over' => false] as $mode => $withBearer) {
+    $sameUid = $uuid($withBearer ? 6701 : 6702);
+    [$firstBearer] = $admit('enroll_exchange', ['agent_uid' => $sameUid, 'enroll_token' => $sameOldCode]);
+    $recorded = $checkRecord($sameUid, $sameLinkId, 'token', $sameOldFp);
+    $sameCases[$mode] = ['uid' => $sameUid, 'firstBearer' => $firstBearer, 'recorded' => $recorded, 'withBearer' => $withBearer];
+}
+$sameCutoff = $afterSecond(max($sameCases['rotation']['recorded']['enroll_cred_at'],
+    $sameCases['take-over']['recorded']['enroll_cred_at']));
+$config['enroll_refresh_recorded_before'] = $sameCutoff;
+$saveConfig();
+$afterSecond($sameCutoff);
+$p->exec("CREATE TRIGGER fixture_record_lag BEFORE UPDATE ON agents FOR EACH ROW BEGIN
+    IF NOT (NEW.enroll_cred_auth_hash <=> OLD.enroll_cred_auth_hash) THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture record unavailable'; END IF; END");
+try {
+    foreach ($sameCases as $mode => &$case) {
+        [$nextBearer] = $admit('enroll_exchange', ['agent_uid' => $case['uid'], 'enroll_token' => $sameOldCode],
+            $case['withBearer'] ? $case['firstBearer'] : null);
+        $afterLag = $agent($case['uid']);
+        cp_check($nextBearer !== $case['firstBearer']
+            && $afterLag['auth_token_hash'] === hash('sha256', $nextBearer)
+            && $afterLag['auth_token_hash'] !== $case['recorded']['auth_token_hash']
+            && (int)$afterLag['enroll_key_id'] === $sameLinkId
+            && $afterLag['enroll_cred_kind'] === 'token'
+            && $afterLag['enroll_cred_fp'] === $sameOldFp
+            && $afterLag['enroll_cred_auth_hash'] === $case['recorded']['auth_token_hash']
+            && $afterLag['enroll_cred_at'] === $case['recorded']['enroll_cred_at']
+            && $afterLag['enroll_cred_at'] < $sameCutoff,
+            "S5b 12.5 same-code $mode commits new sign-in while pre-cutoff record lags");
+        $case['nextBearer'] = $nextBearer;
+    }
+    unset($case);
+    $config['app_secret'] = $newSecret;
+    $saveConfig();
+    foreach ($sameCases as $mode => $case) {
+        $deviceId = (int)$case['recorded']['id'];
+        $noField = $beat($case['nextBearer'], []);
+        $expectedBeat = json_decode($noField[1], true, 32, JSON_THROW_ON_ERROR);
+        $expectedBeat['rotate_token'] = true;
+        [$beatStatus, $beatWire] = $beat($case['nextBearer'], ['enroll_refresh' => $sameOldFp]);
+        $beatAns = json_decode($beatWire, true, 32, JSON_THROW_ON_ERROR);
+        ksort($beatAns);
+        ksort($expectedBeat);
+        $afterBeat = $agent($case['uid']);
+        cp_check(!isset(json_decode($noField[1], true, 32, JSON_THROW_ON_ERROR)['rotate_token'])
+            && $beatStatus === 200 && !isset($beatAns['enroll_refresh']) && $beatAns === $expectedBeat
+            && $deviceAudits($deviceId) === 0
+            && $afterBeat['enroll_cred_offered_at'] === $case['recorded']['enroll_cred_offered_at']
+            && stripos($beatWire, $afterBeat['auth_token_hash']) === false
+            && stripos($beatWire, $afterBeat['enroll_cred_auth_hash']) === false,
+            "S5b 12.5 same-code $mode unbound record gets no code or audit and requests rotation");
+    }
+    $lagReportRaw = $runReport();
+    $lagReportByAgent = [];
+    foreach (explode("\n", trim($lagReportRaw)) as $line) {
+        $decoded = json_decode($line, true, 32, JSON_THROW_ON_ERROR);
+        if (($decoded['type'] ?? '') === 'computer') $lagReportByAgent[(int)$decoded['agent_id']] = $decoded;
+    }
+    foreach ($sameCases as $mode => $case) {
+        $deviceId = (int)$case['recorded']['id'];
+        $afterLag = $agent($case['uid']);
+        cp_check(($lagReportByAgent[$deviceId]['state'] ?? null) === 'not recorded'
+            && array_key_exists('setup_link_id', $lagReportByAgent[$deviceId])
+            && $lagReportByAgent[$deviceId]['setup_link_id'] === null
+            && stripos($lagReportRaw, $afterLag['auth_token_hash']) === false
+            && stripos($lagReportRaw, $afterLag['enroll_cred_auth_hash']) === false,
+            "S5b 12.5 same-code $mode unbound record reports as not recorded");
+    }
+} finally {
+    $p->exec('DROP TRIGGER fixture_record_lag');
+    $config['app_secret'] = $newSecret;
+    $saveConfig();
+}
+$tenantCurrentBefore = 0;
+foreach (explode("\n", trim($lagReportRaw)) as $line) {
+    $decoded = json_decode($line, true, 32, JSON_THROW_ON_ERROR);
+    if (($decoded['type'] ?? '') === 'tenant' && ($decoded['tenant_id'] ?? 0) === 1) {
+        $tenantCurrentBefore = (int)($decoded['counts']['current'] ?? 0);
+    }
+}
+foreach ($sameCases as $mode => &$case) {
+    [$reboundBearer] = $admit('enroll_exchange', ['agent_uid' => $case['uid'], 'enroll_token' => $sameNewCode], $case['nextBearer']);
+    $rebound = $checkRecord($case['uid'], $sameLinkId, 'token', $sameNewFp);
+    cp_check($rebound['enroll_cred_auth_hash'] === hash('sha256', $reboundBearer)
+        && $rebound['enroll_cred_at'] > $sameCutoff,
+        "S5b 12.5 same-code $mode recovery exchange records and binds the new sign-in");
+    $case['rebound'] = $rebound;
+}
+unset($case);
+$reboundReportLines = array_map(static fn(string $line): array => json_decode($line, true, 32, JSON_THROW_ON_ERROR),
+    explode("\n", trim($runReport())));
+$reboundComputers = [];
+$tenantCurrentAfter = 0;
+foreach ($reboundReportLines as $entry) {
+    if (($entry['type'] ?? '') === 'computer') $reboundComputers[(int)$entry['agent_id']] = $entry;
+    if (($entry['type'] ?? '') === 'tenant' && ($entry['tenant_id'] ?? 0) === 1) {
+        $tenantCurrentAfter = (int)($entry['counts']['current'] ?? 0);
+    }
+}
+cp_check(!isset($reboundComputers[(int)$sameCases['rotation']['recorded']['id']])
+    && !isset($reboundComputers[(int)$sameCases['take-over']['recorded']['id']])
+    && $tenantCurrentAfter === $tenantCurrentBefore + 2,
+    'S5b 12.5 recovered computers disappear from attention list and count as current');
+
+// S5b 12.5. Sign-in replaced directly (no enrollment), then check-in with the new bearer.
+$config['enroll_refresh_recorded_before'] = $cutoff;
+$saveConfig();
+$directUid = $uuid(6703);
+[$directOldBearer] = $admit('enroll_exchange', ['agent_uid' => $directUid, 'enroll_token' => $sameNewCode]);
+$directBefore = $agent($directUid);
+$directId = (int)$directBefore['id'];
+mp_ec_record($p, 1, $directId, $directBefore['auth_token_hash'], $sameLinkId, 'token', $sameOldFp);
+$recordedAt($directId, $oneSecondEarlier);
+$directRecorded = $agent($directUid);
+$directBearer = bin2hex(random_bytes(32));
+$directHash = hash('sha256', $directBearer);
+$p->prepare('UPDATE agents SET auth_token_hash=? WHERE id=?')->execute([$directHash, $directId]);
+$directNoField = $beat($directBearer, []);
+$directExpected = json_decode($directNoField[1], true, 32, JSON_THROW_ON_ERROR);
+$directExpected['rotate_token'] = true;
+[$directStatus, $directWire] = $beat($directBearer, ['enroll_refresh' => $sameOldFp]);
+$directAns = json_decode($directWire, true, 32, JSON_THROW_ON_ERROR);
+ksort($directAns);
+ksort($directExpected);
+$directAfter = $agent($directUid);
+$directReport = [];
+foreach (explode("\n", trim($runReport())) as $line) {
+    $decoded = json_decode($line, true, 32, JSON_THROW_ON_ERROR);
+    if (($decoded['type'] ?? '') === 'computer') $directReport[(int)$decoded['agent_id']] = $decoded;
+}
+cp_check($directAfter['enroll_cred_at'] === $oneSecondEarlier
+    && $directAfter['enroll_cred_auth_hash'] === $directRecorded['auth_token_hash']
+    && $directAfter['auth_token_hash'] === $directHash
+    && !isset(json_decode($directNoField[1], true, 32, JSON_THROW_ON_ERROR)['rotate_token'])
+    && $directStatus === 200 && !isset($directAns['enroll_refresh']) && $directAns === $directExpected
+    && $deviceAudits($directId) === 0
+    && $directAfter['enroll_cred_offered_at'] === $directRecorded['enroll_cred_offered_at']
+    && ($directReport[$directId]['state'] ?? null) === 'not recorded',
+    'S5b 12.5 direct sign-in replacement gets no code or audit, requests rotation, and reports as not recorded');
+
+// S5b 12.6. Pre-lock refusal for held computer (at cutoff) and computer inside its claimed hour; 61-minute positive control.
+$preLockUid = $uuid(6704);
+[$preLockBearer] = $admit('enroll_exchange', ['agent_uid' => $preLockUid, 'enroll_token' => $sameNewCode]);
+$preLockRow = $agent($preLockUid);
+$preLockId = (int)$preLockRow['id'];
+mp_ec_record($p, 1, $preLockId, $preLockRow['auth_token_hash'], $sameLinkId, 'token', $sameOldFp);
+$recordedAt($preLockId, $cutoff);
+$heldSnapshot = $agent($preLockUid);
+$recordedAt($preLockId, $oneSecondEarlier);
+$p->prepare('UPDATE agents SET enroll_cred_offered_at=UTC_TIMESTAMP() - INTERVAL 30 MINUTE WHERE id=?')->execute([$preLockId]);
+$insideHourSnapshot = $agent($preLockUid);
+$child = null;
+$p->beginTransaction();
+try {
+    $p->query('SELECT id FROM tenants WHERE id=1 FOR UPDATE')->fetchColumn();
+    foreach ([
+        'held computer at cutoff' => $heldSnapshot,
+        'computer inside its claimed hour' => $insideHourSnapshot,
+    ] as $label => $snap) {
+        $child = $startOffer($snap, $sameOldFp);
+        $sessionId($child);
+        $read = [$child[1][1]];
+        $write = $except = null;
+        if (stream_select($read, $write, $except, 8) !== 1) {
+            throw new RuntimeException('Offer attempted to wait on tenant lock for ' . $label);
+        }
+        $finished = $child;
+        $child = null;
+        $reply = json_decode(ec_finish($finished)[1], true, 32, JSON_THROW_ON_ERROR);
+        cp_check($reply === $no && $deviceAudits($preLockId) === 0
+            && $agent($preLockUid)['enroll_cred_offered_at'] === $insideHourSnapshot['enroll_cred_offered_at'],
+            "S5b 12.6 $label returns while the tenant lock is still held");
+    }
+} finally {
+    if ($p->inTransaction()) $p->rollBack();
+    if ($child !== null) ec_finish($child);
+}
+$p->prepare('UPDATE agents SET enroll_cred_offered_at=UTC_TIMESTAMP() - INTERVAL 61 MINUTE WHERE id=?')->execute([$preLockId]);
+$expiredHourSnapshot = $agent($preLockUid);
+$positiveChild = $startOffer($expiredHourSnapshot, $sameOldFp);
+$sessionId($positiveChild);
+$positiveReply = json_decode(ec_finish($positiveChild)[1], true, 32, JSON_THROW_ON_ERROR);
+cp_check($positiveReply === ['rotate' => false, 'token' => $sameNewCode] && $deviceAudits($preLockId) === 1
+    && $agent($preLockUid)['enroll_cred_offered_at'] !== $expiredHourSnapshot['enroll_cred_offered_at'],
+    'S5b 12.6 computer whose claimed hour ended 61 minutes ago is still offered');
+
+// S5b 12.6. Report lists a reserved customer's stale computer as link off, never needs refresh.
+$reservedClient = 90;
+$p->prepare('INSERT INTO clients VALUES(?,1,?,?,?)')
+    ->execute([$reservedClient, MP_HOUSE_RECLAIM_CLIENT_NAME, MP_HOUSE_RECLAIM_CLIENT_NOTE, $uuid($reservedClient)]);
+[$reservedKeyId] = $newKey($reservedClient);
+$reservedUid = $uuid(6705);
+$reservedHash = hash('sha256', random_bytes(32));
+$p->prepare("INSERT INTO agents(tenant_id,client_id,agent_uid,auth_token_hash,hostname,agent_version,last_seen_at,is_archived)
+    VALUES(1,?,?,?,'Reserved computer','1.29.0','2026-12-01 01:02:03',0)")
+    ->execute([$reservedClient, $reservedUid, $reservedHash]);
+$reservedAgentId = (int)$p->lastInsertId();
+mp_ec_record($p, 1, $reservedAgentId, $reservedHash, $reservedKeyId, 'token',
+    mp_ec_fingerprint(mp_et_make($oldSecret, $reservedKeyId)));
+$recordedAt($reservedAgentId, $oneSecondEarlier);
+$reservedComputer = null;
+$reservedCustomerLine = null;
+foreach (explode("\n", trim($runReport())) as $line) {
+    $decoded = json_decode($line, true, 32, JSON_THROW_ON_ERROR);
+    if (($decoded['type'] ?? '') === 'computer' && ($decoded['agent_id'] ?? 0) === $reservedAgentId) $reservedComputer = $decoded;
+    if (($decoded['type'] ?? '') === 'customer' && ($decoded['client_id'] ?? 0) === $reservedClient) $reservedCustomerLine = $decoded;
+}
+cp_check($reservedComputer !== null && $reservedComputer['state'] === 'link off'
+    && $reservedCustomerLine !== null && ($reservedCustomerLine['counts'] ?? null) === ['link off' => 1],
+    'S5b 12.6 report shows a reserved customer stale computer as link off');
 
 // Single mode is valid only with the house registry row. The other synthetic tenants have finished their cases.
 $p->exec('DELETE FROM tenants WHERE id IN (2,3)');

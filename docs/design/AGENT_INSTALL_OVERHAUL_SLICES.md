@@ -216,4 +216,4 @@ bend:
 | Pin on the signing-profile EKU plus subject instead of per-release thumbprints | S6 (pulled forward from S7 by the coordinator, 2026-12-02) | **Approved** (Frank, 2026-12-01); thumbprints stay as a fallback for one release and S7 removes that route |
 | AV false-positive submissions for each new signed MSI and EXE | S3 onward | **Approved**; coordinator and Frank submit, the slice report lists the files |
 | Any migration S5 turns out to need (none planned) | S5 | Frank, through the coordinator |
-| Five nullable credential columns on `agents` | S5b round A | Frank approves the migration through the coordinator. Deploy the portal code first, apply the migration, and run the credential report before any core MSI reaches a computer, including 1.29.0. |
+| Six nullable credential columns on `agents` | S5b round A | Frank approves the migration through the coordinator. Deploy the portal code first, apply the migration, and run the credential report before any core MSI reaches a computer, including 1.29.0. |

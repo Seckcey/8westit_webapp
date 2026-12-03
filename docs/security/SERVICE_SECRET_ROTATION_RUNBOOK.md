@@ -132,9 +132,10 @@ Download fresh installers and replace the saved codes in Intune, GPO and other d
 ### Planned change
 
 1. After round A and its migration, run `php cron/enroll_credential_report.php` from the deployed
-   portal directory. Check the versions of the `current` code holders by tenant and customer.
-   Wait for those computers to check in with a round-B agent. Agent 1.29.0 can receive the
-   agent update on its sign-in, but cannot collect a fresh code.
+   portal directory. Check the versions of the `current` code holders by tenant and customer, and
+   understand any `not recorded` code holders before changing the secret. Wait for those computers
+   to check in with a round-B agent. Agent 1.29.0 can receive the agent update on its sign-in, but
+   cannot collect a fresh code.
 2. In the same configuration edit that changes `app_secret`, enter the actual UTC time of the
    change in place of the placeholder below. Use a space between the date and time.
 
@@ -161,16 +162,17 @@ Download fresh installers and replace the saved codes in Intune, GPO and other d
    above. Run the report again. Reviewed computers recorded before it can collect a new code
    on their next eligible heartbeat.
 
-The report and the cutoff use the stored enrollment time. A re-enrollment can succeed even when
-its credential record fails to update. In that case an earlier code record can still qualify
-for refresh.
+A credential record counts only for the sign-in it was written with. A computer whose record did
+not follow its sign-in shows as `not recorded`, is never offered a code, and is recorded again by
+one ordinary rotation while its code still works.
 
 A computer that loses its sign-in before it refreshes needs the right customer's fresh installer.
 For `link off`, `link expired`, `link deleted` or `other customer`, use a valid setup link for
 the computer's current customer.
 
-`not recorded` means the portal has no accepted credential on file since the migration. A
-round-B code holder can create its first record by rotating while the old code still works.
+`not recorded` means the portal has no credential record bound to the computer's current sign-in,
+including computers that have not enrolled since the migration. A round-B code holder can write a
+bound record by rotating while the old code still works.
 If the secret has already changed, that computer needs a fresh installer. For a same-build
 reinstall, uninstall first and then run the newly downloaded file. Until the portal, migration
 and round-B agent are in place, follow the S5 manual recovery procedure for affected computers.

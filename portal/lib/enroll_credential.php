@@ -12,9 +12,9 @@ function mp_ec_record(PDO $pdo, int $tenantId, int $agentId, string $tokenHash, 
 {
     $write = static function () use ($pdo, $agentId, $tokenHash, $keyId, $kind, $fp): void {
         $stmt = $pdo->prepare('UPDATE agents SET enroll_key_id = ?, enroll_cred_kind = ?, enroll_cred_fp = ?,
-            enroll_cred_at = UTC_TIMESTAMP(), enroll_cred_offered_at = NULL
+            enroll_cred_auth_hash = ?, enroll_cred_at = UTC_TIMESTAMP(), enroll_cred_offered_at = NULL
             WHERE id = ? AND tenant_id = ? AND auth_token_hash = ?');
-        $stmt->execute([$keyId, $kind, $fp, $agentId, tenant_require(), $tokenHash]);
+        $stmt->execute([$keyId, $kind, $fp, $tokenHash, $agentId, tenant_require(), $tokenHash]);
     };
     if (tenant_bound() === $tenantId) $write();
     else tenant_scope($tenantId, $write);
@@ -22,9 +22,12 @@ function mp_ec_record(PDO $pdo, int $tenantId, int $agentId, string $tokenHash, 
 
 function mp_ec_state(array $agent, mixed $presented, ?string $currentToken): string
 {
-    if (!array_key_exists('enroll_cred_kind', $agent) || !is_string($presented)
-        || preg_match('/\A[0-9a-f]{32}\z/', $presented) !== 1) return 'off';
-    if ($agent['enroll_cred_kind'] === null) return 'unrecorded';
+    if (!array_key_exists('enroll_cred_kind', $agent) || !array_key_exists('enroll_cred_auth_hash', $agent)
+        || !is_string($presented) || preg_match('/\A[0-9a-f]{32}\z/', $presented) !== 1) return 'off';
+    $bound = $agent['enroll_cred_auth_hash'];
+    $auth = $agent['auth_token_hash'] ?? null;
+    if ($agent['enroll_cred_kind'] === null || !is_string($bound) || !is_string($auth)
+        || !hash_equals($bound, $auth)) return 'unrecorded';
     $fp = $agent['enroll_cred_fp'] ?? null;
     if ($agent['enroll_cred_kind'] !== 'token' || !is_string($fp) || !hash_equals($fp, $presented)) return 'other';
     if ($currentToken === null || hash_equals($fp, mp_ec_fingerprint($currentToken))) return 'current';
@@ -60,7 +63,12 @@ function mp_ec_offer(PDO $pdo, array $agent, mixed $presented, string $appSecret
         if ($state === 'unrecorded') return ['rotate' => !$pdo->inTransaction(), 'token' => null];
         if ($state !== 'stale') return $none;
         $cutoff = mp_ec_cutoff($recordedBefore, $now);
-        if ($cutoff === null || $pdo->inTransaction()) return $none;
+        $recordedAt = $agent['enroll_cred_at'] ?? null;
+        $offeredAt = $agent['enroll_cred_offered_at'] ?? null;
+        if ($cutoff === null || !is_string($recordedAt) || $recordedAt === '' || $recordedAt >= $cutoff
+            || ($offeredAt !== null && (!is_string($offeredAt) || $offeredAt === ''
+                || $offeredAt >= gmdate('Y-m-d H:i:s', $now - 3600)))
+            || $pdo->inTransaction()) return $none;
 
         $tenantId = (int)($agent['tenant_id'] ?? 0);
         $agentId = (int)$agent['id'];
@@ -77,9 +85,9 @@ function mp_ec_offer(PDO $pdo, array $agent, mixed $presented, string $appSecret
             if (count($links) !== 1) return false;
             $link = $links[0];
 
-            $computer = $pdo->prepare('SELECT id, tenant_id, client_id, enroll_key_id, enroll_cred_kind,
-                    enroll_cred_fp, enroll_cred_at FROM agents WHERE id = ? AND tenant_id = ? AND is_archived = 0
-                    AND auth_token_hash = ? FOR UPDATE');
+            $computer = $pdo->prepare('SELECT id, tenant_id, client_id, auth_token_hash, enroll_key_id,
+                    enroll_cred_kind, enroll_cred_fp, enroll_cred_auth_hash, enroll_cred_at
+                FROM agents WHERE id = ? AND tenant_id = ? AND is_archived = 0 AND auth_token_hash = ? FOR UPDATE');
             $computer->execute([$agentId, $tenantId, $tokenHash]);
             $locked = $computer->fetch(PDO::FETCH_ASSOC);
             if (!$locked || (int)$locked['enroll_key_id'] !== $keyId || mp_ec_state($locked, $presented, $current) !== 'stale'
@@ -90,9 +98,10 @@ function mp_ec_offer(PDO $pdo, array $agent, mixed $presented, string $appSecret
 
             $claim = $pdo->prepare("UPDATE agents SET enroll_cred_offered_at = UTC_TIMESTAMP()
                 WHERE id = ? AND tenant_id = ? AND is_archived = 0 AND auth_token_hash = ? AND client_id = ? AND enroll_key_id = ?
-                AND enroll_cred_kind = 'token' AND enroll_cred_fp = ? AND enroll_cred_at < ?
+                AND enroll_cred_kind = 'token' AND enroll_cred_fp = ? AND enroll_cred_auth_hash = ? AND enroll_cred_at < ?
                 AND (enroll_cred_offered_at IS NULL OR enroll_cred_offered_at < UTC_TIMESTAMP() - INTERVAL 1 HOUR)");
-            $claim->execute([$agentId, $tenantId, $tokenHash, $link['client_id'], $keyId, $locked['enroll_cred_fp'], $cutoff]);
+            $claim->execute([$agentId, $tenantId, $tokenHash, $link['client_id'], $keyId, $locked['enroll_cred_fp'],
+                $tokenHash, $cutoff]);
             if ($claim->rowCount() !== 1) return false;
             mp_audit_write($pdo, $tenantId, null, $agentId, 'enroll_credential_offered', 'key=' . $keyId, null, true);
             return true;

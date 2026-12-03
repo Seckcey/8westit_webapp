@@ -17,6 +17,7 @@ const columns = [
   'enroll_key_id INT UNSIGNED NULL',
   'enroll_cred_kind VARCHAR(8) CHARACTER SET ascii NULL',
   'enroll_cred_fp CHAR(32) CHARACTER SET ascii NULL',
+  'enroll_cred_auth_hash CHAR(64) CHARACTER SET ascii NULL',
   'enroll_cred_at DATETIME NULL',
   'enroll_cred_offered_at DATETIME NULL',
 ];
@@ -32,7 +33,8 @@ function section(source, start, end) {
   return source.slice(from, to);
 }
 
-test('S5b migration and agents schema agree on all five nullable columns and manual down', () => {
+test('S5b 12.5 migration and agents schema agree on all six nullable columns and manual down', () => {
+  assert.equal(columns.length, 6);
   const migration = read('portal/db/migrations/2026-12-03_agent_enroll_credential.sql');
   const up = migration.replace(/--[^\n]*/g, '').trim().replace(/\s+/g, ' ');
   assert.equal(up, 'ALTER TABLE agents ' + columns.map(col => 'ADD COLUMN ' + col).join(', ') + ';');
@@ -120,4 +122,40 @@ test('S5b report is CLI only and contains no write statement or offer call', () 
   const source = read(report);
   assert.match(source, /PHP_SAPI !== 'cli'\) \{ http_response_code\(404\); exit; \}/);
   assert.doesNotMatch(source, /\b(?:INSERT|UPDATE|DELETE)\b|\bmp_(?:audit_write|ec_record|ec_offer)\s*\(/i);
+});
+
+test('S5b 12.5 claim statement and locked computer read carry the sign-in binding', () => {
+  const source = code(lib);
+  const recordFn = section(source, 'function mp_ec_record(', 'function mp_ec_state(');
+  assert.match(recordFn, /UPDATE\s+agents\s+SET\s+enroll_key_id\s*=\s*\?,\s*enroll_cred_kind\s*=\s*\?,\s*enroll_cred_fp\s*=\s*\?,\s*enroll_cred_auth_hash\s*=\s*\?,\s*enroll_cred_at\s*=\s*UTC_TIMESTAMP\(\),\s*enroll_cred_offered_at\s*=\s*NULL\s+WHERE\s+id\s*=\s*\?\s+AND\s+tenant_id\s*=\s*\?\s+AND\s+auth_token_hash\s*=\s*\?/);
+  assert.match(recordFn, /\$stmt->execute\(\[\$keyId,\s*\$kind,\s*\$fp,\s*\$tokenHash,\s*\$agentId,\s*tenant_require\(\),\s*\$tokenHash\]\)/);
+  const offerFn = source.slice(source.indexOf('function mp_ec_offer('));
+  assert.match(offerFn, /SELECT\s+id,\s*tenant_id,\s*client_id,\s*auth_token_hash,\s*enroll_key_id,\s*enroll_cred_kind,\s*enroll_cred_fp,\s*enroll_cred_auth_hash,\s*enroll_cred_at\s+FROM\s+agents\s+WHERE\s+id\s*=\s*\?\s+AND\s+tenant_id\s*=\s*\?\s+AND\s+is_archived\s*=\s*0\s+AND\s+auth_token_hash\s*=\s*\?\s+FOR\s+UPDATE/);
+  assert.match(offerFn, /UPDATE\s+agents\s+SET\s+enroll_cred_offered_at\s*=\s*UTC_TIMESTAMP\(\)\s+WHERE\s+id\s*=\s*\?\s+AND\s+tenant_id\s*=\s*\?\s+AND\s+is_archived\s*=\s*0\s+AND\s+auth_token_hash\s*=\s*\?\s+AND\s+client_id\s*=\s*\?\s+AND\s+enroll_key_id\s*=\s*\?\s+AND\s+enroll_cred_kind\s*=\s*'token'\s+AND\s+enroll_cred_fp\s*=\s*\?\s+AND\s+enroll_cred_auth_hash\s*=\s*\?\s+AND\s+enroll_cred_at\s*<\s*\?/);
+  assert.match(offerFn, /\$claim->execute\(\[\$agentId,\s*\$tenantId,\s*\$tokenHash,\s*\$link\['client_id'\],\s*\$keyId,\s*\$locked\['enroll_cred_fp'\],\s*\$tokenHash,\s*\$cutoff\]\)/);
+  for (const update of offerFn.matchAll(/\bUPDATE\s+agents\s+SET\b([\s\S]*?)\bWHERE\b/gi)) {
+    assert.doesNotMatch(update[1], /\benroll_cred_auth_hash\s*=/i);
+  }
+});
+
+test('S5b 12.5 report and offer never print or return either sign-in hash', () => {
+  const offerFn = code(lib).slice(code(lib).indexOf('function mp_ec_offer('));
+  for (const ret of offerFn.matchAll(/\breturn\b([^;]*);/g)) {
+    assert.doesNotMatch(ret[1], /auth_token_hash|enroll_cred_auth_hash|\$tokenHash|\$bound|\$auth\b|\$locked|\$agent/);
+  }
+  const beatBlock = section(code(heartbeat), "if (array_key_exists('enroll_refresh', $in))", '$upd = agent_update_resolve_current(');
+  assert.doesNotMatch(beatBlock, /auth_token_hash|enroll_cred_auth_hash|enroll_cred_fp/);
+  const reportCode = code(report);
+  const stateFn = section(reportCode, 'function credential_report_state(', 'function credential_report_text(');
+  for (const ret of stateFn.matchAll(/\breturn\b([^;]*);/g)) {
+    assert.doesNotMatch(ret[1], /auth_token_hash|enroll_cred_auth_hash|enroll_cred_fp|\$bound|\$auth\b|\$token\b/);
+  }
+  const reportBody = reportCode.slice(reportCode.indexOf('function credential_report_text('));
+  const strippedSelect = reportBody
+    .replace(/COLUMN_NAME\s+IN\s*\(\s*'enroll_cred_kind',\s*'enroll_cred_auth_hash'\s*\)/, '')
+    .replace(/,\s*auth_token_hash,\s*enroll_key_id,\s*enroll_cred_kind,\s*enroll_cred_fp,\s*enroll_cred_auth_hash,\s*enroll_cred_at/, '');
+  assert.doesNotMatch(strippedSelect, /auth_token_hash|enroll_cred_auth_hash|enroll_cred_fp/);
+  for (const call of reportBody.matchAll(/\bcredential_report_line\s*\(([\s\S]*?)\);/g)) {
+    assert.doesNotMatch(call[1], /auth_token_hash|enroll_cred_auth_hash|enroll_cred_fp|\$row\s*(?:,|\]|\))|\$link\s*(?:,|\]|\))/);
+  }
 });

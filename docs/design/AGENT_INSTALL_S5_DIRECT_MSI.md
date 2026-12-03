@@ -320,7 +320,7 @@ changes customer by installing another customer's file: the portal refuses it.
 ## 11. S5b (follow-up slice, open): refresh the stored credential over the computer's own sign-in
 
 Round A records each accepted credential and adds the heartbeat field and the operator report.
-Frank approves the five-column migration through the coordinator before any core MSI rollout.
+Frank approves the six-column migration through the coordinator before any core MSI rollout.
 Round B adds pending credentials and automatic refresh on the computer. [Implementation and release order](AGENT_INSTALL_S5B_CREDENTIAL_REFRESH.md)
 
 **Problem.** An MSI-installed computer keeps an enrollment token in its credential slot, and that

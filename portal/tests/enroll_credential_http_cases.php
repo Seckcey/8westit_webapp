@@ -30,8 +30,9 @@ foreach ($routes as $route => $fields) {
     $admissionBytes[$route] = str_replace($bearer, '<issued>', $reply);
 }
 $p->exec('ALTER TABLE agents DROP COLUMN enroll_key_id, DROP COLUMN enroll_cred_kind, DROP COLUMN enroll_cred_fp,
-    DROP COLUMN enroll_cred_at, DROP COLUMN enroll_cred_offered_at');
-cp_check(!array_key_exists('enroll_cred_kind', $agent($uuid(6010))), 'S5b row 7 the fixture has the predecessor schema');
+    DROP COLUMN enroll_cred_auth_hash, DROP COLUMN enroll_cred_at, DROP COLUMN enroll_cred_offered_at');
+cp_check(!array_key_exists('enroll_cred_kind', $agent($uuid(6010)))
+    && !array_key_exists('enroll_cred_auth_hash', $agent($uuid(6010))), 'S5b row 7 the fixture has the predecessor schema');
 foreach ($legacyCases as [$version, $bearer, $body, $baseline]) {
     $without = $beat($bearer, $body);
     cp_check($without === $baseline && $beat($bearer, $body + ['enroll_refresh' => $proof]) === $without,

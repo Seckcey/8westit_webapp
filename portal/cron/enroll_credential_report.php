@@ -7,11 +7,15 @@ define('MP_BOOTSTRAP_THROW_ON_MISSING_CONFIG', true);
 function credential_report_state(array $row, ?array $link, string $secret, bool $activeTenant, int $now, ?string $cutoff): string
 {
     $kind = $row['enroll_cred_kind'] ?? null;
-    if ($kind === null) return 'not recorded';
+    $bound = $row['enroll_cred_auth_hash'] ?? null;
+    $auth = $row['auth_token_hash'] ?? null;
+    if ($kind === null || !is_string($bound) || !is_string($auth) || !hash_equals($bound, $auth)) return 'not recorded';
     if ($kind === 'key') return 'key';
     if ($link === null) return 'link deleted';
     if ((int)$link['client_id'] !== (int)$row['client_id']) return 'other customer';
-    if (!$activeTenant || (int)$link['is_active'] !== 1) return 'link off';
+    if (!$activeTenant || (int)$link['is_active'] !== 1
+        || mp_house_reclaim_client_row_reserved(['tenant_id' => $link['client_tenant_id'] ?? 0,
+            'name' => $link['client_name'] ?? '', 'notes' => $link['client_notes'] ?? ''])) return 'link off';
     if (!id_row_is_valid($link, $now)) return 'link expired';
     $token = mp_et_make($secret, (int)$row['enroll_key_id']);
     if ($kind !== 'token' || $token === null || !is_string($row['enroll_cred_fp'])) return 'not recorded';
@@ -45,8 +49,8 @@ try {
     $pdo = new PDO("mysql:host={$d['host']}$port;dbname={$d['name']};charset={$d['charset']}", $d['user'], $d['pass'],
         [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
          PDO::ATTR_EMULATE_PREPARES => false]);
-    $hasRecord = (bool)$pdo->query("SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
-        AND TABLE_NAME='agents' AND COLUMN_NAME='enroll_cred_kind'")->fetchColumn();
+    $hasRecord = (int)$pdo->query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
+        AND TABLE_NAME='agents' AND COLUMN_NAME IN ('enroll_cred_kind', 'enroll_cred_auth_hash')")->fetchColumn() === 2;
     $now = time();
     $cutoff = mp_ec_cutoff(cfg('enroll_refresh_recorded_before', null), $now);
     credential_report_line(['type' => 'cutoff', 'enroll_refresh_recorded_before' => $cutoff ?? 'none']);
@@ -57,11 +61,12 @@ try {
             $tenantId = tenant_require();
             $links = [];
             if ($hasRecord) {
-                $q = tenant_query($pdo, 'SELECT k.id, k.client_id, k.is_active, k.expires_at
+                $q = tenant_query($pdo, 'SELECT k.id, k.client_id, k.is_active, k.expires_at,
+                        c.tenant_id AS client_tenant_id, c.name AS client_name, c.notes AS client_notes
                     FROM enrollment_keys k JOIN clients c ON c.id = k.client_id WHERE c.tenant_id = ?', [$tenantId]);
                 foreach ($q as $link) $links[(int)$link['id']] = $link;
             }
-            $fields = $hasRecord ? ', enroll_key_id, enroll_cred_kind, enroll_cred_fp, enroll_cred_at' : '';
+            $fields = $hasRecord ? ', auth_token_hash, enroll_key_id, enroll_cred_kind, enroll_cred_fp, enroll_cred_auth_hash, enroll_cred_at' : '';
             $q = $pdo->prepare("SELECT id, client_id, hostname, agent_version, last_seen_at $fields
                 FROM agents WHERE tenant_id = ? AND is_archived = 0 ORDER BY client_id, id");
             $q->execute([$tenantId]);
@@ -78,7 +83,8 @@ try {
                 if ($state !== 'key' && $state !== 'current') {
                     credential_report_line(['type' => 'computer', 'tenant_id' => $tenantId, 'client_id' => $clientId ?: null,
                         'agent_id' => (int)$row['id'], 'hostname' => credential_report_text((string)$row['hostname']),
-                        'agent_version' => $version, 'last_seen_at' => $row['last_seen_at'], 'setup_link_id' => $linkId, 'state' => $state]);
+                        'agent_version' => $version, 'last_seen_at' => $row['last_seen_at'],
+                        'setup_link_id' => $state === 'not recorded' ? null : $linkId, 'state' => $state]);
                 }
             }
             foreach ($customers as $id => $counts) {

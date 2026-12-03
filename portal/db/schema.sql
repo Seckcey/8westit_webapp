@@ -113,6 +113,7 @@ CREATE TABLE IF NOT EXISTS agents (
   enroll_key_id          INT UNSIGNED NULL,
   enroll_cred_kind       VARCHAR(8)  CHARACTER SET ascii NULL,
   enroll_cred_fp         CHAR(32)    CHARACTER SET ascii NULL,
+  enroll_cred_auth_hash  CHAR(64)    CHARACTER SET ascii NULL,
   enroll_cred_at         DATETIME NULL,
   enroll_cred_offered_at DATETIME NULL,
   hostname        VARCHAR(128) NOT NULL DEFAULT '',
