@@ -82,24 +82,39 @@ namespace EightWest.Agent
                 using (var key = baseKey.OpenSubKey(path, writable: true))
                 {
                     if (key == null) return "missing";
-                    var current = key.GetValue(ValueName) as string;
-                    switch (Decide(current, state.LastGoodEnrollKey))
-                    {
-                        case Action.SaveLastGood:
-                            state.LastGoodEnrollKey = current;
-                            if (save) state.Save();
-                            return "saved";
-                        case Action.RestoreRegistry:
-                            key.SetValue(ValueName, state.LastGoodEnrollKey, RegistryValueKind.String);
-                            return "restored";
-                        default:
-                            return "none";
-                    }
+                    return ApplyValue(state, key.GetValue(ValueName) as string, save,
+                        value => key.SetValue(ValueName, value, RegistryValueKind.String));
                 }
             }
             catch (Exception ex)
             {
                 return "failed:" + RuntimeDiagnostics.SafeToken(ex.GetType().Name, 40);
+            }
+        }
+
+        internal static string Apply(AgentState state, Func<IInstallIntakeKey> open)
+        {
+            try
+            {
+                using (var key = open())
+                    return ApplyValue(state, key.Read(ValueName), true, value => key.Write(ValueName, value));
+            }
+            catch (Exception ex) { return "failed:" + RuntimeDiagnostics.SafeToken(ex.GetType().Name, 40); }
+        }
+
+        private static string ApplyValue(AgentState state, string current, bool save, System.Action<string> restore)
+        {
+            switch (Decide(current, state.LastGoodEnrollKey))
+            {
+                case Action.SaveLastGood:
+                    state.LastGoodEnrollKey = current;
+                    if (save) state.Save();
+                    return "saved";
+                case Action.RestoreRegistry:
+                    restore(state.LastGoodEnrollKey);
+                    return "restored";
+                default:
+                    return "none";
             }
         }
     }

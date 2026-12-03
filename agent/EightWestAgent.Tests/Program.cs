@@ -343,6 +343,7 @@ namespace EightWest.Agent.Tests
             {
                 InstallIntakeTests.Run(Assert);
                 DirectMsiTests.Run(Assert);
+                CredentialRefreshTests.Run(Assert);
                 if (args.Length != 0)
                 {
                     Console.WriteLine(SummaryLine(_passed, _failed, _skipped));
@@ -3129,7 +3130,7 @@ namespace EightWest.Agent.Tests
             if (discoveryV2Arguments[3] is SnmpCollector.Credential parsedDiscoveryV2Credential)
                 parsedDiscoveryV2Credential.Clear();
 
-            Assert(Worker.Version == "1.29.0", "the agent reports candidate version 1.29.0 (module fetcher)");
+            Assert(Worker.Version == "1.29.1", "the agent reports candidate version 1.29.1 (module fetcher)");
 
             Console.WriteLine("== Phase 6 R3: advertised capability set (compile-time constant, version-pinned) ==");
             var caps = Worker.AdvertisedCapabilities;

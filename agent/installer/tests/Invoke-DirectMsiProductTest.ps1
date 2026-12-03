@@ -66,6 +66,24 @@ function Assert-StandardUserCannotRead {
     [DirectMsiRegistryProbe]::Verify($userName, $password, $user.SID.Value)
     Write-Host "PASS row 15 $($phase): fixture SID, non-administrator, readable HKLM control and access denied at the agent key."
 }
+function Assert-RefreshEvents($Rows) {
+    $offers = $refusals = $after = 0
+    foreach ($row in $Rows) {
+        if ($row.event -ceq 'offer') { $offers++ }
+        if ($row.event -ceq 'stage' -and $offers) { throw 'S5b row 15 observed a stage after the offer.' }
+        if ($row.event -ceq 'refresh_exchange') {
+            if ($offers -ne 1 -or !$row.valid -or $row.status -ne 403) { throw 'S5b row 14 invalid authenticated refresh exchange.' }
+            $refusals++
+        }
+        if ($row.event -ceq 'heartbeat' -and $refusals) {
+            if (!$row.valid -or $row.has_refresh) { throw 'S5b row 14 invalid heartbeat after refusal.' }
+            $after++
+        }
+    }
+    if ($offers -ne 1 -or $refusals -ne 1 -or $after -lt 2) { throw 'S5b row 14 requires one offer, one refused rotation and two quiet heartbeats.' }
+    Write-Host 'PASS S5b rows 14 and 15: one authenticated rotation refused, subsequent check-ins quiet, no stage after offer.'
+}
+
 function Assert-Events([string]$Phase) {
     $all = @(Events $Phase)
     $wire = @($all | Where-Object event -ceq wire)
@@ -85,6 +103,7 @@ function Assert-Events([string]$Phase) {
         throw "Row 13 $Phase requires one token-only exchange and an authenticated heartbeat. Exchanges=$($exchange.Count), heartbeats=$($beats.Count), invalid receipts=[$($invalid -join ', ')]."
     }
     if (@($all | Where-Object uid -cne $exchange[0].uid).Count) { throw 'Install events named different devices.' }
+    if ($Phase -ceq 'refresh') { Assert-RefreshEvents $all }
     if (@($reports | Group-Object stage | Where-Object Count -ne 1).Count) { throw 'An install stage was sent more than once.' }
     $required = @('agent_start','enroll_exchange','complete')
     if ($Phase -ceq 'suffix') {
@@ -115,16 +134,31 @@ function Assert-InstalledRegistry([string]$Phase) {
     Write-Host "PASS $Phase installed registry: intake values cleared, credential slot checked, no fixture enrollment key or unknown digest."
 }
 
+function Assert-RefreshStateAndLogs {
+    $state = Get-Content -Raw -LiteralPath (Join-Path $vendor 'Agent/state.json') | ConvertFrom-Json
+    if ($state.PreviousEnrollKey -cne '' -or $state.PendingEnrollFingerprint -cne '' -or $state.LastGoodEnrollKey -cne $instruction) {
+        throw 'S5b row 11 previous credential was not restored and settled in state.json.'
+    }
+    if (!(Test-Path -LiteralPath $serviceLog -PathType Leaf)) { throw 'Missing installed agent log.' }
+    $logs = @(Get-ChildItem -LiteralPath $root,$vendor -Filter '*.log*' -Recurse -File)
+    $logs += Get-Item -LiteralPath (Join-Path $root 'events.jsonl')
+    foreach ($file in $logs) {
+        if (Select-String -LiteralPath $file.FullName -SimpleMatch $refreshCode -Quiet) { throw 'S5b row 14 offered code appeared in a log.' }
+    }
+    Write-Host 'PASS S5b rows 11 and 14: restored state and logs checked.'
+}
+
 function Add-TrialFailure([Management.Automation.ErrorRecord]$Record) {
     $where = "$([IO.Path]::GetFileName($Record.InvocationInfo.ScriptName)) line $($Record.InvocationInfo.ScriptLineNumber)"
     $sourceLine = Protect-FixtureLine ([string]$Record.InvocationInfo.Line).Trim()
     $finding = "$phase | $where | $sourceLine | $(Protect-FixtureLine $Record.Exception.GetBaseException().Message)"
+    if ($phase -ceq 'refresh') { $finding = $finding -replace [regex]::Escape($refreshCode),'<REFRESH>' }
     Write-Host $finding
     $failures.Add($finding)
 }
 
 function Show-InstallObservations {
-    # Both observations follow the four acceptance trials and have a separate receiver phase.
+    # Both observations follow the acceptance trials and have a separate receiver phase.
     $log = Join-Path $root 'key-observation.log'
     $again = Join-Path $root 'same-version.log'
     try {
@@ -213,6 +247,10 @@ try {
     [IO.File]::WriteAllText((Join-Path $root 'fixture-key'),$fixtureKey,[Text.Encoding]::ASCII)
     [IO.File]::WriteAllText((Join-Path $root 'fixture-share'),$setup.share,[Text.Encoding]::ASCII)
     [IO.File]::WriteAllText((Join-Path $root 'instruction'),$instruction,[Text.Encoding]::ASCII)
+    $link,$mac = $instruction.Split('-')
+    $suffix = if ($mac -ceq ('a' * 26)) { 'b' } else { 'a' }
+    $refreshCode = $link + '-' + ($suffix * 26)
+    [IO.File]::WriteAllText((Join-Path $root 'refresh-code'),$refreshCode,[Text.Encoding]::ASCII)
     [IO.File]::WriteAllText((Join-Path $root 'phase'),'setup',[Text.Encoding]::ASCII)
     $php = & php -r 'echo PHP_BINARY;'
     if ($LASTEXITCODE -or !$php) { throw 'PHP_BINARY unavailable.' }
@@ -255,7 +293,7 @@ try {
     Add-Type -Path (Join-Path $PSScriptRoot 'DirectMsiRegistryProbe.cs')
     New-NetFirewallRule -Name $rule -DisplayName $rule -Direction Outbound -Action Block -Program (Join-Path $install 'EightWestAgent.exe') -RemoteAddress @('0.0.0.0-127.0.0.0','127.0.0.2-255.255.255.255','::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff') -Profile Any | Out-Null
     $ownsFirewall = $true
-    foreach ($phase in 'named','suffix','property','empty') {
+    foreach ($phase in 'named','suffix','property','empty','refresh') {
         $media = $saved
         if ($phase -ceq 'suffix') {
             $media = Join-Path $root ([IO.Path]::GetFileNameWithoutExtension($name) + ' (1).msi')
@@ -295,6 +333,18 @@ try {
                         @($events | Where-Object stage -eq rustdesk_install).Count -and @($events | Where-Object stage -eq module_fetch).Count
                     } 720
                 }
+                if ($phase -ceq 'refresh') {
+                    Wait-Proof 'S5b row 14 two authenticated check-ins after the refused rotation' {
+                        $refused = $false
+                        $after = 0
+                        foreach ($row in (Events $phase)) {
+                            if ($row.event -ceq 'refresh_exchange') { $refused = $true }
+                            if ($refused -and $row.event -ceq 'heartbeat') { $after++ }
+                        }
+                        $after -ge 2
+                    } 1080
+                    Assert-RefreshStateAndLogs
+                }
             }
         } catch { Add-TrialFailure $_ }
         finally {
@@ -309,7 +359,7 @@ try {
     }
     Show-InstallObservations
     if ($failures.Count) { throw ($failures -join [Environment]::NewLine) }
-    Write-Host 'PASS direct MSI download, four installations, standard-user access and stage reports.'
+    Write-Host 'PASS direct MSI download, five installations, standard-user access, stage reports and credential refresh.'
 } finally {
     try { if (@(Products).Count) { Uninstall-Trial } } finally {
         if ($client) { $client.Dispose() }

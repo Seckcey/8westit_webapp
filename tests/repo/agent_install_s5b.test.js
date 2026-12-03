@@ -2,6 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const crypto = require('node:crypto');
 const path = require('node:path');
 const { REPO_ROOT } = require('./_helpers');
 
@@ -32,6 +33,56 @@ function section(source, start, end) {
   assert.ok(from >= 0 && to > from, start);
   return source.slice(from, to);
 }
+
+test('S5b row 16 the MSI differs from e359ee6c only in its version and has only the two S5 intake rows', () => {
+  const wxs = read('agent/installer/Product.wxs');
+  const version = '<?define AgentVersion = "1.29.1.0" ?>';
+  assert.ok(wxs.includes(version));
+  const baseline = wxs.replace(version, '<?define AgentVersion = "1.29.0.0" ?>');
+  assert.equal(crypto.createHash('sha256').update(baseline).digest('hex'),
+    '8ad133a8e489af2cb5ec5d8026eb2c0cbcb33beba86c6c84ea6797e9301f1141');
+  assert.deepEqual([...wxs.matchAll(/<RegistryValue\b[^>]*\bName="(EnrollToken|InstallSource)"[^>]*\bValue="([^"]+)"/g)]
+    .map(m => m.slice(1)), [['EnrollToken', '[ENROLLTOKEN]'], ['InstallSource', '[OriginalDatabase]']]);
+  assert.doesNotMatch(wxs, /(?:Name|Id)="[^"]*(?:Previous|Pending)/i);
+  assert.match(read('agent/EightWestAgent/EightWestAgent.csproj'), /<Version>1\.29\.1<\/Version>/);
+});
+
+test('S5b row 16 credential and funnel writes use only the four existing registry values', () => {
+  const names = new Set();
+  for (const name of ['InstallIntake', 'EnrollCredential', 'EnrollKeyGuard', 'InstallFunnel']) {
+    let source = code('agent/EightWestAgent/' + name + '.cs');
+    if (name === 'InstallIntake') {
+      const adapter = /public void Write\(string name, object value\)\s*=>\s*key\.SetValue\(name, value, value is int \? RegistryValueKind\.DWord : RegistryValueKind\.String\);/;
+      assert.match(source, adapter);
+      source = source.replace(adapter, '');
+    }
+    for (const match of source.matchAll(/\.(?:Write|SetValue)\(\s*([^,]+),/g)) {
+      let arg = match[1];
+      if (arg === 'EnrollKeyGuard.ValueName' || (name === 'EnrollKeyGuard' && arg === 'ValueName')) arg = '"EnrollKey"';
+      assert.match(arg, /^"(?:EnrollKey|InstallReported|InstallSource|EnrollToken)"$/, name);
+      names.add(arg);
+    }
+  }
+  assert.equal(names.size, 4);
+});
+
+test('S5b row 14 only the main heartbeat uses enroll_refresh and the credential helper cannot log', () => {
+  const worker = read('agent/EightWestAgent/Worker.cs');
+  const beat = section(worker, 'private int Heartbeat()', '\n        private ');
+  assert.match(beat, /"enroll_refresh"/);
+  assert.doesNotMatch(worker.replace(beat, ''), /enroll_refresh/);
+  assert.doesNotMatch(read('agent/EightWestAgent/EnrollCredential.cs'), /\b(?:Log|RuntimeDiagnostics)\./);
+});
+
+test('S5b row 17 older agents still exercise the field-free heartbeat and Windows predecessor and updater paths', () => {
+  const legacy = read('portal/tests/enroll_credential_http_cases.php');
+  assert.match(legacy, /foreach \(\['1\.24\.0', '1\.28\.0', '1\.29\.0'\]/);
+  assert.match(legacy, /!array_key_exists\('enroll_refresh', json_decode\(\$baseline\[1\]/);
+  const windows = read('.github/workflows/windows-agent.yml');
+  assert.match(windows, /name: Signed 1\.28\.0 to core/);
+  assert.match(windows, /Invoke-UpdaterProductTest\.ps1/);
+  assert.match(read('agent/installer/tests/Invoke-CoreUpgradeScenario.ps1'), /Compare-CoreMsi\.ps1/);
+});
 
 test('S5b 12.5 migration and agents schema agree on all six nullable columns and manual down', () => {
   assert.equal(columns.length, 6);

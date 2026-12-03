@@ -129,12 +129,17 @@ cannot renew that sign-in. Computers installed by `.cmd` or `ENROLLKEY=` use a k
 unaffected. Every previously downloaded named MSI and saved `ENROLLTOKEN=` stops enrolling.
 Download fresh installers and replace the saved codes in Intune, GPO and other deployment tools.
 
+On Windows agent 1.29.1 or later, running another customer's named installer on a computer
+with a working enrollment credential leaves that credential in place once the portal refuses
+the replacement. The computer keeps its current sign-in.
+
 ### Planned change
 
 1. After round A and its migration, run `php cron/enroll_credential_report.php` from the deployed
    portal directory. Check the versions of the `current` code holders by tenant and customer, and
    understand any `not recorded` code holders before changing the secret. Wait for those computers
-   to check in with a round-B agent. Agent 1.29.0 can receive the agent update on its sign-in, but
+   to check in with a round-B agent. Look for 1.29.1 or later in the report's version column.
+   Agent 1.29.0 can receive the agent update on its sign-in, but
    cannot collect a fresh code.
 2. In the same configuration edit that changes `app_secret`, enter the actual UTC time of the
    change in place of the placeholder below. Use a space between the date and time.

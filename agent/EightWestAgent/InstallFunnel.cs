@@ -34,20 +34,28 @@ namespace EightWest.Agent
         internal bool Matches(string portal, string credential, string device) => origin == portal && uid == device && token == credential;
         internal Task Pending { get { lock (gate) return pending; } }
 
+        internal static readonly object RegistryGate = new object();
+
+        internal static int? ClaimMask(string slot, object reported, string credential, int bit, int required)
+        {
+            if (!string.Equals(slot, credential, StringComparison.OrdinalIgnoreCase)
+                || !(reported is int mask) || (mask & required) != required || (mask & bit) != 0) return null;
+            return mask | bit;
+        }
+
         internal static bool ClaimRegistry(string credential, int bit, int required)
         {
             lock (RegistryGate)
             using (var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
             using (var key = machine.OpenSubKey(AgentRegistryAcl.KeyPath, writable: true))
             {
-                if (key == null || !string.Equals(key.GetValue("EnrollKey") as string, credential, StringComparison.OrdinalIgnoreCase)
-                    || !(key.GetValue("InstallReported") is int mask) || (mask & required) != required || (mask & bit) != 0)
-                    return false;
-                key.SetValue("InstallReported", mask | bit, RegistryValueKind.DWord);
+                if (key == null) return false;
+                var mask = ClaimMask(key.GetValue("EnrollKey") as string, key.GetValue("InstallReported"), credential, bit, required);
+                if (!mask.HasValue) return false;
+                key.SetValue("InstallReported", mask.Value, RegistryValueKind.DWord);
                 return true;
             }
         }
-        private static readonly object RegistryGate = new object();
 
         // Called under gate. Never wait for earlier stages on an agent thread.
         private void Queue(int bit, Action work)

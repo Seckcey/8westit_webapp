@@ -65,6 +65,8 @@ namespace EightWest.Agent
         /// <summary>The last real enrollment key seen in the registry (EnrollKeyGuard). Kept here, in the
         /// machine-only state file, so an installer placeholder can be undone. Never logged.</summary>
         public string LastGoodEnrollKey { get; set; } = "";
+        public string PreviousEnrollKey { get; set; } = "";
+        public string PendingEnrollFingerprint { get; set; } = "";
         public string EnrollStopUntilUtc { get; set; } = "";
         public string EnrollStopFingerprint { get; set; } = "";
         public string RustDeskPassword { get; set; } = "";
@@ -214,7 +216,7 @@ namespace EightWest.Agent
 
         // Static: an old background worker and a newly loaded AgentState must still serialize
         // access to the one machine file. An instance lock cannot protect that handoff.
-        private static readonly object FileGate = new object();
+        internal static readonly object FileGate = new object();
 
         public static AgentState Load()
         {
@@ -256,6 +258,8 @@ namespace EightWest.Agent
         /// </summary>
         public static AgentState NormalizeLoaded(AgentState s)
         {
+            if (s.PreviousEnrollKey == null) s.PreviousEnrollKey = "";
+            if (s.PendingEnrollFingerprint == null) s.PendingEnrollFingerprint = "";
             if (s.TerminalKey == null) s.TerminalKey = "";
             if (s.TerminalAgentId < 0) s.TerminalAgentId = 0;
             if (s.SeenJobIds == null) s.SeenJobIds = new List<int>();
@@ -556,6 +560,8 @@ namespace EightWest.Agent
                 // Production creates a protected staging file BEFORE any key bytes are written.
                 var protectTerminalState = StateFileNeedsProtection(TerminalKey, AuthToken,
                     StorageDirectoryOverrideForTests != null);
+                // A computer that lost its sign-in can still hold the previous enrollment credential.
+                protectTerminalState |= StorageDirectoryOverrideForTests == null && !string.IsNullOrEmpty(PreviousEnrollKey);
                 if (protectTerminalState)
                 {
                     if (File.Exists(FilePath)) File.SetAccessControl(FilePath, TerminalStateFileSecurity());
