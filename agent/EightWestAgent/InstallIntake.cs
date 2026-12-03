@@ -27,12 +27,18 @@ namespace EightWest.Agent
             return (path?.IndexOf('~') >= 0 ? Source.ExpandShortPath : Source.None, null);
         }
 
-        internal static string Apply() => Apply(RegistryIntakeKey.Open, ExpandPath);
+        internal static IInstallIntakeKey OpenRegistry() => RegistryIntakeKey.Open();
+        internal static string Apply() => Apply(OpenRegistry, ExpandPath);
 
-        internal static string Apply(Func<IInstallIntakeKey> open, Func<string, string> expandPath)
+        internal static string Apply(Func<IInstallIntakeKey> open, Func<string, string> expandPath) =>
+            Apply(null, open, expandPath, default, 0);
+
+        internal static string Apply(AgentState state, Func<IInstallIntakeKey> open, Func<string, string> expandPath,
+            DateTime nowUtc, double jitter01)
         {
             try
             {
+                lock (InstallFunnel.RegistryGate)
                 using (var key = open())
                 {
                     var property = key.Read("EnrollToken");
@@ -44,15 +50,19 @@ namespace EightWest.Agent
                         var token = EnrollToken.FromFileName(expandPath(path));
                         instruction = (token == null ? Source.None : Source.FileName, token);
                     }
-                    if (instruction.Token != null)
+                    if (state != null && instruction.Token != null
+                        && !string.Equals(slot, instruction.Token, StringComparison.OrdinalIgnoreCase)
+                        && EnrollKeyGuard.IsRealKey(EnrollCredential.PreviousFor(state, slot)))
                     {
-                        if (!string.Equals(slot, instruction.Token, StringComparison.Ordinal))
-                            key.Write(EnrollKeyGuard.ValueName, instruction.Token);
-                        key.Write("InstallReported", 0);
+                        if (EnrollCredential.Begin(state, key, slot, instruction.Token, false, nowUtc, jitter01) == "deferred")
+                            return "deferred";
                     }
-                    // A retry must never mistake a lower-priority file name for a new instruction.
-                    key.Write("InstallSource", "");
-                    key.Write("EnrollToken", "");
+                    else
+                    {
+                        if (instruction.Token != null && !string.Equals(slot, instruction.Token, StringComparison.Ordinal))
+                            key.Write(EnrollKeyGuard.ValueName, instruction.Token);
+                        FinishIntake(key, instruction.Token != null);
+                    }
                     return instruction.Origin == Source.Property ? "from the property"
                         : instruction.Origin == Source.FileName ? "from the file name" : "none";
                 }
@@ -60,10 +70,18 @@ namespace EightWest.Agent
             catch (Exception ex) { return "failed:" + RuntimeDiagnostics.SafeToken(ex.GetType().Name, 40); }
         }
 
+        internal static void FinishIntake(IInstallIntakeKey key, bool hasInstruction)
+        {
+            if (hasInstruction) key.Write("InstallReported", 0);
+            // A retry must never mistake a lower-priority file name for a new instruction.
+            key.Write("InstallSource", "");
+            key.Write("EnrollToken", "");
+        }
+
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
         private static extern uint GetLongPathNameW(string path, StringBuilder result, uint capacity);
 
-        private static string ExpandPath(string path)
+        internal static string ExpandPath(string path)
         {
             if (path.IndexOf('\0') >= 0) return null;
             var result = new StringBuilder(32768);

@@ -25,6 +25,7 @@ namespace EightWest.Agent
         public Action RustDeskProvisioningFinished { get; set; }
         public Func<DateTime> UtcNow { get; set; }
         internal Func<Config> ReadEnrollmentConfig { get; set; }
+        internal Func<IInstallIntakeKey> OpenAgentKey { get; set; }
         internal Func<TimeSpan> EnrollmentElapsed { get; set; }
         internal Func<TimeSpan, bool> WaitForEnrollment { get; set; }
         internal Func<string,int,int,bool> InstallStageClaim { get; set; }
@@ -56,7 +57,7 @@ namespace EightWest.Agent
                     return v.Major + "." + v.Minor + "." + (v.Build < 0 ? 0 : v.Build);
             }
             catch { /* fall through to the literal */ }
-            return "1.29.0";
+            return "1.29.1";
         }
 
         private readonly ManualResetEvent _stop = new ManualResetEvent(false);
@@ -257,11 +258,6 @@ namespace EightWest.Agent
                     if (AgentRegistryAcl.NeedsAttention(registryAcl))
                         Log.Warn("The agent's registry key could not be restricted to SYSTEM and Administrators ("
                             + registryAcl + "). The enrollment key may still be readable by signed-in users.");
-                    if (!intakeChecked)
-                    {
-                        intakeChecked = true;
-                        RuntimeDiagnostics.Phase("install_intake", InstallIntake.Apply());
-                    }
                     _cfg = Config.Load();
                     RuntimeDiagnostics.Phase("config_loaded",
                         "portal_configured=" + (!string.IsNullOrEmpty(_cfg.PortalUrl) ? "true" : "false"));
@@ -269,23 +265,7 @@ namespace EightWest.Agent
                     _state = AgentState.Load();
                     RuntimeDiagnostics.Phase("state_loaded",
                         "enrolled=" + (_state.IsEnrolled ? "true" : "false"));
-                    // Remember the real enrollment key, or put it back if an installer left its
-                    // placeholder (EnrollKeyGuard). The key itself is never logged.
-                    // Remember a fresh key only after the portal accepts it. A previously
-                    // accepted key can still restore an installer placeholder at startup.
-                    var enrollKeyGuard = (_state.IsEnrolled && EnrollmentRetry.Remaining(_state, _cfg.EnrollKey, DateTime.UtcNow) == TimeSpan.Zero)
-                        || EnrollKeyGuard.IsMissingOrPlaceholder(_cfg.EnrollKey) ? EnrollKeyGuard.Apply(_state) : "none";
-                    RuntimeDiagnostics.Phase("enroll_key_guard_checked", enrollKeyGuard);
-                    if (enrollKeyGuard == "restored")
-                    {
-                        Log.Warn("The enrollment key in the registry was missing or an installer placeholder. "
-                            + "It was restored from the agent's saved copy.");
-                        _cfg = Config.Load();   // pick the restored key up for this run
-                    }
-                    else if (enrollKeyGuard.StartsWith("failed:", StringComparison.Ordinal))
-                    {
-                        Log.Warn("The enrollment key check could not run (" + enrollKeyGuard + ").");
-                    }
+                    intakeChecked = CheckInstallCredential(intakeChecked);
                     EnsureRustDeskManager();
                     PatchManager.Init(_cfg.PortalUrl, () => _state.AuthToken);   // patch jobs self-report
                     WingetManager.Init(_cfg.PortalUrl, () => _state.AuthToken);  // winget jobs self-report
@@ -376,6 +356,61 @@ namespace EightWest.Agent
                     if (_stop.WaitOne(TimeSpan.FromSeconds(30))) return;
                     RuntimeDiagnostics.Phase("worker_supervisor_retrying");
                 }
+            }
+        }
+
+        private IInstallIntakeKey OpenAgentKey() => (_runtimeTestHooks?.OpenAgentKey ?? InstallIntake.OpenRegistry)();
+
+        internal bool CheckInstallCredential(bool intakeChecked)
+        {
+            if (!intakeChecked)
+            {
+                var result = InstallIntake.Apply(_state, OpenAgentKey, InstallIntake.ExpandPath, RuntimeUtcNow(), _rotationJitter.NextDouble());
+                RuntimeDiagnostics.Phase("install_intake", result);
+                intakeChecked = result != "deferred";
+                _cfg = _runtimeTestHooks?.ReadEnrollmentConfig?.Invoke() ?? Config.Load();
+            }
+            var keepPending = ReconcilePendingSlot();
+            var enrollKeyGuard = "none";
+            if (!keepPending
+                && ((_state.IsEnrolled && EnrollmentRetry.Remaining(_state, _cfg.EnrollKey, RuntimeUtcNow()) == TimeSpan.Zero)
+                    || EnrollKeyGuard.IsMissingOrPlaceholder(_cfg.EnrollKey)))
+            {
+                if (_runtimeTestHooks?.OpenAgentKey == null) enrollKeyGuard = EnrollKeyGuard.Apply(_state);
+                else enrollKeyGuard = EnrollKeyGuard.Apply(_state, OpenAgentKey);
+            }
+            RuntimeDiagnostics.Phase("enroll_key_guard_checked", enrollKeyGuard);
+            if (enrollKeyGuard == "restored")
+            {
+                Log.Warn("The enrollment key in the registry was missing or an installer placeholder. "
+                    + "It was restored from the agent's saved copy.");
+                if (_runtimeTestHooks?.ReadEnrollmentConfig == null) _cfg = Config.Load();
+                else _cfg = _runtimeTestHooks.ReadEnrollmentConfig();
+            }
+            else if (enrollKeyGuard.StartsWith("failed:", StringComparison.Ordinal))
+                Log.Warn("The enrollment key check could not run (" + enrollKeyGuard + ").");
+            return intakeChecked;
+        }
+
+        private bool ReconcilePendingSlot()
+        {
+            if (string.IsNullOrEmpty(_state.PendingEnrollFingerprint)) return false;
+            try
+            {
+                using (var key = OpenAgentKey())
+                    if (EnrollCredential.IsPending(_state, key.Read(EnrollKeyGuard.ValueName))) return true;
+            }
+            catch { return true; } // A registry read error cannot establish that the slot changed.
+            ClearPending();
+            return false;
+        }
+
+        private void ClearPending()
+        {
+            lock (AgentState.FileGate)
+            {
+                _state.PendingEnrollFingerprint = _state.PreviousEnrollKey = "";
+                SaveStateQuiet();
             }
         }
 
@@ -721,7 +756,7 @@ namespace EightWest.Agent
                 if (EnrollmentDelay() > TimeSpan.Zero) return;
             }
             bool rotated = !string.IsNullOrEmpty(_state.TokenRotatedForVersion);
-            var now = DateTime.UtcNow;
+            var now = RuntimeUtcNow();
             // The first time this installation considers rotating (straight after the upgrade), wait
             // a random part of FirstRotationSpread. A whole site is upgraded together; without this
             // every computer there would re-enroll in the same minute.
@@ -734,6 +769,8 @@ namespace EightWest.Agent
                     + Math.Max(1, (int)Math.Round(first.TotalMinutes)) + " minute(s).");
                 return;
             }
+            var pending = EnrollCredential.IsPending(_state, _cfg.EnrollKey);
+            portalAsks |= pending;
             if (!RotationDue(rotated, portalAsks, now, NextRotationAttempt(_state.TokenRotationNextAttemptUtc, now))) return;
             if (string.IsNullOrEmpty(_cfg.EnrollKey)) RefreshEnrollmentKey(force: true);
             if (string.IsNullOrEmpty(_cfg.EnrollKey))
@@ -744,7 +781,8 @@ namespace EightWest.Agent
                 Log.Warn(RotationFailureText("no_key", wait));
                 return;
             }
-            Log.Info(portalAsks
+            Log.Info(pending
+                ? "Confirming this computer's new enrollment credential." : portalAsks
                 ? "The portal asked this computer to renew its agent token. Renewing it now."
                 : "Rotating the agent token once for the new realtime sign-in.");
             if (Enroll())
@@ -867,14 +905,17 @@ namespace EightWest.Agent
         private string _lastEnrollFailure = "";              // "refused" | "unreachable" (set by Enroll)
         private volatile bool _portalAsksRotation;          // heartbeat "rotate_token"
         private bool _dataAclFailed;                        // reported in the heartbeat as data_acl=failed
+        private TimeSpan _refreshQuietUntil;
 
         private bool Enroll()
         {
             TimeSpan started = EnrollmentElapsed;
             bool awaitingAnswer = false;
+            bool pending = false;
             try
             {
                 RefreshEnrollmentKey(force: true);
+                ReconcilePendingSlot();
                 BindInstallFunnel();
                 if (EnrollmentDelay() > TimeSpan.Zero) return false;
                 if (EnrollKeyGuard.IsMissingOrPlaceholder(_cfg.EnrollKey))
@@ -890,10 +931,12 @@ namespace EightWest.Agent
                 }
                 RuntimeDiagnostics.Phase("enrollment_attempted");
                 var uid = EnrollmentUid();
-                var instruction = EnrollToken.Parse(_cfg.EnrollKey);
+                var credential = _cfg.EnrollKey;
+                var instruction = EnrollToken.Parse(credential);
+                pending = EnrollCredential.IsPending(_state, credential);
                 var body = new Dictionary<string, object>
                 {
-                    [instruction == null ? "enrollment_key" : "enroll_token"] = instruction ?? _cfg.EnrollKey,
+                    [instruction == null ? "enrollment_key" : "enroll_token"] = instruction ?? credential,
                     ["enroll_stop"] = 1,
                     ["agent_uid"] = uid,
                     ["hostname"] = Environment.MachineName,
@@ -915,15 +958,19 @@ namespace EightWest.Agent
                     Log.Error("Enroll rejected by the portal.");
                     _lastEnrollFailure = "refused";
                     _installFunnel?.Exchange(false, 200, (long)(EnrollmentElapsed - started).TotalMilliseconds);
-                    SetEnrollmentWait(403, null);
+                    if (!SettlePendingRefusal(pending, 200)) SetEnrollmentWait(403, null);
                     return false;
                 }
 
                 _enrollFailures = 0;
                 _nextEnrollment = TimeSpan.Zero;
-                _state.AgentUid = uid;
-                if (EnrollKeyGuard.IsRealKey(_cfg.EnrollKey)) _state.LastGoodEnrollKey = _cfg.EnrollKey;
-                _state.ApplyEnrollmentToken(token);
+                lock (AgentState.FileGate)
+                {
+                    _state.AgentUid = uid;
+                    if (EnrollKeyGuard.IsRealKey(credential)) _state.LastGoodEnrollKey = credential;
+                    if (pending) _state.PendingEnrollFingerprint = _state.PreviousEnrollKey = "";
+                    _state.ApplyEnrollmentToken(token);
+                }
                 _installFunnel?.Exchange(true, 200, (long)(EnrollmentElapsed - started).TotalMilliseconds);
                 _api.SetToken(_state.AuthToken);
                 _heartbeatSecs = HeartbeatSeconds(Num(resp, "heartbeat_secs", 60));
@@ -954,12 +1001,48 @@ namespace EightWest.Agent
                 var api = ex as ApiException;
                 if (awaitingAnswer) _installFunnel?.Exchange(false, api?.StatusCode ?? 0, (long)(EnrollmentElapsed - started).TotalMilliseconds);
                 _lastEnrollFailure = EnrollFailureCause(ex);
-                SetEnrollmentWait(api?.StatusCode ?? 0, api?.RetryAfter);
+                if (!awaitingAnswer || !SettlePendingRefusal(pending, api?.StatusCode ?? 0))
+                    SetEnrollmentWait(api?.StatusCode ?? 0, api?.RetryAfter);
                 if (api?.StatusCode != 410)
                     Log.Warn("Enrollment failed. " + RuntimeDiagnostics.DescribeException(ex));
                 RuntimeDiagnostics.Phase("enrollment_failed", _lastEnrollFailure);
                 return false;
             }
+        }
+
+        private bool SettlePendingRefusal(bool pending, int status)
+        {
+            if (!pending || EnrollCredential.Classify(status, false) != EnrollCredential.Outcome.Refused) return false;
+            _refreshQuietUntil = EnrollmentElapsed + TimeSpan.FromHours(24);
+            if (!EnrollKeyGuard.IsRealKey(_state.PreviousEnrollKey))
+            {
+                ClearPending();
+                return false; // No usable previous credential. Keep the ordinary refusal handling.
+            }
+
+            var reports = _installFunnel?.Pending;
+            if (reports != null && !reports.IsCompleted)
+            {
+                var limit = TimeSpan.FromSeconds(10);
+                if (_runtimeTestHooks?.WaitForEnrollment is Func<TimeSpan,bool> wait) wait(limit);
+                else reports.Wait(limit);
+            }
+            try
+            {
+                using (var key = OpenAgentKey())
+                    if (EnrollCredential.Restore(_state, key))
+                    {
+                        _cfg.EnrollKey = _state.PreviousEnrollKey;
+                        ClearPending();
+                        _nextEnrollment = TimeSpan.Zero;
+                        _enrollFailures = 0;
+                        return true;
+                    }
+            }
+            catch { /* A registry open failure also leaves the credential pending. */ }
+            _lastEnrollFailure = "restore_failed";
+            SetEnrollmentWait(0, null);
+            return true;
         }
 
         private void SetEnrollmentWait(int status, int? header)
@@ -1143,8 +1226,26 @@ namespace EightWest.Agent
         private int Heartbeat()
         {
             EnsureRustDeskManager();
-            var resp = PostPortal("/api/heartbeat.php", BuildHeartbeatBody());
+            var body = BuildHeartbeatBody();
+            string requestedCode = null;
+            if (_state.IsEnrolled && string.IsNullOrEmpty(_state.PendingEnrollFingerprint)
+                && EnrollmentElapsed >= _refreshQuietUntil && EnrollToken.Parse(_cfg.EnrollKey) != null)
+            {
+                // Config can fall back to a file. Only advertise a code actually held in the registry.
+                try
+                {
+                    using (var key = OpenAgentKey()) requestedCode = EnrollToken.Parse(key.Read(EnrollKeyGuard.ValueName));
+                    if (requestedCode != null) body["enroll_refresh"] = EnrollCredential.Fingerprint(requestedCode);
+                }
+                catch { requestedCode = null; }
+            }
+            var resp = PostPortal("/api/heartbeat.php", body);
             ReportInstallHeartbeat(resp);
+            if (requestedCode != null && resp != null && resp.TryGetValue("ok", out var ok) && Equals(ok, true)
+                && resp.TryGetValue("enroll_refresh", out var refresh) && refresh is Dictionary<string,object> offer
+                && offer.TryGetValue("token", out var value) && value is string replacement
+                && EnrollCredential.OfferUsable(replacement, requestedCode))
+                TakeCredentialOffer(requestedCode, replacement);
             // A token the portal issued that could not be written at the time is written now.
             _state.RetryPendingTokenSave();
             _state.ApplyTerminalHeartbeat(_cfg.PortalUrl, resp);
@@ -1248,6 +1349,27 @@ namespace EightWest.Agent
             _metrics?.SetUpdateHealth(_cfg != null && _cfg.AutoUpdateEnabledFlag, _state);
 
             return (int)Num(resp, "pending_jobs", 0);
+        }
+
+        private void TakeCredentialOffer(string requestedCode, string replacement)
+        {
+            try
+            {
+                lock (InstallFunnel.RegistryGate)
+                using (var key = OpenAgentKey())
+                {
+                    var slot = key.Read(EnrollKeyGuard.ValueName);
+                    if (!_state.IsEnrolled || !string.IsNullOrEmpty(_state.PendingEnrollFingerprint)
+                        || EnrollToken.Parse(slot) != requestedCode) return;
+                    if (EnrollCredential.Begin(_state, key, slot, replacement, true, RuntimeUtcNow(), _rotationJitter.NextDouble()) != "pending")
+                        return;
+                    _cfg.EnrollKey = replacement;
+                    _enrollFailures = 0;
+                    _nextEnrollment = TimeSpan.Zero;
+                }
+                Log.Info("The portal offered a new enrollment credential for this computer to confirm.");
+            }
+            catch { /* Optional refresh must not interrupt a successful check-in. */ }
         }
 
         /// <summary>Create the manager from durable state, including after an ordinary restart.</summary>

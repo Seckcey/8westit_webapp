@@ -538,3 +538,135 @@ bound, unbound, NULL and absent; G: six columns, and the claim statement carries
   no-store headers are proven by the repository guard only, because the CLI harness shows no wire
   headers. The new columns sit after `auth_token_hash` in `schema.sql` and at the end of a
   migrated table; nothing reads `agents` by position.
+
+### 12.7 Round B rulings (Fable lead, 2026-12-03)
+
+Made before the agent half is built, after reading the agent code at e359ee6c (round A, live and
+migrated). Where they disagree with section 6, section 7 or rows 11 to 17, they win.
+
+**12.7.1 Version: round B is agent 1.29.1 (MSI 1.29.1.0).** A signed 1.29.0 from 4fa93115 exists,
+is not published and is on no computer. Round B is signed and rolled out instead of it and does
+not reuse its number: two different signed files with one version cannot be told apart by the
+updater (it offers nothing to a computer that already reports the target version), by Windows
+Installer (the same version is not an upgrade), or by the report an operator reads before a secret
+change, and the runbook already uses "1.29.0" to mean "not round B". A patch number is enough:
+Windows Installer compares three fields, and every floor in the portal (`MP_WP_CORE_CLIENT`
+1.29.0, the capability minimums) stays true. The updater tests build their own N+1 and N+2 from
+the csproj version, and the predecessor tests pin 1.28.0; none pins 1.29.0 as a target. The
+signed 1.29.0 is never published. For the release session, not the builder: the private signing
+candidate pins in `agent/signing` (`Test-PrivateAcceptanceCandidate.ps1`, its test and README)
+name 1.29.0 and one commit, and move with the new candidate; `core_target_version` becomes 1.29.1.
+
+**12.7.2 Pending is for any computer that has a real earlier credential, enrolled or not.**
+Section 6.2 limited it to an enrolled computer. A computer that has lost its sign-in (the 401
+path, or a sign-in replaced on the portal) and is restarted in that state is "not enrolled", and
+under 6.2 another customer's installer would have replaced its only working credential for good.
+The condition is now: the new credential differs from the slot and `previous` (6.2 step 1) is a
+real credential. A first installation has no earlier credential and stays exactly S5. A computer
+without a sign-in enrolls at once as today; no rotation is waited for.
+
+**12.7.3 Intake order and its cost.** Today intake runs before the configuration and the state
+file are loaded. It moves to after `AgentState.Load()`; the configuration is loaded once more
+after it. The cost is one more read of the agent's registry key per service start. Intake for a
+state that cannot be saved returns `deferred`, writes nothing to the registry and is tried again
+on the next pass of the start loop or the next service start. The existing two-argument
+`InstallIntake.Apply` keeps today's behaviour so the S5 tests hold unchanged.
+
+**12.7.4 The write order for a new credential (installer or offer).**
+1. In memory: `PreviousEnrollKey` (unless the slot already holds a pending credential),
+   `PendingEnrollFingerprint`, `TokenRotationNextAttemptUtc` = now plus a random part of
+   `FirstRotationSpread`, `TokenRotationRefusals` = 0, and `EnrollStopUntilUtc` and
+   `EnrollStopFingerprint` cleared. The stop belongs to the credential being replaced. Left in
+   place, the existing code that expires a stop would also erase the rotation time just set, and
+   every computer of a site would exchange in the same minute.
+2. `Save()`. If it throws: put the fields back in memory and stop. Nothing is in the registry.
+3. Registry, under the install funnel's lock: for an offer `InstallReported` = 63 first; then the
+   slot; for an installer then `InstallReported` = 0 and the two intake values cleared (S5 order).
+4. If the registry write of an offer fails, the two new fields are cleared and saved again, and
+   the offer is forgotten. The portal offers again after its hour.
+
+A stop at any point leaves either the new credential pending with the original as previous, or
+the original in the slot and a pending record that no longer matches it, which 12.7.8 drops.
+Accepted and stated: `state.json.bak` is one save behind. If the primary file is unreadable at
+the next start **and** the stop came between steps 2 and 3 of an installer intake, the backup has
+no pending record and the start-up guard saves the new credential as last-good, which is S5's
+behaviour. That needs two independent faults in one window of a few milliseconds. A downgrade to
+an agent before round B ignores the two fields.
+
+**12.7.5 The heartbeat field and an offer.**
+- Only the main `Heartbeat()` sends `enroll_refresh` and reads the answer field. The immediate
+  check-in after a remote-access repair (`PushHeartbeatQuiet`) does neither: an offer it received
+  would be thrown away and the portal would have spent that computer's hour.
+- Sent when: enrolled, the slot is a code, nothing is pending, and the quiet time of 12.7.7 is
+  not running. A stop for the slot's code does **not** silence it: that is the computer the
+  refresh exists for.
+- Taken when, in addition to 6.4: this request carried the field; the offered code is in exact
+  lowercase form; and it names the **same setup link** as the slot (the text before the first
+  `-` is identical). The portal only ever offers the recorded link's code, so anything else is
+  not an offer the agent asked for.
+- Taking an offer is 12.7.4 with `InstallReported` = 63. It is logged as one sentence without the
+  code or a fingerprint.
+
+**12.7.6 Settling.** Decided on the credential that was actually sent: pending means its
+fingerprint equals `PendingEnrollFingerprint` at that moment.
+- Accepted: last-good = the slot; both fields cleared in memory **before** the save that stores
+  the new sign-in, so one write carries both.
+- Refused for good (400, 403, 410, 200 without a token): the funnel report as today; wait for the
+  funnel's queued work, at most 10 seconds; under the funnel's lock write `InstallReported` = 63
+  and then the slot = `PreviousEnrollKey`; clear both fields and save (a failed save is healed by
+  12.7.8); use the restored credential from now on and clear the enrollment back-off, so a
+  computer without a sign-in tries its own credential next. **`SetEnrollmentWait` is not called
+  for this refusal:** no 410 stop and no back-off is recorded against a credential the computer
+  no longer holds. The rotation schedule's own bookkeeping after a failed rotation is unchanged
+  (the next portal-asked rotation waits about an hour).
+- A registry failure during the restore is treated like "anything else": still pending, tried
+  again on the schedule.
+- A pending record without a real `PreviousEnrollKey` (a hand-edited or downgraded state file):
+  on refusal the fields are cleared and S5's behaviour stands.
+
+**12.7.7 Quiet time.** After any pending credential is refused for good, installer or offer, the
+agent leaves `enroll_refresh` out for 24 hours. It is kept in memory on the monotonic clock, not
+in the state file: a restart ends it early, and the cost of that is bounded by the portal's own
+limit of one offer per computer per hour. No third state field.
+
+**12.7.8 A stale pending record.** `PendingEnrollFingerprint` that does not equal the fingerprint
+of the slot is cleared together with `PreviousEnrollKey`, at start (after intake, before the
+guard) and at the top of `Enroll()`. While the record matches, the start-up guard is not applied.
+If an installer run without elevation overwrote a pending slot with the placeholder, the record is
+dropped and the guard restores last-good, which is the original, because a pending credential is
+never saved as last-good.
+
+**12.7.9 Rotation.** A pending credential makes a rotation due at the stored time, as if the
+portal had asked. `RotationDue` keeps its signature.
+
+**12.7.10 Size.** Round B adds one small C# file and edits five; no reference, resource, package
+or MSI file is added, and `Product.wxs` changes in its version only. The service executable grows
+by about 10 to 20 KB of IL, a few KB once compressed; an MSI grows in steps of 4,096 bytes
+(29,327,360 is 7,160 of them). Expected signed size: **29,331,456 to 29,343,744 bytes**, a margin
+of more than 650,000 under 30,000,000. Still measured, not assumed: the builder reports both
+executable sizes; the `direct-msi-product` job and `Test-MilepostMsi.ps1` refuse 30,000,000 or
+more on every build; the release interlock refuses it for the signed file. A test-signed core MSI
+in CI above 29,400,000 is a finding to explain before signing.
+
+**12.7.11 Compatibility. No portal change is needed.**
+- Round B against the live round A portal: a computer with a code and no record gets
+  `rotate_token` on its check-ins until one ordinary rotation records it (section 9). Production
+  has no computer holding a code today, so there is no burst at rollout; the fleet holds 64-hex
+  keys and never sends the field. With `enroll_refresh_recorded_before` unset no code is offered.
+- Round B against a portal without round A, or before the migration: the field is ignored.
+- Agents up to 1.29.0 against the portal: unchanged; they send no field and get none.
+- An exchange of an offered or pending code by a signed-in computer is a rotation to the portal:
+  it writes no install funnel row, and the agent sends no stage for an offered code.
+
+**12.7.12 Tests: row 11 and row 16 on Windows.** Row 11's Windows test ("the 1.29.0 to round-B
+upgrade with another customer's file") is replaced. It needed a second product version on the
+runner and 1.29.0 will not exist on any computer. The intake decision is proven by agent unit
+tests against the real `InstallIntake` and `Worker` code with a fault injected at every write.
+The Windows runner proves the part unit tests cannot: on an installed service, under SYSTEM and
+the real registry, an offered code that the portal refuses is put back, check-ins continue and
+the field goes quiet (a new `refresh` phase in the direct MSI job). Installer intake and offers
+share the pending and restore code. Row 16 is proven by the existing `Compare-CoreMsi.ps1` run
+in the core MSI job and by a repository guard; no new Windows test.
+
+**12.7.13 Documents.** The two help articles of section 11 are not in this repository. Round B
+changes the control-plane contract, the secret rotation runbook (section 7) and the slice design.
