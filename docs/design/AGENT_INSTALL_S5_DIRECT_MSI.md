@@ -262,7 +262,7 @@ A = agent unit test, W = fresh-Windows runner, G = repository guard.
 | 19 | `ENROLLTOKEN` on the command line | hidden in the MSI log; visible to process listings and deployment tools: accepted, and the help text says to prefer the named file | W: test 14; docs |
 | 20 | Body smuggling into `enroll.php` | closed input, caller's `enrollment_key` dropped, size cap, object only | P: extra fields are gone; a body with both a token and a key uses the token's row; an array body and a 4097-byte body are refused |
 | 21 | Direct use of the seam | the constant is defined only by `enroll_exchange.php` | G: `MP_ENROLL_EXCHANGE_INPUT` is defined in exactly one file; H: `enroll.php` called directly ignores an `enroll_token` field |
-| 22 | Secret rotation | every token dies with `app_secret` | P: a token minted under one secret fails under another |
+| 22 | Secret rotation | **Stated limit; S5b removes it (section 11).** The token key is derived from `app_secret`, so changing `app_secret` ends every token at once. **Affected:** computers installed from the MSI by token, which keep that token in the credential slot; and every downloaded named MSI and every `ENROLLTOKEN=` line held in a deployment tool. Computers installed by `.cmd` or `ENROLLKEY=` hold a key and are not affected. **Still works:** an affected computer stays online on its own sign-in (its bearer): check-ins, jobs and updates. **Fails:** its sign-in rotation is refused from then on (the token no longer verifies, and S6 records a rotation refusal); old installer files and `ENROLLTOKEN=` lines are refused like a forged token. **When it shows:** nothing is visible at the change. A computer shows it only when the portal rejects its bearer (401): it cannot enroll again, S6 stops it with 410, and it stays offline, asking again every 3 days, until it is reinstalled. New installs from old files fail at once and show as refused in the install report. **Finding them (read-only):** in S5 the portal keeps no per-computer record of which kind of credential a computer holds. The count is the number of different attempt ids (`dl=`) on `audit_log` rows with action `installer_enrollment_check` whose detail has `phase=exchange` and `result=ok`, per customer; one attempt id is one setup link on one computer, and `audit_log` is not pruned. It is an upper estimate: a parked answer is counted, and so is a computer later reinstalled with a key. On one computer an administrator can tell by the form of the `EnrollKey` value (a token starts with `k` and contains a dash; a key is 64 hex characters) without copying it. **Recovery (staff):** download new installers and replace every `ENROLLTOKEN=` in deployment tools; install each affected computer again with a new credential (the newly downloaded named MSI, `ENROLLTOKEN=<new code>`, or `ENROLLKEY=<key>`), which can be done while it is still online. **After a real leak of `app_secret` the change still comes first:** whoever holds it can forge a token for any setup link, so the reinstalls are the cost | P: a token minted under one secret fails under another; the rest is a stated limit |
 | 23 | Rollback to 1.28.0 with a token in the slot | **Stated limit.** Hard to reach: the MSI refuses to install over a newer version, so neither `msiexec` nor the updater can downgrade in place, and the `.cmd` always passes `ENROLLKEY=`. It needs an uninstall of 1.29.0 that leaves the `EnrollKey` value behind, then a 1.28.0 MSI run with no `ENROLLKEY=`. If it happens: the 1.28.0 agent leaves the value alone, stays online on its bearer, and its token rotation is refused with 400 and backs off from 1 hour to 24 hours. If the portal later rejects that bearer (401), the agent goes offline and posts the token as a key every 2 minutes; `enroll.php` answers 400 before any bookkeeping, so nothing is audited and S6's stop and park do not apply. **Recovery (staff):** run the customer's `.cmd`, or any MSI with `ENROLLKEY=<key>`, or the 1.29.0 named MSI (or `ENROLLTOKEN=`). A plain reinstall without one of these keeps the token | stated limit; A: `IsRealKey` accepts only the exact token form |
 | 24 | Download used to tie up the portal | share token, row and customer guard before any catalog work; 6 downloads at once and 2 per setup link, 429 beyond; the slot is released when the client goes away. Stated limit: a download has no overall deadline, so three setup links read very slowly can hold all six places; only the MSI download then answers 429 and the `.cmd` still works | P: the 7th concurrent download and the 3rd for one link are 429 before the file is opened; another link still downloads while one link holds its 2; a bad share token never reaches the catalog |
 | 25 | Broken core publication | any helper failure is the generic refusal; never another package, never the `.cmd` | P: with the key present, each helper throwing gives the generic failure; with the key absent the response equals today's |
@@ -291,6 +291,8 @@ guard is unchanged.
    name would give it; left out to keep the name and the token simple.
 3. **Rollback limit** in row 23.
 4. **Windows Installer's source list** keeps the file name readable by local users (row 15).
+5. **Changing `app_secret` ends every token** (row 22): accepted as a stated limit for S5. S5b
+   (section 11) removes it and lands before S7 removes the `.cmd`.
 
 ## 10. Help articles that change
 
@@ -300,3 +302,40 @@ and "the link stopped working" (turning a key off stops the MSI too). The mass-d
 says: prefer the named file over `ENROLLTOKEN=`; do not keep verbose Windows Installer logs of an
 `ENROLLTOKEN=` install; and if a log, command line or file name holding the code was shared, turn
 the setup link off or let it expire.
+
+## 11. S5b (follow-up slice, open): refresh the stored credential over the computer's own sign-in
+
+**Problem.** An MSI-installed computer keeps an enrollment token in its credential slot, and that
+token is only as good as two things outside the computer: `app_secret` (row 22) and the setup link
+behind it. When either changes, the computer keeps working on its bearer but can no longer rotate
+it, and after a bearer loss it needs a reinstall. A key-installed computer has the second
+dependency only. S7 removes the `.cmd`, after which every new Windows computer holds a token, so
+S5b lands before S7.
+
+**Shape.** A computer that is signed in (valid bearer) asks the portal, on an existing check-in or
+one small authenticated call, whether the credential it holds is still usable. The portal answers
+from its own records. When the credential is stale only because the secret changed, the portal
+returns a new token for the same setup link, and the agent stores it through the same intake write
+order as an installer's instruction (the kept "previous credential" of S5 round C applies). The
+portal also records, per computer, which setup link enrolled it and which kind of credential it
+holds, so staff get an exact read-only list of computers that need attention before and after a
+secret change. Recording that needs a migration (Frankie's approval).
+
+**Security rules it must keep.**
+1. Only the computer's own valid bearer can ask, and the answer is bound to that computer's row,
+   tenant and customer. Never for an archived or blocked computer, an inactive tenant, or across
+   customers; the customer guard and the tenant gate hold.
+2. A refresh never revives a setup link that was turned off, expired or deleted, and never widens
+   what the computer could do before. The portal decides from the setup link it recorded for that
+   computer, not from an id the computer sends.
+3. It gives no enrollment authority: enrolling stays entirely in `enroll.php` (and the exchange in
+   front of it). A refresh only replaces what is stored on a computer that is already enrolled.
+4. The raw key never leaves the server. The token never appears in a URL, a log, an audit row or a
+   refusal row. Refreshes are rate-limited, audited (computer and setup link ids only) and safe to
+   repeat.
+5. The agent takes a refresh only from an authenticated answer of its configured portal, never
+   from a refused or unauthenticated one, never logs it, and never loses a working credential for
+   one the portal has not accepted.
+6. With `app_secret` leaked, the order stays: change the secret first. S5b then repairs every
+   computer that still has its bearer; only a computer that loses its bearer before it refreshes
+   needs a reinstall.

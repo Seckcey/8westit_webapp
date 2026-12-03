@@ -118,3 +118,30 @@ in the RT `backend/.env` and the container force-recreated (`docker compose … 
 
 The retired value is dead everywhere. The incident doc's `service_secret` row and the roadmap's
 unresolved-secrets paragraph were moved off NOT ROTATED accordingly (append, not rewrite).
+
+---
+
+## 7. `app_secret` is a different secret: read this before changing it
+
+**Warning: changing `app_secret` ends every MSI enrollment code at once.** This runbook's procedure
+is for `service_secret`. `app_secret` has its own consequences, and from agent 1.29.0 (the direct
+MSI) these are added to them:
+
+- Every downloaded `Milepost-<customer>-<code>.msi` and every `ENROLLTOKEN=` line in a deployment
+  tool (Intune, GPO, RMM) stops enrolling. New installs from them are refused.
+- Every computer that was installed from the MSI by code keeps working on its own sign-in, but can
+  no longer renew it. If the portal later rejects that sign-in, the computer goes offline and stays
+  offline until it is installed again with a new code or key.
+- Computers installed with the `.cmd` or with `ENROLLKEY=` are not affected.
+
+Before a planned change: count the affected computers and plan their reinstall. How to count them,
+what still works, what fails and the recovery steps are in
+[`docs/design/AGENT_INSTALL_S5_DIRECT_MSI.md`](../design/AGENT_INSTALL_S5_DIRECT_MSI.md), section 7,
+row 22. Afterwards: download new installers, replace every `ENROLLTOKEN=` in deployment tools, and
+reinstall the affected computers.
+
+**After a real leak of `app_secret`, change it first anyway.** Whoever holds it can forge an
+enrollment code for any setup link, so the change cannot wait for the reinstalls: they are the cost.
+
+The follow-up slice S5b (same document, section 11) lets a signed-in computer refresh its stored
+code by itself. Until it is live, the reinstalls above are manual.
