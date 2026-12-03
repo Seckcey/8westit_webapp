@@ -54,6 +54,7 @@ return [
     //   php -r "echo bin2hex(random_bytes(32));"
     // Changing app_secret ends every MSI enrollment code in downloaded installers, ENROLLTOKEN= deployment commands and MSI-installed computers. Read docs/security/SERVICE_SECRET_ROTATION_RUNBOOK.md section 7 first.
     'app_secret' => 'CHANGE_ME_64_HEX_CHARS',
+    // 'enroll_refresh_recorded_before' => 'YYYY-MM-DD HH:MM:SS', // UTC. See docs/security/SERVICE_SECRET_ROTATION_RUNBOOK.md section 7.
 
     // Public base URL of the portal (used in the agent installer config).
     'base_url' => 'https://support.8westit.com',

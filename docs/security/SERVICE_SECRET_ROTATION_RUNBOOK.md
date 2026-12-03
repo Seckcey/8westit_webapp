@@ -123,25 +123,55 @@ unresolved-secrets paragraph were moved off NOT ROTATED accordingly (append, not
 
 ## 7. `app_secret` is a different secret: read this before changing it
 
-**Warning: changing `app_secret` ends every MSI enrollment code at once.** This runbook's procedure
-is for `service_secret`. `app_secret` has its own consequences, and from agent 1.29.0 (the direct
-MSI) these are added to them:
+**If `app_secret` leaks, change it immediately and leave the refresh cutoff where it is.**
+Computers installed by code keep working on their current sign-in. Without a fresh code they
+cannot renew that sign-in. Computers installed by `.cmd` or `ENROLLKEY=` use a key and are
+unaffected. Every previously downloaded named MSI and saved `ENROLLTOKEN=` stops enrolling.
+Download fresh installers and replace the saved codes in Intune, GPO and other deployment tools.
 
-- Every downloaded `Milepost-<customer>-<code>.msi` and every `ENROLLTOKEN=` line in a deployment
-  tool (Intune, GPO, RMM) stops enrolling. New installs from them are refused.
-- Every computer that was installed from the MSI by code keeps working on its own sign-in, but can
-  no longer renew it. If the portal later rejects that sign-in, the computer goes offline and stays
-  offline until it is installed again with a new code or key.
-- Computers installed with the `.cmd` or with `ENROLLKEY=` are not affected.
+### Planned change
 
-Before a planned change: count the affected computers and plan their reinstall. How to count them,
-what still works, what fails and the recovery steps are in
-[`docs/design/AGENT_INSTALL_S5_DIRECT_MSI.md`](../design/AGENT_INSTALL_S5_DIRECT_MSI.md), section 7,
-row 22. Afterwards: download new installers, replace every `ENROLLTOKEN=` in deployment tools, and
-reinstall the affected computers.
+1. After round A and its migration, run `php cron/enroll_credential_report.php` from the deployed
+   portal directory. Check the versions of the `current` code holders by tenant and customer.
+   Wait for those computers to check in with a round-B agent. Agent 1.29.0 can receive the
+   agent update on its sign-in, but cannot collect a fresh code.
+2. In the same configuration edit that changes `app_secret`, enter the actual UTC time of the
+   change in place of the placeholder below. Use a space between the date and time.
 
-**After a real leak of `app_secret`, change it first anyway.** Whoever holds it can forge an
-enrollment code for any setup link, so the change cannot wait for the reinstalls: they are the cost.
+   ```php
+   'enroll_refresh_recorded_before' => 'YYYY-MM-DD HH:MM:SS',
+   ```
 
-The follow-up slice S5b (same document, section 11) lets a signed-in computer refresh its stored
-code by itself. Until it is live, the reinstalls above are manual.
+3. Run the report again and check the cutoff on its first line. A stale code on a usable link
+   becomes `needs refresh` only if the computer's last enrollment was recorded strictly before
+   that time. After a heartbeat and an accepted rotation it returns to `current`. The report
+   lists records at or after the cutoff as `refresh held`. An absent, invalid or future cutoff
+   holds all otherwise eligible records.
+
+### Leak
+
+1. Change `app_secret` immediately. Anyone with it can issue a code for any active setup link.
+   Keep `enroll_refresh_recorded_before` at its existing value, including leaving it unset.
+   Advancing it now could give a new code to a computer enrolled during the exposure.
+2. Run `php cron/enroll_credential_report.php`. Read the cutoff in the header and review every
+   computer marked `refresh held` with its customer. Archive computers that do not belong to
+   the customer and turn off any abused setup links. Held computers keep using their sign-ins
+   during the review.
+3. Only after the review and cleanup, move the cutoff forward using the same UTC config line
+   above. Run the report again. Reviewed computers recorded before it can collect a new code
+   on their next eligible heartbeat.
+
+The report and the cutoff use the stored enrollment time. A re-enrollment can succeed even when
+its credential record fails to update. In that case an earlier code record can still qualify
+for refresh.
+
+A computer that loses its sign-in before it refreshes needs the right customer's fresh installer.
+For `link off`, `link expired`, `link deleted` or `other customer`, use a valid setup link for
+the computer's current customer.
+
+`not recorded` means the portal has no accepted credential on file since the migration. A
+round-B code holder can create its first record by rotating while the old code still works.
+If the secret has already changed, that computer needs a fresh installer. For a same-build
+reinstall, uninstall first and then run the newly downloaded file. Until the portal, migration
+and round-B agent are in place, follow the S5 manual recovery procedure for affected computers.
+[S5 recovery](../design/AGENT_INSTALL_S5_DIRECT_MSI.md#7-threat-list) and [S5b release order](../design/AGENT_INSTALL_S5B_CREDENTIAL_REFRESH.md#7-release-order-and-1290)

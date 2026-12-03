@@ -53,6 +53,7 @@ $rotation = null;
 try {
     $rotation = mp_enroll_rotation_agent(db(), $uid, bearer_token());
 } catch (Throwable $e) { $rotation = null; /* cannot tell: treat it as an ordinary enrollment */ }
+if (defined('MP_ENROLL_EXCHANGE_INPUT')) mp_if_exchange_rotation($rotation !== null);
 
 /**
  * Refuse this enrollment. A refused ROTATION is recorded on the computer (its page then shows why)
@@ -288,6 +289,13 @@ if ($rotation === null) {
     // Only a committed enrollment clears the history. Optional storage cannot roll credentials back.
     try { mp_enroll_clear_refusal($pdo, $uid); } catch (Throwable) { }
 }
+try {
+    require_once __DIR__ . '/../../lib/enroll_credential.php';
+    $kind = defined('MP_ENROLL_EXCHANGE_INPUT') ? 'token' : 'key';
+    $keyId = (int)$ek['id'];
+    $credential = $kind === 'token' ? mp_et_make(cfg('app_secret', ''), $keyId) : strtolower($key);
+    if ($credential !== null) mp_ec_record($pdo, $tenantId, $agentId, $tokenHash, $keyId, $kind, mp_ec_fingerprint($credential));
+} catch (Throwable) { /* Optional storage follows the committed enrollment. */ }
 
 $rd = cfg('rustdesk', []);
 $resp = [

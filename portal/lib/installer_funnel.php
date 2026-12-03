@@ -263,16 +263,23 @@ function mp_if_exchange_result(int $status): string
     };
 }
 
-/** The reference carries enroll.php's rotation decision to shutdown. No credential enters the callback. */
-function mp_if_exchange_after_response(array $matchedRow, ?string $dl, ?array &$rotation): void
+/** The decision is unknown until the enrollment handler checks the bearer. */
+function mp_if_exchange_rotation(?bool $set = null): ?bool
+{
+    static $rotation = null;
+    if ($set !== null) $rotation = $set;
+    return $rotation;
+}
+
+function mp_if_exchange_after_response(array $matchedRow, ?string $dl): void
 {
     $tenant = (int)($matchedRow['client_tenant_id'] ?? 0);
     if ($dl === null || $tenant < 1 || (int)($matchedRow['client_id'] ?? 0) < 1 || !isset($matchedRow['tenant_status'])) return;
     $attempt = ['src'=>'agent', 'kid'=>(int)$matchedRow['id'], 'dl'=>$dl];
     $owner = ['tenant'=>$tenant, 'client'=>mp_et_redact((string)$matchedRow['client_name']),
         'key_valid'=>id_row_is_valid($matchedRow, time()) && $matchedRow['tenant_status'] === 'active'];
-    mp_if_defer(static function () use ($attempt, $owner, &$rotation): void {
-        if ($rotation !== null) return;
+    mp_if_defer(static function () use ($attempt, $owner): void {
+        if (mp_if_exchange_rotation() === true) return;
         $result = mp_if_exchange_result((int)http_response_code());
         mp_if_record($attempt, $owner, 'installer_enrollment_check', ['phase'=>'exchange', 'result'=>$result]);
     });
