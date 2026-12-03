@@ -63,8 +63,9 @@ function endpoint_terminal_service(PDO $pdo,array $scope,array $binding,string $
             // The pairing belongs to this authenticated actor. A separate command
             // run need not inherit the current desktop task's conversation; its
             // own immutable run/origin binding is persisted below.
-            $presence=$command['execution_context']==='system'?substr(hash('sha256','terminal-service:'.$binding['tenant_id'].':'.$agent['id']),0,32):$session['session_id'];
-            if(!tenant_query($pdo,'SELECT session_id FROM endpoint_shell_presence WHERE tenant_id=? AND agent_id=? AND session_id=? AND policy_version=2 AND last_seen_at>UTC_TIMESTAMP()-INTERVAL 15 SECOND FOR UPDATE',[$binding['tenant_id'],$agent['id'],$presence])->fetchColumn())throw new DesktopRefused('terminal_offline');
+            $presence=endpoint_terminal_presence($binding['tenant_id'],(int)$agent['id'],$command['execution_context']==='system'?null:$session['session_id']);
+            $seconds=endpoint_terminal_presence_seconds($binding['tenant_id'],(int)$agent['id'],$presence);
+            if(!tenant_query($pdo,"SELECT session_id FROM endpoint_shell_presence WHERE tenant_id=? AND agent_id=? AND session_id=? AND policy_version=2 AND last_seen_at>UTC_TIMESTAMP()-INTERVAL {$seconds} SECOND FOR UPDATE",[$binding['tenant_id'],$agent['id'],$presence])->fetchColumn())throw new DesktopRefused('terminal_offline');
             if($command['tty']&&endpoint_terminal_tty_observed($pdo,(int)$agent['id'],$presence)===null)throw new DesktopRefused('terminal_tty_unsupported',409);
             $policy=westy_policy_read($pdo,true);
             $actor=['tenant_id'=>$binding['tenant_id'],'client_id'=>$binding['client_id'],'subject'=>$scope['subject'],'origin_channel'=>$input['origin_channel']];

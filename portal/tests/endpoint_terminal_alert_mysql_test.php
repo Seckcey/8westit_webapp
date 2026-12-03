@@ -176,6 +176,14 @@ $resetV2();$q=queue_start_one();$propose(westy_workflow_checks()['storage'],'ord
 check((int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===0&&(int)$p->query('SELECT COUNT(*) FROM westy_diag_probes')->fetchColumn()===0,'Stop from a second connection during independent review wins without execution');
 
 $resetV2();$q=westy_queue_start($p,1,[100,1],westy_workflow_uuid());westy_queue_tick($p);
+$servicePeer=endpoint_terminal_presence(1,3,null);
+$p->exec('SET timestamp=UNIX_TIMESTAMP()');
+try{
+    foreach([34=>true,36=>false] as $age=>$available){
+        tenant_query($p,'UPDATE endpoint_shell_presence SET last_seen_at=UTC_TIMESTAMP()-INTERVAL ? SECOND WHERE tenant_id=? AND agent_id=? AND session_id=?',[$age,1,3,$servicePeer]);
+        check(endpoint_terminal_alert_presence($p,3)===$available,"SYSTEM alert presence at $age seconds has the expected availability");
+    }
+}finally{$p->exec('SET timestamp=0');}
 $p->exec('DELETE FROM endpoint_shell_presence WHERE agent_id=3');westy_queue_tick($p);westy_queue_tick($p);
 check(queue_item($q)['reason']==='terminal_offline'&&(int)$p->query('SELECT COUNT(*) FROM jobs WHERE agent_id=3')->fetchColumn()===0,'missing SYSTEM runtime parks upgraded device without generic fallback');
 check((int)$p->query("SELECT COUNT(*) FROM westy_alert_queue_items WHERE agent_id=1 AND status='active'")->fetchColumn()===1,'offline runtime does not starve independent device');

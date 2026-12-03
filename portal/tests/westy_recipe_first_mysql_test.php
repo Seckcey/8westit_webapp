@@ -318,7 +318,7 @@ foreach(['intake','role'] as $kind){
         'driver honors a newly committed '.$kind.' Stop before the retry planner');
 }
 [$q,$s,$w]=$failed();$ageRetry($s);$stop('client',$q);
-$p->exec("UPDATE endpoint_shell_presence SET last_seen_at=UTC_TIMESTAMP()-INTERVAL 30 SECOND WHERE tenant_id=1 AND agent_id=1");
+tenant_query($p,'UPDATE endpoint_shell_presence SET last_seen_at=UTC_TIMESTAMP()-INTERVAL 36 SECOND WHERE tenant_id=? AND agent_id=? AND session_id=?',[1,1,endpoint_terminal_presence(1,1,null)]);
 westy_queue_tick($p);
 check(queue_item($q)['reason']==='terminal_offline' && westy_queue_get($p,$q['id'])['active_item_id']===null
     && westy_diag_session_get($p,1,(int)$s['id'])['status']==='active' && count($GLOBALS['queue_provider_requests'])===1,

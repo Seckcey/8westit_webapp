@@ -382,6 +382,34 @@ catch(DesktopRefused $error){dx_check($error->reason==='terminal_tty_unsupported
 dx_check(dx_denied(fn()=>$system('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>'true'])),'native TTY advertisement requires a boolean');
 $system('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>true]);
 dx_check(endpoint_terminal_capabilities($p,$capScope,1)['system']['tty_supported'],'authenticated SYSTEM reports its own actual capability');
+$servicePeer=endpoint_terminal_presence(1,1,null);$serviceMarker=endpoint_terminal_tty_marker(1,1,$servicePeer);
+$agePresence=static fn(string $row,int $age)=>tenant_query($p,'UPDATE endpoint_shell_presence SET last_seen_at=UTC_TIMESTAMP()-INTERVAL ? SECOND WHERE tenant_id=? AND agent_id=? AND session_id=?',[$age,1,1,$row]);
+// Keep the one-second boundary cases independent of lab load.
+$p->exec('SET timestamp=UNIX_TIMESTAMP()');
+try{
+    $agePresence($servicePeer,34);$agePresence($serviceMarker,34);
+    dx_check(endpoint_terminal_tty_observed($p,1,$servicePeer)!==null,'34-second SYSTEM peer and TTY marker still advertise support');
+    $serviceCap=endpoint_terminal_capabilities($p,$capScope,1)['system'];
+    dx_check($serviceCap['tty_supported']&&strtotime($serviceCap['expires_at'])-strtotime($serviceCap['observed_at'])===35,'SYSTEM TTY support expires 35 seconds after observation');
+    foreach([$servicePeer,$serviceMarker] as $row){
+        $agePresence($row,36);
+        dx_check(endpoint_terminal_tty_observed($p,1,$servicePeer)===null,'each SYSTEM TTY row must independently be newer than 35 seconds');
+        $agePresence($row,34);
+    }
+
+    $freshRequest=$terminalInput('system');
+    $receipt=$shellSvc('terminal_queue',$freshRequest);
+    $queuedState=tenant_query($p,'SELECT state FROM endpoint_shell_actions WHERE tenant_id=? AND agent_id=? AND action_id=?',[1,1,$receipt['action_id']])->fetchColumn();
+    dx_check($receipt['state']==='review_pending'&&$queuedState==='queued','34-second SYSTEM presence admits a customer command to the queue for review');
+    $shellSvc('terminal_cancel',$terminalIdentity($freshRequest));
+    foreach(['system'=>[$servicePeer,36],'user'=>[$peer,16]] as $context=>[$row,$age]){
+        $agePresence($row,$age);$request=$terminalInput($context);$reason=null;
+        try{$shellSvc('terminal_queue',$request);}catch(DesktopRefused $error){$reason=$error->reason;}
+        $count=tenant_query($p,'SELECT COUNT(*) FROM endpoint_shell_actions WHERE tenant_id=? AND agent_id=? AND run_id=? AND request_key=?',[1,1,$request['run_id'],$request['request_key']])->fetchColumn();
+        dx_check($reason==='terminal_offline'&&(int)$count===0,"$context presence at $age seconds refuses a new command as terminal_offline");
+        $agePresence($row,0);
+    }
+}finally{$p->exec('SET timestamp=0');}
 $system('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false]);
 dx_check(endpoint_terminal_capabilities($p,$capScope,1)['user']['tty_supported']&&!endpoint_terminal_capabilities($p,$capScope,1)['system']['tty_supported'],'SYSTEM downgrade leaves independent user capability intact');
 $p->prepare('DELETE FROM endpoint_shell_presence WHERE session_id=?')->execute([$peer]);

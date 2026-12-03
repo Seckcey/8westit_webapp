@@ -20,8 +20,8 @@ final class WaSqlite extends PDO
     public function prepare(string $query, array $options=[]): PDOStatement|false
     {
         $query = preg_replace('/ FOR (?:UPDATE|SHARE)$/D','',$query);
-        $query = str_replace(['UTC_TIMESTAMP()-INTERVAL 15 SECOND','UTC_TIMESTAMP()-INTERVAL 15 MINUTE'],
-            ["datetime('now','-15 seconds')","datetime('now','-15 minutes')"],$query);
+        $query = preg_replace('/UTC_TIMESTAMP\(\)-INTERVAL (\d+) SECOND\b/', "datetime('now','-$1 seconds')", $query);
+        $query = str_replace('UTC_TIMESTAMP()-INTERVAL 15 MINUTE',"datetime('now','-15 minutes')",$query);
         if (str_contains($query,'INSERT INTO automation_v2_policies')) {
             $query = str_replace('ON DUPLICATE KEY UPDATE','ON CONFLICT(automation_id) DO UPDATE SET',$query);
             $query = preg_replace('/VALUES\((\w+)\)/','excluded.$1',$query);
