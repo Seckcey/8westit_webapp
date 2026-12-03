@@ -41,8 +41,13 @@ namespace EightWest.Agent
                 if (!shutdown.IsCancellationRequested) await Run().ConfigureAwait(false);
             });
         }
-        private Task Run() => EndpointTerminalScheduler.Run(
-            token => peer.RunOnce(null, null, token), 2000, shutdown.Token);
+        private Task Run()
+        {
+            var clock = Stopwatch.StartNew();
+            var random = new Random(Guid.NewGuid().GetHashCode());
+            var cadence = new EndpointTerminalCadence(() => clock.ElapsedMilliseconds, random.Next, () => peer.ActiveCount);
+            return EndpointTerminalScheduler.Run(token => peer.RunOnce(null, null, token), cadence, shutdown.Token);
+        }
         // The request itself runs on its own thread (ApiClient.TryRunBoundedOperation). It used to
         // run on a second thread-pool thread while this one watched it; on a two-processor computer
         // the pool starts with two threads and takes about a second to add another, so a delivery's
@@ -107,6 +112,29 @@ namespace EightWest.Agent
         public static async Task Run(Func<CancellationToken, Task> claimOnce, int pollMilliseconds, CancellationToken shutdown)
         {
             if (claimOnce == null || pollMilliseconds < 1) throw new ArgumentException("Invalid terminal scheduler");
+            await RunLoop(claimOnce, token => Task.Delay(pollMilliseconds, token), shutdown);
+        }
+
+        internal static Task Run(Func<CancellationToken, Task<string>> claimOnce, EndpointTerminalCadence cadence, CancellationToken shutdown)
+            => Run(claimOnce, cadence, shutdown, Task.Delay);
+
+        internal static Task Run(Func<CancellationToken, Task<string>> claimOnce, EndpointTerminalCadence cadence, CancellationToken shutdown,
+            Func<int, CancellationToken, Task> delay)
+        {
+            async Task Claim(CancellationToken token) => cadence.RecordResult(await claimOnce(token).ConfigureAwait(false));
+
+            async Task Wait(CancellationToken token)
+            {
+                // A local check each second leaves room for timer jitter when a session starts mid-wait.
+                for (var remaining = cadence.BeginWait(); remaining > 0; remaining = cadence.RemainingMilliseconds())
+                    await delay(Math.Min(remaining, EndpointTerminalCadence.ActiveMilliseconds / 2), token).ConfigureAwait(false);
+            }
+
+            return RunLoop(Claim, Wait, shutdown);
+        }
+
+        private static async Task RunLoop(Func<CancellationToken, Task> claimOnce, Func<CancellationToken, Task> wait, CancellationToken shutdown)
+        {
             var sessions = new List<Task>();
             try
             {
@@ -123,7 +151,7 @@ namespace EightWest.Agent
                         try { sessions.Add(claimOnce(shutdown) ?? Task.CompletedTask); }
                         catch { /* A later tick polls for a new claim, never replays this one. */ }
                     }
-                    await Task.Delay(pollMilliseconds, shutdown);
+                    await wait(shutdown);
                 }
             }
             catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { }

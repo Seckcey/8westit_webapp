@@ -62,8 +62,16 @@ function endpoint_terminal_metadata(array $row):array
 /** Capability markers cannot be used as native session identities or ordinary presence. */
 function endpoint_terminal_tty_marker(int $tenant,int $agent,string $peer):string
 { return substr(hash('sha256','westy-terminal-v2:tty-capability:'.$tenant.':'.$agent.':'.$peer),0,32); }
+const ENDPOINT_TERMINAL_SYSTEM_PRESENCE_SECONDS = 35;
+const ENDPOINT_TERMINAL_PEER_PRESENCE_SECONDS = 15;
+
 function endpoint_terminal_presence(int $tenant,int $agent,?string $session):string
 { return $session??substr(hash('sha256','terminal-service:'.$tenant.':'.$agent),0,32); }
+function endpoint_terminal_presence_seconds(int $tenant,int $agent,string $peer):int
+{
+    return $peer===endpoint_terminal_presence($tenant,$agent,null)
+        ?ENDPOINT_TERMINAL_SYSTEM_PRESENCE_SECONDS:ENDPOINT_TERMINAL_PEER_PRESENCE_SECONDS;
+}
 function endpoint_terminal_advertise(PDO $pdo,int $agent,string $peer,bool $ttySupported):void
 {
     $tenant=tenant_require();$marker=endpoint_terminal_tty_marker($tenant,$agent,$peer);
@@ -74,11 +82,12 @@ function endpoint_terminal_advertise(PDO $pdo,int $agent,string $peer,bool $ttyS
 function endpoint_terminal_tty_observed(PDO $pdo,int $agent,string $peer):?int
 {
     $tenant=tenant_require();$marker=endpoint_terminal_tty_marker($tenant,$agent,$peer);
-    $observed=tenant_query($pdo,'SELECT UNIX_TIMESTAMP(LEAST(p.last_seen_at,t.last_seen_at)) FROM endpoint_shell_presence p
+    $seconds=endpoint_terminal_presence_seconds($tenant,$agent,$peer);
+    $observed=tenant_query($pdo,"SELECT UNIX_TIMESTAMP(LEAST(p.last_seen_at,t.last_seen_at)) FROM endpoint_shell_presence p
         JOIN endpoint_shell_presence t ON t.tenant_id=p.tenant_id AND t.agent_id=p.agent_id
         WHERE p.tenant_id=? AND p.agent_id=? AND p.session_id=? AND t.session_id=? AND p.policy_version=2 AND t.policy_version=2
-        AND p.last_seen_at>UTC_TIMESTAMP()-INTERVAL 15 SECOND AND t.last_seen_at>UTC_TIMESTAMP()-INTERVAL 15 SECOND
-        AND p.last_seen_at<=UTC_TIMESTAMP() AND t.last_seen_at<=UTC_TIMESTAMP()'.($pdo->inTransaction()?' FOR UPDATE':''),
+        AND p.last_seen_at>UTC_TIMESTAMP()-INTERVAL {$seconds} SECOND AND t.last_seen_at>UTC_TIMESTAMP()-INTERVAL {$seconds} SECOND
+        AND p.last_seen_at<=UTC_TIMESTAMP() AND t.last_seen_at<=UTC_TIMESTAMP()".($pdo->inTransaction()?' FOR UPDATE':''),
         [$tenant,$agent,$peer,$marker])->fetchColumn();
     return $observed===false?null:(int)$observed;
 }
@@ -93,9 +102,11 @@ function endpoint_terminal_capabilities(PDO $pdo,array $scope,int $agent):array
     $sessions=array_values(array_filter($sessions,static fn(array $session):bool=>desktop_actor_matches(json_decode($session['actor_scope_json'],true),$scope)));
     if(count($sessions)!==1)return $result;
     foreach(['user'=>$sessions[0]['session_id'],'system'=>null] as $context=>$session){
-        $observed=endpoint_terminal_tty_observed($pdo,$agent,endpoint_terminal_presence($scope['tenant_id'],$agent,$session));
+        $peer=endpoint_terminal_presence($scope['tenant_id'],$agent,$session);
+        $seconds=endpoint_terminal_presence_seconds($scope['tenant_id'],$agent,$peer);
+        $observed=endpoint_terminal_tty_observed($pdo,$agent,$peer);
         if($observed!==null)$result[$context]=['tty_supported'=>true,'observed_at'=>gmdate('Y-m-d\TH:i:s\Z',$observed),
-            'expires_at'=>gmdate('Y-m-d\TH:i:s\Z',min($observed+15,strtotime($sessions[0]['expires_at'].' UTC')))];
+            'expires_at'=>gmdate('Y-m-d\TH:i:s\Z',min($observed+$seconds,strtotime($sessions[0]['expires_at'].' UTC')))];
     }
     return $result;
 }

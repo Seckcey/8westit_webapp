@@ -13,7 +13,12 @@ foreach (['westy_case_setup','westy_case_verdict','westy_case_log','westy_workfl
 }
 // SQLite has no native SYSTEM runtime or external ticket receiver. Keep the poll, ownership
 // decision, planner and setting writers real and stop a proposed native command at review.
-file_put_contents("$root/lib/endpoint_terminal.php", '<?php function endpoint_terminal_installed(PDO $pdo): bool { return true; }');
+// The alert reader uses the production peer identity and presence window in this fixture too.
+$terminal = file_get_contents(__DIR__.'/../lib/endpoint_terminal.php');
+if (!preg_match('/^const ENDPOINT_TERMINAL_SYSTEM_PRESENCE_SECONDS\b.*?(?=^function endpoint_terminal_advertise\()/ms', $terminal, $presence)) {
+    throw new RuntimeException('Missing terminal presence rules');
+}
+file_put_contents("$root/lib/endpoint_terminal.php", '<?php function endpoint_terminal_installed(PDO $pdo): bool { return true; }'."\n".$presence[0]);
 $terminal = file_get_contents("$root/lib/endpoint_terminal_alert.php");
 file_put_contents("$root/lib/endpoint_terminal_alert.php", str_replace('function endpoint_terminal_alert_review(',
     'function fixture_unused_terminal_review(', $terminal));
