@@ -86,7 +86,7 @@ function agent_update_change(PDO $pdo, int $agentId, int $userId, string $revisi
         if ($action === 'target') {
             if ($state['held']) throw new RuntimeException('Updates are held. Resume updates before selecting a release.');
             $au = cfg('agent_update', []);
-            $target = trim((string)($au['target_version'] ?? ''));
+            $target = agent_update_core_target($agent, is_array($au) ? $au : []) ?? trim((string)($au['target_version'] ?? ''));
             if (mp_agent_platform($agent) !== 'windows' || empty($au['enabled']) || $target === ''
                 || !version_compare($target, (string)($agent['agent_version'] ?: '0'), '>')) {
                 throw new RuntimeException('No newer Windows release is available for this device.');

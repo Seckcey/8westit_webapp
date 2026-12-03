@@ -10,11 +10,61 @@ A hold persists across releases, process restarts, check-ins and re-enrollment o
 
 `agents.target_version` remains a consumed one-release Windows selection. A null/empty target commonly means an earlier update completed; it must never be interpreted as a hold. Consuming a target leaves `update_held`, the reason and the policy revision unchanged.
 
+## Windows core rollout
+
+A Windows computer joins the core track when it reports at least 1.28.0, advertises `modules_v1`,
+and the operator sets a core target. Its device page shows that target. An administrator selecting
+the release in canary mode selects that exact version. A heartbeat spends the selection once the
+reported version reaches or exceeds it.
+
+The core target must be newer and match the signed release catalog. Publish the MSI and both
+module files before enabling offers. Agent 1.28.x needs an MSI strictly below 30,000,000 bytes.
+Agent 1.29.0 and later accept one strictly below 60,000,000 bytes. A missing or empty module report,
+a blocked folder, or a broken core publication withholds the update. A reported `failed` module
+appears in the operator report and can retry. The agent verifies the required module pins before
+installation. A running job defers both the offer and the download. Setup links still install
+through v1, and an eligible installation can move to core on a later heartbeat.
+
+From the portal application root, run `php cron/agent_update_report.php` or
+`php cron/agent_update_report.php --json`. The report shows the two targets, rollout mode,
+catalog pin prefixes, per-device eligibility and module errors. The `gate` field explains a
+common refusal such as a hold. A common gate leaves `reason=null`. The core decision supplies
+the reason when it runs. The offer calculation omits running jobs so operators can compare
+publication eligibility between checks. Read `blocked` computer rows before enabling a rollout.
+Run `php cron/installer_drift_check.php` to verify release bytes, including both module hashes.
+
+For the first S4 deployment, copy the reviewed `portal/cron/agent_update_report.php` to a private
+directory as `agent_update_report.php`. Run both captures as `eightwest-milepost` in that directory,
+with both core keys absent. Before deployment, load the live portal libraries explicitly.
+
+```sh
+umask 077
+/usr/bin/php ./agent_update_report.php --app-root=/srv/8west/apps/milepost/current > before.report &&
+    awk '/^offer /' before.report > before.offers
+```
+
+After deployment, run the installed copy and compare the offer lines.
+
+```sh
+umask 077
+/usr/bin/php /srv/8west/apps/milepost/current/cron/agent_update_report.php > after.report &&
+    awk '/^offer /' after.report > after.offers &&
+    diff -u before.offers after.offers
+```
+
+An older portal without module reporting prints one availability notice and still lists every
+offer. The comparison should be empty for devices whose stored facts stayed the same.
+
+Remove `agent_update.core_target_version` to stop core offers and restore the existing v1 decision
+on the next request. Clear `agent_update.enabled` to stop all Windows offers and new downloads.
+An installer that already reached the device may finish. Publication and comparison steps are in
+the [S4 release procedure](design/AGENT_INSTALL_S4_PORTAL.md#7-release-steps-for-the-coordinator).
+
 ## Coverage and controls
 
 | Platform | Automatic path | Eligibility and limits |
 | --- | --- | --- |
-| Windows | Existing enrollment/heartbeat MSI directive and authenticated download | Known Windows platform, complete policy storage, unheld, enabled publication, a higher target, exact release-pinned template digest, and no running job. Endpoint signature, host, version, busy-work and backoff protections remain in the unchanged agent. |
+| Windows | Enrollment/heartbeat MSI directive and authenticated download | Known Windows platform, complete policy storage, unheld, enabled publication, a higher target, verified release media, and no running job. Core adds the capability, module-report and package-size checks above. |
 | Linux | Existing native `agent_update` job and signed Ed25519 manifest | Existing approved tenant/client pilot scope, `native_jobs_linux` and `native_update_linux`, supported installed version, published architecture packages, configured signing authority and no conflicting work. Existing 0.2.4 builds with the native update component can use this path. |
 | macOS | Existing native `agent_update` job and signed Ed25519 manifest | Existing approved scope and `native_jobs_macos`/`native_update_macos`; the update capability requires 0.5.0+. Older 0.2.4 installations need a local bootstrap to 0.5.0 before they can self-update. |
 | Mobile/unknown | None | No mobile updater or platform expansion is introduced. |
@@ -24,7 +74,7 @@ Configuration remains server-owned:
 - `agent_update.enabled=false` stops Windows offers/downloads and automatic native admission. Native claim/download also refuse updates while disabled. An already downloaded/executing upgrade may finish.
 - `agent_update.fleet_wide=true` enables automatic rollout for eligible unheld devices. The default when omitted, and in `config.sample.php`, is true. An existing explicit false is preserved and requires a deliberate activation change.
 - `fleet_wide=false` retains exact-release Windows canaries and administrator-requested native upgrades. Holds still win. It pauses queued automatic native claims and downloads.
-- Windows publication remains `target_version`, `variant`, and `expected_sha256`; this change does not alter installer bytes, signature pins or release evidence.
+- Windows has separate v1 and core publications. The v1 track uses `agent_update.target_version` and the existing package-catalog pin or single-template pins. The core track uses `agent_update.core_target_version` and `installer_delivery.core_catalog_sha256`.
 - Native publication remains `native_agent_management.releases[platform][architecture]`, its Ed25519 authority, and the existing explicit `pilot_customers`. Automatic policy does not widen pilot membership or local helper permissions. All published architectures for one platform must name the same version.
 
 An offline Windows device receives the current eligible target when it reconnects. Newly enrolled Windows devices use the same locked resolver. Native admission starts on the first heartbeat that establishes supported capabilities; it reads the committed device row, not stale pre-heartbeat capability data. Versions equal to or above the target receive no update, including private Windows builds newer than the public target.

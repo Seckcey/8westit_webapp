@@ -585,7 +585,7 @@ if (lan_enabled()) {
 // ── Auto-update / targeted-push state for the System card.
 $au           = cfg('agent_update', []);
 $auEnabled    = !empty($au['enabled']);
-$globalTarget = trim((string)($au['target_version'] ?? ''));
+$globalTarget = agent_update_core_target($agent, is_array($au) ? $au : []) ?? trim((string)($au['target_version'] ?? ''));
 $curVer       = (string)($agent['agent_version'] ?? '');
 $devTarget    = trim((string)($agent['target_version'] ?? ''));
 $isAdmin      = (($user['role'] ?? '') === 'admin');

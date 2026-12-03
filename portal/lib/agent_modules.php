@@ -169,3 +169,17 @@ function mp_agent_module_drift(string $root): array
     }
     return $findings;
 }
+
+/** The recursive drift scan cannot see a catalog module that was never published. */
+function mp_agent_module_catalog_drift(string $appRoot, array $modules): array
+{
+    $findings = [];
+    foreach ($modules as $module) {
+        try { mp_wp_core_module_check($appRoot, $module, true); }
+        catch (Throwable $e) {
+            $findings[] = ['kind' => 'core_module', 'variant' => $module['name'],
+                'detail' => 'Catalog module is missing or differs from its pinned size or SHA-256.'];
+        }
+    }
+    return $findings;
+}

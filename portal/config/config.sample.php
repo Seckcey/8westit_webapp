@@ -86,6 +86,8 @@ return [
                                                          //   MSI is Authenticode-valid with an allowed signer
         'expected_publisher'         => '8 West Ventures, LLC', // required signer subject substring (when required; matches the issued Trusted Signing subject CN/O)
         'allowed_thumbprints'        => [],              // allowed 40-hex signer thumbprints (when required)
+        // 'core_catalog_sha256' => '',   // SHA-256 of installers/windows-package-catalog-v2.json
+        // Omit until the catalog and installers/packages/<source_commit>/core/agent-template-core.msi are published.
     ],
 
     // HARD KILL-SWITCH — DEFAULT OFF. While 'enabled' is false, the public macOS installer endpoint
@@ -242,8 +244,7 @@ return [
     ],
 
     // --- Agent auto-update (self-update / targeted push) ---
-    // HARD KILL-SWITCH — DEFAULT OFF. While 'enabled' is false OR 'target_version' is empty,
-    // resolve_agent_update() returns null and ZERO agents ever receive an "update" directive.
+    // HARD KILL-SWITCH — DEFAULT OFF. While 'enabled' is false no Windows agent receives an update.
     // Publish only a reviewed signed release and its trusted digest; code merges do not publish.
     // Automatic is the default once enabled: eligible unheld computers update on check-in.
     // Existing explicit fleet_wide=false stays canary mode until an administrator activates it.
@@ -281,7 +282,9 @@ return [
     // auto-update without a valid pin for the active variant simply never advertises anything.
     'agent_update' => [
         'enabled'        => false,  // master gate; false = nobody updates
-        'target_version' => '',     // version of the uploaded template, e.g. '1.1.2'; empty = nobody updates
+        'target_version' => '',     // template or v1 package version; empty stops that track
+        // 'core_target_version' => '1.29.0', // remove to stop core offers immediately; must match the pinned v2 catalog
+        // Core MSI must be under 30,000,000 bytes for 1.28.x, under 60,000,000 for 1.29.0 and later.
         'variant'        => 'lite', // 'lite' | 'full' — which template MSI agents pull
         'fleet_wide'     => true,   // automatic default for eligible UNHELD devices; false = explicit canary/manual
         'expected_sha256' => [
