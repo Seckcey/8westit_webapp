@@ -224,6 +224,7 @@ test('the scoped-table world matches the founder ruling', () => {
   }
   // Ruled GLOBAL — scoping it would add a replay-boundary failure mode for no confidentiality gain.
   assert.ok(!SCOPED.includes('service_nonces'), 'service_nonces is global (T-0 §3.3)');
+  assert.ok(!SCOPED.includes('enroll_refusals'), 'ordinary refusals are platform records before a tenant is bound');
   // Ruled INHERITING — a second tenant_id on these is a copy of the parent that can disagree.
   for (const inherits of ['agents', 'jobs', 'alerts', 'inventory', 'audit_log', 'agent_metric_samples']) {
     assert.ok(!SCOPED.includes(inherits), `${inherits} inherits tenancy through its parent (T-0 §3.1)`);

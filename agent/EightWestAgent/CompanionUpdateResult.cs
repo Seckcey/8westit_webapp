@@ -38,25 +38,40 @@ namespace EightWest.Agent
             if (!Int32.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out code)) return new Receipt(Status.Unknown, null);
             return new Receipt(code == 0 ? Status.Completed : code == 3010 ? Status.RestartRequired : Status.Failed, code);
         }
-        internal static bool TryPrepare(string target, string attemptedAt, out string path)
+        internal static bool Write(string target, string attemptedAt, int code)
         {
-            path = null;
             try
             {
                 var name = Name(target, attemptedAt);
                 if (name == null) return false;
                 var common = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
-                if (String.IsNullOrEmpty(common) || HasReparseAncestor(common)) return false;
+                if (string.IsNullOrEmpty(common) || HasReparseAncestor(common)) return false;
                 foreach (var directory in new[] { Path.Combine(common, "8WestIT"), Path.Combine(common, "8WestIT", "Agent"), Root })
                     if (!CreateOrVerify(directory)) return false;
-                var candidate = Path.Combine(Root, name);
-                if (File.Exists(candidate)) return false; // preserve any existing attempt, including uncertain ones
-                using (var pending = new FileStream(candidate + ".pending", FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
-                if (!TrustedFile(candidate + ".pending")) return false;
-                path = candidate;
+                return WriteOnce(Path.Combine(Root, name), code, TrustedFile);
+            }
+            catch { return false; }
+        }
+
+        internal static bool WriteOnce(string path, int code, Func<string, bool> trustedFile)
+        {
+            string pending = null;
+            try
+            {
+                if (File.Exists(path)) return false;
+                pending = path + "." + Guid.NewGuid().ToString("N") + ".pending";
+                using (var stream = new FileStream(pending, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    var bytes = System.Text.Encoding.ASCII.GetBytes(code.ToString(CultureInfo.InvariantCulture) + "\r\n");
+                    stream.Write(bytes, 0, bytes.Length);
+                    stream.Flush(true);
+                }
+                if (!trustedFile(pending)) return false;
+                File.Move(pending, path);
                 return true;
             }
-            catch { return false; } // optional evidence must not prevent an authorized update
+            catch { return false; }
+            finally { if (pending != null) try { File.Delete(pending); } catch { } }
         }
         internal static Receipt ReadLatest(string target, string attemptedAt)
         {

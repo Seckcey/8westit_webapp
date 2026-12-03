@@ -116,6 +116,7 @@ test('a failed terminal-state save cannot skip the rotate_token directive', () =
   assert.ok(applyAt > 0 && rotateAt > applyAt, 'the directive is read after the terminal key step, on every heartbeat');
   const apply = STATE.slice(STATE.indexOf('public bool ApplyTerminalHeartbeat('), STATE.indexOf('public bool ApplyTerminalHeartbeat(') + 2600);
   assert.match(apply, /try \{ Save\(\); \}\s*catch \(Exception ex\)\s*\{[\s\S]*?return false;\s*\}/, 'a failed save is caught there and reported, never thrown');
-  assert.match(WORKER, /_state\.ApplyEnrollmentToken\(Str\(resp, "token"\)\);/, 'enrollment stores its new token through the state, which resets the terminal identity pin');
+  assert.match(WORKER, /!resp\.TryGetValue\("token", out var value\) \|\| !\(value is string token\) \|\| string\.IsNullOrWhiteSpace\(token\)\)[\s\S]*?return false;[\s\S]*?_state\.ApplyEnrollmentToken\(token\);/,
+    'enrollment validates its new token before storing it through the state and resetting the terminal identity pin');
   assert.match(TESTS, /"terminal save failure does not skip the portal's rotate_token directive"/, 'and the harness proves it end to end');
 });

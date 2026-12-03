@@ -24,6 +24,9 @@ namespace EightWest.Agent
         public Func<KeyValuePair<bool, string>> RustDeskSetup { get; set; }
         public Action RustDeskProvisioningFinished { get; set; }
         public Func<DateTime> UtcNow { get; set; }
+        internal Func<Config> ReadEnrollmentConfig { get; set; }
+        internal Func<TimeSpan> EnrollmentElapsed { get; set; }
+        internal Func<TimeSpan, bool> WaitForEnrollment { get; set; }
     }
 
     /// <summary>
@@ -158,6 +161,7 @@ namespace EightWest.Agent
         // or null when absent. Consumed once per MainLoop iteration by Updater.MaybeUpdate
         // and then cleared, so a no-update heartbeat clears any prior directive.
         private Dictionary<string, object> _pendingUpdate;
+        private readonly object _updateGate = new object();
         private DesktopPairingBroker _desktopPairing;
         private EndpointTerminalWorker _endpointTerminal;
         private ModuleFetcher _modules;
@@ -178,6 +182,9 @@ namespace EightWest.Agent
                 RuntimeDiagnostics.Phase("worker_stop_signal_failed",
                     RuntimeDiagnostics.DescribeException(ex));
             }
+            UpdateSession updates;
+            lock (_updateGate) updates = _state?.ActiveUpdateSession;
+            updates?.Stop();
             try { SnmpCollector.Stop(); } catch { }
             try { _rt?.Stop(); } catch { }
             try { _thread?.Join(TimeSpan.FromSeconds(10)); }
@@ -256,7 +263,10 @@ namespace EightWest.Agent
                         "enrolled=" + (_state.IsEnrolled ? "true" : "false"));
                     // Remember the real enrollment key, or put it back if an installer left its
                     // placeholder (EnrollKeyGuard). The key itself is never logged.
-                    var enrollKeyGuard = EnrollKeyGuard.Apply(_state);
+                    // Remember a fresh key only after the portal accepts it. A previously
+                    // accepted key can still restore an installer placeholder at startup.
+                    var enrollKeyGuard = (_state.IsEnrolled && EnrollmentRetry.Remaining(_state, _cfg.EnrollKey, DateTime.UtcNow) == TimeSpan.Zero)
+                        || EnrollKeyGuard.IsMissingOrPlaceholder(_cfg.EnrollKey) ? EnrollKeyGuard.Apply(_state) : "none";
                     RuntimeDiagnostics.Phase("enroll_key_guard_checked", enrollKeyGuard);
                     if (enrollKeyGuard == "restored")
                     {
@@ -281,6 +291,7 @@ namespace EightWest.Agent
                     // OLDER than the file on disk. Detect that and self-restart once so SCM loads
                     // the new binary. Cheap, best-effort, and clears its marker on the healthy path.
                     RuntimeDiagnostics.Phase("self_heal_check_started");
+                    System.Threading.Tasks.Task.Run(() => PackageCache.RemoveFinishedTask(SystemTask.Heal));
                     SelfHeal.CheckStaleBinary(_state);
 
                     if (string.IsNullOrEmpty(_cfg.PortalUrl))
@@ -296,7 +307,7 @@ namespace EightWest.Agent
 
                     if (!_state.IsEnrolled)
                     {
-                        if (!Enroll()) { ScheduleRetry(); return; }
+                        if (!Enroll() && !ScheduleRetry()) return;
                         // A first enrollment on this version: its token was never sent to the
                         // realtime backend, so there is nothing to rotate.
                         _state.TokenRotatedForVersion = Version;
@@ -344,6 +355,7 @@ namespace EightWest.Agent
                 catch (Exception ex)
                 {
                     RuntimeDiagnostics.Phase("worker_supervisor_failure", RuntimeDiagnostics.DescribeException(ex));
+                    _state?.ActiveUpdateSession?.Stop();
                     try { _endpointTerminal?.Dispose(); } catch { }
                     _endpointTerminal = null;
                     try { _desktopPairing?.Dispose(); } catch { }
@@ -420,12 +432,82 @@ namespace EightWest.Agent
                 });
         }
 
-        /// <summary>If enrollment fails (e.g. portal down at boot), keep retrying every 2 min.</summary>
-        private void ScheduleRetry()
+        private const int MaximumHeartbeatSeconds = 3600;
+        private static int HeartbeatSeconds(double requested) => double.IsNaN(requested) ? 60 :
+            (int)Math.Min(MaximumHeartbeatSeconds, Math.Max(30, requested));
+        private static readonly TimeSpan KeyReadInterval = TimeSpan.FromMinutes(5);
+        private readonly System.Diagnostics.Stopwatch enrollmentClock = System.Diagnostics.Stopwatch.StartNew();
+        private TimeSpan _nextEnrollment, _nextKeyRead;
+        private string _enrollmentUid;
+        private TimeSpan EnrollmentElapsed => _runtimeTestHooks?.EnrollmentElapsed?.Invoke() ?? enrollmentClock.Elapsed;
+        private bool WaitForEnrollment(TimeSpan interval) => _runtimeTestHooks?.WaitForEnrollment?.Invoke(interval) ?? _stop.WaitOne(interval);
+        private int _enrollFailures;
+        private bool _lastWasRefusal;
+
+        private TimeSpan EnrollmentDelay()
         {
-            while (!_stop.WaitOne(TimeSpan.FromMinutes(2)))
+            var now = RuntimeUtcNow();
+            if (!string.IsNullOrEmpty(_state.EnrollStopUntilUtc))
             {
-                if (Enroll()) { MainLoop(); return; }
+                var remaining = EnrollmentRetry.Remaining(_state, _cfg.EnrollKey, now);
+                if (remaining > TimeSpan.Zero) return remaining;
+                _state.EnrollStopUntilUtc = _state.EnrollStopFingerprint = "";
+                _state.TokenRotationNextAttemptUtc = "";
+                _nextEnrollment = TimeSpan.Zero;
+                SaveStateQuiet();
+            }
+            var remainingRetry = _nextEnrollment - EnrollmentElapsed;
+            return remainingRetry > TimeSpan.Zero ? remainingRetry : TimeSpan.Zero;
+        }
+
+        private void RefreshEnrollmentKey(bool force = false)
+        {
+            var elapsed = EnrollmentElapsed;
+            if (!force && elapsed < _nextKeyRead) return;
+            _nextKeyRead = elapsed + KeyReadInterval;
+            var fresh = _runtimeTestHooks == null ? Config.Load() : _runtimeTestHooks.ReadEnrollmentConfig?.Invoke() ?? _cfg;
+            if (!string.Equals(fresh.PortalUrl, _cfg.PortalUrl, StringComparison.OrdinalIgnoreCase) || fresh.EnrollKey == _cfg.EnrollKey) return;
+            _cfg.EnrollKey = fresh.EnrollKey;
+            _enrollFailures = 0;
+            _nextEnrollment = TimeSpan.Zero;
+        }
+
+        private bool ScheduleRetry(bool recovering = false)
+        {
+            while (!_stop.WaitOne(0))
+            {
+                RefreshEnrollmentKey();
+                var delay = EnrollmentDelay();
+                if (delay <= TimeSpan.Zero)
+                {
+                    if (Enroll()) return true;
+                    continue;
+                }
+                var interval = _nextKeyRead - EnrollmentElapsed;
+                if (recovering && interval > TimeSpan.FromMinutes(1)) interval = TimeSpan.FromMinutes(1);
+                if (interval <= TimeSpan.Zero) continue;
+                if (WaitForEnrollment(delay < interval ? delay : interval)) return false;
+                if (recovering)
+                {
+                    try { IsolationMaintenance(false); }
+                    catch (Exception ex) { Log.Warn("Isolation maintenance failed. " + ex.GetType().Name); }
+                }
+            }
+            return false;
+        }
+
+        private bool WaitForHeartbeat()
+        {
+            var until = EnrollmentElapsed + TimeSpan.FromSeconds(HeartbeatSeconds(_heartbeatSecs));
+            while (true)
+            {
+                var remaining = until - EnrollmentElapsed;
+                if (remaining <= TimeSpan.Zero) return true;
+                if (_state.IsEnrolled && string.IsNullOrEmpty(_state.EnrollStopUntilUtc)) return !_stop.WaitOne(remaining);
+                RefreshEnrollmentKey();
+                if (EnrollmentDelay() == TimeSpan.Zero) return true;
+                var interval = _nextKeyRead - EnrollmentElapsed;
+                if (interval > TimeSpan.Zero && WaitForEnrollment(remaining < interval ? remaining : interval)) return false;
             }
         }
 
@@ -600,6 +682,11 @@ namespace EightWest.Agent
         /// </summary>
         private void RotateTokenForHelloV2(bool portalAsks)
         {
+            if (!string.IsNullOrEmpty(_state.EnrollStopUntilUtc))
+            {
+                RefreshEnrollmentKey();
+                if (EnrollmentDelay() > TimeSpan.Zero) return;
+            }
             bool rotated = !string.IsNullOrEmpty(_state.TokenRotatedForVersion);
             var now = DateTime.UtcNow;
             // The first time this installation considers rotating (straight after the upgrade), wait
@@ -615,6 +702,7 @@ namespace EightWest.Agent
                 return;
             }
             if (!RotationDue(rotated, portalAsks, now, NextRotationAttempt(_state.TokenRotationNextAttemptUtc, now))) return;
+            if (string.IsNullOrEmpty(_cfg.EnrollKey)) RefreshEnrollmentKey(force: true);
             if (string.IsNullOrEmpty(_cfg.EnrollKey))
             {
                 var wait = RotationDelay(0, _rotationJitter.NextDouble());
@@ -637,6 +725,7 @@ namespace EightWest.Agent
             }
             else
             {
+                if (!string.IsNullOrEmpty(_state.EnrollStopUntilUtc)) return;
                 // Only a REFUSAL lengthens the wait (1 h, 2 h, 4 h ... capped at 24 h). An expired key
                 // would otherwise have every computer at a site asking again each hour from one
                 // address, which the portal's per-address enrollment limit would then hold against
@@ -750,14 +839,21 @@ namespace EightWest.Agent
         {
             try
             {
+                RefreshEnrollmentKey(force: true);
+                if (EnrollmentDelay() > TimeSpan.Zero) return false;
                 RuntimeDiagnostics.Phase("enrollment_attempted");
-                if (string.IsNullOrEmpty(_state.AgentUid))
-                    _state.AgentUid = Guid.NewGuid().ToString();
+                var uid = _state.AgentUid;
+                if (string.IsNullOrEmpty(uid))
+                {
+                    if (_enrollmentUid == null) _enrollmentUid = Guid.NewGuid().ToString();
+                    uid = _enrollmentUid;
+                }
 
                 var body = new Dictionary<string, object>
                 {
                     ["enrollment_key"] = _cfg.EnrollKey,
-                    ["agent_uid"] = _state.AgentUid,
+                    ["enroll_stop"] = 1,
+                    ["agent_uid"] = uid,
                     ["hostname"] = Environment.MachineName,
                     ["os_name"] = OsName(),
                     ["os_version"] = OsVersion(),
@@ -768,17 +864,22 @@ namespace EightWest.Agent
                 // recorded on this computer and does not count against its site's address. A
                 // first enrollment has no token and sends none.
                 var resp = PostPortal("/api/enroll.php", body, auth: !string.IsNullOrEmpty(_state.AuthToken));
-                if (!IsOk(resp))
+                if (!IsOk(resp) || !resp.TryGetValue("token", out var value) || !(value is string token) || string.IsNullOrWhiteSpace(token))
                 {
                     RuntimeDiagnostics.Phase("enrollment_failed", "reason=portal_rejected");
                     Log.Error("Enroll rejected by the portal.");
                     _lastEnrollFailure = "refused";
+                    SetEnrollmentWait(403, null);
                     return false;
                 }
 
-                _state.ApplyEnrollmentToken(Str(resp, "token"));
+                _enrollFailures = 0;
+                _nextEnrollment = TimeSpan.Zero;
+                _state.AgentUid = uid;
+                if (EnrollKeyGuard.IsRealKey(_cfg.EnrollKey)) _state.LastGoodEnrollKey = _cfg.EnrollKey;
+                _state.ApplyEnrollmentToken(token);
                 _api.SetToken(_state.AuthToken);
-                _heartbeatSecs = (int)Num(resp, "heartbeat_secs", 60);
+                _heartbeatSecs = HeartbeatSeconds(Num(resp, "heartbeat_secs", 60));
 
                 // Phase 1: the portal may advertise the real-time WS endpoint here
                 // (old agents simply ignore the key). A registry/json RealtimeUrl
@@ -803,11 +904,39 @@ namespace EightWest.Agent
             }
             catch (Exception ex)
             {
-                RuntimeDiagnostics.Phase("enrollment_failed", RuntimeDiagnostics.DescribeException(ex));
-                Log.Error("Enroll error: " + RuntimeDiagnostics.DescribeException(ex));
+                var api = ex as ApiException;
                 _lastEnrollFailure = EnrollFailureCause(ex);
+                SetEnrollmentWait(api?.StatusCode ?? 0, api?.RetryAfter);
+                if (api?.StatusCode != 410)
+                    Log.Warn("Enrollment failed. " + RuntimeDiagnostics.DescribeException(ex));
+                RuntimeDiagnostics.Phase("enrollment_failed", _lastEnrollFailure);
                 return false;
             }
+        }
+
+        private void SetEnrollmentWait(int status, int? header)
+        {
+            var refused = status >= 400 && status < 500;
+            _enrollFailures = _lastWasRefusal == refused ? Math.Min(30, _enrollFailures + 1) : 1;
+            _lastWasRefusal = refused;
+            var now = RuntimeUtcNow();
+            var wait = EnrollmentRetry.Wait(status, _enrollFailures, header, _rotationJitter.NextDouble());
+            _nextEnrollment = EnrollmentElapsed + wait;
+            if (status != 410) return;
+            if (string.IsNullOrEmpty(_state.AgentUid)) _state.AgentUid = _enrollmentUid;
+            _state.EnrollStopUntilUtc = (now + wait).ToString("o");
+            _state.EnrollStopFingerprint = EnrollmentRetry.Fingerprint(_cfg.EnrollKey);
+            if (_state.LastGoodEnrollKey == _cfg.EnrollKey) _state.LastGoodEnrollKey = "";
+            SaveStateQuiet();
+            Log.Warn("The portal no longer accepts this computer's enrollment key. It will ask again at "
+                + _state.EnrollStopUntilUtc + ". Reinstalling with a current installer reconnects it.");
+        }
+
+        private void PublishUpdate(Dictionary<string,object> directive)
+        {
+            var held = RestartsHeld(_state.HasPendingTokenSave());
+            lock (_updateGate)
+                if (!_stop.WaitOne(0)) Updater.MaybeUpdate(directive, _cfg, _state, held);
         }
 
         private void MainLoop()
@@ -816,7 +945,7 @@ namespace EightWest.Agent
             // The first iteration is inside the same try/catch so a stale token
             // (e.g. server-side reset) triggers re-enrollment instead of a crash.
             bool first = true;
-            while (first || !_stop.WaitOne(TimeSpan.FromSeconds(Math.Max(30, _heartbeatSecs))))
+            while (first || WaitForHeartbeat())
             {
                 first = false;
                 // 6.1c D1: did the control channel answer this cycle? Tracked across the whole
@@ -829,6 +958,8 @@ namespace EightWest.Agent
                 {
                     var pending = RunHeartbeatAndScheduleWorkers();
                     portalContact = true;
+                    PublishUpdate(_pendingUpdate);
+                    _pendingUpdate = null;
                     if (pending > 0) DrainJobs();
 
                     // Real-time fallback maintenance: flush any results the WS path
@@ -841,22 +972,11 @@ namespace EightWest.Agent
                     // (migration step 4). If so, start RT now without re-enrolling.
                     if (_coreHealthy && _rt == null) StartRealtime();
 
-                    // Guarded self-update: if the portal advertised an "update" directive
-                    // (enroll or this heartbeat), hand it to the Updater once. It enforces
-                    // every guard and never throws. Consume-once: clear after handoff so a
-                    // no-update heartbeat clears any prior directive.
-                    // Nothing restarts this service while a new token is only in memory: the
-                    // restarted process would load the replaced token from disk. The portal
-                    // advertises the update again on a later heartbeat.
+                    // A new sign-in token must reach disk before either restart path can run.
                     bool restartsHeld = RestartsHeld(_state.HasPendingTokenSave());
                     if (restartsHeld && !_restartHoldLogged)
                         Log.Warn("Updates and self-restart are on hold until the new sign-in token is saved.");
                     _restartHoldLogged = restartsHeld;
-                    if (_pendingUpdate != null)
-                    {
-                        if (!restartsHeld) Updater.MaybeUpdate(_pendingUpdate, _cfg, _state);
-                        _pendingUpdate = null;
-                    }
 
                     // Self-heal (periodic): an update may have landed on disk WITHOUT cycling
                     // this live process (the SCM restart missed). Catch the stale running image
@@ -895,8 +1015,8 @@ namespace EightWest.Agent
                     MarkFirstHeartbeatFailure(aex);
                     Log.Warn("Token rejected (401). Re-enrolling.");
                     _state.AuthToken = "";
-                    if (!Enroll()) ScheduleRetry();
-                    else portalContact = true;   // a successful re-enroll IS a portal contact
+                    portalContact = Enroll() || ScheduleRetry(recovering: true);
+                    if (portalContact) { PublishUpdate(_pendingUpdate); _pendingUpdate = null; }
                 }
                 catch (Exception ex)
                 {
