@@ -67,8 +67,8 @@ namespace EightWest.Agent
                 if (saved == null || !HasRetry(saved)) continue;
                 ModulePin pin;
                 try { pin = ModulePins.FromDirective(saved.Name, saved.Version, saved.Bytes, saved.Sha256); }
-                catch (InvalidDataException) { continue; }
-                if (rows.Any(r => r.Matches(pin))) continue;
+                catch (InvalidDataException) { dirty = true; continue; }
+                if (rows.Any(r => r.Matches(pin))) { dirty = true; continue; }
                 var row = ModuleStatus.For(pin);
                 row.Failures = Math.Max(0, saved.Failures); row.IntegrityFailures = Math.Max(0, saved.IntegrityFailures);
                 row.NextTicks = Math.Min(saved.NextTicks, currentTime.AddDays(1).Ticks);
@@ -95,11 +95,15 @@ namespace EightWest.Agent
         private ModulePin[] Wanted() => WithOwn(pending);
         private void SelectRows()
         {
-            var want = Wanted();
-            // An inactive failure still belongs to that exact name/version/size/digest.
-            // Ready proofs live only in leases and never return from disk.
-            rows.RemoveAll(row => !HasRetry(row) && !want.Any(row.Matches));
-            foreach (var pin in want) if (!rows.Any(row => row.Matches(pin))) rows.Add(ModuleStatus.For(pin));
+            // A saved plan keeps its retry history while it awaits a fresh offer.
+            var want = WithOwn(lastPlan);
+            var cutoff = now().Ticks - TimeSpan.FromDays(7).Ticks;
+            var inactive = rows.Where(row => !want.Any(row.Matches)).ToArray();
+            var keep = inactive.Where(row => HasRetry(row) && row.NextTicks >= cutoff)
+                .OrderByDescending(row => row.NextTicks).Take(4).ToArray();
+            foreach (var row in inactive)
+                if (!keep.Contains(row)) { rows.Remove(row); dirty = true; }
+            foreach (var pin in Wanted()) if (!rows.Any(row => row.Matches(pin))) rows.Add(ModuleStatus.For(pin));
         }
         private static string Id(ModulePin pin) => pin.Name + "/" + pin.Version + "/" +
             pin.Size.ToString(CultureInfo.InvariantCulture) + "/" + pin.Sha256;
@@ -198,13 +202,14 @@ namespace EightWest.Agent
                 return true;
             }
         }
-        private void Persist()
+        internal void Persist()
         {
             ModuleStatus[] current, next;
             int revision;
             long lastChange;
             lock (gate)
             {
+                SelectRows();
                 if (!dirty) return;
                 current = rows.Select(r => r.Copy()).ToArray(); next = lastPlan.Select(ModuleStatus.For).ToArray();
                 lastChange = lastChangeTicks; revision = generation; dirty = false;

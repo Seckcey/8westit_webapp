@@ -416,21 +416,25 @@ namespace EightWest.Agent.Tests
                 () => false, stop, () => clock);
             var directive = CoreDirective(plan);
             var cfg = new Config { PortalUrl = "https://localhost" };
-            int preparations = 0;
-            void Apply() => Updater.MaybeUpdate(directive, cfg, state, restarted, () =>
+            state.ActiveModuleFetcher = restarted;
+            var real = new Updater.Operations(cfg, state);
+            var fake = new UpdateSessionTests.Fake { Ready = real.ModulesReady, MayPrepare = real.Allowed, Fail = true };
+            fake.Release.Set();
+            state.ActiveUpdateSession = new UpdateSession(fake);
+            void Apply()
             {
-                preparations++;
-                throw new IOException("stop before installer I/O");
-            });
+                Updater.MaybeUpdate(directive, cfg, state);
+                if (!SpinWait.SpinUntil(() => state.ActiveUpdateSession.Quiet, 5000)) throw new TimeoutException();
+            }
             restarted.Start();
             try
             {
                 Apply();
-                check(preparations == 0, "the updater refuses a matching v2 directive until this run verifies the files");
+                check(fake.Downloads == 0, "the updater refuses a matching v2 directive until this run verifies the files");
                 restarted.CoreHealthy(clock);
                 check(SpinWait.SpinUntil(() => restarted.Ready(plan), 10000), "the updater's freshly validated directive permits verification");
                 Apply();
-                check(preparations == 1, "the same directive reaches package preparation after both modules verify");
+                check(fake.Downloads == 1, "the same directive reaches package preparation after both modules verify");
             }
             finally
             {
@@ -516,7 +520,7 @@ namespace EightWest.Agent.Tests
                 "readmitting an earlier plan after restart preserves a still-future retry without another request");
         }
 
-        private static Dictionary<string,object> CoreDirective(IEnumerable<ModulePin> pins)
+        internal static Dictionary<string,object> CoreDirective(IEnumerable<ModulePin> pins)
         {
             const string portal = "https://localhost";
             var digest = new string('a', 64);
@@ -576,7 +580,9 @@ namespace EightWest.Agent.Tests
             modules[0]["version"] = original;
             modules[0]["sha256"] = digest; check(!Valid(), "own name and version require the compiled digest");
             modules[0]["version"] = "0.200.0"; check(Valid(), "changed version is admitted only as prefetched data");
-            p["bytes"] = 30000000; check(!Valid(), "core MSI ceiling is strict"); p["bytes"] = 29999999;
+            p["bytes"] = 59999999; check(Valid(), "core MSI accepts 59,999,999 bytes");
+            p["bytes"] = 60000000; check(!Valid(), "core MSI refuses 60,000,000 bytes");
+            p["bytes"] = 59999999;
             modules[0]["name"] = modules[1]["name"]; check(!Valid(), "duplicate module refused");
         }
 

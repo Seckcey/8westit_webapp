@@ -2,6 +2,8 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace EightWest.Agent
 {
@@ -13,7 +15,7 @@ namespace EightWest.Agent
     /// looping in its 6 h update backoff until a human restarted the service.)
     ///
     /// <see cref="CheckStaleBinary"/> compares the RUNNING assembly version (<see cref="Worker.Version"/>,
-    /// derived from the loaded assembly) against the ProductVersion of the on-disk service exe
+    /// derived from the loaded assembly) against the assembly version of the on-disk service exe
     /// (this process's ImagePath). When on-disk is strictly newer, it requests a one-shot SYSTEM
     /// service restart (net stop/start via a Scheduled Task, decoupled from this process) so SCM
     /// relaunches the new binary. A restart preserves identity/token (state.json) and the
@@ -26,10 +28,6 @@ namespace EightWest.Agent
     /// </summary>
     internal static class SelfHeal
     {
-        // One-shot restart task name (the task's own cmd deletes it after net start). Distinct
-        // from the Updater's "EightWestAgentUpdate" task so the two never collide.
-        private const string TaskName = "EightWestAgentSelfHeal";
-
         // Hold off self-heal while a self-update was launched this recently: the update path's
         // own MSI + service restart may still be settling. Only after this passes with the
         // mismatch still present do we conclude the restart genuinely missed and step in.
@@ -84,12 +82,17 @@ namespace EightWest.Agent
                     return;
                 }
 
-                RequestServiceRestart(state, onDiskStr);
+                if (Interlocked.CompareExchange(ref restartPending, 1, 0) == 0)
+                    Task.Run(() =>
+                    {
+                        try { RequestServiceRestart(state, onDiskStr); }
+                        finally { Interlocked.Exchange(ref restartPending, 0); }
+                    });
             }
-            catch (Exception ex)
+            catch (Exception)
             {
                 // NEVER throw — self-heal is best-effort; the main loop must keep running.
-                Log.Warn("SelfHeal: " + ex.Message);
+                Log.Warn("Self-heal could not check the installed agent version.");
             }
         }
 
@@ -119,17 +122,12 @@ namespace EightWest.Agent
         }
 
         /// <summary>
-        /// The on-disk exe's version, from its ProductVersion (falling back to FileVersion),
-        /// numeric prefix only so a "1.1.9+&lt;gitsha&gt;" informational-version suffix compares
-        /// cleanly against the numeric running version.
+        /// Read the assembly metadata at the service path. Windows can return the running
+        /// image's cached version resource even after another executable replaces that file.
         /// </summary>
-        private static Version OnDiskVersion(string exePath)
+        internal static Version OnDiskVersion(string exePath)
         {
-            try
-            {
-                var fvi = FileVersionInfo.GetVersionInfo(exePath);
-                return ParseVersionPrefix(fvi.ProductVersion) ?? ParseVersionPrefix(fvi.FileVersion);
-            }
+            try { return AssemblyName.GetAssemblyName(exePath).Version; }
             catch { return null; }
         }
 
@@ -166,91 +164,22 @@ namespace EightWest.Agent
         private static string Canon(Version v) =>
             v.Major + "." + v.Minor + "." + (v.Build < 0 ? 0 : v.Build);
 
-        /// <summary>
-        /// Launch a one-shot SYSTEM Scheduled Task that cycles the service (net stop/start),
-        /// decoupled from this process so it survives our own OnStop. The loop-safety marker is
-        /// recorded only AFTER a successful launch, so a transient schtasks failure retries next
-        /// cycle instead of being permanently suppressed.
-        /// </summary>
+        private static int restartPending;
+
+        internal static string BuildTaskXml() => SystemTask.Definition("net.exe",
+            "stop " + Program.ServiceName, "start " + Program.ServiceName);
+
         private static void RequestServiceRestart(AgentState state, string onDiskStr)
         {
-            try
+            if (state.HasPendingTokenSave()) return;
+            var result = SystemTask.TryRegisterAndRun(SystemTask.Heal, BuildTaskXml(), out var error);
+            if (result != TaskStart.NotStarted)
             {
-                var dir = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-                    "8WestIT", "Agent", "update");
-                Directory.CreateDirectory(dir);
-
-                var cmdPath = Path.Combine(dir, "self-heal-restart.cmd");
-                File.WriteAllText(cmdPath,
-                    "@echo off\r\n" +
-                    "net stop " + Program.ServiceName + "\r\n" +
-                    "net start " + Program.ServiceName + "\r\n" +
-                    // Best-effort cleanup of the one-shot task, then the script deletes itself.
-                    "schtasks /delete /tn \"" + TaskName + "\" /f >nul 2>&1\r\n" +
-                    "del \"%~f0\"\r\n");
-
-                if (TryLaunchViaScheduledTask(cmdPath))
-                {
-                    // Mark AFTER a successful launch: one restart per on-disk version.
-                    state.RecordSelfHealRestart(onDiskStr);
-                    Log.Warn($"SelfHeal: one-shot SYSTEM restart scheduled to load {onDiskStr} (once). " +
-                             "state.json + EnrollKey are preserved across the restart.");
-                }
-                else
-                {
-                    Log.Warn("SelfHeal: could not schedule the restart task; will retry next cycle.");
-                }
+                state.RecordSelfHealRestart(onDiskStr);
+                if (result == TaskStart.Started) Log.Info("Self-heal requested a service restart to load " + onDiskStr + ".");
+                else Log.Warn("Task Scheduler could not confirm the requested self-heal restart. " + error);
             }
-            catch (Exception ex)
-            {
-                Log.Warn("SelfHeal: restart request failed: " + ex.Message);
-            }
-        }
-
-        /// <summary>
-        /// Register a one-shot SYSTEM task (replacing any stale one) and run it now. The task
-        /// host is svchost — NOT a child of this service — so it survives our own net stop.
-        /// BCL-only (schtasks.exe), no new NuGet.
-        /// </summary>
-        private static bool TryLaunchViaScheduledTask(string cmdPath)
-        {
-            var createArgs =
-                "/create /tn \"" + TaskName + "\" /tr \"cmd.exe /c \\\"" + cmdPath + "\\\"\" " +
-                "/sc ONCE /st 00:00 /ru SYSTEM /rl HIGHEST /f";
-            if (!RunSchtasks(createArgs)) { Log.Warn("SelfHeal: schtasks /create failed."); return false; }
-
-            if (!RunSchtasks("/run /tn \"" + TaskName + "\""))
-            {
-                Log.Warn("SelfHeal: schtasks /run failed; cleaning up.");
-                try { RunSchtasks("/delete /tn \"" + TaskName + "\" /f"); } catch { }
-                return false;
-            }
-            return true;
-        }
-
-        /// <summary>Run schtasks.exe with the given args; true on exit code 0 within the timeout.</summary>
-        private static bool RunSchtasks(string args)
-        {
-            try
-            {
-                using (var p = new Process())
-                {
-                    p.StartInfo = new ProcessStartInfo("schtasks.exe", args)
-                    {
-                        UseShellExecute = false,
-                        CreateNoWindow = true,
-                        RedirectStandardOutput = true,
-                        RedirectStandardError = true,
-                    };
-                    if (!p.Start()) return false;
-                    p.StandardOutput.ReadToEnd();
-                    p.StandardError.ReadToEnd();
-                    if (!p.WaitForExit(30000)) { try { p.Kill(); } catch { } return false; }
-                    return p.ExitCode == 0;
-                }
-            }
-            catch { return false; }
+            else Log.Warn("Self-heal could not start the restart task. " + error);
         }
     }
 }

@@ -60,6 +60,10 @@ return [
     // Require HTTPS for all portal + API traffic (leave true in production).
     'force_https' => true,
 
+    // Let repeatedly refused legacy Windows agents wait three days between enrollment attempts.
+    // Set false to return the ordinary refusal instead. Defaults to true when omitted.
+    'enroll_refusals' => ['park_old_agents' => true],
+
     // --- Installer delivery (Phase 1D — immutable enrollment delivery) ---
     // Controls how the deployment link delivers the agent installer.
     //

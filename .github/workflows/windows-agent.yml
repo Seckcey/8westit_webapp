@@ -385,3 +385,37 @@ jobs:
         env:
           UPGRADE_SCENARIO: ${{ matrix.scenario }}
         run: ./agent/installer/tests/Show-ModuleScenarioEvidence.ps1 -Scenario $env:UPGRADE_SCENARIO
+
+  installed-updater:
+    name: Installed Windows updater (${{ matrix.group }})
+    runs-on: windows-2022
+    timeout-minutes: 44
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [park, chain, direct, refusals, selfheal, rollback]
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
+        with:
+          dotnet-version: 8.0.x
+      - name: Install WiX for the updater proof
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          if ($LASTEXITCODE) { throw 'WiX installation failed.' }
+          wix extension add -g WixToolset.Util.wixext/5.0.2
+          if ($LASTEXITCODE) { throw 'WiX extension installation failed.' }
+      - name: Exercise the updater against loopback HTTPS
+        shell: pwsh
+        timeout-minutes: 38
+        run: |
+          ./agent/installer/tests/Invoke-UpdaterProductTest.ps1 -Group '${{ matrix.group }}'
+      - name: Show evidence if setup failed or the proof timed out
+        if: failure()
+        shell: pwsh
+        run: |
+          ./agent/installer/tests/Invoke-UpdaterProductTest.ps1 -Group '${{ matrix.group }}' -FailureEvidence

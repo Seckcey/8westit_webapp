@@ -65,6 +65,8 @@ namespace EightWest.Agent
         /// <summary>The last real enrollment key seen in the registry (EnrollKeyGuard). Kept here, in the
         /// machine-only state file, so an installer placeholder can be undone. Never logged.</summary>
         public string LastGoodEnrollKey { get; set; } = "";
+        public string EnrollStopUntilUtc { get; set; } = "";
+        public string EnrollStopFingerprint { get; set; } = "";
         public string RustDeskPassword { get; set; } = "";
 
         /// <summary>
@@ -121,16 +123,16 @@ namespace EightWest.Agent
         /// </summary>
         public string LastUpdateAttemptVersion { get; set; } = "";
         public string LastUpdateAttemptAtUtc { get; set; } = "";
+        public string LaunchedUpdateDirectory { get; set; } = "";
+        public string LaunchedUpdateClockAtUtc { get; set; } = "";
+        public string LastFailedInstallAtUtc { get; set; } = "";
+        public string RepairSourceDirectory { get; set; } = "";
+        internal UpdateSession ActiveUpdateSession { get; set; }
 
         /// <summary>
-        /// Download/verification-failure backoff (distinct from a launched-attempt backoff).
-        /// A SHA-256 mismatch or truncated download does NOT mean the target build is bad —
-        /// it can be a transient bad byte, an intercepting proxy/AV, or a corrupt template.
-        /// We back off the SAME target on a SHORT escalating window (see ShouldSkipUpdateForVerifyBackoff)
-        /// keyed on consecutive failures, so a persistent mismatch can never re-download the
-        /// full MSI every heartbeat, while a one-off bad byte still retries quickly.
+        /// Consecutive failed preparations share a retry window across all offered versions.
+        /// Older state files already contain the count and timestamp.
         /// </summary>
-        public string LastVerifyFailVersion { get; set; } = "";
         public string LastVerifyFailAtUtc { get; set; } = "";
         public int VerifyFailCount { get; set; } = 0;
 
@@ -670,62 +672,132 @@ namespace EightWest.Agent
         /// </summary>
         public void RecordUpdateAttempt(string version)
         {
+            try { RecordUpdateAttempt(version, ""); } catch { }
+        }
+
+        internal void RecordUpdateAttempt(string version, string directory)
+        {
+            lock (FileGate)
             lock (_updateLock)
             {
+                var oldVersion = LastUpdateAttemptVersion;
+                var oldTime = LastUpdateAttemptAtUtc;
+                var oldDirectory = LaunchedUpdateDirectory;
+                var oldClock = LaunchedUpdateClockAtUtc;
                 LastUpdateAttemptVersion = version ?? "";
-                LastUpdateAttemptAtUtc = DateTime.UtcNow.ToString("o");
+                // Task Scheduler reports its last start to the second.
+                var now = DateTime.UtcNow;
+                LastUpdateAttemptAtUtc = now.AddTicks(-(now.Ticks % TimeSpan.TicksPerSecond)).ToString("o");
+                LaunchedUpdateDirectory = directory;
+                LaunchedUpdateClockAtUtc = "";
+                try { Save(); }
+                catch
+                {
+                    LastUpdateAttemptVersion = oldVersion;
+                    LastUpdateAttemptAtUtc = oldTime;
+                    LaunchedUpdateDirectory = oldDirectory;
+                    LaunchedUpdateClockAtUtc = oldClock;
+                    throw;
+                }
             }
-            SafeSave();
+        }
+
+        internal DateTime UpdateWindowStart(DateTime attempted, DateTime now)
+        {
+            lock (FileGate)
+            lock (_updateLock)
+            {
+                var start = attempted;
+                if (DateTime.TryParseExact(LaunchedUpdateClockAtUtc, "o", System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.RoundtripKind, out var adjusted) && adjusted.Kind == DateTimeKind.Utc && adjusted < start)
+                    start = adjusted;
+                if (start <= now) return start;
+                // Age the wait from the corrected clock. Keep the original stamp for the receipt.
+                LaunchedUpdateClockAtUtc = now.ToString("o");
+                SafeSave();
+                return now;
+            }
+        }
+
+        internal void FinishUpdate(bool promoted, DateTime? failedInstallAt = null)
+        {
+            lock (FileGate)
+            lock (_updateLock)
+            {
+                var directory = LaunchedUpdateDirectory;
+                var oldSource = RepairSourceDirectory;
+                var oldClock = LaunchedUpdateClockAtUtc;
+                if (promoted) RepairSourceDirectory = directory;
+                if (failedInstallAt.HasValue) LastFailedInstallAtUtc = failedInstallAt.Value.ToString("o");
+                LaunchedUpdateDirectory = "";
+                LaunchedUpdateClockAtUtc = "";
+                try { Save(); }
+                catch
+                {
+                    LaunchedUpdateDirectory = directory;
+                    RepairSourceDirectory = oldSource;
+                    LaunchedUpdateClockAtUtc = oldClock;
+                    throw;
+                }
+            }
+        }
+
+        internal void ClearUnusableUpdate()
+        {
+            lock (FileGate)
+            lock (_updateLock)
+            {
+                LaunchedUpdateDirectory = "";
+                LaunchedUpdateClockAtUtc = "";
+                try { Save(); }
+                catch { Log.Warn("The cleared installer record could not be saved."); }
+            }
         }
 
         /// <summary>
-        /// True when the SAME target version was last attempted within
-        /// <paramref name="window"/> — used to skip retrying a failing update too soon.
-        /// A different target, an unparseable timestamp, or an expired window → false.
+        /// A recent failed installation holds all targets. Other launches hold their own target.
         /// </summary>
         public bool ShouldSkipUpdateForBackoff(string target, TimeSpan window)
+            => ShouldSkipUpdateForBackoff(target, window, DateTime.UtcNow);
+
+        internal bool ShouldSkipUpdateForBackoff(string target, TimeSpan window, DateTime now)
         {
             lock (_updateLock)
             {
+                bool Recent(string stamp)
+                {
+                    if (!DateTime.TryParse(stamp, null, System.Globalization.DateTimeStyles.RoundtripKind, out var value)) return false;
+                    var age = now - value.ToUniversalTime();
+                    return age >= -TimeSpan.FromDays(1) && age < window;
+                }
+                if (Recent(LastFailedInstallAtUtc)) return true;
                 if (!string.Equals(LastUpdateAttemptVersion, target, StringComparison.OrdinalIgnoreCase))
                     return false;
-                if (!DateTime.TryParse(LastUpdateAttemptAtUtc, null,
-                        System.Globalization.DateTimeStyles.RoundtripKind, out var t))
-                    return false;
-                return (DateTime.UtcNow - t) < window;
+                return Recent(LastUpdateAttemptAtUtc);
             }
         }
 
         /// <summary>
-        /// Record a download/verification FAILURE for <paramref name="version"/> (SHA-256
-        /// mismatch or truncated download). Increments the consecutive-failure counter when
-        /// the target is unchanged, else resets it to 1. Persists. This is what bounds the
-        /// "re-download every 60s forever" loop on a persistent mismatch.
+        /// Extend the wait after an offer ends before its installer starts.
         /// </summary>
-        public void RecordVerifyFailure(string version)
+        public void RecordVerifyFailure()
         {
             lock (_updateLock)
             {
-                if (string.Equals(LastVerifyFailVersion, version, StringComparison.OrdinalIgnoreCase))
-                    VerifyFailCount = VerifyFailCount < int.MaxValue ? VerifyFailCount + 1 : VerifyFailCount;
-                else
-                    VerifyFailCount = 1;
-                LastVerifyFailVersion = version ?? "";
+                if (VerifyFailCount < int.MaxValue) VerifyFailCount++;
                 LastVerifyFailAtUtc = DateTime.UtcNow.ToString("o");
             }
             SafeSave();
         }
 
         /// <summary>
-        /// Reset the verification-failure backoff (e.g. once a download verifies cleanly), so a
-        /// later transient failure starts a fresh quick-retry cycle.
+        /// A confirmed installer start ends the run of failed preparations.
         /// </summary>
         public void ResetVerifyFailure()
         {
             lock (_updateLock)
             {
-                if (VerifyFailCount == 0 && LastVerifyFailVersion.Length == 0) return;
-                LastVerifyFailVersion = "";
+                if (VerifyFailCount == 0) return;
                 LastVerifyFailAtUtc = "";
                 VerifyFailCount = 0;
             }
@@ -733,19 +805,13 @@ namespace EightWest.Agent
         }
 
         /// <summary>
-        /// True when the SAME target recently FAILED verification and we are still inside its
-        /// escalating backoff window. The window grows with the consecutive-failure count
-        /// (capped) so a one-off bad byte retries within ~<paramref name="baseWindow"/> while a
-        /// persistent mismatch quickly backs off to <paramref name="maxWindow"/> — never a
-        /// per-heartbeat re-download. A different target → false (fresh target gets a free try).
+        /// Wait longer for each consecutive failure, up to the maximum.
         /// </summary>
-        public bool ShouldSkipUpdateForVerifyBackoff(string target, TimeSpan baseWindow, TimeSpan maxWindow)
+        public bool ShouldSkipUpdateForVerifyBackoff(TimeSpan baseWindow, TimeSpan maxWindow)
         {
             lock (_updateLock)
             {
                 if (VerifyFailCount <= 0) return false;
-                if (!string.Equals(LastVerifyFailVersion, target, StringComparison.OrdinalIgnoreCase))
-                    return false;
                 if (!DateTime.TryParse(LastVerifyFailAtUtc, null,
                         System.Globalization.DateTimeStyles.RoundtripKind, out var t))
                     return false;
@@ -754,7 +820,8 @@ namespace EightWest.Agent
                 double mult = Math.Pow(2, Math.Min(VerifyFailCount - 1, 10));
                 var ticks = (long)Math.Min(baseWindow.Ticks * mult, (double)maxWindow.Ticks);
                 var window = TimeSpan.FromTicks(ticks);
-                return (DateTime.UtcNow - t) < window;
+                var age = DateTime.UtcNow - t.ToUniversalTime();
+                return age >= TimeSpan.Zero && age < window;
             }
         }
 

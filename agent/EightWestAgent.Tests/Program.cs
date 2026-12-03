@@ -315,8 +315,18 @@ namespace EightWest.Agent.Tests
                 }
                 if (args.Length == 2 && args[0] == "--lan-prompt-handles-child")
                     return LanDeployLowTests.PromptChild(args[1]);
+                if (args.Length == 1 && args[0] == "--replaced-service-image")
+                    return UpdateRecoveryTests.ReplacedImageChild();
                 if (args.Length == 1 && args[0] == "--crash-selftest-run")
                     throw new InvalidOperationException("crash guard self-test (inside the run)");
+                if (args.Length > 0 && args[0] == "signer-check")
+                {
+                    if (args.Length != 2) return 2;
+                    Log.SinkForTests = (level, message) => Console.Error.WriteLine(message);
+                    try { Console.WriteLine(PackageSignerPolicy.VerifyFile(args[1], Array.Empty<string>())); return 0; }
+                    catch (UpdateFailure ex) { Console.Error.WriteLine(ex.Message); return 1; }
+                    catch { Console.Error.WriteLine("Windows could not read the file or its signature."); return 1; }
+                }
                 return RunAll(args);
             }
             catch (Exception ex)
@@ -329,6 +339,33 @@ namespace EightWest.Agent.Tests
 
         private static int RunAll(string[] args)
         {
+            if (args.Length == 0 || (args.Length == 1 && args[0] == "--s6-only"))
+            {
+                var oldSink = Log.SinkForTests;
+                var oldStorage = AgentState.StorageDirectoryOverrideForTests;
+                var scratch = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "milepost-s6-" + Guid.NewGuid().ToString("N")));
+                AgentState.StorageDirectoryOverrideForTests = scratch.FullName;
+                Log.SinkForTests = (level, message) => { };
+                try
+                {
+                    SignerTests.Run(Assert);
+                    UpdateSessionTests.Run(Assert);
+                    UpdateRecoveryTests.Run(Assert);
+                    CacheAndRetryTests.Run(Assert);
+                    if (args.Length != 0) UpdateTaskTests.Run(Assert);
+                }
+                finally
+                {
+                    Log.SinkForTests = oldSink;
+                    AgentState.StorageDirectoryOverrideForTests = oldStorage;
+                    scratch.Delete(true);
+                }
+                if (args.Length != 0)
+                {
+                    Console.WriteLine(SummaryLine(_passed, _failed, _skipped));
+                    return _failed == 0 ? 0 : 1;
+                }
+            }
             if (args.Length == 0 || (args.Length == 1 && args[0] == "--modules-only"))
             {
                 ModuleTests.Run(Assert);
@@ -882,19 +919,17 @@ namespace EightWest.Agent.Tests
             Assert(!backoff.ShouldSkipUpdateForBackoff("1.7.0", TimeSpan.FromHours(6)),
                 "an unparseable attempt timestamp does not block (fail open to retry)");
 
-            var verify = new AgentState { LastVerifyFailVersion = "1.7.0", VerifyFailCount = 1, LastVerifyFailAtUtc = DateTime.UtcNow.ToString("o") };
-            Assert(verify.ShouldSkipUpdateForVerifyBackoff("1.7.0", TimeSpan.FromMinutes(5), TimeSpan.FromHours(6)),
-                "a fresh verify failure suppresses the same target (base window)");
-            Assert(!verify.ShouldSkipUpdateForVerifyBackoff("1.7.1", TimeSpan.FromMinutes(5), TimeSpan.FromHours(6)),
-                "a different target still gets a free try despite a prior failure");
+            var verify = new AgentState { VerifyFailCount = 1, LastVerifyFailAtUtc = DateTime.UtcNow.ToString("o") };
+            Assert(verify.ShouldSkipUpdateForVerifyBackoff(TimeSpan.FromMinutes(5), TimeSpan.FromHours(6)),
+                "a fresh verify failure suppresses every target for the base window");
             verify.LastVerifyFailAtUtc = DateTime.UtcNow.AddMinutes(-6).ToString("o");
-            Assert(!verify.ShouldSkipUpdateForVerifyBackoff("1.7.0", TimeSpan.FromMinutes(5), TimeSpan.FromHours(6)),
+            Assert(!verify.ShouldSkipUpdateForVerifyBackoff(TimeSpan.FromMinutes(5), TimeSpan.FromHours(6)),
                 "after the base window with one failure the target retries");
             verify.VerifyFailCount = 3;
             verify.LastVerifyFailAtUtc = DateTime.UtcNow.AddMinutes(-6).ToString("o");
-            Assert(verify.ShouldSkipUpdateForVerifyBackoff("1.7.0", TimeSpan.FromMinutes(5), TimeSpan.FromHours(6)),
+            Assert(verify.ShouldSkipUpdateForVerifyBackoff(TimeSpan.FromMinutes(5), TimeSpan.FromHours(6)),
                 "the window ESCALATES with consecutive failures (3 fails still suppresses at 6 min)");
-            Assert(!new AgentState().ShouldSkipUpdateForVerifyBackoff("1.7.0", TimeSpan.FromMinutes(5), TimeSpan.FromHours(6)),
+            Assert(!new AgentState().ShouldSkipUpdateForVerifyBackoff(TimeSpan.FromMinutes(5), TimeSpan.FromHours(6)),
                 "no prior verify failure means no suppression");
 
             Console.WriteLine("== Self-heal marker (at-most-once restart per on-disk version) ==");
@@ -1157,22 +1192,7 @@ namespace EightWest.Agent.Tests
             // Half 1 — the task DEFINITION. schtasks command-line flags CANNOT set the power
             // conditions, and Windows defaults DisallowStartIfOnBatteries to TRUE: that is exactly
             // why the 1.13.0 upgrade sat 'Queued' forever on a laptop on battery (F6, 2026-08-05).
-            var taskXml = Updater.BuildUpgradeTaskXml(@"C:\ProgramData\8WestIT\Agent\update\run-update.cmd");
-            Assert(taskXml.Contains("<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>"),
-                "the task must be allowed to START on battery — THE F6 defect");
-            Assert(taskXml.Contains("<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>"),
-                "unplugging mid-install must not abort the upgrade");
-            Assert(taskXml.Contains("<RunOnlyIfIdle>false</RunOnlyIfIdle>"),
-                "a machine in use must still upgrade");
-            Assert(taskXml.Contains("<RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>"),
-                "the MSI is already on disk — no network condition may gate the install");
-            Assert(taskXml.Contains("<UserId>S-1-5-18</UserId>") && taskXml.Contains("<RunLevel>HighestAvailable</RunLevel>"),
-                "still LOCAL SYSTEM at highest privileges (the anti-brick decoupling is unchanged)");
-            Assert(taskXml.Contains(@"C:\ProgramData\8WestIT\Agent\update\run-update.cmd"),
-                "the command path rides the definition");
-            var xmlEsc = Updater.BuildUpgradeTaskXml(@"C:\tmp\a&b.cmd");
-            Assert(xmlEsc.Contains("a&amp;b.cmd") && !xmlEsc.Contains("a&b.cmd"),
-                "the command path is XML-escaped (a path with & must not corrupt the definition)");
+            UpdateTaskTests.Run(Assert);
 
             // Half 2 — a launched update that never takes effect must become VISIBLE.
             var f6T0 = new DateTime(2026, 8, 5, 12, 0, 0, DateTimeKind.Utc);
