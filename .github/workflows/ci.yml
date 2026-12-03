@@ -110,6 +110,8 @@ jobs:
           php portal/tests/immutable_delivery_test.php
           php portal/tests/direct_msi_delivery_test.php
           php portal/tests/installer_funnel_test.php
+          php portal/tests/installer_funnel_agent_test.php
+          php portal/tests/enroll_token_test.php
           php portal/tests/sql_file_test.php
           php portal/tests/westy_autonomy_requires_test.php
           php portal/tests/cron_heartbeat_test.php
@@ -413,6 +415,8 @@ jobs:
           php portal/tests/customer_device_access_mysql_test.php
           php portal/tests/installer_enrollment_mysql_test.php
           php portal/tests/installer_funnel_mysql_test.php
+          php portal/tests/installer_funnel_agent_mysql_test.php
+          php portal/tests/enroll_exchange_mysql_test.php
           php portal/tests/agent_modules_mysql_test.php
           # Exercise customer authority against the actual pre-feature rollback runtime.
           git cat-file -e d72fd0a8ca4bed8868e7ac6c11f075b9b2da944f^{commit}

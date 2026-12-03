@@ -17,6 +17,10 @@ $uid = $body['agent_uid'];
 $stop = ['enroll_stop'=>1];
 
 cp_check($post(true,$goodToken,[],null,'GET') === $error(405, 'POST required'), 'row 16 exchange rejects GET');
+$withoutBearer = $post(true,$offToken,$stop);
+$withMadeUpBearer = $post(true,$offToken,$stop,'made-up-bearer');
+cp_check($withoutBearer === $error(410,$bad) && $withMadeUpBearer === $withoutBearer && (int)$refusal($uid)['refusal_count'] === 2,
+    'made-up Bearer preserves the refusal status, exact response bytes, Retry-After and ordinary refusal count');
 foreach ([[$offKey,$offToken,$bad,4],[$oldKey,$oldToken,$expired,5],[$deletedKey,$deletedToken,$bad,6],
           [$deletedKey,$forged,$bad,6]] as [$key,$token,$message,$row]) {
     foreach ([[], $stop] as $fields) {
@@ -91,7 +95,13 @@ cp_check((int)($audit['tenant_id'] ?? 0) === 1 && str_contains($audit['detail'],
 $resetWindow();
 $device = $uuid(5101);
 $ownRequest = ['agent_uid'=>$device];
-$initial = $accepted($post(true,$goodToken,$ownRequest),$device,1,10);
+$initialReply = $post(true,$goodToken,$ownRequest);
+$initial = $accepted($initialReply,$device,1,10);
+$otherDevice = $uuid(5104);
+$madeUpReply = $post(true,$goodToken,['agent_uid'=>$otherDevice],'made-up-bearer');
+$otherBearer = $accepted($madeUpReply,$otherDevice,1,10);
+cp_check($madeUpReply[1] === str_replace($initial, $otherBearer, $initialReply[1]),
+    'successful first-install response bytes match apart from the freshly issued bearer');
 $reattached = $accepted($post(true,$goodToken,$ownRequest),$device,1,10);
 cp_check($initial !== $reattached && (int)$one('SELECT COUNT(*) AS n FROM agents WHERE agent_uid=?',$device)['n'] === 1,
     'row 10 repeat enrollment of the same fixture device renews one agent');
