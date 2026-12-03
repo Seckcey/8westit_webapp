@@ -26,6 +26,13 @@ function Start-FixtureChild([switch]$Cleanup) {
     elseif ($PredecessorMsi) {
         $media = Resolve-FixtureFile $PredecessorMsi "$Scenario signed predecessor"
         $argsForChild += @('-PredecessorMsi',('"{0}"' -f $media),'-PredecessorSha256',$PredecessorSha256)
+        if ($SuccessorMsi) {
+            $SuccessorMsi = Resolve-FixtureFile $SuccessorMsi "$Scenario successor MSI"
+            $SuccessorCatalog = Resolve-FixtureFile $SuccessorCatalog "$Scenario successor catalog"
+            $argsForChild += @('-SuccessorMsi',('"{0}"' -f $SuccessorMsi),'-SuccessorSha256',$SuccessorSha256,
+                '-SuccessorCatalog',('"{0}"' -f $SuccessorCatalog),'-SuccessorCatalogSha256',$SuccessorCatalogSha256,
+                '-SuccessorThumbprint',$SuccessorThumbprint,'-SuccessorCommit',$SuccessorCommit)
+        }
     }
     # Keep the original native handle, including for a child that exits before the first wait.
     $start = [Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path, ($argsForChild -join ' '))

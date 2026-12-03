@@ -79,9 +79,62 @@ test('S5b row 17 older agents still exercise the field-free heartbeat and Window
   assert.match(legacy, /foreach \(\['1\.24\.0', '1\.28\.0', '1\.29\.0'\]/);
   assert.match(legacy, /!array_key_exists\('enroll_refresh', json_decode\(\$baseline\[1\]/);
   const windows = read('.github/workflows/windows-agent.yml');
-  assert.match(windows, /name: Signed 1\.28\.0 to core/);
+  const predecessorJob = section(windows, '\n  signed-predecessor:\n', '\n  installed-updater:\n');
+  assert.equal(predecessorJob.split('\n')[2].trim(), "name: Signed 1.28.0 to ${{ inputs.successor_run_id != '' && 'signed successor' || 'core' }} (${{ matrix.scenario }})");
   assert.match(windows, /Invoke-UpdaterProductTest\.ps1/);
   assert.match(read('agent/installer/tests/Invoke-CoreUpgradeScenario.ps1'), /Compare-CoreMsi\.ps1/);
+});
+
+const workflow = read('.github/workflows/windows-agent.yml');
+const inputs = workflow.split('\n  workflow_dispatch:\n')[1].split('\npermissions:')[0];
+const job = section(workflow, '\n  signed-predecessor:\n', '\n  installed-updater:\n');
+const fixture = read('agent/installer/tests/Invoke-ModuleFetcherProductTest.ps1');
+const pins = ['run_id', 'artifact', 'commit', 'sha256', 'catalog_sha256', 'thumbprint'];
+
+test('signed upgrade dispatch takes six optional empty pins through the job environment', () => {
+  for (const pin of pins) {
+    const name = 'successor_' + pin;
+    const block = inputs.match(new RegExp('^      ' + name + ':\\n((?:        [^\\n]+\\n?)+)', 'm'));
+    assert.ok(block, name);
+    assert.match(block[1], /^        type: string$/m);
+    assert.match(block[1], /^        required: false$/m);
+    assert.match(block[1], /^        default: (?:''|"")$/m);
+    const env = name.toUpperCase() + ': ${{ inputs.' + name + ' }}';
+    assert.ok([...job.matchAll(/^( +)env:\n((?:\1  [^\n]+\n?)+)/gm)].some(match => match[2].includes(env)), name);
+  }
+  for (const [, script] of job.matchAll(/^        run: \|\n((?:          [^\n]*\n?)+)/gm)) {
+    assert.doesNotMatch(script, /\$\{\{\s*(?:github\.event\.)?inputs\b/);
+  }
+});
+
+test('partial successor dispatches are rejected before either download', () => {
+  const beforeDownload = job.split('gh run download')[0];
+  const validation = beforeDownload.match(/- name: Validate successor inputs\n[\s\S]*?run: \|\n((?:          [^\n]*\n?)+)/);
+  assert.ok(validation, 'a validation step precedes the first download');
+  for (const pin of pins) assert.ok(validation[1].includes('$env:SUCCESSOR_' + pin.toUpperCase()), pin);
+  assert.match(validation[1], /\.Count\b/);
+  assert.match(validation[1], /-notin 0,\s*6\)\s*\{\s*throw/);
+  assert.match(job, /gh run download \$env:SUCCESSOR_RUN_ID .*--name \$env:SUCCESSOR_ARTIFACT --dir /);
+});
+
+test('the fixture accepts successor media and pins together, preserving the default dispatch command', () => {
+  const [params, guards] = fixture.split("$ErrorActionPreference = 'Stop'");
+  const child = section(read('agent/installer/tests/ModuleScenarioDeadline.ps1'), 'function Start-FixtureChild(', 'function Close-FixtureChild(');
+  const childArgs = section(child, 'if ($SuccessorMsi) {', '$start =').split('$argsForChild += @(')[1] || '';
+  for (const param of ['SuccessorMsi', 'SuccessorSha256', 'SuccessorCatalog', 'SuccessorCatalogSha256', 'SuccessorThumbprint', 'SuccessorCommit']) {
+    assert.ok(params.includes('[string]$' + param), param);
+    assert.ok(guards.split('$repo =')[0].includes('$' + param), param);
+    assert.ok(job.includes('-' + param + ' '), 'signed dispatch supplies ' + param);
+    const value = ['SuccessorMsi', 'SuccessorCatalog'].includes(param) ? `('"{0}"' -f $${param})` : '$' + param;
+    assert.ok(childArgs.includes(`'-${param}',${value}`), 'deadline child receives ' + param);
+  }
+  const beforeTls = section(fixture, '} elseif ($SuccessorMsi) {', '$cert = Import-Certificate');
+  assert.match(beforeTls, /^\s*\$successor = Get-VerifiedSuccessor\b/m);
+  assert.match(beforeTls, /^\s*\$verifiedPredecessor = Get-VerifiedPredecessor\b/m);
+  assert.match(guards.split('$repo =')[0], /-notin 0,\s*6\)\s*\{\s*throw/);
+  const original = './agent/installer/tests/Invoke-ModuleFetcherProductTest.ps1 -Scenario $env:UPGRADE_SCENARIO -PredecessorMsi $file -PredecessorSha256 $env:MSI_SHA256';
+  assert.ok(job.split('\n').some(line => line.trim() === original));
+  assert.ok(workflow.includes('./agent/installer/tests/Invoke-ModuleFetcherProductTest.ps1 -Scenario $env:CORE_SCENARIO\n'));
 });
 
 test('S5b 12.5 migration and agents schema agree on all six nullable columns and manual down', () => {

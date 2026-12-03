@@ -1,6 +1,8 @@
 [CmdletBinding()]
 param([ValidateSet('Fresh','Protection','Resume','Updater','BadSeal','Manual','Lite','Rollback')][string]$Scenario='Protection',
-      [string]$PredecessorMsi, [string]$PredecessorSha256, [guid]$ScenarioRun = [guid]::Empty, [switch]$RecoverCleanup)
+      [string]$PredecessorMsi, [string]$PredecessorSha256, [guid]$ScenarioRun = [guid]::Empty, [switch]$RecoverCleanup,
+      [string]$SuccessorMsi, [string]$SuccessorSha256, [string]$SuccessorCatalog,
+      [string]$SuccessorCatalogSha256, [string]$SuccessorThumbprint, [string]$SuccessorCommit)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows' -or -not $env:RUNNER_TEMP) {
@@ -9,6 +11,17 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows' -or -not $en
 if ([bool]$PredecessorMsi -ne [bool]$PredecessorSha256) { throw "${Scenario}: predecessor path present=$([bool]$PredecessorMsi), SHA-256 present=$([bool]$PredecessorSha256); supply both." }
 if ($PredecessorMsi -and $Scenario -notin 'Updater','Manual') { throw "${Scenario}: supplied predecessors require Updater or Manual." }
 if ($PredecessorMsi -and $PredecessorSha256 -notmatch '\A[0-9a-fA-F]{64}\z') { throw "${Scenario}: supplied predecessor SHA-256 is not 64 hex characters." }
+$successorPins = @($SuccessorMsi, $SuccessorSha256, $SuccessorCatalog, $SuccessorCatalogSha256,
+                   $SuccessorThumbprint, $SuccessorCommit | Where-Object { $_ })
+if ($successorPins.Count -notin 0,6) { throw "${Scenario}: supplied $($successorPins.Count) of 6 successor arguments; supply all six together." }
+if ($SuccessorMsi) {
+    if (!$PredecessorMsi -or $Scenario -notin 'Updater','Manual') { throw "${Scenario}: a signed successor requires a signed predecessor and Updater or Manual." }
+    foreach ($hash in $SuccessorSha256,$SuccessorCatalogSha256) {
+        if ($hash -cnotmatch '\A[0-9a-fA-F]{64}\z') { throw "${Scenario}: successor SHA-256 [$hash], expected 64 hex characters." }
+    }
+    if ($SuccessorThumbprint -cnotmatch '\A[A-F0-9]{40}\z') { throw "${Scenario}: successor thumbprint [$SuccessorThumbprint], expected 40 uppercase hex characters." }
+    if ($SuccessorCommit -cnotmatch '\A[a-f0-9]{40}\z') { throw "${Scenario}: successor commit [$SuccessorCommit], expected 40 lowercase hex characters." }
+}
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
 $root = Join-Path $env:RUNNER_TEMP ('milepost-module-' + $ScenarioRun.ToString('N'))
 $evidence = Join-Path $env:RUNNER_TEMP 'milepost-module-evidence'
@@ -414,11 +427,26 @@ try {
     $bound = Join-Path $build 'bin/EightWestAgent/release'
     $coreVersion = ((Get-Item "$bound/EightWestAgent.exe").VersionInfo.ProductVersion -split '\+')[0]
     . "$repo/agent/installer/CorePackage.ps1"
+    if ($upgradeScenario) { . "$PSScriptRoot/Invoke-CoreUpgradeScenario.ps1" }
     if ($Scenario -in 'Protection','Resume') {
         Copy-Item "$bound/EightWestAgent.exe" "$bound/rustdesk-setup.exe"
         wix build -arch x64 "$repo/agent/installer/Product.wxs" -ext WixToolset.Util.wixext -d "AgentVersion=$coreVersion.0" -d "WestyBin=$build/bin/WestyDesktop/release" -b $bound -o $msi
         if ($LASTEXITCODE) { throw 'A4: refused RustDesk fixture MSI build failed.' }
         $null = Set-MpCoreSeal $msi "$bound/EightWestAgent.exe" "$build/bin/WestyDesktop/release/WestyDesktop.exe"
+    } elseif ($SuccessorMsi) {
+        $successor = Get-VerifiedSuccessor
+        $coreMsi = $successor.Msi
+        $catalogPath = $successor.Catalog
+        $verifiedPredecessor = Get-VerifiedPredecessor $PredecessorMsi $PredecessorSha256
+        $predecessorThumbprint = (Get-AuthenticodeSignature -LiteralPath $verifiedPredecessor).SignerCertificate.Thumbprint
+        if ($predecessorThumbprint -eq $successor.Thumbprint) {
+            Write-Host "$Scenario certificate did not rotate. Predecessor and successor share thumbprint [$predecessorThumbprint]."
+        } else {
+            Write-Host "$Scenario signer thumbprints: predecessor [$predecessorThumbprint], successor [$($successor.Thumbprint)]."
+        }
+        & "$repo/agent/build-templates.ps1"
+        Write-Host 'Skipping the local executable interlock for supplied media. The signing run checked the catalog against the signed executables.'
+        $msi = $coreMsi
     } else {
         $signing = @{}
         if ($Scenario -in 'Updater','BadSeal' -or ($Scenario -eq 'Manual' -and $PredecessorMsi)) {
@@ -460,7 +488,6 @@ try {
         -RemoteAddress @('0.0.0.0-127.0.0.0','127.0.0.2-255.255.255.255','::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff') -Profile Any | Out-Null
     $firewall = $true
     if ($upgradeScenario) {
-        . "$PSScriptRoot/Invoke-CoreUpgradeScenario.ps1"
         try { Invoke-CoreUpgradeScenario -PredecessorMsi $PredecessorMsi -PredecessorSha256 $PredecessorSha256 }
         catch {
             if ($Scenario -ceq 'Updater') { throw "A7 Updater: $($_.Exception.Message) | UpdateResults: $(Get-PredecessorReceiptListing)" }

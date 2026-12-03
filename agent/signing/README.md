@@ -1,6 +1,6 @@
 # Milepost agent — Authenticode signing (Phase 1C readiness)
 
-The manual signing workflow builds Agent 1.29.0, MSI 1.29.0.0 and Westy Companion 0.1.22 as one x64 package. Run `./agent/build-templates.ps1` from a clean release checkout. It writes `agent-template-core.msi`, a versioned byte-for-byte copy, and the `milepost.windows-packages.v2` catalog under `agent/dist/packages/<source commit>/`. The catalog archive holds the MSI in its `core/` subdirectory.
+The manual signing workflow builds Agent 1.29.1, MSI 1.29.1.0 and Westy Companion 0.1.22 as one x64 package. Run `./agent/build-templates.ps1` from a clean release checkout. It writes `agent-template-core.msi`, a versioned byte-for-byte copy, and the `milepost.windows-packages.v2` catalog under `agent/dist/packages/<source commit>/`. The catalog archive holds the MSI in its `core/` subdirectory.
 
 The MSI contains the service, RustDesk 1.4.8, Companion, its WebView2 dependencies and the four upstream license and notice files. The two module entries in its seal identify the pinned executables that the enrolled service can retrieve. The build checks the SharpSnmpLib and RustDesk publishers. Readiness inventories the PE files in both MSI tables and checks their signatures, including WebView2. The MSI must be smaller than 30,000,000 bytes. The manual production lane checks the signed bytes, timestamp, publisher and catalog before it writes release evidence.
 
