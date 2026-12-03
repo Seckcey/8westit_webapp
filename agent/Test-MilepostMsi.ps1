@@ -333,6 +333,17 @@ function Test-MilepostMsi {
                 throw "REFUSED: Core payload $component must have its exact file, unconditional keypath and MainFeature membership."
             }
         }
+        foreach ($entry in @(@('EnrollToken','[ENROLLTOKEN]'), @('InstallSource','[OriginalDatabase]'))) {
+            $name, $expectedValue = $entry
+            $intakeRows = @(Get-MpMsiRows $database "SELECT ``Root``,``Key``,``Value``,``Component_`` FROM ``Registry`` WHERE ``Name``='$name'")
+            if ($intakeRows.Count -ne 1 -or $intakeRows[0].Values[0] -cne '2' -or
+                $intakeRows[0].Values[1] -cne 'SOFTWARE\8WestIT\Agent' -or $intakeRows[0].Values[2] -cne $expectedValue -or
+                $intakeRows[0].Values[3] -cne 'cmpRegConfig') { throw "REFUSED: unexpected $name registry row." }
+        }
+        foreach ($property in 'SecureCustomProperties','MsiHiddenProperties') {
+            $list = Get-MpMsiScalar $database "SELECT ``Value`` FROM ``Property`` WHERE ``Property``='$property'"
+            if (($list -split ';') -cnotcontains 'ENROLLTOKEN') { throw "REFUSED: ENROLLTOKEN must appear in $property." }
+        }
         $run = @(Get-MpMsiRows -Database $database `
             -Query "SELECT ``Root``,``Key``,``Name``,``Value`` FROM ``Registry`` WHERE ``Component_``='cmpWestyDesktop'")
         if ($run.Count -ne 1 -or $run[0].Values[0] -ne '2' -or

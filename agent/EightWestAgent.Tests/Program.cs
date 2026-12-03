@@ -339,6 +339,16 @@ namespace EightWest.Agent.Tests
 
         private static int RunAll(string[] args)
         {
+            if (args.Length == 0 || (args.Length == 1 && args[0] == "--install-intake-only"))
+            {
+                InstallIntakeTests.Run(Assert);
+                DirectMsiTests.Run(Assert);
+                if (args.Length != 0)
+                {
+                    Console.WriteLine(SummaryLine(_passed, _failed, _skipped));
+                    return _failed == 0 ? 0 : 1;
+                }
+            }
             if (args.Length == 0 || (args.Length == 1 && args[0] == "--s6-only"))
             {
                 var oldSink = Log.SinkForTests;

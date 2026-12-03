@@ -65,16 +65,17 @@ dl=<16 hex> ... client=<client name>
 | `installer_enrollment_check` | enrollment-check endpoint | `phase`, `result` |
 | `installer_stage` | stage beacon | `src`, `stage`, `status`, `exit`, `detail`, `ms`, `dur`, `bytes`, `http`, `os`, `av` |
 
-- `dl` is the **attempt id**: 16 hex characters derived by HMAC from the credential's own random
-  part (S1: the install ticket's nonce). It is not a credential and cannot be turned back into one.
-- `src` names who reported: `bootstrap` (S1); `agent`, `msi` (S5). Server-written rows carry no `src`.
+- The ticket's nonce supplies the 16-hex attempt ID `dl` for the bootstrap. On the direct MSI path,
+  the first six hex digits come from the key-row HMAC and the next ten from the HMAC of the key ID
+  and lowercase agent UID. Agent and exchange rows carry `kid=<key row id>` immediately after `dl`.
+- The bootstrap reports `src=bootstrap` and the installed service reports `src=agent`. The MSI has
+  no reporting action. Server-written rows omit `src`.
 - The `.cmd` chain's unelevated stage never reports (it never touches the ticket or the network),
   so "never run", "UAC declined" and "blocked before the bootstrap" are one bucket until S5.
 - Stage beacon: `POST /installer_stage.php`, small strict JSON, one credential in the
-  `Authorization` header. S1 accepts `Milepost-Install <ticket>`. S5 adds a second scheme for the
-  MSI path (decided in the S5 spec) and reuses the same stages from `installer_launch` onward, plus
-  `enroll_exchange`, `rustdesk_install` and `module_fetch`. The endpoint, the row grammar and the
-  funnel view do not change in S5; only the accepted credentials and the stage list grow.
+  `Authorization` header. The service uses `Milepost-Enroll-Token <token>` for `agent_start`,
+  `enroll_exchange`, `rustdesk_install`, `module_fetch` and `complete`. The bootstrap uses
+  `Milepost-Install <ticket>`.
 - Telemetry never blocks: a failed audit write or a refused beacon changes nothing about the install.
 
 ### 3.2 Package catalog schema v2 (S3 builds it, S4 serves it)
@@ -154,14 +155,13 @@ files are data until the new agent verifies them against its own compiled-in pin
   `Milepost-Acme-k1z-….msi`, `… (1).msi` and `… - Copy.msi` all work.
 - The MSI records `OriginalDatabase` (the path it was run from) in the agent's registry key with a
   plain registry row: no custom action. `msiexec /i <msi> /qn ENROLLTOKEN=<token>` is the documented
-  silent path and wins over the file name.
-- Exchange: `POST /api/enroll_exchange.php` with the token and the same device fields `enroll.php`
-  takes. The server resolves the key row from the token and runs the **same enrollment transaction
-  and the same checks** as today's ticket path: active key, expiry, customer guard, tenant gate,
-  failure throttle. It returns what `enroll.php` returns. The raw enrollment key never reaches the
-  endpoint, the MSI, the registry or a log.
-- The token is the same class of secret as today's share link (it is in the link already). It can
-  be revoked by turning off or expiring the key; every exchange is audited and rate-limited.
+  silent path and wins over the file name. At startup the service puts the instruction in the
+  protected `EnrollKey` slot and clears both intake values. The slot accepts a token or a 64-hex key.
+- `portal/lib/installer_delivery.php` owns the token functions. `portal/lib/enroll_exchange.php`
+  resolves the verified key ID and constructs the closed input for the enrollment handler.
+- `POST /api/enroll_exchange.php` accepts the token and the ordinary device fields. `enroll.php`
+  handles the transaction, customer and tenant checks, shared refusal window and response. The raw
+  enrollment key stays on the server. Turning off or expiring the key also disables its MSI token.
 
 ## 4. Security model for the two highest-risk slices
 

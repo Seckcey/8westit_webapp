@@ -65,7 +65,8 @@ test('session rehydrate, SSO, local login, and enrollment validate mode before a
   ordered(local, ['$runtimeMode = tenant_mode()', 'tenant_resolve($u, $runtimeMode)', 'session_start_secure()', "$_SESSION['uid']"], 'login_attempt');
   assert.doesNotMatch(local, /TenantContextMissing/);
 
-  ordered(ENROLL, ['tenant_mode()', "json_err('Enrollment unavailable', 503)", '$in = read_json_body()'], 'enroll endpoint');
+  ordered(ENROLL, ['tenant_mode()', "json_err('Enrollment unavailable', 503)",
+    "$in = defined('MP_ENROLL_EXCHANGE_INPUT') ? MP_ENROLL_EXCHANGE_INPUT : read_json_body()"], 'enroll endpoint');
 });
 
 test('signed provisioning atomically couples tenant creation to its durable receipt', () => {

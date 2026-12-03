@@ -4,7 +4,7 @@
  *
  * SINGLE SOURCE OF TRUTH for the immutable installation path:
  *   - delivery configuration normalization
- *   - two purpose-separated HMAC token types (deployment-share, immutable-install ticket)
+ *   - purpose-separated HMACs for deployment shares, install tickets and named MSI enrollment
  *   - URL-safe base64 helpers + domain-separated HMAC key derivation
  *   - deployment-row validity checks and installer-variant selection
  *   - installer path resolution + SHA-256/size metadata against the signing manifest
@@ -21,7 +21,7 @@
  * SECURITY INVARIANTS:
  *   - The raw enrollment key never appears in a token, a generated URL, or a generated CMD.
  *   - Tokens are HMAC-SHA256 over a domain-separated subkey (never the raw app_secret).
- *   - The two token purposes are non-interchangeable; there is no generic "decode any token".
+ *   - Share links, install tickets and MSI enrollment tokens are non-interchangeable.
  *   - Verification is constant-time (hash_equals) and strict about version, purpose, fields,
  *     integers, timestamps, nonce shape, and maximum lifetime.
  */
@@ -37,6 +37,78 @@ const ID_TTL_MIN          = 60;     // 1 minute floor
 const ID_TTL_MAX          = 14400;  // 4 hour HARD ceiling
 const ID_CLOCK_SKEW       = 120;    // seconds of tolerated future-issuance skew
 const ID_NONCE_BYTES      = 16;     // 128-bit ticket nonce
+
+/** Direct-MSI enrollment tokens use a separate subkey from share links and install tickets. */
+const MP_ET_FORM = 'k([1-9a-z][0-9a-z]{0,6})-([0-9a-hjkmnp-tv-z]{26})';
+const MP_ET_MAX_ID = 4294967295;
+
+function mp_et_subkey(string $appSecret): ?string
+{
+    return id_app_secret_ok($appSecret) ? hash_hmac('sha256', 'milepost:msi-enroll-token:subkey:v1', $appSecret, true) : null;
+}
+
+function mp_et_form_id(string $token): ?int
+{
+    if (strlen($token) > 35 || !preg_match('/\A'.MP_ET_FORM.'\z/', strtolower($token), $parts)) return null;
+    $id = intval($parts[1], 36);
+    return $id <= MP_ET_MAX_ID ? $id : null;
+}
+
+function mp_et_make(string $appSecret, int $id): ?string
+{
+    $key = mp_et_subkey($appSecret);
+    if ($key === null || $id < 1 || $id > MP_ET_MAX_ID) return null;
+    $digest = hash_hmac('sha256', 'milepost:msi-enroll-token:v1:'.$id, $key, true);
+    $alphabet = '0123456789abcdefghjkmnpqrstvwxyz';
+    $mac = '';
+    $bits = $buffer = $byte = 0;
+    for ($i = 0; $i < 26; ++$i) {
+        if ($bits < 5) {
+            $buffer = ($buffer << 8) | ord($digest[$byte++]);
+            $bits += 8;
+        }
+        $bits -= 5;
+        $mac .= $alphabet[$buffer >> $bits];
+        $buffer &= (1 << $bits) - 1;
+    }
+    return 'k'.base_convert((string)$id, 10, 36).'-'.$mac;
+}
+
+function mp_et_verify(string $appSecret, string $token): ?int
+{
+    $id = mp_et_form_id($token);
+    if ($id === null) return null;
+    $expected = mp_et_make($appSecret, $id);
+    return $expected !== null && hash_equals($expected, strtolower($token)) ? $id : null;
+}
+
+function mp_et_filename(string $appSecret, int $id, string $client): ?string
+{
+    $token = mp_et_make($appSecret, $id);
+    $slug = trim(substr(id_slug($client), 0, 40), '-');
+    return $token === null ? null : 'Milepost-'.($slug === '' ? 'Client' : $slug).'-'.$token.'.msi';
+}
+
+function mp_et_from_authorization(array $server): ?string
+{
+    $header = $server['HTTP_AUTHORIZATION'] ?? $server['REDIRECT_HTTP_AUTHORIZATION'] ?? '';
+    if (!is_string($header) || !preg_match('/\AMilepost-Enroll-Token[ \t]+([^ \t]{29,35})\z/i', $header, $parts)) return null;
+    return mp_et_form_id($parts[1]) === null ? null : strtolower($parts[1]);
+}
+
+function mp_et_redact(string $value, ?string $presentedToken = null): string
+{
+    if ($presentedToken !== null) $value = str_ireplace($presentedToken, '[redacted]', $value);
+    return preg_replace('/'.MP_ET_FORM.'/i', '[redacted]', $value);
+}
+
+function mp_et_attempt(string $appSecret, int $id, string $uid): ?string
+{
+    $key = mp_et_subkey($appSecret);
+    if ($key === null || $id < 1 || $id > MP_ET_MAX_ID) return null;
+    return substr(hash_hmac('sha256', 'funnel:key:v1:'.$id, $key), 0, 6)
+        .substr(hash_hmac('sha256', 'funnel:device:v1:'.$id.':'.strtolower($uid), $key), 0, 10);
+}
 
 /* ── URL-safe base64 (no padding) ─────────────────────────────────────────────────────────────── */
 

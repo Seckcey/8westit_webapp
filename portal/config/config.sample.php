@@ -52,6 +52,7 @@ return [
     // --- App ---
     // Random 64-char secret used to sign sessions / tokens. Generate with:
     //   php -r "echo bin2hex(random_bytes(32));"
+    // Changing app_secret ends every MSI enrollment code in downloaded installers, ENROLLTOKEN= deployment commands and MSI-installed computers. Read docs/security/SERVICE_SECRET_ROTATION_RUNBOOK.md section 7 first.
     'app_secret' => 'CHANGE_ME_64_HEX_CHARS',
 
     // Public base URL of the portal (used in the agent installer config).

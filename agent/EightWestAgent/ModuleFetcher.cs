@@ -52,6 +52,8 @@ namespace EightWest.Agent
         private DateTime? healthy;
         private bool cancelled, rejected, dirty;
         internal Task StartupCleanup => cleaned.Task;
+        internal Action<bool,long,long> InstallResult { get; set; }
+        private System.Diagnostics.Stopwatch installClock;
         internal static object[] Absent() => ModulePins.Current.Select(p => ModuleStatus.For(p).Wire()).ToArray();
 
         internal ModuleFetcher(AgentState state, ModuleStore store, Func<ModulePin, long, ModuleResponse> request,
@@ -260,6 +262,7 @@ namespace EightWest.Agent
         }
         internal void Cycle()
         {
+            if (InstallResult != null && installClock == null) installClock = System.Diagnostics.Stopwatch.StartNew();
             ModulePin[] want, keep; int revision; bool drop;
             lock (gate) { want = Wanted(); keep = WithOwn(lastPlan); revision = generation; drop = rejected; rejected = false; }
             // Checkpoint on the fetch thread before spending bandwidth on a new
@@ -323,8 +326,24 @@ namespace EightWest.Agent
                     var failure = e as ModuleFailure ?? new ModuleFailure("io");
                     if (Fail(pin, failure)) RuntimeDiagnostics.Phase("module_fetch_failed", pin.Name + " " + failure.Message);
                 }
+                ReportInstallResult();
                 Persist();
             }
+        }
+        private void ReportInstallResult()
+        {
+            var report = InstallResult;
+            if (report == null) return;
+            bool ready;
+            long bytes;
+            lock (gate)
+            {
+                ready = ModulePins.Current.All(p => leases.ContainsKey(Id(p)));
+                if (!ready && !ModulePins.Current.Any(p => rows.Any(r => r.Matches(p) && r.State == "blocked"))) return;
+                bytes = ModulePins.Current.Where(p => leases.ContainsKey(Id(p))).Sum(p => p.Size);
+                InstallResult = null;
+            }
+            try { report(ready, bytes, installClock.ElapsedMilliseconds); } catch { }
         }
         private void DropLease(string id)
         { if (leases.TryGetValue(id, out var file)) { leases.Remove(id); file.Dispose(); } }

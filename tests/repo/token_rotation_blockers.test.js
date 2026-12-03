@@ -82,8 +82,8 @@ test('the portal never stops asking for a rotation that is owed, and the compute
 });
 
 test('the agent presents its token, remembers the portal’s request, and spreads its first attempt out', () => {
-  assert.match(WORKER, /var resp = PostPortal\("\/api\/enroll\.php", body, auth: !string\.IsNullOrEmpty\(_state\.AuthToken\)\);/,
-    'a computer that holds a token sends it; a first enrollment sends none');
+  assert.match(WORKER, /var resp = PostPortal\(instruction == null \? "\/api\/enroll\.php" : "\/api\/enroll_exchange\.php",\s*body, auth: !string\.IsNullOrEmpty\(_state\.AuthToken\)\);/,
+    'both enrollment routes send an existing bearer on rotation and omit it on first enrollment');
   assert.match(WORKER, /if \(resp\.ContainsKey\("rotate_token"\) && resp\["rotate_token"\] is bool && \(bool\)resp\["rotate_token"\]\)\s*_portalAsksRotation = true;/,
     'a request from the portal is only ever switched on by a heartbeat');
   assert.equal((stripCs(WORKER).match(/_portalAsksRotation = false;/g) || []).length, 1, 'and switched off in one place');

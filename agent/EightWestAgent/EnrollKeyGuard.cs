@@ -27,10 +27,10 @@ namespace EightWest.Agent
 
         public enum Action { None, SaveLastGood, RestoreRegistry }
 
-        /// <summary>PURE: a real enrollment key is exactly 64 hex characters (the portal mints 32 random bytes).</summary>
+        /// <summary>Accept the portal's 64-hex key or a direct-MSI enrollment token.</summary>
         public static bool IsRealKey(string value)
         {
-            if (value == null || value.Length != 64) return false;
+            if (value == null || value.Length != 64) return EnrollToken.Parse(value) != null;
             foreach (var ch in value)
                 if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F'))) return false;
             return true;

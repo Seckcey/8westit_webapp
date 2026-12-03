@@ -17,6 +17,15 @@ const MP_IF_STAGES = [
     'complete'=>'Setup finished',
 ];
 const MP_IF_STATUSES = ['started','completed','failed','restart_required','pending'];
+const MP_IF_AGENT_STAGES = [
+    'agent_start'=>'Starting the agent', 'enroll_exchange'=>'Exchanging the enrollment token',
+    'rustdesk_install'=>'Installing RustDesk', 'module_fetch'=>'Fetching agent modules', 'complete'=>'Setup finished',
+];
+const MP_IF_AGENT_DETAILS = [
+    'refused'=>'Enrollment was refused', 'stopped'=>'Enrollment was stopped', 'throttled'=>'Too many enrollment attempts',
+    'unreachable'=>'The portal could not be reached', 'server'=>'The enrollment service was unavailable',
+    'blocked'=>'A module was blocked',
+];
 const MP_IF_CACHE_STEPS = [
     'not_started'=>'Before protected storage was set up',
     'paths_resolution'=>'Locating setup folders',
@@ -65,22 +74,27 @@ function mp_if_int(mixed $value, int $min, int $max): bool
 }
 
 /** Normalize only the finite fields we can persist. json_decode in object mode distinguishes {} from []. */
-function mp_if_parse_stage(string $body): ?array
+function mp_if_parse_stage(string $body, string $src = 'bootstrap'): ?array
 {
     if (strlen($body) > 2048) return null;
     $object = json_decode($body,false,8);
     if (!$object instanceof stdClass) return null;
     $r = get_object_vars($object);
     $bounds = ['elapsed_ms'=>86400000,'duration_ms'=>86400000,'bytes'=>2000000000,'http_status'=>599,'os_build'=>999999];
-    if (array_diff(array_keys($r), ['v','stage','status','exit_code','detail','av',...array_keys($bounds)])
-        || ($r['v'] ?? null) !== 1 || !in_array($r['stage'] ?? null,array_keys(MP_IF_STAGES),true)
-        || !in_array($r['status'] ?? null,MP_IF_STATUSES,true) || !mp_if_int($r['exit_code'] ?? null,-2147483648,4294967295)) return null;
+    $keys = ['v','stage','status','exit_code','detail','av',...array_keys($bounds)];
+    if ($src === 'agent') {
+        $keys[] = 'agent_uid';
+        if (!is_string($r['agent_uid'] ?? null) || !preg_match('/\A[0-9a-fA-F-]{36}\z/', $r['agent_uid'])) return null;
+    }
+    if (array_diff(array_keys($r), $keys) || ($r['v'] ?? null) !== 1
+        || !mp_if_stage_allowed($src, $r['stage'] ?? null, $r['status'] ?? null, $r['detail'] ?? '-')
+        || !mp_if_int($r['exit_code'] ?? null,-2147483648,4294967295)) return null;
     foreach ($bounds as $field=>$max) {
         if (array_key_exists($field,$r) && !mp_if_int($r[$field],0,$max)) return null;
     }
     $http = $r['http_status'] ?? 0;
     if ($http > 0 && $http < 100) return null;
-    if (array_key_exists('detail',$r) && !in_array($r['detail'],array_keys(MP_IF_CACHE_STEPS),true)) return null;
+    if (array_key_exists('detail',$r) && ($r['detail'] === null || $r['detail'] === '-')) return null;
     if (array_key_exists('av',$r) && (!is_array($r['av']) || count($r['av']) > 8)) return null;
     $slugs = [];
     foreach ($r['av'] ?? [] as $product) {
@@ -93,9 +107,30 @@ function mp_if_parse_stage(string $body): ?array
         $slugs[$slug] = true;
     }
     ksort($slugs,SORT_STRING);
-    return ['src'=>'bootstrap','stage'=>$r['stage'],'status'=>$r['status'],'exit'=>$r['exit_code'],'detail'=>$r['detail'] ?? '-',
+    $fields = ['src'=>$src,'stage'=>$r['stage'],'status'=>$r['status'],'exit'=>$r['exit_code'],'detail'=>$r['detail'] ?? '-',
         'ms'=>$r['elapsed_ms'] ?? 0,'dur'=>$r['duration_ms'] ?? 0,'bytes'=>$r['bytes'] ?? 0,
         'http'=>$http,'os'=>$r['os_build'] ?? 0,'av'=>implode(',',array_keys($slugs)) ?: '-'];
+    if ($src === 'agent') $fields['agent_uid'] = strtolower($r['agent_uid']);
+    return $fields;
+}
+
+function mp_if_stage_allowed(string $src, mixed $stage, mixed $status, mixed $detail): bool
+{
+    if (!is_string($stage) || !is_string($detail)) return false;
+    if ($src === 'bootstrap') {
+        return isset(MP_IF_STAGES[$stage]) && in_array($status, MP_IF_STATUSES, true)
+            && ($detail === '-' || isset(MP_IF_CACHE_STEPS[$detail]));
+    }
+    if ($src !== 'agent') return false;
+    return match ($stage) {
+        'agent_start', 'complete' => $status === 'completed' && $detail === '-',
+        'enroll_exchange' => ($status === 'completed' && $detail === '-') || ($status === 'failed'
+            && in_array($detail, ['-','refused','stopped','throttled','unreachable','server'], true)),
+        'rustdesk_install' => in_array($status, ['completed','failed','pending'], true) && $detail === '-',
+        'module_fetch' => in_array($status, ['completed','failed','pending'], true)
+            && ($detail === '-' || ($detail === 'blocked' && $status !== 'completed')),
+        default => false,
+    };
 }
 
 /** Internal callers supply classified fields. Reject a bad value even if a future caller skips the parser. */
@@ -104,16 +139,20 @@ function mp_if_detail(string $action, array $attempt, string $client, array $fie
     $dl = $attempt['dl'] ?? null;
     if ($dl !== null && (!is_string($dl) || !preg_match('/^[a-f0-9]{16}$/D',$dl))) return null;
     if ($action === 'agent_download_immutable') {
+        if (($fields['variant'] ?? null) === 'core') return $dl === null ? 'client='.$client.' variant=core' : null;
         if (!in_array($fields['variant'] ?? null, ['lite','full'], true)) return null;
         return 'client='.$client.' variant='.$fields['variant'].($dl === null ? '' : ' dl='.$dl);
     }
     if ($dl === null) return null;
+    $agent = ($attempt['src'] ?? '') === 'agent';
+    if ($agent && (!is_int($attempt['kid'] ?? null) || $attempt['kid'] < 1 || $attempt['kid'] > 4294967295)) return null;
     $enums = match ($action) {
         'installer_manifest'=>['result'=>['ok','refused'],'reason'=>['ok','ticket_expired','key_inactive','customer_guard','catalog','evidence','other'],
             'layout'=>['embedded','modular'],'variant'=>['lite','full']],
         'installer_artifact'=>['result'=>['ok','refused'],'module'=>['core','execution','remote']],
-        'installer_enrollment_check'=>['phase'=>['preflight','verify'],'result'=>['ok','existing_identity','unavailable']],
-        'installer_stage'=>['src'=>['bootstrap'],'stage'=>array_keys(MP_IF_STAGES),'status'=>MP_IF_STATUSES,'detail'=>['-',...array_keys(MP_IF_CACHE_STEPS)]],
+        'installer_enrollment_check'=>$agent ? ['phase'=>['exchange'],'result'=>['ok','refused','throttled','unavailable']]
+            : ['phase'=>['preflight','verify'],'result'=>['ok','existing_identity','unavailable']],
+        'installer_stage'=>['src'=>[$agent ? 'agent' : 'bootstrap']],
         default=>null,
     };
     if ($enums === null) return null;
@@ -127,29 +166,33 @@ function mp_if_detail(string $action, array $attempt, string $client, array $fie
     foreach ($bounds as $key=>[$min,$max]) if (!mp_if_int($fields[$key] ?? null,$min,$max)) return null;
     $order = [...array_keys($enums),...array_keys($bounds)];
     if ($action === 'installer_stage') {
+        if (!mp_if_stage_allowed($fields['src'], $fields['stage'] ?? null, $fields['status'] ?? null, $fields['detail'] ?? null)) return null;
         $av = $fields['av'] ?? null;
         if (!is_string($av) || ($av !== '-' && (count(explode(',',$av)) > 8 || array_diff(explode(',',$av),array_keys(MP_IF_PRODUCTS))))
             || ($fields['http'] > 0 && $fields['http'] < 100)) return null;
         $order = ['src','stage','status','exit','detail','ms','dur','bytes','http','os','av'];
     }
     $parts = ['dl='.$dl];
+    if ($agent) $parts[] = 'kid='.$attempt['kid'];
     foreach ($order as $key) $parts[] = $key.'='.$fields[$key];
     $parts[] = 'client='.$client;
     return implode(' ',$parts);
 }
 
 /** Resolve only the signed row id. Never retain the resolver's key or other credential fields. */
-function mp_if_owner(array $attempt): ?array
+function mp_if_owner(array $attempt, bool $requireValidKey = false): ?array
 {
     try {
         $row = tenant_resolve_by('enrollment_key_id',$attempt['kid']);
+        if ($requireValidKey && !id_row_is_valid($row, time())) return null;
         $gate = mp_enroll_tenant_gate($row);
         if (!$gate['ok'] || $gate['tenant_id'] < 1) return null;
-        return ['tenant'=>$gate['tenant_id'],'client'=>(string)$row['client_name'],'variant'=>id_variant_for_row($row)];
+        $client = (string)$row['client_name'];
+        return ['tenant'=>$gate['tenant_id'],'client'=>$requireValidKey ? mp_et_redact($client) : $client,'variant'=>id_variant_for_row($row)];
     } catch (Throwable) { return null; }
 }
 
-/** Serialize the count and insert for this attempt only. Delivery never takes an enrollment lock. */
+/** A ticket shares one lock per attempt. Token reports for the same key also share its daily budget. */
 function mp_if_record(array $attempt, array $owner, string $action, array $fields): int
 {
     if (!in_array($action, MP_IF_FUNNEL_ACTIONS, true)) return 400;
@@ -158,16 +201,28 @@ function mp_if_record(array $attempt, array $owner, string $action, array $field
         $detail = mp_if_detail($action,$attempt,$owner['client'],$fields);
         if ($detail === null) return 400;
         $pdo = db();
-        $lock = 'mp:install-funnel:'.$owner['tenant'].':'.$attempt['dl'];
+        $agent = ($attempt['src'] ?? '') === 'agent';
+        $lock = $agent ? 'mp:install-key:'.$owner['tenant'].':'.$attempt['kid'] : 'mp:install-funnel:'.$owner['tenant'].':'.$attempt['dl'];
         $acquire = $pdo->prepare('SELECT GET_LOCK(?, 1)');
         $acquire->execute([$lock]);
         $locked = (int)$acquire->fetchColumn() === 1;
         try {
-            $count = $pdo->prepare("SELECT COUNT(*) FROM audit_log WHERE tenant_id = ?
-                AND created_at >= UTC_TIMESTAMP() - INTERVAL 7 DAY AND created_at >= ? AND detail LIKE ?
-                AND action IN ('installer_manifest','installer_artifact','installer_enrollment_check','installer_stage')");
-            $count->execute([$owner['tenant'],gmdate('Y-m-d H:i:s',$attempt['iat'] - ID_CLOCK_SKEW),'dl='.$attempt['dl'].' %']);
-            if ((int)$count->fetchColumn() >= 60) return 429;
+            if ($agent) {
+                // The exact kid at a fixed offset distinguishes unrelated keys with the same 24-bit prefix.
+                $suffix = ' kid='.$attempt['kid'].' %';
+                $count = $pdo->prepare("SELECT SUM(detail LIKE ?), SUM(created_at >= UTC_TIMESTAMP() - INTERVAL 1 DAY)
+                    FROM audit_log WHERE tenant_id = ? AND created_at >= UTC_TIMESTAMP() - INTERVAL 7 DAY AND detail LIKE ?
+                    AND action IN ('installer_stage','installer_enrollment_check')");
+                $count->execute(['dl='.$attempt['dl'].$suffix, $owner['tenant'], 'dl='.substr($attempt['dl'], 0, 6).'__________'.$suffix]);
+                [$perAttempt, $perKey] = $count->fetch(PDO::FETCH_NUM);
+                if ((int)$perAttempt >= 60 || (int)$perKey >= (($owner['key_valid'] ?? true) ? 2000 : 20)) return 429;
+            } else {
+                $count = $pdo->prepare("SELECT COUNT(*) FROM audit_log WHERE tenant_id = ?
+                    AND created_at >= UTC_TIMESTAMP() - INTERVAL 7 DAY AND created_at >= ? AND detail LIKE ?
+                    AND action IN ('installer_manifest','installer_artifact','installer_enrollment_check','installer_stage')");
+                $count->execute([$owner['tenant'],gmdate('Y-m-d H:i:s',$attempt['iat'] - ID_CLOCK_SKEW),'dl='.$attempt['dl'].' %']);
+                if ((int)$count->fetchColumn() >= 60) return 429;
+            }
             if ($locked) mp_audit_write($pdo,$owner['tenant'],null,null,$action,$detail,null,true);
         } finally {
             if ($locked) {
@@ -198,6 +253,31 @@ function mp_if_after_response(?array $attempt, string $action, array $fields): v
     });
 }
 
+function mp_if_exchange_result(int $status): string
+{
+    return match (true) {
+        $status >= 200 && $status < 300 => 'ok',
+        $status === 429 => 'throttled',
+        $status >= 400 && $status < 500 => 'refused',
+        default => 'unavailable',
+    };
+}
+
+/** The reference carries enroll.php's rotation decision to shutdown. No credential enters the callback. */
+function mp_if_exchange_after_response(array $matchedRow, ?string $dl, ?array &$rotation): void
+{
+    $tenant = (int)($matchedRow['client_tenant_id'] ?? 0);
+    if ($dl === null || $tenant < 1 || (int)($matchedRow['client_id'] ?? 0) < 1 || !isset($matchedRow['tenant_status'])) return;
+    $attempt = ['src'=>'agent', 'kid'=>(int)$matchedRow['id'], 'dl'=>$dl];
+    $owner = ['tenant'=>$tenant, 'client'=>mp_et_redact((string)$matchedRow['client_name']),
+        'key_valid'=>id_row_is_valid($matchedRow, time()) && $matchedRow['tenant_status'] === 'active'];
+    mp_if_defer(static function () use ($attempt, $owner, &$rotation): void {
+        if ($rotation !== null) return;
+        $result = mp_if_exchange_result((int)http_response_code());
+        mp_if_record($attempt, $owner, 'installer_enrollment_check', ['phase'=>'exchange', 'result'=>$result]);
+    });
+}
+
 function mp_if_days(mixed $value): int
 {
     return in_array($value,['7','14','30','90'],true) ? (int)$value : 14;
@@ -207,6 +287,7 @@ function mp_if_days(mixed $value): int
 function mp_if_event(array $row): ?array
 {
     if ($row['action'] === 'agent_download_immutable') {
+        if (preg_match('/\Aclient=(.*) variant=core\z/s', $row['detail'], $m)) return ['dl'=>null, 'client'=>$m[1]];
         if (!preg_match('/^client=(.*) variant=(?:lite|full) dl=([a-f0-9]{16})$/sD',$row['detail'],$m)) return null;
         return ['dl'=>$m[2],'client'=>$m[1]];
     }
@@ -238,8 +319,9 @@ function mp_if_where(array $run): string
         };
         if ($reason !== null) return $reason;
     }
-    $words = $run['stream'] ?? MP_IF_STAGES[$run['stage']] ?? MP_IF_SERVER_STEPS[$run['stage']] ?? '—';
+    $words = $run['stream'] ?? MP_IF_STAGES[$run['stage']] ?? MP_IF_AGENT_STAGES[$run['stage']] ?? MP_IF_SERVER_STEPS[$run['stage']] ?? '—';
     if (isset(MP_IF_CACHE_STEPS[$run['detail']])) $words .= ' ('.MP_IF_CACHE_STEPS[$run['detail']].')';
+    if (isset(MP_IF_AGENT_DETAILS[$run['detail']])) $words .= ' ('.MP_IF_AGENT_DETAILS[$run['detail']].')';
     if ($run['http']) $words .= ' (HTTP '.$run['http'].')';
     return $words;
 }
@@ -295,6 +377,7 @@ function mp_if_add_attempt(array &$report, array $events, bool $failedOnly, Date
     $explicitStart = false;
     $finished = false;
     $terminal = false;
+    $agentRank = -1;
     foreach ($events as $e) {
         $day = mp_if_local_day($e['time'], $zone);
         if ($e['action'] === 'agent_download_immutable') {
@@ -303,6 +386,41 @@ function mp_if_add_attempt(array &$report, array $events, bool $failedOnly, Date
             continue;
         }
         $startDay ??= $day; // Also covers a pre-deploy CMD which can only produce server events.
+        if (($e['src'] ?? '') === 'agent' || ($e['phase'] ?? '') === 'exchange') {
+            $server = $e['action'] === 'installer_enrollment_check';
+            $stage = $server ? 'enroll_exchange' : ($e['stage'] ?? '');
+            $position = array_search($stage, array_keys(MP_IF_AGENT_STAGES), true);
+            if ($position === false) continue;
+            $status = $server ? (($e['result'] ?? '') === 'ok' ? 'completed' : 'failed') : ($e['status'] ?? '');
+            if ($stage === 'agent_start') {
+                $explicitStart = true;
+                $days[$day]['started'] = true;
+            }
+            if ($status === 'failed') $days[$day]['failed'] = true;
+            if ($stage === 'complete' && $status === 'completed') {
+                $finished = true;
+                $days[$day]['installed'] = true;
+            }
+            if ((int)($e['os'] ?? 0) > 0) $run['os'] = (int)$e['os'];
+            // A deferred exchange may arrive after the agent's more detailed observation or a later stage.
+            $rank = 2 * $position + ($server ? 0 : 1);
+            if ($server && $status === 'completed' && $run['stage'] === 'enroll_exchange' && $run['result'] === 'Failed') {
+                $rank = 2 * $position + 1; // A later server acceptance resolves that earlier failure.
+            }
+            if ($rank < $agentRank) continue;
+            $agentRank = $rank;
+            $run['stage'] = $stage;
+            $run['detail'] = $server ? match ($e['result'] ?? '') {
+                'refused'=>'refused', 'throttled'=>'throttled', 'unavailable'=>'server', default=>'-',
+            } : ($e['detail'] ?? '-');
+            $run['result'] = match (true) {
+                $status === 'failed'=>'Failed', $stage === 'complete'=>'Installed', $status === 'pending'=>'Pending', default=>'Stopped',
+            };
+            $run['http'] = (int)($e['http'] ?? 0);
+            $run['exit'] = $stage === 'rustdesk_install' ? (int)($e['exit'] ?? 0) : null;
+            if ((int)($e['ms'] ?? 0) > 0) $run['ms'] = (int)$e['ms'];
+            continue;
+        }
         if (!$terminal) $run['result'] = 'Stopped';
         if ($e['action'] !== 'installer_stage') {
             if ($e['action'] === 'installer_manifest') {
@@ -385,6 +503,14 @@ function mp_if_summarize(iterable $rows, array $windows, bool $failedOnly, DateT
     foreach ($rows as $row) {
         $event = mp_if_event($row);
         if ($event === null) continue;
+        if ($event['dl'] === null) {
+            // A named MSI download has no per-download identifier to join to a computer.
+            $day = mp_if_local_day($row['created_at'], $zone);
+            $report['days'][$day] ??= MP_IF_DAY;
+            ++$report['days'][$day]['downloads'];
+            ++$report['downloads'];
+            continue;
+        }
         if ($current !== $event['dl']) {
             mp_if_add_attempt($report,$group,$failedOnly,$zone);
             $current = $event['dl'];
