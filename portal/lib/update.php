@@ -67,8 +67,54 @@ function agent_update_pin_audit(string $variant, string $result): void
     } catch (Throwable $e) { /* best-effort */ }
 }
 
+/** Track membership is independent of today's hold, job, canary and publication health. */
+function agent_update_core_target(array $agent, array $au): ?string
+{
+    $target = $au['core_target_version'] ?? '';
+    if (is_string($target) && trim($target) === '') return null;
+    require_once __DIR__ . '/windows_package.php';
+    if (mp_agent_platform($agent) !== 'windows'
+        || !version_compare((string)($agent['agent_version'] ?? ''), MP_WP_CORE_PREDECESSOR, '>=')
+        || !mp_agent_has_capability($agent, 'modules_v1')) return null;
+    return is_string($target) ? trim($target) : ''; // A malformed configured target cannot authorize fallback.
+}
+
+/** Null takes the established track. A core result, even an empty offer, is final. Read-only. */
+function agent_update_core_decision(array $agent, array $au): ?array
+{
+    try {
+        $target = agent_update_core_target($agent, $au);
+        if ($target === null) return null;
+        if ($target === '') return ['directive' => null, 'reason' => 'package_unavailable'];
+        if (($au['fleet_wide'] ?? true) !== true && trim((string)($agent['target_version'] ?? '')) !== $target) {
+            return ['directive' => null, 'reason' => 'not_selected'];
+        }
+        $current = (string)$agent['agent_version'];
+        if (!version_compare($target, $current, '>')) return ['directive' => null, 'reason' => 'no_newer'];
+        $stored = $agent['modules_json'] ?? null;
+        $report = is_string($stored) ? json_decode($stored) : null;
+        if (!is_array($report) || $report === []) return ['directive' => null, 'reason' => 'modules_unreported'];
+        foreach ($report as $m) {
+            if (!is_object($m) || !is_string($m->state ?? null)) return ['directive' => null, 'reason' => 'modules_unreported'];
+            if ($m->state === 'blocked') return ['directive' => null, 'reason' => 'modules_blocked'];
+        }
+        $raw = cfg('installer_delivery', []);
+        $c = mp_wp_core_load(APP_ROOT, $raw);
+        mp_wp_require($c['versions']['agent'] === $target);
+        $p = $c['packages']['core'];
+        $limit = version_compare($current, MP_WP_CORE_CLIENT, '<') ? MP_WP_CORE_PREDECESSOR_LIMIT : MP_WP_CORE_LIMIT;
+        if ($p['bytes'] >= $limit) return ['directive' => null, 'reason' => 'too_large'];
+        fclose(mp_wp_core_open(APP_ROOT, $c['source_commit'], $p['bytes'], $p['sha256']));
+        foreach ($c['modules'] as $module) mp_wp_core_module_check(APP_ROOT, $module, false);
+        return ['directive' => mp_wp_core_directive($c, $raw, (string)cfg('base_url', '')), 'reason' => 'offer'];
+    } catch (Throwable $e) { return ['directive' => null, 'reason' => 'package_unavailable']; }
+}
+
 /**
  * Resolve the auto-update directive for one agent row.
+ * Eligible Windows computers with a configured core target use that track exclusively. Its
+ * separate catalog, stored capabilities and module report govern the v2 package and signing policy.
+ * The global target and template requirements above describe the v1 and single-MSI tracks.
  *
  * @param array $agentRow Needs 'os_name', 'update_held', 'agent_version' and 'target_version' (the per-device
  *                        override). On heartbeat the caller passes the freshly-reported version
@@ -83,6 +129,9 @@ function resolve_agent_update(array $agentRow): ?array
         || mp_agent_platform($agentRow) !== 'windows') return null;
     $au = cfg('agent_update', []);
     if (!is_array($au) || empty($au['enabled'])) return null;   // master kill-switch
+
+    $core = agent_update_core_decision($agentRow, $au);
+    if ($core !== null) return $core['directive'];
 
     // The version of the currently-uploaded template (the latest available). Required: it is
     // what we advertise, and it matches the served MSI + its sha256.

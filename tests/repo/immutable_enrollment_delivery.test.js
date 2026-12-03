@@ -285,5 +285,25 @@ test('agent_update.php preserves the legacy path and verifies catalog descriptor
 
 /* ── 9. New PHP and Pester suites are wired into CI ───────────────────────────────────────────── */
 
+test('core download reauthorizes the held descriptor and records the device tenant before streaming', () => {
+  const s = read(AGENT_UPDATE);
+  const start = s.indexOf('mp_wp_core_request_matches(');
+  const open = s.indexOf('mp_wp_core_open(', start);
+  const fresh = s.indexOf('agent_update_resolve_current(db(), $agent)', open);
+  const equal = s.indexOf('$fresh === $directive', fresh);
+  const audit = s.indexOf('mp_audit_write(', equal);
+  const stream = s.indexOf('fpassthru($handle)', audit);
+  assert.ok(start >= 0 && open > start && fresh > open && equal > fresh && audit > equal && stream > audit);
+});
+
+test('the fleet update report is CLI only, scopes every device read, and leaves update policy alone', () => {
+  const s = read('portal/cron/agent_update_report.php');
+  assert.ok(s.indexOf("PHP_SAPI !== 'cli'") >= 0 && s.indexOf("PHP_SAPI !== 'cli'") < s.indexOf('require_once'));
+  assert.match(s, /tenant_scope\(\(int\)\$owner\['id'\]/);
+  assert.match(s, /FROM agents WHERE tenant_id=\? AND is_archived=0 ORDER BY id/);
+  assert.match(s, /\$q->execute\(\[tenant_require\(\)\]\)/);
+  assert.doesNotMatch(s, /FOR UPDATE|->exec\(|->beginTransaction\(|\b(?:audit|mp_audit_write|agent_update_resolve_current|agent_update_change|cron_heartbeat_start)\(/i);
+});
+
 /* ── 10. Existing guards / jobs remain enabled ────────────────────────────────────────────────── */
 

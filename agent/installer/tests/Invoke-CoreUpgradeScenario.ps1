@@ -56,6 +56,42 @@ function New-CoreTestDirective([string]$CatalogPath,[string]$Portal,[string]$Pub
         package=$package }
     $directive
 }
+function Invoke-CorePortalPhp([string[]]$Arguments) {
+    $php = Get-Command php.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (!$php) { throw "PHP is not on this Windows runner image ($env:ImageOS $env:ImageVersion)." }
+    $binary = & $php.Source -r 'echo PHP_BINARY;'
+    if ($LASTEXITCODE -or !$binary) { throw "PHP_BINARY probe returned [$binary], exit $LASTEXITCODE." }
+    $extensions = Join-Path (Split-Path $binary) 'ext'
+    # The hosted image supplies php_mbstring.dll. Use it independently of which ini was activated on this image.
+    & $binary -n -d "extension_dir=$extensions" -d extension=mbstring @Arguments
+    if ($LASTEXITCODE) { throw "PHP $($Arguments[0]) exited $LASTEXITCODE." }
+}
+function New-PortalCoreDirectiveFile([string]$Portal) {
+    $catalog = Get-Content -Raw -LiteralPath $catalogPath | ConvertFrom-Json
+    $commit = (& git -C $repo rev-parse HEAD).Trim()
+    if ($catalog.source_commit -cne $commit) { throw "Core catalog commit [$($catalog.source_commit)], expected [$commit]." }
+    $tree = Join-Path $root 'portal-publication/installers'
+    $packageDir = Join-Path $tree "packages/$commit/core"
+    [void][IO.Directory]::CreateDirectory($packageDir)
+    Copy-Item -LiteralPath $coreMsi -Destination (Join-Path $packageDir 'agent-template-core.msi')
+    Copy-Item -LiteralPath $catalogPath -Destination (Join-Path $tree 'windows-package-catalog-v2.json')
+    foreach ($entry in @(@{Name='execution'; Pin=$executionPin; Source=$executionSource},
+                         @{Name='computer_use'; Pin=$cuaPin; Source=$cuaSource})) {
+        $dir = Join-Path $tree "modules/$($entry.Name)/$($entry.Pin.sha256)"
+        [void][IO.Directory]::CreateDirectory($dir)
+        Copy-Item -LiteralPath $entry.Source -Destination (Join-Path $dir $entry.Pin.filename)
+    }
+    $pin = (Get-FileHash -LiteralPath $catalogPath).Hash.ToLowerInvariant()
+    $text = @(Invoke-CorePortalPhp -Arguments @("$repo/portal/tests/core_directive_cli.php", $tree, $Portal, '1.28.0',
+        $signCert.Subject, $signCert.Thumbprint, $pin)) -join [Environment]::NewLine
+    $wire = $text | ConvertFrom-Json
+    if ($wire.package.catalog_sha256 -cne $pin -or $wire.target_version -cne $coreVersion) {
+        throw "PHP offered catalog [$($wire.package.catalog_sha256)] version [$($wire.target_version)], expected [$pin] [$coreVersion]."
+    }
+    $path = Join-Path $root 'php-core-directive.json'
+    [IO.File]::WriteAllText($path, $text, [Text.UTF8Encoding]::new($false))
+    return $path
+}
 function Get-ManualProcessStatus($Process) {
     if (!$Process) { return 'not started' }
     if ($Process.HasExited) { return "PID $($Process.Id) exit=$($Process.ExitCode)" }
@@ -219,6 +255,10 @@ function Invoke-CoreUpgradeScenario {
     param([string]$PredecessorMsi,[string]$PredecessorSha256)
     Set-FixtureStep 'prepare the 1.28.0 predecessor'
     . "$repo/agent/Test-MilepostMsi.ps1" -MsiPath $coreMsi
+    if ($Scenario -ceq 'Updater') {
+        $portalBase = "https://127.0.0.1:$port"
+        $phpDirectivePath = New-PortalCoreDirectiveFile $portalBase
+    }
     if ($PredecessorMsi) {
         $n = Get-VerifiedPredecessor $PredecessorMsi $PredecessorSha256
         if ($Scenario -eq 'Updater') {
@@ -247,7 +287,7 @@ function Invoke-CoreUpgradeScenario {
         $n = Resolve-FixtureFile $rebuilt "$Scenario rebuilt predecessor"
         if ($Scenario -ceq 'Updater') {
             & "$PSScriptRoot/Compare-CoreMsi.ps1" -Predecessor $n -Core $coreMsi
-            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/Test-PredecessorCoreDirective.ps1" -CatalogPath $catalogPath -MsiPath $coreMsi -PredecessorExe "$root/N/agent/EightWestAgent/bin/Release/net48/EightWestAgent.exe"
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/Test-PredecessorCoreDirective.ps1" -CatalogPath $catalogPath -MsiPath $coreMsi -PredecessorExe "$root/N/agent/EightWestAgent/bin/Release/net48/EightWestAgent.exe" -DirectivePath $phpDirectivePath -Portal $portalBase
             if ($LASTEXITCODE) { throw "A7: frozen N validator exited $LASTEXITCODE for core [$coreMsi], catalog [$catalogPath]." }
         }
     }
@@ -292,9 +332,14 @@ function Invoke-CoreUpgradeScenario {
             $catalogPath = Resolve-FixtureFile $catalogPath "$Scenario mismatch catalog"
         }
         if ((Get-AuthenticodeSignature $delivery).Status -ne 'Valid') { throw "$Scenario delivery did not verify with the test certificate." }
-        $directive = New-CoreTestDirective $catalogPath "https://127.0.0.1:$port" $signCert.Subject $signCert.Thumbprint
         $staged = Join-Path $root 'directive.pending'
-        [IO.File]::WriteAllText($staged,(ConvertTo-Json $directive -Depth 8),[Text.UTF8Encoding]::new($false))
+        if ($Scenario -ceq 'Updater') {
+            Copy-Item -LiteralPath $phpDirectivePath -Destination $staged
+            $directive = Get-Content -Raw -LiteralPath $staged | ConvertFrom-Json
+        } else {
+            $directive = New-CoreTestDirective $catalogPath "https://127.0.0.1:$port" $signCert.Subject $signCert.Thumbprint
+            [IO.File]::WriteAllText($staged,(ConvertTo-Json $directive -Depth 8),[Text.UTF8Encoding]::new($false))
+        }
         [IO.File]::Move($staged,(Join-Path $root 'directive.json'))
         if ($Scenario -ceq 'Updater') { $clientExit = Get-PredecessorInstallerExit $directive.package.catalog_sha256 }
         Wait-Proof "$Scenario N authenticated and requested the real core" { @(Events upgrade | Where-Object kind -eq package).Count }

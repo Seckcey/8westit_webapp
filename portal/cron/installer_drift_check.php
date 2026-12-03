@@ -85,6 +85,12 @@ $findings = array_merge(
 );
 }
 
+if (is_array($rawDelivery) && array_key_exists('core_catalog_sha256', $rawDelivery)) {
+    require_once __DIR__ . '/../lib/windows_package.php';
+    $findings = array_merge($findings, mp_wp_core_drift_findings(APP_ROOT, $rawDelivery, is_array($au) ? $au : []));
+    $okMessage = 'OK — the selected publications and core module files match their pinned release evidence.';
+}
+
 if ($findings === [] && $moduleFindings === []) {
     echo "[$stamp] installer drift: $okMessage\n";
     $mpHeartbeat?->finish(0); exit(0);

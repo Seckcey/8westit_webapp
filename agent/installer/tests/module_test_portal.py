@@ -37,6 +37,13 @@ def phase():
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
+    def setup(self):
+        # Each request thread negotiates its own TLS connection before reading HTTP.
+        self.request.settimeout(10)
+        self.request.do_handshake()
+        self.request.settimeout(None)
+        super().setup()
+
     def log_message(self, *args):
         pass
 
@@ -65,8 +72,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.reply(200, {"clean": False})
             data = log.read_bytes()
             with lock:
-                clean = all(value.encode() not in data and value.encode("utf-16-le") not in data
-                            for value in (*issued_tokens, enrollment) if value)
+                values = (*issued_tokens, enrollment)
+            clean = all(value.encode() not in data and value.encode("utf-16-le") not in data
+                        for value in values if value)
             return self.reply(200, {"clean": clean})
         if path == "/api/enroll.php":
             with lock:
@@ -193,6 +201,7 @@ server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 context.minimum_version = ssl.TLSVersion.TLSv1_2
 context.load_cert_chain(root / "cert.pem", root / "private.pem")
-server.socket = context.wrap_socket(server.socket, server_side=True)
+# SSLSocket.accept inherits this flag. Keep the single accept loop free to dispatch other clients.
+server.socket = context.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
 (root / "port").write_text(str(server.server_port), encoding="ascii")
 server.serve_forever()
