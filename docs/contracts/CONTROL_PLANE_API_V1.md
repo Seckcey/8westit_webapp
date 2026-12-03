@@ -264,7 +264,7 @@ ends that quiet period. [S5b wire contract](../design/AGENT_INSTALL_S5B_CREDENTI
 | `login.php` | public-special | The login form itself (CSRF-protected POST; rate limiting in-file). |
 | `logout.php` | public-special | Session destroy + redirect; no content is served. |
 | `setup.php` | public-special | First-run admin creation; **self-disables** (403) once any user exists. |
-| `download.php` | public-special | Legacy installer download via enrollment-key token (byte-patch path; see Phase 1D). |
+| `download.php` | public-special | Windows setup download by signed share token: the published core MSI, or the ticket-based `.cmd`. Reads no enrollment key. |
 | `installer_manifest.php` | public-special | Immutable-delivery manifest via short-lived install ticket (Phase 1D, DEFAULT-OFF mode). |
 | `installer_enrollment.php` | public-special | Read-only POST with a header-only install ticket, current customer grant/issuer/binding, and exact existing device credential when present. Preflight checks ownership; verification requires a signed preflight proof and fresh check-in. Generic errors; no assignment or identity mutations. |
 | `installer_artifact.php` | public-special | Immutable-delivery verbatim artifact stream via install ticket (Phase 1D). |

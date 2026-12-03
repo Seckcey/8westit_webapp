@@ -49,8 +49,8 @@ function enforce_https(): void {}
 function require_login(): array { return $GLOBALS['test_user']; }
 function e(mixed $v): string { return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8'); }
 function cfg(string $key, mixed $default = null): mixed {
-    // legacy delivery: the link carries the key itself, so a leak of either would show in the page
-    $config = ['base_url' => 'https://milepost.example.test', 'app_secret' => str_repeat('s', 64)];
+    $config = ['base_url' => 'https://milepost.example.test', 'app_secret' => str_repeat('s', 64),
+        'installer_delivery' => ['mode' => 'immutable']];
     return $config[$key] ?? $default;
 }
 function db(): PDO {

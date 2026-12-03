@@ -15,17 +15,16 @@ $fromOnboarding = (string)($_POST['onboarding'] ?? $_GET['onboarding'] ?? '') ==
 
 $baseUrl = rtrim((string)cfg('base_url', ''), '/');
 
-// Deployment link builder. In immutable mode the link carries a signed SHARE token derived from the
-// row id (NEVER the raw enrollment key); in legacy mode it carries the key as before.
+// Windows setup links carry a signed share token derived from the deployment row ID.
 $deliverySettings = cfg('installer_delivery');
 $hasCore = is_array($deliverySettings) && array_key_exists('core_catalog_sha256', $deliverySettings);
 $immutableDelivery = $hasCore || id_mode_is_immutable($deliverySettings);
 $deployShareSubkey = $immutableDelivery ? id_derive_subkey((string)cfg('app_secret', '')) : '';
-$deployLink = static function (int $rowId, string $keyValue) use ($baseUrl, $immutableDelivery, $deployShareSubkey): string {
+$deployLink = static function (int $rowId) use ($baseUrl, $immutableDelivery, $deployShareSubkey): string {
     if ($immutableDelivery) {
         return $baseUrl . '/download.php?t=' . id_make_share_token($deployShareSubkey, $rowId);
     }
-    return $baseUrl . '/download.php?k=' . $keyValue;
+    return '';
 };
 
 // macOS one-liner (Slice 7.1b). Behind the mac_agent kill-switch. Always carries a signed SHARE token
@@ -187,17 +186,16 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 }
 
 // GET resume is authenticated and tenant-scoped; only the row ID enters the URL.
-$newKey = '';
 $newReady = false;
 $readyRow = null;
 if ($newKeyId > 0) {
-    $readyRow = mp_computer_setup_find(db(), tenant_require(), $newKeyId, !$immutableDelivery);
+    $readyRow = mp_computer_setup_find(db(), tenant_require(), $newKeyId);
     $newReady = $readyRow !== null;
-    $newKey = (string)($readyRow['key_value'] ?? '');
     if (!$newReady) $flash = ['err', 'This setup link is unavailable. It may have expired or been disabled. Choose a client to start again.'];
 }
 if ($reopenRefused) $flash = ['err', 'Setup links are reopened by an administrator. Choose a client to make a new link for the computer you are adding.'];
-$newUrl = $newReady ? $deployLink($newKeyId, $newKey) : '';
+$newUrl = $newReady ? $deployLink($newKeyId) : '';
+$windowsSetupUnavailable = 'Windows installer downloads are unavailable until this portal is set up.';
 $coreFilename = null;
 if ($hasCore && $newReady) {
     $cmdUrl = $newUrl . '&f=cmd';
@@ -324,7 +322,9 @@ layout_header('Add a computer', $user, true, $newReady, '', $statusChecking ? 's
           <?php endforeach; ?>
         </div>
         <?php endif; ?>
-        <?php if ($system === 'windows'): ?>
+        <?php if ($system === 'windows' && $url === ''): ?>
+        <p class="setup-quiet" role="status"><?= e($windowsSetupUnavailable) ?></p>
+        <?php elseif ($system === 'windows'): ?>
         <div class="setup-device-tabs" role="group" aria-label="Where are you installing Milepost?">
           <button type="button" class="is-selected" data-setup-target="this" aria-pressed="true">This computer</button>
           <button type="button" data-setup-target="another" aria-pressed="false">Another computer</button>
@@ -445,7 +445,9 @@ layout_header('Add a computer', $user, true, $newReady, '', $statusChecking ? 's
             <p class="setup-checking-line" role="status" aria-live="polite" data-setup-check-line>Checked when this page opened.</p>
             <?php if ($statusChecking): ?><button type="button" class="btn-sm btn-ghost" data-setup-check-toggle hidden>Keep checking for me</button><?php endif; ?>
           </div>
+<?php if ($url !== '' || $system !== 'windows'): ?>
           <p class="setup-quiet">A link is ready. Creating a link does not connect a computer.</p>
+<?php endif; ?>
           <p class="setup-quiet">Older computers are still available in the client’s computer list. <a href="client.php?id=<?= $selectedClientId ?>">View all client computers</a><?php if ($canAddClient): ?> · <a href="customer_monitoring.php?id=<?= $selectedClientId ?>">Set up customer monitoring</a><?php endif; ?></p>
         </div>
 
@@ -465,17 +467,19 @@ layout_header('Add a computer', $user, true, $newReady, '', $statusChecking ? 's
         <details class="setup-details">
           <summary>Technical details</summary>
           <div class="setup-details-content">
+<?php if ($url !== ''): ?>
             <label>Windows setup link</label><div class="copy-row"><code id="dl-url"><?= e($url) ?></code><button type="button" class="btn-sm btn-ghost" data-copy="dl-url">Copy</button></div>
             <?php if ($coreFilename !== null): ?>
             <p class="muted small"><?= e('Double-click the downloaded MSI and choose Yes when Windows asks. The MSI can enroll computers while the setup link is active.') ?></p>
-            <?php elseif ($immutableDelivery): ?>
+            <?php else: ?>
             <p class="muted small">Download the <code>.cmd</code> installer and double-click it. It automatically asks for administrator approval; click <strong>Yes</strong> to install. Windows may ask for an administrator's credentials if the client uses a standard account. Milepost then verifies the installer and adds the computer under the selected client.</p>
             <p class="muted small">Keep the installer windows open until Milepost reports completion. If installation fails, the error stays visible and gives the location of a local result log for support.</p>
-            <?php else: ?>
-            <p class="muted small">Open the downloaded <code>.msi</code> file and follow the installer prompts.</p>
             <?php endif; ?>
 <?php if ($coreFilename === null): ?>
             <p class="muted small">Run a downloaded Windows installer within four hours. If it expires, download a fresh copy from the same active link.</p>
+<?php endif; ?>
+<?php elseif ($system !== 'windows'): ?>
+            <p class="setup-quiet" role="status"><?= e($windowsSetupUnavailable) ?></p>
 <?php endif; ?>
             <?php if ($macEnabled): ?><div data-mp-tour="deploy-mac"><label>macOS install command</label><div class="copy-row"><code id="mac-cmd"><?= e($macOneLiner($newKeyId)) ?></code><button type="button" class="btn-sm btn-ghost" data-copy="mac-cmd">Copy</button></div>
               <p class="muted small">Milepost for Mac 0.5 adds health reports, system checks and approved computer actions. Screen control needs its own setup and macOS permissions.</p></div><?php endif; ?>
@@ -483,7 +487,7 @@ layout_header('Add a computer', $user, true, $newReady, '', $statusChecking ? 's
               <p class="muted small">Milepost for Linux 0.2 supports Debian/Ubuntu-style systemd computers on amd64 or arm64, with health reports, system checks and approved computer actions.</p></div><?php endif; ?>
             <?php if ($macEnabled || $linuxEnabled): ?><p class="muted small">A computer administrator must run the first upgrade from an older agent locally. Computer actions also require the approved customer scope, local policy and operator permissions.</p><?php endif; ?>
             <p class="muted small">See downloads and reported Windows setup progress in <a href="install_report.php">Install results</a>. <?php
-                if ($coreFilename === null): ?>Refresh an expired installer from this link. <?php endif; ?>Receipts follow the audit retention period.</p>
+                if ($url !== '' && $coreFilename === null): ?>Refresh an expired installer from this link. <?php endif; ?>Receipts follow the audit retention period.</p>
           </div>
         </details>
       </section>

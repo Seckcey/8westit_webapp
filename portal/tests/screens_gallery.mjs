@@ -535,6 +535,7 @@ function db(): PDO
   const overrides = {
     db: { host: 'gallery-sqlite.invalid', name: 'gallery', user: 'gallery', pass: '', charset: 'utf8mb4' },
     app_secret: randomKey(),
+    installer_delivery: { mode: 'immutable' },
     service_secret: randomKey(),
     base_url: BASE,
     force_https: false,

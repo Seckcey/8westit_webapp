@@ -66,23 +66,14 @@ return [
     // Set false to return the ordinary refusal instead. Defaults to true when omitted.
     'enroll_refusals' => ['park_old_agents' => true],
 
-    // --- Installer delivery (Phase 1D — immutable enrollment delivery) ---
-    // Controls how the deployment link delivers the agent installer.
-    //
-    //   'legacy'    (DEFAULT, unchanged production behavior): download.php byte-patches the real
-    //               64-hex enrollment key into a placeholder inside the template MSI and streams the
-    //               patched bytes. Simple, but it MUTATES the MSI — incompatible with a signed MSI.
-    //
-    //   'immutable' (Phase 1D): the deployment link carries a signed deployment-SHARE token (never the
-    //               raw key). The portal issues a short-lived install TICKET, hands out a small .cmd
-    //               bootstrap, and the bootstrap fetches the manifest + the EXACT, UNMODIFIED MSI over
-    //               ticket-authenticated endpoints, verifies size/SHA-256 (and, when required,
-    //               Authenticode), then runs `msiexec ENROLLKEY=<key> PORTAL=<url>`. NO MSI byte changes.
-    //
-    // Leave 'legacy' until the immutable path is validated in production. Prompt 2 flips this.
-    // 'legacy' remains available as a rollback during migration.
+    // --- Windows installer delivery ---
+    // With no core catalog pin, 'legacy' (the default) serves no Windows installer. Set 'immutable'
+    // to issue signed setup links for the .cmd bootstrap. It uses a short-lived ticket to fetch and
+    // verify the installer before running it. With a core catalog pin, setup links serve the verified
+    // core MSI in either mode and the .cmd remains available under Other options.
+    // Agent updates without a catalog pin still use the release-pinned agent-template-<variant>.msi.
     'installer_delivery' => [
-        'mode'                       => 'legacy',        // 'legacy' | 'immutable'
+        'mode'                       => 'legacy',        // 'immutable' enables Windows setup without a core catalog
         'install_ticket_ttl_seconds' => 14400,           // install-ticket lifetime; HARD max 14400 (4 hours)
         'require_authenticode'       => false,           // when true, the bootstrap fails closed unless the
                                                          //   MSI is Authenticode-valid with an allowed signer
@@ -261,14 +252,14 @@ return [
     // is FIX-FORWARD (ship a higher good version) — there is no auto-rollback.
     //
     // EnrollKey PRESERVED across auto-update (was a caveat through 1.1.5; fixed + validated live 1.1.6 -> 1.1.7):
-    //   agent_update.php still streams the UNPATCHED template MSI (download.php byte-patches the real
-    //   64-hex key; the auto-update path cannot, or the SHA-256 the agent verifies would not match), so
-    //   that MSI carries the build placeholder ('8WESTIT-ENROLLKEY-PLACEHOLDER-...') in its ENROLLKEY.
+    //   agent_update.php still streams the UNPATCHED template MSI so its SHA-256 matches the pin
+    //   the agent verifies. That MSI carries the build placeholder ('8WESTIT-ENROLLKEY-PLACEHOLDER-...')
+    //   in its ENROLLKEY.
     //   But the installer no longer clobbers a real registry key with it: Product.wxs runs a
     //   RegistrySearch (Property EXISTINGENROLLKEY, Bitness="always64" so it reads the 64-bit hive that
     //   cmpRegConfig writes) plus a SetProperty that overrides ENROLLKEY with the existing key ONLY when
     //   the incoming key is the placeholder. So a MajorUpgrade keeps HKLM\SOFTWARE\8WestIT\Agent\EnrollKey
-    //   intact, while fresh installs from download.php (real byte-patched key) and
+    //   intact. Fresh installs using
     //   `msiexec ENROLLKEY=<real>` are unaffected (their key != placeholder). On the normal path nothing
     //   re-enrolls anyway: identity + bearer token live in state.json (untouched by the MSI). And it is now
     //   SAFE to reset/revoke an auto-updated agent's token — on the next HTTP 401 it clears the token and

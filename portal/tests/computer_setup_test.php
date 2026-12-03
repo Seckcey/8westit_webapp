@@ -59,7 +59,7 @@ $pdo->exec("CREATE TABLE tenants (id INTEGER PRIMARY KEY, status TEXT);
 $owned = mp_computer_setup_find($pdo, 1, 101);
 setup_check(is_array($owned) && $owned['client_id'] === 10, 'owned active setup resumes');
 setup_check(!array_key_exists('key_value', $owned ?? []), 'immutable resume reads no raw credential');
-setup_check(mp_computer_setup_find($pdo, 1, 101, true)['key_value'] === 'fixture-credential', 'legacy lookup explicitly opts in to credential');
+setup_check(!array_key_exists('key_value', mp_computer_setup_find($pdo, 1, 101)), 'a resumed link never carries the credential');
 foreach ([102, 103, 104, 105, 107, 999] as $id) setup_check(mp_computer_setup_find($pdo, 1, $id) === null, 'foreign expired disabled orphan reserved or unknown setup refused');
 setup_check(mp_computer_setup_find($pdo, 3, 106) === null, 'suspended organization cannot resume');
 setup_check(mp_computer_setup_find($pdo, 0, 101) === null, 'no scope cannot resume');
