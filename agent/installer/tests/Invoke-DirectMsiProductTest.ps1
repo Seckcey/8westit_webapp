@@ -342,7 +342,7 @@ try {
                             if ($refused -and $row.event -ceq 'heartbeat') { $after++ }
                         }
                         $after -ge 2
-                    } 1080
+                    } 1320 # 60s to offer + 900s spread rounded to a heartbeat + 120s for two post-refusal heartbeats + 240s margin.
                     Assert-RefreshStateAndLogs
                 }
             }
