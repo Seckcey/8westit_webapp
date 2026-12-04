@@ -72,6 +72,16 @@ function Events([string]$phase) {
         } finally { $reader.Dispose() }
     }
 }
+function Assert-ChunkedModuleFraming {
+    if ($env:MODULE_TEST_FRAMING -ne 'chunked') { return }
+    $moduleEvents = @(Events '' | Where-Object kind -eq 'module')
+    $nonChunkedCount = @($moduleEvents | Where-Object {
+        -not $_.PSObject.Properties['framing'] -or $_.framing -ne 'chunked'
+    }).Count
+    if ($moduleEvents.Count -eq 0 -or $nonChunkedCount -gt 0) {
+        throw "${Scenario}: expected at least one module event, all with chunked framing. Module events=$($moduleEvents.Count), non-chunked=$nonChunkedCount."
+    }
+}
 function Wait-Proof([string]$what, [scriptblock]$predicate, [int]$seconds = 720, [scriptblock]$Observation) {
     Set-FixtureStep "wait for $what"
     $timer = [Diagnostics.Stopwatch]::StartNew()
@@ -540,6 +550,7 @@ try {
             if (Test-Path -LiteralPath $install) { throw "A6 Fresh: agent tree [$install] exists after uninstall." }
             if (![IO.File]::Exists($vendorCanary)) { throw "A6 Fresh: sibling [$vendorCanary] is missing after uninstall." }
             if ([IO.File]::ReadAllText($vendorCanary) -cne 'other product') { throw "A6 Fresh: sibling [$vendorCanary] contents matched=False after uninstall." }
+            Assert-ChunkedModuleFraming
             return
         }
         Wait-Proof 'A4 blocked RustDesk and continuing heartbeats' { @(Events $phase | Where-Object { $_.kind -ceq 'heartbeat' -and $_.rust_state -ceq 'degraded' -and !$_.rust_installed }).Count }
@@ -594,6 +605,7 @@ try {
         try { $writer = [IO.File]::OpenWrite($executionStore); $writer.Dispose(); throw 'Service has no execution image lease.' }
         catch [IO.IOException] { if (($_.Exception.GetBaseException().HResult -band 65535) -ne 32) { throw } }
 
+        Assert-ChunkedModuleFraming
         return
     }
     Stop-ProductService; Remove-FixtureEntry $store
