@@ -549,13 +549,15 @@ test('Computer page: an action bar by state, a facts strip, and five tabs over t
 
 test('Computer page: one dialog asks before a form or a tool changes the computer', () => {
   const page = read('portal/public/agent.php');
+  const formSources = [page, read('portal/lib/bitdefender_deploy_panel.php')];
+  const markup = formSources.join('\n');
   // the dialog and its script are shared with the Mac and Linux page (P16 slice 1)
   const dialogLib = read('portal/lib/computer_confirm.php');
   const script = read('portal/public/assets/js/computer_confirm.js');
 
   // no browser confirm box is left on the page, in either layout; the one fallback is for a browser without <dialog>
-  assert.ok(!/on(?:submit|click)="return confirm\(/.test(page) && !/onsubmit=|onclick=/.test(page), 'no inline handler on the page');
-  assert.ok(!/confirm\(/.test(page) && !/confirm\(/.test(dialogLib), 'no confirm() call on the page itself');
+  assert.doesNotMatch(markup, /on(?:submit|click)\s*=|\son[a-z]+\s*=/i, 'no inline handler in either renderer');
+  assert.ok(!/confirm\s*\(/.test(markup) && !/confirm\(/.test(dialogLib), 'no confirm() call on the page itself');
   assert.equal((script.match(/confirm\(/g) || []).length, 2, 'the only confirm() calls are the fallback');
   assert.equal((script.match(/window\.confirm\(plain\(question\)\)/g) || []).length, 2);
   assert.ok(!/confirm\(/.test(workspace), 'none in the tabbed page');
@@ -564,13 +566,16 @@ test('Computer page: one dialog asks before a form or a tool changes the compute
   const guarded = ['patch_install', 'patch_rollback', 'winget_install', 'rustdesk_repair', 'rustdesk_update', 'update_agent_version', 'bitdefender_deploy', 'run_script', 'reset_token', 'archive'];
   // each form's opening tag, and the action it posts: the first action field after that tag (the two token
   // forms, one per platform, share the field that follows their if/else)
-  const forms = [...page.matchAll(/<form [^\n]*/g)].map((m) => ({ tag: m[0], action: (/name="action" value="([a-z_]+)"/.exec(page.slice(m.index, m.index + 1200)) || [])[1] || '' }));
+  const forms = formSources.flatMap((source) => [...source.matchAll(/<form [^\n]*/g)].map((m) => ({
+    tag: m[0],
+    action: (/name="action" value="([a-z_]+)"/.exec(source.slice(m.index, m.index + 1200)) || [])[1] || '',
+  })));
   for (const action of guarded) {
     const mine = forms.filter((f) => f.action === action);
     assert.ok(mine.length >= 1 && mine.every((f) => /data-cp-confirm="[^"]+\?"/.test(f.tag) && /data-cp-confirm-ok="[^"]+"/.test(f.tag)), action + ' asks first');
   }
   assert.equal(forms.filter((f) => f.action === 'reset_token').length, 2, 'both token forms');
-  assert.equal((page.match(/data-cp-confirm="/g) || []).length, 11, 'eleven forms ask');
+  assert.equal((markup.match(/data-cp-confirm="/g) || []).length, 11, 'eleven forms ask');
   for (const f of forms.filter((x) => /data-cp-confirm=/.test(x.tag))) assert.ok(guarded.includes(f.action), 'only those ask: ' + f.action);
   // what cannot be undone is marked so: it opens on Cancel, with a red button
   for (const action of ['patch_rollback', 'reset_token', 'archive']) assert.ok(forms.filter((f) => f.action === action).every((f) => / data-cp-confirm-danger/.test(f.tag)), action + ' is marked as not undoable');

@@ -37,7 +37,7 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent): st
         </span>
       </p>
       <?php if (in_array((string)$deployment['state'], ['succeeded', 'edr_active', 'policy_applied'], true)): ?>
-        <p class="muted small">Current endpoint license:
+        <p class="muted small">Current computer license:
           <b><?= e(mp_bd_workspace_license($context['provider_endpoint'] ?? null)) ?></b>.
           Observed <?= e(mp_bd_workspace_time($context['provider_endpoint']['observed_at'] ?? null)) ?>.
           Licensing and current protection are separate from this installation receipt.</p>
