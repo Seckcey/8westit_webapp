@@ -71,6 +71,15 @@ foreach (['', 'bytes=-2', 'bytes=-', 'bytes=10-', 'bytes=0-4', 'bytes=1-,2-', 'i
 }
 module_check(mp_agent_module_offset('bytes=0-', 0) === null, 'empty files have no satisfiable range');
 
+$moduleRoute = file_get_contents(__DIR__ . '/../public/api/agent_module.php');
+$updateRoute = file_get_contents(__DIR__ . '/../public/api/agent_update.php');
+$cacheHeader = "header('Cache-Control: no-store, no-transform');";
+module_check(str_contains($moduleRoute, $cacheHeader) && substr_count($updateRoute, $cacheHeader) === 3,
+    'module and all three MSI streams ask intermediaries to preserve the bytes');
+module_check((bool)preg_match('~if \(\$range !== null\) \{\s*http_response_code\(206\);[^}]*\}\s*'
+    . '\$remaining = \$size - \$start;\s*header\(\'Content-Length: \' \. \$remaining\);~', $moduleRoute),
+    '200 and 206 both send the number of bytes remaining from the requested offset');
+
 $tmp = sys_get_temp_dir() . '/mp-modules-' . bin2hex(random_bytes(8));
 $root = $tmp . '/installers/modules';
 $folder = $root . '/execution/' . $hash;

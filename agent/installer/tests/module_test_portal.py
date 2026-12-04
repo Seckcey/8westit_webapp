@@ -1,6 +1,7 @@
 """Loopback HTTPS fixture for the installed Windows service. Never issues a device action."""
 import http.server
 import json
+import os
 import pathlib
 import re
 import secrets
@@ -15,6 +16,7 @@ import urllib.parse
 
 root, execution, computer_use = map(pathlib.Path, sys.argv[1:4])
 pins = {"execution": (execution, sys.argv[4]), "computer_use": (computer_use, sys.argv[5])}
+chunked_modules = os.environ.get("MODULE_TEST_FRAMING") == "chunked"
 seeded_token = root / "fixture-bearer"
 bearer = seeded_token.read_text(encoding="ascii") if seeded_token.is_file() else secrets.token_hex(32)
 expected_uid = (root / "fixture-uid").read_text(encoding="ascii") if seeded_token.is_file() else None
@@ -37,6 +39,8 @@ def phase():
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1" if chunked_modules else "HTTP/1.0"
+
     def setup(self):
         # Each request thread negotiates its own TLS connection before reading HTTP.
         self.request.settimeout(10)
@@ -167,7 +171,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if offset >= size:
             return self.reply(416, {})
         mode = phase()
-        record("module", name=name, offset=offset)
+        record("module", mode=mode, name=name, offset=offset, framing="chunked" if chunked_modules else "content-length")
         with lock:
             interrupt = mode == "fetch" and name == "execution" and not cut
             if interrupt:
@@ -176,7 +180,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if header:
             self.send_header("Content-Range", f"bytes {offset}-{size-1}/{size}")
         self.send_header("Content-Type", "application/octet-stream")
-        self.send_header("Content-Length", str(size - offset))
+        if chunked_modules:
+            self.send_header("Transfer-Encoding", "chunked")
+        else:
+            self.send_header("Content-Length", str(size - offset))
         self.end_headers()
         sent = 0
         with path.open("rb") as source:
@@ -184,7 +191,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             while chunk := source.read(256 * 1024):
                 if mode == "tamper" and sent == 0:
                     chunk = bytes([chunk[0] ^ 1]) + chunk[1:]
+                if chunked_modules:
+                    self.wfile.write(f"{len(chunk):x}\r\n".encode("ascii"))
                 self.wfile.write(chunk)
+                if chunked_modules:
+                    self.wfile.write(b"\r\n")
                 sent += len(chunk)
                 if interrupt and sent >= 8 * 1024 * 1024:
                     self.wfile.flush()
@@ -195,6 +206,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return
                 if mode == "fetch":
                     time.sleep(0.06)
+        if chunked_modules:
+            self.wfile.write(b"0\r\n\r\n")
 
 
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)

@@ -199,11 +199,12 @@ try {
     $audits = static fn() => $p->query("SELECT id,tenant_id,agent_id,detail,created_at FROM audit_log WHERE action='agent_module_fetch' ORDER BY id")->fetchAll();
     [$status, $body, $headers] = $get($url, 1, 'bytes=7-');
     cp_check($status === 206 && $body === substr($data, 7) && $headers['content-length'] === (string)(strlen($data) - 7)
+        && $headers['cache-control'] === 'no-store, no-transform'
         && $headers['content-range'] === 'bytes 7-' . (strlen($data) - 1) . '/' . strlen($data) && $audits() === [], 'byte-exact resume without an audit start');
     [$status, $body, $headers] = $get($url);
     cp_check($status === 200 && $body === $data && $headers['content-length'] === (string)strlen($data)
         && $headers['accept-ranges'] === 'bytes' && $headers['content-type'] === 'application/octet-stream'
-        && $headers['cache-control'] === 'no-store' && $headers['x-content-type-options'] === 'nosniff'
+        && $headers['cache-control'] === 'no-store, no-transform' && $headers['x-content-type-options'] === 'nosniff'
         && !isset($headers['set-cookie']) && !isset($headers['content-encoding']), 'byte-exact full file, binary headers and no session');
     cp_check($get($url, 1, 'bytes=0-')[0] === 206 && $get($url)[0] === 200, 'range at zero and repeated full start');
     $rows = $audits();

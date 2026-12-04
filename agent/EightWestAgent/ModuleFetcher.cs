@@ -278,6 +278,7 @@ namespace EightWest.Agent
             foreach (var pin in want)
             {
                 if (Stopped()) return;
+                long? headerLength = null;
                 try
                 {
                     if (drop && pin == ModulePins.Execution) RecheckRejected(pin);
@@ -303,7 +304,13 @@ namespace EightWest.Agent
                     bool held; lock (gate) held = leases.ContainsKey(Id(pin));
                     if (!held)
                     {
-                        if (!transfer.Ensure(pin, off => request(pin, off), (phase, pct) => Progress(pin, phase, pct),
+                        ModuleResponse Request(long offset)
+                        {
+                            var response = request(pin, offset);
+                            headerLength = response.Length;
+                            return response;
+                        }
+                        if (!transfer.Ensure(pin, Request, (phase, pct) => Progress(pin, phase, pct),
                             () => Stopped() || Volatile.Read(ref generation) != revision, allowDownload: !delayed)) continue;
                     }
                     ModuleImage lease = null;
@@ -324,7 +331,12 @@ namespace EightWest.Agent
                 {
                     lock (gate) DropLease(Id(pin));
                     var failure = e as ModuleFailure ?? new ModuleFailure("io");
-                    if (Fail(pin, failure)) RuntimeDiagnostics.Phase("module_fetch_failed", pin.Name + " " + failure.Message);
+                    if (Fail(pin, failure))
+                    {
+                        var detail = pin.Name + " " + failure.Message;
+                        if (headerLength.HasValue) detail += " content_length=" + headerLength.Value.ToString(CultureInfo.InvariantCulture);
+                        RuntimeDiagnostics.Phase("module_fetch_failed", detail);
+                    }
                 }
                 ReportInstallResult();
                 Persist();
