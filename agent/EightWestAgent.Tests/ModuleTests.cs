@@ -273,16 +273,32 @@ namespace EightWest.Agent.Tests
                     int calls = 0;
                     var badDownload = new AgentState();
                     var online = new ModuleFetcher(badDownload, store, (p,n) =>
-                        new ModuleResponse(200, 1, null, null, null, new MemoryStream(new byte[1])),
+                        new ModuleResponse(200, p == own ? 1 : -1, null, null, null, new MemoryStream(new byte[1])),
                         () => false, stop, () => clock);
-                    online.Cycle();
+                    var diagnostics = new List<string>();
+                    var savedSink = RuntimeDiagnostics.DiagnosticSinkForTests;
+                    try { RuntimeDiagnostics.DiagnosticSinkForTests = diagnostics.Add; online.Cycle(); }
+                    finally { RuntimeDiagnostics.DiagnosticSinkForTests = savedSink; }
+                    check(diagnostics.Contains("phase=module_fetch_failed execution size_mismatch content_length=1")
+                        && diagnostics.Contains("phase=module_fetch_failed computer_use size_mismatch content_length=-1"),
+                        "failure diagnostics record the observed Content-Length for each response");
                     var afterRestart = new ModuleFetcher(AgentState.Load(), store, (p,n) => {
                         calls++; throw new ModuleFailure("network");
                     }, () => false, stop, () => clock);
                     afterRestart.Cycle();
                     check(calls == 0 && badDownload.ModuleStates.All(r => r.Error == "size_mismatch"
                         && r.NextTicks == clock.AddHours(1).Ticks && r.IntegrityFailures == 1),
-                        "an invalid download length retains its one-hour network deadline across restart");
+                        "a size mismatch retains its wire error and one-hour deadline across restart");
+                    badDownload.ActiveModuleFetcher = online;
+                    var cfg = new Config { PortalUrl = "https://localhost" };
+                    var updater = new Updater.Operations(cfg, badDownload, query: _ => new TaskInfo());
+                    var ownOffer = Updater.Offer(CoreDirective(ModulePins.Current.Reverse()), cfg);
+                    check(updater.Allowed(ownOffer) && updater.ModulesReady(ownOffer),
+                        "a valid core offer using both compiled pins can proceed while both module downloads are failed");
+                    var changed = ModulePins.FromDirective("computer_use", "9.9.9", ModulePins.ComputerUseSize, ModulePins.ComputerUseSha256);
+                    var mixedOffer = Updater.Offer(CoreDirective(new[] { own, changed }), cfg);
+                    check(updater.Allowed(mixedOffer) && !updater.ModulesReady(mixedOffer),
+                        "a valid core offer with one new module version still waits for verified modules");
                     ModuleResponse Request(ModulePin p, long offset) { calls++; throw new InvalidOperationException("inert failure"); }
                     var state = new AgentState();
                     var fetcher = new ModuleFetcher(state, store, Request, () => false, stop, () => clock);
@@ -602,6 +618,11 @@ namespace EightWest.Agent.Tests
                 new ModuleResponse(status, length ?? data.Length, range, null, null, new MemoryStream(data));
             void Fetch(Func<long, ModuleResponse> read) => xfer.Ensure(pin, read, (state, pct) => { }, () => false);
             void Reset() { File.Delete(path); File.Delete(part); }
+            void RejectWithoutLength(byte[] body, string error)
+            {
+                Expect(error, () => Fetch(off => Response(200, body, length: -1)), check);
+                check(!File.Exists(path) && !File.Exists(part), "a lengthless " + error + " leaves no final or partial file");
+            }
             try
             {
                 using (var empty = ModuleTransfer.NewPart(part))
@@ -620,13 +641,30 @@ namespace EightWest.Agent.Tests
                 Expect("hash_mismatch", () => Fetch(offset => Response(200, wrong)), check);
                 check(!File.Exists(path) && !File.Exists(part), "wrong bytes have no final or resumable name");
                 File.WriteAllBytes(part, new byte[] { content[0] });
-                Expect("range", () => Fetch(offset => Response(206, content, "bytes 0-0/1")), check);
+                Expect("range", () => Fetch(offset => Response(206, content, "bytes 0-0/1", -1)), check);
                 check(!File.Exists(part), "malformed range discards partial");
                 var tail = new byte[content.Length - 1]; Array.Copy(content, 1, tail, 0, tail.Length);
-                File.WriteAllBytes(part, new byte[] { content[0] });
-                Fetch(offset => { check(offset == 1, "resumes at the persisted length");
-                    return Response(206, tail, "bytes 1-" + (content.Length - 1) + "/" + content.Length); });
-                check(File.ReadAllText(path) == Encoding.ASCII.GetString(content), "verified range promoted"); Reset();
+                string range = "bytes 1-" + (content.Length - 1) + "/" + content.Length;
+                Fetch(off => Response(200, content, length: -1));
+                check(File.ReadAllBytes(path).SequenceEqual(content) && !File.Exists(part), "a full download without Content-Length verifies and promotes");
+                Reset();
+                RejectWithoutLength(tail, "size_mismatch");
+                RejectWithoutLength(new byte[content.Length + 1], "size_mismatch");
+                RejectWithoutLength(wrong, "hash_mismatch");
+                foreach (long wrongLength in new long[] { 0, 1 })
+                {
+                    Expect("size_mismatch", () => Fetch(off => new ModuleResponse(200, wrongLength, null, null, null, new UnexpectedBody())), check);
+                    File.WriteAllBytes(part, new byte[] { content[0] });
+                    Expect("size_mismatch", () => Fetch(off => new ModuleResponse(206, wrongLength, range, null, null, new UnexpectedBody())), check);
+                    check(!File.Exists(path) && !File.Exists(part), "a wrong Content-Length is rejected before reading the body and discards the partial");
+                }
+                foreach (long length in new long[] { tail.Length, -1 })
+                {
+                    File.WriteAllBytes(part, new byte[] { content[0] });
+                    Fetch(offset => { check(offset == 1, "resumes at the persisted length"); return Response(206, tail, range, length); });
+                    check(File.ReadAllBytes(path).SequenceEqual(content) && !File.Exists(part), "an exact range verifies with header length " + length);
+                    Reset();
+                }
                 File.WriteAllBytes(part, new byte[] { 99 });
                 Fetch(offset => Response(200, content));
                 check(File.ReadAllBytes(path)[0] == content[0], "200 resets and verifies the whole file"); Reset();
@@ -726,6 +764,11 @@ namespace EightWest.Agent.Tests
                 finally { File.Delete(bundled); Reset(); }
             }
             finally { Reset(); }
+        }
+        private sealed class UnexpectedBody : MemoryStream
+        {
+            public override int Read(byte[] buffer, int offset, int count) =>
+                throw new InvalidOperationException("The invalid response headers should have prevented this read.");
         }
         private sealed class TwoPieceStream : MemoryStream
         {

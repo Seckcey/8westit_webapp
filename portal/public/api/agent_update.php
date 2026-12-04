@@ -52,7 +52,7 @@ if ($coreRequest) {
         mp_audit_write(db(), (int)$agent['tenant_id'], null, (int)$agent['id'], 'agent_update',
             'variant=core version=' . $directive['target_version'], client_ip(), true);
         header('Content-Type: application/octet-stream');
-        header('Cache-Control: no-store');
+        header('Cache-Control: no-store, no-transform');
         header('Content-Length: ' . $package['bytes']);
         header('X-Content-Type-Options: nosniff');
         fpassthru($handle); fclose($handle); exit;
@@ -89,7 +89,7 @@ if (isset($directive['package'])) {
         $fresh = agent_update_resolve_current(db(), $agent);
         mp_wp_require($fresh !== null && $fresh === $directive);
         header('Content-Type: application/octet-stream');
-        header('Cache-Control: no-store');
+        header('Cache-Control: no-store, no-transform');
         header('Content-Length: ' . $artifact['bytes']);
         header('X-Content-Type-Options: nosniff');
         fpassthru($handle); fclose($handle); exit;
@@ -128,6 +128,7 @@ if (agent_update_resolve_current(db(), $agent) === null) json_err('Update unavai
 // endpoint does. It is unaffected by the delivery mode and must stay verbatim so the agent's SHA-256
 // check against the resolver's hash keeps matching.
 header('Content-Type: application/x-msi');
+header('Cache-Control: no-store, no-transform');
 header('Content-Length: ' . filesize($tpl));
 header('X-Content-Type-Options: nosniff');
 readfile($tpl);

@@ -182,11 +182,12 @@ namespace EightWest.Agent
                         if (response.Status == 206)
                         {
                             string range = string.Format(CultureInfo.InvariantCulture, "bytes {0}-{1}/{2}", offset, pin.Size - 1, pin.Size);
-                            if (offset == 0 || response.Range != range || response.Length != pin.Size - offset) throw new ModuleFailure("range");
+                            if (offset == 0 || response.Range != range) throw new ModuleFailure("range");
+                            if (response.Length >= 0 && response.Length != pin.Size - offset) throw new ModuleFailure("size_mismatch");
                         }
                         else
                         {
-                            if (response.Length != pin.Size) throw new ModuleFailure("size_mismatch");
+                            if (response.Length >= 0 && response.Length != pin.Size) throw new ModuleFailure("size_mismatch");
                             if (offset != 0) RequireSpace(pin.Size);
                             offset = 0;
                         }

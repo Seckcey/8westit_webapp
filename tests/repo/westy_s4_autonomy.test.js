@@ -93,8 +93,8 @@ test('S4 G5 execution class comes from exact server identity or recipe code', ()
 
 test('S4 G6 the existing isolation pin is unchanged and S4 scenarios are registered', () => {
   const pin = 'tests/repo/phase6_1c_isolation.test.js';
-  // Agent 1.29.1 moved only the version pin. An agent release is the only expected reason to move this digest.
-  assert.equal(crypto.createHash('sha256').update(read(pin)).digest('hex'), 'a6311b49ff1810d7cb198f24474eee8324d79ce1ed12b080dfa7f1f968cdae10');
+  // Agent 1.29.2 moved only the version pin. An agent release is the only expected reason to move this digest.
+  assert.equal(crypto.createHash('sha256').update(read(pin)).digest('hex'), '5e0d616f1bfe9ca553fbd67b50e8abbac46fdd63f19a9eb72a29ff8b094f439a');
   const ci = read('.github/workflows/ci.yml');
   assert.match(ci, /php portal\/tests\/westy_autonomy_s4_test\.php/);
   assert.match(ci, /for desktop_suite in [^\n]*westy_autonomy_s4_mysql_test/);

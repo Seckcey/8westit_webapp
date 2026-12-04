@@ -4,7 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../../lib/auth.php';
 require_once __DIR__ . '/../../lib/agent_modules.php';
 enforce_https();
-header('Cache-Control: no-store');
+header('Cache-Control: no-store, no-transform');
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') json_err('GET required', 405);
 $agent = require_agent();
 $agentId = (int)$agent['id'];

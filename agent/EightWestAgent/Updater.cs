@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Xml;
 using EightWest.Endpoint;
@@ -124,7 +125,10 @@ namespace EightWest.Agent
             {
                 var modules = state.ActiveModuleFetcher;
                 modules?.SetPending(offer.Modules ?? Array.Empty<ModulePin>());
-                return offer.Modules == null || (modules != null && modules.Ready(offer.Modules));
+                // CoreModules returns the compiled pin instances in canonical order for unchanged modules.
+                // A core-only fix must be able to repair a failing module downloader.
+                return offer.Modules == null || offer.Modules.SequenceEqual(ModulePins.Current)
+                    || (modules != null && modules.Ready(offer.Modules));
             }
 
             public string Prepare(UpdateOffer offer, CancellationToken stop, Action<string> created) =>

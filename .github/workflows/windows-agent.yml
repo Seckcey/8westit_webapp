@@ -142,6 +142,7 @@ jobs:
         shell: pwsh
         env:
           CORE_SCENARIO: ${{ matrix.scenario }}
+          MODULE_TEST_FRAMING: ${{ (matrix.scenario == 'Fresh' || matrix.scenario == 'Resume') && 'chunked' || 'content-length' }}
         run: |
           dotnet tool install --global wix --version 5.0.2
           if ($LASTEXITCODE) { throw 'WiX installation failed.' }
