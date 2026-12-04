@@ -137,7 +137,7 @@ test('an ambiguous match is settled only by an authorized operator choosing from
   assert.match(AGENT_PAGE, /\$action === 'bitdefender_confirm_match'/);
   assert.match(AGENT_PAGE, /bd_deploy_handle_match_confirmation\(db\(\), \$agent, \$user, \$_POST\)/);
   // The choice form renders only for an authorized operator, only while the rule is unsure.
-  assert.match(AGENT_PAGE, /if \(\$bdContext\['may_confirm_match'\]\)/);
+  assert.match(PANEL, /if \(\$context\['may_confirm_match'\]\)/);
   assert.match(STORE, /'may_confirm_match' => bd_deploy_role_allowed\(\$user, \$rawConfig\) && \$choices !== \[\]/);
   // A person's answer is its own confidence, never laundered as a high-confidence guess.
   assert.match(DEPLOY, /return \['high', 'low', 'none', 'confirmed'\];/);
@@ -315,6 +315,7 @@ test('the agent build that ships the installer is 1.29.2, at or above the 1.25.0
 
 /* ── technician UI ──────────────────────────────────────────────────────────────────── */
 const AGENT_PAGE = read('portal/public/agent.php');
+const PANEL = read('portal/lib/bitdefender_deploy_panel.php');
 const STORE = read('portal/lib/bitdefender_deploy_store.php');
 
 test('agent reports walk the agent-side ladder and can never reach a provider-side state', () => {
@@ -390,21 +391,19 @@ test('the deployment card reaches the workspace layout, which is what production
 });
 
 test('unavailable deployment explains the next step without offering installation controls', () => {
-  const closure = AGENT_PAGE.slice(AGENT_PAGE.indexOf('$render_bitdefender = function'), AGENT_PAGE.indexOf('$render_runcmd = function'));
-  const unavailable = closure.slice(closure.indexOf('if ($bdContext === null)'), closure.indexOf("$deployment = $bdContext"));
+  const unavailable = PANEL.slice(PANEL.indexOf('if ($context === null)'), PANEL.indexOf("$deployment = $context"));
   assert.match(unavailable, /Deployment is not available for this computer/);
   assert.match(unavailable, /href="bitdefender\.php"/);
-  assert.match(unavailable, /return;/);
+  assert.match(unavailable, /return\s+'<section/);
   assert.doesNotMatch(unavailable, /<form|<button|bitdefender_deploy["']|method="post"/i,
     'an unavailable computer gets an explanation, never installation controls');
 });
 
 test('the deployment form is CSRF-protected and requires the typed confirmation', () => {
-  const closure = AGENT_PAGE.slice(AGENT_PAGE.indexOf('$render_bitdefender = function'), AGENT_PAGE.indexOf('$render_runcmd = function'));
-  assert.match(closure, /name="csrf" value="<\?= e\(\$csrf\) \?>"/);
-  assert.match(closure, /name="action" value="bitdefender_deploy"/);
-  assert.match(closure, /name="confirm"[^>]*required/);
-  assert.match(closure, /bd_deploy_confirmation\(\)/, 'the confirmation phrase must come from the one definition');
+  assert.match(PANEL, /name="csrf" value="<\?= e\(\$csrf\) \?>"/);
+  assert.match(PANEL, /name="action" value="bitdefender_deploy"/);
+  assert.match(PANEL, /name="confirm"[^>]*required/);
+  assert.match(PANEL, /bd_deploy_confirmation\(\)/, 'the confirmation phrase must come from the one definition');
 });
 
 test('the browser can never choose the package facts that get recorded', () => {
@@ -434,12 +433,12 @@ test('the deployment action is admin-or-tech and confirmed before anything is mi
 test('no installer link can reach the endpoint page', () => {
   for (const forbidden of ['installation_link', 'installLinkWindows', 'setupdownloader']) {
     assert.ok(!AGENT_PAGE.includes(forbidden), `agent.php must never reference ${forbidden}`);
+    assert.ok(!PANEL.includes(forbidden), `the rendered panel must never reference ${forbidden}`);
   }
 });
 
 test('every provider-derived string rendered on the page is escaped', () => {
-  const closure = AGENT_PAGE.slice(AGENT_PAGE.indexOf('$render_bitdefender = function'), AGENT_PAGE.indexOf('$render_runcmd = function'));
-  const echoes = closure.match(/<\?=\s*[^?]*\?>/g) || [];
+  const echoes = PANEL.match(/<\?=\s*[^?]*\?>/g) || [];
   assert.ok(echoes.length > 0, 'the section renders nothing — the guard would pass vacuously');
   for (const echo of echoes) {
     assert.match(echo, /<\?=\s*e\(/, `unescaped output in the deployment section: ${echo}`);
