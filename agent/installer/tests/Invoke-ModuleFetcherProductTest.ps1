@@ -73,6 +73,9 @@ function Events([string]$phase) {
     }
 }
 function Assert-ChunkedModuleFraming {
+    if ($env:GITHUB_ACTIONS -eq 'true' -and $Scenario -in 'Fresh','Resume' -and $env:MODULE_TEST_FRAMING -cne 'chunked') {
+        throw "${Scenario}: CI must run this scenario with MODULE_TEST_FRAMING=chunked."
+    }
     if ($env:MODULE_TEST_FRAMING -ne 'chunked') { return }
     $moduleEvents = @(Events '' | Where-Object kind -eq 'module')
     $nonChunkedCount = @($moduleEvents | Where-Object {
