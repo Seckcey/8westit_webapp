@@ -194,7 +194,7 @@ $expectedJobs = [
     'lan_scan', 'wol_send', 'lan_deploy', 'host_isolate', 'host_isolate_lift',
     'bitdefender_install',
 ];
-check(array_keys($requirements) === array_merge($expectedJobs, ['linux_operation', 'macos_operation']), 'F1 every current jobs enum type is covered exactly once');
+check(array_keys($requirements) === array_merge($expectedJobs, ['linux_operation', 'macos_operation', 'lan_install']), 'F1 every current jobs enum type is covered exactly once');
 $contractShapeOk = true;
 foreach ($requirements as $type => $requirement) {
     $contractShapeOk = $contractShapeOk
@@ -214,7 +214,7 @@ $windowsAll = [
     'capabilities_json' => json_encode($allJobCaps),
 ];
 $allAllowed = true;
-foreach ($expectedJobs as $jobType) {
+foreach ([...$expectedJobs, 'lan_install'] as $jobType) {
     $allAllowed = $allAllowed && mp_agent_job_decision($windowsAll, $jobType)['ok'];
 }
 check($allAllowed, 'F3 Windows with every required advertised capability may receive every current job type');

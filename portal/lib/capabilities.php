@@ -72,6 +72,7 @@ function mp_capabilities_registry(): array
         // retired byte-patched installer advertise lan_scan but not this, so they can never be
         // handed a lan_deploy job. No minimum is recorded until a release is allocated for it.
         'lan_agent_install'  => ['label' => 'Signed agent install over the network', 'platforms' => ['windows'], 'min_version' => null],
+        'lan_agent_install_v2' => ['label' => 'Install over the network (signed core installer)', 'platforms' => ['windows'], 'min_version' => null],
         // 1.17.0 = the first build containing the fenced, read-only Phase 7.3 SNMP collector.
         'snmp_collector'     => ['label' => 'SNMP network collector (7.3)', 'platforms' => ['windows'], 'min_version' => '1.17.0'],
         // 1.19.0 = the first build containing the bounded IF-MIB/IF-X-MIB snapshot operation.
@@ -302,6 +303,7 @@ function mp_job_requirements(): array
         'bitdefender_install' => ['platforms' => ['windows'], 'capability' => 'bitdefender_install', 'min_agent_version' => '1.25.0'],
         'linux_operation' => ['platforms' => ['linux'], 'capability' => 'native_jobs_linux', 'min_agent_version' => '0.2.0'],
         'macos_operation' => ['platforms' => ['macos'], 'capability' => 'native_jobs_macos', 'min_agent_version' => '0.5.0'],
+        'lan_install' => ['platforms' => ['windows'], 'capability' => 'lan_agent_install_v2'],
     ];
 }
 

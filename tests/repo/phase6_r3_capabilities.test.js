@@ -49,7 +49,7 @@ test('the hermetic capability suite passes', (t) => {
   assert.match(stdout, /PHASE 6 R3 CAPABILITY TESTS PASSED/, stdout);
 });
 
-test('the registry is the closed universe: 44 rows, one planned zero-support row, exactly 33 recorded minimums', () => {
+test('the registry is the closed universe: 45 rows, one planned zero-support row, exactly 33 recorded minimums', () => {
   const rows = LIB.match(/=> \['label' =>/g) || [];
   // 6.1b b1: count moved 14 -> 15 (sensor_rw_canary); b2 moved its min null -> 1.12.0.
   // 6.2b: count moved 15 -> 16 (sensor_usb_storage); min moved 5 -> 6 (1.15.0 recorded).
@@ -71,7 +71,10 @@ test('the registry is the closed universe: 44 rows, one planned zero-support row
   // terminal_v2_capable (42 -> 43), min 31 -> 32: the agent can hold a terminal key. It only asks the portal
   // to send one; the stored terminal_v2 (kept with the current key id) is what a v2 grant is minted on.
   // S2 adds modules_v1 (43 -> 44), min 32 -> 33: 1.28.0 supports the module store.
-  assert.equal(rows.length, 44, `registry must hold exactly 44 capability rows (found ${rows.length})`);
+  // LAN install v2 adds its own Windows advertisement (44 -> 45). No release floor is allocated yet.
+  assert.equal(rows.length, 45, `registry must hold exactly 45 capability rows (found ${rows.length})`);
+  assert.match(LIB, /'lan_agent_install_v2'\s+=> \['label' => 'Install over the network \(signed core installer\)', 'platforms' => \['windows'\], 'min_version' => null\]/);
+  assert.match(LIB, /'lan_install'\s+=> \['platforms' => \['windows'\], 'capability' => 'lan_agent_install_v2'\]/);
   assert.match(LIB, /'sensor_script_signals' => \['label' => '[^']*\(6\.1, planned\)'/,
     'the planned Phase 6.1 sensor row must ship in the registry (the zero-support honesty proof)');
   assert.match(LIB, /'snmp_collector'\s+=> \['label' => '[^']*\(7\.3\)'[^\n]*'min_version' => '1\.17\.0'/,

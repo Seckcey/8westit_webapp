@@ -182,8 +182,8 @@
   {
     "file": "portal/public/api/jobs.php",
     "context": "route:GET",
-    "signature": "363db64b5266f23f807da6ceeeed43628bec58a96dd0a4257dae48071bd4d627",
-    "sql": "update jobs set status=\"expired\", finished_at=now() where agent_id=? and status=\"running\" and job_type not in (\"patch_install\",\"patch_rollback\",\"winget_install\",\"rustdesk_update\",\"lan_deploy\") and picked_at < (now() - interval {{mp_short_job_running_timeout_minutes}} minute)/*script_run_legacy*/",
+    "signature": "5ec676961fdeb3a1905dfc945bafadca74e311b34d07630a7222218519522521",
+    "sql": "update jobs set status=\"expired\", finished_at=now() where agent_id=? and status=\"running\" and job_type in (\"patch_install\",\"patch_rollback\",\"winget_install\",\"rustdesk_update\",\"lan_deploy\",\"lan_install\") and picked_at < (now() - interval 90 minute)/*script_run_legacy*/",
     "alias": "jobs",
     "handling": "exclude",
     "next_slice": "exclude"
@@ -218,8 +218,8 @@
   {
     "file": "portal/public/api/jobs.php",
     "context": "route:GET",
-    "signature": "b50539456e716ebc620ea63e573061431ed3a56ddf43dc97c150a43bdf287788",
-    "sql": "update jobs set status=\"expired\", finished_at=now() where agent_id=? and status=\"running\" and job_type in (\"patch_install\",\"patch_rollback\",\"winget_install\",\"rustdesk_update\",\"lan_deploy\") and picked_at < (now() - interval 90 minute)/*script_run_legacy*/",
+    "signature": "a50536f82c93bacd8cea66196e858e549acd826de51acfd0867d04075fbf404a",
+    "sql": "update jobs set status=\"expired\", finished_at=now() where agent_id=? and status=\"running\" and job_type not in (\"patch_install\",\"patch_rollback\",\"winget_install\",\"rustdesk_update\",\"lan_deploy\",\"lan_install\") and picked_at < (now() - interval {{mp_short_job_running_timeout_minutes}} minute)/*script_run_legacy*/",
     "alias": "jobs",
     "handling": "exclude",
     "next_slice": "exclude"

@@ -160,7 +160,8 @@ CREATE TABLE IF NOT EXISTS jobs (
   job_type     ENUM('powershell','cmd','restart','message','rustdesk_refresh',
                     'patch_scan','patch_install','patch_rollback',
                     'winget_scan','winget_install','rustdesk_update',
-                    'lan_scan','wol_send','lan_deploy') NOT NULL DEFAULT 'powershell',
+                    'lan_scan','wol_send','lan_deploy','host_isolate','host_isolate_lift',
+                    'bitdefender_install','linux_operation','macos_operation','lan_install') NOT NULL DEFAULT 'powershell',
   payload      MEDIUMTEXT NOT NULL DEFAULT (''),
   status       ENUM('queued','running','done','error','expired') NOT NULL DEFAULT 'queued',
   exit_code    INT NULL,
@@ -226,12 +227,53 @@ CREATE TABLE IF NOT EXISTS lan_deploy_creds (
   secret_enc  VARBINARY(512) NOT NULL,
   created_by  INT UNSIGNED NULL,
   created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  last_used_at DATETIME NULL,
+  last_used_job_id INT UNSIGNED NULL,
   PRIMARY KEY (id),
   UNIQUE KEY uq_lan_cred_client_label (client_id, label),
   CONSTRAINT fk_lan_cred_client FOREIGN KEY (client_id)
     REFERENCES clients(id) ON DELETE CASCADE,
   CONSTRAINT fk_lan_cred_user FOREIGN KEY (created_by)
     REFERENCES users(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- --------------------------------------------------------
+-- Install over the network: target results and encrypted one-time accounts (2026-12-04).
+-- --------------------------------------------------------
+CREATE TABLE IF NOT EXISTS lan_install_targets (
+  id                INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  job_id            INT UNSIGNED NOT NULL,
+  client_id         INT UNSIGNED NOT NULL,
+  node_id           INT UNSIGNED NULL,
+  ip                VARCHAR(15) NOT NULL,
+  mac               VARCHAR(17) NULL,
+  host_name         VARCHAR(255) NULL,
+  state             ENUM('queued','checking','copying','starting','installing','installed','failed','skipped')
+                    NOT NULL DEFAULT 'queued',
+  reason_code       VARCHAR(40) NULL,
+  detail            VARCHAR(200) NULL,
+  msi_exit          INT NULL,
+  cleanup           ENUM('none','done','left') NOT NULL DEFAULT 'none',
+  started_at        DATETIME NULL,
+  finished_at       DATETIME NULL,
+  enrolled_agent_id INT UNSIGNED NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_lan_install_targets_job_ip (job_id, ip),
+  KEY idx_lan_install_targets_client_ip_id (client_id, ip, id),
+  CONSTRAINT fk_lan_install_targets_job_id FOREIGN KEY (job_id)
+    REFERENCES jobs(id) ON DELETE CASCADE,
+  CONSTRAINT fk_lan_install_targets_client_id FOREIGN KEY (client_id)
+    REFERENCES clients(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS lan_install_job_secrets (
+  job_id     INT UNSIGNED NOT NULL,
+  username   VARCHAR(128) NOT NULL,
+  secret_enc VARBINARY(512) NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (job_id),
+  CONSTRAINT fk_lan_install_job_secrets_job_id FOREIGN KEY (job_id)
+    REFERENCES jobs(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- --------------------------------------------------------
