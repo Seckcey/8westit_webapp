@@ -558,6 +558,16 @@ function bd_deploy_for_job(PDO $pdo, int $agentId, int $jobId): ?array
     return is_array($row) ? $row : null;
 }
 
+/** Local deployment gate shared by the computer page and its provider-backed panel. */
+function bd_deploy_allowed_tenant_slug(PDO $pdo, ?array $rawConfig): ?string
+{
+    $config = mp_security_gateway_deploy_config($rawConfig);
+    if ($config === null) return null;
+
+    $slug = bd_deploy_tenant_slug($pdo, tenant_require());
+    return $slug !== null && mp_security_gateway_tenant_allowed($slug, $config) ? $slug : null;
+}
+
 /**
  * Everything the endpoint page needs to render the Bitdefender section, in one read.
  *
@@ -580,11 +590,8 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
         $configured = cfg('security_gateway', []);
         $rawConfig = is_array($configured) ? $configured : [];
     }
-    $config = mp_security_gateway_deploy_config($rawConfig);
-    if ($config === null) return null;
-
-    $slug = bd_deploy_tenant_slug($pdo, tenant_require());
-    if ($slug === null || !mp_security_gateway_tenant_allowed($slug, $config)) return null;
+    $slug = bd_deploy_allowed_tenant_slug($pdo, $rawConfig);
+    if ($slug === null) return null;
 
     $deployment = bd_deploy_latest_for_agent($pdo, (int)$agentRow['id']);
 

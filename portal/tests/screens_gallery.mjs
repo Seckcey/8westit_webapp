@@ -116,6 +116,7 @@ function suiteToken(who) {
  */
 const SKIP = {
   'script_run_export.php': 'private CSV download; exercised from script run results',
+  'agent_bitdefender.php': 'HTML fragment for the Bitdefender panel on the computer page',
   'agent_jobs.php': 'JSON endpoint (job list for the device page)',
   'agent_live.php': 'JSON endpoint (live device status)',
   'agent_timeline.php': 'JSON endpoint (device timeline)',

@@ -84,6 +84,7 @@ try {
 
     // every form that posts a guarded action asks first, and nothing on the page uses an inline confirm
     await page.goto(url + '&tab=details');
+    await page.locator('#bitdefender-deploy:not([data-bd-panel-src])').waitFor({ state: 'attached', timeout: 65000 });
     const forms = await page.locator('form').evaluateAll((list) => list.map((f) => ({
       action: (f.querySelector('input[name=action]') || {}).value || '', asks: f.hasAttribute('data-cp-confirm'),
       title: f.getAttribute('data-cp-confirm') || '', ok: f.getAttribute('data-cp-confirm-ok') || '' })));

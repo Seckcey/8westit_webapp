@@ -14,8 +14,7 @@ require_once __DIR__ . '/../lib/tools.php';
 require_once __DIR__ . '/../lib/isolation.php';   // 6.1c: measured ISOLATED badge (pure fold)
 require_once __DIR__ . '/../lib/rustdesk.php';
 require_once __DIR__ . '/../lib/lan.php';
-require_once __DIR__ . '/../lib/security_gateway.php';       // 2D: package catalogue + link client
-require_once __DIR__ . '/../lib/bitdefender_deploy_store.php'; // 2D: deployment ledger + page context
+require_once __DIR__ . '/../lib/bitdefender_deploy_panel.php';
 enforce_https();
 $user    = require_login();
 $isAdmin = ($user['role'] ?? '') === 'admin';   // raw command + saved scripts are admin-only; quick actions are governed
@@ -516,11 +515,6 @@ $online = agent_is_online($agent);
 $remoteReceipt = mp_remote_latest_receipt(db(), tenant_require(), $id);
 $remoteDecision = mp_remote_access_decision($agent, $remoteReceipt, $online);
 $csrf = csrf_token();
-// Null when Bitdefender deployment is unavailable for this tenant — the section is then absent
-// entirely rather than shown disabled.
-$bdContext = null;
-try { $bdContext = bd_deploy_page_context(db(), $agent, $user); }
-catch (Throwable $e) { $bdContext = null; }
 
 // Wake-on-LAN readiness for the page-head button (offline devices only): address + MAC from the
 // agent's own report where it has one, else from what a neighbouring agent discovered (see
@@ -1155,141 +1149,14 @@ $render_quickactions = function () use ($toolsOn, $isAdmin): void {
 <?php
 };
 
-$render_bitdefender = function () use ($bdContext, $csrf, $agent): void {
-    require_once __DIR__ . '/../lib/bitdefender_workspace.php';
-    if ($bdContext === null) {
-        echo '<section class="card" id="bitdefender-deploy"><h3>Bitdefender protection</h3>'
-            . '<p>Deployment is not available for this computer right now. '
-            . 'An administrator can review the connection and deployment requirements in '
-            . '<a href="bitdefender.php">Protection</a>.</p></section>';
-        return;
+$render_bitdefender = function () use ($csrf, $agent): void {
+    try {
+        // The agent already passed the signed-in tenant's lookup. Keep this gate local to that tenant.
+        $gateOpen = tenant_scope((int)$agent['tenant_id'], static fn(): bool => bd_deploy_panel_gate_open(db()));
+    } catch (Throwable $e) {
+        $gateOpen = false;
     }
-    $deployment = $bdContext['deployment'];
-?>
-  <section class="card" id="bitdefender-deploy">
-    <h3>Bitdefender protection</h3>
-    <p class="muted small"><a href="bitdefender.php">Open Protection</a></p>
-
-    <?php if (is_array($deployment)): ?>
-      <p>
-        <b><?= e(bd_deploy_state_text((string)$deployment['state'])) ?></b><br>
-        <span class="muted small">
-          Package <?= e((string)$deployment['package_name']) ?> ·
-          started <?= e((string)$deployment['created_at']) ?>
-          <?php if ((string)$deployment['state_reason'] !== ''): ?>
-            · reason <?= e((string)$deployment['state_reason']) ?>
-          <?php endif; ?>
-        </span>
-      </p>
-      <?php if (in_array((string)$deployment['state'], ['succeeded', 'edr_active', 'policy_applied'], true)): ?>
-        <p class="muted small">Current endpoint license:
-          <b><?= e(mp_bd_workspace_license($bdContext['provider_endpoint'] ?? null)) ?></b>.
-          Observed <?= e(mp_bd_workspace_time($bdContext['provider_endpoint']['observed_at'] ?? null)) ?>.
-          Licensing and current protection are separate from this installation receipt.</p>
-      <?php elseif ((string)$deployment['state'] === 'failed'): ?>
-        <p class="muted small">Nothing was left running. You can start a new deployment below once the
-          cause is understood — repeating the same failure will not fix it.</p>
-      <?php elseif ((string)$deployment['state'] === 'unknown'): ?>
-        <p class="muted small">Milepost could not tell what happened on the computer. Check Bitdefender
-          before starting another deployment.</p>
-      <?php endif; ?>
-
-      <?php if (in_array((string)$deployment['state'], bd_deploy_reconcile_states(), true)): ?>
-        <?php if ($bdContext['may_confirm_match']): ?>
-          <form method="post" class="cp-gap-8">
-            <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
-            <input type="hidden" name="action" value="bitdefender_confirm_match">
-            <p class="muted small">Bitdefender shows more than one computer that could be this one.
-              Milepost will not guess. Pick the right one, or leave it until you are sure.</p>
-            <?php foreach ($bdContext['match_choices'] as $choice): ?>
-              <label class="lbl cp-block">
-                <input type="radio" name="endpoint_ref" value="<?= e((string)$choice['endpoint_ref']) ?>" required>
-                <?= e((string)$choice['name']) ?>
-                <?php if ((string)$choice['fqdn'] !== ''): ?>
-                  <span class="muted small">(<?= e((string)$choice['fqdn']) ?>)</span>
-                <?php endif; ?>
-                <?php if ((string)$choice['basis'] === 'fqdn'): ?>
-                  <span class="muted small">&mdash; its display name differs from its DNS name</span>
-                <?php endif; ?>
-              </label>
-            <?php endforeach; ?>
-            <button class="btn" type="submit">Link this computer</button>
-          </form>
-        <?php elseif ($bdContext['match_choices'] !== []): ?>
-          <p class="muted small">Bitdefender shows more than one computer that could be this one.
-            An admin or technician needs to pick the right one.</p>
-        <?php else: ?>
-          <p class="muted small">Milepost checks Bitdefender each time this page loads and moves the
-            deployment forward only on Bitdefender's own evidence.</p>
-        <?php endif; ?>
-      <?php endif; ?>
-    <?php endif; ?>
-
-    <?php if (!$bdContext['eligibility']['ok']): ?>
-      <p class="muted"><?= e(bd_deploy_reason_text($bdContext['eligibility']['reason'])) ?></p>
-    <?php elseif ($bdContext['catalogue_error'] !== null): ?>
-      <p class="muted">Milepost could not read the installation packages right now. Try again shortly.</p>
-    <?php elseif (!$bdContext['may_request']): ?>
-      <p class="muted">An admin or technician must confirm a Bitdefender installation on this computer.</p>
-    <?php elseif (($bdContext['customer'] ?? null) !== null): ?>
-      <p><a class="btn" href="<?= e('bitdefender.php?tab=computers&client_id=' . (int)$agent['client_id'] . '&agent_id=' . (int)$agent['id'] . '#client-installation') ?>">Review client installation in Protection</a></p>
-    <?php else: ?>
-      <form method="post" data-cp-confirm="Install Bitdefender on this computer?" data-cp-confirm-body="It installs the package chosen on the page on this one computer." data-cp-confirm-ok="Install Bitdefender">
-        <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
-        <input type="hidden" name="action" value="bitdefender_deploy">
-        <label class="lbl" for="bd-package">Installation package</label>
-        <select id="bd-package" name="package_ref" required>
-          <?php foreach ($bdContext['packages'] as $package): ?>
-            <option value="<?= e((string)$package['package_ref']) ?>">
-              <?= e((string)$package['name']) ?>
-            </option>
-          <?php endforeach; ?>
-        </select>
-
-        <?php foreach ($bdContext['packages'] as $package): ?>
-          <?php if (($package['warnings'] ?? []) === []) continue; ?>
-          <div class="muted small cp-gap-8">
-            <b><?= e((string)$package['name']) ?></b>
-            <ul>
-              <?php foreach ($package['warnings'] as $warning): ?>
-                <li><?= e(bd_deploy_warning_text((string)$warning)) ?></li>
-              <?php endforeach; ?>
-            </ul>
-          </div>
-        <?php endforeach; ?>
-
-        <p class="muted small">This downloads Bitdefender from your Bitdefender account and installs it
-          on this computer with full system rights. It can take several minutes and may require a
-          restart. Milepost does not remove other security software; only the package itself can,
-          and any package that does is listed above.</p>
-
-        <label class="lbl" for="bd-confirm">Type <code><?= e(bd_deploy_confirmation()) ?></code> to confirm</label>
-        <input id="bd-confirm" name="confirm" autocomplete="off" required
-               placeholder="<?= e(bd_deploy_confirmation()) ?>">
-        <button class="btn danger" type="submit">Deploy Bitdefender</button>
-      </form>
-    <?php endif; ?>
-
-    <?php if ($bdContext['history'] !== []): ?>
-      <details class="mp-adv cp-gap-16">
-        <summary>Deployment history</summary>
-        <table class="tbl">
-          <thead><tr><th>When</th><th>Change</th><th>Reason</th><th>Reported by</th></tr></thead>
-          <tbody>
-          <?php foreach ($bdContext['history'] as $event): ?>
-            <tr>
-              <td><?= e((string)$event['occurred_at']) ?></td>
-              <td><?= e((string)$event['from_state']) ?> &rarr; <?= e((string)$event['to_state']) ?></td>
-              <td><?= e((string)$event['reason_code']) ?></td>
-              <td><?= e((string)$event['source']) ?></td>
-            </tr>
-          <?php endforeach; ?>
-          </tbody>
-        </table>
-      </details>
-    <?php endif; ?>
-  </section>
-<?php
+    echo $gateOpen ? bd_deploy_render_panel_placeholder($agent) : bd_deploy_render_panel(null, $csrf, $agent);
 };
 
 $render_runcmd = function () use ($isAdmin, $csrf, $agent): void {
@@ -1609,9 +1476,7 @@ if (workspace_enabled()) {
         // Phase 6.2a: "Security posture" evidence section (Software tab) — the closure itself
         // gates on vuln.enabled and renders nothing while off.
         'vuln' => $render_vuln,
-        // Phase 6.1f / Bitdefender 2D: the deployment card (Actions tab). The closure renders
-        // nothing unless deployment is available for this tenant; it is not a governed Quick
-        // Action and does not depend on tools.enabled.
+        // The Actions tab's Bitdefender card has its own tenant gate, independent of tools.enabled.
         'bitdefender' => $render_bitdefender,
     ]);
 } elseif ($isRestrictedPlatform) {
@@ -1670,4 +1535,7 @@ if (workspace_enabled()) {
     $render_qascript();
 }
 
+if ($isWindows) {
+    echo '<script src="assets/js/bitdefender-panel.js?v=' . e(MP_ASSET_VER) . '" defer></script>';
+}
 layout_footer();

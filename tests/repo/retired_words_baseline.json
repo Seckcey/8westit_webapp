@@ -252,7 +252,6 @@
     "workspace": 2
   },
   "portal/public/agent.php": {
-    "endpoint": 1,
     "patch": 3
   },
   "portal/public/assets/js/computer_activity.js": {
