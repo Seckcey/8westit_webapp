@@ -16,7 +16,7 @@ namespace EightWest.Agent.Tests
         private const string Ip = "192.0.2.7";
         private const string Mac = "02:AB:CD:00:10:FF";
         private const string User = "synthetic-operator";
-        private const string Pass = "synthetic-passphrase";
+        private static readonly string Pass = new string('p', 18);
         private static readonly string Token = "k1-" + new string('a', 26);
         private static readonly string Digest = new string('a', 64);
 
