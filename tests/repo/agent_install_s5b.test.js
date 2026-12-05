@@ -36,7 +36,7 @@ function section(source, start, end) {
 
 test('S5b row 16 the MSI differs from e359ee6c only in its version and has only the two S5 intake rows', () => {
   const wxs = read('agent/installer/Product.wxs');
-  const version = '<?define AgentVersion = "1.29.2.0" ?>';
+  const version = '<?define AgentVersion = "1.30.0.0" ?>';
   assert.ok(wxs.includes(version));
   const baseline = wxs.replace(version, '<?define AgentVersion = "1.29.0.0" ?>');
   assert.equal(crypto.createHash('sha256').update(baseline).digest('hex'),

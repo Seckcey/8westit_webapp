@@ -47,6 +47,8 @@ namespace EightWest.Agent
         // forever. The literal below is only a fallback if assembly metadata is unavailable —
         // keep it in sync with the csproj <Version> when bumping.
         public static readonly string Version = ResolveRunningVersion();
+        private static readonly Lazy<System.Threading.Tasks.Task> LanInstallCleanup =
+            new Lazy<System.Threading.Tasks.Task>(() => System.Threading.Tasks.Task.Run(LanInstaller.StartupCleanup));
 
         private static string ResolveRunningVersion()
         {
@@ -57,7 +59,7 @@ namespace EightWest.Agent
                     return v.Major + "." + v.Minor + "." + (v.Build < 0 ? 0 : v.Build);
             }
             catch { /* fall through to the literal */ }
-            return "1.29.2";
+            return "1.30.0";
         }
 
         private readonly ManualResetEvent _stop = new ManualResetEvent(false);
@@ -189,6 +191,7 @@ namespace EightWest.Agent
             lock (_updateGate) updates = _state?.ActiveUpdateSession;
             updates?.Stop();
             try { SnmpCollector.Stop(); } catch { }
+            try { LanInstaller.Stop(); } catch { }
             try { _rt?.Stop(); } catch { }
             try { _thread?.Join(TimeSpan.FromSeconds(10)); }
             catch (Exception ex)
@@ -272,6 +275,9 @@ namespace EightWest.Agent
                     LanScanner.Init(_cfg.PortalUrl, () => _state.AuthToken);     // lan_scan jobs self-report
                     SnmpCollector.Init(_cfg.PortalUrl, () => _state.AuthToken); // lease-fenced SNMP cycles
                     LanDeployer.Init(_cfg.PortalUrl, () => _state.AuthToken);    // lan_deploy: msi_url host pin (token deliberately unused)
+                    LanInstaller.Init(_cfg.PortalUrl, () => _state.AuthToken);
+                    try { LanInstallCleanup.Value.GetAwaiter().GetResult(); }
+                    catch (Exception e) { Log.Warn("LAN install startup cleanup: " + e.GetType().Name + " " + e.HResult); }
                     Log.Info($"Agent {Version} starting.");
 
                     // Startup self-heal: if a prior update swapped the on-disk binary but the
@@ -1503,6 +1509,7 @@ namespace EightWest.Agent
         /// "lan_agent_install" says this build installs other computers only from the signed,
         /// unmodified MSI (LanDeployer); the portal sends lan_deploy jobs only to agents that
         /// advertise it, so builds that knew the byte-patched installer never receive one.
+        /// "lan_agent_install_v2" identifies the polling contract for per-target LAN install results.
         /// </summary>
         public static readonly string[] AdvertisedCapabilities =
         {
@@ -1521,6 +1528,7 @@ namespace EightWest.Agent
             "action_winget_install",
             "lan_scan",
             "lan_agent_install",
+            "lan_agent_install_v2",
             "snmp_collector",
             "snmp_interface_polling",
             "snmp_lldp_topology",
@@ -1927,6 +1935,22 @@ namespace EightWest.Agent
                         }
                     });
                     Log.Info($"lan_deploy job {id} started (background thread).");
+                    continue;
+                }
+
+                if (type == "lan_install")
+                {
+                    if (id != 0) _state.MarkJobSeen(id);
+                    int jobId = id;
+                    BackgroundWork.Start("LanInstallJob", () =>
+                    {
+                        JobResult result;
+                        JobRunner.ExecGate.Wait();
+                        try { result = LanInstaller.Run(payload, jobId); }
+                        catch { result = new JobResult { Success = false, ExitCode = -1, Output = "{\"v\":1,\"targets\":[]}" }; }
+                        finally { JobRunner.ExecGate.Release(); }
+                        CompletePolledJob(jobId, result, "lan_install");
+                    });
                     continue;
                 }
 

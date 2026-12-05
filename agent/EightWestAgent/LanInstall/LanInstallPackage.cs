@@ -15,6 +15,10 @@ namespace EightWest.Agent
         private const string Changed = "package_changed";
         private const string Untrusted = "package_untrusted";
         private const string DownloadFailed = "download_failed";
+        internal static void Remove(string msiPath) => throw new NotImplementedException();
+        internal static void CleanStaleCache(string cacheRoot) => throw new NotImplementedException();
+        internal static bool IsJobDirectoryName(string name) => throw new NotImplementedException();
+
         private static readonly HttpClient Client = new HttpClient(new HttpClientHandler
         {
             AllowAutoRedirect = false, AutomaticDecompression = DecompressionMethods.None, UseCookies = false,

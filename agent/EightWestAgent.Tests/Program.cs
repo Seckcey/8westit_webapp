@@ -315,6 +315,8 @@ namespace EightWest.Agent.Tests
                 }
                 if (args.Length == 2 && args[0] == "--lan-prompt-handles-child")
                     return LanDeployLowTests.PromptChild(args[1]);
+                if (args.Length == 2 && (args[0] == "--lan-install-product" || args[0] == "--lan-install-task-expiry"))
+                    return LanInstallProductEntry.Run(args[1], args[0] == "--lan-install-task-expiry");
                 if (args.Length == 1 && args[0] == "--replaced-service-image")
                     return UpdateRecoveryTests.ReplacedImageChild();
                 if (args.Length == 1 && args[0] == "--crash-selftest-run")
@@ -390,6 +392,7 @@ namespace EightWest.Agent.Tests
             {
                 LanDeployLowTests.Run(Assert);
                 LanInstallTests.Run(Assert);
+                LanInstallFlowTests.Run(Assert);
                 Console.WriteLine(SummaryLine(_passed, _failed, _skipped));
                 return _failed == 0 ? 0 : 1;
             }
@@ -1374,6 +1377,7 @@ namespace EightWest.Agent.Tests
             Func<string, string> withTargets = targets => dj("\"targets\":" + targets + "," + deployRest);
             LanDeployLowTests.Run(Assert);
             LanInstallTests.Run(Assert);
+            LanInstallFlowTests.Run(Assert);
             LanDeployer.DeployPayload pl; List<string> inv; string perr;
             Assert(!LanDeployer.TryParsePayload("not json", deployPortal, out pl, out inv, out perr) && perr.Length > 0,
                 "bad JSON is rejected with a clear error");
@@ -3132,12 +3136,13 @@ namespace EightWest.Agent.Tests
             if (discoveryV2Arguments[3] is SnmpCollector.Credential parsedDiscoveryV2Credential)
                 parsedDiscoveryV2Credential.Clear();
 
-            Assert(Worker.Version == "1.29.2", "the agent reports candidate version 1.29.2 (module fetcher)");
+            Assert(Worker.Version == "1.30.0", "the agent reports candidate version 1.30.0 (LAN install)");
 
             Console.WriteLine("== Phase 6 R3: advertised capability set (compile-time constant, version-pinned) ==");
             var caps = Worker.AdvertisedCapabilities;
-            Assert(caps.Length == 26, "exactly 26 capabilities advertised including the module fetcher");
+            Assert(caps.Length == 27, "exactly 27 capabilities advertised including LAN install v2");
             Assert(caps.Contains("lan_agent_install"), "the signed network install is advertised (portal lan_deploy requirement)");
+            Assert(caps.Contains("lan_agent_install_v2"), "the agent advertises per-target LAN install reporting");
             Assert(caps.Distinct().Count() == caps.Length, "no duplicate capability keys");
             Assert(caps.All(c => c == c.ToLowerInvariant() && c.Length > 0
                     && c.All(ch => char.IsLower(ch) || ch == '_' || char.IsDigit(ch))),

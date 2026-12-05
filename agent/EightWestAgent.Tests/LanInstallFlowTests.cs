@@ -1,0 +1,808 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Reflection;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Web.Script.Serialization;
+using System.Xml;
+
+namespace EightWest.Agent.Tests
+{
+    internal static class LanInstallFlowTests
+    {
+        private const string Portal = "https://portal.example.test";
+        private const string Sender = "192.0.2.201";
+        private const string Ip = "192.0.2.1";
+        private const string Mac = "02:00:00:00:00:01";
+        private const int Job = 47;
+        private static readonly string Digest = new string('a', 64);
+        private static readonly string Folder = "milepost-" + new string('b', 32);
+        private static readonly string Relative = @"Temp\" + Folder + @"\" + LanDeployStaging.PackageName;
+        private static readonly string LocalMsi = @"E:\System Root\" + Relative;
+        private static readonly string User = "fixture-" + Guid.NewGuid().ToString("N");
+        private static readonly string Password = "fixture-" + Guid.NewGuid().ToString("N");
+        private static readonly string Token = "k1-" + new string('a', 26);
+        private static readonly DateTime Epoch = new DateTime(2040, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+        private static bool Clean(string value) => value == null ||
+            (!value.Contains(User) && !value.Contains(Password) && !value.Contains(Token));
+        private static string Json(object value) => new JavaScriptSerializer().Serialize(value);
+        private static bool ArgumentRejected(Action action)
+        {
+            try { action(); return false; }
+            catch (ArgumentException e) { return Clean(e.Message); }
+        }
+
+        internal static void Run(Action<bool, string> check)
+        {
+            Console.WriteLine("== LAN install v2 flow ==");
+            void Case(string label, Func<bool> verify)
+            {
+                int leaked = 0;
+                var previous = Log.SinkForTests;
+                Log.SinkForTests = (level, message) => { if (!Clean(message)) Interlocked.Exchange(ref leaked, 1); };
+                try { check(verify() && Volatile.Read(ref leaked) == 0, label); }
+                catch (Exception e)
+                {
+                    check(false, label + " threw " + e.GetType().Name);
+                    if (!Clean(e.Message) || leaked != 0) check(false, label + " exposed a fixture secret");
+                }
+                finally { Log.SinkForTests = previous; }
+            }
+            Wire(Case);
+            Pure(Case);
+            Flow(Case);
+            Limits(Case);
+            Files(Case);
+        }
+
+        private static bool Row(TargetResult r, string state, string reason, int? exit, string detail, string cleanup)
+            => r != null && r.State == state && r.Reason == reason && r.MsiExit == exit &&
+                r.Detail == detail && r.Cleanup == cleanup;
+
+        private static void Wire(Action<string, Func<bool>> test)
+        {
+            var keys = new[] { "ip", "state", "reason_code", "msi_exit", "cleanup", "detail" };
+            var rows = Enumerable.Range(1, 32).Select(n => new TargetResult {
+                Ip = "192.0.2." + n, State = "failed", Reason = "task_create_failed",
+                MsiExit = null, Cleanup = "done", Detail = new string('x', 120)
+            }).ToList();
+            rows[0].State = "installed"; rows[0].Reason = null; rows[0].MsiExit = 3010; rows[0].Detail = "restart required";
+            test("one bounded final JSON object preserves every row, key and numeric type", () => {
+                var output = LanInstaller.BuildFinalOutput(rows);
+                var body = (Dictionary<string, object>)new JavaScriptSerializer().DeserializeObject(output);
+                var results = ((object[])body["targets"]).Cast<Dictionary<string, object>>().ToArray();
+                return new HashSet<string>(body.Keys).SetEquals(new[] { "v", "targets" }) && Equals(body["v"], 1)
+                    && Encoding.UTF8.GetByteCount(output) <= 60000 && !output.Contains("\n") && !output.Contains("\r")
+                    && results.Length == rows.Count && results.Select(r => r["ip"]).SequenceEqual(rows.Select(r => r.Ip))
+                    && results.All(r => new HashSet<string>(r.Keys).SetEquals(keys))
+                    && results[0]["reason_code"] == null && Equals(results[0]["msi_exit"], 3010)
+                    && results[0]["state"].Equals("installed") && results[0]["cleanup"].Equals("done")
+                    && results[0]["detail"].Equals("restart required") && results.Skip(1).All(r =>
+                        r["msi_exit"] == null && Equals(r["reason_code"], "task_create_failed"));
+            });
+            test("planted secrets are removed from final detail", () => {
+                var row = new TargetResult { Ip = Ip, State = "failed", Detail = string.Join(" ", User, Password, Token), Cleanup = "none" };
+                return Clean(LanInstaller.BuildFinalOutput(new List<TargetResult> { row }, User, Password, Token));
+            });
+            foreach (var row in rows.Take(2)) test("progress has all seven correctly typed fields for " + row.State, () => {
+                var b = LanInstallProgress.BuildBody(Job, row);
+                return new HashSet<string>(b.Keys).SetEquals(keys.Concat(new[] { "job_id" }))
+                    && Equals(b["job_id"], Job) && Equals(b["ip"], row.Ip) && Equals(b["state"], row.State)
+                    && Equals(b["reason_code"], row.Reason) && Equals(b["msi_exit"], row.MsiExit)
+                    && Equals(b["cleanup"], row.Cleanup) && b["detail"] is string d && d.Length <= 120 && d.All(c => c < 128)
+                    && Encoding.UTF8.GetByteCount(Json(b)) <= 8192;
+            });
+            foreach (var behavior in new[] { "accepted", "refused", "throw" }) test("progress transport " + behavior, () => {
+                int calls = 0;
+                new LanInstallProgress(b => {
+                    calls++;
+                    if (behavior == "throw") throw new IOException("Fixture transport error.");
+                    return behavior == "accepted";
+                }).Report(Job, rows[0]);
+                return calls == 1;
+            });
+            foreach (var reason in new[] { "package_untrusted", "package_changed", "package_revocation_offline", "download_failed" })
+                test("job-level result for " + reason, () => {
+                    using (var f = new Rig(3)) {
+                        bool download = reason == "download_failed";
+                        var failed = LanInstaller.AllFailed(f.Payload, reason);
+                        return failed.Select(r => r.Ip).SequenceEqual(f.Payload.Targets.Select(t => t.Ip)) && failed.All(r =>
+                            Row(r, "failed", download ? null : reason, null, download ? "download failed" : "", "none"));
+                    }
+                });
+            test("invalid claim returns the empty envelope without throwing", () => {
+                LanInstaller.Init(Portal, () => null);
+                var result = LanInstaller.Run("[", Job);
+                return !result.Success && result.Output == "{\"v\":1,\"targets\":[]}";
+            });
+            test("missing bearer fails before network access and returns all target rows", () => {
+                LanInstaller.Init(Portal, () => null);
+                var result = LanInstaller.Run(Claim(2), Job);
+                var output = (Dictionary<string, object>)new JavaScriptSerializer().DeserializeObject(result.Output);
+                var targets = ((object[])output["targets"]).Cast<Dictionary<string, object>>().ToArray();
+                return !result.Success && result.ExitCode == 1 && Clean(result.Output) && targets.Length == 2
+                    && targets.All(r => Equals(r["state"], "failed") && Equals(r["detail"], "download failed")
+                        && r["reason_code"] == null && r["msi_exit"] == null && Equals(r["cleanup"], "none"));
+            });
+            test("Run owns a finally that wipes the parsed credential arrays", () => {
+                var run = typeof(LanInstaller).GetMethod("Run", BindingFlags.Static | BindingFlags.NonPublic);
+                var clear = typeof(LanInstallPayload).GetMethod("Clear", BindingFlags.Instance | BindingFlags.NonPublic);
+                var body = run.GetMethodBody();
+                var il = body.GetILAsByteArray();
+                bool finallyClears = body.ExceptionHandlingClauses.Cast<ExceptionHandlingClause>().Any(c =>
+                    c.Flags == ExceptionHandlingClauseOptions.Finally &&
+                    Enumerable.Range(c.HandlerOffset, Math.Max(0, c.HandlerLength - 4)).Any(i =>
+                        (il[i] == 0x28 || il[i] == 0x6f) && BitConverter.ToInt32(il, i + 1) == clear.MetadataToken));
+                using (var f = new Rig()) {
+                    var arrays = new[] { f.Payload.CredUser, f.Payload.CredPass, f.Payload.EnrollToken };
+                    f.Payload.Clear();
+                    return finallyClears && arrays.All(a => a.Length > 0 && a.All(c => c == '\0'));
+                }
+            });
+        }
+
+        private static string Claim(int count, string mode = "stored", string first = Ip, string mac = null,
+            string name = null, string account = null)
+        {
+            var claim = new Dictionary<string, object> {
+                ["targets"] = Enumerable.Range(1, count).Select(n => new {
+                    ip = n == 1 ? first : "192.0.2." + n, mac, name
+                }).ToArray(),
+                ["package"] = new { catalog_sha256 = Digest, sha256 = Digest, bytes = 8, version = Worker.Version },
+                ["account"] = new { mode }, ["enroll_token"] = Token
+            };
+            if (mode != "machine") { claim["cred_user"] = account ?? User; claim["cred_pass"] = Password; }
+            return Json(claim);
+        }
+
+        // All target operations below are observations in memory. Only test-owned barriers can block.
+        private sealed class Rig : IRemoteStarter, IShareIo, IProgressSink, IDisposable
+        {
+            internal readonly LanInstallPayload Payload;
+            internal readonly LanInstallDeps Deps;
+            internal readonly CancellationTokenSource Stop = new CancellationTokenSource();
+            internal readonly ManualResetEventSlim Release = new ManualResetEventSlim();
+            internal readonly ConcurrentQueue<(string Step, string Address)> Events = new ConcurrentQueue<(string, string)>();
+            internal readonly ConcurrentQueue<TargetResult> Posts = new ConcurrentQueue<TargetResult>();
+            internal readonly ConcurrentQueue<TimeSpan> TargetWaits = new ConcurrentQueue<TimeSpan>();
+            internal readonly ConcurrentQueue<(string Id, bool Stop)> Removes = new ConcurrentQueue<(string, bool)>();
+            internal readonly ConcurrentQueue<Thread> Workers = new ConcurrentQueue<Thread>();
+            internal Action<string, string> OnStep;
+            internal Action OnCoordinatorWait;
+            internal Action AfterFolderCreated;
+            internal Func<int, (StartState State, int Result)> ReadTask = n => (StartState.Finished, 0);
+            internal bool RemoveOk = true, CleanupOk = true, ThrowOnPost;
+            internal string Root = @"E:\System Root";
+            private int _coordinator, _badObservation, _starts;
+            private long _ticks;
+            internal DateTime Now => Epoch.AddTicks(Interlocked.Read(ref _ticks));
+            internal void Advance(TimeSpan by) => Interlocked.Add(ref _ticks, by.Ticks);
+            internal int Count(string step) => Events.Count(e => e.Step == step);
+
+            internal Rig(int count = 1, string mode = "stored", string first = Ip, string mac = null,
+                string name = null, string account = null)
+            {
+                if (!LanInstallPayload.TryParse(Claim(count, mode, first, mac, name, account), Portal, out var p, out _))
+                    throw new InvalidDataException("Invalid test claim.");
+                Payload = p;
+                p.JobId = Job;
+                Deps = new LanInstallDeps {
+                    Starter = this, Share = this, Sink = this, UtcNow = () => Now, Wait = Wait,
+                    SenderAddresses = () => new[] { Sender }, PortalUrl = Portal,
+                    Arp = ip => { Step("arp", ip); return new byte[] { 2, 0, 0, 0, 0, 1 }; },
+                    Resolve = host => { Step("resolve", host); return new[] { IPAddress.Parse(first) }; },
+                    Smb445Open = ip => { Step("445", ip); return true; }
+                };
+            }
+
+            private bool Wait(TimeSpan interval, CancellationToken stop)
+            {
+                if (stop.IsCancellationRequested) return false;
+                if (Thread.CurrentThread.ManagedThreadId == _coordinator) OnCoordinatorWait?.Invoke();
+                else { TargetWaits.Enqueue(interval); Advance(interval); }
+                Thread.Yield();
+                return !stop.IsCancellationRequested;
+            }
+
+            internal void Step(string step, string address)
+            {
+                Events.Enqueue((step, address));
+                OnStep?.Invoke(step, address);
+            }
+
+            private void Observe(bool valid)
+            {
+                if (!valid) Interlocked.Exchange(ref _badObservation, 1);
+            }
+
+            private void Credentials(char[] user, char[] pass)
+            {
+                Observe(Payload.AccountMode == "machine" ? user == null && pass == null :
+                    user != null && pass != null && user.SequenceEqual(Payload.CredUser) && pass.SequenceEqual(Payload.CredPass));
+                var t = Thread.CurrentThread;
+                Observe(t.IsBackground && !t.IsThreadPoolThread && t.GetApartmentState() == ApartmentState.MTA &&
+                    Regex.IsMatch(t.Name ?? "", @"\ALanInstallTarget-[0-9]+\z"));
+                Workers.Enqueue(t);
+            }
+
+            public ShareSession Open(string address, char[] user, char[] pass)
+            {
+                Credentials(user, pass);
+                Step("open", address);
+                return new Share(this, address);
+            }
+
+            public RemoteSession Connect(string address, char[] user, char[] pass)
+            {
+                Credentials(user, pass);
+                Step("connect", address);
+                return new Session(this, address);
+            }
+
+            private sealed class Share : ShareSession
+            {
+                private readonly Rig _f;
+                private readonly string _address;
+                private StagedInstaller _owned;
+                internal Share(Rig f, string address) { _f = f; _address = address; }
+                internal override string AdminShareLocalPath() { _f.Step("path", _address); return _f.Root; }
+                internal override StagedInstaller Stage(string sourcePath, string sha256, long bytes, Func<bool> giveUp)
+                {
+                    _f.Observe(sourcePath == "fixture.msi" && sha256 == Digest && bytes == 8 && !giveUp());
+                    _f.Step("stage", _address);
+                    _owned = new StagedInstaller { DirectoryCreated = true, MarkerCreated = true, MsiCreated = true,
+                        RelativePath = Relative, UncDirectory = @"\\" + _address + @"\admin$\Temp\" + Folder,
+                        UncMsi = @"\\" + _address + @"\admin$\" + Relative };
+                    try { _f.AfterFolderCreated?.Invoke(); }
+                    catch { Cleanup(_owned); throw; }
+                    return _owned;
+                }
+                internal override bool Cleanup(StagedInstaller staged)
+                {
+                    _f.Observe(staged == _owned && staged != null);
+                    _f.Step("cleanup", _address);
+                    return _f.CleanupOk;
+                }
+                public override void Dispose() { _f.Step("share dispose", _address); }
+            }
+
+            private sealed class Session : RemoteSession
+            {
+                private readonly Rig _f;
+                private readonly string _address;
+                private readonly Thread _owner = Thread.CurrentThread;
+                private int _polls;
+                internal Session(Rig f, string address) { _f = f; _address = address; }
+                private void Step(string step) { _f.Observe(_owner == Thread.CurrentThread); _f.Step(step, _address); }
+                internal override string StartInstall(string msiexecPath, string arguments, DateTime endUtc)
+                {
+                    // Other targets may advance the shared virtual clock between construction and this observation.
+                    var latestExpiry = _f.Now.AddHours(2);
+                    _f.Observe(msiexecPath == _f.Root + @"\System32\msiexec.exe" &&
+                        arguments == "/i \"" + LocalMsi + "\" /qn /norestart ENROLLTOKEN=" + Token + " PORTAL=" + Portal &&
+                        (_f.Payload.Targets.Count == 1 ? endUtc == latestExpiry : endUtc >= Epoch.AddHours(2) && endUtc <= latestExpiry));
+                    Step("start");
+                    return "fixture-" + Interlocked.Increment(ref _f._starts);
+                }
+                internal override StartState Poll(string taskId, out int taskResult)
+                {
+                    Step("poll");
+                    var value = _f.ReadTask(++_polls);
+                    taskResult = value.Result;
+                    return value.State;
+                }
+                internal override bool Remove(string taskId, bool stopFirst)
+                {
+                    Step("remove"); _f.Removes.Enqueue((taskId, stopFirst)); return _f.RemoveOk;
+                }
+                public override void Dispose() => Step("scheduler dispose");
+            }
+
+            public void Report(int jobId, TargetResult r)
+            {
+                Observe(jobId == Job);
+                bool safe = Clean(r.Ip) && Clean(r.State) && Clean(r.Reason) && Clean(r.Cleanup) && Clean(r.Detail);
+                Observe(safe);
+                if (!safe) return;
+                Posts.Enqueue(new TargetResult { Ip = r.Ip, State = r.State, Reason = r.Reason,
+                    Cleanup = r.Cleanup, MsiExit = r.MsiExit, Detail = r.Detail });
+                Step("post " + r.State, r.Ip);
+                if (ThrowOnPost) throw new IOException("Fixture sink error.");
+            }
+
+            internal List<TargetResult> Execute()
+            {
+                List<TargetResult> results = null;
+                Exception failure = null;
+                var runner = new Thread(() => {
+                    _coordinator = Thread.CurrentThread.ManagedThreadId;
+                    try { results = LanInstaller.RunTargets(Payload, "fixture.msi", Deps, Stop.Token); }
+                    catch (Exception e) { failure = e; }
+                }) { IsBackground = true };
+                runner.SetApartmentState(ApartmentState.MTA);
+                runner.Start();
+                // A wall-clock watchdog detects a deadlocked implementation. Simulated waits advance only Now.
+                if (!runner.Join(TimeSpan.FromSeconds(5)))
+                {
+                    Stop.Cancel(); Release.Set();
+                    throw new TimeoutException("Flow did not return.");
+                }
+                if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+                if (Volatile.Read(ref _badObservation) != 0 || results == null ||
+                    !results.Select(r => r.Ip).SequenceEqual(Payload.Targets.Select(t => t.Ip)) ||
+                    results.Any(r => !Clean(r.Detail) || !Clean(r.Reason) || !Clean(r.State) || !Clean(r.Cleanup)) ||
+                    Posts.Any(r => !Payload.Targets.Any(t => t.Ip == r.Ip)) ||
+                    !Clean(LanInstaller.BuildFinalOutput(results, User, Password, Token)))
+                    throw new InvalidDataException("Invalid flow observation.");
+                var states = new[] { "queued", "checking", "copying", "starting", "installing", "installed", "failed", "skipped" };
+                foreach (var result in results)
+                {
+                    var posts = Posts.Where(r => r.Ip == result.Ip).ToArray();
+                    var order = posts.Select(r => Array.IndexOf(states, r.State)).ToArray();
+                    if (order.Any(i => i < 0) || !order.SequenceEqual(order.Distinct().OrderBy(i => i))
+                        || posts.Count(r => Array.IndexOf(states, r.State) >= 5) != 1 ||
+                        !Row(posts.Last(), result.State, result.Reason, result.MsiExit, result.Detail, result.Cleanup)
+                        || posts.Any(r => !Clean(Json(LanInstallProgress.BuildBody(Job, r)))))
+                        throw new InvalidDataException("Invalid progress sequence.");
+                }
+                return results;
+            }
+
+            public void Dispose()
+            {
+                Release.Set();
+                foreach (var worker in Workers.Distinct()) worker.Join(TimeSpan.FromSeconds(1));
+                Payload.Clear();
+                Stop.Dispose();
+                Release.Dispose();
+            }
+        }
+
+        private static void Flow(Action<string, Func<bool>> test)
+        {
+            foreach (string mode in new[] { "machine", "stored", "once" }) test("complete ordered flow with " + mode + " account", () => {
+                using (var f = new Rig(mode: mode, mac: Mac, name: "desk.example.test")) {
+                    f.ReadTask = n => n == 1 ? (StartState.Running, 0) : (StartState.Finished, 0);
+                    var result = f.Execute().Single();
+                    string[] order = { "arp", "post checking", "445", "resolve", "open", "path", "connect", "post copying", "stage",
+                        "post starting", "start", "poll", "post installing", "poll", "remove", "cleanup",
+                        "scheduler dispose", "share dispose", "post installed" };
+                    return Row(result, "installed", null, 0, "", "done") && f.Events.Select(e => e.Step).SequenceEqual(order)
+                        && f.Events.Where(e => e.Step == "open" || e.Step == "connect").All(e => e.Address == "desk.example.test")
+                        && f.TargetWaits.Contains(TimeSpan.FromSeconds(5));
+                }
+            });
+            foreach (bool offSubnet in new[] { false, true }) test(offSubnet ? "off-subnet skips before ARP" : "changed MAC skips before TCP or DNS", () => {
+                using (var f = new Rig(first: offSubnet ? "198.51.100.1" : Ip, mac: "02:00:00:00:00:02", name: "desk")) {
+                    var result = f.Execute().Single();
+                    return Row(result, "skipped", offSubnet ? "outside_subnet" : "mac_changed", null, "", "none")
+                        && f.Count("arp") == (offSubnet ? 0 : 1) && f.Count("445") + f.Count("resolve") + f.Count("open") + f.Count("connect") == 0;
+                }
+            });
+            test("closed SMB port has a numeric error and stops before lookup or login", () => {
+                using (var f = new Rig(name: "desk")) {
+                    f.Deps.Smb445Open = addr => { f.Step("445", addr); return false; };
+                    var r = f.Execute().Single();
+                    return Regex.IsMatch(r.Detail, @"\Asmb win32 [0-9]+\z") && Row(r, "failed", "smb_unreachable", null, r.Detail, "none")
+                        && f.Count("arp") + f.Count("resolve") + f.Count("open") + f.Count("stage") == 0;
+                }
+            });
+            void Fault(string label, string at, string reason, string detail, Exception error, bool staged = false,
+                string mode = "stored", string account = null)
+            {
+                test(label, () => {
+                    using (var f = new Rig(mode: mode, account: account)) {
+                        f.OnStep = (step, addr) => { if (step == at) throw error; };
+                        return Row(f.Execute().Single(), "failed", reason, null, detail, staged ? "done" : "none")
+                            && f.Count("cleanup") == (staged ? 1 : 0) && (at == "stage" || staged || f.Count("stage") == 0);
+                    }
+                });
+            }
+            foreach (int code in new[] { 86, 1326, 1331, 1907, 1909, 2202, 53, 67, 64, 1219 }) {
+                bool rejected = new[] { 86, 1326, 1331, 1907, 1909, 2202 }.Contains(code);
+                string reason = rejected ? "auth_failed" : "smb_unreachable", detail = "smb win32 " + code;
+                Fault("share refused with " + code, "open", reason, detail, new ShareException(reason, detail, code, rejected));
+            }
+            foreach (int code in new[] { 5, 1327 }) foreach (string form in new[] { "local", "domain", "machine" }) {
+                string reason = form == "local" ? "auth_local_account_filtered" : "auth_failed", detail = "smb win32 " + code;
+                Fault("per-device access refusal " + code + " for " + form, "open", reason, detail, new ShareException(reason, detail, code),
+                    mode: form == "machine" ? "machine" : "once", account: form == "domain" ? @"LAB\" + User : User);
+            }
+            Fault("admin share path lookup refused", "path", "copy_failed", "share path win32 53",
+                new ShareException("copy_failed", "share path win32 53", 53));
+            test("invalid admin share path is rejected before scheduler connect", () => {
+                using (var f = new Rig()) {
+                    f.Root = @"..\Windows";
+                    var r = f.Execute().Single();
+                    return Regex.IsMatch(r.Detail, @"\Ashare path win32 [0-9]+\z") &&
+                        Row(r, "failed", "copy_failed", null, r.Detail, "none") && f.Count("connect") + f.Count("stage") == 0;
+                }
+            });
+            foreach (var row in new[] { ("connect", "connect", 0x800706BAu, "task_service_blocked"),
+                ("connect", "connect", 0x8007052Eu, "auth_failed"), ("start", "register", 0x80070005u, "task_create_failed"),
+                ("start", "run", 0x80070005u, "task_create_failed"), ("start", "register", 0x800706BAu, "task_service_blocked"),
+                ("start", "run", 0x800706BAu, "task_service_blocked") }) {
+                string detail = "sched " + row.Item2 + " hr 0x" + row.Item3.ToString("X8");
+                Fault("scheduler " + row.Item2 + " refusal " + row.Item3.ToString("X8"), row.Item1, row.Item4, detail,
+                    new RemoteStartException(row.Item4, detail, unchecked((int)row.Item3)), row.Item1 == "start");
+            }
+            foreach (string detail in new[] { "stage win32 5", "stage policy" })
+                Fault(detail, "stage", "copy_failed", detail, new ShareException("copy_failed", detail, 5));
+            test("staged hash mismatch never starts a task", () => {
+                using (var f = new Rig()) {
+                    f.AfterFolderCreated = () => { throw new ShareException("copy_failed", "staged hash mismatch", 0); };
+                    var r = f.Execute().Single();
+                    return Row(r, "failed", "copy_failed", null, "staged hash mismatch", "done")
+                        && f.Count("start") == 0 && f.Count("cleanup") == 1;
+                }
+            });
+            Fault("security read-back refused", "start", "task_create_failed", "task acl",
+                new RemoteStartException("task_create_failed", "task acl", 0), true);
+            test("argument refusal cleans the staged package", () => {
+                using (var f = new Rig()) {
+                    f.Deps.PortalUrl = Portal + "/%41";
+                    return Row(f.Execute().Single(), "failed", "task_create_failed", null, "arguments", "done")
+                        && f.Count("start") == 0 && f.Count("cleanup") == 1;
+                }
+            });
+            foreach (int code in new[] { 0, 3010, 1, 1603, 1619, 65535, 65536, -2147024894, 0x41306 }) {
+                bool valid = code >= 0 && code <= 65535, ok = code == 0 || code == 3010;
+                string reason = !valid ? "task_create_failed" : ok ? null : "msi_exit";
+                string detail = !valid ? "task result 0x" + unchecked((uint)code).ToString("X8") : code == 3010 ? "restart required" : "";
+                int? exit = valid ? (int?)code : null;
+                test("finished task result " + code, () => {
+                    using (var f = new Rig()) {
+                        f.ReadTask = n => (StartState.Finished, code);
+                        return Row(f.Execute().Single(), ok ? "installed" : "failed", reason, exit, detail, "done");
+                    }
+                });
+                test("pure result template " + code, () => {
+                    var r = LanInstaller.ClassifyTaskResult(code, false);
+                    return r.State == (ok ? "installed" : "failed") && r.Reason == reason && r.Detail == detail && r.MsiExit == exit;
+                });
+            }
+            foreach (int retryResult in new[] { 0, 1618 }) test("one retry for busy MSI, second exit " + retryResult, () => {
+                using (var f = new Rig()) {
+                    f.ReadTask = n => (StartState.Finished, n == 1 ? 1618 : retryResult);
+                    bool ok = retryResult == 0;
+                    return Row(f.Execute().Single(), ok ? "installed" : "failed", ok ? null : "msi_busy", retryResult, "", "done")
+                        && f.Count("start") == 2 && f.Removes.Select(r => r.Id).SequenceEqual(new[] { "fixture-1", "fixture-2" })
+                        && f.Events.Select(e => e.Step).Where(s => s == "start" || s == "remove")
+                            .SequenceEqual(new[] { "start", "remove", "start", "remove" })
+                        && f.TargetWaits.Count(t => t == TimeSpan.FromSeconds(60)) == 1;
+                }
+            });
+            test("pure busy result after retry", () => {
+                var r = LanInstaller.ClassifyTaskResult(1618, true);
+                return r.State == "failed" && r.Reason == "msi_busy" && r.MsiExit == 1618 && r.Detail == "";
+            });
+            foreach (int errors in new[] { 2, 3 }) test(errors + " consecutive poll failures", () => {
+                using (var f = new Rig()) {
+                    const string detail = "sched query hr 0x800706BA";
+                    f.ReadTask = n => n <= errors ? throw new RemoteStartException("task_service_blocked", detail, unchecked((int)0x800706BA)) :
+                        (StartState.Finished, 0);
+                    var r = f.Execute().Single();
+                    return f.Count("poll") == 3 && (errors == 3 ? Row(r, "failed", "task_service_blocked", null, detail, "done") :
+                        Row(r, "installed", null, 0, "", "done"));
+                }
+            });
+            test("disappeared task has no process exit", () => {
+                using (var f = new Rig()) { f.ReadTask = n => (StartState.Missing, 0); return Row(f.Execute().Single(), "failed", null, null, "task missing", "done"); }
+            });
+            test("a successful poll resets the consecutive error count", () => {
+                using (var f = new Rig()) {
+                    f.ReadTask = n => n == 3 ? (StartState.Running, 0) : n == 6 ? (StartState.Finished, 0)
+                        : throw new RemoteStartException("task_service_blocked", "sched query hr 0x800706BA", unchecked((int)0x800706BA));
+                    return Row(f.Execute().Single(), "installed", null, 0, "", "done") && f.Count("poll") == 6;
+                }
+            });
+            foreach (bool folderFails in new[] { false, true }) test("unconfirmed " + (folderFails ? "folder" : "task") + " cleanup reports left", () => {
+                using (var f = new Rig()) {
+                    f.RemoveOk = folderFails; f.CleanupOk = !folderFails;
+                    return Row(f.Execute().Single(), "installed", null, 0, "", "left") && f.Count("cleanup") == (folderFails ? 5 : 1)
+                        && (!folderFails || f.TargetWaits.Count(t => t == TimeSpan.FromSeconds(2)) == 4);
+                }
+            });
+            test("a throwing progress sink cannot change the install outcome", () => {
+                using (var f = new Rig()) { f.ThrowOnPost = true; return Row(f.Execute().Single(), "installed", null, 0, "", "done"); }
+            });
+        }
+
+        private static void Limits(Action<string, Func<bool>> test)
+        {
+            test("one rejected login retires the credential for six targets", () => {
+                using (var f = new Rig(6)) {
+                    f.OnStep = (s, a) => { if (s == "open") throw new ShareException("auth_failed", "smb win32 1326", 1326, true); };
+                    var rows = f.Execute();
+                    return f.Count("open") == 1 && f.Count("stage") == 0 &&
+                        rows.Count(r => Row(r, "failed", "auth_failed", null, "smb win32 1326", "none")) == 1 &&
+                        rows.Count(r => Row(r, "failed", "auth_failed", null, "credential rejected earlier", "none")) == 5;
+                }
+            });
+            test("a scheduler logon rejection retires the credential before subsequent logins", () => {
+                using (var f = new Rig(6))
+                using (var retired = new ManualResetEventSlim()) {
+                    f.OnStep = (step, addr) => {
+                        if (step == "445" && addr != Ip && !retired.Wait(TimeSpan.FromSeconds(2))) throw new TimeoutException();
+                        if (step == "connect") throw new RemoteStartException("auth_failed", "sched connect hr 0x8007052E", unchecked((int)0x8007052E));
+                        if (step == "post failed" && addr == Ip) retired.Set();
+                    };
+                    var rows = f.Execute();
+                    return f.Count("open") == 1 && f.Count("connect") == 1 && f.Count("stage") == 0 &&
+                        Row(rows[0], "failed", "auth_failed", null, "sched connect hr 0x8007052E", "none") &&
+                        rows.Skip(1).All(r => Row(r, "failed", "auth_failed", null, "credential rejected earlier", "none"));
+                }
+            });
+            test("one access denial leaves other targets eligible", () => {
+                using (var f = new Rig(6)) {
+                    f.OnStep = (s, a) => { if (s == "open" && a == Ip) throw new ShareException("auth_local_account_filtered", "smb win32 5", 5); };
+                    var rows = f.Execute();
+                    return Row(rows[0], "failed", "auth_local_account_filtered", null, "smb win32 5", "none")
+                        && rows.Skip(1).All(r => Row(r, "installed", null, 0, "", "done")) && f.Count("open") == 6;
+                }
+            });
+            test("one login canary precedes concurrent authentication", () => {
+                using (var f = new Rig(6))
+                using (var firstProbes = new CountdownEvent(3))
+                using (var laterLogins = new CountdownEvent(3)) {
+                    int probes = 0, opens = 0, passed = 0, earlyOverlap = 0, later = 0;
+                    f.OnStep = (step, addr) => {
+                        if (step == "445" && Interlocked.Increment(ref probes) <= 3) firstProbes.Signal();
+                        if (step != "open") return;
+                        if (Interlocked.Increment(ref opens) == 1) {
+                            if (!firstProbes.Wait(TimeSpan.FromSeconds(2))) throw new TimeoutException();
+                            Volatile.Write(ref passed, 1);
+                        } else {
+                            if (Volatile.Read(ref passed) == 0) Interlocked.Increment(ref earlyOverlap);
+                            if (Interlocked.Increment(ref later) <= 3) laterLogins.Signal();
+                            if (!laterLogins.Wait(TimeSpan.FromSeconds(2))) throw new TimeoutException();
+                        }
+                    };
+                    return f.Execute().All(r => r.State == "installed") && earlyOverlap == 0 && opens == 6 && laterLogins.IsSet;
+                }
+            });
+            test("eight targets finish on three dedicated threads and retain claim order", () => {
+                using (var f = new Rig(8))
+                using (var anotherFinished = new ManualResetEventSlim())
+                using (var three = new CountdownEvent(3)) {
+                    int active = 0, peak = 0, staged = 0;
+                    object gate = new object();
+                    f.OnStep = (step, a) => {
+                        if (step == "stage") {
+                            lock (gate) { peak = Math.Max(peak, ++active); }
+                            if (Interlocked.Increment(ref staged) <= 3) three.Signal();
+                            if (!three.Wait(TimeSpan.FromSeconds(2))) throw new TimeoutException();
+                        }
+                        if (step == "poll" && a == Ip && !anotherFinished.Wait(TimeSpan.FromSeconds(2))) throw new TimeoutException();
+                        if (step == "post installed" && a != Ip) anotherFinished.Set();
+                        if (step == "share dispose") lock (gate) { active--; }
+                    };
+                    return f.Execute().All(r => Row(r, "installed", null, 0, "", "done")) && staged == 8 && peak == 3
+                        && f.Workers.Distinct().Count() == 3 && active == 0
+                        && f.Posts.First(r => r.State == "installed").Ip != Ip;
+                }
+            });
+            foreach (bool pending in new[] { true, false }) test(pending ? "start confirmation expires at 120 seconds" : "running task expires at 15 minutes", () => {
+                using (var f = new Rig()) {
+                    f.ReadTask = n => (pending ? StartState.Pending : StartState.Running, 0);
+                    var r = f.Execute().Single();
+                    return Row(r, "failed", pending ? "task_create_failed" : "timeout", null, pending ? "task not started" : "", "done")
+                        && f.Removes.Count == 1 && f.Removes.Single().Stop && f.Now == Epoch + (pending ? TimeSpan.FromSeconds(120) : TimeSpan.FromMinutes(15));
+                }
+            });
+            test("start cutoff skips every unstarted target without a probe", () => {
+                using (var f = new Rig(4, mac: Mac, name: "desk")) {
+                    int reads = 0;
+                    f.Deps.UtcNow = () => Interlocked.Increment(ref reads) == 1 ? Epoch : Epoch.AddMinutes(80);
+                    return f.Execute().All(r => Row(r, "skipped", "budget", null, "", "none"))
+                        && !f.Events.Any(e => !e.Step.StartsWith("post ", StringComparison.Ordinal));
+                }
+            });
+            test("hard deadline finalises a blocked in-flight target at 88 minutes", () => {
+                using (var f = new Rig())
+                using (var polling = new ManualResetEventSlim()) {
+                    int reads = 0, reached = 0;
+                    f.Advance(TimeSpan.FromMinutes(79));
+                    f.Deps.UtcNow = () => Interlocked.Increment(ref reads) == 1 ? Epoch : f.Now;
+                    f.OnStep = (s, a) => { if (s == "poll") { polling.Set(); f.Release.Wait(); } };
+                    f.OnCoordinatorWait = () => { if (polling.IsSet && Interlocked.Exchange(ref reached, 1) == 0) f.Advance(Epoch.AddMinutes(88) - f.Now); };
+                    var r = f.Execute().Single();
+                    return Row(r, "failed", "budget", null, "in flight", "left") && f.Now == Epoch.AddMinutes(88);
+                }
+            });
+            test("stop returns within grace with staged and unstaged workers still blocked", () => {
+                using (var f = new Rig(2))
+                using (var polling = new ManualResetEventSlim())
+                using (var checking = new ManualResetEventSlim()) {
+                    DateTime stopped = Epoch;
+                    f.OnStep = (step, addr) => {
+                        if (step == "poll") { polling.Set(); f.Release.Wait(); }
+                        if (step == "445" && addr != Ip) { f.Workers.Enqueue(Thread.CurrentThread); checking.Set(); f.Release.Wait(); }
+                    };
+                    f.OnCoordinatorWait = () => {
+                        if (polling.IsSet && checking.IsSet && !f.Stop.IsCancellationRequested) { stopped = f.Now; f.Stop.Cancel(); }
+                    };
+                    var rows = f.Execute();
+                    var elapsed = f.Now - stopped;
+                    int posted = f.Posts.Count;
+                    f.Release.Set();
+                    bool exited = f.Workers.Distinct().All(t => t.Join(TimeSpan.FromSeconds(1)));
+                    return exited && f.Stop.IsCancellationRequested && elapsed <= TimeSpan.FromSeconds(5)
+                        && Row(rows[0], "failed", null, null, "sender stopped", "left")
+                        && Row(rows[1], "failed", null, null, "sender stopped", "none")
+                        && f.Count("remove") + f.Count("cleanup") == 0 && f.Count("open") == 1 && f.Posts.Count == posted;
+                }
+            });
+            foreach (bool created in new[] { false, true }) test("stop during a blocked Stage, directory created=" + created, () => {
+                using (var f = new Rig())
+                using (var blocked = new ManualResetEventSlim()) {
+                    void Block() { blocked.Set(); f.Release.Wait(); }
+                    if (created) f.AfterFolderCreated = Block;
+                    else f.OnStep = (step, a) => { if (step == "stage") Block(); };
+                    f.OnCoordinatorWait = () => { if (blocked.IsSet && !f.Stop.IsCancellationRequested) f.Stop.Cancel(); };
+                    var row = f.Execute().Single();
+                    f.Release.Set();
+                    bool exited = f.Workers.Distinct().All(t => t.Join(TimeSpan.FromSeconds(1)));
+                    return exited && Row(row, "failed", null, null, "sender stopped", created ? "left" : "none")
+                        && f.Count("start") + f.Count("remove") + f.Count("cleanup") == 0;
+                }
+            });
+        }
+
+        private static void Files(Action<string, Func<bool>> test)
+        {
+            bool InScratch(Func<string, bool> verify)
+            {
+                string root = Path.Combine(Path.GetTempPath(), "milepost-flow-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(root);
+                try { return verify(root); }
+                finally { Directory.Delete(root, true); }
+            }
+            string NewCache(string root, string name)
+            {
+                string dir = Directory.CreateDirectory(Path.Combine(root, name)).FullName;
+                File.WriteAllBytes(Path.Combine(dir, "download.msi"), new byte[] { 1, 2 });
+                return dir;
+            }
+            string Owned() => "lan-install-47-" + Guid.NewGuid().ToString("N");
+            test("Remove deletes only the cached MSI and its containing job folder", () => InScratch(root => {
+                var dir = NewCache(root, Owned());
+                var other = NewCache(root, Owned());
+                LanInstallPackage.Remove(Path.Combine(dir, "download.msi"));
+                return !Directory.Exists(dir) && File.Exists(Path.Combine(other, "download.msi"));
+            }));
+            test("startup cache sweep preserves unexpected files, unrelated folders and junction targets", () => InScratch(root => {
+                string cache = Directory.CreateDirectory(Path.Combine(root, "cache")).FullName;
+                var owned = NewCache(cache, Owned());
+                var extra = NewCache(cache, Owned());
+                var other = NewCache(cache, "unrelated");
+                var external = NewCache(root, "outside-cache");
+                var link = Path.Combine(cache, Owned());
+                var links = new List<string>();
+                File.WriteAllBytes(Path.Combine(extra, "foreign"), new byte[] { 3 });
+                try {
+                    LanDeployLowTests.Junction(link, external, links);
+                    LanInstallPackage.CleanStaleCache(cache);
+                    return !Directory.Exists(owned) && File.Exists(Path.Combine(extra, "foreign")) && Directory.Exists(link)
+                        && File.Exists(Path.Combine(external, "download.msi")) && File.Exists(Path.Combine(other, "download.msi"));
+                }
+                finally { foreach (var junction in links) if (Directory.Exists(junction)) Directory.Delete(junction, false); }
+            }));
+            test("staging sweep preserves a freshly marked local folder", () => InScratch(root => {
+                var dir = Directory.CreateDirectory(Path.Combine(root, "milepost-" + Guid.NewGuid().ToString("N"))).FullName;
+                var now = DateTime.UtcNow;
+                LanDeployStaging.MarkCreated(root, dir, true, now);
+                return LanInstallStaging.CleanStaleLocal(root, now) == 0 && File.Exists(Path.Combine(dir, LanDeployStaging.MarkerName));
+            }));
+        }
+
+        private static void Pure(Action<string, Func<bool>> test)
+        {
+            foreach (string url in new[] { Portal, Portal + ":8443", Portal + ":8443/first/sub-path_2" })
+                test("accepted install arguments retain exact quoting and the configured portal", () =>
+                    RemoteTaskStarter.BuildArguments(LocalMsi, Token, url) ==
+                    "/i \"" + LocalMsi + "\" /qn /norestart ENROLLTOKEN=" + Token + " PORTAL=" + url);
+            foreach (string path in new[] { LocalMsi.Replace(" Root", "\"Root"), LocalMsi.Replace(" Root", "%Root"),
+                LocalMsi.Replace(" Root", "$(x)"), LocalMsi.Replace(" Root", "&Root"), LocalMsi.Replace(" Root", ";Root"),
+                LocalMsi.Replace(" Root", "\nRoot"), Relative, @"\\host\share\" + Relative,
+                LocalMsi.Replace(".msi", ".exe"), LocalMsi.Replace(" Root", "."), LocalMsi.Replace(" Root", " "),
+                LocalMsi.Replace("System Root", ".."), LocalMsi.Replace("System Root", new string('a', 65)) })
+                test("unsafe MSI path is refused", () => ArgumentRejected(() => RemoteTaskStarter.BuildArguments(path, Token, Portal)));
+            foreach (string token in new[] { " " + Token, Token + "\"", Token.ToUpperInvariant(), "invalid", "", null })
+                test("unsafe or noncanonical enrollment token is refused", () => ArgumentRejected(() => RemoteTaskStarter.BuildArguments(LocalMsi, token, Portal)));
+            foreach (string url in new[] { "http://portal.example.test", Portal + "?q=x", Portal + "/a b", Portal + "/%41",
+                Portal + "/$x", Portal + "/a&b", Portal + "/a;b", Portal + "/x\"", Portal + "/\n", Portal + "#x" })
+                test("unsafe portal URL is refused", () => ArgumentRejected(() => RemoteTaskStarter.BuildArguments(LocalMsi, Token, url)));
+            test("task XML round-trips escaped text and has exactly one explicit action and one expiry trigger", () => {
+                var doc = new XmlDocument { XmlResolver = null };
+                const string command = @"E:\System Root\System32\msiexec.exe";
+                const string argument = "fixture < & \"quoted\"";
+                doc.LoadXml(RemoteTaskStarter.BuildTaskXml(command, argument, Epoch.AddHours(2)));
+                var ns = new XmlNamespaceManager(doc.NameTable);
+                ns.AddNamespace("t", "http://schemas.microsoft.com/windows/2004/02/mit/task");
+                string Get(string path) => doc.SelectSingleNode("/t:Task/" + path, ns)?.InnerText;
+                var expected = new Dictionary<string, string> {
+                    ["t:Actions/t:Exec/t:Command"] = command, ["t:Actions/t:Exec/t:Arguments"] = argument,
+                    ["t:Principals/t:Principal/t:UserId"] = "S-1-5-18", ["t:Principals/t:Principal/t:RunLevel"] = "HighestAvailable",
+                    ["t:Triggers/t:TimeTrigger/t:StartBoundary"] = "2000-01-01T00:00:00Z",
+                    ["t:Triggers/t:TimeTrigger/t:EndBoundary"] = "2040-01-01T02:00:00Z",
+                    ["t:Settings/t:StartWhenAvailable"] = "false", ["t:Settings/t:AllowStartOnDemand"] = "true",
+                    ["t:Settings/t:DeleteExpiredTaskAfter"] = "PT0S", ["t:Settings/t:MultipleInstancesPolicy"] = "IgnoreNew",
+                    ["t:Settings/t:ExecutionTimeLimit"] = "PT20M", ["t:Settings/t:Hidden"] = "true",
+                    ["t:Settings/t:DisallowStartIfOnBatteries"] = "false", ["t:Settings/t:StopIfGoingOnBatteries"] = "false"
+                };
+                return doc.DocumentElement.GetAttribute("version") == "1.2" && expected.All(x => Get(x.Key) == x.Value)
+                    && doc.SelectNodes("//t:Triggers/*", ns).Count == 1 && doc.SelectNodes("//t:Actions/*", ns).Count == 1
+                    && !new[] { "RunOnlyIfIdle", "RunOnlyIfNetworkAvailable" }.Any(k => Get("t:Settings/t:" + k) == "true");
+            });
+            test("task name belongs to the job and uses the entire lowercase nonce", () => {
+                var id = Guid.NewGuid();
+                return RemoteTaskStarter.TaskName(Job, id) == "Milepost install 47-" + id.ToString("N");
+            });
+            foreach (var row in new[] {
+                (false, 4, 0, StartState.Missing), (true, 4, 0, StartState.Running),
+                (true, 2, 7, StartState.Pending), (true, 0, 9, StartState.Pending),
+                (true, 3, 0x41303, StartState.Pending), (true, 1, 0x41303, StartState.Pending),
+                (true, 3, 0x41301, StartState.Running), (true, 1, 0x41301, StartState.Running),
+                (true, 3, 3010, StartState.Finished), (true, 1, 0, StartState.Finished),
+                (true, 3, 0x41306, StartState.Finished), (true, 3, -1, StartState.Finished) })
+                test("poll " + row.Item2 + "/" + row.Item3 + " yields " + row.Item4, () =>
+                    RemoteTaskStarter.ClassifyPoll(row.Item1, row.Item2, row.Item3, out int result) == row.Item4
+                    && (row.Item4 != StartState.Finished || result == row.Item3));
+            uint[] rpc = { 0x800706BA, 0x800706BE, 0x800706BF, 0x800706D9, 0x800706BB, 0x80070035, 0x8007274C };
+            uint[] logon = { 0x80070005, 0x8007052E, 0x80070056, 0x8007052F, 0x80070533, 0x80070775, 0x80070721 };
+            foreach (uint hr in rpc.Concat(logon).Concat(new uint[] { 0x80004005 }))
+                foreach (StartStage stage in Enum.GetValues(typeof(StartStage))) {
+                    string expected = stage == StartStage.Connect && logon.Contains(hr) ? "auth_failed"
+                        : ((stage == StartStage.Run || stage == StartStage.Register) && !rpc.Contains(hr)) ? "task_create_failed" : "task_service_blocked";
+                    test("HRESULT " + hr.ToString("X8") + " at " + stage, () =>
+                        RemoteTaskStarter.ReasonForHResult(unchecked((int)hr), stage) == expected);
+                }
+            foreach (var row in new[] {
+                (@"DOM\name", "name", "DOM", false), (@".\name", "name", (string)null, true),
+                ("name@realm", "name@realm", (string)null, false), ("name", "name", (string)null, true),
+                (@"DeSk\name", "name", "DeSk", true) }) {
+                test("account split preserves the selected identity", () => {
+                    RemoteTaskStarter.SplitAccount(row.Item1.ToCharArray(), out var name, out var domain);
+                    return name == row.Item2 && domain == row.Item3;
+                });
+                test("local account form follows the selected address", () => LanInstallStaging.IsLocalAccountForm(row.Item1, "desk") == row.Item4);
+            }
+            foreach (int code in new[] { 86, 1326, 1331, 1907, 1909, 2202, 5, 1327, 53, 67, 1219, 64 }) {
+                bool rejected = new[] { 86, 1326, 1331, 1907, 1909, 2202 }.Contains(code);
+                test("credential retirement class " + code, () => LanInstallStaging.IsCredentialRejected(code) == rejected);
+                foreach (bool local in new[] { false, true }) {
+                    string expected = rejected ? "auth_failed" : (code == 5 || code == 1327)
+                        ? (local ? "auth_local_account_filtered" : "auth_failed") : "smb_unreachable";
+                    test("SMB class " + code + " local=" + local, () => LanInstallStaging.ReasonForSmbError(code, local) == expected);
+                }
+            }
+            foreach (var row in new[] {
+                ("D:P(A;;FA;;;SY)(A;;FA;;;BA)", true), ("D:P(A;;FA;;;BA)(A;;FA;;;SY)", true),
+                ("D:PAI(A;;FA;;;SY)(A;;FA;;;BA)", true), ("D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;BU)", false),
+                ("D:(A;;FA;;;SY)(A;;FA;;;BA)", false), ("D:P(D;;FA;;;SY)(A;;FA;;;BA)", false), ("", false) })
+                test("task DACL accepts only the two protected allow entries", () => RemoteTaskStarter.SecurityMatches(row.Item1) == row.Item2);
+            test("paths are derived from the share's actual drive", () =>
+                LanInstallStaging.LocalMsiPath(@"E:\System Root", Relative) == LocalMsi
+                && LanInstallStaging.SystemMsiexecPath(@"E:\System Root") == @"E:\System Root\System32\msiexec.exe");
+            foreach (var invalid in new[] { @"\\host\admin$", @"Windows", @"E:Windows", @"E:\Windows.", @"E:\..\Windows", @"E:\Windows " }) {
+                test("invalid admin path rejected for the package", () => ArgumentRejected(() => LanInstallStaging.LocalMsiPath(invalid, Relative)));
+                test("invalid admin path rejected for the executable", () => ArgumentRejected(() => LanInstallStaging.SystemMsiexecPath(invalid)));
+            }
+            foreach (var relative in new[] { @"..\file.msi", @"E:\file.msi", @"\\host\file.msi", @"Temp\..\" + Relative })
+                test("MSI path refuses an escaping relative portion", () => ArgumentRejected(() => LanInstallStaging.LocalMsiPath(@"E:\System Root", relative)));
+            string suffix = new string('a', 32);
+            foreach (var row in new[] { ("lan-install-1-" + suffix, true), ("lan-install-1234567890-" + suffix, true),
+                ("lan-install-12345678901-" + suffix, false), ("lan-install--" + suffix, false),
+                ("lan-install-1-" + suffix.ToUpperInvariant(), false), ("lan-install-1-" + suffix + "\n", false),
+                ("lan-install-1-" + suffix.Substring(1), false), (@"other\lan-install-1-" + suffix, false) })
+                test("cache directory grammar accepts only complete owned names", () => LanInstallPackage.IsJobDirectoryName(row.Item1) == row.Item2);
+        }
+    }
+}
