@@ -125,8 +125,8 @@ cron `/etc/cron.d/milepost`. The real-time backend runs on its own VPS; agents c
 - Guards: `node --test "tests/repo/*.test.js"` from the repo root. Keep the glob and the quotes;
   `node --test tests/repo/` runs nothing and is easy to misread as a pass.
 - Portal and MySQL tests need a throwaway MySQL and a temporary `portal/config/config.php`. Run them
-  on Coastline (`ssh coastline`), never against the live database, and delete the temporary config
-  afterwards.
+  on the lab (`ssh seckcey@8west-lab`, in a kit folder under `/srv/8west/testing/`), never against the
+  live database, and delete the temporary config afterwards.
 - Agent: `dotnet build agent/EightWestAgent/EightWestAgent.csproj -c Release`; if restore fails with
   `NU1100`, add `--source https://api.nuget.org/v3/index.json`. Real-time backend:
   `cd realtime/backend && node --test`.
