@@ -18,6 +18,20 @@ $nonces = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIg
 $hashes = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 $baseline = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 $cleanupFailures = [Collections.Generic.List[string]]::new()
+$systemPolicies = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
+$tokenPolicyName = 'LocalAccountTokenFilterPolicy'
+$hadTokenPolicy = $false
+$previousTokenPolicy = 0
+$restoreTokenPolicy = $false
+$tempAccount = $null
+$lastEntryLines = @()
+
+function New-FixtureSecret {
+    $bytes = New-Object byte[] 24
+    $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
+    'aA1!' + ([Convert]::ToBase64String($bytes).Replace('+', 'B').Replace('/', 'c').TrimEnd('='))
+}
 
 function Fixture-Tasks {
     Get-ScheduledTask -TaskPath '\' | Where-Object { $_.TaskName -like 'Milepost install *' }
@@ -41,47 +55,79 @@ function Assert-NoResidue {
     if (@(Fixture-Tasks).Count) { throw 'An install task is still registered.' }
     if (@(Fixture-Folders | Where-Object { !$baseline.Contains($_.Name) }).Count) { throw 'A new installer folder is still present.' }
 }
-function Invoke-Entry([string]$Variant, [switch]$Expiry) {
+function Reset-LoopbackSmb {
+    foreach ($unc in @("\\$address\admin$", "\\$address\IPC$", "\\$address")) {
+        try { & net.exe use $unc /delete /y *> $null } catch { }
+    }
+    $global:LASTEXITCODE = 0
+}
+function Invoke-Entry([string]$Variant, [switch]$Expiry, [string]$Mode = 'machine', [string]$CredAccount = $null, [string]$CredValue = $null) {
     $jobId = Get-Random -Minimum 100000 -Maximum 2000000000
     if (!$jobs.Add($jobId)) { throw 'Fixture job ID collision.' }
     $nonce = [guid]::NewGuid().ToString('N')
     [void]$nonces.Add("milepost-$nonce")
-    $body = @{ ip = $address; fixture = $Variant; level = $level; job_id = $jobId; nonce = $nonce }
-    [IO.File]::WriteAllText($request, ($body | ConvertTo-Json -Compress), [Text.UTF8Encoding]::new($false))
-    $mode = if ($Expiry) { '--lan-install-task-expiry' } else { '--lan-install-product' }
-    $lines = @(& $exe $mode $request 2>&1 | ForEach-Object { "$_" })
-    $exitCode = $LASTEXITCODE
-    foreach ($line in $lines) {
-        if ($line -cmatch '^LAN-INSTALL-PRODUCT-ERROR [a-zA-Z0-9_]+ 0x[0-9A-F]{8}$') { Write-Host $line }
+    $body = @{ ip = $address; fixture = $Variant; level = $level; job_id = $jobId; nonce = $nonce; mode = $Mode }
+    if ($Mode -cne 'machine') {
+        $body['cred_user'] = $CredAccount
+        $body['cred_pass'] = $CredValue
     }
+    $lines = @()
+    $exitCode = 1
+    try {
+        [IO.File]::WriteAllText($request, ($body | ConvertTo-Json -Compress), [Text.UTF8Encoding]::new($false))
+        $entryFlag = if ($Expiry) { '--lan-install-task-expiry' } else { '--lan-install-product' }
+        $lines = @(& $exe $entryFlag $request 2>&1 | ForEach-Object { "$_" })
+        $exitCode = $LASTEXITCODE
+    } finally {
+        if (Test-Path -LiteralPath $request) { [IO.File]::Delete($request) }
+    }
+    $safeLines = [Collections.Generic.List[string]]::new()
+    foreach ($line in $lines) {
+        if ($line -cmatch '^LAN-INSTALL-PRODUCT-ERROR [a-zA-Z0-9_]+ 0x[0-9A-F]{8}$') {
+            Write-Host $line
+            $safeLines.Add($line)
+        } elseif ($line.StartsWith('LAN-INSTALL-PRODUCT-RESULT ')) {
+            $safeLines.Add($line)
+        }
+    }
+    $script:lastEntryLines = $safeLines.ToArray()
     $receipt = @($lines | Where-Object { $_.StartsWith('LAN-INSTALL-PRODUCT-RESULT ') })
     if ($exitCode -ne 0 -or $receipt.Count -ne 1) { throw "Fixture entry failed ($exitCode)." }
     Write-Host $receipt[0]
     $receipt[0].Substring('LAN-INSTALL-PRODUCT-RESULT '.Length) | ConvertFrom-Json
 }
+function Assert-InstalledFixture($Result) {
+    if ($Result.v -ne 1 -or @($Result.targets).Count -ne 1) { throw 'Unexpected fixture result envelope.' }
+    $row = $Result.targets[0]
+    if ($row.ip -cne $address -or $row.state -cne 'installed' -or $row.cleanup -cne 'done' -or $null -eq $row.msi_exit -or
+        $row.msi_exit -ne 0 -or $row.detail -cne '' -or $null -ne $row.reason_code -or
+        ($Result.states -join ',') -cne 'checking,copying,starting,installing,installed') {
+        throw 'Unexpected installed fixture result or progress sequence.'
+    }
+    $marker = Get-ItemProperty -LiteralPath $registry
+    if ($marker.Marker -ne 1 -or $marker.PortalSeen -cne 'https://portal.example.test' -or $marker.TokenSeen -ne 1) {
+        throw 'The installer did not record the expected properties.'
+    }
+    if (!(Product-Installed $product.ok)) { throw 'The fixture is absent from Windows Installer.' }
+    Assert-NoResidue
+    Remove-FixtureProduct $product.ok
+    if (Test-Path -LiteralPath $registry) { throw 'A fixture registry marker remains.' }
+}
 function Test-Fixture([string]$Variant) {
     $result = Invoke-Entry $Variant
+    if ($Variant -ceq 'ok') {
+        Assert-InstalledFixture $result
+        return
+    }
     if ($result.v -ne 1 -or @($result.targets).Count -ne 1) { throw 'Unexpected fixture result envelope.' }
     $row = $result.targets[0]
-    $success = $Variant -ceq 'ok'
-    $state = if ($success) { 'installed' } else { 'failed' }
-    $exitCode = if ($success) { 0 } else { 1603 }
-    if ($row.ip -cne $address -or $row.state -cne $state -or $row.cleanup -cne 'done' -or $null -eq $row.msi_exit -or
-        $row.msi_exit -ne $exitCode -or $row.detail -cne '' -or
-        ($result.states -join ',') -cne "checking,copying,starting,installing,$state") { throw 'Unexpected fixture result or progress sequence.' }
-    if ($success) {
-        if ($null -ne $row.reason_code) { throw 'Installed fixture had a failure reason.' }
-        $marker = Get-ItemProperty -LiteralPath $registry
-        if ($marker.Marker -ne 1 -or $marker.PortalSeen -cne 'https://portal.example.test' -or $marker.TokenSeen -ne 1) {
-            throw 'The installer did not record the expected properties.'
-        }
-        if (!(Product-Installed $product.ok)) { throw 'The fixture is absent from Windows Installer.' }
-    } elseif ($row.reason_code -cne 'msi_exit' -or (Test-Path -LiteralPath $registry) -or (Product-Installed $product.fail)) {
+    if ($row.ip -cne $address -or $row.state -cne 'failed' -or $row.cleanup -cne 'done' -or $null -eq $row.msi_exit -or
+        $row.msi_exit -ne 1603 -or $row.detail -cne '' -or $row.reason_code -cne 'msi_exit' -or
+        ($result.states -join ',') -cne 'checking,copying,starting,installing,failed' -or
+        (Test-Path -LiteralPath $registry) -or (Product-Installed $product.fail)) {
         throw 'The refused fixture left install state or returned the wrong reason.'
     }
     Assert-NoResidue
-    if ($success) { Remove-FixtureProduct $product.ok }
-    if (Test-Path -LiteralPath $registry) { throw 'A fixture registry marker remains.' }
 }
 function Remove-FixtureFolder([IO.DirectoryInfo]$Folder) {
     if ($Folder.Parent.FullName -ine $systemTemp -or $baseline.Contains($Folder.Name) -or $Folder.Name -cnotmatch '^milepost-[a-f0-9]{32}$' -or
@@ -129,10 +175,87 @@ try {
         [void]$hashes.Add((Get-FileHash -LiteralPath $msiFile -Algorithm SHA256).Hash)
     }
 
-    Write-Host 'LAN-INSTALL-PRODUCT explicit-credentials: NOT TESTED'
+    # Phase A: machine mode (OK and failing fixtures)
     Test-Fixture 'ok'
     Test-Fixture 'fail'
 
+    # Phase B & C: explicit local account trials
+    if ($level -cne 'full') {
+        Write-Host 'LAN-INSTALL-PRODUCT explicit-credentials: UNPROVEN (smb, unavailable)'
+    } else {
+        $policyKey = Get-Item -LiteralPath $systemPolicies
+        try {
+            if ($policyKey.GetValueNames() -contains $tokenPolicyName) {
+                $hadTokenPolicy = $true
+                $previousTokenPolicy = [int]$policyKey.GetValue($tokenPolicyName)
+            }
+        } finally { $policyKey.Close() }
+        $restoreTokenPolicy = $true
+        Set-ItemProperty -LiteralPath $systemPolicies -Name $tokenPolicyName -Value 1 -Type DWord
+
+        $accountName = 'mp-li-' + [guid]::NewGuid().ToString('N').Substring(0, 10)
+        $validSecret = New-FixtureSecret
+        $wrongSecret = New-FixtureSecret
+        while ($wrongSecret -ceq $validSecret) { $wrongSecret = New-FixtureSecret }
+
+        $tempAccount = New-LocalUser -Name $accountName -Password (ConvertTo-SecureString $validSecret -AsPlainText -Force) -AccountNeverExpires -PasswordNeverExpires
+        $adminsGroup = Get-LocalGroup -SID 'S-1-5-32-544'
+        $usersGroup = Get-LocalGroup -SID 'S-1-5-32-545'
+        Add-LocalGroupMember -Group $adminsGroup -Member $tempAccount
+        if ($tempAccount.SID.Value -notin @(Get-LocalGroupMember -Group $usersGroup | ForEach-Object { $_.SID.Value })) {
+            Add-LocalGroupMember -Group $usersGroup -Member $tempAccount
+        }
+
+        Reset-LoopbackSmb
+        $bResult = Invoke-Entry 'ok' -Mode 'once' -CredAccount $accountName -CredValue $validSecret
+        if ($bResult.v -ne 1 -or @($bResult.targets).Count -ne 1) { throw 'Unexpected Phase B envelope.' }
+        $bRow = $bResult.targets[0]
+        $bStates = $bResult.states -join ','
+        $explicitProven = $false
+        if ($bStates -ceq 'checking,failed' -and $bRow.detail -cmatch '^smb win32 ([0-9]+)$') {
+            if ($bRow.cleanup -cne 'none' -or (Test-Path -LiteralPath $registry) -or (Product-Installed $product.ok)) {
+                throw 'Refused SMB session left unexpected state.'
+            }
+            Assert-NoResidue
+            Write-Host "LAN-INSTALL-PRODUCT explicit-credentials: UNPROVEN (smb, $($Matches[1]))"
+        } elseif ($bStates -ceq 'checking,failed' -and $bRow.detail -cmatch '^sched connect hr (0x[0-9A-Fa-f]{8})$') {
+            if ($bRow.cleanup -cne 'none' -or (Test-Path -LiteralPath $registry) -or (Product-Installed $product.ok)) {
+                throw 'Refused scheduler session left unexpected state.'
+            }
+            Assert-NoResidue
+            Write-Host "LAN-INSTALL-PRODUCT explicit-credentials: UNPROVEN (scheduler, $($Matches[1]))"
+        } else {
+            Assert-InstalledFixture $bResult
+            Write-Host 'LAN-INSTALL-PRODUCT explicit-credentials: PROVEN'
+            $explicitProven = $true
+        }
+
+        if ($explicitProven) {
+            Reset-LoopbackSmb
+            $cWrong = Invoke-Entry 'ok' -Mode 'once' -CredAccount $accountName -CredValue $wrongSecret
+            $cWrongRow = $cWrong.targets[0]
+            if ($cWrongRow.ip -cne $address -or $cWrongRow.state -cne 'failed' -or $cWrongRow.reason_code -cne 'auth_failed' -or
+                $cWrongRow.cleanup -cne 'none' -or $null -ne $cWrongRow.msi_exit -or ($cWrong.states -join ',') -cne 'checking,failed' -or
+                (Test-Path -LiteralPath $registry) -or (Product-Installed $product.ok)) {
+                throw 'Wrong-secret Phase C trial did not return clean auth_failed.'
+            }
+            Assert-NoResidue
+
+            Remove-LocalGroupMember -Group $adminsGroup -Member $tempAccount
+            Reset-LoopbackSmb
+            $cFiltered = Invoke-Entry 'ok' -Mode 'once' -CredAccount $accountName -CredValue $validSecret
+            $cFilteredRow = $cFiltered.targets[0]
+            if ($cFilteredRow.ip -cne $address -or $cFilteredRow.state -cne 'failed' -or
+                $cFilteredRow.reason_code -cne 'auth_local_account_filtered' -or $cFilteredRow.cleanup -cne 'none' -or
+                $null -ne $cFilteredRow.msi_exit -or ($cFiltered.states -join ',') -cne 'checking,failed' -or
+                (Test-Path -LiteralPath $registry) -or (Product-Installed $product.ok)) {
+                throw 'Non-admin Phase C trial did not return clean auth_local_account_filtered.'
+            }
+            Assert-NoResidue
+        }
+    }
+
+    # Phase D: task self-delete (reported, not gating)
     $expired = $false
     try {
         $expiry = Invoke-Entry 'fail' -Expiry
@@ -151,8 +274,26 @@ try {
         }
     }
     foreach ($directory in Fixture-Folders) { if (!$baseline.Contains($directory.Name)) { Write-Host ('Folder: ' + $directory.Name) } }
+    foreach ($entryLine in $lastEntryLines) { Write-Host ('Entry: ' + $entryLine) }
     throw
 } finally {
+    if ($tempAccount) {
+        try { Remove-LocalUser -SID $tempAccount.SID } catch { $cleanupFailures.Add('temporary user') }
+    }
+    if ($restoreTokenPolicy) {
+        try {
+            if ($hadTokenPolicy) {
+                Set-ItemProperty -LiteralPath $systemPolicies -Name $tokenPolicyName -Value $previousTokenPolicy -Type DWord
+            } else {
+                $checkKey = Get-Item -LiteralPath $systemPolicies
+                try {
+                    if ($checkKey.GetValueNames() -contains $tokenPolicyName) {
+                        Remove-ItemProperty -LiteralPath $systemPolicies -Name $tokenPolicyName
+                    }
+                } finally { $checkKey.Close() }
+            }
+        } catch { $cleanupFailures.Add('token filter policy') }
+    }
     try {
         foreach ($task in Fixture-Tasks) {
             if ($task.TaskName -cmatch '^Milepost install ([0-9]+)-[0-9a-f]{32}$' -and $jobs.Contains([int]$Matches[1])) {
@@ -174,7 +315,7 @@ try {
             }
         }
     } catch { $cleanupFailures.Add('folder inventory') }
-    try { [IO.File]::Delete($request) } catch { $cleanupFailures.Add('request file') }
+    try { if (Test-Path -LiteralPath $request) { [IO.File]::Delete($request) } } catch { $cleanupFailures.Add('request file') }
     $resolved = (Resolve-Path -LiteralPath $root).Path
     $parent = [IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')
     if ([IO.Path]::GetDirectoryName($resolved) -ine $parent -or [IO.Path]::GetFileName($resolved) -cnotmatch '^milepost-lan-product-[a-f0-9]{32}$' -or

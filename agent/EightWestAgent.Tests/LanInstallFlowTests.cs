@@ -687,8 +687,20 @@ namespace EightWest.Agent.Tests
                     var row = f.Execute().Single();
                     f.Release.Set();
                     bool exited = f.Workers.Distinct().All(t => t.Join(TimeSpan.FromSeconds(1)));
-                    return exited && Row(row, "failed", null, null, "sender stopped", created ? "left" : "none")
+                    return exited && Row(row, "failed", null, null, "sender stopped", "left")
                         && f.Count("start") + f.Count("remove") + f.Count("cleanup") == 0;
+                }
+            });
+            test("stop before Stage is entered reports cleanup none", () => {
+                using (var f = new Rig())
+                using (var blocked = new ManualResetEventSlim()) {
+                    f.OnStep = (step, a) => { if (step == "connect") { blocked.Set(); f.Release.Wait(); } };
+                    f.OnCoordinatorWait = () => { if (blocked.IsSet && !f.Stop.IsCancellationRequested) f.Stop.Cancel(); };
+                    var row = f.Execute().Single();
+                    f.Release.Set();
+                    bool exited = f.Workers.Distinct().All(t => t.Join(TimeSpan.FromSeconds(1)));
+                    return exited && Row(row, "failed", null, null, "sender stopped", "none")
+                        && f.Count("stage") + f.Count("start") + f.Count("remove") + f.Count("cleanup") == 0;
                 }
             });
         }

@@ -39,7 +39,7 @@ namespace EightWest.Agent.Tests
 
             public ShareSession Open(string address, char[] user, char[] pass)
             {
-                if (address != _address || user != null || pass != null) throw new InvalidOperationException("Invalid local fixture session.");
+                if (address != _address) throw new InvalidOperationException("Invalid local fixture session.");
                 return this;
             }
 
@@ -105,9 +105,13 @@ namespace EightWest.Agent.Tests
                 var level = args["level"] as string;
                 var variant = args["fixture"] as string;
                 var nonce = args["nonce"] as string;
+                var accountMode = args.ContainsKey("mode") && args["mode"] != null ? args["mode"] as string : "machine";
+                var credAccount = args.ContainsKey("cred_user") ? args["cred_user"] as string : null;
+                var credSecret = args.ContainsKey("cred_pass") ? args["cred_pass"] as string : null;
                 if (!LanDeployer.TryNormalizeTarget(address, out var canonical) || address != canonical ||
                     !LanDeployer.SenderAddresses().Contains(address) || (level != "full" && level != "starter-only") ||
                     (variant != "ok" && variant != "fail") || !Guid.TryParseExact(nonce, "N", out _) ||
+                    (accountMode != "machine" && accountMode != "once" && accountMode != "stored") ||
                     !(args["job_id"] is int jobId) || jobId <= 0)
                     throw new InvalidDataException("Invalid runner fixture selection.");
 
@@ -120,9 +124,18 @@ namespace EightWest.Agent.Tests
                         throw new InvalidDataException("Unexpected fixture product.");
                     string hash = LanDeployer.Sha256Of(held);
                     string token = "k1-" + Guid.NewGuid().ToString("N").Substring(0, 26);
-                    var claim = new { targets = new[] { new { ip = address } }, account = new { mode = "machine" },
-                        package = new { catalog_sha256 = hash, sha256 = hash, bytes = held.Length, version = Worker.Version },
-                        enroll_token = token };
+                    var claim = new Dictionary<string, object>
+                    {
+                        ["targets"] = new[] { new { ip = address } },
+                        ["account"] = new { mode = accountMode },
+                        ["package"] = new { catalog_sha256 = hash, sha256 = hash, bytes = held.Length, version = Worker.Version },
+                        ["enroll_token"] = token
+                    };
+                    if (accountMode != "machine")
+                    {
+                        claim["cred_user"] = credAccount;
+                        claim["cred_pass"] = credSecret;
+                    }
                     if (!LanInstallPayload.TryParse(serializer.Serialize(claim), Portal, out payload, out _))
                         throw new InvalidDataException("Invalid product claim.");
                     payload.JobId = jobId;
@@ -161,13 +174,16 @@ namespace EightWest.Agent.Tests
                         row.Reason != null && !typeof(LanReason).GetFields(System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
                             .Any(f => Equals(f.GetRawConstantValue(), row.Reason)))
                         throw new InvalidDataException("Invalid result fields.");
-                    var output = LanInstaller.BuildFinalOutput(rows, token);
+                    var output = LanInstaller.BuildFinalOutput(rows, token, credAccount, credSecret);
                     var receipt = serializer.Deserialize<Dictionary<string, object>>(output);
                     // Print only fields from the validated target. Never echo unvalidated job output.
                     var wireRows = ((System.Collections.IList)receipt["targets"]).Cast<Dictionary<string, object>>().ToArray();
                     var expected = LanInstallProgress.BuildBody(jobId, row);
                     expected.Remove("job_id");
-                    if (output.Contains(token) || receipt.Count != 2 || !Equals(receipt["v"], 1) || wireRows.Length != 1 ||
+                    if (output.Contains(token) ||
+                        (!string.IsNullOrEmpty(credAccount) && output.Contains(credAccount)) ||
+                        (!string.IsNullOrEmpty(credSecret) && output.Contains(credSecret)) ||
+                        receipt.Count != 2 || !Equals(receipt["v"], 1) || wireRows.Length != 1 ||
                         wireRows[0].Count != expected.Count || expected.Any(kv => !wireRows[0].TryGetValue(kv.Key, out var v) || !Equals(v, kv.Value)))
                         throw new InvalidDataException("Invalid fixture receipt.");
                     receipt.Add("states", sink.States.ToArray());

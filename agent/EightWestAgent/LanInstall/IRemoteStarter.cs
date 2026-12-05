@@ -64,6 +64,7 @@ namespace EightWest.Agent
         internal readonly string Reason, Detail;
         internal readonly int Win32;
         internal readonly bool CredentialRejected;
+        internal string CleanupResult;
 
         internal ShareException(string reason, string detail, int win32, bool credentialRejected = false)
             : base("Share operation failed.")
