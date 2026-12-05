@@ -99,6 +99,7 @@ t('E12: the offset is always a multiple of the page limit', mp_audit_page_window
 /* ── F. Plain words for an action; the code itself when there are none. ─────────────────────── */
 t('F1: known codes read as sentences', mp_audit_action_label('login') === 'Signed in'
     && mp_audit_action_label('deploy_create') === 'Created a setup link' && mp_audit_action_label('user_delete') === 'Removed a person');
+t('F1: the administrator requested the network install', mp_audit_action_label('lan_install') === 'Requested an install over the network');
 t('F2: an unknown code is shown as the code, never hidden or guessed', mp_audit_action_label('some_future_action') === 'some_future_action'
     && mp_audit_action_label('') === '');
 t('F3: a refused setup does not read as a computer being set up', mp_audit_action_label('enroll', 'rejected bad key host=FRONT-DESK') === 'Refused a computer setup'

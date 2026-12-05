@@ -393,7 +393,7 @@ foreach ($pinned as $file => $strings) {
 foreach ([
     'public/policies.php'              => ['$user = require_admin();', "\$action === 'policy_save'", "\$action === 'assign_add'", 'csrf_check();'],
     'public/policy_preview.php'        => ['require_admin()', 'policy_agent_etag($effective)'],
-    'public/network.php'               => ["\$action === 'scan_now'", "\$action === 'wol_send'", "in_array(\$action, ['cred_add', 'cred_delete', 'deploy'], true) && !\$isAdmin", 'csrf_check();'],
+    'public/network.php'               => ["\$action === 'scan_now'", "\$action === 'wol_send'", "in_array(\$action, ['cred_add', 'cred_delete', 'deploy', 'lan_install_review', 'lan_install_confirm'], true) && !\$isAdmin", 'csrf_check();'],
     'public/security.php'              => ["in_array(\$role, ['admin', 'tech'], true)", 'csrf_check();', "\$action !== 'quick_scan'"],
     'public/automation.php'            => ["\$action === 'schedule_toggle'", "\$action === 'automation_toggle'", 'if (!$isAdmin) {', 'csrf_check();'],
     'public/automation_approvals.php'  => ['require_admin()', 'csrf_check();'],

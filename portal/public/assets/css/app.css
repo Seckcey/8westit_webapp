@@ -1564,3 +1564,5 @@ form[data-email-form]{flex-wrap:nowrap;align-items:center;gap:8px}
 .mp-confirm-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:10px;margin-top:22px}
 .mp-confirm-actions>button{min-height:40px}
 @media(max-width:640px){.mp-confirm{padding:20px}.mp-confirm-actions>button{flex:1;min-height:44px}}
+
+/* Network install selection, review and progress. */

@@ -177,6 +177,6 @@ function secret_shell_checks(string $file, string $script, string $headerArgs, s
         : "the shell's own files are still found from " . (['one', 'two', 'three'][$depth - 1] ?? (string)$depth)
             . ' folder' . ($depth === 1 ? '' : 's') . ' down';
     t("$file: $where",
-        str_contains($html, 'href="' . $up . 'assets/css/app.css?v=test"') && str_contains($html, 'src="' . $up . 'assets/js/app.js?v=test"'));
+        str_contains($html, 'href="' . $up . 'assets/css/app.css?v=test-lan1"') && str_contains($html, 'src="' . $up . 'assets/js/app.js?v=test"'));
     return $html;
 }

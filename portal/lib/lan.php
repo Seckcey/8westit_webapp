@@ -510,3 +510,39 @@ function lan_node_deployable(array $node): bool
         && empty($node['matched_agent_id'])
         && in_array((string)($node['os_guess'] ?? ''), ['windows', 'windows?'], true);
 }
+
+/** Read last-seen identities by node ID, including name, IP and MAC, for this client and tenant. */
+function lan_install_node_details(PDO $pdo, int $tenantId, int $clientId, array $nodeIds): array
+{
+    throw new LogicException('not implemented');
+}
+
+/** Read this tenant's deploy account metadata and last use, grouped by client. */
+function lan_install_accounts(PDO $pdo, int $tenantId): array
+{
+    throw new LogicException('not implemented');
+}
+
+/** Within the caller's transaction lock the sender and check the selected IPs for active targets with a current read. */
+function lan_install_targets_busy(PDO $pdo, int $tenantId, int $clientId, int $senderId, array $ips): bool
+{
+    throw new LogicException('not implemented');
+}
+
+/** Read the highest target ID and its job ID/status for each client and IP in this tenant. */
+function lan_install_latest_targets(PDO $pdo, int $tenantId): array
+{
+    throw new LogicException('not implemented');
+}
+
+/** Read one tenant-owned network install job and its target rows with current matched-agent enrollment times. */
+function lan_install_job_targets(PDO $pdo, int $tenantId, int $jobId): ?array
+{
+    throw new LogicException('not implemented');
+}
+
+/** Read the highest job ID touching this client's /24 and its targets, independently of target insertion order. */
+function lan_install_network_job(PDO $pdo, int $tenantId, int $clientId, string $s24): ?array
+{
+    throw new LogicException('not implemented');
+}

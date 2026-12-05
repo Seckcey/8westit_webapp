@@ -21,17 +21,27 @@ require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping se
 require_once __DIR__ . '/../lib/client_filter.php';
 require_once __DIR__ . '/../lib/lan.php';
 require_once __DIR__ . '/../lib/lan_deploy.php';
+require_once __DIR__ . '/../lib/lan_install.php';
 require_once __DIR__ . '/../lib/installer_delivery.php';
 require_once __DIR__ . '/../lib/jobs.php';
 require_once __DIR__ . '/../lib/network_navigation.php';
 require_once __DIR__ . '/../lib/client_dashboard.php';   // client_dashboard_lead(), for one client's network
 require_once __DIR__ . '/../lib/snmp_monitoring_gate_notice.php';
 enforce_https();
+$installMethod = li_method();
+if ($installMethod !== 'legacy') require_once __DIR__ . '/../lib/lan_install_page.php';
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && array_key_exists('li_status', $_GET)) {
+    $response = $installMethod === 'legacy' ? ['status' => 404, 'body' => (object)[]]
+        : lan_install_status_response($_GET['li_status'], current_user(), lan_deploy_enabled(), $installMethod);
+    header('Cache-Control: no-store');
+    json_out($response['body'], $response['status']);
+}
 $user = require_login();
 
 $lanOn = lan_enabled();
 $deployOn = lan_deploy_enabled();
 $isAdmin = ($user['role'] ?? '') === 'admin';
+$installUi = $isAdmin && $deployOn && $installMethod !== 'legacy';
 
 /**
  * Queue a lan_deploy job for one node or all compatible nodes on a /24 (admin action).
@@ -117,6 +127,12 @@ function lan_deploy_queue(array $post, array $user): array
         . ' — watch the deploy status on each node below: "enrolled" means the install actually turned into a managed agent.'];
 }
 
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $installMethod === 'legacy'
+    && in_array($_POST['action'] ?? null, ['lan_install_review', 'lan_install_confirm'], true)) {
+    http_response_code(404);
+    exit;
+}
+
 // PRG: read + clear the typed flash. ['ok'|'err', msg] or null.
 $flash = $_SESSION['mp_flash'] ?? null; unset($_SESSION['mp_flash']);
 
@@ -172,7 +188,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         }
         }
     // ── PR 2: deploy credentials + push-deploy (ADMIN-only, destructive tier) ──────────────────
-    } elseif (in_array($action, ['cred_add', 'cred_delete', 'deploy'], true) && !$isAdmin) {
+    } elseif (in_array($action, ['cred_add', 'cred_delete', 'deploy', 'lan_install_review', 'lan_install_confirm'], true) && !$isAdmin) {
         $_SESSION['mp_flash'] = ['err', 'Only admins can manage deploy credentials and push installations.'];
     } elseif ($action === 'cred_add') {
         try {
@@ -192,9 +208,21 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     } elseif ($action === 'deploy') {
         if (!$deployOn) {
             $_SESSION['mp_flash'] = ['err', 'Push-deploy is disabled (lan_deploy.enabled in config).'];
+        } elseif ($installMethod !== 'legacy' && ($refusal = lan_install_legacy_refusal(db(), $_POST, $installMethod)) !== null) {
+            $_SESSION['mp_flash'] = $refusal;
         } else {
             $_SESSION['mp_flash'] = lan_deploy_queue($_POST, $user);
         }
+    } elseif ($action === 'lan_install_review' || $action === 'lan_install_confirm') {
+        if (!$deployOn) { http_response_code(404); exit; }
+        $result = $action === 'lan_install_review' ? lan_install_review($_POST, $user) : lan_install_confirm($_POST, $user);
+        if (isset($result['view'])) {
+            layout_header('Install over the network', $user, false, true);
+            echo lan_install_review_html($result['view'], csrf_token());
+            layout_footer(true);
+            exit;
+        }
+        $_SESSION['mp_flash'] = $result['flash'];
     }
     // Return to this workspace's selected client; this is navigation, never action authority.
     $returnClient = is_string($_POST['client'] ?? null) && ctype_digit($_POST['client']) ? (int)$_POST['client'] : null;
@@ -253,7 +281,7 @@ if ($isAdmin && $deployOn) {
         if (!empty($d['expires_at']) && strtotime($d['expires_at'] . ' UTC') < time()) continue;
         $depsByClient[(int)$d['client_id']][] = $d;
     }
-    $credsByClient = ld_creds_all(db());
+    $credsByClient = $installUi ? lan_install_accounts(db(), tenant_require()) : ld_creds_all(db());
 }
 
 // PR 2 verification: the latest lan_deploy job per target IP, plus the enrollment timestamp
@@ -317,6 +345,10 @@ if (isset($scanCounts[0])) {
     if ($selectedClient === 0) $networkClient = ['id' => 0, 'name' => 'Unassigned'];
 }
 $displayTree = $networkClient === null ? [] : network_scan_tree_for_client($tree, $selectedClient);
+if ($installUi && $displayTree) {
+    [$installTargets, $deployJobByIp] = lan_install_verdict_sources(db(), tenant_require(), (int)$selectedClient, $deployJobByIp);
+    $installNow = time();
+}
 // One client's network is that client's Network tab for a reader whose row of the client's tabs has one
 // (administrators): the client's crumb and row lead, Network marked. Anyone else's row has no tab for
 // this page, so client_dashboard_lead() gives nothing and the head keeps its Back button. Unassigned is
@@ -368,7 +400,7 @@ layout_header('Network', $user);
 </section>
 <?php endif; ?>
 
-<?php if ($isAdmin && $deployOn): ?>
+<?php if ($installUi): echo lan_install_accounts_html($allClients, $credsByClient, $csrf, $selectedClient); elseif ($isAdmin && $deployOn): ?>
 <!-- PR 2: deploy credential store (admin-only; secrets are never re-displayed) -->
 <section class="card">
   <h3>Deploy credentials</h3>
@@ -444,6 +476,14 @@ layout_header('Network', $user);
       $deployables = array_values(array_filter($nodes, 'lan_node_deployable'));
       $formId = 'dep-' . $nodeClient . '-' . preg_replace('/\D/', '', $s24);
       $canDeployForm = $isAdmin && $deployOn && $sender !== null && $deployables && !empty($depsByClient[$nodeClient]);
+      if ($installUi) {
+          $route = lan_install_network_route(db(), tenant_require(), $nodeClient, (string)$nodes[0]['ip'], $installMethod);
+          echo lan_install_pick_html($route, $formId, $nodeClient, $s24, $depsByClient[$nodeClient] ?? [],
+              $credsByClient[$nodeClient] ?? [], $csrf, $selectedClient);
+          $scanSender = $sender;
+          $sender = $route['sender'];
+          $canDeployForm = $route['path'] === 'legacy' && $deployables && !empty($depsByClient[$nodeClient]);
+      }
       if ($canDeployForm): ?>
       <form method="post" class="inline-form lan-deploy-form" id="<?= e($formId) ?>"
             data-sender-hostname="<?= e($sender['hostname'] ?: ('agent #' . $sender['id'])) ?>"
@@ -473,7 +513,12 @@ layout_header('Network', $user);
         <label class="check small muted"><input type="checkbox" name="allow_interactive" checked> Ask at <?= e($sender['hostname'] ?: 'the sending computer') ?> if a sign-in is needed</label>
         <button class="btn-sm btn-primary" name="target_all" value="1">Deploy to all (<?= count($deployables) ?>)</button>
       </form>
-      <?php endif; ?>
+      <?php endif;
+      if ($installUi) {
+          $sender = $scanSender;
+          $installJob = lan_install_network_job(db(), tenant_require(), $nodeClient, $s24);
+          if ($installJob !== null) echo lan_install_progress_html($installJob, $installNow);
+      } ?>
       <table class="grid fleet-stack fs-network">
         <thead><tr><th><span title="Responding or not">Status</span></th><th>IP address</th><th>MAC address</th><th>Name</th><th>Type</th><th>Open ports</th><th>Last seen</th><th></th></tr></thead>
         <tbody>
@@ -487,6 +532,10 @@ layout_header('Network', $user);
                   <a class="tag tag-done" href="agent.php?id=<?= (int)$n['matched_agent_id'] ?>" title="Already managed by Milepost">Milepost</a>
                 <?php else: ?><span class="tag"><?= e($n['os_guess'] !== '' ? $n['os_guess'] : 'Unknown') ?></span><?php endif; ?>
                 <?php
+                if ($installUi && isset($installTargets[$n['ip']])) {
+                    echo lan_install_chip_html(lan_install_target_status($installTargets[$n['ip']],
+                        $agentEnrolledTs[(int)($n['matched_agent_id'] ?? 0)] ?? null, $installNow));
+                }
                 // PR 2 verification: when a deploy job has touched this node, say whether the
                 // install actually turned into an enrollment (verdict text names the suspects).
                 $nodeIp = (string)$n['ip'];
@@ -514,7 +563,7 @@ layout_header('Network', $user);
                 <input type="hidden" name="node_id" value="<?= (int)$n['id'] ?>">
                 <button class="btn-sm btn-ghost">Wake</button>
               </form>
-              <?php endif; ?>
+              <?php endif; if ($installUi && $route['path'] === 'v2') echo lan_install_checkbox_html($formId, $n); ?>
               <?php if ($canDeployForm && lan_node_deployable($n)): ?>
               <button class="btn-sm btn-ghost" form="<?= e($formId) ?>" name="target_node" value="<?= (int)$n['id'] ?>"
                       title="Push-install the agent on <?= e($n['ip']) ?> using the form above">Deploy</button>
@@ -528,4 +577,5 @@ layout_header('Network', $user);
   <?php endforeach; ?>
 </section>
 <?php endforeach; ?>
-<?php layout_footer();
+<?php if ($installUi) echo lan_install_script_html();
+layout_footer();
