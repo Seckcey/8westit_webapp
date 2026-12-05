@@ -55,6 +55,32 @@ function p3_text(DOMXPath $xpath): string
 $csrf = 'fixture-&"-csrf';
 $baseFields = ['csrf', 'client', 'action', 'client_id', 's24', 'deployment_id', 'account', 'node_ids[]'];
 $modes = ['machine', 'once', 'stored:23'];
+if (($argv[1] ?? '') === '--screenshot-fixture') {
+    $nodes = [
+        ['id'=>31, 'hostname'=>'Reception', 'ip'=>'192.0.2.31', 'mac'=>'02:00:00:00:00:31'],
+        ['id'=>32, 'hostname'=>'Office desk', 'ip'=>'192.0.2.32', 'mac'=>'02:00:00:00:00:32'],
+    ];
+    $view = ['nodes'=>$nodes, 'client'=>7, 'client_id'=>7, 's24'=>'192.0.2', 'deployment'=>['id'=>17,'label'=>'Office setup','site'=>'West'],
+        'sender'=>['id'=>42,'hostname'=>'Office server'], 'account'=>'once', 'account_label'=>'An account for this install only',
+        'version'=>'1.30.0', 'token'=>bin2hex(random_bytes(16)), 'notice'=>''];
+    $targets = [];
+    foreach ($nodes as $i=>$node) {
+        $targets[] = ['ip'=>$node['ip'], 'host_name'=>$node['hostname'], 'state'=>$i === 0 ? 'installed' : 'copying',
+            'finished_at'=>$i === 0 ? '2026-12-01 09:01:00' : null, 'enrolled_at'=>$i === 0 ? '2026-12-01 09:02:00' : null,
+            'job_status'=>'running', 'cleanup'=>'done'];
+    }
+    $screens = ['review'=>lan_install_review_html($view,$csrf), 'progress'=>'<section class="card"><h3>West office</h3>'
+        . '<div class="lan-net"><h4>192.0.2.x</h4>' . lan_install_progress_html(['id'=>91,'status'=>'running','targets'=>$targets],1800000000)
+        . '</div></section>'];
+    foreach ($screens as &$content) {
+        $content = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+            . '<link rel="stylesheet" href="/assets/css/app.css"><title>Network</title></head><body><main class="container">'
+            . $content . '</main></body></html>';
+    }
+    unset($content);
+    echo json_encode($screens, JSON_THROW_ON_ERROR);
+    exit;
+}
 if (($argv[1] ?? '') === '--browser-fixture') {
     $html = '<!doctype html><meta charset="UTF-8"><input id="draft" aria-label="Draft">';
     foreach (['first'=>'192.0.2', 'second'=>'198.51.100'] as $group=>$s24) {
@@ -100,6 +126,8 @@ foreach ($hostileNames as $case => $name) {
         $values = [];
         foreach ($x->query('//select[@name="account"]/option') as $option) $values[] = $option->getAttribute('value');
         p3_check($values === $modes, 'machine, one-time and client-specific saved accounts');
+        p3_check($x->query('//select[@name="account"]/option[@selected and @value="once"]')->length === 1,
+            'using the sending computer account requires an explicit choice');
         p3_check(preg_match('/sending computer.*own account/is',$x->evaluate('string(//option[@value="machine"])'))
             && preg_match('/this install only|one.time|once/i',$x->evaluate('string(//option[@value="once"])')), 'scope of each account choice is named');
         p3_check($x->evaluate('string(//input[@name="csrf"]/@value)') === $csrf
@@ -175,6 +203,17 @@ p3_case('account card shows last use and Windows account restrictions', static f
     }
     p3_check(preg_match('/restrict|block/i', $words) && preg_match('/2026-12-01|Dec(?:ember)?\s+1\b/i',$x->document->saveHTML()),
         'the last-use date and local-account limitation are visible');
+    foreach (['cred_add'=>['action','csrf','client','client_id','label','username','password'],
+        'cred_delete'=>['action','csrf','client','cred_id']] as $action=>$names) {
+        $forms = $x->query('//form[input[@name="action" and @value="' . $action . '"]]');
+        p3_check($forms->length === ($action === 'cred_add' ? 1 : 2), 'one add form and one delete form per account');
+        foreach ($forms as $form) {
+            p3_fields(p3_dom($x->document->saveHTML($form)), $names);
+            p3_check($form->getAttribute('method') === 'post' && $x->evaluate('string(input[@name="csrf"]/@value)', $form) === $csrf
+                && $x->evaluate('string(input[@name="client"]/@value)', $form) === '7', 'saved account actions preserve CSRF and client navigation');
+        }
+    }
+    p3_check($x->query('//input[@name="password" and @type="password" and not(@value)]')->length === 1, 'saved password is never repopulated');
 });
 
 exit(empty($GLOBALS['p3_failed']) ? 0 : 1);

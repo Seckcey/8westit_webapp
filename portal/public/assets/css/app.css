@@ -1566,3 +1566,24 @@ form[data-email-form]{flex-wrap:nowrap;align-items:center;gap:8px}
 @media(max-width:640px){.mp-confirm{padding:20px}.mp-confirm-actions>button{flex:1;min-height:44px}}
 
 /* Network install selection, review and progress. */
+.li-pick,.li-progress{margin:1rem 0;padding:1rem;border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface)}
+.li-pick h4,.li-progress h4{margin:0 0 .5rem}
+.li-pick .inline-form,.li-confirm .inline-form,.li-accounts .inline-form{display:flex;align-items:end;flex-wrap:wrap;gap:.75rem}
+.li-table{max-width:100%;overflow-x:auto}
+.li-accounts .li-table,.li-confirm button{margin-top:1rem}
+.li-select,.li-pick .check{display:inline-flex;align-items:center;gap:.4rem;min-height:2.5rem}
+.li-review{max-width:52rem;margin-inline:auto;overflow-wrap:anywhere}
+.li-review h1{margin:.75rem 0 1.25rem}
+.li-review h2{font-size:1.1rem}
+.li-details{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:.5rem 1.25rem;margin:1.25rem 0}
+.li-details dt{font-weight:600}
+.li-details dd{margin:0}
+.li-progress ul{list-style:none;margin:0;padding:0}
+.li-progress li{display:flex;align-items:baseline;flex-wrap:wrap;gap:.4rem .8rem;padding:.55rem 0;overflow-wrap:anywhere}
+.li-progress li+li{border-top:1px solid var(--line)}
+.li-result{display:inline-flex;align-items:baseline;flex-wrap:wrap;gap:.35rem}
+@media(max-width:600px){
+  .li-details{grid-template-columns:1fr;gap:.2rem}
+  .li-details dt:not(:first-child){margin-top:.5rem}
+  .li-pick .inline-form>label,.li-confirm .inline-form>label{width:100%}
+}

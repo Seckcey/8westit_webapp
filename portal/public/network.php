@@ -31,10 +31,15 @@ enforce_https();
 $installMethod = li_method();
 if ($installMethod !== 'legacy') require_once __DIR__ . '/../lib/lan_install_page.php';
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && array_key_exists('li_status', $_GET)) {
-    $response = $installMethod === 'legacy' ? ['status' => 404, 'body' => (object)[]]
-        : lan_install_status_response($_GET['li_status'], current_user(), lan_deploy_enabled(), $installMethod);
+    $response = $installMethod === 'legacy' || !lan_deploy_enabled() || li_positive_id($_GET['li_status']) === null ? ['status' => 404, 'body' => (object)[]]
+        : lan_install_status_response($_GET['li_status'], lan_install_status_user(), true, $installMethod);
     header('Cache-Control: no-store');
     json_out($response['body'], $response['status']);
+}
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $installMethod === 'legacy'
+    && in_array($_POST['action'] ?? null, ['lan_install_review', 'lan_install_confirm'], true)) {
+    http_response_code(404);
+    exit;
 }
 $user = require_login();
 
@@ -127,12 +132,6 @@ function lan_deploy_queue(array $post, array $user): array
         . ' — watch the deploy status on each node below: "enrolled" means the install actually turned into a managed agent.'];
 }
 
-if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $installMethod === 'legacy'
-    && in_array($_POST['action'] ?? null, ['lan_install_review', 'lan_install_confirm'], true)) {
-    http_response_code(404);
-    exit;
-}
-
 // PRG: read + clear the typed flash. ['ok'|'err', msg] or null.
 $flash = $_SESSION['mp_flash'] ?? null; unset($_SESSION['mp_flash']);
 
@@ -217,7 +216,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         if (!$deployOn) { http_response_code(404); exit; }
         $result = $action === 'lan_install_review' ? lan_install_review($_POST, $user) : lan_install_confirm($_POST, $user);
         if (isset($result['view'])) {
-            layout_header('Install over the network', $user, false, true);
+            layout_header('Network', $user, false, true);
             echo lan_install_review_html($result['view'], csrf_token());
             layout_footer(true);
             exit;
@@ -313,7 +312,7 @@ if ($isAdmin && $deployOn && $lanOn && $tree) {
     foreach ($tree as $nets) foreach ($nets as $nodes) foreach ($nodes as $n) {
         if (!empty($n['matched_agent_id'])) $matchedIds[(int)$n['matched_agent_id']] = true;
     }
-    if ($matchedIds) {
+    if ($matchedIds && !$installUi) {
         $mq = db()->query(
             'SELECT id, enrolled_at FROM agents WHERE id IN ('
             . implode(',', array_map('intval', array_keys($matchedIds))) . ')'
@@ -347,6 +346,7 @@ if (isset($scanCounts[0])) {
 $displayTree = $networkClient === null ? [] : network_scan_tree_for_client($tree, $selectedClient);
 if ($installUi && $displayTree) {
     [$installTargets, $deployJobByIp] = lan_install_verdict_sources(db(), tenant_require(), (int)$selectedClient, $deployJobByIp);
+    $agentEnrolledTs = lan_install_enrollment_times(db(), tenant_require(), (int)$selectedClient);
     $installNow = time();
 }
 // One client's network is that client's Network tab for a reader whose row of the client's tabs has one
@@ -478,6 +478,7 @@ layout_header('Network', $user);
       $canDeployForm = $isAdmin && $deployOn && $sender !== null && $deployables && !empty($depsByClient[$nodeClient]);
       if ($installUi) {
           $route = lan_install_network_route(db(), tenant_require(), $nodeClient, (string)$nodes[0]['ip'], $installMethod);
+          if ($route['path'] === 'v2') $formId = 'install-' . $nodeClient . '-' . $s24;
           echo lan_install_pick_html($route, $formId, $nodeClient, $s24, $depsByClient[$nodeClient] ?? [],
               $credsByClient[$nodeClient] ?? [], $csrf, $selectedClient);
           $scanSender = $sender;
@@ -534,7 +535,7 @@ layout_header('Network', $user);
                 <?php
                 if ($installUi && isset($installTargets[$n['ip']])) {
                     echo lan_install_chip_html(lan_install_target_status($installTargets[$n['ip']],
-                        $agentEnrolledTs[(int)($n['matched_agent_id'] ?? 0)] ?? null, $installNow));
+                        $agentEnrolledTs[(int)($n['matched_agent_id'] ?? 0)] ?? null, $installNow), (int)$installTargets[$n['ip']]['job_id']);
                 }
                 // PR 2 verification: when a deploy job has touched this node, say whether the
                 // install actually turned into an enrollment (verdict text names the suspects).

@@ -93,7 +93,7 @@ jobs:
             node portal/tests/network_deploy_confirmation_test.cjs "${RUNNER_TEMP:?}/lan-deploy-forms.json"
           NODE_PATH="$playwright_root/node_modules" \
             PLAYWRIGHT_BROWSERS_PATH="$browsers_root" \
-            node portal/tests/lan_install_page_browser_test.cjs
+            node portal/tests/lan_install_page_browser_test.cjs "${RUNNER_TEMP:?}/lan-install-screens"
           NODE_PATH="$playwright_root/node_modules" \
             PLAYWRIGHT_BROWSERS_PATH="$browsers_root" \
             node portal/tests/client_filter_browser_test.mjs
@@ -124,6 +124,15 @@ jobs:
           NODE_PATH="$playwright_root/node_modules" \
             PLAYWRIGHT_BROWSERS_PATH="$browsers_root" MP_REQUIRE_PLAYWRIGHT=1 \
             node portal/tests/palette_keys_browser_test.mjs
+
+      - name: Upload network install review and progress screenshots
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: lan-install-screens
+          path: ${{ runner.temp }}/lan-install-screens/*.png
+          if-no-files-found: error
+          retention-days: 14
 
   # Visual review with browser contracts: renders every signed-in screen with a made-up MSP and
   # uploads the `screens-gallery` artifact. It is not a required check, but unexpected render/contract

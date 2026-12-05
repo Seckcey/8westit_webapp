@@ -57,6 +57,7 @@ $pdo->exec("ALTER TABLE jobs ADD queued_at DATETIME, ADD delivered_via VARCHAR(1
 $pdo->exec("INSERT INTO tenants(id,slug,name) VALUES (1,'8west','Fixture A'),(2,'other','Fixture B')");
 $pdo->exec("INSERT INTO clients(id,tenant_id,name) VALUES (10,1,'Office'),(11,1,'Workshop'),(20,2,'Remote Office')");
 $pdo->exec("INSERT INTO users(id,username,password_hash) VALUES (7,'fixture-a','unused'),(8,'fixture-b','unused')");
+$pdo->exec("INSERT INTO users(id,username,password_hash,role) VALUES (9,'fixture-tech','unused','tech')");
 $pdo->exec("INSERT INTO enrollment_keys(id,client_id,label,site,key_value,is_active,expires_at) VALUES
     (1,10,'Office setup','West',REPEAT('a',64),1,NULL),(2,10,'Other setup','East',REPEAT('b',64),1,NULL),
     (3,11,'Workshop','',REPEAT('c',64),1,NULL),(4,20,'Remote','',REPEAT('d',64),1,NULL),
@@ -379,6 +380,13 @@ p3_case('one-time sign-in validation and queue failure leave no secret or partia
         p3_check(!str_contains($message, 'synthetic storage failure') && !str_contains($message, 'SQLSTATE')
             && p3_history() === $before, 'queue error is plain and the entire operation rolls back');
     } finally { $pdo->exec('DROP TRIGGER p3_refuse_secret'); }
+    $pdo->exec("CREATE TRIGGER p3_refuse_audit BEFORE INSERT ON audit_log FOR EACH ROW
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic audit failure'");
+    try {
+        $message = p3_error(lan_install_confirm($private + $fields,$actor));
+        p3_check(!str_contains($message,'synthetic audit failure') && p3_history() === $before,
+            'an audit failure also rolls back the job, its targets and its sealed account');
+    } finally { $pdo->exec('DROP TRIGGER p3_refuse_audit'); }
 });
 
 p3_case('same token twice and overlapping active installs', static function () use ($post,$actor,$private,$pdo): void {
@@ -408,16 +416,38 @@ p3_case('a used token and a fresh review after completion are different requests
     $now = time();
     $first = p3_view(lan_install_page_request($pdo,$post,$actor,false,$now));
     $fields = ['token'=>$first['token']] + $post;
-    p3_check(lan_install_page_request($pdo,$fields,$actor,true,$now+1)['flash'][0] === 'ok', 'original confirmation queued');
-    $pdo->exec("UPDATE jobs SET status='done'");
+    p3_check(lan_install_page_request($pdo,$fields,$actor,true,$now)['flash'][0] === 'ok', 'original confirmation queued');
+    $pdo->prepare("UPDATE jobs SET status='done', created_at=FROM_UNIXTIME(?)")->execute([$now]);
     $before = p3_history();
-    // The review is still cryptographically valid. Replaying it cannot mean a second request to install.
-    p3_public(lan_install_page_request($pdo,$fields,$actor,true,$now+2));
+    // Creation in the issue second spends the token even when the job finishes in that same second.
+    $fresh = p3_view(lan_install_page_request($pdo,$fields,$actor,true,$now), true);
     p3_check($before === p3_history() && count($before['jobs']) === 1, 'a used token still identifies one job');
-    $fresh = p3_view(lan_install_page_request($pdo,$post,$actor,false,$now+3));
-    p3_check($fresh['token'] !== $first['token'], 'a later review of the same selection issues a fresh token');
-    $reply = lan_install_page_request($pdo,['token'=>$fresh['token']] + $post,$actor,true,$now+4);
+    $freshAt = (int)explode('.', $fresh['token'])[1];
+    p3_check($fresh['token'] !== $first['token'] && $freshAt === $now + 1,
+        'the returned review starts after the job that spent the original token');
+    $reply = lan_install_page_request($pdo,['token'=>$fresh['token']] + $post,$actor,true,$freshAt);
     p3_check($reply['flash'][0] === 'ok' && count(p3_history()['jobs']) === 2, 'a fresh review can retry the finished job');
+    $ordinary = p3_view(lan_install_page_request($pdo,$post,$actor,false,$now+3));
+    p3_check($ordinary['token'] !== $first['token'], 'a later review of the same selection issues a fresh token');
+});
+
+p3_case('a later install touching any selected IP spends an unused review for that client only', static function () use ($pdo,$post,$actor): void {
+    p3_clean_history();
+    $now = time();
+    $fields = ['token'=>p3_view(lan_install_page_request($pdo,$post,$actor,false,$now))['token']] + $post;
+    p3_history_job(3,11,[[101,'192.0.2.31','failed']],'done');
+    p3_history_job(4,20,[[102,'192.0.2.31','failed']],'done',tenantId: 2);
+    p3_history_job(1,10,[[33,'192.0.2.33','failed']],'done');
+    p3_history_job(1,10,[[32,'192.0.2.32','failed']],'done','lan_scan');
+    $pdo->prepare('UPDATE jobs SET created_at=FROM_UNIXTIME(?)')->execute([$now]);
+    $overlap = p3_history_job(1,10,[[32,'192.0.2.32','failed']],'done');
+    $pdo->prepare('UPDATE jobs SET created_at=FROM_UNIXTIME(?) WHERE id=?')->execute([$now+1,$overlap]);
+    $before = p3_history();
+    p3_view(lan_install_page_request($pdo,$fields,$actor,true,$now+2),true);
+    p3_check(p3_history() === $before,'a later job touching just one reviewed IP spends the token without a write');
+    $pdo->prepare('UPDATE jobs SET created_at=FROM_UNIXTIME(?) WHERE id=?')->execute([$now-1,$overlap]);
+    p3_check(lan_install_page_request($pdo,$fields,$actor,true,$now+2)['flash'][0] === 'ok',
+        'older, unrelated, foreign and other job types do not spend this review');
 });
 
 p3_case('two simultaneous confirms create exactly one job', static function () use ($pdo,$control,$root,$post,$private): void {
@@ -569,6 +599,25 @@ p3_case('latest target and job reads respect client, tenant, job type and matche
     } finally { $pdo->exec('UPDATE lan_nodes SET matched_agent_id=NULL WHERE id=31'); }
 });
 
+p3_case('empty jobs and historical targets without a node reference remain readable', static function () use ($pdo): void {
+    p3_clean_history();
+    $empty = p3_history_job(1,10,[],'done');
+    p3_check(lan_install_job_targets($pdo,1,$empty) === ['id'=>$empty,'status'=>'done','targets'=>[]],
+        'a tenant-owned empty job has an empty target list');
+    $id = p3_history_job(1,10,[[null,'192.0.2.31','installed']],'done');
+    $pdo->exec('UPDATE lan_nodes SET matched_agent_id=1 WHERE id=31');
+    try {
+        $row = lan_install_job_targets($pdo,1,$id)['targets'][0];
+        p3_check($row['node_id'] === null && $row['enrolled_at'] !== null && $row['ip'] === '192.0.2.31'
+            && (lan_install_enrollment_times($pdo,1,10)[1] ?? null) === strtotime($row['enrolled_at'] . ' UTC'),
+            'a target without an ID can use a current match on its own client and address');
+        $pdo->exec('UPDATE lan_nodes SET matched_agent_id=4 WHERE id=31');
+        p3_check(lan_install_job_targets($pdo,1,$id)['targets'][0]['enrolled_at'] === null
+            && !isset(lan_install_enrollment_times($pdo,1,10)[4]),
+            'a foreign matched agent cannot supply an enrollment time');
+    } finally { $pdo->exec('UPDATE lan_nodes SET matched_agent_id=NULL WHERE id=31'); }
+});
+
 p3_case('account usage is scoped metadata only', static function () use ($pdo,$stored,$foreignAccount): void {
     $pdo->prepare('UPDATE lan_deploy_creds SET last_used_at=? WHERE id=?')->execute(['2026-12-01 09:30:00',$stored]);
     $rows = lan_install_accounts($pdo,1);
@@ -638,6 +687,7 @@ p3_case('status endpoint refusals share one empty JSON object', static function 
     $otherType = p3_history_job(1,10,[], 'running','lan_scan');
     $before = p3_history();
     $cases = [[(string)$id,null,true,'auto'],[(string)$id,['id'=>7,'role'=>'tech'],true,'v2'],
+        [(string)$id,['role'=>'admin'],true,'v2'], [(string)$id,['id'=>7,'role'=>'admin','tenant_id'=>2],true,'auto'],
         [(string)$id,$actor,false,'auto'],[(string)$id,$actor,true,'legacy']];
     foreach (['','0','-1','+1','01','1.0',' 1','1e2',[],str_repeat('9',32),'999999',(string)$foreign,(string)$otherType] as $bad) {
         $cases[] = [$bad,$actor,true,'v2'];
@@ -651,19 +701,31 @@ p3_case('status endpoint refusals share one empty JSON object', static function 
 
 p3_with_page($root, static function (callable $request, string $session) use ($post,$private): void {
     p3_case('legacy and anonymous status requests have no layout, redirect or flash side effects', static function () use ($request,$session,$post): void {
-        $saved = 'mp_flash|' . serialize(['ok','Existing notice']);
+        $saved = 'uid|i:7;auth_origin|s:5:"local";mp_flash|' . serialize(['ok','Existing notice']);
         core_test_put($session,$saved);
         $before = p3_history();
         foreach (['lan_install_review','lan_install_confirm'] as $action) {
             [$status,$headers,$body] = $request('legacy','',['action'=>$action,'csrf'=>'fixture-csrf'] + $post);
             p3_check($status === 404 && $body === '' && !isset($headers['location']), 'legacy refuses before consuming flash');
+            [$status,$headers,$body] = $request('legacy','',['action'=>$action] + $post,'guest',null);
+            p3_check($status === 404 && $body === '' && !isset($headers['location']) && !isset($headers['set-cookie']),
+                'legacy ignores new actions before opening a session');
         }
-        foreach ([['legacy','admin'], ['auto','guest'], ['v2','tech']] as [$method,$role]) {
-            [$status,$headers,$body] = $request($method,'?li_status=1',null,$role);
+        touch($session, time()-60);
+        clearstatcache(true,$session);
+        $mtime = filemtime($session);
+        $files = glob(dirname($session) . '/sess_*');
+        foreach ([['legacy','admin','fixture'], ['auto','guest','fixture'], ['v2','tech','fixture'],
+            ['auto','admin',null], ['v2','admin','no-such-session']] as [$method,$role,$cookie]) {
+            [$status,$headers,$body] = $request($method,'?li_status=1',null,$role,$cookie);
             p3_check($status === 404 && $body === '{}' && !isset($headers['location']) && !isset($headers['x-test-layout'])
+                && !isset($headers['set-cookie'])
                 && ($headers['cache-control'] ?? '') === 'no-store' && ($headers['x-content-type-options'] ?? '') === 'nosniff'
                 && str_starts_with($headers['content-type'] ?? '', 'application/json'), 'uniform JSON denial before layout or login redirect');
         }
+        clearstatcache(true,$session);
+        p3_check($mtime === filemtime($session) && glob(dirname($session) . '/sess_*') === $files,
+            'a denied poll neither creates a session file nor renews an existing one');
         p3_check(file_get_contents($session) === $saved && p3_history() === $before,'status and legacy POST preserve existing state');
     });
     p3_case('actual POST dispatch, focused review, flash, redirect and progress GET', static function () use ($request,$session,$post,$private): void {
@@ -694,9 +756,19 @@ p3_with_page($root, static function (callable $request, string $session) use ($p
         $history = p3_history();
         p3_check($status === 302 && $headers['location'] === 'network.php?client=10' && str_contains($saved,'Office sender 1')
             && !str_contains($saved,$token) && count($history['jobs']) === 1, 'confirm uses the existing client redirect and a public flash');
-        [$status,$headers,$body] = $request('v2','?li_status=' . $history['jobs'][0]['id']);
+        $query = '?li_status=' . $history['jobs'][0]['id'];
+        touch($session,time()-60);
+        clearstatcache(true,$session);
+        $mtime = filemtime($session);
+        foreach (['guest','tech'] as $role) {
+            [$status,$headers,$body] = $request('v2',$query,null,$role);
+            p3_check($status === 404 && $body === '{}' && !isset($headers['set-cookie']), 'a real job is hidden from guests and technicians');
+        }
+        [$status,$headers,$body] = $request('v2',$query);
+        clearstatcache(true,$session);
         $json = json_decode($body,true,16,JSON_THROW_ON_ERROR);
         p3_check($status === 200 && ($headers['cache-control'] ?? '') === 'no-store' && ($headers['x-content-type-options'] ?? '') === 'nosniff'
+            && !isset($headers['set-cookie']) && filemtime($session) === $mtime
             && !isset($headers['x-test-layout']) && $json['done'] === false && count($json['targets']) === 2
             && file_get_contents($session) === $saved && p3_history() === $history, 'status refresh preserves a pending success flash and all rows');
     });
