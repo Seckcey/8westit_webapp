@@ -122,8 +122,9 @@ namespace EightWest.Agent
                 var certs = new X509Certificate2Collection();
                 try
                 {
-                    if (WinVerifyTrust(new IntPtr(-1), ref action, ref data) != 0)
-                        throw new UpdateFailure("Windows could not verify the file signature.");
+                    int status = WinVerifyTrust(new IntPtr(-1), ref action, ref data);
+                    if (status != 0)
+                        throw new UpdateFailure("Windows could not verify the file signature.", status);
                     var provider = WTHelperProvDataFromStateData(data.State);
                     var signer = provider == IntPtr.Zero ? IntPtr.Zero : WTHelperGetProvSignerFromChain(provider, 0, false, 0);
                     if (signer == IntPtr.Zero) throw new UpdateFailure("Windows did not identify the package signer.");

@@ -54,10 +54,22 @@ test('S6 installs packages only through the compiled signer policy', () => {
   assert.equal((media.match(/"expected_publisher"/g) || []).length, 1);
   assert.match(media, /IsNullOrWhiteSpace\(Text\(auth,"expected_publisher"\)\)/);
   assert.doesNotMatch(media, /WinVerifyTrust|CreateFromSignedFile|SignerRoute/);
+  const lanPath = 'LanInstall/LanInstallPackage.cs';
   const callers = fs.readdirSync(root, { recursive: true }).filter(name => name.endsWith('.cs')
-    && !/^(bin|obj)[\\/]/.test(name) && name !== 'PackageSignerPolicy.cs' && /PackageSignerPolicy\./.test(read(name)));
-  assert.deepEqual(callers, ['WindowsPackageUpdate.cs']);
+    && !/^(bin|obj)[\\/]/.test(name) && name !== 'PackageSignerPolicy.cs' && /PackageSignerPolicy\b/.test(read(name)))
+    .map(name => name.split(path.sep).join('/')).sort();
+  assert.deepEqual(callers, [lanPath, 'WindowsPackageUpdate.cs']);
   assert.equal((media.match(/PackageSignerPolicy\./g) || []).length, 1);
+
+  const lan = read(lanPath);
+  assert.equal((lan.match(/\bPackageSignerPolicy\b/g) || []).length, 1, 'LAN install has exactly one signer policy reference');
+  const lanCode = lan.replace(/\/\*[\s\S]*?\*\/|\/\/[^\r\n]*/g, '');
+  assert.match(lanCode, /file\s*=>\s*PackageSignerPolicy\.VerifyFile\(\s*file,\s*Array\.Empty<string>\(\)\s*\)\s*,/,
+    'the LAN verifier supplies an empty thumbprint list');
+  assert.deepEqual(Array.from(lan.matchAll(/\bSignerRoute\s*\.\s*(\w+)/g), match => match[1]), ['Identity', 'SameSigner']);
+  assert.match(lanCode, /\broute\s*=\s*signer\(\s*file\s*\)\s*;/, 'the route comes from verifying the file');
+  assert.match(lanCode, /if\s*\(\s*route\s*!=\s*SignerRoute\.Identity\s*&&\s*route\s*!=\s*SignerRoute\.SameSigner\s*\)\s*return\s+Untrusted\s*;/,
+    'every other LAN signer route is refused');
 });
 
 test('S6 updater and restart run fixed actions without a shell', () => {

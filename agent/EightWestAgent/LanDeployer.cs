@@ -91,7 +91,7 @@ namespace EightWest.Agent
         public const string ArtifactPath = "/installer_artifact.php";
         /// <summary>Upper bound on a manifest response and on an installer, before any parsing.</summary>
         private const int MaxManifestBytes = 64 * 1024;
-        private const long MaxMsiBytes = 512L * 1024 * 1024;
+        internal const long MaxMsiBytes = 512L * 1024 * 1024;
 
         // Set once by Worker (after Config.Load) — the msi_url host pin is checked against it.
         private static string _portalUrl;

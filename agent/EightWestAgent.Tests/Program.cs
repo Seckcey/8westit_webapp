@@ -389,6 +389,7 @@ namespace EightWest.Agent.Tests
             if (args.Length == 1 && args[0] == "--lan-deploy-lows-only")
             {
                 LanDeployLowTests.Run(Assert);
+                LanInstallTests.Run(Assert);
                 Console.WriteLine(SummaryLine(_passed, _failed, _skipped));
                 return _failed == 0 ? 0 : 1;
             }
@@ -1372,6 +1373,7 @@ namespace EightWest.Agent.Tests
             Func<string, string> dj = fields => "{" + fields + "}";
             Func<string, string> withTargets = targets => dj("\"targets\":" + targets + "," + deployRest);
             LanDeployLowTests.Run(Assert);
+            LanInstallTests.Run(Assert);
             LanDeployer.DeployPayload pl; List<string> inv; string perr;
             Assert(!LanDeployer.TryParsePayload("not json", deployPortal, out pl, out inv, out perr) && perr.Length > 0,
                 "bad JSON is rejected with a clear error");
