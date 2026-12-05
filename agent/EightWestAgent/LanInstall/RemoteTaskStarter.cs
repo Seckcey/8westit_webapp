@@ -180,8 +180,8 @@ namespace EightWest.Agent
             RawSecurityDescriptor sd;
             try { sd = new RawSecurityDescriptor(sddl); }
             catch (Exception) { return false; }
-            if ((sd.ControlFlags & ControlFlags.DiscretionaryAclProtected) == 0 ||
-                sd.DiscretionaryAcl == null || sd.DiscretionaryAcl.Count < 2) return false;
+            // Task Scheduler can omit P on read-back. Check every effective grant and require both principals.
+            if (sd.DiscretionaryAcl == null || sd.DiscretionaryAcl.Count < 2) return false;
             bool system = false, admins = false;
             foreach (GenericAce entry in sd.DiscretionaryAcl)
             {

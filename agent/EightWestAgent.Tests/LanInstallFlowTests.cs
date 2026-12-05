@@ -1258,17 +1258,33 @@ namespace EightWest.Agent.Tests
                     test("SMB class " + code + " local=" + local, () => LanInstallStaging.ReasonForSmbError(code, local) == expected);
                 }
             }
-            foreach (var row in new[] {
-                ("D:P(A;;FA;;;SY)(A;;FA;;;BA)", true), ("D:P(A;;FA;;;BA)(A;;FA;;;SY)", true),
-                ("D:PAI(A;;FA;;;SY)(A;;FA;;;BA)", true), ("D:PAR(A;;FA;;;SY)(A;;FA;;;BA)", true),
-                ("O:BAG:SYD:P(A;;FA;;;SY)(A;;FA;;;BA)", true),
-                ("D:P(A;;0x1200a9;;;SY)(A;;0x1f01ff;;;SY)(A;;FA;;;BA)", true),
-                ("D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;BU)", false),
-                ("D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;AU)", false),
-                ("D:(A;;FA;;;SY)(A;;FA;;;BA)", false), ("D:P(D;;FA;;;SY)(A;;FA;;;BA)", false), ("", false),
-                ("D:P(A;IO;FA;;;SY)(A;;FA;;;BA)", false), ("D:P(A;;0x0;;;SY)(A;;FA;;;BA)", false),
-                ("D:P(A;;FA;;;S-1-invalid)(A;;FA;;;BA)", false) })
-                test("task DACL accepts only protected SYSTEM and Administrators allow entries", () => RemoteTaskStarter.SecurityMatches(row.Item1) == row.Item2);
+            foreach (var row in new (string Label, string Sddl, bool Allowed)[] {
+                ("requested descriptor", "D:P(A;;FA;;;SY)(A;;FA;;;BA)", true),
+                ("reordered entries", "D:P(A;;FA;;;BA)(A;;FA;;;SY)", true),
+                ("auto-inherited flag", "D:PAI(A;;FA;;;SY)(A;;FA;;;BA)", true),
+                ("auto-inherit requested flag", "D:PAR(A;;FA;;;SY)(A;;FA;;;BA)", true),
+                ("owner and group present", "O:BAG:SYD:P(A;;FA;;;SY)(A;;FA;;;BA)", true),
+                ("multiple SYSTEM grants", "D:P(A;;0x1200a9;;;SY)(A;;0x1f01ff;;;SY)(A;;FA;;;BA)", true),
+                ("real windows-2022 read-back", "D:(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;SY)", true),
+                ("SYSTEM and Administrators without P", "D:(A;;FA;;;SY)(A;;FA;;;BA)", true),
+                ("additional Users grant", "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;BU)", false),
+                ("additional Authenticated Users grant", "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;AU)", false),
+                ("additional Authenticated Users grant without P", "D:(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;AU)", false),
+                ("additional Everyone grant without P", "D:(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;WD)", false),
+                ("deny entry", "D:P(D;;FA;;;SY)(A;;FA;;;BA)", false),
+                ("deny entry without P", "D:(D;;FR;;;SY)(A;;FA;;;SY)(A;;FA;;;BA)", false),
+                ("only SYSTEM without P", "D:(A;;FA;;;SY)(A;;FR;;;SY)", false),
+                ("only Administrators without P", "D:(A;;FA;;;BA)(A;;FR;;;BA)", false),
+                ("inherit-only entry", "D:P(A;IO;FA;;;SY)(A;;FA;;;BA)", false),
+                ("zero-mask entry", "D:P(A;;0x0;;;SY)(A;;FA;;;BA)", false),
+                ("callback allow entry", "D:(A;;FA;;;SY)(A;;FA;;;BA)(XA;;FR;;;SY;(@User.Department == \"fixture\"))", false),
+                ("object allow entry", "D:(A;;FA;;;SY)(A;;FA;;;BA)(OA;;FR;00000000-0000-0000-0000-000000000001;;SY)", false),
+                ("empty DACL", "D:", false),
+                ("null DACL", "D:NO_ACCESS_CONTROL", false),
+                ("empty input", "", false),
+                ("null input", null, false),
+                ("unparsable SID", "D:P(A;;FA;;;S-1-invalid)(A;;FA;;;BA)", false) })
+                test("task DACL, " + row.Label, () => RemoteTaskStarter.SecurityMatches(row.Sddl) == row.Allowed);
             test("paths are derived from the share's actual drive", () =>
                 LanInstallStaging.LocalMsiPath(@"E:\System Root", Relative) == LocalMsi
                 && LanInstallStaging.SystemMsiexecPath(@"E:\System Root") == @"E:\System Root\System32\msiexec.exe");

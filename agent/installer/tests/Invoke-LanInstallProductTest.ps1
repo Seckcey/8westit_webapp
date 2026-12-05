@@ -376,15 +376,15 @@ try {
     try {
         $expiry = Invoke-Entry 'fail' -Expiry
         $endBoundaryUtc = [DateTimeOffset]::FromUnixTimeSeconds($expiry.end_unix).UtcDateTime
-        $presentAtBoundary = $false
+        $seenPresent = $false
         $watch = [Diagnostics.Stopwatch]::StartNew()
         do {
             $observationStart = [DateTime]::UtcNow
             if (@(Fixture-TaskNames) -cnotcontains $expiry.task) {
-                $expired = $presentAtBoundary
+                $expired = $seenPresent -and ($observationStart -ge $endBoundaryUtc)
                 break
             }
-            if ($observationStart -ge $endBoundaryUtc) { $presentAtBoundary = $true }
+            $seenPresent = $true
             Start-Sleep -Seconds 2
         } while ($watch.Elapsed.TotalMinutes -lt 4)
     } catch { Write-Host ('Expiry observation failed (' + $_.Exception.GetType().Name + ').') }
