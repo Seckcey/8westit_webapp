@@ -98,7 +98,7 @@ check(empty($closed['ok']) && $closed['reason']==='skipped' && $jobs()===0 && $a
 $setAlert($metric,$instance,$threshold,$op);
 if ($newService) {
     $noSession=automation_dispatch_candidate($aid,$alert);
-    check(empty($noSession['ok']) && $noSession['reason']==='safety_blocked' && $jobs()===0,'a background runner cannot skip the client decision');
+    check(empty($noSession['ok']) && $noSession['reason']==='westy_only' && $jobs()===0,'a background runner cannot skip the client decision');
     if ($scenario==='Audiosrv') {
         // Same online device, selected queue, current approvals and open exact triggers for both previews.
         $p->exec("INSERT INTO alerts(agent_id,rule_key,metric_key,instance,severity,status,opened_at)
@@ -107,7 +107,7 @@ if ($newService) {
         $spooler=automation_dispatch_candidate((int)$scripts['fix_restart_spooler']['id'],$spoolerAlert,null,true);
         $audio=automation_dispatch_candidate($aid,$alert,null,true);
         check($spooler===['ok'=>true,'reason'=>'eligible'],'sessionless Spooler reaches the eligible preview for its matching approved automation');
-        check($audio===['ok'=>false,'reason'=>'safety_blocked'] && $jobs()===0,'the same sessionless preview requires a case for Windows Audio');
+        check($audio===['ok'=>false,'reason'=>'westy_only'] && $jobs()===0,'the same sessionless preview requires a case for Windows Audio');
         $p->prepare('DELETE FROM alerts WHERE id=?')->execute([$spoolerAlert['id']]);
     }
     $setCap('low_risk_actions',false);

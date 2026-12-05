@@ -2,6 +2,7 @@
 /** Actual B-shaped retained repair, v2 continuation, approval, dispatcher and migration; synthetic transport only. */
 declare(strict_types=1);
 require __DIR__.'/westy_capability_policy_mysql_test.php';
+require_once $root.'/lib/westy_automatic_retry.php';
 $beforeMigration=$repairHistory();
 $originalAttempt=$p->query('SELECT * FROM westy_repair_attempts')->fetch();$originalRun=(int)$originalAttempt['automation_run_id'];
 $oldSid=(int)$i['session_id'];$oldJob=$job;$oldQueue=$q;$oldItem=$i;
@@ -98,6 +99,7 @@ $receiver=static function(string $body)use(&$server,$w):array{
             'accepted_continuation'=>$server['accepted']];
 };
 $GLOBALS['continuation_receiver']=$receiver;
+if(!westy_repair_prestate_columns($p))mp_test_execute_sql_file($p,mp_test_migration('2026-11-21_recipe_prestate.sql'));
 $originalRows=static fn():array=>[
     $p->query('SELECT * FROM jobs WHERE id='.$oldJob)->fetch(),
     $p->query('SELECT * FROM repair_executions WHERE job_id='.$oldJob)->fetch(),
@@ -114,7 +116,68 @@ try{
     // A disposable fixture represents the same retained attempt after its existing
     // 360-minute window. Application code never adjusts this recorded timestamp.
     $p->exec('UPDATE automation_runs SET created_at=UTC_TIMESTAMP()-INTERVAL 361 MINUTE WHERE id='.$originalRun);
+    check(westy_retry_policy()===['max_attempts'=>2,'backoff_minutes'=>[360,1440]],'two default waits measured from handoff');
+    $early=westy_continuation_step($p,$w['id'],$receiver);
+    check($early['state']==='ineligible' && $server['resume_calls']===0,'grant waits after the repair cooldown has elapsed');
+    $p->prepare('UPDATE westy_alert_queue_items SET finished_at=UTC_TIMESTAMP()-INTERVAL 361 MINUTE WHERE tenant_id=1 AND id=?')->execute([$oldItem['id']]);
+    $p->beginTransaction();
+    try{
+        foreach([1,2] as $count){
+            westy_continuation_record($p,$w['id'],westy_workflow_uuid(),'activated',['session_id'=>12340+$count],1,3);
+            $item=westy_queue_item_for_session($p,$oldSid);
+            $reason=westy_retry_eligible($p,$w,$item,time());
+            check(westy_retry_attempts($p,$w['id'])===$count && $reason===($count===1?'backoff':'attempt_limit'),'second wait and third attempt ceiling');
+        }
+    }finally{$p->rollBack();}
     $before=$originalRows();
+    foreach(['done','error','expired'] as $ended){
+        $p->beginTransaction();
+        try{
+            $p->prepare("UPDATE jobs SET status=?,exit_code=?,picked_at=UTC_TIMESTAMP()-INTERVAL 4 HOUR,finished_at=UTC_TIMESTAMP()-INTERVAL 2 HOUR WHERE id=?")
+                ->execute([$ended,$ended==='expired'?null:($ended==='done'?0:1),$oldJob]);
+            $p->prepare("UPDATE repair_executions SET refused_at=NULL,delivered_at=UTC_TIMESTAMP()-INTERVAL 4 HOUR WHERE tenant_id=1 AND job_id=?")->execute([$oldJob]);
+            if($ended==='expired'){
+                check(denied(static fn()=>westy_continuation_history($p,$w)),'a delivered recipe with an unknown result still holds');
+                require_once $root.'/lib/repair_settlement.php';
+                $r=tenant_query($p,'SELECT * FROM repair_executions WHERE tenant_id=? AND job_id=?',[1,$oldJob])->fetch();
+                mp_audit_write($p,1,null,3,'repair_auto_settled',repair_settlement_detail($r).'reboot_proven','',true);
+            }
+            $original=$originalRows();$history=westy_continuation_history($p,$w);
+            check($history['repair']['execution']['status']===$ended && $originalRows()===$original,'closed recipe history is immutable: '.$ended);
+            if($ended==='done'){
+                $p->prepare('DELETE FROM westy_queue_approvals WHERE tenant_id=1 AND session_id=? AND job_id=?')->execute([$oldSid,$oldJob]);
+                $p->prepare('UPDATE repair_executions SET ai_staff_id=NULL WHERE tenant_id=1 AND job_id=?')->execute([$oldJob]);
+                check(denied(static fn()=>westy_continuation_history($p,$w)),'a result alone cannot rebind an unattributed repair');
+                $p->prepare("UPDATE repair_executions SET ai_staff_id=(SELECT MIN(id) FROM ai_staff_members WHERE tenant_id=1) WHERE tenant_id=1 AND job_id=?")->execute([$oldJob]);
+                $delivery=$p->prepare("INSERT INTO ai_actions(tenant_id,ai_staff_id,actor_key,session_id,client_id,agent_id,job_id,execution_generation,script_sha256,phase,action_class,action)
+                    SELECT tenant_id,ai_staff_id,'synthetic-role',session_id,?,agent_id,job_id,generation,script_sha256,'delivered','C1','execution'
+                    FROM repair_executions WHERE tenant_id=1 AND job_id=?");
+                $p->exec('SAVEPOINT before_delivery');
+                $delivery->execute([null,$oldJob]);
+                check(denied(static fn()=>westy_continuation_history($p,$w)),'a delivery without the original client binding cannot authorize a retry');
+                $p->exec('ROLLBACK TO SAVEPOINT before_delivery');
+                $delivery->execute([westy_queue_item_for_session($p,$oldSid)['client_id'],$oldJob]);
+                check(isset(westy_continuation_history($p,$w)['repair']['delivery_action']),'an automatic recipe uses its original case delivery receipt');
+                $p->prepare("UPDATE repair_executions SET approval_fingerprint=? WHERE tenant_id=1 AND job_id=?")->execute([str_repeat('9',64),$oldJob]);
+                check(denied(static fn()=>westy_continuation_history($p,$w)),'the original run must acknowledge the same automation revision');
+            }
+            if($ended==='error'){
+                $undoJob=41111;$undoScript='Synthetic prior undo';
+                repair_test_seed_unknown_job($p,$undoJob,3,$undoScript,10000);
+                $p->prepare("INSERT INTO repair_executions(tenant_id,agent_id,client_id,customer_id,job_id,owner_token,owner_kind,subject_id,session_id,script_sha256,expires_at,delivered_at)
+                    VALUES(1,3,1,?,?,'synthetic-undo','rollback',?,?,?,UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()-INTERVAL 3 HOUR)")
+                    ->execute([$w['customer_id'],$undoJob,$originalRun,$oldSid,hash('sha256',$undoScript)]);
+                $p->prepare("UPDATE westy_repair_attempts SET rollback_job_id=?,rollback_state='unavailable' WHERE tenant_id=1 AND automation_run_id=?")->execute([$undoJob,$originalRun]);
+                check(denied(static fn()=>westy_continuation_history($p,$w)),'an unsettled undo holds a completed repair');
+                $p->prepare("UPDATE repair_executions SET delivered_at=NULL,refused_at=UTC_TIMESTAMP()-INTERVAL 2 HOUR WHERE tenant_id=1 AND job_id=?")->execute([$undoJob]);
+                $p->prepare("UPDATE jobs SET picked_at=NULL WHERE agent_id=3 AND id=?")->execute([$undoJob]);
+                check(count(westy_continuation_history($p,$w)['executions'])===2,'the bound refused and never dispatched undo is covered by the history');
+                $p->prepare("UPDATE repair_executions SET delivered_at=UTC_TIMESTAMP()-INTERVAL 3 HOUR,refused_at=NULL WHERE tenant_id=1 AND job_id=?")->execute([$undoJob]);
+                $p->prepare("UPDATE jobs SET status='done',exit_code=0,picked_at=UTC_TIMESTAMP()-INTERVAL 3 HOUR,finished_at=UTC_TIMESTAMP()-INTERVAL 1 HOUR WHERE agent_id=3 AND id=?")->execute([$undoJob]);
+                check(count(westy_continuation_history($p,$w)['executions'])===2,'the bound terminal undo is covered by the history');
+            }
+        }finally{$p->rollBack();}
+    }
     foreach(['picked job','delivered receipt','unexpired own lease','changed job material','changed approval material','another consumed job',
         'another receipt customer','another automation','bound native action','expired foreign native binding'] as $fault){
         $p->beginTransaction();

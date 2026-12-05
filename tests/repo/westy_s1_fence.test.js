@@ -83,7 +83,7 @@ test('S1 decisions and policy hashes share the effective level and sponsor ident
   for (const name of ['westy_s1_test', 'westy_s1_mysql_test']) assert.ok(read('.github/workflows/ci.yml').includes(name));
 });
 
-test('S1 T22 retains prior material and pins the two approved S11 catalog additions', () => {
+test('S1 T22 retains both prior catalogs and pins the reviewed diagnostic additions', () => {
   const ai = read('portal/lib/ai.php');
   assert.equal(sha(body(ai, 'function ai_assistant_material()', 'function ai_assistant_fingerprint(')), '4e923b9a831a54623bf3eeb7f10b4e0ca8423080d0d0bed5d88cdbb8f605273c');
   const workflow = read('portal/lib/westy_workflow_policy.php');
@@ -91,5 +91,7 @@ test('S1 T22 retains prior material and pins the two approved S11 catalog additi
   const prompt = workflow.slice(workflow.indexOf('const WESTY_WORKFLOW_PROMPT'));
   const prior = checks.slice(0, checks.indexOf("        'event_log_errors'")) + checks.slice(checks.lastIndexOf('    ];'));
   assert.equal(sha(prior + prompt), '2660c3bfaa819a4df1ed8897f2bc5ace095340b23f502e362cc8768c031fd789');
-  assert.equal(sha(checks + prompt), '814388813fad51f3baad48bc746968cada40f7fb73e34e03f24ff785cf9b637d');
+  const s11 = checks.slice(0, checks.indexOf("        'pending_restart'")) + checks.slice(checks.lastIndexOf('    ];'));
+  assert.equal(sha(s11 + prompt), '814388813fad51f3baad48bc746968cada40f7fb73e34e03f24ff785cf9b637d');
+  assert.equal(sha(checks + prompt), 'ff455c527fd1fa7fdf95f18749491f03ae5c79e8f65c546b6c70fc861214e110');
 });

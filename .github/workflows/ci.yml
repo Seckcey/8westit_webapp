@@ -77,6 +77,7 @@ jobs:
           $digest = (Get-FileHash -InputStream ([IO.MemoryStream]::new($bytes)) -Algorithm SHA256).Hash.ToLowerInvariant()
           $path = Join-Path $env:RUNNER_TEMP 'eventlog-checks.txt'
           [IO.File]::WriteAllBytes($path, $bytes)
+          ./portal/tests/westy_s11_checks.ps1
           php portal/tests/westy_eventlog_verdict_test.php --parse-checks $path $digest
       - name: Exercise the data-drive Recycle Bin cleanup on a temporary drive
         shell: powershell
@@ -232,6 +233,10 @@ jobs:
           php portal/tests/westy_autonomy_policy_test.php
           php portal/tests/westy_s1_test.php
           php portal/tests/westy_s11_test.php
+          php portal/tests/westy_desk_findings_test.php
+          php portal/tests/automation_westy_session_only_test.php
+          php portal/tests/repair_settlement_test.php
+          php portal/tests/westy_outcome_report_test.php
           php portal/tests/westy_autonomy_s4_test.php
           php portal/tests/repair_prestate_test.php
           php portal/tests/repair_update_service_test.php

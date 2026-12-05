@@ -57,6 +57,22 @@ $archive=static function(PDO $conn,int $id,string $rule,int $client=1,int $age=6
     if($automatic)$conn->prepare('INSERT INTO westy_automatic_queue_origins VALUES(1,?,1,?)')->execute([$uuid,$stamp]);
 };
 $reset();
+$alert(901,'baseline:mem');$alert(902,'script_signal');
+$p->exec("UPDATE alerts SET metric_key='mem',instance='' WHERE id=901");
+$p->exec("UPDATE alerts SET metric_key='script#12',instance='' WHERE id=902");
+check($tick()===[901,902],'new baseline and script signals admitted under diagnosis caps');
+westy_queue_tick($p);
+$baselineItem=queue_item(westy_queue_active($p));
+$baselineSession=westy_diag_session_get($p,1,(int)$baselineItem['session_id']);
+$p->exec("CREATE TEMPORARY TABLE client_autonomy_policies AS SELECT 1 AS tenant_id,1 AS client_id,
+    'auto' AS level_c0,'auto' AS level_c1,'auto' AS level_c2_updates,'auto' AS level_c2,'auto' AS level_c3,'auto' AS level_c4,
+    1 AS revision,NULL AS stopped_at,NULL AS stopped_by,NULL AS updates_paused_at,NULL AS updates_paused_until,NULL AS updates_paused_by,
+    NULL AS updates_stopped_at,NULL AS updates_stopped_by,NULL AS updated_by,'Synthetic policy' AS reason,UTC_TIMESTAMP() AS updated_at");
+$limits=westy_autonomy_effective($p,$baselineSession,'C4');
+check($baselineItem['rule_key']==='baseline:mem' && $limits['limits']['client']==='auto' && $limits['limits']['route']==='propose' && $limits['level']==='propose',
+    'a change on the admitted baseline case requires approval at auto');
+$p->exec('DROP TEMPORARY TABLE client_autonomy_policies');
+$reset();
 foreach(['A','a','B','C','D','E','F'] as $i=>$instance)$alert(1000+$i,'eventlog_error_count:'.$instance);
 check($tick()===[1000,1002,1003,1004,1005],'one per device/rule and five per client including this batch');
 check(westy_intake_state($p)['after_alert_id']===1006,'skipped sixth case advances cursor');

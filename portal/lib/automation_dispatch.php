@@ -8,6 +8,16 @@ require_once __DIR__.'/alerts.php';
 require_once __DIR__.'/repair_execution.php';
 require_once __DIR__.'/westy_repair_continuation.php';
 
+/** Sessionless refusals that specifically require a Westy case. */
+function automation_westy_session_only(array $script,array $alert): bool
+{
+    $key=$script['catalog_key']??'';
+    return mp_catalog_restart_service_name($key)!==null || mp_catalog_data_drive_letter($key)!==null
+        || in_array($key,MP_DEVICE_WIDE_HELPERS,true)
+        || in_array($key,['fix_restart_overdue','maint_clear_print_queue','fix_component_cleanup_low_disk'],true)
+        || in_array($alert['rule_key']??'',['custom_restart_overdue_days:Windows','custom_print_jobs_stuck:Spooler','custom_component_cleanup_due:C:'],true);
+}
+
 /** Shared exact-approved reservation; preview uses identical guards but mints nothing. */
 function automation_dispatch_candidate(int $aid, array $al, ?int $sessionId = null, bool $preview = false): array
 {
@@ -27,11 +37,11 @@ function automation_dispatch_candidate_scoped(int $aid, array $al, ?int $session
                 // Service starts and data-drive cleanup require the case's C1 and capability checks.
                 if ($sessionId === null && (mp_catalog_restart_service_name($ctx['script']['catalog_key'] ?? '') !== null
                     || mp_catalog_data_drive_letter($ctx['script']['catalog_key'] ?? '') !== null))
-                    return ['ok'=>false,'reason'=>'safety_blocked'];
+                    return ['ok'=>false,'reason'=>'westy_only'];
                 if (!mp_catalog_update_service_owner_allowed(hash('sha256',$ctx['script']['body']),'automation',$sessionId))
                     return ['ok'=>false,'reason'=>'safety_blocked'];
                 if ($sessionId === null && in_array($ctx['script']['catalog_key'] ?? '', MP_DEVICE_WIDE_HELPERS, true))
-                    return ['ok'=>false,'reason'=>'safety_blocked'];
+                    return ['ok'=>false,'reason'=>'westy_only'];
                 if ($sessionId !== null && !westy_repair_authority($pdo,$sessionId,$a,$ctx['script'],$preview,null)) return ['ok'=>false,'reason'=>'safety_blocked'];
                 if (empty($a['is_enabled']))       return ['ok' => false, 'reason' => 'skipped'];             // no longer enabled
                 if (!automation_enabled())         return ['ok' => false, 'reason' => 'safety_blocked'];      // master gate flipped off
@@ -51,18 +61,19 @@ function automation_dispatch_candidate_scoped(int $aid, array $al, ?int $session
                 // A standalone cron tick has no client's C2 decision or per-action card. An old
                 // substring automation must not pick up this newly built-in alert either.
                 $restart = mp_catalog_window_restart((string)$al['rule_key'], (string)$ctx['script']['body']);
+                $caseReason=$sessionId===null && automation_westy_session_only($ctx['script'],$al)?'westy_only':'safety_blocked';
                 if (($al['rule_key'] === 'custom_restart_overdue_days:Windows' || ($ctx['script']['catalog_key'] ?? '') === 'fix_restart_overdue')
                     && (!$restart || $sessionId === null || !$isV2 || ($ctx['script']['catalog_key'] ?? '') !== 'fix_restart_overdue')) {
-                    return ['ok'=>false, 'reason'=>'safety_blocked'];
+                    return ['ok'=>false, 'reason'=>$caseReason];
                 }
                 if ($al['rule_key'] === 'custom_print_jobs_stuck:Spooler'
                     && ($sessionId === null || !$isV2 || ($ctx['script']['catalog_key'] ?? '') !== 'maint_clear_print_queue')) {
-                    return ['ok' => false, 'reason' => 'safety_blocked'];
+                    return ['ok' => false, 'reason' => $caseReason];
                 }
                 $componentCleanup = mp_catalog_component_cleanup((string)$al['rule_key'], (string)$ctx['script']['body']);
                 if (($al['rule_key'] === 'custom_component_cleanup_due:C:' || ($ctx['script']['catalog_key'] ?? '') === 'fix_component_cleanup_low_disk')
                     && (!$componentCleanup || $sessionId === null || !$isV2 || ($ctx['script']['catalog_key'] ?? '') !== 'fix_component_cleanup_low_disk')) {
-                    return ['ok'=>false, 'reason'=>'safety_blocked'];
+                    return ['ok'=>false, 'reason'=>$caseReason];
                 }
                 if(is_file(__DIR__.'/westy_cleanup_stop.php')){
                     require_once __DIR__.'/westy_cleanup_stop.php';

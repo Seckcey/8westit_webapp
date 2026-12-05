@@ -187,6 +187,16 @@ function alert_lookup_rule(array $thresholds, string $mk, string $inst): ?array
             'for_min' => $forMin, 'clear_min' => $clearMin];
 }
 
+/** Identity for alerts whose trigger does not come from a threshold policy. */
+function alert_rule_identity(array $alert): ?array
+{
+    $key=(string)$alert['rule_key'];
+    if ($key==='script_signal') $kind='script_signal';
+    elseif (str_starts_with($key,'baseline:')) $kind='baseline';
+    else return null;
+    return [$kind,$key,(string)$alert['metric_key'],(string)$alert['instance']];
+}
+
 function alert_compare(float $v, float $thr, string $op): bool
 {
     switch ($op) {
@@ -504,20 +514,20 @@ function alert_dependency_suppression(PDO $pdo, int $agentId): array
     static $cache = [];
     $ck = tenant_effective() . ':' . $agentId;   // Slice B: wrong-bind = miss, never a poisoned hit
     if (isset($cache[$ck])) return $cache[$ck];
-    $no = ['suppress' => false, 'reason' => ''];
+    $no = ['suppress' => false, 'reason' => '', 'lookup_failed' => true];
     try {
         // Lazy on purpose: the pure decision lib is only needed on notification paths, so
         // hermetic fixture trees that copy alerts.php but never notify need not carry it.
         require_once __DIR__ . '/alert_dependency.php';
         $eff  = effective_policy_for_agent($agentId)['effective'];
         $gwId = mp_alert_dependency_gateway(is_array($eff) ? $eff : []);
-        if ($gwId === null || $gwId === $agentId) return $cache[$ck] = $no;
+        if ($gwId === null || $gwId === $agentId) return $cache[$ck] = ['suppress' => false, 'reason' => ''];
 
         $chain       = policy_agent_chain($agentId);
         $agentClient = ($chain && $chain['client_id'] !== null) ? (int)$chain['client_id'] : null;
 
-        $st = $pdo->prepare('SELECT id, client_id, is_archived, last_seen_at FROM agents WHERE id=?');
-        $st->execute([$gwId]);
+        $st = $pdo->prepare('SELECT id, client_id, is_archived, last_seen_at FROM agents WHERE tenant_id=? AND id=? AND client_id=?');
+        $st->execute([tenant_require(),$gwId,$agentClient]);
         $row = $st->fetch();
         $gw  = $row ? ['id' => (int)$row['id'],
                       'client_id' => $row['client_id'] !== null ? (int)$row['client_id'] : null,
@@ -526,8 +536,9 @@ function alert_dependency_suppression(PDO $pdo, int $agentId): array
 
         $gwOffline = false;
         if ($gw !== null && $gw['has_checked_in']) {
-            $q = $pdo->prepare("SELECT 1 FROM alerts WHERE agent_id=? AND rule_key='offline' AND status IN('open','acked') LIMIT 1");
-            $q->execute([$gwId]);
+            $q = $pdo->prepare("SELECT 1 FROM alerts WHERE agent_id=? AND rule_key='offline' AND status IN('open','acked')
+                AND EXISTS (SELECT 1 FROM agents a WHERE a.id=alerts.agent_id AND a.tenant_id=? AND a.client_id=?) LIMIT 1");
+            $q->execute([$gwId,tenant_require(),$agentClient]);
             $gwOffline = (bool)$q->fetchColumn();
             if (!$gwOffline) {
                 // Same-sweep ordering must not matter: a gateway already past its own offline
@@ -549,9 +560,10 @@ function alert_dependency_suppression(PDO $pdo, int $agentId): array
 }
 
 /** Convenience for enqueue call sites: the suppression reason, or null to deliver normally. */
-function alert_dependency_reason(PDO $pdo, int $agentId): ?string
+function alert_dependency_reason(PDO $pdo, int $agentId, ?bool &$available = null): ?string
 {
     $s = alert_dependency_suppression($pdo, $agentId);
+    $available = empty($s['lookup_failed']);
     return $s['suppress'] ? $s['reason'] : null;
 }
 

@@ -121,12 +121,12 @@ $cap(true);
 check($dispatch(2,1,true)['ok'] && $dispatch(3,1,true)['ok'],'both approved exact automations eligible with the medium standing script policy');
 foreach ([2,4,5] as $id) {
     $denial=$dispatch($id,null);
-    check(!$denial['ok'] && $denial['reason']==='safety_blocked' && $jobs()===0,'cron cannot dispatch the cleanup alert through automation '.$id);
+    check(!$denial['ok'] && $denial['reason']==='westy_only' && $jobs()===0,'cron cannot dispatch the cleanup alert through automation '.$id);
 }
 check(!$dispatch(4)['ok'] && !$dispatch(5)['ok'] && $jobs()===0,'a case cannot dispatch an approved substring automation');
 $p->exec("INSERT INTO alerts(id,agent_id,rule_key,metric_key,severity,status,opened_at)
     VALUES(9,1,'custom_fixture_issue','custom_fixture_issue','critical','open',UTC_TIMESTAMP())");
-check($dispatch(4,null,false,9)['reason']==='safety_blocked' && $jobs()===0,'the cleanup catalog key also requires its exact case on another matching alert');
+check($dispatch(4,null,false,9)['reason']==='westy_only' && $jobs()===0,'the cleanup catalog key also requires its exact case on another matching alert');
 $p->exec("UPDATE alerts SET status='resolved',resolved_at=UTC_TIMESTAMP() WHERE id=9");
 $stop(true,0);
 check(mp_cleanup_payload_stopped($p,1,$fix['body']) && !mp_cleanup_payload_stopped($p,1,$diag['body']) && !$dispatch()['ok'] && $jobs()===0,

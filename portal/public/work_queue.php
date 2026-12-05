@@ -20,6 +20,7 @@ require_once __DIR__ . '/../lib/freshness.php';
 require_once __DIR__ . '/../lib/alert_ignore.php';
 require_once __DIR__ . '/../lib/westy_workflow.php';
 require_once __DIR__ . '/../lib/westy_alert_queue.php';
+require_once __DIR__ . '/../lib/westy_desk_findings.php';
 require_once __DIR__ . '/../lib/westy_intake_notice.php';
 require_once __DIR__ . '/../lib/ai.php';
 
@@ -59,6 +60,8 @@ unset($_SESSION['attention_notice']);
 $snap = work_queue_snapshot($alerts, $patchFleet, $agents, $failedJobs, $patchOn);
 $historyView = (string)($_GET['view'] ?? '') === 'history';
 $items = $historyView ? $snap['history_items'] : $snap['items'];
+$deskAlerts=array_column($alerts,null,'id');
+$deskAgents=array_column($agents,null,'id');
 $queueReady = false; $queueNotice = ''; $activeQueue = null; $queueReadiness = []; $automaticStatus=null;
 if (in_array($user['role'] ?? '', ['admin','tech'],true)) {
     try {
@@ -252,13 +255,18 @@ layout_header('Needs attention', $user);
         $sc = $sevClass[$it['severity']] ?? 'tag';
         $kl = $kindLabel[$it['kind']] ?? $it['kind'];
         $aid = (int)$it['agent_id'];
-        $alertId = $it['kind'] === 'alert' ? (int)($it['alert_id'] ?? 0) : 0; ?>
+        $alertId = $it['kind'] === 'alert' ? (int)($it['alert_id'] ?? 0) : 0;
+        $deskNote='';
+        if (isset($deskAlerts[$alertId],$deskAgents[$aid]) && westy_desk_supported($deskAlerts[$alertId]['rule_key'])) {
+            $deskNote=westy_desk_summary(westy_desk_facts(db(),tenant_require(),$deskAlerts[$alertId],$deskAgents[$aid]));
+        } ?>
         <tr data-kind="<?= e($it['kind']) ?>" data-search="<?= e($it['search']) ?>">
           <?php if ($canSelect): ?><td class="attention-c-select"><?php if ($alertId > 0): ?><label class="westy-select-label"><input type="checkbox" class="westy-alert-select" value="<?= $alertId ?>" data-summary="<?= e(($it['client'] ?: 'No client assigned').' · '.$it['device'].' (computer #'.$aid.') · '.$it['title']) ?>"><span class="attention-sr">Select alert <?= $alertId ?></span></label><?php endif; ?></td><?php endif; ?>
           <td class="attention-c-priority" data-label="Priority"><span class="tag <?= e($historyView ? 'tag-sev-info' : $sc) ?>"><?= $historyView ? 'History' : e($sevLabel[$it['severity']] ?? ucfirst($it['severity'])) ?></span></td>
           <td class="attention-item-copy" data-label="Issue"><a class="attention-item-title" href="<?= e($it['href']) ?>"><?= e($it['title']) ?></a><p class="attention-item-detail"><?= e($it['detail']) ?></p>
             <div class="attention-item-meta"><span class="attention-kind"><?= e($kl) ?></span><?php if ($it['kind'] === 'alert'): ?><span class="tag tag-st-<?= e($it['status_label']) ?>"><?= $it['status_label'] === 'acked' ? 'Being reviewed' : 'Open' ?></span><?php endif; ?>
               <?php if ($it['technical_detail'] !== ''): ?><details class="attention-technical"><summary>Technical details</summary><p><?= nl2br(e($it['technical_detail'])) ?></p></details><?php endif; ?></div>
+            <?php if ($deskNote !== ''): ?><p class="attention-item-note"><?= e($deskNote) ?></p><?php endif; ?>
             <?php if ($canSelect && $alertId > 0): foreach ($queueReadiness[$alertId] ?? [] as $queueReason): ?><p class="attention-item-note"><?= e(westy_queue_reason($queueReason)) ?></p><?php endforeach; endif; ?></td>
           <td class="attention-c-computer" data-label="Computer and client"><?php if ($aid > 0): ?><a href="agent.php?id=<?= $aid ?>"><?= e($it['device']) ?></a><?php else: ?><?= e($it['device']) ?><?php endif; ?><span class="attention-client"><?= e($it['client'] !== '' ? $it['client'] : 'No client assigned') ?></span></td>
           <td class="attention-age" data-label="When"><span><?= e($it['age_context']) ?></span><time title="<?= e($it['at'] !== '' ? $it['at'] . ' UTC' : 'Time unavailable') ?>"><?= e($it['age_label']) ?></time></td>

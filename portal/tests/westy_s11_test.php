@@ -16,7 +16,7 @@ foreach (['tenancy','westy_routes','westy_automatic_queue','automation_alert_age
     'westy_probe_policy','westy_adaptive','repair_execution','endpoint_terminal_policy','endpoint_shell_policy','westy_sponsor','westy_stop',
     'westy_alert_queue','westy_queue_policy','westy_workflow','westy_workflow_learning','westy_workflow_continuation',
     'westy_repair_continuation','westy_capability_policy','westy_untrusted','ai_staff','script_catalog','repair_recipes','svc_notify',
-    'svc_triage','alerts','patch','operator_language','script_metric','native_telemetry','native_contract','endpoint_terminal_fence'] as $name) {
+    'svc_triage','alerts','baseline_alerts','patch','operator_language','script_metric','native_telemetry','native_contract','endpoint_terminal_fence'] as $name) {
     copy(__DIR__.'/../lib/'.$name.'.php',$root.'/lib/'.$name.'.php');
 }
 foreach (['bootstrap','policy','winget','capabilities','patch_schedule','patch_health_gate','script_runs'] as $name) {
@@ -47,6 +47,17 @@ foreach($corpus as $rule) s11_check(westy_automatic_rule_supported($rule)===$leg
     && westy_route_mode($rule)===($legacy($rule)?'standard':null),'legacy corpus: '.json_encode($rule));
 $new=['agent_update_stalled','win_patch_install_failed','eventlog_error_count:System','eventlog_error_count:'.str_repeat('A',64),'eventlog_error_count:App log.1-_'];
 foreach($new as $rule)s11_check(westy_automatic_rule_supported($rule)&&westy_route_diagnose_only($rule),'new route: '.$rule);
+foreach(['baseline:cpu','baseline:mem','script_signal'] as $rule)
+    s11_check(westy_automatic_rule_supported($rule)&&westy_route_diagnose_only($rule),'diagnosis only: '.$rule);
+foreach(['baseline:disk','baseline:','script_signal:x','Script_Signal'] as $rule)
+    s11_check(!westy_automatic_rule_supported($rule),'unsupported: '.$rule);
+$signal=['rule_key'=>'script_signal','metric_key'=>'script#12','instance'=>''];
+s11_check(alert_rule_identity($signal)===['script_signal','script_signal','script#12',''],'script signal identity');
+s11_check(alert_rule_identity(['rule_key'=>'baseline:mem','metric_key'=>'mem','instance'=>''])===['baseline','baseline:mem','mem',''],'baseline identity');
+s11_check(alert_rule_identity(['rule_key'=>'cpu'])===null,'threshold identity remains policy based');
+require_once $root.'/lib/baseline_alerts.php';
+$future=MP_BASELINE_ALERT_PREFIX.'synthetic';
+s11_check(alert_rule_identity(['rule_key'=>$future,'metric_key'=>'synthetic','instance'=>''])===['baseline',$future,'synthetic',''],'the identity follows the producer namespace even for unrouted metrics');
 s11_check(westy_route_mode('custom_component_cleanup_due:C:')==='standard','exact component cleanup check');
 foreach (['custom_component_cleanup_due','custom_component_cleanup_due:C','custom_component_cleanup_due:c:','custom_component_cleanup_due:D:'] as $otherRule)
     s11_check(!westy_automatic_rule_supported($otherRule),'no cleanup route for '.$otherRule);
@@ -100,12 +111,12 @@ $plan=endpoint_shell_compile([['command'=>'Get-Service','parameters'=>[]]]);
 $update=['id'=>'12345678-1234-4234-8234-123456789abc','revision'=>1,'type'=>'Software'];
 $install=westy_adaptive_install_script([$update]);
 $stage=westy_adaptive_stage('install_updates',3600,'fixture',[$update]);
-foreach(['event_log_errors','agent_update'] as $key){
+foreach(['event_log_errors','agent_update','pending_restart','stopped_auto_services'] as $key){
     $script=westy_workflow_checks()[$key];
     s11_check(westy_probe_classify($script)['class']==='read_only' && westy_autonomy_class($script)==='C0','read-only '.$key);
     s11_check(endpoint_terminal_fence_recorded(['authority_kind'=>'customer','server_identity'=>'check:'.$key],hash('sha256',$script))==='check:'.$key,'fence '.$key);
 }
-foreach(['cpu','agent_update_stalled','eventlog_error_count:System','win_patch_install_failed'] as $rule){
+foreach(['cpu','agent_update_stalled','eventlog_error_count:System','win_patch_install_failed','baseline:cpu','baseline:mem','script_signal'] as $rule){
     $setRule($rule);
     foreach(westy_autonomy_levels() as $requested){
         $setLevel($requested);

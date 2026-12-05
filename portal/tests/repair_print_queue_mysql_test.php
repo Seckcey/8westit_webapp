@@ -96,7 +96,7 @@ check((int)$p->query("SELECT COUNT(*) FROM agent_metric_samples WHERE metric_key
     'another scheduled body cannot supply print evidence and still supplies unrelated metrics');
 $p->rollBack();
 $sessionless=automation_dispatch_candidate(2,$alert);
-check(empty($sessionless['ok']) && ($sessionless['reason']??null)==='safety_blocked' && $jobs()===1,
+check(empty($sessionless['ok']) && ($sessionless['reason']??null)==='westy_only' && $jobs()===1,
     'sessionless automation cannot clear the queue ahead of C2');
 $p->prepare('UPDATE westy_alert_workflows SET alert_id=? WHERE tenant_id=1 AND session_id=1')->execute([$alert['id']]);
 $queue=repair_test_selected_queue($p,$customer,(int)$alert['id'],$rule,'Print jobs stuck');

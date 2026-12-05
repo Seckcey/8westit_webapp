@@ -1,5 +1,5 @@
 <?php
-/** Assignee-granted continuation of confirmed-unsent history, never an old command retry. */
+/** Assignee-granted continuation in a fresh session after reviewing the retained history. */
 declare(strict_types=1);
 require_once __DIR__.'/westy_repair_continuation.php';
 
@@ -36,13 +36,15 @@ function westy_continuation_json(string $raw): ?array
 }
 
 /** The v2 envelope is deliberately separate from the unchanged v1 protocol. */
-function westy_continuation_request(array $w,?array $grant=null,?string $continuation=null): array
+function westy_continuation_request(array $w,?array $grant=null,?string $continuation=null,bool $delivered=false): array
 {
     return ['schema_version'=>2,'action'=>$grant===null?'status':'resume','event_key'=>westy_workflow_uuid(),
         'workflow_key'=>$w['id'],'tenant_slug'=>$w['tenant_slug'],'customer_id'=>$w['customer_id'],
         'alert_key'=>'alert:'.(int)$w['alert_id'],'expected_version'=>$grant===null?0:$grant['expected_version'],
         'grant_key'=>$grant['grant_key']??null,'continuation_key'=>$continuation,
-        'summary'=>$grant===null?'':'The current assignee requested continuation. The saved prior commands were never dispatched; their history is retained. A fresh session starts only after current authority is rechecked.',
+        'summary'=>$grant===null?'':($delivered
+            ?'The current assignee requested continuation. Previously delivered commands finished or were settled. Their original histories and any unknown results are retained. A fresh session requires current authority.'
+            :'The current assignee requested continuation. The saved prior commands were never dispatched; their history is retained. A fresh session starts only after current authority is rechecked.'),
         'occurred_at'=>gmdate('Y-m-d\TH:i:s\Z')];
 }
 
@@ -207,7 +209,17 @@ function westy_continuation_records(PDO $pdo,string $workflow,string $phase): ar
     return $records;
 }
 
-/** Lock and attest only terminal, demonstrably never-dispatched diagnostic attempts. */
+/** Delivered execution is covered only by a terminal device result or a bound settlement. */
+function westy_continuation_delivered(PDO $pdo,array $r):bool
+{
+    if ($r['delivered_at']===null || $r['refused_at']!==null || $r['picked_at']===null || $r['finished_at']===null
+        || $r['finished_at']<max($r['delivered_at'],$r['picked_at']) || $r['finished_at']>gmdate('Y-m-d H:i:s')) return false;
+    if (in_array($r['status'],['done','error'],true)) return $r['exit_code']!==null;
+    require_once __DIR__.'/repair_settlement.php';
+    return $r['status']==='expired' && $r['exit_code']===null && repair_settlement_recorded($pdo,(int)$r['agent_id'],(int)$r['job_id']);
+}
+
+/** Lock the case and attest every command against its original tenant, owner and bytes. */
 function westy_continuation_history(PDO $pdo,array $w): array
 {
     if(!$pdo->inTransaction())throw new LogicException('Continuation history requires a transaction');
@@ -219,14 +231,14 @@ function westy_continuation_history(PDO $pdo,array $w): array
         ||!in_array($s['status'],['done','aborted','error'],true))throw new RuntimeException('continuation_session_not_closed');
     $item=tenant_query($pdo,'SELECT * FROM westy_alert_queue_items WHERE tenant_id=? AND session_id=?'.$lock,[$tid,$sid])->fetch(PDO::FETCH_ASSOC);
     $queue=$item?westy_queue_get($pdo,$item['queue_id']):null;
-    if(!$item||!$queue||$item['status']!=='needs_human'||$item['reason']!=='needs_human'||$item['finished_at']===null
+    if(!$item||!$queue||$item['status']!=='needs_human'||!in_array($item['reason'],['needs_human','execution_unknown','time_limit'],true)||$item['finished_at']===null
         ||(int)$item['alert_id']!==(int)$w['alert_id']||(int)$item['agent_id']!==(int)$w['agent_id']
         ||$item['customer_id']!==$w['customer_id']||$queue['status']!=='completed'||$queue['reason']!=='complete'
         ||$queue['active_tenant']!==null||$queue['active_item_id']!==null)throw new RuntimeException('continuation_queue_not_closed');
     $repair=null;
     if(tenant_query($pdo,'SELECT workflow_id FROM westy_repair_attempts WHERE tenant_id=? AND workflow_id=? LIMIT 1'.$lock,[$tid,$w['id']])->fetchColumn()!==false){
         if(!westy_repair_continuation_installed($pdo))throw new RuntimeException('continuation_existing_repair');
-        $repair=westy_repair_unsent_proof($pdo,$w,$item);
+        $repair=westy_repair_predecessor_proof($pdo,$w,$item);
     }
     // The ordinary dispatcher can reconcile a standalone run into a session.
     // A handback must not rebind such a prior repair receipt to the fresh session.
@@ -234,8 +246,10 @@ function westy_continuation_history(PDO $pdo,array $w): array
         LEFT JOIN westy_repair_attempts wr ON wr.automation_run_id=ar.id AND wr.tenant_id=a.tenant_id AND wr.workflow_id=?
         WHERE a.tenant_id=? AND ar.alert_id=? AND (wr.workflow_id IS NULL OR ?=0) LIMIT 1'.$lock,[$w['id'],$tid,$w['alert_id'],$repair===null?0:1])->fetchColumn()!==false)
         throw new RuntimeException('continuation_existing_repair');
-    $q=$pdo->prepare('SELECT id,session_id,seq,script_sha256,decision,job_id FROM westy_diag_probes WHERE session_id=? ORDER BY id'.$lock);
-    $q->execute([$sid]);$probes=$q->fetchAll(PDO::FETCH_ASSOC);$jobs=$repair===null?[]:[$repair['execution']];
+    $q=tenant_prepare($pdo,'SELECT p.id,p.session_id,p.seq,p.script_sha256,p.decision,p.job_id FROM westy_diag_probes p
+        JOIN westy_diag_sessions s ON s.id=p.session_id WHERE s.tenant_id=? AND s.id=? ORDER BY p.id'.$lock);
+    $q->execute([$tid,$sid]);$probes=$q->fetchAll(PDO::FETCH_ASSOC);$jobs=$repair===null?[]:[$repair['execution']];
+    if (isset($repair['rollback'])) $jobs[]=$repair['rollback'];
     foreach($probes as $probe){
         if($probe['job_id']===null){
             if($probe['decision']!=='denied')throw new RuntimeException('continuation_unsettled_probe');
@@ -243,15 +257,19 @@ function westy_continuation_history(PDO $pdo,array $w): array
         }
         $r=tenant_query($pdo,"SELECT r.generation,r.tenant_id,r.agent_id,r.client_id,r.customer_id,r.job_id,r.owner_kind,r.subject_id,
             r.session_id,r.script_sha256,r.delivered_at,r.refused_at,r.expires_at,(r.owner_token LIKE 'native:%') AS native,
-            j.status,j.exit_code,j.picked_at,j.finished_at,SHA2(j.payload,256) AS payload_sha256,CHAR_LENGTH(COALESCE(j.output,'')) AS output_length
+            j.status,j.exit_code,j.picked_at,j.finished_at,SHA2(j.payload,256) AS payload_sha256,CHAR_LENGTH(COALESCE(j.output,'')) AS output_length,
+            SHA2(COALESCE(j.output,''),256) AS result_sha256
             FROM repair_executions r JOIN jobs j ON j.id=r.job_id AND j.agent_id=r.agent_id
             WHERE r.tenant_id=? AND r.session_id=? AND r.job_id=?".$lock,[$tid,$sid,$probe['job_id']])->fetch(PDO::FETCH_ASSOC);
         if(!$r||(int)$r['agent_id']!==(int)$w['agent_id']||(int)$r['client_id']!==(int)$item['client_id']
             ||$r['customer_id']!==$w['customer_id']||$r['owner_kind']!=='westy'||(int)$r['subject_id']!==(int)$probe['id']
-            ||$r['delivered_at']!==null||$r['refused_at']===null||$r['picked_at']!==null||$r['finished_at']===null
-            ||$r['status']!=='expired'||$r['exit_code']!==null||(int)$r['output_length']!==0
             ||!hash_equals($probe['script_sha256'],$r['script_sha256'])||!hash_equals($r['script_sha256'],$r['payload_sha256']))
             throw new RuntimeException('continuation_unsent_not_proven');
+        $unsent=$r['delivered_at']===null && $r['refused_at']!==null && $r['picked_at']===null && $r['finished_at']!==null
+            && $r['status']==='expired' && $r['exit_code']===null && (int)$r['output_length']===0;
+        if (!$unsent && (!in_array($probe['decision'],['auto','approved'],true) || !westy_continuation_delivered($pdo,$r)))
+            throw new RuntimeException('continuation_unsettled_probe');
+        if ($unsent) unset($r['result_sha256']); // Preserve the byte layout of existing unsent archives.
         $jobs[]=$r;
     }
     $executions=tenant_query($pdo,'SELECT generation FROM repair_executions WHERE tenant_id=? AND session_id=? ORDER BY generation'.$lock,[$tid,$sid])->fetchAll(PDO::FETCH_COLUMN);
@@ -265,16 +283,27 @@ function westy_continuation_history(PDO $pdo,array $w): array
             if(count($matches)!==1||(int)$matches[0]['native']!==1||(string)$matches[0]['generation']!==(string)$row['execution_generation']
                 ||(int)$row['agent_id']!==(int)$w['agent_id']||(int)$row['client_id']!==(int)$item['client_id']
                 ||(int)$row['staff_user_id']!==(int)$s['user_id']||$row['origin_channel']!=='alert'
-                ||$row['claimed_at']!==null||$row['started_at']!==null||($row['terminal_dispatched_at']??null)!==null
-                ||!in_array($row['state'],['cancelled','refused'],true)||$row['finished_at']===null
-                ||$row['result_hash']!==null||$row['result_json']!==null||($row['terminal_progress_json']??null)!==null
+                ||$row['finished_at']===null
                 ||!hash_equals($row['script_sha256'],$matches[0]['script_sha256']))throw new RuntimeException('continuation_native_unsent_not_proven');
+            $job=$matches[0];
+            if ($job['delivered_at']===null) {
+                if ($row['claimed_at']!==null || $row['started_at']!==null || ($row['terminal_dispatched_at']??null)!==null
+                    || !in_array($row['state'],['cancelled','refused'],true) || $row['result_hash']!==null || $row['result_json']!==null
+                    || ($row['terminal_progress_json']??null)!==null) throw new RuntimeException('continuation_native_unsent_not_proven');
+            } elseif ($job['exit_code']!==null) {
+                $result=json_decode((string)$row['result_json'],true);
+                // Native result content is normally pruned after a day. Completion and its digest persist.
+                if ($row['state']!=='completed' || $row['started_at']===null || !preg_match('/^[a-f0-9]{64}$/D',(string)$row['result_hash'])
+                    || ($row['result_json']!==null && (($result['state']??null)!=='completed' || ($result['exit_code']??null)!==(int)$job['exit_code'])))
+                    throw new RuntimeException('continuation_unsettled_probe');
+            } elseif ($row['state']!=='unknown' || $row['expires_at']>gmdate('Y-m-d H:i:s')) throw new RuntimeException('continuation_unsettled_probe');
             if($row['terminal_json']??null){
                 // Metadata presence without the v2 dispatch column is not an absent dispatch.
                 if(!array_key_exists('terminal_dispatched_at',$row))throw new RuntimeException('continuation_native_schema_incomplete');
             }
             $native[]=array_intersect_key($row,array_flip(['action_id','job_id','execution_generation','staff_session_id','staff_user_id',
                 'tenant_id','client_id','agent_id','origin_channel','script_sha256','state','claimed_at','started_at','finished_at','terminal_dispatched_at']));
+            if ($job['delivered_at']!==null) $native[array_key_last($native)]['result_hash']=$row['result_hash'];
         }
     }
     if(count($native)!==count(array_filter($jobs,static fn($r)=>(int)$r['native']===1)))throw new RuntimeException('continuation_native_receipt_missing');
@@ -339,10 +368,15 @@ function westy_continuation_prepare(PDO $pdo,string $workflow,array $status): ar
             return $prior;
         }
         $history=westy_continuation_history($pdo,$w);$ready=westy_continuation_ready($pdo,$w,$history);
+        require_once __DIR__.'/westy_automatic_retry.php';
+        $item=westy_queue_item_for_session($pdo,(int)$w['session_id']);
+        if (!$item || westy_retry_eligible($pdo,$w,$item,time())!==null) throw new RuntimeException('continuation_retry_limit');
         $engines=$pdo->query("SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()
             AND TABLE_NAME IN ('audit_log','westy_alert_workflows','westy_diag_sessions','westy_alert_queues','westy_alert_queue_items')")->fetchAll(PDO::FETCH_COLUMN);
         if(count($engines)!==5||array_values(array_unique($engines))!==['InnoDB'])throw new RuntimeException('continuation_storage_not_transactional');
-        $key=westy_workflow_uuid();$request=westy_continuation_request($w,$status['pending_grant'],$key);
+        $key=westy_workflow_uuid();
+        $delivered=(bool)array_filter(array_column($history['executions'],'delivered_at'));
+        $request=westy_continuation_request($w,$status['pending_grant'],$key,$delivered);
         if(!westy_continuation_request_valid($request))throw new RuntimeException('continuation_request_invalid');
         $body=json_encode($request,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
         $intent=['workflow'=>$w,'history'=>$history,'history_sha256'=>westy_reset_hash($history),
@@ -494,7 +528,7 @@ function westy_continuation_refusal(Throwable $error): bool
     if($error instanceof PDOException)return false;
     return $error instanceof WestyQueueRefused||$error instanceof DesktopRefused
         ||in_array($error->getMessage(),['continuation_session_not_closed','continuation_queue_not_closed','continuation_existing_repair',
-            'continuation_unsettled_probe','continuation_unsent_not_proven','continuation_uncovered_execution','continuation_native_unsent_not_proven',
+            'continuation_retry_limit','continuation_unsettled_probe','continuation_unsent_not_proven','continuation_uncovered_execution','continuation_native_unsent_not_proven',
             'continuation_native_receipt_missing','continuation_policy_changed','continuation_stopped','continuation_binding_changed',
             'continuation_repair_binding_changed','continuation_repair_unsent_not_proven','continuation_repair_approval_changed',
             'continuation_repair_native_binding','continuation_repair_history_changed','continuation_repair_window',
@@ -543,7 +577,10 @@ function westy_continuation_step_scoped(PDO $pdo,string $workflow,?callable $sen
         if($intent===null){
             if($grant===null)return $candidates?['state'=>'unresolved','continuation_key'=>$candidates[0]['continuation_key']]:['state'=>'ineligible'];
             try{$intent=westy_continuation_prepare($pdo,$workflow,$status);}
-            catch(Throwable $e){if(westy_continuation_refusal($e))return ['state'=>'ineligible'];throw $e;}
+            catch(Throwable $e){
+                if(!westy_continuation_refusal($e))throw $e;
+                return $e->getMessage()==='continuation_retry_limit'?['state'=>'ineligible','reason'=>'continuation_retry_limit']:['state'=>'ineligible'];
+            }
         }
         $key=$intent['continuation_key'];
         if(westy_continuation_record($pdo,$workflow,$key,'stopped'))return westy_continuation_stop($pdo,$intent,$status,'already_stopped',$sender);
@@ -589,7 +626,7 @@ function westy_continuation_tick(PDO $pdo): bool
     $rows=tenant_query($pdo,"SELECT w.id,w.session_id FROM westy_alert_workflows w JOIN westy_diag_sessions s ON s.id=w.session_id AND s.tenant_id=w.tenant_id
         WHERE w.tenant_id=? AND w.remote_state IN ('needs_human','working') AND w.pending_payload IS NULL AND w.attempts<10
             AND s.status IN ('done','aborted','error') AND s.closed_at IS NOT NULL
-            AND EXISTS(SELECT 1 FROM westy_alert_queue_items i WHERE i.tenant_id=w.tenant_id AND i.session_id=s.id AND i.status='needs_human' AND i.reason='needs_human')
+            AND EXISTS(SELECT 1 FROM westy_alert_queue_items i WHERE i.tenant_id=w.tenant_id AND i.session_id=s.id AND i.status='needs_human' AND i.reason IN ('needs_human','execution_unknown','time_limit'))
         ORDER BY w.updated_at,w.id LIMIT 5",[tenant_require()])->fetchAll(PDO::FETCH_ASSOC);
     foreach($rows as $candidate){
         $id=$candidate['id'];
@@ -625,7 +662,9 @@ function westy_continuation_snapshot(PDO $pdo,array $session): ?array
         westy_continuation_current($pdo,$w);
         return ['id'=>$prior['id'],'ticket_id'=>$prior['ticket_id'],'ticket_url'=>$prior['ticket_url'],
             'state'=>'continued','archived'=>true,'handoff_pending'=>false,'needs_operator'=>false,
-            'approval_policy'=>'Saved history only. The same ticket continued in a new session after an assignee grant. These old commands were never dispatched; no repair or recovery is claimed.'];
+            'approval_policy'=>array_filter(array_column($intent['history']['executions'],'delivered_at'))
+                ?'The same ticket continued in a fresh session after an assignee grant. Previously delivered commands finished or were settled. Their original results are retained.'
+                :'Saved history only. The same ticket continued in a new session after an assignee grant. These old commands were never dispatched; no repair or recovery is claimed.'];
     }
     return null;
 }
