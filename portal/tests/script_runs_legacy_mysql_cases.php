@@ -6,6 +6,7 @@ if (PHP_SAPI !== 'cli' || getenv('CI') !== 'true'
     || !preg_match('/^milepost_[a-z0-9_]*test[a-z0-9_]*$/D', (string)getenv('MILEPOST_TEST_DB_NAME'))
     || getenv('MILEPOST_TEST_DB_ALLOW_DROP') !== 'YES' || !isset($root, $schema, $p)) exit(2);
 require_once __DIR__ . '/script_run_writer_scan.php';
+require_once __DIR__ . '/lan_install_mysql_fixture.php';
 require_once $root . '/lib/self_healing.php';
 require_once $root . '/lib/customer_security_installations.php';
 require_once $root . '/lib/customer_security_order_recovery.php';
@@ -23,6 +24,8 @@ $connect = static fn() => new PDO("mysql:host=$host;port=$port;dbname=$schema;ch
 // Ordinary receipts consult the existing attribution table even without multi-computer run storage.
 mp_test_execute_sql_file($p, mp_test_migration('2026-07-29_phase6a_script_signal.sql'));
 $p->exec('DELETE FROM jobs');
+// The service refusal and the reviewed install writer run against the real, post-P1 ENUM.
+li_test_apply_job_enum($p);
 $p->exec('ALTER TABLE agents ADD COLUMN site_id INT NULL, ADD COLUMN group_id INT NULL');
 $p->exec("ALTER TABLE tenants ADD COLUMN name VARCHAR(80) NOT NULL DEFAULT 'Synthetic tenant'");
 $p->exec('CREATE TABLE automations(id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,is_enabled INT,match_severity VARCHAR(20),scope_type VARCHAR(20),scope_id INT)');

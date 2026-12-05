@@ -265,6 +265,9 @@ if ($method === 'GET') {
             }
         }
         if (($job['job_type'] ?? null) === 'lan_install') {
+            // Delivery commits the running pickup and any account deletion or stored-use stamp and audit before sending the payload.
+            // Recorded refusal commits the job error, target closure, secret deletion and one failure audit, then returns job:null.
+            // If both refusal attempts fail, rollback keeps the job queued, its targets and account intact, and the agent receives 503.
             require_once __DIR__ . '/../../lib/lan_install.php';
             $jobId = (int)$job['id'];
             $agentId = (int)$claimAgent['id'];

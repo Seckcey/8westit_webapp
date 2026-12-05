@@ -397,6 +397,7 @@ function li_valid_once_account(#[\SensitiveParameter] array $account): bool
     $pass = $account['password'] ?? null;
     return is_string($user) && strlen($user) <= 512 && is_string($pass) && $pass !== '' && strlen($pass) <= 256
         && mb_check_encoding($user, 'UTF-8') && mb_check_encoding($pass, 'UTF-8') && mb_strlen($user, 'UTF-8') <= 128
+        && preg_match('/\S/u', $user) === 1
         && !preg_match('/[\x00-\x1f\x7f]/', $user) && !preg_match('/[\x00-\x1f\x7f]/', $pass);
 }
 
@@ -442,7 +443,7 @@ function li_queue(PDO $pdo, int $senderId, int $userId, int $clientId, #[\Sensit
                 $sealed = ld_encrypt(json_encode(['job_id'=>$id, 'password_b64'=>base64_encode($onceAccount['password'])],
                     JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
             } catch (Throwable) { throw new RuntimeException('Install account unavailable.'); }
-            $pdo->prepare('INSERT INTO lan_install_job_secrets (job_id,username,secret_enc) VALUES (?,?,?)')
+            $pdo->prepare('INSERT INTO lan_install_job_secrets (job_id,username,secret_enc,created_at) VALUES (?,?,?,UTC_TIMESTAMP())')
                 ->execute([$id,$onceAccount['username'],$sealed]);
         }
         return $id;
@@ -463,6 +464,7 @@ function li_claim_secrets(PDO $pdo, array $job, array $agent, #[\SensitiveParame
     if ($jobId === null || $agentId === null || $clientId === null || ($job['job_type'] ?? null) !== 'lan_install'
         || !is_string($job['payload'] ?? null) || ($data = li_decode_payload($job['payload'])) === null) return null;
     require_once __DIR__ . '/lan_deploy.php';
+    $insidePickup = $pdo->inTransaction();
     try {
         return li_transaction($pdo, static function () use ($pdo,$job,$jobId,$agentId,$clientId,$data,$appSecret): ?array {
             $owned = li_owned_job($pdo, $agentId, $jobId, true);
@@ -482,7 +484,8 @@ function li_claim_secrets(PDO $pdo, array $job, array $agent, #[\SensitiveParame
                 $ref = $data['account']['cred_ref'];
                 // A locking read sees rotations committed since the polling transaction's first snapshot.
                 $account = ld_cred_decrypt_for($pdo, $ref, $clientId, lock: true);
-                if ($account === null || !mb_check_encoding($account, 'UTF-8')) return null;
+                if (!is_string($account['username'] ?? null) || !mb_check_encoding($account['username'], 'UTF-8')
+                    || !is_string($account['password'] ?? null) || !mb_check_encoding($account['password'], 'UTF-8')) return null;
                 $pdo->prepare('UPDATE lan_deploy_creds SET last_used_at=UTC_TIMESTAMP(), last_used_job_id=? WHERE id=? AND client_id=?')
                     ->execute([$jobId,$ref,$clientId]);
                 mp_audit_write($pdo, tenant_require(), null, $agentId, 'lan_install_cred_use', 'job#'.$jobId, client_ip(), true);
@@ -500,7 +503,11 @@ function li_claim_secrets(PDO $pdo, array $job, array $agent, #[\SensitiveParame
             }
             return $fields + ['cred_user'=>$account['username'], 'cred_pass'=>$account['password']];
         });
-    } catch (Throwable) { return null; }
+    } catch (Throwable) {
+        // A deadlock can undo the caller's pickup as well as the secret read. Its owner must recover the transaction.
+        if ($insidePickup && !$pdo->inTransaction()) throw new RuntimeException('Install pickup rolled back.');
+        return null;
+    }
 }
 
 /** Erase only this job's one-time account on delivery, refusal or final receipt. */
@@ -566,28 +573,36 @@ function li_close_unfinished(PDO $pdo, int $jobId): void
         WHERE job_id=? AND state NOT IN ("installed","failed","skipped")')->execute([$jobId]);
 }
 
+/** Reconcile a locked terminal install. The minute sweep passes null to replay its durable receipt. */
+function li_reconcile_targets(PDO $pdo, int $jobId, int $tenantId, ?string $output): void
+{
+    // The result handler needs the original client. Cron replays only to matching target clients and closes missing ones.
+    $job = tenant_query($pdo, 'SELECT c.id AS client_id, LEFT(j.output,65537) AS output FROM jobs j JOIN agents a ON a.id=j.agent_id
+        LEFT JOIN clients c ON c.id=a.client_id AND c.tenant_id=a.tenant_id
+        WHERE j.id=? AND j.job_type="lan_install" AND j.status IN ("done","error") AND a.tenant_id=?
+          AND (?=1 OR (c.id IS NOT NULL AND NOT EXISTS
+              (SELECT 1 FROM lan_install_targets t WHERE t.job_id=j.id AND t.client_id<>a.client_id))) FOR UPDATE',
+        [$jobId,$tenantId,(int)($output === null)], $tenantId);
+    $receipt = $job->fetch(PDO::FETCH_ASSOC);
+    if (!$receipt) return;
+    if ($receipt['client_id'] !== null) {
+        foreach (li_parse_final($output ?? (string)$receipt['output'], true) as $row) {
+            li_move_target($pdo, $jobId, (int)$receipt['client_id'], $row);
+        }
+    }
+    li_close_unfinished($pdo, $jobId);
+    li_discard_secret($pdo, $jobId);
+}
+
 /** Reconcile the recorded result, close unfinished targets and discard any remaining account. */
 function li_finish(PDO $pdo, int $jobId, string $output): void
 {
     try {
-        $rows = li_parse_final($output, true);
-        $reconcile = static function () use ($pdo,$jobId,$rows): void {
-            // Recheck the recorded receipt under lock; the result handler already proved the agent owns it.
-            $job = tenant_query($pdo, 'SELECT a.client_id FROM jobs j JOIN agents a ON a.id=j.agent_id
-                JOIN clients c ON c.id=a.client_id AND c.tenant_id=a.tenant_id
-                WHERE j.id=? AND j.job_type="lan_install" AND j.status IN ("done","error") AND a.tenant_id=?
-                  AND NOT EXISTS (SELECT 1 FROM lan_install_targets t WHERE t.job_id=j.id AND t.client_id<>a.client_id) FOR UPDATE',
-                [$jobId,tenant_require()]);
-            $client = $job->fetchColumn();
-            if ($client === false) return;
-            foreach ($rows as $row) li_move_target($pdo, $jobId, (int)$client, $row);
-            li_close_unfinished($pdo, $jobId);
-            li_discard_secret($pdo, $jobId);
-        };
+        $reconcile = static fn() => li_reconcile_targets($pdo, $jobId, tenant_require(), $output);
         $standalone = !$pdo->inTransaction();
         try { li_transaction($pdo, $reconcile); }
         catch (PDOException $e) {
-            // A competing progress or expiry write can briefly hold the same job/target locks.
+            // If both attempts fail, the next successful minute sweep replays the receipt and closes unfinished targets.
             if ($standalone && in_array((int)($e->errorInfo[1] ?? 0), [1205,1213], true)) li_transaction($pdo, $reconcile);
         }
     } catch (Throwable) { /* Target reconciliation cannot invalidate a committed job result. */ }
@@ -606,11 +621,26 @@ function li_package_authorize(PDO $pdo, int $agentId, int $jobId, ?array $curren
     return ['http'=>200, 'pin'=>$pin];
 }
 
-/** Remove expired or finished jobs' one-time accounts and return the number removed. */
+/** Remove expired accounts, repair unfinished targets of terminal installs, and return the number of accounts removed. */
 function li_sweep(PDO $pdo, int $now): int
 {
     $s = $pdo->prepare('DELETE s FROM lan_install_job_secrets s LEFT JOIN jobs j ON j.id=s.job_id
         WHERE j.id IS NULL OR j.status NOT IN ("queued","running") OR s.created_at < ?');
     $s->execute([gmdate('Y-m-d H:i:s', $now - 7200)]);
-    return $s->rowCount();
+    $removed = $s->rowCount();
+    $pending = $pdo->prepare('SELECT DISTINCT t.job_id,a.tenant_id FROM lan_install_targets t
+        JOIN jobs j ON j.id=t.job_id JOIN agents a ON a.id=j.agent_id AND a.tenant_id>0
+        WHERE t.job_id>? AND j.job_type="lan_install" AND j.status IN ("done","error")
+          AND t.state NOT IN ("installed","failed","skipped") ORDER BY t.job_id LIMIT 32');
+    $after = 0;
+    do {
+        $pending->execute([$after]);
+        $jobs = $pending->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($jobs as $job) {
+            $after = (int)$job['job_id'];
+            try { li_transaction($pdo, static fn() => li_reconcile_targets($pdo, $after, (int)$job['tenant_id'], null)); }
+            catch (PDOException) { /* Keep processing other jobs. This receipt remains eligible on the next tick. */ }
+        }
+    } while (count($jobs) === 32);
+    return $removed;
 }

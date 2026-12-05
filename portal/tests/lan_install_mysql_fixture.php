@@ -8,6 +8,12 @@ function li_test_schema(PDO $db): void
 {
     mp_test_execute_sql_file($db, __DIR__ . '/../db/schema.sql');
     // Fresh bootstrap already has the P1 tables and usage columns. Job types live in migrations.
+    li_test_apply_job_enum($db);
+}
+
+/** Advance the fixture's strict jobs ENUM using the shipped P1 definition. */
+function li_test_apply_job_enum(PDO $db): void
+{
     $migration = file_get_contents(mp_test_migration('2026-12-04_lan_install_v2.sql'));
     $alters = array_filter(mp_test_sql_statements($migration), static fn(string $sql): bool =>
         preg_match('/^ALTER TABLE jobs\b/im', $sql) === 1);
