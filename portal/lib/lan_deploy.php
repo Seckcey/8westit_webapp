@@ -133,9 +133,10 @@ function ld_cred_delete(PDO $pdo, int $credId): void
  * THE ONLY decryption path (see header): returns ['username'=>…,'password'=>…] or null.
  * $claimingClientId must be the CLAIMING agent's client — a cred never crosses clients.
  */
-function ld_cred_decrypt_for(PDO $pdo, int $credId, ?int $claimingClientId): ?array
+function ld_cred_decrypt_for(PDO $pdo, int $credId, ?int $claimingClientId, bool $lock = false): ?array
 {
-    $s = $pdo->prepare('SELECT client_id, username, secret_enc FROM lan_deploy_creds WHERE id = ?');
+    $s = $pdo->prepare('SELECT client_id, username, secret_enc FROM lan_deploy_creds WHERE id = ?'
+        . ($lock ? ' FOR UPDATE' : ''));
     $s->execute([$credId]);
     $row = $s->fetch();
     if (!$row) return null;

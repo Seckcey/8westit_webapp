@@ -180,5 +180,64 @@ $own = $nodeFour();
 t('the own scan of tenant 1 still updates its node in place',
     (int)$own['agent_id'] === 2 && $own['ip'] === '192.168.1.81' && $own['hostname'] === 'alpha-moved');
 
+/* Exercise the same stored-account job first as each foreign caller, then as its actual owner. */
+ini_set('zend.exception_ignore_args', '1');
+foreach (glob($portalDir . '/lib/*.php') as $file) {
+    $dest = $root . '/portal/lib/' . basename($file);
+    if (!is_file($dest) && !copy($file, $dest)) exit(2);
+}
+$CONFIG = ['tenancy'=>['mode'=>'pool'], 'app_secret'=>bin2hex(random_bytes(32)),
+    'db'=>['host'=>$host, 'port'=>$port, 'name'=>$schema, 'user'=>$user, 'pass'=>$pass, 'charset'=>'utf8mb4']];
+require_once __DIR__ . '/lan_install_mysql_fixture.php';
+require_once $root . '/portal/lib/jobs.php';
+require_once $root . '/portal/lib/lan_deploy.php';
+require_once $root . '/portal/lib/lan_install.php';
+// The earlier lightweight fixture uses signed IDs. The shipped foreign keys use unsigned parents.
+foreach (['tenants','clients','agents'] as $parent) $pdo->exec("ALTER TABLE $parent MODIFY id INT UNSIGNED NOT NULL");
+li_test_schema($pdo);
+$pdo->exec("ALTER TABLE tenants ADD status VARCHAR(16) NOT NULL DEFAULT 'active'");
+$pdo->exec("UPDATE tenants SET slug='8west' WHERE id=1");
+$pdo->exec("ALTER TABLE agents ADD agent_version VARCHAR(32) NOT NULL DEFAULT '1.30.0'");
+$pdo->exec("ALTER TABLE jobs ADD delivered_via VARCHAR(16) NOT NULL DEFAULT 'poll'");
+$pdo->exec("ALTER TABLE audit_log ADD tenant_id INT UNSIGNED NULL");
+$pdo->exec("INSERT INTO agents(id,tenant_id,client_id,hostname) VALUES(5,1,12,'alpha-second-client')");
+$pdo->exec("UPDATE agents SET capabilities_json='[\"lan_agent_install_v2\"]' WHERE id=3");
+tenant_bind(1);
+$pdo->exec("INSERT INTO users(id,username,password_hash) VALUES(7,'fixture-user','unused')");
+$cred = ld_cred_add($pdo, 11, 'fixture account', 'fixture-user', bin2hex(random_bytes(16)), 7);
+$pin = ['catalog_sha256'=>hash('sha256','catalog'), 'sha256'=>hash('sha256','core'), 'bytes'=>4, 'version'=>'1.30.0'];
+$payload = li_test_payload($pin, 'stored', $cred);
+$id = li_test_job($pdo, 3, $payload);
+$ip = li_test_targets()[0]['ip'];
+$pdo->prepare('INSERT INTO lan_install_targets(job_id,client_id,ip) VALUES(?,11,?)')->execute([$id,$ip]);
+$job = li_test_row($pdo, 'SELECT * FROM jobs WHERE id=?', [$id]);
+$post = ['job_id'=>$id, 'ip'=>$ip, 'state'=>'checking'];
+foreach ([[5,1,'other client'], [4,2,'other tenant']] as [$caller,$tenant,$label]) {
+    tenant_unbind();
+    tenant_bind($tenant);
+    $device = li_test_row($pdo, 'SELECT * FROM agents WHERE id=?', [$caller]);
+    foreach ([
+        'claim' => fn() => li_claim_secrets($pdo, $job, $device, $CONFIG['app_secret']) === null,
+        'package' => fn() => li_package_authorize($pdo, $caller, $id, $pin)['http'] === 404,
+        'progress' => fn() => li_progress_apply($pdo, $caller, $post)['http'] === 404,
+    ] as $operation => $check) {
+        try { t("$label cannot access install $operation", $check()); }
+        catch (Throwable $e) { t("$label install $operation threw " . get_class($e), false); }
+    }
+}
+t('refused callers leave the account unused and the target queued',
+    li_test_row($pdo, 'SELECT last_used_at,last_used_job_id FROM lan_deploy_creds WHERE id=?', [$cred])
+        === ['last_used_at'=>null,'last_used_job_id'=>null]
+    && li_test_row($pdo, 'SELECT state FROM lan_install_targets WHERE job_id=?', [$id])['state'] === 'queued');
+tenant_unbind();
+tenant_bind(1);
+$owner = li_test_row($pdo, 'SELECT * FROM agents WHERE id=3', []);
+try {
+    t('owner can use the same account, get the package and post progress',
+        li_claim_secrets($pdo, $job, $owner, $CONFIG['app_secret']) !== null
+        && li_package_authorize($pdo, 3, $id, $pin)['http'] === 200
+        && li_progress_apply($pdo, 3, $post)['http'] === 200);
+} catch (Throwable $e) { t('owner install control threw ' . get_class($e), false); }
+
 echo "\n$PASS passed, $FAIL failed\n";
 exit($FAIL === 0 ? 0 : 1);

@@ -186,6 +186,8 @@ new endpoint file that is not added here — or that matches no known auth class
 | `api/heartbeat.php` | agent | Heartbeat + directives. |
 | `api/inventory.php` | agent | Inventory report. |
 | `api/jobs.php` | agent | Job poll/claim (claims `status='queued'` only). |
+| `api/lan_install_package.php` | agent | GET the verified core MSI pinned to the sending computer’s running install job. A changed or unavailable publication returns 410. |
+| `api/lan_install_progress.php` | agent | POST progress for one selected IPv4 address in the sending computer’s running install job. Repeated states preserve the target record. |
 | `api/native_telemetry.php` | agent | POST-only, bounded Linux/Mac telemetry for the approved native pilot. Rechecks current bearer, tenant, client, archive state and capability under locks; timestamps observations at receipt and prevents old-owner alert writes. |
 | `api/native_update.php` | agent | GET signed, expiring Linux/Mac release manifest or exact verified artifact. Requires current native pilot/capability and closed architecture; no caller-selected URL, filename or signing authority. |
 | `native_device.php` | session-page | Admin/tech native health, trends and customer-bound operation history. POST/CSRF requests read-only checks; scripts, privileged actions and updates require current admin/capability and exact RUN-device approval. Westy sees only the operator description and explicitly selected previewed health evidence and cannot dispatch work. |

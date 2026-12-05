@@ -69,6 +69,7 @@ if ($method === 'GET') {
     // snapshot between authorization and claim. No payload or LAN credential is exposed first.
     $claimAgent = null;
     $job = null;
+    $installRefused = false;
     $refusedCount = 0;
     $selfHealingRefusal = null;
     try {
@@ -263,6 +264,55 @@ if ($method === 'GET') {
                 }
             }
         }
+        if (($job['job_type'] ?? null) === 'lan_install') {
+            // Delivery commits the running pickup and any account deletion or stored-use stamp and audit before sending the payload.
+            // Recorded refusal commits the job error, target closure, secret deletion and one failure audit, then returns job:null.
+            // If both refusal attempts fail, rollback keeps the job queued, its targets and account intact, and the agent receives 503.
+            require_once __DIR__ . '/../../lib/lan_install.php';
+            $jobId = (int)$job['id'];
+            $agentId = (int)$claimAgent['id'];
+            try {
+                $appSecret = cfg('app_secret', '');
+                $fields = li_claim_secrets($pdo, $job, $claimAgent, is_string($appSecret) ? $appSecret : '');
+                if ($fields !== null) {
+                    $payload = json_decode($job['payload'], true, 16, JSON_THROW_ON_ERROR);
+                    $job['payload'] = json_encode($payload + $fields, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+                }
+                $installRefused = $fields === null;
+            } catch (Throwable) { $installRefused = true; }
+
+            if ($installRefused) {
+                $expected = 'running';
+                for ($attempt = 1; $attempt <= 2; $attempt++) {
+                    try {
+                        // An InnoDB deadlock can undo the pickup itself. Reacquire only the still-queued job.
+                        if (!$pdo->inTransaction()) {
+                            $pdo->beginTransaction();
+                            $expected = 'queued';
+                        }
+                        if ($expected === 'queued') {
+                            $tenant->execute([tenant_require()]);
+                            if ($tenant->fetchColumn() !== 'active') break;
+                            $current->execute([$agentId, tenant_require(), $agent['auth_token_hash']]);
+                            $recovered = $current->fetch();
+                            if (!$recovered || $recovered['client_id'] !== $claimAgent['client_id']) break;
+                        }
+                        li_transaction($pdo, static function () use ($pdo,$jobId,$agentId,$expected): void {
+                            $fail = $pdo->prepare(script_runs_legacy_sql($pdo, 'UPDATE jobs SET status="error", finished_at=NOW(), output=?
+                                WHERE id=? AND agent_id=? AND job_type="lan_install" AND status=?/*script_run_legacy*/'));
+                            $fail->execute(['The install could not start.', $jobId, $agentId, $expected]);
+                            if ($fail->rowCount() !== 1) return;
+                            li_close_unfinished($pdo, $jobId);
+                            li_discard_secret($pdo, $jobId);
+                            mp_audit_write($pdo, tenant_require(), null, $agentId, 'lan_install_claim_fail', 'job#'.$jobId, client_ip(), true);
+                        });
+                        break;
+                    } catch (Throwable $e) {
+                        if ($attempt === 2) throw $e;
+                    }
+                }
+            }
+        }
         if (!$pdo->commit()) throw new RuntimeException('job claim commit failed');
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) $pdo->rollBack();
@@ -281,6 +331,7 @@ if ($method === 'GET') {
 
     // Close any governed-tool invocation whose linked job just expired (else it stays 'dispatched').
     tool_close_expired_invocations((int)$claimAgent['id']);
+    if ($installRefused) json_out(['ok' => true, 'job' => null]);
     if (!is_array($job)) {
         // Ordinary transaction and side effects have finished. A linked claim must
         // start from the tenant/run locks, never inherit the legacy agent/job locks.
@@ -370,9 +421,17 @@ if ($method === 'POST') {
            AND job_type NOT IN ("linux_operation","macos_operation")/*script_run_legacy*/')
     );
     require_once __DIR__.'/../../lib/endpoint_shell_alert.php';
+    $installFinal = null;
     try {
         endpoint_shell_background_result($pdo,(int)$agent['id'],$jobId,
-            static function()use($pdo,$stmt,$status,$exit,&$output,$jobId,$agent):bool{
+            static function(string $jobType)use($pdo,$stmt,$status,$exit,&$output,$jobId,$agent,&$installFinal):bool{
+                if ($jobType === 'lan_install') {
+                    require_once __DIR__ . '/../../lib/lan_install.php';
+                    // Only the bounded, redacted result fields may enter jobs.output or downstream hooks.
+                    $installFinal ??= $output;
+                    $targets = li_parse_final($installFinal, true);
+                    $output = json_encode(['targets'=>array_values($targets)], JSON_THROW_ON_ERROR);
+                }
                 require_once __DIR__.'/../../lib/repair_recipes.php';
                 $output=westy_update_service_job_output($pdo,(int)$agent['id'],$jobId,$output);
                 $ok=$stmt->execute([$status,$exit,$output,$jobId,$agent['id']]);
@@ -383,6 +442,10 @@ if ($method === 'POST') {
     catch (Throwable) { json_err('Job receipt authority unavailable',503); }
     if ($stmt->rowCount() === 0) json_err('Job not found or not running', 404);
 
+    if ($installFinal !== null) {
+        try { li_finish($pdo, $jobId, $installFinal); }
+        catch (Throwable) { /* The owner's result has already been recorded. */ }
+    }
 
     // Advance any governed-tool invocation linked to this job (poll result path; the realtime path does
     // the same in svc/job_result.php). Defensive + idempotent — must never break the job result write.

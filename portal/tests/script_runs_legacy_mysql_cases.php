@@ -6,6 +6,7 @@ if (PHP_SAPI !== 'cli' || getenv('CI') !== 'true'
     || !preg_match('/^milepost_[a-z0-9_]*test[a-z0-9_]*$/D', (string)getenv('MILEPOST_TEST_DB_NAME'))
     || getenv('MILEPOST_TEST_DB_ALLOW_DROP') !== 'YES' || !isset($root, $schema, $p)) exit(2);
 require_once __DIR__ . '/script_run_writer_scan.php';
+require_once __DIR__ . '/lan_install_mysql_fixture.php';
 require_once $root . '/lib/self_healing.php';
 require_once $root . '/lib/customer_security_installations.php';
 require_once $root . '/lib/customer_security_order_recovery.php';
@@ -23,6 +24,8 @@ $connect = static fn() => new PDO("mysql:host=$host;port=$port;dbname=$schema;ch
 // Ordinary receipts consult the existing attribution table even without multi-computer run storage.
 mp_test_execute_sql_file($p, mp_test_migration('2026-07-29_phase6a_script_signal.sql'));
 $p->exec('DELETE FROM jobs');
+// The service refusal and the reviewed install writer run against the real, post-P1 ENUM.
+li_test_apply_job_enum($p);
 $p->exec('ALTER TABLE agents ADD COLUMN site_id INT NULL, ADD COLUMN group_id INT NULL');
 $p->exec("ALTER TABLE tenants ADD COLUMN name VARCHAR(80) NOT NULL DEFAULT 'Synthetic tenant'");
 $p->exec('CREATE TABLE automations(id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,is_enabled INT,match_severity VARCHAR(20),scope_type VARCHAR(20),scope_id INT)');
@@ -53,6 +56,7 @@ function sr_writer_matrix(PDO $db, array $inventory, bool $column, bool $storage
         $status = $statusMatch[1] ?? 'queued';
         $type = str_contains($sql, 'interval 90 minute') ? 'patch_install' : 'powershell';
         if ($writer['context'] === 'patch_restart_expire') $type = 'restart';
+        if (str_contains($where, 'job_type="lan_install"')) $type = 'lan_install';
         $reset = static function (?int $link) use ($db, $column, $status, $type): void {
             $db->prepare("UPDATE jobs SET job_type=?,status=?,exit_code=NULL,output=NULL,finished_at=NULL,
                 picked_at=" . ($status === 'queued' ? 'NULL' : "'2001-01-01'") . ",delivered_via='realtime'"
@@ -127,6 +131,15 @@ function sr_service_routes(string $stage, bool $linked): void
         $r = au_page('api/svc/' . $route . '.php', ['method' => 'POST'], ['agent_id' => 1, 'tenant_id' => 1, 'job_id' => $id, 'status' => 'done', 'exit_code' => 0, 'output' => 'Synthetic service result']);
         if ($linked) au_check(($r['ok'] ?? null) === false && ($r['error'] ?? '') === 'Polling result required' && jrc_job($id) === $before, "$stage: linked $route refuses before mutations");
         else au_check(($r['ok'] ?? false) && jrc_job($id)['status'] === ($route === 'job_requeue' ? 'queued' : 'done'), "$stage: ordinary $route");
+        $p->exec('DELETE FROM jobs WHERE id=' . $id);
+    }
+    if (!$linked) {
+        $id = jrc_insert(1, 'lan_install', '{}', 'running', 'poll', 'NOW()');
+        $before = jrc_job($id);
+        $r = au_page('api/svc/job_result.php', ['method'=>'POST'], ['agent_id'=>1,'tenant_id'=>1,'job_id'=>$id,
+            'status'=>'done','exit_code'=>0,'output'=>'synthetic unfiltered result']);
+        au_check(($r['error'] ?? '') === 'Polling result required' && jrc_job($id) === $before,
+            "$stage: polling-only install refuses the service result before storing output");
         $p->exec('DELETE FROM jobs WHERE id=' . $id);
     }
 }
@@ -349,4 +362,4 @@ au_check(!script_runs_storage_available($connect()) && script_runs_job_column($c
 $p->exec('ALTER TABLE script_run_targets ADD INDEX idx_script_run_targets_agent_state(agent_id,state,last_considered_at,run_id)');
 $p->exec('ALTER TABLE script_run_targets DROP COLUMN result_sha256');
 au_check(!script_runs_storage_available($connect()) && script_runs_job_column($connect()), '1054 partial target storage retains independent ownership');
-echo "Script-run legacy compatibility: all 31 writers, four schema states, both switch values and helper refusals checked\n";
+echo 'Script-run legacy compatibility: all '.count($inventory)." writers, four schema states, both switch values and helper refusals checked\n";
