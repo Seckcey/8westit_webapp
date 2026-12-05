@@ -1,6 +1,9 @@
 /* Network install selection and five-second progress refresh. */
 (() => {
     'use strict';
+    // A background tab must stop extending the admin's session even if a job never finishes.
+    const pollDeadline = Date.now() + 20 * 60 * 1000;
+    const pollInterval = 5000;
 
     for (const form of document.querySelectorAll('[data-li-pick]')) {
         const all = form.querySelector('[data-li-all]');
@@ -30,6 +33,7 @@
     }
     for (const [job, elements] of panels) {
         const poll = async () => {
+            if (Date.now() >= pollDeadline) return;
             try {
                 const response = await fetch('network.php?li_status=' + encodeURIComponent(job), { cache: 'no-store' });
                 if (!response.ok) return;
@@ -50,11 +54,11 @@
                     if (label.className !== target.cls) label.className = target.cls;
                     if (explanation.textContent !== target.text) explanation.textContent = target.text;
                 }
-                if (!status.done) window.setTimeout(poll, 5000);
+                if (!status.done && Date.now() + pollInterval < pollDeadline) window.setTimeout(poll, pollInterval);
             } catch {
                 // Keep the last reported state if the connection or response fails.
             }
         };
-        window.setTimeout(poll, 5000);
+        window.setTimeout(poll, pollInterval);
     }
 })();

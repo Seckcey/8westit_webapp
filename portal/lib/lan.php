@@ -585,16 +585,17 @@ function lan_install_last_created(PDO $pdo, int $tenantId, int $clientId, array 
     return $stamp === false ? null : (int)$stamp;
 }
 
-/** Read the highest target ID and its job ID/status for each client and IP in this tenant. */
-function lan_install_latest_targets(PDO $pdo, int $tenantId): array
+/** Read the selected client's newest target and job status at each IP, keyed by client and IP. */
+function lan_install_latest_targets(PDO $pdo, int $tenantId, int $clientId): array
 {
     $rows = tenant_query($pdo, "SELECT ranked.* FROM (
         SELECT t.*, j.status AS job_status,
-               ROW_NUMBER() OVER (PARTITION BY t.client_id,t.ip ORDER BY t.id DESC) AS position_in_history
+               ROW_NUMBER() OVER (PARTITION BY t.ip ORDER BY t.id DESC) AS position_in_history
         FROM lan_install_targets t JOIN clients c ON c.id=t.client_id AND c.tenant_id=?
         JOIN jobs j ON j.id=t.job_id AND j.job_type='lan_install'
         JOIN agents a ON a.id=j.agent_id AND a.client_id=c.id AND a.tenant_id=c.tenant_id
-    ) AS ranked WHERE ranked.position_in_history=1", [$tenantId], $tenantId);
+        WHERE t.client_id=?
+    ) AS ranked WHERE ranked.position_in_history=1", [$tenantId, $clientId], $tenantId);
     $latest = [];
     foreach ($rows as $row) {
         unset($row['position_in_history']);

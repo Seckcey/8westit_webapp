@@ -40,7 +40,7 @@ async function run() {
     const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'],
         executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined });
     try {
-        for (const scenario of ['finished', 'HTTP error', 'invalid JSON', 'missing target']) {
+        for (const scenario of ['finished', 'HTTP error', 'invalid JSON', 'missing target', 'time limit', 'late wake']) {
             const page = await browser.newPage();
             const polls = [];
             const origin = 'https://fixture.invalid';
@@ -62,7 +62,7 @@ async function run() {
                 if (scenario === 'HTTP error') return route.fulfill({ status: 404, json: {} });
                 if (scenario === 'invalid JSON') return route.fulfill({ contentType: 'application/json', body: '{' });
                 if (scenario === 'missing target') return route.fulfill({ json: { done: false, targets: [] } });
-                const done = polls.length === 2;
+                const done = scenario === 'finished' && polls.length === 2;
                 return route.fulfill({ json: { done, targets: [{ ip: '192.0.2.31', label: done ? 'Finished' : 'Copying',
                     cls: done ? 'tag tag-done' : 'tag tag-running', text: done ? 'Finished copying.' : text }] } });
             });
@@ -75,13 +75,23 @@ async function run() {
             assert.deepEqual(await selected('first'), ['31', '32']);
             assert.deepEqual(await selected('second'), [], 'select all stays on one network');
             await page.locator('#draft').fill('still typing');
-            await page.clock.runFor(4999);
-            assert.deepEqual(polls, []);
             async function tick(ms) {
                 const [response] = await Promise.all([page.waitForResponse(r => r.url().includes('li_status=')), page.clock.runFor(ms)]);
                 await response.finished();
             }
-            await tick(1);
+            const twentyMinutes = 20 * 60 * 1000;
+            if (scenario === 'time limit') {
+                // A backgrounded tab wakes with one poll due, five seconds before the page deadline.
+                await page.clock.fastForward(twentyMinutes - 5000);
+                await active.getByText(text, { exact: true }).waitFor();
+                await page.clock.runFor(5000);
+            } else if (scenario === 'late wake') {
+                await page.clock.fastForward(twentyMinutes + 1);
+            } else {
+                await page.clock.runFor(4999);
+                assert.deepEqual(polls, []);
+                await tick(1);
+            }
             if (scenario === 'finished') {
                 await active.getByText(text, { exact: true }).waitFor();
                 assert.equal(await active.locator('b').count(), 0, 'the explanation is literal text');
@@ -90,13 +100,20 @@ async function run() {
                 await active.locator('.tag-done').filter({ hasText: 'Finished' }).waitFor();
             }
             await page.clock.runFor(20000);
-            assert.deepEqual(polls, Array.from({ length: scenario === 'finished' ? 2 : 1 }, () => ['GET', '91']),
-                'only unfinished panels poll and completion or error stops the timer');
+            const expectedPolls = scenario === 'finished' ? 2 : scenario === 'late wake' ? 0 : 1;
+            assert.deepEqual(polls, Array.from({ length: expectedPolls }, () => ['GET', '91']),
+                'unfinished panels stop polling on completion, error or twenty minutes after load (' + scenario + ')');
             assert.equal(await page.locator('#draft').inputValue(), 'still typing');
+            if (scenario === 'time limit') {
+                await page.reload();
+                await tick(5000);
+                await active.getByText(text, { exact: true }).waitFor();
+                assert.deepEqual(polls.slice(expectedPolls), [['GET', '91']], 'reloading starts a fresh polling window');
+            }
             await page.close();
         }
         if (process.argv[2]) await saveScreens(browser, process.argv[2]);
-        console.log('PASS Network selection, five-second refresh, completion and error handling');
+        console.log('PASS Network selection, five-second refresh, completion, errors and twenty-minute polling limit');
     } finally { await browser.close(); }
 }
 run().catch(error => { console.error(error.message); process.exitCode = 1; });

@@ -1,5 +1,5 @@
 <?php
-/** Run the actual Network controller on loopback with fixture sign-in, CSRF, session and layout. */
+/** Run the Network controller and portal sign-in on loopback with disposable sessions and a layout marker. */
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') exit(2);
 
@@ -17,28 +17,11 @@ function p3_with_page(string $root, callable $test): void
     }
     core_test_put("$web/lib/render.php", <<<'PHP'
 <?php
-require_once dirname(__DIR__,2) . '/lib/bootstrap.php';
-require_once dirname(__DIR__,2) . '/lib/tenancy.php';
+require_once dirname(__DIR__,2) . '/lib/auth.php';
 require_once dirname(__DIR__,2) . '/lib/asset_version.php';
-$CONFIG['lan_deploy'] = ['method'=>$_SERVER['HTTP_X_TEST_METHOD'] ?? 'legacy','enabled'=>true];
-session_name('EIGHTWEST_RMM');
+$CONFIG['lan_deploy'] = ['method'=>$_SERVER['HTTP_X_TEST_METHOD'] ?? 'legacy','enabled'=>($_SERVER['HTTP_X_TEST_DEPLOY'] ?? '1') === '1'];
 ini_set('session.serialize_handler','php');
 session_save_path(dirname(__DIR__) . '/sessions');
-if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && array_key_exists('li_status', $_GET)) {
-    require_once dirname(__DIR__,2) . '/lib/auth.php';
-} else {
-    function require_login(): array {
-        session_start();
-        $role = $_SERVER['HTTP_X_TEST_ROLE'] ?? 'admin';
-        if ($role === 'guest') { header('Location: login.php'); exit; }
-        tenant_bind(1);
-        return ['id'=>7,'role'=>$role];
-    }
-    function csrf_token(): string { return 'fixture-csrf'; }
-    function csrf_check(): void {
-        if (($_POST['csrf'] ?? '') !== csrf_token()) { http_response_code(403); exit; }
-    }
-}
 function agent_is_online(array $row): bool { return !empty($row['last_seen_at']); }
 function layout_header(string $title, array $user, ...$options): void { header('X-Test-Layout: page'); }
 function layout_footer(...$options): void {}
@@ -57,16 +40,17 @@ PHP);
             usleep(30000);
         }
         p3_check($i<100,'private page server is ready');
-        $sids = ['admin'=>bin2hex(random_bytes(16)), 'tech'=>bin2hex(random_bytes(16)), 'guest'=>bin2hex(random_bytes(16))];
-        $session = "$web/sessions/sess_" . $sids['admin'];
-        core_test_put("$web/sessions/sess_" . $sids['tech'], 'uid|i:9;auth_origin|s:5:"local";');
-        core_test_put("$web/sessions/sess_" . $sids['guest'], 'mp_flash|' . serialize(['ok','Guest notice']));
+        $sids = $sessions = [];
+        foreach (['admin'=>7,'tech'=>9] as $role=>$uid) {
+            $sids[$role] = bin2hex(random_bytes(16));
+            $sessions[$role] = "$web/sessions/sess_" . $sids[$role];
+            core_test_put($sessions[$role], 'uid|' . serialize($uid) . 'auth_origin|' . serialize('local')
+                . 'csrf|' . serialize('fixture-csrf') . 'mp_flash|' . serialize(['ok','Existing notice']));
+        }
         $request = static function (string $method, string $query = '', ?array $post = null, string $role = 'admin',
-            ?string $cookie = 'fixture') use ($address,$sids): array {
-            $headers = "X-Test-Method: $method\r\nX-Test-Role: $role\r\n";
-            // POST dispatch uses the original shared flash fixture. Status reads use real, distinct signed-in identities.
-            $sid = $post === null ? $sids[$role] : $sids['admin'];
-            if ($cookie !== null) $headers .= 'Cookie: EIGHTWEST_RMM=' . ($cookie === 'fixture' ? $sid : $cookie) . "\r\n";
+            bool $enabled = true) use ($address,$sids): array {
+            $headers = "X-Test-Method: $method\r\nX-Test-Deploy: " . (int)$enabled . "\r\n";
+            if (isset($sids[$role])) $headers .= 'Cookie: EIGHTWEST_RMM=' . $sids[$role] . "\r\n";
             $opts = ['method'=>'GET','header'=>$headers,'ignore_errors'=>true,'follow_location'=>0,'timeout'=>10];
             if ($post !== null) {
                 $opts['method'] = 'POST';
@@ -84,6 +68,6 @@ PHP);
             p3_public($body);
             return [(int)$match[1],$out,$body];
         };
-        $test($request,$session);
+        $test($request,$sessions);
     } finally { proc_terminate($server); proc_close($server); }
 }

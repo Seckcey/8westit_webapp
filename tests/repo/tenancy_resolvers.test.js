@@ -76,8 +76,6 @@ const EXPECTED_TABLES = {
 const RESOLVER_CALLERS = new Set([
   'portal/lib/desktop_native.php',
   'portal/lib/auth.php',
-  // Network status rehydrates the existing session's active user without renewing that session.
-  'portal/lib/lan_install_page.php',
   'portal/public/password_reset.php',
   'portal/public/api/enroll.php',
   'portal/public/download.php',
@@ -246,11 +244,6 @@ test('tenant_resolve_by is called only from the allowlisted files, with literal 
       if (rel === SEAM_FILE) continue;   // the definition site
       const code = stripComments(readN(rel));
       const calls = [...code.matchAll(/tenant_resolve_by\s*\(\s*([^),]*)/g)];
-      if (rel === 'portal/lib/lan_install_page.php') {
-        assert.deepEqual(calls.map(call => call[1].trim()), ["'user_id'"]);
-        assert.match(code, /\$uid = li_positive_id\(\$_SESSION\['uid'\] \?\? null\)/);
-        assert.match(code, /tenant_resolve_by\('user_id', \$uid\)/);
-      }
       if (calls.length === 0) continue;
       if (!RESOLVER_CALLERS.has(rel)) offenders.push(`${rel} (${calls.length} call(s))`);
       for (const c of calls) {

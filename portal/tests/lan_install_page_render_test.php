@@ -3,6 +3,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/lan_install_page_test_support.php';
 require_once __DIR__ . '/agent_update_core_fixture.php';
+require_once __DIR__ . '/page_head_standin.php';
 // The legacy fixture supplies both the real encoder and its exact table of hostile strings.
 $hostileNames = (static function (): array {
     $argv = []; // The legacy fixture accepts an optional alternate source file.
@@ -13,7 +14,7 @@ $hostileNames = (static function (): array {
     } finally { ob_end_clean(); }
 })();
 $root = core_test_root();
-core_test_put("$root/lib/bootstrap.php", "<?php\n");
+core_test_put("$root/lib/bootstrap.php", "<?php\n" . render_functions_source(['time_ago']));
 foreach (['lan_install_page', 'lan_install', 'lan', 'windows_package', 'installer_delivery',
     'capabilities', 'endpoint_shell_policy', 'asset_version'] as $lib) {
     p3_check(copy(__DIR__ . "/../lib/$lib.php", "$root/lib/$lib.php"), 'copy render dependencies');
@@ -86,7 +87,7 @@ if (($argv[1] ?? '') === '--browser-fixture') {
     foreach (['first'=>'192.0.2', 'second'=>'198.51.100'] as $group=>$s24) {
         $form = "pick-$group";
         $html .= '<section id="' . $group . '">' . lan_install_pick_html(['path'=>'v2','sender'=>['id'=>42,'hostname'=>'Office']],
-            $form,7,$s24,[['id'=>17,'label'=>'Office setup','site'=>'West','bundle_rustdesk'=>1]],[],$csrf,7);
+            $form,7,$s24,[['id'=>17,'label'=>'Office setup','site'=>'West','bundle_rustdesk'=>1]],[],$csrf,7,true);
         foreach (['first'=>[31,32], 'second'=>[41,42]][$group] as $id) {
             $html .= lan_install_checkbox_html($form,['id'=>$id,'ip'=>"$s24.$id",'hostname'=>"Office $id",
                 'is_online'=>1,'os_guess'=>'windows','matched_agent_id'=>null]);
@@ -110,7 +111,7 @@ foreach ($hostileNames as $case => $name) {
         'is_online' => 1, 'os_guess' => 'windows', 'matched_agent_id' => null];
     p3_case("pick form / $case", static function () use ($route, $deployment, $account, $node, $baseFields, $modes, $csrf): void {
         $formId = 'pick-7-192022';
-        $html = lan_install_pick_html($route, $formId, 7, '192.0.2', [$deployment], [$account], $csrf, 7);
+        $html = lan_install_pick_html($route, $formId, 7, '192.0.2', [$deployment], [$account], $csrf, 7, true);
         $html .= lan_install_checkbox_html($formId, $node);
         foreach ([['is_online' => 0], ['os_guess' => 'linux'], ['matched_agent_id' => 9]] as $change) {
             p3_check(lan_install_checkbox_html($formId, $change + $node) === '', 'only eligible computers can be picked');
@@ -184,10 +185,34 @@ foreach ($hostileNames as $case => $name) {
     });
 }
 
+p3_case('empty and zero names use the same fallbacks in every install view', static function () use ($csrf): void {
+    foreach (['', '0', null] as $name) {
+        $sender = ['id'=>42, 'hostname'=>$name];
+        $node = ['id'=>31, 'ip'=>'192.0.2.31', 'mac'=>'', 'hostname'=>$name, 'is_online'=>1, 'os_guess'=>'windows', 'matched_agent_id'=>null];
+        $dep = ['id'=>17, 'label'=>'Office setup', 'site'=>'West'];
+        $view = ['nodes'=>[$node], 'client'=>7, 'client_id'=>7, 's24'=>'192.0.2', 'sender'=>$sender, 'deployment'=>$dep,
+            'account'=>'machine', 'account_label'=>'Computer account', 'version'=>'1.30.0', 'token'=>'fixture'];
+        $pick = p3_dom(lan_install_pick_html(['path'=>'v2','sender'=>$sender], 'pick', 7, '192.0.2', [$dep], [], $csrf, 7, true)
+            . lan_install_checkbox_html('pick', $node));
+        $review = p3_dom(lan_install_review_html($view, $csrf));
+        $row = ['ip'=>$node['ip'], 'host_name'=>$name, 'state'=>'checking', 'job_status'=>'running'];
+        $panel = p3_dom(lan_install_progress_html(['id'=>91,'targets'=>[$row]],1800000000));
+        p3_check($pick->evaluate('string(//input[@name="node_ids[]"]/@aria-label)') === 'Select ' . $node['ip']
+            && $review->evaluate('string(//tbody/tr/td[1])') === 'Unknown name' && $review->evaluate('string(//tbody/tr/td[2])') === $node['ip']
+            && $panel->evaluate('string(//li/strong)') === $node['ip'], 'unnamed computers use the address or the name-column placeholder');
+        p3_check(str_contains(p3_text($pick), 'sending computer #42')
+            && $review->evaluate('string(//dt[.="Sending computer"]/following-sibling::dd[1])') === 'sending computer #42',
+            'the sending computer has the same fallback on pick and review');
+    }
+});
+
 p3_case('older and unavailable network paths', static function () use ($csrf): void {
     foreach (['legacy' => '/older.*install.*newer/is', 'none' => '/no online computer.*install/is'] as $path => $words) {
-        $x = p3_dom(lan_install_pick_html(['path' => $path, 'sender' => null], 'pick', 7, '192.0.2', [], [], $csrf, 7));
+        $route = ['path' => $path, 'sender' => null];
+        $x = p3_dom(lan_install_pick_html($route, 'pick', 7, '192.0.2', [], [], $csrf, 7, true));
         p3_check($x->query('//form | //input | //button')->length === 0 && preg_match($words, p3_text($x)), 'path notice without a new form');
+        p3_check(lan_install_pick_html($route, 'pick', 7, '192.0.2', [], [], $csrf, 7, false) === '',
+            'networks with no deployable computer omit the path notice');
     }
 });
 
@@ -203,6 +228,10 @@ p3_case('account card shows last use and Windows account restrictions', static f
     }
     p3_check(preg_match('/restrict|block/i', $words) && preg_match('/2026-12-01|Dec(?:ember)?\s+1\b/i',$x->document->saveHTML()),
         'the last-use date and local-account limitation are visible');
+    $stamp = $rows[7][1]['last_used_at'];
+    p3_check($x->evaluate('string(//tbody/tr[2]/td[4])') === time_ago($stamp)
+        && $x->evaluate('string(//tbody/tr[2]/td[4]/descendant-or-self::*/@title)') === $stamp . ' UTC'
+        && strtolower($x->evaluate('string(//tbody/tr[1]/td[4])')) === 'never', 'relative last use with exact UTC title, or never');
     foreach (['cred_add'=>['action','csrf','client','client_id','label','username','password'],
         'cred_delete'=>['action','csrf','client','cred_id']] as $action=>$names) {
         $forms = $x->query('//form[input[@name="action" and @value="' . $action . '"]]');

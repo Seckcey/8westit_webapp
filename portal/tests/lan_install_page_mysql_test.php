@@ -310,7 +310,7 @@ foreach (['machine','stored','once'] as $mode) {
         $accounts = lan_install_accounts(db(),1);
         $fragments = [lan_install_review_html($view,'fixture'), lan_install_progress_html($jobView,time()),
             lan_install_accounts_html([['id'=>10,'name'=>'Office']],$accounts,'fixture',10),
-            lan_install_pick_html(['path'=>'v2','sender'=>$view['sender']],'pick',10,'192.0.2',[$view['deployment']],$accounts[10],'fixture',10)];
+            lan_install_pick_html(['path'=>'v2','sender'=>$view['sender']],'pick',10,'192.0.2',[$view['deployment']],$accounts[10],'fixture',10,true)];
         foreach ($view['nodes'] as $node) $fragments[] = lan_install_checkbox_html('pick',$node);
         foreach ($jobView['targets'] as $row) $fragments[] = lan_install_chip_html(lan_install_target_status($row,null,time()));
         p3_public($fragments);
@@ -472,16 +472,30 @@ p3_case('two simultaneous confirms create exactly one job', static function () u
             p3_check($id > 0, 'confirmer reached its own connection');
             $ids[] = $id;
         }
-        $wait = $control->prepare("SELECT COUNT(*) FROM information_schema.innodb_trx
-            WHERE trx_state='LOCK WAIT' AND trx_mysql_thread_id IN (?,?)");
+        // A worker blocked on its first locking read may have no innodb_trx row yet.
+        // Both connection IDs must be executing a known locking read for at least a second together.
+        $wait = $control->prepare("SELECT p.ID AS worker_id, p.TIME AS elapsed, CASE
+            WHEN LOWER(TRIM(p.INFO)) LIKE 'select a.id from agents a join clients c %for update' THEN 'sender lock'
+            WHEN LOWER(TRIM(p.INFO)) LIKE 'select status from tenants %for update' THEN 'tenant lock'
+            WHEN p.COMMAND='Sleep' THEN 'idle'
+            WHEN p.INFO IS NULL THEN 'no statement'
+            ELSE 'other statement' END AS operation
+            FROM information_schema.PROCESSLIST p WHERE p.ID IN (?,?)");
         $until = microtime(true) + 10;
         do {
             $wait->execute($ids);
-            $waiting = (int)$wait->fetchColumn();
+            $waiting = 0;
+            $observed = array_fill_keys($ids, 'not visible');
+            foreach ($wait->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                $seconds = (int)$row['elapsed'];
+                $observed[(int)$row['worker_id']] = $row['operation'] . ' (' . $seconds . 's)';
+                if ($seconds >= 1 && in_array($row['operation'], ['tenant lock','sender lock'], true)) $waiting++;
+            }
             if ($waiting === 2) break;
             usleep(50000);
         } while (microtime(true) < $until);
-        p3_check($waiting === 2, 'both confirmations overlap at the database');
+        p3_check($waiting === 2, 'both confirmations overlap at the database: connection ' . $ids[0] . ' ' . $observed[$ids[0]]
+            . ', connection ' . $ids[1] . ' ' . $observed[$ids[1]]);
         $pdo->commit();
         $outcomes = [];
         foreach ($workers as [$process,$out]) $outcomes[] = trim((string)fgets($out));
@@ -568,7 +582,7 @@ p3_case('latest target and job reads respect client, tenant, job type and matche
     $historical = p3_history_job(1,10,[], 'error');
     $first = p3_history_job(1,10,[[31,'192.0.2.31','failed'],[32,'192.0.2.32','queued']]);
     $new = p3_history_job(1,10,[[31,'192.0.2.31','installed']], 'done');
-    $other = p3_history_job(3,11,[[101,'192.0.2.31','copying']]);
+    $other = p3_history_job(3,11,[[101,'192.0.2.31','copying'],[null,'192.0.2.88','queued']]);
     $foreign = p3_history_job(4,20,[[102,'192.0.2.31','queued']],tenantId: 2);
     $otherNet = p3_history_job(6,10,[[106,'198.51.100.31','queued']]);
     $wrongType = p3_history_job(1,10,[], 'running','lan_scan');
@@ -576,10 +590,14 @@ p3_case('latest target and job reads respect client, tenant, job type and matche
         ->execute([$historical]);
     $pdo->exec("UPDATE lan_nodes SET matched_agent_id=1 WHERE id=31");
     try {
-        $latest = lan_install_latest_targets($pdo,1);
+        $latest = lan_install_latest_targets($pdo,1,10);
+        $workshop = lan_install_latest_targets($pdo,1,11);
         p3_check((int)$latest[10]['192.0.2.31']['job_id'] === $historical && $latest[10]['192.0.2.31']['job_status'] === 'error'
-            && (int)$latest[10]['192.0.2.32']['job_id'] === $first && (int)$latest[11]['192.0.2.31']['job_id'] === $other
-            && !isset($latest[20]), 'latest target id per client and IP, joined to the right job');
+            && (int)$latest[10]['192.0.2.32']['job_id'] === $first && (int)$latest[10]['198.51.100.31']['job_id'] === $otherNet
+            && (int)$workshop[11]['192.0.2.31']['job_id'] === $other && (int)$workshop[11]['192.0.2.88']['job_id'] === $other,
+            'latest target id per client and IP, joined to the right job');
+        p3_check(array_keys($latest) === [10] && array_keys($workshop) === [11] && lan_install_latest_targets($pdo,1,20) === [],
+            'only the selected client in this tenant contributes targets');
         $old = ['192.0.2.31'=>['status'=>'running'], '192.0.2.99'=>['status'=>'done']];
         [$newChips,$legacyChips] = lan_install_verdict_sources($pdo,1,11,$old);
         p3_check((int)$newChips['192.0.2.31']['job_id'] === $other && !isset($newChips['192.0.2.32'])
@@ -699,43 +717,59 @@ p3_case('status endpoint refusals share one empty JSON object', static function 
     p3_check(p3_history() === $before, 'denied reads write nothing');
 });
 
-p3_with_page($root, static function (callable $request, string $session) use ($post,$private): void {
-    p3_case('legacy and anonymous status requests have no layout, redirect or flash side effects', static function () use ($request,$session,$post): void {
-        $saved = 'uid|i:7;auth_origin|s:5:"local";mp_flash|' . serialize(['ok','Existing notice']);
-        core_test_put($session,$saved);
+p3_with_page($root, static function (callable $request, array $sessions) use ($post,$private): void {
+    $session = $sessions['admin'];
+    p3_case('legacy ignores the new POST actions before consuming a flash', static function () use ($request,$session,$post): void {
+        $saved = file_get_contents($session);
         $before = p3_history();
         foreach (['lan_install_review','lan_install_confirm'] as $action) {
             [$status,$headers,$body] = $request('legacy','',['action'=>$action,'csrf'=>'fixture-csrf'] + $post);
             p3_check($status === 404 && $body === '' && !isset($headers['location']), 'legacy refuses before consuming flash');
-            [$status,$headers,$body] = $request('legacy','',['action'=>$action] + $post,'guest',null);
+            [$status,$headers,$body] = $request('legacy','',['action'=>$action] + $post,'guest');
             p3_check($status === 404 && $body === '' && !isset($headers['location']) && !isset($headers['set-cookie']),
                 'legacy ignores new actions before opening a session');
         }
-        touch($session, time()-60);
-        clearstatcache(true,$session);
-        $mtime = filemtime($session);
-        $files = glob(dirname($session) . '/sess_*');
-        foreach ([['legacy','admin','fixture'], ['auto','guest','fixture'], ['v2','tech','fixture'],
-            ['auto','admin',null], ['v2','admin','no-such-session']] as [$method,$role,$cookie]) {
-            [$status,$headers,$body] = $request($method,'?li_status=1',null,$role,$cookie);
-            p3_check($status === 404 && $body === '{}' && !isset($headers['location']) && !isset($headers['x-test-layout'])
-                && !isset($headers['set-cookie'])
-                && ($headers['cache-control'] ?? '') === 'no-store' && ($headers['x-content-type-options'] ?? '') === 'nosniff'
-                && str_starts_with($headers['content-type'] ?? '', 'application/json'), 'uniform JSON denial before layout or login redirect');
-        }
-        clearstatcache(true,$session);
-        p3_check($mtime === filemtime($session) && glob(dirname($session) . '/sess_*') === $files,
-            'a denied poll neither creates a session file nor renews an existing one');
-        p3_check(file_get_contents($session) === $saved && p3_history() === $before,'status and legacy POST preserve existing state');
+        p3_check(file_get_contents($session) === $saved && p3_history() === $before,'legacy POST preserves existing state');
     });
-    p3_case('actual POST dispatch, focused review, flash, redirect and progress GET', static function () use ($request,$session,$post,$private): void {
+    p3_case('status uses page sign-in and returns JSON before layout', static function () use ($request): void {
+        p3_clean_history();
+        $id = p3_history_job(1,10,[[31,'192.0.2.31','checking']]);
+        $foreign = p3_history_job(4,20,[[102,'192.0.2.31','checking']],tenantId: 2);
+        $before = p3_history();
+        [$login,$loginHeaders] = $request('auto','',null,'guest');
+        p3_check($login === 302 && isset($loginHeaders['location']), 'ordinary Network sign-in redirects a guest');
+        foreach (['auto','legacy'] as $method) {
+            [$status,$headers] = $request($method,"?li_status=$id",null,'guest');
+            p3_check($status === $login && ($headers['location'] ?? '') === $loginHeaders['location']
+                && !isset($headers['x-test-layout']), 'signed-out status uses the ordinary login redirect');
+        }
+        foreach ([
+            ['v2',$id,'admin',true,200], ['auto',$id,'admin',true,200], ['v2',$id,'tech',true,404],
+            ['v2',$foreign,'admin',true,404], ['legacy',$id,'admin',true,404], ['auto',$id,'admin',false,404],
+            ['v2','0'.$id,'admin',true,404], ['v2',999999,'admin',true,404],
+        ] as [$method,$job,$role,$enabled,$expected]) {
+            [$status,$headers,$body] = $request($method,"?li_status=$job",null,$role,$enabled);
+            p3_check($status === $expected && !isset($headers['location']) && !isset($headers['x-test-layout'])
+                && ($headers['cache-control'] ?? '') === 'no-store' && ($headers['x-content-type-options'] ?? '') === 'nosniff'
+                && str_starts_with($headers['content-type'] ?? '', 'application/json'), 'signed-in status sends only uncached JSON');
+            if ($expected === 404) {
+                p3_check($body === '{}', 'indistinguishable empty JSON object for every refusal');
+            } else {
+                $json = json_decode($body,true,16,JSON_THROW_ON_ERROR);
+                p3_check(id_keys_exact($json,['done','targets']) && $json['done'] === false
+                    && array_column($json['targets'],'ip') === ['192.0.2.31'], 'admin receives this job and its targets');
+            }
+        }
+        p3_check(p3_history() === $before,'status GETs leave jobs, targets, secrets and audit rows unchanged');
+    });
+    p3_case('actual POST dispatch, focused review, flash, redirect and progress GET', static function () use ($request,$session,$sessions,$post,$private): void {
         p3_clean_history();
         $before = p3_history();
         foreach (['lan_install_review','lan_install_confirm'] as $action) {
             [$status] = $request('auto','',['action'=>$action] + $post);
             p3_check($status === 403, 'CSRF gate precedes page actions');
             [$status,$headers] = $request('auto','',['action'=>$action,'csrf'=>'fixture-csrf'] + $post,'tech');
-            p3_check($status === 302 && $headers['location'] === 'network.php?client=10' && str_contains(file_get_contents($session),'err'),
+            p3_check($status === 302 && $headers['location'] === 'network.php?client=10' && str_contains(file_get_contents($sessions['tech']),'err'),
                 'non-admin receives the normal refusal redirect');
         }
         [$status] = $request('auto','',['action'=>'deploy','csrf'=>'fixture-csrf','target_node'=>'31'] + $post);
@@ -757,20 +791,11 @@ p3_with_page($root, static function (callable $request, string $session) use ($p
         p3_check($status === 302 && $headers['location'] === 'network.php?client=10' && str_contains($saved,'Office sender 1')
             && !str_contains($saved,$token) && count($history['jobs']) === 1, 'confirm uses the existing client redirect and a public flash');
         $query = '?li_status=' . $history['jobs'][0]['id'];
-        touch($session,time()-60);
-        clearstatcache(true,$session);
-        $mtime = filemtime($session);
-        foreach (['guest','tech'] as $role) {
-            [$status,$headers,$body] = $request('v2',$query,null,$role);
-            p3_check($status === 404 && $body === '{}' && !isset($headers['set-cookie']), 'a real job is hidden from guests and technicians');
-        }
         [$status,$headers,$body] = $request('v2',$query);
-        clearstatcache(true,$session);
         $json = json_decode($body,true,16,JSON_THROW_ON_ERROR);
         p3_check($status === 200 && ($headers['cache-control'] ?? '') === 'no-store' && ($headers['x-content-type-options'] ?? '') === 'nosniff'
-            && !isset($headers['set-cookie']) && filemtime($session) === $mtime
             && !isset($headers['x-test-layout']) && $json['done'] === false && count($json['targets']) === 2
-            && file_get_contents($session) === $saved && p3_history() === $history, 'status refresh preserves a pending success flash and all rows');
+            && p3_history() === $history, 'the queued install has two unfinished targets and reading it changes no rows');
     });
 });
 

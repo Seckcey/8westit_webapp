@@ -4,7 +4,6 @@ declare(strict_types=1);
 require_once __DIR__ . '/lan_install.php';
 
 const LAN_INSTALL_CHANGED = 'Something changed since your review, so check the install details again.';
-const LAN_INSTALL_SESSION_COOKIE = 'EIGHTWEST_RMM'; // session_start_secure() in auth.php
 
 /** Resolve a review POST for this administrator and return either a public view or a typed error flash. */
 function lan_install_review(#[\SensitiveParameter] array $post, array $user): array
@@ -210,7 +209,7 @@ function lan_install_legacy_refusal(PDO $pdo, #[\SensitiveParameter] array $post
 /** Return this client's latest targets keyed by IP and the old jobs whose IP has no newer-format target. */
 function lan_install_verdict_sources(PDO $pdo, int $tenantId, int $clientId, array $legacyJobs): array
 {
-    $targets = lan_install_latest_targets($pdo, $tenantId)[$clientId] ?? [];
+    $targets = lan_install_latest_targets($pdo, $tenantId, $clientId)[$clientId] ?? [];
     return [$targets, array_diff_key($legacyJobs, $targets)];
 }
 
@@ -254,87 +253,6 @@ function lan_install_job_status_rows(array $job, int $now): array
     return $targets;
 }
 
-/** Read an existing PHP file session without creating one for a missing, expired or invented cookie. */
-function lan_install_session_bytes(string $id): string
-{
-    // PHP's files handler accepts "depth;mode;directory" as well as a simple directory.
-    $parts = explode(';', session_save_path());
-    $dir = array_pop($parts);
-    if ($dir === '') $dir = sys_get_temp_dir();
-    $depth = (int)($parts[0] ?? 0);
-    if ($depth < 0 || $depth > strlen($id)) return '';
-    for ($i = 0; $i < $depth; $i++) $dir .= '/' . $id[$i];
-    $path = $dir . '/sess_' . $id;
-    $entry = @lstat($path);
-    if (!$entry || ($entry['mode'] & 0170000) !== 0100000) return '';
-    $file = @fopen($path, 'rb');
-    if (!$file) return '';
-    try {
-        if (!flock($file, LOCK_SH)) return '';
-        $stat = fstat($file);
-        if (!$stat || !$stat['nlink'] || $stat['ino'] !== $entry['ino'] || $stat['dev'] !== $entry['dev']) return '';
-        // Mirror the native files handler's ownership check, including on a shared temporary directory.
-        if ($stat['uid'] !== 0) {
-            $owners = function_exists('posix_geteuid') ? [posix_getuid(), posix_geteuid()] : [@fileowner('/proc/self')];
-            if (!in_array($stat['uid'], $owners, true)) return '';
-        }
-        return (string)stream_get_contents($file);
-    } finally { fclose($file); }
-}
-
-/** Authenticate only an existing portal session, without renewing, destroying or writing it. */
-function lan_install_status_user(): ?array
-{
-    if (session_status() !== PHP_SESSION_ACTIVE) {
-        $id = $_COOKIE[LAN_INSTALL_SESSION_COOKIE] ?? null;
-        if (!is_string($id) || !preg_match('/\A[a-zA-Z0-9,-]{1,256}\z/D', $id)) return null;
-        if (session_module_name() === 'files') {
-            $bytes = lan_install_session_bytes($id);
-            if ($bytes === '') return null;
-            // Let PHP decode its configured session format. The snapshot has no persistent writer,
-            // including when PHP discards malformed serialized data during session_start().
-            session_set_save_handler(new class($bytes) extends SessionHandler {
-                public function __construct(#[\SensitiveParameter] private string $bytes) {}
-                public function read(string $id): string { return $this->bytes; }
-                public function write(string $id, string $data): bool { return true; }
-                public function destroy(string $id): bool { return true; }
-            });
-        }
-        session_name(LAN_INSTALL_SESSION_COOKIE);
-        session_id($id);
-        if (!@session_start(['read_and_close' => true, 'use_cookies' => false, 'use_trans_sid' => false,
-            'cache_limiter' => '', 'gc_probability' => 0])) return null;
-    }
-    // current_user() also refreshes or destroys a session and audits refusals. Apply the same
-    // identity decisions to this snapshot without invoking those interactive sign-in effects.
-    $uid = li_positive_id($_SESSION['uid'] ?? null);
-    if ($uid === null) return null;
-    try {
-        $mode = tenant_mode();
-        $user = tenant_resolve_by('user_id', $uid);
-        if (($user['role'] ?? '') !== 'admin') return null;
-        $tenantId = tenant_resolve($user, $mode);
-        if ($tenantId === null) return null;
-        $tenant = auth_tenant_row($tenantId);
-        $origin = auth_session_origin($_SESSION);
-        $actor = ['id' => $uid, 'tenant_id' => $tenantId, 'role' => $user['role']];
-        if ($origin === 'local') return local_password_tenant_decision($tenantId, $tenant)['ok'] ? $actor : null;
-        if ($origin !== 'sso') return null;
-        [$claims] = suite_sso_current_claims_reason();
-        if ($claims === null || (array_key_exists('amr', $claims) && !suite_amr_valid($claims['amr']))
-            || !suite_sso_session_decision($user, $tenant, $claims, $_SESSION)['ok']) return null;
-        $sso = cfg('suite_sso', []);
-        $access = suite_revocation_decision(suite_revocation_current($sso),
-            (string)$_SESSION['suite_subject'], $_SESSION['suite_session_version'] ?? null);
-        if ($access['action'] !== 'allow') return null;
-        if (suite_mfa_policy_mode($sso['mfa_policy_mode'] ?? 'report') === 'enforce'
-            && !suite_mfa_policy_evaluate($claims, time(), (int)($sso['mfa_max_age'] ?? SUITE_MFA_POLICY_MAX_AGE))['compliant']) return null;
-        return $actor;
-    } catch (Throwable) {
-        return null;
-    }
-}
-
 /** Build the authorized JSON response or an indistinguishable 404 object before the page layout starts. */
 function lan_install_status_response(mixed $jobId, ?array $user, bool $deployOn, string $method, ?PDO $pdo = null, ?int $now = null): array
 {
@@ -342,9 +260,8 @@ function lan_install_status_response(mixed $jobId, ?array $user, bool $deployOn,
     $id = li_positive_id($jobId);
     if (!$id || ($user['role'] ?? '') !== 'admin' || !li_positive_id($user['id'] ?? null)
         || !$deployOn || !in_array($method, ['v2', 'auto'], true)) return $denied;
-    $bound = tenant_bound();
-    $tenantId = array_key_exists('tenant_id', $user) ? li_positive_id($user['tenant_id']) : $bound;
-    if ($tenantId === null || ($bound !== null && $bound !== $tenantId)) return $denied;
+    $tenantId = tenant_require();
+    if (array_key_exists('tenant_id', $user) && li_positive_id($user['tenant_id']) !== $tenantId) return $denied;
     $job = lan_install_job_targets($pdo ?? db(), $tenantId, $id);
     if ($job === null) return $denied;
     $rows = lan_install_job_status_rows($job, $now ?? time());
@@ -367,7 +284,7 @@ function lan_install_hidden(array $fields): string
 /** Name the sending computer even when the last report had no hostname. */
 function lan_install_sender_name(array $sender): string
 {
-    return ($sender['hostname'] ?? '') !== '' ? $sender['hostname'] : 'sending computer #' . $sender['id'];
+    return ($sender['hostname'] ?? '') ?: 'sending computer #' . $sender['id'];
 }
 
 /** Render the new deploy account card, including eligible account types and last use. */
@@ -381,8 +298,9 @@ function lan_install_accounts_html(array $clients, array $accountsByClient, stri
         $options .= '<option value="' . e((string)$id) . '"' . ($id === $selectedClient ? ' selected' : '') . '>' . e($client['name']) . '</option>';
         foreach ($accountsByClient[$id] ?? [] as $account) {
             $used = $account['last_used_at'] ?? null;
+            $lastUsed = $used === null ? 'Never' : '<span title="' . e($used . ' UTC') . '">' . e(time_ago($used)) . '</span>';
             $rows .= '<tr><td>' . e($client['name']) . '</td><td>' . e($account['label']) . '</td><td>' . e($account['username'])
-                . '</td><td>' . e($used === null ? 'Never' : $used . ' UTC') . '</td><td>'
+                . '</td><td>' . $lastUsed . '</td><td>'
                 . '<form method="post" data-confirm="Delete this account?" data-confirm-ok="Delete account" data-confirm-danger>'
                 . lan_install_hidden($fields + ['action' => 'cred_delete', 'cred_id' => $account['id']])
                 . '<button class="btn-sm btn-ghost">Delete</button></form></td></tr>';
@@ -403,8 +321,9 @@ function lan_install_accounts_html(array $clients, array $accountsByClient, stri
 
 /** Render this network's pick form or its explanation for an older or unavailable install. */
 function lan_install_pick_html(array $route, string $formId, int $clientId, string $s24, array $deployments,
-    array $accounts, string $csrf, ?int $selectedClient): string
+    array $accounts, string $csrf, ?int $selectedClient, bool $hasDeployableNodes): string
 {
+    if (!$hasDeployableNodes && $route['path'] !== 'v2') return '';
     if ($route['path'] === 'legacy') return '<p>This network uses the older install because no computer on it has the newer agent yet.</p>';
     if ($route['path'] !== 'v2') return '<p>No online computer on this network can run the install.</p>';
     $options = '';
@@ -432,9 +351,9 @@ function lan_install_pick_html(array $route, string $formId, int $clientId, stri
 function lan_install_checkbox_html(string $formId, array $node): string
 {
     if (!lan_node_deployable($node)) return '';
-    $name = ($node['hostname'] ?? '') !== '' ? $node['hostname'] : $node['ip'];
+    $label = empty($node['hostname']) ? $node['ip'] : $node['hostname'] . ' (' . $node['ip'] . ')';
     return '<label class="check li-select"><input type="checkbox" form="' . e($formId) . '" name="node_ids[]" value="'
-        . e((string)$node['id']) . '" aria-label="' . e('Select ' . $name . ' (' . $node['ip'] . ')') . '"> Select</label>';
+        . e((string)$node['id']) . '" aria-label="' . e('Select ' . $label) . '"> Select</label>';
 }
 
 /** Render the reviewed identities, choices, notice, Back link and explicit confirm form. */
@@ -443,7 +362,7 @@ function lan_install_review_html(array $view, string $csrf): string
     $dep = $view['deployment'];
     $rows = $nodeFields = '';
     foreach ($view['nodes'] as $node) {
-        $rows .= '<tr><td>' . e(($node['hostname'] ?? '') !== '' ? $node['hostname'] : 'Unknown name') . '</td><td>'
+        $rows .= '<tr><td>' . e(($node['hostname'] ?? '') ?: 'Unknown name') . '</td><td>'
             . e($node['ip']) . '</td><td>' . e(($node['mac'] ?? '') !== '' ? $node['mac'] : 'Unknown') . '</td></tr>';
         $nodeFields .= lan_install_hidden(['node_ids[]' => $node['id']]);
     }
@@ -480,7 +399,7 @@ function lan_install_progress_html(array $job, int $now): string
     $done = true;
     foreach (lan_install_job_status_rows($job, $now) as $i => $display) {
         $name = $job['targets'][$i]['host_name'] ?? '';
-        $rows .= '<li data-li-ip="' . e($display['ip']) . '"><strong>' . e($name !== '' ? $name : $display['ip']) . '</strong> '
+        $rows .= '<li data-li-ip="' . e($display['ip']) . '"><strong>' . e($name ?: $display['ip']) . '</strong> '
             . lan_install_chip_html($display) . '</li>';
         if (!$display['done']) $done = false;
     }
@@ -491,5 +410,5 @@ function lan_install_progress_html(array $job, int $now): string
 /** Load the versioned Network selection and progress script on the new page only. */
 function lan_install_script_html(): string
 {
-    return '<script defer src="assets/js/lan-install.js?v=' . e(MP_ASSET_VER . '-lan2') . '"></script>';
+    return '<script defer src="assets/js/lan-install.js?v=' . e(MP_ASSET_VER . '-lan3') . '"></script>';
 }

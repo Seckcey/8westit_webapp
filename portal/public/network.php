@@ -30,18 +30,18 @@ require_once __DIR__ . '/../lib/snmp_monitoring_gate_notice.php';
 enforce_https();
 $installMethod = li_method();
 if ($installMethod !== 'legacy') require_once __DIR__ . '/../lib/lan_install_page.php';
-if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && array_key_exists('li_status', $_GET)) {
-    $response = $installMethod === 'legacy' || !lan_deploy_enabled() || li_positive_id($_GET['li_status']) === null ? ['status' => 404, 'body' => (object)[]]
-        : lan_install_status_response($_GET['li_status'], lan_install_status_user(), true, $installMethod);
-    header('Cache-Control: no-store');
-    json_out($response['body'], $response['status']);
-}
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $installMethod === 'legacy'
     && in_array($_POST['action'] ?? null, ['lan_install_review', 'lan_install_confirm'], true)) {
     http_response_code(404);
     exit;
 }
 $user = require_login();
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && array_key_exists('li_status', $_GET)) {
+    header('Cache-Control: no-store');
+    if ($installMethod === 'legacy') json_out((object)[], 404);
+    $response = lan_install_status_response($_GET['li_status'], $user, lan_deploy_enabled(), $installMethod);
+    json_out($response['body'], $response['status']);
+}
 
 $lanOn = lan_enabled();
 $deployOn = lan_deploy_enabled();
@@ -480,7 +480,7 @@ layout_header('Network', $user);
           $route = lan_install_network_route(db(), tenant_require(), $nodeClient, (string)$nodes[0]['ip'], $installMethod);
           if ($route['path'] === 'v2') $formId = 'install-' . $nodeClient . '-' . $s24;
           echo lan_install_pick_html($route, $formId, $nodeClient, $s24, $depsByClient[$nodeClient] ?? [],
-              $credsByClient[$nodeClient] ?? [], $csrf, $selectedClient);
+              $credsByClient[$nodeClient] ?? [], $csrf, $selectedClient, (bool)$deployables);
           $scanSender = $sender;
           $sender = $route['sender'];
           $canDeployForm = $route['path'] === 'legacy' && $deployables && !empty($depsByClient[$nodeClient]);
