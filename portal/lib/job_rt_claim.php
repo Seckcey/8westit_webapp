@@ -78,7 +78,15 @@ function mp_job_rt_claim(PDO $pdo, array $agent, int $tenantId, int $jobId, int 
         );
         $stmt->execute([$jobId, (int)$claimAgent['id']]);
         $job = $stmt->fetch();
-        if (!is_array($job)) { $pdo->rollBack(); return $none('not_claimable'); }
+        if (!is_array($job)) {
+            // A wake-up naming a polling-only install must leave the queued row and its account intact.
+            $queued = $pdo->prepare(script_runs_legacy_sql($pdo, 'SELECT id FROM jobs WHERE id=? AND agent_id=?
+                AND job_type="lan_install" AND status="queued"/*script_run_legacy*/ FOR UPDATE'));
+            $queued->execute([$jobId, (int)$claimAgent['id']]);
+            $polling = $queued->fetchColumn() !== false;
+            $pdo->rollBack();
+            return $none($polling ? 'polling_required' : 'not_claimable');
+        }
 
         $type = (string)$job['job_type'];
         // Only the polling claim reconciles and consumes an install job's delivery-only fields.

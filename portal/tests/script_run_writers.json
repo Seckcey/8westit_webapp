@@ -182,6 +182,15 @@
   {
     "file": "portal/public/api/jobs.php",
     "context": "route:GET",
+    "signature": "33c97ce97b4268c56ef126b6de0c91bcccea73318a6a9245b860534c91087be6",
+    "sql": "update jobs set status=\"error\", finished_at=now(), output=? where id=? and agent_id=? and job_type=\"lan_install\" and status=?/*script_run_legacy*/",
+    "alias": "jobs",
+    "handling": "exclude",
+    "next_slice": "exclude"
+  },
+  {
+    "file": "portal/public/api/jobs.php",
+    "context": "route:GET",
     "signature": "5ec676961fdeb3a1905dfc945bafadca74e311b34d07630a7222218519522521",
     "sql": "update jobs set status=\"expired\", finished_at=now() where agent_id=? and status=\"running\" and job_type in (\"patch_install\",\"patch_rollback\",\"winget_install\",\"rustdesk_update\",\"lan_deploy\",\"lan_install\") and picked_at < (now() - interval 90 minute)/*script_run_legacy*/",
     "alias": "jobs",

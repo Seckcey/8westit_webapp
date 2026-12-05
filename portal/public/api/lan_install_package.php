@@ -11,8 +11,8 @@ enforce_https();
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') json_err('Method not allowed', 405);
 $agent = require_agent();
 tenant_bind(tenant_of_agent($agent));
-try { $jobId = li_review_id($_GET['job'] ?? null); }
-catch (InvalidArgumentException) { json_out(['ok'=>false], 400); }
+$jobId = li_positive_id($_GET['job'] ?? null);
+if ($jobId === null) json_out(['ok'=>false], 400);
 
 $cfg = cfg('installer_delivery', []);
 $delivery = is_array($cfg) ? $cfg : [];
@@ -25,8 +25,8 @@ $handle = null;
 try {
     $pin = $result['pin'];
     $catalog = mp_wp2_load(APP_ROOT, $delivery);
-    if ($catalog === null || $catalog['catalog_sha256'] !== $pin['catalog_sha256']
-        || $catalog['versions']['agent'] !== $pin['version']) json_out(['ok'=>false], 410);
+    if (($catalog['catalog_sha256'] ?? null) !== $pin['catalog_sha256']
+        || ($catalog['versions']['agent'] ?? null) !== $pin['version']) json_out(['ok'=>false], 410);
     $core = mp_wp2_open_core(APP_ROOT, $catalog);
     $handle = $core['handle'];
     $stat = fstat($handle);
@@ -38,8 +38,22 @@ try {
     if (is_resource($handle)) fclose($handle);
     json_out(['ok'=>false], 410);
 }
-header('Content-Type: application/octet-stream');
-header('Content-Length: ' . $pin['bytes']);
-header('Cache-Control: no-store');
-header('X-Content-Type-Options: nosniff');
-try { fpassthru($handle); } finally { fclose($handle); }
+try {
+    if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
+    set_time_limit(0);
+    ignore_user_abort(false);
+    ini_set('zlib.output_compression', '0');
+    while (ob_get_level() > 0 && ob_end_clean()) {}
+    header('Content-Type: application/octet-stream');
+    header('Content-Length: ' . $pin['bytes']);
+    header('Cache-Control: no-store');
+    header('X-Content-Type-Options: nosniff');
+    $remaining = $pin['bytes'];
+    while ($remaining > 0 && !connection_aborted()) {
+        $chunk = fread($handle, min($remaining, 65536));
+        if ($chunk === false || $chunk === '') break;
+        echo $chunk;
+        flush();
+        $remaining -= strlen($chunk);
+    }
+} finally { fclose($handle); }

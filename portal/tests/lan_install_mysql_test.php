@@ -287,6 +287,32 @@ li_case('realtime by-ID refuses v2 and preserves legacy delivery', static functi
     }
 });
 
+li_case('a realtime wake-up leaves a queued install intact for the next ordinary poll',
+    static function () use ($db,$pin,$account,$appSecret): void {
+        $payload = li_test_payload($pin,'once');
+        $id = li_queue($db,1,7,10,$payload,li_test_targets(),$account);
+        $before = li_job_row($id);
+        $secret = li_secret_row($id);
+        $targets = $db->query('SELECT * FROM lan_install_targets ORDER BY id')->fetchAll();
+        $rt = li_http('jobs.php?job_id='.$id);
+        li_check($before['status'] === 'queued' && $rt['http'] === 200
+            && $rt['json'] === ['ok'=>true,'job'=>null,'reason'=>'polling_required']
+            && li_job_row($id) === $before && $secret !== null && li_secret_row($id) === $secret
+            && $targets === $db->query('SELECT * FROM lan_install_targets ORDER BY id')->fetchAll()
+            && (int)$db->query('SELECT COUNT(*) FROM audit_log')->fetchColumn() === 0, 'wake-up was read-only');
+        $poll = li_http('jobs.php');
+        $job = $poll['json']['job'] ?? [];
+        $fields = json_decode($job['payload'] ?? '',true);
+        $expected = json_decode($payload,true) + ['enroll_token'=>mp_et_make($appSecret,1),
+            'cred_user'=>$account['username'],'cred_pass'=>$account['password']];
+        li_check(is_array($fields),'ordinary poll returned a payload');
+        ksort($fields);
+        ksort($expected);
+        li_check($poll['http'] === 200 && ($job['id'] ?? null) === $id && $job['job_type'] === 'lan_install'
+            && $fields === $expected
+            && li_job_row($id)['status'] === 'running' && li_secret_row($id) === null, 'poll completed the same queued claim');
+    });
+
 li_case('claim rejects malformed payloads and invalid deployments without changing the job',
     static function () use ($db,$pin,$owner,$appSecret,$foreignRef): void {
         $valid = json_decode(li_test_payload($pin),true);
@@ -362,6 +388,77 @@ li_case('failed polls close unfinished targets, erase the account and return one
             'different failures store the same plain sentence');
     });
 
+li_case('moving the same sending computer to another client does not transfer a reviewed job',
+    static function () use ($db,$pin,$ref,$appSecret): void {
+        $id = li_seed(li_test_payload($pin,'stored',$ref));
+        $before = li_job_row($id);
+        $db->exec('UPDATE agents SET client_id=11 WHERE id=1');
+        try {
+            $moved = li_test_row($db,'SELECT * FROM agents WHERE id=1',[]);
+            $report = ['job_id'=>$id,'ip'=>'192.0.2.31','state'=>'checking'];
+            li_check(li_claim_secrets($db,$before,$moved,$appSecret) === null
+                && li_package_authorize($db,1,$id,$pin)['http'] === 404 && li_progress_apply($db,1,$report)['http'] === 404
+                && li_job_row($id) === $before && li_target_row($id)['state'] === 'queued','original client retains the job');
+        } finally { $db->exec('UPDATE agents SET client_id=10 WHERE id=1'); }
+    });
+
+li_case('a stored-account claim uses the current row after a concurrent rotation',
+    static function () use ($db,$pin,$owner,$appSecret,$host,$port,$schema,$dbUser,$dbPass): void {
+        $name = 'fixture-rotation';
+        $ref = ld_cred_add($db,10,$name,$name,bin2hex(random_bytes(16)),7);
+        $id = li_seed(li_test_payload($pin,'stored',$ref));
+        $db->beginTransaction();
+        try {
+            $job = li_job_row($id); // Establish the caller's earlier InnoDB read view.
+            $other = new PDO("mysql:host=$host;port=$port;dbname=$schema;charset=utf8mb4",$dbUser,$dbPass,
+                [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+            $fresh = bin2hex(random_bytes(16));
+            $other->prepare('UPDATE lan_deploy_creds SET secret_enc=? WHERE id=?')->execute([ld_encrypt($fresh),$ref]);
+            $fields = li_claim_secrets($db,$job,$owner,$appSecret);
+            li_check(($fields['cred_pass'] ?? null) === $fresh,'the withdrawn value does not reappear from the older snapshot');
+        } finally { if ($db->inTransaction()) $db->rollBack(); }
+    });
+
+li_case('a claim exception and a transient cleanup failure still record one complete failure',
+    static function () use ($db,$pin,$ref): void {
+        $id = li_seed(li_test_payload($pin,'stored',$ref),'queued');
+        li_leftover($id);
+        $db->exec("CREATE TRIGGER li_bad_use BEFORE UPDATE ON lan_deploy_creds FOR EACH ROW
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture use failure'");
+        try {
+            // MySQL session variables survive rollback. Only the first cleanup on this HTTP request fails.
+            $db->exec("CREATE TRIGGER li_bad_first_close BEFORE DELETE ON lan_install_job_secrets FOR EACH ROW
+                BEGIN IF COALESCE(@li_bad_close,0)=0 THEN SET @li_bad_close=1;
+                    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture cleanup failure'; END IF; END");
+            try {
+                $reply = li_http('jobs.php');
+                $job = li_job_row($id);
+                $s = $db->prepare("SELECT COUNT(*) FROM audit_log WHERE action='lan_install_claim_fail' AND detail=?");
+                $s->execute(['job#'.$id]);
+                li_check($reply['http'] === 200 && $reply['json'] === ['ok'=>true,'job'=>null]
+                    && $job['status'] === 'error' && $job['output'] === 'The install could not start.'
+                    && li_target_row($id)['state'] === 'failed' && li_target_row($id,'192.0.2.32')['finished_at'] !== null
+                    && li_secret_row($id) === null && (int)$s->fetchColumn() === 1, 'atomic failure recorded exactly once');
+            } finally { $db->exec('DROP TRIGGER li_bad_first_close'); }
+        } finally { $db->exec('DROP TRIGGER li_bad_use'); }
+    });
+
+li_case('unavailable failure storage never strands a running install', static function () use ($db,$pin): void {
+    $id = li_seed(li_test_payload($pin,'once'),'queued');
+    li_leftover($id);
+    $before = li_job_row($id);
+    $db->exec("CREATE TRIGGER li_unavailable_close BEFORE DELETE ON lan_install_job_secrets FOR EACH ROW
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture storage unavailable'");
+    try {
+        li_check(li_http('jobs.php')['http'] === 503 && li_job_row($id) === $before
+            && li_target_row($id)['state'] === 'queued' && li_secret_row($id) !== null
+            && (int)$db->query('SELECT COUNT(*) FROM audit_log')->fetchColumn() === 0,
+            'the attempted pickup rolled back with its failed cleanup');
+    } finally { $db->exec('DROP TRIGGER li_unavailable_close'); }
+    li_check(li_http('jobs.php')['http'] === 200 && li_job_row($id)['status'] === 'error' && li_secret_row($id) === null,
+        'the next poll closes the job after storage recovers');
+});
+
 li_case('one-time account commits once, fits the shipped column, and round-trips escape-heavy input',
     static function () use ($db,$pin,$appSecret,$owner): void {
         $payload = li_test_payload($pin,'once');
@@ -380,6 +477,19 @@ li_case('one-time account commits once, fits the shipped column, and round-trips
             'all maximum-length bytes survive authenticated delivery');
         li_check(!$db->inTransaction() && li_secret_row($id) === null && li_job_row($id) === $job, 'consume committed without a job write');
         li_check(li_claim_secrets($db,$job,$owner,$appSecret) === null, 'cannot receive twice');
+    });
+
+li_case('maximum printable one-time account fits the column and survives claim',
+    static function () use ($db,$pin,$owner,$appSecret): void {
+        $account = ['username'=>str_repeat('界',128), 'password'=>str_repeat('"\\',128)];
+        $id = li_queue($db,1,7,10,li_test_payload($pin,'once'),li_test_targets(),$account);
+        $sealed = li_secret_row($id);
+        li_check(strlen($account['password']) === 256 && $sealed !== null && strlen($sealed['secret_enc']) <= 512,
+            'maximum printable account fits the shipped column');
+        $db->prepare("UPDATE jobs SET status='running' WHERE id=?")->execute([$id]);
+        $got = li_claim_secrets($db,li_job_row($id),$owner,$appSecret);
+        li_check(($got['cred_user'] ?? null) === $account['username'] && $got['cred_pass'] === $account['password']
+            && li_secret_row($id) === null,'printable account round-tripped exactly once');
     });
 
 li_case('the 256-byte cap fits a job-bound JSON envelope with the existing seal', static function (): void {
@@ -496,6 +606,14 @@ li_case('invalid one-time accounts fail before the first write', static function
             try { li_queue($db,1,7,10,li_test_payload($pin,'once'),li_test_targets(),array_replace($account,$change)); }
             catch (InvalidArgumentException) { continue; }
             throw new LiContractFailure('invalid account was accepted');
+        }
+        foreach (['username','password'] as $field) {
+            foreach (array_merge(array_map('chr',range(0,31)),["\x7f","\xff","\xc0\xaf","\xed\xa0\x80"]) as $invalid) {
+                $bad = array_replace($account,[$field=>'prefix'.$invalid.'suffix']);
+                try { li_queue($db,1,7,10,li_test_payload($pin,'once'),li_test_targets(),$bad); }
+                catch (InvalidArgumentException) { continue; }
+                throw new LiContractFailure('invalid UTF-8 or control in one-time account accepted');
+            }
         }
         li_check((int)$db->query('SELECT @li_job_writes')->fetchColumn() === 0 && li_counts() === [0,0,0],
             'invalid input did not reach the job insert');
@@ -621,6 +739,25 @@ li_case('claim-field diagnostics never reach target history', static function ()
         'final repair redacts the same field');
 });
 
+li_case('all delivery-field labels are redacted in progress, stored results and final reconciliation',
+    static function () use ($db,$pin): void {
+        foreach (['cred_user','cred_pass','enroll_token'] as $label) {
+            $id = li_seed(li_test_payload($pin));
+            $marker = bin2hex(random_bytes(12));
+            $row = ['ip'=>'192.0.2.31','state'=>'checking','detail'=>'before "'.$label.'":"'.$marker.'"'];
+            $progress = li_http('lan_install_progress.php','POST',json_encode(['job_id'=>$id]+$row));
+            $detail = li_target_row($id)['detail'];
+            li_check($progress['http'] === 200 && str_contains($detail,'before') && !str_contains($detail,$marker),
+                'progress removed the labeled value');
+            $row['state'] = 'failed';
+            $receipt = li_http('jobs.php','POST',json_encode(['job_id'=>$id,'status'=>'error','exit_code'=>1,
+                'output'=>json_encode(['targets'=>[$row]])]));
+            $saved = li_target_row($id);
+            li_check($receipt['http'] === 200 && $saved['state'] === 'failed' && $saved['detail'] === $detail
+                && !str_contains(li_job_row($id)['output'],$marker),'the stored result and final target used the same redaction');
+        }
+    });
+
 li_case('progress HTTP accepts only bounded objects from the owning agent', static function () use ($db,$pin): void {
     $id = li_seed(li_test_payload($pin));
     $path = 'lan_install_progress.php';
@@ -678,6 +815,23 @@ li_case('garbage final output never throws and still closes unfinished work', st
         li_check((int)$s->fetchColumn() === 2 && li_secret_row($id) === null,'garbage final closed its own job targets');
     }
 });
+
+li_case('a transient reconciliation lock failure preserves the receipt and retries the target changes',
+    static function () use ($db,$pin): void {
+        $id = li_seed(li_test_payload($pin),'done');
+        $before = li_job_row($id);
+        li_leftover($id);
+        $db->exec('SET @li_finish_wait=0');
+        $db->exec("CREATE TRIGGER li_finish_wait BEFORE UPDATE ON lan_install_targets FOR EACH ROW
+            BEGIN IF @li_finish_wait=0 THEN SET @li_finish_wait=1;
+                SIGNAL SQLSTATE 'HY000' SET MYSQL_ERRNO=1205, MESSAGE_TEXT='fixture lock timeout'; END IF; END");
+        try {
+            li_finish($db,$id,json_encode(['targets'=>[['ip'=>'192.0.2.31','state'=>'installed']]]));
+            li_check(li_job_row($id) === $before && li_target_row($id)['state'] === 'installed'
+                && li_target_row($id,'192.0.2.32')['state'] === 'failed' && li_secret_row($id) === null,
+                'only the reconciliation transaction retried');
+        } finally { $db->exec('DROP TRIGGER li_finish_wait'); }
+    });
 
 li_case('only an accepted owner result reconciles while preserving the result receipt', static function () use ($db,$pin,$appSecret): void {
     $id = li_seed(li_test_payload($pin));
@@ -763,6 +917,39 @@ li_case('package HTTP serves only the verified handle for a canonical owned job'
     } finally { core_test_put($file,$original); }
     li_check(li_job_row($id) === $before,'package reads never update the job');
 });
+
+li_case('package HTTP streams multiple chunks and treats a repinned malformed catalog as gone',
+    static function () use ($root,$catalog,$config,$delivery): void {
+        $artifact = "$root/installers/packages/{$catalog['source_commit']}/core/agent-template-core.msi";
+        $original = file_get_contents($artifact);
+        $publish = static function (array $candidate) use ($root,$config): array {
+            $settings = $config;
+            $settings['installer_delivery']['core_catalog_sha256'] = core_test_pin($root,$candidate);
+            core_test_put("$root/config/config.php",'<?php return '.var_export($settings,true).';');
+            return $settings['installer_delivery'];
+        };
+        try {
+            $bytes = str_repeat("synthetic\0MSI\xff",15000);
+            core_test_put($artifact,$bytes);
+            $candidate = $catalog;
+            $candidate['packages']['core']['bytes'] = strlen($bytes);
+            $candidate['packages']['core']['sha256'] = hash('sha256',$bytes);
+            $pin = li_package_pin($root,$publish($candidate));
+            li_check(is_array($pin),'verify a multi-chunk test package');
+            $id = li_seed(li_test_payload($pin));
+            $reply = li_http('lan_install_package.php?job='.$id);
+            li_check($reply['http'] === 200 && $reply['wire'] === $bytes
+                && $reply['headers']['content-length'] === (string)strlen($bytes),'exact multi-chunk body and length');
+            unset($candidate['versions']['agent']);
+            $publish($candidate);
+            $reply = li_http('lan_install_package.php?job='.$id);
+            li_check($reply['http'] === 410 && $reply['wire'] === '{"ok":false}', 'malformed catalog gives only the JSON refusal');
+        } finally {
+            core_test_put($artifact,$original);
+            $restored = $publish($catalog);
+            li_check($restored === $delivery,'original synthetic publication restored');
+        }
+    });
 
 li_case('sweep expires stale active and finished secrets only, and can be retried', static function () use ($db,$pin): void {
     $now = 1800000000;

@@ -97,32 +97,34 @@ function endpoint_shell_job_is_native(PDO $pdo,int $agent,int $job):bool
     return endpoint_shell_alert_for_job($pdo,$agent,$job,true)!==null;
 }
 
-/** Route check and generic result write share reservation/native settlement locks. */
-function endpoint_shell_background_result(PDO $pdo,int $agent,int $job,callable $write):mixed
+/** Pass the locked job's type to the writer after checking its receipt route. */
+function endpoint_shell_background_result(PDO $pdo,int $agent,int $job,callable $write,bool $viaRealtime=false):mixed
 {
     script_runs_assert_legacy_job($pdo, $job, $agent);
-    return desktop_transaction($pdo,static function()use($pdo,$agent,$job,$write):mixed{
+    return desktop_transaction($pdo,static function()use($pdo,$agent,$job,$write,$viaRealtime):mixed{
         $q=$pdo->prepare('SELECT status FROM tenants WHERE id=? FOR UPDATE');$q->execute([tenant_require()]);
         if($q->fetchColumn()!=='active')throw new DesktopRefused('tenant_unavailable');
         $q=$pdo->prepare('SELECT id FROM agents WHERE tenant_id=? AND id=? FOR UPDATE');$q->execute([tenant_require(),$agent]);
         if($q->fetchColumn()===false)throw new DesktopRefused('device_unavailable');
-        $q=$pdo->prepare('SELECT id FROM jobs WHERE agent_id=? AND id=? FOR UPDATE');$q->execute([$agent,$job]);
-        if($q->fetchColumn()===false)throw new DesktopRefused('job_unavailable',404);
+        $q=$pdo->prepare('SELECT job_type FROM jobs WHERE agent_id=? AND id=? FOR UPDATE');$q->execute([$agent,$job]);
+        $jobType=$q->fetchColumn();
+        if($jobType===false)throw new DesktopRefused('job_unavailable',404);
+        if($viaRealtime && $jobType==='lan_install')throw new DesktopRefused('polling_result_required',409);
         if(endpoint_shell_job_is_native($pdo,$agent,$job))throw new DesktopRefused('native_receipt_required');
         require_once __DIR__.'/ai_staff.php';
         // The device's result always commits. It is first written as AI staff work (its audit row
         // stamped, the action settled) inside a savepoint. If that record cannot be written, the
         // savepoint is undone and the same result is stored with a plain, unstamped audit row.
         $result=null;
-        $recorded=ai_staff_record_after($pdo,static function()use($pdo,$job,$agent,$write,&$result):void{
-            $result=ai_staff_receipt_scope($pdo,$job,$agent,static function()use($pdo,$job,$agent,$write):mixed{
-                $stored=$write();
+        $recorded=ai_staff_record_after($pdo,static function()use($pdo,$job,$agent,$write,$jobType,&$result):void{
+            $result=ai_staff_receipt_scope($pdo,$job,$agent,static function()use($pdo,$job,$agent,$write,$jobType):mixed{
+                $stored=$write($jobType);
                 $q=$pdo->prepare('SELECT status,exit_code FROM jobs WHERE id=? AND agent_id=?');$q->execute([$job,$agent]);$saved=$q->fetch(PDO::FETCH_ASSOC);
                 if($saved&&in_array($saved['status'],['done','error'],true)&&$saved['exit_code']!==null)ai_staff_settle_job($pdo,$job,$agent,$saved['status']);
                 return $stored;
             });
         });
-        return $recorded?$result:$write();
+        return $recorded?$result:$write($jobType);
     });
 }
 function endpoint_shell_alert_authority(PDO $pdo,array $row):void

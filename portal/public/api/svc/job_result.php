@@ -74,8 +74,11 @@ try {
             $ok=$stmt->execute([$status,$exit,$output,$jobId,$agentId]);
             if($stmt->rowCount()>0)audit(null,$agentId,'job_result_rt',"job=$jobId status=$status exit=$exit");
             return $ok;
-        });
-} catch (DesktopRefused $error) { json_err('Job receipt route refused',$error->status); }
+        }, viaRealtime: true);
+} catch (DesktopRefused $error) {
+    if ($error->reason === 'polling_result_required') json_err('Polling result required',409);
+    json_err('Job receipt route refused',$error->status);
+}
 catch (Throwable) { json_err('Job receipt authority unavailable',503); }
 $already = $stmt->rowCount() === 0; // 0 rows => already terminal (idempotent no-op)
 
