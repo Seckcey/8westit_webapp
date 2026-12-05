@@ -33,8 +33,59 @@ function New-FixtureSecret {
     'aA1!' + ([Convert]::ToBase64String($bytes).Replace('+', 'B').Replace('/', 'c').TrimEnd('='))
 }
 
-function Fixture-Tasks {
-    Get-ScheduledTask -TaskPath '\' | Where-Object { $_.TaskName -like 'Milepost install *' }
+function Fixture-TaskNames {
+    $svc = New-Object -ComObject Schedule.Service
+    $folder = $null
+    $tasks = $null
+    try {
+        $svc.Connect()
+        $folder = $svc.GetFolder('\')
+        $tasks = $folder.GetTasks(1)
+        $names = [Collections.Generic.List[string]]::new()
+        foreach ($item in $tasks) {
+            try {
+                $taskName = [string]$item.Name
+                if ($taskName -like 'Milepost install *') { $names.Add($taskName) }
+            } finally {
+                if ($null -ne $item -and [Runtime.InteropServices.Marshal]::IsComObject($item)) {
+                    [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($item)
+                }
+            }
+        }
+        return ,$names.ToArray()
+    } finally {
+        if ($null -ne $tasks -and [Runtime.InteropServices.Marshal]::IsComObject($tasks)) {
+            [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($tasks)
+        }
+        if ($null -ne $folder -and [Runtime.InteropServices.Marshal]::IsComObject($folder)) {
+            [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($folder)
+        }
+        [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($svc)
+    }
+}
+function Remove-FixtureTaskByName([string]$TaskName) {
+    $svc = New-Object -ComObject Schedule.Service
+    $folder = $null
+    $task = $null
+    try {
+        $svc.Connect()
+        $folder = $svc.GetFolder('\')
+        try {
+            $task = $folder.GetTask($TaskName)
+            try { $task.Stop(0) } catch { }
+        } catch { }
+        finally {
+            if ($null -ne $task -and [Runtime.InteropServices.Marshal]::IsComObject($task)) {
+                [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($task)
+            }
+        }
+        $folder.DeleteTask($TaskName, 0)
+    } finally {
+        if ($null -ne $folder -and [Runtime.InteropServices.Marshal]::IsComObject($folder)) {
+            [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($folder)
+        }
+        [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($svc)
+    }
 }
 function Fixture-Folders {
     Get-ChildItem -LiteralPath $systemTemp -Directory -Force -Filter 'milepost-*' |
@@ -52,14 +103,50 @@ function Remove-FixtureProduct([string]$Code) {
     }
 }
 function Assert-NoResidue {
-    if (@(Fixture-Tasks).Count) { throw 'An install task is still registered.' }
+    if (@(Fixture-TaskNames).Count) { throw 'An install task is still registered.' }
     if (@(Fixture-Folders | Where-Object { !$baseline.Contains($_.Name) }).Count) { throw 'A new installer folder is still present.' }
+}
+function Assert-NoSmbConnection {
+    $mappings = @(Get-SmbMapping -ErrorAction SilentlyContinue | Where-Object {
+        $_.RemotePath -ieq "\\$address" -or $_.RemotePath -ilike "\\$address\*"
+    })
+    $uses = @(& net.exe use 2>$null | Where-Object { $_ -match ('\\\\' + [regex]::Escape($address) + '(\\|\s|$)') })
+    $global:LASTEXITCODE = 0
+    if ($mappings.Count -or $uses.Count) {
+        throw "An SMB connection to $address remained after the entry exited."
+    }
 }
 function Reset-LoopbackSmb {
     foreach ($unc in @("\\$address\admin$", "\\$address\IPC$", "\\$address")) {
         try { & net.exe use $unc /delete /y *> $null } catch { }
     }
     $global:LASTEXITCODE = 0
+}
+function Test-IndependentSmbRefused([string]$Account, [string]$Secret) {
+    $mapped = $false
+    try {
+        $null = New-SmbMapping -RemotePath "\\$address\admin$" -UserName $Account -Password $Secret -ErrorAction Stop
+        $mapped = $true
+    } catch {
+        $mapped = $false
+    } finally {
+        try { Remove-SmbMapping -RemotePath "\\$address\admin$" -Force -UpdateProfile:$false -ErrorAction SilentlyContinue } catch { }
+        Reset-LoopbackSmb
+    }
+    return !$mapped
+}
+function Test-IndependentSchedulerRefused([string]$Account, [string]$Secret) {
+    $svc = New-Object -ComObject Schedule.Service
+    $connected = $false
+    try {
+        $svc.Connect($address, $Account, $null, $Secret)
+        $connected = $true
+    } catch {
+        $connected = $false
+    } finally {
+        [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($svc)
+    }
+    return !$connected
 }
 function Invoke-Entry([string]$Variant, [switch]$Expiry, [string]$Mode = 'machine', [string]$CredAccount = $null, [string]$CredValue = $null) {
     $jobId = Get-Random -Minimum 100000 -Maximum 2000000000
@@ -83,7 +170,8 @@ function Invoke-Entry([string]$Variant, [switch]$Expiry, [string]$Mode = 'machin
     }
     $safeLines = [Collections.Generic.List[string]]::new()
     foreach ($line in $lines) {
-        if ($line -cmatch '^LAN-INSTALL-PRODUCT-ERROR [a-zA-Z0-9_]+ 0x[0-9A-F]{8}$') {
+        if ($line -cmatch '^LAN-INSTALL-PRODUCT-ERROR [a-zA-Z0-9_]+ 0x[0-9A-F]{8}$' -or
+            $line -cmatch '^LAN-INSTALL-PRODUCT task-sddl [^\r\n]+$') {
             Write-Host $line
             $safeLines.Add($line)
         } elseif ($line.StartsWith('LAN-INSTALL-PRODUCT-RESULT ')) {
@@ -93,6 +181,7 @@ function Invoke-Entry([string]$Variant, [switch]$Expiry, [string]$Mode = 'machin
     $script:lastEntryLines = $safeLines.ToArray()
     $receipt = @($lines | Where-Object { $_.StartsWith('LAN-INSTALL-PRODUCT-RESULT ') })
     if ($exitCode -ne 0 -or $receipt.Count -ne 1) { throw "Fixture entry failed ($exitCode)." }
+    if (!$Expiry -and $level -ceq 'full') { Assert-NoSmbConnection }
     Write-Host $receipt[0]
     $receipt[0].Substring('LAN-INSTALL-PRODUCT-RESULT '.Length) | ConvertFrom-Json
 }
@@ -145,7 +234,7 @@ function Remove-FixtureFolder([IO.DirectoryInfo]$Folder) {
 }
 
 if ((Test-Path -LiteralPath $root) -or (Test-Path -LiteralPath $registry) -or (Product-Installed $product.ok) -or
-    (Product-Installed $product.fail) -or @(Fixture-Tasks).Count) { throw 'The runner already has fixture state.' }
+    (Product-Installed $product.fail) -or @(Fixture-TaskNames).Count) { throw 'The runner already has fixture state.' }
 foreach ($directory in Fixture-Folders) { [void]$baseline.Add($directory.Name) }
 [void][IO.Directory]::CreateDirectory($root)
 try {
@@ -160,6 +249,7 @@ try {
     if ($server -and $server.Status -eq 'Running' -and (Test-Path -LiteralPath ('\\' + $address + '\admin$') -ErrorAction SilentlyContinue)) {
         $level = 'full'
     }
+    Reset-LoopbackSmb
     Write-Host "LAN-INSTALL-PRODUCT LEVEL $level"
     dotnet build (Join-Path $repo 'agent/EightWestAgent.Tests/EightWestAgent.Tests.csproj') -c Release --nologo
     if ($LASTEXITCODE -ne 0) { throw 'Harness build failed.' }
@@ -212,18 +302,30 @@ try {
         $bRow = $bResult.targets[0]
         $bStates = $bResult.states -join ','
         $explicitProven = $false
-        if ($bStates -ceq 'checking,failed' -and $bRow.detail -cmatch '^smb win32 ([0-9]+)$') {
+        $allowedSmbCodes = @(5, 86, 1326, 1327, 1331, 1385)
+        $allowedSchedCodes = @('0x80070005', '0x8007052E', '0x80070056', '0x80070569')
+        if ($bStates -ceq 'checking,failed' -and $bRow.detail -cmatch '^smb win32 ([0-9]+)$' -and
+            ([int]$Matches[1]) -in $allowedSmbCodes -and $bRow.reason_code -cin @('auth_failed', 'auth_local_account_filtered')) {
+            $smbCode = [int]$Matches[1]
             if ($bRow.cleanup -cne 'none' -or (Test-Path -LiteralPath $registry) -or (Product-Installed $product.ok)) {
                 throw 'Refused SMB session left unexpected state.'
             }
             Assert-NoResidue
-            Write-Host "LAN-INSTALL-PRODUCT explicit-credentials: UNPROVEN (smb, $($Matches[1]))"
-        } elseif ($bStates -ceq 'checking,failed' -and $bRow.detail -cmatch '^sched connect hr (0x[0-9A-Fa-f]{8})$') {
+            if (!(Test-IndependentSmbRefused $accountName $validSecret)) {
+                throw "Product SMB authentication failed ($smbCode) while independent SMB mapping succeeded."
+            }
+            Write-Host "LAN-INSTALL-PRODUCT explicit-credentials: UNPROVEN (smb, $smbCode)"
+        } elseif ($bStates -ceq 'checking,failed' -and $bRow.detail -cmatch '^sched connect hr (0x[0-9A-Fa-f]{8})$' -and
+            ('0x' + $Matches[1].Substring(2).ToUpperInvariant()) -cin $allowedSchedCodes -and $bRow.reason_code -ceq 'auth_failed') {
+            $schedCode = '0x' + $Matches[1].Substring(2).ToUpperInvariant()
             if ($bRow.cleanup -cne 'none' -or (Test-Path -LiteralPath $registry) -or (Product-Installed $product.ok)) {
                 throw 'Refused scheduler session left unexpected state.'
             }
             Assert-NoResidue
-            Write-Host "LAN-INSTALL-PRODUCT explicit-credentials: UNPROVEN (scheduler, $($Matches[1]))"
+            if (!(Test-IndependentSchedulerRefused $accountName $validSecret)) {
+                throw "Product scheduler authentication failed ($schedCode) while independent Schedule.Service connect succeeded."
+            }
+            Write-Host "LAN-INSTALL-PRODUCT explicit-credentials: UNPROVEN (scheduler, $schedCode)"
         } else {
             Assert-InstalledFixture $bResult
             Write-Host 'LAN-INSTALL-PRODUCT explicit-credentials: PROVEN'
@@ -258,19 +360,30 @@ try {
     # Phase D: task self-delete (reported, not gating)
     $expired = $false
     try {
+        $beforeExpiryUtc = [DateTime]::UtcNow
         $expiry = Invoke-Entry 'fail' -Expiry
+        $endBoundaryUtc = $beforeExpiryUtc.AddSeconds(90)
+        $seenPresent = $false
         $watch = [Diagnostics.Stopwatch]::StartNew()
         do {
-            if (!@(Fixture-Tasks | Where-Object TaskName -CEQ $expiry.task).Count) { $expired = $true; break }
+            $currentlyPresent = @(Fixture-TaskNames) -ccontains $expiry.task
+            if ($currentlyPresent) {
+                $seenPresent = $true
+            } elseif ($seenPresent -and [DateTime]::UtcNow -ge $endBoundaryUtc) {
+                $expired = $true
+                break
+            } elseif (!$seenPresent -and [DateTime]::UtcNow -ge $endBoundaryUtc) {
+                break
+            }
             Start-Sleep -Seconds 2
         } while ($watch.Elapsed.TotalMinutes -lt 4)
     } catch { Write-Host ('Expiry observation failed (' + $_.Exception.GetType().Name + ').') }
     if ($expired) { Write-Host 'LAN-INSTALL-PRODUCT task self-delete: PROVEN' }
     else { Write-Host 'LAN-INSTALL-PRODUCT task self-delete: NOT OBSERVED' }
 } catch {
-    foreach ($task in Fixture-Tasks) {
-        if ($task.TaskName -cmatch '^Milepost install ([0-9]+)-[0-9a-f]{32}$' -and $jobs.Contains([int]$Matches[1])) {
-            Write-Host ('Task: ' + $task.TaskName)
+    foreach ($taskName in Fixture-TaskNames) {
+        if ($taskName -cmatch '^Milepost install ([0-9]+)-[0-9a-f]{32}$' -and $jobs.Contains([int]$Matches[1])) {
+            Write-Host ('Task: ' + $taskName)
         }
     }
     foreach ($directory in Fixture-Folders) { if (!$baseline.Contains($directory.Name)) { Write-Host ('Folder: ' + $directory.Name) } }
@@ -295,9 +408,9 @@ try {
         } catch { $cleanupFailures.Add('token filter policy') }
     }
     try {
-        foreach ($task in Fixture-Tasks) {
-            if ($task.TaskName -cmatch '^Milepost install ([0-9]+)-[0-9a-f]{32}$' -and $jobs.Contains([int]$Matches[1])) {
-                try { Unregister-ScheduledTask -TaskName $task.TaskName -TaskPath '\' -Confirm:$false }
+        foreach ($taskName in Fixture-TaskNames) {
+            if ($taskName -cmatch '^Milepost install ([0-9]+)-[0-9a-f]{32}$' -and $jobs.Contains([int]$Matches[1])) {
+                try { Remove-FixtureTaskByName $taskName }
                 catch { $cleanupFailures.Add('scheduled task') }
             }
         }

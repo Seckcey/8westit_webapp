@@ -37,7 +37,7 @@ namespace EightWest.Agent
             catch (FileNotFoundException) { }
         }
 
-        internal static void RemoveEntry(string path)
+        private static void RemoveEntry(string path)
         {
             // Open the entry itself. While walking children, this directory cannot be
             // replaced with a junction between the attribute check and enumeration.

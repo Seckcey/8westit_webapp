@@ -20,7 +20,7 @@ namespace EightWest.Agent
             LanReason.PackageUntrusted, LanReason.PackageRevocationOffline, LanReason.PackageChanged
         };
         private static readonly Regex PublicDetail = new Regex(@"\A(?:in flight|credential rejected earlier|stage policy|staged hash mismatch|"
-            + @"arguments|task acl|task not started|task missing|restart required|download failed|sender stopped|"
+            + @"arguments|task acl|task not started|task missing|restart required|download failed|sender stopped|internal|"
             + @"(?:smb|share path|stage) win32 [0-9]{1,10}|(?:sched (?:connect|register|run|query) hr|task result) 0x[0-9A-Fa-f]{8})\z");
         private readonly string _portalUrl;
         private readonly Func<string> _bearer;

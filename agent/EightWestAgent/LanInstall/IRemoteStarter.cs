@@ -50,12 +50,25 @@ namespace EightWest.Agent
     {
         internal readonly string Reason, Detail;
         internal readonly int HResultCode;
+        internal readonly bool TaskRemoved;
 
-        internal RemoteStartException(string reason, string detail, int hr) : base("Scheduled task operation failed.")
+        internal RemoteStartException(string reason, string detail, int hr, bool taskRemoved = true)
+            : base("Scheduled task operation failed.")
         {
             Reason = reason;
             Detail = detail;
             HResultCode = HResult = hr;
+            TaskRemoved = taskRemoved;
+        }
+    }
+
+    internal sealed class StageCanceledException : OperationCanceledException
+    {
+        internal readonly string CleanupResult;
+
+        internal StageCanceledException(string cleanupResult) : base("Staging cancelled.")
+        {
+            CleanupResult = cleanupResult ?? "none";
         }
     }
 

@@ -1169,7 +1169,7 @@ namespace EightWest.Agent
             catch { return false; }
         }
 
-        internal static bool IsAccessDenied(Exception ex)
+        private static bool IsAccessDenied(Exception ex)
         {
             if (ex is UnauthorizedAccessException) return true;
             if (ex is Win32Exception win32) return IsSmbAuthError(win32.NativeErrorCode);

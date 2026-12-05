@@ -4,6 +4,8 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Web.Script.Serialization;
@@ -13,7 +15,7 @@ namespace EightWest.Agent.Tests
     internal static class LanInstallProductEntry
     {
         private const string Portal = "https://portal.example.test";
-        private static readonly Regex SafeDetail = new Regex(@"\A(?:|in flight|smb win32 [0-9]+|credential rejected earlier|share path win32 [0-9]+|stage win32 [0-9]+|stage policy|staged hash mismatch|arguments|sched (?:connect|register|run|query) hr 0x[0-9A-Fa-f]{8}|task acl|task not started|task result 0x[0-9A-Fa-f]{8}|task missing|restart required|download failed|sender stopped)\z");
+        private static readonly Regex SafeDetail = new Regex(@"\A(?:|in flight|smb win32 [0-9]+|credential rejected earlier|share path win32 [0-9]+|stage win32 [0-9]+|stage policy|staged hash mismatch|arguments|sched (?:connect|register|run|query) hr 0x[0-9A-Fa-f]{8}|task acl|task not started|task result 0x[0-9A-Fa-f]{8}|task missing|restart required|download failed|sender stopped|internal)\z");
 
         private sealed class RecordingSink : IProgressSink
         {
@@ -78,6 +80,111 @@ namespace EightWest.Agent.Tests
             internal override bool Cleanup(StagedInstaller s) => s.DirectoryCreated &&
                 LanDeployer.TryCleanupTargetStaging(s.UncDirectory, s.UncMsi, s.MsiCreated, s.MarkerCreated);
             public override void Dispose() { }
+        }
+
+        private sealed class DiagnosingStarter : IRemoteStarter
+        {
+            private readonly IRemoteStarter _inner;
+            private readonly int _jobId;
+            internal DiagnosingStarter(IRemoteStarter inner, int jobId) { _inner = inner; _jobId = jobId; }
+
+            public RemoteSession Connect(string address, char[] user, char[] pass)
+            {
+                var inner = _inner.Connect(address, user, pass);
+                return new DiagnosingSession(inner, _jobId, address,
+                    user != null ? (char[])user.Clone() : null,
+                    pass != null ? (char[])pass.Clone() : null);
+            }
+        }
+
+        private sealed class DiagnosingSession : RemoteSession
+        {
+            private readonly RemoteSession _inner;
+            private readonly int _jobId;
+            private readonly string _address;
+            private readonly char[] _user;
+            private readonly char[] _pass;
+
+            internal DiagnosingSession(RemoteSession inner, int jobId, string address, char[] user, char[] pass)
+            {
+                _inner = inner;
+                _jobId = jobId;
+                _address = address;
+                _user = user;
+                _pass = pass;
+            }
+
+            internal override string StartInstall(string msiexecPath, string arguments, DateTime endUtc)
+            {
+                try
+                {
+                    return _inner.StartInstall(msiexecPath, arguments, endUtc);
+                }
+                catch (RemoteStartException ex) when (ex.Detail == "task acl")
+                {
+                    string observed = ProbeTaskSddl(_jobId, _address, _user, _pass, msiexecPath);
+                    string safe = (observed ?? "<null>").Replace("\r", " ").Replace("\n", " ");
+                    Console.WriteLine("LAN-INSTALL-PRODUCT task-sddl " + safe);
+                    throw;
+                }
+            }
+
+            internal override StartState Poll(string taskId, out int taskResult) => _inner.Poll(taskId, out taskResult);
+            internal override bool Remove(string taskId, bool stopFirst) => _inner.Remove(taskId, stopFirst);
+
+            public override void Dispose()
+            {
+                if (_user != null) Array.Clear(_user, 0, _user.Length);
+                if (_pass != null) Array.Clear(_pass, 0, _pass.Length);
+                _inner.Dispose();
+            }
+
+            private static string ProbeTaskSddl(int jobId, string address, char[] user, char[] pass, string msiexecPath)
+            {
+                object service = null;
+                object folder = null;
+                object registered = null;
+                string probeTask = RemoteTaskStarter.TaskName(jobId, Guid.NewGuid());
+                try
+                {
+                    service = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service", true));
+                    if (user == null)
+                    {
+                        InvokeCom(service, "Connect", address, null, null, null);
+                    }
+                    else
+                    {
+                        RemoteTaskStarter.SplitAccount(user, out string acct, out string dom);
+                        InvokeCom(service, "Connect", address, acct, dom, pass != null ? new string(pass) : null);
+                    }
+                    folder = InvokeCom(service, "GetFolder", @"\");
+                    string probeXml = RemoteTaskStarter.BuildTaskXml(msiexecPath, "/?", DateTime.UtcNow.AddMinutes(5));
+                    registered = InvokeCom(folder, "RegisterTask", probeTask, probeXml, 2, null, null, 5, RemoteTaskStarter.TaskSddl);
+                    return InvokeCom(registered, "GetSecurityDescriptor", 4) as string;
+                }
+                catch (Exception ex)
+                {
+                    return "<probe-error:" + ex.GetBaseException().GetType().Name + ":0x" + ex.GetBaseException().HResult.ToString("X8", CultureInfo.InvariantCulture) + ">";
+                }
+                finally
+                {
+                    ReleaseCom(registered);
+                    if (folder != null)
+                    {
+                        try { InvokeCom(folder, "DeleteTask", probeTask, 0); } catch { }
+                    }
+                    ReleaseCom(folder);
+                    ReleaseCom(service);
+                }
+            }
+
+            private static object InvokeCom(object target, string method, params object[] args) =>
+                target.GetType().InvokeMember(method, BindingFlags.InvokeMethod, null, target, args);
+
+            private static void ReleaseCom(object value)
+            {
+                if (value != null && Marshal.IsComObject(value)) Marshal.ReleaseComObject(value);
+            }
         }
 
         internal static int Run(string argsFile, bool expiry)
@@ -159,7 +266,7 @@ namespace EightWest.Agent.Tests
                     }
                     var sink = new RecordingSink(address, jobId);
                     var deps = new LanInstallDeps {
-                        Starter = starter, Share = level == "full" ? (IShareIo)new LanInstallShare() : local, Sink = sink,
+                        Starter = new DiagnosingStarter(starter, jobId), Share = level == "full" ? (IShareIo)new LanInstallShare() : local, Sink = sink,
                         UtcNow = () => DateTime.UtcNow, Wait = (delay, stop) => !stop.WaitHandle.WaitOne(delay),
                         SenderAddresses = LanDeployer.SenderAddresses, Arp = LanInstallTargetCheck.ResolveMac,
                         Resolve = LanInstallTargetCheck.ResolveName,

@@ -96,7 +96,7 @@ namespace EightWest.Agent
 
             internal override StagedInstaller Stage(string sourcePath, string sha256, long bytes, Func<bool> giveUp)
             {
-                if (giveUp != null && giveUp()) throw new OperationCanceledException();
+                if (giveUp != null && giveUp()) throw new StageCanceledException("none");
 
                 string root = _share + @"\Temp";
                 string folder = "milepost-" + Guid.NewGuid().ToString("N");
@@ -105,7 +105,7 @@ namespace EightWest.Agent
                 string relative = @"Temp\" + folder + @"\" + LanDeployStaging.PackageName;
 
                 LanDeployStaging.ReclaimOld(root, true, DateTime.UtcNow, Log.Info);
-                if (giveUp != null && giveUp()) throw new OperationCanceledException();
+                if (giveUp != null && giveUp()) throw new StageCanceledException("none");
 
                 var staged = new StagedInstaller
                 {
@@ -154,9 +154,13 @@ namespace EightWest.Agent
                 }
                 catch (OperationCanceledException)
                 {
+                    string cancelCleanup = "none";
                     if (staged.DirectoryCreated)
-                        LanDeployer.TryCleanupTargetStaging(dir, msi, staged.MsiCreated, staged.MarkerCreated);
-                    throw;
+                    {
+                        bool cleaned = LanDeployer.TryCleanupTargetStaging(dir, msi, staged.MsiCreated, staged.MarkerCreated);
+                        cancelCleanup = cleaned ? "done" : "left";
+                    }
+                    throw new StageCanceledException(cancelCleanup);
                 }
                 catch (ShareException ex)
                 {
@@ -169,17 +173,24 @@ namespace EightWest.Agent
                 }
                 catch (Exception ex)
                 {
-                    int win32 = (ex as Win32Exception)?.NativeErrorCode
-                        ?? (ex is UnauthorizedAccessException ? 5 : (ex.HResult & 0xFFFF));
-                    if (win32 <= 0) win32 = 1;
+                    int win32 = 0;
+                    if (ex is Win32Exception native && native.NativeErrorCode > 0)
+                        win32 = native.NativeErrorCode;
+                    else if (ex is UnauthorizedAccessException)
+                        win32 = 5;
+                    else if ((unchecked((uint)ex.HResult) & 0xFFFF0000u) == 0x80070000u && (ex.HResult & 0xFFFF) != 0)
+                        win32 = ex.HResult & 0xFFFF;
+
                     string cleanup = "none";
                     if (staged.DirectoryCreated)
                     {
                         bool cleaned = LanDeployer.TryCleanupTargetStaging(dir, msi, staged.MsiCreated, staged.MarkerCreated);
                         cleanup = cleaned ? "done" : "left";
                     }
-                    throw new ShareException(LanReason.CopyFailed,
-                        "stage win32 " + unchecked((uint)win32).ToString(CultureInfo.InvariantCulture), win32)
+                    string detail = win32 > 0
+                        ? "stage win32 " + unchecked((uint)win32).ToString(CultureInfo.InvariantCulture)
+                        : "stage policy";
+                    throw new ShareException(LanReason.CopyFailed, detail, win32)
                     {
                         CleanupResult = cleanup
                     };
@@ -195,6 +206,8 @@ namespace EightWest.Agent
                 if (!_connected) return;
                 _connected = false;
                 try { LanDeployer.WNetCancelConnection2(_share, 0, true); }
+                catch { }
+                try { LanDeployer.WNetCancelConnection2(@"\\" + _address + @"\IPC$", 0, true); }
                 catch { }
             }
         }

@@ -77,11 +77,11 @@ namespace EightWest.Agent
         private static bool IsNotFound(int hr) =>
             hr == unchecked((int)0x80070002) || hr == unchecked((int)0x80070003);
 
-        private static RemoteStartException Failure(int hr, StartStage stage, string verb)
+        private static RemoteStartException Failure(int hr, StartStage stage, string verb, bool taskRemoved = true)
         {
             string reason = ReasonForHResult(hr, stage);
             string detail = "sched " + verb + " hr 0x" + unchecked((uint)hr).ToString("X8", CultureInfo.InvariantCulture);
-            return new RemoteStartException(reason, detail, hr);
+            return new RemoteStartException(reason, detail, hr, taskRemoved);
         }
         internal static string BuildArguments(string localMsiPath, string enrollToken, string portalUrl)
         {
@@ -140,10 +140,26 @@ namespace EightWest.Agent
                 case 0x800706BB: case 0x80070035: case 0x8007274C:
                     return LanReason.TaskServiceBlocked;
                 case 0x80070005: case 0x8007052E: case 0x80070056: case 0x8007052F:
-                case 0x80070533: case 0x80070775: case 0x80070721:
+                case 0x80070533: case 0x80070775: case 0x80070721: case 0x80070569:
                     return stage == StartStage.Connect ? LanReason.AuthFailed : LanReason.TaskCreateFailed;
                 default:
                     return stage == StartStage.Connect ? LanReason.TaskServiceBlocked : LanReason.TaskCreateFailed;
+            }
+        }
+
+        internal static bool IsCredentialRejected(int hr)
+        {
+            switch (unchecked((uint)hr))
+            {
+                case 0x8007052E:
+                case 0x80070056:
+                case 0x8007052F:
+                case 0x80070533:
+                case 0x80070775:
+                case 0x80070569:
+                    return true;
+                default:
+                    return false;
             }
         }
 
@@ -163,8 +179,9 @@ namespace EightWest.Agent
             if (string.IsNullOrWhiteSpace(sddl)) return false;
             RawSecurityDescriptor sd;
             try { sd = new RawSecurityDescriptor(sddl); }
-            catch (ArgumentException) { return false; }
-            if ((sd.ControlFlags & ControlFlags.DiscretionaryAclProtected) == 0 || sd.DiscretionaryAcl?.Count != 2) return false;
+            catch (Exception) { return false; }
+            if ((sd.ControlFlags & ControlFlags.DiscretionaryAclProtected) == 0 ||
+                sd.DiscretionaryAcl == null || sd.DiscretionaryAcl.Count < 2) return false;
             bool system = false, admins = false;
             foreach (GenericAce entry in sd.DiscretionaryAcl)
             {
@@ -177,7 +194,7 @@ namespace EightWest.Agent
             return system && admins;
         }
 
-        private sealed class ConnectedTaskSession : RemoteSession
+        internal sealed class ConnectedTaskSession : RemoteSession
         {
             private readonly int _jobId;
             private object _service;
@@ -213,8 +230,10 @@ namespace EightWest.Agent
 
                     if (!SecurityMatches(descriptor))
                     {
-                        TryDeleteQuiet(taskId);
-                        throw new RemoteStartException(LanReason.TaskCreateFailed, "task acl", 0);
+                        Release(registered);
+                        registered = null;
+                        bool removed = Remove(taskId, false);
+                        throw new RemoteStartException(LanReason.TaskCreateFailed, "task acl", 0, removed);
                     }
 
                     try
@@ -223,8 +242,11 @@ namespace EightWest.Agent
                     }
                     catch (Exception ex)
                     {
-                        TryDeleteQuiet(taskId);
-                        throw Failure(ExtractHResult(ex), StartStage.Run, "run");
+                        int hr = ExtractHResult(ex);
+                        Release(registered);
+                        registered = null;
+                        bool removed = Remove(taskId, true);
+                        throw Failure(hr, StartStage.Run, "run", removed);
                     }
 
                     return taskId;
@@ -316,12 +338,6 @@ namespace EightWest.Agent
                 {
                     return IsNotFound(ExtractHResult(ex));
                 }
-            }
-
-            private void TryDeleteQuiet(string taskId)
-            {
-                try { Call(_folder, "DeleteTask", taskId, 0); }
-                catch { }
             }
 
             public override void Dispose()
