@@ -166,6 +166,8 @@ const RAW_INSERT_ALLOWLIST = new Set([
   // (no bootstrap, no tenant seam, no mp_job_insert reachable) solely to show the widened
   // jobs.job_type ENUM stores the new value and still stores the last pre-existing one.
   'portal/tests/bitdefender_deployments_migration_mysql_test.php',
+  // Seeds every old job type and the appended type in private migration-test databases.
+  'portal/tests/lan_install_migration_mysql_test.php',
   // Slice 1 schema proof seeds legacy/linked rows only in its CI-only, randomly named scratch DBs.
   'portal/tests/script_runs_mysql_test.php',
   // Settlement fixtures seed prior delivery only in a random, guarded CI schema.

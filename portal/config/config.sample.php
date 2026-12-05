@@ -601,6 +601,7 @@ return [
     // No MSI is ever patched: the enrollment key is never written into an installer file.
     'lan_deploy' => [
         'enabled' => false,  // master gate
+        'method'  => 'legacy',  // legacy | auto | v2
     ],
 
     // --- Automation & self-healing (Phase 4) ---

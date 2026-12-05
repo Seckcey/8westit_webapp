@@ -159,6 +159,9 @@ test('THE NO-AUTONOMY PIN: the host_isolate namespace is confined to whitelisted
     // Native operation ENUM appends preserve the old Windows vocabulary; these are schema fixtures only.
     'portal/db/migrations/2026-09-24_native_agent_operations.sql',
     'portal/tests/native_operations_mysql_test.php',
+    // Appending lan_install redeclares the whole jobs ENUM, including both isolation values.
+    // This migration is registry/dispatch parity DDL and never a firing path.
+    'portal/db/migrations/2026-12-04_lan_install_v2.sql',
     'portal/lib/isolation.php',
     'portal/lib/tools.php',
     'portal/lib/capabilities.php',

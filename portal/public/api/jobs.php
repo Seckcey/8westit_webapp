@@ -44,7 +44,7 @@ if ($method === 'GET' && array_key_exists('job_id', $_GET)) {
 
 if ($method === 'GET') {
     // Expire jobs that have been running too long without a result. Long-running installs
-    // (patch_install / patch_rollback / winget_install / rustdesk_update / lan_deploy)
+    // (patch_install / patch_rollback / winget_install / rustdesk_update / lan_deploy / lan_install)
     // legitimately take much longer than a shell command — WUA download+install, a winget
     // upgrade, a hash-verified RustDesk reinstall, or an SMB push + remote MSI install can run
     // tens of minutes — so they get a 90-minute grace; everything else keeps the 15-minute
@@ -53,13 +53,13 @@ if ($method === 'GET') {
     $pdo->prepare(
         script_runs_legacy_sql($pdo, 'UPDATE jobs SET status="expired", finished_at=NOW()
          WHERE agent_id=? AND status="running"
-           AND job_type IN ("patch_install","patch_rollback","winget_install","rustdesk_update","lan_deploy")
+           AND job_type IN ("patch_install","patch_rollback","winget_install","rustdesk_update","lan_deploy","lan_install")
            AND picked_at < (NOW() - INTERVAL 90 MINUTE)/*script_run_legacy*/')
     )->execute([$agent['id']]);
     $pdo->prepare(
         script_runs_legacy_sql($pdo, 'UPDATE jobs SET status="expired", finished_at=NOW()
          WHERE agent_id=? AND status="running"
-           AND job_type NOT IN ("patch_install","patch_rollback","winget_install","rustdesk_update","lan_deploy")
+           AND job_type NOT IN ("patch_install","patch_rollback","winget_install","rustdesk_update","lan_deploy","lan_install")
            AND picked_at < (NOW() - INTERVAL ' . MP_SHORT_JOB_RUNNING_TIMEOUT_MINUTES . ' MINUTE)/*script_run_legacy*/')
     )->execute([$agent['id']]);
 
