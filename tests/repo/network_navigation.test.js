@@ -14,7 +14,8 @@ test('Network retains a validated client after POST and excludes foreign unassig
   let server, serverError='', log='', cookie='';
   try {
     for (const dir of ['lib','public','sessions']) await fs.mkdir(path.join(root,dir));
-    for (const file of ['public/network.php','lib/network_navigation.php','lib/client_filter.php','lib/client_dashboard.php']) await fs.copyFile(path.join(portal,file),path.join(root,file));
+    for (const file of ['public/network.php','lib/network_navigation.php','lib/client_filter.php','lib/client_dashboard.php',
+      'lib/lan_install.php','lib/windows_package.php','lib/endpoint_shell_policy.php']) await fs.copyFile(path.join(portal,file),path.join(root,file));
     await fs.writeFile(path.join(root,'lib/render.php'), `<?php
 session_save_path(__DIR__.'/../sessions'); session_start();
 const MP_ASSET_VER='fixture';

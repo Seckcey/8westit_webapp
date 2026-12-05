@@ -510,3 +510,141 @@ function lan_node_deployable(array $node): bool
         && empty($node['matched_agent_id'])
         && in_array((string)($node['os_guess'] ?? ''), ['windows', 'windows?'], true);
 }
+
+/** Use the job writer's UTC clock, including the fraction needed when a review crosses a second. */
+function lan_install_db_time(PDO $pdo): float
+{
+    return (float)$pdo->query('SELECT UNIX_TIMESTAMP(CURRENT_TIMESTAMP(6))')->fetchColumn();
+}
+
+/** Check a client choice against the tenant before looking up any of its records. */
+function lan_install_client_exists(PDO $pdo, int $tenantId, int $clientId): bool
+{
+    return tenant_query($pdo, 'SELECT id FROM clients WHERE tenant_id=? AND id=?',
+        [$tenantId, $clientId], $tenantId)->fetchColumn() !== false;
+}
+
+/** Read last-seen identities by node ID, including name, IP and MAC, for this client and tenant. */
+function lan_install_node_details(PDO $pdo, int $tenantId, int $clientId, array $nodeIds): array
+{
+    if (!$nodeIds) return [];
+    $marks = implode(',', array_fill(0, count($nodeIds), '?'));
+    $rows = tenant_query($pdo, "SELECT n.id, n.ip, n.mac, n.hostname, n.is_online, n.os_guess, n.matched_agent_id
+        FROM lan_nodes n JOIN clients c ON c.id=n.client_id AND c.tenant_id=?
+        WHERE n.client_id=? AND n.id IN ($marks) ORDER BY n.id",
+        [$tenantId, $clientId, ...$nodeIds], $tenantId);
+    return array_column($rows->fetchAll(), null, 'id');
+}
+
+/** Read this tenant's deploy account metadata and last use, grouped by client. */
+function lan_install_accounts(PDO $pdo, int $tenantId): array
+{
+    $rows = tenant_query($pdo, 'SELECT cr.id, cr.client_id, cr.label, cr.username, cr.last_used_at
+        FROM lan_deploy_creds cr JOIN clients c ON c.id=cr.client_id AND c.tenant_id=?
+        ORDER BY cr.label, cr.id', [$tenantId], $tenantId);
+    $accounts = [];
+    foreach ($rows as $row) $accounts[(int)$row['client_id']][] = $row;
+    return $accounts;
+}
+
+/** Resolve only the label of one saved account owned by the selected client and tenant. */
+function lan_install_account_label(PDO $pdo, int $tenantId, int $clientId, int $id): ?string
+{
+    $label = tenant_query($pdo, 'SELECT cr.label FROM lan_deploy_creds cr
+        JOIN clients c ON c.id=cr.client_id AND c.tenant_id=? WHERE cr.client_id=? AND cr.id=?',
+        [$tenantId, $clientId, $id], $tenantId)->fetchColumn();
+    return $label === false ? null : (string)$label;
+}
+
+/** Within the caller's transaction lock the sender and check the selected IPs for active targets with a current read. */
+function lan_install_targets_busy(PDO $pdo, int $tenantId, int $clientId, int $senderId, array $ips): bool
+{
+    $sender = tenant_query($pdo, 'SELECT a.id FROM agents a JOIN clients c ON c.id=a.client_id AND c.tenant_id=?
+        WHERE a.id=? AND a.tenant_id=? AND a.client_id=? AND a.is_archived=0 FOR UPDATE',
+        [$tenantId, $senderId, $tenantId, $clientId], $tenantId);
+    if ($sender->fetchColumn() === false) throw new RuntimeException('Sending computer unavailable.');
+    $marks = implode(',', array_fill(0, count($ips), '?'));
+    return tenant_query($pdo, "SELECT t.id FROM lan_install_targets t
+        JOIN clients c ON c.id=t.client_id AND c.tenant_id=?
+        JOIN jobs j ON j.id=t.job_id AND j.job_type='lan_install'
+        WHERE t.client_id=? AND t.ip IN ($marks) AND t.state NOT IN ('installed','failed','skipped')
+          AND j.status IN ('queued','running') LIMIT 1 FOR UPDATE",
+        [$tenantId, $clientId, ...$ips], $tenantId)->fetchColumn() !== false;
+}
+
+/** Find the UTC creation second of the newest install covering any selected address for this client. */
+function lan_install_last_created(PDO $pdo, int $tenantId, int $clientId, array $ips, bool $lock): ?int
+{
+    $marks = implode(',', array_fill(0, count($ips), '?'));
+    $lockingRead = $lock ? ' FOR UPDATE' : '';
+    $stamp = tenant_query($pdo, "SELECT TIMESTAMPDIFF(SECOND,'1970-01-01 00:00:00',j.created_at) FROM lan_install_targets t
+        JOIN clients c ON c.id=t.client_id AND c.tenant_id=?
+        JOIN jobs j ON j.id=t.job_id AND j.job_type='lan_install'
+        WHERE t.client_id=? AND t.ip IN ($marks) ORDER BY j.created_at DESC LIMIT 1" . $lockingRead,
+        [$tenantId, $clientId, ...$ips], $tenantId)->fetchColumn();
+    return $stamp === false ? null : (int)$stamp;
+}
+
+/** Read the selected client's newest target and job status at each IP, keyed by client and IP. */
+function lan_install_latest_targets(PDO $pdo, int $tenantId, int $clientId): array
+{
+    $rows = tenant_query($pdo, "SELECT ranked.* FROM (
+        SELECT t.*, j.status AS job_status,
+               ROW_NUMBER() OVER (PARTITION BY t.ip ORDER BY t.id DESC) AS position_in_history
+        FROM lan_install_targets t JOIN clients c ON c.id=t.client_id AND c.tenant_id=?
+        JOIN jobs j ON j.id=t.job_id AND j.job_type='lan_install'
+        JOIN agents a ON a.id=j.agent_id AND a.client_id=c.id AND a.tenant_id=c.tenant_id
+        WHERE t.client_id=?
+    ) AS ranked WHERE ranked.position_in_history=1", [$tenantId, $clientId], $tenantId);
+    $latest = [];
+    foreach ($rows as $row) {
+        unset($row['position_in_history']);
+        $latest[(int)$row['client_id']][$row['ip']] = $row;
+    }
+    return $latest;
+}
+
+/** Read first check-in times for the current client's matched computers in one query. */
+function lan_install_enrollment_times(PDO $pdo, int $tenantId, int $clientId): array
+{
+    $rows = tenant_query($pdo, 'SELECT DISTINCT a.id, UNIX_TIMESTAMP(a.enrolled_at) AS enrolled_ts
+        FROM lan_nodes n JOIN clients c ON c.id=n.client_id AND c.tenant_id=?
+        JOIN agents a ON a.id=n.matched_agent_id AND a.client_id=c.id AND a.tenant_id=c.tenant_id
+        WHERE n.client_id=? AND a.enrolled_at IS NOT NULL', [$tenantId, $clientId], $tenantId);
+    $times = [];
+    foreach ($rows as $row) $times[(int)$row['id']] = (int)$row['enrolled_ts'];
+    return $times;
+}
+
+/** Read one tenant-owned network install job and its target rows with current matched-agent enrollment times. */
+function lan_install_job_targets(PDO $pdo, int $tenantId, int $jobId): ?array
+{
+    $rows = tenant_query($pdo, "SELECT t.*, j.status AS job_status, m.enrolled_at
+        FROM jobs j JOIN agents a ON a.id=j.agent_id AND a.tenant_id=?
+        JOIN clients c ON c.id=a.client_id AND c.tenant_id=a.tenant_id
+        LEFT JOIN lan_install_targets t ON t.job_id=j.id AND t.client_id=c.id
+        LEFT JOIN lan_nodes n ON n.client_id=c.id AND n.ip=t.ip AND n.id=COALESCE(t.node_id,
+            (SELECT seen.id FROM lan_nodes seen WHERE seen.client_id=c.id AND seen.ip=t.ip
+               AND (t.mac IS NULL OR seen.mac=t.mac) ORDER BY seen.last_seen_at DESC, seen.id DESC LIMIT 1))
+        LEFT JOIN agents m ON m.id=n.matched_agent_id AND m.client_id=c.id AND m.tenant_id=c.tenant_id
+        WHERE j.id=? AND j.job_type='lan_install' ORDER BY t.id", [$tenantId, $jobId], $tenantId);
+    $job = null;
+    foreach ($rows as $row) {
+        $job ??= ['id' => $jobId, 'status' => $row['job_status'], 'targets' => []];
+        if ($row['id'] !== null) $job['targets'][] = $row;
+    }
+    return $job;
+}
+
+/** Read the highest job ID touching this client's /24 and its targets, independently of target insertion order. */
+function lan_install_network_job(PDO $pdo, int $tenantId, int $clientId, string $s24): ?array
+{
+    if (lan_subnet24($s24 . '.0') === '') return null;
+    $id = tenant_query($pdo, "SELECT j.id FROM lan_install_targets t
+        JOIN clients c ON c.id=t.client_id AND c.tenant_id=?
+        JOIN jobs j ON j.id=t.job_id AND j.job_type='lan_install'
+        JOIN agents a ON a.id=j.agent_id AND a.client_id=c.id AND a.tenant_id=c.tenant_id
+        WHERE t.client_id=? AND t.ip LIKE ? ORDER BY j.id DESC LIMIT 1",
+        [$tenantId, $clientId, $s24 . '.%'], $tenantId)->fetchColumn();
+    return $id === false ? null : lan_install_job_targets($pdo, $tenantId, (int)$id);
+}

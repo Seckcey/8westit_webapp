@@ -355,6 +355,7 @@ const MP_AUDIT_ACTION_LABELS = [
     // network
     'lan_scan'              => 'Scanned a network',
     'lan_deploy'            => 'Started an install over the network',
+    'lan_install'           => 'Requested an install over the network',
     'lan_cred_add'          => 'Saved a network sign-in',
     'lan_cred_delete'       => 'Deleted a network sign-in',
     'lan_deploy_cred_fail'  => 'A network install could not use its saved sign-in',

@@ -723,7 +723,7 @@ function layout_header(
 <script>(function(){try{var t=<?= json_encode($_SESSION['suite_theme']) ?>;localStorage.setItem('mp-theme',t);document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
 <?php endif; ?>
 <link rel="stylesheet" href="assets/w365/w365.css?v=<?= MP_ASSET_VER ?>">
-<link rel="stylesheet" href="assets/css/app.css?v=<?= MP_ASSET_VER ?>">
+<link rel="stylesheet" href="assets/css/app.css?v=<?= MP_ASSET_VER ?>-lan2">
 <link rel="stylesheet" href="assets/css/experience.css?v=<?= MP_ASSET_VER ?>">
 <link rel="stylesheet" href="assets/css/endpoint.css?v=<?= MP_ASSET_VER ?>">
 <link rel="stylesheet" href="assets/vendor/driver/driver.css?v=1.8.0">
