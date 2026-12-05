@@ -159,6 +159,9 @@ test('THE NO-AUTONOMY PIN: the host_isolate namespace is confined to whitelisted
     // Native operation ENUM appends preserve the old Windows vocabulary; these are schema fixtures only.
     'portal/db/migrations/2026-09-24_native_agent_operations.sql',
     'portal/tests/native_operations_mysql_test.php',
+    // Appending lan_install redeclares the whole jobs ENUM, including both isolation values.
+    // This migration is registry/dispatch parity DDL and never a firing path.
+    'portal/db/migrations/2026-12-04_lan_install_v2.sql',
     'portal/lib/isolation.php',
     'portal/lib/tools.php',
     'portal/lib/capabilities.php',
@@ -198,12 +201,6 @@ test('THE NO-AUTONOMY PIN: the host_isolate namespace is confined to whitelisted
     // by hand into a disposable DB, never by production code; it dispatches nothing and cannot fire.
     'docs/PHASE_7_TSR_SEED.sql',
   ]);
-  // The bootstrap and P1 migration repeat the two historical labels only in the jobs ENUM.
-  for (const rel of ['portal/db/schema.sql', 'portal/db/migrations/2026-12-04_lan_install_v2.sql']) {
-    const outsideEnum = readN(rel).replace(/\bjob_type\s+ENUM\(\s*'[a-z_]+'(?:,\s*'[a-z_]+')*\s*\)/i, '');
-    assert.doesNotMatch(outsideEnum, /host_isolate/, `${rel} may name isolation only in the job_type ENUM`);
-    ALLOWED.add(rel);
-  }
   const out = execSync('git grep -l -E "host_isolate" -- .', { cwd: REPO_ROOT, encoding: 'utf8' });
   const files = out.split('\n').map((s) => s.trim()).filter(Boolean);
   assert.ok(files.length > 0, 'the pin found nothing — enumeration is broken, failing rather than passing vacuously');

@@ -7,10 +7,12 @@ require_once __DIR__ . '/agent_update_core_fixture.php';
 // Load the real library and its dependencies in a private tree with an in-memory config accessor.
 $root = core_test_root();
 core_test_put($root . '/lib/bootstrap.php', "<?php\n");
-foreach (['lan_install', 'windows_package', 'installer_delivery', 'agent_modules', 'lan_deploy', 'tenancy'] as $lib) {
+foreach (['lan_install', 'windows_package', 'installer_delivery', 'agent_modules', 'endpoint_shell_policy', 'lan_deploy', 'tenancy'] as $lib) {
     if (!copy(__DIR__ . "/../lib/$lib.php", "$root/lib/$lib.php")) throw new RuntimeException("Missing fixture library: $lib");
 }
+ob_start();
 require_once $root . '/lib/lan_install.php';
+$includeOutput = ob_get_clean();
 
 function cfg(string $key, $default = null)
 {
@@ -24,6 +26,16 @@ function li_expect(bool $ok, string $description): void
     if (!$ok) throw new LiTestFailure($description);
 }
 
+function li_expect_invalid(callable $call, string $description): void
+{
+    try {
+        $call();
+    } catch (InvalidArgumentException $expected) {
+        return;
+    }
+    throw new LiTestFailure($description);
+}
+
 function li_case(string $name, callable $test): void
 {
     global $failed;
@@ -32,9 +44,8 @@ function li_case(string $name, callable $test): void
         echo "PASS $name\n";
     } catch (Throwable $error) {
         $failed++;
-        // Only our own assertions and the scaffold message are safe to print.
-        $why = $error instanceof LiTestFailure || ($error instanceof LogicException && $error->getMessage() === 'not implemented')
-            ? $error->getMessage() : get_class($error);
+        // Unexpected exceptions can contain input or local paths.
+        $why = $error instanceof LiTestFailure ? $error->getMessage() : get_class($error);
         fwrite(STDERR, "FAIL $name ($why)\n");
     }
 }
@@ -43,6 +54,11 @@ $failed = 0;
 $pin = ['catalog_sha256' => hash('sha256', 'catalog fixture'), 'sha256' => hash('sha256', 'core fixture'),
     'bytes' => 12, 'version' => '1.30.0'];
 $base = 'https://portal.example.test/milepost';
+
+li_case('including the library leaves portal initialization to its caller', static function () use ($root, $includeOutput): void {
+    li_expect($includeOutput === '', 'include emitted no output');
+    li_expect(!in_array(realpath($root . '/lib/bootstrap.php'), get_included_files(), true), 'bootstrap did not run');
+});
 
 li_case('method selection', static function (): void {
     foreach ([[], ['lan_deploy' => false], ['lan_deploy' => []]] as $config) {
@@ -86,6 +102,13 @@ li_case('readiness', static function () use ($pin, $base): void {
         $why = li_not_ready($package, $secret, $url);
         li_expect(is_string($why) && trim($why) !== '' && !str_contains($why, $key), 'unavailable inputs give a safe explanation');
     }
+    $marker = 'private-' . bin2hex(random_bytes(8));
+    foreach (['https://' . $marker . '@portal.example.test', $base . '/' . $marker . '?query=1', $base . "\n"] as $url) {
+        $why = li_not_ready($pin, $key, $url);
+        li_expect(is_string($why) && !str_contains($why, $marker) && !str_contains($why, $key), 'URL diagnostics omit private input');
+    }
+    $why = li_not_ready(['version' => '/private/' . $marker] + $pin, $key, $base);
+    li_expect(is_string($why) && !str_contains($why, $marker), 'package diagnostics omit paths');
 });
 
 li_case('sender choice', static function (): void {
@@ -132,6 +155,48 @@ li_case('review token and verification', static function () use ($facts): void {
         'changed account mode');
 });
 
+li_case('review binds canonical integer facts, issue time and expiry', static function () use ($facts): void {
+    $key = random_bytes(32);
+    $now = 1800000000;
+    $token = li_review_token($key, $facts, $now, 30);
+    $expectedMac = hash_hmac('sha256', json_encode(['lan-install-review-v1', $now, $now + 30, $facts], JSON_THROW_ON_ERROR), $key);
+    li_expect($token === 'li1.' . $now . '.' . ($now + 30) . '.' . $expectedMac, 'only issue time, expiry and the HMAC travel');
+    $forged = substr($token, 0, -1) . (str_ends_with($token, '0') ? '1' : '0');
+    li_expect(!li_review_verify($key, $forged, $facts, $now), 'well-formed token with a changed MAC');
+    $equivalent = array_reverse($facts, true);
+    foreach (['user_id', 'deployment_id', 'client_id'] as $id) $equivalent[$id] = (string)$equivalent[$id];
+    $equivalent['node_ids'] = ['17', 5, 17, '5'];
+    $equivalent['account'] = ['cred_ref' => '7', 'mode' => 'stored'];
+    li_expect(li_review_verify($key, $token, $equivalent, $now), 'key order, node order, duplicates and canonical decimal IDs');
+    li_expect($token === li_review_token($key, $equivalent, $now, 30), 'equivalent reviews sign identically');
+    foreach (['08', '+8', '8.0', ' 8', str_repeat('9', 30), 8.0, true, 0, -8, []] as $invalid) {
+        $bad = ['client_id' => $invalid] + $facts;
+        li_expect_invalid(fn() => li_review_token($key, $bad, $now), 'ambiguous or invalid integer rejected at issue');
+        li_expect(!li_review_verify($key, $token, $bad, $now), 'invalid fact rejected at verification');
+    }
+    foreach (['node_ids' => [5, []], 'account' => ['mode' => []], 's24' => [], 'package_sha256' => null] as $field => $bad) {
+        li_expect(!li_review_verify($key, $token, [$field => $bad] + $facts, $now), 'malformed nested review fact');
+    }
+    foreach (['', random_bytes(31)] as $weak) {
+        li_expect_invalid(fn() => li_review_token($weak, $facts, $now), 'short review subkey refused');
+        li_expect(!li_review_verify($weak, $token, $facts, $now), 'short verification subkey refused');
+    }
+    li_expect(!li_review_verify($key, $token, $facts, $now - 1), 'review not valid before issue');
+    li_expect(!li_review_verify($key, $token, $facts, $now + 30), 'expiry is exclusive');
+    $minimum = li_review_token($key, $facts, $now, 0);
+    li_expect(li_review_verify($key, $minimum, $facts, $now) && !li_review_verify($key, $minimum, $facts, $now + 1),
+        'minimum lifetime is one second');
+    $maximum = li_review_token($key, $facts, $now, 900);
+    li_expect(li_review_verify($key, $maximum, $facts, $now + 599) && !li_review_verify($key, $maximum, $facts, $now + 600),
+        'maximum lifetime is ten minutes');
+    $changedTime = str_replace((string)($now + 30), (string)($now + 60), $token);
+    li_expect($changedTime !== $token && !li_review_verify($key, $changedTime, $facts, $now), 'altering expiry invalidates the MAC');
+    $changedIssue = str_replace((string)$now, (string)($now - 1), $token);
+    li_expect($changedIssue !== $token && !li_review_verify($key, $changedIssue, $facts, $now - 1), 'altering issue time invalidates the MAC');
+    li_expect(!str_contains($token, $key) && !str_contains($token, $facts['package_sha256']) && !str_contains($token, $facts['s24']),
+        'the review carries no key or fact payload');
+});
+
 li_case('queued payload', static function () use ($pin, $base): void {
     li_expect(LI_MAX_TARGETS === 32, 'batch limit');
     $extra = array_fill_keys(['password', 'token', 'ticket'], 'unused-' . bin2hex(random_bytes(6)));
@@ -168,6 +233,68 @@ li_case('queued payload', static function () use ($pin, $base): void {
     }
 });
 
+li_case('queue rejects inconsistent accounts, package pins, URLs and empty batches', static function () use ($pin, $base): void {
+    $target = [['ip' => '192.0.2.11']];
+    $once = ['mode' => 'once'];
+    foreach ([[], ['mode' => 'other'], ['mode' => 'stored'], ['mode' => 'stored', 'cred_ref' => null]] as $account) {
+        li_expect_invalid(fn() => li_build_payload(1, $target, $pin, $base, $account), 'missing or unknown account choice');
+    }
+    foreach ([0, -1, '7', true, 1.5] as $ref) {
+        li_expect_invalid(fn() => li_build_payload(1, $target, $pin, $base, ['mode' => 'stored', 'cred_ref' => $ref]),
+            'stored reference must be a positive integer');
+    }
+    foreach (['once', 'machine'] as $mode) foreach ([0, 7, '7'] as $ref) {
+        li_expect_invalid(fn() => li_build_payload(1, $target, $pin, $base, ['mode' => $mode, 'cred_ref' => $ref]),
+            'only a stored account carries a reference');
+    }
+    foreach (array_keys($pin) as $field) {
+        $missing = $pin;
+        unset($missing[$field]);
+        li_expect_invalid(fn() => li_build_payload(1, $target, $missing, $base, $once), 'all package fields are required');
+    }
+    foreach (['catalog_sha256', 'sha256'] as $field) foreach ([str_repeat('F', 64), str_repeat('g', 64), str_repeat('1', 63)] as $digest) {
+        li_expect_invalid(fn() => li_build_payload(1, $target, [$field => $digest] + $pin, $base, $once), 'strict lowercase SHA-256');
+    }
+    foreach ([['bytes' => 0], ['bytes' => -2], ['bytes' => '12'], ['version' => ''], ['version' => []], ['version' => 'not-a-version']] as $bad) {
+        li_expect_invalid(fn() => li_build_payload(1, $target, $bad + $pin, $base, $once), 'malformed package field');
+    }
+    foreach (['http://portal.example.test', 'https://example@portal.example.test', $base . '?q=1', $base . "\n"] as $url) {
+        li_expect_invalid(fn() => li_build_payload(1, $target, $pin, $url, $once), 'unsafe portal address');
+    }
+    foreach ([0, -1] as $id) li_expect_invalid(fn() => li_build_payload($id, $target, $pin, $base, $once), 'invalid deployment');
+    foreach ([[], [null, ['ip' => []], ['ip' => '192.0.2.999'], ['ip' => '2001:db8::1']]] as $empty) {
+        li_expect_invalid(fn() => li_build_payload(1, $empty, $pin, $base, $once), 'no valid distinct IPv4 targets');
+    }
+});
+
+li_case('queue normalizes discovery data and emits only its wire fields', static function () use ($pin, $base): void {
+    $targets = [
+        ['ip' => '192.0.2.1', 'mac' => '02-ab-cd-ef-00-01', 'name' => " lab\0-\nα "],
+        ['ip' => '192.0.2.1', 'name' => 'duplicate'],
+        ['ip' => '192.0.2.2', 'mac' => '02abCDef0002', 'name' => str_repeat('é', 256)],
+        ['ip' => '192.0.2.3', 'mac' => '02-ab:cd-ef-00-03', 'name' => []],
+        ['ip' => '192.0.2.4', 'mac' => 'xyz02:ab:cd:ef:00:04', 'name' => "\0\n"],
+        ['ip' => '192.0.2.5', 'mac' => [], 'name' => "\xff"],
+        ['ip' => '192.0.2.6', 'name' => 'install_ticket=' . bin2hex(random_bytes(8))],
+        ['ip' => '192.0.2.7', 'name' => "lab\npassword=" . bin2hex(random_bytes(8))],
+    ];
+    $job = json_decode(li_build_payload(1, $targets, $pin, $base, ['mode' => 'machine']), true, 16, JSON_THROW_ON_ERROR);
+    $rows = $job['targets'];
+    li_expect(count($rows) === 7 && $rows[0] === ['ip' => '192.0.2.1', 'mac' => '02:AB:CD:EF:00:01', 'name' => 'lab-α'],
+        'first observation wins and its identifiers are normalized');
+    li_expect($rows[1]['mac'] === '02:AB:CD:EF:00:02' && $rows[1]['name'] === str_repeat('é', 255),
+        'compact MAC and host name column width');
+    foreach (array_slice($rows, 2) as $row) {
+        li_expect($row['mac'] === null && $row['name'] === null, 'invalid optional discovery data becomes null');
+    }
+    $keys = array_keys($job);
+    sort($keys);
+    li_expect($keys === ['account', 'base_url', 'deployment_id', 'package', 'targets'] && $job['base_url'] === $base,
+        'only the five queue fields appear at the top level');
+    li_expect($job['package'] == $pin && $job['account'] === ['mode' => 'machine', 'cred_ref' => null],
+        'package and account have only their reviewed fields');
+});
+
 li_case('progress states', static function (): void {
     $active = ['queued', 'checking', 'copying', 'starting', 'installing'];
     $terminal = ['installed', 'failed', 'skipped'];
@@ -185,6 +312,7 @@ li_case('progress states', static function (): void {
         }
     }
     li_expect(!li_state_can_move('unknown', 'installed') && !li_state_can_move('queued', 'unknown'), 'unknown states');
+    foreach (LI_STATES as $state) li_expect(!li_state_can_move($state, $state), 'a repeated state does not advance');
 });
 
 li_case('reason codes and text', static function (): void {
@@ -200,6 +328,9 @@ li_case('reason codes and text', static function (): void {
         li_expect($sentence !== '' && $sentence !== $reason && str_contains($sentence, ' '), "readable text for $reason");
     }
     li_expect(str_contains(li_reason_text('msi_exit', 1603), '1603'), 'Windows Installer exit code in the explanation');
+    $unknown = li_reason_text('unexpected_fixture_code', null);
+    li_expect($unknown === li_reason_text('<unused>', 1603) && !str_contains($unknown, 'unexpected_fixture_code')
+        && preg_match('/^[A-Z].+ .+\.$/D', $unknown) === 1, 'unknown reasons share one readable sentence');
 });
 
 li_case('final result parsing', static function (): void {
@@ -229,6 +360,54 @@ li_case('final result parsing', static function (): void {
     li_expect(!str_contains($encoded, $marker) && !str_contains($encoded, $unused), 'redacted result with no extra fields');
 });
 
+li_case('final results keep the first IP and only typed, bounded facts', static function (): void {
+    $rows = [
+        ['ip' => '192.0.2.1', 'state' => 'failed', 'reason_code' => 'unrecognized', 'msi_exit' => '1603', 'cleanup' => 'other'],
+        ['ip' => '192.0.2.1', 'state' => 'installed', 'reason_code' => 'msi_busy', 'msi_exit' => 0, 'cleanup' => 'done'],
+    ];
+    foreach ([-1, 65536, true, [], 1603.5, 0, 65535] as $i => $exit) {
+        $rows[] = ['ip' => '192.0.2.' . ($i + 2), 'state' => 'failed', 'reason_code' => [], 'msi_exit' => $exit,
+            'cleanup' => $exit === 0 ? 'done' : [], 'detail' => ['unexpected']];
+    }
+    $rows[] = ['ip' => '192.0.2.90', 'state' => 'invalid'];
+    $rows[] = ['ip' => '192.0.2.90', 'state' => 'installed'];
+    $json = json_encode(['targets' => $rows], JSON_THROW_ON_ERROR);
+    $parsed = li_parse_final($json);
+    li_expect(count($parsed) === 8 && !isset($parsed['192.0.2.90']) && $parsed['192.0.2.1']['state'] === 'failed'
+        && $parsed['192.0.2.1']['reason_code'] === null && $parsed['192.0.2.1']['cleanup'] === 'none',
+        'duplicate IP, unknown reason and cleanup');
+    foreach ([null, null, null, null, null, null, 0, 65535] as $i => $expectedExit) {
+        $row = $parsed['192.0.2.' . ($i + 1)];
+        li_expect($row['msi_exit'] === $expectedExit && $row['cleanup'] === ($expectedExit === 0 ? 'done' : 'none'),
+            'typed exit code and cleanup enum');
+    }
+    li_expect(li_parse_final(str_pad($json, 65536)) === $parsed && li_parse_final(str_pad($json, 65537)) === [],
+        '64 KiB input limit applies before parsing');
+    foreach (['{"targets":{"0":{"ip":"192.0.2.1","state":"installed"}}}', '["unexpected"]', '{"targets":[null,[],42]}', "\xff"] as $bad) {
+        li_expect(li_parse_final($bad) === [], 'hostile JSON shape');
+    }
+});
+
+li_case('final detail is redacted before the UTF-8 byte limit', static function (): void {
+    $parse = static function (string $detail): string {
+        $json = json_encode(['targets' => [['ip' => '192.0.2.1', 'state' => 'failed', 'detail' => $detail]]], JSON_THROW_ON_ERROR);
+        return li_parse_final($json)['192.0.2.1']['detail'];
+    };
+    $prefix = str_repeat('x', 198);
+    li_expect($parse($prefix . '€z') === $prefix && $parse($prefix . 'éz') === $prefix . 'é', 'whole UTF-8 characters fit in 200 bytes');
+    $marker = 'unused-' . bin2hex(random_bytes(8));
+    foreach (['password=' . $marker, '"token":"' . $marker . '"', 'install_ticket=' . $marker, 'Authorization: Bearer ' . $marker] as $sensitive) {
+        li_expect(!str_contains($parse('fixture ' . $sensitive), $marker), 'labeled private data is removed');
+    }
+    $tokenShape = 'k1-' . str_repeat('0', 26);
+    $detail = $parse(str_repeat('x', 180) . ' ' . $tokenShape);
+    li_expect(!str_contains($detail, substr($tokenShape, 0, 12)), 'redaction sees the complete value across the cut');
+    $ticketShape = 'eyJ' . str_repeat('A', 50) . '.' . str_repeat('B', 43);
+    li_expect(!str_contains($parse('fixture ' . $ticketShape), substr($ticketShape, 0, 20)), 'unissued ticket-shaped text redacted');
+    $reviewShape = 'li1.100.130.' . str_repeat('0', 64);
+    li_expect(!str_contains($parse('fixture ' . $reviewShape), substr($reviewShape, 0, 20)), 'unissued review-shaped text redacted');
+});
+
 li_case('enrollment verdict', static function (): void {
     $finish = 1800000000;
     $target = ['state' => 'installed', 'finished_at' => gmdate('Y-m-d H:i:s', $finish), 'detail' => 'fixture'];
@@ -243,6 +422,34 @@ li_case('enrollment verdict', static function (): void {
     li_expect(li_target_verdict($target, null, $finish + 3601)['state'] === 'never_enrolled', 'default grace elapsed');
     li_expect(li_target_verdict($target, null, $finish + 3, 2)['state'] === 'never_enrolled', 'custom grace elapsed');
     li_expect(li_target_verdict(['finished_at' => null] + $target, $finish, $finish)['state'] === 'not_installed', 'missing finish time');
+});
+
+li_case('verdict arrays match the existing deploy contract', static function () use ($root): void {
+    require_once $root . '/lib/lan_deploy.php';
+    $ip = '192.0.2.1';
+    $finish = 1800000000;
+    $utc = gmdate('Y-m-d H:i:s', $finish);
+    li_expect(li_target_verdict([], null, $finish) === ld_deploy_verdict(null, $ip, null, $finish), 'missing row shape');
+    foreach (['queued' => 'queued', 'checking' => 'running', 'copying' => 'running', 'starting' => 'running', 'installing' => 'running'] as $state => $old) {
+        li_expect(li_target_verdict(['state' => $state], null, $finish) === ld_deploy_verdict(['status' => $old], $ip, null, $finish),
+            'in-progress shape');
+    }
+    foreach ([
+        ['failed', 'auth_failed', 'auth failed'], ['failed', 'auth_local_account_filtered', 'auth failed'],
+        ['failed', 'smb_unreachable', 'smb unreachable'], ['failed', 'msi_exit', 'msiexec exit 1603'],
+        ['skipped', 'mac_changed', 'skipped'], ['installed', null, 'installed (exit 0)'],
+    ] as [$state, $reason, $detail]) {
+        foreach ([$utc, null, 'invalid'] as $at) {
+            $row = ['state' => $state, 'reason_code' => $reason, 'detail' => $detail, 'finished_at' => $at];
+            $job = ['status' => 'done', 'output' => "$ip: $detail", 'finished_at' => $at];
+            foreach ([[$finish, $finish], [$finish + 1, $finish + 2], [$finish - 1, $finish + 3600], [null, $finish + 3601]] as [$enrolled, $now]) {
+                li_expect(li_target_verdict($row, $enrolled, $now) === ld_deploy_verdict($job, $ip, $enrolled, $now),
+                    'terminal verdict has exactly the legacy keys, values and units');
+            }
+        }
+    }
+    li_expect(li_target_verdict(['state' => 'invalid'], null, $finish) === ld_deploy_verdict(['status' => 'done'], $ip, null, $finish),
+        'unrecognized result shape');
 });
 
 exit($failed === 0 ? 0 : 1);

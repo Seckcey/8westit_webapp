@@ -7,7 +7,10 @@
    MySQL 8.0.46: neither jobs nor lan_deploy_creds has a CHECK constraint in the
    predecessor schema. Modifying a column on a table with an enforced CHECK can
    require COPY. This trailing ENUM addition keeps its one-byte width, and the two
-   nullable usage columns append together. Both ALTERs can use ALGORITHM=INSTANT.
+   nullable usage columns append together. ALGORITHM=INSTANT is a deliberate fail-fast
+   choice. An unsupported ALTER fails before changing its table. If the migration
+   fails, correct the cause and retry it from the top. The ENUM MODIFY is idempotent,
+   both CREATEs use IF NOT EXISTS, and the final ALTER adds both columns atomically.
    Apply through deploy.sh --migrate after the database backup. */
 
 SET NAMES utf8mb4;

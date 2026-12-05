@@ -139,27 +139,23 @@ try {
         PDO::ATTR_EMULATE_PREPARES => false,
     ]);
     $version = $db->query('SELECT VERSION()')->fetchColumn();
-    $newDatabase = static function () use ($db, &$owned): string {
+    $newDatabase = static function () use ($db, &$owned): void {
         $name = 'mp_lan_install_test_' . bin2hex(random_bytes(6));
         $db->exec("CREATE DATABASE `$name` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci");
         $owned[] = $name;
         $db->exec("USE `$name`");
-        return $name;
     };
     $stage = 'load fresh schema';
-    $fresh = $newDatabase();
+    $newDatabase();
     mp_test_execute_sql_file($db, __DIR__ . '/../db/schema.sql');
     $parents = array_map(static fn(string $name): string => li_table_ddl($db, $name), ['users', 'clients', 'agents']);
-    $tables = ['jobs', 'lan_deploy_creds', 'lan_install_targets', 'lan_install_job_secrets'];
-    // The bootstrap schema omits four historical jobs columns. Compare it literally first, then
-    // exercise the same upgrade and row preservation with the real historical ALTERs on both sides.
+    $tables = ['lan_deploy_creds', 'lan_install_targets', 'lan_install_job_secrets'];
+    $expected = [];
+    foreach ($tables as $table) $expected[$table] = li_table_ddl($db, $table);
+    // Later jobs ENUM values ship only in migrations. Exercise the upgrade with both historical column sets.
     $history = ['2026-06-30_phase1_realtime.sql', '2026-11-18_ai_staff_registry.sql'];
     foreach ([false, true] as $withHistory) {
         $stage = $withHistory ? 'compare migrated installations' : 'compare bootstrap installations';
-        $db->exec("USE `$fresh`");
-        if ($withHistory) foreach ($history as $file) li_prior_jobs_alter($db, $file);
-        $expected = [];
-        foreach ($tables as $table) $expected[$table] = li_table_ddl($db, $table);
         $newDatabase();
         li_predecessor($db, $parents);
         if ($withHistory) foreach ($history as $file) li_prior_jobs_alter($db, $file);
