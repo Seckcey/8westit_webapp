@@ -94,7 +94,7 @@ test('S4 G5 execution class comes from exact server identity or recipe code', ()
 test('S4 G6 the existing isolation pin is unchanged and S4 scenarios are registered', () => {
   const pin = 'tests/repo/phase6_1c_isolation.test.js';
   // The isolation guard whitelisted one jobs ENUM migration for lan_install and now pins agent 1.30.0 with 27 capabilities.
-  assert.equal(crypto.createHash('sha256').update(read(pin)).digest('hex'), 'f3a67d93d337aa86cbec58ce59f375f9210cb9816aa80ae53efbee6a685143ff');
+  assert.equal(crypto.createHash('sha256').update(read(pin)).digest('hex'), 'bec51ce0527398e2693099ca1b2419352a32aef03869bddec62ebb27dd2320b7');
   const ci = read('.github/workflows/ci.yml');
   assert.match(ci, /php portal\/tests\/westy_autonomy_s4_test\.php/);
   assert.match(ci, /for desktop_suite in [^\n]*westy_autonomy_s4_mysql_test/);

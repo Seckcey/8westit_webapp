@@ -224,7 +224,8 @@ test('i2 AGENT: firewall access is confined to IsolationManager.cs — no shelli
   const apiFiles = out.split('\n').map((s) => s.trim()).filter(Boolean);
   assert.deepEqual(apiFiles, ['agent/EightWestAgent/IsolationManager.cs'],
     `the firewall COM API is referenced outside IsolationManager.cs: ${apiFiles.join(', ')}`);
-  const sh = gitGrepFiles('netsh|advfirewall');
+  // "netsh" as a command word only: the Win32 name NetShareGetInfo (LAN install v2) is not the firewall CLI.
+  const sh = gitGrepFiles('netsh([^a-z]|$)|advfirewall');
   const shFiles = sh.split('\n').map((s) => s.trim()).filter(Boolean);
   assert.deepEqual(shFiles, [], `the firewall CLI must appear NOWHERE in agent code: ${shFiles.join(', ')}`);
   // The manager itself must never spawn a process (no shell, ever) — comments stripped, the
