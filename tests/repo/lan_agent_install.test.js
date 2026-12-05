@@ -194,3 +194,102 @@ test('the sender checks its own /24 before any TCP, SMB or WMI target access', (
   assert.match(AGENT, /var staging = new TargetStagingPaths\(ip\);\s+ip = staging\.Ip;/);
   assert.ok(!/LanScanner\.IsIpv4\(/.test(AGENT), 'permissive IP parsing must not reach target paths');
 });
+
+const installDir = 'agent/EightWestAgent/LanInstall';
+const newInstallFiles = [
+  'IRemoteStarter.cs', 'RemoteTaskStarter.cs', 'LanInstallStaging.cs', 'LanInstaller.cs', 'LanInstallProgress.cs',
+];
+
+function sourceFiles(dir) {
+  return fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true }).flatMap(entry => {
+    const file = path.posix.join(dir, entry.name);
+    if (entry.isDirectory()) return ['.git', 'node_modules', 'bin', 'obj'].includes(entry.name) ? [] : sourceFiles(file);
+    return entry.isFile() ? [file] : [];
+  });
+}
+
+test('G1 LAN install uses no WMI, interactive prompt, shell or generated command files', () => {
+  for (const file of sourceFiles(installDir)) {
+    assert.doesNotMatch(read(file), /System\.Management|Win32_|credprompt|ManagementScope|ENROLLKEY|Process\.Start|\.cmd"|File\.WriteAllText\(/i, file);
+  }
+});
+
+test('G2 LAN install diagnostics and release code have no secret or test-hook escape hatch', () => {
+  for (const name of newInstallFiles) {
+    const code = read(installDir + '/' + name);
+    assert.doesNotMatch(code, /\.Message\b|\bex\.ToString\s*\(|Environment\.GetEnvironmentVariable|#if|ForTests/, name);
+    for (const line of code.split('\n').filter(line => /\bLog\./.test(line))) {
+      assert.doesNotMatch(line, /arguments|xml|pass|token|user/i, name);
+    }
+  }
+});
+
+test('G3 the v2 polling branch sends its result through the durable outbox', () => {
+  assert.match(WORKER, /"lan_agent_install",\s*"lan_agent_install_v2",/);
+  const start = WORKER.indexOf('if (type == "lan_install")');
+  const end = WORKER.indexOf('continue;', start);
+  assert.ok(start > WORKER.indexOf('if (type == "lan_deploy")') && end > start);
+  const branch = WORKER.slice(start, end);
+  assert.match(branch, /LanInstaller\.Run\(/);
+  assert.match(branch, /CompletePolledJob\([^;]*"lan_install"\)/);
+  assert.doesNotMatch(branch, /new ApiClient\(|\.Message/);
+});
+
+test('G4 task expiry, restricted DACL, create-only registration and offline revocation source', () => {
+  const code = read(installDir + '/RemoteTaskStarter.cs');
+  for (const value of ['D:P(A;;FA;;;SY)(A;;FA;;;BA)', '2000-01-01T00:00:00Z', 'PT0S']) {
+    assert.ok(code.includes('"' + value + '"'), value);
+  }
+  assert.match(code, /const int CreateOnly = 2;/);
+  assert.doesNotMatch(code, /,\s*6\s*,/);
+  // Both direct and late-bound calls must use TASK_CREATE for their third argument.
+  const registrations = [...code.matchAll(/(?:\bRegisterTask\s*\(|"RegisterTask"\s*,)([^;]*)/g)];
+  if (!registrations.length) assert.match(code, /public RemoteSession Connect\([^)]*\)\s*=>\s*throw new NotImplementedException\(\);/,
+    'a starter with a completed Connect must have a create-only registration');
+  for (const [, args] of registrations) assert.match(args, /^\s*[^,]+,\s*[^,]+,\s*(?:2|CreateOnly)\s*,/);
+  const owners = sourceFiles('agent/EightWestAgent').filter(file => file.endsWith('.cs')
+    && read(file).includes('"package_revocation_offline"')).sort();
+  assert.deepEqual(owners, [installDir + '/IRemoteStarter.cs', installDir + '/LanInstallPackage.cs']);
+});
+
+test('G5 verified Fetch is the sole release entry to RunTargets', () => {
+  const code = read(installDir + '/LanInstaller.cs').replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
+  const fetches = [...code.matchAll(/\bLanInstallPackage\.Fetch\s*\(/g)];
+  assert.equal(fetches.length, 1, 'Run must fetch and verify the package once');
+  const declaration = /\b(?:internal|private)\s+static\s+List<TargetResult>\s+RunTargets\s*\(/g;
+  assert.equal([...code.matchAll(declaration)].length, 1);
+  const calls = [...code.replace(declaration, match => ' '.repeat(match.length)).matchAll(/\bRunTargets\s*\(/g)];
+  assert.equal(calls.length, 1, 'one call in the release runner');
+  assert.ok(calls[0].index > fetches[0].index, 'the verified fetch precedes the call');
+  for (const file of sourceFiles('agent/EightWestAgent').filter(f => f.endsWith('.cs') && f !== installDir + '/LanInstaller.cs')) {
+    assert.doesNotMatch(read(file), /\bLanInstaller\.RunTargets\s*\(/, file);
+  }
+});
+
+test('G5 the required target budget starts at the clock read before the verified fetch', () => {
+  const source = read(installDir + '/LanInstaller.cs').replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
+  const run = source.match(/\binternal static JobResult Run\([^)]*\)\s*\{([\s\S]*?)\n        \}/)?.[1];
+  assert.ok(run, 'locate the release Run method');
+  assert.match(source, /\bRunTargets\([^)]*,\s*DateTime\s+\w+\s*\)/, 'the caller must supply a non-null job start');
+  const clock = /\b(?:DateTime|var)\s+(\w+)\s*=\s*DateTime\.UtcNow\s*;/.exec(run);
+  const fetch = run.indexOf('LanInstallPackage.Fetch(');
+  const dispatch = /\bRunTargets\s*\(([^()]*)\)/.exec(run);
+  assert.ok(clock && dispatch && clock.index < fetch && fetch < dispatch.index, 'start clock, verify download, dispatch');
+  const args = dispatch[1].split(',').map(arg => arg.trim());
+  assert.equal(args.length, 5);
+  assert.equal(args[4], clock[1], 'dispatch receives the captured timestamp');
+  const intervening = run.slice(clock.index + clock[0].length, dispatch.index);
+  assert.doesNotMatch(intervening, new RegExp('\\b' + clock[1] + '\\s*[+\\-]?=(?!=)|\\b(?:ref|out)\\s+' + clock[1] + '\\b'));
+});
+
+test('G6 the assertion harness is absent from shipped installers and WiX components', () => {
+  const files = sourceFiles('agent/installer').filter(file => !file.startsWith('agent/installer/tests/')
+    || file.endsWith('.wxs'));
+  for (const file of files) assert.doesNotMatch(read(file), /EightWestAgent\.Tests/i, file);
+  for (const file of sourceFiles('.').filter(file => file.endsWith('.wxs') && !files.includes(file))) {
+    const xml = read(file).replace(/<!--[\s\S]*?-->/g, '');
+    for (const [component] of xml.matchAll(/<Component\b[^>]*(?:\/>|>[\s\S]*?<\/Component>)/g)) {
+      assert.doesNotMatch(component, /EightWestAgent\.Tests/i, file);
+    }
+  }
+});

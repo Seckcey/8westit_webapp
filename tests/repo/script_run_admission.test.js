@@ -10,11 +10,11 @@ const source = read('portal/lib/script_run_admission.php');
 test('saved-run busy inventory matches all gated Windows job branches', () => {
   const inventory = source.slice(source.indexOf('function script_run_busy_types'), source.indexOf('function script_run_budget'));
   const types = [...inventory.matchAll(/'([a-z_]+)'/g)].map(m => m[1]);
-  assert.equal(new Set(types).size, 17);
+  assert.equal(new Set(types).size, 18);
   const worker = read('agent/EightWestAgent/Worker.cs');
   const dispatch = worker.slice(worker.indexOf('if (type == "patch_scan"'), worker.indexOf('var result = JobRunner.Run', worker.indexOf('if (type == "patch_scan"')));
   const gated = [...new Set([...dispatch.matchAll(/type == "([a-z_]+)"/g)].map(m => m[1]))];
-  assert.equal(gated.length, 12, 'new specialized gated type requires reviewing this inventory');
+  assert.equal(gated.length, 13, 'new specialized gated type requires reviewing this inventory');
   const runner = read('agent/EightWestAgent/JobRunner.cs');
   const generic = [...runner.matchAll(/case "([a-z_]+)":/g)].map(m => m[1]);
   assert.deepEqual(new Set(types), new Set([...gated, ...generic]));

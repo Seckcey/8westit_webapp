@@ -224,7 +224,8 @@ test('i2 AGENT: firewall access is confined to IsolationManager.cs — no shelli
   const apiFiles = out.split('\n').map((s) => s.trim()).filter(Boolean);
   assert.deepEqual(apiFiles, ['agent/EightWestAgent/IsolationManager.cs'],
     `the firewall COM API is referenced outside IsolationManager.cs: ${apiFiles.join(', ')}`);
-  const sh = gitGrepFiles('netsh|advfirewall');
+  // "netsh" as a command word only: the Win32 name NetShareGetInfo (LAN install v2) is not the firewall CLI.
+  const sh = gitGrepFiles('netsh([^a-z]|$)|advfirewall');
   const shFiles = sh.split('\n').map((s) => s.trim()).filter(Boolean);
   assert.deepEqual(shFiles, [], `the firewall CLI must appear NOWHERE in agent code: ${shFiles.join(', ')}`);
   // The manager itself must never spawn a process (no shell, ever) — comments stripped, the
@@ -302,7 +303,7 @@ test('i2 AGENT: the Worker wires the governed path and nothing autonomous exists
   assert.match(WORKER, /"action_host_isolate",/, 'the advertised set carries the i2 capability');
   assert.ok(WORKER.indexOf('"action_host_isolate",') > WORKER.indexOf('"sensor_av_posture",'),
     'the capability appends after the existing set (additive, ordered)');
-  assert.match(CSPROJ, /<Version>1\.29\.2<\/Version>/, 'the build is 1.29.2; the isolation registry minimum stays 1.11.0 because the capability shipped there');
+  assert.match(CSPROJ, /<Version>1\.30\.0<\/Version>/, 'the build is 1.30.0; the isolation registry minimum stays 1.11.0 because the capability shipped there');
   // The ONLY agent-initiated firewall changes are lifts: the dead-man self-lift, the i4
   // report-or-rollback self-lift, the wedged-apply watchdog, and the orphan fail-open sweep.
   assert.match(WORKER, /_state\.IsolationEvent = "self_lift_deadman";/, 'the dead-man self-lift event kind');
@@ -343,7 +344,7 @@ test('i2 AGENT: the Worker wires the governed path and nothing autonomous exists
   assert.match(STATE, /public bool Isolated \{ get; set; \} = false;/, 'the isolated flag persists in AgentState');
   assert.match(STATE, /public string IsolationEvent \{ get; set; \} = "";/, 'the pending event persists (survives a crash before the next heartbeat)');
   assert.match(STATE, /public string IsolationCapturedOutbound \{ get; set; \} = "";/, 'the captured profile actions persist (i5 — restorable after any crash)');
-  assert.match(HARNESS, /caps\.Length == 26/, 'the harness pins the 26-key advertised set after adding modules_v1');
+  assert.match(HARNESS, /caps\.Length == 27/, 'the harness pins the 27-key advertised set after adding modules_v1');
   assert.match(HARNESS, /IsolationManager\.BuildRuleSet\(/, 'the harness exercises the rule-set builder');
   assert.match(HARNESS, /IsolationManager\.DeadManDue\(/, 'the harness exercises the dead-man boundary');
   assert.match(HARNESS, /IsolationManager\.AllowlistChanged\(/, 'the harness exercises the re-resolve differ');

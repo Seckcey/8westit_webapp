@@ -1,12 +1,18 @@
 using System;
+using System.Collections.Generic;
+using System.ComponentModel;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Runtime.InteropServices;
 using System.Security.Authentication;
+using System.Text.RegularExpressions;
 using System.Threading;
 using EightWest.Endpoint;
+using Microsoft.Win32.SafeHandles;
 
 namespace EightWest.Agent
 {
@@ -15,6 +21,92 @@ namespace EightWest.Agent
         private const string Changed = "package_changed";
         private const string Untrusted = "package_untrusted";
         private const string DownloadFailed = "download_failed";
+        private static readonly HashSet<CacheReservation> ActiveJobs = new HashSet<CacheReservation>();
+
+        private sealed class CacheReservation : IDisposable
+        {
+            internal readonly string Prefix;
+            internal CacheReservation(int jobId) { Prefix = "lan-install-" + jobId.ToString(CultureInfo.InvariantCulture) + "-"; }
+            public void Dispose() { lock (ActiveJobs) ActiveJobs.Remove(this); }
+        }
+
+        // Reserve before Fetch can create its unique directory. Keep the reservation until local cleanup ends.
+        internal static IDisposable ReserveJobCache(int jobId)
+        {
+            var reservation = new CacheReservation(jobId);
+            lock (ActiveJobs) ActiveJobs.Add(reservation);
+            return reservation;
+        }
+        internal static bool IsJobDirectoryName(string name) =>
+            name != null && Regex.IsMatch(name, @"\Alan-install-[0-9]{1,10}-[a-f0-9]{32}\z", RegexOptions.CultureInvariant);
+
+        internal static void Remove(string msiPath)
+        {
+            if (string.IsNullOrEmpty(msiPath) || !string.Equals(Path.GetFullPath(msiPath), msiPath, StringComparison.OrdinalIgnoreCase)
+                || Path.GetFileName(msiPath) != "download.msi") return;
+            string directory = Path.GetDirectoryName(msiPath);
+            if (!IsJobDirectoryName(Path.GetFileName(directory))) return;
+            RemoveFailedStaging(() => {
+                using (LanDeployStaging.PinDirectories(Path.GetDirectoryName(directory))) RemoveJobDirectory(directory);
+            });
+        }
+
+        internal static void CleanStaleCache(string cacheRoot)
+        {
+            if (string.IsNullOrEmpty(cacheRoot) || !Directory.Exists(cacheRoot)) return;
+            using (LanDeployStaging.PinDirectories(cacheRoot))
+            {
+                int otherEntries = 0;
+                foreach (var entry in Directory.EnumerateFileSystemEntries(cacheRoot))
+                {
+                    string name = Path.GetFileName(entry);
+                    if (IsJobDirectoryName(name))
+                    {
+                        lock (ActiveJobs)
+                            if (ActiveJobs.Any(job => name.StartsWith(job.Prefix, StringComparison.Ordinal))) continue;
+                        RemoveFailedStaging(() => RemoveJobDirectory(entry));
+                    }
+                    else otherEntries++;
+                }
+                if (otherEntries > 0) Log.Info("LAN install cache retained other entries " + otherEntries);
+            }
+        }
+
+        private static void RemoveJobDirectory(string directory)
+        {
+            const uint deleteAndReadAttributes = 0x10080;
+            // Keep the checked directory open without delete sharing until its contents are gone.
+            using (var parent = ModuleImage.OpenEntry(directory, true, deleteAndReadAttributes | 1, 1))
+            {
+                if (!PackageCache.MayEnter(ModuleImage.Inspect(parent).Attributes))
+                    throw new InvalidDataException("Unexpected LAN cache entry.");
+                var entries = Directory.EnumerateFileSystemEntries(directory).Take(2).ToArray();
+                if (entries.Length > 1 || entries.Length == 1 && Path.GetFileName(entries[0]) != "download.msi")
+                    throw new InvalidDataException("Unexpected LAN cache contents.");
+                if (entries.Length == 1)
+                {
+                    using (var msi = ModuleImage.OpenEntry(entries[0], false, deleteAndReadAttributes, 1))
+                    {
+                        var info = ModuleImage.Inspect(msi);
+                        if (info.Links != 1 || (info.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Device)) != 0)
+                            throw new InvalidDataException("Unexpected LAN cache file.");
+                        DeleteByHandle(msi);
+                    }
+                }
+                DeleteByHandle(parent);
+            }
+        }
+
+        private static void DeleteByHandle(SafeFileHandle handle)
+        {
+            int delete = 1;
+            if (!SetFileInformationByHandle(handle, 4, ref delete, sizeof(int)))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool SetFileInformationByHandle(SafeFileHandle handle, int kind, ref int data, int size);
+
         private static readonly HttpClient Client = new HttpClient(new HttpClientHandler
         {
             AllowAutoRedirect = false, AutomaticDecompression = DecompressionMethods.None, UseCookies = false,
@@ -149,13 +241,15 @@ namespace EightWest.Agent
             {
                 try { remove(); return; }
                 catch (DirectoryNotFoundException) { return; }
-                catch (IOException e) when ((e.HResult & 0xffff) == 32 && attempt < 3)
+                catch (FileNotFoundException) { return; }
+                catch (Exception e) when (attempt < 3 && (e is IOException && (e.HResult & 0xffff) == 32
+                    || (e as Win32Exception ?? e.InnerException as Win32Exception)?.NativeErrorCode == 32))
                 {
                     Thread.Sleep(100); // A concurrent reader may still be releasing its file handle.
                 }
-                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is Win32Exception || e is InvalidDataException)
                 {
-                    Log.Warn("Windows could not remove a failed LAN install download from the protected cache.");
+                    Log.Warn("LAN install cache entry retained " + e.GetType().Name + " " + e.HResult);
                     return;
                 }
             }

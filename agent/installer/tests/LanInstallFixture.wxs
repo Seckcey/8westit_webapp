@@ -1,0 +1,26 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Milepost LAN install test fixture" Manufacturer="Milepost CI"
+           Version="$(var.FixtureVersion)" Scope="perMachine"
+           ProductCode="$(var.FixtureProduct)" UpgradeCode="A38E42EF-A518-41BF-B694-E7232184DC3C">
+    <Property Id="PORTAL" Secure="yes" />
+    <Property Id="ENROLLTOKEN" Secure="yes" Hidden="yes" />
+    <?ifdef FailInstall ?>
+      <Launch Condition="0" Message="Requested fixture failure." />
+    <?endif?>
+    <StandardDirectory Id="ProgramFiles64Folder" />
+    <Feature Id="Fixture">
+      <ComponentRef Id="Marker" />
+      <ComponentRef Id="TokenPresent" />
+    </Feature>
+    <Component Id="Marker" Directory="ProgramFiles64Folder" Guid="2A447564-011A-4A49-A53B-FDED9C983133" Bitness="always64">
+      <RegistryKey Root="HKLM" Key="SOFTWARE\8WestIT\LanInstallFixture">
+        <RegistryValue Name="Marker" Type="integer" Value="1" KeyPath="yes" />
+        <RegistryValue Name="PortalSeen" Type="string" Value="[PORTAL]" />
+      </RegistryKey>
+    </Component>
+    <Component Id="TokenPresent" Directory="ProgramFiles64Folder" Guid="05A30DC3-2DF1-42C8-AC55-BB767DC9D42E"
+               Bitness="always64" Condition="ENROLLTOKEN">
+      <RegistryValue Root="HKLM" Key="SOFTWARE\8WestIT\LanInstallFixture" Name="TokenSeen" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+  </Package>
+</Wix>

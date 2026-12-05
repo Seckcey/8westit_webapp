@@ -1009,7 +1009,7 @@ namespace EightWest.Agent
             }
         }
 
-        private static IEnumerable<string> SenderAddresses()
+        internal static IEnumerable<string> SenderAddresses()
         {
             try
             {
@@ -1126,7 +1126,7 @@ namespace EightWest.Agent
 
         // CreateDirectoryW fails with ERROR_ALREADY_EXISTS instead of returning an existing
         // directory like Directory.CreateDirectory does. The binary descriptor is carried over SMB.
-        private static int CreateTargetDirectory(string path)
+        internal static int CreateTargetDirectory(string path)
         {
             var descriptor = TargetStagingAcl().GetSecurityDescriptorBinaryForm();
             var pinned = GCHandle.Alloc(descriptor, GCHandleType.Pinned);
@@ -1150,7 +1150,7 @@ namespace EightWest.Agent
         private static extern bool CreateDirectoryW(string path, ref SECURITY_ATTRIBUTES security);
 
         /// <summary>Same 1-shot TCP connect primitive as LanScanner's (private copy; PR-1 file untouched).</summary>
-        private static bool TcpOpen(string ip, int port, int timeoutMs)
+        internal static bool TcpOpen(string ip, int port, int timeoutMs)
         {
             try
             {
@@ -1226,10 +1226,10 @@ namespace EightWest.Agent
         private static extern int WNetAddConnection2(ref NETRESOURCE lpNetResource, string lpPassword, string lpUsername, int dwFlags);
 
         [DllImport("mpr.dll", CharSet = CharSet.Unicode)]
-        private static extern int WNetCancelConnection2(string lpName, int dwFlags, bool fForce);
+        internal static extern int WNetCancelConnection2(string lpName, int dwFlags, bool fForce);
 
         /// <summary>Open an SMB session to the share as the given user. Returns a Win32 code (0 = ok).</summary>
-        private static int WNetConnect(string share, string username, string password)
+        internal static int WNetConnect(string share, string username, string password)
         {
             var nr = new NETRESOURCE { dwType = RESOURCETYPE_DISK, lpRemoteName = share };
             int rc = WNetAddConnection2(ref nr, password, username, 0);

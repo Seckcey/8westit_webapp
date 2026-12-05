@@ -523,3 +523,25 @@ jobs:
       - name: Download and install the test-signed core against loopback HTTPS
         shell: pwsh
         run: ./agent/installer/tests/Invoke-DirectMsiProductTest.ps1
+  lan-install-product:
+    name: LAN install on the sending runner
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
+        with:
+          dotnet-version: 8.0.x
+      - name: Install WiX for the LAN install fixture
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          if ($LASTEXITCODE) { throw 'WiX installation failed.' }
+          wix extension add -g WixToolset.Util.wixext/5.0.2
+          if ($LASTEXITCODE) { throw 'WiX extension installation failed.' }
+      - name: Check the installer on the runner
+        shell: pwsh
+        run: ./agent/installer/tests/Invoke-LanInstallProductTest.ps1
