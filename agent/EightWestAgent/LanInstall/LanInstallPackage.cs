@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
 using System.IO;
@@ -20,6 +21,22 @@ namespace EightWest.Agent
         private const string Changed = "package_changed";
         private const string Untrusted = "package_untrusted";
         private const string DownloadFailed = "download_failed";
+        private static readonly HashSet<CacheReservation> ActiveJobs = new HashSet<CacheReservation>();
+
+        private sealed class CacheReservation : IDisposable
+        {
+            internal readonly string Prefix;
+            internal CacheReservation(int jobId) { Prefix = "lan-install-" + jobId.ToString(CultureInfo.InvariantCulture) + "-"; }
+            public void Dispose() { lock (ActiveJobs) ActiveJobs.Remove(this); }
+        }
+
+        // Reserve before Fetch can create its unique directory. Keep the reservation until local cleanup ends.
+        internal static IDisposable ReserveJobCache(int jobId)
+        {
+            var reservation = new CacheReservation(jobId);
+            lock (ActiveJobs) ActiveJobs.Add(reservation);
+            return reservation;
+        }
         internal static bool IsJobDirectoryName(string name) =>
             name != null && Regex.IsMatch(name, @"\Alan-install-[0-9]{1,10}-[a-f0-9]{32}\z", RegexOptions.CultureInvariant);
 
@@ -42,8 +59,13 @@ namespace EightWest.Agent
                 int otherEntries = 0;
                 foreach (var entry in Directory.EnumerateFileSystemEntries(cacheRoot))
                 {
-                    if (IsJobDirectoryName(Path.GetFileName(entry)))
+                    string name = Path.GetFileName(entry);
+                    if (IsJobDirectoryName(name))
+                    {
+                        lock (ActiveJobs)
+                            if (ActiveJobs.Any(job => name.StartsWith(job.Prefix, StringComparison.Ordinal))) continue;
                         RemoveFailedStaging(() => RemoveJobDirectory(entry));
+                    }
                     else otherEntries++;
                 }
                 if (otherEntries > 0) Log.Info("LAN install cache retained other entries " + otherEntries);

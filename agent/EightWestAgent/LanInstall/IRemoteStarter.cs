@@ -131,6 +131,7 @@ namespace EightWest.Agent
         internal IRemoteStarter Starter;
         internal IShareIo Share;
         internal IProgressSink Sink;
+        internal Action<Action> StartFinalPost = post => BackgroundWork.Start("LanInstallFinalise", post);
         internal Func<DateTime> UtcNow;
         // True when the interval elapsed, false when the stop token was signalled.
         internal Func<TimeSpan, CancellationToken, bool> Wait;

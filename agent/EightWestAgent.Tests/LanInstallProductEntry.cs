@@ -255,12 +255,15 @@ namespace EightWest.Agent.Tests
                             var staged = local.Stage(path, hash, held.Length, () => false);
                             var root = local.AdminShareLocalPath();
                             var arguments = RemoteTaskStarter.BuildArguments(LanInstallStaging.LocalMsiPath(root, staged.RelativePath), token, Portal);
-                            var task = session.StartInstall(LanInstallStaging.SystemMsiexecPath(root), arguments, DateTime.UtcNow.AddSeconds(90));
+                            var endUtc = DateTime.UtcNow.AddSeconds(90);
+                            var task = session.StartInstall(LanInstallStaging.SystemMsiexecPath(root), arguments, endUtc);
                             if (!Regex.IsMatch(task, @"\AMilepost install " + jobId.ToString(CultureInfo.InvariantCulture) + @"-[a-f0-9]{32}\z")
                                 || session.Poll(task, out _) == StartState.Missing)
                                 throw new InvalidDataException("Fixture task registration was not observed.");
                             // Leave this one registered. The parent observes expiry and owns final fixture cleanup.
-                            Console.WriteLine("LAN-INSTALL-PRODUCT-RESULT " + serializer.Serialize(new { task }));
+                            Console.WriteLine("LAN-INSTALL-PRODUCT-RESULT " + serializer.Serialize(new {
+                                task, end_unix = new DateTimeOffset(endUtc).ToUnixTimeSeconds()
+                            }));
                         }
                         return 0;
                     }
@@ -273,7 +276,7 @@ namespace EightWest.Agent.Tests
                         Smb445Open = ip => ip == address && (level == "starter-only" || LanDeployer.TcpOpen(ip, 445, 1000)),
                         PortalUrl = Portal
                     };
-                    var rows = LanInstaller.RunTargets(payload, path, deps, CancellationToken.None);
+                    var rows = LanInstaller.RunTargets(payload, path, deps, CancellationToken.None, deps.UtcNow());
                     var row = rows.Single();
                     if (row.Ip != address || !SafeDetail.IsMatch(row.Detail) || row.Detail.Length > 120 ||
                         !new[] { LanState.Installed, LanState.Failed, LanState.Skipped }.Contains(row.State) ||

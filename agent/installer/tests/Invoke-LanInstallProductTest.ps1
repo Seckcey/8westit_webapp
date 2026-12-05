@@ -38,21 +38,21 @@ function Fixture-TaskNames {
     $folder = $null
     $tasks = $null
     try {
-        $svc.Connect()
+        $null = $svc.Connect()
         $folder = $svc.GetFolder('\')
         $tasks = $folder.GetTasks(1)
         $names = [Collections.Generic.List[string]]::new()
         foreach ($item in $tasks) {
             try {
                 $taskName = [string]$item.Name
-                if ($taskName -like 'Milepost install *') { $names.Add($taskName) }
+                if ($taskName -like 'Milepost install *') { [void]$names.Add($taskName) }
             } finally {
                 if ($null -ne $item -and [Runtime.InteropServices.Marshal]::IsComObject($item)) {
                     [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($item)
                 }
             }
         }
-        return ,$names.ToArray()
+        return $names.ToArray()
     } finally {
         if ($null -ne $tasks -and [Runtime.InteropServices.Marshal]::IsComObject($tasks)) {
             [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($tasks)
@@ -122,31 +122,42 @@ function Reset-LoopbackSmb {
     }
     $global:LASTEXITCODE = 0
 }
-function Test-IndependentSmbRefused([string]$Account, [string]$Secret) {
-    $mapped = $false
+function Get-FixtureErrorCode([Management.Automation.ErrorRecord]$Record) {
+    if ($Record.Exception -is [Management.Automation.ParameterBindingException] -or
+        $Record.Exception -is [Management.Automation.CommandNotFoundException]) { return $Record.Exception.HResult }
+    # The SMB CIM provider uses this error identifier for Windows errors. CIM status numbers use a different namespace.
+    if ($Record.FullyQualifiedErrorId -match '^Windows System Error ([0-9]{1,5})(?:,|$)') { return [int]$Matches[1] }
+    $unknown = -1
+    for ($cause = $Record.Exception; $null -ne $cause; $cause = $cause.InnerException) {
+        if ($cause -is [ComponentModel.Win32Exception]) { return $cause.NativeErrorCode }
+        $hr = ([long]$cause.HResult) -band 4294967295L
+        if (($hr -band 4294901760L) -eq 2147942400L) { return ($hr -band 65535) }
+        if ($cause.HResult -lt 0) { $unknown = $cause.HResult }
+    }
+    return $unknown
+}
+function Get-IndependentSmbCode([string]$Account, [string]$Secret) {
     try {
         $null = New-SmbMapping -RemotePath "\\$address\admin$" -UserName $Account -Password $Secret -ErrorAction Stop
-        $mapped = $true
+        return 0
     } catch {
-        $mapped = $false
+        return (Get-FixtureErrorCode $_)
     } finally {
-        try { Remove-SmbMapping -RemotePath "\\$address\admin$" -Force -UpdateProfile:$false -ErrorAction SilentlyContinue } catch { }
+        try { $null = Remove-SmbMapping -RemotePath "\\$address\admin$" -Force -UpdateProfile:$false -ErrorAction SilentlyContinue } catch { }
         Reset-LoopbackSmb
     }
-    return !$mapped
 }
-function Test-IndependentSchedulerRefused([string]$Account, [string]$Secret) {
-    $svc = New-Object -ComObject Schedule.Service
-    $connected = $false
+function Get-IndependentSchedulerCode([string]$Account, [string]$Secret) {
+    try { $svc = New-Object -ComObject Schedule.Service -ErrorAction Stop }
+    catch { throw ('Independent scheduler setup failed ({0}).' -f (Get-FixtureErrorCode $_)) }
     try {
-        $svc.Connect($address, $Account, $null, $Secret)
-        $connected = $true
+        $null = $svc.Connect($address, $Account, $null, $Secret)
+        return 0
     } catch {
-        $connected = $false
+        return (Get-FixtureErrorCode $_)
     } finally {
         [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($svc)
     }
-    return !$connected
 }
 function Invoke-Entry([string]$Variant, [switch]$Expiry, [string]$Mode = 'machine', [string]$CredAccount = $null, [string]$CredValue = $null) {
     $jobId = Get-Random -Minimum 100000 -Maximum 2000000000
@@ -271,7 +282,7 @@ try {
 
     # Phase B & C: explicit local account trials
     if ($level -cne 'full') {
-        Write-Host 'LAN-INSTALL-PRODUCT explicit-credentials: UNPROVEN (smb, unavailable)'
+        Write-Host 'LAN-INSTALL-PRODUCT explicit-credentials: NOT TESTED (starter-only)'
     } else {
         $policyKey = Get-Item -LiteralPath $systemPolicies
         try {
@@ -302,7 +313,7 @@ try {
         $bRow = $bResult.targets[0]
         $bStates = $bResult.states -join ','
         $explicitProven = $false
-        $allowedSmbCodes = @(5, 86, 1326, 1327, 1331, 1385)
+        $allowedSmbCodes = @(5, 86, 1326, 1327, 1331)
         $allowedSchedCodes = @('0x80070005', '0x8007052E', '0x80070056', '0x80070569')
         if ($bStates -ceq 'checking,failed' -and $bRow.detail -cmatch '^smb win32 ([0-9]+)$' -and
             ([int]$Matches[1]) -in $allowedSmbCodes -and $bRow.reason_code -cin @('auth_failed', 'auth_local_account_filtered')) {
@@ -311,10 +322,11 @@ try {
                 throw 'Refused SMB session left unexpected state.'
             }
             Assert-NoResidue
-            if (!(Test-IndependentSmbRefused $accountName $validSecret)) {
-                throw "Product SMB authentication failed ($smbCode) while independent SMB mapping succeeded."
+            $independentCode = Get-IndependentSmbCode $accountName $validSecret
+            if ($independentCode -notin $allowedSmbCodes) {
+                throw "SMB authentication results (product $smbCode, independent $independentCode)."
             }
-            Write-Host "LAN-INSTALL-PRODUCT explicit-credentials: UNPROVEN (smb, $smbCode)"
+            Write-Host "LAN-INSTALL-PRODUCT explicit-credentials: UNPROVEN (smb, $independentCode)"
         } elseif ($bStates -ceq 'checking,failed' -and $bRow.detail -cmatch '^sched connect hr (0x[0-9A-Fa-f]{8})$' -and
             ('0x' + $Matches[1].Substring(2).ToUpperInvariant()) -cin $allowedSchedCodes -and $bRow.reason_code -ceq 'auth_failed') {
             $schedCode = '0x' + $Matches[1].Substring(2).ToUpperInvariant()
@@ -322,10 +334,12 @@ try {
                 throw 'Refused scheduler session left unexpected state.'
             }
             Assert-NoResidue
-            if (!(Test-IndependentSchedulerRefused $accountName $validSecret)) {
-                throw "Product scheduler authentication failed ($schedCode) while independent Schedule.Service connect succeeded."
+            $independentCode = Get-IndependentSchedulerCode $accountName $validSecret
+            $independentHr = '0x{0:X8}' -f (2147942400L + $independentCode)
+            if ($independentHr -cnotin $allowedSchedCodes) {
+                throw "Scheduler authentication results (product $schedCode, independent $independentCode)."
             }
-            Write-Host "LAN-INSTALL-PRODUCT explicit-credentials: UNPROVEN (scheduler, $schedCode)"
+            Write-Host "LAN-INSTALL-PRODUCT explicit-credentials: UNPROVEN (scheduler, $independentHr)"
         } else {
             Assert-InstalledFixture $bResult
             Write-Host 'LAN-INSTALL-PRODUCT explicit-credentials: PROVEN'
@@ -360,21 +374,17 @@ try {
     # Phase D: task self-delete (reported, not gating)
     $expired = $false
     try {
-        $beforeExpiryUtc = [DateTime]::UtcNow
         $expiry = Invoke-Entry 'fail' -Expiry
-        $endBoundaryUtc = $beforeExpiryUtc.AddSeconds(90)
-        $seenPresent = $false
+        $endBoundaryUtc = [DateTimeOffset]::FromUnixTimeSeconds($expiry.end_unix).UtcDateTime
+        $presentAtBoundary = $false
         $watch = [Diagnostics.Stopwatch]::StartNew()
         do {
-            $currentlyPresent = @(Fixture-TaskNames) -ccontains $expiry.task
-            if ($currentlyPresent) {
-                $seenPresent = $true
-            } elseif ($seenPresent -and [DateTime]::UtcNow -ge $endBoundaryUtc) {
-                $expired = $true
-                break
-            } elseif (!$seenPresent -and [DateTime]::UtcNow -ge $endBoundaryUtc) {
+            $observationStart = [DateTime]::UtcNow
+            if (@(Fixture-TaskNames) -cnotcontains $expiry.task) {
+                $expired = $presentAtBoundary
                 break
             }
+            if ($observationStart -ge $endBoundaryUtc) { $presentAtBoundary = $true }
             Start-Sleep -Seconds 2
         } while ($watch.Elapsed.TotalMinutes -lt 4)
     } catch { Write-Host ('Expiry observation failed (' + $_.Exception.GetType().Name + ').') }

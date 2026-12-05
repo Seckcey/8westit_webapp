@@ -15,6 +15,7 @@ namespace EightWest.Agent
         private readonly object _gate = new object();
         private readonly Action<Task, TimeSpan> _wait;
         private CancellationTokenSource _cancel = new CancellationTokenSource();
+        private Task _cancellation = Task.CompletedTask;
         private TaskCompletionSource<bool> _drained;
         private int _pending;
         private bool _stopping;
@@ -25,14 +26,17 @@ namespace EightWest.Agent
             get { lock (_gate) return _stopping ? new CancellationToken(true) : _cancel.Token; }
         }
 
-        internal void Reset()
+        internal void Reset(WaitHandle serviceStop)
         {
             lock (_gate)
             {
-                if (_pending == 0 && _stopping)
+                if (_pending == 0 && _stopping && !serviceStop.WaitOne(0))
                 {
-                    _stopping = false;
+                    var previous = _cancel;
                     _cancel = new CancellationTokenSource();
+                    _stopping = false;
+                    _cancellation.ContinueWith(_ => previous.Dispose(), CancellationToken.None,
+                        TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
                 }
             }
         }
@@ -67,7 +71,11 @@ namespace EightWest.Agent
                     {
                         _stopping = true;
                         // Request cancellation without running potentially blocking I/O callbacks on the service thread.
-                        _cancel.CancelAfter(0);
+                        var source = _cancel;
+                        _cancellation = Task.Run(() => {
+                            try { source.Cancel(); }
+                            catch (Exception e) { Log.Warn("LAN install cancellation " + e.GetType().Name + " " + e.HResult); }
+                        });
                     }
                     pending = _pending > 0 ? _drained.Task : null;
                 }
@@ -93,11 +101,11 @@ namespace EightWest.Agent
         private static string _portalUrl;
         private static Func<string> _tokenProvider;
 
-        internal static void Init(string portalUrl, Func<string> tokenProvider)
+        internal static void Init(string portalUrl, Func<string> tokenProvider, WaitHandle serviceStop = null)
         {
             _portalUrl = portalUrl?.TrimEnd('/');
             _tokenProvider = tokenProvider;
-            Delivery.Reset();
+            if (serviceStop != null) Delivery.Reset(serviceStop);
         }
 
         internal static void Stop() => Delivery.Stop();
@@ -119,6 +127,7 @@ namespace EightWest.Agent
         {
             DateTime startedUtc = DateTime.UtcNow;
             LanInstallPayload payload = null;
+            IDisposable cacheReservation = null;
             FileStream held = null;
             string path = null;
             try
@@ -129,6 +138,7 @@ namespace EightWest.Agent
                     return EmptyResult(1);
                 payload.JobId = jobId;
                 var stop = Delivery.StopToken;
+                cacheReservation = LanInstallPackage.ReserveJobCache(jobId);
                 held = LanInstallPackage.Fetch(portal, bearer?.Invoke(), jobId, payload.Package, stop, out path, out var reason);
                 List<TargetResult> rows;
                 if (stop.IsCancellationRequested) rows = StoppedTargets(payload);
@@ -160,6 +170,7 @@ namespace EightWest.Agent
                 catch (Exception e) { Log.Warn("LAN install close " + e.GetType().Name + " " + e.HResult); }
                 try { if (path != null) LanInstallPackage.Remove(path); }
                 catch (Exception e) { Log.Warn("LAN install cache cleanup " + e.GetType().Name + " " + e.HResult); }
+                finally { cacheReservation?.Dispose(); }
             }
         }
 
@@ -184,12 +195,11 @@ namespace EightWest.Agent
             finally { p?.Clear(); }
         }
 
-        internal static List<TargetResult> RunTargets(LanInstallPayload p, string msiPath, LanInstallDeps deps, CancellationToken stop, DateTime? jobStartUtc = null)
+        internal static List<TargetResult> RunTargets(LanInstallPayload p, string msiPath, LanInstallDeps deps, CancellationToken stop, DateTime jobStartUtc)
         {
-            DateTime jobStart = jobStartUtc ?? deps.UtcNow();
-            DateTime jobHardEnd = jobStart + HardDeadline;
+            DateTime jobHardEnd = jobStartUtc + HardDeadline;
             var slots = p.Targets.Select(t => new TargetSlot(t)).ToArray();
-            var coordinator = new RunCoordinator(p, msiPath, deps, stop, jobStart, jobHardEnd, slots);
+            var coordinator = new RunCoordinator(p, msiPath, deps, stop, jobStartUtc, jobHardEnd, slots);
             return coordinator.Execute();
         }
 
@@ -198,7 +208,7 @@ namespace EightWest.Agent
             internal readonly LanTarget Target;
             internal readonly object PostGate = new object();
             internal bool Started;
-            internal bool StageEntered;
+            internal string StageCleanup = "none";
             internal int LastStateRank = -1;
             internal TargetResult KnownOutcome;
             internal TargetResult FinalResult;
@@ -305,7 +315,7 @@ namespace EightWest.Agent
                                 {
                                     Ip = slot.Target.Ip,
                                     State = LanState.Failed,
-                                    Cleanup = slot.StageEntered ? "left" : "none",
+                                    Cleanup = slot.StageCleanup,
                                     Detail = "sender stopped"
                                 };
                             }
@@ -327,7 +337,7 @@ namespace EightWest.Agent
                                     Ip = slot.Target.Ip,
                                     State = LanState.Failed,
                                     Reason = LanReason.Budget,
-                                    Cleanup = slot.StageEntered ? "left" : "none",
+                                    Cleanup = slot.StageCleanup,
                                     Detail = "in flight"
                                 };
                             }
@@ -337,26 +347,20 @@ namespace EightWest.Agent
                         }
                     }
 
-                    if (pendingPosts.Count > 0)
+                    var sink = _deps.Sink;
+                    int jobId = _payload.JobId;
+                    foreach (var item in pendingPosts)
                     {
-                        int remainingPosts = pendingPosts.Count;
-                        var flushed = new ManualResetEventSlim(false);
-                        foreach (var item in pendingPosts)
+                        var postGate = item.Key.PostGate;
+                        var snapshot = item.Value;
+                        try
                         {
-                            var targetSlot = item.Key;
-                            var snapshot = item.Value;
-                            BackgroundWork.Start("LanInstallFinalise", () =>
+                            _deps.StartFinalPost(() =>
                             {
-                                bool entered = Monitor.TryEnter(targetSlot.PostGate);
-                                if (!entered) return;
-                                try { ReportSafe(snapshot); }
-                                finally { Monitor.Exit(targetSlot.PostGate); }
-                            }, onFinally: () =>
-                            {
-                                if (Interlocked.Decrement(ref remainingPosts) == 0) flushed.Set();
+                                lock (postGate) ReportSafe(sink, jobId, snapshot);
                             });
                         }
-                        flushed.Wait(TimeSpan.FromMilliseconds(50));
+                        catch (Exception e) { Log.Warn("LAN install terminal progress " + e.GetType().Name + " " + e.HResult); }
                     }
 
                     return _slots.Select(s => s.FinalResult).ToList();
@@ -406,13 +410,13 @@ namespace EightWest.Agent
                             Log.Warn("LAN install worker " + e.GetType().Name + " " + e.HResult);
                             if (slot != null && !ShouldAbort())
                             {
-                                bool entered;
-                                lock (_gate) entered = slot.StageEntered;
+                                string cleanup;
+                                lock (_gate) cleanup = slot.StageCleanup;
                                 CompleteSlot(slot, new TargetResult
                                 {
                                     Ip = slot.Target.Ip,
                                     State = LanState.Failed,
-                                    Cleanup = entered ? "left" : "none",
+                                    Cleanup = cleanup,
                                     Detail = "internal"
                                 });
                             }
@@ -475,44 +479,7 @@ namespace EightWest.Agent
                 bool useCreds = _payload.AccountMode != "machine";
                 char[] credA = null;
                 char[] credB = null;
-                string enrollValue = null;
                 bool ownsCanary = false;
-
-                lock (_gate)
-                {
-                    if (_finalised || _stop.IsCancellationRequested) return;
-                    if (useCreds)
-                    {
-                        if (_payload.CredUser == null || _payload.CredPass == null ||
-                            _payload.CredUser.Length == 0 || _payload.CredPass.Length == 0 ||
-                            _payload.CredUser[0] == '\0' || _payload.CredPass[0] == '\0')
-                            return;
-                        credA = (char[])_payload.CredUser.Clone();
-                        credB = (char[])_payload.CredPass.Clone();
-                    }
-                    if (_payload.EnrollToken == null || _payload.EnrollToken.Length == 0 || _payload.EnrollToken[0] == '\0')
-                    {
-                        if (credA != null) Array.Clear(credA, 0, credA.Length);
-                        if (credB != null) Array.Clear(credB, 0, credB.Length);
-                        return;
-                    }
-                    enrollValue = new string(_payload.EnrollToken);
-
-                    while (!_finalised && !_stop.IsCancellationRequested && !_credentialRetired && !_canaryPassed && _canaryBusy)
-                        Monitor.Wait(_gate);
-                    if (_finalised || _stop.IsCancellationRequested)
-                    {
-                        if (credA != null) Array.Clear(credA, 0, credA.Length);
-                        if (credB != null) Array.Clear(credB, 0, credB.Length);
-                        return;
-                    }
-                    if (!_credentialRetired && !_canaryPassed)
-                    {
-                        _canaryBusy = true;
-                        ownsCanary = true;
-                    }
-                }
-
                 ShareSession shareSession = null;
                 RemoteSession schedulerSession = null;
                 StagedInstaller staged = null;
@@ -523,6 +490,28 @@ namespace EightWest.Agent
 
                 try
                 {
+                    lock (_gate)
+                    {
+                        while (!_finalised && !_stop.IsCancellationRequested && !_credentialRetired && !_canaryPassed && _canaryBusy)
+                            Monitor.Wait(_gate);
+                        if (_finalised || _stop.IsCancellationRequested) return;
+                        if (MissingSecret(_payload.EnrollToken) || useCreds && (MissingSecret(_payload.CredUser) || MissingSecret(_payload.CredPass)))
+                        {
+                            RecordOutcome(slot, ref outcome, new TargetResult { State = LanState.Failed, Detail = "internal" }, false);
+                            return;
+                        }
+                        if (useCreds)
+                        {
+                            credA = (char[])_payload.CredUser.Clone();
+                            credB = (char[])_payload.CredPass.Clone();
+                        }
+                        if (!_credentialRetired && !_canaryPassed)
+                        {
+                            _canaryBusy = true;
+                            ownsCanary = true;
+                        }
+                    }
+
                     if (IsCredentialRetired())
                     {
                         RecordOutcome(slot, ref outcome, new TargetResult { Ip = ip, State = LanState.Failed, Reason = LanReason.AuthFailed, Cleanup = "none", Detail = "credential rejected earlier" }, false);
@@ -592,7 +581,7 @@ namespace EightWest.Agent
                         lock (_gate)
                         {
                             if (_finalised || _stop.IsCancellationRequested) return;
-                            slot.StageEntered = true;
+                            slot.StageCleanup = "left";
                         }
 
                         try
@@ -600,27 +589,21 @@ namespace EightWest.Agent
                             staged = shareSession.Stage(_msiPath, _payload.Package.Sha256, _payload.Package.Bytes,
                                 () => ShouldAbort() || _deps.UtcNow() >= targetDeadline);
                         }
-                        catch (ShareException ex)
+                        catch (Exception ex) when (ex is ShareException || ex is OperationCanceledException)
                         {
-                            string stageCleanup = ex.CleanupResult == "done" || ex.CleanupResult == "left" ? ex.CleanupResult : "none";
-                            if (stageCleanup == "done" && !_stop.IsCancellationRequested)
+                            var failure = ex as ShareException;
+                            string reported = failure != null ? failure.CleanupResult ?? "none" : (ex as StageCanceledException)?.CleanupResult;
+                            string cleanup = reported == "done" || reported == "none" ? reported : "left";
+                            lock (_gate)
                             {
-                                lock (_gate) slot.StageEntered = false;
+                                if (_finalised) return;
+                                slot.StageCleanup = cleanup;
                             }
-                            if (ShouldAbort()) return;
-                            RecordOutcome(slot, ref outcome, new TargetResult { Ip = ip, State = LanState.Failed, Reason = ex.Reason, Cleanup = stageCleanup, Detail = ex.Detail }, false);
-                            return;
-                        }
-                        catch (OperationCanceledException ex)
-                        {
-                            string cancelCleanup = (ex as StageCanceledException)?.CleanupResult;
-                            if (cancelCleanup != "done" && cancelCleanup != "left") cancelCleanup = "none";
-                            if (cancelCleanup == "done" && !_stop.IsCancellationRequested)
-                            {
-                                lock (_gate) slot.StageEntered = false;
-                            }
-                            if (ShouldAbort() || _deps.UtcNow() >= _jobHardEnd) return;
-                            RecordOutcome(slot, ref outcome, new TargetResult { Ip = ip, State = LanState.Failed, Reason = LanReason.Timeout, Cleanup = cancelCleanup, Detail = "" }, false);
+                            DateTime now = _deps.UtcNow();
+                            if (ShouldAbort() || now >= _jobHardEnd) return;
+                            bool timedOut = failure == null || now >= targetEnd;
+                            RecordOutcome(slot, ref outcome, new TargetResult { Ip = ip, State = LanState.Failed,
+                                Reason = timedOut ? LanReason.Timeout : failure.Reason, Detail = timedOut ? "" : failure.Detail, Cleanup = cleanup }, false);
                             return;
                         }
 
@@ -630,7 +613,16 @@ namespace EightWest.Agent
                         try
                         {
                             string localMsiPath = LanInstallStaging.LocalMsiPath(adminRoot, staged.RelativePath);
-                            arguments = RemoteTaskStarter.BuildArguments(localMsiPath, enrollValue, _deps.PortalUrl);
+                            lock (_gate)
+                            {
+                                if (_finalised || _stop.IsCancellationRequested) return;
+                                if (MissingSecret(_payload.EnrollToken))
+                                {
+                                    RecordOutcome(slot, ref outcome, new TargetResult { State = LanState.Failed, Detail = "internal" }, true);
+                                    return;
+                                }
+                                arguments = RemoteTaskStarter.BuildArguments(localMsiPath, new string(_payload.EnrollToken), _deps.PortalUrl);
+                            }
                         }
                         catch (ArgumentException)
                         {
@@ -833,6 +825,8 @@ namespace EightWest.Agent
                 }
             }
 
+            private static bool MissingSecret(char[] value) => value == null || value.Length == 0 || value[0] == '\0';
+
             private void RecordOutcome(TargetSlot slot, ref TargetResult outcome, TargetResult value, bool needsCleanup)
             {
                 value.Ip = slot.Target.Ip;
@@ -872,7 +866,7 @@ namespace EightWest.Agent
                         slot.LastStateRank = rank;
                         snapshot = new TargetResult { Ip = slot.Target.Ip, State = state, Cleanup = "none", Detail = "" };
                     }
-                    ReportSafe(snapshot);
+                    ReportSafe(_deps.Sink, _payload.JobId, snapshot);
                     return !ShouldAbort();
                 }
             }
@@ -889,13 +883,13 @@ namespace EightWest.Agent
                         slot.FinalResult = result;
                         snapshot = CloneResult(result);
                     }
-                    ReportSafe(snapshot);
+                    ReportSafe(_deps.Sink, _payload.JobId, snapshot);
                 }
             }
 
-            private void ReportSafe(TargetResult snapshot)
+            private static void ReportSafe(IProgressSink sink, int jobId, TargetResult snapshot)
             {
-                try { _deps.Sink?.Report(_payload.JobId, snapshot); }
+                try { sink?.Report(jobId, snapshot); }
                 catch { }
             }
 

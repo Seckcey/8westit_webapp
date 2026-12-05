@@ -266,6 +266,22 @@ test('G5 verified Fetch is the sole release entry to RunTargets', () => {
   }
 });
 
+test('G5 the required target budget starts at the clock read before the verified fetch', () => {
+  const source = read(installDir + '/LanInstaller.cs').replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
+  const run = source.match(/\binternal static JobResult Run\([^)]*\)\s*\{([\s\S]*?)\n        \}/)?.[1];
+  assert.ok(run, 'locate the release Run method');
+  assert.match(source, /\bRunTargets\([^)]*,\s*DateTime\s+\w+\s*\)/, 'the caller must supply a non-null job start');
+  const clock = /\b(?:DateTime|var)\s+(\w+)\s*=\s*DateTime\.UtcNow\s*;/.exec(run);
+  const fetch = run.indexOf('LanInstallPackage.Fetch(');
+  const dispatch = /\bRunTargets\s*\(([^()]*)\)/.exec(run);
+  assert.ok(clock && dispatch && clock.index < fetch && fetch < dispatch.index, 'start clock, verify download, dispatch');
+  const args = dispatch[1].split(',').map(arg => arg.trim());
+  assert.equal(args.length, 5);
+  assert.equal(args[4], clock[1], 'dispatch receives the captured timestamp');
+  const intervening = run.slice(clock.index + clock[0].length, dispatch.index);
+  assert.doesNotMatch(intervening, new RegExp('\\b' + clock[1] + '\\s*[+\\-]?=(?!=)|\\b(?:ref|out)\\s+' + clock[1] + '\\b'));
+});
+
 test('G6 the assertion harness is absent from shipped installers and WiX components', () => {
   const files = sourceFiles('agent/installer').filter(file => !file.startsWith('agent/installer/tests/')
     || file.endsWith('.wxs'));

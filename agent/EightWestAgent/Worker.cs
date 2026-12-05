@@ -275,7 +275,7 @@ namespace EightWest.Agent
                     LanScanner.Init(_cfg.PortalUrl, () => _state.AuthToken);     // lan_scan jobs self-report
                     SnmpCollector.Init(_cfg.PortalUrl, () => _state.AuthToken); // lease-fenced SNMP cycles
                     LanDeployer.Init(_cfg.PortalUrl, () => _state.AuthToken);    // lan_deploy: msi_url host pin (token deliberately unused)
-                    LanInstaller.Init(_cfg.PortalUrl, () => _state.AuthToken);
+                    LanInstaller.Init(_cfg.PortalUrl, () => _state.AuthToken, _stop);
                     try { LanInstallCleanup.Value.Wait(TimeSpan.FromSeconds(2)); }
                     catch (Exception e) { Log.Warn("LAN install startup cleanup: " + e.GetType().Name + " " + e.HResult); }
                     Log.Info($"Agent {Version} starting.");
