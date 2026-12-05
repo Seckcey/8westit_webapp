@@ -721,12 +721,11 @@ namespace EightWest.Agent
                 {
                     try { schedulerSession?.Dispose(); } catch { }
                     try { shareSession?.Dispose(); } catch { }
-                }
-
-                if (outcome != null && !ShouldAbort())
-                {
-                    outcome.Ip = ip;
-                    CompleteSlot(slot, outcome);
+                    if (outcome != null && !ShouldAbort())
+                    {
+                        outcome.Ip = ip;
+                        CompleteSlot(slot, outcome);
+                    }
                 }
             }
 
