@@ -313,3 +313,51 @@ function li_target_verdict(array $targetRow, ?int $enrolledTs, int $now, int $gr
     $seconds = $now - $finished;
     return ['state' => $seconds <= $grace ? 'installed_waiting' : 'never_enrolled', 'seconds' => $seconds, 'detail' => $detail];
 }
+
+/** Derive the hex HKDF subkey reserved for signing install reviews. */
+function li_review_subkey($appSecret): string
+{
+    throw new LogicException('not implemented');
+}
+
+/** Queue the sender's job, reviewed targets and optional sealed one-time account atomically. */
+function li_queue(PDO $pdo, int $senderId, int $userId, int $clientId, string $payload, array $targets, ?array $onceAccount): int
+{
+    throw new LogicException('not implemented');
+}
+
+/** Resolve the owning agent's delivery-only fields and consume any one-time account. */
+function li_claim_secrets(PDO $pdo, array $job, array $agent, string $appSecret): ?array
+{
+    throw new LogicException('not implemented');
+}
+
+/** Apply a progress report to the owning agent's running job and return its HTTP outcome. */
+function li_progress_apply(PDO $pdo, int $agentId, array $in): array
+{
+    throw new LogicException('not implemented');
+}
+
+/** Close each remaining nonterminal target with the missing-result detail. */
+function li_close_unfinished(PDO $pdo, int $jobId): void
+{
+    throw new LogicException('not implemented');
+}
+
+/** Reconcile the recorded result, close unfinished targets and discard any remaining account. */
+function li_finish(PDO $pdo, int $jobId, string $output): void
+{
+    throw new LogicException('not implemented');
+}
+
+/** Check job ownership, running state and the four fields of the current package pin. */
+function li_package_authorize(PDO $pdo, int $agentId, int $jobId, ?array $currentPin): array
+{
+    throw new LogicException('not implemented');
+}
+
+/** Remove expired or finished jobs' one-time accounts and return the number removed. */
+function li_sweep(PDO $pdo, int $now): int
+{
+    throw new LogicException('not implemented');
+}

@@ -384,6 +384,7 @@ jobs:
           php portal/tests/automation_alert_age_mysql_test.php
           php portal/tests/lan_tenant_scope_mysql_test.php
           php portal/tests/lan_install_migration_mysql_test.php
+          php portal/tests/lan_install_mysql_test.php
           php portal/tests/script_dispatch_mysql_test.php
           php portal/tests/script_runs_mysql_test.php
           php portal/tests/script_run_lifecycle_mysql_test.php

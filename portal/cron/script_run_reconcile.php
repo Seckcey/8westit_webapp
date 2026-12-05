@@ -29,6 +29,10 @@ try {
             } catch (Throwable) { $counts['internal_error']++; }
         }
     } while (count($ids) === 32);
+    try {
+        require_once __DIR__ . '/../lib/lan_install.php';
+        li_sweep($pdo, time());
+    } catch (Throwable) { /* Account expiry retries on the next tick. */ }
 } catch (Throwable) { $counts['internal_error']++; }
 // No IDs, credentials, bodies, output, SQL errors or stack traces in scheduler output.
 echo 'script_run_reconcile ' . json_encode($counts, JSON_THROW_ON_ERROR) . "\n";

@@ -296,6 +296,34 @@ if ($method === 'GET') {
     }
     $agent = $claimAgent;
 
+    if ($job['job_type'] === 'lan_install') {
+        try {
+            require_once __DIR__ . '/../../lib/lan_install.php';
+            $appSecret = cfg('app_secret', '');
+            $secrets = li_claim_secrets($pdo, $job, $agent, is_string($appSecret) ? $appSecret : '');
+            if ($secrets === null) {
+                $pdo->beginTransaction();
+                $fail = $pdo->prepare(script_runs_legacy_sql($pdo, 'UPDATE jobs SET status="error", finished_at=NOW(), output=?
+                    WHERE id=? AND agent_id=? AND job_type="lan_install" AND status="running"/*script_run_legacy*/'));
+                $jobId = (int)$job['id'];
+                $agentId = (int)$agent['id'];
+                $fail->execute(['The install could not start.', $jobId, $agentId]);
+                if ($fail->rowCount() === 1) {
+                    li_close_unfinished($pdo, $jobId);
+                    $pdo->prepare('DELETE FROM lan_install_job_secrets WHERE job_id=?')->execute([$jobId]);
+                    audit(null, $agentId, 'lan_install_claim_fail', 'job#' . $jobId);
+                }
+                $pdo->commit();
+                json_out(['ok' => true, 'job' => null]);
+            }
+            $payload = json_decode((string)$job['payload'], true, 512, JSON_THROW_ON_ERROR);
+            $job['payload'] = json_encode(array_merge($payload, $secrets), JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        } catch (Throwable) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            json_err('Could not claim job', 503);
+        }
+    }
+
     // lan_deploy (PR 2): decrypt the referenced deploy credential INTO the claim response —
     // in-memory only; the jobs row persists just the cred_ref id, never a password. The cred's
     // client must match the claiming agent's client or decryption refuses. If the job names a
@@ -370,9 +398,24 @@ if ($method === 'POST') {
            AND job_type NOT IN ("linux_operation","macos_operation")/*script_run_legacy*/')
     );
     require_once __DIR__.'/../../lib/endpoint_shell_alert.php';
+    $installFinal = null;
     try {
         endpoint_shell_background_result($pdo,(int)$agent['id'],$jobId,
-            static function()use($pdo,$stmt,$status,$exit,&$output,$jobId,$agent):bool{
+            static function()use($pdo,$stmt,$status,$exit,&$output,$jobId,$agent,&$installFinal):bool{
+                // The receipt writer already holds this authenticated device and job under lock.
+                $type = $pdo->prepare('SELECT job_type FROM jobs WHERE id=? AND agent_id=?');
+                $type->execute([$jobId, $agent['id']]);
+                if ($type->fetchColumn() === 'lan_install') {
+                    require_once __DIR__ . '/../../lib/lan_install.php';
+                    // Only the bounded, redacted result fields may enter jobs.output or downstream hooks.
+                    $installFinal ??= $output;
+                    $targets = li_parse_final($installFinal);
+                    foreach ($targets as $ip => $target) {
+                        // P1 predates the cred_pass wire name. A diagnostic quoting that field is sensitive.
+                        if (stripos($target['detail'], 'cred_pass') !== false) $targets[$ip]['detail'] = '[redacted]';
+                    }
+                    $output = json_encode(['targets'=>array_values($targets)], JSON_THROW_ON_ERROR);
+                }
                 require_once __DIR__.'/../../lib/repair_recipes.php';
                 $output=westy_update_service_job_output($pdo,(int)$agent['id'],$jobId,$output);
                 $ok=$stmt->execute([$status,$exit,$output,$jobId,$agent['id']]);
@@ -383,6 +426,10 @@ if ($method === 'POST') {
     catch (Throwable) { json_err('Job receipt authority unavailable',503); }
     if ($stmt->rowCount() === 0) json_err('Job not found or not running', 404);
 
+    if ($installFinal !== null) {
+        try { li_finish($pdo, $jobId, $installFinal); }
+        catch (Throwable) { /* The owner's result has already been recorded. */ }
+    }
 
     // Advance any governed-tool invocation linked to this job (poll result path; the realtime path does
     // the same in svc/job_result.php). Defensive + idempotent — must never break the job result write.
