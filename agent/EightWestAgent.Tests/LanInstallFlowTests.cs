@@ -59,6 +59,44 @@ namespace EightWest.Agent.Tests
             Flow(Case);
             Limits(Case);
             Files(Case);
+            Delivery(Case);
+        }
+
+        private static void Delivery(Action<string, Func<bool>> test)
+        {
+            test("stop with no outstanding result returns without waiting", () => {
+                bool waited = false;
+                var delivery = new LanInstallDelivery((signal, bound) => { waited = true; });
+                delivery.Stop();
+                return !waited && delivery.StopToken.IsCancellationRequested && !delivery.TryBegin();
+            });
+            test("stop waits for every in-flight handoff to finish", () => {
+                bool observed = false;
+                LanInstallDelivery delivery = null;
+                delivery = new LanInstallDelivery((signal, bound) => {
+                    bool initiallyPending = !signal.IsCompleted;
+                    delivery.Finish();
+                    bool secondPending = !signal.IsCompleted;
+                    delivery.Finish();
+                    observed = initiallyPending && secondPending && signal.IsCompleted;
+                });
+                if (!delivery.TryBegin() || !delivery.TryBegin()) return false;
+                delivery.Stop();
+                return observed && !delivery.TryBegin();
+            });
+            test("a missing delivery signal uses exactly the eight second stop allowance", () => {
+                TimeSpan elapsed = TimeSpan.Zero;
+                int waits = 0;
+                var delivery = new LanInstallDelivery((signal, bound) => {
+                    if (!signal.IsCompleted) elapsed += bound;
+                    waits++;
+                });
+                if (!delivery.TryBegin()) return false;
+                delivery.Stop();
+                delivery.Finish();
+                delivery.Stop();
+                return elapsed == TimeSpan.FromSeconds(8) && waits == 1;
+            });
         }
 
         private static bool Row(TargetResult r, string state, string reason, int? exit, string detail, string cleanup)

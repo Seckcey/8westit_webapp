@@ -1942,15 +1942,32 @@ namespace EightWest.Agent
                 {
                     if (id != 0) _state.MarkJobSeen(id);
                     int jobId = id;
-                    BackgroundWork.Start("LanInstallJob", () =>
+                    void DeliverTracked(JobResult result)
                     {
-                        JobResult result;
-                        JobRunner.ExecGate.Wait();
-                        try { result = LanInstaller.Run(payload, jobId); }
-                        catch { result = new JobResult { Success = false, ExitCode = -1, Output = "{\"v\":1,\"targets\":[]}" }; }
-                        finally { JobRunner.ExecGate.Release(); }
-                        CompletePolledJob(jobId, result, "lan_install");
-                    });
+                        try { CompletePolledJob(jobId, result, "lan_install"); }
+                        finally { LanInstaller.Delivery.Finish(); }
+                    }
+                    if (LanInstaller.Delivery.TryBegin())
+                    {
+                        try
+                        {
+                            BackgroundWork.Start("LanInstallJob", () =>
+                            {
+                                JobResult result;
+                                try
+                                {
+                                    JobRunner.ExecGate.Wait(LanInstaller.Delivery.StopToken);
+                                    try { result = LanInstaller.Run(payload, jobId); }
+                                    finally { JobRunner.ExecGate.Release(); }
+                                }
+                                catch (OperationCanceledException) { result = LanInstaller.StoppedBeforeStart(payload); }
+                                catch { result = LanInstaller.EmptyResult(-1); }
+                                DeliverTracked(result);
+                            });
+                        }
+                        catch { DeliverTracked(LanInstaller.EmptyResult(-1)); }
+                    }
+                    else CompletePolledJob(jobId, LanInstaller.StoppedBeforeStart(payload), "lan_install");
                     continue;
                 }
 

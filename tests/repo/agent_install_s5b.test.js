@@ -44,7 +44,7 @@ test('S5b row 16 the MSI differs from e359ee6c only in its version and has only 
   assert.deepEqual([...wxs.matchAll(/<RegistryValue\b[^>]*\bName="(EnrollToken|InstallSource)"[^>]*\bValue="([^"]+)"/g)]
     .map(m => m.slice(1)), [['EnrollToken', '[ENROLLTOKEN]'], ['InstallSource', '[OriginalDatabase]']]);
   assert.doesNotMatch(wxs, /(?:Name|Id)="[^"]*(?:Previous|Pending)/i);
-  assert.match(read('agent/EightWestAgent/EightWestAgent.csproj'), /<Version>1\.29\.2<\/Version>/);
+  assert.match(read('agent/EightWestAgent/EightWestAgent.csproj'), /<Version>1\.30\.0<\/Version>/);
 });
 
 test('S5b row 16 credential and funnel writes use only the four existing registry values', () => {

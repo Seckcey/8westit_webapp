@@ -38,7 +38,7 @@ function script_run_busy_types(): array
 {
     return ['powershell', 'cmd', 'restart', 'message', 'wol_send', 'patch_scan', 'patch_install',
         'patch_rollback', 'winget_scan', 'winget_install', 'bitdefender_install', 'lan_scan',
-        'lan_deploy', 'rustdesk_refresh', 'rustdesk_update', 'host_isolate', 'host_isolate_lift'];
+        'lan_deploy', 'lan_install', 'rustdesk_refresh', 'rustdesk_update', 'host_isolate', 'host_isolate_lift'];
 }
 
 /** Indexed reads include slots/rate from closed and paused parents, and retained missing jobs. */

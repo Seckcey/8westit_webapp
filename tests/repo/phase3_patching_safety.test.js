@@ -87,9 +87,9 @@ test('agent 1.30.0 retains the 1.16.0 capability boundary for patch installation
     assert.match(CAPS, new RegExp(`'${key}'[^\\n]*'min_version' => '1\\.16\\.0'`));
     assert.match(WORKER, new RegExp(`"${key}"`));
   }
-  assert.match(CSPROJ, /<Version>1\.29\.2<\/Version>/);
-  assert.match(WIX, /AgentVersion = "1\.29\.2\.0"/);
-  assert.match(WORKER, /return "1\.29\.2";/, 'the assembly-version fallback moves with the release');
+  assert.match(CSPROJ, /<Version>1\.30\.0<\/Version>/);
+  assert.match(WIX, /AgentVersion = "1\.30\.0\.0"/);
+  assert.match(WORKER, /return "1\.30\.0";/, 'the assembly-version fallback moves with the release');
 });
 
 test('periodic scan cadence persists and controlled restart is bounded', () => {
