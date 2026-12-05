@@ -11,6 +11,8 @@ namespace EightWest.Agent
         internal const string Cache = "The installer cache folder or file is not protected.";
         internal const string Cancelled = "The update was cancelled.";
         internal UpdateFailure(string reason) : base(reason) { }
+        internal int? WinTrustStatus { get; }
+        internal UpdateFailure(string reason, int winTrustStatus) : this(reason) { WinTrustStatus = winTrustStatus; }
 
         internal static string Explain(Exception error)
         {

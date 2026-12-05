@@ -284,7 +284,7 @@ namespace EightWest.Agent
             finally { foreach (var file in files) file.Dispose(); }
         }
 
-        private static DirectorySecurity NewAcl()
+        internal static DirectorySecurity NewAcl()
         {
             var acl = new DirectorySecurity(); acl.SetOwner(SystemSid); acl.SetAccessRuleProtection(true,false);
             foreach (var sid in new[] { SystemSid, AdminSid }) acl.AddAccessRule(new FileSystemAccessRule(sid,FileSystemRights.FullControl,
@@ -347,7 +347,7 @@ namespace EightWest.Agent
             }
             Require(total == expectedSize, UpdateFailure.Bytes);
         }
-        private static void VerifyBytes(string path, long size, string expected)
+        internal static void VerifyBytes(string path, long size, string expected)
         {
             Require((File.GetAttributes(path) & FileAttributes.ReparsePoint)==0, UpdateFailure.Cache);
             using (var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read))
@@ -401,7 +401,7 @@ namespace EightWest.Agent
             foreach(var key in FeatureHashes) Require(Text(features,key)==Text(Object(p,"features"),key));
             var included=List(features,"included"); Require(included.Count==3 && Equals(included[0],"agent") && Equals(included[1],"westy") && Equals(included[2],"execution"));
         }
-        private static string Property(string path,string name)
+        internal static string Property(string path,string name)
         {
             uint db=0,view=0,row=0;
             try {
