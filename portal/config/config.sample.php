@@ -875,7 +875,8 @@ return [
     // workflow scope; widening staff queue access never widens unattended automatic starts.
     // Persistent staff-selected queues; migrate before enabling. Does not grant client/device scope.
     // See docs/WESTY_ALERT_QUEUE.md for activation and rollback requirements.
-    'westy_queue' => ['enabled' => false],
+    // Set takeback_enabled to false in config.php to also hold already-pending system grants.
+    'westy_queue' => ['enabled' => false, 'retry' => ['takeback_enabled' => true]],
     // Record a proven end with unknown result for eligible delivered jobs during the workflow tick.
     'repair_execution' => ['auto_settle' => true],
     // Versioned SYSTEM claim delivery rollout, independent of execution permission.

@@ -384,6 +384,11 @@ function westy_workflow_send(string $body): array
     $closeValidationError=($request['action']??'')==='close_no_action' && $code===422;
     $data = is_string($response) && strlen($response) <= 32768
         ? (($v2 || $closeValidationError) ? westy_continuation_json($response) : json_decode($response, true)) : null;
+    if (($request['schema_version']??null)===2 && ($request['action']??null)==='takeback') {
+        $refusal=westy_takeback_http_refusal($code,$request,$data);
+        if ($refusal!==null) return ['ok'=>false,'error'=>$refusal];
+        return $code===200 && ($data['ok']??null)===true ? $data : ['ok'=>false,'error'=>'handoff_http_'.$code];
+    }
     if ($closeValidationError && is_array($data) && count($data)===2
         && ($data['ok'] ?? null) === false && ($data['error'] ?? null) === 'invalid_action')
         return ['ok'=>false,'error'=>'close_no_action_refused'];
