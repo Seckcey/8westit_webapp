@@ -847,9 +847,11 @@ try{
     $grantless=static function()use($p,$w,$receiver,&$server):void{
         check(westy_continuation_step($p,$w['id'],$receiver)===['state'=>'ineligible'] && $server['resume_calls']===0
             && westy_continuation_records($p,$w['id'],'intent')===[],'a grantless poll creates no intent and sends no resume');
-        check(westy_workflow_snapshot($p,(int)$w['session_id'])===westy_workflow_public($w)
-            && !tenant_query($p,"SELECT 1 FROM audit_log WHERE tenant_id=? AND agent_id=? AND action='westy_retry_held' AND detail LIKE ?",
-                [1,$w['agent_id'],'workflow='.$w['id'].' %'])->fetchColumn(),'a grantless poll publishes no retry notice or audit event');
+        $snapshot=westy_workflow_snapshot($p,(int)$w['session_id']);
+        $audit=$p->prepare("SELECT 1 FROM audit_log WHERE tenant_id=? AND agent_id=? AND action='westy_retry_held' AND detail LIKE ?");
+        $audit->execute([tenant_require(),$w['agent_id'],'workflow='.$w['id'].' %']);
+        check($snapshot===westy_workflow_public($w) && $audit->fetchColumn()===false,
+            'a grantless poll publishes no retry notice or audit event');
     };
     $grantless();
     $setFinished=$p->prepare('UPDATE westy_alert_queue_items SET finished_at=? WHERE tenant_id=? AND id=?');
