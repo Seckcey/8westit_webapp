@@ -79,7 +79,7 @@ $authority=static function(array $fixDelta=[],array $scriptDelta=[]) use ($p,$id
 $preview=$dispatch(1,true);
 check($authority() && $preview['ok'] && $preview['reason']==='eligible' && $preview['standing_approval']['item']==='standing'
     && $preview['standing_approval']['script']==='standing','enabled material is eligible under standing approval in the selected case');
-check($dispatch(null)===['ok'=>false,'reason'=>'safety_blocked'] && $dispatch(null,true)===['ok'=>false,'reason'=>'safety_blocked']
+check($dispatch(null)===['ok'=>false,'reason'=>'westy_only'] && $dispatch(null,true)===['ok'=>false,'reason'=>'westy_only']
     && !$jobs(),'standalone dispatch and preview cannot borrow case authority');
 $otherRule=$metric.':E:';
 check(!$authority(['match_rule'=>$otherRule]) && !$authority(['v2_policy'=>null])

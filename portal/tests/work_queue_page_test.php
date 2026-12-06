@@ -17,10 +17,10 @@ $root = sys_get_temp_dir() . '/mp-work-queue-page-' . bin2hex(random_bytes(8));
 mkdir($root . '/public', 0700, true); mkdir($root . '/lib', 0700);
 copy(__DIR__ . '/../public/work_queue.php', $root . '/public/work_queue.php');
 copy(__DIR__ . '/../public/westy.php', $root . '/public/westy.php');
-foreach (['work_queue', 'operator_language', 'activity_events', 'alert_ignore', 'freshness', 'suite_preferences','westy_intake_notice','westy_stop'] as $lib) copy(__DIR__ . "/../lib/$lib.php", $root . "/lib/$lib.php");
+foreach (['work_queue', 'operator_language', 'activity_events', 'alert_ignore', 'freshness', 'suite_preferences','westy_intake_notice','westy_stop','westy_desk_findings'] as $lib) copy(__DIR__ . "/../lib/$lib.php", $root . "/lib/$lib.php");
 $written = ['public/work_queue.php', 'lib/work_queue.php', 'lib/operator_language.php', 'lib/activity_events.php', 'lib/alert_ignore.php', 'lib/freshness.php', 'lib/suite_preferences.php',
     'lib/render.php', 'lib/tenancy.php', 'lib/realtime.php', 'lib/patch.php', 'lib/westy_workflow.php', 'lib/westy_alert_queue.php', 'lib/ai.php', 'run.php',
-    'public/westy.php','lib/westy_intake_notice.php','lib/westy_stop.php','lib/westy_hub.php'];
+    'public/westy.php','lib/westy_intake_notice.php','lib/westy_stop.php','lib/westy_hub.php','lib/westy_desk_findings.php'];
 foreach(['westy_runbook_queue','westy_opportunities_render','westy_feedback','westy_feedback_render','westy_help_health','westy_help_health_render','native_management'] as $edge){
     $written[]='lib/'.$edge.'.php';
     file_put_contents($root.'/lib/'.$edge.'.php',"<?php\n");
@@ -63,6 +63,7 @@ function db(): PDO {
     return $p;
 }
 function agent_is_online_with_presence(array $a, array $presence): bool { return !empty($a['test_online']); }
+function alert_dependency_reason(PDO $p,int $agentId,?bool &$available=null): ?string { ++$GLOBALS['desk_gateway_reads'];$available=true;return null; }
 /** The page's alert reader, reduced to the seeded rows of the signed-in workspace. */
 function alerts_list(string $status = 'active', int $limit = 200, bool $attentionOnly = false): array {
     $rows = [];
@@ -126,7 +127,10 @@ $GLOBALS['test_sql'] = $input['sql']; $GLOBALS['test_alerts'] = $input['alerts']
 $GLOBALS['test_patch'] = null; $GLOBALS['test_network'] = $input['network'];
 if (is_array($input['patch'])) { $GLOBALS['test_patch'] = []; foreach ($input['patch'] as $id => $row) $GLOBALS['test_patch'][(int)$id] = $row; }
 $_SESSION = []; $_GET = $input['get']; $_SERVER['REQUEST_METHOD'] = 'GET';
-register_shutdown_function(static function (): void { echo "\n__TEST_STATE__" . json_encode(['status' => http_response_code() ?: 200]); });
+require_once __DIR__.'/lib/render.php';
+db();$GLOBALS['desk_gateway_reads']=0;$started=hrtime(true);
+register_shutdown_function(static function ()use($started): void { echo "\n__TEST_STATE__" . json_encode(['status' => http_response_code() ?: 200,
+    'gateway_reads'=>$GLOBALS['desk_gateway_reads'],'page_ms'=>(hrtime(true)-$started)/1e6]); });
 require __DIR__ . ($input['overview']?'/public/westy.php':'/public/work_queue.php');
 PHP);
 $run = static function (array $user, string $sql, array $alerts, ?array $patch = [], bool|string $westy = false, array $get = [], array $network = [],bool $overview=false) use ($root): array {
@@ -134,7 +138,11 @@ $run = static function (array $user, string $sql, array $alerts, ?array $patch =
     $pipes = [];
     $proc = proc_open([PHP_BINARY, $root . '/run.php'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
     if (!is_resource($proc)) throw new RuntimeException('Child process unavailable');
-    fwrite($pipes[0], $input); fclose($pipes[0]); $html = stream_get_contents($pipes[1]); fclose($pipes[1]); $err = stream_get_contents($pipes[2]); fclose($pipes[2]);
+    for ($written=0;$written<strlen($input);$written+=$bytes) {
+        $bytes=fwrite($pipes[0],substr($input,$written));
+        if (!$bytes) throw new RuntimeException('Child process input unavailable');
+    }
+    fclose($pipes[0]); $html = stream_get_contents($pipes[1]); fclose($pipes[1]); $err = stream_get_contents($pipes[2]); fclose($pipes[2]);
     proc_close($proc);
     if ($err !== '' || !str_contains($html, '__TEST_STATE__')) throw new RuntimeException('Page failed: ' . $err . $html);
     [$html, $state] = explode('__TEST_STATE__', $html, 2);
@@ -172,6 +180,29 @@ $alerts = [
 ];
 $patch = [14 => ['pending_count' => 3, 'critical_count' => 0, 'reboot_pending' => 0, 'last_scan_at' => $ago(3600)]];
 $tech = ['tenant_id' => 1, 'role' => 'tech'];
+$deskSql=$sql."ALTER TABLE alerts ADD COLUMN opened_at TEXT;
+    ALTER TABLE alerts ADD COLUMN last_val REAL;
+    ALTER TABLE jobs ADD COLUMN picked_at TEXT;
+    ALTER TABLE jobs ADD COLUMN delivered_via TEXT;
+    ALTER TABLE jobs ADD COLUMN exit_code INTEGER;
+    ALTER TABLE jobs ADD COLUMN payload TEXT;
+    CREATE TABLE agent_metrics_latest(agent_id INTEGER,uptime_secs INTEGER);
+    INSERT INTO alerts VALUES(301,11,'offline','open',CURRENT_TIMESTAMP,NULL);";
+$deskAlert=array_replace($alerts[0],['id'=>301,'agent_id'=>11,'client_id'=>3,'rule_key'=>'offline','metric_key'=>'offline','instance'=>'']);
+$deskHtml=$run($tech,$deskSql,[$deskAlert])['html'];
+queue_check(str_contains($deskHtml,'<p class="attention-item-note">Only this computer appears to have stopped checking in around this time.</p>'),
+    'the actual Needs attention page renders an offline finding inside the alert row');
+$outageSql=$deskSql;$outageAlerts=[];
+for($n=1;$n<=200;++$n){
+    $id=1000+$n;
+    $outageSql.="INSERT INTO agents(id,tenant_id,client_id,hostname,display_name,last_seen_at,test_online) VALUES($id,1,1,'OUTAGE-$n','','".$ago(3600)."',0);";
+    $outageSql.="INSERT INTO alerts VALUES($id,$id,'offline','open',CURRENT_TIMESTAMP,NULL);";
+    $outageAlerts[]=array_replace($deskAlert,['id'=>$id,'agent_id'=>$id,'client_id'=>1,'opened_at'=>$ago(600)]);
+}
+$outage=$run($tech,$outageSql,$outageAlerts);
+queue_check(substr_count($outage['html'],'Other computers for this client stopped checking in around the same time.')===200
+    && $outage['gateway_reads']>0 && $outage['gateway_reads']<=12,'all 200 offline alert rows have evidence with at most twelve detailed lookups');
+printf("Synthetic 200-alert outage: %d gateway lookups, %.2f ms page time.\n",$outage['gateway_reads'],$outage['page_ms']);
 
 $pausedSql=$sql."CREATE TABLE users(id INTEGER PRIMARY KEY,tenant_id INTEGER,full_name TEXT,username TEXT);
     CREATE TABLE client_autonomy_policies(tenant_id INTEGER,client_id INTEGER,stopped_at TEXT,stopped_by INTEGER);

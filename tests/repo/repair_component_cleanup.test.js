@@ -18,6 +18,16 @@ test('component cleanup has independent selection and execution capability check
   assert.match(block, /!\$contract\['ok'\] \|\| \$contract\['mode'\] !== 'v2' \|\| !westy_policy_allows\(\$pdo, 'component_cleanup'\)/);
 });
 
+test('case-only dispatch checks the contract and configuration before locking the device', () => {
+  const scoped = dispatch.slice(dispatch.indexOf('function automation_dispatch_candidate_scoped('));
+  const contract = scoped.indexOf('automation_v2_contract(');
+  const malformed = scoped.indexOf("return ['ok'=>false,'reason'=>'malformed']", contract);
+  assert.ok(contract >= 0 && malformed > contract && malformed < scoped.indexOf('westy_repair_authority('));
+  const config = scoped.indexOf('!westy_repair_enabled() || westy_stop_config()');
+  assert.ok(config >= 0 && config < scoped.indexOf('SELECT ag.id, ag.client_id'));
+  assert.doesNotMatch(scoped, /SELECT status FROM tenants WHERE id=\? FOR UPDATE/, 'the approval guard already holds the active tenant lock');
+});
+
 test('dispatch protects either side of the cleanup pair before the cross-automation device limit', () => {
   const begin = dispatch.indexOf('$componentCleanup = mp_catalog_component_cleanup');
   const lock = dispatch.indexOf('FOR UPDATE', dispatch.indexOf('SELECT ag.id, ag.client_id', begin));
@@ -27,7 +37,10 @@ test('dispatch protects either side of the cleanup pair before the cross-automat
   assert.ok(begin >= 0 && lock > begin && retry > lock && cap > retry && reserve > cap);
   const gate = dispatch.slice(begin, lock);
   assert.ok(gate.includes("$al['rule_key'] === '" + rule + "' || ($ctx['script']['catalog_key'] ?? '') === '" + key + "'"));
-  assert.ok(gate.includes("!$componentCleanup || $sessionId === null || !$isV2 || ($ctx['script']['catalog_key'] ?? '') !== '" + key + "'"));
+  assert.ok(gate.includes("!$componentCleanup || !$isV2 || ($ctx['script']['catalog_key'] ?? '') !== '" + key + "'"));
+  const sessionOnly = dispatch.indexOf("return ['ok'=>false,'reason'=>'westy_only']", dispatch.indexOf('if ($sessionId===null && $caseRequired) {'));
+  assert.ok(dispatch.split('function automation_westy_case_catalog(')[1].split('\n}')[0].includes("'" + key + "'"));
+  assert.ok(sessionOnly > cap && sessionOnly < dispatch.indexOf('if ($preview) return') && sessionOnly < reserve);
   const history = dispatch.slice(cap, dispatch.indexOf('if ($cap > 0)', cap));
   assert.match(history, /\$decisionTs - \(\$componentCleanup \? 30 : 1\) \* 86400/);
   assert.match(history, /WHERE a\.tenant_id=\? AND ar\.agent_id=\? AND o\.trigger_rule_key=\? AND ar\.created_at>\? LIMIT 1 FOR UPDATE/);

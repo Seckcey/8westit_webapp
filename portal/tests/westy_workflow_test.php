@@ -6,7 +6,7 @@ require_once __DIR__ . '/../lib/westy_workflow_policy.php';
 $tmp = sys_get_temp_dir() . '/mp-westymsp-' . bin2hex(random_bytes(8));
 mkdir($tmp.'/lib',0700,true); mkdir($tmp.'/config',0700,true);
 $fixtureLibs = ['bootstrap.php','tenancy.php','westy_workflow.php','westy_workflow_continuation.php','westy_repair_continuation.php','endpoint_shell_policy.php','westy_workflow_policy.php','westy_workflow_learning.php',
-    'westy_queue_policy.php','westy_alert_queue.php','repair_execution.php','script_runs.php','westy_capability_policy.php','ai_staff.php','westy_stop.php'];
+    'westy_queue_policy.php','westy_alert_queue.php','westy_automatic_retry.php','repair_execution.php','repair_settlement.php','script_runs.php','westy_capability_policy.php','ai_staff.php','westy_stop.php'];
 foreach ($fixtureLibs as $f) copy(__DIR__.'/../lib/'.$f,$tmp.'/lib/'.$f);
 $customer = westy_workflow_uuid();
 $config = ['tenancy'=>['mode'=>'pool'], 'westy_workflow'=>['enabled'=>true,'tenant_slugs'=>['fixture'],'customer_ids'=>[$customer],'agent_ids'=>[4]]];
@@ -324,6 +324,11 @@ tenant_scope(1,static function () use ($pdo,$customer): void {
         $final=westy_workflow_reconcile($pdo,['id'=>10,'status'=>'error'],$transport);
         wf_check(array_column($sent,'action')===['status','escalate']&&$sent[1]['summary']===$cleared&&$sent[1]['job_id']===null
             &&$sent[1]['verification_method']===null&&$final['remote_state']==='needs_human','real reconciliation sends only ownership and an unverified technician handoff');
+        $oldHold=$pdo->prepare("INSERT INTO audit_log(id,tenant_id,agent_id,action,detail) VALUES(?,1,4,'westy_retry_held',?)");
+        foreach ([18=>'waiting '.(time()+3600),19=>'limit_reached'] as $id=>$detail) {
+            $oldHold->execute([$id,'workflow='.$final['id'].' session=10 '.$detail]);
+            wf_check(westy_workflow_snapshot($pdo,10)===westy_workflow_public($final),'an old retry check never changes the technician handoff');
+        }
         $pdo->exec("UPDATE westy_diag_sessions SET status='aborted' WHERE id=10");
         wf_check(westy_workflow_closed_summary($pdo,$w)===$cleared,'an aborted session without a Stop may report monitoring recovery');
         $pdo->exec("INSERT INTO westy_diag_sessions(id,tenant_id,workflow_key,agent_id) SELECT 11,tenant_id,workflow_key,agent_id FROM westy_diag_sessions WHERE id=10;

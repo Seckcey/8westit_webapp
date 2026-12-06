@@ -183,6 +183,8 @@ test('admission SQL and races execute only inside the lifecycle scratch CI schem
   assert.match(cases, /\['127\.0\.0\.1', 'localhost'\]/);
   assert.match(cases, /MILEPOST_TEST_DB_ALLOW_DROP/);
   assert.match(cases, /milepost_run_settlement_test_/);
+  assert.ok(cases.includes("mp_test_migration('endpoint_shell_v1.sql')"), 'native admission must run against the shipped action table');
+  assert.doesNotMatch(cases, /\$p->exec\(['"]CREATE TABLE endpoint_shell_actions\b/i);
   assert.match(cases, /srm_wait_on_tenant\(/);
   assert.match(cases, /srm_wait_on_row\(/);
   assert.match(cases, /srm_worker_check\(/);

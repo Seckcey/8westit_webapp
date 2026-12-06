@@ -11,6 +11,12 @@ bash deploy/deploy.sh --rollback   # undo the last deploy
 
 ## What a deploy does
 
+The Westy workflow tick records an expired delivery as ended with an unknown result when a fresh uptime sample places boot more than two minutes after both pickup and delivery.
+Case-owned commands wait for the diagnostic session and any queue item to close. A reviewed read-only probe can also qualify 24 hours after its lease expires. The held count reports candidates that lost eligibility during the locked recheck.
+Set `repair_execution.auto_settle` to `false` to pause new settlements. Existing receipts and later device results remain in history.
+
+After a handoff, Westy needs the ticket assignee's grant to start a new session. An assignee hand-back resumes as soon as the existing ownership, device and repair checks pass. Run `php portal/cron/westy_outcome_report.php` for per-tenant counts over the preceding 90 days.
+
 1. Packs `portal/lib`, `portal/public`, `portal/resources` and `portal/cron` for the commit straight
    from git. Only code that is on `main` can ship. `bash deploy/deploy.sh <commit>` ships an older
    commit from `main`, which is also how to go back more than one step. The server always runs

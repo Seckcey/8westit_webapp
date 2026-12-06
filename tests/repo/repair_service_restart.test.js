@@ -69,8 +69,11 @@ test('only the three service restarts and exact update-service, overdue, whole-c
   assert.ok(repair.includes("$deviceWide = isset(MP_DEVICE_WIDE_HELPERS[$al['rule_key']]);"));
   assert.match(repair, /if\(\(\$service!==null \|\| \$recipe\['catalog_key'\]==='sec_defender_update_sigs' \|\| \$deviceWide\)&&!westy_policy_allows\(\$pdo,'low_risk_actions'\)\)return false/);
   const dispatch = read('portal/lib/automation_dispatch.php');
-  assert.match(dispatch, /if \(\$sessionId === null && \(mp_catalog_restart_service_name\(\$ctx\['script'\]\['catalog_key'\] \?\? ''\) !== null\s*\|\| mp_catalog_data_drive_letter\(\$ctx\['script'\]\['catalog_key'\] \?\? ''\) !== null\)\)\s*return \['ok'=>false,'reason'=>'safety_blocked'\];/);
-  assert.match(dispatch, /if \(\$sessionId === null && in_array\(\$ctx\['script'\]\['catalog_key'\] \?\? '', MP_DEVICE_WIDE_HELPERS, true\)\)\s*return \['ok'=>false,'reason'=>'safety_blocked'\];/);
+  assert.match(dispatch, /mp_catalog_restart_service_name\(\$key\)!==null \|\| mp_catalog_data_drive_letter\(\$key\)!==null/);
+  assert.match(dispatch, /in_array\(\$key,MP_DEVICE_WIDE_HELPERS,true\)/);
+  assert.match(dispatch, /\$sessionId===null && \$caseRequired && !automation_westy_session_only\(\$ctx\['script'\],\$al,\$isV2\)\) return \['ok'=>false,'reason'=>'safety_blocked'\]/);
+  const refusal = dispatch.indexOf("return ['ok'=>false,'reason'=>'westy_only']", dispatch.indexOf('if ($sessionId===null && $caseRequired) {'));
+  assert.ok(refusal > dispatch.indexOf('repair_execution_assert_idle($pdo,') && refusal < dispatch.indexOf('if ($preview) return'), 'matching case-only scripts still refuse before preview and reservation');
 });
 
 test('whole Windows service bodies accept only exact commands and literal targets', () => {

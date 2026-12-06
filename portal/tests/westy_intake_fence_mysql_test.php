@@ -79,6 +79,8 @@ foreach([
 }
 $item=westy_queue_item_for_session($p,94);
 $prior=['id'=>94,'agent_id'=>13,'job_id'=>30964,'status'=>'expired'];
+if(defined('WESTY_SETTLEMENT_TEST_FIXTURE'))return;
+$p->exec('CREATE TABLE agent_metrics_latest(agent_id INT PRIMARY KEY,uptime_secs BIGINT,sampled_at DATETIME)');
 check(!westy_queue_unknown_completed($p,$item),'session 94 does not match the legacy hand-off');
 check(intake_refused_reason($p)===null,'the closed session 94 releases the tenant slot');
 $p->beginTransaction();

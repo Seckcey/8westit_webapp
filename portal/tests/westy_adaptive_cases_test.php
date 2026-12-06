@@ -410,16 +410,42 @@ check((int)$p->query('SELECT COUNT(*) FROM westy_diag_probes')->fetchColumn()===
     'update admission race rolls back the unsent staged probe and preserves the active case');
 
 // A lost install result is retained; a new independent read is allowed only after all active leases end.
-$q=$adaptiveBegin();$adaptiveComplete($adaptiveNext($q,'assess'),$adaptiveFacts('assess',true));
-$claim=$adaptiveNext($q,'install_updates');$grant=json_decode($claim['payload_json'],true);
-$identity=['action_id'=>$grant['action_id'],'fingerprint'=>$claim['fingerprint']];
-$system(3,'terminal_start',$identity+['approved'=>false]);
-$system(3,'terminal_progress',$identity+['progress'=>$identity+['state'=>'unknown','sequence'=>1,'input_sequence'=>0,'exit_code'=>null,
-    'stdout'=>'Synthetic transport lost during driver install.','stderr'=>'','duration_ms'=>50,'truncated'=>false]]);
-$oldJob=(int)$p->query('SELECT id FROM jobs ORDER BY id DESC LIMIT 1')->fetchColumn();
-check(!westy_adaptive_unknown_continuation($p,queue_item($q)),'an unexpired update execution lease cannot be treated as historical uncertainty');
-$p->exec('UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 HOUR WHERE job_id='.$oldJob);
-$p->prepare('UPDATE endpoint_shell_actions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 HOUR WHERE action_id=?')->execute([$identity['action_id']]);
+$interruptedInstall=static function()use($p,$adaptiveBegin,$adaptiveComplete,$adaptiveNext,$adaptiveFacts,$system):array{
+    $q=$adaptiveBegin();$adaptiveComplete($adaptiveNext($q,'assess'),$adaptiveFacts('assess',true));
+    $claim=$adaptiveNext($q,'install_updates');$grant=json_decode($claim['payload_json'],true);
+    $identity=['action_id'=>$grant['action_id'],'fingerprint'=>$claim['fingerprint']];
+    $system(3,'terminal_start',$identity+['approved'=>false]);
+    $system(3,'terminal_progress',$identity+['progress'=>$identity+['state'=>'unknown','sequence'=>1,'input_sequence'=>0,'exit_code'=>null,
+        'stdout'=>'Synthetic transport lost during driver install.','stderr'=>'','duration_ms'=>50,'truncated'=>false]]);
+    $oldJob=(int)$p->query('SELECT id FROM jobs ORDER BY id DESC LIMIT 1')->fetchColumn();
+    check(!westy_adaptive_unknown_continuation($p,queue_item($q)),'an unexpired update execution lease cannot be treated as historical uncertainty');
+    $p->prepare('UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE,delivered_at=UTC_TIMESTAMP()-INTERVAL 10 MINUTE WHERE tenant_id=1 AND job_id=?')->execute([$oldJob]);
+    $p->prepare('UPDATE endpoint_shell_actions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE tenant_id=1 AND action_id=?')->execute([$identity['action_id']]);
+    $p->prepare('UPDATE jobs SET picked_at=UTC_TIMESTAMP()-INTERVAL 10 MINUTE WHERE agent_id=3 AND id=?')->execute([$oldJob]);
+    return [$q,$oldJob];
+};
+[$q,$oldJob]=$interruptedInstall();
+$p->exec('CREATE TEMPORARY TABLE agent_metrics_latest(agent_id INT PRIMARY KEY,uptime_secs BIGINT,sampled_at DATETIME)');
+$p->exec('INSERT INTO agent_metrics_latest VALUES(3,15,UTC_TIMESTAMP())');
+$p->exec('UPDATE agents SET last_seen_at=UTC_TIMESTAMP() WHERE tenant_id=1 AND id=3');
+require_once $root.'/lib/repair_settlement.php';
+$proof=tenant_query($p,'SELECT r.*,j.status,j.exit_code,j.picked_at,a.last_seen_at,m.sampled_at,m.uptime_secs FROM repair_executions r
+    JOIN agents a ON a.tenant_id=r.tenant_id AND a.id=r.agent_id JOIN jobs j ON j.id=r.job_id AND j.agent_id=a.id
+    JOIN agent_metrics_latest m ON m.agent_id=a.id WHERE r.tenant_id=? AND r.agent_id=? AND r.job_id=?',[1,3,$oldJob])->fetch();
+check(repair_settlement_decide($proof,$proof,false,time())['basis']==='reboot_proven','the active native install really has post-delivery reboot proof');
+$jobCount=(int)$p->query('SELECT COUNT(*) FROM jobs WHERE agent_id=3')->fetchColumn();
+check(queue_item($q)['status']==='active' && repair_settlement_tick($p)['settled']===0 && !repair_settlement_recorded($p,3,$oldJob),
+    'the cron settlement pass leaves the active reboot-proven update UNKNOWN');
+$unknown=mp_active_tenant_write($p,1,static fn()=>westy_queue_unknown_jobs($p,queue_item($q)));
+check($unknown===[$oldJob] && (int)$p->query('SELECT COUNT(*) FROM jobs WHERE agent_id=3')->fetchColumn()===$jobCount,
+    'the original UNKNOWN is presented to the reviewed handoff with no new command');
+$setStaffGuard('deny');westy_queue_tick($p);
+$handedBack=queue_item($q);
+check($handedBack['status']==='needs_human' && $handedBack['reason']==='execution_unknown'
+    && (int)$p->query('SELECT COUNT(*) FROM jobs WHERE agent_id=3')->fetchColumn()===$jobCount,
+    'settlement followed by the actual queue tick hands back the reboot-proven install and mints no command');
+$p->exec('DROP TEMPORARY TABLE agent_metrics_latest');
+[$q,$oldJob]=$interruptedInstall();
 $retained=static fn():array=>[$p->query('SELECT * FROM jobs WHERE id='.$oldJob)->fetch(),$p->query('SELECT * FROM repair_executions WHERE job_id='.$oldJob)->fetch(),$p->query('SELECT * FROM endpoint_shell_actions WHERE job_id='.$oldJob)->fetch()];
 $before=$retained();$setStaffGuard('deny');
 check(!westy_adaptive_unknown_continuation($p,queue_item($q)),'explicit staff Deny remains effective for interrupted update continuation');

@@ -53,7 +53,7 @@ if (!automation_enabled()) { $line('automation disabled — nothing to do.'); $m
 // SAFE AGGREGATE OUTPUT ONLY (Phase 4A.4 C6): bounded reason counts — never a name, id, agent id, alert id,
 // job id, rule key, fingerprint, note, payload, SQL/PDO error, or stack trace.
 $counts = ['fired' => 0, 'approval_blocked' => 0, 'stale' => 0, 'missing_reference' => 0,
-           'storage_unavailable' => 0, 'malformed' => 0, 'safety_blocked' => 0,
+           'storage_unavailable' => 0, 'malformed' => 0, 'westy_only' => 0, 'safety_blocked' => 0,
            'skipped' => 0, 'internal_error' => 0];
 $bump = static function (string $r) use (&$counts): void { if (!array_key_exists($r, $counts)) $r = 'internal_error'; $counts[$r]++; };
 $hadError = false;
@@ -122,6 +122,6 @@ try {
 }
 
 $parts = [];
-foreach ($counts as $k => $v) { if ($v > 0) $parts[] = $k . '=' . $v; }
+foreach ($counts as $k => $v) { if ($v > 0 || ($k==='safety_blocked' && $counts['westy_only']>0)) $parts[] = $k . '=' . $v; }
 $line('done. ' . ($parts ? implode(', ', $parts) : 'nothing to do'));
 $mpHeartbeat?->finish($hadError ? 1 : 0); exit($hadError ? 1 : 0);   // a top-level failure (e.g. DB unreachable) exits non-zero, without leaking details

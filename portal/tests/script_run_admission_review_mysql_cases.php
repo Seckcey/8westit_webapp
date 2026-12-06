@@ -214,18 +214,21 @@ $p->exec('UPDATE scripts SET catalog_key=NULL,catalog_revision=NULL,catalog_impo
 $p->exec('UPDATE clients SET suite_customer_id=NULL');
 
 // Both a changed preference and resolved uncertainty may release Deny; no automatic preference write.
-foreach (['allow','receipt','native'] as $resolution) {
+foreach (['allow','receipt','portal','companion'] as $resolution) {
     sra_reset();sra_approve();$run=sra_seed();
     $p->exec("INSERT INTO endpoint_shell_preferences VALUES(1,10,'synthetic-subject-7','{\"execution_guard\":\"deny\"}')");
-    if($resolution==='native')$p->exec("INSERT INTO endpoint_shell_actions(tenant_id,agent_id,action_id,state,mode,created_at)
-        VALUES(1,1,'synthetic-unknown','unknown','script',UTC_TIMESTAMP())");
-    else $p->exec("INSERT INTO jobs(agent_id,created_by,job_type,payload,status,picked_at) VALUES(1,7,'powershell','unknown','expired',UTC_TIMESTAMP())");
-    $oldJob=(int)$p->lastInsertId();
+    if (in_array($resolution,['portal','companion'],true)) {
+        $actionId=sra_native_action($resolution,'unknown');
+    } else {
+        $p->exec("INSERT INTO jobs(agent_id,created_by,job_type,payload,status,picked_at) VALUES(1,7,'powershell','unknown','expired',UTC_TIMESTAMP())");
+        $oldJob=(int)$p->lastInsertId();
+    }
     srm_check(sra_claim()===null && srm_targets($run)[0]['reason_code']==='execution_guard_deny','Deny wait '.$resolution,srr_snapshot($run));
     script_run_reconcile($p,$run);srr_held($run,'Deny '.$resolution);
     if($resolution==='allow')$p->exec("UPDATE endpoint_shell_preferences SET tool_restrictions_json='{\"execution_guard\":\"allow\"}'");
     elseif($resolution==='receipt')$p->exec("UPDATE jobs SET status='done',exit_code=0 WHERE id=$oldJob");
-    else $p->exec("UPDATE endpoint_shell_actions SET state='done' WHERE action_id='synthetic-unknown'");
+    else $p->prepare("UPDATE endpoint_shell_actions SET state='completed',finished_at=UTC_TIMESTAMP()
+        WHERE tenant_id=1 AND agent_id=1 AND action_id=?")->execute([$actionId]);
     $preference=$p->query('SELECT tool_restrictions_json FROM endpoint_shell_preferences')->fetchColumn();
     script_run_reconcile($p,$run);
     srm_check(script_run_heartbeat_hint($p,srm_row('agents',1))===1 && sra_claim()!==null

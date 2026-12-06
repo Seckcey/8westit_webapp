@@ -69,6 +69,9 @@ jobs:
       - name: Exercise both update services with synthetic service and policy state
         shell: powershell
         run: ./portal/tests/repair_update_service_test.ps1
+      - name: Exercise reviewed diagnostic checks on Windows PowerShell
+        shell: powershell
+        run: ./portal/tests/westy_s11_checks.ps1
       - name: Parse the pinned System event-log check output with the server
         shell: powershell
         run: |
@@ -232,6 +235,10 @@ jobs:
           php portal/tests/westy_autonomy_policy_test.php
           php portal/tests/westy_s1_test.php
           php portal/tests/westy_s11_test.php
+          php portal/tests/westy_desk_findings_test.php
+          php portal/tests/automation_westy_session_only_test.php
+          php portal/tests/repair_settlement_test.php
+          php portal/tests/westy_outcome_report_test.php
           php portal/tests/westy_autonomy_s4_test.php
           php portal/tests/repair_prestate_test.php
           php portal/tests/repair_update_service_test.php
@@ -491,6 +498,8 @@ jobs:
           php portal/tests/repair_rollback_mysql_test.php --policy-queue --card-approved
           php portal/tests/westy_alert_queue_mysql_test.php
           php portal/tests/westy_intake_fence_mysql_test.php
+          php portal/tests/repair_settlement_mysql_test.php
+          php portal/tests/westy_desk_outage_mysql_test.php
           php portal/tests/westy_capability_policy_mysql_test.php
           php portal/tests/westy_s11_mysql_test.php
           php portal/tests/westy_repair_continuation_mysql_test.php

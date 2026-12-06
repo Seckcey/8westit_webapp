@@ -118,6 +118,25 @@ try {
     }
 } catch { 'Agent update log unavailable' }
 PS,
+        'pending_restart' => <<<'PS'
+$ErrorActionPreference = 'SilentlyContinue'
+$reasons = @()
+if (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') { $reasons += 'Component Based Servicing' }
+if (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') { $reasons += 'Windows Update' }
+if (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations) { $reasons += 'Pending file renames' }
+$active = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ActiveComputerName').ComputerName
+$configured = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName').ComputerName
+if ($active -and $configured -and $active -ne $configured) { $reasons += 'Computer rename' }
+if ($reasons) { "Restart pending. Reasons: $($reasons -join ', ')." } else { 'No reboot pending.' }
+PS,
+        'stopped_auto_services' => <<<'PS'
+$ErrorActionPreference = 'Stop'
+$stopped = @(Get-CimInstance Win32_Service | Where-Object { $_.StartMode -eq 'Auto' -and $_.State -ne 'Running' -and $_.DelayedAutoStart -ne $true })
+if ($stopped.Count -eq 0) { 'All non-delayed Automatic services are running.' } else {
+    "Automatic services NOT running: $($stopped.Count)"
+    foreach ($s in $stopped) { "  {0,-40} {1,-10} (exit code {2})" -f $s.Name, $s.State, $s.ExitCode }
+}
+PS,
     ];
 }
 

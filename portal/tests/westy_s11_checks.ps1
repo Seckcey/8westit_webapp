@@ -1,4 +1,4 @@
-# Exercise the two actual parameterless catalog bodies using only synthetic computer data.
+# Exercise the parameterless catalog bodies using only synthetic computer data.
 $ErrorActionPreference = 'Stop'
 $source = [IO.File]::ReadAllText((Resolve-Path (Join-Path $PSScriptRoot '../lib/westy_workflow_policy.php')))
 function Get-CheckBody([string] $name) {
@@ -63,3 +63,20 @@ try {
     $env:ProgramW6432=$previous[0]; $env:ProgramData=$previous[1]; $env:SystemDrive=$previous[2]
 }
 'Reviewed event and updater checks passed with synthetic Windows data.'
+$restart = Get-CheckBody 'pending_restart'
+$services = Get-CheckBody 'stopped_auto_services'
+function Get-ItemProperty($LiteralPath,$Name) { return $null }
+$pending = @(& $restart)
+Confirm-Case ($pending -like '*Component Based Servicing*' -and -not ($pending -match 'MP-ALERT')) 'CBS reboot indicator without an alert marker'
+function Test-Path($LiteralPath) { return $false }
+Confirm-Case ((& $restart) -eq 'No reboot pending.') 'Clear reboot indicators'
+function Get-CimInstance($ClassName) {
+    Confirm-Case ($ClassName -ceq 'Win32_Service') 'Service class'
+    foreach($row in @(@('StoppedAuto','Auto','Stopped',$false),@('RunningAuto','Auto','Running',$false),
+                     @('Delayed','Auto','Stopped',$true),@('Manual','Manual','Stopped',$false))) {
+        [pscustomobject]@{Name=$row[0];StartMode=$row[1];State=$row[2];DelayedAutoStart=$row[3];ExitCode=0}
+    }
+}
+$found = @(& $services)
+Confirm-Case ($found.Count -eq 2 -and $found[0] -match '1$' -and $found[1] -match 'StoppedAuto') 'Only the stopped non-delayed automatic service is listed'
+'Reviewed restart and service checks passed with synthetic Windows data.'

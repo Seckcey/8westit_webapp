@@ -115,9 +115,9 @@ function westy_repair_successor_window(PDO $pdo,array $repair): void
 /** Re-prove the original bytes using its closed session, even after the workflow points to a successor.
  * The caller supplies a durable continuation archive or the currently locked original workflow.
  */
-function westy_repair_unsent_proof(PDO $pdo,array $w,array $item): array
+function westy_repair_predecessor_proof(PDO $pdo,array $w,array $item): array
 {
-    if(!$pdo->inTransaction())throw new LogicException('Unsent repair proof requires a transaction');
+    if(!$pdo->inTransaction())throw new LogicException('Repair predecessor proof requires a transaction');
     $tid=tenant_require();$sid=(int)$w['session_id'];$aid=(int)$w['agent_id'];$now=gmdate('Y-m-d H:i:s');
     $rows=tenant_query($pdo,"SELECT wr.*,ar.id AS run_id,ar.automation_id,ar.alert_id,ar.agent_id,ar.job_id,
         ar.created_at AS run_created_at,ar.attempt_key AS run_attempt_key,ar.predecessor_run_id
@@ -128,30 +128,62 @@ function westy_repair_unsent_proof(PDO $pdo,array $w,array $item): array
         [$tid,$w['id'],$w['alert_id'],$aid,$sid])->fetchAll(PDO::FETCH_ASSOC);
     if(count($rows)!==1)throw new RuntimeException('continuation_repair_binding_changed');
     $attempt=$rows[0];$job=(int)$attempt['job_id'];
-    $r=tenant_query($pdo,"SELECT r.generation,r.tenant_id,r.agent_id,r.client_id,r.customer_id,r.job_id,r.owner_kind,r.subject_id,r.session_id,
+    $execution=static fn(int $jid)=>tenant_query($pdo,"SELECT r.generation,r.tenant_id,r.agent_id,r.client_id,r.customer_id,r.job_id,r.owner_kind,r.subject_id,r.session_id,
         r.script_sha256,r.approval_fingerprint,r.created_at,r.expires_at,r.delivered_at,r.refused_at,(r.owner_token LIKE 'native:%') AS native,
-        j.status,j.exit_code,j.picked_at,j.finished_at,SHA2(j.payload,256) AS payload_sha256,CHAR_LENGTH(COALESCE(j.output,'')) AS output_length
+        j.status,j.exit_code,j.picked_at,j.finished_at,SHA2(j.payload,256) AS payload_sha256,CHAR_LENGTH(COALESCE(j.output,'')) AS output_length,
+        SHA2(COALESCE(j.output,''),256) AS result_sha256
         FROM repair_executions r JOIN jobs j ON j.id=r.job_id AND j.agent_id=r.agent_id
-        WHERE r.tenant_id=? AND r.session_id=? AND r.job_id=? FOR UPDATE",[$tid,$sid,$job])->fetch(PDO::FETCH_ASSOC);
-    if(!$r||$attempt['state']!=='failed'||$attempt['verified_at']!==null||$attempt['attempt_key']!==$attempt['run_attempt_key']
+        WHERE r.tenant_id=? AND r.session_id=? AND r.job_id=? FOR UPDATE",[$tid,$sid,$jid])->fetch(PDO::FETCH_ASSOC);
+    $r=$execution($job);
+    if(!$r||!in_array($attempt['state'],['failed','verified','recurrence'],true)||$attempt['attempt_key']!==$attempt['run_attempt_key']
         ||(int)$r['agent_id']!==$aid||(int)$r['client_id']!==(int)$item['client_id']||$r['customer_id']!==$w['customer_id']
         ||$r['owner_kind']!=='automation'||(int)$r['subject_id']!==(int)$attempt['automation_id']||(int)$r['native']!==0
-        ||$r['status']!=='expired'||$r['picked_at']!==null||$r['delivered_at']!==null||$r['exit_code']!==null
-        ||$r['finished_at']===null||$r['finished_at']>$now||$r['expires_at']>$now||(int)$r['output_length']!==0
+        ||$r['finished_at']===null||$r['finished_at']>$now||$r['expires_at']>$now
         ||!hash_equals($attempt['script_sha256'],$r['script_sha256'])||!hash_equals($r['script_sha256'],$r['payload_sha256']))
         throw new RuntimeException('continuation_repair_unsent_not_proven');
+    $unsent=$r['status']==='expired' && $r['picked_at']===null && $r['delivered_at']===null && $r['exit_code']===null && (int)$r['output_length']===0;
+    if($unsent && ($attempt['state']!=='failed' || $attempt['verified_at']!==null))throw new RuntimeException('continuation_repair_unsent_not_proven');
+    if(!$unsent && !westy_continuation_delivered($pdo,$r))throw new RuntimeException('continuation_unsettled_probe');
+    if ($unsent) unset($r['result_sha256']);
     $approvals=tenant_query($pdo,"SELECT id,tenant_id,item_id,session_id,kind,subject_id,script_sha256,SHA2(script,256) AS body_sha256,
         policy_sha256,approval_fingerprint,status,job_id,created_at,expires_at,decided_by,decided_at
         FROM westy_queue_approvals WHERE tenant_id=? AND item_id=? AND session_id=? AND job_id=? LIMIT 2 FOR UPDATE",
         [$tid,$item['id'],$sid,$job])->fetchAll(PDO::FETCH_ASSOC);
-    if(count($approvals)!==1)throw new RuntimeException('continuation_repair_approval_changed');
-    $a=$approvals[0];
-    if($a['kind']!=='recipe'||$a['status']!=='consumed'||(int)$a['subject_id']!==(int)$attempt['automation_id']
+    $a=$approvals[0]??null;$delivery=null;
+    if ($a===null && !$unsent) {
+        // A case-authorized automatic repair has no approval card. Its original delivery must
+        // already name this session, generation and approved automation at the time of execution.
+        $delivery=tenant_query($pdo,"SELECT d.id FROM ai_actions d JOIN repair_executions ex ON ex.tenant_id=d.tenant_id
+            AND ex.agent_id=d.agent_id AND ex.client_id=d.client_id AND ex.job_id=d.job_id AND ex.generation=d.execution_generation AND ex.ai_staff_id=d.ai_staff_id
+            AND ex.session_id=d.session_id AND ex.script_sha256=d.script_sha256
+            JOIN automation_runs ar ON ar.id=? AND ar.job_id=ex.job_id AND ar.automation_id=ex.subject_id AND ar.agent_id=ex.agent_id AND ar.alert_id=?
+            JOIN automation_run_outcomes o ON o.automation_run_id=ar.id AND o.approval_fingerprint=ex.approval_fingerprint AND o.trigger_rule_key=?
+            WHERE d.tenant_id=? AND d.session_id=? AND d.job_id=? AND d.agent_id=? AND d.action='execution' AND d.phase='delivered'
+            ORDER BY d.id LIMIT 1 FOR UPDATE",[$attempt['run_id'],$w['alert_id'],$item['rule_key'],$tid,$sid,$job,$aid])->fetchColumn();
+        if (!$delivery) throw new RuntimeException('continuation_repair_approval_changed');
+    } elseif(count($approvals)!==1 || $a['kind']!=='recipe'||$a['status']!=='consumed'||(int)$a['subject_id']!==(int)$attempt['automation_id']
         ||$a['decided_by']===null||$a['decided_at']===null||!hash_equals($r['script_sha256'],$a['script_sha256'])
         ||!hash_equals($r['script_sha256'],$a['body_sha256'])||!hash_equals((string)$r['approval_fingerprint'],$a['approval_fingerprint']))
         throw new RuntimeException('continuation_repair_approval_changed');
     if(endpoint_shell_installed($pdo)&&tenant_device_has_native_job($pdo,$aid,$job))throw new RuntimeException('continuation_repair_native_binding');
-    return ['attempt'=>$attempt,'execution'=>$r,'approval'=>$a];
+    $proof=['attempt'=>$attempt,'execution'=>$r,'approval'=>$a];
+    if ($delivery!==null) $proof['delivery_action']=(int)$delivery;
+    if(in_array($attempt['rollback_state']??null,['pending','dispatched'],true))throw new RuntimeException('continuation_unsettled_probe');
+    if(!empty($attempt['rollback_job_id'])){
+        $undo=$execution((int)$attempt['rollback_job_id']);
+        if(!$undo || $undo['owner_kind']!=='rollback' || (int)$undo['subject_id']!==(int)$attempt['run_id'] || (int)$undo['native']!==0
+            || (int)$undo['agent_id']!==$aid || (int)$undo['client_id']!==(int)$item['client_id'] || $undo['customer_id']!==$w['customer_id']
+            || !hash_equals($undo['script_sha256'],$undo['payload_sha256'])
+            || (endpoint_shell_installed($pdo) && tenant_device_has_native_job($pdo,$aid,(int)$undo['job_id'])))throw new RuntimeException('continuation_unsettled_probe');
+        if ($undo['delivered_at']===null) {
+            if ($undo['refused_at']===null || $undo['status']!=='expired' || $undo['picked_at']!==null || $undo['finished_at']===null
+                || $undo['finished_at']>$now || $undo['expires_at']>$now || $undo['exit_code']!==null || (int)$undo['output_length']!==0)
+                throw new RuntimeException('continuation_unsettled_probe');
+            unset($undo['result_sha256']);
+        } elseif (!westy_continuation_delivered($pdo,$undo)) throw new RuntimeException('continuation_unsettled_probe');
+        $proof['rollback']=$undo;
+    }
+    return $proof;
 }
 
 /** Only the accepted, activated current assignee grant can select a nonempty attempt key. */
@@ -179,7 +211,7 @@ function westy_repair_successor_context(PDO $pdo,int $sid): ?array
         ||$old['customer_id']!==$w['customer_id']||(int)$old['agent_id']!==(int)$w['agent_id']
         ||(int)$old['alert_id']!==(int)$w['alert_id']||(int)$old['ticket_id']!==(int)$w['ticket_id'])
         throw new RuntimeException('continuation_repair_history_changed');
-    $proof=westy_repair_unsent_proof($pdo,$old,$item);
+    $proof=westy_repair_predecessor_proof($pdo,$old,$item);
     if(!hash_equals(westy_reset_hash($history['repair']),westy_reset_hash($proof)))throw new RuntimeException('continuation_repair_history_changed');
     return ['attempt_key'=>$intent['continuation_key'],'predecessor_run_id'=>(int)$proof['attempt']['run_id'],
         'automation_id'=>(int)$proof['attempt']['automation_id'],'workflow_id'=>$w['id'],'session_id'=>$sid];

@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import { copyPageHelp } from './help_browser_fixture.mjs';
+import { copyWorkQueuePage } from './work_queue_browser_fixture.mjs';
 const require=createRequire(import.meta.url);
 const portal=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const root=await mkdtemp(path.join(os.tmpdir(),'mp-westy-queue-browser-'));
@@ -143,9 +144,10 @@ try {
  const queue=await readFile(path.join(portal,'lib','westy_alert_queue.php'),'utf8');
  await writeFile(path.join(root,'lib','queue-readers.php'),'<?php\n'+['westy_queue_get','westy_queue_assert_owner','westy_queue_snapshot','westy_queue_open_for','westy_queue_session_blocker','westy_intake_block'].map(n=>sourceFunction(queue,n)).join('\n'));
  for(const name of ['render','auth','ai','tenancy','realtime','patch','job_dispatch','westy_failure','westy_diag','westy_workflow','westy_alert_queue','westy_diag_driver']) await writeFile(path.join(root,'lib',name+'.php'),"<?php require_once __DIR__.'/fixture.php';");
- for(const name of ['alert_ignore','work_queue','activity_events','operator_language','freshness','suite_preferences','westy_queue_policy','westy_intake_notice','westy_stop',
+ await copyWorkQueuePage(portal, root);
+ for(const name of ['westy_queue_policy','script_runs','repair_execution','repair_settlement',
    'westy_case_log','westy_workflow_learning','westy_workflow_policy','endpoint_shell_policy','script_catalog','repair_recipes']) await copyFile(path.join(portal,'lib',name+'.php'),path.join(root,'lib',name+'.php'));
- for(const name of ['work_queue','westy_queue','westy_diag']) await copyFile(path.join(portal,'public',name+'.php'),path.join(root,'public',name+'.php'));
+ for(const name of ['westy_queue','westy_diag']) await copyFile(path.join(portal,'public',name+'.php'),path.join(root,'public',name+'.php'));
  await copyFile(path.join(portal,'public','api','assistant_queue.php'),path.join(root,'public','api','assistant_queue.php'));
  await copyFile(path.join(portal,'public','api','assistant_diag.php'),path.join(root,'public','api','assistant_diag.php'));
  await cp(path.join(portal,'public','assets'),path.join(root,'public','assets'),{recursive:true});

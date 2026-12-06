@@ -66,6 +66,70 @@ function queue_start_one(): array {
 function queue_finish_job(int $job): void { db()->prepare("UPDATE jobs SET status='done',exit_code=0,finished_at=UTC_TIMESTAMP(),output='Synthetic successful result' WHERE id=?")->execute([$job]); }
 if(defined('WESTY_POLICY_TEST_BOOTSTRAP'))return;
 
+// Inject at the same device read the active driver performs, after it has acquired the session lock.
+$faultPdo=new class($dsn.';dbname='.$schema,$config['db']['user'],$config['db']['pass'],$options) extends PDO {
+    public ?Throwable $fault=null;
+    public int $hits=0;
+    public function prepare(string $query,array $options=[]):PDOStatement|false {
+        if($this->fault!==null && str_contains($query,'SELECT id,client_id FROM agents WHERE id=? AND tenant_id=? FOR UPDATE')){
+            ++$this->hits;throw $this->fault;
+        }
+        return parent::prepare($query,$options);
+    }
+};
+foreach(['recovery','exhaustion','refusal','contention'] as $case){
+    queue_reset();$q=queue_start_one();$i=queue_item($q);
+    $audit=$p->prepare("SELECT detail FROM audit_log WHERE tenant_id=1 AND agent_id=? AND action='westy_queue_tick_error' AND detail LIKE ? ORDER BY id");
+    $errors=static function()use($audit,$i):array{$audit->execute([$i['agent_id'],'item='.$i['id'].' %']);return $audit->fetchAll(PDO::FETCH_COLUMN);};
+    $age=$p->prepare("UPDATE audit_log SET created_at=TIMESTAMPADD(SECOND,?,UTC_TIMESTAMP()) WHERE tenant_id=1 AND action='westy_queue_tick_error' AND detail LIKE ?");
+    $faultPdo->hits=0;
+    $faultPdo->fault=match($case){'refusal'=>new WestyQueueRefused('permission_changed'),
+        'contention'=>new PDOException('synthetic deadlock',40001),default=>new RuntimeException('private diagnostic text')};
+    if($case==='contention'){
+        $caught=false;try{westy_queue_tick_scoped($faultPdo);}catch(PDOException $e){$caught=$e===$faultPdo->fault;}
+        check($caught && !$errors() && queue_item($q)['status']==='active','retryable database error propagates without spending a retry');
+        continue;
+    }
+    westy_queue_tick_scoped($faultPdo);
+    if($case==='refusal'){
+        check(queue_item($q)['status']==='draining' && queue_item($q)['reason']==='permission_changed' && count($errors())===1,'refusal drains immediately');
+        continue;
+    }
+    check(queue_item($q)['status']==='active' && $errors()===['item='.$i['id'].' class=RuntimeException'],'first error only records its class');
+    westy_queue_tick_scoped($faultPdo);
+    check($faultPdo->hits===1,'first retry waits sixty seconds');
+    $age->execute([-61,'item='.$i['id'].' %']);
+    if($case==='recovery'){
+        $faultPdo->fault=null;$remote='resolved';
+        $p->prepare("UPDATE westy_alert_workflows SET remote_state='resolved',pending_payload=NULL WHERE tenant_id=1 AND session_id=?")->execute([$i['session_id']]);
+        westy_queue_tick_scoped($faultPdo);
+        check(queue_item($q)['status']==='verified' && count($errors())===1,'recovered case finishes after one failure');
+    }else{
+        westy_queue_tick_scoped($faultPdo);
+        $age->execute([-65,'item='.$i['id'].' %']);westy_queue_tick_scoped($faultPdo);
+        check($faultPdo->hits===2 && queue_item($q)['status']==='active','second retry waits four minutes');
+        $age->execute([-241,'item='.$i['id'].' %']);westy_queue_tick_scoped($faultPdo);$faultPdo->fault=null;
+        for($n=0;$n<4 && queue_item($q)['status']==='draining';$n++)westy_queue_tick($p);
+        check(queue_item($q)['status']==='needs_human' && count($errors())===3,'three transient errors drain to a human once');
+    }
+}
+
+foreach(['script_signal'=>'script#12','baseline:mem'=>'mem'] as $rule=>$metric){
+    queue_reset();
+    $p->prepare("UPDATE alerts SET rule_key=?,metric_key=?,instance='' WHERE id=100")->execute([$rule,$metric]);
+    $row=queue_item(queue_start_one());
+    check($row['status']==='active' && $row['session_id']!==null,$rule.' starts without alert_changed');
+    $p->beginTransaction();
+    try{
+        $p->exec("INSERT INTO policies VALUES(12,1,'{\"thresholds\":{\"cpu\":{\"critical\":5}}}')");
+        $p->exec("INSERT INTO policy_assignments VALUES(12,1,12,'device',3,100,1)");
+        $ctx=westy_queue_context($p,$row);
+        check($row['rule_sha256']===westy_queue_rule_hash($ctx),'threshold changes do not change '.$row['rule_key']);
+        $ctx['alert']['instance']='changed';
+        check($row['rule_sha256']!==westy_queue_rule_hash($ctx),'identity binds instance for '.$row['rule_key']);
+    }finally{$p->rollBack();}
+}
+
 queue_reset();
 $retireSid=westy_diag_session_create($p,1,1,3,'Synthetic exhausted claim','auto');
 westy_workflow_attach($p,$retireSid,westy_workflow_alert($p,100));
@@ -735,6 +799,72 @@ $intentRows=static function(array $intent)use($p):array{
 $server=[];$continuationLock=diag_lock($p,'queue');check($continuationLock!==null,'handback suite holds the actual queue mutex');
 $p->exec('ALTER TABLE users ADD COLUMN suite_subject VARCHAR(64) NULL');
 try{
+    foreach(['finished','settled','native_pruned'] as $ending){
+        $w=$makeContinuation($ending==='native_pruned');$receiver=$makeReceiver($w,$server);$sid=(int)$w['session_id'];
+        $p->prepare("UPDATE repair_executions SET delivered_at=UTC_TIMESTAMP()-INTERVAL 2 DAY,refused_at=NULL,expires_at=UTC_TIMESTAMP()-INTERVAL 1 DAY
+            WHERE tenant_id=1 AND session_id=?")->execute([$sid]);
+        $p->prepare("UPDATE jobs j JOIN repair_executions r ON r.job_id=j.id SET j.status='done',j.exit_code=0,
+            j.picked_at=r.delivered_at,j.finished_at=UTC_TIMESTAMP()-INTERVAL 1 DAY WHERE r.tenant_id=1 AND r.session_id=?")->execute([$sid]);
+        $p->prepare("UPDATE westy_alert_queue_items SET reason=? WHERE tenant_id=1 AND session_id=?")->execute([$ending==='finished'?'time_limit':'execution_unknown',$sid]);
+        if($ending==='native_pruned'){
+            $p->prepare("UPDATE endpoint_shell_actions SET state='completed',claimed_at=UTC_TIMESTAMP()-INTERVAL 2 DAY,
+                started_at=UTC_TIMESTAMP()-INTERVAL 2 DAY,terminal_dispatched_at=UTC_TIMESTAMP()-INTERVAL 2 DAY,
+                finished_at=UTC_TIMESTAMP()-INTERVAL 1 DAY,result_json=NULL,result_hash=? WHERE tenant_id=1 AND staff_session_id=?")
+                ->execute([hash('sha256','synthetic completed result'),$sid]);
+        }
+        if($ending==='settled'){
+            $p->prepare("UPDATE jobs j JOIN repair_executions r ON r.job_id=j.id AND r.agent_id=j.agent_id
+                SET j.status='expired',j.exit_code=NULL WHERE r.tenant_id=1 AND r.session_id=?")->execute([$sid]);
+            check(westy_continuation_step($p,$w['id'],$receiver)['state']==='ineligible' && $server['resume_calls']===0,'unsettled probe prevents grant consumption');
+            $p->exec('CREATE TABLE IF NOT EXISTS agent_metrics_latest(agent_id INT PRIMARY KEY,uptime_secs BIGINT,sampled_at DATETIME)');
+            $p->exec('REPLACE INTO agent_metrics_latest(agent_id,uptime_secs,sampled_at) VALUES(3,60,UTC_TIMESTAMP())');
+            require_once $root.'/lib/repair_settlement.php';
+            check(repair_settlement_tick($p)['settled']===3,'all three prior delivered probes have settlement receipts');
+        }
+        $before=$oldRows($w);$grant=$server['grant'];$server['grant']=null;
+        check(westy_continuation_step($p,$w['id'],$receiver)['state']==='ineligible' && $server['resume_calls']===0,'no grant cannot start a new case');
+        $server['grant']=$grant;$continued=westy_continuation_step($p,$w['id'],$receiver);
+        check($continued['state']==='active' && $continued['session_id']!==$sid && westy_queue_is_automatic($p,$continued['queue_id'])
+            && $oldRows($w)===$before && str_contains(json_decode($server['original_body'],true)['summary'],'finished or were settled'),
+            $ending.' probes start a fresh granted session and preserve all old bytes');
+    }
+    $w=$makeContinuation();$receiver=$makeReceiver($w,$server);$before=$oldRows($w);
+    mp_active_tenant_write($p,1,static function()use($p,$w):void{
+        foreach([51,52] as $priorSession)westy_continuation_record($p,$w['id'],westy_workflow_uuid(),'activated',['session_id'=>$priorSession],1,3);
+    });
+    require_once $root.'/lib/westy_automatic_retry.php';
+    $item=westy_queue_item_for_session($p,(int)$w['session_id']);
+    check(westy_retry_attempts($p,$w['id'])===0,'existing activations never charge the system retry budget');
+    $grant=$server['grant'];$server['grant']=null;
+    check(westy_continuation_step($p,$w['id'],$receiver)===['state'=>'ineligible'],'no automatic retry on a manually started case without a grant');
+    $p->prepare("INSERT INTO westy_automatic_queue_origins(tenant_id,queue_id,policy_revision,created_at) VALUES(1,?,?,UTC_TIMESTAMP())")->execute([$item['queue_id'],westy_policy_read($p)['revision']]);
+    $p->prepare("UPDATE westy_alert_workflows SET remote_state='human_owned' WHERE tenant_id=1 AND id=?")->execute([$w['id']]);
+    check(westy_continuation_step($p,$w['id'],$receiver)===['state'=>'ineligible'],'a ticket already taken by a person is never marked for automatic retry');
+    $p->prepare("UPDATE westy_alert_workflows SET remote_state='needs_human' WHERE tenant_id=1 AND id=?")->execute([$w['id']]);
+    $finished=westy_workflow_utc($item['finished_at']);
+    check(westy_retry_eligible($p,$w,$item,$finished,$retryAt)==='waiting' && $retryAt===$finished+360*60
+        && westy_retry_eligible($p,$w,$item,$retryAt)===null,'the eligibility calculation ends the first wait at its deadline');
+    $grantless=static function()use($p,$w,$receiver,&$server):void{
+        check(westy_continuation_step($p,$w['id'],$receiver)===['state'=>'ineligible'] && $server['resume_calls']===0
+            && westy_continuation_records($p,$w['id'],'intent')===[],'a grantless poll creates no intent and sends no resume');
+        $snapshot=westy_workflow_snapshot($p,(int)$w['session_id']);
+        $audit=$p->prepare("SELECT 1 FROM audit_log WHERE tenant_id=? AND agent_id=? AND action='westy_retry_held' AND detail LIKE ?");
+        $audit->execute([tenant_require(),$w['agent_id'],'workflow='.$w['id'].' %']);
+        check($snapshot===westy_workflow_public($w) && $audit->fetchColumn()===false,
+            'a grantless poll publishes no retry notice or audit event');
+    };
+    $grantless();
+    $setFinished=$p->prepare('UPDATE westy_alert_queue_items SET finished_at=? WHERE tenant_id=? AND id=?');
+    $setFinished->execute([gmdate('Y-m-d H:i:s',time()-7*3600),1,$item['id']]);
+    try { $grantless(); } finally { $setFinished->execute([$item['finished_at'],1,$item['id']]); }
+    mp_active_tenant_write($p,1,static function()use($p,$w):void{
+        foreach([53,54] as $priorSession)westy_continuation_record($p,$w['id'],westy_workflow_uuid(),'activated',['session_id'=>$priorSession,'retry_source'=>'system'],1,3);
+    });
+    check(westy_retry_eligible($p,$w,$item,$finished)==='limit_reached','only explicitly system-tagged activations exhaust the dormant cap');
+    $grantless();
+    $server['grant']=$grant;
+    check(westy_continuation_step($p,$w['id'],$receiver)['state']==='active' && $server['resume_calls']===1 && $oldRows($w)===$before,
+        'a real assignee hand-back resumes promptly even after the automatic retry limit');
     foreach(['missing','deny','live_lease','stop','live_native','expired_native'] as $gate){
         $p->exec('DELETE FROM endpoint_shell_preferences');
         $p->exec("UPDATE users SET suite_subject='continuation-staff' WHERE id=1");
@@ -1663,7 +1793,7 @@ PHP
         $cronOut=stream_get_contents($pipes[1]);$cronError=stream_get_contents($pipes[2]);fclose($pipes[1]);fclose($pipes[2]);$cronExit=proc_close($process);
     }finally{diag_unlock($p,$cronQueueLock);}
     if (defined('WESTY_CASE_LOG_FAILURE_TEST')) {
-        $summary = "Westy workflow: tenants=2 failed=0 start_failed=0 held=0 intake_refused=0 intake_blocked=0\n";
+        $summary = "Westy workflow: settled=0 settle_held=0 settle_unattributed=0 settle_errors=0 tenants=2 failed=0 start_failed=0 held=0 intake_refused=0 intake_blocked=0\n";
         $logLines = '/\A(?:\[milepost\] case_log_(?:step|sync|seal|gap_receipt|schema|rollback|deliver|tick|hook|cron)_unavailable\r?\n)+\z/';
         check($cronExit === 0 && $cronOut === $summary && preg_match($logLines, $cronError) === 1,
             'actual cron completes the same work during the injected log outage: '.$cronOut.$cronError);

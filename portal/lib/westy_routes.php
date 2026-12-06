@@ -13,6 +13,9 @@ const WESTY_ALERT_ROUTES = [
     ['key' => 'agent_update_stalled', 'mode' => 'diagnose_only'],
     ['key' => 'win_patch_install_failed', 'mode' => 'diagnose_only'],
     ['pattern' => '/^eventlog_error_count:[A-Za-z0-9 ._-]{1,64}$/D', 'mode' => 'diagnose_only'],
+    ['key' => 'baseline:cpu', 'mode' => 'diagnose_only'],
+    ['key' => 'baseline:mem', 'mode' => 'diagnose_only'],
+    ['key' => 'script_signal', 'mode' => 'diagnose_only'],
 ];
 
 const WESTY_DIAGNOSE_ONLY_INSTRUCTION = 'This case is for diagnosis only. Run the reviewed checks, report what you find, change nothing, and hand the case to a person.';
