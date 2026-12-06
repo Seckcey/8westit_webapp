@@ -141,7 +141,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "standard",
         "item_status": "needs_human", "item_reason": "needs_human", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "needs_human", "qa_state": null,
         "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"standard","action":"handoff","ending":"needs_human"}
     },
@@ -153,7 +153,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "standard",
         "item_status": "needs_human", "item_reason": "needs_human", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "needs_human", "qa_state": null,
         "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"standard","action":"handoff","ending":"needs_human"}
     },
@@ -165,7 +165,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "standard",
         "item_status": "needs_human", "item_reason": "needs_human", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "needs_human", "qa_state": null,
         "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"standard","action":"handoff","ending":"needs_human"}
     },
@@ -177,7 +177,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "diagnose_only",
         "item_status": "needs_human", "item_reason": "needs_human", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "needs_human", "qa_state": null,
         "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"diagnose_only","action":"diagnose_only","ending":"needs_human"}
     },
@@ -189,7 +189,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "diagnose_only",
         "item_status": "needs_human", "item_reason": "needs_human", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "needs_human", "qa_state": null,
         "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"diagnose_only","action":"diagnose_only","ending":"needs_human"}
     },
@@ -201,7 +201,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "diagnose_only",
         "item_status": "needs_human", "item_reason": "needs_human", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "needs_human", "qa_state": null,
         "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"diagnose_only","action":"diagnose_only","ending":"needs_human"}
     },
@@ -213,7 +213,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "diagnose_only",
         "item_status": "needs_human", "item_reason": "needs_human", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "needs_human", "qa_state": null,
         "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"diagnose_only","action":"diagnose_only","ending":"needs_human"}
     },
@@ -225,7 +225,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "diagnose_only",
         "item_status": "needs_human", "item_reason": "needs_human", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "needs_human", "qa_state": null,
         "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"diagnose_only","action":"diagnose_only","ending":"needs_human"}
     },
@@ -237,7 +237,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "diagnose_only",
         "item_status": "needs_human", "item_reason": "needs_human", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "needs_human", "qa_state": null,
         "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"diagnose_only","action":"diagnose_only","ending":"needs_human"}
     },
@@ -249,7 +249,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "diagnose_only",
         "item_status": "needs_human", "item_reason": "needs_human", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "needs_human", "qa_state": null,
         "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"diagnose_only","action":"diagnose_only","ending":"needs_human"}
     },
@@ -261,7 +261,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "diagnose_only",
         "item_status": "needs_human", "item_reason": "needs_human", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "needs_human", "qa_state": null,
         "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"diagnose_only","action":"diagnose_only","ending":"needs_human"}
     },
@@ -273,7 +273,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "diagnose_only",
         "item_status": "needs_human", "item_reason": "needs_human", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "needs_human", "qa_state": null,
         "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"diagnose_only","action":"diagnose_only","ending":"needs_human"}
     },
@@ -285,7 +285,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "diagnose_only",
         "item_status": "needs_human", "item_reason": "needs_human", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "needs_human", "qa_state": null,
         "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"diagnose_only","action":"diagnose_only","ending":"needs_human"}
     },
@@ -297,7 +297,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "diagnose_only",
         "item_status": "needs_human", "item_reason": "needs_human", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "needs_human", "qa_state": null,
         "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"diagnose_only","action":"diagnose_only","ending":"needs_human"}
     },
@@ -309,7 +309,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "diagnose_only",
         "item_status": "needs_human", "item_reason": "needs_human", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "needs_human", "qa_state": null,
         "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"diagnose_only","action":"diagnose_only","ending":"needs_human"}
     },
@@ -333,7 +333,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "linux", "device_class": "unknown", "win_major": null, "route": "standard",
         "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
         "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"standard","action":"defer:unsupported_device","ending":"deferred"}
     },
@@ -345,7 +345,7 @@
         "alert_end": "open", "open_minutes": 2401, "opened_day": 1, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "standard",
         "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
         "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"standard","action":"defer:alert_too_old","ending":"deferred"}
     },
@@ -357,7 +357,7 @@
         "alert_end": "open", "open_minutes": 2400, "opened_day": 1, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "diagnose_only",
         "item_status": "needs_human", "item_reason": "needs_human", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "needs_human", "qa_state": null,
         "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"diagnose_only","action":"diagnose_only","ending":"needs_human"}
     },
@@ -369,7 +369,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
         "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
         "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
     },
@@ -381,7 +381,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
         "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
         "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
     },
@@ -393,7 +393,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
         "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
         "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
     },
@@ -405,7 +405,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
         "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
         "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
     },
@@ -417,7 +417,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
         "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
         "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
     },
@@ -429,7 +429,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
         "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
         "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
     },
@@ -441,7 +441,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
         "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
         "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
     },
@@ -453,7 +453,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
         "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
         "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
     },
@@ -465,7 +465,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
         "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
         "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
     },
@@ -477,7 +477,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
         "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
         "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
     },
@@ -489,7 +489,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
         "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
         "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
     },
@@ -501,7 +501,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
         "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
         "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
     },
@@ -513,7 +513,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
         "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
         "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
     },
@@ -525,7 +525,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
         "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
         "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
     },
@@ -537,7 +537,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
         "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
         "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
     },
@@ -549,7 +549,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
         "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
         "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
     },
@@ -561,7 +561,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
         "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
         "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
     },
@@ -573,7 +573,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
         "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
         "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
     },
@@ -585,7 +585,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
         "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
         "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
     },
@@ -597,7 +597,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
         "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
         "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
     },
@@ -609,7 +609,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
         "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
         "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
     },
@@ -621,7 +621,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
         "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
         "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
     },
@@ -633,7 +633,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
         "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
         "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
     },
@@ -645,7 +645,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
         "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
         "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
     },
@@ -657,7 +657,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
         "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
         "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
     },
@@ -669,7 +669,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
         "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
         "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
     },
@@ -681,7 +681,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
         "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
         "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
     },
@@ -693,7 +693,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
         "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
         "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
     },
@@ -705,7 +705,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
         "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
         "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
     },
@@ -717,7 +717,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
         "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
         "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
     },
@@ -729,7 +729,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
         "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
         "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
     },
@@ -741,7 +741,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
         "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
         "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
     },
@@ -753,7 +753,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
         "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
         "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
     },
@@ -765,7 +765,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
         "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
         "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
     },
@@ -777,7 +777,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
         "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
         "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
     },
@@ -789,7 +789,7 @@
         "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
         "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
         "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
-        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
     }

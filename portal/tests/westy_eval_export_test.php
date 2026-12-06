@@ -22,7 +22,9 @@ try {
     ex_check($rotated[0]['case']!==$a[0]['case'] && $rotated[0]['device']!==$a[0]['device'],'key rotation');
     ex_check($a[0]['cause_code']==='other' && $a[0]['item_reason']==='other' && $a[0]['repair_reason']==='other'
         && $a[0]['queue_origin']==='staff' && $b[0]['queue_origin']==='automatic' && $b[0]['cause_code']===null,'per-alias ownership and latest matching rows');
-    ex_check($a[0]['prestate']===['total_cpu_pct'=>91] && $a[0]['prestate_dropped']===2 && $a[0]['verify_outcome']==='not_healed','scrubbed repair measurements');
+    ex_check($a[0]['prestate'] instanceof stdClass && get_object_vars($a[0]['prestate'])===['total_cpu_pct'=>91]
+        && $a[0]['prestate_dropped']===2 && $a[0]['verify_outcome']==='not_healed','scrubbed repair measurements');
+    ex_check(json_encode($b[0]['prestate'])==='{}','empty prestate is a JSON object');
     ex_check($a[0]['sessions']===1 && $a[0]['probes']===1 && $a[0]['probes_unknown']===1 && $a[0]['settled']===1 && $a[0]['tick_errors']===1,'scoped execution and audit counts');
     ex_check($a[0]['retries_system']===1 && $b[0]['retries_system']===0,'only the bound system activation counts as a retry');
     foreach ([...$a,...$b,...$rotated] as $r) ex_check(!str_contains(json_encode($r),'SENSITIVE') && westy_eval_validate_line(json_encode($r))===null,'canonical scrubbed output');
@@ -32,5 +34,15 @@ try {
     $pdo->exec("UPDATE westy_case_log_entries SET cause_code='svc_running:Spooler' WHERE tenant_id=1");
     $normalized=tenant_scope(1,static fn()=>westy_eval_export_tenant($pdo,1,90,$now,'first'));
     ex_check($normalized[0]['cause_code']==='service_stopped','a stored recipe rule becomes its public cause code');
+    $append=$pdo->prepare('INSERT INTO westy_case_log_entries SELECT tenant_id,case_id,?,? FROM westy_case_log_entries WHERE tenant_id=? AND seq=?');
+    $append->execute([2,'cpu',1,1]);
+    $append->execute([3,'unknown',1,1]);
+    $append->execute([4,'escalation:not_verified',1,1]);
+    $append->execute([5,'svc_running:Spooler',2,2]);
+    $escalated=tenant_scope(1,static fn()=>westy_eval_export_tenant($pdo,1,90,$now,'first'));
+    ex_check($escalated[0]['cause_code']==='cpu_helper_runaway','latest substantive cause survives an unknown, an escalation and a newer foreign entry');
+    $pdo->exec("UPDATE westy_case_log_entries SET cause_code='unknown' WHERE tenant_id=1 AND seq IN (1,2)");
+    $unknown=tenant_scope(1,static fn()=>westy_eval_export_tenant($pdo,1,90,$now,'first'));
+    ex_check($unknown[0]['cause_code']==='other','a case with only unknown or escalation entries retains the other category');
 } finally {westy_eval_read_only_end($pdo);}
 echo "Scrubbed two-tenant export passed\n";

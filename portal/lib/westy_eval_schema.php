@@ -64,7 +64,9 @@ function westy_eval_validate(array $record): ?string
     foreach ($schema as $field=>$spec) {
         if (!array_key_exists($field,$record)) return $field;
         if ($field === 'prestate') {
-            if (!is_array($record[$field]) || westy_eval_prestate($record['recipe_key'] ?? '', $record[$field])['prestate_dropped'] !== 0) return $field;
+            $prestate=$record[$field];
+            if ($prestate instanceof stdClass) $prestate=get_object_vars($prestate);
+            if (!is_array($prestate) || westy_eval_prestate($record['recipe_key'] ?? '', $prestate)['prestate_dropped'] !== 0) return $field;
         } elseif (!westy_eval_value_valid($record[$field],$spec)) return $field;
     }
     return null;
@@ -73,9 +75,10 @@ function westy_eval_validate(array $record): ?string
 function westy_eval_validate_line(string $line): ?string
 {
     if (strlen($line)>8192) return 'length';
-    try { $r=json_decode($line,true,16,JSON_THROW_ON_ERROR); } catch (JsonException) { return 'json'; }
-    if (!is_array($r) || array_is_list($r) || json_encode($r) !== $line) return 'json';
-    return westy_eval_validate($r);
+    try { $r=json_decode($line,false,16,JSON_THROW_ON_ERROR); } catch (JsonException) { return 'json'; }
+    if (!$r instanceof stdClass || json_encode($r) !== $line) return 'json';
+    if (!(($r->prestate ?? null) instanceof stdClass)) return 'prestate';
+    return westy_eval_validate(get_object_vars($r));
 }
 
 function westy_eval_id(string $key, int $tenantId, string $kind, int|string $id): string
@@ -170,5 +173,5 @@ function westy_eval_prestate(string $catalogKey, array $parsed): array
     foreach ($parsed as $name=>$value) {
         if (isset($fields[$name]) && westy_eval_value_valid($value,$fields[$name])) $kept[$name]=$value;
     }
-    return ['prestate'=>$kept,'prestate_dropped'=>count($parsed)-count($kept)];
+    return ['prestate'=>(object)$kept,'prestate_dropped'=>count($parsed)-count($kept)];
 }

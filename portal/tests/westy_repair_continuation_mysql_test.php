@@ -112,6 +112,16 @@ if ($systemFixture) {
         return $reply;
     };
     $GLOBALS['continuation_receiver'] = $receiver;
+    $seedTakeback = static function (string $grant, int $session, int $version) use ($p,$w,$oldItem): void {
+        $req=westy_takeback_request($w,$version,$grant,1);
+        $body=json_encode($req, JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
+        mp_active_tenant_write($p,1,static fn()=>westy_continuation_record($p,$w['id'],$grant,'takeback',[
+            'grant_key'=>$grant,'attempt'=>1,'session_id'=>$session,'item_id'=>(int)$oldItem['id'],'expected_version'=>$version,
+            'body'=>$body,'request_sha256'=>hash('sha256',$body),'created_at'=>$req['occurred_at'],
+        ]));
+    };
+    // Exercise the actual cooldown with a locally bound grant.
+    $seedTakeback($server['grant'],$oldSid,$server['version']);
 }
 if(!westy_repair_prestate_columns($p))mp_test_execute_sql_file($p,mp_test_migration('2026-11-21_recipe_prestate.sql'));
 $originalRows=static fn():array=>[
@@ -246,6 +256,7 @@ try{
                 AND detail LIKE ?) OR (action='westy_takeback' AND detail LIKE ?))")->execute(['v1|'.$w['id'].'|%|takeback|%','workflow='.$w['id'].' %']);
             $attemptBodies=[];
         };
+        $clearExchange();
         foreach (['ticket_touched','limit_reached','binding_changed','too_soon','version_conflict','not_needs_human','unavailable','handoff_http_422'] as $answer) {
             westy_takeback_step($p,$w,$free,$exchange,$now);
             $req=westy_continuation_json($attemptBodies[0]);
@@ -266,13 +277,28 @@ try{
                 $next=westy_continuation_json($attemptBodies[1]);
                 check($next['expected_version']===$newVersion['version'] && $next['grant_key']!==$req['grant_key'],'fresh status after '.$answer);
             } else {
+                $waitingBefore=westy_takeback_counts()['waiting'];
                 westy_takeback_step($p,$w,$free,$exchange,$at+21599);
-                check(count($attemptBodies)===1,'uncertain outcome waits six hours');
+                check(count($attemptBodies)===1 && westy_takeback_counts()['waiting']===$waitingBefore+1,'uncertain outcome counts the wait before the six-hour resend');
                 westy_takeback_step($p,$w,$free,$exchange,$at+21600);
                 check($attemptBodies===[$attemptBodies[0],$attemptBodies[0]],'same bytes after '.$answer);
             }
             $clearExchange();
         }
+        $answer='unavailable';
+        westy_takeback_step($p,$w,$free,$exchange,$now);
+        $oldRequest=westy_continuation_json($attemptBodies[0]);
+        $at=westy_takeback_state($p,$w)['last_send_at'];
+        $newVersion=array_replace($free,['version'=>$free['version']+1]);
+        westy_takeback_step($p,$w,$newVersion,$exchange,$at+21599);
+        check(count($attemptBodies)===1,'a version change preserves the uncertain-send wait');
+        westy_takeback_step($p,$w,$newVersion,$exchange,$at+21600);
+        $freshRequest=westy_continuation_json($attemptBodies[1]);
+        check(count($attemptBodies)===2 && $freshRequest['expected_version']===$newVersion['version']
+            && $freshRequest['grant_key']!==$oldRequest['grant_key'] && $freshRequest['attempt']===$oldRequest['attempt']
+            && westy_continuation_record($p,$w['id'],$oldRequest['grant_key'],'takeback')['body']===$attemptBodies[0],
+            'a due resend with stale bytes spends its one send on a fresh key and version and preserves the old request');
+        $clearExchange();
         $GLOBALS['CONFIG']['westy_queue']['retry']['takeback_enabled']=false;
         westy_takeback_step($p,$w,$free,$exchange);
         unset($GLOBALS['CONFIG']['westy_queue']['retry']);
@@ -289,16 +315,16 @@ try{
             try { westy_continuation_prepare($p,$w['id'],$status); } catch (RuntimeException $e) { $error=$e->getMessage(); }
             check($error === $reason, 'prepare refuses '.$reason);
         };
-        $seedTakeback = static function (string $grant, int $session, int $version) use ($p,$w,$oldItem): void {
-            $req=westy_takeback_request($w,$version,$grant,1);
-            $body=json_encode($req, JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
-            mp_active_tenant_write($p,1,static fn()=>westy_continuation_record($p,$w['id'],$grant,'takeback',[
-                'grant_key'=>$grant,'attempt'=>1,'session_id'=>$session,'item_id'=>(int)$oldItem['id'],'expected_version'=>$version,
-                'body'=>$body,'request_sha256'=>hash('sha256',$body),'created_at'=>$req['occurred_at'],
-            ]));
-        };
         $status=westy_continuation_status($w,$receiver);
         $expectRefusal($status,'continuation_not_granted');
+        $unbound=false;
+        try {westy_continuation_step($p,$w['id'],$receiver,true);} catch (WestyTakebackUnbound $e) {$unbound=true;}
+        check($unbound && $server['resume_calls']===0 && !westy_continuation_records($p,$w['id'],'intent'),
+            'the worker surfaces an unbound system grant without preparing or sending a resume');
+        $GLOBALS['CONFIG']['westy_queue']['retry']=['takeback_enabled'=>false];
+        check(westy_continuation_step($p,$w['id'],$receiver,true)===['state'=>'held','reason'=>'takeback_disabled'],
+            'the paused worker holds a pending system grant quietly');
+        unset($GLOBALS['CONFIG']['westy_queue']['retry']);
         foreach ([[$oldSid+1,$server['version']],[$oldSid,$server['version']+1]] as [$sid,$version]) {
             $status['pending_grant']['grant_key']=westy_workflow_uuid();
             $seedTakeback($status['pending_grant']['grant_key'],$sid,$version);
@@ -309,17 +335,61 @@ try{
         $downgraded=$status; unset($downgraded['pending_grant']['issuer']);
         $expectRefusal($downgraded,'continuation_not_granted');
         $GLOBALS['CONFIG']['westy_queue']['retry']['takeback_enabled']=false;
-        $expectRefusal($status,'continuation_not_granted');
+        $expectRefusal($status,'takeback_disabled');
         $GLOBALS['CONFIG']['westy_queue']['retry']=['max_attempts'=>0];
         $expectRefusal($status,'continuation_retry_limit');
         unset($GLOBALS['CONFIG']['westy_queue']['retry']);
+        $grantedBefore=westy_takeback_counts()['granted'];
+        $changeRule=$p->prepare('UPDATE alerts SET rule_key=? WHERE id=? AND agent_id=?');
+        $changeRule->execute(['cpu',$w['alert_id'],$w['agent_id']]);
+        try {$expectRefusal($status,'continuation_binding_changed');}
+        finally {$changeRule->execute([$oldItem['rule_key'],$w['alert_id'],$w['agent_id']]);}
+        check(westy_takeback_counts()['granted']===$grantedBefore && westy_takeback_state($p,$w)['granted']===0,
+            'a rolled-back preparation does not count a recovered grant');
         $intent=westy_continuation_prepare($p,$w['id'],$status);
+        $sameIntent=westy_continuation_prepare($p,$w['id'],$status);
+        check($sameIntent['continuation_key']===$intent['continuation_key'] && westy_takeback_counts()['granted']===$grantedBefore+1,
+            'a lost reply recovered from repeated status counts exactly once');
+        foreach (['version','issuer'] as $changed) {
+            $changedGrant=static function(string $body) use ($receiver,$changed):array {
+                check(westy_continuation_json($body)['action']==='status','a changed grant cannot send a resume');
+                $reply=$receiver($body);
+                if ($changed==='issuer') unset($reply['pending_grant']['issuer']);
+                else $reply['pending_grant']['expected_version']=++$reply['version'];
+                return $reply;
+            };
+            $unbound=false;
+            try {westy_continuation_step($p,$w['id'],$changedGrant,true);} catch (WestyTakebackUnbound) {$unbound=true;}
+            check($unbound && westy_continuation_record($p,$w['id'],$intent['continuation_key'],'stopped')===null,
+                'a prepared grant with changed '.$changed.' reaches the operator without stopping the original intent');
+        }
         $noGrant=static function(string $body) use ($receiver):array {
             check(westy_continuation_json($body)['action']==='status','no second take-back when a session already has an intent');
             return array_replace($receiver($body),['pending_grant'=>null]);
         };
         check(westy_continuation_step($p,$w['id'],$noGrant,true)['state']==='unresolved','an existing intent ends new automatic requests');
-        $receiver($intent['body']);
+        $assertHeld=static function(callable $send) use ($p,$w,$intent):void {
+            check(westy_continuation_step($p,$w['id'],$send,true)===['state'=>'held','reason'=>'takeback_disabled']
+                && westy_continuation_record($p,$w['id'],$intent['continuation_key'],'stopped')===null
+                && westy_continuation_record($p,$w['id'],$intent['continuation_key'],'escalation')===null
+                && westy_continuation_record($p,$w['id'],$intent['continuation_key'],'activated')===null,
+                'switch-off holds the same prepared intent without stopping, escalating or activating');
+        };
+        $GLOBALS['CONFIG']['westy_queue']['retry']=['takeback_enabled'=>false];
+        $assertHeld($receiver);
+        check($server['resume_calls']===0,'a held prepared grant sends no resume');
+        unset($GLOBALS['CONFIG']['westy_queue']['retry']);
+        $assertHeld(static function(string $body) use ($receiver,$intent):array {
+            $reply=$receiver($body);
+            if (westy_continuation_json($body)['action']==='resume') {
+                check($body===$intent['body'],'re-enabling resumes the same frozen request');
+                $GLOBALS['CONFIG']['westy_queue']['retry']=['takeback_enabled'=>false];
+            }
+            return $reply;
+        });
+        $assertHeld($receiver);
+        check($server['resume_calls']===1 && westy_continuation_record($p,$w['id'],$intent['continuation_key'],'accepted')!==null,
+            'a pause after remote acceptance retains the receipt without a second resume');
         $owned=westy_continuation_status($w,$receiver);
         $revision=$intent['intake_revision'];
         $expectActivation=static function(string $reason) use ($p,$intent,$owned,$revision):void {
@@ -329,7 +399,7 @@ try{
                 'late authority check prevents activation: '.$reason);
         };
         $GLOBALS['CONFIG']['westy_queue']['retry']=['takeback_enabled'=>false];
-        $expectActivation('continuation_stopped');
+        $expectActivation('takeback_disabled');
         $GLOBALS['CONFIG']['westy_queue']['retry']=['max_attempts'=>0];
         $expectActivation('continuation_retry_limit');
         unset($GLOBALS['CONFIG']['westy_queue']['retry']);
@@ -347,7 +417,6 @@ try{
         $expectActivation('continuation_retry_limit');
         if ($intake['revision']===0) $p->exec('DELETE FROM westy_automatic_intake WHERE tenant_id=1');
         else $p->prepare('UPDATE westy_automatic_intake SET stopped=0,revision=? WHERE tenant_id=1')->execute([$revision]);
-        $changeRule=$p->prepare('UPDATE alerts SET rule_key=? WHERE id=? AND agent_id=?');
         $changeRule->execute(['cpu',$w['alert_id'],$w['agent_id']]);
         $expectActivation('continuation_binding_changed');
         $changeRule->execute([$oldItem['rule_key'],$w['alert_id'],$w['agent_id']]);

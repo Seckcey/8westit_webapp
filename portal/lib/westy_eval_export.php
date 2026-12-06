@@ -8,6 +8,10 @@ require_once __DIR__.'/westy_adaptive.php';
 require_once __DIR__.'/westy_workflow_policy.php';
 require_once __DIR__.'/westy_workflow_continuation.php';
 
+/** Only fixed, operator-facing reason codes are used at the throw sites. */
+final class WestyEvalInvalidRecord extends UnexpectedValueException {}
+
+/** Use a dedicated connection. Its read-only and isolation defaults last until disconnect. */
 function westy_eval_read_only_begin(PDO $pdo): void
 {
     if ($pdo->inTransaction()) throw new LogicException('Snapshot already open');
@@ -50,7 +54,8 @@ function westy_eval_export_tenant(PDO $pdo, int $tenantId, int $days, int $now, 
         LEFT JOIN automation_runs ar ON ar.id=r.automation_run_id AND ar.agent_id=a.id AND ar.alert_id=l.id
         LEFT JOIN automation_run_outcomes v ON v.automation_run_id=ar.id
         LEFT JOIN westy_case_log_entries c ON c.tenant_id=w.tenant_id AND c.case_id=w.id AND c.seq=(
-            SELECT MAX(entry.seq) FROM westy_case_log_entries entry WHERE entry.tenant_id=w.tenant_id AND entry.case_id=w.id)
+            SELECT COALESCE(MAX(CASE WHEN entry.cause_code<>'unknown' AND entry.cause_code NOT LIKE 'escalation:%' THEN entry.seq END),MAX(entry.seq))
+            FROM westy_case_log_entries entry WHERE entry.tenant_id=w.tenant_id AND entry.case_id=w.id)
         WHERE l.opened_at BETWEEN ? AND ? ORDER BY l.id",$window)->fetchAll(PDO::FETCH_ASSOC);
     if (!$rows) return [];
 
@@ -106,14 +111,16 @@ function westy_eval_export_tenant(PDO $pdo, int $tenantId, int $days, int $now, 
     $groups=[];
     foreach ($archive as $row) {
         $parts=explode('|',$row['detail'],5);
-        if (count($parts)!==5 || $parts[1]!==$row['workflow_id'] || !westy_workflow_uuid_valid($parts[2])) throw new RuntimeException('Invalid activation ledger');
+        if (count($parts)!==5 || $parts[1]!==$row['workflow_id'] || !westy_workflow_uuid_valid($parts[2])) throw new WestyEvalInvalidRecord('invalid_activation_ledger');
         $groupKey=$row['workflow_id'].'|'.$parts[2];
         $groups[$groupKey]??=['alert'=>$row['alert_id'],'workflow'=>$row['workflow_id'],'key'=>$parts[2]];
         $groups[$groupKey][$row['action']][]=$row['detail'];
     }
     foreach ($groups as $parts) {
-        if (count($parts['westy_continue_record']??[])!==1) throw new RuntimeException('Invalid activation ledger');
-        $data=westy_continuation_unpack($parts['workflow'],$parts['key'],'activated',$parts['westy_continue_record'][0],$parts['westy_continue_data']??[]);
+        if (count($parts['westy_continue_record']??[])!==1) throw new WestyEvalInvalidRecord('invalid_activation_ledger');
+        try {
+            $data=westy_continuation_unpack($parts['workflow'],$parts['key'],'activated',$parts['westy_continue_record'][0],$parts['westy_continue_data']??[]);
+        } catch (RuntimeException|JsonException $e) { throw new WestyEvalInvalidRecord('invalid_activation_ledger',0,$e); }
         if (($data['retry_source']??null)==='system') ++$facts[$parts['alert']]['retries_system'];
     }
     $records=[];
@@ -127,16 +134,16 @@ function westy_eval_record(array $row, string $key, int $now): array
     $enum=static function(string $field,mixed $value) use ($schema): ?string {
         return in_array($value,$schema[$field],true) ? $value : 'other';
     };
-    $time=static fn($value): int => westy_workflow_utc($value)??throw new UnexpectedValueException('Invalid cohort time');
-    $num=static fn($value): ?float => $value===null ? null : (is_numeric($value) ? (float)$value : throw new UnexpectedValueException('Invalid measurement'));
+    $time=static fn($value): int => westy_workflow_utc($value)??throw new WestyEvalInvalidRecord('invalid_cohort_time');
+    $num=static fn($value): ?float => $value===null ? null : (is_numeric($value) ? (float)$value : throw new WestyEvalInvalidRecord('invalid_measurement'));
     $opened=$time($row['opened_at']);
     $end=$row['resolved_at']===null ? $now : $time($row['resolved_at']);
-    if ($end<$opened) throw new UnexpectedValueException('Invalid alert duration');
+    if ($end<$opened) throw new WestyEvalInvalidRecord('invalid_alert_duration');
     $recipe=$row['automation_run_id']===null ? null : (westy_repair_recipe($row['recipe_rule'])['catalog_key']??'other');
     $prestate=[];
     if ($row['prestate_json']!==null) {
-        $prestate=json_decode($row['prestate_json'],true,32,JSON_THROW_ON_ERROR);
-        if (!is_array($prestate)) throw new UnexpectedValueException('Invalid repair measurements');
+        $prestate=json_decode($row['prestate_json'],true,32);
+        if (!is_array($prestate)) throw new WestyEvalInvalidRecord('invalid_prestate');
     }
     $cause=$row['cause_code'];
     if ($cause!==null) $cause=westy_repair_recipe($cause)['cause_code']??$cause;
@@ -145,7 +152,7 @@ function westy_eval_record(array $row, string $key, int $now): array
     $itemMinutes=null;
     if ($row['started_at']!==null) {
         $seconds=($row['finished_at']===null ? $now : $time($row['finished_at']))-$time($row['started_at']);
-        if ($seconds<0) throw new UnexpectedValueException('Invalid item duration');
+        if ($seconds<0) throw new WestyEvalInvalidRecord('invalid_item_duration');
         $itemMinutes=intdiv($seconds,60);
     }
     return [

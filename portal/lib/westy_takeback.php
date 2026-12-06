@@ -4,6 +4,9 @@ declare(strict_types=1);
 const WESTY_TAKEBACK_REFUSALS = ['ticket_touched','too_soon','limit_reached','not_needs_human','version_conflict','binding_changed'];
 const WESTY_TAKEBACK_FINAL = ['ticket_touched','limit_reached','binding_changed'];
 
+final class WestyTakebackPaused extends RuntimeException {}
+final class WestyTakebackUnbound extends RuntimeException {}
+
 function westy_takeback_enabled(): bool
 {
     $retry = cfg('westy_queue', [])['retry'] ?? [];
@@ -179,7 +182,8 @@ function westy_takeback_step(PDO $pdo, array $w, array $status, callable $sender
             if ($decision['action'] === 'stop') return ['state'=>'ineligible','reason'=>$decision['reason']];
             $history = westy_continuation_history($pdo, $current);
             westy_continuation_ready($pdo, $current, $history);
-            if ($decision['action'] === 'resend') {
+            // An uncertain send may reuse its exact bytes only while the fresh status has the same version.
+            if ($decision['action'] === 'resend' && $state['open']['expected_version'] === $status['version']) {
                 $record = $state['open'];
                 // Reserve this resend before I/O so a crash cannot cause a resend on every minute tick.
                 westy_takeback_note($pdo, $current, $record['grant_key'], $record['attempt'], 'sending');

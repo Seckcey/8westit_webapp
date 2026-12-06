@@ -15,7 +15,11 @@ The Westy workflow tick records an expired delivery as ended with an unknown res
 Case-owned commands wait for the diagnostic session and any queue item to close. A reviewed read-only probe can also qualify 24 hours after its lease expires. The held count reports candidates that lost eligibility during the locked recheck.
 Set `repair_execution.auto_settle` to `false` to pause new settlements. Existing receipts and later device results remain in history.
 
-After a handoff, an assignee can grant a fresh session as soon as the ownership, device and repair checks pass. Westy can also ask Safeharbor to return an untouched ticket after six hours, with one more system retry after 24 hours. The minute worker reports `takeback_sent`, `takeback_granted` and `takeback_final`. To pause automatic take-back, set `'retry' => ['takeback_enabled' => false]` under `westy_queue` in the live `config.php`. The next worker reads the edit without a deploy and holds pending system grants too. The default is `true`. Run `php portal/cron/westy_outcome_report.php` for per-tenant counts over the preceding 90 days.
+After a handoff, an assignee can grant a fresh session as soon as the ownership, device and repair checks pass. Westy can also ask Safeharbor to return an untouched ticket after six hours, with one more system retry after 24 hours. The minute worker reports `takeback_sent`, `takeback_granted`, `takeback_final` and `takeback_waiting`. The waiting count covers workflows still in a retry or resend interval. A grant recovered from a later status counts on the tick that first records it.
+
+To pause automatic take-back, set `'retry' => ['takeback_enabled' => false]` under `westy_queue` in the live `config.php`. The next worker holds pending and prepared system grants, including any saved acceptance receipt. Set it back to `true` (the default) to continue under the usual ownership and eligibility checks. Run `php portal/cron/westy_outcome_report.php` for per-tenant counts over the preceding 90 days.
+
+If `php portal/cron/westy_eval_export.php` aborts on a malformed record, stdout stays empty. Stderr reports the affected `tenant_id` and a reason code. Standalone `--validate` reports only record and error counts.
 
 1. Packs `portal/lib`, `portal/public`, `portal/resources` and `portal/cron` for the commit straight
    from git. Only code that is on `main` can ship. `bash deploy/deploy.sh <commit>` ships an older

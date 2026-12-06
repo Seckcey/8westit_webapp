@@ -15,6 +15,11 @@ $record = [
 ];
 $line=json_encode($record,JSON_THROW_ON_ERROR);
 eval_check(westy_eval_validate($record)===null && westy_eval_validate_line($line)===null,'canonical valid line');
+$empty=str_replace('"prestate":{"candidate_files":2}','"prestate":{}',$line);
+eval_check(westy_eval_validate_line($empty)===null,'canonical empty prestate object');
+foreach (['[]','[0]','null','{"candidate_files":{"private":"SENSITIVE"}}'] as $badPrestate) {
+    eval_check(westy_eval_validate_line(str_replace('"prestate":{}','"prestate":'.$badPrestate,$empty))==='prestate','invalid prestate wire type or value');
+}
 foreach (array_keys($record) as $key) {
     $missing=$record;unset($missing[$key]);
     eval_check(westy_eval_validate($missing)===$key,'missing '.$key);
@@ -34,7 +39,8 @@ eval_check(count(array_unique($ids))===4 && $ids[0]!==westy_eval_id('other',1,'c
 $ord=westy_eval_ordinals([7,42,9],'key');
 eval_check($ord===westy_eval_ordinals([42,7,9,7],'key') && array_values($ord)===[1,2,3],'ordinals have a stable keyed order');
 $scrub=westy_eval_prestate('fix_update_service_bits',['name'=>'not-BITS','policy_managed'=>true,'reason'=>'disabled','injected'=>['private']]);
-eval_check($scrub===['prestate'=>['policy_managed'=>true,'reason'=>'disabled'],'prestate_dropped'=>2],'per-recipe types and literals');
+eval_check($scrub['prestate'] instanceof stdClass && get_object_vars($scrub['prestate'])===['policy_managed'=>true,'reason'=>'disabled']
+    && $scrub['prestate_dropped']===2,'per-recipe types and literals');
 
 require_once __DIR__.'/../lib/westy_outcome_report.php';
 require_once __DIR__.'/../lib/westy_routes.php';

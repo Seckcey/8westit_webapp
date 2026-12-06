@@ -373,7 +373,8 @@ function westy_continuation_status(array $w,?callable $sender=null): array
 function westy_continuation_prepare(PDO $pdo,string $workflow,array $status): array
 {
     if($pdo->inTransaction())throw new LogicException('Continuation prepare must own its commit');
-    return mp_active_tenant_write($pdo,tenant_require(),static function()use($pdo,$workflow,$status):array{
+    $recoveredGrant=false;
+    $intent=mp_active_tenant_write($pdo,tenant_require(),static function()use($pdo,$workflow,$status,&$recoveredGrant):array{
         $w=tenant_query($pdo,'SELECT * FROM westy_alert_workflows WHERE tenant_id=? AND id=? FOR UPDATE',[tenant_require(),$workflow])->fetch(PDO::FETCH_ASSOC);
         if(!$w)throw new RuntimeException('continuation_binding_changed');
         $request=westy_continuation_request($w);$request['event_key']=$status['event_key']??null;
@@ -384,16 +385,14 @@ function westy_continuation_prepare(PDO $pdo,string $workflow,array $status): ar
             // Safeharbor serializes canonical ticket values, not rendered labels.
             ||!in_array($status['ticket']['status'],['open','in_progress','waiting'],true))throw new RuntimeException('continuation_not_granted');
         $grant=$status['pending_grant'];
-        if(isset($grant['issuer'])){
-            if(!westy_takeback_enabled()||!westy_takeback_bound($pdo,$w,$grant))throw new RuntimeException('continuation_not_granted');
-            westy_continuation_retry_check($pdo,$w);
+        if(isset($grant['issuer'])||westy_continuation_record($pdo,$workflow,$grant['grant_key'],'takeback')!==null){
+            westy_continuation_retry_check($pdo,$w,$grant);
             $state=westy_takeback_state($pdo,$w);
             if(!isset($state['granted_keys'][$grant['grant_key']])){
                 $record=westy_continuation_record($pdo,$workflow,$grant['grant_key'],'takeback');
                 westy_takeback_note($pdo,$w,$grant['grant_key'],$record['attempt'],'granted');
+                $recoveredGrant=true;
             }
-        }elseif(westy_continuation_record($pdo,$workflow,$grant['grant_key'],'takeback')!==null){
-            throw new RuntimeException('continuation_not_granted');
         }
         foreach(westy_continuation_records($pdo,$workflow,'intent') as $prior){
             if($prior['grant']['grant_key']!==$status['pending_grant']['grant_key'])continue;
@@ -416,13 +415,21 @@ function westy_continuation_prepare(PDO $pdo,string $workflow,array $status): ar
             'intake_revision'=>$ready['intake']['revision']];
         return westy_continuation_record($pdo,$workflow,$key,'intent',$intent,(int)$history['session']['user_id'],(int)$w['agent_id']);
     });
+    if($recoveredGrant)westy_takeback_counts('granted');
+    return $intent;
+}
+
+function westy_continuation_require_takeback(PDO $pdo,array $w,array $grant): void
+{
+    if(!westy_takeback_enabled())throw new WestyTakebackPaused('takeback_disabled');
+    if(!westy_takeback_bound($pdo,$w,$grant))throw new WestyTakebackUnbound('continuation_not_granted');
 }
 
 /** Caller holds the workflow row lock. Waiting also prevents an immediate activation. */
-function westy_continuation_retry_check(PDO $pdo,array $w): void
+function westy_continuation_retry_check(PDO $pdo,array $w,array $grant): void
 {
     require_once __DIR__.'/westy_automatic_retry.php';
-    if(!westy_takeback_enabled())throw new RuntimeException('continuation_stopped');
+    westy_continuation_require_takeback($pdo,$w,$grant);
     $item=westy_queue_item_for_session($pdo,(int)$w['session_id']);
     if(!$item||westy_retry_eligible($pdo,$w,$item,time())!==null)throw new RuntimeException('continuation_retry_limit');
 }
@@ -479,7 +486,7 @@ function westy_continuation_activate(PDO $pdo,array $intent,array $status,int $i
         $request=westy_continuation_request($w);$request['event_key']=$status['event_key']??null;
         if(!westy_continuation_status_valid($request,$status,(int)$w['ticket_id'])||!westy_continuation_owned($intent,$status))
             throw new RuntimeException('continuation_ownership_changed');
-        if(isset($intent['grant']['issuer']))westy_continuation_retry_check($pdo,$w);
+        if(isset($intent['grant']['issuer']))westy_continuation_retry_check($pdo,$w,$intent['grant']);
         $history=westy_continuation_history($pdo,$w);
         if(!hash_equals($intent['history_sha256'],westy_reset_hash($history)))throw new RuntimeException('continuation_history_changed');
         $ready=westy_continuation_ready($pdo,$w,$history,$intakeRevision);
@@ -627,8 +634,6 @@ function westy_continuation_step_scoped(PDO $pdo,string $workflow,?callable $sen
             }
             try{$intent=westy_continuation_prepare($pdo,$workflow,$status);}
             catch(Throwable $e){
-                if($e->getMessage()==='continuation_not_granted' && (isset($grant['issuer'])
-                    ||westy_continuation_record($pdo,$workflow,$grant['grant_key'],'takeback')!==null))return ['state'=>'ineligible'];
                 if(!westy_continuation_refusal($e))throw $e;
                 return ['state'=>'ineligible'];
             }
@@ -638,13 +643,16 @@ function westy_continuation_step_scoped(PDO $pdo,string $workflow,?callable $sen
         $receipt=westy_continuation_accepted($intent,$status);
         if(!$receipt){
             $g=$status['pending_grant'];
-            if($status['state']!=='needs_human'||!is_array($g)||westy_reset_hash($g)!==westy_reset_hash($intent['grant']))
+            if($status['state']!=='needs_human'||!is_array($g))return ['state'=>'unresolved','continuation_key'=>$key];
+            if(westy_reset_hash($g)!==westy_reset_hash($intent['grant'])){
+                if(isset($intent['grant']['issuer'])||isset($g['issuer']))westy_continuation_require_takeback($pdo,$w,$g);
                 return ['state'=>'unresolved','continuation_key'=>$key];
+            }
             try{
                 $checkedRevision=mp_active_tenant_write($pdo,tenant_require(),static function()use($pdo,$intent):int{
                     $current=tenant_query($pdo,'SELECT * FROM westy_alert_workflows WHERE tenant_id=? AND id=? FOR UPDATE',[tenant_require(),$intent['workflow']['id']])->fetch(PDO::FETCH_ASSOC);
                     if(!$current||(int)$current['session_id']!==(int)$intent['workflow']['session_id'])throw new RuntimeException('continuation_pointer_changed');
-                    if(isset($intent['grant']['issuer']))westy_continuation_retry_check($pdo,$current);
+                    if(isset($intent['grant']['issuer']))westy_continuation_retry_check($pdo,$current,$intent['grant']);
                     $history=westy_continuation_history($pdo,$current);
                     if(!hash_equals($intent['history_sha256'],westy_reset_hash($history)))throw new RuntimeException('continuation_history_changed');
                     return westy_continuation_ready($pdo,$current,$history)['intake']['revision'];
@@ -668,7 +676,8 @@ function westy_continuation_step_scoped(PDO $pdo,string $workflow,?callable $sen
         if(!westy_continuation_owned($intent,$status))return westy_continuation_stop($pdo,$intent,$status,'ownership_changed',$sender);
         try{return ['state'=>'active']+westy_continuation_activate($pdo,$intent,$status,$revision);}
         catch(Throwable $e){if(westy_continuation_refusal($e))return westy_continuation_stop($pdo,$intent,$status,'current_authority_changed',$sender);throw $e;}
-    }finally{foreach(array_reverse($locks) as $lock)diag_unlock($pdo,$lock);}
+    }catch(WestyTakebackPaused){return ['state'=>'held','reason'=>'takeback_disabled'];}
+    finally{foreach(array_reverse($locks) as $lock)diag_unlock($pdo,$lock);}
 }
 
 /** Read-only discovery, bounded network work; ordinary v1/retired workflows are never resumed. */
@@ -684,6 +693,9 @@ function westy_continuation_tick(PDO $pdo): bool
     foreach($rows as $candidate){
         $id=$candidate['id'];
         try{$r=westy_continuation_step($pdo,$id,null,westy_takeback_counts()['sent']===$sentBefore);if($r['state']==='active')return true;}
+        catch(WestyTakebackUnbound){
+            fwrite(STDERR,'Westy continuation '.$id.' held: the grant does not match a saved take-back request.'.PHP_EOL);
+        }
         catch(Throwable $e){
             if($e instanceof PDOException)throw $e;
             // Do not hide missing v2 capability or corrupt evidence behind a successful v1 fallback.

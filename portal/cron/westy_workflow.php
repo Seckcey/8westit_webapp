@@ -196,6 +196,7 @@ try {
     fwrite(STDOUT, 'Westy workflow: settled='.$settlement['settled'].' settle_held='.$settlement['held']
         .' settle_unattributed='.$settlement['unattributed'].' settle_errors='.$settlement['errors']
         .' takeback_sent='.$takeback['sent'].' takeback_granted='.$takeback['granted'].' takeback_final='.$takeback['final']
+        .' takeback_waiting='.$takeback['waiting']
         . ' tenants=' . $result['attempted'] . ' failed=' . $result['failed'] . ' start_failed=' . $startFailures
         . ' held=' . $heldSessions . ' intake_refused=' . $intakeRefused . ' intake_blocked=' . $intakeBlocked."\n");
     $exitCode=$startFailures>0||$heldSessions>0||$intakeBlocked>0?1:$result['exit_code'];

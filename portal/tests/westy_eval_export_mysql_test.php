@@ -47,8 +47,23 @@ try {
     $ordinals=array_column($records,'tenant');
     ex_mysql_check($ordinals===[1,2] && count(array_unique(array_column($records,'case')))===2,'only contributing tenants receive ordinals and pseudonyms');
     $p->exec("UPDATE alerts SET resolved_at='2000-01-01 00:00:00',status='resolved' WHERE agent_id=8");
-    [$code,$partial]=$run([]);
-    ex_mysql_check($code===2 && $partial==='','one invalid row discards the whole export');
+    [$code,$partial,$error]=$run([]);
+    ex_mysql_check($code===2 && $partial==='' && trim($error)==='records=0 invalid=1 tenant_id=2 reason=invalid_alert_duration',
+        'one invalid row discards the whole export and identifies the tenant and fixed reason only');
+    $p->exec("UPDATE alerts SET resolved_at=NULL,status='open' WHERE agent_id=8");
+    $p->exec("UPDATE westy_repair_attempts SET prestate_json='SENSITIVE bad JSON' WHERE tenant_id=1");
+    [$code,$partial,$error]=$run([]);
+    ex_mysql_check($code===2 && $partial==='' && trim($error)==='records=0 invalid=1 tenant_id=1 reason=invalid_prestate',
+        'a parse error never reports the private value or another tenant');
+    $p->exec("UPDATE westy_repair_attempts SET prestate_json=NULL WHERE tenant_id=1");
+    $p->exec("UPDATE westy_alert_queue_items SET started_at='2026-01-01 00:00:00',finished_at='1900-01-01 00:00:00' WHERE tenant_id=1 AND id=32");
+    [$code,$partial,$error]=$run([]);
+    ex_mysql_check($code===2 && $partial==='' && trim($error)==='records=0 invalid=1 tenant_id=1 reason=invalid_item_duration',
+        'fixed error codes distinguish alert, prestate and queue data');
+    $p->exec("UPDATE westy_alert_queue_items SET started_at='1000-01-01 00:00:00',finished_at='9999-01-01 00:00:00' WHERE tenant_id=1 AND id=32");
+    [$code,$partial,$error]=$run([]);
+    ex_mysql_check($code===2 && $partial==='' && trim($error)==='records=0 invalid=1 tenant_id=1 reason=invalid_item_minutes',
+        'schema validation after rollback identifies the failing field and suppresses even previously buffered rows');
     foreach ([['--tenant','1'],['--days','0'],['--days','366'],['--output','file']] as $args) {
         [$code,$partial]=$run($args);ex_mysql_check($code===2 && $partial==='','unsupported arguments');
     }
@@ -59,7 +74,7 @@ try {
     ex_mysql_check($code===0 && str_contains($stats,'records=2'),'standalone validator runs without config');
     file_put_contents($sample,$lines[0]."\n".$lines[1]." SENSITIVE\n");
     [$code,$stdout,$stderr]=$run(['--validate',$sample]);
-    ex_mysql_check($code===2 && !str_contains($stdout.$stderr,'SENSITIVE'),'altered line refused with counts only');
+    ex_mysql_check($code===2 && $stdout==='' && trim($stderr)==='records=2 invalid=1','standalone validation of an altered line prints only counts');
 } finally {
     $admin->exec("DROP DATABASE $schema");
     foreach (['lib','cron','config'] as $part) if (is_dir($root.'/'.$part)) {
