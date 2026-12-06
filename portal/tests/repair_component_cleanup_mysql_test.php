@@ -123,6 +123,14 @@ $level('off');
 check($dispatch(2,null)['reason']==='safety_blocked','a client with C2 off cannot use the recipe even in a case');
 $level('auto');
 check($dispatch(2,1,true)['ok'] && $dispatch(3,1,true)['ok'],'both approved exact automations eligible with the medium standing script policy');
+$setCap=$p->prepare('UPDATE automations SET max_per_day=? WHERE tenant_id=? AND id=?');
+$setCap->execute([$profile['max_per_day']+1,1,2]);
+try {
+    foreach ([null,1] as $sid) {
+        $denial=$dispatch(2,$sid);
+        check(!$denial['ok'] && $denial['reason']==='malformed' && $jobs()===0,'profile drift is reported with or without a case');
+    }
+} finally { $setCap->execute([$profile['max_per_day'],1,2]); }
 foreach ([2,4,5] as $id) {
     $denial=$dispatch($id,null);
     check(!$denial['ok'] && $denial['reason']===($id===2?'westy_only':'safety_blocked') && $jobs()===0,'cron distinguishes the exact recipe from a substring automation '.$id);

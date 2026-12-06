@@ -574,10 +574,7 @@ function westy_continuation_step_scoped(PDO $pdo,string $workflow,?callable $sen
         if($intent===null){
             if($grant===null){
                 if($candidates)return ['state'=>'unresolved','continuation_key'=>$candidates[0]['continuation_key']];
-                if($status['state']!=='needs_human' || $status['ticket']['merged_into_id']!==null || $status['ticket']['resolved_at']!==null
-                    || !in_array($status['ticket']['status'],['open','in_progress','waiting'],true))return ['state'=>'ineligible'];
-                require_once __DIR__.'/westy_automatic_retry.php';
-                return westy_retry_pending($pdo,$w);
+                return ['state'=>'ineligible'];
             }
             try{$intent=westy_continuation_prepare($pdo,$workflow,$status);}
             catch(Throwable $e){

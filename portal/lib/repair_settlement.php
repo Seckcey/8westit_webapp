@@ -133,6 +133,8 @@ function repair_settlement_apply(PDO $pdo,array $row,array $decision):bool
         if (!$agent) return false;
         $q=$pdo->prepare('SELECT j.* FROM jobs j JOIN agents a ON a.id=j.agent_id WHERE a.tenant_id=? AND a.id=? AND j.id=? FOR UPDATE');
         $q->execute([$tid,$aid,$jid]);$job=$q->fetch(PDO::FETCH_ASSOC);
+        // With the tenant, agent and job locked, this join locks the execution and its matching
+        // session and queue item together. The client lock follows. The case stays closed through commit.
         [$caseJoin,$closed]=repair_settlement_case_scope($pdo);
         $r=tenant_query($pdo,"SELECT r.* FROM repair_executions r $caseJoin WHERE r.tenant_id=? AND r.agent_id=? AND r.job_id=? AND $closed FOR UPDATE",[$tid,$aid,$jid])->fetch(PDO::FETCH_ASSOC);
         if (!$job || !$r || (string)$r['generation']!==(string)$row['generation'] || !hash_equals($r['script_sha256'],$row['script_sha256'])

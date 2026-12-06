@@ -787,13 +787,7 @@ function westy_workflow_snapshot(PDO $pdo,int $sid): ?array
         }
         throw $unavailable;
     }
-    $view=westy_workflow_public($w);
-    if (($view['state']??null)==='needs_human') {
-        require_once __DIR__.'/westy_automatic_retry.php';
-        $notice=westy_retry_notice(westy_retry_last_hold($pdo,$w),time());
-        if ($notice!=='') $view['approval_policy'].=' '.$notice;
-    }
-    return $view;
+    return westy_workflow_public($w);
 }
 
 /** Canonical reset evidence, never a transport payload. Row strings remain byte-identical. */

@@ -324,6 +324,11 @@ tenant_scope(1,static function () use ($pdo,$customer): void {
         $final=westy_workflow_reconcile($pdo,['id'=>10,'status'=>'error'],$transport);
         wf_check(array_column($sent,'action')===['status','escalate']&&$sent[1]['summary']===$cleared&&$sent[1]['job_id']===null
             &&$sent[1]['verification_method']===null&&$final['remote_state']==='needs_human','real reconciliation sends only ownership and an unverified technician handoff');
+        $oldHold=$pdo->prepare("INSERT INTO audit_log(id,tenant_id,agent_id,action,detail) VALUES(?,1,4,'westy_retry_held',?)");
+        foreach ([18=>'waiting '.(time()+3600),19=>'limit_reached'] as $id=>$detail) {
+            $oldHold->execute([$id,'workflow='.$final['id'].' session=10 '.$detail]);
+            wf_check(westy_workflow_snapshot($pdo,10)===westy_workflow_public($final),'an old retry check never changes the technician handoff');
+        }
         $pdo->exec("UPDATE westy_diag_sessions SET status='aborted' WHERE id=10");
         wf_check(westy_workflow_closed_summary($pdo,$w)===$cleared,'an aborted session without a Stop may report monitoring recovery');
         $pdo->exec("INSERT INTO westy_diag_sessions(id,tenant_id,workflow_key,agent_id) SELECT 11,tenant_id,workflow_key,agent_id FROM westy_diag_sessions WHERE id=10;

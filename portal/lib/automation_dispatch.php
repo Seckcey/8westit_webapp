@@ -44,12 +44,13 @@ function automation_dispatch_candidate_scoped(int $aid, array $al, ?int $session
                 $pdo = $ctx['pdo'];
                 $a   = $ctx['subject'];                                       // locked current automation row
                 $id  = (int)$a['id'];
+                $contract = automation_v2_contract($a, $ctx['script']);
+                if (empty($contract['ok'])) return ['ok'=>false,'reason'=>'malformed'];
                 if (!mp_catalog_update_service_owner_allowed(hash('sha256',$ctx['script']['body']),'automation',$sessionId))
                     return ['ok'=>false,'reason'=>'safety_blocked'];
                 if ($sessionId !== null && !westy_repair_authority($pdo,$sessionId,$a,$ctx['script'],$preview,null)) return ['ok'=>false,'reason'=>'safety_blocked'];
                 if (empty($a['is_enabled']))       return ['ok' => false, 'reason' => 'skipped'];             // no longer enabled
                 if (!automation_enabled())         return ['ok' => false, 'reason' => 'safety_blocked'];      // master gate flipped off
-                $contract = automation_v2_contract($a, $ctx['script']);
                 $isV2 = ($contract['mode'] ?? '') === 'v2';
                 // Phase 4A.4 candidate hardening — re-read the candidate alert from CURRENT state before any
                 // reservation or job, so a stale list entry cannot fire: require it to still exist, still be
@@ -66,8 +67,11 @@ function automation_dispatch_candidate_scoped(int $aid, array $al, ?int $session
                 $restart = mp_catalog_window_restart((string)$al['rule_key'], (string)$ctx['script']['body']);
                 $caseRequired=automation_westy_case_catalog($ctx['script']['catalog_key']??'')
                     || in_array($al['rule_key'],['custom_restart_overdue_days:Windows','custom_print_jobs_stuck:Spooler','custom_component_cleanup_due:C:'],true);
-                if (empty($contract['ok'])) return ['ok'=>false,'reason'=>($sessionId===null && $caseRequired)?'safety_blocked':'malformed'];
                 if ($sessionId===null && $caseRequired && !automation_westy_session_only($ctx['script'],$al,$isV2)) return ['ok'=>false,'reason'=>'safety_blocked'];
+                if ($sessionId===null && $caseRequired) {
+                    require_once __DIR__.'/westy_repair.php';
+                    if (!westy_repair_enabled() || westy_stop_config()) return ['ok'=>false,'reason'=>'safety_blocked'];
+                }
                 if (($al['rule_key'] === 'custom_restart_overdue_days:Windows' || ($ctx['script']['catalog_key'] ?? '') === 'fix_restart_overdue')
                     && (!$restart || !$isV2 || ($ctx['script']['catalog_key'] ?? '') !== 'fix_restart_overdue')) {
                     return ['ok'=>false, 'reason'=>'safety_blocked'];
@@ -88,12 +92,7 @@ function automation_dispatch_candidate_scoped(int $aid, array $al, ?int $session
 
                 $agent = null;
                 if ($isV2) {
-                    // Serialize all tenant-wide v2 safety reads and freeze current endpoint ownership/scope.
-                    // Locking reads below see the latest committed state even under MySQL REPEATABLE READ.
-                    $tenant = $pdo->prepare('SELECT status FROM tenants WHERE id=? FOR UPDATE');
-                    $tenant->execute([tenant_require()]);
-                    if ($tenant->fetchColumn() !== 'active') return ['ok' => false, 'reason' => 'safety_blocked'];
-
+                    // The approval guard already holds the active tenant row. Lock the current device next.
                     $agentSt = tenant_prepare($pdo,
                         'SELECT ag.id, ag.client_id, ag.site_id, ag.group_id, ag.os_name,
                                 ag.capabilities_json, ag.last_seen_at, ag.presence, ag.is_archived, ag.isolated
@@ -225,13 +224,11 @@ function automation_dispatch_candidate_scoped(int $aid, array $al, ?int $session
                     catch (Throwable $e) { if(westy_stop_retryable_database_error($e))throw $e;return ['ok'=>false,'reason'=>'safety_blocked']; }
                 }
                 if ($sessionId===null && $caseRequired) {
-                    require_once __DIR__.'/westy_repair.php';
                     require_once __DIR__.'/westy_autonomy.php';
                     $recipe=westy_repair_recipe($al['rule_key']);
                     $client=westy_client_policy_row($pdo,$agent['client_id']===null?null:(int)$agent['client_id']);
                     $limits=westy_autonomy_client_limits($client['row'],$recipe['action_class'],$recipe);
-                    if (!$requiresExecution || !westy_repair_enabled() || !westy_repair_recipe_enabled($recipe,$pdo)
-                        || westy_stop_config() || westy_autonomy_min($limits)==='off'
+                    if (!$requiresExecution || !westy_repair_recipe_enabled($recipe,$pdo) || westy_autonomy_min($limits)==='off'
                         || ($recipe['action_class']==='C2' && (!ai_staff_installed($pdo) || !ai_staff_autonomy_columns($pdo)))
                         || (isset(MP_DEVICE_WIDE_HELPERS[$al['rule_key']]) && !westy_repair_helper_target($pdo,$al,$a['match_rule'])))
                         return ['ok'=>false,'reason'=>'safety_blocked'];

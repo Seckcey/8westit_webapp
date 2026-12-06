@@ -841,16 +841,25 @@ try{
     $p->prepare("UPDATE westy_alert_workflows SET remote_state='human_owned' WHERE tenant_id=1 AND id=?")->execute([$w['id']]);
     check(westy_continuation_step($p,$w['id'],$receiver)===['state'=>'ineligible'],'a ticket already taken by a person is never marked for automatic retry');
     $p->prepare("UPDATE westy_alert_workflows SET remote_state='needs_human' WHERE tenant_id=1 AND id=?")->execute([$w['id']]);
-    $waiting=westy_continuation_step($p,$w['id'],$receiver);
-    check($waiting['reason']==='waiting' && $waiting['retry_at']===westy_workflow_utc($item['finished_at'])+360*60
-        && westy_continuation_step($p,$w['id'],$receiver)===$waiting && $server['resume_calls']===0,'automatic retry reports the exact wait without a grant');
-    check((int)$p->query("SELECT COUNT(*) FROM audit_log WHERE tenant_id=1 AND action='westy_retry_held'")->fetchColumn()===1
-        && str_contains(westy_workflow_snapshot($p,(int)$w['session_id'])['approval_policy'],gmdate('Y-m-d H:i',$waiting['retry_at'])),'repeated wait is recorded once and visible on the case');
+    $finished=westy_workflow_utc($item['finished_at']);
+    check(westy_retry_eligible($p,$w,$item,$finished,$retryAt)==='waiting' && $retryAt===$finished+360*60
+        && westy_retry_eligible($p,$w,$item,$retryAt)===null,'the eligibility calculation ends the first wait at its deadline');
+    $grantless=static function()use($p,$w,$receiver,&$server):void{
+        check(westy_continuation_step($p,$w['id'],$receiver)===['state'=>'ineligible'] && $server['resume_calls']===0
+            && westy_continuation_records($p,$w['id'],'intent')===[],'a grantless poll creates no intent and sends no resume');
+        check(westy_workflow_snapshot($p,(int)$w['session_id'])===westy_workflow_public($w)
+            && !tenant_query($p,"SELECT 1 FROM audit_log WHERE tenant_id=? AND agent_id=? AND action='westy_retry_held' AND detail LIKE ?",
+                [1,$w['agent_id'],'workflow='.$w['id'].' %'])->fetchColumn(),'a grantless poll publishes no retry notice or audit event');
+    };
+    $grantless();
+    $setFinished=$p->prepare('UPDATE westy_alert_queue_items SET finished_at=? WHERE tenant_id=? AND id=?');
+    $setFinished->execute([gmdate('Y-m-d H:i:s',time()-7*3600),1,$item['id']]);
+    try { $grantless(); } finally { $setFinished->execute([$item['finished_at'],1,$item['id']]); }
     mp_active_tenant_write($p,1,static function()use($p,$w):void{
         foreach([53,54] as $priorSession)westy_continuation_record($p,$w['id'],westy_workflow_uuid(),'activated',['session_id'=>$priorSession,'retry_source'=>'system'],1,3);
     });
-    check(westy_continuation_step($p,$w['id'],$receiver)['reason']==='limit_reached' && $server['resume_calls']===0
-        && str_contains(westy_workflow_snapshot($p,(int)$w['session_id'])['approval_policy'],'limit reached'),'automatic retry ceiling is visible and cannot start work');
+    check(westy_retry_eligible($p,$w,$item,$finished)==='limit_reached','only explicitly system-tagged activations exhaust the dormant cap');
+    $grantless();
     $server['grant']=$grant;
     check(westy_continuation_step($p,$w['id'],$receiver)['state']==='active' && $server['resume_calls']===1 && $oldRows($w)===$before,
         'a real assignee hand-back resumes promptly even after the automatic retry limit');
