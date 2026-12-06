@@ -69,6 +69,9 @@ jobs:
       - name: Exercise both update services with synthetic service and policy state
         shell: powershell
         run: ./portal/tests/repair_update_service_test.ps1
+      - name: Exercise reviewed diagnostic checks on Windows PowerShell
+        shell: powershell
+        run: ./portal/tests/westy_s11_checks.ps1
       - name: Parse the pinned System event-log check output with the server
         shell: powershell
         run: |
@@ -77,7 +80,6 @@ jobs:
           $digest = (Get-FileHash -InputStream ([IO.MemoryStream]::new($bytes)) -Algorithm SHA256).Hash.ToLowerInvariant()
           $path = Join-Path $env:RUNNER_TEMP 'eventlog-checks.txt'
           [IO.File]::WriteAllBytes($path, $bytes)
-          ./portal/tests/westy_s11_checks.ps1
           php portal/tests/westy_eventlog_verdict_test.php --parse-checks $path $digest
       - name: Exercise the data-drive Recycle Bin cleanup on a temporary drive
         shell: powershell
@@ -496,6 +498,8 @@ jobs:
           php portal/tests/repair_rollback_mysql_test.php --policy-queue --card-approved
           php portal/tests/westy_alert_queue_mysql_test.php
           php portal/tests/westy_intake_fence_mysql_test.php
+          php portal/tests/repair_settlement_mysql_test.php
+          php portal/tests/westy_desk_outage_mysql_test.php
           php portal/tests/westy_capability_policy_mysql_test.php
           php portal/tests/westy_s11_mysql_test.php
           php portal/tests/westy_repair_continuation_mysql_test.php

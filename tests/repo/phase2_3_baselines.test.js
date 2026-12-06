@@ -121,7 +121,12 @@ test('the hermetic baseline-ALERT suite passes (Phase 2.3 slice 2)', (t) => {
 
 test('the baseline-alert lib is pure and the sample config ships the feature OFF', () => {
   const BLIB = readN('portal/lib/baseline_alerts.php');
-  const code = BLIB.replace(/\/\*[\s\S]*?\*\//g, '');   // docblocks may NAME the engine primitives; code may not call them
+  const keys = readN('portal/lib/alert_rule_keys.php').trim();
+  assert.match(keys, /^<\?php\s+declare\(strict_types=1\);\s+const MP_BASELINE_ALERT_PREFIX = 'baseline:';$/);
+  const include = "require_once __DIR__.'/alert_rule_keys.php';";
+  assert.ok(BLIB.includes(include));
+  assert.match(readN('portal/lib/alerts.php'), /str_starts_with\(\$key,MP_BASELINE_ALERT_PREFIX\)/);
+  const code = BLIB.replace(include, '').replace(/\/\*[\s\S]*?\*\//g, '');
   assert.ok(!/\bdb\(\)|\bcfg\(\)|require(_once)? /.test(code), 'lib/baseline_alerts.php must stay pure');
   for (const forbidden of [/INSERT\s/i, /UPDATE\s/i, /DELETE\s/i, /mp_job_insert\(/, /rt_dispatch/, /mail\(|webhook/i,
                            /alert_insert\(|alert_enqueue\(|alert_resolve\(/]) {

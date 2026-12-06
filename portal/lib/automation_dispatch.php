@@ -8,14 +8,24 @@ require_once __DIR__.'/alerts.php';
 require_once __DIR__.'/repair_execution.php';
 require_once __DIR__.'/westy_repair_continuation.php';
 
-/** Sessionless refusals that specifically require a Westy case. */
-function automation_westy_session_only(array $script,array $alert): bool
+function automation_westy_case_catalog(string $key):bool
 {
-    $key=$script['catalog_key']??'';
     return mp_catalog_restart_service_name($key)!==null || mp_catalog_data_drive_letter($key)!==null
         || in_array($key,MP_DEVICE_WIDE_HELPERS,true)
-        || in_array($key,['fix_restart_overdue','maint_clear_print_queue','fix_component_cleanup_low_disk'],true)
-        || in_array($alert['rule_key']??'',['custom_restart_overdue_days:Windows','custom_print_jobs_stuck:Spooler','custom_component_cleanup_due:C:'],true);
+        || in_array($key,['fix_restart_overdue','maint_clear_print_queue','fix_component_cleanup_low_disk'],true);
+}
+
+/** Exact rule, approved recipe bytes and v2 profile are required even with a case. */
+function automation_westy_session_only(array $script,array $alert,bool $isV2=true):bool
+{
+    $key=$script['catalog_key']??'';
+    if (!$isV2 || !automation_westy_case_catalog($key)) return false;
+    require_once __DIR__.'/repair_recipes.php';
+    $recipe=westy_repair_recipe((string)($alert['rule_key']??''));
+    if (($recipe['catalog_key']??null)!==$key) return false;
+    static $bodies;
+    $bodies??=array_column(mp_builtin_script_catalog(),'body','key');
+    return isset($bodies[$key],$script['body']) && hash_equals($bodies[$key],$script['body']);
 }
 
 /** Shared exact-approved reservation; preview uses identical guards but mints nothing. */
@@ -34,19 +44,12 @@ function automation_dispatch_candidate_scoped(int $aid, array $al, ?int $session
                 $pdo = $ctx['pdo'];
                 $a   = $ctx['subject'];                                       // locked current automation row
                 $id  = (int)$a['id'];
-                // Service starts and data-drive cleanup require the case's C1 and capability checks.
-                if ($sessionId === null && (mp_catalog_restart_service_name($ctx['script']['catalog_key'] ?? '') !== null
-                    || mp_catalog_data_drive_letter($ctx['script']['catalog_key'] ?? '') !== null))
-                    return ['ok'=>false,'reason'=>'westy_only'];
                 if (!mp_catalog_update_service_owner_allowed(hash('sha256',$ctx['script']['body']),'automation',$sessionId))
                     return ['ok'=>false,'reason'=>'safety_blocked'];
-                if ($sessionId === null && in_array($ctx['script']['catalog_key'] ?? '', MP_DEVICE_WIDE_HELPERS, true))
-                    return ['ok'=>false,'reason'=>'westy_only'];
                 if ($sessionId !== null && !westy_repair_authority($pdo,$sessionId,$a,$ctx['script'],$preview,null)) return ['ok'=>false,'reason'=>'safety_blocked'];
                 if (empty($a['is_enabled']))       return ['ok' => false, 'reason' => 'skipped'];             // no longer enabled
                 if (!automation_enabled())         return ['ok' => false, 'reason' => 'safety_blocked'];      // master gate flipped off
                 $contract = automation_v2_contract($a, $ctx['script']);
-                if (empty($contract['ok']))        return ['ok' => false, 'reason' => 'malformed'];           // catalog/profile drift
                 $isV2 = ($contract['mode'] ?? '') === 'v2';
                 // Phase 4A.4 candidate hardening — re-read the candidate alert from CURRENT state before any
                 // reservation or job, so a stale list entry cannot fire: require it to still exist, still be
@@ -61,19 +64,22 @@ function automation_dispatch_candidate_scoped(int $aid, array $al, ?int $session
                 // A standalone cron tick has no client's C2 decision or per-action card. An old
                 // substring automation must not pick up this newly built-in alert either.
                 $restart = mp_catalog_window_restart((string)$al['rule_key'], (string)$ctx['script']['body']);
-                $caseReason=$sessionId===null && automation_westy_session_only($ctx['script'],$al)?'westy_only':'safety_blocked';
+                $caseRequired=automation_westy_case_catalog($ctx['script']['catalog_key']??'')
+                    || in_array($al['rule_key'],['custom_restart_overdue_days:Windows','custom_print_jobs_stuck:Spooler','custom_component_cleanup_due:C:'],true);
+                if (empty($contract['ok'])) return ['ok'=>false,'reason'=>($sessionId===null && $caseRequired)?'safety_blocked':'malformed'];
+                if ($sessionId===null && $caseRequired && !automation_westy_session_only($ctx['script'],$al,$isV2)) return ['ok'=>false,'reason'=>'safety_blocked'];
                 if (($al['rule_key'] === 'custom_restart_overdue_days:Windows' || ($ctx['script']['catalog_key'] ?? '') === 'fix_restart_overdue')
-                    && (!$restart || $sessionId === null || !$isV2 || ($ctx['script']['catalog_key'] ?? '') !== 'fix_restart_overdue')) {
-                    return ['ok'=>false, 'reason'=>$caseReason];
+                    && (!$restart || !$isV2 || ($ctx['script']['catalog_key'] ?? '') !== 'fix_restart_overdue')) {
+                    return ['ok'=>false, 'reason'=>'safety_blocked'];
                 }
                 if ($al['rule_key'] === 'custom_print_jobs_stuck:Spooler'
-                    && ($sessionId === null || !$isV2 || ($ctx['script']['catalog_key'] ?? '') !== 'maint_clear_print_queue')) {
-                    return ['ok' => false, 'reason' => $caseReason];
+                    && (!$isV2 || ($ctx['script']['catalog_key'] ?? '') !== 'maint_clear_print_queue')) {
+                    return ['ok' => false, 'reason' => 'safety_blocked'];
                 }
                 $componentCleanup = mp_catalog_component_cleanup((string)$al['rule_key'], (string)$ctx['script']['body']);
                 if (($al['rule_key'] === 'custom_component_cleanup_due:C:' || ($ctx['script']['catalog_key'] ?? '') === 'fix_component_cleanup_low_disk')
-                    && (!$componentCleanup || $sessionId === null || !$isV2 || ($ctx['script']['catalog_key'] ?? '') !== 'fix_component_cleanup_low_disk')) {
-                    return ['ok'=>false, 'reason'=>$caseReason];
+                    && (!$componentCleanup || !$isV2 || ($ctx['script']['catalog_key'] ?? '') !== 'fix_component_cleanup_low_disk')) {
+                    return ['ok'=>false, 'reason'=>'safety_blocked'];
                 }
                 if(is_file(__DIR__.'/westy_cleanup_stop.php')){
                     require_once __DIR__.'/westy_cleanup_stop.php';
@@ -209,13 +215,31 @@ function automation_dispatch_candidate_scoped(int $aid, array $al, ?int $session
                     if (!empty($circuit['open'])) return ['ok' => false, 'reason' => 'safety_blocked'];
                 }
 
-                if (repair_execution_required($pdo,(int)$al['agent_id'])) {
+                $requiresExecution=repair_execution_required($pdo,(int)$al['agent_id']);
+                if ($requiresExecution) {
                     if ($isV2 && repair_execution_circuit_open($pdo,$id,$policy,$decisionTs)) return ['ok'=>false,'reason'=>'safety_blocked'];
                     try {
                         if($sessionId!==null)repair_execution_staff_session_idle($pdo,(int)$al['agent_id'],$sessionId);
                         else repair_execution_assert_idle($pdo,(int)$al['agent_id']);
                     }
                     catch (Throwable $e) { if(westy_stop_retryable_database_error($e))throw $e;return ['ok'=>false,'reason'=>'safety_blocked']; }
+                }
+                if ($sessionId===null && $caseRequired) {
+                    require_once __DIR__.'/westy_repair.php';
+                    require_once __DIR__.'/westy_autonomy.php';
+                    $recipe=westy_repair_recipe($al['rule_key']);
+                    $client=westy_client_policy_row($pdo,$agent['client_id']===null?null:(int)$agent['client_id']);
+                    $limits=westy_autonomy_client_limits($client['row'],$recipe['action_class'],$recipe);
+                    if (!$requiresExecution || !westy_repair_enabled() || !westy_repair_recipe_enabled($recipe,$pdo)
+                        || westy_stop_config() || westy_autonomy_min($limits)==='off'
+                        || ($recipe['action_class']==='C2' && (!ai_staff_installed($pdo) || !ai_staff_autonomy_columns($pdo)))
+                        || (isset(MP_DEVICE_WIDE_HELPERS[$al['rule_key']]) && !westy_repair_helper_target($pdo,$al,$a['match_rule'])))
+                        return ['ok'=>false,'reason'=>'safety_blocked'];
+                    if ($restart) {
+                        require_once __DIR__.'/patch.php';
+                        if (!patch_allows_overdue_restart($pdo,(int)$agent['id'])) return ['ok'=>false,'reason'=>'safety_blocked'];
+                    }
+                    return ['ok'=>false,'reason'=>'westy_only'];
                 }
                 if ($preview) return ['ok'=>true, 'reason'=>'eligible'];
                 // Reserve (uq_autorun) INSIDE the txn — rolled back with everything on any later failure.

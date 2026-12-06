@@ -27,7 +27,10 @@ test('dispatch protects either side of the cleanup pair before the cross-automat
   assert.ok(begin >= 0 && lock > begin && retry > lock && cap > retry && reserve > cap);
   const gate = dispatch.slice(begin, lock);
   assert.ok(gate.includes("$al['rule_key'] === '" + rule + "' || ($ctx['script']['catalog_key'] ?? '') === '" + key + "'"));
-  assert.ok(gate.includes("!$componentCleanup || $sessionId === null || !$isV2 || ($ctx['script']['catalog_key'] ?? '') !== '" + key + "'"));
+  assert.ok(gate.includes("!$componentCleanup || !$isV2 || ($ctx['script']['catalog_key'] ?? '') !== '" + key + "'"));
+  const sessionOnly = dispatch.indexOf("return ['ok'=>false,'reason'=>'westy_only']", dispatch.indexOf('if ($sessionId===null && $caseRequired) {'));
+  assert.ok(dispatch.split('function automation_westy_case_catalog(')[1].split('\n}')[0].includes("'" + key + "'"));
+  assert.ok(sessionOnly > cap && sessionOnly < dispatch.indexOf('if ($preview) return') && sessionOnly < reserve);
   const history = dispatch.slice(cap, dispatch.indexOf('if ($cap > 0)', cap));
   assert.match(history, /\$decisionTs - \(\$componentCleanup \? 30 : 1\) \* 86400/);
   assert.match(history, /WHERE a\.tenant_id=\? AND ar\.agent_id=\? AND o\.trigger_rule_key=\? AND ar\.created_at>\? LIMIT 1 FOR UPDATE/);

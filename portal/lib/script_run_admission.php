@@ -441,11 +441,12 @@ function saved_script_command_authorized(PDO $pdo, array $repair, array $hint, a
 function script_run_guard_waiting(PDO $pdo, int $agentId, bool $allow, array $shells, array $priorJobs, bool $lock): bool
 {
     if ($allow) return false;
-    foreach ($shells as $shell) if ($shell['state'] === 'unknown' && $shell['mode'] === 'script') return true;
     require_once __DIR__ . '/repair_reconciliation.php';
     require_once __DIR__ . '/repair_execution.php';
+    foreach ($shells as $shell) if ($shell['state'] === 'unknown' && $shell['mode'] === 'script'
+        && !repair_execution_native_ended($pdo,$agentId,$shell['action_id'])) return true;
     foreach ($priorJobs as $prior) if (in_array($prior['job_type'], ['powershell', 'cmd'], true)
-        && $prior['status'] === 'expired' && !repair_execution_not_started($pdo,$agentId,(int)$prior['id'])
+        && $prior['status'] === 'expired' && !repair_execution_ended($pdo,$agentId,(int)$prior['id'])
         && !repair_reconciliation_released($pdo, (int)$prior['id'], true)) return true;
     // Claim already holds all these jobs before any repair read. Cron takes neither lock.
     foreach ($priorJobs as $prior) {

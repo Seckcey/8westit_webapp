@@ -75,6 +75,18 @@ function repair_execution_ended(PDO $pdo,int $agent,int $job):bool
     return repair_settlement_recorded($pdo,$agent,$job);
 }
 
+/** Only the historical alert action linked to this exact ended execution can clear Deny. */
+function repair_execution_native_ended(PDO $pdo,int $agentId,string $actionId):bool
+{
+    $job=tenant_query($pdo,"SELECT r.job_id FROM endpoint_shell_actions n JOIN repair_executions r
+        ON r.tenant_id=n.tenant_id AND r.agent_id=n.agent_id AND r.client_id=n.client_id AND r.job_id=n.job_id
+        AND r.generation=n.execution_generation AND r.session_id=n.staff_session_id AND r.script_sha256=n.script_sha256
+        AND r.owner_kind='westy' AND r.owner_token LIKE 'native:%'
+        WHERE n.tenant_id=? AND n.agent_id=? AND n.action_id=? AND n.origin_channel='alert' AND n.state='unknown' AND n.expires_at<=?",
+        [tenant_require(),$agentId,$actionId,gmdate('Y-m-d H:i:s')])->fetchColumn();
+    return $job!==false && repair_execution_ended($pdo,$agentId,(int)$job);
+}
+
 /** A real result or a bound end-of-execution receipt releases the device. */
 function repair_execution_unsettled(array $row,?PDO $pdo=null): bool
 {
@@ -228,15 +240,7 @@ function repair_execution_staff_assert_idle(PDO $pdo,int $agentId,int $userId,?i
             // Match existing expiry semantics without changing the historical row:
             // expired running is uncertain; expired queued/claimed is unstarted.
             if(!$allow&&$row['mode']==='script'&&in_array($row['state'],['running','unknown'],true)){
-                if($row['state']==='unknown' && $row['expires_at']<=gmdate('Y-m-d H:i:s')){
-                    $linked=tenant_query($pdo,"SELECT r.job_id FROM endpoint_shell_actions n JOIN repair_executions r
-                        ON r.tenant_id=n.tenant_id AND r.agent_id=n.agent_id AND r.client_id=n.client_id AND r.job_id=n.job_id
-                        AND r.generation=n.execution_generation AND r.session_id=n.staff_session_id AND r.script_sha256=n.script_sha256
-                        AND r.owner_kind='westy' AND r.owner_token LIKE 'native:%'
-                        WHERE n.tenant_id=? AND n.agent_id=? AND n.action_id=? AND n.origin_channel='alert'",
-                        [$tid,$agentId,$row['action_id']])->fetchColumn();
-                    if($linked!==false && repair_execution_ended($pdo,$agentId,(int)$linked))continue;
-                }
+                if($row['state']==='unknown' && repair_execution_native_ended($pdo,$agentId,$row['action_id']))continue;
                 throw new RepairExecutionStaffRefused('Execution guard Deny requires reconciliation');
             }
         }

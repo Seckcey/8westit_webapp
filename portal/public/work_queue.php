@@ -60,8 +60,7 @@ unset($_SESSION['attention_notice']);
 $snap = work_queue_snapshot($alerts, $patchFleet, $agents, $failedJobs, $patchOn);
 $historyView = (string)($_GET['view'] ?? '') === 'history';
 $items = $historyView ? $snap['history_items'] : $snap['items'];
-$deskAlerts=array_column($alerts,null,'id');
-$deskAgents=array_column($agents,null,'id');
+$deskNotes=($historyView || $ignoredView)?[]:westy_desk_page_notes(db(),tenant_require(),$items,$alerts,$agents);
 $queueReady = false; $queueNotice = ''; $activeQueue = null; $queueReadiness = []; $automaticStatus=null;
 if (in_array($user['role'] ?? '', ['admin','tech'],true)) {
     try {
@@ -256,10 +255,7 @@ layout_header('Needs attention', $user);
         $kl = $kindLabel[$it['kind']] ?? $it['kind'];
         $aid = (int)$it['agent_id'];
         $alertId = $it['kind'] === 'alert' ? (int)($it['alert_id'] ?? 0) : 0;
-        $deskNote='';
-        if (isset($deskAlerts[$alertId],$deskAgents[$aid]) && westy_desk_supported($deskAlerts[$alertId]['rule_key'])) {
-            $deskNote=westy_desk_summary(westy_desk_facts(db(),tenant_require(),$deskAlerts[$alertId],$deskAgents[$aid]));
-        } ?>
+        $deskNote=$deskNotes[$alertId]??''; ?>
         <tr data-kind="<?= e($it['kind']) ?>" data-search="<?= e($it['search']) ?>">
           <?php if ($canSelect): ?><td class="attention-c-select"><?php if ($alertId > 0): ?><label class="westy-select-label"><input type="checkbox" class="westy-alert-select" value="<?= $alertId ?>" data-summary="<?= e(($it['client'] ?: 'No client assigned').' · '.$it['device'].' (computer #'.$aid.') · '.$it['title']) ?>"><span class="attention-sr">Select alert <?= $alertId ?></span></label><?php endif; ?></td><?php endif; ?>
           <td class="attention-c-priority" data-label="Priority"><span class="tag <?= e($historyView ? 'tag-sev-info' : $sc) ?>"><?= $historyView ? 'History' : e($sevLabel[$it['severity']] ?? ucfirst($it['severity'])) ?></span></td>

@@ -11,11 +11,11 @@ bash deploy/deploy.sh --rollback   # undo the last deploy
 
 ## What a deploy does
 
-The Westy workflow tick records an expired delivery as ended with an unknown result after fresh evidence of a later boot.
-A reviewed read-only probe can also qualify 24 hours after its lease expires. The tick reports settlement counts.
+The Westy workflow tick records an expired delivery as ended with an unknown result when a fresh uptime sample places boot more than two minutes after both pickup and delivery.
+Case-owned commands wait for the diagnostic session and any queue item to close. A reviewed read-only probe can also qualify 24 hours after its lease expires. The held count reports candidates that lost eligibility during the locked recheck.
 Set `repair_execution.auto_settle` to `false` to pause new settlements. Existing receipts and later device results remain in history.
 
-For assignee-granted continuations, `westy_queue.retry.max_attempts` defaults to 2. The two waits in `westy_queue.retry.backoff_minutes` default to 360 and 1440 minutes from the corresponding handoff. Configuration may shorten the waits or lower the cap. Run `php portal/cron/westy_outcome_report.php` for per-tenant counts over the preceding 90 days.
+An assignee hand-back resumes as soon as the existing ownership, device and repair checks pass. The v2 grant identifies the assignee and contains no issuer type. Milepost treats every current grant as a person's hand-back. For a grantless automatically admitted case, `westy_queue.retry.max_attempts` defaults to 2 system activations, with waits of 360 and 1440 minutes from handoff. The case and audit trail record a wait or an exhausted limit. Configuration may shorten the waits or lower the cap. A grant is still required for execution. Run `php portal/cron/westy_outcome_report.php` for per-tenant counts over the preceding 90 days.
 
 1. Packs `portal/lib`, `portal/public`, `portal/resources` and `portal/cron` for the commit straight
    from git. Only code that is on `main` can ship. `bash deploy/deploy.sh <commit>` ships an older

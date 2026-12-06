@@ -15,6 +15,13 @@ $expect(array_replace($r,['expires_at'=>$stamp(23*3600)]),null,true,null);
 $expect($r,null,true,'read_only_deadline');
 $expect($r,null,false,null); // update install without reboot
 $expect($r,$fresh,false,'reboot_proven');
+// The boot estimate must clear the later of pickup and delivery by more than two minutes.
+foreach ([119,120,121] as $margin) {
+    foreach (['picked_at','delivered_at'] as $later) {
+        $row=array_replace($r,[$later=>$stamp(1000+$margin)]);
+        $expect($row,['sampled_at'=>$stamp(0),'uptime_secs'=>1000],false,$margin>120?'reboot_proven':null);
+    }
+}
 foreach(['automation','rollback','operator'] as $owner){
     $row=array_replace($r,['owner_kind'=>$owner]);
     $expect($row,null,true,null);$expect($row,$fresh,false,'reboot_proven');

@@ -24,8 +24,7 @@
  */
 declare(strict_types=1);
 
-/** rule_key prefix for baseline-driven alerts ('baseline:cpu', 'baseline:mem'). */
-const MP_BASELINE_ALERT_PREFIX = 'baseline:';
+require_once __DIR__.'/alert_rule_keys.php';
 
 /** The metrics baseline alerting may watch — must stay a subset of what baselines.php profiles. */
 const MP_BASELINE_ALERT_METRICS = ['cpu', 'mem'];

@@ -2,6 +2,55 @@
 /** Findings from the last reports already held by the portal. */
 declare(strict_types=1);
 
+const WESTY_DESK_DETAIL_LIMIT = 12;
+
+/** Match neighbouring check-in times once per client using the already scoped fleet snapshot. */
+function westy_desk_quiet_peers(array $agents,int $tenantId,int $now):array
+{
+    $clients=[];$peers=[];
+    foreach ($agents as $agent) {
+        if ((int)$agent['tenant_id']!==$tenantId || empty($agent['client_id']) || !empty($agent['is_archived']) || empty($agent['last_seen_at'])) continue;
+        $seen=strtotime($agent['last_seen_at'].' UTC');
+        if ($seen!==false && $now-$seen>2.5*max(30,(int)($agent['heartbeat_secs']??60)))
+            $clients[$agent['client_id']][(int)$agent['id']]=$seen;
+    }
+    foreach ($clients as $times) {
+        asort($times,SORT_NUMERIC);$previousId=null;$previousTime=0;
+        foreach ($times as $id=>$seen) {
+            if ($previousId!==null && $seen-$previousTime<=900) { $peers[$id]=true;$peers[$previousId]=true; }
+            $previousId=$id;$previousTime=$seen;
+        }
+    }
+    return $peers;
+}
+
+/** Use the queue's priority order for detailed reads. Remaining rows use evidence already on the page. */
+function westy_desk_page_notes(PDO $pdo,int $tenantId,array $items,array $alerts,array $agents):array
+{
+    if ($tenantId!==tenant_require()) return [];
+    $byAlert=array_column($alerts,null,'id');$byAgent=array_column($agents,null,'id');
+    $notes=[];$details=0;$peers=null;$now=time();
+    foreach ($items as $item) {
+        if ($item['kind']!=='alert') continue;
+        $id=(int)($item['alert_id']??0);$aid=(int)$item['agent_id'];
+        $alert=$byAlert[$id]??null;$agent=$byAgent[$aid]??null;
+        if (!$agent || !$alert || (int)$agent['tenant_id']!==$tenantId || !empty($agent['is_archived']) || (int)$alert['agent_id']!==$aid
+            || !in_array($alert['status'],['open','acked'],true) || !westy_desk_supported($alert['rule_key'])) continue;
+        if (++$details<=WESTY_DESK_DETAIL_LIMIT) {
+            $notes[$id]=westy_desk_summary(westy_desk_facts($pdo,$tenantId,$alert,$agent,$now));
+        } elseif ($alert['rule_key']==='native_failed_services') {
+            $notes[$id]=westy_desk_summary(['rule_key'=>$alert['rule_key'],'failed_count'=>isset($alert['last_val'])?(int)$alert['last_val']:null,'restart_required'=>null]);
+        } else {
+            $peers??=westy_desk_quiet_peers($agents,$tenantId,$now);
+            if (empty($agent['last_seen_at']) || empty($alert['opened_at'])) $notes[$id]=westy_desk_cause_summary('unknown');
+            elseif ($agent['last_seen_at']>$alert['opened_at']) $notes[$id]='The computer checked in after this alert opened.';
+            elseif (isset($peers[$aid])) $notes[$id]=westy_desk_cause_summary('site_outage');
+            else $notes[$id]='The computer has not checked in since this alert opened.';
+        }
+    }
+    return $notes;
+}
+
 function westy_desk_supported(string $ruleKey): bool
 {
     return in_array($ruleKey,['offline','native_failed_services'],true);
@@ -89,7 +138,12 @@ function westy_desk_summary(array $facts): string
         if ($facts['failed_count']===null) return 'The failed service count is unavailable.';
         return $facts['restart_required']===true?'The computer reported failed services and a restart is pending.':'The computer reported failed services.';
     }
-    return match(westy_desk_likely_cause($facts)) {
+    return westy_desk_cause_summary(westy_desk_likely_cause($facts));
+}
+
+function westy_desk_cause_summary(string $cause):string
+{
+    return match($cause) {
         'site_outage'=>'Other computers for this client stopped checking in around the same time.',
         'gateway_down'=>'The network gateway for this computer is offline.',
         'after_restart_job'=>'The computer stopped checking in shortly after receiving a restart command.',

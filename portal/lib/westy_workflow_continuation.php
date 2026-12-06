@@ -368,9 +368,6 @@ function westy_continuation_prepare(PDO $pdo,string $workflow,array $status): ar
             return $prior;
         }
         $history=westy_continuation_history($pdo,$w);$ready=westy_continuation_ready($pdo,$w,$history);
-        require_once __DIR__.'/westy_automatic_retry.php';
-        $item=westy_queue_item_for_session($pdo,(int)$w['session_id']);
-        if (!$item || westy_retry_eligible($pdo,$w,$item,time())!==null) throw new RuntimeException('continuation_retry_limit');
         $engines=$pdo->query("SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()
             AND TABLE_NAME IN ('audit_log','westy_alert_workflows','westy_diag_sessions','westy_alert_queues','westy_alert_queue_items')")->fetchAll(PDO::FETCH_COLUMN);
         if(count($engines)!==5||array_values(array_unique($engines))!==['InnoDB'])throw new RuntimeException('continuation_storage_not_transactional');
@@ -528,7 +525,7 @@ function westy_continuation_refusal(Throwable $error): bool
     if($error instanceof PDOException)return false;
     return $error instanceof WestyQueueRefused||$error instanceof DesktopRefused
         ||in_array($error->getMessage(),['continuation_session_not_closed','continuation_queue_not_closed','continuation_existing_repair',
-            'continuation_retry_limit','continuation_unsettled_probe','continuation_unsent_not_proven','continuation_uncovered_execution','continuation_native_unsent_not_proven',
+            'continuation_unsettled_probe','continuation_unsent_not_proven','continuation_uncovered_execution','continuation_native_unsent_not_proven',
             'continuation_native_receipt_missing','continuation_policy_changed','continuation_stopped','continuation_binding_changed',
             'continuation_repair_binding_changed','continuation_repair_unsent_not_proven','continuation_repair_approval_changed',
             'continuation_repair_native_binding','continuation_repair_history_changed','continuation_repair_window',
@@ -575,11 +572,17 @@ function westy_continuation_step_scoped(PDO $pdo,string $workflow,?callable $sen
                 :westy_continuation_accepted($candidate,$status)!==null){$intent=$candidate;break;}
         }
         if($intent===null){
-            if($grant===null)return $candidates?['state'=>'unresolved','continuation_key'=>$candidates[0]['continuation_key']]:['state'=>'ineligible'];
+            if($grant===null){
+                if($candidates)return ['state'=>'unresolved','continuation_key'=>$candidates[0]['continuation_key']];
+                if($status['state']!=='needs_human' || $status['ticket']['merged_into_id']!==null || $status['ticket']['resolved_at']!==null
+                    || !in_array($status['ticket']['status'],['open','in_progress','waiting'],true))return ['state'=>'ineligible'];
+                require_once __DIR__.'/westy_automatic_retry.php';
+                return westy_retry_pending($pdo,$w);
+            }
             try{$intent=westy_continuation_prepare($pdo,$workflow,$status);}
             catch(Throwable $e){
                 if(!westy_continuation_refusal($e))throw $e;
-                return $e->getMessage()==='continuation_retry_limit'?['state'=>'ineligible','reason'=>'continuation_retry_limit']:['state'=>'ineligible'];
+                return ['state'=>'ineligible'];
             }
         }
         $key=$intent['continuation_key'];

@@ -710,8 +710,6 @@ $makeContinuation=static function(bool $native=false,string $terminal='done')use
     unset($GLOBALS['continuation_receiver']);
     $p->exec('DELETE FROM endpoint_shell_actions');$p->exec('DELETE FROM westy_automatic_queue_origins');$p->exec('DELETE FROM westy_automatic_intake');
     queue_reset();$policy=westy_policy_read($p);westy_policy_save($p,1,$policy['revision'],westy_policy_defaults());
-    // These protocol/race cases use the supported zero wait; the default clock is exercised separately.
-    $GLOBALS['CONFIG']['westy_queue']['retry']=['backoff_minutes'=>[0,0]];
     $GLOBALS['CONFIG']['westy_workflow']['enabled']=true;$GLOBALS['CONFIG']['ai']['enabled']=true;
     $p->exec("UPDATE alerts SET rule_key='disk_pct:C:',metric_key='disk_pct',instance='C:' WHERE id=100");
     $q=queue_start_one();$item=queue_item($q);$sid=(int)$item['session_id'];
@@ -834,9 +832,28 @@ try{
     mp_active_tenant_write($p,1,static function()use($p,$w):void{
         foreach([51,52] as $priorSession)westy_continuation_record($p,$w['id'],westy_workflow_uuid(),'activated',['session_id'=>$priorSession],1,3);
     });
-    $status=westy_continuation_status($w,$receiver);$limit=null;
-    try{westy_continuation_prepare($p,$w['id'],$status);}catch(RuntimeException $e){$limit=$e->getMessage();}
-    check($limit==='continuation_retry_limit' && $server['resume_calls']===0 && $oldRows($w)===$before,'a third granted attempt stops before a new intent or dispatch');
+    require_once $root.'/lib/westy_automatic_retry.php';
+    $item=westy_queue_item_for_session($p,(int)$w['session_id']);
+    check(westy_retry_attempts($p,$w['id'])===0,'existing activations never charge the system retry budget');
+    $grant=$server['grant'];$server['grant']=null;
+    check(westy_continuation_step($p,$w['id'],$receiver)===['state'=>'ineligible'],'no automatic retry on a manually started case without a grant');
+    $p->prepare("INSERT INTO westy_automatic_queue_origins(tenant_id,queue_id,policy_revision,created_at) VALUES(1,?,?,UTC_TIMESTAMP())")->execute([$item['queue_id'],westy_policy_read($p)['revision']]);
+    $p->prepare("UPDATE westy_alert_workflows SET remote_state='human_owned' WHERE tenant_id=1 AND id=?")->execute([$w['id']]);
+    check(westy_continuation_step($p,$w['id'],$receiver)===['state'=>'ineligible'],'a ticket already taken by a person is never marked for automatic retry');
+    $p->prepare("UPDATE westy_alert_workflows SET remote_state='needs_human' WHERE tenant_id=1 AND id=?")->execute([$w['id']]);
+    $waiting=westy_continuation_step($p,$w['id'],$receiver);
+    check($waiting['reason']==='waiting' && $waiting['retry_at']===westy_workflow_utc($item['finished_at'])+360*60
+        && westy_continuation_step($p,$w['id'],$receiver)===$waiting && $server['resume_calls']===0,'automatic retry reports the exact wait without a grant');
+    check((int)$p->query("SELECT COUNT(*) FROM audit_log WHERE tenant_id=1 AND action='westy_retry_held'")->fetchColumn()===1
+        && str_contains(westy_workflow_snapshot($p,(int)$w['session_id'])['approval_policy'],gmdate('Y-m-d H:i',$waiting['retry_at'])),'repeated wait is recorded once and visible on the case');
+    mp_active_tenant_write($p,1,static function()use($p,$w):void{
+        foreach([53,54] as $priorSession)westy_continuation_record($p,$w['id'],westy_workflow_uuid(),'activated',['session_id'=>$priorSession,'retry_source'=>'system'],1,3);
+    });
+    check(westy_continuation_step($p,$w['id'],$receiver)['reason']==='limit_reached' && $server['resume_calls']===0
+        && str_contains(westy_workflow_snapshot($p,(int)$w['session_id'])['approval_policy'],'limit reached'),'automatic retry ceiling is visible and cannot start work');
+    $server['grant']=$grant;
+    check(westy_continuation_step($p,$w['id'],$receiver)['state']==='active' && $server['resume_calls']===1 && $oldRows($w)===$before,
+        'a real assignee hand-back resumes promptly even after the automatic retry limit');
     foreach(['missing','deny','live_lease','stop','live_native','expired_native'] as $gate){
         $p->exec('DELETE FROM endpoint_shell_preferences');
         $p->exec("UPDATE users SET suite_subject='continuation-staff' WHERE id=1");

@@ -449,6 +449,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'westy_queue'           => 'Updated its alert queue',
     'westy_queue_continued' => 'Moved on to the next alert in its queue',
     'westy_queue_tick_error'=> 'Encountered an error while processing an alert in its queue',
+    'westy_retry_held'      => 'Recorded why an automatic retry is waiting',
     'westy_repair'          => 'Recorded a step of a repair',
     'westy_permission_set'  => 'Changed how much Westy may do for a person',
     'westy_intake_resume'   => 'Resumed automatic alert investigation',

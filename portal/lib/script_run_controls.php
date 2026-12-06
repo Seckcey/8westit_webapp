@@ -365,7 +365,7 @@ function script_run_recheck_wait(PDO $pdo, array $run, array $target, array $age
         }
     }
     if ($allow) return '';
-    $shells = endpoint_shell_installed($pdo) ? tenant_query($pdo, "SELECT state,mode FROM endpoint_shell_actions
+    $shells = endpoint_shell_installed($pdo) ? tenant_query($pdo, "SELECT action_id,state,mode FROM endpoint_shell_actions
         WHERE tenant_id=? AND agent_id=? AND state='unknown' ORDER BY action_id" . ($pdo->inTransaction() ? ' FOR UPDATE' : ''),
         [tenant_require(), (int)$agent['id']])->fetchAll(PDO::FETCH_ASSOC) : [];
     $q = $pdo->prepare("SELECT id,job_type,status,picked_at,exit_code FROM jobs WHERE agent_id=? AND

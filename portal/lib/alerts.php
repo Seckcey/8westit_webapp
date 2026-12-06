@@ -190,9 +190,10 @@ function alert_lookup_rule(array $thresholds, string $mk, string $inst): ?array
 /** Identity for alerts whose trigger does not come from a threshold policy. */
 function alert_rule_identity(array $alert): ?array
 {
+    require_once __DIR__.'/alert_rule_keys.php';
     $key=(string)$alert['rule_key'];
     if ($key==='script_signal') $kind='script_signal';
-    elseif (str_starts_with($key,'baseline:')) $kind='baseline';
+    elseif (str_starts_with($key,MP_BASELINE_ALERT_PREFIX)) $kind='baseline';
     else return null;
     return [$kind,$key,(string)$alert['metric_key'],(string)$alert['instance']];
 }

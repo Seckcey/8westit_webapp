@@ -58,4 +58,17 @@ desk_check(array_values(array_unique($messages))===$expected && westy_desk_summa
 $p->exec('UPDATE agents SET is_archived=1 WHERE id=1');desk_check($read()===[],'archived device omitted');
 $p->exec("UPDATE agents SET is_archived=0,last_seen_at='2026-12-01 09:55:00' WHERE id=1");$p->exec('DROP VIEW jobs');
 desk_check(westy_desk_summary($read())==='','failed read gives no note');
+$pageAgents=$p->query('SELECT * FROM agents')->fetchAll(PDO::FETCH_ASSOC);
+$items=$pageAlerts=[];
+for ($id=1;$id<=WESTY_DESK_DETAIL_LIMIT+1;++$id) {
+    $items[]=['kind'=>'alert','agent_id'=>1,'alert_id'=>$id];
+    $pageAlerts[]=['id'=>$id,'agent_id'=>1,'status'=>'open','rule_key'=>'offline','opened_at'=>'2026-12-01 10:00:00'];
+}
+foreach (['2026-12-01 09:55:00'=>'The computer has not checked in since this alert opened.',
+    '2026-12-01 10:01:00'=>'The computer checked in after this alert opened.'] as $seen=>$expectedNote) {
+    foreach ($pageAgents as &$agent) if ((int)$agent['id']===1) $agent['last_seen_at']=$seen;
+    unset($agent);
+    $notes=westy_desk_page_notes($p,1,$items,$pageAlerts,$pageAgents);
+    desk_check(end($notes)===$expectedNote,'bounded hints use the actual check-in and ignore foreign and archived peers');
+}
 echo "Desk findings cases passed.\n";

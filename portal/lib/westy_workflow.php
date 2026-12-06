@@ -761,7 +761,9 @@ function westy_workflow_public(?array $w): ?array
 /** Read-only history projection. Execution callers keep the strict missing-ledger guard. */
 function westy_workflow_snapshot(PDO $pdo,int $sid): ?array
 {
-    try{return westy_workflow_public(westy_workflow_for_session($pdo,$sid));}
+    try{
+        $w=westy_workflow_for_session($pdo,$sid);
+    }
     catch(Throwable $unavailable){
         $s=tenant_query($pdo,'SELECT * FROM westy_diag_sessions WHERE tenant_id=? AND id=?',[tenant_require(),$sid])->fetch(PDO::FETCH_ASSOC);
         if(!$s||!in_array($s['status'],['done','error','aborted'],true)||$s['closed_at']===null||empty($s['workflow_key']))throw $unavailable;
@@ -785,6 +787,13 @@ function westy_workflow_snapshot(PDO $pdo,int $sid): ?array
         }
         throw $unavailable;
     }
+    $view=westy_workflow_public($w);
+    if (($view['state']??null)==='needs_human') {
+        require_once __DIR__.'/westy_automatic_retry.php';
+        $notice=westy_retry_notice(westy_retry_last_hold($pdo,$w),time());
+        if ($notice!=='') $view['approval_policy'].=' '.$notice;
+    }
+    return $view;
 }
 
 /** Canonical reset evidence, never a transport payload. Row strings remain byte-identical. */

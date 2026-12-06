@@ -117,16 +117,13 @@ try{
     // 360-minute window. Application code never adjusts this recorded timestamp.
     $p->exec('UPDATE automation_runs SET created_at=UTC_TIMESTAMP()-INTERVAL 361 MINUTE WHERE id='.$originalRun);
     check(westy_retry_policy()===['max_attempts'=>2,'backoff_minutes'=>[360,1440]],'two default waits measured from handoff');
-    $early=westy_continuation_step($p,$w['id'],$receiver);
-    check($early['state']==='ineligible' && $server['resume_calls']===0,'grant waits after the repair cooldown has elapsed');
-    $p->prepare('UPDATE westy_alert_queue_items SET finished_at=UTC_TIMESTAMP()-INTERVAL 361 MINUTE WHERE tenant_id=1 AND id=?')->execute([$oldItem['id']]);
     $p->beginTransaction();
     try{
         foreach([1,2] as $count){
-            westy_continuation_record($p,$w['id'],westy_workflow_uuid(),'activated',['session_id'=>12340+$count],1,3);
+            westy_continuation_record($p,$w['id'],westy_workflow_uuid(),'activated',['session_id'=>12340+$count,'retry_source'=>'system'],1,3);
             $item=westy_queue_item_for_session($p,$oldSid);
             $reason=westy_retry_eligible($p,$w,$item,time());
-            check(westy_retry_attempts($p,$w['id'])===$count && $reason===($count===1?'backoff':'attempt_limit'),'second wait and third attempt ceiling');
+            check(westy_retry_attempts($p,$w['id'])===$count && $reason===($count===1?'waiting':'limit_reached'),'second automatic wait and third automatic attempt ceiling');
         }
     }finally{$p->rollBack();}
     $before=$originalRows();
