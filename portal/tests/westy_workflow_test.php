@@ -5,7 +5,7 @@ require_once __DIR__ . '/../lib/westy_workflow_policy.php';
 /* Execute actual storage and tenant seam in an isolated tree, never loading checkout config. */
 $tmp = sys_get_temp_dir() . '/mp-westymsp-' . bin2hex(random_bytes(8));
 mkdir($tmp.'/lib',0700,true); mkdir($tmp.'/config',0700,true);
-$fixtureLibs = ['bootstrap.php','tenancy.php','westy_workflow.php','westy_workflow_continuation.php','westy_repair_continuation.php','endpoint_shell_policy.php','westy_workflow_policy.php','westy_workflow_learning.php',
+$fixtureLibs = ['bootstrap.php','tenancy.php','westy_workflow.php','westy_workflow_continuation.php','westy_repair_continuation.php','westy_takeback.php','endpoint_shell_policy.php','westy_workflow_policy.php','westy_workflow_learning.php',
     'westy_queue_policy.php','westy_alert_queue.php','westy_automatic_retry.php','repair_execution.php','repair_settlement.php','script_runs.php','westy_capability_policy.php','ai_staff.php','westy_stop.php'];
 foreach ($fixtureLibs as $f) copy(__DIR__.'/../lib/'.$f,$tmp.'/lib/'.$f);
 $customer = westy_workflow_uuid();
@@ -481,4 +481,20 @@ $grantStatus['ticket']['status']='open';$grantStatus['ticket']['assignee_id']=7;
 wf_check(westy_continuation_status_valid($statusRequest,$grantStatus,88),'exact current assignee grant discoverable');
 $grantStatus['ticket']['assignee_id']=8;
 wf_check(!westy_continuation_status_valid($statusRequest,$grantStatus,88),'stale assignee grant cannot be discovered');
+$contract=json_decode(file_get_contents(__DIR__.'/fixtures/westy_takeback_contract.json'),true,32,JSON_THROW_ON_ERROR);
+$body=json_encode($contract['request'],JSON_THROW_ON_ERROR);
+foreach (WESTY_TAKEBACK_REFUSALS as $reason) {
+    $reply=['ok'=>false,'error'=>$reason];
+    $GLOBALS['wf_http']=[409,json_encode($reply)];
+    wf_check(westy_workflow_send($body)===$reply,'take-back signs and preserves the 409 refusal '.$reason);
+}
+foreach ([[422,$contract['refusal']],[409,$contract['refusal']+['extra'=>1]],[409,['ok'=>false,'error'=>'unexpected']],
+    [200,$contract['refusal']],[201,$contract['granted']]] as [$code,$wire]) {
+    $GLOBALS['wf_http']=[$code,json_encode($wire)];
+    wf_check(westy_takeback_reply($contract['request'],westy_workflow_send($body),88)['result']==='unavailable','unrecognized wire response '.$code);
+}
+foreach ([false,true] as $replayed) {
+    $GLOBALS['wf_http']=[200,json_encode(array_replace($contract['granted'],['replayed'=>$replayed]))];
+    wf_check(westy_takeback_reply($contract['request'],westy_workflow_send($body),88)['result']==='granted','wire grant and exact replay');
+}
 echo "Westy workflow: $passed passed.\n";

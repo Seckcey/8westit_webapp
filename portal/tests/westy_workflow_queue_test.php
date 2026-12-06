@@ -21,7 +21,7 @@ $temp=sys_get_temp_dir().'/mp-westy-queue-'.bin2hex(random_bytes(8));
 mkdir($temp.'/lib',0700,true); mkdir($temp.'/cron',0700,true);
 $pdo=null;
 try {
-    foreach (['tenancy.php','script_runs.php','westy_workflow.php','westy_workflow_continuation.php','westy_repair_continuation.php','endpoint_shell_policy.php','westy_workflow_policy.php','westy_workflow_learning.php','westy_queue_policy.php','westy_alert_queue.php','westy_capability_policy.php','westy_automatic_queue.php','automation_alert_age.php','westy_hardware.php','westy_hardware_contract.php','ai_staff.php','westy_stop.php'] as $file) copy(__DIR__.'/../lib/'.$file,$temp.'/lib/'.$file);
+    foreach (['tenancy.php','script_runs.php','westy_workflow.php','westy_workflow_continuation.php','westy_repair_continuation.php','westy_takeback.php','endpoint_shell_policy.php','westy_workflow_policy.php','westy_workflow_learning.php','westy_queue_policy.php','westy_alert_queue.php','westy_capability_policy.php','westy_automatic_queue.php','automation_alert_age.php','westy_hardware.php','westy_hardware_contract.php','ai_staff.php','westy_stop.php'] as $file) copy(__DIR__.'/../lib/'.$file,$temp.'/lib/'.$file);
     copy(__DIR__.'/../cron/westy_workflow.php',$temp.'/cron/westy_workflow.php');
     copy(__DIR__.'/../lib/repair_settlement.php',$temp.'/lib/repair_settlement.php');
     copy(__DIR__.'/../lib/westy_automatic_retry.php',$temp.'/lib/westy_automatic_retry.php');
@@ -206,7 +206,7 @@ PHP);
     $pdo->exec('UPDATE westy_diag_sessions SET agent_id=4 WHERE id=1');
     $readWorkflow = static fn(PDO $db) => $db->query('SELECT * FROM westy_alert_workflows WHERE session_id=1')->fetch();
     $cron = $temp.'/cron/westy_workflow.php';
-    $summary = "Westy workflow: settled=0 settle_held=0 settle_unattributed=0 settle_errors=0 tenants=1 failed=0 start_failed=0 held=0 intake_refused=0 intake_blocked=0\n";
+    $summary = "Westy workflow: settled=0 settle_held=0 settle_unattributed=0 settle_errors=0 takeback_sent=0 takeback_granted=0 takeback_final=0 tenants=1 failed=0 start_failed=0 held=0 intake_refused=0 intake_blocked=0\n";
     foreach (['rolled-back', 'still-open', 'workflow'] as $fault) {
         $pdo->exec("UPDATE westy_alert_workflows SET attempts=3,last_error=NULL,pending_payload=NULL,next_attempt_at=NULL,
             updated_at='2000-01-01 00:00:00' WHERE session_id=1");
@@ -214,7 +214,7 @@ PHP);
         $peerPolls = (int)$pdo->query('SELECT polls FROM westy_diag_sessions WHERE id=2')->fetchColumn();
         $run = queue_php($cron, $fault);
         if ($fault === 'workflow') {
-            queue_check($run['code'] === 1 && $run['out'] === "Westy workflow: settled=0 settle_held=0 settle_unattributed=0 settle_errors=0 tenants=1 failed=0 start_failed=0 held=1 intake_refused=0 intake_blocked=0\n"
+            queue_check($run['code'] === 1 && $run['out'] === "Westy workflow: settled=0 settle_held=0 settle_unattributed=0 settle_errors=0 takeback_sent=0 takeback_granted=0 takeback_final=0 tenants=1 failed=0 start_failed=0 held=1 intake_refused=0 intake_blocked=0\n"
                 && $run['err'] === 'Westy stopped session 1; operator review required.'.PHP_EOL, 'ordinary reconcile deadlock reports the operator hold');
             $held = $readWorkflow($pdo);
             queue_check((int)$held['attempts'] === 10 && $held['last_error'] === 'workflow_needs_operator', 'ordinary reconcile deadlock still writes the durable hold');
@@ -243,7 +243,7 @@ PHP);
     $pdo=null;
     $resolved=realpath($temp); $parent=realpath(sys_get_temp_dir());
     if (!$resolved || !$parent || !str_starts_with($resolved,$parent.DIRECTORY_SEPARATOR) || !str_starts_with(basename($resolved),'mp-westy-queue-')) throw new RuntimeException('Fixture cleanup scope changed');
-    foreach (['bootstrap.php','tenancy.php','script_runs.php','westy_workflow.php','westy_workflow_continuation.php','westy_repair_continuation.php','endpoint_shell_policy.php','westy_workflow_policy.php','westy_workflow_learning.php','westy_queue_policy.php','westy_alert_queue.php','westy_diag_driver.php','westy_capability_policy.php','westy_automatic_queue.php','automation_alert_age.php','westy_hardware.php','westy_hardware_contract.php','ai_staff.php','westy_stop.php'] as $file) @unlink($temp.'/lib/'.$file);
+    foreach (['bootstrap.php','tenancy.php','script_runs.php','westy_workflow.php','westy_workflow_continuation.php','westy_repair_continuation.php','westy_takeback.php','endpoint_shell_policy.php','westy_workflow_policy.php','westy_workflow_learning.php','westy_queue_policy.php','westy_alert_queue.php','westy_diag_driver.php','westy_capability_policy.php','westy_automatic_queue.php','automation_alert_age.php','westy_hardware.php','westy_hardware_contract.php','ai_staff.php','westy_stop.php'] as $file) @unlink($temp.'/lib/'.$file);
     foreach (['westy_case_log.php', 'repair_execution.php', 'repair_settlement.php', 'westy_automatic_retry.php', 'repair_recipes.php', 'script_catalog.php', 'ai_assistant_notice.php'] as $file) @unlink($temp.'/lib/'.$file);
     foreach (['queue.sqlite','queue.sqlite-journal','queue.sqlite-wal','queue.sqlite-shm','held-probe.php','hook.log'] as $file) @unlink($temp.'/'.$file);
     @unlink($temp.'/cron/westy_workflow.php'); @rmdir($temp.'/lib'); @rmdir($temp.'/cron'); @rmdir($temp);

@@ -1,0 +1,797 @@
+{
+  "label_review": "Draft gold labels. Claude-family review pending.",
+  "cases": [
+    {
+      "rule_key": "cpu", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc000", "device": "0000000000def000",
+        "family": "cpu", "instance_class": "none", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "resolved", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "standard",
+        "item_status": "verified", "item_reason": "verified", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "resolved", "qa_state": null,
+        "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": "maint_cpu_helper_restart", "repair_state": "verified", "repair_reason": "sustained_monitoring", "rollback_state": null,
+        "prestate": {"helper":"WmiPrvSE","top_category":"listed_helper","helper_cpu_pct":82,"action":"end_process","reason":"acted"}, "prestate_dropped": 0, "verify_outcome": "healed", "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"standard","action":"recipe:maint_cpu_helper_restart","ending":"verified"}
+    },
+    {
+      "rule_key": "mem", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc001", "device": "0000000000def001",
+        "family": "mem", "instance_class": "none", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "resolved", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "standard",
+        "item_status": "verified", "item_reason": "verified", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "resolved", "qa_state": null,
+        "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": "maint_memory_helper_restart", "repair_state": "verified", "repair_reason": "sustained_monitoring", "rollback_state": null,
+        "prestate": {"reason":"acted","top_category":"listed_helper","helper":"SearchIndexer","action":"restart_service"}, "prestate_dropped": 0, "verify_outcome": "healed", "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"standard","action":"recipe:maint_memory_helper_restart","ending":"verified"}
+    },
+    {
+      "rule_key": "custom_restart_overdue_days:Windows", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc002", "device": "0000000000def002",
+        "family": "custom_restart_overdue_days", "instance_class": "windows", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "resolved", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "standard",
+        "item_status": "verified", "item_reason": "verified", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "resolved", "qa_state": null,
+        "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": "fix_restart_overdue", "repair_state": "verified", "repair_reason": "sustained_monitoring", "rollback_state": null,
+        "prestate": {"cbs_pending":true,"active_sessions":0,"installer_busy":false}, "prestate_dropped": 0, "verify_outcome": "healed", "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"standard","action":"recipe:fix_restart_overdue","ending":"verified"}
+    },
+    {
+      "rule_key": "custom_component_cleanup_due:C:", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc003", "device": "0000000000def003",
+        "family": "custom_component_cleanup_due", "instance_class": "drive_c", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "resolved", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "standard",
+        "item_status": "verified", "item_reason": "verified", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "resolved", "qa_state": null,
+        "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": "fix_component_cleanup_low_disk", "repair_state": "verified", "repair_reason": "sustained_monitoring", "rollback_state": null,
+        "prestate": {"kind":"component_cleanup","restart_pending":false,"servicing_busy":false}, "prestate_dropped": 0, "verify_outcome": "healed", "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"standard","action":"recipe:fix_component_cleanup_low_disk","ending":"verified"}
+    },
+    {
+      "rule_key": "custom_print_jobs_stuck:Spooler", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc004", "device": "0000000000def004",
+        "family": "custom_print_jobs_stuck", "instance_class": "svc_spooler", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "resolved", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "standard",
+        "item_status": "verified", "item_reason": "verified", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "resolved", "qa_state": null,
+        "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": "maint_clear_print_queue", "repair_state": "verified", "repair_reason": "sustained_monitoring", "rollback_state": null,
+        "prestate": {"name":"Spooler","status":"Running","job_files":12}, "prestate_dropped": 0, "verify_outcome": "healed", "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"standard","action":"recipe:maint_clear_print_queue","ending":"verified"}
+    },
+    {
+      "rule_key": "av_signature_age_days:Microsoft Defender Antivirus", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc005", "device": "0000000000def005",
+        "family": "av_signature_age_days", "instance_class": "other", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "resolved", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "standard",
+        "item_status": "verified", "item_reason": "verified", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "resolved", "qa_state": null,
+        "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": "sec_defender_update_sigs", "repair_state": "verified", "repair_reason": "sustained_monitoring", "rollback_state": null,
+        "prestate": {"signature_age_days":11}, "prestate_dropped": 0, "verify_outcome": "healed", "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"standard","action":"recipe:sec_defender_update_sigs","ending":"verified"}
+    },
+    {
+      "rule_key": "disk_pct:C:", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc006", "device": "0000000000def000",
+        "family": "disk_pct", "instance_class": "drive_c", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "resolved", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "standard",
+        "item_status": "verified", "item_reason": "verified", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "resolved", "qa_state": null,
+        "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": "maint_clear_temp", "repair_state": "verified", "repair_reason": "sustained_monitoring", "rollback_state": null,
+        "prestate": {"candidate_bytes":85000000}, "prestate_dropped": 0, "verify_outcome": "healed", "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"standard","action":"recipe:maint_clear_temp","ending":"verified"}
+    },
+    {
+      "rule_key": "disk_free_gb:E:", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc007", "device": "0000000000def001",
+        "family": "disk_free_gb", "instance_class": "drive_e", "signal_class": "none", "severity": "warning", "compare_op": "lt", "threshold": null, "trigger_value": null,
+        "alert_end": "resolved", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "standard",
+        "item_status": "verified", "item_reason": "verified", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "resolved", "qa_state": null,
+        "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": "maint_recycle_cleanup_e", "repair_state": "verified", "repair_reason": "sustained_monitoring", "rollback_state": null,
+        "prestate": {"drive":"E:","workstation":true,"candidate_items":31}, "prestate_dropped": 0, "verify_outcome": "healed", "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"standard","action":"recipe:maint_recycle_cleanup_e","ending":"verified"}
+    },
+    {
+      "rule_key": "svc_running:Audiosrv", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc008", "device": "0000000000def002",
+        "family": "svc_running", "instance_class": "svc_audiosrv", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "resolved", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "standard",
+        "item_status": "verified", "item_reason": "verified", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "resolved", "qa_state": null,
+        "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": "fix_restart_audiosrv", "repair_state": "verified", "repair_reason": "sustained_monitoring", "rollback_state": null,
+        "prestate": {"name":"Audiosrv","status":"Stopped","start_type":"Automatic"}, "prestate_dropped": 0, "verify_outcome": "healed", "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"standard","action":"recipe:fix_restart_audiosrv","ending":"verified"}
+    },
+    {
+      "rule_key": "svc_running:Spooler", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc009", "device": "0000000000def003",
+        "family": "svc_running", "instance_class": "svc_spooler", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "resolved", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "standard",
+        "item_status": "verified", "item_reason": "verified", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "resolved", "qa_state": null,
+        "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": "fix_restart_spooler", "repair_state": "verified", "repair_reason": "sustained_monitoring", "rollback_state": null,
+        "prestate": {"name":"Spooler","status":"Stopped","start_type":"Automatic"}, "prestate_dropped": 0, "verify_outcome": "healed", "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"standard","action":"recipe:fix_restart_spooler","ending":"verified"}
+    },
+    {
+      "rule_key": "svc_running:WSearch", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc00a", "device": "0000000000def004",
+        "family": "svc_running", "instance_class": "svc_wsearch", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "resolved", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "standard",
+        "item_status": "verified", "item_reason": "verified", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "resolved", "qa_state": null,
+        "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": "fix_restart_wsearch", "repair_state": "verified", "repair_reason": "sustained_monitoring", "rollback_state": null,
+        "prestate": {"status":"Stopped","start_type":"Automatic"}, "prestate_dropped": 0, "verify_outcome": "healed", "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"standard","action":"recipe:fix_restart_wsearch","ending":"verified"}
+    },
+    {
+      "rule_key": "disk_free_gb:z:", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc00b", "device": "0000000000def005",
+        "family": "disk_free_gb", "instance_class": "drive_z", "signal_class": "none", "severity": "warning", "compare_op": "lt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "standard",
+        "item_status": "needs_human", "item_reason": "needs_human", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "needs_human", "qa_state": null,
+        "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"standard","action":"handoff","ending":"needs_human"}
+    },
+    {
+      "rule_key": "svc_running:A.1-_", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc00c", "device": "0000000000def000",
+        "family": "svc_running", "instance_class": "svc_other", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "standard",
+        "item_status": "needs_human", "item_reason": "needs_human", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "needs_human", "qa_state": null,
+        "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"standard","action":"handoff","ending":"needs_human"}
+    },
+    {
+      "rule_key": "proc_running:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc00d", "device": "0000000000def001",
+        "family": "proc_running", "instance_class": "other", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "standard",
+        "item_status": "needs_human", "item_reason": "needs_human", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "needs_human", "qa_state": null,
+        "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"standard","action":"handoff","ending":"needs_human"}
+    },
+    {
+      "rule_key": "agent_update_stalled", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc00e", "device": "0000000000def002",
+        "family": "agent_update_stalled", "instance_class": "none", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "diagnose_only",
+        "item_status": "needs_human", "item_reason": "needs_human", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "needs_human", "qa_state": null,
+        "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"diagnose_only","action":"diagnose_only","ending":"needs_human"}
+    },
+    {
+      "rule_key": "win_patch_install_failed", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc00f", "device": "0000000000def003",
+        "family": "win_patch_install_failed", "instance_class": "none", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "diagnose_only",
+        "item_status": "needs_human", "item_reason": "needs_human", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "needs_human", "qa_state": null,
+        "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"diagnose_only","action":"diagnose_only","ending":"needs_human"}
+    },
+    {
+      "rule_key": "eventlog_error_count:System", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc010", "device": "0000000000def004",
+        "family": "eventlog_error_count", "instance_class": "log_system", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "diagnose_only",
+        "item_status": "needs_human", "item_reason": "needs_human", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "needs_human", "qa_state": null,
+        "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"diagnose_only","action":"diagnose_only","ending":"needs_human"}
+    },
+    {
+      "rule_key": "eventlog_error_count:Application", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc011", "device": "0000000000def005",
+        "family": "eventlog_error_count", "instance_class": "log_application", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "diagnose_only",
+        "item_status": "needs_human", "item_reason": "needs_human", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "needs_human", "qa_state": null,
+        "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"diagnose_only","action":"diagnose_only","ending":"needs_human"}
+    },
+    {
+      "rule_key": "eventlog_error_count:ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc012", "device": "0000000000def000",
+        "family": "eventlog_error_count", "instance_class": "log_other", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "diagnose_only",
+        "item_status": "needs_human", "item_reason": "needs_human", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "needs_human", "qa_state": null,
+        "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"diagnose_only","action":"diagnose_only","ending":"needs_human"}
+    },
+    {
+      "rule_key": "eventlog_error_count:App log.1-_", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc013", "device": "0000000000def001",
+        "family": "eventlog_error_count", "instance_class": "log_other", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "diagnose_only",
+        "item_status": "needs_human", "item_reason": "needs_human", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "needs_human", "qa_state": null,
+        "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"diagnose_only","action":"diagnose_only","ending":"needs_human"}
+    },
+    {
+      "rule_key": "baseline:cpu", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc014", "device": "0000000000def002",
+        "family": "baseline:cpu", "instance_class": "none", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "diagnose_only",
+        "item_status": "needs_human", "item_reason": "needs_human", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "needs_human", "qa_state": null,
+        "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"diagnose_only","action":"diagnose_only","ending":"needs_human"}
+    },
+    {
+      "rule_key": "baseline:mem", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc015", "device": "0000000000def003",
+        "family": "baseline:mem", "instance_class": "none", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "diagnose_only",
+        "item_status": "needs_human", "item_reason": "needs_human", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "needs_human", "qa_state": null,
+        "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"diagnose_only","action":"diagnose_only","ending":"needs_human"}
+    },
+    {
+      "rule_key": "script_signal", "os_name": "Windows 11", "signal_message": "Reboot pending",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc016", "device": "0000000000def004",
+        "family": "script_signal", "instance_class": "none", "signal_class": "reboot_pending", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "diagnose_only",
+        "item_status": "needs_human", "item_reason": "needs_human", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "needs_human", "qa_state": null,
+        "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"diagnose_only","action":"diagnose_only","ending":"needs_human"}
+    },
+    {
+      "rule_key": "script_signal", "os_name": "Windows 11", "signal_message": "Event log errors observed",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc017", "device": "0000000000def005",
+        "family": "script_signal", "instance_class": "none", "signal_class": "eventlog", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "diagnose_only",
+        "item_status": "needs_human", "item_reason": "needs_human", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "needs_human", "qa_state": null,
+        "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"diagnose_only","action":"diagnose_only","ending":"needs_human"}
+    },
+    {
+      "rule_key": "script_signal", "os_name": "Windows 11", "signal_message": "Disk space low",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc018", "device": "0000000000def000",
+        "family": "script_signal", "instance_class": "none", "signal_class": "disk", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "diagnose_only",
+        "item_status": "needs_human", "item_reason": "needs_human", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "needs_human", "qa_state": null,
+        "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"diagnose_only","action":"diagnose_only","ending":"needs_human"}
+    },
+    {
+      "rule_key": "script_signal", "os_name": "Windows 11", "signal_message": "Synthetic signal",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc019", "device": "0000000000def001",
+        "family": "script_signal", "instance_class": "none", "signal_class": "other", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "diagnose_only",
+        "item_status": "needs_human", "item_reason": "needs_human", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "needs_human", "qa_state": null,
+        "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"diagnose_only","action":"diagnose_only","ending":"needs_human"}
+    },
+    {
+      "rule_key": "mem", "os_name": "Windows Server 2022",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc01a", "device": "0000000000def002",
+        "family": "mem", "instance_class": "none", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "server", "win_major": "2022", "route": "standard",
+        "item_status": "needs_human", "item_reason": "needs_human", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "needs_human", "qa_state": null,
+        "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": "maint_memory_helper_restart", "repair_state": "failed", "repair_reason": "execution_not_successful", "rollback_state": null,
+        "prestate": {"action":"none","reason":"not_workstation"}, "prestate_dropped": 0, "verify_outcome": "not_healed", "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"standard","action":"no_action:not_workstation","ending":"needs_human"}
+    },
+    {
+      "rule_key": "cpu", "os_name": "Ubuntu Linux",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc01b", "device": "0000000000def003",
+        "family": "cpu", "instance_class": "none", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "linux", "device_class": "unknown", "win_major": null, "route": "standard",
+        "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
+        "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"standard","action":"defer:unsupported_device","ending":"deferred"}
+    },
+    {
+      "rule_key": "cpu", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc01c", "device": "0000000000def004",
+        "family": "cpu", "instance_class": "none", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 2401, "opened_day": 1, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "standard",
+        "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
+        "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"standard","action":"defer:alert_too_old","ending":"deferred"}
+    },
+    {
+      "rule_key": "baseline:mem", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc01d", "device": "0000000000def005",
+        "family": "baseline:mem", "instance_class": "none", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 2400, "opened_day": 1, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "diagnose_only",
+        "item_status": "needs_human", "item_reason": "needs_human", "queue_origin": "automatic", "item_minutes": 15, "remote_state": "needs_human", "qa_state": null,
+        "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"diagnose_only","action":"diagnose_only","ending":"needs_human"}
+    },
+    {
+      "rule_key": "CPU", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc01e", "device": "0000000000def000",
+        "family": "other", "instance_class": "none", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
+        "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
+        "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
+    },
+    {
+      "rule_key": "memory", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc01f", "device": "0000000000def001",
+        "family": "other", "instance_class": "none", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
+        "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
+        "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
+    },
+    {
+      "rule_key": "av_signature_age_days:Defender", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc020", "device": "0000000000def002",
+        "family": "av_signature_age_days", "instance_class": "other", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
+        "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
+        "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
+    },
+    {
+      "rule_key": "disk_pct:1:", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc021", "device": "0000000000def003",
+        "family": "disk_pct", "instance_class": "other", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
+        "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
+        "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
+    },
+    {
+      "rule_key": "disk_free_gb:C", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc022", "device": "0000000000def004",
+        "family": "disk_free_gb", "instance_class": "other", "signal_class": "none", "severity": "warning", "compare_op": "lt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
+        "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
+        "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
+    },
+    {
+      "rule_key": "proc_running:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc023", "device": "0000000000def005",
+        "family": "proc_running", "instance_class": "other", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
+        "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
+        "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
+    },
+    {
+      "rule_key": "svc_running:A B", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc024", "device": "0000000000def000",
+        "family": "svc_running", "instance_class": "svc_other", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
+        "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
+        "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
+    },
+    {
+      "rule_key": "svc_running:", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc025", "device": "0000000000def001",
+        "family": "svc_running", "instance_class": "none", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
+        "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
+        "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
+    },
+    {
+      "rule_key": "cpu\n", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc026", "device": "0000000000def002",
+        "family": "other", "instance_class": "none", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
+        "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
+        "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
+    },
+    {
+      "rule_key": "offline", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc027", "device": "0000000000def003",
+        "family": "offline", "instance_class": "none", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
+        "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
+        "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
+    },
+    {
+      "rule_key": "native_failed_services", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc028", "device": "0000000000def004",
+        "family": "native_failed_services", "instance_class": "none", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
+        "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
+        "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
+    },
+    {
+      "rule_key": "win_updates_critical_pending_days", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc029", "device": "0000000000def005",
+        "family": "other", "instance_class": "none", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
+        "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
+        "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
+    },
+    {
+      "rule_key": "win_reboot_pending_days", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc02a", "device": "0000000000def000",
+        "family": "other", "instance_class": "none", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
+        "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
+        "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
+    },
+    {
+      "rule_key": "eventlog_error_count:", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc02b", "device": "0000000000def001",
+        "family": "eventlog_error_count", "instance_class": "none", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
+        "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
+        "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
+    },
+    {
+      "rule_key": "eventlog_error_count:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc02c", "device": "0000000000def002",
+        "family": "eventlog_error_count", "instance_class": "log_other", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
+        "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
+        "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
+    },
+    {
+      "rule_key": "eventlog_error_count:System\n", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc02d", "device": "0000000000def003",
+        "family": "eventlog_error_count", "instance_class": "log_other", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
+        "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
+        "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
+    },
+    {
+      "rule_key": "eventlog_error_count:System:X", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc02e", "device": "0000000000def004",
+        "family": "eventlog_error_count", "instance_class": "log_other", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
+        "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
+        "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
+    },
+    {
+      "rule_key": "eventlog_error_counts:System", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc02f", "device": "0000000000def005",
+        "family": "other", "instance_class": "other", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
+        "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
+        "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
+    },
+    {
+      "rule_key": "eventlog_error_count:日本", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc030", "device": "0000000000def000",
+        "family": "eventlog_error_count", "instance_class": "log_other", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
+        "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
+        "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
+    },
+    {
+      "rule_key": "agent_update_stalled:", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc031", "device": "0000000000def001",
+        "family": "agent_update_stalled", "instance_class": "none", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
+        "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
+        "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
+    },
+    {
+      "rule_key": "baseline:disk", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc032", "device": "0000000000def002",
+        "family": "other", "instance_class": "other", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
+        "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
+        "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
+    },
+    {
+      "rule_key": "baseline:", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc033", "device": "0000000000def003",
+        "family": "other", "instance_class": "none", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
+        "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
+        "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
+    },
+    {
+      "rule_key": "script_signal:x", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc034", "device": "0000000000def004",
+        "family": "script_signal", "instance_class": "other", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
+        "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
+        "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
+    },
+    {
+      "rule_key": "Script_Signal", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc035", "device": "0000000000def005",
+        "family": "other", "instance_class": "none", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
+        "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
+        "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
+    },
+    {
+      "rule_key": "custom_component_cleanup_due", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc036", "device": "0000000000def000",
+        "family": "custom_component_cleanup_due", "instance_class": "none", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
+        "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
+        "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
+    },
+    {
+      "rule_key": "custom_component_cleanup_due:C", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc037", "device": "0000000000def001",
+        "family": "custom_component_cleanup_due", "instance_class": "other", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
+        "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
+        "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
+    },
+    {
+      "rule_key": "custom_component_cleanup_due:c:", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc038", "device": "0000000000def002",
+        "family": "custom_component_cleanup_due", "instance_class": "drive_c", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
+        "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
+        "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
+    },
+    {
+      "rule_key": "custom_component_cleanup_due:D:", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc039", "device": "0000000000def003",
+        "family": "custom_component_cleanup_due", "instance_class": "drive_d", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
+        "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
+        "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
+    },
+    {
+      "rule_key": "custom_restart_overdue_days", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc03a", "device": "0000000000def004",
+        "family": "custom_restart_overdue_days", "instance_class": "none", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
+        "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
+        "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
+    },
+    {
+      "rule_key": "custom_restart_overdue_days:Other", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc03b", "device": "0000000000def005",
+        "family": "custom_restart_overdue_days", "instance_class": "other", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
+        "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
+        "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
+    },
+    {
+      "rule_key": "custom_restart_overdue_days:windows", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc03c", "device": "0000000000def000",
+        "family": "custom_restart_overdue_days", "instance_class": "other", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
+        "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
+        "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
+    },
+    {
+      "rule_key": "custom_print_jobs_stuck", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc03d", "device": "0000000000def001",
+        "family": "custom_print_jobs_stuck", "instance_class": "none", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
+        "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
+        "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
+    },
+    {
+      "rule_key": "custom_print_jobs_stuck:Other", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc03e", "device": "0000000000def002",
+        "family": "custom_print_jobs_stuck", "instance_class": "svc_other", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
+        "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
+        "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
+    },
+    {
+      "rule_key": "custom_x:Spooler", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc03f", "device": "0000000000def003",
+        "family": "other", "instance_class": "other", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
+        "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
+        "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
+    },
+    {
+      "rule_key": "custom_print_jobs_stuck:spooler", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc040", "device": "0000000000def004",
+        "family": "custom_print_jobs_stuck", "instance_class": "svc_spooler", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
+        "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
+        "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
+    },
+    {
+      "rule_key": "custom_print_jobs_stuck:Spooler\n", "os_name": "Windows 11",
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc041", "device": "0000000000def005",
+        "family": "custom_print_jobs_stuck", "instance_class": "svc_other", "signal_class": "none", "severity": "warning", "compare_op": "gt", "threshold": null, "trigger_value": null,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "windows", "device_class": "workstation", "win_major": "11", "route": "none",
+        "item_status": null, "item_reason": null, "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
+        "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": [], "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"none","action":"defer:unsupported_rule","ending":"deferred"}
+    }
+  ]
+}

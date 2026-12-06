@@ -36,4 +36,5 @@ westy_workflow|60|* * * * *|docs/WESTY_WORKFLOW_SCHEDULER.md; verified live 2026
 # enroll_credential_report is an on-demand, read-only inventory for enrollment secret changes.
 # install_cleanup_report is an on-demand, read-only Windows installer cleanup report.
 # westy_outcome_report is an on-demand report of aggregate alert outcomes.
+# westy_eval_export is an on-demand, read-only export of scrubbed case facts.
 # cron_heartbeat_check is the independent 15-minute watchdog; it does not watch itself.

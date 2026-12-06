@@ -192,8 +192,10 @@ try {
         });
     } catch (Throwable $logError) { error_log('[milepost] case_log_cron_unavailable'); }
     if($intakeReadFailures>0)fwrite(STDERR,'Westy alert intake: failed_reads='.$intakeReadFailures.PHP_EOL);
+    $takeback=westy_takeback_counts();
     fwrite(STDOUT, 'Westy workflow: settled='.$settlement['settled'].' settle_held='.$settlement['held']
         .' settle_unattributed='.$settlement['unattributed'].' settle_errors='.$settlement['errors']
+        .' takeback_sent='.$takeback['sent'].' takeback_granted='.$takeback['granted'].' takeback_final='.$takeback['final']
         . ' tenants=' . $result['attempted'] . ' failed=' . $result['failed'] . ' start_failed=' . $startFailures
         . ' held=' . $heldSessions . ' intake_refused=' . $intakeRefused . ' intake_blocked=' . $intakeBlocked."\n");
     $exitCode=$startFailures>0||$heldSessions>0||$intakeBlocked>0?1:$result['exit_code'];
