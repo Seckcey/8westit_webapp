@@ -4,6 +4,7 @@ declare(strict_types=1);
 define('WESTY_SETTLEMENT_TEST_FIXTURE',true);
 require __DIR__.'/westy_intake_fence_mysql_test.php';
 require_once $root.'/lib/repair_settlement.php';
+require_once $root.'/lib/endpoint_shell_alert.php';
 $p->exec('CREATE TABLE agent_metrics_latest(agent_id INT PRIMARY KEY,uptime_secs BIGINT,sampled_at DATETIME)');
 $p->exec('INSERT INTO agent_metrics_latest VALUES(13,15,UTC_TIMESTAMP()),(3,15,UTC_TIMESTAMP())');
 $p->exec('UPDATE agents SET last_seen_at=UTC_TIMESTAMP() WHERE id IN (3,13)');

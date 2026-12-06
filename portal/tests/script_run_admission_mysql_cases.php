@@ -19,9 +19,10 @@ $p->exec('ALTER TABLE jobs MODIFY job_type VARCHAR(32) NOT NULL');
 $p->exec('CREATE TABLE endpoint_shell_presence(tenant_id INT UNSIGNED NOT NULL) ENGINE=InnoDB');
 $p->exec('CREATE TABLE endpoint_shell_preferences(tenant_id INT UNSIGNED NOT NULL,client_id INT UNSIGNED NOT NULL,
     subject VARCHAR(64) NOT NULL,tool_restrictions_json JSON NULL,PRIMARY KEY(tenant_id,client_id,subject)) ENGINE=InnoDB');
-$p->exec('CREATE TABLE endpoint_shell_actions(tenant_id INT UNSIGNED NOT NULL,agent_id INT UNSIGNED NOT NULL,
-    action_id VARCHAR(64) NOT NULL,state VARCHAR(24) NOT NULL,mode VARCHAR(24) NOT NULL,created_at DATETIME NOT NULL,PRIMARY KEY(tenant_id,action_id),
-    KEY idx_sra_action_agent(tenant_id,agent_id)) ENGINE=InnoDB');
+// Deny checks the native action's receipt binding, including its origin and expiry.
+foreach (mp_test_sql_statements(file_get_contents(mp_test_migration('endpoint_shell_v1.sql'))) as $sql) {
+    if (str_starts_with($sql,'CREATE TABLE endpoint_shell_actions (')) $p->exec($sql);
+}
 
 function sra_switch(bool $enabled): void
 {
@@ -70,6 +71,18 @@ function sra_seed(int $count=2, array $overrides=[]): int
 function sra_claim(int $agent=1): ?array
 {
     global $p;return script_run_claim($p,srm_row('agents',$agent));
+}
+function sra_native_action(string $origin,string $state): string
+{
+    global $p;
+    $id=bin2hex(random_bytes(16));
+    $q=$p->prepare("INSERT INTO endpoint_shell_actions(action_id,tenant_id,client_id,agent_id,session_id,subject,actor_scope_json,
+        conversation_id,run_id,origin_channel,request_key,request_hash,script_sha256,mode,effect,state,created_at,expires_at)
+        VALUES(?,1,10,1,?,'synthetic-subject-7',JSON_OBJECT('subject','synthetic-subject-7'),?,?,?,?,
+        SHA2('synthetic request',256),SHA2('synthetic script',256),'script','Synthetic native work',?,
+        UTC_TIMESTAMP()-INTERVAL 2 MINUTE,TIMESTAMPADD(MINUTE,?,UTC_TIMESTAMP()))");
+    $q->execute([$id,$id,$id,$id,$origin,$id,$state,$state==='unknown'?-1:5]);
+    return $id;
 }
 function sra_empty(int $run, string $label): void
 {
@@ -136,8 +149,7 @@ foreach (script_run_busy_types() as $type) foreach (['queued','running'] as $sta
     sra_empty($run,'busy leaves no linked job or reservation '.$type.'/'.$status);
 }
 sra_reset();sra_approve();$run=sra_seed();
-$p->exec("INSERT INTO endpoint_shell_actions(tenant_id,agent_id,action_id,state,mode,created_at)
-    VALUES(1,1,'synthetic-native','running','shell',UTC_TIMESTAMP())");
+sra_native_action('portal','running');
 srm_check(sra_claim()===null && srm_targets($run)[0]['reason_code']==='computer_busy','active native shell prevents delivery');
 sra_empty($run,'native busy does not mint');
 
