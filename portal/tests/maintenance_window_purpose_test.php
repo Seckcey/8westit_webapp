@@ -53,6 +53,7 @@ register_shutdown_function(static function () use ($fixture): void {
 });
 copy(__DIR__ . '/../public/alerts_action.php', $fixture . '/public/alerts_action.php');
 copy(__DIR__ . '/../lib/alerts.php', $fixture . '/lib/alerts.php');
+copy(__DIR__ . '/../lib/alert_rule_keys.php', $fixture . '/lib/alert_rule_keys.php');
 foreach (['auth', 'bootstrap', 'policy', 'tenancy', 'snmp_network_alerts', 'snmp_network_rules', 'alert_workflow'] as $lib) {
     file_put_contents($fixture . '/lib/' . $lib . '.php', '<?php');
 }

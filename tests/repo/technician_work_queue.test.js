@@ -20,6 +20,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
@@ -93,6 +94,27 @@ test('the Phase 5.1 PHP test source is hermetic and asserts the no-leak proof', 
   assert.match(SRC, /register_shutdown_function/, 'must register cleanup immediately');
   assert.ok(!/dirname\(__DIR__\)\s*\.\s*['"]\/config/.test(SRC), 'must not construct the checkout config path');
   assert.match(SRC, /no device\/job secret sentinel leaks/, 'must assert no device/job secret leaks');
+});
+
+test('Needs attention browser fixtures ship the page and its real PHP dependencies', async (t) => {
+  const { copyWorkQueuePage } = await import('../../portal/tests/work_queue_browser_fixture.mjs');
+  const portal = path.join(REPO_ROOT, 'portal');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-work-queue-fixture-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (const dir of ['public', 'lib']) fs.mkdirSync(path.join(root, dir));
+  await copyWorkQueuePage(portal, root);
+
+  const page = fs.readFileSync(path.join(root, 'public/work_queue.php'), 'utf8');
+  assert.equal(page, read('portal/public/work_queue.php'));
+  // Each harness provides these integration boundaries, including its own AI setup.
+  const supplied = new Set(['render', 'tenancy', 'realtime', 'patch', 'westy_workflow', 'westy_alert_queue', 'ai']);
+  const requires = [...page.matchAll(/^require_once\s+__DIR__\s*\.\s*['"]\/\.\.\/lib\/(\w+)\.php['"]/gm)];
+  assert.ok(requires.length > 0, 'expected the PHP page to require its libraries');
+  for (const [, name] of requires) {
+    if (supplied.has(name)) continue;
+    const file = path.join('lib', name + '.php');
+    assert.deepStrictEqual(fs.readFileSync(path.join(root, file)), fs.readFileSync(path.join(portal, file)), file);
+  }
 });
 
 /* ── 2. The aggregator is pure and never emits a secret. ──────────────────────────────────────────── */

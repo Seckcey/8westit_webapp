@@ -7,11 +7,11 @@ register_shutdown_function(static function()use($root):void{
     foreach(glob($root.'/*.php') as $file)unlink($file);
     rmdir($root);
 });
-foreach(['automation','automation_approval','tenancy','capabilities','alerts','repair_execution','repair_recipes','westy_repair_continuation'] as $name)
+foreach(['automation','automation_approval','tenancy','capabilities','alerts','repair_execution','westy_repair_continuation','westy_repair','westy_autonomy','patch'] as $name)
     file_put_contents($root.'/'.$name.'.php','<?php');
-copy(__DIR__.'/../lib/automation_dispatch.php',$root.'/automation_dispatch.php');
-require __DIR__.'/../lib/script_catalog.php';
-require __DIR__.'/../lib/repair_recipes.php';
+foreach(['automation_dispatch','repair_recipes','script_catalog'] as $name)
+    copy(__DIR__.'/../lib/'.$name.'.php',$root.'/'.$name.'.php');
+require $root.'/script_catalog.php';
 require $root.'/automation_dispatch.php';
 $bodies=array_column(mp_builtin_script_catalog(),'body','key');
 foreach([

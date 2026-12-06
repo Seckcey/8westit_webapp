@@ -7,6 +7,9 @@ require_once __DIR__.'/westy_s1_fixture.php';
 $root=sys_get_temp_dir().'/mp-s1-'.bin2hex(random_bytes(6));mkdir($root,0700,true);
 copy(__DIR__.'/../lib/westy_capability_policy.php',$root.'/westy_capability_policy.php');
 copy(__DIR__.'/../lib/repair_execution.php',$root.'/repair_execution.php');
+copy(__DIR__.'/../lib/repair_settlement.php',$root.'/repair_settlement.php');
+// The real policy is already loaded by westy_autonomy.php above.
+file_put_contents($root.'/westy_workflow_policy.php','<?php require_once '.var_export(__DIR__.'/../lib/westy_workflow_policy.php',true).';');
 foreach(['bootstrap.php','tenancy.php','script_runs.php','westy_alert_queue.php','westy_diag_driver.php','westy_stop.php'] as $file)file_put_contents($root.'/'.$file,'<?php');
 register_shutdown_function(static function()use($root):void{foreach(glob($root.'/*.php')?:[] as $f)unlink($f);rmdir($root);});
 require $root.'/westy_capability_policy.php';

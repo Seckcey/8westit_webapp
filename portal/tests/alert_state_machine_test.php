@@ -66,7 +66,7 @@ if (!@mkdir($root, 0700, true)
 echo "MP_TEMP_ROOT=$root\n";
 
 $portalDir = dirname(__DIR__);
-foreach (['bootstrap.php', 'policy.php', 'alerts.php', 'alert_dependency.php', 'tenancy.php'] as $f) {
+foreach (['bootstrap.php', 'policy.php', 'alerts.php', 'alert_rule_keys.php', 'alert_dependency.php', 'tenancy.php'] as $f) {
     if (!@copy($portalDir . '/lib/' . $f, $root . '/portal/lib/' . $f)) { fwrite(STDERR, "copy failed: $f\n"); exit(2); }
 }
 $php = "<?php\nreturn " . var_export([
@@ -86,6 +86,9 @@ function check(bool $cond, string $name): void {
     if ($cond) { $pass++; echo "ok   - $name\n"; }
     else { $fail++; echo "FAIL - $name\n"; }
 }
+
+$baseline = ['rule_key' => 'baseline:cpu', 'metric_key' => 'cpu', 'instance' => ''];
+check(alert_rule_identity($baseline) === ['baseline', 'baseline:cpu', 'cpu', ''], 'baseline identity from the isolated alert library');
 
 /* ── the injected database: SQLite in-memory behind a one-substitution PDO subclass ─────────── */
 

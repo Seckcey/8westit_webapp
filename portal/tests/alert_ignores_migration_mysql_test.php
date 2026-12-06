@@ -48,6 +48,7 @@ try {
     $fixture=sys_get_temp_dir().'/mp-ignore-reader-'.bin2hex(random_bytes(5));mkdir($fixture);
     try {
         copy(__DIR__.'/../lib/alerts.php',$fixture.'/alerts.php');
+        copy(__DIR__.'/../lib/alert_rule_keys.php',$fixture.'/alert_rule_keys.php');
         foreach(['bootstrap','policy','svc_notify','tenancy'] as $name)file_put_contents($fixture.'/'.$name.'.php','<?php');
         require $fixture.'/alerts.php';
         $visible=alerts_list('active',5,true);

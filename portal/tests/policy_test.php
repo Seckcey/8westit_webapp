@@ -55,7 +55,7 @@ if (!@mkdir($root, 0700, true)
 echo "MP_TEMP_ROOT=$root\n";
 
 $portalDir = dirname(__DIR__);
-foreach (['bootstrap.php', 'policy.php', 'alerts.php', 'customer_monitoring_view.php'] as $f) {
+foreach (['bootstrap.php', 'policy.php', 'alerts.php', 'alert_rule_keys.php', 'customer_monitoring_view.php'] as $f) {
     if (!@copy($portalDir . '/lib/' . $f, $root . '/portal/lib/' . $f)) { fwrite(STDERR, "copy failed: $f\n"); exit(2); }
 }
 $php = "<?php\nreturn " . var_export([

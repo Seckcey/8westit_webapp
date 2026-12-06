@@ -5,6 +5,7 @@ import {mkdtemp,mkdir,copyFile,cp,writeFile,readFile,rm} from 'node:fs/promises'
 import {createRequire} from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
+import { copyWorkQueuePage } from './work_queue_browser_fixture.mjs';
 import {fileURLToPath} from 'node:url';
 const require=createRequire(import.meta.url);
 const {chromium}=require('playwright');
@@ -46,7 +47,8 @@ try {
  await mkdir(path.join(root,'lib'));await mkdir(path.join(root,'public'));await mkdir(shots,{recursive:true});
  await writeFile(path.join(root,'lib','fixture.php'),shell);
  for(const name of ['bootstrap','render','auth','tenancy','realtime','patch','westy_workflow','westy_alert_queue']) await writeFile(path.join(root,'lib',name+'.php'),"<?php require_once __DIR__.'/fixture.php';");
- for(const name of ['alert_ignore','work_queue','activity_events','operator_language','freshness','suite_preferences','westy_intake_notice','westy_stop','bitdefender_provisioning','bitdefender_customers','bitdefender_customer_deployment','ai','ai_assistant_routing','westy_credentials','automation_approval']) await copyFile(path.join(portal,'lib',name+'.php'),path.join(root,'lib',name+'.php'));
+ await copyWorkQueuePage(portal, root);
+ for(const name of ['bitdefender_provisioning','bitdefender_customers','bitdefender_customer_deployment','ai','ai_assistant_routing','westy_credentials','automation_approval']) await copyFile(path.join(portal,'lib',name+'.php'),path.join(root,'lib',name+'.php'));
  // Keep the page's real AI dependency chain; only bootstrap/auth/config remain synthetic.
  await cp(path.join(portal,'lib','tenant_ai'),path.join(root,'lib','tenant_ai'),{recursive:true});
  // The real route/response validators run; only the network boundary is replaced.
@@ -75,7 +77,7 @@ function mp_security_gateway_request($tenant,$route,$config,$transport=null,$tim
  await copyFile(path.join(portal,'public','bitdefender_provision.php'),path.join(root,'public','bitdefender_provision.php'));
  await writeFile(path.join(root,'public','fixture_control.php'),`<?php require_once __DIR__.'/../lib/fixture.php';$action=$_GET['action']??'';if($action==='expire')$_SESSION['bd_provision_review']['expires']=time()-1;if($action==='tech')$_SESSION['fixture_role']='tech';if($action==='admin')$_SESSION['fixture_role']='admin';if($action==='layout')db()->exec("INSERT OR IGNORE INTO alerts VALUES(102,10,'mem_pct','open','info','Memory use needs a check',''),(103,11,'cpu_pct','open','critical','Processor is very busy','2026-09-22 12:00:00')");if($action==='layout_done')db()->exec('DELETE FROM alerts WHERE id IN (102,103)');header('Content-Type: application/json');echo json_encode(['adoptions'=>$_SESSION['fixture_adoptions']??0]);`);
  await writeFile(path.join(root,'public','bitdefender.php'),`<?php require_once __DIR__.'/../lib/fixture.php';layout_header('Products',require_login());echo '<p>'.e($_SESSION['bd_provision_notice']['message']??'').'</p>';layout_footer();`);
- for(const name of ['work_queue','attention_action']) await copyFile(path.join(portal,'public',name+'.php'),path.join(root,'public',name+'.php'));
+ await copyFile(path.join(portal,'public','attention_action.php'),path.join(root,'public','attention_action.php'));
  await writeFile(path.join(root,'public','readiness_fixture.php'),`<?php ob_start();require __DIR__.'/work_queue.php';ob_end_clean();header('Content-Type: application/json');echo json_encode(ai_tenant_readiness(tenant_require()));`);
  await cp(path.join(portal,'public','assets','css'),path.join(root,'public','assets','css'),{recursive:true});
  await mkdir(path.join(root,'public','assets','js'));
