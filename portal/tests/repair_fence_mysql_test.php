@@ -794,9 +794,13 @@ if ($group === 'rollouts' || $group === 'window_rollouts') {
 }
 
 if ($group === 'lapse') {
-    fence_settle($p);
-    fence_window_expiry($p,30964,-1);
-    fence_reconcile($p);
+    // The shared repair bootstrap leaves tenant 1 bound. This group switches tenants between calls.
+    tenant_unbind();
+    tenant_scope(1, static function () use ($p): void {
+        fence_settle($p);
+        fence_window_expiry($p,30964,-1);
+        fence_reconcile($p);
+    });
     $p->exec("INSERT INTO agents(id,tenant_id,client_id,os_name) VALUES(99,2,2,'Windows 11')");
     foreach ([44001=>7*86400+60,44002=>7*86400+120,44003=>7*86400-60,44004=>8*86400+60,44005=>7*86400+60] as $id=>$age) {
         repair_test_seed_unknown_job($p,$id,$id===44005?99:1,'Synthetic lapse '.$id,$age);
@@ -805,19 +809,23 @@ if ($group === 'lapse') {
         script_sha256,expires_at,delivered_at) SELECT 1,1,1,?,id,'operator','lapse-test',SHA2(payload,256),finished_at,picked_at FROM jobs WHERE id=44002",[$customer]);
     $p->exec('UPDATE jobs SET finished_at=NULL WHERE id IN (44001,44002)');
     $p->exec('UPDATE jobs SET picked_at=NULL WHERE id=44002');
-    $inside=repair_execution_hold_notice($p,1);
-    check($inside['job_id']===44003 && repair_execution_hold_notice($p,99)===null && tenant_scope(2,static fn()=>repair_execution_hold_notice($p,1))===null,
+    $holdNotice = static fn(int $tenantId, int $agentId): ?array =>
+        tenant_scope($tenantId, static fn()=>repair_execution_hold_notice($p,$agentId));
+    $inside=$holdNotice(1,1);
+    check($inside['job_id']===44003 && $holdNotice(1,99)===null && $holdNotice(2,1)===null,
         'only the current tenant and current window can supply a displayed deadline');
+    $lapseTick = static fn(int $tenantId): int =>
+        tenant_scope($tenantId, static fn()=>repair_execution_hold_lapse_tick($p));
     $audits=static fn():array=>intake_sql($p,"SELECT tenant_id,agent_id,user_id,detail FROM audit_log WHERE action='execution_hold_lapsed' ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
     $p->exec("CREATE TRIGGER fence_lapse_error BEFORE INSERT ON audit_log FOR EACH ROW BEGIN
         IF NEW.action='execution_hold_lapsed' AND NEW.detail LIKE 'job=44001 %' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic failure'; END IF; END");
     $log=$root.'/lapse-errors.log';
     $previous=ini_set('error_log',$log);
     try {
-        check(repair_execution_hold_lapse_tick($p)===1 && str_contains((string)file_get_contents($log),'Hold lapse audit failures=1 tenant=1'),
+        check($lapseTick(1)===1 && str_contains((string)file_get_contents($log),'Hold lapse audit failures=1 tenant=1'),
             'one failed audit is counted, the other commits, and admission remains independent');
     } finally { ini_set('error_log',(string)$previous); $p->exec('DROP TRIGGER fence_lapse_error'); }
-    check(repair_execution_hold_lapse_tick($p)===1 && repair_execution_hold_lapse_tick($p)===0,'retry records only the missed job and the next tick is idle');
+    check($lapseTick(1)===1 && $lapseTick(1)===0,'retry records only the missed job and the next tick is idle');
     $rows=$audits();
     check(count($rows)===2 && array_column($rows,'tenant_id')===[1,1] && array_column($rows,'agent_id')===[1,1]
         && array_column($rows,'user_id')===[null,null],'only tenant one is audited during its tick');
@@ -827,10 +835,10 @@ if ($group === 'lapse') {
         'lapses use the original UTC times and exclude settled, reconciled, still-held and over-24-hour history');
     $GLOBALS['CONFIG']['repair_execution']['hold_days']=8;
     fence_window_expiry($p,44001,-1);
-    check(repair_execution_hold_lapse_tick($p)===1 && count(array_filter($audits(),static fn($r)=>str_starts_with($r['detail'],'job=44001 ')))===1,
+    check($lapseTick(1)===1 && count(array_filter($audits(),static fn($r)=>str_starts_with($r['detail'],'job=44001 ')))===1,
         'changing the hold period never duplicates a job prefix; the previously too-old job now crosses the eight-day boundary');
     unset($GLOBALS['CONFIG']['repair_execution']['hold_days']);
-    check(tenant_scope(2,static fn()=>repair_execution_hold_lapse_tick($p))===1 && tenant_scope(2,static fn()=>repair_execution_hold_lapse_tick($p))===0,
+    check($lapseTick(2)===1 && $lapseTick(2)===0,
         'the foreign delivery logs only when its tenant runs');
     $rows=$audits();$last=end($rows);
     check($last['tenant_id']===2 && $last['agent_id']===99 && str_starts_with($last['detail'],'job=44005 '),'the foreign audit carries only its own tenant and device');
@@ -839,9 +847,8 @@ if ($group === 'lapse') {
         for ($id=45000;$id<=45200;++$id) repair_test_seed_unknown_job($p,$id,99,'Synthetic audit batch',7*86400+60);
         $p->commit();
     } finally { if ($p->inTransaction()) $p->rollBack(); }
-    check(tenant_scope(2,static fn()=>repair_execution_hold_lapse_tick($p))===200
-        && tenant_scope(2,static fn()=>repair_execution_hold_lapse_tick($p))===1
-        && tenant_scope(2,static fn()=>repair_execution_hold_lapse_tick($p))===0,'a busy tenant logs at most 200 per tick and drains the remainder exactly once');
+    check($lapseTick(2)===200 && $lapseTick(2)===1 && $lapseTick(2)===0,'a busy tenant logs at most 200 per tick and drains the remainder exactly once');
+    check(tenant_bound()===null,'the lapse fixture releases its final tenant scope');
 }
 
 if ($group === 'probe') {
