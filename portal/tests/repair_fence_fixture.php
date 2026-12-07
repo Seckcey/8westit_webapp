@@ -162,6 +162,20 @@ function fence_cron_start(string $root, string $name): array
     return [$process,$pipes];
 }
 
+/** Poll through the real authenticated GET using the same disposable database as the dispatcher. */
+function fence_agent_poll(string $root, string $token): ?array
+{
+    if (!is_dir($root.'/public/api')) mkdir($root.'/public/api',0700,true);
+    copy(__DIR__.'/../public/api/jobs.php',$root.'/public/api/jobs.php');
+    $env = base64_encode(json_encode(['method'=>'GET','auth'=>$token],JSON_THROW_ON_ERROR));
+    $proc = proc_open([PHP_BINARY,'-d','auto_prepend_file='.__DIR__.'/westy_s1_fixture.php',
+        __DIR__.'/run_page.php',$root.'/public/api/jobs.php',$env],[1=>['pipe','w'],2=>['pipe','w']],$pipes);
+    if (!is_resource($proc)) throw new RuntimeException('Could not launch fixture poll');
+    $result = json_decode(fence_cron_result([$proc,$pipes]),true,flags:JSON_THROW_ON_ERROR);
+    check($result['ok']===true && array_key_exists('job',$result),'the authenticated poll returned a claim decision');
+    return $result['job'];
+}
+
 /** Ask the staff JSON endpoint for the counters displayed on each weekly plan. */
 function fence_plan_progress(string $root): array
 {

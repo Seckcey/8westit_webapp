@@ -264,15 +264,19 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
         // A client hold leaves the computer pending before either install track can start.
         if ($clientBlocked((int)$t['client_id'])) return;
         if (!rollout_online($pdo, $aid, $nowTs)) return;
-        if (repair_execution_expired_hold($pdo, $aid, null, null, false) !== null) return;
         // Wait for an open install without blocking the worker that claims or finishes it.
         $open = $pdo->prepare("SELECT j.id FROM jobs j JOIN agents a ON a.id=j.agent_id WHERE a.tenant_id=? AND a.id=?
             AND j.job_type IN ('patch_install','winget_install') AND j.status IN ('queued','running') LIMIT 1");
         $open->execute([tenant_require(), $aid]);
         if ($open->fetchColumn() !== false) return;
         // Standard schedules install only the approved security and critical Windows updates.
-        $kbs  = array_slice(patch_auto_approve_kbs($aid, $ro['is_default']), 0, 100);
-        $apps = $ro['is_default'] ? [] : array_slice(winget_auto_upgrade_ids($aid), 0, 100);
+        $appsKnown = true;
+        $kbs  = array_slice(patch_auto_approve_kbs($aid, $ro['is_default'], $windowsKnown), 0, 100);
+        $apps = $ro['is_default'] ? [] : array_slice(winget_auto_upgrade_ids($aid, $appsKnown), 0, 100);
+        // A held computer can finish without a job when every applicable scan confirms no work.
+        if ($kbs || $apps || !$windowsKnown || !$appsKnown) {
+            if (repair_execution_expired_hold($pdo, $aid, null, null, false) !== null) return;
+        }
         if (!$kbs && !$apps) {   // nothing auto-approvable pending → this device is already compliant
             $pdo->prepare("UPDATE patch_rollout_targets SET state='verified' WHERE id=? AND state='pending'")->execute([$tid]);
             return;

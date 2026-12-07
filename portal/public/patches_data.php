@@ -79,15 +79,25 @@ foreach (patch_rollouts_list() as $ro) {
     catch (Throwable $e) { /* pre-migration */ }
     $held = 0;
     if ($by['pending'] > 0) {
-        $targets = tenant_query($pdo, "SELECT t.agent_id FROM patch_rollout_targets t
-            JOIN patch_rollouts r ON r.id=t.rollout_id JOIN agents a ON a.id=t.agent_id AND a.tenant_id=r.tenant_id
-            WHERE r.tenant_id=? AND r.id=? AND t.state='pending' AND EXISTS
-            (SELECT 1 FROM jobs j WHERE j.agent_id=a.id AND j.status='expired' AND j.exit_code IS NULL
-             AND j.job_type IN ('powershell','cmd'))", [tenant_require(), $roId]);
-        foreach ($targets->fetchAll(PDO::FETCH_COLUMN) as $target) {
-            $agentId = (int)$target;
-            $heldByAgent[$agentId] ??= repair_execution_hold_notice($pdo, $agentId) !== null;
-            if ($heldByAgent[$agentId]) ++$held;
+        try {
+            $targets = tenant_query($pdo, "SELECT t.agent_id FROM patch_rollout_targets t
+                JOIN patch_rollouts r ON r.id=t.rollout_id JOIN agents a ON a.id=t.agent_id AND a.tenant_id=r.tenant_id
+                WHERE r.tenant_id=? AND r.id=? AND t.state='pending' AND EXISTS
+                (SELECT 1 FROM jobs j WHERE j.agent_id=a.id AND j.status='expired' AND j.exit_code IS NULL
+                 AND j.job_type IN ('powershell','cmd'))", [tenant_require(), $roId])->fetchAll(PDO::FETCH_COLUMN);
+            $ownSnapshot = $targets !== [] && !$pdo->inTransaction();
+            if ($ownSnapshot) $pdo->beginTransaction();
+            try {
+                foreach ($targets as $target) {
+                    $agentId = (int)$target;
+                    $heldByAgent[$agentId] ??= repair_execution_hold_notice($pdo, $agentId) !== null;
+                    if ($heldByAgent[$agentId]) ++$held;
+                }
+            } finally {
+                if ($ownSnapshot && $pdo->inTransaction()) $pdo->rollBack();
+            }
+        } catch (PDOException|WestyQueueRefused|JsonException $e) {
+            $held = 0;
         }
     }
     $failures = [];

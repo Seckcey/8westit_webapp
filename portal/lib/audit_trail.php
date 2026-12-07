@@ -334,6 +334,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'schedule_save'         => 'Saved a scheduled script',
     'schedule_delete'       => 'Deleted a scheduled script',
     'schedule_toggle'       => 'Turned a scheduled script on or off',
+    'unattended_script_queued' => 'Queued an unattended script',
     'script_save'           => 'Saved a script',
     'script_delete'         => 'Deleted a script',
     'ai_script_save'        => 'Saved a script that Westy drafted',

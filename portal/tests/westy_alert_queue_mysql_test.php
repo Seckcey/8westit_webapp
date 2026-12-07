@@ -569,6 +569,8 @@ check($claimReason===REPAIR_EXECUTION_HELD_TEXT && !repair_execution_claim($p,$r
 $p->rollBack();
 $GLOBALS['CONFIG']['repair_execution']['hold_days']=1;
 $p->beginTransaction();check(repair_execution_claim($p,$recipeJob,1),'the original approved recipe claims after the operator hold lapses');$p->commit();
+unset($GLOBALS['CONFIG']['repair_execution']['hold_days']);
+check(repair_execution_hold_days()===7,'subsequent alerts use the default seven-day hold');
 check($recipeHistory()===$recipeBefore,'approved repair admission, mint and claim preserve original UNKNOWN job and receipt bytes');
 require_once __DIR__.'/repair_policy_queue_fixture.php';
 $workflow=westy_workflow_for_session($p,(int)$s['id']);

@@ -2,7 +2,7 @@
 /** Exercise device admission and release against the historical session-94 fixture. */
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') exit(2);
-$groups = ['admission','sessions','schedules','legacy','rollouts','window','window_schedules','window_rollouts','lapse'];
+$groups = ['admission','sessions','schedules','legacy','poll','legacy_poll','rollouts','window','window_schedules','window_rollouts','lapse'];
 // The production preflight travels separately from the repository. Exercise it whenever the lab kit includes it.
 $probeFile=dirname(__DIR__,2).'/ops-staging/fence_count_probe.php';
 if (is_file($probeFile)) $groups[]='probe';
@@ -297,7 +297,7 @@ if ($group === 'sessions') {
     });
 }
 
-if (in_array($group,['schedules','legacy','window_schedules'],true)) {
+if (in_array($group,['schedules','legacy','poll','legacy_poll','window_schedules'],true)) {
     $p->exec('ALTER TABLE script_schedules RENAME COLUMN schedule_type TO recurrence,
         RENAME COLUMN time_of_day TO at_time, RENAME COLUMN days_of_week TO dow');
     mp_test_execute_sql_file($p,mp_test_migration('2026-07-29_phase6a_script_signal.sql'));
@@ -308,6 +308,112 @@ if (in_array($group,['schedules','legacy','window_schedules'],true)) {
     $dispatch=static fn():string=>fence_cron_result(fence_cron_start($root,'script_dispatch'));
     $links=static fn(int $aid):int=>(int)intake_sql($p,'SELECT COUNT(*) FROM script_dispatch_links WHERE agent_id=?',[$aid])->fetchColumn();
     $due=static fn(int $schedule):bool=>intake_sql($p,'SELECT last_run_at FROM script_schedules WHERE id=?',[$schedule])->fetchColumn()===null;
+}
+
+if ($group === 'poll' || $group === 'legacy_poll') {
+    $coordinated = $group === 'poll';
+    if (!$coordinated) {
+        // Device 1 has no queue item or receipt. The manifest pilot is device 3.
+        $GLOBALS['CONFIG']['repair_execution']['scope'] = 'internal_pilot';
+    }
+    check(repair_execution_required($p,1) === $coordinated, 'poll exercises the intended coordination mode');
+    $p->exec('UPDATE script_schedules SET scope_id=1 WHERE id=1');
+    approve('schedule',1);
+    $p->exec("INSERT INTO automations VALUES(2,1,'Fixture poll observation',2,1,'device',1,'cpu','any',0,0)");
+    approve('automation',2);
+    $p->exec("INSERT INTO alerts(id,agent_id,rule_key,metric_key,instance,severity,status,opened_at,message)
+        VALUES(44001,1,'cpu','cpu','','warning','open',UTC_TIMESTAMP(),'Synthetic polling alert')");
+    $automate = static fn(): array => automation_dispatch_candidate(2,['id'=>44001]);
+    $p->exec('ALTER TABLE agents ADD auth_token_hash CHAR(64) NULL');
+    $token = bin2hex(random_bytes(32));
+    intake_sql($p,"UPDATE agents SET auth_token_hash=?,capabilities_json=JSON_ARRAY('powershell_jobs','winget_scan')
+        WHERE tenant_id=1 AND id=1",[hash('sha256',$token)]);
+    $job = static fn(int $id): array => intake_sql($p,'SELECT * FROM jobs WHERE id=? AND agent_id=1',[$id])->fetch();
+    $receipt = static fn(int $id): array => intake_sql($p,'SELECT * FROM repair_executions WHERE tenant_id=1 AND agent_id=1 AND job_id=?',[$id])->fetch();
+    $sources = $coordinated ? ['schedule','automation'] : ['schedule','automation','schedule_without_links'];
+    foreach ($sources as $index => $source) {
+        $isSchedule = $source !== 'automation';
+        $oldType = $isSchedule ? 'powershell' : 'cmd';
+        $old = 45000 + 100 * $index;
+        repair_test_seed_unknown_job($p,$old,1,'Synthetic earlier delivery',16*60);
+        intake_sql($p,"UPDATE jobs SET job_type=?,status='running',finished_at=NULL WHERE id=? AND agent_id=1",[$oldType,$old]);
+        check(repair_execution_hold_notice($p,1) === null,'a running label alone does not establish the hold');
+        if ($isSchedule) {
+            $p->exec("UPDATE agents SET presence='offline',last_seen_at=UTC_TIMESTAMP()-INTERVAL 16 MINUTE WHERE tenant_id=1 AND id=1");
+            $p->exec('UPDATE script_schedules SET last_run_at=NULL WHERE id=1');
+            if ($source === 'schedule_without_links') $p->exec('RENAME TABLE script_dispatch_links TO fence_fixture_hidden_links');
+            check(str_contains($dispatch(),'fired=1'),'the due schedule mints while the earlier pickup still says running');
+            $id = (int)$p->query("SELECT id FROM jobs WHERE agent_id=1 AND status='queued'")->fetchColumn();
+            if ($source === 'schedule_without_links') {
+                $p->exec('RENAME TABLE fence_fixture_hidden_links TO script_dispatch_links');
+                check((bool)intake_sql($p,"SELECT 1 FROM audit_log WHERE tenant_id=1 AND agent_id=1 AND action='unattended_script_queued' AND detail=?",['job='.$id])->fetchColumn(),
+                    'a schedule minted before dispatch links were installed retains its origin across installation');
+            }
+            $p->exec("UPDATE agents SET presence='online',last_seen_at=UTC_TIMESTAMP() WHERE tenant_id=1 AND id=1");
+        } else {
+            if ($coordinated) {
+                check($automate()['reason']==='safety_blocked','coordinated sessionless admission still refuses the in-flight predecessor');
+                // Obtain a genuine lease, then expose an overdue delivery to the polling connection.
+                queue_finish_job($old);
+            }
+            $run = $automate();
+            check(!empty($run['ok']) && $run['reason']==='fired','the real dispatcher reserved the sessionless automation');
+            $id = (int)$run['job_id'];
+            if (!$coordinated) {
+                check((bool)intake_sql($p,"SELECT 1 FROM audit_log WHERE tenant_id=1 AND agent_id=1 AND action='unattended_script_queued' AND detail=?",['job='.$id])->fetchColumn(),
+                    'the sessionless job keeps a tenant-bound origin independent of automation-run retention');
+            }
+            if ($coordinated) {
+                intake_sql($p,"UPDATE jobs SET status='running',exit_code=NULL,finished_at=NULL,output=NULL WHERE id=? AND agent_id=1",[$old]);
+            }
+        }
+        $before = $job($id);
+        $lease = $coordinated ? $receipt($id) : null;
+        check($before['status']==='queued' && $before['picked_at']===null && $job($old)['status']==='running'
+            && (!$coordinated || ($lease['owner_kind']===$source && $lease['session_id']===null && $lease['delivered_at']===null)),
+            'the queued job precedes the poll timeout and has its original authority');
+        check(fence_agent_poll($root,$token) === null && $job($old)['status']==='expired' && $job($old)['finished_at']!==null
+            && repair_execution_hold_notice($p,1)['job_id']===$old && $job($id)===$before
+            && (!$coordinated || $receipt($id)===$lease), 'the timeout poll returns no payload and preserves the unsent job and lease');
+        if (!$coordinated && $source==='schedule') {
+            $manual = mp_job_insert($p,1,1,'powershell',$before['payload']);
+            mp_audit_write($p,2,null,1,'unattended_script_queued','job='.$manual,'',true);
+            check((int)(fence_agent_poll($root,$token)['id'] ?? 0)===$manual && $job($id)===$before,
+                'identical script bytes and a different tenant’s origin record cannot defer a technician’s command');
+            queue_finish_job($manual);
+        }
+        if (!$coordinated && $source==='automation') {
+            fence_transaction($p,static function () use ($p,$id): void {
+                intake_sql($p,'DELETE FROM automation_runs WHERE agent_id=1 AND job_id=?',[$id]);
+                check(repair_execution_legacy_background_job($p,1,$id),'cascading away the run cannot remove the queued job’s origin');
+            });
+            fence_transaction($p,static function () use ($p,$id): void {
+                intake_sql($p,"DELETE FROM audit_log WHERE tenant_id=1 AND agent_id=1 AND action='unattended_script_queued' AND detail=?",['job='.$id]);
+                check(repair_execution_legacy_background_job($p,1,$id),'a run queued before origin auditing is recognized by its original job link');
+            });
+        }
+        if ($coordinated) {
+            fence_transaction($p,static function () use ($p,$id,$old,$receipt,$lease): void {
+                check(!repair_execution_claim($p,$id,1) && $receipt($id)===$lease,'a direct claim also defers under the live hold');
+                intake_sql($p,'UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 SECOND WHERE tenant_id=1 AND agent_id=1 AND job_id=?',[$id]);
+                fence_window_expiry($p,$old,-1);
+                check(!repair_execution_claim($p,$id,1) && $receipt($id)['refused_at']!==null && $receipt($id)['delivered_at']===null,
+                    'even after lapse a deferred job cannot use an expired lease');
+            });
+        }
+        $inventory = mp_job_insert($p,1,null,'winget_scan','{}');
+        check((int)(fence_agent_poll($root,$token)['id'] ?? 0)===$inventory && $job($id)===$before,
+            'a held script at the front of the queue lets unrelated inventory through');
+        queue_finish_job($inventory);
+        fence_window_expiry($p,$old,-1);
+        $sent = fence_agent_poll($root,$token);
+        check((int)($sent['id'] ?? 0)===$id && $sent['payload']===$before['payload'] && $job($id)['status']==='running'
+            && (!$coordinated || ($receipt($id)['delivered_at']!==null && $receipt($id)['expires_at']===$lease['expires_at'])),
+            'the first eligible poll delivers the same bytes and job once, on its original authority');
+        check(fence_agent_poll($root,$token) === null,'a later poll cannot deliver the same job twice');
+        queue_finish_job($id);
+        queue_finish_job($old);
+    }
 }
 
 if ($group === 'window_schedules') {
@@ -408,6 +514,18 @@ if ($group === 'legacy') {
     check(str_contains($dispatch(),'held_devices=1') && $due(1) && $links(3)===0,'an unfenced schedule still skips the historical delivery');
     check($automate()['reason']==='safety_blocked' && $rows()===0 && (int)$p->query('SELECT COUNT(*) FROM jobs WHERE agent_id=3')->fetchColumn()===$before,
         'an unfenced sessionless automation refuses the same delivery without reserving anything');
+    fence_transaction($p,static function () use ($p): void {
+        // Reproduce a legacy schedule already queued when the poll creates the manifest job's hold.
+        $p->exec("UPDATE jobs SET status='running',finished_at=NULL WHERE id=41001 AND agent_id=3");
+        $id = mp_job_insert($p,3,null,'powershell','Synthetic legacy schedule',['execution'=>['kind'=>'schedule','subject_id'=>1]]);
+        intake_sql($p,'INSERT INTO script_dispatch_links(job_id,schedule_id,script_id,agent_id) VALUES(?,1,2,3)',[$id]);
+        $p->exec("UPDATE jobs SET status='expired',finished_at=UTC_TIMESTAMP() WHERE id=41001 AND agent_id=3");
+        $hold = null;
+        check(repair_execution_poll_deferred($p,3,$id,false,$hold),'legacy poll withholds the scheduled job');
+        $row = intake_sql($p,'SELECT status,picked_at,output FROM jobs WHERE id=? AND agent_id=3',[$id])->fetch();
+        check($row['status']==='expired' && $row['picked_at']===null && $row['output']===REPAIR_EXECUTION_HELD_TEXT
+            && $hold['job_id']===41001,'the unsent schedule leaves the queue clear for the historical closeout');
+    });
     fence_reconcile($p);
     check(str_contains($dispatch(),'fired=1') && !$due(1) && $links(3)===1,'the reconciled legacy device receives its schedule');
     $result=$automate();
@@ -468,8 +586,26 @@ if ($group === 'rollouts' || $group === 'window_rollouts') {
     }
     // The same ring has a receipted hold on computer 13 and a receiptless hold on computer 1.
     repair_test_seed_unknown_job($p,43004,1,'Synthetic delivery without a result');
+    $p->exec('UPDATE agents SET last_seen_at=UTC_TIMESTAMP() WHERE id=1 AND tenant_id=1');
     $p->exec("UPDATE patch_rollout_targets SET state='pending' WHERE rollout_id=13 AND agent_id=1");
-    $p->exec("UPDATE agents SET capabilities_json=JSON_ARRAY('powershell_jobs','action_patch_install') WHERE tenant_id=1 AND id IN (4,5)");
+    $tick();
+    check($target(1,13)['state']==='pending' && $jobs(1)===0,'missing scan data cannot verify a held computer');
+    $p->exec("INSERT INTO agent_patch_status(agent_id,last_scan_at,pending_json) VALUES(1,UTC_TIMESTAMP(),JSON_ARRAY())");
+    $tick();
+    check($target(1,13)['state']==='verified' && (int)$target(1,13)['attempts']===0 && $jobs(1)===0
+        && repair_execution_hold_notice($p,1)['job_id']===43004, 'a clean scan verifies the target while its command hold remains');
+    $p->exec("UPDATE agent_patch_status SET pending_json=JSON_ARRAY(JSON_OBJECT('kb','KB5000001','classification','SecurityUpdates')) WHERE agent_id=1");
+    $p->exec("UPDATE patch_rollout_targets SET state='pending' WHERE rollout_id=13 AND agent_id=1");
+    $p->exec("UPDATE agents SET capabilities_json=JSON_ARRAY('powershell_jobs','action_patch_install') WHERE tenant_id=1 AND id IN (1,4,5)");
+    // Break just the hold lookup. The ordinary state counts must still reach the staff page.
+    $p->exec('ALTER TABLE repair_executions RENAME COLUMN delivered_at TO fixture_missing_delivery');
+    try {
+        $display = fence_plan_progress($root);
+        check($display[13]['progress']['held']===0 && $display[13]['progress']['pending']===2 && $display[13]['total']===5,
+            'a hold-storage error leaves the rollout, its pending state and its total visible');
+    } finally {
+        $p->exec('ALTER TABLE repair_executions RENAME COLUMN fixture_missing_delivery TO delivered_at');
+    }
     $failInstall = static function (int $aid) use ($p): void {
         $job = mp_job_insert($p,$aid,null,'patch_install','KB5000001',['status'=>'running']);
         intake_sql($p,"UPDATE jobs SET status='error',exit_code=1,output='Fixture install failed',finished_at=UTC_TIMESTAMP()

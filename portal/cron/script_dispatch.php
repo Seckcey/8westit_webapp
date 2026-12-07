@@ -138,7 +138,12 @@ try {
             foreach ($agents as $aid) {
                 $enq = mp_enqueue_locked_script($ctx['pdo'], $ctx['script'], (int)$aid, ['kind'=>'schedule','subject_id'=>(int)$s['id'],'fingerprint'=>mp_locked_fingerprint('schedule',$s,$ctx['script'])]);
                 if (empty($enq['ok'])) return ['ok' => false, 'reason' => ((string)($enq['reason'] ?? '') === 'malformed' ? 'malformed' : 'internal_error')];
-                $link?->execute([(int)$enq['job_id'], (int)$s['id'], (int)$ctx['script']['id'], (int)$aid]);
+                if ($link !== null) {
+                    $link->execute([(int)$enq['job_id'], (int)$s['id'], (int)$ctx['script']['id'], (int)$aid]);
+                } else {
+                    // Before dispatch links are installed the poll still needs durable schedule provenance.
+                    mp_audit_write($pdo, tenant_require(), null, (int)$aid, 'unattended_script_queued', 'job='.(int)$enq['job_id'], '', true);
+                }
                 $made++;
             }
             if ($made < 1) return ['ok' => false, 'reason' => 'skipped'];                                  // no job created → never fired

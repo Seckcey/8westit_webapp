@@ -669,7 +669,7 @@ $render_pagehead = function () use ($online, $agent, $wolMac, $wolSender, $wolVe
         'canTerminal' => $canTerminal]);
 };
 
-$render_flash = function () use ($flash, $rotationNotice, $id): void {
+$render_flash = function (?array $rotationNotice = null) use ($flash, $id): void {
     try { $holdNotice = repair_execution_hold_notice(db(), $id); }
     catch (PDOException|WestyQueueRefused|JsonException $e) { $holdNotice = null; }
 ?>
@@ -678,7 +678,7 @@ $render_flash = function () use ($flash, $rotationNotice, $id): void {
 <?php $pathParts = explode($holdNotice['releases_at'], $holdNotice['path'], 2); ?>
 <div class="alert alert-warning"><strong><?= e($holdNotice['text']) ?></strong>
   since <time data-utc="<?= e($holdNotice['since']) ?>"><?= e($holdNotice['since']) ?> UTC</time>
-  (job #<?= e((string)$holdNotice['job_id']) ?>).
+  (job #<?= e((string)$holdNotice['job_id']) ?>). The deadline below applies to this command only.
   <?php if (isset($pathParts[1])): ?><?= e($pathParts[0]) ?><time data-utc="<?= e($holdNotice['releases_at']) ?>"><?= e($holdNotice['releases_at']) ?> UTC</time><?= e($pathParts[1]) ?><?php else: ?><?= e($holdNotice['path']) ?><?php endif; ?>
   If nothing releases it sooner, this hold ends by itself on <time data-utc="<?= e($holdNotice['releases_at']) ?>"><?= e($holdNotice['releases_at']) ?> UTC</time>.</div>
 <?php endif; ?>

@@ -43,7 +43,22 @@ test('schedules remove held devices before the coordination shortcut and claimin
   const check = cron.search(hold);
   const shortcut = cron.indexOf('!repair_execution_required(');
   assert.ok(check >= 0 && check < shortcut && shortcut < cron.indexOf('UPDATE script_schedules SET last_run_at'));
-  assert.match(read('portal/lib/automation_dispatch.php'), /else\s*if\s*\(repair_execution_expired_hold\s*\(/);
+  assert.match(read('portal/lib/automation_dispatch.php'),
+    /else\s*if\s*\(\$sessionId === null \|\| westy_autonomy_unattended\(\$pdo, \$sessionId\)\)\s*{\s*if \(repair_execution_expired_hold\(\$pdo, \(int\)\$al\['agent_id'\], \$sessionId\) !== null\)\s*{\s*return \['ok'=>false,'reason'=>'safety_blocked'\]/);
+});
+
+test('poll checks deferred shell work after expiry and before choosing a payload', () => {
+  const poll = read('portal/public/api/jobs.php');
+  const sweep = poll.indexOf('MP_SHORT_JOB_RUNNING_TIMEOUT_MINUTES');
+  const defer = poll.indexOf('repair_execution_poll_deferred(');
+  const choose = poll.indexOf('$candidate = $next; break;');
+  assert.ok(sweep >= 0 && sweep < defer && defer < choose);
+  assert.match(poll.slice(defer, choose), /\)\) continue;/);
+  const deferred = fn(execution, 'repair_execution_poll_deferred');
+  assert.match(deferred, /expires_at>UTC_TIMESTAMP\(\) FOR UPDATE/);
+  assert.match(deferred, /repair_execution_legacy_background_job\([\s\S]*?repair_execution_expired_hold\(/);
+  assert.match(fn(execution, 'repair_execution_claim_scoped'), /repair_execution_background_receipt\(\$r\).*repair_execution_expired_hold\(/s);
+  assert.match(read('portal/lib/audit_trail.php'), /'unattended_script_queued'\s*=>\s*'Queued an unattended script'/);
 });
 
 test('weekly plans wait before installing and keep the ring failure calculation independent', () => {
@@ -57,6 +72,8 @@ test('weekly plans wait before installing and keep the ring failure calculation 
   assert.ok(pending >= 0 && pending < online && online < check && check < mint && mint < installing);
   assert.match(step.slice(online, mint), /if\s*\(repair_execution_expired_hold\([^)]*\)\s*!==\s*null\)\s*\{?\s*return;/,
     'a held pending target returns before changing state or starting an install');
+  assert.match(step.slice(online, mint), /if \(\$kbs \|\| \$apps \|\| !\$windowsKnown \|\| !\$appsKnown\)\s*\{\s*if \(repair_execution_expired_hold/);
+  assert.ok(check < step.indexOf("SET state='verified'") && check < step.indexOf('rollout_install_failed('));
   assert.doesNotMatch(step.slice(installing), hold);
 
   const tick = fn(rollout, 'patch_rollout_tick');

@@ -806,6 +806,67 @@ function repair_execution_check_authority(PDO $pdo,array $r,array $job,array $ag
     return true;
 }
 
+/** Customer operations also use an automation receipt, with no automation subject. */
+function repair_execution_background_receipt(array $receipt): bool
+{
+    return $receipt['owner_kind'] === 'schedule'
+        || ($receipt['owner_kind'] === 'automation' && $receipt['session_id'] === null && $receipt['subject_id'] !== null);
+}
+
+/** Before coordination, only the dispatcher can link a schedule or automation run to a job. */
+function repair_execution_legacy_background_job(PDO $pdo, int $agentId, int $jobId): bool
+{
+    $tid = tenant_require();
+    try {
+        $link = $pdo->prepare('SELECT 1 FROM script_dispatch_links l JOIN agents a ON a.id=l.agent_id
+            WHERE a.tenant_id=? AND a.id=? AND l.job_id=?');
+        $link->execute([$tid, $agentId, $jobId]);
+        if ($link->fetchColumn()) return true;
+    } catch (PDOException $e) {
+        if (($e->errorInfo[1] ?? null) !== 1146) throw $e;
+    }
+    // Session-bound recipes require coordination. A legacy automation run here is sessionless.
+    $origin = tenant_prepare($pdo, "SELECT 1 FROM agents a WHERE a.tenant_id=? AND a.id=? AND
+        (EXISTS (SELECT 1 FROM automation_runs ar JOIN automations au ON au.id=ar.automation_id
+            WHERE au.tenant_id=a.tenant_id AND ar.agent_id=a.id AND ar.job_id=?)
+         OR EXISTS (SELECT 1 FROM audit_log l WHERE l.tenant_id=a.tenant_id AND l.agent_id=a.id
+            AND l.action='unattended_script_queued' AND l.detail=?))");
+    $origin->execute([$tid, $agentId, $jobId, 'job='.$jobId]);
+    return (bool)$origin->fetchColumn();
+}
+
+/** The authenticated poll owns the tenant and device locks. Cache the hold only for this poll. */
+function repair_execution_poll_deferred(PDO $pdo, int $agentId, int $jobId, bool $coordinated, ?array &$hold): bool
+{
+    $tid = tenant_require();
+    if ($coordinated) {
+        // An expired or refused lease must go through normal claim refusal even on a held device.
+        $receipt = tenant_query($pdo, 'SELECT owner_kind,session_id,subject_id FROM repair_executions
+            WHERE tenant_id=? AND agent_id=? AND job_id=? AND refused_at IS NULL AND delivered_at IS NULL
+            AND expires_at>UTC_TIMESTAMP() FOR UPDATE', [$tid, $agentId, $jobId])->fetch(PDO::FETCH_ASSOC);
+        if (!$receipt || !repair_execution_background_receipt($receipt)) return false;
+    } elseif (!repair_execution_legacy_background_job($pdo, $agentId, $jobId)) {
+        return false;
+    }
+    $hold ??= repair_execution_expired_hold($pdo, $agentId) ?? [];
+    if (!$hold) return false;
+
+    // The four historical closeouts require an empty queue. An unreceipted reservation has
+    // no lease to clear it, so refuse this unsent job there and leave the closeout available.
+    require_once __DIR__.'/repair_reconciliation.php';
+    if (!$coordinated && repair_reconciliation_enabled()) {
+        $manifest = repair_reconciliation_manifest();
+        if ((int)$manifest['tenant_id'] === $tid && (int)$manifest['agent_id'] === $agentId && isset($manifest['jobs'][$hold['job_id']])) {
+            $refuse = $pdo->prepare(script_runs_legacy_sql($pdo, "UPDATE jobs j JOIN agents a ON a.id=j.agent_id
+                SET j.status='expired', j.finished_at=UTC_TIMESTAMP(), j.output=?
+                WHERE a.tenant_id=? AND a.id=? AND j.id=? AND j.status='queued' AND j.picked_at IS NULL/*script_run_legacy*/", 'j'));
+            $refuse->execute([REPAIR_EXECUTION_HELD_TEXT, $tid, $agentId, $jobId]);
+            if ($refuse->rowCount() === 1) self_healing_v2_job_completion_update($pdo, $jobId, $agentId);
+        }
+    }
+    return true;
+}
+
 /** Fence the immutable generation/token AND expiry before delivery. Never renew an old owner. */
 function repair_execution_claim(PDO $pdo, int $jobId, int $agentId, ?array $owner = null, ?string $nativeAction = null): bool
 {
@@ -863,6 +924,7 @@ function repair_execution_claim_scoped(PDO $pdo, int $jobId, int $agentId, ?arra
         }
         return false;
     }
+    if (repair_execution_background_receipt($r) && repair_execution_expired_hold($pdo, $agentId) !== null) return false;
     tenant_query($pdo,'UPDATE repair_executions SET delivered_at=UTC_TIMESTAMP() WHERE generation=? AND tenant_id=? AND delivered_at IS NULL',[$r['generation'],tenant_require()]);
     ai_staff_execution_event($pdo,$r,'delivered');
     return true;

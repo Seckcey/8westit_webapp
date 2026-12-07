@@ -63,6 +63,8 @@ foreach ([
     'automation_approval_decisions (id INT PRIMARY KEY AUTO_INCREMENT, tenant_id INT, subject_type VARCHAR(20),
         subject_id INT, fingerprint CHAR(64), decision VARCHAR(20), KEY (tenant_id, subject_type, subject_id))',
     'script_dispatch_links (job_id INT PRIMARY KEY, schedule_id INT, script_id INT, agent_id INT)',
+    'audit_log (id INT PRIMARY KEY AUTO_INCREMENT, tenant_id INT, user_id INT, agent_id INT,
+        action VARCHAR(64), detail TEXT, ip VARCHAR(45), created_at DATETIME DEFAULT CURRENT_TIMESTAMP)',
     'westy_device_cleanup_stops (tenant_id INT, agent_id INT, client_id INT, customer_id CHAR(36),
         agent_identity_sha256 CHAR(64), stopped INT, revision INT, PRIMARY KEY (tenant_id, agent_id))',
 ] as $definition) {
@@ -232,8 +234,6 @@ foreach ([
     'westy_alert_queues (id INT PRIMARY KEY, tenant_id INT, active_tenant INT)',
     'westy_alert_queue_items (id INT PRIMARY KEY, tenant_id INT, agent_id INT, session_id INT)',
     'westy_queue_approvals (id INT PRIMARY KEY)',
-    'audit_log (id INT PRIMARY KEY AUTO_INCREMENT, tenant_id INT, user_id INT, agent_id INT,
-        action VARCHAR(64), detail TEXT, ip VARCHAR(45), created_at DATETIME DEFAULT CURRENT_TIMESTAMP)',
 ] as $definition) {
     $pdo->exec('CREATE TABLE ' . $definition . ' ENGINE=InnoDB');
 }
