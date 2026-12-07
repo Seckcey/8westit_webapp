@@ -461,12 +461,14 @@ function westy_workflow_deliver(PDO $pdo, int $sid, ?callable $sender = null): ?
         if ($request['action']==='resolve' && str_starts_with($alert['rule_key']??'','baseline:')) {
             require_once __DIR__.'/westy_alert_queue.php';
             $item=westy_queue_item_for_session($pdo,$sid);
-            if ($item && in_array($item['status'],['skipped','needs_human'],true)) return $w;
-            if ($item && in_array($item['reason'],['observing_baseline','skipping_baseline'],true)) {
+            $terminal=$item && in_array($item['status'],['skipped','needs_human'],true);
+            if ($item && ($terminal || in_array($item['reason'],['observing_baseline','skipping_baseline'],true))) {
                 require_once __DIR__.'/ai_staff.php';
                 require_once __DIR__.'/baseline_repair.php';
-                if ($item['status']!=='active' || (westy_queue_get($pdo,$item['queue_id'])['status']??null)!=='running'
-                    || baseline_repair_role_stopped($pdo)) return $w;
+                if (baseline_repair_role_stopped($pdo)) return $w;
+                if ($terminal) {
+                    if ($item['rule_key']!==$alert['rule_key'] || !baseline_repair_terminal_resolve_matches($pdo,$item,$w,$request)) return $w;
+                } elseif ($item['status']!=='active' || (westy_queue_get($pdo,$item['queue_id'])['status']??null)!=='running') return $w;
             }
         }
         $r = $sender($w['pending_payload']);

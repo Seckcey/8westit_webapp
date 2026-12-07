@@ -1153,7 +1153,7 @@ function westy_queue_restore_pending(PDO $pdo,?array $current): ?array
     });
 }
 
-/** Retry only locally closed baseline handoffs on their original session. No case planner runs here. */
+/** Retry final ticket events for locally closed baseline items on their original session. */
 function westy_queue_baseline_handoff_outbox(PDO $pdo): void
 {
     require_once __DIR__.'/westy_repair.php';
@@ -1162,13 +1162,17 @@ function westy_queue_baseline_handoff_outbox(PDO $pdo): void
         JOIN westy_diag_sessions s ON s.tenant_id=w.tenant_id AND s.agent_id=w.agent_id AND s.id=w.session_id AND s.workflow_key=w.id
         JOIN westy_alert_queue_items i ON i.tenant_id=s.tenant_id AND i.session_id=s.id AND i.agent_id=s.agent_id
             AND i.alert_id=w.alert_id AND i.customer_id=w.customer_id
-        WHERE w.tenant_id=? AND s.status='error' AND i.status IN ('skipped','needs_human') AND i.rule_key LIKE 'baseline:%'
-          AND ((w.remote_state='working' AND w.attempts<10 AND (w.pending_payload IS NULL OR w.next_attempt_at<=?))
+        WHERE w.tenant_id=? AND i.status IN ('skipped','needs_human') AND i.rule_key LIKE 'baseline:%'
+          AND ((w.remote_state='working' AND w.attempts<10 AND (w.pending_payload IS NULL OR w.next_attempt_at IS NULL OR w.next_attempt_at<=?))
               OR (w.remote_state IN ('needs_human','human_owned') AND EXISTS (SELECT 1 FROM westy_repair_attempts r
                   WHERE r.tenant_id=w.tenant_id AND r.workflow_id=w.id AND r.state='observing')))
-          AND EXISTS (SELECT 1 FROM audit_log l WHERE l.tenant_id=s.tenant_id AND l.agent_id=s.agent_id
-              AND l.action='westy_session_closed' AND l.detail IN (CONCAT('session=',s.id,' cause=escalation:not_verified'),
-                  CONCAT('session=',s.id,' cause=escalation:stopped')))
+          AND ((s.status='error' AND EXISTS (SELECT 1 FROM audit_log l WHERE l.tenant_id=s.tenant_id AND l.agent_id=s.agent_id
+                  AND l.action='westy_session_closed' AND l.detail IN (CONCAT('session=',s.id,' cause=escalation:not_verified'),
+                      CONCAT('session=',s.id,' cause=escalation:stopped'))))
+              OR (s.status='done' AND w.remote_state='working'
+                  AND CASE WHEN JSON_VALID(w.pending_payload) THEN JSON_UNQUOTE(JSON_EXTRACT(w.pending_payload,'$.action')) END IN ('resolve','escalate')
+                  AND EXISTS (SELECT 1 FROM westy_repair_attempts r
+                      WHERE r.tenant_id=w.tenant_id AND r.workflow_id=w.id AND r.verified_at IS NOT NULL)))
         ORDER BY (w.remote_state='working') DESC,w.updated_at,w.id LIMIT 5",[tenant_require(),gmdate('Y-m-d H:i:s')]);
     foreach ($rows->fetchAll(PDO::FETCH_ASSOC) as $item) {
         require_once __DIR__.'/baseline_repair.php';
@@ -1232,7 +1236,7 @@ function westy_queue_tick_errors(PDO $pdo,array $item):array
 function westy_queue_tick_failure(PDO $pdo,array $item,Throwable $e):bool
 {
     return mp_active_tenant_write($pdo,tenant_require(),static function()use($pdo,$item,$e):bool{
-        $current=tenant_query($pdo,'SELECT status,reason,started_at FROM westy_alert_queue_items WHERE tenant_id=? AND id=? AND agent_id=?'
+        $current=tenant_query($pdo,'SELECT * FROM westy_alert_queue_items WHERE tenant_id=? AND id=? AND agent_id=?'
             .westy_queue_lock_suffix($pdo),[tenant_require(),$item['id'],$item['agent_id']])->fetch(PDO::FETCH_ASSOC);
         if (!$current || !in_array($current['status'],['active','draining'],true)) return false;
         // Anonymous exception class names can contain their source path.
@@ -1246,8 +1250,24 @@ function westy_queue_tick_failure(PDO $pdo,array $item,Throwable $e):bool
         }
         if ($observer) {
             if ($current['status']==='draining') return true;
-            try { return !westy_queue_baseline_waiting($pdo,$item); }
-            catch (TenantScopeMissing|TenantNotScoped|TenantBindInvalid|TenantModeInvalid|TenantLifecycleInvalid|TenantResolverInvalid $scopeError) { throw $scopeError; }
+            try {
+                require_once __DIR__.'/baseline_repair.php';
+                $w=westy_workflow_for_session($pdo,(int)$current['session_id']);
+                if (!$w || !baseline_repair_item_matches($current,$w)) return true;
+                if (baseline_repair_final_ticket($w,westy_repair_current_attempt($pdo,$w))) {
+                    if ($w['pending_payload']===null) return false;
+                    if ((int)$w['attempts']>=10) return true;
+                    $now=gmdate('Y-m-d H:i:s');
+                    if ($w['next_attempt_at']!==null && $w['next_attempt_at']>$now) return false;
+                    // A local failure can lose a successful receipt. Keep the same event and its remaining sends.
+                    tenant_query($pdo,"UPDATE westy_alert_workflows SET next_attempt_at=?,last_error='handoff_tick_retry',updated_at=?
+                        WHERE tenant_id=? AND id=? AND pending_payload=?",
+                        [gmdate('Y-m-d H:i:s',time()+60),$now,tenant_require(),$w['id'],$w['pending_payload']]);
+                    // Repeated tick failures can release the device. Its terminal outbox still owns this event.
+                    return $failures>=2 && $w['last_error']==='handoff_tick_retry';
+                }
+                return !baseline_repair_waiting($pdo,$w,time());
+            } catch (TenantScopeMissing|TenantNotScoped|TenantBindInvalid|TenantModeInvalid|TenantLifecycleInvalid|TenantResolverInvalid $scopeError) { throw $scopeError; }
             catch (Throwable $readError) {
                 if (!$pdo->inTransaction() || westy_stop_retryable_database_error($readError)) throw $readError;
                 // Without a readable deadline, allow two retries before handing off.

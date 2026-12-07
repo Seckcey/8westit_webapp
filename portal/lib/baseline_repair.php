@@ -122,6 +122,29 @@ function baseline_repair_item_matches(array $item,array $w): bool
         && mp_baseline_alert_metric($item['rule_key'])!==null;
 }
 
+/** Once verified, a frozen final event or its receipt needs only ticket delivery and local queue completion. */
+function baseline_repair_final_ticket(array $w,?array $attempt): bool
+{
+    if (($attempt['verified_at']??null)===null) return false;
+    if ($w['pending_payload']===null) return in_array($w['remote_state'],['resolved','needs_human','human_owned','closed_no_action'],true);
+    $event=json_decode($w['pending_payload'],true,32,JSON_THROW_ON_ERROR);
+    return $w['remote_state']==='working' && in_array($event['action']??null,['resolve','escalate'],true);
+}
+
+/** A terminal item can deliver only the resolution already recorded for its own completed repair job. */
+function baseline_repair_terminal_resolve_matches(PDO $pdo,array $item,array $w,array $request): bool
+{
+    if (!baseline_repair_item_matches($item,$w) || ($request['verification_method']??null)!=='agent_job_and_alert_recovery'
+        || !is_int($request['job_id']??null)) return false;
+    require_once __DIR__.'/westy_repair.php';
+    if (!westy_repair_prestate_columns($pdo)) return false;
+    return tenant_query($pdo,"SELECT 1 FROM westy_diag_sessions s
+        JOIN westy_repair_attempts r ON r.tenant_id=s.tenant_id AND r.workflow_id=s.workflow_key AND r.verified_at IS NOT NULL
+        JOIN automation_runs ar ON ar.id=r.automation_run_id AND ar.agent_id=s.agent_id
+        WHERE s.tenant_id=? AND s.id=? AND s.agent_id=? AND s.workflow_key=? AND s.status='done' AND ar.alert_id=? AND ar.job_id=?",
+        [tenant_require(),$w['session_id'],$w['agent_id'],$w['id'],$w['alert_id'],$request['job_id']])->fetchColumn()!==false;
+}
+
 /** End the queue case independently of the monitoring operation that failed. Never dispatch or infer recovery. */
 function baseline_repair_handoff(PDO $pdo,array $item): void
 {
@@ -174,7 +197,7 @@ function baseline_repair_deliver_handoff(PDO $pdo,array $item): void
             if ($w['remote_state']!=='working' || !westy_workflow_delivery_binding($pdo,$w)) return false;
             if ($w['pending_payload']!==null) {
                 $action=json_decode($w['pending_payload'],true,32,JSON_THROW_ON_ERROR)['action'];
-                if (!in_array($action,['status','progress','escalate'],true)) return false;
+                if (!in_array($action,['status','progress','escalate','resolve'],true)) return false;
                 $w=westy_workflow_deliver($pdo,$sid);
             }
             if ($w && $w['remote_state']==='working' && $w['pending_payload']===null) {
@@ -219,8 +242,19 @@ function baseline_repair_tick_parked(PDO $pdo,array $item): void
                 baseline_repair_handoff($pdo,$item);
                 return;
             }
+            if (baseline_repair_final_ticket($w,$attempt)) {
+                if ($q['status']==='stopping' && $w['pending_payload']!==null) {
+                    baseline_repair_handoff($pdo,$item);
+                    return;
+                }
+                // A receipt can commit one tick before the queue item finishes.
+                if ($w['pending_payload']!==null) $w=westy_workflow_deliver($pdo,$sid);
+                if ($w && $w['pending_payload']!==null && (int)$w['attempts']<10) return;
+                $status=$attempt['state']==='verified' && ($w['remote_state']??null)==='resolved' ? 'verified' : 'needs_human';
+                westy_queue_finish_item($pdo,$item,$status,$status);
+                return;
+            }
             if (baseline_repair_role_stopped($pdo)) {
-                // A resolve frozen before Stop stays parked until Resume, including when its reply was lost.
                 if ($attempt['state']==='verified' && $w['pending_payload']!==null) return;
                 if ($q['status']==='stopping' || !baseline_repair_waiting($pdo,$w,time())) {
                     baseline_repair_handoff($pdo,$item);
