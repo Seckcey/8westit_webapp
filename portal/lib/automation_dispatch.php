@@ -249,6 +249,10 @@ function automation_dispatch_candidate_scoped(int $aid, array $al, ?int $session
                         else repair_execution_assert_idle($pdo,(int)$al['agent_id']);
                     }
                     catch (Throwable $e) { if(westy_stop_retryable_database_error($e))throw $e;return ['ok'=>false,'reason'=>'safety_blocked']; }
+                } elseif ($sessionId === null || westy_autonomy_unattended($pdo, $sessionId)) {
+                    if (repair_execution_expired_hold($pdo, (int)$al['agent_id'], $sessionId) !== null) {
+                        return ['ok'=>false,'reason'=>'safety_blocked'];
+                    }
                 }
                 if ($sessionId===null && $caseRequired) {
                     require_once __DIR__.'/westy_autonomy.php';
@@ -286,6 +290,10 @@ function automation_dispatch_candidate_scoped(int $aid, array $al, ?int $session
                 $bind = $pdo->prepare('UPDATE automation_runs SET job_id=? WHERE id=?');
                 $bind->execute([(int)$enq['job_id'], $runId]);
                 if ($bind->rowCount() !== 1) return ['ok' => false, 'reason' => 'internal_error'];
+                if (!$requiresExecution && $sessionId === null) {
+                    // Deleting the automation cascades to its runs. Keep the queued job identifiable.
+                    mp_audit_write($pdo, tenant_require(), null, (int)$al['agent_id'], 'unattended_script_queued', 'job='.(int)$enq['job_id'].' automation='.$id, '', true);
+                }
                 if ($isV2) {
                     $scriptFp = automation_approval_script_fingerprint($ctx['script']);
                     $approvalFp = automation_approval_automation_fingerprint($a, $scriptFp);

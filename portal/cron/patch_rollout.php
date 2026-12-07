@@ -275,8 +275,13 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
         $open->execute([tenant_require(), $aid]);
         if ($open->fetchColumn() !== false) return;
         // Standard schedules install only the approved security and critical Windows updates.
-        $kbs  = array_slice(patch_auto_approve_kbs($aid, $ro['is_default']), 0, 100);
-        $apps = $ro['is_default'] ? [] : array_slice(winget_auto_upgrade_ids($aid), 0, 100);
+        $appsKnown = true;
+        $kbs  = array_slice(patch_auto_approve_kbs($aid, $ro['is_default'], $windowsKnown), 0, 100);
+        $apps = $ro['is_default'] ? [] : array_slice(winget_auto_upgrade_ids($aid, $appsKnown), 0, 100);
+        // A held computer can finish without a job when every applicable scan confirms no work.
+        if ($kbs || $apps || !$windowsKnown || !$appsKnown) {
+            if (repair_execution_expired_hold($pdo, $aid, null, null, false) !== null) return;
+        }
         if (!$kbs && !$apps) {   // nothing auto-approvable pending → this device is already compliant
             $pdo->prepare("UPDATE patch_rollout_targets SET state='verified' WHERE id=? AND state='pending'")->execute([$tid]);
             return;

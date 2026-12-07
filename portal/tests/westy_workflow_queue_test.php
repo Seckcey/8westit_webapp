@@ -25,6 +25,7 @@ try {
         'baseline_repair.php','baseline_alerts.php','alert_rule_keys.php','self_healing.php','repair_observation.php'] as $file) copy(__DIR__.'/../lib/'.$file,$temp.'/lib/'.$file);
     copy(__DIR__.'/../cron/westy_workflow.php',$temp.'/cron/westy_workflow.php');
     copy(__DIR__.'/../lib/repair_settlement.php',$temp.'/lib/repair_settlement.php');
+    copy(__DIR__.'/../lib/repair_execution.php',$temp.'/lib/repair_execution.php');
     copy(__DIR__.'/../lib/westy_automatic_retry.php',$temp.'/lib/westy_automatic_retry.php');
     queue_check(hash_file('sha256',$temp.'/cron/westy_workflow.php')===hash_file('sha256',__DIR__.'/../cron/westy_workflow.php'),'cron source runs byte-for-byte');
     $source = file_get_contents($temp.'/cron/westy_workflow.php');
@@ -153,6 +154,7 @@ PHP);
 CREATE TABLE users(id INTEGER PRIMARY KEY,tenant_id INTEGER,is_active INTEGER,role TEXT);
 CREATE TABLE clients(id INTEGER PRIMARY KEY,tenant_id INTEGER,suite_customer_id TEXT);
 CREATE TABLE agents(id INTEGER PRIMARY KEY,tenant_id INTEGER,client_id INTEGER,is_archived INTEGER);
+CREATE TABLE jobs(id INTEGER PRIMARY KEY,agent_id INTEGER,job_type TEXT,status TEXT,exit_code INTEGER);
 CREATE TABLE alerts(id INTEGER PRIMARY KEY,agent_id INTEGER,status TEXT);
 CREATE TABLE westy_diag_sessions(id INTEGER PRIMARY KEY,tenant_id INTEGER,user_id INTEGER,agent_id INTEGER,workflow_key TEXT,status TEXT,created_at TEXT,closed_at TEXT,polls INTEGER DEFAULT 0);
 CREATE TABLE westy_alert_workflows(id TEXT PRIMARY KEY,tenant_id INTEGER,agent_id INTEGER,alert_id INTEGER,session_id INTEGER,tenant_slug TEXT,customer_id TEXT,remote_state TEXT,remote_version INTEGER DEFAULT 1,pending_payload TEXT,attempts INTEGER DEFAULT 0,last_error TEXT,next_attempt_at TEXT,updated_at TEXT,ticket_id INTEGER,ticket_url TEXT);
@@ -226,7 +228,7 @@ PHP);
     }
 
     // The earlier runs cover a pre-S5 fixture. Now let the real work-log hook classify a synthetic 1213.
-    foreach (['westy_case_log.php', 'repair_execution.php', 'repair_recipes.php', 'westy_case_check_parser.php', 'script_catalog.php', 'script_catalog_pins.php'] as $file) copy(__DIR__.'/../lib/'.$file, $temp.'/lib/'.$file);
+    foreach (['westy_case_log.php', 'repair_recipes.php', 'westy_case_check_parser.php', 'script_catalog.php', 'script_catalog_pins.php'] as $file) copy(__DIR__.'/../lib/'.$file, $temp.'/lib/'.$file);
     $pdo->exec('UPDATE westy_diag_sessions SET agent_id=4 WHERE id=1');
     $readWorkflow = static fn(PDO $db) => $db->query('SELECT * FROM westy_alert_workflows WHERE session_id=1')->fetch();
     $cron = $temp.'/cron/westy_workflow.php';

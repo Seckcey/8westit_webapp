@@ -135,6 +135,7 @@ jobs:
           php portal/tests/alert_ignore_test.php
           php portal/tests/work_queue_page_test.php
           php portal/tests/bitdefender_provisioning_test.php
+          php portal/tests/bitdefender_auto_provision_test.php
           php portal/tests/bitdefender_customer_deployment_test.php
           php portal/tests/customer_benefit_protection_test.php
           php portal/tests/customer_protection_replacements_test.php
@@ -192,6 +193,7 @@ jobs:
           php portal/tests/westy_hub_waiting_test.php
           php portal/tests/compliance_scope_test.php
           php portal/tests/setup_links_admin_only_test.php
+          php portal/tests/tool_toggle_scope_test.php
           php portal/tests/setup_status_test.php
           php portal/tests/msp_settings_test.php
           php portal/tests/suite_client_company_test.php
@@ -403,6 +405,7 @@ jobs:
         run: |
           php portal/tests/remote_readiness_db_test.php
           php portal/tests/tenancy_db_test.php
+          php portal/tests/staff_device_access_mysql_test.php
           php portal/tests/help_votes_mysql_test.php
           php portal/tests/westy_help_health_mysql_test.php
           php portal/tests/cron_heartbeat_mysql_test.php
@@ -426,6 +429,7 @@ jobs:
           php portal/tests/android_operations_mysql_test.php
           php portal/tests/bitdefender_deployments_migration_mysql_test.php
           php portal/tests/bitdefender_customer_deployments_migration_mysql_test.php
+          php portal/tests/bitdefender_provision_requests_migration_mysql_test.php
           php portal/tests/self_healing_v2_migration_mysql_test.php
           php portal/tests/central_devices_migration_mysql_test.php
           php portal/tests/self_healing_v2_runtime_mysql_test.php
@@ -517,6 +521,7 @@ jobs:
           php portal/tests/westy_alert_queue_mysql_test.php
           php portal/tests/westy_intake_fence_mysql_test.php
           php portal/tests/repair_settlement_mysql_test.php
+          php portal/tests/repair_fence_mysql_test.php
           php portal/tests/westy_desk_outage_mysql_test.php
           php portal/tests/westy_capability_policy_mysql_test.php
           php portal/tests/westy_s11_mysql_test.php

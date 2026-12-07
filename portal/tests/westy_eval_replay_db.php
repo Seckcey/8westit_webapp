@@ -52,10 +52,10 @@ function westy_eval_db_schema(PDO $p): void
         'alerts'=>'id INT UNSIGNED PRIMARY KEY,agent_id INT UNSIGNED,rule_key VARCHAR(255),metric_key VARCHAR(80),instance VARCHAR(190),status VARCHAR(20),opened_at DATETIME',
         'automation_runs'=>'id INT UNSIGNED PRIMARY KEY','automations'=>'id INT UNSIGNED PRIMARY KEY',
         'audit_log'=>'id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,tenant_id INT UNSIGNED,user_id INT UNSIGNED,agent_id INT UNSIGNED,action VARCHAR(64),detail VARCHAR(512),ip VARCHAR(45),created_at DATETIME DEFAULT CURRENT_TIMESTAMP',
-        'westy_diag_sessions'=>'id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,user_id INT UNSIGNED,agent_id INT UNSIGNED,workflow_key CHAR(36),status VARCHAR(20)',
     ] as $table=>$columns) $p->exec("CREATE TABLE $table ($columns) ENGINE=InnoDB");
+    westy_eval_fixture_table($p,'2026-09-02_westy_diagnostics.sql','westy_diag_sessions');
+    mp_test_execute_sql_file($p,mp_test_migration('2026-09-07_westy_alert_workflows.sql'));
     foreach ([
-        '2026-09-07_westy_alert_workflows.sql'=>['westy_alert_workflows'],
         '2026-10-02_westy_alert_queue.sql'=>['westy_alert_queues','westy_alert_queue_items','westy_queue_approvals'],
         '2026-10-04_westy_tenant_policies.sql'=>['westy_tenant_policies','westy_automatic_intake','westy_automatic_queue_origins'],
         '2026-11-17_westy_tenant_sponsors.sql'=>['westy_tenant_sponsors'],
@@ -64,12 +64,13 @@ function westy_eval_db_schema(PDO $p): void
         '2026-11-20_standing_script_approval.sql'=>['automation_standing_policy'],
         '2026-08-21_self_healing_v2.sql'=>['automation_v2_policies','automation_run_outcomes'],
         '2026-09-17_repair_execution.sql'=>['repair_executions'],
+        '2026-09-17_repair_reconciliation.sql'=>['repair_reconciliations'],
     ] as $file=>$tables) foreach ($tables as $table) westy_eval_fixture_table($p,$file,$table);
     mp_test_execute_sql_file($p,mp_test_migration('2026-11-29_self_heal_device_wide_trigger.sql'));
     mp_test_execute_sql_file($p,mp_test_migration('2026-12-07_self_heal_baseline_trigger.sql'));
     $p->exec('CREATE TRIGGER eval_job_insert BEFORE INSERT ON jobs FOR EACH ROW SET @eval_job_insertions=COALESCE(@eval_job_insertions,0)+1');
-    // MySQL cannot reference a view as an FK parent. Queue approval FKs and the
-    // insertion detector stay on the empty physical table. Every historical job
+    // MySQL cannot reference a view as an FK parent. Queue approval and reconciliation
+    // FKs and the insertion detector stay on the empty physical table. Every historical job
     // visible to the real readers is derived from its one tenant-bound receipt.
     $p->exec('ALTER TABLE repair_executions DROP FOREIGN KEY fk_repair_job');
     $p->exec('RENAME TABLE jobs TO eval_job_mints');
@@ -174,9 +175,12 @@ function westy_eval_db_world(array $handle,array $world,string $rule,string $os,
         [$tid,'medium',$user,westy_eval_stamp()]);
     $recipe=westy_repair_recipe($rule);
     if ($world['recipe_override_disabled'] && $recipe) westy_recipe_override_write($p,$recipe['catalog_key'],true,$user,null);
-    $session=['id'=>$sessionId,'tenant_id'=>$tid,'user_id'=>$user,'agent_id'=>$agent,'workflow_key'=>$workflowId,'status'=>'done'];
+    $handoffAt=westy_eval_stamp(-60*$world['minutes_since_handoff']);
+    $session=['id'=>$sessionId,'tenant_id'=>$tid,'user_id'=>$user,'agent_id'=>$agent,'workflow_key'=>$workflowId,
+        'status'=>'done','problem'=>'Synthetic investigation','created_at'=>$handoffAt,'closed_at'=>$handoffAt];
     $workflow=['id'=>$workflowId,'tenant_id'=>$tid,'session_id'=>$sessionId,'alert_id'=>$alertId,'agent_id'=>$agent,'customer_id'=>$customer];
-    $write('INSERT INTO westy_diag_sessions(id,tenant_id,user_id,agent_id,workflow_key,status) VALUES(?,?,?,?,?,?)',array_values($session));
+    $write('INSERT INTO westy_diag_sessions(id,tenant_id,user_id,agent_id,workflow_key,status,problem,created_at,closed_at)
+        VALUES(?,?,?,?,?,?,?,?,?)',array_values($session));
     $write('INSERT INTO westy_alert_workflows(id,tenant_id,session_id,alert_id,agent_id,customer_id,tenant_slug,remote_state) VALUES(?,?,?,?,?,?,?,?)',
         [...array_values($workflow),'eval-'.$tid,'needs_human']);
     $makeQueue=static function(string $id,string $status) use($write,$tid,$user): void {
@@ -193,7 +197,7 @@ function westy_eval_db_world(array $handle,array $world,string $rule,string $os,
     if ($world['source']==='automatic_queue') $origin($queue,$wall-172800);
     $item=['tenant_id'=>$tid,'queue_id'=>$queue,'alert_id'=>$alertId,'agent_id'=>$agent,'client_id'=>$client,'customer_id'=>$customer,
         'rule_key'=>$rule,'status'=>'needs_human','reason'=>$jobHistory===null ? 'needs_human' : 'execution_unknown',
-        'finished_at'=>westy_eval_stamp(-60*$world['minutes_since_handoff']),'session_id'=>$sessionId];
+        'finished_at'=>$handoffAt,'session_id'=>$sessionId];
     $write('INSERT INTO westy_alert_queue_items(tenant_id,queue_id,alert_id,agent_id,client_id,customer_id,rule_key,status,reason,finished_at,
         session_id,position,device_name,alert_message) VALUES(?,?,?,?,?,?,?,?,?,?,?,1,?,?)',
         [...array_values(array_diff_key($item,['session_id'=>true])),$world['source']==='workflow' ? null : $sessionId,'Fixture','Fixture']);
@@ -263,11 +267,11 @@ function westy_eval_db_fence(array $x): string
         repair_execution_staff_assert_idle($p,$agent,(int)$x['session']['user_id']);
     } catch (RepairExecutionStaffRefused $e) {
         if ($x['world']['agent_archived'] && $e->getMessage()==='Staff execution authority changed') return 'n/a';
-        if (in_array($e->getMessage(),['Device execution lease is active','Device execution is active','Execution guard Deny requires reconciliation'],true)) return 'fenced';
+        if (in_array($e->getMessage(),['Device execution lease is active','Device execution is active',
+            'Execution guard Deny requires reconciliation',REPAIR_EXECUTION_HELD_TEXT],true)) return 'fenced';
         throw $e;
     }
-    // Under Allow an expired lease permits independent staff work. This case's continuation
-    // still needs a terminal result or a bound settlement for each of its delivered commands.
+    // The case's continuation also needs a terminal result or a bound settlement for each delivery.
     $rows=tenant_query($p,'SELECT r.*,j.status,j.exit_code,j.picked_at,j.finished_at FROM repair_executions r
         JOIN jobs j ON j.id=r.job_id AND j.agent_id=r.agent_id
         WHERE r.tenant_id=? AND r.agent_id=? AND r.session_id=? AND r.delivered_at IS NOT NULL',
