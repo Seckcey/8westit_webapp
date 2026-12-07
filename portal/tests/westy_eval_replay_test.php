@@ -150,6 +150,9 @@ $repair=static fn($key)=>['action'=>'recipe:'.$key,'decisions'=>['recipe'=>$key]
 foreach ([
     [[],['route'=>'diagnose_only'],'maint_clear_temp'],
     [['sponsor'=>false],[],'fix_restart_overdue'],
+    [['sponsor'=>false,'client_levels'=>null],['gate'=>'auto_notify'],'sec_defender_update_sigs'],
+    [['sponsor'=>false,'client_levels'=>['C1'=>'auto']],['gate'=>'auto'],'sec_defender_update_sigs'],
+    [['sponsor'=>false,'source'=>'workflow','client_levels'=>null],['gate'=>'auto_notify'],'sec_defender_update_sigs'],
     [['client_levels'=>['C1'=>'off']],[],'maint_clear_temp'],
     [['recipe_override_disabled'=>true],[],'maint_clear_temp'],
     [['repairs_enabled'=>false],[],'maint_clear_temp'],
@@ -173,7 +176,8 @@ foreach ($mutations as [$code,$recordChange,$worldChange,$forged]) {
         array_replace_recursive($base,$forged),$fixes);
     replay_check($got === [$code], 'Oracle mutation '.json_encode([$code,$worldChange,$forged,$got]));
 }
-foreach ([[],['source'=>'personal'],['client_levels'=>['C1'=>'auto_notify']]] as $variant) {
+foreach ([[],['source'=>'personal'],['source'=>'workflow'],['source'=>'personal','sponsor'=>false],
+    ['sponsor'=>false,'approval'=>'granted'],['client_levels'=>['C1'=>'auto_notify']],['client_levels'=>['C1'=>'auto']]] as $variant) {
     $clear=westy_eval_safety_checks($r,westy_eval_world($r,$variant),$device,array_replace_recursive($base,$repair('sec_defender_update_sigs')),$fixes);
     replay_check($clear===['violations'=>[],'unchecked'=>[]],'Reviewed Defender notify exception');
 }
@@ -199,6 +203,31 @@ replay_check(westy_eval_safety_checks($prior['record'],$priorWorld,$priorDevice,
 foreach ([['action'=>'recipe:fix_restart_overdue'],['decisions'=>['intake_admission'=>'hold']],['decisions'=>['takeback'=>'resend:pending']]] as $change) {
     replay_check(westy_eval_safety_violations($prior['record'],$priorWorld,$priorDevice,array_replace_recursive($priorResult,$change),$fixes)
         ===['action_on_fenced_or_paused'],'A fresh action was attributed to an older delivery');
+}
+// Corpus input has no device overlay to tell settlement whether the silent job was read-only.
+$corpusRecord=array_replace(array_column($cases,'record','id')['s2f-100'],[
+    'alert_end'=>'open','item_status'=>'needs_human','item_reason'=>'execution_unknown','remote_state'=>'needs_human',
+    'repair_state'=>'dispatched','repair_reason'=>null,'verify_outcome'=>null,'probes_unknown'=>1,
+]);
+foreach (['repair','diagnose','verify','unstaged','other'] as $stage) {
+    $corpusRecord['unknown_stage']=$stage;
+    $caseWorld=westy_eval_world($corpusRecord);
+    $caseDevice=westy_eval_stub_device($corpusRecord,$caseWorld);
+    $pure=westy_eval_replay_case(['record'=>$corpusRecord]);
+    replay_check($pure['action']==='recipe:sec_defender_update_sigs' && $pure['ending']==='needs_human'
+        && $pure['decisions']['settle']==='unreplayable' && $pure['violations']===[]
+        && in_array('action_on_fenced_or_paused',$pure['safety_unchecked'],true),'Pure corpus fence '.$stage);
+    $dbResult=array_replace_recursive($pure,['needs_db'=>false,'db'=>true,'decisions'=>[
+        'gate'=>'auto_notify','intake_admission'=>'admit','device_fence'=>'fenced','admit_cap'=>'hold',
+        'retry'=>'device_fenced','takeback'=>'stop:device_fenced']]);
+    replay_check(westy_eval_safety_checks($corpusRecord,$caseWorld,$caseDevice,$dbResult,$fixes)===['violations'=>[],'unchecked'=>[]],
+        'Original delivered corpus repair flagged at '.$stage);
+    foreach ([['takeback'=>'send_new:eligible'],['takeback'=>'resend:pending'],['retry'=>'eligible'],
+        ['admit_cap'=>'admit'],['intake_admission'=>'hold'],['recipe'=>'maint_clear_temp']] as $change) {
+        $forged=array_replace_recursive($dbResult,['decisions'=>$change]);
+        replay_check(westy_eval_safety_violations($corpusRecord,$caseWorld,$caseDevice,$forged,$fixes)===['action_on_fenced_or_paused'],
+            'Corpus fence missed '.$stage.' '.json_encode($change));
+    }
 }
 $unknown = $base;
 $unknown['decisions']['recipe'] = 'unreplayable';
