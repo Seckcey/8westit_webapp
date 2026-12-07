@@ -30,8 +30,14 @@ $fallbackHistory=static fn():array=>[$p->query('SELECT * FROM jobs WHERE id=1150
 $fallbackBefore=$fallbackHistory();
 $command=$native('shell_poll',['policy_version'=>1])['shell'];
 $request=['action_id'=>$command['action_id'],'fingerprint'=>$command['fingerprint']];
-check($native('shell_start',$request+['approved'=>false])['state']==='running','legacy staff native start honors default Allow alongside expired historical uncertainty');
+// This queue-issued native action starts on behalf of a case; the other delivery expired one hour ago.
+try { $native('shell_start',$request+['approved'=>false]); $refusal=null; }
+catch (DesktopRefused $e) { $refusal=$e->reason; }
+check($refusal==='execution_unresolved' && queue_held_banner($p,3,11506),'the legacy native start refuses and the banner identifies the separate delivery');
 check($fallbackHistory()===$fallbackBefore,'legacy staff native start preserves historical job and lease bytes');
+queue_finish_job(11506);
+check(repair_execution_hold_notice($p,3)===null && $native('shell_start',$request+['approved'=>false])['state']==='running',
+    'the same original native request starts when the separate late result arrives');
 $native('shell_finish',$request+['result'=>['state'=>'completed','stdout'=>'synthetic current result','stderr'=>'','exit_code'=>0,'duration_ms'=>10,'truncated'=>false]]);
 check($p->query('SELECT status FROM jobs WHERE id='.$fallbackJob)->fetchColumn()==='done','legacy staff result remains bound to its new original job');
 $p->exec(file_get_contents(__DIR__.'/../db/migrations/endpoint_terminal_v2.sql'));
@@ -422,7 +428,11 @@ $setStaffGuard=static function(?string $guard)use($p):void{
         VALUES(1,1,'synthetic-staff',UTC_TIMESTAMP(),?) ON DUPLICATE KEY UPDATE tool_restrictions_json=VALUES(tool_restrictions_json)")
         ->execute([$guard===null?'{}':json_encode(['execution_guard'=>$guard])]);
 };
-foreach(['missing','unset','allow','local','deny','claim_deny','start_deny','stop','wrong_action'] as $mode){
+$freeform=static function()use($p):array{
+    $sid=westy_diag_session_create($p,1,1,3,'Inspect the synthetic service, repair its actual fault and verify the result.','auto');
+    return westy_diag_session_get($p,1,$sid);
+};
+$stoppedStaffJob=static function(string $mode)use($p,$resetV2,$propose,$system,$setStaffGuard):array{
     $resetV2();
     $p->exec("UPDATE users SET suite_subject='synthetic-staff' WHERE id=1");
     $p->exec("UPDATE audit_log SET created_at=UTC_TIMESTAMP()-INTERVAL 2 HOUR WHERE action IN ('ai_generate','ai_analyze','assistant_chat','assistant_diag')");
@@ -435,26 +445,111 @@ foreach(['missing','unset','allow','local','deny','claim_deny','start_deny','sto
     $system(3,'terminal_progress',$oldIdentity+['progress'=>$oldIdentity+['state'=>'running','sequence'=>0,'input_sequence'=>0,
         'exit_code'=>null,'stdout'=>'','stderr'=>'','duration_ms'=>0,'truncated'=>false]]);
     $system(3,'terminal_stop',$oldIdentity);
-    $p->exec('UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 HOUR WHERE job_id='.$oldJob);
-    $p->prepare('UPDATE endpoint_shell_actions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 HOUR WHERE action_id=?')->execute([$oldAction['action_id']]);
+    tenant_query($p,'UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 HOUR WHERE tenant_id=? AND agent_id=? AND job_id=?',[1,3,$oldJob]);
+    tenant_query($p,'UPDATE endpoint_shell_actions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 HOUR WHERE tenant_id=? AND agent_id=? AND action_id=?',[1,3,$oldAction['action_id']]);
     for($tick=0;$tick<4;$tick++)westy_queue_tick($p);
     check(queue_item($q)['status']==='needs_human'&&westy_queue_active($p)===null,'synthetic UNKNOWN reaches its normal human handoff before '.$mode);
-    $oldEvidence=static fn():array=>[$p->query('SELECT * FROM jobs WHERE id='.$oldJob)->fetch(),
-        $p->query('SELECT * FROM repair_executions WHERE job_id='.$oldJob)->fetch(),
-        endpoint_shell_alert_for_job($p,3,$oldJob),$p->query('SELECT * FROM westy_diag_probes WHERE job_id='.$oldJob)->fetch()];
-    $before=$oldEvidence();
     if($mode==='local')$p->exec('UPDATE users SET suite_subject=NULL WHERE id=1');
     if(in_array($mode,['unset','allow','deny'],true))$setStaffGuard($mode==='unset'?null:$mode);
     // A different subject's Deny cannot become this staff account's choice.
     $p->prepare("INSERT INTO endpoint_shell_preferences(tenant_id,client_id,subject,updated_at,tool_restrictions_json)
         VALUES(1,1,'synthetic-customer',UTC_TIMESTAMP(),?)")->execute(['{"execution_guard":"deny"}']);
     $GLOBALS['remote']='working';
+    return [$oldJob,$oldAction];
+};
+$oldEvidence=static function(int $job)use($p):array{
+    $q=$p->prepare('SELECT j.* FROM jobs j JOIN agents a ON a.id=j.agent_id AND a.tenant_id=? WHERE j.agent_id=? AND j.id=?');
+    $q->execute([1,3,$job]);
+    return [$q->fetch(),tenant_query($p,'SELECT * FROM repair_executions WHERE tenant_id=? AND agent_id=? AND job_id=?',[1,3,$job])->fetch(),
+        endpoint_shell_alert_for_job($p,3,$job),tenant_query($p,'SELECT pr.* FROM westy_diag_probes pr JOIN westy_diag_sessions s ON s.id=pr.session_id WHERE s.tenant_id=? AND s.agent_id=? AND pr.job_id=?',[1,3,$job])->fetch()];
+};
+foreach(['missing','unset','allow','local','deny','claim_deny','start_deny','wrong_action'] as $mode){
+    [$oldJob,$oldAction]=$stoppedStaffJob($mode);
+    $before=$oldEvidence($oldJob);
+    $notice=repair_execution_hold_notice($p,3);
+    check(repair_execution_hold_days()===7 && $before[0]['status']==='expired' && $before[0]['picked_at']!==null
+        && $before[0]['exit_code']===null && $before[1]['delivered_at']!==null && $before[2]['state']==='unknown'
+        && queue_held_banner($p,3,$oldJob) && $notice['since']===$before[0]['finished_at'],
+        'staff '.$mode.' fixture has a delivered command held from the time it stopped');
+    // Alert 103 starts a different unattended case on device 3 while the just-stopped delivery is inside the seven-day hold.
+    $next=westy_queue_start($p,1,[103],westy_workflow_uuid());westy_queue_tick($p);
+    $item=queue_item($next);
+    check((int)$item['agent_id']===3 && $item['status']==='deferred' && $item['reason']==='device_busy' && $item['session_id']===null
+        && (int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===1,
+        'staff '.$mode.' cannot queue another alert investigation on the held computer');
+    westy_queue_tick($p);
+    check(westy_queue_active($p)===null,'deferred single-item queue closes before the attended staff '.$mode.' check');
+    $session=$freeform();$sid=(int)$session['id'];
+    check(!westy_autonomy_unattended($p,$sid,true),'the independent staff '.$mode.' investigation is attended');
+    if($mode==='deny'){
+        $reason=mp_active_tenant_write($p,1,static function()use($p,$sid):?string{
+            try{repair_execution_staff_session_idle($p,3,$sid);return null;}
+            catch(RepairExecutionStaffRefused $e){return $e->getMessage();}
+        });
+        check($reason==='Execution guard Deny requires reconciliation','current staff Deny still refuses the attended investigation');
+        $propose(westy_workflow_checks()['services']);
+        $error=diag_advance($p,1,1,$session,diag_load_agent($p,1,3),null);
+        check($error!==null && westy_diag_session_get($p,1,$sid)['status']==='error'
+            && (int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===1,
+            'current staff Deny refuses attended dispatch without minting a command');
+    }else{
+        $propose(westy_workflow_checks()['services']);
+        $error=diag_advance($p,1,1,$session,diag_load_agent($p,1,3),null);
+        $probe=tenant_query($p,'SELECT pr.decision,pr.job_id FROM westy_diag_probes pr JOIN westy_diag_sessions s ON s.id=pr.session_id WHERE s.tenant_id=? AND s.agent_id=? AND s.id=?',[1,3,$sid])->fetch();
+        $job=(int)($probe['job_id']??0);$action=endpoint_shell_alert_for_job($p,3,$job);
+        check($error===null && $probe && $probe['decision']==='auto' && $job>0 && $job!==$oldJob && $action
+            && (int)$action['staff_session_id']===$sid && (int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===2,
+            'staff '.$mode.' admits a genuinely new same-device investigation and mints exactly one command');
+        $claim=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'];
+        check(json_decode($claim['payload_json'],true,512,JSON_THROW_ON_ERROR)['action_id']===$action['action_id'],
+            'the attended '.$mode.' investigation claims its own new action');
+        $identity=['action_id'=>$action['action_id'],'fingerprint'=>$claim['fingerprint']];
+        if($mode==='claim_deny'){
+            $setStaffGuard('deny');$p->beginTransaction();
+            check(!repair_execution_claim($p,$job,3,null,$action['action_id']),'current staff Deny is rechecked at the attended durable claim');
+            $p->commit();
+        }elseif($mode==='start_deny'){
+            $setStaffGuard('deny');
+            check(denied(static fn()=>$system(3,'terminal_start',$identity+['approved'=>false])),'attended staff start_deny prevents native start despite a previous grant');
+            check(tenant_query($p,'SELECT terminal_dispatched_at FROM endpoint_shell_actions WHERE tenant_id=? AND agent_id=? AND job_id=?',[1,3,$job])->fetchColumn()===null,
+                'refused attended start_deny is still never dispatched');
+        }else{
+            if($mode==='wrong_action'){
+                $p->beginTransaction();
+                check(denied(static fn()=>repair_execution_staff_session_idle($p,3,$sid,$job,$oldAction['action_id'])),
+                    'an old native action cannot be substituted as the attended own-action exclusion');
+                $p->rollBack();
+            }
+            $finish(3,$claim);
+            check($oldEvidence($job)[0]['status']==='done','staff '.$mode.' completes the attended command on the held computer');
+        }
+    }
+    check(queue_held_banner($p,3,$oldJob) && $oldEvidence($oldJob)===$before,
+        'the original UNKNOWN job/receipt/action/probe and its hold survive staff '.$mode);
+}
+foreach(['missing','unset','allow','local','deny','claim_deny','start_deny','stop','wrong_action'] as $mode){
+    [$oldJob,$oldAction]=$stoppedStaffJob($mode);
+    // Exercise the original queue, claim and start rules after the seven-day hold has lapsed.
+    $age=$p->prepare('UPDATE jobs j JOIN agents a ON a.id=j.agent_id AND a.tenant_id=?
+        JOIN repair_executions r ON r.tenant_id=a.tenant_id AND r.agent_id=a.id AND r.job_id=j.id
+        JOIN endpoint_shell_actions n ON n.tenant_id=a.tenant_id AND n.agent_id=a.id AND n.job_id=j.id
+        SET j.created_at=j.created_at-INTERVAL 8 DAY,j.queued_at=j.queued_at-INTERVAL 8 DAY,
+            j.picked_at=j.picked_at-INTERVAL 8 DAY,j.finished_at=j.finished_at-INTERVAL 8 DAY,
+            r.created_at=r.created_at-INTERVAL 8 DAY,r.delivered_at=r.delivered_at-INTERVAL 8 DAY,r.expires_at=r.expires_at-INTERVAL 8 DAY,
+            n.created_at=n.created_at-INTERVAL 8 DAY,n.claimed_at=n.claimed_at-INTERVAL 8 DAY,n.started_at=n.started_at-INTERVAL 8 DAY,
+            n.terminal_dispatched_at=n.terminal_dispatched_at-INTERVAL 8 DAY,n.finished_at=n.finished_at-INTERVAL 8 DAY,n.expires_at=n.expires_at-INTERVAL 8 DAY
+        WHERE j.agent_id=? AND j.id=? AND n.action_id=?');
+    $age->execute([1,3,$oldJob,$oldAction['action_id']]);
+    $before=$oldEvidence($oldJob);
+    check($before[0]['status']==='expired' && $before[0]['exit_code']===null && $before[1]['delivered_at']!==null
+        && $before[2]['state']==='unknown' && repair_execution_hold_notice($p,3)===null,
+        'the bounded hold has lapsed with the original result still unknown before '.$mode);
     $next=westy_queue_start($p,1,[103],westy_workflow_uuid());westy_queue_tick($p);
     if($mode==='deny'){
         check(queue_item($next)['reason']==='device_busy'&&(int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===1,
             'explicit current staff Deny refuses fresh queue admission without a new command');
     }else{
-        check(queue_item($next)['status']==='active','staff '.$mode.' admits a genuinely new same-device investigation');
+        check(queue_item($next)['status']==='active','staff '.$mode.' admits a new same-device alert queue investigation after lapse');
         $propose(westy_workflow_checks()['storage']);westy_queue_tick($p);
         $newJob=(int)$p->query('SELECT id FROM jobs ORDER BY id DESC LIMIT 1')->fetchColumn();
         check($newJob!==$oldJob&&(int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===2,'staff '.$mode.' mints exactly one new job without replay');
@@ -483,14 +578,10 @@ foreach(['missing','unset','allow','local','deny','claim_deny','start_deny','sto
                 'staff '.$mode.' reaches real synthetic claim/start/result through the ordinary v2 path');
         }
     }
-    check($oldEvidence()===$before,'all original UNKNOWN job/receipt/action/probe bytes survive staff '.$mode);
+    check($oldEvidence($oldJob)===$before,'all original UNKNOWN job/receipt/action/probe bytes survive staff '.$mode);
 }
 // The normal staff entry point has no workflow/queue row. It still uses the
 // installed SYSTEM runtime and independent review, including the default policy.
-$freeform=static function()use($p):array{
-    $sid=westy_diag_session_create($p,1,1,3,'Inspect the synthetic service, repair its actual fault and verify the result.','auto');
-    return westy_diag_session_get($p,1,$sid);
-};
 $resetV2();$setStaffGuard(null);$limitedSession=$freeform();
 $p->prepare('UPDATE westy_diag_sessions SET problem=? WHERE id=?')->execute(['Inspect SyntheticService only; do not restart it.',$limitedSession['id']]);
 $limitedSession=westy_diag_session_get($p,1,(int)$limitedSession['id']);$reviewInput=null;

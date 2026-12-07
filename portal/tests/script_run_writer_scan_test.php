@@ -14,7 +14,7 @@ $reject = static function (callable $call, string $why) use ($check): void {
     try { $call(); } catch (RuntimeException) { $check(true, $why); return; }
     throw new RuntimeException('Scanner accepted ' . $why);
 };
-$check(count($writers) === 36, 'thirty-two legacy writers plus four canonical settlement/admission writers');
+$check(count($writers) === 37, 'thirty-three legacy writers plus four canonical settlement/admission writers');
 $check(count(array_unique(array_column($writers, 'file'))) === 16, 'sixteen writer files');
 $canonical = array_values(array_filter($manifest, static fn(array $w): bool => $w['handling'] === 'canonical_linked'));
 $check(count($canonical) === 4, 'canonical statements are individually enumerated');

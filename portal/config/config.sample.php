@@ -882,7 +882,11 @@ return [
     // Set takeback_enabled to false in config.php to also hold already-pending system grants.
     'westy_queue' => ['enabled' => false, 'retry' => ['takeback_enabled' => true]],
     // Record a proven end with unknown result for eligible delivered jobs during the workflow tick.
-    'repair_execution' => ['auto_settle' => true],
+    'repair_execution' => [
+        'auto_settle' => true,
+        // Unattended hold period in UTC days. Accepts integers from 1 through 30.
+        // 'hold_days' => 7,
+    ],
     // Versioned SYSTEM claim delivery rollout, independent of execution permission.
     // devices selects exact tenant_id/agent_id pairs. enrollment_scopes selects
     // an explicit tenant_id with an optional exact client_id, including future enrollments.

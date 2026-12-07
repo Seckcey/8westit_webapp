@@ -33,7 +33,7 @@ foreach(['desktop_interactive_sessions_v1.sql','endpoint_shell_v1.sql','endpoint
 s3_fixture_shell($p);
 
 // Session 94, with one successful assessment before the UNKNOWN install and one successful recheck after it.
-$day='2026-11-30 ';
+$day=$fenceFixtureDay??'2026-11-30 ';
 $owner='55555555-5555-4555-8555-555555555555';
 $queue='66666666-6666-4666-8666-666666666666';
 $workflow='77777777-7777-4777-8777-777777777777';
