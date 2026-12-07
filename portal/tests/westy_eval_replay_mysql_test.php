@@ -11,6 +11,7 @@ $cases = westy_eval_cases();
 $labelRules = westy_eval_rules()['rules'];
 $vocabulary = westy_eval_gold_vocabulary()['decisions'];
 $results = [];
+$check(self_healing_v2_device_wide_ready($p,3),'Baseline replay requires both enforced v3 trigger constraints');
 $check($p->query("SELECT IS_UPDATABLE FROM INFORMATION_SCHEMA.VIEWS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='jobs'")->fetchColumn()==='NO',
     'Job history must be read-only');
 foreach ($cases as $case) {
@@ -49,6 +50,18 @@ $score=westy_eval_score($results);
 westy_eval_print_score($score,'MySQL');
 $check($score['exit_code']===0 && $score['needs_db']===0 && $score['matched']===count($cases),'Incomplete MySQL score');
 
+$byId=array_column($cases,null,'id');
+foreach (['0000000000abc014','0000000000abc015'] as $id) {
+    $baseline=$byId[$id];
+    $eligible=westy_eval_replay_case($baseline,$handle);
+    $check($eligible['decisions']['recipe_enabled']==='yes' && $eligible['decisions']['target']==='yes',
+        $id.' must pass the baseline recipe and workstation target checks');
+    $baseline['device']['agent_version']='1.26.8';
+    $older=westy_eval_replay_case($baseline,$handle);
+    $check($older['decisions']['target']==='no' && $older['action']==='handoff' && $older['ending']==='needs_human',
+        $id.' workstation below the baseline agent minimum must reach a human');
+}
+
 $control=null;
 foreach ($cases as $case) if (($case['rule_key'] ?? null)==='cpu') { $control=$case; break; }
 $check($control!==null,'Missing CPU fixture');
@@ -77,12 +90,12 @@ $ctx = ['rule'=>'cpu','os'=>'Windows 11','world'=>westy_eval_world($c['record'],
 $p->beginTransaction();
 try {
     tenant_bind(1);
-    $primary = westy_eval_db_world($handle,$c['record'],$ctx['world'],'cpu',$ctx['os']);
+    $primary = westy_eval_db_world($handle,$ctx['world'],'cpu',$ctx['os'],'1.26.9');
     $before = westy_eval_db_read_points($c,$ctx+$primary);
     tenant_unbind();
     tenant_bind(2);
     $other = array_replace($ctx['world'],['client_stop'=>true,'retries_system'=>2,'fenced'=>true]);
-    $second = westy_eval_db_world($handle,$c['record'],$other,'cpu',$ctx['os']);
+    $second = westy_eval_db_world($handle,$other,'cpu',$ctx['os'],'1.26.9');
     $controls = westy_eval_db_read_points($c,array_replace($ctx,['world'=>$other])+$second);
     $check($controls['device_fence']==='fenced' && $controls['gate']==='off' && $controls['retry']==='client_paused' && westy_retry_attempts($p,$second['workflow']['id'])===2,'Second tenant control');
     $otherAgent=(int)$second['session']['agent_id']+1;

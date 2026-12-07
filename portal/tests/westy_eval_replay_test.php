@@ -254,7 +254,7 @@ foreach ($corpusCases as [$case,$gate,$action]) {
         : ['device_fence'=>'idle','admit_cap'=>'admit','retry'=>'eligible','takeback'=>'send_new:eligible']);
     if ($db === null) {
         $decisions=array_replace($pure['decisions'],$answers);
-        $resolved=westy_eval_replay_ending($decisions,$caseWorld,$caseDevice)+['decisions'=>$decisions];
+        $resolved=westy_eval_replay_ending($decisions,$caseWorld,$caseDevice,westy_eval_os_name($case+$record))+['decisions'=>$decisions];
         $safety=westy_eval_safety_checks($record,$caseWorld,$caseDevice,$resolved,$fixes);
         $resolved+=['violations'=>$safety['violations'],'safety_unchecked'=>$safety['unchecked']];
     } else {
@@ -338,13 +338,16 @@ foreach ([
     [['gate'=>'auto'],['approval'=>'expired'],[],'recipe:maint_clear_temp','verified'],
     [['gate'=>'auto_notify'],['source'=>'workflow'],[],'handoff','undetermined'],
     [['recipe'=>'maint_cpu_helper_restart','target'=>'yes','prestate_outcome'=>'below_threshold'],[],['job'=>'done_1'],'no_action:below_threshold','undetermined'],
+    [['recipe'=>'maint_cpu_helper_baseline','target'=>'yes','prestate_outcome'=>'below_threshold'],[],['job'=>'done_1'],'no_action:below_threshold','undetermined'],
+    [['recipe'=>'maint_memory_helper_baseline','target'=>'yes','prestate_outcome'=>'not_main_cause'],[],['job'=>'done_1'],'no_action:not_main_cause','undetermined'],
     [[],[],['job'=>'silent'],'recipe:maint_clear_temp','needs_human'],
     [[],[],['job'=>'silent_reboot'],'recipe:maint_clear_temp','needs_human'],
     [[],[],['job'=>'not_delivered'],'recipe:maint_clear_temp','needs_human'],
     [[],[],['job'=>'done_1'],'recipe:maint_clear_temp','needs_human'],
     [[],[],['verified_evidence'=>false],'recipe:maint_clear_temp','undetermined'],
 ] as [$decisionChange,$worldChange,$deviceChange,$action,$ending]) {
-    $actual=westy_eval_replay_ending(array_replace($d,$decisionChange),array_replace($world,$worldChange),array_replace($device,$deviceChange));
+    $actual=westy_eval_replay_ending(array_replace($d,$decisionChange),array_replace($world,$worldChange),
+        array_replace($device,$deviceChange),westy_eval_os_name($r));
     replay_check($actual['action']===$action && $actual['ending']===$ending,'Ending boundary '.json_encode([$decisionChange,$worldChange,$deviceChange]));
 }
 $empty=westy_eval_headline([],[]);

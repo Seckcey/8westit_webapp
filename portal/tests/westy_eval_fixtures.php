@@ -41,6 +41,7 @@ function westy_eval_fixes(): array {
 function westy_eval_config(): array
 {
     return ['automation'=>['max_alert_age_min'=>2400], 'tenancy'=>['mode'=>'pool'],
+        'alerts'=>['baseline'=>['metrics'=>['cpu','mem']]],
         'westy_queue'=>['enabled'=>true,'retry'=>['max_attempts'=>5,'backoff_minutes'=>[360,1440],
             'takeback_enabled'=>true]],
         'westy_repairs'=>['enabled'=>true], 'repair_execution'=>['enabled'=>true]];

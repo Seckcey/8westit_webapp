@@ -66,6 +66,7 @@ function westy_eval_db_schema(PDO $p): void
         '2026-09-17_repair_execution.sql'=>['repair_executions'],
     ] as $file=>$tables) foreach ($tables as $table) westy_eval_fixture_table($p,$file,$table);
     mp_test_execute_sql_file($p,mp_test_migration('2026-11-29_self_heal_device_wide_trigger.sql'));
+    mp_test_execute_sql_file($p,mp_test_migration('2026-12-07_self_heal_baseline_trigger.sql'));
     $p->exec('CREATE TRIGGER eval_job_insert BEFORE INSERT ON jobs FOR EACH ROW SET @eval_job_insertions=COALESCE(@eval_job_insertions,0)+1');
     // MySQL cannot reference a view as an FK parent. Queue approval FKs and the
     // insertion detector stay on the empty physical table. Every historical job
@@ -138,7 +139,7 @@ function westy_eval_db_exec(PDO $p,string $sql,array $args): void
 }
 
 /** The caller owns a single rollback-only transaction; all fixture ids are distinct per tenant. */
-function westy_eval_db_world(array $handle,array $record,array $world,string $rule,string $os,?string $jobHistory=null): array
+function westy_eval_db_world(array $handle,array $world,string $rule,string $os,string $agentVersion,?string $jobHistory=null): array
 {
     $p=$handle['connection'];
     $tid=tenant_require();
@@ -151,8 +152,9 @@ function westy_eval_db_world(array $handle,array $record,array $world,string $ru
     $write('INSERT INTO tenants(id,status,slug) VALUES(?,?,?)',[$tid,'active','eval-'.$tid]);
     $write('INSERT INTO users(id,tenant_id,is_active,role,westy_permission) VALUES(?,?,1,?,?)',[$user,$tid,'admin','auto']);
     $write('INSERT INTO clients(id,tenant_id,suite_customer_id) VALUES(?,?,?)',[$client,$tid,$customer]);
-    $write('INSERT INTO agents(id,tenant_id,client_id,os_name,agent_version,is_archived) VALUES(?,?,?,?,?,?)',[$agent,$tid,$client,$os,'1.26.9',(int)$world['agent_archived']]);
-    [$metric,$instance]=array_pad(explode(':',$rule,2),2,'');
+    $write('INSERT INTO agents(id,tenant_id,client_id,os_name,agent_version,is_archived) VALUES(?,?,?,?,?,?)',[$agent,$tid,$client,$os,$agentVersion,(int)$world['agent_archived']]);
+    $helperMetric=mp_catalog_device_wide_metric($rule);
+    [$metric,$instance]=$helperMetric===null ? array_pad(explode(':',$rule,2),2,'') : [$helperMetric,''];
     $alert=['id'=>$alertId,'agent_id'=>$agent,'rule_key'=>$rule,'metric_key'=>$metric,'instance'=>$instance,'status'=>$world['alert_status']];
     $write('INSERT INTO alerts(id,agent_id,rule_key,metric_key,instance,status,opened_at)
         SELECT ?,a.id,?,?,?,?,? FROM agents a WHERE a.tenant_id=? AND a.id=?',
@@ -293,6 +295,7 @@ function westy_eval_db_gate(array $x): string
 function westy_eval_db_enabled(array $x): string
 {
     if (!$x['recipe']) return 'n/a';
+    if ($x['recipe']['value_kind']==='baseline_band' && !westy_repair_baseline_watched($x['context']['alert']['metric_key'])) return 'no';
     return westy_repair_enabled() && westy_repair_recipe_enabled($x['recipe'],$x['connection'],true) ? 'yes' : 'no';
 }
 
@@ -303,7 +306,7 @@ function westy_eval_db_retry(array $x): string
 
 function westy_eval_db_target(array $x): string
 {
-    if (!in_array($x['rule'],['mem','cpu'],true)) return 'n/a';
+    if (!isset(MP_DEVICE_WIDE_HELPERS[$x['rule']])) return 'n/a';
     return westy_repair_helper_target($x['connection'],$x['context']['alert'],$x['rule']) ? 'yes' : 'no';
 }
 
@@ -323,7 +326,8 @@ function westy_eval_db_decisions(array $handle,array $case,array $ctx): array
         'silent','silent_reboot'=>westy_eval_settle($case['record'],$ctx['device']),
         'not_delivered'=>'not_delivered',default=>null,
     };
-    $key=hash('sha256',json_encode(westy_eval_canonical([$ctx['rule'],$ctx['os'],$ctx['world'],$jobHistory]),JSON_THROW_ON_ERROR));
+    $agentVersion=$ctx['device']['agent_version'];
+    $key=hash('sha256',json_encode(westy_eval_canonical([$ctx['rule'],$ctx['os'],$agentVersion,$ctx['world'],$jobHistory]),JSON_THROW_ON_ERROR));
     $memo=$handle['memo'];
     if (isset($memo[$key])) return $memo[$key];
     $p=$handle['connection'];
@@ -333,7 +337,7 @@ function westy_eval_db_decisions(array $handle,array $case,array $ctx): array
         $p->beginTransaction();
         try {
             $GLOBALS['CONFIG']['westy_repairs']['enabled']=$ctx['world']['repairs_enabled'];
-            $fixture=westy_eval_db_world($handle,$case['record'],$ctx['world'],$ctx['rule'],$ctx['os'],$jobHistory);
+            $fixture=westy_eval_db_world($handle,$ctx['world'],$ctx['rule'],$ctx['os'],$agentVersion,$jobHistory);
             $answers=westy_eval_db_read_points($case,$ctx+$fixture);
         } finally { if ($p->inTransaction()) $p->rollBack(); }
     } finally { tenant_unbind(); $GLOBALS['CONFIG']['westy_repairs']=$old; }
