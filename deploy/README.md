@@ -66,6 +66,18 @@ and verify two natural health polls per target before handback. This code needs 
 the controller refuses activation if its existing notification/interface/history schema is missing.
 
 
+## Reconcile cron (installed by ops, not deploy.sh)
+
+Ops installs the Bitdefender receipt check in its own file, `/etc/cron.d/milepost-bitdefender-reconcile`. Verify the entry and its cadence with `grep -r bitdefender_reconcile /etc/cron.d/`; its output goes to syslog under the tag `milepost-bitdefender-reconcile`.
+The approved `8west` schedule in `portal/resources/milepost.crontab.manifest` runs every five minutes.
+
+```cron
+*/5 * * * * eightwest-milepost /usr/bin/php /srv/8west/apps/milepost/current/cron/bitdefender_reconcile.php 2>&1 | /usr/bin/logger -t milepost-bitdefender-reconcile
+```
+
+The worker reads provider evidence for allowlisted tenants when `security_gateway.reconcile_enabled` is the boolean `true`.
+If the cron entry is missing, installs can stay at `awaiting_enrollment` until someone opens the affected computer's Bitdefender panel.
+
 ## Cron heartbeats and autonomous alert age
 
 `portal/db/migrations/2026-11-16_cron_heartbeats.sql` adds the application-wide

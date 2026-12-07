@@ -27,6 +27,15 @@ function bd_customer_binding_same(array $a, array $b): bool
         && $a['company_ref'] === $b['company_ref'] && $a['mapping_revision'] === $b['mapping_revision'];
 }
 
+/** Explain why the two customer-scoped reads cannot be used to offer an installation. */
+function bd_customer_evidence_reason(?array $owner, array $catalogue, array $inventory): ?string
+{
+    if ($owner === null) return 'customer_evidence_unavailable';
+    if (($catalogue['error'] ?? null) === 'conflict' || ($inventory['error'] ?? null) === 'conflict') return 'customer_company_not_linked';
+    if (($catalogue['ok'] ?? false) !== true || ($inventory['ok'] ?? false) !== true) return 'customer_gateway_unavailable';
+    return bd_customer_binding_same($catalogue['binding'] ?? [], $inventory['binding'] ?? []) ? null : 'customer_mapping_changed';
+}
+
 function bd_customer_fresh(mixed $at, ?int $now = null): bool
 {
     return mp_security_gateway_timestamp($at) !== null && strtotime($at) <= ($now ?? time()) + 5
