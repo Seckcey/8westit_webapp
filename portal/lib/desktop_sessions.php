@@ -50,11 +50,23 @@ function desktop_config(): array
         throw new DesktopRefused('connection_unavailable',503);
     return $config;
 }
+function desktop_tenant_lock(PDO $pdo,int $tenant): string|false
+{
+    $query=$pdo->prepare('SELECT status FROM tenants WHERE id=? FOR UPDATE');
+    $query->execute([$tenant]);
+    return $query->fetchColumn();
+}
 function desktop_transaction(PDO $pdo, callable $run): mixed
 {
     if ($pdo->inTransaction() || !$pdo->beginTransaction()) throw new DesktopRefused('service_unavailable',503);
-    try { $result = $run(); $pdo->commit(); return $result; }
-    catch (Throwable $error) { if ($pdo->inTransaction()) $pdo->rollBack(); throw $error; }
+    try {
+        $tenant=tenant_bound();
+        // Cleanup needs the same lock order even for a suspended tenant.
+        if ($tenant!==null && $pdo->getAttribute(PDO::ATTR_DRIVER_NAME)!=='sqlite') desktop_tenant_lock($pdo,$tenant);
+        $result = $run();
+        $pdo->commit();
+        return $result;
+    } catch (Throwable $error) { if ($pdo->inTransaction()) $pdo->rollBack(); throw $error; }
 }
 function desktop_event(PDO $pdo,array $session,string $event,array $details=[],?string $action=null): void
 {
@@ -79,9 +91,15 @@ function desktop_policy(PDO $pdo,bool $control): void
 function desktop_agent(PDO $pdo,int $tenant,int $agent,bool $lock=true,bool $allowMacCompanion=false): array
 {
     if(tenant_require()!==$tenant)throw new DesktopRefused('tenant_mismatch',403);
-    $query=$pdo->prepare("SELECT a.*,t.status AS tenant_status FROM agents a JOIN tenants t ON t.id=a.tenant_id
-        WHERE a.tenant_id=? AND a.id=?".($lock?' FOR UPDATE':''));
+    if ($lock) {
+        $status=desktop_tenant_lock($pdo,$tenant);
+        $query=$pdo->prepare('SELECT a.* FROM agents a WHERE a.tenant_id=? AND a.id=? FOR UPDATE');
+    } else {
+        $query=$pdo->prepare("SELECT a.*,t.status AS tenant_status FROM agents a JOIN tenants t ON t.id=a.tenant_id
+            WHERE a.tenant_id=? AND a.id=?");
+    }
     $query->execute([$tenant,$agent]);$row=$query->fetch(PDO::FETCH_ASSOC);
+    if ($lock && $row) $row['tenant_status']=$status;
     $platformAllowed=is_array($row)&&(stripos((string)($row['os_name']??''),'windows')!==false
         || ($allowMacCompanion&&desktop_agent_is_mac_companion($row)));
     if (!$row || $row['tenant_status']!=='active' || !empty($row['is_archived']) || !empty($row['isolated'])
@@ -205,8 +223,8 @@ function desktop_connection_presence(PDO $pdo,array $session):void
 
 function desktop_connection_renew(PDO $pdo,array $session,array $input):array
 {
-    // Called only after the exact actor and current issuer/customer authority
-    // have been checked under agent-before-session locks by the signed service.
+    // The signed service checks the exact actor and current issuer/customer authority
+    // using the tenant -> agent -> session -> action lock order.
     $now=time();
     if(!is_int($input['issued_at'])||!is_int($input['authority_expires_at'])
         ||$input['issued_at']<=0||$input['issued_at']>$now||$input['authority_expires_at']<=$now

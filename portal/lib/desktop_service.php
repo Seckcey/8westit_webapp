@@ -92,7 +92,7 @@ function desktop_service_once(PDO $pdo,array $request,?callable $reviewProvider=
         default=>null,
     };
     return desktop_transaction($pdo,static function()use($pdo,$scope,$binding,$action,$input,$config,$review):array{
-        // Always lock the agent before its session, including the native side.
+        // Service and native requests lock tenant -> agent -> session -> action.
         try{$unlocked=desktop_session($pdo,(string)$input['session_id'],$binding['tenant_id'],$binding['client_id'],false);}
         catch(DesktopRefused $missing){
             // Same provider, another company's computer: say so plainly. The other company is never
