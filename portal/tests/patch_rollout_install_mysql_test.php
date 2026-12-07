@@ -13,6 +13,7 @@ foreach (['2026-07-02_phase3_patch.sql', '2026-07-02_phase3_winget.sql', '2026-0
     mp_test_execute_sql_file($p, mp_test_migration($migration));
 }
 $p->exec('ALTER TABLE agents ADD heartbeat_secs INT NOT NULL DEFAULT 60');
+$p->exec('CREATE TABLE agent_metrics_latest (agent_id INT UNSIGNED PRIMARY KEY,uptime_secs BIGINT UNSIGNED,sampled_at DATETIME) ENGINE=InnoDB');
 $p->exec('INSERT INTO clients(id,tenant_id) VALUES(3,1)');
 $p->prepare('INSERT INTO policies(id,tenant_id,doc_json) VALUES(2,1,?)')->execute([json_encode([
     'patch_settings' => ['winget' => ['auto_upgrade' => true], 'reboot' => ['grace_min' => 0]],
@@ -95,4 +96,61 @@ check($jobs(14) === ['patch_install', 'winget_install'] && $t['state'] === 'inst
 check($jobs(13) === ['winget_install'] && $target(13)['state'] === 'installing', 'the apps-only computer proceeds in the window');
 check($jobs(11) === ['patch_install', 'restart'] && (int)$target(11)['reboot_job_id'] > 0 && $target(11)['app_list'] === '',
     'the window releases the restart without adding the skipped app to this plan');
+
+// Drive six computers through a real install in the open window. All report the KB gone and a restart pending.
+foreach ([21, 22, 23, 24, 25, 26] as $id) {
+    $agent->execute([$id, json_encode([...$capabilities, 'patch_scan'])]);
+    $scan->execute([$id, json_encode($kbs)]);
+}
+$tick();
+$p->exec("UPDATE jobs SET status='done', created_at=UTC_TIMESTAMP() - INTERVAL 9 HOUR, queued_at=UTC_TIMESTAMP() - INTERVAL 9 HOUR,
+          picked_at=UTC_TIMESTAMP() - INTERVAL 9 HOUR, finished_at=UTC_TIMESTAMP() - INTERVAL 8 HOUR
+          WHERE agent_id BETWEEN 21 AND 26 AND job_type='patch_install'");
+$p->exec("UPDATE agent_patch_status SET pending_json='[]', last_scan_at=UTC_TIMESTAMP() - INTERVAL 7 HOUR, reboot_pending=1
+          WHERE agent_id BETWEEN 21 AND 26");
+$tick();  // All six targets are now installed.
+$sampleTime = time();
+$sample = $p->prepare('INSERT INTO agent_metrics_latest(agent_id,uptime_secs,sampled_at) VALUES(?,?,FROM_UNIXTIME(?))');
+$sample->execute([21, 60, $sampleTime]);
+$sample->execute([22, 60, $sampleTime]);
+$sample->execute([23, 86400, $sampleTime]);           // Fresh evidence of a boot before the install.
+$sample->execute([24, 86400, $sampleTime - 1800]);    // Stale evidence with no proof of a restart.
+$sample->execute([25, 86400, $sampleTime - 300]);
+$sample->execute([26, 6 * 3600 - 1800, $sampleTime - 1800]);  // An older sample proves a boot six hours ago.
+// A scan already in progress for 22 must be allowed to finish.
+mp_job_insert($p, 22, null, 'patch_scan', '', ['status' => 'running']);
+$p->exec("ALTER TABLE audit_log ADD CONSTRAINT reject_restart_rescan CHECK (agent_id <> 21 OR action <> 'patch_scan')");
+check(denied($tick) && $jobs(21) === ['patch_install'] && $target(21)['state'] === 'installed',
+    'a failed rescan audit rolls back the scan and leaves the installed target eligible for retry');
+$p->exec('ALTER TABLE audit_log DROP CHECK reject_restart_rescan');
+$tick();
+$tick();
+foreach ([21, 22] as $id) {
+    $t = $target($id);
+    check($jobs($id) === ['patch_install', 'patch_scan'] && $t['state'] === 'installed'
+        && $t['reboot_job_id'] === null && $t['reboot_scan_job_id'] === null,
+        "person_restarted_no_restart_job_and_one_rescan: computer $id waits for its single scan across two ticks");
+}
+$audits = $p->query("SELECT agent_id,detail FROM audit_log WHERE tenant_id=1 AND agent_id IN (21,22) AND action='patch_scan'")
+    ->fetchAll(PDO::FETCH_ASSOC);
+$queuedScan = (int)$p->query("SELECT id FROM jobs WHERE agent_id=21 AND job_type='patch_scan'")->fetchColumn();
+check(count($audits) === 1 && (int)$audits[0]['agent_id'] === 21
+    && $audits[0]['detail'] === "Computer already restarted after updates. Queued patch scan job #$queuedScan.",
+    'only the newly queued patch scan gets one audit entry with its job and restart reason');
+check($jobs(23) === ['patch_install', 'restart'] && (int)$target(23)['reboot_job_id'] > 0, 'no_fresh_boot_mints_restart_as_today');
+check($jobs(24) === ['patch_install', 'restart'] && (int)$target(24)['reboot_job_id'] > 0, 'stale_metrics_mints_restart_as_today');
+check($jobs(25) === ['patch_install'] && $target(25)['reboot_job_id'] === null, 'recent_stale_sample_waits_then_mints: 300 seconds waits');
+$t = $target(26);
+check($jobs(26) === ['patch_install'] && $t['state'] === 'failed' && $t['reboot_job_id'] === null
+    && $t['last_error'] === 'no patch scan received after the computer was restarted', 'no_scan_six_hours_after_boot_fails_target');
+
+$p->exec("UPDATE jobs SET status='done', finished_at=UTC_TIMESTAMP() WHERE agent_id IN (21,22) AND job_type='patch_scan'");
+$report = $p->prepare('UPDATE agent_patch_status SET last_scan_at=UTC_TIMESTAMP(), reboot_pending=? WHERE agent_id=?');
+$report->execute([0, 21]);
+$report->execute([1, 22]);
+$p->exec('UPDATE agent_metrics_latest SET sampled_at=UTC_TIMESTAMP() - INTERVAL 901 SECOND WHERE agent_id=25');
+$tick();
+check($target(21)['state'] === 'verified' && $jobs(21) === ['patch_install', 'patch_scan'], 'rescan_clears_flag_target_verified');
+check((int)$target(22)['reboot_job_id'] > 0 && $jobs(22) === ['patch_install', 'patch_scan', 'restart'], 'rescan_still_pending_mints_restart');
+check((int)$target(25)['reboot_job_id'] > 0 && $jobs(25) === ['patch_install', 'restart'], 'recent_stale_sample_waits_then_mints: 901 seconds mints');
 echo "Patch rollout install MySQL checks passed\n";

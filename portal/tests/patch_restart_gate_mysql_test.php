@@ -61,8 +61,9 @@ $claim = static function (string $route = 'poll', int $job = 0) use ($request): 
     check($status === 200 && ($reply['ok'] ?? null) === true && array_key_exists('job', $reply), 'claim returns a job decision');
     return $reply['job'];
 };
-$p->exec('CREATE TABLE agent_patch_status(agent_id INT UNSIGNED PRIMARY KEY,reboot_pending TINYINT NOT NULL)');
-$p->exec('INSERT INTO agent_patch_status VALUES(1,1)');
+$p->exec('CREATE TABLE agent_patch_status(agent_id INT UNSIGNED PRIMARY KEY,reboot_pending TINYINT NOT NULL,last_scan_at DATETIME NOT NULL)');
+$p->exec('INSERT INTO agent_patch_status VALUES(1,1,UTC_TIMESTAMP() - INTERVAL 10 MINUTE)');
+$p->exec('CREATE TABLE agent_metrics_latest (agent_id INT UNSIGNED PRIMARY KEY,uptime_secs BIGINT UNSIGNED,sampled_at DATETIME) ENGINE=InnoDB');
 $viewWaits = static function (int $at) use ($p): int {
     $ro = $p->query('SELECT * FROM patch_rollouts WHERE id=1')->fetch();
     $windows = $p->query('SELECT * FROM maintenance_windows WHERE tenant_id=1 AND is_enabled=1')->fetchAll();
@@ -135,9 +136,14 @@ $new = (int)$target()['reboot_job_id'];
 $delivered = $claim();
 check($new > $old && $count() === 2 && $delivered['id'] === $new && $delivered['job_type'] === 'restart',
     'a later window mints a new job and the real poll delivers it');
+check((int)$p->query('SELECT COUNT(*) FROM agent_metrics_latest')->fetchColumn() === 0 && (int)$target()['reboot_job_id'] === $new,
+    'claim_no_metrics_delivers_as_today: the delivered restart stays linked');
 check($claim() === null && $claim('rt', $new) === null, 'a running poll restart is never handed out again');
 
 $p->exec("UPDATE jobs SET delivered_via='realtime',picked_at=UTC_TIMESTAMP() WHERE id=" . $new);
+$p->exec('INSERT INTO agent_metrics_latest VALUES(1,60,UTC_TIMESTAMP())');
+check(($claim('rt', $new)['id'] ?? null) === $new, 'claim_no_fresh_boot_delivers_as_today: boot before job creation allows delivery');
+$p->exec('DELETE FROM agent_metrics_latest WHERE agent_id=1');
 $p->exec('UPDATE maintenance_windows SET is_enabled=0');
 check($claim('rt', $new) === null, 'a running realtime restart cannot bypass the window');
 $waiting('by-ID refusal releases the same target');
@@ -175,10 +181,44 @@ check($code === 200 && $created['ok'] && $p->query('SELECT window_id FROM patch_
 
 $selectWindow->execute([8]);
 $p->prepare('UPDATE maintenance_windows SET is_enabled=1, ends_at=? WHERE id=8')->execute([gmdate('Y-m-d H:i:s', $now+1800)]);
+
+// The scan still says pending, but the server received a sample proving a boot after job creation.
+$p->exec('INSERT INTO agent_metrics_latest VALUES(1,60,UTC_TIMESTAMP())');
+$beforeBoot = $p->prepare('UPDATE jobs SET created_at=UTC_TIMESTAMP() - INTERVAL 5 MINUTE WHERE id=?');
+foreach (['poll', 'rt'] as $route) {
+    $mint($now);
+    $jobId = (int)$target()['reboot_job_id'];
+    $beforeBoot->execute([$jobId]);
+    if ($route === 'rt') {
+        $p->prepare("UPDATE jobs SET status='running', delivered_via='realtime', picked_at=UTC_TIMESTAMP() WHERE id=?")->execute([$jobId]);
+    }
+    check($jobId > 0 && $claim($route, $jobId) === null, "claim_person_restarted_expires_and_unlinks: $route withholds the job");
+    $held->execute([$jobId]);
+    check($held->fetch() === ['status'=>'expired','output'=>PATCH_RESTART_ALREADY_DONE], "$route records the already-restarted reason");
+    $waiting("$route unlinks the expired restart and leaves the target installed");
+}
+$p->exec('INSERT INTO agent_metrics_latest VALUES(2,60,UTC_TIMESTAMP())');
+$noEvidence = ['state'=>'unknown', 'boot_ts'=>null, 'sample_ts'=>null];
+check(patch_restart_boot_state($p, 2, $now - 600, $now) === $noEvidence, 'another tenant cannot supply boot evidence');
+$p->exec('UPDATE agents SET is_archived=1 WHERE id=1');
+check(patch_restart_boot_state($p, 1, $now - 600, $now) === $noEvidence, 'an archived computer cannot supply boot evidence');
+$p->exec('UPDATE agents SET is_archived=0 WHERE id=1');
+$manualAfterBoot = mp_job_insert($p, 1, 1, 'restart', '');
+$beforeBoot->execute([$manualAfterBoot]);
+check(($claim()['id'] ?? null) === $manualAfterBoot, 'admin_restart_unaffected_by_boot_evidence');
+
+// Linked jobs from before the payload tag still follow their original window check.
+$legacyPayload = json_encode(['warning_seconds'=>300, 'comment'=>PATCH_RESTART_COMMENT]);
+$linkedLegacy = mp_job_insert($p, 1, null, 'restart', $legacyPayload);
+$beforeBoot->execute([$linkedLegacy]);
+$p->prepare('UPDATE patch_rollout_targets SET reboot_job_id=? WHERE id=1')->execute([$linkedLegacy]);
+check(($claim()['id'] ?? null) === $linkedLegacy, 'a linked legacy untagged restart keeps its original delivery behavior');
+$p->prepare('UPDATE patch_rollout_targets SET reboot_job_id=NULL WHERE id=1 AND reboot_job_id=?')->execute([$linkedLegacy]);
+$p->exec('DELETE FROM agent_metrics_latest WHERE agent_id=1');
+
 $mint($now);
 $tagged = (int)$target()['reboot_job_id'];
 // The old cron minted this exact payload with no creating user or durable payload tag.
-$legacyPayload = json_encode(['warning_seconds'=>300, 'comment'=>PATCH_RESTART_COMMENT]);
 $legacy = mp_job_insert($p, 1, null, 'restart', $legacyPayload);
 $p->exec('DELETE FROM patch_rollouts WHERE id=1');
 foreach ([$tagged, $legacy] as $orphan) {

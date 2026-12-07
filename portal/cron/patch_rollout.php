@@ -382,10 +382,22 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
         if ($needBoot && (int)$t['reboot_job_id'] === 0) {
             // A hold prevents a new restart while results of a restart already sent still get collected.
             if ($clientBlocked((int)$t['client_id'])) return;
-            if (rollout_online($pdo, $aid, $nowTs)) {
-                $installDone = max((int)($wu['done'] ?? 0), (int)($app['done'] ?? 0));
-                patch_restart_mint($pdo, (int)$ro['id'], $tid, $aid, $policy, $installDone, $graceMin, $prompt, $nowTs);
+            if (!rollout_online($pdo, $aid, $nowTs)) return;
+            $installDone = max((int)($wu['done'] ?? 0), (int)($app['done'] ?? 0));
+            if ($installDone > 0) {
+                $boot = patch_restart_boot_state($pdo, $aid, $installDone, $nowTs);
+                if ($boot['state'] === 'booted') {
+                    if ($nowTs >= $boot['boot_ts'] + $SIX_HOURS) {
+                        rollout_restart_timed_out($pdo, $t, 'no patch scan received after the computer was restarted');
+                    } else {
+                        rollout_rescan_after_restart($pdo, $aid);
+                    }
+                    return;
+                }
+                if ($boot['state'] === 'unknown' && $boot['sample_ts'] !== null
+                    && $nowTs - $boot['sample_ts'] < PATCH_RESTART_SAMPLE_WAIT) return;
             }
+            patch_restart_mint($pdo, (int)$ro['id'], $tid, $aid, $policy, $installDone, $graceMin, $prompt, $nowTs);
             return;
         }
         if ($needBoot && (int)$t['reboot_job_id'] !== 0) {
@@ -406,11 +418,11 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
             if ((int)($t['reboot_scan_job_id'] ?? 0) === 0) {
                 if (!rollout_agent_seen_after($pdo, $aid, $returnAfter)) {
                     if ($nowTs >= $returnAfter + 30 * 60) {
-                        $pdo->prepare("UPDATE patch_rollout_targets SET state='failed', last_error='computer did not return after controlled restart' WHERE id=? AND state='installed'")->execute([$tid]);
+                        rollout_restart_timed_out($pdo, $t, 'computer did not return after controlled restart');
                     }
                     return;
                 }
-                $scanJob = mp_job_insert($pdo, $aid, null, 'patch_scan', '');
+                $scanJob = rollout_queue_patch_scan($pdo, $aid);
                 $pdo->prepare("UPDATE patch_rollout_targets SET reboot_scan_job_id=? WHERE id=? AND state='installed' AND (reboot_scan_job_id IS NULL OR reboot_scan_job_id=0)")
                     ->execute([$scanJob, $tid]);
                 return;
@@ -442,6 +454,41 @@ function rollout_install_failed(PDO $pdo, array $target, string $reason, array &
         SET t.state='failed', t.last_error=? WHERE t.id=? AND t.state=? AND t.agent_id=? AND r.tenant_id=?",
         [$reason, $target['id'], $target['state'], $target['agent_id'], tenant_require()]);
     if ($update->rowCount() === 1) $failedInstallAgents[(int)$target['agent_id']] = true;
+}
+
+/** The installed target is locked while waiting for the computer or its post-boot scan. */
+function rollout_restart_timed_out(PDO $pdo, array $target, string $reason): void
+{
+    tenant_query($pdo, "UPDATE patch_rollout_targets t JOIN patch_rollouts r ON r.id=t.rollout_id
+        SET t.state='failed', t.last_error=? WHERE t.id=? AND t.state='installed' AND t.agent_id=? AND r.tenant_id=?",
+        [$reason, $target['id'], $target['agent_id'], tenant_require()]);
+}
+
+function rollout_queue_patch_scan(PDO $pdo, int $agentId): int
+{
+    return mp_job_insert($pdo, $agentId, null, 'patch_scan', '');
+}
+
+/** The active-tenant transaction serializes the scan check with other job writers. */
+function rollout_rescan_after_restart(PDO $pdo, int $agentId): void
+{
+    if (!$pdo->inTransaction()) throw new LogicException('Restart rescan requires the rollout transaction');
+    $open = $pdo->prepare("SELECT j.id FROM jobs j JOIN agents a ON a.id=j.agent_id
+        WHERE a.tenant_id=? AND a.id=? AND a.is_archived=0
+          AND j.job_type='patch_scan' AND j.status IN ('queued','running') LIMIT 1");
+    $open->execute([tenant_require(), $agentId]);
+    if ($open->fetchColumn() !== false) return;
+
+    // The tick can commit other targets after an error, so keep this scan and its audit together.
+    $pdo->exec('SAVEPOINT rollout_restart_rescan');
+    try {
+        $jobId = rollout_queue_patch_scan($pdo, $agentId);
+        audit(null, $agentId, 'patch_scan', "Computer already restarted after updates. Queued patch scan job #$jobId.");
+    } catch (Throwable $e) {
+        $pdo->exec('ROLLBACK TO SAVEPOINT rollout_restart_rescan');
+        throw $e;
+    }
+    $pdo->exec('RELEASE SAVEPOINT rollout_restart_rescan');
 }
 
 /** Job timing (UTC epochs): start = picked_at (fallback finished_at), done = finished_at (fallback picked_at). */
