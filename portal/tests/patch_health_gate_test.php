@@ -178,9 +178,12 @@ $pdo->beginTransaction(); patch_rollout_tick($pdo,$ro,$now,$nowTs,$line,$failure
 t('G: recurring tick steps an earlier restart-waiting computer and keeps the last ring open',
     $stepped === [99] && $pdo->query('SELECT status FROM patch_rollouts')->fetchColumn() === 'running');
 $pdo->exec("UPDATE patch_rollout_targets SET state='failed' WHERE agent_id=99");
+$lines = [];
 $pdo->beginTransaction(); patch_rollout_tick($pdo,$ro,$now,$nowTs,$line,$failures); $pdo->commit();
 t('G: a late failure still halts the recurring plan at the failure limit of its original ring',
     $pdo->query('SELECT status FROM patch_rollouts')->fetchColumn() === 'halted');
+t('G: the late-failure tick logs the canary ring as the reason for halting',
+    str_contains(implode("\n", $lines), "ring 'canary' HALTED"));
 
 echo "\n";
 if ($FAIL > 0) { echo "PHASE 3.2 HEALTH-GATE TESTS FAILED: $FAIL of " . ($PASS + $FAIL) . " failed.\n"; exit(1); }
