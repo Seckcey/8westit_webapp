@@ -13,6 +13,20 @@
     "review": "137e1615 portal/lib/script_catalog.php / mp_builtin_script_catalog, maint_memory_helper_restart enters its action branch only for ProductType 1",
     "unattended_at_notify": false
   },
+  "maint_cpu_helper_baseline": {
+    "class": "C1",
+    "workstation_only": true,
+    "max_level": "auto",
+    "review": "s2d1 portal/lib/script_catalog.php / mp_builtin_script_catalog, maint_cpu_helper_baseline reuses the maint_cpu_helper_restart body and enters its action branch only for ProductType 1",
+    "unattended_at_notify": false
+  },
+  "maint_memory_helper_baseline": {
+    "class": "C1",
+    "workstation_only": true,
+    "max_level": "auto",
+    "review": "s2d1 portal/lib/script_catalog.php / mp_builtin_script_catalog, maint_memory_helper_baseline reuses the maint_memory_helper_restart body and enters its action branch only for ProductType 1",
+    "unattended_at_notify": false
+  },
   "fix_restart_overdue": {
     "class": "C2",
     "workstation_only": false,
