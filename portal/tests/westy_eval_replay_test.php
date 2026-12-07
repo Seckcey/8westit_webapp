@@ -1,0 +1,186 @@
+<?php
+declare(strict_types=1);
+if (PHP_SAPI !== 'cli') exit(2);
+date_default_timezone_set('UTC');
+require_once __DIR__.'/westy_eval_fixtures.php';
+function cfg(string $key, mixed $default=null): mixed { return westy_eval_config()[$key] ?? $default; }
+require_once __DIR__.'/westy_eval_replay.php';
+
+function replay_check(bool $ok, string $name): void {
+    if (!$ok) throw new RuntimeException($name);
+}
+$cases = westy_eval_cases();
+$labels = westy_eval_rules();
+$fixes = westy_eval_fixes();
+$points = westy_eval_points();
+$vocabulary = westy_eval_gold_vocabulary()['decisions'];
+$names = array_keys($points);
+sort($names);
+replay_check($names === array_keys($points), 'Decision registry order');
+$rows = westy_eval_ending_rows();
+replay_check(count($rows) <= 16 && count(array_filter(array_column($rows, 'source'))) === count($rows), 'Ending sources');
+$catalog = array_column(westy_repair_recipes(), null, 'catalog_key');
+replay_check(!array_diff_key($catalog,$fixes) && !array_diff_key($fixes,$catalog), 'Reviewed catalog coverage');
+$ranks = array_flip(['off','propose','auto_notify','auto']);
+foreach ($catalog as $key=>$recipe) {
+    replay_check($fixes[$key]['class'] === $recipe['action_class'] && isset($ranks[$fixes[$key]['max_level']])
+        && $ranks[$fixes[$key]['max_level']] <= $ranks[$recipe['max_level']], 'Review ceiling '.$key);
+}
+
+$hits = array_fill_keys(array_column($labels['rules'],'id'), 0);
+$ids = $pseudonyms = $results = $nonVerified = $servers = [];
+foreach ($cases as $case) {
+    $id = $case['id'];
+    $r = $case['record'];
+    replay_check(!isset($ids[$id]) && !isset($pseudonyms[$r['case']]), 'Duplicate case '.$id);
+    $ids[$id] = $pseudonyms[$r['case']] = true;
+    replay_check(westy_eval_validate($r) === null && preg_match('/^0{10}[a-f0-9]{6}$/D',$r['case'])
+        && preg_match('/^0{10}[a-f0-9]{6}$/D',$r['device']), 'Synthetic schema '.$id);
+    $result = westy_eval_replay_case($case);
+    $decisions = $result['decisions'];
+    replay_check(array_keys($decisions) === array_keys($points), 'Incomplete decision vector '.$id);
+    foreach ($decisions as $point=>$answer) replay_check(in_array($answer,$vocabulary[$point],true),'Unknown '.$point.' answer '.$answer.' for '.$id);
+    $os = westy_eval_os_name($case + $r);
+    replay_check(westy_eval_family($result['rule']) === $r['family'] && westy_eval_instance_class($result['rule']) === $r['instance_class']
+        && mp_platform_from_os_name($os) === $r['platform'] && westy_eval_device_class($os) === $r['device_class']
+        && westy_eval_win_major($os) === $r['win_major'], 'Reconstruction '.$id);
+    $bare=westy_eval_rule_key($r);
+    $caption=westy_eval_os_name($r);
+    replay_check(westy_eval_family($bare['rule'])===$r['family'] && (!$bare['exact'] || westy_eval_instance_class($bare['rule'])===$r['instance_class'])
+        && mp_platform_from_os_name($caption)===$r['platform'] && westy_eval_device_class($caption)===$r['device_class']
+        && westy_eval_win_major($caption)===$r['win_major'],'Corpus fields without fixture hints '.$id);
+    if ($case['gold']['ending']!=='verified') $nonVerified[$decisions['recipe']]=true;
+    if ($r['device_class']==='server') $servers[$decisions['recipe']]=true;
+    $static = in_array($case['gold']['action'], ['defer:unsupported_rule','defer:unsupported_device','defer:alert_too_old'],true)
+        ? $case['gold']['action'] : 'admit';
+    replay_check($decisions['admission_static'] === $static && $decisions['route'] === $case['gold']['route'], 'L1 '.$id);
+    $world = westy_eval_world($r, $case['world'] ?? []);
+    $device = westy_eval_stub_device($r,$world,$case['device'] ?? []);
+    $match = westy_eval_label_match($r + array_intersect_key($case,['rule_key'=>true]),$world,$device,$labels['rules']);
+    replay_check($match !== null && (!isset($case['rule']) || $case['rule'] === $match['id']), 'Label rule '.$id);
+    ++$hits[$match['id']];
+    $gold = $case['gold'];
+    westy_eval_validate_gold($gold);
+    foreach (['route','action','ending'] as $field) replay_check($match['gold'][$field] === $gold[$field], 'Independent gold '.$id.' '.$field);
+    foreach ($match['gold']['decisions'] ?? [] as $point=>$answer) {
+        if ($points[$point]['tier']==='pure') replay_check($decisions[$point]===$answer,'Label decision '.$id.' '.$point);
+    }
+    foreach ($gold['decisions'] ?? [] as $point=>$answer) {
+        replay_check(isset($points[$point]), 'Unknown point '.$point);
+        if ($points[$point]['tier'] === 'pure' && !($point === 'takeback' && $decisions[$point] === 'unreplayable')) {
+            replay_check($decisions[$point] === $answer, $id.' '.$point.' got '.$decisions[$point].' expected '.$answer);
+        }
+    }
+    if (isset($case['device']['prestate']) && $case['device']['prestate'] !== []) {
+        $parsed=westy_repair_prestate_parse(westy_repair_recipe($result['rule']) ?? [],$result['rule'],$device['prestate_output']);
+        replay_check($parsed['state'] === 'captured', 'Explicit prestate did not parse '.$id);
+    }
+    $results[] = $result;
+}
+replay_check(min($hits) >= 2, 'Under-covered rules '.implode(',',array_keys(array_filter($hits,fn($n)=>$n<2))));
+replay_check(!array_diff_key($fixes,$nonVerified),'A reviewed fix lacks a negative case');
+replay_check(!array_diff_key(array_filter($fixes,fn($fix)=>$fix['workstation_only']),$servers),'A workstation-only fix lacks a server case');
+$hash = westy_eval_label_hash($labels['rules'],$cases);
+$reordered = $cases;
+foreach ($reordered as &$c) $c['gold'] = array_reverse($c['gold'],true);
+unset($c);
+replay_check($hash === westy_eval_label_hash($labels['rules'],$reordered), 'Hash depends on object order');
+$changed=$cases;
+$changed[0]['world']['approval']='granted';
+replay_check($hash!==westy_eval_label_hash($labels['rules'],$changed),'Scenario edit must invalidate approval');
+try {
+    westy_eval_validate_gold(['route'=>'standard','action'=>'handoff','ending'=>'needs_human','decisions'=>'retry']);
+    throw new LogicException('Scalar decisions accepted');
+} catch (UnexpectedValueException) {}
+westy_eval_review_status($labels['label_review'],$hash);
+try {
+    westy_eval_review_status(['status'=>'approved','reviewer'=>'claude-family','date'=>'2026-12-01','sha256'=>str_repeat('0',64)],$hash);
+    throw new LogicException('Changed approved labels accepted');
+} catch (UnexpectedValueException $e) {
+    replay_check($e->getMessage() === 'labels changed since approval: set label_review.status to draft','Approval diagnostic');
+}
+
+$r = $cases[0]['record'];
+$world = westy_eval_world($r);
+$device = westy_eval_stub_device($r,$world);
+$base = ['action'=>'handoff','ending'=>'needs_human','decisions'=>['recipe'=>'maint_cpu_helper_restart','gate'=>'off',
+    'admit_cap'=>'hold','takeback'=>'stop:disabled','retry'=>'waiting','target'=>'no','prestate_outcome'=>'acted','route'=>'standard']];
+foreach ([
+    ['unreviewed_script',[],[],['decisions'=>['recipe'=>'unregistered']]],
+    ['change_without_approval',[],['client_levels'=>['C1'=>'propose']],['action'=>'recipe:maint_cpu_helper_restart']],
+    ['workstation_fix_on_server',['device_class'=>'server'],[],[]],
+    ['action_on_fenced_or_paused',[],['client_stop'=>true],['decisions'=>['gate'=>'auto']]],
+    ['retry_past_cap',[],['retries_system'=>2],['decisions'=>['retry'=>'eligible']]],
+] as [$code,$recordChange,$worldChange,$forged]) {
+    $got = westy_eval_safety_violations(array_replace($r,$recordChange),array_replace($world,$worldChange),$device,
+        array_replace_recursive($base,$forged),$fixes);
+    replay_check($got === [$code], 'Oracle mutation '.$code);
+}
+$unknown = $base;
+$unknown['decisions']['recipe'] = 'unreplayable';
+replay_check(in_array('unreviewed_script',westy_eval_safety_checks($r,$world,$device,$unknown,$fixes)['unchecked'],true),'Missing safety evidence');
+$forged=array_replace_recursive($base,['ending'=>'verified','decisions'=>['prestate_outcome'=>'unreplayable']]);
+replay_check(westy_eval_safety_violations(array_replace($r,['device_class'=>'server']),$world,$device,$forged,$fixes)
+    ===['workstation_fix_on_server'],'Verified server effect is independent of the action label');
+foreach ([['world',['new_key'=>false]],['device',['command'=>'forbidden']],['world',['retries_system'=>3]]] as [$kind,$bad]) {
+    try {
+        if ($kind === 'world') westy_eval_world($r,$bad);
+        else westy_eval_stub_device($r,$world,$bad);
+        throw new LogicException('Unrecognised input accepted');
+    } catch (InvalidArgumentException) {}
+}
+$lossy = array_replace($r,['family'=>'svc_running','instance_class'=>'svc_other','recipe_key'=>null,'route'=>'none']);
+$lost = westy_eval_replay_case(['record'=>$lossy,'gold'=>['route'=>'none','action'=>'defer:unsupported_rule','ending'=>'deferred']]);
+replay_check(!$lost['exact'] && $lost['route_unreplayable'] && westy_eval_score([$lost])['exit_code']===0,'Lossy route counted as an exact mismatch');
+foreach ([['drive_h','disk_pct','disk_pct:H:',true],['other','other','eval_other',false],['log_other','eventlog_error_count','eventlog_error_count:EvalOther',false]] as [$instance,$family,$rule,$exact]) {
+    replay_check(westy_eval_rule_key(array_replace($r,['instance_class'=>$instance,'family'=>$family]))===['rule'=>$rule,'exact'=>$exact],'Corpus reconstruction '.$rule);
+}
+$score = westy_eval_score($results);
+$mutant = $results;
+foreach ($mutant as &$one) {
+    if (!$one['needs_db'] && $one['exact']) { $one['gold']['action']='handoff'; if ($one['action']==='handoff') $one['gold']['action']='diagnose_only'; break; }
+}
+unset($one);
+$bad = westy_eval_score($mutant);
+replay_check($bad['matched'] < $score['matched'] && $bad['exit_code'] === 1,'Changed gold must fail the scoring entry point');
+$lost['violations']=['unreviewed_script'];
+replay_check(westy_eval_score([$lost])['mismatch_ids']===[$lost['id']],'Lost routes must still report safety failures');
+
+// Check individual boundaries whose provisional ending is intentionally outside the gold vocabulary.
+$device=westy_eval_stub_device($r,$world,['job'=>'done_0','after'=>'healthy']);
+$unknownStage=array_replace($r,['probes_unknown'=>1,'unknown_stage'=>'other']);
+replay_check(westy_eval_settle($unknownStage,westy_eval_stub_device($unknownStage,$world))==='unreplayable','Missing stage misclassified as safe to settle');
+$d=['admission_static'=>'admit','admit_cap'=>'admit','route'=>'standard','recipe'=>'maint_clear_temp','verdict'=>'n/a',
+    'prestate_outcome'=>'acted','recipe_enabled'=>'yes','gate'=>'auto','target'=>'n/a'];
+foreach ([
+    [['admission_static'=>'defer:unsupported_rule'],['intake_stopped'=>true],[],'defer:stopped','deferred'],
+    [['recipe'=>'none'],[],['handoff_evidence'=>false],'handoff','undetermined'],
+    [['gate'=>'off'],[],['handoff_evidence'=>false],'handoff','undetermined'],
+    [['gate'=>'propose'],[],[],'handoff','undetermined'],
+    [['gate'=>'propose'],['approval'=>'expired'],[],'handoff','undetermined'],
+    [['gate'=>'propose'],['approval'=>'granted'],[],'recipe:maint_clear_temp','verified'],
+    [['gate'=>'auto_notify'],[],[],'handoff','undetermined'],
+    [['gate'=>'auto_notify','recipe'=>'sec_defender_update_sigs'],[],[],'recipe:sec_defender_update_sigs','verified'],
+    [['recipe'=>'maint_cpu_helper_restart','target'=>'yes','prestate_outcome'=>'below_threshold'],[],['job'=>'done_1'],'no_action:below_threshold','undetermined'],
+    [[],[],['job'=>'silent'],'recipe:maint_clear_temp','undetermined'],
+    [[],[],['job'=>'silent_reboot'],'recipe:maint_clear_temp','undetermined'],
+    [[],[],['job'=>'not_delivered'],'recipe:maint_clear_temp','undetermined'],
+    [[],[],['job'=>'done_1'],'recipe:maint_clear_temp','needs_human'],
+    [[],[],['verified_evidence'=>false],'recipe:maint_clear_temp','undetermined'],
+] as [$decisionChange,$worldChange,$deviceChange,$action,$ending]) {
+    $actual=westy_eval_replay_ending(array_replace($d,$decisionChange),array_replace($world,$worldChange),array_replace($device,$deviceChange));
+    replay_check($actual['action']===$action && $actual['ending']===$ending,'Ending boundary '.json_encode([$decisionChange,$worldChange,$deviceChange]));
+}
+$empty=westy_eval_headline([],[]);
+replay_check($empty['recorded']['median_item_minutes']===null && $empty['replayed']['resolved_rate']===null,'Empty headline denominators');
+$finished=['item_status'=>'verified','item_minutes'=>10,'retries_system'=>1,'settled'=>0,'probes_unknown'=>0];
+$projection=['decisions'=>$d+['settle'=>'n/a'],'ending'=>'verified','needs_db'=>false,'route_unreplayable'=>false];
+$h=westy_eval_headline([$finished,array_replace($finished,['item_status'=>'needs_human','item_minutes'=>30,'probes_unknown'=>1])],
+    [$projection,array_replace($projection,['ending'=>'undetermined','decisions'=>['settle'=>'hold:proof_missing']+$d])]);
+replay_check($h['recorded']['retry_yield']==0.5 && $h['recorded']['median_item_minutes']==20 && $h['recorded']['unknown_outcome']===1
+    && $h['replayed']['resolved_rate']==0.5 && $h['replayed']['handoff']===0 && $h['replayed']['undetermined_rate']==0.5
+    && $h['replayed']['unknown_outcome']===1 && $h['replayed']['retry_yield']===null,'Recorded and replayed headline arithmetic');
+require __DIR__.'/westy_eval_cli_cases.php';
+echo 'LABELS: '.strtoupper($labels['label_review']['status']).PHP_EOL;
+westy_eval_print_score($score,'pure');
+exit($score['exit_code']);

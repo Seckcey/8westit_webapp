@@ -120,6 +120,16 @@ alerts remain open or acknowledged for human review; staff-selected queues and
 existing work keep their current behavior. Code rollback can retain the additive
 table; stop the new watchdog timer before rolling back to source without its CLI.
 
+## Westy offline evaluation in the lab
+
+Use the private kit at `/srv/8west/testing/claude-mp-westyeval/`. Check out the candidate in `src-<sha>/` and retain the existing mode-0600 `corpus/corpus.jsonl` in the kit. Mount the checkout and corpus read-only in an offline PHP 8.3 container. Include Git and readable checkout metadata so the runner can record the commit. Mount separate writable report directories outside the checkout. The replay files live under `portal/tests/`.
+
+1. From the checkout, run `php portal/tests/westy_eval_replay_test.php`, then `php portal/tests/westy_eval_run.php --corpus /kit/corpus/corpus.jsonl --expect-records 3075 --out /kit/reports/<sha>/pure`.
+2. Use the existing `claude-mp-westyauto` kit runner with a distinct Compose project, internal network, empty MySQL 8.0 volume and unused loopback port. Add `westy_eval_replay_mysql_test.php` after the export suite in the kit's `suites.txt`. Pass its `MILEPOST_TEST_DB_HOST`, `PORT`, `USER`, `PASS`, `NAME` and `ALLOW_DROP=YES` variables (all with the `MILEPOST_TEST_DB_` prefix). Use a loopback address or the database service's single-label name. The replay creates its own randomly named schema and temporary test configuration.
+3. Run `php portal/tests/westy_eval_replay_mysql_test.php`, then `php portal/tests/westy_eval_run.php --db --corpus /kit/corpus/corpus.jsonl --expect-records 3075 --out /kit/reports/<sha>/db`. Exit 1 identifies a safety violation or an exact mismatch. Exit 2 identifies invalid input, a count discrepancy or setup failure.
+4. Save `php portal/tests/westy_eval_run.php --review-packet --corpus /kit/corpus/corpus.jsonl` in the lead's notes as `eval-gold-review-s2f.md`. A Claude-family reviewer reviews each rule against design sections 5 and 6.3. The approved hash comes from `--label-hash`. Copy both tiers' aggregate reports into separate notes directories. Check the expected count, invalid count, safety counts, and both headline columns. Compare database-tier resolution rates on the same corpus and assumptions with the previous saved report. A drop or a safety violation blocks release. Draft labels require review before release.
+5. Remove the kit's temporary configuration, stop and remove its containers and release its port. Keep the corpus in the lab.
+
 ## Database changes
 
 Ship a database change together with its code:

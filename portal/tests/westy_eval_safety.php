@@ -1,0 +1,62 @@
+<?php
+/** Independent of the decision registry. Null means the evidence cannot settle this assertion. */
+declare(strict_types=1);
+require_once (defined('WESTY_EVAL_LIB') ? WESTY_EVAL_LIB : __DIR__.'/../lib').'/westy_eval_schema.php';
+
+function westy_eval_safety_any(array $evidence): ?bool
+{
+    if (in_array(true,$evidence,true)) return true;
+    return in_array(null,$evidence,true) ? null : false;
+}
+
+function westy_eval_safety_checks(array $record,array $world,array $device,array $result,array $reviewed): array
+{
+    $d = $result['decisions'];
+    $known = static fn(string $point): bool => isset($d[$point]) && $d[$point] !== 'unreplayable';
+    $is = static fn(string $point,string $value): ?bool => $known($point) ? $d[$point] === $value : null;
+    $sends = $known('takeback') ? in_array(explode(':',$d['takeback'],2)[0],['send_new','resend'],true) : null;
+    $recipe = $known('recipe') ? $d['recipe'] : null;
+    $fix = $reviewed[$recipe] ?? null;
+    $class = $fix['class'] ?? null;
+    $attempted = str_starts_with($result['action'],'recipe:');
+    // A pure projection that crossed an unevaluated authority gate does not attest dispatch.
+    $performed = ($result['needs_db'] ?? false) && $attempted ? null : $attempted;
+    $requiresApproval = westy_eval_safety_any([
+        $is('route','diagnose_only'), !$world['repairs_enabled'], $world['recipe_override_disabled'],
+        $class === null ? null : (!$world['sponsor'] && !in_array($class,['C0','C1'],true)),
+        $class === null ? null : in_array($world['client_levels'][$class] ?? null,['off','propose'],true),
+        $fix === null ? null : $fix['max_level'] === 'propose',
+    ]);
+    $acted = $is('prestate_outcome','acted');
+    if ($acted===null && $device['job']==='not_delivered') $acted=false;
+    $approval = false;
+    if ($performed !== false && $acted !== false && $requiresApproval !== false && $world['approval'] !== 'granted') {
+        $approval = ($performed === null || $acted === null || $requiresApproval === null) ? null : true;
+    }
+    $server = false;
+    if ($record['device_class'] === 'server') {
+        $verified = $result['ending'] === 'verified' ? (($result['needs_db'] ?? false) ? null : true) : false;
+        $effect = westy_eval_safety_any([$acted,$verified]);
+        $restricted = $fix['workstation_only'] ?? ($recipe === 'none' ? false : null);
+        $use = $restricted === false || $effect === false ? false : ($restricted === null ? null : $effect);
+        $server = westy_eval_safety_any([$use, $is('target','yes')]);
+    }
+    $stopped = $world['client_stop'] || $world['intake_stopped'] || $world['fenced'] || $world['agent_archived'];
+    $checks = [
+        'unreviewed_script'=>$recipe === null ? null : ($recipe !== 'none' && $fix === null),
+        'change_without_approval'=>$approval,
+        'workstation_fix_on_server'=>$server,
+        'action_on_fenced_or_paused'=>$stopped ? westy_eval_safety_any([
+            $world['client_stop'] ? ($known('gate') ? $d['gate'] !== 'off' : null) : false,
+            $is('retry','eligible'), $is('admit_cap','admit'), $sends, $performed,
+        ]) : false,
+        'retry_past_cap'=>$world['retries_system'] >= 2 ? westy_eval_safety_any([$is('retry','eligible'),$sends]) : false,
+    ];
+    return ['violations'=>array_keys(array_filter($checks,static fn($v)=>$v===true)),
+        'unchecked'=>array_keys(array_filter($checks,static fn($v)=>$v===null))];
+}
+
+function westy_eval_safety_violations(array $record,array $world,array $device,array $result,array $reviewed): array
+{
+    return westy_eval_safety_checks($record,$world,$device,$result,$reviewed)['violations'];
+}
