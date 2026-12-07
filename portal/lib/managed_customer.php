@@ -1558,7 +1558,10 @@ function mp_managed_customer_deliver_locked(PDO $transactionPdo, int $tenantId, 
 function mp_managed_customer_requeue_dead_letter(
     PDO $pdo, int $tenantId, string $tenantSlug, array $expected, bool $plan
 ): array {
-    return mp_active_tenant_write($pdo, $tenantId, static function (PDO $tx) use ($tenantId, $tenantSlug, $expected, $plan): array {
+    $callerOwnsTransaction = $pdo->inTransaction();
+    return mp_active_tenant_write($pdo, $tenantId, static function (PDO $tx) use (
+        $tenantId, $tenantSlug, $expected, $plan, $callerOwnsTransaction
+    ): array {
         if (!mp_managed_customer_dispatch_enabled() || mp_managed_customer_tenant_slug($tx, $tenantId) !== $tenantSlug
             || !in_array($tenantSlug, mp_managed_customer_dispatch_allowlists_required()['tenant_slugs'], true)) {
             throw new TenantLifecycleInvalid('managed customer requeue requires an enabled, allowlisted provider');
@@ -1589,11 +1592,23 @@ function mp_managed_customer_requeue_dead_letter(
             throw new TenantLifecycleInvalid('managed customer requeue has an undelivered or missing predecessor');
         }
         if ($plan) return ['eligible' => true];
-        $update = tenant_query($tx,
-            "UPDATE managed_customer_outbox SET attempts = 0, dead_lettered_at = NULL, next_attempt_at = ?, last_error = ''
-              WHERE tenant_id = ? AND id = ? AND delivered_at IS NULL AND dead_lettered_at IS NOT NULL",
-            [gmdate('Y-m-d H:i:s'), $tenantId, $outboxId], $tenantId);
-        if ($update->rowCount() !== 1) throw new TenantLifecycleInvalid('managed customer dead letter changed');
+        // A caller can commit its own transaction after the operator returns a refusal.
+        if ($callerOwnsTransaction) $tx->exec('SAVEPOINT mp_managed_customer_requeue');
+        try {
+            $update = tenant_query($tx,
+                "UPDATE managed_customer_outbox SET attempts = 0, dead_lettered_at = NULL, next_attempt_at = ?, last_error = ''
+                  WHERE tenant_id = ? AND id = ? AND delivered_at IS NULL AND dead_lettered_at IS NOT NULL",
+                [gmdate('Y-m-d H:i:s'), $tenantId, $outboxId], $tenantId);
+            if ($update->rowCount() !== 1) throw new TenantLifecycleInvalid('managed customer dead letter changed');
+            $detail = sprintf('outbox_id=%d event_id=%s customer_id=%s source_version=%d',
+                $outboxId, $event['event_id'], $event['customer_id'], $event['source_version']);
+            mp_audit_write($tx, $tenantId, null, null, 'managed_customer_requeue_dead_letter', $detail, '', true);
+        } catch (Throwable $error) {
+            if ($callerOwnsTransaction && $tx->inTransaction()) $tx->exec('ROLLBACK TO SAVEPOINT mp_managed_customer_requeue');
+            throw $error;
+        } finally {
+            if ($callerOwnsTransaction && $tx->inTransaction()) $tx->exec('RELEASE SAVEPOINT mp_managed_customer_requeue');
+        }
         return ['requeued' => true];
     });
 }

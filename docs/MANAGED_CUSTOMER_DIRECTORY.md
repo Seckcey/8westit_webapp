@@ -284,16 +284,21 @@ across all three omits the line. An otherwise successful tick exits zero.
    When `more` is true, repeat with `--after-outbox-id=<last outbox_id>`. Each row includes the exact
    event and customer IDs, version, status, frozen display name, raw payload SHA-256, attempts and reason.
 2. For `blocked_dead_letter`, inspect the earlier `dead_lettered` event for that customer. Review the
-   receiver receipt and the original event tuple. To retry a dead letter, run the plan below with
-   values from that row. Apply repeats the tuple with `--mode=apply` and the returned `--confirm`.
+   receiver receipt and the original event tuple. `requeue-dead-letter` works only for tenants explicitly
+   listed in `managed_customer_dispatch.tenant_slugs`. If `list-held` shows a dead letter for a tenant
+   admitted only through the managed-provider or signup route, the operator must first add that tenant
+   to `managed_customer_dispatch.tenant_slugs`. That is a configuration decision.
+   To retry a dead letter, run the plan below with values from that row. Apply repeats the tuple
+   with `--mode=apply` and the returned `--confirm`.
 
    ```text
    php portal/cron/managed_customer_operator.php requeue-dead-letter --tenant=<provider> --outbox-id=<id> --event-id=<uuid> --customer-id=<uuid> --expected-version=<version> --expected-status=<active|inactive> "--expected-name=<exact name>" --expected-payload-sha256=<sha256> --mode=plan
    ```
 
    Apply clears the dead-letter timestamp and error, resets attempts to zero and makes this same event
-   due now. The last observed HTTP status and frozen bytes remain available. Dispatch must be enabled,
-   the active provider must be in `tenant_slugs`, and every earlier version must already be delivered
+   due now. The reset commits together with a tenant audit entry identifying the outbox row, event,
+   customer and source version. The last observed HTTP status and frozen bytes remain available.
+   Dispatch must be enabled, the tenant must be active, and every earlier version must already be delivered
    with a clear dead-letter timestamp. Requeue sends nothing. The next drain needs an eligible route
    for the requeued event. A requeued birth still needs its ordinary active-event route.
 3. For a current inactive event with delivered predecessors, use the exact
@@ -303,6 +308,7 @@ across all three omits the line. An otherwise successful tick exits zero.
    original bytes and complete version history. For `blocked_pending`, inspect the earlier pending
    version first. `retrying` shows retry or backoff state. An `armed` row needs reconciliation of
    the existing exact operation before any further delivery.
+   Operators must clear persistent `unroutable` rows in `list-held` through recovery. Ten or more that repeatedly fail the locked check can fill all ten slots each tick and block later rows in that tenant.
 4. Check the next dispatch receipts and held counts. A recorded delivery is the proof that allows
    the following version to advance. If a receiver outcome is uncertain, reconcile the immutable
    event ID and its original bytes with the receiver before another send.

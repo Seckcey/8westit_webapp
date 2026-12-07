@@ -1411,6 +1411,8 @@ $heldDb = new PDO('sqlite::memory:', null, null,
 foreach (['tenants', 'managed_customer_outbox'] as $table) {
     $heldDb->exec($pdo->query('SELECT sql FROM sqlite_master WHERE name=' . $pdo->quote($table))->fetchColumn());
 }
+$heldDb->exec('CREATE TABLE audit_log (id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, user_id INTEGER,
+    agent_id INTEGER, action TEXT NOT NULL, detail TEXT NOT NULL, ip TEXT NOT NULL)');
 $heldDb->exec("INSERT INTO tenants (id,slug,name,status) VALUES (1,'8west','House','active'),(2,'other','Other','active')");
 $CONFIG['managed_customer_dispatch']['enabled'] = true;
 $CONFIG['managed_customer_dispatch']['tenant_slugs'] = ['8west'];
@@ -1423,6 +1425,8 @@ $heldRun = static function (string $operation, array $options, ?callable $sender
 };
 $heldRow = static fn(int $id): array => $heldDb->query("SELECT * FROM managed_customer_outbox WHERE id=$id")->fetch();
 $heldSnapshot = static fn(): array => $heldDb->query('SELECT * FROM managed_customer_outbox ORDER BY id')->fetchAll();
+$auditRows = static fn(): array => $heldDb->query('SELECT tenant_id, user_id, agent_id, action, detail, ip
+    FROM audit_log ORDER BY id')->fetchAll();
 $heldEvent = static function (string $customer, int $version, string $status, string $name, int $tenant = 1)
     use ($heldDb, $heldRow): array {
     tenant_scope($tenant, static fn() => mp_active_tenant_write($heldDb, $tenant, static fn(PDO $tx) =>
@@ -1472,8 +1476,9 @@ $confirmBirth = $requeuePlan['payload']['confirmation_required'] ?? '';
 $applyBirth = $birthOptions + ['mode'=>'apply', 'confirm'=>$confirmBirth];
 operator_check($requeuePlan['exit_code'] === 0 && $requeuePlan['payload']['eligible'] === true
     && $confirmBirth === 'APPLY MANAGED CUSTOMER REQUEUE-DEAD-LETTER :: ' . implode(' :: ', $birthOptions)
-    && $heldSnapshot() === $beforeHeld && $sentBodies === [], 'requeue plan confirms the whole tuple and writes and sends nothing');
-operator_check($requeue(array_replace($applyBirth, ['confirm'=>'wrong']))['exit_code'] === 2,
+    && $heldSnapshot() === $beforeHeld && $auditRows() === [] && $sentBodies === [],
+    'requeue plan confirms the whole tuple and writes and sends nothing');
+operator_check($requeue(array_replace($applyBirth, ['confirm'=>'wrong']))['exit_code'] === 2 && $auditRows() === [],
     'requeue requires the operation-specific exact confirmation');
 foreach (['outbox-id'=>(string)$deletion['id'], 'event-id'=>mp_managed_customer_uuidv4(), 'customer-id'=>mp_managed_customer_uuidv4(),
     'expected-version'=>'2', 'expected-status'=>'inactive', 'expected-name'=>'Changed', 'expected-payload-sha256'=>str_repeat('0',64)] as $key=>$value) {
@@ -1497,17 +1502,36 @@ $heldDb->prepare('UPDATE managed_customer_outbox SET last_error=? WHERE id=?')->
 operator_check($requeue($applyBirth)['exit_code'] === 1, 'an armed event cannot be requeued');
 $heldDb->prepare("UPDATE managed_customer_outbox SET last_error='http_503' WHERE id=?")->execute([$birth['id']]);
 operator_check($requeue($eventOptions($deletion) + ['mode'=>'plan'])['exit_code'] === 1
-    && $heldSnapshot() === $beforeHeld && $sentBodies === [], 'a non-dead event and every refused tuple remain untouched');
+    && $heldSnapshot() === $beforeHeld && $auditRows() === [] && $sentBodies === [],
+    'a non-dead event and every refused tuple leave the outbox and audit log untouched');
+
+$heldDb->exec("CREATE TEMP TRIGGER refuse_requeue_audit BEFORE INSERT ON audit_log
+    BEGIN SELECT RAISE(ABORT, 'fixture audit failure'); END");
+foreach ([false, true] as $callerOwnsTransaction) {
+    if ($callerOwnsTransaction) $heldDb->beginTransaction();
+    $auditFailure = $requeue($applyBirth);
+    if ($callerOwnsTransaction) $heldDb->commit();
+    operator_check($auditFailure['exit_code'] === 1 && $heldSnapshot() === $beforeHeld
+        && $auditRows() === [] && $sentBodies === [], 'a failed audit rolls back the retry reset in a '
+        . ($callerOwnsTransaction ? 'caller-owned transaction' : 'standalone apply'));
+}
+$heldDb->exec('DROP TRIGGER refuse_requeue_audit');
 
 $appliedBirth = $requeue($applyBirth);
 $newBirth = $heldRow((int)$birth['id']);
 $expectedSnapshot = $beforeHeld;
 $expectedSnapshot[0] = array_replace($beforeHeld[0], ['dead_lettered_at'=>null, 'attempts'=>0,
     'next_attempt_at'=>$newBirth['next_attempt_at'], 'last_error'=>'']);
+$expectedAudit = [['tenant_id'=>1, 'user_id'=>null, 'agent_id'=>null, 'action'=>'managed_customer_requeue_dead_letter',
+    'detail'=>"outbox_id={$birth['id']} event_id={$birth['event_id']} customer_id=$recover source_version=1", 'ip'=>'']];
 operator_check($appliedBirth['exit_code'] === 0 && $appliedBirth['payload']['requeued'] === true
     && $newBirth['next_attempt_at'] >= $birth['next_attempt_at'] && $newBirth['next_attempt_at'] <= gmdate('Y-m-d H:i:s')
-    && $heldSnapshot() === $expectedSnapshot && $sentBodies === [] && $requeue($applyBirth)['exit_code'] === 1,
+    && $heldSnapshot() === $expectedSnapshot && $auditRows() === $expectedAudit && $sentBodies === [],
     'requeue resets exactly one dead event, preserves its original bytes and observed HTTP status, and never sends');
+$repeatApply = $requeue($applyBirth);
+operator_check($repeatApply['exit_code'] === 1 && $repeatApply['payload']['error'] === 'operation_refused'
+    && $heldSnapshot() === $expectedSnapshot && $auditRows() === $expectedAudit && $sentBodies === [],
+    'a repeated apply leaves the reset outbox and its single tenant-stamped audit row intact and sends nothing');
 $CONFIG['managed_customer_dispatch']['customer_ids'] = [$recover];
 $birthDrain = $heldDrain();
 $CONFIG['managed_customer_dispatch']['customer_ids'] = [];
@@ -1516,6 +1540,12 @@ operator_check($birthDrain['sent'] === 1 && $inactiveDrain['sent'] === 1 && $hel
     && $sentBodies === [$birth['payload_json'], $deletion['payload_json']]
     && $requeue($birthOptions + ['mode'=>'plan'])['exit_code'] === 1,
     'requeued v1 drains on its original route, inactive v2 follows by prior delivery, and a delivered event refuses requeue');
+$deliveredSnapshot = $heldSnapshot();
+$bodiesBeforeApply = $sentBodies;
+$deliveredApply = $requeue($applyBirth);
+operator_check($deliveredApply['exit_code'] === 1 && $deliveredApply['payload']['error'] === 'operation_refused'
+    && $heldSnapshot() === $deliveredSnapshot && $auditRows() === $expectedAudit && $sentBodies === $bodiesBeforeApply,
+    'applying the original confirmation after delivery preserves every outbox row, the audit log and all sender calls');
 
 $recoverInactive = mp_managed_customer_uuidv4();
 $prior = $heldEvent($recoverInactive, 1, 'active', 'Recover Inactive');
@@ -1530,6 +1560,8 @@ operator_check($requeue($targetOptions + ['mode'=>'plan'])['exit_code'] === 1,
     'requeue refuses a predecessor with both delivery and dead-letter timestamps');
 $heldDb->prepare('UPDATE managed_customer_outbox SET dead_lettered_at=NULL WHERE id=?')->execute([$prior['id']]);
 $targetPlan = $requeue($targetOptions + ['mode'=>'plan']);
+operator_check($targetPlan['exit_code'] === 0 && $auditRows() === $expectedAudit,
+    'predecessor refusals and the next valid plan add no audit rows');
 $targetApply = $requeue($targetOptions + ['mode'=>'apply', 'confirm'=>$targetPlan['payload']['confirmation_required'] ?? '']);
 $deliver = static fn(array $options): array => $heldRun('deliver-inactive-event', $options, $heldSender);
 $deliverPlan = $deliver($targetOptions + ['mode'=>'plan']);
