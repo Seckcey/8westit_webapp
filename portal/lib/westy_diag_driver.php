@@ -302,6 +302,10 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
                 && westy_workflow_can_work($pdo,$sid)
                 && westy_case_close_no_action($pdo,$session,$workflow,$verdict['reason'],$record['evidence'])) return null;
         }
+        if ($rule===null && isset($workflow['alert_id'])) {
+            require_once __DIR__.'/westy_self_recovery.php';
+            if (westy_self_recovery_release($pdo,$session,$workflow)) return null;
+        }
         return 'The alert queue is paused, reserved, or needs a technician. No new command was sent.';
     }
     // A staff-started diagnostic needs the same native review and execution

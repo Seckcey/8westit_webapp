@@ -887,6 +887,14 @@ return [
     'endpoint_terminal_delivery' => ['enabled' => false, 'devices' => [], 'enrollment_scopes' => []],
     'westy_workflow' => [
         'enabled' => false,
+        // An already-owned workstation CPU/memory alert can clear without a repair charge.
+        // False stops new self-recovery decisions. Missing options use these defaults.
+        'self_recovered' => [
+            'enabled' => true,
+            'window_min' => 30,    // Monitoring window, 15 to 240 minutes.
+            'max_wait_min' => 60,  // At least window_min + 15, at most 480 minutes.
+            'repeat_limit' => 3,   // 2 to 10 previous closes before one weekly technician review.
+        ],
         // Current registered independent providers and acknowledged client/device ownership.
         // Does not expand unattended auto_start policies or authorize a repair.
         'managed_providers_enabled' => false,

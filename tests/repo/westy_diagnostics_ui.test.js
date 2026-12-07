@@ -268,6 +268,11 @@ test('abort + honest runaway reporting are visible in the session UI', () => {
   assert.match(JS, /Completed commands alone do not prove that the problem is fixed/, 'the report distinguishes execution from recovery');
 });
 
+test('self-recovery explains the no-charge close and clears the approval slot', () => {
+  assert.match(JS, /closed_self_recovered:\s*'The alert cleared on its own\. Westy changed nothing and Safeharbor closed the ticket without a repair charge\.'/);
+  assert.match(JS, /if\s*\([^\n]+w\.state === 'closed_self_recovered'[^\n]*\)\s*\{\s*[^}]*approval/i);
+});
+
 test('follow-up Q&A (spec §10): server-flagged composer, evidence-only copy, textContent rendering', () => {
   assert.match(PAGE, /id="wd-followups" hidden/, 'the composer renders hidden until JS opens it');
   assert.match(PAGE, /data-followups="<\?= \$followupsReady \? '1' : '' \?>"/,

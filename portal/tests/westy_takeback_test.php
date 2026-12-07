@@ -30,6 +30,9 @@ foreach ([false,true] as $replayed) {
 $statusRequest = westy_continuation_request($w);
 $status = array_replace($granted, ['action'=>'status','event_key'=>$statusRequest['event_key']]);
 tb_check(westy_continuation_status_valid($statusRequest, $status, 88), 'status with system issuer');
+$selfClosed=array_replace($status,['state'=>'closed_self_recovered','pending_grant'=>null,'version'=>5,
+    'ticket'=>array_replace($status['ticket'],['status'=>'resolved','assignee_id'=>null,'resolved_at'=>'2026-12-06T12:30:00Z'])]);
+tb_check(westy_continuation_status_valid($statusRequest,$selfClosed,88),'v2 status observes self-recovered close');
 foreach (['assignee','',null,false,'other'] as $issuer) {
     $bad = $status;
     $bad['pending_grant']['issuer'] = $issuer;

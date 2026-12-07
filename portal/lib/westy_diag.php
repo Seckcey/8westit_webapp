@@ -528,7 +528,7 @@ function westy_diag_session_close(PDO $pdo, int $tenantId, int $sessionId, strin
     };
     if($cause===null)return $close();
     require_once __DIR__.'/westy_workflow_policy.php';
-    if($status==='done' ? $cause!=='closed:seen_no_action' : !westy_workflow_escalation_valid($cause))throw new InvalidArgumentException('invalid_escalation_cause');
+    if($status==='done' ? !in_array($cause,['closed:seen_no_action','closed:alert_cleared'],true) : !westy_workflow_escalation_valid($cause))throw new InvalidArgumentException('invalid_escalation_cause');
     return mp_active_tenant_write($pdo,$tenantId,static function()use($pdo,$tenantId,$sessionId,$cause,$close):bool{
         if(!$close())return false;
         $agent=tenant_query($pdo,'SELECT agent_id FROM westy_diag_sessions WHERE tenant_id=? AND id=?',[$tenantId,$sessionId],$tenantId)->fetchColumn();

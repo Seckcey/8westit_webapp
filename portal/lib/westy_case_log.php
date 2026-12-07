@@ -330,9 +330,11 @@ function westy_case_log_event(PDO $pdo,array $w,array $request): void
     if ($kind===null || ($request['workflow_key']??null)!==$w['id']) return;
     $opts=['occurred_at'=>$request['occurred_at'],'template'=>$request['action'],
         'evidence_sha256'=>$request['evidence_sha256']??null,'evidence_ref'=>['job'=>isset($request['job_id'])?(int)$request['job_id']:null]];
-    if($kind==='escalate'&&$request['summary']===WESTY_WORKFLOW_CLEARED_SUMMARY){
+    if($kind==='escalate'&&str_starts_with($request['summary'],WESTY_WORKFLOW_CLEARED_SUMMARY)){
         // The durable v1 event freezes the server's disposition even if monitoring changes before a retry.
         $opts['template']='cleared_unverified';$opts['escalation_cause']='escalation:cleared_unverified';
+    }elseif($kind==='escalate'&&str_starts_with($request['summary'],WESTY_WORKFLOW_RECURRING_SUMMARY)){
+        $opts['escalation_cause']='escalation:self_recovered_repeated';
     }elseif($kind==='escalate'&&$request['summary']===WESTY_WORKFLOW_UNKNOWN_SUMMARY){
         $opts['escalation_cause']='escalation:execution_unknown';
     }elseif($kind==='escalate'){
@@ -583,7 +585,7 @@ function westy_case_log_seal(PDO $pdo,array $w): ?bool
 {
     return westy_case_log_atomic($pdo,'seal',static function()use($pdo,$w):bool {
         $w=westy_case_log_case($pdo,(string)$w['id'],true);
-        if (!$w || !in_array($w['remote_state'],['resolved','needs_human','human_owned','closed_no_action'],true)) return false;
+        if (!$w || !in_array($w['remote_state'],['resolved','needs_human','human_owned','closed_no_action','closed_self_recovered'],true)) return false;
         if (westy_case_log_sync($pdo,$w)!==true) return false;
         $rows=westy_case_log_rows($pdo,$w['id']);
         if (!westy_case_log_verify($w['id'],$rows,isset($w['log_sealed_seq'])?(int)$w['log_sealed_seq']:null,$w['log_sha256'])) throw new RuntimeException('case_log_chain');
@@ -629,7 +631,7 @@ function westy_case_log_recovery_cases(PDO $pdo): array
 {
     $tid=tenant_require();
     return tenant_query($pdo,"SELECT w.* FROM westy_alert_workflows w WHERE w.tenant_id=? AND w.updated_at>=?
-            AND w.remote_state IN ('resolved','needs_human','human_owned','closed_no_action') AND (
+            AND w.remote_state IN ('resolved','needs_human','human_owned','closed_no_action','closed_self_recovered') AND (
             w.log_sealed_seq IS NULL
             OR EXISTS (SELECT 1 FROM westy_case_log_entries e WHERE e.tenant_id=? AND e.case_id=w.id AND e.seq>w.log_sealed_seq)
             OR NOT EXISTS (SELECT 1 FROM westy_case_log_entries e WHERE e.tenant_id=? AND e.case_id=w.id AND e.seq=w.log_sealed_seq

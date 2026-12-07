@@ -43,6 +43,7 @@ function westy_queue_reason(string $code): string
         'stopped' => 'Stopped. No further alerts will start.',
         'skipped' => 'Skipped by a support technician.',
         'seen' => 'The read-only check finished. No repair was needed.',
+        'self_recovered' => 'The alert cleared on its own. Westy changed nothing.',
         'verified' => 'Fresh monitoring verified recovery of the original alert.',
         'needs_human' => 'A technician needs to continue this item. The saved evidence is available.',
         'execution_unknown' => 'A command outcome was unknown. A technician needs to review this case and the saved command history.',

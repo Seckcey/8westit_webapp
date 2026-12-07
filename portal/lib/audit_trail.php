@@ -460,6 +460,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'westy_intake_blocked'  => 'Reported that an earlier case was holding up new alert cases',
     'westy_gate_refused'    => 'Refused a proposed command under the current autonomy policy',
     'westy_session_closed'  => 'Recorded why an AI troubleshooting session closed',
+    'westy_self_recovery'   => 'Recorded a ticket decision for an alert that cleared on its own',
     'westy_case_check'      => 'Selected the reviewed service check for an alert',
     'westy_start_retry'     => 'Requested a retry after the computer did not start a command',
     'westy_recipe_first'    => 'Recorded a reviewed repair decision after assessment',
