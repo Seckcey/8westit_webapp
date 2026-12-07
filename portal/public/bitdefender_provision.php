@@ -22,7 +22,8 @@ if (isset($_POST['review_token'])) {
     if ($adoption===null) { http_response_code(409); exit('This review is unavailable or expired. Open a fresh package review.'); }
     $result=mp_security_gateway_request($slug,'customer_provision_adopt',$config,null,null,null,$client['suite_customer_id'].'/'.$owner['operation_ref'],$adoption);
     $operation=$result['ok']?mp_bd_provision_operation($result['data']['operation'] ?? null,$client['suite_customer_id']):null;
-    $message=$operation!==null?mp_bd_provision_status($operation['state'],$operation['error_code'] ?? ''):'The link could not be confirmed. Check the existing result before opening another review. No package creation or installation was requested.';
+    $message=$operation!==null?mp_bd_provision_status($operation['state'],$operation['error_code'] ?? ''):
+        mp_bd_provision_review_message($result['reason'] ?? null, 'The link could not be confirmed. Check the existing result before opening another review. No package creation or installation was requested.');
 } elseif (isset($_POST['operation_ref']) && is_string($_POST['operation_ref']) && preg_match('/^op_[a-f0-9]{32}$/D',$_POST['operation_ref'])===1) {
     $result=mp_security_gateway_request($slug,'customer_provision_reconcile',$config,null,null,null,$client['suite_customer_id'].'/'.$_POST['operation_ref'],
         ['actor'=>['type'=>'milepost_user','id'=>(string)(int)$user['id'],'role'=>'admin'],'correlation_id'=>'mp-recheck-'.bin2hex(random_bytes(12))]);

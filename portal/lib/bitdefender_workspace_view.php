@@ -31,10 +31,16 @@ function mp_bd_auto_render_queue(?array $requests, int $clientId, bool $canRetry
       <?php foreach ($items as $request):
           $kind = $request['kind'] ?? ''; $state = $request['state'] ?? '';
           if (!in_array($kind, ['company','package'], true) || !isset($states[$state])) continue;
+          $templateNotice = match ($request['template_reason'] ?? null) {
+              'edr_off_unknown_model' => 'The package request leaves EDR off because the company protection model is unknown.',
+              'edr_off_essentials' => 'The package request leaves EDR off for Secure Essentials.',
+              default => null,
+          };
           $discovered = ($request['discovered'] ?? false) === true; ?>
         <div class="bd-provision-result">
           <strong><?= $kind === 'company' ? 'GravityZone company' : 'Windows package' ?></strong>
           <span><?= e($states[$state]) ?>. <?= e(mp_bd_auto_reason_text((string)($request['reason_code'] ?? ''))) ?></span>
+          <?php if ($templateNotice !== null): ?><span><?= e($templateNotice) ?></span><?php endif; ?>
           <?php if ($canRetry && $state === 'needs_admin'): ?>
             <form method="post" action="<?= e(mp_bd_workspace_url('computers', $clientId)) ?>">
               <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">

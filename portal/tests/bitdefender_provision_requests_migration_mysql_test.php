@@ -67,9 +67,9 @@ try {
     tenant_bind(1);
     $bound = [4 => 'Mapped empty', 5 => 'Unread packages', 11 => 'Already set up'];
     $extraCompanies = [9 => 'MANUAL COMPANY'];
-    $calls = []; $timeouts = []; $ops = []; $afterRead = null; $onRoute = null; $outcomes = []; $loseReply = null; $conflictReadFails = false;
+    $calls = []; $timeouts = []; $ops = []; $packagePayloads = []; $afterRead = null; $onRoute = null; $outcomes = []; $loseReply = null; $conflictReadFails = false;
     $transport = static function ($url, $headers, $timeout, $max, $method, $body)
-        use (&$calls, &$timeouts, &$ops, &$bound, &$extraCompanies, &$afterRead, &$onRoute, &$outcomes, &$loseReply, &$conflictReadFails, $uuid, $cmp): array {
+        use (&$calls, &$timeouts, &$ops, &$packagePayloads, &$bound, &$extraCompanies, &$afterRead, &$onRoute, &$outcomes, &$loseReply, &$conflictReadFails, $uuid, $cmp): array {
         $path = parse_url($url, PHP_URL_PATH);
         $calls[] = [$method, $path];
         $timeouts[] = [$method, $path, $timeout];
@@ -127,6 +127,8 @@ try {
         $state = $outcomes[$id] ?? 'succeeded';
         $op = ['operation_ref' => 'op_' . bin2hex(random_bytes(16)), 'customer_id' => $customer, 'kind' => $kind,
             'name' => $payload['name'], 'state' => $state, 'created_at' => $at, 'updated_at' => $at];
+        if ($kind === 'company' && $state === 'succeeded') $op['object_ref'] = $cmp($id);
+        if ($kind === 'package') $packagePayloads[$id][] = $payload;
         $ops[$id][$kind] = $op;
         if ($kind === 'company' && $state === 'succeeded') $bound[$id] = $payload['name'];
         if ($loseReply === $id) { $loseReply = null; return ['status' => 0, 'error' => 'transport_error', 'body' => '']; }
@@ -161,6 +163,17 @@ try {
         $q = $pdo->prepare('SELECT * FROM bitdefender_provision_requests WHERE tenant_id=1 AND client_id=? AND kind=?');
         $q->execute([$id,$kind]); return $q->fetch() ?: [];
     };
+    $packageDisplay = static function (int $id) use ($pdo): array {
+        $requests = array_column(mp_bd_auto_client_requests($pdo, $id), null, 'kind');
+        return $requests['package'] ?? [];
+    };
+    $checkEdrReason = static function (int $id, string $reason) use ($pdo, $packageDisplay): void {
+        $audit = $pdo->prepare("SELECT COUNT(*) FROM audit_log WHERE tenant_id=1 AND user_id=7
+            AND action='bitdefender_auto_submit' AND detail=?");
+        $audit->execute(["client=$id kind=package state=submitted reason=$reason"]);
+        bdq_check((int)$audit->fetchColumn() > 0 && ($packageDisplay($id)['template_reason'] ?? null) === $reason,
+            'the worker audit and Protection identify the same EDR choice for client ' . $id);
+    };
     bdq_check($row(8)['state'] === 'needs_admin' && $row(8)['requested_by'] === null, 'null-admin enqueue needs a real administrator');
     $calls = [];
     $pdo->beginTransaction();
@@ -173,6 +186,8 @@ try {
         && array_filter($counts, 'is_int') === $counts, 'company binds and client package follows in the same run; counts only');
     $posts = array_column(array_filter($calls, static fn($call) => $call[0] === 'POST'), 1);
     bdq_check($posts === ['/v1/tenants/tenant-a/customers/' . $uuid(1) . '/company', '/v1/tenants/tenant-a/customers/' . $uuid(1) . '/packages'], 'exactly two client-specific writes');
+    bdq_check($packagePayloads[1][0]['modules']['edrSensor'] === true, 'the package for the verified company just created with Secure Plus includes EDR');
+    bdq_check(($packageDisplay(1)['template_reason'] ?? null) === null, 'confirmed Plus has no EDR-off notice');
     bdq_check(mp_bd_auto_enqueue($pdo, 1, 6, 'company', 7), 'pending fixture');
     $outcomes[6] = 'created';
     mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
@@ -182,6 +197,8 @@ try {
     mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
     bdq_check($row(6)['state'] === 'done' && in_array(['POST','/v1/tenants/tenant-a/customers/' . $uuid(6) . '/provisions/' . $ops[6]['company']['operation_ref'] . '/reconcile'], $calls, true)
         && !in_array(['POST','/v1/tenants/tenant-a/customers/' . $uuid(6) . '/company'], $calls, true), 'created receipt reconciled without resubmission');
+    bdq_check($packagePayloads[6][0]['modules']['edrSensor'] === false, 'reconciling a prior company receipt cannot supply the model');
+    $checkEdrReason(6, 'edr_off_unknown_model');
     foreach ([8,9,10] as $wrong) bdq_check(!mp_bd_auto_retry($pdo, 'tenant-a', $raw, 8, 'company', $wrong), 'only an active local admin can take over');
     bdq_check(mp_bd_auto_retry($pdo, 'tenant-a', $raw, 8, 'company', 7), 'admin takes over null-admin hold');
     bdq_check($row(8)['state'] === 'queued' && $row(8)['reason_code'] === '', 'retry resets display reason on normal hold');
@@ -226,7 +243,8 @@ try {
     bdq_check(array_sum(mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport)) === 0 && $calls === [], 'another worker owns the tenant lock');
     $second->query("SELECT RELEASE_LOCK('milepost:bd-provision:1')")->fetchColumn();
     $loseReply = 12;
-    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    $essentials = array_replace($raw, ['customer_auto_provision_protection_model' => 'mspSecureEssentials']);
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $essentials, 40, $transport);
     bdq_check($row(12)['state'] === 'submitted' && $row(12)['reason_code'] === 'gateway_unavailable'
         && $row(12)['operation_ref'] === null, 'lost reply retains the submitted intent');
     $due = $pdo->prepare("UPDATE bitdefender_provision_requests SET next_attempt_at=UTC_TIMESTAMP() WHERE tenant_id=1 AND client_id=? AND kind='company'");
@@ -236,6 +254,9 @@ try {
         static fn($call) => $call === ['POST','/v1/tenants/tenant-a/customers/' . $uuid($id) . '/company']);
     bdq_check($row(12)['state'] === 'done' && $row(12,'package')['state'] === 'done'
         && count($companyWrites(12, $calls)) === 1, 'read-back recovers both steps without a second company create');
+    bdq_check(count($packagePayloads[12]) === 1 && $packagePayloads[12][0]['modules']['edrSensor'] === false,
+        'a succeeded historical receipt cannot inherit the new Plus configuration after the Essentials POST reply was lost');
+    $checkEdrReason(12, 'edr_off_unknown_model');
     $insert->execute([13,1,'Rejected',$uuid(13)]);
     mp_bd_auto_enqueue($pdo, 1, 13, 'company', 7);
     $outcomes[13] = 'failed'; $calls = [];
@@ -324,7 +345,13 @@ try {
     bdq_check($row(18)['state'] === 'done' && $after19['state'] === 'queued'
         && $after19['reason_code'] === $before19['reason_code'] && $after19['next_attempt_at'] === $before19['next_attempt_at'],
         'budget expiring after first row leaves second row untouched');
-    $pdo->exec('DELETE FROM bitdefender_provision_requests WHERE tenant_id=1 AND client_id IN (18,19)');
+    $pdo->exec('DELETE FROM bitdefender_provision_requests WHERE tenant_id=1 AND client_id=19');
+    bdq_check($row(18, 'package')['state'] === 'queued', 'confirmed company POST queued its package before the pass ended');
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    bdq_check($row(18, 'package')['state'] === 'done' && $packagePayloads[18][0]['modules']['edrSensor'] === false,
+        'even a confirmed Plus company POST has no remembered model for a later pass');
+    $checkEdrReason(18, 'edr_off_unknown_model');
+    $pdo->exec('DELETE FROM bitdefender_provision_requests WHERE tenant_id=1 AND client_id=18');
 
     // Finding 2: Protection "Set up now" inserts a queued row or takes over an existing needs_admin row.
     $insert->execute([20,1,'Discovered client',$uuid(20)]);
@@ -637,6 +664,220 @@ try {
     mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
     bdq_check($row(34, 'package')['state'] === 'done' && $row(34, 'package')['reason_code'] === 'verified',
         'queued package from blocked apply finishes once catalogue recovers');
+
+    // Historical Essentials company. The tenant now creates Secure Plus companies. The public company
+    // receipt hides its original specification. The failed package can receive a new request and ref.
+    $insert->execute([39,1,'Nexgen',$uuid(39)]);
+    $bound[39] = 'Nexgen';
+    $oldRef = 'op_' . str_repeat('b', 32);
+    $ops[39]['company'] = ['customer_id' => $uuid(39), 'kind' => 'company', 'name' => 'Nexgen',
+        'state' => 'succeeded', 'operation_ref' => 'op_' . str_repeat('c', 32), 'object_ref' => $cmp(39),
+        'created_at' => '2026-09-23T12:00:00Z', 'updated_at' => '2026-09-23T12:01:00Z'];
+    $ops[39]['package'] = ['customer_id' => $uuid(39), 'kind' => 'package', 'name' => 'Nexgen - Windows',
+        'state' => 'failed', 'error_code' => 'provider_rejected_creation', 'operation_ref' => $oldRef,
+        'created_at' => gmdate('c'), 'updated_at' => gmdate('c')];
+    $held = $pdo->prepare("INSERT INTO bitdefender_provision_requests
+        (tenant_id,client_id,kind,state,reason_code,operation_ref,requested_by,attempts)
+        VALUES (1,?,'package','needs_admin',?,?,7,3)");
+    $held->execute([39, 'attempts_exhausted', $oldRef]);
+    bdq_check(mp_bd_auto_insert($pdo, 39, 'company', 7, 'done', 'verified', $ops[39]['company']['operation_ref']), 'historical company row');
+    foreach (['provider_rejected_creation', 'provider_rejected_parameters'] as $rejection) {
+        $ops[39]['package'] = array_replace($ops[39]['package'], ['state' => 'failed', 'error_code' => $rejection, 'operation_ref' => $oldRef]);
+        $pdo->prepare("UPDATE bitdefender_provision_requests SET state='needs_admin', reason_code='attempts_exhausted',
+            operation_ref=?, attempts=3 WHERE tenant_id=1 AND client_id=39 AND kind='package'")->execute([$oldRef]);
+        $calls = []; $packagePayloads[39] = [];
+        bdq_check(mp_bd_auto_retry($pdo, 'tenant-a', $raw, 39, 'package', 7, true, $transport), 'admin retries the exhausted package');
+        mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+        $retried = $row(39, 'package');
+        bdq_check(array_values(array_filter($calls, static fn($call) => $call[0] === 'POST')) === [
+            ['POST', '/v1/tenants/tenant-a/customers/' . $uuid(39) . '/packages']],
+            'one fresh create for the rejected package, without reconcile or adoption');
+        bdq_check(count($packagePayloads[39]) === 1 && $packagePayloads[39][0]['modules']['edrSensor'] === false
+            && $retried['state'] === 'done' && $retried['operation_ref'] !== $oldRef && (int)$retried['attempts'] === 1,
+            'Nexgen-like Essentials rejection gets a fresh EDR-off template and receipt: ' . $rejection);
+    }
+
+    $insert->execute([40,1,'Held package',$uuid(40)]);
+    $wanted = 'Held package - Windows';
+    $bound[40] = 'Held package';
+    $unknownRef = 'op_' . str_repeat('d', 32);
+    $ops[40]['package'] = ['customer_id' => $uuid(40), 'kind' => 'package', 'name' => $wanted, 'state' => 'unknown',
+        'error_code' => 'creation_outcome_unknown', 'operation_ref' => $unknownRef, 'created_at' => gmdate('c'), 'updated_at' => gmdate('c')];
+    $held->execute([40, 'outcome_unknown', $unknownRef]);
+    $exact = $pkgItem(40, $wanted);
+    $other = $pkgItem(41, 'Another package');
+    $wrongCompany = $pkgEnvelope(40, [$exact]);
+    $wrongData = json_decode($wrongCompany['body'], true, 32, JSON_THROW_ON_ERROR);
+    $wrongData['binding']['company_ref'] = $cmp(41);
+    $wrongCompany['body'] = json_encode($wrongData, JSON_THROW_ON_ERROR);
+    $resultAudits = static fn(): int => (int)$pdo->query("SELECT COUNT(*) FROM audit_log WHERE tenant_id=1
+        AND action='bitdefender_auto_result' AND detail='client=40 kind=package state=done reason=package_available'")->fetchColumn();
+    foreach (['worker', 'retry'] as $entry) {
+        foreach (['zero' => $pkgEnvelope(40, []), 'two' => $pkgEnvelope(40, [$exact, $pkgItem(42, $wanted)]),
+            'case' => $pkgEnvelope(40, [$pkgItem(40, strtoupper($wanted))]),
+            'whitespace' => $pkgEnvelope(40, [$pkgItem(40, $wanted . ' ')]), 'other' => $pkgEnvelope(40, [$other]),
+            'read failure' => ['status' => 503, 'error' => '', 'body' => ''], 'other customer' => $pkgEnvelope(41, [$exact]),
+            'other company' => $wrongCompany, 'one exact' => $pkgEnvelope(40, [$other, $exact])] as $case => $response) {
+            $before = $row(40, 'package'); $beforeAudits = $resultAudits(); $calls = [];
+            $onRoute = static fn(string $method, string $path): ?array => $method === 'GET'
+                && $path === '/v1/tenants/tenant-a/customers/' . $uuid(40) . '/packages' ? $response : null;
+            if ($entry === 'worker') mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+            else mp_bd_auto_retry($pdo, 'tenant-a', $raw, 40, 'package', 7, true, $transport);
+            $onRoute = null;
+            $after = $row(40, 'package');
+            bdq_check(in_array(['GET','/v1/tenants/tenant-a/customers/' . $uuid(40) . '/packages'], $calls, true)
+                && !in_array('POST', array_column($calls, 0), true), "$entry checks only by reading: $case");
+            if ($case === 'one exact') {
+                bdq_check($after['state'] === 'done' && $after['reason_code'] === 'package_available'
+                    && $after['operation_ref'] === $unknownRef && $after['attempts'] === $before['attempts']
+                    && $resultAudits() === $beforeAudits + 1, "$entry closes and audits one exact match among other packages");
+            } else {
+                bdq_check($after === $before && $resultAudits() === $beforeAudits, "$entry leaves the whole held row untouched: $case");
+            }
+        }
+        $pdo->exec("UPDATE bitdefender_provision_requests SET state='needs_admin', reason_code='outcome_unknown'
+            WHERE tenant_id=1 AND client_id=40 AND kind='package'");
+    }
+
+    // The current catalogue can contain exactly one new template name while the held receipt still names the old client.
+    $rename = $pdo->prepare('UPDATE clients SET name=? WHERE tenant_id=1 AND id=40');
+    foreach (['Renamed client', 'HELD PACKAGE'] as $newName) {
+        $rename->execute([$newName]);
+        $currentPackage = $pkgEnvelope(40, [$pkgItem(40, $newName . ' - Windows')]);
+        $onRoute = static fn(string $method, string $path): ?array => $method === 'GET'
+            && $path === '/v1/tenants/tenant-a/customers/' . $uuid(40) . '/packages' ? $currentPackage : null;
+        foreach (['unknown', 'created', 'succeeded'] as $gatewayState) {
+            $ops[40]['package']['state'] = $gatewayState;
+            if ($gatewayState === 'unknown') $ops[40]['package']['error_code'] = 'creation_outcome_unknown';
+            else unset($ops[40]['package']['error_code']);
+            $before = $row(40, 'package'); $beforeAudits = $resultAudits(); $calls = [];
+            mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+            bdq_check($row(40, 'package') === $before && $resultAudits() === $beforeAudits, 'worker preserves the held receipt after rename');
+            $outcome = null;
+            bdq_check(!mp_bd_auto_retry($pdo, 'tenant-a', $raw, 40, 'package', 7, true, $transport, $outcome)
+                && $outcome === 'outcome_unknown' && $row(40, 'package') === $before && $resultAudits() === $beforeAudits
+                && !in_array('POST', array_column($calls, 0), true), 'Retry preserves the held receipt and audit after rename');
+        }
+    }
+    $onRoute = null;
+    $rename->execute(['Held package']);
+    bdq_check(mp_bd_auto_retry($pdo, 'tenant-a', $raw, 40, 'package', 7, true, $transport),
+        'Retry can still follow a recovered receipt with the original template name');
+    $calls = [];
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    bdq_check($row(40, 'package')['state'] === 'done' && $row(40, 'package')['operation_ref'] === $unknownRef
+        && !in_array('POST', array_column($calls, 0), true), 'a matching succeeded receipt completes without another write');
+
+    $insert->execute([41,1,'Known Essentials',$uuid(41)]);
+    bdq_check(mp_bd_auto_enqueue($pdo, 1, 41, 'company', 7), 'queue an Essentials company');
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $essentials, 40, $transport);
+    bdq_check($row(41, 'package')['state'] === 'done' && $packagePayloads[41][0]['modules']['edrSensor'] === false,
+        'the current pass created the Essentials company and requested its package with EDR off');
+    $checkEdrReason(41, 'edr_off_essentials');
+    $pdo->beginTransaction();
+    try {
+        $submit = $pdo->prepare("INSERT INTO audit_log (tenant_id,user_id,action,detail,created_at)
+            VALUES (?,7,'bitdefender_auto_submit',?,?)");
+        $when = $row(41, 'package')['updated_at'];
+        $submit->execute([2, 'client=41 kind=package state=submitted reason=edr_off_unknown_model', $when]);
+        $submit->execute([1, 'client=410 kind=package state=submitted reason=edr_off_unknown_model', $when]);
+        bdq_check($packageDisplay(41)['template_reason'] === 'edr_off_essentials', 'other tenants and clients cannot supply an EDR notice');
+        $submit->execute([1, 'client=41 kind=package state=submitted', $when]);
+        bdq_check($packageDisplay(41)['template_reason'] === null, 'a later package submission supersedes the earlier EDR notice');
+    } finally {
+        $pdo->rollBack();
+    }
+
+    // The POST can return an earlier receipt, even when the first ledger read was empty.
+    foreach ([42 => 'submitted', 45 => 'queued'] as $id => $state) {
+        $name = 'Prior company intent ' . $id;
+        $insert->execute([$id, 1, $name, $uuid($id)]);
+        $pdo->prepare("INSERT INTO bitdefender_provision_requests (tenant_id,client_id,kind,state,requested_by,attempts,next_attempt_at)
+            VALUES (1,?,'company',?,7,?,UTC_TIMESTAMP())")->execute([$id, $state, $state === 'submitted' ? 1 : 0]);
+        $at = $state === 'submitted' ? gmdate('c') : gmdate('c', time() - 600);
+        $prior = ['operation_ref' => 'op_' . sprintf('%032x', $id), 'customer_id' => $uuid($id), 'kind' => 'company',
+            'name' => $name, 'state' => 'succeeded', 'object_ref' => $cmp($id), 'created_at' => $at, 'updated_at' => $at];
+        $onRoute = static function (string $method, string $path) use ($id, $uuid, $prior, &$bound, &$ops): ?array {
+            if ($method !== 'POST' || $path !== '/v1/tenants/tenant-a/customers/' . $uuid($id) . '/company') return null;
+            $bound[$id] = $prior['name'];
+            $ops[$id]['company'] = $prior;
+            return ['status' => 200, 'error' => '', 'body' => json_encode(['operation' => $prior], JSON_THROW_ON_ERROR)];
+        };
+        mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+        $onRoute = null;
+        bdq_check($row($id)['operation_ref'] === $prior['operation_ref'] && $row($id, 'package')['state'] === 'done'
+            && $packagePayloads[$id][0]['modules']['edrSensor'] === false, 'an interrupted intent or historical POST receipt cannot supply the model');
+        $checkEdrReason($id, 'edr_off_unknown_model');
+    }
+
+    // A company POST receipt and a package read must also agree with the binding observed at confirmation.
+    $insert->execute([44,1,'Changed binding',$uuid(44)]);
+    bdq_check(mp_bd_auto_enqueue($pdo, 1, 44, 'company', 7), 'queue a company whose binding changes');
+    $onRoute = static function (string $method, string $path) use ($pkgEnvelope, $uuid, $cmp, &$bound, &$ops): ?array {
+        if ($method === 'POST' && $path === '/v1/tenants/tenant-a/customers/' . $uuid(44) . '/company') {
+            $bound[44] = 'Changed binding'; // The company catalogue confirms cmp(44).
+            $ops[44]['company'] = ['operation_ref' => 'op_' . str_repeat('f', 32), 'customer_id' => $uuid(44),
+                'kind' => 'company', 'name' => $bound[44], 'state' => 'succeeded', 'object_ref' => $cmp(45),
+                'created_at' => gmdate('c'), 'updated_at' => gmdate('c')];
+            return ['status' => 200, 'error' => '', 'body' => json_encode(['operation' => $ops[44]['company']], JSON_THROW_ON_ERROR)];
+        }
+        if ($method !== 'GET' || $path !== '/v1/tenants/tenant-a/customers/' . $uuid(44) . '/packages') return null;
+        $reply = $pkgEnvelope(44, []);
+        $catalogue = json_decode($reply['body'], true, 32, JSON_THROW_ON_ERROR);
+        $catalogue['binding']['company_ref'] = $cmp(45);
+        $reply['body'] = json_encode($catalogue, JSON_THROW_ON_ERROR);
+        return $reply;
+    };
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    $onRoute = null;
+    bdq_check($packagePayloads[44][0]['modules']['edrSensor'] === false, 'a different bound company cannot inherit the posted model');
+    $checkEdrReason(44, 'edr_off_unknown_model');
+
+    $insert->execute([43,1,'Pending package',$uuid(43)]);
+    $bound[43] = 'Pending package';
+    $outcomes[43] = 'created';
+    bdq_check(mp_bd_auto_enqueue($pdo, 1, 43, 'package', 7), 'queue a package whose receipt will stay created');
+    $calls = [];
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    $pendingRef = $ops[43]['package']['operation_ref'];
+    $base43 = '/v1/tenants/tenant-a/customers/' . $uuid(43);
+    $reconcile43 = $base43 . '/provisions/' . $pendingRef . '/reconcile';
+    $onRoute = static function (string $method, string $path) use ($reconcile43, &$ops): ?array {
+        if ($method !== 'POST' || $path !== $reconcile43) return null;
+        return ['status' => 200, 'error' => '', 'body' => json_encode(['operation' => $ops[43]['package']], JSON_THROW_ON_ERROR)];
+    };
+    $duePackage = $pdo->prepare("UPDATE bitdefender_provision_requests SET next_attempt_at=UTC_TIMESTAMP()
+        WHERE tenant_id=1 AND client_id=? AND kind='package'");
+    $duePackage->execute([43]);
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    $pending = $row(43, 'package');
+    bdq_check($pending['state'] === 'submitted' && $pending['reason_code'] === 'checking_receipt'
+        && $pending['operation_ref'] === $pendingRef && $pending['next_attempt_at'] !== null && (int)$pending['attempts'] === 1
+        && $packageDisplay(43)['state'] === 'submitted', 'created package remains pending on its original receipt');
+    $checkEdrReason(43, 'edr_off_unknown_model');
+    $ops[43]['package']['created_at'] = gmdate('c', time() - 90000);
+    $duePackage->execute([43]);
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    $heldPackage = $row(43, 'package');
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    $display = $packageDisplay(43);
+    $writes43 = array_values(array_filter($calls, static fn($call) => $call[0] === 'POST' && str_starts_with($call[1], $base43 . '/')));
+    bdq_check($heldPackage['state'] === 'needs_admin' && $heldPackage['reason_code'] === 'receipt_unavailable'
+        && $display['state'] === 'needs_admin' && $display['reason_code'] === 'receipt_unavailable'
+        && $heldPackage['next_attempt_at'] === null && $heldPackage['operation_ref'] === $pendingRef
+        && $row(43, 'package') === $heldPackage && (int)$heldPackage['attempts'] === 1
+        && $writes43 === [['POST', $base43 . '/packages'], ['POST', $reconcile43], ['POST', $reconcile43]]
+        && count($packagePayloads[43]) === 1, 'a package still created after 24 hours is held without another create');
+    $checkEdrReason(43, 'edr_off_unknown_model');
+    $calls = [];
+    bdq_check(mp_bd_auto_retry($pdo, 'tenant-a', $raw, 43, 'package', 7, true, $transport), 'admin can recheck the held package receipt');
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    $afterRetry = $row(43, 'package');
+    bdq_check($afterRetry['state'] === 'needs_admin' && $afterRetry['reason_code'] === 'receipt_unavailable'
+        && $afterRetry['operation_ref'] === $pendingRef && (int)$afterRetry['attempts'] === 1
+        && array_values(array_filter($calls, static fn($call) => $call[0] === 'POST')) === [['POST', $reconcile43]]
+        && count($packagePayloads[43]) === 1, 'Retry checks the same created receipt and never issues a fresh creation');
+    $onRoute = null;
 
     // Finding 4: audit trail covers setup, retry, backfill, submit and terminal results without refs, names or URLs.
     $auditRows = $pdo->query('SELECT tenant_id, user_id, agent_id, action, detail FROM audit_log ORDER BY id')->fetchAll();

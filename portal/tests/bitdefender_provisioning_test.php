@@ -70,6 +70,88 @@ foreach (['expired','tech','other-user','other-client','csrf','no-ack','wrong-to
 $adopt=mp_bd_provision_adoption_payload($session,$post,$owner,$admin,$now);
 provision_check($adopt!==null && $adopt['unknown_modules']===['edrSensor'] && $adopt['package_ref']===$review['package_ref'],'server-owned reviewed facts only');
 provision_check(mp_bd_provision_adoption_payload($session,$post,$owner,$admin,$now)===null,'review token is one-use');
+provision_check(!array_key_exists('unknown_settings', $adopt), 'legacy adoption omits the field the legacy gateway never sent');
+$known = $review;
+$known['unknown_modules'] = [];
+$known['evidence']['modules']['edrSensor'] = false;
+$readReview = static function (array $wireReview) use ($config, $uuid, $review, $adopt): array {
+    $transport = static fn() => ['status' => 200, 'error' => '',
+        'body' => json_encode(['review' => $wireReview], JSON_THROW_ON_ERROR)];
+    return mp_security_gateway_request('tenant-a', 'customer_provision_review', $config, $transport, null, null,
+        $uuid . '/' . $review['operation_ref'], ['actor' => $adopt['actor']]);
+};
+foreach ([$review, $known + ['unknown_settings' => []], $review + ['unknown_settings' => ['description']]] as $valid) {
+    $response = $readReview($valid);
+    provision_check($response['ok'] && mp_bd_provision_review($response['data']['review'], 'tenant-a', $uuid,
+        $review['operation_ref'], $now) === $valid, 'legacy, empty and populated JSON lists survive the transport');
+}
+foreach ([
+    ['unknown_settings', (object)[], $known],
+    ['unknown_settings', (object)['description', 'scan_before_install'], $known],
+    ['unknown_modules', (object)[], $known],
+    ['unknown_modules', (object)['edrSensor'], $review],
+] as [$field, $object, $valid]) {
+    $valid[$field] = $object;
+    provision_check($readReview($valid) === ['ok' => false, 'error' => 'invalid_response'],
+        'a JSON object cannot supply the review list ' . $field);
+}
+foreach ([[], ['description'], ['scan_before_install'], ['description', 'scan_before_install']] as $settings) {
+    $r = $known + ['unknown_settings' => $settings];
+    provision_check(mp_bd_provision_review($r, 'tenant-a', $uuid, $r['operation_ref'], $now) === $r, 'preserve the exact settings list');
+    $s = ['csrf' => $post['csrf']];
+    $p = $post;
+    $p['review_token'] = mp_bd_provision_review_token($s, $r, $owner, $now);
+    unset($p['acknowledge_unknown']);
+    provision_check(mp_bd_provision_adoption_payload($s, $p + ['unknown_settings' => []], $owner, $admin, $now) === null,
+        'the browser cannot override reviewed settings');
+    if ($settings !== []) {
+        provision_check(mp_bd_provision_adoption_payload($s, $p, $owner, $admin, $now) === null, 'unknown settings alone require acknowledgement');
+        $p['acknowledge_unknown'] = '1';
+    }
+    $payload = mp_bd_provision_adoption_payload($s, $p, $owner, $admin, $now);
+    provision_check($payload !== null && $payload['unknown_settings'] === $settings && $payload['facts_hash'] === $r['facts_hash'],
+        'adoption echoes the exact server-owned list and hash, including an empty list');
+}
+foreach ([null, false, 'description', ['description' => 'description'], ['description', 'description'],
+    ['scan_before_install', 'description'], ['remove_competitors'], [42], [[]]] as $badSettings) {
+    provision_check(mp_bd_provision_review($review + ['unknown_settings' => $badSettings], 'tenant-a', $uuid, $review['operation_ref'], $now) === null,
+        'reject malformed, duplicated, unordered or unsupported settings');
+}
+foreach (['description' => 'A requested description', 'scan_before_install' => true] as $key => $nonDefault) {
+    $r = $review + ['unknown_settings' => [$key]];
+    $r['evidence'][$key] = $nonDefault;
+    provision_check(mp_bd_provision_review($r, 'tenant-a', $uuid, $r['operation_ref'], $now) === null, 'an unreported setting requires default evidence');
+    $r['unknown_settings'] = [];
+    provision_check(mp_bd_provision_review($r, 'tenant-a', $uuid, $r['operation_ref'], $now) === $r, 'reported non-default settings remain valid');
+}
+$refusals = [
+    'package_not_found' => 'Bitdefender did not find a package with the requested name.',
+    'package_name_ambiguous' => 'More than one package has the requested name.',
+    'package_settings_mismatch' => 'The package settings could not be matched to the original request.',
+    'package_modules_mismatch' => 'The package protection modules could not be matched to the original request.',
+    'package_catalogue_mismatch' => 'The package details do not match the client catalogue.',
+    'account_changed' => 'The GravityZone account or company connection has changed.',
+    'operation_not_reviewable' => 'This creation request is no longer available for review.',
+];
+$fallback = 'A single matching package could not be verified for this request. It may have changed, required settings may be unreported, or this result may already have been linked. Check the creation result and existing packages.';
+foreach ($refusals + ['unrecognized' => $fallback, '' => $fallback] as $reason => $message) {
+    $body = ['error' => ['message' => 'PRIVATE-PROVIDER-TEXT']];
+    if ($reason !== '') $body['error']['reason'] = $reason;
+    $refusalTransport = static fn() => ['status' => 409, 'error' => '', 'body' => json_encode($body, JSON_THROW_ON_ERROR)];
+    foreach (['customer_provision_review' => ['actor' => $adopt['actor']], 'customer_provision_adopt' => $adopt] as $route => $request) {
+        $result = mp_security_gateway_request('tenant-a', $route, $config, $refusalTransport, null, null,
+            $uuid . '/' . $review['operation_ref'], $request);
+        provision_check(!$result['ok'] && $result['error'] === 'conflict'
+            && ($result['reason'] ?? null) === (isset($refusals[$reason]) ? $reason : null)
+            && !str_contains(json_encode($result), 'PRIVATE'), 'only fixed refusal codes cross the transport for ' . $route);
+        provision_check(mp_bd_provision_review_message($result['reason'] ?? null) === $message, 'specific or legacy refusal message');
+    }
+}
+$misplaced = static fn() => ['status' => 409, 'error' => '',
+    'body' => '{"error":{"message":"PRIVATE","reason":42},"reason":"account_changed"}'];
+provision_check(mp_security_gateway_request('tenant-a', 'customer_provision_review', $config, $misplaced, null, null,
+    $uuid . '/' . $review['operation_ref'], ['actor' => $adopt['actor']]) === ['ok' => false, 'error' => 'conflict'],
+    'a top-level code cannot supply a missing or malformed error.reason');
 $pending=$op;$pending['kind']='package';$pending['object_ref']=$review['package_ref'];$pending['error_code']='package_verification_pending';
 provision_check(mp_bd_provision_operation($pending,$uuid)!==null && str_contains(mp_bd_provision_status('created','package_verification_pending'),'pending'),'linked is not verified ready');
 foreach (['review','adopt'] as $action) {

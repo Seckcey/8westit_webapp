@@ -64,14 +64,15 @@ function mp_bd_provision_operation(mixed $raw,string $customer): ?array
         || !is_string($raw['name']) || strlen($raw['name'])>255
         || mp_security_gateway_timestamp($raw['created_at'])===null || mp_security_gateway_timestamp($raw['updated_at'])===null) return null;
     if (isset($raw['object_ref']) && !mp_security_gateway_reference_valid($raw['object_ref'],$raw['kind']==='company'?'company':'package')) return null;
-    if (isset($raw['error_code']) && !in_array($raw['error_code'],['creation_outcome_unknown','provider_rejected_creation','audit_unavailable','package_verification_pending'],true)) return null;
+    if (isset($raw['error_code']) && !in_array($raw['error_code'],['creation_outcome_unknown','provider_rejected_creation','audit_unavailable','package_verification_pending'],true)
+        && !($raw['error_code'] === 'provider_rejected_parameters' && $raw['kind'] === 'package' && $raw['state'] === 'failed')) return null;
     if (($raw['error_code'] ?? '')==='package_verification_pending' && ($raw['kind']!=='package' || $raw['state']!=='created' || !isset($raw['object_ref']))) return null;
     return $raw;
 }
 
 function mp_bd_provision_status(string $state, string $errorCode = ''): string
 {
-    if ($state==='created' && $errorCode==='package_verification_pending') return 'Existing package linked by an administrator; full settings verification is still pending. Unreported modules remain unknown.';
+    if ($state==='created' && $errorCode==='package_verification_pending') return 'An administrator linked the existing package. Its full settings verification is still pending.';
     return match($state) {
         'succeeded'=>'Verified and ready',
         'created'=>'Created in Bitdefender; verification or connection still pending',
@@ -84,7 +85,7 @@ function mp_bd_provision_status(string $state, string $errorCode = ''): string
 function mp_bd_provision_review(mixed $raw, string $tenant, string $customer, string $operation, ?int $now = null): ?array
 {
     $now ??= time();
-    if (!is_array($raw) || !mp_security_gateway_keys_exact($raw,['operation_ref','binding','package_ref','evidence','unknown_modules','facts_hash','reviewed_at','expires_at'])
+    if (!is_array($raw) || !mp_security_gateway_keys_exact($raw,['operation_ref','binding','package_ref','evidence','unknown_modules','facts_hash','reviewed_at','expires_at'],['unknown_settings'])
         || $raw['operation_ref']!==$operation || !bd_customer_binding_valid($raw['binding'])
         || $raw['binding']['tenant']!==$tenant || $raw['binding']['customer_id']!==$customer
         || !mp_security_gateway_reference_valid($raw['package_ref'],'package')
@@ -107,7 +108,21 @@ function mp_bd_provision_review(mixed $raw, string $tenant, string $customer, st
         elseif (!is_bool($value)) return null;
     }
     if ($unknown!==$raw['unknown_modules'] || $e['modules']['antimalware']!==true) return null;
+    if (array_key_exists('unknown_settings', $raw)) {
+        $settings = $raw['unknown_settings'];
+        if (!is_array($settings) || !array_is_list($settings)) return null;
+        $expected = [];
+        foreach (['description' => '', 'scan_before_install' => false] as $setting => $default) {
+            if ($e[$setting] === $default && in_array($setting, $settings, true)) $expected[] = $setting;
+        }
+        if ($settings !== $expected) return null;
+    }
     return $raw;
+}
+
+function mp_bd_provision_review_message(mixed $reason, string $fallback = 'A single matching package could not be verified for this request. It may have changed, required settings may be unreported, or this result may already have been linked. Check the creation result and existing packages.'): string
+{
+    return is_string($reason) ? (MP_SECURITY_GATEWAY_REVIEW_REFUSALS[$reason] ?? $fallback) : $fallback;
 }
 
 function mp_bd_provision_review_token(array &$session, array $review, array $owner, ?int $now = null): string
@@ -132,12 +147,14 @@ function mp_bd_provision_adoption_payload(array &$session, array $post, array $o
         || $post['kind']!=='package' || $post['operation_ref']!==($owner['operation_ref'] ?? '')
         || $post['confirmation']!=='LINK EXISTING BITDEFENDER PACKAGE') return null;
     $r=mp_bd_provision_review($saved['review'],$owner['tenant_slug'],$owner['customer_id'],$owner['operation_ref'],$now);
-    if ($r===null || ($r['unknown_modules']!==[] && ($post['acknowledge_unknown'] ?? '')!=='1')
+    if ($r===null || (($r['unknown_modules']!==[] || !empty($r['unknown_settings'])) && ($post['acknowledge_unknown'] ?? '')!=='1')
         || (isset($post['acknowledge_unknown']) && $post['acknowledge_unknown']!=='1')) return null;
     unset($session['bd_provision_review']); // A lost HTTP response cannot replay this form.
-    return ['binding'=>$r['binding'],'package_ref'=>$r['package_ref'],'facts_hash'=>$r['facts_hash'],'reviewed_at'=>$r['reviewed_at'],
+    $payload = ['binding'=>$r['binding'],'package_ref'=>$r['package_ref'],'facts_hash'=>$r['facts_hash'],'reviewed_at'=>$r['reviewed_at'],
         'unknown_modules'=>$r['unknown_modules'],'actor'=>['type'=>'milepost_user','id'=>(string)(int)$user['id'],'role'=>'admin'],
         'correlation_id'=>'mp-adopt-'.bin2hex(random_bytes(12)),'confirmation'=>$post['confirmation']];
+    if (array_key_exists('unknown_settings', $r)) $payload['unknown_settings'] = $r['unknown_settings'];
+    return $payload;
 }
 
 function mp_bd_provision_render(array $m,string $kind): void

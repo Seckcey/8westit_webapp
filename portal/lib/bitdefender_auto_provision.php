@@ -19,12 +19,19 @@ function mp_bd_auto_company_payload(array $client, array $admin, string $model):
         'protection_model' => $model, 'confirmation' => 'CREATE BITDEFENDER CLIENT'], $admin);
 }
 
-function mp_bd_auto_package_payload(array $client, array $admin): ?array
+function mp_bd_auto_package_name(string $clientName): string
+{
+    return trim($clientName . ' - Windows');
+}
+
+function mp_bd_auto_package_payload(array $client, array $admin, ?string $model = null): ?array
 {
     if (!mp_bd_customer_uuid_valid($client['suite_customer_id'] ?? null) || !is_string($client['name'] ?? null)) return null;
-    return mp_bd_provision_payload(['kind' => 'package', 'name' => $client['name'] . ' - Windows',
+    $modules = ['antimalware','advancedThreatControl','advancedAntiExploit','networkAttackDefense'];
+    if (in_array($model, ['mspSecure','mspSecurePlus','mspSecureExtra'], true)) $modules[] = 'edrSensor';
+    return mp_bd_provision_payload(['kind' => 'package', 'name' => mp_bd_auto_package_name($client['name']),
         'confirmation' => 'CREATE BITDEFENDER PACKAGE', 'description' => '',
-        'modules' => ['antimalware','advancedThreatControl','advancedAntiExploit','networkAttackDefense','edrSensor']], $admin);
+        'modules' => $modules], $admin);
 }
 
 function mp_bd_auto_reason_text(string $code): string
@@ -55,7 +62,7 @@ function mp_bd_auto_reason_text(string $code): string
 
 function mp_bd_auto_package_name_exists(array $packages, string $clientName): bool
 {
-    $wanted = mb_convert_case(trim($clientName . ' - Windows'), MB_CASE_LOWER_SIMPLE, 'UTF-8');
+    $wanted = mb_convert_case(mp_bd_auto_package_name($clientName), MB_CASE_LOWER_SIMPLE, 'UTF-8');
     foreach ($packages as $package) {
         if (is_string($package['name'] ?? null)
             && mb_convert_case(trim($package['name']), MB_CASE_LOWER_SIMPLE, 'UTF-8') === $wanted) {
@@ -185,12 +192,23 @@ function mp_bd_auto_enqueue(PDO $pdo, int $tenantId, int $clientId, string $kind
     }
 }
 
-/** Only these fields go to Protection. */
+/** Only closed queue labels and the last package template's fixed EDR reason go to Protection. */
 function mp_bd_auto_client_requests(PDO $pdo, int $clientId): array
 {
-    return tenant_query($pdo, 'SELECT r.kind, r.state, r.reason_code FROM bitdefender_provision_requests r
+    $submit = 'client=' . $clientId . ' kind=package state=submitted';
+    // Show the last submitted template independently of receipt checks, outages and admin holds.
+    // A subsequent submission without an EDR reason also supersedes any earlier notice.
+    return tenant_query($pdo, "SELECT r.kind, r.state, r.reason_code,
+        (SELECT CASE BINARY a.detail WHEN ? THEN 'edr_off_unknown_model' WHEN ? THEN 'edr_off_essentials' END
+           FROM audit_log a WHERE a.tenant_id = r.tenant_id AND r.kind = 'package' AND r.attempts > 0
+             AND a.action = 'bitdefender_auto_submit' AND a.detail LIKE ?
+             AND a.created_at BETWEEN r.created_at AND IF(r.state = 'submitted', UTC_TIMESTAMP(), r.updated_at)
+           ORDER BY a.id DESC LIMIT 1) AS template_reason
+        FROM bitdefender_provision_requests r
         JOIN clients c ON c.id = r.client_id AND c.tenant_id = r.tenant_id
-        WHERE r.tenant_id = ? AND c.id = ? ORDER BY r.kind', [tenant_require(), $clientId])->fetchAll(PDO::FETCH_ASSOC);
+        WHERE r.tenant_id = ? AND c.id = ? ORDER BY r.kind",
+        [$submit . ' reason=edr_off_unknown_model', $submit . ' reason=edr_off_essentials', $submit . '%',
+         tenant_require(), $clientId])->fetchAll(PDO::FETCH_ASSOC);
 }
 
 function mp_bd_auto_retry_form_valid(array $post, array $session): bool
@@ -202,20 +220,35 @@ function mp_bd_auto_retry_form_valid(array $post, array $session): bool
         && preg_match('/^[a-f0-9]{64}$/D', $session['csrf']) === 1 && hash_equals($session['csrf'], $post['csrf']);
 }
 
-function mp_bd_auto_retry(PDO $pdo, string $slug, array $raw, int $clientId, string $kind, int $adminId, bool $recordAudit = true): bool
+function mp_bd_auto_retry(PDO $pdo, string $slug, array $raw, int $clientId, string $kind, int $adminId,
+    bool $recordAudit = true, ?callable $transport = null, ?string &$outcome = null): bool
 {
-    if (!in_array($kind, ['company','package'], true) || !mp_bd_auto_scope($pdo, mp_bd_auto_config($raw), $slug)) return false;
-    // Preserve the operation reference, including unknown receipts. A human can authorize a new round after definitive rejections.
-    // Reset the display reason, retaining a receipt-check guard when retrying an unresolved unknown/receipt hold.
+    $outcome = null;
+    $config = mp_bd_auto_config($raw);
+    if (!in_array($kind, ['company','package'], true) || !mp_bd_auto_scope($pdo, $config, $slug)
+        || mp_bd_auto_admin($pdo, $adminId) === null) return false;
+    $row = tenant_query($pdo, "SELECT r.*, c.name, c.suite_customer_id FROM bitdefender_provision_requests r
+        JOIN clients c ON c.id = r.client_id AND c.tenant_id = r.tenant_id
+        WHERE r.tenant_id = ? AND r.client_id = ? AND r.kind = ? AND r.state = 'needs_admin'",
+        [tenant_require(), $clientId, $kind])->fetch(PDO::FETCH_ASSOC);
+    if (!$row) return false;
+    if ($kind === 'package' && $row['reason_code'] === 'outcome_unknown') {
+        $outcome = mp_bd_auto_check_unknown_package($pdo, $slug, $raw, $config, $row, $adminId, $transport);
+        if ($outcome !== 'checking_receipt') return $outcome === 'package_available';
+    }
+    // Keep the old ref until the worker verifies a definitive rejection and persists the new create intent.
+    $attempts = $row['reason_code'] === 'attempts_exhausted' ? 0 : (int)$row['attempts'];
+    $reason = in_array($row['reason_code'], ['outcome_unknown','receipt_unavailable'], true) ? 'checking_receipt' : '';
     $updated = tenant_query($pdo, "UPDATE bitdefender_provision_requests r
         JOIN clients c ON c.id = r.client_id AND c.tenant_id = r.tenant_id
         JOIN users u ON u.tenant_id = c.tenant_id AND u.id = ? AND u.role = 'admin' AND u.is_active = 1
-        SET r.requested_by = u.id,
-            r.attempts = IF(r.reason_code = 'attempts_exhausted', 0, r.attempts),
-            r.reason_code = IF(r.reason_code IN ('outcome_unknown','receipt_unavailable'), 'checking_receipt', ''),
+        SET r.requested_by = u.id, r.attempts = ?, r.reason_code = ?,
             r.state = 'queued', r.next_attempt_at = UTC_TIMESTAMP(), r.updated_at = UTC_TIMESTAMP()
-        WHERE r.tenant_id = ? AND r.client_id = ? AND r.kind = ? AND r.state = 'needs_admin'",
-        [$adminId, tenant_require(), $clientId, $kind])->rowCount() === 1;
+        WHERE r.tenant_id = ? AND r.id = ? AND r.state = 'needs_admin' AND r.reason_code = ?
+          AND r.operation_ref <=> ? AND r.attempts = ? AND c.suite_customer_id <=> ? AND BINARY c.name = ?",
+        [$adminId, $attempts, $reason, tenant_require(), $row['id'], $row['reason_code'], $row['operation_ref'],
+         $row['attempts'], $row['suite_customer_id'], $row['name']])->rowCount() === 1;
+    $outcome = $updated ? 'queued' : null;
     if ($updated && $recordAudit && function_exists('mp_audit_write')) {
         mp_audit_write($pdo, tenant_require(), $adminId, null, 'bitdefender_auto_retry',
             'client=' . $clientId . ' kind=' . $kind . ' state=queued');
@@ -281,10 +314,14 @@ function mp_bd_auto_admin_transport(PDO $pdo, int $id, ?callable $transport, ?fl
     return static function ($url, $headers, $timeout, $maxBytes, $method, $body) use ($pdo, $id, $send, $deadline, $row, $now): array {
         if (mp_bd_auto_admin($pdo, $id) === null) return ['status' => 0, 'body' => '', 'error' => 'admin_required'];
         if ($row !== null) {
+            $held = $row['state'] === 'needs_admin';
+            $claim = $held
+                ? "r.state = 'needs_admin' AND r.kind = 'package' AND r.reason_code = 'outcome_unknown' AND r.operation_ref <=> ?"
+                : "r.state IN ('queued','submitted') AND r.requested_by = ?";
             $owned = tenant_query($pdo, "SELECT 1 FROM bitdefender_provision_requests r
                 JOIN clients c ON c.id = r.client_id AND c.tenant_id = r.tenant_id
-                WHERE r.tenant_id = ? AND r.id = ? AND r.requested_by = ? AND r.state IN ('queued','submitted')
-                  AND c.suite_customer_id = ? AND BINARY c.name = ?", [tenant_require(), $row['id'], $id, $row['suite_customer_id'], $row['name']]);
+                WHERE r.tenant_id = ? AND r.id = ? AND $claim AND c.suite_customer_id = ? AND BINARY c.name = ?",
+                [tenant_require(), $row['id'], $held ? $row['operation_ref'] : $id, $row['suite_customer_id'], $row['name']]);
             if (!$owned->fetchColumn()) return ['status' => 0, 'body' => '', 'error' => 'client_changed'];
         }
         if ($deadline !== null && $method === 'GET' && $now() >= $deadline) {
@@ -303,7 +340,7 @@ function mp_bd_auto_receipt(string $slug, array $row, array $config, ?callable $
     if (!$result['ok']) return $result;
     $operations = $result['data']['operations'] ?? null;
     if (!is_array($operations) || !array_is_list($operations) || count($operations) > 100) return ['ok' => false, 'error' => 'receipt_unavailable'];
-    $name = mb_convert_case(trim($row['name'] . ' - Windows'), MB_CASE_LOWER_SIMPLE, 'UTF-8');
+    $name = mb_convert_case(mp_bd_auto_package_name($row['name']), MB_CASE_LOWER_SIMPLE, 'UTF-8');
     $found = null;
     $otherPackage = false;
     foreach ($operations as $raw) {
@@ -328,12 +365,61 @@ function mp_bd_auto_receipt(string $slug, array $row, array $config, ?callable $
     return ['ok' => true, 'data' => ['operation' => $found]];
 }
 
+/** Only availability can be established here. The gateway's unknown operation remains its own receipt. */
+function mp_bd_auto_check_unknown_package(PDO $pdo, string $slug, array $raw, array $config, array $row, int $adminId,
+    ?callable $transport, ?float $deadline = null, ?callable $clock = null): string
+{
+    if (mp_bd_auto_client_issue($row, 'package') !== null) return 'outcome_unknown';
+    $read = mp_bd_auto_admin_transport($pdo, $adminId, $transport, $deadline, $row, $clock);
+    $history = mp_bd_auto_receipt($slug, $row, $config, $read);
+    $op = $history['data']['operation'] ?? null;
+    $wanted = mp_bd_auto_package_name($row['name']);
+    if (($op['name'] ?? null) !== $wanted) return 'outcome_unknown';
+    // Manual recovery may already have linked the receipt. Retry may resume its normal verification.
+    if (in_array($op['state'], ['created','succeeded'], true)) return 'checking_receipt';
+    if ($op['state'] !== 'unknown') return 'outcome_unknown';
+
+    $customer = $row['suite_customer_id'];
+    $packages = bd_customer_read($slug, $customer, 'packages', $raw, $read);
+    if (!$packages['ok']) return 'outcome_unknown';
+    $matches = array_filter($packages['data'], static fn(array $package): bool => $package['name'] === $wanted);
+    if (count($matches) !== 1) return 'outcome_unknown';
+    $companies = mp_bd_customer_read($slug, $raw, $read);
+    $binding = $companies['data']['bindings'][$customer] ?? null;
+    if (!$companies['ok'] || $binding === null || $binding['company_ref'] !== $packages['binding']['company_ref']
+        || $binding['mapping_revision'] !== $packages['binding']['mapping_revision']) return 'outcome_unknown';
+
+    $ownTx = !$pdo->inTransaction();
+    if ($ownTx) $pdo->beginTransaction();
+    try {
+        $closed = tenant_query($pdo, "UPDATE bitdefender_provision_requests r
+            JOIN clients c ON c.id = r.client_id AND c.tenant_id = r.tenant_id
+            JOIN users u ON u.tenant_id = c.tenant_id AND u.id = ? AND u.role = 'admin' AND u.is_active = 1
+            SET r.state = 'done', r.reason_code = 'package_available', r.next_attempt_at = NULL,
+                r.requested_by = u.id, r.operation_ref = ?, r.updated_at = UTC_TIMESTAMP()
+            WHERE r.tenant_id = ? AND r.id = ? AND c.suite_customer_id = ? AND BINARY c.name = ?
+              AND r.kind = 'package' AND r.state = 'needs_admin' AND r.reason_code = 'outcome_unknown'
+              AND r.operation_ref <=> ? AND r.requested_by <=> ?",
+            [$adminId, $op['operation_ref'], tenant_require(), $row['id'], $customer, $row['name'],
+             $row['operation_ref'], $row['requested_by']])->rowCount() === 1;
+        if ($closed && function_exists('mp_audit_write')) {
+            mp_audit_write($pdo, tenant_require(), $adminId, null, 'bitdefender_auto_result',
+                'client=' . (int)$row['client_id'] . ' kind=package state=done reason=package_available');
+        }
+        if ($ownTx) $pdo->commit();
+        return $closed ? 'package_available' : 'outcome_unknown';
+    } catch (Throwable $e) {
+        if ($ownTx && $pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
+    }
+}
+
 function mp_bd_auto_client_issue(array $client, string $kind): ?string
 {
     if (!mp_bd_customer_uuid_valid($client['suite_customer_id'] ?? null)) return 'missing_customer_id';
     $name = trim($client['name']);
     if ($kind === 'company' && mb_strlen($name, 'UTF-8') > 64) return 'company_name_too_long';
-    $payloadName = $kind === 'package' ? trim($client['name'] . ' - Windows') : $name;
+    $payloadName = $kind === 'package' ? mp_bd_auto_package_name($client['name']) : $name;
     if ($name === '' || preg_match('/\p{Cc}/u', $payloadName) !== 0 || strlen($payloadName) > 255) return 'name_invalid';
     return null;
 }
@@ -368,7 +454,8 @@ function mp_bd_auto_conflict(string $slug, array $row, array $raw, callable $tra
 }
 
 /** Confirm a succeeded company receipt against the verified company bindings before marking done. */
-function mp_bd_auto_finish_receipt(string $slug, array $row, array $result, array $raw, callable $transport): array
+function mp_bd_auto_finish_receipt(string $slug, array $row, array $result, array $raw, callable $transport,
+    ?array $companyPost = null): array
 {
     $catalogue = null;
     if ($row['kind'] === 'company' && ($result['ok'] ?? false) === true) {
@@ -385,7 +472,13 @@ function mp_bd_auto_finish_receipt(string $slug, array $row, array $result, arra
             }
         }
     }
-    return mp_bd_auto_next($row, $result, $catalogue, time());
+    $decision = mp_bd_auto_next($row, $result, $catalogue, time());
+    if ($companyPost !== null && $decision['state'] === 'done' && isset($op['object_ref'])
+        && $op['operation_ref'] !== $companyPost['previous_ref'] && strtotime($op['created_at']) >= $companyPost['sent_at']
+        && $op['object_ref'] === ($catalogue['bindings'][$row['suite_customer_id']]['company_ref'] ?? null)) {
+        $decision['created_company'] = ['company_ref' => $op['object_ref'], 'protection_model' => $companyPost['protection_model']];
+    }
+    return $decision;
 }
 
 /** One due subject, with the tenant lock held. Persist intent before sending so a crash resumes from the Gateway ledger. */
@@ -398,7 +491,8 @@ function mp_bd_auto_process(
     callable $transport,
     ?float $deadline = null,
     ?callable $clock = null,
-    ?callable $postTransport = null
+    ?callable $postTransport = null,
+    ?array $createdCompany = null
 ): array {
     $now = $clock ?? static fn(): float => microtime(true);
     $outOfBudget = static fn(): bool => $deadline !== null && $now() >= $deadline;
@@ -470,6 +564,7 @@ function mp_bd_auto_process(
     }
 
     if ($outOfBudget()) return ['budget_exceeded' => true];
+    $templateReason = null;
     if ($row['kind'] === 'package') {
         $packages = bd_customer_read($slug, $customer, 'packages', $raw, $transport);
         if (!$packages['ok']) {
@@ -478,7 +573,12 @@ function mp_bd_auto_process(
                 ? ['ok' => false, 'error' => 'not_bound'] : $packages);
         }
         if ($packages['data'] !== []) return ['state' => 'done', 'reason_code' => 'package_available', 'next_attempt_at' => null];
-        $payload = mp_bd_auto_package_payload($row, $admin);
+        $model = ($createdCompany['company_ref'] ?? null) === $packages['binding']['company_ref']
+            ? $createdCompany['protection_model'] : null;
+        $payload = mp_bd_auto_package_payload($row, $admin, $model);
+        if (($payload['modules']['edrSensor'] ?? null) === false) {
+            $templateReason = $model === 'mspSecureEssentials' ? 'edr_off_essentials' : 'edr_off_unknown_model';
+        }
         $route = 'customer_package_create';
     } else {
         $catalogue = mp_bd_customer_read($slug, $raw, $transport);
@@ -509,14 +609,19 @@ function mp_bd_auto_process(
     if ($intent->rowCount() !== 1) return $next(['ok' => false, 'error' => 'client_changed']);
     if (function_exists('mp_audit_write')) {
         mp_audit_write($pdo, tenant_require(), (int)$admin['id'], null, 'bitdefender_auto_submit',
-            'client=' . (int)$row['client_id'] . ' kind=' . $row['kind'] . ' state=submitted');
+            'client=' . (int)$row['client_id'] . ' kind=' . $row['kind'] . ' state=submitted'
+                . ($templateReason === null ? '' : ' reason=' . $templateReason));
     }
+    // Replaying a persisted intent can return a receipt for a different configured product.
+    $companyPost = $route === 'customer_create' && !$sameAttempt
+        ? ['protection_model' => $payload['protection_model'], 'sent_at' => time(), 'previous_ref' => $op['operation_ref'] ?? null]
+        : null;
     $result = mp_security_gateway_request($slug, $route, $config, $afterWrite, null, null, $customer, $payload);
     if (($result['error'] ?? '') === 'conflict') return mp_bd_auto_conflict($slug, $row, $raw, $afterWrite);
     if (($result['ok'] ?? false) && ($result['data']['operation']['name'] ?? null) !== $payload['name']) {
         $result = ['ok' => false, 'error' => 'receipt_unavailable'];
     }
-    return mp_bd_auto_finish_receipt($slug, $row, $result, $raw, $afterWrite);
+    return mp_bd_auto_finish_receipt($slug, $row, $result, $raw, $afterWrite, $companyPost);
 }
 
 function mp_bd_auto_run_tenant(PDO $pdo, string $slug, array $raw, int $budgetSeconds = 40, ?callable $transport = null, ?callable $clock = null): array
@@ -533,6 +638,7 @@ function mp_bd_auto_run_tenant(PDO $pdo, string $slug, array $raw, int $budgetSe
     if ((int)$lock->fetchColumn() !== 1) return $counts;
     try {
         $deadline = $now() + $budgetSeconds;
+        $createdCompanies = [];
         while ($now() < $deadline) {
             $row = tenant_query($pdo, "SELECT r.*, c.name, c.suite_customer_id FROM bitdefender_provision_requests r
                 JOIN clients c ON c.id = r.client_id AND c.tenant_id = r.tenant_id
@@ -541,7 +647,8 @@ function mp_bd_auto_run_tenant(PDO $pdo, string $slug, array $raw, int $budgetSe
             if (!$row) break;
             $checked = mp_bd_auto_admin_transport($pdo, (int)$row['requested_by'], $transport, $deadline, $row, $now);
             $postChecked = mp_bd_auto_admin_transport($pdo, (int)$row['requested_by'], $transport, null, $row, $now);
-            $decision = mp_bd_auto_process($pdo, $slug, $row, $raw, $config, $checked, $deadline, $now, $postChecked);
+            $decision = mp_bd_auto_process($pdo, $slug, $row, $raw, $config, $checked, $deadline, $now, $postChecked,
+                $createdCompanies[$row['suite_customer_id']] ?? null);
             if (($decision['budget_exceeded'] ?? false) === true) break;
             // Commit the company result, terminal audit and package enqueue together. A stopped worker cannot lose the second step.
             $pdo->beginTransaction();
@@ -570,6 +677,7 @@ function mp_bd_auto_run_tenant(PDO $pdo, string $slug, array $raw, int $budgetSe
                         mp_audit_write($pdo, $tenantId, $actorId, null, 'bitdefender_auto_result', $detail);
                     }
                     if ($decision['state'] === 'done' && $row['kind'] === 'company') {
+                        if (isset($decision['created_company'])) $createdCompanies[$row['suite_customer_id']] = $decision['created_company'];
                         $admin = mp_bd_auto_admin($pdo, (int)$row['requested_by']);
                         mp_bd_auto_insert($pdo, (int)$row['client_id'], 'package', $admin === null ? null : (int)$admin['id'],
                             $admin === null ? 'needs_admin' : 'queued', $admin === null ? 'admin_required' : '');
@@ -582,6 +690,23 @@ function mp_bd_auto_run_tenant(PDO $pdo, string $slug, array $raw, int $budgetSe
             }
             ++$counts['processed'];
             ++$counts[$decision['state']];
+        }
+        if ($now() < $deadline) {
+            $held = tenant_query($pdo, "SELECT r.*, c.name, c.suite_customer_id FROM bitdefender_provision_requests r
+                JOIN clients c ON c.id = r.client_id AND c.tenant_id = r.tenant_id
+                JOIN users u ON u.tenant_id = r.tenant_id AND u.id = r.requested_by AND u.role = 'admin' AND u.is_active = 1
+                WHERE r.tenant_id = ? AND r.kind = 'package' AND r.state = 'needs_admin' AND r.reason_code = 'outcome_unknown'",
+                [$tenantId])->fetchAll(PDO::FETCH_ASSOC);
+            // Check each hold at most once per pass. Slow unresolved reads should not always go first.
+            shuffle($held);
+            foreach ($held as $row) {
+                if ($now() >= $deadline) break;
+                if (mp_bd_auto_check_unknown_package($pdo, $slug, $raw, $config, $row, (int)$row['requested_by'],
+                    $transport, $deadline, $now) === 'package_available') {
+                    ++$counts['processed'];
+                    ++$counts['done'];
+                }
+            }
         }
     } finally {
         $release = $pdo->prepare('SELECT RELEASE_LOCK(?)');
@@ -687,9 +812,10 @@ function mp_bd_auto_apply(PDO $pdo, string $slug, array $raw, int $adminId, ?cal
             }
         }
         if (str_starts_with($action, 'create_')) {
+            $retryOutcome = null;
             $queued = mp_bd_auto_insert($pdo, $item['id'], $item['kind'], $adminId, 'queued', '')
-                || mp_bd_auto_retry($pdo, $slug, $raw, $item['id'], $item['kind'], $adminId, false);
-            if ($queued && function_exists('mp_audit_write')) {
+                || mp_bd_auto_retry($pdo, $slug, $raw, $item['id'], $item['kind'], $adminId, false, $transport, $retryOutcome);
+            if ($queued && ($retryOutcome ?? 'queued') === 'queued' && function_exists('mp_audit_write')) {
                 mp_audit_write($pdo, tenant_require(), $adminId, null, 'bitdefender_auto_backfill',
                     'client=' . $item['id'] . ' kind=' . $item['kind'] . ' state=queued');
             }

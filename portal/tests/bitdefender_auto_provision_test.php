@@ -52,10 +52,16 @@ auto_check($company['name'] === 'Harbor' && $company['actor'] === ['type' => 'mi
 $manual = mp_bd_provision_payload(['kind' => 'package', 'name' => 'Harbor - Windows', 'description' => '',
     'confirmation' => 'CREATE BITDEFENDER PACKAGE', 'modules' => [
         'antimalware', 'advancedThreatControl', 'advancedAntiExploit', 'networkAttackDefense', 'edrSensor']], $admin);
-$auto = mp_bd_auto_package_payload($client, $admin);
-auto_check($auto !== null && $manual !== null && $auto['correlation_id'] !== $manual['correlation_id'], 'each request has its own correlation');
-unset($manual['correlation_id'], $auto['correlation_id']);
-auto_check($auto === $manual && !$auto['remove_competitors'] && !$auto['scan_before_install'], 'same eight module flags and settings as the form');
+foreach ([['mspSecureEssentials', false], ['mspSecure', true], ['mspSecurePlus', true], ['mspSecureExtra', true],
+          [null, false], ['unrecognized', false]] as [$model, $edr]) {
+    $auto = mp_bd_auto_package_payload($client, $admin, $model);
+    auto_check($auto !== null && $manual !== null && $auto['correlation_id'] !== $manual['correlation_id'], 'each request has its own correlation');
+    $expected = $manual;
+    $expected['modules']['edrSensor'] = $edr;
+    unset($expected['correlation_id'], $auto['correlation_id']);
+    auto_check($auto === $expected && !$auto['remove_competitors'] && !$auto['scan_before_install'],
+        'same eight module flags and settings as the form, with EDR selected by model: ' . ($model ?? 'unknown'));
+}
 $legacyName = '  Harbor  ';
 auto_check(mp_bd_auto_package_payload(['name' => $legacyName] + $client, $admin)['name'] === trim($legacyName . ' - Windows'),
     'a legacy display name produces the same subject as submitting the prefilled form');
@@ -179,6 +185,24 @@ foreach ([true, false] as $canRetry) {
     ob_start(); mp_bd_auto_render_queue($rows, 7, $canRetry); $html = ob_get_clean();
     auto_check(str_contains($html, 'Protection') && str_contains($html, 'Retry now') === $canRetry, 'queue status and admin-only retry');
     auto_check(!str_contains($html, 'op_') && !str_contains($html, 'private.invalid'), 'renderer emits only fixed reasons');
+}
+$unknownNotice = 'The package request leaves EDR off because the company protection model is unknown.';
+$essentialsNotice = 'The package request leaves EDR off for Secure Essentials.';
+foreach ([
+    ['done', 'verified', 'edr_off_unknown_model', 'Ready. Bitdefender confirmed setup.', $unknownNotice],
+    ['done', 'verified', 'edr_off_essentials', 'Ready. Bitdefender confirmed setup.', $essentialsNotice],
+    ['submitted', 'checking_receipt', 'edr_off_unknown_model', 'Checking result. Checking the existing creation request.', $unknownNotice],
+    ['needs_admin', 'receipt_unavailable', 'edr_off_unknown_model', 'Needs an administrator. The creation receipt could not be verified.', $unknownNotice],
+    ['submitted', 'checking_receipt', 'PRIVATE-PROVIDER-TEXT', 'Checking result. Checking the existing creation request.', null],
+] as [$state, $reason, $templateReason, $status, $notice]) {
+    ob_start();
+    mp_bd_auto_render_queue([['kind' => 'package', 'state' => $state, 'reason_code' => $reason, 'template_reason' => $templateReason]], 7, true);
+    $html = ob_get_clean();
+    auto_check(str_contains($html, $status) && str_contains($html, 'Ready.') === ($state === 'done')
+        && str_contains($html, 'Retry now') === ($state === 'needs_admin'), 'Protection preserves the receipt status and available action');
+    auto_check(str_contains($html, $unknownNotice) === ($notice === $unknownNotice)
+        && str_contains($html, $essentialsNotice) === ($notice === $essentialsNotice)
+        && !str_contains($html, 'PRIVATE-PROVIDER-TEXT'), 'Protection shows only the fixed explanation for the selected template');
 }
 ob_start(); mp_bd_auto_render_queue([], 7, true, false); $emptyHtml = ob_get_clean();
 auto_check($emptyHtml === '', 'empty queue with discovery off renders nothing');

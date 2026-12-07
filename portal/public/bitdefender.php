@@ -82,14 +82,19 @@ $autoVisible = $client !== null && $autoConfig !== null && $slug !== null && mp_
 $autoRequests = [];
 if ($retryProvision) {
     $setup = ($_POST['action'] ?? '') === 'setup_provision';
+    $outcome = null;
     $ok = $autoVisible && ($setup
         ? mp_bd_auto_setup(db(), $slug, $rawConfig, $clientId, $_POST['kind'], (int)$user['id'])
-        : mp_bd_auto_retry(db(), $slug, $rawConfig, $clientId, $_POST['kind'], (int)$user['id']));
-    if (!$ok) {
+        : mp_bd_auto_retry(db(), $slug, $rawConfig, $clientId, $_POST['kind'], (int)$user['id'], true, null, $outcome));
+    if (!$ok && $outcome !== 'outcome_unknown') {
         http_response_code(403); exit('This setup request is unavailable for retry.');
     }
     $_SESSION['bd_provision_notice'] = ['tenant_id' => $tenantId, 'client_id' => $clientId,
-        'message' => $setup ? 'Bitdefender setup is queued.' : 'Bitdefender setup is queued for another check.'];
+        'message' => match ($outcome) {
+            'package_available' => 'The client catalogue contains one package with the requested name. Package setup is complete.',
+            'outcome_unknown' => 'The package could not be confirmed. The creation request still needs review.',
+            default => $setup ? 'Bitdefender setup is queued.' : 'Bitdefender setup is queued for another check.',
+        }];
     header('Location: ' . mp_bd_workspace_url('computers', $clientId), true, 303); exit;
 }
 if ($autoVisible && $method === 'GET') {
