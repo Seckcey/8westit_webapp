@@ -76,7 +76,8 @@ foreach (['job_id','job_completed_at'] as $field) {
 foreach (['old_receiver','refusal','version_conflict'] as $example) {
     $http=$contract[$example];
     $GLOBALS['wf_http']=[$http['status'],json_encode($http['body'])];
-    wf_check(westy_workflow_send(json_encode($sr))===['ok'=>false,'error'=>'close_self_recovered_refused'],$example.' queues the cleared handoff');
+    $expected=$example==='version_conflict'?'close_self_recovered_stale':'close_self_recovered_refused';
+    wf_check(westy_workflow_send(json_encode($sr))===['ok'=>false,'error'=>$expected],'self-recovery response for '.$example);
     wf_check(westy_workflow_send(json_encode(array_replace($sr,['action'=>'resolve'])))===['ok'=>false,'error'=>'handoff_http_'.$http['status']],
         'unchanged resolve response '.$example);
 }
@@ -87,6 +88,7 @@ foreach ([0,401,403,408,429,500] as $http) {
         'existing resolve transport unchanged for HTTP '.$http);
 }
 foreach ([[400,''],[404,'<html>Not found</html>'],[409,'{"ok":false,"error":"version_conflict","extra":1}'],
+    [409,'{"ok":true,"ok":false,"error":"version_conflict"}'],[422,'{"ok":false,"error":"version_conflict"}'],
     [422,'{"ok":true,"ok":false,"error":"invalid_action"}'],[499,str_repeat('x',32769)]] as [$code,$body]) {
     $GLOBALS['wf_http']=[$code,$body];
     wf_check(westy_workflow_send(json_encode($sr))===['ok'=>false,'error'=>'close_self_recovered_refused'],'HTTP '.$code.' hands off regardless of body');

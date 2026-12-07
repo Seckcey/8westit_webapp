@@ -395,10 +395,13 @@ function westy_workflow_send(string $body): array
     $v2=($request['schema_version']??null)>=2;
     $closeValidationError=($request['action']??'')==='close_no_action' && $code===422;
     if (($request['action']??null)==='close_self_recovered') {
+        $receipt=in_array($code,[200,409],true) && is_string($response) ? westy_continuation_json($response) : null;
+        if ($code===409 && is_array($receipt) && count($receipt)===2
+            && ($receipt['ok']??null)===false && ($receipt['error']??null)==='version_conflict')
+            return ['ok'=>false,'error'=>'close_self_recovered_stale'];
         if ($code>=400 && $code<500 && !in_array($code,[401,403,408,429],true))
             return ['ok'=>false,'error'=>'close_self_recovered_refused'];
-        $receipt=$code===200 && is_string($response) && strlen($response)<=32768 ? westy_continuation_json($response) : null;
-        return is_array($receipt) && westy_workflow_receipt_valid($request,$receipt)
+        return $code===200 && is_array($receipt) && westy_workflow_receipt_valid($request,$receipt)
             ? $receipt : ['ok'=>false,'error'=>'handoff_http_'.$code];
     }
     $data = is_string($response) && strlen($response) <= 32768
@@ -460,12 +463,13 @@ function westy_workflow_delivery_binding(PDO $pdo,array $w):bool
 }
 
 /** Serial delivery under the active-tenant lifecycle lock; errors are fixed codes, not remote bodies. */
-function westy_workflow_deliver(PDO $pdo, int $sid, ?callable $sender = null): ?array
+function westy_workflow_deliver(PDO $pdo, int $sid, ?callable $sender = null, ?bool &$discardedUnsentClose=null): ?array
 {
+    $discardedUnsentClose=false;
     if (!westy_workflow_available($pdo)) return null;
     $sender ??= 'westy_workflow_send';
     $tid = tenant_require();
-    return mp_active_tenant_write($pdo, $tid, static function (PDO $pdo) use ($tid, $sid, $sender): ?array {
+    return mp_active_tenant_write($pdo, $tid, static function (PDO $pdo) use ($tid, $sid, $sender, &$discardedUnsentClose): ?array {
         $suffix = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
         $s = tenant_prepare($pdo, 'SELECT * FROM westy_alert_workflows WHERE tenant_id=? AND session_id=?' . $suffix);
         $s->execute([$tid, $sid]);
@@ -480,13 +484,19 @@ function westy_workflow_deliver(PDO $pdo, int $sid, ?callable $sender = null): ?
         if (in_array($request['action'],['resolve','close_self_recovered'],true)) {
             require_once __DIR__.'/westy_self_recovery.php';
             if (!westy_self_recovery_can_send($pdo,$w,$request['action'])) {
-                tenant_query($pdo,'UPDATE westy_alert_workflows SET pending_payload=NULL WHERE tenant_id=? AND id=? AND pending_payload=?',
+                $cleared=tenant_query($pdo,'UPDATE westy_alert_workflows SET pending_payload=NULL WHERE tenant_id=? AND id=? AND pending_payload=?',
                     [$tid,$w['id'],$w['pending_payload']]);
+                if ($cleared->rowCount()!==1) throw new RuntimeException('Self-recovery outbox changed');
                 // A lost reply may have closed the ticket already. Read its actual state first.
-                $retry=(int)$w['attempts']>0;
-                if (!westy_workflow_enqueue($pdo,$w,$retry?'status':'escalate',
-                    $retry?'Check current ticket ownership before continuing the workflow.':WESTY_SELF_RECOVERY_REVIEW_SUMMARY))
-                    throw new RuntimeException('Self-recovery outbox changed');
+                if ((int)$w['attempts']>0) {
+                    if (!westy_workflow_enqueue($pdo,$w,'status','Check current ticket ownership before continuing the workflow.'))
+                        throw new RuntimeException('Self-recovery outbox changed');
+                } elseif ($request['action']==='resolve' || westy_self_recovery_was_released($pdo,$w)) {
+                    if (westy_self_recovery_review($pdo,$w)!=='handoff') throw new RuntimeException('Self-recovery handoff changed');
+                } else {
+                    // Nothing was sent. Reconcile the ordinary session while its repair evidence is still fresh.
+                    $discardedUnsentClose=true;
+                }
                 return westy_workflow_for_session($pdo,$sid);
             }
         }
@@ -768,8 +778,9 @@ function westy_workflow_reconcile(PDO $pdo, array $session,?callable $sender=nul
         if(mp_hw_workflow_outcome($pdo,$w['id'])){mp_hw_tick($pdo);mp_hw_refresh_workflow($pdo,$w['id']);return westy_workflow_for_session($pdo,$sid);}
     }
     if ($w['pending_payload'] !== null) {
-        $selfRecoveryHandled=(json_decode($w['pending_payload'],true)['action']??null)==='close_self_recovered';
-        $w=westy_workflow_deliver($pdo,$sid,$sender);
+        $pendingClose=(json_decode($w['pending_payload'],true)['action']??null)==='close_self_recovered';
+        $w=westy_workflow_deliver($pdo,$sid,$sender,$discardedUnsentClose);
+        $selfRecoveryHandled=$pendingClose && !$discardedUnsentClose;
         if ($selfRecoveryHandled) return $w;
     }
     if (!$w || $w['pending_payload'] !== null || $w['remote_state'] !== 'working') return $w;
@@ -803,7 +814,10 @@ function westy_workflow_reconcile(PDO $pdo, array $session,?callable $sender=nul
         if ($step===null && $released) $step=westy_self_recovery_review($pdo,$w);
         if ($step!==null) {
             $selfRecoveryHandled=true;
-            return $step==='wait'?$w:westy_workflow_deliver($pdo,$sid,$sender);
+            if ($step==='wait') return $w;
+            $w=westy_workflow_deliver($pdo,$sid,$sender,$discardedUnsentClose);
+            if (!$discardedUnsentClose) return $w;
+            $selfRecoveryHandled=false;
         }
     }
     if ($state === 'done') {
