@@ -492,6 +492,11 @@ function runbook_cron_preview(string $root): void
     lesson_fixture($p,true);
     runbook_seed_lesson($p,1,1,'svc_running:Spooler',2,['Check state.'],101);
     runbook_seed_lesson($p,1,3,'svc_running:Spooler',1,['Check state.'],201);
+    tenant_scope(1,static function () use ($p): void {
+        $case = s5_case($p,303);
+        lesson_sql($p,"UPDATE alerts SET rule_key='script_signal' WHERE id=?",[$case['alert_id']]);
+        lesson_sql($p,"UPDATE westy_alert_workflows SET remote_state='needs_human',log_sealed_at=CURRENT_TIMESTAMP WHERE id=?",[$case['id']]);
+    });
     tenant_scope(1,static fn() => westy_runbooks_draft($p,1));
     $p = null;
     mkdir($root.'/cron',0700);
@@ -513,7 +518,8 @@ function runbook_cron_preview(string $root): void
         $rows=array_map(static fn($line)=>json_decode($line,true,16,JSON_THROW_ON_ERROR),explode("\n",trim($out)));
         s5_check($exit===0 && $err==='' && array_column($rows,'tenant_id')===[1,2]
             && $rows[0]['dry_run']===true && $rows[0]['runbook_groups_to_check']===1 && $rows[0]['drafts_awaiting_review']===1
-            && $rows[0]['recipe_request_groups']===0 && $rows[1]['runbook_groups_to_check']===0,
+            && $rows[0]['recipe_request_groups']===0 && $rows[1]['runbook_groups_to_check']===0
+            && $rows[0]['diagnose_only_closed_candidates']===1 && $rows[1]['diagnose_only_closed_candidates']===0,
             'actual cron dry run reports both tenants on a read-only database without reaching the model');
     } finally {
         unlink($cron); unlink($lock); rmdir($root.'/cron'); unlink($file);

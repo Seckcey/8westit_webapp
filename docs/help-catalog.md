@@ -31,3 +31,26 @@ before replacing the whole catalog in one operation. A download also checks the 
 against the tagged commit on catalog `main`. When upgrading, update the source commit,
 version, manifest hashes and expected article counts in `portal/tests/help_catalog_test.php`,
 then run `php portal/tests/help_catalog_test.php` with the PHP mbstring extension enabled.
+
+## Alert guides
+
+`portal/lib/westy_alert_guides.php` binds alert families to approved Milepost technician guides and the reviewed fixes each guide names. The diagnostic planner receives up to two whole entries in its last untrusted field, `help_guides`. A turn that includes a guide records the article IDs and catalog version under `assistant_diag_guides`. Standalone sessions and catalog 0.4.4 have no matching guides.
+
+| Alert | Staff article ID |
+| --- | --- |
+| Disk space | `mp-alert-disk-space` |
+| Memory or CPU | `mp-alert-memory-cpu` |
+| Stopped service or process | `mp-alert-service-stopped` |
+| Printing | `mp-alert-printing` |
+| Restart pending | `mp-alert-restart-pending` |
+| Event log | `mp-alert-event-log` |
+| Antivirus and protection | `mp-alert-antivirus` |
+| Windows or agent update | `mp-alert-windows-update` |
+| Offline computer | `mp-alert-offline` |
+| Linux | `mp-alert-linux` |
+
+The help-catalog repository owns the articles and their approval. Use the listed ID for both `id` and `anchor`, set `app` to `milepost`, `audience` to `["technician","msp_admin"]` and `legacy_guide` to `false`. Use ordinary search keywords and actual UI labels. In up to 1,100 bytes of plain text, the blocks should explain the alert, Westy's read-only checks, the reviewed fixes and when a technician takes over. Name fixes by their bound labels. For families with no fix, describe the diagnosis and handoff. Keep commands, script keys, identifying details and timing promises out of the article. Use the catalog's normal approval and verification fields.
+
+`php portal/tests/help_drift_test.php` checks every bound key and label against the recipe registry. It also checks that a published article mentions every listed fix by label and that any script key in its text belongs to its binding. Missing articles are reported as pending. New recipes without a guide produce a notice.
+
+When the approved release arrives, sync both indexes, refresh the release pins and counts in `help_catalog_test.php`, and set `WESTY_ALERT_GUIDES_REQUIRE_ARTICLES` to `true` in the same sync PR. The drift check then requires every bound article.

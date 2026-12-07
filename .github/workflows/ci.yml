@@ -110,6 +110,7 @@ jobs:
           php portal/tests/help_westy_test.php
           php portal/tests/westy_help_health_test.php
           php portal/tests/help_drift_test.php
+          php portal/tests/westy_alert_guides_test.php
           php portal/tests/immutable_delivery_test.php
           php portal/tests/direct_msi_delivery_test.php
           php portal/tests/installer_funnel_test.php
@@ -248,6 +249,7 @@ jobs:
           php portal/tests/repair_update_service_test.php
           php portal/tests/westy_eventlog_verdict_test.php
           php portal/tests/westy_helper_no_action_test.php
+          php portal/tests/westy_lesson_sources_test.php
           pwsh -NoProfile -File portal/tests/repair_memory_helper_test.ps1 -EmitPrestate | php portal/tests/self_heal_device_wide_test.php --parse-prestates
           pwsh -NoProfile -File portal/tests/repair_cpu_helper_test.ps1 -EmitPrestate | php portal/tests/self_heal_device_wide_test.php --parse-prestates cpu
           php portal/tests/repair_rollback_test.php
@@ -259,6 +261,7 @@ jobs:
           php portal/tests/ai_supervisor_test.php
           php portal/tests/ai_supervisor_mysql_test.php --sqlite
           php portal/tests/westy_lessons_mysql_test.php --sqlite
+          php portal/tests/westy_lesson_sources_mysql_test.php --sqlite
           php portal/tests/westy_runbooks_test.php
           php portal/tests/westy_runbook_queue_test.php
           php portal/tests/ai_staff_settings_test.php
@@ -534,6 +537,7 @@ jobs:
           php portal/tests/ai_assistant_notice_mysql_test.php
           php portal/tests/ai_assistant_routing_mysql_test.php
           php portal/tests/westy_lessons_mysql_test.php
+          php portal/tests/westy_lesson_sources_mysql_test.php
           php portal/tests/westy_case_log_reset_mysql_test.php
           php portal/tests/westy_case_log_failure_mysql_test.php
           php portal/tests/endpoint_terminal_migration_mysql_test.php
