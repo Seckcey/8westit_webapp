@@ -38,6 +38,34 @@ test('the hermetic health-gate suite passes', (t) => {
   assert.match(stdout, /PHASE 3\.2 HEALTH-GATE TESTS PASSED/, stdout);
 });
 
+test('weekly runs finish after one computer fails and halt at the failure threshold', (t) => {
+  let stdout;
+  try {
+    stdout = execFileSync('php', ['portal/tests/patch_small_fleet_halt_test.php'], { cwd: REPO_ROOT, encoding: 'utf8' });
+  } catch (e) {
+    if (e.code === 'ENOENT' && !IN_CI) return t.skip('php CLI not available locally');
+    assert.fail(`Small-fleet rollout test failed: ${e.message}\n${e.stdout || ''}${e.stderr || ''}`);
+  }
+  assert.match(stdout, /SMALL FLEET HALT TESTS PASSED/, stdout);
+});
+
+test('rollout failure details are bounded to the rollout and tenant', () => {
+  const data = readN('portal/public/patches_data.php');
+  const read = data.match(/tenant_query\(\$pdo,\s*"([^"]*?\bt\.last_error\b[^"]*)",\s*\[([^\]]+)\]\)/);
+  assert.ok(read, 'read the recorded errors with a prepared tenant query');
+  assert.match(read[1], /JOIN patch_rollouts r ON r\.id\s*=\s*t\.rollout_id/);
+  assert.match(read[1], /r\.tenant_id\s*=\s*\? AND r\.id\s*=\s*\? AND t\.state\s*=\s*'failed'/);
+  assert.match(read[1], /\bLIMIT 25\s*$/);
+  assert.match(read[2], /^tenant_require\(\),\s*\$roId$/);
+  assert.match(data, /'name'\s*=>\s*\$amap\[/);
+  assert.match(data, /'failures'\s*=>\s*\$failures/);
+});
+
+test('the plan editor describes the minimum failure count and the strict setting', () => {
+  const ui = readN('portal/public/patches.php');
+  assert.ok(ui.includes('Stop the plan when two or more computers fail and they are at least this share of a stage or of the whole plan (%). Unless set to 0, one failed computer never stops the plan. 0 = stop on any failure.'));
+});
+
 test('lib/patch_health_gate.php is pure and decision-only', () => {
   const code = LIB.replace(/\/\*[\s\S]*?\*\//g, '');
   assert.ok(!/\bdb\(\)|\bcfg\(\)|require(_once)? /.test(code), 'the gate lib must stay pure');
@@ -89,11 +117,13 @@ test('the sample config ships the gate OFF (commented example only)', () => {
 test('actual rollout renderer shows held evidence, unknown state and retained history safely', () => {
   const ui = readN('portal/public/patches.php');
   const render = ui.slice(ui.indexOf('function renderRollouts()'), ui.indexOf('function renderSchedules()'));
-  const el = (tag, cls, text = '') => ({tag, cls, textContent: text, children: [], appendChild(child) { this.children.push(child); }});
-  const root = el('div');
+  const elSource = ui.slice(ui.indexOf('const el = '), ui.indexOf('const btn = '));
+  const stageSource = ui.slice(ui.indexOf('const STAGE = '), ui.indexOf('const REBOOT = '));
+  const createElement = tag => ({tag, textContent: '', children: [], appendChild(child) { this.children.push(child); return child; }});
+  const root = createElement('div');
   const ro = { name: 'Synthetic plan', status: 'running', scope_label: 'Synthetic tenant', current_ring: 'canary', ring_order: ['canary', 'early'], progress: {installed: 1}, total: 1, restart_waiting: 1 };
-  const context = { el, $: () => root, ADMIN: false, RO_STATUS_TAG: {}, stageLbl: x => x, data: {rollouts: []} };
-  vm.createContext(context); vm.runInContext(render, context);
+  const context = { document: { createElement }, $: () => root, ADMIN: false, RO_STATUS_TAG: {}, data: {rollouts: []} };
+  vm.createContext(context); vm.runInContext(elSource + stageSource + render, context);
   const flatten = node => [node.textContent, ...node.children.flatMap(flatten)].join(' ');
   const draw = gate => { root.children = []; context.data.rollouts = [{...ro, health_gate: gate}]; context.renderRollouts(); return flatten(root); };
   const reason = '<img src=x onerror=alert(1)> 2 active critical alert(s)';
@@ -110,4 +140,21 @@ test('actual rollout renderer shows held evidence, unknown state and retained hi
   assert.match(text, /current hold state is unknown/);
   text = draw({held: false, state: 'not_recorded', history: []});
   assert.match(text, /any earlier hold start is unknown/);
+
+  const failure = {name: '<b>Office PC</b>', ring: 'early', last_error: 'Install returned <retry> & stopped'};
+  ro.failures = [failure]; ro.progress.failed = 1; ro.total = 2;
+  text = draw({});
+  assert.ok(text.includes(`${failure.name}: ${failure.last_error}`), 'computer name and agent error render together as literal textContent');
+  const progress = text.indexOf('1 failed');
+  assert.ok(progress >= 0 && progress < text.indexOf(failure.name), 'failure details follow the progress line');
+  assert.ok(text.includes(`Early group · ${failure.name}: ${failure.last_error}`), 'the failure shows its own stage next to the computer');
+  assert.doesNotMatch(text, /and \d+ more/, 'all failures are listed');
+
+  ro.failures = Array.from({length: 25}, (_, i) => ({...failure, name: `Office PC ${i + 1}`}));
+  ro.progress.failed = 28; ro.total = 29;
+  text = draw({});
+  const lastListed = text.indexOf('Office PC 25:');
+  assert.ok(lastListed >= 0 && text.indexOf('and 3 more') > lastListed, 'the remaining count follows the 25 listed computers');
+  ro.failures = [];
+  assert.match(draw({}), /and 28 more/, 'the count also covers a rollout with no available device details');
 });
