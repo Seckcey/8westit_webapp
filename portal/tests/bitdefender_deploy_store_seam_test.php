@@ -108,6 +108,39 @@ seam_t('S7 no SQL in the store interpolates a variable into the statement text',
     preg_match("/tenant_prepare\\(\\\$pdo,\\s*\"/", $source) !== 1
     && preg_match("/\\\$pdo->prepare\\(\\s*\"/", $source) !== 1);
 
+require_once __DIR__ . '/../lib/bitdefender_deploy.php';
+require_once __DIR__ . '/../lib/security_gateway.php';
+$eligible = ['ok' => true, 'reason' => 'ok'];
+$computer = ['id' => 11, 'hostname' => 'FRONT-DESK'];
+$matches = bd_deploy_match_candidates($computer, []);
+seam_t('an empty customer catalogue explains the missing package even for an eligible computer',
+    bd_deploy_catalogue_eligibility($eligible, [], $matches) === ['ok' => false, 'reason' => 'no_package_available']);
+$matches = bd_deploy_match_candidates($computer, [['name' => 'Front-Desk', 'endpoint_ref' => 'ep_' . str_repeat('a', 32)]]);
+seam_t('a provider match still takes precedence over an empty customer catalogue',
+    bd_deploy_catalogue_eligibility($eligible, [], $matches) === ['ok' => false, 'reason' => 'already_protected']);
+seam_t('an empty legacy catalogue has the same reason and preserves an existing eligibility refusal',
+    bd_deploy_catalogue_eligibility($eligible, []) === ['ok' => false, 'reason' => 'no_package_available']
+    && bd_deploy_catalogue_eligibility(['ok' => false, 'reason' => 'deployment_in_flight'], [])['reason'] === 'deployment_in_flight');
+
+preg_match('/^function bd_deploy_handle_request\(.*?^\}/ms', $source, $handlerMatch);
+$handler = $handlerMatch[0] ?? '';
+seam_t('the installation handler has no unaudited error return',
+    $handler !== '' && preg_match('/return\s*\[\s*[\'"]err[\'"]/', $handler) === 0);
+foreach ([
+    "'role_not_allowed'", "'confirmation_mismatch'", "'package_ref_invalid'", "'tenant_not_enabled'",
+    '$context[\'eligibility\'][\'reason\']', "'package_not_offered'", 'bd_customer_review_refusal(',
+    "'deployment_in_flight'", "'replacement_requires_preparation'", "'replacement_not_included'",
+    '$e->getMessage()', "'create_failed'",
+] as $reason) {
+    seam_t("a refusal with $reason goes through the audit helper",
+        preg_match('/return\s+bd_deploy_refuse\(\s*\$user,\s*\$agentRow,\s*' . preg_quote($reason, '/') . '/', $handler) === 1);
+}
+seam_t('both the refused benefit context and the benefit or replacement response without an intent are audited',
+    preg_match_all('/return\s+bd_deploy_refuse\(\s*\$user,\s*\$agentRow,\s*\'benefit_refused\'/', $handler) === 2
+    && preg_match('/if\s*\(\$level === \'err\' && \$intentId === null\)\s*\{\s*return bd_deploy_refuse/', $handler) === 1);
+seam_t('confirmation accepts surrounding whitespace and keeps its case-sensitive comparison',
+    preg_match('/!is_string\(\$post\[\'confirm\'\] \?\? null\) \|\| !hash_equals\(bd_deploy_confirmation\(\), trim\(\$post\[\'confirm\'\]\)\)/', $handler) === 1);
+
 echo "\n" . ($FAIL === 0 ? 'BITDEFENDER DEPLOY STORE SEAM TESTS PASSED' : 'BITDEFENDER DEPLOY STORE SEAM TESTS FAILED')
     . " ($PASS pass, $FAIL fail)\n";
 exit($FAIL === 0 ? 0 : 1);

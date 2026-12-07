@@ -45,6 +45,17 @@ customer_check(bd_customer_package($package) !== null, 'fresh complete package a
 $old=$package; $old['observed_at']=gmdate('c',time()-901);
 customer_check(bd_customer_package($old)===null,'stale package refused');
 $owner=bd_customer_agent_owner($pdo,11);
+$goodRead = ['ok' => true, 'binding' => $binding, 'data' => []];
+$conflict = ['ok' => false, 'error' => 'conflict'];
+$outage = ['ok' => false, 'error' => 'transport_error'];
+$otherCompany = array_replace($goodRead, ['binding' => array_replace($binding, ['company_ref' => 'cmp_' . str_repeat('b', 32)])]);
+customer_check(bd_customer_evidence_reason($owner, $conflict, $goodRead) === 'customer_company_not_linked', 'package conflict identifies the client connection');
+customer_check(bd_customer_evidence_reason($owner, $outage, $conflict) === 'customer_company_not_linked', 'endpoint conflict identifies the client connection even if packages were unavailable');
+customer_check(bd_customer_evidence_reason($owner, $outage, $goodRead) === 'customer_gateway_unavailable'
+    && bd_customer_evidence_reason($owner, $goodRead, $outage) === 'customer_gateway_unavailable', 'either unavailable read identifies the gateway');
+customer_check(bd_customer_evidence_reason($owner, $goodRead, $otherCompany) === 'customer_mapping_changed', 'successful reads from different companies require a fresh mapping review');
+customer_check(bd_customer_evidence_reason(null, $conflict, $outage) === 'customer_evidence_unavailable', 'missing ownership takes precedence over the reads');
+customer_check(bd_customer_evidence_reason($owner, $goodRead, $goodRead) === null, 'matching successful reads have no evidence refusal');
 $session=[]; $token=bd_customer_review($session,$owner,$binding,[$package]);
 $review=bd_customer_review_selection($session,$token,$owner,$binding,$package);
 customer_check($review!==null,'review freezes exact computer and package');
@@ -65,6 +76,13 @@ $changed=$package; $changed['facts_hash']=str_repeat('b',64);
 customer_check(bd_customer_review_selection($session,$token,$owner,$binding,$changed)===null,'changed package requires fresh review');
 customer_check(bd_customer_review_selection($session,$token,bd_customer_agent_owner($pdo,12),$binding,$package)===null,'review cannot move to another client computer');
 customer_check(bd_customer_review_selection($session,$token,$owner,$binding,$package,time()+901)===null,'expired review refused');
+$expires = $review['expires'];
+customer_check(bd_customer_review_refusal($session, $token, $expires + 1) === 'review_expired', 'expired review has its own refusal code');
+customer_check(bd_customer_review_refusal([], $token, $expires) === 'review_expired'
+    && bd_customer_review_refusal($session, null, $expires) === 'review_expired'
+    && bd_customer_review_refusal($session, [], $expires) === 'review_expired', 'unknown, missing or malformed token identifies an unavailable review');
+customer_check(bd_customer_review_selection($session, $token, $owner, $binding, $changed, $expires) === null
+    && bd_customer_review_refusal($session, $token, $expires) === 'review_changed', 'a changed package on a still-live review is distinguishable from expiry');
 $customer=['binding'=>$binding,'client_id'=>21];
 $created=bd_deploy_create($pdo,11,$package,7,$review['idempotency_key'],$review['correlation_id'],$customer);
 $deployment=bd_deploy_by_id($pdo,$created['deployment_id']);

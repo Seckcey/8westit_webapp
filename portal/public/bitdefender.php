@@ -55,6 +55,9 @@ if ($method === 'POST') {
         || (!$installationPost && !mp_bd_customer_form_valid($_POST, $_SESSION))
         || ($installationPost && ($installationAgent === null
             || !($replacementPost ? mp_cprp_form_valid($_POST, $_SESSION) : bd_customer_install_form_valid($_POST, $_SESSION))))) {
+        if ($installationPost && $installationAgent !== null) {
+            bd_deploy_refuse($user, $installationAgent, 'form_invalid', 'Unavailable');
+        }
         http_response_code(403); exit('Unavailable');
     }
     csrf_check();

@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/bitdefender_deploy_store.php';
 require_once __DIR__ . '/bitdefender_workspace.php';
+require_once __DIR__ . '/bitdefender_customer_install_view.php';
 
 function bd_deploy_panel_gate_open(PDO $pdo, ?array $rawConfig = null): bool
 {
@@ -81,7 +82,7 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent): st
     <?php endif; ?>
 
     <?php if (!$context['eligibility']['ok']): ?>
-      <p class="muted"><?= e(bd_deploy_reason_text($context['eligibility']['reason'])) ?></p>
+      <p class="muted"><?php bd_customer_install_render_reason($context['eligibility']['reason'], (int)($agent['client_id'] ?? 0)); ?></p>
     <?php elseif ($context['catalogue_error'] !== null): ?>
       <p class="muted">Milepost could not read the installation packages right now. Try again shortly.</p>
     <?php elseif (!$context['may_request']): ?>

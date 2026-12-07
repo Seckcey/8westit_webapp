@@ -75,10 +75,22 @@ still needing setup in the September 14 nine-client directory.
    Installer completion means **awaiting enrollment**, not confirmed protection.
 5. Reconciliation checks the exact company's fresh endpoint evidence, applied policy, installed
    BEST and every selected enabled module. A unique match can advance automatically; ambiguous
-   matches require an admin/tech choice. The approved `8west` worker runs every five minutes.
+   matches require an admin/tech choice. The approved cadence for the `8west` worker is every five minutes.
 6. Check **Installed**, **Licensed** and **Active protection** separately. A successful historical
    receipt is not current health; licensing, signatures, updates and MDR activation need their own
    provider evidence. Do not reinstall an enrolled endpoint to hide an alert or an unknown result.
+
+## Reconcile cron (installed by ops, not deploy.sh)
+
+Ops manages this entry in `/etc/cron.d/milepost`. Check for it with `grep bitdefender_reconcile /etc/cron.d/milepost`.
+Without the entry, an install can sit at `awaiting_enrollment` until someone opens the computer's Bitdefender panel.
+The worker checks provider evidence only when `security_gateway.reconcile_enabled` is the boolean `true` and the reader allows the tenant.
+
+The worker header gives this one-minute example. For the approved five-minute `8west` schedule, the first field is `*/5`.
+
+```cron
+* * * * * eightwest-milepost /usr/bin/php /srv/8west/apps/milepost/current/cron/bitdefender_reconcile.php >> /srv/8west/logs/milepost/bitdefender_reconcile.log 2>&1
+```
 
 ## Move included protection to a replacement computer (source only, default off)
 

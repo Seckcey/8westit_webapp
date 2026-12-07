@@ -149,6 +149,20 @@ bd_t('E4 an unknown role is refused',
     !bd_deploy_role_allowed(['id' => 7, 'role' => 'owner'], $deployConfig));
 bd_t('E5 the confirmation phrase is distinct from quick scan',
     bd_deploy_confirmation() === 'INSTALL BITDEFENDER' && bd_deploy_confirmation() !== 'QUICK SCAN');
+foreach ([
+    'role_not_allowed', 'confirmation_mismatch', 'package_ref_invalid', 'tenant_not_enabled', 'form_invalid',
+    'endpoint_archived', 'unknown_job_type', 'unknown_platform', 'platform_not_allowed', 'capability_missing',
+    'agent_version_unsupported', 'deployment_in_flight', 'already_protected', 'provider_evidence_stale',
+    'provider_evidence_unknown', 'customer_evidence_unavailable', 'customer_company_not_linked',
+    'customer_gateway_unavailable', 'customer_mapping_changed', 'no_package_available', 'package_not_offered',
+    'review_expired', 'review_changed', 'benefit_refused', 'replacement_requires_preparation', 'replacement_not_included',
+    'customer_authorization_changed', 'customer_ownership_changed', 'customer_request_changed', 'create_failed',
+] as $code) {
+    bd_t("E6 the refusal audit preserves $code", bd_deploy_refusal_code($code) === $code);
+}
+foreach (['Some provider text', $packageRef, str_repeat('B', 43), 'review_expired extra', 'looks_like_a_code', ''] as $untrusted) {
+    bd_t('E7 unrecognized audit detail is reduced to other', bd_deploy_refusal_code($untrusted) === 'other');
+}
 
 /* ── F. the deployment state machine ───────────────────────────────────────────────── */
 $states = bd_deploy_states();

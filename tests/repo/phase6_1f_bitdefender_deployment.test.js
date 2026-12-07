@@ -430,6 +430,27 @@ test('the deployment action is admin-or-tech and confirmed before anything is mi
     'role, then confirmation, then creation — in that order');
 });
 
+test('invalid installation forms audit only the selected computer before the 403', () => {
+  const page = read('portal/public/bitdefender.php');
+  const validation = page.slice(page.indexOf('!mp_bd_customer_form_valid('), page.indexOf('csrf_check();'));
+  assert.ok(validation.includes('bd_customer_install_form_valid('), 'the install form is validated before provider reads');
+  assert.ok(/if\s*\(\$installationPost && \$installationAgent !== null\)\s*\{\s*bd_deploy_refuse\(\$user, \$installationAgent, 'form_invalid', 'Unavailable'\);\s*\}\s*http_response_code\(403\)/.test(validation),
+    'only an owned computer on an installation POST gets a form_invalid refusal');
+});
+
+test('an unexpected install creation failure logs only the exception class', () => {
+  const handler = STORE.slice(STORE.indexOf('function bd_deploy_handle_request'), STORE.indexOf('function bd_deploy_handle_match_confirmation'));
+  const failure = handler.match(/catch \(Throwable \$e\) \{([^}]+)\}/);
+  assert.ok(failure && /error_log\((?:\$e::class|get_class\(\$e\))\);/.test(failure[1]), 'log the exception class on creation failure');
+  assert.doesNotMatch(failure[1], /\$e->/, 'exception messages and stack traces may contain package or connection data');
+});
+
+test('the client install confirmation form tells the operator how long the review lasts', () => {
+  const view = read('portal/lib/bitdefender_customer_install_view.php');
+  const form = view.match(/name="action" value="install_computer"([\s\S]*?)<\/form>/);
+  assert.ok(form && form[1].includes('This review is valid for 15 minutes.'), 'show the expiry in the reviewed install form');
+});
+
 test('no installer link can reach the endpoint page', () => {
   for (const forbidden of ['installation_link', 'installLinkWindows', 'setupdownloader']) {
     assert.ok(!AGENT_PAGE.includes(forbidden), `agent.php must never reference ${forbidden}`);
