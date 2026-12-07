@@ -44,6 +44,29 @@ function patch_ring_may_advance(bool $recurring, int $advanceAfterMin, bool $bak
     return ($byState['verified'] ?? 0) + ($byState['failed'] ?? 0) === $total;
 }
 
+/** Check each ring first, then the whole run. Every enrolled target counts toward its denominator. */
+function patch_rollout_halt_verdict(array $byRing, float $maxPct): ?array
+{
+    $minFailed = $maxPct === 0.0 ? 1 : 2;
+    $check = static function (string $scope, int $failed, int $total) use ($minFailed, $maxPct): ?array {
+        if ($total === 0 || $failed < $minFailed) return null;
+        $pct = 100.0 * $failed / $total;
+        return $pct >= $maxPct ? ['scope' => $scope, 'failed' => $failed, 'total' => $total, 'pct' => $pct] : null;
+    };
+
+    $runFailed = 0;
+    $runTotal = 0;
+    foreach ($byRing as $ring => $states) {
+        $failed = $states['failed'] ?? 0;
+        $total = array_sum($states);
+        $halt = $check($ring, $failed, $total);
+        if ($halt !== null) return $halt;
+        $runFailed += $failed;
+        $runTotal += $total;
+    }
+    return $check('run', $runFailed, $runTotal);
+}
+
 /** Expand one locked, enabled schedule. Its slot and resulting history commit together. */
 function patch_schedule_expand(PDO $pdo, array $schedule, int $nowTs): ?int
 {

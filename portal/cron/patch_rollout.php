@@ -7,8 +7,8 @@
  *   installing -> (job done) installed | (job error) failed
  *   installed -> (auto-approve updates gone) [reboot if required + policy allows] -> verified
  *                | (still pending) failed
- * When the ring is complete + baked, advance to the next ring; if a ring's failure rate hits
- * max_failure_pct, HALT. Reuses the 2a patch_install job, maintenance windows, and the patch policy.
+ * When the ring is complete + baked, advance to the next ring. Failures in a ring or across
+ * the run can halt it. Reuses the 2a patch_install job, maintenance windows, and the patch policy.
  * PORTAL-ONLY — no agent change. Gated by config.php patch.enabled.
  *
  * cPanel cron (every minute):
@@ -189,20 +189,21 @@ function patch_rollout_tick(PDO $pdo, array $ro, string $now, int $nowTs, callab
         catch (Throwable $e) { if ($tenantFailures < 9999) $tenantFailures++; }
     }
 
-    // 3) Ring completion → auto-halt on failures, else advance after bake.
+    // 3) Check failures in each enrolled ring and across the run before advancing the baked ring.
     $cs = tenant_query($pdo, 'SELECT t.ring,t.state,COUNT(*) c FROM patch_rollout_targets t JOIN patch_rollouts r ON r.id=t.rollout_id
-        WHERE r.tenant_id=? AND r.id=? AND (t.ring=? OR ?) GROUP BY t.ring,t.state', [tenant_require(), $roId, $ring, (int)$recurring]);
+        WHERE r.tenant_id=? AND r.id=? GROUP BY t.ring,t.state', [tenant_require(), $roId]);
     $byRing = [];
     foreach ($cs as $r) $byRing[$r['ring']][$r['state']] = (int)$r['c'];
+    $halt = patch_rollout_halt_verdict($byRing, (float)$ro['max_failure_pct']);
+    if ($halt !== null) {
+        tenant_query($pdo, "UPDATE patch_rollouts SET status='halted' WHERE id=? AND tenant_id=? AND status='running'", [$roId, tenant_require()]);
+        $scope = $halt['scope'] === 'run' ? 'run' : "ring '{$halt['scope']}'";
+        $line(sprintf('rollout %d %s HALTED: %d/%d failed (%.2f%% >= %s%%)', $roId, $scope,
+            $halt['failed'], $halt['total'], $halt['pct'], $ro['max_failure_pct']));
+        return;
+    }
     $unfinished = 0;
-    foreach ($byRing as $stage => $states) {
-        // A late failure in a recurring run still counts against its own ring's failure limit.
-        $failPct = ($states['failed'] ?? 0) / array_sum($states) * 100;
-        if ($failPct >= (float)$ro['max_failure_pct']) {
-            tenant_query($pdo, "UPDATE patch_rollouts SET status='halted' WHERE id=? AND tenant_id=? AND status='running'", [$roId, tenant_require()]);
-            $line("rollout $roId ring '$stage' HALTED: failures {$failPct}% >= {$ro['max_failure_pct']}%");
-            return;
-        }
+    foreach ($byRing as $states) {
         $unfinished += ($states['pending'] ?? 0) + ($states['installing'] ?? 0) + ($states['installed'] ?? 0);
     }
     $by = ($byRing[$ring] ?? []) + ['verified'=>0, 'failed'=>0];
