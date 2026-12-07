@@ -541,7 +541,7 @@ function tool_toggle_allowed(array $user, array $toolRow): bool|string
         $tenantId = (int)($user['tenant_id'] ?? 0);
         if ($tenantId > 0 && (int)$toolRow['tenant_id'] === $tenantId) return true;
     }
-    return 'This action belongs to another workspace.';
+    return 'This action belongs to another MSP.';
 }
 
 function tool_set_enabled(string $id, bool $on): bool
