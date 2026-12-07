@@ -441,7 +441,8 @@ if ($group === 'rollouts' || $group === 'window_rollouts') {
     $p->exec("INSERT INTO patch_rollout_targets(rollout_id,agent_id,ring,state)
         VALUES(13,1,'broad','verified'),(13,3,'broad','verified'),(13,4,'broad','verified'),(13,5,'broad','verified')");
     $tick=static fn():string=>fence_cron_result(fence_cron_start($root,'patch_rollout'));
-    $target=static fn(int $aid):array=>intake_sql($p,'SELECT * FROM patch_rollout_targets WHERE rollout_id=? AND agent_id=?',[$aid,$aid])->fetch();
+    $target = static fn(int $aid, ?int $rolloutId = null): array => intake_sql($p,
+        'SELECT * FROM patch_rollout_targets WHERE rollout_id=? AND agent_id=?', [$rolloutId ?? $aid, $aid])->fetch();
     $state=static fn(int $id):string=>intake_sql($p,'SELECT status FROM patch_rollouts WHERE tenant_id=1 AND id=?',[$id])->fetchColumn();
     $jobs=static fn(int $aid):int=>(int)intake_sql($p,"SELECT COUNT(*) FROM jobs WHERE agent_id=? AND job_type='patch_install'",[$aid])->fetchColumn();
     if ($group==='window_rollouts') foreach ([30964,41001] as $job) fence_window_expiry($p,$job,1);
@@ -465,15 +466,49 @@ if ($group === 'rollouts' || $group === 'window_rollouts') {
         echo "Device fence MySQL checks passed ($group)\n";
         exit(0);
     }
-    $p->exec("UPDATE patch_rollout_targets SET state='failed' WHERE rollout_id=13 AND agent_id=4");
-    $p->exec('UPDATE patch_rollouts SET max_failure_pct=21 WHERE id=13');
-    $tick();
-    check($state(13)==='running' && $target(13)['state']==='pending','one failure among five is below 21 percent');
-    $p->exec('UPDATE patch_rollouts SET max_failure_pct=20 WHERE id=13');
-    $tick();
-    check($state(13)==='halted' && $target(13)['state']==='pending','one real failure in five reaches the existing 20 percent threshold');
-    $p->exec("UPDATE patch_rollout_targets SET state='verified' WHERE rollout_id=13 AND agent_id=4");
-    $p->exec("UPDATE patch_rollouts SET status='running' WHERE id=13");
+    // The same ring has a receipted hold on computer 13 and a receiptless hold on computer 1.
+    repair_test_seed_unknown_job($p,43004,1,'Synthetic delivery without a result');
+    $p->exec("UPDATE patch_rollout_targets SET state='pending' WHERE rollout_id=13 AND agent_id=1");
+    $p->exec("UPDATE agents SET capabilities_json=JSON_ARRAY('powershell_jobs','action_patch_install') WHERE tenant_id=1 AND id IN (4,5)");
+    $failInstall = static function (int $aid) use ($p): void {
+        $job = mp_job_insert($p,$aid,null,'patch_install','KB5000001',['status'=>'running']);
+        intake_sql($p,"UPDATE jobs SET status='error',exit_code=1,output='Fixture install failed',finished_at=UTC_TIMESTAMP()
+            WHERE id=? AND agent_id=?",[$job,$aid]);
+        intake_sql($p,"UPDATE patch_rollout_targets SET state='installing',install_job_id=?,attempts=1
+            WHERE rollout_id=13 AND agent_id=?",[$job,$aid]);
+    };
+    $checkHalt = static function (int $threshold, int $failed, int $total, string $status) use ($p, $tick, $root, $target, $jobs): void {
+        intake_sql($p,'UPDATE patch_rollouts SET max_failure_pct=? WHERE tenant_id=1 AND id=13',[$threshold]);
+        $tick();
+        $plan = fence_plan_progress($root)[13];
+        $progress = $plan['progress'];
+        check($plan['status']===$status && $plan['total']===$total && $progress['failed']===$failed
+            && $progress['pending']===2 && $progress['held']===2,
+            "$failed failed out of $total with two held at $threshold percent leaves the rollout $status");
+        foreach ([1,13] as $aid) {
+            $held = $target($aid,13);
+            check($held['state']==='pending' && $held['install_job_id']===null && (int)$held['attempts']===0 && $jobs($aid)===0,
+                "held computer $aid stays pending without an install at $failed failures");
+        }
+    };
+
+    $failInstall(4);
+    $checkHalt(21,1,5,'running');
+    $checkHalt(20,1,5,'running'); // Exactly 20%, but only one real failure.
+
+    // Two failures in ten reach exactly 20%. Both held computers count in the ten.
+    foreach (range(61,65) as $aid) {
+        intake_sql($p,"INSERT INTO agents(id,tenant_id,client_id,os_name) VALUES(?,1,6,'Windows 11')",[$aid]);
+        intake_sql($p,"INSERT INTO patch_rollout_targets(rollout_id,agent_id,ring,state) VALUES(13,?,'broad','verified')",[$aid]);
+    }
+    $checkHalt(20,1,10,'running');
+    $failInstall(5);
+    $checkHalt(21,2,10,'running');
+    $checkHalt(20,2,10,'halted');
+
+    // Keep both failed installs on record while the two original devices take their release paths.
+    queue_finish_job(43004);
+    $p->exec("UPDATE patch_rollouts SET status='running',max_failure_pct=21 WHERE tenant_id=1 AND id=13");
     foreach ([13,3] as $id) {
         if ($id===13) fence_settle($p); else fence_reconcile($p);
         $tick();
