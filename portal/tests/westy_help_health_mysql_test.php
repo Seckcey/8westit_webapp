@@ -25,6 +25,7 @@ function health_check(bool $ok, string $label): void
     $checks++;
 }
 $files = ['lib/westy_help_health.php','lib/westy_feedback.php','lib/help_gap_questions.php','lib/westy_workflow_learning.php',
+    'lib/westy_lesson_sources.php','lib/westy_routes.php','lib/repair_recipes.php','lib/script_catalog.php',
     'lib/westy_workflow_policy.php','lib/endpoint_shell_policy.php','public/westy_help_health_action.php','public/westy_help_health_export.php'];
 $server->exec("CREATE DATABASE $schema CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci");
 try {

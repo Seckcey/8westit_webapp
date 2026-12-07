@@ -6,6 +6,7 @@ require_once __DIR__ . '/../lib/westy_workflow_policy.php';
 $tmp = sys_get_temp_dir() . '/mp-westymsp-' . bin2hex(random_bytes(8));
 mkdir($tmp.'/lib',0700,true); mkdir($tmp.'/config',0700,true);
 $fixtureLibs = ['bootstrap.php','tenancy.php','westy_workflow.php','westy_workflow_continuation.php','westy_repair_continuation.php','westy_takeback.php','endpoint_shell_policy.php','westy_workflow_policy.php','westy_workflow_learning.php',
+    'westy_lesson_sources.php','westy_routes.php','repair_recipes.php','script_catalog.php',
     'westy_queue_policy.php','westy_alert_queue.php','westy_automatic_retry.php','repair_execution.php','repair_settlement.php','script_runs.php','westy_capability_policy.php','ai_staff.php','westy_stop.php'];
 foreach ($fixtureLibs as $f) copy(__DIR__.'/../lib/'.$f,$tmp.'/lib/'.$f);
 $customer = westy_workflow_uuid();

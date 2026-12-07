@@ -202,7 +202,8 @@ PHP);
     }
 
     // The earlier runs cover a pre-S5 fixture. Now let the real work-log hook classify a synthetic 1213.
-    foreach (['westy_case_log.php', 'repair_execution.php', 'repair_recipes.php', 'script_catalog.php'] as $file) copy(__DIR__.'/../lib/'.$file, $temp.'/lib/'.$file);
+    foreach (['westy_case_log.php', 'repair_execution.php', 'repair_recipes.php', 'script_catalog.php',
+        'westy_lesson_sources.php', 'westy_routes.php'] as $file) copy(__DIR__.'/../lib/'.$file, $temp.'/lib/'.$file);
     $pdo->exec('UPDATE westy_diag_sessions SET agent_id=4 WHERE id=1');
     $readWorkflow = static fn(PDO $db) => $db->query('SELECT * FROM westy_alert_workflows WHERE session_id=1')->fetch();
     $cron = $temp.'/cron/westy_workflow.php';
@@ -244,7 +245,8 @@ PHP);
     $resolved=realpath($temp); $parent=realpath(sys_get_temp_dir());
     if (!$resolved || !$parent || !str_starts_with($resolved,$parent.DIRECTORY_SEPARATOR) || !str_starts_with(basename($resolved),'mp-westy-queue-')) throw new RuntimeException('Fixture cleanup scope changed');
     foreach (['bootstrap.php','tenancy.php','script_runs.php','westy_workflow.php','westy_workflow_continuation.php','westy_repair_continuation.php','westy_takeback.php','endpoint_shell_policy.php','westy_workflow_policy.php','westy_workflow_learning.php','westy_queue_policy.php','westy_alert_queue.php','westy_diag_driver.php','westy_capability_policy.php','westy_automatic_queue.php','automation_alert_age.php','westy_hardware.php','westy_hardware_contract.php','ai_staff.php','westy_stop.php'] as $file) @unlink($temp.'/lib/'.$file);
-    foreach (['westy_case_log.php', 'repair_execution.php', 'repair_settlement.php', 'westy_automatic_retry.php', 'repair_recipes.php', 'script_catalog.php', 'ai_assistant_notice.php'] as $file) @unlink($temp.'/lib/'.$file);
+    foreach (['westy_case_log.php', 'repair_execution.php', 'repair_settlement.php', 'westy_automatic_retry.php', 'repair_recipes.php', 'script_catalog.php',
+        'westy_lesson_sources.php', 'westy_routes.php', 'ai_assistant_notice.php'] as $file) @unlink($temp.'/lib/'.$file);
     foreach (['queue.sqlite','queue.sqlite-journal','queue.sqlite-wal','queue.sqlite-shm','held-probe.php','hook.log'] as $file) @unlink($temp.'/'.$file);
     @unlink($temp.'/cron/westy_workflow.php'); @rmdir($temp.'/lib'); @rmdir($temp.'/cron'); @rmdir($temp);
 }
