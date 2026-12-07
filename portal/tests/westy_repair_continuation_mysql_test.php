@@ -4,6 +4,43 @@ declare(strict_types=1);
 require __DIR__.'/westy_capability_policy_mysql_test.php';
 require_once $root.'/lib/westy_automatic_retry.php';
 $systemFixture = in_array('--system', $argv, true);
+// Observe the actual CLI writes around selected worker ticks and keep ordinary diagnostics visible.
+final class ContinuationTestStderr extends php_user_filter
+{
+    public function filter($in, $out, &$consumed, $closing): int
+    {
+        while ($bucket = stream_bucket_make_writeable($in)) {
+            $this->params->text .= $bucket->data;
+            $consumed += $bucket->datalen;
+            stream_bucket_append($out, $bucket);
+        }
+        return PSFS_PASS_ON;
+    }
+}
+stream_filter_register('continuation.test.stderr', ContinuationTestStderr::class);
+function continuation_test_stderr(callable $run): string
+{
+    $capture = (object)['text'=>''];
+    $filter = stream_filter_append(STDERR, 'continuation.test.stderr', STREAM_FILTER_WRITE, $capture);
+    if ($filter === false) throw new RuntimeException('Cannot capture continuation diagnostics');
+    try { $run(); } finally { stream_filter_remove($filter); }
+    return $capture->text;
+}
+
+function continuation_test_unbound_ticks(PDO $pdo, string $workflow, int $ticks): void
+{
+    $before=westy_takeback_counts();
+    $firstLine='Westy continuation '.$workflow.' held: the grant does not match a saved take-back request.'.PHP_EOL;
+    for ($visit=1;$visit<=$ticks;++$visit) {
+        $log=continuation_test_stderr(static fn()=>check(!westy_continuation_tick($pdo),'an unbound grant cannot activate'));
+        $after=westy_takeback_counts();
+        check($log===($visit===1?$firstLine:'') && $after['unbound']===$before['unbound']+$visit && $after['sent']===$before['sent'],
+            'unbound grants count each visit and print only on the first');
+    }
+    $rows=$pdo->prepare("SELECT tenant_id FROM audit_log WHERE tenant_id=? AND action='westy_takeback_unbound' AND detail=?");
+    $rows->execute([tenant_require(),'workflow='.$workflow]);
+    check(array_map('intval',$rows->fetchAll(PDO::FETCH_COLUMN))===[tenant_require()],'one audit row identifies this workflow and tenant');
+}
 $beforeMigration=$repairHistory();
 $originalAttempt=$p->query('SELECT * FROM westy_repair_attempts')->fetch();$originalRun=(int)$originalAttempt['automation_run_id'];
 $oldSid=(int)$i['session_id'];$oldJob=$job;$oldQueue=$q;$oldItem=$i;
@@ -77,7 +114,7 @@ check(westy_repair_continuation_installed($p)&&$stripColumns($repairHistory())==
     'reapplying the exact migration after its tested inverse still preserves originals');
 
 $p->exec('UPDATE automations SET is_enabled=1 WHERE id=3');
-$server=['state'=>'needs_human','version'=>(int)$w['remote_version'],'grant'=>westy_workflow_uuid(),'accepted'=>null,'resume_calls'=>0,'bodies'=>[]];
+$server=['state'=>'needs_human','version'=>(int)$w['remote_version'],'grant'=>westy_workflow_uuid(),'grant_created_at'=>gmdate('Y-m-d\TH:i:s\Z'),'accepted'=>null,'resume_calls'=>0,'bodies'=>[]];
 $receiver=static function(string $body)use(&$server,$w):array{
     $request=westy_continuation_json($body);$server['bodies'][]=$body;
     check(is_array($request)&&westy_continuation_request_valid($request),'successor transport receives the exact v2 protocol');
@@ -96,7 +133,7 @@ $receiver=static function(string $body)use(&$server,$w):array{
         +['ticket_id'=>(int)$w['ticket_id'],'ticket_url'=>$w['ticket_url'],'version'=>$server['version'],'state'=>$server['state'],'receipt_id'=>null,'replayed'=>false,
             'binding'=>['client_id'=>41,'status'=>'active'],'ticket'=>['client_id'=>41,'status'=>$server['state']==='working'?'in_progress':'open',
                 'assignee_id'=>$server['state']==='working'?null:7,'merged_into_id'=>null,'resolved_at'=>null],
-            'pending_grant'=>$server['accepted']===null?['grant_key'=>$server['grant'],'assignee_id'=>7,'expected_version'=>$server['version'],'created_at'=>gmdate('Y-m-d\TH:i:s\Z')]:null,
+            'pending_grant'=>$server['accepted']===null?['grant_key'=>$server['grant'],'assignee_id'=>7,'expected_version'=>$server['version'],'created_at'=>$server['grant_created_at']]:null,
             'accepted_continuation'=>$server['accepted']];
 };
 $GLOBALS['continuation_receiver']=$receiver;
@@ -234,6 +271,42 @@ try{
             check($originalRows()===$before,$name.' preserves the original attempt without a counter or timestamp refund');
         }finally{$p->rollBack();}
     }
+    $checkExpired=static function(array $intent) use ($p,$w,$receiver,&$server):void {
+        $key=$intent['continuation_key'];
+        // Age only the synthetic request, rebuilding its archive through the normal hash/chunk writer.
+        $replace=static function(array $record) use ($p,$w,$key):void {
+            mp_active_tenant_write($p,1,static function() use ($p,$w,$key,$record):void {
+                $p->prepare("DELETE FROM audit_log WHERE tenant_id=? AND action IN ('westy_continue_record','westy_continue_data') AND detail LIKE ?")
+                    ->execute([tenant_require(),'v1|'.$w['id'].'|'.$key.'|intent|%']);
+                westy_continuation_record($p,$w['id'],$key,'intent',$record,(int)$record['history']['session']['user_id'],(int)$w['agent_id']);
+            });
+        };
+        $aged=$intent;
+        $request=westy_continuation_json($intent['body']);
+        $request['occurred_at']=gmdate('Y-m-d\TH:i:s\Z',time()-86401);
+        $aged['body']=json_encode($request,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
+        $aged['request_sha256']=hash('sha256',$aged['body']);
+        $GLOBALS['CONFIG']['westy_queue']['retry']['takeback_enabled']=false;
+        try {
+            $replace($aged);
+            if (isset($intent['grant']['issuer'])) {
+                check(westy_continuation_step($p,$w['id'],$receiver,true)['state']==='held','expired system request stays held while paused');
+            }
+            unset($GLOBALS['CONFIG']['westy_queue']['retry']['takeback_enabled']);
+            $before=westy_takeback_counts();
+            $firstBody=count($server['bodies']);
+            check(westy_continuation_step($p,$w['id'],$receiver,true)===['state'=>'unresolved','reason'=>'request_expired','continuation_key'=>$key],
+                'the expired prepared request retains its continuation key');
+            check(!westy_continuation_tick($p) && westy_takeback_counts()['expired']===$before['expired']+1
+                && westy_takeback_counts()['sent']===$before['sent'] && $server['resume_calls']===0
+                && array_column(array_map('westy_continuation_json',array_slice($server['bodies'],$firstBody)),'action')===['status','status']
+                && westy_continuation_record($p,$w['id'],$key,'stopped')===null && westy_continuation_record($p,$w['id'],$key,'escalation')===null,
+                'an expired intent counts on the minute tick and only polls status');
+        } finally {
+            unset($GLOBALS['CONFIG']['westy_queue']['retry']['takeback_enabled']);
+            $replace($intent);
+        }
+    };
     if ($systemFixture) {
         $w=westy_workflow_for_session($p,$oldSid);
         $p->prepare('UPDATE westy_alert_queue_items SET finished_at=UTC_TIMESTAMP()-INTERVAL 361 MINUTE WHERE tenant_id=1 AND session_id=?')->execute([$oldSid]);
@@ -243,12 +316,17 @@ try{
         $now=time();
         $attemptBodies=[];
         $answer='unavailable';
-        $exchange=static function(string $body) use ($p,$w,&$attemptBodies,&$answer): array {
+        $exchange=static function(string $body) use ($p,$w,$free,&$attemptBodies,&$answer): array {
             $req=westy_continuation_json($body);
             $record=westy_continuation_record($p,$w['id'],$req['grant_key'],'takeback');
             check(!$p->inTransaction() && $record['body']===$body && $record['request_sha256']===hash('sha256',$body),
                 'request committed and hash checked before external send');
             $attemptBodies[]=$body;
+            if ($answer==='granted') {
+                return array_replace($free,['action'=>'takeback','event_key'=>$req['event_key'],'version'=>$req['expected_version'],
+                    'pending_grant'=>['issuer'=>'system','grant_key'=>$req['grant_key'],'assignee_id'=>$free['ticket']['assignee_id'],
+                        'expected_version'=>$req['expected_version'],'created_at'=>$req['occurred_at']]]);
+            }
             return ['ok'=>false,'error'=>$answer];
         };
         $clearExchange=static function() use ($p,$w,&$attemptBodies): void {
@@ -273,7 +351,9 @@ try{
                 check(westy_continuation_json($attemptBodies[1])['grant_key']!==$req['grant_key'],'new key after too soon');
             } elseif (in_array($answer,['version_conflict','not_needs_human'],true)) {
                 $newVersion=array_replace($free,['version'=>$free['version']+1]);
-                westy_takeback_step($p,$w,$newVersion,$exchange,$at+60);
+                check(westy_takeback_step($p,$w,$newVersion,$exchange,$at+3599)===['state'=>'waiting','reason'=>$answer]
+                    && count($attemptBodies)===1,'fresh status still waits an hour after '.$answer);
+                westy_takeback_step($p,$w,$newVersion,$exchange,$at+3600);
                 $next=westy_continuation_json($attemptBodies[1]);
                 check($next['expected_version']===$newVersion['version'] && $next['grant_key']!==$req['grant_key'],'fresh status after '.$answer);
             } else {
@@ -285,6 +365,59 @@ try{
             }
             $clearExchange();
         }
+        $notes=$p->prepare("SELECT detail FROM audit_log WHERE tenant_id=1 AND action='westy_takeback' AND detail LIKE ? ORDER BY id");
+        foreach ([
+            ['not_needs_human','not_needs_human','not_needs_human'],
+            ['version_conflict','version_conflict','version_conflict'],
+            ['version_conflict','not_needs_human','version_conflict'],
+            ['version_conflict','not_needs_human','granted','version_conflict'],
+        ] as $sequence) {
+            $finalBefore=westy_takeback_counts()['final'];
+            $sendAt=$now;
+            $log=continuation_test_stderr(static function() use ($p,$w,$free,$exchange,$sequence,&$answer,&$sendAt):void {
+                foreach ($sequence as $answer) {
+                    check(westy_takeback_step($p,$w,$free,$exchange,$sendAt)===['state'=>'takeback','result'=>$answer],'record '.$answer);
+                    $state=westy_takeback_state($p,$w);
+                    if ($answer==='granted') check($state['conflicts']===0 && $state['granted']===1,'grant resets only the refusal count');
+                    $sendAt=max($sendAt,$state['last_send_at'])+($answer==='granted'?86400:3600);
+                }
+            });
+            $requests=array_map('westy_continuation_json',$attemptBodies);
+            $keys=array_column($requests,'grant_key');
+            $notes->execute(['workflow='.$w['id'].' %']);
+            $expected=[];
+            foreach ($requests as $iReq=>$req) {
+                $expected[]=sprintf('workflow=%s session=%d grant=%s attempt=%d result=%s',
+                    $w['id'],$oldSid,$req['grant_key'],$req['attempt'],$sequence[$iReq]);
+            }
+            check(count($keys)===count($sequence) && count(array_unique($keys))===count($keys)
+                && $notes->fetchAll(PDO::FETCH_COLUMN)===$expected,'each send has a distinct key and exactly one matching note');
+            $state=westy_takeback_state($p,$w);
+            if (in_array('granted',$sequence,true)) {
+                check($log==='' && $state['conflicts']===1 && westy_takeback_counts()['final']===$finalBefore,
+                    'two refusals, a grant and a refusal leave the handoff eligible for a later retry');
+            } else {
+                check($log==='Westy take-back '.$w['id'].' stopped after repeated refusals: '.$answer.'.'.PHP_EOL,
+                    'only the third contradictory reply prints a diagnostic');
+                $later=continuation_test_stderr(static function() use ($p,$w,$free,$exchange,$sendAt):void {
+                    check(westy_takeback_step($p,$w,$free,$exchange,$sendAt)===['state'=>'ineligible','reason'=>'refusal_limit'],'fourth tick stops');
+                });
+                check($later==='' && count($attemptBodies)===3 && $state['conflicts']===3 && westy_takeback_counts()['final']===$finalBefore+1,
+                    'revisiting the stopped handoff sends, prints and counts nothing further');
+            }
+            $clearExchange();
+        }
+        $otherSession=array_replace($w,['session_id'=>$oldSid+1]);
+        $otherGrant=westy_workflow_uuid();
+        $seedTakeback($otherGrant,$oldSid+1,$free['version']);
+        westy_takeback_note($p,$otherSession,$otherGrant,1,'version_conflict');
+        $foreignDetail=sprintf('workflow=%s session=%d grant=%s attempt=1 result=not_needs_human',$w['id'],$oldSid,$otherGrant);
+        tenant_unbind();
+        try { tenant_scope(2,static fn()=>mp_active_tenant_write($p,2,static fn()=>mp_audit_write($p,2,null,null,'westy_takeback',$foreignDetail,'',true))); }
+        finally { tenant_bind(1); }
+        check(westy_takeback_state($p,$otherSession)['conflicts']===1 && westy_takeback_state($p,$w)['conflicts']===0,
+            'only notes from the bound tenant and the current session contribute refusals');
+        $clearExchange();
         $answer='unavailable';
         westy_takeback_step($p,$w,$free,$exchange,$now);
         $oldRequest=westy_continuation_json($attemptBodies[0]);
@@ -321,9 +454,26 @@ try{
         try {westy_continuation_step($p,$w['id'],$receiver,true);} catch (WestyTakebackUnbound $e) {$unbound=true;}
         check($unbound && $server['resume_calls']===0 && !westy_continuation_records($p,$w['id'],'intent'),
             'the worker surfaces an unbound system grant without preparing or sending a resume');
+        $p->exec("CREATE TRIGGER synthetic_unbound_audit_failure BEFORE INSERT ON audit_log FOR EACH ROW
+            BEGIN IF NEW.action='westy_takeback_unbound' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic audit failure'; END IF; END");
+        try {
+            $unboundBefore=westy_takeback_counts()['unbound'];
+            $line=continuation_test_stderr(static fn()=>westy_continuation_tick($p));
+            check($line==='Westy continuation '.$w['id'].' held: the grant does not match a saved take-back request.'.PHP_EOL
+                && westy_takeback_counts()['unbound']===$unboundBefore+1,'a failed audit write still counts and prints the unbound grant');
+        } finally { $p->exec('DROP TRIGGER synthetic_unbound_audit_failure'); }
+        continuation_test_unbound_ticks($p,$w['id'],3);
         $GLOBALS['CONFIG']['westy_queue']['retry']=['takeback_enabled'=>false];
         check(westy_continuation_step($p,$w['id'],$receiver,true)===['state'=>'held','reason'=>'takeback_disabled'],
             'the paused worker holds a pending system grant quietly');
+        $counts=westy_takeback_counts();
+        $firstBody=count($server['bodies']);
+        foreach ([1,2] as $tick) {
+            check(!westy_continuation_tick($p) && westy_takeback_counts()['held']===$counts['held']+$tick
+                && westy_takeback_counts()['sent']===$counts['sent'] && $server['resume_calls']===0,'pending system grant counts once on each paused tick');
+        }
+        check(array_column(array_map('westy_continuation_json',array_slice($server['bodies'],$firstBody)),'action')===['status','status'],
+            'paused ticks only poll ownership');
         unset($GLOBALS['CONFIG']['westy_queue']['retry']);
         foreach ([[$oldSid+1,$server['version']],[$oldSid,$server['version']+1]] as [$sid,$version]) {
             $status['pending_grant']['grant_key']=westy_workflow_uuid();
@@ -350,6 +500,7 @@ try{
         $sameIntent=westy_continuation_prepare($p,$w['id'],$status);
         check($sameIntent['continuation_key']===$intent['continuation_key'] && westy_takeback_counts()['granted']===$grantedBefore+1,
             'a lost reply recovered from repeated status counts exactly once');
+        $checkExpired($intent);
         foreach (['version','issuer'] as $changed) {
             $changedGrant=static function(string $body) use ($receiver,$changed):array {
                 check(westy_continuation_json($body)['action']==='status','a changed grant cannot send a resume');
@@ -445,6 +596,7 @@ try{
         check(in_array($lockError,[1205,1213],true) && westy_reset_hash($first)===westy_reset_hash($second) && (int)$sessions->fetchColumn()===2,
             'competing activations create one new session and the losing connection recovers the same result');
     } else {
+        $checkExpired(westy_continuation_prepare($p,$w['id'],westy_continuation_status($w,$receiver)));
         $GLOBALS['CONFIG']['westy_queue']['retry']=['takeback_enabled'=>false,'max_attempts'=>0];
     }
     $continued=westy_continuation_step($p,$w['id'],$receiver);
@@ -721,6 +873,37 @@ if ($systemFixture) {
         try { westy_continuation_prepare($p,$wid,$third); } catch (RuntimeException $e) { $why=$e->getMessage(); }
         check($why==='continuation_retry_limit'&&westy_queue_active($p)===null,'a bound third grant cannot start a session');
     } finally { diag_unlock($p,$lock);unset($GLOBALS['continuation_receiver']); }
+
+    tenant_unbind();
+    try {
+        tenant_scope(2,static function() use ($p,$wire):void {
+            $workflow=westy_workflow_uuid();
+            $customer=westy_workflow_uuid();
+            $queue=westy_workflow_uuid();
+            $p->prepare('INSERT INTO clients(id,tenant_id,suite_customer_id) VALUES(42002,2,?)')->execute([$customer]);
+            $p->exec('UPDATE agents SET client_id=42002 WHERE tenant_id=2 AND id=2');
+            $p->exec("INSERT INTO alerts(agent_id,rule_key,metric_key,instance,severity,status,opened_at) VALUES(2,'cpu','cpu','','critical','open',UTC_TIMESTAMP())");
+            $alert=(int)$p->lastInsertId();
+            $p->prepare("INSERT INTO westy_diag_sessions(tenant_id,user_id,agent_id,status,workflow_key,closed_at) VALUES(2,3,2,'done',?,UTC_TIMESTAMP())")
+                ->execute([$workflow]);
+            $sid=(int)$p->lastInsertId();
+            $p->prepare("INSERT INTO westy_alert_workflows(id,tenant_id,alert_id,agent_id,session_id,tenant_slug,customer_id,remote_version,remote_state,ticket_id,ticket_url)
+                VALUES(?,2,?,2,?,'other',?,4,'needs_human',88,'https://safeharbor.8westit.com/ticket.php?id=88')")->execute([$workflow,$alert,$sid,$customer]);
+            $p->prepare("INSERT INTO westy_alert_queues(id,tenant_id,user_id,request_key,selection_sha256,status,reason) VALUES(?,2,3,?,?,'completed','complete')")
+                ->execute([$queue,westy_workflow_uuid(),hash('sha256',(string)$alert)]);
+            $p->prepare("INSERT INTO westy_alert_queue_items(tenant_id,queue_id,position,alert_id,agent_id,client_id,customer_id,rule_key,device_name,
+                alert_message,status,reason,session_id,finished_at) VALUES(2,?,1,?,2,42002,?,'cpu','Fixture device','Synthetic alert','needs_human','needs_human',?,UTC_TIMESTAMP())")
+                ->execute([$queue,$alert,$customer,$sid]);
+            $GLOBALS['continuation_receiver']=static function(string $body) use ($wire):array {
+                $req=westy_continuation_json($body);
+                check($req['action']==='status' && $req['tenant_slug']==='other','second tenant only polls its own grant');
+                return array_replace($wire['granted'],array_intersect_key($req,array_flip(['action','event_key','workflow_key','customer_id','tenant_slug','alert_key'])));
+            };
+            $lock=diag_lock($p,'queue');
+            check($lock!==null,'second tenant owns its fixture queue lock');
+            try { continuation_test_unbound_ticks($p,$workflow,2); } finally { diag_unlock($p,$lock); }
+        });
+    } finally { unset($GLOBALS['continuation_receiver']);tenant_bind(1); }
 }
 echo "$pass explicit unsent repair continuation checks passed\n";
 if (!$systemFixture) {

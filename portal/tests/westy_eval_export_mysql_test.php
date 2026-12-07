@@ -22,6 +22,11 @@ try {
     $p=new PDO($dsn.';dbname='.$schema,$config['db']['user'],$config['db']['pass'],$opts);
     $p->exec("SET time_zone='+00:00'");
     $tables=eval_seed($p,time());
+    // A saved review from a producer with a stage name outside the current vocabulary.
+    $stage=['version'=>1,'name'=>'fixture_unlisted_stage','timeout_seconds'=>60,'evidence_sha256'=>str_repeat('b',64),'updates'=>[]];
+    $review=['version'=>3,'stage'=>$stage,'stage_sha256'=>hash('sha256',json_encode($stage,JSON_THROW_ON_ERROR))];
+    $p->prepare('UPDATE westy_diag_probes SET terminal_review_json=? WHERE id=52 AND session_id=51')
+        ->execute([json_encode($review,JSON_THROW_ON_ERROR)]);
     $counts=static function () use ($p,$tables): array {
         $result=[];
         foreach ($tables as $table) $result[$table]=(int)$p->query("SELECT COUNT(*) FROM $table")->fetchColumn();
@@ -44,6 +49,9 @@ try {
     $lines=explode("\n",rtrim($out,"\n"));
     ex_mysql_check(count($lines)===2 && str_contains($err,'records=2'),'one record per in-window alert');
     $records=array_map(static fn($l)=>json_decode($l,true,16,JSON_THROW_ON_ERROR),$lines);
+    ex_mysql_check($code===0 && !str_contains($err,'invalid_unknown_stage') && !str_contains($out,$stage['name'])
+        && array_sum(array_column($records,'probes_unknown'))===1
+        && array_map('westy_eval_validate_line',$lines)===[null,null],'the full export includes the unknown-outcome probe without exposing its unlisted stage');
     $ordinals=array_column($records,'tenant');
     ex_mysql_check($ordinals===[1,2] && count(array_unique(array_column($records,'case')))===2,'only contributing tenants receive ordinals and pseudonyms');
     $p->exec("UPDATE alerts SET resolved_at='2000-01-01 00:00:00',status='resolved' WHERE agent_id=8");
