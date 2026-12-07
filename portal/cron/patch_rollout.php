@@ -1,6 +1,6 @@
 <?php
 /**
- * Milepost — Phase 3 increment 2b: patch ring-rollout driver (CLI-only, every 1 min).
+ * Milepost — Phase 3 increment 2b: patch ring-rollout driver (CLI-only, every 15 minutes).
  *
  * Drives each `running` patch_rollouts row through its ring order. Per current-ring device:
  *   pending -> installing when online with approved Windows updates or app upgrades inside a window
@@ -11,10 +11,12 @@
  * max_failure_pct, HALT. Reuses the 2a patch_install job, maintenance windows, and the patch policy.
  * PORTAL-ONLY — no agent change. Gated by config.php patch.enabled.
  *
- * cPanel cron (every minute):
- *   * * * * * /usr/local/bin/php /home/<acct>/public_html/8westit/webapp/portal/cron/patch_rollout.php >/dev/null 2>&1
+ * cPanel cron (every 15 minutes):
+ *   0,15,30,45 * * * * /usr/local/bin/php /home/<acct>/public_html/8westit/webapp/portal/cron/patch_rollout.php >/dev/null 2>&1
  */
 declare(strict_types=1);
+const PATCH_ROLLOUT_SCAN_TIMEOUT = 6 * 3600;
+
 $mpHeartbeat = null;
 if (PHP_SAPI === 'cli' && is_file(__DIR__ . '/../lib/cron_heartbeat.php')) {
     require_once __DIR__ . '/../lib/cron_heartbeat.php';
@@ -186,7 +188,10 @@ function patch_rollout_tick(PDO $pdo, array $ro, string $now, int $nowTs, callab
     };
     foreach ($ts->fetchAll() as $t) {
         try { patch_target_step($pdo, $ro, $t, $nowTs, $failedInstallAgents, $clientBlocked); }
-        catch (Throwable $e) { if ($tenantFailures < 9999) $tenantFailures++; }
+        catch (Throwable $e) {
+            if (!$pdo->inTransaction() || ($e instanceof PDOException && patch_restart_serialization_failure($e))) throw $e;
+            if ($tenantFailures < 9999) $tenantFailures++;
+        }
     }
 
     // 3) Ring completion → auto-halt on failures, else advance after bake.
@@ -329,7 +334,6 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
         // pushed KBs/apps as "still pending" and fail a target that actually succeeded. Per track: wait
         // until a fresh scan lands, then decide verified vs failed. If no fresh scan arrives within ~6h
         // of the install completing, fail honestly with a clear reason.
-        $SIX_HOURS = 6 * 3600;
         $kbList  = patch_kb_sanitize((string)$t['kb_list']);
         $appList = winget_id_sanitize((string)$t['app_list']);
         $wu  = ($kbList  && (int)$t['install_job_id'] > 0) ? rollout_job_times($pdo, (int)$t['install_job_id']) : null;
@@ -344,7 +348,7 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
             // so compare against job START (picked_at), not completion, or a real success would wait to 6h.
             $fresh = $scanTs !== null && $wu !== null && $wu['start'] !== null && $scanTs > $wu['start'];
             if (!$fresh) {
-                if ($wu !== null && $wu['done'] !== null && ($nowTs - $wu['done']) >= $SIX_HOURS) {
+                if ($wu !== null && $wu['done'] !== null && ($nowTs - $wu['done']) >= PATCH_ROLLOUT_SCAN_TIMEOUT) {
                     rollout_install_failed($pdo, $t, 'no post-install scan received', $failedInstallAgents);
                 }
                 return;   // keep waiting (bounded by the 6h-after-completion check above)
@@ -361,7 +365,7 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
             $scanTs = ($ws && !empty($ws['last_scan_at'])) ? strtotime($ws['last_scan_at'] . ' UTC') : null;
             $fresh  = $scanTs !== null && $app !== null && $app['start'] !== null && $scanTs > $app['start'];
             if (!$fresh) {
-                if ($app !== null && $app['done'] !== null && ($nowTs - $app['done']) >= $SIX_HOURS) {
+                if ($app !== null && $app['done'] !== null && ($nowTs - $app['done']) >= PATCH_ROLLOUT_SCAN_TIMEOUT) {
                     rollout_install_failed($pdo, $t, 'no post-install scan received', $failedInstallAgents);
                 }
                 return;
@@ -387,15 +391,10 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
             if ($installDone > 0) {
                 $boot = patch_restart_boot_state($pdo, $aid, $installDone, $nowTs);
                 if ($boot['state'] === 'booted') {
-                    if ($nowTs >= $boot['boot_ts'] + $SIX_HOURS) {
-                        rollout_restart_timed_out($pdo, $t, 'no patch scan received after the computer was restarted');
-                    } else {
-                        rollout_rescan_after_restart($pdo, $aid);
-                    }
+                    rollout_rescan_after_restart($pdo, $t, $boot['boot_ts'], $nowTs);
                     return;
                 }
-                if ($boot['state'] === 'unknown' && $boot['sample_ts'] !== null
-                    && $nowTs - $boot['sample_ts'] < PATCH_RESTART_SAMPLE_WAIT) return;
+                if (patch_restart_wait_for_sample($boot, $installDone, $nowTs)) return;
             }
             patch_restart_mint($pdo, (int)$ro['id'], $tid, $aid, $policy, $installDone, $graceMin, $prompt, $nowTs);
             return;
@@ -418,7 +417,7 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
             if ((int)($t['reboot_scan_job_id'] ?? 0) === 0) {
                 if (!rollout_agent_seen_after($pdo, $aid, $returnAfter)) {
                     if ($nowTs >= $returnAfter + 30 * 60) {
-                        rollout_restart_timed_out($pdo, $t, 'computer did not return after controlled restart');
+                        rollout_restart_failed($pdo, $t, 'computer did not return after controlled restart');
                     }
                     return;
                 }
@@ -457,7 +456,7 @@ function rollout_install_failed(PDO $pdo, array $target, string $reason, array &
 }
 
 /** The installed target is locked while waiting for the computer or its post-boot scan. */
-function rollout_restart_timed_out(PDO $pdo, array $target, string $reason): void
+function rollout_restart_failed(PDO $pdo, array $target, string $reason): void
 {
     tenant_query($pdo, "UPDATE patch_rollout_targets t JOIN patch_rollouts r ON r.id=t.rollout_id
         SET t.state='failed', t.last_error=? WHERE t.id=? AND t.state='installed' AND t.agent_id=? AND r.tenant_id=?",
@@ -470,14 +469,27 @@ function rollout_queue_patch_scan(PDO $pdo, int $agentId): int
 }
 
 /** The active-tenant transaction serializes the scan check with other job writers. */
-function rollout_rescan_after_restart(PDO $pdo, int $agentId): void
+function rollout_rescan_after_restart(PDO $pdo, array $target, int $bootTs, int $nowTs): void
 {
     if (!$pdo->inTransaction()) throw new LogicException('Restart rescan requires the rollout transaction');
-    $open = $pdo->prepare("SELECT j.id FROM jobs j JOIN agents a ON a.id=j.agent_id
+    $agentId = (int)$target['agent_id'];
+    // An open scan can supply the report even if it was queued before boot. Only failures from this boot count.
+    $st = $pdo->prepare("SELECT j.status FROM jobs j JOIN agents a ON a.id=j.agent_id
         WHERE a.tenant_id=? AND a.id=? AND a.is_archived=0
-          AND j.job_type='patch_scan' AND j.status IN ('queued','running') LIMIT 1");
-    $open->execute([tenant_require(), $agentId]);
-    if ($open->fetchColumn() !== false) return;
+          AND j.job_type='patch_scan' AND (j.status IN ('queued','running') OR
+              (j.status IN ('error','expired') AND COALESCE(j.finished_at,j.picked_at,j.created_at) >= FROM_UNIXTIME(?)))
+        ORDER BY (j.status IN ('error','expired')) DESC LIMIT 1");
+    $st->execute([tenant_require(), $agentId, $bootTs]);
+    $status = $st->fetchColumn();
+    if (in_array($status, ['error','expired'], true)) {
+        rollout_restart_failed($pdo, $target, 'patch scan after the restart did not complete');
+        return;
+    }
+    if ($nowTs >= $bootTs + PATCH_ROLLOUT_SCAN_TIMEOUT) {
+        rollout_restart_failed($pdo, $target, 'no patch scan received after the computer was restarted');
+        return;
+    }
+    if ($status !== false) return;
 
     // The tick can commit other targets after an error, so keep this scan and its audit together.
     $pdo->exec('SAVEPOINT rollout_restart_rescan');

@@ -58,6 +58,27 @@ foreach ($bootCases as $name => [$row, $scan, $state, $bootTs, $sampleTs]) {
         ++$failed;
     }
 }
+
+// Keep the install clock fixed while new samples arrive on later 15-minute cron ticks.
+$installDone = $now - 60;
+$waitCases = [
+    'fresh_null_uptime' => [$now, $metric($now, null), false],
+    'fresh_null_uptime_next_tick' => [$now + 900, $metric($now + 900, null), false],
+    'fresh_invalid_uptime' => [$now, $metric($now, 'bad'), false],
+    'no_sample' => [$now, null, false],
+    'recent_stale_sample' => [$now, $metric($now - 300, 86400), true],
+    'old_sample' => [$now, $metric($now - 901, 86400), false],
+    'just_before_install_deadline' => [$installDone + 899, $metric($installDone + 599, 86400), true],
+    'renewed_sample_at_install_deadline' => [$installDone + 900, $metric($installDone + 600, 86400), false],
+];
+foreach ($waitCases as $name => [$tickTs, $row, $wait]) {
+    $boot = patch_restart_boot_evidence($row, $installDone, $installDone, $tickTs);
+    if (patch_restart_wait_for_sample($boot, $installDone, $tickTs) !== $wait) {
+        fwrite(STDERR, "$name failed\n");
+        ++$failed;
+    }
+}
 if ($failed) exit(1);
 echo count($cases) . " patch restart decisions passed\n";
 echo count($bootCases) . " patch restart boot evidence cases passed\n";
+echo count($waitCases) . " patch restart sample wait cases passed\n";

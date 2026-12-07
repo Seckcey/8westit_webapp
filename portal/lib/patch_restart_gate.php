@@ -8,7 +8,7 @@ const PATCH_RESTART_SAMPLE_FRESH = 180;
 const PATCH_RESTART_SAMPLE_WAIT = 900;
 const PATCH_RESTART_ALREADY_DONE = 'Restart not sent: this computer was already restarted after the updates';
 
-/** Compare the server's UTC sample with the install or job time and the last patch scan. */
+/** Compare the server's UTC sample with install completion and the last patch scan. */
 function patch_restart_boot_evidence(?array $metric, ?int $lastScanTs, int $afterTs, int $nowTs): array
 {
     $sampledAt = $metric['sampled_at'] ?? null;
@@ -29,14 +29,40 @@ function patch_restart_boot_evidence(?array $metric, ?int $lastScanTs, int $afte
     return ['state' => $state, 'boot_ts' => $bootTs, 'sample_ts' => $sampleTs];
 }
 
+/** Only a usable, recently stale measurement can delay minting, and only until the install deadline. */
+function patch_restart_wait_for_sample(array $boot, int $installDone, int $nowTs): bool
+{
+    return $boot['state'] === 'unknown' && $boot['boot_ts'] !== null
+        && $nowTs - $boot['sample_ts'] < PATCH_RESTART_SAMPLE_WAIT
+        && $nowTs < $installDone + PATCH_RESTART_SAMPLE_WAIT;
+}
+
+/** A serialization failure invalidates the surrounding claim or rollout transaction. */
+function patch_restart_serialization_failure(PDOException $e): bool
+{
+    return (string)$e->getCode() === '40001' || ($e->errorInfo[0] ?? null) === '40001';
+}
+
+function patch_restart_lookup_failed(PDOException $e, int $agentId): void
+{
+    if (patch_restart_serialization_failure($e)) throw $e;
+    error_log("Update rollout could not read restart evidence for computer $agentId (SQLSTATE " . $e->getCode() . ').');
+}
+
 function patch_restart_boot_state(PDO $pdo, int $agentId, int $afterTs, int $nowTs): array
 {
-    $st = $pdo->prepare('SELECT m.uptime_secs, m.sampled_at, UNIX_TIMESTAMP(s.last_scan_at) AS last_scan_ts
-        FROM agent_metrics_latest m JOIN agents a ON a.id=m.agent_id
-        LEFT JOIN agent_patch_status s ON s.agent_id=a.id
-        WHERE a.id=? AND a.tenant_id=? AND a.is_archived=0');
-    $st->execute([$agentId, tenant_require()]);
-    $metric = $st->fetch(PDO::FETCH_ASSOC) ?: null;
+    $tenantId = tenant_require();
+    try {
+        $st = $pdo->prepare('SELECT m.uptime_secs, m.sampled_at, UNIX_TIMESTAMP(s.last_scan_at) AS last_scan_ts
+            FROM agent_metrics_latest m JOIN agents a ON a.id=m.agent_id
+            LEFT JOIN agent_patch_status s ON s.agent_id=a.id
+            WHERE a.id=? AND a.tenant_id=? AND a.is_archived=0');
+        $st->execute([$agentId, $tenantId]);
+        $metric = $st->fetch(PDO::FETCH_ASSOC) ?: null;
+    } catch (PDOException $e) {
+        patch_restart_lookup_failed($e, $agentId);
+        $metric = null;
+    }
     $lastScanTs = isset($metric['last_scan_ts']) ? (int)$metric['last_scan_ts'] : null;
     return patch_restart_boot_evidence($metric, $lastScanTs, $afterTs, $nowTs);
 }
@@ -179,6 +205,34 @@ function patch_restart_expire(PDO $pdo, int $agentId, int $jobId, string $reason
     if ($close->rowCount() !== 1) throw new RuntimeException('Restart hold did not persist');
 }
 
+/** Called only for a tagged restart whose job and matching target have been locked by the claim. */
+function patch_restart_claim_already_done(PDO $pdo, int $agentId, int $targetId, int $jobId, ?int $createdTs, int $nowTs): bool
+{
+    $tenantId = tenant_require();
+    try {
+        $row = tenant_query($pdo, "SELECT s.reboot_pending, UNIX_TIMESTAMP(s.last_scan_at) AS scan_ts,
+                UNIX_TIMESTAMP(COALESCE(wu.finished_at,wu.picked_at)) AS wu_done,
+                UNIX_TIMESTAMP(COALESCE(app.finished_at,app.picked_at)) AS app_done
+            FROM patch_rollout_targets t JOIN patch_rollouts r ON r.id=t.rollout_id
+            JOIN agents a ON a.id=t.agent_id AND a.tenant_id=r.tenant_id AND a.is_archived=0
+            LEFT JOIN agent_patch_status s ON s.agent_id=a.id
+            LEFT JOIN jobs wu ON wu.id=t.install_job_id AND wu.agent_id=a.id AND wu.job_type='patch_install' AND t.kb_list<>''
+            LEFT JOIN jobs app ON app.id=t.winget_job_id AND app.agent_id=a.id AND app.job_type='winget_install' AND t.app_list<>''
+            WHERE r.tenant_id=? AND a.id=? AND t.id=? AND t.reboot_job_id=?",
+            [$tenantId, $agentId, $targetId, $jobId])->fetch(PDO::FETCH_ASSOC);
+    } catch (PDOException $e) {
+        patch_restart_lookup_failed($e, $agentId);
+        return false;
+    }
+    if (!$row) return false;
+    if ($createdTs !== null && isset($row['reboot_pending']) && (int)$row['reboot_pending'] === 0
+        && (int)$row['scan_ts'] > $createdTs) return true;
+
+    // The portal can queue a job during the reboot. Use the same later install completion as the mint.
+    $installDone = max((int)$row['wu_done'], (int)$row['app_done']);
+    return $installDone > 0 && patch_restart_boot_state($pdo, $agentId, $installDone, $nowTs)['state'] === 'booted';
+}
+
 /** Called with the authenticated agent and candidate job locked, immediately before delivery. */
 function patch_restart_claim_allowed(PDO $pdo, int $agentId, array $job): bool
 {
@@ -207,8 +261,8 @@ function patch_restart_claim_allowed(PDO $pdo, int $agentId, array $job): bool
     if ($owned && (!$tagged || $plan['patch_rollout_target_id'] === (int)$link['target_id'])
         && is_int($warning) && $warning >= 30 && $warning <= 900) {
         $now = time();
-        if ($tagged && $link['created_ts'] !== null
-            && patch_restart_boot_state($pdo, $agentId, (int)$link['created_ts'], $now)['state'] === 'booted') {
+        $createdTs = $link['created_ts'] === null ? null : (int)$link['created_ts'];
+        if ($tagged && patch_restart_claim_already_done($pdo, $agentId, (int)$link['target_id'], $jobId, $createdTs, $now)) {
             $reason = PATCH_RESTART_ALREADY_DONE;
         } else {
             $windowId = $link['window_id'] === null ? null : (int)$link['window_id'];
