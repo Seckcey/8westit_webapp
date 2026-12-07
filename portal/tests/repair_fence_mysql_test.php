@@ -346,7 +346,7 @@ if ($group === 'poll' || $group === 'legacy_poll') {
             $id = (int)$p->query("SELECT id FROM jobs WHERE agent_id=1 AND status='queued'")->fetchColumn();
             if ($source === 'schedule_without_links') {
                 $p->exec('RENAME TABLE fence_fixture_hidden_links TO script_dispatch_links');
-                check((bool)intake_sql($p,"SELECT 1 FROM audit_log WHERE tenant_id=1 AND agent_id=1 AND action='unattended_script_queued' AND detail=?",['job='.$id])->fetchColumn(),
+                check((bool)intake_sql($p,"SELECT 1 FROM audit_log WHERE tenant_id=1 AND agent_id=1 AND action='unattended_script_queued' AND detail=?",['job='.$id.' schedule=1'])->fetchColumn(),
                     'a schedule minted before dispatch links were installed retains its origin across installation');
             }
             $p->exec("UPDATE agents SET presence='online',last_seen_at=UTC_TIMESTAMP() WHERE tenant_id=1 AND id=1");
@@ -360,7 +360,7 @@ if ($group === 'poll' || $group === 'legacy_poll') {
             check(!empty($run['ok']) && $run['reason']==='fired','the real dispatcher reserved the sessionless automation');
             $id = (int)$run['job_id'];
             if (!$coordinated) {
-                check((bool)intake_sql($p,"SELECT 1 FROM audit_log WHERE tenant_id=1 AND agent_id=1 AND action='unattended_script_queued' AND detail=?",['job='.$id])->fetchColumn(),
+                check((bool)intake_sql($p,"SELECT 1 FROM audit_log WHERE tenant_id=1 AND agent_id=1 AND action='unattended_script_queued' AND detail=?",['job='.$id.' automation=2'])->fetchColumn(),
                     'the sessionless job keeps a tenant-bound origin independent of automation-run retention');
             }
             if ($coordinated) {
@@ -388,7 +388,7 @@ if ($group === 'poll' || $group === 'legacy_poll') {
                 check(repair_execution_legacy_background_job($p,1,$id),'cascading away the run cannot remove the queued job’s origin');
             });
             fence_transaction($p,static function () use ($p,$id): void {
-                intake_sql($p,"DELETE FROM audit_log WHERE tenant_id=1 AND agent_id=1 AND action='unattended_script_queued' AND detail=?",['job='.$id]);
+                intake_sql($p,"DELETE FROM audit_log WHERE tenant_id=1 AND agent_id=1 AND action='unattended_script_queued' AND detail=?",['job='.$id.' automation=2']);
                 check(repair_execution_legacy_background_job($p,1,$id),'a run queued before origin auditing is recognized by its original job link');
             });
         }
@@ -413,6 +413,132 @@ if ($group === 'poll' || $group === 'legacy_poll') {
         check(fence_agent_poll($root,$token) === null,'a later poll cannot deliver the same job twice');
         queue_finish_job($id);
         queue_finish_job($old);
+    }
+    if (!$coordinated) {
+        $refusedAudit = static fn(int $jobId, string $reason): int => (int)intake_sql($p,
+            "SELECT COUNT(*) FROM audit_log WHERE tenant_id=1 AND agent_id=1 AND action='repair_refused' AND detail=?",
+            ['job='.$jobId.' reason='.$reason])->fetchColumn();
+        $seedHeldSchedule = static function (int $oldJobId, int $scheduleId) use ($p, $root, $token, $dispatch, $job): int {
+            repair_test_seed_unknown_job($p, $oldJobId, 1, 'Synthetic earlier delivery', 16 * 60);
+            intake_sql($p, "UPDATE jobs SET job_type='powershell',status='running',finished_at=NULL WHERE id=? AND agent_id=1", [$oldJobId]);
+            $p->exec("UPDATE agents SET presence='offline',last_seen_at=UTC_TIMESTAMP()-INTERVAL 16 MINUTE WHERE tenant_id=1 AND id=1");
+            intake_sql($p, 'UPDATE script_schedules SET last_run_at=NULL WHERE id=?', [$scheduleId]);
+            check(str_contains($dispatch(), 'fired=1'), "schedule $scheduleId queues while running job $oldJobId precedes the hold");
+            $id = (int)$p->query("SELECT id FROM jobs WHERE agent_id=1 AND status='queued'")->fetchColumn();
+            $p->exec("UPDATE agents SET presence='online',last_seen_at=UTC_TIMESTAMP() WHERE tenant_id=1 AND id=1");
+            check(fence_agent_poll($root, $token) === null && $job($id)['status'] === 'queued'
+                && repair_execution_hold_notice($p, 1)['job_id'] === $oldJobId,
+                "poll defers queued schedule job $id under hold $oldJobId");
+            return $id;
+        };
+
+        // Control case: the schedule stays on and unchanged during the hold; after lapse the job is delivered.
+        $controlId = $seedHeldSchedule(46000, 1);
+        fence_window_expiry($p, 46000, -1);
+        $controlSent = fence_agent_poll($root, $token);
+        check((int)($controlSent['id'] ?? 0) === $controlId && $job($controlId)['status'] === 'running'
+            && (int)intake_sql($p, "SELECT COUNT(*) FROM audit_log WHERE tenant_id=1 AND agent_id=1 AND action='repair_refused' AND detail LIKE ?", ['job='.$controlId.' %'])->fetchColumn() === 0,
+            'control: a deferred schedule that stays on and unchanged is delivered after the hold lapses');
+        queue_finish_job($controlId);
+        queue_finish_job(46000);
+
+        // Schedule turned off during the hold: after lapse the job is refused, not delivered, and stays off.
+        $offId = $seedHeldSchedule(46100, 1);
+        $disabled = schedule_set_enabled(1, false);
+        check(!empty($disabled['ok']) && !empty($disabled['changed']), 'schedule 1 is turned off during the hold');
+        fence_window_expiry($p, 46100, -1);
+        $offAfter = fence_agent_poll($root, $token);
+        $offJob = $job($offId);
+        check($offAfter === null && $offJob['status'] === 'expired' && $offJob['picked_at'] === null && $offJob['finished_at'] !== null
+            && $offJob['output'] === 'Refused: the scheduled script was turned off, deleted, or changed before delivery.'
+            && $refusedAudit($offId, 'schedule_disabled') === 1
+            && (int)$p->query('SELECT is_enabled FROM script_schedules WHERE id=1')->fetchColumn() === 0,
+            'a deferred schedule turned off during the hold is refused with output and audit after lapse');
+        check(fence_agent_poll($root, $token) === null && $refusedAudit($offId, 'schedule_disabled') === 1,
+            'a later poll leaves the refused schedule expired without duplicate audits');
+        queue_finish_job(46100);
+
+        // Schedule whose script changes during the hold: refused after lapse even if the new revision is approved.
+        $p->exec("INSERT INTO scripts(id,tenant_id,name,description,language,platform,body,risk_level)
+            VALUES(3,1,'Fixture changed observation','Changed script fixture','powershell','powershell','Write-Output 2','low')");
+        approve('script', 3);
+        $p->exec("INSERT INTO script_schedules(id,tenant_id,script_id,is_enabled,scope_type,scope_id,recurrence,interval_min)
+            VALUES(4,1,3,1,'device',1,'interval',60)");
+        approve('schedule', 4);
+        $changedId = $seedHeldSchedule(46200, 4);
+        $p->exec("UPDATE scripts SET body='Write-Output 2 changed',version=version+1 WHERE id=3 AND tenant_id=1");
+        approve('script', 3);
+        approve('schedule', 4);
+        fence_window_expiry($p, 46200, -1);
+        $changedJob = fence_agent_poll($root, $token) === null ? $job($changedId) : [];
+        check(($changedJob['status'] ?? null) === 'expired' && ($changedJob['picked_at'] ?? 'x') === null
+            && ($changedJob['output'] ?? null) === 'Refused: the scheduled script was turned off, deleted, or changed before delivery.'
+            && $refusedAudit($changedId, 'script_changed') === 1,
+            'a deferred schedule whose script body changed during the hold is refused after lapse');
+        check(!empty(schedule_set_enabled(4, false)['ok']), 'disable changed-script fixture schedule');
+        queue_finish_job(46200);
+
+        // Schedule deleted during the hold: refused after lapse.
+        $p->exec("INSERT INTO scripts(id,tenant_id,name,description,language,platform,body,risk_level)
+            VALUES(4,1,'Fixture deleted observation','Deleted schedule fixture','powershell','powershell','Write-Output 3','low')");
+        approve('script', 4);
+        $p->exec("INSERT INTO script_schedules(id,tenant_id,script_id,is_enabled,scope_type,scope_id,recurrence,interval_min)
+            VALUES(5,1,4,1,'device',1,'interval',60)");
+        approve('schedule', 5);
+        $deletedId = $seedHeldSchedule(46300, 5);
+        schedule_delete(5);
+        fence_window_expiry($p, 46300, -1);
+        $deletedJob = fence_agent_poll($root, $token) === null ? $job($deletedId) : [];
+        check(($deletedJob['status'] ?? null) === 'expired' && ($deletedJob['picked_at'] ?? 'x') === null
+            && ($deletedJob['output'] ?? null) === 'Refused: the scheduled script was turned off, deleted, or changed before delivery.'
+            && $refusedAudit($deletedId, 'schedule_deleted') === 1,
+            'a deferred schedule deleted during the hold is refused after lapse');
+        queue_finish_job(46300);
+
+        // Sessionless automation turned off during the hold: refused after lapse and stays off.
+        $p->exec("INSERT INTO alerts(id,agent_id,rule_key,metric_key,instance,severity,status,opened_at,message)
+            VALUES(44002,1,'cpu','cpu','','warning','open',UTC_TIMESTAMP(),'Synthetic disabled automation alert')");
+        repair_test_seed_unknown_job($p, 46400, 1, 'Synthetic earlier delivery', 16 * 60);
+        intake_sql($p, "UPDATE jobs SET job_type='cmd',status='running',finished_at=NULL WHERE id=46400 AND agent_id=1");
+        $autoOffRun = automation_dispatch_candidate(2, ['id' => 44002]);
+        check(!empty($autoOffRun['ok']) && $autoOffRun['reason'] === 'fired', 'sessionless automation 2 queues before hold');
+        $autoOffId = (int)$autoOffRun['job_id'];
+        check(fence_agent_poll($root, $token) === null && $job($autoOffId)['status'] === 'queued'
+            && repair_execution_hold_notice($p, 1)['job_id'] === 46400,
+            'poll defers queued sessionless automation under hold');
+        $autoDisabled = automation_set_enabled(2, false);
+        check(!empty($autoDisabled['ok']) && !empty($autoDisabled['changed']), 'automation 2 is turned off during the hold');
+        fence_window_expiry($p, 46400, -1);
+        $autoOffJob = fence_agent_poll($root, $token) === null ? $job($autoOffId) : [];
+        check(($autoOffJob['status'] ?? null) === 'expired' && ($autoOffJob['picked_at'] ?? 'x') === null
+            && ($autoOffJob['output'] ?? null) === 'Refused: the automation was turned off, deleted, or changed before delivery.'
+            && $refusedAudit($autoOffId, 'automation_disabled') === 1
+            && (int)$p->query('SELECT is_enabled FROM automations WHERE id=2')->fetchColumn() === 0,
+            'a deferred sessionless automation turned off during the hold is refused after lapse');
+        queue_finish_job(46400);
+
+        // Sessionless automation deleted during the hold (with cascaded automation_runs): refused after lapse.
+        $p->exec("INSERT INTO automations VALUES(3,1,'Fixture deleted automation',4,1,'device',1,'cpu','any',0,0)");
+        approve('automation', 3);
+        $p->exec("INSERT INTO alerts(id,agent_id,rule_key,metric_key,instance,severity,status,opened_at,message)
+            VALUES(44003,1,'cpu','cpu','','warning','open',UTC_TIMESTAMP(),'Synthetic deleted automation alert')");
+        repair_test_seed_unknown_job($p, 46500, 1, 'Synthetic earlier delivery', 16 * 60);
+        intake_sql($p, "UPDATE jobs SET job_type='cmd',status='running',finished_at=NULL WHERE id=46500 AND agent_id=1");
+        $autoDelRun = automation_dispatch_candidate(3, ['id' => 44003]);
+        check(!empty($autoDelRun['ok']) && $autoDelRun['reason'] === 'fired', 'sessionless automation 3 queues before hold');
+        $autoDelId = (int)$autoDelRun['job_id'];
+        check(fence_agent_poll($root, $token) === null && $job($autoDelId)['status'] === 'queued'
+            && repair_execution_hold_notice($p, 1)['job_id'] === 46500,
+            'poll defers queued sessionless automation 3 under hold');
+        automation_delete(3);
+        intake_sql($p, 'DELETE FROM automation_runs WHERE automation_id=3');
+        fence_window_expiry($p, 46500, -1);
+        $autoDelJob = fence_agent_poll($root, $token) === null ? $job($autoDelId) : [];
+        check(($autoDelJob['status'] ?? null) === 'expired' && ($autoDelJob['picked_at'] ?? 'x') === null
+            && ($autoDelJob['output'] ?? null) === 'Refused: the automation was turned off, deleted, or changed before delivery.'
+            && $refusedAudit($autoDelId, 'automation_deleted') === 1,
+            'a deferred sessionless automation deleted during the hold is refused after lapse even after its run cascades');
+        queue_finish_job(46500);
     }
 }
 

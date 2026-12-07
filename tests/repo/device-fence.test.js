@@ -57,6 +57,8 @@ test('poll checks deferred shell work after expiry and before choosing a payload
   const deferred = fn(execution, 'repair_execution_poll_deferred');
   assert.match(deferred, /expires_at>UTC_TIMESTAMP\(\) FOR UPDATE/);
   assert.match(deferred, /repair_execution_legacy_background_job\([\s\S]*?repair_execution_expired_hold\(/);
+  assert.match(deferred, /repair_execution_legacy_background_authorized\(/);
+  assert.doesNotMatch(fn(execution, 'repair_execution_legacy_background_authorized'), /is_enabled\s*=/);
   assert.match(fn(execution, 'repair_execution_claim_scoped'), /repair_execution_background_receipt\(\$r\).*repair_execution_expired_hold\(/s);
   assert.match(read('portal/lib/audit_trail.php'), /'unattended_script_queued'\s*=>\s*'Queued an unattended script'/);
 });
@@ -114,4 +116,14 @@ test('one hold message feeds the escaped device banner and plain-text plan progr
   for (const source of [device, plans]) {
     assert.doesNotMatch(source, /innerHTML[^\n]*(?:[Hh]eld|holdNotice)|(?:[Hh]eld|holdNotice)[^\n]*innerHTML/);
   }
+});
+
+test('agent.php $render_flash closure does not capture $rotationNotice in its use list', () => {
+  const device = read('portal/public/agent.php');
+  const flashClosure = device.match(/\$render_flash\s*=\s*(?:static\s+)?function\s*\(([^)]*)\)\s*use\s*\(([^)]*)\)/);
+  assert.ok(flashClosure, 'agent.php defines $render_flash with a parameter list and use list');
+  assert.match(flashClosure[1], /\$rotationNotice\b/,
+    '$render_flash accepts $rotationNotice as a parameter');
+  assert.doesNotMatch(flashClosure[2], /\$rotationNotice\b/,
+    '$render_flash must not capture $rotationNotice in its use list');
 });

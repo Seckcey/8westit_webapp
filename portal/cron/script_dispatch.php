@@ -142,7 +142,7 @@ try {
                     $link->execute([(int)$enq['job_id'], (int)$s['id'], (int)$ctx['script']['id'], (int)$aid]);
                 } else {
                     // Before dispatch links are installed the poll still needs durable schedule provenance.
-                    mp_audit_write($pdo, tenant_require(), null, (int)$aid, 'unattended_script_queued', 'job='.(int)$enq['job_id'], '', true);
+                    mp_audit_write($pdo, tenant_require(), null, (int)$aid, 'unattended_script_queued', 'job='.(int)$enq['job_id'].' schedule='.(int)$s['id'], '', true);
                 }
                 $made++;
             }

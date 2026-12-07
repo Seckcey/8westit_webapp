@@ -270,7 +270,7 @@ function automation_dispatch_candidate_scoped(int $aid, array $al, ?int $session
                 if ($bind->rowCount() !== 1) return ['ok' => false, 'reason' => 'internal_error'];
                 if (!$requiresExecution && $sessionId === null) {
                     // Deleting the automation cascades to its runs. Keep the queued job identifiable.
-                    mp_audit_write($pdo, tenant_require(), null, (int)$al['agent_id'], 'unattended_script_queued', 'job='.(int)$enq['job_id'], '', true);
+                    mp_audit_write($pdo, tenant_require(), null, (int)$al['agent_id'], 'unattended_script_queued', 'job='.(int)$enq['job_id'].' automation='.$id, '', true);
                 }
                 if ($isV2) {
                     $scriptFp = automation_approval_script_fingerprint($ctx['script']);

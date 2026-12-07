@@ -814,54 +814,161 @@ function repair_execution_background_receipt(array $receipt): bool
 }
 
 /** Before coordination, only the dispatcher can link a schedule or automation run to a job. */
-function repair_execution_legacy_background_job(PDO $pdo, int $agentId, int $jobId): bool
+function repair_execution_legacy_background_job(PDO $pdo, int $agentId, int $jobId, ?array &$origin = null): bool
 {
+    $origin = null;
     $tid = tenant_require();
     try {
-        $link = $pdo->prepare('SELECT 1 FROM script_dispatch_links l JOIN agents a ON a.id=l.agent_id
+        $link = $pdo->prepare('SELECT l.schedule_id, l.script_id FROM script_dispatch_links l JOIN agents a ON a.id=l.agent_id
             WHERE a.tenant_id=? AND a.id=? AND l.job_id=?');
         $link->execute([$tid, $agentId, $jobId]);
-        if ($link->fetchColumn()) return true;
+        $row = $link->fetch(PDO::FETCH_ASSOC);
+        if ($row) {
+            $origin = ['kind' => 'schedule', 'subject_id' => (int)$row['schedule_id'], 'script_id' => (int)$row['script_id']];
+            return true;
+        }
     } catch (PDOException $e) {
         if (($e->errorInfo[1] ?? null) !== 1146) throw $e;
     }
     // Session-bound recipes require coordination. A legacy automation run here is sessionless.
-    $origin = tenant_prepare($pdo, "SELECT 1 FROM agents a WHERE a.tenant_id=? AND a.id=? AND
-        (EXISTS (SELECT 1 FROM automation_runs ar JOIN automations au ON au.id=ar.automation_id
-            WHERE au.tenant_id=a.tenant_id AND ar.agent_id=a.id AND ar.job_id=?)
-         OR EXISTS (SELECT 1 FROM audit_log l WHERE l.tenant_id=a.tenant_id AND l.agent_id=a.id
-            AND l.action='unattended_script_queued' AND l.detail=?))");
-    $origin->execute([$tid, $agentId, $jobId, 'job='.$jobId]);
-    return (bool)$origin->fetchColumn();
+    $run = $pdo->prepare('SELECT ar.automation_id FROM automation_runs ar JOIN agents a ON a.id=ar.agent_id
+        WHERE a.tenant_id=? AND a.id=? AND ar.job_id=? LIMIT 1');
+    $run->execute([$tid, $agentId, $jobId]);
+    $automationId = $run->fetchColumn();
+    if ($automationId !== false) {
+        $origin = ['kind' => 'automation', 'subject_id' => (int)$automationId, 'script_id' => null];
+        return true;
+    }
+    $audit = $pdo->prepare("SELECT l.detail FROM audit_log l JOIN agents a ON a.id=l.agent_id
+        WHERE a.tenant_id=? AND a.id=? AND l.tenant_id=a.tenant_id AND l.action='unattended_script_queued'
+          AND (l.detail=? OR l.detail LIKE ?) ORDER BY l.id DESC LIMIT 1");
+    $audit->execute([$tid, $agentId, 'job='.$jobId, 'job='.$jobId.' %']);
+    $detail = $audit->fetchColumn();
+    if ($detail === false) return false;
+    if (preg_match('/^job=' . $jobId . ' (schedule|automation)=([1-9][0-9]*)$/D', (string)$detail, $match) === 1) {
+        $origin = ['kind' => $match[1], 'subject_id' => (int)$match[2], 'script_id' => null];
+    } else {
+        $origin = ['kind' => 'unknown', 'subject_id' => null, 'script_id' => null];
+    }
+    return true;
+}
+
+/** Recheck current schedule/automation authority before delivering an uncoordinated background job. */
+function repair_execution_legacy_background_authorized(PDO $pdo, int $agentId, int $jobId, ?array $origin, ?string &$reason = null): bool
+{
+    $reason = null;
+    $tid = tenant_require();
+    $kind = $origin['kind'] ?? '';
+    $subjectId = (int)($origin['subject_id'] ?? 0);
+    if (!in_array($kind, ['schedule', 'automation'], true) || $subjectId < 1) {
+        $reason = 'origin_deleted_or_unknown';
+        return false;
+    }
+    require_once __DIR__.'/automation.php';
+    require_once __DIR__.'/automation_approval.php';
+    if (!($kind === 'automation' ? automation_enabled() : scheduled_scripts_enabled())) {
+        $reason = $kind.'_disabled';
+        return false;
+    }
+    $jq = $pdo->prepare('SELECT j.job_type, j.payload, a.id, a.client_id, a.site_id, a.group_id, a.isolated
+        FROM jobs j JOIN agents a ON a.id=j.agent_id
+        WHERE a.tenant_id=? AND a.id=? AND j.id=? AND a.is_archived=0 FOR UPDATE');
+    $jq->execute([$tid, $agentId, $jobId]);
+    $job = $jq->fetch(PDO::FETCH_ASSOC);
+    if (!$job || !empty($job['isolated'])) {
+        $reason = 'device_unavailable';
+        return false;
+    }
+    $table = $kind === 'automation' ? 'automations' : 'script_schedules';
+    $subject = mp_lock_row($pdo, $table, $subjectId);
+    if (!$subject) {
+        $reason = $kind.'_deleted';
+        return false;
+    }
+    if (empty($subject['is_enabled'])) {
+        $reason = $kind.'_disabled';
+        return false;
+    }
+    if (!self_healing_v2_scope_matches($subject, $job)) {
+        $reason = 'scope_changed';
+        return false;
+    }
+    $scriptId = (int)($subject['script_id'] ?? 0);
+    if (($origin['script_id'] ?? null) !== null && $scriptId !== (int)$origin['script_id']) {
+        $reason = 'script_changed';
+        return false;
+    }
+    $script = $scriptId > 0 ? mp_lock_row($pdo, 'scripts', $scriptId) : null;
+    if (!$script) {
+        $reason = 'script_deleted';
+        return false;
+    }
+    if ((string)($script['language'] ?? '') !== (string)$job['job_type']
+        || !hash_equals((string)($script['body'] ?? ''), (string)$job['payload'])) {
+        $reason = 'script_changed';
+        return false;
+    }
+    $itemDecisions = mp_lock_decisions($pdo, $kind, (int)$subject['id']);
+    $scriptDecisions = mp_lock_decisions($pdo, 'script', (int)$script['id']);
+    $standing = function_exists('automation_standing_read') ? automation_standing_read($pdo, true) : null;
+    $states = automation_approval_material_states($kind, $subject, $script, $itemDecisions, $scriptDecisions, $standing);
+    if ($states['subject_state'] !== MP_APPROVAL_APPROVED || $states['script_state'] !== MP_APPROVAL_APPROVED) {
+        $reason = 'approval_changed';
+        return false;
+    }
+    return true;
 }
 
 /** The authenticated poll owns the tenant and device locks. Cache the hold only for this poll. */
 function repair_execution_poll_deferred(PDO $pdo, int $agentId, int $jobId, bool $coordinated, ?array &$hold): bool
 {
     $tid = tenant_require();
+    $origin = null;
     if ($coordinated) {
         // An expired or refused lease must go through normal claim refusal even on a held device.
         $receipt = tenant_query($pdo, 'SELECT owner_kind,session_id,subject_id FROM repair_executions
             WHERE tenant_id=? AND agent_id=? AND job_id=? AND refused_at IS NULL AND delivered_at IS NULL
             AND expires_at>UTC_TIMESTAMP() FOR UPDATE', [$tid, $agentId, $jobId])->fetch(PDO::FETCH_ASSOC);
         if (!$receipt || !repair_execution_background_receipt($receipt)) return false;
-    } elseif (!repair_execution_legacy_background_job($pdo, $agentId, $jobId)) {
+    } elseif (!repair_execution_legacy_background_job($pdo, $agentId, $jobId, $origin)) {
         return false;
     }
     $hold ??= repair_execution_expired_hold($pdo, $agentId) ?? [];
-    if (!$hold) return false;
+    $refuseOutput = null;
+    $refuseAudit = null;
+    $refuseReason = null;
+    if ($hold) {
+        // The four historical closeouts require an empty queue. An unreceipted reservation has
+        // no lease to clear it, so refuse this unsent job there and leave the closeout available.
+        require_once __DIR__.'/repair_reconciliation.php';
+        if (!$coordinated && repair_reconciliation_enabled()) {
+            $manifest = repair_reconciliation_manifest();
+            if ((int)$manifest['tenant_id'] === $tid && (int)$manifest['agent_id'] === $agentId && isset($manifest['jobs'][$hold['job_id']])) {
+                $refuseOutput = REPAIR_EXECUTION_HELD_TEXT;
+            }
+        }
+    } elseif (!$coordinated && !repair_execution_legacy_background_authorized($pdo, $agentId, $jobId, $origin, $refuseReason)) {
+        $refuseOutput = match ($origin['kind'] ?? '') {
+            'schedule' => 'Refused: the scheduled script was turned off, deleted, or changed before delivery.',
+            'automation' => 'Refused: the automation was turned off, deleted, or changed before delivery.',
+            default => 'Refused: the scheduled script or automation could not be verified before delivery.',
+        };
+        $refuseAudit = 'job='.$jobId.' reason='.($refuseReason ?? 'authority_expired_or_changed');
+    } else {
+        return false;
+    }
 
-    // The four historical closeouts require an empty queue. An unreceipted reservation has
-    // no lease to clear it, so refuse this unsent job there and leave the closeout available.
-    require_once __DIR__.'/repair_reconciliation.php';
-    if (!$coordinated && repair_reconciliation_enabled()) {
-        $manifest = repair_reconciliation_manifest();
-        if ((int)$manifest['tenant_id'] === $tid && (int)$manifest['agent_id'] === $agentId && isset($manifest['jobs'][$hold['job_id']])) {
-            $refuse = $pdo->prepare(script_runs_legacy_sql($pdo, "UPDATE jobs j JOIN agents a ON a.id=j.agent_id
-                SET j.status='expired', j.finished_at=UTC_TIMESTAMP(), j.output=?
-                WHERE a.tenant_id=? AND a.id=? AND j.id=? AND j.status='queued' AND j.picked_at IS NULL/*script_run_legacy*/", 'j'));
-            $refuse->execute([REPAIR_EXECUTION_HELD_TEXT, $tid, $agentId, $jobId]);
-            if ($refuse->rowCount() === 1) self_healing_v2_job_completion_update($pdo, $jobId, $agentId);
+    if ($refuseOutput !== null) {
+        $refuse = $pdo->prepare(script_runs_legacy_sql($pdo, "UPDATE jobs j JOIN agents a ON a.id=j.agent_id
+            SET j.status='expired', j.finished_at=UTC_TIMESTAMP(), j.output=?
+            WHERE a.tenant_id=? AND a.id=? AND j.id=? AND j.status='queued' AND j.picked_at IS NULL/*script_run_legacy*/", 'j'));
+        $refuse->execute([$refuseOutput, $tid, $agentId, $jobId]);
+        if ($refuse->rowCount() === 1) {
+            require_once __DIR__.'/self_healing.php';
+            self_healing_v2_job_completion_update($pdo, $jobId, $agentId);
+            if ($refuseAudit !== null) {
+                mp_audit_write($pdo, $tid, null, $agentId, 'repair_refused', $refuseAudit, '', true);
+            }
         }
     }
     return true;
