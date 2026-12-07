@@ -96,6 +96,14 @@ test('F8: the governed-action toggle path writes its audit row (regression pin)'
   assert.match(TOOLS_ACTION, /audit\(\(int\)\$user\['id'\], null, 'tool_action_toggle'/, 'the toggle audit names the operator');
 });
 
+test('the toggle checks catalogue ownership before writing the switch', () => {
+  const branch = TOOLS_ACTION.split("if ($action === 'toggle') {")[1];
+  assert.ok(branch, 'missing toggle branch');
+  const decision = branch.indexOf('tool_toggle_allowed(');
+  const write = branch.indexOf('tool_set_enabled(');
+  assert.ok(decision >= 0 && write > decision, 'check the catalogue row before updating it');
+});
+
 test('tool_invoke: capability gate + carve-out routing + audible audit note', () => {
   assert.match(TOOLS, /require_once __DIR__ . '\/isolation\.php';/, 'tools must load the isolation library');
   assert.match(TOOLS, /\$reqCap = mp_isolation_required_capability\(\$jobType\);/, 'the capability gate must consult the map');

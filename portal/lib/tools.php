@@ -136,6 +136,7 @@ if (defined('MP_TOOLS_LIFECYCLE_SEAM_ONLY') && MP_TOOLS_LIFECYCLE_SEAM_ONLY === 
 
 require_once __DIR__ . '/bootstrap.php';
 require_once __DIR__ . '/tenancy.php';        // Phase 7 / T-1: the scoping seam (tool_actions is scoped)
+require_once __DIR__ . '/settings_access.php';
 require_once __DIR__ . '/realtime.php';
 require_once __DIR__ . '/jobs.php';
 require_once __DIR__ . '/job_dispatch.php';
@@ -529,24 +530,35 @@ function tool_close_expired_invocations(int $agentId): void
     } catch (Throwable $e) { /* tool tables optional / not migrated — never break the poll */ }
 }
 
-/**
- * Admin: enable/disable a seeded action. Returns bool ok.
- *
- * THE CATALOGUE FORM IS DELIBERATE ON THIS WRITE, and it is a KNOWN TENANT-2 LIMITATION, recorded
- * rather than silently accepted (T-7, 2026-08-10). Every `tool_actions` row in production carries
- * tenant_id NULL — they are built-ins that ship with the product (measured 2026-08-10: 2 of 2) — so
- * a STRICT `tenant_id = ?` predicate here would match nothing and make Governed Quick Actions
- * permanently un-toggleable: a live feature break, today, for the sake of a boundary no second
- * tenant is yet behind. The catalogue form preserves today's behaviour exactly.
- *
- * What it costs: once a second MSP exists, either tenant's admin toggling a shared built-in changes
- * it for BOTH. Making that safe needs PER-TENANT enablement (an override row keyed by tenant, the
- * `tenant_settings` shape), which is a schema and UX decision, not a predicate — so it belongs to
- * the slice that builds it, not to this one. Until then: shared catalogue rows are shared state.
- */
+/** Until per-tenant overrides ship, only a house admin may change a shared catalogue switch. */
+function tool_toggle_allowed(array $user, array $toolRow): bool|string
+{
+    if (($user['role'] ?? '') !== 'admin') return 'Admins only';
+    if (array_key_exists('tenant_id', $toolRow)) {
+        if ($toolRow['tenant_id'] === null) {
+            return mp_settings_platform($user) ? true : 'Only a house administrator can change a shared action.';
+        }
+        $tenantId = (int)($user['tenant_id'] ?? 0);
+        if ($tenantId > 0 && (int)$toolRow['tenant_id'] === $tenantId) return true;
+    }
+    return 'This action belongs to another workspace.';
+}
+
 function tool_set_enabled(string $id, bool $on): bool
 {
-    try { tenant_prepare(db(), 'UPDATE tool_actions SET is_enabled=? WHERE id=? AND (tenant_id IS NULL OR tenant_id=?)')->execute([$on ? 1 : 0, $id, tenant_require()]); return true; }
+    try {
+        $tenantId = tenant_require();
+        $user = current_user();
+        if (($user['role'] ?? '') !== 'admin' || (int)($user['tenant_id'] ?? 0) !== $tenantId) return false;
+        // Check ownership in the UPDATE too: a catalogue row can change after the endpoint reads it.
+        $st = tenant_prepare(db(), 'UPDATE tool_actions SET is_enabled=? WHERE id=? AND (tenant_id=? OR (tenant_id IS NULL AND ?))');
+        if (!$st->execute([(int)$on, $id, $tenantId, (int)mp_settings_platform($user)])) return false;
+        if ($st->rowCount() === 1) return true;
+
+        // MySQL also reports zero changed rows when the allowed switch is already in this state.
+        $row = tool_get($id);
+        return $row !== null && tool_toggle_allowed($user, $row) === true && (int)$row['is_enabled'] === (int)$on;
+    }
     catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // else the toggle audits a write that never happened
     catch (Throwable $e) { return false; }
 }

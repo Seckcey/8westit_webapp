@@ -12,11 +12,17 @@ $tid = tenant_require();
 $action = (string)($_POST['action'] ?? '');
 $id = (int)($_POST['id'] ?? 0);
 $scope = (string)($_POST['scope'] ?? '');
+$clientScopeDenied = $action === 'ignore' && $scope === 'client' && $user['role'] !== 'admin';
 try {
     $ok = $action === 'restore'
         ? alert_ignore_restore(db(),$tid,$id,(int)$user['id'])
-        : ($action === 'ignore' && alert_ignore_save(db(),$tid,$id,$scope,(int)$user['id']));
+        : ($action === 'ignore' && !$clientScopeDenied && alert_ignore_save(db(),$tid,$id,$scope,(int)$user['id'],$clientScopeDenied));
     if ($ok) audit((int)$user['id'],null,'alert_ignore_' . $action,'id=' . $id . ' scope=' . $scope);
 } catch (Throwable $e) { $ok = false; }
+if ($clientScopeDenied) {
+    http_response_code(403);
+    header('Content-Type: text/plain; charset=utf-8');
+    exit('Only an active administrator can ignore alerts for an entire client.');
+}
 $_SESSION['attention_notice'] = ['tenant_id'=>$tid,'message'=>$ok ? ($action === 'restore' ? 'Ignore removed. Matching active alerts can appear again.' : 'Alert ignored. Monitoring and history are retained.') : 'The change could not be saved. Refresh and try again.'];
 header('Location: work_queue.php' . ($action === 'restore' ? '?view=ignored' : ''),true,303);

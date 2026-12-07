@@ -5,8 +5,7 @@
  * Runs the real page in a child process behind a synthetic signed-in session. The real work-queue
  * model, plain-language helper and ignore rules are used (lib/work_queue.php, operator_language.php,
  * activity_events.php, alert_ignore.php); layout, tenancy, presence, update and Westy readers are
- * stubbed; SQLite in memory. The page's ignore and restore forms post to attention_action.php, which
- * this test does not touch: it checks that the forms are still there, unchanged.
+ * stubbed; SQLite in memory. Client-wide ignore denials exercise the real attention_action.php POST.
  */
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') exit(2);
@@ -16,11 +15,14 @@ function queue_check(bool $ok, string $why): void { global $count; if (!$ok) thr
 $root = sys_get_temp_dir() . '/mp-work-queue-page-' . bin2hex(random_bytes(8));
 mkdir($root . '/public', 0700, true); mkdir($root . '/lib', 0700);
 copy(__DIR__ . '/../public/work_queue.php', $root . '/public/work_queue.php');
+copy(__DIR__ . '/../public/attention_action.php', $root . '/public/attention_action.php');
 copy(__DIR__ . '/../public/westy.php', $root . '/public/westy.php');
 foreach (['work_queue', 'operator_language', 'activity_events', 'alert_ignore', 'freshness', 'suite_preferences','westy_intake_notice','westy_stop','westy_desk_findings'] as $lib) copy(__DIR__ . "/../lib/$lib.php", $root . "/lib/$lib.php");
 $written = ['public/work_queue.php', 'lib/work_queue.php', 'lib/operator_language.php', 'lib/activity_events.php', 'lib/alert_ignore.php', 'lib/freshness.php', 'lib/suite_preferences.php',
     'lib/render.php', 'lib/tenancy.php', 'lib/realtime.php', 'lib/patch.php', 'lib/westy_workflow.php', 'lib/westy_alert_queue.php', 'lib/ai.php', 'run.php',
-    'public/westy.php','lib/westy_intake_notice.php','lib/westy_stop.php','lib/westy_hub.php','lib/westy_desk_findings.php'];
+    'public/westy.php','lib/westy_intake_notice.php','lib/westy_stop.php','lib/westy_hub.php','lib/westy_desk_findings.php',
+    'lib/auth.php', 'public/attention_action.php'];
+file_put_contents($root . '/lib/auth.php', "<?php require_once __DIR__ . '/render.php';");
 foreach(['westy_runbook_queue','westy_opportunities_render','westy_feedback','westy_feedback_render','westy_help_health','westy_help_health_render','native_management'] as $edge){
     $written[]='lib/'.$edge.'.php';
     file_put_contents($root.'/lib/'.$edge.'.php',"<?php\n");
@@ -55,6 +57,8 @@ function enforce_https(): void {}
 function require_login(): array { return $GLOBALS['test_user']; }
 function e(mixed $v): string { return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8'); }
 function csrf_token(): string { return 'synthetic-csrf'; }
+function csrf_check(): void { if (($_POST['csrf'] ?? '') !== csrf_token()) throw new RuntimeException('Invalid fixture CSRF'); }
+function audit(...$args): void { $GLOBALS['test_audits'][] = $args; }
 function db(): PDO {
     static $p;
     if ($p) return $p;
@@ -89,6 +93,11 @@ class TenantNotScoped extends LogicException {}
 function tenant_require(): int { return (int)$GLOBALS['test_user']['tenant_id']; }
 function tenant_effective(): ?int { return tenant_require(); }
 function tenant_prepare(PDO $p, string $sql, ?int $tenantId = null): PDOStatement { return $p->prepare($sql); }
+function mp_active_tenant_write(PDO $p, int $tenantId, callable $write): mixed {
+    $p->beginTransaction();
+    try { $result = $write($p); $p->commit(); return $result; }
+    catch (Throwable $e) { $p->rollBack(); throw $e; }
+}
 function tenant_query(PDO $p, string $sql, array $args = [], ?int $tenantId = null): PDOStatement { $s = $p->prepare($sql); $s->execute($args); return $s; }
 PHP);
 file_put_contents($root . '/lib/realtime.php', "<?php\nfunction rt_enabled(): bool { return false; }\nfunction rt_presence(array \$ids, ?int \$tenantId = null): array { return []; }\n");
@@ -126,15 +135,18 @@ $GLOBALS['test_user'] = $input['user'] + ['id' => 1, 'username' => 'synthetic'];
 $GLOBALS['test_sql'] = $input['sql']; $GLOBALS['test_alerts'] = $input['alerts']; $GLOBALS['test_westy'] = $input['westy'];
 $GLOBALS['test_patch'] = null; $GLOBALS['test_network'] = $input['network'];
 if (is_array($input['patch'])) { $GLOBALS['test_patch'] = []; foreach ($input['patch'] as $id => $row) $GLOBALS['test_patch'][(int)$id] = $row; }
-$_SESSION = []; $_GET = $input['get']; $_SERVER['REQUEST_METHOD'] = 'GET';
+$_SESSION = []; $_GET = $input['get']; $_POST = $input['post'] ?? [];
+$_SERVER['REQUEST_METHOD'] = $input['post'] === null ? 'GET' : 'POST';
 require_once __DIR__.'/lib/render.php';
 db();$GLOBALS['desk_gateway_reads']=0;$started=hrtime(true);
 register_shutdown_function(static function ()use($started): void { echo "\n__TEST_STATE__" . json_encode(['status' => http_response_code() ?: 200,
-    'gateway_reads'=>$GLOBALS['desk_gateway_reads'],'page_ms'=>(hrtime(true)-$started)/1e6]); });
+    'gateway_reads'=>$GLOBALS['desk_gateway_reads'],'page_ms'=>(hrtime(true)-$started)/1e6,
+    'audits'=>$GLOBALS['test_audits'] ?? []]); });
+if ($input['post'] !== null) { require __DIR__ . '/public/attention_action.php'; return; }
 require __DIR__ . ($input['overview']?'/public/westy.php':'/public/work_queue.php');
 PHP);
-$run = static function (array $user, string $sql, array $alerts, ?array $patch = [], bool|string $westy = false, array $get = [], array $network = [],bool $overview=false) use ($root): array {
-    $input = json_encode(compact('user', 'sql', 'alerts', 'patch', 'westy', 'get', 'network','overview'), JSON_THROW_ON_ERROR);
+$run = static function (array $user, string $sql, array $alerts, ?array $patch = [], bool|string $westy = false, array $get = [], array $network = [],bool $overview=false, ?array $post=null) use ($root): array {
+    $input = json_encode(compact('user', 'sql', 'alerts', 'patch', 'westy', 'get', 'network','overview','post'), JSON_THROW_ON_ERROR);
     $pipes = [];
     $proc = proc_open([PHP_BINARY, $root . '/run.php'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
     if (!is_resource($proc)) throw new RuntimeException('Child process unavailable');
@@ -277,7 +289,21 @@ queue_check(substr_count($h, 'class="btn-sm btn-ghost attention-westy-link" href
     && str_contains($h, 'href="westy_diag.php?alert_id=100">Troubleshoot with Westy<span class="attention-sr">: FRONTDESK-02</span></a>'), 'Troubleshoot with Westy is a visible button on each alert row');
 queue_check(preg_match('/<div class="attention-menu-panel">[\s\S]*?<\/details>/', $h, $panel) === 1 && !str_contains($panel[0], 'westy_diag.php'), 'It is not inside the menu, which holds the Ignore choices only');
 queue_check(substr_count($h, '<form method="post" action="attention_action.php">') === 2 && substr_count($h, 'name="csrf" value="synthetic-csrf"') === 2, 'The ignore forms still post to attention_action.php with the token');
-foreach (['>Ignore once<', '>Ignore for this computer<', '>Ignore for this client<'] as $label) queue_check(substr_count($h, $label) === 2, "Ignore button $label");
+foreach (['>Ignore once<', '>Ignore for this computer<'] as $label) queue_check(substr_count($h, $label) === 2, "Technician ignore button $label");
+queue_check(!str_contains($h, 'name="scope" value="client"'), 'The technician menu omits client-wide ignore');
+$actorSql = $sql . "CREATE TABLE users(id INTEGER PRIMARY KEY,tenant_id INTEGER,is_active INTEGER,role TEXT);
+    INSERT INTO users VALUES(1,1,1,'tech');
+    INSERT INTO alerts VALUES(100,10,'disk_pct:C:','open');";
+$post = ['action'=>'ignore', 'scope'=>'client', 'id'=>100, 'csrf'=>'synthetic-csrf'];
+foreach (['tech','admin'] as $sessionRole) {
+    $denied = $run(['id'=>1,'tenant_id'=>1,'role'=>$sessionRole], $actorSql, $alerts, post: $post);
+    queue_check($denied['status'] === 403 && strip_tags($denied['html']) === $denied['html']
+        && str_contains(strtolower($denied['html']), 'administrator') && $denied['audits'] === [],
+        "Client ignore POST from a current tech returns a plain refusal, including a stale $sessionRole session");
+}
+$promotedSql = $actorSql . "UPDATE users SET role='admin' WHERE tenant_id=1 AND id=1;";
+$denied = $run($tech, $promotedSql, $alerts, post: $post);
+queue_check($denied['status'] === 403 && $denied['audits'] === [], 'A session admitted as a tech also needs admin access to submit client ignore');
 queue_check(str_contains($h, 'name="action" value="ignore"><input type="hidden" name="id" value="100">'), 'Same form fields');
 
 // The view links sit under the list and keep their names.
@@ -295,6 +321,7 @@ queue_check(substr_count($r['html'], 'Troubleshoot with Westy') === 2 && !str_co
 // Westy queue set up: one quiet bar above the list, tick boxes in the list, every id the queue script needs.
 $r = $run(['tenant_id' => 1, 'role' => 'admin'], $sql, $alerts, $patch, true);
 $h = $r['html'];
+foreach (['>Ignore once<', '>Ignore for this computer<', '>Ignore for this client<'] as $label) queue_check(substr_count($h, $label) === 2, "Administrator ignore button $label");
 queue_check(preg_match('/<section class="attention-westy westy-selection" id="westy-selection" data-csrf="synthetic-csrf" data-scope="1:1"/', $h) === 1, 'The selection section keeps its id and data');
 foreach (['id="westy-select-visible">Select visible alerts<', 'id="westy-clear-selection">Clear selection<', 'id="westy-selected-count"', 'id="westy-start-queue" disabled>Start Westy<',
           'id="westy-selection-list"', 'id="westy-selection-error"'] as $needle) queue_check(str_contains($h, $needle), "Queue control: $needle");

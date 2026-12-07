@@ -47,8 +47,17 @@ if ($action === 'toggle') {
     if ($role !== 'admin') { tool_audit_denied($uid, (string)($_POST['id'] ?? ''), 0, 'unauthorized_toggle'); json_err('Admins only', 403); }
     $id = (string)($_POST['id'] ?? '');
     $on = !empty($_POST['on']);
-    if ($id === '' || !tool_get($id)) json_err('Unknown action.', 404);
-    tool_set_enabled($id, $on);
+    $row = $id === '' ? null : tool_get($id);
+    if (!$row) json_err('Unknown action.', 404);
+    $decision = tool_toggle_allowed($user, $row);
+    if ($decision !== true) {
+        tool_audit_denied($uid, $id, 0, 'shared_catalogue');
+        json_err($decision, 403);
+    }
+    if (!tool_set_enabled($id, $on)) {
+        tool_audit_denied($uid, $id, 0, 'toggle_failed');
+        json_err('The action could not be changed. Refresh and try again.', 409);
+    }
     audit((int)$user['id'], null, 'tool_action_toggle', "action=$id on=" . ($on ? '1' : '0'));
     json_out(['ok' => true, 'id' => $id, 'enabled' => $on]);
 }
