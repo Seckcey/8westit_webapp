@@ -71,28 +71,34 @@ the model unknown, even if the configured product has since changed. The submiss
 the client's **Protection** tab identify a template requested for confirmed Secure Essentials.
 
 Release the gateway first to enable rejection details. Milepost tolerates either release order.
-If the gateway returns HTTP 400 to a provisions read or package create with `rejection_detail=1`,
+If a provisions read or package create with `rejection_detail=1` returns HTTP 400 with the
+old gateway's exact JSON refusal `{"error":{"message":"query strings are not accepted"}}`,
 Milepost retries once without the query and uses the older contract for that gateway for the
-rest of the worker process or web request.
+rest of the worker process or web request. Other HTTP 400 responses return `invalid_request` on the first send.
 
 If the gateway confirms that an EDR-on package request failed with `rejection_code=provider_rejected_parameters`,
 the worker submits one fresh request with EDR off and the same package settings. It records the
 fallback intent on the queue row before sending. A gateway 429, 401, 403 or 404 before the
 provider call leaves the fallback available. After the normal backoff, the worker checks the
-original rejection and package catalogue again. An unknown outcome, a different rejection, or a receipt
+original rejection and package catalogue again. Three fallback reservations refused with 401, 403
+or 404 put the row in **Needs an administrator**. Only these three statuses count toward the limit.
+Older rows without a recorded count start at zero. **Retry now** resets the count.
+An unknown outcome, a different rejection, or a receipt
 without that detail follows the existing receipt and retry rules. Historical requests with no
 evidence of their EDR setting use the ordinary template. A failed fallback receipt requires
 **Retry now**. An administrator can retry the normal template, but the row has already used its fallback.
 
 The fallback submission has the fixed audit reason `edr_off_license`. Once its receipt reports
 creation, Protection shows “Created without EDR: Bitdefender rejected the EDR setting for this client's license.”
-If the create response was lost, the worker never resends it. It considers only replacement
-receipts created at or after the fallback intent. The notice requires the client catalogue to
-confirm EDR is off on the package identified by that receipt. For older intents recorded to
-the second, a receipt from that same second has ambiguous timing. If no receipt can be
-attributed, a single package whose name exactly matches the template in the live catalogue
-for the same client binding closes the request as `package_available`. The EDR setting
-remains unconfirmed.
+After a lost response or an HTTP 409 on the fallback POST, the worker keeps the reservation and the
+original rejected request's reference. It checks for a replacement receipt without resending the POST.
+Milepost assumes the gateway and MySQL clocks are synchronized to within five seconds. A replacement
+receipt is eligible when its gateway creation time is at or after the MySQL intent time minus five seconds.
+For older intents recorded to the second, Milepost uses the start of the next second as the intent time.
+The notice requires the client catalogue to confirm EDR is off on the package identified by that receipt.
+If no receipt can be attributed, a single package whose name exactly matches the template in the live
+catalogue for the same client binding closes the request as `package_available`. The EDR setting remains
+unconfirmed.
 
 Operator-created clients queue in `needs_admin`. Signup and existing unmapped clients without a
 queue row are discovered on the client's **Protection** tab when automatic setup is enabled, where
@@ -158,6 +164,7 @@ later backfill can pick it up.
 | `outcome_unknown`, `receipt_unavailable` | Review Creation results and the client catalogue. An unknown creation is never replayed. |
 | `provider_rejected`, `attempts_exhausted` | After three definitive rejections, an active tenant admin can select **Retry now**. The worker checks the failed receipt and the client's catalogue before sending a fresh create with the current template. |
 | `edr_fallback_rejected` | Bitdefender also rejected the EDR-off request. Review the connection and product, then use **Retry now** for the normal template. |
+| `fallback_access_refused` | The gateway refused three fallback reservations. Check the provisioning identity and its access to this client, then use **Retry now**. |
 | `catalogue_unavailable`, `gateway_unavailable`, `gateway_refused` | Check the scoped connection, credentials and access. Temporary gateway failures are scheduled for another check. |
 | `verified`, `package_available` | Company or package setup is ready. Check computer installation separately. |
 

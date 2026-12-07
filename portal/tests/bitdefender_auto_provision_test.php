@@ -161,15 +161,15 @@ auto_check(mp_bd_auto_name_exists($names, 'STRAẞE') && !mp_bd_auto_name_exists
 $emptyLedger = static fn() => ['status' => 200, 'error' => '', 'body' => '{"operations":[]}'];
 $intentSecond = 1_800_000_000;
 $intentAt = $intentSecond * 1_000_000 + 123456;
-$stamp = gmdate('Y-m-d\TH:i:s', $intentSecond);
+$stamp = gmdate('Y-m-d\TH:i:s', $intentSecond - 5);
 foreach (['.123455999Z' => false, '.123456Z' => true, '.123456001Z' => true] as $fraction => $eligible) {
     auto_check(mp_bd_auto_receipt_since_intent(['created_at' => $stamp . $fraction], $intentAt) === $eligible,
-        'receipt time respects the inclusive microsecond boundary: ' . $fraction);
+        'receipt time respects the inclusive five-second clock tolerance: ' . $fraction);
 }
 $legacy = mp_bd_auto_unpack_request(['reason_code' => 'receipt_unavailable|fallback_intent', 'updated_at' => gmdate('Y-m-d H:i:s', $intentSecond)]);
 auto_check(!mp_bd_auto_receipt_since_intent(['created_at' => $stamp . '.999999Z'], mp_bd_auto_fallback_intent_at($legacy))
-    && mp_bd_auto_receipt_since_intent(['created_at' => gmdate('c', $intentSecond + 1)], mp_bd_auto_fallback_intent_at($legacy)),
-    'legacy second-precision intents cannot establish the ordering of receipts within the same second');
+    && mp_bd_auto_receipt_since_intent(['created_at' => gmdate('c', $intentSecond - 4)], mp_bd_auto_fallback_intent_at($legacy)),
+    'whole-second legacy intents apply the tolerance from the start of the next second');
 $unknown = ['kind' => 'package', 'reason_code' => 'outcome_unknown', 'operation_ref' => null, 'state' => 'queued', 'attempts' => 0] + $client;
 auto_check(!mp_bd_auto_receipt('tenant-a', $unknown, mp_bd_provision_config($raw), $emptyLedger)['ok'], 'an unknown backfill receipt cannot become a fresh submission after a rename');
 auto_check(!mp_bd_auto_receipt('tenant-a', ['reason_code' => 'checking_receipt'] + $unknown, mp_bd_provision_config($raw), $emptyLedger)['ok'],
@@ -205,6 +205,7 @@ foreach ([
     ['done', 'verified', 'edr_off_license', 'Ready. Bitdefender confirmed setup.', $fallbackNotice],
     ['submitted', 'checking_receipt', 'edr_off_license', 'Checking result. Checking the existing creation request.', $fallbackNotice],
     ['needs_admin', 'receipt_unavailable', null, 'Needs an administrator. The creation receipt could not be verified.', null],
+    ['needs_admin', 'fallback_access_refused', null, 'Needs an administrator. The gateway refused three fallback requests.', null],
     ['submitted', 'checking_receipt', 'PRIVATE-PROVIDER-TEXT', 'Checking result. Checking the existing creation request.', null],
 ] as [$state, $reason, $templateReason, $status, $notice]) {
     ob_start();

@@ -555,7 +555,10 @@ function mp_security_gateway_request(
         return ['ok' => false, 'error' => 'transport_error'];
     }
     if ($response['error'] !== '') return ['ok' => false, 'error' => $response['error']];
-    if ($withDetail && $response['status'] === 400) {
+    // The legacy refusal contains no commas. Reject extra or duplicate members before json_decode can collapse them.
+    if ($withDetail && $response['status'] === 400 && strlen($response['body']) <= MP_SECURITY_GATEWAY_MAX_RESPONSE_BYTES
+        && !str_contains($response['body'], ',')
+        && json_decode($response['body'], true, 4) === ['error' => ['message' => 'query strings are not accepted']]) {
         $legacyGateways[$config['base_url']] = true;
         // Keep the original payload and correlation ID. Sign the bare path with a fresh nonce.
         return mp_security_gateway_request($tenant, $resource, $config, $transport, $now, null, $reference, $payload);

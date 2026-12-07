@@ -74,11 +74,12 @@ foreach (['customer_provisions' => ['GET', 'provisions', null], 'customer_packag
 
 // Exercise Protection's history read and manual create in both orders, including a cold manual POST.
 $manualOp = array_replace($op, ['kind' => 'package', 'state' => 'created', 'name' => $package['name']]);
+$legacyQueryRefusal = '{"error":{"message":"query strings are not accepted"}}' . "\n";
 foreach ([['GET', 'POST'], ['POST', 'GET']] as $order) {
     $legacyConfig = ['base_url' => 'https://legacy-' . strtolower($order[0]) . '.example.test'] + $config;
     $requests = []; $nonces = [];
     $legacy = static function ($url, $headers, $timeout, $max, $method, $body) use (
-        $legacyConfig, $uuid, $p, $manualOp, &$requests, &$nonces
+        $legacyConfig, $uuid, $p, $manualOp, $legacyQueryRefusal, &$requests, &$nonces
     ): array {
         $path = parse_url($url, PHP_URL_PATH);
         $query = parse_url($url, PHP_URL_QUERY);
@@ -96,7 +97,7 @@ foreach ([['GET', 'POST'], ['POST', 'GET']] as $order) {
         provision_check($path === '/v1/tenants/tenant-a/customers/' . $uuid . ($method === 'GET' ? '/provisions' : '/packages')
             && $body === ($method === 'GET' ? '' : json_encode($p, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)),
             'legacy retry preserves method, customer and exact body including the manual correlation ID');
-        if ($query !== null) return ['status' => 400, 'body' => 'query strings are not accepted', 'error' => ''];
+        if ($query !== null) return ['status' => 400, 'body' => $legacyQueryRefusal, 'error' => ''];
         $data = $method === 'GET' ? ['operations' => [$manualOp]] : ['operation' => $manualOp];
         return ['status' => 200, 'body' => json_encode($data, JSON_THROW_ON_ERROR), 'error' => ''];
     };
@@ -112,7 +113,7 @@ foreach ([['GET', 'POST'], ['POST', 'GET']] as $order) {
         }
     }
     provision_check($requests === [[$order[0], 'rejection_detail=1'], [$order[0], null], [$order[1], null]],
-        'one 400 disables the query across both routes on this gateway');
+        'the old query refusal disables the query across both routes on this gateway');
 }
 require_once __DIR__ . '/../lib/bitdefender_workspace_view.php';
 require_once __DIR__ . '/page_head_standin.php';
@@ -134,12 +135,30 @@ provision_check(str_contains($html, '<summary>Creation results</summary>') && st
     'Protection renders legacy history, the manual creation notice and the package form');
 foreach ([400 => 2, 403 => 1, 429 => 1, 503 => 1] as $status => $expected) {
     $attempts = 0;
-    $refuse = static function () use (&$attempts, $status): array {
+    $refuse = static function () use (&$attempts, $status, $legacyQueryRefusal): array {
         ++$attempts;
-        return ['status' => $status, 'body' => '', 'error' => ''];
+        return ['status' => $status, 'body' => $legacyQueryRefusal, 'error' => ''];
     };
     $failedCreate = mp_bd_provision_create('tenant-a', $uuid, 'package', ['base_url' => "https://refused-$status.example.test"] + $config, $p, $refuse);
     provision_check(!$failedCreate['ok'] && $attempts === $expected, 'only the opted-in 400 repeats a create, once');
+}
+$currentGateway = ['base_url' => 'https://current.example.test'] + $config;
+foreach (['{"error":{"message":"invalid provisioning request"}}',
+    '{"error":{"message":"query strings are not accepted","reason":"invalid_request"}}',
+    '{"error":{"message":"query strings are not accepted"},"detail":null}',
+    '{"error":{"message":"invalid provisioning request","message":"query strings are not accepted"}}',
+    'query strings are not accepted', ''] as $body400) {
+    $requests = [];
+    $validation = static function ($url, $headers, $timeout, $max, $method) use (&$requests, $body400): array {
+        $requests[] = [$method, parse_url($url, PHP_URL_QUERY)];
+        return $method === 'POST' ? ['status' => 400, 'body' => $body400, 'error' => '']
+            : ['status' => 200, 'body' => '{"operations":[]}', 'error' => ''];
+    };
+    $failedCreate = mp_bd_provision_create('tenant-a', $uuid, 'package', $currentGateway, $p, $validation);
+    $nextRead = mp_bd_provision_operations('tenant-a', $uuid, $currentGateway, $validation);
+    provision_check($failedCreate === ['ok' => false, 'error' => 'invalid_request'] && $nextRead['ok']
+        && $requests === [['POST', 'rejection_detail=1'], ['GET', 'rejection_detail=1']],
+        'a validation 400 returns invalid_request after one send and the next read still requests detail');
 }
 $now=time();
 $review=['operation_ref'=>'op_'.str_repeat('a',32),'binding'=>['tenant'=>'tenant-a','customer_id'=>$uuid,'company_ref'=>'cmp_'.str_repeat('b',32),'mapping_revision'=>1],
