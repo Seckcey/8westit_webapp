@@ -1336,7 +1336,7 @@ function mp_managed_customer_operator_run(
                 $sender,
                 $identityConfirmationSigner
             ): array {
-                return match ($operation) {
+                $result = match ($operation) {
                     'list-held' => mp_managed_customer_operator_list_held($database, $tenantId, $tenantSlug, $options),
                     'requeue-dead-letter' => mp_managed_customer_operator_requeue_dead_letter($database, $tenantId, $options),
                     'inspect' => mp_managed_customer_operator_inspect(
@@ -1387,6 +1387,13 @@ function mp_managed_customer_operator_run(
                         $sender
                     ),
                 };
+                // Both CLI create variants arrive here after commit. Web onboarding supplies its own admin.
+                if (in_array($operation, ['create','create-identity'], true) && ($result['created'] ?? false) === true
+                    && (cfg('security_gateway', [])['customer_auto_provision_enabled'] ?? false) === true) {
+                    require_once __DIR__ . '/bitdefender_auto_provision.php';
+                    mp_bd_auto_enqueue($database, $tenantId, (int)$result['client_id'], 'company', null);
+                }
+                return $result;
             }
         );
         $payload = ['ok' => true, 'operation' => $operation, 'tenant_slug' => $tenantSlug] + $result;

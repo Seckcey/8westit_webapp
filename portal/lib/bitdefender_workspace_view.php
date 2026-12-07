@@ -5,6 +5,38 @@ require_once __DIR__ . '/capabilities.php';
 require_once __DIR__ . '/bitdefender_customer_view.php';
 require_once __DIR__ . '/bitdefender_customer_install_view.php';
 
+/** The setup panel accepts only the client ID and closed queue labels. It never renders a gateway receipt. */
+function mp_bd_auto_render_queue(?array $requests, int $clientId, bool $canRetry): void
+{
+    if ($clientId <= 0 || $requests === []) return;
+    if ($requests === null) {
+        echo '<p class="bd-notice">Automatic Bitdefender setup status is unavailable.</p>';
+        return;
+    }
+    $states = ['queued' => 'Queued', 'submitted' => 'Checking result', 'done' => 'Ready', 'needs_admin' => 'Needs an administrator'];
+    ?>
+    <section class="bd-provision-history" aria-label="Automatic Bitdefender setup">
+      <h2>Automatic Bitdefender setup</h2>
+      <?php foreach ($requests as $request):
+          $kind = $request['kind']; $state = $request['state'];
+          if (!in_array($kind, ['company','package'], true) || !isset($states[$state])) continue; ?>
+        <div class="bd-provision-result">
+          <strong><?= $kind === 'company' ? 'GravityZone company' : 'Windows package' ?></strong>
+          <span><?= e($states[$state]) ?>. <?= e(mp_bd_auto_reason_text($request['reason_code'])) ?></span>
+          <?php if ($canRetry && $state === 'needs_admin'): ?>
+            <form method="post" action="<?= e(mp_bd_workspace_url('computers', $clientId)) ?>">
+              <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+              <input type="hidden" name="action" value="retry_provision">
+              <input type="hidden" name="kind" value="<?= e($kind) ?>">
+              <button class="btn-ghost" type="submit">Retry now</button>
+            </form>
+          <?php endif; ?>
+        </div>
+      <?php endforeach; ?>
+    </section>
+    <?php
+}
+
 function mp_bd_workspace_protection_text(array $endpoint): string
 {
     return match ($endpoint['detail_state'] ?? '') {
@@ -162,6 +194,7 @@ function mp_bd_workspace_render(array $m): void
   <?php endif; ?>
 
   <?php if (is_string($m['provisionNotice'] ?? null)): ?><p class="bd-notice" role="status"><?= e($m['provisionNotice']) ?></p><?php endif; ?>
+  <?php if (array_key_exists('autoRequests', $m)) mp_bd_auto_render_queue($m['autoRequests'], $clientId, ($m['user']['role'] ?? '') === 'admin'); ?>
   <?php if (($m['canProvision'] ?? false)===true): ?>
     <?php if (($m['provisionOperations'] ?? null)===null): ?><p class="bd-notice">Creation status could not be refreshed. Check again before submitting another creation.</p>
     <?php elseif ($m['provisionOperations']!==[]): ?>

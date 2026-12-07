@@ -783,6 +783,10 @@ return [
         'customer_provisioning_enabled' => false,
         'customer_provisioning_key_id' => '',
         'customer_provisioning_hmac_secret' => '',
+        // Queue a company and per-client Windows package after admin onboarding. Enable after reviewing the backfill plan.
+        'customer_auto_provision_enabled' => false,
+        // Monthly GravityZone product for new companies. An empty or unsupported model pauses automatic writes.
+        'customer_auto_provision_protection_model' => 'mspSecurePlus',
         'customer_tenant_slugs' => [],
         'customer_mapping_key_id' => '',
         'customer_mapping_hmac_secret' => '',
