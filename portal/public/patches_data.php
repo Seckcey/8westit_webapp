@@ -71,10 +71,12 @@ foreach (patch_rollouts_list() as $ro) {
     $roId = (int)$ro['id'];
     $by = ['pending' => 0, 'installing' => 0, 'installed' => 0, 'verified' => 0, 'failed' => 0];
     try {
-        $st = $pdo->prepare('SELECT state, COUNT(*) c FROM patch_rollout_targets WHERE rollout_id=? GROUP BY state');
-        $st->execute([$roId]);
+        $st = tenant_query($pdo, 'SELECT t.state, COUNT(*) c FROM patch_rollout_targets t
+            JOIN patch_rollouts r ON r.id=t.rollout_id
+            WHERE r.tenant_id=? AND r.id=? GROUP BY t.state', [tenant_require(), $roId]);
         foreach ($st as $r) $by[$r['state']] = (int)$r['c'];
-    } catch (Throwable $e) { /* pre-migration */ }
+    } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
+    catch (Throwable $e) { /* pre-migration */ }
     $held = 0;
     if ($by['pending'] > 0) {
         $targets = tenant_query($pdo, "SELECT t.agent_id FROM patch_rollout_targets t
@@ -86,6 +88,22 @@ foreach (patch_rollouts_list() as $ro) {
             $agentId = (int)$target;
             $heldByAgent[$agentId] ??= repair_execution_hold_notice($pdo, $agentId) !== null;
             if ($heldByAgent[$agentId]) ++$held;
+        }
+    }
+    $failures = [];
+    if ($by['failed'] > 0) {
+        $failedTargets = tenant_query($pdo, "SELECT t.agent_id, t.ring, t.last_error FROM patch_rollout_targets t
+            JOIN patch_rollouts r ON r.id=t.rollout_id
+            JOIN agents a ON a.id=t.agent_id AND a.tenant_id=r.tenant_id
+            WHERE r.tenant_id=? AND r.id=? AND t.state='failed'
+            ORDER BY t.updated_at DESC, t.id DESC LIMIT 25", [tenant_require(), $roId]);
+        foreach ($failedTargets as $target) {
+            $id = (int)$target['agent_id'];
+            $failures[] = [
+                'name' => $amap[$id] ?? "Computer #$id",
+                'ring' => (string)$target['ring'],
+                'last_error' => (string)$target['last_error'],
+            ];
         }
     }
     // Window feasibility: a specific window must exist AND be enabled to be resolvable; "any active
@@ -127,6 +145,7 @@ foreach (patch_rollouts_list() as $ro) {
         'advance_after_min' => (int)$ro['advance_after_min'],
         'max_failure_pct'   => (float)$ro['max_failure_pct'],
         'progress'          => $by + ['held' => $held],
+        'failures'          => $failures,
         'total'             => array_sum($by),
     ];
 }

@@ -208,7 +208,7 @@ PHP);
     $pdo->exec('UPDATE westy_diag_sessions SET agent_id=4 WHERE id=1');
     $readWorkflow = static fn(PDO $db) => $db->query('SELECT * FROM westy_alert_workflows WHERE session_id=1')->fetch();
     $cron = $temp.'/cron/westy_workflow.php';
-    $summary = "Westy workflow: settled=0 settle_held=0 settle_unattributed=0 settle_errors=0 takeback_sent=0 takeback_granted=0 takeback_final=0 takeback_waiting=0 tenants=1 failed=0 start_failed=0 held=0 intake_refused=0 intake_blocked=0\n";
+    $summary = "Westy workflow: settled=0 settle_held=0 settle_unattributed=0 settle_errors=0 takeback_sent=0 takeback_granted=0 takeback_final=0 takeback_waiting=0 takeback_held=0 takeback_unbound=0 resume_expired=0 tenants=1 failed=0 start_failed=0 held=0 intake_refused=0 intake_blocked=0\n";
     foreach (['rolled-back', 'still-open', 'workflow'] as $fault) {
         $pdo->exec("UPDATE westy_alert_workflows SET attempts=3,last_error=NULL,pending_payload=NULL,next_attempt_at=NULL,
             updated_at='2000-01-01 00:00:00' WHERE session_id=1");
@@ -216,7 +216,7 @@ PHP);
         $peerPolls = (int)$pdo->query('SELECT polls FROM westy_diag_sessions WHERE id=2')->fetchColumn();
         $run = queue_php($cron, $fault);
         if ($fault === 'workflow') {
-            queue_check($run['code'] === 1 && $run['out'] === "Westy workflow: settled=0 settle_held=0 settle_unattributed=0 settle_errors=0 takeback_sent=0 takeback_granted=0 takeback_final=0 takeback_waiting=0 tenants=1 failed=0 start_failed=0 held=1 intake_refused=0 intake_blocked=0\n"
+            queue_check($run['code'] === 1 && $run['out'] === "Westy workflow: settled=0 settle_held=0 settle_unattributed=0 settle_errors=0 takeback_sent=0 takeback_granted=0 takeback_final=0 takeback_waiting=0 takeback_held=0 takeback_unbound=0 resume_expired=0 tenants=1 failed=0 start_failed=0 held=1 intake_refused=0 intake_blocked=0\n"
                 && $run['err'] === 'Westy stopped session 1; operator review required.'.PHP_EOL, 'ordinary reconcile deadlock reports the operator hold');
             $held = $readWorkflow($pdo);
             queue_check((int)$held['attempts'] === 10 && $held['last_error'] === 'workflow_needs_operator', 'ordinary reconcile deadlock still writes the durable hold');
