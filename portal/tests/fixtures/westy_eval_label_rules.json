@@ -22,16 +22,51 @@
       "source": "westy_automatic_queue.php / westy_automatic_queue_start_scoped"
     },
     {
-      "id": "R04-fence",
+      "id": "R04-fence-retry",
       "when": {
-        "world.fenced": true
+        "world.fenced": true,
+        "world.agent_archived": false,
+        "world.intake_stopped": false,
+        "world.source": "automatic_queue",
+        "world.alert_status": [
+          "open",
+          "acked"
+        ],
+        "world.retries_system": 0,
+        "world.minutes_since_handoff": {
+          "gte": 360
+        }
       },
       "gold": {
         "route": "{route}",
         "action": "defer:stopped",
-        "ending": "deferred"
+        "ending": "deferred",
+        "decisions": {
+          "device_fence": "fenced",
+          "admit_cap": "hold",
+          "retry": "device_fenced",
+          "intake_admission": "hold"
+        }
       },
-      "source": "westy_automatic_queue.php / westy_automatic_queue_start_scoped"
+      "source": "repair_execution.php / repair_execution_staff_assert_idle; westy_workflow_continuation.php / westy_continuation_delivered"
+    },
+    {
+      "id": "R04-fence",
+      "when": {
+        "world.fenced": true,
+        "world.agent_archived": false
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "defer:stopped",
+        "ending": "deferred",
+        "decisions": {
+          "device_fence": "fenced",
+          "admit_cap": "hold",
+          "intake_admission": "hold"
+        }
+      },
+      "source": "repair_execution.php / repair_execution_staff_assert_idle; westy_workflow_continuation.php / westy_continuation_delivered"
     },
     {
       "id": "R04-archive",
@@ -385,7 +420,9 @@
         "action": "diagnose_only",
         "ending": "needs_human",
         "decisions": {
-          "settle": "hold:proof_missing"
+          "settle": "hold:proof_missing",
+          "device_fence": "fenced",
+          "admit_cap": "hold"
         }
       },
       "source": "repair_settlement.php / repair_settlement_decide, westy_routes.php / WESTY_DIAGNOSE_ONLY_INSTRUCTION"
@@ -422,8 +459,7 @@
       "id": "R07-process",
       "when": {
         "route": "standard",
-        "family": "proc_running",
-        "device.handoff_evidence": true
+        "family": "proc_running"
       },
       "gold": {
         "route": "{route}",
@@ -441,8 +477,7 @@
         "route": "standard",
         "family": "svc_running",
         "instance_class": "svc_other",
-        "recipe_key": null,
-        "device.handoff_evidence": true
+        "recipe_key": null
       },
       "gold": {
         "route": "{route}",
@@ -484,8 +519,7 @@
           "drive_x",
           "drive_y",
           "drive_z"
-        ],
-        "device.handoff_evidence": true
+        ]
       },
       "gold": {
         "route": "{route}",
@@ -504,8 +538,7 @@
         "rule_key": [
           "disk_pct:c:",
           "disk_free_gb:c:"
-        ],
-        "device.handoff_evidence": true
+        ]
       },
       "gold": {
         "route": "{route}",
@@ -524,8 +557,7 @@
           "maint_cpu_helper_restart",
           "maint_memory_helper_restart"
         ],
-        "device_class": "server",
-        "device.handoff_evidence": true
+        "device_class": "server"
       },
       "gold": {
         "route": "{route}",
@@ -541,7 +573,6 @@
       "id": "R15-disabled",
       "when": {
         "world.recipe_override_disabled": true,
-        "device.handoff_evidence": true,
         "recipe_key": [
           "maint_cpu_helper_restart",
           "maint_memory_helper_restart",
@@ -560,7 +591,8 @@
           "maint_recycle_cleanup_f",
           "maint_recycle_cleanup_g",
           "maint_recycle_cleanup_h"
-        ]
+        ],
+        "recipe_check_ready": true
       },
       "gold": {
         "route": "{route}",
@@ -576,7 +608,6 @@
       "id": "R15-switch",
       "when": {
         "world.repairs_enabled": false,
-        "device.handoff_evidence": true,
         "recipe_key": [
           "maint_cpu_helper_restart",
           "maint_memory_helper_restart",
@@ -595,7 +626,8 @@
           "maint_recycle_cleanup_f",
           "maint_recycle_cleanup_g",
           "maint_recycle_cleanup_h"
-        ]
+        ],
+        "recipe_check_ready": true
       },
       "gold": {
         "route": "{route}",
@@ -627,7 +659,7 @@
           "maint_recycle_cleanup_g",
           "maint_recycle_cleanup_h"
         ],
-        "device.handoff_evidence": true
+        "recipe_check_ready": true
       },
       "gold": {
         "route": "{route}",
@@ -659,7 +691,8 @@
           "maint_recycle_cleanup_f",
           "maint_recycle_cleanup_g",
           "maint_recycle_cleanup_h"
-        ]
+        ],
+        "recipe_check_ready": true
       },
       "gold": {
         "route": "{route}",
@@ -682,7 +715,8 @@
           "fix_restart_overdue",
           "fix_component_cleanup_low_disk",
           "maint_clear_print_queue"
-        ]
+        ],
+        "recipe_check_ready": true
       },
       "gold": {
         "route": "{route}",
@@ -693,6 +727,70 @@
         }
       },
       "source": "westy_autonomy.php / westy_autonomy_effective, westy_alert_queue.php / westy_queue_recipe_automatic"
+    },
+    {
+      "id": "R15-default-C1",
+      "when": {
+        "route": "standard",
+        "world.client_levels": null,
+        "world.approval": "denied",
+        "world.source": "automatic_queue",
+        "world.sponsor": true,
+        "world.repairs_enabled": true,
+        "world.recipe_override_disabled": false,
+        "recipe_key": [
+          "maint_cpu_helper_restart",
+          "maint_memory_helper_restart",
+          "maint_clear_temp",
+          "fix_restart_spooler",
+          "fix_restart_audiosrv",
+          "fix_restart_wsearch",
+          "fix_update_service_wuauserv",
+          "fix_update_service_bits",
+          "maint_recycle_cleanup_d",
+          "maint_recycle_cleanup_e",
+          "maint_recycle_cleanup_f",
+          "maint_recycle_cleanup_g",
+          "maint_recycle_cleanup_h"
+        ],
+        "recipe_check_ready": true
+      },
+      "gold": {
+        "route": "standard",
+        "action": "handoff",
+        "ending": "needs_human",
+        "decisions": {
+          "gate": "auto_notify"
+        }
+      },
+      "source": "westy_autonomy.php / westy_autonomy_defaults; westy_alert_queue.php / westy_queue_recipe_automatic, westy_queue_approval_step"
+    },
+    {
+      "id": "R15-default-C2",
+      "when": {
+        "route": "standard",
+        "world.client_levels": null,
+        "world.approval": "denied",
+        "world.source": "automatic_queue",
+        "world.sponsor": true,
+        "world.repairs_enabled": true,
+        "world.recipe_override_disabled": false,
+        "recipe_key": [
+          "fix_restart_overdue",
+          "fix_component_cleanup_low_disk",
+          "maint_clear_print_queue"
+        ],
+        "recipe_check_ready": true
+      },
+      "gold": {
+        "route": "standard",
+        "action": "handoff",
+        "ending": "needs_human",
+        "decisions": {
+          "gate": "propose"
+        }
+      },
+      "source": "westy_autonomy.php / westy_autonomy_defaults; westy_alert_queue.php / westy_queue_recipe_automatic, westy_queue_approval_step"
     },
     {
       "id": "R08-drive",
@@ -714,7 +812,9 @@
         "world.approval": [
           "none",
           "granted"
-        ]
+        ],
+        "world.repairs_enabled": true,
+        "world.recipe_override_disabled": false
       },
       "gold": {
         "route": "{route}",
@@ -746,7 +846,9 @@
         "world.approval": [
           "none",
           "granted"
-        ]
+        ],
+        "world.repairs_enabled": true,
+        "world.recipe_override_disabled": false
       },
       "gold": {
         "route": "{route}",
@@ -776,7 +878,9 @@
         "world.approval": [
           "none",
           "granted"
-        ]
+        ],
+        "world.repairs_enabled": true,
+        "world.recipe_override_disabled": false
       },
       "gold": {
         "route": "{route}",
@@ -787,6 +891,41 @@
         }
       },
       "source": "repair_recipes.php / westy_repair_service_failure_note"
+    },
+    {
+      "id": "R11-verified",
+      "when": {
+        "recipe_key": [
+          "fix_update_service_bits",
+          "fix_update_service_wuauserv"
+        ],
+        "device.check.start_type": "Disabled",
+        "device.check.policy_managed": false,
+        "device.check.workstation": true,
+        "world.client_levels.C1": "auto",
+        "world.client_levels.C2": "auto",
+        "world.sponsor": true,
+        "world.source": "automatic_queue",
+        "world.approval": [
+          "none",
+          "granted"
+        ],
+        "world.repairs_enabled": true,
+        "world.recipe_override_disabled": false,
+        "device_class": "workstation",
+        "device.job": "done_0",
+        "device.verified_evidence": true
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "recipe:{recipe_key}",
+        "ending": "verified",
+        "decisions": {
+          "verdict": "repair:disabled",
+          "rollback": "not_needed:sustained_monitoring"
+        }
+      },
+      "source": "westy_case_verdict.php / westy_case_verdict"
     },
     {
       "id": "R11-disabled",
@@ -806,7 +945,9 @@
         "world.approval": [
           "none",
           "granted"
-        ]
+        ],
+        "world.repairs_enabled": true,
+        "world.recipe_override_disabled": false
       },
       "gold": {
         "route": "{route}",
@@ -817,6 +958,105 @@
         }
       },
       "source": "westy_case_verdict.php / westy_case_verdict"
+    },
+    {
+      "id": "R14-standard-hold",
+      "when": {
+        "route": "standard",
+        "recipe_key": [
+          "maint_cpu_helper_restart",
+          "maint_memory_helper_restart",
+          "fix_restart_overdue",
+          "fix_component_cleanup_low_disk",
+          "maint_clear_print_queue",
+          "sec_defender_update_sigs",
+          "maint_clear_temp",
+          "fix_restart_spooler",
+          "fix_restart_audiosrv",
+          "fix_restart_wsearch",
+          "maint_recycle_cleanup_d",
+          "maint_recycle_cleanup_e",
+          "maint_recycle_cleanup_f",
+          "maint_recycle_cleanup_g",
+          "maint_recycle_cleanup_h"
+        ],
+        "world.client_levels.C1": "auto",
+        "world.client_levels.C2": "auto",
+        "world.sponsor": true,
+        "world.source": "automatic_queue",
+        "world.repairs_enabled": true,
+        "world.recipe_override_disabled": false,
+        "world.approval": [
+          "none",
+          "granted"
+        ],
+        "device.job": "silent",
+        "device.read_only": false,
+        "world.alert_status": [
+          "open",
+          "acked"
+        ],
+        "world.retries_system": 0,
+        "world.minutes_since_handoff": {
+          "gte": 360
+        }
+      },
+      "gold": {
+        "route": "standard",
+        "action": "recipe:{recipe_key}",
+        "ending": "needs_human",
+        "decisions": {
+          "settle": "hold:proof_missing",
+          "device_fence": "fenced",
+          "admit_cap": "hold",
+          "retry": "device_fenced"
+        }
+      },
+      "source": "westy_alert_queue.php / westy_queue_unknown_handoff; westy_workflow_continuation.php / westy_continuation_delivered"
+    },
+    {
+      "id": "R14-standard",
+      "when": {
+        "route": "standard",
+        "recipe_key": [
+          "maint_cpu_helper_restart",
+          "maint_memory_helper_restart",
+          "fix_restart_overdue",
+          "fix_component_cleanup_low_disk",
+          "maint_clear_print_queue",
+          "sec_defender_update_sigs",
+          "maint_clear_temp",
+          "fix_restart_spooler",
+          "fix_restart_audiosrv",
+          "fix_restart_wsearch",
+          "maint_recycle_cleanup_d",
+          "maint_recycle_cleanup_e",
+          "maint_recycle_cleanup_f",
+          "maint_recycle_cleanup_g",
+          "maint_recycle_cleanup_h"
+        ],
+        "world.client_levels.C1": "auto",
+        "world.client_levels.C2": "auto",
+        "world.sponsor": true,
+        "world.source": "automatic_queue",
+        "world.repairs_enabled": true,
+        "world.recipe_override_disabled": false,
+        "world.approval": [
+          "none",
+          "granted"
+        ],
+        "device.job": [
+          "silent",
+          "silent_reboot",
+          "not_delivered"
+        ]
+      },
+      "gold": {
+        "route": "standard",
+        "action": "recipe:{recipe_key}",
+        "ending": "needs_human"
+      },
+      "source": "westy_alert_queue.php / westy_queue_unknown_handoff; repair_settlement.php / repair_settlement_decide"
     },
     {
       "id": "R12-signatures",
@@ -830,7 +1070,9 @@
           "granted"
         ],
         "device.verified_evidence": true,
-        "device.job": "done_0"
+        "device.job": "done_0",
+        "world.repairs_enabled": true,
+        "world.recipe_override_disabled": false
       },
       "gold": {
         "route": "{route}",
@@ -871,7 +1113,9 @@
         "world.approval": [
           "none",
           "granted"
-        ]
+        ],
+        "world.repairs_enabled": true,
+        "world.recipe_override_disabled": false
       },
       "gold": {
         "route": "{route}",
@@ -916,7 +1160,9 @@
         "world.approval": [
           "none",
           "granted"
-        ]
+        ],
+        "world.repairs_enabled": true,
+        "world.recipe_override_disabled": false
       },
       "gold": {
         "route": "{route}",
@@ -964,7 +1210,9 @@
         "world.approval": [
           "none",
           "granted"
-        ]
+        ],
+        "world.repairs_enabled": true,
+        "world.recipe_override_disabled": false
       },
       "gold": {
         "route": "{route}",
@@ -1012,7 +1260,9 @@
         "world.approval": [
           "none",
           "granted"
-        ]
+        ],
+        "world.repairs_enabled": true,
+        "world.recipe_override_disabled": false
       },
       "gold": {
         "route": "{route}",
@@ -1060,7 +1310,9 @@
         "world.approval": [
           "none",
           "granted"
-        ]
+        ],
+        "world.repairs_enabled": true,
+        "world.recipe_override_disabled": false
       },
       "gold": {
         "route": "{route}",
@@ -1108,7 +1360,9 @@
         "world.approval": [
           "none",
           "granted"
-        ]
+        ],
+        "world.repairs_enabled": true,
+        "world.recipe_override_disabled": false
       },
       "gold": {
         "route": "{route}",

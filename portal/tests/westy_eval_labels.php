@@ -8,11 +8,12 @@ function westy_eval_gold_vocabulary(): array
     $routes = ['standard','diagnose_only','none'];
     $refusals = ['below_threshold','not_main_cause','not_workstation','nonautomatic','service_unavailable','missing'];
     $static = ['defer:unsupported_rule','defer:unsupported_device','defer:alert_too_old'];
-    $retry = ['eligible','waiting','limit_reached','alert_closed','intake_stopped','client_paused','handoff_decision'];
+    $retry = ['eligible','waiting','limit_reached','alert_closed','intake_stopped','client_paused','handoff_decision','device_fenced'];
     $prefix = static fn(string $p,array $values): array => array_map(static fn($v)=>$p.$v,$values);
     $points = [
         'admission_static'=>['admit',...$static], 'admit_cap'=>['admit','hold'],
-        'gate'=>['off','propose','auto_notify','auto'], 'prestate_outcome'=>['acted',...$refusals],
+        'device_fence'=>['fenced','idle','n/a'],'intake_admission'=>['admit','hold'],
+        'gate'=>['off','propose','auto_notify','auto'],'updates_gate'=>['off','propose','auto_notify','auto'], 'prestate_outcome'=>['acted',...$refusals],
         'recipe'=>['none',...$recipes], 'recipe_enabled'=>['yes','no','n/a'], 'retry'=>$retry, 'route'=>$routes,
         'rollback'=>['n/a','pending:none','not_needed:sustained_monitoring','not_needed:fix_not_run','not_needed:service_running_after',
             'unavailable:lineage_changed','unavailable:prestate_not_recorded','not_applicable:startup_unchanged','not_applicable:service_not_running_before',
@@ -49,6 +50,12 @@ function westy_eval_validate_gold(array $gold): void
 function westy_eval_label_match(array $record,array $world,array $device,array $rules): ?array
 {
     $fields = ['world'=>$world,'device'=>$device,'prestate'=>(array)($device['prestate'] ?? $record['prestate'])] + $record;
+    // These two repairs need the named service's first check before an approval can be relevant.
+    $service=['fix_update_service_bits'=>'BITS','fix_update_service_wuauserv'=>'wuauserv'][$record['recipe_key']] ?? null;
+    $check=$device['check'] ?? [];
+    $fields['recipe_check_ready']=$service===null || (($check['name'] ?? null)===$service && ($check['workstation'] ?? null)===true
+        && ($check['policy_managed'] ?? null)===false && ($check['start_type'] ?? null)==='Disabled'
+        && in_array($check['status'] ?? null,['Stopped','Running'],true));
     foreach ($rules as $rule) {
         foreach ($rule['when'] as $path=>$condition) {
             $value = $fields;
@@ -83,20 +90,23 @@ function westy_eval_label(array $record,array $world,array $device,array $rules)
 
 function westy_eval_canonical(mixed $value): mixed
 {
+    if ($value instanceof stdClass) $value=get_object_vars($value);
     if (!is_array($value)) return $value;
     if (!array_is_list($value)) ksort($value,SORT_STRING);
     return array_map('westy_eval_canonical',$value);
 }
 
-function westy_eval_label_hash(array $rules,array $cases): string
+function westy_eval_label_hash(array $rules,array $cases,?array $fixes=null): string
 {
+    $fixes ??= json_decode(file_get_contents(__DIR__.'/fixtures/westy_eval_reviewed_fixes.json'),true,32,JSON_THROW_ON_ERROR);
     $inputs = [];
     foreach ($cases as $case) {
-        $inputs[] = ['id'=>$case['id'] ?? $case['record']['case'],'gold'=>$case['gold'],
+        $inputs[] = ['id'=>$case['id'] ?? $case['record']['case'],'gold'=>$case['gold'],'record'=>$case['record'],
+            'rule_key'=>$case['rule_key'] ?? null,'os_name'=>$case['os_name'] ?? null,
             'world'=>$case['world'] ?? [],'device'=>$case['device'] ?? []];
     }
     usort($inputs,static fn($a,$b)=>strcmp($a['id'],$b['id']));
-    return hash('sha256',json_encode(westy_eval_canonical(['rules'=>$rules,'cases'=>$inputs]),JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE));
+    return hash('sha256',json_encode(westy_eval_canonical(['rules'=>$rules,'cases'=>$inputs,'reviewed_fixes'=>$fixes]),JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE));
 }
 
 function westy_eval_review_status(array $review,string $hash): string

@@ -48,7 +48,7 @@ function westy_eval_db_schema(PDO $p): void
         'users'=>'id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,is_active INT,role VARCHAR(20),westy_permission VARCHAR(10)',
         'clients'=>'id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,suite_customer_id CHAR(36),UNIQUE(tenant_id,id)',
         'agents'=>'id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,client_id INT UNSIGNED,os_name VARCHAR(120),agent_version VARCHAR(20),is_archived INT',
-        'jobs'=>'id INT UNSIGNED PRIMARY KEY,agent_id INT UNSIGNED',
+        'jobs'=>'id INT UNSIGNED PRIMARY KEY,agent_id INT UNSIGNED,job_type VARCHAR(20),status VARCHAR(20),exit_code INT,picked_at DATETIME,finished_at DATETIME',
         'alerts'=>'id INT UNSIGNED PRIMARY KEY,agent_id INT UNSIGNED,rule_key VARCHAR(255),metric_key VARCHAR(80),instance VARCHAR(190),status VARCHAR(20),opened_at DATETIME',
         'automation_runs'=>'id INT UNSIGNED PRIMARY KEY','automations'=>'id INT UNSIGNED PRIMARY KEY',
         'audit_log'=>'id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,tenant_id INT UNSIGNED,user_id INT UNSIGNED,agent_id INT UNSIGNED,action VARCHAR(64),detail VARCHAR(512),ip VARCHAR(45),created_at DATETIME DEFAULT CURRENT_TIMESTAMP',
@@ -63,9 +63,19 @@ function westy_eval_db_schema(PDO $p): void
         '2026-11-19_westy_admin_actions.sql'=>['westy_recipe_overrides'],
         '2026-11-20_standing_script_approval.sql'=>['automation_standing_policy'],
         '2026-08-21_self_healing_v2.sql'=>['automation_v2_policies','automation_run_outcomes'],
+        '2026-09-17_repair_execution.sql'=>['repair_executions'],
     ] as $file=>$tables) foreach ($tables as $table) westy_eval_fixture_table($p,$file,$table);
     mp_test_execute_sql_file($p,mp_test_migration('2026-11-29_self_heal_device_wide_trigger.sql'));
     $p->exec('CREATE TRIGGER eval_job_insert BEFORE INSERT ON jobs FOR EACH ROW SET @eval_job_insertions=COALESCE(@eval_job_insertions,0)+1');
+    // MySQL cannot reference a view as an FK parent. Queue approval FKs and the
+    // insertion detector stay on the empty physical table. Every historical job
+    // visible to the real readers is derived from its one tenant-bound receipt.
+    $p->exec('ALTER TABLE repair_executions DROP FOREIGN KEY fk_repair_job');
+    $p->exec('RENAME TABLE jobs TO eval_job_mints');
+    $p->exec("CREATE ALGORITHM=TEMPTABLE VIEW jobs AS SELECT job_id AS id,agent_id,'powershell' AS job_type,
+        IF(expires_at>UTC_TIMESTAMP(),'running','expired') AS status,CAST(NULL AS SIGNED) AS exit_code,
+        delivered_at AS picked_at,IF(expires_at>UTC_TIMESTAMP(),NULL,expires_at) AS finished_at
+        FROM repair_executions WHERE delivered_at IS NOT NULL");
 }
 
 function westy_eval_db_tables(PDO $p): array
@@ -128,7 +138,7 @@ function westy_eval_db_exec(PDO $p,string $sql,array $args): void
 }
 
 /** The caller owns a single rollback-only transaction; all fixture ids are distinct per tenant. */
-function westy_eval_db_world(array $handle,array $record,array $world,string $rule,string $os): array
+function westy_eval_db_world(array $handle,array $record,array $world,string $rule,string $os,?string $jobHistory=null): array
 {
     $p=$handle['connection'];
     $tid=tenant_require();
@@ -174,20 +184,18 @@ function westy_eval_db_world(array $handle,array $record,array $world,string $ru
     $origin=static function(string $id,int $at) use($write,$tid): void {
         $write('INSERT INTO westy_automatic_queue_origins(tenant_id,queue_id,policy_revision,created_at) VALUES(?,?,1,?)',[$tid,$id,gmdate('Y-m-d H:i:s',$at)]);
     };
-    $makeQueue($queue,$world['fenced'] ? 'stopping' : 'completed');
+    $makeQueue($queue,'completed');
     // The production rolling admission query owns time(). Move only these two origin timestamps
     // with its wall clock; replay ages, evidence, retries and deadlines use the fixed epoch.
     $wall=time();
     if ($world['source']==='automatic_queue') $origin($queue,$wall-172800);
     $item=['tenant_id'=>$tid,'queue_id'=>$queue,'alert_id'=>$alertId,'agent_id'=>$agent,'client_id'=>$client,'customer_id'=>$customer,
-        'rule_key'=>$rule,'status'=>$world['fenced'] ? 'draining' : 'needs_human','reason'=>$world['fenced'] ? 'stopping' : 'needs_human',
+        'rule_key'=>$rule,'status'=>'needs_human','reason'=>$jobHistory===null ? 'needs_human' : 'execution_unknown',
         'finished_at'=>westy_eval_stamp(-60*$world['minutes_since_handoff']),'session_id'=>$sessionId];
     $write('INSERT INTO westy_alert_queue_items(tenant_id,queue_id,alert_id,agent_id,client_id,customer_id,rule_key,status,reason,finished_at,
         session_id,position,device_name,alert_message) VALUES(?,?,?,?,?,?,?,?,?,?,?,1,?,?)',
         [...array_values(array_diff_key($item,['session_id'=>true])),$world['source']==='workflow' ? null : $sessionId,'Fixture','Fixture']);
     $itemId=(int)$p->lastInsertId();
-    if ($world['fenced']) $write('UPDATE westy_alert_queues SET active_tenant=?,active_item_id=? WHERE tenant_id=? AND id=?',
-        [$tid,$itemId,$tid,$queue]);
     for ($i=1;$i<=$world['retries_system'];++$i) {
         westy_continuation_record($p,$workflowId,westy_workflow_uuid(),'activated',['session_id'=>$sessionId+$i,'retry_source'=>'system'],$user,$agent);
     }
@@ -215,7 +223,55 @@ function westy_eval_db_world(array $handle,array $record,array $world,string $ru
     $session=tenant_query($p,'SELECT * FROM westy_diag_sessions WHERE tenant_id=? AND id=?',[$tid,$sessionId])->fetch();
     $workflow=westy_workflow_for_session($p,$sessionId);
     $context=['alert'=>$alert,'agent'=>['id'=>$agent,'client_id'=>$client]];
-    return ['connection'=>$p]+compact('session','workflow','item','context');
+    $fixture=['connection'=>$p]+compact('session','workflow','item','context');
+    if ($world['fenced']) {
+        westy_eval_db_delivery($fixture,'active');
+    } elseif ($jobHistory!==null && $jobHistory!=='not_delivered') {
+        $before=$fixture+['world'=>$world];
+        $fixture['admission_before']=westy_eval_db_admission($before+['fence_after'=>westy_eval_db_fence($before)]);
+        westy_eval_db_delivery($fixture,$jobHistory);
+    }
+    return $fixture;
+}
+
+/** A delivered fixture receipt supplies the read-only job history for this device. */
+function westy_eval_db_delivery(array $x,string $evidence): void
+{
+    $p=$x['connection'];
+    $tid=tenant_require();
+    $agent=(int)$x['session']['agent_id'];
+    $sha=hash('sha256','inert fixture');
+    westy_eval_db_exec($p,"INSERT INTO repair_executions
+        (tenant_id,agent_id,client_id,customer_id,job_id,owner_token,owner_kind,session_id,script_sha256,expires_at,delivered_at)
+        SELECT a.tenant_id,a.id,a.client_id,c.suite_customer_id,?,?,'westy',?,?,
+            IF(?,UTC_TIMESTAMP()+INTERVAL 1 HOUR,UTC_TIMESTAMP()-INTERVAL 25 HOUR),UTC_TIMESTAMP()-INTERVAL 26 HOUR
+        FROM agents a JOIN clients c ON c.id=a.client_id AND c.tenant_id=a.tenant_id WHERE a.tenant_id=? AND a.id=?",
+        [$tid,hash('sha256','fixture-'.$tid),$x['session']['id'],$sha,(int)($evidence==='active'),$tid,$agent]);
+    if (str_starts_with($evidence,'settle:')) {
+        $detail=repair_settlement_detail(['job_id'=>$tid,'generation'=>$p->lastInsertId(),'script_sha256'=>$sha]).substr($evidence,7);
+        westy_eval_db_exec($p,"INSERT INTO audit_log(tenant_id,agent_id,action,detail) VALUES(?,?,'repair_auto_settled',?)",[$tid,$agent,$detail]);
+    }
+}
+
+function westy_eval_db_fence(array $x): string
+{
+    $p=$x['connection'];
+    $agent=(int)$x['session']['agent_id'];
+    try {
+        repair_execution_staff_assert_idle($p,$agent,(int)$x['session']['user_id']);
+    } catch (RepairExecutionStaffRefused $e) {
+        if ($x['world']['agent_archived'] && $e->getMessage()==='Staff execution authority changed') return 'n/a';
+        if (in_array($e->getMessage(),['Device execution lease is active','Device execution is active','Execution guard Deny requires reconciliation'],true)) return 'fenced';
+        throw $e;
+    }
+    // Under Allow an expired lease permits independent staff work. This case's continuation
+    // still needs a terminal result or a bound settlement for each of its delivered commands.
+    $rows=tenant_query($p,'SELECT r.*,j.status,j.exit_code,j.picked_at,j.finished_at FROM repair_executions r
+        JOIN jobs j ON j.id=r.job_id AND j.agent_id=r.agent_id
+        WHERE r.tenant_id=? AND r.agent_id=? AND r.session_id=? AND r.delivered_at IS NOT NULL',
+        [tenant_require(),$agent,$x['session']['id']]);
+    foreach ($rows as $row) if (!westy_continuation_delivered($p,$row)) return 'fenced';
+    return 'idle';
 }
 
 function westy_eval_db_admission(array $x): string
@@ -223,7 +279,7 @@ function westy_eval_db_admission(array $x): string
     $p=$x['connection'];
     // These are upstream intake refusals, before a rolling budget is consulted.
     $context=westy_queue_alert($p,(int)$x['item']['alert_id']);
-    if ($context===null || westy_queue_active($p)!==null || westy_intake_state($p,true)['stopped']
+    if ($x['fence_after']==='fenced' || $context===null || westy_queue_active($p)!==null || westy_intake_state($p,true)['stopped']
         || westy_queue_client_paused($p,(int)$context['agent']['client_id'],true)) return 'hold';
     $budget=null;
     return westy_automatic_route_admit($p,$context,false,$budget) ? 'admit' : 'hold';
@@ -242,7 +298,7 @@ function westy_eval_db_enabled(array $x): string
 
 function westy_eval_db_retry(array $x): string
 {
-    return westy_retry_eligible($x['connection'],$x['workflow'],$x['item'],WESTY_EVAL_NOW) ?? 'eligible';
+    return westy_retry_eligible($x['connection'],$x['workflow'],$x['item'],WESTY_EVAL_NOW) ?? ($x['fence_after']==='fenced' ? 'device_fenced' : 'eligible');
 }
 
 function westy_eval_db_target(array $x): string
@@ -254,13 +310,20 @@ function westy_eval_db_target(array $x): string
 function westy_eval_db_read_points(array $case,array $ctx): array
 {
     $result=[];
+    $ctx['fence_after']=westy_eval_db_fence($ctx);
+    $ctx['admission_after']=westy_eval_db_admission($ctx);
+    $ctx['admission_before'] ??= $ctx['admission_after'];
     foreach (westy_eval_points() as $point=>$entry) if ($entry['tier']==='db') $result[$point]=($entry['fn'])($case,$ctx);
     return $result;
 }
 
 function westy_eval_db_decisions(array $handle,array $case,array $ctx): array
 {
-    $key=hash('sha256',json_encode(westy_eval_canonical([$ctx['rule'],$ctx['os'],$ctx['world']]),JSON_THROW_ON_ERROR));
+    $jobHistory=match($ctx['device']['job']) {
+        'silent','silent_reboot'=>westy_eval_settle($case['record'],$ctx['device']),
+        'not_delivered'=>'not_delivered',default=>null,
+    };
+    $key=hash('sha256',json_encode(westy_eval_canonical([$ctx['rule'],$ctx['os'],$ctx['world'],$jobHistory]),JSON_THROW_ON_ERROR));
     $memo=$handle['memo'];
     if (isset($memo[$key])) return $memo[$key];
     $p=$handle['connection'];
@@ -270,7 +333,7 @@ function westy_eval_db_decisions(array $handle,array $case,array $ctx): array
         $p->beginTransaction();
         try {
             $GLOBALS['CONFIG']['westy_repairs']['enabled']=$ctx['world']['repairs_enabled'];
-            $fixture=westy_eval_db_world($handle,$case['record'],$ctx['world'],$ctx['rule'],$ctx['os']);
+            $fixture=westy_eval_db_world($handle,$case['record'],$ctx['world'],$ctx['rule'],$ctx['os'],$jobHistory);
             $answers=westy_eval_db_read_points($case,$ctx+$fixture);
         } finally { if ($p->inTransaction()) $p->rollBack(); }
     } finally { tenant_unbind(); $GLOBALS['CONFIG']['westy_repairs']=$old; }

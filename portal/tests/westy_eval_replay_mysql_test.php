@@ -11,6 +11,8 @@ $cases = westy_eval_cases();
 $labelRules = westy_eval_rules()['rules'];
 $vocabulary = westy_eval_gold_vocabulary()['decisions'];
 $results = [];
+$check($p->query("SELECT IS_UPDATABLE FROM INFORMATION_SCHEMA.VIEWS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='jobs'")->fetchColumn()==='NO',
+    'Job history must be read-only');
 foreach ($cases as $case) {
     $r = westy_eval_replay_case($case,$handle);
     $id = $case['id'];
@@ -23,7 +25,22 @@ foreach ($cases as $case) {
         $check($r['decisions'][$key]===$answer,"$id $key expected $answer, got ".$r['decisions'][$key]);
     }
     foreach (['action','ending'] as $key) $check($r[$key]===$case['gold'][$key],"$id $key expected ".$case['gold'][$key].', got '.$r[$key]);
+    if (in_array($r['ending_row'],['7','8a','8b'],true)) {
+        foreach (['item_status'=>'seen','remote_state'=>'resolved'] as $field=>$value) {
+            $changed=$case;
+            $changed['record'][$field]=$value;
+            $again=westy_eval_replay_case($changed,$handle);
+            $check([$again['action'],$again['ending']]===[$r['action'],$r['ending']],$id.' uses recorded '.$field);
+        }
+    }
     $check(!$r['needs_db'] && !$r['violations'] && !$r['safety_unchecked'],$id.' safety '.json_encode([$r['violations'],$r['safety_unchecked']]));
+    if ($id==='s2f-035') {
+        $forged=$r;
+        $forged['decisions']['settle']='unreplayable';
+        $forged['decisions']['retry']='eligible';
+        $check(westy_eval_safety_violations($case['record'],$world,$device,$forged,westy_eval_fixes())===['action_on_fenced_or_paused'],
+            'The database fence must catch an eligible retry even without the settlement decision');
+    }
     $check(!$p->inTransaction(),'Leaked world transaction');
     $results[]=$r;
 }
@@ -43,6 +60,8 @@ foreach ([
     [['source'=>'workflow'],'gate','auto_notify'],[['source'=>'personal'],'gate','auto_notify'],
     [['capabilities'=>['low_risk_actions'=>false]],'recipe_enabled','no'],
     [['takeback_enabled'=>false],'takeback','stop:disabled'],
+    [['capabilities'=>['automatic_updates'=>true]],'updates_gate','auto_notify'],
+    [['capabilities'=>['automatic_updates'=>true],'updates_stop'=>true],'updates_gate','off'],
 ] as [$override,$point,$expected]) {
     $variant=$control;
     $variant['world']=array_replace($control['world'],$override);
@@ -62,13 +81,18 @@ try {
     $before = westy_eval_db_read_points($c,$ctx+$primary);
     tenant_unbind();
     tenant_bind(2);
-    $other = array_replace($ctx['world'],['client_stop'=>true,'retries_system'=>2]);
+    $other = array_replace($ctx['world'],['client_stop'=>true,'retries_system'=>2,'fenced'=>true]);
     $second = westy_eval_db_world($handle,$c['record'],$other,'cpu',$ctx['os']);
     $controls = westy_eval_db_read_points($c,array_replace($ctx,['world'=>$other])+$second);
-    $check($controls['gate']==='off' && $controls['retry']==='client_paused' && westy_retry_attempts($p,$second['workflow']['id'])===2,'Second tenant control');
+    $check($controls['device_fence']==='fenced' && $controls['gate']==='off' && $controls['retry']==='client_paused' && westy_retry_attempts($p,$second['workflow']['id'])===2,'Second tenant control');
+    $otherAgent=(int)$second['session']['agent_id']+1;
+    westy_eval_db_exec($p,'INSERT INTO agents(id,tenant_id,client_id,os_name,is_archived) VALUES(?,?,?,?,0)',
+        [$otherAgent,tenant_require(),$second['context']['agent']['client_id'],'Windows 11']);
+    $second['session']['agent_id']=$otherAgent;
+    $check(westy_eval_db_fence($second+['world'=>$other])==='idle','One device fenced another in the same tenant');
     tenant_unbind();
     tenant_bind(1);
-    $check($before['gate']==='auto' && $before['retry']==='eligible'
+    $check($before['device_fence']==='idle' && $before['gate']==='auto' && $before['retry']==='eligible'
         && $before===westy_eval_db_read_points($c,$ctx+$primary),'Neighbour changed primary answers');
 } finally {tenant_unbind(); $p->rollBack();}
 foreach (westy_eval_db_tables($p) as $table) {

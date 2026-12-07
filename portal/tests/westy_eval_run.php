@@ -61,10 +61,11 @@ try {
     }
     require_once __DIR__.'/westy_eval_replay.php';
     $cases=westy_eval_cases(); $labels=westy_eval_rules();
-    $hash=westy_eval_label_hash($labels['rules'],$cases);
+    $hash=westy_eval_label_hash($labels['rules'],$cases,westy_eval_fixes());
     $status=westy_eval_review_status($labels['label_review'],$hash);
     if (isset($args['--label-hash'])) { echo $hash.PHP_EOL; exit(0); }
 
+    $commit=isset($args['--review-packet']) ? null : westy_eval_checkout();
     $records=$results=$counts=[];
     $n=0;
     if ($corpus!==null) {
@@ -100,7 +101,7 @@ try {
         exit(0);
     }
     $score=westy_eval_score($results);
-    $report=$score+['label_status'=>$status,'label_hash'=>$hash,'commit'=>westy_eval_checkout(),'tier'=>$handle===null ? 'pure' : 'db',
+    $report=$score+['label_status'=>$status,'label_hash'=>$hash,'commit'=>$commit,'tier'=>$handle===null ? 'pure' : 'db',
         'headline'=>westy_eval_headline($records,$results)];
     westy_eval_write_reports($out,$report,$corpus);
     echo westy_eval_report_text($report);

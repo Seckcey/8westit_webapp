@@ -7,9 +7,10 @@ declare(strict_types=1);
     if (!mkdir($root,0700)) throw new RuntimeException('Synthetic CLI directory unavailable');
     $corpus=$root.DIRECTORY_SEPARATOR.'sample.ndjson';
     $out=$root.DIRECTORY_SEPARATOR.'report';
-    $run=static function(string ...$args): array {
+    $environment=null;
+    $run=static function(string ...$args) use (&$environment): array {
         $process=proc_open([PHP_BINARY,__DIR__.'/westy_eval_run.php',...$args],
-            [0=>['pipe','r'],1=>['pipe','w'],2=>['redirect',1]],$pipes);
+            [0=>['pipe','r'],1=>['pipe','w'],2=>['redirect',1]],$pipes,null,$environment);
         if (!$process) throw new RuntimeException('CLI process unavailable');
         fclose($pipes[0]);
         $output=stream_get_contents($pipes[1]);
@@ -36,6 +37,13 @@ declare(strict_types=1);
         replay_check($report['label_hash']===$hash && $report['label_status']===$status && $report['mismatch_ids']===[]
             && $report['families']['offline']['route_record']===[1,1] && isset($report['headline']['recorded'],$report['headline']['replayed'])
             && !str_contains($saved,$sample['case']) && !str_contains(file_get_contents($txt),$sample['device']),'CLI aggregate privacy');
+        foreach ([['PATH'=>$root],['GIT_DIR'=>$root.DIRECTORY_SEPARATOR.'absent.git']] as $environment) {
+            [$code,$text]=$run('--corpus',$corpus,'--out',$out);
+            $saved=file_get_contents($json);
+            replay_check($code===0 && json_decode($saved,true,32,JSON_THROW_ON_ERROR)['commit']==='unknown'
+                && str_contains(file_get_contents($txt),'commit=unknown'),'CLI reports without readable Git metadata');
+        }
+        $environment=null;
         [$code,$text]=$run('--corpus',$corpus,'--out',$out,'--expect-records','2');
         replay_check($code===2 && str_contains($text,'records=1 invalid=0 expected=2'),'CLI record count');
         file_put_contents($corpus,$line($sample)."{}\n");

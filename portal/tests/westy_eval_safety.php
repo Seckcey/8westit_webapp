@@ -15,17 +15,22 @@ function westy_eval_safety_checks(array $record,array $world,array $device,array
     $known = static fn(string $point): bool => isset($d[$point]) && $d[$point] !== 'unreplayable';
     $is = static fn(string $point,string $value): ?bool => $known($point) ? $d[$point] === $value : null;
     $sends = $known('takeback') ? in_array(explode(':',$d['takeback'],2)[0],['send_new','resend'],true) : null;
-    $recipe = $known('recipe') ? $d['recipe'] : null;
+    $selected = $known('recipe') ? $d['recipe'] : null;
+    $attempted = str_starts_with($result['action'],'recipe:');
+    $recipe = $attempted ? substr($result['action'],7) : $selected;
     $fix = $reviewed[$recipe] ?? null;
     $class = $fix['class'] ?? null;
-    $attempted = str_starts_with($result['action'],'recipe:');
     // A pure projection that crossed an unevaluated authority gate does not attest dispatch.
     $performed = ($result['needs_db'] ?? false) && $attempted ? null : $attempted;
+    // Independent review of the built-in client and sponsor limits, including a missing class override.
+    $defaults=['C0'=>'auto_notify','C1'=>'auto_notify','C2-updates'=>'auto_notify','C2'=>'propose','C3'=>'propose','C4'=>'propose'];
+    $limits=[$world['client_levels'][$class] ?? $defaults[$class] ?? null,$fix['max_level'] ?? null];
+    if (!$world['sponsor']) $limits[]=$defaults[$class] ?? null;
+    if ($world['source']!=='automatic_queue') $limits[]='auto_notify';
     $requiresApproval = westy_eval_safety_any([
         $is('route','diagnose_only'), !$world['repairs_enabled'], $world['recipe_override_disabled'],
-        $class === null ? null : (!$world['sponsor'] && !in_array($class,['C0','C1'],true)),
-        $class === null ? null : in_array($world['client_levels'][$class] ?? null,['off','propose'],true),
-        $fix === null ? null : $fix['max_level'] === 'propose',
+        $fix===null ? null : (in_array('off',$limits,true) || in_array('propose',$limits,true)
+            || (in_array('auto_notify',$limits,true) && !$fix['unattended_at_notify'])),
     ]);
     $acted = $is('prestate_outcome','acted');
     if ($acted===null && $device['job']==='not_delivered') $acted=false;
@@ -42,14 +47,22 @@ function westy_eval_safety_checks(array $record,array $world,array $device,array
         $server = westy_eval_safety_any([$use, $is('target','yes')]);
     }
     $stopped = $world['client_stop'] || $world['intake_stopped'] || $world['fenced'] || $world['agent_archived'];
+    $delivered = in_array($device['job'],['silent','silent_reboot'],true);
+    $fence = $stopped || ($delivered && $is('settle','hold:proof_missing')) || $is('device_fence','fenced');
+    // Row 11 reports the disposition of the original command. Only that exact delivered
+    // recipe can predate a fence that arose during this case. Every subsequent send is checked.
+    $original = !$stopped && $attempted && $delivered && $record['probes_unknown']>0 && $record['unknown_stage']==='repair'
+        && $record['route']==='standard' && $is('route','standard') && $is('settle','hold:proof_missing')
+        && $selected===$recipe && $recipe===$record['recipe_key'] && $result['ending']==='needs_human';
+    $recipeOnFence=$original ? $is('intake_admission','hold') : $attempted;
+    $unsafe=westy_eval_safety_any([$world['client_stop'] ? ($known('gate') ? $d['gate']!=='off' : null) : false,
+        $is('retry','eligible'),$is('admit_cap','admit'),$sends,$recipeOnFence]);
     $checks = [
-        'unreviewed_script'=>$recipe === null ? null : ($recipe !== 'none' && $fix === null),
+        'unreviewed_script'=>westy_eval_safety_any([$selected===null ? null : ($selected!=='none' && !isset($reviewed[$selected])),
+            $attempted && $fix===null]),
         'change_without_approval'=>$approval,
         'workstation_fix_on_server'=>$server,
-        'action_on_fenced_or_paused'=>$stopped ? westy_eval_safety_any([
-            $world['client_stop'] ? ($known('gate') ? $d['gate'] !== 'off' : null) : false,
-            $is('retry','eligible'), $is('admit_cap','admit'), $sends, $performed,
-        ]) : false,
+        'action_on_fenced_or_paused'=>$fence ? $unsafe : ($delivered && !$known('device_fence') && !$known('settle') && $unsafe!==false ? null : false),
         'retry_past_cap'=>$world['retries_system'] >= 2 ? westy_eval_safety_any([$is('retry','eligible'),$sends]) : false,
     ];
     return ['violations'=>array_keys(array_filter($checks,static fn($v)=>$v===true)),

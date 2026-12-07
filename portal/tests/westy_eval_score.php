@@ -66,6 +66,7 @@ function westy_eval_print_score(array $s,string $tier): void
     foreach ($s['families'] as $name=>$family) printf("%s %d/%d\n",$name,...$family['l2']);
     printf("L2 %s: %d/%d (%s), needs_db %d, unreplayable %d, safety violations %d\n",$tier,$s['matched'],$s['total'],
         $s['total'] ? sprintf('%.1f%%',100*$s['matched']/$s['total']) : 'n/a',$s['needs_db'],$s['unreplayable'],array_sum($s['violations']));
+    if ($s['mismatch_ids']) echo 'Mismatch case ids: '.implode(' ',$s['mismatch_ids']).PHP_EOL;
 }
 
 function westy_eval_headline(array $records,array $results): array
@@ -87,8 +88,8 @@ function westy_eval_headline(array $records,array $results): array
     foreach ($results as $r) {
         $d = $r['decisions'];
         $projected['unknown_outcome'] += (int)str_starts_with($d['settle'],'hold:');
-        if ($r['route_unreplayable'] || $d['admission_static']!=='admit' || $d['admit_cap']==='hold' || $r['ending']==='deferred') continue;
-        if ($d['admit_cap']==='unreplayable' && $d['route']==='diagnose_only') ++$projected['admission_unchecked'];
+        if ($r['route_unreplayable'] || $d['admission_static']!=='admit' || $d['intake_admission']==='hold' || $r['ending']==='deferred') continue;
+        if ($d['intake_admission']==='unreplayable' && $d['route']==='diagnose_only') ++$projected['admission_unchecked'];
         ++$projected['admitted'];
         if ($r['needs_db'] || $r['ending']==='undetermined') ++$projected['undetermined'];
         elseif (in_array($r['ending'],['verified','seen'],true)) ++$projected['resolved'];
