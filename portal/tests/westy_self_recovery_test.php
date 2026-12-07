@@ -21,12 +21,25 @@ foreach ([[1,0,1,15,30,2],[300,1000,25,240,480,10],[240,60,3,240,255,3]] as [$wi
 }
 $now=1800000000;
 $ago=static fn(int $seconds): string => gmdate('Y-m-d H:i:s',$now-$seconds);
+$pc=['os_name'=>'Windows 11','rustdesk_id'=>'','rustdesk_version'=>'','heartbeat_secs'=>60];
+$absent=['installed'=>false,'service'=>'not-installed','id_present'=>false,'credential_present_current_heartbeat'=>false,
+    'status_received_at'=>gmdate('Y-m-d\TH:i:s\Z',$now-5)];
+$absence=static fn(array $device,array $status):bool=>westy_self_recovery_rustdesk_absent(
+    array_replace($pc,$device,['rustdesk_status_json'=>json_encode($status)]),$now-1800,$now);
+sr_check($absence([],$absent),'fresh device report confirms RustDesk absent');
+foreach ([['rustdesk_id'=>'123'],['rustdesk_version'=>'1.4']] as $known)
+    sr_check(!$absence($known,$absent),'reported RustDesk allows a direct viewer');
+foreach ([[],['installed'=>true],['service'=>'not-probed'],['id_present'=>true],['credential_present_current_heartbeat'=>true],
+    ['status_received_at'=>gmdate('Y-m-d\TH:i:s\Z',$now-1900)]] as $change)
+    sr_check(!$absence([],$change?array_replace($absent,$change):[]),'unavailable or contradictory RustDesk history cannot prove absence');
+sr_check($absence(['os_name'=>'Linux'],[]) && $absence(['os_name'=>'macOS'],array_replace($absent,['remote'=>['artifact'=>['installed'=>'missing']]])),
+    'unsupported Linux route and confirmed missing Mac app');
 $facts=['workflow_id'=>'77358d12-845d-4703-bf0b-4e920d8b4203','tenant_id'=>1,'agent_id'=>4,'alert_id'=>6,
     'rule_key'=>'mem','metric_key'=>'mem','remote_state'=>'working','pending_payload'=>null,'attempts'=>0,
     'binding_ok'=>true,'context_ok'=>true,'is_archived'=>0,'os_name'=>'Windows 11','fenced'=>false,'paused'=>false,
     'session_status'=>'done','closed_at'=>$ago(1700),'single_current'=>true,'pending_work'=>false,
     'can_clear'=>true,'execution_unknown'=>false,'repairs_clear'=>true,'person_decision'=>false,
-    'foreign_job'=>false,'foreign_run'=>false,'alert_status'=>'resolved','resolved_at'=>$ago(1800),
+    'foreign_job'=>false,'foreign_run'=>false,'remote_work_clear'=>true,'alert_status'=>'resolved','resolved_at'=>$ago(1800),
     'created_at'=>$ago(3600),'acked_by'=>null,'manual_resolve'=>false,'heartbeat_secs'=>60,'last_seen_at'=>$ago(5),
     'breach_level'=>'none','breach_since'=>null,'clear_since'=>null,'last_eval_at'=>$ago(30),'last_val'=>45,
     'compare_op'=>'gt','threshold'=>90,'competing_alert'=>false,'sample_count'=>3,'sample_at'=>$ago(30),
@@ -37,7 +50,7 @@ sr_check($decide([],['enabled'=>false])==='none','disabled falls through');
 foreach (['remote_state'=>'needs_human','pending_payload'=>'{}','attempts'=>10,'binding_ok'=>false,'context_ok'=>false,
     'rule_key'=>'disk_pct','metric_key'=>'cpu','os_name'=>'Windows Server 2022','is_archived'=>1,'fenced'=>true,'paused'=>true,
     'session_status'=>'active','closed_at'=>null,'single_current'=>false,'pending_work'=>true,'can_clear'=>false,
-    'execution_unknown'=>true,'repairs_clear'=>false,'person_decision'=>true,'foreign_job'=>true,'foreign_run'=>true,
+    'execution_unknown'=>true,'repairs_clear'=>false,'person_decision'=>true,'foreign_job'=>true,'foreign_run'=>true,'remote_work_clear'=>false,
     'alert_status'=>'open','resolved_at'=>null,'created_at'=>$ago(100),'acked_by'=>2,'manual_resolve'=>true] as $key=>$v) {
     sr_check($decide([$key=>$v])==='none','ineligible '.$key);
 }
@@ -60,9 +73,11 @@ sr_check($decide(['queued_count'=>2])==='handoff_cleared','two frozen close atte
 foreach (['normal'=>'close','elevated'=>'wait','anomalous'=>'wait','insufficient'=>'wait','no_data'=>'wait'] as $band=>$want)
     sr_check($decide(['rule_key'=>'baseline:cpu','metric_key'=>'cpu','baseline_status'=>$band,'threshold'=>null,'last_eval_at'=>null])===$want,'baseline '.$band);
 $prefix='The alert cleared on its own. Westy checked the computer and changed nothing. Monitoring has stayed clear for 30 minutes.';
-sr_check(westy_self_recovery_summary(30,'','')===$prefix,'fixed sentence');
+sr_check(westy_self_recovery_summary(30,true,'','')===$prefix,'a finished probe supports the check claim');
+sr_check(westy_self_recovery_summary(30,false,'The alert cleared while Westy was checking this computer.','')==='The alert cleared on its own. Westy changed nothing. Monitoring has stayed clear for 30 minutes.',
+    'monitoring alone makes no check claim');
 $report=str_repeat('word ',75); $findings=str_repeat('fact ',350);
-sr_check(westy_self_recovery_summary(30,$report,$findings)===$prefix."\n".westy_case_text($report,300)."\n".westy_case_text($findings,1600),'only bounded report and findings');
+sr_check(westy_self_recovery_summary(30,true,$report,$findings)===$prefix."\n".westy_case_text($report,300)."\n".westy_case_text($findings,1600),'only bounded report and findings');
 $proof=westy_self_recovery_proof($facts,30);
 sr_check($proof['verification_method']==='alert_self_recovery' && $proof['job_id']===null && $proof['job_completed_at']===null
     && $proof['alert_resolved_at']===gmdate('Y-m-d\TH:i:s\Z',$now-1800),'monitoring proof with no job');

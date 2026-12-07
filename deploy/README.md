@@ -9,24 +9,6 @@ bash deploy/deploy.sh              # ship the newest merged code
 bash deploy/deploy.sh --rollback   # undo the last deploy
 ```
 
-## Westy self-recovery
-
-Ship Milepost’s self-recovery reader and sender before the Safeharbor receiver. This change uses the existing workflow, telemetry and audit tables. Set `westy_workflow.self_recovered.enabled` to `false` to stop new self-recovery decisions. The sample configuration gives the monitoring window, wait limit and weekly repeat limit.
-
-On the disposable MySQL lab, the self-recovery suite also has a `--baseline` mode. Run the new test file against the original source before comparing the candidate. The original should keep the diagnostic active for three ticks after the memory alert clears. Run the candidate suite without that flag to exercise release, monitoring and delivery.
-
-After deployment, check that the minute workflow cron reports `failed=0`. For one tenant, count the audit events using the existing read-only reporting connection and a bound tenant ID.
-
-```sql
-SELECT SUBSTRING_INDEX(SUBSTRING_INDEX(detail, ' event=', -1), ' ', 1) AS event_kind,
-       COUNT(*) AS events
-FROM audit_log
-WHERE tenant_id = ? AND action = 'westy_self_recovery'
-GROUP BY event_kind;
-```
-
-Before Safeharbor supports the action, expect `queued` followed by `refused` and an ordinary technician handoff. After receiver acceptance, verify the workflow’s `closed_self_recovered` state and its queue item’s `seen` status with reason `self_recovered`. A `stale` event calls for a fresh ownership read. Reverting the receiver restores the refusal fallback.
-
 ## What a deploy does
 
 The Westy workflow tick records an expired delivery as ended with an unknown result when a fresh uptime sample places boot more than two minutes after both pickup and delivery.

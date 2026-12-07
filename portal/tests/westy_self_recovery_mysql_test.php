@@ -9,6 +9,11 @@ require __DIR__.'/westy_s1_mysql_test.php';
 $newCase=static function(string $rule='mem') use ($p,$resetS1,$startS1): array {
     unset($GLOBALS['queue_handoff_receiver'],$GLOBALS['CONFIG']['westy_workflow']['self_recovered']);
     $resetS1();
+    // Each case reuses alert 100 and agent 3 in this disposable database.
+    $p->exec("DELETE FROM audit_log WHERE tenant_id=1 AND ((action='alert_resolve' AND detail='alert#100') OR detail='sr fixture')");
+    $p->exec('DELETE FROM desktop_interactive_events WHERE agent_id=3');
+    $p->exec('DELETE FROM desktop_interactive_actions WHERE agent_id=3');
+    $p->exec('DELETE FROM desktop_interactive_sessions WHERE agent_id=3');
     $p->exec('DELETE FROM alerts WHERE id=103');
     [$metric,$instance]=array_pad(explode(':',str_replace('baseline:','',$rule),2),2,'');
     $p->prepare("UPDATE alerts SET rule_key=?,metric_key=?,instance=?,threshold=?,compare_op='gt' WHERE agent_id=3 AND id=100")
@@ -36,6 +41,7 @@ check(westy_diag_session_get($p,1,$sid)['status']==='active' && queue_item($q)['
 if (in_array('--baseline',$argv,true)) return;
 
 require_once $root.'/lib/westy_self_recovery.php';
+$p->exec("ALTER TABLE agents ADD rustdesk_id VARCHAR(32) NOT NULL DEFAULT '', ADD rustdesk_version VARCHAR(32) NOT NULL DEFAULT '', ADD rustdesk_status_json TEXT");
 mp_test_execute_sql_file($p,mp_test_migration('2026-11-21_recipe_prestate.sql'));
 mp_test_execute_sql_file($p,mp_test_migration('2026-11-29_self_heal_device_wide_trigger.sql'));
 $telemetry=file_get_contents(mp_test_migration('2026-07-01_phase2_telemetry.sql'));
@@ -49,7 +55,9 @@ $monitor=static function(string $rule,int $minutes,float $value=45) use ($p,$res
     $resolve($minutes);
     $p->exec('DELETE FROM agent_metric_samples');
     $p->exec('DELETE FROM agent_metric_rollup');
-    $p->exec('UPDATE agents SET last_seen_at=UTC_TIMESTAMP() WHERE tenant_id=1 AND id=3');
+    $p->prepare('UPDATE agents SET last_seen_at=UTC_TIMESTAMP(),rustdesk_status_json=? WHERE tenant_id=1 AND id=3')
+        ->execute([json_encode(['installed'=>false,'service'=>'not-installed','id_present'=>false,'credential_present_current_heartbeat'=>false,
+            'status_received_at'=>gmdate('Y-m-d\TH:i:s\Z')],JSON_THROW_ON_ERROR)]);
     $insert=$p->prepare('INSERT INTO agent_metric_samples(agent_id,metric_key,value,sampled_at) VALUES(3,?,?,TIMESTAMPADD(SECOND,?,UTC_TIMESTAMP()))');
     foreach ([-120,-60,0] as $delta) $insert->execute([$metric,$value,$delta]);
     if (str_starts_with($rule,'baseline:')) {
@@ -91,11 +99,14 @@ function sr_history_job(PDO $pdo,string $type,int $age,string $payload='syntheti
         finished_at=IF(?='running',NULL,picked_at) WHERE id=? AND agent_id=3")->execute([$type,$status,$status,$status,$id]);
     return $id;
 }
-$closed=static function(string $rule='mem') use ($newCase,$p):array {
-    [$q,$sid,$w]=$newCase($rule);
+$completedProbe=static function(int $sid,int $minutes) use ($p):void {
     $probe=westy_diag_probe_add($p,$sid,1,'Read memory','Read current usage','synthetic observation','read_only','auto');
-    $job=sr_history_job($p,'powershell',55*60);
+    $job=sr_history_job($p,'powershell',$minutes*60);
     $p->prepare('UPDATE westy_diag_probes SET job_id=?,result_excerpt=? WHERE session_id=? AND id=?')->execute([$job,'Observed',$sid,$probe['id']]);
+};
+$closed=static function(string $rule='mem') use ($newCase,$completedProbe,$p):array {
+    [$q,$sid,$w]=$newCase($rule);
+    $completedProbe($sid,55);
     check(westy_diag_session_close($p,1,$sid,'done','Read-only observation.'),'close diagnostic fixture');
     $p->prepare('UPDATE westy_diag_sessions SET closed_at=UTC_TIMESTAMP()-INTERVAL 50 MINUTE WHERE tenant_id=1 AND id=?')->execute([$sid]);
     return [$q,$sid,$w];
@@ -265,15 +276,14 @@ try {
     check(!westy_self_recovery_close($p,$s,$w,$hash),'an earlier session ended by policy prevents a close');
 } finally { $p->rollBack(); }
 
-foreach (['invalid_action','ticket_touched'] as $refusal) {
-    [$q,$sid,$w]=$closed(); $monitor('mem',31); $receive('close_self_recovered_refused');
-    westy_queue_tick($p);
-    $pending=json_decode(westy_workflow_for_session($p,$sid)['pending_payload'],true,32,JSON_THROW_ON_ERROR);
-    check($pending['action']==='escalate' && $pending['summary']===WESTY_WORKFLOW_CLEARED_SUMMARY."\nRead-only observation.",'atomic replacement '.$refusal);
-    westy_queue_tick($p); westy_queue_tick($p);
-    check(queue_item($q)['status']==='needs_human' && count($actions('close_self_recovered'))===1 && count($actions('escalate'))===1
-        && $audit($w,'refused')===1,'one refused close and one technician handoff '.$refusal);
-}
+[$q,$sid,$w]=$closed(); $monitor('mem',31); $receive('close_self_recovered_refused');
+westy_queue_tick($p);
+$pending=json_decode(westy_workflow_for_session($p,$sid)['pending_payload'],true,32,JSON_THROW_ON_ERROR);
+check($pending['action']==='escalate' && $pending['summary']===WESTY_WORKFLOW_CLEARED_SUMMARY."\nRead-only observation.",'mapped refusal atomically replaces the close');
+westy_queue_tick($p); westy_queue_tick($p);
+check(queue_item($q)['status']==='needs_human' && count($actions('close_self_recovered'))===1 && count($actions('escalate'))===1
+    && $audit($w,'refused')===1,'one refused close and one technician handoff');
+// Preserve reconciliation of a previously classified stale result. The HTTP suite covers current 409 replies.
 [$q,$sid,$w]=$closed(); $monitor('mem',31); $receive('close_self_recovered_stale');
 westy_queue_tick($p);
 check($audit($w,'stale')===1 && westy_workflow_for_session($p,$sid)['pending_payload']===null && !$actions('escalate'),'stale clears only the frozen event');
@@ -282,8 +292,8 @@ check(array_column($requests,'action')===['status'] && queue_item($q)['status']=
 [$q,$sid,$w]=$closed(); $monitor('mem',31); $receive('close_self_recovered_stale');
 for ($n=0;$n<3;$n++) westy_queue_tick($p);
 check(count($actions('close_self_recovered'))===2 && $audit($w,'queued')===2 && $audit($w,'handoff_cleared')===1
-    && count($actions('escalate'))===1,'two version conflicts hand off once on the third decision');
-foreach (['handoff_http_0','handoff_http_500'] as $outage) {
+    && count($actions('escalate'))===1,'two preclassified stale results hand off once on the third decision');
+foreach (['handoff_http_0','handoff_http_200','handoff_http_408','handoff_http_429','handoff_http_500'] as $outage) {
     [$q,$sid,$w]=$closed(); $monitor('mem',31); $receive($outage);
     westy_queue_tick($p); $first=westy_workflow_for_session($p,$sid)['pending_payload'];
     $p->prepare('UPDATE westy_alert_workflows SET next_attempt_at=UTC_TIMESTAMP() WHERE tenant_id=1 AND id=?')->execute([$w['id']]);
@@ -332,18 +342,173 @@ $stmt->execute(['session='.$sid.' cause=closed:alert_cleared']);
 check((int)$stmt->fetchColumn()===1,'one release audit');
 westy_queue_tick($p); check(!$actions('close_self_recovered'),'released case waits for monitoring');
 $resolve(30); westy_queue_tick($p);
-check(queue_item($q)['reason']==='self_recovered','released case finishes on the monitoring window');
+check(queue_item($q)['reason']==='self_recovered' && ($actions('close_self_recovered')[0]['summary']??null)===
+    'The alert cleared on its own. Westy changed nothing. Monitoring has stayed clear for 30 minutes.',
+    'released case without a finished probe closes on monitoring alone');
 [$q,$sid,$w]=$newCase(); $monitor('mem',31); $receive();
 $job=sr_history_job($p,'powershell',45*60);
 mp_active_tenant_write($p,1,static fn()=>ai_staff_action($p,ai_staff_member($p,'l1_tech'),'delivered','execution',
     ['action_class'=>'C1','agent_id'=>3,'session_id'=>$sid,'job_id'=>$job]));
 westy_queue_tick($p);
 check(westy_diag_session_get($p,1,$sid)['status']==='done' && !$actions('escalate'),'release settles the diagnostic even after a delivered change');
-$p->prepare('UPDATE westy_diag_sessions SET closed_at=UTC_TIMESTAMP()-INTERVAL 31 MINUTE WHERE tenant_id=1 AND id=?')->execute([$sid]);
 westy_queue_tick($p);
-check(!$actions('close_self_recovered') && $audit($w,'queued')===0
-    && ($actions('escalate')[0]['summary']??null)==='Westy finished its report, but fresh monitoring did not verify recovery within 30 minutes. A technician must review the session.',
-    'released session with a delivered change follows the original done path');
+check(!$actions('resolve') && !$actions('close_self_recovered') && $audit($w,'queued')===0
+    && count($actions('escalate'))===1 && queue_item($q)['status']==='needs_human',
+    'released session with a delivered change hands off immediately');
+
+foreach (['manual resolve','acknowledged','foreign job','Stop','pause','switch off'] as $intervention) {
+    [$q,$sid,$w]=$newCase();
+    $completedProbe($sid,11);
+    $monitor('mem',10); $receive();
+    if ($intervention==='manual resolve') $p->exec("INSERT INTO audit_log(tenant_id,user_id,agent_id,action,detail) VALUES(1,1,NULL,'alert_resolve','alert#100')");
+    if ($intervention==='acknowledged') $p->exec('UPDATE alerts SET acked_by=1 WHERE id=100 AND agent_id=3');
+    if ($intervention==='foreign job') sr_history_job($p,'powershell',12*60);
+    westy_queue_tick($p);
+    $stmt->execute(['session='.$sid.' cause=closed:alert_cleared']);
+    check((int)$stmt->fetchColumn()===1 && westy_workflow_evidence($p,$w)!==null,
+        'release with a zero-exit probe and otherwise billable evidence: '.$intervention);
+    if ($intervention==='Stop' || $intervention==='pause') westy_queue_control($p,$q['id'],1,'admin',strtolower($intervention));
+    if ($intervention==='switch off') $GLOBALS['CONFIG']['westy_workflow']['self_recovered']=['enabled'=>false];
+    westy_queue_tick($p); westy_queue_tick($p);
+    check(queue_item($q)['status']==='needs_human' && westy_workflow_for_session($p,$sid)['remote_state']==='needs_human'
+        && count($actions('escalate'))===1 && !$actions('resolve') && !$actions('close_self_recovered') && $audit($w,'queued')===0,
+        'released diagnostic hands off without either close request: '.$intervention);
+}
+
+// A release can already have an outbox row when the worker starts. Exercise both
+// a legacy resolve from an earlier worker and a proved close whose first reply was lost.
+foreach (['legacy resolve','Stop during retry'] as $pendingCase) {
+    [$q,$sid,$w]=$newCase(); $completedProbe($sid,11); $monitor('mem',10); $receive();
+    westy_queue_tick($p);
+    if ($pendingCase==='legacy resolve') {
+        $w=westy_workflow_for_session($p,$sid);
+        check(westy_workflow_enqueue($p,$w,'resolve','Previous worker',westy_workflow_evidence($p,$w)),'seed pending legacy resolve');
+    } else {
+        $resolve(31); $receive('handoff_http_500'); westy_queue_tick($p);
+        check(count($actions('close_self_recovered'))===1 && (int)westy_workflow_for_session($p,$sid)['attempts']===1,'freeze the first close attempt');
+        westy_queue_control($p,$q['id'],1,'admin','stop');
+        $p->prepare('UPDATE westy_alert_workflows SET next_attempt_at=NULL WHERE tenant_id=1 AND id=?')->execute([$w['id']]);
+    }
+    $receive();
+    $frozen=westy_workflow_for_session($p,$sid);
+    $pollSends=[];
+    $poll=static function(string $body) use (&$pollSends):array { $pollSends[]=$body; return ['ok'=>false,'error'=>'handoff_http_0']; };
+    check(!westy_workflow_verify_agent($p,$frozen,$poll,$ownership) && !$pollSends
+        && westy_workflow_for_session($p,$sid)['pending_payload']===$frozen['pending_payload'],
+        'an opportunistic endpoint poll leaves the close for locked reconciliation: '.$pendingCase);
+    for ($tick=0;$tick<4;$tick++) westy_queue_tick($p);
+    check(queue_item($q)['status']==='needs_human' && count($actions('escalate'))===1
+        && !$actions('resolve') && !$actions('close_self_recovered'),'pending event respects release disposition: '.$pendingCase);
+}
+
+// Each insert is an independent receipt. It must suffice even when none of the other
+// remote-work ledgers has a matching row (for example, after pairing cleanup).
+$remoteReceipt=static function(string $source,int $tenant=1,int $agent=3,int $age=40) use ($p):void {
+    $at=gmdate('Y-m-d H:i:s',time()-$age*60);
+    $id=bin2hex(random_bytes(16));
+    if (in_array($source,['portal shell','Companion shell','portal terminal','Companion terminal'],true)) {
+        $p->prepare("INSERT INTO endpoint_shell_actions
+            (action_id,tenant_id,client_id,agent_id,session_id,subject,actor_scope_json,conversation_id,run_id,origin_channel,
+             request_key,request_hash,script_sha256,mode,effect,state,terminal_json,created_at,expires_at,finished_at)
+            VALUES(?,?,1,?,?,'test',JSON_OBJECT(),?,?,?, ?,REPEAT('a',64),REPEAT('b',64),'inspect','test','completed',?,?,?,?)")
+            ->execute([$id,$tenant,$agent,$id,$id,$id,str_starts_with($source,'portal')?'portal':'companion',$id,
+                str_ends_with($source,'terminal')?'{}':null,$at,$at,$at]);
+    } elseif ($source==='paired desktop') {
+        $p->prepare("INSERT INTO desktop_interactive_sessions
+            (session_id,tenant_id,client_id,agent_id,native_capability_hash,windows_sid,logon_sid,windows_session,state,
+             actor_scope_json,last_native_at,created_at,expires_at)
+            VALUES(?,?,1,?,?,'test','test',1,'paired',JSON_OBJECT(),?,?,UTC_TIMESTAMP())")
+            ->execute([$id,$tenant,$agent,hash('sha256',$id),$at,$at]);
+    } elseif ($source==='desktop session') {
+        $p->prepare("INSERT INTO desktop_interactive_sessions
+            (session_id,tenant_id,client_id,agent_id,native_capability_hash,windows_sid,logon_sid,windows_session,state,task_id,
+             origin_channel,last_native_at,created_at,task_expires_at,expires_at)
+            VALUES(?,?,1,?,?,'test','test',1,'active',?,'portal',?, ?,UTC_TIMESTAMP(),UTC_TIMESTAMP())")
+            ->execute([$id,$tenant,$agent,hash('sha256',$id),$id,$at,$at]);
+    } elseif ($source==='desktop action') {
+        $p->prepare("INSERT INTO desktop_interactive_actions
+            (action_id,session_id,tenant_id,client_id,agent_id,task_id,subject,conversation_id,origin_channel,request_key,
+             request_hash,state,action_json,created_at,expires_at,finished_at)
+            VALUES(?,?,?,1,?,?,'test',?,'companion',?,REPEAT('a',64),'executed',JSON_OBJECT(),?,?,?)")
+            ->execute([$id,$id,$tenant,$agent,$id,$id,$id,$at,$at,$at]);
+    } elseif (in_array($source,['paired','connection_authorized'],true)) {
+        $p->prepare("INSERT INTO desktop_interactive_events
+            (tenant_id,client_id,agent_id,session_id,event,details_json,created_at)
+            VALUES(?,1,?,?,?,JSON_OBJECT('expires_at',CAST(? AS UNSIGNED)),?)")
+            ->execute([$tenant,$agent,$id,$source,time()-45*60,$at]);
+    } elseif (in_array($source,['action_result','terminal_input_queued','authorized_task_started'],true)) {
+        $p->prepare("INSERT INTO desktop_interactive_events
+            (tenant_id,client_id,agent_id,session_id,task_id,origin_channel,event,details_json,created_at)
+            VALUES(?,1,?,?,?,'companion',?,JSON_OBJECT(),?)")->execute([$tenant,$agent,$id,$id,$source,$at]);
+    } else {
+        $p->prepare("INSERT INTO audit_log(tenant_id,user_id,agent_id,action,detail,created_at) VALUES(?,1,?,?,'sr fixture',?)")
+            ->execute([$tenant,$agent,$source,$at]);
+    }
+};
+foreach (['portal shell','Companion shell','portal terminal','Companion terminal','desktop session','paired desktop','desktop action',
+    'paired','connection_authorized','action_result','terminal_input_queued','authorized_task_started','terminal_run','terminal_open','terminal_opened',
+    'terminal_close','terminal_close_unconfirmed','remote_open','remote_test_launch','remote_verification_receipt','direct RustDesk','no RustDesk report'] as $source) {
+    [$q,$sid,$w]=$closed(); $monitor('mem',31); $receive();
+    if ($source==='direct RustDesk') $p->exec("UPDATE agents SET rustdesk_id='12345678' WHERE tenant_id=1 AND id=3");
+    elseif ($source==='no RustDesk report') $p->exec('UPDATE agents SET rustdesk_status_json=NULL WHERE tenant_id=1 AND id=3');
+    else $remoteReceipt($source,1,3,match ($source) {
+        'desktop session','paired desktop','terminal_open','remote_open'=>100, 'paired'=>110,
+        'connection_authorized'=>200, 'authorized_task_started'=>95, default=>40,
+    });
+    $f=westy_self_recovery_facts($p,$w,time());
+    check(westy_self_recovery_decide($f,westy_self_recovery_policy(),time())['decision']==='none','remote evidence excludes '.$source);
+    westy_queue_tick($p);
+    check(count($actions('escalate'))===1 && !$actions('resolve') && !$actions('close_self_recovered')
+        && $audit($w,'queued')===0 && queue_item($q)['status']==='needs_human','no close queued or sent for '.$source);
+    if ($source==='direct RustDesk') $p->exec("UPDATE agents SET rustdesk_id='' WHERE tenant_id=1 AND id=3");
+}
+[$q,$sid,$w]=$closed(); $monitor('mem',31); $receive();
+$remoteReceipt('portal shell',2,3);
+$remoteReceipt('desktop session',1,1);
+$remoteReceipt('desktop action',1,3,120);
+$remoteReceipt('terminal_open',1,3,300);
+$remoteReceipt('remote_open',1,3,10);
+westy_queue_tick($p);
+check(count($actions('close_self_recovered'))===1 && !$actions('escalate'),'other tenants, computers and nonoverlapping activity do not veto proof');
+
+foreach (['case probe','case terminal input','case input receipt','other session','orphan terminal event'] as $origin) {
+    [$q,$sid,$w]=$closed(); $monitor('mem',31); $receive();
+    $probe=tenant_query($p,'SELECT p.job_id FROM westy_diag_probes p JOIN westy_diag_sessions s ON s.id=p.session_id
+        WHERE s.tenant_id=? AND s.id=?',[1,$sid])->fetchColumn();
+    $id=bin2hex(random_bytes(16));
+    if ($origin!=='orphan terminal event') {
+        $p->prepare("INSERT INTO endpoint_shell_actions
+            (action_id,tenant_id,client_id,agent_id,session_id,subject,actor_scope_json,conversation_id,run_id,origin_channel,
+             request_key,request_hash,script_sha256,mode,effect,state,created_at,expires_at,finished_at,
+             job_id,execution_generation,staff_session_id,staff_user_id)
+            VALUES(?,1,1,3,?,'test',JSON_OBJECT(),?,?,'alert',?,REPEAT('a',64),REPEAT('b',64),'inspect','test','completed',
+                UTC_TIMESTAMP()-INTERVAL 55 MINUTE,UTC_TIMESTAMP()-INTERVAL 50 MINUTE,UTC_TIMESTAMP()-INTERVAL 55 MINUTE,?,1,?,1)")
+            ->execute([$id,$id,$id,$id,$id,$probe,$origin==='other session'?$sid+1:$sid]);
+        if ($origin==='case terminal input')
+            $p->prepare("UPDATE endpoint_shell_actions SET terminal_control_json=JSON_OBJECT('sequence',1) WHERE tenant_id=1 AND action_id=?")->execute([$id]);
+    }
+    $p->prepare("INSERT INTO desktop_interactive_events
+        (tenant_id,client_id,agent_id,session_id,action_id,origin_channel,event,details_json,created_at)
+        VALUES(1,1,3,?,?,'alert',?,JSON_OBJECT(),UTC_TIMESTAMP()-INTERVAL 55 MINUTE)")
+        ->execute([$id,$id,$origin==='case input receipt'?'terminal_input_queued':'terminal_result']);
+    westy_queue_tick($p);
+    check(count($actions('close_self_recovered'))===($origin==='case probe'?1:0)
+        && count($actions('escalate'))===($origin==='case probe'?0:1) && !$actions('resolve'),
+        'only the exact case-owned native probe is exempt: '.$origin);
+}
+
+foreach (['endpoint_shell_actions','desktop_interactive_sessions','desktop_interactive_actions','desktop_interactive_events','audit_log','jobs','automation_runs'] as $missing) {
+    [$q,$sid,$w]=$closed(); $monitor('mem',31); $receive();
+    $p->exec('RENAME TABLE '.$missing.' TO sr_missing_ledger');
+    try {
+        $f=westy_self_recovery_facts($p,$w,time());
+        check(westy_self_recovery_decide($f,westy_self_recovery_policy(),time())['decision']==='none','missing evidence: '.$missing);
+        westy_workflow_reconcile($p,westy_diag_session_get($p,1,$sid));
+        check(westy_workflow_for_session($p,$sid)['remote_state']==='needs_human' && !$actions('resolve')
+            && !$actions('close_self_recovered') && count($actions('escalate'))===1,'missing '.$missing.' hands off');
+    } finally { $p->exec('RENAME TABLE sr_missing_ledger TO '.$missing); }
+    check($audit($w,'queued')===0,'no close was queued with missing '.$missing);
+}
 foreach (['approval','pending_probe','running','observing','other_rule','disabled'] as $blocker) {
     $rule=$blocker==='other_rule'?'disk_pct:C:':'mem';
     [$q,$sid,$w]=$newCase($rule);

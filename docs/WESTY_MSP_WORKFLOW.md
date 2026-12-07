@@ -256,6 +256,12 @@ While Westy owns a ticket, a workstation CPU or memory alert can close without a
 
 Milepost checks the tenant, customer, computer, original rule and all case sessions again before queuing the close. Person-resolved or acknowledged alerts, Stop, pending work, unknown outcomes, delivered changes and outside interventions disqualify it. A reviewed helper can qualify only when its own receipt proves it changed nothing. After three previous closes for the same rule on the same computer in seven days, Westy requests one technician review. Later qualifying cases in that week can close normally.
 
+A diagnostic released because the alert cleared can close only with monitoring proof. If that proof fails or self-recovery is switched off, Westy hands the ticket to a technician. The ticket summary mentions a computer check only when a probe from the case actually finished.
+
+Milepost checks portal and Companion shell and terminal actions, interactive desktop sessions, retained actions and events, and technician terminal and remote-access audits for the computer. A terminal opened before the alert can still overlap it. A RustDesk viewer can reconnect directly without a Milepost receipt. On Windows and macOS, closure requires a fresh heartbeat confirming RustDesk is absent and no previously reported RustDesk ID or version. Incomplete remote-work history goes to a technician.
+
+The manual **Mark resolved** action updates the alert before it writes the tenant’s `alert_resolve` audit row. If that write fails, the manual resolution can be indistinguishable from a monitoring resolution.
+
 ### Safeharbor receiver contract
 
 `close_self_recovered` uses the signed v1 workflow endpoint and the existing 16-field envelope. The method is `alert_self_recovery`. The SHA-256 digest binds the workflow, tenant, computer, alert, rule, resolution time, verification basis, newest sample time and monitoring window. Both job fields and the assignee are null. The UTC resolution time must be 15 minutes to 24 hours before the event. Match the workflow, tenant, customer, alert and positive working version together. Accept only an active binding and an unresolved, unmerged ticket with no human assignee. Apply the take-back check from the claim time, including human notes, messages, assignments and status changes.
@@ -264,9 +270,9 @@ On acceptance, Safeharbor posts the summary as a system message, closes the tick
 
 The receiver returns exactly `ok: false` and `error` on refusal. HTTP 409 carries `ticket_touched`, `not_working`, `binding_changed` or `version_conflict`. Invalid fields receive HTTP 422 `invalid_request`. Receiver tests should include a human note, a foreign tenant key, both replay cases, v1 and v2 status, and unchanged bytes for existing actions.
 
-An older receiver’s `invalid_action`, a touched ticket, a changed binding or another authoritative refusal sends the cleared summary and saved findings to a technician. A version conflict triggers an ownership read before a new decision. A timeout or server error retries the same frozen event. When monitoring remains inconclusive for 60 minutes by default, Westy hands off. A technician can reopen an accepted ticket in Safeharbor.
+For this close, HTTP 401, 403, 408 and 429, server errors, timeouts and a 200 response without a valid receipt retry the frozen event. Every other HTTP 4xx response queues the cleared summary and saved findings for a technician, including an exact 409 version conflict or an empty response. When monitoring remains inconclusive for 60 minutes by default, Westy hands off. A technician can reopen an accepted ticket in Safeharbor.
 
-For the Safeharbor handoff, start in a fresh worktree of `8_west_helpdesk` from `origin/main`. Fable designs and reviews, and Astra builds. Locate the v1 workflow endpoint and router and reuse the take-back check from PR 375. Report any required schema change before building it. After Safeharbor CI passes and Fable marks the work ready, leave its PR open and give the Milepost lead the PR, commit SHA, migration status and exact acceptance receipt to compare with the fixture. Ship Milepost first so it can read the new state.
+After deployment, count `westy_self_recovery` audit rows by event for the tenant. An older receiver produces `queued` followed by `refused` and a technician handoff. An accepted close leaves the workflow in `closed_self_recovered` and the queue item in `seen` with reason `self_recovered`.
 
 ## Integration boundaries
 

@@ -44,3 +44,44 @@ test('workflow transport posts only to the fixed Safeharbor receiver', () => {
   assert.match(send, /CURLOPT_POST\s*=>\s*true/);
   assert.match(send, /CURLOPT_FOLLOWLOCATION\s*=>\s*false/);
 });
+
+test('isolated workflow and diagnostic fixtures stage self-recovery alongside their production copies', () => {
+  const fixtures = path.join(lib, '../tests');
+  const checked = [];
+  for (const name of fs.readdirSync(fixtures).filter(name => name !== 'config.php' && /\.(php|mjs)$/.test(name))) {
+    const source = fs.readFileSync(path.join(fixtures, name), 'utf8');
+    const copies = new Set();
+    const addList = list => {
+      for (const file of list.matchAll(/['"](\w+)(?:\.php)?['"]/g)) copies.add(file[1]);
+    };
+    for (const file of source.matchAll(/\bcopy\(\s*__DIR__\s*\.\s*['"]\/\.\.\/lib\/(\w+)\.php['"]/g)) copies.add(file[1]);
+    // Read the input list of a real copy loop. Stub writers and cleanup lists do not stage a library.
+    for (const loop of source.matchAll(/foreach\s*\(\s*(\[[^\]]*\]|\$\w+)\s+as\s+\$\w+\s*\)\s*(\{[^}]*\}|[^;{]+;)/g)) {
+      if (!/\bcopy\(\s*__DIR__\s*\.\s*['"]\/\.\.\/lib\//.test(loop[2])) continue;
+      const list = loop[1].startsWith('$')
+        ? source.match(new RegExp('\\' + loop[1] + '\\s*=\\s*\\[([^;]*)\\];'))?.[1]
+        : loop[1];
+      if (list) addList(list);
+    }
+    for (const loop of source.matchAll(/for\s*\(const \w+ of \[([^\]]*)\]\)\s*\{([^}]*)\}/g)) {
+      if (/readFile\(path\.join\(PORTAL,\s*'lib',/.test(loop[2])) addList(loop[1]);
+    }
+    if (!copies.has('westy_workflow') && !copies.has('westy_diag_driver')) continue;
+    checked.push(name);
+    for (const file of ['westy_self_recovery', 'terminal_grant']) assert.ok(copies.has(file), name + ' must copy ' + file);
+  }
+  // Exercise direct copies, named PHP lists, inline PHP lists, and the JS hub directory.
+  for (const name of ['westy_case_log_fixture.php', 'westy_case_setup_test.php', 'westy_s11_test.php',
+    'westy_workflow_browser_test.mjs', 'westy_workflow_driver_test.php', 'westy_workflow_queue_test.php',
+    'westy_workflow_start_lock_mysql_test.php', 'westy_workflow_test.php']) assert.ok(checked.includes(name), name);
+  // This is the shared MySQL bootstrap for the queue, endpoint and repair suites.
+  assert.match(fs.readFileSync(path.join(fixtures, 'repair_execution_mysql_test.php'), 'utf8'),
+    /glob\(__DIR__\.'\/\.\.\/lib\/\*\.php'\) as \$file\) copy\(\$file,/);
+});
+
+test('both audit actions used for self-recovery have staff-readable labels', () => {
+  const labels = read('audit_trail.php');
+  for (const action of ['westy_self_recovery', 'westy_session_closed']) {
+    assert.match(labels, new RegExp(`'${action}'\\s*=>\\s*'[A-Z][^']+ [^']+'`));
+  }
+});

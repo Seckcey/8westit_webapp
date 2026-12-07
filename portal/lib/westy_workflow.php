@@ -394,19 +394,15 @@ function westy_workflow_send(string $body): array
     $request=json_decode($body,true);
     $v2=($request['schema_version']??null)>=2;
     $closeValidationError=($request['action']??'')==='close_no_action' && $code===422;
-    $selfRecovered=($request['action']??null)==='close_self_recovered';
-    $data = is_string($response) && strlen($response) <= 32768
-        ? (($v2 || $closeValidationError || $selfRecovered) ? westy_continuation_json($response) : json_decode($response, true)) : null;
-    if ($selfRecovered) {
-        if ($code===200 && ($data['ok']??null)===false && ($data['error']??null)==='close_self_recovered_refused')
+    if (($request['action']??null)==='close_self_recovered') {
+        if ($code>=400 && $code<500 && !in_array($code,[401,403,408,429],true))
             return ['ok'=>false,'error'=>'close_self_recovered_refused'];
-        if (is_array($data) && count($data)===2 && ($data['ok']??null)===false && is_string($data['error']??null)) {
-            if ($code===409 && $data['error']==='version_conflict') return ['ok'=>false,'error'=>'close_self_recovered_stale'];
-            if ($code>=400 && $code<500 && !in_array($code,[401,403,408,429],true))
-                return ['ok'=>false,'error'=>'close_self_recovered_refused'];
-        }
-        return $code===200 && ($data['ok']??null)===true ? $data : ['ok'=>false,'error'=>'handoff_http_'.$code];
+        $receipt=$code===200 && is_string($response) && strlen($response)<=32768 ? westy_continuation_json($response) : null;
+        return is_array($receipt) && westy_workflow_receipt_valid($request,$receipt)
+            ? $receipt : ['ok'=>false,'error'=>'handoff_http_'.$code];
     }
+    $data = is_string($response) && strlen($response) <= 32768
+        ? (($v2 || $closeValidationError) ? westy_continuation_json($response) : json_decode($response, true)) : null;
     if (($request['schema_version']??null)===2 && ($request['action']??null)==='takeback') {
         $refusal=westy_takeback_http_refusal($code,$request,$data);
         if ($refusal!==null) return ['ok'=>false,'error'=>$refusal];
@@ -481,6 +477,19 @@ function westy_workflow_deliver(PDO $pdo, int $sid, ?callable $sender = null): ?
         if ($w['pending_payload'] === null || (int)$w['attempts'] >= 10
             || ($w['next_attempt_at'] !== null && $w['next_attempt_at'] > gmdate('Y-m-d H:i:s'))) return $w;
         $request = json_decode($w['pending_payload'], true, 32, JSON_THROW_ON_ERROR);
+        if (in_array($request['action'],['resolve','close_self_recovered'],true)) {
+            require_once __DIR__.'/westy_self_recovery.php';
+            if (!westy_self_recovery_can_send($pdo,$w,$request['action'])) {
+                tenant_query($pdo,'UPDATE westy_alert_workflows SET pending_payload=NULL WHERE tenant_id=? AND id=? AND pending_payload=?',
+                    [$tid,$w['id'],$w['pending_payload']]);
+                // A lost reply may have closed the ticket already. Read its actual state first.
+                $retry=(int)$w['attempts']>0;
+                if (!westy_workflow_enqueue($pdo,$w,$retry?'status':'escalate',
+                    $retry?'Check current ticket ownership before continuing the workflow.':WESTY_SELF_RECOVERY_REVIEW_SUMMARY))
+                    throw new RuntimeException('Self-recovery outbox changed');
+                return westy_workflow_for_session($pdo,$sid);
+            }
+        }
         $r = $sender($w['pending_payload']);
         if (is_array($r) && westy_workflow_receipt_valid($request, $r)
             && ($w['ticket_id']===null || (int)$r['ticket_id']===(int)$w['ticket_id'])) {
@@ -601,9 +610,17 @@ function westy_workflow_live_proof(PDO $pdo,array $w,callable $sender,?array &$v
     // Refresh even during cron backoff so a takeover is visible. Leave its event and retry schedule intact.
     if($w['pending_payload']!==null&&!$running){
         if($w['next_attempt_at']!==null&&$w['next_attempt_at']>gmdate('Y-m-d H:i:s'))return false;
-        $body=$w['pending_payload'];$receipt=$sender($body);
+        $body=$w['pending_payload'];
+        $pending=json_decode($body,true,32,JSON_THROW_ON_ERROR);
+        // Only the locked queue sender may decide the disposition of a released diagnostic.
+        if ($pending['action']==='close_self_recovered') return false;
+        if ($pending['action']==='resolve') {
+            require_once __DIR__.'/westy_self_recovery.php';
+            if (westy_self_recovery_was_released($pdo,$w)) return false;
+        }
+        $receipt=$sender($body);
         // A short poll is an opportunistic sender. The cron owns the retry/backoff counters.
-        if(!westy_workflow_receipt_valid(json_decode($body,true,32,JSON_THROW_ON_ERROR),$receipt)
+        if(!westy_workflow_receipt_valid($pending,$receipt)
             ||($w['ticket_id']!==null&&(int)$w['ticket_id']!==$receipt['ticket_id']))return false;
         // The immutable outbox event is idempotent at Safeharbor. Apply its receipt only to
         // that exact event under the ordinary lifecycle lock, even if the cron raced the send.
@@ -770,7 +787,12 @@ function westy_workflow_reconcile(PDO $pdo, array $session,?callable $sender=nul
     }
     if (!$w || $w['pending_payload'] !== null || $w['remote_state'] !== 'working') return $w;
     $state = (string)$session['status'];
-    if (function_exists('repair_execution_required') && repair_execution_required($pdo)) {
+    $released=false;
+    if ($state==='done') {
+        require_once __DIR__.'/westy_self_recovery.php';
+        $released=westy_self_recovery_was_released($pdo,$w);
+    }
+    if (!$released && function_exists('repair_execution_required') && repair_execution_required($pdo)) {
         require_once __DIR__.'/westy_repair.php';
         $repair=westy_repair_reconcile($pdo,$w);
         if ($repair !== null && !isset($repair['no_action'])) return westy_workflow_deliver($pdo,$sid,$sender);
@@ -778,6 +800,7 @@ function westy_workflow_reconcile(PDO $pdo, array $session,?callable $sender=nul
     if (in_array($state,['done','error'],true)) {
         require_once __DIR__.'/westy_self_recovery.php';
         $step=westy_self_recovery_step($pdo,$session,$w);
+        if ($step===null && $released) $step=westy_self_recovery_review($pdo,$w);
         if ($step!==null) {
             $selfRecoveryHandled=true;
             return $step==='wait'?$w:westy_workflow_deliver($pdo,$sid,$sender);

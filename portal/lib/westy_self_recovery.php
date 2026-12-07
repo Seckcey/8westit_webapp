@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 const WESTY_SELF_RECOVERY_RULES = ['cpu','mem','baseline:cpu','baseline:mem'];
 const WESTY_SELF_RECOVERY_PASSIVE_JOB_TYPES = ['message','rustdesk_refresh','patch_scan'];
+const WESTY_SELF_RECOVERY_REVIEW_SUMMARY = 'Monitoring reported that the alert cleared. A technician must review the case to confirm what resolved it.';
 
 function westy_self_recovery_policy(): array
 {
@@ -20,9 +21,10 @@ function westy_self_recovery_policy(): array
         'repeat_limit'=>max(2,min(10,$p['repeat_limit']))];
 }
 
-/** A disqualified case immediately resumes its established reconciliation path. */
+/** The proof requires a complete record of potential interventions on this computer. */
 function westy_self_recovery_ineligible(array $f,int $now): ?string
 {
+    if (($f['remote_work_clear']??null)!==true) return 'remote_work_unproven';
     $rule=$f['rule_key'];
     if (!in_array($rule,WESTY_SELF_RECOVERY_RULES,true) || $f['metric_key']!==str_replace('baseline:','',$rule)
         || $f['remote_state']!=='working' || $f['pending_payload']!==null || $f['attempts']>=10 || !$f['binding_ok'] || !$f['context_ok'])
@@ -71,8 +73,9 @@ function westy_self_recovery_decide(array $f, array $policy, int $now): array
     return $result('close','monitored');
 }
 
-function westy_self_recovery_summary(int $windowMin,string $report,string $findings): string
+function westy_self_recovery_summary(int $windowMin,bool $completedProbe,string $report,string $findings): string
 {
+    if (!$completedProbe) return "The alert cleared on its own. Westy changed nothing. Monitoring has stayed clear for $windowMin minutes.";
     $lines=["The alert cleared on its own. Westy checked the computer and changed nothing. Monitoring has stayed clear for $windowMin minutes.",
         westy_case_text($report,300),westy_case_text($findings,1600)];
     return implode("\n",array_filter($lines,static fn(string $line):bool=>$line!==''));
@@ -100,6 +103,49 @@ function westy_self_recovery_case(PDO $pdo,array $expected): ?array
     $s=tenant_query($pdo,'SELECT * FROM westy_diag_sessions WHERE tenant_id=? AND id=? AND agent_id=? AND workflow_key=?'.$lock,
         [$tid,$w['session_id'],$w['agent_id'],$w['id']])->fetch(PDO::FETCH_ASSOC);
     return $s?[$w,$s]:null;
+}
+
+/** The close cause is written strictly, in the same transaction that ends the session. */
+function westy_self_recovery_was_released(PDO $pdo,array $w): bool
+{
+    try {
+        $q=$pdo->prepare("SELECT 1 FROM audit_log WHERE tenant_id=? AND agent_id=? AND action='westy_session_closed' AND detail=? LIMIT 1");
+        $q->execute([tenant_require(),$w['agent_id'],'session='.$w['session_id'].' cause=closed:alert_cleared']);
+        return $q->fetchColumn()!==false;
+    } catch (PDOException $error) {
+        if (westy_self_recovery_missing_evidence($pdo,$error)) return true;
+        throw $error;
+    }
+}
+
+function westy_self_recovery_missing_evidence(PDO $pdo,PDOException $error): bool
+{
+    require_once __DIR__.'/westy_stop.php';
+    return westy_stop_missing_table($pdo,$error) || in_array($error->getCode(),['42S02','42S22'],true)
+        || ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite' && str_contains($error->getMessage(),'no such column'));
+}
+
+/** The workflow row and its frozen request are locked by the sender. The monitoring
+ * evidence belongs to the original event; recheck the authority to send it on this attempt. */
+function westy_self_recovery_can_send(PDO $pdo,array $w,string $action): bool
+{
+    if ($action==='resolve') return !westy_self_recovery_was_released($pdo,$w);
+    if (!westy_self_recovery_policy()['enabled']) return false;
+    $now=time();
+    $f=westy_self_recovery_facts($pdo,$w,$now);
+    if (!$f) return false;
+    $f['pending_payload']=null; // This is the already-proved event itself.
+    return westy_self_recovery_ineligible($f,$now)===null;
+}
+
+/** Re-read ownership under the same locks as a close. A lost race leaves the winning event alone. */
+function westy_self_recovery_review(PDO $pdo,array $w): string
+{
+    return mp_active_tenant_write($pdo,tenant_require(),static function() use ($pdo,$w):string {
+        $case=westy_self_recovery_case($pdo,$w);
+        if (!$case || $case[0]['remote_state']!=='working' || $case[0]['pending_payload']!==null) return 'wait';
+        return westy_workflow_enqueue($pdo,$case[0],'escalate',WESTY_SELF_RECOVERY_REVIEW_SUMMARY)?'handoff':'wait';
+    });
 }
 
 /** Include earlier sessions of a continued case. A delivered helper or a rollback may have no probe row. */
@@ -149,6 +195,81 @@ function westy_self_recovery_helper_only(PDO $pdo,array $w,array $jobs): bool
         [$w['tenant_id'],$w['id'],...$jobs,...$jobs])->fetchColumn()===false;
 }
 
+/** A direct viewer reconnect has no Milepost receipt. The heartbeat retains the last
+ * nonempty ID and version; require both a clean history and a recent absence report. */
+function westy_self_recovery_rustdesk_absent(array $agent,int $resolved,int $now): bool
+{
+    if (($agent['rustdesk_id']??null)!=='' || ($agent['rustdesk_version']??null)!=='') return false;
+    $platform=mp_agent_platform($agent);
+    if ($platform==='linux') return true; // Milepost offers no RustDesk route on Linux.
+    $raw=$agent['rustdesk_status_json']??null;
+    $status=is_string($raw)?json_decode($raw,true):null;
+    if (($status['installed']??null)!==false || ($status['id_present']??null)!==false
+        || ($status['credential_present_current_heartbeat']??null)!==false) return false;
+    $stamp=$status['status_received_at']??null;
+    $observed=is_string($stamp)?strtotime($stamp):false;
+    if ($observed===false || gmdate('Y-m-d\TH:i:s\Z',$observed)!==$stamp || $observed<$resolved || $observed>$now
+        || $now-$observed>max(30,(int)$agent['heartbeat_secs'])*2.5) return false;
+    return match ($platform) {
+        'windows'=>($status['service']??null)==='not-installed',
+        'macos'=>($status['remote']['artifact']['installed']??null)==='missing',
+        default=>false,
+    };
+}
+
+/** A session or command may straddle either end of the alert interval. */
+function westy_self_recovery_remote_work_clear(PDO $pdo,array $w,array $agent,array $alert,int $now): bool
+{
+    require_once __DIR__.'/terminal_grant.php';
+    $opened=westy_workflow_utc($alert['opened_at']);
+    $resolved=westy_workflow_utc($alert['resolved_at']);
+    // A live terminal records opens and closes, not keystrokes. Include opens that could
+    // still be live, using the same maximum lifetime and allowance as terminal_open.php.
+    $terminalLookback=MP_TERM_MAX_AGE_SECS+600;
+    // Desktop metadata lasts 90 days. A renewable connection can span 30 days and 8 hours.
+    $oldestCompleteWindow=$now-90*86400+30*86400+8*3600;
+    if ($opened===null || $resolved===null || $opened>$resolved || $resolved>$now
+        || $opened<=$oldestCompleteWindow
+        || !westy_self_recovery_rustdesk_absent($agent,$resolved,$now)) return false;
+
+    // The agent lock used by shell and desktop writers is already held. The event ledgers survive pairing cleanup.
+    $query=tenant_query($pdo,"WITH case_shell AS (
+            SELECT n.action_id FROM westy_diag_sessions h JOIN westy_diag_probes p ON p.session_id=h.id
+            JOIN endpoint_shell_actions n ON n.tenant_id=h.tenant_id AND n.agent_id=h.agent_id
+                AND n.staff_session_id=h.id AND n.job_id=p.job_id AND n.origin_channel='alert' AND n.terminal_control_json IS NULL
+            WHERE h.tenant_id=? AND h.workflow_key=? AND h.agent_id=?
+        ) SELECT ag.id FROM agents ag JOIN alerts a ON a.agent_id=ag.id
+            WHERE ag.tenant_id=? AND ag.id=? AND a.id=?
+            AND NOT EXISTS (SELECT 1 FROM endpoint_shell_actions sh WHERE sh.tenant_id=ag.tenant_id AND sh.agent_id=ag.id
+                AND NOT EXISTS (SELECT 1 FROM case_shell cp WHERE cp.action_id=sh.action_id)
+                AND sh.created_at<=a.resolved_at AND (sh.state='unknown' OR sh.finished_at>=a.opened_at
+                    OR (sh.finished_at IS NULL AND (sh.state IN ('claimed','running') OR sh.expires_at>=a.opened_at))))
+            AND NOT EXISTS (SELECT 1 FROM desktop_interactive_sessions s WHERE s.tenant_id=ag.tenant_id AND s.agent_id=ag.id
+                AND (s.actor_scope_json IS NOT NULL OR s.task_id IS NOT NULL OR s.consented_at IS NOT NULL
+                    OR s.origin_channel IS NOT NULL OR s.state IN ('paired','consent_pending','active'))
+                AND s.created_at<=a.resolved_at AND s.expires_at>=a.opened_at)
+            AND NOT EXISTS (SELECT 1 FROM desktop_interactive_actions d WHERE d.tenant_id=ag.tenant_id AND d.agent_id=ag.id
+                AND d.created_at<=a.resolved_at AND (d.state='unknown' OR d.finished_at>=a.opened_at
+                    OR (d.finished_at IS NULL AND (d.state='claimed' OR d.expires_at>=a.opened_at))))
+            AND NOT EXISTS (SELECT 1 FROM desktop_interactive_events e WHERE e.tenant_id=ag.tenant_id AND e.agent_id=ag.id
+                AND (e.origin_channel IS NOT NULL OR e.action_id IS NOT NULL OR e.task_id IS NOT NULL OR e.event IN ('paired','connection_authorized'))
+                AND NOT EXISTS (SELECT 1 FROM case_shell cp WHERE e.origin_channel='alert' AND cp.action_id=e.action_id
+                    AND e.event IN ('shell_alert_routed','shell_queued','shell_claimed','shell_started','shell_result',
+                        'terminal_queued','terminal_reviewed','terminal_claimed','terminal_started','terminal_result'))
+                AND e.created_at<=a.resolved_at AND (e.created_at>=a.opened_at OR (e.event IN ('task_requested','local_consent','authorized_task_started')
+                    AND e.created_at>=a.opened_at-INTERVAL 15 MINUTE) OR (e.event='paired' AND e.created_at>=a.opened_at-INTERVAL 30 MINUTE)
+                    OR (e.event='connection_authorized' AND (NOT (JSON_TYPE(JSON_EXTRACT(e.details_json,'$.expires_at')) <=> 'INTEGER')
+                        OR CAST(JSON_UNQUOTE(JSON_EXTRACT(e.details_json,'$.expires_at')) AS SIGNED)>=UNIX_TIMESTAMP(a.opened_at)))))
+            AND NOT EXISTS (SELECT 1 FROM audit_log l WHERE l.tenant_id=ag.tenant_id AND l.agent_id=ag.id AND l.created_at<=a.resolved_at
+                AND (l.action IN ('remote_open','remote_test_launch')
+                    OR (l.action IN ('terminal_open','terminal_opened') AND l.created_at>=?)
+                    OR (l.created_at>=a.opened_at AND l.action IN ('terminal_run','terminal_close','terminal_close_unconfirmed',
+                        'remote_verification_receipt','remote_credential_recorded','remote_credential_replaced','remote_credential_reset',
+                        'rustdesk_repair','rustdesk_update'))))",
+            [tenant_require(),$w['id'],$agent['id'],tenant_require(),$agent['id'],$alert['id'],gmdate('Y-m-d H:i:s',$opened-$terminalLookback)]);
+    return $query->fetchColumn()!==false;
+}
+
 function westy_self_recovery_facts(PDO $pdo,array $w,int $now): ?array
 {
     $tid=tenant_require();
@@ -161,11 +282,26 @@ function westy_self_recovery_facts(PDO $pdo,array $w,int $now): ?array
     [$w,$s]=$case;
     $ctx=westy_queue_alert($pdo,(int)$w['alert_id']);
     if (!$ctx || (int)$ctx['agent']['id']!==(int)$w['agent_id']) return null;
+    try {
+        return westy_self_recovery_observations($pdo,$w,$s,$ctx,$now);
+    } catch (PDOException $error) {
+        if (!westy_self_recovery_missing_evidence($pdo,$error)) throw $error;
+        return ['remote_work_clear'=>false,'workflow'=>$w,'session'=>$s];
+    }
+}
+
+/** Collect evidence only after binding and locking the workflow, session and computer. */
+function westy_self_recovery_observations(PDO $pdo,array $w,array $s,array $ctx,int $now): ?array
+{
+    $tid=tenant_require();
     $a=$ctx['alert']; $agent=$ctx['agent']; $sid=(int)$s['id']; $aid=(int)$agent['id'];
-    if (!in_array($a['rule_key'],WESTY_SELF_RECOVERY_RULES,true) || $a['status']!=='resolved' || $a['resolved_at']===null) return null;
-    $history=westy_workflow_change_history($pdo,$w);
-    if ($history===null) return null;
+    if (!in_array($a['rule_key'],WESTY_SELF_RECOVERY_RULES,true) || $a['status']!=='resolved' || $a['resolved_at']===null
+        || trim((string)$agent['os_name'])==='' || mp_os_name_is_server($agent['os_name'])) return null;
     require_once __DIR__.'/westy_stop.php';
+    $remoteClear=westy_self_recovery_remote_work_clear($pdo,$w,$agent,$a,$now);
+    if (!$remoteClear) return ['remote_work_clear'=>false,'workflow'=>$w,'session'=>$s];
+    $history=westy_workflow_change_history($pdo,$w);
+    if ($history===null) return ['remote_work_clear'=>false,'workflow'=>$w,'session'=>$s];
     require_once __DIR__.'/westy_repair.php';
     $item=westy_queue_item_for_session($pdo,$sid);
     $contextOk=true;
@@ -207,10 +343,11 @@ function westy_self_recovery_facts(PDO $pdo,array $w,int $now): ?array
     $passive=implode(',',array_fill(0,count(WESTY_SELF_RECOVERY_PASSIVE_JOB_TYPES),'?'));
     $marks=implode(',',array_fill(0,max(1,count($helpers)),'?'));
     $foreign=tenant_query($pdo,"SELECT j.id FROM westy_alert_workflows w JOIN jobs j ON j.agent_id=w.agent_id
-        WHERE w.tenant_id=? AND w.id=? AND j.picked_at BETWEEN ? AND ? AND j.id NOT IN ($marks) AND j.job_type NOT IN ($passive)
+        WHERE w.tenant_id=? AND w.id=? AND j.picked_at<=? AND (j.finished_at IS NULL OR j.finished_at>=?)
+        AND j.id NOT IN ($marks) AND j.job_type NOT IN ($passive)
         AND NOT EXISTS (SELECT 1 FROM westy_diag_sessions h JOIN westy_diag_probes p ON p.session_id=h.id
             WHERE h.tenant_id=w.tenant_id AND h.agent_id=w.agent_id AND h.workflow_key=w.id AND p.job_id=j.id) LIMIT 1",
-        [$tid,$w['id'],$a['opened_at'],$a['resolved_at'],...($helpers?array_values($helpers):[0]),...WESTY_SELF_RECOVERY_PASSIVE_JOB_TYPES])->fetchColumn()!==false;
+        [$tid,$w['id'],$a['resolved_at'],$a['opened_at'],...($helpers?array_values($helpers):[0]),...WESTY_SELF_RECOVERY_PASSIVE_JOB_TYPES])->fetchColumn()!==false;
     $run=tenant_query($pdo,"SELECT ar.id FROM westy_alert_workflows w JOIN automation_runs ar ON ar.alert_id=w.alert_id
         JOIN agents ag ON ag.id=ar.agent_id AND ag.tenant_id=w.tenant_id WHERE w.tenant_id=? AND w.id=? AND ar.id NOT IN ($marks) LIMIT 1",
         [$tid,$w['id'],...($helpers?array_keys($helpers):[0])])->fetchColumn()!==false;
@@ -232,7 +369,7 @@ function westy_self_recovery_facts(PDO $pdo,array $w,int $now): ?array
         'single_current'=>tenant_query($pdo,"SELECT id FROM westy_diag_sessions WHERE tenant_id=? AND workflow_key=? AND id<>?
             AND (closed_at IS NULL OR status IN ('active','awaiting_approval')) LIMIT 1",[$tid,$w['id'],$sid])->fetchColumn()===false,
         'pending_work'=>westy_self_recovery_pending($pdo,$w),'can_clear'=>$canClear,'execution_unknown'=>(bool)$history['execution_unknown'],
-        'repairs_clear'=>$repairsClear,'person_decision'=>$personDecision,'foreign_job'=>$foreign,'foreign_run'=>$run,
+        'repairs_clear'=>$repairsClear,'person_decision'=>$personDecision,'foreign_job'=>$foreign,'foreign_run'=>$run,'remote_work_clear'=>true,
         'alert_status'=>$a['status'],'resolved_at'=>$a['resolved_at'],'created_at'=>$w['created_at'],'acked_by'=>$a['acked_by'],
         'heartbeat_secs'=>$agent['heartbeat_secs'],'last_seen_at'=>$agent['last_seen_at'],'threshold'=>$a['threshold'],'compare_op'=>$a['compare_op']];
     if (westy_self_recovery_ineligible($facts,$now)!==null) return $facts;
@@ -289,7 +426,13 @@ function westy_self_recovery_close(PDO $pdo,array $session,array $w,string $evid
         require_once __DIR__.'/westy_case_log.php';
         $w=$f['workflow']; $s=$f['session'];
         $findings=westy_adaptive_ticket_note($pdo,$s);
-        $summary=westy_self_recovery_summary($window,(string)$s['report'],$findings);
+        $completedProbe=tenant_query($pdo,"SELECT p.id FROM westy_diag_sessions h
+            JOIN westy_diag_probes p ON p.session_id=h.id JOIN jobs j ON j.id=p.job_id AND j.agent_id=h.agent_id
+            WHERE h.tenant_id=? AND h.workflow_key=? AND h.agent_id=? AND p.decision IN ('auto','approved')
+            AND j.status IN ('done','error') AND j.exit_code IS NOT NULL AND j.picked_at IS NOT NULL
+            AND j.finished_at BETWEEN j.picked_at AND ? LIMIT 1",
+            [$w['tenant_id'],$w['id'],$w['agent_id'],gmdate('Y-m-d H:i:s',$now)])->fetchColumn()!==false;
+        $summary=westy_self_recovery_summary($window,$completedProbe,(string)$s['report'],$findings);
         // A version conflict may authorize one new proof. Keep both findings append-only.
         $step=$f['queued_count']===0?'close:self_recovered':'close:self_recovered:retry';
         $finding=westy_case_log_step($pdo,$w['id'],$step,'finding',$summary,['system'=>true,'evidence_sha256'=>$evidenceSha]);
@@ -332,9 +475,10 @@ function westy_self_recovery_step(PDO $pdo,array $session,array $w): ?string
     if (!in_array($alert['rule_key']??null,WESTY_SELF_RECOVERY_RULES,true) || $alert['status']!=='resolved') return null;
     require_once __DIR__.'/westy_case_log.php';
     require_once __DIR__.'/westy_adaptive.php';
-    if (!westy_case_log_available($pdo)) return null;
     $now=time(); $f=westy_self_recovery_facts($pdo,$w,$now);
     if (!$f) return null;
+    if (!$f['remote_work_clear']) return westy_self_recovery_review($pdo,$w);
+    if (!westy_case_log_available($pdo)) return null;
     $decision=westy_self_recovery_decide($f,$policy,$now)['decision'];
     if ($decision==='none') return null;
     if ($decision==='close') {

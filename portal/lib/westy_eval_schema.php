@@ -30,7 +30,7 @@ function westy_eval_schema(): array
         'remote_state'=>['unclaimed','working','needs_human','human_owned','resolved','closed_no_action','closed_self_recovered','other',null],
         'qa_state'=>['pending','passed','fault_zero','void','other',null], 'sessions'=>$count, 'retries_system'=>['int',0,2],
         'cause_code'=>['service_stopped','system_drive_low_space','av_signatures_stale','print_jobs_stuck','restart_overdue',
-            'system_drive_low','memory_helper_runaway','cpu_helper_runaway','data_drive_low_space','update_service_disabled','escalation:self_recovered_repeated','other',null],
+            'system_drive_low','memory_helper_runaway','cpu_helper_runaway','data_drive_low_space','update_service_disabled','other',null],
         'recipe_key'=>['fix_restart_spooler','maint_clear_temp','sec_defender_update_sigs','maint_clear_print_queue','fix_restart_overdue',
             'fix_component_cleanup_low_disk','maint_memory_helper_restart','maint_cpu_helper_restart','fix_restart_audiosrv','fix_restart_wsearch',
             'maint_recycle_cleanup_d','maint_recycle_cleanup_e','maint_recycle_cleanup_f','maint_recycle_cleanup_g','maint_recycle_cleanup_h',
