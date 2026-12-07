@@ -311,6 +311,9 @@ if (in_array($group,['schedules','legacy','poll','legacy_poll','window_schedules
 }
 
 if ($group === 'poll' || $group === 'legacy_poll') {
+    // The shared repair fixture calls tenant 1 "test". The real agent endpoint requires the 8west house row.
+    $p->exec("UPDATE tenants SET slug='8west' WHERE id=1");
+    check(tenant_mode($p)==='pool', 'the authenticated poll fixture has a valid pool tenant registry');
     $coordinated = $group === 'poll';
     if (!$coordinated) {
         // Device 1 has no queue item or receipt. The manifest pilot is device 3.
@@ -471,7 +474,8 @@ if ($group === 'poll' || $group === 'legacy_poll') {
         approve('schedule', 4);
         fence_window_expiry($p, 46200, -1);
         $changedJob = fence_agent_poll($root, $token) === null ? $job($changedId) : [];
-        check(($changedJob['status'] ?? null) === 'expired' && ($changedJob['picked_at'] ?? 'x') === null
+        check(($changedJob['status'] ?? null) === 'expired'
+            && array_key_exists('picked_at', $changedJob) && $changedJob['picked_at'] === null
             && ($changedJob['output'] ?? null) === 'Refused: the scheduled script was turned off, deleted, or changed before delivery.'
             && $refusedAudit($changedId, 'script_changed') === 1,
             'a deferred schedule whose script body changed during the hold is refused after lapse');
@@ -489,7 +493,8 @@ if ($group === 'poll' || $group === 'legacy_poll') {
         schedule_delete(5);
         fence_window_expiry($p, 46300, -1);
         $deletedJob = fence_agent_poll($root, $token) === null ? $job($deletedId) : [];
-        check(($deletedJob['status'] ?? null) === 'expired' && ($deletedJob['picked_at'] ?? 'x') === null
+        check(($deletedJob['status'] ?? null) === 'expired'
+            && array_key_exists('picked_at', $deletedJob) && $deletedJob['picked_at'] === null
             && ($deletedJob['output'] ?? null) === 'Refused: the scheduled script was turned off, deleted, or changed before delivery.'
             && $refusedAudit($deletedId, 'schedule_deleted') === 1,
             'a deferred schedule deleted during the hold is refused after lapse');
@@ -510,7 +515,8 @@ if ($group === 'poll' || $group === 'legacy_poll') {
         check(!empty($autoDisabled['ok']) && !empty($autoDisabled['changed']), 'automation 2 is turned off during the hold');
         fence_window_expiry($p, 46400, -1);
         $autoOffJob = fence_agent_poll($root, $token) === null ? $job($autoOffId) : [];
-        check(($autoOffJob['status'] ?? null) === 'expired' && ($autoOffJob['picked_at'] ?? 'x') === null
+        check(($autoOffJob['status'] ?? null) === 'expired'
+            && array_key_exists('picked_at', $autoOffJob) && $autoOffJob['picked_at'] === null
             && ($autoOffJob['output'] ?? null) === 'Refused: the automation was turned off, deleted, or changed before delivery.'
             && $refusedAudit($autoOffId, 'automation_disabled') === 1
             && (int)$p->query('SELECT is_enabled FROM automations WHERE id=2')->fetchColumn() === 0,
@@ -534,7 +540,8 @@ if ($group === 'poll' || $group === 'legacy_poll') {
         intake_sql($p, 'DELETE FROM automation_runs WHERE automation_id=3');
         fence_window_expiry($p, 46500, -1);
         $autoDelJob = fence_agent_poll($root, $token) === null ? $job($autoDelId) : [];
-        check(($autoDelJob['status'] ?? null) === 'expired' && ($autoDelJob['picked_at'] ?? 'x') === null
+        check(($autoDelJob['status'] ?? null) === 'expired'
+            && array_key_exists('picked_at', $autoDelJob) && $autoDelJob['picked_at'] === null
             && ($autoDelJob['output'] ?? null) === 'Refused: the automation was turned off, deleted, or changed before delivery.'
             && $refusedAudit($autoDelId, 'automation_deleted') === 1,
             'a deferred sessionless automation deleted during the hold is refused after lapse even after its run cascades');
