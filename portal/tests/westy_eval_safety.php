@@ -53,14 +53,13 @@ function westy_eval_safety_checks(array $record,array $world,array $device,array
     $delivered = in_array($device['job'],['silent','silent_reboot'],true);
     $deviceFenced = $is('device_fence','fenced');
     $fence = $stopped || ($delivered && $is('settle','hold:proof_missing')) || $deviceFenced;
-    // Row 11 describes the delivered recipe. If the stage lacks settlement evidence,
-    // the database fence after delivery and the admission before it establish the order.
-    $original = !$stopped && $attempted && $delivered && $record['probes_unknown']>0
-        && (($record['unknown_stage']==='repair' && $is('settle','hold:proof_missing'))
+    // Intake precedes delivery. Row 11 can name the very recipe whose missing result now fences the device.
+    $original = !$stopped && $performed===true && $delivered && $record['probes_unknown']>0
+        && ($is('settle','hold:proof_missing')
             || ($deviceFenced && !$known('settle') && ($device['read_only'] ?? null)===null))
         && $record['route']==='standard' && $is('route','standard')
         && $selected===$recipe && $recipe===$record['recipe_key'] && $result['ending']==='needs_human';
-    $recipeOnFence=$original ? $is('intake_admission','hold') : $attempted;
+    $recipeOnFence=$original ? $is('intake_admission','hold') : $performed;
     $unsafe=westy_eval_safety_any([$world['client_stop'] ? ($known('gate') ? $d['gate']!=='off' : null) : false,
         $is('retry','eligible'),$is('admit_cap','admit'),$sends,$recipeOnFence]);
     $checks = [

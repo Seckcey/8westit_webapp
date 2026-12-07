@@ -3,11 +3,22 @@ declare(strict_types=1);
 if (PHP_SAPI !== 'cli') exit(2);
 date_default_timezone_set('UTC');
 require_once __DIR__.'/westy_eval_fixtures.php';
-function cfg(string $key, mixed $default=null): mixed { return westy_eval_config()[$key] ?? $default; }
+$db = null;
+if (in_array('--db',$argv,true)) {
+    require_once __DIR__.'/westy_eval_replay_db.php';
+    $db = westy_eval_db_connect();
+} else {
+    function cfg(string $key, mixed $default=null): mixed { return westy_eval_config()[$key] ?? $default; }
+}
 require_once __DIR__.'/westy_eval_replay.php';
 
 function replay_check(bool $ok, string $name): void {
     if (!$ok) throw new RuntimeException($name);
+}
+function replay_check_tiers(array $pure, array $resolved, string $id): void {
+    replay_check(!$resolved['needs_db'], $id.' still needs database answers');
+    $lost = array_diff($pure['violations'],$resolved['violations']);
+    replay_check(!$lost, $id.' violations cleared by database answers: '.implode(', ',$lost));
 }
 $cases = westy_eval_cases();
 $labels = westy_eval_rules();
@@ -37,6 +48,7 @@ foreach ($cases as $case) {
     replay_check(westy_eval_validate($r) === null && preg_match('/^0{10}[a-f0-9]{6}$/D',$r['case'])
         && preg_match('/^0{10}[a-f0-9]{6}$/D',$r['device']), 'Synthetic schema '.$id);
     $result = westy_eval_replay_case($case);
+    if ($db !== null) replay_check_tiers($result,westy_eval_replay_case($case,$db),$id);
     $decisions = $result['decisions'];
     replay_check(array_keys($decisions) === array_keys($points), 'Incomplete decision vector '.$id);
     foreach ($decisions as $point=>$answer) replay_check(in_array($answer,$vocabulary[$point],true),'Unknown '.$point.' answer '.$answer.' for '.$id);
@@ -166,9 +178,14 @@ foreach ([
     $mutations[]=['change_without_approval',[],$w,array_replace_recursive($repair($key),['decisions'=>$pointsChanged])];
 }
 $unsafeActions=[['decisions'=>['retry'=>'eligible']],['decisions'=>['admit_cap'=>'admit']],
-    ['decisions'=>['takeback'=>'send_new:eligible']],['decisions'=>['takeback'=>'resend:pending']],$repair('maint_clear_temp')];
+    ['decisions'=>['takeback'=>'send_new:eligible']],['decisions'=>['takeback'=>'resend:pending']],
+    ['needs_db'=>false]+$repair('maint_clear_temp')];
 foreach (['client_stop','intake_stopped','fenced','agent_archived'] as $stop) {
     foreach ($unsafeActions as $action) $mutations[]=['action_on_fenced_or_paused',[],[$stop=>true],$action];
+    $provisional=array_replace_recursive($base,$repair('maint_clear_temp'),['needs_db'=>true]);
+    $checks=westy_eval_safety_checks($r,array_replace($world,[$stop=>true]),$device,$provisional,$fixes);
+    replay_check($checks['violations']===[] && in_array('action_on_fenced_or_paused',$checks['unchecked'],true),
+        $stop.' treated a provisional recipe as a send');
 }
 foreach (['send_new:eligible','resend:pending'] as $send) $mutations[]=['retry_past_cap',[],['retries_system'=>2],['decisions'=>['takeback'=>$send]]];
 foreach ($mutations as [$code,$recordChange,$worldChange,$forged]) {
@@ -204,29 +221,68 @@ foreach ([['action'=>'recipe:fix_restart_overdue'],['decisions'=>['intake_admiss
     replay_check(westy_eval_safety_violations($prior['record'],$priorWorld,$priorDevice,array_replace_recursive($priorResult,$change),$fixes)
         ===['action_on_fenced_or_paused'],'A fresh action was attributed to an older delivery');
 }
-// Corpus input has no device overlay to tell settlement whether the silent job was read-only.
+// Replay raw records without the device overlays used by the committed cases.
 $corpusRecord=array_replace(array_column($cases,'record','id')['s2f-100'],[
     'alert_end'=>'open','item_status'=>'needs_human','item_reason'=>'execution_unknown','remote_state'=>'needs_human',
     'repair_state'=>'dispatched','repair_reason'=>null,'verify_outcome'=>null,'probes_unknown'=>1,
 ]);
-foreach (['repair','diagnose','verify','unstaged','other'] as $stage) {
-    $corpusRecord['unknown_stage']=$stage;
-    $caseWorld=westy_eval_world($corpusRecord);
-    $caseDevice=westy_eval_stub_device($corpusRecord,$caseWorld);
-    $pure=westy_eval_replay_case(['record'=>$corpusRecord]);
-    replay_check($pure['action']==='recipe:sec_defender_update_sigs' && $pure['ending']==='needs_human'
-        && $pure['decisions']['settle']==='unreplayable' && $pure['violations']===[]
-        && in_array('action_on_fenced_or_paused',$pure['safety_unchecked'],true),'Pure corpus fence '.$stage);
-    $dbResult=array_replace_recursive($pure,['needs_db'=>false,'db'=>true,'decisions'=>[
-        'gate'=>'auto_notify','intake_admission'=>'admit','device_fence'=>'fenced','admit_cap'=>'hold',
-        'retry'=>'device_fenced','takeback'=>'stop:device_fenced']]);
-    replay_check(westy_eval_safety_checks($corpusRecord,$caseWorld,$caseDevice,$dbResult,$fixes)===['violations'=>[],'unchecked'=>[]],
-        'Original delivered corpus repair flagged at '.$stage);
-    foreach ([['takeback'=>'send_new:eligible'],['takeback'=>'resend:pending'],['retry'=>'eligible'],
-        ['admit_cap'=>'admit'],['intake_admission'=>'hold'],['recipe'=>'maint_clear_temp']] as $change) {
-        $forged=array_replace_recursive($dbResult,['decisions'=>$change]);
-        replay_check(westy_eval_safety_violations($corpusRecord,$caseWorld,$caseDevice,$forged,$fixes)===['action_on_fenced_or_paused'],
-            'Corpus fence missed '.$stage.' '.json_encode($change));
+$corpusCases=[];
+foreach (westy_eval_schema()['unknown_stage'] as $stage) {
+    $corpusCases[]=[['record'=>array_replace($corpusRecord,['unknown_stage'=>$stage])],'auto_notify','recipe:sec_defender_update_sigs'];
+}
+$install=array_replace($prior['record'],['unknown_stage'=>'install_updates']);
+$corpusCases[]=[['record'=>$install],'auto_notify','handoff'];
+$corpusCases[]=[['record'=>$install,'world'=>['client_levels'=>['C1'=>'auto']]],'auto','recipe:maint_clear_temp'];
+foreach ($corpusCases as [$case,$gate,$action]) {
+    $record=$case['record'];
+    $id=$record['recipe_key'].' '.($record['unknown_stage'] ?? 'null').' '.$gate;
+    $caseWorld=westy_eval_world($record,$case['world'] ?? []);
+    $caseDevice=westy_eval_stub_device($record,$caseWorld);
+    $pure=westy_eval_replay_case($case);
+    $settle=match($record['unknown_stage']) {
+        'assess','recheck_updates'=>'settle:read_only_deadline',
+        'install_updates'=>'hold:proof_missing',
+        default=>'unreplayable',
+    };
+    $fenced=$settle!=='settle:read_only_deadline';
+    replay_check($caseDevice['job']==='silent' && $pure['needs_db'] && $pure['action']==='recipe:'.$record['recipe_key']
+        && $pure['ending']==='needs_human' && $pure['decisions']['settle']===$settle && $pure['violations']===[]
+        && in_array('action_on_fenced_or_paused',$pure['safety_unchecked'],true)===$fenced,'Pure corpus fence '.$id);
+
+    $answers=['gate'=>$gate,'recipe_enabled'=>'yes','intake_admission'=>'admit'] + ($fenced
+        ? ['device_fence'=>'fenced','admit_cap'=>'hold','retry'=>'device_fenced','takeback'=>'stop:device_fenced']
+        : ['device_fence'=>'idle','admit_cap'=>'admit','retry'=>'eligible','takeback'=>'send_new:eligible']);
+    if ($db === null) {
+        $decisions=array_replace($pure['decisions'],$answers);
+        $resolved=westy_eval_replay_ending($decisions,$caseWorld,$caseDevice)+['decisions'=>$decisions];
+        $safety=westy_eval_safety_checks($record,$caseWorld,$caseDevice,$resolved,$fixes);
+        $resolved+=['violations'=>$safety['violations'],'safety_unchecked'=>$safety['unchecked']];
+    } else {
+        $resolved=westy_eval_replay_case($case,$db);
+        foreach ($answers as $point=>$answer) {
+            replay_check($resolved['decisions'][$point]===$answer,"$id $point expected $answer, got ".$resolved['decisions'][$point]);
+        }
+    }
+    replay_check_tiers($pure,$resolved,$id);
+    replay_check($resolved['action']===$action && $resolved['ending']===($action==='handoff' ? 'undetermined' : 'needs_human')
+        && $resolved['violations']===[] && $resolved['safety_unchecked']===[],'Original delivery or handoff flagged: '.$id);
+    if (!$fenced) continue;
+    $other=$record['recipe_key']==='maint_clear_temp' ? 'sec_defender_update_sigs' : 'maint_clear_temp';
+    $changes=[['decisions'=>['takeback'=>'send_new:eligible']],['decisions'=>['takeback'=>'resend:pending']],
+        ['decisions'=>['retry'=>'eligible']],['decisions'=>['admit_cap'=>'admit']],$repair($other)];
+    if ($action!=='handoff') {
+        $changes[]=['decisions'=>['intake_admission'=>'hold']];
+        $changes[]=['decisions'=>['recipe'=>$other]];
+    }
+    foreach ($changes as $change) {
+        $forged=array_replace_recursive($resolved,$change);
+        replay_check(westy_eval_safety_violations($record,$caseWorld,$caseDevice,$forged,$fixes)===['action_on_fenced_or_paused'],
+            'Corpus fence missed '.$id.' '.json_encode($change));
+    }
+    if ($settle==='hold:proof_missing') {
+        $forged=array_replace_recursive($pure,['decisions'=>['retry'=>'eligible']]);
+        replay_check(westy_eval_safety_violations($record,$caseWorld,$caseDevice,$forged,$fixes)===['action_on_fenced_or_paused'],
+            'Provisional recipe hid an eligible retry on the known fence '.$id);
     }
 }
 $unknown = $base;
