@@ -100,6 +100,25 @@ if ($newService) {
     $noSession=automation_dispatch_candidate($aid,$alert);
     check(empty($noSession['ok']) && $noSession['reason']==='westy_only' && $jobs()===0,'a background runner cannot skip the client decision');
     if ($scenario==='Audiosrv') {
+        $presence=$p->prepare('UPDATE agents SET presence=?,last_seen_at=?,isolated=? WHERE id=1 AND tenant_id=1');
+        $recent=gmdate('Y-m-d H:i:s');
+        $stale=gmdate('Y-m-d H:i:s',time()-60*(1+$bound['policy']['eligible_seen_within_min']));
+        foreach ([
+            ['offline',$recent,0,'offline'],
+            ['online',$stale,0,'offline'],
+            ['online',$recent,1,'safety_blocked'],
+        ] as [$status,$seen,$isolated,$cronReason]) {
+            $presence->execute([$status,$seen,$isolated]);
+            foreach ([false,true] as $preview) {
+                foreach ([null,1] as $sid) {
+                    $result=automation_dispatch_candidate($aid,$alert,$sid,$preview);
+                    check($result===['ok'=>false,'reason'=>$sid===null?$cronReason:'safety_blocked']
+                        && $jobs()===0 && (int)$p->query('SELECT COUNT(*) FROM automation_runs')->fetchColumn()===0,
+                        "presence=$status seen=$seen isolated=$isolated session=".($sid??'none').' preview='.(int)$preview.' refuses without reserving');
+                }
+            }
+        }
+        $presence->execute(['online',$recent,0]);
         // Same online device, selected queue, current approvals and open exact triggers for both previews.
         $p->exec("INSERT INTO alerts(agent_id,rule_key,metric_key,instance,severity,status,opened_at)
             VALUES(1,'svc_running:Spooler','svc_running','Spooler','critical','open',UTC_TIMESTAMP())");
