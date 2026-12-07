@@ -63,6 +63,9 @@ tests. The platform checks have their own workflows and run when their files cha
 [Linux agent](.github/workflows/linux-agent.yml) and [portal browser tests](.github/workflows/browser.yml).
 GitHub will not merge a pull request while one of the five CI jobs is red.
 
+`westy_eval_replay_test.php` checks offline routing, replay decisions, draft gold labels and the independent safety checks on synthetic cases.
+`westy_eval_replay_mysql_test.php` checks tenant-scoped admission, authority and retry with rollback-only fixtures. The full-corpus replay runs only in the lab.
+
 The Windows workflow includes an **Authenticode readiness** job that signs and verifies the agent and
 the core MSI with a **disposable self-signed certificate** (no production certificate, nothing
 published), checks that byte-patching a signed MSI breaks its signature, and runs the immutable

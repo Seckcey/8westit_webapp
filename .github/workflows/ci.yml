@@ -186,6 +186,7 @@ jobs:
           php portal/tests/westy_hub_waiting_test.php
           php portal/tests/compliance_scope_test.php
           php portal/tests/setup_links_admin_only_test.php
+          php portal/tests/tool_toggle_scope_test.php
           php portal/tests/setup_status_test.php
           php portal/tests/msp_settings_test.php
           php portal/tests/suite_client_company_test.php
@@ -233,6 +234,7 @@ jobs:
           php portal/tests/westy_eval_schema_test.php
           php portal/tests/westy_eval_export_test.php
           php portal/tests/westy_eval_routing_test.php
+          php portal/tests/westy_eval_replay_test.php
           php portal/tests/westy_case_log_test.php
           php portal/tests/westy_hardware_test.php
           php portal/tests/westy_workflow_driver_test.php
@@ -391,6 +393,7 @@ jobs:
         run: |
           php portal/tests/remote_readiness_db_test.php
           php portal/tests/tenancy_db_test.php
+          php portal/tests/staff_device_access_mysql_test.php
           php portal/tests/help_votes_mysql_test.php
           php portal/tests/westy_help_health_mysql_test.php
           php portal/tests/cron_heartbeat_mysql_test.php
@@ -510,6 +513,7 @@ jobs:
           php portal/tests/westy_s11_mysql_test.php
           php portal/tests/westy_repair_continuation_mysql_test.php
           php portal/tests/westy_eval_export_mysql_test.php
+          php portal/tests/westy_eval_replay_mysql_test.php
           php portal/tests/ai_staff_migration_mysql_test.php
           php portal/tests/westy_admin_actions_mysql_test.php
           php portal/tests/westy_case_setup_mysql_test.php chain --standing

@@ -92,13 +92,19 @@ function alert_ignore_reason(PDO $pdo, int $tenantId, int $alertId): ?string
     return null;
 }
 
-function alert_ignore_save(PDO $pdo, int $tenantId, int $alertId, string $scope, int $actorId): bool
+function alert_ignore_save(PDO $pdo, int $tenantId, int $alertId, string $scope, int $actorId, ?bool &$clientScopeDenied = null): bool
 {
+    $clientScopeDenied = false;
     if (!in_array($scope, ['once', 'device', 'client'], true) || !alert_ignore_available($pdo)) return false;
-    return mp_active_tenant_write($pdo, $tenantId, static function (PDO $tx) use ($tenantId, $alertId, $scope, $actorId): bool {
-        $actor = tenant_prepare($tx,"SELECT id FROM users WHERE id=? AND tenant_id=? AND is_active=1 AND role IN ('admin','tech')",$tenantId);
-        $actor->execute([$actorId,$tenantId]);
-        if (!$actor->fetchColumn()) return false;
+    return mp_active_tenant_write($pdo, $tenantId, static function (PDO $tx) use ($tenantId, $alertId, $scope, $actorId, &$clientScopeDenied): bool {
+        $lock = (string)$tx->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite' ? ' FOR UPDATE' : '';
+        $actor = tenant_prepare($tx, "SELECT id FROM users WHERE id=? AND tenant_id=? AND is_active=1
+            AND (role='admin' OR (role='tech' AND ? IN ('once','device')))" . $lock, $tenantId);
+        $actor->execute([$actorId, $tenantId, $scope]);
+        if (!$actor->fetchColumn()) {
+            $clientScopeDenied = $scope === 'client';
+            return false;
+        }
         $st = $tx->prepare("SELECT a.id,a.agent_id,a.rule_key,g.tenant_id,g.client_id FROM alerts a JOIN agents g ON g.id=a.agent_id WHERE a.id=? AND g.tenant_id=? AND g.is_archived=0 AND a.status IN ('open','acked')");
         $st->execute([$alertId,$tenantId]);
         $alert = $st->fetch(PDO::FETCH_ASSOC);
