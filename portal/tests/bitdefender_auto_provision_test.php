@@ -52,10 +52,16 @@ auto_check($company['name'] === 'Harbor' && $company['actor'] === ['type' => 'mi
 $manual = mp_bd_provision_payload(['kind' => 'package', 'name' => 'Harbor - Windows', 'description' => '',
     'confirmation' => 'CREATE BITDEFENDER PACKAGE', 'modules' => [
         'antimalware', 'advancedThreatControl', 'advancedAntiExploit', 'networkAttackDefense', 'edrSensor']], $admin);
-$auto = mp_bd_auto_package_payload($client, $admin);
-auto_check($auto !== null && $manual !== null && $auto['correlation_id'] !== $manual['correlation_id'], 'each request has its own correlation');
-unset($manual['correlation_id'], $auto['correlation_id']);
-auto_check($auto === $manual && !$auto['remove_competitors'] && !$auto['scan_before_install'], 'same eight module flags and settings as the form');
+foreach ([['mspSecureEssentials', false], ['mspSecure', true], ['mspSecurePlus', true], ['mspSecureExtra', true],
+          [null, true], ['unrecognized', true]] as [$model, $edr]) {
+    $auto = mp_bd_auto_package_payload($client, $admin, $model);
+    auto_check($auto !== null && $manual !== null && $auto['correlation_id'] !== $manual['correlation_id'], 'each request has its own correlation');
+    $expected = $manual;
+    $expected['modules']['edrSensor'] = $edr;
+    unset($expected['correlation_id'], $auto['correlation_id']);
+    auto_check($auto === $expected && !$auto['remove_competitors'] && !$auto['scan_before_install'],
+        'same eight module flags and settings as the form, with EDR selected by model: ' . ($model ?? 'unknown'));
+}
 $legacyName = '  Harbor  ';
 auto_check(mp_bd_auto_package_payload(['name' => $legacyName] + $client, $admin)['name'] === trim($legacyName . ' - Windows'),
     'a legacy display name produces the same subject as submitting the prefilled form');
@@ -153,6 +159,17 @@ $names = ['companies' => [['display_name' => 'Straße']]];
 auto_check(mp_bd_auto_name_exists($names, 'STRAẞE') && !mp_bd_auto_name_exists($names, 'Strasse'),
     'company collision uses the simple Unicode fold used by the Gateway');
 $emptyLedger = static fn() => ['status' => 200, 'error' => '', 'body' => '{"operations":[]}'];
+$intentSecond = 1_800_000_000;
+$intentAt = $intentSecond * 1_000_000 + 123456;
+$stamp = gmdate('Y-m-d\TH:i:s', $intentSecond - 5);
+foreach (['.123455999Z' => false, '.123456Z' => true, '.123456001Z' => true] as $fraction => $eligible) {
+    auto_check(mp_bd_auto_receipt_since_intent(['created_at' => $stamp . $fraction], $intentAt) === $eligible,
+        'receipt time respects the inclusive five-second clock tolerance: ' . $fraction);
+}
+$legacy = mp_bd_auto_unpack_request(['reason_code' => 'receipt_unavailable|fallback_intent', 'updated_at' => gmdate('Y-m-d H:i:s', $intentSecond)]);
+auto_check(!mp_bd_auto_receipt_since_intent(['created_at' => $stamp . '.999999Z'], mp_bd_auto_fallback_intent_at($legacy))
+    && mp_bd_auto_receipt_since_intent(['created_at' => gmdate('c', $intentSecond - 4)], mp_bd_auto_fallback_intent_at($legacy)),
+    'whole-second legacy intents apply the tolerance from the start of the next second');
 $unknown = ['kind' => 'package', 'reason_code' => 'outcome_unknown', 'operation_ref' => null, 'state' => 'queued', 'attempts' => 0] + $client;
 auto_check(!mp_bd_auto_receipt('tenant-a', $unknown, mp_bd_provision_config($raw), $emptyLedger)['ok'], 'an unknown backfill receipt cannot become a fresh submission after a rename');
 auto_check(!mp_bd_auto_receipt('tenant-a', ['reason_code' => 'checking_receipt'] + $unknown, mp_bd_provision_config($raw), $emptyLedger)['ok'],
@@ -179,6 +196,26 @@ foreach ([true, false] as $canRetry) {
     ob_start(); mp_bd_auto_render_queue($rows, 7, $canRetry); $html = ob_get_clean();
     auto_check(str_contains($html, 'Protection') && str_contains($html, 'Retry now') === $canRetry, 'queue status and admin-only retry');
     auto_check(!str_contains($html, 'op_') && !str_contains($html, 'private.invalid'), 'renderer emits only fixed reasons');
+}
+$fallbackNotice = "Created without EDR: Bitdefender rejected the EDR setting for this client's license.";
+$essentialsNotice = 'The package request leaves EDR off for Secure Essentials.';
+foreach ([
+    ['done', 'verified', null, 'Ready. Bitdefender confirmed setup.', null],
+    ['done', 'verified', 'edr_off_essentials', 'Ready. Bitdefender confirmed setup.', $essentialsNotice],
+    ['done', 'verified', 'edr_off_license', 'Ready. Bitdefender confirmed setup.', $fallbackNotice],
+    ['submitted', 'checking_receipt', 'edr_off_license', 'Checking result. Checking the existing creation request.', $fallbackNotice],
+    ['needs_admin', 'receipt_unavailable', null, 'Needs an administrator. The creation receipt could not be verified.', null],
+    ['needs_admin', 'fallback_access_refused', null, 'Needs an administrator. The gateway refused three fallback requests.', null],
+    ['submitted', 'checking_receipt', 'PRIVATE-PROVIDER-TEXT', 'Checking result. Checking the existing creation request.', null],
+] as [$state, $reason, $templateReason, $status, $notice]) {
+    ob_start();
+    mp_bd_auto_render_queue([['kind' => 'package', 'state' => $state, 'reason_code' => $reason, 'template_reason' => $templateReason]], 7, true);
+    $html = ob_get_clean();
+    auto_check(str_contains($html, $status) && str_contains($html, 'Ready.') === ($state === 'done')
+        && str_contains($html, 'Retry now') === ($state === 'needs_admin'), 'Protection preserves the receipt status and available action');
+    auto_check(str_contains(html_entity_decode($html, ENT_QUOTES, 'UTF-8'), $fallbackNotice) === ($notice === $fallbackNotice)
+        && str_contains($html, $essentialsNotice) === ($notice === $essentialsNotice)
+        && !str_contains($html, 'PRIVATE-PROVIDER-TEXT'), 'Protection shows only the fixed explanation for the selected template');
 }
 ob_start(); mp_bd_auto_render_queue([], 7, true, false); $emptyHtml = ob_get_clean();
 auto_check($emptyHtml === '', 'empty queue with discovery off renders nothing');
@@ -215,8 +252,10 @@ auto_check(str_contains($cron, 'bd_worker_run_tenant(') && str_contains($cron, '
 $page = file_get_contents($portal . '/public/bitdefender.php');
 $retry = strpos($page, 'mp_bd_auto_retry(');
 $setup = strpos($page, 'mp_bd_auto_setup(');
-auto_check($retry !== false && $setup !== false && strpos($page, 'csrf_check();') < $setup
-    && strpos($page, 'csrf_check();') < $retry && $retry < strpos($page, 'mp_security_gateway_request('),
+$csrfCheck = strpos($page, 'csrf_check();');
+$historyRead = strpos($page, 'mp_bd_provision_operations(');
+auto_check($retry !== false && $setup !== false && $csrfCheck !== false && $historyRead !== false
+    && $csrfCheck < $setup && $csrfCheck < $retry && max($retry, $setup) < $historyRead,
     'retry and setup are handled after CSRF and before page Gateway reads');
 auto_check(preg_match('/mp_bd_auto_close_bound_company\([^;]+;\s*\}\s*catch\s*\([^}]*Throwable\b/s', $page) === 1,
     'manual connect closeout catches Throwable so a best-effort failure never fails connect');
