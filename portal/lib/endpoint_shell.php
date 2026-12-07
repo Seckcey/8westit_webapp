@@ -129,7 +129,7 @@ function endpoint_shell_service(PDO $pdo,array $scope,array $binding,string $act
     if(!desktop_keys($input,$keys)||!desktop_id($input['run_id'])||!desktop_id($input['request_key'])
         ||!desktop_id($input['conversation_id'])||!in_array($input['origin_channel'],['portal','companion'],true))throw new DesktopRefused('invalid_request',400);
     return desktop_transaction($pdo,static function()use($pdo,$scope,$binding,$action,$input):array{
-        // Resolve request identity without creating/replaying anything. Lock order is always agent -> session -> action.
+        // Resolve request identity with an unlocked read. Lock order is tenant -> agent -> session -> action.
         $old=tenant_query($pdo,'SELECT * FROM endpoint_shell_actions WHERE tenant_id=? AND client_id=? AND subject=? AND run_id=? AND request_key=?',
             [$binding['tenant_id'],$binding['client_id'],$scope['subject'],$input['run_id'],$input['request_key']])->fetch(PDO::FETCH_ASSOC);
         if($old){

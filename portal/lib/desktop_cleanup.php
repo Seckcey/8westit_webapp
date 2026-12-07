@@ -14,8 +14,8 @@ function desktop_prune_tenant(PDO $pdo,int $tenant,int $limit=100):array
     $q->execute([$tenant]);$counts=['stopped'=>0,'deleted'=>0];
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $candidate){
         $out=desktop_transaction($pdo,static function()use($pdo,$tenant,$candidate):string{
-            // Match request lock order. Cleanup must work after device/tenant
-            // deactivation, so this lock deliberately grants no runtime authority.
+            // Cleanup follows the tenant -> agent -> session -> action lock order.
+            // It also runs after deactivation, so these locks grant no runtime authority.
             $agent=$pdo->prepare('SELECT id FROM agents WHERE tenant_id=? AND id=? FOR UPDATE');
             $agent->execute([$tenant,$candidate['agent_id']]);$agent->fetchColumn();
             $select=tenant_prepare($pdo,'SELECT * FROM desktop_interactive_sessions WHERE tenant_id=? AND session_id=? FOR UPDATE');

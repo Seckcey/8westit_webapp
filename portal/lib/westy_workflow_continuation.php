@@ -658,7 +658,7 @@ function westy_continuation_step_scoped(PDO $pdo,string $workflow,?callable $sen
                     return westy_continuation_ready($pdo,$current,$history)['intake']['revision'];
                 });
             }catch(Throwable $e){if(westy_continuation_refusal($e))return westy_continuation_stop($pdo,$intent,$status,'current_authority_changed',$sender);throw $e;}
-            if(!westy_continuation_request_current($intent['body']))return ['state'=>'unresolved','continuation_key'=>$key];
+            if(!westy_continuation_request_current($intent['body']))return ['state'=>'unresolved','reason'=>'request_expired','continuation_key'=>$key];
             $r=$sender($intent['body']);
             $request=westy_continuation_json($intent['body']);
             if(is_array($r)&&westy_continuation_receipt_valid($request??[],$r,$intent['body'],(int)$w['ticket_id'])){
@@ -692,9 +692,22 @@ function westy_continuation_tick(PDO $pdo): bool
     $sentBefore=westy_takeback_counts()['sent'];
     foreach($rows as $candidate){
         $id=$candidate['id'];
-        try{$r=westy_continuation_step($pdo,$id,null,westy_takeback_counts()['sent']===$sentBefore);if($r['state']==='active')return true;}
+        try{
+            $r=westy_continuation_step($pdo,$id,null,westy_takeback_counts()['sent']===$sentBefore);
+            if($r['state']==='active')return true;
+            if($r['state']==='held')westy_takeback_counts('held');
+            if(($r['reason']??null)==='request_expired')westy_takeback_counts('expired');
+        }
         catch(WestyTakebackUnbound){
-            fwrite(STDERR,'Westy continuation '.$id.' held: the grant does not match a saved take-back request.'.PHP_EOL);
+            westy_takeback_counts('unbound');
+            try {
+                $report=westy_takeback_unbound_seen($pdo,$id);
+            } catch (TenantScopeMissing|TenantNotScoped|TenantBindInvalid|TenantModeInvalid|TenantLifecycleInvalid|TenantResolverInvalid $e) {
+                throw $e;
+            } catch (Throwable) {
+                $report=true;
+            }
+            if($report)fwrite(STDERR,'Westy continuation '.$id.' held: the grant does not match a saved take-back request.'.PHP_EOL);
         }
         catch(Throwable $e){
             if($e instanceof PDOException)throw $e;

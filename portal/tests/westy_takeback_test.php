@@ -81,12 +81,21 @@ foreach (['ticket_touched','limit_reached','binding_changed'] as $final)
 tb_check($decide(['granted'=>2]) === ['action'=>'stop','reason'=>'limit_reached'], 'grant ceiling');
 foreach ([1439=>'wait',1440=>'send_new'] as $minutes=>$action)
     tb_check($decide(['granted'=>1,'last_granted_at'=>$now-60*$minutes])['action'] === $action, 'grant backoff '.$minutes);
-foreach (['too_soon','version_conflict','not_needs_human'] as $code) {
-    $state = ['last_result'=>$code,'conflicts'=>($code==='too_soon'?0:3)];
-    foreach ([59=>'wait',60=>'send_new'] as $minutes=>$action)
-        tb_check($decide($state+['last_send_at'=>$now-60*$minutes])['action'] === $action, $code.' '.$minutes);
-    if ($code !== 'too_soon')
-        tb_check($decide(['last_result'=>$code,'conflicts'=>2,'last_send_at'=>$now])['action'] === 'send_new', 'early '.$code);
+foreach (['version_conflict','not_needs_human','too_soon'] as $code) {
+    foreach ($code === 'too_soon' ? [0,1,2] : [1,2] as $conflicts) {
+        $state = ['last_result'=>$code,'conflicts'=>$conflicts];
+        foreach ([0=>'wait',59=>'wait',60=>'send_new'] as $minutes=>$action)
+            tb_check($decide($state+['last_send_at'=>$now-60*$minutes]) === ['action'=>$action,'reason'=>$code], "$code $conflicts $minutes");
+    }
+    if ($code === 'too_soon') continue;
+    $limit = ['last_result'=>$code,'conflicts'=>3];
+    foreach ([$now,$now-2*86400] as $lastSend) {
+        foreach ([null,$now+3600] as $retryAt) {
+            $state = $limit+['last_send_at'=>$lastSend,'granted'=>1,'last_granted_at'=>$now];
+            tb_check($decide($state,null,$retryAt) === ['action'=>'stop','reason'=>'refusal_limit'], 'refusals end retries despite backoff');
+        }
+    }
+    tb_check($decide($limit+['final'=>'ticket_touched']) === ['action'=>'stop','reason'=>'ticket_touched'], 'recorded final takes precedence');
 }
 foreach ([[359,359,'wait'],[360,360,'resend'],[1439,360,'resend'],[1440,1,'send_new']] as [$age,$since,$action]) {
     $state = ['open'=>['created_at'=>gmdate('Y-m-d\TH:i:s\Z', $now-60*$age)],'last_result'=>'unavailable','last_send_at'=>$now-60*$since];
