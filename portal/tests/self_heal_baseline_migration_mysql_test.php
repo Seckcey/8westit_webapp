@@ -36,13 +36,6 @@ function constraint_names(PDO $pdo,string $table):array {
     $q->execute([$table]);
     return $q->fetchAll(PDO::FETCH_COLUMN);
 }
-function original_clause(PDO $pdo,string $name):string {
-    $q=$pdo->prepare('SELECT CHECK_CLAUSE FROM information_schema.CHECK_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND CONSTRAINT_NAME=?');
-    $q->execute([$name]);
-    $clause=$q->fetchColumn();
-    if (!is_string($clause) || $clause==='') throw new RuntimeException('Missing original CHECK '.$name);
-    return $clause;
-}
 function migration_must_stop(PDO $pdo,string $file,string $message):void {
     try { mp_test_execute_sql_file($pdo,$file); }
     catch (PDOException $e) {
@@ -65,7 +58,28 @@ try {
     $file=mp_test_migration('2026-12-07_self_heal_baseline_trigger.sql');
     $policy='automation_v2_policies'; $outcome='automation_run_outcomes';
     $pc='ck_autov2policy_trigger'; $oc='ck_autorunoutcome_snapshot';
-    $old=original_clause($pdo,$pc.'_v2');
+    // Fixed, enforced v2 definitions from the November 29 migration.
+    $addPolicyV2=<<<'SQL'
+        ADD CONSTRAINT ck_autov2policy_trigger_v2 CHECK (
+            CHAR_LENGTH(match_rule_key) BETWEEN 1 AND 80
+            AND CHAR_LENGTH(match_metric_key) BETWEEN 1 AND 40
+            AND (
+                CHAR_LENGTH(match_instance) BETWEEN 1 AND 64
+                OR (CHAR_LENGTH(match_instance) = 0 AND CAST(match_rule_key AS BINARY) = CAST(match_metric_key AS BINARY)
+                    AND CAST(match_rule_key AS BINARY) IN ('mem', 'cpu'))
+            )
+        )
+        SQL;
+    $addOutcomeV2=<<<'SQL'
+        ADD CONSTRAINT ck_autorunoutcome_snapshot_v2 CHECK (
+            CHAR_LENGTH(trigger_rule_key) BETWEEN 1 AND 80
+            AND CHAR_LENGTH(trigger_metric_key) BETWEEN 1 AND 40
+            AND (CHAR_LENGTH(trigger_instance) BETWEEN 1 AND 64
+                OR (CHAR_LENGTH(trigger_instance) = 0 AND CAST(trigger_rule_key AS BINARY) = CAST(trigger_metric_key AS BINARY)
+                    AND CAST(trigger_rule_key AS BINARY) IN ('mem', 'cpu')))
+            AND verification_timeout_min BETWEEN 1 AND 1440
+        )
+        SQL;
     $rows=static function()use($pdo):array{
         $result=[];
         foreach (['automation_v2_policies','automation_run_outcomes'] as $table) {
@@ -80,18 +94,47 @@ try {
     };
     check(self_healing_v2_device_wide_ready($pdo,2) && !self_healing_v2_device_wide_ready($pdo,3),'only mem/cpu ready on v2');
     $pair(1,'mem','mem','',true); $pair(2,'svc_running:Spooler','svc_running','Spooler',true);
+    $pair(9,'cpu','cpu','',true);
     $pair(3,'baseline:mem','mem','',false);
     $before=$rows();
     mp_test_execute_sql_file($pdo,$file);
     check($rows()===$before,'both row counts and checksums preserved');
     check(self_healing_v2_device_wide_ready($pdo,2) && self_healing_v2_device_wide_ready($pdo,3),'same connection now binds both levels');
     $names=[constraint_names($pdo,$outcome),constraint_names($pdo,$policy)];
+    check($names===[
+        ['ck_autorunoutcome_fingerprint','ck_autorunoutcome_lifecycle',$oc.'_v3','ck_autorunoutcome_times'],
+        ['ck_autov2policy_bounds','ck_autov2policy_times',$pc.'_v3'],
+    ],'only the two named v3 checks replace their predecessors');
     mp_test_execute_sql_file($pdo,$file);
     check($rows()===$before && $names===[constraint_names($pdo,$outcome),constraint_names($pdo,$policy)],'second run changes neither data nor checks');
 
+    // Both real versions can coexist while every stored row still satisfies v2.
+    foreach ([[$policy,$pc,$addPolicyV2,'Unexpected automation_v2_policies trigger constraints',$outcome],
+              [$outcome,$oc,$addOutcomeV2,'Unexpected automation_run_outcomes snapshot constraints',$policy]] as [$table,$base,$addV2,$message,$other]) {
+        $otherChecks=constraint_names($pdo,$other);
+        $pdo->exec("ALTER TABLE $table $addV2, ALGORITHM=COPY");
+        migration_must_stop($pdo,$file,$message);
+        check(!self_healing_v2_device_wide_ready($connect(),3) && constraint_names($pdo,$other)===$otherChecks && $rows()===$before,
+            'both names stop before modifying the other table or its rows');
+        $pdo->exec("ALTER TABLE $table DROP CHECK {$base}_v2, DROP CHECK {$base}_v3, ALGORITHM=COPY");
+        migration_must_stop($pdo,$file,$message);
+        check(!self_healing_v2_device_wide_ready($connect(),2) && constraint_names($pdo,$other)===$otherChecks && $rows()===$before,
+            'neither name stops before modifying the other table or its rows');
+        $pdo->exec("ALTER TABLE $table $addV2, ALGORITHM=COPY");
+        $acceptsBaseline=$table===$policy
+            ? insert_ok($pdo,6,'baseline:mem','mem','')
+            : outcome_ok($pdo,6,'baseline:mem','mem','');
+        check(!$acceptsBaseline,"restored v2 CHECK on $table refuses a v3-only row");
+        mp_test_execute_sql_file($pdo,$file);
+        check($names===[constraint_names($pdo,$outcome),constraint_names($pdo,$policy)] && $rows()===$before,
+            'the migration restores the v3 checks and preserves the fixture rows');
+    }
+
     // Reconstruct the persisted state after only the outcome ALTER committed.
-    $pdo->exec("ALTER TABLE $policy DROP CHECK {$pc}_v3, ADD CONSTRAINT {$pc}_v2 CHECK ($old), ALGORITHM=COPY");
+    $pdo->exec("ALTER TABLE $policy DROP CHECK {$pc}_v3, $addPolicyV2, ALGORITHM=COPY");
     $partial=$connect();
+    check(constraint_names($partial,$policy)===['ck_autov2policy_bounds','ck_autov2policy_times',$pc.'_v2']
+        && constraint_names($partial,$outcome)===$names[0],'interrupted upgrade has the v2 policy and v3 outcome checks');
     check(!self_healing_v2_device_wide_ready($partial,2) && !self_healing_v2_device_wide_ready($partial,3),'mixed pair refuses both levels');
     check(!insert_ok($pdo,3,'baseline:mem','mem','') && outcome_ok($pdo,8,'baseline:mem','mem',''),'only outcomes widened');
     $partialRows=$rows();
@@ -99,24 +142,12 @@ try {
     check($rows()===$partialRows && self_healing_v2_device_wide_ready($partial,3),'interrupted upgrade resumes in place');
     foreach ([['baseline:mem','mem'],['baseline:cpu','cpu'],['win_patch_install_failed','win_patch_install_failed']] as $i=>[$rule,$metric])
         $pair(3+$i,$rule,$metric,'',true);
-    foreach ([['baseline:disk','disk'],['mem','cpu'],['Baseline:mem','mem'],['baseline:cpu','cpu ']] as [$rule,$metric])
+    foreach ([['baseline:disk','disk'],['mem','cpu'],['baseline:mem','cpu'],['Baseline:mem','mem'],['baseline:cpu','cpu ']] as [$rule,$metric])
         $pair(6,$rule,$metric,'',false);
     check(!accepted_insert($pdo,'INSERT INTO automation_v2_policies(automation_id,match_rule_key,match_metric_key,match_instance) VALUES(6,?,?,?)',
         ['baseline:mem','mem',null],1048),'the policy requires the canonical stored empty string');
     check(!accepted_insert($pdo,'INSERT INTO automation_run_outcomes(automation_run_id,approval_fingerprint,trigger_rule_key,trigger_metric_key,trigger_instance,verification_timeout_min) VALUES(6,?,?,?,?,360)',
         [str_repeat('a',64),'baseline:mem','mem',null],1048),'the outcome requires the canonical stored empty string');
-    foreach ([[$policy,$pc,'Unexpected automation_v2_policies trigger constraints',$outcome],
-              [$outcome,$oc,'Unexpected automation_run_outcomes snapshot constraints',$policy]] as [$table,$base,$message,$other]) {
-        $clause=original_clause($pdo,$base.'_v3');
-        $otherChecks=constraint_names($pdo,$other);
-        $pdo->exec("ALTER TABLE $table ADD CONSTRAINT {$base}_v2 CHECK ($clause), ALGORITHM=COPY");
-        migration_must_stop($pdo,$file,$message);
-        check(!self_healing_v2_device_wide_ready($connect(),3) && constraint_names($pdo,$other)===$otherChecks,'both names stop before modifying the other table');
-        $pdo->exec("ALTER TABLE $table DROP CHECK {$base}_v2,DROP CHECK {$base}_v3, ALGORITHM=COPY");
-        migration_must_stop($pdo,$file,$message);
-        check(!self_healing_v2_device_wide_ready($connect(),2) && constraint_names($pdo,$other)===$otherChecks,'neither name stops before modifying the other table');
-        $pdo->exec("ALTER TABLE $table ADD CONSTRAINT {$base}_v3 CHECK ($clause), ALGORITHM=COPY");
-    }
     echo "self_heal_baseline_migration_mysql_test: $checks checks passed\n";
 } finally {
     $admin->exec("DROP DATABASE IF EXISTS `$schema`");
