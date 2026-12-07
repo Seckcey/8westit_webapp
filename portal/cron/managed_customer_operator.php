@@ -3,6 +3,8 @@
  * Supported one-shot managed-customer lifecycle operator. CLI only; NEVER scheduled.
  * Operators invoke the current release explicitly when an approved plan is ready:
  *   php /srv/8west/apps/milepost/current/cron/managed_customer_operator.php <operation> ...
+ * Inspect held events with list-held --tenant=<slug>. Use requeue-dead-letter with the exact
+ * event tuple and --mode=plan to review a dead letter before applying its retry reset.
  */
 declare(strict_types=1);
 

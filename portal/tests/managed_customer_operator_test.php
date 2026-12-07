@@ -1134,6 +1134,31 @@ operator_check($exactRun('deliver-restored-event', $exactOptions('managed_custom
     && $exactCalls === [],
     'a v2 without a committed current restore, or behind an unmarked restore, refuses');
 
+// The unrestored deletion has two valid routes. Cron can win after an exact operator plan.
+$overlapTarget = $exactRowsOf('managed_customer_outbox', $unrestored)[1];
+$overlapOptions = $inactiveOptions;
+$overlapOptions['outbox-id'] = (string)$overlapTarget['id'];
+$overlapOptions['event-id'] = $overlapTarget['event_id'];
+$overlapOptions['customer-id'] = $unrestored;
+$overlapOptions['expected-name'] = 'Exact Unrestored Customer';
+$overlapOptions['expected-payload-sha256'] = hash('sha256', $overlapTarget['payload_json']);
+$overlapPlan = $inactiveRun($overlapOptions + ['mode'=>'plan']);
+$overlapBodies = [];
+$overlapSender = static function (string $raw, ?string &$error, ?int &$http) use (&$overlapBodies): bool {
+    $overlapBodies[] = $raw;
+    $http = 200;
+    return true;
+};
+$overlapDrain = tenant_scope(1, static fn(): array => mp_managed_customer_dispatch_due($pdo, 100, $overlapSender));
+$afterCron = $inactiveRun($overlapOptions + ['mode'=>'apply', 'confirm'=>$overlapPlan['payload']['confirmation_required'] ?? ''],
+    $overlapSender);
+operator_check($overlapPlan['exit_code'] === 0 && $afterCron['exit_code'] === 1
+    && ($afterCron['payload']['error'] ?? null) === 'operation_refused'
+    && $overlapDrain['sent'] === count($overlapBodies)
+    && count(array_keys($overlapBodies, $overlapTarget['payload_json'], true)) === 1
+    && $exactRow('managed_customer_outbox', $shV2Id)['delivered_at'] === null,
+    'cron sends an unrestored deletion once, holds the restored chain and invalidates the earlier exact plan');
+
 // HOLD: an earlier invocation armed the target and stopped before HTTP (its committed sentinel).
 $foreignNonce = 'opexact_armed_' . str_repeat('c', 32);
 $pdo->exec("UPDATE managed_customer_outbox SET last_error='$foreignNonce' WHERE id=$shV2Id");
@@ -1379,6 +1404,215 @@ operator_check(count($health) === (int)$pdo->query('SELECT COUNT(*) FROM clients
         $pdo->query('SELECT * FROM managed_customer_identity_outbox ORDER BY id')->fetchAll()]) === $healthBefore
     && !array_filter($health, static fn(array $row): bool => ($row['name'] ?? '') === 'Other Tenant Legacy'),
     'link health lists every client of one provider, excludes the reclaim client, prints no address and writes nothing');
+
+// Isolate held/requeue cases from the pending rows used to exercise earlier operator failures.
+$heldDb = new PDO('sqlite::memory:', null, null,
+    [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
+foreach (['tenants', 'managed_customer_outbox'] as $table) {
+    $heldDb->exec($pdo->query('SELECT sql FROM sqlite_master WHERE name=' . $pdo->quote($table))->fetchColumn());
+}
+$heldDb->exec("INSERT INTO tenants (id,slug,name,status) VALUES (1,'8west','House','active'),(2,'other','Other','active')");
+$CONFIG['managed_customer_dispatch']['enabled'] = true;
+$CONFIG['managed_customer_dispatch']['tenant_slugs'] = ['8west'];
+$CONFIG['managed_customer_dispatch']['tenant_wide_slugs'] = [];
+$CONFIG['managed_customer_dispatch']['customer_ids'] = [];
+$heldRun = static function (string $operation, array $options, ?callable $sender = null) use ($heldDb): array {
+    $args = ['operator.php', $operation];
+    foreach ($options as $key => $value) $args[] = "--$key=$value";
+    return mp_managed_customer_operator_run($args, $heldDb, $sender);
+};
+$heldRow = static fn(int $id): array => $heldDb->query("SELECT * FROM managed_customer_outbox WHERE id=$id")->fetch();
+$heldSnapshot = static fn(): array => $heldDb->query('SELECT * FROM managed_customer_outbox ORDER BY id')->fetchAll();
+$heldEvent = static function (string $customer, int $version, string $status, string $name, int $tenant = 1)
+    use ($heldDb, $heldRow): array {
+    tenant_scope($tenant, static fn() => mp_active_tenant_write($heldDb, $tenant, static fn(PDO $tx) =>
+        mp_managed_customer_enqueue($tx, $tenant, $tenant === 1 ? '8west' : 'other', $customer, $version, $name, $status)));
+    return $heldRow((int)$heldDb->lastInsertId());
+};
+$eventOptions = static fn(array $row): array => [
+    'tenant'=>'8west', 'outbox-id'=>(string)$row['id'], 'event-id'=>$row['event_id'],
+    'customer-id'=>$row['suite_customer_id'], 'expected-version'=>(string)$row['source_version'],
+    'expected-status'=>$row['status'], 'expected-name'=>json_decode($row['payload_json'], true)['display_name'],
+    'expected-payload-sha256'=>hash('sha256', $row['payload_json']),
+];
+$markDead = static function (array $row) use ($heldDb): void {
+    $heldDb->prepare("UPDATE managed_customer_outbox SET dead_lettered_at=CURRENT_TIMESTAMP, attempts=max_attempts,
+        last_error='http_503', last_http_status=503, next_attempt_at='2999-01-01 00:00:00' WHERE id=?")->execute([$row['id']]);
+};
+$sentBodies = [];
+$heldSender = static function (string $raw, ?string &$error, ?int &$status) use (&$sentBodies): bool {
+    $sentBodies[] = $raw;
+    $status = 200;
+    return true;
+};
+$heldDrain = static fn(): array => tenant_scope(1, static fn(): array => mp_managed_customer_dispatch_due($heldDb, 10, $heldSender));
+$recover = mp_managed_customer_uuidv4();
+$birth = $heldEvent($recover, 1, 'active', 'Recover Customer');
+$deletion = $heldEvent($recover, 2, 'inactive', 'Recover Customer');
+$otherHeld = $heldEvent(mp_managed_customer_uuidv4(), 1, 'active', 'Other Tenant Held', 2);
+$markDead($otherHeld);
+$markDead($birth);
+$heldDb->prepare("UPDATE managed_customer_outbox SET created_at='2000-01-01 00:00:00' WHERE id=?")->execute([$deletion['id']]);
+$beforeHeld = $heldSnapshot();
+$list = $heldRun('list-held', ['tenant'=>'8west']);
+$listed = $list['payload']['rows'] ?? [];
+$listOutput = mp_managed_customer_operator_output($list['payload']);
+operator_check($list['exit_code'] === 0 && $list['payload']['more'] === false && count($listed) === 2
+    && $listed[0]['reason'] === 'dead_lettered' && $listed[0]['attempts'] === 10
+    && $listed[1] === ['outbox_id'=>(int)$deletion['id'], 'event_id'=>$deletion['event_id'], 'customer_id'=>$recover,
+        'source_version'=>2, 'status'=>'inactive', 'display_name'=>'Recover Customer',
+        'payload_sha256'=>hash('sha256',$deletion['payload_json']), 'attempts'=>0, 'reason'=>'blocked_dead_letter']
+    && !str_contains($listOutput, 'Other Tenant Held') && !str_contains($listOutput, 'payload_json')
+    && $heldSnapshot() === $beforeHeld, 'list-held gives the blocked deletion tuple, bounded to the requested tenant without writes');
+
+$birthOptions = $eventOptions($birth);
+$requeue = static fn(array $options): array => $heldRun('requeue-dead-letter', $options, $heldSender);
+$requeuePlan = $requeue($birthOptions + ['mode'=>'plan']);
+$confirmBirth = $requeuePlan['payload']['confirmation_required'] ?? '';
+$applyBirth = $birthOptions + ['mode'=>'apply', 'confirm'=>$confirmBirth];
+operator_check($requeuePlan['exit_code'] === 0 && $requeuePlan['payload']['eligible'] === true
+    && $confirmBirth === 'APPLY MANAGED CUSTOMER REQUEUE-DEAD-LETTER :: ' . implode(' :: ', $birthOptions)
+    && $heldSnapshot() === $beforeHeld && $sentBodies === [], 'requeue plan confirms the whole tuple and writes and sends nothing');
+operator_check($requeue(array_replace($applyBirth, ['confirm'=>'wrong']))['exit_code'] === 2,
+    'requeue requires the operation-specific exact confirmation');
+foreach (['outbox-id'=>(string)$deletion['id'], 'event-id'=>mp_managed_customer_uuidv4(), 'customer-id'=>mp_managed_customer_uuidv4(),
+    'expected-version'=>'2', 'expected-status'=>'inactive', 'expected-name'=>'Changed', 'expected-payload-sha256'=>str_repeat('0',64)] as $key=>$value) {
+    $mismatch = $requeue(array_replace($birthOptions, [$key=>$value]) + ['mode'=>'plan']);
+    operator_check($mismatch['exit_code'] === 1 && $mismatch['payload']['error'] === 'operation_refused',
+        'requeue refuses a mismatched ' . $key);
+}
+$CONFIG['managed_customer_dispatch']['enabled'] = false;
+operator_check($requeue($applyBirth)['exit_code'] === 1, 'requeue apply rechecks enabled dispatch');
+$CONFIG['managed_customer_dispatch']['enabled'] = true;
+$CONFIG['managed_customer_dispatch']['tenant_slugs'] = [];
+operator_check($requeue($applyBirth)['exit_code'] === 1, 'requeue apply requires the configured primary tenant');
+$CONFIG['managed_customer_dispatch']['tenant_slugs'] = ['8west', 'other'];
+operator_check($requeue(array_replace($birthOptions, ['tenant'=>'other']) + ['mode'=>'plan'])['exit_code'] === 1,
+    'another allowlisted tenant cannot requeue this outbox row');
+$CONFIG['managed_customer_dispatch']['tenant_slugs'] = ['8west'];
+$heldDb->prepare('UPDATE managed_customer_outbox SET delivered_at=CURRENT_TIMESTAMP WHERE id=?')->execute([$birth['id']]);
+operator_check($requeue($applyBirth)['exit_code'] === 1, 'a delivered event with a dead-letter stamp cannot be made pending');
+$heldDb->prepare('UPDATE managed_customer_outbox SET delivered_at=NULL WHERE id=?')->execute([$birth['id']]);
+$heldDb->prepare('UPDATE managed_customer_outbox SET last_error=? WHERE id=?')->execute([mp_managed_customer_exact_sentinel(), $birth['id']]);
+operator_check($requeue($applyBirth)['exit_code'] === 1, 'an armed event cannot be requeued');
+$heldDb->prepare("UPDATE managed_customer_outbox SET last_error='http_503' WHERE id=?")->execute([$birth['id']]);
+operator_check($requeue($eventOptions($deletion) + ['mode'=>'plan'])['exit_code'] === 1
+    && $heldSnapshot() === $beforeHeld && $sentBodies === [], 'a non-dead event and every refused tuple remain untouched');
+
+$appliedBirth = $requeue($applyBirth);
+$newBirth = $heldRow((int)$birth['id']);
+$expectedSnapshot = $beforeHeld;
+$expectedSnapshot[0] = array_replace($beforeHeld[0], ['dead_lettered_at'=>null, 'attempts'=>0,
+    'next_attempt_at'=>$newBirth['next_attempt_at'], 'last_error'=>'']);
+operator_check($appliedBirth['exit_code'] === 0 && $appliedBirth['payload']['requeued'] === true
+    && $newBirth['next_attempt_at'] >= $birth['next_attempt_at'] && $newBirth['next_attempt_at'] <= gmdate('Y-m-d H:i:s')
+    && $heldSnapshot() === $expectedSnapshot && $sentBodies === [] && $requeue($applyBirth)['exit_code'] === 1,
+    'requeue resets exactly one dead event, preserves its original bytes and observed HTTP status, and never sends');
+$CONFIG['managed_customer_dispatch']['customer_ids'] = [$recover];
+$birthDrain = $heldDrain();
+$CONFIG['managed_customer_dispatch']['customer_ids'] = [];
+$inactiveDrain = $heldDrain();
+operator_check($birthDrain['sent'] === 1 && $inactiveDrain['sent'] === 1 && $heldDrain()['due'] === 0
+    && $sentBodies === [$birth['payload_json'], $deletion['payload_json']]
+    && $requeue($birthOptions + ['mode'=>'plan'])['exit_code'] === 1,
+    'requeued v1 drains on its original route, inactive v2 follows by prior delivery, and a delivered event refuses requeue');
+
+$recoverInactive = mp_managed_customer_uuidv4();
+$prior = $heldEvent($recoverInactive, 1, 'active', 'Recover Inactive');
+$target = $heldEvent($recoverInactive, 2, 'inactive', 'Recover Inactive');
+$targetOptions = $eventOptions($target);
+$markDead($target);
+operator_check($requeue($targetOptions + ['mode'=>'plan'])['exit_code'] === 1,
+    'requeue cannot skip a pending predecessor');
+$markDead($prior);
+$heldDb->prepare('UPDATE managed_customer_outbox SET delivered_at=CURRENT_TIMESTAMP WHERE id=?')->execute([$prior['id']]);
+operator_check($requeue($targetOptions + ['mode'=>'plan'])['exit_code'] === 1,
+    'requeue refuses a predecessor with both delivery and dead-letter timestamps');
+$heldDb->prepare('UPDATE managed_customer_outbox SET dead_lettered_at=NULL WHERE id=?')->execute([$prior['id']]);
+$targetPlan = $requeue($targetOptions + ['mode'=>'plan']);
+$targetApply = $requeue($targetOptions + ['mode'=>'apply', 'confirm'=>$targetPlan['payload']['confirmation_required'] ?? '']);
+$deliver = static fn(array $options): array => $heldRun('deliver-inactive-event', $options, $heldSender);
+$deliverPlan = $deliver($targetOptions + ['mode'=>'plan']);
+$routable = tenant_scope(1, static fn() => mp_active_tenant_write($heldDb, 1, static fn(PDO $tx) =>
+    mp_managed_customer_locked_route($tx, 1, '8west', mp_managed_customer_dispatch_allowlists_required(), false, $target)));
+$deliverApply = $deliver($targetOptions + ['mode'=>'apply', 'confirm'=>$deliverPlan['payload']['confirmation_required'] ?? '']);
+operator_check($targetPlan['exit_code'] === 0 && $targetApply['exit_code'] === 0 && $deliverPlan['exit_code'] === 0
+    && $routable === 'prior_delivery' && $deliverApply['exit_code'] === 0 && $deliverApply['payload']['delivered'] === true
+    && $heldDrain()['due'] === 0 && $sentBodies === [$birth['payload_json'], $deletion['payload_json'], $target['payload_json']],
+    'after requeue the exact inactive plan and apply can deliver a cron-routable customer once');
+
+$pageStart = $target['id'];
+$pageIds = [];
+for ($i = 0; $i < 6; $i++) {
+    $longName = str_repeat(chr(65 + $i), 128);
+    $long = $heldEvent(mp_managed_customer_uuidv4(), 1, 'active', $longName);
+    $markDead($long);
+    $pageIds[] = (int)$long['id'];
+}
+$page = $heldRun('list-held', ['tenant'=>'8west', 'after-outbox-id'=>(string)$pageStart]);
+$pageRows = $page['payload']['rows'] ?? [];
+$last = $heldRun('list-held', ['tenant'=>'8west', 'after-outbox-id'=>(string)$pageIds[4]]);
+operator_check($page['exit_code'] === 0 && $page['payload']['more'] === true
+    && array_column($pageRows, 'outbox_id') === array_slice($pageIds, 0, 5)
+    && array_map('strlen', array_column($pageRows, 'display_name')) === array_fill(0, 5, 128)
+    && strlen(mp_managed_customer_operator_output($page['payload'])) < MP_MANAGED_CUSTOMER_OPERATOR_MAX_OUTPUT_BYTES
+    && $last['exit_code'] === 0 && $last['payload']['more'] === false
+    && array_column($last['payload']['rows'], 'outbox_id') === [$pageIds[5]],
+    'five full-length names fit a bounded page and the exclusive cursor resumes at the next row');
+
+$reasonNames = ['routable_pending', 'armed', 'retrying', 'unroutable', 'blocked_pending'];
+foreach ($reasonNames as $reason) {
+    $customer = mp_managed_customer_uuidv4();
+    if ($reason !== 'unroutable') {
+        $first = $heldEvent($customer, 1, 'active', $reason);
+        if ($reason !== 'blocked_pending') {
+            $heldDb->prepare('UPDATE managed_customer_outbox SET delivered_at=CURRENT_TIMESTAMP WHERE id=?')->execute([$first['id']]);
+        }
+    }
+    $row = $heldEvent($customer, 2, 'inactive', $reason);
+    if ($reason === 'routable_pending') $stranded = $row;
+    $heldDb->prepare("UPDATE managed_customer_outbox SET created_at='2000-01-01 00:00:00', last_error=?, attempts=? WHERE id=?")
+        ->execute([$reason === 'armed' ? mp_managed_customer_exact_sentinel() : '', $reason === 'retrying' ? 1 : 0, $row['id']]);
+}
+$reasonPage = $heldRun('list-held', ['tenant'=>'8west', 'after-outbox-id'=>(string)$pageIds[5]]);
+operator_check($reasonPage['exit_code'] === 0 && $reasonPage['payload']['more'] === false
+    && array_column($reasonPage['payload']['rows'], 'reason') === $reasonNames
+    && $reasonPage['payload']['rows'][0] === [
+        'outbox_id'=>(int)$stranded['id'], 'event_id'=>$stranded['event_id'], 'customer_id'=>$stranded['suite_customer_id'],
+        'source_version'=>2, 'status'=>'inactive', 'display_name'=>'routable_pending',
+        'payload_sha256'=>hash('sha256', $stranded['payload_json']), 'attempts'=>0, 'reason'=>'routable_pending',
+    ],
+    'list-held distinguishes a routable stranded deletion, an armed target, retry, missing history and a pending predecessor');
+operator_check($heldRun('list-held', ['tenant'=>'8west','after-outbox-id'=>'-1'])['exit_code'] === 2
+    && $heldRun('list-held', ['tenant'=>'8west','mode'=>'apply'])['exit_code'] === 2,
+    'list-held accepts only its tenant and optional unsigned cursor');
+
+// A full Unicode name can expand to 768 bytes when JSON escapes its line separators.
+$wideCursor = (int)$row['id'];
+$wideChar = mb_strlen("\u{2028}", 'UTF-8') === 1 ? "\u{2028}" : '"';
+$wideName = str_repeat($wideChar, 128);
+$wideIds = [];
+for ($i = 0; $i < 5; $i++) {
+    $wide = $heldEvent(mp_managed_customer_uuidv4(), 1, 'active', $wideName);
+    $markDead($wide);
+    $wideIds[] = (int)$wide['id'];
+}
+$allWide = [];
+$bounded = true;
+do {
+    $widePage = $heldRun('list-held', ['tenant'=>'8west', 'after-outbox-id'=>(string)$wideCursor]);
+    $wire = mp_managed_customer_operator_output($widePage['payload']);
+    $decoded = json_decode($wire, true, 8, JSON_THROW_ON_ERROR);
+    $batch = $decoded['rows'] ?? [];
+    $bounded = $bounded && $widePage['exit_code'] === 0 && $batch !== []
+        && strlen($wire) <= MP_MANAGED_CUSTOMER_OPERATOR_MAX_OUTPUT_BYTES && $batch[0]['outbox_id'] > $wideCursor;
+    if (!$bounded) break;
+    array_push($allWide, ...$batch);
+    $wideCursor = end($batch)['outbox_id'];
+} while ($decoded['more'] && count($allWide) < count($wideIds));
+operator_check($bounded && !$decoded['more'] && array_column($allWide, 'outbox_id') === $wideIds
+    && array_column($allWide, 'display_name') === array_fill(0, 5, $wideName),
+    'byte-aware pagination returns every complete JSON-escaped name and tuple within the wire limit');
 
 echo "\n$passes passed, $failures failed\n";
 exit($failures === 0 ? 0 : 1);
