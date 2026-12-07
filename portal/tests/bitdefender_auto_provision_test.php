@@ -97,6 +97,10 @@ foreach (['created', 'creating'] as $pendingState) {
     auto_check($stuck['state'] === 'needs_admin' && $stuck['reason_code'] === 'receipt_unavailable'
         && $stuck['next_attempt_at'] === null && $stuck['operation_ref'] === $op['operation_ref'],
         $pendingState . ' stuck for 24h becomes needs_admin receipt_unavailable');
+    $boundPending = mp_bd_auto_next($row, $receipt($pendingState, ['created_at' => gmdate('c', $now - 86400)]), $binding, $now);
+    auto_check($boundPending['state'] === 'done' && $boundPending['reason_code'] === 'verified'
+        && $boundPending['next_attempt_at'] === null && $boundPending['operation_ref'] === $op['operation_ref'],
+        $pendingState . ' company op closes as done once bound');
 }
 auto_check(mp_bd_auto_next(['attempts' => 3] + $row, $receipt('failed'), null, $now)['reason_code'] === 'attempts_exhausted', 'three rejected submissions stop');
 foreach (['transport_error', 'transport_unavailable', 'gateway_unavailable', 'rate_limited'] as $failure) {
@@ -113,7 +117,9 @@ $guardedOutage = mp_bd_auto_next($guardedRetry, $error('gateway_unavailable'), n
 auto_check($guardedOutage['state'] === 'queued' && $guardedOutage['reason_code'] === 'checking_receipt' && $guardedOutage['next_attempt_at'] !== null,
     'transient outage preserves receipt-check guard when no operation ref is stored');
 auto_check(mp_bd_auto_next($row, $error('conflict'), $binding, $now)['state'] === 'done', '409 and this client is bound');
-auto_check(mp_bd_auto_next($row, $error('conflict'), ['bindings' => ['other' => []]], $now)['reason_code'] === 'company_name_exists', 'foreign binding cannot complete company');
+auto_check(mp_bd_auto_next($row, $error('conflict'), ['bindings' => ['other' => []], 'companies' => [['display_name' => 'Harbor']]], $now)['reason_code'] === 'company_name_exists', 'foreign binding with matching name cannot complete company');
+auto_check(mp_bd_auto_next($row, $error('conflict'), ['bindings' => ['other' => []], 'companies' => [['display_name' => 'Other']]], $now)['reason_code'] === 'gateway_refused', 'company 409 without matching name in catalogue is gateway_refused');
+auto_check(mp_bd_auto_next($row, $error('conflict'), ['bindings' => [], 'companies' => []], $now)['reason_code'] === 'gateway_refused', 'company 409 with empty catalogue is gateway_refused');
 auto_check(mp_bd_auto_next($row, $error('conflict'), null, $now)['next_attempt_at'] !== null, 'unread catalogue cannot establish a collision or a binding');
 $pkgBindingOnly = mp_bd_auto_next(['kind' => 'package'] + $row, $error('conflict'), $binding, $now);
 auto_check($pkgBindingOnly['state'] === 'needs_admin' && $pkgBindingOnly['reason_code'] === 'gateway_refused',
@@ -184,9 +190,16 @@ foreach ([true, false] as $canSetup) {
         && str_contains($discHtml, 'name="csrf"') === $canSetup
         && !str_contains($discHtml, 'op_'), 'unbound client discovery renders admin-only Set up now');
 }
+ob_start(); mp_bd_auto_render_queue($rows, 7, true, false); $withoutDiscoveryHtml = ob_get_clean();
 ob_start(); mp_bd_auto_render_queue($rows, 7, true, true); $existingHtml = ob_get_clean();
-auto_check(substr_count($existingHtml, 'GravityZone company') === 1 && !str_contains($existingHtml, 'Set up now'),
+auto_check($existingHtml === $withoutDiscoveryHtml
+    && substr_count($existingHtml, '<strong>GravityZone company</strong>') === 1
+    && substr_count($existingHtml, 'class="bd-provision-result"') === 2
+    && !str_contains($existingHtml, 'Set up now'),
     'discovery does not duplicate an existing company row');
+ob_start(); mp_bd_auto_render_queue([['kind' => 'company', 'state' => 'queued', 'reason_code' => '']], 7, true, true); $queuedHtml = ob_get_clean();
+auto_check(substr_count($queuedHtml, 'GravityZone company') === 1 && !str_contains($queuedHtml, 'Set up now'),
+    'queued company row renders GravityZone company once and no Set up now');
 $portal = dirname(__DIR__);
 foreach (['public/clients.php', 'lib/managed_customer_operator.php'] as $path) {
     $source = file_get_contents($portal . '/' . $path);
@@ -205,4 +218,6 @@ $setup = strpos($page, 'mp_bd_auto_setup(');
 auto_check($retry !== false && $setup !== false && strpos($page, 'csrf_check();') < $setup
     && strpos($page, 'csrf_check();') < $retry && $retry < strpos($page, 'mp_security_gateway_request('),
     'retry and setup are handled after CSRF and before page Gateway reads');
+auto_check(preg_match('/mp_bd_auto_close_bound_company\([^;]+;\s*\}\s*catch\s*\([^}]*Throwable\b/s', $page) === 1,
+    'manual connect closeout catches Throwable so a best-effort failure never fails connect');
 echo "BITDEFENDER AUTO PROVISION TESTS PASSED\n";

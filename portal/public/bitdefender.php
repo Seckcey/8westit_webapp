@@ -137,7 +137,7 @@ if ($method === 'POST') {
         if ($autoVisible) {
             try {
                 mp_bd_auto_close_bound_company(db(), $clientId, (int)$user['id']);
-            } catch (PDOException) {
+            } catch (Throwable) {
                 // Best effort: the company connection is already saved in the Gateway.
             }
         }

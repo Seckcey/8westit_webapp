@@ -93,8 +93,9 @@ function mp_bd_auto_next(array $row, array $gatewayResult, ?array $catalogue, in
                 }
                 $error = 'catalogue_unavailable';
             } elseif ($catalogue !== null) {
-                return isset($catalogue['bindings'][$row['suite_customer_id']])
-                    ? $decision('done', 'verified') : $decision('needs_admin', 'company_name_exists');
+                if (isset($catalogue['bindings'][$row['suite_customer_id']])) return $decision('done', 'verified');
+                return $decision('needs_admin', mp_bd_auto_name_exists($catalogue, (string)($row['name'] ?? ''))
+                    ? 'company_name_exists' : 'gateway_refused');
             } else {
                 $error = 'catalogue_unavailable';
             }
@@ -129,9 +130,11 @@ function mp_bd_auto_next(array $row, array $gatewayResult, ?array $catalogue, in
                     ? $decision('done', 'verified')
                     : $decision('needs_admin', 'not_bound')))
             : $decision('done', 'verified'),
-        'created', 'creating' => $stuckPending
-            ? $decision('needs_admin', 'receipt_unavailable')
-            : $decision('submitted', 'checking_receipt', 300),
+        'created', 'creating' => $row['kind'] === 'company' && $catalogue !== null && isset($catalogue['bindings'][$row['suite_customer_id']])
+            ? $decision('done', 'verified')
+            : ($stuckPending
+                ? $decision('needs_admin', 'receipt_unavailable')
+                : $decision('submitted', 'checking_receipt', 300)),
         'failed' => (int)$row['attempts'] >= 3 ? $decision('needs_admin', 'attempts_exhausted') : $decision('queued', 'provider_rejected', 300),
         'unknown' => $decision('needs_admin', 'outcome_unknown'),
     };
@@ -235,24 +238,39 @@ function mp_bd_auto_setup(PDO $pdo, string $slug, array $raw, int $clientId, str
     return mp_bd_auto_retry($pdo, $slug, $raw, $clientId, $kind, $adminId, true);
 }
 
-/** Close a no-op company hold once the client's GravityZone binding is verified. */
-function mp_bd_auto_close_bound_company(PDO $pdo, int $clientId, int $adminId, bool $recordAudit = true): bool
+/** Close a no-op company hold once the client's GravityZone binding is verified, and queue its package follow-up. */
+function mp_bd_auto_close_bound_company(PDO $pdo, int $clientId, int $adminId, bool $recordAudit = true, bool $queuePackage = true): bool
 {
-    $updated = tenant_query($pdo, "UPDATE bitdefender_provision_requests r
-        JOIN clients c ON c.id = r.client_id AND c.tenant_id = r.tenant_id
-        JOIN users u ON u.tenant_id = c.tenant_id AND u.id = ? AND u.role = 'admin' AND u.is_active = 1
-        SET r.state = 'done', r.reason_code = 'verified', r.requested_by = u.id,
-            r.next_attempt_at = NULL, r.updated_at = UTC_TIMESTAMP()
-        WHERE r.tenant_id = ? AND r.client_id = ? AND r.kind = 'company'
-          AND r.state = 'needs_admin' AND r.operation_ref IS NULL
-          AND r.reason_code IN ('admin_required','missing_customer_id','name_invalid','company_name_too_long',
-              'company_name_exists','not_bound','receipt_unavailable','attempts_exhausted','gateway_refused','client_changed')",
-        [$adminId, tenant_require(), $clientId])->rowCount() === 1;
-    if ($updated && $recordAudit && function_exists('mp_audit_write')) {
-        mp_audit_write($pdo, tenant_require(), $adminId, null, 'bitdefender_auto_result',
-            'client=' . $clientId . ' kind=company state=done reason=verified');
+    $ownTx = !$pdo->inTransaction();
+    if ($ownTx) $pdo->beginTransaction();
+    try {
+        $updated = tenant_query($pdo, "UPDATE bitdefender_provision_requests r
+            JOIN clients c ON c.id = r.client_id AND c.tenant_id = r.tenant_id
+            JOIN users u ON u.tenant_id = c.tenant_id AND u.id = ? AND u.role = 'admin' AND u.is_active = 1
+            SET r.state = 'done', r.reason_code = 'verified', r.requested_by = u.id,
+                r.next_attempt_at = NULL, r.updated_at = UTC_TIMESTAMP()
+            WHERE r.tenant_id = ? AND r.client_id = ? AND r.kind = 'company'
+              AND r.state = 'needs_admin' AND r.operation_ref IS NULL
+              AND r.reason_code IN ('admin_required','missing_customer_id','name_invalid','company_name_too_long',
+                  'company_name_exists','not_bound','receipt_unavailable','attempts_exhausted','gateway_refused','client_changed')",
+            [$adminId, tenant_require(), $clientId])->rowCount() === 1;
+        if ($updated) {
+            if ($recordAudit && function_exists('mp_audit_write')) {
+                mp_audit_write($pdo, tenant_require(), $adminId, null, 'bitdefender_auto_result',
+                    'client=' . $clientId . ' kind=company state=done reason=verified');
+            }
+            if ($queuePackage) {
+                $admin = mp_bd_auto_admin($pdo, $adminId);
+                mp_bd_auto_insert($pdo, $clientId, 'package', $admin === null ? null : (int)$admin['id'],
+                    $admin === null ? 'needs_admin' : 'queued', $admin === null ? 'admin_required' : '');
+            }
+        }
+        if ($ownTx) $pdo->commit();
+        return $updated;
+    } catch (Throwable $e) {
+        if ($ownTx && $pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
     }
-    return $updated;
 }
 
 /** The signed Gateway client calls this immediately before each network request, including each follow-up GET. */
@@ -323,8 +341,11 @@ function mp_bd_auto_client_issue(array $client, string $kind): ?string
 function mp_bd_auto_name_exists(array $catalogue, string $name): bool
 {
     $wanted = mb_convert_case(trim($name), MB_CASE_FOLD_SIMPLE, 'UTF-8');
-    foreach ($catalogue['companies'] as $company) {
-        if (mb_convert_case($company['display_name'], MB_CASE_FOLD_SIMPLE, 'UTF-8') === $wanted) return true;
+    $companies = $catalogue['companies'] ?? [];
+    if (!is_array($companies)) return false;
+    foreach ($companies as $company) {
+        if (is_string($company['display_name'] ?? null)
+            && mb_convert_case(trim($company['display_name']), MB_CASE_FOLD_SIMPLE, 'UTF-8') === $wanted) return true;
     }
     return false;
 }
@@ -395,12 +416,22 @@ function mp_bd_auto_process(
     $history = mp_bd_auto_receipt($slug, $row, $config, $transport);
     if (!$history['ok']) {
         if (($history['error'] ?? '') === 'budget_exceeded') return ['budget_exceeded' => true];
-        if ($row['kind'] === 'company' && ($history['error'] ?? '') === 'receipt_unavailable' && $row['operation_ref'] === null) {
+        if (($history['error'] ?? '') === 'receipt_unavailable' && $row['operation_ref'] === null) {
             if ($outOfBudget()) return ['budget_exceeded' => true];
-            $catalogue = mp_bd_customer_read($slug, $raw, $transport);
-            if (($catalogue['error'] ?? '') === 'budget_exceeded') return ['budget_exceeded' => true];
-            if ($catalogue['ok'] && isset($catalogue['data']['bindings'][$row['suite_customer_id']])) {
-                return ['state' => 'done', 'reason_code' => 'verified', 'next_attempt_at' => null];
+            if ($row['kind'] === 'company') {
+                $catalogue = mp_bd_customer_read($slug, $raw, $transport);
+                if (($catalogue['error'] ?? '') === 'budget_exceeded') return ['budget_exceeded' => true];
+                if (in_array($catalogue['error'] ?? '', ['admin_required', 'client_changed'], true)) return $next($catalogue);
+                if ($catalogue['ok'] && isset($catalogue['data']['bindings'][$row['suite_customer_id']])) {
+                    return ['state' => 'done', 'reason_code' => 'verified', 'next_attempt_at' => null];
+                }
+            } elseif ($row['kind'] === 'package') {
+                $packages = bd_customer_read($slug, $row['suite_customer_id'], 'packages', $raw, $transport);
+                if (($packages['error'] ?? '') === 'budget_exceeded') return ['budget_exceeded' => true];
+                if (in_array($packages['error'] ?? '', ['admin_required', 'client_changed'], true)) return $next($packages);
+                if ($packages['ok'] && $packages['data'] !== []) {
+                    return ['state' => 'done', 'reason_code' => 'package_available', 'next_attempt_at' => null];
+                }
             }
         }
         return $next($history);
@@ -409,6 +440,19 @@ function mp_bd_auto_process(
     $customer = $row['suite_customer_id'];
     if ($op !== null) {
         if (in_array($op['state'], ['creating','created'], true)) {
+            if ($row['kind'] === 'company') {
+                if ($outOfBudget()) return ['budget_exceeded' => true];
+                $catalogue = mp_bd_customer_read($slug, $raw, $transport);
+                if (!$catalogue['ok']) {
+                    if (($catalogue['error'] ?? '') === 'budget_exceeded') return ['budget_exceeded' => true];
+                    if (in_array($catalogue['error'] ?? '', ['admin_required', 'client_changed'], true)) return $next($catalogue);
+                    if (in_array($catalogue['error'] ?? '', ['transport_error','transport_unavailable','gateway_unavailable','rate_limited'], true)) {
+                        return mp_bd_auto_next(['state' => 'submitted'] + $row, ['ok' => false, 'error' => 'catalogue_unavailable'], null, time()) + ['operation_ref' => $op['operation_ref']];
+                    }
+                } elseif (isset($catalogue['data']['bindings'][$customer])) {
+                    return ['state' => 'done', 'reason_code' => 'verified', 'next_attempt_at' => null, 'operation_ref' => $op['operation_ref']];
+                }
+            }
             if ($outOfBudget()) return ['budget_exceeded' => true];
             $row['operation_ref'] = $op['operation_ref'];
             $result = mp_security_gateway_request($slug, 'customer_provision_reconcile', $config, $afterWrite, null, null,
@@ -634,7 +678,10 @@ function mp_bd_auto_apply(PDO $pdo, string $slug, array $raw, int $adminId, ?cal
         if (mp_bd_auto_admin($pdo, $adminId) === null) throw new RuntimeException('The administrator is no longer active on this team.');
         $action = $item['action'];
         if ($item['kind'] === 'package') {
-            if (mp_bd_auto_close_bound_company($pdo, $item['id'], $adminId, false) && function_exists('mp_audit_write')) {
+            $queueFollowUp = !in_array($action, ['none', 'create_package', 'blocked:missing_customer_id',
+                'blocked:company_name_too_long', 'blocked:name_invalid', 'blocked:company_name_exists',
+                'blocked:outcome_unknown'], true);
+            if (mp_bd_auto_close_bound_company($pdo, $item['id'], $adminId, false, $queueFollowUp) && function_exists('mp_audit_write')) {
                 mp_audit_write($pdo, tenant_require(), $adminId, null, 'bitdefender_auto_backfill',
                     'client=' . $item['id'] . ' kind=company state=done reason=verified');
             }
