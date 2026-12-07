@@ -19,19 +19,27 @@ if (!$sqlite) {
 require_once __DIR__.'/westy_lessons_fixture.php';
 require_once $s5Root.'/lib/westy_lesson_sources.php';
 
-function demand_case(PDO $p, int $n, string $rule = 'eventlog_error_count:Application', int $agent = 1): string
+function demand_case(PDO $p, int $n, string $rule = 'eventlog_error_count:Application', int $agent = 1,
+    bool $seal = true, ?string $openedAt = null): string
 {
-    $owner = lesson_sql($p,'SELECT a.tenant_id,c.suite_customer_id,t.slug FROM agents a
-        JOIN clients c ON c.id=a.client_id AND c.tenant_id=a.tenant_id JOIN tenants t ON t.id=a.tenant_id WHERE a.id=?',[$agent])->fetch();
+    $tenant = tenant_require();
+    $owner = lesson_sql($p,'SELECT c.suite_customer_id,t.slug FROM agents a
+        JOIN clients c ON c.id=a.client_id AND c.tenant_id=a.tenant_id JOIN tenants t ON t.id=a.tenant_id
+        WHERE a.tenant_id=? AND a.id=?',[$tenant,$agent])->fetch();
     $id = sprintf('55555555-5555-4555-8555-%012d',$n);
-    $at = gmdate('Y-m-d H:i:s',time()-86400);
+    $at = $openedAt ?? gmdate('Y-m-d H:i:s',time()-86400);
     lesson_sql($p,"INSERT INTO alerts(id,agent_id,status,rule_key) VALUES(?,?,'open',?)",[$n,$agent,$rule]);
     lesson_sql($p,"INSERT INTO westy_diag_sessions(id,tenant_id,workflow_key,agent_id,status,created_at,closed_at)
-        VALUES(?,?,?,?,'done',?,?)",[$n,$owner['tenant_id'],$id,$agent,$at,$at]);
+        VALUES(?,?,?,?,'done',?,?)",[$n,$tenant,$id,$agent,$at,$at]);
     lesson_sql($p,"INSERT INTO westy_alert_workflows(id,tenant_id,agent_id,alert_id,session_id,tenant_slug,customer_id,
-        ticket_id,remote_state,remote_version,log_sealed_at,log_sealed_seq,created_at,updated_at)
-        VALUES(?,?,?,?,?,?,?,?,'needs_human',2,?,1,?,?)",
-        [$id,$owner['tenant_id'],$agent,$n,$n,$owner['slug'],$owner['suite_customer_id'],$n,$at,$at,$at]);
+        ticket_id,remote_state,remote_version,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,'needs_human',2,?,?)",
+        [$id,$tenant,$agent,$n,$n,$owner['slug'],$owner['suite_customer_id'],$n,$at,$at]);
+    $entry = westy_case_log_step($p,$id,'finding:1','finding','The alert needs technician review.',
+        ['system'=>true,'occurred_at'=>$at]);
+    if ($entry === null) throw new RuntimeException('Could not append fixture finding for '.$id);
+    if ($seal && westy_case_log_seal($p,westy_case_log_case($p,$id)) !== true) {
+        throw new RuntimeException('Could not seal fixture case '.$id);
+    }
     return $id;
 }
 
@@ -52,21 +60,35 @@ function demand_status(string $raw, string $mode): array
 
 function demand_checks(PDO $p, PDO $peer): void
 {
+    tenant_scope(2,static function () use ($p): void {
+        foreach ([80,81,82] as $n) demand_case($p,$n,'eventlog_error_count:Application',2);
+    });
     tenant_bind(1);
     $first = demand_case($p,1);
+    $workflow = westy_case_log_case($p,$first);
+    $entries = westy_case_log_rows($p,$first);
+    s5_check($entries !== [] && $workflow['log_sealed_at'] !== null && (int)$workflow['log_sealed_seq'] === count($entries)
+        && westy_case_log_verify($first,$entries,(int)$workflow['log_sealed_seq'],$workflow['log_sha256']),
+        'eligible handoff has a verifiable case-log seal');
     $bad = demand_case($p,2,'script_signal');
     $open = demand_case($p,3);
     $third = demand_case($p,4,'eventlog_error_count:Application',3);
     $merged = demand_case($p,5);
     foreach ([6,7,8] as $n) demand_case($p,$n,'baseline:cpu');
-    foreach ([80,81,82] as $n) demand_case($p,$n,'eventlog_error_count:Application',2);
     demand_case($p,20,'mem');
     demand_case($p,21,'eventlog_error_count:bad/private');
     demand_case($p,22,'EVENTLOG_ERROR_COUNT:System');
-    foreach (range(23,32) as $n) demand_case($p,$n);
+    foreach ([23,24,26,27,28,29,30,31] as $n) demand_case($p,$n);
+    $unsealed = demand_case($p,25,seal:false);
+    $workflow = westy_case_log_case($p,$unsealed);
+    s5_check(westy_case_log_rows($p,$unsealed) !== [] && $workflow['log_sealed_seq'] === null
+        && $workflow['log_sha256'] === null && $workflow['log_sealed_at'] === null,'unsealed handoff has an open case log');
+    $expiredAt = gmdate('Y-m-d H:i:s',time()-61*86400);
+    $expired = demand_case($p,32,openedAt:$expiredAt);
+    // The seal helper uses the current time. Age its timestamp for the 60-day cutoff.
+    lesson_sql($p,'UPDATE westy_alert_workflows SET log_sealed_at=? WHERE tenant_id=? AND id=?',[$expiredAt,tenant_require(),$expired]);
     $p->exec("UPDATE westy_alert_workflows SET remote_state='working' WHERE alert_id=23;
         UPDATE westy_alert_workflows SET remote_state='resolved' WHERE alert_id=24;
-        UPDATE westy_alert_workflows SET log_sealed_at=NULL WHERE alert_id=25;
         UPDATE westy_alert_workflows SET pending_payload='pending' WHERE alert_id=26;
         UPDATE westy_alert_workflows SET ticket_id=0 WHERE alert_id=27;
         UPDATE westy_alert_workflows SET remote_state='human_owned' WHERE alert_id=4;
@@ -77,7 +99,6 @@ function demand_checks(PDO $p, PDO $peer): void
             SELECT tenant_id,id,'delivered','void' FROM westy_alert_workflows WHERE alert_id=30;
         INSERT INTO ai_supervisor_reviews(tenant_id,case_id,state,verdict)
             SELECT tenant_id,id,'delivered','fault_zero' FROM westy_alert_workflows WHERE alert_id=31");
-    lesson_sql($p,'UPDATE westy_alert_workflows SET log_sealed_at=? WHERE alert_id=32',[gmdate('Y-m-d H:i:s',time()-61*86400)]);
     $calls = [];
     $modes = [$bad=>'invalid',$open=>'open',$merged=>'merged'];
     $sender = static function (string $raw) use ($p,&$calls,&$modes): array {
