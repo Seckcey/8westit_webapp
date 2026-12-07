@@ -459,7 +459,7 @@ function westy_adaptive_unknown_continuation(PDO $pdo,array $item):bool
         }
         if(array_diff($unknown,$covered))return false;
         // A done session may reconcile its original symptom, but cannot mint another command.
-        try{repair_execution_staff_assert_idle($pdo,(int)$item['agent_id'],(int)$session['user_id'],$closing?null:(int)$session['id']);}
+        try{repair_execution_staff_assert_idle($pdo,(int)$item['agent_id'],(int)$session['user_id'],$closing?null:(int)$session['id'],caseSessionId:(int)$session['id']);}
         catch(RepairExecutionStaffRefused){return false;}
         return true;
     });
@@ -548,7 +548,7 @@ function westy_adaptive_recovery_prerequisites(PDO $pdo,array $session):array
         $history=westy_adaptive_history($pdo,$current);
         if(!$history||!westy_adaptive_saved_stage($history[0]))return [];
         // Reconciliation retains current device/user authority, active execution and explicit Deny checks.
-        try{repair_execution_staff_assert_idle($pdo,(int)$current['agent_id'],(int)$current['user_id']);}
+        try{repair_execution_staff_assert_idle($pdo,(int)$current['agent_id'],(int)$current['user_id'],caseSessionId:(int)$current['id']);}
         catch(RepairExecutionStaffRefused){return [];}
         $item=westy_queue_item_for_session($pdo,(int)$current['id']);
         if($item){

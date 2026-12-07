@@ -4,6 +4,7 @@ require_once __DIR__ . '/script_runs.php';
 require_once __DIR__.'/westy_alert_queue.php';
 
 const MP_SHORT_JOB_RUNNING_TIMEOUT_MINUTES = 15;
+const REPAIR_EXECUTION_HELD_TEXT = 'Held: an earlier command expired with no result';
 
 /** Activation is separate from deployment and requires the additive migration first. */
 function repair_execution_enabled(): bool
@@ -107,7 +108,80 @@ function repair_execution_not_started_probes(PDO $pdo,int $sid):array
     return $ids;
 }
 
-/** Scheduled jobs have no personal guard actor. Under the tenant lock, fence current work only. */
+/** Oldest delivered command still holding this device. Lock jobs before their receipts. */
+function repair_execution_expired_hold(PDO $pdo, int $agentId, ?int $caseSessionId = null, ?int $ownJob = null, bool $lock = true): ?array
+{
+    if ($lock && !$pdo->inTransaction()) throw new LogicException('Device admission requires a transaction');
+    // Historical reconciliation validates several rows in one snapshot, even on a staff page.
+    if (!$lock && !$pdo->inTransaction()) {
+        $pdo->beginTransaction();
+        try { return repair_execution_expired_hold($pdo, $agentId, $caseSessionId, $ownJob, false); }
+        finally { $pdo->rollBack(); }
+    }
+    $tid = tenant_require();
+    $suffix = $lock ? ' FOR UPDATE' : '';
+    $jobs = $pdo->prepare("SELECT j.id,j.picked_at,j.finished_at FROM jobs j JOIN agents a ON a.id=j.agent_id
+        WHERE a.tenant_id=? AND j.agent_id=? AND j.job_type IN ('powershell','cmd')
+        AND j.status='expired' AND j.exit_code IS NULL ORDER BY j.finished_at,j.id" . $suffix);
+    $jobs->execute([$tid, $agentId]);
+    $receiptStorage = true;
+    $lookup = null;
+    foreach ($jobs->fetchAll(PDO::FETCH_ASSOC) as $job) {
+        $jobId = (int)$job['id'];
+        if ($jobId === $ownJob) continue;
+        $receipt = false;
+        if ($receiptStorage) {
+            try {
+                $lookup ??= tenant_prepare($pdo, 'SELECT session_id,owner_kind,delivered_at FROM repair_executions
+                    WHERE tenant_id=? AND agent_id=? AND job_id=?' . $suffix);
+                $lookup->execute([$tid, $agentId, $jobId]);
+                $receipt = $lookup->fetch(PDO::FETCH_ASSOC);
+            } catch (PDOException $e) {
+                if (($e->errorInfo[1] ?? null) !== 1146) throw $e;
+                $receiptStorage = false;
+            }
+        }
+        if ($job['picked_at'] === null && ($receipt['delivered_at'] ?? null) === null) continue;
+        if ($caseSessionId !== null && isset($receipt['session_id']) && (int)$receipt['session_id'] === $caseSessionId) continue;
+        if ($receipt && repair_execution_ended($pdo, $agentId, $jobId)) continue;
+        require_once __DIR__.'/repair_reconciliation.php';
+        // The historical validator requires execution storage when coordination is enabled.
+        if (($receiptStorage || !repair_execution_enabled()) && repair_reconciliation_released($pdo, $jobId, !$lock)) continue;
+
+        $restart = false;
+        if ($receipt && $receipt['session_id'] === null) {
+            $restart = $receipt['owner_kind'] !== 'westy';
+        } elseif ($receipt) {
+            require_once __DIR__.'/repair_settlement.php';
+            [$joins, $closed] = repair_settlement_case_scope($pdo);
+            $restart = (bool)tenant_query($pdo, "SELECT 1 FROM repair_executions r $joins
+                WHERE r.tenant_id=? AND r.agent_id=? AND r.job_id=? AND $closed LIMIT 1" . $suffix,
+                [$tid, $agentId, $jobId])->fetchColumn();
+        }
+        return ['job_id'=>$jobId, 'since'=>(string)$job['finished_at'], 'receipt'=>(bool)$receipt, 'restart_releases'=>$restart];
+    }
+    return null;
+}
+
+/** Plain, tenant-bound device-page notice. Reading it never takes an admission lock. */
+function repair_execution_hold_notice(PDO $pdo, int $agentId): ?array
+{
+    $hold = repair_execution_expired_hold($pdo, $agentId, null, null, false);
+    if ($hold === null) return null;
+    if ($hold['restart_releases']) {
+        $path = 'Automatic and scheduled work is paused on this computer. To release it, restart the computer. Milepost confirms the restart and releases it within a few minutes. You can still run a command yourself.';
+        $owner = tenant_query($pdo, 'SELECT owner_kind FROM repair_executions WHERE tenant_id=? AND agent_id=? AND job_id=?',
+            [tenant_require(), $agentId, $hold['job_id']])->fetchColumn();
+        if ($owner === 'westy') $path .= ' A read-only check also releases by itself 24 hours after expiry.';
+    } elseif ($hold['receipt']) {
+        $path = 'Automatic and scheduled work is paused on this computer until its open Westy case is finished or handed off.';
+    } else {
+        $path = 'Automatic and scheduled work is paused on this computer. This older command has no automatic release. An administrator must review it.';
+    }
+    return ['text'=>REPAIR_EXECUTION_HELD_TEXT, 'job_id'=>$hold['job_id'], 'since'=>$hold['since'], 'path'=>$path];
+}
+
+/** Scheduled jobs have no personal guard actor. Fence live work and unsettled expired deliveries. */
 function repair_execution_schedule_busy(PDO $pdo, int $agentId): bool
 {
     if (!$pdo->inTransaction()) throw new LogicException('Scheduled execution requires a transaction');
@@ -135,7 +209,7 @@ function repair_execution_schedule_busy(PDO $pdo, int $agentId): bool
     $recent = $pdo->prepare("SELECT 1 FROM jobs WHERE agent_id=? AND job_type IN ('powershell','cmd')
         AND status='running' AND picked_at >= UTC_TIMESTAMP() - INTERVAL " . MP_SHORT_JOB_RUNNING_TIMEOUT_MINUTES . ' MINUTE LIMIT 1 FOR UPDATE');
     $recent->execute([$agentId]);
-    return $recent->fetchColumn() !== false;
+    return $recent->fetchColumn() !== false || repair_execution_expired_hold($pdo, $agentId) !== null;
 }
 
 /** Caller owns tenant then device locks. Passing false checks eligibility without retiring history. */
@@ -190,9 +264,10 @@ function repair_execution_assert_idle(PDO $pdo, int $agentId, bool $retireExpire
 final class RepairExecutionStaffRefused extends RuntimeException {}
 
 /** Staff preferences come from the current account, never a customer actor or posted Allow flag.
+ * Allow relaxes unresolved history for a technician's own attended session.
  * Admission never expires, retires or settles historical execution evidence.
  */
-function repair_execution_staff_assert_idle(PDO $pdo,int $agentId,int $userId,?int $sessionId=null,?int $ownJob=null,?string $ownAction=null): void
+function repair_execution_staff_assert_idle(PDO $pdo,int $agentId,int $userId,?int $sessionId=null,?int $ownJob=null,?string $ownAction=null,?int $caseSessionId=null): void
 {
     if(!$pdo->inTransaction())throw new LogicException('Staff admission requires tenant/device locks');
     require_once __DIR__.'/endpoint_shell.php';
@@ -265,6 +340,11 @@ function repair_execution_staff_assert_idle(PDO $pdo,int $agentId,int $userId,?i
         if(!repair_execution_unsettled($row,$pdo))continue;
         if($row['expires_at']>gmdate('Y-m-d H:i:s'))throw new RepairExecutionStaffRefused('Device execution lease is active');
         if(!$allow)throw new RepairExecutionStaffRefused('Execution guard Deny requires reconciliation');
+    }
+    require_once __DIR__.'/westy_autonomy.php';
+    $interactive = $sessionId !== null && !westy_autonomy_unattended($pdo, $sessionId, false);
+    if (!$interactive && repair_execution_expired_hold($pdo, $agentId, $sessionId ?? $caseSessionId, $ownJob) !== null) {
+        throw new RepairExecutionStaffRefused(REPAIR_EXECUTION_HELD_TEXT);
     }
 }
 

@@ -54,7 +54,7 @@ foreach ([
     'agents (id INT PRIMARY KEY, tenant_id INT, client_id INT, group_id INT, agent_uid VARCHAR(80),
         os_name VARCHAR(100), capabilities_json TEXT, agent_version VARCHAR(20), is_archived INT DEFAULT 0)',
     "jobs (id INT PRIMARY KEY AUTO_INCREMENT, agent_id INT, created_by INT NULL, job_type VARCHAR(40),
-        payload TEXT, status VARCHAR(20) DEFAULT 'queued')",
+        payload TEXT, status VARCHAR(20) DEFAULT 'queued', exit_code INT NULL, picked_at DATETIME NULL, finished_at DATETIME NULL)",
     'scripts (id INT PRIMARY KEY AUTO_INCREMENT, tenant_id INT NULL, language VARCHAR(20), platform VARCHAR(20) NULL,
         body TEXT, catalog_key VARCHAR(64) NULL, run_count INT DEFAULT 0)',
     "script_schedules (id INT PRIMARY KEY AUTO_INCREMENT, tenant_id INT, script_id INT, name VARCHAR(80),
@@ -217,9 +217,8 @@ foreach (range(10, 20) as $id) {
         $seed[$id] = tenant_scope(1, static fn(): int => mp_job_insert($pdo, $id, null, 'powershell', 'Synthetic historical job'));
     }
 }
-$pdo->exec('ALTER TABLE jobs ADD picked_at DATETIME NULL, ADD exit_code INT NULL');
 $pdo->prepare("UPDATE jobs SET status='running',picked_at='2001-01-01 00:00:00' WHERE id=?")->execute([$seed[11]]);
-$pdo->prepare("UPDATE jobs SET status='expired',picked_at='2001-01-01 00:00:00' WHERE id=?")->execute([$seed[12]]);
+$pdo->prepare("UPDATE jobs SET status='expired',picked_at='2001-01-01 00:00:00',finished_at='2001-01-01 00:05:00' WHERE id=?")->execute([$seed[12]]);
 $pdo->prepare("UPDATE jobs SET status='running',picked_at=UTC_TIMESTAMP() WHERE id=?")->execute([$seed[17]]);
 foreach ([
     'repair_executions (generation BIGINT PRIMARY KEY AUTO_INCREMENT, tenant_id INT, agent_id INT, client_id INT,
@@ -233,6 +232,8 @@ foreach ([
     'westy_alert_queues (id INT PRIMARY KEY, tenant_id INT, active_tenant INT)',
     'westy_alert_queue_items (id INT PRIMARY KEY, tenant_id INT, agent_id INT, session_id INT)',
     'westy_queue_approvals (id INT PRIMARY KEY)',
+    'audit_log (id INT PRIMARY KEY AUTO_INCREMENT, tenant_id INT, user_id INT, agent_id INT,
+        action VARCHAR(64), detail TEXT, ip VARCHAR(45), created_at DATETIME DEFAULT CURRENT_TIMESTAMP)',
 ] as $definition) {
     $pdo->exec('CREATE TABLE ' . $definition . ' ENGINE=InnoDB');
 }
@@ -252,6 +253,14 @@ $pdo->exec("INSERT INTO endpoint_shell_actions VALUES
     (1,20,'running','script','2001-01-01 00:00:00')");
 $pdo->prepare("INSERT INTO endpoint_shell_preferences VALUES (1,1,'synthetic-person',?)")
     ->execute(['{"execution_guard":"deny"}']);
+// Device 12 is historical-only in the batch below once its late exit code arrives.
+// Until then, the identical device and receipt must be skipped by the actual cron.
+$unsettled = $schedule('powershell', 'powershell', 'Write-Output waiting', 'device', 12);
+$beforeResult = $progress($unsettled);
+$dispatch('skipped=1, held_devices=1');
+$check($progress($unsettled) === $beforeResult && $jobsFor($unsettled) === [], 'An expired picked-up job waits for its result without claiming the schedule');
+$pdo->prepare("UPDATE jobs SET status='done',exit_code=0,finished_at=UTC_TIMESTAMP()
+    WHERE agent_id=12 AND id=? AND status='expired' AND exit_code IS NULL")->execute([$seed[12]]);
 $retained = static fn(): array => [
     $pdo->query('SELECT * FROM jobs WHERE id IN (' . implode(',', $seed) . ') ORDER BY id')->fetchAll(),
     $pdo->query('SELECT * FROM repair_executions WHERE job_id IN (' . implode(',', $seed) . ') ORDER BY job_id')->fetchAll(),

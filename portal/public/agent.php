@@ -669,9 +669,16 @@ $render_pagehead = function () use ($online, $agent, $wolMac, $wolSender, $wolVe
         'canTerminal' => $canTerminal]);
 };
 
-$render_flash = function () use ($flash): void {
+$render_flash = function () use ($flash, $rotationNotice, $id): void {
+    try { $holdNotice = repair_execution_hold_notice(db(), $id); }
+    catch (PDOException|WestyQueueRefused|JsonException $e) { $holdNotice = null; }
 ?>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
+<?php if ($holdNotice !== null): ?>
+<div class="alert alert-warning"><strong><?= e($holdNotice['text']) ?></strong>
+  since <time data-utc="<?= e($holdNotice['since']) ?>"><?= e($holdNotice['since']) ?> UTC</time>
+  (job #<?= e((string)$holdNotice['job_id']) ?>). <?= e($holdNotice['path']) ?></div>
+<?php endif; ?>
 <?php if ($rotationNotice !== null): ?>
 <div class="alert alert-warning" id="rotation-refused"><strong>This computer could not renew its sign-in key.</strong>
   <?= e($rotationNotice['text']) ?> It keeps working on its current key. To finish the security update, reinstall Milepost on it with a current enrollment key.</div>

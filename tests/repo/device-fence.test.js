@@ -1,0 +1,61 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const read = file => fs.readFileSync(path.join(__dirname, '../..', file), 'utf8').replace(/\r\n/g, '\n');
+const fn = (source, name) => {
+  const start = source.indexOf('function ' + name + '(');
+  assert.ok(start >= 0, name);
+  return source.slice(start, source.indexOf('\n}', start) + 2);
+};
+const execution = read('portal/lib/repair_execution.php');
+const hold = /repair_execution_expired_hold\s*\(/;
+
+test('staff and scheduled admission check the same expired-command hold', () => {
+  assert.match(fn(execution, 'repair_execution_staff_assert_idle'), hold);
+  assert.match(fn(execution, 'repair_execution_schedule_busy'), hold);
+});
+
+test('schedules remove held devices before the coordination shortcut and claiming the slot', () => {
+  const cron = read('portal/cron/script_dispatch.php');
+  const check = cron.search(hold);
+  const shortcut = cron.indexOf('!repair_execution_required(');
+  assert.ok(check >= 0 && check < shortcut && shortcut < cron.indexOf('UPDATE script_schedules SET last_run_at'));
+  assert.match(read('portal/lib/automation_dispatch.php'), /else\s*if\s*\(repair_execution_expired_hold\s*\(/);
+});
+
+test('weekly plans wait before installing and keep the ring failure calculation independent', () => {
+  const rollout = read('portal/cron/patch_rollout.php');
+  const step = fn(rollout, 'patch_target_step');
+  const online = step.indexOf('if (!rollout_online');
+  const mint = step.indexOf('mp_job_insert(');
+  const installing = step.indexOf("if ($state === 'installing')");
+  const check = step.search(hold);
+  assert.ok(online >= 0 && online < check && check < mint && mint < installing);
+  assert.doesNotMatch(step.slice(installing), hold);
+  const tick = fn(rollout, 'patch_rollout_tick');
+  const start = tick.indexOf('Ring completion');
+  const end = tick.indexOf('$by = ', start);
+  assert.ok(start >= 0 && end > start);
+  assert.doesNotMatch(tick.slice(start, end), /repair_execution_|execution_held/);
+});
+
+test('one hold message feeds the escaped device banner and plain-text plan progress', () => {
+  const lib = path.join(__dirname, '../../portal/lib');
+  const definitions = fs.readdirSync(lib).filter(f => f.endsWith('.php') && f !== 'config.php')
+    .flatMap(f => [...read('portal/lib/' + f).matchAll(/const\s+REPAIR_EXECUTION_HELD_TEXT\s*=/g)]);
+  assert.equal(definitions.length, 1);
+  const device = read('portal/public/agent.php');
+  assert.match(device, /repair_execution_hold_notice\(/);
+  for (const field of ['text', 'since', 'job_id', 'path']) {
+    assert.ok(device.includes("e(" + (field === 'job_id' ? '(string)' : '') + "$holdNotice['" + field + "'])"), field);
+  }
+  const plans = read('portal/public/patches.php');
+  assert.match(plans, /p\.held\s*>\s*0/);
+  assert.match(plans, /held: an earlier command expired with no result\. Open the computer to see how to release it\./);
+  for (const source of [device, plans]) {
+    assert.doesNotMatch(source, /innerHTML[^\n]*(?:[Hh]eld|holdNotice)|(?:[Hh]eld|holdNotice)[^\n]*innerHTML/);
+  }
+});

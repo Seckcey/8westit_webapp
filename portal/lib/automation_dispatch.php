@@ -222,6 +222,8 @@ function automation_dispatch_candidate_scoped(int $aid, array $al, ?int $session
                         else repair_execution_assert_idle($pdo,(int)$al['agent_id']);
                     }
                     catch (Throwable $e) { if(westy_stop_retryable_database_error($e))throw $e;return ['ok'=>false,'reason'=>'safety_blocked']; }
+                } elseif (repair_execution_expired_hold($pdo,(int)$al['agent_id']) !== null) {
+                    return ['ok'=>false,'reason'=>'safety_blocked'];
                 }
                 if ($sessionId===null && $caseRequired) {
                     require_once __DIR__.'/westy_autonomy.php';
