@@ -1391,7 +1391,7 @@ function mp_managed_customer_operator_run(
                 if (in_array($operation, ['create','create-identity'], true) && ($result['created'] ?? false) === true
                     && (cfg('security_gateway', [])['customer_auto_provision_enabled'] ?? false) === true) {
                     require_once __DIR__ . '/bitdefender_auto_provision.php';
-                    mp_bd_auto_enqueue($database, $tenantId, (int)$result['client_id'], 'company', null);
+                    mp_bd_auto_enqueue($database, $tenantId, (int)($result['client_id'] ?? 0), 'company', null);
                 }
                 return $result;
             }

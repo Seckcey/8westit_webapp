@@ -62,19 +62,19 @@ enables Antimalware, Advanced Threat Control, Advanced Anti-Exploit, Network Att
 and EDR Sensor. Firewall, web protection, Device Control, competitor removal and pre-install
 scanning are off. Installation still requires reviewing a particular computer and its package.
 
-Signup and operator-created clients wait for an administrator. Open the client's **Protection**
-tab to see its company and package requests. **Retry now** assigns the selected request to the
-signed-in administrator. The worker checks that person’s active tenant role before every
-gateway call. The client-add request only writes the local queue. If that write is unavailable,
-the client is retained and a later backfill can pick it up.
+Operator-created clients queue in `needs_admin`. Signup and existing unmapped clients without a
+queue row are discovered on the client's **Protection** tab when automatic setup is enabled, where
+an active administrator can choose **Set up now** (or run backfill). **Set up now** queues setup
+for the signed-in administrator, and **Retry now** takes over a held request. The worker checks
+that person’s active tenant role before every gateway call. The client-add request only writes the
+local queue. If that write is unavailable, the client is retained and Protection discovery or a
+later backfill can pick it up.
 
 ### Release and backfill
 
 1. Apply `portal/db/migrations/2026-12-07_bitdefender_provision_requests.sql` through the normal
-   migration release. The signup adapter uses the restricted `milepost_signup_worker` database
-   account. For signup queueing, it needs column-level INSERT on
-   `bitdefender_provision_requests(tenant_id, client_id, kind, state, reason_code, next_attempt_at)`.
-   Its existing client and active-tenant reads suffice. The database supplies a NULL requester.
+   migration release. No database grant changes are needed; automatic signup does not write this
+   table.
 2. Check the existing provisioning identity, customer-companies reader and tenant allowlists.
    Client package reads also require the existing deployment identity. Keep
    `security_gateway.customer_auto_provision_enabled` false during the first plan. From the
@@ -109,7 +109,7 @@ the client is retained and a later backfill can pick it up.
 
 | Queue or backfill reason | Operator action |
 | --- | --- |
-| `admin_required` | An active tenant administrator opens the client in Protection and chooses **Retry now**. |
+| `admin_required` | An active tenant administrator opens the client in Protection and chooses **Set up now** or **Retry now**. |
 | `missing_customer_id` | Finish suite onboarding to establish the client's permanent identity. |
 | `company_name_too_long`, `name_invalid` | Review the client name. GravityZone company names allow up to 64 characters. |
 | `client_changed` | Recheck the client details and suite identity before retrying. |

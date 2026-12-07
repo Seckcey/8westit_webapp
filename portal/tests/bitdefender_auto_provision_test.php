@@ -73,11 +73,30 @@ $op = ['operation_ref' => 'op_' . str_repeat('a', 32), 'customer_id' => $client[
 $receipt = static fn(string $state, array $changes = []): array =>
     ['ok' => true, 'data' => ['operation' => $changes + ['state' => $state] + $op]];
 $error = static fn(string $error): array => ['ok' => false, 'error' => $error];
+$binding = ['bindings' => [$client['suite_customer_id'] => ['company_ref' => 'cmp_' . str_repeat('b', 32)]]];
 foreach (['creating', 'created', 'succeeded', 'failed', 'unknown'] as $state) {
-    $decision = mp_bd_auto_next($row, $receipt($state), null, $now);
+    $decision = mp_bd_auto_next($row, $receipt($state), $state === 'succeeded' ? $binding : null, $now);
     $expected = ['creating' => 'submitted', 'created' => 'submitted', 'succeeded' => 'done', 'failed' => 'queued', 'unknown' => 'needs_admin'];
     auto_check($decision['state'] === $expected[$state], 'receipt state ' . $state);
     auto_check(($decision['next_attempt_at'] === null) === in_array($state, ['succeeded', 'unknown'], true), 'only unfinished work is scheduled');
+}
+$unboundSuccess = mp_bd_auto_next($row, $receipt('succeeded'), ['bindings' => []], $now);
+auto_check($unboundSuccess['state'] === 'needs_admin' && $unboundSuccess['reason_code'] === 'not_bound' && $unboundSuccess['next_attempt_at'] === null,
+    'succeeded company receipt without verified binding needs admin');
+$unreadSuccess = mp_bd_auto_next($row, $receipt('succeeded'), null, $now);
+auto_check($unreadSuccess['state'] === 'submitted' && $unreadSuccess['reason_code'] === 'catalogue_unavailable' && $unreadSuccess['next_attempt_at'] !== null,
+    'succeeded company receipt without catalogue read retries verification');
+$pkgSuccess = mp_bd_auto_next(['kind' => 'package'] + $row, $receipt('succeeded', ['kind' => 'package']), null, $now);
+auto_check($pkgSuccess['state'] === 'done' && $pkgSuccess['reason_code'] === 'verified' && $pkgSuccess['next_attempt_at'] === null,
+    'succeeded package receipt completes without company bindings catalogue');
+foreach (['created', 'creating'] as $pendingState) {
+    $almost = mp_bd_auto_next($row, $receipt($pendingState, ['created_at' => gmdate('c', $now - 86399)]), null, $now);
+    auto_check($almost['state'] === 'submitted' && $almost['reason_code'] === 'checking_receipt' && $almost['next_attempt_at'] !== null,
+        $pendingState . ' under 24h keeps reconciling');
+    $stuck = mp_bd_auto_next($row, $receipt($pendingState, ['created_at' => gmdate('c', $now - 86400)]), null, $now);
+    auto_check($stuck['state'] === 'needs_admin' && $stuck['reason_code'] === 'receipt_unavailable'
+        && $stuck['next_attempt_at'] === null && $stuck['operation_ref'] === $op['operation_ref'],
+        $pendingState . ' stuck for 24h becomes needs_admin receipt_unavailable');
 }
 auto_check(mp_bd_auto_next(['attempts' => 3] + $row, $receipt('failed'), null, $now)['reason_code'] === 'attempts_exhausted', 'three rejected submissions stop');
 foreach (['transport_error', 'transport_unavailable', 'gateway_unavailable', 'rate_limited'] as $failure) {
@@ -89,12 +108,26 @@ foreach (['transport_error', 'transport_unavailable', 'gateway_unavailable', 'ra
         $now += $delay;
     }
 }
-$binding = ['bindings' => [$client['suite_customer_id'] => ['company_ref' => 'cmp_' . str_repeat('b', 32)]]];
+$guardedRetry = ['state' => 'queued', 'reason_code' => 'checking_receipt', 'operation_ref' => null] + $row;
+$guardedOutage = mp_bd_auto_next($guardedRetry, $error('gateway_unavailable'), null, $now);
+auto_check($guardedOutage['state'] === 'queued' && $guardedOutage['reason_code'] === 'checking_receipt' && $guardedOutage['next_attempt_at'] !== null,
+    'transient outage preserves receipt-check guard when no operation ref is stored');
 auto_check(mp_bd_auto_next($row, $error('conflict'), $binding, $now)['state'] === 'done', '409 and this client is bound');
 auto_check(mp_bd_auto_next($row, $error('conflict'), ['bindings' => ['other' => []]], $now)['reason_code'] === 'company_name_exists', 'foreign binding cannot complete company');
 auto_check(mp_bd_auto_next($row, $error('conflict'), null, $now)['next_attempt_at'] !== null, 'unread catalogue cannot establish a collision or a binding');
-auto_check(mp_bd_auto_next(['kind' => 'package'] + $row, $error('conflict'), $binding, $now)['state'] === 'needs_admin',
-    'a company binding alone cannot prove the package succeeded');
+$pkgBindingOnly = mp_bd_auto_next(['kind' => 'package'] + $row, $error('conflict'), $binding, $now);
+auto_check($pkgBindingOnly['state'] === 'needs_admin' && $pkgBindingOnly['reason_code'] === 'gateway_refused',
+    'a company binding alone cannot prove the package succeeded or claim a name collision');
+auto_check(mp_bd_auto_next(['kind' => 'package'] + $row, $error('conflict'), [['name' => 'Harbor - Windows']], $now)['reason_code'] === 'package_name_exists',
+    'package 409 labels package_name_exists when re-read contains the name');
+auto_check(mp_bd_auto_next(['kind' => 'package'] + $row, $error('conflict'), [['name' => 'HARBOR - WINDOWS']], $now)['reason_code'] === 'package_name_exists',
+    'package 409 name match is case-insensitive');
+auto_check(mp_bd_auto_next(['kind' => 'package'] + $row, $error('conflict'), [['name' => 'Other - Windows']], $now)['reason_code'] === 'gateway_refused',
+    'package 409 with only a different package name is gateway_refused');
+auto_check(mp_bd_auto_next(['kind' => 'package'] + $row, $error('conflict'), [], $now)['reason_code'] === 'gateway_refused',
+    'package 409 with empty package list is gateway_refused');
+auto_check(mp_bd_auto_next(['kind' => 'package'] + $row, $error('conflict'), null, $now)['reason_code'] === 'catalogue_unavailable',
+    'package 409 without re-read retries catalogue');
 foreach ([$receipt('succeeded', ['customer_id' => 'foreign']), $receipt('succeeded', ['kind' => 'package']),
           ['ok' => true, 'data' => []], $error('forbidden'), $error('private-provider-error')] as $bad) {
     $d = mp_bd_auto_next($row, $bad, null, $now);
@@ -116,6 +149,8 @@ auto_check(mp_bd_auto_name_exists($names, 'STRAẞE') && !mp_bd_auto_name_exists
 $emptyLedger = static fn() => ['status' => 200, 'error' => '', 'body' => '{"operations":[]}'];
 $unknown = ['kind' => 'package', 'reason_code' => 'outcome_unknown', 'operation_ref' => null, 'state' => 'queued', 'attempts' => 0] + $client;
 auto_check(!mp_bd_auto_receipt('tenant-a', $unknown, mp_bd_provision_config($raw), $emptyLedger)['ok'], 'an unknown backfill receipt cannot become a fresh submission after a rename');
+auto_check(!mp_bd_auto_receipt('tenant-a', ['reason_code' => 'checking_receipt'] + $unknown, mp_bd_provision_config($raw), $emptyLedger)['ok'],
+    'retrying an unresolved receipt without a ref still refuses a fresh submission when the ledger is empty');
 $renamed = ['kind' => 'package', 'state' => 'failed', 'name' => 'Former name - Windows'] + $op;
 $oldLedger = static fn() => ['status' => 200, 'error' => '', 'body' => json_encode(['operations' => [$renamed]])];
 auto_check(!mp_bd_auto_receipt('tenant-a', ['operation_ref' => $op['operation_ref']] + $unknown, mp_bd_provision_config($raw), $oldLedger)['ok'],
@@ -127,8 +162,10 @@ auto_check(($matching['data']['operation']['state'] ?? null) === 'unknown', 'mat
 $csrf = csrf_token();
 $post = ['action' => 'retry_provision', 'csrf' => $csrf, 'kind' => 'company'];
 auto_check(mp_bd_auto_retry_form_valid($post, ['csrf' => $csrf]), 'retry form accepts only the selected kind and session token');
-foreach ([['csrf' => 'wrong'] + $post, ['kind' => 'other'] + $post, $post + ['requested_by' => 9]] as $bad) {
-    auto_check(!mp_bd_auto_retry_form_valid($bad, ['csrf' => $csrf]), 'tampered retry form');
+auto_check(mp_bd_auto_retry_form_valid(['action' => 'setup_provision'] + $post, ['csrf' => $csrf]), 'setup form accepts company setup');
+foreach ([['csrf' => 'wrong'] + $post, ['kind' => 'other'] + $post, $post + ['requested_by' => 9],
+    ['action' => 'setup_provision', 'kind' => 'package'] + $post] as $bad) {
+    auto_check(!mp_bd_auto_retry_form_valid($bad, ['csrf' => $csrf]), 'tampered retry or setup form');
 }
 $rows = [['kind' => 'company', 'state' => 'needs_admin', 'reason_code' => 'company_name_exists', 'operation_ref' => $op['operation_ref']],
     ['kind' => 'package', 'state' => 'needs_admin', 'reason_code' => 'https://private.invalid/token']];
@@ -137,15 +174,35 @@ foreach ([true, false] as $canRetry) {
     auto_check(str_contains($html, 'Protection') && str_contains($html, 'Retry now') === $canRetry, 'queue status and admin-only retry');
     auto_check(!str_contains($html, 'op_') && !str_contains($html, 'private.invalid'), 'renderer emits only fixed reasons');
 }
+ob_start(); mp_bd_auto_render_queue([], 7, true, false); $emptyHtml = ob_get_clean();
+auto_check($emptyHtml === '', 'empty queue with discovery off renders nothing');
+foreach ([true, false] as $canSetup) {
+    ob_start(); mp_bd_auto_render_queue([], 7, $canSetup, true); $discHtml = ob_get_clean();
+    auto_check(str_contains($discHtml, 'GravityZone company') && str_contains($discHtml, 'Needs an administrator')
+        && str_contains($discHtml, 'Set up now') === $canSetup
+        && str_contains($discHtml, 'name="action" value="setup_provision"') === $canSetup
+        && str_contains($discHtml, 'name="csrf"') === $canSetup
+        && !str_contains($discHtml, 'op_'), 'unbound client discovery renders admin-only Set up now');
+}
+ob_start(); mp_bd_auto_render_queue($rows, 7, true, true); $existingHtml = ob_get_clean();
+auto_check(substr_count($existingHtml, 'GravityZone company') === 1 && !str_contains($existingHtml, 'Set up now'),
+    'discovery does not duplicate an existing company row');
 $portal = dirname(__DIR__);
-foreach (['public/clients.php', 'lib/customer_signup.php', 'lib/managed_customer_operator.php'] as $path) {
+foreach (['public/clients.php', 'lib/managed_customer_operator.php'] as $path) {
     $source = file_get_contents($portal . '/' . $path);
     auto_check(str_contains($source, 'mp_bd_auto_enqueue(') && !str_contains($source, 'mp_bd_auto_run_tenant('), 'client add only enqueues in ' . $path);
 }
+$signupSource = file_get_contents($portal . '/lib/customer_signup.php');
+auto_check(!str_contains($signupSource, 'mp_bd_auto_enqueue') && !str_contains($signupSource, 'bitdefender_provision_requests'),
+    'signup does not touch the provisioning queue or require a new DB grant');
+$operatorSource = file_get_contents($portal . '/lib/managed_customer_operator.php');
+auto_check(str_contains($operatorSource, "(int)(\$result['client_id'] ?? 0)"), 'operator enqueue guards missing client_id');
 $cron = file_get_contents($portal . '/cron/bitdefender_reconcile.php');
 auto_check(str_contains($cron, 'bd_worker_run_tenant(') && str_contains($cron, 'mp_bd_auto_run_tenant('), 'one cron drives both workers');
 $page = file_get_contents($portal . '/public/bitdefender.php');
 $retry = strpos($page, 'mp_bd_auto_retry(');
-auto_check($retry !== false && strpos($page, 'csrf_check();') < $retry && $retry < strpos($page, 'mp_security_gateway_request('),
-    'retry is handled after CSRF and before page Gateway reads');
+$setup = strpos($page, 'mp_bd_auto_setup(');
+auto_check($retry !== false && $setup !== false && strpos($page, 'csrf_check();') < $setup
+    && strpos($page, 'csrf_check();') < $retry && $retry < strpos($page, 'mp_security_gateway_request('),
+    'retry and setup are handled after CSRF and before page Gateway reads');
 echo "BITDEFENDER AUTO PROVISION TESTS PASSED\n";

@@ -1,11 +1,20 @@
 <?php
-/** Exercise the real migration, tenant seam, signup-shaped enqueue and signed worker routes in a scratch database. */
+/** Exercise the real migration, tenant seam, CLI null-admin enqueue, auditing and signed worker routes in a scratch database. */
 declare(strict_types=1);
 require_once __DIR__ . '/sql_file.php';
 require_once __DIR__ . '/agent_update_core_fixture.php';
 
 $fixture = core_test_root();
-core_test_put($fixture . '/bootstrap.php', '<?php function cfg($k,$d=null){return $GLOBALS["CONFIG"][$k] ?? $d;}');
+core_test_put($fixture . '/bootstrap.php', <<<'PHP'
+<?php
+function cfg($k, $d = null) { return $GLOBALS["CONFIG"][$k] ?? $d; }
+function mp_audit_write(PDO $pdo, ?int $tenantId, ?int $userId, ?int $agentId, string $action, string $detail = '', ?string $ip = null, bool $tenantColumnRequired = false): void
+{
+    $stmt = $pdo->prepare('INSERT INTO audit_log (tenant_id, user_id, agent_id, action, detail, ip) VALUES (?,?,?,?,?,?)');
+    $stmt->execute([$tenantId, $userId, $agentId, $action, mb_substr($detail, 0, 512), mb_substr($ip ?? '', 0, 45)]);
+}
+PHP
+);
 foreach (['tenancy.php', 'managed_customer.php', 'security_gateway.php', 'bitdefender_customers.php',
     'bitdefender_customer_deployment.php', 'bitdefender_provisioning.php', 'bitdefender_auto_provision.php'] as $file) {
     if (!copy(__DIR__ . '/../lib/' . $file, $fixture . '/' . $file)) throw new RuntimeException('fixture copy');
@@ -29,6 +38,7 @@ try {
     $pdo->exec('CREATE TABLE tenants (id INT UNSIGNED PRIMARY KEY, slug VARCHAR(64) UNIQUE, status VARCHAR(16)) ENGINE=InnoDB');
     $pdo->exec('CREATE TABLE clients (id INT UNSIGNED PRIMARY KEY, tenant_id INT UNSIGNED, name VARCHAR(128), suite_customer_id CHAR(36)) ENGINE=InnoDB');
     $pdo->exec('CREATE TABLE users (id INT UNSIGNED PRIMARY KEY, tenant_id INT UNSIGNED, role VARCHAR(16), is_active TINYINT) ENGINE=InnoDB');
+    $pdo->exec("CREATE TABLE audit_log (id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, tenant_id INT UNSIGNED NULL, user_id INT UNSIGNED NULL, agent_id INT UNSIGNED NULL, action VARCHAR(64) NOT NULL, detail VARCHAR(512) NOT NULL DEFAULT '', ip VARCHAR(45) NOT NULL DEFAULT '', created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB");
     $migration = mp_test_migration('2026-12-07_bitdefender_provision_requests.sql');
     mp_test_execute_sql_file($pdo, $migration);
     mp_test_execute_sql_file($pdo, $migration);
@@ -56,11 +66,16 @@ try {
     $CONFIG['security_gateway'] = $raw;
     tenant_bind(1);
     $bound = [4 => 'Mapped empty', 5 => 'Unread packages', 11 => 'Already set up'];
-    $calls = []; $ops = []; $afterRead = null; $outcomes = []; $loseReply = null; $conflictReadFails = false;
+    $calls = []; $timeouts = []; $ops = []; $afterRead = null; $onRoute = null; $outcomes = []; $loseReply = null; $conflictReadFails = false;
     $transport = static function ($url, $headers, $timeout, $max, $method, $body)
-        use (&$calls, &$ops, &$bound, &$afterRead, &$outcomes, &$loseReply, &$conflictReadFails, $uuid, $cmp): array {
+        use (&$calls, &$timeouts, &$ops, &$bound, &$afterRead, &$onRoute, &$outcomes, &$loseReply, &$conflictReadFails, $uuid, $cmp): array {
         $path = parse_url($url, PHP_URL_PATH);
         $calls[] = [$method, $path];
+        $timeouts[] = [$method, $path, $timeout];
+        if ($onRoute !== null) {
+            $custom = $onRoute($method, $path, $timeout, $body);
+            if ($custom !== null) return $custom;
+        }
         $ok = static fn(array $data): array => ['status' => 200, 'error' => '', 'body' => json_encode($data, JSON_THROW_ON_ERROR)];
         $at = gmdate('c');
         if ($method === 'GET' && $path === '/v1/tenants/tenant-a/customer-companies') {
@@ -133,34 +148,18 @@ try {
     bdq_check(!mp_bd_auto_enqueue($pdo, 1, 2, 'company', 7) && !mp_bd_auto_enqueue($pdo, 2, 2, 'company', 8)
         && !mp_bd_auto_enqueue($pdo, 1, 1, 'company', 8), 'foreign client, tenant and actor refused');
     bdq_check(mp_bd_auto_enqueue($pdo, 1, 1, 'company', 7) && !mp_bd_auto_enqueue($pdo, 1, 1, 'company', 7), 'second enqueue is a no-op');
-    // Match the signup account's queue grant: it cannot supply requested_by or change a queued record.
-    $signupUser = 'bdq_signup_' . bin2hex(random_bytes(6));
-    $signupPass = bin2hex(random_bytes(20));
-    $account = $root->quote($signupUser) . "@'%'";
-    $root->exec("CREATE USER $account IDENTIFIED BY " . $root->quote($signupPass));
-    try {
-        $root->exec("GRANT SELECT ON `$schema`.tenants TO $account");
-        $root->exec("GRANT SELECT ON `$schema`.clients TO $account");
-        $signup = new PDO($dsn . ';dbname=' . $schema, $signupUser, $signupPass, $opts);
-        bdq_check(!mp_bd_auto_enqueue($signup, 1, 8, 'company', null), 'unavailable enqueue returns normally to the client-add caller');
-        $root->exec("GRANT INSERT(tenant_id,client_id,kind,state,reason_code,next_attempt_at)
-            ON `$schema`.bitdefender_provision_requests TO $account");
-        bdq_check(mp_bd_auto_enqueue($signup, 1, 8, 'company', null), 'restricted signup enqueue');
-        $denied = false;
-        try {
-            $signup->exec("INSERT INTO bitdefender_provision_requests(tenant_id,client_id,kind,state,requested_by)
-                VALUES(1,8,'package','queued',7)");
-        } catch (PDOException $e) { $denied = in_array((int)($e->errorInfo[1] ?? 0), [1142,1143], true); }
-        bdq_check($denied, 'signup account cannot assert an admin identity');
-        $signup = null;
-    } finally {
-        $root->exec("DROP USER $account");
-    }
+    // Unavailable queue storage returns normally to the client-add caller; operator-CLI null-admin enqueue lands in needs_admin.
+    $brokenPdo = new class extends PDO {
+        public function __construct() {}
+        public function prepare(string $query, array $options = []): PDOStatement|false { throw new PDOException('queue unavailable'); }
+    };
+    bdq_check(!mp_bd_auto_enqueue($brokenPdo, 1, 8, 'company', null), 'unavailable enqueue returns normally to the client-add caller');
+    bdq_check(mp_bd_auto_enqueue($pdo, 1, 8, 'company', null), 'operator-CLI null-admin enqueue');
     $row = static function (int $id, string $kind = 'company') use ($pdo): array {
         $q = $pdo->prepare('SELECT * FROM bitdefender_provision_requests WHERE tenant_id=1 AND client_id=? AND kind=?');
         $q->execute([$id,$kind]); return $q->fetch() ?: [];
     };
-    bdq_check($row(8)['state'] === 'needs_admin' && $row(8)['requested_by'] === null, 'signup needs a real administrator');
+    bdq_check($row(8)['state'] === 'needs_admin' && $row(8)['requested_by'] === null, 'null-admin enqueue needs a real administrator');
     $calls = [];
     $pdo->beginTransaction();
     $refused = false;
@@ -182,7 +181,8 @@ try {
     bdq_check($row(6)['state'] === 'done' && in_array(['POST','/v1/tenants/tenant-a/customers/' . $uuid(6) . '/provisions/' . $ops[6]['company']['operation_ref'] . '/reconcile'], $calls, true)
         && !in_array(['POST','/v1/tenants/tenant-a/customers/' . $uuid(6) . '/company'], $calls, true), 'created receipt reconciled without resubmission');
     foreach ([8,9,10] as $wrong) bdq_check(!mp_bd_auto_retry($pdo, 'tenant-a', $raw, 8, 'company', $wrong), 'only an active local admin can take over');
-    bdq_check(mp_bd_auto_retry($pdo, 'tenant-a', $raw, 8, 'company', 7), 'admin takes over signup');
+    bdq_check(mp_bd_auto_retry($pdo, 'tenant-a', $raw, 8, 'company', 7), 'admin takes over null-admin hold');
+    bdq_check($row(8)['state'] === 'queued' && $row(8)['reason_code'] === '', 'retry resets display reason on normal hold');
     $afterRead = static fn() => $pdo->exec("UPDATE users SET role='tech' WHERE id=7");
     $calls = [];
     mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
@@ -193,6 +193,7 @@ try {
     mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
     bdq_check($row(8)['reason_code'] === 'outcome_unknown', 'unknown quarantined');
     mp_bd_auto_retry($pdo, 'tenant-a', $raw, 8, 'company', 7);
+    bdq_check($row(8)['state'] === 'queued' && $row(8)['reason_code'] === 'checking_receipt', 'retry clears stale unknown reason while keeping receipt guard');
     $calls = [];
     mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
     bdq_check($row(8)['state'] === 'needs_admin' && !in_array('POST', array_column($calls,0), true), 'manual retry rechecks an unknown receipt without replay');
@@ -205,7 +206,7 @@ try {
         catch (RuntimeException) { $refused = true; }
         bdq_check($refused && count($calls) === $before, 'apply refuses before transport with disabled settings or invalid admin');
     }
-    // Signup queues can outlive a manual connection. Apply should report their actual state.
+    // Held queues can outlive a manual connection. Apply should report their actual state.
     mp_bd_auto_enqueue($pdo, 1, 9, 'company', null);
     mp_bd_auto_enqueue($pdo, 1, 11, 'company', null);
     $applied = mp_bd_auto_apply($pdo, 'tenant-a', $raw, 7, $transport);
@@ -255,6 +256,290 @@ try {
     $afterRead = static fn() => $pdo->exec('DELETE FROM clients WHERE tenant_id=1 AND id=15');
     mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
     bdq_check($row(15) === [] && !in_array('POST', array_column($calls, 0), true), 'a removed client cannot trigger a write after its preflight read');
+
+    // Finding 1: create POSTs always send with the full 90 s timeout even with 1 s of budget left; out-of-budget stops cleanly.
+    $insert->execute([16,1,'Tight budget',$uuid(16)]);
+    mp_bd_auto_enqueue($pdo, 1, 16, 'company', 7);
+    $timeouts = []; $calls = [];
+    $fixedNow = 500.0;
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 1, $transport, static fn(): float => $fixedNow);
+    $postTimeouts = array_values(array_map(static fn($t) => $t[2], array_filter($timeouts, static fn($t) => $t[0] === 'POST')));
+    bdq_check($row(16)['state'] === 'done' && $row(16, 'package')['state'] === 'done' && $postTimeouts === [90, 90],
+        'create POSTs receive the full 90 s timeout when 1 s of budget is left');
+
+    $insert->execute([17,1,'Budget expires on preflight',$uuid(17)]);
+    mp_bd_auto_enqueue($pdo, 1, 17, 'company', 7);
+    $pdo->exec("UPDATE bitdefender_provision_requests SET next_attempt_at='2026-01-01 00:00:00' WHERE tenant_id=1 AND client_id=17");
+    $before17 = $row(17);
+    $fakeNow = 1000.0;
+    $clock = static function () use (&$fakeNow): float { return $fakeNow; };
+    $calls = [];
+    $onRoute = static function (string $m, string $p) use (&$fakeNow): ?array {
+        if ($m === 'GET' && str_ends_with($p, '/provisions')) $fakeNow += 50.0;
+        return null;
+    };
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport, $clock);
+    $onRoute = null;
+    $after17 = $row(17);
+    bdq_check($after17['state'] === $before17['state'] && $after17['reason_code'] === $before17['reason_code']
+        && $after17['next_attempt_at'] === $before17['next_attempt_at'] && (int)$after17['attempts'] === 0
+        && !in_array(['GET', '/v1/tenants/tenant-a/customer-companies'], $calls, true)
+        && !in_array('POST', array_column($calls, 0), true),
+        'budget expiring during preflight leaves row untouched without gateway_unavailable or intent');
+
+    // Budget expiring right after catalogue read and before intent write writes no intent and leaves row untouched.
+    $fakeNow = 2000.0;
+    $calls = [];
+    $onRoute = static function (string $m, string $p) use (&$fakeNow): ?array {
+        if ($m === 'GET' && $p === '/v1/tenants/tenant-a/customer-companies') $fakeNow += 50.0;
+        return null;
+    };
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport, $clock);
+    $onRoute = null;
+    $after17b = $row(17);
+    bdq_check($after17b['state'] === $before17['state'] && $after17b['reason_code'] === $before17['reason_code']
+        && $after17b['next_attempt_at'] === $before17['next_attempt_at'] && (int)$after17b['attempts'] === 0
+        && !in_array('POST', array_column($calls, 0), true),
+        'budget expiring before intent write leaves row untouched and sends no POST');
+    $pdo->exec('DELETE FROM bitdefender_provision_requests WHERE tenant_id=1 AND client_id=17');
+
+    // Budget expiring after row 1 leaves row 2 completely untouched.
+    $insert->execute([18,1,'Budget row one',$uuid(18)]);
+    $insert->execute([19,1,'Budget row two',$uuid(19)]);
+    mp_bd_auto_enqueue($pdo, 1, 18, 'company', 7);
+    mp_bd_auto_enqueue($pdo, 1, 19, 'company', 7);
+    $pdo->exec("UPDATE bitdefender_provision_requests SET next_attempt_at='2026-01-01 00:00:01' WHERE tenant_id=1 AND client_id=18");
+    $pdo->exec("UPDATE bitdefender_provision_requests SET next_attempt_at='2026-01-01 00:00:02' WHERE tenant_id=1 AND client_id=19");
+    $before19 = $row(19);
+    $fakeNow = 3000.0;
+    $onRoute = static function (string $m, string $p) use (&$fakeNow): ?array {
+        if ($m === 'POST' && str_ends_with($p, '/company')) $fakeNow += 50.0;
+        return null;
+    };
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport, $clock);
+    $onRoute = null;
+    $after19 = $row(19);
+    bdq_check($row(18)['state'] === 'done' && $after19['state'] === 'queued'
+        && $after19['reason_code'] === $before19['reason_code'] && $after19['next_attempt_at'] === $before19['next_attempt_at'],
+        'budget expiring after first row leaves second row untouched');
+    $pdo->exec('DELETE FROM bitdefender_provision_requests WHERE tenant_id=1 AND client_id IN (18,19)');
+
+    // Finding 2: Protection "Set up now" inserts a queued row or takes over an existing needs_admin row.
+    $insert->execute([20,1,'Discovered client',$uuid(20)]);
+    foreach ([8,9,10] as $wrong) bdq_check(!mp_bd_auto_setup($pdo, 'tenant-a', $raw, 20, 'company', $wrong), 'setup requires active tenant admin');
+    bdq_check(!mp_bd_auto_setup($pdo, 'tenant-a', $raw, 2, 'company', 7), 'setup refuses foreign client');
+    bdq_check(mp_bd_auto_setup($pdo, 'tenant-a', $raw, 20, 'company', 7), 'setup queues client with no row');
+    bdq_check($row(20)['state'] === 'queued' && (int)$row(20)['requested_by'] === 7, 'setup sets queued state and acting admin');
+    bdq_check(!mp_bd_auto_setup($pdo, 'tenant-a', $raw, 20, 'company', 7), 'setup refuses duplicate while already queued');
+    $pdo->exec("UPDATE bitdefender_provision_requests SET state='needs_admin', reason_code='admin_required', requested_by=NULL WHERE tenant_id=1 AND client_id=20");
+    bdq_check(mp_bd_auto_setup($pdo, 'tenant-a', $raw, 20, 'company', 7), 'setup takes over an existing needs_admin row');
+    bdq_check($row(20)['state'] === 'queued' && (int)$row(20)['requested_by'] === 7 && $row(20)['reason_code'] === '', 'setup takeover resets reason and claims admin');
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    bdq_check($row(20)['state'] === 'done' && $row(20, 'package')['state'] === 'done', 'setup row finishes end-to-end');
+
+    // Finding 3: package 409 handling across packages read and package POST re-read cases.
+    $pkgItem = static fn(int $id, string $name): array => [
+        'package_ref' => 'pkg_' . sprintf('%032x', $id), 'name' => $name, 'platform' => 'windows',
+        'modules' => array_fill_keys(['antimalware','advanced_threat_control','advanced_anti_exploit',
+            'network_attack_defense','firewall','content_control','device_control','edr_sensor'], 'unknown'),
+        'removes_competitors' => 'unknown', 'warnings' => [], 'observed_at' => gmdate('c'), 'facts_hash' => str_repeat('e', 64),
+    ];
+    $pkgEnvelope = static fn(int $id, array $items): array => [
+        'status' => 200, 'error' => '', 'body' => json_encode([
+            'binding' => ['tenant' => 'tenant-a', 'customer_id' => $uuid($id), 'company_ref' => $cmp($id), 'mapping_revision' => 1],
+            'source_mode' => 'live', 'observed_at' => gmdate('c'), 'items' => $items,
+        ], JSON_THROW_ON_ERROR),
+    ];
+    // 3a: 409 on GET /packages gives not_bound.
+    $insert->execute([21,1,'Unbound pkg read',$uuid(21)]);
+    mp_bd_auto_enqueue($pdo, 1, 21, 'package', 7);
+    $calls = [];
+    $onRoute = static fn(string $m, string $p): ?array => ($m === 'GET' && str_ends_with($p, '/packages')) ? ['status' => 409, 'error' => '', 'body' => ''] : null;
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    $onRoute = null;
+    bdq_check($row(21, 'package')['state'] === 'needs_admin' && $row(21, 'package')['reason_code'] === 'not_bound'
+        && !in_array('POST', array_column($calls, 0), true), '409 on packages read gives not_bound');
+
+    // 3b: POST /packages 409 + re-read contains matching name -> package_name_exists.
+    $insert->execute([22,1,'Pkg Exists',$uuid(22)]);
+    $bound[22] = 'Pkg Exists';
+    mp_bd_auto_enqueue($pdo, 1, 22, 'package', 7);
+    $pkgReadCount = 0;
+    $onRoute = static function (string $m, string $p) use (&$pkgReadCount, $pkgEnvelope, $pkgItem): ?array {
+        if ($m === 'GET' && str_ends_with($p, '/packages')) {
+            return ++$pkgReadCount === 1 ? $pkgEnvelope(22, []) : $pkgEnvelope(22, [$pkgItem(22, 'PKG EXISTS - WINDOWS')]);
+        }
+        if ($m === 'POST' && str_ends_with($p, '/packages')) return ['status' => 409, 'error' => '', 'body' => ''];
+        return null;
+    };
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    $onRoute = null;
+    bdq_check($row(22, 'package')['state'] === 'needs_admin' && $row(22, 'package')['reason_code'] === 'package_name_exists',
+        'package POST 409 with matching name in re-read gives package_name_exists');
+
+    // 3c: POST /packages 409 + re-read contains only a different package name -> gateway_refused.
+    $insert->execute([23,1,'Pkg Other Name',$uuid(23)]);
+    $bound[23] = 'Pkg Other Name';
+    mp_bd_auto_enqueue($pdo, 1, 23, 'package', 7);
+    $pkgReadCount = 0;
+    $onRoute = static function (string $m, string $p) use (&$pkgReadCount, $pkgEnvelope, $pkgItem): ?array {
+        if ($m === 'GET' && str_ends_with($p, '/packages')) {
+            return ++$pkgReadCount === 1 ? $pkgEnvelope(23, []) : $pkgEnvelope(23, [$pkgItem(23, 'Something Else - Windows')]);
+        }
+        if ($m === 'POST' && str_ends_with($p, '/packages')) return ['status' => 409, 'error' => '', 'body' => ''];
+        return null;
+    };
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    $onRoute = null;
+    bdq_check($row(23, 'package')['state'] === 'needs_admin' && $row(23, 'package')['reason_code'] === 'gateway_refused',
+        'package POST 409 without that name in re-read gives gateway_refused');
+
+    // 3d: POST /packages 409 + re-read returns empty list -> gateway_refused.
+    $insert->execute([24,1,'Pkg Empty Reread',$uuid(24)]);
+    $bound[24] = 'Pkg Empty Reread';
+    mp_bd_auto_enqueue($pdo, 1, 24, 'package', 7);
+    $onRoute = static function (string $m, string $p) use ($pkgEnvelope): ?array {
+        if ($m === 'GET' && str_ends_with($p, '/packages')) return $pkgEnvelope(24, []);
+        if ($m === 'POST' && str_ends_with($p, '/packages')) return ['status' => 409, 'error' => '', 'body' => ''];
+        return null;
+    };
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    $onRoute = null;
+    bdq_check($row(24, 'package')['state'] === 'needs_admin' && $row(24, 'package')['reason_code'] === 'gateway_refused',
+        'package POST 409 with empty re-read gives gateway_refused');
+
+    // 3e: POST /packages 409 + re-read returns 409 -> not_bound.
+    $insert->execute([25,1,'Pkg Unbound Reread',$uuid(25)]);
+    $bound[25] = 'Pkg Unbound Reread';
+    mp_bd_auto_enqueue($pdo, 1, 25, 'package', 7);
+    $pkgReadCount = 0;
+    $onRoute = static function (string $m, string $p) use (&$pkgReadCount, $pkgEnvelope): ?array {
+        if ($m === 'GET' && str_ends_with($p, '/packages')) {
+            return ++$pkgReadCount === 1 ? $pkgEnvelope(25, []) : ['status' => 409, 'error' => '', 'body' => ''];
+        }
+        if ($m === 'POST' && str_ends_with($p, '/packages')) return ['status' => 409, 'error' => '', 'body' => ''];
+        return null;
+    };
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    $onRoute = null;
+    bdq_check($row(25, 'package')['state'] === 'needs_admin' && $row(25, 'package')['reason_code'] === 'not_bound',
+        'package POST 409 followed by 409 on re-read gives not_bound');
+
+    // Finding 7: an op stuck in created for >24 h becomes needs_admin receipt_unavailable.
+    $insert->execute([26,1,'Stuck created',$uuid(26)]);
+    $stuckRef = 'op_' . str_repeat('6', 32);
+    $stuckAt = gmdate('c', time() - 90000);
+    $ops[26]['company'] = ['operation_ref' => $stuckRef, 'customer_id' => $uuid(26), 'kind' => 'company',
+        'name' => 'Stuck created', 'state' => 'created', 'created_at' => $stuckAt, 'updated_at' => $stuckAt];
+    mp_bd_auto_enqueue($pdo, 1, 26, 'company', 7);
+    $onRoute = static function (string $m, string $p) use ($ops): ?array {
+        if ($m === 'POST' && str_ends_with($p, '/reconcile')) {
+            return ['status' => 200, 'error' => '', 'body' => json_encode(['operation' => $ops[26]['company']], JSON_THROW_ON_ERROR)];
+        }
+        return null;
+    };
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    $onRoute = null;
+    bdq_check($row(26)['state'] === 'needs_admin' && $row(26)['reason_code'] === 'receipt_unavailable'
+        && $row(26)['next_attempt_at'] === null && $row(26)['operation_ref'] === $stuckRef,
+        'op stuck in created past 24h stops reconciling and needs admin');
+
+    // Finding 8: succeeded company receipt without binding in catalogue gives needs_admin not_bound (both POST and read-back).
+    $insert->execute([27,1,'Unbound POST success',$uuid(27)]);
+    mp_bd_auto_enqueue($pdo, 1, 27, 'company', 7);
+    $onRoute = static function (string $m, string $p) use ($uuid): ?array {
+        if ($m === 'POST' && str_ends_with($p, '/company')) {
+            $at = gmdate('c');
+            return ['status' => 200, 'error' => '', 'body' => json_encode(['operation' => [
+                'operation_ref' => 'op_' . str_repeat('7', 32), 'customer_id' => $uuid(27), 'kind' => 'company',
+                'name' => 'Unbound POST success', 'state' => 'succeeded', 'created_at' => $at, 'updated_at' => $at,
+            ]], JSON_THROW_ON_ERROR)];
+        }
+        return null;
+    };
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    $onRoute = null;
+    bdq_check($row(27)['state'] === 'needs_admin' && $row(27)['reason_code'] === 'not_bound' && $row(27, 'package') === [],
+        'succeeded company POST without binding needs admin not_bound');
+
+    $insert->execute([28,1,'Unbound ledger success',$uuid(28)]);
+    $at28 = gmdate('c');
+    $ops[28]['company'] = ['operation_ref' => 'op_' . str_repeat('8', 32), 'customer_id' => $uuid(28), 'kind' => 'company',
+        'name' => 'Unbound ledger success', 'state' => 'succeeded', 'created_at' => $at28, 'updated_at' => $at28];
+    mp_bd_auto_enqueue($pdo, 1, 28, 'company', 7);
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    bdq_check($row(28)['state'] === 'needs_admin' && $row(28)['reason_code'] === 'not_bound' && $row(28, 'package') === [],
+        'succeeded company receipt on read-back without binding needs admin not_bound');
+
+    // Finding 9(a) & 9(b): retry clears stale display reason while preserving unknown/receipt guard across 503;
+    // once manually bound, a needs_admin receipt_unavailable row with no gateway op closes as done.
+    $insert->execute([29,1,'Stale receipt row',$uuid(29)]);
+    $pdo->exec("INSERT INTO bitdefender_provision_requests (tenant_id,client_id,kind,state,reason_code,operation_ref,requested_by,attempts)
+        VALUES (1,29,'company','needs_admin','receipt_unavailable',NULL,7,1)");
+    bdq_check(mp_bd_auto_retry($pdo, 'tenant-a', $raw, 29, 'company', 7), 'retry receipt_unavailable hold');
+    bdq_check($row(29)['state'] === 'queued' && $row(29)['reason_code'] === 'checking_receipt',
+        'retry replaces stale receipt_unavailable display reason with checking_receipt');
+    $onRoute = static fn(string $m, string $p): ?array => ($m === 'GET' && str_ends_with($p, '/provisions')) ? ['status' => 503, 'error' => '', 'body' => ''] : null;
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    $onRoute = null;
+    bdq_check($row(29)['state'] === 'queued' && $row(29)['reason_code'] === 'checking_receipt',
+        'transient 503 preserves receipt-check guard on ref-less retry');
+    $due->execute([29]);
+    $calls = [];
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    bdq_check($row(29)['state'] === 'needs_admin' && $row(29)['reason_code'] === 'receipt_unavailable'
+        && !in_array('POST', array_column($calls, 0), true),
+        'without a binding, empty ledger still refuses replay');
+    // Now admin manually connects the company; retry + worker closes the company row as done and queues its package.
+    $bound[29] = 'Stale receipt row';
+    bdq_check(mp_bd_auto_retry($pdo, 'tenant-a', $raw, 29, 'company', 7), 'retry after manual connect');
+    $calls = [];
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    bdq_check($row(29)['state'] === 'done' && $row(29)['reason_code'] === 'verified'
+        && $row(29, 'package')['state'] === 'done'
+        && !in_array(['POST', '/v1/tenants/tenant-a/customers/' . $uuid(29) . '/company'], $calls, true),
+        'verified binding closes no-op receipt_unavailable company row as done without recreating company');
+
+    // 9(b) via manual connect helper / backfill --apply as well, plus backfill persists operation_ref on blocked:outcome_unknown.
+    $insert->execute([30,1,'Manual connect close',$uuid(30)]);
+    $pdo->exec("INSERT INTO bitdefender_provision_requests (tenant_id,client_id,kind,state,reason_code,operation_ref,requested_by,attempts)
+        VALUES (1,30,'company','needs_admin','receipt_unavailable',NULL,7,1)");
+    $bound[30] = 'Manual connect close';
+    bdq_check(mp_bd_auto_close_bound_company($pdo, 30, 7), 'manual connect helper closes receipt_unavailable company hold');
+    bdq_check($row(30)['state'] === 'done' && $row(30)['reason_code'] === 'verified', 'manual connect helper marks company done');
+
+    $insert->execute([31,1,'Backfill unknown ref',$uuid(31)]);
+    $at31 = gmdate('c');
+    $unknownRef31 = 'op_' . str_repeat('9', 32);
+    $ops[31]['company'] = ['operation_ref' => $unknownRef31, 'customer_id' => $uuid(31), 'kind' => 'company',
+        'name' => 'Backfill unknown ref', 'state' => 'unknown', 'created_at' => $at31, 'updated_at' => $at31];
+    $insert->execute([32,1,'Backfill close receipt',$uuid(32)]);
+    $pdo->exec("INSERT INTO bitdefender_provision_requests (tenant_id,client_id,kind,state,reason_code,operation_ref,requested_by,attempts)
+        VALUES (1,32,'company','needs_admin','receipt_unavailable',NULL,7,1)");
+    $bound[32] = 'Backfill close receipt';
+    $applied2 = mp_bd_auto_apply($pdo, 'tenant-a', $raw, 7, $transport);
+    bdq_check(!str_contains(json_encode($applied2['plan'], JSON_THROW_ON_ERROR), 'op_'), 'apply plan output never leaks operation_ref');
+    bdq_check($row(31)['state'] === 'needs_admin' && $row(31)['reason_code'] === 'outcome_unknown'
+        && $row(31)['operation_ref'] === $unknownRef31, 'backfill stores operation_ref on blocked:outcome_unknown');
+    bdq_check($row(32)['state'] === 'done' && $row(32)['reason_code'] === 'verified',
+        'backfill apply closes no-op receipt_unavailable company hold once bound');
+
+    // Finding 4: audit trail covers setup, retry, backfill, submit and terminal results without refs, names or URLs.
+    $auditRows = $pdo->query('SELECT tenant_id, user_id, agent_id, action, detail FROM audit_log ORDER BY id')->fetchAll();
+    $auditActions = array_unique(array_column($auditRows, 'action'));
+    foreach (['bitdefender_auto_setup', 'bitdefender_auto_retry', 'bitdefender_auto_backfill',
+        'bitdefender_auto_submit', 'bitdefender_auto_result'] as $expectedAction) {
+        bdq_check(in_array($expectedAction, $auditActions, true), 'audit recorded ' . $expectedAction);
+    }
+    foreach ($auditRows as $auditRow) {
+        bdq_check((int)$auditRow['tenant_id'] === 1 && (int)$auditRow['user_id'] === 7 && $auditRow['agent_id'] === null,
+            'audit row carries tenant and acting admin id');
+        bdq_check(preg_match('/^client=[1-9][0-9]* kind=(?:company|package) state=(?:queued|submitted|done|needs_admin)(?: reason=[a-z_]+)?$/D', $auditRow['detail']) === 1,
+            'audit detail contains only client id, kind, state and reason: ' . $auditRow['detail']);
+        foreach (['op_', 'cmp_', 'pkg_', 'https://', 'Harbor', 'Discovered'] as $forbidden) {
+            bdq_check(!str_contains($auditRow['detail'], $forbidden), 'audit detail excludes ' . $forbidden);
+        }
+    }
     tenant_unbind();
 } finally {
     $root->exec("DROP DATABASE `$schema`");
