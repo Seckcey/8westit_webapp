@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 const WESTY_TAKEBACK_REFUSALS = ['ticket_touched','too_soon','limit_reached','not_needs_human','version_conflict','binding_changed'];
 const WESTY_TAKEBACK_FINAL = ['ticket_touched','limit_reached','binding_changed'];
+const WESTY_TAKEBACK_CONFLICTS = ['version_conflict','not_needs_human'];
+const WESTY_TAKEBACK_REFUSAL_LIMIT = 3;
 
 final class WestyTakebackPaused extends RuntimeException {}
 final class WestyTakebackUnbound extends RuntimeException {}
@@ -96,7 +98,8 @@ function westy_takeback_state(PDO $pdo, array $w): array
         }
         if ((int)$session !== (int)$w['session_id']) continue;
         if (in_array($result, WESTY_TAKEBACK_FINAL, true)) $state['final'] = $result;
-        if (in_array($result, ['version_conflict','not_needs_human'], true)) ++$state['conflicts'];
+        if ($result === 'granted') $state['conflicts'] = 0;
+        if (in_array($result, WESTY_TAKEBACK_CONFLICTS, true)) ++$state['conflicts'];
         if ($key !== $latest) continue;
         $state['last_result'] = $result;
         $state['last_send_at'] = $at;
@@ -110,14 +113,15 @@ function westy_takeback_decide(array $state, ?string $eligible, ?int $retryAt, a
     if (!$policy['takeback_enabled']) return ['action'=>'stop','reason'=>'disabled'];
     if ($eligible !== null) return ['action'=>$eligible === 'waiting' ? 'wait' : 'stop','reason'=>$eligible];
     if ($state['final'] !== null) return ['action'=>'stop','reason'=>$state['final']];
+    if ($state['conflicts'] >= WESTY_TAKEBACK_REFUSAL_LIMIT) return ['action'=>'stop','reason'=>'refusal_limit'];
     $granted = $state['granted'];
     if ($granted >= $policy['max_attempts']) return ['action'=>'stop','reason'=>'limit_reached'];
     if (($retryAt !== null && $now < $retryAt) || ($granted > 0 && $now < $state['last_granted_at'] + 60*$policy['backoff_minutes'][$granted])) {
         return ['action'=>'wait','reason'=>'waiting'];
     }
     $result = $state['last_result'];
-    if ($result === 'too_soon' || in_array($result, ['version_conflict','not_needs_human'], true)) {
-        $wait = ($result === 'too_soon' || $state['conflicts'] >= 3) && $now < $state['last_send_at'] + 3600;
+    if ($result === 'too_soon' || in_array($result, WESTY_TAKEBACK_CONFLICTS, true)) {
+        $wait = $now < $state['last_send_at'] + 3600;
         return ['action'=>$wait ? 'wait' : 'send_new','reason'=>$result];
     }
     if ($state['open'] !== null && $now < strtotime($state['open']['created_at']) + 86400) {
@@ -142,9 +146,24 @@ function westy_takeback_bound(PDO $pdo, array $w, array $grant): bool
 
 function westy_takeback_counts(?string $increment = null): array
 {
-    static $counts = ['sent'=>0,'granted'=>0,'final'=>0,'waiting'=>0];
+    static $counts = ['sent'=>0,'granted'=>0,'final'=>0,'waiting'=>0,'held'=>0,'unbound'=>0,'expired'=>0];
     if ($increment !== null) ++$counts[$increment];
     return $counts;
+}
+
+/** Return true on the first sighting. The tenant row lock serializes the audit check and insert. */
+function westy_takeback_unbound_seen(PDO $pdo, string $workflowId): bool
+{
+    $tid = tenant_require();
+    if (!westy_workflow_uuid_valid($workflowId)) throw new InvalidArgumentException('Invalid take-back workflow');
+    $detail = 'workflow='.$workflowId;
+    return mp_active_tenant_write($pdo, $tid, static function () use ($pdo,$tid,$detail): bool {
+        $seen = $pdo->prepare("SELECT 1 FROM audit_log WHERE tenant_id=? AND action='westy_takeback_unbound' AND detail=? LIMIT 1");
+        $seen->execute([$tid,$detail]);
+        if ($seen->fetchColumn() !== false) return false;
+        mp_audit_write($pdo, $tid, null, null, 'westy_takeback_unbound', $detail, '', true);
+        return true;
+    });
 }
 
 /** Called under the queue, start-agent and session mutexes, after a fresh status exchange. */
@@ -161,8 +180,9 @@ function westy_takeback_step(PDO $pdo, array $w, array $status, callable $sender
         || !in_array($status['ticket']['status'], ['open','in_progress','waiting'], true)) return ['state'=>'ineligible'];
     require_once __DIR__.'/westy_automatic_retry.php';
     $now ??= time();
+    $conflicts = 0;
     try {
-        $prepared = mp_active_tenant_write($pdo, tenant_require(), static function () use ($pdo,$w,$status,$now): array {
+        $prepared = mp_active_tenant_write($pdo, tenant_require(), static function () use ($pdo,$w,$status,$now,&$conflicts): array {
             $current = tenant_query($pdo, 'SELECT * FROM westy_alert_workflows WHERE tenant_id=? AND id=? FOR UPDATE',
                 [tenant_require(),$w['id']])->fetch(PDO::FETCH_ASSOC);
             if (!$current || (int)$current['session_id'] !== (int)$w['session_id'] || $current['remote_state'] !== 'needs_human'
@@ -174,6 +194,7 @@ function westy_takeback_step(PDO $pdo, array $w, array $status, callable $sender
             if (!$item) return ['state'=>'ineligible'];
             $eligible = westy_retry_eligible($pdo, $current, $item, $now, $retryAt);
             $state = westy_takeback_state($pdo, $current);
+            $conflicts = $state['conflicts'];
             $decision = westy_takeback_decide($state, $eligible, $retryAt, westy_retry_policy()+['takeback_enabled'=>true], $now);
             if ($decision['action'] === 'wait') {
                 westy_takeback_counts('waiting');
@@ -217,6 +238,10 @@ function westy_takeback_step(PDO $pdo, array $w, array $status, callable $sender
     $result = westy_takeback_reply($request, is_array($reply) ? $reply : [], (int)$w['ticket_id'])['result'];
     westy_takeback_note($pdo, $w, $prepared['grant_key'], $prepared['attempt'], $result);
     if ($result === 'granted') westy_takeback_counts('granted');
-    if (in_array($result, WESTY_TAKEBACK_FINAL, true)) westy_takeback_counts('final');
+    $refusalLimit = in_array($result, WESTY_TAKEBACK_CONFLICTS, true) && $conflicts + 1 >= WESTY_TAKEBACK_REFUSAL_LIMIT;
+    if ($refusalLimit || in_array($result, WESTY_TAKEBACK_FINAL, true)) westy_takeback_counts('final');
+    if ($refusalLimit) {
+        fwrite(STDERR, 'Westy take-back '.$w['id'].' stopped after repeated refusals: '.$result.'.'.PHP_EOL);
+    }
     return ['state'=>'takeback','result'=>$result];
 }
