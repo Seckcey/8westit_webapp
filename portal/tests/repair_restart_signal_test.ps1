@@ -2,7 +2,7 @@ param([switch]$EmitChecks)
 $ErrorActionPreference = 'Stop'
 $catalog = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../lib/script_catalog.php')) -replace '\r\n', [char]10
 $prefix = [regex]::Match($catalog, "(?s)\x24restartReadings = <<<'PS'\n(.*?)\nPS;")
-$entry = [regex]::Match($catalog, "(?s)'key' => 'diag_restart_signal_state'.*?'body' => `"try \{\\n`" \. \x24restartReadings \. `"\\n`" \. <<<'PS'\n(.*?)\nPS,")
+$entry = [regex]::Match($catalog, "(?s)'key' => 'diag_restart_signal_state'.*?'body' => str_replace\(`"\\r\\n`",`"\\n`",`"try \{\\n`" \. \x24restartReadings \. `"\\n`" \. <<<'PS'\n(.*?)\nPS\),")
 if (!$entry.Success -or !$prefix.Success) { throw 'Restart check not found' }
 $body = "try {`n" + $prefix.Groups[1].Value + "`n" + $entry.Groups[1].Value
 $hash = [Security.Cryptography.SHA256]::Create()

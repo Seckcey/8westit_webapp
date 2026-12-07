@@ -40,8 +40,7 @@ try {
         try {
         (static function () use ($pdo, $tid, &$startFailures, &$heldSessions, &$intakeRefused, &$intakeBlocked, &$intakeReadFailures): void {
         westy_workflow_seen_outbox($pdo);
-        $queue=westy_queue_active($pdo);
-        if ($queue) westy_queue_tick($pdo);
+        $queue=westy_queue_tick($pdo);
         // A queued case keeps its driver. A continuation checks its own current authority.
         $driveWorkflows=!$queue && !westy_continuation_tick($pdo) && westy_workflow_enabled();
         if ($driveWorkflows) {

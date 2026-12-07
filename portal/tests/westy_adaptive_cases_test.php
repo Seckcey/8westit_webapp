@@ -27,23 +27,28 @@ $adaptiveNext=static function(array $queue,string $stage)use($p,$system):array{
 $adaptiveComplete=static function(array $claim,array $facts)use($finishLearning):void{$finishLearning($claim,json_encode($facts,JSON_THROW_ON_ERROR));};
 // S0 off is the real planner default. An unattended case never proposes the install: the
 // assessment runs, the update stage is skipped, and the model is told to carry on with the symptom.
-$q=$adaptiveBegin();$current=westy_policy_read($p);$off=$current['capabilities'];$off['automatic_updates']=false;
-westy_policy_save($p,1,$current['revision'],$off);
-$adaptiveComplete($adaptiveNext($q,'assess'),$adaptiveFacts('assess',true));
-$sid=(int)queue_item($q)['session_id'];
-$GLOBALS['queue_provider_requests']=[];
-$GLOBALS['queue_provider_reply']=['ok'=>true,'data'=>['hypothesis'=>'','explanation'=>'','probe_script'=>null,'done'=>true,'report'=>'Synthetic report: one driver update is pending for staff.']];
-westy_queue_tick($p);
-$actor=json_decode($GLOBALS['queue_provider_requests'][0]['user'],true,32,JSON_THROW_ON_ERROR);
-$stages=array_map(static fn(array $row):?string=>westy_adaptive_saved_stage($row)['name']??null,
-    $p->query('SELECT * FROM westy_diag_probes WHERE session_id='.$sid)->fetchAll(PDO::FETCH_ASSOC));
-check($stages===['assess']&&westy_diag_probe_pending($p,$sid)===null
-    &&(int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===1
-    &&(int)$p->query("SELECT COUNT(*) FROM westy_queue_approvals WHERE status='pending'")->fetchColumn()===0
-    &&str_contains(implode("\n",$actor['instructions']),'automatic update installation is turned off')
-    &&str_contains(json_encode($actor['untrusted_data']),'Synthetic network driver'),
-    'UP-5 unattended case with updates off skips the install, sends only the assessment and keeps diagnosing');
-unset($GLOBALS['queue_provider_requests']);
+foreach ([true,false] as $openWindow) {
+    $q=$adaptiveBegin($openWindow);$current=westy_policy_read($p);$off=$current['capabilities'];$off['automatic_updates']=false;
+    westy_policy_save($p,1,$current['revision'],$off);
+    $adaptiveComplete($adaptiveNext($q,'assess'),$adaptiveFacts('assess',true));
+    $sid=(int)queue_item($q)['session_id'];
+    $GLOBALS['queue_provider_requests']=[];
+    $GLOBALS['queue_provider_reply']=['ok'=>true,'data'=>['hypothesis'=>'','explanation'=>'','probe_script'=>null,'done'=>true,'report'=>'Synthetic report: one driver update is pending for staff.']];
+    westy_queue_tick($p);
+    $actor=json_decode($GLOBALS['queue_provider_requests'][0]['user'],true,32,JSON_THROW_ON_ERROR);
+    $stages=array_map(static fn(array $row):?string=>westy_adaptive_saved_stage($row)['name']??null,
+        $p->query('SELECT * FROM westy_diag_probes WHERE session_id='.$sid)->fetchAll(PDO::FETCH_ASSOC));
+    check($stages===['assess']&&westy_diag_probe_pending($p,$sid)===null
+        &&(int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===1
+        &&(int)$p->query("SELECT COUNT(*) FROM westy_queue_approvals WHERE status='pending'")->fetchColumn()===0
+        &&in_array('The current scan lists 1 applicable Windows or driver update(s), but automatic update installation is turned off for this workspace. '
+            .'Do not install updates and do not start any updater. Continue with the original symptom, and name the pending updates in your report as a recommendation for staff.',
+            $actor['instructions'],true)
+        &&(int)$p->query("SELECT COUNT(*) FROM audit_log WHERE tenant_id=1 AND agent_id=3 AND action='westy_install_deferred' AND detail='session=".$sid." reason=outside_window'")->fetchColumn()===0
+        &&str_contains(json_encode($actor['untrusted_data']),'Synthetic network driver'),
+        'UP-5 updates off sends only the assessment and keeps diagnosing with the restart window '.($openWindow?'open':'closed'));
+    unset($GLOBALS['queue_provider_requests']);
+}
 // The level decision precedes the window decision. Outside the window, repeated planner ticks keep
 // the pending update and continue with the original symptom, with precisely one audit for this case.
 $q=$adaptiveBegin(false);

@@ -1568,7 +1568,8 @@ PS,
             'key' => 'diag_restart_signal_state', 'category' => 'diagnostics',
             'name' => 'Check — Restart signal state', 'language' => 'powershell', 'risk_level' => 'low',
             'description' => 'Reads Windows servicing, update, file and computer rename indicators and uptime to explain a restart signal.',
-            'body' => "try {\n" . $restartReadings . "\n" . <<<'PS'
+            // The receipt and first-probe checks compare the exact LF catalog digest.
+            'body' => str_replace("\r\n","\n","try {\n" . $restartReadings . "\n" . <<<'PS'
 $os = Get-CimInstance -ClassName Win32_OperatingSystem -Property ProductType -ErrorAction Stop
 if ($os.ProductType -notin 1,2,3) { throw 'Unreadable computer type.' }
 $reg = @{Namespace='root/default'; ClassName='StdRegProv'; ErrorAction='Stop'}
@@ -1594,7 +1595,7 @@ exit 0
     'The Windows restart indicators could not be read.'
     exit 1
 }
-PS,
+PS),
         ],
         [
             'key' => 'diag_pending_reboot', 'category' => 'diagnostics',

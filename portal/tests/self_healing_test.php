@@ -17,11 +17,15 @@ $cleanup = static function () use (&$root, $tmpParent, $prefix): void {
     @rmdir($real);
 };
 register_shutdown_function($cleanup);
-if (!@mkdir($root . '/portal/lib', 0700, true)
-    || !@copy(dirname(__DIR__) . '/lib/script_runs.php', $root . '/portal/lib/script_runs.php')
-    || !@copy(dirname(__DIR__) . '/lib/script_catalog.php', $root . '/portal/lib/script_catalog.php')
-    || !@copy(dirname(__DIR__) . '/lib/self_healing.php', $root . '/portal/lib/self_healing.php')) {
+if (!@mkdir($root . '/portal/lib', 0700, true)) {
     fwrite(STDERR, "fixture setup failed\n"); exit(2);
+}
+foreach (['script_runs.php','script_catalog.php','self_healing.php','script_catalog_pins.php',
+    'baseline_repair.php','baseline_alerts.php','alert_rule_keys.php','repair_observation.php','repair_execution.php',
+    'repair_recipes.php','westy_alert_queue.php','westy_queue_policy.php'] as $file) {
+    if (!copy(dirname(__DIR__) . '/lib/' . $file, $root . '/portal/lib/' . $file)) {
+        fwrite(STDERR, "fixture copy failed: $file\n"); exit(2);
+    }
 }
 echo "MP_TEMP_ROOT=$root\n";
 require_once $root . '/portal/lib/self_healing.php';

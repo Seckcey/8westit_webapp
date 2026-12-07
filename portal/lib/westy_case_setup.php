@@ -470,7 +470,7 @@ final class WestyCaseSetup
                     if ($handoff) {
                         // The ordinary workflow hands a closed, unverified session to its technician.
                         if (!westy_diag_session_close($pdo, tenant_require(), (int)$current['id'], 'error', null, 'escalation:gate_refused')) {
-                            throw new RuntimeException($current['rule_key']==='cpu' ? 'CPU case handoff could not be recorded' : 'Memory case handoff could not be recorded');
+                            throw new RuntimeException(mp_catalog_device_wide_metric($current['rule_key'])==='cpu' ? 'CPU case handoff could not be recorded' : 'Memory case handoff could not be recorded');
                         }
                         return true;
                     }

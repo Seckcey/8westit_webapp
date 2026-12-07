@@ -652,6 +652,7 @@ try {
             svc_notify_alert_event($pdo, $id, 'opened');
             $bOpened++;
         }
+        require_once __DIR__.'/../lib/baseline_repair.php';
         $sweepResolved = [];
         foreach ($dec['resolve'] as $r) {
             if (maintenance_active_for_agent($r['agent_id'], $nowTs)) { $bHeld++; continue; }
@@ -661,10 +662,9 @@ try {
             svc_notify_alert_event($pdo, (int)$r['alert_id'], 'resolved');
             $bResolved++;
         }
-        require_once __DIR__.'/../lib/baseline_repair.php';
-        foreach ($assess as $agentId=>$assessment) {
-            foreach ($bcfg['metrics'] as $metric) {
-                $m=$assessment['metrics'][$metric]??null;
+        foreach (baseline_repair_targets($pdo) as $agentId=>$metrics) {
+            foreach (array_intersect($metrics,$bcfg['metrics']) as $metric) {
+                $m=$assess[$agentId]['metrics'][$metric]??null;
                 if (!$m) continue;
                 try {
                     if (maintenance_active_for_agent((int)$agentId,$nowTs)) continue;

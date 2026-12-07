@@ -3,7 +3,7 @@
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli' || getenv('CI') !== 'true' || getenv('MILEPOST_TEST_DB_ALLOW_DROP') !== 'YES'
     || !in_array(getenv('MILEPOST_TEST_DB_HOST'), ['127.0.0.1','localhost'], true)) exit(2);
-$scenarios = ['absent','gates','verified','broken','missing','manual'];
+$scenarios = ['absent','gates','verified','broken','missing','manual','search_failure','queue_verified','queue_deadline','queue_stop','queue_client','queue_intake','queue_new','queue_automatic','queue_transient'];
 if ($argc === 1) {
     foreach ($scenarios as $scenario) {
         $child = proc_open([PHP_BINARY,__FILE__,$scenario],[STDIN,STDOUT,STDERR],$pipes);
@@ -13,6 +13,10 @@ if ($argc === 1) {
 }
 if ($argc !== 2 || !in_array($argv[1],$scenarios,true)) exit(2);
 $scenario=$argv[1];
+if ($scenario==='queue_automatic') {
+    define('WESTY_POLICY_TEST_BOOTSTRAP',true);
+    define('WESTY_LEGACY_INTAKE_FIXTURE',true);
+}
 define('WESTY_QUEUE_TEST_BOOTSTRAP',true);
 define('WESTY_S4_TEST_BOOTSTRAP',true);
 $argv[]='--standing';
@@ -128,7 +132,8 @@ check([$snapshot['trigger_rule_key'],$snapshot['trigger_metric_key'],$snapshot['
 $p->beginTransaction();check(repair_execution_claim($p,$job,1),'device claims the reviewed job');$p->commit();
 
 require_once $root.'/lib/baseline_repair.php';
-$finish=time()-6800; $at=static fn(int $n):string=>gmdate('Y-m-d H:i:s',$finish+$n);
+$queueCase=str_starts_with($scenario,'queue_');
+$finish=time()-($queueCase?8000:6800); $at=static fn(int $n):string=>gmdate('Y-m-d H:i:s',$finish+$n);
 $p->prepare('UPDATE westy_diag_sessions SET created_at=? WHERE id=1')->execute([$at(-120)]);
 $p->prepare('UPDATE westy_alert_queue_items SET started_at=? WHERE session_id=1')->execute([$at(-120)]);
 $p->prepare('UPDATE automation_runs SET created_at=? WHERE id=?')->execute([$at(-60),$run]);
@@ -137,18 +142,135 @@ $p->prepare('UPDATE automation_run_outcomes SET created_at=? WHERE automation_ru
 $p->prepare('UPDATE repair_executions SET created_at=?,delivered_at=?,expires_at=? WHERE job_id=? AND delivered_at IS NOT NULL')
     ->execute([$at(-60),$at(-30),$at(240),$job]);
 $json='{"total_bytes":4294967296,"top_category":"listed_helper","helper":"WmiPrvSE","helper_bytes":805306368,"action":"end_process","reason":"acted"}';
+if ($scenario==='search_failure') {
+    $json='{"total_bytes":4294967296,"top_category":"listed_helper","helper":"SearchIndexer","helper_bytes":805306368,"action":"restart_service","reason":"acted"}';
+}
 $p->prepare("UPDATE jobs SET created_at=?,queued_at=?,picked_at=?,finished_at=?,status='done',exit_code=0,output=? WHERE id=?")
     ->execute([$at(-60),$at(-60),$at(-30),$at(0),'MP-PRESTATE-V1 '.$json,$job]);
 $p->prepare("UPDATE alerts SET opened_at=? WHERE id=1")->execute([$at(-300)]);
+if ($scenario==='search_failure') {
+    $p->prepare("UPDATE jobs SET status='error',exit_code=1 WHERE id=?")->execute([$job]);
+    $decision=westy_repair_reconcile($p,$w);
+    $attempt=westy_repair_current_attempt($p,$w);
+    $payload=json_decode(westy_workflow_for_session($p,1)['pending_payload'],true,32,JSON_THROW_ON_ERROR);
+    check($decision['state']==='failed' && $attempt['prestate_state']==='captured' && $attempt['prestate_json']===$json
+        && $payload['action']==='escalate' && str_contains($payload['summary'],'Windows Search may be stopped and must be checked.')
+        && $jobs()===1,'failed Windows Search restart hands the saved action to a technician');
+    exit(0);
+}
 repair_observation_record($p,1,'mem','none',42,$at(1));
 repair_observation_record($p,1,$rule,'none',42,$at(2));
 baseline_repair_observe($p,1,'mem','insufficient',null,$at(3));
 baseline_repair_observe($p,1,'mem','no_data',null,$at(4));
+check(baseline_repair_targets($p)===[1=>['mem']],'the sweep selects only the live baseline device and metric');
 tenant_unbind();tenant_bind(2);
-try { baseline_repair_observe($p,1,'mem','anomalous',99,$at(5)); }
+try {
+    check(baseline_repair_targets($p)===[],'the tenant sweep cannot select another tenant\'s attempt');
+    baseline_repair_observe($p,1,'mem','anomalous',99,$at(5)); }
 finally { tenant_unbind();tenant_bind(1); }
 check(baseline_repair_evidence($p,$run)===null,'thresholds, missing readings, and foreign tenant sweeps cannot supply baseline evidence');
 foreach (['job_done','verification_pending'] as $state) check(self_healing_v2_outcome_reconcile_one($p,$run)['state']===$state,'outcome reaches '.$state);
+if ($queueCase) {
+    // The first real tick reconciles the completed job. The queue item is already over two hours old.
+    $p->exec("INSERT INTO agents(id,tenant_id,client_id,os_name,capabilities_json,agent_version,last_seen_at,presence,hostname)
+        SELECT 3,tenant_id,client_id,os_name,capabilities_json,agent_version,UTC_TIMESTAMP(),presence,'Second computer' FROM agents WHERE id=1");
+    $freshSelection=in_array($scenario,['queue_new','queue_automatic','queue_stop'],true);
+    $newAlert=static fn()=>$p->exec("INSERT INTO alerts(id,agent_id,rule_key,metric_key,instance,message,severity,status,opened_at)
+        VALUES(2,3,'cpu','cpu','','CPU is high','critical','open',UTC_TIMESTAMP())");
+    if (!$freshSelection) {
+        $newAlert();
+        $p->prepare("INSERT INTO westy_alert_queue_items(tenant_id,queue_id,position,alert_id,agent_id,client_id,customer_id,rule_key,device_name,alert_message)
+            VALUES(1,?,2,2,3,1,?,'cpu','Second computer','CPU is high')")->execute([$queue,$customer]);
+    }
+    if ($scenario==='queue_automatic') {
+        $p->exec("INSERT INTO alerts(id,agent_id,rule_key,metric_key,instance,message,severity,status,opened_at)
+            VALUES(3,1,'cpu','cpu','','CPU warning on the same computer','critical','open',UTC_TIMESTAMP())");
+        $p->prepare("INSERT INTO westy_alert_queue_items(tenant_id,queue_id,position,alert_id,agent_id,client_id,customer_id,rule_key,device_name,alert_message)
+            VALUES(1,?,2,3,1,1,?,'cpu','First computer','CPU warning on the same computer')")->execute([$queue,$customer]);
+    }
+    $item=static fn()=>westy_queue_item_for_session($p,1);
+    westy_queue_tick($p);
+    check(westy_repair_current_attempt($p,$w)['state']==='observing' && $item()['reason']==='observing_baseline'
+        && time()-strtotime($item()['started_at'].' UTC')>WESTY_QUEUE_ITEM_SECONDS
+        && westy_queue_get($p,$queue)['active_item_id']===null && !westy_queue_session_can_dispatch($p,1,false) && $jobs()===1,
+        'a delivered baseline case parks on its first observation, even after two hours');
+    if ($freshSelection) $newAlert();
+    if ($scenario==='queue_transient') {
+        // Throw inside this observer's transaction, once. The next computer must still start in the same tick.
+        $p->exec("SET @fail_observer=1");
+        $p->exec("CREATE TRIGGER fixture_observer_error BEFORE UPDATE ON westy_repair_attempts FOR EACH ROW
+            BEGIN IF OLD.state='observing' AND @fail_observer=1 THEN SET @fail_observer=0;
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic observation error'; END IF; END");
+    }
+    $nextQueue=$queue;
+    if (in_array($scenario,['queue_new','queue_stop'],true)) {
+        $fresh=westy_queue_start($p,1,[2],westy_workflow_uuid());
+        $nextQueue=$fresh['id'];
+        check($nextQueue!==$queue,'a newly admitted selection keeps its own queue and owner');
+    }
+    westy_queue_tick($p);
+    if ($scenario==='queue_automatic') {
+        $nextQueue=westy_queue_active($p)['id'];
+        check($nextQueue!==$queue && westy_queue_is_automatic($p,$nextQueue),'automatic intake admitted the fresh case under its own sponsor');
+    }
+    if ($scenario==='queue_transient') check((int)$p->query('SELECT @fail_observer')->fetchColumn()===0
+        && $item()['reason']==='observing_baseline' && $item()['status']==='active','transient failure leaves the original observation parked');
+    $sibling=tenant_query($p,'SELECT * FROM westy_alert_queue_items WHERE tenant_id=? AND queue_id=? AND alert_id=?',[1,$nextQueue,2])->fetch();
+    check($sibling['status']==='active' && (int)$sibling['session_id']>1
+        && (int)westy_queue_get($p,$nextQueue)['active_item_id']===(int)$sibling['id'] && $jobs()===1,
+        'the second computer starts on the very next queue tick');
+    // Hold the sibling session lock on another connection. It cannot advance or send a probe;
+    // monitoring the first computer must still make progress.
+    $siblingLock=diag_lock($other,'session:'.$sibling['session_id']);
+    check($siblingLock!==null,'sibling has its own session lock');
+    try {
+        if ($scenario==='queue_stop') westy_queue_control($p,$queue,1,'admin','stop');
+        if ($scenario==='queue_client') $p->exec('UPDATE client_autonomy_policies SET stopped_at=UTC_TIMESTAMP() WHERE tenant_id=1 AND client_id=1');
+        if ($scenario==='queue_intake') {
+            $intake=westy_intake_state($p);
+            westy_intake_update($p,$intake['revision'],$intake['after_alert_id'],true,1);
+        }
+        if ($scenario==='queue_deadline') {
+            $p->prepare('UPDATE alerts SET opened_at=? WHERE id=1')->execute([$at(-20300)]);
+            $p->prepare('UPDATE westy_diag_sessions SET created_at=? WHERE id=1')->execute([$at(-20120)]);
+            $p->prepare('UPDATE westy_alert_queue_items SET started_at=? WHERE session_id=1')->execute([$at(-20120)]);
+            $p->prepare('UPDATE automation_runs SET created_at=? WHERE id=?')->execute([$at(-20100),$run]);
+            $p->prepare('UPDATE westy_repair_attempts SET created_at=? WHERE automation_run_id=?')->execute([$at(-20100),$run]);
+            $p->prepare('UPDATE automation_run_outcomes SET created_at=? WHERE automation_run_id=?')->execute([$at(-20100),$run]);
+            $p->prepare('UPDATE repair_executions SET created_at=?,delivered_at=?,expires_at=? WHERE job_id=?')->execute([$at(-20100),$at(-20030),$at(-19760),$job]);
+            $p->prepare('UPDATE jobs SET created_at=?,queued_at=?,picked_at=?,finished_at=? WHERE id=?')
+                ->execute([$at(-20100),$at(-20100),$at(-20030),$at(-20000),$job]);
+        }
+        if (in_array($scenario,['queue_verified','queue_new','queue_automatic','queue_transient'],true)) {
+            check(mp_baseline_alert_resolve($p,1,1,42,$at(3900)),'the sweep closes the original alert');
+            foreach ([3900,4800,5700,6600,7500] as $offset) baseline_repair_observe($p,1,'mem','normal',42,$at($offset),$offset===3900?1:null);
+        }
+        westy_queue_tick($p);
+        $verified=in_array($scenario,['queue_verified','queue_new','queue_automatic','queue_transient'],true);
+        check(westy_repair_current_attempt($p,$w)['state']===($verified?'verified':'failed')
+            && $item()['status']===($verified?'verified':'needs_human') && $jobs()===1,
+            'the parked case reconciles without a command while the second computer owns the slot: '.$scenario);
+        if ($scenario==='queue_stop') check(westy_queue_get($p,$queue)['status']==='stopped'
+            && (int)westy_queue_get($p,$nextQueue)['active_item_id']===(int)$sibling['id'],
+            'Stop reaches the original parked queue and leaves the new queue pointing to its own computer');
+        if ($scenario==='queue_deadline') check(westy_repair_current_attempt($p,$w)['reason']==='recovery_not_verified','deadline uses repair evidence');
+    } finally { diag_unlock($other,$siblingLock); }
+    if ($scenario==='queue_automatic') {
+        $pending=static fn()=>tenant_query($p,'SELECT * FROM westy_alert_queue_items WHERE tenant_id=? AND queue_id=? AND alert_id=?',[1,$queue,3])->fetch();
+        check($pending()['status']==='pending','the held computer keeps its original queue position and owner');
+        $remote='working';
+        check(westy_workflow_deliver($p,(int)$sibling['session_id'])['remote_state']==='working','the foreground claim was acknowledged');
+        // A status check now reports a technician taking the foreground case.
+        $remote='human_owned';
+        westy_queue_tick($p);
+        westy_queue_tick($p);
+        $remote='working';
+        westy_queue_tick($p);
+        check(westy_queue_active($p)['id']===$queue && $pending()['status']==='active' && (int)$pending()['session_id']>1
+            && $jobs()===1,'the original selection resumes its pending computer after the foreground case finishes');
+    }
+    exit(0);
+}
 if ($scenario!=='missing') {
     baseline_repair_observe($p,1,'mem','anomalous',90,$at(900));
     baseline_repair_observe($p,1,'mem','elevated',80,$at(1800));
@@ -172,9 +294,6 @@ if ($scenario!=='missing') {
     } else foreach ([4500,5400,6300] as $t) baseline_repair_observe($p,1,'mem','normal',40,$at($t));
 }
 if ($scenario==='verified') {
-    $p->prepare("UPDATE westy_repair_attempts SET state='observing' WHERE automation_run_id=?")->execute([$run]);
-    check(baseline_repair_waiting($p,$w,$finish+8000) && !baseline_repair_waiting($p,$w,$finish+26401),
-        'baseline observation survives the ordinary two-hour queue cut only through its bounded deadline');
     check(self_healing_v2_outcome_reconcile_one($p,$run)['state']==='healed','successful sweep clears the v2 outcome');
     $decision=westy_repair_reconcile($p,$w,static fn()=>$finish+6301);
     $payload=json_decode(westy_workflow_for_session($p,1)['pending_payload'],true,32,JSON_THROW_ON_ERROR);

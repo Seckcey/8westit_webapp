@@ -286,7 +286,7 @@ $GLOBALS['queue_handoff_receiver']=static function(string $body)use(&$signalClos
         +['receipt_id'=>$event['event_key'],'version'=>$event['expected_version']+1,'state'=>'closed_no_action','ticket_id'=>10,
           'ticket_url'=>'https://safeharbor.8westit.com/ticket.php?id=10'];
 };
-foreach (['deferred','watched','third','missing','rename','changed','foreign','server','custom'] as $scenario) {
+foreach (['deferred','watched','third','missing','fresh_restart','stale_restart','rename','changed','foreign','server','became_server','unstamped','custom'] as $scenario) {
     $resetS1();
     $signalCloses=[];
     $p->prepare('UPDATE agents SET os_name=? WHERE tenant_id=1 AND id=3')->execute([$scenario==='server'?'Windows Server 2022':'Windows 11']);
@@ -297,6 +297,16 @@ foreach (['deferred','watched','third','missing','rename','changed','foreign','s
     $workflow=static fn()=>westy_workflow_for_session($p,$sid);
     check((westy_autonomy_effective($p,$session(),'C2')['limits']['route']??null)==='propose','diagnose-only route still caps changes');
     $GLOBALS['queue_provider_reply']=$ordinary();
+    if ($scenario==='unstamped') {
+        $probe=westy_diag_probe_add($p,$sid,1,'Restart signal','Read restart indicators',$catalog[$key]['body'],'read_only','auto');
+        $refusal=null;
+        try {
+            mp_job_insert($p,3,null,'powershell',$catalog[$key]['body'],['execution'=>['kind'=>'westy','subject_id'=>(int)$probe['id'],'session_id'=>$sid]]);
+        } catch (RuntimeException $e) { $refusal=$e->getMessage(); }
+        check($refusal==='The restart signal check requires its server-selected case probe.'
+            && (int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===0,'the unstamped first probe cannot mint the catalog job');
+        continue;
+    }
     if ($scenario==='server') tenant_query($p,'DELETE FROM endpoint_shell_presence WHERE tenant_id=? AND agent_id=?',[1,3]);
     westy_queue_tick($p);
     $probes=westy_diag_probes_for($p,$sid);
@@ -316,6 +326,15 @@ foreach (['deferred','watched','third','missing','rename','changed','foreign','s
         continue;
     }
     check($probe['script']===$catalog[$key]['body'] && westy_case_check_record($p,$workflow(),'script_signal')['owned'],'exact stamped first check');
+    if ($scenario==='became_server') {
+        $p->exec("UPDATE agents SET os_name='Windows Server 2022' WHERE tenant_id=1 AND id=3");
+        $poll=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false]);
+        $receipt=tenant_query($p,'SELECT delivered_at FROM repair_executions WHERE tenant_id=? AND agent_id=? AND job_id=?',
+            [1,3,$probe['job_id']])->fetch(PDO::FETCH_ASSOC);
+        check($poll['state']==='idle' && !isset($poll['terminal']) && $receipt && $receipt['delivered_at']===null,
+            'updated server inventory prevents delivery of an already reserved first check');
+        continue;
+    }
     $claim=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'];
     $owner=$identity($claim);
     $system(3,'terminal_start',$owner+['approved'=>false]);
@@ -325,9 +344,11 @@ foreach (['deferred','watched','third','missing','rename','changed','foreign','s
         'stdout'=>'MP-CHECK-V1 '.json_encode($facts,JSON_THROW_ON_ERROR),'stderr'=>'','duration_ms'=>10,'truncated'=>false]]);
     if (in_array($scenario,['deferred','changed'],true)) $related(401,3,1);
     if ($scenario==='foreign') $related(401,2,2);
-    if (in_array($scenario,['watched','third'],true))
-        $p->exec("INSERT INTO alert_state(agent_id,rule_key,breach_level,last_eval_at)
-            VALUES(3,'custom_restart_overdue_days:Windows','none',UTC_TIMESTAMP()-INTERVAL 1 HOUR)");
+    if (in_array($scenario,['watched','third','fresh_restart','stale_restart'],true)) {
+        $p->prepare("INSERT INTO alert_state(agent_id,rule_key,breach_level,last_eval_at)
+            VALUES(3,'custom_restart_overdue_days:Windows','none',DATE_SUB(UTC_TIMESTAMP(),INTERVAL ? MINUTE))")
+            ->execute([match ($scenario) {'fresh_restart'=>179,'stale_restart'=>181,default=>60}]);
+    }
     if ($scenario==='third') {
         for ($n=1;$n<=2;++$n) {
             $p->prepare("INSERT INTO alerts(id,agent_id,rule_key,metric_key,instance,severity,status,opened_at)
@@ -354,7 +375,7 @@ foreach (['deferred','watched','third','missing','rename','changed','foreign','s
         } finally { $p->rollBack(); }
         continue;
     }
-    $reason=match($scenario){'third'=>'seen_repeated','missing','foreign'=>'restart_check_missing','rename'=>'other_restart_reason',default=>$scenario};
+    $reason=match($scenario){'third'=>'seen_repeated','fresh_restart'=>'watched','missing','foreign','stale_restart'=>'restart_check_missing','rename'=>'other_restart_reason',default=>$scenario};
     $closed=in_array($reason,['deferred','watched'],true);
     westy_queue_tick($p);
     $w=$workflow(); $payload=json_decode($w['pending_payload'],true,32,JSON_THROW_ON_ERROR);

@@ -6,13 +6,45 @@ require_once __DIR__.'/self_healing.php';
 
 const WESTY_BASELINE_SUSTAIN_SECONDS = 3600;
 
+/** The sweep also watches recently verified attempts for recurrence. The observation write rechecks lineage. */
+function baseline_repair_targets(PDO $pdo): array
+{
+    if (!repair_execution_required($pdo)) return [];
+    $rules=array_map(static fn(string $metric)=>MP_BASELINE_ALERT_PREFIX.$metric,MP_BASELINE_ALERT_METRICS);
+    $marks=implode(',',array_fill(0,count($rules),'?'));
+    $rows=tenant_query($pdo,"SELECT DISTINCT w.agent_id,o.trigger_rule_key FROM westy_repair_attempts wr
+        JOIN westy_alert_workflows w ON w.tenant_id=wr.tenant_id AND w.id=wr.workflow_id
+        JOIN agents ag ON ag.tenant_id=w.tenant_id AND ag.id=w.agent_id AND ag.is_archived=0
+        JOIN automation_runs ar ON ar.id=wr.automation_run_id AND ar.alert_id=w.alert_id AND ar.agent_id=ag.id
+        JOIN automations au ON au.id=ar.automation_id AND au.tenant_id=wr.tenant_id
+        JOIN automation_run_outcomes o ON o.automation_run_id=ar.id
+        WHERE wr.tenant_id=? AND wr.state IN ('dispatched','observing','verified')
+          AND wr.created_at>=UTC_TIMESTAMP()-INTERVAL 30 DAY AND BINARY o.trigger_rule_key IN ($marks)",
+        [tenant_require(),...$rules]);
+    $targets=[];
+    foreach ($rows as $row) $targets[(int)$row['agent_id']][]=mp_baseline_alert_metric($row['trigger_rule_key']);
+    return $targets;
+}
+
+/** Return true only for the tenant's sweep that actually closed this baseline alert. */
+function mp_baseline_alert_resolve(PDO $pdo,int $agentId,int $alertId,?float $current,string $at): bool
+{
+    $marks=implode(',',array_fill(0,count(MP_BASELINE_ALERT_METRICS),'?'));
+    $st=$pdo->prepare("UPDATE alerts SET status='resolved',last_val=?,resolved_at=?
+        WHERE id=? AND agent_id=? AND status IN ('open','acked') AND LENGTH(COALESCE(instance,''))=0
+          AND BINARY rule_key=BINARY CONCAT(?,metric_key) AND BINARY metric_key IN ($marks)
+          AND EXISTS (SELECT 1 FROM agents ag WHERE ag.id=alerts.agent_id AND ag.tenant_id=? AND ag.is_archived=0)");
+    $st->execute([$current,$at,$alertId,$agentId,MP_BASELINE_ALERT_PREFIX,...MP_BASELINE_ALERT_METRICS,tenant_require()]);
+    return $st->rowCount()===1;
+}
+
 /** Only the sweep that actually closed an alert can write its resolution-second proof. */
 function baseline_repair_observe(PDO $pdo,int $agentId,string $metric,string $status,?float $current,string $at,
     ?int $resolvedAlertId=null): void
 {
     if (!in_array($metric,MP_BASELINE_ALERT_METRICS,true) || !in_array($status,['normal','elevated','anomalous'],true)
         || !repair_execution_required($pdo)) return;
-    $rule='baseline:'.$metric;
+    $rule=MP_BASELINE_ALERT_PREFIX.$metric;
     $healthy=$status==='normal' && westy_repair_sample_healthy(westy_repair_recipe($rule),'none',$current);
     tenant_query($pdo,"INSERT INTO repair_observations (generation,observed_at,healthy)
         SELECT ex.generation,?,? FROM repair_executions ex
@@ -40,7 +72,8 @@ function baseline_repair_observe(PDO $pdo,int $agentId,string $metric,string $st
 function baseline_repair_evidence(PDO $pdo,int $automationRunId,?string $at=null): ?array
 {
     $where=$at===null?'':' AND ob.observed_at=?';
-    $args=[tenant_require(),$automationRunId];
+    $marks=implode(',',array_fill(0,count(MP_BASELINE_ALERT_METRICS),'?'));
+    $args=[MP_BASELINE_ALERT_PREFIX,...MP_BASELINE_ALERT_METRICS,tenant_require(),$automationRunId];
     if ($at!==null) $args[]=$at;
     $row=tenant_query($pdo,"SELECT ob.observed_at AS last_eval_at,IF(ob.healthy=1,'none','warning') AS breach_level
         FROM automation_runs ar JOIN automations au ON au.id=ar.automation_id
@@ -49,8 +82,7 @@ function baseline_repair_evidence(PDO $pdo,int $automationRunId,?string $at=null
             AND ex.client_id=ag.client_id AND ex.owner_kind='automation' AND ex.subject_id=au.id
         JOIN clients c ON c.id=ag.client_id AND c.tenant_id=ag.tenant_id AND c.suite_customer_id=ex.customer_id
         JOIN automation_run_outcomes o ON o.automation_run_id=ar.id AND LENGTH(o.trigger_instance)=0
-            AND ((BINARY o.trigger_rule_key='baseline:mem' AND BINARY o.trigger_metric_key='mem')
-              OR (BINARY o.trigger_rule_key='baseline:cpu' AND BINARY o.trigger_metric_key='cpu'))
+            AND BINARY o.trigger_rule_key=BINARY CONCAT(?,o.trigger_metric_key) AND BINARY o.trigger_metric_key IN ($marks)
         JOIN westy_repair_attempts wr ON wr.automation_run_id=ar.id AND wr.tenant_id=ex.tenant_id
         JOIN westy_alert_workflows w ON w.id=wr.workflow_id AND w.tenant_id=wr.tenant_id AND w.session_id=ex.session_id
             AND w.agent_id=ag.id AND w.alert_id=ar.alert_id AND w.customer_id=c.suite_customer_id
@@ -70,7 +102,68 @@ function baseline_repair_waiting(PDO $pdo,array $workflow,int $now): bool
     $delivered=self_healing_v2_utc_parse($e['delivered_at']??null);
     return $finish!==null && $delivered!==null && $finish>=$delivered && $e['lineage_valid'] && ($recipe['value_kind']??null)==='baseline_band'
         && $e['job_status']==='done' && (string)$e['exit_code']==='0'
-        && $now<=$finish+60*(int)$e['verification_timeout_min']+WESTY_BASELINE_SUSTAIN_SECONDS+$recipe['max_gap_seconds'];
+        && $now<$finish+60*(int)$e['verification_timeout_min']+WESTY_BASELINE_SUSTAIN_SECONDS+$recipe['max_gap_seconds'];
+}
+
+/** Called under the tenant queue mutex on every tick, even while another case owns the command slot. */
+function baseline_repair_tick_parked(PDO $pdo,array $item): void
+{
+    $tid=tenant_require();
+    $sid=(int)$item['session_id'];
+    $lock=diag_lock($pdo,'session:'.$sid);
+    if ($lock===null) return;
+    try {
+        $session=westy_diag_session_get($pdo,$tid,$sid);
+        if (!$session || (int)$session['agent_id']!==(int)$item['agent_id']) {
+            westy_queue_finish_item($pdo,$item,'needs_human','alert_changed');
+            return;
+        }
+        ai_staff_session_scope($pdo,$session,static function()use($pdo,$item,$sid,$tid):void {
+            $q=westy_queue_get($pdo,$item['queue_id']);
+            $w=westy_workflow_for_session($pdo,$sid);
+            $attempt=$w?westy_repair_current_attempt($pdo,$w):null;
+            if (!$q || !$attempt || (int)$w['agent_id']!==(int)$item['agent_id'] || (int)$w['alert_id']!==(int)$item['alert_id']
+                || $w['customer_id']!==$item['customer_id'] || mp_baseline_alert_metric($item['rule_key'])===null
+                || !in_array($attempt['state'],['observing','verified','failed','recurrence'],true)) {
+                westy_diag_session_close($pdo,$tid,$sid,'error',null,'escalation:gate_refused');
+                if ($w && (int)$w['alert_id']===(int)$item['alert_id'] && $w['customer_id']===$item['customer_id']
+                    && westy_workflow_delivery_binding($pdo,$w)) {
+                    westy_repair_escalate($pdo,$w,'');
+                    westy_workflow_deliver($pdo,$sid);
+                }
+                westy_queue_finish_item($pdo,$item,'needs_human','alert_changed');
+                return;
+            }
+            // A delayed ticket receipt can be retried without losing the observation to the two-hour limit.
+            $bound=westy_workflow_delivery_binding($pdo,$w);
+            if ($w['pending_payload']!==null && $bound) {
+                $w=westy_workflow_deliver($pdo,$sid);
+                if (!$w) {
+                    westy_queue_finish_item($pdo,$item,'needs_human','alert_changed');
+                    return;
+                }
+            }
+            if ($bound && $attempt['state']==='observing' && $q['status']==='running' && $item['status']==='active'
+                && $w['pending_payload']!==null && (int)$w['attempts']<10 && baseline_repair_waiting($pdo,$w,time())
+                && westy_automatic_queue_permitted($pdo,$q['id']) && !westy_queue_client_paused($pdo,(int)$item['client_id'])) return;
+            // Reconcile the original receipt and observations only. No planner, probe or recipe dispatch runs here.
+            $decision=westy_repair_reconcile($pdo,$w);
+            if (($decision['state']??null)==='observing') return;
+            $w=westy_workflow_for_session($pdo,$sid);
+            if ($w && $w['pending_payload']!==null && westy_workflow_delivery_binding($pdo,$w)) {
+                $w=westy_workflow_deliver($pdo,$sid);
+                if ($w && $w['pending_payload']!==null && (int)$w['attempts']<10) return;
+            }
+            if ($item['reason']==='skipping_baseline') westy_queue_finish_item($pdo,$item,'skipped','skipped');
+            elseif (($decision['state']??null)==='verified' && ($w['remote_state']??null)==='resolved')
+                westy_queue_finish_item($pdo,$item,'verified','verified');
+            else westy_queue_finish_item($pdo,$item,'needs_human',$q['status']==='stopping'?'stopped':'needs_human');
+        });
+    } catch (Throwable $e) {
+        if ($e instanceof TenantScopeMissing || $e instanceof TenantNotScoped || $pdo->inTransaction()) throw $e;
+        // The observer's transaction has unwound. Retry its receipt on the next tick and let the foreground run.
+        westy_queue_tick_failure($pdo,$item,$e);
+    } finally { diag_unlock($pdo,$lock); }
 }
 
 function westy_baseline_recovery(array $r,array $e,int $now): array
@@ -122,5 +215,6 @@ function westy_baseline_recovery(array $r,array $e,int $now): array
         && $resolved>$finish && $resolved<=$finish+$window && $resolved<=$last && (int)($e['active_same_rule_count']??-1)===0
         && ($e['outcome_state']??null)==='healed')
         return ['state'=>'verified','reason'=>'sustained_monitoring','verified_at'=>self_healing_v2_utc($now)]+$out;
+    if ($now===$deadline) return ['state'=>'failed','reason'=>$healthy?'recovery_window_incomplete':'recovery_not_verified']+$out;
     return ['state'=>'observing']+$out;
 }

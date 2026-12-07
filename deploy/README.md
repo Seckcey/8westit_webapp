@@ -141,13 +141,13 @@ has trigger bodies without `DELIMITER` lines, so `--migrate` cannot apply it. It
 
 ### Westy baseline helpers and restart signals
 
-Ship the s2d1 code first. While both original `_v2` constraints are installed, threshold memory and CPU repairs are available and baseline cases hand off. Then use the normal migration command in an approved write window.
+Deploy the code for `2026-12-07_self_heal_baseline_trigger.sql` first with `bash deploy/deploy.sh <sha>` and check production. While both original `_v2` constraints are installed, threshold memory and CPU repairs are available and baseline cases hand off. Run the migration separately in the approved write window. A combined deploy applies the SQL before the files and restores the previous code on the new constraints if the health check fails.
 
 ```bash
 bash deploy/deploy.sh --migrate portal/db/migrations/2026-12-07_self_heal_baseline_trigger.sql
 ```
 
-Both tables are copied, outcomes first. Writes wait during each copy. Each ALTER commits independently. Rerun the same migration after an interruption. A mixed constraint pair suspends whole-computer repairs until the second ALTER succeeds. A complete `_v3` pair enables the new baseline forms. The previous PHP release looks only for `_v2` names. Rolling its code back on `_v3` suspends the old threshold helpers too. The inverse SQL in the migration applies only while neither table contains rows using a new form.
+Both tables are copied, outcomes first. Writes wait during each copy. Each ALTER commits independently. Rerun the same migration after an interruption. A mixed constraint pair suspends whole-computer repairs until the second ALTER succeeds. A complete `_v3` pair enables the new baseline forms. The previous PHP release looks only for `_v2` names. After migration, `--rollback` to that release suspends the memory and CPU threshold helpers until the code rolls forward or the inverse SQL in the migration header restores `_v2`. The inverse applies only while neither table contains rows using a new form.
 
 The lab checks are `self_heal_baseline_migration_mysql_test.php`, `repair_baseline_helper_mysql_test.php`, `westy_case_verdict_mysql_test.php` and the existing queue/native suites. Check that a baseline repair verifies from an hour of normal sweep readings after the sweep clears its alert, all within six hours of job completion. A catalog reboot-pending signal can close its own ticket with one read-only check. The restart-overdue case still owns any restart. Unattended alert cases require an active restart-eligible maintenance window with 15 minutes remaining to start installing updates. A window deferral is counted once per case in the outcome report.
 

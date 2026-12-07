@@ -426,17 +426,6 @@ function alert_resolve(PDO $pdo, int $alertId, ?float $val, string $now): void
         ->execute([$val, $now, $alertId]);
 }
 
-/** Return true only for the tenant's sweep that actually closed this baseline alert. */
-function mp_baseline_alert_resolve(PDO $pdo,int $agentId,int $alertId,?float $current,string $at): bool
-{
-    $st=$pdo->prepare("UPDATE alerts SET status='resolved',last_val=?,resolved_at=?
-        WHERE id=? AND agent_id=? AND status IN ('open','acked') AND LENGTH(COALESCE(instance,''))=0
-          AND ((BINARY rule_key='baseline:mem' AND BINARY metric_key='mem') OR (BINARY rule_key='baseline:cpu' AND BINARY metric_key='cpu'))
-          AND EXISTS (SELECT 1 FROM agents ag WHERE ag.id=alerts.agent_id AND ag.tenant_id=? AND ag.is_archived=0)");
-    $st->execute([$current,$at,$alertId,$agentId,tenant_require()]);
-    return $st->rowCount()===1;
-}
-
 /**
  * Enqueue an email delivery for an alert event. Recipients are snapshotted from config at enqueue
  * time. No recipients configured => in-app only (nothing queued, alert still shows in the portal).

@@ -24,6 +24,8 @@ function westy_queue_reason(string $code): string
         'device_not_enabled' => 'This computer is not in the approved Westy scope.',
         'device_unavailable' => 'This computer is no longer available to this support team.',
         'device_offline' => 'This computer is offline or live command connectivity is unavailable. Retry when it reconnects.',
+        'skipping_baseline' => 'Finishing the handoff for the skipped baseline case.',
+        'observing_baseline' => 'Waiting for baseline monitoring to confirm recovery. Other computers can continue.',
         'terminal_offline' => 'The Windows SYSTEM runtime is unavailable. This computer is held while other computers continue; Westy will check again when it reconnects.',
         'unsupported_device' => 'This computer cannot run the reviewed Windows diagnostics.',
         'alert_changed' => 'The original alert or its client, computer, or monitoring rule changed. A technician must review it.',

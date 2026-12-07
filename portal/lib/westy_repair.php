@@ -774,6 +774,13 @@ function westy_repair_reconcile(PDO $pdo, array $w, ?callable $clock=null): ?arr
                 && westy_queue_item_for_session($pdo,(int)$w['session_id'])!==null) {
                 $serviceObservationRun=(int)$r['automation_run_id'];
             }
+            // An open baseline alert is expected during the three-hour averaging window.
+            // Only historical reconciliation can present this run to the parked-item authority check.
+            if ($serviceObservationRun===null && $e['lineage_valid'] && $e['job_status']==='done'
+                && (westy_repair_recipe($e['rule_key'])['value_kind']??null)==='baseline_band'
+                && (westy_queue_item_for_session($pdo,(int)$w['session_id'])['reason']??null)==='observing_baseline') {
+                $serviceObservationRun=(int)$r['automation_run_id'];
+            }
             if (!$receipt || !$agent || !$job
                 || !repair_execution_check_authority($pdo,$receipt,$job,$agent,null,$printDeliveryAt,$serviceObservationRun)) {
                 $next['state']='failed'; $next['reason']='authority_or_ownership_changed'; $next['verified_at']=null;

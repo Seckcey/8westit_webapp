@@ -1497,7 +1497,8 @@ function self_healing_v2_outcome_reconcile_one(PDO $pdo, int $automationRunId, ?
             && hash_equals((string)$row['trigger_metric_key'], (string)$row['alert_metric_key'])
             && self_healing_v2_snapshot_instances_match($row['trigger_rule_key'], $row['trigger_metric_key'],
                 $row['trigger_instance'], $row['alert_instance']);
-        if ($lineage && in_array($row['trigger_rule_key'], ['baseline:mem','baseline:cpu'], true)) {
+        require_once __DIR__.'/baseline_alerts.php';
+        if ($lineage && mp_baseline_alert_metric($row['trigger_rule_key'])!==null) {
             require_once __DIR__.'/baseline_repair.php';
             $sample = baseline_repair_evidence($pdo,$automationRunId);
             $row['last_eval_at'] = $sample['last_eval_at'] ?? null;

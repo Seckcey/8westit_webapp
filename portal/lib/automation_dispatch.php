@@ -210,6 +210,7 @@ function automation_dispatch_candidate_scoped(int $aid, array $al, ?int $session
                     // not allowed to degrade to defaults for an autonomous repair.
                     if ($helperMetric !== null && $al['rule_key'] === 'baseline:'.$helperMetric) {
                         require_once __DIR__.'/baseline_alerts.php';
+                        require_once __DIR__.'/westy_repair.php';
                         if (!westy_repair_baseline_watched($helperMetric)
                             || (int)$policy['verification_timeout_min'] < MP_BASELINE_RECENT_WINDOW_MIN + 15)
                             return ['ok'=>false,'reason'=>'safety_blocked'];

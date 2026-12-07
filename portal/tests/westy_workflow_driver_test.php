@@ -36,7 +36,8 @@ copy(__DIR__.'/../lib/westy_autonomy.php',$root.'/westy_autonomy.php');
 copy(__DIR__.'/../lib/westy_routes.php',$root.'/westy_routes.php');
 copy(__DIR__.'/../lib/westy_sponsor.php',$root.'/westy_sponsor.php');
 copy(__DIR__.'/../lib/westy_stop.php',$root.'/westy_stop.php');
-foreach (['westy_case_verdict.php','repair_recipes.php','script_catalog.php'] as $file) copy(__DIR__.'/../lib/'.$file,$root.'/'.$file);
+foreach (['westy_case_verdict.php','repair_recipes.php','script_catalog.php',
+    'script_catalog_pins.php'] as $file) copy(__DIR__.'/../lib/'.$file,$root.'/'.$file);
 require_once __DIR__.'/../lib/capabilities.php';
 // This historical fixture has no AI staff registry (its PDO is a stand-in), so the registry seams are
 // the not-installed no-ops. The real registry runs in ai_staff_test.php and ai_staff_mysql_test.php.

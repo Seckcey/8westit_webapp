@@ -26,6 +26,9 @@ foreach ([
     signal_expect(westy_case_verdict_sentence($reason,'restart_signal')!=='','fixed sentence');
 }
 signal_expect(westy_case_verdict($rule,[],[])===['verdict'=>'person','reason'=>'unreadable'],'missing typed evidence');
+signal_expect(westy_case_verdict_sentence('watched','restart_signal')===
+    'A restart is pending. The restart-overdue check reported on this computer in the last three hours and has not raised its alert. No action was taken.',
+    'the close states the observed check and its result');
 for ($mask=0;$mask<32;++$mask) {
     $v=$base;
     foreach (array_slice(array_keys($v),0,5) as $i=>$field) $v[$field]=(bool)($mask & (1<<$i));

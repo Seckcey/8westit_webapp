@@ -1,5 +1,5 @@
 -- Extend whole-computer trigger and outcome CHECKs with exact baseline and patch-failure identities.
--- Apply before or after the code. Deploy code first to keep existing helpers available during rollout.
+-- Deploy and verify the new code first. The previous code on the v3 constraints suspends memory and CPU helper repairs.
 -- ALGORITHM=COPY blocks writes during each table copy. Each ALTER commits independently.
 -- Both tables are checked before the first copy. Rerun to resume an interrupted migration.
 -- Undo only while neither table contains a row using a new empty-instance form:

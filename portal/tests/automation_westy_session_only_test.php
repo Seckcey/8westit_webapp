@@ -9,7 +9,8 @@ register_shutdown_function(static function()use($root):void{
 });
 foreach(['automation','automation_approval','tenancy','capabilities','alerts','repair_execution','westy_repair_continuation','westy_repair','westy_autonomy','patch'] as $name)
     file_put_contents($root.'/'.$name.'.php','<?php');
-foreach(['automation_dispatch','repair_recipes','script_catalog'] as $name)
+foreach(['automation_dispatch','repair_recipes','script_catalog',
+    'baseline_alerts','alert_rule_keys','script_catalog_pins'] as $name)
     copy(__DIR__.'/../lib/'.$name.'.php',$root.'/'.$name.'.php');
 require $root.'/script_catalog.php';
 require $root.'/automation_dispatch.php';
