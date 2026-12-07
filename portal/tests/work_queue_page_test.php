@@ -310,6 +310,22 @@ queue_check($saved['status'] === 303 && $saved['ignore_count'] === 1, 'A current
 queue_check($saved['audits'] === [[2, null, 'alert_ignore_ignore', 'id=100 scope=client']], 'A saved client ignore records exactly one success audit');
 queue_check(str_contains($h, 'name="action" value="ignore"><input type="hidden" name="id" value="100">'), 'Same form fields');
 
+$restoreSql = $actorSql . "INSERT INTO alert_ignores (id,tenant_id,scope,agent_id,client_id,alert_id,rule_key,created_by) VALUES
+    (71,1,'once',10,NULL,100,'disk_pct:C:',2),(72,1,'device',10,NULL,NULL,'disk_pct:C:',2),(73,1,'client',NULL,1,NULL,'disk_pct:C:',2);";
+foreach ([
+    [71, ['scope' => 'once'], 'id=71 scope=once'],
+    [72, ['scope' => 'device'], 'id=72 scope=device'],
+    [73, ['scope' => 'client'], 'id=73 scope=client'],
+    [73, ['scope' => 'client extra=untrusted'], 'id=73'],
+    [73, [], 'id=73'],
+    [73, ['scope' => ['client']], 'id=73'],
+] as [$ignoreId, $fields, $expectedDetail]) {
+    $restorePost = ['action' => 'restore', 'id' => $ignoreId, 'csrf' => 'synthetic-csrf'] + $fields;
+    $restored = $run($tech, $restoreSql, $alerts, post: $restorePost);
+    queue_check($restored['status'] === 303 && $restored['audits'] === [[1, null, 'alert_ignore_restore', $expectedDetail]],
+        'Restore audit records only the ignore id and a recognized scope for ' . json_encode($fields));
+}
+
 // The view links sit under the list and keep their names.
 queue_check(substr_count($h, 'aria-current="page"') === 1 && preg_match('/<a href="work_queue\.php" aria-current="page">Current work <span>5<\/span><\/a>/', $h) === 1, 'Current work is the current view');
 queue_check(str_contains($h, '<a href="work_queue.php?view=history">Older command history <span>1</span></a>') && str_contains($h, '<a href="work_queue.php?view=ignored">Manage ignored alerts <span>0</span></a>'), 'History and Ignored links with counts');

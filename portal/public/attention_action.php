@@ -9,7 +9,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') { http_response_code(405); ex
 csrf_check();
 $action = (string)($_POST['action'] ?? '');
 $id = (int)($_POST['id'] ?? 0);
-$scope = (string)($_POST['scope'] ?? '');
+$scope = $_POST['scope'] ?? '';
+if (!in_array($scope, ['once', 'device', 'client'], true)) $scope = '';
 $role = $user['role'] ?? '';
 $clientScopeDenied = false;
 if ($action === 'ignore' && $scope === 'client') {
@@ -27,7 +28,9 @@ try {
     if ($clientScopeDenied) {
         audit($actorId, null, 'alert_ignore_denied', 'id=' . $id . ' scope=client');
     } elseif ($ok) {
-        audit($actorId, null, 'alert_ignore_' . $action, 'id=' . $id . ' scope=' . $scope);
+        $detail = 'id=' . $id;
+        if ($scope !== '') $detail .= ' scope=' . $scope;
+        audit($actorId, null, 'alert_ignore_' . $action, $detail);
     }
 } catch (Throwable $e) { $ok = false; }
 if ($clientScopeDenied) {
