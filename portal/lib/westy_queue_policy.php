@@ -111,7 +111,7 @@ function westy_queue_impact(string $kind, string $rule): string
             }
         }
     }
-    if ($kind === 'recipe') return match ($rule) {
+    if ($kind === 'recipe') return match (mp_catalog_device_wide_metric($rule) ?? $rule) {
         'mem' => 'If a listed Windows helper uses at least 500 MB and 15% of installed memory, Westy ends that one helper or restarts Windows Search. Search or management queries may pause briefly. The WMI and compatibility helpers start again by themselves. If the Windows Search restart fails, check the service.',
         'cpu' => 'Westy acts only if measured processes together use at least 75% of total CPU over 10 seconds. One listed Windows helper must use at least 25% and more than every other process after each share is rounded down to a whole percent. If that helper still uses at least 25% on a five-second recheck, Westy ends it or restarts Windows Search. Search or management queries may pause briefly. The WMI and compatibility helpers start again by themselves. If the Windows Search restart fails, check the service.',
         'custom_component_cleanup_due:C:' => 'Runs Windows component store cleanup (DISM) on this computer. It can take 30 minutes or more and slow the computer while it runs. Older versions of updated Windows components are removed, so some installed updates can no longer be uninstalled. This cannot be undone.',

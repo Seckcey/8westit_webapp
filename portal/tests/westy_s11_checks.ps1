@@ -62,7 +62,8 @@ try {
 } finally {
     $env:ProgramW6432=$previous[0]; $env:ProgramData=$previous[1]; $env:SystemDrive=$previous[2]
 }
-'Reviewed event and updater checks passed with synthetic Windows data.'
+& (Join-Path $PSScriptRoot 'repair_restart_signal_test.ps1')
+'Reviewed event, updater and restart signal checks passed with synthetic Windows data.'
 $restart = Get-CheckBody 'pending_restart'
 $services = Get-CheckBody 'stopped_auto_services'
 function Get-ItemProperty($LiteralPath,$Name) { return $null }

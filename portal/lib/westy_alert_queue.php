@@ -597,7 +597,7 @@ function westy_queue_service_observation_matches(PDO $pdo,array $item,array $r,a
     $attempt=westy_repair_current_attempt($pdo,$w,true);
     if (!$attempt || (int)$attempt['automation_run_id'] !== $run || !in_array($attempt['state'],['dispatched','observing'],true)) return false;
     $identity = $deviceWide
-        ? "BINARY a.metric_key=BINARY a.rule_key AND LENGTH(COALESCE(a.instance,''))=0 AND LENGTH(o.trigger_instance)=0"
+        ? "BINARY a.metric_key=? AND LENGTH(COALESCE(a.instance,''))=0 AND LENGTH(o.trigger_instance)=0"
         : "BINARY o.trigger_instance=BINARY a.instance AND BINARY a.rule_key=BINARY CONCAT(a.metric_key,':',a.instance)";
     $fix=tenant_query($pdo,"SELECT j.payload,ex.script_sha256 FROM automation_runs ar
         JOIN jobs j ON j.id=ar.job_id AND j.agent_id=ar.agent_id
@@ -610,7 +610,8 @@ function westy_queue_service_observation_matches(PDO $pdo,array $item,array $r,a
           AND ($identity)
           AND ex.delivered_at IS NOT NULL AND ex.refused_at IS NULL AND j.finished_at>=ex.delivered_at
           AND j.finished_at<=UTC_TIMESTAMP() AND j.job_type='powershell' AND j.status='done' AND j.exit_code=0 FOR UPDATE",
-        [tenant_require(),$sid,$r['generation'],$run,$w['alert_id'],$w['agent_id'],$job['id'],$item['rule_key']])->fetch(PDO::FETCH_ASSOC);
+        [tenant_require(),$sid,$r['generation'],$run,$w['alert_id'],$w['agent_id'],$job['id'],$item['rule_key'],
+         ...($deviceWide ? [mp_catalog_device_wide_metric($item['rule_key'])] : [])])->fetch(PDO::FETCH_ASSOC);
     require_once __DIR__.'/ai_staff.php';
     return $fix && hash_equals($attempt['script_sha256'],$fix['script_sha256'])
         && hash_equals($fix['payload'],$job['payload']) && ai_staff_execution_recipe($pdo,$r,$fix['payload']) === $recipe;
@@ -1173,6 +1174,8 @@ function westy_queue_tick_scoped(PDO $pdo): void
             if (isset(westy_repair_evidence_checks()[$item['rule_key'] ?? '']) && mp_active_tenant_write($pdo,tenant_require(),
                 static fn() => westy_queue_print_verify_agent($pdo,westy_queue_active($pdo),null) === (int)$item['agent_id'])) return;
             if (time()-strtotime($item['started_at'].' UTC')>WESTY_QUEUE_ITEM_SECONDS) {
+                require_once __DIR__.'/baseline_repair.php';
+                if ($w && in_array($item['rule_key'],['baseline:mem','baseline:cpu'],true) && baseline_repair_waiting($pdo,$w,time())) return;
                 tenant_query($pdo,"UPDATE westy_alert_queue_items SET status='draining',reason='time_limit' WHERE tenant_id=? AND id=? AND status='active'",[tenant_require(),$item['id']]); return;
             }
             if ($q['status']!=='running') return;
@@ -1186,7 +1189,8 @@ function westy_queue_tick_scoped(PDO $pdo): void
             $terminalOffline=$agent && endpoint_terminal_alert_target($pdo,$agent) && !endpoint_terminal_alert_presence($pdo,(int)$item['agent_id']);
             require_once __DIR__.'/westy_case_verdict.php';
             if ($agent && $w && isset(westy_case_verdict_checks()[$item['rule_key']])
-                && ((mp_os_name_is_server((string)$agent['os_name']) && in_array($item['rule_key'],mp_catalog_update_service_rules(),true))
+                && ((mp_os_name_is_server((string)$agent['os_name']) && (in_array($item['rule_key'],mp_catalog_update_service_rules(),true)
+                        || ($item['rule_key']==='script_signal' && westy_restart_signal_server($pdo,$w,$agent))))
                     || ($terminalOffline && westy_case_check_can_finish_offline($pdo,$w,$item['rule_key'])))) {
                 diag_poll_step($pdo,tenant_require(),(int)$q['user_id'],$s,true);
                 return;

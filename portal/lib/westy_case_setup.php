@@ -323,10 +323,12 @@ final class WestyCaseSetup
         }
         if (isset(MP_DEVICE_WIDE_HELPERS[$case['rule_key']]) && $allowed) {
             if (!westy_repair_helper_target($pdo, $alert, $case['rule_key'])) {
-                $metric = $case['rule_key'] === 'cpu' ? 'CPU' : 'memory';
+                $metric = mp_catalog_device_wide_metric($case['rule_key']) === 'cpu' ? 'CPU' : 'memory';
                 throw new WestySettingsRefused('recipe_unavailable',"This fix requires a workstation with a whole-computer $metric alert.");
             }
-            if (!self_healing_v2_device_wide_ready($pdo)) {
+            if ($recipe['value_kind']==='baseline_band' && !westy_repair_baseline_watched($alert['metric_key']))
+                throw new WestySettingsRefused('recipe_unavailable','Baseline monitoring is off for this metric.');
+            if (!self_healing_v2_device_wide_ready($pdo, self_healing_v2_empty_instance_form($case['rule_key'], $alert['metric_key']))) {
                 throw new WestySettingsRefused('device_wide_unavailable','Whole-computer repair storage is unavailable. A technician must review this alert.');
             }
         }

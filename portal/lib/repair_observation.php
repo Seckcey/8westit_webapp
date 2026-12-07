@@ -7,7 +7,7 @@ require_once __DIR__.'/repair_recipes.php';
 function repair_observation_record(PDO $pdo, int $agentId, string $rule, string $level, ?float $value, string $at): void
 {
     $recipe=westy_repair_recipe($rule);
-    if (!$recipe || !repair_execution_required($pdo)) return;
+    if (!$recipe || $recipe['value_kind']==='baseline_band' || !repair_execution_required($pdo)) return;
     $rows=tenant_query($pdo,"SELECT r.generation,a.compare_op AS op,a.threshold FROM repair_executions r
         JOIN automation_runs ar ON ar.job_id=r.job_id AND ar.agent_id=r.agent_id
         JOIN westy_repair_attempts wr ON wr.automation_run_id=ar.id AND wr.tenant_id=r.tenant_id

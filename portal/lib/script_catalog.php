@@ -52,7 +52,16 @@ function mp_catalog_component_cleanup(string $rule, string $body): bool
 }
 
 /** Whole-computer alert rules and their only eligible helper scripts. */
-const MP_DEVICE_WIDE_HELPERS = ['mem'=>'maint_memory_helper_restart', 'cpu'=>'maint_cpu_helper_restart'];
+const MP_DEVICE_WIDE_HELPERS = [
+    'mem'=>'maint_memory_helper_restart', 'cpu'=>'maint_cpu_helper_restart',
+    'baseline:mem'=>'maint_memory_helper_baseline', 'baseline:cpu'=>'maint_cpu_helper_baseline',
+];
+
+function mp_catalog_device_wide_metric(string $rule): ?string
+{
+    if (!isset(MP_DEVICE_WIDE_HELPERS[$rule])) return null;
+    return str_starts_with($rule, 'baseline:') ? substr($rule, 9) : $rule;
+}
 
 function mp_catalog_device_wide_helper(string $rule, string $body): bool
 {
@@ -225,19 +234,27 @@ function mp_catalog_update_service(string $rule, string $body): bool
         && hash_equals(mp_catalog_update_service_body($name,'fix'),$body);
 }
 
+function mp_catalog_first_case_check(string $digest): ?string
+{
+    require_once __DIR__.'/script_catalog_pins.php';
+    foreach (['diag_eventlog_system_services','diag_restart_signal_state'] as $key)
+        if (hash_equals(MP_SCRIPT_CATALOG_PINS[$key],$digest)) return $key;
+    return null;
+}
+
 /** The two repair bodies belong to a case automation. Only its rollback receipt can deliver the matching undo. */
 function mp_catalog_update_service_owner_allowed(string $digest,string $owner,?int $sessionId): bool
 {
     static $required=null;
     if ($required===null) {
         require_once __DIR__.'/script_catalog_pins.php';
-        $required=[MP_SCRIPT_CATALOG_PINS['diag_eventlog_system_services']=>'westy'];
+        $required=[];
         foreach (MP_UPDATE_SERVICES as $entry) {
             $required[MP_SCRIPT_CATALOG_PINS[$entry['fix']]]='automation';
             $required[MP_SCRIPT_CATALOG_PINS[$entry['undo']]]='rollback';
         }
     }
-    if ($digest===MP_SCRIPT_CATALOG_PINS['diag_eventlog_system_services'] && $owner==='operator') return !$sessionId;
+    if (mp_catalog_first_case_check($digest)!==null) return ($owner==='operator' && !$sessionId) || ($owner==='westy' && $sessionId>0);
     return !isset($required[$digest]) || ($required[$digest]===$owner && $sessionId>0);
 }
 
@@ -788,7 +805,7 @@ PS;
             'body'=>mp_catalog_data_drive_cleanup_body($letter),
         ];
     }
-    return [
+    $catalog = [
 
         /* ══ Maintenance & cleanup ══════════════════════════════════════════════════════════════ */
 
@@ -1545,6 +1562,38 @@ $d = Resolve-DnsName 'www.microsoft.com' -Type A
 if ($d) { "www.microsoft.com resolves ($(($d | Where-Object IPAddress | Select-Object -First 2).IPAddress -join ', '))" }
 else    { "DNS resolution FAILED for www.microsoft.com" }
 exit 0
+PS,
+        ],
+        [
+            'key' => 'diag_restart_signal_state', 'category' => 'diagnostics',
+            'name' => 'Check — Restart signal state', 'language' => 'powershell', 'risk_level' => 'low',
+            'description' => 'Reads Windows servicing, update, file and computer rename indicators and uptime to explain a restart signal.',
+            'body' => "try {\n" . $restartReadings . "\n" . <<<'PS'
+$os = Get-CimInstance -ClassName Win32_OperatingSystem -Property ProductType -ErrorAction Stop
+if ($os.ProductType -notin 1,2,3) { throw 'Unreadable computer type.' }
+$reg = @{Namespace='root/default'; ClassName='StdRegProv'; ErrorAction='Stop'}
+$files = Invoke-CimMethod @reg -MethodName GetMultiStringValue -Arguments @{
+    hDefKey=[uint32]2147483650; sSubKeyName='SYSTEM\CurrentControlSet\Control\Session Manager'; sValueName='PendingFileRenameOperations'
+}
+if ($files.ReturnValue -isnot [uint32] -or $files.ReturnValue -notin 0,2 -or
+    ($files.ReturnValue -eq 0 -and $files.sValue -isnot [string[]])) { throw 'Unreadable file rename state.' }
+$names = foreach ($key in 'ActiveComputerName','ComputerName') {
+    $name = Invoke-CimMethod @reg -MethodName GetStringValue -Arguments @{
+        hDefKey=[uint32]2147483650; sSubKeyName="SYSTEM\CurrentControlSet\Control\ComputerName\$key"; sValueName='ComputerName'
+    }
+    if ($name.ReturnValue -isnot [uint32] -or $name.ReturnValue -ne 0 -or
+        $name.sValue -isnot [string] -or [string]::IsNullOrWhiteSpace($name.sValue)) { throw 'Unreadable computer rename state.' }
+    $name.sValue
+}
+$state = [ordered]@{workstation=($os.ProductType -eq 1); cbs_pending=$pending[0]; wu_pending=$pending[1];
+    file_renames=($files.ReturnValue -eq 0 -and @($files.sValue -ne '').Count -gt 0);
+    rename_pending=($names[0] -ne $names[1]); uptime_days=$days}
+'MP-CHECK-V1 ' + ($state | ConvertTo-Json -Compress)
+exit 0
+} catch {
+    'The Windows restart indicators could not be read.'
+    exit 1
+}
 PS,
         ],
         [
@@ -2458,6 +2507,20 @@ exit 0
 PS,
         ],
     ];
+    $byKey = array_column($catalog, null, 'key');
+    foreach (['mem', 'cpu'] as $metric) {
+        $rule = 'baseline:'.$metric;
+        $helper = $byKey[MP_DEVICE_WIDE_HELPERS[$metric]];
+        $helper['key'] = MP_DEVICE_WIDE_HELPERS[$rule];
+        $helper['name'] .= ' (unusual behaviour)';
+        $helper['self_heal'] = [
+            'triggers'=>[['rule_key'=>$rule,'metric_key'=>$metric,'instance'=>'']],
+            'cooldown_min'=>720, 'max_per_day'=>1, 'verification_timeout_min'=>360,
+            'circuit_failure_limit'=>2, 'circuit_window_min'=>1440, 'tenant_hourly_cap'=>5, 'eligible_seen_within_min'=>5,
+        ];
+        $catalog[] = $helper;
+    }
+    return $catalog;
 }
 
 /* ── Pure helpers (no I/O) ───────────────────────────────────────────────────────────────────────── */

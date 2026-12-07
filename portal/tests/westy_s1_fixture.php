@@ -17,3 +17,12 @@ function s1_fixture_sponsor(PDO $pdo,int $uid=1,bool $accept=true):void
         finally{diag_unlock($pdo,$lock);}
     }finally{[$_SERVER['REQUEST_METHOD'],$_POST,$GLOBALS['s1_fixture_user']]=$before;}
 }
+
+/** A real device-scoped restarts-only window for synthetic unattended install scenarios. */
+function s1_fixture_install_window(PDO $pdo,bool $open=true):void
+{
+    $pdo->prepare("INSERT INTO maintenance_windows(id,tenant_id,scope_type,scope_id,starts_at,ends_at,recurrence,is_enabled,purpose)
+        VALUES(97001,1,'device',3,UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()+INTERVAL 2 HOUR,'none',?,'restarts_only')
+        ON DUPLICATE KEY UPDATE starts_at=VALUES(starts_at),ends_at=VALUES(ends_at),is_enabled=VALUES(is_enabled)")
+        ->execute([(int)$open]);
+}

@@ -554,13 +554,13 @@ function repair_execution_check_authority(PDO $pdo,array $r,array $job,array $ag
     $standingUse = null;
     require_once __DIR__.'/script_catalog.php';
     if (!mp_catalog_update_service_owner_allowed((string)$r['script_sha256'],(string)$r['owner_kind'],(int)($r['session_id']??0))) return false;
-    if ($r['owner_kind']==='westy' && $r['script_sha256']===MP_SCRIPT_CATALOG_PINS['diag_eventlog_system_services']) {
+    if ($r['owner_kind']==='westy' && ($checkKey=mp_catalog_first_case_check($r['script_sha256']))!==null) {
         require_once __DIR__.'/westy_case_verdict.php';
         $captionQuery=$pdo->prepare('SELECT os_name FROM agents WHERE tenant_id=? AND id=? AND is_archived=0 FOR UPDATE');
         $captionQuery->execute([tenant_require(),$agent['id']]);
         $caption=$captionQuery->fetchColumn();
         if (!is_string($caption) || trim($caption)==='' || mp_os_name_is_server($caption)
-            || !westy_case_eventlog_probe_owned($pdo,(int)$agent['id'],(int)$r['session_id'],(int)$r['subject_id'])) return false;
+            || !westy_case_first_probe_owned($pdo,(int)$agent['id'],(int)$r['session_id'],(int)$r['subject_id'],$checkKey)) return false;
     }
     if (script_runs_job_is_linked($pdo, (int)($job['id'] ?? 0), (int)$agent['id'])) {
         if ($serviceObservationRun !== null) return false;
@@ -651,7 +651,10 @@ function repair_execution_check_authority(PDO $pdo,array $r,array $job,array $ag
             if(($probe['terminal_review_json']??null)!==null){
                 require_once __DIR__.'/endpoint_terminal_alert.php';
                 try{
-                    endpoint_terminal_alert_probe($pdo,$s,$probe);
+                    $saved=endpoint_terminal_alert_probe($pdo,$s,$probe);
+                    // Reservation separately reports outside_window before inserting a native action.
+                    if (array_key_exists('delivered_at',$r) && $r['delivered_at']===null)
+                        endpoint_terminal_alert_install_window($pdo,$s,$probe,$saved);
                 }catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;return false;}
             }
             if($probe['decision']==='auto'&&!endpoint_terminal_alert_automatic($pdo,(int)$s['id'],(int)$probe['id'],$probe['script']))return false;

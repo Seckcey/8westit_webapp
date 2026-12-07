@@ -89,4 +89,8 @@ tenant_query($p,'UPDATE westy_repair_attempts SET script_sha256=?,prestate_json=
     [$memoryHash,$memoryJson,hash('sha256',$memoryJson),1,'case']);
 noop_expect(westy_repair_no_action($p,$w)==='below_threshold','delivered memory helper is checked against its own fields and bytes');
 noop_expect(westy_repair_no_action($p,array_replace($w,['tenant_id'=>2]))===null,'other tenant cannot use the saved receipt');
+tenant_query($p,"UPDATE alerts SET rule_key='baseline:mem' WHERE id=?",['3']);
+tenant_query($p,"UPDATE automation_run_outcomes SET trigger_rule_key='baseline:mem' WHERE automation_run_id=?",['2']);
+noop_expect(westy_repair_no_action($p,$w)==='below_threshold' && westy_repair_helper_failure_sentence('baseline:mem',
+    westy_repair_current_attempt($p,$w))==='No memory helper was changed.','baseline refusal retains its diagnosis evidence and sentence');
 echo "Verified helper no-action predicate passed.\n";

@@ -329,6 +329,16 @@ $freshHealed = ['lineage_valid' => true, 'alert_present' => true, 'alert_status'
 $r = self_healing_v2_outcome_reconcile($pending, $freshHealed, strtotime('2026-08-21 12:03:00 UTC'));
 t('outcome: fresh resolved clean evidence heals', $r['state'] === 'healed' && $r['reason_code'] === 'alert_resolved');
 t('outcome: healed records the evaluation timestamp', $r['evidence_observed_at'] === '2026-08-21 12:01:00');
+foreach (['baseline:mem'=>'mem','baseline:cpu'=>'cpu'] as $rule=>$metric) {
+    $snapshot=$pending+['trigger_rule_key'=>$rule,'trigger_metric_key'=>$metric,'trigger_instance'=>''];
+    $deadline=strtotime($due.' UTC');
+    t('baseline clean sweep in the window heals '.$rule,self_healing_v2_outcome_reconcile($snapshot,$freshHealed,$deadline)['state']==='healed');
+    foreach ([null,$jobAt,'2026-08-21 12:15:01'] as $invalidAt) {
+        $evidence=mut($freshHealed,['last_eval_at'=>$invalidAt,'resolved_at'=>null]);
+        t('baseline requires a fresh in-window sweep '.$rule.' '.($invalidAt??'missing'),
+            self_healing_v2_outcome_reconcile($snapshot,$evidence,$deadline+1)['state']!=='healed');
+    }
+}
 $sameSecond = mut($freshHealed, ['last_eval_at' => $jobAt]);
 $r = self_healing_v2_outcome_reconcile($pending, $sameSecond, strtotime('2026-08-21 12:15:00 UTC'));
 t('outcome: evidence equal to terminal time is not fresh', $r['state'] === 'no_fresh_evidence' && $r['reason_code'] === 'no_fresh_evidence');

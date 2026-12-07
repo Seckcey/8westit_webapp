@@ -161,6 +161,20 @@ function automation_dispatch_candidate_scoped(int $aid, array $al, ?int $session
                         [tenant_require(),$al['agent_id'],$al['rule_key'],gmdate('Y-m-d H:i:s',$since)]);
                     if ($previousRun->fetchColumn() !== false) return ['ok'=>false,'reason'=>'skipped'];
                 }
+                $helperMetric = mp_catalog_device_wide_metric($al['rule_key']);
+                if ($isV2 && $helperMetric !== null) {
+                    $baseline = 'baseline:'.$helperMetric;
+                    // The device lock covers both automations. A second baseline automation also
+                    // shares this computer's twelve-hour limit for that baseline rule.
+                    $recent = tenant_query($pdo,'SELECT ar.id FROM automation_runs ar
+                        JOIN automations au ON au.id=ar.automation_id
+                        JOIN automation_run_outcomes o ON o.automation_run_id=ar.id
+                        WHERE au.tenant_id=? AND ar.agent_id=? AND BINARY o.trigger_rule_key IN (?,?)
+                          AND (ar.created_at>? OR (BINARY o.trigger_rule_key=? AND ar.created_at>?)) LIMIT 1 FOR UPDATE',
+                        [tenant_require(),$al['agent_id'],$helperMetric,$baseline,gmdate('Y-m-d H:i:s',$decisionTs-3600),
+                         $al['rule_key']===$baseline ? $baseline : '',gmdate('Y-m-d H:i:s',$decisionTs-43200)]);
+                    if ($recent->fetchColumn() !== false) return ['ok'=>false,'reason'=>'skipped'];
+                }
                 if ($cap > 0) {
                     $c = $pdo->prepare('SELECT COUNT(*) FROM automation_runs WHERE automation_id=? AND created_at >= ?');
                     $c->execute([$id, gmdate('Y-m-d 00:00:00', $decisionTs)]);
@@ -194,15 +208,22 @@ function automation_dispatch_candidate_scoped(int $aid, array $al, ?int $session
 
                     // The verifier must outlive the CURRENT alert clear window. Policy storage failures are
                     // not allowed to degrade to defaults for an autonomous repair.
-                    $assignments = policy_load_assignments(true);
-                    if (!is_array($assignments)) return ['ok' => false, 'reason' => 'storage_unavailable'];
-                    $effective = policy_resolve(policy_scope_chain($agent), $assignments);
-                    $thresholds = is_array($effective['thresholds'] ?? null) ? $effective['thresholds'] : [];
-                    $alertRule = alert_lookup_rule($thresholds, (string)$al['metric_key'], (string)$al['instance']);
-                    if (!is_array($alertRule)
-                        || (function_exists('alert_human_resolve_only') && alert_human_resolve_only((string)$al['metric_key']))
-                        || (int)$policy['verification_timeout_min'] <= (int)$alertRule['clear_min']) {
-                        return ['ok' => false, 'reason' => 'safety_blocked'];
+                    if ($helperMetric !== null && $al['rule_key'] === 'baseline:'.$helperMetric) {
+                        require_once __DIR__.'/baseline_alerts.php';
+                        if (!westy_repair_baseline_watched($helperMetric)
+                            || (int)$policy['verification_timeout_min'] < MP_BASELINE_RECENT_WINDOW_MIN + 15)
+                            return ['ok'=>false,'reason'=>'safety_blocked'];
+                    } else {
+                        $assignments = policy_load_assignments(true);
+                        if (!is_array($assignments)) return ['ok' => false, 'reason' => 'storage_unavailable'];
+                        $effective = policy_resolve(policy_scope_chain($agent), $assignments);
+                        $thresholds = is_array($effective['thresholds'] ?? null) ? $effective['thresholds'] : [];
+                        $alertRule = alert_lookup_rule($thresholds, (string)$al['metric_key'], (string)$al['instance']);
+                        if (!is_array($alertRule)
+                            || (function_exists('alert_human_resolve_only') && alert_human_resolve_only((string)$al['metric_key']))
+                            || (int)$policy['verification_timeout_min'] <= (int)$alertRule['clear_min']) {
+                            return ['ok' => false, 'reason' => 'safety_blocked'];
+                        }
                     }
 
                     $hourly = self_healing_v2_tenant_hourly_decision(

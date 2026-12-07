@@ -47,7 +47,9 @@ foreach($corpus as $rule) s11_check(westy_automatic_rule_supported($rule)===$leg
     && westy_route_mode($rule)===($legacy($rule)?'standard':null),'legacy corpus: '.json_encode($rule));
 $new=['agent_update_stalled','win_patch_install_failed','eventlog_error_count:System','eventlog_error_count:'.str_repeat('A',64),'eventlog_error_count:App log.1-_'];
 foreach($new as $rule)s11_check(westy_automatic_rule_supported($rule)&&westy_route_diagnose_only($rule),'new route: '.$rule);
-foreach(['baseline:cpu','baseline:mem','script_signal'] as $rule)
+foreach(['baseline:cpu','baseline:mem'] as $rule)
+    s11_check(westy_automatic_rule_supported($rule) && westy_route_mode($rule)==='standard','baseline repair route: '.$rule);
+foreach(['script_signal'] as $rule)
     s11_check(westy_automatic_rule_supported($rule)&&westy_route_diagnose_only($rule),'diagnosis only: '.$rule);
 foreach(['baseline:disk','baseline:','script_signal:x','Script_Signal'] as $rule)
     s11_check(!westy_automatic_rule_supported($rule),'unsupported: '.$rule);
@@ -124,7 +126,7 @@ foreach(['cpu','agent_update_stalled','eventlog_error_count:System','win_patch_i
             $linked=(int)$s['id']!==4;
             $sourceMax=in_array((int)$s['id'],[1,5],true)?'auto':'auto_notify';
             foreach(westy_autonomy_classes() as $class){
-                $clamped=$linked && $rule!=='cpu' && $class!=='C0';
+                $clamped=$linked && !in_array($rule,['cpu','baseline:cpu','baseline:mem'],true) && $class!=='C0';
                 $eff=westy_autonomy_effective($p,$s+['rule_key'=>'forged'],$class);
                 $expected=westy_autonomy_min([$requested,$sourceMax,$clamped?'propose':'auto']);
                 s11_check($eff['level']===$expected && !isset($eff['limits']['unavailable'])
