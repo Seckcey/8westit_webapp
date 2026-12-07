@@ -660,9 +660,14 @@ if ($group === 'legacy') {
     $GLOBALS['CONFIG']['repair_execution']['auto_settle']=false;
     $GLOBALS['CONFIG']['westy_workflow']['enabled']=false;
     $GLOBALS['CONFIG']['westy_queue']['enabled']=false;
+    // Turning off workflows changes the assistant approval fingerprint. Its notice reads the admin email column.
+    $p->exec("ALTER TABLE users ADD email VARCHAR(190) NOT NULL DEFAULT ''");
     $workflowTick=static fn():string=>fence_cron_result(fence_cron_start($root,'westy_workflow'));
     check(str_contains($workflowTick(),' hold_lapsed=1 ') && !str_contains($workflowTick(),'hold_lapsed='),
         'the real cron reports a new lapse once with execution storage absent and settlement and case starts disabled');
+    check((int)intake_sql($p,"SELECT COUNT(*) FROM audit_log WHERE tenant_id=? AND agent_id=? AND user_id IS NULL
+        AND action='execution_hold_lapsed' AND detail LIKE ?",[1,1,'job=44008 expired=% hold_days=7'])->fetchColumn()===1,
+        'both cron ticks leave one lapse audit for the expired legacy job');
 }
 
 if ($group === 'rollouts' || $group === 'window_rollouts') {

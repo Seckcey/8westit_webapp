@@ -538,14 +538,14 @@ foreach (['permission','identity','policy','ticket','expiry'] as $change) {
 }
 
 queue_reset(); $GLOBALS['CONFIG']['repair_execution']['scope']='all'; $GLOBALS['CONFIG']['westy_repairs']['enabled']=true;
-repair_test_seed_unknown_job($p,11506,1,'Synthetic expired historical uncertainty',86400);
+repair_test_seed_unknown_job($p,11506,1,'Synthetic expired historical uncertainty',8*86400);
 $p->prepare("INSERT INTO repair_executions(tenant_id,agent_id,client_id,customer_id,job_id,owner_token,owner_kind,script_sha256,expires_at,delivered_at)
-    VALUES(1,1,1,?,11506,?,'operator',?,UTC_TIMESTAMP()-INTERVAL 1 DAY,UTC_TIMESTAMP()-INTERVAL 1 DAY)")
+    VALUES(1,1,1,?,11506,?,'operator',?,UTC_TIMESTAMP()-INTERVAL 8 DAY,UTC_TIMESTAMP()-INTERVAL 8 DAY)")
     ->execute([$customer,hash('sha256','synthetic-old-owner'),hash('sha256','Synthetic expired historical uncertainty')]);
 $recipeHistory=static fn():array=>[$p->query('SELECT * FROM jobs WHERE id=11506')->fetch(),$p->query('SELECT * FROM repair_executions WHERE job_id=11506')->fetch()];
 $recipeBefore=$recipeHistory();
-// The expired operator job is one day old. Use the one-day boundary to stage an approved recipe, then recheck it under seven days at claim.
-$GLOBALS['CONFIG']['repair_execution']['hold_days']=1;
+// The approval binds the whole execution policy. Stage the recipe after the operator hold lapses under the default policy.
+check(repair_execution_hold_days()===7 && repair_execution_hold_notice($p,1)===null,'the operator job is outside the default hold at approval');
 $q=westy_queue_start($p,1,[1],westy_workflow_uuid()); westy_queue_tick($p); $i=queue_item($q);
 $s=westy_diag_session_get($p,1,(int)$i['session_id']);
 check(westy_repair_step($p,$s),'existing automatic recipe controller yields to queue review');
@@ -560,16 +560,20 @@ $recipeAutomation=mp_lock_row($p,'automations',(int)$a['subject_id']);$recipeScr
 check(westy_repair_exact_approval($p,(int)$s['id'],$recipeAutomation,$recipeScript,$recipeJob),'consumed recipe approval authorizes its own job A');
 check(!westy_repair_exact_approval($p,(int)$s['id'],$recipeAutomation,$recipeScript,11506)
     &&!westy_repair_exact_approval($p,(int)$s['id'],$recipeAutomation,$recipeScript,null),'consumed recipe approval cannot authorize job B or a proposal without a job');
-unset($GLOBALS['CONFIG']['repair_execution']['hold_days']);
+// Model a later timeout of that same delivery. Only its expiry moves inside the window for this transaction.
+$p->prepare('UPDATE jobs j JOIN agents a ON a.id=j.agent_id AND a.tenant_id=? SET j.finished_at=UTC_TIMESTAMP()-INTERVAL 1 DAY
+    WHERE j.id=? AND j.agent_id=?')->execute([1,11506,1]);
+$inWindowBefore=$recipeHistory();
+check(westy_repair_exact_approval($p,(int)$s['id'],$recipeAutomation,$recipeScript,$recipeJob) && queue_held_banner($p,1,11506),
+    'the consumed card still authorizes its own job while the operator hold is visible');
 try { repair_execution_staff_session_idle($p,1,(int)$s['id'],$recipeJob); $claimReason=null; }
 catch (RepairExecutionStaffRefused $e) { $claimReason=$e->getMessage(); }
 check($claimReason===REPAIR_EXECUTION_HELD_TEXT && !repair_execution_claim($p,$recipeJob,1) && queue_held_banner($p,1,11506)
     && $p->query('SELECT refused_at FROM repair_executions WHERE job_id='.$recipeJob)->fetchColumn()!==null
-    && $recipeHistory()===$recipeBefore,'the in-window operator delivery blocks the approved recipe at its durable claim');
+    && $recipeHistory()===$inWindowBefore,'the in-window operator delivery blocks the approved recipe at its durable claim');
 $p->rollBack();
-$GLOBALS['CONFIG']['repair_execution']['hold_days']=1;
+check($recipeHistory()===$recipeBefore && repair_execution_hold_notice($p,1)===null,'rolling back restores the lapsed operator delivery');
 $p->beginTransaction();check(repair_execution_claim($p,$recipeJob,1),'the original approved recipe claims after the operator hold lapses');$p->commit();
-unset($GLOBALS['CONFIG']['repair_execution']['hold_days']);
 check(repair_execution_hold_days()===7,'subsequent alerts use the default seven-day hold');
 check($recipeHistory()===$recipeBefore,'approved repair admission, mint and claim preserve original UNKNOWN job and receipt bytes');
 require_once __DIR__.'/repair_policy_queue_fixture.php';
