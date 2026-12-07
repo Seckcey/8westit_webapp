@@ -51,7 +51,8 @@ try {
     $records=array_map(static fn($l)=>json_decode($l,true,16,JSON_THROW_ON_ERROR),$lines);
     ex_mysql_check($code===0 && !str_contains($err,'invalid_unknown_stage') && !str_contains($out,$stage['name'])
         && array_sum(array_column($records,'probes_unknown'))===1
-        && array_map('westy_eval_validate_line',$lines)===[null,null],'the full export includes the unknown-outcome probe without exposing its unlisted stage');
+        && (array_column($records,'unknown_stage','family')['svc_running']??null)==='unstaged'
+        && array_map('westy_eval_validate_line',$lines)===[null,null],'the service alert with an unrecognised saved review exports as unstaged');
     $ordinals=array_column($records,'tenant');
     ex_mysql_check($ordinals===[1,2] && count(array_unique(array_column($records,'case')))===2,'only contributing tenants receive ordinals and pseudonyms');
     $p->exec("UPDATE alerts SET resolved_at='2000-01-01 00:00:00',status='resolved' WHERE agent_id=8");
