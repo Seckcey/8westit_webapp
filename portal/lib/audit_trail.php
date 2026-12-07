@@ -279,6 +279,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'tool_action'           => 'Ran a tool',
     'tool_action_denied'    => 'Refused a tool',
     'tool_action_toggle'    => 'Turned a tool on or off',
+    'tool_action_toggle_failed' => 'Could not turn a quick action on or off',
     // updates
     'patch_scan'            => 'Checked for Windows updates',
     'patch_install'         => 'Installed Windows updates',
@@ -315,6 +316,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'alert_mute'            => 'Muted an alert',
     'alert_unmute'          => 'Unmuted an alert',
     'alert_ignore_ignore'   => 'Ignored an alert',
+    'alert_ignore_denied'   => 'Refused to ignore an alert for an entire client',
     'alert_ignore_restore'  => 'Stopped ignoring an alert',
     'alert_rule_save'       => 'Saved a monitoring rule',
     'alert_rule_delete'     => 'Deleted a monitoring rule',
