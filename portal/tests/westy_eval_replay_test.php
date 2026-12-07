@@ -129,7 +129,8 @@ foreach ([['world',['new_key'=>false]],['device',['command'=>'forbidden']],['wor
         throw new LogicException('Unrecognised input accepted');
     } catch (InvalidArgumentException) {}
 }
-$lossy = array_replace($r,['family'=>'svc_running','instance_class'=>'svc_other','recipe_key'=>null,'route'=>'none']);
+// The scrubbed record for "svc_running:A B" retains only svc_other, losing the unsupported space.
+$lossy = array_column($cases,'record','id')['0000000000abc024'];
 $lost = westy_eval_replay_case(['record'=>$lossy,'gold'=>['route'=>'none','action'=>'defer:unsupported_rule','ending'=>'deferred']]);
 replay_check(!$lost['exact'] && $lost['route_unreplayable'] && westy_eval_score([$lost])['exit_code']===0,'Lossy route counted as an exact mismatch');
 foreach ([['drive_h','disk_pct','disk_pct:H:',true],['other','other','eval_other',false],['log_other','eventlog_error_count','eventlog_error_count:EvalOther',false]] as [$instance,$family,$rule,$exact]) {
