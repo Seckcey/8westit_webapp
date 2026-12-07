@@ -555,7 +555,9 @@
       "when": {
         "recipe_key": [
           "maint_cpu_helper_restart",
-          "maint_memory_helper_restart"
+          "maint_memory_helper_restart",
+          "maint_cpu_helper_baseline",
+          "maint_memory_helper_baseline"
         ],
         "device_class": "server"
       },
@@ -576,6 +578,8 @@
         "recipe_key": [
           "maint_cpu_helper_restart",
           "maint_memory_helper_restart",
+          "maint_cpu_helper_baseline",
+          "maint_memory_helper_baseline",
           "fix_restart_overdue",
           "fix_component_cleanup_low_disk",
           "maint_clear_print_queue",
@@ -611,6 +615,8 @@
         "recipe_key": [
           "maint_cpu_helper_restart",
           "maint_memory_helper_restart",
+          "maint_cpu_helper_baseline",
+          "maint_memory_helper_baseline",
           "fix_restart_overdue",
           "fix_component_cleanup_low_disk",
           "maint_clear_print_queue",
@@ -646,6 +652,8 @@
         "recipe_key": [
           "maint_cpu_helper_restart",
           "maint_memory_helper_restart",
+          "maint_cpu_helper_baseline",
+          "maint_memory_helper_baseline",
           "sec_defender_update_sigs",
           "maint_clear_temp",
           "fix_restart_spooler",
@@ -679,6 +687,8 @@
         "recipe_key": [
           "maint_cpu_helper_restart",
           "maint_memory_helper_restart",
+          "maint_cpu_helper_baseline",
+          "maint_memory_helper_baseline",
           "sec_defender_update_sigs",
           "maint_clear_temp",
           "fix_restart_spooler",
@@ -741,6 +751,8 @@
         "recipe_key": [
           "maint_cpu_helper_restart",
           "maint_memory_helper_restart",
+          "maint_cpu_helper_baseline",
+          "maint_memory_helper_baseline",
           "maint_clear_temp",
           "fix_restart_spooler",
           "fix_restart_audiosrv",
@@ -831,7 +843,9 @@
       "when": {
         "recipe_key": [
           "maint_cpu_helper_restart",
-          "maint_memory_helper_restart"
+          "maint_memory_helper_restart",
+          "maint_cpu_helper_baseline",
+          "maint_memory_helper_baseline"
         ],
         "device.agent_version": "1.26.8",
         "device.job": "done_1",
@@ -966,6 +980,8 @@
         "recipe_key": [
           "maint_cpu_helper_restart",
           "maint_memory_helper_restart",
+          "maint_cpu_helper_baseline",
+          "maint_memory_helper_baseline",
           "fix_restart_overdue",
           "fix_component_cleanup_low_disk",
           "maint_clear_print_queue",
@@ -1021,6 +1037,8 @@
         "recipe_key": [
           "maint_cpu_helper_restart",
           "maint_memory_helper_restart",
+          "maint_cpu_helper_baseline",
+          "maint_memory_helper_baseline",
           "fix_restart_overdue",
           "fix_component_cleanup_low_disk",
           "maint_clear_print_queue",
@@ -1090,6 +1108,8 @@
         "recipe_key": [
           "maint_cpu_helper_restart",
           "maint_memory_helper_restart",
+          "maint_cpu_helper_baseline",
+          "maint_memory_helper_baseline",
           "fix_restart_overdue",
           "fix_component_cleanup_low_disk",
           "maint_clear_print_queue",
@@ -1130,6 +1150,8 @@
         "recipe_key": [
           "maint_cpu_helper_restart",
           "maint_memory_helper_restart",
+          "maint_cpu_helper_baseline",
+          "maint_memory_helper_baseline",
           "fix_restart_overdue",
           "fix_component_cleanup_low_disk",
           "maint_clear_print_queue",
@@ -1180,6 +1202,8 @@
         "recipe_key": [
           "maint_cpu_helper_restart",
           "maint_memory_helper_restart",
+          "maint_cpu_helper_baseline",
+          "maint_memory_helper_baseline",
           "fix_restart_overdue",
           "fix_component_cleanup_low_disk",
           "maint_clear_print_queue",
@@ -1230,6 +1254,8 @@
         "recipe_key": [
           "maint_cpu_helper_restart",
           "maint_memory_helper_restart",
+          "maint_cpu_helper_baseline",
+          "maint_memory_helper_baseline",
           "fix_restart_overdue",
           "fix_component_cleanup_low_disk",
           "maint_clear_print_queue",
@@ -1280,6 +1306,8 @@
         "recipe_key": [
           "maint_cpu_helper_restart",
           "maint_memory_helper_restart",
+          "maint_cpu_helper_baseline",
+          "maint_memory_helper_baseline",
           "fix_restart_overdue",
           "fix_component_cleanup_low_disk",
           "maint_clear_print_queue",
@@ -1330,6 +1358,8 @@
         "recipe_key": [
           "maint_cpu_helper_restart",
           "maint_memory_helper_restart",
+          "maint_cpu_helper_baseline",
+          "maint_memory_helper_baseline",
           "fix_restart_overdue",
           "fix_component_cleanup_low_disk",
           "maint_clear_print_queue",
