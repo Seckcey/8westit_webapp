@@ -45,6 +45,17 @@ customer_check(bd_customer_package($package) !== null, 'fresh complete package a
 $old=$package; $old['observed_at']=gmdate('c',time()-901);
 customer_check(bd_customer_package($old)===null,'stale package refused');
 $owner=bd_customer_agent_owner($pdo,11);
+$goodRead = ['ok' => true, 'binding' => $binding, 'data' => []];
+$conflict = ['ok' => false, 'error' => 'conflict'];
+$outage = ['ok' => false, 'error' => 'transport_error'];
+$otherCompany = array_replace($goodRead, ['binding' => array_replace($binding, ['company_ref' => 'cmp_' . str_repeat('b', 32)])]);
+customer_check(bd_customer_evidence_reason($owner, $conflict, $goodRead) === 'customer_company_not_linked', 'package conflict identifies the client connection');
+customer_check(bd_customer_evidence_reason($owner, $outage, $conflict) === 'customer_company_not_linked', 'endpoint conflict identifies the client connection even if packages were unavailable');
+customer_check(bd_customer_evidence_reason($owner, $outage, $goodRead) === 'customer_gateway_unavailable'
+    && bd_customer_evidence_reason($owner, $goodRead, $outage) === 'customer_gateway_unavailable', 'either unavailable read identifies the gateway');
+customer_check(bd_customer_evidence_reason($owner, $goodRead, $otherCompany) === 'customer_mapping_changed', 'successful reads from different companies require a fresh mapping review');
+customer_check(bd_customer_evidence_reason(null, $conflict, $outage) === 'customer_evidence_unavailable', 'missing ownership takes precedence over the reads');
+customer_check(bd_customer_evidence_reason($owner, $goodRead, $goodRead) === null, 'matching successful reads have no evidence refusal');
 $session=[]; $token=bd_customer_review($session,$owner,$binding,[$package]);
 $review=bd_customer_review_selection($session,$token,$owner,$binding,$package);
 customer_check($review!==null,'review freezes exact computer and package');
@@ -65,6 +76,13 @@ $changed=$package; $changed['facts_hash']=str_repeat('b',64);
 customer_check(bd_customer_review_selection($session,$token,$owner,$binding,$changed)===null,'changed package requires fresh review');
 customer_check(bd_customer_review_selection($session,$token,bd_customer_agent_owner($pdo,12),$binding,$package)===null,'review cannot move to another client computer');
 customer_check(bd_customer_review_selection($session,$token,$owner,$binding,$package,time()+901)===null,'expired review refused');
+$expires = $review['expires'];
+customer_check(bd_customer_review_refusal($session, $token, $expires + 1) === 'review_expired', 'expired review has its own refusal code');
+customer_check(bd_customer_review_refusal([], $token, $expires) === 'review_expired'
+    && bd_customer_review_refusal($session, null, $expires) === 'review_expired'
+    && bd_customer_review_refusal($session, [], $expires) === 'review_expired', 'unknown, missing or malformed token identifies an unavailable review');
+customer_check(bd_customer_review_selection($session, $token, $owner, $binding, $changed, $expires) === null
+    && bd_customer_review_refusal($session, $token, $expires) === 'review_changed', 'a changed package on a still-live review is distinguishable from expiry');
 $customer=['binding'=>$binding,'client_id'=>21];
 $created=bd_deploy_create($pdo,11,$package,7,$review['idempotency_key'],$review['correlation_id'],$customer);
 $deployment=bd_deploy_by_id($pdo,$created['deployment_id']);
@@ -120,6 +138,16 @@ $detail=['endpoint_ref'=>'ep_'.str_repeat('a',32),'name'=>'TEST-PC','fqdn'=>'tes
     'security_agent'=>['product_version'=>'8.test'],'modules'=>$modules,'license_state'=>'unknown'];
 $config=['enabled'=>true,'base_url'=>'https://gateway.example.invalid','key_id'=>'reader','hmac_secret'=>str_repeat('r',32),'tenant_slugs'=>['tenant-a'],
     'customer_companies_enabled'=>true,'customer_tenant_slugs'=>['tenant-a'],'deploy_enabled'=>true,'deploy_key_id'=>'deployer','deploy_hmac_secret'=>str_repeat('d',32)];
+// No stored owner and no advertised install capability, so neither customer nor legacy mode reads a provider.
+$panelAgent = ['id' => 99, 'client_id' => 21, 'os_name' => 'Windows 11', 'capabilities_json' => '[]'];
+$mayReviewClient = static fn(string $role, array $raw): ?bool =>
+    bd_deploy_page_context($pdo, $panelAgent, ['id' => 7, 'role' => $role], $raw)['may_review_client'] ?? null;
+customer_check($mayReviewClient('admin', $config) === true && $mayReviewClient('tech', $config) === true,
+    'both roles admitted to Protection can review a client in their tenant');
+customer_check($mayReviewClient('viewer', $config) === false, 'a viewer has no client review link');
+customer_check($mayReviewClient('admin', array_replace($config, ['customer_companies_enabled' => false])) === false
+    && $mayReviewClient('tech', array_replace($config, ['tenant_slugs' => ['tenant-a', 'tenant-b'], 'customer_tenant_slugs' => ['tenant-b']])) === false,
+    'a disabled customer path or a path belonging only to another tenant offers no review link');
 $wireDetail=$detail+['tenant_id'=>'tenant-a','provider'=>'bitdefender','machine_type'=>'computer','product_outdated'=>false,'online_state'=>'online','malware'=>['detected_last_24h'=>'no','infected'=>'no']];
 $wireDetail['security_agent']['signatures_outdated']='no';
 $catalogue=['binding'=>$binding,'source_mode'=>'live','observed_at'=>gmdate('c'),'items'=>[$wireDetail]];

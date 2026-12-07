@@ -49,7 +49,8 @@ $configDir = $fixture . DIRECTORY_SEPARATOR . 'portal' . DIRECTORY_SEPARATOR . '
 if (!mkdir($libDir, 0700, true) || !mkdir($configDir, 0700, true)) {
     fwrite(STDERR, "Could not create fixture.\n"); exit(2);
 }
-foreach (['bootstrap.php', 'tenancy.php', 'managed_customer.php', 'suite_managed_provider.php', 'managed_customer_identity_v2.php'] as $file) {
+foreach (['bootstrap.php', 'tenancy.php', 'managed_customer.php', 'suite_managed_provider.php',
+    'managed_customer_identity_v2.php', 'managed_customer_identity.php', 'customer_signup.php'] as $file) {
     if (!copy($repoRoot . DIRECTORY_SEPARATOR . 'portal' . DIRECTORY_SEPARATOR . 'lib'
         . DIRECTORY_SEPARATOR . $file, $libDir . DIRECTORY_SEPARATOR . $file)) {
         fwrite(STDERR, "Could not copy fixture library.\n"); exit(2);
@@ -788,6 +789,131 @@ check($skippedRefused && $malformedLineageRefused && $inactiveFirstRefused
     && array_column($lineageSentPayloads, 'status') === ['active', 'active', 'inactive']
     && (int)$pdo->query('SELECT SUM(attempts) FROM managed_customer_outbox')->fetchColumn() === 0,
     'tenant-wide dispatch rejects unproven history but permits ordered reactivation and later lifecycle rows');
+
+// A former UUID canary can finish an actual deletion using its own delivered history.
+$pdo->exec('DELETE FROM managed_customer_outbox');
+$CONFIG['managed_customer_dispatch']['tenant_wide_slugs'] = [];
+$canaryId = mp_active_tenant_write($pdo, 1, fn(PDO $tx): int => mp_managed_customer_create_client($tx, 1, 'Former Canary'));
+$canaryCustomer = $pdo->query("SELECT suite_customer_id FROM clients WHERE id=$canaryId")->fetchColumn();
+$CONFIG['managed_customer_dispatch']['customer_ids'] = [$canaryCustomer];
+$sentPayloads = [];
+$oneSent = ['due'=>1, 'sent'=>1, 'failed'=>0, 'dead'=>0];
+$noneSent = ['due'=>0, 'sent'=>0, 'failed'=>0, 'dead'=>0];
+$canaryBirth = mp_managed_customer_dispatch_due($pdo, 10, $success);
+$CONFIG['managed_customer_dispatch']['customer_ids'] = [];
+mp_active_tenant_write($pdo, 1, fn(PDO $tx): array => mp_managed_customer_delete_client($tx, 1, $canaryId));
+check($canaryBirth === $oneSent && mp_managed_customer_dispatch_due($pdo, 10, $success) === $oneSent
+    && array_column($sentPayloads, 'source_version') === [1, 2]
+    && array_column($sentPayloads, 'status') === ['active', 'inactive']
+    && array_column($sentPayloads, 'customer_id') === [$canaryCustomer, $canaryCustomer]
+    && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_outbox WHERE delivered_at IS NOT NULL')->fetchColumn() === 2,
+    'a delivered UUID canary routes its later deletion after the customer allowlist is emptied');
+
+$frozenRow = static function (string $customer, int $version, string $status, bool $delivered = false, int $tenant = 1)
+    use ($insertFrozen, $pdo): int {
+    $event = mp_managed_customer_payload($tenant === 1 ? '8west' : 'other', $customer, $version,
+        'Prior Delivery', $status, mp_managed_customer_uuidv4());
+    $insertFrozen->execute([$tenant, $customer, $event['event_id'], $version, $status,
+        json_encode($event, JSON_THROW_ON_ERROR), '2000-01-01 00:00:00', $delivered ? '2000-01-01 00:00:00' : null]);
+    return (int)$pdo->lastInsertId();
+};
+$pdo->exec('DELETE FROM managed_customer_outbox');
+$never = mp_managed_customer_uuidv4();
+$neverV1 = $frozenRow($never, 1, 'active');
+$neverV2 = $frozenRow($never, 2, 'inactive');
+$rename = mp_managed_customer_uuidv4();
+$frozenRow($rename, 1, 'active', true);
+$frozenRow($rename, 2, 'active');
+$frozenRow($rename, 3, 'inactive');
+$foreign = mp_managed_customer_uuidv4();
+$frozenRow($foreign, 1, 'active', true, 2);
+$foreignInactive = $frozenRow($foreign, 2, 'inactive');
+$sentPayloads = [];
+check(mp_managed_customer_dispatch_due($pdo, 10, $success) === $noneSent && $sentPayloads === []
+    && (int)$pdo->query('SELECT SUM(attempts) FROM managed_customer_outbox')->fetchColumn() === 0,
+    'pending birth, pending rename and a receipt from a different tenant cannot route an inactive successor');
+
+$badHistory = mp_managed_customer_uuidv4();
+$both = $frozenRow($badHistory, 1, 'active', true);
+$pdo->exec("UPDATE managed_customer_outbox SET dead_lettered_at=CURRENT_TIMESTAMP WHERE id=$both");
+$badInactive = $frozenRow($badHistory, 2, 'inactive');
+$gap = mp_managed_customer_uuidv4();
+$frozenRow($gap, 2, 'active', true);
+$gapInactive = $frozenRow($gap, 3, 'inactive');
+$priorProof = static fn(int $id): bool => mp_active_tenant_write($pdo, 1, static fn(PDO $tx): bool =>
+    mp_managed_customer_prior_delivery_locked($tx, 1,
+        $tx->query("SELECT * FROM managed_customer_outbox WHERE id=$id")->fetch()));
+check(!$priorProof($badInactive) && !$priorProof($gapInactive)
+    && mp_managed_customer_dispatch_due($pdo, 10, $success) === $noneSent && $sentPayloads === [],
+    'a delivered and dead-lettered predecessor or a version gap stays unrouted without aborting the drain');
+
+$valid = mp_managed_customer_uuidv4();
+$frozenRow($valid, 1, 'active', true);
+$validInactive = $frozenRow($valid, 2, 'inactive');
+$CONFIG['managed_customer_dispatch']['enabled'] = false;
+check(mp_managed_customer_dispatch_due($pdo, 10, $success) === $noneSent && $sentPayloads === [],
+    'prior delivery honors the disabled master');
+$CONFIG['managed_customer_dispatch']['enabled'] = true;
+$CONFIG['managed_customer_dispatch']['tenant_slugs'] = ['8west', '8west'];
+check(throws(fn() => mp_managed_customer_dispatch_due($pdo, 10, $success), TenantLifecycleInvalid::class),
+    'prior delivery still refuses malformed allowlists');
+$CONFIG['managed_customer_dispatch']['tenant_slugs'] = [];
+$pdo->exec('CREATE TABLE business_customer_signups (tenant_id INTEGER, suite_customer_id TEXT)');
+$withoutTenant = mp_managed_customer_dispatch_due($pdo, 10, $success);
+$CONFIG['customer_signup']['enabled'] = true;
+check($withoutTenant === $noneSent && mp_managed_customer_dispatch_due($pdo, 10, $success) === $noneSent
+    && $sentPayloads === [] && (int)$pdo->query('SELECT SUM(attempts) FROM managed_customer_outbox')->fetchColumn() === 0,
+    'even with house signup enabled a prior receipt cannot admit a provider outside the primary allowlist');
+$CONFIG['customer_signup']['enabled'] = false;
+$CONFIG['managed_customer_dispatch']['tenant_slugs'] = ['8west'];
+
+$noHolds = ['stranded'=>0, 'never_delivered'=>0, 'dead'=>0];
+check(MP_MANAGED_CUSTOMER_HELD_GRACE_SECONDS === 900 && mp_managed_customer_held_summary($pdo) === $noHolds,
+    'fresh inactive events stay inside the fifteen-minute held-report grace period');
+$pdo->exec("UPDATE managed_customer_outbox SET created_at='2000-01-01 00:00:00' WHERE id=$neverV2");
+check(mp_managed_customer_held_summary($pdo) === ['stranded'=>0, 'never_delivered'=>1, 'dead'=>0],
+    'a past-grace deletion behind a never-delivered birth is informational');
+$pdo->exec("UPDATE managed_customer_outbox SET dead_lettered_at=CURRENT_TIMESTAMP WHERE id=$neverV1");
+check(mp_managed_customer_held_summary($pdo) === ['stranded'=>0, 'never_delivered'=>1, 'dead'=>1],
+    'an undelivered dead-lettered birth is counted once and still blocks its deletion');
+$pdo->exec("UPDATE managed_customer_outbox SET created_at='2000-01-01 00:00:00', dead_lettered_at=CURRENT_TIMESTAMP
+    WHERE id=$validInactive");
+$otherHeld = $frozenRow(mp_managed_customer_uuidv4(), 1, 'inactive', false, 2);
+$pdo->exec("UPDATE managed_customer_outbox SET created_at='2000-01-01 00:00:00', dead_lettered_at=CURRENT_TIMESTAMP
+    WHERE id=$otherHeld");
+$heldSnapshot = $pdo->query('SELECT * FROM managed_customer_outbox ORDER BY id')->fetchAll();
+check(mp_managed_customer_held_summary($pdo) === ['stranded'=>1, 'never_delivered'=>1, 'dead'=>2]
+    && $pdo->query('SELECT * FROM managed_customer_outbox ORDER BY id')->fetchAll() === $heldSnapshot,
+    'held counts include dead births and delivered histories with dead deletions, exclude other tenants and write nothing');
+$CONFIG['managed_customer_dispatch']['tenant_slugs'] = [];
+check(mp_managed_customer_held_summary($pdo) === $noHolds, 'held reporting respects the dispatch tenant gate');
+$CONFIG['customer_signup']['enabled'] = true;
+check(mp_managed_customer_held_summary($pdo) === ['stranded'=>1, 'never_delivered'=>1, 'dead'=>2],
+    'the house signup gate also enables tenant-scoped held counts');
+$CONFIG['customer_signup']['enabled'] = false;
+$CONFIG['managed_customer_dispatch']['tenant_slugs'] = ['8west'];
+$CONFIG['managed_customer_dispatch']['enabled'] = false;
+check(mp_managed_customer_held_summary($pdo) === $noHolds, 'disabled dispatch reports zero held rows');
+$CONFIG['managed_customer_dispatch']['enabled'] = true;
+
+$pdo->exec("UPDATE managed_customer_outbox SET created_at='2000-01-01 00:00:00' WHERE id=$foreignInactive");
+check(mp_managed_customer_held_summary($pdo) === ['stranded'=>1, 'never_delivered'=>2, 'dead'=>2],
+    'a receipt for the same UUID in a different tenant cannot turn a never-delivered deletion into a stranded one');
+
+// Frozen-field corruption on one fallback route must not interrupt another customer's deletion.
+$pdo->exec('DELETE FROM managed_customer_outbox');
+$corruptCustomer = mp_managed_customer_uuidv4();
+$corruptBirth = $frozenRow($corruptCustomer, 1, 'active', true);
+$frozenRow($corruptCustomer, 2, 'inactive');
+$pdo->exec("UPDATE managed_customer_outbox SET payload_json='{}' WHERE id=$corruptBirth");
+$healthyCustomer = mp_managed_customer_uuidv4();
+$frozenRow($healthyCustomer, 1, 'active', true);
+$healthyInactive = $frozenRow($healthyCustomer, 2, 'inactive');
+$sentPayloads = [];
+check($priorProof($healthyInactive) && mp_managed_customer_dispatch_due($pdo, 10, $success) === $oneSent
+    && array_column($sentPayloads, 'customer_id') === [$healthyCustomer]
+    && (int)$pdo->query('SELECT SUM(attempts) FROM managed_customer_outbox')->fetchColumn() === 0,
+    'a malformed frozen predecessor holds its own customer while another proven deletion drains');
 
 // Same-UUID restore: a removed customer's retained history gains exactly one ACTIVE version.
 $pdo->exec('DELETE FROM managed_customer_outbox');

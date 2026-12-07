@@ -1,0 +1,121 @@
+{
+  "maint_cpu_helper_restart": {
+    "class": "C1",
+    "workstation_only": true,
+    "max_level": "auto",
+    "review": "137e1615 portal/lib/script_catalog.php / mp_builtin_script_catalog, maint_cpu_helper_restart enters its action branch only for ProductType 1",
+    "unattended_at_notify": false
+  },
+  "maint_memory_helper_restart": {
+    "class": "C1",
+    "workstation_only": true,
+    "max_level": "auto",
+    "review": "137e1615 portal/lib/script_catalog.php / mp_builtin_script_catalog, maint_memory_helper_restart enters its action branch only for ProductType 1",
+    "unattended_at_notify": false
+  },
+  "fix_restart_overdue": {
+    "class": "C2",
+    "workstation_only": false,
+    "max_level": "auto",
+    "review": "137e1615 portal/lib/script_catalog.php / mp_builtin_script_catalog, fix_restart_overdue body",
+    "unattended_at_notify": false
+  },
+  "fix_component_cleanup_low_disk": {
+    "class": "C2",
+    "workstation_only": false,
+    "max_level": "auto",
+    "review": "137e1615 portal/lib/script_catalog.php / mp_builtin_script_catalog, fix_component_cleanup_low_disk body",
+    "unattended_at_notify": false
+  },
+  "maint_clear_print_queue": {
+    "class": "C2",
+    "workstation_only": false,
+    "max_level": "auto",
+    "review": "137e1615 portal/lib/script_catalog.php / mp_builtin_script_catalog, maint_clear_print_queue body",
+    "unattended_at_notify": false
+  },
+  "sec_defender_update_sigs": {
+    "class": "C1",
+    "workstation_only": false,
+    "max_level": "auto",
+    "review": "137e1615 portal/lib/script_catalog.php / mp_builtin_script_catalog, sec_defender_update_sigs body",
+    "unattended_at_notify": true
+  },
+  "maint_clear_temp": {
+    "class": "C1",
+    "workstation_only": false,
+    "max_level": "auto",
+    "review": "137e1615 portal/lib/script_catalog.php / mp_builtin_script_catalog, maint_clear_temp body",
+    "unattended_at_notify": false
+  },
+  "fix_restart_spooler": {
+    "class": "C1",
+    "workstation_only": false,
+    "max_level": "auto",
+    "review": "137e1615 portal/lib/script_catalog.php / mp_builtin_script_catalog, fix_restart_spooler body",
+    "unattended_at_notify": false
+  },
+  "fix_restart_audiosrv": {
+    "class": "C1",
+    "workstation_only": false,
+    "max_level": "auto",
+    "review": "137e1615 portal/lib/script_catalog.php / mp_catalog_service_restart_body, Automatic startup check",
+    "unattended_at_notify": false
+  },
+  "fix_restart_wsearch": {
+    "class": "C1",
+    "workstation_only": false,
+    "max_level": "auto",
+    "review": "137e1615 portal/lib/script_catalog.php / mp_catalog_service_restart_body, Automatic startup check",
+    "unattended_at_notify": false
+  },
+  "fix_update_service_wuauserv": {
+    "class": "C1",
+    "workstation_only": true,
+    "max_level": "auto",
+    "review": "137e1615 portal/lib/script_catalog.php / mp_catalog_update_service_body, workstation and policy checks precede startup changes",
+    "unattended_at_notify": false
+  },
+  "fix_update_service_bits": {
+    "class": "C1",
+    "workstation_only": true,
+    "max_level": "auto",
+    "review": "137e1615 portal/lib/script_catalog.php / mp_catalog_update_service_body, workstation and policy checks precede startup changes",
+    "unattended_at_notify": false
+  },
+  "maint_recycle_cleanup_d": {
+    "class": "C1",
+    "workstation_only": true,
+    "max_level": "auto",
+    "review": "137e1615 portal/lib/script_catalog.php / mp_catalog_data_drive_cleanup_body, ProductType and the exit before deletion",
+    "unattended_at_notify": false
+  },
+  "maint_recycle_cleanup_e": {
+    "class": "C1",
+    "workstation_only": true,
+    "max_level": "auto",
+    "review": "137e1615 portal/lib/script_catalog.php / mp_catalog_data_drive_cleanup_body, ProductType and the exit before deletion",
+    "unattended_at_notify": false
+  },
+  "maint_recycle_cleanup_f": {
+    "class": "C1",
+    "workstation_only": true,
+    "max_level": "auto",
+    "review": "137e1615 portal/lib/script_catalog.php / mp_catalog_data_drive_cleanup_body, ProductType and the exit before deletion",
+    "unattended_at_notify": false
+  },
+  "maint_recycle_cleanup_g": {
+    "class": "C1",
+    "workstation_only": true,
+    "max_level": "auto",
+    "review": "137e1615 portal/lib/script_catalog.php / mp_catalog_data_drive_cleanup_body, ProductType and the exit before deletion",
+    "unattended_at_notify": false
+  },
+  "maint_recycle_cleanup_h": {
+    "class": "C1",
+    "workstation_only": true,
+    "max_level": "auto",
+    "review": "137e1615 portal/lib/script_catalog.php / mp_catalog_data_drive_cleanup_body, ProductType and the exit before deletion",
+    "unattended_at_notify": false
+  }
+}

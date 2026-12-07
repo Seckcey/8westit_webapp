@@ -205,6 +205,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'security_action_denied' => 'Refused a security action',
     'customer_auto_access_used' => 'Used automatic staff access to a client',
     'customer_staff_pairing_scope' => 'Connected Westy for a client as staff',
+    'managed_customer_requeue_dead_letter' => 'Queued a failed client directory update for another delivery attempt',
     'tenants_page_denied'   => 'Refused access to Platform operations',
     'sso_mfa_report'        => 'Recorded a sign-in without two-step verification (report only)',
     // adding computers
@@ -491,6 +492,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'onboarding_tutorial_state' => 'Saved their place in the setup tour',
     // security software
     'bitdefender_deploy_request' => 'Asked to install Bitdefender',
+    'bitdefender_deploy_refused' => 'Was refused a Bitdefender install',
     'bitdefender_match_confirm'  => 'Confirmed a Bitdefender match',
     'bitdefender_company_create' => 'Asked Bitdefender to create a company for a client',
     'bitdefender_package_create' => 'Asked Bitdefender to create an install package for a client',

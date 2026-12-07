@@ -8,6 +8,7 @@ try {
     if ($e->getMessage() !== 'configuration unavailable') throw $e;
 }
 require_once __DIR__ . '/../lib/bitdefender_deploy_panel.php';
+require_once __DIR__ . '/../lib/bitdefender_customer_install_view.php';
 
 function panel_check(bool $ok, string $name): void
 {
@@ -47,14 +48,15 @@ $csrf = 'token<&"';
 $packageName = 'Desk <img src=x> & "AV"';
 $context = [
     'deployment' => null, 'history' => [], 'customer' => null, 'catalogue_error' => null,
-    'eligibility' => ['ok' => true, 'reason' => ''], 'may_request' => true,
+    'eligibility' => ['ok' => true, 'reason' => ''], 'may_request' => true, 'may_review_client' => true,
     'match_choices' => [], 'may_confirm_match' => false,
     'packages' => [
         ['package_ref' => 'pkg_first', 'name' => $packageName, 'warnings' => ['removes_competing_software']],
         ['package_ref' => 'pkg_second', 'name' => 'Server AV', 'warnings' => ['edr_sensor_not_included']],
     ],
 ];
-$render = static fn(array $overrides): string => bd_deploy_render_panel(array_replace($context, $overrides), $csrf, $agent);
+$render = static fn(array $overrides, ?int $clientId = 23): string =>
+    bd_deploy_render_panel(array_replace($context, $overrides), $csrf, array_replace($agent, ['client_id' => $clientId]));
 $noControls = static fn(string $html): bool => !str_contains($html, '<form')
     && !str_contains($html, 'pkg_first') && !str_contains($html, 'Server AV');
 $formTarget = 'action="agent.php?id=17"';
@@ -63,10 +65,47 @@ $token = 'name="csrf" value="token&lt;&amp;&quot;"';
 $html = bd_deploy_render_panel(null, $csrf, $agent);
 panel_check(str_contains($html, 'Deployment is not available for this computer')
     && str_contains($html, 'href="bitdefender.php"') && $noControls($html), 'closed gate explains where to review the connection');
-foreach (['already_protected', 'customer_evidence_unavailable'] as $reason) {
+foreach (['already_protected', 'customer_evidence_unavailable', 'customer_company_not_linked', 'customer_gateway_unavailable', 'no_package_available'] as $reason) {
     $html = $render(['eligibility' => ['ok' => false, 'reason' => $reason]]);
     panel_check(str_contains($html, bd_deploy_reason_text($reason)) && $noControls($html), "$reason shows its reason without packages or a form");
 }
+$renderInstallation = static function (array $overrides, ?int $clientId = 23) use ($agent, $context): string {
+    ob_start();
+    try {
+        bd_customer_install_render(['clientId' => $clientId, 'client' => ['name' => 'Example client'],
+            'installationAgent' => array_replace($agent, ['client_id' => $clientId, 'hostname' => 'TEST-PC', 'display_name' => '', 'os_name' => 'Windows']),
+            'installationContext' => array_replace($context, ['provider_endpoint' => null], $overrides)]);
+        return (string)ob_get_contents();
+    } finally {
+        ob_end_clean();
+    }
+};
+foreach ([
+    'customer_company_not_linked' => ['This client is not linked to a Bitdefender company, or the link needs review. An admin links it in Protection.',
+        'href="bitdefender.php?tab=computers&amp;client_id=23#client-connection"'],
+    'no_package_available' => ['Bitdefender has no installation package for this client yet. Create one in GravityZone or in Protection, then refresh.',
+        'href="bitdefender.php?tab=products&amp;client_id=23"'],
+    'customer_gateway_unavailable' => ['Milepost could not reach Bitdefender for this client right now. Try again shortly.', null],
+] as $reason => [$text, $link]) {
+    $blocked = ['eligibility' => ['ok' => false, 'reason' => $reason], 'may_request' => false, 'packages' => []];
+    foreach ([$render($blocked), $renderInstallation($blocked)] as $html) {
+        panel_check(str_contains($html, $text) && !str_contains($html, 'An admin or technician must') && $noControls($html),
+            "$reason explains the refusal on the computer and in Protection");
+        if ($link !== null) panel_check(str_contains($html, $link), "$reason links to the selected client's fix");
+    }
+    if ($link !== null) {
+        $noAccess = $blocked + ['may_review_client' => false];
+        foreach ([$render($noAccess), $renderInstallation($noAccess), $render($blocked, null), $renderInstallation($blocked, null)] as $html) {
+            panel_check(str_contains($html, $text) && !str_contains($html, 'href="bitdefender.php?tab='),
+                "$reason gives the explanation alone when the client destination is unavailable");
+        }
+    }
+}
+foreach (['capability_missing', 'agent_version_unsupported'] as $reason) {
+    panel_check(str_contains(bd_deploy_reason_text($reason), 'needs agent 1.25.2 or newer'), "$reason names the supported agent version");
+}
+panel_check(str_contains($renderInstallation(['may_request' => false]), 'An admin or technician must review an available package'),
+    'Protection still explains the role needed for an otherwise available installation');
 $html = $render(['catalogue_error' => 'unavailable']);
 panel_check(str_contains($html, 'could not read the installation packages') && $noControls($html), 'catalogue failure explains the problem');
 $html = $render(['may_request' => false]);
