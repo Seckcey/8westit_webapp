@@ -12,10 +12,11 @@ require_once $root . '/lib/jobs.php';
 // Fresh HTTP requests require tenant 1 to have the house slug in pool mode.
 $p->exec("UPDATE tenants SET slug='8west' WHERE id=1");
 mp_test_execute_sql_file($p, mp_test_migration('2026-07-02_phase3_patch_rollout.sql'));
+mp_test_execute_sql_file($p, mp_test_migration('2026-07-02_phase3_winget_rollout.sql'));
 $p->exec('ALTER TABLE patch_rollouts ADD tenant_id INT UNSIGNED NOT NULL DEFAULT 1');
 $p->exec('ALTER TABLE agents ADD auth_token_hash CHAR(64) NULL');
 $p->prepare('UPDATE agents SET capabilities_json=?, auth_token_hash=? WHERE id=1')
-    ->execute([json_encode(['powershell_jobs','action_patch_reboot']), hash('sha256', 'patch-fixture')]);
+    ->execute([json_encode(['powershell_jobs','action_patch_reboot','action_patch_install','action_winget_install']), hash('sha256', 'patch-fixture')]);
 $p->exec("INSERT INTO patch_rollouts(id,tenant_id,name,ring_order,status) VALUES(1,1,'fixture','[\"broad\"]','running')");
 $p->exec("INSERT INTO patch_rollout_targets(id,rollout_id,agent_id,state) VALUES(1,1,1,'installed')");
 
@@ -61,8 +62,9 @@ $claim = static function (string $route = 'poll', int $job = 0) use ($request): 
     check($status === 200 && ($reply['ok'] ?? null) === true && array_key_exists('job', $reply), 'claim returns a job decision');
     return $reply['job'];
 };
-$p->exec('CREATE TABLE agent_patch_status(agent_id INT UNSIGNED PRIMARY KEY,reboot_pending TINYINT NOT NULL)');
-$p->exec('INSERT INTO agent_patch_status VALUES(1,1)');
+$p->exec('CREATE TABLE agent_patch_status(agent_id INT UNSIGNED PRIMARY KEY,reboot_pending TINYINT NOT NULL,last_scan_at DATETIME NOT NULL)');
+$p->exec('INSERT INTO agent_patch_status VALUES(1,1,UTC_TIMESTAMP() - INTERVAL 10 MINUTE)');
+$p->exec('CREATE TABLE agent_metrics_latest (agent_id INT UNSIGNED PRIMARY KEY,uptime_secs BIGINT UNSIGNED,sampled_at DATETIME) ENGINE=InnoDB');
 $viewWaits = static function (int $at) use ($p): int {
     $ro = $p->query('SELECT * FROM patch_rollouts WHERE id=1')->fetch();
     $windows = $p->query('SELECT * FROM maintenance_windows WHERE tenant_id=1 AND is_enabled=1')->fetchAll();
@@ -87,6 +89,13 @@ $waiting = static function (string $message) use ($target): void {
     check($t['state'] === 'installed' && $t['last_error'] === '' && $t['reboot_job_id'] === null, $message);
 };
 if (defined('MW_PURPOSE_TEST_FIXTURE')) return;
+$wuJob = mp_job_insert($p, 1, null, 'patch_install', 'KB5000001');
+$appJob = mp_job_insert($p, 1, null, 'winget_install', 'Example.App');
+$finishInstall = $p->prepare("UPDATE jobs SET status='done', picked_at=FROM_UNIXTIME(?), finished_at=FROM_UNIXTIME(?) WHERE id=?");
+$finishInstall->execute([$now - 5700, $now - 5400, $wuJob]);
+$finishInstall->execute([$now - 3900, $now - 3600, $appJob]);
+$p->prepare("UPDATE patch_rollout_targets SET kb_list='KB5000001', install_job_id=?, app_list='Example.App', winget_job_id=? WHERE id=1")
+    ->execute([$wuJob, $appJob]);
 $mint($now);
 $waiting('force without windows waits without a target error');
 check($count() === 0, 'no restart was queued');
@@ -135,9 +144,24 @@ $new = (int)$target()['reboot_job_id'];
 $delivered = $claim();
 check($new > $old && $count() === 2 && $delivered['id'] === $new && $delivered['job_type'] === 'restart',
     'a later window mints a new job and the real poll delivers it');
+check((int)$p->query('SELECT COUNT(*) FROM agent_metrics_latest')->fetchColumn() === 0 && (int)$target()['reboot_job_id'] === $new,
+    'claim_no_metrics_delivers_as_today: the delivered restart stays linked');
 check($claim() === null && $claim('rt', $new) === null, 'a running poll restart is never handed out again');
 
 $p->exec("UPDATE jobs SET delivered_via='realtime',picked_at=UTC_TIMESTAMP() WHERE id=" . $new);
+$p->prepare('UPDATE agent_patch_status SET last_scan_at=FROM_UNIXTIME(?) WHERE agent_id=1')->execute([$now - 5000]);
+$sample = $p->prepare('INSERT INTO agent_metrics_latest VALUES(1,?,FROM_UNIXTIME(?))
+    ON DUPLICATE KEY UPDATE uptime_secs=VALUES(uptime_secs), sampled_at=VALUES(sampled_at)');
+$sample->execute([4500, $now]);
+check(($claim('rt', $new)['id'] ?? null) === $new, 'claim_no_fresh_boot_delivers_as_today: boot before the later install completion allows delivery');
+$sample->execute([120, $now]);
+$p->prepare('UPDATE agent_patch_status SET last_scan_at=FROM_UNIXTIME(?) WHERE agent_id=1')->execute([$now - 60]);
+check(($claim('rt', $new)['id'] ?? null) === $new, 'a new scan that still reports pending after the boot allows delivery');
+$p->exec('DELETE FROM agent_metrics_latest WHERE agent_id=1');
+$p->prepare('UPDATE agent_patch_status s JOIN jobs j ON j.id=? AND j.agent_id=s.agent_id
+    SET s.reboot_pending=0, s.last_scan_at=j.created_at WHERE s.agent_id=1')->execute([$new]);
+check(($claim('rt', $new)['id'] ?? null) === $new, 'a cleared scan at job creation is too early to cancel the job');
+$p->exec('UPDATE agent_patch_status SET reboot_pending=1, last_scan_at=UTC_TIMESTAMP() - INTERVAL 10 MINUTE WHERE agent_id=1');
 $p->exec('UPDATE maintenance_windows SET is_enabled=0');
 check($claim('rt', $new) === null, 'a running realtime restart cannot bypass the window');
 $waiting('by-ID refusal releases the same target');
@@ -175,10 +199,57 @@ check($code === 200 && $created['ok'] && $p->query('SELECT window_id FROM patch_
 
 $selectWindow->execute([8]);
 $p->prepare('UPDATE maintenance_windows SET is_enabled=1, ends_at=? WHERE id=8')->execute([gmdate('Y-m-d H:i:s', $now+1800)]);
+
+$beforeBoot = $p->prepare('UPDATE jobs SET created_at=UTC_TIMESTAMP() - INTERVAL 5 MINUTE WHERE id=?');
+$pending = $p->prepare('UPDATE agent_patch_status SET reboot_pending=1, last_scan_at=FROM_UNIXTIME(?) WHERE agent_id=1');
+foreach (['boot after job', 'job during reboot', 'later scan cleared'] as $evidence) {
+    foreach (['poll', 'rt'] as $route) {
+        $pending->execute([$now - 600]);
+        $p->exec('DELETE FROM agent_metrics_latest WHERE agent_id=1');
+        if ($evidence === 'job during reboot') $sample->execute([86400, $now - 150]);
+        $mint($now);
+        $jobId = (int)$target()['reboot_job_id'];
+        // The reboot is at -120s. For the mid-reboot job, its first post-boot sample arrives after mint.
+        $created = $evidence === 'job during reboot' ? $now - 60 : $now - 300;
+        $p->prepare('UPDATE jobs SET created_at=FROM_UNIXTIME(?) WHERE id=?')->execute([$created, $jobId]);
+        if ($evidence === 'later scan cleared') {
+            $p->prepare('UPDATE agent_patch_status SET reboot_pending=0, last_scan_at=FROM_UNIXTIME(?) WHERE agent_id=1')->execute([$now]);
+        } else {
+            $sample->execute([120, $now]);
+        }
+        if ($route === 'rt') {
+            $p->prepare("UPDATE jobs SET status='running', delivered_via='realtime', picked_at=UTC_TIMESTAMP() WHERE id=?")->execute([$jobId]);
+        }
+        check($jobId > 0 && $claim($route, $jobId) === null, "claim_person_restarted_expires_and_unlinks: $route withholds the job ($evidence)");
+        $held->execute([$jobId]);
+        check($held->fetch() === ['status'=>'expired','output'=>PATCH_RESTART_ALREADY_DONE], "$route records the already-restarted reason ($evidence)");
+        $waiting("$route unlinks the expired restart and leaves the target installed ($evidence)");
+    }
+}
+$pending->execute([$now - 600]);
+$p->exec('INSERT INTO agent_metrics_latest VALUES(1,60,UTC_TIMESTAMP())');
+$p->exec('INSERT INTO agent_metrics_latest VALUES(2,60,UTC_TIMESTAMP())');
+$noEvidence = ['state'=>'unknown', 'boot_ts'=>null, 'sample_ts'=>null];
+check(patch_restart_boot_state($p, 2, $now - 600, $now) === $noEvidence, 'another tenant cannot supply boot evidence');
+$p->exec('UPDATE agents SET is_archived=1 WHERE id=1');
+check(patch_restart_boot_state($p, 1, $now - 600, $now) === $noEvidence, 'an archived computer cannot supply boot evidence');
+$p->exec('UPDATE agents SET is_archived=0 WHERE id=1');
+$manualAfterBoot = mp_job_insert($p, 1, 1, 'restart', '');
+$beforeBoot->execute([$manualAfterBoot]);
+check(($claim()['id'] ?? null) === $manualAfterBoot, 'admin_restart_unaffected_by_boot_evidence');
+
+// Linked jobs from before the payload tag still follow their original window check.
+$legacyPayload = json_encode(['warning_seconds'=>300, 'comment'=>PATCH_RESTART_COMMENT]);
+$linkedLegacy = mp_job_insert($p, 1, null, 'restart', $legacyPayload);
+$beforeBoot->execute([$linkedLegacy]);
+$p->prepare('UPDATE patch_rollout_targets SET reboot_job_id=? WHERE id=1')->execute([$linkedLegacy]);
+check(($claim()['id'] ?? null) === $linkedLegacy, 'a linked legacy untagged restart keeps its original delivery behavior');
+$p->prepare('UPDATE patch_rollout_targets SET reboot_job_id=NULL WHERE id=1 AND reboot_job_id=?')->execute([$linkedLegacy]);
+$p->exec('DELETE FROM agent_metrics_latest WHERE agent_id=1');
+
 $mint($now);
 $tagged = (int)$target()['reboot_job_id'];
 // The old cron minted this exact payload with no creating user or durable payload tag.
-$legacyPayload = json_encode(['warning_seconds'=>300, 'comment'=>PATCH_RESTART_COMMENT]);
 $legacy = mp_job_insert($p, 1, null, 'restart', $legacyPayload);
 $p->exec('DELETE FROM patch_rollouts WHERE id=1');
 foreach ([$tagged, $legacy] as $orphan) {
@@ -193,4 +264,21 @@ $p->prepare("INSERT INTO patch_rollout_targets(rollout_id,agent_id,state,reboot_
 $held->execute([$blank]);
 check($code === 200 && $reply['ok'] && $held->fetch() === ['status'=>'expired','output'=>'Restart cancelled: update plan deleted'],
     'deleting a plan closes its pre-warning blank restart before the target link disappears');
+
+$p->exec('DROP TABLE agent_metrics_latest');
+$logFile = $root . '/restart-lookup.log';
+$previousLog = ini_set('error_log', $logFile);
+try {
+    check(patch_restart_boot_state($p, 1, $now - 3600, $now) === $noEvidence, 'a failed metrics lookup returns unknown without a sample');
+    check(is_file($logFile) && count(file($logFile, FILE_IGNORE_NEW_LINES)) === 1, 'one failed lookup writes one log line');
+    $serialization = new PDOException('fixture transaction was rolled back', 40001);
+    $deadlockPdo = new class($serialization) extends PDO {
+        public function __construct(private PDOException $failure) {}
+        public function prepare(string $query, array $options = []): PDOStatement|false { throw $this->failure; }
+    };
+    $caught = null;
+    try { patch_restart_boot_state($deadlockPdo, 1, $now - 3600, $now); }
+    catch (PDOException $e) { $caught = $e; }
+    check($caught === $serialization, 'SQLSTATE 40001 escapes the optional evidence lookup');
+} finally { ini_set('error_log', $previousLog); }
 echo "Patch restart MySQL checks passed\n";

@@ -27,5 +27,58 @@ foreach ($cases as [$policy, $remaining, $elapsed, $expected]) {
         ++$failed;
     }
 }
+
+$after = $now - 1800;
+$lastScan = $after + 60;
+$metric = static fn(int $at, int|string|null $uptime): array =>
+    ['sampled_at' => gmdate('Y-m-d H:i:s', $at), 'uptime_secs' => $uptime];
+// Metric, last scan, decision, estimated boot time, and server sample time.
+$bootCases = [
+    'booted_after_install_and_scan' => [$metric($now, '300'), $lastScan, 'booted', $now - 300, $now],
+    'boot_before_install' => [$metric($now, 2400), $lastScan, 'not_booted', $now - 2400, $now],
+    'boot_inside_margin' => [$metric($now, 1800 - 119), $lastScan, 'not_booted', $after + 119, $now],
+    'boot_at_margin' => [$metric($now, 1800 - 120), $lastScan, 'not_booted', $after + 120, $now],
+    'boot_outside_margin' => [$metric($now, 1800 - 121), $lastScan, 'booted', $after + 121, $now],
+    'scan_after_boot_still_pending' => [$metric($now, 300), $now - 200, 'not_booted', $now - 300, $now],
+    'scan_at_boot' => [$metric($now, 300), $now - 300, 'not_booted', $now - 300, $now],
+    'no_scan_since_boot' => [$metric($now, 300), null, 'booted', $now - 300, $now],
+    'no_metrics_row' => [null, $lastScan, 'unknown', null, null],
+    'null_uptime' => [$metric($now, null), $lastScan, 'unknown', null, $now],
+    'invalid_uptime' => [$metric($now, '-1'), $lastScan, 'unknown', null, $now],
+    'freshness_limit' => [$metric($now - 180, 2400), $lastScan, 'not_booted', $now - 2580, $now - 180],
+    'stale_sample_no_proof' => [$metric($now - 181, 2400), $lastScan, 'unknown', $now - 2581, $now - 181],
+    'stale_sample_that_proves_boot' => [$metric($now - 901, 60), $lastScan, 'booted', $now - 961, $now - 901],
+    'sample_at_clock_margin' => [$metric($now + 120, 300), $lastScan, 'booted', $now - 180, $now + 120],
+    'future_sample' => [$metric($now + 121, 300), $lastScan, 'unknown', null, $now + 121],
+];
+foreach ($bootCases as $name => [$row, $scan, $state, $bootTs, $sampleTs]) {
+    $actual = patch_restart_boot_evidence($row, $scan, $after, $now);
+    if ($actual !== ['state' => $state, 'boot_ts' => $bootTs, 'sample_ts' => $sampleTs]) {
+        fwrite(STDERR, "$name failed: " . json_encode($actual) . "\n");
+        ++$failed;
+    }
+}
+
+// Keep the install clock fixed while new samples arrive on later 15-minute cron ticks.
+$installDone = $now - 60;
+$waitCases = [
+    'fresh_null_uptime' => [$now, $metric($now, null), false],
+    'fresh_null_uptime_next_tick' => [$now + 900, $metric($now + 900, null), false],
+    'fresh_invalid_uptime' => [$now, $metric($now, 'bad'), false],
+    'no_sample' => [$now, null, false],
+    'recent_stale_sample' => [$now, $metric($now - 300, 86400), true],
+    'old_sample' => [$now, $metric($now - 901, 86400), false],
+    'just_before_install_deadline' => [$installDone + 899, $metric($installDone + 599, 86400), true],
+    'renewed_sample_at_install_deadline' => [$installDone + 900, $metric($installDone + 600, 86400), false],
+];
+foreach ($waitCases as $name => [$tickTs, $row, $wait]) {
+    $boot = patch_restart_boot_evidence($row, $installDone, $installDone, $tickTs);
+    if (patch_restart_wait_for_sample($boot, $installDone, $tickTs) !== $wait) {
+        fwrite(STDERR, "$name failed\n");
+        ++$failed;
+    }
+}
 if ($failed) exit(1);
 echo count($cases) . " patch restart decisions passed\n";
+echo count($bootCases) . " patch restart boot evidence cases passed\n";
+echo count($waitCases) . " patch restart sample wait cases passed\n";
