@@ -49,17 +49,36 @@ test('schedules remove held devices before the coordination shortcut and claimin
 test('weekly plans wait before installing and keep the ring failure calculation independent', () => {
   const rollout = read('portal/cron/patch_rollout.php');
   const step = fn(rollout, 'patch_target_step');
+  const pending = step.indexOf("if ($state === 'pending')");
   const online = step.indexOf('if (!rollout_online');
   const mint = step.indexOf('mp_job_insert(');
   const installing = step.indexOf("if ($state === 'installing')");
   const check = step.search(hold);
-  assert.ok(online >= 0 && online < check && check < mint && mint < installing);
+  assert.ok(pending >= 0 && pending < online && online < check && check < mint && mint < installing);
+  assert.match(step.slice(online, mint), /if\s*\(repair_execution_expired_hold\([^)]*\)\s*!==\s*null\)\s*\{?\s*return;/,
+    'a held pending target returns before changing state or starting an install');
   assert.doesNotMatch(step.slice(installing), hold);
+
   const tick = fn(rollout, 'patch_rollout_tick');
-  const start = tick.indexOf('Ring completion');
-  const end = tick.indexOf('$by = ', start);
-  assert.ok(start >= 0 && end > start);
-  assert.doesNotMatch(tick.slice(start, end), /repair_execution_|execution_held/);
+  const stepped = tick.indexOf('patch_target_step(');
+  const decide = tick.indexOf('patch_rollout_halt_verdict($byRing,');
+  const halt = tick.indexOf("UPDATE patch_rollouts SET status='halted'");
+  const advance = tick.indexOf('patch_ring_may_advance(');
+  assert.ok(stepped >= 0 && stepped < decide && decide < halt && halt < advance);
+  const tally = tick.slice(stepped, decide);
+  assert.match(tally, /GROUP BY t\.ring,\s*t\.state/);
+  assert.ok(tally.includes("$byRing[$r['ring']][$r['state']] = (int)$r['c'];"), 'pass each stored target state to the verdict');
+  assert.doesNotMatch(tick.slice(stepped, halt), /['"]pending['"]/, 'the halt decision must not reclassify pending targets');
+  const fenceReference = /repair_execution_|execution_held/;
+  assert.doesNotMatch(tick.slice(stepped, advance), fenceReference);
+
+  const verdict = fn(read('portal/lib/patch_schedule.php'), 'patch_rollout_halt_verdict');
+  assert.doesNotMatch(verdict, fenceReference);
+  assert.match(verdict, /\$failed\s*=\s*\$states\['failed'\]\s*\?\?\s*0;/);
+  assert.match(verdict, /\$total\s*=\s*array_sum\(\$states\);/);
+  assert.match(verdict, /\$runFailed\s*\+=\s*\$failed;/);
+  assert.doesNotMatch(verdict, /\$(?:failed|runFailed)\s*\+?=[^;]*\[['"](?:pending|held)['"]\]/,
+    'held targets belong only in the total, for both the ring and the run');
 });
 
 test('one hold message feeds the escaped device banner and plain-text plan progress', () => {
