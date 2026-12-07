@@ -82,14 +82,14 @@ still needing setup in the September 14 nine-client directory.
 
 ## Reconcile cron (installed by ops, not deploy.sh)
 
-Ops manages this entry in `/etc/cron.d/milepost`. Check for it with `grep bitdefender_reconcile /etc/cron.d/milepost`.
+Ops manages this entry in its own file, `/etc/cron.d/milepost-bitdefender-reconcile` (installed and verified live 2026-11-17). Check for it with `grep -r bitdefender_reconcile /etc/cron.d/`; output goes to syslog under the tag `milepost-bitdefender-reconcile`.
 Without the entry, an install can sit at `awaiting_enrollment` until someone opens the computer's Bitdefender panel.
 The worker checks provider evidence only when `security_gateway.reconcile_enabled` is the boolean `true` and the reader allows the tenant.
 
-Use this entry for the approved five-minute `8west` schedule.
+The production entry (approved five-minute `8west` schedule):
 
 ```cron
-*/5 * * * * eightwest-milepost /usr/bin/php /srv/8west/apps/milepost/current/cron/bitdefender_reconcile.php >> /srv/8west/logs/milepost/bitdefender_reconcile.log 2>&1
+*/5 * * * * eightwest-milepost /usr/bin/php /srv/8west/apps/milepost/current/cron/bitdefender_reconcile.php 2>&1 | /usr/bin/logger -t milepost-bitdefender-reconcile
 ```
 
 ## Move included protection to a replacement computer (source only, default off)
