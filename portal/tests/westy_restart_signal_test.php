@@ -6,6 +6,7 @@ if (($argv[1]??null)==='--parse-checks') {
 }
 require_once __DIR__.'/../lib/westy_case_verdict.php';
 require_once __DIR__.'/../lib/script_catalog_pins.php';
+require_once __DIR__.'/../lib/westy_workflow_policy.php';
 function signal_expect(bool $ok,string $message):void { if (!$ok) throw new RuntimeException($message); }
 $rule='script_signal';
 $key='diag_restart_signal_state';
@@ -28,8 +29,12 @@ foreach ([
 ] as [$over,$ctx,$verdict,$reason]) {
     signal_expect(westy_case_verdict($rule,$parse(array_replace($base,$over)),array_replace($context,$ctx))===compact('verdict','reason'),$reason);
     signal_expect(westy_case_verdict_sentence($reason,'restart_signal')!=='','fixed sentence');
+    if ($verdict==='person') signal_expect(westy_workflow_escalation_valid('escalation:'.$reason),'registered handoff for '.$reason);
 }
 signal_expect(westy_case_verdict($rule,[],[])===['verdict'=>'person','reason'=>'unreadable'],'missing typed evidence');
+foreach (['unreadable','seen_repeated'] as $reason) {
+    signal_expect(westy_workflow_escalation_valid('escalation:'.$reason),'registered handoff for '.$reason);
+}
 signal_expect(westy_case_verdict_sentence('watched','restart_signal')===
     'A restart is pending. The restart-overdue check reported on this computer in the last three hours and has not raised its alert. No action was taken.',
     'the close states the observed check and its result');

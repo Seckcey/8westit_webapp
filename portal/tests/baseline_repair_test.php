@@ -35,6 +35,19 @@ expect_state($decide($atEdge,22500),'verified','sustained_monitoring');
 expect_state($decide(['resolved_at'=>$at(18900)]+$atEdge,22500),'observing','none');
 $late=['samples'=>[['observed_at'=>$at(4510),'healthy'=>0]],'last_eval_at'=>$at(4510),'breach_level'=>'warning'];
 expect_state($decide($late,4510,$verified),'recurrence','symptom_returned');
+$waitingEvidence=['delivered_at'=>$at(-30),'samples'=>[]]+$e;
+$observing=['state'=>'observing']+$r;
+if (!baseline_repair_waiting_evidence($observing,$waitingEvidence,$finish+26399)
+    || baseline_repair_waiting_evidence($observing,$waitingEvidence,$finish+26400)
+    || westy_baseline_recovery($observing,$waitingEvidence,$finish+26400)['state']!=='failed') {
+    throw new RuntimeException('The last waiting second is 26399 and the recovery deadline is 26400.');
+}
+// Even a full healthy series cannot promote a still-observing attempt on the expiry tick.
+$throughDeadline=$edge;
+foreach ([23400,24300,25200,26100] as $offset) $throughDeadline[]=['observed_at'=>$at($offset),'healthy'=>1];
+$ready=['samples'=>$throughDeadline,'last_eval_at'=>$at(26100)]+$atEdge;
+expect_state($decide($ready,26399,$observing),'verified','sustained_monitoring');
+expect_state($decide($ready,26400,$observing),'failed','recovery_window_incomplete');
 expect_state($decide(['samples'=>[]],26399),'observing','none');
 expect_state($decide(['samples'=>[]],26400),'failed','recovery_not_verified');
 expect_state($decide(['samples'=>[]],26401),'failed','recovery_not_verified');

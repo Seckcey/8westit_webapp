@@ -114,6 +114,55 @@ function westy_intake_audit_once(PDO $pdo,string $action,string $detail):void
     catch(Throwable){error_log('[milepost] westy_intake_audit_unavailable');}
 }
 
+/** Schedule one tenant under its queue mutex. The cron reports the admission outcome even when a queue owns the driver. */
+function westy_workflow_schedule_tick(PDO $pdo): array
+{
+    $result=['drive'=>false,'policy'=>null,'refused'=>false,'blocked'=>null,'read_failed'=>false];
+    $queue=westy_queue_tick($pdo,$observerSlot);
+    // A queued case keeps its driver. A continuation checks its own current authority.
+    $driveWorkflows=(!$queue || $observerSlot) && !westy_continuation_tick($pdo) && westy_workflow_enabled();
+    if ($driveWorkflows) {
+        if (!westy_workflow_available($pdo)) throw new RuntimeException('Workflow storage unavailable.');
+        if (!$queue) westy_repair_recurrences($pdo);
+    }
+    // Terminal records must still converge when a stopped or closed case has lost its driver.
+    require_once __DIR__.'/ai_staff.php';
+    ai_staff_record_after($pdo,static fn()=>westy_repair_fact_sweep($pdo),'Repair fact sweep unavailable');
+    ai_staff_record_after($pdo,static fn()=>westy_repair_rollback_outcomes($pdo),'Repair undo reconciliation unavailable');
+    if (!$driveWorkflows) return $result;
+    if (!ai_enabled() || empty(ai_assistant_gate((string)(ai_assistant_approval_state()['state'] ?? ''))['ok'])) return $result;
+    /* Installed policies use current admission and supported rules. Before migration,
+     * only the existing explicit pilot configuration may start unattended sessions. */
+    $tenantPolicy=$result['policy']=westy_policy_read($pdo);
+    if($tenantPolicy!==null){
+        // Read before trying a candidate: a broken fence must leave the rest of the tenant's work runnable.
+        $block=null;
+        try{
+            if(ai_staff_intake_allowed($pdo)&&westy_automatic_intake_state($pdo,$tenantPolicy)!==null){
+                $block=westy_intake_block($pdo,null,$observerSlot?westy_queue_observer_sessions($pdo):[]);
+            }
+        }catch(TenantScopeMissing|TenantNotScoped $e){throw $e;}
+        catch(Throwable){
+            $result['read_failed']=true;
+        }
+        if (!$result['read_failed'] && ($new=westy_automatic_queue_start($pdo,$refusal))!==null) {
+            if ($observerSlot) westy_queue_tick_foreground($pdo,$new);
+            return $result;
+        }
+        $result['refused']=($refusal??null)!==null;
+        // An operator may have pressed Stop while candidates were being checked.
+        if(($block['alarm']??false)&&ai_staff_intake_allowed($pdo)
+            &&westy_automatic_intake_state($pdo,westy_policy_read($pdo))!==null){
+            $detail='reason='.$block['reason'].' kind='.$block['kind'].' session='.$block['session_id']
+                .' job='.($block['job_id']??'none');
+            $result['blocked']=$detail.' since='.$block['since'];
+            westy_intake_audit_once($pdo,'westy_intake_blocked',$detail);
+        }
+    }
+    $result['drive']=!$observerSlot;
+    return $result;
+}
+
 /** Caller owns the shared queue mutex. Continuations receive fresh identities;
  * existing sessions, human decisions and actual execution fences are never reset.
  */

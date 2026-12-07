@@ -212,6 +212,18 @@ function westy_queue_session_blocker(PDO $pdo,array $observers=[]): ?array
     return null;
 }
 
+/** Only settled baseline observers with a live recovery window may yield their tenant slot. */
+function westy_queue_observer_sessions(PDO $pdo): array
+{
+    $parked=tenant_query($pdo,"SELECT * FROM westy_alert_queue_items WHERE tenant_id=? AND status='active'
+        AND reason='observing_baseline' AND session_id IS NOT NULL".($pdo->inTransaction()?westy_queue_lock_suffix($pdo):''),[tenant_require()])->fetchAll(PDO::FETCH_ASSOC);
+    $observers=[];
+    foreach ($parked as $item) {
+        if (westy_queue_baseline_waiting($pdo,$item) && !westy_queue_unsettled($pdo,$item)) $observers[]=(int)$item['session_id'];
+    }
+    return $observers;
+}
+
 /** Call while holding the tenant queue driver lock. A report alone does not settle a session. */
 function westy_queue_assert_no_sessions(PDO $pdo,array $observers=[]): void
 {
@@ -219,9 +231,9 @@ function westy_queue_assert_no_sessions(PDO $pdo,array $observers=[]): void
     if($block!==null)throw new WestyQueueRefused($block['reason']);
 }
 
-function westy_intake_block(PDO $pdo,?int $now=null):?array
+function westy_intake_block(PDO $pdo,?int $now=null,array $observers=[]):?array
 {
-    $block=westy_queue_session_blocker($pdo);
+    $block=westy_queue_session_blocker($pdo,$observers);
     if($block===null)return null;
     $grace=$block['kind']==='stuck'?WESTY_QUEUE_STUCK_ALARM_SECONDS:WESTY_QUEUE_LIVE_ALARM_SECONDS;
     $since=strtotime($block['since'].' UTC');
@@ -314,13 +326,7 @@ function westy_queue_start(PDO $pdo, int $uid, array $ids, string $request, bool
         }
         $previous=westy_queue_active($pdo);
         if ($previous && !westy_queue_observing_only($pdo,$previous)) throw new WestyQueueRefused('queue_reserved');
-        $parked=tenant_query($pdo,"SELECT * FROM westy_alert_queue_items WHERE tenant_id=? AND status='active'
-            AND reason='observing_baseline' AND session_id IS NOT NULL FOR UPDATE",[tenant_require()])->fetchAll(PDO::FETCH_ASSOC);
-        $observers=[];
-        foreach ($parked as $item) {
-            if (westy_queue_baseline_waiting($pdo,$item) && !westy_queue_unsettled($pdo,$item)) $observers[]=(int)$item['session_id'];
-        }
-        westy_queue_assert_no_sessions($pdo,$observers);
+        westy_queue_assert_no_sessions($pdo,westy_queue_observer_sessions($pdo));
         if ($previous) {
             // Keep approval fingerprints, case ownership and Stop on the original queue.
             tenant_query($pdo,"UPDATE westy_alert_queues SET active_tenant=NULL,reason='observing_baseline',updated_at=UTC_TIMESTAMP()
@@ -1147,12 +1153,37 @@ function westy_queue_restore_pending(PDO $pdo,?array $current): ?array
     });
 }
 
-/** True while the tenant's work belongs to a queue, including a previous selection observing recovery. */
-function westy_queue_tick(PDO $pdo): bool
+/** Retry only locally closed baseline handoffs on their original session. No case planner runs here. */
+function westy_queue_baseline_handoff_outbox(PDO $pdo): void
 {
+    require_once __DIR__.'/westy_repair.php';
+    if (!westy_repair_prestate_columns($pdo)) return;
+    $rows=tenant_query($pdo,"SELECT i.* FROM westy_alert_workflows w
+        JOIN westy_diag_sessions s ON s.tenant_id=w.tenant_id AND s.agent_id=w.agent_id AND s.id=w.session_id AND s.workflow_key=w.id
+        JOIN westy_alert_queue_items i ON i.tenant_id=s.tenant_id AND i.session_id=s.id AND i.agent_id=s.agent_id
+            AND i.alert_id=w.alert_id AND i.customer_id=w.customer_id
+        WHERE w.tenant_id=? AND s.status='error' AND i.status IN ('skipped','needs_human') AND i.rule_key LIKE 'baseline:%'
+          AND ((w.remote_state='working' AND w.attempts<10 AND (w.pending_payload IS NULL OR w.next_attempt_at<=?))
+              OR (w.remote_state IN ('needs_human','human_owned') AND EXISTS (SELECT 1 FROM westy_repair_attempts r
+                  WHERE r.tenant_id=w.tenant_id AND r.workflow_id=w.id AND r.state='observing')))
+          AND EXISTS (SELECT 1 FROM audit_log l WHERE l.tenant_id=s.tenant_id AND l.agent_id=s.agent_id
+              AND l.action='westy_session_closed' AND l.detail IN (CONCAT('session=',s.id,' cause=escalation:not_verified'),
+                  CONCAT('session=',s.id,' cause=escalation:stopped')))
+        ORDER BY (w.remote_state='working') DESC,w.updated_at,w.id LIMIT 5",[tenant_require(),gmdate('Y-m-d H:i:s')]);
+    foreach ($rows->fetchAll(PDO::FETCH_ASSOC) as $item) {
+        require_once __DIR__.'/baseline_repair.php';
+        westy_repair_sweep_row($pdo,'baseline handoff',static fn()=>baseline_repair_deliver_handoff($pdo,$item));
+    }
+}
+
+/** True while the tenant's work belongs to a queue, including a previous selection observing recovery. */
+function westy_queue_tick(PDO $pdo,?bool &$observerSlot=null): bool
+{
+    $observerSlot=false;
     if (!westy_queue_installed($pdo)) return false;
     require_once __DIR__.'/ai_staff.php';
     ai_staff_retry_queue_stop($pdo);
+    if (westy_workflow_enabled()) westy_queue_baseline_handoff_outbox($pdo);
     $observers=tenant_query($pdo,"SELECT i.* FROM westy_alert_queue_items i
         JOIN westy_alert_queues q ON q.tenant_id=i.tenant_id AND q.id=i.queue_id
         WHERE i.tenant_id=? AND i.status IN ('active','draining') AND i.reason IN ('observing_baseline','skipping_baseline')
@@ -1165,23 +1196,29 @@ function westy_queue_tick(PDO $pdo): bool
     if (!$q || ($observers && westy_queue_observing_only($pdo,$q))) {
         $restored=westy_queue_restore_pending($pdo,$q);
         if ($observers && ($restored['id']??null)===($q['id']??null)) {
-            require_once __DIR__.'/westy_automatic_queue.php';
-            $restored=westy_automatic_queue_start($pdo)??$q;
+            $observerSlot=true;
+            return true;
         }
         $q=$restored;
     }
     if (!$q) return (bool)$observers;
-    if(!ai_staff_installed($pdo)){westy_queue_tick_scoped($pdo);return true;}
+    westy_queue_tick_foreground($pdo,$q);
+    return true;
+}
+
+/** Run only the selected queue. The caller has already reconciled the tenant's parked items. */
+function westy_queue_tick_foreground(PDO $pdo,array $q): void
+{
+    if(!ai_staff_installed($pdo)){westy_queue_tick_scoped($pdo);return;}
     $actor=ai_staff_member($pdo,'l1_tech');
     // No roster yet: tick unscoped. Each driver step refuses, so the item drains to needs_human
     // where a person can see it, instead of the queue sitting at running forever.
-    if(!$actor){westy_queue_tick_scoped($pdo);return true;}
+    if(!$actor){westy_queue_tick_scoped($pdo);return;}
     // L1 is stopped but the queue is not stopping (the Stop could not be pressed for that person):
     // hold the queue as it is. Nothing is planned, sent or marked attempted until Resume or a queue Stop.
-    if($actor['status']!=='active'&&$q['status']!=='stopping')return true;
+    if($actor['status']!=='active'&&$q['status']!=='stopping')return;
     $actor['case_owner_user_id']=(int)$q['user_id'];
     ai_staff_scope($pdo,$actor,static fn()=>westy_queue_tick_scoped($pdo));
-    return true;
 }
 
 function westy_queue_tick_errors(PDO $pdo,array $item):array
@@ -1201,10 +1238,23 @@ function westy_queue_tick_failure(PDO $pdo,array $item,Throwable $e):bool
         // Anonymous exception class names can contain their source path.
         $class=get_class($e);
         if(str_contains($class,"\0"))$class=get_parent_class($e)?:'Throwable';
-        mp_audit_write($pdo,tenant_require(),null,(int)$item['agent_id'],'westy_queue_tick_error',
-            'item='.(int)$item['id'].' class='.$class,'',true);
-        // The observer owns its receipt deadline, even if the foreground selector has moved.
-        if (in_array($current['reason'],['observing_baseline','skipping_baseline'],true) || $current['status']!=='active') return false;
+        $observer=in_array($current['reason'],['observing_baseline','skipping_baseline'],true);
+        $failures=$observer?(int)westy_queue_tick_errors($pdo,$item)['failures']:0;
+        if (!$observer || $failures<3) {
+            mp_audit_write($pdo,tenant_require(),null,(int)$item['agent_id'],'westy_queue_tick_error',
+                'item='.(int)$item['id'].' class='.$class,'',true);
+        }
+        if ($observer) {
+            if ($current['status']==='draining') return true;
+            try { return !westy_queue_baseline_waiting($pdo,$item); }
+            catch (TenantScopeMissing|TenantNotScoped|TenantBindInvalid|TenantModeInvalid|TenantLifecycleInvalid|TenantResolverInvalid $scopeError) { throw $scopeError; }
+            catch (Throwable $readError) {
+                if (!$pdo->inTransaction() || westy_stop_retryable_database_error($readError)) throw $readError;
+                // Without a readable deadline, allow two retries before handing off.
+                return $failures>=2;
+            }
+        }
+        if ($current['status']!=='active') return false;
         if (!($e instanceof WestyQueueRefused) && westy_queue_baseline_waiting($pdo,$item)) return false;
         $timedOut=time()-strtotime($current['started_at'].' UTC')>=WESTY_QUEUE_ITEM_SECONDS;
         if (!($e instanceof WestyQueueRefused) && !$timedOut && (int)westy_queue_tick_errors($pdo,$item)['failures']<3) return false;

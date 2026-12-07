@@ -3,7 +3,8 @@
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli' || getenv('CI') !== 'true' || getenv('MILEPOST_TEST_DB_ALLOW_DROP') !== 'YES'
     || !in_array(getenv('MILEPOST_TEST_DB_HOST'), ['127.0.0.1','localhost'], true)) exit(2);
-$scenarios = ['absent','gates','verified','broken','missing','manual','search_failure','queue_verified','queue_deadline','queue_stop','queue_client','queue_intake','queue_new','queue_automatic','queue_transient'];
+$scenarios = ['absent','gates','verified','broken','missing','manual','search_failure','queue_verified','queue_deadline','queue_stop','queue_client','queue_intake','queue_new','queue_automatic','queue_transient',
+    'queue_persistent','queue_role_stop','queue_role_delivery','queue_skip','queue_skip_pending'];
 if ($argc === 1) {
     foreach ($scenarios as $scenario) {
         $child = proc_open([PHP_BINARY,__FILE__,$scenario],[STDIN,STDOUT,STDERR],$pipes);
@@ -174,7 +175,9 @@ if ($queueCase) {
     // The first real tick reconciles the completed job. The queue item is already over two hours old.
     $p->exec("INSERT INTO agents(id,tenant_id,client_id,os_name,capabilities_json,agent_version,last_seen_at,presence,hostname)
         SELECT 3,tenant_id,client_id,os_name,capabilities_json,agent_version,UTC_TIMESTAMP(),presence,'Second computer' FROM agents WHERE id=1");
-    $freshSelection=in_array($scenario,['queue_new','queue_automatic','queue_stop'],true);
+    $roleStop=in_array($scenario,['queue_role_stop','queue_role_delivery'],true);
+    $skip=in_array($scenario,['queue_skip','queue_skip_pending'],true);
+    $freshSelection=$roleStop || $skip || in_array($scenario,['queue_new','queue_automatic','queue_stop'],true);
     $newAlert=static fn()=>$p->exec("INSERT INTO alerts(id,agent_id,rule_key,metric_key,instance,message,severity,status,opened_at)
         VALUES(2,3,'cpu','cpu','','CPU is high','critical','open',UTC_TIMESTAMP())");
     if (!$freshSelection) {
@@ -194,7 +197,35 @@ if ($queueCase) {
         && time()-strtotime($item()['started_at'].' UTC')>WESTY_QUEUE_ITEM_SECONDS
         && westy_queue_get($p,$queue)['active_item_id']===null && !westy_queue_session_can_dispatch($p,1,false) && $jobs()===1,
         'a delivered baseline case parks on its first observation, even after two hours');
+    check(baseline_repair_waiting($p,$w,$finish+26399) && !baseline_repair_waiting($p,$w,$finish+26400),
+        'the delivered attempt yields its slot through the last waiting second only');
     if ($freshSelection) $newAlert();
+    if ($scenario==='queue_automatic') {
+        $p->exec('ALTER TABLE automation_approval_decisions ADD note TEXT NULL,ADD decided_by INT NULL,ADD decided_at DATETIME NULL');
+        require_once $root.'/lib/westy_automatic_queue.php';
+        // Record each real observer decision. Roll it back before the gate change can end this
+        // repair on lost authority, so each independent admission check faces the same live observer.
+        $p->exec('SET @observer_visits=0');
+        $p->exec("CREATE TRIGGER fixture_admission_visit BEFORE UPDATE ON westy_repair_attempts FOR EACH ROW
+            BEGIN IF OLD.state='observing' THEN SET @observer_visits=@observer_visits+1;
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic observer retry'; END IF; END");
+        $counts=static fn()=>[(int)$p->query('SELECT COUNT(*) FROM westy_alert_queues WHERE tenant_id=1')->fetchColumn(),
+            (int)$p->query('SELECT COUNT(*) FROM westy_diag_sessions WHERE tenant_id=1')->fetchColumn()];
+        $original=$counts();
+        foreach (['workflow','assistant'] as $n=>$gate) {
+            if ($gate==='workflow') $GLOBALS['CONFIG']['westy_workflow']['enabled']=false;
+            else $p->exec("UPDATE automation_approval_decisions SET decision='rejected' WHERE tenant_id=1 AND subject_type='assistant'");
+            check($gate==='workflow'?!westy_workflow_enabled():!ai_assistant_gate(ai_assistant_approval_state()['state'])['ok'],
+                'real admission gate is closed: '.$gate);
+            $scheduled=westy_workflow_schedule_tick($p);
+            check(!$scheduled['drive'] && !$scheduled['refused'] && $scheduled['blocked']===null && !$scheduled['read_failed'] && $counts()===$original
+                && (int)$p->query('SELECT @observer_visits')->fetchColumn()===$n+1
+                && $item()['reason']==='observing_baseline' && $jobs()===1,'observer reconciles without admitting a case: '.$gate);
+            $GLOBALS['CONFIG']['westy_workflow']['enabled']=true;
+            if ($gate==='assistant') approve('assistant',1);
+        }
+        $p->exec('DROP TRIGGER fixture_admission_visit');
+    }
     if ($scenario==='queue_transient') {
         // Throw inside this observer's transaction, once. The next computer must still start in the same tick.
         $p->exec("SET @fail_observer=1");
@@ -203,12 +234,16 @@ if ($queueCase) {
             SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic observation error'; END IF; END");
     }
     $nextQueue=$queue;
-    if (in_array($scenario,['queue_new','queue_stop'],true)) {
+    if ($roleStop || $skip || in_array($scenario,['queue_new','queue_stop'],true)) {
         $fresh=westy_queue_start($p,1,[2],westy_workflow_uuid());
         $nextQueue=$fresh['id'];
         check($nextQueue!==$queue,'a newly admitted selection keeps its own queue and owner');
     }
-    westy_queue_tick($p);
+    if ($scenario==='queue_automatic') {
+        $scheduled=westy_workflow_schedule_tick($p);
+        check(!$scheduled['drive'] && !$scheduled['refused'] && $scheduled['blocked']===null && !$scheduled['read_failed'],
+            'both restored gates admit the next case without a false blocker');
+    } else westy_queue_tick($p);
     if ($scenario==='queue_automatic') {
         $nextQueue=westy_queue_active($p)['id'];
         check($nextQueue!==$queue && westy_queue_is_automatic($p,$nextQueue),'automatic intake admitted the fresh case under its own sponsor');
@@ -230,7 +265,36 @@ if ($queueCase) {
             $intake=westy_intake_state($p);
             westy_intake_update($p,$intake['revision'],$intake['after_alert_id'],true,1);
         }
-        if ($scenario==='queue_deadline') {
+        if ($scenario==='queue_persistent') {
+            baseline_repair_observe($p,1,'mem','anomalous',96,$at(500));
+            $p->exec('SET @observer_failures=0');
+            // Fail the reconciliation write on every tick, including its deadline decision.
+            $p->exec("CREATE TRIGGER fixture_persistent_error BEFORE UPDATE ON westy_repair_attempts FOR EACH ROW
+                BEGIN IF OLD.state='observing' AND NOT (NEW.last_evidence_at <=> OLD.last_evidence_at) THEN
+                    SET @observer_failures=@observer_failures+1;
+                    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='persistent observation failure'; END IF; END");
+            for ($n=0;$n<5;++$n) westy_queue_tick($p);
+            check((int)$p->query('SELECT @observer_failures')->fetchColumn()===5 && $item()['status']==='active'
+                && (int)westy_queue_tick_errors($p,$item())['failures']===3 && $jobs()===1,
+                'repeated failures keep a live observer until the deadline and bound its audit rows');
+            // Also make the independent terminal write unavailable. The case and handoff must still finish.
+            $p->exec("CREATE TRIGGER fixture_terminal_write_error BEFORE UPDATE ON westy_repair_attempts FOR EACH ROW
+                BEGIN IF OLD.state='observing' AND NEW.state='failed' AND (NEW.last_evidence_at <=> OLD.last_evidence_at) THEN
+                    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic terminal record unavailable'; END IF; END");
+        }
+        if ($scenario==='queue_skip_pending') {
+            // A delayed ownership receipt must keep its bytes, but cannot defer an operator's Skip.
+            check(westy_workflow_enqueue($p,westy_workflow_for_session($p,1),'status','Check current ticket ownership before continuing the workflow.'),
+                'the original session has a pending status request');
+            $p->exec("UPDATE westy_alert_workflows SET next_attempt_at=UTC_TIMESTAMP()+INTERVAL 1 HOUR WHERE tenant_id=1 AND session_id=1");
+            $pendingStatus=westy_workflow_for_session($p,1)['pending_payload'];
+        }
+        if ($skip) {
+            westy_queue_control($p,$queue,1,'admin','skip',(int)$item()['id']);
+            check(westy_queue_get($p,$queue)['active_tenant']===null && $item()['status']==='draining'
+                && $item()['reason']==='skipping_baseline','Skip records the decision on the detached observer');
+        }
+        if (in_array($scenario,['queue_deadline','queue_persistent'],true)) {
             $p->prepare('UPDATE alerts SET opened_at=? WHERE id=1')->execute([$at(-20300)]);
             $p->prepare('UPDATE westy_diag_sessions SET created_at=? WHERE id=1')->execute([$at(-20120)]);
             $p->prepare('UPDATE westy_alert_queue_items SET started_at=? WHERE session_id=1')->execute([$at(-20120)]);
@@ -241,15 +305,69 @@ if ($queueCase) {
             $p->prepare('UPDATE jobs SET created_at=?,queued_at=?,picked_at=?,finished_at=? WHERE id=?')
                 ->execute([$at(-20100),$at(-20100),$at(-20030),$at(-20000),$job]);
         }
-        if (in_array($scenario,['queue_verified','queue_new','queue_automatic','queue_transient'],true)) {
+        if ($roleStop || $skip || in_array($scenario,['queue_verified','queue_new','queue_automatic','queue_transient'],true)) {
             check(mp_baseline_alert_resolve($p,1,1,42,$at(3900)),'the sweep closes the original alert');
             foreach ([3900,4800,5700,6600,7500] as $offset) baseline_repair_observe($p,1,'mem','normal',42,$at($offset),$offset===3900?1:null);
         }
+        if ($roleStop) {
+            if ($scenario==='queue_role_delivery') {
+                $settled=westy_repair_reconcile($p,westy_workflow_for_session($p,1));
+                $frozen=westy_workflow_for_session($p,1)['pending_payload'];
+                check($settled['state']==='verified' && json_decode($frozen,true,32,JSON_THROW_ON_ERROR)['action']==='resolve',
+                    'the original recovery proof was committed before the role Stop');
+            }
+            check(westy_queue_get($p,$queue)['active_tenant']===null,'the observer belongs to a detached queue');
+            $member=ai_staff_member($p,'l1_tech');
+            s3_fixture_post($p,1,['action'=>'ai_staff_stop','ai_staff_id'=>$member['id']]);
+            check(ai_staff_member($p,'l1_tech')['status']==='stopped','the staff role Stop is durable');
+        }
         westy_queue_tick($p);
-        $verified=in_array($scenario,['queue_verified','queue_new','queue_automatic','queue_transient'],true);
-        check(westy_repair_current_attempt($p,$w)['state']===($verified?'verified':'failed')
-            && $item()['status']===($verified?'verified':'needs_human') && $jobs()===1,
-            'the parked case reconciles without a command while the second computer owns the slot: '.$scenario);
+        if ($scenario==='queue_role_delivery') {
+            $called=false;
+            $held=westy_workflow_deliver($p,1,static function()use(&$called):array { $called=true; return []; });
+            check(!$called && $held['remote_state']==='working' && $held['pending_payload']===$frozen && $item()['status']==='active'
+                && $jobs()===1,'neither the tick nor a direct retry sends a frozen resolve while L1 is stopped');
+            s3_fixture_post($p,1,['action'=>'ai_staff_resume','ai_staff_id'=>$member['id']]);
+            westy_queue_tick($p);
+            check(westy_workflow_for_session($p,1)['remote_state']==='resolved' && $item()['status']==='verified' && $jobs()===1,
+                'Resume can deliver the original frozen proof without another job');
+        }
+        if ($scenario==='queue_role_stop') {
+            $after=westy_workflow_for_session($p,1);
+            check($item()['status']==='active' && westy_repair_current_attempt($p,$w)['state']==='observing'
+                && $after['remote_state']==='working' && $after['pending_payload']===null && $jobs()===1,
+                'role Stop holds the detached observer despite a full hour of healthy evidence');
+        }
+        if ($skip) {
+            if ($scenario==='queue_skip_pending') {
+                check($item()['status']==='skipped' && $session()['status']==='error'
+                    && westy_workflow_for_session($p,1)['pending_payload']===$pendingStatus,
+                    'Skip commits even while the original status request is held for retry');
+                $p->exec("UPDATE westy_alert_workflows SET next_attempt_at=UTC_TIMESTAMP() WHERE tenant_id=1 AND session_id=1");
+            }
+            westy_queue_tick($p);
+            $handed=westy_workflow_for_session($p,1);
+            check($item()['status']==='skipped' && $item()['reason']==='skipped' && $session()['status']==='error'
+                && westy_repair_current_attempt($p,$w)['state']==='failed' && $handed['remote_state']==='needs_human'
+                && $handed['pending_payload']===null && westy_queue_get($p,$queue)['status']==='completed' && $jobs()===1,
+                'Skip hands off without a command and completes the detached queue within two ticks: '.$scenario);
+        }
+        if ($scenario==='queue_persistent') {
+            check((int)$p->query('SELECT @observer_failures')->fetchColumn()===6 && $session()['status']==='error'
+                && westy_workflow_for_session($p,1)['remote_state']==='needs_human'
+                && $item()['status']==='needs_human' && westy_repair_current_attempt($p,$w)['state']==='observing'
+                && (int)westy_queue_tick_errors($p,$item())['failures']===3,'persistent deadline failure closes the session and hands off even when the attempt row is unwritable');
+            $p->exec('DROP TRIGGER fixture_terminal_write_error');
+            westy_queue_tick($p);
+            check((int)$p->query('SELECT @observer_failures')->fetchColumn()===6 && (int)westy_queue_tick_errors($p,$item())['failures']===3,
+                'the terminal observer is not retried');
+        }
+        if (!$roleStop && !$skip) {
+            $verified=in_array($scenario,['queue_verified','queue_new','queue_automatic','queue_transient'],true);
+            check(westy_repair_current_attempt($p,$w)['state']===($verified?'verified':'failed')
+                && $item()['status']===($verified?'verified':'needs_human') && $jobs()===1,
+                'the parked case reconciles without a command while the second computer owns the slot: '.$scenario);
+        }
         if ($scenario==='queue_stop') check(westy_queue_get($p,$queue)['status']==='stopped'
             && (int)westy_queue_get($p,$nextQueue)['active_item_id']===(int)$sibling['id'],
             'Stop reaches the original parked queue and leaves the new queue pointing to its own computer');

@@ -666,7 +666,7 @@ function westy_repair_record_facts(PDO $pdo,array $w,array $r,array $e,string $s
     return ['undoing'=>$kept && $undoing,'note'=>$note];
 }
 
-function westy_repair_evidence(PDO $pdo,array $w,array $r): array
+function westy_repair_evidence(PDO $pdo,array $w,array $r,bool $includeBaselineReading=true): array
 {
     $q=tenant_prepare($pdo,"SELECT j.id AS job_id,j.status AS job_status,j.exit_code,j.finished_at,a.status AS alert_status,a.resolved_at,a.rule_key,a.compare_op AS op,a.threshold,
         st.last_eval_at,st.last_val,st.breach_level,o.verification_timeout_min,o.outcome_state,ex.generation,ex.delivered_at,ex.refused_at,ex.script_sha256 AS execution_sha256,j.payload,
@@ -684,7 +684,7 @@ function westy_repair_evidence(PDO $pdo,array $w,array $r): array
     $e['lineage_valid']=$e && westy_repair_recipe((string)$e['rule_key'])!==null && hash_equals($r['script_sha256'],(string)$e['execution_sha256'])
         && hash_equals($r['script_sha256'],hash('sha256',(string)$e['payload']))
         && ($e['job_status']!=='done' || $e['delivered_at']!==null && $e['refused_at']===null);
-    if (($e['lineage_valid']??false) && (westy_repair_recipe($e['rule_key'])['value_kind']??null)==='baseline_band') {
+    if ($includeBaselineReading && ($e['lineage_valid']??false) && (westy_repair_recipe($e['rule_key'])['value_kind']??null)==='baseline_band') {
         require_once __DIR__.'/baseline_repair.php';
         $observation=baseline_repair_evidence($pdo,(int)$r['automation_run_id']);
         $e['last_eval_at']=$observation['last_eval_at']??null;
@@ -786,6 +786,11 @@ function westy_repair_reconcile(PDO $pdo, array $w, ?callable $clock=null): ?arr
                 $next['state']='failed'; $next['reason']='authority_or_ownership_changed'; $next['verified_at']=null;
             }
         }
+        // Serialize a parked observer's verification with the staff role Stop before freezing its ticket resolution.
+        if ($next['state']==='verified' && $r['state']==='observing'
+            && (westy_repair_recipe($e['rule_key']??'')['value_kind']??null)==='baseline_band'
+            && (westy_queue_item_for_session($pdo,(int)$w['session_id'])['reason']??null)==='observing_baseline'
+            && baseline_repair_role_stopped($pdo)) return array_intersect_key($r,$next);
         $w=westy_workflow_for_session($pdo,(int)$w['session_id']);
         $resolve=null;
         if ($startable && $next['state']==='verified' && $r['state']!=='verified') {

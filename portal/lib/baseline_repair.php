@@ -96,13 +96,95 @@ function baseline_repair_waiting(PDO $pdo,array $workflow,int $now): bool
 {
     $r=westy_repair_current_attempt($pdo,$workflow);
     if (!$r || $r['state']!=='observing') return false;
-    $e=westy_repair_evidence($pdo,$workflow,$r);
+    return baseline_repair_waiting_evidence($r,westy_repair_evidence($pdo,$workflow,$r,false),$now);
+}
+
+function baseline_repair_waiting_evidence(array $r,array $e,int $now): bool
+{
     $finish=self_healing_v2_utc_parse($e['finished_at']??null);
     $recipe=westy_repair_recipe($e['rule_key']??'');
     $delivered=self_healing_v2_utc_parse($e['delivered_at']??null);
-    return $finish!==null && $delivered!==null && $finish>=$delivered && $e['lineage_valid'] && ($recipe['value_kind']??null)==='baseline_band'
+    return $r['state']==='observing' && $finish!==null && $delivered!==null && $finish>=$delivered && $e['lineage_valid'] && ($recipe['value_kind']??null)==='baseline_band'
         && $e['job_status']==='done' && (string)$e['exit_code']==='0'
         && $now<$finish+60*(int)$e['verification_timeout_min']+WESTY_BASELINE_SUSTAIN_SECONDS+$recipe['max_gap_seconds'];
+}
+
+/** Use a current member read when the caller is about to commit a closure or deliver it. */
+function baseline_repair_role_stopped(PDO $pdo): bool
+{
+    return ai_staff_installed($pdo) && (ai_staff_member($pdo,'l1_tech',$pdo->inTransaction())['status']??null)==='stopped';
+}
+
+function baseline_repair_item_matches(array $item,array $w): bool
+{
+    return (int)$w['agent_id']===(int)$item['agent_id'] && (int)$w['alert_id']===(int)$item['alert_id']
+        && (int)$w['session_id']===(int)$item['session_id'] && $w['customer_id']===$item['customer_id']
+        && mp_baseline_alert_metric($item['rule_key'])!==null;
+}
+
+/** End the queue case independently of the monitoring operation that failed. Never dispatch or infer recovery. */
+function baseline_repair_handoff(PDO $pdo,array $item): void
+{
+    $tid=tenant_require();
+    $sid=(int)$item['session_id'];
+    $closed=mp_active_tenant_write($pdo,$tid,static function()use($pdo,$item,$tid,$sid):bool {
+        $current=westy_queue_item_for_session($pdo,$sid);
+        if (!$current || (int)$current['id']!==(int)$item['id'] || !in_array($current['status'],['active','draining'],true)
+            || !in_array($current['reason'],['observing_baseline','skipping_baseline'],true)) return false;
+        $session=westy_diag_session_get($pdo,$tid,$sid);
+        if (!$session || (int)$session['agent_id']!==(int)$current['agent_id']) {
+            westy_queue_finish_item($pdo,$current,'needs_human','alert_changed');
+            return false;
+        }
+        $skip=$current['reason']==='skipping_baseline';
+        westy_diag_session_close($pdo,$tid,$sid,'error',null,$skip?'escalation:stopped':'escalation:not_verified');
+        westy_queue_finish_item($pdo,$current,$skip?'skipped':'needs_human',$skip?'skipped':'needs_human');
+        return true;
+    });
+    // The local disposition is durable even if recording the attempt or sending the handoff fails.
+    if ($closed) westy_repair_sweep_row($pdo,'baseline handoff',static fn()=>baseline_repair_deliver_handoff($pdo,$item));
+}
+
+/** Flush a previous status first. An uncertain event keeps its original identity and backoff. */
+function baseline_repair_deliver_handoff(PDO $pdo,array $item): void
+{
+    // The next event must commit before its first send, including after a delayed status receipt.
+    for ($pass=0;$pass<2;++$pass) {
+        $queued=mp_active_tenant_write($pdo,tenant_require(),static function()use($pdo,$item):bool {
+            $sid=(int)$item['session_id'];
+            $current=westy_queue_item_for_session($pdo,$sid);
+            if (!$current || (int)$current['id']!==(int)$item['id'] || !in_array($current['status'],['needs_human','skipped'],true)) return false;
+            $w=westy_workflow_for_session($pdo,$sid);
+            if (!$w || !baseline_repair_item_matches($current,$w)) return false;
+            $attempt=null;
+            try {
+                $attempt=westy_repair_current_attempt($pdo,$w,true);
+                if (($attempt['state']??null)==='observing') {
+                    $reason=$current['status']==='skipped'?'authority_or_ownership_changed':'recovery_not_verified';
+                    tenant_query($pdo,"UPDATE westy_repair_attempts SET state='failed',reason=?
+                        WHERE tenant_id=? AND workflow_id=? AND automation_run_id=? AND state='observing'",
+                        [$reason,tenant_require(),$w['id'],$attempt['automation_run_id']]);
+                    westy_repair_event($pdo,$w,'failed',$reason);
+                }
+            } catch (PDOException $e) {
+                if (!$pdo->inTransaction() || westy_stop_retryable_database_error($e)) throw $e;
+                if ($w['remote_state']==='working' && $w['pending_payload']===null)
+                    error_log('[milepost] Baseline handoff committed. The attempt record needs a retry.');
+            }
+            if ($w['remote_state']!=='working' || !westy_workflow_delivery_binding($pdo,$w)) return false;
+            if ($w['pending_payload']!==null) {
+                $action=json_decode($w['pending_payload'],true,32,JSON_THROW_ON_ERROR)['action'];
+                if (!in_array($action,['status','progress','escalate'],true)) return false;
+                $w=westy_workflow_deliver($pdo,$sid);
+            }
+            if ($w && $w['remote_state']==='working' && $w['pending_payload']===null) {
+                westy_repair_escalate($pdo,$w,' '.westy_repair_helper_failure_sentence($item['rule_key'],$attempt??[]));
+                return true;
+            }
+            return false;
+        });
+        if (!$queued) return;
+    }
 }
 
 /** Called under the tenant queue mutex on every tick, even while another case owns the command slot. */
@@ -122,8 +204,7 @@ function baseline_repair_tick_parked(PDO $pdo,array $item): void
             $q=westy_queue_get($pdo,$item['queue_id']);
             $w=westy_workflow_for_session($pdo,$sid);
             $attempt=$w?westy_repair_current_attempt($pdo,$w):null;
-            if (!$q || !$attempt || (int)$w['agent_id']!==(int)$item['agent_id'] || (int)$w['alert_id']!==(int)$item['alert_id']
-                || $w['customer_id']!==$item['customer_id'] || mp_baseline_alert_metric($item['rule_key'])===null
+            if (!$q || !$attempt || !baseline_repair_item_matches($item,$w)
                 || !in_array($attempt['state'],['observing','verified','failed','recurrence'],true)) {
                 westy_diag_session_close($pdo,$tid,$sid,'error',null,'escalation:gate_refused');
                 if ($w && (int)$w['alert_id']===(int)$item['alert_id'] && $w['customer_id']===$item['customer_id']
@@ -132,6 +213,18 @@ function baseline_repair_tick_parked(PDO $pdo,array $item): void
                     westy_workflow_deliver($pdo,$sid);
                 }
                 westy_queue_finish_item($pdo,$item,'needs_human','alert_changed');
+                return;
+            }
+            if ($item['reason']==='skipping_baseline') {
+                baseline_repair_handoff($pdo,$item);
+                return;
+            }
+            if (baseline_repair_role_stopped($pdo)) {
+                // A resolve frozen before Stop stays parked until Resume, including when its reply was lost.
+                if ($attempt['state']==='verified' && $w['pending_payload']!==null) return;
+                if ($q['status']==='stopping' || !baseline_repair_waiting($pdo,$w,time())) {
+                    baseline_repair_handoff($pdo,$item);
+                }
                 return;
             }
             // A delayed ticket receipt can be retried without losing the observation to the two-hour limit.
@@ -154,15 +247,16 @@ function baseline_repair_tick_parked(PDO $pdo,array $item): void
                 $w=westy_workflow_deliver($pdo,$sid);
                 if ($w && $w['pending_payload']!==null && (int)$w['attempts']<10) return;
             }
-            if ($item['reason']==='skipping_baseline') westy_queue_finish_item($pdo,$item,'skipped','skipped');
-            elseif (($decision['state']??null)==='verified' && ($w['remote_state']??null)==='resolved')
+            if (($decision['state']??null)==='verified' && ($w['remote_state']??null)==='resolved')
                 westy_queue_finish_item($pdo,$item,'verified','verified');
             else westy_queue_finish_item($pdo,$item,'needs_human',$q['status']==='stopping'?'stopped':'needs_human');
         });
     } catch (Throwable $e) {
         if ($e instanceof TenantScopeMissing || $e instanceof TenantNotScoped || $pdo->inTransaction()) throw $e;
-        // The observer's transaction has unwound. Retry its receipt on the next tick and let the foreground run.
-        westy_queue_tick_failure($pdo,$item,$e);
+        // One bad receipt cannot keep the tenant's foreground or the observer's own device fenced forever.
+        if (westy_queue_tick_failure($pdo,$item,$e)) {
+            baseline_repair_handoff($pdo,$item);
+        }
     } finally { diag_unlock($pdo,$lock); }
 }
 
@@ -199,7 +293,7 @@ function westy_baseline_recovery(array $r,array $e,int $now): array
         && ($e['breach_level']??null)==='none';
     $out['healthy_since']=$healthy?self_healing_v2_utc($since):null;
     if ($last!==null) $out['last_evidence_at']=self_healing_v2_utc($last);
-    if ($now>$deadline) return ['state'=>'failed','reason'=>$healthy?'recovery_window_incomplete':'recovery_not_verified']+$out;
+    if ($now>=$deadline) return ['state'=>'failed','reason'=>$healthy?'recovery_window_incomplete':'recovery_not_verified']+$out;
     // A later tick may recognize a full hour earned inside the outcome window, but cannot extend it.
     $inWindow=$last;
     if ($healthy && $last>$finish+$window) {
@@ -215,6 +309,5 @@ function westy_baseline_recovery(array $r,array $e,int $now): array
         && $resolved>$finish && $resolved<=$finish+$window && $resolved<=$last && (int)($e['active_same_rule_count']??-1)===0
         && ($e['outcome_state']??null)==='healed')
         return ['state'=>'verified','reason'=>'sustained_monitoring','verified_at'=>self_healing_v2_utc($now)]+$out;
-    if ($now===$deadline) return ['state'=>'failed','reason'=>$healthy?'recovery_window_incomplete':'recovery_not_verified']+$out;
     return ['state'=>'observing']+$out;
 }
