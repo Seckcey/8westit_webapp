@@ -20,8 +20,24 @@ test('client mapping uses the owned selected client and validates the session be
 });
 test('customer mode requires customer storage and both scoped catalogues before enabling installation', () => {
   const source = readFileSync('portal/lib/bitdefender_deploy_store.php','utf8');
-  assert.match(source, /mp_bd_customer_deployment_pending\(\$rawConfig, \$slug\)/);
-  assert.match(source, /bd_customer_storage_ready\(\$pdo\)/);
-  assert.match(source, /bd_customer_binding_same\(\$catalogue\['binding'\] \?\? \[\], \$inventory\['binding'\] \?\? \[\]\)/);
+  // The customer branch ends at its own closing brace, before the account-wide catalogue.
+  const customerMode = source.match(/^([ \t]*)if \(mp_bd_customer_deployment_pending\b[\s\S]*?^\1\}/m)?.[0] ?? '';
+  assert.match(customerMode, /mp_bd_customer_deployment_pending\(\$rawConfig, \$slug\)/);
+  assert.match(customerMode, /bd_customer_storage_ready\(\$pdo\)/);
+  const decision = [
+    '$reason = bd_customer_evidence_reason($owner, $catalogue, $inventory);',
+    'if ($reason !== null) {',
+    "$eligibility = ['ok' => false, 'reason' => $reason];",
+    '} else {',
+    "$packages = $catalogue['data'];",
+  ].join(' ');
+  assert.ok(customerMode.replace(/\s+/g, ' ').includes(decision), 'only a null evidence reason opens the packages branch');
+  assert.equal((customerMode.match(/\$packages\s*=(?!=)/g) ?? []).length, 1, 'no other customer branch can assign packages');
+
+  const deployment = readFileSync('portal/lib/bitdefender_customer_deployment.php', 'utf8');
+  const evidenceReason = deployment.match(/^function bd_customer_evidence_reason\b[\s\S]*?^\}/m)?.[0] ?? '';
+  assert.match(evidenceReason,
+    /return bd_customer_binding_same\(\$catalogue\['binding'\] \?\? \[\], \$inventory\['binding'\] \?\? \[\]\)\s*\?\s*null\s*:\s*'customer_mapping_changed';/,
+    'the evidence helper must refuse mismatched package and inventory bindings');
   assert.match(execFileSync('php', ['portal/tests/bitdefender_customer_deployment_test.php'], {encoding:'utf8'}), /BITDEFENDER CUSTOMER DEPLOYMENT TESTS PASSED/);
 });

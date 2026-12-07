@@ -34,7 +34,8 @@ if (!mp_managed_customer_dispatch_enabled()) {
 try {
     $pdo = db();
     $total = ['sent' => 0, 'failed' => 0, 'dead' => 0, 'due' => 0];
-    $tenantRun = mp_run_active_tenants($pdo, function () use ($pdo, $line, &$total): void {
+    $held = ['stranded' => 0, 'never_delivered' => 0, 'dead' => 0];
+    $tenantRun = mp_run_active_tenants($pdo, function () use ($pdo, $line, &$total, &$held): void {
         $result = mp_managed_customer_dispatch_due($pdo, 10);
         foreach (array_keys($total) as $key) {
             if (!isset($result[$key]) || !is_int($result[$key]) || $result[$key] < 0) {
@@ -46,12 +47,24 @@ try {
         }
         foreach (array_keys($total) as $key) $total[$key] += $result[$key];
         if ($result['dead'] > 0) {
-            $line("WARNING: {$result['dead']} managed customer event(s) dead-lettered — inspect bounded outbox diagnostics before re-queuing.");
+            $line("WARNING: {$result['dead']} managed customer event(s) dead-lettered — inspect with list-held before using requeue-dead-letter.");
+        }
+        $summary = mp_managed_customer_held_summary($pdo);
+        if (count($summary) !== count($held)) throw new UnexpectedValueException('Invalid managed customer held summary.');
+        foreach (array_keys($held) as $key) {
+            if (!isset($summary[$key]) || !is_int($summary[$key]) || $summary[$key] < 0) {
+                throw new UnexpectedValueException('Invalid managed customer held summary.');
+            }
+            $held[$key] += $summary[$key];
         }
     });
     if ($tenantRun['exit_code'] !== 0) {
         $line("managed customer dispatch FAILED: attempted={$tenantRun['attempted']} failed={$tenantRun['failed']}");
         $mpHeartbeat?->finish($tenantRun['exit_code']); exit($tenantRun['exit_code']);
+    }
+    if (array_sum($held) > 0) {
+        $prefix = $held['stranded'] > 0 || $held['dead'] > 0 ? 'WARNING: ' : '';
+        $line($prefix . "managed customer held: stranded={$held['stranded']} never_delivered={$held['never_delivered']} dead={$held['dead']} — run managed_customer_operator.php list-held");
     }
     $line("managed customer dispatch: sent={$total['sent']} deferred={$total['failed']} dead={$total['dead']} of {$total['due']}");
 } catch (Throwable $e) {

@@ -24,6 +24,7 @@ try {
     foreach (['tenancy.php','script_runs.php','westy_workflow.php','westy_workflow_continuation.php','westy_repair_continuation.php','westy_takeback.php','endpoint_shell_policy.php','westy_workflow_policy.php','westy_workflow_learning.php','westy_queue_policy.php','westy_alert_queue.php','westy_capability_policy.php','westy_automatic_queue.php','automation_alert_age.php','westy_hardware.php','westy_hardware_contract.php','ai_staff.php','westy_stop.php'] as $file) copy(__DIR__.'/../lib/'.$file,$temp.'/lib/'.$file);
     copy(__DIR__.'/../cron/westy_workflow.php',$temp.'/cron/westy_workflow.php');
     copy(__DIR__.'/../lib/repair_settlement.php',$temp.'/lib/repair_settlement.php');
+    copy(__DIR__.'/../lib/repair_execution.php',$temp.'/lib/repair_execution.php');
     copy(__DIR__.'/../lib/westy_automatic_retry.php',$temp.'/lib/westy_automatic_retry.php');
     queue_check(hash_file('sha256',$temp.'/cron/westy_workflow.php')===hash_file('sha256',__DIR__.'/../cron/westy_workflow.php'),'cron source runs byte-for-byte');
     $source = file_get_contents($temp.'/cron/westy_workflow.php');
@@ -129,6 +130,7 @@ PHP);
 CREATE TABLE users(id INTEGER PRIMARY KEY,tenant_id INTEGER,is_active INTEGER,role TEXT);
 CREATE TABLE clients(id INTEGER PRIMARY KEY,tenant_id INTEGER,suite_customer_id TEXT);
 CREATE TABLE agents(id INTEGER PRIMARY KEY,tenant_id INTEGER,client_id INTEGER,is_archived INTEGER);
+CREATE TABLE jobs(id INTEGER PRIMARY KEY,agent_id INTEGER,job_type TEXT,status TEXT,exit_code INTEGER);
 CREATE TABLE alerts(id INTEGER PRIMARY KEY,agent_id INTEGER,status TEXT);
 CREATE TABLE westy_diag_sessions(id INTEGER PRIMARY KEY,tenant_id INTEGER,user_id INTEGER,agent_id INTEGER,workflow_key TEXT,status TEXT,created_at TEXT,closed_at TEXT,polls INTEGER DEFAULT 0);
 CREATE TABLE westy_alert_workflows(id TEXT PRIMARY KEY,tenant_id INTEGER,agent_id INTEGER,alert_id INTEGER,session_id INTEGER,tenant_slug TEXT,customer_id TEXT,remote_state TEXT,remote_version INTEGER DEFAULT 1,pending_payload TEXT,attempts INTEGER DEFAULT 0,last_error TEXT,next_attempt_at TEXT,updated_at TEXT,ticket_id INTEGER,ticket_url TEXT);
@@ -202,12 +204,12 @@ PHP);
     }
 
     // The earlier runs cover a pre-S5 fixture. Now let the real work-log hook classify a synthetic 1213.
-    foreach (['westy_case_log.php', 'repair_execution.php', 'repair_recipes.php', 'script_catalog.php',
+    foreach (['westy_case_log.php', 'repair_recipes.php', 'script_catalog.php',
         'westy_lesson_sources.php', 'westy_routes.php'] as $file) copy(__DIR__.'/../lib/'.$file, $temp.'/lib/'.$file);
     $pdo->exec('UPDATE westy_diag_sessions SET agent_id=4 WHERE id=1');
     $readWorkflow = static fn(PDO $db) => $db->query('SELECT * FROM westy_alert_workflows WHERE session_id=1')->fetch();
     $cron = $temp.'/cron/westy_workflow.php';
-    $summary = "Westy workflow: settled=0 settle_held=0 settle_unattributed=0 settle_errors=0 takeback_sent=0 takeback_granted=0 takeback_final=0 takeback_waiting=0 tenants=1 failed=0 start_failed=0 held=0 intake_refused=0 intake_blocked=0\n";
+    $summary = "Westy workflow: settled=0 settle_held=0 settle_unattributed=0 settle_errors=0 takeback_sent=0 takeback_granted=0 takeback_final=0 takeback_waiting=0 takeback_held=0 takeback_unbound=0 resume_expired=0 tenants=1 failed=0 start_failed=0 held=0 intake_refused=0 intake_blocked=0\n";
     foreach (['rolled-back', 'still-open', 'workflow'] as $fault) {
         $pdo->exec("UPDATE westy_alert_workflows SET attempts=3,last_error=NULL,pending_payload=NULL,next_attempt_at=NULL,
             updated_at='2000-01-01 00:00:00' WHERE session_id=1");
@@ -215,7 +217,7 @@ PHP);
         $peerPolls = (int)$pdo->query('SELECT polls FROM westy_diag_sessions WHERE id=2')->fetchColumn();
         $run = queue_php($cron, $fault);
         if ($fault === 'workflow') {
-            queue_check($run['code'] === 1 && $run['out'] === "Westy workflow: settled=0 settle_held=0 settle_unattributed=0 settle_errors=0 takeback_sent=0 takeback_granted=0 takeback_final=0 takeback_waiting=0 tenants=1 failed=0 start_failed=0 held=1 intake_refused=0 intake_blocked=0\n"
+            queue_check($run['code'] === 1 && $run['out'] === "Westy workflow: settled=0 settle_held=0 settle_unattributed=0 settle_errors=0 takeback_sent=0 takeback_granted=0 takeback_final=0 takeback_waiting=0 takeback_held=0 takeback_unbound=0 resume_expired=0 tenants=1 failed=0 start_failed=0 held=1 intake_refused=0 intake_blocked=0\n"
                 && $run['err'] === 'Westy stopped session 1; operator review required.'.PHP_EOL, 'ordinary reconcile deadlock reports the operator hold');
             $held = $readWorkflow($pdo);
             queue_check((int)$held['attempts'] === 10 && $held['last_error'] === 'workflow_needs_operator', 'ordinary reconcile deadlock still writes the durable hold');

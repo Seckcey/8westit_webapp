@@ -9,11 +9,11 @@ const read = file => fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
 const allWriters = JSON.parse(read('portal/tests/script_run_writers.json'));
 const manifest = allWriters.filter(r => r.handling === 'exclude');
 
-test('reviewed inventory covers all 31 direct writers and the joined repair writer', () => {
-  assert.equal(manifest.length, 32);
+test('reviewed exclusions cover all 32 jobs updates and the joined repair receipt update', () => {
+  assert.equal(manifest.length, 33);
   assert.equal(new Set(manifest.map(r => r.file)).size, 14);
-  assert.equal(manifest.filter(r => /^update jobs\b/.test(r.sql)).length, 31);
-  assert.equal(manifest.filter(r => r.next_slice === 'delegate').length, 5);
+  assert.equal(manifest.filter(r => /^update jobs\b/.test(r.sql)).length, 32);
+  assert.equal(manifest.filter(r => r.next_slice === 'delegate').length, 6);
   for (const row of manifest) {
     assert.equal(row.handling, 'exclude');
     assert.equal(row.signature, crypto.createHash('sha256').update(row.sql).digest('hex'));

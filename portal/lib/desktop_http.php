@@ -34,5 +34,11 @@ function desktop_http_fail(Throwable $error): void
     $reason='service_unavailable';$status=503;
     if($error instanceof DesktopRefused||$error instanceof CustomerPortalRefused){$reason=$error->reason;$status=$error->status;}
     elseif($error instanceof JsonException){$reason='invalid_request';$status=400;}
+    elseif($error instanceof PDOException){
+        $driver=$error->errorInfo[1]??null;
+        $state=(string)($error->errorInfo[0]??$error->getCode());
+        error_log('[milepost] desktop database error driver='.(is_numeric($driver)?(int)$driver:'unknown')
+            .' SQLSTATE='.(preg_match('/\A[0-9A-Z]{5}\z/',$state)===1?$state:'unknown'));
+    }
     http_response_code($status);echo json_encode(['ok'=>false,'reason'=>$reason],JSON_THROW_ON_ERROR);
 }

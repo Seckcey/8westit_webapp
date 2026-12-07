@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/bitdefender_install_reason_view.php';
 
 function bd_customer_install_render(array $m): void
 {
@@ -20,8 +21,10 @@ function bd_customer_install_render(array $m): void
           <div><dt>Active protection</dt><dd><?= $detail === null ? 'Provider verification required' : e(mp_security_gateway_protection_label($detail['protection_state'])) ?></dd></div>
         </dl>
         <p class="bd-help">Package selection does not purchase a license. An installation receipt does not prove current protection or MDR monitoring.</p>
-        <?php if (!$context['may_request']): ?>
-          <p><?= $context['eligibility']['ok'] ? 'An admin or technician must review an available package and confirm installation.' : e(bd_deploy_reason_text($context['eligibility']['reason'])) ?></p>
+        <?php if (!$context['eligibility']['ok']): ?>
+          <p><?php bd_customer_install_render_reason($context, (int)($m['clientId'] ?? 0)); ?></p>
+        <?php elseif (!$context['may_request']): ?>
+          <p>An admin or technician must review an available package and confirm installation.</p>
         <?php elseif (!empty($m['installationReview'])): ?>
           <form method="post">
             <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
@@ -42,7 +45,7 @@ function bd_customer_install_render(array $m): void
                 <?php foreach ($package['warnings'] as $warning): ?><p class="bd-help"><?= e(bd_deploy_warning_text($warning)) ?></p><?php endforeach; ?>
               </div>
             <?php endforeach; ?></fieldset>
-            <p>Installation runs with full system rights at the next agent check-in. It may take several minutes and may require a restart. The receipt remains pending until Bitdefender confirms enrollment, policy and the selected modules.</p>
+            <p>This review is valid for 15 minutes. Installation runs with full system rights at the next agent check-in. It may take several minutes and may require a restart. The receipt remains pending until Bitdefender confirms enrollment, policy and the selected modules.</p>
             <label for="bd-customer-confirm">Type <strong>INSTALL BITDEFENDER</strong> to confirm installation on this computer.</label>
             <input id="bd-customer-confirm" name="confirm" autocomplete="off" required>
             <button type="submit" class="btn-primary">Confirm installation</button>

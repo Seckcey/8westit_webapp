@@ -133,12 +133,22 @@ function bd_customer_review(array &$session, array $owner, array $binding, array
     $session['bd_customer_reviews'] = $bucket; return $token;
 }
 
-function bd_customer_review_selection(array $session, mixed $token, array $owner, array $binding, array $package, ?int $now = null): ?array
+function bd_customer_live_review(array $session, mixed $token, ?int $now): ?array
 {
     if (!is_string($token) || preg_match('/^[a-f0-9]{48}$/D', $token) !== 1) return null;
     $review = $session['bd_customer_reviews'][$token] ?? null;
-    if (!is_array($review) || ($review['expires'] ?? 0) < ($now ?? time())
-        || !bd_customer_binding_same($binding, $review['binding'] ?? [])
+    return is_array($review) && ($review['expires'] ?? 0) >= ($now ?? time()) ? $review : null;
+}
+
+function bd_customer_review_refusal(array $session, mixed $token, ?int $now = null): string
+{
+    return bd_customer_live_review($session, $token, $now) === null ? 'review_expired' : 'review_changed';
+}
+
+function bd_customer_review_selection(array $session, mixed $token, array $owner, array $binding, array $package, ?int $now = null): ?array
+{
+    $review = bd_customer_live_review($session, $token, $now);
+    if ($review === null || !bd_customer_binding_same($binding, $review['binding'] ?? [])
         || (int)$owner['id'] !== (int)$review['owner']['id'] || (int)$owner['client_id'] !== (int)$review['owner']['client_id']
         || (int)$owner['tenant_id'] !== (int)$review['owner']['tenant_id'] || $owner['suite_customer_id'] !== $review['owner']['suite_customer_id']) return null;
     foreach ($review['packages'] as $seen) {

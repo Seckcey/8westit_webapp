@@ -6,6 +6,7 @@ require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping se
 require_once __DIR__ . '/../lib/patch.php';
 require_once __DIR__ . '/../lib/patch_planner.php';
 require_once __DIR__ . '/../lib/patch_restart_gate.php';
+require_once __DIR__ . '/../lib/repair_execution.php';
 require_once __DIR__ . '/../lib/alerts.php';   // mw_is_active_now() for the per-rollout window flags
 enforce_https();
 if (!current_user()) json_err('Unauthorized', 401);
@@ -64,15 +65,57 @@ $label = static function (string $t, ?int $id) use ($cmap, $smap, $gmap, $amap):
 
 // Rollouts with per-state progress.
 $rollouts = [];
+$heldByAgent = [];
 $reviewScopes = null;
 foreach (patch_rollouts_list() as $ro) {
     $roId = (int)$ro['id'];
     $by = ['pending' => 0, 'installing' => 0, 'installed' => 0, 'verified' => 0, 'failed' => 0];
     try {
-        $st = $pdo->prepare('SELECT state, COUNT(*) c FROM patch_rollout_targets WHERE rollout_id=? GROUP BY state');
-        $st->execute([$roId]);
+        $st = tenant_query($pdo, 'SELECT t.state, COUNT(*) c FROM patch_rollout_targets t
+            JOIN patch_rollouts r ON r.id=t.rollout_id
+            WHERE r.tenant_id=? AND r.id=? GROUP BY t.state', [tenant_require(), $roId]);
         foreach ($st as $r) $by[$r['state']] = (int)$r['c'];
-    } catch (Throwable $e) { /* pre-migration */ }
+    } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
+    catch (Throwable $e) { /* pre-migration */ }
+    $held = 0;
+    if ($by['pending'] > 0) {
+        try {
+            $targets = tenant_query($pdo, "SELECT t.agent_id FROM patch_rollout_targets t
+                JOIN patch_rollouts r ON r.id=t.rollout_id JOIN agents a ON a.id=t.agent_id AND a.tenant_id=r.tenant_id
+                WHERE r.tenant_id=? AND r.id=? AND t.state='pending' AND EXISTS
+                (SELECT 1 FROM jobs j WHERE j.agent_id=a.id AND j.status='expired' AND j.exit_code IS NULL
+                 AND j.job_type IN ('powershell','cmd'))", [tenant_require(), $roId])->fetchAll(PDO::FETCH_COLUMN);
+            $ownSnapshot = $targets !== [] && !$pdo->inTransaction();
+            if ($ownSnapshot) $pdo->beginTransaction();
+            try {
+                foreach ($targets as $target) {
+                    $agentId = (int)$target;
+                    $heldByAgent[$agentId] ??= repair_execution_hold_notice($pdo, $agentId) !== null;
+                    if ($heldByAgent[$agentId]) ++$held;
+                }
+            } finally {
+                if ($ownSnapshot && $pdo->inTransaction()) $pdo->rollBack();
+            }
+        } catch (PDOException|WestyQueueRefused|JsonException $e) {
+            $held = 0;
+        }
+    }
+    $failures = [];
+    if ($by['failed'] > 0) {
+        $failedTargets = tenant_query($pdo, "SELECT t.agent_id, t.ring, t.last_error FROM patch_rollout_targets t
+            JOIN patch_rollouts r ON r.id=t.rollout_id
+            JOIN agents a ON a.id=t.agent_id AND a.tenant_id=r.tenant_id
+            WHERE r.tenant_id=? AND r.id=? AND t.state='failed'
+            ORDER BY t.updated_at DESC, t.id DESC LIMIT 25", [tenant_require(), $roId]);
+        foreach ($failedTargets as $target) {
+            $id = (int)$target['agent_id'];
+            $failures[] = [
+                'name' => $amap[$id] ?? "Computer #$id",
+                'ring' => (string)$target['ring'],
+                'last_error' => (string)$target['last_error'],
+            ];
+        }
+    }
     // Window feasibility: a specific window must exist AND be enabled to be resolvable; "any active
     // window" (window_id null) is resolvable if any enabled window exists. window_active = right now.
     $wid = $ro['window_id'] !== null ? (int)$ro['window_id'] : 0;
@@ -111,7 +154,8 @@ foreach (patch_rollouts_list() as $ro) {
         'window_active'     => $winActive,
         'advance_after_min' => (int)$ro['advance_after_min'],
         'max_failure_pct'   => (float)$ro['max_failure_pct'],
-        'progress'          => $by,
+        'progress'          => $by + ['held' => $held],
+        'failures'          => $failures,
         'total'             => array_sum($by),
     ];
 }

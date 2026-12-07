@@ -148,6 +148,8 @@ if ($method === 'GET') {
             );
             $stmt->execute(array_merge([$claimAgent['id']], $allowedJobTypes));
             $candidate = false;
+            $coordinateShell = null;
+            $pollHold = null;
             while ($next = $stmt->fetch()) {
                 if (native_update_claim_deferred($pdo, $claimAgent, $next)) continue;
                 if (in_array($next['job_type'], ['powershell','cmd'], true)) {
@@ -155,6 +157,8 @@ if ($method === 'GET') {
                     // Native work has its own authenticated claimant. Preserve its
                     // original fence and let unrelated inventory reach this route.
                     if (endpoint_shell_job_is_native($pdo, (int)$claimAgent['id'], (int)$next['id'])) continue;
+                    $coordinateShell ??= repair_execution_required($pdo, (int)$claimAgent['id']);
+                    if (repair_execution_poll_deferred($pdo, (int)$claimAgent['id'], (int)$next['id'], $coordinateShell, $pollHold)) continue;
                 }
                 $candidate = $next; break;
             }
@@ -243,7 +247,8 @@ if ($method === 'GET') {
                         $refuse->execute(['Native operation authorization expired or changed.', (int)$candidate['id'], (int)$claimAgent['id']]);
                     }
                 }
-                if ($claimAllowed && !mp_native_is_job((string)$candidate['job_type']) && repair_execution_required($pdo,(int)$claimAgent['id'])) {
+                if ($claimAllowed && !mp_native_is_job((string)$candidate['job_type'])
+                    && ($coordinateShell ?? repair_execution_required($pdo,(int)$claimAgent['id']))) {
                     $claimAllowed=repair_execution_claim($pdo,(int)$candidate['id'],(int)$claimAgent['id']);
                 }
                 if ($claimAllowed && $candidate['job_type'] === 'restart') {

@@ -713,6 +713,25 @@ $gateway = static function (string $url, array $headers, int $timeout, int $max,
 $review = static fn(): array => ['expires' => time() + 900, 'idempotency_key' => 'bdc-' . bin2hex(random_bytes(16)), 'correlation_id' => mp_security_gateway_intent_id('corr')];
 $agentRow = static fn(int $id): array => $p->query('SELECT * FROM agents WHERE id = ' . $id)->fetch();
 $noRevocation = static function (array $principal): void {};
+// These refusals stop before the catalogue read. Exercise the public install handler and its real audit writer.
+$deployConfig = ['enabled' => true, 'base_url' => 'https://gateway.example.invalid', 'tenant_slugs' => ['8west'],
+    'key_id' => 'fixture-reader', 'hmac_secret' => str_repeat('r', 32), 'deploy_enabled' => true,
+    'deploy_key_id' => 'fixture-deployer', 'deploy_hmac_secret' => str_repeat('d', 32)];
+$newAudit = $p->prepare('SELECT tenant_id, user_id, agent_id, action, detail FROM audit_log WHERE id > ? ORDER BY id');
+foreach ([
+    [" \tINSTALL BITDEFENDER\r\n", 'unrecognized package ' . str_repeat('x', 43), 'package_ref_invalid', 'Choose an installation package.'],
+    ['install bitdefender', $package['package_ref'], 'confirmation_mismatch', 'Type INSTALL BITDEFENDER exactly to confirm this deployment.'],
+] as [$confirm, $postedRef, $reason, $expectedMessage]) {
+    $lastAudit = (int)$p->query('SELECT COALESCE(MAX(id), 0) FROM audit_log')->fetchColumn();
+    $answer = tenant_scope(1, static fn(): array => bd_deploy_handle_request($p, $agentRow(316), ['id' => 9, 'role' => 'tech'],
+        ['confirm' => $confirm, 'package_ref' => $postedRef], $deployConfig));
+    $newAudit->execute([$lastAudit]);
+    $rows = $newAudit->fetchAll();
+    cbea_check($answer === ['err', $expectedMessage] && count($rows) === 1
+        && (int)$rows[0]['tenant_id'] === 1 && (int)$rows[0]['user_id'] === 9 && (int)$rows[0]['agent_id'] === 316
+        && $rows[0]['action'] === 'bitdefender_deploy_refused' && $rows[0]['detail'] === 'reason=' . $reason,
+        "the install handler returns the $reason message and writes one tenant-owned, code-only refusal");
+}
 // The benefit branch of the staff INSTALL (bd_deploy_handle_request) in the bound tenant: context, intent, then one Gateway call.
 $staffInstall = static fn(int $agentId, array $reviewed): array => tenant_scope(1, static fn(): array => mp_cbp_handle_request($p,
     mp_cbp_context($p, $agentRow($agentId), $benefitCustomer, $noRevocation), $agentRow($agentId), ['id' => 9], $benefitCustomer, $package, $reviewed, $gateway));

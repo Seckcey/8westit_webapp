@@ -80,6 +80,17 @@ function mp_managed_customer_dispatch_due(stdClass $pdo, int $limit): array {
     if ($scenario==='aggregate') return ['due'=>2,'sent'=>1,'failed'=>1,'dead'=>1];
     return ['due'=>0,'sent'=>0,'failed'=>0,'dead'=>0];
 }
+function mp_managed_customer_held_summary(stdClass $pdo): array {
+    static $call=0; $call++;
+    return match (getenv('MP_MANAGED_CUSTOMER_DRIVER_SCENARIO')) {
+        'aggregate' => ['stranded'=>$call, 'never_delivered'=>2, 'dead'=>$call-1],
+        'informational' => ['stranded'=>0, 'never_delivered'=>3, 'dead'=>0],
+        'missing-held' => ['stranded'=>0, 'dead'=>0],
+        'invalid-held' => ['stranded'=>-1, 'never_delivered'=>0, 'dead'=>0],
+        'string-held' => ['stranded'=>0, 'never_delivered'=>0, 'dead'=>'0'],
+        default => ['stranded'=>0, 'never_delivered'=>0, 'dead'=>0],
+    };
+}
 PHP;
 if (file_put_contents($libDir . DIRECTORY_SEPARATOR . 'managed_customer.php', $stub) !== strlen($stub)) {
     fwrite(STDERR, "Could not write driver stub.\n"); exit(2);
@@ -93,12 +104,21 @@ $idle = run_managed_customer_driver($driver, 'idle');
 check_driver($idle['status'] === 0
     && (bool)preg_match('/managed customer dispatch: sent=0 deferred=0 dead=0 of 0\R$/', $idle['output']),
     'idle enabled tick emits one bounded terminal receipt');
+check_driver(!str_contains($idle['output'], 'managed customer held:'), 'idle tenants print no held report');
 
 $aggregate = run_managed_customer_driver($driver, 'aggregate');
 check_driver($aggregate['status'] === 0
     && str_contains($aggregate['output'], 'WARNING: 1 managed customer event(s) dead-lettered')
     && (bool)preg_match('/managed customer dispatch: sent=3 deferred=2 dead=1 of 5\R$/', $aggregate['output']),
     'cross-tenant totals and dead-letter warning are conserved');
+$heldLine = 'WARNING: managed customer held: stranded=3 never_delivered=4 dead=1 — run managed_customer_operator.php list-held';
+check_driver(substr_count($aggregate['output'], 'managed customer held:') === 1
+    && preg_match('/' . preg_quote($heldLine, '/') . '\R[^\r\n]*managed customer dispatch: sent=3 deferred=2 dead=1 of 5\R$/',
+        $aggregate['output']) === 1, 'one count-only held warning sums both tenants immediately before the dispatch receipt');
+$info = run_managed_customer_driver($driver, 'informational');
+check_driver($info['status'] === 0 && !str_contains($info['output'], 'WARNING:')
+    && str_contains($info['output'], 'managed customer held: stranded=0 never_delivered=6 dead=0'),
+    'only never-delivered rows produce an informational line and successful exit');
 
 $failure = run_managed_customer_driver($driver, 'failure');
 check_driver($failure['status'] === 1
@@ -111,6 +131,13 @@ check_driver($invalid['status'] === 1
     && str_contains($invalid['output'], 'managed customer dispatch FAILED: attempted=2 failed=2')
     && !str_contains($invalid['output'], 'managed customer dispatch: sent='),
     'non-conserving result fails closed without a success receipt');
+foreach (['missing-held', 'invalid-held', 'string-held'] as $scenario) {
+    $invalidHeld = run_managed_customer_driver($driver, $scenario);
+    check_driver($invalidHeld['status'] === 1
+        && str_contains($invalidHeld['output'], 'managed customer dispatch FAILED: attempted=2 failed=2')
+        && !str_contains($invalidHeld['output'], 'managed customer dispatch: sent='),
+        $scenario . ' summary fails without a success receipt');
+}
 
 echo "\n$passes passed, $failures failed\n";
 exit($failures === 0 ? 0 : 1);

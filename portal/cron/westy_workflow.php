@@ -17,6 +17,7 @@ require_once __DIR__ . '/../lib/westy_diag_driver.php';
 require_once __DIR__ . '/../lib/westy_automatic_queue.php';
 require_once __DIR__ . '/../lib/westy_hardware.php';
 require_once __DIR__ . '/../lib/repair_settlement.php';
+require_once __DIR__ . '/../lib/repair_execution.php';
 
 /* Uses the same durable command/approval driver and Stop controls as the staff UI. */
 // Keep reconciliation available after a feature switch is disabled. No switch releases a fence.
@@ -26,7 +27,8 @@ try {
     $heldSessions = 0;
     $intakeRefused = $intakeBlocked = $intakeReadFailures = 0;
     $settlement=['settled'=>0,'held'=>0,'unattributed'=>0,'errors'=>0];
-    $result = mp_run_active_tenants($pdo, static function () use ($pdo, &$startFailures, &$heldSessions, &$intakeRefused, &$intakeBlocked, &$intakeReadFailures, &$settlement): void {
+    $holdLapsed = 0;
+    $result = mp_run_active_tenants($pdo, static function () use ($pdo, &$startFailures, &$heldSessions, &$intakeRefused, &$intakeBlocked, &$intakeReadFailures, &$settlement, &$holdLapsed): void {
         $tid = tenant_require();
         try {
             foreach(repair_settlement_tick($pdo) as $key=>$count)$settlement[$key]+=$count;
@@ -34,6 +36,8 @@ try {
             ++$settlement['errors'];
             error_log('[milepost] Repair settlement unavailable for tenant '.$tid.' ('.get_class($e).')');
         }
+        try { $holdLapsed += repair_execution_hold_lapse_tick($pdo); }
+        catch (Throwable $e) { error_log('[milepost] Hold lapse audit unavailable for tenant '.$tid.' ('.get_class($e).')'); }
         mp_hw_tick($pdo);
         $queueLock = diag_lock($pdo, 'queue');
         if ($queueLock === null) return;
@@ -195,8 +199,10 @@ try {
     $takeback=westy_takeback_counts();
     fwrite(STDOUT, 'Westy workflow: settled='.$settlement['settled'].' settle_held='.$settlement['held']
         .' settle_unattributed='.$settlement['unattributed'].' settle_errors='.$settlement['errors']
+        .($holdLapsed > 0 ? ' hold_lapsed='.$holdLapsed : '')
         .' takeback_sent='.$takeback['sent'].' takeback_granted='.$takeback['granted'].' takeback_final='.$takeback['final']
-        .' takeback_waiting='.$takeback['waiting']
+        .' takeback_waiting='.$takeback['waiting'].' takeback_held='.$takeback['held']
+        .' takeback_unbound='.$takeback['unbound'].' resume_expired='.$takeback['expired']
         . ' tenants=' . $result['attempted'] . ' failed=' . $result['failed'] . ' start_failed=' . $startFailures
         . ' held=' . $heldSessions . ' intake_refused=' . $intakeRefused . ' intake_blocked=' . $intakeBlocked."\n");
     $exitCode=$startFailures>0||$heldSessions>0||$intakeBlocked>0?1:$result['exit_code'];

@@ -15,9 +15,12 @@ $q = static function (string $sql, array $params = []) use ($p): PDOStatement {
 };
 $p->exec("UPDATE tenants SET slug='8west' WHERE id=1");
 $p->exec("ALTER TABLE clients ADD name VARCHAR(128) NOT NULL DEFAULT '', ADD UNIQUE KEY uq_fixture_client(tenant_id,id)");
-$p->exec('ALTER TABLE agents ADD heartbeat_secs INT NOT NULL DEFAULT 60');
-$p->exec('CREATE TABLE sites(id INT UNSIGNED PRIMARY KEY,client_id INT UNSIGNED NOT NULL)');
-$p->exec('CREATE TABLE device_groups(id INT UNSIGNED PRIMARY KEY,client_id INT UNSIGNED NOT NULL)');
+$p->exec('ALTER TABLE agents ADD heartbeat_secs INT NOT NULL DEFAULT 60, ADD display_name VARCHAR(128), ADD hostname VARCHAR(128)');
+$p->exec('CREATE TABLE agent_metrics_latest (agent_id INT UNSIGNED PRIMARY KEY,uptime_secs BIGINT UNSIGNED,sampled_at DATETIME) ENGINE=InnoDB');
+$p->exec("CREATE TABLE sites(id INT UNSIGNED PRIMARY KEY,client_id INT UNSIGNED NOT NULL,name VARCHAR(128) NOT NULL DEFAULT '')");
+$p->exec("CREATE TABLE device_groups(id INT UNSIGNED PRIMARY KEY,client_id INT UNSIGNED NOT NULL,site_id INT UNSIGNED,name VARCHAR(128) NOT NULL DEFAULT '')");
+$p->exec("ALTER TABLE maintenance_windows ADD name VARCHAR(128) NOT NULL DEFAULT ''");
+$p->exec("ALTER TABLE policies ADD name VARCHAR(128) NOT NULL DEFAULT ''");
 $q("INSERT INTO clients(id,tenant_id,name) VALUES(2,2,'Other MSP')");
 foreach (range(3, 13) as $client) $q('INSERT INTO clients(id,tenant_id,name) VALUES(?,1,?)', [$client, "Client $client"]);
 $q('UPDATE agents SET client_id=2 WHERE tenant_id=2 AND id=2');
@@ -121,6 +124,7 @@ mkdir($root.'/cron', 0700);
 mkdir($root.'/public', 0700);
 copy(__DIR__.'/../cron/patch_rollout.php', $root.'/cron/patch_rollout.php');
 copy(__DIR__.'/../public/patches_action.php', $root.'/public/patches_action.php');
+copy(__DIR__.'/../public/patches_data.php', $root.'/public/patches_data.php');
 copy(__DIR__.'/westy_s1_fixture.php', $root.'/fixture_user.php');
 file_put_contents($root.'/patch_request.php', <<<'PHP'
 <?php
@@ -141,8 +145,14 @@ if (in_array($argv[1], ['tick','hold_tick'], true)) {
     }
     return;
 }
-tenant_bind(1);
-$GLOBALS['s1_fixture_user'] = ['id'=>1,'role'=>'admin','tenant_id'=>1];
+$tenantId = $argv[1] === 'data-2' ? 2 : 1;
+tenant_bind($tenantId);
+$GLOBALS['s1_fixture_user'] = ['id'=>$tenantId,'role'=>'admin','tenant_id'=>$tenantId];
+if (in_array($argv[1], ['data-1', 'data-2'], true)) {
+    $_SERVER['REQUEST_METHOD'] = 'GET';
+    require __DIR__.'/public/patches_data.php';
+    return;
+}
 $_SERVER['REQUEST_METHOD'] = 'POST';
 $_POST = ['csrf'=>'synthetic-s1-csrf'] + json_decode($argv[1], true, 512, JSON_THROW_ON_ERROR);
 ob_start();
@@ -175,6 +185,34 @@ $run = static function (string $arg, ?callable $whileLocked = null) use ($root):
 $post = static fn(array $fields): array => json_decode($run(json_encode($fields, JSON_THROW_ON_ERROR)), true, 512, JSON_THROW_ON_ERROR);
 $tick = static fn() => $run('tick');
 $schedule = static fn(int $id): array => $q('SELECT * FROM patch_rollout_schedules WHERE tenant_id=1 AND id=?', [$id])->fetch();
+
+// Read the staff endpoint as each tenant. Both rollouts have a real failure to find.
+$expectedFailures = [
+    1 => ['name'=>'Office PC', 'ring'=>'canary', 'last_error'=>'Install returned <retry> & stopped'],
+    2 => ['name'=>'Workshop PC', 'ring'=>'early', 'last_error'=>'Restart timed out'],
+];
+$failedRolloutIds = [];
+foreach ($expectedFailures as $tenantId => $failure) {
+    // The base fixture assigns agent 1 to tenant 1 and agent 2 to tenant 2.
+    $q('UPDATE agents SET display_name=? WHERE id=? AND tenant_id=?', [$failure['name'], $tenantId, $tenantId]);
+    $q("INSERT INTO patch_rollouts(tenant_id,ring_order,status) VALUES(?,?,'completed')",
+        [$tenantId, json_encode([$failure['ring']], JSON_THROW_ON_ERROR)]);
+    $failedRolloutIds[$tenantId] = (int)$p->lastInsertId();
+    $q("INSERT INTO patch_rollout_targets(rollout_id,agent_id,ring,state,last_error) VALUES(?,?,?,'failed',?)",
+        [$failedRolloutIds[$tenantId], $tenantId, $failure['ring'], $failure['last_error']]);
+}
+// A retained target whose device now belongs to tenant 2 must also be absent from tenant 1's details.
+$q("INSERT INTO patch_rollout_targets(rollout_id,agent_id,ring,state,last_error) VALUES(?,2,'canary','failed','Reassigned device')",
+    [$failedRolloutIds[1]]);
+foreach ([1 => 2, 2 => 1] as $tenantId => $otherTenantId) {
+    $reply = json_decode($run("data-$tenantId"), true, 512, JSON_THROW_ON_ERROR);
+    check($reply['ok'] === true, "tenant $tenantId can read rollout data");
+    $rows = array_column($reply['rollouts'], null, 'id');
+    check(($rows[$failedRolloutIds[$tenantId]]['failures'] ?? null) === [$expectedFailures[$tenantId]],
+        "tenant $tenantId receives its failed computer's display name, ring and exact agent error");
+    check(!isset($rows[$failedRolloutIds[$otherTenantId]]), "tenant $tenantId cannot see the other tenant's failed rollout");
+}
+
 check($post(['action'=>'schedule_delete','id'=>$first]) === [409,['ok'=>false,'error'=>'Turn the standard schedule off instead.']],
     'admin delete through the real action returns 409 with the off instruction');
 check($post(['action'=>'schedule_toggle','id'=>$first,'enabled'=>0])[0] === 200

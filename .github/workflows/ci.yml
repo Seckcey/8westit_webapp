@@ -129,6 +129,7 @@ jobs:
           php portal/tests/alert_ignore_test.php
           php portal/tests/work_queue_page_test.php
           php portal/tests/bitdefender_provisioning_test.php
+          php portal/tests/bitdefender_auto_provision_test.php
           php portal/tests/bitdefender_customer_deployment_test.php
           php portal/tests/customer_benefit_protection_test.php
           php portal/tests/customer_protection_replacements_test.php
@@ -186,6 +187,7 @@ jobs:
           php portal/tests/westy_hub_waiting_test.php
           php portal/tests/compliance_scope_test.php
           php portal/tests/setup_links_admin_only_test.php
+          php portal/tests/tool_toggle_scope_test.php
           php portal/tests/setup_status_test.php
           php portal/tests/msp_settings_test.php
           php portal/tests/suite_client_company_test.php
@@ -233,6 +235,7 @@ jobs:
           php portal/tests/westy_eval_schema_test.php
           php portal/tests/westy_eval_export_test.php
           php portal/tests/westy_eval_routing_test.php
+          php portal/tests/westy_eval_replay_test.php
           php portal/tests/westy_case_log_test.php
           php portal/tests/westy_hardware_test.php
           php portal/tests/westy_workflow_driver_test.php
@@ -393,6 +396,7 @@ jobs:
         run: |
           php portal/tests/remote_readiness_db_test.php
           php portal/tests/tenancy_db_test.php
+          php portal/tests/staff_device_access_mysql_test.php
           php portal/tests/help_votes_mysql_test.php
           php portal/tests/westy_help_health_mysql_test.php
           php portal/tests/cron_heartbeat_mysql_test.php
@@ -416,6 +420,7 @@ jobs:
           php portal/tests/android_operations_mysql_test.php
           php portal/tests/bitdefender_deployments_migration_mysql_test.php
           php portal/tests/bitdefender_customer_deployments_migration_mysql_test.php
+          php portal/tests/bitdefender_provision_requests_migration_mysql_test.php
           php portal/tests/self_healing_v2_migration_mysql_test.php
           php portal/tests/central_devices_migration_mysql_test.php
           php portal/tests/self_healing_v2_runtime_mysql_test.php
@@ -470,7 +475,7 @@ jobs:
           sudo install -d -m 0700 /run/8west-westy-test
           # Each independent synthetic process gets an empty, genuine no-swap tmpfs.
           trap 'if mountpoint -q /run/8west-westy-test; then sudo umount /run/8west-westy-test; fi' EXIT
-          for desktop_suite in customer_access_desktop_mysql_test customer_staff_access_mysql_test desktop_simple_signin_mysql_test endpoint_shell_mysql_test endpoint_shell_alert_mysql_test endpoint_terminal_mysql_test desktop_control_v2_mysql_test endpoint_terminal_alert_mysql_test westy_autonomy_mysql_test westy_s1_mysql_test westy_case_verdict_mysql_test westy_eventlog_case_mysql_test repair_memory_helper_mysql_test repair_cpu_helper_mysql_test ai_staff_mysql_test westy_recipe_first_mysql_test westy_autonomy_s4_mysql_test desktop_connection_mysql_test; do
+          for desktop_suite in customer_access_desktop_mysql_test customer_staff_access_mysql_test desktop_simple_signin_mysql_test endpoint_shell_mysql_test endpoint_shell_alert_mysql_test endpoint_terminal_mysql_test desktop_control_v2_mysql_test endpoint_terminal_alert_mysql_test westy_autonomy_mysql_test westy_s1_mysql_test westy_case_verdict_mysql_test westy_eventlog_case_mysql_test repair_memory_helper_mysql_test repair_cpu_helper_mysql_test ai_staff_mysql_test westy_recipe_first_mysql_test westy_autonomy_s4_mysql_test desktop_connection_mysql_test desktop_lock_order_mysql_test; do
             sudo mount -t tmpfs -o rw,nosuid,nodev,noexec,noswap,mode=0700,size=16m tmpfs /run/8west-westy-test
             sudo chown "$(id -u):$(id -g)" /run/8west-westy-test
             php "portal/tests/${desktop_suite}.php"
@@ -506,11 +511,13 @@ jobs:
           php portal/tests/westy_alert_queue_mysql_test.php
           php portal/tests/westy_intake_fence_mysql_test.php
           php portal/tests/repair_settlement_mysql_test.php
+          php portal/tests/repair_fence_mysql_test.php
           php portal/tests/westy_desk_outage_mysql_test.php
           php portal/tests/westy_capability_policy_mysql_test.php
           php portal/tests/westy_s11_mysql_test.php
           php portal/tests/westy_repair_continuation_mysql_test.php
           php portal/tests/westy_eval_export_mysql_test.php
+          php portal/tests/westy_eval_replay_mysql_test.php
           php portal/tests/ai_staff_migration_mysql_test.php
           php portal/tests/westy_admin_actions_mysql_test.php
           php portal/tests/westy_case_setup_mysql_test.php chain --standing

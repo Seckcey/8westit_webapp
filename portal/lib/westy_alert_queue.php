@@ -176,7 +176,8 @@ function westy_queue_session_blocker(PDO $pdo): ?array
         if($prior['status']==='expired'&&repair_execution_ended($pdo,(int)$prior['agent_id'],(int)$prior['job_id']))continue;
         $item=westy_queue_item_for_session($pdo,(int)$prior['id']);
         // A confirmed UNKNOWN handoff releases only the tenant's scheduling slot.
-        // The unchanged execution records still fence this device at admission.
+        // repair_execution_expired_hold() holds this device for new automatic and scheduled work
+        // until settlement, reconciliation or the hold deadline. Allow still admits a technician's own attended request.
         if($item&&westy_queue_unknown_completed($pdo,$item))continue;
         if(westy_queue_adaptive_unknown_settled($pdo,$prior,$item))continue;
         // A mismatched job still blocks admission. Only the tenant's case can identify this blocker.

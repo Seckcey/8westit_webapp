@@ -360,7 +360,7 @@ layout_header('Updates', $user);
       <label class="chk upd-preset"><input type="radio" name="ro-preset" class="ro-preset" value="staged" checked> <span>Test computers, then Everyone<small>Computers set to Test computers go first. Computers set to Everyone follow once those look healthy. Computers set to Early group are not updated by this plan.</small></span></label>
       <label class="chk upd-preset"><input type="radio" name="ro-preset" class="ro-preset" value="full"> <span>Test computers, then Early group, then Everyone<small>All three stages in turn. Computers set to Servers or Skip are left out.</small></span></label>
       <label class="chk upd-preset"><input type="radio" name="ro-preset" class="ro-preset" value="all"> <span>The Everyone stage only<small>One stage, with no test first. Computers set to Test computers or Early group are not updated by this plan.</small></span></label>
-      <p class="muted small upd-safety-line">Unless you change it: wait 1 day between stages, and stop if more than 20% of computers fail.</p>
+      <p class="muted small upd-safety-line">By default, the plan waits 1 day between stages. It stops when two or more computers fail and they make up at least 20% of a stage or of the whole plan. One failed computer never stops it at this setting.</p>
       <details class="upd-safety">
         <summary>Show safety settings</summary>
         <div class="rule-editor-row">
@@ -369,7 +369,7 @@ layout_header('Updates', $user);
           <label class="chk"><input type="checkbox" class="ro-ring" value="broad" checked> Everyone</label>
           <label class="chk" id="ro-server-wrap"><input type="checkbox" class="ro-ring" value="server" id="ro-server"> Servers</label>
           <label>Wait this long between stages<select id="ro-advance"><option value="60">1 hour</option><option value="240">4 hours</option><option value="1440" selected>1 day</option><option value="4320">3 days</option></select></label>
-          <label>Stop the plan if more than this share of computers fail (%)<input type="number" id="ro-maxfail" class="upd-narrow" value="20" step="1"></label>
+          <label>Stop the plan when two or more computers fail and they are at least this share of a stage or of the whole plan (%). Unless set to 0, one failed computer never stops the plan. 0 = stop on any failure.<input type="number" id="ro-maxfail" class="upd-narrow" value="20" step="1"></label>
         </div>
         <p class="muted small">A plan updates only the computers whose stage is one of the stages ticked here. Workstations start in Everyone. Windows Server computers use Servers unless set to Skip.</p>
       </details>
@@ -552,6 +552,17 @@ layout_header('Updates', $user);
         meter.ariaHidden = 'true'; progTd.appendChild(meter);
       }
       progTd.appendChild(el('div', null, `${p.verified || 0} of ${ro.total} done, ${p.failed || 0} failed, ${inprog} in progress`));
+      if (p.held > 0) progTd.appendChild(el('div', null, `${p.held} held: an earlier command expired with no result. Open the computer to see how to release it.`));
+      const listedFailures = ro.failures || [];
+      if (listedFailures.length) {
+        const failures = el('ul');
+        for (const failure of listedFailures) {
+          failures.appendChild(el('li', null, `${stageLbl(failure.ring)} · ${failure.name}: ${failure.last_error || 'No reason recorded.'}`));
+        }
+        progTd.appendChild(failures);
+      }
+      const unlistedFailures = (p.failed || 0) - listedFailures.length;
+      if (unlistedFailures > 0) progTd.appendChild(el('div', null, `and ${unlistedFailures} more`));
       if (gate.held) {
         progTd.appendChild(el('div', 'muted small', 'Held because computers in this stage have open or acknowledged alerts'));
         progTd.appendChild(el('div', null, gate.reason));

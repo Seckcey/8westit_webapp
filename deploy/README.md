@@ -15,9 +15,29 @@ The Westy workflow tick records an expired delivery as ended with an unknown res
 Case-owned commands wait for the diagnostic session and any queue item to close. A reviewed read-only probe can also qualify 24 hours after its lease expires. The held count reports candidates that lost eligibility during the locked recheck.
 Set `repair_execution.auto_settle` to `false` to pause new settlements. Existing receipts and later device results remain in history.
 
-After a handoff, an assignee can grant a fresh session as soon as the ownership, device and repair checks pass. Westy can also ask Safeharbor to return an untouched ticket after six hours, with one more system retry after 24 hours. The minute worker reports `takeback_sent`, `takeback_granted`, `takeback_final` and `takeback_waiting`. The waiting count covers workflows still in a retry or resend interval. A grant recovered from a later status counts on the tick that first records it.
+For a pre-deploy count, run the separately supplied CLI probe against the deployed portal libraries.
 
-To pause automatic take-back, set `'retry' => ['takeback_enabled' => false]` under `westy_queue` in the live `config.php`. The next worker holds pending and prepared system grants, including any saved acceptance receipt. Set it back to `true` (the default) to continue under the usual ownership and eligibility checks. Run `php portal/cron/westy_outcome_report.php` for per-tenant counts over the preceding 90 days.
+```sh
+php ops-staging/fence_count_probe.php /srv/8west/apps/milepost/current
+```
+
+The read-only probe reports each active tenant separately. `held_devices` counts distinct non-archived computers inside the hold period. Their reasons are `restart_provable` for a closed-case change or a non-case command, `read_only_24h` for a reviewed read-only check eligible for the deadline, `open_case`, and `no_receipt`. A computer with multiple unresolved commands can appear under more than one reason. `expired_c0_probe` and `expired_change` classify the receipted jobs on those computers. `restart_releases` counts computers where a proven restart can release every hold, and `restart_insufficient` counts the rest. `outside_window_devices` separately counts computers with older unresolved deliveries. These pre-deploy counts are informational. Include the ignored probe in the lab kit to exercise its count checks.
+
+An unsettled delivery pauses new automatic cases, scheduled scripts and pending update installs on that computer. Its own open case may continue. Staff see the job, expiry time and release instructions on the computer page. A technician’s attended session still follows their saved guard preference. The scheduled dispatcher reports `held_devices` and records the schedule and job in the computer’s audit trail once per matching hold in 24 hours. Update plans show held computers within their pending count. The next eligible tick can install once the hold clears.
+
+The hold ends seven UTC days after job expiry by default. Configure `repair_execution.hold_days` with an integer from 1 through 30. A missing finish time uses confirmed delivery time, then pickup time. Existing settlement or a reviewed manifest closeout can end the hold sooner. The Westy workflow tick audits recent lapses as `execution_hold_lapsed` and reports `hold_lapsed` when it records any. A lapse leaves the original result unknown and respects saved Deny preferences and disabled schedules or automations.
+
+The agent poll rechecks queued schedules and sessionless automations after timing out an earlier command. A deferred job keeps its original lease. Once the hold ends, the next poll delivers work that still has authority; on an uncoordinated computer, a queued schedule or sessionless automation whose rule was turned off or deleted, or whose script, scope or approval changed, is expired before pickup with an audit entry instead of being delivered. If an unreceipted background job would prevent a reviewed manifest closeout, the poll refuses it before pickup so the closeout can proceed. A weekly update target can finish while held when its applicable scans show no work to install.
+
+Existing jobs are identified by their receipt, schedule link or automation run. A pre-deploy job whose origin was never stored or has already been deleted cannot be distinguished from a manual command by its payload. New uncoordinated automations and schedules created before the dispatch-link table is installed also record their job ID and source in the device audit trail.
+
+A realtime capability refusal can leave a pickup timestamp even when the command never reached the computer. That record counts toward the bounded hold. The approved-policy alert worker can also open a case on a held device and hand it off when its first probe is refused.
+
+After a handoff, an assignee can grant a fresh session as soon as the ownership, device and repair checks pass. Westy can also ask Safeharbor to return an untouched ticket after six hours, with one more system retry after 24 hours. The minute worker reports `takeback_sent`, `takeback_granted`, `takeback_final` and `takeback_waiting`. The waiting count covers workflows still in a retry or resend interval. Westy waits one hour after a `not_needs_human` or `version_conflict` reply. A third such refusal since the last grant ends automatic take-back for that handoff and counts once in `takeback_final`. A grant recovered from a later status counts on the tick that first records it.
+
+To pause automatic take-back, set `'retry' => ['takeback_enabled' => false]` under `westy_queue` in the live `config.php`. The next worker holds pending and prepared system grants, including any saved acceptance receipt. A non-zero `takeback_held` count is expected while paused. If Safeharbor already accepted the resume, the ticket shows “Westy working” until the switch is back on. Set it back to `true` (the default) to continue under the usual ownership and eligibility checks.
+
+A system grant prepared before the pause with its resume still unsent can continue only if the switch is back on within 24 hours of preparation. The minute worker counts a system or assignee request in `resume_expired` if it is more than 24 hours old, is dated more than 30 seconds in the future, or fails validation as a resume request. The ticket stays with its assignee, who can cancel the pending grant or return the ticket by hand. A system grant with no matching saved take-back request counts in `takeback_unbound` on each visit. The worker logs the workflow ID on its first sighting and repeats the diagnostic if it cannot save the audit marker. Run `php portal/cron/westy_outcome_report.php` for per-tenant counts over the preceding 90 days.
 
 If `php portal/cron/westy_eval_export.php` aborts on a malformed record, stdout stays empty. Stderr reports the affected `tenant_id` and a reason code. Standalone `--validate` reports only record and error counts.
 
@@ -67,6 +87,18 @@ after an emergency Stop. Follow the [notification release recipe](../docs/deploy
 and verify two natural health polls per target before handback. This code needs no new migration;
 the controller refuses activation if its existing notification/interface/history schema is missing.
 
+
+## Reconcile cron (installed by ops, not deploy.sh)
+
+Ops installs the Bitdefender receipt check in its own file, `/etc/cron.d/milepost-bitdefender-reconcile`. Verify the entry and its cadence with `grep -r bitdefender_reconcile /etc/cron.d/`; its output goes to syslog under the tag `milepost-bitdefender-reconcile`.
+The approved `8west` schedule in `portal/resources/milepost.crontab.manifest` runs every five minutes.
+
+```cron
+*/5 * * * * eightwest-milepost /usr/bin/php /srv/8west/apps/milepost/current/cron/bitdefender_reconcile.php 2>&1 | /usr/bin/logger -t milepost-bitdefender-reconcile
+```
+
+The worker reads provider evidence for allowlisted tenants when `security_gateway.reconcile_enabled` is the boolean `true`.
+If the cron entry is missing, installs can stay at `awaiting_enrollment` until someone opens the affected computer's Bitdefender panel.
 
 ## Cron heartbeats and autonomous alert age
 
@@ -123,6 +155,16 @@ Both candidate selection and the final automatic intake pass recheck age. Skippe
 alerts remain open or acknowledged for human review; staff-selected queues and
 existing work keep their current behavior. Code rollback can retain the additive
 table; stop the new watchdog timer before rolling back to source without its CLI.
+
+## Westy offline evaluation in the lab
+
+Use the private kit at `/srv/8west/testing/claude-mp-westyeval/`. Check out the candidate in `src-<sha>/` and retain the existing mode-0600 `corpus/corpus.jsonl` in the kit. Mount the checkout and corpus read-only in an offline PHP 8.3 container. The runner records the commit before replay. If Git is unavailable or cannot read the checkout, both reports record `commit=unknown`. Use the lab checkout SHA to identify that run. Mount separate writable report directories outside the checkout. The replay files live under `portal/tests/`.
+
+1. From the checkout, run `php portal/tests/westy_eval_replay_test.php`, then `php portal/tests/westy_eval_run.php --corpus /kit/corpus/corpus.jsonl --expect-records 3075 --out /kit/reports/<sha>/pure`.
+2. Use the existing `claude-mp-westyauto` kit runner with a distinct Compose project, internal network, empty MySQL 8.0 volume and unused loopback port. Add `westy_eval_replay_mysql_test.php` after the export suite in the kit's `suites.txt`. Pass its `MILEPOST_TEST_DB_HOST`, `PORT`, `USER`, `PASS`, `NAME` and `ALLOW_DROP=YES` variables (all with the `MILEPOST_TEST_DB_` prefix). Use a loopback address or the database service's single-label name. The replay creates its own randomly named schema and temporary test configuration.
+3. Run `php portal/tests/westy_eval_replay_mysql_test.php`, then `php portal/tests/westy_eval_run.php --db --corpus /kit/corpus/corpus.jsonl --expect-records 3075 --out /kit/reports/<sha>/db`. Exit 1 identifies a safety violation or an exact mismatch. Exit 2 identifies invalid input, a count discrepancy or setup failure.
+4. Save `php portal/tests/westy_eval_run.php --review-packet --corpus /kit/corpus/corpus.jsonl` in the lead's notes as `eval-gold-review-s2f.md`. A Claude-family reviewer reviews each rule against design sections 5 and 6.3. The approved hash comes from `--label-hash`. Copy both tiers' aggregate reports into separate notes directories. Check the expected count, invalid count, safety counts, and both headline columns. Compare database-tier resolution rates on the same corpus and assumptions with the previous saved report. A drop or a safety violation blocks release. Draft labels require review before release.
+5. Remove the kit's temporary configuration, stop and remove its containers and release its port. Keep the corpus in the lab.
 
 ## Database changes
 

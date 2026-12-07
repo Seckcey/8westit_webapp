@@ -69,7 +69,7 @@ function sr_writer_matrix(PDO $db, array $inventory, bool $column, bool $storage
             if (preg_match('/([a-z_][a-z0-9_.]*)\s*=\s*$/', $prefix, $match)) {
                 $field = $match[1]; $columnName = substr($field, strrpos('.' . $field, '.'));
                 $params[] = match ($columnName) {
-                    'id' => $field === 'ar.id' ? 9001 : 9000,
+                    'id' => match ($field) { 'ar.id' => 9001, 'a.id' => 1, default => 9000 },
                     'agent_id', 'tenant_id' => 1,
                     'status' => str_contains($prefix, 'where') ? $status : 'done',
                     'exit_code' => 0,

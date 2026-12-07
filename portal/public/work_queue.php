@@ -271,7 +271,10 @@ layout_header('Needs attention', $user);
               <div class="attention-menu-panel">
                 <form method="post" action="attention_action.php">
                   <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="ignore"><input type="hidden" name="id" value="<?= $alertId ?>">
-                  <button type="submit" name="scope" value="once">Ignore once</button><button type="submit" name="scope" value="device">Ignore for this computer</button><button type="submit" name="scope" value="client"<?= $it['client'] === '' ? ' disabled title="Assign this computer to a client first"' : '' ?>>Ignore for this client</button>
+                  <button type="submit" name="scope" value="once">Ignore once</button><button type="submit" name="scope" value="device">Ignore for this computer</button>
+                  <?php if (($user['role'] ?? '') === 'admin'): ?>
+                  <button type="submit" name="scope" value="client"<?= $it['client'] === '' ? ' disabled title="Assign this computer to a client first"' : '' ?>>Ignore for this client</button>
+                  <?php endif; ?>
                   <p class="attention-menu-note">Ignoring hides this type of alert here. Monitoring continues.</p>
                 </form>
               </div>
