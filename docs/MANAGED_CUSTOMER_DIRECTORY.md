@@ -223,6 +223,16 @@ stops without a network call or attempt increment. The primary tenant is checked
 the three lists are read again after the exact row lock. A config-file change takes effect on the next
 short-lived worker process. Exact replay remains UUID-only and cannot be broadened by tenant-wide mode.
 
+The Safeharbor sender also has a `prior_delivery` route for a deletion whose original customer or
+signup route has gone away. The provider must still pass the primary tenant gate. The locked outbox
+history must start with active v1 and contain every version before the inactive event, up to the
+1,024-event lineage limit. Each predecessor must have a delivery timestamp and a clear dead-letter
+timestamp. The immediate predecessor must be active. The sender proves the frozen events and sends
+the original inactive bytes. A pending active rename therefore holds the deletion behind it.
+The deletion must still be the latest version. Once a restore is recorded, the earlier inactive
+step remains on the existing restore delivery path. Births, renames and restored active events
+continue to use their own routes.
+
 Headers are:
 
 ```text
@@ -248,9 +258,60 @@ Only HTTP 200 with exactly these five strictly typed, value-matching response ke
 
 Every other status/body retries on a 1-minute, 5-minute, 15-minute, then 1-hour schedule and dead-letters
 after 10 failed attempts. Response bodies are never stored. The earliest undelivered version is the only
-eligible event for a customer, so inactive cannot overtake active; a dead-letter blocks later versions until
-an operator reviews it. Exact replay below does not requeue or unblock a dead-letter; that remains a separate
-recovery decision rather than an implicit side effect of this canary tool.
+eligible event for a customer. A dead letter holds later versions until an operator reviews it.
+Use `requeue-dead-letter` to return the original event to normal scheduling.
+
+### Investigating held customer deletions
+
+After each drain, the worker counts undelivered inactive events at least 15 minutes old. `stranded`
+counts those with a delivery recorded for another version of that customer in the same tenant.
+`never_delivered` counts those with no recorded delivery at any version. These can persist during
+a customer UUID canary. `dead` counts every undelivered dead letter, including active events and
+events still inside the grace period. An old dead-lettered deletion contributes to both its
+inactive category and `dead`.
+
+Nonzero totals produce one count-only line immediately before the usual dispatch summary. For example,
+
+```text
+WARNING: managed customer held: stranded=2 never_delivered=1 dead=1 — run managed_customer_operator.php list-held
+```
+
+When only `never_delivered` is positive, the line starts with `managed customer held`. A zero count
+across all three omits the line. An otherwise successful tick exits zero.
+
+1. When `stranded > 0` or `dead > 0`, run `php portal/cron/managed_customer_operator.php list-held --tenant=<provider>`
+   for the provider under review. The result gives up to five complete tuples in outbox order.
+   When `more` is true, repeat with `--after-outbox-id=<last outbox_id>`. Each row includes the exact
+   event and customer IDs, version, status, frozen display name, raw payload SHA-256, attempts and reason.
+2. For `blocked_dead_letter`, inspect the earlier `dead_lettered` event for that customer. Review the
+   receiver receipt and the original event tuple. `requeue-dead-letter` works only for tenants explicitly
+   listed in `managed_customer_dispatch.tenant_slugs`. If `list-held` shows a dead letter for a tenant
+   admitted only through the managed-provider or signup route, the operator must first add that tenant
+   to `managed_customer_dispatch.tenant_slugs`. That is a configuration decision.
+   To retry a dead letter, run the plan below with values from that row. Apply repeats the tuple
+   with `--mode=apply` and the returned `--confirm`.
+
+   ```text
+   php portal/cron/managed_customer_operator.php requeue-dead-letter --tenant=<provider> --outbox-id=<id> --event-id=<uuid> --customer-id=<uuid> --expected-version=<version> --expected-status=<active|inactive> "--expected-name=<exact name>" --expected-payload-sha256=<sha256> --mode=plan
+   ```
+
+   Apply clears the dead-letter timestamp and error, resets attempts to zero and makes this same event
+   due now. The reset commits together with a tenant audit entry identifying the outbox row, event,
+   customer and source version. The last observed HTTP status and frozen bytes remain available.
+   Dispatch must be enabled, the tenant must be active, and every earlier version must already be delivered
+   with a clear dead-letter timestamp. Requeue sends nothing. The next drain needs an eligible route
+   for the requeued event. A requeued birth still needs its ordinary active-event route.
+3. For a current inactive event with delivered predecessors, use the exact
+   `deliver-inactive-event` plan and apply described below if operator delivery is needed.
+   For an already-restored chain, follow **Exact steps of an already-restored chain** below.
+   `routable_pending` can drain on the next tick. For `unroutable`, check the provider route,
+   original bytes and complete version history. For `blocked_pending`, inspect the earlier pending
+   version first. `retrying` shows retry or backoff state. An `armed` row needs reconciliation of
+   the existing exact operation before any further delivery.
+   Operators must clear persistent `unroutable` rows in `list-held` through recovery. Ten or more that repeatedly fail the locked check can fill all ten slots each tick and block later rows in that tenant.
+4. Check the next dispatch receipts and held counts. A recorded delivery is the proof that allows
+   the following version to advance. If a receiver outcome is uncertain, reconcile the immutable
+   event ID and its original bytes with the receiver before another send.
 
 ## Supported one-shot operator
 
@@ -397,8 +458,8 @@ sudo -u eightwest-milepost /usr/bin/php /srv/8west/apps/milepost/current/cron/ma
 
 `portal/db/migrations/2026-10-24_managed_customer_admission.sql` adds one nullable, insert-only
 `admission ENUM('created','restored')` column to both `managed_customer_outbox` and
-`managed_customer_identity_outbox`. It adds no table and changes no grant. Every existing row stays NULL:
-nothing is backfilled, and NULL history is never admitted.
+`managed_customer_identity_outbox`. It adds no table and changes no grant. Existing rows keep their
+NULL markers. A Safeharbor deletion with unmarked history can qualify separately through `prior_delivery`.
 
 **Who writes a marker.** Only these, on both channels inside one tenant transaction:
 - `create-identity` and the Customers page's reviewed onboarding (the same engine): `created` on v1;
@@ -434,8 +495,8 @@ The decoder of a stored row applies the same parity, so a mismatch is never sent
 **Who reads it.**
 - **Both senders**, for an allowlisted provider (`tenant_slugs`), add an admitted route beside the
   existing exact `customer_ids`, tenant-wide and self-signup routes. After the row lock they re-read
-  the marker prefix from their own outbox and reprove the full lineage. An absent, NULL or invalid
-  marker routes nothing and consumes no attempt. The earliest-undelivered rule is unchanged, so a
+  the marker prefix from their own outbox and reprove the full lineage. Only a valid marker can
+  authorize delivery through this route. The earliest-undelivered rule still applies, so a
   restored v3 waits behind its undelivered original v2.
 - **The ID sender** reads its own outbox, `managed_customer_identity_outbox`, with the restricted
   worker's existing `SELECT`; tenant and immutable-binding reads remain required. The MySQL
