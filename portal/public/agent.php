@@ -675,9 +675,12 @@ $render_flash = function () use ($flash, $rotationNotice, $id): void {
 ?>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 <?php if ($holdNotice !== null): ?>
+<?php $pathParts = explode($holdNotice['releases_at'], $holdNotice['path'], 2); ?>
 <div class="alert alert-warning"><strong><?= e($holdNotice['text']) ?></strong>
   since <time data-utc="<?= e($holdNotice['since']) ?>"><?= e($holdNotice['since']) ?> UTC</time>
-  (job #<?= e((string)$holdNotice['job_id']) ?>). <?= e($holdNotice['path']) ?></div>
+  (job #<?= e((string)$holdNotice['job_id']) ?>).
+  <?php if (isset($pathParts[1])): ?><?= e($pathParts[0]) ?><time data-utc="<?= e($holdNotice['releases_at']) ?>"><?= e($holdNotice['releases_at']) ?> UTC</time><?= e($pathParts[1]) ?><?php else: ?><?= e($holdNotice['path']) ?><?php endif; ?>
+  If nothing releases it sooner, this hold ends by itself on <time data-utc="<?= e($holdNotice['releases_at']) ?>"><?= e($holdNotice['releases_at']) ?> UTC</time>.</div>
 <?php endif; ?>
 <?php if ($rotationNotice !== null): ?>
 <div class="alert alert-warning" id="rotation-refused"><strong>This computer could not renew its sign-in key.</strong>

@@ -108,6 +108,62 @@ function repair_execution_not_started_probes(PDO $pdo,int $sid):array
     return $ids;
 }
 
+function repair_execution_hold_days(): int
+{
+    $days = cfg('repair_execution', [])['hold_days'] ?? null;
+    return is_int($days) && $days >= 1 && $days <= 30 ? $days : 7;
+}
+
+/** Select current holds for one device, or recently lapsed deliveries for the tenant's audit pass. */
+function repair_execution_hold_candidates(PDO $pdo, int $days, ?int $agentId, bool $lock, bool $lapsed = false, ?int $jobId = null): array
+{
+    $tid = tenant_require();
+    $storage = true;
+    try {
+        tenant_query($pdo, 'SELECT generation FROM repair_executions WHERE tenant_id=? LIMIT 0', [$tid]);
+    } catch (PDOException $e) {
+        if (($e->errorInfo[1] ?? null) !== 1146) throw $e;
+        $storage = false;
+    }
+    $join = $storage ? 'LEFT JOIN repair_executions r ON r.tenant_id=a.tenant_id AND r.agent_id=j.agent_id AND r.job_id=j.id' : '';
+    $since = $storage ? 'COALESCE(j.finished_at,r.delivered_at,j.picked_at)' : 'COALESCE(j.finished_at,j.picked_at)';
+    $delivery = $storage ? '(j.picked_at IS NOT NULL OR r.delivered_at IS NOT NULL)' : 'j.picked_at IS NOT NULL';
+    $receipt = $storage ? 'r.generation,r.session_id,r.owner_kind,1 AS receipt_storage' : 'NULL AS generation,NULL AS session_id,NULL AS owner_kind,0 AS receipt_storage';
+    $filter = '';
+    $params = [$days, $tid];
+    if ($agentId !== null) { $filter .= ' AND j.agent_id=?'; $params[] = $agentId; }
+    if ($jobId !== null) { $filter .= ' AND j.id=?'; $params[] = $jobId; }
+    if ($lapsed) {
+        $filter .= " AND $since <= UTC_TIMESTAMP() - INTERVAL ? DAY AND $since > UTC_TIMESTAMP() - INTERVAL ? DAY - INTERVAL 1 DAY
+            AND NOT EXISTS (SELECT 1 FROM audit_log l WHERE l.tenant_id=a.tenant_id AND l.agent_id=j.agent_id
+                AND l.action='execution_hold_lapsed' AND BINARY l.detail LIKE CONCAT('job=',j.id,' %'))";
+        $params[] = $days;
+        $params[] = $days;
+        // Rotate the bounded sweep so already-settled deliveries cannot starve later jobs.
+        if ($jobId === null) $filter .= " ORDER BY CRC32(CONCAT(j.id,DATE_FORMAT(UTC_TIMESTAMP(),'%Y%m%d%H%i'))),j.id LIMIT 200";
+    } else {
+        $filter .= " AND $since > UTC_TIMESTAMP() - INTERVAL ? DAY ORDER BY since,j.id";
+        $params[] = $days;
+    }
+    $query = $pdo->prepare("SELECT j.id AS job_id,j.agent_id,$since AS since,DATE_ADD($since, INTERVAL ? DAY) AS releases_at,$receipt
+        FROM jobs j JOIN agents a ON a.id=j.agent_id AND a.tenant_id=? $join
+        WHERE j.job_type IN ('powershell','cmd') AND j.status='expired' AND j.exit_code IS NULL AND $delivery $filter"
+        . ($lock ? ' FOR UPDATE' : ''));
+    foreach ($params as $index => $value) $query->bindValue($index + 1, $value, PDO::PARAM_INT);
+    $query->execute();
+    return $query->fetchAll(PDO::FETCH_ASSOC);
+}
+
+function repair_execution_hold_released(PDO $pdo, array $row, bool $snapshot): bool
+{
+    $jobId = (int)$row['job_id'];
+    if ($row['generation'] !== null && repair_execution_ended($pdo, (int)$row['agent_id'], $jobId)) return true;
+    // The historical validator requires execution storage when coordination is enabled.
+    if (!$row['receipt_storage'] && repair_execution_enabled()) return false;
+    require_once __DIR__.'/repair_reconciliation.php';
+    return repair_reconciliation_released($pdo, $jobId, $snapshot);
+}
+
 /** Oldest delivered command still holding this device. Lock jobs before their receipts. */
 function repair_execution_expired_hold(PDO $pdo, int $agentId, ?int $caseSessionId = null, ?int $ownJob = null, bool $lock = true): ?array
 {
@@ -120,37 +176,15 @@ function repair_execution_expired_hold(PDO $pdo, int $agentId, ?int $caseSession
     }
     $tid = tenant_require();
     $suffix = $lock ? ' FOR UPDATE' : '';
-    $jobs = $pdo->prepare("SELECT j.id,j.picked_at,j.finished_at FROM jobs j JOIN agents a ON a.id=j.agent_id
-        WHERE a.tenant_id=? AND j.agent_id=? AND j.job_type IN ('powershell','cmd')
-        AND j.status='expired' AND j.exit_code IS NULL ORDER BY j.finished_at,j.id" . $suffix);
-    $jobs->execute([$tid, $agentId]);
-    $receiptStorage = true;
-    $lookup = null;
-    foreach ($jobs->fetchAll(PDO::FETCH_ASSOC) as $job) {
-        $jobId = (int)$job['id'];
+    foreach (repair_execution_hold_candidates($pdo, repair_execution_hold_days(), $agentId, $lock) as $job) {
+        $jobId = (int)$job['job_id'];
         if ($jobId === $ownJob) continue;
-        $receipt = false;
-        if ($receiptStorage) {
-            try {
-                $lookup ??= tenant_prepare($pdo, 'SELECT session_id,owner_kind,delivered_at FROM repair_executions
-                    WHERE tenant_id=? AND agent_id=? AND job_id=?' . $suffix);
-                $lookup->execute([$tid, $agentId, $jobId]);
-                $receipt = $lookup->fetch(PDO::FETCH_ASSOC);
-            } catch (PDOException $e) {
-                if (($e->errorInfo[1] ?? null) !== 1146) throw $e;
-                $receiptStorage = false;
-            }
-        }
-        if ($job['picked_at'] === null && ($receipt['delivered_at'] ?? null) === null) continue;
-        if ($caseSessionId !== null && isset($receipt['session_id']) && (int)$receipt['session_id'] === $caseSessionId) continue;
-        if ($receipt && repair_execution_ended($pdo, $agentId, $jobId)) continue;
-        require_once __DIR__.'/repair_reconciliation.php';
-        // The historical validator requires execution storage when coordination is enabled.
-        if (($receiptStorage || !repair_execution_enabled()) && repair_reconciliation_released($pdo, $jobId, !$lock)) continue;
-
+        if ($caseSessionId !== null && isset($job['session_id']) && (int)$job['session_id'] === $caseSessionId) continue;
+        if (repair_execution_hold_released($pdo, $job, !$lock)) continue;
+        $receipt = $job['generation'] !== null;
         $restart = false;
-        if ($receipt && $receipt['session_id'] === null) {
-            $restart = $receipt['owner_kind'] !== 'westy';
+        if ($receipt && $job['session_id'] === null) {
+            $restart = $job['owner_kind'] !== 'westy';
         } elseif ($receipt) {
             require_once __DIR__.'/repair_settlement.php';
             [$joins, $closed] = repair_settlement_case_scope($pdo);
@@ -158,7 +192,7 @@ function repair_execution_expired_hold(PDO $pdo, int $agentId, ?int $caseSession
                 WHERE r.tenant_id=? AND r.agent_id=? AND r.job_id=? AND $closed LIMIT 1" . $suffix,
                 [$tid, $agentId, $jobId])->fetchColumn();
         }
-        return ['job_id'=>$jobId, 'since'=>(string)$job['finished_at'], 'receipt'=>(bool)$receipt, 'restart_releases'=>$restart];
+        return ['job_id'=>$jobId, 'since'=>$job['since'], 'releases_at'=>$job['releases_at'], 'receipt'=>$receipt, 'restart_releases'=>$restart];
     }
     return null;
 }
@@ -176,9 +210,39 @@ function repair_execution_hold_notice(PDO $pdo, int $agentId): ?array
     } elseif ($hold['receipt']) {
         $path = 'Automatic and scheduled work is paused on this computer until its open Westy case is finished or handed off.';
     } else {
-        $path = 'Automatic and scheduled work is paused on this computer. This older command has no automatic release. An administrator must review it.';
+        $path = 'Automatic and scheduled work is paused on this computer. This older command has no early release. The hold ends by itself on '
+            .$hold['releases_at'].'. You can still run a command yourself.';
     }
-    return ['text'=>REPAIR_EXECUTION_HELD_TEXT, 'job_id'=>$hold['job_id'], 'since'=>$hold['since'], 'path'=>$path];
+    return ['text'=>REPAIR_EXECUTION_HELD_TEXT, 'job_id'=>$hold['job_id'], 'since'=>$hold['since'], 'releases_at'=>$hold['releases_at'], 'path'=>$path];
+}
+
+/** The time limit applies at admission. This tick only records jobs whose hold has already ended. */
+function repair_execution_hold_lapse_tick(PDO $pdo): int
+{
+    $tid = tenant_require();
+    // An idle tenant needs no receipt or audit lookups.
+    $expired = $pdo->prepare("SELECT 1 FROM jobs j JOIN agents a ON a.id=j.agent_id AND a.tenant_id=?
+        WHERE j.status='expired' AND j.job_type IN ('powershell','cmd') AND j.exit_code IS NULL LIMIT 1");
+    $expired->execute([$tid]);
+    if ($expired->fetchColumn() === false) return 0;
+    $days = repair_execution_hold_days();
+    $written = $failures = 0;
+    foreach (repair_execution_hold_candidates($pdo, $days, null, false, true) as $row) {
+        $agentId = (int)$row['agent_id'];
+        $jobId = (int)$row['job_id'];
+        try {
+            $written += mp_active_tenant_write($pdo, $tid, static function () use ($pdo, $tid, $days, $agentId, $jobId): int {
+                // A concurrent tick, late result, settlement or tenant move can win before the write.
+                $current = repair_execution_hold_candidates($pdo, $days, $agentId, true, true, $jobId);
+                if (!$current || repair_execution_hold_released($pdo, $current[0], true)) return 0;
+                $detail = 'job='.$jobId.' expired='.$current[0]['since'].' hold_days='.$days;
+                mp_audit_write($pdo, $tid, null, $agentId, 'execution_hold_lapsed', $detail, '', true);
+                return 1;
+            });
+        } catch (Throwable $e) { ++$failures; }
+    }
+    if ($failures > 0) error_log('[milepost] Hold lapse audit failures='.$failures.' tenant='.$tid);
+    return $written;
 }
 
 /** Scheduled jobs have no personal guard actor. Fence live work and unsettled expired deliveries. */

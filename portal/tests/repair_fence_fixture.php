@@ -2,7 +2,7 @@
 /** Synthetic evidence used by the fence MySQL fixture. The stock readers validate all releases. */
 declare(strict_types=1);
 
-function fence_seed_closeout(PDO $p, string $root, string $customer): void
+function fence_seed_closeout(PDO $p, string $root, string $customer, int $age = 86400): void
 {
     mp_test_execute_sql_file($p, mp_test_migration('2026-09-17_repair_reconciliation.sql'));
     $now = time();
@@ -19,7 +19,7 @@ function fence_seed_closeout(PDO $p, string $root, string $customer): void
     intake_sql($p,"UPDATE jobs SET status='done',exit_code=0,picked_at=?,finished_at=?,output=? WHERE id=41000",
         [gmdate('Y-m-d H:i:s',$now-125),gmdate('Y-m-d H:i:s',$now-110),$output]);
     $body = 'Synthetic historical command';
-    repair_test_seed_unknown_job($p,41001,3,$body,86400);
+    repair_test_seed_unknown_job($p,41001,3,$body,$age);
     $manifest = ['version'=>1,'tenant_id'=>1,'agent_id'=>3,'client_id'=>1,'customer_id'=>$customer,'hostname'=>'Fixture computer',
         'evidence_job_id'=>41000,'evidence_payload_sha256'=>hash('sha256',$evidence),'evidence_output_sha256'=>hash('sha256',$output),
         'jobs'=>[41001=>['sha256'=>hash('sha256',$body),'picked_at'=>$p->query('SELECT picked_at FROM jobs WHERE id=41001')->fetchColumn(),
@@ -73,6 +73,13 @@ function fence_guard(PDO $p, int $client, string $value): void
     intake_sql($p,"INSERT INTO endpoint_shell_preferences(tenant_id,client_id,subject,tool_restrictions_json,updated_at)
         VALUES(1,?,'fence-staff',?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE tool_restrictions_json=VALUES(tool_restrictions_json)",
         [$client,json_encode(['execution_guard'=>$value],JSON_THROW_ON_ERROR)]);
+}
+
+/** Keep the original delivery intact and move only the expiry across the configured deadline. */
+function fence_window_expiry(PDO $p, int $job, int $minutes): void
+{
+    intake_sql($p,'UPDATE jobs SET finished_at=TIMESTAMPADD(MINUTE,?,UTC_TIMESTAMP()-INTERVAL ? DAY) WHERE id=?',
+        [$minutes,repair_execution_hold_days(),$job]);
 }
 
 function fence_native_meta(array $review): string

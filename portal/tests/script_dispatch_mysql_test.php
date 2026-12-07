@@ -218,7 +218,7 @@ foreach (range(10, 20) as $id) {
     }
 }
 $pdo->prepare("UPDATE jobs SET status='running',picked_at='2001-01-01 00:00:00' WHERE id=?")->execute([$seed[11]]);
-$pdo->prepare("UPDATE jobs SET status='expired',picked_at='2001-01-01 00:00:00',finished_at='2001-01-01 00:05:00' WHERE id=?")->execute([$seed[12]]);
+$pdo->prepare("UPDATE jobs SET status='expired',picked_at=UTC_TIMESTAMP()-INTERVAL 2 HOUR,finished_at=UTC_TIMESTAMP()-INTERVAL 1 HOUR WHERE id=?")->execute([$seed[12]]);
 $pdo->prepare("UPDATE jobs SET status='running',picked_at=UTC_TIMESTAMP() WHERE id=?")->execute([$seed[17]]);
 foreach ([
     'repair_executions (generation BIGINT PRIMARY KEY AUTO_INCREMENT, tenant_id INT, agent_id INT, client_id INT,

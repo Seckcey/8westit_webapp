@@ -18,6 +18,26 @@ test('staff and scheduled admission check the same expired-command hold', () => 
   assert.match(fn(execution, 'repair_execution_schedule_busy'), hold);
 });
 
+test('the hold uses an integer-bound UTC window and publishes its deadline', () => {
+  assert.match(fn(execution, 'repair_execution_expired_hold'), /repair_execution_hold_days\(\)/);
+  assert.match(execution, /COALESCE\(j\.finished_at,\s*r\.delivered_at,\s*j\.picked_at\)/i);
+  assert.match(execution, />\s*UTC_TIMESTAMP\(\)\s*-\s*INTERVAL\s+\?\s+DAY/i);
+  assert.match(execution, /bindValue\([^\n]*PDO::PARAM_INT/);
+  assert.doesNotMatch(execution, /INTERVAL\s+\$\w+\s+DAY/i);
+  assert.match(fn(execution, 'repair_execution_hold_notice'), /'releases_at'/);
+  assert.match(read('portal/public/agent.php'), /data-utc="<\?= e\(\$holdNotice\['releases_at'\]\)/);
+});
+
+test('the tenant workflow tick audits lapses independently of settlement and execution switches', () => {
+  const cron = read('portal/cron/westy_workflow.php');
+  const settle = cron.indexOf('repair_settlement_tick($pdo)');
+  const lapse = cron.indexOf('repair_execution_hold_lapse_tick($pdo)');
+  assert.ok(settle >= 0 && lapse > settle && lapse < cron.indexOf('mp_hw_tick($pdo)'));
+  assert.match(cron, /hold_lapsed=/);
+  assert.doesNotMatch(fn(execution, 'repair_execution_hold_lapse_tick'), /repair_execution_required\(|is_enabled/);
+  assert.match(read('portal/lib/audit_trail.php'), /'execution_hold_lapsed'\s*=>\s*'Hold ended: an earlier command had no result within the hold period'/);
+});
+
 test('schedules remove held devices before the coordination shortcut and claiming the slot', () => {
   const cron = read('portal/cron/script_dispatch.php');
   const check = cron.search(hold);

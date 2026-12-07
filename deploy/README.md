@@ -15,15 +15,17 @@ The Westy workflow tick records an expired delivery as ended with an unknown res
 Case-owned commands wait for the diagnostic session and any queue item to close. A reviewed read-only probe can also qualify 24 hours after its lease expires. The held count reports candidates that lost eligibility during the locked recheck.
 Set `repair_execution.auto_settle` to `false` to pause new settlements. Existing receipts and later device results remain in history.
 
-Before shipping the device fence, run the separately supplied CLI probe against the currently deployed portal libraries.
+For a pre-deploy count, run the separately supplied CLI probe against the deployed portal libraries.
 
 ```sh
 php ops-staging/fence_count_probe.php /srv/8west/apps/milepost/current
 ```
 
-The probe uses a read-only transaction and reports counts for each active tenant. Each non-archived computer counts once in `held_devices` and once for each applicable reason. `expired_c0_probe` counts reviewed read-only checks, `expired_change` includes other receipted commands, and `no_receipt` counts older picked-up jobs lacking a release. The restart counts distinguish computers whose cases are closed from computers with an open case or a missing receipt. If the no-receipt count is appreciable, hold deployment for the lead’s decision. Only the existing, manifest-bound historical closeout can release those older commands. Including the ignored probe in the lab kit also exercises its counts in `repair_fence_mysql_test.php`.
+The read-only probe reports each active tenant separately. `held_devices` counts distinct non-archived computers inside the hold period. Their reasons are `restart_provable` for a closed-case change or a non-case command, `read_only_24h` for a reviewed read-only check eligible for the deadline, `open_case`, and `no_receipt`. A computer with multiple unresolved commands can appear under more than one reason. `expired_c0_probe` and `expired_change` classify the receipted jobs on those computers. `restart_releases` counts computers where a proven restart can release every hold, and `restart_insufficient` counts the rest. `outside_window_devices` separately counts computers with older unresolved deliveries. These pre-deploy counts are informational. Include the ignored probe in the lab kit to exercise its count checks.
 
 An unsettled delivery pauses new automatic cases, scheduled scripts and pending update installs on that computer. Its own open case may continue. Staff see the job, expiry time and release instructions on the computer page. A technician’s attended session still follows their saved guard preference. The scheduled dispatcher reports `held_devices` and records the schedule and job in the computer’s audit trail once per matching hold in 24 hours. Update plans show held computers within their pending count. The next eligible tick can install once the hold clears.
+
+The hold ends seven UTC days after job expiry by default. Configure `repair_execution.hold_days` with an integer from 1 through 30. A missing finish time uses confirmed delivery time, then pickup time. Existing settlement or a reviewed manifest closeout can end the hold sooner. The Westy workflow tick audits recent lapses as `execution_hold_lapsed` and reports `hold_lapsed` when it records any. A lapse leaves the original result unknown and respects saved Deny preferences and disabled schedules or automations.
 
 After a handoff, an assignee can grant a fresh session as soon as the ownership, device and repair checks pass. Westy can also ask Safeharbor to return an untouched ticket after six hours, with one more system retry after 24 hours. The minute worker reports `takeback_sent`, `takeback_granted`, `takeback_final` and `takeback_waiting`. The waiting count covers workflows still in a retry or resend interval. A grant recovered from a later status counts on the tick that first records it.
 

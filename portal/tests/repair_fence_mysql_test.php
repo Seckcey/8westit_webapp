@@ -2,7 +2,7 @@
 /** Exercise device admission and release against the historical session-94 fixture. */
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') exit(2);
-$groups = ['admission','sessions','schedules','legacy','rollouts'];
+$groups = ['admission','sessions','schedules','legacy','rollouts','window','window_schedules','window_rollouts','lapse'];
 // The production preflight travels separately from the repository. Exercise it whenever the lab kit includes it.
 $probeFile=dirname(__DIR__,2).'/ops-staging/fence_count_probe.php';
 if (is_file($probeFile)) $groups[]='probe';
@@ -17,6 +17,7 @@ if ($group === null) {
 }
 if (!in_array($group, $groups, true)) exit(2);
 define('WESTY_SETTLEMENT_TEST_FIXTURE', true);
+$fenceFixtureDay=gmdate('Y-m-d ', time()-2*86400);
 require __DIR__.'/westy_intake_fence_mysql_test.php';
 require_once $root.'/lib/repair_settlement.php';
 require_once $root.'/lib/repair_reconciliation.php';
@@ -31,7 +32,7 @@ $GLOBALS['CONFIG']['westy_workflow']['customer_ids'][]=$owner;
 $GLOBALS['CONFIG']['ai']['rate_limit']=1000000;
 $p->exec("UPDATE agents SET capabilities_json='[\"powershell_jobs\",\"action_patch_install\"]',agent_version='1.26.24',
     last_seen_at=UTC_TIMESTAMP(),presence='online' WHERE tenant_id=1 AND id IN (3,13)");
-fence_seed_closeout($p,$root,$customer);
+fence_seed_closeout($p,$root,$customer,$group==='lapse'?7*86400+60:86400);
 
 function fence_transaction(PDO $pdo, callable $test): mixed
 {
@@ -41,7 +42,8 @@ function fence_transaction(PDO $pdo, callable $test): mixed
 }
 
 check(denied(static fn()=>repair_execution_expired_hold($p,13)), 'a locking hold read requires a transaction');
-$expected = ['job_id'=>30964,'since'=>$day.'19:14:00','receipt'=>true,'restart_releases'=>true];
+$deadline=gmdate('Y-m-d H:i:s',strtotime($day.'19:14:00 UTC')+7*86400);
+$expected = ['job_id'=>30964,'since'=>$day.'19:14:00','releases_at'=>$deadline,'receipt'=>true,'restart_releases'=>true];
 check(fence_transaction($p, static fn()=>repair_execution_expired_hold($p,13)) === $expected,
     'the oldest delivered unknown carries its finish time and closed receipt');
 check(repair_execution_expired_hold($p,13,null,null,false) === $expected && !$p->inTransaction(),
@@ -63,14 +65,17 @@ if ($group === 'admission') {
             'session 94 can continue its own unknown install while its queue item is active');
     });
     $notice = repair_execution_hold_notice($p,13);
-    check($notice === ['text'=>REPAIR_EXECUTION_HELD_TEXT,'job_id'=>30964,'since'=>$day.'19:14:00',
+    check($notice === ['text'=>REPAIR_EXECUTION_HELD_TEXT,'job_id'=>30964,'since'=>$day.'19:14:00','releases_at'=>$deadline,
         'path'=>'Automatic and scheduled work is paused on this computer. To release it, restart the computer. Milepost confirms the restart and releases it within a few minutes. You can still run a command yourself. A read-only check also releases by itself 24 hours after expiry.'],
         'closed Westy case shows restart and read-only deadline');
-    check(repair_execution_hold_notice($p,3)['path'] === 'Automatic and scheduled work is paused on this computer. This older command has no automatic release. An administrator must review it.',
-        'the older unreceipted delivery requires administrator review');
-    fence_transaction($p,static function () use ($p): void {
+    $legacy=repair_execution_hold_notice($p,3);
+    check($legacy['releases_at']===gmdate('Y-m-d H:i:s',strtotime($legacy['since'].' UTC')+7*86400)
+        && $legacy['path'] === 'Automatic and scheduled work is paused on this computer. This older command has no early release. The hold ends by itself on '
+            .$legacy['releases_at'].'. You can still run a command yourself.', 'the older delivery displays its actual seven-day deadline');
+    fence_transaction($p,static function () use ($p,$deadline): void {
         $p->exec("UPDATE westy_diag_sessions SET closed_at=NULL,status='active' WHERE id=94");
-        check(repair_execution_hold_notice($p,13)['path'] === 'Automatic and scheduled work is paused on this computer until its open Westy case is finished or handed off.',
+        $open=repair_execution_hold_notice($p,13);
+        check($open['releases_at']===$deadline && $open['path'] === 'Automatic and scheduled work is paused on this computer until its open Westy case is finished or handed off.',
             'an open case has its own release instructions');
         $p->exec("UPDATE repair_executions SET session_id=NULL,owner_kind='operator' WHERE job_id=30964");
         check(!str_contains(repair_execution_hold_notice($p,13)['path'],'24 hours'),'an operator receipt has no read-only deadline');
@@ -163,6 +168,61 @@ if ($group === 'admission') {
     });
 }
 
+if ($group === 'window') {
+    foreach ([1,30,0,-1,31,'7',null] as $value) {
+        $GLOBALS['CONFIG']['repair_execution']['hold_days']=$value;
+        check(repair_execution_hold_days()===(in_array($value,[1,30],true)?$value:7),'only integers from 1 through 30 configure the deadline');
+    }
+    unset($GLOBALS['CONFIG']['repair_execution']['hold_days']);
+    check(repair_execution_hold_days()===7,'a missing setting defaults to seven days');
+    $GLOBALS['CONFIG']['repair_execution']['hold_days']=1;
+    check(repair_execution_hold_notice($p,13)===null,'a one-day policy lets the two-day delivery lapse');
+    $GLOBALS['CONFIG']['repair_execution']['hold_days']=30;
+    check(repair_execution_hold_notice($p,13)['releases_at']===gmdate('Y-m-d H:i:s',strtotime($day.'19:14:00 UTC')+30*86400),'a thirty-day policy sets the actual deadline');
+    unset($GLOBALS['CONFIG']['repair_execution']['hold_days']);
+    fence_queue_policy($p);
+    intake_sql($p,"INSERT INTO alerts(id,agent_id,rule_key,metric_key,instance,severity,status,opened_at,message,compare_op,threshold)
+        VALUES(9501,1,'cpu','cpu','','critical','open',UTC_TIMESTAMP(),'Synthetic window boundary','gt',85)");
+    foreach ([true,false] as $receipt) foreach ([1,-1] as $minute) {
+        fence_transaction($p,static function () use ($p,$customer,$receipt,$minute): void {
+            $body='Synthetic window delivery';
+            repair_test_seed_unknown_job($p,43040,1,$body,9*86400);
+            if ($receipt) intake_sql($p,"INSERT INTO repair_executions(tenant_id,agent_id,client_id,customer_id,job_id,owner_kind,owner_token,script_sha256,expires_at,delivered_at)
+                VALUES(1,1,1,?,43040,'operator','boundary',?,UTC_TIMESTAMP()-INTERVAL 8 DAY,UTC_TIMESTAMP()-INTERVAL 9 DAY)",[$customer,hash('sha256',$body)]);
+            fence_window_expiry($p,43040,$minute);
+            $held=$minute===1;
+            $before=fence_counts($p,1);
+            $q=westy_queue_start($p,1,[9501],westy_workflow_uuid());westy_queue_tick_scoped($p);$item=queue_item($q);
+            check($held ? ($item['status']==='deferred' && $item['reason']==='device_busy' && $item['session_id']===null)
+                : ($item['status']==='active' && $item['session_id']!==null),'a new case observes the expiry boundary with or without a receipt');
+            check((repair_execution_hold_notice($p,1)!==null)===$held && repair_execution_schedule_busy($p,1)===$held
+                && fence_counts($p,1)===$before,'the banner and scheduled admission use the same window without changing the delivery');
+        });
+    }
+    fence_transaction($p,static function () use ($p): void {
+        $p->exec("UPDATE jobs SET finished_at=NULL,picked_at=UTC_TIMESTAMP()-INTERVAL 10 DAY WHERE id IN (30964,41001)");
+        $p->exec("UPDATE repair_executions SET delivered_at=UTC_TIMESTAMP()-INTERVAL 2 DAY WHERE job_id=30964");
+        $hold=repair_execution_expired_hold($p,13);
+        check($hold['since']===$p->query('SELECT delivered_at FROM repair_executions WHERE job_id=30964')->fetchColumn()
+            && repair_execution_expired_hold($p,3)===null,'a missing finish uses receipt delivery before pickup, or pickup alone');
+        $p->exec('UPDATE jobs SET picked_at=UTC_TIMESTAMP()-INTERVAL 1 HOUR WHERE id=41001');
+        check(repair_execution_expired_hold($p,3)['since']===$p->query('SELECT picked_at FROM jobs WHERE id=41001')->fetchColumn(),
+            'a recent pickup supplies the exact banner time when neither finish nor receipt exists');
+        $p->exec("UPDATE jobs SET status='running' WHERE id=30964");
+        check(repair_execution_expired_hold($p,13)===null,'an in-flight job has no expiry hold');
+        $p->exec("UPDATE jobs SET status='expired',finished_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE id=30964");
+        $p->exec('UPDATE repair_executions SET delivered_at=UTC_TIMESTAMP()-INTERVAL 10 DAY WHERE job_id=30964');
+        check(repair_execution_expired_hold($p,13)['since']===$p->query('SELECT finished_at FROM jobs WHERE id=30964')->fetchColumn(),
+            'a recent finish takes precedence over an old delivery and pickup');
+        fence_window_expiry($p,30964,-1);
+        fence_guard($p,6,'deny');
+        try { repair_execution_staff_assert_idle($p,13,1); $reason=null; }
+        catch (RepairExecutionStaffRefused $e) { $reason=$e->getMessage(); }
+        check(repair_execution_hold_notice($p,13)===null && $reason==='Execution guard Deny requires reconciliation',
+            'the saved Deny keeps its original refusal after lapse');
+    });
+}
+
 if ($group === 'sessions') {
     fence_queue_policy($p);
     $GLOBALS['CONFIG']['westy_repairs']['enabled']=true;
@@ -237,7 +297,7 @@ if ($group === 'sessions') {
     });
 }
 
-if ($group === 'schedules' || $group === 'legacy') {
+if (in_array($group,['schedules','legacy','window_schedules'],true)) {
     $p->exec('ALTER TABLE script_schedules RENAME COLUMN schedule_type TO recurrence,
         RENAME COLUMN time_of_day TO at_time, RENAME COLUMN days_of_week TO dow');
     mp_test_execute_sql_file($p,mp_test_migration('2026-07-29_phase6a_script_signal.sql'));
@@ -248,6 +308,28 @@ if ($group === 'schedules' || $group === 'legacy') {
     $dispatch=static fn():string=>fence_cron_result(fence_cron_start($root,'script_dispatch'));
     $links=static fn(int $aid):int=>(int)intake_sql($p,'SELECT COUNT(*) FROM script_dispatch_links WHERE agent_id=?',[$aid])->fetchColumn();
     $due=static fn(int $schedule):bool=>intake_sql($p,'SELECT last_run_at FROM script_schedules WHERE id=?',[$schedule])->fetchColumn()===null;
+}
+
+if ($group === 'window_schedules') {
+    $p->exec("INSERT INTO script_schedules(id,tenant_id,script_id,is_enabled,scope_type,scope_id,recurrence,interval_min)
+        VALUES(2,1,2,1,'device',13,'interval',60),(3,1,2,0,'device',13,'interval',60)");
+    foreach ([1,2] as $id) approve('schedule',$id);
+    // Give the third schedule an approval as well. Its saved OFF state stands on its own.
+    approve('schedule',3);
+    $p->exec("INSERT INTO automations VALUES(2,1,'Disabled fixture automation',2,0,'device',3,'cpu','any',0,0)");
+    approve('automation',2);
+    foreach ([41001,30964] as $job) fence_window_expiry($p,$job,1);
+    check(str_contains($dispatch(),'held_devices=2') && $due(1) && $due(2) && $links(3)===0 && $links(13)===0,
+        'both receipt and no-receipt deliveries block the real scheduler one minute inside the deadline');
+    foreach ([41001,30964] as $job) fence_window_expiry($p,$job,-1);
+    $out=$dispatch();
+    check(str_contains($out,'fired=2') && !str_contains($out,'held_devices') && $links(3)===1 && $links(13)===1,
+        'both enabled schedules run on the first tick one minute outside the deadline');
+    check($due(3) && (int)$p->query('SELECT is_enabled FROM script_schedules WHERE id=3')->fetchColumn()===0
+        && (int)$p->query('SELECT COUNT(*) FROM script_dispatch_links WHERE schedule_id=3')->fetchColumn()===0,'a lapse leaves a saved OFF schedule off');
+    $off=automation_dispatch_candidate(2,['id'=>103]);
+    check(empty($off['ok']) && (int)$p->query('SELECT is_enabled FROM automations WHERE id=2')->fetchColumn()===0
+        && (int)$p->query('SELECT COUNT(*) FROM automation_runs WHERE automation_id=2')->fetchColumn()===0,'a saved OFF automation also stays off after lapse');
 }
 
 if ($group === 'schedules') {
@@ -330,9 +412,16 @@ if ($group === 'legacy') {
     check(str_contains($dispatch(),'fired=1') && !$due(1) && $links(3)===1,'the reconciled legacy device receives its schedule');
     $result=$automate();
     check(!empty($result['ok']) && $result['reason']==='fired' && $rows()===1,'the reconciled legacy device admits its sessionless automation');
+    repair_test_seed_unknown_job($p,44008,1,'Synthetic uncoordinated lapse',7*86400+60);
+    $GLOBALS['CONFIG']['repair_execution']['auto_settle']=false;
+    $GLOBALS['CONFIG']['westy_workflow']['enabled']=false;
+    $GLOBALS['CONFIG']['westy_queue']['enabled']=false;
+    $workflowTick=static fn():string=>fence_cron_result(fence_cron_start($root,'westy_workflow'));
+    check(str_contains($workflowTick(),' hold_lapsed=1 ') && !str_contains($workflowTick(),'hold_lapsed='),
+        'the real cron reports a new lapse once with execution storage absent and settlement and case starts disabled');
 }
 
-if ($group === 'rollouts') {
+if ($group === 'rollouts' || $group === 'window_rollouts') {
     $GLOBALS['CONFIG']['patch']=['enabled'=>true];
     $p->exec("UPDATE tenants SET slug='8west' WHERE id=1");
     mp_test_execute_sql_file($p,mp_test_migration('2026-07-02_phase3_patch_rollout.sql'));
@@ -355,6 +444,7 @@ if ($group === 'rollouts') {
     $target=static fn(int $aid):array=>intake_sql($p,'SELECT * FROM patch_rollout_targets WHERE rollout_id=? AND agent_id=?',[$aid,$aid])->fetch();
     $state=static fn(int $id):string=>intake_sql($p,'SELECT status FROM patch_rollouts WHERE tenant_id=1 AND id=?',[$id])->fetchColumn();
     $jobs=static fn(int $aid):int=>(int)intake_sql($p,"SELECT COUNT(*) FROM jobs WHERE agent_id=? AND job_type='patch_install'",[$aid])->fetchColumn();
+    if ($group==='window_rollouts') foreach ([30964,41001] as $job) fence_window_expiry($p,$job,1);
     $tick();
     $display=fence_plan_progress($root);
     foreach ([13,3] as $id) {
@@ -365,6 +455,16 @@ if ($group === 'rollouts') {
             "the staff view includes the held computer in pending and counts it only once in the total");
     }
     check((int)$p->query('SELECT COUNT(*) FROM patch_rollout_targets WHERE rollout_id=13')->fetchColumn()===5,'the held computer and four verified targets make a five-computer ring');
+    if ($group==='window_rollouts') {
+        foreach ([30964,41001] as $job) fence_window_expiry($p,$job,-1);
+        $tick(); $display=fence_plan_progress($root);
+        foreach ([13,3] as $id) {
+            check($target($id)['state']==='installing' && $jobs($id)===1 && $display[$id]['progress']['held']===0,
+                'both types of delivery clear from the plan and admit installation on the first tick after lapse');
+        }
+        echo "Device fence MySQL checks passed ($group)\n";
+        exit(0);
+    }
     $p->exec("UPDATE patch_rollout_targets SET state='failed' WHERE rollout_id=13 AND agent_id=4");
     $p->exec('UPDATE patch_rollouts SET max_failure_pct=21 WHERE id=13');
     $tick();
@@ -384,6 +484,57 @@ if ($group === 'rollouts') {
     }
 }
 
+if ($group === 'lapse') {
+    fence_settle($p);
+    fence_window_expiry($p,30964,-1);
+    fence_reconcile($p);
+    $p->exec("INSERT INTO agents(id,tenant_id,client_id,os_name) VALUES(99,2,2,'Windows 11')");
+    foreach ([44001=>7*86400+60,44002=>7*86400+120,44003=>7*86400-60,44004=>8*86400+60,44005=>7*86400+60] as $id=>$age) {
+        repair_test_seed_unknown_job($p,$id,$id===44005?99:1,'Synthetic lapse '.$id,$age);
+    }
+    intake_sql($p,"INSERT INTO repair_executions(tenant_id,agent_id,client_id,customer_id,job_id,owner_kind,owner_token,
+        script_sha256,expires_at,delivered_at) SELECT 1,1,1,?,id,'operator','lapse-test',SHA2(payload,256),finished_at,picked_at FROM jobs WHERE id=44002",[$customer]);
+    $p->exec('UPDATE jobs SET finished_at=NULL WHERE id IN (44001,44002)');
+    $p->exec('UPDATE jobs SET picked_at=NULL WHERE id=44002');
+    $inside=repair_execution_hold_notice($p,1);
+    check($inside['job_id']===44003 && repair_execution_hold_notice($p,99)===null && tenant_scope(2,static fn()=>repair_execution_hold_notice($p,1))===null,
+        'only the current tenant and current window can supply a displayed deadline');
+    $audits=static fn():array=>intake_sql($p,"SELECT tenant_id,agent_id,user_id,detail FROM audit_log WHERE action='execution_hold_lapsed' ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
+    $p->exec("CREATE TRIGGER fence_lapse_error BEFORE INSERT ON audit_log FOR EACH ROW BEGIN
+        IF NEW.action='execution_hold_lapsed' AND NEW.detail LIKE 'job=44001 %' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic failure'; END IF; END");
+    $log=$root.'/lapse-errors.log';
+    $previous=ini_set('error_log',$log);
+    try {
+        check(repair_execution_hold_lapse_tick($p)===1 && str_contains((string)file_get_contents($log),'Hold lapse audit failures=1 tenant=1'),
+            'one failed audit is counted, the other commits, and admission remains independent');
+    } finally { ini_set('error_log',(string)$previous); $p->exec('DROP TRIGGER fence_lapse_error'); }
+    check(repair_execution_hold_lapse_tick($p)===1 && repair_execution_hold_lapse_tick($p)===0,'retry records only the missed job and the next tick is idle');
+    $rows=$audits();
+    check(count($rows)===2 && array_column($rows,'tenant_id')===[1,1] && array_column($rows,'agent_id')===[1,1]
+        && array_column($rows,'user_id')===[null,null],'only tenant one is audited during its tick');
+    $times=$p->query("SELECT j.id,COALESCE(j.finished_at,r.delivered_at,j.picked_at) AS since FROM jobs j LEFT JOIN repair_executions r
+        ON r.tenant_id=1 AND r.agent_id=j.agent_id AND r.job_id=j.id WHERE j.id IN (44001,44002)")->fetchAll(PDO::FETCH_KEY_PAIR);
+    check(array_column($rows,'detail')===['job=44002 expired='.$times[44002].' hold_days=7','job=44001 expired='.$times[44001].' hold_days=7'],
+        'lapses use the original UTC times and exclude settled, reconciled, still-held and over-24-hour history');
+    $GLOBALS['CONFIG']['repair_execution']['hold_days']=8;
+    fence_window_expiry($p,44001,-1);
+    check(repair_execution_hold_lapse_tick($p)===1 && count(array_filter($audits(),static fn($r)=>str_starts_with($r['detail'],'job=44001 ')))===1,
+        'changing the hold period never duplicates a job prefix; the previously too-old job now crosses the eight-day boundary');
+    unset($GLOBALS['CONFIG']['repair_execution']['hold_days']);
+    check(tenant_scope(2,static fn()=>repair_execution_hold_lapse_tick($p))===1 && tenant_scope(2,static fn()=>repair_execution_hold_lapse_tick($p))===0,
+        'the foreign delivery logs only when its tenant runs');
+    $rows=$audits();$last=end($rows);
+    check($last['tenant_id']===2 && $last['agent_id']===99 && str_starts_with($last['detail'],'job=44005 '),'the foreign audit carries only its own tenant and device');
+    $p->beginTransaction();
+    try {
+        for ($id=45000;$id<=45200;++$id) repair_test_seed_unknown_job($p,$id,99,'Synthetic audit batch',7*86400+60);
+        $p->commit();
+    } finally { if ($p->inTransaction()) $p->rollBack(); }
+    check(tenant_scope(2,static fn()=>repair_execution_hold_lapse_tick($p))===200
+        && tenant_scope(2,static fn()=>repair_execution_hold_lapse_tick($p))===1
+        && tenant_scope(2,static fn()=>repair_execution_hold_lapse_tick($p))===0,'a busy tenant logs at most 200 per tick and drains the remainder exactly once');
+}
+
 if ($group === 'probe') {
     $script=westy_workflow_checks()['storage'];
     $sha=hash('sha256',$script);
@@ -395,6 +546,9 @@ if ($group === 'probe') {
         session_id,subject_id,script_sha256,expires_at,delivered_at)
         VALUES(1,13,6,?,43001,'westy','fixture-probe',94,?,?,UTC_TIMESTAMP()-INTERVAL 47 HOUR,UTC_TIMESTAMP()-INTERVAL 48 HOUR)",
         [$owner,$probe,$sha]);
+    repair_test_seed_unknown_job($p,43002,13,'Synthetic older receiptless pickup',9*86400);
+    repair_test_seed_unknown_job($p,43003,1,'Synthetic older receiptless computer',9*86400);
+    $p->exec('UPDATE jobs SET finished_at=NULL WHERE id=43003');
     $before=[fence_counts($p,13),fence_counts($p,3),(int)$p->query('SELECT COUNT(*) FROM audit_log')->fetchColumn()];
     file_put_contents($root.'/config/config.php','<?php return '.var_export($GLOBALS['CONFIG'],true).';');
     $read=static function () use ($probeFile,$root): array {
@@ -403,9 +557,11 @@ if ($group === 'probe') {
         return json_decode(fence_cron_result([$process,$pipes]),true,flags:JSON_THROW_ON_ERROR);
     };
     check($read() === [
-        ['tenant_id'=>1,'held_devices'=>2,'expired_c0_probe'=>1,'expired_change'=>1,'no_receipt'=>1,'restart_releases'=>1,'restart_insufficient'=>1],
-        ['tenant_id'=>2,'held_devices'=>0,'expired_c0_probe'=>0,'expired_change'=>0,'no_receipt'=>0,'restart_releases'=>0,'restart_insufficient'=>0]],
-        'the count probe reports only tenant counts and counts a computer with two reasons once in the total');
+        ['tenant_id'=>1,'held_devices'=>2,'expired_c0_probe'=>1,'expired_change'=>1,'no_receipt'=>1,'restart_provable'=>1,
+            'read_only_24h'=>1,'open_case'=>0,'restart_releases'=>1,'restart_insufficient'=>1,'outside_window_devices'=>2],
+        ['tenant_id'=>2,'held_devices'=>0,'expired_c0_probe'=>0,'expired_change'=>0,'no_receipt'=>0,'restart_provable'=>0,
+            'read_only_24h'=>0,'open_case'=>0,'restart_releases'=>0,'restart_insufficient'=>0,'outside_window_devices'=>0]],
+        'the probe counts only in-window holds by reason, with a separate count for computers with older deliveries');
     check($before === [fence_counts($p,13),fence_counts($p,3),(int)$p->query('SELECT COUNT(*) FROM audit_log')->fetchColumn()],
         'the count probe leaves jobs, receipts, native actions and audits untouched');
     fence_reconcile($p);

@@ -275,6 +275,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'repair_reconciled'     => 'Closed out a historical task whose result was never reported',
     'repair_auto_settled'   => 'Confirmed a task ended with its result still unknown',
     'execution_held'        => 'Held: an earlier command expired with no result',
+    'execution_hold_lapsed' => 'Hold ended: an earlier command had no result within the hold period',
     'wol_send'              => 'Sent a wake-up signal',
     'tool_action'           => 'Ran a tool',
     'tool_action_denied'    => 'Refused a tool',

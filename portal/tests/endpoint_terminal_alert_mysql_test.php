@@ -30,8 +30,14 @@ $fallbackHistory=static fn():array=>[$p->query('SELECT * FROM jobs WHERE id=1150
 $fallbackBefore=$fallbackHistory();
 $command=$native('shell_poll',['policy_version'=>1])['shell'];
 $request=['action_id'=>$command['action_id'],'fingerprint'=>$command['fingerprint']];
-check($native('shell_start',$request+['approved'=>false])['state']==='running','legacy staff native start honors default Allow alongside expired historical uncertainty');
+// This queue-issued native action starts on behalf of a case; the other delivery expired one hour ago.
+try { $native('shell_start',$request+['approved'=>false]); $refusal=null; }
+catch (DesktopRefused $e) { $refusal=$e->reason; }
+check($refusal==='execution_unresolved' && queue_held_banner($p,3,11506),'the legacy native start refuses and the banner identifies the separate delivery');
 check($fallbackHistory()===$fallbackBefore,'legacy staff native start preserves historical job and lease bytes');
+queue_finish_job(11506);
+check(repair_execution_hold_notice($p,3)===null && $native('shell_start',$request+['approved'=>false])['state']==='running',
+    'the same original native request starts when the separate late result arrives');
 $native('shell_finish',$request+['result'=>['state'=>'completed','stdout'=>'synthetic current result','stderr'=>'','exit_code'=>0,'duration_ms'=>10,'truncated'=>false]]);
 check($p->query('SELECT status FROM jobs WHERE id='.$fallbackJob)->fetchColumn()==='done','legacy staff result remains bound to its new original job');
 $p->exec(file_get_contents(__DIR__.'/../db/migrations/endpoint_terminal_v2.sql'));
