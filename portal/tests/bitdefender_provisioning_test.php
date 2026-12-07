@@ -29,6 +29,23 @@ $op=['operation_ref'=>'op_'.str_repeat('a',32),'customer_id'=>$uuid,'kind'=>'com
 provision_check(mp_bd_provision_operation($op,$uuid)!==null,'operation decoded');
 $bad=$op;$bad['external_id']='private';provision_check(mp_bd_provision_operation($bad,$uuid)===null,'provider ids cannot escape');
 provision_check(mp_bd_provision_operation($op,'11234567-89ab-4def-8123-456789abcdef')===null,'foreign operation rejected');
+$failed = array_replace($op, ['kind' => 'package', 'state' => 'failed', 'error_code' => 'provider_rejected_creation']);
+provision_check(mp_bd_provision_operation($failed, $uuid) === $failed, 'legacy failed receipt without detail');
+foreach (['provider_rejected_parameters', 'provider_rejected_access', 'provider_rejected_request',
+    'provider_rejected_rate_limit', 'provider_rejected_creation'] as $code) {
+    $detailed = $failed + ['rejection_code' => $code];
+    provision_check(mp_bd_provision_operation($detailed, $uuid) === $detailed, 'allowlisted package rejection ' . $code);
+}
+foreach (['other', 'Provider_rejected_parameters', '', null, false, 1, ['provider_rejected_parameters']] as $invalid) {
+    provision_check(mp_bd_provision_operation($failed + ['rejection_code' => $invalid], $uuid) === null, 'invalid rejection detail');
+}
+$detailed = $failed + ['rejection_code' => 'provider_rejected_parameters'];
+foreach (['creating', 'created', 'succeeded', 'unknown'] as $state) {
+    provision_check(mp_bd_provision_operation(array_replace($detailed, ['state' => $state]), $uuid) === null,
+        'rejection detail is invalid on ' . $state);
+}
+provision_check(mp_bd_provision_operation(array_replace($detailed, ['kind' => 'company']), $uuid) === null,
+    'rejection detail is invalid on a company');
 $calls=0;
 $transport=static function($url,$headers,$timeout,$max,$method,$body)use(&$calls,$op){$calls++;provision_check($method==='POST' && str_ends_with($url,'/company'),'fixed create route');return ['status'=>200,'body'=>json_encode(['operation'=>$op]),'error'=>''];};
 $result=mp_security_gateway_request('tenant-a','customer_create',$config,$transport,null,null,$uuid,$payload);
@@ -36,6 +53,20 @@ provision_check($result['ok'] && $calls===1,'one signed request');
 $reader=mp_security_gateway_config($raw);
 provision_check(!mp_security_gateway_request('tenant-a','customer_create',$reader,$transport,null,null,$uuid,$payload)['ok'] && $calls===1,'reader sends no mutation');
 provision_check(!mp_security_gateway_request('tenant-b','customer_create',$config,$transport,null,null,$uuid,$payload)['ok'] && $calls===1,'cross tenant sends no request');
+foreach (['customer_provisions' => ['GET', 'provisions', null], 'customer_package_create' => ['POST', 'packages', $p]] as $route => [$method, $suffix, $body]) {
+    $sent = [];
+    $capture = static function ($url, $headers, $timeout, $max, $verb, $bytes) use (&$sent): array {
+        $sent = [$url, $verb, $bytes, $headers];
+        return ['status' => 200, 'body' => '{"operations":[]}', 'error' => ''];
+    };
+    $result = mp_security_gateway_request('tenant-a', $route, $config, $capture, 1800000000, str_repeat('a', 32), $uuid, $body);
+    $target = '/v1/tenants/tenant-a/customers/' . $uuid . '/' . $suffix . '?rejection_detail=1';
+    $signature = mp_security_gateway_sign($config['hmac_secret'], $method, $target, '1800000000', str_repeat('a', 32), $sent[2]);
+    provision_check($result['ok'] && $sent[0] === $config['base_url'] . $target && $sent[1] === $method
+        && in_array('X-8West-Signature: ' . $signature, $sent[3], true)
+        && $sent[2] === ($body === null ? '' : json_encode($body, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)),
+        'signs the opt-in query on the provisions read and package create with their original bodies');
+}
 $now=time();
 $review=['operation_ref'=>'op_'.str_repeat('a',32),'binding'=>['tenant'=>'tenant-a','customer_id'=>$uuid,'company_ref'=>'cmp_'.str_repeat('b',32),'mapping_revision'=>1],
  'package_ref'=>'pkg_'.str_repeat('c',32),'evidence'=>['name'=>'Synthetic Windows','description'=>'','product_type'=>0,'modules'=>array_fill_keys(array_keys(MP_BD_PROVISION_MODULES),false),'remove_competitors'=>true,'scan_before_install'=>false],

@@ -32,8 +32,8 @@ function mp_bd_auto_render_queue(?array $requests, int $clientId, bool $canRetry
           $kind = $request['kind'] ?? ''; $state = $request['state'] ?? '';
           if (!in_array($kind, ['company','package'], true) || !isset($states[$state])) continue;
           $templateNotice = match ($request['template_reason'] ?? null) {
-              'edr_off_unknown_model' => 'The package request leaves EDR off because the company protection model is unknown.',
               'edr_off_essentials' => 'The package request leaves EDR off for Secure Essentials.',
+              'edr_off_license' => "Created without EDR: Bitdefender rejected the EDR setting for this client's license.",
               default => null,
           };
           $discovered = ($request['discovered'] ?? false) === true; ?>

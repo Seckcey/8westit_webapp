@@ -59,20 +59,29 @@ When automatic setup is enabled, adding a client as an administrator queues its 
 company. After the company binds, Milepost checks that client's package catalogue and creates
 **&lt;client name&gt; - Windows** if the read succeeds and the catalogue is empty. The template
 enables Antimalware, Advanced Threat Control, Advanced Anti-Exploit and Network Attack Defense.
-EDR Sensor is on for `mspSecure`, `mspSecurePlus` and `mspSecureExtra`. It is off for
-`mspSecureEssentials` and for an unknown model. Firewall, web protection, Device Control,
+EDR Sensor is on by default, including when the company model is unknown. The first request
+leaves EDR off only for confirmed `mspSecureEssentials`. Firewall, web protection, Device Control,
 competitor removal and pre-install scanning are off. Installation still requires reviewing
 a particular computer and its package.
 
-Milepost gives first priority to the connected client company's reported model or EDR entitlement.
-The current customer reads omit both. The gateway reports `edr_available` at the account level.
-The worker can use the model from a fresh company POST in the same pass. The successful receipt,
+The worker learns the company model from its own fresh company POST in the same pass. The successful receipt,
 the verified client binding and the package catalogue must all identify the same company.
 A receipt recovered from an earlier pass, a resumed submission or a manual connection leaves
-the model unknown, even if the configured product has since changed. The package submission
-audit and the client's **Protection** tab distinguish EDR off for an unknown model from EDR off
-for confirmed Secure Essentials. The notice describes the requested template. The receipt
-status shows whether Bitdefender has verified it. An operator can enable EDR later in GravityZone.
+the model unknown, even if the configured product has since changed. The submission audit and
+the client's **Protection** tab identify a template requested for confirmed Secure Essentials.
+
+Milepost requests `rejection_detail=1` on the provisions read and the package create. If the
+gateway confirms that an EDR-on package request failed with `rejection_code=provider_rejected_parameters`,
+the worker submits one fresh request with EDR off and the same package settings. It records the
+fallback on the queue row before sending. An unknown outcome, a different rejection, or a receipt
+without that detail follows the existing receipt and retry rules. Historical requests with no
+evidence of their EDR setting use the ordinary template. A failed fallback receipt requires
+**Retry now**. An administrator can retry the normal template, but the row has already used its fallback.
+
+The fallback submission has the fixed audit reason `edr_off_license`. Once its receipt reports
+creation, Protection shows “Created without EDR: Bitdefender rejected the EDR setting for this client's license.”
+If the create response was lost, that notice requires the client catalogue to confirm EDR is off
+on the package identified by the replacement receipt.
 
 Operator-created clients queue in `needs_admin`. Signup and existing unmapped clients without a
 queue row are discovered on the client's **Protection** tab when automatic setup is enabled, where
@@ -137,6 +146,7 @@ later backfill can pick it up.
 | `checking_receipt` | Wait for the worker to check the existing operation. |
 | `outcome_unknown`, `receipt_unavailable` | Review Creation results and the client catalogue. An unknown creation is never replayed. |
 | `provider_rejected`, `attempts_exhausted` | After three definitive rejections, an active tenant admin can select **Retry now**. The worker checks the failed receipt and the client's catalogue before sending a fresh create with the current template. |
+| `edr_fallback_rejected` | Bitdefender also rejected the EDR-off request. Review the connection and product, then use **Retry now** for the normal template. |
 | `catalogue_unavailable`, `gateway_unavailable`, `gateway_refused` | Check the scoped connection, credentials and access. Temporary gateway failures are scheduled for another check. |
 | `verified`, `package_available` | Company or package setup is ready. Check computer installation separately. |
 

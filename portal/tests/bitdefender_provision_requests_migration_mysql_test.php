@@ -67,9 +67,9 @@ try {
     tenant_bind(1);
     $bound = [4 => 'Mapped empty', 5 => 'Unread packages', 11 => 'Already set up'];
     $extraCompanies = [9 => 'MANUAL COMPANY'];
-    $calls = []; $timeouts = []; $ops = []; $packagePayloads = []; $afterRead = null; $onRoute = null; $outcomes = []; $loseReply = null; $conflictReadFails = false;
+    $calls = []; $timeouts = []; $ops = []; $packagePayloads = []; $packageReplies = []; $afterRead = null; $onRoute = null; $outcomes = []; $loseReply = null; $conflictReadFails = false;
     $transport = static function ($url, $headers, $timeout, $max, $method, $body)
-        use (&$calls, &$timeouts, &$ops, &$packagePayloads, &$bound, &$extraCompanies, &$afterRead, &$onRoute, &$outcomes, &$loseReply, &$conflictReadFails, $uuid, $cmp): array {
+        use (&$calls, &$timeouts, &$ops, &$packagePayloads, &$packageReplies, &$bound, &$extraCompanies, &$afterRead, &$onRoute, &$outcomes, &$loseReply, &$conflictReadFails, $uuid, $cmp): array {
         $path = parse_url($url, PHP_URL_PATH);
         $calls[] = [$method, $path];
         $timeouts[] = [$method, $path, $timeout];
@@ -128,7 +128,10 @@ try {
         $op = ['operation_ref' => 'op_' . bin2hex(random_bytes(16)), 'customer_id' => $customer, 'kind' => $kind,
             'name' => $payload['name'], 'state' => $state, 'created_at' => $at, 'updated_at' => $at];
         if ($kind === 'company' && $state === 'succeeded') $op['object_ref'] = $cmp($id);
-        if ($kind === 'package') $packagePayloads[$id][] = $payload;
+        if ($kind === 'package') {
+            $packagePayloads[$id][] = $payload;
+            if (!empty($packageReplies[$id])) $op = array_replace($op, array_shift($packageReplies[$id]));
+        }
         $ops[$id][$kind] = $op;
         if ($kind === 'company' && $state === 'succeeded') $bound[$id] = $payload['name'];
         if ($loseReply === $id) { $loseReply = null; return ['status' => 0, 'error' => 'transport_error', 'body' => '']; }
@@ -167,11 +170,13 @@ try {
         $requests = array_column(mp_bd_auto_client_requests($pdo, $id), null, 'kind');
         return $requests['package'] ?? [];
     };
-    $checkEdrReason = static function (int $id, string $reason) use ($pdo, $packageDisplay): void {
-        $audit = $pdo->prepare("SELECT COUNT(*) FROM audit_log WHERE tenant_id=1 AND user_id=7
-            AND action='bitdefender_auto_submit' AND detail=?");
-        $audit->execute(["client=$id kind=package state=submitted reason=$reason"]);
-        bdq_check((int)$audit->fetchColumn() > 0 && ($packageDisplay($id)['template_reason'] ?? null) === $reason,
+    $checkEdrReason = static function (int $id, ?string $reason, bool $visible = true) use ($pdo, $packageDisplay): void {
+        $prefix = "client=$id kind=package state=submitted";
+        $audit = $pdo->prepare("SELECT detail FROM audit_log WHERE tenant_id=1 AND user_id=7
+            AND action='bitdefender_auto_submit' AND detail LIKE ? ORDER BY id DESC LIMIT 1");
+        $audit->execute([$prefix . '%']);
+        bdq_check($audit->fetchColumn() === $prefix . ($reason === null ? '' : ' reason=' . $reason)
+            && $packageDisplay($id)['template_reason'] === ($visible ? $reason : null),
             'the worker audit and Protection identify the same EDR choice for client ' . $id);
     };
     bdq_check($row(8)['state'] === 'needs_admin' && $row(8)['requested_by'] === null, 'null-admin enqueue needs a real administrator');
@@ -197,8 +202,8 @@ try {
     mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
     bdq_check($row(6)['state'] === 'done' && in_array(['POST','/v1/tenants/tenant-a/customers/' . $uuid(6) . '/provisions/' . $ops[6]['company']['operation_ref'] . '/reconcile'], $calls, true)
         && !in_array(['POST','/v1/tenants/tenant-a/customers/' . $uuid(6) . '/company'], $calls, true), 'created receipt reconciled without resubmission');
-    bdq_check($packagePayloads[6][0]['modules']['edrSensor'] === false, 'reconciling a prior company receipt cannot supply the model');
-    $checkEdrReason(6, 'edr_off_unknown_model');
+    bdq_check($packagePayloads[6][0]['modules']['edrSensor'] === true, 'EDR defaults on after reconciling a prior company receipt');
+    $checkEdrReason(6, null);
     foreach ([8,9,10] as $wrong) bdq_check(!mp_bd_auto_retry($pdo, 'tenant-a', $raw, 8, 'company', $wrong), 'only an active local admin can take over');
     bdq_check(mp_bd_auto_retry($pdo, 'tenant-a', $raw, 8, 'company', 7), 'admin takes over null-admin hold');
     bdq_check($row(8)['state'] === 'queued' && $row(8)['reason_code'] === '', 'retry resets display reason on normal hold');
@@ -254,9 +259,9 @@ try {
         static fn($call) => $call === ['POST','/v1/tenants/tenant-a/customers/' . $uuid($id) . '/company']);
     bdq_check($row(12)['state'] === 'done' && $row(12,'package')['state'] === 'done'
         && count($companyWrites(12, $calls)) === 1, 'read-back recovers both steps without a second company create');
-    bdq_check(count($packagePayloads[12]) === 1 && $packagePayloads[12][0]['modules']['edrSensor'] === false,
-        'a succeeded historical receipt cannot inherit the new Plus configuration after the Essentials POST reply was lost');
-    $checkEdrReason(12, 'edr_off_unknown_model');
+    bdq_check(count($packagePayloads[12]) === 1 && $packagePayloads[12][0]['modules']['edrSensor'] === true,
+        'a lost Essentials POST reply leaves the model unknown and EDR on');
+    $checkEdrReason(12, null);
     $insert->execute([13,1,'Rejected',$uuid(13)]);
     mp_bd_auto_enqueue($pdo, 1, 13, 'company', 7);
     $outcomes[13] = 'failed'; $calls = [];
@@ -339,7 +344,7 @@ try {
         if ($m === 'POST' && str_ends_with($p, '/company')) $fakeNow += 50.0;
         return null;
     };
-    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport, $clock);
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $essentials, 40, $transport, $clock);
     $onRoute = null;
     $after19 = $row(19);
     bdq_check($row(18)['state'] === 'done' && $after19['state'] === 'queued'
@@ -347,10 +352,10 @@ try {
         'budget expiring after first row leaves second row untouched');
     $pdo->exec('DELETE FROM bitdefender_provision_requests WHERE tenant_id=1 AND client_id=19');
     bdq_check($row(18, 'package')['state'] === 'queued', 'confirmed company POST queued its package before the pass ended');
-    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
-    bdq_check($row(18, 'package')['state'] === 'done' && $packagePayloads[18][0]['modules']['edrSensor'] === false,
-        'even a confirmed Plus company POST has no remembered model for a later pass');
-    $checkEdrReason(18, 'edr_off_unknown_model');
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $essentials, 40, $transport);
+    bdq_check($row(18, 'package')['state'] === 'done' && $packagePayloads[18][0]['modules']['edrSensor'] === true,
+        'even a confirmed Essentials POST has no remembered model for a later pass');
+    $checkEdrReason(18, null);
     $pdo->exec('DELETE FROM bitdefender_provision_requests WHERE tenant_id=1 AND client_id=18');
 
     // Finding 2: Protection "Set up now" inserts a queued row or takes over an existing needs_admin row.
@@ -692,9 +697,9 @@ try {
         bdq_check(array_values(array_filter($calls, static fn($call) => $call[0] === 'POST')) === [
             ['POST', '/v1/tenants/tenant-a/customers/' . $uuid(39) . '/packages']],
             'one fresh create for the rejected package, without reconcile or adoption');
-        bdq_check(count($packagePayloads[39]) === 1 && $packagePayloads[39][0]['modules']['edrSensor'] === false
+        bdq_check(count($packagePayloads[39]) === 1 && $packagePayloads[39][0]['modules']['edrSensor'] === true
             && $retried['state'] === 'done' && $retried['operation_ref'] !== $oldRef && (int)$retried['attempts'] === 1,
-            'Nexgen-like Essentials rejection gets a fresh EDR-off template and receipt: ' . $rejection);
+            'legacy error_code alone takes the ordinary EDR-on admin retry: ' . $rejection);
     }
 
     $insert->execute([40,1,'Held package',$uuid(40)]);
@@ -771,7 +776,7 @@ try {
     $insert->execute([41,1,'Known Essentials',$uuid(41)]);
     bdq_check(mp_bd_auto_enqueue($pdo, 1, 41, 'company', 7), 'queue an Essentials company');
     mp_bd_auto_run_tenant($pdo, 'tenant-a', $essentials, 40, $transport);
-    bdq_check($row(41, 'package')['state'] === 'done' && $packagePayloads[41][0]['modules']['edrSensor'] === false,
+    bdq_check($row(41, 'package')['state'] === 'done' && count($packagePayloads[41]) === 1 && $packagePayloads[41][0]['modules']['edrSensor'] === false,
         'the current pass created the Essentials company and requested its package with EDR off');
     $checkEdrReason(41, 'edr_off_essentials');
     $pdo->beginTransaction();
@@ -779,8 +784,8 @@ try {
         $submit = $pdo->prepare("INSERT INTO audit_log (tenant_id,user_id,action,detail,created_at)
             VALUES (?,7,'bitdefender_auto_submit',?,?)");
         $when = $row(41, 'package')['updated_at'];
-        $submit->execute([2, 'client=41 kind=package state=submitted reason=edr_off_unknown_model', $when]);
-        $submit->execute([1, 'client=410 kind=package state=submitted reason=edr_off_unknown_model', $when]);
+        $submit->execute([2, 'client=41 kind=package state=submitted', $when]);
+        $submit->execute([1, 'client=410 kind=package state=submitted', $when]);
         bdq_check($packageDisplay(41)['template_reason'] === 'edr_off_essentials', 'other tenants and clients cannot supply an EDR notice');
         $submit->execute([1, 'client=41 kind=package state=submitted', $when]);
         bdq_check($packageDisplay(41)['template_reason'] === null, 'a later package submission supersedes the earlier EDR notice');
@@ -803,11 +808,11 @@ try {
             $ops[$id]['company'] = $prior;
             return ['status' => 200, 'error' => '', 'body' => json_encode(['operation' => $prior], JSON_THROW_ON_ERROR)];
         };
-        mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+        mp_bd_auto_run_tenant($pdo, 'tenant-a', $essentials, 40, $transport);
         $onRoute = null;
         bdq_check($row($id)['operation_ref'] === $prior['operation_ref'] && $row($id, 'package')['state'] === 'done'
-            && $packagePayloads[$id][0]['modules']['edrSensor'] === false, 'an interrupted intent or historical POST receipt cannot supply the model');
-        $checkEdrReason($id, 'edr_off_unknown_model');
+            && $packagePayloads[$id][0]['modules']['edrSensor'] === true, 'an interrupted intent or historical POST receipt cannot supply the model');
+        $checkEdrReason($id, null);
     }
 
     // A company POST receipt and a package read must also agree with the binding observed at confirmation.
@@ -828,10 +833,10 @@ try {
         $reply['body'] = json_encode($catalogue, JSON_THROW_ON_ERROR);
         return $reply;
     };
-    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $essentials, 40, $transport);
     $onRoute = null;
-    bdq_check($packagePayloads[44][0]['modules']['edrSensor'] === false, 'a different bound company cannot inherit the posted model');
-    $checkEdrReason(44, 'edr_off_unknown_model');
+    bdq_check($packagePayloads[44][0]['modules']['edrSensor'] === true, 'a different bound company cannot inherit the posted Essentials model');
+    $checkEdrReason(44, null);
 
     $insert->execute([43,1,'Pending package',$uuid(43)]);
     $bound[43] = 'Pending package';
@@ -851,10 +856,10 @@ try {
     $duePackage->execute([43]);
     mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
     $pending = $row(43, 'package');
-    bdq_check($pending['state'] === 'submitted' && $pending['reason_code'] === 'checking_receipt'
+    bdq_check($pending['state'] === 'submitted' && $packageDisplay(43)['reason_code'] === 'checking_receipt'
         && $pending['operation_ref'] === $pendingRef && $pending['next_attempt_at'] !== null && (int)$pending['attempts'] === 1
         && $packageDisplay(43)['state'] === 'submitted', 'created package remains pending on its original receipt');
-    $checkEdrReason(43, 'edr_off_unknown_model');
+    $checkEdrReason(43, null);
     $ops[43]['package']['created_at'] = gmdate('c', time() - 90000);
     $duePackage->execute([43]);
     mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
@@ -862,22 +867,235 @@ try {
     mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
     $display = $packageDisplay(43);
     $writes43 = array_values(array_filter($calls, static fn($call) => $call[0] === 'POST' && str_starts_with($call[1], $base43 . '/')));
-    bdq_check($heldPackage['state'] === 'needs_admin' && $heldPackage['reason_code'] === 'receipt_unavailable'
+    bdq_check($heldPackage['state'] === 'needs_admin'
         && $display['state'] === 'needs_admin' && $display['reason_code'] === 'receipt_unavailable'
         && $heldPackage['next_attempt_at'] === null && $heldPackage['operation_ref'] === $pendingRef
         && $row(43, 'package') === $heldPackage && (int)$heldPackage['attempts'] === 1
         && $writes43 === [['POST', $base43 . '/packages'], ['POST', $reconcile43], ['POST', $reconcile43]]
         && count($packagePayloads[43]) === 1, 'a package still created after 24 hours is held without another create');
-    $checkEdrReason(43, 'edr_off_unknown_model');
+    $checkEdrReason(43, null);
     $calls = [];
     bdq_check(mp_bd_auto_retry($pdo, 'tenant-a', $raw, 43, 'package', 7, true, $transport), 'admin can recheck the held package receipt');
     mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
     $afterRetry = $row(43, 'package');
-    bdq_check($afterRetry['state'] === 'needs_admin' && $afterRetry['reason_code'] === 'receipt_unavailable'
+    bdq_check($afterRetry['state'] === 'needs_admin' && $packageDisplay(43)['reason_code'] === 'receipt_unavailable'
         && $afterRetry['operation_ref'] === $pendingRef && (int)$afterRetry['attempts'] === 1
         && array_values(array_filter($calls, static fn($call) => $call[0] === 'POST')) === [['POST', $reconcile43]]
         && count($packagePayloads[43]) === 1, 'Retry checks the same created receipt and never issues a fresh creation');
     $onRoute = null;
+
+    $queuePackage = static function (int $id, array $replies) use ($pdo, $insert, $uuid, &$bound, &$packageReplies): void {
+        $name = 'EDR fixture ' . $id;
+        $insert->execute([$id, 1, $name, $uuid($id)]);
+        $bound[$id] = $name;
+        $packageReplies[$id] = $replies;
+        bdq_check(mp_bd_auto_enqueue($pdo, 1, $id, 'package', 7), 'queue EDR fixture');
+    };
+    $rejected = ['state' => 'failed', 'error_code' => 'provider_rejected_creation'];
+    $parameters = $rejected + ['rejection_code' => 'provider_rejected_parameters'];
+    $checkFallbackPosts = static function (int $id) use (&$packagePayloads): void {
+        bdq_check(count($packagePayloads[$id]) === 2, 'one initial POST and exactly one fallback');
+        [$first, $second] = $packagePayloads[$id];
+        bdq_check($first['modules']['edrSensor'] === true && $second['modules']['edrSensor'] === false
+            && $first['correlation_id'] !== $second['correlation_id'], 'fresh EDR-off package create');
+        $first['modules']['edrSensor'] = false;
+        unset($first['correlation_id'], $second['correlation_id']);
+        bdq_check($first === $second, 'every other package setting and the actor are identical');
+    };
+    $queuePackage(50, [$parameters, ['state' => 'succeeded']]);
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    $checkFallbackPosts(50);
+    bdq_check($row(50, 'package')['state'] === 'done' && (int)$row(50, 'package')['attempts'] === 2,
+        'a confirmed parameter rejection of the EDR-on request completes with one EDR-off POST');
+    $checkEdrReason(50, 'edr_off_license');
+
+    $queuePackage(51, [$parameters, $parameters]);
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    $duePackage->execute([51]);
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    $checkFallbackPosts(51);
+    bdq_check($row(51, 'package')['state'] === 'needs_admin' && (int)$row(51, 'package')['attempts'] === 2,
+        'the second rejection goes to administrator retry without a third create');
+    $checkEdrReason(51, 'edr_off_license', false);
+    $packageReplies[51] = [$parameters];
+    bdq_check(mp_bd_auto_retry($pdo, 'tenant-a', $raw, 51, 'package', 7), 'administrator can retry a rejected fallback');
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    bdq_check(count($packagePayloads[51]) === 3 && $packagePayloads[51][2]['modules']['edrSensor'] === true
+        && $packageDisplay(51)['reason_code'] === 'provider_rejected', 'an explicit ordinary retry cannot rearm the fallback');
+
+    foreach ([null, 'provider_rejected_access', 'provider_rejected_request', 'provider_rejected_rate_limit',
+        'provider_rejected_creation'] as $i => $code) {
+        $id = 52 + $i;
+        $queuePackage($id, [$code === null ? $rejected : $rejected + ['rejection_code' => $code]]);
+        mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+        bdq_check(count($packagePayloads[$id]) === 1 && $packageDisplay($id)['reason_code'] === 'provider_rejected',
+            'absent detail or another rejection follows the ordinary delay');
+        $duePackage->execute([$id]);
+        mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+        bdq_check(count($packagePayloads[$id]) === 2 && $packagePayloads[$id][1]['modules']['edrSensor'] === true,
+            'ordinary retry still requests EDR');
+    }
+    foreach (['unknown', 'creating', 'created', 'succeeded'] as $i => $state) {
+        $id = 57 + $i;
+        $queuePackage($id, [['state' => $state]]);
+        mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+        $duePackage->execute([$id]);
+        mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+        bdq_check(count($packagePayloads[$id]) === 1 && $packagePayloads[$id][0]['modules']['edrSensor'] === true
+            && $row($id, 'package')['state'] === ($state === 'unknown' ? 'needs_admin' : 'done'),
+            'only the original create for a ' . $state . ' receipt');
+    }
+    $insert->execute([61, 1, 'Essentials rejection', $uuid(61)]);
+    $packageReplies[61] = [$parameters];
+    mp_bd_auto_enqueue($pdo, 1, 61, 'company', 7);
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $essentials, 40, $transport);
+    bdq_check(count($packagePayloads[61]) === 1 && $packagePayloads[61][0]['modules']['edrSensor'] === false
+        && $packageDisplay(61)['reason_code'] === 'provider_rejected', 'an EDR-off first POST cannot trigger fallback');
+    $checkEdrReason(61, 'edr_off_essentials');
+    $duePackage->execute([61]);
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $essentials, 40, $transport);
+    bdq_check(count($packagePayloads[61]) === 2 && $packagePayloads[61][1]['modules']['edrSensor'] === true,
+        'reading the earlier EDR-off rejection in a new pass takes the ordinary EDR-on retry');
+
+    $queuePackage(62, [['state' => 'creating']]);
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    $ops[62]['package'] = array_replace($ops[62]['package'], $parameters);
+    $duePackage->execute([62]);
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    $checkFallbackPosts(62);
+    $checkEdrReason(62, 'edr_off_license');
+
+    // A matching failed ledger entry alone says nothing about its original module settings.
+    $queuePackage(63, []);
+    $ops[63]['package'] = array_replace($ops[62]['package'], $parameters, ['name' => $bound[63] . ' - Windows',
+        'customer_id' => $uuid(63), 'operation_ref' => 'op_' . sprintf('%032x', 63)]);
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    bdq_check(count($packagePayloads[63]) === 1 && $packagePayloads[63][0]['modules']['edrSensor'] === true,
+        'a historical failure without proof that EDR was requested uses the normal template');
+
+    $catalogueItem = $pkgItem(64, 'EDR fixture 64 - Windows');
+    $catalogueItem['modules']['edr_sensor'] = 'disabled';
+    $queuePackage(64, [$parameters, ['state' => 'created', 'object_ref' => $catalogueItem['package_ref']]]);
+    $savedBeforeSend = false;
+    $onRoute = static function ($method, $path, $timeout, $body) use ($uuid, $second, &$ops, &$savedBeforeSend, &$loseReply): ?array {
+        if ($method === 'POST' && $path === '/v1/tenants/tenant-a/customers/' . $uuid(64) . '/packages'
+            && json_decode($body, true, 32, JSON_THROW_ON_ERROR)['modules']['edrSensor'] === false) {
+            $intent = $second->query("SELECT reason_code, operation_ref FROM bitdefender_provision_requests
+                WHERE tenant_id=1 AND client_id=64 AND kind='package'")->fetch();
+            $savedBeforeSend = str_ends_with($intent['reason_code'], '|fallback_intent')
+                && $intent['operation_ref'] === $ops[64]['package']['operation_ref'];
+            $loseReply = 64;
+        }
+        return null;
+    };
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    $onRoute = null;
+    $checkFallbackPosts(64);
+    bdq_check($savedBeforeSend, 'a separate database connection sees fallback consumption before the POST');
+    $checkEdrReason(64, 'edr_off_license', false);
+    $duePackage->execute([64]);
+    $onRoute = static fn($method, $path): ?array => $method === 'GET' && $path === '/v1/tenants/tenant-a/customers/' . $uuid(64) . '/packages'
+        ? $pkgEnvelope(64, [$catalogueItem]) : null;
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    $onRoute = null;
+    bdq_check($row(64, 'package')['operation_ref'] === $ops[64]['package']['operation_ref']
+        && $packageDisplay(64)['state'] === 'submitted' && count($packagePayloads[64]) === 2,
+        'a lost fallback reply recovers its new created receipt without replaying it');
+    $checkEdrReason(64, 'edr_off_license');
+
+    $queuePackage(65, [$parameters]);
+    $offPosts = 0;
+    $onRoute = static function ($method, $path, $timeout, $body) use ($uuid, &$offPosts): ?array {
+        if ($method === 'POST' && $path === '/v1/tenants/tenant-a/customers/' . $uuid(65) . '/packages'
+            && json_decode($body, true, 32, JSON_THROW_ON_ERROR)['modules']['edrSensor'] === false) {
+            ++$offPosts;
+            return ['status' => 0, 'body' => '', 'error' => 'transport_error'];
+        }
+        return null;
+    };
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    $duePackage->execute([65]);
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    bdq_check($offPosts === 1 && $packageDisplay(65)['reason_code'] === 'receipt_unavailable',
+        'seeing only the rejected original after a lost fallback never sends again');
+    $ops[65] = [];
+    bdq_check(mp_bd_auto_retry($pdo, 'tenant-a', $raw, 65, 'package', 7), 'admin can recheck the missing fallback receipt');
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    $onRoute = null;
+    bdq_check($offPosts === 1 && count($packagePayloads[65]) === 1 && $packageDisplay(65)['state'] === 'needs_admin',
+        'even an empty ledger and Retry cannot submit an uncertain fallback twice');
+    $checkEdrReason(65, 'edr_off_license', false);
+
+    $queuePackage(66, [$rejected, $rejected, $parameters]);
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    for ($i = 0; $i < 2; ++$i) {
+        $duePackage->execute([66]);
+        mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    }
+    bdq_check(array_column(array_column($packagePayloads[66], 'modules'), 'edrSensor') === [true, true, true, false]
+        && $packageDisplay(66)['state'] === 'done', 'a qualifying rejection on the last ordinary attempt still gets one fallback');
+
+    $queuePackage(67, [$parameters, ['state' => 'unknown', 'error_code' => 'creation_outcome_unknown']]);
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    bdq_check($packageDisplay(67)['reason_code'] === 'outcome_unknown', 'an unknown fallback goes to the existing hold');
+    $available = $pkgEnvelope(67, [$pkgItem(67, $bound[67] . ' - Windows')]);
+    $onRoute = static fn($method, $path): ?array => $method === 'GET' && $path === '/v1/tenants/tenant-a/customers/' . $uuid(67) . '/packages'
+        ? $available : null;
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    $onRoute = null;
+    $checkFallbackPosts(67);
+    bdq_check($packageDisplay(67)['reason_code'] === 'package_available', 'the ordinary unknown-receipt closeout still works after fallback');
+    $checkEdrReason(67, 'edr_off_license', false);
+
+    // A POST returning the ref already in the ledger cannot attribute those old settings to the new request.
+    $priorRef = 'op_' . sprintf('%032x', 68);
+    $queuePackage(68, [$parameters + ['operation_ref' => $priorRef]]);
+    $ops[68]['package'] = array_replace($ops[63]['package'], $rejected, ['name' => $bound[68] . ' - Windows',
+        'customer_id' => $uuid(68), 'operation_ref' => $priorRef]);
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    bdq_check(count($packagePayloads[68]) === 1 && $packageDisplay(68)['reason_code'] === 'provider_rejected',
+        'returning the previous receipt for a fresh create cannot authorize the downgrade');
+
+    $queuePackage(69, [$parameters]);
+    $onRoute = static function ($method, $path, $timeout, $body) use ($uuid): ?array {
+        if ($method === 'POST' && $path === '/v1/tenants/tenant-a/customers/' . $uuid(69) . '/packages'
+            && json_decode($body, true, 32, JSON_THROW_ON_ERROR)['modules']['edrSensor'] === false) {
+            return ['status' => 409, 'error' => '', 'body' => ''];
+        }
+        return null;
+    };
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    $onRoute = null;
+    bdq_check($packageDisplay(69)['reason_code'] === 'gateway_refused' && $row(69, 'package')['operation_ref'] === null,
+        'a fallback create conflict retains its ordinary catalogue result');
+    $checkEdrReason(69, 'edr_off_license', false);
+    bdq_check(mp_bd_auto_retry($pdo, 'tenant-a', $raw, 69, 'package', 7), 'admin can retry a gateway refusal');
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    bdq_check(count($packagePayloads[69]) === 2 && $packagePayloads[69][1]['modules']['edrSensor'] === true
+        && $packageDisplay(69)['state'] === 'done', 'admin resumes normal creation after a refused fallback');
+
+    // Another writer can win the same package name while a fallback reply is lost.
+    $otherItem = $pkgItem(70, 'EDR fixture 70 - Windows');
+    $otherItem['modules']['edr_sensor'] = 'enabled';
+    $queuePackage(70, [$parameters]);
+    $onRoute = static function ($method, $path, $timeout, $body) use ($uuid, $otherItem, &$ops): ?array {
+        if ($method === 'POST' && $path === '/v1/tenants/tenant-a/customers/' . $uuid(70) . '/packages'
+            && json_decode($body, true)['modules']['edrSensor'] === false) {
+            $ops[70]['package'] = array_replace($ops[70]['package'], ['operation_ref' => 'op_' . sprintf('%032x', 70),
+                'object_ref' => $otherItem['package_ref'], 'state' => 'succeeded']);
+            unset($ops[70]['package']['error_code'], $ops[70]['package']['rejection_code']);
+            return ['status' => 0, 'error' => 'transport_error', 'body' => ''];
+        }
+        return null;
+    };
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    $onRoute = static fn($method, $path): ?array => $method === 'GET' && $path === '/v1/tenants/tenant-a/customers/' . $uuid(70) . '/packages'
+        ? $pkgEnvelope(70, [$otherItem]) : null;
+    $duePackage->execute([70]);
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    $onRoute = null;
+    bdq_check($packageDisplay(70)['state'] === 'done', 'the replacement receipt verifies package availability');
+    $checkEdrReason(70, 'edr_off_license', false);
 
     // Finding 4: audit trail covers setup, retry, backfill, submit and terminal results without refs, names or URLs.
     $auditRows = $pdo->query('SELECT tenant_id, user_id, agent_id, action, detail FROM audit_log ORDER BY id')->fetchAll();

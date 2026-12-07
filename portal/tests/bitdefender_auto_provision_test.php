@@ -53,7 +53,7 @@ $manual = mp_bd_provision_payload(['kind' => 'package', 'name' => 'Harbor - Wind
     'confirmation' => 'CREATE BITDEFENDER PACKAGE', 'modules' => [
         'antimalware', 'advancedThreatControl', 'advancedAntiExploit', 'networkAttackDefense', 'edrSensor']], $admin);
 foreach ([['mspSecureEssentials', false], ['mspSecure', true], ['mspSecurePlus', true], ['mspSecureExtra', true],
-          [null, false], ['unrecognized', false]] as [$model, $edr]) {
+          [null, true], ['unrecognized', true]] as [$model, $edr]) {
     $auto = mp_bd_auto_package_payload($client, $admin, $model);
     auto_check($auto !== null && $manual !== null && $auto['correlation_id'] !== $manual['correlation_id'], 'each request has its own correlation');
     $expected = $manual;
@@ -186,13 +186,14 @@ foreach ([true, false] as $canRetry) {
     auto_check(str_contains($html, 'Protection') && str_contains($html, 'Retry now') === $canRetry, 'queue status and admin-only retry');
     auto_check(!str_contains($html, 'op_') && !str_contains($html, 'private.invalid'), 'renderer emits only fixed reasons');
 }
-$unknownNotice = 'The package request leaves EDR off because the company protection model is unknown.';
+$fallbackNotice = "Created without EDR: Bitdefender rejected the EDR setting for this client's license.";
 $essentialsNotice = 'The package request leaves EDR off for Secure Essentials.';
 foreach ([
-    ['done', 'verified', 'edr_off_unknown_model', 'Ready. Bitdefender confirmed setup.', $unknownNotice],
+    ['done', 'verified', null, 'Ready. Bitdefender confirmed setup.', null],
     ['done', 'verified', 'edr_off_essentials', 'Ready. Bitdefender confirmed setup.', $essentialsNotice],
-    ['submitted', 'checking_receipt', 'edr_off_unknown_model', 'Checking result. Checking the existing creation request.', $unknownNotice],
-    ['needs_admin', 'receipt_unavailable', 'edr_off_unknown_model', 'Needs an administrator. The creation receipt could not be verified.', $unknownNotice],
+    ['done', 'verified', 'edr_off_license', 'Ready. Bitdefender confirmed setup.', $fallbackNotice],
+    ['submitted', 'checking_receipt', 'edr_off_license', 'Checking result. Checking the existing creation request.', $fallbackNotice],
+    ['needs_admin', 'receipt_unavailable', null, 'Needs an administrator. The creation receipt could not be verified.', null],
     ['submitted', 'checking_receipt', 'PRIVATE-PROVIDER-TEXT', 'Checking result. Checking the existing creation request.', null],
 ] as [$state, $reason, $templateReason, $status, $notice]) {
     ob_start();
@@ -200,7 +201,7 @@ foreach ([
     $html = ob_get_clean();
     auto_check(str_contains($html, $status) && str_contains($html, 'Ready.') === ($state === 'done')
         && str_contains($html, 'Retry now') === ($state === 'needs_admin'), 'Protection preserves the receipt status and available action');
-    auto_check(str_contains($html, $unknownNotice) === ($notice === $unknownNotice)
+    auto_check(str_contains(html_entity_decode($html, ENT_QUOTES, 'UTF-8'), $fallbackNotice) === ($notice === $fallbackNotice)
         && str_contains($html, $essentialsNotice) === ($notice === $essentialsNotice)
         && !str_contains($html, 'PRIVATE-PROVIDER-TEXT'), 'Protection shows only the fixed explanation for the selected template');
 }

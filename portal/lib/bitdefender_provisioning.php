@@ -58,12 +58,15 @@ function mp_bd_provision_payload(array $input,array $user): ?array
 
 function mp_bd_provision_operation(mixed $raw,string $customer): ?array
 {
-    if (!is_array($raw) || !mp_security_gateway_keys_exact($raw,['operation_ref','customer_id','kind','name','state','created_at','updated_at'],['error_code','object_ref'])
+    if (!is_array($raw) || !mp_security_gateway_keys_exact($raw,['operation_ref','customer_id','kind','name','state','created_at','updated_at'],['error_code','object_ref','rejection_code'])
         || ($raw['customer_id'] ?? '')!==$customer || !is_string($raw['operation_ref']) || preg_match('/^op_[a-f0-9]{32}$/D',$raw['operation_ref'])!==1
         || !in_array($raw['kind'],['company','package'],true) || !in_array($raw['state'],['creating','created','succeeded','failed','unknown'],true)
         || !is_string($raw['name']) || strlen($raw['name'])>255
         || mp_security_gateway_timestamp($raw['created_at'])===null || mp_security_gateway_timestamp($raw['updated_at'])===null) return null;
     if (isset($raw['object_ref']) && !mp_security_gateway_reference_valid($raw['object_ref'],$raw['kind']==='company'?'company':'package')) return null;
+    if (array_key_exists('rejection_code', $raw) && ($raw['kind'] !== 'package' || $raw['state'] !== 'failed'
+        || !in_array($raw['rejection_code'], ['provider_rejected_parameters', 'provider_rejected_access',
+            'provider_rejected_request', 'provider_rejected_rate_limit', 'provider_rejected_creation'], true))) return null;
     if (isset($raw['error_code']) && !in_array($raw['error_code'],['creation_outcome_unknown','provider_rejected_creation','audit_unavailable','package_verification_pending'],true)
         && !($raw['error_code'] === 'provider_rejected_parameters' && $raw['kind'] === 'package' && $raw['state'] === 'failed')) return null;
     if (($raw['error_code'] ?? '')==='package_verification_pending' && ($raw['kind']!=='package' || $raw['state']!=='created' || !isset($raw['object_ref']))) return null;

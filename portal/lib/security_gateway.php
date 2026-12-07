@@ -510,6 +510,9 @@ function mp_security_gateway_request(
         return ['ok' => false, 'error' => 'request_identity_invalid'];
     }
     $path = $route['path'];
+    if (in_array($resource, ['customer_provisions', 'customer_package_create'], true)) {
+        $path .= '?rejection_detail=1';
+    }
     try {
         $requestBody = $payload === null
             ? ''
