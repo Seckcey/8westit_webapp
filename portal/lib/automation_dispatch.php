@@ -204,7 +204,12 @@ function automation_dispatch_candidate_scoped(int $aid, array $al, ?int $session
                         $maintenance && !$restart,
                         $decisionTs
                     );
-                    if (empty($eligible['ok'])) return ['ok' => false, 'reason' => 'safety_blocked'];
+                    if (empty($eligible['ok'])) {
+                        if ($sessionId === null && in_array($eligible['reason_code'], ['endpoint_offline', 'endpoint_stale'], true)) {
+                            return ['ok' => false, 'reason' => 'offline'];
+                        }
+                        return ['ok' => false, 'reason' => 'safety_blocked'];
+                    }
 
                     // The verifier must outlive the CURRENT alert clear window. Policy storage failures are
                     // not allowed to degrade to defaults for an autonomous repair.

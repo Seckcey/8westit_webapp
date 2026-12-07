@@ -259,8 +259,10 @@ foreach ([1 => ['id="ro-name"', 'id="ro-scope-type"', 'id="ro-scope-id"'], 2 => 
 }
 updates_check(str_contains($form, '<select id="ro-advance"><option value="60">1 hour</option><option value="240">4 hours</option><option value="1440" selected>1 day</option><option value="4320">3 days</option></select>')
     && str_contains($form, 'id="ro-maxfail" class="upd-narrow" value="20"'), 'The wait between stages is a choice in words that posts minutes; the defaults are 1 day and 20%');
+$defaultSummary = 'By default, the plan waits 1 day between stages. It stops when two or more computers fail and they make up at least 20% of a stage or of the whole plan. One failed computer never stops it at this setting.';
+$summaryAt = strpos($form, '<p class="muted small upd-safety-line">' . $defaultSummary . '</p>');
 updates_check(str_contains($form, '<details class="upd-safety">') && !str_contains($form, '<details class="upd-safety" open') && strpos($form, '<details class="upd-safety">') < strpos($form, 'class="ro-ring" value="canary"')
-    && str_contains($form, 'Unless you change it: wait 1 day between stages, and stop if more than 20% of computers fail.'), 'Safety settings are closed until asked for, and the defaults are said in a sentence');
+    && $summaryAt !== false && $summaryAt < strpos($form, '<details class="upd-safety">'), 'The default wait and failure threshold are visible above the closed safety settings');
 updates_check(str_contains($form, '<label>Restart during<select id="ro-window"><option value="">Any maintenance window for the computer</option>')
     && str_contains($form, '<a class="upd-form-link" href="alerts.php">Set maintenance windows</a>'), 'The restart window selector names the default and links to maintenance windows');
 updates_check(str_contains($form, 'Windows updates will install, but app upgrades and restarts wait until a maintenance window is set.'), 'The editor explains what happens without a window');

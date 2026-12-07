@@ -10,6 +10,16 @@ function ex_check(bool $ok,string $message):void { if (!$ok) throw new RuntimeEx
 $pdo=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
 $pdo->sqliteCreateFunction('CONCAT',static fn(...$args)=>implode('',$args));
 $now=time();eval_seed($pdo,$now);
+$row=['tenant_id'=>1,'agent_id'=>7,'alert_id'=>11,'opened_at'=>gmdate('Y-m-d H:i:s',$now),'rule_key'=>'cpu','message'=>'',
+    'os_name'=>'Windows 11','severity'=>'critical','alert_end'=>'open','sessions'=>1,'retries_system'=>0,
+    'probes'=>1,'probes_unknown'=>1,'settled'=>0,'tick_errors'=>0]+array_fill_keys([
+        'resolved_at','automation_run_id','prestate_json','cause_code','started_at','compare_op','threshold','trigger_value',
+        'item_status','item_reason','queue_origin','remote_state','qa_state','repair_state','repair_reason','rollback_state','verify_outcome',
+    ],null);
+foreach ([['diagnose','diagnose'],[null,null],['fixture_unlisted_stage','other'],[7,'other'],[['unexpected'],'other']] as [$stage,$expected]) {
+    $record=westy_eval_record($row+['unknown_stage'=>$stage],'fixture',$now);
+    ex_check($record['unknown_stage']===$expected && westy_eval_validate($record)===null,'only schema stage values leave the record builder');
+}
 $denied=false;
 try {tenant_scope(1,static fn()=>westy_eval_export_tenant($pdo,1,90,$now,'first'));} catch (LogicException) {$denied=true;}
 ex_check($denied,'a caller must open its snapshot first');
