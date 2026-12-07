@@ -18,6 +18,22 @@ signal_expect($entry['risk_level']==='low' && !isset($entry['self_heal']) && wes
 $base=['workstation'=>true,'cbs_pending'=>false,'wu_pending'=>false,'file_renames'=>false,'rename_pending'=>false,'uptime_days'=>10];
 $context=['restart_alert_open'=>false,'restart_check_fresh'=>false];
 $parse=static fn(array $v):array=>westy_case_check_parse('restart_signal','script_signal','MP-CHECK-V1 '.json_encode($v));
+$baseJson=json_encode($base,JSON_THROW_ON_ERROR);
+$baseLine='MP-CHECK-V1 '.$baseJson;
+$captured=['state'=>'captured','values'=>$base,'json'=>$baseJson,'sha256'=>hash('sha256',$baseJson)];
+$missing=['state'=>'missing','values'=>null,'json'=>null,'sha256'=>null];
+$invalid=['state'=>'invalid','values'=>null,'json'=>null,'sha256'=>null];
+foreach ([$baseLine,"\xEF\xBB\xBF".$baseLine,"\xEF\xBB\xBF".$baseLine."\r\n"] as $wire) {
+    signal_expect(westy_case_check_parse('restart_signal',$rule,$wire)===$captured,'0 or 1 leading BOM accepted');
+}
+foreach (["\xEF\xBB\xBF\xEF\xBB\xBF".$baseLine,"\n\xEF\xBB\xBF".$baseLine,"\r\n\xEF\xBB\xBF".$baseLine,
+    "\xEF\xBB\xBF\n\xEF\xBB\xBF".$baseLine,"first\n\xEF\xBB\xBF".$baseLine] as $wire) {
+    $bad=westy_case_check_parse('restart_signal',$rule,$wire);
+    signal_expect($bad===$missing && westy_case_verdict($rule,$bad,$context)===['verdict'=>'person','reason'=>'unreadable'],
+        'second or non-first-line BOM rejected');
+}
+signal_expect(westy_case_check_parse('restart_signal',$rule,'MP-CHECK-V1 '."\xEF\xBB\xBF".$baseJson)===$invalid,
+    'BOM after marker is invalid');
 foreach ([
     [[],[],'seen_no_action','not_pending_now'],
     [['workstation'=>false],[],'person','not_workstation'],

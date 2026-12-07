@@ -73,8 +73,8 @@ jobs:
         shell: powershell
         run: |
           ./portal/tests/westy_s11_checks.ps1 -RestartSignalFixturePath (Join-Path $env:RUNNER_TEMP 'restart-signal-checks.txt')
-          # Exercise the UTF-8 preamble seen on the native pipe as well as the plain ASCII file.
-          $OutputEncoding = [Text.UTF8Encoding]::new($true, $true)
+          # The pipe is only a CI transport; keep $OutputEncoding BOM-free so Windows PowerShell 5.1 does not add a second BOM.
+          $OutputEncoding = [Text.UTF8Encoding]::new($false, $true)
           ./portal/tests/repair_restart_signal_test.ps1 -EmitChecks | php -n portal/tests/westy_restart_signal_test.php --parse-checks
       - name: Parse all six saved restart signal checks
         shell: powershell

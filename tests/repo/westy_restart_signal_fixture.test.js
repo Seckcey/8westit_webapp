@@ -85,3 +85,48 @@ test('restart fixture rejects misplaced BOMs, altered records, and extra or miss
     assert.match(result.stdout + result.stderr, /six PowerShell fixture results/);
   }
 });
+
+test('case check parser strips at most one leading BOM on the first line', () => {
+  const parserPath = path.join(__dirname, '../../portal/lib/westy_case_check_parser.php');
+  const probe = [
+    'require $argv[1];',
+    '$cases = json_decode(stream_get_contents(STDIN), true, 16, JSON_THROW_ON_ERROR);',
+    '$fields = westy_restart_signal_fields();',
+    '$out = [];',
+    'foreach ($cases as $wire) {',
+    "  $out[] = westy_case_parse_line('MP-CHECK-V1 ', 'restart_signal', $fields, 'script_signal', $wire);",
+    '}',
+    'echo json_encode($out, JSON_THROW_ON_ERROR);',
+  ].join(' ');
+  const cases = [
+    [records[0], 'captured'],
+    [bom + records[0], 'captured'],
+    [bom + records[0] + '\r\n', 'captured'],
+    [bom + bom + records[0], 'missing'],
+    ['\n' + bom + records[0], 'missing'],
+    ['\r\n' + bom + records[0], 'missing'],
+    [bom + '\n' + bom + records[0], 'missing'],
+    ['first\n' + bom + records[0], 'missing'],
+    [records[0].replace('V1 ', 'V1 ' + bom), 'invalid'],
+  ];
+  const result = spawnSync('php', ['-n', '-r', probe, '--', parserPath], {
+    input: JSON.stringify(cases.map(([wire]) => wire)),
+    encoding: 'utf8',
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const parsed = JSON.parse(result.stdout);
+  assert.equal(parsed.length, cases.length);
+  for (let i = 0; i < cases.length; i++) {
+    const [, expectedState] = cases[i];
+    assert.equal(parsed[i].state, expectedState, 'case ' + i);
+    if (expectedState === 'captured') {
+      assert.deepEqual(parsed[i].values, clear, 'case ' + i);
+      assert.equal(parsed[i].json, JSON.stringify(clear), 'case ' + i);
+    } else {
+      assert.equal(parsed[i].values, null, 'case ' + i);
+      assert.equal(parsed[i].json, null, 'case ' + i);
+      assert.equal(parsed[i].sha256, null, 'case ' + i);
+    }
+  }
+});

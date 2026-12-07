@@ -52,7 +52,7 @@ foreach ($lines as $index=>$rawLine) {
     $diagnostic='check line '.$index.' received '.restart_fixture_preview($rawLine);
     if ($line!==$expectedLine) throw new RuntimeException($diagnostic);
 
-    $parsed=westy_case_parse_line('MP-CHECK-V1 ','restart_signal',$fields,'script_signal',$line);
+    $parsed=westy_case_parse_line('MP-CHECK-V1 ','restart_signal',$fields,'script_signal',$rawLine);
     $valid=$json===null ? $parsed['state']==='missing'
         : $parsed['state']==='captured' && $parsed['json']===$json && $parsed['values']===$expected;
     if (!$valid) throw new RuntimeException($diagnostic);
