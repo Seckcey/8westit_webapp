@@ -74,7 +74,10 @@ jobs:
         run: ./portal/tests/westy_s11_checks.ps1
       - name: Parse the pinned restart signal check output with the server
         shell: powershell
-        run: ./portal/tests/repair_restart_signal_test.ps1 -EmitChecks | php portal/tests/westy_restart_signal_test.php --parse-checks
+        run: |
+          # Windows PowerShell uses this encoding for a native command's stdin.
+          $OutputEncoding = [Text.Encoding]::GetEncoding('us-ascii', [Text.EncoderFallback]::ExceptionFallback, [Text.DecoderFallback]::ExceptionFallback)
+          ./portal/tests/repair_restart_signal_test.ps1 -EmitChecks | php portal/tests/westy_restart_signal_test.php --parse-checks
       - name: Parse the pinned System event-log check output with the server
         shell: powershell
         run: |
@@ -244,6 +247,7 @@ jobs:
           php portal/tests/baseline_repair_test.php
           php portal/tests/self_heal_empty_instance_test.php
           php portal/tests/westy_restart_signal_test.php
+          pwsh -NoProfile -File portal/tests/repair_restart_signal_test.ps1 -EmitChecks | php portal/tests/westy_restart_signal_test.php --parse-checks
           php portal/tests/westy_s11_test.php
           php portal/tests/westy_desk_findings_test.php
           php portal/tests/automation_westy_session_only_test.php
