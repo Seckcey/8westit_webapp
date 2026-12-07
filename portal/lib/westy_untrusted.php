@@ -49,7 +49,7 @@ function westy_untrusted_fields(array $fields):array
 
 /** One JSON object, never device text spliced between instruction paragraphs. */
 function westy_autonomy_actor_turn(array $session,array $probes,string $device,?string $note,
-    array $instructions=[],string|Closure $recall='',string $adaptive='',string|Closure $guides=''):string
+    array $instructions=[],string|Closure $recall='',string $adaptive='',string|Closure $guides='',?string $guideInstruction=null):string
 {
     // Budget order: what the case is about first, then the short trail of every probe, then results
     // newest first, then history from other cases. A long output can crowd out older results, never
@@ -77,5 +77,6 @@ function westy_autonomy_actor_turn(array $session,array $probes,string $device,?
     if($note!==null&&trim($note)!=='')$lines[]=trim($note);
     $data = westy_untrusted_fields($fields);
     if ($guideDropped) $data['truncated'] = true;
+    if ($guideInstruction !== null && ($data['fields']['help_guides'] ?? '') !== '') $instructions[] = $guideInstruction;
     return json_encode(['instructions'=>array_merge($lines,$instructions),'untrusted_data'=>$data],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
 }

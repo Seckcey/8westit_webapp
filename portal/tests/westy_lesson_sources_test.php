@@ -70,6 +70,16 @@ $records = json_decode(substr($notes,strlen(WESTY_NO_ACTION_RECALL_SEPARATOR)),t
 source_check(array_column($records,'result') === ['nonautomatic','below_threshold'],'two newest distinct reasons');
 foreach ([$rows[0],$rows[2]] as $i=>$recent) source_check($records[$i] === ['fix'=>'recipe '.$recent['rule'],'result'=>$recent['reason'],
     'date'=>substr($recent['created_at'],0,10),'meaning'=>WESTY_NO_ACTION_SENTENCES[$recent['reason']]], 'only fixed note fields');
+$driveMeaning = 'The fix changed nothing. Recycle Bin items older than 30 days totaled less than 1 GB.';
+foreach (['disk_pct:D:'=>$driveMeaning, 'disk_free_gb:H:'=>$driveMeaning, 'mem'=>westy_repair_no_action_sentence('below_threshold')] as $rule=>$meaning) {
+    $recent = array_replace($row('below_threshold',1),['rule'=>$rule]);
+    $block = westy_no_action_note_block([$recent],4000);
+    $note = json_decode(substr($block,strlen(WESTY_NO_ACTION_RECALL_SEPARATOR)),true,16,JSON_THROW_ON_ERROR)[0];
+    source_check($note['fix'] === 'recipe '.$rule && $note['result'] === 'below_threshold' && $note['meaning'] === $meaning,
+        'threshold note names the finding for '.$rule);
+}
+source_check(westy_no_action_note_block([array_replace($row('below_threshold',1),['rule'=>'disk_pct:C:'])],4000) === '',
+    'a system temp cleanup cannot produce a helper or data-drive threshold note');
 source_check(westy_no_action_note_block($rows,8) === '' && westy_no_action_note_block([],4000) === '', 'no partial notes');
 foreach (['not a timestamp','2026-02-30 12:00:00',null] as $invalidDate) {
     $invalid = array_replace($previous,['created_at'=>$invalidDate]);

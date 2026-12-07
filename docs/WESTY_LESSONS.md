@@ -61,7 +61,7 @@ Only review can incur a model charge, with up to three calls per MSP per hourly 
 
 Three `no_fix` cases at two or more clients with the same cause create one recipe request for that MSP. Later cases update its counts and first and last mark times. A request records a need for a reviewed fix and takes no action on a computer.
 
-The hourly worker also checks up to ten diagnose-only handoffs per MSP through Safeharbor's existing read-only v2 status action. It rotates through eligible cases sealed in the last 60 days. A resolved, unmerged ticket counts once when its local case still belongs to the same client, has no repair attempt or mark and has no void or fault-zero verdict. Status confirms ticket resolution without identifying the person who closed it. Open tickets remain eligible for a later check. Event log requests use Application, System or other. The list ranks requests by cases, clients, latest mark and then cause code.
+The hourly worker also checks up to ten diagnose-only handoffs per MSP through Safeharbor's existing read-only v2 status action. It rotates through eligible cases sealed in the last 60 days. Before requesting status, it checks that the computer's current client in this MSP matches the customer on the case. It rechecks that binding before counting a resolved, unmerged ticket. Each case counts once and must have no repair attempt or mark and no void or fault-zero verdict. Status confirms ticket resolution without identifying the person who closed it. Open tickets remain eligible for a later check. Event log requests use Application, System or other. The list ranks requests by cases, clients, latest mark and then cause code.
 
 ## Lessons and runbooks in Westy
 

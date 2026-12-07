@@ -21,9 +21,9 @@ To pause automatic take-back, set `'retry' => ['takeback_enabled' => false]` und
 
 If `php portal/cron/westy_eval_export.php` aborts on a malformed record, stdout stays empty. Stderr reports the affected `tenant_id` and a reason code. Standalone `--validate` reports only record and error counts.
 
-Alert guide lookup and the two additional lesson sources ship with the portal. They use the existing schema and hourly lessons job. With catalog 0.4.4, the ten guide IDs are pending. After the approved catalog sync, a planner turn that includes a guide records `assistant_diag_guides` with its ID and catalog version. See [the catalog sync procedure](../docs/help-catalog.md#alert-guides).
+Run `php portal/cron/westy_lessons.php --dry-run` on the lab kit to see `diagnose_only_closed_candidates`, the number of handoffs eligible for a Safeharbor status check. [Hourly lessons job](../docs/WESTY_LESSONS.md#hourly-job)
 
-On the lab kit, `php portal/cron/westy_lessons.php --dry-run` reports `diagnose_only_closed_candidates` from local records. A scheduled pass reads up to ten Safeharbor ticket statuses per MSP before updating recipe-request counts. A recent hash-checked finding that a fix changed nothing can withhold the same fix for 7 or 30 days on the same computer. Set `westy_repairs.no_action_hold` to the boolean `false` to disable withholding. See [Westy lessons](../docs/WESTY_LESSONS.md#didnt-work-here).
+To disable the hold on repeat repair proposals after a no-action finding, set `westy_repairs.no_action_hold` to the boolean `false`. [Repair hold settings](../docs/WESTY_LESSONS.md#didnt-work-here)
 
 1. Packs `portal/lib`, `portal/public`, `portal/resources` and `portal/cron` for the commit straight
    from git. Only code that is on `main` can ship. `bash deploy/deploy.sh <commit>` ships an older

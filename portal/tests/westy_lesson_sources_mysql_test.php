@@ -96,6 +96,13 @@ function demand_checks(PDO $p, PDO $peer): void
     $p->exec('CREATE TABLE westy_tenant_policies(tenant_id INT,revision INT,capabilities_json TEXT);
         CREATE TABLE westy_automatic_intake(tenant_id INT,revision INT,after_alert_id INT,stopped INT);
         CREATE TABLE westy_automatic_queue_origins(tenant_id INT,queue_id CHAR(36),policy_revision INT)');
+    foreach (['run'=>static fn() => westy_demand_run($p,2,25,$sender),
+        'candidates'=>static fn() => westy_demand_candidates($p,2),
+        'preview'=>static fn() => westy_demand_preview($p,2)] as $name=>$readForeign) {
+        $refused = false;
+        try { $readForeign(); } catch (InvalidArgumentException) { $refused = true; }
+        s5_check($refused && $calls === [],'foreign MSP '.$name.' refuses before any status read');
+    }
     s5_check(westy_demand_preview($p,1) === ['diagnose_only_closed_candidates'=>8]
         && $marks() === $beforeMarks && $snapshot() === $before && !$calls,'preview counts just eligible cases with no writes or sends');
     $counts = westy_demand_run($p,1,25,$sender);
@@ -138,12 +145,22 @@ function demand_checks(PDO $p, PDO $peer): void
         return demand_status($raw,'resolved');
     };
     s5_check(westy_demand_step($p,1,['tenant_id'=>1,'id'=>$changed],$changedSender) === 'not_eligible','ticket rebinding invalidates a closed status');
+    $reassigned = demand_case($p,53,'script_signal',3);
+    $reassignSender = static function (string $raw) use ($peer): array {
+        lesson_sql($peer,'UPDATE agents SET client_id=1 WHERE tenant_id=1 AND id=3');
+        return demand_status($raw,'resolved');
+    };
+    s5_check(westy_demand_step($p,1,['tenant_id'=>1,'id'=>$reassigned],$reassignSender) === 'not_eligible'
+        && !isset(array_column($marks(),null,'case_id')[$reassigned]),'client reassignment during the status read invalidates the mark');
+    $p->exec("UPDATE westy_alert_workflows SET pending_payload='pending' WHERE tenant_id=1");
     $unknown = demand_case($p,52);
     lesson_sql($p,"UPDATE westy_alert_workflows SET customer_id='99999999-9999-4999-8999-999999999999' WHERE id=?",[$unknown]);
-    s5_check(westy_demand_step($p,1,['tenant_id'=>1,'id'=>$unknown],$sender) === 'not_eligible'
-        && !isset(array_column($marks(),null,'case_id')[$unknown]),'unknown client cannot receive a mark');
+    $calls = [];
+    s5_check(westy_demand_preview($p,1) === ['diagnose_only_closed_candidates'=>0] && westy_demand_candidates($p,1) === [],
+        'a case without a matching client is excluded from the preview and polling page');
+    s5_check(westy_demand_run($p,1,10,$sender) === $zero && westy_demand_step($p,1,['tenant_id'=>1,'id'=>$unknown],$sender) === 'not_eligible'
+        && $calls === [] && !isset(array_column($marks(),null,'case_id')[$unknown]),'unknown client receives neither a status read nor a mark');
 
-    $p->exec("UPDATE westy_alert_workflows SET pending_payload='pending' WHERE tenant_id=1");
     $ids = [];
     foreach (range(100,124) as $n) $ids[] = demand_case($p,$n,'script_signal');
     foreach ($ids as $id) $modes[$id] = 'open';

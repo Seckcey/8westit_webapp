@@ -248,6 +248,15 @@ driver_check(westy_alert_guide_ids($envelope['untrusted_data']['fields']['help_g
     && count(array_keys($guided['trace'],'assistant_diag_guides',true)) === 1
     && in_array('session=10 guides=mp-alert-memory-cpu catalog=0.4.5',$guided['audit'],true),
     'the alert planner receives and audits the fitted staff guide once');
+$probeTrail = array_map(static fn(int $seq): array => ['seq'=>$seq,'decision'=>'approved','result_excerpt'=>str_repeat('x',4000)],range(1,6));
+foreach ([4000,3800] as $lastBytes) {
+    $probeTrail[0]['result_excerpt'] = str_repeat('x',$lastBytes);
+    $crowded = driver_run($guideCase + ['evidence'=>$probeTrail]);
+    $envelope = json_decode($crowded['wire'],true,32,JSON_THROW_ON_ERROR);
+    driver_check($envelope['untrusted_data']['truncated'] && ($envelope['untrusted_data']['fields']['help_guides'] ?? '') === ''
+        && !in_array(WESTY_ALERT_GUIDE_INSTRUCTION,$envelope['instructions'],true) && !in_array('assistant_diag_guides',$crowded['trace'],true),
+        'guide instructions and audit require a whole entry in the actual turn');
+}
 help_catalog_use_dir(__DIR__.'/../resources/help');
 if (help_catalog_index('staff')['version'] === '0.4.4') driver_check(!in_array('assistant_diag_guides',$pending['trace'],true)
     && !str_contains($pending['wire'],'help_guides'), 'pending catalog preserves the original turn and audit');

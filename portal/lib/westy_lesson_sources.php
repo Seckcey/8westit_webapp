@@ -91,17 +91,31 @@ function westy_no_action_hold_enabled(): bool
     return (cfg('westy_repairs',[])['no_action_hold'] ?? true) !== false;
 }
 
+function westy_no_action_note_meaning(string $rule, string $reason): ?string
+{
+    if (isset(MP_DEVICE_WIDE_HELPERS[$rule]) && in_array($reason,['below_threshold','not_main_cause'],true)) {
+        return WESTY_NO_ACTION_SENTENCES[$reason];
+    }
+    $key = westy_repair_recipe($rule)['catalog_key'] ?? '';
+    if ($reason === 'below_threshold' && mp_catalog_data_drive_letter($key) !== null) {
+        return 'The fix changed nothing. Recycle Bin items older than 30 days totaled less than 1 GB.';
+    }
+    if ($reason === 'nonautomatic' && mp_catalog_restart_service_name($key) !== null) return WESTY_NO_ACTION_SENTENCES[$reason];
+    return null;
+}
+
 function westy_no_action_note_block(array $recent, int $bytes): string
 {
     $entries = [];
     foreach ($recent as $row) {
         $reason = $row['reason'] ?? '';
         $rule = $row['rule'] ?? '';
-        if (!isset(WESTY_NO_ACTION_SENTENCES[$reason]) || isset($entries[$reason]) || !westy_repair_recipe($rule)) continue;
+        if (!isset(WESTY_NO_ACTION_SENTENCES[$reason]) || isset($entries[$reason])) continue;
+        $meaning = westy_no_action_note_meaning($rule,$reason);
         $at = westy_no_action_timestamp($row['created_at'] ?? null);
-        if ($at === null) continue;
+        if ($meaning === null || $at === null) continue;
         $entries[$reason] = westy_case_reference_json(['fix'=>'recipe '.$rule,'result'=>$reason,
-            'date'=>gmdate('Y-m-d',$at),'meaning'=>WESTY_NO_ACTION_SENTENCES[$reason]]);
+            'date'=>gmdate('Y-m-d',$at),'meaning'=>$meaning]);
         if (count($entries) === 2) break;
     }
     $block = WESTY_NO_ACTION_RECALL_SEPARATOR.'['.implode(',',$entries).']';
@@ -145,7 +159,7 @@ function westy_demand_query(PDO $pdo, int $tenantId, int $now, ?int $limit = nul
     return tenant_query($pdo, "SELECT $fields FROM westy_alert_workflows w
         JOIN agents ag ON ag.id=w.agent_id AND ag.tenant_id=w.tenant_id
         JOIN alerts a ON a.id=w.alert_id AND a.agent_id=ag.id
-        LEFT JOIN clients c ON c.id=ag.client_id AND c.tenant_id=w.tenant_id AND c.suite_customer_id=w.customer_id
+        JOIN clients c ON c.id=ag.client_id AND c.tenant_id=w.tenant_id AND c.suite_customer_id=w.customer_id
         LEFT JOIN ai_supervisor_reviews v ON v.tenant_id=w.tenant_id AND v.case_id=w.id
         LEFT JOIN westy_lesson_case_marks m ON m.tenant_id=w.tenant_id AND m.case_id=w.id
         LEFT JOIN westy_repair_attempts r ON r.tenant_id=w.tenant_id AND r.workflow_id=w.id
@@ -199,7 +213,7 @@ function westy_demand_step(PDO $pdo, int $tenantId, array $workflow, ?callable $
     if (!westy_demand_closed($status)) return 'open';
     return mp_active_tenant_write($pdo,$tenantId,static function () use ($pdo,$tenantId,$case,$cause): string {
         $fresh = westy_demand_query($pdo,$tenantId,time(),1,0,$case['id'],true)->fetch(PDO::FETCH_ASSOC);
-        if ($fresh !== $case || $fresh['client_id'] === null) return 'not_eligible';
+        if ($fresh !== $case) return 'not_eligible';
         tenant_query($pdo, "INSERT INTO westy_lesson_case_marks (tenant_id,case_id,client_id,cause_code,result,lesson_id)
             VALUES (?,?,?,?,'no_fix',NULL)", [$tenantId,$case['id'],$fresh['client_id'],$cause],$tenantId);
         return 'counted';
