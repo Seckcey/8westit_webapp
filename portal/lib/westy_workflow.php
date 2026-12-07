@@ -495,6 +495,9 @@ function westy_workflow_deliver(PDO $pdo, int $sid, ?callable $sender = null, ?b
                     if (westy_self_recovery_review($pdo,$w)!=='handoff') throw new RuntimeException('Self-recovery handoff changed');
                 } else {
                     // Nothing was sent. Reconcile the ordinary session while its repair evidence is still fresh.
+                    require_once __DIR__.'/ai_staff.php';
+                    ai_staff_record_after($pdo,static fn()=>westy_self_recovery_audit($pdo,$w,'discarded'),
+                        'Self-recovery discard audit unavailable');
                     $discardedUnsentClose=true;
                 }
                 return westy_workflow_for_session($pdo,$sid);

@@ -274,7 +274,7 @@ The receiver returns exactly `ok: false` and `error` on refusal. HTTP 409 carrie
 
 For this close, HTTP 401, 403, 408 and 429, server errors, timeouts and a 200 response without a valid receipt retry the frozen event. An HTTP 409 containing exactly `{"ok":false,"error":"version_conflict"}` clears the pending close. On the next tick Milepost checks ticket ownership and can queue one new close with fresh proof. After a second conflict, a case that still qualifies goes to a technician. Every other HTTP 4xx response queues the cleared handoff, even with an empty or malformed body. When monitoring remains inconclusive for 60 minutes by default, Westy hands off. A technician can reopen an accepted ticket in Safeharbor.
 
-After deployment, count `westy_self_recovery` audit rows by event for the tenant. An older receiver produces `queued` followed by `refused` and a technician handoff. An accepted close leaves the workflow in `closed_self_recovered` and the queue item in `seen` with reason `self_recovered`.
+After deployment, count `westy_self_recovery` audit rows by event for the tenant. An older receiver produces `queued` followed by `refused` and a technician handoff. If an ordinary session loses proof before the first send, `queued` is followed by `discarded`. That close still counts toward the two-close limit. An accepted close leaves the workflow in `closed_self_recovered` and the queue item in `seen` with reason `self_recovered`.
 
 ## Integration boundaries
 

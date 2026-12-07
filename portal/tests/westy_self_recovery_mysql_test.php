@@ -5,6 +5,7 @@ define('WESTY_S3_TEST_BOOTSTRAP',true);
 define('WESTY_S4_TEST_BOOTSTRAP',true);
 define('WESTY_CASE_LOG_TEST_BOOTSTRAP',true);
 require __DIR__.'/westy_s1_mysql_test.php';
+$selfRecoveryStartPass=$pass;
 
 $newCase=static function(string $rule='mem') use ($p,$resetS1,$startS1): array {
     unset($GLOBALS['queue_handoff_receiver'],$GLOBALS['CONFIG']['westy_workflow']['self_recovered']);
@@ -208,11 +209,11 @@ check(($actions('resolve')[0]['summary']??null)==='Westy completed troubleshooti
 
 $verifiedSummary='Westy completed troubleshooting. A successful agent job and fresh monitoring confirm the original alert recovered.';
 $timeoutSummary='Westy finished its report, but fresh monitoring did not verify recovery within 30 minutes. A technician must review the session.';
-foreach (['done','error'] as $state) {
-    [$q,$sid,$w]=$newCase();
+foreach ([['mem','done'],['mem','error'],['cpu','done'],['cpu','error']] as [$rule,$state]) {
+    [$q,$sid,$w]=$newCase($rule);
     $job=$completedProbe($sid,11);
-    check(westy_diag_session_close($p,1,$sid,$state,'Read-only observation.'),'ordinary '.$state.' session closed');
-    $monitor('mem',10); $receive();
+    check(westy_diag_session_close($p,1,$sid,$state,'Read-only observation.'),'ordinary '.$rule.' '.$state.' session closed');
+    $monitor($rule,10); $receive();
     $p->exec("UPDATE agents SET rustdesk_id='12345678' WHERE tenant_id=1 AND id=3");
     try {
         westy_queue_tick($p);
@@ -223,12 +224,12 @@ foreach (['done','error'] as $state) {
                 && $proof!==null && $sent['job_id']===$job && $sent['verification_method']==='agent_job_and_alert_recovery'
                 && $sent['job_completed_at']===$proof['job_completed_at'] && $sent['alert_resolved_at']===$proof['alert_resolved_at']
                 && $sent['evidence_sha256']===$proof['evidence_sha256']
-                && !$actions('escalate') && queue_item($q)['status']==='verified','RustDesk preserves the ordinary job-backed resolve');
+                && !$actions('escalate') && queue_item($q)['status']==='verified','RustDesk preserves the ordinary job-backed resolve for '.$rule);
         } else {
             check(count($actions('escalate'))===1 && $actions('escalate')[0]['summary']===WESTY_WORKFLOW_CLEARED_SUMMARY
-                && !$actions('resolve') && queue_item($q)['status']==='needs_human','RustDesk preserves the ordinary error summary');
+                && !$actions('resolve') && queue_item($q)['status']==='needs_human','RustDesk preserves the ordinary error summary for '.$rule);
         }
-        check(!$actions('close_self_recovered') && $audit($w,'queued')===0,'RustDesk vetoes the self-recovered close for ordinary '.$state);
+        check(!$actions('close_self_recovered') && $audit($w,'queued')===0,'RustDesk vetoes the self-recovered close for ordinary '.$rule.' '.$state);
     } finally { $p->exec("UPDATE agents SET rustdesk_id='' WHERE tenant_id=1 AND id=3"); }
 }
 
@@ -237,11 +238,30 @@ foreach (['done','error'] as $state) {
 check(westy_self_recovery_step($p,westy_diag_session_get($p,1,$sid),$w)==='queued','freeze an unsent close for the ordinary session');
 $p->exec("UPDATE agents SET rustdesk_version='1.4' WHERE tenant_id=1 AND id=3");
 try {
+    $unsentPayload=westy_workflow_for_session($p,$sid)['pending_payload'];
+    $p->beginTransaction();
+    try {
+        $unsentWorkflow=westy_workflow_deliver($p,$sid);
+        check($unsentWorkflow['pending_payload']===null && $audit($w,'discarded')===1,'the discard clears and audits the same pending close');
+    } finally { $p->rollBack(); }
+    check(westy_workflow_for_session($p,$sid)['pending_payload']===$unsentPayload && $audit($w,'discarded')===0,
+        'rolling back the discard restores its frozen bytes and removes its audit row');
     westy_queue_tick($p);
     check(!$actions('close_self_recovered') && !$actions('resolve') && count($actions('escalate'))===1
         && $actions('escalate')[0]['summary']===$timeoutSummary && queue_item($q)['status']==='needs_human',
         'an unsent close with lost proof resumes the ordinary 30-minute handoff on the same tick');
+    check($audit($w,'queued')===1 && $audit($w,'discarded')===1,'one queued close has one unsent discard');
 } finally { $p->exec("UPDATE agents SET rustdesk_version='' WHERE tenant_id=1 AND id=3"); }
+
+[$q,$sid,$w]=$closed('cpu'); $monitor('cpu',31); $receive();
+$unsentCpuSession=westy_diag_session_get($p,1,$sid);
+check(westy_self_recovery_step($p,$unsentCpuSession,$w)==='queued','freeze an ordinary close before the audit becomes unavailable');
+$p->exec('RENAME TABLE audit_log TO sr_missing_ledger');
+try {
+    $unsentCpuWorkflow=westy_workflow_reconcile($p,$unsentCpuSession);
+    check($unsentCpuWorkflow['remote_state']==='needs_human' && count($actions('escalate'))===1 && $actions('escalate')[0]['summary']===$timeoutSummary
+        && !$actions('resolve') && !$actions('close_self_recovered'),'a missing discard audit preserves the ordinary CPU handoff');
+} finally { $p->exec('RENAME TABLE sr_missing_ledger TO audit_log'); }
 
 foreach (['working','closed_self_recovered'] as $ticketState) {
     [$q,$sid,$w]=$closed(); $monitor('mem',31); $receive('handoff_http_500');
@@ -255,6 +275,7 @@ foreach (['working','closed_self_recovered'] as $ticketState) {
         westy_queue_tick($p); westy_queue_tick($p);
         check(($requests[0]['action']??null)==='status' && !$actions('close_self_recovered') && !$actions('resolve'),
             'lost proof checks ownership before any ordinary disposition: '.$ticketState);
+        check($audit($w,'discarded')===0,'a previously sent close is never recorded as unsent: '.$ticketState);
         if ($ticketState==='working') {
             check(count($actions('escalate'))===1 && $actions('escalate')[0]['summary']===$timeoutSummary
                 && queue_item($q)['status']==='needs_human','an unaccepted close resumes the ordinary handoff');
@@ -482,8 +503,9 @@ foreach (['legacy resolve','Stop during retry'] as $pendingCase) {
     $receive();
     $frozen=westy_workflow_for_session($p,$sid);
     $pollSends=[];
+    $pollProof=null;
     $poll=static function(string $body) use (&$pollSends):array { $pollSends[]=$body; return ['ok'=>false,'error'=>'handoff_http_0']; };
-    check(!westy_workflow_verify_agent($p,$frozen,$poll,$ownership) && !$pollSends
+    check(!westy_workflow_verify_agent($p,$frozen,$poll,$pollProof) && $pollProof===null && !$pollSends
         && westy_workflow_for_session($p,$sid)['pending_payload']===$frozen['pending_payload'],
         'an opportunistic endpoint poll leaves the close for locked reconciliation: '.$pendingCase);
     for ($tick=0;$tick<4;$tick++) westy_queue_tick($p);
@@ -621,17 +643,19 @@ foreach (['endpoint_shell_actions','desktop_interactive_sessions','desktop_inter
     } finally { $p->exec('RENAME TABLE sr_missing_ledger TO '.$missing); }
     check($audit($w,'queued')===0,'no close was queued with missing '.$missing);
 }
-foreach (['desktop_interactive_actions','audit_log','agent_metric_samples'] as $missing) {
-    [$q,$sid,$w]=$newCase(); $completedProbe($sid,11); $monitor('mem',10); $receive();
-    // Ordinary narrative can use the same words as a release. Only the system decision identifies it.
-    check(westy_diag_session_close($p,1,$sid,'done','The alert cleared while Westy was checking this computer.'),'ordinary close before removing '.$missing);
-    $p->exec('RENAME TABLE '.$missing.' TO sr_missing_ledger');
-    try {
-        $result=westy_workflow_reconcile($p,westy_diag_session_get($p,1,$sid));
-        check($result['remote_state']==='resolved' && count($actions('resolve'))===1 && $actions('resolve')[0]['summary']===$verifiedSummary
-            && !$actions('escalate') && !$actions('close_self_recovered'),'missing '.$missing.' preserves ordinary verified recovery');
-    } finally { $p->exec('RENAME TABLE sr_missing_ledger TO '.$missing); }
-    check($audit($w,'queued')===0,'no self-recovered close was queued for the ordinary session missing '.$missing);
+foreach (['mem','cpu'] as $rule) {
+    foreach (['desktop_interactive_actions','audit_log','agent_metric_samples'] as $missing) {
+        [$q,$sid,$w]=$newCase($rule); $completedProbe($sid,11); $monitor($rule,10); $receive();
+        // Ordinary narrative can use the same words as a release. Only the system decision identifies it.
+        check(westy_diag_session_close($p,1,$sid,'done','The alert cleared while Westy was checking this computer.'),'ordinary '.$rule.' close before removing '.$missing);
+        $p->exec('RENAME TABLE '.$missing.' TO sr_missing_ledger');
+        try {
+            $result=westy_workflow_reconcile($p,westy_diag_session_get($p,1,$sid));
+            check($result['remote_state']==='resolved' && count($actions('resolve'))===1 && $actions('resolve')[0]['summary']===$verifiedSummary
+                && !$actions('escalate') && !$actions('close_self_recovered'),'missing '.$missing.' preserves ordinary verified recovery for '.$rule);
+        } finally { $p->exec('RENAME TABLE sr_missing_ledger TO '.$missing); }
+        check($audit($w,'queued')===0,'no self-recovered close was queued for the ordinary '.$rule.' session missing '.$missing);
+    }
 }
 // An earlier worker recorded the release in the audit log only.
 [$q,$sid,$w]=$newCase(); $completedProbe($sid,11); $monitor('mem',10); $receive();
@@ -665,3 +689,4 @@ foreach (['approval','pending_probe','running','observing','other_rule','disable
     $resolve(10); $s=westy_diag_session_get($p,1,$sid);
     check(!westy_self_recovery_release($p,$s,$w) && westy_diag_session_get($p,1,$sid)['status']===$s['status'],'release blocked by '.$blocker);
 }
+printf("Westy self-recovery MySQL: %d checks passed.\n",$pass-$selfRecoveryStartPass);
