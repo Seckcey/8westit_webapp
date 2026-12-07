@@ -68,6 +68,7 @@ toggle($admin, 'shared', true, 403, 'tool_action_denied');
 check(str_contains($audits[0][3], 'reason=shared_catalogue'), 'shared catalogue denial reason');
 foreach (['shared', 'two', 'seven'] as $id) toggle($tech, $id, true, 403, 'tool_action_denied');
 toggle($admin, 'seven', true, 404, null);
+toggle($house, 'seven', true, 404, null);
 toggle($admin, 'missing', true, 404, null);
 
 // A caller going straight to the writer must get the same protection.
@@ -87,6 +88,6 @@ toggle($admin, 'two', true, 200, 'tool_action_toggle');
 toggle($admin, 'shared', false, 403, 'tool_action_denied');
 toggle($house, 'shared', false, 200, 'tool_action_toggle');
 $pdo->exec("CREATE TRIGGER failed_switch BEFORE UPDATE ON tool_actions BEGIN SELECT RAISE(ABORT,'write failed'); END");
-toggle($admin, 'two', false, 409, 'tool_action_denied');
-check(str_contains($audits[0][3], 'reason=toggle_failed'), 'a failed write is distinct from a shared catalogue denial');
+toggle($admin, 'two', false, 409, 'tool_action_toggle_failed');
+check($audits[0][3] === 'action=two reason=toggle_failed on=0', 'the failed write records the action, reason and requested state');
 echo "TOOL TOGGLE SCOPE TESTS PASSED\n";

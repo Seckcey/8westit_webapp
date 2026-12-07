@@ -7,17 +7,28 @@ enforce_https();
 $user = require_login();
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') { http_response_code(405); exit('POST required'); }
 csrf_check();
-if (!in_array($user['role'] ?? '', ['admin','tech'], true)) { http_response_code(403); exit('Operator access required'); }
-$tid = tenant_require();
 $action = (string)($_POST['action'] ?? '');
 $id = (int)($_POST['id'] ?? 0);
 $scope = (string)($_POST['scope'] ?? '');
-$clientScopeDenied = $action === 'ignore' && $scope === 'client' && $user['role'] !== 'admin';
+$role = $user['role'] ?? '';
+$clientScopeDenied = false;
+if ($action === 'ignore' && $scope === 'client') {
+    $clientScopeDenied = $role !== 'admin';
+} elseif (!in_array($role, ['admin','tech'], true)) {
+    http_response_code(403);
+    exit('Operator access required');
+}
+$tid = tenant_require();
+$actorId = (int)$user['id'];
 try {
     $ok = $action === 'restore'
-        ? alert_ignore_restore(db(),$tid,$id,(int)$user['id'])
-        : ($action === 'ignore' && !$clientScopeDenied && alert_ignore_save(db(),$tid,$id,$scope,(int)$user['id'],$clientScopeDenied));
-    if ($ok) audit((int)$user['id'],null,'alert_ignore_' . $action,'id=' . $id . ' scope=' . $scope);
+        ? alert_ignore_restore(db(),$tid,$id,$actorId)
+        : ($action === 'ignore' && !$clientScopeDenied && alert_ignore_save(db(),$tid,$id,$scope,$actorId,$clientScopeDenied));
+    if ($clientScopeDenied) {
+        audit($actorId, null, 'alert_ignore_denied', 'id=' . $id . ' scope=client');
+    } elseif ($ok) {
+        audit($actorId, null, 'alert_ignore_' . $action, 'id=' . $id . ' scope=' . $scope);
+    }
 } catch (Throwable $e) { $ok = false; }
 if ($clientScopeDenied) {
     http_response_code(403);

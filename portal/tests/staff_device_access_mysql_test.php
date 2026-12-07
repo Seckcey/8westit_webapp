@@ -24,6 +24,11 @@ function staff_check(bool $ok, string $label): void
     if (!$ok) throw new RuntimeException("FAIL $label");
 }
 
+function current_user(): ?array
+{
+    return $GLOBALS['staffToggleActor'] ?? null;
+}
+
 /** A schema error, bad payload or different gate must fail the test. */
 function staff_refused(string $label, string $reason, callable $attempt): void
 {
@@ -75,7 +80,7 @@ try {
     $pdo->exec("INSERT INTO tenants (id,slug,name) VALUES (1,'8west','Tenant A'),(2,'tenant-b','Tenant B')");
     $pdo->exec("INSERT INTO clients (id,tenant_id,name) VALUES (10,1,'A first'),(11,1,'A second'),(20,2,'B first')");
     $pdo->exec("INSERT INTO users (id,tenant_id,username,password_hash,role) VALUES
-        (1,1,'fixture-admin','unused','admin'),(2,1,'fixture-tech','unused','tech')");
+        (1,1,'fixture-admin','unused','admin'),(2,1,'fixture-tech','unused','tech'),(3,2,'fixture-b-admin','unused','admin')");
     $seed = $pdo->prepare('INSERT INTO agents (id,tenant_id,client_id,is_archived,agent_uid,auth_token_hash,os_name,agent_version,capabilities_json)
         VALUES (?,?,?,?,UUID(),REPEAT(\'0\',64),?,?,?)');
     $windows = ['Windows 11', '1.17.0', '["patch_scan","powershell_jobs"]'];
@@ -85,6 +90,24 @@ try {
         [104,1,10,0,...$windows], [105,1,11,1,...$windows], [106,1,11,1,...$linux],
         [201,2,20,0,...$windows], [202,2,20,0,...$linux],
     ] as $device) $seed->execute($device);
+
+    $staffToggleActor = $pdo->query('SELECT id,tenant_id,role FROM users WHERE tenant_id=2 AND id=3 AND is_active=1')->fetch();
+    staff_check(is_array($staffToggleActor) && tenant_require() === 2, 'tenant B administrator is in scope for the toggle');
+    staff_check($pdo->exec("UPDATE tool_actions SET tenant_id=2 WHERE id='disk-space' AND tenant_id IS NULL AND is_enabled=1") === 1,
+        'enabled disk-space tool belongs to tenant B');
+    // The trigger counts matched rows even when MySQL reports zero changed rows.
+    $pdo->exec('SET @staff_tool_updates = 0');
+    $pdo->exec('CREATE TRIGGER staff_tool_update BEFORE UPDATE ON tool_actions FOR EACH ROW SET @staff_tool_updates = @staff_tool_updates + 1');
+    $matchedTools = static fn(): int => (int)$pdo->query('SELECT @staff_tool_updates')->fetchColumn();
+    staff_check($pdo->exec("UPDATE tool_actions SET is_enabled=1 WHERE tenant_id=2 AND id='disk-space'") === 0 && $matchedTools() === 1,
+        'MySQL reports zero changed rows for a matched no-op');
+    staff_check(tool_set_enabled('disk-space', true), 'tenant B administrator can leave an owned tool enabled');
+    $beforeShared = $matchedTools();
+    staff_check(!tool_set_enabled('last-boot', true), 'tenant B administrator cannot toggle an already-enabled shared tool');
+    staff_check($matchedTools() === $beforeShared
+        && (int)$pdo->query("SELECT COUNT(*) FROM tool_actions WHERE tenant_id IS NULL AND id='last-boot' AND is_enabled=1")->fetchColumn() === 1,
+        'shared tool remains enabled without an update reaching the row');
+    unset($staffToggleActor);
 
     tenant_bind(1);
     $admin = $pdo->query('SELECT id,tenant_id,username,role FROM users WHERE tenant_id=1 AND id=1')->fetch();

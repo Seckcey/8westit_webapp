@@ -97,7 +97,7 @@ function alert_ignore_save(PDO $pdo, int $tenantId, int $alertId, string $scope,
     $clientScopeDenied = false;
     if (!in_array($scope, ['once', 'device', 'client'], true) || !alert_ignore_available($pdo)) return false;
     return mp_active_tenant_write($pdo, $tenantId, static function (PDO $tx) use ($tenantId, $alertId, $scope, $actorId, &$clientScopeDenied): bool {
-        $lock = $tx->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
+        $lock = (string)$tx->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite' ? ' FOR UPDATE' : '';
         $actor = tenant_prepare($tx, "SELECT id FROM users WHERE id=? AND tenant_id=? AND is_active=1
             AND (role='admin' OR (role='tech' AND ? IN ('once','device')))" . $lock, $tenantId);
         $actor->execute([$actorId, $tenantId, $scope]);

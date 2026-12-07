@@ -55,7 +55,9 @@ if ($action === 'toggle') {
         json_err($decision, 403);
     }
     if (!tool_set_enabled($id, $on)) {
-        tool_audit_denied($uid, $id, 0, 'toggle_failed');
+        try {
+            audit($uid, null, 'tool_action_toggle_failed', 'action=' . $row['id'] . ' reason=toggle_failed on=' . (int)$on);
+        } catch (Throwable $e) { /* Return the write failure even when auditing is unavailable. */ }
         json_err('The action could not be changed. Refresh and try again.', 409);
     }
     audit((int)$user['id'], null, 'tool_action_toggle', "action=$id on=" . ($on ? '1' : '0'));

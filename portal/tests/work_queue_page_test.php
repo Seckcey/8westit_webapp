@@ -141,6 +141,7 @@ require_once __DIR__.'/lib/render.php';
 db();$GLOBALS['desk_gateway_reads']=0;$started=hrtime(true);
 register_shutdown_function(static function ()use($started): void { echo "\n__TEST_STATE__" . json_encode(['status' => http_response_code() ?: 200,
     'gateway_reads'=>$GLOBALS['desk_gateway_reads'],'page_ms'=>(hrtime(true)-$started)/1e6,
+    'ignore_count'=>$_SERVER['REQUEST_METHOD'] === 'POST' ? (int)db()->query('SELECT COUNT(*) FROM alert_ignores')->fetchColumn() : null,
     'audits'=>$GLOBALS['test_audits'] ?? []]); });
 if ($input['post'] !== null) { require __DIR__ . '/public/attention_action.php'; return; }
 require __DIR__ . ($input['overview']?'/public/westy.php':'/public/work_queue.php');
@@ -292,18 +293,21 @@ queue_check(substr_count($h, '<form method="post" action="attention_action.php">
 foreach (['>Ignore once<', '>Ignore for this computer<'] as $label) queue_check(substr_count($h, $label) === 2, "Technician ignore button $label");
 queue_check(!str_contains($h, 'name="scope" value="client"'), 'The technician menu omits client-wide ignore');
 $actorSql = $sql . "CREATE TABLE users(id INTEGER PRIMARY KEY,tenant_id INTEGER,is_active INTEGER,role TEXT);
-    INSERT INTO users VALUES(1,1,1,'tech');
+    INSERT INTO users VALUES(1,1,1,'tech'),(2,1,1,'admin'),(3,1,1,'viewer');
     INSERT INTO alerts VALUES(100,10,'disk_pct:C:','open');";
 $post = ['action'=>'ignore', 'scope'=>'client', 'id'=>100, 'csrf'=>'synthetic-csrf'];
-foreach (['tech','admin'] as $sessionRole) {
-    $denied = $run(['id'=>1,'tenant_id'=>1,'role'=>$sessionRole], $actorSql, $alerts, post: $post);
+foreach ([[1,'tech'], [1,'admin'], [2,'tech'], [3,'viewer']] as [$actorId, $sessionRole]) {
+    $denied = $run(['id'=>$actorId,'tenant_id'=>1,'role'=>$sessionRole], $actorSql, $alerts, post: $post);
     queue_check($denied['status'] === 403 && strip_tags($denied['html']) === $denied['html']
-        && str_contains(strtolower($denied['html']), 'administrator') && $denied['audits'] === [],
-        "Client ignore POST from a current tech returns a plain refusal, including a stale $sessionRole session");
+        && str_contains(strtolower($denied['html']), 'administrator'),
+        "Client ignore POST returns a plain refusal for actor $actorId with a $sessionRole session");
+    queue_check($denied['ignore_count'] === 0, "Refused client ignore writes no rule for actor $actorId with a $sessionRole session");
+    queue_check($denied['audits'] === [[$actorId, null, 'alert_ignore_denied', 'id=100 scope=client']],
+        "Refused client ignore records exactly one denial for actor $actorId with a $sessionRole session");
 }
-$promotedSql = $actorSql . "UPDATE users SET role='admin' WHERE tenant_id=1 AND id=1;";
-$denied = $run($tech, $promotedSql, $alerts, post: $post);
-queue_check($denied['status'] === 403 && $denied['audits'] === [], 'A session admitted as a tech also needs admin access to submit client ignore');
+$saved = $run(['id'=>2,'tenant_id'=>1,'role'=>'admin'], $actorSql, $alerts, post: $post);
+queue_check($saved['status'] === 303 && $saved['ignore_count'] === 1, 'A current administrator saves one client ignore and receives a redirect');
+queue_check($saved['audits'] === [[2, null, 'alert_ignore_ignore', 'id=100 scope=client']], 'A saved client ignore records exactly one success audit');
 queue_check(str_contains($h, 'name="action" value="ignore"><input type="hidden" name="id" value="100">'), 'Same form fields');
 
 // The view links sit under the list and keep their names.
