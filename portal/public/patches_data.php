@@ -68,11 +68,28 @@ $reviewScopes = null;
 foreach (patch_rollouts_list() as $ro) {
     $roId = (int)$ro['id'];
     $by = ['pending' => 0, 'installing' => 0, 'installed' => 0, 'verified' => 0, 'failed' => 0];
+    $failures = [];
     try {
         $st = $pdo->prepare('SELECT state, COUNT(*) c FROM patch_rollout_targets WHERE rollout_id=? GROUP BY state');
         $st->execute([$roId]);
         foreach ($st as $r) $by[$r['state']] = (int)$r['c'];
-    } catch (Throwable $e) { /* pre-migration */ }
+        if ($by['failed'] > 0) {
+            $failedTargets = tenant_query($pdo, "SELECT t.agent_id, t.ring, t.last_error FROM patch_rollout_targets t
+                JOIN patch_rollouts r ON r.id=t.rollout_id
+                JOIN agents a ON a.id=t.agent_id AND a.tenant_id=r.tenant_id
+                WHERE r.tenant_id=? AND r.id=? AND t.state='failed'
+                ORDER BY t.updated_at DESC, t.id DESC LIMIT 25", [$scTid, $roId]);
+            foreach ($failedTargets as $target) {
+                $id = (int)$target['agent_id'];
+                $failures[] = [
+                    'name' => $amap[$id] ?? "Computer #$id",
+                    'ring' => (string)$target['ring'],
+                    'last_error' => (string)$target['last_error'],
+                ];
+            }
+        }
+    } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
+    catch (Throwable $e) { /* pre-migration */ }
     // Window feasibility: a specific window must exist AND be enabled to be resolvable; "any active
     // window" (window_id null) is resolvable if any enabled window exists. window_active = right now.
     $wid = $ro['window_id'] !== null ? (int)$ro['window_id'] : 0;
@@ -112,6 +129,7 @@ foreach (patch_rollouts_list() as $ro) {
         'advance_after_min' => (int)$ro['advance_after_min'],
         'max_failure_pct'   => (float)$ro['max_failure_pct'],
         'progress'          => $by,
+        'failures'          => $failures,
         'total'             => array_sum($by),
     ];
 }

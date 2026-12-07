@@ -369,7 +369,7 @@ layout_header('Updates', $user);
           <label class="chk"><input type="checkbox" class="ro-ring" value="broad" checked> Everyone</label>
           <label class="chk" id="ro-server-wrap"><input type="checkbox" class="ro-ring" value="server" id="ro-server"> Servers</label>
           <label>Wait this long between stages<select id="ro-advance"><option value="60">1 hour</option><option value="240">4 hours</option><option value="1440" selected>1 day</option><option value="4320">3 days</option></select></label>
-          <label>Stop the plan if more than this share of computers fail (%)<input type="number" id="ro-maxfail" class="upd-narrow" value="20" step="1"></label>
+          <label>Stop the plan when two or more computers in a stage fail and they are at least this share of it (%). One failed computer never stops the plan. 0 = stop on any failure.<input type="number" id="ro-maxfail" class="upd-narrow" value="20" step="1"></label>
         </div>
         <p class="muted small">A plan updates only the computers whose stage is one of the stages ticked here. Workstations start in Everyone. Windows Server computers use Servers unless set to Skip.</p>
       </details>
@@ -552,6 +552,13 @@ layout_header('Updates', $user);
         meter.ariaHidden = 'true'; progTd.appendChild(meter);
       }
       progTd.appendChild(el('div', null, `${p.verified || 0} of ${ro.total} done, ${p.failed || 0} failed, ${inprog} in progress`));
+      if ((ro.failures || []).length) {
+        const failures = el('ul');
+        for (const failure of ro.failures) {
+          failures.appendChild(el('li', null, `${failure.name}: ${failure.last_error || 'No reason recorded.'}`));
+        }
+        progTd.appendChild(failures);
+      }
       if (gate.held) {
         progTd.appendChild(el('div', 'muted small', 'Held because computers in this stage have open or acknowledged alerts'));
         progTd.appendChild(el('div', null, gate.reason));

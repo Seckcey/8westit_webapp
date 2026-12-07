@@ -152,6 +152,8 @@ $pdo->beginTransaction(); patch_rollout_tick($pdo,$ro,$now,$nowTs,$line,$failure
 t('F: default-off still promotes despite critical alerts', $pdo->query('SELECT current_ring FROM patch_rollouts')->fetchColumn() === 'early');
 $pdo->exec("UPDATE patch_rollouts SET current_ring='canary'");
 $pdo->exec("UPDATE patch_rollout_targets SET state='failed'");
+$pdo->exec('INSERT INTO agents VALUES (100,1,1)');
+$pdo->exec("INSERT INTO patch_rollout_targets VALUES (2,42,100,'canary','failed')");
 $testConfig=['rollout_health_gate'=>['enabled'=>true]];
 $pdo->beginTransaction(); patch_rollout_tick($pdo,$ro,$now,$nowTs,$line,$failures); $pdo->commit();
 t('F: failure threshold still halts before health gate', $pdo->query('SELECT status FROM patch_rollouts')->fetchColumn() === 'halted');
@@ -163,18 +165,19 @@ $pdo->exec("UPDATE alerts SET status='closed'");
 $pdo->beginTransaction(); patch_rollout_tick($pdo,$ro,$now,$nowTs,$line,$failures); $pdo->commit();
 t('F: audit outage does not add a promotion guard', $pdo->query('SELECT current_ring FROM patch_rollouts')->fetchColumn() === 'early');
 
-// The only target belongs to the previous ring. An empty final ring must still account for it.
+// Both targets belong to the previous ring. An empty final ring must still account for them.
 $pdo->exec('CREATE TABLE patch_rollout_schedules (id INTEGER PRIMARY KEY, tenant_id INTEGER, is_default INTEGER)');
 $pdo->exec('INSERT INTO patch_rollout_schedules VALUES (7,1,1)');
 $ro['current_ring'] = 'early';
 $ro['schedule_id'] = 7;
 $ro['advance_after_min'] = 1440;
-$pdo->exec("UPDATE patch_rollout_targets SET state='installed'");
+$pdo->exec("UPDATE patch_rollout_targets SET state='installed' WHERE agent_id=99");
+$pdo->exec("UPDATE patch_rollout_targets SET state='failed' WHERE agent_id=100");
 $stepped = [];
 $pdo->beginTransaction(); patch_rollout_tick($pdo,$ro,$now,$nowTs,$line,$failures); $pdo->commit();
 t('G: recurring tick steps an earlier restart-waiting computer and keeps the last ring open',
     $stepped === [99] && $pdo->query('SELECT status FROM patch_rollouts')->fetchColumn() === 'running');
-$pdo->exec("UPDATE patch_rollout_targets SET state='failed'");
+$pdo->exec("UPDATE patch_rollout_targets SET state='failed' WHERE agent_id=99");
 $pdo->beginTransaction(); patch_rollout_tick($pdo,$ro,$now,$nowTs,$line,$failures); $pdo->commit();
 t('G: a late failure still halts the recurring plan at the failure limit of its original ring',
     $pdo->query('SELECT status FROM patch_rollouts')->fetchColumn() === 'halted');
