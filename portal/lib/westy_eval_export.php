@@ -171,6 +171,6 @@ function westy_eval_record(array $row, string $key, int $now): array
         'repair_state'=>$enum('repair_state',$row['repair_state']),'repair_reason'=>$enum('repair_reason',$row['repair_reason']),
         'rollback_state'=>$enum('rollback_state',$row['rollback_state']),...westy_eval_prestate($recipe??'',$prestate),
         'verify_outcome'=>$enum('verify_outcome',$row['verify_outcome']),'probes'=>$row['probes'],'probes_unknown'=>$row['probes_unknown'],
-        'unknown_stage'=>$row['unknown_stage'],'settled'=>$row['settled'],'tick_errors'=>$row['tick_errors'],
+        'unknown_stage'=>$enum('unknown_stage',$row['unknown_stage']),'settled'=>$row['settled'],'tick_errors'=>$row['tick_errors'],
     ];
 }

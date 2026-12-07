@@ -472,6 +472,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'westy_continue_record' => 'Continued a repair',
     'westy_continue_data'   => 'Saved part of a continued repair\'s record',
     'westy_takeback'        => 'Recorded an automatic request to take a ticket back',
+    'westy_takeback_unbound' => 'Held a grant with no matching take-back request',
     // clients and the workspace
     'client_company_changed'    => 'Changed a client\'s company details',
     'customer_metadata_changed' => 'Changed a client\'s details',
