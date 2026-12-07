@@ -56,17 +56,43 @@ function desktop_tenant_lock(PDO $pdo,int $tenant): string|false
     $query->execute([$tenant]);
     return $query->fetchColumn();
 }
+
+final class DesktopTransaction
+{
+    /** @var WeakMap<PDO,int>|null Tenant rows locked at entry, before any consistent read. */
+    private static ?WeakMap $lockedTenants = null;
+
+    public static function holdsTenant(PDO $pdo, int $tenant): bool
+    {
+        return (self::$lockedTenants[$pdo] ?? null) === $tenant && $pdo->inTransaction();
+    }
+
+    public static function run(PDO $pdo, callable $run): mixed
+    {
+        if ($pdo->inTransaction() || !$pdo->beginTransaction()) throw new DesktopRefused('service_unavailable',503);
+        $locks = self::$lockedTenants ??= new WeakMap();
+        try {
+            $tenant = tenant_bound();
+            // Cleanup runs even if the row is missing or suspended. Only record a row we actually locked.
+            if ($tenant !== null && $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite'
+                && desktop_tenant_lock($pdo,$tenant) !== false) {
+                $locks[$pdo] = $tenant;
+            }
+            $result = $run();
+            $pdo->commit();
+            return $result;
+        } catch (Throwable $error) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            throw $error;
+        } finally {
+            unset($locks[$pdo]);
+        }
+    }
+}
+
 function desktop_transaction(PDO $pdo, callable $run): mixed
 {
-    if ($pdo->inTransaction() || !$pdo->beginTransaction()) throw new DesktopRefused('service_unavailable',503);
-    try {
-        $tenant=tenant_bound();
-        // Cleanup needs the same lock order even for a suspended tenant.
-        if ($tenant!==null && $pdo->getAttribute(PDO::ATTR_DRIVER_NAME)!=='sqlite') desktop_tenant_lock($pdo,$tenant);
-        $result = $run();
-        $pdo->commit();
-        return $result;
-    } catch (Throwable $error) { if ($pdo->inTransaction()) $pdo->rollBack(); throw $error; }
+    return DesktopTransaction::run($pdo,$run);
 }
 function desktop_event(PDO $pdo,array $session,string $event,array $details=[],?string $action=null): void
 {
@@ -91,15 +117,18 @@ function desktop_policy(PDO $pdo,bool $control): void
 function desktop_agent(PDO $pdo,int $tenant,int $agent,bool $lock=true,bool $allowMacCompanion=false): array
 {
     if(tenant_require()!==$tenant)throw new DesktopRefused('tenant_mismatch',403);
-    if ($lock) {
+    $status=null;
+    if ($lock && !DesktopTransaction::holdsTenant($pdo,$tenant)) {
+        // A caller-owned transaction may already have an older read view. Use the locking read's status.
         $status=desktop_tenant_lock($pdo,$tenant);
         $query=$pdo->prepare('SELECT a.* FROM agents a WHERE a.tenant_id=? AND a.id=? FOR UPDATE');
     } else {
+        // On the locked path the entry lock predates the snapshot, so the join sees the current tenant status.
         $query=$pdo->prepare("SELECT a.*,t.status AS tenant_status FROM agents a JOIN tenants t ON t.id=a.tenant_id
-            WHERE a.tenant_id=? AND a.id=?");
+            WHERE a.tenant_id=? AND a.id=?".($lock?' FOR UPDATE OF a':''));
     }
     $query->execute([$tenant,$agent]);$row=$query->fetch(PDO::FETCH_ASSOC);
-    if ($lock && $row) $row['tenant_status']=$status;
+    if ($status!==null && $row) $row['tenant_status']=$status;
     $platformAllowed=is_array($row)&&(stripos((string)($row['os_name']??''),'windows')!==false
         || ($allowMacCompanion&&desktop_agent_is_mac_companion($row)));
     if (!$row || $row['tenant_status']!=='active' || !empty($row['is_archived']) || !empty($row['isolated'])

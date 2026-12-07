@@ -17,10 +17,15 @@ try {
     if ($operation === 'prune') {
         $result = desktop_prune_tenant($pdo, 1, 1);
         if ($result['deleted'] !== 1) throw new RuntimeException('Expected one expired pairing');
+    } elseif ($operation === 'external') {
+        $pdo->beginTransaction();
+        desktop_agent($pdo, 1, 1);
+        $pdo->commit();
     } else {
-        desktop_transaction($pdo, static function () use ($pdo): void {
-            // Pairing can first bind the tenant inside the transaction.
-            tenant_bind(1);
+        desktop_transaction($pdo, static function () use ($pdo, $operation): void {
+            // 'agent' took the tenant lock at transaction entry. 'bind-inside' enters unbound,
+            // so desktop_agent must take the tenant lock itself after the bind below.
+            if ($operation === 'bind-inside') tenant_bind(1);
             desktop_agent($pdo, 1, 1);
         });
     }
@@ -88,11 +93,13 @@ $contend = static function (string $operation) use ($p, $holder, $root, $worker)
 };
 
 tenant_unbind();
+// Under REPEATABLE READ the missing id locks the gap at the end of the tenant index. This commits before the contenders start.
 dx_check(tenant_scope(999, static fn() => desktop_transaction($p, static fn() => true)),
     'a missing tenant row still lets the transaction callback run');
 tenant_bind(1);
 $contend('agent');
 $contend('bind-inside');
+$contend('external');
 
 $live = desktop_pair($p, ['id'=>1, 'tenant_id'=>1], $pairInput);
 $shellSvc('bind', ['session_id'=>$live['pairing_id']]);
@@ -102,13 +109,29 @@ $requests = ['poll'=>[], 'connection'=>['version'=>1]];
 foreach ($requests as $operation => $data) {
     dx_check($nativeOnce($operation, $data)['ok'] === true, "active pairing accepts $operation");
 }
-$p->exec("UPDATE tenants SET status='suspended' WHERE id=1");
+$deviceUnavailable = static function (callable $lookup): bool {
+    try { $lookup(); }
+    catch (DesktopRefused $error) { return $error->status === 403 && $error->reason === 'device_unavailable'; }
+    return false;
+};
 try {
+    $p->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+    $p->beginTransaction();
+    try {
+        dx_check($p->query('SELECT status FROM tenants WHERE id=1')->fetchColumn() === 'active',
+            'caller-owned transaction starts with an active tenant in its snapshot');
+        desktop_transaction($holder, static function () use ($holder, $deviceUnavailable): void {
+            $holder->exec("UPDATE tenants SET status='suspended' WHERE id=1");
+            dx_check($deviceUnavailable(static fn() => desktop_agent($holder, 1, 1)),
+                'agent lookup sees suspension written inside its own transaction');
+        });
+        dx_check($deviceUnavailable(static fn() => desktop_agent($p, 1, 1)),
+            'caller-owned transaction sees the committed suspension despite its older snapshot');
+    } finally {
+        if ($p->inTransaction()) $p->rollBack();
+    }
     foreach ($requests as $operation => $data) {
-        $refusal = null;
-        try { $nativeOnce($operation, $data); }
-        catch (DesktopRefused $error) { $refusal = [$error->status, $error->reason]; }
-        dx_check($refusal === [403, 'device_unavailable'], "suspended tenant refuses $operation");
+        dx_check($deviceUnavailable(static fn() => $nativeOnce($operation, $data)), "suspended tenant refuses $operation");
     }
     // Make this pairing the first cleanup candidate even if the shared fixture retained older ones.
     $p->prepare('UPDATE desktop_interactive_sessions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 YEAR WHERE session_id=?')
@@ -121,21 +144,42 @@ try {
     $p->exec("UPDATE tenants SET status='active' WHERE id=1");
 }
 
+// Observe the HTTP response exactly as a Companion would, independent of the parent CLI's output.
+$web = $root.'/lock-order-http';
+mkdir($web, 0700);
+file_put_contents($web.'/failure.php', <<<'PHP'
+<?php
+require dirname(__DIR__).'/lib/desktop_http.php';
 $error = new PDOException('SELECT private_sql WHERE parameter=private_value', 1213);
 $error->errorInfo = ['40001', 1213, 'private_driver_detail'];
+desktop_http_fail($error);
+PHP);
 $logFile = $root.'/desktop-http-error.log';
-$previousLog = ini_set('error_log', $logFile);
-dx_check($previousLog !== false, 'capture the desktop HTTP error log');
-ob_start();
+$listener = stream_socket_server('tcp://127.0.0.1:0');
+dx_check(is_resource($listener), 'reserve a loopback port for the desktop HTTP test');
+$address = stream_socket_get_name($listener, false);
+fclose($listener);
+$server = proc_open([PHP_BINARY, '-d', 'error_log='.$logFile, '-S', $address, '-t', $web],
+    [0 => ['pipe','r'], 1 => ['file',$root.'/desktop-http-server.log','a'], 2 => ['redirect',1]], $pipes);
+dx_check(is_resource($server), 'start the desktop HTTP test server');
+fclose($pipes[0]);
 try {
-    desktop_http_fail($error);
-    $body = ob_get_contents();
+    $request = curl_init('http://'.$address.'/failure.php');
+    curl_setopt_array($request, [CURLOPT_RETURNTRANSFER=>true, CURLOPT_NOPROXY=>'*', CURLOPT_TIMEOUT=>3]);
+    $deadline = microtime(true) + 5;
+    do {
+        $body = curl_exec($request);
+        // Retry only refused connections during startup, so the handler runs exactly once.
+        if (curl_errno($request) !== CURLE_COULDNT_CONNECT) break;
+        usleep(20000);
+    } while (microtime(true) < $deadline && proc_get_status($server)['running']);
+    $status = curl_getinfo($request, CURLINFO_RESPONSE_CODE);
+    dx_check($status === 503, "deadlock returns HTTP 503 (received $status)");
+    dx_check($body === '{"ok":false,"reason":"service_unavailable"}', 'deadlock keeps the exact native HTTP body');
 } finally {
-    ob_end_clean();
-    ini_set('error_log', $previousLog);
+    proc_terminate($server);
+    proc_close($server);
 }
-dx_check(http_response_code() === 503 && $body === '{"ok":false,"reason":"service_unavailable"}',
-    'deadlock keeps the native HTTP status and body');
 $lines = is_file($logFile) ? file($logFile, FILE_IGNORE_NEW_LINES) : [];
 dx_check(count($lines) === 1 && str_contains($lines[0], '1213') && str_contains($lines[0], '40001')
     && !str_contains($lines[0], 'private_'), 'one diagnostic line gives the driver code and SQLSTATE without SQL or parameters');
