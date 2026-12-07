@@ -31,9 +31,10 @@ self_healing_v2_policy_save($p,$aid,$bound['policy']);
 $p->commit();
 approve('script',$aid);
 approve('automation',$aid);
-$p->exec("INSERT INTO client_autonomy_policies(tenant_id,client_id,level_c0,level_c1,level_c2_updates,level_c2,level_c3,level_c4,revision,reason,updated_at)
-    VALUES(1,1,'auto','propose','propose','propose','propose','propose',1,'Synthetic proposal policy',UTC_TIMESTAMP());
-    UPDATE policies SET doc_json=JSON_SET(doc_json,'$.monitor_services',JSON_ARRAY('Spooler','WSearch')) WHERE id=1;
+check($p->exec("UPDATE client_autonomy_policies SET level_c0='auto',level_c1='propose',level_c2_updates='propose',
+    level_c2='propose',level_c3='propose',level_c4='propose',reason='Synthetic proposal policy',updated_at=UTC_TIMESTAMP()
+    WHERE tenant_id=1 AND client_id=1") === 1,'configure the proposal policy seeded for tenant 1, client 1');
+$p->exec("UPDATE policies SET doc_json=JSON_SET(doc_json,'$.monitor_services',JSON_ARRAY('Spooler','WSearch')) WHERE id=1;
     UPDATE policy_assignments SET scope_type='client',scope_id=1 WHERE id=1;
     INSERT INTO agents(id,tenant_id,client_id,os_name,capabilities_json,agent_version,last_seen_at,presence)
         SELECT 3,tenant_id,client_id,os_name,capabilities_json,agent_version,UTC_TIMESTAMP(),presence FROM agents WHERE id=1;
