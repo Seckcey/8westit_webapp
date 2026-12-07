@@ -303,7 +303,7 @@ foreach (['handoff_http_0','handoff_http_200','handoff_http_408','handoff_http_4
         && !$actions('escalate') && $audit($w,'queued')===1,'retries frozen bytes for '.$outage);
 }
 
-[$q,$sid,$w]=$closed(); $monitor('mem',31);
+[$q,$sid,$w]=$closed(); $monitor('mem',50);
 // Historical findings count only for the same rule and device, inside this week.
 for ($n=1;$n<=3;$n++) {
     $id=400+$n;
@@ -321,16 +321,32 @@ $receive(); westy_queue_tick($p);
 check(count($actions('escalate'))===1 && str_starts_with($actions('escalate')[0]['summary'],WESTY_WORKFLOW_RECURRING_SUMMARY)
     && in_array('escalation:self_recovered_repeated',array_column(westy_case_log_rows($p,$w['id']),'cause_code'),true)
     && $audit($w,'handoff_recurring')===1,'repeat limit gives one distinct weekly handoff');
-// Keep those cases. A fresh case on the same agent may now close normally.
-$p->exec("INSERT INTO alerts(id,agent_id,rule_key,metric_key,threshold,status,opened_at)
-    VALUES(500,3,'mem','mem',90,'open',UTC_TIMESTAMP()-INTERVAL 70 MINUTE)");
+// Keep the fourth case's job and handoff. Open the fifth alert after the fourth alert cleared.
+$previousAlert=westy_workflow_alert($p,(int)$w['alert_id']);
+$p->prepare("INSERT INTO alerts(id,agent_id,rule_key,metric_key,threshold,status,opened_at)
+    VALUES(500,3,'mem','mem',90,'open',TIMESTAMPADD(MINUTE,5,?))")->execute([$previousAlert['resolved_at']]);
+$nextAlert=westy_workflow_alert($p,500);
 $nextSid=westy_diag_session_create($p,1,1,3,'Next memory alert','auto');
-$next=westy_workflow_attach($p,$nextSid,westy_workflow_alert($p,500));
-$p->prepare("UPDATE westy_alert_workflows SET remote_state='working',remote_version=1,pending_payload=NULL,created_at=UTC_TIMESTAMP()-INTERVAL 60 MINUTE WHERE id=? AND tenant_id=1")->execute([$next['id']]);
+$next=westy_workflow_attach($p,$nextSid,$nextAlert);
+$p->prepare('UPDATE westy_diag_sessions SET created_at=? WHERE tenant_id=1 AND id=?')->execute([$nextAlert['opened_at'],$nextSid]);
+$p->prepare("UPDATE westy_alert_workflows SET remote_state='working',remote_version=1,pending_payload=NULL,created_at=? WHERE id=? AND tenant_id=1")
+    ->execute([$nextAlert['opened_at'],$next['id']]);
 $p->exec("UPDATE alerts SET status='resolved',resolved_at=UTC_TIMESTAMP()-INTERVAL 31 MINUTE WHERE id=500 AND agent_id=3");
 westy_diag_session_close($p,1,$nextSid,'done','Next observation.');
-$receive(); $remote='working'; westy_workflow_reconcile($p,westy_diag_session_get($p,1,$nextSid));
+$p->beginTransaction();
+try {
+    $p->exec('UPDATE alerts SET opened_at=UTC_TIMESTAMP()-INTERVAL 70 MINUTE WHERE id=500 AND agent_id=3');
+    $overlap=westy_self_recovery_facts($p,$next,time());
+    check(($overlap['foreign_job']??false) && westy_self_recovery_decide($overlap,westy_self_recovery_policy(),time())['decision']==='none',
+        'the prior case probe blocks the close when the alert windows overlap');
+} finally { $p->rollBack(); }
+$facts=westy_self_recovery_facts($p,$next,time());
+check(($facts['foreign_job']??null)===false && (int)($facts['previous_closes']??0)===3 && (int)($facts['recurring_handoff']??0)===1,
+    'the independent fifth case sees three accepted closes and one weekly handoff');
+$receive(); $remote='working'; $settled=westy_workflow_reconcile($p,westy_diag_session_get($p,1,$nextSid));
 check(count($actions('close_self_recovered'))===1 && !$actions('escalate'),'a weekly recurring handoff already exists');
+check($settled['remote_state']==='closed_self_recovered' && $settled['pending_payload']===null && $audit($next,'queued')===1,
+    'the fifth case records the accepted close receipt');
 
 [$q,$sid,$w]=$newCase(); $monitor('mem',10); $receive();
 westy_queue_tick($p);
