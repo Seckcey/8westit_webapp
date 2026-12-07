@@ -19,10 +19,10 @@ function s1_fixture_sponsor(PDO $pdo,int $uid=1,bool $accept=true):void
 }
 
 /** A real device-scoped restarts-only window for synthetic unattended install scenarios. */
-function s1_fixture_install_window(PDO $pdo,bool $open=true):void
+function s1_fixture_install_window(PDO $pdo,bool $open=true,int $agentId=3):void
 {
     $pdo->prepare("INSERT INTO maintenance_windows(id,tenant_id,scope_type,scope_id,starts_at,ends_at,recurrence,is_enabled,purpose)
-        VALUES(97001,1,'device',3,UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()+INTERVAL 2 HOUR,'none',?,'restarts_only')
+        VALUES(?,1,'device',?,UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()+INTERVAL 2 HOUR,'none',?,'restarts_only')
         ON DUPLICATE KEY UPDATE starts_at=VALUES(starts_at),ends_at=VALUES(ends_at),is_enabled=VALUES(is_enabled)")
-        ->execute([(int)$open]);
+        ->execute([97000+$agentId,$agentId,(int)$open]);
 }
