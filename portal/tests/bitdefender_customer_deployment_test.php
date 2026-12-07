@@ -138,6 +138,16 @@ $detail=['endpoint_ref'=>'ep_'.str_repeat('a',32),'name'=>'TEST-PC','fqdn'=>'tes
     'security_agent'=>['product_version'=>'8.test'],'modules'=>$modules,'license_state'=>'unknown'];
 $config=['enabled'=>true,'base_url'=>'https://gateway.example.invalid','key_id'=>'reader','hmac_secret'=>str_repeat('r',32),'tenant_slugs'=>['tenant-a'],
     'customer_companies_enabled'=>true,'customer_tenant_slugs'=>['tenant-a'],'deploy_enabled'=>true,'deploy_key_id'=>'deployer','deploy_hmac_secret'=>str_repeat('d',32)];
+// No stored owner and no advertised install capability, so neither customer nor legacy mode reads a provider.
+$panelAgent = ['id' => 99, 'client_id' => 21, 'os_name' => 'Windows 11', 'capabilities_json' => '[]'];
+$mayReviewClient = static fn(string $role, array $raw): ?bool =>
+    bd_deploy_page_context($pdo, $panelAgent, ['id' => 7, 'role' => $role], $raw)['may_review_client'] ?? null;
+customer_check($mayReviewClient('admin', $config) === true && $mayReviewClient('tech', $config) === true,
+    'both roles admitted to Protection can review a client in their tenant');
+customer_check($mayReviewClient('viewer', $config) === false, 'a viewer has no client review link');
+customer_check($mayReviewClient('admin', array_replace($config, ['customer_companies_enabled' => false])) === false
+    && $mayReviewClient('tech', array_replace($config, ['tenant_slugs' => ['tenant-a', 'tenant-b'], 'customer_tenant_slugs' => ['tenant-b']])) === false,
+    'a disabled customer path or a path belonging only to another tenant offers no review link');
 $wireDetail=$detail+['tenant_id'=>'tenant-a','provider'=>'bitdefender','machine_type'=>'computer','product_outdated'=>false,'online_state'=>'online','malware'=>['detected_last_24h'=>'no','infected'=>'no']];
 $wireDetail['security_agent']['signatures_outdated']='no';
 $catalogue=['binding'=>$binding,'source_mode'=>'live','observed_at'=>gmdate('c'),'items'=>[$wireDetail]];

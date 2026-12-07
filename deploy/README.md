@@ -67,10 +67,10 @@ the controller refuses activation if its existing notification/interface/history
 ## Reconcile cron (installed by ops, not deploy.sh)
 
 Ops installs the Bitdefender receipt check in `/etc/cron.d/milepost`. Verify the entry and its cadence with `grep bitdefender_reconcile /etc/cron.d/milepost`.
-The worker header gives the one-minute example below. The `8west` schedule in `portal/resources/milepost.crontab.manifest` uses `*/5` in the first field.
+The approved `8west` schedule in `portal/resources/milepost.crontab.manifest` runs every five minutes.
 
 ```cron
-* * * * * eightwest-milepost /usr/bin/php /srv/8west/apps/milepost/current/cron/bitdefender_reconcile.php >> /srv/8west/logs/milepost/bitdefender_reconcile.log 2>&1
+*/5 * * * * eightwest-milepost /usr/bin/php /srv/8west/apps/milepost/current/cron/bitdefender_reconcile.php >> /srv/8west/logs/milepost/bitdefender_reconcile.log 2>&1
 ```
 
 The worker reads provider evidence for allowlisted tenants when `security_gateway.reconcile_enabled` is the boolean `true`.

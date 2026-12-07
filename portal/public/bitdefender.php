@@ -51,8 +51,11 @@ $installationPost = $method === 'POST' && (($_POST['action'] ?? '') === 'install
 // Validate role, owned client and CSRF before any provider read or mapping request.
 if ($method === 'POST') {
     session_start_secure();
-    if (!in_array($user['role'] ?? '', $installationPost ? ['admin', 'tech'] : ['admin'], true) || $client === null || $query['tab'] !== 'computers'
-        || (!$installationPost && !mp_bd_customer_form_valid($_POST, $_SESSION))
+    if (!in_array($user['role'] ?? '', $installationPost ? ['admin', 'tech'] : ['admin'], true)
+        || $client === null || $query['tab'] !== 'computers') {
+        http_response_code(403); exit('Unavailable');
+    }
+    if ((!$installationPost && !mp_bd_customer_form_valid($_POST, $_SESSION))
         || ($installationPost && ($installationAgent === null
             || !($replacementPost ? mp_cprp_form_valid($_POST, $_SESSION) : bd_customer_install_form_valid($_POST, $_SESSION))))) {
         if ($installationPost && $installationAgent !== null) {

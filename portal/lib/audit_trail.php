@@ -489,6 +489,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'onboarding_tutorial_state' => 'Saved their place in the setup tour',
     // security software
     'bitdefender_deploy_request' => 'Asked to install Bitdefender',
+    'bitdefender_deploy_refused' => 'Was refused a Bitdefender install',
     'bitdefender_match_confirm'  => 'Confirmed a Bitdefender match',
     'bitdefender_company_create' => 'Asked Bitdefender to create a company for a client',
     'bitdefender_package_create' => 'Asked Bitdefender to create an install package for a client',

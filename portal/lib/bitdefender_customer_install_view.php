@@ -1,9 +1,11 @@
 <?php
 declare(strict_types=1);
 
-function bd_customer_install_render_reason(string $reason, int $clientId): void
+function bd_customer_install_render_reason(array $context, int $clientId): void
 {
+    $reason = $context['eligibility']['reason'];
     echo e(bd_deploy_reason_text($reason));
+    if ($clientId <= 0 || !($context['may_review_client'] ?? false)) return;
     if ($reason === 'customer_company_not_linked') {
         echo ' <a href="' . e(mp_bd_workspace_url('computers', $clientId) . '#client-connection') . '">Review client connection</a>';
     } elseif ($reason === 'no_package_available') {
@@ -31,7 +33,7 @@ function bd_customer_install_render(array $m): void
         </dl>
         <p class="bd-help">Package selection does not purchase a license. An installation receipt does not prove current protection or MDR monitoring.</p>
         <?php if (!$context['eligibility']['ok']): ?>
-          <p><?php bd_customer_install_render_reason($context['eligibility']['reason'], (int)$m['clientId']); ?></p>
+          <p><?php bd_customer_install_render_reason($context, (int)($m['clientId'] ?? 0)); ?></p>
         <?php elseif (!$context['may_request']): ?>
           <p>An admin or technician must review an available package and confirm installation.</p>
         <?php elseif (!empty($m['installationReview'])): ?>

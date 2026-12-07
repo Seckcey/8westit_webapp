@@ -581,7 +581,7 @@ function bd_deploy_allowed_tenant_slug(PDO $pdo, ?array $rawConfig): ?string
  * @return array{
  *   packages:list<array<string,mixed>>, eligibility:array{ok:bool,reason:string},
  *   deployment:?array<string,mixed>, history:list<array<string,mixed>>,
- *   catalogue_error:?string, may_request:bool
+ *   catalogue_error:?string, may_request:bool, may_review_client:bool
  * }|null
  */
 function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $rawConfig = null): ?array
@@ -640,9 +640,9 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
         $owner = bd_customer_storage_ready($pdo) ? bd_customer_agent_owner($pdo, (int)$agentRow['id']) : null;
         $catalogue = $owner === null ? ['ok' => false] : bd_customer_read($slug, $owner['suite_customer_id'], 'packages', $rawConfig);
         $inventory = $owner === null ? ['ok' => false] : bd_customer_read($slug, $owner['suite_customer_id'], 'endpoints', $rawConfig);
-        if (($catalogue['ok'] ?? false) !== true || ($inventory['ok'] ?? false) !== true
-            || !bd_customer_binding_same($catalogue['binding'] ?? [], $inventory['binding'] ?? [])) {
-            $eligibility = ['ok' => false, 'reason' => bd_customer_evidence_reason($owner, $catalogue, $inventory)];
+        $reason = bd_customer_evidence_reason($owner, $catalogue, $inventory);
+        if ($reason !== null) {
+            $eligibility = ['ok' => false, 'reason' => $reason];
         } else {
             $packages = $catalogue['data'];
             $customer = ['binding' => $catalogue['binding'], 'client_id' => (int)$owner['client_id'], 'owner' => $owner];
@@ -659,6 +659,8 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
         }
     }
 
+    $roleAllowed = bd_deploy_role_allowed($user, $rawConfig);
+    $customerConfig = mp_bd_customer_config($rawConfig);
     return [
         'packages' => $packages,
         'customer' => $customer,
@@ -668,8 +670,8 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
         'catalogue_error' => $catalogueError,
         'provider_endpoint' => $providerEndpoint,
         // Authorized admin or tech, gate on, eligible, with a currently offered package.
-        'may_request' => bd_deploy_role_allowed($user, $rawConfig)
-            && $eligibility['ok'] && $packages !== [],
+        'may_request' => $roleAllowed && $eligibility['ok'] && $packages !== [],
+        'may_review_client' => $roleAllowed && $customerConfig !== null && mp_security_gateway_tenant_allowed($slug, $customerConfig),
         // Founder ruling: ask when unsure. Only an authorized admin or tech may choose.
         'match_choices' => $choices,
         'may_confirm_match' => bd_deploy_role_allowed($user, $rawConfig) && $choices !== [],

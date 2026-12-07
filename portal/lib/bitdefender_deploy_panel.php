@@ -82,7 +82,7 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent): st
     <?php endif; ?>
 
     <?php if (!$context['eligibility']['ok']): ?>
-      <p class="muted"><?php bd_customer_install_render_reason($context['eligibility']['reason'], (int)($agent['client_id'] ?? 0)); ?></p>
+      <p class="muted"><?php bd_customer_install_render_reason($context, (int)($agent['client_id'] ?? 0)); ?></p>
     <?php elseif ($context['catalogue_error'] !== null): ?>
       <p class="muted">Milepost could not read the installation packages right now. Try again shortly.</p>
     <?php elseif (!$context['may_request']): ?>

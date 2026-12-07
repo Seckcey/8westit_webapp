@@ -48,14 +48,15 @@ $csrf = 'token<&"';
 $packageName = 'Desk <img src=x> & "AV"';
 $context = [
     'deployment' => null, 'history' => [], 'customer' => null, 'catalogue_error' => null,
-    'eligibility' => ['ok' => true, 'reason' => ''], 'may_request' => true,
+    'eligibility' => ['ok' => true, 'reason' => ''], 'may_request' => true, 'may_review_client' => true,
     'match_choices' => [], 'may_confirm_match' => false,
     'packages' => [
         ['package_ref' => 'pkg_first', 'name' => $packageName, 'warnings' => ['removes_competing_software']],
         ['package_ref' => 'pkg_second', 'name' => 'Server AV', 'warnings' => ['edr_sensor_not_included']],
     ],
 ];
-$render = static fn(array $overrides): string => bd_deploy_render_panel(array_replace($context, $overrides), $csrf, $agent);
+$render = static fn(array $overrides, ?int $clientId = 23): string =>
+    bd_deploy_render_panel(array_replace($context, $overrides), $csrf, array_replace($agent, ['client_id' => $clientId]));
 $noControls = static fn(string $html): bool => !str_contains($html, '<form')
     && !str_contains($html, 'pkg_first') && !str_contains($html, 'Server AV');
 $formTarget = 'action="agent.php?id=17"';
@@ -68,11 +69,11 @@ foreach (['already_protected', 'customer_evidence_unavailable', 'customer_compan
     $html = $render(['eligibility' => ['ok' => false, 'reason' => $reason]]);
     panel_check(str_contains($html, bd_deploy_reason_text($reason)) && $noControls($html), "$reason shows its reason without packages or a form");
 }
-$renderInstallation = static function (array $overrides) use ($agent, $context): string {
+$renderInstallation = static function (array $overrides, ?int $clientId = 23) use ($agent, $context): string {
     ob_start();
     try {
-        bd_customer_install_render(['clientId' => 23, 'client' => ['name' => 'Example client'],
-            'installationAgent' => $agent + ['hostname' => 'TEST-PC', 'display_name' => '', 'os_name' => 'Windows'],
+        bd_customer_install_render(['clientId' => $clientId, 'client' => ['name' => 'Example client'],
+            'installationAgent' => array_replace($agent, ['client_id' => $clientId, 'hostname' => 'TEST-PC', 'display_name' => '', 'os_name' => 'Windows']),
             'installationContext' => array_replace($context, ['provider_endpoint' => null], $overrides)]);
         return (string)ob_get_contents();
     } finally {
@@ -91,6 +92,13 @@ foreach ([
         panel_check(str_contains($html, $text) && !str_contains($html, 'An admin or technician must') && $noControls($html),
             "$reason explains the refusal on the computer and in Protection");
         if ($link !== null) panel_check(str_contains($html, $link), "$reason links to the selected client's fix");
+    }
+    if ($link !== null) {
+        $noAccess = $blocked + ['may_review_client' => false];
+        foreach ([$render($noAccess), $renderInstallation($noAccess), $render($blocked, null), $renderInstallation($blocked, null)] as $html) {
+            panel_check(str_contains($html, $text) && !str_contains($html, 'href="bitdefender.php?tab='),
+                "$reason gives the explanation alone when the client destination is unavailable");
+        }
     }
 }
 foreach (['capability_missing', 'agent_version_unsupported'] as $reason) {

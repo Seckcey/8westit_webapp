@@ -47,6 +47,10 @@ test('every SQL statement in the ledger store satisfies the tenancy seam, checke
   runPhp(t, 'portal/tests/bitdefender_deploy_store_seam_test.php', /BITDEFENDER DEPLOY STORE SEAM TESTS PASSED/);
 });
 
+test('the computer panel and Protection show client links only when the destination is available', (t) => {
+  runPhp(t, 'portal/tests/bitdefender_deploy_panel_test.php', /BITDEFENDER DEPLOY PANEL TESTS PASSED/);
+});
+
 test('the capability suite still passes with the new job type in the enum', (t) => {
   runPhp(t, 'portal/tests/capabilities_test.php', /PHASE 6 R3 CAPABILITY TESTS PASSED/);
 });
@@ -432,6 +436,11 @@ test('the deployment action is admin-or-tech and confirmed before anything is mi
 
 test('invalid installation forms audit only the selected computer before the 403', () => {
   const page = read('portal/public/bitdefender.php');
+  const tab = page.indexOf("$query['tab'] !== 'computers'");
+  const form = page.indexOf('!mp_bd_customer_form_valid(');
+  assert.ok(tab >= 0 && tab < form, 'check the installation destination before form validation');
+  assert.match(page.slice(tab, form), /http_response_code\(403\);\s*exit\('Unavailable'\)/, 'a wrong tab exits before validating the form');
+  assert.doesNotMatch(page.slice(tab, form), /bd_deploy_refuse\(/, 'a wrong tab does not record an invalid form');
   const validation = page.slice(page.indexOf('!mp_bd_customer_form_valid('), page.indexOf('csrf_check();'));
   assert.ok(validation.includes('bd_customer_install_form_valid('), 'the install form is validated before provider reads');
   assert.ok(/if\s*\(\$installationPost && \$installationAgent !== null\)\s*\{\s*bd_deploy_refuse\(\$user, \$installationAgent, 'form_invalid', 'Unavailable'\);\s*\}\s*http_response_code\(403\)/.test(validation),

@@ -156,7 +156,8 @@ foreach ([
     'provider_evidence_unknown', 'customer_evidence_unavailable', 'customer_company_not_linked',
     'customer_gateway_unavailable', 'customer_mapping_changed', 'no_package_available', 'package_not_offered',
     'review_expired', 'review_changed', 'benefit_refused', 'replacement_requires_preparation', 'replacement_not_included',
-    'customer_authorization_changed', 'customer_ownership_changed', 'customer_request_changed', 'create_failed',
+    'customer_authorization_changed', 'customer_ownership_changed', 'customer_request_changed', 'customer_package_changed',
+    'customer_deployment_not_connected', 'create_failed',
 ] as $code) {
     bd_t("E6 the refusal audit preserves $code", bd_deploy_refusal_code($code) === $code);
 }
