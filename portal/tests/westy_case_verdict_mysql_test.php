@@ -390,6 +390,10 @@ foreach (['deferred','watched','third','missing','fresh_restart','stale_restart'
             && $signalCloses[0]['evidence_sha256']===$payload['evidence_sha256'] && queue_item($q)['status']==='seen',
             'one accepted seen close carries the proof from the read-only job');
     } else {
+        $entries=array_column(westy_case_log_rows($p,$w['id']),null,'step_key');
+        $handoff=$entries['event:'.$payload['event_key']]??null;
+        check(($handoff['cause_code']??null)==='escalation:'.$reason && westy_case_log_wire_cause($handoff)==='unknown',
+            'the local handoff records the exact cause and keeps it private for '.$scenario);
         westy_queue_tick($p); westy_queue_tick($p);
         check(queue_item($q)['status']==='needs_human','ordinary handoff for '.$scenario);
     }
