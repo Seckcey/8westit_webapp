@@ -877,6 +877,8 @@ if ($systemFixture) {
     tenant_unbind();
     try {
         tenant_scope(2,static function() use ($p,$wire):void {
+            s3_fixture_post($p,3,['action'=>'ai_staff_setup']);
+            check((ai_staff_member($p,'l1_tech')['status']??null)==='active','second tenant has an active L1 technician for its unattended session');
             $workflow=westy_workflow_uuid();
             $customer=westy_workflow_uuid();
             $queue=westy_workflow_uuid();
