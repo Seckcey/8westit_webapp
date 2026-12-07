@@ -2,6 +2,7 @@
 /** Reviewed symptoms and evidence only. Neither an AI response nor policy input can add a recipe. */
 declare(strict_types=1);
 require_once __DIR__.'/script_catalog.php';
+require_once __DIR__.'/westy_case_check_parser.php';
 
 function westy_repair_recipes(): array
 {
@@ -167,11 +168,7 @@ function westy_case_check_kinds(): array
         $eventlog[$name.'_status']=['type'=>'string','enum'=>[...$service['status']['enum'],'Missing']];
         $eventlog[$name.'_start_type']=['type'=>'string','enum'=>[...$service['start_type']['enum'],'Missing']];
     }
-    $bool=['type'=>'boolean'];
-    return ['update_service'=>$service,'eventlog_services'=>$eventlog,'restart_signal'=>[
-        'workstation'=>$bool,'cbs_pending'=>$bool,'wu_pending'=>$bool,'file_renames'=>$bool,'rename_pending'=>$bool,
-        'uptime_days'=>['type'=>'integer','min'=>0,'max'=>9999],
-    ]];
+    return ['update_service'=>$service,'eventlog_services'=>$eventlog,'restart_signal'=>westy_restart_signal_fields()];
 }
 
 function westy_repair_rollbacks(): array
@@ -485,48 +482,6 @@ function westy_case_check_parse(string $kind, string $ruleKey, ?string $output):
     require_once __DIR__.'/westy_case_verdict.php';
     $fields = isset(westy_case_verdict_checks($kind)[$ruleKey]) ? westy_case_check_kinds()[$kind] : null;
     return westy_case_parse_line('MP-CHECK-V1 ', $kind, $fields, $ruleKey, $output);
-}
-
-function westy_case_parse_line(string $marker, mixed $kind, ?array $fields, string $ruleKey, ?string $output): array
-{
-    $none = ['values'=>null, 'json'=>null, 'sha256'=>null];
-    $invalid = ['state'=>'invalid'] + $none;
-    $output = (string)$output;
-    if (str_starts_with($output, "\xEF\xBB\xBF")) $output = substr($output, 3);
-    $start = strspn($output, "\r\n");
-    $end = strpos($output, "\n", $start);
-    $line = substr($output, $start, ($end === false ? strlen($output) : $end) - $start);
-    if (str_ends_with($line, "\r")) $line = substr($line, 0, -1);
-    if (!str_starts_with($line, $marker)) return ['state'=>'missing'] + $none;
-
-    if ($fields === null || strlen($line) > 2048) return $invalid;
-    $json = substr($line, strlen($marker));
-    try {
-        $reported = json_decode($json, true, 2, JSON_THROW_ON_ERROR);
-    } catch (JsonException) {
-        return $invalid;
-    }
-    if (!is_array($reported)) return $invalid;
-    $values = [];
-    foreach ($fields as $key=>$field) {
-        $value = $reported[$key] ?? null;
-        $accepted = match ($field['type']) {
-            'integer' => is_int($value) && $value >= $field['min'] && $value <= $field['max'],
-            'boolean' => is_bool($value),
-            'string' => is_string($value)
-                && (!isset($field['enum']) || in_array($value, $field['enum'], true))
-                && (!isset($field['pattern']) || preg_match($field['pattern'], $value) === 1)
-                && (!isset($field['rule_instance']) || $value === (explode(':', $ruleKey, 2)[1] ?? null)),
-            default => false,
-        };
-        if (!$accepted) return $invalid;
-        $values[$key] = $value;
-    }
-    if (in_array($kind, ['system_temp_space','component_cleanup','data_drive_recycle'], true) && $values['free_bytes'] > $values['size_bytes']) return $invalid;
-    // One comparison rejects extra, repeated or reordered keys, whitespace and escaped spellings.
-    $canonical = json_encode($values, JSON_THROW_ON_ERROR);
-    if ($canonical !== $json) return $invalid;
-    return ['state'=>'captured', 'values'=>$values, 'json'=>$canonical, 'sha256'=>hash('sha256', $canonical)];
 }
 
 /** Installed defaults enable supported recipes while preserving explicit restrictions. */

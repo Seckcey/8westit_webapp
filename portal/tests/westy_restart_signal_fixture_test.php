@@ -1,7 +1,6 @@
 <?php
 declare(strict_types=1);
 
-// CI redirects the ASCII fixture file to stdin so the original suite sees the recorded bytes.
 if (PHP_SAPI!=='cli') exit(2);
 
 function restart_fixture_preview(string $record):string
@@ -15,38 +14,47 @@ function restart_fixture_preview(string $record):string
     return $preview.'"';
 }
 
-if (($argv[1]??null)==='--show-native-line') {
-    // Use the same PHP read as the former Windows CI command to make its first record visible.
-    $records=file('php://stdin',FILE_IGNORE_NEW_LINES);
-    if ($records===false) throw new RuntimeException('could not read the native fixture stream');
-    echo 'Native pipe line 0 received ',isset($records[0])?restart_fixture_preview($records[0]):'<missing>',PHP_EOL;
+if (restart_fixture_preview("a\r\nb")!=='"a\r\nb"'
+    || restart_fixture_preview("\xEF\xBB\xBF")!=='"\357\273\277"'
+    || strlen(restart_fixture_preview(str_repeat("\xFF",201)))>200) {
+    throw new RuntimeException('escaped and bounded fixture diagnostics');
+}
+if (!isset($argv[1])) {
+    require __DIR__.'/westy_restart_signal_test.php';
     return;
 }
-if (isset($argv[1]) && $argv[1]!=='--parse-checks') exit(2);
+if (!in_array($argv[1],['--parse-checks','--show-native-line'],true)) exit(2);
+require_once __DIR__.'/../lib/westy_case_check_parser.php';
 
-try {
-    require __DIR__.'/westy_restart_signal_test.php';
-} catch (RuntimeException $error) {
-    // Report the actual string PHP compared, including any unexpected framing bytes.
-    if (preg_match('/\Acheck line ([0-9]+)\z/',$error->getMessage(),$match) && isset($lines[(int)$match[1]])) {
-        $detail=' received '.restart_fixture_preview($lines[(int)$match[1]]);
-    } elseif ($error->getMessage()==='six PowerShell fixture results' && isset($lines) && is_array($lines)) {
-        $detail=' received '.count($lines).', first line '.restart_fixture_preview($lines[0]??'');
-    } else {
-        throw $error;
+$input=isset($argv[2]) ? file_get_contents($argv[2]) : stream_get_contents(STDIN);
+if ($input===false) throw new RuntimeException('could not read the restart fixture stream');
+$lines=explode("\n",str_replace("\r\n","\n",$input));
+if (end($lines)==='') array_pop($lines);
+if (count($lines)!==6) {
+    throw new RuntimeException('six PowerShell fixture results expected, received '.count($lines)
+        .', first line '.restart_fixture_preview($lines[0]??''));
+}
+
+$base=['workstation'=>true,'cbs_pending'=>false,'wu_pending'=>false,'file_renames'=>false,'rename_pending'=>false,'uptime_days'=>10];
+$pendingFlags=[null,'cbs_pending','wu_pending','file_renames','rename_pending'];
+$fields=westy_restart_signal_fields();
+foreach ($lines as $index=>$rawLine) {
+    // Windows PowerShell can prefix a native pipe with one UTF-8 BOM. It belongs to the stream.
+    $line=$index===0 && str_starts_with($rawLine,"\xEF\xBB\xBF") ? substr($rawLine,3) : $rawLine;
+    $expected=null;
+    if ($index<count($pendingFlags)) {
+        $expected=$base;
+        $flag=$pendingFlags[$index];
+        if ($flag!==null) $expected[$flag]=true;
     }
-    throw new RuntimeException($error->getMessage().$detail,0,$error);
-}
+    $json=$expected===null ? null : json_encode($expected,JSON_THROW_ON_ERROR);
+    $expectedLine=$json===null ? 'The Windows restart indicators could not be read.' : 'MP-CHECK-V1 '.$json;
+    $diagnostic='check line '.$index.' received '.restart_fixture_preview($rawLine);
+    if ($line!==$expectedLine) throw new RuntimeException($diagnostic);
 
-signal_expect(restart_fixture_preview("a\r\nb")==='"a\r\nb"'
-    && restart_fixture_preview("\xEF\xBB\xBF")==='"\357\273\277"'
-    && strlen(restart_fixture_preview(str_repeat("\xFF",201)))<=200,'escaped and bounded fixture diagnostics');
-if (!isset($argv[1])) return;
-// Bind each canonical success record to its synthetic case as well as to the server parser.
-foreach ([null,'cbs_pending','wu_pending','file_renames','rename_pending'] as $index=>$pending) {
-    $expected=$base;
-    if ($pending!==null) $expected[$pending]=true;
-    signal_expect($lines[$index]==='MP-CHECK-V1 '.json_encode($expected,JSON_THROW_ON_ERROR),
-        'check line '.$index.' received '.restart_fixture_preview($lines[$index]));
+    $parsed=westy_case_parse_line('MP-CHECK-V1 ','restart_signal',$fields,'script_signal',$line);
+    $valid=$json===null ? $parsed['state']==='missing'
+        : $parsed['state']==='captured' && $parsed['json']===$json && $parsed['values']===$expected;
+    if (!$valid) throw new RuntimeException($diagnostic);
 }
-echo 'Restart fixture line 0 received ',restart_fixture_preview($lines[0]),PHP_EOL;
+echo 'Six restart fixture records passed. Line 0 received ',restart_fixture_preview($lines[0]),PHP_EOL;

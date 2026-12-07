@@ -22,7 +22,7 @@ if (!@mkdir($root . '/portal/lib', 0700, true)) {
 }
 foreach (['script_runs.php','script_catalog.php','self_healing.php','script_catalog_pins.php',
     'baseline_repair.php','baseline_alerts.php','alert_rule_keys.php','repair_observation.php','repair_execution.php',
-    'repair_recipes.php','westy_alert_queue.php','westy_queue_policy.php'] as $file) {
+    'repair_recipes.php','westy_case_check_parser.php','westy_alert_queue.php','westy_queue_policy.php'] as $file) {
     if (!copy(dirname(__DIR__) . '/lib/' . $file, $root . '/portal/lib/' . $file)) {
         fwrite(STDERR, "fixture copy failed: $file\n"); exit(2);
     }

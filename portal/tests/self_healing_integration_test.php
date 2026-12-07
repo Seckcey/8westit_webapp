@@ -22,7 +22,7 @@ if (!@mkdir($root . '/portal/lib', 0700, true) || !@mkdir($root . '/portal/confi
 }
 $source = dirname(__DIR__) . '/lib';
 foreach (['bootstrap.php', 'scripts.php', 'script_catalog.php', 'script_runs.php', 'self_healing.php', 'automation.php', 'automation_approval.php',
-    'baseline_repair.php','baseline_alerts.php','alert_rule_keys.php','repair_observation.php','repair_execution.php','repair_recipes.php','script_catalog_pins.php','westy_alert_queue.php','westy_queue_policy.php'] as $file) {
+    'baseline_repair.php','baseline_alerts.php','alert_rule_keys.php','repair_observation.php','repair_execution.php','repair_recipes.php','westy_case_check_parser.php','script_catalog_pins.php','westy_alert_queue.php','westy_queue_policy.php'] as $file) {
     if (!@copy($source . '/' . $file, $root . '/portal/lib/' . $file)) {
         fwrite(STDERR, "copy failed\n"); exit(2);
     }

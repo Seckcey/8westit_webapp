@@ -1,5 +1,9 @@
 <?php
 declare(strict_types=1);
+if (($argv[1]??null)==='--parse-checks') {
+    require __DIR__.'/westy_restart_signal_fixture_test.php';
+    return;
+}
 require_once __DIR__.'/../lib/westy_case_verdict.php';
 require_once __DIR__.'/../lib/script_catalog_pins.php';
 function signal_expect(bool $ok,string $message):void { if (!$ok) throw new RuntimeException($message); }
@@ -35,30 +39,5 @@ for ($mask=0;$mask<32;++$mask) {
     foreach ([true,false] as $open) foreach ([true,false] as $fresh)
         signal_expect(westy_case_verdict($rule,$parse($v),['restart_alert_open'=>$open,'restart_check_fresh'=>$fresh])['verdict']!=='repair','no restart verdict');
 }
-if (($argv[1]??'')==='--parse-checks') {
-    $lines=file('php://stdin',FILE_IGNORE_NEW_LINES);
-    signal_expect(count($lines)===6,'six PowerShell fixture results');
-    foreach ($lines as $i=>$line) {
-        $parsed=westy_case_check_parse('restart_signal',$rule,$line);
-        signal_expect($i<5 ? $parsed['state']==='captured' && 'MP-CHECK-V1 '.$parsed['json']===$line
-            : $line==='The Windows restart indicators could not be read.' && $parsed['state']==='missing','check line '.$i);
-    }
-}
-function tenant_require():int {return 1;}
-function tenant_query(PDO $p,string $sql,array $args):PDOStatement { $q=$p->prepare($sql); $q->execute($args); return $q; }
-$p=new PDO('sqlite::memory:');
-$p->exec('CREATE TABLE scripts(id,tenant_id INTEGER,name,description,body,language,platform,risk_level,review_required,generated_by_ai,
-    ai_review_status,catalog_key,catalog_revision,catalog_imported_at)');
-$source=array_column(mp_builtin_script_catalog(),null,'key')['diag_pending_reboot'];
-$p->prepare('INSERT INTO scripts VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)')->execute(['12',1,$source['name'],$source['description'],
-    $source['body'],'powershell','powershell','low',0,0,'none',$source['key'],mp_catalog_revision($source),'2026-12-01 00:00:00']);
-$a=['tenant_id'=>1,'rule_key'=>$rule,'metric_key'=>'script#12','message'=>'Reboot pending'];
-signal_expect(westy_restart_signal_alert($p,$a),'tenant-owned exact import');
-foreach (['script#012','script#0','script#12x','script#12345678910'] as $bad)
-    signal_expect(!westy_restart_signal_alert($p,['metric_key'=>$bad]+$a),'invalid source identity');
-signal_expect(!westy_restart_signal_alert($p,['tenant_id'=>2]+$a),'foreign alert');
-$p->exec("UPDATE scripts SET body=body || ' '");
-signal_expect(!westy_restart_signal_alert($p,$a),'edited import with identical message');
-$p->exec("UPDATE scripts SET catalog_key=NULL");
-signal_expect(!westy_restart_signal_alert($p,$a),'custom script message cannot select the check');
+require __DIR__.'/westy_restart_signal_catalog_fixture.php';
 echo "Restart signal verdicts passed.\n";
